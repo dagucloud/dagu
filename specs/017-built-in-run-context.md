@@ -313,7 +313,7 @@ Rules:
 | Field | Availability | Meaning |
 | --- | --- | --- |
 | `context.a2a.context_id` | Every attempt of a run an A2A client started | The `contextId` of the run's A2A task, as `GetTask` reports it: the one the client sent, else the run ID. |
-| `context.a2a.context_key` | Every attempt of an authenticated A2A run with a recorded context key | Opaque, storage-safe key for the authenticated subject, project, agent and effective context ID (Spec 111). |
+| `context.a2a.context_key` | Every attempt of an authenticated A2A run with a recorded context key | Opaque, storage-safe key for the authenticated subject, namespace, agent and effective context ID (Spec 111). |
 
 Rules:
 
@@ -436,6 +436,11 @@ Status and wait-handler projection:
 | --- | --- | --- |
 | `DAG_RUN_STATUS` | `context.run.status` | Lifecycle handlers and status-aware surfaces only. |
 | `DAG_WAITING_STEPS` | Waiting step names | Wait handler only. |
+| `DAG_FAILED_STEPS` | Failed step names, comma-separated, empty when none failed | `success`, `failure`, `abort`, and `exit` handlers only. |
+
+`DAG_FAILED_STEPS` lists the steps whose status is `failed` when the steps end,
+including steps that continued under `continue_on: failed`. A step that a stop
+or the DAG timeout cut off ends `aborted` and is not listed.
 
 Push-back projection:
 

@@ -522,7 +522,7 @@ func TestRunnerRunReturnsFailedChildError(t *testing.T) {
 // child's outcome unknown, so the parent waits for the child through each
 // outage shorter than the unavailable limit, and an answer between outages
 // restarts the limit. An outage past the limit has a lasting cause, such as
-// a project the coordinator never opens, and ends the wait, also when the
+// a namespace the coordinator never opens, and ends the wait, also when the
 // coordinator accepts lookups but never answers them.
 func TestRunnerRunCoordinatorOutage(t *testing.T) {
 	t.Parallel()

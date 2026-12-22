@@ -87,12 +87,15 @@ func newQueueFixture(t *testing.T) *queueFixture {
 
 	return &queueFixture{
 		t: t, ctx: ctx, logBuffer: logBuffer,
-		distributedDir:   distributedDir,
-		dagRunRepository: testutil.NewFileDAGRunRepository(filepath.Join(tmpDir, "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true}),
-		leaseStore:       store.NewDAGRunLeaseStore(leaseCollection),
-		dispatchStore:    store.NewDispatchTaskStore(file.NewCollection(distributedDir)),
-		queueStore:       store.NewQueueStore(file.NewCollection(filepath.Join(tmpDir, "queue"))),
-		procRepository:   newSchedulerTestProcRepository(filepath.Join(tmpDir, "proc"), nil),
+		distributedDir: distributedDir,
+		dagRunRepository: testutil.NewFileDAGRunRepository(filepath.Join(tmpDir, "dag-runs"), persis.DAGRunRepositoryOptions{
+			LatestStatusToday: true,
+			ResumeWatches:     store.NewResumeWatchStore(file.NewCollection(filepath.Join(tmpDir, "resume-watches"))),
+		}),
+		leaseStore:     store.NewDAGRunLeaseStore(leaseCollection),
+		dispatchStore:  store.NewDispatchTaskStore(file.NewCollection(distributedDir)),
+		queueStore:     store.NewQueueStore(file.NewCollection(filepath.Join(tmpDir, "queue"))),
+		procRepository: newSchedulerTestProcRepository(filepath.Join(tmpDir, "proc"), nil),
 	}
 }
 
@@ -212,15 +215,15 @@ func (f *queueFixture) enqueueWithPriority(runID string, priority queuedomain.Qu
 	f.enqueueToQueue(f.dag.Name, runID, priority)
 }
 
-func (f *queueFixture) enqueueRunWithTrigger(runID string, triggerType ir.TriggerType) {
-	f.enqueueToQueueWithTrigger(f.dag.Name, runID, queuedomain.QueuePriorityHigh, triggerType)
+func (f *queueFixture) enqueueRunWithTrigger(runID string, triggerType ir.TriggerType, edits ...func(*ir.DAGRunStatus)) {
+	f.enqueueToQueueWithTrigger(f.dag.Name, runID, queuedomain.QueuePriorityHigh, triggerType, edits...)
 }
 
 func (f *queueFixture) enqueueToQueue(queueName, runID string, priority queuedomain.QueuePriority) {
 	f.enqueueToQueueWithTrigger(queueName, runID, priority, ir.TriggerTypeUnknown)
 }
 
-func (f *queueFixture) enqueueToQueueWithTrigger(queueName, runID string, priority queuedomain.QueuePriority, triggerType ir.TriggerType) {
+func (f *queueFixture) enqueueToQueueWithTrigger(queueName, runID string, priority queuedomain.QueuePriority, triggerType ir.TriggerType, edits ...func(*ir.DAGRunStatus)) {
 	run, err := f.dagRunRepository.CreateAttempt(f.ctx, f.dag, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(f.t, err)
 	require.NoError(f.t, run.Open(f.ctx))
@@ -228,6 +231,9 @@ func (f *queueFixture) enqueueToQueueWithTrigger(queueName, runID string, priori
 	st.Status, st.DAGRunID = ir.Queued, runID
 	st.AttemptID = run.ID()
 	st.TriggerType = triggerType
+	for _, edit := range edits {
+		edit(&st)
+	}
 	require.NoError(f.t, run.Write(f.ctx, st))
 	require.NoError(f.t, run.Close(f.ctx))
 	require.NoError(f.t, f.queueStore.Enqueue(f.ctx, queueName, priority, ir.NewDAGRunRef(f.dag.Name, runID)))
@@ -480,7 +486,7 @@ func testLeaseRelease(t *testing.T, pending bool) {
 	}, leaseReleaseMinInterval+time.Second, 10*time.Millisecond, "the next run waited for the periodic pass")
 }
 
-func TestLeaseReleaseWakesBusyProjects(t *testing.T) {
+func TestLeaseReleaseWakesBusyNamespaces(t *testing.T) {
 	t.Parallel()
 	processor := func(busy bool) *QueueProcessor {
 		p := &QueueProcessor{leaseReleaseCh: make(chan struct{}, 1)}
@@ -491,7 +497,7 @@ func TestLeaseReleaseWakesBusyProjects(t *testing.T) {
 	s := &Scheduler{
 		queueProcessor: processor(true),
 		serverQueues:   &serverQueues{processor: processor(true)},
-		units:          &projectUnits{},
+		units:          &namespaceUnits{},
 	}
 	s.units.view.Store(&map[string]*unit{
 		"busy": {scheduler: &Scheduler{queueProcessor: busy}},
@@ -1473,6 +1479,72 @@ func TestQueueProcessor_SuspendedSchedulerManagedQueuedRunsAreAbortedAndDequeued
 	}
 }
 
+// A queued run of a DAG disabled since it was queued is aborted and leaves its
+// queue, whatever queued it.
+func TestQueueProcessor_DisabledDAGQueuedRunsAreAborted(t *testing.T) {
+	t.Parallel()
+
+	for _, trigger := range []ir.TriggerType{ir.TriggerTypeManual, ir.TriggerTypeScheduler, ir.TriggerTypeBackfill} {
+		t.Run(trigger.String(), func(t *testing.T) {
+			dagName := "disabled-" + trigger.String() + "-dag"
+			f := newQueueFixture(t).
+				withDAG(dagName, 1).
+				withProcessor(config.Queues{}, WithIsDisabled(func(_ context.Context, snapshot *ir.DAG) bool {
+					return snapshot.Name == dagName
+				})).
+				simulateQueue(1, false)
+
+			f.enqueueRunWithTrigger("run-1", trigger, func(st *ir.DAGRunStatus) {
+				if trigger == ir.TriggerTypeBackfill {
+					st.BackfillID = "bf123456"
+				}
+			})
+			f.processor.ProcessQueueItems(f.ctx, dagName)
+
+			items, err := f.queueStore.List(f.ctx, dagName)
+			require.NoError(t, err)
+			require.Empty(t, items)
+			attempt, err := f.dagRunRepository.FindAttempt(f.ctx, ir.NewDAGRunRef(dagName, "run-1"))
+			require.NoError(t, err)
+			status, err := attempt.ReadStatus(f.ctx)
+			require.NoError(t, err)
+			assert.Equal(t, ir.Aborted, status.Status)
+			assert.Equal(t, disabledQueueDropReason, status.Error)
+		})
+	}
+}
+
+// A run that waits for a person started before its DAG was disabled, so the
+// resume an approval queues for it still starts.
+func TestQueueProcessor_DisabledDAGResumeStarts(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("launches a shell script as the executable")
+	}
+	dir := t.TempDir()
+	launched := filepath.Join(dir, "launched")
+	executable := filepath.Join(dir, "dagu")
+	require.NoError(t, os.WriteFile(executable, fmt.Appendf(nil, "#!/bin/sh\ntouch %q\nexit 1\n", launched), 0o700))
+	dagName := "disabled-resume-dag"
+	f := newQueueFixture(t).
+		withDAG(dagName, 1).
+		withProcessor(config.Queues{}, WithIsDisabled(func(context.Context, *ir.DAG) bool {
+			return true
+		})).
+		simulateQueue(1, false).
+		withExecutable(executable)
+	f.enqueueRunWithTrigger("run-1", ir.TriggerTypeRetry, func(st *ir.DAGRunStatus) {
+		st.Resume = true
+	})
+
+	f.processor.ProcessQueueItems(f.ctx, dagName)
+	select {
+	case <-f.processor.runEndCh:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the resume of a waiting run of a disabled DAG did not start")
+	}
+	assert.FileExists(t, launched)
+}
+
 func TestQueueProcessor_SuspendedCleanupPreservesNewRetry(t *testing.T) {
 	dagName := "suspended-retry-race-dag"
 	f := newQueueFixture(t).withDAG(dagName, 1)
@@ -1701,7 +1773,7 @@ func (m *mockDispatchTaskStore) ListBundleDigests(context.Context) ([]string, er
 	return nil, nil
 }
 
-func (m *mockDispatchTaskStore) CountOutstandingByQueue(ctx context.Context, _ dispatch.ProjectScope, queueName string, claimTimeout time.Duration) (int, error) {
+func (m *mockDispatchTaskStore) CountOutstandingByQueue(ctx context.Context, _ dispatch.NamespaceScope, queueName string, claimTimeout time.Duration) (int, error) {
 	if m.countOutstandingByQueueFunc != nil {
 		return m.countOutstandingByQueueFunc(ctx, queueName, claimTimeout)
 	}
@@ -1719,7 +1791,7 @@ func (m *mockDispatchTaskStore) HasOutstandingAttemptUncached(ctx context.Contex
 	return m.HasOutstandingAttempt(ctx, attemptKey, 0)
 }
 
-func (*mockDispatchTaskStore) ProjectTask(context.Context, string) (*dispatch.DispatchTask, error) {
+func (*mockDispatchTaskStore) NamespaceTask(context.Context, string) (*dispatch.DispatchTask, error) {
 	return nil, nil
 }
 

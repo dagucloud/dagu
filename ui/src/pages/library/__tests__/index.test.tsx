@@ -84,7 +84,7 @@ describe('LibraryPage', () => {
     expect(screen.getByText('steps: invalid')).toBeVisible();
   });
 
-  // No project schedules a library DAG, as dagu validate warns.
+  // No namespace schedules a library DAG, as dagu validate warns.
   it('warns that the schedule of a library DAG never starts a run', () => {
     answer({
       data: {

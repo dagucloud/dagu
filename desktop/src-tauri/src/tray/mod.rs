@@ -207,10 +207,10 @@ pub(crate) fn on_run_event(app: &AppHandle, event: RunEvent) {
         } if shown(app) => {
             api.prevent_exit();
             #[cfg(target_os = "macos")]
-            if let Err(err) = app.set_activation_policy(tauri::ActivationPolicy::Accessory) {
-                eprintln!("Dagu Desktop: cannot hide the Dock icon: {err}");
-            }
+            window::activation::accessory();
         }
+        #[cfg(target_os = "macos")]
+        RunEvent::MainEventsCleared => window::activation::keep(),
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => {
             let app = app.clone();
@@ -355,21 +355,15 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
             t("tray.waitingForApproval"),
             SHOW_ALL_WAITING,
             &view.runs.waiting,
-            true,
         ),
-        (
-            t("tray.failedRuns"),
-            SHOW_ALL_FAILED,
-            &view.runs.failed,
-            false,
-        ),
+        (t("tray.failedRuns"), SHOW_ALL_FAILED, &view.runs.failed),
     ];
-    if runs.iter().any(|(_, _, runs, _)| !runs.is_empty()) {
+    if runs.iter().any(|(_, _, runs)| !runs.is_empty()) {
         separator()?;
     }
-    for (label, show_all, runs, approval) in runs {
+    for (label, show_all, runs) in runs {
         if !runs.is_empty() {
-            add(&runs_menu(app, label, show_all, runs, approval)?)?;
+            add(&runs_menu(app, label, show_all, runs)?)?;
         }
     }
     separator()?;
@@ -406,19 +400,17 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
 }
 
 /// Returns the submenu label of runs, with how many there are. Each item
-/// opens its run, at its approval with approval; show_all is the ID of the
-/// item that opens Dagu when more runs need the user than the submenu
-/// lists.
+/// opens its run; show_all is the ID of the item that opens Dagu when more
+/// runs need the user than the submenu lists.
 fn runs_menu(
     app: &AppHandle,
     label: &str,
     show_all: &str,
     runs: &[Run],
-    approval: bool,
 ) -> tauri::Result<Submenu<Wry>> {
     let submenu = Submenu::new(app, format!("{label} ({})", runs.len()), true)?;
     for run in runs.iter().take(MAX_LISTED_RUNS) {
-        let text = match &run.failed_step {
+        let text = match &run.step {
             Some(step) => format!("{} — {step}", run.name),
             None => run.name.clone(),
         };
@@ -426,7 +418,7 @@ fn runs_menu(
         let text = text.replace('&', "&&");
         submenu.append(&MenuItem::with_id(
             app,
-            run_item(run, approval),
+            run_item(run),
             text,
             true,
             None::<&str>,
@@ -445,13 +437,11 @@ fn runs_menu(
     Ok(submenu)
 }
 
-/// Returns the ID of the item that opens run, at its approval with
-/// approval.
-fn run_item(run: &Run, approval: bool) -> String {
+/// Returns the ID of the item that opens run.
+fn run_item(run: &Run) -> String {
     let target = Target::Run {
         name: run.name.clone(),
         dag_run_id: run.dag_run_id.clone(),
-        approval,
     };
     format!("{RUN_ITEM}{}", target.text())
 }
@@ -682,9 +672,13 @@ fn show_view(app: &AppHandle, view: View) {
             }
             icon.set_icon_templated(Some(icons::tray(paused)?))
         };
-        menu(app, &view, false)
-            .and_then(|menu| icon.set_menu(Some(menu)))
-            .and_then(|()| icon.set_tooltip(Some(tooltip(&view))))
+        let replaced = replace_menu(app, &view);
+        // An open menu keeps what it shows, and a later poll shows view.
+        if let Ok(false) = replaced {
+            return;
+        }
+        replaced
+            .and_then(|_| icon.set_tooltip(Some(tooltip(&view))))
             .and_then(|()| badge(view.paused == Some(true)))
     } else {
         menu(app, &view, true).and_then(|menu| app.set_menu(menu).map(drop))
@@ -694,6 +688,45 @@ fn show_view(app: &AppHandle, view: View) {
         Ok(()) => *tray.view.lock().unwrap() = view,
         Err(err) => eprintln!("Dagu Desktop: cannot update the menu: {err}"),
     }
+}
+
+/// Gives the tray icon the menu that shows view, and returns whether it
+/// did. It does not while a menu is open: the menu that it replaces closes
+/// as it goes, also when that is the open one.
+fn replace_menu(app: &AppHandle, view: &View) -> tauri::Result<bool> {
+    let (handle, view) = (app.clone(), view.clone());
+    let (sender, replaced) = mpsc::channel();
+    // The main thread handles the clicks that open a menu, so none opens
+    // between the check and the swap.
+    app.run_on_main_thread(move || {
+        let result = match handle.tray_by_id(TRAY) {
+            Some(icon) if !menu_open() => menu(&handle, &view, false)
+                .and_then(|menu| icon.set_menu(Some(menu)))
+                .map(|()| true),
+            _ => Ok(false),
+        };
+        let _ = sender.send(result);
+    })?;
+    replaced
+        .recv()
+        .map_err(|_| tauri::Error::FailedToReceiveMessage)?
+}
+
+/// Reports, on the main thread, whether a menu of the app is open: AppKit
+/// tracks one in the event tracking mode of the run loop, as it does a
+/// drag.
+#[cfg(target_os = "macos")]
+fn menu_open() -> bool {
+    // SAFETY: AppKit, which the app links, defines the constant.
+    let tracking = unsafe { objc2_app_kit::NSEventTrackingRunLoopMode };
+    objc2_foundation::NSRunLoop::currentRunLoop()
+        .currentMode()
+        .is_some_and(|mode| mode.isEqualToString(tracking))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn menu_open() -> bool {
+    false
 }
 
 fn on_menu_event(app: &AppHandle, event: MenuEvent) {
@@ -951,15 +984,14 @@ mod tests {
         let run = Run {
             name: "etl-daily".to_owned(),
             dag_run_id: "019b1f6e-8a2c-7d41".to_owned(),
-            failed_step: Some("load".to_owned()),
+            step: Some("load".to_owned()),
         };
 
         assert_eq!(
-            item_target(&run_item(&run, true)),
+            item_target(&run_item(&run)),
             Some(Target::Run {
                 name: "etl-daily".to_owned(),
                 dag_run_id: "019b1f6e-8a2c-7d41".to_owned(),
-                approval: true,
             })
         );
         assert_eq!(item_target(OPEN), None);

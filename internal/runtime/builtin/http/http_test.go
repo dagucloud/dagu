@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -757,6 +758,16 @@ func TestHTTPExecutor_CmdWithArgsExpansion(t *testing.T) {
 		err = httpExec.Run(context.Background())
 		assert.NoError(t, err)
 	})
+
+	t.Run("TabSeparated", func(t *testing.T) {
+		server := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+			assert.Equal(t, "GET", r.Method)
+			w.WriteHeader(nethttp.StatusOK)
+		}))
+		defer server.Close()
+
+		require.NoError(t, newSilentHTTP(t, "GET\t"+server.URL).Run(context.Background()))
+	})
 }
 
 // A silent success prints only the body; status_code and headers stay in
@@ -828,6 +839,36 @@ func TestHTTPExecutor_JSONOutputFields(t *testing.T) {
 			}
 		})
 	}
+}
+
+// format: json keeps &, < and > of the response body as they are instead of
+// writing them as \u0026, \u003c and \u003e.
+func TestHTTPExecutor_JSONKeepsHTMLCharacters(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, _ *nethttp.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"next":"https://example.test/?a=1&b=2","tag":"<b>"}`))
+	}))
+	defer server.Close()
+
+	step := ir.Step{
+		Commands: []ir.CommandEntry{{Command: "GET", Args: []string{server.URL}}},
+		ExecutorConfig: ir.ExecutorConfig{
+			Type:   "http",
+			Config: map[string]any{"format": "json", "silent": true},
+		},
+	}
+	executor, err := newHTTP(context.Background(), step)
+	require.NoError(t, err)
+
+	out := &testWriter{}
+	executor.SetStdout(out)
+	executor.SetStderr(&testWriter{})
+	require.NoError(t, executor.Run(context.Background()))
+
+	assert.Contains(t, out.String(), `"next": "https://example.test/?a=1&b=2"`)
+	assert.Contains(t, out.String(), `"tag": "<b>"`)
 }
 
 // A 204 or 205 has no message body. format: json succeeds and omits body.
@@ -1094,4 +1135,99 @@ func TestHTTPExecutor_StatusExitCodesValidation(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Canceling the run context or calling Kill ends a request in flight, and
+// a Kill before Run keeps the request from being sent.
+func TestHTTPExecutor_Cancel(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		stop func(exec *http, cancelRun context.CancelFunc) error
+	}{
+		{name: "RunContext", stop: func(_ *http, cancelRun context.CancelFunc) error {
+			cancelRun()
+			return nil
+		}},
+		{name: "Kill", stop: func(exec *http, _ context.CancelFunc) error {
+			return exec.Kill(os.Interrupt)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			arrived := make(chan struct{}, 1)
+			exec := newSilentHTTP(t, "GET "+newHangingServer(t, arrived).URL)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			done := make(chan error, 1)
+			go func() { done <- exec.Run(ctx) }()
+			select {
+			case <-arrived:
+			case err := <-done:
+				t.Fatalf("Run returned before the request arrived: %v", err)
+			}
+			require.NoError(t, tc.stop(exec, cancel))
+
+			select {
+			case err := <-done:
+				require.ErrorIs(t, err, context.Canceled)
+			case <-time.After(5 * time.Second):
+				t.Fatal("Run did not return after the stop")
+			}
+		})
+	}
+
+	t.Run("KillBeforeRun", func(t *testing.T) {
+		t.Parallel()
+
+		arrived := make(chan struct{}, 1)
+		exec := newSilentHTTP(t, "GET "+newHangingServer(t, arrived).URL)
+		require.NoError(t, exec.Kill(os.Interrupt))
+		require.ErrorIs(t, exec.Run(context.Background()), context.Canceled)
+		assert.Empty(t, arrived)
+	})
+}
+
+// newSilentHTTP returns the executor of cmdWithArgs, a "METHOD URL"
+// command, with its output discarded.
+func newSilentHTTP(t *testing.T, cmdWithArgs string) *http {
+	t.Helper()
+	exec, err := newHTTP(context.Background(), ir.Step{
+		Commands:       []ir.CommandEntry{{CmdWithArgs: cmdWithArgs}},
+		ExecutorConfig: ir.ExecutorConfig{Type: executorType, Config: map[string]any{"silent": true}},
+	})
+	require.NoError(t, err)
+	httpExec, ok := exec.(*http)
+	require.True(t, ok)
+	httpExec.SetStdout(io.Discard)
+	httpExec.SetStderr(io.Discard)
+	return httpExec
+}
+
+// newHangingServer returns a server that never answers. Its handler returns
+// once the client drops the request or the test ends, since Close waits for
+// running handlers. Each request is reported on arrived when it is not nil.
+func newHangingServer(t *testing.T, arrived chan<- struct{}) *httptest.Server {
+	t.Helper()
+	release := make(chan struct{})
+	server := httptest.NewServer(nethttp.HandlerFunc(func(_ nethttp.ResponseWriter, r *nethttp.Request) {
+		if arrived != nil {
+			select {
+			case arrived <- struct{}{}:
+			default:
+			}
+		}
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	t.Cleanup(func() {
+		close(release)
+		server.Close()
+	})
+	return server
 }

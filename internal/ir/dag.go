@@ -121,6 +121,9 @@ type DAG struct {
 	// SkipIfSuccessful indicates whether to skip the DAG if it was successful previously.
 	// E.g., when the DAG has already been executed manually before the scheduled time.
 	SkipIfSuccessful bool `json:"skipIfSuccessful,omitempty"`
+	// Disabled is true when the DAG sets disabled: true. It then gets no new
+	// run, not even as a sub-DAG.
+	Disabled bool `json:"disabled,omitempty"`
 	// CatchupWindow is the lookback horizon for missed cron intervals.
 	// If set, enables catch-up on scheduler restart. If omitted, no catch-up.
 	CatchupWindow time.Duration `json:"catchupWindow,omitempty"`
@@ -553,6 +556,12 @@ func (d *DAG) HasApprovalSteps() bool {
 		}
 	}
 	return false
+}
+
+// HasChatSteps reports whether Dagu keeps the conversation of any step of
+// the DAG.
+func (d *DAG) HasChatSteps() bool {
+	return slices.ContainsFunc(d.Steps, Step.HoldsConversation)
 }
 
 // ErrWorkerSelectorApproval is returned when a worker selector is set on a DAG
@@ -1043,6 +1052,18 @@ func (d *DAG) QueuePerRun() bool {
 	return cmnvalue.HasAnyReference(d.Queue)
 }
 
+// ErrDAGDisabled refuses a new run of a DAG that sets disabled: true.
+var ErrDAGDisabled = errors.New("the DAG is disabled")
+
+// DisabledError returns an error wrapping ErrDAGDisabled when the DAG sets
+// disabled: true, and nil otherwise.
+func (d *DAG) DisabledError() error {
+	if d == nil || !d.Disabled {
+		return nil
+	}
+	return fmt.Errorf("%w: %s sets disabled: true", ErrDAGDisabled, d.Name)
+}
+
 // SuspendFlagName returns the filename stem used by the file-based suspend
 // flag system. This intentionally follows DAG file naming, not dag.Name.
 func (d *DAG) SuspendFlagName() string {
@@ -1099,10 +1120,10 @@ type SSHConfig struct {
 	StrictHostKey bool `json:"strictHostKey,omitempty"`
 	// KnownHostFile is the path to the known_hosts file. Defaults to ~/.ssh/known_hosts.
 	KnownHostFile string `json:"knownHostFile,omitempty"`
-	// Shell is the shell to use for remote command execution.
-	// If not specified, commands are executed directly without shell wrapping.
+	// Shell is the command line that starts the remote shell, sent to the
+	// server as written.
 	Shell string `json:"shell,omitempty"`
-	// ShellArgs contains additional arguments that should be passed to the shell executable.
+	// ShellArgs are arguments after Shell, each passed as one argument.
 	ShellArgs []string `json:"shellArgs,omitempty"`
 	// Timeout is the connection timeout duration (e.g., "30s", "1m"). Defaults to 30s.
 	Timeout string `json:"timeout,omitempty"`

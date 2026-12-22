@@ -55,6 +55,9 @@ type SubWorkflowRunnerConfig struct {
 	DAGRunLogDir       string
 	DAGRunArtifactDir  string
 
+	// LocalAddress is Config.LocalAddress for the dispatcher that the factory
+	// opens.
+	LocalAddress func(advertised string) string
 	// Nodes, when set, gives each child run the nodes of its DAG in place of
 	// its parent's.
 	Nodes func(*ir.DAG) (runtime.NodeSelector, runtime.TrustedHostKeys)
@@ -65,9 +68,9 @@ type SubWorkflowRunnerConfig struct {
 	// directories that record a run of it that dag.enqueue admits, in place
 	// of DAGRunRepository, QueueStore, and the DAG-run directories.
 	EnqueueStoresFor func(ctx context.Context, path string) (EnqueueStores, error)
-	// Project is the project whose runs the children that go to workers
+	// Namespace is the namespace whose runs the children that go to workers
 	// are, when the factory opens its own dispatcher.
-	Project dispatch.ProjectScope
+	Namespace dispatch.NamespaceScope
 	// LocalOnly runs every child workflow in this process, never on a
 	// worker.
 	LocalOnly bool
@@ -123,12 +126,12 @@ func newDistributedRunner(cfg SubWorkflowRunnerConfig) (runtimeexec.SubWorkflowR
 	var runnerOpts []subflow.Option
 	if dispatcher == nil {
 		var err error
-		dispatcher, err = NewRuntimeDispatcher(cfg.ServiceRegistry, cfg.PeerConfig, cfg.WorkspaceBundleDir)
+		dispatcher, err = NewRuntimeDispatcher(cfg.ServiceRegistry, cfg.PeerConfig, cfg.WorkspaceBundleDir, cfg.LocalAddress)
 		if err != nil {
 			return nil, err
 		}
 		if client, ok := dispatcher.(Client); ok {
-			dispatcher = InProject(client, cfg.Project)
+			dispatcher = InNamespace(client, cfg.Namespace)
 		}
 	} else {
 		runnerOpts = append(runnerOpts, subflow.WithoutDispatcherCleanup())

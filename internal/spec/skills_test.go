@@ -88,11 +88,11 @@ func TestSkillsComeFromTheDAGsDirectory(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `skill "tone" does not exist`)
 
-	writeSkill(t, dagsDir, "tone", skillFile("tone", "Voice of the project", "Be brief.\n"))
+	writeSkill(t, dagsDir, "tone", skillFile("tone", "Voice of the namespace", "Be brief.\n"))
 	cfg, err := loadSkillDAG(t, "      skills: [tone]\n", spec.WithDAGsDir(dagsDir), spec.WithSourceFile(file))
 	require.NoError(t, err)
 	require.Len(t, cfg.Skills, 1)
-	assert.Equal(t, "Voice of the project", cfg.Skills[0].Description)
+	assert.Equal(t, "Voice of the namespace", cfg.Skills[0].Description)
 }
 
 // writeSkillFiles writes files into the folder of a skill, by path.

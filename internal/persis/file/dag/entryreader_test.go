@@ -364,12 +364,12 @@ func TestRecursiveEntryReaderSkipsDirectories(t *testing.T) {
 // as the scheduler wires the store and the reader.
 func TestRecursiveEntryReaderSkipsNestedRoots(t *testing.T) {
 	tmpDir := t.TempDir()
-	for _, dir := range []string{"team", filepath.Join("nested", "projects")} {
+	for _, dir := range []string{"team", filepath.Join("nested", "namespaces")} {
 		require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, dir), 0750))
 		writeDAGFile(t, filepath.Join(tmpDir, dir), filepath.Base(dir)+".yaml", filepath.Base(dir))
 	}
 
-	skip := []string{filepath.Join(tmpDir, "nested", "projects")}
+	skip := []string{filepath.Join(tmpDir, "nested", "namespaces")}
 	store := newRepository(tmpDir, WithSkipExamples(true), WithRecursiveDiscovery(true), WithSkipRoots(skip))
 	er := NewFileEntryReader(tmpDir, store, true, "", "", SkipRoots(skip))
 	require.NoError(t, er.Init(context.Background()))
@@ -559,10 +559,10 @@ func TestEntryReaderWatchesMixedCaseYAML(t *testing.T) {
 	expect(persis.DAGChangeUpdated, "mixed")
 }
 
-// Readers of two projects' DAG directories share one file watcher, and
+// Readers of two namespaces' DAG directories share one file watcher, and
 // each hears only of the DAGs in its own directory.
 func TestEntryReadersShareOneWatcher(t *testing.T) {
-	projectsDir := t.TempDir()
+	namespacesDir := t.TempDir()
 	// The shared watcher closes its underlying one in the background once
 	// the last reader stops. Windows removes no directory that a watch
 	// still holds, so the test waits for that close before the temp
@@ -579,7 +579,7 @@ func TestEntryReadersShareOneWatcher(t *testing.T) {
 		}
 	})
 	start := func(name string) chan persis.DAGChangeEvent {
-		dir := filepath.Join(projectsDir, name)
+		dir := filepath.Join(namespacesDir, name)
 		require.NoError(t, os.Mkdir(dir, 0o750))
 		events := make(chan persis.DAGChangeEvent, 10)
 		er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "", "", WithWatcher(shared.Watcher))
@@ -595,8 +595,8 @@ func TestEntryReadersShareOneWatcher(t *testing.T) {
 	}
 	weather, sim := start("weather"), start("sim")
 
-	writeDAGFile(t, filepath.Join(projectsDir, "weather"), "forecast.yaml", "forecast")
-	writeDAGFile(t, filepath.Join(projectsDir, "sim"), "model.yaml", "model")
+	writeDAGFile(t, filepath.Join(namespacesDir, "weather"), "forecast.yaml", "forecast")
+	writeDAGFile(t, filepath.Join(namespacesDir, "sim"), "model.yaml", "model")
 	// A create may come with a write, so a DAG may be added and then
 	// updated; neither reader hears of the other's DAG.
 	for events, want := range map[chan persis.DAGChangeEvent]string{weather: "forecast", sim: "model"} {
@@ -1208,6 +1208,58 @@ func TestBaseWatchSymlink(t *testing.T) {
 				expect("replacement")
 				require.NoError(t, os.WriteFile(target, []byte("queue: latest\n"), 0600))
 				expect("latest")
+			}
+		})
+	}
+}
+
+// TestBaseWatchPollsMissedEvent covers a watcher that loses the event of a
+// base config change, as kqueue can when the target of a dangling base
+// symlink is created. The symlink poll still applies the change.
+func TestBaseWatchPollsMissedEvent(t *testing.T) {
+	for _, scope := range []string{"global", "workspace"} {
+		t.Run(scope, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			dir := filepath.Join(root, "dags")
+			require.NoError(t, os.MkdirAll(dir, 0750))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "scheduled.yaml"), []byte("labels: [workspace=ops]\nsteps:\n  - run: echo tick\n"), 0600))
+			base := filepath.Join(root, "config", "base.yaml")
+			global, workspaces := base, ""
+			if scope == "workspace" {
+				global, workspaces = "", filepath.Join(root, "workspaces")
+				base = filepath.Join(workspaces, "ops", "base.yaml")
+			}
+			require.NoError(t, os.MkdirAll(filepath.Dir(base), 0750))
+			target := filepath.Join(root, "shared", "base.yaml")
+			require.NoError(t, os.MkdirAll(filepath.Dir(target), 0750))
+			// Where symlinks are unavailable, the base file itself is created.
+			if err := os.Symlink(target, base); err != nil {
+				if runtime.GOOS != "windows" {
+					require.NoError(t, err)
+				}
+				target = base
+			}
+			repo := newRepository(dir, WithSkipExamples(true), WithBaseConfig(global), WithWorkspaceBaseConfigDir(workspaces))
+			reader := NewFileEntryReader(dir, repo, false, global, workspaces,
+				WithWatcher(newSilentWatcher), withResyncInterval(0), withSymlinkPollInterval(50*time.Millisecond))
+			require.NoError(t, reader.Init(t.Context()))
+			done := make(chan struct{})
+			go func() { defer close(done); reader.Start(t.Context()) }()
+			t.Cleanup(func() { reader.Stop(); <-done })
+			require.NoError(t, os.WriteFile(target, []byte("queue: recovered\n"), 0600))
+			timeout := time.NewTimer(3 * time.Second)
+			defer timeout.Stop()
+			for {
+				select {
+				case event := <-reader.Events():
+					// A poll can also see the file between its truncation and write.
+					if event.Type == persis.DAGChangeUpdated && event.DAG.ProcGroup() == "recovered" {
+						return
+					}
+				case <-timeout.C:
+					t.Fatal("base config change missed by the watcher was not observed")
+				}
 			}
 		})
 	}
@@ -2117,13 +2169,13 @@ func (w *removeHoldingWatcher) Close() error {
 	return nil
 }
 
-// A reader of a project's files that run in place reads them while the
-// project's DAG directory does not exist, and follows the fix of one that
+// A reader of a namespace's files that run in place reads them while the
+// namespace's DAG directory does not exist, and follows the fix of one that
 // failed to load, a change to it, its removal, and its return to its
 // recorded path, as it follows the files of the directory.
 func TestEntryReaderFilesInPlace(t *testing.T) {
 	t.Parallel()
-	l := newProjectLayout(t)
+	l := newNamespaceLayout(t)
 	invoices := filepath.Join(l.dags, "invoices.yaml")
 	require.NoError(t, os.WriteFile(invoices, []byte("steps: [\n"), 0o600))
 	writeDAG(t, filepath.Join(l.dags, "cleanup.yaml"))
@@ -2143,7 +2195,7 @@ func TestEntryReaderFilesInPlace(t *testing.T) {
 	entries := er.Entries()
 	require.Len(t, entries, 1)
 	assert.Equal(t, "invoices", entries[0].DefinitionID)
-	require.NoError(t, os.WriteFile(invoices, []byte("schedule: \"0 1 * * *\"\n"+projectDAG), 0o600))
+	require.NoError(t, os.WriteFile(invoices, []byte("schedule: \"0 1 * * *\"\n"+namespaceDAG), 0o600))
 	expectEvent(t, er.Events(), persis.DAGChangeUpdated, "invoices")
 	require.NoError(t, os.Remove(invoices))
 	expectEvent(t, er.Events(), persis.DAGChangeDeleted, "invoices")

@@ -114,7 +114,7 @@ func TestZombieDetectorDetectAndCleanZombies_StaleEntryRepairsMatchingAttempt(t 
 }
 
 // A detector also cleans up the dead runs of the stores it also checks,
-// such as a project's library stores.
+// such as a namespace's library stores.
 func TestZombieDetectorAlsoCheck(t *testing.T) {
 	t.Parallel()
 

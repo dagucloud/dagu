@@ -102,6 +102,8 @@ type Step struct {
 	ExplicitlyNoDeps bool `json:"-"`
 	// ContinueOn contains the conditions to continue on failure or skipped.
 	ContinueOn ContinueOn `json:"continueOn,omitzero"`
+	// FailOn contains the conditions that fail a step whose command succeeded.
+	FailOn FailOn `json:"failOn,omitzero"`
 	// RetryPolicy contains the retry policy for the step.
 	RetryPolicy RetryPolicy `json:"retryPolicy,omitzero"`
 	// RepeatPolicy contains the repeat policy for the step.
@@ -145,6 +147,16 @@ type Step struct {
 	// Approval configures a human approval gate after step execution.
 	// When set, the step pauses in Waiting state after execution completes.
 	Approval *ApprovalConfig `json:"approval,omitempty"`
+	// Chat makes the step a chat step (RFC 040): after each turn it waits for
+	// a person's message, and it succeeds when a person ends the chat.
+	Chat bool `json:"chat,omitempty"`
+	// AskUser gives the agent of the step the tool ask_user (RFC 040): a
+	// turn that asks waits for the person's answer, and a turn that does
+	// not ends the step.
+	AskUser bool `json:"askUser,omitempty"`
+	// Conversation names the conversation of the root DAG-run that the step
+	// continues (RFC 040), or is empty.
+	Conversation string `json:"conversation,omitempty"`
 	// HumanTask configures a processless step completed by a local operator.
 	HumanTask *HumanTaskConfig `json:"humanTask,omitempty"`
 	// AgentRun is the compiled form of a step that was written as action
@@ -380,6 +392,19 @@ func (s Step) HasDeclaredOutputs() bool {
 	return len(s.Outputs) > 0
 }
 
+// TalksWithPerson reports whether the step can wait for a person between
+// its turns: a chat step or a step with ask_user.
+func (s Step) TalksWithPerson() bool {
+	return s.Chat || s.AskUser
+}
+
+// HoldsConversation reports whether Dagu keeps the conversation of the step
+// across its turns: a step that talks with a person, or one that names a
+// conversation.
+func (s Step) HoldsConversation() bool {
+	return s.TalksWithPerson() || s.Conversation != ""
+}
+
 // HasOutputSchema reports whether the step validates stdout JSON with an output schema.
 func (s Step) HasOutputSchema() bool {
 	return s.OutputSchema != nil
@@ -583,6 +608,14 @@ type ContinueOn struct {
 	ExitCode    []int    `json:"exitCode,omitempty"`    // ExitCode is the list of exit codes to continue to the next step.
 	Output      []string `json:"output,omitempty"`      // Output is the list of output (stdout/stderr) to continue to the next step.
 	MarkSuccess bool     `json:"markSuccess,omitempty"` // MarkSuccess is the flag to mark the step as success when the condition is met.
+}
+
+// FailOn contains the conditions that fail a step whose command succeeded.
+// A step that matches fails as if its command had failed, so retry_policy,
+// continue_on, and handler_on.failure apply to it.
+type FailOn struct {
+	ExitCode []int    `json:"exitCode,omitempty"` // ExitCode lists the exit codes that fail the step; only 0 applies.
+	Output   []string `json:"output,omitempty"`   // Output is the list of output (stdout/stderr) patterns that fail the step.
 }
 
 // ApprovalConfig configures the approval gate for a step.

@@ -180,6 +180,29 @@ func TestAgentRunCodexFailure(t *testing.T) {
 	}
 }
 
+// On a model connection, the relay reads the usage of each answer, under the
+// connection's preset and the model that the answer names, and what codex
+// reports of the same calls does not count again.
+func TestAgentRunCodexRelayUsage(t *testing.T) {
+	t.Parallel()
+	run := newCodexAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "gpt-5", Prompt: "Review."}, nil)
+	answer := `{"model":"gpt-5-2025-08-07","usage":{"input_tokens":30,"output_tokens":4,"total_tokens":34}}`
+	run.answer.Store(&answer)
+	meter := modelusage.NewMeter(nil)
+	env, done := run.start(t, modelusage.WithMeter(run.ctx, meter))
+
+	resp := respond(t, codexRelayOf(t, env), env["MODEL_RELAY_API_KEY"], "gpt-5")
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	run.finish(t, `{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Looks good."}}
+{"type":"turn.completed","usage":{"input_tokens":88,"output_tokens":56}}`, "0")
+	require.NoError(t, <-done)
+	assert.Equal(t, &ir.StepModelUsage{Models: []ir.ModelUsage{{
+		Provider: "custom", Model: "gpt-5-2025-08-07", Calls: 1, InputTokens: 30, OutputTokens: 4,
+	}}}, meter.Snapshot())
+}
+
 // A stop of the step after a turn of codex completed still records the
 // token counts of that turn, and the attempt ends interrupted.
 func TestAgentRunCodexStopKeepsUsage(t *testing.T) {

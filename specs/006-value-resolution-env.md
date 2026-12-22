@@ -213,6 +213,7 @@ Additional Dagu-managed names reserved for specialized run-control surfaces
 include:
 
 - `DAG_WAITING_STEPS`
+- `DAG_FAILED_STEPS`
 - `DAG_PUSHBACK`
 - `DAG_PUSHBACK_ITERATION`
 - `DAG_PUSHBACK_PREVIOUS_STDOUT_FILE`
@@ -234,6 +235,7 @@ Secret-reserved Dagu-managed environment names include every name starting with
 - `DAG_RUN_STEP_STDERR_FILE`
 - `DAG_RUN_STATUS`
 - `DAG_WAITING_STEPS`
+- `DAG_FAILED_STEPS`
 - `DAG_PARAMS_JSON`
 - `DAG_RUN_WORK_DIR`
 - `DAG_RUN_ARTIFACTS_DIR`

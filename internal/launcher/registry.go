@@ -6,7 +6,6 @@ package launcher
 import (
 	"context"
 	"log/slog"
-	"maps"
 	"os"
 	"os/exec"
 	"sync"
@@ -27,14 +26,23 @@ type processRegistryKey struct{}
 // signal_handling.enable_propagation is enabled.
 type ProcessRegistry struct {
 	mu    sync.Mutex
-	procs map[*exec.Cmd]chan struct{}
+	procs map[*exec.Cmd]*trackedProcess
 	done  chan struct{}
-	// idle closes when the last tracked process exits; nil until a caller
+	// idle closes when the last tracked process ends; nil until a caller
 	// waits for that.
 	idle chan struct{}
 	// stopped closes once StopRuns has ended its work; nil before it runs.
 	stopped        chan struct{}
 	forwardSignals bool
+}
+
+// trackedProcess is a subprocess that counts as running until it has exited
+// and its exit handling has ended.
+type trackedProcess struct {
+	// exited reports that the process was reaped, so it takes no signal.
+	exited bool
+	// ended closes once the process has exited and its exit handling ended.
+	ended chan struct{}
 }
 
 // RegistryOption configures a ProcessRegistry.
@@ -49,7 +57,7 @@ func WithoutSignalForwarding() RegistryOption {
 // NewProcessRegistry returns an empty ProcessRegistry, which forwards shutdown
 // signals unless an option says otherwise.
 func NewProcessRegistry(opts ...RegistryOption) *ProcessRegistry {
-	r := &ProcessRegistry{procs: make(map[*exec.Cmd]chan struct{}), forwardSignals: true}
+	r := &ProcessRegistry{procs: make(map[*exec.Cmd]*trackedProcess), forwardSignals: true}
 	for _, opt := range opts {
 		opt(r)
 	}
@@ -178,9 +186,11 @@ func closedChannel() <-chan struct{} {
 }
 
 // startTracked starts cmd and enrolls it before shutdown can take its snapshot.
-// The returned function records process exit. Runs started after the snapshot
-// remain outside the shutdown operation.
-func startTracked(ctx context.Context, cmd *exec.Cmd) (func(), error) {
+// The returned function waits for cmd, then runs onExit, when set, with the
+// result, and returns that result. A tracked cmd counts as running until
+// onExit returns. Runs started after the snapshot remain outside the shutdown
+// operation.
+func startTracked(ctx context.Context, cmd *exec.Cmd) (func(onExit func(error)) error, error) {
 	reg := ProcessRegistryFrom(ctx)
 	if reg != nil {
 		reg.mu.Lock()
@@ -189,28 +199,45 @@ func startTracked(ctx context.Context, cmd *exec.Cmd) (func(), error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	if reg == nil || reg.done != nil {
-		return func() {}, nil
+	var proc *trackedProcess
+	if reg != nil && reg.done == nil {
+		proc = &trackedProcess{ended: make(chan struct{})}
+		reg.procs[cmd] = proc
 	}
-	done := make(chan struct{})
-	reg.procs[cmd] = done
-	return func() {
-		reg.mu.Lock()
-		delete(reg.procs, cmd)
-		close(done)
-		if len(reg.procs) == 0 && reg.idle != nil {
-			close(reg.idle)
-			reg.idle = nil
+	return func(onExit func(error)) error {
+		err := cmd.Wait()
+		if proc != nil {
+			defer reg.untrack(cmd, proc)
+			reg.mu.Lock()
+			proc.exited = true
+			reg.mu.Unlock()
 		}
-		reg.mu.Unlock()
+		if onExit != nil {
+			onExit(err)
+		}
+		return err
 	}, nil
 }
 
+// untrack records that cmd stopped running.
+func (r *ProcessRegistry) untrack(cmd *exec.Cmd, proc *trackedProcess) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.procs, cmd)
+	close(proc.ended)
+	if len(r.procs) == 0 && r.idle != nil {
+		close(r.idle)
+		r.idle = nil
+	}
+}
+
 // Propagate forwards sig to each currently tracked subprocess's process tree.
-// The returned channel closes after all of those processes exit, regardless of
-// context cancellation. Later calls return the same channel without signaling
-// again. Processes registered afterward are excluded. Per-process errors are
-// logged and do not stop propagation to the remaining processes.
+// The returned channel closes after all of those processes stop running,
+// regardless of context cancellation. A process that has exited and still
+// runs its exit handling takes no signal, but is waited for. Later calls
+// return the same channel without signaling again. Processes registered
+// afterward are excluded. Per-process errors are logged and do not stop
+// propagation to the remaining processes.
 func (r *ProcessRegistry) Propagate(ctx context.Context, sig os.Signal) <-chan struct{} {
 	r.mu.Lock()
 	if r.done != nil {
@@ -220,19 +247,26 @@ func (r *ProcessRegistry) Propagate(ctx context.Context, sig os.Signal) <-chan s
 	}
 	done := make(chan struct{})
 	r.done = done
-	procs := maps.Clone(r.procs)
+	var running []*exec.Cmd
+	ended := make([]chan struct{}, 0, len(r.procs))
+	for cmd, proc := range r.procs {
+		if !proc.exited {
+			running = append(running, cmd)
+		}
+		ended = append(ended, proc.ended)
+	}
 	r.mu.Unlock()
 
-	if len(procs) == 0 {
+	if len(ended) == 0 {
 		close(done)
 		return done
 	}
 	intent := cmdutil.TerminationFromSignal(sig)
 	logger.Info(ctx, "Propagating signal to running DAG processes",
 		tag.Signal(intent.SignalName()),
-		slog.Int("processes", len(procs)),
+		slog.Int("processes", len(running)),
 	)
-	for cmd := range procs {
+	for _, cmd := range running {
 		// cmd.Process is immutable after Start; ProcessState is written by
 		// Wait and must not be read here. Processes that exited but are not
 		// yet reaped simply fail with ESRCH, which is logged below.
@@ -248,8 +282,8 @@ func (r *ProcessRegistry) Propagate(ctx context.Context, sig os.Signal) <-chan s
 		}
 	}
 	go func() {
-		for _, exited := range procs {
-			<-exited
+		for _, processEnded := range ended {
+			<-processEnded
 		}
 		close(done)
 	}()

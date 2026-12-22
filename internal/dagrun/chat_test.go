@@ -1,0 +1,112 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package dagrun_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func waitingChatNode(approval *ir.ApprovalConfig) *ir.Node {
+	return &ir.Node{
+		Step:              ir.Step{Name: "plan", Chat: true, Approval: approval},
+		Status:            ir.NodeWaiting,
+		Stdout:            "/logs/plan.out",
+		ApprovalIteration: 1,
+		ModelUsage:        &ir.StepModelUsage{Models: []ir.ModelUsage{{Provider: "openai", Model: "gpt-4o"}}},
+	}
+}
+
+// A message readies the step for the turn that answers it, keeping what the
+// step spent and its push-back state.
+func TestSendChatMessage(t *testing.T) {
+	t.Parallel()
+
+	node := waitingChatNode(nil)
+	message := ir.ChatMessage{Content: "Use the second option.", By: "alice", ByID: "u-1"}
+	require.NoError(t, dagrun.SendChatMessage(node, message))
+
+	assert.Equal(t, ir.NodeNotStarted, node.Status)
+	assert.Equal(t, &message, node.Chat.PendingMessage())
+	assert.Equal(t, 1, node.ApprovalIteration)
+	assert.NotNil(t, node.ModelUsage)
+	assert.False(t, dagrun.ChatWaiting(node))
+
+	// The step does not wait while its turn is pending.
+	require.ErrorIs(t, dagrun.SendChatMessage(node, message), dagrun.ErrChatNotWaiting)
+}
+
+func TestSendChatMessageRefused(t *testing.T) {
+	t.Parallel()
+
+	running := waitingChatNode(nil)
+	running.Status = ir.NodeRunning
+	ended := waitingChatNode(&ir.ApprovalConfig{})
+	require.NoError(t, dagrun.EndChat(ended, "alice", "u-1", time.Now()))
+	gate := waitingChatNode(&ir.ApprovalConfig{})
+	gate.Step.Chat = false
+
+	for _, tc := range []struct {
+		name    string
+		node    *ir.Node
+		content string
+		want    error
+	}{
+		{"during a turn", running, "hi", dagrun.ErrChatNotWaiting},
+		{"after the chat ended", ended, "hi", dagrun.ErrChatNotWaiting},
+		{"not a chat step", gate, "hi", dagrun.ErrNotChatStep},
+		{"empty", waitingChatNode(nil), " \n", dagrun.ErrInvalidChatMessage},
+		{"too large", waitingChatNode(nil), strings.Repeat("x", dagrun.MaxChatMessageSize+1), dagrun.ErrInvalidChatMessage},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := dagrun.SendChatMessage(tc.node, ir.ChatMessage{Content: tc.content})
+			require.ErrorIs(t, err, tc.want)
+		})
+	}
+}
+
+// Ending the chat succeeds the step, or opens its approval gate.
+func TestEndChat(t *testing.T) {
+	t.Parallel()
+
+	at := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+
+	node := waitingChatNode(nil)
+	require.NoError(t, dagrun.EndChat(node, "alice", "u-1", at))
+	assert.Equal(t, ir.NodeSucceeded, node.Status)
+	assert.True(t, node.Chat.Ended())
+	assert.Equal(t, "alice", node.Chat.EndedBy)
+	assert.Equal(t, "u-1", node.Chat.EndedByID)
+	require.ErrorIs(t, dagrun.EndChat(node, "alice", "u-1", at), dagrun.ErrChatNotWaiting)
+
+	gated := waitingChatNode(&ir.ApprovalConfig{})
+	require.NoError(t, dagrun.EndChat(gated, "alice", "u-1", at))
+	assert.Equal(t, ir.NodeWaiting, gated.Status)
+	assert.False(t, dagrun.ChatWaiting(gated))
+}
+
+// An ask_user step that waits on its question takes an answer and an end,
+// as a chat step does. One whose agent ended the conversation and that
+// waits for its approval takes neither.
+func TestAskUserStepActions(t *testing.T) {
+	t.Parallel()
+
+	asking := waitingChatNode(&ir.ApprovalConfig{})
+	asking.Step.Chat, asking.Step.AskUser = false, true
+	require.True(t, dagrun.ChatWaiting(asking))
+	require.NoError(t, dagrun.SendChatMessage(asking, ir.ChatMessage{Content: "Postgres."}))
+
+	ended := waitingChatNode(&ir.ApprovalConfig{})
+	ended.Step.Chat, ended.Step.AskUser = false, true
+	ended.Chat = &ir.NodeChat{EndedAt: "2026-12-20T09:00:00Z"}
+	assert.False(t, dagrun.ChatWaiting(ended))
+	require.ErrorIs(t, dagrun.EndChat(ended, "alice", "u-1", time.Now()), dagrun.ErrChatNotWaiting)
+}

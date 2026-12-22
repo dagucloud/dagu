@@ -1,0 +1,74 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import React from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useNamespaces } from '@/contexts/NamespaceContext';
+import { useSimpleToast } from '@/components/ui/simple-toast';
+import { useI18n } from '@/i18n/I18nProvider';
+import {
+  findNamespace,
+  linkedNamespace,
+  NAMESPACE_PARAM,
+  showsNamespaceResource,
+} from '@/lib/namespace';
+
+/**
+ * Selects the namespace that the URL names with ?namespace=, so that a link to a
+ * page of a namespace opens it there. A namespace the user cannot see leaves the
+ * selection and says so. The URL of a page of one resource of a namespace
+ * names the namespace shown, so that a copied address opens that resource and
+ * not one of the same name in the reader's namespace.
+ */
+export function NamespaceLinkSync(): null {
+  const [searchParams] = useSearchParams();
+  const linked = linkedNamespace(searchParams)?.trim() ?? '';
+  const { enabled, loaded, namespaces, namespace, selectNamespace } =
+    useNamespaces();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { showToast } = useSimpleToast();
+  const { t } = useI18n();
+  // The link handled last, so that each link selects or reports once.
+  const handled = React.useRef('');
+
+  React.useEffect(() => {
+    if (!linked) {
+      handled.current = '';
+      return;
+    }
+    if (!enabled || !loaded || handled.current === linked) return;
+    handled.current = linked;
+    const match = findNamespace(namespaces, linked);
+    if (match) {
+      // Selecting keeps the namespace for the next visit too.
+      selectNamespace(match.name);
+      return;
+    }
+    showToast(t('common.namespaceNotFound', { namespace: linked }), {
+      variant: 'error',
+    });
+  }, [enabled, linked, loaded, namespaces, selectNamespace, showToast, t]);
+
+  // A link's namespace decides, also one the user cannot see: naming another
+  // namespace in its place would point the address at a resource of the same
+  // name there.
+  const unnamed =
+    enabled &&
+    loaded &&
+    !!namespace &&
+    !linked &&
+    showsNamespaceResource(location.pathname, location.search);
+  React.useEffect(() => {
+    if (!unnamed) return;
+    const query = new URLSearchParams(location.search);
+    query.set(NAMESPACE_PARAM, namespace);
+    // The state keeps a page opened over another, as a run over a list.
+    navigate(
+      { pathname: location.pathname, search: `?${query}`, hash: location.hash },
+      { replace: true, state: location.state }
+    );
+  }, [location, navigate, namespace, unnamed]);
+
+  return null;
+}

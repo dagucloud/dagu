@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"reflect"
 	"regexp"
@@ -28,6 +29,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/workpath"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dop251/goja"
 	"github.com/dop251/goja_nodejs/url"
@@ -98,7 +101,7 @@ type scriptInput struct {
 	text *string
 }
 
-func newJS(_ context.Context, step ir.Step) (executor.Executor, error) {
+func newJS(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	if strings.TrimSpace(step.Script) == "" {
 		return nil, errors.New("js: script is required")
 	}
@@ -124,7 +127,8 @@ func newJS(_ context.Context, step ir.Step) (executor.Executor, error) {
 		return nil, err
 	}
 
-	input, err := loadInput(cfg, hasInput, format)
+	workDir := runtime.GetEnv(ctx).WorkingDir
+	input, err := loadInput(workDir, cfg, hasInput, format)
 	if err != nil {
 		return nil, err
 	}
@@ -177,10 +181,15 @@ func resolveTimeout(configured any, stepTimeout time.Duration) (time.Duration, e
 }
 
 func secondsTimeout(seconds float64, configured any) (time.Duration, error) {
-	if seconds <= 0 {
+	scaled := seconds * float64(time.Second)
+	if math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds <= 0 || scaled >= float64(math.MaxInt64) {
 		return 0, fmt.Errorf("js: invalid timeout %v (want seconds or a duration such as 2m)", configured)
 	}
-	return time.Duration(seconds * float64(time.Second)), nil
+	d := time.Duration(scaled)
+	if d <= 0 {
+		return 0, fmt.Errorf("js: invalid timeout %v (want seconds or a duration such as 2m)", configured)
+	}
+	return d, nil
 }
 
 func compileScript(script string) (*goja.Program, error) {
@@ -203,7 +212,7 @@ func validateStep(step ir.Step) error {
 	return nil
 }
 
-func loadInput(cfg jsConfig, hasInput bool, format string) (scriptInput, error) {
+func loadInput(workDir string, cfg jsConfig, hasInput bool, format string) (scriptInput, error) {
 	switch {
 	case hasInput:
 		if text, ok := cfg.Input.(string); ok {
@@ -218,7 +227,7 @@ func loadInput(cfg jsConfig, hasInput bool, format string) (scriptInput, error) 
 		}
 		return scriptInput{json: encoded}, nil
 	case cfg.InputFile != "":
-		path := cfg.InputFile
+		path := workpath.Resolve(workDir, cfg.InputFile)
 		data, err := fileutil.ReadFile(path)
 		if err != nil {
 			return scriptInput{}, fmt.Errorf("js: reading input_file %q: %w", path, err)
@@ -318,7 +327,7 @@ func (e *js) Run(ctx context.Context) error {
 
 	fnValue, err := vm.RunProgram(e.program)
 	if err != nil {
-		return e.classify(ctx, err)
+		return e.classify(ctx, vm, err)
 	}
 	fn, ok := goja.AssertFunction(fnValue)
 	if !ok {
@@ -327,33 +336,39 @@ func (e *js) Run(ctx context.Context) error {
 
 	input, err := e.inputValue(vm, parse)
 	if err != nil {
-		return e.classify(ctx, err)
+		return e.classify(ctx, vm, err)
 	}
 
 	result, err := fn(goja.Undefined(), input)
 	if err != nil {
-		return e.classify(ctx, err)
+		return e.classify(ctx, vm, err)
 	}
-	result, err = e.settle(result)
+	result, err = e.settle(ctx, vm, result)
 	if err != nil {
 		return err
 	}
-	return e.writeResult(vm, stringify, result)
+	return e.writeResult(ctx, vm, stringify, result)
 }
+
+var promiseType = reflect.TypeFor[*goja.Promise]()
 
 // settle unwraps the promise returned by the async wrapper. The microtask
 // queue has already drained, so a promise that is still pending can never
 // resolve.
-func (e *js) settle(value goja.Value) (goja.Value, error) {
-	promise, ok := value.Export().(*goja.Promise)
+func (e *js) settle(ctx context.Context, vm *goja.Runtime, value goja.Value) (goja.Value, error) {
+	obj, ok := value.(*goja.Object)
+	if !ok || obj.ExportType() != promiseType {
+		return value, nil
+	}
+	promise, ok := obj.Export().(*goja.Promise)
 	if !ok {
 		return value, nil
 	}
 	switch promise.State() {
 	case goja.PromiseStateFulfilled:
-		return e.settle(promise.Result())
+		return e.settle(ctx, vm, promise.Result())
 	case goja.PromiseStateRejected:
-		return nil, e.rejection(promise.Result())
+		return nil, e.rejection(ctx, vm, promise.Result())
 	case goja.PromiseStatePending:
 	}
 	return nil, errors.New("js: script returned a promise that never settled; the sandbox has no event loop, so only promises that resolve synchronously are supported")
@@ -375,18 +390,18 @@ func (e *js) inputValue(vm *goja.Runtime, parse goja.Callable) (goja.Value, erro
 // the VM's own JSON.stringify so Date, toJSON, and circular references behave
 // as they do in JavaScript. An undefined result leaves stdout empty and says
 // so on stderr, since a missing return is the usual cause.
-func (e *js) writeResult(vm *goja.Runtime, stringify goja.Callable, value goja.Value) error {
+func (e *js) writeResult(ctx context.Context, vm *goja.Runtime, stringify goja.Callable, value goja.Value) error {
 	if goja.IsUndefined(value) {
 		_, _ = fmt.Fprintln(e.stderr, undefinedNotice)
 		return nil
 	}
-	if text, ok := value.Export().(string); ok {
-		_, err := fmt.Fprintln(e.stdout, text)
+	if text, ok := value.(goja.String); ok {
+		_, err := fmt.Fprintln(e.stdout, text.String())
 		return err
 	}
 	encoded, err := stringify(goja.Undefined(), value, goja.Null(), vm.ToValue(jsonIndent))
 	if err != nil {
-		return e.classify(context.Background(), err)
+		return e.classify(ctx, vm, err)
 	}
 	if goja.IsUndefined(encoded) {
 		_, _ = fmt.Fprintln(e.stderr, undefinedNotice)
@@ -396,7 +411,7 @@ func (e *js) writeResult(vm *goja.Runtime, stringify goja.Callable, value goja.V
 	return err
 }
 
-func (e *js) classify(ctx context.Context, err error) error {
+func (e *js) classify(ctx context.Context, vm *goja.Runtime, err error) error {
 	if interrupted, ok := errors.AsType[*goja.InterruptedError](err); ok {
 		switch interrupted.Value() {
 		case reasonTimeout:
@@ -415,19 +430,70 @@ func (e *js) classify(ctx context.Context, err error) error {
 	if !ok {
 		return fmt.Errorf("js: %w", err)
 	}
-	return e.rejection(exception.Value())
+	return e.rejection(ctx, vm, exception.Value())
 }
 
 // rejection turns a thrown or rejected value into the step error. Error
 // objects carry their own stack, which names the script line; the adjusted
-// trace goes to stderr and the line goes into the error itself.
-func (e *js) rejection(thrown goja.Value) error {
-	if obj, ok := thrown.(*goja.Object); ok && obj.ClassName() == "Error" {
-		stack := shiftPositions(stackPosition, obj.Get("stack").String())
-		e.writeStack(stack)
-		return fmt.Errorf("js: %s: %s%s", obj.Get("name").String(), obj.Get("message").String(), scriptLocation(stack))
+// trace goes to stderr and the line goes into the error itself. Reading the
+// value can run script code, so an interrupt or a stack overflow there
+// becomes the step error instead.
+func (e *js) rejection(ctx context.Context, vm *goja.Runtime, thrown goja.Value) error {
+	var stepErr error
+	// Runtime.Try re-panics interrupts and stack overflows, while a call
+	// into the VM returns them as errors.
+	describe, _ := goja.AssertFunction(vm.ToValue(func(goja.FunctionCall) goja.Value {
+		stepErr = e.describe(vm, thrown)
+		return goja.Undefined()
+	}))
+	if _, err := describe(goja.Undefined()); err != nil {
+		return e.classify(ctx, vm, err)
 	}
-	return fmt.Errorf("js: %s", thrown.String())
+	return stepErr
+}
+
+func (e *js) describe(vm *goja.Runtime, thrown goja.Value) error {
+	if obj, ok := thrown.(*goja.Object); ok && safeClassName(vm, obj) == "Error" {
+		stack := shiftPositions(stackPosition, safeObjectStringProp(vm, obj, "stack", ""))
+		e.writeStack(stack)
+		name := safeObjectStringProp(vm, obj, "name", "Error")
+		message := safeObjectStringProp(vm, obj, "message", "")
+		return fmt.Errorf("js: %s: %s%s", name, message, scriptLocation(stack))
+	}
+	return fmt.Errorf("js: %s", safeValueString(vm, thrown, "[unprintable object]"))
+}
+
+// safeClassName returns an empty name for an object whose class cannot be
+// read, such as a revoked proxy.
+func safeClassName(vm *goja.Runtime, obj *goja.Object) string {
+	var name string
+	_ = vm.Try(func() {
+		name = obj.ClassName()
+	})
+	return name
+}
+
+func safeValueString(vm *goja.Runtime, v goja.Value, fallback string) string {
+	if v == nil {
+		return fallback
+	}
+	var out string
+	if ex := vm.Try(func() {
+		out = v.String()
+	}); ex != nil {
+		return fallback
+	}
+	return out
+}
+
+func safeObjectStringProp(vm *goja.Runtime, obj *goja.Object, prop, fallback string) string {
+	var val goja.Value
+	if ex := vm.Try(func() {
+		val = obj.Get(prop)
+	}); ex != nil || val == nil || goja.IsUndefined(val) {
+		return fallback
+	}
+	return safeValueString(vm, val, fallback)
 }
 
 func (e *js) writeStack(stack string) {
@@ -473,7 +539,7 @@ func installConsole(vm *goja.Runtime, stringify goja.Callable, stderr io.Writer)
 	write := func(call goja.FunctionCall) goja.Value {
 		parts := make([]string, 0, len(call.Arguments))
 		for _, arg := range call.Arguments {
-			parts = append(parts, formatConsoleArg(arg, stringify))
+			parts = append(parts, formatConsoleArg(vm, arg, stringify))
 		}
 		_, _ = fmt.Fprintln(stderr, strings.Join(parts, " "))
 		return goja.Undefined()
@@ -484,13 +550,13 @@ func installConsole(vm *goja.Runtime, stringify goja.Callable, stderr io.Writer)
 	_ = vm.Set("console", console)
 }
 
-func formatConsoleArg(arg goja.Value, stringify goja.Callable) string {
-	if _, ok := arg.Export().(string); ok {
-		return arg.String()
+func formatConsoleArg(vm *goja.Runtime, arg goja.Value, stringify goja.Callable) string {
+	if text, ok := arg.(goja.String); ok {
+		return text.String()
 	}
 	encoded, err := stringify(goja.Undefined(), arg)
 	if err != nil || goja.IsUndefined(encoded) {
-		return arg.String()
+		return safeValueString(vm, arg, "[unprintable object]")
 	}
 	return encoded.String()
 }

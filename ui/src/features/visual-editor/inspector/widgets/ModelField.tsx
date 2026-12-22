@@ -230,7 +230,7 @@ export function ModelField(props: FieldProps): ReactElement {
   const models = usableChoice(step)?.models ?? [];
   const aliases = usableChoice(step) ? modelAliases(step) : [];
   const placeholder = step.inheritedModel
-    ? ts('Project default model ({model})', { model: step.inheritedModel })
+    ? ts('Namespace default model ({model})', { model: step.inheritedModel })
     : ts('Choose a model');
   const warnings = modelWarnings(step);
   const describedBy = warnings.length > 0 ? warningsId : undefined;

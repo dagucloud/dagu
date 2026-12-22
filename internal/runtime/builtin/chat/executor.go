@@ -35,9 +35,11 @@ import (
 var _ executor.Executor = (*Executor)(nil)
 var _ executor.ChatMessageHandler = (*Executor)(nil)
 var _ executor.PushBackAware = (*Executor)(nil)
+var _ executor.ChatTurnAware = (*Executor)(nil)
 var _ executor.SubRunProvider = (*Executor)(nil)
 var _ executor.ToolDefinitionProvider = (*Executor)(nil)
 var _ executor.SkillDefinitionProvider = (*Executor)(nil)
+var _ executor.QuestionAsker = (*Executor)(nil)
 
 // providerFactory builds a provider for one resolved model configuration.
 type providerFactory func(ctx context.Context, cfg *ir.LLMConfig) (llmpkg.Provider, error)
@@ -87,6 +89,9 @@ type Executor struct {
 	savedMessages     []ir.LLMMessage
 	pushBackInputs    map[string]string
 	pushBackIteration int
+	// chatMessage is the person's message that a turn of a chat step
+	// answers, or nil for a turn on the step's prompt.
+	chatMessage *ir.ChatMessage
 	// filesChars is how many characters of text with.files gave the
 	// conversation, named when a provider refuses the request's length.
 	filesChars int
@@ -106,6 +111,9 @@ type Executor struct {
 	// answer is the output_schema the model answers through the respond
 	// tool, when the step declares one.
 	answer *answerSchema
+	// questions records the calls of ask_user of a step with ask_user, or
+	// is nil.
+	questions *agenttools.Questions
 
 	// retry replaces llmpkg.DefaultLogicalRetryConfig when its MaxAttempts
 	// is set.
@@ -210,6 +218,14 @@ func newChatExecutor(ctx context.Context, step ir.Step) (executor.Executor, erro
 			return nil, reservedToolError()
 		}
 	}
+	if step.AskUser {
+		e.questions = &agenttools.Questions{}
+		registry, err := e.toolRegistry.WithAskUser(ctx, cfg, e.questions)
+		if err != nil {
+			return nil, err
+		}
+		e.toolRegistry = registry
+	}
 
 	if step.HasOutputSchema() {
 		answer, err := newAnswerSchema(step.OutputSchema)
@@ -254,6 +270,18 @@ func (e *Executor) GetMessages() []ir.LLMMessage {
 func (e *Executor) SetPushBackContext(inputs map[string]string, iteration int) {
 	e.pushBackInputs = inputs
 	e.pushBackIteration = iteration
+}
+
+// SetChatMessage makes the turn answer a person's message, which joins the
+// step's messages as written.
+func (e *Executor) SetChatMessage(message ir.ChatMessage) {
+	e.chatMessage = &message
+}
+
+// AskedQuestion implements executor.QuestionAsker: whether the turn called
+// ask_user.
+func (e *Executor) AskedQuestion() bool {
+	return e.questions != nil && e.questions.Asked()
 }
 
 // GetSubRuns returns the collected sub-DAG runs from tool executions.
@@ -309,6 +337,16 @@ func (e *Executor) executionMessages(ctx context.Context) ([]ir.LLMMessage, erro
 	if err != nil {
 		return nil, err
 	}
+	// A message is sent as written: it is not evaluated, so a person cannot
+	// read the run's values through it.
+	if e.chatMessage != nil {
+		turn := append(systemMessages(evaluatedMessages), ir.LLMMessage{
+			Role:     ir.LLMRoleUser,
+			Content:  e.chatMessage.Content,
+			Metadata: &ir.LLMMessageMetadata{SentBy: e.chatMessage.By},
+		})
+		return buildMessageList(turn, e.contextMessages), nil
+	}
 	if e.pushBackIteration == 0 {
 		// A push-back resends the feedback alone: the files' text is already
 		// in the conversation, and their images went with the first request.
@@ -323,6 +361,11 @@ func (e *Executor) executionMessages(ctx context.Context) ([]ir.LLMMessage, erro
 	}
 
 	pushBackMessages := systemMessages(evaluatedMessages)
+	// A step that talks with a person takes its prompt again after a
+	// push-back, with the feedback, in the same messages.
+	if e.step.TalksWithPerson() {
+		pushBackMessages = evaluatedMessages
+	}
 	pushBackMessages = append(pushBackMessages, ir.LLMMessage{
 		Role:    ir.LLMRoleUser,
 		Content: formatPushBackFeedback(e.pushBackInputs, e.pushBackIteration),
@@ -495,6 +538,9 @@ func (e *Executor) Run(ctx context.Context) error {
 		// Reset per-attempt state before each attempt
 		e.collectedSubRuns = nil
 		e.savedMessages = nil
+		if e.questions != nil {
+			e.questions.Reset()
+		}
 
 		logger.Info(ctx, "Attempting LLM request",
 			slog.String("provider", model.Provider),
@@ -737,7 +783,27 @@ func (e *Executor) executeToolStep(
 	}
 
 	e.processToolCalls(ctx, conv, resp)
+	if e.AskedQuestion() {
+		e.endAskingTurn(ctx, cfg, conv, &resp.Usage)
+		return true, nil
+	}
 	return false, nil
+}
+
+// endAskingTurn ends a turn whose model called ask_user, once the calls of
+// its response have their results: the questions are the reply of the turn,
+// which the person answers in the next user message.
+func (e *Executor) endAskingTurn(ctx context.Context, cfg *ir.LLMConfig, conv *conversation, usage *llmpkg.Usage) {
+	question := e.questions.Text()
+	logger.Info(ctx, "LLM asked the person a question; the turn ends")
+	if _, err := fmt.Fprintln(e.stdout, question); err != nil {
+		logger.Error(ctx, "failed to write response", tag.Error(err))
+	}
+	conv.add(ir.LLMMessage{
+		Role:     ir.LLMRoleAssistant,
+		Content:  question,
+		Metadata: e.createResponseMetadata(cfg, usage),
+	}, nil)
 }
 
 func (e *Executor) runStreamForModel(ctx context.Context, provider llmpkg.Provider, req *llmpkg.ChatRequest) (string, *llmpkg.Usage, error) {

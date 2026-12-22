@@ -56,10 +56,10 @@ Rules:
   discovery skips directories whose names start with `.`, the directories
   that `dag_discovery.skip_directories` names, the directories `workspaces`
   and `skills` directly under it (also `Skills` where a file system that
-  ignores case serves it for `skills`), and a nested project DAG directory or
+  ignores case serves it for `skills`), and a nested namespace DAG directory or
   library. A file symbolic link is selected as `dag_discovery.symlinks`
   allows, and a link whose target is gone is judged by where its target path
-  points. The base config of the project whose DAG directory holds a file is
+  points. The base config of the namespace whose DAG directory holds a file is
   not selected. A directory argument may be a symbolic link to a directory.
   A directory or file in it that discovery cannot read is an invalid
   argument.
@@ -92,8 +92,8 @@ Rules:
 - Files are validated in lexicographic order of their paths, with `/` as the
   separator, and then the child DAG files in the order they are found.
 - Every selected file is validated, even after one is invalid.
-- A file in a project's DAG directory is validated with that project's base
-  config, as it runs ([Spec 102](102-projects.md)).
+- A file in a namespace's DAG directory is validated with that namespace's base
+  config, as it runs ([Spec 102](102-namespaces.md)).
 - The command validates the YAML stream and the root fields listed in this spec.
 - The command must not execute steps.
 - The command does not validate behavior owned by later specs except where those specs explicitly extend validation.

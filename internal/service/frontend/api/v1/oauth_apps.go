@@ -17,7 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 )
 
 var errOAuthAppNotFound = &Error{
@@ -229,8 +229,8 @@ func (a *API) DeleteOAuthApp(ctx context.Context, request api.DeleteOAuthAppRequ
 		}
 		return nil, &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: fmt.Sprintf("Shared key %q is in use. Try again", app.Name)}
 	}
-	if errors.Is(err, project.ErrLifecycleBusy) {
-		return nil, projectError(err)
+	if errors.Is(err, namespace.ErrLifecycleBusy) {
+		return nil, namespaceError(err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to delete OAuth app: %w", err)
@@ -273,7 +273,7 @@ func (a *API) requireAppUnused(ctx context.Context, app *connection.App, action 
 
 // requireOAuthAppRead allows those who may change the notification
 // settings, developer or above, and those who manage connections in some
-// workspace, or, while projects are on, in some project.
+// workspace, or, while namespaces are on, in some namespace.
 func (a *API) requireOAuthAppRead(ctx context.Context) error {
 	if a.connectionStore == nil || a.connectEngine == nil {
 		return errConnectionsUnavailable
@@ -282,8 +282,8 @@ func (a *API) requireOAuthAppRead(ctx context.Context) error {
 		return err
 	}
 	user, _ := auth.UserFromContext(ctx)
-	if a.config != nil && a.config.ProjectsEnabled {
-		for _, grant := range user.ProjectGrants {
+	if a.config != nil && a.config.NamespacesEnabled {
+		for _, grant := range user.NamespaceGrants {
 			if grant.Role.CanManageAudit() {
 				return nil
 			}

@@ -400,6 +400,9 @@ func (e *Engine) runLoaded(ctx context.Context, dag *ir.DAG, opts RunOptions) (*
 	if err := dag.Validate(); err != nil {
 		return nil, err
 	}
+	if err := dag.DisabledError(); err != nil {
+		return nil, err
+	}
 	runID := opts.RunID
 	if runID == "" {
 		id, err := ir.NewDAGRunID()
@@ -457,6 +460,10 @@ func (e *Engine) runLocal(ctx context.Context, dag *ir.DAG, runID string, opts R
 	if attempt != nil {
 		attemptID = attempt.ID()
 	}
+	var conversations dagrun.ConversationStore
+	if e.dagRunRepository != nil {
+		conversations = e.dagRunRepository.Conversations()
+	}
 	agentInstance := rtagent.New(
 		runID,
 		dag,
@@ -470,6 +477,7 @@ func (e *Engine) runLocal(ctx context.Context, dag *ir.DAG, runID string, opts R
 			AttemptID:                attemptID,
 			RunStateStore:            runStateStore,
 			StateStore:               e.stateStore,
+			Conversations:            conversations,
 			MaterializationStore:     stores.MaterializationStore,
 			NoReuse:                  opts.NoReuse,
 			SecretStore:              stores.SecretStore,
@@ -737,12 +745,12 @@ func (e *Engine) runtimeStores(ctx context.Context) RuntimeStores {
 		// record no event, as its runs record none.
 		stores.connectionChecker = rtagent.NewStoreConnectionChecker(stores.OpenConnectionStore, stores.ConnectionLocks, stores.ConnectionCatalogLocks, nil)
 	}
-	if e.cfg.ProjectsEnabled {
+	if e.cfg.NamespacesEnabled {
 		if stores.SecretStore != nil {
-			stores.secretResolver = secret.NewProjectReferenceResolver(stores.SecretStore)
+			stores.secretResolver = secret.NewNamespaceReferenceResolver(stores.SecretStore)
 		}
 		if stores.ProfileStore != nil {
-			stores.profileResolver = profile.NewProjectResolver(stores.ProfileStore, stores.SecretStore)
+			stores.profileResolver = profile.NewNamespaceResolver(stores.ProfileStore, stores.SecretStore)
 		}
 	}
 	return stores

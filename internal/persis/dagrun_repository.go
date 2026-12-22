@@ -28,6 +28,9 @@ type DAGRunRepository struct {
 	retentionDays     int
 	removalEnqueuer   DAGRunRemovalEnqueuer
 	ephemeral         DAGRunStore
+	conversations     dagrun.ConversationStore
+	ephemeralConvs    dagrun.ConversationStore
+	resumeWatches     dagrun.ResumeWatchStore
 	slotIndex         SlotIndex
 	calendars         *spec.CalendarSource
 	onRetry           func(context.Context, *ir.DAGRunStatus) error
@@ -55,10 +58,19 @@ func NewDAGRunRepository(store DAGRunStore, workDirs dagrun.WorkDirStore, option
 		retentionDays:     options.RetentionDays,
 		removalEnqueuer:   options.RemovalEnqueuer,
 		ephemeral:         options.EphemeralStore,
+		conversations:     options.Conversations,
+		ephemeralConvs:    options.EphemeralConversations,
+		resumeWatches:     options.ResumeWatches,
 		slotIndex:         options.SlotIndex,
 		calendars:         calendarSource(options.CalendarsDir),
 		onRetry:           options.OnRetry,
 	}
+}
+
+// ResumeWatches returns the store of the watches of the resumes under way, or
+// nil when the repository keeps none.
+func (r *DAGRunRepository) ResumeWatches() dagrun.ResumeWatchStore {
+	return r.resumeWatches
 }
 
 func calendarSource(dir string) *spec.CalendarSource {
@@ -82,6 +94,11 @@ func (r *DAGRunRepository) CreateAttempt(
 	if !options.RootDAGRun.Zero() && options.RootDAGRun.ID == "" {
 		return nil, dagrun.ErrDAGRunIDEmpty
 	}
+	release, err := r.lockNewRoot(ctx, dag, options)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	store, ephemeral, err := r.createStore(ctx, dag, dagRunID, options)
 	if err != nil {
 		return nil, err

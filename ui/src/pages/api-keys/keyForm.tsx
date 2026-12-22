@@ -10,12 +10,12 @@ import {
   WorkspaceAccessEditor,
 } from '@/components/WorkspaceAccessEditor';
 import {
-  hasProjectAccess,
-  ProjectAccessEditor,
-  projectAccessOf,
-  projectAccessPayload,
-  type ProjectAccess,
-} from '@/components/project/ProjectAccessEditor';
+  hasNamespaceAccess,
+  NamespaceAccessEditor,
+  namespaceAccessOf,
+  namespaceAccessPayload,
+  type NamespaceAccess,
+} from '@/components/namespace/NamespaceAccessEditor';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -36,7 +36,7 @@ import {
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useIsAdmin } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useProjects } from '@/contexts/ProjectContext';
+import { useNamespaces } from '@/contexts/NamespaceContext';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { I18nProps } from '@/i18n/I18nProps';
 import { I18nText } from '@/i18n/I18nText';
@@ -47,20 +47,20 @@ import {
 } from '@/features/mcp-clients/mcpSetupPrompt';
 
 type WorkspaceAccess = components['schemas']['WorkspaceAccess'];
-type ProjectGrant = components['schemas']['ProjectGrant'];
+type NamespaceGrant = components['schemas']['NamespaceGrant'];
 
 /** Access as the API returns it for a key or a service account. */
 type SavedAccess = {
   role: UserRole;
   workspaceAccess: WorkspaceAccess;
-  projectGrants?: ProjectGrant[];
+  namespaceGrants?: NamespaceGrant[];
 };
 
-/** The access a form edits, in both of its shapes: projects on and off. */
+/** The access a form edits, in both of its shapes: namespaces on and off. */
 export type AccessDraft = {
   role: UserRole;
   workspaceAccess: WorkspaceAccess;
-  projectAccess: ProjectAccess;
+  namespaceAccess: NamespaceAccess;
 };
 
 export const DEFAULT_SURFACES: APIKeyAllowedSurfaces[] = [
@@ -70,7 +70,7 @@ export const DEFAULT_SURFACES: APIKeyAllowedSurfaces[] = [
 
 /**
  * The draft of saved access, or of new access. A manager who is not an admin
- * gives roles only in the projects they manage, and no server-wide role, as
+ * gives roles only in the namespaces they manage, and no server-wide role, as
  * the server allows.
  */
 export function accessDraftOf(
@@ -81,56 +81,58 @@ export function accessDraftOf(
     return {
       role: saved.role,
       workspaceAccess: normalizeWorkspaceAccess(saved.workspaceAccess),
-      projectAccess: projectAccessOf(
+      namespaceAccess: namespaceAccessOf(
         saved.role,
         saved.workspaceAccess,
-        saved.projectGrants
+        saved.namespaceGrants
       ),
     };
   }
   return {
     role: UserRole.viewer,
     workspaceAccess: defaultWorkspaceAccess(),
-    projectAccess: { role: isAdmin ? UserRole.viewer : null, grants: [] },
+    namespaceAccess: { role: isAdmin ? UserRole.viewer : null, grants: [] },
   };
 }
 
 /**
- * The fields of a create or update request that carry access. While projects
+ * The fields of a create or update request that carry access. While namespaces
  * are on, an update leaves out what the edit left as saved.
  */
 export function accessPayload(
   draft: AccessDraft,
-  projectsOn: boolean,
+  namespacesOn: boolean,
   saved?: SavedAccess
 ) {
-  if (projectsOn) {
-    return projectAccessPayload(draft.projectAccess, saved);
+  if (namespacesOn) {
+    return namespaceAccessPayload(draft.namespaceAccess, saved);
   }
   return {
     role: draft.workspaceAccess.all ? draft.role : UserRole.viewer,
     workspaceAccess: draft.workspaceAccess,
-    projectGrants: undefined,
+    namespaceGrants: undefined,
   };
 }
 
 /** Why the draft cannot be sent, or null when it can. */
 export function accessError(
   draft: AccessDraft,
-  projectsOn: boolean,
+  namespacesOn: boolean,
   needRole: string,
   saved?: SavedAccess
 ): string | null {
-  if (projectsOn) {
+  if (namespacesOn) {
     // An edit that leaves access as saved sends none, so needs no check.
     // Workspace grants the editor does not show stay unless the edit sends
     // workspace access, and they still give a role.
-    const payload = projectAccessPayload(draft.projectAccess, saved);
+    const payload = namespaceAccessPayload(draft.namespaceAccess, saved);
     const keepsWorkspaces =
       !payload.workspaceAccess &&
       (saved?.workspaceAccess.grants.length ?? 0) > 0;
     const changed = Object.keys(payload).length > 0;
-    return changed && !hasProjectAccess(draft.projectAccess) && !keepsWorkspaces
+    return changed &&
+      !hasNamespaceAccess(draft.namespaceAccess) &&
+      !keepsWorkspaces
       ? needRole
       : null;
   }
@@ -140,7 +142,7 @@ export function accessError(
   return null;
 }
 
-/** Edits a role with workspace access, or project roles while projects are on. */
+/** Edits a role with workspace access, or namespace roles while namespaces are on. */
 export function AccessFields({
   value,
   onChange,
@@ -148,19 +150,21 @@ export function AccessFields({
   value: AccessDraft;
   onChange: (next: AccessDraft) => void;
 }) {
-  const projects = useProjects();
+  const namespaces = useNamespaces();
   const isAdmin = useIsAdmin();
   const appBarContext = useContext(AppBarContext);
   const grantable = isAdmin
-    ? projects.projects
-    : projects.projects.filter((project) => project.role === UserRole.manager);
+    ? namespaces.namespaces
+    : namespaces.namespaces.filter(
+        (namespace) => namespace.role === UserRole.manager
+      );
 
-  if (projects.enabled) {
+  if (namespaces.enabled) {
     return (
-      <ProjectAccessEditor
-        value={value.projectAccess}
-        onChange={(projectAccess) => onChange({ ...value, projectAccess })}
-        projects={grantable}
+      <NamespaceAccessEditor
+        value={value.namespaceAccess}
+        onChange={(namespaceAccess) => onChange({ ...value, namespaceAccess })}
+        namespaces={grantable}
         roleDisabled={!isAdmin}
       />
     );

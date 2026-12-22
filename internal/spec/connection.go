@@ -48,6 +48,10 @@ const (
 	// provider: agent.run.<cli> for a built-in CLI, and agent.run.harness
 	// for an entry of harnesses.
 	ConnectionConsumerAgentRun = "agent.run"
+	// ConnectionConsumerChat is a chat step, whose turns a worker reads and
+	// keeps through the coordinator (Spec 114, "Chat steps on workers"). A
+	// DAG uses it with or without a connection.
+	ConnectionConsumerChat = "chat"
 )
 
 // agentRunHarnessConsumer is the consumer of an agent.run step whose
@@ -69,10 +73,12 @@ var connectionStepConsumers = map[string]string{
 // and the consumer of each provider, and serves the MCP gateway through the
 // coordinator, to chat.completion steps and to each CLI that reaches it, so
 // it runs ConnectionConsumerMCPServers and the consumer of each such CLI.
+// It runs the turns of chat steps through the coordinator, so it runs
+// ConnectionConsumerChat.
 func SupportedConnectionConsumers() []string {
 	consumers := []string{
 		ConnectionConsumerAgentRun, agentRunHarnessConsumer, ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP,
-		ConnectionConsumerModel, ConnectionConsumerSecret, ConnectionConsumerMCPServers,
+		ConnectionConsumerModel, ConnectionConsumerSecret, ConnectionConsumerMCPServers, ConnectionConsumerChat,
 	}
 	for _, cli := range agentcli.All() {
 		consumers = append(consumers, agentRunConsumer(agentcli.Provider{Name: cli.Name, CLI: cli}))
@@ -194,7 +200,7 @@ func ChatConnections(step ir.Step) []ChatModelConnection {
 
 // ConnectionConsumers returns the connection consumers that dag and its
 // local DAGs use, sorted and each once. A DAG that declares no connection
-// uses none but the consumers of its agent.run steps.
+// uses none but the consumers of its agent.run and chat steps.
 func ConnectionConsumers(dag *ir.DAG) []string {
 	var consumers []string
 	add := func(consumer string) {
@@ -239,6 +245,9 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 				add(consumer)
 			}
 		})
+		if dag.HasChatSteps() {
+			add(ConnectionConsumerChat)
+		}
 		if slices.ContainsFunc(dag.Secrets, func(sec secretref.Ref) bool { return sec.Provider == secretref.ProviderConnection }) {
 			add(ConnectionConsumerSecret)
 		}
@@ -550,7 +559,7 @@ func missingConnectionModel(name string) error {
 // provider with an adapter, never beside a provider that is a reference,
 // and has a model; the effort is a level that the CLI accepts; and no option
 // or container of the step changes what the connection decides. A custom
-// harness passes connection to its CLI as a flag.
+// harness passes connection to its CLI as a flag in an attempt without args.
 func checkHarnessConnections(ctx stepBuildContext, step *ir.Step) ir.ErrorList {
 	if step.ExecutorConfig.Type != "harness" || step.AgentRun != nil {
 		return nil
@@ -612,6 +621,11 @@ func checkHarnessConnections(ctx stepBuildContext, step *ir.Step) ir.ErrorList {
 		}
 		for _, key := range use.ConflictingOptions(attempt) {
 			add(prefix+key, use.OptionConflict(key))
+		}
+		// A malformed args fails the load elsewhere.
+		args, _ := ir.HarnessArgs(attempt)
+		for _, option := range use.ConflictingArgs(args) {
+			add(prefix+ir.HarnessArgsKey, use.ArgConflict(option))
 		}
 		if inContainer && !containerConflict {
 			containerConflict = true

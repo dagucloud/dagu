@@ -168,7 +168,7 @@ func (a *API) restoreStep(ctx context.Context, root ir.DAGRunRef, childID, stepN
 		if err := queue.CheckRetryable(target); err != nil {
 			return result, retryDisabledError(err)
 		}
-		if err := a.checkServiceRunOfDefinition(ctx, rootDAG, root.ID); err != nil {
+		if err := a.checkNewRunAfter(ctx, rootDAG, rootDAG, root.ID); err != nil {
 			return result, err
 		}
 	}

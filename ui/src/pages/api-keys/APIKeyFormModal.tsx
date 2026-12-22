@@ -6,7 +6,7 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useAuth, useIsAdmin } from '@/contexts/AuthContext';
-import { useProjects } from '@/contexts/ProjectContext';
+import { useNamespaces } from '@/contexts/NamespaceContext';
 import {
   APIKeyAllowedSurfaces,
   APIKeyAttributionClass,
@@ -80,7 +80,7 @@ export function APIKeyFormModal({
   const client = useClient();
   const { t, ts } = useI18n();
   const appBarContext = useContext(AppBarContext);
-  const projects = useProjects();
+  const namespaces = useNamespaces();
   const isAdmin = useIsAdmin();
   const { user } = useAuth();
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
@@ -173,7 +173,7 @@ export function APIKeyFormModal({
 
     const invalid = accessError(
       access,
-      projects.enabled,
+      namespaces.enabled,
       t('common.needRole'),
       apiKey
     );
@@ -207,7 +207,7 @@ export function APIKeyFormModal({
         body: JSON.stringify({
           name,
           description: description || undefined,
-          ...accessPayload(access, projects.enabled, apiKey),
+          ...accessPayload(access, namespaces.enabled, apiKey),
           allowedSurfaces,
           // Only a new key names its class; the server refuses a change.
           attributionClass: isEditing
@@ -405,7 +405,8 @@ export function APIKeyFormModal({
 /**
  * Picks the service account a new key belongs to, listing the enabled
  * accounts the user manages on the selected node, or creates one and picks
- * it.
+ * it. An account that the server configuration manages takes no new key,
+ * so it is not listed.
  */
 function ServiceAccountPicker({
   value,
@@ -435,7 +436,7 @@ function ServiceAccountPicker({
           [
             ...listed,
             ...(prev ?? []).filter((a) => !listed.some((l) => l.id === a.id)),
-          ].filter((a) => !a.disabled)
+          ].filter((a) => !a.disabled && !a.managedBy)
         );
       } else {
         setAccounts((prev) => prev ?? []);

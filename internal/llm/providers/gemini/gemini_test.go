@@ -7,8 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/stretchr/testify/assert"
@@ -770,4 +773,177 @@ func TestStreamResponse_PreservesFinishReason(t *testing.T) {
 	}
 	require.NotNil(t, doneEvent)
 	assert.Equal(t, "MAX_TOKENS", doneEvent.FinishReason)
+}
+
+func TestStreamResponse_PrematureEOF(t *testing.T) {
+	t.Parallel()
+
+	stream := `data: {"candidates":[{"content":{"parts":[{"text":"partial"}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":1,"totalTokenCount":11}}` + "\n\n"
+
+	provider := &Provider{}
+	events := make(chan llm.StreamEvent)
+	go provider.streamResponse(context.Background(), io.NopCloser(strings.NewReader(stream)), events)
+
+	var got []llm.StreamEvent
+	for event := range events {
+		got = append(got, event)
+	}
+
+	require.Len(t, got, 2)
+	assert.Equal(t, "partial", got[0].Delta)
+	assert.True(t, got[1].Done)
+	require.ErrorIs(t, got[1].Error, llm.ErrStreamClosed)
+	assert.True(t, llm.IsRetryable(got[1].Error))
+	require.NotNil(t, got[1].Usage)
+	assert.Equal(t, 10, got[1].Usage.PromptTokens)
+}
+
+func TestStreamResponse_PromptBlocked(t *testing.T) {
+	t.Parallel()
+
+	stream := `data: {"promptFeedback":{"blockReason":"SAFETY"},"usageMetadata":{"promptTokenCount":12,"totalTokenCount":12}}` + "\n\n"
+
+	provider := &Provider{}
+	events := make(chan llm.StreamEvent)
+	go provider.streamResponse(context.Background(), io.NopCloser(strings.NewReader(stream)), events)
+
+	var got []llm.StreamEvent
+	for event := range events {
+		got = append(got, event)
+	}
+
+	require.Len(t, got, 1)
+	assert.True(t, got[0].Done)
+	require.ErrorContains(t, got[0].Error, "blocked: SAFETY")
+	assert.False(t, llm.IsRetryable(got[0].Error))
+	require.NotNil(t, got[0].Usage)
+	assert.Equal(t, 12, got[0].Usage.PromptTokens)
+}
+
+// Integers beyond float64 precision, such as record IDs, must survive reading
+// a tool call and sending it and its result back in the history.
+func TestToolCallArguments_PreserveLargeIntegers(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"get_order","args":{"order_id":1234567890123456789}}}]},"finishReason":"STOP"}]}`)
+	}))
+	defer server.Close()
+
+	provider, err := New(llm.Config{APIKey: "test-key", BaseURL: server.URL})
+	require.NoError(t, err)
+
+	req := &llm.ChatRequest{
+		Model:    "gemini-2.5-flash",
+		Messages: []llm.Message{{Role: llm.RoleUser, Content: "look up the order"}},
+	}
+	resp, err := provider.Chat(context.Background(), req)
+	require.NoError(t, err)
+	require.Len(t, resp.ToolCalls, 1)
+	assert.Equal(t, `{"order_id":1234567890123456789}`, resp.ToolCalls[0].Function.Arguments)
+
+	// Without ProviderState, the history is rebuilt from the tool calls.
+	req.Messages = append(req.Messages,
+		llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{
+			ID: "call_0", Type: "function",
+			Function: llm.ToolCallFunction{Name: "get_order", Arguments: `{"order_id":9007199254740993}`},
+		}}},
+		llm.Message{Role: llm.RoleTool, ToolCallID: "call_0", Content: `{"parent_id":9007199254740995}`},
+	)
+	concrete, ok := provider.(*Provider)
+	require.True(t, ok)
+	body, err := concrete.buildRequestBody(req)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), `"order_id":9007199254740993`)
+	assert.Contains(t, string(body), `"parent_id":9007199254740995`)
+}
+
+// A tool result object keeps its values as written, so its invalid UTF-8
+// must still be replaced for the request to stay valid JSON text.
+func TestBuildRequestBody_ToolResultInvalidUTF8(t *testing.T) {
+	t.Parallel()
+
+	provider := &Provider{config: llm.Config{APIKey: "test-key"}}
+	body, err := provider.buildRequestBody(&llm.ChatRequest{
+		Model: "gemini-2.5-flash",
+		Messages: []llm.Message{
+			{Role: llm.RoleUser, Content: "read the file"},
+			{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{
+				{ID: "call_0", Type: "function", Function: llm.ToolCallFunction{Name: "read_file", Arguments: `{}`}},
+			}},
+			{Role: llm.RoleTool, ToolCallID: "call_0", Content: "{\"name\":\"caf\xe9\"}"},
+		},
+	})
+	require.NoError(t, err)
+	assert.True(t, utf8.Valid(body))
+	assert.Contains(t, string(body), "\"name\":\"caf\uFFFD\"")
+}
+
+func TestToolCallsAndResponses_AvoidNullJSONObjects(t *testing.T) {
+	t.Parallel()
+
+	// Gemini may omit "args" on zero-argument function calls.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"get_time"}}]},"finishReason":"STOP"}]}`)
+	}))
+	defer server.Close()
+
+	provider, err := New(llm.Config{APIKey: "test-key", BaseURL: server.URL})
+	require.NoError(t, err)
+
+	resp, err := provider.Chat(context.Background(), &llm.ChatRequest{
+		Model:    "gemini-2.5-flash",
+		Messages: []llm.Message{{Role: llm.RoleUser, Content: "what time is it?"}},
+	})
+	require.NoError(t, err)
+	require.Len(t, resp.ToolCalls, 1)
+	assert.Equal(t, `{}`, resp.ToolCalls[0].Function.Arguments)
+
+	concrete, ok := provider.(*Provider)
+	require.True(t, ok)
+
+	body, err := concrete.buildRequestBody(&llm.ChatRequest{
+		Model: "gemini-2.5-flash",
+		Messages: []llm.Message{
+			{Role: llm.RoleUser, Content: "run tools"},
+			{
+				Role: llm.RoleAssistant,
+				ToolCalls: []llm.ToolCall{
+					{ID: "call_empty", Type: "function", Function: llm.ToolCallFunction{Name: "get_time", Arguments: ""}},
+					{ID: "call_null", Type: "function", Function: llm.ToolCallFunction{Name: "get_date", Arguments: "null"}},
+				},
+			},
+			{Role: llm.RoleTool, ToolCallID: "call_empty", Content: "null"},
+			{Role: llm.RoleTool, ToolCallID: "call_null", Content: `{"ok":true}`},
+		},
+	})
+	require.NoError(t, err)
+
+	var payload struct {
+		Contents []struct {
+			Role  string `json:"role"`
+			Parts []struct {
+				FunctionCall *struct {
+					Name string          `json:"name"`
+					Args json.RawMessage `json:"args"`
+				} `json:"functionCall"`
+				FunctionResponse *struct {
+					Name     string          `json:"name"`
+					Response json.RawMessage `json:"response"`
+				} `json:"functionResponse"`
+			} `json:"parts"`
+		} `json:"contents"`
+	}
+	require.NoError(t, json.Unmarshal(body, &payload))
+	require.Len(t, payload.Contents, 3)
+
+	// Assistant tool calls must send {} instead of null for empty and "null" arguments.
+	require.Len(t, payload.Contents[1].Parts, 2)
+	assert.JSONEq(t, `{}`, string(payload.Contents[1].Parts[0].FunctionCall.Args))
+	assert.JSONEq(t, `{}`, string(payload.Contents[1].Parts[1].FunctionCall.Args))
+
+	// Tool response "null" must stay wrapped in an object rather than becoming JSON null.
+	require.Len(t, payload.Contents[2].Parts, 2)
+	assert.JSONEq(t, `{"result":"null"}`, string(payload.Contents[2].Parts[0].FunctionResponse.Response))
+	assert.JSONEq(t, `{"ok":true}`, string(payload.Contents[2].Parts[1].FunctionResponse.Response))
 }

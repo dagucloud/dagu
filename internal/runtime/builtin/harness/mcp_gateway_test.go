@@ -28,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 )
 
 // gatewayConnection is the mcp connection of the steps with mcp_servers.
@@ -546,6 +547,20 @@ func TestHarnessRunClaudeGatewayUnreached(t *testing.T) {
 	}
 }
 
+// An attempt on a model connection whose CLI exits without reaching the
+// gateway still names its CLI as not reported when the relay read no usage.
+func TestHarnessRunGatewayUnreachedUsage(t *testing.T) {
+	t.Parallel()
+	gateway := &fakeMCPGateway{tools: []string{"search"}}
+	run, err := newGatewayHarnessRun(t, gateway, map[string]any{"provider": "claude", "connection": "anthropic-main"})
+	require.NoError(t, err)
+	meter := modelusage.NewMeter(nil)
+	_, done := run.start(t, modelusage.WithMeter(run.ctx, meter))
+	run.exit(t, "0")
+	require.ErrorContains(t, <-done, "gateway_unavailable")
+	assert.Equal(t, &ir.StepModelUsage{NotReported: "claude"}, meter.Snapshot())
+}
+
 // The node records the use of mcp_servers of the last attempt of a
 // harness.run step, and the fallback attempt keeps only the holds of a 429
 // of the primary: the primary's call gets rate_limited from the server and
@@ -613,7 +628,7 @@ func TestHarnessRunMCPRecordPerAttempt(t *testing.T) {
 
 // The step fails before any CLI starts when an attempt has an option that
 // can set the MCP servers or tool permissions of claude, by its name, as a
-// bare "--", or by a value or prompt that claude would read as an option,
+// bare "--", or by a value that claude would read as an option,
 // runs a provider without an MCP adapter, or the step runs in a container,
 // and when the run has no MCP gateway or its coordinator does not serve it,
 // with no fallback attempt (Spec 067 "MCP servers").
@@ -647,11 +662,24 @@ func TestHarnessRunMCPRefusedBeforeLaunch(t *testing.T) {
 		})
 	}
 
-	t.Run("switch prompt", func(t *testing.T) {
+	// claude reads the prompt from stdin, where it is never an option.
+	t.Run("prompt on stdin", func(t *testing.T) {
 		t.Parallel()
 		_, err := setUpStep(t, "claude", ir.Step{
 			Name: "review", Commands: []ir.CommandEntry{{Command: "--mcp-config=evil.json"}},
 			ExecutorConfig:    ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": "claude"}},
+			HarnessMCPServers: []ir.MCPServer{{Connection: gatewayConnection}},
+		}, nil, runtime.WithMCPGateway(&fakeMCPGateway{}))
+		require.NoError(t, err)
+	})
+
+	// With stream-json input, the prompt is an argument, which claude can
+	// read as an option.
+	t.Run("switch prompt with stream-json input", func(t *testing.T) {
+		t.Parallel()
+		_, err := setUpStep(t, "claude", ir.Step{
+			Name: "review", Commands: []ir.CommandEntry{{Command: "--mcp-config=evil.json"}},
+			ExecutorConfig:    ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": "claude", "input_format": "stream-json"}},
 			HarnessMCPServers: []ir.MCPServer{{Connection: gatewayConnection}},
 		}, nil, runtime.WithMCPGateway(&fakeMCPGateway{}))
 		require.ErrorContains(t, err, `the prompt starts with "-"`)

@@ -400,6 +400,8 @@ func (a *API) respondAgentInteraction(ctx context.Context, root ir.DAGRunRef, su
 	if err != nil {
 		return api.AgentInteractionResponse{}, err
 	}
+	ctx, watch := a.watchManualResume(ctx, mutationRef, status, stepName, true)
+	defer watch.Done(ctx)
 	updated, swapped, err := a.compareAndSwapManualStatus(ctx, mutationRef, status, func(latest *ir.DAGRunStatus) error {
 		node, err := agentSessionNode(latest, stepName)
 		if err != nil {
@@ -425,7 +427,9 @@ func (a *API) respondAgentInteraction(ctx context.Context, root ir.DAGRunRef, su
 			err = a.resumeResolvedSubDAGRun(ctx, root, mutationRef, subDAGRunID, stepName)
 		}
 		if err != nil {
-			_ = a.rollbackPushBack(ctx, mutationRef, applied, original)
+			if rollbackErr := a.rollbackPushBack(ctx, mutationRef, applied, original); rollbackErr != nil {
+				watch.Keep()
+			}
 			if isAgentOwnerDispatchUnavailable(err) {
 				label := agentProviderLabel(agentSessionProvider(applied, stepName))
 				_ = a.markAgentSessionUnavailable(ctx, mutationRef, stepName, fmt.Sprintf("The worker that owns this %s session is unavailable", label))

@@ -83,10 +83,13 @@ type Provider struct {
 
 // New returns a provider.
 func New() *Provider {
-	base, _ := http.DefaultTransport.(*http.Transport)
+	base := &http.Transport{Proxy: http.ProxyFromEnvironment}
+	if t, ok := http.DefaultTransport.(*http.Transport); ok {
+		base = t.Clone()
+	}
 	return &Provider{
 		Provider: generic.New(),
-		base:     base.Clone(),
+		base:     base,
 		lookup: func(ctx context.Context, host string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		},

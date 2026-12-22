@@ -41,10 +41,10 @@ type Context struct {
 	BypassPreconditions bool
 	AttemptID           string
 	WorkerID            string
-	// Project names the run's project while projects are on. It is empty
+	// Namespace names the run's namespace while namespaces are on. It is empty
 	// for a run on a worker.
-	Project string
-	// Library reports that the run is a run of a library DAG of Project.
+	Namespace string
+	// Library reports that the run is a run of a library DAG of Namespace.
 	Library      bool
 	TriggerType  ir.TriggerType
 	TriggerActor string
@@ -75,6 +75,15 @@ type Context struct {
 	CoordinatorCli       dispatch.Dispatcher
 	RunStateStore        runstate.Store
 	StateStore           dagrun.StateStore
+	// Conversations keeps the agent conversations of chat steps (RFC 040),
+	// and RunConversations are those of the root DAG-run of the run. Both
+	// are nil where no chat step runs, such as on a worker. Attempts tells
+	// whether an attempt of a DAG-run of the root DAG-run still runs, and
+	// RunStatuses reads the status of the root DAG-run.
+	Conversations        dagrun.ConversationStore
+	RunConversations     dagrun.RunConversations
+	Attempts             dagrun.AttemptLiveness
+	RunStatuses          dagrun.RunStatuses
 	MaterializationStore build.MaterializationStore
 	DAGRunLogDir         string
 	DAGRunArtifactDir    string
@@ -101,7 +110,7 @@ type Context struct {
 	RunSecrets *RunSecrets
 	// fetchedStep names the step whose fetched secrets the scope holds.
 	fetchedStep string
-	// SkillsDir is the skills directory of the run's project (Spec 096),
+	// SkillsDir is the skills directory of the run's namespace (Spec 096),
 	// from which a step reads its skills. It is empty when the run has none.
 	SkillsDir string
 	// SkillFiles gives the skills of a step in place of SkillsDir. A run on
@@ -302,7 +311,7 @@ type contextOptions struct {
 	workDir            string
 	webhookPayloadFile string
 	artifactDir        string
-	// wikiDir is the wiki directory of the run's project, or empty for the
+	// wikiDir is the wiki directory of the run's namespace, or empty for the
 	// configured one.
 	wikiDir string
 }
@@ -361,22 +370,22 @@ func WithWorkerID(workerID string) ContextOption {
 	}
 }
 
-// WithProject sets the name of the run's project, which every step gets as
-// DAGU_PROJECT.
-func WithProject(name string) ContextOption {
+// WithNamespace sets the name of the run's namespace, which every step gets as
+// DAGU_NAMESPACE.
+func WithNamespace(name string) ContextOption {
 	return func(o *contextOptions) {
-		o.Project = name
+		o.Namespace = name
 	}
 }
 
-// WithLibrary records that the run is a run of a library DAG of its project.
+// WithLibrary records that the run is a run of a library DAG of its namespace.
 func WithLibrary(library bool) ContextOption {
 	return func(o *contextOptions) {
 		o.Library = library
 	}
 }
 
-// WithWikiDir sets the wiki directory of the run's project. Each step gets
+// WithWikiDir sets the wiki directory of the run's namespace. Each step gets
 // its DAG's directory there as DAG_WIKI_DIR, in place of the one under the
 // configured wiki directory. An empty dir keeps the configured one.
 func WithWikiDir(dir string) ContextOption {
@@ -584,6 +593,29 @@ func WithStateStore(store dagrun.StateStore) ContextOption {
 	}
 }
 
+// WithConversations sets the store of the agent conversations, and run,
+// the conversations of the root DAG-run of the run.
+func WithConversations(store dagrun.ConversationStore, run dagrun.RunConversations) ContextOption {
+	return func(o *contextOptions) {
+		o.Conversations, o.RunConversations = store, run
+	}
+}
+
+// WithAttemptLiveness sets what tells whether an attempt of a DAG-run of
+// the root DAG-run still runs.
+func WithAttemptLiveness(attempts dagrun.AttemptLiveness) ContextOption {
+	return func(o *contextOptions) {
+		o.Attempts = attempts
+	}
+}
+
+// WithRunStatuses sets what reads the status of the root DAG-run.
+func WithRunStatuses(statuses dagrun.RunStatuses) ContextOption {
+	return func(o *contextOptions) {
+		o.RunStatuses = statuses
+	}
+}
+
 // WithMaterializationStore sets the build materialization store.
 func WithMaterializationStore(store build.MaterializationStore) ContextOption {
 	return func(o *contextOptions) {
@@ -591,7 +623,7 @@ func WithMaterializationStore(store build.MaterializationStore) ContextOption {
 	}
 }
 
-// NodeSelector finds the project's inventory nodes.
+// NodeSelector finds the namespace's inventory nodes.
 type NodeSelector interface {
 	// Select returns the nodes a selector matches, in name order.
 	Select(ctx context.Context, selector string) ([]inventory.ResolvedNode, error)
@@ -788,7 +820,7 @@ func WithMCPGateway(gateway MCPGateway) ContextOption {
 	}
 }
 
-// WithSkillsDir sets the skills directory of the run's project.
+// WithSkillsDir sets the skills directory of the run's namespace.
 func WithSkillsDir(dir string) ContextOption {
 	return func(o *contextOptions) {
 		o.SkillsDir = dir

@@ -14,7 +14,7 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
@@ -34,11 +34,11 @@ type WorkspaceGrantConfig struct {
 	Role      auth.Role
 }
 
-// ProjectGrantConfig maps a group membership to a role in the project with
+// NamespaceGrantConfig maps a group membership to a role in the namespace with
 // the given name.
-type ProjectGrantConfig struct {
-	Project string
-	Role    auth.Role
+type NamespaceGrantConfig struct {
+	Namespace string
+	Role      auth.Role
 }
 
 // Config defines group-based authorization mapping.
@@ -48,17 +48,17 @@ type Config struct {
 	WorkspaceMappings      map[string][]WorkspaceGrantConfig
 	DefaultWorkspaceAccess string
 	Strict                 bool
-	// Projects turns project mapping on. ProjectMappings and
-	// DefaultProjectAccess then replace WorkspaceMappings and
-	// DefaultWorkspaceAccess, and each Map resolves project names through
-	// Projects. DefaultProjectAccess takes the values of
+	// Namespaces turns namespace mapping on. NamespaceMappings and
+	// DefaultNamespaceAccess then replace WorkspaceMappings and
+	// DefaultWorkspaceAccess, and each Map resolves namespace names through
+	// Namespaces. DefaultNamespaceAccess takes the values of
 	// DefaultWorkspaceAccess.
-	Projects             project.Registry
-	ProjectMappings      map[string][]ProjectGrantConfig
-	DefaultProjectAccess string
-	// DefaultAccessFromWorkspaceKey reports that DefaultProjectAccess was
+	Namespaces             namespace.Registry
+	NamespaceMappings      map[string][]NamespaceGrantConfig
+	DefaultNamespaceAccess string
+	// DefaultAccessFromWorkspaceKey reports that DefaultNamespaceAccess was
 	// read from default_workspace_access, whose "none" kept v2's meaning:
-	// viewer on the default project for a user no mapping matches.
+	// viewer on the default namespace for a user no mapping matches.
 	DefaultAccessFromWorkspaceKey bool
 }
 
@@ -66,13 +66,13 @@ type Config struct {
 type Result struct {
 	Role            auth.Role
 	WorkspaceAccess *auth.WorkspaceAccess
-	// ProjectGrants are the grants the groups give on registered projects,
-	// ordered by project ID. They are empty unless project mapping is on.
-	ProjectGrants []auth.ProjectGrant
-	// UnknownProjects are the sorted names of mapped projects that the
+	// NamespaceGrants are the grants the groups give on registered namespaces,
+	// ordered by namespace ID. They are empty unless namespace mapping is on.
+	NamespaceGrants []auth.NamespaceGrant
+	// UnknownNamespaces are the sorted names of mapped namespaces that the
 	// registry lacks. They give no grant.
-	UnknownProjects []string
-	MatchCount      int
+	UnknownNamespaces []string
+	MatchCount        int
 }
 
 // Mapper is an immutable, compiled group authorization mapper.
@@ -80,16 +80,16 @@ type Mapper struct {
 	defaultRole       auth.Role
 	groupMappings     map[string]auth.Role
 	workspaceMappings map[string][]auth.WorkspaceGrant
-	// workspaceNames reports that the project mappings were read from
+	// workspaceNames reports that the namespace mappings were read from
 	// workspace_mappings, whose names are v2 workspace names.
 	workspaceNames bool
 	// legacyDefault reports that the default access was read from
 	// default_workspace_access.
-	legacyDefault   bool
-	projects        project.Registry
-	projectMappings map[string][]ProjectGrantConfig
-	// defaultAccess is the default workspace access, or the default project
-	// access while project mapping is on.
+	legacyDefault     bool
+	namespaces        namespace.Registry
+	namespaceMappings map[string][]NamespaceGrantConfig
+	// defaultAccess is the default workspace access, or the default namespace
+	// access while namespace mapping is on.
 	defaultAccess string
 	strict        bool
 }
@@ -100,10 +100,10 @@ func New(config Config) (*Mapper, error) {
 		return nil, fmt.Errorf("invalid default role %q", config.DefaultRole)
 	}
 
-	mapper := &Mapper{defaultRole: config.DefaultRole, projects: config.Projects, strict: config.Strict}
+	mapper := &Mapper{defaultRole: config.DefaultRole, namespaces: config.Namespaces, strict: config.Strict}
 	defaultAccess, accessKind := config.DefaultWorkspaceAccess, "workspace"
-	if config.Projects != nil {
-		defaultAccess, accessKind = config.DefaultProjectAccess, "project"
+	if config.Namespaces != nil {
+		defaultAccess, accessKind = config.DefaultNamespaceAccess, "namespace"
 	}
 	if defaultAccess == "" {
 		defaultAccess = DefaultWorkspaceAccessAll
@@ -114,10 +114,10 @@ func New(config Config) (*Mapper, error) {
 	mapper.defaultAccess = defaultAccess
 
 	var err error
-	if config.Projects != nil {
-		mapper.projectMappings, err = compileProjectMappings(config.ProjectMappings)
-		// The workspace keys and the project keys are never both set, so
-		// workspace mappings beside project mapping are their source.
+	if config.Namespaces != nil {
+		mapper.namespaceMappings, err = compileNamespaceMappings(config.NamespaceMappings)
+		// The workspace keys and the namespace keys are never both set, so
+		// workspace mappings beside namespace mapping are their source.
 		mapper.workspaceNames = len(config.WorkspaceMappings) > 0
 		mapper.legacyDefault = config.DefaultAccessFromWorkspaceKey
 	} else {
@@ -177,29 +177,29 @@ func compileWorkspaceMappings(input map[string][]WorkspaceGrantConfig) (map[stri
 	return compiled, nil
 }
 
-func compileProjectMappings(input map[string][]ProjectGrantConfig) (map[string][]ProjectGrantConfig, error) {
-	compiled := make(map[string][]ProjectGrantConfig, len(input))
+func compileNamespaceMappings(input map[string][]NamespaceGrantConfig) (map[string][]NamespaceGrantConfig, error) {
+	compiled := make(map[string][]NamespaceGrantConfig, len(input))
 	for _, group := range slices.Sorted(maps.Keys(input)) {
 		grants := input[group]
 		if strings.TrimSpace(group) == "" {
-			return nil, errors.New("project mapping group must not be blank")
+			return nil, errors.New("namespace mapping group must not be blank")
 		}
 		if len(grants) == 0 {
-			return nil, fmt.Errorf("project mapping for group %q must contain at least one grant", group)
+			return nil, fmt.Errorf("namespace mapping for group %q must contain at least one grant", group)
 		}
 		seen := make(map[string]struct{}, len(grants))
 		for _, grant := range grants {
-			if strings.TrimSpace(grant.Project) == "" {
-				return nil, fmt.Errorf("project mapping for group %q names no project", group)
+			if strings.TrimSpace(grant.Namespace) == "" {
+				return nil, fmt.Errorf("namespace mapping for group %q names no namespace", group)
 			}
-			key := grant.Project
+			key := grant.Namespace
 			if _, ok := seen[key]; ok {
-				return nil, fmt.Errorf("duplicate project %q in mapping for group %q", grant.Project, group)
+				return nil, fmt.Errorf("duplicate namespace %q in mapping for group %q", grant.Namespace, group)
 			}
 			seen[key] = struct{}{}
 			if !grant.Role.Valid() || grant.Role == auth.RoleAdmin {
-				return nil, fmt.Errorf("invalid project mapping for group %q and project %q: role %q is not a role below admin",
-					group, grant.Project, grant.Role)
+				return nil, fmt.Errorf("invalid namespace mapping for group %q and namespace %q: role %q is not a role below admin",
+					group, grant.Namespace, grant.Role)
 			}
 		}
 		compiled[group] = slices.Clone(grants)
@@ -207,14 +207,14 @@ func compileProjectMappings(input map[string][]ProjectGrantConfig) (map[string][
 	return compiled, nil
 }
 
-// Map selects global and workspace authorization for groups. While project
-// mapping is on, it selects project grants in place of workspace access.
+// Map selects global and workspace authorization for groups. While namespace
+// mapping is on, it selects namespace grants in place of workspace access.
 func (m *Mapper) Map(ctx context.Context, groups []string) (Result, error) {
 	var bestGlobal auth.Role
 	mergedGrants := make(map[string]auth.Role)
-	// projectGrants holds the strongest grant on each project name as
+	// namespaceGrants holds the strongest grant on each namespace name as
 	// written. Names that differ in case only meet when they resolve.
-	projectGrants := make(map[string]ProjectGrantConfig)
+	namespaceGrants := make(map[string]NamespaceGrantConfig)
 	matchCount := 0
 
 	for _, group := range groups {
@@ -234,12 +234,12 @@ func (m *Mapper) Map(ctx context.Context, groups []string) (Result, error) {
 				}
 			}
 		}
-		if grants, ok := m.projectMappings[group]; ok {
+		if grants, ok := m.namespaceMappings[group]; ok {
 			matched = true
 			for _, grant := range grants {
-				current, exists := projectGrants[grant.Project]
+				current, exists := namespaceGrants[grant.Namespace]
 				if !exists || grant.Role.Outranks(current.Role) {
-					projectGrants[grant.Project] = grant
+					namespaceGrants[grant.Namespace] = grant
 				}
 			}
 		}
@@ -247,8 +247,8 @@ func (m *Mapper) Map(ctx context.Context, groups []string) (Result, error) {
 			matchCount++
 		}
 	}
-	if m.projects != nil {
-		return m.mapProjects(ctx, bestGlobal, projectGrants, matchCount)
+	if m.namespaces != nil {
+		return m.mapNamespaces(ctx, bestGlobal, namespaceGrants, matchCount)
 	}
 
 	if bestGlobal.Valid() {
@@ -279,34 +279,34 @@ func (m *Mapper) Map(ctx context.Context, groups []string) (Result, error) {
 	return Result{Role: m.defaultRole, WorkspaceAccess: auth.AllWorkspaceAccess(), MatchCount: matchCount}, nil
 }
 
-// mapProjects selects authorization while project mapping is on. A matched
-// global role keeps the project grants, since a user's role in a project is
+// mapNamespaces selects authorization while namespace mapping is on. A matched
+// global role keeps the namespace grants, since a user's role in a namespace is
 // the higher of the two. Without one, the user has no server-wide role:
-// RoleViewer limited to no workspace, which project access reads as no role
+// RoleViewer limited to no workspace, which namespace access reads as no role
 // outside the grants.
-func (m *Mapper) mapProjects(ctx context.Context, bestGlobal auth.Role, named map[string]ProjectGrantConfig, matchCount int) (Result, error) {
+func (m *Mapper) mapNamespaces(ctx context.Context, bestGlobal auth.Role, named map[string]NamespaceGrantConfig, matchCount int) (Result, error) {
 	if !bestGlobal.Valid() && len(named) == 0 && m.strict {
 		return Result{MatchCount: matchCount}, ErrNoMatch
 	}
-	// A grant on the default project that workspace_mappings or
+	// A grant on the default namespace that workspace_mappings or
 	// default_workspace_access gives stands for v2's view of the DAGs
 	// without a workspace.
 	fallback := m.workspaceNames
 	if m.legacyDefault && !bestGlobal.Valid() && len(named) == 0 && m.defaultAccess == DefaultWorkspaceAccessNone {
 		// v2 limited such a user to no workspace, which still showed it
 		// the DAGs without a workspace.
-		named = map[string]ProjectGrantConfig{project.DefaultName: {Project: project.DefaultName, Role: auth.RoleViewer}}
+		named = map[string]NamespaceGrantConfig{namespace.DefaultName: {Namespace: namespace.DefaultName, Role: auth.RoleViewer}}
 		fallback = true
 	}
-	grants, unknown, err := m.resolveProjects(ctx, named, fallback)
+	grants, unknown, err := m.resolveNamespaces(ctx, named, fallback)
 	if err != nil {
 		return Result{}, err
 	}
-	result := Result{ProjectGrants: grants, UnknownProjects: unknown, MatchCount: matchCount}
+	result := Result{NamespaceGrants: grants, UnknownNamespaces: unknown, MatchCount: matchCount}
 	if bestGlobal.Valid() && m.workspaceNames {
 		// v2 applied a matched global role in every workspace in place of
 		// the workspace grants.
-		result.ProjectGrants = nil
+		result.NamespaceGrants = nil
 	}
 	switch {
 	case bestGlobal.Valid():
@@ -319,25 +319,25 @@ func (m *Mapper) mapProjects(ctx context.Context, bestGlobal auth.Role, named ma
 	return result, nil
 }
 
-// resolveProjects returns the grants of named on registered projects, ordered
-// by project ID, and the sorted names of the projects the registry lacks. A
+// resolveNamespaces returns the grants of named on registered namespaces, ordered
+// by namespace ID, and the sorted names of the namespaces the registry lacks. A
 // name read from workspace_mappings is first the exact name of the v2
-// workspace a project was migrated from, so a renamed workspace keeps its
-// groups, and no other project. Any other name is a project's exact name, and else a
-// project's name without regard to case. fallback marks the grant on the
-// default project as auth.ProjectGrant.Fallback.
-func (m *Mapper) resolveProjects(ctx context.Context, named map[string]ProjectGrantConfig, fallback bool) ([]auth.ProjectGrant, []string, error) {
+// workspace a namespace was migrated from, so a renamed workspace keeps its
+// groups, and no other namespace. Any other name is a namespace's exact name, and else a
+// namespace's name without regard to case. fallback marks the grant on the
+// default namespace as auth.NamespaceGrant.Fallback.
+func (m *Mapper) resolveNamespaces(ctx context.Context, named map[string]NamespaceGrantConfig, fallback bool) ([]auth.NamespaceGrant, []string, error) {
 	if len(named) == 0 {
 		return nil, nil, nil
 	}
-	projects, err := m.projects.List(ctx)
+	namespaces, err := m.namespaces.List(ctx)
 	if err != nil {
-		return nil, nil, fmt.Errorf("list projects for group mappings: %w", err)
+		return nil, nil, fmt.Errorf("list namespaces for group mappings: %w", err)
 	}
-	exact := make(map[string]string, len(projects))
-	migrated := make(map[string]string, len(projects))
-	folded := make(map[string]string, len(projects))
-	for _, p := range projects {
+	exact := make(map[string]string, len(namespaces))
+	migrated := make(map[string]string, len(namespaces))
+	folded := make(map[string]string, len(namespaces))
+	for _, p := range namespaces {
 		exact[p.Name] = p.ID
 		folded[strings.ToLower(p.Name)] = p.ID
 		if p.MigratedFrom != "" && m.workspaceNames {
@@ -352,12 +352,12 @@ func (m *Mapper) resolveProjects(ctx context.Context, named map[string]ProjectGr
 			ok bool
 		)
 		switch {
-		case strings.EqualFold(name, project.DefaultName):
-			// The default project is never a migrated workspace's, also
+		case strings.EqualFold(name, namespace.DefaultName):
+			// The default namespace is never a migrated workspace's, also
 			// for a workspace an older release let take its name.
-			id, ok = folded[project.DefaultName]
+			id, ok = folded[namespace.DefaultName]
 		case m.workspaceNames:
-			// A v2 workspace name names only the project made of it.
+			// A v2 workspace name names only the namespace made of it.
 			id, ok = migrated[name]
 		default:
 			if id, ok = exact[name]; !ok {
@@ -365,19 +365,19 @@ func (m *Mapper) resolveProjects(ctx context.Context, named map[string]ProjectGr
 			}
 		}
 		if !ok {
-			unknown = append(unknown, grant.Project)
+			unknown = append(unknown, grant.Namespace)
 			continue
 		}
 		if current, exists := roles[id]; !exists || grant.Role.Outranks(current) {
 			roles[id] = grant.Role
 		}
 	}
-	var grants []auth.ProjectGrant
-	defaultID := folded[project.DefaultName]
+	var grants []auth.NamespaceGrant
+	defaultID := folded[namespace.DefaultName]
 	for id, role := range roles {
-		grants = append(grants, auth.ProjectGrant{ProjectID: id, Role: role, Fallback: fallback && id == defaultID})
+		grants = append(grants, auth.NamespaceGrant{NamespaceID: id, Role: role, Fallback: fallback && id == defaultID})
 	}
-	slices.SortFunc(grants, func(a, b auth.ProjectGrant) int { return strings.Compare(a.ProjectID, b.ProjectID) })
+	slices.SortFunc(grants, func(a, b auth.NamespaceGrant) int { return strings.Compare(a.NamespaceID, b.NamespaceID) })
 	slices.Sort(unknown)
 	return grants, unknown, nil
 }
@@ -401,7 +401,7 @@ func (m *Mapper) MapRole(groups []string) (auth.Role, error) {
 }
 
 // WorkspaceAccessPolicyActive reports whether mapping controls workspace
-// access, or project grants while project mapping is on.
+// access, or namespace grants while namespace mapping is on.
 func (m *Mapper) WorkspaceAccessPolicyActive() bool {
-	return len(m.workspaceMappings) > 0 || len(m.projectMappings) > 0 || m.defaultAccess == DefaultWorkspaceAccessNone
+	return len(m.workspaceMappings) > 0 || len(m.namespaceMappings) > 0 || m.defaultAccess == DefaultWorkspaceAccessNone
 }

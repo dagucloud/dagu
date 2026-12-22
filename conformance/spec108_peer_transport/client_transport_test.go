@@ -54,13 +54,13 @@ func startStartAll(t *testing.T, dagu *harness.Runner, env ...string) startAll {
 	}
 	_, serverPort, _ := net.SplitHostPort(s.server)
 	_, coordinatorPort, _ := net.SplitHostPort(s.coordinator)
+	env = append([]string{"DAGU_COORDINATOR_ADVERTISE=127.0.0.1"}, env...)
 	s.process = dagu.StartWithEnv(append(env, "DAGU_HOME="+s.home),
 		"start-all",
 		"--host=127.0.0.1",
 		"--port="+serverPort,
 		"--dags="+dagu.ProjectPath("."),
 		"--coordinator.host=127.0.0.1",
-		"--coordinator.advertise=127.0.0.1",
 		"--coordinator.port="+coordinatorPort,
 	)
 	waitForOutput(t, s.process, "Starting to serve on coordinator service", "Server is starting")
@@ -202,6 +202,26 @@ func TestStartAllBuiltinTLS(t *testing.T) {
 	_, err := client.GetWorkers(callContext(t), &coordinatorv1.GetWorkersRequest{}, grpc.WaitForReady(true))
 	require.Equal(t, codes.Unauthenticated, status.Code(err), "%v", err)
 	assert.Equal(t, []string{"127.0.0.1 older version"}, services.h2cCallers(t))
+}
+
+// The server and scheduler of start-all, and the runs they launch, reach its
+// coordinator when this host does not resolve the address it advertises to
+// workers. The local run's child goes to the worker (Spec 108 §Local
+// Coordinator).
+func TestStartAllUnresolvableAdvertise(t *testing.T) {
+	t.Parallel()
+	dagu := harness.NewRunner(t)
+	dagu.WriteFile("remote.yaml", "worker_selector:\n  role: remote\nsteps:\n  - run: echo done\n")
+	dagu.WriteFile("parent.yaml", "steps:\n  - action: dag.run\n    with:\n      dag: remote\n")
+	services := startStartAll(t, dagu, "DAGU_COORDINATOR_ADVERTISE=coordinator.invalid")
+	services.startSharedWorker(t, dagu, "remote-worker", services.coordinator, "--worker.labels=role=remote")
+	services.waitForWorker(t, "remote-worker")
+
+	home := []string{"DAGU_HOME=" + services.home}
+	for _, name := range []string{"remote", "parent"} {
+		dagu.RunWithEnv(home, "enqueue", "--run-id="+name+"-run", name+".yaml").ExpectExitCode(0)
+		dagu.WaitForStatus(home, name+"-run", name+".yaml", "Succeeded")
+	}
 }
 
 // Peers on h2c are still served, and the Workers list says why each uses

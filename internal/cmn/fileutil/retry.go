@@ -103,6 +103,13 @@ func RemoveInRoot(root *os.Root, name string) error {
 	return retryWindowsFileOp(func() error { return root.Remove(name) })
 }
 
+// RemoveAllInRoot removes name and everything below it inside root. It
+// refuses a name that leaves root, also through a symbolic link, and
+// retries transient Windows sharing violations.
+func RemoveAllInRoot(root *os.Root, name string) error {
+	return retryWindowsFileOp(func() error { return root.RemoveAll(name) })
+}
+
 // Remove retries transient Windows sharing violations while deleting a file.
 func Remove(path string) error {
 	return retryWindowsFileOp(func() error {

@@ -27,7 +27,8 @@ import (
 // agentRunWithKeys lists the keys of the with of an agent.run step.
 var agentRunWithKeys = []string{
 	"prompt", "system", "provider", "connection", "model", "effort",
-	"dags", "tools", "skills", "max_tool_iterations", "max_tool_calls", mcpServersKey,
+	"dags", "tools", "skills", "max_tool_iterations", "max_tool_calls", mcpServersKey, "session", "session_config",
+	ir.HarnessChatKey, ir.HarnessAskUserKey, ir.HarnessConversationKey,
 }
 
 // agentRunAction is the name of the action.
@@ -154,6 +155,19 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 	}
 	if run.Effort != "" {
 		compiled.With["effort"] = run.Effort
+	}
+	if run.Session != "" {
+		compiled.With["session"] = run.Session
+	}
+	if raw := src.raw["session_config"]; raw != nil {
+		compiled.With["session_config"] = raw
+	}
+	// The build of the harness.run step reads chat, ask_user, and
+	// conversation (takeHarnessChat, takeHarnessConversation).
+	for _, key := range []string{ir.HarnessChatKey, ir.HarnessAskUserKey, ir.HarnessConversationKey} {
+		if raw, present := src.raw[key]; present {
+			compiled.With[key] = raw
+		}
 	}
 	return &compiled, run, nil
 }
@@ -302,6 +316,11 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 		add(err)
 		run.MaxToolCalls = number
 	}
+	run.Session, _, err = src.str("session")
+	add(err)
+	if raw, present := src.raw["session_config"]; present && raw == nil {
+		add(ir.NewValidationError(src.field("session_config"), nil, fmt.Errorf("session_config must be a list of single-key maps, got null")))
+	}
 	add(inheritAgentRunModel(ctx, src, run))
 
 	errs = append(errs, compileAgentRunToolKeys(ctx, src, run, provider)...)
@@ -348,10 +367,16 @@ func compileAgentRunToolKeys(ctx stepBuildContext, src agentRunSource, run *ir.A
 		if err != nil {
 			errs = append(errs, err)
 		}
+		// The tool ask_user has the name of its key.
+		askUser, _ := src.raw[ir.HarnessAskUserKey].(bool)
 		for i, entry := range cli.Tools {
-			if name := entry.ToolName(); slices.Contains(reserved, name) {
+			switch name := entry.ToolName(); {
+			case slices.Contains(reserved, name):
 				errs = append(errs, ir.NewValidationError(src.field(fmt.Sprintf("dags[%d]", i)), nil,
 					fmt.Errorf("the tool name %q is reserved for a tool of the provider %q", name, run.Provider)))
+			case askUser && name == ir.HarnessAskUserKey:
+				errs = append(errs, ir.NewValidationError(src.field(fmt.Sprintf("dags[%d]", i)), nil,
+					fmt.Errorf("the tool name %q is reserved for the question of ask_user", name)))
 			}
 		}
 	}
@@ -520,9 +545,15 @@ var agentRunNeedTable = []agentRunNeed{
 	{"max_tool_iterations", "a turn limit",
 		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.Turns != nil }},
 	{mcpServersKey, "an MCP gateway",
-		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.GatewayMissed != nil }},
+		func(p agentcli.Provider, d *agentcli.Driver) bool {
+			return d != nil && d.GatewayMissed != nil || p.Type() == ir.AgentACP && !p.Definition.IsRemote()
+		}},
+	{"session_config", "an ACP session",
+		func(p agentcli.Provider, _ *agentcli.Driver) bool { return p.Type() == ir.AgentACP }},
 	{outputSchemaKey, "a schema input",
 		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.Schema }},
+	{"session", "an ACP session",
+		func(p agentcli.Provider, _ *agentcli.Driver) bool { return p.Type() == ir.AgentACP }},
 	{"connection", "a model adapter", hasModelAdapter},
 	{"model", "a model adapter", hasModelAdapter},
 	{"effort", "a model adapter", hasModelAdapter},

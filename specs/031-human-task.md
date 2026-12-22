@@ -146,7 +146,7 @@ value:
   `llm`, `messages`, `params`, `routes`, and `value`
 - shell: `shell`, `shell_args`, and `shell_packages`
 - placement: `container` and step-level `worker_selector`
-- lifecycle: `retry_policy`, `repeat_policy`, `timeout_sec`, and
+- lifecycle: `retry_policy`, `repeat_policy`, `timeout_sec`, `fail_on`, and
   `signal_on_stop`
 - iteration: `foreach` and `parallel`
 - approval: `approval`
@@ -562,6 +562,11 @@ records without an identity retain their existing behavior: a missing queue
 file alone does not authorize another admission, because a dispatcher may
 already have consumed it. External deletion or corruption of acknowledged
 queue/status records is not treated as an interrupted publication.
+
+An approval gate and a chat step need no repeated request: a scheduler
+resumes a run whose stored action was never followed by its resume (Spec 114,
+Interrupted resume). When both forms of recovery meet on one run, they finish
+the same admission.
 
 ### Push-Back Command
 

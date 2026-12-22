@@ -4,6 +4,7 @@
 package value
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -46,6 +47,26 @@ func parseJSONValue(ctx context.Context, varName, jsonStr string) (any, bool) {
 		return nil, false
 	}
 	return NormalizeJSONNumbers(raw), true
+}
+
+// DecodeJSONObject decodes data as one JSON object, accepting the same input
+// as json.Unmarshal. Numbers decode to float64, except an integer a float64
+// cannot hold exactly, which stays a json.Number with every digit. JSON null
+// gives a nil map.
+func DecodeJSONObject(data []byte) (map[string]any, error) {
+	// json.Unmarshal checks the syntax and the float64 range of each number,
+	// and reports a failure in its usual form.
+	if err := json.Unmarshal(data, new(map[string]any)); err != nil {
+		return nil, err
+	}
+	var object map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&object); err != nil {
+		return nil, err
+	}
+	NormalizeJSONNumbers(object)
+	return object, nil
 }
 
 // maxExactInt is the largest magnitude a float64 represents without rounding.

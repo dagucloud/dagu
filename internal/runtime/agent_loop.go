@@ -628,7 +628,9 @@ func (r *Runner) persistAgent(ctx context.Context, node *Node, state *agentloop.
 		node.SetAgentState(raw)
 	}
 	node.recordChatMessages(state.Messages())
-	r.saveChatMessages(ctx, node)
+	if err := r.saveChatMessages(ctx, node); err != nil {
+		logger.Warn(ctx, "Failed to write chat messages", tag.Error(err))
+	}
 	r.report(ctx, progressCh, node)
 }
 

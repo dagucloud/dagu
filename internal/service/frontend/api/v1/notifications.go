@@ -308,9 +308,9 @@ func (a *API) DeleteNotificationChannel(ctx context.Context, request api.DeleteN
 	if err := a.requireChannelManagement(ctx); err != nil {
 		return nil, err
 	}
-	err := a.checkProjects(ctx, notificationmodel.ErrChannelInUse, func(ctx context.Context, target *API) error {
+	err := a.checkNamespaces(ctx, notificationmodel.ErrChannelInUse, func(ctx context.Context, target *API) error {
 		if target.notificationService == nil {
-			return errProjectSettingsUnreadable
+			return errNamespaceSettingsUnreadable
 		}
 		return target.notificationService.CheckChannelUnused(ctx, request.ChannelId)
 	})
@@ -510,23 +510,23 @@ func (a *API) requireNotificationManagement(ctx context.Context) error {
 }
 
 // requireChannelManagement guards changing a notification channel or the
-// notification settings. While projects are on, both are server-wide, and
+// notification settings. While namespaces are on, both are server-wide, and
 // only admins change them.
 func (a *API) requireChannelManagement(ctx context.Context) error {
 	if err := a.requireNotificationManagement(ctx); err != nil {
 		return err
 	}
-	if a.config != nil && a.config.ProjectsEnabled {
+	if a.config != nil && a.config.NamespacesEnabled {
 		return a.requireAdmin(ctx)
 	}
 	return nil
 }
 
 // deliveryDetailsVisible reports whether the caller sees how a notification
-// channel or an incident provider delivers. While projects are on, only
+// channel or an incident provider delivers. While namespaces are on, only
 // admins do; other users see its name and type.
 func (a *API) deliveryDetailsVisible(ctx context.Context) bool {
-	return a.config == nil || !a.config.ProjectsEnabled || a.requireAdmin(ctx) == nil
+	return a.config == nil || !a.config.NamespacesEnabled || a.requireAdmin(ctx) == nil
 }
 
 // deliveryErrorsVisible reports whether the caller sees the error of a failed

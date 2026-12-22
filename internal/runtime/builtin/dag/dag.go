@@ -5,7 +5,6 @@ package dag
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
@@ -162,6 +161,7 @@ func (e *dagExecutor) Run(ctx context.Context) error {
 		if hop.RunID != e.runParams.RunID {
 			return errTargetRunMissing(hop.RunID, e.step.Name)
 		}
+		e.runParams.ContinuesRun = path.ContinuesRuns() && !e.runParams.Retried
 		switch path.NextLeaf() {
 		case dagrun.RetryLeafResume, dagrun.RetryLeafRestore:
 			// Executing an existing child run continues it from its checkpoint.
@@ -182,7 +182,7 @@ func (e *dagExecutor) Run(ctx context.Context) error {
 
 	e.setOutputs(declaredChildOutputs(result))
 
-	jsonData, err := json.MarshalIndent(result, "", "  ")
+	jsonData, err := marshalOutput(result)
 	if err != nil {
 		return fmt.Errorf("failed to marshal outputs: %w", execErr)
 	}

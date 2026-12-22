@@ -37,7 +37,7 @@ func (r *DAGRepository) Grep(ctx context.Context, pattern string) ([]*DAGGrepRes
 			issues = append(issues, fmt.Sprintf("read %s failed: %s", id, err))
 			continue
 		}
-		matches, err := textsearch.Grep(definition.Source, fmt.Sprintf("(?i)%s", pattern), textsearch.DefaultGrepOptions)
+		matches, err := textsearch.Grep(definition.Source, dagSearchPattern(pattern), textsearch.DefaultGrepOptions)
 		if errors.Is(err, textsearch.ErrNoMatch) {
 			continue
 		}

@@ -59,6 +59,8 @@ const (
 	CoordinatorService_FetchSkillFiles_FullMethodName             = "/coordinator.v1.CoordinatorService/FetchSkillFiles"
 	CoordinatorService_ListMCPTools_FullMethodName                = "/coordinator.v1.CoordinatorService/ListMCPTools"
 	CoordinatorService_CallMCPTool_FullMethodName                 = "/coordinator.v1.CoordinatorService/CallMCPTool"
+	CoordinatorService_FetchConversation_FullMethodName           = "/coordinator.v1.CoordinatorService/FetchConversation"
+	CoordinatorService_KeepConversationTurn_FullMethodName        = "/coordinator.v1.CoordinatorService/KeepConversationTurn"
 )
 
 // CoordinatorServiceClient is the client API for CoordinatorService service.
@@ -114,7 +116,7 @@ type CoordinatorServiceClient interface {
 	PutState(ctx context.Context, in *PutStateRequest, opts ...grpc.CallOption) (*PutStateResponse, error)
 	// DeleteState removes persistent DAG state.
 	DeleteState(ctx context.Context, in *DeleteStateRequest, opts ...grpc.CallOption) (*DeleteStateResponse, error)
-	// ListState lists persistent DAG state entries by scope, namespace, and key prefix.
+	// ListState lists persistent DAG state entries by scope, store, and key prefix.
 	ListState(ctx context.Context, in *ListStateRequest, opts ...grpc.CallOption) (*ListStateResponse, error)
 	// GetDAG retrieves a DAG definition (raw YAML spec) from the coordinator's DAG store.
 	// Used as a fallback when a worker's local DAG store misses a definition during
@@ -163,7 +165,7 @@ type CoordinatorServiceClient interface {
 	// holds end when it is. It takes the peer token.
 	RemoveWorker(ctx context.Context, in *RemoveWorkerRequest, opts ...grpc.CallOption) (*RemoveWorkerResponse, error)
 	// FetchSkillFiles sends every file of a skill that a step of the caller's
-	// attempt names, as the skills directory of the run's project holds it
+	// attempt names, as the skills directory of the run's namespace holds it
 	// now (Spec 091). It sends no file when the skill has a version that the
 	// request names.
 	FetchSkillFiles(ctx context.Context, in *FetchSkillFilesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SkillFileChunk], error)
@@ -176,6 +178,15 @@ type CoordinatorServiceClient interface {
 	// server and answers the result, with every stored value removed, or
 	// only checks the connection. No message carries a credential.
 	CallMCPTool(ctx context.Context, in *CallMCPToolRequest, opts ...grpc.CallOption) (*CallMCPToolResponse, error)
+	// FetchConversation starts a turn of a conversation of the root DAG-run
+	// of the caller's attempt, or reads the conversation at its head (RFC 040
+	// "Turns"). With files, the chunks hold the files of the head before the
+	// head.
+	FetchConversation(ctx context.Context, in *FetchConversationRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ConversationChunk], error)
+	// KeepConversationTurn keeps the active turn of a conversation of the
+	// root DAG-run of the caller's attempt, with the bytes that the turn
+	// wrote and its record, or releases the turn and keeps nothing.
+	KeepConversationTurn(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[KeepConversationTurnChunk, KeepConversationTurnResponse], error)
 }
 
 type coordinatorServiceClient struct {
@@ -586,6 +597,38 @@ func (c *coordinatorServiceClient) CallMCPTool(ctx context.Context, in *CallMCPT
 	return out, nil
 }
 
+func (c *coordinatorServiceClient) FetchConversation(ctx context.Context, in *FetchConversationRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ConversationChunk], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[6], CoordinatorService_FetchConversation_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[FetchConversationRequest, ConversationChunk]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_FetchConversationClient = grpc.ServerStreamingClient[ConversationChunk]
+
+func (c *coordinatorServiceClient) KeepConversationTurn(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[KeepConversationTurnChunk, KeepConversationTurnResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[7], CoordinatorService_KeepConversationTurn_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[KeepConversationTurnChunk, KeepConversationTurnResponse]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_KeepConversationTurnClient = grpc.ClientStreamingClient[KeepConversationTurnChunk, KeepConversationTurnResponse]
+
 // CoordinatorServiceServer is the server API for CoordinatorService service.
 // All implementations must embed UnimplementedCoordinatorServiceServer
 // for forward compatibility.
@@ -639,7 +682,7 @@ type CoordinatorServiceServer interface {
 	PutState(context.Context, *PutStateRequest) (*PutStateResponse, error)
 	// DeleteState removes persistent DAG state.
 	DeleteState(context.Context, *DeleteStateRequest) (*DeleteStateResponse, error)
-	// ListState lists persistent DAG state entries by scope, namespace, and key prefix.
+	// ListState lists persistent DAG state entries by scope, store, and key prefix.
 	ListState(context.Context, *ListStateRequest) (*ListStateResponse, error)
 	// GetDAG retrieves a DAG definition (raw YAML spec) from the coordinator's DAG store.
 	// Used as a fallback when a worker's local DAG store misses a definition during
@@ -688,7 +731,7 @@ type CoordinatorServiceServer interface {
 	// holds end when it is. It takes the peer token.
 	RemoveWorker(context.Context, *RemoveWorkerRequest) (*RemoveWorkerResponse, error)
 	// FetchSkillFiles sends every file of a skill that a step of the caller's
-	// attempt names, as the skills directory of the run's project holds it
+	// attempt names, as the skills directory of the run's namespace holds it
 	// now (Spec 091). It sends no file when the skill has a version that the
 	// request names.
 	FetchSkillFiles(*FetchSkillFilesRequest, grpc.ServerStreamingServer[SkillFileChunk]) error
@@ -701,6 +744,15 @@ type CoordinatorServiceServer interface {
 	// server and answers the result, with every stored value removed, or
 	// only checks the connection. No message carries a credential.
 	CallMCPTool(context.Context, *CallMCPToolRequest) (*CallMCPToolResponse, error)
+	// FetchConversation starts a turn of a conversation of the root DAG-run
+	// of the caller's attempt, or reads the conversation at its head (RFC 040
+	// "Turns"). With files, the chunks hold the files of the head before the
+	// head.
+	FetchConversation(*FetchConversationRequest, grpc.ServerStreamingServer[ConversationChunk]) error
+	// KeepConversationTurn keeps the active turn of a conversation of the
+	// root DAG-run of the caller's attempt, with the bytes that the turn
+	// wrote and its record, or releases the turn and keeps nothing.
+	KeepConversationTurn(grpc.ClientStreamingServer[KeepConversationTurnChunk, KeepConversationTurnResponse]) error
 	mustEmbedUnimplementedCoordinatorServiceServer()
 }
 
@@ -821,6 +873,12 @@ func (UnimplementedCoordinatorServiceServer) ListMCPTools(context.Context, *List
 }
 func (UnimplementedCoordinatorServiceServer) CallMCPTool(context.Context, *CallMCPToolRequest) (*CallMCPToolResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CallMCPTool not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) FetchConversation(*FetchConversationRequest, grpc.ServerStreamingServer[ConversationChunk]) error {
+	return status.Errorf(codes.Unimplemented, "method FetchConversation not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) KeepConversationTurn(grpc.ClientStreamingServer[KeepConversationTurnChunk, KeepConversationTurnResponse]) error {
+	return status.Errorf(codes.Unimplemented, "method KeepConversationTurn not implemented")
 }
 func (UnimplementedCoordinatorServiceServer) mustEmbedUnimplementedCoordinatorServiceServer() {}
 func (UnimplementedCoordinatorServiceServer) testEmbeddedByValue()                            {}
@@ -1451,6 +1509,24 @@ func _CoordinatorService_CallMCPTool_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CoordinatorService_FetchConversation_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(FetchConversationRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(CoordinatorServiceServer).FetchConversation(m, &grpc.GenericServerStream[FetchConversationRequest, ConversationChunk]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_FetchConversationServer = grpc.ServerStreamingServer[ConversationChunk]
+
+func _CoordinatorService_KeepConversationTurn_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(CoordinatorServiceServer).KeepConversationTurn(&grpc.GenericServerStream[KeepConversationTurnChunk, KeepConversationTurnResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_KeepConversationTurnServer = grpc.ClientStreamingServer[KeepConversationTurnChunk, KeepConversationTurnResponse]
+
 // CoordinatorService_ServiceDesc is the grpc.ServiceDesc for CoordinatorService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1614,6 +1690,16 @@ var CoordinatorService_ServiceDesc = grpc.ServiceDesc{
 			StreamName:    "FetchSkillFiles",
 			Handler:       _CoordinatorService_FetchSkillFiles_Handler,
 			ServerStreams: true,
+		},
+		{
+			StreamName:    "FetchConversation",
+			Handler:       _CoordinatorService_FetchConversation_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "KeepConversationTurn",
+			Handler:       _CoordinatorService_KeepConversationTurn_Handler,
+			ClientStreams: true,
 		},
 	},
 	Metadata: "proto/coordinator/v1/coordinator.proto",

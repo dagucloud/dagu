@@ -10,9 +10,9 @@ import { MemoryRouter } from 'react-router-dom';
 import { SWRConfig } from 'swr';
 import { vi } from 'vitest';
 import {
-  ProjectContext,
-  type ProjectContextValue,
-} from '@/contexts/ProjectContext';
+  NamespaceContext,
+  type NamespaceContextValue,
+} from '@/contexts/NamespaceContext';
 import { NO_CONNECTIONS } from '@/features/dags/components/dag-editor/connectionSchema';
 import { schemaFormTemplates } from '@/features/dags/components/dag-execution/schemaFormTemplates';
 import type {
@@ -30,7 +30,7 @@ import {
 /**
  * Renders an rjsf form with the inspector widgets, fields and templates, in
  * a router for the links of the fields, an empty request cache for their
- * dialogs, and in project while one is given. `onChange` receives the form
+ * dialogs, and in namespace while one is given. `onChange` receives the form
  * data of each change; `setConnections` renders the form again with other
  * connections, and `setFormData` with other data and the next revision, as
  * a change from outside the form, such as undo, does. `useConnections`
@@ -48,20 +48,20 @@ export function renderInspectorForm(
     candidates?: ReferenceCandidate[];
     connections?: EditorConnections;
     useConnections?: () => EditorConnections;
-    project?: string;
+    namespace?: string;
     strict?: boolean;
   } = {}
 ) {
   const onChange = vi.fn();
-  const { project } = options;
-  const projects: ProjectContextValue | null = project
+  const { namespace } = options;
+  const namespaces: NamespaceContextValue | null = namespace
     ? {
         enabled: true,
-        projects: [],
+        namespaces: [],
         loaded: true,
         error: null,
-        project,
-        selectProject: () => undefined,
+        namespace,
+        selectNamespace: () => undefined,
         refresh: () => undefined,
       }
     : null;
@@ -69,10 +69,10 @@ export function renderInspectorForm(
   const wrapper = ({ children }: { children: ReactNode }) => (
     <SWRConfig value={{ provider: () => cache, dedupingInterval: 0 }}>
       <MemoryRouter>
-        {projects ? (
-          <ProjectContext.Provider value={projects}>
+        {namespaces ? (
+          <NamespaceContext.Provider value={namespaces}>
             {children}
-          </ProjectContext.Provider>
+          </NamespaceContext.Provider>
         ) : (
           children
         )}

@@ -5,7 +5,6 @@ package agentcli
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -77,31 +76,20 @@ type Delivery struct {
 // of mcp_servers (Spec 067 "MCP servers").
 type MCPHarness struct {
 	// Refused are the options of the CLI that set its MCP servers or tool
-	// permissions, which mcp_servers decides, each in lower case with no
-	// "-" or "_".
-	Refused []string
+	// permissions, which mcp_servers and ask_user decide.
+	Refused Refusal
 	// Approve returns the arguments that let the CLI call each tool of
 	// gateway without asking.
 	Approve func(gateway Server) []string
 }
 
-// RefusedOptions returns the sorted keys of attempt, an attempt in a
-// harness.run step with mcp_servers, that name a setting of the CLI's MCP
-// servers or tool permissions, or no option at all, as a bare "--" that
-// ends the options does. A key names the option of its flag without leading
-// dashes, an "=" and what follows it, letter case, "-", and "_". An option
-// set to false is refused too.
-func (h *MCPHarness) RefusedOptions(attempt map[string]any) []string {
-	var keys []string
-	for key := range attempt {
-		name, _, _ := strings.Cut(strings.TrimLeft(strings.TrimSpace(key), "-"), "=")
-		name = strings.NewReplacer("-", "", "_", "").Replace(strings.ToLower(name))
-		if name == "" || slices.Contains(h.Refused, name) {
-			keys = append(keys, key)
-		}
+// MCPArgConflict is the option_conflict error of option, an option that
+// Refusal.Args of MCPHarness.Refused returns.
+func MCPArgConflict(option string) error {
+	if isShortOption(option) {
+		return fmt.Errorf("option_conflict: Dagu cannot tell whether the short option %q changes the MCP servers or the tool permissions of the CLI, which mcp_servers and ask_user decide; pass its long form in args", option)
 	}
-	slices.Sort(keys)
-	return keys
+	return ir.HarnessMCPOptionConflict(option)
 }
 
 // HarnessMCP returns how a harness.run attempt of p reaches the MCP gateway
@@ -111,8 +99,11 @@ func (p Provider) HarnessMCP() (*MCPHarness, error) {
 	switch {
 	case def != nil && def.IsRemote():
 		return nil, fmt.Errorf("harness provider %q cannot use mcp_servers: a remote ACP agent cannot reach the MCP gateway; remove mcp_servers, or use %s", p.Name, harnessMCPCLIs())
-	case def != nil && def.Protocol == ir.HarnessProtocolACP,
-		p.CLI != nil && p.CLI.MCP != nil && p.CLI.MCP.Harness == nil:
+	case def != nil && def.Protocol == ir.HarnessProtocolACP:
+		// A local ACP agent takes the gateway in session/new; it has no
+		// option that Dagu must refuse.
+		return &MCPHarness{}, nil
+	case p.CLI != nil && p.CLI.MCP != nil && p.CLI.MCP.Harness == nil:
 		return nil, fmt.Errorf("harness provider %q cannot use mcp_servers in this version of Dagu yet; remove mcp_servers, or use %s", p.Name, harnessMCPCLIs())
 	case p.CLI == nil || p.CLI.MCP == nil:
 		return nil, fmt.Errorf("harness provider %q cannot use mcp_servers: Dagu has no MCP adapter for %s; remove mcp_servers, or use %s", p.Name, p.Name, harnessMCPCLIs())

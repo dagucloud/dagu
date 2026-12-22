@@ -283,6 +283,7 @@ func hasRetryableNode(nodes []*ir.Node) bool {
 // because at least one of its dependencies is a completed human task.
 func hasUnblockedNode(nodes []*ir.Node) bool {
 	byName := nodesByName(nodes)
+	settleNotRouted(byName)
 	for _, node := range nodes {
 		if nodeRunnable(node, byName) && dependsOnCompletedHumanTask(node, byName) {
 			return true
@@ -322,24 +323,77 @@ func hasPendingPushBack(nodes []*ir.Node) bool {
 }
 
 // nodeRunnable reports whether a not-started step will run once resumed
-// because every dependency lets it proceed. Steps with build inputs are
-// excluded because their path-derived producer edges are not stored with the
-// run.
+// because every dependency lets it proceed and routing routes it (Spec 040).
 func nodeRunnable(node *ir.Node, byName map[string]*ir.Node) bool {
-	if node == nil || node.Status != ir.NodeNotStarted || len(node.Step.Inputs) > 0 {
-		return false
-	}
-	for _, name := range node.Step.AllDepends() {
-		if dep := byName[name]; dep == nil || !dependencyAllowsRun(dep) {
-			return false
-		}
-	}
-	return true
+	decided, notRoutedBy := nodeDecided(node, byName)
+	return decided && notRoutedBy == nil
 }
 
+// nodeDecided reports whether the dependencies of a not-started step decide
+// it once resumed, and the routers that will not route it (Spec 040). Steps
+// with build inputs are excluded because their path-derived producer edges
+// are not stored with the run.
+func nodeDecided(node *ir.Node, byName map[string]*ir.Node) (bool, []string) {
+	if node == nil || node.Status != ir.NodeNotStarted || len(node.Step.Inputs) > 0 {
+		return false, nil
+	}
+	names := node.Step.AllDepends()
+	deps := make([]ir.RouteDependency, 0, len(names))
+	for _, name := range names {
+		dep := byName[name]
+		if dep == nil {
+			return false, nil
+		}
+		// A dependency that is not routed leaves the decision to routing.
+		proceeds := dependencyAllowsRun(dep)
+		if !proceeds && len(dep.NotRoutedBy) == 0 {
+			return false, nil
+		}
+		deps = append(deps, ir.RouteDependency{
+			Step:        dep.Step.Name,
+			NotRoutedBy: dep.NotRoutedBy,
+			Proceeds:    proceeds,
+			RoutesStep:  dep.Step.Router.HasTarget(node.Step.Name),
+		})
+	}
+	return true, ir.NotRoutedBy(deps, func(step string) []string {
+		if node := byName[step]; node != nil {
+			return node.Step.AllDepends()
+		}
+		return nil
+	})
+}
+
+// settleNotRouted replaces each not-started step in byName that a resumed
+// attempt skips as not routed with a skipped copy, since skipping it can let
+// a step that joins a picked route run.
+func settleNotRouted(byName map[string]*ir.Node) {
+	for settled := true; settled; {
+		settled = false
+		for name, node := range byName {
+			if decided, routers := nodeDecided(node, byName); decided && routers != nil {
+				skipped := *node
+				skipped.Status = ir.NodeSkipped
+				skipped.NotRoutedBy = routers
+				byName[name] = &skipped
+				settled = true
+			}
+		}
+	}
+}
+
+// dependsOnCompletedHumanTask reports whether a completed human task is a
+// dependency of node, or of a dependency that is not routed.
 func dependsOnCompletedHumanTask(node *ir.Node, byName map[string]*ir.Node) bool {
 	for _, name := range node.Step.AllDepends() {
-		if dep := byName[name]; dep != nil && dep.Step.HumanTask != nil && nodeCompleted(dep) {
+		dep := byName[name]
+		if dep == nil {
+			continue
+		}
+		if dep.Step.HumanTask != nil && nodeCompleted(dep) {
+			return true
+		}
+		if len(dep.NotRoutedBy) > 0 && dependsOnCompletedHumanTask(dep, byName) {
 			return true
 		}
 	}
@@ -433,6 +487,7 @@ func ApprovalResumeReady(status *ir.DAGRunStatus) bool {
 
 func hasRunnableNode(nodes []*ir.Node) bool {
 	byName := nodesByName(nodes)
+	settleNotRouted(byName)
 	return slices.ContainsFunc(nodes, func(node *ir.Node) bool {
 		return nodeRunnable(node, byName)
 	})

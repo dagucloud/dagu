@@ -73,6 +73,21 @@ steps:
 	assert.Equal(t, before, dirSnapshot(t, home))
 }
 
+// A test case runs a DAG that sets disabled: true, and the local DAGs it
+// calls.
+func TestCaseRunsADisabledDAG(t *testing.T) {
+	t.Parallel()
+
+	ctx, _ := newCaseTestContext(t)
+	dag := writeCaseDAG(t, ctx, "off", "disabled: true\nsteps:\n  - call: child\n---\nname: child\nsteps:\n  - run: echo ok\n")
+	require.True(t, dag.Disabled)
+	tc := openTestCase(t, ctx, caseOptions{tempDir: t.TempDir()})
+
+	status, err := tc.run(dag)
+	require.NoError(t, err)
+	assert.Equal(t, ir.Succeeded, status.Status, status.Error)
+}
+
 // A run that fails while its agent is set up records no terminal status, so
 // the case reports the failure. A file in place of the case's log directory
 // makes the log file fail to open.
@@ -573,7 +588,7 @@ steps:
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = handle.Stop(context.Background()) })
-	require.ErrorIs(t, ctx.DAGRunMgr.CheckServiceRun(ctx, dag, "manual"), runtime.ErrServiceRunActive)
+	require.ErrorIs(t, ctx.DAGRunMgr.CheckNewRun(ctx, dag, "manual"), runtime.ErrServiceRunActive)
 
 	tc := openTestCase(t, ctx, caseOptions{tempDir: t.TempDir()})
 	status, err := tc.run(dag)
@@ -587,7 +602,7 @@ steps:
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	assert.Equal(t, liveRunID, runs[0].DAGRunID)
-	assert.ErrorIs(t, ctx.DAGRunMgr.CheckServiceRun(ctx, dag, "manual"), runtime.ErrServiceRunActive)
+	assert.ErrorIs(t, ctx.DAGRunMgr.CheckNewRun(ctx, dag, "manual"), runtime.ErrServiceRunActive)
 }
 
 // Every field of config.PathsConfig is moved into the case directory or is
@@ -599,8 +614,8 @@ func TestCasePaths(t *testing.T) {
 	// install as in a real run. Explicit only says which paths were set; the
 	// paths it names are moved.
 	kept := []string{
-		"DAGsDir", "ProjectsDir", "AltDAGsDir", "BaseConfig", "CalendarsDir", "A2ADir", "WikiDir", "WikiDirLegacy",
-		"Executable", "ToolsDir", "ConfigFileUsed", "ConfigFilesUsed", "DefaultConfigFile", "AdminConfigFile", "Explicit",
+		"DAGsDir", "NamespacesDir", "AltDAGsDir", "BaseConfig", "CalendarsDir", "A2ADir", "WikiDir", "WikiDirLegacy",
+		"Executable", "ToolsDir", "ConfigFileUsed", "ConfigFilesUsed", "DefaultConfigFile", "AdminConfigFile", "HostDir", "Explicit",
 	}
 
 	configured := filepath.Join(t.TempDir(), "configured")
@@ -639,6 +654,9 @@ func TestCasePaths(t *testing.T) {
 		assert.True(t, err == nil && !strings.HasPrefix(rel, ".."),
 			"PathsConfig.%s is %s, neither moved into the case directory nor kept", name, path)
 	}
+
+	host := config.PathsConfig{DataDir: configured}
+	assert.Equal(t, configured, casePaths(host, dir).HostDataDir(), "what a case leaves on the host is recorded outside the case directory")
 }
 
 // The run reaches its waiting checkpoint as a real run does: handler_on.wait

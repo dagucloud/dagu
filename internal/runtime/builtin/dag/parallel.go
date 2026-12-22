@@ -5,7 +5,6 @@ package dag
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -160,6 +159,7 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 		attempt := scheduledAttempt{runParams: params, reuse: !targeted && e.reusesNode(params.RunID)}
 		if targeted {
 			if params.RunID == hop.RunID {
+				attempt.runParams.ContinuesRun = path.ContinuesRuns() && !params.Retried
 				switch path.NextLeaf() {
 				case dagrun.RetryLeafResume, dagrun.RetryLeafRestore:
 					// A plain attempt continues the existing child run from
@@ -724,7 +724,7 @@ func (e *parallelExecutor) outputResults() error {
 	}
 
 	// Marshal to JSON
-	jsonData, err := json.MarshalIndent(output, "", "  ")
+	jsonData, err := marshalOutput(output)
 	if err != nil {
 		return fmt.Errorf("failed to marshal outputs: %w", err)
 	}

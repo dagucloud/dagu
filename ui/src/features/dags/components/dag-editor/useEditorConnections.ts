@@ -80,8 +80,8 @@ function useChoicesRevision(
 }
 
 /**
- * Returns the connections of the DAG's workspace, or of the page's project
- * while projects are on, for the editor, with the tools of each one that
+ * Returns the connections of the DAG's workspace, or of the page's namespace
+ * while namespaces are on, for the editor, with the tools of each one that
  * spec names, other than a static mcp connection, or that a field asks for
  * with `readTools`. The list is read once, and the tools of each connection
  * once for each state of it that the list shows: a keystroke reads
@@ -107,7 +107,7 @@ export function useEditorConnections(
     workspace !== null &&
     remoteNode === LOCAL_NODE;
   const client = useClient();
-  // A project owns the connections of its DAGs, whatever their labels.
+  // A namespace owns the connections of its DAGs, whatever their labels.
   const scope = useConnectionWorkspace(workspace);
   const savedScope = useConnectionWorkspace(saved?.workspace ?? null);
   const dag =

@@ -167,19 +167,19 @@ steps:
 }
 
 // An embedded run reads the secret and profile default of the workspace its
-// DAG's label names, as in v2. With projects on, the engine refuses to
-// start, since it would keep runs where a server with projects on does not
+// DAG's label names, as in v2. With namespaces on, the engine refuses to
+// start, since it would keep runs where a server with namespaces on does not
 // read them.
-func TestEngineRunProjectSettings(t *testing.T) {
+func TestEngineRunNamespaceSettings(t *testing.T) {
 	testBinary, err := os.Executable()
 	require.NoError(t, err, "Executable()")
 	for _, tc := range []struct {
-		name       string
-		projectsOn bool
-		scope      string
+		name         string
+		namespacesOn bool
+		scope        string
 	}{
-		{name: "ProjectsOn", projectsOn: true},
-		{name: "ProjectsOff", projectsOn: false, scope: "workspace"},
+		{name: "NamespacesOn", namespacesOn: true},
+		{name: "NamespacesOff", namespacesOn: false, scope: "workspace"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), engineTestTimeout(20*time.Second))
@@ -189,11 +189,11 @@ func TestEngineRunProjectSettings(t *testing.T) {
 			dataDir := filepath.Join(home, "data")
 			seedEngineSettings(t, dataDir)
 			configFile := filepath.Join(home, "config.yaml")
-			require.NoError(t, os.WriteFile(configFile, fmt.Appendf(nil, "experimental_projects: %t\n", tc.projectsOn), 0o600))
+			require.NoError(t, os.WriteFile(configFile, fmt.Appendf(nil, "experimental_namespaces: %t\n", tc.namespacesOn), 0o600))
 
 			engine, err := dagu.New(ctx, dagu.Options{HomeDir: home, ConfigFile: configFile, DataDir: dataDir})
-			if tc.projectsOn {
-				require.ErrorContains(t, err, "does not support projects")
+			if tc.namespacesOn {
+				require.ErrorContains(t, err, "does not support namespaces")
 				return
 			}
 			require.NoError(t, err, "New()")
@@ -212,7 +212,7 @@ steps:
     exec:
       command: %q
       args:
-        - -test.run=TestEngineRunProjectSettingsHelper
+        - -test.run=TestEngineRunNamespaceSettingsHelper
     env:
       DAGU_ENGINE_SETTINGS_HELPER: %q
 `, testBinary, tc.scope))
@@ -224,10 +224,10 @@ steps:
 	}
 }
 
-// TestEngineRunProjectSettingsHelper is the step of
-// TestEngineRunProjectSettings. It fails unless the secret and the profile
+// TestEngineRunNamespaceSettingsHelper is the step of
+// TestEngineRunNamespaceSettings. It fails unless the secret and the profile
 // default come from the scope the test names.
-func TestEngineRunProjectSettingsHelper(t *testing.T) {
+func TestEngineRunNamespaceSettingsHelper(t *testing.T) {
 	scope := os.Getenv("DAGU_ENGINE_SETTINGS_HELPER")
 	if scope == "" {
 		return
@@ -236,9 +236,9 @@ func TestEngineRunProjectSettingsHelper(t *testing.T) {
 	require.Equal(t, scope, os.Getenv("TIER"))
 }
 
-// seedEngineSettings gives the global scope, which is the default project's
-// with projects on, and workspace ops the secret api/token and the profile
-// default TIER, each with a value that names its scope.
+// seedEngineSettings gives the global scope, which is the default
+// namespace's with namespaces on, and workspace ops the secret api/token
+// and the profile default TIER, each with a value that names its scope.
 func seedEngineSettings(t *testing.T, dataDir string) {
 	t.Helper()
 	ctx := context.Background()
@@ -256,7 +256,7 @@ func seedEngineSettings(t *testing.T, dataDir string) {
 		defaults  profile.InheritedRef
 		scope     string
 	}{
-		{workspace: secret.GlobalWorkspace, defaults: profile.GlobalInheritedRef(), scope: "project"},
+		{workspace: secret.GlobalWorkspace, defaults: profile.GlobalInheritedRef(), scope: "namespace"},
 		{workspace: "ops", defaults: opsRef, scope: "workspace"},
 	} {
 		sec, err := secret.New(secret.CreateInput{Workspace: layer.workspace, Ref: "api/token", ProviderType: secret.ProviderDaguManaged}, time.Now())

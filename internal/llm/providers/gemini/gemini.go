@@ -87,6 +87,25 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 		return nil, llm.WrapError(providerName, fmt.Errorf("failed to decode response: %w", err))
 	}
 
+	if len(resp.Candidates) == 0 {
+		if err := resp.PromptFeedback.blockError(); err != nil {
+			// A blocked call is billed, but only answered calls report
+			// their usage on return.
+			if resp.UsageMetadata != nil {
+				llm.RecordUsage(ctx, llm.UsageRecord{Provider: providerName, Model: req.Model, Usage: resp.UsageMetadata.llm()})
+			}
+			return nil, err
+		}
+	}
+	if len(resp.Candidates) > 0 && len(resp.Candidates[0].Content.Parts) == 0 {
+		if err := blockedCandidateError(resp.Candidates[0].FinishReason); err != nil {
+			if resp.UsageMetadata != nil {
+				llm.RecordUsage(ctx, llm.UsageRecord{Provider: providerName, Model: req.Model, Usage: resp.UsageMetadata.llm()})
+			}
+			return nil, err
+		}
+	}
+
 	// Extract content and function calls from response
 	var content strings.Builder
 	var finishReason string
@@ -102,7 +121,11 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 			}
 			if p.FunctionCall != nil {
 				// Convert args map to JSON string for Arguments
-				argsJSON, _ := json.Marshal(p.FunctionCall.Args)
+				args := p.FunctionCall.Args
+				if args == nil {
+					args = map[string]json.RawMessage{}
+				}
+				argsJSON, _ := json.Marshal(args)
 				// Gemini doesn't provide tool call IDs, so we generate one
 				toolCalls = append(toolCalls, llm.ToolCall{
 					ID:   fmt.Sprintf("call_%d", toolCallIdx),
@@ -250,11 +273,14 @@ func (p *Provider) processMessages(reqMessages []llm.Message) (*systemInstructio
 				}
 				for _, tc := range m.ToolCalls {
 					// Parse arguments from JSON string
-					var args map[string]any
+					var args map[string]json.RawMessage
 					if tc.Function.Arguments != "" {
 						if err := json.Unmarshal([]byte(tc.Function.Arguments), &args); err != nil {
-							args = map[string]any{}
+							args = map[string]json.RawMessage{}
 						}
+					}
+					if args == nil {
+						args = map[string]json.RawMessage{}
 					}
 					parts = append(parts, part{
 						FunctionCall: &functionCallPart{
@@ -278,9 +304,11 @@ func (p *Provider) processMessages(reqMessages []llm.Message) (*systemInstructio
 			// Gemini uses functionResponse part for tool results
 			// The response should be a map or the raw content
 			var response any = map[string]string{"result": m.Content}
-			// Try to parse as JSON
-			var jsonResponse map[string]any
-			if err := json.Unmarshal([]byte(m.Content), &jsonResponse); err == nil {
+			// Try to parse as JSON. Raw values go out as written, so invalid
+			// UTF-8 is replaced first to keep the request valid.
+			var jsonResponse map[string]json.RawMessage
+			text := strings.ToValidUTF8(m.Content, "\uFFFD")
+			if err := json.Unmarshal([]byte(text), &jsonResponse); err == nil && jsonResponse != nil {
 				response = jsonResponse
 			}
 			name := m.Name
@@ -498,6 +526,7 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 	var usage *llm.Usage
+	var answered bool
 
 	for scanner.Scan() {
 		select {
@@ -536,9 +565,18 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			usage = &chunkUsage
 		}
 
+		// A prompt blocked by safety or policy filters arrives with no candidates.
+		if len(chunk.Candidates) == 0 {
+			if err := chunk.PromptFeedback.blockError(); err != nil {
+				events <- llm.StreamEvent{Error: err, Done: true, Usage: usage}
+				return
+			}
+		}
+
 		// Extract text content
 		if len(chunk.Candidates) > 0 {
 			candidate := chunk.Candidates[0]
+			answered = answered || len(candidate.Content.Parts) > 0
 			for _, part := range candidate.Content.Parts {
 				if part.Text != "" {
 					events <- llm.StreamEvent{Delta: part.Text}
@@ -547,7 +585,11 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 
 			// Check for completion
 			if candidate.FinishReason != "" && candidate.FinishReason != "UNSPECIFIED" {
-				events <- llm.StreamEvent{Done: true, Usage: usage, FinishReason: candidate.FinishReason}
+				event := llm.StreamEvent{Done: true, Usage: usage, FinishReason: candidate.FinishReason}
+				if !answered {
+					event.Error = blockedCandidateError(candidate.FinishReason)
+				}
+				events <- event
 				return
 			}
 		}
@@ -558,8 +600,8 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 		return
 	}
 
-	// Signal completion
-	events <- llm.StreamEvent{Done: true, Usage: usage}
+	// Stream ended without a finish reason; treat as an unexpected closure.
+	events <- llm.StreamEvent{Error: llm.WrapError(providerName, llm.ErrStreamClosed), Done: true, Usage: usage}
 }
 
 // API request/response types
@@ -579,8 +621,8 @@ type inlineData struct {
 
 // Function calling types
 type functionCallPart struct {
-	Name string         `json:"name"`
-	Args map[string]any `json:"args"`
+	Name string                     `json:"name"`
+	Args map[string]json.RawMessage `json:"args"`
 }
 
 type functionResponsePart struct {
@@ -676,5 +718,27 @@ type generateContentResponse struct {
 			Probability string `json:"probability"`
 		} `json:"safetyRatings"`
 	} `json:"candidates"`
-	UsageMetadata *usageMetadata `json:"usageMetadata"`
+	PromptFeedback *promptFeedback `json:"promptFeedback,omitempty"`
+	UsageMetadata  *usageMetadata  `json:"usageMetadata"`
+}
+
+type promptFeedback struct {
+	BlockReason string `json:"blockReason"`
+}
+
+func (f *promptFeedback) blockError() error {
+	if f == nil || f.BlockReason == "" || f.BlockReason == "BLOCK_REASON_UNSPECIFIED" {
+		return nil
+	}
+	return llm.WrapError(providerName, fmt.Errorf("blocked: %s", f.BlockReason))
+}
+
+// blockedCandidateError returns an error for a finish reason that means a
+// safety or policy filter withheld the answer.
+func blockedCandidateError(finishReason string) error {
+	switch finishReason {
+	case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII":
+		return llm.WrapError(providerName, fmt.Errorf("blocked: %s", finishReason))
+	}
+	return nil
 }

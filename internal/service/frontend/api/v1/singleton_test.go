@@ -6,6 +6,8 @@ package api_test
 import (
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -288,6 +290,81 @@ func TestServiceDAGFollowsCurrentDefinition(t *testing.T) {
 		{"EditRetry", "/api/v1/dag-runs/" + name + "/" + ended + "/edit-retry", api.EditRetryDAGRunJSONRequestBody{Spec: "name: " + name + "\n" + steps}},
 		{"StartFromSpec", "/api/v1/dag-runs", api.ExecuteDAGRunFromSpecJSONRequestBody{Spec: steps, Name: &specName}},
 		{"EnqueueFromSpec", "/api/v1/dag-runs/enqueue", api.EnqueueDAGRunFromSpecJSONRequestBody{Spec: steps, Name: &specName}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server.Client().Post(tt.path, tt.body).ExpectStatus(http.StatusConflict).Send(t)
+		})
+	}
+}
+
+// A DAG disabled after a run gets no new run from any request. The run's own
+// DAG is found by the file the run came from, which names it otherwise.
+func TestDisabledDAGFollowsCurrentDefinition(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+
+	const file = "disabled_file"
+	const name = "disabled_renamed"
+	steps := "name: " + name + "\nsteps:\n  - name: main\n    run: echo ok\n"
+	path := filepath.Join(server.Config.Paths.DAGsDir, file+".yaml")
+	require.NoError(t, os.WriteFile(path, []byte(steps), 0o600))
+
+	var started api.ExecuteDAG200JSONResponse
+	server.Client().Post("/api/v1/dags/"+file+"/start", api.ExecuteDAGJSONRequestBody{}).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &started)
+	ended := started.DagRunId
+	waitForDAGRunStatus(t, server, name, ended, 10*time.Second, func(status *ir.DAGRunStatus) bool {
+		return status.Status == ir.Succeeded
+	})
+
+	require.NoError(t, os.WriteFile(path, []byte("disabled: true\n"+steps), 0o600))
+	for _, tt := range []struct {
+		name string
+		path string
+		body any
+	}{
+		{"Start", "/api/v1/dags/" + file + "/start", api.ExecuteDAGJSONRequestBody{}},
+		{"StartSync", "/api/v1/dags/" + file + "/start-sync", api.ExecuteDAGSyncJSONRequestBody{Timeout: 5}},
+		{"Enqueue", "/api/v1/dags/" + file + "/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{}},
+		{"Retry", "/api/v1/dag-runs/" + name + "/" + ended + "/retry", api.RetryDAGRunJSONRequestBody{DagRunId: ended}},
+		{"Reschedule", "/api/v1/dag-runs/" + name + "/" + ended + "/reschedule", api.RescheduleDAGRunJSONRequestBody{}},
+		{"EditRetry", "/api/v1/dag-runs/" + name + "/" + ended + "/edit-retry", api.EditRetryDAGRunJSONRequestBody{Spec: steps}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server.Client().Post(tt.path, tt.body).ExpectStatus(http.StatusConflict).Send(t)
+		})
+	}
+}
+
+// A definition in a request that sets disabled: true gets no run, though the
+// DAG's file does not.
+func TestDisabledDefinitionInRequest(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+
+	const name = "disabled_in_request"
+	const steps = "steps:\n  - name: main\n    run: echo ok\n"
+	spec := steps
+	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: name, Spec: &spec}).
+		ExpectStatus(http.StatusCreated).Send(t)
+	var started api.ExecuteDAG200JSONResponse
+	server.Client().Post("/api/v1/dags/"+name+"/start", api.ExecuteDAGJSONRequestBody{}).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &started)
+	ended := started.DagRunId
+	waitForDAGRunStatus(t, server, name, ended, 10*time.Second, func(status *ir.DAGRunStatus) bool {
+		return status.Status == ir.Succeeded
+	})
+
+	disabled := "disabled: true\n" + steps
+	specName := name
+	for _, tt := range []struct {
+		name string
+		path string
+		body any
+	}{
+		{"EditRetry", "/api/v1/dag-runs/" + name + "/" + ended + "/edit-retry", api.EditRetryDAGRunJSONRequestBody{Spec: "name: " + name + "\n" + disabled}},
+		{"StartFromSpec", "/api/v1/dag-runs", api.ExecuteDAGRunFromSpecJSONRequestBody{Spec: disabled, Name: &specName}},
+		{"EnqueueFromSpec", "/api/v1/dag-runs/enqueue", api.EnqueueDAGRunFromSpecJSONRequestBody{Spec: disabled, Name: &specName}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			server.Client().Post(tt.path, tt.body).ExpectStatus(http.StatusConflict).Send(t)

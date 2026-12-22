@@ -14,13 +14,13 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 )
 
-// A git sync takes the token of the project's GitHub connection that it
-// names, for the repository it syncs, and of no other project's.
+// A git sync takes the token of the namespace's GitHub connection that it
+// names, for the repository it syncs, and of no other namespace's.
 func TestConnectionTokens(t *testing.T) {
 	t.Parallel()
 	conns, err := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}}).ConnectionStore()
@@ -53,11 +53,11 @@ func (r *repositoryTokens) Token(_ context.Context, conn *connection.Connection,
 	return "ghs-" + resource, time.Hour, nil
 }
 
-// The default project's git sync uses the connections that the API keeps
-// for it: the default project's while projects are on, and otherwise those
+// The default namespace's git sync uses the connections that the API keeps
+// for it: the default namespace's while namespaces are on, and otherwise those
 // of the global workspace.
 func TestDefaultConnectionOwner(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, project.DefaultName, gitsync.DefaultConnectionOwner(&config.Config{ProjectsEnabled: true}))
+	assert.Equal(t, namespace.DefaultName, gitsync.DefaultConnectionOwner(&config.Config{NamespacesEnabled: true}))
 	assert.Equal(t, secret.GlobalWorkspace, gitsync.DefaultConnectionOwner(&config.Config{}))
 }

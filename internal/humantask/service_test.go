@@ -265,15 +265,19 @@ func TestAdmissionIndexFailure(t *testing.T) {
 		}},
 	}
 	assert.False(t, ResumePending(approvalOnly))
-	page, err := queueStore.ListCursor(t.Context(), fixture.dag.ProcGroup(), "", 10)
-	require.NoError(t, err)
-	require.Len(t, page.Items, 1)
 
 	fixture.service.QueueStore = store.NewQueueStore(file.NewCollection(queueDir))
 	result, err := fixture.service.Resume(t.Context(), fixture.dag.Name, fixture.status.DAGRunID)
 	require.NoError(t, err)
 	assert.False(t, result.Queued, "reuse the already written item")
-	page, err = fixture.service.QueueStore.ListCursor(t.Context(), fixture.dag.ProcGroup(), "", 10)
+	// Checked before the list below, which repairs a stale index itself.
+	status, err = attempt.ReadStatusUncached(t.Context())
+	require.NoError(t, err)
+	assert.False(t, status.ResumeAdmission.Admitted)
+	unpublished, err = queue.ResumeAdmissionUnpublished(t.Context(), fixture.service.QueueStore, fixture.dag, status)
+	require.NoError(t, err)
+	assert.False(t, unpublished)
+	page, err := fixture.service.QueueStore.ListCursor(t.Context(), fixture.dag.ProcGroup(), "", 10)
 	require.NoError(t, err)
 	require.Len(t, page.Items, 2)
 	matches := 0
@@ -285,12 +289,6 @@ func TestAdmissionIndexFailure(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 1, matches)
-	status, err = attempt.ReadStatusUncached(t.Context())
-	require.NoError(t, err)
-	assert.False(t, status.ResumeAdmission.Admitted)
-	unpublished, err = queue.ResumeAdmissionUnpublished(t.Context(), fixture.service.QueueStore, fixture.dag, status)
-	require.NoError(t, err)
-	assert.False(t, unpublished)
 }
 
 type failedQueueIndexCollection struct{ persis.Collection }
@@ -579,7 +577,6 @@ func TestCompleteResumesUnblockedBranch(t *testing.T) {
 			waitingApprovalNode(),
 			stepNode("after", ir.NodeNotStarted, "Review"),
 		}},
-		// Router targets continue past a skipped route.
 		{name: "skipped dependency continues", nodes: []*ir.Node{
 			waitingHumanTaskNode("Other"),
 			continuedSkip,
@@ -590,6 +587,17 @@ func TestCompleteResumesUnblockedBranch(t *testing.T) {
 			retrySkip,
 			stepNode("after", ir.NodeNotStarted, "Review", "side"),
 		}},
+		// ok runs after pick, so after joins the route pick picked.
+		{name: "joins picked route", nodes: append(routedBranches(),
+			waitingHumanTaskNode("Other"),
+			stepNode("after", ir.NodeNotStarted, "Review", "ok", "side"),
+		)},
+		// mid is not routed once Review completes, which lets join run.
+		{name: "joins picked route after a step not routed", nodes: append(routedBranches(),
+			waitingHumanTaskNode("Other"),
+			stepNode("mid", ir.NodeNotStarted, "side", "Review"),
+			stepNode("join", ir.NodeNotStarted, "mid", "ok"),
+		)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -631,6 +639,11 @@ func TestCompleteKeepsWaitingWhenNoStepIsReady(t *testing.T) {
 			stepNode("side", ir.NodeSkipped),
 			stepNode("after", ir.NodeNotStarted, "Review", "side"),
 		}},
+		// Review does not run after pick, so after is off its route.
+		{name: "dependency not routed", nodes: append(routedBranches(),
+			waitingHumanTaskNode("Other"),
+			stepNode("after", ir.NodeNotStarted, "Review", "side"),
+		)},
 		// Every resume re-runs failed steps, so they run once after the last task.
 		{name: "failed step elsewhere", nodes: []*ir.Node{
 			waitingHumanTaskNode("Other"),
@@ -952,6 +965,19 @@ func waitingApprovalNode() *ir.Node {
 		Step:   ir.Step{ID: "approval", Name: "Approval", Approval: &ir.ApprovalConfig{}},
 		Status: ir.NodeWaiting,
 	}
+}
+
+// routedBranches returns a router, pick, that routed ok and did not route
+// side.
+func routedBranches() []*ir.Node {
+	pick := stepNode("pick", ir.NodeSucceeded)
+	pick.Step.Router = &ir.RouterConfig{Value: "ok", Routes: []ir.RouteEntry{
+		{Pattern: "ok", Targets: []string{"ok"}},
+		{Pattern: "side", Targets: []string{"side"}},
+	}}
+	side := stepNode("side", ir.NodeSkipped, "pick")
+	side.NotRoutedBy = []string{"pick"}
+	return []*ir.Node{pick, stepNode("ok", ir.NodeSucceeded, "pick"), side}
 }
 
 func stepNode(name string, status ir.NodeStatus, depends ...string) *ir.Node {

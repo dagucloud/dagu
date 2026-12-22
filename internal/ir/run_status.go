@@ -113,16 +113,16 @@ func NoConnectionWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 	}
 }
 
-// NoProjectWorkerConditions are the conditions a run of a project other
+// NoNamespaceWorkerConditions are the conditions a run of a namespace other
 // than the default one waits under when every matching worker runs a Dagu
-// version without projects, or has projects off. The scheduler's queue and
+// version without namespaces, or has namespaces off. The scheduler's queue and
 // the coordinator write the same pair.
-func NoProjectWorkerConditions(checkedAt time.Time) []DAGRunCondition {
+func NoNamespaceWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 	return []DAGRunCondition{
 		NewDAGRunCondition(DAGRunConditionRunnable, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
-			NoProjectWorkerRunnableMessage, checkedAt),
+			NoNamespaceWorkerRunnableMessage, checkedAt),
 		NewDAGRunCondition(DAGRunConditionWorkerReady, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
-			NoProjectWorkerReadyMessage, checkedAt),
+			NoNamespaceWorkerReadyMessage, checkedAt),
 	}
 }
 
@@ -140,16 +140,35 @@ func NoAgentRunWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 	}
 }
 
+// NoChatWorkerConditions are the conditions a run of a DAG with a chat step
+// waits under when its matching workers run every other consumer of the DAG
+// but not chat steps, as a worker of an older release does. The scheduler's
+// queue and the coordinator write the same pair.
+func NoChatWorkerConditions(checkedAt time.Time) []DAGRunCondition {
+	return []DAGRunCondition{
+		NewDAGRunCondition(DAGRunConditionRunnable, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoChatWorkerRunnableMessage, checkedAt),
+		NewDAGRunCondition(DAGRunConditionWorkerReady, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoChatWorkerReadyMessage, checkedAt),
+	}
+}
+
+// Messages of NoChatWorkerConditions.
+const (
+	NoChatWorkerRunnableMessage = "The DAG-run cannot start because it has a chat step, and no healthy matching worker runs chat steps. Upgrade the matching workers."
+	NoChatWorkerReadyMessage    = "No healthy matching worker runs chat steps. Upgrade the matching workers."
+)
+
 // Messages of NoAgentRunWorkerConditions.
 const (
 	NoAgentRunWorkerRunnableMessage = "The DAG-run cannot start because it has an agent.run step, and no healthy matching worker runs agent.run. Upgrade the matching workers."
 	NoAgentRunWorkerReadyMessage    = "No healthy matching worker runs agent.run. Upgrade the matching workers."
 )
 
-// Messages of NoProjectWorkerConditions.
+// Messages of NoNamespaceWorkerConditions.
 const (
-	NoProjectWorkerRunnableMessage = "The DAG-run cannot start because it belongs to another project than the default one, and every healthy matching worker runs a Dagu version without projects, or has projects off. Upgrade the matching workers and turn projects on."
-	NoProjectWorkerReadyMessage    = "No healthy matching worker runs other projects' runs. Upgrade the matching workers and turn projects on."
+	NoNamespaceWorkerRunnableMessage = "The DAG-run cannot start because it belongs to another namespace than the default one, and every healthy matching worker runs a Dagu version without namespaces, or has namespaces off. Upgrade the matching workers and turn namespaces on."
+	NoNamespaceWorkerReadyMessage    = "No healthy matching worker runs other namespaces' runs. Upgrade the matching workers and turn namespaces on."
 )
 
 // Messages of NoConnectionWorkerConditions.

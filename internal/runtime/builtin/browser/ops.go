@@ -70,7 +70,7 @@ type run struct {
 	dagRunID  string
 	stepName  string
 	workerID  string
-	project   string
+	namespace string
 	library   bool
 	store     *browserhost.Store
 	browser   string
@@ -179,7 +179,7 @@ func newRun(ctx context.Context, e *browserExecutor) (*run, error) {
 	if variables == nil {
 		variables = map[string]string{}
 	}
-	artifacts := agentstep.NewArtifactStore(artifactsDir, artifactsSubdir, stepKey)
+	artifacts := browserArtifacts(artifactsDir, stepKey, env.ForeachItem)
 	r := &run{
 		operator: operator{
 			bridge:         bridge,
@@ -195,7 +195,7 @@ func newRun(ctx context.Context, e *browserExecutor) (*run, error) {
 		dagRunID:  env.DAGRunID,
 		stepName:  e.step.Name,
 		workerID:  env.WorkerID,
-		project:   env.Project,
+		namespace: env.Namespace,
 		library:   env.Library,
 		store:     browserhost.NewStore(browserDir),
 		browser:   browserDir,
@@ -929,7 +929,7 @@ func (r *run) launch(ctx context.Context, recordID string, generation int) error
 		DAGName:          r.dagName,
 		DAGRunID:         r.dagRunID,
 		StepName:         r.stepName,
-		Project:          r.project,
+		Namespace:        r.namespace,
 		Library:          r.library,
 		Generation:       generation,
 		State:            browserhost.StateRunning,
@@ -1280,4 +1280,14 @@ func describeActions(actions []recordedAction) string {
 		parts = append(parts, part)
 	}
 	return strings.Join(parts, "; ")
+}
+
+// browserArtifacts isolates every item, including nested items with the
+// same innermost index. The full item path is encoded as a single key.
+func browserArtifacts(root, stepKey, item string) *agentstep.ArtifactStore {
+	step := agentstep.NewArtifactStore(root, artifactsSubdir, stepKey)
+	if item == "" {
+		return step
+	}
+	return agentstep.NewArtifactStore(root, step.RelPath("items"), item)
 }

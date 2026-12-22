@@ -162,7 +162,7 @@ func (dr DAGRun) CreateAttempt(_ context.Context, ts persis.TimeInUTC, cache *fi
 	if _, err := os.Stat(dir); err == nil {
 		return nil, fmt.Errorf("run directory already exists: %s", dir)
 	}
-	if err := os.MkdirAll(dir, 0750); err != nil {
+	if err := fileutil.MkdirAllDurable(dir, 0750); err != nil {
 		return nil, fmt.Errorf("failed to create the run directory: %w", err)
 	}
 	return NewAttempt(filepath.Join(dir, JSONLStatusFile), cache, dr.attemptOptions()...)
@@ -174,7 +174,7 @@ func (dr DAGRun) CreateSubDAGRun(_ context.Context, dagRunID string) (*DAGRun, e
 		return nil, fmt.Errorf("invalid sub dag-run ID: %w", err)
 	}
 	dir := filepath.Join(dr.baseDir, SubDAGRunsDir, dagRunID)
-	if err := os.MkdirAll(dir, 0750); err != nil {
+	if err := fileutil.MkdirAllDurable(dir, 0750); err != nil {
 		return nil, fmt.Errorf("failed to create sub dag-run directory: %w", err)
 	}
 	return newDAGRun(dir, dr.artifactDir, dr.paths)
@@ -355,7 +355,7 @@ func (dr DAGRun) Remove(ctx context.Context) error {
 
 // removeLogFiles removes all log files associated with the dag-run and its sub dag-runs.
 func (dr DAGRun) removeLogFiles(ctx context.Context) error {
-	deleteFiles, err := dr.listLogFiles(ctx)
+	deleteFiles, workerRunDirs, err := dr.listLogFiles(ctx)
 	if err != nil {
 		logger.Error(ctx, "Failed to list log files to remove",
 			tag.Error(err),
@@ -375,13 +375,14 @@ func (dr DAGRun) removeLogFiles(ctx context.Context) error {
 			tag.RunID(dr.dagRunID))
 	}
 	for _, child := range children {
-		subLogFiles, err := child.listLogFiles(ctx)
+		subLogFiles, subWorkerRunDirs, err := child.listLogFiles(ctx)
 		if err != nil {
 			logger.Error(ctx, "Failed to list log files for sub dag-run",
 				tag.Error(err),
 				tag.RunID(child.dagRunID))
 		}
 		deleteFiles = append(deleteFiles, subLogFiles...)
+		workerRunDirs = append(workerRunDirs, subWorkerRunDirs...)
 		subArtifactDirs, err := child.listArtifactDirs(ctx)
 		if err != nil {
 			logger.Error(ctx, "Failed to list artifact directories for sub dag-run",
@@ -423,6 +424,11 @@ func (dr DAGRun) removeLogFiles(ctx context.Context) error {
 					tag.Dir(stepDir))
 			}
 		}
+	}
+	// A worker run's directory holds only its attempt log directories, so it
+	// is pruned with them and never searched for step directories.
+	for _, dir := range workerRunDirs {
+		parentDirs[dir] = struct{}{}
 	}
 	for dir := range uniqueArtifactDirs {
 		// The index record always lives in the trusted root, even when the DAG
@@ -540,14 +546,16 @@ func (dr DAGRun) listAttemptDirs() ([]string, error) {
 	return dirs, nil
 }
 
-// listLogFiles lists all log files associated with the dag-run.
-func (dr DAGRun) listLogFiles(ctx context.Context) ([]string, error) {
+// listLogFiles lists all log files associated with the dag-run, and the run
+// directories in which a coordinator keeps the logs of its attempts that ran
+// on a worker.
+func (dr DAGRun) listLogFiles(ctx context.Context) ([]string, []string, error) {
 	attDirs, err := dr.listAttemptDirs()
 	if err != nil {
-		return nil, fmt.Errorf("failed to list attempt directories: %w", err)
+		return nil, nil, fmt.Errorf("failed to list attempt directories: %w", err)
 	}
 
-	var logFiles, nodeLogs, logDirs []string
+	var logFiles, nodeLogs, logDirs, workerRunDirs []string
 	for _, attDir := range attDirs {
 		attempt, err := NewAttempt(filepath.Join(dr.baseDir, attDir, JSONLStatusFile), nil, withRunPaths(dr.paths))
 		if err != nil {
@@ -571,6 +579,9 @@ func (dr DAGRun) listLogFiles(ctx context.Context) ([]string, error) {
 		logFiles = append(logFiles, status.Log)
 		if status.Log != "" {
 			logDirs = append(logDirs, filepath.Dir(status.Log))
+			if dir, ok := workerRunLogDir(status); ok {
+				workerRunDirs = append(workerRunDirs, dir)
+			}
 		}
 		for _, n := range status.NodesInRunOrder() {
 			if n == nil {
@@ -592,13 +603,30 @@ func (dr DAGRun) listLogFiles(ctx context.Context) ([]string, error) {
 		}
 	}
 
-	return logFiles, nil
+	return logFiles, workerRunDirs, nil
 }
 
 // pathWithin reports whether path lies inside dir.
 func pathWithin(path, dir string) bool {
 	rel, err := filepath.Rel(dir, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// workerRunLogDir returns the run directory of a scheduler log a coordinator
+// stored for an attempt that ran on a worker, <run>/<attempt>/<file>, and
+// reports whether status names such a log. Sub-DAG runs share the directory
+// of their root run.
+func workerRunLogDir(status *ir.DAGRunStatus) (string, bool) {
+	runID := status.Root.ID
+	if runID == "" {
+		runID = status.DAGRunID
+	}
+	attemptDir := filepath.Dir(status.Log)
+	runDir := filepath.Dir(attemptDir)
+	if filepath.Base(attemptDir) != fileutil.SafeKey(status.AttemptID) || filepath.Base(runDir) != fileutil.SafeKey(runID) {
+		return "", false
+	}
+	return runDir, true
 }
 
 func (dr DAGRun) listArtifactDirs(ctx context.Context) ([]string, error) {

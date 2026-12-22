@@ -8,6 +8,8 @@ import (
 	"context"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/buildenv"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtimeenv"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -114,4 +116,30 @@ func hasRuntimeParams(params any) bool {
 	default:
 		return true
 	}
+}
+
+// PrepareRetry returns a copy of dag whose environment is resolved for a
+// retry process that continues status, as a resumed or retried DAG-run
+// starts. Warnings of the resolution are logged.
+func PrepareRetry(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, opts Options) (*ir.DAG, error) {
+	if dag == nil || status == nil {
+		return dag, nil
+	}
+	result, err := Resolve(ctx, dag, status.ParamsList, opts)
+	if err != nil {
+		return nil, err
+	}
+	for _, warning := range result.Warnings {
+		logger.Warn(ctx, warning)
+	}
+	prepared := dag.Clone()
+	prepared.Env = result.Env
+	if status.ParallelItem != "" {
+		prepared.Env = append(prepared.Env,
+			ir.ParallelItemVariable+"="+status.ParallelItem,
+			runenv.EnvKeyParallelItem+"="+status.ParallelItem,
+		)
+	}
+	prepared.RuntimeResolved = true
+	return prepared, nil
 }

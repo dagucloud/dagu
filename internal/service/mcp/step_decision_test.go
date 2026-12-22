@@ -205,7 +205,7 @@ func TestSessionlessClientRejectsApprovalGate(t *testing.T) {
 	t.Parallel()
 
 	fixture := newDecisionFixture(t)
-	httpServer := httptest.NewServer(NewHTTPHandler(fixture.svc.api))
+	httpServer := httptest.NewServer(NewHTTPHandler(fixture.svc.api, nil))
 	t.Cleanup(httpServer.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), testConnectTimeout)
 	defer cancel()

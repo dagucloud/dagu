@@ -591,7 +591,8 @@ func TestUpstreamProtocolUpgradeIsNotForwarded(t *testing.T) {
 }
 
 // The upstream MUST match a rule: the host and the port. A wildcard rule that
-// covers the host matches.
+// covers the host matches. A name matches in the IDNA form that the transport
+// dials, where U+0130 is not "i".
 func TestNewChecksTheUpstreamAgainstTheRules(t *testing.T) {
 	t.Parallel()
 
@@ -608,6 +609,7 @@ func TestNewChecksTheUpstreamAgainstTheRules(t *testing.T) {
 		{"other port", []string{"api.example.com:8443"}, "https://api.example.com", false},
 		{"http default port", []string{"api.example.com:443"}, "http://api.example.com", false},
 		{"IPv6 address", []string{"[2001:db8::1]:8443"}, "https://[2001:0db8::1]:8443", true},
+		{"internationalized name", []string{"bİ.example:443"}, "https://bİ.example", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

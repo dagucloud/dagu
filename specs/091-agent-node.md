@@ -108,12 +108,12 @@ Not implemented:
 
 - a step of `goose` on Windows, which fails before its CLI starts ([Configuration of
   goose](#configuration-of-goose))
-- the token counts of a `claude` step
+- the token counts of a `claude` step on its own sign-in; on a model connection, the relay reads them
 - `mcp_servers` on `harness.run` of a built-in CLI other than `claude`, which has no MCP adapter
   there ([Spec 095](095-mcp-servers.md#clis))
 - the other admission errors of Spec 093
 - the rest of the UI contract: the slots of a handler step, the slots on the canvas of a sub-run,
-  which the API gives without the YAML, and a model that only the defaults of the project give
+  which the API gives without the YAML, and a model that only the defaults of the namespace give
 
 The section of each provider lists what else this version does not give it, such as `effort` for
 `goose` and `qwen`.
@@ -147,6 +147,8 @@ This spec does not define:
   059](059-chat-completion.md).
 - `harness.run`, which runs a CLI with its own flags and gives its stdout. See [Spec
   067](067-harness.md). `agent.run` gives the same contract for every agent provider.
+- chat steps and conversations, which continue an agent's session across turns and steps of a
+  run. See [Spec 114](114-agent-conversations.md).
 - the items in [Not covered by this spec](#not-covered-by-this-spec)
 
 ## Goal
@@ -187,12 +189,15 @@ examples of this spec show the inner part.
 | `system` | string | Optional. Text that the CLI adds to its instructions. |
 | `provider` | string | The step MUST give it. It MUST be an agent provider. See [Provider](#provider). |
 | `connection`, `model`, `effort` | string | The model of the step, as [Spec 093](093-model-connections.md#keys) defines these keys. See [Model](#model). |
+| `session` | string | Optional. The ACP session to continue; see [Text and ACP agents](#text-and-acp-agents). A non-empty literal. |
 | `dags` | list | Optional. The DAG tools of [Spec 090](090-agent-tools.md). Each entry has a `name` and optional `params`. |
 | `tools` | map | Optional. The tool map of [Spec 090](090-agent-tools.md): the category `builtin`. See [Built-in tools](#built-in-tools). |
 | `mcp_servers` | list | Optional. The MCP servers. An entry names an `mcp` connection ([Spec 095](095-mcp-servers.md#one-key)), or names a server with `url`: the inline entry of [Spec 090](090-agent-tools.md#mcp-servers). |
 | `skills` | list | Optional. A list of skill names. See [Skills](#skills). |
 | `max_tool_iterations` | integer | Optional. At least 1. The limit of model turns of one attempt. It has the name that `chat.completion` has. |
 | `max_tool_calls` | integer | Optional. At least 1. Default 100. The limit of the calls of the tool bridge in one attempt. See [Tool bridge](#tool-bridge). |
+| `chat` | boolean | Optional. `true` makes the step a chat step of [Spec 114](114-agent-conversations.md), whose provider is `claude` or `codex`. It passes to the CLI as no flag. |
+| `conversation` | string | Optional. Names a conversation of the root DAG-run that the step continues ([Spec 114](114-agent-conversations.md#conversations-across-steps)), whose provider is `claude` or `codex`. It passes to the CLI as no flag. |
 
 These step keys apply to an agent node:
 
@@ -363,9 +368,11 @@ The error of `output_schema` names the step key `output_schema`.
 | `tools` | control of its built-in tools |
 | `skills` | a skill delivery |
 | `max_tool_iterations` | a turn limit |
-| `mcp_servers` | an MCP gateway |
+| `mcp_servers` | an MCP gateway (a driven provider with one, or an ACP agent that runs on this host) |
+| `session_config` | an ACP session |
 | `output_schema` | a schema input |
 | `connection`, `model`, `effort` | a model adapter |
+| `session` | an ACP session (an entry with `protocol: acp`) |
 
 ### Text and ACP agents
 
@@ -384,7 +391,17 @@ on its own sign-in.
   answers.
 - An ACP agent is an entry with `protocol: acp`. The text of its answer is the text result. Dagu
   denies each permission that the agent asks for. A failed turn fails the attempt with the kind
-  `error` and the reason `turn_failed`.
+  `error` and the reason `turn_failed`. `with.session` continues an ACP session as
+  [Spec 067](067-harness.md#session-continuation) states: only an ACP provider takes the key, a
+  failed `session/load` fails the step with no new session, and a step that declares the output
+  `session_id` publishes the session ID of a successful turn. An ACP agent that runs on this
+  host takes `mcp_servers` as [Spec 067](067-harness.md#mcp-servers-for-a-local-acp-agent) states,
+  and a step that its agent ignores fails with the reason `gateway_unavailable`. Dagu then
+  accepts the permission requests for the tools of that gateway, and no other.
+  `with.session_config` sets the session configuration options of an ACP agent before the prompt,
+  for a new and a loaded session, as [Spec 067](067-harness.md#session-configuration) states for
+  `harness.run`: a list of single-key maps from an option ID to a string value. An option or
+  value that the agent does not offer fails the attempt.
 
 The step publishes no `tool_calls`, since Dagu cannot see the calls of such an agent.
 
@@ -421,7 +438,7 @@ the `SKILL.md` of each copy. These skills count in the rule of Spec 067 that giv
 source in a DAG. A remote ACP agent lacks a skill delivery.
 
 On a worker, the agent of a step gets every file of each skill from the coordinator, which reads the
-skills directory of the run's project. This holds for a step of the DAG of the dispatched attempt and
+skills directory of the run's namespace. This holds for a step of the DAG of the dispatched attempt and
 for a step of a child DAG of the same file that runs in the process of the worker. See [The
 contract](#the-contract).
 
@@ -607,7 +624,7 @@ wait of its own. A step that must wait for a limit uses `retry_policy` with `exi
 | Key | CLI value |
 | --- | --- |
 | `system` | `--append-system-prompt`. The CLI keeps its own prompt. |
-| `prompt` | The prompt of `-p`. |
+| `prompt` | The whole stdin of the CLI, after `-p`. Dagu ends stdin after the prompt, so a prompt that starts with `-` or names a subcommand is never read as one. |
 | `connection` | No flag. The adapter of `claude` points the CLI at the gateway of the attempt ([Spec 093](093-model-connections.md#adapters)). |
 | `model` | `--model`. A model alias or a full name. |
 | `effort` | `--effort`. |
@@ -630,9 +647,9 @@ absent.
 
 | Order | Flag | Source |
 | --- | --- | --- |
-| 1 | `-p <prompt>` | The prompt. |
+| 1 | `-p` | Always. The prompt is the stdin. |
 | 2 | `--output-format stream-json --verbose` | Always. |
-| 3 | `--no-session-persistence` | Always. |
+| 3 | `--no-session-persistence` | A step that is no chat step and names no conversation. A chat or conversation step passes `--session-id <id>` on its first turn and `--resume <id>` on each later one ([Spec 114](114-agent-conversations.md#turns-of-agentrun-and-harnessrun)). |
 | 4 | `--permission-mode dontAsk` | Always. |
 | 5 | `--model <value>` | The model of the step, from `model` or the `llm` block ([Spec 093](093-model-connections.md#keys)). |
 | 6 | `--effort <level>` | `effort`. It comes right after `--model`. |
@@ -655,8 +672,9 @@ absent.
 Dagu does not pass `--bare`: the mount of [Skills of `claude`](#skills-of-claude) is measured with
 the bare mode off. A `with` key of an `agent.run` step never becomes a free CLI flag.
 
-The prompt, the system text and the schema are arguments of the CLI process, and any local user can
-read them ([Spec 103](103-step-secrets.md#limits)). They must hold no secret. [Prompt
+The system text and the schema are arguments of the CLI process, and any local user can read them
+([Spec 103](103-step-secrets.md#limits)). They must hold no secret. The prompt is the stdin of the
+CLI; it holds no secret either, since it reaches the model and the logs of the CLI. [Prompt
 template](#prompt-template) refuses a secret reference in the prompt and the system text.
 
 The MCP config has the server `dagu` of the tool bridge, with its URL and the header
@@ -820,7 +838,9 @@ This version does not give:
 | `timeout_sec` | Dagu stops the step. The CLI does not end by itself while the provider does not answer. |
 
 Dagu runs `codex exec --json --ephemeral --skip-git-repo-check --strict-config --profile dagu --cd
-<folder>`, then `--model`, then `--output-schema` for a step with `output_schema`, then `-- -`. The
+<folder>`, then `--model`, then `--output-schema` for a step with `output_schema`, then `-- -`. A
+chat or conversation step leaves out `--ephemeral`, and a turn that continues its conversation ends with `resume
+<id> -` instead of `-- -` ([Spec 114](114-agent-conversations.md#turns-of-agentrun-and-harnessrun)). The
 CLI runs in the folder of [Working directory](#working-directory), which `--cd` names. Its `HOME`
 is the config folder of the attempt, its `CODEX_HOME`. The settings of the attempt are one
 `key=value` line of TOML each in `dagu.config.toml` of `CODEX_HOME`, the profile that `--profile`
@@ -2771,11 +2791,11 @@ contract adds:
 - The child runs of the tool bridge report to the coordinator as the child runs of a local run do.
   The references to them travel in the step status, so they follow the rules of step status.
 - The worker gets every file of each skill that a step reads, for every provider, as the
-  coordinator reads it from the skills directory of the run's project when the step starts
+  coordinator reads it from the skills directory of the run's namespace when the step starts
   ([Spec 090](090-agent-tools.md#skill-list)). A step whose provider mounts the skills mounts them
   as the section of its provider states. The coordinator sends an attempt only a skill that a step of
   its DAG, or of a DAG of the same file, names, and only while the attempt runs. It reads only
-  inside the skills directory of the run's project and follows no link: a skills directory that is
+  inside the skills directory of the run's namespace and follows no link: a skills directory that is
   a link gives no skill. A skill that the worker cannot get whole fails the step, and an
   `agent.run` step with `skills_mount`. The worker keeps the files of each version of a skill for
   the attempt in a folder that only the worker user can write. When the skill still has a version
@@ -2935,7 +2955,7 @@ it in `unattended` ([Spec 095](095-mcp-servers.md#one-key)):
         builtin: { read: true, search: true }
 ```
 
-A step with an MCP server that needs a token. `tracker` is an `mcp` connection of the project. The
+A step with an MCP server that needs a token. `tracker` is an `mcp` connection of the namespace. The
 agent sees only the two tools of `tools`, and the token stays in the MCP gateway of the step. The
 tools of such a server count as write tools, so the step lists them in `unattended` ([Spec
 095](095-mcp-servers.md#one-key)):
@@ -3045,3 +3065,14 @@ Each item of this table has a default. The default applies until the owner decid
 | The match of a command pattern with no final ` *`, and of a command with a group or a control character. | The CLI decides. |
 | A property schema with no `type` and no `properties`, such as `{}`, accepts any value, an object with any keys included. | Accepted. The rules of [Typed result](#typed-result) apply to a schema with `type: object`, `properties`, `patternProperties`, `additionalProperties` or `unevaluatedProperties`. A schema with only keywords that restrict an object, such as `required`, is not an object schema. |
 
+## ACP session close
+
+`agent.run` over ACP shares the executor of Spec 067: an opened session is closed
+with `session/close` before transport teardown when the agent advertises
+`sessionCapabilities.close`. The request is bounded and best effort; its failure
+is a step-log warning and does not change the result, the output or fallback.
+A closed session stays loadable where the agent supports `session/load`.
+
+## A2A tool progress
+
+`agent.run` steps that drive an ACP agent use the same shared handler as `harness.run`, so the A2A tool progress of [Spec 067](067-harness.md#a2a-tool-progress) applies to them unchanged.

@@ -671,6 +671,8 @@ func (r *Local) newAgent(
 		}
 	}
 	opts.MaterializationStore = rCtx.MaterializationStore
+	// A child run keeps its chat steps' conversations in the root's run.
+	opts.Conversations = rCtx.Conversations
 	opts.NoReuse = rCtx.NoReuse
 	opts.SecretStore = r.secretStore
 	if r.secretResolver != nil {
@@ -882,15 +884,15 @@ func inProcessLoadOptions(
 	return loadOpts
 }
 
-// runBaseConfig returns the base config file of the project of the run that
-// ctx carries, so a child gets its caller's project's base config, or "" when
+// runBaseConfig returns the base config file of the namespace of the run that
+// ctx carries, so a child gets its caller's namespace's base config, or "" when
 // none applies.
 func runBaseConfig(ctx context.Context, cfg *config.Config) string {
-	if !cfg.ProjectsEnabled {
+	if !cfg.NamespacesEnabled {
 		return cfg.Paths.BaseConfig
 	}
-	// The name of a running project always places a DAG directory.
-	baseConfig, _ := cfg.ProjectBaseConfig(runProject(ctx))
+	// The name of a running namespace always places a DAG directory.
+	baseConfig, _ := cfg.NamespaceBaseConfig(runNamespace(ctx))
 	return baseConfig
 }
 

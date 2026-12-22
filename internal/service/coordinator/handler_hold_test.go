@@ -536,6 +536,57 @@ func TestDispatchAgentRunTaskWaitsForAgentRunWorker(t *testing.T) {
 	assert.Equal(t, `worker node "worker-gpu": no worker runs agent.run: upgrade the matching workers`, status.Convert(err).Message())
 }
 
+// A run with a chat step goes only to a worker that runs chat steps. A
+// worker of an older release reports every other consumer but not chat, so
+// it gets no such run: the run waits under the chat conditions, or is
+// refused with the hold off.
+func TestDispatchChatTaskWaitsForChatWorker(t *testing.T) {
+	t.Parallel()
+
+	cpu := map[string]string{"type": "cpu"}
+	older := slices.DeleteFunc(spec.SupportedConnectionConsumers(), func(consumer string) bool {
+		return consumer == spec.ConnectionConsumerChat
+	})
+	chatTask := func(runID string) *coordinatorv1.Task {
+		task := cpuTask(runID)
+		task.Definition = "steps:\n  - name: plan\n    action: chat.completion\n" +
+			"    with: {provider: local, model: m, base_url: 'http://localhost:1', prompt: hi, chat: true}\n"
+		return task
+	}
+	heartbeatOlder := func(f *holdFixture) {
+		require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+			WorkerID: "worker-old", Labels: cpu, LastHeartbeatAt: time.Now().UnixMilli(),
+			ConnectionTokens: true, ConnectionConsumers: older,
+		}))
+	}
+
+	f := newHoldFixture(t, time.Hour)
+	ctx := t.Context()
+	heartbeatOlder(f)
+	_, err := f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: chatTask("run-chat")})
+	require.NoError(t, err)
+	workerReady, ok := conditionOf(f.status(t, "run-chat").Conditions, ir.DAGRunConditionWorkerReady)
+	require.True(t, ok)
+	assert.Equal(t, ir.NoChatWorkerReadyMessage, workerReady.Message)
+	f.pollNoneWith(t, &coordinatorv1.PollRequest{
+		WorkerId: "worker-old", PollerId: "p-old", Labels: cpu, ConnectionTokens: true, ConnectionConsumers: older,
+	})
+
+	polled, err := f.h.Poll(ctx, &coordinatorv1.PollRequest{
+		WorkerId: "worker-new", PollerId: "p1", Labels: cpu, ConnectionTokens: true,
+		ConnectionConsumers: spec.SupportedConnectionConsumers(),
+	})
+	require.NoError(t, err)
+	require.NotNil(t, polled.Task)
+	assert.Equal(t, "run-chat", polled.Task.DagRunId)
+
+	refused := newHoldFixture(t, 0)
+	heartbeatOlder(refused)
+	_, err = refused.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: chatTask("run-refused")})
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+	assert.Equal(t, "no worker runs chat steps: upgrade the matching workers", status.Convert(err).Message())
+}
+
 // A run whose claude CLI has mcp_servers goes only to a worker that reports
 // the consumer mcp_servers.claude, and not to one that serves the MCP gateway
 // of chat.completion steps alone (Spec 095 "On a Worker").
@@ -581,6 +632,29 @@ func TestDispatchNodeStepOfAgentRunDAGToOlderWorker(t *testing.T) {
 	task.ParentDagRunName, task.ParentDagRunId = "rollout", "run-parent"
 	task.Target, task.NodeStep = "rollout", "deploy"
 	task.Definition = "name: rollout\nsteps:\n  - name: review\n    action: agent.run\n    with: {prompt: hello, provider: claude, connection: anthropic-main, model: claude-sonnet-4-6}\n" +
+		"  - name: deploy\n    run: echo deploy\n    nodes: web\n"
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+	require.NoError(t, err)
+}
+
+// A command step with nodes of a DAG that also has a chat step goes to its
+// bound worker node though that worker does not run chat steps.
+func TestDispatchNodeStepOfChatDAGToOlderWorker(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, 0)
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().UnixMilli(), ConnectionTokens: true,
+		ConnectionConsumers: slices.DeleteFunc(spec.SupportedConnectionConsumers(), func(consumer string) bool {
+			return consumer == spec.ConnectionConsumerChat
+		}),
+	}))
+	task := boundTask("run-deploy")
+	task.RootDagRunName, task.RootDagRunId = "rollout", "run-parent"
+	task.ParentDagRunName, task.ParentDagRunId = "rollout", "run-parent"
+	task.Target, task.NodeStep = "rollout", "deploy"
+	task.Definition = "name: rollout\nsteps:\n  - name: plan\n    action: chat.completion\n" +
+		"    with: {provider: local, model: m, base_url: 'http://localhost:1', prompt: hi, chat: true}\n" +
 		"  - name: deploy\n    run: echo deploy\n    nodes: web\n"
 	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
 	require.NoError(t, err)
@@ -660,28 +734,28 @@ func TestHeldDispatchFailureNamesConnections(t *testing.T) {
 		heldDispatchFailure(task, time.Minute))
 }
 
-// A held run of another project, or of a library DAG, whose only matching
-// worker lacks projects fails saying the matching workers need them, not
+// A held run of another namespace, or of a library DAG, whose only matching
+// worker lacks namespaces fails saying the matching workers need them, not
 // only that no worker matched its selector.
-func TestHeldProjectDispatchFailsSayingWorkersLackProjects(t *testing.T) {
+func TestHeldNamespaceDispatchFailsSayingWorkersLackNamespaces(t *testing.T) {
 	t.Parallel()
 
-	for _, scope := range []dispatch.ProjectScope{{ID: "weather-id"}, {Library: true}} {
+	for _, scope := range []dispatch.NamespaceScope{{ID: "weather-id"}, {Library: true}} {
 		f := newHoldFixture(t, holdWait)
-		f.h.projects = stubProjects{scope: scope, stores: &ProjectStores{DAGRunRepository: f.runs.repository}}
+		f.h.namespaces = stubNamespaces{scope: scope, stores: &NamespaceStores{DAGRunRepository: f.runs.repository}}
 		require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
 			WorkerID: "worker-old", Labels: map[string]string{"type": "cpu"}, Version: "2.28.0",
 			LastHeartbeatAt: time.Now().UnixMilli(),
 		}))
-		task := cpuTask("run-project")
-		task.Project = convert.ProjectScopeToProto(scope)
+		task := cpuTask("run-namespace")
+		task.Namespace = convert.NamespaceScopeToProto(scope)
 		_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
 		require.NoError(t, err)
 
 		ExpireHeldDispatchesForTest(f.h, time.Now().Add(2*holdWait))
-		runStatus := f.status(t, "run-project")
+		runStatus := f.status(t, "run-namespace")
 		assert.Equal(t, ir.Failed, runStatus.Status)
-		assert.Equal(t, "no worker matched the selector {type: cpu} within 1m0s; the run needs a worker that supports projects, and the matching workers do not: upgrade them", runStatus.Error)
+		assert.Equal(t, "no worker matched the selector {type: cpu} within 1m0s; the run needs a worker that supports namespaces, and the matching workers do not: upgrade them", runStatus.Error)
 	}
 }
 
@@ -957,19 +1031,19 @@ func TestBoundDispatchWaitsForReplacementWithinGrace(t *testing.T) {
 	assert.Equal(t, "run-replaced", polled.Task.DagRunId)
 }
 
-// A run of another project bound to a worker that restarts without
-// projects fails, rather than waiting for a claim the worker never makes.
-func TestBoundDispatchFailsWhenWorkerLosesProjects(t *testing.T) {
+// A run of another namespace bound to a worker that restarts without
+// namespaces fails, rather than waiting for a claim the worker never makes.
+func TestBoundDispatchFailsWhenWorkerLosesNamespaces(t *testing.T) {
 	t.Parallel()
 
 	f := newHoldFixture(t, holdWait)
-	weather := dispatch.ProjectScope{ID: "weather-id"}
-	f.h.projects = stubProjects{scope: weather, stores: &ProjectStores{DAGRunRepository: f.runs.repository}}
+	weather := dispatch.NamespaceScope{ID: "weather-id"}
+	f.h.namespaces = stubNamespaces{scope: weather, stores: &NamespaceStores{DAGRunRepository: f.runs.repository}}
 	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
-		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().UnixMilli(), Projects: true,
+		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().UnixMilli(), Namespaces: true,
 	}))
 	task := boundTask("run-bound")
-	task.Project = convert.ProjectScopeToProto(weather)
+	task.Namespace = convert.NamespaceScopeToProto(weather)
 	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
 	require.NoError(t, err)
 
@@ -982,7 +1056,7 @@ func TestBoundDispatchFailsWhenWorkerLosesProjects(t *testing.T) {
 
 	runStatus := f.status(t, "run-bound")
 	assert.Equal(t, ir.Failed, runStatus.Status)
-	assert.Contains(t, runStatus.Error, "without projects")
+	assert.Contains(t, runStatus.Error, "without namespaces")
 }
 
 // A bound run whose worker restarts without a connection consumer the run

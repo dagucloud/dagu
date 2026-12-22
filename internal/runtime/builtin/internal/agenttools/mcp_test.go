@@ -491,3 +491,28 @@ func (g *fakeGateway) checks() int {
 	defer g.mu.Unlock()
 	return g.checked
 }
+
+// Concurrent tool calls write their lines to stepLog without a data race.
+func TestMCPConcurrentStepLogNoRace(t *testing.T) {
+	t.Parallel()
+	f := newMCPFixture(t, unattended("search"))
+
+	const workers = 8
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := range workers {
+		go func(i int) {
+			defer wg.Done()
+			if i%2 == 0 {
+				f.session.CallTool(context.Background(), "docs__search", json.RawMessage(`{"q":"test"}`), 0)
+			} else {
+				f.session.CallTool(context.Background(), "unknown__tool", json.RawMessage(`{}`), 0)
+			}
+		}(i)
+	}
+	wg.Wait()
+	f.session.Close(context.Background())
+
+	lines := strings.Split(strings.TrimSpace(f.log.String()), "\n")
+	assert.Len(t, lines, workers)
+}

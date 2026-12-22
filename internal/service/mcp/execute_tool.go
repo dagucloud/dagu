@@ -9,6 +9,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -89,6 +90,7 @@ type executeInput struct {
 	TargetNodes        []string
 	StepName           string
 	IncludeDownstream  bool
+	DryRun             bool
 	Wait               bool
 	WaitTimeoutSeconds int
 	SubDAGRunID        string
@@ -105,9 +107,9 @@ type executeInput struct {
 	Backfill backfillInput
 	// AddWorker holds the fields of the add_worker action.
 	AddWorker addWorkerInput
-	// Project names the project of the action while projects are on.
-	Project string
-	// Library addresses the library DAGs that run in the project.
+	// Namespace names the namespace of the action while namespaces are on.
+	Namespace string
+	// Library addresses the library DAGs that run in the namespace.
 	Library bool
 }
 
@@ -117,8 +119,8 @@ func executeToolInputSchema() json.RawMessage {
 		"properties": {
 			"action": {
 				"type": "string",
-				"enum": ["start", "enqueue", "retry", "stop", "approve", "reject", "push_back", "restore", "backfill", "backfill_resume", "backfill_cancel", "add_worker"],
-				"description": "Execution action. approve, reject, and push_back decide a step that waits for a person: an approval gate or a human task, as listed under the steps of dagu_read target=run. approve completes a human task; human tasks cannot be rejected. backfill plans and submits runs of the DAG for past schedule slots, oldest first; backfill_resume runs again a backfill's slots that have not succeeded; backfill_cancel cancels one. add_worker, admin only, returns whether the coordinators accept workers from other hosts and what to change, and with address creates a worker invite once they do; it takes no name."
+				"enum": ["start", "enqueue", "retry", "stop", "approve", "reject", "push_back", "restore", "backfill", "backfill_resume", "backfill_cancel", "add_worker", "upgrade"],
+				"description": "Execution action. approve, reject, and push_back decide a step that waits for a person: an approval gate or a human task, as listed under the steps of dagu_read target=run. approve completes a human task; human tasks cannot be rejected. backfill plans and submits runs of the DAG for past schedule slots, oldest first; backfill_resume runs again a backfill's slots that have not succeeded; backfill_cancel cancels one. add_worker, admin only, returns whether the coordinators accept workers from other hosts and what to change, and with address creates a worker invite once they do; it takes no name. upgrade, admin only, upgrades Dagu to the latest release and restarts it; it takes no other field."
 			},
 			"targetType": {
 				"type": "string",
@@ -127,7 +129,7 @@ func executeToolInputSchema() json.RawMessage {
 			},
 			"name": {
 				"type": "string",
-				"description": "DAG name. Required for every execution action except add_worker."
+				"description": "DAG name. Required for every execution action except add_worker and upgrade."
 			},
 			"spec": {
 				"type": "string",
@@ -177,11 +179,11 @@ func executeToolInputSchema() json.RawMessage {
 			},
 			"includeDownstream": {
 				"type": "boolean",
-				"description": "When true, retry the selected step and every reachable descendant. Requires stepName."
+				"description": "When true, retry the selected step and every reachable descendant in the DAG run that owns the step. Requires stepName."
 			},
 			"subDAGRunId": {
 				"type": "string",
-				"description": "For approve, reject, push_back, and restore: ID of the sub-DAG run that owns the step, when the step is inside a sub-DAG run of dagRunId."
+				"description": "For retry, approve, reject, push_back, and restore: ID of the child run of dagRunId that owns stepName. For retry, a nested child ID is supported and requires stepName."
 			},
 			"inputs": {
 				"type": "object",
@@ -254,7 +256,7 @@ func executeToolInputSchema() json.RawMessage {
 			},
 			"dryRun": {
 				"type": "boolean",
-				"description": "For backfill and backfill_resume: return the plan and start nothing."
+				"description": "For retry with stepName, backfill, and backfill_resume: return the plan and start nothing."
 			},
 			"revision": {
 				"type": "string",
@@ -312,14 +314,14 @@ func (svc *Service) executeTool(ctx context.Context, req *mcpsdk.CallToolRequest
 		raw = req.Params.Arguments
 	}
 
-	input, executeErr := parseExecuteToolInput(raw, svc.projectsEnabled())
+	input, executeErr := parseExecuteToolInput(raw, svc.namespacesEnabled())
 	if executeErr != nil {
 		return executeErrorResult(executeErr), nil
 	}
 
 	scoped, scopeErr := ctx, error(nil)
-	if input.Action != executeActionAddWorker {
-		scoped, scopeErr = svc.inProject(ctx, input.ref())
+	if !isServerAction(input.Action) {
+		scoped, scopeErr = svc.inNamespace(ctx, input.ref())
 	}
 	result, output, err := auditToolCall(scoped, svc.api, req, toolExecute, executeAuditMetadata(input), func(ctx context.Context) (*mcpsdk.CallToolResult, map[string]any, error) {
 		if scopeErr != nil {
@@ -364,9 +366,9 @@ func (svc *Service) libraryRunName(ctx context.Context, fileName string) string 
 	return dag.Name
 }
 
-// ref returns the project an execute action addresses.
-func (input executeInput) ref() projectRef {
-	return projectRef{name: input.Project, library: input.Library}
+// ref returns the namespace an execute action addresses.
+func (input executeInput) ref() namespaceRef {
+	return namespaceRef{name: input.Namespace, library: input.Library}
 }
 
 func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
@@ -379,12 +381,16 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 	if input.Action == executeActionAddWorker {
 		return svc.addWorker(ctx, input)
 	}
+	if input.Action == executeActionUpgrade {
+		return svc.startUpgrade(ctx)
+	}
 
 	var (
-		dagRunID string
-		resumed  bool
-		warnings []string
-		err      error
+		dagRunID  string
+		resumed   bool
+		warnings  []string
+		retryPlan []frontendapi.StepRetryImpact
+		err       error
 	)
 
 	switch input.Action {
@@ -393,8 +399,14 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 	case executeActionEnqueue:
 		dagRunID, warnings, err = svc.enqueueDAG(ctx, input.TargetType, input)
 	case executeActionRetry:
-		err = svc.retryDAGRun(ctx, input)
-		dagRunID = input.DAGRunID
+		if input.DryRun {
+			retryPlan, err = svc.apiIn(ctx).PreviewStepRetry(ctx, retryDAGRunRequest(input))
+			if err == nil {
+				dagRunID = retryPlan[0].DAGRunID
+			}
+		} else {
+			dagRunID, err = svc.retryDAGRun(ctx, input)
+		}
 	case executeActionStop:
 		err = svc.stopDAGRun(ctx, input)
 		dagRunID = input.DAGRunID
@@ -429,11 +441,18 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 	links := []resourceLink{}
 	message := "Dagu execute action completed."
 	decision := isStepDecisionAction(input.Action)
-	if decision {
+	if input.DryRun {
+		output["dryRun"] = true
+		output["retryPlan"] = retryPlan
+		message = "Dagu execute action completed. Retry preview only."
+	}
+	if decision || (input.Action == executeActionRetry && input.StepName != "") {
 		output["stepName"] = input.StepName
 		if input.SubDAGRunID != "" {
 			output["subDAGRunId"] = input.SubDAGRunID
 		}
+	}
+	if decision {
 		message = stepDecisionMessage(input)
 	}
 	if input.Action == executeActionRestore {
@@ -449,11 +468,15 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 		logs := input.ref().scopeURI(runLogsURI(input.Name, dagRunID))
 		output["runUri"] = run
 		output["logsUri"] = logs
+		description := "Subscribe to this resource for completion notification."
+		if input.DryRun {
+			description = "Inspect the source run used for the retry preview."
+		}
 		links = append(links, resourceLink{
 			uri:         run,
 			name:        "dag_run",
 			title:       "DAG-run details",
-			description: "Subscribe to this resource for completion notification.",
+			description: description,
 			mimeType:    resourceMIMEJSON,
 		}, resourceLink{
 			uri:         logs,
@@ -464,7 +487,7 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 		})
 		if input.Wait {
 			message = svc.waitForRun(ctx, input, dagRunID, output)
-		} else {
+		} else if !input.DryRun {
 			output["subscribe"] = "Subscribe to " + run + " to receive an MCP resource update notification when the run reaches a terminal state or stops at a waiting checkpoint."
 			if decision {
 				svc.recordRunStatus(ctx, input.Name, dagRunID, output)
@@ -489,14 +512,17 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 		pollInterval = defaultRunWatchPollInterval
 	}
 
-	deadline := time.NewTimer(time.Duration(timeoutSeconds) * time.Second)
-	defer deadline.Stop()
+	waitCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSeconds)*time.Second)
+	defer cancel()
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 
 	output["completed"] = false
-	for {
-		result, err := svc.apiIn(ctx).GetDAGRunDetailsWithOutputsData(ctx, input.Name, dagRunID, "")
+	for waitCtx.Err() == nil {
+		result, err := svc.apiIn(ctx).GetDAGRunDetailsWithOutputsData(waitCtx, input.Name, dagRunID, "")
+		if waitCtx.Err() != nil {
+			break
+		}
 		if err == nil {
 			raw := result.Details
 			run, detailsErr := dagRunDetailsFromResponse(raw)
@@ -531,15 +557,16 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 		}
 
 		select {
-		case <-ctx.Done():
-			output["waitError"] = ctx.Err().Error()
-			return "Dagu execute action completed, but waiting was interrupted. Poll the runUri resource for completion."
-		case <-deadline.C:
-			return "Dagu execute action completed. The run did not reach a terminal state within " +
-				strconv.Itoa(timeoutSeconds) + "s; poll the runUri resource for completion."
+		case <-waitCtx.Done():
 		case <-ticker.C:
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		output["waitError"] = err.Error()
+		return "Dagu execute action completed, but waiting was interrupted. Poll the runUri resource for completion."
+	}
+	return "Dagu execute action completed. The run did not reach a terminal state within " +
+		strconv.Itoa(timeoutSeconds) + "s; poll the runUri resource for completion."
 }
 
 // hasWaitingStep reports whether a run is parked on a step that needs manual
@@ -566,9 +593,9 @@ func isTransientWaitError(action string, err error) bool {
 		errors.Is(err, dagrun.ErrNoStatusData)
 }
 
-// parseExecuteToolInput parses the execute tool's arguments. While projects
-// are on, it takes project and library too.
-func parseExecuteToolInput(raw json.RawMessage, projects bool) (executeInput, *executeToolError) {
+// parseExecuteToolInput parses the execute tool's arguments. While namespaces
+// are on, it takes namespace and library too.
+func parseExecuteToolInput(raw json.RawMessage, namespaces bool) (executeInput, *executeToolError) {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)
 	}
@@ -578,6 +605,11 @@ func parseExecuteToolInput(raw json.RawMessage, projects bool) (executeInput, *e
 		return executeInput{}, &executeToolError{
 			Code:    executeErrorInvalidToolInput,
 			Message: "Tool input must be a JSON object.",
+		}
+	}
+	if namespaces {
+		if msg := aliasLegacyNamespace(fields); msg != "" {
+			return executeInput{}, &executeToolError{Code: executeErrorInvalidToolInput, Message: msg}
 		}
 	}
 
@@ -631,6 +663,12 @@ func parseExecuteToolInput(raw json.RawMessage, projects bool) (executeInput, *e
 			input.StepName, parseErr = executeStringField(field, value)
 		case executeFieldIncludeDownstream:
 			input.IncludeDownstream, parseErr = executeBoolField(field, value)
+		case executeFieldDryRun:
+			if isBackfillAction(input.Action) {
+				parseErr = parseBackfillField(&input.Backfill, field, value)
+			} else {
+				input.DryRun, parseErr = executeBoolField(field, value)
+			}
 		case executeFieldWait:
 			input.Wait, parseErr = executeBoolField(field, value)
 		case executeFieldWaitTimeoutSeconds:
@@ -679,14 +717,14 @@ func parseExecuteToolInput(raw json.RawMessage, projects bool) (executeInput, *e
 				outputs[name] = *value
 			}
 			input.Outputs = &outputs
-		case fieldProject:
-			if !projects {
+		case fieldNamespace:
+			if !namespaces {
 				parseErr = unknownFieldError(field)
 				break
 			}
-			input.Project, parseErr = executeStringField(field, value)
+			input.Namespace, parseErr = executeStringField(field, value)
 		case fieldLibrary:
-			if !projects {
+			if !namespaces {
 				parseErr = unknownFieldError(field)
 				break
 			}
@@ -710,7 +748,7 @@ func parseExecuteToolInput(raw json.RawMessage, projects bool) (executeInput, *e
 	if executeErr := validateExecuteInput(&input, provided); executeErr != nil {
 		return executeInput{}, executeErr
 	}
-	if executeErr := validateExecuteProject(input, provided); executeErr != nil {
+	if executeErr := validateExecuteNamespace(input, provided); executeErr != nil {
 		return executeInput{}, executeErr
 	}
 	return input, nil
@@ -765,10 +803,24 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 		// The fields are checked after the caller's access, in addWorker.
 		input.AddWorker.Fields = provided
 		return nil
+	case executeActionUpgrade:
+		// validateExecuteNamespace refuses namespace and library.
+		for _, field := range slices.Sorted(maps.Keys(provided)) {
+			if field != executeFieldAction && field != fieldNamespace && field != fieldLibrary {
+				return executeInputError("The "+field+" field is not valid for upgrade, which takes only action.", field)
+			}
+		}
+		return nil
 	default:
 		return executeInputError("Unsupported execute action.", executeFieldAction)
 	}
 	for field := range provided {
+		if field == executeFieldDryRun {
+			if input.Action != executeActionRetry {
+				return executeInputError("The dryRun field is only valid for retry, backfill, and backfill_resume.", field)
+			}
+			continue
+		}
 		if isBackfillField(field) {
 			return executeInputError("The "+field+" field is only valid for backfill, backfill_resume, and backfill_cancel.", field)
 		}
@@ -855,8 +907,8 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 	}
 	if !stepAction {
 		switch {
-		case input.SubDAGRunID != "":
-			return executeInputError("The subDAGRunId field is only valid for approve, reject, push_back, and restore.", executeFieldSubDAGRunID)
+		case input.SubDAGRunID != "" && input.Action != executeActionRetry:
+			return executeInputError("The subDAGRunId field is only valid for retry, approve, reject, push_back, and restore.", executeFieldSubDAGRunID)
 		case input.AttemptID != "":
 			return executeInputError("The attemptId field is only valid for approve, reject, push_back, and restore.", executeFieldAttemptID)
 		}
@@ -894,6 +946,22 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 	if input.IncludeDownstream && strings.TrimSpace(input.StepName) == "" {
 		return executeInputError("includeDownstream requires stepName", executeFieldStepName)
 	}
+	if input.Action == executeActionRetry {
+		if input.SubDAGRunID != "" {
+			if input.StepName == "" {
+				return executeInputError("subDAGRunId requires stepName", executeFieldStepName)
+			}
+			if err := ir.ValidateDAGRunID(input.SubDAGRunID); err != nil {
+				return executeInputError(err.Error(), executeFieldSubDAGRunID)
+			}
+		}
+		if input.DryRun && input.StepName == "" {
+			return executeInputError("retry dryRun requires stepName", executeFieldStepName)
+		}
+		if input.DryRun && input.Wait {
+			return executeInputError("retry dryRun cannot wait for execution", executeFieldWait)
+		}
+	}
 	if provided[executeFieldWaitTimeoutSeconds] {
 		if !input.Wait {
 			return executeInputError("waitTimeoutSeconds requires wait.", executeFieldWaitTimeoutSeconds)
@@ -905,14 +973,15 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 	return nil
 }
 
-// validateExecuteProject checks the project fields of input, as the REST
-// path of its action takes them: every action but add_worker takes
-// project, and only a start of a DAG, a retry, and a stop take library.
-func validateExecuteProject(input executeInput, provided map[string]bool) *executeToolError {
-	if input.Action == executeActionAddWorker {
-		for _, field := range []string{fieldProject, fieldLibrary} {
+// validateExecuteNamespace checks the namespace fields of input, as the REST
+// path of its action takes them: every action but add_worker and upgrade
+// takes namespace, and only a start of a DAG, a retry, and a stop take
+// library.
+func validateExecuteNamespace(input executeInput, provided map[string]bool) *executeToolError {
+	if isServerAction(input.Action) {
+		for _, field := range []string{fieldNamespace, fieldLibrary} {
 			if provided[field] {
-				return executeInputError(projectFieldHint(field, "add_worker"), field)
+				return executeInputError(namespaceFieldHint(field, input.Action), field)
 			}
 		}
 		return nil
@@ -931,8 +1000,14 @@ func validateExecuteProject(input executeInput, provided map[string]bool) *execu
 		if input.Action == executeActionStart {
 			what = "targetType " + input.TargetType
 		}
-		return executeInputError(projectFieldHint(fieldLibrary, what), fieldLibrary)
+		return executeInputError(namespaceFieldHint(fieldLibrary, what), fieldLibrary)
 	}
+}
+
+// isServerAction reports whether action acts on the server itself, so that
+// it addresses no namespace, DAG, or run.
+func isServerAction(action string) bool {
+	return action == executeActionAddWorker || action == executeActionUpgrade
 }
 
 // unknownFieldError refuses a field dagu_execute does not know. It names

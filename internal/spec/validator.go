@@ -47,6 +47,7 @@ func ValidateSteps(dag *ir.DAG) error {
 	resolveForeachStepDependencies(dag.Steps)
 	validateDependenciesExist(dag, stepNames, &errs)
 	inferStepOutputDependencies(dag, &errs)
+	validateConversationSteps(dag, &errs)
 	validateApprovalRewindTargets(dag, stepNames, &errs)
 	validateHumanTaskRewindTargets(dag, stepNames, &errs)
 	validateBuildSteps(dag, &errs)
@@ -142,6 +143,7 @@ func validateBuildStep(dag *ir.DAG, step ir.Step, errs *ir.ErrorList) {
 		validateNoPreExecutionPathReferences(errs, "shell_args", step.ShellArgs)
 		validateNoPreExecutionPathReferences(errs, "shell_packages", step.ShellPackages)
 		validateNoAttemptOutputReferences(errs, "continue_on.output", step.ContinueOn.Output)
+		validateNoAttemptOutputReferences(errs, "fail_on.output", step.FailOn.Output)
 		if pathOutputs > 0 && step.ContinueOn.MarkSuccess {
 			*errs = append(*errs, ir.NewValidationError("continue_on.mark_success", true,
 				fmt.Errorf("build path output step %s cannot mark a failed attempt as successful", step.Name)))
@@ -538,6 +540,11 @@ func validateForeachConfig(step ir.Step, visibleNames, visibleIDs map[string]str
 		if bodyStep.HumanTask != nil {
 			*errs = append(*errs, ir.NewValidationError("foreach.steps", bodyStep.ID,
 				fmt.Errorf("human.task cannot be used inside foreach.steps")))
+		}
+		// The check of a nested foreach reaches its own bodies.
+		if bodyStep.HoldsConversation() {
+			*errs = append(*errs, ir.NewValidationError("foreach.steps", bodyStep.ID,
+				fmt.Errorf("%s cannot be used inside foreach.steps", conversationSteps(bodyStep))))
 		}
 		*errs = append(*errs, validateStep(bodyStep)...)
 		validateForeachConfig(bodyStep, bodyNames, bodyIDs, errs)

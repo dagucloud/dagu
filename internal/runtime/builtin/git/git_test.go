@@ -58,6 +58,28 @@ func TestGitCheckoutClonesRepositoryToRelativePath(t *testing.T) {
 	assert.True(t, result.Changed)
 }
 
+// The result keeps & as it is instead of writing it as \u0026.
+func TestGitCheckoutKeepsHTMLCharacters(t *testing.T) {
+	t.Parallel()
+
+	source := t.TempDir()
+	commit := createTestRepository(t, source, "hello.txt", "hello\n")
+	workDir := t.TempDir()
+
+	exec, err := newExecutor(testContext(workDir), checkoutStep(map[string]any{
+		"repository": source,
+		"ref":        commit,
+		"path":       "R&D/repo",
+	}))
+	require.NoError(t, err)
+
+	var stdout bytes.Buffer
+	exec.SetStdout(&stdout)
+	require.NoError(t, exec.Run(context.Background()))
+
+	assert.Contains(t, stdout.String(), "R&D")
+}
+
 func TestGitCheckoutUpdatesExistingRepository(t *testing.T) {
 	t.Parallel()
 

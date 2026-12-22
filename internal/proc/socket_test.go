@@ -23,11 +23,11 @@ func TestDAGSocketAddrPerDataDir(t *testing.T) {
 	b := filepath.Join(t.TempDir(), "b", "data")
 
 	require.NotEqual(t, DAGSocketAddr(a, ref), DAGSocketAddr(b, ref))
-	require.NotEqual(t, ProjectDAGSocketAddr(a, "weather", ref), ProjectDAGSocketAddr(b, "weather", ref))
+	require.NotEqual(t, NamespaceDAGSocketAddr(a, "weather", ref), NamespaceDAGSocketAddr(b, "weather", ref))
 	require.Equal(t, DAGSocketAddr(a, ref), DAGSocketAddr(a, ref))
-	require.Equal(t, DAGSocketAddr(a, ref), ProjectDAGSocketAddr(a, "", ref))
-	require.Equal(t, DAGSocketAddr(a, ref), ProjectDAGSocketAddr(a, "default", ref))
-	require.Equal(t, DAGSocketAddr(a, ref), ProjectDAGSocketAddr(a, "Default", ref))
-	require.NotEqual(t, DAGSocketAddr(a, ref), ProjectDAGSocketAddr(a, "weather", ref))
+	require.Equal(t, DAGSocketAddr(a, ref), NamespaceDAGSocketAddr(a, "", ref))
+	require.Equal(t, DAGSocketAddr(a, ref), NamespaceDAGSocketAddr(a, "default", ref))
+	require.Equal(t, DAGSocketAddr(a, ref), NamespaceDAGSocketAddr(a, "Default", ref))
+	require.NotEqual(t, DAGSocketAddr(a, ref), NamespaceDAGSocketAddr(a, "weather", ref))
 	require.NotEqual(t, DAGSocketAddr(a, ref), sock.LegacyAddr(ref.Name, ref.ID))
 }

@@ -9,7 +9,7 @@ import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
-import { projectMessages } from '@/pages/projects/messages';
+import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
 import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
 import { workerAdminMessages } from '@/features/workers/messages';
@@ -51,8 +51,8 @@ export const baseJapanese = {
     'このライセンスは環境変数（DAGU_LICENSEまたはDAGU_LICENSE_KEY）で設定されています。無効にするには環境変数を削除してDaguを再起動してください。',
   'This will deactivate the license on this server. Paid features will become unavailable. Existing API keys remain active.':
     'このサーバーのライセンスを無効にします。有料機能は利用できなくなります。既存のAPIキーは引き続き有効です。',
-  'Password reset remains available to administrators.':
-    '管理者は引き続きパスワードをリセットできます。',
+  'Without a license, every user you add is an admin.':
+    'ライセンスがない場合、追加するユーザーはすべて管理者です。',
   'contact your administrator': '管理者にお問い合わせください',
   'Artifact preview': '成果物プレビュー',
   'Task artifacts': 'タスク成果物',
@@ -77,8 +77,8 @@ export const baseJapanese = {
     'ローカルコマンドのチャネルを変更・テストできるのは管理者だけです。',
   'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.':
     'このサーバーはローカルコマンドを実行しません。このチャネルに送信するには permissions.write_dags と permissions.run_dags を有効にしてください。',
-  'Set the rules of the selected project.':
-    '選択したプロジェクトのルールを設定します。',
+  'Set the rules of the selected namespace.':
+    '選択した名前空間のルールを設定します。',
   'Set Global defaults and workspace overrides.':
     'グローバルのデフォルトとワークスペースの個別設定を設定します。',
   'Manage Slack, email, webhook, Telegram, and local command destinations.':
@@ -162,7 +162,7 @@ export const baseJapanese = {
     'チャネルごとに1つのルールを設定できます。通知先ごとに複数のイベントを選択できます。',
   'All changes saved': 'すべての変更を保存済み',
   'Rules take effect after saving.': 'ルールは保存後に適用されます。',
-  'Project rules saved': 'プロジェクトのルールを保存しました',
+  'Namespace rules saved': '名前空間のルールを保存しました',
   'Global rules saved': 'グローバルのルールを保存しました',
   'Workspace rules saved': 'ワークスペースのルールを保存しました',
   'Workspace now inherits Global rules':
@@ -259,7 +259,7 @@ export const baseJapanese = {
   '500 lines': '500行',
   '5000 lines': '5000行',
   'A view with this name already exists.': 'この名前のビューは既に存在します。',
-  aborted: '中断済み',
+  aborted: '中止',
   'Accepted Surfaces': '許可されたサーフェス',
   Action: 'アクション',
   Actions: 'アクション',
@@ -487,8 +487,8 @@ export const baseJapanese = {
   Connection: '接続',
   'Connection disabled': '接続が無効',
   Connections: '接続',
-  'Connections are configured once, then selected by project or workflow incident routing.':
-    '接続は一度設定され、その後プロジェクトまたはワークフローのインシデントルーティングによって選択されます。',
+  'Connections are configured once, then selected by namespace or workflow incident routing.':
+    '接続は一度設定され、その後名前空間またはワークフローのインシデントルーティングによって選択されます。',
   'Connections are configured once, then selected by Global, workspace, or workflow incident routing.':
     '接続は一度設定され、その後グローバル、ワークスペース、またはワークフローのインシデントルーティングによって選択されます。',
   'console.dagu.sh': 'console.dagu.sh',
@@ -509,8 +509,8 @@ export const baseJapanese = {
   Create: '作成',
   'Create a channel before adding notification routes.':
     '通知ルートを追加する前にチャネルを作成します。',
-  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.':
-    'このワークフローが異なるイベントまたは宛先を必要とする場合のみ、ワークフローのオーバーライドを作成します。有効な順序はワークフロー、次にプロジェクトです。',
+  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then namespace.':
+    'このワークフローが異なるイベントまたは宛先を必要とする場合のみ、ワークフローのオーバーライドを作成します。有効な順序はワークフロー、次に名前空間です。',
   'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.':
     'このワークフローが異なるイベントまたは宛先を必要とする場合のみ、ワークフローのオーバーライドを作成します。有効な順序はワークフロー、次にワークスペース、最後にグローバルです。',
   'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.':
@@ -574,7 +574,7 @@ export const baseJapanese = {
     'DAG 実行は実行待ちのキューに登録されています',
   'Execution was aborted': '実行は中止されました',
   'Waiting for manual action': '手動操作を待っています',
-  'Execution was rejected': '実行は拒否されました',
+  'Execution was rejected': '実行は却下されました',
   Workflow: 'ワークフロー',
   DAGs: 'DAG',
   'Dagu runs workflows defined in YAML. Create one from scratch or start from the documentation examples.':
@@ -613,6 +613,9 @@ export const baseJapanese = {
   'Delete entry': 'エントリを削除',
   'Delete incident connection': 'インシデント接続を削除',
   'Delete incident connection?': 'インシデント接続を削除しますか？',
+  'Add your secrets to the new profile after copying.':
+    'コピー後、新しいプロファイルにシークレットを追加してください。',
+  'Copy profile': 'プロファイルをコピー',
   'Delete profile': 'プロファイルを削除',
   'Delete remote node': 'リモートノードを削除',
   'Delete request accepted': '削除リクエストが受け入れられました',
@@ -694,8 +697,8 @@ export const baseJapanese = {
   'Edit workflow': 'ワークフローを編集',
   Edited: '編集済み',
   'Effective Inherited Routes': '有効な継承ルート',
-  'Effective order is workflow, then project.':
-    '有効な順序はワークフロー、プロジェクトの順です。',
+  'Effective order is workflow, then namespace.':
+    '有効な順序はワークフロー、名前空間の順です。',
   'Effective order is workflow, workspace, then Global.':
     '有効な順序はワークフロー、ワークスペース、グローバルの順です。',
   'Eligible steps execute and replace their materializations only after success.':
@@ -710,6 +713,8 @@ export const baseJapanese = {
   'End of queued items': 'キュー項目の末尾',
   'End of results': '結果の末尾',
   Endpoint: 'エンドポイント',
+  'Adds this run to the queue so it starts when capacity is available. Uncheck to start it immediately.':
+    'この実行をキューに追加し、キャパシティに空きができたら開始します。チェックを外すとすぐに開始します。',
   Enqueue: 'キューに追加',
   'Enqueue workflow': 'ワークフローをキューに追加',
   'Enqueuing...': 'キューに追加中...',
@@ -827,14 +832,14 @@ export const baseJapanese = {
   'Generate HMAC': 'HMAC を生成',
   'Git Sync': 'Git 同期',
   Global: 'グローバル',
-  '{project} project defaults inherited by its workflows':
-    '{project} プロジェクトのワークフローに継承されるデフォルト',
-  'Choose where the {project} project sends workflow updates, and when.':
-    '{project} プロジェクトがワークフローの通知を送る先とタイミングを設定します。',
-  'Manage the environment profiles and secret references that runs in the {project} project use.':
-    '{project} プロジェクトの実行で使用される環境プロファイルとシークレット参照を管理します。',
-  'The secret ref belongs to project {project}.':
-    'このシークレット参照はプロジェクト {project} に属します。',
+  '{namespace} namespace defaults inherited by its workflows':
+    '{namespace} 名前空間のワークフローに継承されるデフォルト',
+  'Choose where the {namespace} namespace sends workflow updates, and when.':
+    '{namespace} 名前空間がワークフローの通知を送る先とタイミングを設定します。',
+  'Manage the environment profiles and secret references that runs in the {namespace} namespace use.':
+    '{namespace} 名前空間の実行で使用される環境プロファイルとシークレット参照を管理します。',
+  'The secret ref belongs to namespace {namespace}.':
+    'このシークレット参照は名前空間 {namespace} に属します。',
   'Global defaults inherited by all workflows':
     'すべてのワークフローに継承されるグローバルデフォルト',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
@@ -980,7 +985,7 @@ export const baseJapanese = {
   'Loading logs...': 'ログを読み込み中...',
   'Loading messages...': 'メッセージを読み込み中...',
   'Loading more runs...': 'さらに実行を読み込み中...',
-  'Loading more queued items...': 'さらにキュー済みの項目を読み込み中...',
+  'Loading more queued items...': 'さらにキュー待ちの項目を読み込み中...',
   'Loading more workflows...': 'ワークフローをさらに読み込み中...',
   'Loading outputs...': '出力を読み込み中...',
   'Loading preview...': 'プレビューを読み込み中...',
@@ -1146,7 +1151,7 @@ export const baseJapanese = {
   'No path information available': 'パス情報が利用できません',
   'No profile': 'プロファイルなし',
   'No profiles found.': 'プロファイルが見つかりません。',
-  'No project roles': 'プロジェクトのロールなし',
+  'No namespace roles': '名前空間のロールなし',
   'No workspace roles': 'ワークスペースのロールなし',
   'No queued items in this queue.':
     'このキューにキューイングされた項目はありません。',
@@ -1218,8 +1223,8 @@ export const baseJapanese = {
   'No workers connected': 'ワーカーが接続されていません',
   'Version not reported': 'バージョン未報告',
   'older than the server': 'サーバーより古い',
-  'gets only default-project runs':
-    'デフォルトプロジェクトの実行のみを受け取ります',
+  'gets only default-namespace runs':
+    'デフォルト名前空間の実行のみを受け取ります',
   'newer than the server': 'サーバーより新しい',
   '{count} worker runs an older Dagu version than the server.':
     '{count} 台のワーカーがサーバーより古い Dagu を実行しています。',
@@ -1390,13 +1395,13 @@ export const baseJapanese = {
   Publish: '公開',
   Queue: 'キュー',
   'Queue name is missing.': 'キュー名がありません。',
-  queued: 'キュー済み',
-  Queued: 'キュー済み',
-  'Queued ': 'キュー済み ',
-  'Queued (': 'キュー済み (',
+  queued: 'キュー待ち',
+  Queued: 'キュー待ち',
+  'Queued ': 'キュー待ち ',
+  'Queued (': 'キュー待ち (',
   'Queued At': 'キュー登録日時',
   'Queued for execution': '実行用にキューに登録されました',
-  'Queued:': 'キュー済み:',
+  'Queued:': 'キュー待ち:',
   'Queueing…': 'キューイング中…',
   Queues: 'キュー',
   Quick: 'クイック',
@@ -1425,13 +1430,13 @@ export const baseJapanese = {
   'Refreshing...': '更新中...',
   'Regenerate HMAC Secret': 'HMAC シークレットを再生成',
   'Regenerate token': 'トークンを再生成',
-  Reject: '拒否',
-  'Reject this run': 'この実行を拒否',
-  'Reject run': '実行を拒否',
-  rejected: '拒否済み',
-  Rejected: '拒否されました',
-  'Rejected by:': '拒否者:',
-  'Rejection reason (optional)': '拒否理由（任意）',
+  Reject: '却下',
+  'Reject this run': 'この実行を却下',
+  'Reject run': '実行を却下',
+  rejected: '却下',
+  Rejected: '却下',
+  'Rejected by:': '却下者:',
+  'Rejection reason (optional)': '却下理由（任意）',
   'Relative path without .md extension. Use / for directories.':
     '.md 拡張子なしの相対パス。ディレクトリには / を使用します。',
   Reload: '再読み込み',
@@ -1547,16 +1552,16 @@ export const baseJapanese = {
     '{name} を追加しましたが、まだ接続していません。',
   'Only a manager of this workspace adds or reconnects connections.':
     '接続の追加と再接続は、このワークスペースのマネージャーだけが行えます。',
-  'Only a manager of this project adds or reconnects connections.':
-    '接続の追加と再接続は、このプロジェクトのマネージャーだけが行えます。',
+  'Only a manager of this namespace adds or reconnects connections.':
+    '接続の追加と再接続は、この名前空間のマネージャーだけが行えます。',
   "Couldn't load the connections.": '接続を読み込めませんでした。',
   'Edit the other fields in YAML':
     'その他のフィールドは YAML で編集してください',
-  'Project default ({name})': 'プロジェクトの既定 ({name})',
+  'Namespace default ({name})': '名前空間の既定 ({name})',
   "The CLI's own sign-in": 'CLI 自身のサインイン',
   "No connection: the step's provider settings":
     '接続なし: ステップのプロバイダー設定',
-  'Project default model ({model})': 'プロジェクトの既定モデル ({model})',
+  'Namespace default model ({model})': '名前空間の既定モデル ({model})',
   'Choose a model': 'モデルを選択',
   'Search models': 'モデルを検索',
   'No matching models': '一致するモデルがありません',
@@ -1661,6 +1666,7 @@ export const baseJapanese = {
   'Continue on failure': '失敗時も続行',
   'Continue when skipped': 'スキップ時も続行',
   'Mark as success': '成功としてマーク',
+  'Fail when the command succeeds': 'コマンド成功時に失敗にする',
   'No dependencies': '依存関係なし',
   'Edit dependencies on the canvas': '依存関係はキャンバスで編集してください',
   Environment: '環境変数',
@@ -1717,8 +1723,8 @@ export const baseJapanese = {
   'No error recorded': 'エラーの記録なし',
   'Run of {time}': '{time} の実行',
   'Backfill {id}': 'バックフィル {id}',
-  'This run belongs to project {project}':
-    'この実行はプロジェクト {project} に属しています',
+  'This run belongs to namespace {namespace}':
+    'この実行は名前空間 {namespace} に属しています',
   Slot: 'スロット',
   'the latest fire': '直近の実行時刻',
   'from the clock': '現在時刻から',
@@ -1859,8 +1865,8 @@ export const baseJapanese = {
   'Remove incident connection': 'インシデント接続を削除',
   'Remove the license from this machine and return to community mode.':
     'このマシンからライセンスを削除し、コミュニティモードに戻ります。',
-  'Remove this workflow override and inherit the project notification rules?':
-    'このワークフローのオーバーライドを削除し、プロジェクトの通知ルールを継承しますか？',
+  'Remove this workflow override and inherit the namespace notification rules?':
+    'このワークフローのオーバーライドを削除し、名前空間の通知ルールを継承しますか？',
   'Remove this workflow override and inherit workspace or Global notification rules?':
     'このワークフローのオーバーライドを削除し、ワークスペースまたはグローバルの通知ルールを継承しますか？',
   Rename: '名前の変更',
@@ -1892,6 +1898,8 @@ export const baseJapanese = {
   'Resize step details': 'ステップ詳細のサイズを変更',
   'Maximize panel': 'パネルを最大化',
   'Restore panel': 'パネルを元のサイズに戻す',
+  'Full screen': '全画面表示',
+  'Exit full screen': '全画面表示を終了',
   'Resize sub-run view': 'サブ実行ビューのサイズを変更',
   'Resize workflow view': 'ワークフロービューのサイズを変更',
   'Cmd/Ctrl+Click for new tab': 'Cmd/Ctrl+クリックで新しいタブを開く',
@@ -2257,8 +2265,8 @@ export const baseJapanese = {
     'このワークフローは選択されたワークスペースにはありません。',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'このワークフローのオーバーライドには宛先がありません。オーバーライドが存在する間、継承されたルールは使用されません。',
-  'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
-    'このワークフローのオーバーライドは、今後の実行でプロジェクトのルールを置き換えます。テスト送信で現在の配信を確認します。',
+  'This workflow override replaces the namespace rules for future runs. Send test verifies delivery now.':
+    'このワークフローのオーバーライドは、今後の実行で名前空間のルールを置き換えます。テスト送信で現在の配信を確認します。',
   'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
     'このワークフローのオーバーライドは、今後の実行でワークスペースおよびグローバルルールを置き換えます。テスト送信で現在の配信を確認します。',
   'This DAG uses': 'この DAG は',
@@ -2361,8 +2369,6 @@ export const baseJapanese = {
   'Used for CI/CD pipeline': 'CI/CD パイプラインで使用',
   User: 'ユーザー',
   'User ID': 'ユーザー ID',
-  'User management features (create, edit, delete) require a':
-    'ユーザー管理機能（作成、編集、削除）には',
   'User owned': 'ユーザー所有',
   Username: 'ユーザー名',
   Users: 'ユーザー',
@@ -2523,7 +2529,7 @@ export const baseJapanese = {
   Regenerate: '再生成',
   'Regenerate the token for "{name}"? The old token will immediately stop working.':
     '「{name}」のトークンを再生成しますか？古いトークンは直ちに使用できなくなります。',
-  'Rejected at {step}': 'ステップ {step} で拒否',
+  'Rejected at {step}': 'ステップ {step} で却下',
   'Remove {count} missing item from sync tracking? Files remain in the remote repository.':
     '同期管理から欠落アイテムを {count} 件削除しますか？ファイルはリモートリポジトリに残ります。',
   'Remove {count} missing items from sync tracking? Files remain in the remote repository.':
@@ -2609,7 +2615,7 @@ export const baseJapanese = {
   '{title} column': '{title}列',
   '{workspace} overrides layered on top of global defaults':
     '{workspace} の上書き設定をグローバル既定値に重ねて適用',
-  '{project} project': '{project} プロジェクト',
+  '{namespace} namespace': '{namespace} 名前空間',
   '{workspace} workspace': '{workspace} ワークスペース',
   '{workspace} override': '{workspace} の上書き設定',
   'Actions for {name}': '{name} のアクション',
@@ -2674,7 +2680,7 @@ export const baseJapanese = {
   'Reschedule {count} Run': 'DAG 実行を {count} 件再スケジュール',
   'Reschedule {count} Runs': 'DAG 実行を {count} 件再スケジュール',
   'Reset Password for {username}': '{username} のパスワードをリセット',
-  'Resolved during a run ({count})': '実行時に解決（{count}）',
+  'May resolve during a run ({count})': '実行時に解決される可能性あり（{count}）',
   'Retry {count} Run': 'DAG 実行を {count} 件再試行',
   'Retry {count} Runs': 'DAG 実行を {count} 件再試行',
   'Reuse previous output for {step}': '{step} の前回の出力を再利用',
@@ -2687,6 +2693,7 @@ export const baseJapanese = {
   'Step references its own output': 'ステップが自身の出力を参照しています',
   'Sibling Properties ({count})': '同階層のプロパティ（{count}）',
   'Step id does not exist': 'ステップ ID が存在しません',
+  'Step property does not exist': 'ステップのプロパティが存在しません',
   'Supporting files': '補助ファイル',
   'A2A publishing file': 'A2A公開ファイル',
   'A2A publishing files': 'A2A公開ファイル',
@@ -2705,8 +2712,6 @@ export const baseJapanese = {
   'Update “{name}”': '「{name}」を更新',
   'Update available: v{current} → {latest} {guideLink} · Run {command} to update':
     '更新があります：v{current} → {latest} {guideLink} · {command} を実行して更新',
-  'User management features (create, edit, delete) require a {licenseLink}. Password reset is available for all admins.':
-    'ユーザー管理機能（作成・編集・削除）には{licenseLink}が必要です。すべての管理者がパスワードをリセットできます。',
   'Value is unavailable in this context':
     'このコンテキストでは値を利用できません',
   Viewer: '閲覧者',
@@ -2852,7 +2857,7 @@ export const baseJapanese = {
   'Retrying steps': '再試行中のステップ',
   'Failed steps': '失敗したステップ',
   'Partial Success': '一部成功',
-  '{project} project rules': '{project} プロジェクトのルール',
+  '{namespace} namespace rules': '{namespace} 名前空間のルール',
   'Global rules': 'グローバルルール',
   '{workspace} workspace rules': '{workspace} のワークスペースルール',
   'No events': 'イベントなし',
@@ -2885,7 +2890,7 @@ export const baseJapanese = {
   'Restore dialog': 'ダイアログを元のサイズに戻す',
   'Maximize dialog': 'ダイアログを最大化',
   'Approved by': '承認者',
-  'Rejected by': '拒否者',
+  'Rejected by': '却下者',
   'Completed by': '完了者',
   Retries: '再試行回数',
   Completions: '完了回数',
@@ -3258,6 +3263,32 @@ export const baseJapanese = {
     'ほかに {count} 件のサブ実行が待っています',
   'Action required': '対応が必要',
   'An agent is waiting for an answer.': 'エージェントが回答を待っています。',
+  Send: '送信',
+  'Message to {step}': '{step} へのメッセージ',
+  'The chat has ended.': 'チャットは終了しました。',
+  'Continue to {step}': '{step} に進む',
+  Continue: '続行',
+  'Finish chat': 'チャットを終える',
+  'Finish without answering': '回答せずに終える',
+  'The last reply is the result of this step.': '最後の返信がこのステップの結果になります。',
+  'The last reply becomes {output}.': '最後の返信が {output} になります。',
+  'You can send the next message after the reply.': '次のメッセージは返信の後に送信できます。',
+  'The agent continues after your answer.': '回答するとエージェントが続行します。',
+  'Answer the question': '質問に回答',
+  'Or ask for a change': 'または変更を依頼',
+  'Working on the reply': '返信を作成中',
+  'Step prompt': 'ステップのプロンプト',
+  'System prompt': 'システムプロンプト',
+  'Tool result': 'ツールの結果',
+  '{count} tokens': '{count} トークン',
+  '{step} continues the conversation': '{step} が会話を続けます',
+  '{step} is waiting for your reply.': '{step} が返信を待っています。',
+  'Chat: {step}': 'チャット: {step}',
+  Reply: '返信',
+  'Failed to send the message': 'メッセージを送信できませんでした',
+  'Failed to end the chat': 'チャットを終了できませんでした',
+  'Execute permission is required to chat with this step.':
+    'このステップとチャットするには実行権限が必要です。',
   'Queue wait': 'キュー待ち',
   Manual: '手動',
   'Sub-DAG': 'サブワークフロー',
@@ -3431,6 +3462,10 @@ export const baseJapanese = {
   'business day {n} of the month': '第 {n} 営業日',
   'extra business day': '臨時営業日',
   'skips {day}': '{day} はスキップ',
+  'This DAG is disabled, so it gets no new run.':
+    'このDAGは無効なため、新しい実行は開始されません。',
+  'This DAG is disabled. None of these runs will start.':
+    'このDAGは無効です。これらの実行は開始されません。',
   'This DAG is suspended. None of these runs will start until it is resumed.':
     'このDAGは停止中です。再開するまで、これらの実行は開始されません。',
   'A calendar named {name} already exists.':
@@ -3591,8 +3626,8 @@ export const baseJapanese = {
     'サービスアカウントが持てるキーは10個までです。別のキーを作成するには、既存のキーを削除してください。',
   'An API key with this name already exists.':
     '同じ名前のAPIキーがすでに存在します。',
-  'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a project you do not manage.':
-    'サーバー全体のロール、ワークスペースの権限、または管理していないプロジェクトの権限をサービスアカウントに与えられるのは管理者だけです。',
+  'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a namespace you do not manage.':
+    'サーバー全体のロール、ワークスペースの権限、または管理していない名前空間の権限をサービスアカウントに与えられるのは管理者だけです。',
   'The request failed.': 'リクエストに失敗しました。',
   'Edit service account': 'サービスアカウントを編集',
   'Create service account': 'サービスアカウントを作成',
@@ -3634,6 +3669,8 @@ export const baseJapanese = {
   'No expiry': '期限なし',
   "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
     '旧キーの有効期限を設定した応答が返りませんでした。期限が設定されたかどうかは分かりません。旧キーを確認し、新しいキーに切り替えたら削除してください。',
+  'auth.builtin.service_accounts in the server configuration decides this account and its key. Here it can only be disabled and enabled.':
+    'このアカウントとそのキーは、サーバー設定の auth.builtin.service_accounts で定義されます。ここでは無効化と有効化のみ行えます。',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a
@@ -3648,7 +3685,7 @@ export const japanese = {
   ...workerAdminMessages.ja,
   ...inventoryMessages.ja,
   ...connectionMessages.ja,
-  ...projectMessages.ja,
+  ...namespaceMessages.ja,
   ...libraryMessages.ja,
   ...skillMessages.ja,
   ...gitSyncMessages.ja,

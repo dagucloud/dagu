@@ -7,7 +7,8 @@
 # adds a login item, the app lives in the menu bar, Cmd+Q and the quit
 # Apple Event only close its windows, a window opens in front, the Edit
 # and Window menus handle their keys, Pause Schedules and Resume
-# Schedules set the scheduler pause, Quit stops Dagu until the app opens
+# Schedules set the scheduler pause, the open menu of the icon stays
+# open when the pause changes, Quit stops Dagu until the app opens
 # again also when launchd restarts the host, launchd restarts the host
 # after kill -9 also once the app is gone, and unregistering stops it.
 # Given a second build of the same version, both signed with a Developer
@@ -173,15 +174,9 @@ focus_port() {
   return 1
 }
 
-# Chooses $1 in the menu of the app's menu bar icon. The icon opens its
-# menu on a mouse down, which an accessibility press does not send, so the
-# click is posted at its center.
-choose_in_tray() {
-  center=$(tell_app 'set {x, y} to position of menu bar item 1 of menu bar 2 of dagu' \
-    'set {w, h} to size of menu bar item 1 of menu bar 2 of dagu' \
-    'return ((x + w div 2) as text) & " " & ((y + h div 2) as text)')
-  # shellcheck disable=SC2086 # The center splits into its x and y.
-  osascript -l JavaScript - $center <<'EOF'
+# Posts a left click at the point $1 $2 of the screen.
+click_at() {
+  osascript -l JavaScript - "$1" "$2" <<'EOF'
 ObjC.import('CoreGraphics')
 function run([x, y]) {
   // A left mouse down and up, event types 1 and 2, at the HID event tap.
@@ -190,17 +185,51 @@ function run([x, y]) {
   }
 }
 EOF
+}
+
+# Opens the menu of the app's menu bar icon. The icon opens its menu on a
+# mouse down, which an accessibility press does not send, so the click is
+# posted at its center.
+open_tray_menu() {
+  center=$(tell_app 'set {x, y} to position of menu bar item 1 of menu bar 2 of dagu' \
+    'set {w, h} to size of menu bar item 1 of menu bar 2 of dagu' \
+    'return ((x + w div 2) as text) & " " & ((y + h div 2) as text)')
+  # shellcheck disable=SC2086 # The center splits into its x and y.
+  click_at $center
+}
+
+# Reports whether a menu of the app is on screen: the window server lists
+# a window of the app at the level of pop-up menus, 101.
+tray_menu_open() {
+  osascript -l JavaScript - "$(app_pid)" <<'EOF' | grep -qx true
+ObjC.import('CoreGraphics')
+function run([pid]) {
+  // The windows on screen, option 1.
+  const windows = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1, 0)))
+  return windows.some(w => w.kCGWindowOwnerPID == Number(pid) && w.kCGWindowLayer == 101)
+}
+EOF
+}
+
+# Chooses $1 in the menu of the app's menu bar icon.
+choose_in_tray() {
+  open_tray_menu
   wait_for 10 osascript -e 'on run {appPid, itemName}' \
     -e 'tell application "System Events" to click menu item itemName of menu 1 of menu bar item 1 of menu bar 2 of (first process whose unix id is (appPid as integer))' \
     -e 'end run' "$(app_pid)" "$1"
 }
 
-# Reports whether the server tells the desktop user, over the local
-# socket, that the scheduler pause is $1: true or false.
-scheduler_paused() {
+# Calls the server's scheduler pause API as the desktop user, over the
+# local socket, with the further arguments of curl.
+scheduler_pause() {
   key=$(plutil -extract profile.id raw "$desktop/settings.json" | cut -c 1-16)
-  curl -sf -m 5 --unix-socket "$desktop/run/$key.sock" http://localhost/api/v1/services/scheduler/pause |
-    grep -q "\"paused\":$1"
+  curl -sf -m 5 --unix-socket "$desktop/run/$key.sock" "$@" http://localhost/api/v1/services/scheduler/pause
+}
+
+# Reports whether the server tells the desktop user that the scheduler
+# pause is $1: true or false.
+scheduler_paused() {
+  scheduler_pause | grep -q "\"paused\":$1"
 }
 
 # Reports whether the tooltip of the menu bar icon, which the app sets with
@@ -287,6 +316,26 @@ wait_for 10 app_type UIElement || fail "Cmd+W left the app in Cmd+Tab"
 choose_in_tray "Pause Schedules" || fail "cannot choose Pause Schedules in the menu bar"
 wait_for 10 scheduler_paused true || fail "Pause Schedules did not pause the scheduler"
 wait_for 20 tray_shows "Dagu is running. Schedules are paused" || fail "the menu bar icon did not show the pause"
+choose_in_tray "Resume Schedules" || fail "cannot choose Resume Schedules in the menu bar"
+wait_for 10 scheduler_paused false || fail "Resume Schedules did not resume the scheduler"
+
+# A poll, every 10 s, that finds a change while the menu is open leaves
+# the menu open, and the menu shows the change once it closes. The menu
+# shows the resume first, so that the pause is a change.
+wait_for 20 tray_shows "Dagu is running. Schedules are running" ||
+  fail "the menu bar icon did not show the resume"
+open_tray_menu
+wait_for 10 tray_menu_open || fail "the menu bar icon did not open its menu"
+scheduler_pause -H 'Content-Type: application/json' -d '{"paused": true}' >/dev/null ||
+  fail "cannot pause the scheduler over the socket"
+for _ in $(seq 15); do
+  tray_menu_open || fail "the menu closed when a poll found the pause"
+  sleep 1
+done
+# A click in the middle of the screen, away from the menu, closes it.
+click_at 512 384
+wait_for 20 tray_shows "Dagu is running. Schedules are paused" ||
+  fail "the menu bar icon did not show the pause once its menu closed"
 choose_in_tray "Resume Schedules" || fail "cannot choose Resume Schedules in the menu bar"
 wait_for 10 scheduler_paused false || fail "Resume Schedules did not resume the scheduler"
 

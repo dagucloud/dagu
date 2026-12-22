@@ -29,8 +29,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 )
 
-// serverQueueProject is one project of a serverQueueFixture.
-type serverQueueProject struct {
+// serverQueueNamespace is one namespace of a serverQueueFixture.
+type serverQueueNamespace struct {
 	id        string
 	runs      *persis.DAGRunRepository
 	runsDir   string
@@ -39,13 +39,13 @@ type serverQueueProject struct {
 }
 
 // serverQueueFixture is a supervisor over a queue defined in config.yaml
-// that two projects share.
+// that two namespaces share.
 type serverQueueFixture struct {
 	t          *testing.T
 	ctx        context.Context
 	server     *store.ServerQueueStore
 	supervisor *QueueProcessor
-	projects   map[string]*serverQueueProject
+	namespaces map[string]*serverQueueNamespace
 	dag        *ir.DAG
 }
 
@@ -56,10 +56,10 @@ func newServerQueueFixture(t *testing.T, limit int) *serverQueueFixture {
 	root := t.TempDir()
 	queues := config.Queues{Enabled: true, Config: []config.QueueConfig{{Name: sharedQueue, MaxActiveRuns: limit}}}
 	f := &serverQueueFixture{
-		t:        t,
-		ctx:      context.Background(),
-		server:   store.NewServerQueueStore(file.NewCollection(filepath.Join(root, "server"))),
-		projects: make(map[string]*serverQueueProject),
+		t:          t,
+		ctx:        context.Background(),
+		server:     store.NewServerQueueStore(file.NewCollection(filepath.Join(root, "server"))),
+		namespaces: make(map[string]*serverQueueNamespace),
 		dag: &ir.DAG{
 			Name: "etl", Queue: sharedQueue,
 			YamlData: []byte("name: etl\nqueue: shared\nsteps:\n  - name: test\n    command: echo hello"),
@@ -67,20 +67,20 @@ func newServerQueueFixture(t *testing.T, limit int) *serverQueueFixture {
 		},
 	}
 	for _, id := range []string{"", "weather"} {
-		dir := filepath.Join(root, "project-"+id)
+		dir := filepath.Join(root, "namespace-"+id)
 		runsDir := filepath.Join(dir, "runs")
 		runs := testutil.NewFileDAGRunRepository(runsDir, persis.DAGRunRepositoryOptions{LatestStatusToday: true})
-		view := f.server.ForProject(id, store.NewQueueStore(file.NewCollection(filepath.Join(dir, "queue"))), []string{sharedQueue})
+		view := f.server.ForNamespace(id, store.NewQueueStore(file.NewCollection(filepath.Join(dir, "queue"))), []string{sharedQueue})
 		procs := newSchedulerTestProcRepository(filepath.Join(dir, "proc"), nil)
 		processor := NewQueueProcessor(view, runs, procs,
 			localDAGExecutor(unlaunchableExecutable(t)), queues,
 			WithBackoffConfig(BackoffConfig{InitialInterval: 10 * time.Millisecond, MaxInterval: 50 * time.Millisecond, MaxRetries: 2}))
 		processor.sharedElsewhere = true
-		f.projects[id] = &serverQueueProject{id: id, runs: runs, runsDir: runsDir, procs: procs, processor: processor}
+		f.namespaces[id] = &serverQueueNamespace{id: id, runs: runs, runsDir: runsDir, procs: procs, processor: processor}
 	}
 	f.supervisor = NewQueueProcessor(f.server, nil, nil, nil, queues)
 	f.supervisor.server = &serverAdmission{store: f.server, processorOf: func(id string) (*QueueProcessor, unitPresence) {
-		if p, ok := f.projects[id]; ok {
+		if p, ok := f.namespaces[id]; ok {
 			return p.processor, unitRunning
 		}
 		return nil, unitUnregistered
@@ -88,10 +88,10 @@ func newServerQueueFixture(t *testing.T, limit int) *serverQueueFixture {
 	return f
 }
 
-// writeRun records a run of the fixture's DAG in project id with status.
+// writeRun records a run of the fixture's DAG in namespace id with status.
 func (f *serverQueueFixture) writeRun(id, runID string, status ir.Status) ir.DAGRunRef {
 	f.t.Helper()
-	run, err := f.projects[id].runs.CreateAttempt(f.ctx, f.dag, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
+	run, err := f.namespaces[id].runs.CreateAttempt(f.ctx, f.dag, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(f.t, err)
 	require.NoError(f.t, run.Open(f.ctx))
 	st := ir.InitialStatus(f.dag)
@@ -102,11 +102,11 @@ func (f *serverQueueFixture) writeRun(id, runID string, status ir.Status) ir.DAG
 	return ir.NewDAGRunRef(f.dag.Name, runID)
 }
 
-// liveProcess gives the run of project id a live process heartbeat until
+// liveProcess gives the run of namespace id a live process heartbeat until
 // the test ends or the returned handle stops.
 func (f *serverQueueFixture) liveProcess(id string, ref ir.DAGRunRef) proc.ProcHandle {
 	f.t.Helper()
-	handle, err := f.projects[id].procs.Acquire(f.ctx, sharedQueue, proc.ProcMeta{
+	handle, err := f.namespaces[id].procs.Acquire(f.ctx, sharedQueue, proc.ProcMeta{
 		StartedAt: time.Now().Unix(), Name: ref.Name, DAGRunID: ref.ID, AttemptID: "attempt-1",
 		RootName: ref.Name, RootDAGRunID: ref.ID,
 	})
@@ -117,7 +117,7 @@ func (f *serverQueueFixture) liveProcess(id string, ref ir.DAGRunRef) proc.ProcH
 
 func (f *serverQueueFixture) setStatus(id string, ref ir.DAGRunRef, status ir.Status) {
 	f.t.Helper()
-	attempt, err := f.projects[id].runs.FindAttempt(f.ctx, ref)
+	attempt, err := f.namespaces[id].runs.FindAttempt(f.ctx, ref)
 	require.NoError(f.t, err)
 	st, err := attempt.ReadStatus(f.ctx)
 	require.NoError(f.t, err)
@@ -129,7 +129,7 @@ func (f *serverQueueFixture) setStatus(id string, ref ir.DAGRunRef, status ir.St
 
 func (f *serverQueueFixture) status(id string, ref ir.DAGRunRef) ir.Status {
 	f.t.Helper()
-	attempt, err := f.projects[id].runs.FindAttempt(f.ctx, ref)
+	attempt, err := f.namespaces[id].runs.FindAttempt(f.ctx, ref)
 	require.NoError(f.t, err)
 	st, err := attempt.ReadStatus(f.ctx)
 	require.NoError(f.t, err)
@@ -143,23 +143,23 @@ func (f *serverQueueFixture) admitted() []queuedomain.AdmittedRun {
 	return runs
 }
 
-// A queue defined in config.yaml has one limit across projects: a run one
-// project's processor launched holds the slot that another project's run
+// A queue defined in config.yaml has one limit across namespaces: a run one
+// namespace's processor launched holds the slot that another namespace's run
 // waits for, and the supervisor frees it once it reads the run as ended,
 // counting the admitted runs rather than any process heartbeat.
-func TestServerQueueAdmitsAcrossProjects(t *testing.T) {
+func TestServerQueueAdmitsAcrossNamespaces(t *testing.T) {
 	t.Parallel()
 	f := newServerQueueFixture(t, 1)
 	running := f.writeRun("weather", "run-1", ir.Running)
 	process := f.liveProcess("weather", running)
-	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{ProjectID: "weather", DAGRun: running})
+	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{NamespaceID: "weather", DAGRun: running})
 	require.NoError(t, err)
 	require.True(t, ok)
 	waiting := f.writeRun("", "run-2", ir.Queued)
-	require.NoError(t, f.projects[""].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, waiting))
+	require.NoError(t, f.namespaces[""].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, waiting))
 
 	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
-	assert.Equal(t, ir.Queued, f.status("", waiting), "the other project's run holds the only slot")
+	assert.Equal(t, ir.Queued, f.status("", waiting), "the other namespace's run holds the only slot")
 	require.Len(t, f.admitted(), 1)
 	assert.Empty(t, f.supervisor.wakeUpCh, "a full shared queue should wait for a free slot")
 
@@ -177,27 +177,27 @@ func TestServerQueueAdmitsAcrossProjects(t *testing.T) {
 		"a run that ended frees its slot")
 }
 
-// Runs of every project are admitted oldest first, up to the limit.
+// Runs of every namespace are admitted oldest first, up to the limit.
 func TestServerQueueAdmitsOldestFirst(t *testing.T) {
 	t.Parallel()
 	f := newServerQueueFixture(t, 2)
 	var refs []struct {
-		project string
-		ref     ir.DAGRunRef
+		namespace string
+		ref       ir.DAGRunRef
 	}
-	for i, project := range []string{"weather", "", "weather"} {
-		ref := f.writeRun(project, fmt.Sprintf("run-%d", i), ir.Queued)
-		require.NoError(t, f.projects[project].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, ref))
+	for i, namespace := range []string{"weather", "", "weather"} {
+		ref := f.writeRun(namespace, fmt.Sprintf("run-%d", i), ir.Queued)
+		require.NoError(t, f.namespaces[namespace].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, ref))
 		refs = append(refs, struct {
-			project string
-			ref     ir.DAGRunRef
-		}{project, ref})
+			namespace string
+			ref       ir.DAGRunRef
+		}{namespace, ref})
 	}
 
 	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
-	assert.Equal(t, ir.Failed, f.status(refs[0].project, refs[0].ref))
-	assert.Equal(t, ir.Failed, f.status(refs[1].project, refs[1].ref))
-	assert.Equal(t, ir.Queued, f.status(refs[2].project, refs[2].ref), "the third run waits beyond the limit")
+	assert.Equal(t, ir.Failed, f.status(refs[0].namespace, refs[0].ref))
+	assert.Equal(t, ir.Failed, f.status(refs[1].namespace, refs[1].ref))
+	assert.Equal(t, ir.Queued, f.status(refs[2].namespace, refs[2].ref), "the third run waits beyond the limit")
 }
 
 // A run that an earlier scheduler launched keeps its slot while its
@@ -209,13 +209,13 @@ func TestServerQueueKeepsSlotOfLaunchingRun(t *testing.T) {
 	launching := f.writeRun("weather", "run-1", ir.Queued)
 	// An earlier scheduler admitted it, longer ago than a hand-off is held.
 	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{
-		ProjectID: "weather", DAGRun: launching, AdmittedAt: time.Now().Add(-time.Hour),
+		NamespaceID: "weather", DAGRun: launching, AdmittedAt: time.Now().Add(-time.Hour),
 	})
 	require.NoError(t, err)
 	require.True(t, ok)
 	handle := f.liveProcess("weather", launching)
 	waiting := f.writeRun("", "run-2", ir.Queued)
-	require.NoError(t, f.projects[""].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, waiting))
+	require.NoError(t, f.namespaces[""].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, waiting))
 
 	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
 	assert.Equal(t, ir.Queued, f.status("", waiting), "the launching run holds the only slot")
@@ -233,12 +233,12 @@ func TestServerQueueSkipsAdmittedItem(t *testing.T) {
 	t.Parallel()
 	f := newServerQueueFixture(t, 2)
 	running := f.writeRun("weather", "run-1", ir.Running)
-	require.NoError(t, f.projects["weather"].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, running))
-	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{ProjectID: "weather", DAGRun: running})
+	require.NoError(t, f.namespaces["weather"].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, running))
+	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{NamespaceID: "weather", DAGRun: running})
 	require.NoError(t, err)
 	require.True(t, ok)
 	waiting := f.writeRun("", "run-2", ir.Queued)
-	require.NoError(t, f.projects[""].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, waiting))
+	require.NoError(t, f.namespaces[""].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, waiting))
 
 	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
 	assert.Equal(t, ir.Failed, f.status("", waiting), "the free slot admits the next run")
@@ -251,25 +251,25 @@ func TestServerQueueKeepsSlotOfHandedOffRun(t *testing.T) {
 	t.Parallel()
 	f := newServerQueueFixture(t, 1)
 	handedOff := f.writeRun("weather", "run-1", ir.Queued)
-	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{ProjectID: "weather", DAGRun: handedOff})
+	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{NamespaceID: "weather", DAGRun: handedOff})
 	require.NoError(t, err)
 	require.True(t, ok)
 	waiting := f.writeRun("", "run-2", ir.Queued)
-	require.NoError(t, f.projects[""].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, waiting))
+	require.NoError(t, f.namespaces[""].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, waiting))
 
 	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
 	assert.Equal(t, ir.Queued, f.status("", waiting), "the handed-off run holds the only slot")
 	require.Len(t, f.admitted(), 1)
 }
 
-// With queues disabled, no queue is shared, so a project's processor
-// drains a queue config.yaml still names from the project's own store.
-func TestProjectProcessorListsOwnQueues(t *testing.T) {
+// With queues disabled, no queue is shared, so a namespace's processor
+// drains a queue config.yaml still names from the namespace's own store.
+func TestNamespaceProcessorListsOwnQueues(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	server := store.NewServerQueueStore(file.NewCollection(filepath.Join(root, "server")))
-	view := server.ForProject("", store.NewQueueStore(file.NewCollection(filepath.Join(root, "local"))), nil)
+	view := server.ForNamespace("", store.NewQueueStore(file.NewCollection(filepath.Join(root, "local"))), nil)
 	require.NoError(t, view.Enqueue(ctx, sharedQueue, queuedomain.QueuePriorityHigh, ir.NewDAGRunRef("etl", "run-1")))
 	processor := NewQueueProcessor(view, nil, nil, nil,
 		config.Queues{Config: []config.QueueConfig{{Name: sharedQueue, MaxActiveRuns: 1}}})
@@ -280,34 +280,34 @@ func TestProjectProcessorListsOwnQueues(t *testing.T) {
 	assert.Equal(t, []string{sharedQueue}, names)
 }
 
-// A missing project's run that ended frees its slot: its run store is still
-// read, though the project is not scheduled.
-func TestServerQueueFreesSlotOfMissingProject(t *testing.T) {
+// A missing namespace's run that ended frees its slot: its run store is still
+// read, though the namespace is not scheduled.
+func TestServerQueueFreesSlotOfMissingNamespace(t *testing.T) {
 	t.Parallel()
 	// Succeeded, running here with its process gone, and queued long after
 	// a scheduler that stopped before handing it off admitted it.
 	for _, status := range []ir.Status{ir.Succeeded, ir.Running, ir.Queued} {
 		t.Run(status.String(), func(t *testing.T) {
 			t.Parallel()
-			freesSlotOfMissingProject(t, status)
+			freesSlotOfMissingNamespace(t, status)
 		})
 	}
 }
 
-func freesSlotOfMissingProject(t *testing.T, status ir.Status) {
+func freesSlotOfMissingNamespace(t *testing.T, status ir.Status) {
 	f := newServerQueueFixture(t, 1)
 	ended := f.writeRun("weather", "run-1", status)
 	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{
-		ProjectID: "weather", DAGRun: ended, AdmittedAt: time.Now().Add(-time.Hour),
+		NamespaceID: "weather", DAGRun: ended, AdmittedAt: time.Now().Add(-time.Hour),
 	})
 	require.NoError(t, err)
 	require.True(t, ok)
-	weather := f.projects["weather"]
+	weather := f.namespaces["weather"]
 	f.supervisor.server.processorOf = func(id string) (*QueueProcessor, unitPresence) {
 		if id == "weather" {
 			return nil, unitAbsent
 		}
-		return f.projects[id].processor, unitRunning
+		return f.namespaces[id].processor, unitRunning
 	}
 	f.supervisor.server.runsOf = func(id string) (*persis.DAGRunRepository, *persis.ProcRepository) {
 		if id == "weather" {
@@ -316,7 +316,7 @@ func freesSlotOfMissingProject(t *testing.T, status ir.Status) {
 		return nil, nil
 	}
 	waiting := f.writeRun("", "run-2", ir.Queued)
-	require.NoError(t, f.projects[""].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, waiting))
+	require.NoError(t, f.namespaces[""].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, waiting))
 
 	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
 	assert.Equal(t, ir.Failed, f.status("", waiting), "the ended run's slot is free")
@@ -327,20 +327,20 @@ func freesSlotOfMissingProject(t *testing.T, status ir.Status) {
 func TestSchedulerAdoptsRunningRuns(t *testing.T) {
 	t.Parallel()
 	f := newServerQueueFixture(t, 1)
-	weather := f.projects["weather"]
+	weather := f.namespaces["weather"]
 	ref := f.writeRun("weather", "run-1", ir.Running)
 	f.liveProcess("weather", ref)
 	s := &Scheduler{
 		procRepository: weather.procs,
 		sharedQueues:   f.server,
 		config:         &config.Config{Queues: config.Queues{Enabled: true, Config: []config.QueueConfig{{Name: sharedQueue, MaxActiveRuns: 1}}}},
-		scope:          scope{projectID: "weather"},
+		scope:          scope{namespaceID: "weather"},
 	}
 
 	s.adoptRunning(f.ctx)
 	admitted := f.admitted()
 	require.Len(t, admitted, 1)
-	assert.Equal(t, "weather", admitted[0].ProjectID)
+	assert.Equal(t, "weather", admitted[0].NamespaceID)
 	assert.Equal(t, ref, admitted[0].DAGRun)
 }
 
@@ -360,7 +360,7 @@ func TestHandoffOutcomeUnknown(t *testing.T) {
 	assert.False(t, handoffOutcomeUnknown(nil))
 }
 
-// The supervisor admits no run until every project's unit has started and
+// The supervisor admits no run until every namespace's unit has started and
 // counted the runs it found in progress.
 func TestServerQueuesWaitForUnits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -390,7 +390,7 @@ func TestServerQueueHoldsHandedOffSlot(t *testing.T) {
 	f := newServerQueueFixture(t, 1)
 	ref := f.writeRun("weather", "run-1", ir.Queued)
 	// Admitted long ago, so only the hand-off's end can hold the slot.
-	run := queuedomain.AdmittedRun{ProjectID: "weather", DAGRun: ref, AdmittedAt: time.Now().Add(-time.Hour)}
+	run := queuedomain.AdmittedRun{NamespaceID: "weather", DAGRun: ref, AdmittedAt: time.Now().Add(-time.Hour)}
 	ok, err := f.server.Admit(f.ctx, sharedQueue, run)
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -414,25 +414,25 @@ func TestServerQueueFreesSlotOfDeadRun(t *testing.T) {
 	t.Parallel()
 	f := newServerQueueFixture(t, 1)
 	dead := f.writeRun("weather", "run-1", ir.Running)
-	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{ProjectID: "weather", DAGRun: dead})
+	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{NamespaceID: "weather", DAGRun: dead})
 	require.NoError(t, err)
 	require.True(t, ok)
 	waiting := f.writeRun("", "run-2", ir.Queued)
-	require.NoError(t, f.projects[""].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, waiting))
+	require.NoError(t, f.namespaces[""].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, waiting))
 
 	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
 	assert.Equal(t, ir.Failed, f.status("", waiting), "the dead run's slot is free")
 }
 
 // Runs of a queue config.yaml no longer defines, which a process with an
-// older config.yaml wrote to the shared store, go back to their project's
+// older config.yaml wrote to the shared store, go back to their namespace's
 // own queue rather than being admitted by the supervisor.
 func TestServerQueueReturnsUnsharedItems(t *testing.T) {
 	t.Parallel()
 	f := newServerQueueFixture(t, 1)
 	ref := f.writeRun("weather", "run-1", ir.Queued)
 	// The old config.yaml shared "retired"; this one does not.
-	old := f.server.ForProject("weather", store.NewQueueStore(file.NewCollection(filepath.Join(t.TempDir(), "old"))), []string{"retired"})
+	old := f.server.ForNamespace("weather", store.NewQueueStore(file.NewCollection(filepath.Join(t.TempDir(), "old"))), []string{"retired"})
 	require.NoError(t, old.Enqueue(f.ctx, "retired", queuedomain.QueuePriorityHigh, ref))
 
 	// The supervisor's loop tracks each queue it finds in the shared store.
@@ -441,7 +441,7 @@ func TestServerQueueReturnsUnsharedItems(t *testing.T) {
 	left, err := f.server.List(f.ctx, "retired")
 	require.NoError(t, err)
 	assert.Empty(t, left)
-	own, err := f.projects["weather"].processor.queueStore.List(f.ctx, "retired")
+	own, err := f.namespaces["weather"].processor.queueStore.List(f.ctx, "retired")
 	require.NoError(t, err)
 	assert.Len(t, own, 1)
 	assert.Equal(t, ir.Queued, f.status("weather", ref), "the supervisor ran nothing")
@@ -455,7 +455,7 @@ func TestServerQueueKeepsSlotOfLiveRetry(t *testing.T) {
 	retry := f.writeRun("weather", "run-1", ir.Failed)
 	f.liveProcess("weather", retry)
 	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{
-		ProjectID: "weather", DAGRun: retry, AdmittedAt: time.Now().Add(-time.Hour),
+		NamespaceID: "weather", DAGRun: retry, AdmittedAt: time.Now().Add(-time.Hour),
 	})
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -483,11 +483,11 @@ func TestServerQueueFailsRunWithBrokenDefinition(t *testing.T) {
 func failsRunWithBrokenDefinition(t *testing.T, malformed bool) {
 	f := newServerQueueFixture(t, 1)
 	broken := f.writeRun("weather", "run-1", ir.Queued)
-	require.NoError(t, f.projects["weather"].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, broken))
+	require.NoError(t, f.namespaces["weather"].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, broken))
 	next := f.writeRun("", "run-2", ir.Queued)
-	require.NoError(t, f.projects[""].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, next))
+	require.NoError(t, f.namespaces[""].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, next))
 	removed := 0
-	require.NoError(t, filepath.WalkDir(f.projects["weather"].runsDir, func(path string, d fs.DirEntry, err error) error {
+	require.NoError(t, filepath.WalkDir(f.namespaces["weather"].runsDir, func(path string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && d.Name() == "dag.json" {
 			removed++
 			if malformed {
@@ -503,7 +503,7 @@ func failsRunWithBrokenDefinition(t *testing.T, malformed bool) {
 	f.supervisor.ProcessQueueItems(f.ctx, sharedQueue)
 
 	if !malformed {
-		attempt, err := f.projects["weather"].runs.FindAttempt(f.ctx, broken)
+		attempt, err := f.namespaces["weather"].runs.FindAttempt(f.ctx, broken)
 		require.NoError(t, err)
 		status, err := attempt.ReadStatus(f.ctx)
 		require.NoError(t, err)
@@ -517,13 +517,13 @@ func failsRunWithBrokenDefinition(t *testing.T, malformed bool) {
 	assert.Empty(t, left)
 }
 
-// A missing project's run that reads as running on a worker whose lease
+// A missing namespace's run that reads as running on a worker whose lease
 // and task are gone frees its slot.
-func TestServerQueueFreesSlotOfMissingProjectDeadWorker(t *testing.T) {
+func TestServerQueueFreesSlotOfMissingNamespaceDeadWorker(t *testing.T) {
 	t.Parallel()
 	f := newServerQueueFixture(t, 1)
 	ref := f.writeRun("weather", "run-1", ir.Running)
-	attempt, err := f.projects["weather"].runs.FindAttempt(f.ctx, ref)
+	attempt, err := f.namespaces["weather"].runs.FindAttempt(f.ctx, ref)
 	require.NoError(t, err)
 	st, err := attempt.ReadStatus(f.ctx)
 	require.NoError(t, err)
@@ -532,17 +532,17 @@ func TestServerQueueFreesSlotOfMissingProjectDeadWorker(t *testing.T) {
 	require.NoError(t, attempt.Write(f.ctx, *st))
 	require.NoError(t, attempt.Close(f.ctx))
 	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{
-		ProjectID: "weather", DAGRun: ref, AdmittedAt: time.Now().Add(-time.Hour),
+		NamespaceID: "weather", DAGRun: ref, AdmittedAt: time.Now().Add(-time.Hour),
 	})
 	require.NoError(t, err)
 	require.True(t, ok)
-	weather := f.projects["weather"]
+	weather := f.namespaces["weather"]
 	a := f.supervisor.server
 	a.processorOf = func(id string) (*QueueProcessor, unitPresence) {
 		if id == "weather" {
 			return nil, unitAbsent
 		}
-		return f.projects[id].processor, unitRunning
+		return f.namespaces[id].processor, unitRunning
 	}
 	a.runsOf = func(string) (*persis.DAGRunRepository, *persis.ProcRepository) { return weather.runs, weather.procs }
 	held := true

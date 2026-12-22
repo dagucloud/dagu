@@ -44,9 +44,9 @@ Tool input is a JSON object. Fields outside this table fail with
 
 | Field | Type | Required rule | Meaning |
 | --- | --- | --- | --- |
-| `action` | string | Required. One of `start`, `enqueue`, `retry`, `stop`, `approve`, `reject`, `push_back`, `restore`, `backfill`, `backfill_resume`, `backfill_cancel`, `add_worker`. | Execution action. |
+| `action` | string | Required. One of `start`, `enqueue`, `retry`, `stop`, `approve`, `reject`, `push_back`, `restore`, `backfill`, `backfill_resume`, `backfill_cancel`, `add_worker`, `upgrade`. | Execution action. |
 | `targetType` | string | Optional. One of `dag`, `inline_spec`, `run`. | Target type. Defaults to `run` for `retry`, `stop`, `approve`, `reject`, `push_back`, and `restore`, `inline_spec` when `spec` is present, otherwise `dag`. |
-| `name` | string | Required, except for `add_worker`, which refuses it. | DAG name, including the identity used for inline runs. |
+| `name` | string | Required, except for `add_worker` and `upgrade`, which refuse it. | DAG name, including the identity used for inline runs. |
 | `spec` | string | Required for `targetType=inline_spec`; otherwise forbidden. | Inline DAG YAML document for `start` and `enqueue`. |
 | `dagRunId` | string | Required for `retry`, `stop`, `approve`, `reject`, `push_back`, and `restore`; optional override for `start` and `enqueue`. | DAG-run identifier. |
 | `params` | string or object | Optional for `start` and `enqueue`. | Runtime parameters. An object is canonicalized to its compact JSON encoding. |
@@ -56,9 +56,9 @@ Tool input is a JSON object. Fields outside this table fail with
 | `profile` | string | Optional for `start` and `enqueue`. | Runtime profile for this run only. When absent, a stored DAG keeps its default profile resolution and an inline spec runs without a profile. |
 | `labels` | array of strings | Optional for `start`, `enqueue`, and `add_worker`. | For `start` and `enqueue`, additional labels, each `key=value` or key-only. For `add_worker`, worker labels for the commands, each `key` or `key=value` that a worker accepts ([Spec 108](108-peer-transport.md) §Add Worker). |
 | `scheduleTime` | string | Optional for `start` and `enqueue` with `targetType=dag`. | Schedule slot the run is for: `latest`, a date, a time without an offset in the schedule's zone, or an RFC 3339 time with an offset. A slot later than now fails. A time that is not a fire time adds a warning. |
-| `stepName` | string | Optional for `retry`; required for `approve`, `reject`, `push_back`, and `restore`. | Step to retry, decide, or restore. |
-| `includeDownstream` | boolean | Optional for `retry`. Requires `stepName`. | Retry the selected step and every reachable descendant. |
-| `subDAGRunId` | string | Optional for `approve`, `reject`, `push_back`, and `restore`. | Sub-DAG run of `dagRunId` that owns the step. |
+| `stepName` | string | Optional for `retry`; required for `approve`, `reject`, `push_back`, and `restore`. | Step to retry, the waiting step to decide, or the failed step to restore. |
+| `includeDownstream` | boolean | Optional for `retry`. Requires `stepName`. | Retry the selected step and every reachable descendant in the run that owns the step. |
+| `subDAGRunId` | string | Optional for `retry`, `approve`, `reject`, `push_back`, and `restore`. Requires `stepName`. | Child DAG run of `dagRunId` that owns the step. For retry, it may be nested at any depth. |
 | `inputs` | object | Optional for `approve` and `push_back`. | Values for the waiting step. |
 | `reason` | string | Optional for `reject`. Required for `restore`. | Reason recorded with the action. |
 | `attemptId` | string | Optional for `approve`, `reject`, and `push_back`. Required for `restore`. | Attempt of the run owning the step. |
@@ -69,7 +69,8 @@ Tool input is a JSON object. Fields outside this table fail with
 | `backfillId` | string | Required for `backfill_resume` and `backfill_cancel`. | Backfill identifier. |
 | `from`, `to`, `by`, `slots`, `rerun` | string, string, string, array of strings, string | Optional for `backfill`. | The slots to backfill, as for `dagu backfill start` ([Spec 086](086-backfill.md)). |
 | `maxConcurrency`, `onFailure` | integer, string | Optional for `backfill` and `backfill_resume`. | Runs of the backfill at once, and `stop` or `continue` after a slot fails. |
-| `dryRun`, `revision` | boolean, string | Optional for `backfill` and `backfill_resume`. | Return the plan only; refuse a plan that changed since `revision`. |
+| `dryRun` | boolean | Optional for step `retry`, `backfill`, and `backfill_resume`. | Return the plan only. |
+| `revision` | string | Optional for `backfill` and `backfill_resume`. | Refuse a plan that changed since this revision. |
 | `stopRunning` | boolean | Optional for `backfill_cancel`. | Also stop the backfill's running and waiting runs. |
 | `address`, `reusable`, `expiresIn` | string, boolean, string | Optional for `add_worker`. | The invite to create, as [Spec 108](108-peer-transport.md) §MCP Action states. |
 | `wait` | boolean | Optional. | Wait for the identified run to reach a terminal state. |
@@ -89,19 +90,22 @@ Rules:
   `enqueue`, and `add_worker`; `scheduleTime` is valid only with
   `targetType=dag`; `queue` is valid only for `enqueue`; `includeDownstream` is
   valid only for `retry`; `stepName` is valid only for `retry`, `approve`,
-  `reject`, `push_back`, and `restore`; `subDAGRunId` and `attemptId` are valid
-  only for `approve`, `reject`, `push_back`, and `restore`; `inputs` is valid
-  only for `approve` and `push_back`; `reason` is valid only for `reject` and
-  `restore`; `rootAttemptId`, `outputs`, `stdout`, and `resume` are valid only
-  for `restore`.
+  `reject`, `push_back`, and `restore`; `subDAGRunId` is valid only for `retry`,
+  `approve`, `reject`, `push_back`, and `restore`; `attemptId` is valid only for
+  `approve`, `reject`, `push_back`, and `restore`; `inputs` is valid only for
+  `approve` and `push_back`; `reason` is valid only for `reject` and `restore`;
+  and `rootAttemptId`, `outputs`, `stdout`, and `resume` are valid only for
+  `restore`.
 - The backfill actions take only `action`, `name`, and their own fields above;
   `backfill` also takes `params` and `profile`. Any other field fails with
   `invalid_tool_input`, and a backfill field fails with `invalid_tool_input`
-  for any other action.
+  for any other action, except `dryRun` for step `retry`.
 - `add_worker` takes only `action`, `address`, `reusable`, `expiresIn`, and
   `labels`. Any other field fails with `invalid_tool_input`, and `address`,
   `reusable`, or `expiresIn` fails with `invalid_tool_input` for any other
   action.
+- `upgrade` takes only `action`. Any other field fails with
+  `invalid_tool_input`.
 - `inputs` that is not a JSON object fails with `invalid_tool_input`.
 - Supplying a field for an action that does not support it fails with
   `invalid_tool_input`, even when a boolean is `false` or an array is empty.
@@ -112,7 +116,7 @@ Rules:
 | --- | --- |
 | `start` | Runs a stored DAG (`targetType=dag`) or an inline spec (`targetType=inline_spec`). |
 | `enqueue` | Enqueues a stored DAG or inline spec for queue-based execution. |
-| `retry` | Retries an existing DAG-run, optionally scoped to `stepName` and its downstream steps. |
+| `retry` | Retries an existing DAG-run or one step in it or a child run. With `dryRun=true`, returns the step retry plan. |
 | `stop` | Requests termination of an existing DAG-run. |
 | `approve` | Approves a waiting approval gate, or completes a waiting human task. |
 | `reject` | Rejects a waiting approval gate. |
@@ -122,6 +126,34 @@ Rules:
 | `backfill_resume` | Runs again the slots of a backfill that have neither succeeded nor been skipped. |
 | `backfill_cancel` | Cancels an open backfill. |
 | `add_worker` | Returns join readiness and, with `address`, creates a worker invite, as [Spec 108](108-peer-transport.md) §MCP Action states. Admin only, for local MCP callers; a call Dagu Cloud carries over the relay is refused with `unauthorized`. |
+| `upgrade` | Starts upgrading Dagu to the latest stable release, as §Upgrade states. Admin only, for local MCP callers; a call Dagu Cloud carries over the relay is refused with `unauthorized`. |
+
+### Step retries
+
+- For a child step, pass the root DAG's `name` and `dagRunId` and the owning
+  child's `subDAGRunId`. The retry re-enters the ancestor invocation steps
+  along that path and reuses the other child runs at each parallel invocation.
+  `includeDownstream=true` resets descendants in the run that owns `stepName`.
+- Both a preview and a retry require execution permission on the root and
+  every child along the selected path, and a regular step recorded in the
+  run and its definition. An unknown step or a lifecycle
+  handler target fails with `resource_not_found` before dispatch. A persisted
+  child with a missing ancestor, invalid ancestry, or repeating invocation
+  fails with `conflict`.
+- `dryRun=true` requires `stepName` and excludes `wait=true`. It computes the
+  selection from the persisted run using the step retry planner, without
+  dispatching work or creating or updating run attempts. The service-run
+  check treats a run recorded as running as active and leaves stale records
+  untouched.
+- Before returning a child plan, Dagu verifies its definition against the
+  reported attempt. Changed or unverifiable definitions fail with `conflict`.
+  This includes external child definitions resolved on a distributed worker
+  or through recursive DAG discovery.
+  Preconditions, execution outcomes, and later changes to definitions or run
+  state can affect a subsequent retry.
+  Lifecycle handlers follow the outcome of the retry.
+  A build DAG's downstream preview requires runtime path resolution and is
+  refused with `invalid_tool_input` when `includeDownstream=true`.
 
 ### Backfill actions
 
@@ -187,6 +219,29 @@ Human tasks:
 - Input that the task's form or feedback form refuses fails with
   `invalid_tool_input` and changes nothing.
 
+### Upgrade
+
+- `upgrade` starts the upgrade that the web UI's **Update now** starts. It
+  is offered only for a binary install that the installer's service runs
+  and starts again after it exits, whose binary Dagu can write, with
+  `allow_web_upgrade` on. Otherwise it fails with `conflict`, and
+  `message` says why and how to update the install instead, as
+  `unavailableReason` of `dagu_read` `target=upgrade` does
+  ([Spec 021](021-mcp-read-tool.md)). An upgrade in progress also fails
+  with `conflict`.
+- It returns once the upgrade starts. Dagu then downloads the release,
+  verifies its checksum, replaces its binary, and exits so that its
+  service starts the new binary. The exit ends the MCP session. Runs in
+  progress keep running, unless the service ends them on restart, which
+  `restartStopsRuns` reports beforehand and the result text then says.
+- The restart can come before a read shows `state` `restarting`. Once
+  Dagu answers again, `currentVersion` is the new version.
+- A failed upgrade makes `dagu_read` `target=upgrade` report `state`
+  `failed` with `error`. The previous binary stays in place, unless
+  `error` says that restoring it failed, which needs repair on the host.
+- Each call is in the audit log, and a started upgrade also records
+  `self_upgrade`.
+
 ### Wait behavior
 
 Rules:
@@ -214,10 +269,21 @@ Structured output rules:
 
 - Output always has `action`, `targetType`, `dagName`, `dagRunId`, and
   `references`, except for `add_worker`, whose output Spec 108 §MCP Action
-  defines.
+  defines, and `upgrade`, whose output has `action`, `references`, and
+  `upgrade`, the upgrade state that `dagu_read` `target=upgrade` returns,
+  as it is when the call returns: usually `state` `downloading`, or
+  `failed` when the upgrade already failed.
 - When a run is identified, output has `runUri` and `logsUri` with canonical
   `dagu://runs/...` URIs.
-- Without `wait`, output for an identified run has `subscribe` guidance text.
+- Without `wait`, execution output for an identified run has `subscribe`
+  guidance text.
+- Targeted retry output includes `stepName` and `subDAGRunId` when given.
+  A preview also includes `dryRun: true` and a `retryPlan` array ordered from
+  the root run to the target run. Each entry has `dagName`, `dagRunId`,
+  `attemptId`, `rerunSteps` (reset for execution), `preservedSteps` (carried
+  forward), `pendingSteps` (still unstarted and eligible when dependencies
+  allow), and `reusedSubDAGRunIds` (siblings reused at this level's targeted
+  parallel invocation).
 - `start` and `enqueue` output has `warnings`, an array of strings, when the
   request drew any, such as a `scheduleTime` that is not a fire time.
 - Step decision output also has `stepName`, and `subDAGRunId` when given.
@@ -235,34 +301,34 @@ Structured output rules:
 - With `wait`, a wait interruption or persistent poll failure is reported as
   `waitError` text alongside `completed=false`.
 
-## Projects
+## Namespaces
 
-While `experimental_projects` is on ([Spec 102](102-projects.md)):
+While `experimental_namespaces` is on ([Spec 102](102-namespaces.md)):
 
-- Every action except `add_worker` takes the optional string field
-  `project`, a project name matched without regard to case, defaulting to
+- Every action except `add_worker` and `upgrade` takes the optional string field
+  `namespace`, a namespace name matched without regard to case, defaulting to
   `default`. A run that an action starts, queues, retries, or resumes
-  belongs to that project, and the caller's role in it decides access. A
-  project the caller cannot see fails with `resource_not_found`, as one
-  that does not exist. `add_worker` with `project` fails with
+  belongs to that namespace, and the caller's role in it decides access. A
+  namespace the caller cannot see fails with `resource_not_found`, as one
+  that does not exist. `add_worker` or `upgrade` with `namespace` fails with
   `invalid_tool_input`.
-- `library: true` starts a library DAG in the project (`start` with
+- `library: true` starts a library DAG in the namespace (`start` with
   `targetType` `dag`), or retries or stops a run of one there, as the API's
-  `library` parameter does: the run runs on this server, a project DAG of
+  `library` parameter does: the run runs on this server, a namespace DAG of
   the same name refuses the start with `conflict`, and the refusals of the
   API apply. `library` with any other action or target type fails with
   `invalid_tool_input`; with `enqueue`, the message says that library runs
-  are not queued. Backfill actions take `project` and refuse `library`.
-- A start, enqueue, or backfill of a DAG the project lacks fails with
-  `resource_not_found`, and the message names the projects the caller can
+  are not queued. Backfill actions take `namespace` and refuse `library`.
+- A start, enqueue, or backfill of a DAG the namespace lacks fails with
+  `resource_not_found`, and the message names the namespaces the caller can
   see that have a DAG of that name.
 - `runUri`, `logsUri`, `subscribe`, and the resource links carry
-  `?project=<name>`, and `library=true` for a library run, when the action
+  `?namespace=<name>`, and `library=true` for a library run, when the action
   names them, so a read or subscription of the URI reaches the same run.
   A library start reports the run under the name its file gives the DAG,
   in `dagName` and the URIs, since the run keeps that name.
 
-While `experimental_projects` is off, `project` and `library` are unknown
+While `experimental_namespaces` is off, `namespace` and `library` are unknown
 fields.
 
 ## Errors
@@ -295,7 +361,7 @@ Common conditions map to codes as follows:
 | The accepted credential is not authorized for the requested execution. | `unauthorized` |
 | Tool input is malformed, misses a required field, or uses unknown values. | `invalid_tool_input` |
 | The named DAG, DAG-run, or runtime profile does not exist. | `resource_not_found` |
-| A singleton run is already running or queued, a DAG with a `restart_policy` has an active run, the step to decide is not waiting, `attemptId` names another attempt, or the action otherwise conflicts with current run state. | `conflict` |
+| A singleton run is already running or queued, a DAG with a `restart_policy` has an active run, the step to decide is not waiting, `attemptId` names another attempt, the install cannot upgrade itself or is upgrading, or the action otherwise conflicts with current run state. | `conflict` |
 | The action target exists but cannot currently be acted on. | `resource_unavailable` |
 | The server fails unexpectedly while handling the action. | `internal_error` |
 
@@ -313,17 +379,21 @@ Start a stored DAG and wait up to 30 seconds for its result:
 }
 ```
 
-Retry one step and its downstream steps:
+Preview a step retry in one nested child run, including its downstream steps:
 
 ```json
 {
   "action": "retry",
   "name": "nightly-report",
   "dagRunId": "20260701T010000Z",
+  "subDAGRunId": "orders-child-run",
   "stepName": "load",
-  "includeDownstream": true
+  "includeDownstream": true,
+  "dryRun": true
 }
 ```
+
+Omit `dryRun` to submit the same targeted retry.
 
 Stop a run:
 

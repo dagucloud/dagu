@@ -33,12 +33,17 @@ type retryCoordinatorRecorder struct {
 	stubCoordinatorClient
 	dispatched  []*dispatch.DispatchTask
 	dispatchErr error
+	// onDispatch, when set, runs while a dispatch is under way.
+	onDispatch func()
 }
 
 var _ coordinator.Client = (*retryCoordinatorRecorder)(nil)
 
 func (c *retryCoordinatorRecorder) Dispatch(_ context.Context, req dispatch.DispatchRequest) error {
 	c.dispatched = append(c.dispatched, req.Task)
+	if c.onDispatch != nil {
+		c.onDispatch()
+	}
 	return c.dispatchErr
 }
 

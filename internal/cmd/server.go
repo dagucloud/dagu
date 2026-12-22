@@ -28,11 +28,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/netutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
 	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
@@ -72,7 +73,7 @@ Example:
 	)
 }
 
-var serverFlags = []commandLineFlag{dagsFlag, projectsDirFlag, hostFlag, portFlag, tunnelFlag, tunnelTokenFlag, tunnelFunnelFlag, tunnelHTTPSFlag}
+var serverFlags = []commandLineFlag{dagsFlag, namespacesDirFlag, legacyNamespacesDirFlag, hostFlag, portFlag, tunnelFlag, tunnelTokenFlag, tunnelFunnelFlag, tunnelHTTPSFlag}
 
 const localAgentSessionShutdownTimeout = 10 * time.Second
 
@@ -83,7 +84,7 @@ func newServer(
 	ctx *Context,
 	rs *resource.Service,
 	stores frontend.Stores,
-	projects *persisfile.ProjectStoreCache,
+	namespaces *persisfile.NamespaceStoreCache,
 	opts ...frontend.ServerOption,
 ) (*frontend.Server, error) {
 	coordinatorClient, err := ctx.NewCoordinatorClient()
@@ -112,19 +113,19 @@ func newServer(
 		LicenseManager:       ctx.LicenseManager,
 		ResourceService:      rs,
 		Stores:               stores,
-		ProjectStores:        projects,
+		NamespaceStores:      namespaces,
 	}, opts...)
 }
 
-// servedProjects returns the server options that let webhook requests
-// reach the projects whose stores cache holds, and the queue paths read the
-// queues every project shares. It returns none on a nil cache.
-func (c *Context) servedProjects(cache *persisfile.ProjectStoreCache) []frontend.ServerOption {
+// servedNamespaces returns the server options that let webhook requests
+// reach the namespaces whose stores cache holds, and the queue paths read the
+// queues every namespace shares. It returns none on a nil cache.
+func (c *Context) servedNamespaces(cache *persisfile.NamespaceStoreCache) []frontend.ServerOption {
 	if cache == nil {
 		return nil
 	}
-	projects := frontendfile.NewWebhookProjects(c.Config, c.serverStores, projectregistry.New(c.Config.Paths.DataDir), cache)
-	opts := []frontend.ServerOption{frontend.WithAPIOption(apiv1.WithWebhookProjects(projects))}
+	namespaces := frontendfile.NewWebhookNamespaces(c.Config, c.serverStores, namespaceregistry.New(c.Config.Paths.DataDir), cache)
+	opts := []frontend.ServerOption{frontend.WithAPIOption(apiv1.WithWebhookNamespaces(namespaces))}
 	if c.serverStores.QueueStore != nil {
 		opts = append(opts, frontend.WithAPIOption(apiv1.WithSharedQueues(c.serverStores.QueueStore)))
 	}
@@ -132,11 +133,11 @@ func (c *Context) servedProjects(cache *persisfile.ProjectStoreCache) []frontend
 }
 
 // registerServer lists the server in the service registry, where the
-// projects that cache releases are recorded, so a project delete waits for
+// namespaces that cache releases are recorded, so a namespace delete waits for
 // it. The returned func removes the entry once the server stops. A server
-// that is not registered would not hold off a project delete, so a failed
+// that is not registered would not hold off a namespace delete, so a failed
 // registration is an error. It does nothing on a nil cache.
-func (c *Context) registerServer(ctx context.Context, cache *persisfile.ProjectStoreCache) (unregister func(), err error) {
+func (c *Context) registerServer(ctx context.Context, cache *persisfile.NamespaceStoreCache) (unregister func(), err error) {
 	if cache == nil {
 		return func() {}, nil
 	}
@@ -150,7 +151,7 @@ func (c *Context) registerServer(ctx context.Context, cache *persisfile.ProjectS
 		StartedAt: time.Now(),
 	}
 	// The entry is renewed until unregister, not only until ctx ends, so it
-	// stays live while shutdown waits for the projects' pulls.
+	// stays live while shutdown waits for the namespaces' pulls.
 	if err := registry.Register(context.WithoutCancel(ctx), serviceregistry.ServiceNameServer, host); err != nil {
 		return nil, fmt.Errorf("failed to register with service registry: %w", err)
 	}
@@ -185,8 +186,11 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 
 	// Create a signal-aware context for services
 	serviceCtx := ctx.WithContext(ctx.withRunRegistry(signalCtx))
+	// The cache is created before the local cleanup loop, which follows it;
+	// it opens no store until it runs below, after the server is listed.
+	namespaces := serviceCtx.newNamespaceStoreCache()
 	openCodeHost := opencodehost.New(signalCtx, ctx.Config.OpenCode)
-	cleanupCancel, cleanupDone := startLocalAgentSessionCleanup(signalCtx, ctx.Persistence, openCodeHost)
+	cleanupCancel, cleanupDone := startLocalAgentSessionCleanup(signalCtx, ctx.Persistence, namespaces, openCodeHost)
 	var tunnelService *tunnel.Service
 	var resourceService *resource.Service
 	var cloudReporter *cloudreport.Reporter
@@ -279,21 +283,21 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 		records.withdraw(ctx)
 		profile.closed(webStopped, nil, serviceStopTimeout)
 	}))
+	startBrowserReaper(signalCtx, ctx.Config.Paths.DataDir, runRepositoryOf(ctx.Persistence.DAGRunRepository, namespaces))
+	sweepAgentTurns(ctx, agentTurnsWait)
+	serverOpts = append(serverOpts, serviceCtx.servedNamespaces(namespaces)...)
 	// The server is listed before its cache opens any store, so a delete
 	// never misses it.
-	projects := serviceCtx.newProjectStoreCache()
-	startBrowserReaper(signalCtx, ctx.Config.Paths.DataDir, runRepositoryOf(ctx.Persistence.DAGRunRepository, projects))
-	serverOpts = append(serverOpts, serviceCtx.servedProjects(projects)...)
-	unregister, err := serviceCtx.registerServer(serviceCtx, projects)
+	unregister, err := serviceCtx.registerServer(serviceCtx, namespaces)
 	if err != nil {
 		return err
 	}
 	defer unregister()
-	runProjectStores(serviceCtx, projects)
+	runNamespaceStores(serviceCtx, namespaces)
 
 	// Initialize server (includes auth setup). Use serviceCtx so auth providers can
 	// respond to termination signals during potentially slow network operations.
-	server, err = newServer(serviceCtx, resourceService, stores, projects, serverOpts...)
+	server, err = newServer(serviceCtx, resourceService, stores, namespaces, serverOpts...)
 	if err != nil {
 		return fmt.Errorf("failed to initialize server: %w", err)
 	}
@@ -319,7 +323,7 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 
 	auditShipper := startCloudAudit(serviceCtx, stores.Secret)
 	cloudReporter = startCloudReport(serviceCtx, cloudMonitoring, cloudAccess, resourceService,
-		cloudreport.Audit{Level: ctx.Config.Cloud.Audit, Backlog: auditShipper}, projects)
+		cloudreport.Audit{Level: ctx.Config.Cloud.Audit, Backlog: auditShipper}, namespaces)
 	waitCloudAudit = watchCloudAudit(signalCtx, webStopped, auditShipper, ctx.Config.Cloud.AuditDrainTimeout)
 	stopCloudAccess = startCloudAccess(serviceCtx, cloudAccess, server)
 
@@ -342,24 +346,134 @@ func withPortInUseHint(err error, hint string) error {
 	return fmt.Errorf("%w (%s)", err, hint)
 }
 
-func startLocalAgentSessionCleanup(ctx context.Context, persistence Persistence, host *opencodehost.Host) (context.CancelFunc, <-chan struct{}) {
+// localCleanupWorkerID is the worker identity the local cleanup loops claim
+// their jobs under.
+const localCleanupWorkerID = "local"
+
+func startLocalAgentSessionCleanup(
+	ctx context.Context,
+	persistence Persistence,
+	namespaces *persisfile.NamespaceStoreCache,
+	host *opencodehost.Host,
+) (context.CancelFunc, <-chan struct{}) {
 	cleanupCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
+	deleteSession := func(cleanupCtx context.Context, resource ir.AgentSessionResource) error {
+		if resource.Provider != "opencode" {
+			return fmt.Errorf("unsupported managed agent provider %q", resource.Provider)
+		}
+		hostConfig, err := host.Ensure()
+		if err != nil {
+			return err
+		}
+		return opencodehost.DeleteSession(cleanupCtx, hostConfig, resource.Directory, resource.SessionID)
+	}
 	go func() {
 		defer close(done)
-		agentsession.RunCleanupLoop(cleanupCtx, "local", persistence.AgentSessionCleanupQueue, persistence.DAGRunRepository,
-			func(cleanupCtx context.Context, resource ir.AgentSessionResource) error {
-				if resource.Provider != "opencode" {
-					return fmt.Errorf("unsupported managed agent provider %q", resource.Provider)
-				}
-				hostConfig, err := host.Ensure()
-				if err != nil {
-					return err
-				}
-				return opencodehost.DeleteSession(cleanupCtx, hostConfig, resource.Directory, resource.SessionID)
-			})
+		runLocalAgentSessionCleanup(cleanupCtx, persistence, namespaces, deleteSession)
 	}()
 	return cancel, done
+}
+
+// runLocalAgentSessionCleanup deletes the managed agent sessions of removed
+// runs until ctx is cancelled. With a cache, each live namespace the cache
+// holds stores for gets a loop that drains the namespace's cleanup queue and
+// checks runs in its own and its library's repositories. With a nil cache,
+// as while namespaces are off, it drains persistence's queue against
+// persistence's run repository.
+func runLocalAgentSessionCleanup(
+	ctx context.Context,
+	persistence Persistence,
+	namespaces *persisfile.NamespaceStoreCache,
+	deleteSession agentsession.SessionDeleter,
+) {
+	if namespaces == nil {
+		agentsession.RunCleanupLoop(ctx, localCleanupWorkerID, persistence.AgentSessionCleanupQueue, persistence.DAGRunRepository, deleteSession)
+		return
+	}
+	loops := &namespaceCleanupLoops{ctx: ctx, cache: namespaces, deleteSession: deleteSession, running: map[string]localCleanupLoop{}}
+	namespaces.OnChange(loops.follow)
+	<-ctx.Done()
+	loops.stop()
+}
+
+// localCleanupLoop is one namespace's local cleanup loop: its cancel function
+// and the channel its goroutine closes when the loop returns.
+type localCleanupLoop struct {
+	cancel context.CancelFunc
+	done   <-chan struct{}
+}
+
+// namespaceCleanupLoops holds a local cleanup loop for each live namespace
+// whose stores the cache holds, keyed by namespace ID. It is the cache's
+// subscriber: a namespace the registry gains gets a loop, and the loop of a
+// namespace the registry drops or marks deleting stops before follow returns.
+// The cache records a namespace marked deleting as released only after its
+// subscribers return, so no loop uses a namespace's stores once released.
+type namespaceCleanupLoops struct {
+	ctx           context.Context
+	cache         *persisfile.NamespaceStoreCache
+	deleteSession agentsession.SessionDeleter
+
+	mu      sync.Mutex
+	running map[string]localCleanupLoop
+	stopped bool
+}
+
+// follow starts a cleanup loop for each live namespace the cache holds stores
+// for and stops the loops of the namespaces the cache no longer lists,
+// waiting for them to return.
+func (l *namespaceCleanupLoops) follow(namespaces []namespace.Namespace) {
+	live := make(map[string]bool, len(namespaces))
+	for _, p := range namespaces {
+		if !p.Deleting {
+			live[p.ID] = true
+		}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.stopped {
+		return
+	}
+	for id, loop := range l.running {
+		if live[id] {
+			continue
+		}
+		loop.cancel()
+		<-loop.done
+		delete(l.running, id)
+	}
+	for _, p := range namespaces {
+		if !live[p.ID] {
+			continue
+		}
+		if _, ok := l.running[p.ID]; ok {
+			continue
+		}
+		stores, ok := l.cache.Get(p.ID)
+		if !ok {
+			continue
+		}
+		loopCtx, cancel := context.WithCancel(l.ctx)
+		done := make(chan struct{})
+		l.running[p.ID] = localCleanupLoop{cancel: cancel, done: done}
+		go func() {
+			defer close(done)
+			agentsession.RunCleanupLoop(loopCtx, localCleanupWorkerID, stores.AgentSessionCleanupQueue, namespaceRuns{stores: stores}, l.deleteSession)
+		}()
+	}
+}
+
+// stop stops every loop and waits for them to return.
+func (l *namespaceCleanupLoops) stop() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.stopped = true
+	for id, loop := range l.running {
+		loop.cancel()
+		<-loop.done
+		delete(l.running, id)
+	}
 }
 
 func stopLocalAgentSessionCleanup(
@@ -433,11 +547,11 @@ func cloudReportSettingsFile(cfg *config.Config) string {
 // Dagu Cloud go and how busy the machine is, as resources samples it. When
 // cloud.report is off, it only tells Dagu Console that the server no longer
 // reports, if it reported before. Reports carry the audit level, and what
-// waits to be sent while an audit shipper runs. While projects are on, the
-// reports cover every project in projects. It returns nil when monitoring
+// waits to be sent while an audit shipper runs. While namespaces are on, the
+// reports cover every namespace in namespaces. It returns nil when monitoring
 // is nil.
 func startCloudReport(ctx *Context, monitoring *cloudreport.Monitoring, access *cloudaccess.Service, resources *resource.Service,
-	audit cloudreport.Audit, projects *persisfile.ProjectStoreCache) *cloudreport.Reporter {
+	audit cloudreport.Audit, namespaces *persisfile.NamespaceStoreCache) *cloudreport.Reporter {
 	if monitoring == nil {
 		return nil
 	}
@@ -451,8 +565,8 @@ func startCloudReport(ctx *Context, monitoring *cloudreport.Monitoring, access *
 	}
 	scheduler := cloudreport.Scheduler{State: ctx.Persistence.SchedulerStateStore, Pause: ctx.Persistence.SchedulerPauseStore}
 	return cloudreport.Start(ctx, ctx.LicenseManager.CloudCredentials, ctx.Persistence.ServiceRegistry, cloudReportEvents(ctx),
-		cloudReportProjects(ctx, projects), scheduler,
-		cloudReportQueues(ctx, projects), cloudReportWorkers(ctx), monitoring, remote, sampled, audit, ctx.LicenseManager.Refresh)
+		cloudReportNamespaces(ctx, namespaces), scheduler,
+		cloudReportQueues(ctx, namespaces), cloudReportWorkers(ctx), monitoring, remote, sampled, audit, ctx.LicenseManager.Refresh)
 }
 
 // cloudAuditLeaseStaleThreshold outlasts the longest pause between the audit
@@ -538,9 +652,9 @@ func closedOnce() (<-chan struct{}, func()) {
 // cloudReportQueues reads the server's queues for reports: what waits and
 // runs in each, on the server and on distributed workers, and how many may
 // run at once. A queue store that cannot sum up its queues leaves them out.
-// While projects are on, the store holds the queues config.yaml defines,
-// and each project's own queues come with the project.
-func cloudReportQueues(ctx *Context, projects *persisfile.ProjectStoreCache) cloudreport.Queues {
+// While namespaces are on, the store holds the queues config.yaml defines,
+// and each namespace's own queues come with the namespace.
+func cloudReportQueues(ctx *Context, namespaces *persisfile.NamespaceStoreCache) cloudreport.Queues {
 	capacity := func(name string) int {
 		// A DAG's own queue runs one at a time; a global queue as
 		// configured.
@@ -549,7 +663,7 @@ func cloudReportQueues(ctx *Context, projects *persisfile.ProjectStoreCache) clo
 		}
 		return 1
 	}
-	if projects != nil {
+	if namespaces != nil {
 		if ctx.serverStores == nil || ctx.serverStores.QueueStore == nil {
 			return cloudreport.Queues{}
 		}
@@ -574,7 +688,7 @@ func cloudReportQueues(ctx *Context, projects *persisfile.ProjectStoreCache) clo
 }
 
 // sharedQueueNames names the queues config.yaml defines, which every
-// project shares while projects are on.
+// namespace shares while namespaces are on.
 func sharedQueueNames(cfg *config.Config) []string {
 	if !cfg.Queues.Enabled {
 		return nil

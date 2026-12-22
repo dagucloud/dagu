@@ -20,9 +20,8 @@ import (
 )
 
 const (
-	// pacEvalTimeout bounds loading the PAC script and each call to it,
-	// DNS lookups included.
-	pacEvalTimeout = 2 * time.Second
+	// pacLookupTimeout bounds each DNS lookup the PAC helpers make.
+	pacLookupTimeout = 2 * time.Second
 	// pacCacheTTL is how long the routes found for a URL are reused.
 	pacCacheTTL = time.Minute
 	// pacMaxCallStackSize bounds the script's recursion.
@@ -57,7 +56,9 @@ type pacEnv struct {
 	lookup     func(ctx context.Context, host string) ([]netip.Addr, error)
 	localAddrs func() []netip.Addr
 	now        func() time.Time
-	timeout    time.Duration
+	// lookupTimeout bounds each lookup; a name that does not resolve in
+	// time is unresolvable.
+	lookupTimeout time.Duration
 }
 
 func systemPACEnv() pacEnv {
@@ -65,9 +66,9 @@ func systemPACEnv() pacEnv {
 		lookup: func(ctx context.Context, host string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		},
-		localAddrs: localAddresses,
-		now:        time.Now,
-		timeout:    pacEvalTimeout,
+		localAddrs:    localAddresses,
+		now:           time.Now,
+		lookupTimeout: pacLookupTimeout,
 	}
 }
 
@@ -96,9 +97,10 @@ type pacResult struct {
 	skipped []string
 }
 
-// newPACEvaluator loads script. An empty script routes everything directly;
-// a script that fails to load returns an error.
-func newPACEvaluator(script string, env pacEnv) (*pacEvaluator, error) {
+// newPACEvaluator loads script, which runs until it ends or ctx does. An
+// empty script routes everything directly; a script that fails to load
+// returns an error.
+func newPACEvaluator(ctx context.Context, script string, env pacEnv) (*pacEvaluator, error) {
 	e := &pacEvaluator{env: env, cache: map[string]pacCacheEntry{}}
 	if strings.TrimSpace(script) == "" {
 		return e, nil
@@ -110,7 +112,7 @@ func newPACEvaluator(script string, env pacEnv) (*pacEvaluator, error) {
 			return nil, err
 		}
 	}
-	if _, err := e.guard(context.Background(), func() (goja.Value, error) { return e.vm.RunString(script) }); err != nil {
+	if _, err := e.guard(ctx, func() (goja.Value, error) { return e.vm.RunString(script) }); err != nil {
 		return nil, err
 	}
 	for _, name := range []string{"FindProxyForURLEx", "FindProxyForURL"} {
@@ -122,12 +124,13 @@ func newPACEvaluator(script string, env pacEnv) (*pacEvaluator, error) {
 	return nil, errNoFindProxy
 }
 
-// routes returns the routes for rawURL, whose host is host. A script that
-// fails routes directly.
+// routes returns the routes for rawURL, whose host is host. As in Chrome,
+// the script runs until it answers, however long the host takes, or until
+// ctx ends. A script that fails routes directly.
 func (e *pacEvaluator) routes(ctx context.Context, rawURL, host string) pacResult {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	now := time.Now()
+	now := e.env.now()
 	if cached, ok := e.cache[rawURL]; ok && now.Before(cached.expires) {
 		return cached.result
 	}
@@ -141,7 +144,11 @@ func (e *pacEvaluator) routes(ctx context.Context, rawURL, host string) pacResul
 		value = ""
 	}
 	result := parsePACResult(value)
-	e.cache[rawURL] = pacCacheEntry{result: result, expires: now.Add(pacCacheTTL)}
+	// A call whose ctx ended may have seen its lookups fail, so its answer
+	// is not kept for later calls.
+	if ctx.Err() == nil {
+		e.cache[rawURL] = pacCacheEntry{result: result, expires: now.Add(pacCacheTTL)}
+	}
 	return result
 }
 
@@ -162,14 +169,17 @@ func (e *pacEvaluator) evaluateLocked(ctx context.Context, rawURL, host string) 
 	if err != nil {
 		return "", err
 	}
+	if value == nil || goja.IsUndefined(value) || goja.IsNull(value) {
+		return "", nil
+	}
 	return value.String(), nil
 }
 
-// guard runs fn on the script's runtime, interrupting it after the
-// evaluation timeout or when ctx ends.
+// guard runs fn on the script's runtime, interrupting it when ctx ends.
 func (e *pacEvaluator) guard(ctx context.Context, fn func() (goja.Value, error)) (goja.Value, error) {
-	ctx, cancel := context.WithTimeout(ctx, e.env.timeout)
-	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	e.ctx = ctx
 	done, stopped := make(chan struct{}), make(chan struct{})
 	go func() {
@@ -337,7 +347,9 @@ func (e *pacEvaluator) resolve(host string) []netip.Addr {
 	if host == "" || e.ctx == nil {
 		return nil
 	}
-	addrs, err := e.env.lookup(e.ctx, host)
+	ctx, cancel := context.WithTimeout(e.ctx, e.env.lookupTimeout)
+	defer cancel()
+	addrs, err := e.env.lookup(ctx, host)
 	if err != nil {
 		return nil
 	}
@@ -529,8 +541,9 @@ func dateRange(now time.Time, args []string) bool {
 	start := from.resolve(now, time.January, 1)
 	// The end day is included whole, through the last day of its month
 	// when only the month is named.
-	end := to.resolve(now, time.December, 0).AddDate(0, 0, 1)
-	if !start.After(end) {
+	endDay := to.resolve(now, time.December, 0)
+	end := endDay.AddDate(0, 0, 1)
+	if !start.After(endDay) {
 		return !now.Before(start) && now.Before(end)
 	}
 	return !now.Before(start) || now.Before(end)

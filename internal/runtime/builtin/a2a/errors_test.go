@@ -6,10 +6,14 @@ package a2a
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
@@ -215,23 +219,30 @@ func TestCancelDuringDiscovery(t *testing.T) {
 // A body that stalls after the headers is bounded by the step deadline.
 func TestDeadlineDuringStalledBody(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	f.rpc = func(w http.ResponseWriter, r *http.Request, _ string, _ obj) bool {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","result":{"task":`))
-		w.(http.Flusher).Flush()
-		<-r.Context().Done()
-		return true
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer cancel()
+	synctest.Test(t, func(t *testing.T) {
+		// The in-memory HTTPS network lets discovery and the send finish writing
+		// the partial response before the test clock advances to the deadline.
+		f := &fixture{needAuth: true, card: func(origin string) any { return v1Card(origin + rpcPath) }}
+		f.srv = httptest.NewTestServer(t, http.HandlerFunc(f.serve))
+		var flushed atomic.Bool
+		f.rpc = func(w http.ResponseWriter, r *http.Request, _ string, _ obj) bool {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","result":{"task":`))
+			w.(http.Flusher).Flush()
+			flushed.Store(true)
+			<-r.Context().Done()
+			return true
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		defer cancel()
+		out, err := run(ctx, t, f, opSend, sendWith(obj{"agent_url": "https://example.com" + cardBase}))
 
-	out, err := run(ctx, t, f, opSend, sendWith(nil))
-
-	require.Error(t, err)
-	body := errBody(t, out)
-	assert.Equal(t, kindTimeout, body["kind"])
-	assert.Contains(t, body["message"], "Outcome unknown")
+		require.True(t, flushed.Load(), "the send response must stall after its headers")
+		require.Error(t, err)
+		body := errBody(t, out)
+		assert.Equal(t, kindTimeout, body["kind"])
+		assert.Contains(t, body["message"], "Outcome unknown")
+	})
 }
 
 // Credentials echoed by the agent are masked in results and errors, short
@@ -491,4 +502,58 @@ func TestCardURLKeepsEscapedPath(t *testing.T) {
 	})
 	_, _ = run(context.Background(), t, f, opSend, sendWith(obj{"agent_url": f.srv.URL + "/agents/team%2Fdiag"}))
 	assert.Equal(t, "/agents/team%2Fdiag/.well-known/agent-card.json", uri)
+}
+
+func TestLimitBodyExactAndOverLimit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("exact limit succeeds", func(t *testing.T) {
+		t.Parallel()
+		const payload = `{"ok":true}`
+		var obs observer
+		body := &limitBody{
+			ReadCloser: io.NopCloser(strings.NewReader(payload)),
+			left:       int64(len(payload)),
+			obs:        &obs,
+		}
+
+		got, err := io.ReadAll(body)
+		require.NoError(t, err)
+		assert.Equal(t, payload, string(got))
+		assert.Equal(t, payload, string(obs.lastBody()))
+		_, netErr := obs.snapshot()
+		assert.NoError(t, netErr)
+	})
+
+	t.Run("one byte over limit fails", func(t *testing.T) {
+		t.Parallel()
+		const payload = `{"ok":true}!`
+		var obs observer
+		body := &limitBody{
+			ReadCloser: io.NopCloser(strings.NewReader(payload)),
+			left:       int64(len(payload) - 1),
+			obs:        &obs,
+		}
+
+		_, err := io.ReadAll(body)
+		require.ErrorIs(t, err, errBodyTooLarge)
+		_, netErr := obs.snapshot()
+		assert.ErrorIs(t, netErr, errBodyTooLarge)
+	})
+
+	t.Run("empty body at zero limit succeeds", func(t *testing.T) {
+		t.Parallel()
+		var obs observer
+		body := &limitBody{
+			ReadCloser: io.NopCloser(strings.NewReader("")),
+			left:       0,
+			obs:        &obs,
+		}
+
+		got, err := io.ReadAll(body)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+		_, netErr := obs.snapshot()
+		assert.NoError(t, netErr)
+	})
 }

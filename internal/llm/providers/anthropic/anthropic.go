@@ -84,6 +84,11 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return nil, llm.WrapError(providerName, fmt.Errorf("failed to decode response: %w", err))
 	}
+	if resp.StopReason == stopReasonRefusal {
+		// The call is billed whether or not its answer can be used.
+		llm.RecordUsage(ctx, llm.UsageRecord{Provider: providerName, Model: req.Model, Usage: resp.Usage.llm()})
+		return nil, llm.WrapError(providerName, fmt.Errorf("the model declined the request: %s", resp.StopDetails.describe()))
+	}
 	// The raw content array is kept so the turn can be sent back unchanged.
 	var raw struct {
 		Content json.RawMessage `json:"content"`
@@ -296,11 +301,11 @@ func (p *Provider) processMessages(reqMessages []llm.Message) (string, []message
 				}
 				for _, tc := range m.ToolCalls {
 					// Parse arguments from JSON string
-					var input map[string]any
-					if tc.Function.Arguments != "" {
-						if err := json.Unmarshal([]byte(tc.Function.Arguments), &input); err != nil {
-							input = map[string]any{}
-						}
+					var input map[string]json.RawMessage
+					if err := json.Unmarshal([]byte(tc.Function.Arguments), &input); err != nil || input == nil {
+						// The API accepts only an object, so empty, null and
+						// malformed arguments go as an empty one.
+						input = map[string]json.RawMessage{}
 					}
 					contentBlocks = append(contentBlocks, map[string]any{
 						"type":  "tool_use",
@@ -468,6 +473,7 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 	// stream has seen.
 	var usage *apiUsage
 	var stopReason string
+	var stopDetail *stopDetails
 	done := func() llm.StreamEvent {
 		event := llm.StreamEvent{
 			Done:         true,
@@ -476,6 +482,9 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 		if usage != nil {
 			total := usage.llm()
 			event.Usage = &total
+		}
+		if stopReason == stopReasonRefusal {
+			event.Error = llm.WrapError(providerName, fmt.Errorf("the model declined the request: %s", stopDetail.describe()))
 		}
 		return event
 	}
@@ -511,8 +520,13 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			}
 
 		case "message_delta":
-			if event.Delta != nil && event.Delta.StopReason != "" {
-				stopReason = event.Delta.StopReason
+			if event.Delta != nil {
+				if event.Delta.StopReason != "" {
+					stopReason = event.Delta.StopReason
+				}
+				if event.Delta.StopDetails != nil {
+					stopDetail = event.Delta.StopDetails
+				}
 			}
 			if event.Usage != nil {
 				usage = usage.merge(*event.Usage)
@@ -547,8 +561,13 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 		return
 	}
 
-	// If we get here without message_stop, still signal completion
-	events <- done()
+	// A stop reason means the message is complete even without
+	// message_stop; without one, the stream closed early.
+	event := done()
+	if stopReason == "" {
+		event.Error = llm.WrapError(providerName, llm.ErrStreamClosed)
+	}
+	events <- event
 }
 
 // streamErrorStatus returns the HTTP status the API uses for an error type,
@@ -624,11 +643,11 @@ type outputConfig struct {
 }
 
 type contentBlock struct {
-	Type  string         `json:"type"`
-	Text  string         `json:"text,omitempty"`
-	ID    string         `json:"id,omitempty"`    // For tool_use blocks
-	Name  string         `json:"name,omitempty"`  // For tool_use blocks
-	Input map[string]any `json:"input,omitempty"` // For tool_use blocks
+	Type  string                     `json:"type"`
+	Text  string                     `json:"text,omitempty"`
+	ID    string                     `json:"id,omitempty"`    // For tool_use blocks
+	Name  string                     `json:"name,omitempty"`  // For tool_use blocks
+	Input map[string]json.RawMessage `json:"input,omitempty"` // For tool_use blocks
 }
 
 type messagesResponse struct {
@@ -638,6 +657,7 @@ type messagesResponse struct {
 	Content      []contentBlock `json:"content"`
 	Model        string         `json:"model"`
 	StopReason   string         `json:"stop_reason"`
+	StopDetails  *stopDetails   `json:"stop_details,omitempty"`
 	StopSequence string         `json:"stop_sequence,omitempty"`
 	Usage        apiUsage       `json:"usage"`
 }
@@ -687,9 +707,10 @@ type streamEvent struct {
 		Usage *apiUsage `json:"usage,omitempty"`
 	} `json:"message,omitempty"`
 	Delta *struct {
-		Type       string `json:"type"`
-		Text       string `json:"text,omitempty"`
-		StopReason string `json:"stop_reason,omitempty"`
+		Type        string       `json:"type"`
+		Text        string       `json:"text,omitempty"`
+		StopReason  string       `json:"stop_reason,omitempty"`
+		StopDetails *stopDetails `json:"stop_details,omitempty"`
 	} `json:"delta,omitempty"`
 	Usage *apiUsage `json:"usage,omitempty"`
 	Error *struct {

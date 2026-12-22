@@ -27,7 +27,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 )
 
 // ErrExecutableMissing marks a launch that failed because the executable does
@@ -100,14 +100,14 @@ type SubCmdBuilder struct {
 	// homeEnv is the DAGU_HOME entry of the base environment, if any. A
 	// --dagu-home flag sets it there and not in the process environment.
 	homeEnv string
-	// project, when set, is passed to each command as --project.
-	project string
+	// namespace, when set, is passed to each command as --namespace.
+	namespace string
 }
 
 // NewSubCmdBuilder returns a new SubCmdBuilder initialized from cfg.
 // It sets Executable to cfg.Paths.Executable, ConfigFile to cfg.Paths.ConfigFileUsed,
-// and base environment to cfg.Core.BaseEnv. While projects are on, its
-// commands address the default project until ForProject names another.
+// and base environment to cfg.Core.BaseEnv. While namespaces are on, its
+// commands address the default namespace until ForNamespace names another.
 func NewSubCmdBuilder(cfg *config.Config) *SubCmdBuilder {
 	b := &SubCmdBuilder{
 		executable: cfg.Paths.Executable,
@@ -115,27 +115,27 @@ func NewSubCmdBuilder(cfg *config.Config) *SubCmdBuilder {
 		baseEnv:    cfg.Core.BaseEnv,
 		homeEnv:    envEntry(cfg.Core.BaseEnv.AsSlice(), daguHomeEnvKey),
 	}
-	if cfg.ProjectsEnabled {
-		// A child must not address a project by its working directory.
-		b.project = project.DefaultName
+	if cfg.NamespacesEnabled {
+		// A child must not address a namespace by its working directory.
+		b.namespace = namespace.DefaultName
 	}
 	return b
 }
 
-// ForProject returns a copy of b whose commands address the named project
-// with --project, whatever the child's working directory or environment.
-func (b *SubCmdBuilder) ForProject(name string) *SubCmdBuilder {
+// ForNamespace returns a copy of b whose commands address the named namespace
+// with --namespace, whatever the child's working directory or environment.
+func (b *SubCmdBuilder) ForNamespace(name string) *SubCmdBuilder {
 	clone := *b
-	clone.project = name
+	clone.namespace = name
 	return &clone
 }
 
-// projectArgs returns the --project argument of the builder's project.
-func (b *SubCmdBuilder) projectArgs() []string {
-	if b.project == "" {
+// namespaceArgs returns the --namespace argument of the builder's namespace.
+func (b *SubCmdBuilder) namespaceArgs() []string {
+	if b.namespace == "" {
 		return nil
 	}
-	return []string{projectFlagPrefix + b.project}
+	return []string{namespaceFlagPrefix + b.namespace}
 }
 
 // ExecutableMissing reports whether the executable the built commands run
@@ -145,8 +145,8 @@ func (b *SubCmdBuilder) ExecutableMissing() bool {
 }
 
 const (
-	daguHomeEnvKey    = "DAGU_HOME"
-	projectFlagPrefix = "--project="
+	daguHomeEnvKey      = "DAGU_HOME"
+	namespaceFlagPrefix = "--namespace="
 )
 
 // runPlacedEnv keeps a launched run on this host, so a run its caller placed
@@ -248,7 +248,7 @@ func (b *SubCmdBuilder) Start(dag *ir.DAG, opts StartOptions) CmdSpec {
 	}
 	args = append(args, workerLabelArgs(opts.WorkerSelector)...)
 	args = append(args, nodeArgs(opts.TargetNodes)...)
-	args = append(args, b.projectArgs()...)
+	args = append(args, b.namespaceArgs()...)
 	if b.configFile != "" {
 		args = append(args, "--config", b.configFile)
 	}
@@ -284,7 +284,7 @@ func (b *SubCmdBuilder) Enqueue(dag *ir.DAG, opts EnqueueOptions) CmdSpec {
 	if opts.NameOverride != "" {
 		args = append(args, fmt.Sprintf("--name=%s", opts.NameOverride))
 	}
-	args = append(args, b.projectArgs()...)
+	args = append(args, b.namespaceArgs()...)
 	if b.configFile != "" {
 		args = append(args, "--config", b.configFile)
 	}
@@ -330,7 +330,7 @@ func (b *SubCmdBuilder) Dequeue(dag *ir.DAG, dagRun ir.DAGRunRef) CmdSpec {
 	queueName := dag.ProcGroup()
 	args := []string{"dequeue", queueName, fmt.Sprintf("--dag-run=%s", dagRun.String())}
 
-	args = append(args, b.projectArgs()...)
+	args = append(args, b.namespaceArgs()...)
 	if b.configFile != "" {
 		args = append(args, "--config", b.configFile)
 	}
@@ -354,7 +354,7 @@ func (b *SubCmdBuilder) Restart(dag *ir.DAG, opts RestartOptions) CmdSpec {
 	if opts.ScheduleTime != "" {
 		args = append(args, fmt.Sprintf("--schedule-time=%s", opts.ScheduleTime))
 	}
-	args = append(args, b.projectArgs()...)
+	args = append(args, b.namespaceArgs()...)
 	if b.configFile != "" {
 		args = append(args, "--config", b.configFile)
 	}
@@ -393,11 +393,15 @@ func (b *SubCmdBuilder) Retry(dag *ir.DAG, opts RetryOptions) CmdSpec {
 		args = append(args, "--retry-path="+path)
 	}
 
-	args = append(args, b.projectArgs()...)
+	args = append(args, b.namespaceArgs()...)
 	if b.configFile != "" {
 		args = append(args, "--config", b.configFile)
 	}
-	args = append(args, dag.Name)
+	target := dag.Name
+	if opts.Target != "" {
+		target = opts.Target
+	}
+	args = append(args, target)
 
 	spec := CmdSpec{
 		Executable:      b.executable,
@@ -427,6 +431,11 @@ type CmdSpec struct {
 	RuntimeResolved bool
 	Stdout          io.Writer
 	Stderr          io.Writer
+	// OnExit, when set, runs once after the command exits, with the result
+	// of waiting for it. The command counts as running, for the Idle of its
+	// ProcessRegistry and for StopRuns, until OnExit returns. It does not run
+	// for a command that fails to start.
+	OnExit func(error)
 }
 
 // StartOptions contains options for initiating a dag-run.
@@ -511,6 +520,9 @@ type RetryOptions struct {
 	RetryPath           dagrun.RetryPath
 	TriggerActor        string
 	QueueDispatch       bool
+	// Target names the DAG in place of its name, such as the file of a
+	// library DAG, whose runs are found through the file.
+	Target string
 }
 
 // RestartOptions contains options for restarting a dag-run.
@@ -535,12 +547,11 @@ func Run(ctx context.Context, spec CmdSpec) error {
 	cmd.Stdout = io.MultiWriter(stdout, fileOrDefault(spec.Stdout, os.Stdout))
 	cmd.Stderr = io.MultiWriter(stderr, fileOrDefault(spec.Stderr, os.Stderr))
 
-	untrack, err := startTracked(ctx, cmd)
+	wait, err := startTracked(ctx, cmd)
 	if err != nil {
 		return buildCommandError(markMissingExecutable(cmd, err), stdout, stderr)
 	}
-	defer untrack()
-	if err := cmd.Wait(); err != nil {
+	if err := wait(spec.OnExit); err != nil {
 		return buildCommandError(err, stdout, stderr)
 	}
 	return nil
@@ -614,7 +625,7 @@ func StartProcess(ctx context.Context, spec CmdSpec) (*StartResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	untrack, err := startTracked(ctx, cmd)
+	wait, err := startTracked(ctx, cmd)
 	if err != nil {
 		cleanupTransport(cleanup)
 		return nil, fmt.Errorf("failed to start command: %w", markMissingExecutable(cmd, err))
@@ -626,8 +637,7 @@ func StartProcess(ctx context.Context, spec CmdSpec) (*StartResult, error) {
 	go execWithRecovery(ctx, func() {
 		defer close(done)
 		defer cleanupTransport(cleanup)
-		defer untrack()
-		done <- cmd.Wait()
+		done <- wait(spec.OnExit)
 	})
 
 	return &StartResult{
@@ -674,7 +684,7 @@ func newCommand(ctx context.Context, spec CmdSpec, withContext bool) (*exec.Cmd,
 			env = append(env, buildenv.StandInParentEnv(parent))
 		}
 	}
-	cmd.Env = withCoordinator(withRunProfile(env))
+	cmd.Env = withLocalCoordinator(withCoordinator(withRunProfile(env)))
 	passRunBinaryLease(cmd)
 	stdout, stderr := defaultOutput()
 	cmd.Stdout = fileOrDefault(spec.Stdout, stdout)

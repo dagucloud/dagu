@@ -25,7 +25,7 @@ func TestValidateName(t *testing.T) {
 
 func TestKeyValidate(t *testing.T) {
 	t.Parallel()
-	// A project may take a name that no workspace may, such as all.
+	// A namespace may take a name that no workspace may, such as all.
 	for _, ws := range []string{"", secret.GlobalWorkspace, "payments", "default", "all"} {
 		assert.NoError(t, connection.Key{Workspace: ws, Name: "mail"}.Validate(), ws)
 	}

@@ -39,3 +39,108 @@ client.key
 The coordinator certificate must cover the `dagu-coordinator` DNS name. Missing or invalid files prevent Dagu from starting or connecting. Keep private keys readable only by the container user. See the [transport security guide](https://docs.dagu.sh/server-admin/distributed/transport-security) for certificate requirements.
 
 Coordinator port `50055` remains inside `dagu-net`. Before connecting external workers, set `DAGU_COORDINATOR_ADVERTISE` to an address covered by the coordinator certificate and reachable by those workers. Publish port `50055` only to the restricted worker network.
+
+## Connect an external worker
+
+The worker initiates a gRPC connection to the coordinator. Forward only TCP
+port `50055` for that connection. Keep mTLS on: give the worker the
+`DAGU_PEER_*` settings of `dagu-worker` in `compose.prod.yaml`, with `ca.crt`
+and a client key pair issued by that CA. With these certificates, a worker
+checks the coordinator certificate against the host in
+`DAGU_WORKER_COORDINATORS`, even through a tunnel. To reach a forwarded address
+under a name the certificate covers, map that name to the address in the
+worker's `/etc/hosts` (`extra_hosts` in Compose).
+
+**Direct Tailscale connection.** A standalone coordinator defaults to
+`coordinator.host: 127.0.0.1`. Joining the tailnet alone leaves it on loopback.
+Bind it to the host's Tailscale IP or use `0.0.0.0` with firewall rules that
+restrict access to workers. In the production Compose example the coordinator
+already listens on all container interfaces. Publish the port on the host's
+Tailscale IP, for example `100.64.0.10:50055:50055` under the coordinator's
+`ports`. Docker cannot bind that address until Tailscale assigns it, so start
+the stack after Tailscale is up. Point workers at the Tailscale IP or MagicDNS
+name, and cover it in the certificate or map a covered name to it.
+
+**Tailscale Serve.** To keep the host listener on loopback, publish
+`127.0.0.1:50055:50055` in Compose and forward raw TCP on the coordinator host.
+Point workers at its MagicDNS name, covered as above.
+
+```sh
+tailscale serve --bg --tcp=50055 tcp://127.0.0.1:50055
+```
+
+HTTP, HTTPS, and `--tls-terminated-tcp` forwarding end the connection at
+Tailscale instead of passing it through to Dagu. If a worker retries with
+`error reading server preface: EOF`, check for one of those modes.
+
+**SSH tunnel.** With the coordinator reachable on its host's loopback port,
+choose one direction. Run this on the worker if it can SSH to the coordinator.
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:50055:127.0.0.1:50055 user@coordinator-host
+```
+
+If only the coordinator can initiate SSH, run this on the coordinator instead.
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -R 127.0.0.1:50055:127.0.0.1:50055 user@worker-host
+```
+
+Both commands stay in the foreground and open `127.0.0.1:50055` on the worker
+host. Map `dagu-coordinator` to `127.0.0.1` there and set
+`DAGU_WORKER_COORDINATORS=dagu-coordinator:50055`. A container has its own
+loopback interface, so run a containerized worker with host networking, or run
+an `-L` tunnel in the worker's network namespace.
+
+**Health checks.** The HTTP health listeners are separate from port `50055`
+and need no forwarding. Each binds all interfaces in its network namespace:
+the coordinator's (default `8091`) regardless of `coordinator.host`, and the
+worker's (default `8092`). Keep them private, or disable them with
+`DAGU_COORDINATOR_HEALTH_PORT=0` or `DAGU_WORKER_HEALTH_PORT=0` and adjust any
+probes that depend on them. The process keeps running without its health
+endpoint.
+
+## Run as a non-root user
+
+To run the official image under a numeric UID and GID, keep the image
+entrypoint so Tini stays PID 1. For example, from a non-root host account
+with Docker access, create a writable data directory and run:
+
+```sh
+mkdir -p ./dagu-data
+docker run --rm --user "$(id -u):$(id -g)" \
+  --security-opt no-new-privileges --cap-drop ALL \
+  -e HOME=/var/lib/dagu -w /var/lib/dagu \
+  -v "$PWD/dagu-data:/var/lib/dagu" -p 127.0.0.1:8080:8080 dagu:dev
+```
+
+With a non-root UID, the entrypoint runs the command directly. The runtime
+sets the UID, GID and supplementary groups. The entrypoint ignores `PUID`,
+`PGID` and `DOCKER_GID` and skips ownership changes, `/etc/custom-init.d`
+and `sudo`. Provide a writable `DAGU_HOME`, an accessible working directory
+and a writable `HOME`, especially for UIDs without a passwd entry. The
+default root startup path still performs initialization.
+
+## Run commands in a running container
+
+`docker exec` and `kubectl exec` skip the image entrypoint, so they run as
+root even though the entrypoint runs Dagu as `PUID`. A `dagu` command such as
+`docker exec <container> dagu enqueue ...` switches to the user of the Dagu
+service in the container, so the service can write to the files the command
+creates. It says so on stderr, unless `--quiet` is set. The steps of `dagu
+start` then run as that user too.
+
+The command stays root when the service runs as root, when the service cannot
+write to the data directory, or when no service runs in the container. It also
+does when the data directory is in root's home directory or the config file is
+a pipe. `dagu upgrade` always stays root. To keep one command root, set `PUID=0` for it:
+`docker exec -e PUID=0 <container> dagu ...`.
+
+Other commands, such as a shell that writes a DAG file, still run as root.
+Run them with `docker exec --user <uid>:<gid>`, or through `sudo -u dagu` with
+`kubectl exec`. To repair a volume that already holds root-owned state, use
+the container's `PUID` and `PGID`:
+
+```sh
+docker exec <container> sh -c 'chown -R "$PUID:$PGID" "$DAGU_HOME"'
+```

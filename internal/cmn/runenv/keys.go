@@ -43,6 +43,10 @@ const (
 	// EnvKeyDAGWaitingSteps holds comma-separated step names that require manual action.
 	EnvKeyDAGWaitingSteps = "DAG_WAITING_STEPS"
 
+	// EnvKeyDAGFailedSteps holds comma-separated names of the steps that failed,
+	// for the lifecycle handlers that run after the steps.
+	EnvKeyDAGFailedSteps = "DAG_FAILED_STEPS"
+
 	// EnvKeyDAGParamsJSON exposes the resolved parameters encoded as JSON.
 	// When params were provided as JSON, the original payload is preserved.
 	EnvKeyDAGParamsJSON = "DAG_PARAMS_JSON"
@@ -99,9 +103,14 @@ const (
 	// EnvKeyParallelItem carries parallel child-run identity into subprocesses.
 	EnvKeyParallelItem = "DAGU_PARALLEL_ITEM"
 
-	// EnvKeyProject names the project a dagu command addresses when it has
-	// no --project flag. Dagu sets it for each step of a run on the server
-	// while projects are on.
+	// EnvKeyNamespace names the namespace a dagu command addresses when it has
+	// no --namespace flag. Dagu sets it for each step of a run on the server
+	// while namespaces are on.
+	EnvKeyNamespace = "DAGU_NAMESPACE"
+
+	// EnvKeyProject is the deprecated name of EnvKeyNamespace. Dagu sets it
+	// beside EnvKeyNamespace, and a dagu command reads it when
+	// EnvKeyNamespace is unset, until v3.1.
 	EnvKeyProject = "DAGU_PROJECT"
 )
 
@@ -173,6 +182,7 @@ var nonTransferableExtraNames = []string{
 	EnvKeyPWD,
 	EnvKeyDAGUOutputFile,
 	EnvKeyDAGWaitingSteps,
+	EnvKeyDAGFailedSteps,
 	EnvKeyDAGDefinitionID,
 	EnvKeyParallelItem,
 }

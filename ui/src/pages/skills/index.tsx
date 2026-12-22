@@ -24,12 +24,12 @@ import {
 } from '@/components/ui/table';
 import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { useRequestProject } from '@/contexts/ProjectContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import { AddSkill } from './AddSkill';
 import { downloadSkills, SKILL_DOWNLOAD_MAX } from './api';
-import { LinkedProjectScope } from './LinkedProjectScope';
+import { LinkedNamespaceScope } from './LinkedNamespaceScope';
 import { NewSkillDialog } from './NewSkillDialog';
 import { skillPath } from './paths';
 import { RefusedBadge, SkillIssues } from './SkillIssues';
@@ -37,12 +37,12 @@ import { useCanWriteSkills } from './useCanWriteSkills';
 
 type SkillSummary = components['schemas']['SkillSummary'];
 
-/** Lists the skills of the project and downloads the ones picked. */
+/** Lists the skills of the namespace and downloads the ones picked. */
 export default function SkillsPage(): React.ReactElement {
   return (
-    <LinkedProjectScope>
+    <LinkedNamespaceScope>
       <Skills />
-    </LinkedProjectScope>
+    </LinkedNamespaceScope>
   );
 }
 
@@ -54,7 +54,7 @@ function Skills(): React.ReactElement {
   const navigate = useNavigate();
   const { showError } = useErrorModal();
   const canWrite = useCanWriteSkills();
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   const [picked, setPicked] = React.useState<ReadonlySet<string>>(new Set());
   const { showToast } = useSimpleToast();
   const [creating, setCreating] = React.useState(false);
@@ -165,7 +165,7 @@ function Skills(): React.ReactElement {
                 <SkillRow
                   key={skill.name}
                   skill={skill}
-                  project={project}
+                  namespace={namespace}
                   picked={picked.has(skill.name)}
                   onPick={(on) => toggle(skill.name, on)}
                 />
@@ -184,7 +184,7 @@ function Skills(): React.ReactElement {
           <Title>{t('navigation.skills')}</Title>
           <p className="text-sm text-muted-foreground">
             {ts(
-              'Instructions in the Agent Skills format that the chat and agent steps of this project can load.'
+              'Instructions in the Agent Skills format that the chat and agent steps of this namespace can load.'
             )}
           </p>
         </div>
@@ -201,9 +201,9 @@ function Skills(): React.ReactElement {
           )}
           {canWrite && (
             <AddSkill
-              key={JSON.stringify([remoteNode, project])}
+              key={JSON.stringify([remoteNode, namespace])}
               disabled={!list.data || creating}
-              project={project}
+              namespace={namespace}
               remoteNode={remoteNode}
               existing={skills}
               onCreate={() => setCreating(true)}
@@ -238,7 +238,7 @@ function Skills(): React.ReactElement {
           onConflict={() => list.mutate()}
           onCreated={(name) => {
             void list.mutate();
-            navigate(skillPath(name, project));
+            navigate(skillPath(name, namespace));
           }}
         />
       )}
@@ -248,12 +248,12 @@ function Skills(): React.ReactElement {
 
 function SkillRow({
   skill,
-  project,
+  namespace,
   picked,
   onPick,
 }: {
   skill: SkillSummary;
-  project: string;
+  namespace: string;
   picked: boolean;
   onPick: (on: boolean) => void;
 }): React.ReactElement {
@@ -270,7 +270,7 @@ function SkillRow({
       <TableCell className="whitespace-normal align-top">
         <div className="flex flex-wrap items-center gap-2">
           <Link
-            to={skillPath(skill.name, project)}
+            to={skillPath(skill.name, namespace)}
             className="break-words font-medium text-primary hover:underline"
           >
             {skill.name}

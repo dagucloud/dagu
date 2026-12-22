@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
@@ -38,6 +39,11 @@ type Invocation struct {
 	// instead of the CLI. Its error refuses options that require the managed
 	// server beside one that only the CLI takes.
 	Managed func(options map[string]any) (ManagedMode, error)
+	// ManagedKeys are the keys of an attempt that the managed server takes.
+	ManagedKeys []string
+	// promptOf, when set, returns where the CLI of an attempt takes its
+	// prompt, in place of Prompt, for a CLI whose options move it.
+	promptOf func(inv Invocation, a Attempt) Prompt
 	// flag returns the flag of a key. Nil spells a key --key, with each "_"
 	// as "-".
 	flag func(key string) string
@@ -46,7 +52,9 @@ type Invocation struct {
 // Prompt is where a CLI takes its prompt.
 type Prompt struct {
 	Mode ir.HarnessPromptMode
-	// Flag precedes the prompt in the mode flag.
+	// Flag precedes the prompt in the mode flag. In the mode stdin, it is
+	// passed alone where the prompt would go, for a CLI that needs it to
+	// read the prompt from stdin.
 	Flag string
 	// Position puts the prompt before or after the options. The default is
 	// before.
@@ -54,6 +62,10 @@ type Prompt struct {
 	// escape, when set, returns the argument that the CLI reads as the
 	// prompt, for a CLI that reads some prompt arguments as something else.
 	escape func(prompt string) string
+	// NotText, when set, is the option of the attempt that makes the CLI
+	// read its stdin as something other than the text of a prompt. The CLI
+	// then takes the prompt where Mode says but ignores it.
+	NotText string
 }
 
 // arg returns the argument of prompt.
@@ -67,6 +79,7 @@ func (p Prompt) arg(prompt string) string {
 // Attempt is one attempt of a CLI in a harness.run step.
 type Attempt struct {
 	// Options are the keys of the attempt, the defaults of the CLI included.
+	// The key args, when present, holds a []string.
 	Options map[string]any
 	// Args go after the prefix arguments of the CLI, before every other
 	// argument.
@@ -97,26 +110,32 @@ func Custom(def *ir.HarnessDefinition) Invocation {
 // folds it after the prompt; a CLI that reads its prompt from stdin gets both
 // there. stdin is nil when the CLI gets nothing on it.
 func (inv Invocation) Args(a Attempt, prompt, script string) ([]string, []byte, error) {
-	if inv.FoldScript || inv.Prompt.Mode == ir.HarnessPromptModeStdin {
+	p := inv.PromptOf(a)
+	if inv.FoldScript || p.Mode == ir.HarnessPromptModeStdin {
 		prompt, script = FoldScript(prompt, script), ""
 	}
 	args := slices.Concat(inv.PrefixArgs, a.Args)
 	flags := inv.Flags(a.Options)
 	var promptArgs []string
-	switch inv.Prompt.Mode {
+	switch p.Mode {
 	case ir.HarnessPromptModeArg:
-		promptArgs = []string{inv.Prompt.arg(prompt)}
+		promptArgs = []string{p.arg(prompt)}
 	case ir.HarnessPromptModeFlag:
-		promptArgs = []string{inv.Prompt.Flag, inv.Prompt.arg(prompt)}
+		promptArgs = []string{p.Flag, p.arg(prompt)}
 	case ir.HarnessPromptModeStdin:
-		return append(args, flags...), []byte(prompt), nil
+		if p.Flag != "" {
+			promptArgs = []string{p.Flag}
+		}
 	default:
-		return nil, nil, fmt.Errorf("unsupported prompt_mode %q", inv.Prompt.Mode)
+		return nil, nil, fmt.Errorf("unsupported prompt_mode %q", p.Mode)
 	}
-	if inv.Prompt.Position == ir.HarnessPromptPositionAfterFlags {
+	if p.Position == ir.HarnessPromptPositionAfterFlags {
 		args = append(append(args, flags...), promptArgs...)
 	} else {
 		args = append(append(args, promptArgs...), flags...)
+	}
+	if p.Mode == ir.HarnessPromptModeStdin {
+		return args, []byte(prompt), nil
 	}
 	if script == "" {
 		return args, nil, nil
@@ -124,9 +143,20 @@ func (inv Invocation) Args(a Attempt, prompt, script string) ([]string, []byte, 
 	return args, []byte(script), nil
 }
 
+// PromptOf returns where the CLI of attempt a takes its prompt.
+func (inv Invocation) PromptOf(a Attempt) Prompt {
+	if inv.promptOf != nil {
+		return inv.promptOf(inv, a)
+	}
+	return inv.Prompt
+}
+
 // Flags returns the options as arguments of the CLI: those of LeadingKeys
-// first, then the others in the order of their keys. A key that Dagu reads
-// itself passes nothing. Each value becomes:
+// first, then the others in the order of their keys, then the strings of
+// args as written. For a CLI with LeadingKeys, the strings of args come
+// right after the options of LeadingKeys instead, since args can hold an
+// option that the CLI reads only there. A key that Dagu reads itself passes
+// nothing. Each value becomes:
 //   - true: the flag alone; false: nothing
 //   - a string: the flag and the string; "": nothing
 //   - a number: the flag and the number
@@ -134,20 +164,28 @@ func (inv Invocation) Args(a Attempt, prompt, script string) ([]string, []byte, 
 func (inv Invocation) Flags(options map[string]any) []string {
 	var rest []string
 	for key := range options {
-		if !IsReservedKey(key) && !slices.Contains(inv.LeadingKeys, key) {
+		if !IsReservedKey(key) && key != ir.HarnessArgsKey && !slices.Contains(inv.LeadingKeys, key) {
 			rest = append(rest, key)
 		}
 	}
 	sort.Strings(rest)
-	var keys []string
+	var leading []string
 	for _, key := range inv.LeadingKeys {
 		if _, ok := options[key]; ok {
-			keys = append(keys, key)
+			leading = append(leading, key)
 		}
 	}
-	keys = append(keys, rest...)
+	literal, _ := options[ir.HarnessArgsKey].([]string)
+	args := appendFlags(nil, inv, options, leading)
+	if len(inv.LeadingKeys) > 0 {
+		return appendFlags(append(args, literal...), inv, options, rest)
+	}
+	return append(appendFlags(args, inv, options, rest), literal...)
+}
 
-	var args []string
+// appendFlags appends to args the flags of keys, keys of options, as Flags
+// spells them.
+func appendFlags(args []string, inv Invocation, options map[string]any, keys []string) []string {
 	for _, key := range keys {
 		flag := inv.flagOf(key)
 		switch v := options[key].(type) {
@@ -220,6 +258,76 @@ var reservedKeys = []string{"provider", "fallback", "skills", managedKey, "acp_p
 // the option provider of the CLI.
 func IsReservedKey(key string) bool {
 	return slices.Contains(reservedKeys, key)
+}
+
+// harnessKeys are the keys of harness.run that are no option of the CLI:
+// the keys that Dagu reads itself, prompt_files, the keys of the model and
+// of an ACP session, chat, ask_user, conversation, and args. The inputs
+// prompt and stdin are keys of the with of a step, which the load takes out
+// of it; in a fallback entry or the defaults, they pass to the CLI as flags.
+var harnessKeys = slices.Concat(reservedKeys, []string{
+	"prompt_files", ir.HarnessMCPServersKey,
+	ir.HarnessConnectionKey, "model", "effort", "session", "session_config", ir.HarnessChatKey, ir.HarnessAskUserKey,
+	ir.HarnessConversationKey, ir.HarnessArgsKey,
+})
+
+// FlagKeys returns the sorted keys of block, the with of a harness.run step,
+// one of its fallback entries, or the harness defaults, that pass to the CLI
+// as flags: those that are no key of harness.run. A block with args may
+// have none (Spec 067 "Arguments").
+func FlagKeys(block map[string]any) []string {
+	var keys []string
+	for key := range block {
+		if !slices.Contains(harnessKeys, key) {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// argOption returns the option that arg, an argument of args, names, as
+// written before an "=": "--name" for a long option, "-x" for a short one,
+// and "--", which ends the options. ok is false for an argument that names
+// no option, such as a value, "-" or a negative number.
+func argOption(arg string) (option string, ok bool) {
+	switch {
+	case strings.HasPrefix(arg, "--"):
+		option, _, _ = strings.Cut(arg, "=")
+		return option, true
+	case len(arg) > 1 && arg[0] == '-' && unicode.IsLetter(rune(arg[1])):
+		// Only the letter: the rest can be a value, joined to it.
+		return arg[:2], true
+	}
+	return "", false
+}
+
+// WorkDirArgsError returns the error of args, the arguments of args of an
+// attempt with skills, when they hold WorkDirOption, which would move the
+// working directory of the CLI away from its skills, or a short option of
+// a CLI that has WorkDirOption, since Dagu cannot tell which option a short
+// option names.
+func (inv Invocation) WorkDirArgsError(args []string) error {
+	if inv.WorkDirOption == "" {
+		return nil
+	}
+	for _, arg := range args {
+		option, ok := argOption(arg)
+		switch {
+		case !ok:
+		case isShortOption(option):
+			return fmt.Errorf("harness: with skills, Dagu cannot tell whether the short option %q sets the working directory of the CLI; pass its long form in args", option)
+		case option == "--"+inv.WorkDirOption:
+			return fmt.Errorf("harness: with skills, args cannot hold %s; use step working_dir", option)
+		}
+	}
+	return nil
+}
+
+// isShortOption reports whether option, which argOption returns, is a short
+// option, whose long name Dagu cannot know.
+func isShortOption(option string) bool {
+	return !strings.HasPrefix(option, "--")
 }
 
 // optionName returns the name of the option of a built-in CLI that key, a

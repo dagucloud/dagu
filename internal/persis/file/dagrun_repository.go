@@ -12,16 +12,22 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/backfill"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filebackfill "github.com/dagucloud/dagu/v2/internal/persis/file/backfill"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/slotindex"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 )
 
 // slotIndexDirName is the slot index directory under the data directory.
 const slotIndexDirName = "slot-index"
+
+// resumeWatchesDirName is the resume watch directory under the data directory.
+const resumeWatchesDirName = "resume-watches"
 
 // DAGRunRepositoryOption configures the file-backed DAG-run repository.
 type DAGRunRepositoryOption func(*dagRunRepositoryOptions)
@@ -55,17 +61,17 @@ func WithDAGRunLatestStatusToday(latestStatusToday bool) DAGRunRepositoryOption 
 
 // NewDAGRunRepository connects file storage to the shared DAG-run repository.
 func NewDAGRunRepository(cfg *config.Config, opts ...DAGRunRepositoryOption) *persis.DAGRunRepository {
-	paths := v2ProjectPaths(cfg.Paths)
+	paths := v2NamespacePaths(cfg.Paths)
 	return newDAGRunRepository(cfg, paths, EphemeralDAGRunsDir(paths.DAGRunsDir), runPaths(cfg, paths, true), opts...)
 }
 
-// newDAGRunRepository opens the runs of the project whose directories are p.
+// newDAGRunRepository opens the runs of the namespace whose directories are p.
 // Ephemeral runs live in ephemeralDir, a tree of their own outside the
 // history, so no listing, retention pass or index of the history reaches
 // them.
 func newDAGRunRepository(
 	cfg *config.Config,
-	p config.ProjectPaths,
+	p config.NamespacePaths,
 	ephemeralDir string,
 	paths runpath.Mapper,
 	opts ...DAGRunRepositoryOption,
@@ -87,40 +93,68 @@ func newDAGRunRepository(
 	if options.HistoryFileCache != nil {
 		storeOpts = append(storeOpts, filedagrun.WithHistoryFileCache(options.HistoryFileCache))
 	}
-	store := filedagrun.NewStore(p.DAGRunsDir, storeOpts...)
+	runStore := filedagrun.NewStore(p.DAGRunsDir, storeOpts...)
 	ephemeralStore := filedagrun.NewStore(ephemeralDir, storeOpts...)
 	workDirs := filedagrun.NewWorkDirStore(p.DAGRunWorkDir, p.DAGRunsDir)
 	var (
 		slots   persis.SlotIndex
+		watches dagrun.ResumeWatchStore
 		onRetry func(context.Context, *ir.DAGRunStatus) error
 	)
 	if p.OtherStateDir != "" {
 		slots = slotindex.New(filepath.Join(p.OtherStateDir, slotIndexDirName))
+		watches = store.NewResumeWatchStore(NewCollection(filepath.Join(p.OtherStateDir, resumeWatchesDirName)))
 		onRetry = followBackfillRetry(filebackfill.New(filebackfill.Dir(p.OtherStateDir)))
 	}
-	return persis.NewDAGRunRepository(store, workDirs, persis.DAGRunRepositoryOptions{
-		LatestStatusToday: options.LatestStatusToday,
-		Location:          cfg.Core.Location,
-		RetentionDays:     cfg.DAGRuns.RetentionDays,
-		RemovalEnqueuer:   options.RemovalEnqueuer,
-		EphemeralStore:    ephemeralStore,
-		SlotIndex:         slots,
-		CalendarsDir:      cfg.Paths.CalendarsDir,
-		OnRetry:           onRetry,
+	return persis.NewDAGRunRepository(runStore, workDirs, persis.DAGRunRepositoryOptions{
+		LatestStatusToday:      options.LatestStatusToday,
+		Location:               cfg.Core.Location,
+		RetentionDays:          cfg.DAGRuns.RetentionDays,
+		RemovalEnqueuer:        options.RemovalEnqueuer,
+		EphemeralStore:         ephemeralStore,
+		Conversations:          filedagrun.NewConversationStore(runStore, cfg.Conversations.MaxSize),
+		EphemeralConversations: filedagrun.NewConversationStore(ephemeralStore, cfg.Conversations.MaxSize),
+		ResumeWatches:          watches,
+		SlotIndex:              slots,
+		CalendarsDir:           cfg.Paths.CalendarsDir,
+		OnRetry:                onRetry,
 	})
 }
 
-// runPaths returns how the run records of the project whose directories are
+// NamespaceRunStores returns the run stores of each of namespaces and of the
+// library DAGs that run in it: their histories and their ephemeral runs. It
+// fails while namespaces are off.
+func NamespaceRunStores(cfg *config.Config, namespaces []namespace.Namespace) ([]persis.DAGRunStore, error) {
+	var stores []persis.DAGRunStore
+	for _, p := range namespaces {
+		paths, err := cfg.NamespacePaths(p.Name)
+		if err != nil {
+			return nil, err
+		}
+		library, err := cfg.LibraryPaths(p.Name)
+		if err != nil {
+			return nil, err
+		}
+		for _, dirs := range []config.NamespacePaths{paths, library} {
+			stores = append(stores,
+				filedagrun.NewStore(dirs.DAGRunsDir),
+				filedagrun.NewStore(filepath.Join(dirs.OtherStateDir, ephemeralRunsDirName)))
+		}
+	}
+	return stores, nil
+}
+
+// runPaths returns how the run records of the namespace whose directories are
 // p store the paths of logs, step output, and artifacts. Records store them
-// relative to p's log and artifact directories while projects are on. With
+// relative to p's log and artifact directories while namespaces are on. With
 // v2Runs, an absolute path under a v2 directory reads as the same path under
 // p's.
-func runPaths(cfg *config.Config, p config.ProjectPaths, v2Runs bool) runpath.Mapper {
+func runPaths(cfg *config.Config, p config.NamespacePaths, v2Runs bool) runpath.Mapper {
 	var v2 runpath.Dirs
 	if v2Runs {
 		v2 = runpath.Dirs{Log: cfg.Paths.LogDir, Artifact: cfg.Paths.ArtifactDir}
 	}
-	return runpath.New(runpath.Dirs{Log: p.LogDir, Artifact: p.ArtifactDir}, v2, cfg.ProjectsEnabled)
+	return runpath.New(runpath.Dirs{Log: p.LogDir, Artifact: p.ArtifactDir}, v2, cfg.NamespacesEnabled)
 }
 
 // followBackfillRetry has the backfill of a retried run follow the retry.

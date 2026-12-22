@@ -867,10 +867,10 @@ steps:
 	})
 }
 
-// With projects on, the coordinator stores the log and artifact paths of a
+// With namespaces on, the coordinator stores the log and artifact paths of a
 // worker's run relative to its directories, and they still name the files
 // the worker sent.
-func TestExecution_RunPathsWithProjects(t *testing.T) {
+func TestExecution_RunPathsWithNamespaces(t *testing.T) {
 	parallelUnlessWindows(t)
 
 	stdout, stderr, artifact := "run-paths-stdout", "run-paths-stderr", "run-paths-artifact"
@@ -889,7 +889,7 @@ steps:
 `+indentYAMLBlock(artifactWriteCommand(artifact, false), 6)+`
     depends: [echo]
 `, withLogPersistence(), withArtifactPersistence(), withConfigMutator(func(c *config.Config) {
-		c.ProjectsEnabled = true
+		c.NamespacesEnabled = true
 	}))
 	defer f.cleanup()
 

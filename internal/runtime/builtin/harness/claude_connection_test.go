@@ -30,6 +30,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 )
 
 const (
@@ -118,6 +119,9 @@ type cliRun struct {
 	keys   chan string
 	// status, when set, is the status of each answer of the provider.
 	status atomic.Int32
+	// answer, when set, is the body of each answer of the provider that
+	// succeeds.
+	answer atomic.Pointer[string]
 }
 
 // lockedBuilder is a step log that takes concurrent writes.
@@ -211,6 +215,9 @@ func setUpStepIn(t *testing.T, base context.Context, name string, step ir.Step, 
 		t.Skip("the fake CLI is a shell script")
 	}
 	cli := testCLIs[name]
+	cfg := *config.GetConfig(base)
+	cfg.Paths.DataDir = t.TempDir()
+	base = config.WithConfig(base, &cfg)
 	run := &cliRun{out: t.TempDir(), keys: make(chan string, 8)}
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := r.Header.Get("X-Api-Key")
@@ -223,7 +230,11 @@ func setUpStepIn(t *testing.T, base context.Context, name string, step ir.Step, 
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"type":"message","content":[{"type":"text","text":"done"}]}`)
+		answer := `{"type":"message","content":[{"type":"text","text":"done"}]}`
+		if set := run.answer.Load(); set != nil {
+			answer = *set
+		}
+		_, _ = io.WriteString(w, answer)
 	}))
 	t.Cleanup(provider.Close)
 
@@ -388,7 +399,8 @@ func TestClaudeConnection(t *testing.T) {
 	assert.NotEqual(t, "/home/user/.claude", configDir)
 	assert.Empty(t, run.file(t, "config"), "the config directory holds no login and no settings")
 	args := run.file(t, "args")
-	assert.Equal(t, "-p\nReview.\n--model\nclaude-sonnet-4-6\n--setting-sources\nuser\n", args)
+	assert.Equal(t, "-p\n--model\nclaude-sonnet-4-6\n--setting-sources\nuser\n", args)
+	assert.Equal(t, "Review.", run.file(t, "stdin"))
 	assert.NotContains(t, args, secret)
 
 	resp := message(t, env, "claude-sonnet-4-6")
@@ -404,6 +416,41 @@ func TestClaudeConnection(t *testing.T) {
 	assert.True(t, closedByRelay(relayed), "the relay ends with the attempt")
 	assert.NoDirExists(t, configDir)
 	assert.NotContains(t, run.stdout.String()+run.stderr.String(), connectionKey)
+}
+
+// The relay of an attempt of claude on a model connection reads the usage
+// of each answer, under the connection's preset, so the step counts what
+// the CLI does not report. An attempt whose relay read no usage names
+// claude as not reported.
+func TestClaudeConnectionUsage(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		answer string
+		want   *ir.StepModelUsage
+	}{
+		"usage": {
+			answer: `{"type":"message","model":"claude-sonnet-4-6","usage":{"input_tokens":3,"cache_read_input_tokens":40,"output_tokens":5}}`,
+			want: &ir.StepModelUsage{Models: []ir.ModelUsage{{
+				Provider: "custom", Model: "claude-sonnet-4-6", Calls: 1, InputTokens: 43, CachedInputTokens: 40, OutputTokens: 5,
+			}}},
+		},
+		"no usage": {answer: `{"type":"message","content":[]}`, want: &ir.StepModelUsage{NotReported: "claude"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run := newClaudeRun(t, map[string]any{"provider": "claude", "connection": "anthropic-main"})
+			run.answer.Store(&tc.answer)
+			meter := modelusage.NewMeter(nil)
+			env, done := run.start(t, modelusage.WithMeter(run.ctx, meter))
+
+			resp := message(t, env, "claude-sonnet-4-6")
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+			run.exit(t, "0")
+			require.NoError(t, <-done)
+			assert.Equal(t, tc.want, meter.Snapshot())
+		})
+	}
 }
 
 // A failed attempt names the connection and the reason that the gateway gave
@@ -487,7 +534,7 @@ func TestClaudeTakesLLMConnectionUnderPolicy(t *testing.T) {
 	require.NoError(t, err)
 	env, done := run.start(t, run.ctx)
 	assert.True(t, strings.HasPrefix(env["ANTHROPIC_BASE_URL"], "http://127.0.0.1:"), env["ANTHROPIC_BASE_URL"])
-	assert.Equal(t, "-p\nReview.\n--model\nclaude-sonnet-4-6\n--setting-sources\nuser\n", run.file(t, "args"))
+	assert.Equal(t, "-p\n--model\nclaude-sonnet-4-6\n--setting-sources\nuser\n", run.file(t, "args"))
 	resp := message(t, env, "claude-sonnet-4-6")
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusOK, resp.StatusCode)

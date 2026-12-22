@@ -61,6 +61,9 @@ func ParseTime(val string) (time.Time, error) {
 
 // TruncString returns truncated string.
 func TruncString(val string, max int) string {
+	if max <= 0 {
+		return ""
+	}
 	if len(val) > max {
 		return val[:max]
 	}
@@ -467,7 +470,6 @@ func parseDelimited(s, delimiter string) []string {
 	return result
 }
 
-// parseQuotedStrings handles strings with quoted values like "item one" "item two"
 // isSpaceByte reports whether c is an ASCII whitespace byte. UTF-8
 // continuation bytes may coincide with Unicode whitespace code points when
 // interpreted as runes, so splitting on unicode.IsSpace(rune(b)) corrupts them.
@@ -479,6 +481,15 @@ func isSpaceByte(c byte) bool {
 	return false
 }
 
+// isQuotedTokenSeparator reports whether c separates tokens outside quotes:
+// whitespace or one of the delimiters ',', ';', and '|'.
+func isQuotedTokenSeparator(c byte) bool {
+	return isSpaceByte(c) || c == ',' || c == ';' || c == '|'
+}
+
+// parseQuotedStrings splits s into tokens. A double-quoted group is one token
+// with its content kept verbatim; outside quotes, whitespace, ',', ';', and
+// '|' separate tokens.
 func parseQuotedStrings(s string) []string {
 	var result []string
 	var current strings.Builder
@@ -501,9 +512,9 @@ func parseQuotedStrings(s string) []string {
 		} else if inQuotes {
 			// Inside quotes, collect everything
 			current.WriteByte(c)
-		} else if !isSpaceByte(c) {
-			// Outside quotes, collect non-space characters as unquoted value
-			for i < len(s) && !isSpaceByte(s[i]) && s[i] != '"' {
+		} else if !isQuotedTokenSeparator(c) {
+			// Outside quotes, collect characters up to a separator as unquoted value
+			for i < len(s) && !isQuotedTokenSeparator(s[i]) && s[i] != '"' {
 				current.WriteByte(s[i])
 				i++
 			}
@@ -542,6 +553,9 @@ func ExtractEmailDomain(email string) string {
 
 // RandomString generates a random string of length n using letters from letterBytes.
 func RandomString(n int) string {
+	if n <= 0 {
+		return ""
+	}
 	b := make([]byte, n)
 	randomByte := make([]byte, 1)
 	for i := 0; i < n; {

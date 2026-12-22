@@ -679,7 +679,7 @@ func (r *Result) ExpectStderrContains(parts ...string) {
 	r.t.Helper()
 
 	for _, part := range parts {
-		require.Contains(r.t, r.stderr, part)
+		require.Contains(r.t, r.stderr, part, "exit code: %d\nstdout:\n%s\nstderr:\n%s", r.exitCode, r.stdout, r.stderr)
 	}
 }
 

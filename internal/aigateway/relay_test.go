@@ -89,7 +89,7 @@ func startLimitedRelay(t *testing.T, ctx context.Context, gateway aigateway.Doer
 	protocol := connection.ProtocolAnthropicMessages
 	relay, err := aigateway.StartRelay(ctx, protocol, func() aigateway.RelayTransport {
 		return aigateway.NewTransport(gateway, aigateway.Subject{RunID: "run-1", DAGName: "fix-bug", StepName: "code"}, relayConnection, protocol, log)
-	}, log, turns)
+	}, log, turns, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = relay.Close() })
 	return relay

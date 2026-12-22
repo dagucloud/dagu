@@ -31,6 +31,9 @@ type ReferenceField struct {
 	// owns the field, including fields of foreach body steps. It is -1 for
 	// DAG-level and handler fields.
 	topLevelStepIndex int
+	// commandCheck marks the text of a condition that is checked by running it
+	// as a command.
+	commandCheck bool
 	// fixedToolInput marks a text of a fixed input of a DAG tool, which the
 	// child run gets as a param.
 	fixedToolInput bool
@@ -143,12 +146,11 @@ func (w *referenceFieldWalker) walkStep(path string, step ir.Step) {
 	w.add(base.withPathValue(path+".working_dir", step.Dir).withField(cmnvalue.StepDirField(path + ".working_dir")))
 	w.walkEnvWith(path+".env", step.Env, base, cmnvalue.StepEnvField)
 	w.walkConditions(path+".preconditions", step.Preconditions, base)
+	w.walkRouter(path+".with", step.Router, base)
 	w.walkRetryPolicy(path+".retry_policy", step.RetryPolicy, base)
 	w.walkRepeatPolicy(path+".repeat_policy", step.RepeatPolicy, base)
 	if step.RepeatPolicy.Condition != nil {
-		fieldPath := path + ".repeat_policy.condition"
-		w.add(base.withPathValue(fieldPath, step.RepeatPolicy.Condition.Condition).
-			withField(cmnvalue.ConditionValueField(fieldPath)))
+		w.addConditionText(path+".repeat_policy.condition", step.RepeatPolicy.Condition, base)
 		w.addNumericExpected(path+".repeat_policy.expected", step.RepeatPolicy.Condition.Expected, base)
 	}
 	w.walkSubDAG(path+".child_dag", step.SubDAG, base)
@@ -326,15 +328,32 @@ func (w *referenceFieldWalker) walkConditions(path string, conditions []*ir.Cond
 		if condition == nil {
 			continue
 		}
-		fieldPath := fmt.Sprintf("%s[%d].condition", path, i)
-		w.add(base.withPathValue(fieldPath, condition.Condition).
-			withField(cmnvalue.ConditionValueField(fieldPath)))
+		w.addConditionText(fmt.Sprintf("%s[%d].condition", path, i), condition, base)
 		evalPath := fmt.Sprintf("%s[%d].eval", path, i)
 		w.add(base.withPathValue(evalPath, condition.Eval).withField(cmnvalue.ConditionEvalField(evalPath)))
 		w.addNumericExpected(fmt.Sprintf("%s[%d].expected", path, i), condition.Expected, base)
 		for j, expected := range condition.ExpectedAny {
 			w.addNumericExpected(fmt.Sprintf("%s[%d].expected_any[%d]", path, i, j), expected, base)
 		}
+	}
+}
+
+func (w *referenceFieldWalker) addConditionText(fieldPath string, condition *ir.Condition, base ReferenceField) {
+	field := base.withPathValue(fieldPath, condition.Condition).withField(cmnvalue.ConditionValueField(fieldPath))
+	field.commandCheck = condition.RunsCommand()
+	w.add(field)
+}
+
+// walkRouter adds the value of a router step and the numeric patterns of its
+// routes, which the route condition of each target resolves.
+func (w *referenceFieldWalker) walkRouter(path string, router *ir.RouterConfig, base ReferenceField) {
+	if router == nil {
+		return
+	}
+	valuePath := path + ".value"
+	w.add(base.withPathValue(valuePath, router.Value).withField(cmnvalue.ConditionValueField(valuePath)))
+	for _, route := range router.Routes {
+		w.addNumericExpected(path+".routes."+route.Pattern, route.Pattern, base)
 	}
 }
 

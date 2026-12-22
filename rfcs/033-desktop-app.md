@@ -129,15 +129,18 @@ dismisses the error.
 - While Dagu runs, the tray menu lists the runs that need the user, each
   list with its count in the tooltip: Waiting for Approval, and Failed Runs
   with the latest run of each DAG whose latest run in the last 24 hours
-  failed. Clicking a run opens its page in the window.
+  failed. A run is listed with the step that waits or failed, when known.
+  Clicking a run opens it in the window, as its notification does.
 - A notification tells of each run that fails, waits for an approval, is
   rejected, is aborted, partially succeeds or succeeds, and clicking it
-  opens the run. Settings → Notifications has a switch for each of these
-  statuses, all on at first. More than three new runs of one status share
-  one notification, which opens Dagu. The first notification, or Turn On
-  in the welcome panel or Settings → Notifications, asks the OS for
-  permission. Once the user answered, the same button opens the OS
-  settings of the app's notifications.
+  opens the run at what needs the user, as the run is then: the step that
+  waits with its actions, or the step that failed with its log. Settings →
+  Notifications has a switch for each of these statuses, all on at first.
+  More than three new runs of one status share one notification, which
+  opens Dagu. The first notification, or Turn On in the welcome panel or
+  Settings → Notifications, asks the OS for permission. Once the user
+  answered, the same button opens the OS settings of the app's
+  notifications.
 - The notification of a run has the buttons Mute Workflow and, when the
   run's DAG is in a workspace, Mute Workspace. A muted workflow or
   workspace tells of no run, nor counts in a shared notification; the tray
@@ -239,6 +242,11 @@ that the app sets up run the same copy.
   daily, downloads in the background, and offers "Restart to Update". Apt
   and yum installs update with the system; the app only says "Update with
   apt" or "Update with dnf".
+- An update downloaded in the background posts a notification. Its
+  Restart to Update button restarts with the update at once; a click on
+  it asks first, as Check for Updates does when it finds one. Settings →
+  Notifications has an Updates switch for it, on at first, where the app
+  updates itself.
 - The new app hands the service over to the new Dagu: scheduling pauses for
   a few seconds and admitted runs keep running. Until the handoff, the
   service keeps running the previous Dagu, also across restarts, since it
@@ -597,7 +605,8 @@ token to a server it has not identified through the OS.
   Security Policy limits every fetch to the window's own origin on that
   platform; external links
   open in the default browser after a native confirmation that names the
-  destination; DevTools are off in release builds. WebRTC and speculative
+  destination, which the user can turn off with Always Open or in
+  Settings; DevTools are off in release builds. WebRTC and speculative
   networking are turned off where the runtime has a supported setting, as
   defense in depth.
 - **Browser-only mode:** where the window cannot be used, such as an old

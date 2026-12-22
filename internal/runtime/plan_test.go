@@ -990,7 +990,7 @@ func TestPlan_NodeStates(t *testing.T) {
 	}
 }
 
-func TestPlan_WaitingStepNames(t *testing.T) {
+func TestPlan_StepNames(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name      string
@@ -1027,7 +1027,7 @@ func TestPlan_WaitingStepNames(t *testing.T) {
 			p, err := runtime.NewPlanFromNodes(tt.nodes...)
 			require.NoError(t, err)
 
-			names := p.WaitingStepNames()
+			names := p.StepNames(ir.NodeWaiting)
 			require.Equal(t, tt.wantNames, names)
 		})
 	}

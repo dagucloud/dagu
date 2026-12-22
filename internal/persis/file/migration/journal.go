@@ -35,7 +35,7 @@ type planFile struct {
 	// Version is the planVersion of the release that made the plan.
 	Version int    `json:"version"`
 	Moves   []move `json:"moves"`
-	// FromV2 records, in the plan of the default project's state, whether
+	// FromV2 records, in the plan of the default namespace's state, whether
 	// the data directory held v2 state when the plan was made.
 	FromV2 *bool `json:"fromV2,omitempty"`
 }
@@ -46,7 +46,7 @@ type statusFile struct {
 	// Version is the last plan version whose moves are all made.
 	Version int `json:"version,omitempty"`
 	// FromV2 reports that the data directory held v2 state when the moves
-	// of the default project's state were planned.
+	// of the default namespace's state were planned.
 	// It is nil when a release that did not record it planned those moves.
 	FromV2 *bool `json:"fromV2,omitempty"`
 }

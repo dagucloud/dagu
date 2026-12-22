@@ -60,7 +60,7 @@ func TestServiceAccountCreate(t *testing.T) {
 	account.Name = "  ci-bot  "
 	account.Description = "deploys"
 	account.WorkspaceAccess = auth.AllWorkspaceAccess()
-	account.ProjectGrants = []auth.ProjectGrant{{ProjectID: "p1", Role: auth.RoleDeveloper}}
+	account.NamespaceGrants = []auth.NamespaceGrant{{NamespaceID: "p1", Role: auth.RoleDeveloper}}
 
 	require.NoError(t, s.Create(ctx, account))
 
@@ -82,8 +82,8 @@ func TestServiceAccountCreateInvalid(t *testing.T) {
 			a.Description = strings.Repeat("é", 501)
 		}, auth.ErrInvalidServiceAccountDescription},
 		{"AdminGrant", func(a *auth.ServiceAccount) {
-			a.ProjectGrants = []auth.ProjectGrant{{ProjectID: "p1", Role: auth.RoleAdmin}}
-		}, auth.ErrInvalidProjectGrant},
+			a.NamespaceGrants = []auth.NamespaceGrant{{NamespaceID: "p1", Role: auth.RoleAdmin}}
+		}, auth.ErrInvalidNamespaceGrant},
 		{"NoRole", func(a *auth.ServiceAccount) { a.Role = "" }, auth.ErrInvalidWorkspaceAccess},
 	}
 	for _, tt := range tests {
@@ -214,7 +214,7 @@ func TestServiceAccountUpdate(t *testing.T) {
 	account.Disabled = true
 	account.Role = auth.RoleViewer
 	account.WorkspaceAccess = &auth.WorkspaceAccess{}
-	account.ProjectGrants = []auth.ProjectGrant{{ProjectID: "p1", Role: auth.RoleManager}}
+	account.NamespaceGrants = []auth.NamespaceGrant{{NamespaceID: "p1", Role: auth.RoleManager}}
 	require.NoError(t, s.Update(ctx, account))
 
 	got, err := s.GetByID(ctx, account.ID)
@@ -410,30 +410,30 @@ func TestServiceAccountDeleteHoldsAddKey(t *testing.T) {
 // An account left with no role by the removal is deleted after its keys.
 // When its keys cannot be deleted, it keeps its grant, so that the removal
 // run again finds it.
-func TestServiceAccountRemoveProjectGrants(t *testing.T) {
+func TestServiceAccountRemoveNamespaceGrants(t *testing.T) {
 	ctx := context.Background()
 	s := newServiceAccountStore()
 	both := newServiceAccount("both")
-	both.ProjectGrants = []auth.ProjectGrant{
-		{ProjectID: "p1", Role: auth.RoleDeveloper},
-		{ProjectID: "p2", Role: auth.RoleViewer},
+	both.NamespaceGrants = []auth.NamespaceGrant{
+		{NamespaceID: "p1", Role: auth.RoleDeveloper},
+		{NamespaceID: "p2", Role: auth.RoleViewer},
 	}
 	only := newServiceAccount("only")
 	only.Role = auth.RoleViewer
 	only.WorkspaceAccess = &auth.WorkspaceAccess{}
-	only.ProjectGrants = []auth.ProjectGrant{{ProjectID: "p1", Role: auth.RoleOperator}}
+	only.NamespaceGrants = []auth.NamespaceGrant{{NamespaceID: "p1", Role: auth.RoleOperator}}
 	require.NoError(t, s.Create(ctx, both))
 	require.NoError(t, s.Create(ctx, only))
 
 	failKeys := errors.New("keys not deleted")
-	_, err := s.RemoveProjectGrants(ctx, "p1", func(context.Context, string) error { return failKeys })
+	_, err := s.RemoveNamespaceGrants(ctx, "p1", func(context.Context, string) error { return failKeys })
 	require.ErrorIs(t, err, failKeys)
 	got, err := s.GetByID(ctx, only.ID)
 	require.NoError(t, err)
-	assert.Equal(t, only.ProjectGrants, got.ProjectGrants)
+	assert.Equal(t, only.NamespaceGrants, got.NamespaceGrants)
 
 	var keysOf []string
-	deleted, err := s.RemoveProjectGrants(ctx, "p1", func(_ context.Context, id string) error {
+	deleted, err := s.RemoveNamespaceGrants(ctx, "p1", func(_ context.Context, id string) error {
 		keysOf = append(keysOf, id)
 		return nil
 	})
@@ -443,7 +443,7 @@ func TestServiceAccountRemoveProjectGrants(t *testing.T) {
 
 	got, err = s.GetByID(ctx, both.ID)
 	require.NoError(t, err)
-	assert.Equal(t, []auth.ProjectGrant{{ProjectID: "p2", Role: auth.RoleViewer}}, got.ProjectGrants)
+	assert.Equal(t, []auth.NamespaceGrant{{NamespaceID: "p2", Role: auth.RoleViewer}}, got.NamespaceGrants)
 	_, err = s.GetByID(ctx, only.ID)
 	require.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
 	assert.Equal(t, []string{only.ID}, keysOf)
@@ -451,20 +451,20 @@ func TestServiceAccountRemoveProjectGrants(t *testing.T) {
 
 // A removal that fails after it deleted an account still returns that
 // account, so the caller can record its deletion.
-func TestServiceAccountRemoveProjectGrantsPartial(t *testing.T) {
+func TestServiceAccountRemoveNamespaceGrantsPartial(t *testing.T) {
 	ctx := context.Background()
 	s := newServiceAccountStore()
 	for _, name := range []string{"first", "second"} {
 		account := newServiceAccount(name)
 		account.Role = auth.RoleViewer
 		account.WorkspaceAccess = &auth.WorkspaceAccess{}
-		account.ProjectGrants = []auth.ProjectGrant{{ProjectID: "p1", Role: auth.RoleOperator}}
+		account.NamespaceGrants = []auth.NamespaceGrant{{NamespaceID: "p1", Role: auth.RoleOperator}}
 		require.NoError(t, s.Create(ctx, account))
 	}
 
 	failKeys := errors.New("keys not deleted")
 	var keysOf []string
-	deleted, err := s.RemoveProjectGrants(ctx, "p1", func(_ context.Context, id string) error {
+	deleted, err := s.RemoveNamespaceGrants(ctx, "p1", func(_ context.Context, id string) error {
 		keysOf = append(keysOf, id)
 		if len(keysOf) > 1 {
 			return failKeys
@@ -481,20 +481,20 @@ func TestServiceAccountRemoveProjectGrantsPartial(t *testing.T) {
 // Another process's write of an account whose keys are being deleted, as
 // one that would give it a role, waits until the account is gone, so an
 // account never survives the deletion of its keys.
-func TestServiceAccountRemoveProjectGrantsHoldsWrites(t *testing.T) {
+func TestServiceAccountRemoveNamespaceGrantsHoldsWrites(t *testing.T) {
 	ctx := context.Background()
 	stores := newServiceAccountStores(2)
 	s, other := stores[0], stores[1]
 	account := newServiceAccount("only")
 	account.Role = auth.RoleViewer
 	account.WorkspaceAccess = &auth.WorkspaceAccess{}
-	account.ProjectGrants = []auth.ProjectGrant{{ProjectID: "p1", Role: auth.RoleOperator}}
+	account.NamespaceGrants = []auth.NamespaceGrant{{NamespaceID: "p1", Role: auth.RoleOperator}}
 	require.NoError(t, s.Create(ctx, account))
 
 	var updateErr, deleteErr error
-	_, err := s.RemoveProjectGrants(ctx, "p1", func(ctx context.Context, _ string) error {
+	_, err := s.RemoveNamespaceGrants(ctx, "p1", func(ctx context.Context, _ string) error {
 		granted := *account
-		granted.ProjectGrants = append(granted.ProjectGrants, auth.ProjectGrant{ProjectID: "p2", Role: auth.RoleViewer})
+		granted.NamespaceGrants = append(granted.NamespaceGrants, auth.NamespaceGrant{NamespaceID: "p2", Role: auth.RoleViewer})
 		wait := func(write func(ctx context.Context) error) error {
 			waitCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 			defer cancel()

@@ -40,6 +40,9 @@ const LockStaleThreshold = 30 * time.Second
 // lockRetryInterval is how often a waiter tries to take that lock.
 const lockRetryInterval = 50 * time.Millisecond
 
+// lockTimeout is how long a waiter tries to take that lock before it fails.
+const lockTimeout = 10 * time.Second
+
 // DataRoot manages the directory structure for run history data.
 // It handles the organization of run data in a hierarchical structure
 // based on year, month, and day.
@@ -290,7 +293,7 @@ func (dr *DataRoot) CreateDAGRun(ts persis.TimeInUTC, dagRunID string) (*DAGRun,
 	dirName := DAGRunDirPrefix + formatDAGRunTimestamp(ts) + "_" + dagRunID
 	dir := filepath.Join(dr.dagRunsDir, ts.Format("2006"), ts.Format("01"), ts.Format("02"), dirName)
 
-	if err := os.MkdirAll(dir, 0750); err != nil {
+	if err := fileutil.MkdirAllDurable(dir, 0750); err != nil {
 		return nil, fmt.Errorf("failed to create directory %s: %w", dir, err)
 	}
 

@@ -6,8 +6,8 @@ import {
   createInfiniteHook,
 } from 'swr-openapi';
 import type { paths } from '../api/v1/schema';
-import { useRequestProject } from '../contexts/ProjectContext';
-import { withProject } from '../lib/project';
+import { useRequestNamespace } from '../contexts/NamespaceContext';
+import { withNamespace } from '../lib/namespace';
 import { getSessionHeaders } from '../lib/authHeaders';
 import { handleAuthResponse } from '../lib/authSession';
 import { fetchWithTimeout } from '../lib/requestTimeout';
@@ -39,16 +39,16 @@ const useSWRQuery = createQueryHook(client, prefix);
 const useSWRImmutable = createImmutableHook(client, prefix);
 const useSWRInfinite = createInfiniteHook(client, prefix);
 
-// While projects are on, each request of an operation that takes project
-// names the project of the page, unless it names one itself. The project
+// While namespaces are on, each request of an operation that takes namespace
+// names the namespace of the page, unless it names one itself. The namespace
 // is part of the init, so the SWR key of a query holds it too, and a page
-// of another project reads its own entry of the cache.
+// of another namespace reads its own entry of the cache.
 
-function useProjectInit<Init>(path: unknown, init: Init): Init {
-  const project = useRequestProject();
+function useNamespaceInit<Init>(path: unknown, init: Init): Init {
+  const namespace = useRequestNamespace();
   return useMemo(
-    () => withProject('get', String(path), init, project),
-    [init, path, project]
+    () => withNamespace('get', String(path), init, namespace),
+    [init, path, namespace]
   );
 }
 
@@ -64,7 +64,7 @@ export const useQuery = ((
 ) =>
   (useSWRQuery as (...args: unknown[]) => unknown)(
     path,
-    useProjectInit(path, init),
+    useNamespaceInit(path, init),
     init === null && config?.refreshInterval
       ? { ...config, refreshInterval: 0 }
       : config
@@ -77,7 +77,7 @@ export const useImmutable = ((
 ) =>
   (useSWRImmutable as (...args: unknown[]) => unknown)(
     path,
-    useProjectInit(path, init),
+    useNamespaceInit(path, init),
     config
   )) as unknown as typeof useSWRImmutable;
 
@@ -86,15 +86,15 @@ export const useInfinite = ((
   getInit: (index: number, previous: unknown) => unknown,
   config?: unknown
 ) => {
-  const project = useRequestProject();
-  const projectGetInit = useCallback(
+  const namespace = useRequestNamespace();
+  const namespaceGetInit = useCallback(
     (index: number, previous: unknown) =>
-      withProject('get', String(path), getInit(index, previous), project),
-    [getInit, path, project]
+      withNamespace('get', String(path), getInit(index, previous), namespace),
+    [getInit, path, namespace]
   );
   return (useSWRInfinite as (...args: unknown[]) => unknown)(
     path,
-    projectGetInit,
+    namespaceGetInit,
     config
   );
 }) as unknown as typeof useSWRInfinite;
@@ -111,18 +111,21 @@ const METHODS = [
   'TRACE',
 ] as const;
 
-function projectClient(project: string): Client {
+function namespaceClient(namespace: string): Client {
   const scoped: Record<string, unknown> = { ...client };
   for (const method of METHODS) {
     const call = client[method] as (path: unknown, init?: unknown) => unknown;
     scoped[method] = (path: unknown, init?: unknown) =>
-      call(path, withProject(method, String(path), init, project));
+      call(path, withNamespace(method, String(path), init, namespace));
   }
   return scoped as unknown as Client;
 }
 
-/** The API client, whose requests address the project of the page. */
+/** The API client, whose requests address the namespace of the page. */
 export function useClient(): Client {
-  const project = useRequestProject();
-  return useMemo(() => (project ? projectClient(project) : client), [project]);
+  const namespace = useRequestNamespace();
+  return useMemo(
+    () => (namespace ? namespaceClient(namespace) : client),
+    [namespace]
+  );
 }

@@ -81,12 +81,16 @@ vi.mock('@/features/dags/components/common', async (importOriginal) => ({
   DAGPagination: () => null,
 }));
 
-const auth = vi.hoisted(() => ({ canManageWebhooks: false }));
+const auth = vi.hoisted(() => ({
+  canManageWebhooks: false,
+  /** The user may run DAGs outside the workspace finance. */
+  canExecuteIn: (workspace?: string | null) => workspace !== 'finance',
+}));
 
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWrite: () => true,
   useCanManageWebhooks: () => auth.canManageWebhooks,
-  useWorkspaceExecuteCheck: () => () => true,
+  useWorkspaceExecuteCheck: () => auth.canExecuteIn,
 }));
 
 // Reads the locale from stored preferences, as the app does.
@@ -144,6 +148,7 @@ function renderTable(
      * carry. Undefined stands for a node that gives no activity.
      */
     activity?: React.ComponentProps<typeof DAGTable>['activity'];
+    missedSlots?: React.ComponentProps<typeof DAGTable>['missedSlots'];
   } = {}
 ) {
   const onSortChange = vi.fn();
@@ -192,6 +197,7 @@ function renderTable(
               activity={
                 'activity' in options ? options.activity : activityOf(rows)
               }
+              missedSlots={options.missedSlots}
               group=""
               refreshFn={vi.fn()}
               searchText={searchText}
@@ -1103,6 +1109,56 @@ describe('DAGTable', () => {
     expect(card('stopped')).toHaveTextContent('Stopped');
     expect(card('failing')).toHaveTextContent('Enabled');
     expect(card('failing')).not.toHaveTextContent('Stopped');
+  });
+
+  it('marks only the workflows that missed slots, in rows and cards', () => {
+    const last = '2026-11-01T11:00:00Z';
+    renderTable('', {
+      dags: [workflow({ name: 'late' }), workflow({ name: 'fine' })],
+      missedSlots: new Map([
+        [
+          'late.yaml',
+          { slots: 3, first: last, last, reasons: [], until: last },
+        ],
+      ]),
+    });
+
+    const markers = screen.getAllByRole('link', { name: '3 missed slots' });
+    // The table and the cards are both in the page; CSS shows one.
+    expect(markers).toHaveLength(2);
+    for (const marker of markers) {
+      expect(marker).toHaveAttribute(
+        'href',
+        '/dags/late.yaml?remoteNode=local'
+      );
+    }
+  });
+
+  it('offers to backfill the marked workflows that the user may run', () => {
+    const at = '2026-11-01T11:00:00Z';
+    const missed = { slots: 3, first: at, last: at, reasons: [], until: at };
+    const payroll = workflow({ name: 'payroll' });
+    const dags = [
+      workflow({ name: 'late' }),
+      workflow({ name: 'fine' }),
+      { ...payroll, dag: { ...payroll.dag, workspace: 'finance' } },
+    ];
+    const { unmount } = renderTable('', {
+      dags,
+      missedSlots: new Map([
+        ['late.yaml', missed],
+        ['payroll.yaml', missed],
+      ]),
+    });
+    expect(
+      screen.getByRole('button', { name: 'Backfill missed slots (1)' })
+    ).toBeVisible();
+    unmount();
+
+    renderTable('', { dags, missedSlots: new Map([['payroll.yaml', missed]]) });
+    expect(
+      screen.queryByRole('button', { name: /Backfill missed slots/ })
+    ).not.toBeInTheDocument();
   });
 
   it('opens the workflow page when a row is clicked', () => {

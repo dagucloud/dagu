@@ -117,10 +117,10 @@ type remoteTaskHandler struct {
 	workerID          string
 	coordinatorClient coordinator.Client
 	stateClient       coordinator.StateClient
-	// project is the project whose task the handler runs, and attempt the
-	// task's attempt while that is another than the default project's own
+	// namespace is the namespace whose task the handler runs, and attempt the
+	// task's attempt while that is another than the default namespace's own
 	// DAGs.
-	project         dispatch.ProjectScope
+	namespace       dispatch.NamespaceScope
 	attempt         coordinator.WorkerAttempt
 	dagRepository   *persis.DAGRepository
 	dagRunMgr       runtime.Manager
@@ -133,7 +133,7 @@ type remoteTaskHandler struct {
 
 // Handle executes a task in-process with remote status/log streaming
 func (h *remoteTaskHandler) Handle(ctx context.Context, task *coordinatorv1.Task) error {
-	h = h.inProject(task)
+	h = h.inNamespace(task)
 	logger.Info(ctx, "Executing remote task",
 		slog.String("operation", task.Operation.String()),
 		tag.Target(task.Target),
@@ -156,20 +156,20 @@ func (h *remoteTaskHandler) Handle(ctx context.Context, task *coordinatorv1.Task
 	}
 }
 
-// inProject returns h, or a copy of h for task when it is a task of another
-// project than the default project's own DAGs. Each call of the copy's runs
-// addresses that project and names the task's attempt. The worker's own DAG
+// inNamespace returns h, or a copy of h for task when it is a task of another
+// namespace than the default namespace's own DAGs. Each call of the copy's runs
+// addresses that namespace and names the task's attempt. The worker's own DAG
 // directories, base config, secrets, and profiles serve the default
-// project's tasks alone.
-func (h *remoteTaskHandler) inProject(task *coordinatorv1.Task) *remoteTaskHandler {
-	scope := convert.ProtoToProjectScope(task.GetProject())
-	if scope == (dispatch.ProjectScope{}) {
+// namespace's tasks alone.
+func (h *remoteTaskHandler) inNamespace(task *coordinatorv1.Task) *remoteTaskHandler {
+	scope := convert.ProtoToNamespaceScope(task.GetNamespace())
+	if scope == (dispatch.NamespaceScope{}) {
 		return h
 	}
 	scoped := *h
-	scoped.project = scope
+	scoped.namespace = scope
 	scoped.attempt = coordinator.WorkerAttempt{
-		WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: task.AttemptId, Project: scope,
+		WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: task.AttemptId, Namespace: scope,
 	}
 	scoped.stateStore = coordinator.NewStateStoreClient(h.stateClient, scoped.attempt)
 	if !scoped.ownsLocalFiles() {
@@ -180,23 +180,36 @@ func (h *remoteTaskHandler) inProject(task *coordinatorv1.Task) *remoteTaskHandl
 }
 
 // runClient returns the client for the calls of the task's run that address
-// its project: it dispatches, reports, and reads runs and DAGs there.
+// its namespace: it dispatches, reports, and reads runs and DAGs there.
 func (h *remoteTaskHandler) runClient() coordinator.Client {
 	return coordinator.InAttempt(h.coordinatorClient, h.attempt)
 }
 
-// projectDir returns the directory below root that keeps the files of the
-// task's runs. A migrated project shares the default project's run IDs, so
-// another project's runs get a directory of their own, whose name holds an
-// @, which no run ID or DAG name does.
-func (h *remoteTaskHandler) projectDir(root string) string {
+// Prefixes of the directory of another namespace's runs, before its ID.
+const (
+	namespaceDirPrefix = "@namespace-"
+	// legacyNamespaceDirPrefix is the prefix a release with projects used.
+	legacyNamespaceDirPrefix = "@project-"
+)
+
+// namespaceDir returns the directory below root that keeps the files of the
+// task's runs. A migrated namespace shares the default namespace's run IDs, so
+// another namespace's runs get a directory of their own, whose name holds an
+// @, which no run ID or DAG name does. A directory that a release with
+// projects made stays in use until it is renamed.
+func (h *remoteTaskHandler) namespaceDir(root string) string {
 	if root == "" {
 		return root
 	}
-	if h.project.ID != "" {
-		root = filepath.Join(root, "@project-"+h.project.ID)
+	if h.namespace.ID != "" {
+		dir := filepath.Join(root, namespaceDirPrefix+h.namespace.ID)
+		legacy := filepath.Join(root, legacyNamespaceDirPrefix+h.namespace.ID)
+		if !fileutil.FileExists(dir) && fileutil.IsDir(legacy) {
+			dir = legacy
+		}
+		root = dir
 	}
-	if h.project.Library {
+	if h.namespace.Library {
 		root = filepath.Join(root, "@library")
 	}
 	return root
@@ -204,9 +217,9 @@ func (h *remoteTaskHandler) projectDir(root string) string {
 
 // ownsLocalFiles reports whether the worker's own DAG directories, base
 // config, secrets, and profiles serve the task: they serve the default
-// project's tasks alone.
+// namespace's tasks alone.
 func (h *remoteTaskHandler) ownsLocalFiles() bool {
-	return h.project.ID == ""
+	return h.namespace.ID == ""
 }
 
 func (h *remoteTaskHandler) handleStart(ctx context.Context, task *coordinatorv1.Task, queuedRun bool) error {
@@ -749,7 +762,7 @@ func stagingPrefix(dagRunID string) string {
 // The cleanup function must be called after execution completes.
 // Includes workerID in path to prevent collisions with concurrent workers on the same host.
 func (h *remoteTaskHandler) createAgentEnv(ctx context.Context, dag *ir.DAG, dagRunID string) (*agentEnv, error) {
-	logDir := filepath.Join(h.projectDir(filepath.Join(os.TempDir(), "dagu", "worker-logs", h.workerID)), dagRunID)
+	logDir := filepath.Join(h.namespaceDir(filepath.Join(os.TempDir(), "dagu", "worker-logs", h.workerID)), dagRunID)
 	if err := os.MkdirAll(logDir, 0o750); err != nil {
 		return nil, fmt.Errorf("failed to create log directory: %w", err)
 	}
@@ -862,12 +875,12 @@ func (h *remoteTaskHandler) executeDAGRun(
 	runtimeStores := h.runtimeStores
 	profileResolver := func(current *ir.DAG) profile.RuntimeResolver {
 		return h.profileResolver(current, run.owner, coordinator.RuntimeProfileRun{
-			WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID, Project: h.project,
+			WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID, Namespace: h.namespace,
 		})
 	}
 	secretResolver := func(current *ir.DAG) providers.ReferenceResolver {
 		return h.secretReferenceResolver(current, run.owner, coordinator.WorkerAttempt{
-			WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID, Project: h.project,
+			WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID, Namespace: h.namespace,
 		})
 	}
 	// child marks a child DAG that runs in this process, not dispatched on
@@ -880,7 +893,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 	childConnections := func(current *ir.DAG) rtagent.ConnectionChecker { return connections(current, true) }
 	// Each run reads the nodes of its own DAG, so a child run gets its own.
 	nodes := func(current *ir.DAG) (runtime.NodeSelector, runtime.TrustedHostKeys) {
-		nodeRun := coordinator.WorkerAttempt{WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID, Project: h.project}
+		nodeRun := coordinator.WorkerAttempt{WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID, Namespace: h.namespace}
 		if current != nil {
 			nodeRun.DAGName = current.Name
 		}
@@ -954,8 +967,8 @@ func (h *remoteTaskHandler) executeDAGRun(
 		ArtifactFinalizer:  artifactUploader,
 		RemoteDAGLoader:    remoteDAGLoader,
 		WorkerID:           h.workerID,
-		DAGRunLogDir:       h.projectDir(h.config.Paths.LogDir),
-		DAGRunArtifactDir:  h.projectDir(h.config.Paths.ArtifactDir),
+		DAGRunLogDir:       h.namespaceDir(h.config.Paths.LogDir),
+		DAGRunArtifactDir:  h.namespaceDir(h.config.Paths.ArtifactDir),
 		EnqueueStoresFor:   refuseWorkerEnqueue,
 	})
 
@@ -967,6 +980,14 @@ func (h *remoteTaskHandler) executeDAGRun(
 			logger.Warn(ctx, "Failed to remove the skill files of the attempt", tag.Error(err))
 		}
 	}()
+
+	root := run.root
+	if root.Zero() {
+		root = ir.NewDAGRunRef(dag.Name, dagRunID)
+	}
+	conversations := newRemoteConversations(h.coordinatorClient, run.owner, coordinator.WorkerAttempt{
+		WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID,
+	}, task.ClaimToken, root)
 
 	// Build agent options
 	opts := rtagent.Options{
@@ -983,6 +1004,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		SecretReferenceResolver:  secretResolver(dag),
 		ConnectionChecker:        connections(dag, false),
 		SkillFiles:               skillFiles,
+		Conversations:            conversations,
 		AgentRunOnWorker:         task.AgentRun,
 		NodeSelector:             nodeSelector,
 		HostKeys:                 hostKeys,

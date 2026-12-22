@@ -1,6 +1,8 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { getManualActionState } from '@/features/dag-runs/lib/manualActionState';
+import { useChatPanel } from '../canvas/ChatPanelContext';
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Status } from '@/api/v1/schema';
@@ -52,7 +54,15 @@ export function useWorkspaceNotices(): WorkspaceNotice[] {
     !!run.details?.approvalResumePending;
   const taskResumePending =
     status === Status.Waiting && !!run.details?.humanTaskResumePending;
-  const actionCount = waiting.approvals + waiting.humanTasks;
+  const actionCount = waiting.approvals + waiting.humanTasks + waiting.chats;
+  // One waiting chat, and nothing else, is answered where it shows.
+  const chatPanel = useChatPanel();
+  const { open: openChat } = chatPanel;
+  const waitingChat =
+    chatPanel.available && actionCount === 1 && waiting.chats === 1
+      ? getManualActionState(run.details ?? undefined).waitingChatNodes[0]?.step
+          .name
+      : undefined;
   const agentWaiting = waiting.agent > 0;
   // Scheduled runs happen unattended, which is when alerts matter.
   const runsOnSchedule = !!dagData.dag?.schedule?.length && !dagData.suspended;
@@ -62,7 +72,11 @@ export function useWorkspaceNotices(): WorkspaceNotice[] {
   const { setTab } = dock;
   const { dismiss: dismissOffer } = offer;
   const waitingSubRun = useWaitingSubRun();
-  const backfillNotice = useBackfillNotice(dagData.latestBackfill, remoteNode);
+  const backfillNotice = useBackfillNotice(
+    dagData.latestBackfill,
+    remoteNode,
+    canBackfill
+  );
   const missedSlotsNotice = useMissedSlotsNotice(
     fileName,
     remoteNode,
@@ -120,7 +134,15 @@ export function useWorkspaceNotices(): WorkspaceNotice[] {
         priority: RUN_NOTICE_PRIORITY['agent-waiting'],
       });
     }
-    if (actionCount > 0) {
+    if (waitingChat !== undefined) {
+      notices.push({
+        id: 'actions-waiting',
+        tone: 'info',
+        message: ts('{step} is waiting for your reply.', { step: waitingChat }),
+        action: { label: ts('Reply'), run: () => openChat(waitingChat) },
+        priority: RUN_NOTICE_PRIORITY['actions-waiting'],
+      });
+    } else if (actionCount > 0) {
       notices.push({
         id: 'actions-waiting',
         tone: 'info',
@@ -179,6 +201,8 @@ export function useWorkspaceNotices(): WorkspaceNotice[] {
     taskResumePending,
     agentWaiting,
     actionCount,
+    waitingChat,
+    openChat,
     waitingSubRun,
     backfillNotice,
     missedSlotsNotice,

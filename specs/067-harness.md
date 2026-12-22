@@ -91,6 +91,12 @@ process's stdin as a separate script body. A built-in CLI provider that does not
 beside its prompt gets `with.stdin` after the prompt and a blank line instead. `with.provider` selects either
 a built-in CLI provider name or a name defined under the DAG's top-level
 `harnesses:` block; an unknown name fails with `unknown provider`.
+`with.chat: true` makes the step a chat step of
+[Spec 114](114-agent-conversations.md); it passes to the CLI as no flag, and
+a turn that answers a message gets neither the prompt nor `with.stdin` of
+the step. `with.conversation` names a conversation of the root DAG-run that
+the step continues ([Spec 114](114-agent-conversations.md#conversations-across-steps));
+it passes to the CLI as no flag either.
 
 The file form accepts one or more literal paths relative to the authored DAG
 directory (not the agent's working directory). Files are read as UTF-8 text
@@ -117,7 +123,8 @@ directory. The worker resolves paths inside the materialized workspace.
 For a custom (`harnesses:`-defined) provider, the invocation is built as:
 
 1. `prefix_args`, if any.
-2. The prompt and the flags built from the step's other `with:` keys, in
+2. The prompt and the flags built from the step's other `with:` keys,
+   followed by `with.args` ([Arguments](#arguments)), in
    the order `prompt_position` says (`before_flags`, the default, or
    `after_flags`), with the prompt delivered according to `prompt_mode`:
    - `arg`: the prompt is a bare positional argument.
@@ -131,15 +138,95 @@ For a custom (`harnesses:`-defined) provider, the invocation is built as:
    prompt.
 
 The input keys `prompt`, `prompt_files` and `stdin`, and executor options `provider`,
-`fallback`, `skills`, and `managed`, do not become CLI flags. Neither does
+`fallback`, `skills`, `managed`, and `args`, do not become CLI flags. Neither does
 `mcp_servers`, which [MCP servers](#mcp-servers) describes. Only that
-spelling is reserved; `mcp-servers` stays a CLI flag. Other keys are sorted
+spelling is reserved; `mcp-servers` stays a CLI flag. In a config without
+`args`, every other key becomes a flag, a form that
+[Arguments](#arguments) deprecates. Such keys are sorted
 by key for deterministic ordering. Each key becomes `--key` (or `-key`
 when the definition's `flag_style` is `single_dash`) unless
 `option_flags` maps that key to a different literal flag token. A boolean
 `true` value produces the bare flag with no value (`false` is omitted
 entirely); a string, integer, or float value produces `flag value`; an
 array value repeats `flag value` once per element.
+
+### Arguments
+
+`with.args` is a list of strings. The CLI gets each string as one argument,
+as written: a value reference in it resolves, and nothing splits it or
+converts it. The arguments follow the flags that Dagu builds from the other
+keys, so they take the place of those flags in the invocation:
+
+```yaml
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      model: sonnet
+      prompt: Summarize the open issues.
+      args: ["--max-turns", "5", "--verbose"]
+```
+
+runs `claude -p --model sonnet --max-turns 5 --verbose` with
+`Summarize the open issues.` on stdin. `claude` reads its prompt from stdin,
+then `with.stdin` after a blank line, so a prompt is never read as an
+option or a subcommand. With `--input-format` other than `text`, as a key
+or in `args`, claude reads `with.stdin` as messages and ignores the
+prompt; the prompt then follows `-p`, and `with.stdin` alone is the stdin. `deepseek` reads its launcher options, such as `--patch`, only
+before its other options, so for it the arguments come right after the
+flags of its launcher options, before the other flags.
+
+A config with `args`, which is the step's `with`, a `fallback` entry, or
+the DAG-level `harness:` defaults, holds no option of the CLI beside it.
+Its other keys are keys of `harness.run`: `prompt_files`, `provider`,
+`fallback`, `skills`, `mcp_servers`, `managed`, `acp_permission`,
+`connection`, `model`, `effort`, `session`, `session_config`, `chat`, and
+`conversation`,
+and in the step's `with` its inputs `prompt` and `stdin`. In a `fallback` entry or
+the defaults, `prompt` and `stdin` pass to the CLI as flags, so a config
+with `args` there cannot hold them. The rule applies to each config as
+written: a step without `args` of its own that takes `args` from the
+defaults may still hold keys that pass as flags, which come before the
+`args`.
+
+Each of these keys has one meaning in an attempt that has `args`, its own or
+one that it takes from the defaults:
+
+- `connection` names a model connection
+  ([Spec 093](093-model-connections.md#keys)). An entry of `harnesses` has
+  no model adapter, so it cannot take it.
+- `session` and `session_config` are options of an ACP agent. Another
+  provider cannot take them.
+- `model` and `effort` pass to a built-in CLI as `--model` and `--effort`,
+  or through its adapter beside `connection`. An entry of `harnesses`
+  passes them only through its `option_flags`, so an entry that maps no
+  flag for one cannot take it.
+
+A step's own `args` replaces the `args` of the defaults, and its other keys
+merge with the defaults one by one, as before. A built-in CLI still gets
+the options that Dagu passes it by default, such as `--skip-git-repo-check`
+of `codex`, which `args` cannot turn off. An `opencode` attempt with `args`
+that are not empty runs the CLI, not the managed server, as with any other
+option that only the CLI takes. A remote ACP agent takes no `args`.
+
+Without `args`, every key that is not a key of `harness.run` passes to the
+CLI as a flag, as [Step shape and invocation
+building](#step-shape-and-invocation-building) states, and so does each
+key of `harness.run` above that the provider cannot take beside `args`.
+That form is deprecated, and a later major version removes it. `dagu
+validate` warns about each such key, in a step, a `fallback` entry, and the
+defaults, judged by the provider of the attempt: its own, or that of the
+defaults for a step that names none. A key that an attempt holds beside
+`args` of the defaults fails the load instead. For a built-in CLI, the
+warning names the flag to pass in `args`:
+`Step "review": with.max_turns is deprecated. Pass "--max-turns" in args.`
+For `model` or `effort` on an entry of `harnesses`, it names
+`option_flags` as well. A key whose value is `false` passes no option, so
+the warning says to leave it out of `args`, or that `args` cannot turn it
+off when it turns off an option that the CLI gets by default. A key that
+the managed server of `opencode` takes, such as `agent`, gets no warning in
+an attempt whose `managed` is not `false`, since `args` has no form for it.
+No warning prints a value.
 
 ### Model output in shell commands
 
@@ -254,7 +341,10 @@ provider, an entry of `harnesses` included. A skill from GitHub also needs one
 of the built-in CLI providers `amp`, `claude`, `cline`, `codex`, `copilot`,
 `cursor`, `droid`, `gemini`, `goose`, `kilo`, `kiro`, `opencode`, `pi` or
 `qwen`. When skills are declared, `with.cd` (codex), `with.workspace`
-(cursor) and `with.cwd` (omp) must name the step's working directory.
+(cursor) and `with.cwd` (omp) must name the step's working directory, and
+`args` cannot hold `--cd`, `--workspace` or `--cwd` of those CLIs, or a
+short option, such as `-C`, since Dagu cannot tell which option a short
+option names.
 
 Before each provider attempt, Dagu puts every skill in the step's working
 directory, under the skills folder of a project folder: the folder where the
@@ -309,6 +399,9 @@ The step fails before its first attempt starts when:
 
 - an attempt of the step, `fallback` entries included, runs a provider
   without an MCP adapter, or a remote ACP agent
+- an ACP agent of the step does not advertise HTTP MCP support
+  (`mcpCapabilities.http`) when its session starts, or ends its turn
+  without a request to the gateway with the secret of the attempt
 - the step runs in a container
 - an option of an attempt names a setting of the CLI's MCP servers or tool
   permissions. Dagu reads the options of the step, of each `fallback`
@@ -317,17 +410,20 @@ The step fails before its first attempt starts when:
   follows, and compares the rest without case, `-`, or `_`. For `claude`,
   the refused names are `mcpconfig`, `strictmcpconfig`, `allowedtools`,
   `disallowedtools`, and `permissionprompttool`. A bare `--` is refused
-  too, since it ends the options of the CLI.
-- a string value of an option of an attempt, or a string in its list,
-  starts with `-`, or the prompt does, since the CLI can read it as an
-  option of its own
+  too, since it ends the options of the CLI. Dagu reads each long option
+  in `args` by its name the same way, and refuses each short option, such
+  as `-c`, of a CLI that refuses any name, since it cannot tell which
+  setting a short option names. The error asks for the long form.
+- a string value of an option of an attempt other than `args`, or a string
+  in its list, starts with `-`, or the prompt does for a CLI that takes it
+  as an argument, since the CLI can read it as an option of its own
 
 `dagu validate` checks the option values as written, and the step checks
 them again, with the prompt, after references resolve.
 
-In this version only the adapter of `claude` is implemented; `codex` and a
-local ACP agent come later, as Spec 095 [Status](095-mcp-servers.md#status)
-states. `dagu validate` makes these checks for each attempt whose provider
+In this version the adapters of `claude` and of a local ACP agent are
+implemented; `codex` comes later, as Spec 095
+[Status](095-mcp-servers.md#status) states. `dagu validate` makes these checks for each attempt whose provider
 is not a reference.
 
 An attempt whose CLI exits with 0 before the gateway accepted a request
@@ -382,6 +478,18 @@ binary, unlike a remote action's schema. It checks:
 - Skills on a fallback entry: `declare skills on the step`. Skills in
   DAG-level `harness:` defaults: `declare skills on each harness.run step
   with with.skills`.
+- `session_config` in DAG-level `harness:` defaults: `declare session_config
+  on each harness.run step with with.session_config`.
+- `args` that is not a list of strings: `args must be a list of strings`,
+  or `args[<i>] must be a string; quote it` for an item.
+- A key that passes to the CLI as a flag beside `args`, in the step, a
+  `fallback` entry, or the defaults:
+  `field 'with.<key>': beside args, pass each option of the CLI in args`.
+- An attempt with `args` and a key whose meaning its provider cannot take
+  ([Arguments](#arguments)), when the provider is not a reference: for
+  example `harness: the harnesses entry "my_agent" maps no flag for model;
+  add model to its option_flags, or pass the option in args`. A step whose
+  provider is a reference fails the same way when it starts.
 - `with.mcp_servers` that breaks a rule of
   [MCP servers](#mcp-servers), on a provider without an MCP adapter for
   example: `harness provider "amp" cannot use mcp_servers: Dagu has no MCP
@@ -425,10 +533,14 @@ exists on disk or in `PATH` -- that is deferred to run time.
   012: Step Outputs](012-step-outputs.md)
 - Agent DAGs, which can use a harness step as one action among several in
   an LLM-driven decision loop: [Spec 032: Agent DAGs](032-agent-dag.md)
+- Chat steps and conversations, which continue an agent's session across
+  turns and steps of a run: [Spec 114: Agent
+  Conversations](114-agent-conversations.md)
 
 ## Examples
 
-Define a custom CLI provider and use it with structured flags:
+Define a custom CLI provider and pass it options. The entry maps `model`
+to its flag, and `args` holds the rest:
 
 ```yaml
 harnesses:
@@ -437,18 +549,19 @@ harnesses:
     prompt_mode: flag
     prompt_flag: --task
     option_flags:
-      max_turns: --turns
+      model: --llm
 
 steps:
   - id: review
     action: harness.run
     with:
       provider: my_agent
+      model: small
       prompt: Review this patch for correctness.
       stdin: |
         diff --git a/main.go b/main.go
         ...
-      max_turns: 3
+      args: ["--turns", "3"]
     output: REVIEW_RESULT
 
   - id: print
@@ -521,7 +634,7 @@ steps:
 ```
 
 Supply tokens through workflow environment/secrets settings. Remote steps accept
-`provider`, `fallback`, and `acp_permission`, not adapter CLI flags. Of the
+`provider`, `fallback`, `acp_permission`, `session`, and `session_config`, not adapter CLI flags. Of the
 DAG-level `harness:` options, remote steps inherit only `acp_permission`, also
 when a variable selects the provider; options set on the step are still rejected.
 `url` and `cwd` values that reference variables are validated after resolution.
@@ -553,7 +666,8 @@ an overall turn deadline. Disconnects do not automatically reconnect or replay w
 
 All three transports use the same Go ACP SDK, protocol negotiation, session setup,
 prompt handling, permissions, output capture, cancellation, and provider fallback.
-Each execution creates a fresh session. Local processes inherit step environment,
+Each execution creates a fresh session unless `with.session` names one to continue
+(see [Session continuation](#session-continuation)). Local processes inherit step environment,
 working directory, and resource limits; remote agent processes remain server-owned.
 
 Assistant text chunks become step stdout and can feed downstream output variables.
@@ -566,6 +680,72 @@ applies only to steps whose provider uses ACP; CLI steps never receive it as a f
 not a sandbox around the agent's own tools. A denial selects an offered reject
 option and fails the attempt.
 
+### Session continuation
+
+`with.session` is an ACP control option, like `acp_permission`: it is never forwarded as an
+adapter CLI flag, and CLI (non-ACP) providers treat it as before, as a flag, in an attempt
+without `args`, and cannot take it in one with `args` ([Arguments](#arguments)). It accepts a string; surrounding
+whitespace is trimmed. A DAG-level `harness.session` is not inherited by steps of ACP providers, local or remote,
+since it would make every such step load the same session.
+
+- Absent, empty, or whitespace-only: the execution creates a new session with `session/new`.
+- Non-empty: Dagu calls `session/load` with that ID and the step working directory (the
+  configured `cwd` for remote agents), only when the agent advertised the `loadSession`
+  capability in `initialize`. Otherwise the attempt fails with `agent does not support loading
+  sessions`. Dagu never falls back to `session/new`.
+- A failed `session/load`, including an unknown ID, fails the step with the agent's error. Such a
+  failure never starts a fallback provider, so a conversation is not replaced or moved to
+  another agent. The same holds for a failed `session_config` (see below). Cancellation and Stop behave as for a new session.
+- The history that the agent replays during `session/load` is discarded; only text of the
+  new prompt reaches stdout.
+- The loaded session ID is published as the step output `session_id` when the step declares
+  it (`outputs: [{name: session_id}]`) and the attempt succeeds. Dagu appends
+  `session_id=<id>` to `DAGU_OUTPUT_FILE`, so the output is read as any file-declared output
+  (`${steps.<id>.outputs.session_id}`). A new session publishes the ID that the agent returned.
+  A failed attempt publishes nothing. An ID that cannot be published fails the step without
+  starting a fallback provider, since the turn has already run.
+- Permissions, `acp_permission`, and output capture apply unchanged. Session persistence
+  across connections is up to the agent.
+
+```yaml
+steps:
+  - id: reply
+    action: harness.run
+    with:
+      provider: agent
+      session: "${params.SESSION_ID}"
+      prompt: "${params.PROMPT}"
+    outputs:
+      - name: session_id
+    stdout:
+      outputs: answer
+```
+
+### Session configuration
+
+`with.session_config` sets ACP session configuration options (`session/set_config_option`)
+before the prompt. It is a list of single-key maps, each from an option ID that the agent
+advertises in `configOptions` to one of its values; both are strings, so only select options
+are supported:
+
+```yaml
+session_config:
+  - model: ${MODEL}
+  - thought_level: high
+```
+
+The list, not a map, fixes the order, since a value can change which options exist. Dagu sets
+the options in list order after it creates the session, or after `session/load` returns for a
+loaded one (the replayed history is still discarded), and before the prompt. It checks each option against the
+`configOptions` that the agent returned last (the `session/new` or `session/load` response, then each
+`session/set_config_option` response that carries `configOptions`; a response without them keeps the previous list). An option the agent does not advertise, a value it does
+not offer, or a boolean option fails the attempt with an error that names the option, before the
+prompt is sent, and never starts a fallback provider. A step without `session_config` sends no `session/set_config_option`. The key is
+an ACP control option like `acp_permission`: it is never an adapter CLI flag of an ACP provider. It is not reserved for CLI providers, which still receive it as
+the option `--session-config` as before in an attempt without `args`, and cannot take it in one with `args`; `agent.run` rejects it for them. A DAG-level `harness.session_config` is an error, since
+option IDs belong to one agent: declare it on each step.
+Dagu offers no model registry and no legacy `session/set_model` or `session/set_mode`.
+
 A graceful Stop sends `session/cancel` and waits for the agent to end the turn.
 A forced Stop, issued once `max_clean_up_time_sec` elapses, and a timeout send
 `session/cancel` and then interrupt the transport. Local process trees are
@@ -576,9 +756,66 @@ code (143 for graceful termination, 137 for forced termination); timeouts report
 124. A local adapter that exits on its own after a failed turn keeps its exit code.
 Session updates report progress at most once per second during long turns.
 
-Client filesystem/terminal callbacks, local ACP adapters in containers, session
-resume, interactive authentication, and MCP injection are not included. Remote
+Client filesystem/terminal callbacks, local ACP adapters in containers, `session/resume`, and interactive authentication are not included. MCP injection is limited to the gateway of `mcp_servers` ([MCP servers for a local ACP agent](#mcp-servers-for-a-local-acp-agent)). Remote
 steps ignore a DAG-level `container:`. Adapters authenticate beforehand.
+
+### Session close
+
+After a session is opened, ACP executions send `session/close` before the
+transport is torn down when the agent advertises `sessionCapabilities.close`.
+The request is best effort and bounded to two seconds, including a blocked write;
+a request still pending then is ended by transport teardown. It is skipped when
+the step context is already done (Stop, timeout or cancellation) and abandoned if
+the context ends while it is pending; a turn that finished keeps its result either
+way, and no permission is granted once the turn has ended. A failure is reported
+as a warning in the step log and never changes the step result or output; an
+unknown session counts as already closed. Agents without the capability see no
+change. Closing releases active resources only, so a closed session can still
+be loaded where the agent supports `session/load`.
+
+### A2A tool progress
+
+For an A2A run (one with a stored A2A contextId, which survives a resume), the ACP session update handler also records the status of tool calls in the step's node status ([Spec 111](111-a2a-agents.md#tool-progress-stream_progress)): up to 8 snapshots of an opaque ID, a known ACP kind, and a known ACP status, taken only from `tool_call` and `tool_call_update` notifications of the active session. They are persisted with the existing throttled progress notification, add no writes or timers, and are cleared when the step ends. Other runs record nothing. Replayed history and notifications after the turn, such as those of `session/close`, are ignored.
+
+### MCP servers for a local ACP agent
+
+A `harness.run` or `agent.run` step with `mcp_servers` on a local ACP agent
+(stdio transport, outside a container, in a local run) gives the agent the
+MCP gateway of the attempt ([Spec 095](095-mcp-servers.md#mcp-gateway)).
+The step takes the same `with.mcp_servers` as for `claude`; nothing else is
+configured.
+
+- Each attempt starts a gateway with a secret of its own before the agent
+  starts, and the agent process gets `NO_PROXY` entries for the loopback
+  addresses. The gateway ends with the attempt.
+- `session/new` and `session/load` both carry one HTTP MCP server named
+  `dagu_gateway`, with the secret in an `Authorization: Bearer` header. A
+  step with no `mcp_servers` sends an empty list on both; the adapter must
+  honor it for a loaded session to lose access that the step no longer
+  names, which Dagu cannot enforce. The gateway
+  enforces the tool restrictions and approvals of the current step.
+- The agent must advertise `mcpCapabilities.http` in its `initialize`
+  response; otherwise the step fails with `gateway_unavailable`, with no
+  fallback attempt and no new or loaded session.
+- A permission request for a tool of the gateway is accepted, with its
+  `allow_once` option, whatever `acp_permission` says. The metadata is
+  reported by the agent and Dagu cannot verify it: the trust is limited to
+  `allow_once` for the single server `dagu_gateway`, whose tools the
+  gateway still restricts. A request counts
+  only when the structured metadata of the tool call,
+  `toolCall._meta.claudeCode.mcpServer`, which `claude-agent-acp` sends,
+  has the name `dagu_gateway` and the source `dynamic` of a server of the
+  session request. A server of the agent's own configuration has another
+  source, such as `user` or `project`, so one with the same name does not
+  count. Titles and tool names decide nothing. Every other request keeps
+  `acp_permission`.
+- A turn that ends without a request to the gateway with the secret of the
+  attempt, as when the agent ignored the server, fails the step with
+  `gateway_unavailable` and no fallback attempt. So does an agent that
+  connects lazily and calls no gateway tool, as for the CLI providers.
+- A remote ACP agent and a step in a container are refused, as for `claude`.
+  A step on a worker fails before the agent starts with
+  `gateway_unavailable` ("ACP agents on a worker are not supported yet").
 
 ### Verification
 

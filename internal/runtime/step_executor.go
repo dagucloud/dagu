@@ -172,6 +172,11 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 	}()
 
 	exitCode, err := node.runCommand(ctx, cmd, stepTimeout)
+	var failOnErr error
+	if err == nil {
+		failOnErr = node.failOnError(cmd, exitCode)
+		err = failOnErr
+	}
 	node.SetError(err)
 	node.SetExitCode(exitCode)
 
@@ -185,10 +190,19 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 			// An unsettled step is not retried.
 			return errors.Join(err, outputErr)
 		}
+		if failOnErr != nil {
+			// The retry decision still sees the fail_on failure.
+			return errors.Join(err, outputErr)
+		}
 		return outputErr
 	}
 
-	statusErr := node.determineNodeStatus(cmd)
+	// A step failed by fail_on stays failed, though its executor reports
+	// success.
+	var statusErr error
+	if failOnErr == nil {
+		statusErr = node.determineNodeStatus(cmd)
+	}
 	if execErr := node.Error(); execErr != nil {
 		return execErr
 	}
@@ -295,11 +309,17 @@ func (e *StepExecutor) setupExecutorSideChannels(cmd executor.Executor, node *No
 		}
 	}
 
+	state := node.State()
+	if aware, ok := cmd.(executor.ChatTurnAware); ok {
+		if message := state.Chat.PendingMessage(); message != nil {
+			aware.SetChatMessage(*message)
+		}
+	}
+
 	// Executors turn feedback into the request they send, in place of or on top
 	// of the step's own prompt. Only a step that ran has work for it to revise; a
 	// step first running after a push-back keeps its prompt, and can still read
 	// the feedback from its environment.
-	state := node.State()
 	if state.ApprovalIteration <= 0 || state.PushBackPreviousStdout == "" {
 		return
 	}
@@ -313,6 +333,9 @@ func (e *StepExecutor) setupExecutorSideChannels(cmd executor.Executor, node *No
 }
 
 func (e *StepExecutor) captureLiveExecutorSideChannels(cmd executor.Executor, node *Node) {
+	if toolHandler, ok := cmd.(executor.ToolProgressHandler); ok {
+		node.SetToolProgress(toolHandler.GetToolProgress())
+	}
 	if chatHandler, ok := cmd.(executor.ChatMessageHandler); ok {
 		node.recordChatMessages(chatHandler.GetMessages())
 	}
@@ -322,6 +345,9 @@ func (e *StepExecutor) captureLiveExecutorSideChannels(cmd executor.Executor, no
 }
 
 func (e *StepExecutor) captureExecutorSideChannels(cmd executor.Executor, node *Node) {
+	if toolHandler, ok := cmd.(executor.ToolProgressHandler); ok {
+		node.SetToolProgress(toolHandler.GetToolProgress())
+	}
 	if statusDetailsProvider, ok := cmd.(executor.StatusDetailsProvider); ok {
 		node.SetStatusDetails(statusDetailsProvider.GetStatusDetails())
 	}
@@ -358,6 +384,8 @@ func (e *StepExecutor) captureExecutorSideChannels(cmd executor.Executor, node *
 	if skillProvider, ok := cmd.(executor.SkillDefinitionProvider); ok {
 		node.SetSkillDefinitions(skillProvider.GetSkillDefinitions())
 	}
+	asker, ok := cmd.(executor.QuestionAsker)
+	node.askedQuestion.Store(ok && asker.AskedQuestion())
 }
 
 // captureExecutorOutputs publishes the outputs the executor reports. It

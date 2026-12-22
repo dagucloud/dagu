@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/llm"
+	"github.com/dagucloud/dagu/v2/internal/llm/llmtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -171,4 +172,78 @@ func TestChatIgnoresOtherProviderState(t *testing.T) {
 	turn, err := json.Marshal(contents[1])
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"role":"model","parts":[{"functionCall":{"name":"lookup","args":{"q":"a"}}}]}`, string(turn))
+}
+
+type usageRecords []llm.UsageRecord
+
+func (r *usageRecords) RecordLLMUsage(record llm.UsageRecord) { *r = append(*r, record) }
+
+// A blocked prompt still reports its usage, since the call is billed.
+func TestChat_PromptBlocked(t *testing.T) {
+	t.Parallel()
+
+	server := generateServer(`{"promptFeedback":{"blockReason":"SAFETY"},"usageMetadata":{"promptTokenCount":12,"totalTokenCount":12}}`)
+	provider, err := llm.NewProvider(llm.ProviderGemini, llm.Config{APIKey: "test-key", BaseURL: server.Start(t)})
+	require.NoError(t, err)
+	var records usageRecords
+
+	_, err = provider.Chat(llm.WithUsageSink(context.Background(), &records), &llm.ChatRequest{
+		Model:    "gemini-3.8-flash",
+		Messages: []llm.Message{{Role: llm.RoleUser, Content: "blocked prompt"}},
+	})
+	require.ErrorContains(t, err, "blocked: SAFETY")
+	assert.False(t, llm.IsRetryable(err))
+	assert.Equal(t, usageRecords{{Provider: "gemini", Model: "gemini-3.8-flash", Usage: llm.Usage{
+		PromptTokens: 12, TotalTokens: 12,
+	}}}, records)
+}
+
+// A candidate blocked without content is an error, not an empty answer.
+func TestBlockedCandidate(t *testing.T) {
+	t.Parallel()
+
+	for reason, blocked := range map[string]bool{
+		"SAFETY": true, "RECITATION": true, "BLOCKLIST": true, "PROHIBITED_CONTENT": true, "SPII": true,
+		"STOP": false, "MAX_TOKENS": false, "MALFORMED_FUNCTION_CALL": false,
+	} {
+		t.Run(reason, func(t *testing.T) {
+			t.Parallel()
+
+			response := `{"candidates":[{"finishReason":"` + reason + `"}],"usageMetadata":{"promptTokenCount":12,"totalTokenCount":12}}`
+			server := generateServer(response)
+			provider, err := llm.NewProvider(llm.ProviderGemini, llm.Config{APIKey: "test-key", BaseURL: server.Start(t)})
+			require.NoError(t, err)
+			var records usageRecords
+
+			resp, err := provider.Chat(llm.WithUsageSink(context.Background(), &records), &llm.ChatRequest{
+				Model:    "gemini-3.8-flash",
+				Messages: []llm.Message{{Role: llm.RoleUser, Content: "prompt"}},
+			})
+
+			streamServer := &llmtest.Server{Path: "/models/gemini-3.8-flash:streamGenerateContent", Responses: []string{"data: " + response + "\n\n"}}
+			streaming, err2 := llm.NewProvider(llm.ProviderGemini, llm.Config{APIKey: "test-key", BaseURL: streamServer.Start(t)})
+			require.NoError(t, err2)
+			events, err2 := streaming.ChatStream(context.Background(), &llm.ChatRequest{
+				Model:    "gemini-3.8-flash",
+				Messages: []llm.Message{{Role: llm.RoleUser, Content: "prompt"}},
+			})
+			require.NoError(t, err2)
+			event := <-events
+
+			if !blocked {
+				require.NoError(t, err)
+				assert.Equal(t, reason, resp.FinishReason)
+				require.NoError(t, event.Error)
+				return
+			}
+			for _, err := range []error{err, event.Error} {
+				require.ErrorContains(t, err, "blocked: "+reason)
+				assert.False(t, llm.IsRetryable(err))
+			}
+			// The billed usage is still reported.
+			assert.Len(t, records, 1)
+			require.NotNil(t, event.Usage)
+			assert.Equal(t, 12, event.Usage.PromptTokens)
+		})
+	}
 }
