@@ -1118,7 +1118,7 @@ func (s *dagBuildState) collectWarnings() {
 	s.result.BuildWarnings = append(s.result.BuildWarnings, s.datesWarnings...)
 	if !s.ctx.opts.Has(buildFlagOnlyMetadata) {
 		s.result.BuildWarnings = append(s.result.BuildWarnings, harnessWorkingDirWarnings(s.result)...)
-		s.result.BuildWarnings = append(s.result.BuildWarnings, executorConfigWarnings(s.result)...)
+		s.result.BuildWarnings = append(s.result.BuildWarnings, stepWarnings(s.result)...)
 		s.result.BuildWarnings = append(s.result.BuildWarnings, modelOutputInRunWarnings(s.result)...)
 	}
 }
@@ -1217,12 +1217,12 @@ func harnessRunsRemotely(config map[string]any, defs ir.HarnessDefinitions) bool
 	return true
 }
 
-// executorConfigWarnings returns the warnings each step's executor reports
-// about its configuration.
-func executorConfigWarnings(dag *ir.DAG) []string {
+// stepWarnings returns the warnings detected while building each step and
+// those its executor reports about its configuration.
+func stepWarnings(dag *ir.DAG) []string {
 	var warnings []string
 	walkSteps(dag, func(step ir.Step, path string) {
-		for _, message := range registry.StepConfigWarnings(step) {
+		for _, message := range slices.Concat(step.BuildWarnings, registry.StepConfigWarnings(step)) {
 			warnings = append(warnings, fmt.Sprintf("DAG %q: step %q: %s", dag.Name, path, message))
 		}
 	})

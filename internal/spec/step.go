@@ -10,6 +10,7 @@ import (
 	"math"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -711,6 +712,10 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 
 	deriveCapturedStepOutputs(result)
 
+	if warning := repeatPolicyWarning(s.RepeatPolicy, result.RepeatPolicy); warning != "" {
+		result.BuildWarnings = append(result.BuildWarnings, warning)
+	}
+
 	if len(errs) > 0 {
 		return nil, appendAgentRunNeeds(ctx, errs, agentRun)
 	}
@@ -1207,6 +1212,17 @@ func buildStepRepeatPolicy(_ stepBuildContext, s *step) (ir.RepeatPolicy, error)
 	}
 
 	return result, nil
+}
+
+// repeatPolicyWarning returns a warning when policy has settings but builds
+// into a policy that never repeats. repeat: false asks for that, and an empty
+// policy clears an inherited one.
+func repeatPolicyWarning(policy *repeatPolicy, built ir.RepeatPolicy) string {
+	if policy == nil || built.RepeatMode != "" || policy.Repeat.IsOff() || reflect.ValueOf(*policy).IsZero() {
+		return ""
+	}
+	return "repeat_policy has no repeat, condition, or exit_code, so the step does not repeat; " +
+		"set repeat to while or until"
 }
 
 func buildStepSignalOnStop(_ stepBuildContext, s *step) (string, error) {

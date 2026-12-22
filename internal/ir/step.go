@@ -31,6 +31,9 @@ type Step struct {
 	Dir string `json:"dir,omitempty"`
 	// ExecutorConfig contains the configuration for the executor.
 	ExecutorConfig ExecutorConfig `json:"executorConfig,omitzero"`
+	// BuildWarnings contains non-fatal warnings detected while building the
+	// step.
+	BuildWarnings []string `json:"-"`
 	// ActionWith is the with object of a step written with action, as
 	// written, before any of its inputs move into other fields. Only a load
 	// that asks for it sets it, and it is never persisted.
