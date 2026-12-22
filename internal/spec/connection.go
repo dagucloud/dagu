@@ -221,7 +221,9 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 			}
 			if step.AgentRun != nil {
 				add(ConnectionConsumerAgentRun)
-				add(agentRunConsumer(agentcli.Resolve(step.AgentRun.Provider, dag.Harnesses)))
+				for _, provider := range step.AgentRun.Providers() {
+					add(agentRunConsumer(agentcli.Resolve(provider, dag.Harnesses)))
+				}
 			}
 			if step.MCPServers() != nil {
 				add(ConnectionConsumerMCPServers)
