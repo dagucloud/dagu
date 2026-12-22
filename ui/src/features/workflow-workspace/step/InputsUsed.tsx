@@ -3,6 +3,7 @@
 
 import { useMemo, useState, type ReactElement } from 'react';
 import { type components } from '@/api/v1/schema';
+import { InlineLoadError } from '@/components/PageStates';
 import { Button } from '@/components/ui/button';
 import { isSubDAGRun } from '@/features/dags/hooks/useStepLogQuery';
 import { useStepOutputs } from '@/features/visual-editor/api/useStepOutputs';
@@ -19,6 +20,7 @@ import {
 } from '@/features/visual-editor/run/useOutputCacheEntries';
 import { useI18n } from '@/i18n/I18nProvider';
 import { formatAbsoluteTime } from '@/lib/dagRunTiming';
+import { readFailure } from '@/lib/queryErrors';
 import { shortRunId } from '@/lib/shortRunId';
 import type { ApiDAGRunDetails } from '../contracts';
 import { useWorkspaceData } from '../data/context';
@@ -71,28 +73,40 @@ function compact(text: string): string {
 function useReusedValues(
   details: ApiDAGRunDetails,
   record: InputProvenance
-): { outputs: OutputValue[]; outputVariable?: OutputValue } | null {
+): {
+  values: { outputs: OutputValue[]; outputVariable?: OutputValue } | null;
+  /** Why the values could not be read, when the cache has none either. */
+  error?: unknown;
+  retry: () => void;
+} {
   const { fileName } = useWorkspaceData('InputsUsed');
   const readable = !isSubDAGRun(details);
-  const { data } = useStepOutputs(
+  const { data, error, mutate } = useStepOutputs(
     details.name,
     readable ? details.dagRunId : null,
     readable ? record.step : null
   );
   const scope = useCacheScope(fileName);
   const entries = useOutputCacheEntries(scope);
+  const retry = () => void mutate();
   if (data && (data.outputs.length > 0 || data.outputVariable)) {
-    return { outputs: data.outputs, outputVariable: data.outputVariable };
+    return {
+      values: { outputs: data.outputs, outputVariable: data.outputVariable },
+      retry,
+    };
   }
   const kept = usedValues(record, entries[record.step]);
-  if (!kept) return null;
+  if (!kept) return { values: null, error: readFailure(error), retry };
   return {
-    outputs: Object.entries(kept).map(([name, value]) => ({
-      name,
-      value,
-      truncated: false,
-      size: value.length,
-    })),
+    values: {
+      outputs: Object.entries(kept).map(([name, value]) => ({
+        name,
+        value,
+        truncated: false,
+        size: value.length,
+      })),
+    },
+    retry,
   };
 }
 
@@ -160,7 +174,7 @@ function InputRow({
   const { ts } = useI18n();
   const links = useRunLinks();
   const [open, setOpen] = useState(false);
-  const values = useReusedValues(details, record);
+  const { values, error, retry } = useReusedValues(details, record);
   const first = values?.outputVariable ?? values?.outputs[0];
   // The source run is a link when the history holds it.
   const target = links && record.runId ? links.resolve(record.runId) : null;
@@ -203,6 +217,7 @@ function InputRow({
           </Button>
         )}
       </div>
+      {!!error && <InlineLoadError error={error} onRetry={retry} />}
       {open && values && (
         <StepOutputRows
           outputs={values.outputs}

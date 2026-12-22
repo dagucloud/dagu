@@ -158,7 +158,7 @@ func (e *harnessExecutor) typeReply(ctx context.Context, cfg providerConfig, std
 	if err != nil {
 		return stdout, nil
 	}
-	if _, err := io.WriteString(typed, answer+"\n"); err == nil {
+	if _, err = io.WriteString(typed, answer+"\n"); err == nil {
 		_, err = typed.Seek(0, io.SeekStart)
 	}
 	if err != nil {
