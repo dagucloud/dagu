@@ -1629,6 +1629,22 @@ func TestLoad_IdentityIssuer(t *testing.T) {
 	})
 }
 
+// Every process of a server signs with one issuer, so each reads the settings
+// that give it.
+func TestLoad_IssuerURLsForEveryService(t *testing.T) {
+	configFile := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(configFile, []byte(`
+public_url: https://dagu.example.com/ops/
+license:
+  cloud_url: https://console.example.com
+`), 0600))
+	for service := range serviceRequirements {
+		cfg := testLoad(t, WithConfigFile(configFile), WithService(service))
+		assert.Equal(t, "https://dagu.example.com/ops", cfg.Server.PublicURL, "service %v", service)
+		assert.Equal(t, "https://console.example.com", cfg.License.CloudURL, "service %v", service)
+	}
+}
+
 func TestLoad_ConnectionsSwitch(t *testing.T) {
 	t.Run("OnByDefault", func(t *testing.T) {
 		assert.True(t, loadFromYAML(t, "# empty").ConnectionsEnabled)
