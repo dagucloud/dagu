@@ -415,6 +415,9 @@ func TestRotation(t *testing.T) {
 	assert.Equal(t, []identity.KeyState{identity.KeyRetired, identity.KeyCurrent}, states(rotated))
 
 	gone := activated.Add(20 * time.Minute)
+	assert.Zero(t, withNext.NextExpiry(start))
+	assert.Equal(t, gone, rotated.NextExpiry(activated))
+	assert.Zero(t, rotated.NextExpiry(gone))
 	assert.Equal(t, []string{first, second}, publishedIDs(rotated, gone.Add(-time.Second)))
 	assert.Equal(t, []string{second}, publishedIDs(rotated, gone))
 	// The next change of the set forgets the private key.
@@ -432,6 +435,7 @@ func TestRotationKeepsThreeKeys(t *testing.T) {
 	set, err := identity.NewKeySet(now)
 	require.NoError(t, err)
 	first := set[0].ID
+	firstRetired := now.Add(time.Minute)
 	for range 2 {
 		now = now.Add(time.Minute)
 		set, err = set.AddNext(now)
@@ -440,6 +444,7 @@ func TestRotationKeepsThreeKeys(t *testing.T) {
 		require.NoError(t, err)
 	}
 	require.Contains(t, publishedIDs(set, now), first)
+	assert.Equal(t, firstRetired.Add(20*time.Minute), set.NextExpiry(now), "the key that retired first")
 
 	set, err = set.AddNext(now)
 	require.NoError(t, err)
