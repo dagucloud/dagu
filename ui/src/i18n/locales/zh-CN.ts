@@ -1877,7 +1877,7 @@ export const baseChinese = {
   'Retry loading more': '重试加载更多',
   'Retry queue': '重试队列',
   'Retry request accepted': '已接受重试请求',
-  'Keep running': '继续运行',
+  'Steps that keep running': '继续运行的步骤',
   'Keep unchanged': '保持不变',
   'Retry downstream': '重试下游步骤',
   'Blocked steps can start once their dependencies are satisfied.':

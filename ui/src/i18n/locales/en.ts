@@ -1926,7 +1926,7 @@ export const baseEnglish = {
   'Retry loading more': 'Retry loading more',
   'Retry queue': 'Retry queue',
   'Retry request accepted': 'Retry request accepted',
-  'Keep running': 'Keep running',
+  'Steps that keep running': 'Steps that keep running',
   'Keep unchanged': 'Keep unchanged',
   'Retry downstream': 'Retry downstream',
   'Blocked steps can start once their dependencies are satisfied.':

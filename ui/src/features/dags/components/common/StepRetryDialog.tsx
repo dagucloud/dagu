@@ -92,7 +92,7 @@ function RetryImpact({
       {running.length > 0 && (
         <div>
           <dt className="text-xs text-muted-foreground">
-            <I18nText text="Keep running" />
+            <I18nText text="Steps that keep running" />
           </dt>
           <dd className="font-mono">{running.join(', ')}</dd>
         </div>

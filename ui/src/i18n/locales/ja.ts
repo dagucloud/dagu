@@ -1947,7 +1947,7 @@ export const baseJapanese = {
   'Retry loading more': 'さらに読み込むのを再試行',
   'Retry queue': '再試行キュー',
   'Retry request accepted': '再試行リクエストが承認されました',
-  'Keep running': '実行を継続',
+  'Steps that keep running': '実行を継続するステップ',
   'Keep unchanged': '変更なし',
   'Retry downstream': '後続ステップを再試行',
   'Blocked steps can start once their dependencies are satisfied.':

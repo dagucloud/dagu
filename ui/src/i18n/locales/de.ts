@@ -1955,7 +1955,7 @@ export const baseGerman = {
   'Retry loading more': 'Mehr laden erneut versuchen',
   'Retry queue': 'Warteschlange erneut versuchen',
   'Retry request accepted': 'Wiederholungsanfrage angenommen',
-  'Keep running': 'Laufen weiter',
+  'Steps that keep running': 'Schritte, die weiterlaufen',
   'Keep unchanged': 'Unverändert lassen',
   'Retry downstream': 'Nachfolgende Schritte wiederholen',
   'Blocked steps can start once their dependencies are satisfied.':
