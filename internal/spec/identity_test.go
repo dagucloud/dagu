@@ -655,7 +655,7 @@ func TestSecretIdentityErrors(t *testing.T) {
 
 	for name, tt := range map[string]struct{ provider, identity, want string }{
 		"Reference":   {"aws", "'${ROLE}'", "must be a literal name"},
-		"InvalidName": {"aws", "Backup_S3", `it names an identity connection, or is "none"`},
+		"InvalidName": {"aws", "Backup_S3", `the connection name "Backup_S3" must be up to 63`},
 		"Empty":       {"aws", "''", "must be up to 63"},
 		"Provider":    {"env", "backup-s3", "a secret of env cannot be read with an identity; the providers that can are aws, gcp, azure and vault"},
 	} {

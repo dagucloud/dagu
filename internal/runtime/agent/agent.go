@@ -2880,9 +2880,13 @@ func (a *Agent) resolveSecrets(ctx context.Context, profileValues resolvedProfil
 
 	envScope := a.buildEnvScopeForSecrets(profileValues)
 	secretCtx := cmnvalue.WithEnvScope(ctx, envScope)
-	if conns := a.runConnections(); conns != nil {
+	conns := a.runConnections()
+	if conns != nil {
 		secretCtx = providers.WithConnections(secretCtx, conns)
 	}
+	secretCtx = providers.WithIdentities(secretCtx, providers.Identities{
+		DAG: a.dag.Identities, Connections: conns, Source: a.identitySource,
+	})
 
 	baseDirs := a.buildSecretBaseDirs(ctx, envScope)
 	secretRegistry := providers.NewRegistryWithReferenceResolver(a.secretReferenceResolver, baseDirs...)
