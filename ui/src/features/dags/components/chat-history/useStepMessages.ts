@@ -5,6 +5,7 @@ import { useEffect, useRef } from 'react';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
+import { readFailure } from '@/lib/queryErrors';
 
 export interface StepMessagesSource {
   dagName: string;
@@ -73,7 +74,7 @@ export function useStepMessages({
   );
 
   // Use the appropriate query result
-  const { data, isLoading, isValidating, mutate } = isSubDAGRun
+  const { data, error, isLoading, isValidating, mutate } = isSubDAGRun
     ? subDagQuery
     : regularQuery;
 
@@ -84,5 +85,11 @@ export function useStepMessages({
     void mutate();
   }, [refreshKey, mutate]);
 
-  return { data, isLoading, isValidating };
+  return {
+    data,
+    error: readFailure(error),
+    isLoading,
+    isValidating,
+    retry: () => void mutate(),
+  };
 }

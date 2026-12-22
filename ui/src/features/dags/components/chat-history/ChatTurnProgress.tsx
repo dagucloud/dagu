@@ -4,6 +4,7 @@
 import { useState } from 'react';
 
 import { components, Stream } from '@/api/v1/schema';
+import { InlineLoadError } from '@/components/PageStates';
 import { Markdown } from '@/components/ui/markdown';
 import { useClock } from '@/hooks/useClock';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -66,15 +67,20 @@ interface TurnOutputProps {
 
 /** The reply of a chat.completion turn as the model writes it. */
 function StreamedReply({ dagRun, stepName }: TurnOutputProps) {
-  const { data } = useLiveStdout({
+  const { data, error, retry } = useLiveStdout({
     dagName: dagRun.name,
     dagRunId: dagRun.dagRunId,
     stepName,
     dagRun,
   });
-  return data?.content ? (
-    <Markdown content={data.content} className="text-base" imagesAsLinks />
-  ) : null;
+  return (
+    <>
+      {data?.content && (
+        <Markdown content={data.content} className="text-base" imagesAsLinks />
+      )}
+      {!!error && <InlineLoadError error={error} onRetry={retry} />}
+    </>
+  );
 }
 
 /** The log of an agent's turn, which is read only while it is open. */

@@ -314,6 +314,8 @@ export const baseChinese = {
   Apply: '应用',
   Approval: '审批',
   Approve: '批准',
+  'Approve: {step}': '批准: {step}',
+  'Approving...': '正在批准...',
   'Approved by:': '审批人:',
   'Are you sure you want to': '您确定要',
   'Are you sure you want to delete': '确定要删除吗：',
@@ -487,6 +489,7 @@ export const baseChinese = {
   'Copy message': '复制消息',
   'Copy URL': '复制 URL',
   'Copy value': '复制值',
+  'Copy value for {name}': '复制 {name} 的值',
   'Copy YAML': '复制 YAML',
   'Correlation ID': '关联 ID',
   'CPU Usage': 'CPU 使用',
@@ -657,6 +660,7 @@ export const baseChinese = {
   'Double-click: Navigate to sub dagRun': '双击：导航到子 DAG 运行',
   Download: '下载',
   'Download full log': '下载完整日志',
+  'Could not request download': '无法请求下载',
   'Downstream steps keep their current status.': '下游步骤保持当前状态。',
   'Due now': '即将到期',
   Duration: '持续时间',
@@ -702,6 +706,7 @@ export const baseChinese = {
     '请输入新 Wiki 页面的路径。目录请使用 /。',
   'Enter a search term and press Enter or click Search':
     '输入搜索词并按回车或点击搜索',
+  'Enter {field}': '输入 {field}',
   'Enter a custom run ID': '输入自定义运行 ID',
   'Enter your license or trial key to activate Dagu features. You can obtain a key from':
     '输入您的许可证或试用密钥以激活 Dagu 功能。您可以从以下位置获取密钥：',
@@ -733,6 +738,8 @@ export const baseChinese = {
   Examples: '示例',
   'Execute permission is required to answer or restart this session.':
     '回答或重启此会话需要执行权限。',
+  'Execute permission is required to act on this approval.':
+    '处理此批准需要执行权限。',
   'Execute permission is required to complete this task.':
     '完成此任务需要执行权限。',
   Execution: '执行',
@@ -755,6 +762,9 @@ export const baseChinese = {
   failed: '失败',
   Failed: '失败',
   'Failed audit entries': '失败的审计条目',
+  'Failed to approve step': '无法批准步骤',
+  'Failed to reject the run': '无法拒绝运行',
+  'Failed to retry step': '无法重试步骤',
   'Failed to load DAG run details': '加载 DAG 运行详情失败',
   'Failed to load DAG spec:': '加载 DAG 规范失败：',
   'Failed to load data': '加载数据失败',
@@ -1307,6 +1317,7 @@ export const baseChinese = {
   'Lifecycle handlers': '生命周期处理器',
   'Copy run ID': '复制运行 ID',
   'Run ID copied to clipboard': '运行 ID 已复制到剪贴板',
+  'Please fill in all required fields': '请填写所有必填字段',
   'Please check the following errors:': '请检查以下错误：',
   pollers: '轮询器',
   Port: '端口',
@@ -1384,6 +1395,7 @@ export const baseChinese = {
   rejected: '已拒绝',
   Rejected: '已拒绝',
   'Rejected by:': '拒绝者:',
+  'Rejecting...': '正在拒绝...',
   'Rejection reason (optional)': '拒绝原因（可选）',
   'Relative path without .md extension. Use / for directories.':
     '不带 .md 扩展名的相对路径。目录请使用 /。',
@@ -1888,6 +1900,7 @@ export const baseChinese = {
   'Retry scope': '重试范围',
   'Retry selected': '重试所选',
   'Retry step': '重试步骤',
+  'Retry: {step}': '重试: {step}',
   'Retry this step?': '重试此步骤？',
   'Retry unavailable while the DAG run is running.':
     'DAG 运行正在运行，无法重试。',
@@ -2208,6 +2221,10 @@ export const baseChinese = {
     '此作用域使用下一个已配置的父级路由。',
   'This starts a new conversation and retries this step with its original prompt. The previous conversation is retained until this DAG run is deleted. Files already changed in the workspace are not reverted.':
     '这将开始新的对话，并使用原始提示重试此步骤。之前的对话将保留，直到删除此 DAG 运行。工作区中已修改的文件不会被还原。',
+  'Runs this step again, then waits for approval again.':
+    '再次运行此步骤，然后重新等待批准。',
+  'Runs {step} and every step that depends on it again, then waits for approval again.':
+    '再次运行 {step} 及所有依赖它的步骤，然后重新等待批准。',
   'This step and all downstream steps': '此步骤及所有下游步骤',
   'This step only': '仅此步骤',
   'This webhook currently accepts the existing token only. HMAC signing is off until you enable it.':
@@ -2604,6 +2621,8 @@ export const baseChinese = {
   'Sibling Properties ({count})': '同级属性（{count}）',
   'Step id does not exist': '步骤 ID 不存在',
   'Step property does not exist': '步骤属性不存在',
+  'Param is not declared': '参数未声明',
+  'Step does not depend on the referenced step': '步骤未依赖所引用的步骤',
   'Supporting files': '支持文件',
   'A2A publishing file': 'A2A 发布文件',
   'A2A publishing files': 'A2A 发布文件',

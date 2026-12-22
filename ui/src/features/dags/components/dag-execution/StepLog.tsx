@@ -18,6 +18,7 @@ import { components, NodeStatus, Stream } from '../../../../api/v1/schema';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { RefreshButton } from '@/components/ui/refresh-button';
+import { useSimpleToast } from '@/components/ui/simple-toast';
 import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import { ToggleButton, ToggleGroup } from '@/components/ui/toggle-group';
@@ -35,6 +36,7 @@ import {
   useStepLogQuery,
 } from '../../hooks/useStepLogQuery';
 import { AnsiLine, stripAnsi } from '@/lib/ansi';
+import { getQueryErrorMessage } from '@/lib/queryErrors';
 import { isActiveNodeStatus } from '../../../../lib/status-utils';
 import LoadingIndicator from '@/components/ui/loading-indicator';
 import LogPageSizeSelect from './LogPageSizeSelect';
@@ -174,6 +176,7 @@ function StepLogContent({
   const remoteNode = useRemoteNode();
   const namespace = useRequestNamespace();
   const config = useConfig();
+  const { showToast } = useSimpleToast();
   const { preferences, updatePreference } = useUserPreferences();
   const [viewMode, setViewMode] = useState<LogViewMode>('tail');
   const { newestFirst, toggle: toggleOrder } = useLogOrder();
@@ -513,7 +516,9 @@ function StepLogContent({
     try {
       await downloadFile(url.toString(), `${fileStem}-${stream}.log`);
     } catch (err) {
-      console.error('Download failed:', err);
+      showToast(getQueryErrorMessage(err, ts('Could not request download')), {
+        variant: 'error',
+      });
     }
   }, [
     config.apiURL,
@@ -525,6 +530,8 @@ function StepLogContent({
     foreach,
     namespace,
     remoteNode,
+    showToast,
+    ts,
   ]);
 
   const content = logData?.content || '';

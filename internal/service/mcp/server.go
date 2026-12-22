@@ -270,7 +270,7 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 		Meta:        runInspectorToolMeta(),
 		Name:        toolExecute,
 		Title:       "Execute DAG-runs and decide waiting steps",
-		Description: "Run control entry point. action=start or enqueue launches a DAG or inline spec; action=retry retries a finished run or step; dryRun=true previews a step retry. For a running local root, retry with stepName, root attemptId and failureId from dagu_read; for a direct parallel child add parentStep and subDAGRunId and use the child's attemptId as failureId. Acceptance is not execution success. action=stop terminates a DAG-run. action=add_worker, admin only, walks through Add worker: it reports what to change until the coordinators accept workers from other hosts, and with address creates a worker invite and the commands that join a worker. action=upgrade, admin only, upgrades Dagu to the latest release and restarts it; dagu_read target=upgrade first shows the versions, and why this install cannot upgrade itself when it cannot. When dagu_read target=run shows a step waiting for a person (approval or humanTask), action=approve, reject, or push_back decides that step; pass the run's attemptId from that read so a decision based on a stale read is refused. Set wait=true to wait for the run result." + namespacesToolDescription(namespaces, toolExecute),
+		Description: "Run control entry point. action=start or enqueue launches a DAG or inline spec; action=retry retries a finished run or step; dryRun=true previews a step retry. For a running local root, retry with stepName, root attemptId and failureId from dagu_read; for a direct parallel child add parentStep and subDAGRunId and use the child's attemptId as failureId. Acceptance is not execution success. action=stop terminates a DAG-run. action=add_worker, admin only, walks through Add worker: it reports what to change until the coordinators accept workers from other hosts, and with address creates a worker invite and the commands that join a worker. action=upgrade, admin only, upgrades Dagu to the latest release and restarts it; dagu_read target=upgrade first shows the versions, and why this install cannot upgrade itself when it cannot. When dagu_read target=run shows a step waiting for a person (approval or humanTask), action=approve, reject, or push_back decides that step; pass the run's attemptId from that read so a decision based on a stale read is refused. While its chat.waitingFor is message or answer, a step takes action=send_message with message, or end_chat, and refuses a decision. Set wait=true to wait for the run result." + namespacesToolDescription(namespaces, toolExecute),
 		InputSchema: withNamespaceFields(executeToolInputSchema(), namespaces, executeNamespaceFields),
 		Annotations: &mcpsdk.ToolAnnotations{
 			DestructiveHint: truePtr,
@@ -321,9 +321,9 @@ func changeToolDescription(namespaces bool) string {
 // while they are on.
 func readToolDescription(connections bool) string {
 	if connections {
-		return "Read DAG specs and default profiles, workspace-aware Wiki pages, DAG-run details, failure diagnosis (target=diagnose), logs, list views, node inventories, the state of a Dagu upgrade, connections, and Dagu MCP reference resources."
+		return "Read DAG specs and default profiles, workspace-aware Wiki pages, DAG-run details, including what a waiting chat step said and asks, failure diagnosis (target=diagnose), logs, list views, node inventories, the state of a Dagu upgrade, connections, and Dagu MCP reference resources."
 	}
-	return "Read DAG specs and default profiles, workspace-aware Wiki pages, DAG-run details, failure diagnosis (target=diagnose), logs, list views, node inventories, the state of a Dagu upgrade, and Dagu MCP reference resources."
+	return "Read DAG specs and default profiles, workspace-aware Wiki pages, DAG-run details, including what a waiting chat step said and asks, failure diagnosis (target=diagnose), logs, list views, node inventories, the state of a Dagu upgrade, and Dagu MCP reference resources."
 }
 
 func registerResources(server *mcpsdk.Server, svc *Service) {

@@ -331,6 +331,8 @@ export const baseFrench = {
   Apply: 'Appliquer',
   Approval: 'Approbation',
   Approve: 'Approuver',
+  'Approve: {step}': 'Approuver\u00a0: {step}',
+  'Approving...': 'Approbation…',
   'Approved by:': 'Approuvé par\u00a0:',
   'Are you sure you want to': 'Voulez-vous vraiment',
   'Are you sure you want to delete': 'Voulez-vous vraiment supprimer',
@@ -511,6 +513,7 @@ export const baseFrench = {
   'Copy message': 'Copier le message',
   'Copy URL': 'Copier l’URL',
   'Copy value': 'Copier la valeur',
+  'Copy value for {name}': 'Copier la valeur de {name}',
   'Copy YAML': 'Copier le YAML',
   'Correlation ID': 'ID de corrélation',
   'CPU Usage': 'Utilisation du processeur',
@@ -691,6 +694,7 @@ export const baseFrench = {
     'Double-clic\u00a0: ouvrir la sous-exécution',
   Download: 'Télécharger',
   'Download full log': 'Télécharger le journal complet',
+  'Could not request download': 'Impossible de demander le téléchargement',
   'Downstream steps keep their current status.':
     'Les étapes en aval conservent leur statut actuel.',
   'Due now': 'Prévu maintenant',
@@ -738,6 +742,7 @@ export const baseFrench = {
     'Saisissez un chemin pour la nouvelle page du wiki. Utilisez / pour les répertoires.',
   'Enter a search term and press Enter or click Search':
     'Saisissez un terme de recherche, puis appuyez sur Entrée ou cliquez sur «\u00a0Rechercher\u00a0»',
+  'Enter {field}': 'Saisissez {field}',
   'Enter a custom run ID': 'Saisissez un ID d’exécution personnalisé',
   'Enter your license or trial key to activate Dagu features. You can obtain a key from':
     'Saisissez votre clé de licence ou d’essai pour activer les fonctionnalités de Dagu. Vous pouvez obtenir une clé sur',
@@ -770,6 +775,8 @@ export const baseFrench = {
   Examples: 'Exemples',
   'Execute permission is required to answer or restart this session.':
     'L’autorisation d’exécution est requise pour répondre à cette session ou la redémarrer.',
+  'Execute permission is required to act on this approval.':
+    'L’autorisation d’exécution est requise pour traiter cette approbation.',
   'Execute permission is required to complete this task.':
     'L’autorisation d’exécution est requise pour terminer cette tâche.',
   Execution: 'Exécution',
@@ -793,6 +800,9 @@ export const baseFrench = {
   failed: 'en échec',
   Failed: 'En échec',
   'Failed audit entries': 'Entrées d’audit en échec',
+  'Failed to approve step': 'Impossible d’approuver l’étape',
+  'Failed to reject the run': 'Impossible de rejeter l’exécution',
+  'Failed to retry step': 'Impossible de réessayer l’étape',
   'Failed to load DAG run details':
     'Impossible de charger les détails de l’exécution',
   'Failed to load DAG spec:':
@@ -1393,6 +1403,8 @@ export const baseFrench = {
   'Lifecycle handlers': 'Gestionnaires de cycle de vie',
   'Copy run ID': 'Copier l’ID d’exécution',
   'Run ID copied to clipboard': 'ID d’exécution copié dans le presse-papiers',
+  'Please fill in all required fields':
+    'Veuillez remplir tous les champs obligatoires',
   'Please check the following errors:':
     'Veuillez vérifier les erreurs suivantes\u00a0:',
   pollers: 'scrutateurs',
@@ -1474,6 +1486,7 @@ export const baseFrench = {
   rejected: 'rejeté',
   Rejected: 'Rejeté',
   'Rejected by:': 'Rejeté par\u00a0:',
+  'Rejecting...': 'Rejet…',
   'Rejection reason (optional)': 'Motif du rejet (facultatif)',
   'Relative path without .md extension. Use / for directories.':
     'Chemin relatif sans l’extension .md. Utilisez / pour les répertoires.',
@@ -1990,6 +2003,7 @@ export const baseFrench = {
   'Retry scope': 'Portée de la nouvelle tentative',
   'Retry selected': 'Réessayer la sélection',
   'Retry step': 'Réessayer l’étape',
+  'Retry: {step}': 'Réessayer\u00a0: {step}',
   'Retry this step?': 'Réessayer cette étape\u00a0?',
   'Retry unavailable while the DAG run is running.':
     'Nouvelle tentative impossible tant que l’exécution est en cours.',
@@ -2329,6 +2343,10 @@ export const baseFrench = {
     'Cette portée utilise la route parente configurée la plus proche.',
   'This starts a new conversation and retries this step with its original prompt. The previous conversation is retained until this DAG run is deleted. Files already changed in the workspace are not reverted.':
     'Cette action démarre une nouvelle conversation et réessaie l’étape avec son prompt d’origine. La conversation précédente est conservée jusqu’à la suppression de cette exécution. Les fichiers déjà modifiés dans l’espace de travail ne sont pas restaurés.',
+  'Runs this step again, then waits for approval again.':
+    'Exécute à nouveau cette étape, puis attend de nouveau l’approbation.',
+  'Runs {step} and every step that depends on it again, then waits for approval again.':
+    'Exécute à nouveau {step} et toutes les étapes qui en dépendent, puis attend de nouveau l’approbation.',
   'This step and all downstream steps':
     'Cette étape et toutes les étapes en aval',
   'This step only': 'Cette étape uniquement',
@@ -2750,6 +2768,9 @@ export const baseFrench = {
   'Sibling Properties ({count})': 'Propriétés de même niveau ({count})',
   'Step id does not exist': 'L’ID d’étape n’existe pas',
   'Step property does not exist': 'La propriété d’étape n’existe pas',
+  'Param is not declared': 'Le paramètre n’est pas déclaré',
+  'Step does not depend on the referenced step':
+    'L’étape ne dépend pas de l’étape référencée',
   'Supporting files': 'Fichiers annexes',
   'A2A publishing file': 'fichier de publication A2A',
   'A2A publishing files': 'fichiers de publication A2A',
