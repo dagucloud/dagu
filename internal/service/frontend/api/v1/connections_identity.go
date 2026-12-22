@@ -189,7 +189,7 @@ func identityTarget(provider connection.Provider, identity *api.ConnectionIdenti
 	if identity == nil {
 		return nil, badConnectionRequest("An identity connection needs identity, the settings of its target")
 	}
-	target := emptyIdentityTarget(provider)
+	target := ir.NewIdentityTarget(ir.IdentityProvider(provider))
 	target.Scope = ir.IdentityScope(valueOf(identity.Scope))
 	target.Audience = valueOf(identity.Audience)
 	for _, owner := range ir.IdentityProviders() {
@@ -227,23 +227,6 @@ func identityTargetError(provider ir.IdentityProvider, err error) error {
 	return badConnectionRequest(fmt.Sprintf("identity.%s %s", name, setting.Problem))
 }
 
-// emptyIdentityTarget returns a target of provider whose settings are unset.
-func emptyIdentityTarget(provider connection.Provider) *ir.IdentityTarget {
-	target := &ir.IdentityTarget{Provider: ir.IdentityProvider(provider)}
-	switch target.Provider {
-	case ir.IdentityProviderAWS:
-		target.AWS = &ir.AWSIdentity{}
-	case ir.IdentityProviderGCP:
-		target.GCP = &ir.GCPIdentity{}
-	case ir.IdentityProviderAzure:
-		target.Azure = &ir.AzureIdentity{}
-	case ir.IdentityProviderVault:
-		target.Vault = &ir.VaultIdentity{}
-	case ir.IdentityProviderOIDC:
-	}
-	return target
-}
-
 // toConnectionIdentity returns target as the API shows it, or nil for a nil
 // target. A setting that is not set is absent: its default is in force.
 func toConnectionIdentity(target *ir.IdentityTarget) *api.ConnectionIdentity {
@@ -264,7 +247,7 @@ func toConnectionIdentity(target *ir.IdentityTarget) *api.ConnectionIdentity {
 // identity provider, takes. A default that depends on a required setting
 // holds that setting's key in angle brackets.
 func toIdentityFields(provider connection.Provider) []api.ConnectionIdentityField {
-	target := emptyIdentityTarget(provider)
+	target := ir.NewIdentityTarget(ir.IdentityProvider(provider))
 	settings := identityFields[target.Provider]
 	for _, field := range settings {
 		if field.required {

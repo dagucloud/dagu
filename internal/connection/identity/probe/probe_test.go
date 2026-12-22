@@ -193,8 +193,10 @@ func TestTestAccepted(t *testing.T) {
 			if strings.Contains(tt.subject, ":test:") {
 				assert.Contains(t, notes, namespaceSubject+":dag:<path>")
 			} else {
-				assert.Empty(t, notes)
+				assert.NotContains(t, notes, ":dag:")
 			}
+			// Only the relying party of an oidc token can say more.
+			assert.Equal(t, tt.requests == nil, strings.Contains(notes, "relying party"))
 		})
 	}
 }

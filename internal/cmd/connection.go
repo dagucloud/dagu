@@ -507,11 +507,14 @@ Fails when any service fails.`,
 		if err != nil {
 			return err
 		}
-		probes, err := c.client.testConnection(ctx, c.owner, conn.Name)
+		tested, err := c.client.testConnection(ctx, c.owner, conn.Name)
 		if err != nil {
 			return err
 		}
-		return reportProbes(c.term.out, conn.Services, probes, nil)
+		if tested.Identity != nil {
+			return printIdentityTest(c.term.out, "connection "+conn.Name, identityTestResult(tested))
+		}
+		return reportProbes(c.term.out, conn.Services, tested.Services, nil)
 	})
 }
 
@@ -571,9 +574,12 @@ func (c *connectionCLI) remove(ctx context.Context, name string, yes bool) error
 	if conn.Provider == api.ConnectionProviderNameGoogle {
 		same = "any OAuth client in the same Google Cloud project"
 	}
-	if conn.Provider == api.ConnectionProviderNameModel {
+	switch {
+	case conn.Provider == api.ConnectionProviderNameModel:
 		c.term.printf("Removing %s deletes its key from this server. The key stays valid at the provider.\n", conn.Name)
-	} else {
+	case conn.Grant == api.ConnectionGrantWorkloadIdentity:
+		c.term.printf("Removing %s makes the steps that name it fail. The trust at the provider stays, and accepts this server's tokens until you remove it there.\n", conn.Name)
+	default:
 		c.term.printf("Removing %s revokes its refresh token, unless another connection on this server holds the same account on the same client. Connections on other servers that use %s may lose access.\n",
 			conn.Name, same)
 	}

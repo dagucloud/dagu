@@ -405,7 +405,8 @@ func TestTestGlobalIdentityConnection(t *testing.T) {
 	assert.Equal(t, []apigen.ConnectionProbe{{Ok: true}}, tested.Services)
 	assert.Equal(t, "server:"+identityServerID+":namespace:default", tested.Identity.Subject)
 	assert.Nil(t, tested.Identity.Principal)
-	assert.Empty(t, tested.Identity.Notes)
+	assert.Len(t, tested.Identity.Notes, 1)
+	assert.Contains(t, tested.Identity.Notes[0], "only the relying party")
 }
 
 func TestTestIdentityConnectionRefused(t *testing.T) {

@@ -95,6 +95,10 @@ func (p Prober) Test(ctx context.Context, req Request) (*Result, error) {
 			"This sub names the test. A DAG has the sub %s%s:<path> instead, so a trust of one DAG refuses the test, "+
 				"and a test that passes does not show that a DAG would.", prefix, identity.DAGSourceFile))
 	}
+	if token.Target.Provider == ir.IdentityProviderOIDC {
+		result.Notes = append(result.Notes,
+			"Dagu does not trade this token, since only the relying party can say whether it accepts it.")
+	}
 
 	principal, notes, err := p.trade(ctx, token)
 	result.Principal = principal

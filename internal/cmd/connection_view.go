@@ -83,6 +83,10 @@ func (c *connectionCLI) providers(ctx context.Context) error {
 			printModelPresets(out, *p.ModelPresets)
 			continue
 		}
+		if p.IdentityFields != nil {
+			printIdentityFields(out, *p.IdentityFields)
+			continue
+		}
 		w := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
 		_, _ = fmt.Fprintln(w, "  SERVICE\tMCP\tAPIS")
 		for _, s := range p.Services {
@@ -128,6 +132,21 @@ func printModelPresets(out io.Writer, presets []api.ModelPreset) {
 	_ = w.Flush()
 }
 
+// printIdentityFields prints the settings that an identity connection of one
+// provider takes.
+func printIdentityFields(out io.Writer, fields []api.ConnectionIdentityField) {
+	w := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
+	_, _ = fmt.Fprintln(w, "  SETTING\tREQUIRED\tDEFAULT")
+	for _, field := range fields {
+		required := "no"
+		if field.Required {
+			required = "yes"
+		}
+		_, _ = fmt.Fprintf(w, "  %s\t%s\t%s\n", field.Name, required, orDash(derefString(field.Default)))
+	}
+	_ = w.Flush()
+}
+
 func connectionListCommand() *cobra.Command {
 	return connectionCommand(&cobra.Command{
 		Use:   "list",
@@ -148,9 +167,9 @@ func (c *connectionCLI) list(ctx context.Context) error {
 		c.term.printf("No connections in %s. Add one with '%s'.\n", c.owner.label(), c.command("add", "google"))
 		return nil
 	}
-	// Model connections have no account or services, so they get a table
-	// of their own after the others.
-	signIns, models := partitionModels(conns)
+	// Model and identity connections have no account or services, so each
+	// kind gets a table of its own after the others.
+	signIns, models, identities := partitionConnections(conns)
 	if len(signIns) > 0 {
 		w := tabwriter.NewWriter(c.term.out, 0, 2, 2, ' ', 0)
 		_, _ = fmt.Fprintln(w, "NAME\tPROVIDER\tACCOUNT\tSTATUS\tSERVICES")
@@ -162,32 +181,48 @@ func (c *connectionCLI) list(ctx context.Context) error {
 			return err
 		}
 	}
-	if len(models) == 0 {
+	if len(models) > 0 {
+		if len(signIns) > 0 {
+			c.term.printf("\n")
+		}
+		w := tabwriter.NewWriter(c.term.out, 0, 2, 2, ' ', 0)
+		_, _ = fmt.Fprintln(w, "NAME\tPRESET\tSTATUS\tPROTOCOLS\tALLOWED MODELS\tKEY")
+		for _, conn := range models {
+			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", conn.Name, derefString(conn.Preset), conn.Status,
+				printable(protocolList(conn)), printable(allowedModelsBrief(&conn)), modelKeyState(&conn))
+		}
+		if err := w.Flush(); err != nil {
+			return err
+		}
+	}
+	if len(identities) == 0 {
 		return nil
 	}
-	if len(signIns) > 0 {
+	if len(signIns)+len(models) > 0 {
 		c.term.printf("\n")
 	}
 	w := tabwriter.NewWriter(c.term.out, 0, 2, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "NAME\tPRESET\tSTATUS\tPROTOCOLS\tALLOWED MODELS\tKEY")
-	for _, conn := range models {
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", conn.Name, derefString(conn.Preset), conn.Status,
-			printable(protocolList(conn)), printable(allowedModelsBrief(&conn)), modelKeyState(&conn))
+	_, _ = fmt.Fprintln(w, "NAME\tPROVIDER\tSTATUS\tSETTINGS")
+	for _, conn := range identities {
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", conn.Name, conn.Provider, conn.Status, orDash(printable(identityBrief(&conn))))
 	}
 	return w.Flush()
 }
 
-// partitionModels splits conns into the sign-in connections and the model
-// connections, each in its order.
-func partitionModels(conns []api.Connection) (signIns, models []api.Connection) {
+// partitionConnections splits conns into the sign-in, the model, and the
+// identity connections, each in its order.
+func partitionConnections(conns []api.Connection) (signIns, models, identities []api.Connection) {
 	for _, conn := range conns {
-		if conn.Provider == api.ConnectionProviderNameModel {
+		switch {
+		case conn.Provider == api.ConnectionProviderNameModel:
 			models = append(models, conn)
-		} else {
+		case conn.Grant == api.ConnectionGrantWorkloadIdentity:
+			identities = append(identities, conn)
+		default:
 			signIns = append(signIns, conn)
 		}
 	}
-	return signIns, models
+	return signIns, models, identities
 }
 
 // listedModels is how many allowed model IDs a list row names before it
@@ -240,6 +275,16 @@ func (c *connectionCLI) show(ctx context.Context, name string) error {
 	}
 	if conn.Provider == api.ConnectionProviderNameModel {
 		c.showModel(conn, status)
+		return nil
+	}
+	if conn.Grant == api.ConnectionGrantWorkloadIdentity {
+		// It has no app, account, or scopes.
+		printLabeled(c.term.out, "", append([]labeledValue{
+			{"Name", conn.Name},
+			c.ownerRow(conn),
+			{"Provider", string(conn.Provider)},
+			{"Status", status},
+		}, identityRows(conn)...))
 		return nil
 	}
 	// A viewer may read a connection but not the apps, so the app's ID
