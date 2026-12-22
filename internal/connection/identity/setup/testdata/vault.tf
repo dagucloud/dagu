@@ -3,9 +3,10 @@
 #
 # The auth mount serves this server alone.
 #
-# Configure the Vault provider without a namespace, and leave VAULT_NAMESPACE
-# unset. Otherwise this setup lands below that namespace, where the DAG does
-# not log in.
+# Configure the Vault provider without a namespace, leave VAULT_NAMESPACE
+# unset, and set set_namespace_from_token to false, which needs version 5.11.0
+# or later. Otherwise this setup can land below a namespace, where the DAG
+# does not log in.
 #
 # Add the setup of another sub as a file of its own. Removing a block from
 # this file destroys what it made.

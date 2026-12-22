@@ -784,7 +784,7 @@ adds only what the new `sub` needs:
 | AWS | Reads the OIDC provider, and fails when it lacks the audience | Adds the audience to the OIDC provider |
 | AWS, [CloudFormation](#cloudformation) | | Adds the audience to the OIDC provider, then creates the stack. The quick-create link does not add it, so the provider must list it already |
 | Google Cloud | Reads the pool's provider, and fails when it has another issuer, attribute condition, or mapping of the `sub`, or lacks the audience | Replaces the provider's keys, attribute mapping, and attribute condition, and adds the audience to those it has |
-| Vault | Uses the mount as it is | Replaces the mount's configuration, and so its keys. Keeps a role that already trusts the `sub` and the audience, with the claims and policies that the admin added |
+| Vault | Uses the mount as it is | Replaces the mount's configuration, and so its keys. Keeps a role that already pins the issuer, the `sub`, and the audience, with the claims and policies that the admin added |
 
 Azure has no such registration. Each `sub` is a credential of its own.
 
@@ -793,9 +793,9 @@ existing role to another DAG. A script changes nothing when:
 
 - the Google Cloud provider or the Vault mount trusts another issuer. After
   the server's own issuer changes, the admin changes it there first.
-- the Vault role exists and trusts another `sub` or audience, or whether it
-  does cannot be read. Vault would keep the role's policies, and so give them
-  to the new `sub`.
+- the Vault role exists and pins another issuer, `sub`, or audience, or
+  whether it does cannot be read. Vault would keep the role's policies, and so
+  give them to the new `sub`.
 
 An AWS role that exists keeps its trust, and the script fails. Terraform cannot
 check a Vault role. It takes over one that exists, so the document tells the

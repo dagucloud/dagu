@@ -11,7 +11,7 @@ if [ "${VAULT_ADDR%/}" != "$address" ]; then
   exit 1
 fi
 export VAULT_ADDR
-unset VAULT_AGENT_ADDR
+unset VAULT_AGENT_ADDR VAULT_FORMAT
 {{- if .Namespace}}
 export VAULT_NAMESPACE={{sh .Namespace}}
 {{- else}}
@@ -37,7 +37,14 @@ role_exists=
 exists_with {{sh (print "auth/" .Mount "/config")}} bound_issuer {{sh .Issuer}} || :
 if exists_with "$role" bound_subject {{sh .Subject}}; then
   exists_with "$role" bound_audiences {{sh (print "[" .Audience "]")}}
-  role_exists=1
+  claims=$(vault read -field=bound_claims "$role")
+  case $claims in
+  *{{sh (print "iss:" .Issuer " ")}}* | *{{sh (print "iss:" .Issuer "]")}}*) role_exists=1 ;;
+  *)
+    echo "$role exists with another issuer in its bound_claims: $claims" >&2
+    exit 1
+    ;;
+  esac
 fi
 {{- end}}
 vault write {{sh (print "auth/" .Mount "/config")}} - <<'EOF'
