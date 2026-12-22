@@ -15,6 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -185,7 +186,7 @@ func (e *DAGExecutor) HandleJob(
 	}
 
 	// For all other cases (local execution or non-START operations), use ExecuteDAG
-	return e.executeDAG(ctx, dag, operation, runID, nil, triggerType, stringutil.FormatTime(scheduleTime), profileName, entry.DefinitionID, "", params)
+	return e.executeDAG(ctx, dag, operation, runID, nil, triggerType, stringutil.FormatTime(scheduleTime), profileName, entry.DefinitionID, "", params, manualResume{})
 }
 
 // ExecuteDAG executes or dispatches an already-persisted DAG.
@@ -206,7 +207,28 @@ func (e *DAGExecutor) ExecuteDAG(
 	triggerType ir.TriggerType,
 	scheduleTime string,
 ) error {
-	return e.executeDAG(ctx, dag, operation, runID, previousStatus, triggerType, scheduleTime, "", previousStatus.DAGDefinitionID(), "", "")
+	return e.executeDAG(ctx, dag, operation, runID, previousStatus, triggerType, scheduleTime, "", previousStatus.DAGDefinitionID(), "", "", manualResume{})
+}
+
+// manualResume is what the resume of a person's action on a run carries
+// besides the run's status.
+type manualResume struct {
+	// root is the run whose storage holds the run, set for a sub-run only.
+	root ir.DAGRunRef
+	// path, when it has hops, continues the root run through the call steps
+	// that wait on a sub-run.
+	path dagrun.RetryPath
+	// owner is the worker that holds the agent sessions that path resumes,
+	// or "".
+	owner string
+}
+
+// executeResume continues the run of status, a sub-run too, as resume says.
+// On this host it returns once the retry exits, and otherwise once the
+// coordinator took the run.
+func (e *DAGExecutor) executeResume(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, resume manualResume) error {
+	return e.executeDAG(ctx, dag, dispatch.DispatchOperationRetry, status.DAGRunID, status, status.TriggerType, status.ScheduleTime,
+		"", status.DAGDefinitionID(), "", "", resume)
 }
 
 func (e *DAGExecutor) ExecuteDAGWithAdmission(
@@ -219,7 +241,7 @@ func (e *DAGExecutor) ExecuteDAGWithAdmission(
 	scheduleTime string,
 	admissionReservationToken string,
 ) error {
-	return e.executeDAG(ctx, dag, operation, runID, previousStatus, triggerType, scheduleTime, "", previousStatus.DAGDefinitionID(), admissionReservationToken, "")
+	return e.executeDAG(ctx, dag, operation, runID, previousStatus, triggerType, scheduleTime, "", previousStatus.DAGDefinitionID(), admissionReservationToken, "", manualResume{})
 }
 
 func (e *DAGExecutor) executeDAG(
@@ -234,6 +256,7 @@ func (e *DAGExecutor) executeDAG(
 	definitionID string,
 	admissionReservationToken string,
 	startParams string,
+	resume manualResume,
 ) error {
 	if err := validateDispatchOperation(operation); err != nil {
 		return err
@@ -286,10 +309,19 @@ func (e *DAGExecutor) executeDAG(
 		if previousStatus != nil && len(previousStatus.ParamsList) == 0 && previousStatus.Params != "" {
 			taskOpts = append(taskOpts, executor.WithTaskParams(previousStatus.Params))
 		}
+		owner := resume.owner
+		if len(resume.path.Hops) == 0 {
+			owner = ir.RetryAgentOwnerWorkerID(previousStatus, "", false)
+		} else {
+			taskOpts = append(taskOpts, executor.WithStep(resume.path.RootStep()), executor.WithRetryPath(resume.path))
+		}
 		if worker != "" {
 			taskOpts = append(taskOpts, executor.WithTargetWorkerID(worker), executor.WithBoundNode(worker, ""))
-		} else if workerID := ir.RetryAgentOwnerWorkerID(previousStatus, "", false); workerID != "" {
-			taskOpts = append(taskOpts, executor.WithTargetWorkerID(workerID))
+		} else if owner != "" {
+			taskOpts = append(taskOpts, executor.WithTargetWorkerID(owner))
+		}
+		if !resume.root.Zero() {
+			taskOpts = append(taskOpts, executor.WithRootDagRun(resume.root), executor.WithParentDagRun(previousStatus.Parent))
 		}
 		if dag.SourceFile != "" {
 			taskOpts = append(taskOpts, executor.WithSourceFile(dag.SourceFile))
@@ -348,6 +380,9 @@ func (e *DAGExecutor) executeDAG(
 	case dispatch.DispatchOperationRetry:
 		spec := e.subCmdBuilder.Retry(dag, launcher.RetryOptions{
 			DAGRunID:      runID,
+			Step:          resume.path.RootStep(),
+			Root:          resume.root,
+			RetryPath:     resume.path,
 			TriggerActor:  triggerActor,
 			QueueDispatch: true,
 		})

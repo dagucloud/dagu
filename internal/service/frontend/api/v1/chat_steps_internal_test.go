@@ -13,6 +13,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
@@ -23,7 +25,9 @@ func TestChatMessageRetryExitsEarly(t *testing.T) {
 	t.Parallel()
 	goExecutable, err := exec.LookPath("go")
 	require.NoError(t, err)
-	repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+	repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{
+		ResumeWatches: store.NewResumeWatchStore(file.NewCollection(t.TempDir())),
+	})
 	dag := &ir.DAG{Name: "chat", BaseConfigWorkspace: new(""), Steps: []ir.Step{{Name: "plan", Chat: true}}}
 	attempt, err := repository.CreateAttempt(t.Context(), dag, time.Now(), "run", persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
@@ -58,4 +62,7 @@ func TestChatMessageRetryExitsEarly(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, ir.NodeWaiting, node.Status)
 	require.Nil(t, node.Chat.PendingMessage())
+	watches, err := repository.ResumeWatches().List(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, watches, "no resume is owed for an undone message")
 }

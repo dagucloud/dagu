@@ -16,8 +16,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	fileproc "github.com/dagucloud/dagu/v2/internal/persis/file/proc"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -49,6 +51,7 @@ func TestChatSend(t *testing.T) {
 	f.writeRun(t, chatTestRoot, ir.DAGRunRef{}, chatTestNodes())
 	f.writeMessages(t, chatTestRoot, ir.DAGRunRef{}, "reply 1")
 	f.onRun = func(launcher.CmdSpec) {
+		assert.Len(t, f.watches(t), 1, "a watch guards the message until the retry exits")
 		node := f.node(t, chatTestRoot, ir.DAGRunRef{})
 		require.NotNil(t, node.Chat.PendingMessage())
 		assert.Equal(t, "Take plan B.", node.Chat.PendingMessage().Content)
@@ -58,6 +61,7 @@ func TestChatSend(t *testing.T) {
 
 	require.NoError(t, runChatSend(f.context(t, chatSendCommand(), ""), []string{"deploy", "Take plan B."}, f.deps()))
 
+	assert.Empty(t, f.watches(t))
 	require.Len(t, f.specs, 1)
 	assert.Contains(t, f.specs[0].Args, "--run-id=run-1")
 	assert.Equal(t, "assistant:\nreply 2\n\nStep plan waits for a message.\n", f.output.String())
@@ -217,6 +221,7 @@ func TestChatSendRetryFails(t *testing.T) {
 	status, err := f.attempt(t, chatTestRoot, ir.DAGRunRef{}).ReadStatus(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, ir.Waiting, status.Status)
+	assert.Empty(t, f.watches(t), "no resume is owed for an undone message")
 }
 
 // A turn that claims the run and fails is not undone: send and end print the
@@ -304,7 +309,9 @@ type chatFixture struct {
 func newChatFixture(t *testing.T) *chatFixture {
 	t.Helper()
 	return &chatFixture{
-		repo:   persis.NewDAGRunRepository(filedagrun.NewStore(t.TempDir()), nil, persis.DAGRunRepositoryOptions{}),
+		repo: persis.NewDAGRunRepository(filedagrun.NewStore(t.TempDir()), nil, persis.DAGRunRepositoryOptions{
+			ResumeWatches: store.NewResumeWatchStore(file.NewCollection(t.TempDir())),
+		}),
 		procs:  persis.NewProcRepository(fileproc.New(t.TempDir())),
 		output: &bytes.Buffer{},
 	}
@@ -324,6 +331,13 @@ func (f *chatFixture) context(t *testing.T, command *cobra.Command, subRunID str
 		Config:      &config.Config{},
 		Persistence: Persistence{DAGRunRepository: f.repo, ProcRepository: f.procs},
 	}
+}
+
+func (f *chatFixture) watches(t *testing.T) []dagrun.ResumeWatch {
+	t.Helper()
+	watches, err := f.repo.ResumeWatches().List(t.Context())
+	require.NoError(t, err)
+	return watches
 }
 
 func (f *chatFixture) deps() chatDeps {

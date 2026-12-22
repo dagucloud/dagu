@@ -294,6 +294,9 @@ type DAGRunRepositoryOptions struct {
 	// them the repository keeps no conversation.
 	Conversations          dagrun.ConversationStore
 	EphemeralConversations dagrun.ConversationStore
+	// ResumeWatches keeps the watches of manual actions whose runs are about
+	// to resume. Without it such a resume is not watched.
+	ResumeWatches dagrun.ResumeWatchStore
 	// SlotIndex records the runs of each schedule slot. Without it no slot
 	// is recorded.
 	SlotIndex SlotIndex

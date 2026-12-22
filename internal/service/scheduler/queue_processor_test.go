@@ -87,12 +87,15 @@ func newQueueFixture(t *testing.T) *queueFixture {
 
 	return &queueFixture{
 		t: t, ctx: ctx, logBuffer: logBuffer,
-		distributedDir:   distributedDir,
-		dagRunRepository: testutil.NewFileDAGRunRepository(filepath.Join(tmpDir, "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true}),
-		leaseStore:       store.NewDAGRunLeaseStore(leaseCollection),
-		dispatchStore:    store.NewDispatchTaskStore(file.NewCollection(distributedDir)),
-		queueStore:       store.NewQueueStore(file.NewCollection(filepath.Join(tmpDir, "queue"))),
-		procRepository:   newSchedulerTestProcRepository(filepath.Join(tmpDir, "proc"), nil),
+		distributedDir: distributedDir,
+		dagRunRepository: testutil.NewFileDAGRunRepository(filepath.Join(tmpDir, "dag-runs"), persis.DAGRunRepositoryOptions{
+			LatestStatusToday: true,
+			ResumeWatches:     store.NewResumeWatchStore(file.NewCollection(filepath.Join(tmpDir, "resume-watches"))),
+		}),
+		leaseStore:     store.NewDAGRunLeaseStore(leaseCollection),
+		dispatchStore:  store.NewDispatchTaskStore(file.NewCollection(distributedDir)),
+		queueStore:     store.NewQueueStore(file.NewCollection(filepath.Join(tmpDir, "queue"))),
+		procRepository: newSchedulerTestProcRepository(filepath.Join(tmpDir, "proc"), nil),
 	}
 }
 

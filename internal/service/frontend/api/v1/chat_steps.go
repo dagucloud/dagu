@@ -75,7 +75,7 @@ func (a *API) sendChatMessage(ctx context.Context, target chatstep.Target, body 
 	if body != nil {
 		message = body.Message
 	}
-	result, err := a.chatStepService().Send(a.withEventContext(ctx), target, message, chatActor(ctx))
+	result, err := a.chatStepService(ctx).Send(a.withEventContext(ctx), target, message, chatActor(ctx))
 	return result, chatActionError(err)
 }
 
@@ -83,15 +83,16 @@ func (a *API) endChat(ctx context.Context, target chatstep.Target) (chatstep.Res
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 		return chatstep.Result{}, err
 	}
-	result, err := a.chatStepService().End(a.withEventContext(ctx), target, chatActor(ctx))
+	result, err := a.chatStepService(ctx).End(a.withEventContext(ctx), target, chatActor(ctx))
 	return result, chatActionError(err)
 }
 
-func (a *API) chatStepService() *chatstep.Service {
+func (a *API) chatStepService(ctx context.Context) *chatstep.Service {
 	return &chatstep.Service{
 		DAGRunRepository: a.dagRunRepository,
 		ProcRepository:   a.procRepository,
 		Resumer:          apiChatResumer{a},
+		Watches:          a.resumeWatches(ctx),
 		Authorize:        a.requireDAGRunStatusExecute,
 		Audit: func(ctx context.Context, action string, details map[string]any) {
 			a.logAudit(ctx, audit.CategoryDAG, action, details)
@@ -110,18 +111,18 @@ type apiChatResumer struct {
 	a *API
 }
 
-func (r apiChatResumer) ResumeRun(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus, undo chatstep.Undo) error {
-	return r.a.resumeWaitingDAGRun(withUnclaimedRetryUndo(ctx, undo), ref, status)
+func (r apiChatResumer) ResumeRun(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus, action chatstep.TakenAction) error {
+	return r.a.resumeWaitingDAGRun(withTakenAction(ctx, action), ref, status)
 }
 
 // ResumeSubRun resumes the sub DAG-run, which resumeSubDAGRun finds under its
 // storage root again.
-func (r apiChatResumer) ResumeSubRun(ctx context.Context, root, _ ir.DAGRunRef, subDAGRunID string, undo chatstep.Undo) error {
-	return r.a.resumeSubDAGRun(withUnclaimedRetryUndo(ctx, undo), root, subDAGRunID)
+func (r apiChatResumer) ResumeSubRun(ctx context.Context, root, _ ir.DAGRunRef, subDAGRunID string, action chatstep.TakenAction) error {
+	return r.a.resumeSubDAGRun(withTakenAction(ctx, action), root, subDAGRunID)
 }
 
-func (r apiChatResumer) ResumeResolvedSubRun(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string, undo chatstep.Undo) error {
-	return r.a.resumeResolvedSubDAGRun(withUnclaimedRetryUndo(ctx, undo), root, storageRoot, subDAGRunID, stepName)
+func (r apiChatResumer) ResumeResolvedSubRun(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string, action chatstep.TakenAction) error {
+	return r.a.resumeResolvedSubDAGRun(withTakenAction(ctx, action), root, storageRoot, subDAGRunID, stepName)
 }
 
 // chatActionError maps an error of a chat action to its response: 404 for a

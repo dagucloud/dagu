@@ -230,7 +230,7 @@ func readChatTarget(ctx *Context, args []string) (chatstep.Target, error) {
 // the runs of this host, and the resumer of the run that dagArg addresses.
 func newLocalChatService(ctx *Context, dagArg string, deps chatDeps) (*chatstep.Service, *localChatResumer) {
 	resumer := newLocalChatResumer(ctx, dagArg, deps.run)
-	return &chatstep.Service{
+	service := &chatstep.Service{
 		DAGRunRepository: ctx.Persistence.DAGRunRepository,
 		ProcRepository:   ctx.Persistence.ProcRepository,
 		Resumer:          resumer,
@@ -240,7 +240,12 @@ func newLocalChatService(ctx *Context, dagArg string, deps chatDeps) (*chatstep.
 			}
 		},
 		Now: deps.now,
-	}, resumer
+	}
+	// No scheduler settles the watches of a library.
+	if !ctx.inLibrary() {
+		service.Watches = ctx.Persistence.DAGRunRepository.ResumeWatches()
+	}
+	return service, resumer
 }
 
 // auditChatAction records a chat action of the local OS user. It records

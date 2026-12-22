@@ -563,6 +563,11 @@ file alone does not authorize another admission, because a dispatcher may
 already have consumed it. External deletion or corruption of acknowledged
 queue/status records is not treated as an interrupted publication.
 
+An approval gate and a chat step need no repeated request: a scheduler
+resumes a run whose stored action was never followed by its resume (Spec 114,
+Interrupted resume). When both forms of recovery meet on one run, they finish
+the same admission.
+
 ### Push-Back Command
 
 A task that declares `with.push_back` is pushed back with:
