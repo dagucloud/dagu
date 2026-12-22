@@ -356,6 +356,10 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 		handler.SetAdmission(admission)
 		coord.DisableHealthServer()
 		coordinatorAddr = coord.Addr()
+		// The coordinator of the desktop service has its own path to clients.
+		if ctx.desktopCoordinator == nil {
+			launcher.PassLocalCoordinator(coord.AdvertisedAddr(), coordinatorAddr)
+		}
 		// The server and the scheduler dial this coordinator with the same
 		// peer settings.
 		warnPeerClientAuth(serviceCtx, ctx.Config.Core.Peer)

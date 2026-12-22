@@ -1135,8 +1135,16 @@ func (cli *clientImpl) createClient(address string) (*client, error) {
 	link, linkOpts := cli.transport.newLink(address)
 	dialOpts = append(dialOpts, linkOpts...)
 
+	target := address
+	if local := cli.localAddress(address); local != "" {
+		// The target still names the advertised address, which TLS verifies,
+		// but is not resolved here: this host may not resolve it.
+		target = "passthrough:///" + address
+		dialOpts = append(dialOpts, grpc.WithContextDialer(localDialer(local)))
+	}
+
 	// Create gRPC connection
-	conn, err := grpc.NewClient(address, dialOpts...)
+	conn, err := grpc.NewClient(target, dialOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create coordinator client for %s: %w", address, err)
 	}
@@ -1149,6 +1157,29 @@ func (cli *clientImpl) createClient(address string) (*client, error) {
 		client:       coordinatorv1.NewCoordinatorServiceClient(conn),
 		healthClient: grpc_health_v1.NewHealthClient(conn),
 	}, nil
+}
+
+// localAddress returns the address to dial in place of address, or "" to
+// dial address itself.
+func (cli *clientImpl) localAddress(address string) string {
+	if cli.config.LocalAddress == nil {
+		return ""
+	}
+	return cli.config.LocalAddress(address)
+}
+
+// localDialer returns a dialer that connects to local, and to the requested
+// address when local does not answer: a run outlives the coordinator on its
+// host, and another one may serve the advertised address.
+func localDialer(local string) func(context.Context, string) (net.Conn, error) {
+	return func(ctx context.Context, address string) (net.Conn, error) {
+		var dialer net.Dialer
+		if conn, err := dialer.DialContext(ctx, "tcp", local); err == nil {
+			return conn, nil
+		}
+		conn, _, err := dialCoordinator(ctx, address)
+		return conn, err
+	}
 }
 
 // Cleanup cleans up all connections
