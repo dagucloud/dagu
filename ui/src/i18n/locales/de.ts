@@ -2702,6 +2702,7 @@ export const baseGerman = {
   'Step references its own output': 'Schritt verweist auf seine eigene Ausgabe',
   'Sibling Properties ({count})': 'Benachbarte Eigenschaften ({count})',
   'Step id does not exist': 'Schritt-ID existiert nicht',
+  'Step property does not exist': 'Schritt-Eigenschaft existiert nicht',
   'Supporting files': 'Zusatzdateien',
   'A2A publishing file': 'A2A-Veröffentlichungsdatei',
   'A2A publishing files': 'A2A-Veröffentlichungsdateien',

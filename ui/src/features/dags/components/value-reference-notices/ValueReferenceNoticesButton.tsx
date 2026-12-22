@@ -26,6 +26,7 @@ const REASON_LABELS: Record<string, string> = {
   unknown_date_name: 'Date is not declared',
   namespace_unavailable: 'Value is unavailable in this context',
   unknown_env_binding: 'Environment variable is supplied by a run',
+  unknown_step_property: 'Step property does not exist',
 };
 
 // Mirrors ValueReferenceNoticeReason.Class() on the server. Only consulted when

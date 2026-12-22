@@ -2666,6 +2666,7 @@ export const baseEnglish = {
   'Step references its own output': 'Step references its own output',
   'Sibling Properties ({count})': 'Sibling Properties ({count})',
   'Step id does not exist': 'Step id does not exist',
+  'Step property does not exist': 'Step property does not exist',
   'Supporting files': 'Supporting files',
   'A2A publishing file': 'A2A publishing file',
   'A2A publishing files': 'A2A publishing files',
