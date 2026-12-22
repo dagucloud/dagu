@@ -4,6 +4,7 @@
 package license
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1769,6 +1770,64 @@ func TestManager_Deactivate(t *testing.T) {
 
 // A process without the license manager reads the saved activation's
 // credentials, and has none until there is a verifiable one.
+// Whoever waits for a license that works is told of a new one, of a renewed
+// one, and of credentials that another process saved, but not of the hourly
+// refresh.
+func TestManager_OnChange(t *testing.T) {
+	t.Parallel()
+	pub, priv := testKeyPair(t)
+	other := validClaims()
+	other.ID = "lic-other"
+	refreshed := signToken(t, priv, validClaims())
+
+	for name, test := range map[string]struct {
+		claims   *LicenseClaims
+		saved    *ActivationData
+		answer   string
+		activate bool
+		want     int
+	}{
+		"Refreshed":      {claims: validClaims(), answer: refreshed},
+		"Renewed":        {claims: expiredInGraceClaims(), answer: refreshed, want: 1},
+		"OtherLicense":   {claims: validClaims(), answer: signToken(t, priv, other), want: 1},
+		"NewCredentials": {claims: validClaims(), answer: refreshed, want: 1, saved: &ActivationData{Token: refreshed, HeartbeatSecret: "new-secret", LicenseKey: "lic-key", ServerID: "server-001"}},
+		"Activated":      {claims: validClaims(), activate: true, want: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			srv := newMockCloudServer(t, mockCloudServerConfig{
+				activateHandler: activateHandlerFn(refreshed, "new-secret"),
+				heartbeatHandler: func(w http.ResponseWriter, r *http.Request) {
+					var req HeartbeatRequest
+					assert.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+					if test.saved != nil && req.HeartbeatSecret != test.saved.HeartbeatSecret {
+						errorHandlerFn(http.StatusUnauthorized, "invalid credentials")(w, r)
+						return
+					}
+					heartbeatHandlerFn(cmp.Or(test.answer, refreshed))(w, r)
+				},
+			})
+			m := NewManager(ManagerConfig{LicenseDir: t.TempDir(), CloudURL: srv.URL}, pub,
+				&mockActivationStore{data: test.saved}, slog.Default())
+			t.Cleanup(m.Stop)
+			ad := makeAD("server-001")
+			m.state.Update(test.claims, ad.Token)
+			m.setActivation(ad)
+			var changes atomic.Int32
+			m.OnChange(func() { changes.Add(1) })
+
+			if test.activate {
+				_, err := m.ActivateWithKey(t.Context(), "KEY")
+				require.NoError(t, err)
+			} else {
+				m.doHeartbeat(t.Context(), ad)
+				m.doHeartbeat(t.Context(), m.currentActivation())
+			}
+			assert.EqualValues(t, test.want, changes.Load())
+		})
+	}
+}
+
 func TestStoredCloudCredentials(t *testing.T) {
 	t.Parallel()
 	pub, priv := testKeyPair(t)

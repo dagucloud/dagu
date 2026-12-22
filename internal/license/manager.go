@@ -66,6 +66,7 @@ type Manager struct {
 	// activation is the cloud activation behind the current license, or nil
 	// when the license never checks in.
 	activation *ActivationData
+	onChange   func()
 
 	transitionMu sync.Mutex
 
@@ -172,6 +173,25 @@ func (m *Manager) currentActivation() *ActivationData {
 	}
 	c := *m.activation
 	return &c
+}
+
+// OnChange makes the manager call fn after the license or the credentials with
+// which the server calls Dagu Cloud changed, or an expired license was renewed.
+// So a request that Dagu Cloud refused may succeed now. fn must neither block
+// nor call the manager.
+func (m *Manager) OnChange(fn func()) {
+	m.statusMu.Lock()
+	defer m.statusMu.Unlock()
+	m.onChange = fn
+}
+
+func (m *Manager) notifyChange() {
+	m.statusMu.RLock()
+	fn := m.onChange
+	m.statusMu.RUnlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 // CloudCredentials identify this server's activation to Dagu Console.
@@ -498,6 +518,7 @@ func (m *Manager) installActivation(ad *ActivationData) (*LicenseClaims, error) 
 	m.setFailure("")
 
 	m.startHeartbeat(ad)
+	m.notifyChange()
 	return claims, nil
 }
 
@@ -685,6 +706,7 @@ func (m *Manager) applyToken(ad *ActivationData, token string, checkedInAt time.
 		return nil, fmt.Errorf("refreshed token verification failed: %w", err)
 	}
 
+	changed := m.changedBy(ad, newClaims)
 	m.state.Update(newClaims, token)
 	m.setFailure("")
 
@@ -699,5 +721,20 @@ func (m *Manager) applyToken(ad *ActivationData, token string, checkedInAt time.
 				slog.String("error", err.Error()))
 		}
 	}
+	if changed {
+		m.notifyChange()
+	}
 	return newClaims, nil
+}
+
+// changedBy reports whether claims, issued for the activation ad, are more
+// than a refresh of the current license: another license, other credentials, or
+// the renewal of an expired one.
+func (m *Manager) changedBy(ad *ActivationData, claims *LicenseClaims) bool {
+	previous, activation := m.state.Claims(), m.currentActivation()
+	if previous == nil || activation == nil {
+		return true
+	}
+	expired := previous.ExpiresAt != nil && previous.ExpiresAt.Before(time.Now())
+	return expired || previous.ID != claims.ID || activation.HeartbeatSecret != ad.HeartbeatSecret
 }
