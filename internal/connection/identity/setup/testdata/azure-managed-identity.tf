@@ -1,11 +1,11 @@
-# The credential trusts one sub of one Dagu server. It grants no role. Assign
-# the roles separately.
+# The credential trusts one sub of one Dagu server. It grants no role of its
+# own: the DAG gets every role that the application or managed identity has.
 #
 # Azure fetches the keys from the issuer, which must answer on the internet.
 #
 # Apply it in the tenant 11111111-2222-4333-8444-555555555555.
 #
-# Add the setup of another sub as a file of its own. Replacing or removing
+# Add the setup of another sub as a file of its own. Removing a block from
 # this file destroys what it made.
 #
 # This document needs version 4.65.0 or later of the azurerm provider.

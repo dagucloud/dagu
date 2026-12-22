@@ -3,7 +3,7 @@
 #
 # AWS fetches the keys from the issuer, which must answer on the internet.
 #
-# Add the setup of another sub as a file of its own. Replacing or removing
+# Add the setup of another sub as a file of its own. Removing a block from
 # this file destroys what it made.
 #
 # While steps run on the host of the Dagu server, DAG authors can mint a token

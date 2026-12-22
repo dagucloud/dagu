@@ -5,7 +5,7 @@
 # cloudresourcemanager.googleapis.com, iamcredentials.googleapis.com, and
 # sts.googleapis.com.
 #
-# Add the setup of another sub as a file of its own. Replacing or removing
+# Add the setup of another sub as a file of its own. Removing a block from
 # this file destroys what it made.
 
 data "google_iam_workload_identity_pool_provider" "dagu_namespace_plant_f24ae2a5" {

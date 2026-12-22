@@ -22,7 +22,7 @@ var templateFiles embed.FS
 
 // keepTerraformFile is a note of every Terraform document.
 const keepTerraformFile = "Add the setup of another sub as a file of its own. " +
-	"Replacing or removing this file destroys what it made."
+	"Removing a block from this file destroys what it made."
 
 // templates returns the documents' templates. A template writes each value
 // through hcl or sh, since text/template itself escapes nothing, and each

@@ -13,6 +13,9 @@
 # Set DAGU_PROJECT first to the ID of the project on which the DAG gets a role,
 # and DAGU_ROLE to that role, such as roles/bigquery.dataEditor.
 {{- end}}
+{{- else}}
+#
+# The DAG gets every role that the service account has.
 {{- end}}
 (
 set -e

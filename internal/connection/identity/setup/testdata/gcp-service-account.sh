@@ -7,6 +7,8 @@
 #
 # This document holds the keys that the server publishes now. After a key
 # rotation, use a new one.
+#
+# The DAG gets every role that the service account has.
 (
 set -e
 keys=$(mktemp)
