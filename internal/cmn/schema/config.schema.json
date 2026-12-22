@@ -2248,7 +2248,7 @@
       "properties": {
         "issuer": {
           "type": "string",
-          "pattern": "^(cloud|server|https://[^/?#@\\s][^?#@\\s]*[^/?#@\\s])$",
+          "pattern": "^(cloud|server|https://[^/?#@\\s]+(/[^?#@\\s]*[^/?#@\\s])?)?$",
           "description": "Issuer of the tokens that runs show to cloud providers, which every trust policy names: cloud (Dagu Cloud, which needs a license), server (this server at public_url), or the HTTPS URL that publishes the server's exported keys. Default: cloud with a license, else server with public_url."
         }
       }

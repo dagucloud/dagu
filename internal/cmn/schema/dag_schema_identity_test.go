@@ -4,6 +4,7 @@
 package schema
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -29,16 +30,22 @@ func TestDAGSchemaIdentity(t *testing.T) {
 		require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, onStep(value))), value)
 	}
 	for _, value := range []string{
-		"true", "{}", "[]", "[false]", "Backup_S3", "{awss: x}", "{aws: {region: us-east-1}}", "{azure: contoso.example}",
+		"null", "true", "{}", "[]", "[false]", "Backup_S3", "{awss: x}", "{aws: {region: us-east-1}}", "{azure: contoso.example}",
 		"{vault: {address: 'https://vault.example.com', role: r}}", "{oidc: {audience: a, scope: step}}",
 	} {
 		require.Error(t, resolved.Validate(mustParseYAMLDocument(t, onDAG(value))), value)
 		require.Error(t, resolved.Validate(mustParseYAMLDocument(t, onStep(value))), value)
 	}
 
-	require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, onStep("false"))))
+	const foreach = "steps:\n  - id: each\n    identity: %s\n    foreach:\n      items: [a]\n      steps:\n        - id: one\n          run: ls\n"
+	const nodes = "steps:\n  - run: ls\n    nodes: web\n    identity: %s\n"
+	for _, spec := range []string{onStep("false"), fmt.Sprintf(foreach, "false"), fmt.Sprintf(nodes, "false")} {
+		require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, spec)), spec)
+	}
 	for _, spec := range []string{
 		onDAG("false"),
+		fmt.Sprintf(foreach, "backup-s3"),
+		fmt.Sprintf(nodes, "backup-s3"),
 		"defaults:\n  identity: backup-s3\nsteps:\n  - run: ls\n",
 		"steps:\n  - id: each\n    foreach:\n      items: [a]\n      steps:\n        - id: one\n          identity: backup-s3\n          run: ls\n",
 		"steps:\n  - id: ask\n    identity: backup-s3\n    action: human.task\n    with: {prompt: ok}\n",
