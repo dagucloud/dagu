@@ -3,6 +3,8 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@/hooks/api';
+import { usePageVisible } from '@/hooks/usePageVisible';
+import { isLiveRunStatus } from '@/lib/status-utils';
 import { useDAGRunSSE } from '@/hooks/useDAGRunSSE';
 import { sseFallbackOptions } from '@/hooks/useSSECacheSync';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
@@ -13,12 +15,15 @@ import { getSubRunQueryContext } from '@/features/dags/components/visualization/
 import type { ApiDAGRunDetails } from '../contracts';
 import { buildRunOverlay, runningParallelCall } from './runOverlay';
 
-// Subscribe to the timeline's shared sub-run list without adding a polling timer.
+// Child status changes do not update the parent stream. Share TimelineChart's
+// SWR key and cadence even when the dock shows a different tab.
 export function useCanvasOverlay(details?: ApiDAGRunDetails) {
   const remoteNode = useRemoteNode();
-  const target = details?.nodes?.some(runningParallelCall)
-    ? getSubRunQueryContext(details)
-    : null;
+  const visible = usePageVisible();
+  const target =
+    isLiveRunStatus(details?.status) && details?.nodes?.some(runningParallelCall)
+      ? getSubRunQueryContext(details)
+      : null;
   const { data } = useQuery(
     '/dag-runs/{name}/{dagRunId}/sub-dag-runs',
     target
@@ -29,7 +34,7 @@ export function useCanvasOverlay(details?: ApiDAGRunDetails) {
           },
         }
       : null,
-    { refreshInterval: 0 }
+    { refreshInterval: visible && target ? 3000 : 0 }
   );
   const children = target ? data?.subRuns : undefined;
   return useMemo(() => buildRunOverlay(details, children), [details, children]);
