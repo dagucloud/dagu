@@ -100,7 +100,7 @@
     "@zip.js/zip.js": "2.27.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
-    "cron-parser": "5.3.1",
+    "cron-parser": "5.10.1",
     "dayjs": "1.11.20",
     "framer-motion": "12.35.2",
     "lucide": "0.525.0",
