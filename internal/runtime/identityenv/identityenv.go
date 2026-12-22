@@ -20,7 +20,8 @@ import (
 type Setup struct {
 	// Files are the files to write before the process starts.
 	Files []File
-	// Env holds the variables to set.
+	// Env holds the variables to set. An empty value is set too: it overrides
+	// the setting that a tool would otherwise read from its config file.
 	Env map[string]string
 	// Unset names the variables to remove from what the process would inherit.
 	// Each would make a tool use other credentials than the identity's, or
@@ -74,6 +75,9 @@ func AWS(attempt Attempt, target AWSTarget) Setup {
 			"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE",
 			// Older names of the same settings, which some SDKs still read.
 			"AWS_ACCESS_KEY", "AWS_SECRET_KEY", "AWS_DEFAULT_PROFILE",
+			// An API key that Amazon Bedrock clients send instead of the role's
+			// credentials.
+			"AWS_BEARER_TOKEN_BEDROCK",
 		},
 	}
 	if target.Region != "" {
@@ -161,13 +165,14 @@ func GCP(attempt Attempt, target GCPTarget) (Setup, error) {
 			// Client libraries read the first, gcloud and bq the second.
 			"GOOGLE_APPLICATION_CREDENTIALS":         file.Path,
 			"CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE": file.Path,
+			// gcloud prefers a token file to the credential file, and would act
+			// as an account to impersonate. Empty values also override what
+			// the Dagu user's gcloud config says.
+			"CLOUDSDK_AUTH_ACCESS_TOKEN_FILE":           "",
+			"CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT": "",
 		},
-		Unset: []string{
-			// gcloud prefers either to the credential file.
-			"CLOUDSDK_AUTH_ACCESS_TOKEN", "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE",
-			// gcloud would act as this account instead of the identity.
-			"CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT",
-		},
+		// gcloud prefers this token to the credential file.
+		Unset: []string{"CLOUDSDK_AUTH_ACCESS_TOKEN"},
 	}
 	if target.Project != "" {
 		setup.Env["GOOGLE_CLOUD_PROJECT"] = target.Project

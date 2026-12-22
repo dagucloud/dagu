@@ -51,7 +51,7 @@ func TestAWS(t *testing.T) {
 		},
 		Unset: []string{
 			"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE",
-			"AWS_ACCESS_KEY", "AWS_SECRET_KEY", "AWS_DEFAULT_PROFILE",
+			"AWS_ACCESS_KEY", "AWS_SECRET_KEY", "AWS_DEFAULT_PROFILE", "AWS_BEARER_TOKEN_BEDROCK",
 		},
 	}
 	target := identityenv.AWSTarget{RoleARN: testRoleARN, SessionName: "dagu-backup-run1"}
@@ -176,6 +176,8 @@ func TestGCP(t *testing.T) {
 			t.Parallel()
 			tt.env["GOOGLE_APPLICATION_CREDENTIALS"] = path
 			tt.env["CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE"] = path
+			tt.env["CLOUDSDK_AUTH_ACCESS_TOKEN_FILE"] = ""
+			tt.env["CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT"] = ""
 
 			setup, err := identityenv.GCP(attempt, tt.target)
 			require.NoError(t, err)
@@ -184,9 +186,7 @@ func TestGCP(t *testing.T) {
 			assert.Equal(t, path, setup.Files[0].Path)
 			assert.EqualValues(t, 0o600, setup.Files[0].Mode)
 			assert.Equal(t, tt.env, setup.Env)
-			assert.Equal(t, []string{
-				"CLOUDSDK_AUTH_ACCESS_TOKEN", "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE", "CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT",
-			}, setup.Unset)
+			assert.Equal(t, []string{"CLOUDSDK_AUTH_ACCESS_TOKEN"}, setup.Unset)
 		})
 	}
 }
