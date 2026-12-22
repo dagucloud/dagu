@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/textenc"
 )
 
 // Scanner buffer sizes for JSONL reading
@@ -97,7 +99,13 @@ type CSVReader struct {
 
 // NewCSVReader creates a new CSV/TSV reader.
 func NewCSVReader(r io.Reader, opts InputOptions) *CSVReader {
-	csvReader := csv.NewReader(r)
+	// Excel and some Windows editors start a file with a byte order mark,
+	// which would otherwise become part of the first field.
+	br := bufio.NewReader(r)
+	if mark, _ := br.Peek(len(textenc.UTF8BOM)); string(mark) == textenc.UTF8BOM {
+		_, _ = br.Discard(len(mark))
+	}
+	csvReader := csv.NewReader(br)
 	csvReader.Comma = opts.Delimiter
 	csvReader.LazyQuotes = true
 	csvReader.TrimLeadingSpace = true

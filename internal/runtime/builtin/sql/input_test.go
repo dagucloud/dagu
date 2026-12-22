@@ -129,6 +129,16 @@ func TestCSVReader_BasicRead(t *testing.T) {
 	assert.NoError(t, reader.Close())
 }
 
+func TestCSVReader_ByteOrderMark(t *testing.T) {
+	t.Parallel()
+
+	reader := NewCSVReader(strings.NewReader("\ufeff\"id\",name\n1,Alice\n"), DefaultInputOptions("csv"))
+
+	columns, err := reader.ReadHeader()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"id", "name"}, columns)
+}
+
 func TestCSVReader_NoHeader(t *testing.T) {
 	t.Parallel()
 	input := "Alice,30,NYC\nBob,25,LA\n"
