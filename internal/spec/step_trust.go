@@ -27,7 +27,7 @@ var stepTrustKeys = []string{"secrets", identityKey}
 
 // defaultsTrustHints tells, for each of stepTrustKeys, where to set the key
 // in place of the block defaults.
-var defaultsTrustHints = map[string]string{
+var defaultsTrustHints = map[string]string{ //nolint:gosec // keys of the DAG YAML, not credentials
 	"secrets":   "set it on each step",
 	identityKey: "set it on the DAG",
 }
