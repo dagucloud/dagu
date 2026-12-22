@@ -497,6 +497,7 @@ export const baseEnglish = {
   'Copy message': 'Copy message',
   'Copy URL': 'Copy URL',
   'Copy value': 'Copy value',
+  'Copy value for {name}': 'Copy value for {name}',
   'Copy YAML': 'Copy YAML',
   'Correlation ID': 'Correlation ID',
   'CPU Usage': 'CPU Usage',
@@ -671,6 +672,7 @@ export const baseEnglish = {
     'Double-click: Navigate to sub dagRun',
   Download: 'Download',
   'Download full log': 'Download full log',
+  'Could not request download': 'Could not request download',
   'Downstream steps keep their current status.':
     'Downstream steps keep their current status.',
   'Due now': 'Due now',

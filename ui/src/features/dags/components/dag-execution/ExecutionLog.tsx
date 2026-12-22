@@ -31,6 +31,7 @@ import { useQuery } from '../../../../hooks/api';
 import { whenEnabled } from '../../../../hooks/queryUtils';
 import { useDAGRunLogsSSE } from '../../../../hooks/useDAGRunLogsSSE';
 import { AnsiLine } from '@/lib/ansi';
+import { getQueryErrorMessage } from '@/lib/queryErrors';
 import { parseSchedulerLogLine } from '@/lib/scheduler-log';
 import LoadingIndicator from '@/components/ui/loading-indicator';
 import { ActivityLine } from './ActivityLine';
@@ -402,6 +403,14 @@ function ExecutionLog({
     }, 500);
   }
 
+  const showDownloadError = useCallback(
+    (err: unknown) =>
+      showToast(getQueryErrorMessage(err, ts('Could not request download')), {
+        variant: 'error',
+      }),
+    [showToast, ts]
+  );
+
   const handleDownload = useCallback(async () => {
     const endpoint = isSubDAGRun
       ? `${config.apiURL}/dag-runs/${dagRun?.rootDAGRunName}/${dagRun?.rootDAGRunId}/sub-dag-runs/${dagRun?.dagRunId}/log/download`
@@ -414,7 +423,7 @@ function ExecutionLog({
     try {
       await downloadFile(url.toString(), `${name}-${dagRunId}-scheduler.log`);
     } catch (err) {
-      console.error('Download failed:', err);
+      showDownloadError(err);
     }
   }, [
     config.apiURL,
@@ -424,6 +433,7 @@ function ExecutionLog({
     isSubDAGRun,
     namespace,
     remoteNode,
+    showDownloadError,
   ]);
 
   const handleDownloadStepLogs = useCallback(
@@ -449,10 +459,7 @@ function ExecutionLog({
           });
         }
       } catch (err) {
-        showToast(
-          err instanceof Error ? err.message : 'Could not request download',
-          { variant: 'error' }
-        );
+        showDownloadError(err);
       } finally {
         button.disabled = false;
       }
@@ -466,6 +473,7 @@ function ExecutionLog({
       namespace,
       remoteNode,
       showToast,
+      showDownloadError,
     ]
   );
 

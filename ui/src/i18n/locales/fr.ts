@@ -513,6 +513,7 @@ export const baseFrench = {
   'Copy message': 'Copier le message',
   'Copy URL': 'Copier l’URL',
   'Copy value': 'Copier la valeur',
+  'Copy value for {name}': 'Copier la valeur de {name}',
   'Copy YAML': 'Copier le YAML',
   'Correlation ID': 'ID de corrélation',
   'CPU Usage': 'Utilisation du processeur',
@@ -693,6 +694,7 @@ export const baseFrench = {
     'Double-clic\u00a0: ouvrir la sous-exécution',
   Download: 'Télécharger',
   'Download full log': 'Télécharger le journal complet',
+  'Could not request download': 'Impossible de demander le téléchargement',
   'Downstream steps keep their current status.':
     'Les étapes en aval conservent leur statut actuel.',
   'Due now': 'Prévu maintenant',
