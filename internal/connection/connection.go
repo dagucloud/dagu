@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
@@ -44,7 +45,7 @@ type Connection struct {
 	Provider  Provider
 	// App is the ID of the App that holds the client, or the shared key of a
 	// model connection. It is empty for a model connection with its own key
-	// or none, and for a static mcp connection.
+	// or none, for a static mcp connection, and for an identity connection.
 	App      string
 	Grant    Grant
 	Services []Service
@@ -58,8 +59,11 @@ type Connection struct {
 	Resource         string
 	AllowTokenExport bool
 	// Model is set only for ProviderModel.
-	Model  *ModelSettings
-	Holder Holder
+	Model *ModelSettings
+	// Identity is what an identity connection reaches. It is set only for a
+	// provider with WorkloadIdentity.
+	Identity *ir.IdentityTarget
+	Holder   Holder
 	// CloudAccount is the account that Dagu Cloud keys a cloud-held
 	// connection by: a GitHub account's numeric ID.
 	CloudAccount string
@@ -74,7 +78,7 @@ type Service struct {
 }
 
 // Grant is the OAuth grant a connection obtains its tokens with, or how a
-// model connection holds its key.
+// connection without OAuth authorizes its requests.
 type Grant string
 
 const (
@@ -88,6 +92,9 @@ const (
 	GrantNone Grant = "none"
 	// GrantStatic is an mcp connection with a fixed token or headers.
 	GrantStatic Grant = "static"
+	// GrantWorkloadIdentity is an identity connection, whose target trusts
+	// the tokens this server signs.
+	GrantWorkloadIdentity Grant = "workload_identity"
 )
 
 // Access is the level of access a connection asks of a service.
@@ -133,9 +140,16 @@ func (c *Connection) Validate() error {
 	if c.CloudAccount != "" {
 		return invalidf("a cloud account is set only for a connection Dagu Cloud holds")
 	}
+	if c.Identity != nil && !c.Provider.WorkloadIdentity() {
+		return invalidf("identity settings are set only for an identity connection, not for %s", c.Provider)
+	}
 	switch {
 	case c.Provider.HoldsModelKey():
 		if err := c.validateModel(); err != nil {
+			return err
+		}
+	case c.Provider.WorkloadIdentity():
+		if err := c.validateIdentity(); err != nil {
 			return err
 		}
 	case c.Grant == GrantStatic:
@@ -152,6 +166,10 @@ func (c *Connection) Validate() error {
 	case GrantAPIKey, GrantNone:
 		if !c.Provider.HoldsModelKey() {
 			return invalidf("the %s grant is only for %s", c.Grant, ProviderModel)
+		}
+	case GrantWorkloadIdentity:
+		if !c.Provider.WorkloadIdentity() {
+			return invalidf("the %s grant is only for an identity connection, not for %s", c.Grant, c.Provider)
 		}
 	default:
 		return invalidf("unknown grant %q", c.Grant)
@@ -186,8 +204,8 @@ func (c *Connection) validateCloudHeld() error {
 	if c.CloudAccount == "" {
 		return invalidf("a cloud account is required")
 	}
-	if c.App != "" || c.Grant != "" || len(c.Scopes) > 0 || len(c.BoundHosts) > 0 || c.Resource != "" || c.Model != nil {
-		return invalidf("a %s connection sets no app, grant, scopes, hosts, resource, or model", c.Provider)
+	if c.App != "" || c.Grant != "" || len(c.Scopes) > 0 || len(c.BoundHosts) > 0 || c.Resource != "" || c.Model != nil || c.Identity != nil {
+		return invalidf("a %s connection sets no app, grant, scopes, hosts, resource, model, or identity", c.Provider)
 	}
 	if c.AllowTokenExport {
 		return invalidf("a %s connection's token cannot be exported", c.Provider)

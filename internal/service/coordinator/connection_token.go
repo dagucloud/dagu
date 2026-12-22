@@ -142,13 +142,13 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 		}
 		return &coordinatorv1.ResolveConnectionTokenResponse{Binding: gatewayBinding(conn)}, nil
 	}
+	if err := conn.Provider.NoToken(); err != nil && !req.GetCheckOnly() {
+		return nil, status.Errorf(codes.PermissionDenied, "connection %q: %v", ref.Name, err)
+	}
 	// A model connection's key stays with the coordinator, so no worker
-	// gets a token or a binding of one. A check that admission passed, for
-	// model steps alone, answers its provider.
+	// gets a binding of one. A check that admission passed, for model steps
+	// alone, answers its provider.
 	if conn.Provider.HoldsModelKey() {
-		if !req.GetCheckOnly() {
-			return nil, status.Errorf(codes.PermissionDenied, "connection %q: %v", ref.Name, connection.ErrModelConnection)
-		}
 		if err := conn.AdmitOnWorker(); err != nil {
 			return nil, connectionRPCError(err, codes.InvalidArgument)
 		}

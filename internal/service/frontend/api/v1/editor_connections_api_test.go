@@ -13,6 +13,7 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -47,6 +48,10 @@ func TestEditorConnectionIssues(t *testing.T) {
 		{
 			Name: "tracker", Provider: connection.ProviderMCP, App: "app", Grant: connection.GrantAuthorizationCode,
 			Resource: "https://mcp.example.com/mcp",
+		},
+		{
+			Name: "vendor-api", Provider: connection.ProviderOIDC, Grant: connection.GrantWorkloadIdentity,
+			Identity: &ir.IdentityTarget{Provider: ir.IdentityProviderOIDC, Audience: "https://api.example.com"},
 		},
 	} {
 		conn.Workspace = secret.GlobalWorkspace
@@ -96,6 +101,12 @@ func TestEditorConnectionIssues(t *testing.T) {
 			spec:      "smtp:\n  host: mcp.example.com\n  username: ops@example.com\n  connection: tracker\nsteps:\n  - run: echo ok\n",
 			fieldPath: "smtp.connection",
 			message:   `smtp: connection "tracker" is an mcp connection, whose token is only for its MCP server; use an oauth2 connection`,
+		},
+		{
+			name:      "IdentityInMailAccount",
+			spec:      "mail_accounts:\n  ops@example.com:\n    imap: {host: imap.example.com}\n    connection: vendor-api\nsteps:\n  - run: echo ok\n",
+			fieldPath: `mail_accounts["ops@example.com"].connection`,
+			message:   `mail account "ops@example.com": connection "vendor-api": an identity connection serves only identity`,
 		},
 		{
 			// The spec lowercases the address, but the path names the key
