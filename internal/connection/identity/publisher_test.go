@@ -113,6 +113,13 @@ func TestPublisherReads(t *testing.T) {
 		store.err = errors.New("the storage does not answer")
 		time.Sleep(time.Minute)
 		assert.Len(t, servedIDs(t, publisher), 2)
+
+		// Replaced keys may have leaked, so no failure publishes them again.
+		store.err = nil
+		require.NoError(t, publisher.Rotate(t.Context(), identity.ReplaceKeys))
+		store.err = errors.New("the storage does not answer")
+		_, err = publisher.JWKS(t.Context())
+		assert.ErrorIs(t, err, store.err)
 	})
 }
 
