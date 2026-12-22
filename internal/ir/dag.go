@@ -180,6 +180,11 @@ type DAG struct {
 	// eval of a DAG the scheduler queued. A load without the run's values
 	// leaves them unset, and so the env built with it may lack them.
 	DeferredParams []string `json:"deferredParams,omitempty"`
+	// AcceptedParams lists the named params that the DAG and its base config
+	// declare, sorted, when a run can pass no other name but those Dagu passes
+	// itself. It is nil when the DAG declares no named param or leaves the set
+	// of names open.
+	AcceptedParams []string `json:"-"`
 	// Steps contains the list of steps in the DAG.
 	Steps []Step `json:"steps,omitempty"`
 	// HandlerOn contains the steps to be executed on different events.

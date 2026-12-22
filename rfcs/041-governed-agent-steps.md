@@ -2,8 +2,9 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-20
-- **Builds on:** Spec 067 (`harness.run` and `with.args`), Spec 091
-  (`agent.run`), Spec 093 (model connections), and Spec 103 (step secrets)
+- **Builds on:** Spec 067 (`harness.run`, `with.args`, and typed replies),
+  Spec 091 (`agent.run`), Spec 093 (model connections), Spec 103 (step
+  secrets), and Spec 114 (agent conversations)
 - **Affected areas:** `spec` (the `with` of `agent.run`), `agentcli` and
   `runtime/builtin/harness` (the sign-in, options, and result of an
   attempt), `specs`, `conformance`, and `docs`
@@ -36,8 +37,8 @@ other.
   - `prompt_files`, `stdin`, `fallback`, or `args`, which `agent.run`
     refuses.
 - Eight of the twelve driven providers, and every text agent, refuse
-  `output_schema` in `agent.run`. Every other step takes it, `harness.run`
-  included.
+  `output_schema` in `agent.run`, while `harness.run` asks any agent for a
+  typed reply (Spec 067, Typed reply).
 - The specs do not state who governs the agent in each action, so an author
   cannot tell which one to pick.
 
@@ -55,7 +56,8 @@ other.
 - Changes to `harness.run`.
 - `container` on `agent.run`, and isolation of the agent's process
   (RFC 039).
-- Conversations (RFC 040).
+- Chat steps, conversations, and `ask_user`, which both actions take
+  (Spec 114).
 - `chat.completion`, DAGs of `type: agent`, and `a2a.send`.
 
 ## Guarantees
@@ -95,6 +97,9 @@ agent and an ACP agent run as Spec 091 states, with G3.
 | Folder of a step with no built-in tool | A new, empty folder | The step's working directory |
 | Secrets | None | As for any step (Spec 103) |
 | Pick it for | Unattended work, untrusted input, and results that a workflow acts on | A person's own setup of the CLI, and a CLI that Dagu does not drive |
+
+Both actions take chat steps, conversations, and `ask_user` (Spec 114), MCP
+servers, skills, and model connections.
 
 ### DAG syntax
 
@@ -146,7 +151,7 @@ Dagu provides two keys itself when the CLI has no means for them:
 
 | Key | When the provider lacks the capability |
 | --- | --- |
-| `output_schema` | Dagu adds the schema to the prompt. The whole final text must be the JSON value, as on any step; Dagu never searches the text for JSON. A text that is not JSON fails with `invalid_json`, and one that does not match fails with `schema_mismatch` (Spec 091). |
+| `output_schema` | Dagu asks for a typed reply as `harness.run` does (Spec 067, Typed reply): the schema ends the prompt, and a final text that does not match gets one correction. A text that still does not match fails with `invalid_json` or `schema_mismatch` (Spec 091). |
 | `system` | Dagu puts the text before the prompt. |
 
 Every other key needs its capability (Spec 091, Capabilities).
@@ -159,7 +164,7 @@ Every other key needs its capability (Spec 091, Capabilities).
 | An option in `args` that the adapter refuses, or a short option where it refuses them | Validation error that names the option |
 | A `fallback` entry whose provider lacks a capability that the step's keys need | Validation error that names the entry and the key |
 | The CLI has no sign-in on the host | The attempt fails with `auth_required` and is not retried (Spec 091) |
-| A final text that is not the JSON value of `output_schema` | The attempt fails with `invalid_json` or `schema_mismatch` |
+| A final text that does not match `output_schema` after its correction | The attempt fails with `invalid_json` or `schema_mismatch` |
 
 ## Performance
 
@@ -179,7 +184,8 @@ Phases:
 
 1. The CLI's own sign-in for `claude`, and `prompt_files`, `stdin`,
    `fallback`, and `args` for every driven provider.
-2. `output_schema` and `system` for every provider.
+2. `output_schema` and `system` for every provider, with the typed reply
+   of `harness.run`.
 3. The CLI's own sign-in for each other driven CLI, as its adapter learns to
    keep G2 with it.
 
@@ -210,8 +216,9 @@ Phases:
   validation, and an option that the adapter allows reaches the CLI after
   Dagu's options.
 - A step with `output_schema` on a provider without a schema input
-  publishes the typed result when the final text matches, and fails with
-  `schema_mismatch` when it does not.
+  publishes the typed result when the final text matches, gets one
+  correction when it does not, and fails with `schema_mismatch` when the
+  correction does not match either.
 - A `harness.run` step behaves as before.
 
 ## Alternatives considered
@@ -242,6 +249,8 @@ Phases:
    sign-in and its configuration in `CODEX_HOME` (Spec 093). One way links
    only the sign-in file into the attempt's `CODEX_HOME`, so Dagu never reads
    it. Whether the terms of a subscription allow that needs a check
-   (Spec 093, Open items).
+   (Spec 093, Open items). In its own `CODEX_HOME`, a new `codex`
+   conversation of an `agent.run` step on its own sign-in also writes the
+   only rollout file, so Dagu learns its ID (Spec 114).
 2. Whether `agent.run` takes `container`, which needs the tool bridge and the
    relay to reach the container, or leaves isolation to RFC 039.
