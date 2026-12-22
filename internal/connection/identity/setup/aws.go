@@ -24,9 +24,10 @@ var roleARNPattern = regexp.MustCompile(
 type awsData struct {
 	Trust
 	// ProviderID is the issuer as IAM names it in ARNs and condition keys.
-	ProviderID  string
-	ProviderARN string
-	Account     string
+	ProviderID string
+	// ProviderInput is the JSON input of the AWS CLI for the provider.
+	ProviderInput any
+	Account       string
 	// TerraformName follows the role, so an edit of the trust keeps it.
 	TerraformName string
 	RolePath      string
@@ -71,10 +72,14 @@ func newAWSData(trust Trust, target AWSTarget) (*awsData, error) {
 	partition, account, path, name := role[1], role[2], role[3], role[4]
 	providerID := strings.TrimPrefix(trust.Issuer, "https://")
 	providerARN := fmt.Sprintf("arn:%s:iam::%s:oidc-provider/%s", partition, account, providerID)
+	providerInput := map[string]any{"Url": trust.Issuer, "ClientIDList": []string{trust.Audience}}
+	if trust.ProviderExists {
+		providerInput = map[string]any{"OpenIDConnectProviderArn": providerARN, "ClientID": trust.Audience}
+	}
 	return &awsData{
 		Trust:         trust,
 		ProviderID:    providerID,
-		ProviderARN:   providerARN,
+		ProviderInput: providerInput,
 		Account:       account,
 		TerraformName: terraformName(name, account, name),
 		RolePath:      path,
@@ -94,7 +99,7 @@ func newAWSData(trust Trust, target AWSTarget) (*awsData, error) {
 	}, nil
 }
 
-// checkAWSTrust refuses what IAM or the AWS CLI does not take as it is.
+// checkAWSTrust refuses what IAM does not take as it is.
 func checkAWSTrust(trust Trust) error {
 	issuer, err := url.Parse(trust.Issuer)
 	if err != nil {
@@ -106,10 +111,6 @@ func checkAWSTrust(trust Trust) error {
 	// The issuer is part of the principal's ARN, in which IAM reads a wildcard.
 	if strings.Contains(trust.Issuer, "*") {
 		return fmt.Errorf("issuer %q: AWS accepts no issuer with a wildcard", trust.Issuer)
-	}
-	// The AWS CLI replaces a file:// or fileb:// value with the file.
-	if strings.HasPrefix(trust.Audience, "file://") || strings.HasPrefix(trust.Audience, "fileb://") {
-		return fmt.Errorf("audience %q must not name a file", trust.Audience)
 	}
 	return nil
 }
