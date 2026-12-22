@@ -1611,6 +1611,24 @@ func TestLoad_WorkloadIdentitySwitch(t *testing.T) {
 	})
 }
 
+func TestLoad_IdentityIssuer(t *testing.T) {
+	assert.Empty(t, loadFromYAML(t, "# empty").Identity.Issuer)
+	for _, issuer := range []string{IdentityIssuerCloud, IdentityIssuerServer, "https://keys.example.com", "https://example-keys.s3.amazonaws.com/dagu/osaka"} {
+		assert.Equal(t, issuer, loadFromYAML(t, "identity:\n  issuer: "+issuer+"\n").Identity.Issuer)
+	}
+	for _, issuer := range []string{
+		"Cloud", "http://keys.example.com", "keys.example.com", "https://", "https://keys.example.com/",
+		"https://keys.example.com?a=b", "'https://keys.example.com#a'", "https://user@keys.example.com", "'https://keys.example.com/a b'",
+	} {
+		assert.ErrorContains(t, loadWithErrorFromYAML(t, "identity:\n  issuer: "+issuer+"\n"), "identity.issuer must be", issuer)
+	}
+
+	t.Run("Environment", func(t *testing.T) {
+		cfg := loadWithEnv(t, "identity:\n  issuer: server\n", map[string]string{"DAGU_IDENTITY_ISSUER": "cloud"})
+		assert.Equal(t, IdentityIssuerCloud, cfg.Identity.Issuer)
+	})
+}
+
 func TestLoad_ConnectionsSwitch(t *testing.T) {
 	t.Run("OnByDefault", func(t *testing.T) {
 		assert.True(t, loadFromYAML(t, "# empty").ConnectionsEnabled)
