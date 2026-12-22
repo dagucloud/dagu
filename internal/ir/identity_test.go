@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 )
 
 const (
@@ -187,6 +188,12 @@ func TestIdentityUses(t *testing.T) {
 	warehouse := ir.Identity{Connection: "warehouse"}
 	dag := &ir.DAG{
 		Identities: []ir.Identity{shared},
+		Secrets: []secretref.Ref{
+			{Name: "OWN", Provider: "aws"},
+			{Name: "NAMED", Provider: "vault", Identity: "billing"},
+			{Name: "PROCESS", Provider: "aws", Identity: secretref.IdentityNone},
+			{Name: "OTHER", Provider: "gcp"},
+		},
 		Steps: []ir.Step{
 			{Name: "inherits", InheritsIdentity: true},
 			{Name: "names", Identities: []ir.Identity{own, warehouse}},
@@ -196,7 +203,8 @@ func TestIdentityUses(t *testing.T) {
 		HandlerOn: ir.HandlerOn{Failure: &ir.Step{Name: "onFailure", Identities: []ir.Identity{target("arn:aws:iam::111122223333:role/shared")}}},
 	}
 	assert.Equal(t, []ir.IdentityUse{
-		{Identity: shared, OfDAG: true, Steps: []string{"inherits", "onFailure"}},
+		{Identity: shared, OfDAG: true, Steps: []string{"inherits", "onFailure"}, Secrets: []string{"OWN"}},
+		{Identity: ir.Identity{Connection: "billing"}, Secrets: []string{"NAMED"}},
 		{Identity: own, Steps: []string{"names"}},
 		{Identity: warehouse, Steps: []string{"names", "body"}},
 	}, dag.IdentityUses())

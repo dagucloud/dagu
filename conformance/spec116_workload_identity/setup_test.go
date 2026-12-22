@@ -48,7 +48,8 @@ func TestSetupAPI(t *testing.T) {
 	dags := filepath.Join(home, "dags")
 	require.NoError(t, os.MkdirAll(dags, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(dags, "nightly.yaml"), []byte(
-		"identity: {aws: \"arn:aws:iam::111122223333:role/dagu-etl\"}\nsteps:\n  - id: load\n    run: \"true\"\n"), 0o600))
+		"identity: {aws: \"arn:aws:iam::111122223333:role/dagu-etl\"}\n"+
+			"secrets:\n  - {name: DB_PASSWORD, provider: aws, key: etl/db-password}\nsteps:\n  - id: load\n    run: \"true\"\n"), 0o600))
 	s.start(t)
 
 	status, answer := s.do(t, http.MethodPost, "/connections",
@@ -76,6 +77,7 @@ func TestSetupAPI(t *testing.T) {
 				Provider string          `json:"provider"`
 				Identity json.RawMessage `json:"identity"`
 				Steps    []string        `json:"steps"`
+				Secrets  []string        `json:"secrets"`
 			} `json:"identities"`
 		} `json:"dag"`
 	}
@@ -83,6 +85,7 @@ func TestSetupAPI(t *testing.T) {
 	require.Len(t, details.DAG.Identities, 1)
 	named := details.DAG.Identities[0]
 	assert.Equal(t, []string{"load"}, named.Steps)
+	assert.Equal(t, []string{"DB_PASSWORD"}, named.Secrets)
 	aws := s.setup(t, `{"dag": "nightly", "provider": "`+named.Provider+`", "identity": `+string(named.Identity)+`}`)
 	assert.Equal(t, setup.Subject+":dag:nightly", aws.Subject)
 	require.NotNil(t, aws.CloudFormation)

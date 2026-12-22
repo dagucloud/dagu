@@ -239,6 +239,7 @@ func toDAGIdentities(dag *ir.DAG) *[]api.DAGIdentity {
 			Identity:   toConnectionIdentity(use.Identity.Target),
 			OfDag:      use.OfDAG,
 			Steps:      nonNil(use.Steps),
+			Secrets:    nonNil(use.Secrets),
 		}
 		if target := use.Identity.Target; target != nil {
 			identities[i].Provider = new(api.ConnectionProviderName(target.Provider))

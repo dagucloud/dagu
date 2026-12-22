@@ -81,15 +81,19 @@ func (d *DAG) identityConnections() []ConnectionRef {
 type IdentityUse struct {
 	Identity Identity
 	// OfDAG reports whether the DAG itself names the identity, rather than
-	// only steps of it.
+	// only steps or secrets of it.
 	OfDAG bool
 	// Steps are the names of the steps and handlers that get the identity,
 	// in the order they are written.
 	Steps []string
+	// Secrets are the names of the secrets that are read with the identity,
+	// for as far as the DAG tells: which secrets get a connection of the DAG
+	// depends on the connection's provider.
+	Secrets []string
 }
 
-// IdentityUses returns every identity that the DAG, a step, or a handler
-// names, each once: those of the DAG first, then in the order of the steps.
+// IdentityUses returns every identity that the DAG, a secret, a step, or a
+// handler names, each once and in this order.
 func (d *DAG) IdentityUses() []IdentityUse {
 	var uses []IdentityUse
 	use := func(identity Identity) *IdentityUse {
@@ -103,6 +107,12 @@ func (d *DAG) IdentityUses() []IdentityUse {
 	for _, identity := range d.Identities {
 		use(identity).OfDAG = true
 	}
+	for _, secret := range d.Secrets {
+		if identity, ok := d.identityOf(secret); ok {
+			u := use(identity)
+			u.Secrets = append(u.Secrets, secret.Name)
+		}
+	}
 	d.walkSteps(func(step *Step) {
 		for _, identity := range d.IdentitiesOf(*step) {
 			u := use(identity)
@@ -110,4 +120,23 @@ func (d *DAG) IdentityUses() []IdentityUse {
 		}
 	})
 	return uses
+}
+
+// identityOf returns the identity that secret names, or else the target that
+// the DAG has for the secret's provider.
+func (d *DAG) identityOf(secret secretref.Ref) (Identity, bool) {
+	switch secret.Identity {
+	case secretref.IdentityNone:
+		return Identity{}, false
+	case "":
+		i := slices.IndexFunc(d.Identities, func(own Identity) bool {
+			return own.Target != nil && string(own.Target.Provider) == secret.Provider
+		})
+		if i < 0 {
+			return Identity{}, false
+		}
+		return d.Identities[i], true
+	default:
+		return Identity{Connection: secret.Identity}, true
+	}
 }

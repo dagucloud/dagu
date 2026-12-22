@@ -11321,10 +11321,12 @@ export interface components {
             connection?: string;
             provider?: components["schemas"]["ConnectionProviderName"];
             identity?: components["schemas"]["ConnectionIdentity"];
-            /** @description Whether the DAG itself names the identity, rather than only steps of it */
+            /** @description Whether the DAG itself names the identity, rather than only steps or secrets of it */
             ofDag: boolean;
             /** @description The names of the steps and handlers that get the identity */
             steps: string[];
+            /** @description The names of the secrets that are read with the identity. A secret that gets a connection of the DAG by its provider is not among them */
+            secrets: string[];
         };
         /** @description Request body for changing password */
         ChangePasswordRequest: {

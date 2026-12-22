@@ -70,7 +70,7 @@ export function DAGIdentities({
 }
 
 function IdentityItem({
-  identity: { connection, provider, identity, ofDag, steps },
+  identity: { connection, provider, identity, ofDag, steps, secrets },
   fileName,
   workspace,
 }: {
@@ -110,6 +110,11 @@ function IdentityItem({
               ? ts('Steps: {steps}', { steps: steps.join(', ') })
               : ts('No step gets it.')}
           </span>
+          {secrets.length > 0 && (
+            <span className="block break-words text-xs text-muted-foreground">
+              {ts('Secrets: {secrets}', { secrets: secrets.join(', ') })}
+            </span>
+          )}
         </span>
       </button>
       {open && (

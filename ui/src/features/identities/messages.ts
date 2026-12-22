@@ -7,6 +7,7 @@ import { defineMessages } from '@/features/workflow-workspace/messages/define';
 export const identityMessages = defineMessages({
   en: {
     Identities: 'Identities',
+    'Secrets: {secrets}': 'Secrets: {secrets}',
     'Steps: {steps}': 'Steps: {steps}',
     'No step gets it.': 'No step gets it.',
     'Open the connection': 'Open the connection',
@@ -124,6 +125,7 @@ export const identityMessages = defineMessages({
   },
   'zh-CN': {
     Identities: '身份',
+    'Secrets: {secrets}': '密钥：{secrets}',
     'Steps: {steps}': '步骤：{steps}',
     'No step gets it.': '没有步骤获得它。',
     'Open the connection': '打开连接',
@@ -240,6 +242,7 @@ export const identityMessages = defineMessages({
   },
   ja: {
     Identities: 'アイデンティティ',
+    'Secrets: {secrets}': 'シークレット: {secrets}',
     'Steps: {steps}': 'ステップ: {steps}',
     'No step gets it.': 'これを受け取るステップはありません。',
     'Open the connection': '接続を開く',
@@ -356,6 +359,7 @@ export const identityMessages = defineMessages({
   },
   de: {
     Identities: 'Identitäten',
+    'Secrets: {secrets}': 'Geheimnisse: {secrets}',
     'Steps: {steps}': 'Schritte: {steps}',
     'No step gets it.': 'Kein Schritt erhält sie.',
     'Open the connection': 'Verbindung öffnen',
@@ -474,6 +478,7 @@ export const identityMessages = defineMessages({
   },
   fr: {
     Identities: 'Identités',
+    'Secrets: {secrets}': 'Secrets\u00a0: {secrets}',
     'Steps: {steps}': 'Étapes\u00a0: {steps}',
     'No step gets it.': 'Aucune étape ne la reçoit.',
     'Open the connection': 'Ouvrir la connexion',

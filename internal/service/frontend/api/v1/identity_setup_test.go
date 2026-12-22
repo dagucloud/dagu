@@ -109,7 +109,7 @@ handler_on:
 	assert.Equal(t, []string{"dump", "onFailure"}, identities[0].Steps)
 	assert.Equal(t, new(setupVault), identities[1].Identity.Address)
 	assert.Equal(t, []string{"load"}, identities[1].Steps)
-	assert.Equal(t, api.DAGIdentity{Connection: new("warehouse"), Steps: []string{"notify"}}, identities[2])
+	assert.Equal(t, api.DAGIdentity{Connection: new("warehouse"), Steps: []string{"notify"}, Secrets: []string{}}, identities[2])
 
 	serverID := admin.status(t).ServerId
 	namespace := "server:" + serverID + ":namespace:ops"

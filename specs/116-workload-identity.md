@@ -906,7 +906,9 @@ above in the workspace or the namespace, as reading a connection does.
 - A setup for Google Cloud or Vault creates the server's first key. No setup
   pins the issuer.
 - The details of a DAG list, in `identities`, each identity that the DAG, a
-  step, or a handler names, with the names of the steps that get it.
+  step, a handler, or a secret names, with the names of the steps that get it
+  and of the secrets read with it. A secret that gets a connection of the DAG
+  by its provider is not named there.
 
 #### Values
 

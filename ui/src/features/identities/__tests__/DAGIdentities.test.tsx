@@ -51,12 +51,18 @@ const dag = {
   name: 'nightly',
   labels: ['workspace=ops'],
   identities: [
-    { connection: 'warehouse', ofDag: true, steps: ['extract', 'onFailure'] },
+    {
+      connection: 'warehouse',
+      ofDag: true,
+      steps: ['extract', 'onFailure'],
+      secrets: ['DB_PASSWORD'],
+    },
     {
       provider: ConnectionProviderName.vault,
       identity: VAULT,
       ofDag: false,
       steps: ['load'],
+      secrets: [],
     },
   ],
 } as DAG;
@@ -101,6 +107,7 @@ describe('DAGIdentities', () => {
     const items = screen.getAllByRole('listitem');
     expect(items).toHaveLength(2);
     expect(items[0]).toHaveTextContent('Steps: extract, onFailure');
+    expect(items[0]).toHaveTextContent('Secrets: DB_PASSWORD');
     expect(items[0]).toHaveTextContent('DAG default');
     expect(items[1]).toHaveTextContent('Steps: load');
     expect(items[1]).not.toHaveTextContent('DAG default');
