@@ -1,0 +1,311 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package agentturn_test
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/agentturn"
+)
+
+const (
+	// turnEnv holds the turnProcess that the test binary runs in place of
+	// the tests.
+	turnEnv = "AGENTTURN_TEST_TURN"
+	// idleEnv makes the test binary wait until its stdin ends, as a CLI that
+	// runs.
+	idleEnv = "AGENTTURN_TEST_IDLE"
+
+	session = "8c3b2f0e-55c4-5d0c-9a3e-0f6f1b1f7a10"
+	other   = "11111111-2222-4333-8444-555555555555"
+)
+
+func TestMain(m *testing.M) {
+	if os.Getenv(idleEnv) != "" {
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		return
+	}
+	if data := os.Getenv(turnEnv); data != "" {
+		if err := runTurn([]byte(data)); err != nil {
+			fmt.Println(err)
+			os.Exit(1)
+		}
+		return
+	}
+	// No test reads the user's own folders of a CLI.
+	home, err := os.MkdirTemp("", "agentturn-home-")
+	if err != nil {
+		panic(err)
+	}
+	for _, key := range []string{"HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "CODEX_HOME"} {
+		_ = os.Setenv(key, home)
+	}
+	code := m.Run()
+	_ = os.RemoveAll(home)
+	os.Exit(code)
+}
+
+// turnProcess is a turn that a process of its own runs until it is killed.
+type turnProcess struct {
+	DataDir string
+	Files   agentturn.Files
+	// Placed are the paths of the files that the turn and its CLI write.
+	Placed []string
+	// CLI is the process ID of the CLI, or 0.
+	CLI int
+}
+
+func runTurn(data []byte) error {
+	var p turnProcess
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	turn, err := agentturn.NewJournal(p.DataDir).Begin(context.Background(), p.Files)
+	if err != nil {
+		return err
+	}
+	for _, path := range p.Placed {
+		if err := writeFile(path); err != nil {
+			return err
+		}
+	}
+	if p.CLI != 0 {
+		if err := turn.Started(p.CLI); err != nil {
+			return err
+		}
+	}
+	fmt.Println("placed")
+	_, err = io.Copy(io.Discard, os.Stdin)
+	return err
+}
+
+func writeFile(path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte("secret\n"), 0o600)
+}
+
+// startSelf starts the test binary with env, and returns its stdout and the
+// func that kills it.
+func startSelf(t *testing.T, env string) (cmd *exec.Cmd, stdout *bufio.Reader, kill func()) {
+	t.Helper()
+	cmd = exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(), env)
+	// The pipe stays open until the process ends.
+	_, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	out, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	killed := false
+	kill = func() {
+		if !killed {
+			killed = true
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	}
+	t.Cleanup(kill)
+	return cmd, bufio.NewReader(out), kill
+}
+
+// start runs p until it has placed its files, and returns the func that
+// kills its process.
+func (p turnProcess) start(t *testing.T) (kill func()) {
+	t.Helper()
+	data, err := json.Marshal(p)
+	require.NoError(t, err)
+	_, stdout, kill := startSelf(t, turnEnv+"="+string(data))
+	line, err := stdout.ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "placed", strings.TrimSpace(line))
+	return kill
+}
+
+// claudeTurn returns a turn of claude in the config directory config.
+func claudeTurn(t *testing.T, config string) turnProcess {
+	t.Helper()
+	dir := filepath.Join(config, "projects", "-work")
+	return turnProcess{
+		DataDir: t.TempDir(),
+		Files:   agentturn.Files{CLI: "claude", Conversation: session, Dir: dir, StateDir: config},
+		Placed: []string{
+			filepath.Join(dir, session+".jsonl"),
+			filepath.Join(dir, session, "subagents", "a.jsonl"),
+			filepath.Join(config, "file-history", session, "x"),
+		},
+	}
+}
+
+func sweep(t *testing.T, dataDir string) {
+	t.Helper()
+	require.NoError(t, agentturn.NewJournal(dataDir).Sweep(t.Context()))
+}
+
+// entries returns the paths of the entries of the journal in dataDir.
+func entries(t *testing.T, dataDir string) []string {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(dataDir, "*", "*.json"))
+	require.NoError(t, err)
+	return paths
+}
+
+// A sweep of another process leaves the files of a live turn, and once the
+// process of the turn is killed, removes those files alone.
+func TestSweepKilledTurn(t *testing.T) {
+	t.Parallel()
+	config := t.TempDir()
+	turn := claudeTurn(t, config)
+	mine := []string{
+		filepath.Join(turn.Files.Dir, other+".jsonl"),
+		filepath.Join(config, "file-history", other, "x"),
+		filepath.Join(config, "settings.json"),
+	}
+	for _, path := range mine {
+		require.NoError(t, writeFile(path))
+	}
+	kill := turn.start(t)
+
+	sweep(t, turn.DataDir)
+	for _, path := range turn.Placed {
+		assert.FileExists(t, path, "the turn runs")
+	}
+
+	kill()
+	sweep(t, turn.DataDir)
+	assert.NoFileExists(t, turn.Placed[0])
+	assert.NoDirExists(t, filepath.Join(turn.Files.Dir, session))
+	assert.NoDirExists(t, filepath.Join(config, "file-history", session))
+	for _, path := range mine {
+		assert.FileExists(t, path)
+	}
+	assert.Empty(t, entries(t, turn.DataDir))
+}
+
+// The next turn removes the files of a dead turn of another conversation,
+// with the folders that the dead turn made.
+func TestBeginSweeps(t *testing.T) {
+	t.Parallel()
+	config := t.TempDir()
+	dead := claudeTurn(t, config)
+	dead.start(t)()
+
+	next, err := agentturn.NewJournal(dead.DataDir).Begin(t.Context(), agentturn.Files{
+		CLI: "claude", Conversation: other, Dir: filepath.Join(t.TempDir(), "projects"),
+	})
+	require.NoError(t, err)
+	assert.NoDirExists(t, filepath.Join(config, "projects"))
+	require.NoError(t, next.End(t.Context()))
+	assert.Empty(t, entries(t, dead.DataDir))
+}
+
+// The first turn of a CLI that chooses the ID of its conversation leaves its
+// files in the private folder of the attempt, which goes whole.
+func TestSweepAttemptDir(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	attempt := filepath.Join(tmp, "dagu-codex-1")
+	dir := filepath.Join(attempt, "sessions")
+	turn := turnProcess{
+		DataDir: t.TempDir(),
+		Files:   agentturn.Files{CLI: "codex", Dir: dir, AttemptDir: attempt},
+		Placed:  []string{filepath.Join(dir, "2026", "12", "20", "rollout-2026-12-20T10-00-00-"+other+".jsonl")},
+	}
+	mine := filepath.Join(tmp, "dagu-codex-2", "sessions", "keep.jsonl")
+	require.NoError(t, writeFile(mine))
+	turn.start(t)()
+
+	sweep(t, turn.DataDir)
+	assert.NoDirExists(t, attempt)
+	assert.FileExists(t, mine)
+	assert.Empty(t, entries(t, turn.DataDir))
+}
+
+// A link that replaced a recorded folder is not followed. The entry stays,
+// so the files go once the folder is back.
+func TestSweepLinkedFolder(t *testing.T) {
+	t.Parallel()
+	turn := claudeTurn(t, t.TempDir())
+	turn.start(t)()
+	outside := filepath.Join(t.TempDir(), "outside")
+	require.NoError(t, os.Rename(turn.Files.Dir, outside))
+	if err := os.Symlink(outside, turn.Files.Dir); err != nil {
+		t.Skip("this host makes no links: ", err)
+	}
+
+	require.Error(t, agentturn.NewJournal(turn.DataDir).Sweep(t.Context()))
+	assert.FileExists(t, filepath.Join(outside, session+".jsonl"))
+
+	require.NoError(t, os.Remove(turn.Files.Dir))
+	require.NoError(t, os.Rename(outside, turn.Files.Dir))
+	sweep(t, turn.DataDir)
+	assert.NoFileExists(t, turn.Placed[0])
+	assert.Empty(t, entries(t, turn.DataDir))
+}
+
+// The files of a dead turn stay while its CLI still runs. They then go with
+// no file of a live turn of the same conversation, which has the same names.
+func TestSweepRunningCLI(t *testing.T) {
+	t.Parallel()
+	cli, _, killCLI := startSelf(t, idleEnv+"=1")
+	turn := claudeTurn(t, t.TempDir())
+	turn.CLI = cli.Process.Pid
+	turn.start(t)()
+
+	sweep(t, turn.DataDir)
+	assert.FileExists(t, turn.Placed[0], "the CLI runs")
+
+	live, err := agentturn.NewJournal(turn.DataDir).Begin(t.Context(), turn.Files)
+	require.NoError(t, err)
+	assert.NoFileExists(t, turn.Placed[0], "a turn starts with no file of the conversation")
+	require.NoError(t, writeFile(turn.Placed[0]))
+	killCLI()
+	sweep(t, turn.DataDir)
+	assert.FileExists(t, turn.Placed[0], "the turn runs")
+
+	require.NoError(t, live.End(t.Context()))
+	assert.NoFileExists(t, turn.Placed[0])
+	sweep(t, turn.DataDir)
+	assert.Empty(t, entries(t, turn.DataDir))
+}
+
+// Hosts that share a data directory may not share the folders of the CLI:
+// only a host that sees the files of a dead turn drops its entry.
+func TestSweepOtherHost(t *testing.T) {
+	t.Parallel()
+	turn := claudeTurn(t, t.TempDir())
+	turn.start(t)()
+	paths := entries(t, turn.DataDir)
+	require.Len(t, paths, 1)
+	host, err := os.Hostname()
+	require.NoError(t, err)
+	data, err := os.ReadFile(paths[0])
+	require.NoError(t, err)
+	moved := strings.Replace(string(data), fmt.Sprintf("%q", host), `"other-host"`, 1)
+	require.NotEqual(t, string(data), moved)
+	require.NoError(t, os.WriteFile(paths[0], []byte(moved), 0o600))
+
+	config := turn.Files.StateDir
+	require.NoError(t, os.Rename(config, config+"-away"))
+	sweep(t, turn.DataDir)
+	assert.Equal(t, paths, entries(t, turn.DataDir))
+
+	require.NoError(t, os.Rename(config+"-away", config))
+	sweep(t, turn.DataDir)
+	assert.NoFileExists(t, turn.Placed[0])
+	assert.Empty(t, entries(t, turn.DataDir))
+}

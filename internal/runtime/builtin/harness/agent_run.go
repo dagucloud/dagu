@@ -741,7 +741,7 @@ func (a *agentHarness) runCLI(ctx context.Context, at *agentAttempt) (exitCode i
 			return 0, nil, fmt.Errorf("harness: failed to create working directory: %w", err)
 		}
 	}
-	if err := a.placeTurn(ctx, at.turn, cmd); err != nil {
+	if err := a.placeTurn(ctx, at.turn, at.files, cmd); err != nil {
 		a.mu.Unlock()
 		return 0, nil, err
 	}
@@ -751,6 +751,7 @@ func (a *agentHarness) runCLI(ctx context.Context, at *agentAttempt) (exitCode i
 		return 0, nil, err
 	}
 	a.process = process
+	at.turn.started(process.PID())
 	if guard := resourcelimit.FromContext(ctx); guard != nil {
 		if err := guard.AssignProcess(process.PID()); err != nil {
 			logger.Warn(ctx, "Resource limits requested but process assignment failed", tag.Error(err))

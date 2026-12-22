@@ -215,6 +215,9 @@ func setUpStepIn(t *testing.T, base context.Context, name string, step ir.Step, 
 		t.Skip("the fake CLI is a shell script")
 	}
 	cli := testCLIs[name]
+	cfg := *config.GetConfig(base)
+	cfg.Paths.DataDir = t.TempDir()
+	base = config.WithConfig(base, &cfg)
 	run := &cliRun{out: t.TempDir(), keys: make(chan string, 8)}
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := r.Header.Get("X-Api-Key")

@@ -638,7 +638,7 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 			return nil, fmt.Errorf("harness: failed to create working directory: %w", err)
 		}
 	}
-	if err := e.placeTurn(ctx, turn, cmd); err != nil {
+	if err := e.placeTurn(ctx, turn, at.files, cmd); err != nil {
 		e.exitCode = 1
 		_ = cleanupStdoutSpool(stdout)
 		e.mu.Unlock()
@@ -1093,6 +1093,7 @@ func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, cmd *exec.Cmd,
 		return nil, formatProcessFailure(err, tw.Tail(), "")
 	}
 	e.process = process
+	turn.started(process.PID())
 	provisioning := e.skillCancel != nil
 	if guard := resourcelimit.FromContext(ctx); guard != nil {
 		if err := guard.AssignProcess(process.PID()); err != nil {
