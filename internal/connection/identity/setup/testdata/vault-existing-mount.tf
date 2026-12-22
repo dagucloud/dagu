@@ -1,0 +1,27 @@
+# The role trusts one sub of one Dagu server. A new role gets no policy but
+# the default one. Add token_policies separately.
+#
+# The auth mount serves this server alone.
+#
+# Configure the Vault provider without a namespace, and leave VAULT_NAMESPACE
+# unset. Otherwise this setup lands below that namespace, where the DAG does
+# not log in.
+#
+# Add the setup of another sub as a file of its own. Removing a block from
+# this file destroys what it made.
+#
+# Check first that the mount has no role of this name. Terraform takes over a
+# role that exists: the role keeps its policies, and trusts this sub instead of
+# its own.
+
+resource "vault_jwt_auth_backend_role" "dagu_dagu_19404fed" {
+  backend         = "jwt"
+  role_name       = "dagu"
+  role_type       = "jwt"
+  bound_audiences = ["vault"]
+  bound_subject   = "server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34"
+  bound_claims = {
+    iss = "https://dagu.osaka.example.com:8443/oidc"
+  }
+  user_claim = "sub"
+}

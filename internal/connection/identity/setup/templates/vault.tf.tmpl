@@ -1,0 +1,41 @@
+{{tfNotes .LocalSteps "The role trusts one sub of one Dagu server. A new role gets no policy but the default one. Add token_policies separately." "The auth mount serves this server alone." "Configure the Vault provider without a namespace, and leave VAULT_NAMESPACE unset. Otherwise this setup lands below that namespace, where the DAG does not log in."}}
+{{- if .ProviderExists}}
+#
+# Check first that the mount has no role of this name. Terraform takes over a
+# role that exists: the role keeps its policies, and trusts this sub instead of
+# its own.
+{{- else}}
+#
+# This document holds the keys that the server publishes now. After a key
+# rotation, use a new one.
+
+resource "vault_jwt_auth_backend" {{hcl .TerraformName}} {
+{{- if .Namespace}}
+  namespace          = {{hcl .Namespace}}
+{{- end}}
+  path               = {{hcl .Mount}}
+  type               = "jwt"
+  bound_issuer       = {{hcl .Issuer}}
+  jwt_supported_algs = [{{hcl (index .Config.JWTSupportedAlgs 0)}}]
+  jwt_validation_pubkeys = [
+{{- range .Config.JWTValidationPubKeys}}
+    {{hcl .}},
+{{- end}}
+  ]
+}
+{{- end}}
+
+resource "vault_jwt_auth_backend_role" {{hcl .TerraformName}} {
+{{- if .Namespace}}
+  namespace       = {{hcl .Namespace}}
+{{- end}}
+  backend         = {{if .ProviderExists}}{{hcl .Mount}}{{else}}vault_jwt_auth_backend.{{.TerraformName}}.path{{end}}
+  role_name       = {{hcl .Role}}
+  role_type       = {{hcl .RoleConfig.RoleType}}
+  bound_audiences = [{{hcl .Audience}}]
+  bound_subject   = {{hcl .Subject}}
+  bound_claims = {
+    iss = {{hcl .Issuer}}
+  }
+  user_claim = {{hcl .RoleConfig.UserClaim}}
+}
