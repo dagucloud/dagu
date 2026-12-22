@@ -166,7 +166,7 @@ func TestIssuerSet(t *testing.T) {
 
 	unlicensed := s.identity("issuer", "set", "cloud", "--yes")
 	unlicensed.ExpectNonZeroExitCode()
-	unlicensed.ExpectStderrContains("no license")
+	unlicensed.ExpectStderrContains("Dagu Cloud")
 
 	s.identity("issuer", "set", otherIssuer, "--yes").ExpectExitCode(0)
 	s.identity("export", "--out", dir).ExpectExitCode(0)
