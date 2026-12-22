@@ -30,8 +30,8 @@ Workflow authors can validate SQL action inputs before connecting to a database.
 
 ## Errors
 
-Missing query or import configuration fails validation with a diagnostic naming
-the field. A missing DSN fails before a database connection is attempted.
+Missing query, import, or DSN configuration fails validation with a diagnostic
+naming the field.
 
 A `with` field the action does not define fails `dagu validate`; the error
 names the field and, when a defined field is a likely misspelling of it,

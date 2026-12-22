@@ -33,8 +33,8 @@ Workflow authors can query local data and import a small file without a server.
 
 ## Errors
 
-Missing query or import configuration fails validation. A missing DSN fails
-before execution accesses a database. Diagnostics identify the missing field.
+Missing query, import, or DSN configuration fails validation. Diagnostics
+identify the missing field.
 
 A `with` field the action does not define fails `dagu validate`; the error
 names the field and, when a defined field is a likely misspelling of it,

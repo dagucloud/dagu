@@ -90,6 +90,7 @@ const STARTER: Record<string, Record<string, unknown>> = {
     llm: LLM,
   },
   'computer.run': { do: [{ wait: '1s' }] },
+  'container.run': { image: 'alpine' },
   'dag.enqueue': { dag: 'child-workflow' },
   'dag.run': { dag: 'child-workflow' },
   'data.convert': { from: 'json', to: 'yaml', input: '{}' },
@@ -105,6 +106,7 @@ const STARTER: Record<string, Record<string, unknown>> = {
     state: 'TODO',
     questions: { ok: { type: 'noul', instructions: 'Is it fine?' } },
   },
+  'docker.run': { image: 'alpine' },
   exec: { command: 'echo', args: ['TODO'] },
   'a2a.get_task': {
     agent_url: 'https://agent.example.com',
@@ -138,7 +140,7 @@ const STARTER: Record<string, Record<string, unknown>> = {
     dsn: 'postgres://localhost/db',
     import: { input_file: 'data.csv', table: 'my_table' },
   },
-  'postgres.query': { query: 'SELECT 1' },
+  'postgres.query': { dsn: 'postgres://localhost/db', query: 'SELECT 1' },
   // The routes need a target step: the add operation creates it.
   'router.route': { value: 'ok', routes: {} },
   'sftp.download': { source: 'a.txt', destination: 'b.txt' },
@@ -147,7 +149,7 @@ const STARTER: Record<string, Record<string, unknown>> = {
     dsn: 'file:data.db',
     import: { input_file: 'data.csv', table: 'my_table' },
   },
-  'sqlite.query': { query: 'SELECT 1' },
+  'sqlite.query': { dsn: 'file:data.db', query: 'SELECT 1' },
   'ssh.run': { command: 'echo "TODO"' },
   'state.delete': { key: 'TODO' },
   'state.diff': { key: 'TODO', value: 'TODO' },

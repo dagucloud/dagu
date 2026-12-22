@@ -698,8 +698,7 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	errs = append(errs, checkHarnessConnections(ctx, result)...)
 
 	// Validate executor config against registered schema
-	// Only validate when config has actual values (not just initialized as empty map)
-	if len(result.ExecutorConfig.Config) > 0 {
+	if len(result.ExecutorConfig.Config) > 0 || emptyConfigFails(ctx, result) {
 		if err := registry.ValidateExecutorConfig(result.ExecutorConfig.Type, result.ExecutorConfig.Config); err != nil {
 			errs = append(errs, wrapTransformError(s.executorConfigFieldName(), err))
 		}
@@ -721,6 +720,23 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	}
 
 	return result, nil
+}
+
+// emptyConfigFails reports whether a step without executor config can only
+// fail, and only the config schema tells. Other executors take their settings
+// from elsewhere, as ssh does from the DAG, or validate the step themselves.
+func emptyConfigFails(ctx stepBuildContext, step *ir.Step) bool {
+	switch step.ExecutorConfig.Type {
+	case "postgres", "sqlite":
+		return true
+	case "docker", "container":
+		// The step runs in the container of the step or the DAG. A base
+		// config's handler can run in that of the DAG that inherits it.
+		return step.Container == nil && (ctx.dag == nil || ctx.dag.Container == nil) &&
+			!ctx.opts.Has(buildFlagBaseDefinition)
+	default:
+		return false
+	}
 }
 
 // validateStdoutStderr checks that stdout and stderr don't point to the same file.

@@ -41,17 +41,17 @@ func TestSQLiteActions(t *testing.T) {
 func TestSQLiteConfig(t *testing.T) {
 	t.Parallel()
 
-	for _, tc := range []struct{ file, command, field string }{
-		{"missing_query.yaml", "validate", "with.query"},
-		{"missing_import.yaml", "validate", "with.import"},
-		{"unknown_field.yaml", "validate", `unexpected additional properties ["output_formats"]; did you mean "output_format" instead of "output_formats"?`},
-		{"missing_dsn.yaml", "start", "dsn"},
+	for _, tc := range []struct{ file, field string }{
+		{"missing_query.yaml", "with.query"},
+		{"missing_import.yaml", "with.import"},
+		{"unknown_field.yaml", `unexpected additional properties ["output_formats"]; did you mean "output_format" instead of "output_formats"?`},
+		{"missing_dsn.yaml", "dsn"},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			t.Parallel()
 
 			dagu := harness.NewRunner(t)
-			result := dagu.Run(tc.command, tc.file)
+			result := dagu.Run("validate", tc.file)
 			result.ExpectNonZeroExitCode()
 			result.ExpectStderrContains(tc.field)
 		})

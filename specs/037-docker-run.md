@@ -24,7 +24,9 @@ workloads against a daemon.
 - `with.image` selects an image for a new container.
 - `with.container_name` can select an existing container. When supplied with
   `with.image`, it names the new container.
-- At least one target is required.
+- At least one target is required, unless the step sets no other `with` field
+  than `command` and the step or the DAG has a `container`. The step then runs
+  in that container.
 - `with.exec` requires `with.container_name`.
 - `with.command` accepts the command shapes defined by
   [Spec 014: Step Run Command](014-step-run-command.md).
@@ -36,8 +38,10 @@ workloads against a daemon.
 
 ## Errors
 
-Missing target configuration fails validation or execution before a container
-starts. The diagnostic identifies the missing target or required configuration.
+Missing target configuration fails validation. The diagnostic identifies the
+missing target. In a base config, a handler without a target loads, since it can
+run in the `container` of the DAG that inherits it, and fails when it runs
+without one.
 Exec options without a container name fail validation with a diagnostic naming
 `container_name`.
 
