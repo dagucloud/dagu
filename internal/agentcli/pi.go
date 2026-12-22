@@ -235,7 +235,7 @@ func piCommand(in Input) (Command, error) {
 	if err != nil {
 		return Command{}, err
 	}
-	args := []string{"--mode", "json", "--no-session", "--offline", "--no-prompt-templates", "--no-extensions"}
+	args := append(slices.Clone(in.Args), "--mode", "json", "--no-session", "--offline", "--no-prompt-templates", "--no-extensions")
 	args = append(args, in.MCP.Args...)
 	args = append(args, in.Attempt.Args...)
 	args = append(args, piHarness.Flags(in.Attempt.Options)...)
