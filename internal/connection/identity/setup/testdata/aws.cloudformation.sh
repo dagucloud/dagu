@@ -1,5 +1,8 @@
 # Save the template as dagu-identity-aws.yaml in the working directory first.
 #
+# A failed creation leaves a stack in ROLLBACK_COMPLETE, which has no role.
+# Delete that stack before you run this again.
+#
 # The role trusts one sub of one Dagu server. It gets no permission. Attach
 # its policies separately.
 #

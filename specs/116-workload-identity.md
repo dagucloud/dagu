@@ -296,6 +296,9 @@ forms.
   `dagu-identity-aws.yaml` in the working directory, and waits until the stack
   is complete. It never updates a stack: when the role's stack exists, the
   script fails, and the role keeps its trust.
+- A failed creation leaves a stack in `ROLLBACK_COMPLETE`, which has no role
+  but keeps its name. The script tells the admin to delete that stack before
+  running it again.
 - The stack's name is `dagu-identity-<role>`. A character that a stack name
   does not take becomes `-`, and the name then ends with a hash of the role's
   name, so no two roles share a stack.

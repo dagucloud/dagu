@@ -69,6 +69,8 @@ func TestNoQuickCreateLink(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, got.CloudFormation.QuickCreateLink)
 		assert.Contains(t, got.CLI, "arn:aws-cn:iam::111122223333:oidc-provider/")
+		// The partition does not have the default region, so the AWS CLI's applies.
+		assert.NotContains(t, got.CloudFormation.CLI, "--region")
 	})
 }
 
