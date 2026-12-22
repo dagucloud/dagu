@@ -18,6 +18,12 @@ import (
 // google.subject.
 const googleSubjectLimit = 127
 
+// TrustBoundary states what a trust policy on a subject is worth while steps run
+// where the server keeps its signing key. A DAG chooses that host for its steps
+// with worker_selector: local, whatever the server's default is.
+const TrustBoundary = "While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. " +
+	"A condition on one DAG or one namespace binds them only when every run goes to workers."
+
 var (
 	// namespacePattern holds the names of namespaces and workspaces.
 	namespacePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
