@@ -618,6 +618,9 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 	cfg.NamespacesEnabled = l.v.GetBool(namespacesSwitchKey)
 	cfg.ConnectionsEnabled = l.v.GetBool(connectionsSwitchKey)
 	cfg.WorkloadIdentityEnabled = l.v.GetBool(workloadIdentitySwitchKey)
+	if def.Identity != nil {
+		cfg.Identity.Issuer = strings.TrimSpace(def.Identity.Issuer)
+	}
 	if err := l.loadSecretFiles(&def); err != nil {
 		return nil, err
 	}
@@ -651,6 +654,7 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 		}
 	}
 
+	l.loadServerURLs(&cfg, def)
 	l.loadCacheConfig(&cfg, def)
 	l.loadWebhooksConfig(&cfg, def)
 	l.loadConversationsConfig(&cfg, def)
@@ -1000,12 +1004,20 @@ func (l *ConfigLoader) loadServerConfig(cfg *Config, def Definition) {
 	l.loadServerDefaults(cfg, def)
 }
 
-// loadServerNotificationConfig loads the server settings that notification
-// delivery reads: the public URL their links use, and the permissions that
-// command channels need. The scheduler delivers notifications too, so it
-// loads them even when it runs without the server.
-func (l *ConfigLoader) loadServerNotificationConfig(cfg *Config, def Definition) {
+// loadServerURLs loads the URLs that a server's identity issuer follows from.
+// Every service needs them: the coordinator and a run's process sign identity
+// tokens too, and must name the issuer that the server names.
+func (l *ConfigLoader) loadServerURLs(cfg *Config, def Definition) {
 	cfg.Server.PublicURL = def.PublicURL
+	if def.License != nil {
+		cfg.License.CloudURL = def.License.CloudURL
+	}
+}
+
+// loadServerNotificationConfig loads the permissions that the command channels
+// of notifications need. The scheduler delivers notifications too, so it loads
+// them even when it runs without the server.
+func (l *ConfigLoader) loadServerNotificationConfig(cfg *Config, def Definition) {
 	cfg.Server.Permissions = map[Permission]bool{
 		PermissionWriteDAGs: true,
 		PermissionRunDAGs:   true,
@@ -2392,7 +2404,6 @@ func (l *ConfigLoader) loadLicenseConfig(cfg *Config, def Definition) {
 		return
 	}
 	cfg.License.Key = def.License.Key
-	cfg.License.CloudURL = def.License.CloudURL
 	cfg.License.ServerName = def.License.ServerName
 }
 
@@ -3160,6 +3171,9 @@ var envBindings = []envBinding{
 	{key: "license.key", env: "LICENSE_KEY", secret: true},
 	{key: "license.cloud_url", env: "LICENSE_CLOUD_URL"},
 	{key: "license.server_name", env: "LICENSE_SERVER_NAME"},
+
+	// Workload identity
+	{key: "identity.issuer", env: "IDENTITY_ISSUER"},
 
 	// Dagu Console
 	{key: "cloud.report", env: "CLOUD_REPORT"},

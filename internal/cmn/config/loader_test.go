@@ -1611,6 +1611,40 @@ func TestLoad_WorkloadIdentitySwitch(t *testing.T) {
 	})
 }
 
+func TestLoad_IdentityIssuer(t *testing.T) {
+	assert.Empty(t, loadFromYAML(t, "# empty").Identity.Issuer)
+	for _, issuer := range []string{"cloud", "server", "https://keys", "https://keys.example.com/", "https://example-keys.s3.amazonaws.com/dagu/osaka"} {
+		assert.Equal(t, issuer, loadFromYAML(t, "identity:\n  issuer: "+issuer+"\n").Identity.Issuer)
+	}
+	for _, issuer := range []string{
+		"Cloud", "http://keys.example.com", "keys.example.com", "https://",
+		"https://keys.example.com?a=b", "'https://keys.example.com#a'", "https://user@keys.example.com", "https://keys.example.com/%zz",
+	} {
+		assert.ErrorContains(t, loadWithErrorFromYAML(t, "identity:\n  issuer: "+issuer+"\n"), "identity.issuer must be", issuer)
+	}
+
+	t.Run("Environment", func(t *testing.T) {
+		cfg := loadWithEnv(t, "identity:\n  issuer: server\n", map[string]string{"DAGU_IDENTITY_ISSUER": "cloud"})
+		assert.Equal(t, "cloud", cfg.Identity.Issuer)
+	})
+}
+
+// Every process of a server signs with one issuer, so each reads the settings
+// that give it.
+func TestLoad_IssuerURLsForEveryService(t *testing.T) {
+	configFile := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(configFile, []byte(`
+public_url: https://dagu.example.com/ops/
+license:
+  cloud_url: https://console.example.com
+`), 0600))
+	for service := range serviceRequirements {
+		cfg := testLoad(t, WithConfigFile(configFile), WithService(service))
+		assert.Equal(t, "https://dagu.example.com/ops", cfg.Server.PublicURL, "service %v", service)
+		assert.Equal(t, "https://console.example.com", cfg.License.CloudURL, "service %v", service)
+	}
+}
+
 func TestLoad_ConnectionsSwitch(t *testing.T) {
 	t.Run("OnByDefault", func(t *testing.T) {
 		assert.True(t, loadFromYAML(t, "# empty").ConnectionsEnabled)

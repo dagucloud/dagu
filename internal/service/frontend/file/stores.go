@@ -6,6 +6,7 @@ package file
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -28,6 +29,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/generic"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/google"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/mcpauth"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
 	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
 	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
@@ -176,6 +178,14 @@ func initStores(
 		stores.Audit = auditStore
 	}
 
+	if cfg.WorkloadIdentityEnabled {
+		publisher, err := newIdentityPublisher(ctx, server)
+		if err != nil {
+			return fmt.Errorf("failed to initialize workload identity: %w", err)
+		}
+		stores.Identity = publisher
+	}
+
 	stores.View = namespace.ViewStore()
 
 	hostKeyStore, err := namespace.HostKeyStore()
@@ -210,6 +220,20 @@ func initStores(
 	}
 
 	return nil
+}
+
+// newIdentityPublisher returns the publisher of the server's identity keys. It
+// logs a configured issuer that contradicts the pinned one, since every step
+// with an identity then fails.
+func newIdentityPublisher(ctx context.Context, server *persisfile.ServerStores) (*identity.Publisher, error) {
+	minter, err := server.IdentityMinter()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := minter.Issuer(ctx); errors.Is(err, identity.ErrIssuerMismatch) {
+		logger.Error(ctx, "Steps with an identity cannot run", tag.Error(err))
+	}
+	return identity.NewPublisher(minter), nil
 }
 
 func newWikiStore(cfg *config.Config) (*filewiki.Store, error) {
