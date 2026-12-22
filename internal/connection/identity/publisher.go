@@ -1,0 +1,180 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package identity
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+)
+
+// ActivationDelay is how long a next key is published before it may be
+// activated. A verifier that caches the server's documents has read the key by
+// then, so it accepts the first token that the key signs.
+const ActivationDelay = time.Hour
+
+const (
+	// publishedMaxAge is how long a Publisher answers from memory. Another
+	// process of the server can change what it read: the first token creates
+	// the key set and the pin, and a command moves the pin.
+	publishedMaxAge = time.Minute
+	// failedMaxAge is publishedMaxAge after a read that failed, as it does
+	// before the first token. A verifier asks for the keys right after it.
+	failedMaxAge = time.Second
+)
+
+// RotationStep is a change of the server's keys that an admin asks for.
+type RotationStep int
+
+const (
+	// AddNextKey publishes a new key, which does not sign yet.
+	AddNextKey RotationStep = iota
+	// ActivateNextKey makes the next key sign, once it was published for
+	// ActivationDelay, and retires the current one.
+	ActivateNextKey
+	// ReplaceKeys replaces every key with a new one at once, for a key that
+	// leaked. Tokens already signed stop verifying.
+	ReplaceKeys
+)
+
+// Publisher answers a running server's public documents and rotates its keys.
+// It reads the KeyStore at most once a minute, however often it is asked, and
+// at once after a rotation of its own. It is safe for concurrent use.
+type Publisher struct {
+	minter *Minter
+
+	mu     sync.Mutex
+	keys   remembered[KeySet]
+	issuer remembered[string]
+}
+
+// NewPublisher returns the publisher of the keys that minter signs with.
+func NewPublisher(minter *Minter) *Publisher {
+	return &Publisher{minter: minter}
+}
+
+// JWKS returns the published keys. It fails with ErrNoKeySet before the
+// server's first token.
+func (p *Publisher) JWKS(ctx context.Context) (JWKS, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	keys, err := p.keys.get(func() (KeySet, error) { return p.minter.store.Keys(ctx) })
+	if err != nil {
+		return JWKS{}, err
+	}
+	return keys.JWKS(time.Now()), nil
+}
+
+// Discovery returns the discovery document of the server's issuer. It fails as
+// Minter.Issuer does.
+func (p *Publisher) Discovery(ctx context.Context) (Discovery, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	issuer, err := p.issuer.get(func() (string, error) { return p.minter.Issuer(ctx) })
+	if err != nil {
+		return Discovery{}, err
+	}
+	return NewDiscovery(issuer), nil
+}
+
+// Rotate changes the server's keys by step. It fails with ErrRotationRefused
+// when the key set does not allow the step, and with ErrNoKeySet before the
+// server's first token.
+func (p *Publisher) Rotate(ctx context.Context, step RotationStep) error {
+	_, err := p.minter.store.UpdateKeys(ctx, func(set KeySet) (KeySet, error) {
+		now := time.Now()
+		switch step {
+		case AddNextKey:
+			return set.AddNext(now)
+		case ActivateNextKey:
+			return set.ActivateNext(now, ActivationDelay)
+		case ReplaceKeys:
+			return set.ReplaceCurrent(now)
+		}
+		return nil, fmt.Errorf("unknown step %d of a key rotation", step)
+	})
+	if err != nil {
+		return err
+	}
+	// The next request reads the store, so of rotations at the same time the
+	// last one is published.
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.keys.readAgain = time.Time{}
+	return nil
+}
+
+// Status is the state of a server's identity.
+type Status struct {
+	ServerID string
+	// Issuer is the pinned issuer or, while none is pinned, the one that the
+	// next token pins. It is empty when the settings give none.
+	Issuer string
+	// IssuerSource is who publishes the keys at Issuer, as
+	// Server.IssuerSource tells.
+	IssuerSource string
+	IssuerPinned bool
+	// Keys are the published keys, oldest first. There are none before the
+	// first token.
+	Keys KeySet
+	// Err is why the server cannot sign a token, or nil when it can.
+	Err error
+}
+
+// Status reads the state of the server's identity from the KeyStore.
+func (p *Publisher) Status(ctx context.Context) Status {
+	store, server := p.minter.store, p.minter.server
+	status := Status{ServerID: server.ID}
+	pinned, issuerErr := store.Issuer(ctx)
+	if issuerErr == nil {
+		status.Issuer, issuerErr = server.ChooseIssuer(ctx, pinned)
+	}
+	if pinned != "" {
+		// A setting that contradicts the pin does not move it.
+		status.Issuer, status.IssuerPinned = pinned, true
+	}
+	if status.Issuer != "" {
+		status.IssuerSource = server.IssuerSource(status.Issuer)
+	}
+	keys, keysErr := store.Keys(ctx)
+	if errors.Is(keysErr, ErrNoKeySet) {
+		// The next token creates it.
+		keysErr = nil
+	}
+	status.Keys = keys.Published(time.Now())
+	status.Err = errors.Join(issuerErr, keysErr)
+	return status
+}
+
+// remembered holds the last answer of a read that is repeated once the answer
+// is old.
+type remembered[T any] struct {
+	value T
+	err   error
+	// known reports that a read succeeded, which gave value.
+	known     bool
+	readAgain time.Time
+}
+
+// get returns the last answer, from read when it is old. A read that fails
+// after one that succeeded changes nothing, so verifiers keep finding the keys
+// while the storage fails.
+func (r *remembered[T]) get(read func() (T, error)) (T, error) {
+	now := time.Now()
+	if now.Before(r.readAgain) {
+		return r.value, r.err
+	}
+	value, err := read()
+	if err != nil {
+		r.readAgain = now.Add(failedMaxAge)
+		if !r.known {
+			r.err = err
+		}
+		return r.value, r.err
+	}
+	r.value, r.err, r.known, r.readAgain = value, nil, true, now.Add(publishedMaxAge)
+	return value, nil
+}
