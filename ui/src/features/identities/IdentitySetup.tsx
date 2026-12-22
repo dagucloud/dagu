@@ -44,9 +44,11 @@ const FORM_LABELS: Record<Form, string> = {
 };
 
 /** What a provider holds before the setup, which only the admin knows. */
-type Existing = Pick<
-  IdentitySetupRequest,
-  'providerExists' | 'poolExists' | 'managedIdentity'
+type Existing = Partial<
+  Pick<
+    IdentitySetupRequest,
+    'providerExists' | 'poolExists' | 'managedIdentity'
+  >
 >;
 
 /** The questions about what exists, as keys of the static messages. */
