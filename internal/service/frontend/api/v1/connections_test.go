@@ -38,6 +38,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
 	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
@@ -484,6 +485,7 @@ func TestCreateConnectionValidation(t *testing.T) {
 
 type connectionsFixture struct {
 	api *apiv1.API
+	cfg *config.Config
 	// store is under the one that the API, the engine, and the broker
 	// write through, so a write to it reports no change, as a write of
 	// another process does not.
@@ -544,7 +546,7 @@ func newConnectionsFixtureWith(t *testing.T, readsModels bool, opts ...apiv1.API
 	require.NoError(t, err)
 
 	f = &connectionsFixture{
-		store: store, workspaces: workspaces, provider: &fakeGoogle{Provider: googleProvider},
+		cfg: cfg, store: store, workspaces: workspaces, provider: &fakeGoogle{Provider: googleProvider},
 		tokens: &failingTokens{Source: tokens}, audit: &recordingAuditStore{}, dataDir: dataDir,
 		states: &failingStates{Store: watched},
 	}
@@ -770,6 +772,12 @@ func TestConnectionAttention(t *testing.T) {
 		f.connect(t, c.ws, c.name)
 	}
 	f.createConnection(t, admin, "dev", "pending", app.Id)
+	// An identity connection signs in no account, so it is not counted.
+	_, err := f.store.Create(t.Context(), &connection.Connection{
+		Workspace: "dev", Name: "vendor-api", Provider: connection.ProviderOIDC, Grant: connection.GrantWorkloadIdentity,
+		Identity: &ir.IdentityTarget{Provider: ir.IdentityProviderOIDC, Audience: "https://api.example.com"},
+	})
+	require.NoError(t, err)
 	setStatus := func(ws, name string, status connection.TokenStatus) {
 		conn, err := f.store.Get(t.Context(), connection.Key{Workspace: ws, Name: name})
 		require.NoError(t, err)

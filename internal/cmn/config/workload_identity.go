@@ -15,32 +15,23 @@ const workloadIdentitySwitchKey = "experimental_workload_identity"
 
 // IdentityConfig holds the configuration of workload identities (Spec 116).
 type IdentityConfig struct {
-	// Issuer names who issues the tokens of runs: IdentityIssuerCloud,
-	// IdentityIssuerServer, or the HTTPS URL that publishes the server's
-	// keys. Empty leaves the choice to Dagu.
+	// Issuer names who issues the tokens of runs: "cloud" for Dagu Cloud,
+	// "server" for the server itself, or the HTTPS URL that publishes the
+	// server's keys. Empty leaves the choice to Dagu.
 	Issuer string
 }
 
-const (
-	// IdentityIssuerCloud is the issuer that Dagu Cloud hosts for a licensed
-	// server.
-	IdentityIssuerCloud = "cloud"
-	// IdentityIssuerServer is the server itself, at its public URL.
-	IdentityIssuerServer = "server"
-)
-
-// validateIdentity validates the workload identity configuration. An issuer
-// URL is compared as text in every trust policy, so it is refused, not
-// normalized, when it could be written in another way.
+// validateIdentity validates the workload identity configuration. Its errors
+// do not hold the issuer, which may hold a password.
 func (c *Config) validateIdentity() error {
-	switch c.Identity.Issuer {
-	case "", IdentityIssuerCloud, IdentityIssuerServer:
+	issuer := c.Identity.Issuer
+	switch issuer {
+	case "", "cloud", "server":
 		return nil
 	}
-	u, err := url.Parse(c.Identity.Issuer)
-	if err != nil || !strings.HasPrefix(c.Identity.Issuer, "https://") || u.Hostname() == "" ||
-		strings.ContainsAny(c.Identity.Issuer, "?#@ ") || strings.HasSuffix(c.Identity.Issuer, "/") {
-		return errors.New("identity.issuer must be cloud, server, or an HTTPS URL without a user name, query, fragment, or trailing slash")
+	u, err := url.Parse(issuer)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(issuer, "?#") {
+		return errors.New("identity.issuer must be cloud, server, or an HTTPS URL without user, query, and fragment")
 	}
 	return nil
 }

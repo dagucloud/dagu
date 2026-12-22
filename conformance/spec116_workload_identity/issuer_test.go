@@ -9,13 +9,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
-	"fmt"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,24 +28,19 @@ const (
 	otherIssuer  = "https://other.example.com"
 )
 
-// issuerServer is a dagu server's home with workload identity on, and the port
-// the server uses once started.
+// issuerServer is the home of a dagu server with workload identity on, and the
+// server once it is started.
 type issuerServer struct {
+	server
 	runner *harness.Runner
 	env    []string
-	port   int
 }
 
 func newIssuerServer(t *testing.T) *issuerServer {
 	t.Helper()
-	port := harness.FreePort(t)
 	return &issuerServer{
 		runner: harness.NewRunner(t),
-		port:   port,
-		env: []string{
-			"DAGU_HOME=" + t.TempDir(), "DAGU_AUTH_MODE=none", "DAGU_EXPERIMENTAL_WORKLOAD_IDENTITY=true",
-			"DAGU_HOST=127.0.0.1", fmt.Sprintf("DAGU_PORT=%d", port),
-		},
+		env:    []string{"DAGU_HOME=" + t.TempDir(), "DAGU_AUTH_MODE=none", "DAGU_EXPERIMENTAL_WORKLOAD_IDENTITY=true"},
 	}
 }
 
@@ -53,17 +48,13 @@ func (s *issuerServer) identity(args ...string) *harness.Result {
 	return s.runner.RunWithEnv(s.env, append([]string{"identity"}, args...)...)
 }
 
+// start starts the server, which later commands then call.
 func (s *issuerServer) start(t *testing.T) {
 	t.Helper()
-	t.Cleanup(s.runner.StartWithEnv(s.env, "server").Stop)
-	require.Eventually(t, func() bool {
-		resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/api/v1/health", s.port))
-		if err != nil {
-			return false
-		}
-		_ = resp.Body.Close()
-		return resp.StatusCode == http.StatusOK
-	}, harness.WaitTimeout(t), 100*time.Millisecond, "the server did not become healthy")
+	s.server = startServer(t, s.env...)
+	base, err := url.Parse(s.api)
+	require.NoError(t, err)
+	s.env = append(s.env, "DAGU_HOST="+base.Hostname(), "DAGU_PORT="+base.Port())
 }
 
 // publicKeys is a JWKS with every member of its keys.
@@ -82,7 +73,7 @@ func (k publicKeys) ids() []string {
 // servedKeys returns the kids of the JWKS that the server answers.
 func (s *issuerServer) servedKeys(t *testing.T) []string {
 	t.Helper()
-	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/oidc/jwks.json", s.port))
+	resp, err := http.Get(strings.TrimSuffix(s.api, "/api/v1") + "/oidc/jwks.json")
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusOK, resp.StatusCode)

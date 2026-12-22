@@ -7,12 +7,13 @@ Not implemented.
 The behavior is behind the undocumented switch
 `experimental_workload_identity`, off by default. With the switch off,
 `dagu identity` answers as a command that does not exist, and the paths of
-[Serving](#serving) and the [REST API](#rest-api) are not found.
+[Serving](#serving) and the [Identity API](#identity-api) are not found.
 Implemented so far, with the switch on:
 
 - [Issuer](#issuer), its [documents](#documents), and
   [Key Rotation](#key-rotation), without the upload to Dagu Cloud
-- [CLI](#cli) and [REST API](#rest-api). No step gets a token yet.
+- [CLI](#cli) and [Identity API](#identity-api)
+- [Identity Connections](#identity-connections). No step gets a token yet.
 
 Behavior lands in parts, tracked in #5443. Each part that implements a
 section of this spec updates this status and adds conformance tests for what
@@ -27,6 +28,7 @@ This spec defines:
 - the issuer, how it is chosen, and how it is pinned
 - the public documents by which verifiers learn the keys
 - the commands and the API by which an admin sees and changes these
+- the connections that hold the target of an identity, and what may use them
 
 This spec does not define:
 
@@ -46,6 +48,8 @@ or keys.
 - [RFC 043: Workload Identity](../rfcs/043-workload-identity.md) gives the
   design and its reasons.
 - [Spec 102](102-namespaces.md) defines namespaces and the library.
+- [Spec 107](107-connections.md) defines connections, their names, their
+  owners, and who may manage them.
 
 ## Terms
 
@@ -238,7 +242,7 @@ key only when the admin uploads it.
 
 | Command | Effect |
 | --- | --- |
-| `dagu identity show` | Shows the state that [`GET /identity`](#rest-api) returns |
+| `dagu identity show` | Shows the state that [`GET /identity`](#identity-api) returns |
 | `dagu identity export [--issuer <url>] --out <dir>` | Writes the public documents |
 | `dagu identity issuer set <cloud\|server\|url>` | Changes the pinned issuer |
 | `dagu identity rotate [--activate [--now]]` | [Rotates](#key-rotation) the keys |
@@ -277,7 +281,7 @@ key only when the admin uploads it.
 A command that asks to confirm changes nothing without a terminal, unless
 `--yes` is set.
 
-### REST API
+### Identity API
 
 Both endpoints need the admin role, and return the same state:
 
@@ -302,3 +306,64 @@ Both endpoints need the admin role, and return the same state:
   mint a token with any `sub`. A condition on one DAG or one namespace binds
   them only when every run goes to workers. It is always present, since a DAG
   can choose the server's host for its steps.
+
+### Identity Connections
+
+An identity connection is a connection of Spec 107 that names a target: who
+accepts this server's tokens, and with which settings. It holds no secret.
+
+- Its `provider` is `aws`, `gcp`, `azure`, `vault`, or `oidc`, and its `grant`
+  is `workload_identity`.
+- Its settings are in `identity`. The REST API names them as this table does:
+
+| Provider | Required | Optional | Default `scope` | Default `audience` |
+| --- | --- | --- | --- | --- |
+| `aws` | `roleArn` | `region` | `dag` | `sts.amazonaws.com` |
+| `gcp` | `poolProvider` | `serviceAccount`, `project` | `dag` | `https://iam.googleapis.com/` and `poolProvider` |
+| `azure` | `tenantId`, `clientId` | `authorityHost` | `namespace` | `api://AzureADTokenExchange` |
+| `vault` | `address`, `role` | `mount` (default `jwt`), `vaultNamespace`, `caCert` | `dag` | None: `audience` is required |
+| `oidc` | None | None | `dag` | None: `audience` is required |
+
+- Every provider takes `scope`, which is `dag`, `namespace`, or `server`, and
+  `audience`.
+- A setting other than `scope` that is an empty string counts as absent.
+- Values are literal. A value that holds a reference, such as `${ROLE}`, is
+  refused, as are a missing required setting, a malformed one, and one of
+  another provider.
+- `address` and `authorityHost` are HTTPS URLs without a user name, a query,
+  or a fragment. Tokens are sent to them, so plain HTTP is refused, also for a
+  loopback address.
+- `mount` and `tenantId` become part of a URL's path, so neither has a segment
+  of dots alone, such as `..`.
+- The connection has no app, services, scopes, bound hosts, or resource, and
+  `allow_token_export` is refused. No OAuth app has one of these providers.
+- It has no token state. Its status is `connected` from the start, and there
+  is nothing to sign in to or to reconnect.
+
+#### Use
+
+- Only the key `identity` may name an identity connection, and it may name no
+  other connection. A DAG that breaks either rule fails admission with an
+  error that names the connection.
+- `with.connection`, mail, the `connection` secret provider, `mcp_servers`, and
+  model steps refuse an identity connection.
+- No request returns a token for one. A worker that asks the coordinator for
+  its token is refused.
+- A run on a worker may use one whatever host its settings name: the host that
+  runs the step reaches the target.
+
+#### REST API
+
+- `POST /connections` takes `provider` and `identity`, and calls no provider.
+  `grant` may be left out.
+- A refused setting answers 400 with an error that names it as the request
+  does, such as `identity.roleArn`.
+- `PATCH /connections/{name}` takes `identity` alone and replaces the settings
+  as a whole. A setting that the request leaves out is removed.
+- Responses and audit entries show the settings as they were given. A setting
+  that is absent has its default.
+- `GET /connection-providers` lists, in `identityFields`, the settings of each
+  provider, which of them are required, and their defaults. A default that
+  depends on another setting holds that setting's name in angle brackets.
+- The roles are those of Spec 107. Creating or changing an identity connection
+  needs manager or above.
