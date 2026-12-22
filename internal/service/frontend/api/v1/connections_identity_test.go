@@ -16,6 +16,7 @@ import (
 
 	apigen "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/exchange"
@@ -71,11 +72,13 @@ func newProbedFixture(t *testing.T, sts *fakeSTS, setting string) *connectionsFi
 	t.Helper()
 	server := httptest.NewServer(sts)
 	t.Cleanup(server.Close)
-	return newIdentityFixture(t, apiv1.WithIdentityProber(&probe.Prober{
+	f := newIdentityFixture(t, apiv1.WithIdentityProber(&probe.Prober{
 		Keys:   &identitytest.KeyStore{},
 		Server: identity.Server{ID: identityServerID, IssuerSetting: setting},
 		Clouds: exchange.Client{Endpoints: exchange.Endpoints{AWSSTS: server.URL}},
 	}))
+	f.cfg.Server.Permissions = map[config.Permission]bool{config.PermissionRunDAGs: true}
+	return f
 }
 
 // test tests the connection target in the workspace ws.
@@ -424,5 +427,22 @@ func TestTestIdentityConnectionRefused(t *testing.T) {
 	f.cfg.WorkloadIdentityEnabled = false
 	_, err = f.test(opsManager(), "ops")
 	requireStatus(t, http.StatusBadRequest, err)
+	assert.Empty(t, sts.token)
+}
+
+// A test mints a token as a run does, so a server that lets nobody run a DAG
+// refuses it. Otherwise whoever sets a connection's host would get a token
+// there that no run could give them.
+func TestTestIdentityConnectionNeedsRun(t *testing.T) {
+	t.Parallel()
+	sts := &fakeSTS{}
+	f := newProbedFixture(t, sts, identityIssuer)
+	f.cfg.Server.Permissions[config.PermissionRunDAGs] = false
+	_, err := f.createIn(opsManager(), &apigen.CreateConnectionRequest{
+		Name: "target", Provider: new(apigen.CreateConnectionRequestProviderAws), Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN)},
+	})
+	require.NoError(t, err)
+	_, err = f.test(opsManager(), "ops")
+	requireForbidden(t, err)
 	assert.Empty(t, sts.token)
 }

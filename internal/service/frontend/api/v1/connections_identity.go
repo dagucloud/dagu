@@ -11,6 +11,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
@@ -142,6 +143,10 @@ func (a *API) updateIdentityConnection(ctx context.Context, conn *connection.Con
 func (a *API) testIdentityConnection(ctx context.Context, conn *connection.Connection) (api.TestConnectionResponseObject, error) {
 	if !a.workloadIdentityEnabled() || a.identityProber == nil {
 		return nil, errIdentityProvider(conn.Provider)
+	}
+	// The provider of a connection gets a token that is as good as a run's.
+	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
+		return nil, err
 	}
 	namespace := conn.Workspace
 	if namespace == secretpkg.GlobalWorkspace {

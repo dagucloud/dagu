@@ -439,8 +439,10 @@ Rules:
 - The endpoint answers 200 for a trade that fails. `services` has one result
   with an empty `service`, and `identity` has `issuer`, `subject`, `audience`,
   `trust`, `principal`, and `notes`.
-- Testing a connection needs developer or above, as in Spec 107. The test
-  sends a signed token to the `address` or the `authorityHost` of the
+- Testing a connection needs developer or above, as in Spec 107, and a server
+  whose `run_dags` permission is on, since the token is as good as a run's.
+  The endpoint answers 403 otherwise.
+- The test sends the token to the `address` or the `authorityHost` of the
   connection, which only a manager or above sets. No request names a target
   of its own.
 
