@@ -1,0 +1,5 @@
+identity:
+  oidc: https://api.example.com
+steps:
+  - id: mint
+    run: echo ran > ran.txt

@@ -8,7 +8,6 @@ import (
 	"errors"
 
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
-	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
@@ -42,7 +41,7 @@ func (a *agentHarness) runACPAgent(ctx context.Context, prompt string) error {
 	if err != nil {
 		return a.endAttempt(stepLog, executor.NewAgentError(ir.AgentKindError, 1, reasonStdout, err))
 	}
-	if failure := a.succeed(ctx, transcript, masking.NewValueMasker(runSecrets(ctx)), nil); failure != nil {
+	if failure := a.succeed(ctx, transcript, newStepMasker(ctx, runSecrets(ctx)), nil); failure != nil {
 		return a.endAttempt(stepLog, failure)
 	}
 	return nil

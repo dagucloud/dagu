@@ -93,8 +93,14 @@ func NewNode(step ir.Step, state NodeState) *Node {
 
 func NodeWithData(data NodeData) *Node { return &Node{Data: newSafeData(data)} }
 
+// NodeData returns a snapshot of the node for the run's records. A resolved
+// field of its step can hold a token of the step's identities, which is masked.
 func (n *Node) NodeData() NodeData {
-	return n.Data.Data()
+	data := n.Data.Data()
+	if len(data.State.Identities) > 0 {
+		data.Step = ir.MaskStep(data.Step, n.outputs.maskCaptured)
+	}
+	return data
 }
 
 // recordChatMessages stores the step's transcript, which the run persists and
@@ -954,7 +960,8 @@ func (n *Node) determineNodeStatus(cmd executor.Executor) error {
 	return nil
 }
 
-func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (context.Context, executor.Executor, error) {
+// beginExecution clears what an earlier execution of the node left.
+func (n *Node) beginExecution() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
@@ -971,6 +978,11 @@ func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (co
 
 	// The execution's output starts where the step's logs end now.
 	n.setExecutionStart(n.outputs.logSizes())
+}
+
+func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (context.Context, executor.Executor, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
 
 	var err error
 	ctx, err = n.setupStepOutputFile(ctx)

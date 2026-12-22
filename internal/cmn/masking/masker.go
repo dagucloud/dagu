@@ -108,6 +108,17 @@ func (m *Masker) Add(values ...string) {
 	}
 }
 
+// Remove makes m no longer mask values, in text masked after it returns.
+func (m *Masker) Remove(values ...string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := slices.DeleteFunc(slices.Clone(m.secrets), func(secret string) bool { return slices.Contains(values, secret) })
+	if len(kept) < len(m.secrets) {
+		m.secrets = kept
+		m.values.Store(newValueTrie(maskForms(m.secrets)))
+	}
+}
+
 // maskForms returns the distinct forms of values to mask: each as written
 // and as it appears inside a JSON string. Empty values are skipped.
 func maskForms(values []string) []string {
