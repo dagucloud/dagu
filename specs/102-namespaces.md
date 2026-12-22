@@ -547,6 +547,8 @@ Rules:
   the server's, so the child reads the same `config.yaml`.
 - `dagu server`, `dagu scheduler`, `dagu coordinator`, `dagu start-all`,
   and `dagu worker` serve every namespace and refuse `--namespace`.
+- `dagu sync` works on the default namespace's git sync only. When it
+  addresses another namespace, it fails and changes nothing.
 - `dagu ps` lists the runs in progress on the host: those of every namespace
   and of the library DAGs that run in each, with each run's namespace, and a
   library DAG's run marked as one. `--namespace` or `DAGU_NAMESPACE` narrows it

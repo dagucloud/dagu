@@ -96,7 +96,7 @@ func TestSyncConnectionsOff(t *testing.T) {
 		Auth: gitsync.AuthConfig{Type: gitsync.AuthTypeConnection, Connection: "github-acme"},
 	}))
 
-	ctx := &Context{Context: t.Context(), Config: cfg, serverStores: file.NewServerStores(cfg)}
+	ctx := &Context{Context: t.Context(), Config: cfg, serverStores: file.NewServerStores(cfg), namespace: defaultNamespace()}
 	_, err = newSyncService(ctx)
 	require.ErrorIs(t, err, connection.ErrDisabled)
 }
