@@ -117,8 +117,11 @@ describe('DAGRunOutputs', () => {
     expect(rows()).toEqual([['a', '1']]);
   });
 
-  it('says No outputs available for outputs that do not exist', () => {
-    answer({ error: { code: 'not_found', message: 'not found' } });
+  it.each([
+    ['do not exist', undefined],
+    ['no longer exist', outputs({ a: '1' })],
+  ])('says No outputs available for outputs that %s', (_, data) => {
+    answer({ data, error: { code: 'not_found', message: 'not found' } });
     renderOutputs();
 
     expect(screen.getByText('No outputs available')).toBeInTheDocument();
@@ -141,10 +144,11 @@ describe('DAGRunOutputs', () => {
     expect(mutate).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the outputs when a later read fails', () => {
+  it('keeps the outputs below the error when a later read fails', () => {
     answer({ data: outputs({ a: '1' }), error: { message: 'timeout' } });
     renderOutputs();
 
+    expect(screen.getByRole('alert')).toHaveTextContent('timeout');
     expect(rows()).toEqual([['a', '1']]);
   });
 

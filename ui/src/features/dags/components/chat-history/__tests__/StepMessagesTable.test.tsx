@@ -165,6 +165,22 @@ describe('StepMessagesTable', () => {
     expect(mutate).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the messages of an earlier read below the error', () => {
+    useQueryMock.mockImplementation((_path, init) => ({
+      data: init
+        ? { messages: [{ role: 'assistant', content: 'the reply' }] }
+        : undefined,
+      error: init ? { message: 'timeout' } : undefined,
+      isLoading: false,
+      mutate: vi.fn(),
+    }));
+
+    renderTable();
+
+    expect(screen.getByRole('alert')).toHaveTextContent('timeout');
+    expect(screen.getByText('the reply')).toBeInTheDocument();
+  });
+
   it('shows messages that do not exist as empty', () => {
     useQueryMock.mockImplementation((_path, init) => ({
       error: init ? { code: 'not_found', message: 'not found' } : undefined,

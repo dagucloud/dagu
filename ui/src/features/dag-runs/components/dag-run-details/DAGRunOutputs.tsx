@@ -149,12 +149,11 @@ function DAGRunOutputs({
 
   const outputCount = Object.keys(data?.outputs ?? {}).length;
   const failure = readFailure(error);
-  if (failure && outputCount === 0) {
-    return (
-      <div className={messageClass}>
-        <InlineLoadError error={failure} onRetry={() => void mutate()} />
-      </div>
-    );
+  const loadError = failure ? (
+    <InlineLoadError error={failure} onRetry={() => void mutate()} />
+  ) : null;
+  if (loadError && outputCount === 0) {
+    return <div className={messageClass}>{loadError}</div>;
   }
 
   // Only show loading on initial load when no data exists
@@ -166,7 +165,8 @@ function DAGRunOutputs({
     );
   }
 
-  if (!data) {
+  // Outputs that no longer exist are empty, whatever an earlier read found.
+  if (!data || (error && !failure)) {
     return (
       <div className={messageClass}>
         <I18nText text={'No outputs available'} />
@@ -187,6 +187,8 @@ function DAGRunOutputs({
 
   return (
     <div className="space-y-4">
+      {loadError}
+
       {/* Metadata Header */}
       {!bare && (
         <div className="bg-surface border border-border rounded-lg p-4">

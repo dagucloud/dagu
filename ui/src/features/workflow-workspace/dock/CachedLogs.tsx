@@ -200,9 +200,7 @@ function CachedStepLines({
   if ([out, err].some((read) => read.isLoading && !read.error)) {
     return <CachedNote>{ts('Loading...')}</CachedNote>;
   }
-  const failed = [out, err].filter(
-    (read) => !read.data && readFailure(read.error)
-  );
+  const failed = [out, err].filter((read) => readFailure(read.error));
   // A source run that the server dropped (a test run expires) has no log.
   if (out.error && err.error && failed.length === 0) {
     return (

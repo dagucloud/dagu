@@ -73,12 +73,14 @@ function StreamedReply({ dagRun, stepName }: TurnOutputProps) {
     stepName,
     dagRun,
   });
-  if (data?.content) {
-    return (
-      <Markdown content={data.content} className="text-base" imagesAsLinks />
-    );
-  }
-  return error ? <InlineLoadError error={error} onRetry={retry} /> : null;
+  return (
+    <>
+      {data?.content && (
+        <Markdown content={data.content} className="text-base" imagesAsLinks />
+      )}
+      {!!error && <InlineLoadError error={error} onRetry={retry} />}
+    </>
+  );
 }
 
 /** The log of an agent's turn, which is read only while it is open. */

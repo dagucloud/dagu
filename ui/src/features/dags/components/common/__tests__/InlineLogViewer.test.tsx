@@ -149,12 +149,13 @@ describe('InlineLogViewer after a failed read', () => {
     expect(log.mutate).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the lines of an earlier read', () => {
+  // The lines can come from a read made while the step still ran.
+  it('keeps the lines of an earlier read below the error', () => {
     log.polled = { ...POLLED, error: failure };
     renderLog();
 
     expect(screen.getByText('polled line')).toBeVisible();
-    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent('permission denied');
   });
 
   it('shows a log that does not exist yet as empty', () => {

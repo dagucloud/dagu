@@ -151,11 +151,12 @@ function LogLines({ data, isLoading, error, retry }: LogRead) {
 
   return (
     <div className="bg-muted rounded overflow-hidden border border-border">
-      {error && lines.length === 0 ? (
-        <div className="px-3 py-4">
+      {!!error && (
+        <div className="px-3 py-2">
           <InlineLoadError error={error} onRetry={retry} />
         </div>
-      ) : isLoading && !data ? (
+      )}
+      {error && lines.length === 0 ? null : isLoading && !data ? (
         <div className="text-muted-foreground text-xs py-4 px-3">
           <I18nText text={'Loading logs...'} />
         </div>

@@ -89,13 +89,12 @@ export function StepMessagesTable(source: StepMessagesSource) {
     });
   };
 
-  if (error && messages.length === 0) {
-    return (
-      <div className="p-2">
-        <InlineLoadError error={error} onRetry={retry} />
-      </div>
-    );
-  }
+  const loadError = error ? (
+    <div className="p-2">
+      <InlineLoadError error={error} onRetry={retry} />
+    </div>
+  ) : null;
+  if (loadError && messages.length === 0) return loadError;
 
   if (isLoading && messages.length === 0) {
     return (
@@ -116,6 +115,7 @@ export function StepMessagesTable(source: StepMessagesSource) {
 
   return (
     <div className="border rounded bg-card">
+      {loadError}
       {/* Tool definitions section */}
       {toolDefinitions.length > 0 && (
         <div className="border-b">
