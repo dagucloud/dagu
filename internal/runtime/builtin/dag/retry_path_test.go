@@ -45,7 +45,7 @@ func TestParallelAttemptRetryScheduling(t *testing.T) {
 				dag := &ir.DAG{Name: "root", WorkingDir: dir, Steps: []ir.Step{fanout}, LocalDAGs: map[string]*ir.DAG{"child": child}}
 				plan, err := runtime.NewPlan(dag.Steps...)
 				require.NoError(t, err)
-				children := &delayedChildResults{results: make(chan ir.RunStatus)}
+				children := &delayedChildResults{results: make(chan ir.RunStatus), loseResult: make(chan struct{})}
 				ctx = runtime.NewContext(executor.WithSubWorkflowRunner(ctx, children), dag, "root-run", "", runtime.WithRootDAGRun(ir.NewDAGRunRef("root", "root-run")))
 				checks := 0
 				var runner *runtime.Runner
@@ -118,19 +118,18 @@ func TestParallelAttemptRetryScheduling(t *testing.T) {
 						synctest.Wait()
 						require.Equal(t, []string{target, sibling}, children.started)
 						require.NoError(t, os.Remove(blocked))
-					} else {
-						children.loseResult = true
 					}
 					require.NoError(t, retry("original"))
+					if mode == "lost result" {
+						children.loseResult <- struct{}{}
+					}
 					synctest.Wait()
 					require.Equal(t, []string{target, sibling, target}, children.started)
 					if mode == "lost result" {
 						require.ErrorContains(t, retry("original"), "no matching failed attempt")
-						children.loseResult = false
 					} else {
 						children.results <- ir.RunStatus{Status: ir.Succeeded, AttemptID: "new"}
 					}
-					time.Sleep(2 * time.Second)
 					children.results <- ir.RunStatus{Status: ir.Succeeded}
 					require.NoError(t, <-done)
 					require.Equal(t, []string{target, sibling, target, sibling}, children.started)
@@ -227,18 +226,17 @@ type delayedChildResults struct {
 	active, peak int
 	request      executor.SubWorkflowRetryRequest
 	attempt      string
-	loseResult   bool
+	loseResult   chan struct{}
 }
 
 func (r *delayedChildResults) Run(ctx context.Context, req executor.SubWorkflowRequest) (*ir.RunStatus, error) {
 	r.started = append(r.started, req.RunID)
-	if r.loseResult {
-		return nil, syscall.EIO
-	}
 	r.active++
 	r.peak = max(r.peak, r.active)
 	defer func() { r.active-- }()
 	select {
+	case <-r.loseResult:
+		return nil, syscall.EIO
 	case result := <-r.results:
 		if result.AttemptID != "" {
 			r.attempt = result.AttemptID
