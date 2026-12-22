@@ -200,6 +200,17 @@ A client picks its transport from the first row that matches:
   built-in TLS presents none and sends the peer token.
 - A worker's run processes use the worker's transport and credential.
 
+#### Local Coordinator
+
+- `start-all`, and each run it launches, connects to the coordinator of that
+  `start-all` at the address the coordinator listens on, on loopback when it
+  listens on all interfaces. The host need not resolve the address the
+  coordinator advertises.
+- When that address does not accept a connection, the client connects to the
+  advertised address.
+- Everything else follows the advertised address: the service registry
+  entry, workers, and the name TLS verifies.
+
 #### Built-in TLS Sources
 
 - An invite worker without a worker certificate verifies the coordinator
