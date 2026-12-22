@@ -165,7 +165,7 @@ func (s *Service) Send(ctx context.Context, target Target, message string, by Ac
 		audit:   AuditMessage,
 		details: map[string]any{"message_bytes": len(message)},
 		check: func(node *ir.Node) error {
-			if err := dagrun.CheckChatAction(node); err != nil {
+			if err := dagrun.CheckChatSend(node); err != nil {
 				return err
 			}
 			return dagrun.CheckChatMessage(message)
@@ -182,7 +182,7 @@ func (s *Service) Send(ctx context.Context, target Target, message string, by Ac
 func (s *Service) End(ctx context.Context, target Target, by Actor) (Result, error) {
 	return s.apply(ctx, target, action{
 		audit:     AuditEnd,
-		check:     dagrun.CheckChatAction,
+		check:     dagrun.CheckChatEnd,
 		whenReady: true,
 		apply: func(node *ir.Node) error {
 			return dagrun.EndChat(node, by.Name, by.ID, s.now())

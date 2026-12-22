@@ -86,6 +86,25 @@ func TestEnd(t *testing.T) {
 	}
 }
 
+// A message sent while the approval gate of an ended chat waits resumes the
+// run for the turn that answers it.
+func TestSendAtGate(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.writeRun(t, rootRef, ir.DAGRunRef{}, chatNodes(&ir.ApprovalConfig{}))
+	target := chatstep.Target{Root: rootRef, Step: planStep}
+	_, err := f.service.End(t.Context(), target, alice)
+	require.NoError(t, err)
+
+	result, err := f.service.Send(t.Context(), target, "One more change.", alice)
+	require.NoError(t, err)
+
+	assert.True(t, result.Resumed)
+	node := f.node(t, rootRef, ir.DAGRunRef{})
+	assert.Equal(t, ir.NodeNotStarted, node.Status)
+	assert.False(t, node.Chat.Ended())
+}
+
 // A message to a chat step of a sub DAG-run resumes the sub DAG-run, and
 // ending its chat resumes it with the runs that wait on it. Both are audited
 // as actions on a sub DAG-run.
@@ -150,7 +169,8 @@ func TestRefused(t *testing.T) {
 	t.Parallel()
 	running := chatNodes(nil)
 	running[0].Status = ir.NodeRunning
-	ended := chatNodes(&ir.ApprovalConfig{})
+	ended := chatNodes(nil)
+	ended[0].Status = ir.NodeSucceeded
 	ended[0].Chat = &ir.NodeChat{EndedAt: "2026-12-20T00:00:00Z"}
 	for _, tc := range []struct {
 		name    string
