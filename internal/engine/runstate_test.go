@@ -289,12 +289,12 @@ steps:
 	defer stopWait()
 	_, err = run.Wait(waitCtx)
 	if waitCtx.Err() != nil {
-		// Wait for the run to release its materialization locks before
-		// testing removes the working directory.
+		// Let the run release its materialization locks before TempDir
+		// cleanup removes the engine home that holds them.
 		cancel()
-		drain, stopDrain := context.WithTimeout(context.Background(), 30*time.Second)
+		drainCtx, stopDrain := context.WithTimeout(context.Background(), 30*time.Second)
 		defer stopDrain()
-		_, _ = run.Wait(drain)
+		_, _ = run.Wait(drainCtx)
 	}
 	require.NoError(t, err)
 }
