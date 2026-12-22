@@ -80,6 +80,10 @@ func TestMain(m *testing.M) {
 	registry.RegisterExecutorCapabilities("mail", registry.ExecutorCapabilities{Command: true})
 	// log: no command support
 	registry.RegisterExecutorCapabilities("log", registry.ExecutorCapabilities{})
+	// template: supports script and takes a path input
+	registry.RegisterExecutorCapabilities("template", registry.ExecutorCapabilities{
+		Script: true, PathInputs: []string{"output"},
+	})
 	// outputs: supports write command
 	registry.RegisterExecutorCapabilities("outputs", registry.ExecutorCapabilities{Command: true})
 	// state: supports operation commands only
