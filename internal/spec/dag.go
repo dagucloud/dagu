@@ -1424,7 +1424,9 @@ func (s *dagBuildState) buildActionGraph() {
 // composes them with those inherited from base config.
 func (s *dagBuildState) buildHandlersAndSteps(defs *defaults) {
 	if handlerOn, err := buildHandlers(s.ctx, s.spec, s.result, defs); err != nil {
-		s.errs = append(s.errs, ir.NewValidationError("handlers", nil, err))
+		for _, e := range splitLocated(err) {
+			s.errs = append(s.errs, ir.NewValidationError("handlers", nil, e))
+		}
 	} else {
 		s.ownHandlers = handlerOn
 		composed, err := composeHandlerOn(s.result.HandlerOn, handlerOn)
@@ -4202,7 +4204,8 @@ func validateHarnessProviderConfig(defs ir.HarnessDefinitions, cfg map[string]an
 	}
 	provider := agentcli.Resolve(providerName, defs)
 	if provider.Definition == nil && provider.CLI == nil {
-		return fmt.Errorf("harness: unknown provider %q", providerName)
+		known := append(agentcli.Names(), sortedKeys(defs)...)
+		return suggest(fmt.Errorf("unknown provider %q", providerName), providerName, known)
 	}
 	return provider.ArgsError(cfg)
 }
@@ -4314,12 +4317,13 @@ func buildHandlers(ctx buildContext, d *dag, result *ir.DAG, defs *defaults) (ir
 			return nil, nil
 		}
 		rawHandler := d.rawHandler(name)
+		location := builtStepLocation(rawHandler, 0, name.String())
 		if err := validateHarnessPromptCommand(buildCtx, rawHandler); err != nil {
-			return nil, err
+			return nil, locateStep(location, "handlers", rawHandler, err)
 		}
 		handler, err := buildStepFromSpec(buildCtx, 0, s, rawHandler, map[string]struct{}{}, defs, name.String())
 		if err != nil {
-			return nil, err
+			return nil, locateStep(location, "handlers", rawHandler, err)
 		}
 		if handler.HumanTask != nil {
 			return nil, fmt.Errorf("action human.task cannot be used in handler_on.%s", handlerFieldName(name))
@@ -4535,7 +4539,7 @@ func buildStepsFromArray(
 		for _, item := range group {
 			st, err := buildStepFromRaw(buildCtx, i, item, names, defs)
 			if err != nil {
-				return nil, err
+				return nil, locateStep(stepLocation(item, i), "steps", item, err)
 			}
 			if err := validateBuiltStepForDAG(result, st); err != nil {
 				return nil, err
@@ -4603,12 +4607,13 @@ func buildStepsFromMap(
 	var steps []ir.Step
 	for name, st := range stepsMap {
 		rawStep, _ := entries[name].(map[string]any)
+		location := builtStepLocation(rawStep, 0, name)
 		if err := validateHarnessPromptCommand(buildCtx, rawStep); err != nil {
-			return nil, err
+			return nil, locateStep(location, "steps", rawStep, err)
 		}
 		builtStep, err := buildStepFromSpec(buildCtx, 0, &st, rawStep, names, defs, name)
 		if err != nil {
-			return nil, err
+			return nil, locateStep(location, "steps", rawStep, err)
 		}
 		if err := validateBuiltStepForDAG(result, builtStep); err != nil {
 			return nil, err
@@ -4701,7 +4706,7 @@ func transformRouterSteps(steps []ir.Step) error {
 			for j, ref := range route.Targets {
 				target, ok := stepIndex[ref]
 				if !ok {
-					return ir.NewValidationError("routes", ref,
+					return unknownStepRef("routes", ref, steps, func(name string) bool { return name != routerName },
 						fmt.Errorf("router %q references non-existent step %q", routerName, ref))
 				}
 				route.Targets[j] = target.Name

@@ -300,6 +300,38 @@ func TestIssueAttribution(t *testing.T) {
 			want:   wantIssue{step: "b", stepPath: "steps[1]", field: "steps[1].with"},
 		},
 		{
+			name:   "mistyped key of a with",
+			source: "steps:\n  - name: a\n    command: echo\n  - name: b\n    action: http.request\n    with:\n      metod: GET\n      url: x\n",
+			count:  1,
+			want:   wantIssue{step: "b", stepPath: "steps[1]", field: "steps[1].with.metod"},
+		},
+		{
+			name:   "mistyped key of a foreach",
+			source: "steps:\n  - name: a\n    command: echo\n  - name: b\n    foreach: {itmes: [1]}\n",
+			count:  1,
+			want:   wantIssue{step: "b", stepPath: "steps[1]", field: "steps[1].foreach"},
+		},
+		{
+			name:   "mistyped key of a parallel",
+			source: "steps:\n  - name: a\n    command: echo\n  - name: b\n    action: dag.run\n    with: {dag: c}\n    parallel: {itms: [1]}\n",
+			count:  1,
+			want:   wantIssue{step: "b", stepPath: "steps[1]", field: "steps[1].parallel"},
+		},
+		{
+			// The second error has no value, so the step as written finds it.
+			name:   "each of two errors of a step",
+			source: "steps:\n  - name: a\n    command: echo\n  - name: b\n    command: echo\n    worker_selector: {gpu: \"true\"}\n    nodes: gpu\n",
+			count:  2,
+			issue:  1,
+			want:   wantIssue{step: "b", stepPath: "steps[1]", field: "steps[1].nodes"},
+		},
+		{
+			name:   "unknown action of a step beside one that has it too",
+			source: "steps:\n  - name: a\n    action: http.reqest\n  - name: b\n    action: http.reqest\n",
+			count:  1,
+			want:   wantIssue{step: "a", stepPath: "steps[0]", field: "steps[0].action"},
+		},
+		{
 			name: "input of a custom action",
 			source: "step_types:\n  greet:\n    type: command\n    input_schema:\n      type: object\n      additionalProperties: false\n" +
 				"      properties:\n        repeat:\n          type: integer\n    template:\n      command: echo hi\n" +

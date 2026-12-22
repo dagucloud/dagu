@@ -72,6 +72,21 @@ func TestValidate(t *testing.T) {
 			stderrParts: []string{`DAG: unknown field "unknown".`},
 		},
 		{
+			name:        "unknown action names the step and the close action",
+			file:        "unknown_action.yaml",
+			stderrParts: []string{`Step "fetch": unknown action "http.reqest". Did you mean "http.request"?`},
+		},
+		{
+			name:        "mistyped required key of with",
+			file:        "mistyped_with_key.yaml",
+			stderrParts: []string{`Step "fetch" with: unknown field "metod". Did you mean "method"?`},
+		},
+		{
+			name:        "unknown dependency suggests the close step",
+			file:        "unknown_dependency.yaml",
+			stderrParts: []string{`step deploy depends on non-existent step biuld. Did you mean "build"?`},
+		},
+		{
 			name:        "duplicate root key is forbidden",
 			file:        "duplicate_root_keys.yaml",
 			stderrParts: []string{"already defined"},
