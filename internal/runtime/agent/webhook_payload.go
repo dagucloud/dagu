@@ -60,73 +60,61 @@ func webhookPayload(params []string, paramsJSON string) (stepPayload, error) {
 	return result, nil
 }
 
-// paramsJSONEnvEntryLen is the length the params JSON takes as an environment
-// entry. The run context sets it under both names, so the longer one counts.
+// paramsJSONEnvEntryLen is the length of the longer of the environment
+// entries the run context sets the params JSON under.
 func paramsJSONEnvEntryLen(paramsJSON string) int {
-	key := runenv.EnvKeyDAGParamsJSON
-	if len(runenv.EnvKeyDAGParamsJSONCompat) > len(key) {
-		key = runenv.EnvKeyDAGParamsJSONCompat
-	}
-	return len(key+"=") + len(paramsJSON)
+	keyLen := max(len(runenv.EnvKeyDAGParamsJSON), len(runenv.EnvKeyDAGParamsJSONCompat))
+	return keyLen + len("=") + len(paramsJSON)
 }
 
-// withoutParam returns params JSON without name, or nil when it is not an
-// object holding name or an array with an object holding it.
+// withoutParam returns params JSON without name, or nil when name is in
+// neither the object it holds nor an object item of the array it holds.
 func withoutParam(paramsJSON, name string) *string {
-	trimmed := strings.TrimSpace(paramsJSON)
-	switch {
-	case strings.HasPrefix(trimmed, "{"):
-		var params map[string]json.RawMessage
-		if json.Unmarshal([]byte(trimmed), &params) != nil {
-			return nil
-		}
-		if _, ok := params[name]; !ok {
-			return nil
-		}
-		delete(params, name)
-		return marshalWithoutParam(params)
-	case strings.HasPrefix(trimmed, "["):
-		var items []json.RawMessage
-		if json.Unmarshal([]byte(trimmed), &items) != nil {
-			return nil
-		}
-		found := false
-		for i, item := range items {
-			var obj map[string]json.RawMessage
-			if json.Unmarshal(item, &obj) != nil {
-				continue
-			}
-			if _, ok := obj[name]; !ok {
-				continue
-			}
-			delete(obj, name)
-			data, err := json.Marshal(obj)
-			if err != nil {
-				return nil
-			}
-			items[i] = data
-			found = true
-		}
-		if !found {
-			return nil
-		}
-		data, err := json.Marshal(items)
-		if err != nil {
-			return nil
-		}
-		out := string(data)
-		return &out
+	data, ok := withoutKey([]byte(paramsJSON), name)
+	if !ok {
+		data, ok = itemsWithoutKey([]byte(paramsJSON), name)
 	}
-	return nil
-}
-
-func marshalWithoutParam(params map[string]json.RawMessage) *string {
-	data, err := json.Marshal(params)
-	if err != nil {
+	if !ok {
 		return nil
 	}
 	out := string(data)
 	return &out
+}
+
+// withoutKey returns the JSON object in data without key, and whether data
+// is an object holding key.
+func withoutKey(data []byte, key string) ([]byte, bool) {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(data, &obj) != nil {
+		return nil, false
+	}
+	if _, ok := obj[key]; !ok {
+		return nil, false
+	}
+	delete(obj, key)
+	out, err := json.Marshal(obj)
+	return out, err == nil
+}
+
+// itemsWithoutKey returns the JSON array in data with key removed from its
+// object items, and whether any of them held key.
+func itemsWithoutKey(data []byte, key string) ([]byte, bool) {
+	var items []json.RawMessage
+	if json.Unmarshal(data, &items) != nil {
+		return nil, false
+	}
+	found := false
+	for i, item := range items {
+		if trimmed, ok := withoutKey(item, key); ok {
+			items[i] = trimmed
+			found = true
+		}
+	}
+	if !found {
+		return nil, false
+	}
+	out, err := json.Marshal(items)
+	return out, err == nil
 }
 
 // maxEnvEntry bounds one NAME=VALUE environment entry: Linux refuses to start
