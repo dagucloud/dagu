@@ -658,6 +658,7 @@ func init() {
 			}
 		},
 		// Env vars are expanded on host before passing to container (default behavior)
+		ConfigWarnings: configWarnings,
 	}
 	executor.RegisterExecutor("docker", newDocker, nil, caps)
 	executor.RegisterExecutor("container", newDocker, nil, caps)

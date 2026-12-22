@@ -740,6 +740,9 @@ type dagBuildState struct {
 	// ownEnv counts the DAG's own env entries before base-config entries are
 	// composed in front of them.
 	ownEnv int
+	// ownHandlers holds the DAG's own handlers before those of the base config
+	// are composed under them.
+	ownHandlers ir.HandlerOn
 	// calendarWarnings reports calendars whose holidays run out soon.
 	calendarWarnings []string
 	// datesWarnings reports dates that no run of the DAG on its own can
@@ -1125,9 +1128,25 @@ func (s *dagBuildState) collectWarnings() {
 	s.result.BuildWarnings = append(s.result.BuildWarnings, s.datesWarnings...)
 	if !s.ctx.opts.Has(buildFlagOnlyMetadata) {
 		s.result.BuildWarnings = append(s.result.BuildWarnings, harnessWorkingDirWarnings(s.result)...)
-		s.result.BuildWarnings = append(s.result.BuildWarnings, executorConfigWarnings(s.result)...)
+		effective := s.effectiveDAG()
+		s.result.BuildWarnings = append(s.result.BuildWarnings, repeatPolicyWarnings(effective)...)
+		s.result.BuildWarnings = append(s.result.BuildWarnings, executorConfigWarnings(effective)...)
+		if s.ctx.opts.namesBaseConfig() {
+			s.result.BuildWarnings = append(s.result.BuildWarnings, missingConfigWarnings(effective)...)
+		}
 		s.result.BuildWarnings = append(s.result.BuildWarnings, modelOutputInRunWarnings(s.result)...)
 	}
+}
+
+// effectiveDAG returns the DAG as it runs. A local sub-DAG runs without the
+// handlers of the base config.
+func (s *dagBuildState) effectiveDAG() *ir.DAG {
+	if s.ctx.index == 0 {
+		return s.result
+	}
+	dag := *s.result
+	dag.HandlerOn = s.ownHandlers
+	return &dag
 }
 
 // harnessWorkingDirWarnings reports harness steps that leave the agent's
@@ -1222,6 +1241,48 @@ func harnessRunsRemotely(config map[string]any, defs ir.HarnessDefinitions) bool
 		}
 	}
 	return true
+}
+
+// repeatPolicyWarnings reports steps whose repeat policy never repeats them.
+// A handler can still get a repeat mode, or repeat: false, from the handler of
+// the base config.
+func repeatPolicyWarnings(dag *ir.DAG) []string {
+	var warnings []string
+	walkSteps(dag, func(step ir.Step, path string) {
+		if step.RepeatPolicyIgnored && !step.RepeatPolicyOff && step.RepeatPolicy.RepeatMode == "" {
+			warnings = append(warnings, fmt.Sprintf(
+				"DAG %q: step %q: repeat_policy has no repeat, condition, or exit_code, so the step does not repeat; "+
+					"set repeat to while or until", dag.Name, path))
+		}
+	})
+	return warnings
+}
+
+// missingConfigWarnings reports steps without the setting they cannot run
+// without: a SQL step has no DSN, or a docker step has no container and
+// neither it nor the DAG declares one.
+func missingConfigWarnings(dag *ir.DAG) []string {
+	var warnings []string
+	walkSteps(dag, func(step ir.Step, path string) {
+		if len(step.ExecutorConfig.Config) > 0 {
+			return // The config schema reports what is missing.
+		}
+		var missing string
+		switch step.ExecutorConfig.Type {
+		case "postgres", "sqlite":
+			missing = "with has no dsn"
+		case "docker", "container":
+			if step.Container != nil || dag.Container != nil {
+				return
+			}
+			missing = "with has no image or container_name, and neither the step nor the DAG has a container"
+		default:
+			return
+		}
+		warnings = append(warnings, fmt.Sprintf(
+			"DAG %q: step %q: %s, so the step fails when it runs", dag.Name, path, missing))
+	})
+	return warnings
 }
 
 // executorConfigWarnings returns the warnings each step's executor reports
@@ -1371,6 +1432,7 @@ func (s *dagBuildState) buildHandlersAndSteps(defs *defaults) {
 	if handlerOn, err := buildHandlers(s.ctx, s.spec, s.result, defs); err != nil {
 		s.errs = append(s.errs, ir.NewValidationError("handlers", nil, err))
 	} else {
+		s.ownHandlers = handlerOn
 		composed, err := composeHandlerOn(s.result.HandlerOn, handlerOn, s.spec.rawHandler)
 		if err != nil {
 			s.errs = append(s.errs, ir.NewValidationError("handlers", nil, err))
