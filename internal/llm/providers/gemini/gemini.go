@@ -297,7 +297,7 @@ func (p *Provider) processMessages(reqMessages []llm.Message) (*systemInstructio
 			// The response should be a map or the raw content
 			var response any = map[string]string{"result": m.Content}
 			// Try to parse as JSON
-			var jsonResponse map[string]any
+			var jsonResponse map[string]json.RawMessage
 			if err := json.Unmarshal([]byte(m.Content), &jsonResponse); err == nil && jsonResponse != nil {
 				response = jsonResponse
 			}

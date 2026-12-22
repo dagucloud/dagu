@@ -819,8 +819,8 @@ func TestStreamResponse_PromptBlocked(t *testing.T) {
 	assert.Equal(t, 12, got[0].Usage.PromptTokens)
 }
 
-// Integers beyond float64 precision, such as record IDs, must survive both
-// reading a tool call and sending it back in the history.
+// Integers beyond float64 precision, such as record IDs, must survive reading
+// a tool call and sending it and its result back in the history.
 func TestToolCallArguments_PreserveLargeIntegers(t *testing.T) {
 	t.Parallel()
 
@@ -847,13 +847,14 @@ func TestToolCallArguments_PreserveLargeIntegers(t *testing.T) {
 			ID: "call_0", Type: "function",
 			Function: llm.ToolCallFunction{Name: "get_order", Arguments: `{"order_id":9007199254740993}`},
 		}}},
-		llm.Message{Role: llm.RoleTool, ToolCallID: "call_0", Content: "shipped"},
+		llm.Message{Role: llm.RoleTool, ToolCallID: "call_0", Content: `{"parent_id":9007199254740995}`},
 	)
 	concrete, ok := provider.(*Provider)
 	require.True(t, ok)
 	body, err := concrete.buildRequestBody(req)
 	require.NoError(t, err)
 	assert.Contains(t, string(body), `"order_id":9007199254740993`)
+	assert.Contains(t, string(body), `"parent_id":9007199254740995`)
 }
 
 func TestToolCallsAndResponses_AvoidNullJSONObjects(t *testing.T) {
