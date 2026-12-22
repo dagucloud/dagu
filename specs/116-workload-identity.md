@@ -112,6 +112,10 @@ provider of a connection is not known when a DAG loads.
   defaults to `dag`, and to `namespace` for `azure`.
 - Every setting is a string, and it and every connection name is literal. A
   value reference is an error.
+- The key spells in snake case what the REST API, and so
+  [Files and Variables](#files-and-variables), spell in camel case:
+  `authority_host` is `authorityHost`, `vault_namespace` is `vaultNamespace`,
+  `ca_cert` is `caCert`, and `service_account` is `serviceAccount`.
 - `pool_provider` holds the number of the project, not its ID.
 - `authority_host` and `address` are HTTPS URLs without a user name, a query,
   or a fragment. HTTP is refused, also to a loopback address.
@@ -150,21 +154,34 @@ An `identity` replaces the whole `identity` of the layer before it, and never
 merges with it. The layers are the base config of the server, that of the
 namespace or workspace, and the DAG.
 
-A handler that a later layer also sets keeps its `identity`, `false`
-included, as long as it keeps its command. A layer that writes another
-command for the handler names an `identity` with it, or the handler gets the
-DAG's:
+A step that a later layer changes keeps its `identity`, `false` included, as
+long as it keeps its command. A layer that writes another command for the
+step names an `identity` with it, or the step gets the DAG's, if it inherits
+one:
 
-| Before | A later layer sets | The handler |
+| Before | A later layer sets | The step |
 | --- | --- | --- |
 | `identity: false`, `run: ./notify.sh` | `timeout_sec: 5` | gets none |
 | `identity: backup`, `run: ./notify.sh` | `timeout_sec: 5` | gets `backup` |
 | `identity: backup`, `run: ./notify.sh` | `run: ./report.sh` | gets the DAG's |
 | `identity: backup`, `run: ./notify.sh` | `identity: warehouse` | gets `warehouse` |
 
-A handler's command is its `run` or `action`, or a legacy key in place of
-them such as `command`. Between two base configs it is also `with.command`,
-`with.args`, `with.prompt`, and `with.prompt_files`.
+This holds for every step that a later layer can change:
+
+| Layers | Steps |
+| --- | --- |
+| Two base configs | A handler, a step of a `steps` map, and the `template` of an entry of `actions` or `step_types` |
+| The base config and the DAG | A handler |
+
+A list of steps, and so a `foreach` body, is replaced whole.
+
+A step's command is its `run` or `action`, or a legacy key in place of them
+such as `command` or `type`, which an entry of `step_types` holds beside its
+`template`. Between two base configs it is also `command`, `args`, `prompt`,
+and `prompt_files` under `with` or `config`.
+
+A name is not followed: a step that keeps `action: deploy` keeps its
+`identity` when a later layer changes what `deploy` runs.
 
 #### Workers
 

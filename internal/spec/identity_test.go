@@ -6,8 +6,10 @@ package spec_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -52,10 +54,30 @@ func writeBaseConfig(t *testing.T, yaml string) string {
 	return path
 }
 
-// connectionsOf returns the names of the connections that step gets.
-func connectionsOf(dag *ir.DAG, step ir.Step) []string {
+// baseLayers returns, for each way to load two layers of base config, the
+// options that load lower and upper. A DAG needs the label workspace=ops.
+func baseLayers(t *testing.T, lower, upper string) map[string][]spec.LoadOption {
+	t.Helper()
+	workspaces := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(workspaces, "ops"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(workspaces, "ops", workspace.BaseConfigFileName), []byte(upper), 0o600))
+	return map[string][]spec.LoadOption{
+		"two base configs": {spec.WithBaseConfigFallback(writeBaseConfig(t, lower), writeBaseConfig(t, upper))},
+		"base config and workspace base config": {
+			spec.WithBaseConfig(writeBaseConfig(t, lower)), spec.WithWorkspaceBaseConfigDir(workspaces),
+		},
+	}
+}
+
+// namesOf returns, for each identity that step gets, the name of its
+// connection or the provider of its target.
+func namesOf(dag *ir.DAG, step ir.Step) []string {
 	var names []string
 	for _, identity := range dag.IdentitiesOf(step) {
+		if identity.Target != nil {
+			names = append(names, string(identity.Target.Provider))
+			continue
+		}
 		names = append(names, identity.Connection)
 	}
 	return names
@@ -339,17 +361,17 @@ func TestIdentityBaseConfig(t *testing.T) {
 	load := func(yaml string) *ir.DAG { return loadIdentityDAG(t, yaml, spec.WithBaseConfig(base)) }
 
 	dag := load("steps:\n  - run: ls\n")
-	assert.Equal(t, []string{"base-aws", "base-gcp"}, connectionsOf(dag, dag.Steps[0]))
-	assert.Equal(t, []string{"base-aws", "base-gcp"}, connectionsOf(dag, *dag.HandlerOn.Failure))
-	assert.Equal(t, []string{"base-exit"}, connectionsOf(dag, *dag.HandlerOn.Exit))
+	assert.Equal(t, []string{"base-aws", "base-gcp"}, namesOf(dag, dag.Steps[0]))
+	assert.Equal(t, []string{"base-aws", "base-gcp"}, namesOf(dag, *dag.HandlerOn.Failure))
+	assert.Equal(t, []string{"base-exit"}, namesOf(dag, *dag.HandlerOn.Exit))
 
 	dag = load("identity: own\nsteps:\n  - run: ls\n")
-	assert.Equal(t, []string{"own"}, connectionsOf(dag, dag.Steps[0]))
-	assert.Equal(t, []string{"own"}, connectionsOf(dag, *dag.HandlerOn.Failure))
-	assert.Equal(t, []string{"base-exit"}, connectionsOf(dag, *dag.HandlerOn.Exit))
+	assert.Equal(t, []string{"own"}, namesOf(dag, dag.Steps[0]))
+	assert.Equal(t, []string{"own"}, namesOf(dag, *dag.HandlerOn.Failure))
+	assert.Equal(t, []string{"base-exit"}, namesOf(dag, *dag.HandlerOn.Exit))
 
 	dag = load("ssh: {user: a, host: example.com}\nsteps:\n  - run: ls\n")
-	assert.Empty(t, connectionsOf(dag, dag.Steps[0]))
+	assert.Empty(t, namesOf(dag, dag.Steps[0]))
 }
 
 // The identity of a handler stays with the command it was written for,
@@ -383,52 +405,175 @@ func TestIdentityHandlerLayers(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			dag := "identity: dag-level\nsteps:\n  - run: ls\n"
+			dag := "labels: [workspace=ops]\nidentity: dag-level\nsteps:\n  - run: ls\n"
 			lower, upper := "handler_on:\n  exit: "+tc.lower+"\n", "handler_on:\n  exit: "+tc.upper+"\n"
-			for name, load := range map[string]func() *ir.DAG{
-				"base config and DAG": func() *ir.DAG {
-					return loadIdentityDAG(t, dag+upper, spec.WithBaseConfig(writeBaseConfig(t, lower)))
-				},
-				"two base configs": func() *ir.DAG {
-					return loadIdentityDAG(t, dag, spec.WithBaseConfigFallback(writeBaseConfig(t, lower), writeBaseConfig(t, upper)))
-				},
-				"base config and workspace base config": func() *ir.DAG {
-					workspaces := t.TempDir()
-					require.NoError(t, os.Mkdir(filepath.Join(workspaces, "ops"), 0o750))
-					require.NoError(t, os.WriteFile(filepath.Join(workspaces, "ops", workspace.BaseConfigFileName), []byte(upper), 0o600))
-					return loadIdentityDAG(t, "labels: [workspace=ops]\n"+dag,
-						spec.WithBaseConfig(writeBaseConfig(t, lower)), spec.WithWorkspaceBaseConfigDir(workspaces))
-				},
-			} {
-				got := load()
-				assert.ElementsMatch(t, tc.want, connectionsOf(got, *got.HandlerOn.Exit), name)
+			for name, opts := range baseLayers(t, lower, upper) {
+				got := loadIdentityDAG(t, dag, opts...)
+				assert.ElementsMatch(t, tc.want, namesOf(got, *got.HandlerOn.Exit), name)
+			}
+			got := loadIdentityDAG(t, dag+upper, spec.WithBaseConfig(writeBaseConfig(t, lower)))
+			assert.ElementsMatch(t, tc.want, namesOf(got, *got.HandlerOn.Exit), "base config and DAG")
+		})
+	}
+}
+
+// Between two base configs, an identity replaces another whole, and stays with
+// its command in every map that holds a step.
+func TestIdentityBaseLayers(t *testing.T) {
+	t.Parallel()
+
+	const (
+		awsTarget  = "{aws: {role_arn: '" + testRoleARN + "', region: eu-west-1}}"
+		dagStep    = "steps:\n  - run: ls\n"
+		actionStep = "steps:\n  - action: deploy\n"
+		typeStep   = "steps:\n  - type: deploy\n"
+		dagKey     = "identity: %s\n"
+		handler    = "handler_on:\n  exit: %s\n"
+		stepMap    = "steps:\n  build: %s\n"
+		action     = "actions:\n  deploy: {input_schema: {type: object}, template: %s}\n"
+		stepType   = "step_types:\n  deploy: {type: command, input_schema: {type: object}, template: %s}\n"
+		// A later layer changes the template alone.
+		actionTemplate   = "actions:\n  deploy: {template: %s}\n"
+		stepTypeTemplate = "step_types:\n  deploy: {template: %s}\n"
+	)
+	firstStep := func(dag *ir.DAG) ir.Step { return dag.Steps[0] }
+	exitHandler := func(dag *ir.DAG) ir.Step { return *dag.HandlerOn.Exit }
+
+	type layersCase struct {
+		name         string
+		dag          string
+		step         func(*ir.DAG) ir.Step
+		lower, upper string
+		want         []string
+	}
+	cases := []layersCase{
+		{"DAG targets", dagStep, firstStep, fmt.Sprintf(dagKey, awsTarget), fmt.Sprintf(dagKey, "{oidc: b}"), []string{"oidc"}},
+		{"DAG connection", dagStep, firstStep, fmt.Sprintf(dagKey, awsTarget), fmt.Sprintf(dagKey, "upper"), []string{"upper"}},
+		{"DAG setting", dagStep, firstStep, fmt.Sprintf(dagKey, "lower"), "env: [A: b]\n", []string{"lower"}},
+		// The type of a step type says what the command of its template is.
+		{"type of a step type", typeStep, firstStep, fmt.Sprintf(stepType, "{identity: lower, command: hi}"),
+			"step_types:\n  deploy: {type: harness, template: {with: {provider: claude}}}\n", nil},
+		{"legacy prompt", "", firstStep, fmt.Sprintf(stepMap, "{identity: lower, type: harness, config: {provider: claude, prompt_files: [a.md]}}"),
+			fmt.Sprintf(stepMap, "{config: {prompt_files: [b.md]}}"), nil},
+	}
+	for _, place := range []struct {
+		name string
+		dag  string
+		step func(*ir.DAG) ir.Step
+		// lower and upper hold the step in each base config, and command is
+		// the key of its command.
+		lower, upper, command string
+	}{
+		{"handler", dagStep, exitHandler, handler, handler, "run"},
+		{"map of steps", "", firstStep, stepMap, stepMap, "run"},
+		{"action template", actionStep, firstStep, action, actionTemplate, "run"},
+		{"step type template", typeStep, firstStep, stepType, stepTypeTemplate, "command"},
+	} {
+		for _, tc := range []struct {
+			name, lower, upper string
+			want               []string
+		}{
+			{"setting", "identity: lower", "description: new", []string{"lower"}},
+			{"opt-out", "identity: false", "description: new", nil},
+			{"command", "identity: lower", place.command + ": ./b.sh", []string{"dag-level"}},
+			{"identity", "identity: lower", "identity: upper", []string{"upper"}},
+			{"targets", "identity: " + awsTarget, "identity: {oidc: b}", []string{"oidc"}},
+		} {
+			cases = append(cases, layersCase{place.name + " " + tc.name, place.dag, place.step,
+				fmt.Sprintf(place.lower, "{"+tc.lower+", "+place.command+": ./a.sh}"), fmt.Sprintf(place.upper, "{"+tc.upper+"}"), tc.want})
+		}
+		if place.command != "run" {
+			continue
+		}
+		// The settings of an action merge, its command among them.
+		cases = append(cases, layersCase{place.name + " action command", place.dag, place.step,
+			fmt.Sprintf(place.lower, "{identity: lower, action: docker.run, with: {image: a, command: ./a.sh}}"),
+			fmt.Sprintf(place.upper, "{with: {command: ./b.sh}}"), []string{"dag-level"}})
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			dag := "labels: [workspace=ops]\n" + tc.dag
+			if !strings.HasPrefix(tc.name, "DAG ") {
+				dag = "identity: dag-level\n" + dag
+			}
+			for name, opts := range baseLayers(t, tc.lower, tc.upper) {
+				got := loadIdentityDAG(t, dag, opts...)
+				assert.ElementsMatch(t, tc.want, namesOf(got, tc.step(got)), name)
 			}
 		})
 	}
 }
 
-// A base config that names an identity replaces the whole identity of the one
-// before it, and never mixes in its settings.
-func TestIdentityBaseLayers(t *testing.T) {
+// The decoder takes most keys in any letter case, so an identity follows its
+// command in any letter case too. It reads run and action in lowercase only,
+// and a handler's only when handler_on and its name are in lowercase as well:
+// a command that it ignores replaces none.
+func TestIdentityKeyCase(t *testing.T) {
 	t.Parallel()
 
-	const lower = "identity: {aws: {role_arn: '" + testRoleARN + "', region: eu-west-1}, oidc: lower}\n"
-	for upper, want := range map[string][]ir.Identity{
-		"identity: {aws: '" + testRoleARN + "'}\n": {awsIdentity(testRoleARN)},
-		"identity: upper\n":                        {{Connection: "upper"}},
+	const (
+		dagKeys   = "labels: [workspace=ops]\nidentity: dag-level\n"
+		dagStep   = "steps:\n  - run: ls\n"
+		handler   = "handler_on:\n  exit: {identity: lower, command: ./a.sh}\n"
+		optOut    = "handler_on:\n  exit: {identity: false, command: ./a.sh}\n"
+		noBase    = "env: [A: b]\n"
+		wantA     = "./a.sh"
+		wantB     = "./b.sh"
+		newAction = "Actions:\n  deploy: {input_schema: {type: object}, Template: {identity: lower, run: ./a.sh}}\n"
+		newType   = "Step_Types:\n  deploy: {type: command, input_schema: {type: object}, Template: {identity: lower, command: ./a.sh}}\n"
+	)
+	for _, tc := range []struct {
+		name              string
+		lower, upper, dag string
+		command           string
+		want              []string
+	}{
+		{"steps", "Steps:\n  a: {identity: lower, run: ./a.sh}\n", "Steps:\n  a: {run: ./b.sh}\n", "", wantB, []string{"dag-level"}},
+		{"handlers", "Handler_On:\n  Exit: {identity: lower, command: ./a.sh}\n", "Handler_On:\n  Exit: {command: ./b.sh}\n", dagStep, wantB, []string{"dag-level"}},
+		{"action template", newAction, "Actions:\n  deploy: {Template: {run: ./b.sh}}\n", "steps:\n  - action: deploy\n", wantB, []string{"dag-level"}},
+		{"step type template", newType, "Step_Types:\n  deploy: {Template: {command: ./b.sh}}\n", "steps:\n  - type: deploy\n", wantB, []string{"dag-level"}},
+		{"ignored template key", "actions:\n  deploy: {input_schema: {type: object}, template: {identity: lower, run: ./a.sh}}\n",
+			"actions:\n  deploy: {template: {Run: ./b.sh}}\n", "steps:\n  - action: deploy\n", wantA, []string{"lower"}},
+		{"DAG handler name", handler, noBase, dagStep + "handler_on:\n  Exit: {command: ./b.sh}\n", wantB, []string{"dag-level"}},
+		{"DAG handler section", handler, noBase, dagStep + "Handler_On:\n  exit: {command: ./b.sh}\n", wantB, []string{"dag-level"}},
+		{"DAG handler setting", handler, noBase, dagStep + "Handler_On:\n  Exit: {timeout_sec: 5}\n", wantA, []string{"lower"}},
+		{"ignored run", optOut, noBase, dagStep + "handler_on:\n  Exit: {run: ./b.sh}\n", wantA, nil},
+		{"ignored key", optOut, noBase, dagStep + "handler_on:\n  exit: {Run: ./b.sh}\n", wantA, nil},
 	} {
-		dag := loadIdentityDAG(t, "steps:\n  - run: ls\n", spec.WithBaseConfigFallback(writeBaseConfig(t, lower), writeBaseConfig(t, upper)))
-		assert.Equal(t, want, dag.Identities, upper)
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			for name, opts := range baseLayers(t, tc.lower, tc.upper) {
+				got := loadIdentityDAG(t, dagKeys+tc.dag, opts...)
+				step := got.Steps[0]
+				if got.HandlerOn.Exit != nil {
+					step = *got.HandlerOn.Exit
+				}
+				require.Len(t, step.Commands, 1, name)
+				assert.Equal(t, tc.command, step.Commands[0].CmdWithArgs, name)
+				assert.ElementsMatch(t, tc.want, namesOf(got, step), name)
+			}
+		})
 	}
 
-	dag := loadIdentityDAG(t, "steps:\n  - run: ls\n", spec.WithBaseConfigFallback(writeBaseConfig(t, lower), writeBaseConfig(t, "env: [A: b]\n")))
-	assert.Len(t, dag.Identities, 2)
+	for _, yaml := range []string{
+		"Identity:\nsteps:\n  - run: ls\n",
+		"steps:\n  - {run: ls, Identity: null}\n",
+	} {
+		_, err := spec.LoadYAML(identityContext(t), []byte(yaml))
+		require.ErrorContains(t, err, "field 'identity': must be a map", yaml)
+	}
 
-	// The settings of an action merge, its command among them.
-	dag = loadIdentityDAG(t, "identity: dag-level\nsteps:\n  - run: ls\n", spec.WithBaseConfigFallback(
-		writeBaseConfig(t, "handler_on:\n  exit: {identity: lower, action: docker.run, with: {image: a, command: ./a.sh}}\n"),
-		writeBaseConfig(t, "handler_on:\n  exit: {with: {command: ./b.sh}}\n")))
-	assert.Equal(t, []string{"dag-level"}, connectionsOf(dag, *dag.HandlerOn.Exit))
+	// The prompt of a legacy harness step is under config.
+	for name, opts := range baseLayers(t,
+		"handler_on:\n  exit: {identity: lower, type: harness, Config: {provider: claude, prompt_files: [a.md]}}\n",
+		"handler_on:\n  exit: {Config: {prompt_files: [b.md]}}\n") {
+		got := loadIdentityDAG(t, dagKeys+dagStep, opts...)
+		assert.Equal(t, []string{"b.md"}, got.HandlerOn.Exit.HarnessPromptFiles, name)
+		assert.Empty(t, namesOf(got, *got.HandlerOn.Exit), name)
+	}
 }
 
 // An opt-out asks for nothing, so it is valid on a step that cannot have an
@@ -446,7 +591,7 @@ func TestIdentityOptOut(t *testing.T) {
 		"steps:\n  - identity: false\n    nodes: web\n    run: ls\n",
 	} {
 		dag := loadIdentityDAG(t, yaml, spec.WithBaseConfig(base))
-		assert.Empty(t, connectionsOf(dag, *dag.HandlerOn.Exit), yaml)
+		assert.Empty(t, namesOf(dag, *dag.HandlerOn.Exit), yaml)
 	}
 }
 
