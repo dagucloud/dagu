@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
@@ -91,7 +92,10 @@ func (s *issuerServer) startCertificateWorker(t *testing.T) {
 	invite, err := coordinatorv1.NewCoordinatorServiceClient(conn).CreateInvite(ctx, &coordinatorv1.CreateInviteRequest{}, grpc.WaitForReady(true))
 	require.NoError(t, err)
 
-	worker := s.runner.StartWithEnv([]string{"DAGU_HOME=" + t.TempDir(), "DAGU_WORKER_INVITE=" + invite.Invite, "DAGU_EXPERIMENTAL_WORKLOAD_IDENTITY=true"},
+	worker := s.runner.StartWithEnv([]string{
+		"DAGU_HOME=" + t.TempDir(), "DAGU_WORKER_INVITE=" + invite.Invite,
+		"DAGU_EXPERIMENTAL_WORKLOAD_IDENTITY=true", "DAGU_EXPERIMENTAL_NAMESPACES=true",
+	},
 		"worker", "--worker.id=spec116-worker", "--worker.health-port=0", "--worker.labels=test=true", "--worker.coordinators="+address)
 	t.Cleanup(worker.Stop)
 	t.Cleanup(func() {
@@ -107,8 +111,10 @@ func (s *issuerServer) startCertificateWorker(t *testing.T) {
 // with an identity by a computed name, and the error says what to do.
 func TestTokensOnWorkers(t *testing.T) {
 	t.Parallel()
-	vault, s, dir := startVault(t), newIssuerServer(t), t.TempDir()
-	s.env = append(s.env, "DAGU_DAGS_DIR="+dir, "DAGU_IDENTITY_ISSUER="+staticIssuer)
+	vault, s, home := startVault(t), newIssuerServer(t), t.TempDir()
+	s.env = append(s.env, "DAGU_HOME="+home, "DAGU_IDENTITY_ISSUER="+staticIssuer, "DAGU_EXPERIMENTAL_NAMESPACES=true")
+	s.runner.RunWithEnv(s.env, "namespace", "create", "ops").ExpectExitCode(0)
+	dir := filepath.Join(home, "namespaces", "ops")
 	reading := fmt.Sprintf(`
 worker_selector: {test: "true"}
 identity:
@@ -136,18 +142,28 @@ steps:
 	}
 	s.startCertificateWorker(t)
 
-	s.runner.RunWithEnv(s.env, "enqueue", "--run-id=named", filepath.Join(dir, "nightly.yaml")).ExpectExitCode(0)
-	s.runner.WaitForStatus(s.env, "named", filepath.Join(dir, "nightly.yaml"), "Succeeded")
+	// run returns what the status command prints of a run of dag that ended with
+	// result.
+	run := func(dag, result string) string {
+		s.runner.RunWithEnv(s.env, "enqueue", "--namespace=ops", "--run-id="+dag, dag).ExpectExitCode(0)
+		var out string
+		require.Eventually(t, func() bool {
+			out = s.runner.RunWithEnv(s.env, "status", "--namespace=ops", "--run-id="+dag, dag).Stdout()
+			return strings.Contains(out, "Result: "+result)
+		}, harness.WaitTimeout(t), 100*time.Millisecond)
+		return out
+	}
+
+	run("nightly", "Succeeded")
 	vault.mu.Lock()
 	require.Len(t, vault.subjects, 2)
-	assert.Regexp(t, `^server:[0-9a-f-]{36}:namespace:default:dag:nightly$`, vault.subjects[0])
-	assert.Regexp(t, `^server:[0-9a-f-]{36}:namespace:default:dag:load$`, vault.subjects[1])
+	assert.Regexp(t, `^server:[0-9a-f-]{36}:namespace:ops:dag:nightly$`, vault.subjects[0])
+	assert.Regexp(t, `^server:[0-9a-f-]{36}:namespace:ops:dag:load$`, vault.subjects[1])
 	vault.mu.Unlock()
 
-	s.runner.RunWithEnv(s.env, "enqueue", "--run-id=computed", filepath.Join(dir, "computed.yaml")).ExpectExitCode(0)
-	result := s.runner.WaitForStatus(s.env, "computed", filepath.Join(dir, "computed.yaml"), "Failed")
 	// The command wraps the error.
-	assert.Contains(t, strings.Join(strings.Fields(result.Stdout()), " "), "write the name in the step, or run the parent on the server's host")
+	refusal := strings.Join(strings.Fields(run("computed", "Failed")), " ")
+	assert.Contains(t, refusal, "write the name in the step, or run the parent on the server's host")
 	vault.mu.Lock()
 	defer vault.mu.Unlock()
 	assert.Len(t, vault.subjects, 2)
