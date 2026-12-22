@@ -118,11 +118,14 @@ The subject follows the identity's scope. Each form is a prefix of the next:
 | --- | --- | --- |
 | `dag` | The file's path in the namespace's DAG directory | The file is in that directory |
 | `library` | The file's path in the library | The file is in the library |
-| `inline` | The DAG's name | An inline spec, a draft, or a file outside both directories |
+| `inline` | The DAG's name | An inline spec, a draft, a file outside both directories, or a file whose name does not end in `.yaml` or `.yml` |
 | `test` | The identity's name | A test of an identity, which runs no DAG |
 
-- A file's path has `/` between its parts and no `.yaml` or `.yml` extension:
+- A file's path has `/` between its parts and no `.yaml` extension:
   `etl/daily`. When one directory holds the other, the inner one decides.
+- Two files of one directory never share a path, since both can run. So
+  `etl/daily.yml` keeps its extension, and so does a file whose path without
+  `.yaml` would still end in `.yaml` or `.yml`.
 - A DAG defined inside another DAG's file takes that file's path.
 - A namespace holds only letters, digits, `-`, and `_`. A DAG path holds only
   those, `.`, and `/`. A DAG or a namespace with another character gets no
@@ -138,16 +141,19 @@ A server has one issuer, which every trust policy names.
 | --- | --- |
 | Dagu Cloud | `<license.cloud_url>/oidc/servers/<server-id>` |
 | The server | `<public_url>/oidc` |
-| A static copy of the documents | Any HTTPS URL without user, query, and fragment |
+| A static copy of the documents | Any other URL |
 
+- Every issuer is an HTTPS URL without user, query, and fragment: clouds
+  refuse another scheme, and every token shows its issuer. A setting that
+  gives another URL is refused.
 - `identity.issuer` is `cloud`, `server`, or a URL. A trailing `/` of a URL
   is dropped.
 - The first mint chooses the issuer and pins it, in `identity/issuer` of the
   data directory. The first of these that applies wins:
-  1. `identity.issuer`. `cloud` needs a license, and `server` needs
-     `public_url`.
+  1. `identity.issuer`. `cloud` needs a license, and `server` needs a
+     `public_url` that gives an issuer.
   2. Dagu Cloud, when the server has a license.
-  3. The server, when `public_url` is set.
+  3. The server, when `public_url` gives an issuer.
 - When none applies, the mint fails and names
   `dagu identity export --issuer <url>`, which pins a URL.
 - When Dagu cannot tell whether the server has a license, the mint fails and
@@ -190,12 +196,13 @@ key only when the admin uploads it.
   becomes `retired`. It is refused when the set has no `next` key, or when
   that key has been published for less than the least publish time.
 - **Replace at once,** for a key that leaked. A new key becomes `current`,
-  and the old one `retired`. A `next` key is dropped, since whoever read the
-  `current` key could read it too.
+  and every other key leaves the set, since whoever read one key could read
+  them all. None of them is published again, so the tokens they signed stop
+  verifying.
 - A `retired` key leaves the published keys 20 minutes after it retired: the
   15 minutes of the longest token, and five minutes for clocks that differ.
   No timer does this. The private key is deleted when the set next changes.
 - A set holds at most three keys. A fourth drops the key that retired first,
-  which happens only when keys are replaced several times within 20 minutes.
+  which happens only when keys are rotated several times within 20 minutes.
 - A rotation counts for the next token of every process that shares the data
   directory.

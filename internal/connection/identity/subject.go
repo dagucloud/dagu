@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
@@ -92,8 +93,8 @@ const (
 // DAGRef names a DAG by where its code comes from. The zero value names none.
 type DAGRef struct {
 	Source DAGSource
-	// Path is the file's slash-separated path in its directory, without
-	// extension, for DAGSourceFile and DAGSourceLibrary, the DAG's name for
+	// Path is the file's path in its directory, as DAGFile.Ref writes it,
+	// for DAGSourceFile and DAGSourceLibrary, the DAG's name for
 	// DAGSourceInline, and the identity's name for DAGSourceTest.
 	Path string
 }
@@ -134,9 +135,14 @@ type DAGFile struct {
 	LibraryDir string
 }
 
-// Ref names the DAG by the file's path in the directory that holds it, the
-// inner one when one directory holds the other. A file outside both counts as
-// an inline spec, so no trust policy on a file's path matches it.
+// Ref names the DAG by the file's slash-separated path in the directory that
+// holds it, the inner one when one directory holds the other. A file outside
+// both, or whose name does not end in .yaml or .yml, counts as an inline spec,
+// so no trust policy on a file's path matches it.
+//
+// Two files never get the same path, since each could otherwise use what a
+// trust policy allows the other. So only .yaml is left out: etl/daily is
+// etl/daily.yaml, and etl/daily.yml keeps its extension.
 func (f DAGFile) Ref() DAGRef {
 	ref := DAGRef{Source: DAGSourceInline, Path: f.Name}
 	holder := ""
@@ -147,7 +153,7 @@ func (f DAGFile) Ref() DAGRef {
 		{f.DAGsDir, DAGSourceFile},
 		{f.LibraryDir, DAGSourceLibrary},
 	} {
-		if root.dir == "" || f.Path == "" {
+		if root.dir == "" || !fileutil.IsYAMLFile(f.Path) {
 			continue
 		}
 		dir := filepath.Clean(root.dir)
@@ -156,7 +162,17 @@ func (f DAGFile) Ref() DAGRef {
 			continue
 		}
 		holder = dir
-		ref = DAGRef{Source: root.source, Path: fileutil.TrimYAMLFileExtension(filepath.ToSlash(rel))}
+		ref = DAGRef{Source: root.source, Path: dagFilePath(filepath.ToSlash(rel))}
 	}
 	return ref
+}
+
+// dagFilePath returns rel, the path of a DAG file, without .yaml. It keeps
+// .yaml where the rest would read as another file: daily.yml.yaml is not
+// daily.yml.
+func dagFilePath(rel string) string {
+	if trimmed, ok := strings.CutSuffix(rel, ".yaml"); ok && !fileutil.IsYAMLFile(trimmed) {
+		return trimmed
+	}
+	return rel
 }

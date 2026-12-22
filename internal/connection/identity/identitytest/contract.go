@@ -46,7 +46,11 @@ func RunKeyStoreContract(t *testing.T, newServer func(t *testing.T) (open func()
 
 		updated, err := open().UpdateKeys(ctx, func(set identity.KeySet) (identity.KeySet, error) {
 			assertSameKeys(t, first, set)
-			return set.ReplaceCurrent(now.Add(time.Hour))
+			next, err := set.AddNext(now)
+			if err != nil {
+				return nil, err
+			}
+			return next.ActivateNext(now.Add(time.Hour), time.Hour)
 		})
 		require.NoError(t, err)
 		require.Len(t, updated, 2)
