@@ -79,7 +79,8 @@ export function hasNodeRuns(details: ApiDAGRunDetails): boolean {
   return stepsWithNodeRuns(details).length > 0;
 }
 
-function isAgentWaiting(node: ApiNode): boolean {
+/** Whether the agent session of the node waits for an answer or is unavailable. */
+export function isAgentWaiting(node: ApiNode): boolean {
   const state = node.agentSession?.state;
   return state === 'waiting' || state === 'unavailable';
 }
