@@ -20,7 +20,7 @@ if [ "${VAULT_ADDR%/}" != "$address" ]; then
   exit 1
 fi
 export VAULT_ADDR
-unset VAULT_AGENT_ADDR
+unset VAULT_AGENT_ADDR VAULT_FORMAT
 export VAULT_NAMESPACE=admin/plant
 vault auth enable -path=dagu/osaka jwt
 vault write auth/dagu/osaka/config - <<'EOF'

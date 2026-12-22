@@ -229,7 +229,7 @@ func TestCLICalls(t *testing.T) {
 		t.Parallel()
 		calls := runScript(t, caseNamed(t, "vault").CLI, "VAULT_ADDR="+vaultAddress+"/")
 		require.Len(t, calls, 3)
-		assert.Equal(t, vaultAddress+"/ admin/plant ", calls[0].vaultEnv)
+		assert.Equal(t, vaultAddress+"/ admin/plant  ", calls[0].vaultEnv)
 		var config struct {
 			BoundIssuer string   `json:"bound_issuer"`
 			PublicKeys  []string `json:"jwt_validation_pubkeys"`
@@ -284,13 +284,21 @@ func TestCLICalls(t *testing.T) {
 		script := caseNamed(t, "vault-existing-mount").CLI
 		calls := runScript(t, script)
 		require.Len(t, calls, 2, "new role")
-		assert.Equal(t, vaultAddress+"  ", calls[0].vaultEnv, "the DAG logs in without a namespace")
+		assert.Equal(t, vaultAddress+"   ", calls[0].vaultEnv, "the DAG logs in without a namespace")
 		// The admin may have narrowed the role with claims of their own.
-		sameSubject := []string{"STUB_READ_ERROR=", "STUB_SUBJECT=" + serverSubject}
-		calls = runScript(t, script, append(sameSubject, "STUB_AUDIENCES=["+vaultAudience+"]")...)
-		require.Len(t, calls, 1, "role of this trust")
-		assert.Contains(t, calls[0].args, "auth/jwt/config")
-		assert.Empty(t, failingScript(t, script, append(sameSubject, "STUB_AUDIENCES=[other]")...), "role of another audience")
+		role := func(audience, claims string) []string {
+			return []string{"STUB_READ_ERROR=", "STUB_SUBJECT=" + serverSubject, "STUB_AUDIENCES=[" + audience + "]", "STUB_CLAIMS=map[" + claims + "]"}
+		}
+		for _, claims := range []string{"iss:" + ownIssuer, "iss:" + ownIssuer + " root_dag:etl", "dag:etl iss:" + ownIssuer} {
+			calls = runScript(t, script, role(vaultAudience, claims)...)
+			require.Len(t, calls, 1, "role of this trust with %s", claims)
+			assert.Contains(t, calls[0].args, "auth/jwt/config")
+		}
+		assert.Empty(t, failingScript(t, script, role("other", "iss:"+ownIssuer)...), "role of another audience")
+		// Every login would fail with a role that pins the server's old issuer.
+		for _, claims := range []string{"iss:https://old.example.com", "iss:" + ownIssuer + "/old", "root_dag:etl"} {
+			assert.Empty(t, failingScript(t, script, role(vaultAudience, claims)...), "role with %s", claims)
+		}
 		assert.Empty(t, failingScript(t, script, "STUB_READ_ERROR=", "STUB_SUBJECT="+dagSubject), "role of another sub")
 		assert.Empty(t, failingScript(t, script, "STUB_READ_ERROR=", "STUB_SUBJECT="), "role of any sub")
 		assert.Empty(t, failingScript(t, script, "STUB_READ_ERROR=permission denied"), "role that cannot be read")
@@ -556,7 +564,8 @@ type cliCall struct {
 	stdin string
 	// keyFile is the content of the file that --jwk-json-path names.
 	keyFile string
-	// vaultEnv is the Vault CLI's address, namespace, and agent address.
+	// vaultEnv is the Vault CLI's address, namespace, agent address, and
+	// output format.
 	vaultEnv string
 }
 
@@ -579,6 +588,7 @@ case "$*" in
 *" describe "*oidc.allowedAudiences*) echo "$STUB_AUDIENCES"; exit ;;
 "read -field=bound_issuer "*) printf %s "$STUB_ISSUER"; exit ;;
 "read -field=bound_audiences "*) printf %s "$STUB_AUDIENCES"; exit ;;
+"read -field=bound_claims "*) printf %s "$STUB_CLAIMS"; exit ;;
 "read -field=bound_subject "*)
   [ -z "$STUB_READ_ERROR" ] || { echo "$STUB_READ_ERROR" >&2; exit 2; }
   printf %s "$STUB_SUBJECT"
@@ -588,7 +598,7 @@ esac
 call="$STUB_CALLS/$(($(ls "$STUB_CALLS" | wc -l) + 100))"
 mkdir "$call"
 printf '%s\0' "${0##*/}" "$@" >"$call/args"
-printf %s "$VAULT_ADDR $VAULT_NAMESPACE $VAULT_AGENT_ADDR" >"$call/vault-env"
+printf %s "$VAULT_ADDR $VAULT_NAMESPACE $VAULT_AGENT_ADDR $VAULT_FORMAT" >"$call/vault-env"
 for arg in "$@"; do
   case $arg in
   -) cat >"$call/stdin" ;;
@@ -631,7 +641,7 @@ func execScript(t *testing.T, script string, env ...string) ([]cliCall, error) {
 	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "STUB_CALLS="+callsDir,
 		"STUB_ACCOUNT=111122223333", "STUB_CLIENT_ID="+clientID, "STUB_ISSUER="+ownIssuer,
 		"STUB_AUDIENCES="+gcpAudience, "STUB_READ_ERROR=No value found at auth/jwt/role/dagu",
-		"VAULT_ADDR="+vaultAddress, "VAULT_NAMESPACE=of-the-admin", "VAULT_AGENT_ADDR=http://127.0.0.1:8100")
+		"VAULT_ADDR="+vaultAddress, "VAULT_NAMESPACE=of-the-admin", "VAULT_AGENT_ADDR=http://127.0.0.1:8100", "VAULT_FORMAT=json")
 	cmd.Env = append(cmd.Env, env...)
 	output, runErr := cmd.CombinedOutput()
 	t.Logf("exit: %v, output: %s", runErr, output)
