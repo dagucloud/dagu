@@ -671,12 +671,13 @@ jobs:
           DAGU_BIN: ${{ github.workspace }}/.local/bin/dagu.exe
           ON_FAILURE: pwsh -NoProfile -NonInteractive -File scripts/ci/windows-socket-report.ps1
         run: |
+          # The log of a step that times out shows the plan lines still
+          # running and the packages they test.
+          TRACE_TEST_PLAN: "1"
           # As in the test step, go keeps its build directories and does not
           # vet.
           status=0
-          # Identify the lane and package set even when a test process
-          # hangs before producing any completed test events.
-          TRACE_TEST_PLAN=1 scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/conformance-plan.tsv" \
+          scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/conformance-plan.tsv" \
             gotestsum --format=testname --format-hide-empty-pkg --raw-command -- \
             gotestkeepwork -json -v -count=1 -p=2 -parallel=4 -vet=off -ldflags=-w || status=$?
           rm -rf "$(cygpath -u "${RUNNER_TEMP}")"/go-build* 2>/dev/null || true
