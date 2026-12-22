@@ -42,9 +42,9 @@ describe('attentionView', () => {
       { step: null, dock: 'log', stream: null },
     ],
     [
-      'the rejected step',
+      'the rejected step after a failed one',
       Status.Rejected,
-      [node('gate', NodeStatus.Rejected)],
+      [failed, node('gate', NodeStatus.Rejected)],
       { step: 'gate', dock: 'log', stream: null },
     ],
     [

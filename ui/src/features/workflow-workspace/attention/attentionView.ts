@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { Status } from '@/api/v1/schema';
+import { NodeStatus, Status } from '@/api/v1/schema';
 import {
   firstFailedStep,
   firstWaitingCallStep,
@@ -42,8 +42,13 @@ export function attentionView(details: ApiDAGRunDetails): AttentionView {
         ? { ...RUN_VIEW, dock: 'log' }
         : RUN_VIEW;
     }
-    case Status.Rejected:
-      return { step: firstFailedStep(details), dock: 'log', stream: null };
+    case Status.Rejected: {
+      // A step that failed before the gate did not end the run.
+      const rejected = details.nodes?.find(
+        (node) => node.status === NodeStatus.Rejected
+      );
+      return { step: rejected?.step.name ?? null, dock: 'log', stream: null };
+    }
     default:
       return RUN_VIEW;
   }

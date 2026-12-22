@@ -63,15 +63,9 @@ export function useAttentionLink(): void {
   const live = useRef({ loaded, setUrl, readUrl });
   live.current = { loaded, setUrl, readUrl };
 
-  // The page shows another run in place of one that is gone.
-  const gone = url.focus !== null && run.notFound;
-  useEffect(() => {
-    if (gone) live.current.setUrl({ focus: null }, { replace: true });
-  }, [gone]);
-
   useEffect(() => {
     const shown = live.current.loaded;
-    if (gone || linkedRun === null || name === null || !shown) return;
+    if (linkedRun === null || name === null || !shown) return;
     let cancelled = false;
     void readView(client, { name, runId: linkedRun }, remoteNode, shown).then(
       (view) => {
@@ -89,7 +83,7 @@ export function useAttentionLink(): void {
     return () => {
       cancelled = true;
     };
-  }, [client, gone, linkedRun, name, remoteNode]);
+  }, [client, linkedRun, name, remoteNode]);
 
   // The editor may load after the run, and the URL names the step a render
   // later. Another step that the user picks meanwhile takes its place.

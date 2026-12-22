@@ -16,7 +16,7 @@ import { useAttentionLink } from '../useAttentionLink';
 const state = vi.hoisted(() => ({
   GET: vi.fn(),
   revealStep: vi.fn(),
-  run: {} as { details: unknown; notFound: boolean },
+  run: {} as { details: unknown },
 }));
 vi.mock('@/hooks/api', () => {
   const client = { GET: state.GET };
@@ -47,8 +47,8 @@ function Host() {
   return null;
 }
 
-function open(shown: ApiDAGRunDetails, notFound = false) {
-  state.run = { details: shown, notFound };
+function open(shown: ApiDAGRunDetails) {
+  state.run = { details: shown };
   render(
     <MemoryRouter initialEntries={[LINK]}>
       <Routes>
@@ -100,8 +100,9 @@ it('keeps the step that the user picks before the run is read', async () => {
   expect(state.revealStep).not.toHaveBeenCalled();
 });
 
-it('drops the focus when the run is gone', async () => {
-  open(waiting, true);
-  await waitFor(() => expect(location).toBe('/dags/demo?run=r1'));
-  expect(state.GET).not.toHaveBeenCalled();
+it('drops the focus when the page moves to another run', async () => {
+  state.GET.mockReturnValue(deferred().promise);
+  open(waiting);
+  act(() => setUrl({ run: 'r2' }));
+  expect(location).toBe('/dags/demo?run=r2');
 });

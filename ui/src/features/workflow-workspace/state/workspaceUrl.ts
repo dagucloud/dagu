@@ -412,6 +412,10 @@ export function useWorkspaceUrl(): [
         return query;
       };
       const nextState: WorkspaceUrlState = { ...base.state, ...patch };
+      // ?focus is about the run of its link only.
+      if (nextState.run !== base.state.run && !patch.focus) {
+        nextState.focus = null;
+      }
       const query = withForeignKeys(nextState);
       const next = joinUrl(buildPath(fileName, nextState), query);
       // Compared in canonical form, so a different query order is no change.
