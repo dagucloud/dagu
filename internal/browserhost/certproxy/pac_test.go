@@ -341,6 +341,18 @@ function FindProxyForURLEx(url, host) { return "PROXY ex:1"; }`)
 		assert.Equal(t, []route{{kind: routeDirect}}, result.routes)
 	})
 
+	// The script Dagu writes for an explicit proxy runs without a timeout,
+	// so a starved host never sends requests past the proxy.
+	t.Run("NoTimeout", func(t *testing.T) {
+		t.Parallel()
+		env := testPACEnv()
+		env.timeout = 0
+		evaluator, err := newPACEvaluator(`function FindProxyForURL(url, host) { return "PROXY corp:8080"; }`, env)
+		require.NoError(t, err)
+		result := evaluator.routes(context.Background(), "https://portal.example.com/", "portal.example.com")
+		assert.Equal(t, []route{{kind: routeProxy, addr: "corp:8080"}}, result.routes)
+	})
+
 	t.Run("CachesPerURL", func(t *testing.T) {
 		t.Parallel()
 		evaluator := newTestEvaluator(t, `var calls = 0; function FindProxyForURL(url, host) { calls++; return "PROXY p" + calls + ":1"; }`)

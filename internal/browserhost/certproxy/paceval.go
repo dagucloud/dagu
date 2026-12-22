@@ -57,7 +57,9 @@ type pacEnv struct {
 	lookup     func(ctx context.Context, host string) ([]netip.Addr, error)
 	localAddrs func() []netip.Addr
 	now        func() time.Time
-	timeout    time.Duration
+	// timeout bounds loading the script and each call to it. Zero sets no
+	// bound, for a script known to end.
+	timeout time.Duration
 }
 
 func systemPACEnv() pacEnv {
@@ -173,13 +175,16 @@ func (e *pacEvaluator) evaluateLocked(ctx context.Context, rawURL, host string) 
 }
 
 // guard runs fn on the script's runtime, interrupting it after the
-// evaluation timeout or when ctx ends.
+// evaluation timeout, if any, or when ctx ends.
 func (e *pacEvaluator) guard(ctx context.Context, fn func() (goja.Value, error)) (goja.Value, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, e.env.timeout)
-	defer cancel()
+	if e.env.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, e.env.timeout)
+		defer cancel()
+	}
 	e.ctx = ctx
 	done, stopped := make(chan struct{}), make(chan struct{})
 	go func() {

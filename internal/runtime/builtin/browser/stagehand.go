@@ -494,12 +494,13 @@ func (l stagehandLauncher) startCertProxy(ctx context.Context, cdpURL string, op
 		start = certproxy.Start
 	}
 	proxy, err := start(ctx, cmnconfig.GetConfig(ctx).Paths.Executable, certproxy.Config{
-		Token:      rand.Text(),
-		CDPURL:     cdpURL,
-		SystemPAC:  pac,
-		Entries:    opts.ClientCertificates,
-		TrustedCAs: opts.TrustedCAs,
-		Guard:      opts.Guard,
+		Token:        rand.Text(),
+		CDPURL:       cdpURL,
+		SystemPAC:    pac,
+		GeneratedPAC: strings.TrimSpace(opts.Proxy) != "",
+		Entries:      opts.ClientCertificates,
+		TrustedCAs:   opts.TrustedCAs,
+		Guard:        opts.Guard,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start the certificate proxy: %w", err)
