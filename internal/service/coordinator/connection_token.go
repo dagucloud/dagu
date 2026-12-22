@@ -172,7 +172,7 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 		}
 	}
 	if conn.Identity != nil {
-		if err := h.checkIdentity(ctx, dag, conn); err != nil {
+		if err := h.checkIdentity(ctx, dag, conn.Name); err != nil {
 			return nil, err
 		}
 	}

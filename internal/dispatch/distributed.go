@@ -331,6 +331,11 @@ type DAGRunLease struct {
 	// or empty for a worker on the peer token or a lease that a
 	// coordinator predating it wrote.
 	CertificateID string `json:"certificateId,omitempty"`
+	// Traced is set when the coordinator's records show why the run exists:
+	// the server started it, or a worker did whose own run has such a lease
+	// and calls its DAG. A worker certificate gets identity tokens only for
+	// such a run (Spec 116). It is never set while workload identity is off.
+	Traced bool `json:"traced,omitempty"`
 	// StopRequested is set once a removal with stop asked the attempt to
 	// stop.
 	StopRequested   bool  `json:"stopRequested,omitempty"`

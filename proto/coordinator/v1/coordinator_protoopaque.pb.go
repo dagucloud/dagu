@@ -8833,6 +8833,7 @@ type MintIdentityTokenRequest struct {
 	xxx_hidden_Provider   string                 `protobuf:"bytes,8,opt,name=provider,proto3"`
 	xxx_hidden_StepName   string                 `protobuf:"bytes,9,opt,name=step_name,json=stepName,proto3"`
 	xxx_hidden_StepRetry  int32                  `protobuf:"varint,10,opt,name=step_retry,json=stepRetry,proto3"`
+	xxx_hidden_CheckOnly  bool                   `protobuf:"varint,11,opt,name=check_only,json=checkOnly,proto3"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -8932,6 +8933,13 @@ func (x *MintIdentityTokenRequest) GetStepRetry() int32 {
 	return 0
 }
 
+func (x *MintIdentityTokenRequest) GetCheckOnly() bool {
+	if x != nil {
+		return x.xxx_hidden_CheckOnly
+	}
+	return false
+}
+
 func (x *MintIdentityTokenRequest) SetWorkerId(v string) {
 	x.xxx_hidden_WorkerId = v
 }
@@ -8972,6 +8980,10 @@ func (x *MintIdentityTokenRequest) SetStepRetry(v int32) {
 	x.xxx_hidden_StepRetry = v
 }
 
+func (x *MintIdentityTokenRequest) SetCheckOnly(v bool) {
+	x.xxx_hidden_CheckOnly = v
+}
+
 type MintIdentityTokenRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -8989,6 +9001,10 @@ type MintIdentityTokenRequest_builder struct {
 	Provider   string
 	StepName   string
 	StepRetry  int32
+	// When true, answer the target alone, once a token for the request could be
+	// minted. The run may not have started, so neither its status nor
+	// step_retry counts.
+	CheckOnly bool
 }
 
 func (b0 MintIdentityTokenRequest_builder) Build() *MintIdentityTokenRequest {
@@ -9005,6 +9021,7 @@ func (b0 MintIdentityTokenRequest_builder) Build() *MintIdentityTokenRequest {
 	x.xxx_hidden_Provider = b.Provider
 	x.xxx_hidden_StepName = b.StepName
 	x.xxx_hidden_StepRetry = b.StepRetry
+	x.xxx_hidden_CheckOnly = b.CheckOnly
 	return m0
 }
 
@@ -15895,7 +15912,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\aaccount\x18\x06 \x01(\tR\aaccount\x12'\n" +
 	"\x0fmodel_protocols\x18\a \x03(\tR\x0emodelProtocols\x12\x14\n" +
 	"\x05grant\x18\b \x01(\tR\x05grant\x12:\n" +
-	"\bidentity\x18\t \x01(\v2\x1e.coordinator.v1.IdentityTargetR\bidentity\"\xc9\x02\n" +
+	"\bidentity\x18\t \x01(\v2\x1e.coordinator.v1.IdentityTargetR\bidentity\"\xe8\x02\n" +
 	"\x18MintIdentityTokenRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1f\n" +
 	"\vattempt_key\x18\x02 \x01(\tR\n" +
@@ -15914,7 +15931,9 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\tstep_name\x18\t \x01(\tR\bstepName\x12\x1d\n" +
 	"\n" +
 	"step_retry\x18\n" +
-	" \x01(\x05R\tstepRetry\"\xe1\x01\n" +
+	" \x01(\x05R\tstepRetry\x12\x1d\n" +
+	"\n" +
+	"check_only\x18\v \x01(\bR\tcheckOnly\"\xe1\x01\n" +
 	"\x19MintIdentityTokenResponse\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12)\n" +
 	"\x10lifetime_seconds\x18\x02 \x01(\x03R\x0flifetimeSeconds\x12\x19\n" +

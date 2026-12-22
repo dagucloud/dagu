@@ -915,10 +915,14 @@ message MintIdentityTokenRequest {
   string provider = 8;   // Provider of an inline identity; ignored with connection
   string step_name = 9;  // Step that gets the token; empty for a secret
   int32 step_retry = 10; // Retry count of the step
+  // When true, answer the target alone, once a token for the request could be
+  // minted. The run may not have started, so neither its status nor
+  // step_retry counts.
+  bool check_only = 11;
 }
 
 message MintIdentityTokenResponse {
-  string token = 1;
+  string token = 1; // Empty in a check-only answer, as is all but target
   int64 lifetime_seconds = 2; // Lifetime left, rounded down
   string token_id = 3;        // The token's jti
   string issuer = 4;

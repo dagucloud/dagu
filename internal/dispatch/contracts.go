@@ -108,6 +108,9 @@ type DispatchTask struct {
 	// ConnectionConsumers are the connection consumers the run's DAG uses,
 	// so only a worker that runs each of them may claim the task.
 	ConnectionConsumers []string `json:",omitempty"`
+	// Traced is DAGRunLease.Traced of the lease that a claim of the task
+	// gets.
+	Traced bool `json:",omitempty"`
 
 	ExternalStepRetry   bool
 	IncludeDownstream   bool

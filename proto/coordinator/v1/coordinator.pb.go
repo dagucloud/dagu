@@ -8881,11 +8881,15 @@ type MintIdentityTokenRequest struct {
 	DagName    string `protobuf:"bytes,5,opt,name=dag_name,json=dagName,proto3" json:"dag_name,omitempty"` // DAG of the run that asks; empty selects the attempt's DAG
 	// ID of the run that asks: the attempt's run, or a run of a child DAG in the
 	// process of the attempt. Empty selects the attempt's run.
-	DagRunId      string `protobuf:"bytes,6,opt,name=dag_run_id,json=dagRunId,proto3" json:"dag_run_id,omitempty"`
-	Connection    string `protobuf:"bytes,7,opt,name=connection,proto3" json:"connection,omitempty"`                  // Name of an identity connection; empty for an inline identity
-	Provider      string `protobuf:"bytes,8,opt,name=provider,proto3" json:"provider,omitempty"`                      // Provider of an inline identity; ignored with connection
-	StepName      string `protobuf:"bytes,9,opt,name=step_name,json=stepName,proto3" json:"step_name,omitempty"`      // Step that gets the token; empty for a secret
-	StepRetry     int32  `protobuf:"varint,10,opt,name=step_retry,json=stepRetry,proto3" json:"step_retry,omitempty"` // Retry count of the step
+	DagRunId   string `protobuf:"bytes,6,opt,name=dag_run_id,json=dagRunId,proto3" json:"dag_run_id,omitempty"`
+	Connection string `protobuf:"bytes,7,opt,name=connection,proto3" json:"connection,omitempty"`                  // Name of an identity connection; empty for an inline identity
+	Provider   string `protobuf:"bytes,8,opt,name=provider,proto3" json:"provider,omitempty"`                      // Provider of an inline identity; ignored with connection
+	StepName   string `protobuf:"bytes,9,opt,name=step_name,json=stepName,proto3" json:"step_name,omitempty"`      // Step that gets the token; empty for a secret
+	StepRetry  int32  `protobuf:"varint,10,opt,name=step_retry,json=stepRetry,proto3" json:"step_retry,omitempty"` // Retry count of the step
+	// When true, answer the target alone, once a token for the request could be
+	// minted. The run may not have started, so neither its status nor
+	// step_retry counts.
+	CheckOnly     bool `protobuf:"varint,11,opt,name=check_only,json=checkOnly,proto3" json:"check_only,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8985,6 +8989,13 @@ func (x *MintIdentityTokenRequest) GetStepRetry() int32 {
 	return 0
 }
 
+func (x *MintIdentityTokenRequest) GetCheckOnly() bool {
+	if x != nil {
+		return x.CheckOnly
+	}
+	return false
+}
+
 func (x *MintIdentityTokenRequest) SetWorkerId(v string) {
 	x.WorkerId = v
 }
@@ -9025,6 +9036,10 @@ func (x *MintIdentityTokenRequest) SetStepRetry(v int32) {
 	x.StepRetry = v
 }
 
+func (x *MintIdentityTokenRequest) SetCheckOnly(v bool) {
+	x.CheckOnly = v
+}
+
 type MintIdentityTokenRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -9042,6 +9057,10 @@ type MintIdentityTokenRequest_builder struct {
 	Provider   string
 	StepName   string
 	StepRetry  int32
+	// When true, answer the target alone, once a token for the request could be
+	// minted. The run may not have started, so neither its status nor
+	// step_retry counts.
+	CheckOnly bool
 }
 
 func (b0 MintIdentityTokenRequest_builder) Build() *MintIdentityTokenRequest {
@@ -9058,12 +9077,13 @@ func (b0 MintIdentityTokenRequest_builder) Build() *MintIdentityTokenRequest {
 	x.Provider = b.Provider
 	x.StepName = b.StepName
 	x.StepRetry = b.StepRetry
+	x.CheckOnly = b.CheckOnly
 	return m0
 }
 
 type MintIdentityTokenResponse struct {
 	state           protoimpl.MessageState `protogen:"hybrid.v1"`
-	Token           string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	Token           string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`                                             // Empty in a check-only answer, as is all but target
 	LifetimeSeconds int64                  `protobuf:"varint,2,opt,name=lifetime_seconds,json=lifetimeSeconds,proto3" json:"lifetime_seconds,omitempty"` // Lifetime left, rounded down
 	TokenId         string                 `protobuf:"bytes,3,opt,name=token_id,json=tokenId,proto3" json:"token_id,omitempty"`                          // The token's jti
 	Issuer          string                 `protobuf:"bytes,4,opt,name=issuer,proto3" json:"issuer,omitempty"`
@@ -16022,7 +16042,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\aaccount\x18\x06 \x01(\tR\aaccount\x12'\n" +
 	"\x0fmodel_protocols\x18\a \x03(\tR\x0emodelProtocols\x12\x14\n" +
 	"\x05grant\x18\b \x01(\tR\x05grant\x12:\n" +
-	"\bidentity\x18\t \x01(\v2\x1e.coordinator.v1.IdentityTargetR\bidentity\"\xc9\x02\n" +
+	"\bidentity\x18\t \x01(\v2\x1e.coordinator.v1.IdentityTargetR\bidentity\"\xe8\x02\n" +
 	"\x18MintIdentityTokenRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1f\n" +
 	"\vattempt_key\x18\x02 \x01(\tR\n" +
@@ -16041,7 +16061,9 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\tstep_name\x18\t \x01(\tR\bstepName\x12\x1d\n" +
 	"\n" +
 	"step_retry\x18\n" +
-	" \x01(\x05R\tstepRetry\"\xe1\x01\n" +
+	" \x01(\x05R\tstepRetry\x12\x1d\n" +
+	"\n" +
+	"check_only\x18\v \x01(\bR\tcheckOnly\"\xe1\x01\n" +
 	"\x19MintIdentityTokenResponse\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12)\n" +
 	"\x10lifetime_seconds\x18\x02 \x01(\x03R\x0flifetimeSeconds\x12\x19\n" +

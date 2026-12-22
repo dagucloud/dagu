@@ -78,6 +78,11 @@ type identityFixture struct {
 	ctx   context.Context
 	conns connection.Store
 	runs  *persis.DAGRunRepository
+	// worker is the context of the calls of identityWorker: ctx, for a worker
+	// on the peer token, unless withCertificate gave it a certificate.
+	worker context.Context
+	// keys holds the pinned issuer.
+	keys *identitytest.KeyStore
 	// logs is all that the calls with ctx log.
 	logs *bytes.Buffer
 	// dags is the DAG directory.
@@ -87,9 +92,10 @@ type identityFixture struct {
 func newIdentityFixture(t *testing.T) *identityFixture {
 	t.Helper()
 	registerCommandExecutorCapsForCoordinatorTest()
-	f := &identityFixture{logs: &bytes.Buffer{}, dags: t.TempDir()}
+	f := &identityFixture{logs: &bytes.Buffer{}, dags: t.TempDir(), keys: &identitytest.KeyStore{}}
 	f.ctx = config.WithConfig(t.Context(), &config.Config{WorkloadIdentityEnabled: true})
 	f.ctx = logger.WithLogger(f.ctx, logger.NewLogger(logger.WithDebug(), logger.WithQuiet(), logger.WithWriter(f.logs)))
+	f.worker = f.ctx
 	f.writeDAG(t, "etl/backup.yaml", backupDAG)
 
 	base := t.TempDir()
@@ -106,13 +112,30 @@ func newIdentityFixture(t *testing.T) *identityFixture {
 		ConnectionStore:      conns,
 		ConnectionTokens:     noTokens{},
 		ConnectionsEnabled:   true,
-		DAGsDir:              f.dags,
-		IdentityMinter: identity.NewMinter(&identitytest.KeyStore{}, identity.Server{
-			ID: identityServerID, IssuerSetting: identity.IssuerServer, PublicURL: "https://dagu.example.com",
-		}),
+		IdentitySigner: &identity.Signer{
+			DAGsDir:    f.dags,
+			Minter:     func() (*identity.Minter, error) { return f.minter(identity.IssuerServer), nil },
+			Connection: conns.Get,
+			ReadDAG: func(ctx context.Context, run ir.DAGRunRef) (*ir.DAG, error) {
+				attempt, err := f.runs.FindAttempt(ctx, run)
+				if err != nil {
+					return nil, err
+				}
+				return attempt.ReadDAG(ctx)
+			},
+		},
 	})
 	t.Cleanup(func() { f.h.Close(context.Background()) })
 	return f
+}
+
+// minter mints with the key set of f, for a server with the issuer setting and
+// without a license.
+func (f *identityFixture) minter(issuer string) *identity.Minter {
+	return identity.NewMinter(f.keys, identity.Server{
+		ID: identityServerID, IssuerSetting: issuer, PublicURL: "https://dagu.example.com",
+		Licensed: func(context.Context) (bool, error) { return false, nil },
+	})
 }
 
 // noTokens is a token source that no test asks.
@@ -159,20 +182,35 @@ type identityAttempt struct {
 	task *coordinatorv1.Task
 }
 
-// start dispatches task to identityWorker, which claims it.
+// start dispatches task from the server to identityWorker, which claims it.
 func (f *identityFixture) start(t *testing.T, task *coordinatorv1.Task) *identityAttempt {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(f.ctx, 10*time.Second)
-	defer cancel()
-	consumers := append(spec.SupportedConnectionConsumers(), connection.ConsumerIdentity)
-	_, err := f.h.Heartbeat(ctx, &coordinatorv1.HeartbeatRequest{
-		WorkerId: identityWorker, ConnectionTokens: true, ConnectionConsumers: consumers,
+	require.NoError(t, f.dispatch(t, f.ctx, task))
+	return f.claim(t)
+}
+
+// dispatch sends task as the caller of ctx, while identityWorker is up.
+func (f *identityFixture) dispatch(t *testing.T, ctx context.Context, task *coordinatorv1.Task) error {
+	t.Helper()
+	_, err := f.h.Heartbeat(f.worker, &coordinatorv1.HeartbeatRequest{
+		WorkerId: identityWorker, ConnectionTokens: true, ConnectionConsumers: identityConsumers(), Namespaces: f.h.namespacesEnabled,
 	})
 	require.NoError(t, err)
 	_, err = f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: task})
-	require.NoError(t, err)
+	return err
+}
+
+func identityConsumers() []string {
+	return append(spec.SupportedConnectionConsumers(), connection.ConsumerIdentity)
+}
+
+// claim makes identityWorker take the task that waits.
+func (f *identityFixture) claim(t *testing.T) *identityAttempt {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(f.worker, 10*time.Second)
+	defer cancel()
 	polled, err := f.h.Poll(ctx, &coordinatorv1.PollRequest{
-		WorkerId: identityWorker, PollerId: "poller-1", ConnectionTokens: true, ConnectionConsumers: consumers,
+		WorkerId: identityWorker, PollerId: "poller-1", ConnectionTokens: true, ConnectionConsumers: identityConsumers(), Namespaces: f.h.namespacesEnabled,
 	})
 	require.NoError(t, err)
 	claimed := polled.GetTask()
@@ -197,11 +235,17 @@ func (a *identityAttempt) report(t *testing.T, runStatus ir.Status, nodes ...*ir
 func (a *identityAttempt) reportRun(t *testing.T, runStatus ir.DAGRunStatus) {
 	t.Helper()
 	runStatus.WorkerID = identityWorker
+	require.True(t, a.tryReport(t, runStatus, ""))
+}
+
+// tryReport sends runStatus for a DAG of the file sourceFile, and returns
+// whether the coordinator accepts it.
+func (a *identityAttempt) tryReport(t *testing.T, runStatus ir.DAGRunStatus, sourceFile string) bool {
+	t.Helper()
 	wire, err := convert.DAGRunStatusToProto(&runStatus)
 	require.NoError(t, err)
-	resp, err := a.h.ReportStatus(a.ctx, &coordinatorv1.ReportStatusRequest{WorkerId: identityWorker, Status: wire})
-	require.NoError(t, err)
-	require.True(t, resp.Accepted, resp.Error)
+	resp, err := a.h.ReportStatus(a.worker, &coordinatorv1.ReportStatusRequest{WorkerId: identityWorker, Status: wire, SourceFile: sourceFile})
+	return err == nil && resp.Accepted
 }
 
 func node(step string, nodeStatus ir.NodeStatus, retries int) *ir.Node {
@@ -212,7 +256,7 @@ func node(step string, nodeStatus ir.NodeStatus, retries int) *ir.Node {
 func (a *identityAttempt) mint(req *coordinatorv1.MintIdentityTokenRequest) (*coordinatorv1.MintIdentityTokenResponse, error) {
 	req.WorkerId, req.AttemptKey, req.AttemptId = identityWorker, a.task.AttemptKey, a.task.AttemptId
 	req.ClaimToken = a.task.ClaimToken
-	return a.h.MintIdentityToken(a.ctx, req)
+	return a.h.MintIdentityToken(a.worker, req)
 }
 
 // claimsOf returns the claims of token but those that time and chance decide.
@@ -286,7 +330,7 @@ func TestMintIdentityTokenSecret(t *testing.T) {
 	require.NoError(t, err)
 	_, err = run.mint(&coordinatorv1.MintIdentityTokenRequest{Provider: "oidc"})
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
-	assert.ErrorContains(t, err, `no secret of the DAG "backup" can use the identity "oidc"`)
+	assert.ErrorContains(t, err, `the DAG does not name this identity: "oidc" for a secret`)
 }
 
 // Criterion 5 of RFC 043: a worker gets no token for what it is not running,
@@ -299,29 +343,29 @@ func TestMintIdentityTokenRefused(t *testing.T) {
 		want   string
 	}{
 		"StepOptsOut": {func(_ *testing.T, _ *identityAttempt, req *coordinatorv1.MintIdentityTokenRequest) {
-			req.StepName = "notify"
-		}, `step "notify": the step neither names nor inherits the identity "aws"`},
+			req.StepName, req.StepRetry = "notify", 0
+		}, `the DAG does not name this identity: "aws" for step "notify"`},
 		"StepDoesNotInherit": {func(_ *testing.T, _ *identityAttempt, req *coordinatorv1.MintIdentityTokenRequest) {
-			req.StepName = "child"
-		}, `step "child": the step neither names nor inherits the identity "aws"`},
+			req.StepName, req.StepRetry = "child", 0
+		}, `the DAG does not name this identity: "aws" for step "child"`},
 		"StepNamesAnother": {func(_ *testing.T, _ *identityAttempt, req *coordinatorv1.MintIdentityTokenRequest) {
-			req.StepName = "vault"
-		}, `step "vault": the step neither names nor inherits the identity "aws"`},
+			req.StepName, req.StepRetry = "vault", 0
+		}, `the DAG does not name this identity: "aws" for step "vault"`},
 		"UnknownStep": {func(_ *testing.T, _ *identityAttempt, req *coordinatorv1.MintIdentityTokenRequest) {
 			req.StepName = "missing"
-		}, `step "missing": the DAG "backup" has no such step`},
+		}, `the DAG does not name this identity: it has no step "missing" that takes one`},
 		"ConnectionNotNamed": {func(_ *testing.T, _ *identityAttempt, req *coordinatorv1.MintIdentityTokenRequest) {
 			req.Connection = "backup-s3"
-		}, `the step neither names nor inherits the identity "backup-s3"`},
+		}, `the DAG does not name this identity: "backup-s3" for step "upload"`},
 		"WrongRetryCount": {func(_ *testing.T, _ *identityAttempt, req *coordinatorv1.MintIdentityTokenRequest) {
 			req.StepRetry = 2
-		}, `step "upload": the step is at retry 1, not 2`},
+		}, `the step "upload" is at retry 1, not 2`},
 		"EarlierRetryCount": {func(_ *testing.T, _ *identityAttempt, req *coordinatorv1.MintIdentityTokenRequest) {
 			req.StepRetry = 0
-		}, `step "upload": the step is at retry 1, not 0`},
+		}, `the step "upload" is at retry 1, not 0`},
 		"FinishedStep": {func(t *testing.T, run *identityAttempt, _ *coordinatorv1.MintIdentityTokenRequest) {
 			run.report(t, ir.Running, node("upload", ir.NodeSucceeded, 1), node("vault", ir.NodeRunning, 0))
-		}, `step "upload": the step has the final status succeeded`},
+		}, `the step "upload" has the final status succeeded`},
 		// The lease of the attempt ends with it.
 		"FinishedAttempt": {func(t *testing.T, run *identityAttempt, _ *coordinatorv1.MintIdentityTokenRequest) {
 			run.report(t, ir.Failed, node("upload", ir.NodeRunning, 1))
@@ -492,7 +536,7 @@ func TestIdentityDAGFile(t *testing.T) {
 		"ChildDefinedByWorker": {func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
 			f.writeDAG(t, "load.yaml", child)
 			f.start(t, f.backupTask())
-			task := backupChild("load", child+"    env: [A: b]\n")
+			task := backupChild("load", child+"    env: [A: b]\nlabels: [workspace=ops]\n")
 			task.SourceFile = filepath.Join(f.dags, "load.yaml")
 			return task
 		}, "inline:load"},
@@ -550,18 +594,14 @@ func TestCheckIdentityConnection(t *testing.T) {
 		want   string
 	}{
 		"Answered":       {"etl", identity.IssuerServer, ""},
-		"NoIssuer":       {"etl", identity.IssuerCloud, "license"},
+		"NoIssuer":       {"etl", identity.IssuerCloud, "the server has no identity issuer"},
 		"LongDAGPath":    {strings.Repeat("etl", 30), identity.IssuerServer, "more than the 127 that Google Cloud accepts"},
-		"NonASCIIFolder": {"日次", identity.IssuerServer, `the DAG "日次/load" gets no identity token`},
+		"NonASCIIFolder": {"日次", identity.IssuerServer, `connection "lake": the DAG "日次/load" gets no identity token`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newIdentityFixture(t)
-			keys := &identitytest.KeyStore{}
-			f.h.identityMinter = identity.NewMinter(keys, identity.Server{
-				ID: identityServerID, IssuerSetting: test.issuer, PublicURL: "https://dagu.example.com",
-				Licensed: func(context.Context) (bool, error) { return false, nil },
-			})
+			f.h.defaults.IdentitySigner.Minter = func() (*identity.Minter, error) { return f.minter(test.issuer), nil }
 			f.connect(t, "lake", ir.IdentityTarget{Provider: ir.IdentityProviderGCP, GCP: &ir.GCPIdentity{PoolProvider: google}})
 			run := f.start(t, &coordinatorv1.Task{
 				Operation: coordinatorv1.Operation_OPERATION_START, DagRunId: "run-1", Target: "load", Definition: definition,
@@ -571,12 +611,11 @@ func TestCheckIdentityConnection(t *testing.T) {
 				WorkerId: identityWorker, AttemptKey: run.task.AttemptKey, AttemptId: run.task.AttemptId, ClaimToken: run.task.ClaimToken,
 				Connection: "lake", CheckOnly: true,
 			})
-			pinned, storeErr := keys.Issuer(f.ctx)
+			pinned, storeErr := f.keys.Issuer(f.ctx)
 			require.NoError(t, storeErr)
 			assert.Empty(t, pinned)
 			if test.want != "" {
 				assert.Equal(t, codes.InvalidArgument, status.Code(err))
-				assert.ErrorContains(t, err, `connection "lake": `)
 				assert.ErrorContains(t, err, test.want)
 				return
 			}
@@ -590,6 +629,31 @@ func TestCheckIdentityConnection(t *testing.T) {
 			}, target)
 		})
 	}
+}
+
+// A check answers the settings alone. It comes before the first step, so also
+// before the first status of a child run, and it pins no issuer. It refuses
+// what the DAG does not name.
+func TestMintIdentityTokenCheck(t *testing.T) {
+	t.Parallel()
+	f := newIdentityFixture(t)
+	run := f.start(t, f.backupTask())
+	for name, req := range map[string]*coordinatorv1.MintIdentityTokenRequest{
+		"DAG":   {Provider: "aws"},
+		"Step":  {Provider: "oidc", StepName: "vault"},
+		"Child": {Provider: "oidc", StepName: "download", DagName: "restore", DagRunId: "child-1"},
+	} {
+		req.CheckOnly = true
+		resp, err := run.mint(req)
+		require.NoError(t, err, name)
+		assert.Equal(t, req.GetProvider(), resp.GetTarget().GetProvider(), name)
+		assert.Empty(t, resp.GetToken(), name)
+	}
+	_, err := run.mint(&coordinatorv1.MintIdentityTokenRequest{Provider: "aws", StepName: "notify", CheckOnly: true})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	pinned, err := f.keys.Issuer(f.ctx)
+	require.NoError(t, err)
+	assert.Empty(t, pinned)
 }
 
 // Without workload identity a coordinator mints nothing, whatever the switch
