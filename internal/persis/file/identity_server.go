@@ -22,8 +22,8 @@ func (s *ServerStores) IdentityServer() (identity.Server, error) {
 	return identity.Server{
 		ID:            id,
 		IssuerSetting: s.cfg.Identity.Issuer,
-		CloudURL:      s.cfg.License.CloudURL,
-		PublicURL:     s.cfg.Server.PublicURL,
+		CloudURL:      s.cfg.Identity.CloudURL,
+		PublicURL:     s.cfg.Identity.PublicURL,
 		Licensed:      s.connectedToCloud(id),
 	}, nil
 }
@@ -46,7 +46,7 @@ func (s *ServerStores) connectedToCloud(serverID string) func(context.Context) (
 		if err != nil {
 			return false, err
 		}
-		cfg := license.ManagerConfig{LicenseDir: LicenseDir(s.cfg), ConfigKey: s.cfg.License.Key}
+		cfg := license.ManagerConfig{LicenseDir: LicenseDir(s.cfg), ConfigKey: s.cfg.Identity.LicenseKey}
 		return license.ConnectedToCloud(cfg, pubKey, s.LicenseStore(ctx), serverID)
 	}
 }

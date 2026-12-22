@@ -21,10 +21,12 @@ func TestIdentityMinterIssuer(t *testing.T) {
 
 	newStores := func(t *testing.T, issuer string) *ServerStores {
 		return NewServerStores(&config.Config{
-			Paths:    config.PathsConfig{DataDir: t.TempDir()},
-			Server:   config.Server{PublicURL: "https://dagu.example.com/ops"},
-			License:  config.LicenseConfig{CloudURL: "https://console.example.com"},
-			Identity: config.IdentityConfig{Issuer: issuer},
+			Paths: config.PathsConfig{DataDir: t.TempDir()},
+			Identity: config.IdentityConfig{
+				Issuer:    issuer,
+				PublicURL: "https://dagu.example.com/ops",
+				CloudURL:  "https://console.example.com",
+			},
 		})
 	}
 	issuerOf := func(t *testing.T, stores *ServerStores) (string, error) {

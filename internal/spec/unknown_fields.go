@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
@@ -25,11 +26,15 @@ type unknownFieldError struct {
 	// hint follows the error, such as a field the key may mean.
 	hint string
 	// decode is the decode error that reports the key, kept on the chain
-	// for callers that read the name of the field it fails.
+	// for callers that read the name of the field it fails. It is nil for a
+	// key that a check of the step reports.
 	decode *mapstructure.DecodeError
 }
 
 func (e *unknownFieldError) Unwrap() error {
+	if e.decode == nil {
+		return nil
+	}
 	return e.decode
 }
 
@@ -165,10 +170,112 @@ func keyHint(key string, known []string) string {
 	if snake, ok := legacyToSnakeCaseKey[key]; ok {
 		return fmt.Sprintf("Did you mean %q?", snake)
 	}
-	if field := stringutil.Closest(key, known); field != "" {
-		return fmt.Sprintf("Did you mean %q?", field)
+	return nameHint(key, known)
+}
+
+// nameHint returns the sentence that suggests the known name that name may
+// mean, or "" when none is close or name is known itself.
+func nameHint(name string, known []string) string {
+	if match := stringutil.Closest(name, known); match != "" && match != name {
+		return fmt.Sprintf("Did you mean %q?", match)
 	}
 	return ""
+}
+
+// suggest returns err followed by the known name that name, which err is
+// about, may mean, or err itself when none is close.
+func suggest(err error, name string, known []string) error {
+	if hint := nameHint(name, known); hint != "" {
+		return fmt.Errorf("%w. %s", err, hint)
+	}
+	return err
+}
+
+// atLocation returns err as an error of field, with value, that starts with
+// location and reads as that message alone.
+func atLocation(location, field string, value any, err error) error {
+	return &ir.ValidationError{Field: field, Value: value, Err: fmt.Errorf("%s: %w", location, err), Located: true}
+}
+
+// locateStep returns err with location, which names a step or handler, in
+// front of each of its errors that does not name it yet. field is the field
+// that holds the step, and value finds the step in it: the step as written,
+// its name, or nil for none.
+func locateStep(location, field string, value any, err error) error {
+	return mapErrors(err, func(e error) error {
+		if strings.Contains(e.Error(), location) {
+			return e
+		}
+		return atLocation(location, field, value, e)
+	})
+}
+
+// mapErrors returns fn of err, or of each error when err is a list.
+func mapErrors(err error, fn func(error) error) error {
+	list, ok := err.(ir.ErrorList)
+	if !ok {
+		return fn(err)
+	}
+	mapped := make(ir.ErrorList, 0, len(list))
+	for _, e := range list {
+		mapped = append(mapped, mapErrors(e, fn))
+	}
+	return mapped
+}
+
+// unknownStepKey returns the error of key, which the part of a step that
+// location names does not define. The error is one of field, with value.
+func unknownStepKey(location, field, key string, value any, known []string) error {
+	return &ir.ValidationError{
+		Field:   field,
+		Value:   value,
+		Err:     &unknownFieldError{location: location, key: key, hint: nameHint(key, known)},
+		Located: true,
+	}
+}
+
+// withKeyError is the error of a with that has a key its action does not
+// define, or lacks a key that the action requires.
+type withKeyError struct {
+	message string
+	// unknown is the key that the action does not define, or "" for a
+	// missing key.
+	unknown string
+	// known lists the keys that the action defines, or the missing ones.
+	known []string
+}
+
+func (e *withKeyError) Error() string { return e.message }
+
+// missingWithKey returns the error of with, which has none of keys.
+func missingWithKey(with map[string]any, message string, keys ...string) error {
+	return ir.NewValidationError("with", with, &withKeyError{message: message, known: keys})
+}
+
+// unsupportedWithKey returns the error of key, which is in with and not among
+// the known keys.
+func unsupportedWithKey(with map[string]any, message, key string, known ...string) error {
+	return ir.NewValidationError("with", with, &withKeyError{message: message, unknown: key, known: known})
+}
+
+// locateWithKey names the step at location, written as raw, in err when err
+// is about a mistyped key of its with: one the action does not define, or
+// one close to a key that is missing. Any other error stays as it is.
+func locateWithKey(err error, location string, raw map[string]any) error {
+	keyErr, ok := errors.AsType[*withKeyError](err)
+	if !ok {
+		return err
+	}
+	if keyErr.unknown != "" {
+		return atLocation(location, "with."+keyErr.unknown, raw, suggest(keyErr, keyErr.unknown, keyErr.known))
+	}
+	with, _ := raw["with"].(map[string]any)
+	for _, key := range sortedKeys(with) {
+		if !slices.Contains(keyErr.known, key) && stringutil.Closest(key, keyErr.known) != "" {
+			return unknownStepKey(within(location)("with"), "with."+key, key, raw, keyErr.known)
+		}
+	}
+	return err
 }
 
 // stepLocation names a step in an error: by its id, else its name, else
@@ -219,10 +326,16 @@ func splitLocated(err error) []error {
 		return []error{err}
 	}
 	for _, e := range list {
-		var v *ir.ValidationError
-		if !errors.As(e, &v) || !v.Located {
+		if !isLocated(e) {
 			return []error{err}
 		}
 	}
 	return list
+}
+
+// isLocated reports whether the first validation error of err is a located
+// one.
+func isLocated(err error) bool {
+	v, ok := errors.AsType[*ir.ValidationError](err)
+	return ok && v.Located
 }

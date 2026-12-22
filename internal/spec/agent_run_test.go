@@ -102,7 +102,7 @@ func TestAgentRunDefaults(t *testing.T) {
 func TestAgentRunProvider(t *testing.T) {
 	t.Parallel()
 
-	const unknown = "field 'steps': field 'with.provider': the provider is neither a built-in CLI"
+	const unknown = `Step "1": field 'with.provider': the provider is neither a built-in CLI`
 	const harnesses = "harnesses:\n  acp-agent:\n    protocol: acp\n    binary: codex-acp\n  my-cli:\n    binary: my-agent\n"
 	for _, tc := range []struct {
 		name, head, with string
@@ -117,8 +117,8 @@ func TestAgentRunProvider(t *testing.T) {
 		{"harnesses entry named claude", "harnesses:\n  claude:\n    binary: my-claude\n", "provider: claude", ir.AgentCustom, ""},
 		{"chat provider", "", "provider: anthropic\n      model: m", "", unknown},
 		{"unknown provider", "", "provider: nowhere-x9", "", unknown},
-		{"no provider", "", "model: m", "", "field 'steps': field 'with.provider': agent.run needs a provider; it names the CLI provider"},
-		{"value reference", "", "provider: ${PROVIDER}", "", "field 'steps': field 'with.provider': provider must be a literal name, not a reference: Dagu routes the run when it loads the DAG"},
+		{"no provider", "", "model: m", "", `Step "1": field 'with.provider': agent.run needs a provider; it names the CLI provider`},
+		{"value reference", "", "provider: ${PROVIDER}", "", `Step "1": field 'with.provider': provider must be a literal name, not a reference: Dagu routes the run when it loads the DAG`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -147,7 +147,7 @@ func TestAgentRunRejectsWhatTheEngineCannotRun(t *testing.T) {
 		with string
 		want []string
 	}{
-		{"unknown key", "provider: claude\n      bogus: 1", []string{`with.bogus: unknown field "bogus"`}},
+		{"unknown key", "provider: claude\n      bogus: 1", []string{`Step "s" with: unknown field "bogus".`}},
 		{"messages is not a key", "provider: claude\n      messages: []", []string{`unknown field "messages"`}},
 		{"fallback", "provider: claude\n      fallback: [{ provider: codex }]", []string{`unknown field "fallback"`}},
 		{"max_tools", "provider: claude\n      max_tools: 4", []string{`unknown field "max_tools"`}},
@@ -621,7 +621,7 @@ steps:
 `)
 	require.Error(t, err)
 	for _, part := range []string{
-		`with.bogus: unknown field "bogus"`,
+		`Step "s" with: unknown field "bogus".`,
 		`with.dags[0]: unknown field "bogus"`,
 		"with.tools.builtin.read",
 		"agent.run needs a prompt",

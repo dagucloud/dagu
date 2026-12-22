@@ -250,6 +250,9 @@ func newCoordinator(
 		grpc.ChainUnaryInterceptor(peerAuth.UnaryInterceptor()),
 		grpc.ChainStreamInterceptor(peerAuth.StreamInterceptor()),
 	)
+	if cfg.WorkloadIdentityEnabled {
+		serverOpts = append(serverOpts, grpc.ChainUnaryInterceptor(coordinator.WorkloadIdentityUnaryInterceptor()))
+	}
 
 	// Create gRPC server with options
 	grpcServer := grpc.NewServer(serverOpts...)

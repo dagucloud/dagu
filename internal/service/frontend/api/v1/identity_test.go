@@ -30,7 +30,7 @@ import (
 
 func withIdentity(cfg *config.Config) {
 	cfg.WorkloadIdentityEnabled = true
-	cfg.Server.PublicURL = "https://dagu.example.com/ops"
+	cfg.Identity.PublicURL = "https://dagu.example.com/ops"
 }
 
 // createIdentityKeys creates the server's key set, as the first token does in
@@ -121,8 +121,8 @@ func (c *fakeCloudIssuer) PublishIdentityKeys(_ context.Context, keys identity.J
 func TestIdentityRotateReachesDaguCloud(t *testing.T) {
 	t.Parallel()
 	cfg := &config.Config{
-		Paths:   config.PathsConfig{DataDir: t.TempDir()},
-		License: config.LicenseConfig{CloudURL: "https://console.example.com"},
+		Paths:    config.PathsConfig{DataDir: t.TempDir()},
+		Identity: config.IdentityConfig{CloudURL: "https://console.example.com"},
 	}
 	stores := file.NewServerStores(cfg)
 	identityServer, err := stores.IdentityServer()
@@ -140,7 +140,7 @@ func TestIdentityRotateReachesDaguCloud(t *testing.T) {
 	server := setupBuiltinAuthServerWith(t,
 		test.WithConfigMutator(func(c *config.Config) {
 			withIdentity(c)
-			c.Paths.DataDir, c.License.CloudURL = cfg.Paths.DataDir, cfg.License.CloudURL
+			c.Paths.DataDir, c.Identity.CloudURL = cfg.Paths.DataDir, cfg.Identity.CloudURL
 		}),
 		test.WithServerOptions(frontend.WithAPIOption(apiv1.WithCloudIdentity(uploader))))
 	stopped := make(chan struct{})
@@ -220,7 +220,7 @@ func TestIdentityDocuments(t *testing.T) {
 func TestIdentityOff(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
-		cfg.Server.PublicURL = "https://dagu.example.com"
+		cfg.Identity.PublicURL = "https://dagu.example.com"
 	}))
 	client := server.Client()
 	client.Get("/oidc/.well-known/openid-configuration").ExpectStatus(http.StatusNotFound).Send(t)

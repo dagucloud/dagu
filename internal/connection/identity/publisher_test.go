@@ -4,8 +4,10 @@
 package identity_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/identitytest"
 )
@@ -96,7 +99,7 @@ func TestPublisherRotate(t *testing.T) {
 }
 
 // Requests read the store at most once a minute, and see what another process
-// of the server changed by then. A store that fails takes no key away.
+// of the server changed by then.
 func TestPublisherReads(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -114,35 +117,88 @@ func TestPublisherReads(t *testing.T) {
 		require.NoError(t, err)
 		time.Sleep(time.Minute)
 		assert.Len(t, servedIDs(t, publisher), 2)
+	})
+}
+
+// A store that fails takes no key away while tokens that it signed can be
+// valid. After that no key is served, since another process may have replaced
+// a leaked one. The log says so without a line per request.
+func TestPublisherFailedReads(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var log bytes.Buffer
+		ctx := logger.WithLogger(t.Context(), logger.NewLogger(logger.WithWriter(&log), logger.WithQuiet()))
+		lines := func() int { return strings.Count(log.String(), "\n") }
+		store := &countingStore{}
+		publisher := newPublisher(store)
+
+		// A server without a key has not failed.
+		_, err := publisher.JWKS(ctx)
+		require.ErrorIs(t, err, identity.ErrNoKeySet)
+		assert.Zero(t, lines())
+
+		_, err = identity.EnsureKeys(ctx, &store.KeyStore, time.Now())
+		require.NoError(t, err)
+		time.Sleep(time.Second)
+		_, err = publisher.JWKS(ctx)
+		require.NoError(t, err)
 
 		store.err = errors.New("the storage does not answer")
 		time.Sleep(time.Minute)
-		assert.Len(t, servedIDs(t, publisher), 2)
+		for range 30 {
+			_, err = publisher.JWKS(ctx)
+			require.NoError(t, err)
+			time.Sleep(time.Second)
+		}
+		assert.Equal(t, 1, lines(), log.String())
+		assert.Contains(t, log.String(), "the storage does not answer")
+
+		time.Sleep(20*time.Minute - 91*time.Second)
+		_, err = publisher.JWKS(ctx)
+		require.NoError(t, err)
+		time.Sleep(time.Second)
+		for range 30 {
+			_, err = publisher.JWKS(ctx)
+			require.ErrorIs(t, err, store.err)
+		}
+		assert.Equal(t, 2, lines(), log.String())
+
+		// The keys come back with the storage.
+		store.err = nil
+		time.Sleep(time.Second)
+		_, err = publisher.JWKS(ctx)
+		require.NoError(t, err)
 
 		// Replaced keys may have leaked, so no failure publishes them again.
-		store.err = nil
-		_, err = publisher.Rotate(t.Context(), identity.ReplaceKeys)
+		_, err = publisher.Rotate(ctx, identity.ReplaceKeys)
 		require.NoError(t, err)
 		store.err = errors.New("the storage does not answer")
-		_, err = publisher.JWKS(t.Context())
+		_, err = publisher.JWKS(ctx)
 		assert.ErrorIs(t, err, store.err)
 	})
 }
 
+// Discovery names the pinned issuer, also when the server's own setting
+// contradicts it, and follows the pin when a command moves it.
 func TestPublisherDiscovery(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		store := &identitytest.KeyStore{}
-		publisher := newPublisher(store)
-		discovery, err := publisher.Discovery(t.Context())
-		require.NoError(t, err)
-		assert.Equal(t, identity.NewDiscovery(serverIssuer), discovery)
-
-		require.NoError(t, store.ReplaceIssuer(t.Context(), staticIssuer))
-		time.Sleep(time.Minute)
-		discovery, err = publisher.Discovery(t.Context())
-		require.NoError(t, err)
-		assert.Equal(t, identity.NewDiscovery(staticIssuer), discovery)
+		publisher := identity.NewPublisher(identity.NewMinter(store, identity.Server{
+			ID: serverID, PublicURL: publicURL, IssuerSetting: identity.IssuerServer,
+		}))
+		assertIssuer := func(issuer string) {
+			t.Helper()
+			discovery, err := publisher.Discovery(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, identity.NewDiscovery(issuer), discovery)
+		}
+		assertIssuer(serverIssuer)
+		for _, pinned := range []string{staticIssuer, "https://other.example.com"} {
+			require.NoError(t, store.ReplaceIssuer(t.Context(), pinned))
+			time.Sleep(time.Minute)
+			assertIssuer(pinned)
+		}
 	})
 }
 

@@ -621,6 +621,11 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 	if def.Identity != nil {
 		cfg.Identity.Issuer = strings.TrimSpace(def.Identity.Issuer)
 	}
+	cfg.Identity.PublicURL = strings.TrimSpace(def.PublicURL)
+	if def.License != nil {
+		cfg.Identity.CloudURL = strings.TrimSpace(def.License.CloudURL)
+		cfg.Identity.LicenseKey = def.License.Key
+	}
 	if err := l.loadSecretFiles(&def); err != nil {
 		return nil, err
 	}
@@ -654,7 +659,6 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 		}
 	}
 
-	l.loadIssuerSettings(&cfg, def)
 	l.loadCacheConfig(&cfg, def)
 	l.loadWebhooksConfig(&cfg, def)
 	l.loadConversationsConfig(&cfg, def)
@@ -1004,21 +1008,12 @@ func (l *ConfigLoader) loadServerConfig(cfg *Config, def Definition) {
 	l.loadServerDefaults(cfg, def)
 }
 
-// loadIssuerSettings loads the settings that a server's identity issuer
-// follows from. Every service needs them: the coordinator and a run's process
-// sign identity tokens too, and must name the issuer that the server names.
-func (l *ConfigLoader) loadIssuerSettings(cfg *Config, def Definition) {
-	cfg.Server.PublicURL = def.PublicURL
-	if def.License != nil {
-		cfg.License.Key = def.License.Key
-		cfg.License.CloudURL = def.License.CloudURL
-	}
-}
-
-// loadServerNotificationConfig loads the permissions that the command channels
-// of notifications need. The scheduler delivers notifications too, so it loads
-// them even when it runs without the server.
+// loadServerNotificationConfig loads the server settings that notification
+// delivery reads: the public URL their links use, and the permissions that
+// command channels need. The scheduler delivers notifications too, so it
+// loads them even when it runs without the server.
 func (l *ConfigLoader) loadServerNotificationConfig(cfg *Config, def Definition) {
+	cfg.Server.PublicURL = def.PublicURL
 	cfg.Server.Permissions = map[Permission]bool{
 		PermissionWriteDAGs: true,
 		PermissionRunDAGs:   true,
@@ -2404,6 +2399,8 @@ func (l *ConfigLoader) loadLicenseConfig(cfg *Config, def Definition) {
 	if def.License == nil {
 		return
 	}
+	cfg.License.Key = def.License.Key
+	cfg.License.CloudURL = def.License.CloudURL
 	cfg.License.ServerName = def.License.ServerName
 }
 

@@ -44,7 +44,7 @@ func newIdentityUploader(ctx *Context, entries audit.Store) *cloudidentity.Uploa
 		logger.Warn(ctx, "Identity keys cannot be published through Dagu Cloud", tag.Error(err))
 		return nil
 	}
-	cloud, err := cloudconn.ForServer(ctx.serverStores.LicenseStore(ctx), ctx.Config.License.CloudURL)
+	cloud, err := cloudconn.ForServer(ctx.serverStores.LicenseStore(ctx), ctx.Config.Identity.CloudURL)
 	if err != nil {
 		logger.Warn(ctx, "Identity keys cannot be published through Dagu Cloud", tag.Error(err))
 		return nil
