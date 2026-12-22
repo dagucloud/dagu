@@ -2703,6 +2703,9 @@ export const baseGerman = {
   'Sibling Properties ({count})': 'Benachbarte Eigenschaften ({count})',
   'Step id does not exist': 'Schritt-ID existiert nicht',
   'Step property does not exist': 'Schritt-Eigenschaft existiert nicht',
+  'Param is not declared': 'Parameter ist nicht deklariert',
+  'Step does not depend on the referenced step':
+    'Schritt hängt nicht vom referenzierten Schritt ab',
   'Supporting files': 'Zusatzdateien',
   'A2A publishing file': 'A2A-Veröffentlichungsdatei',
   'A2A publishing files': 'A2A-Veröffentlichungsdateien',

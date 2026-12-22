@@ -2667,6 +2667,9 @@ export const baseEnglish = {
   'Sibling Properties ({count})': 'Sibling Properties ({count})',
   'Step id does not exist': 'Step id does not exist',
   'Step property does not exist': 'Step property does not exist',
+  'Param is not declared': 'Param is not declared',
+  'Step does not depend on the referenced step':
+    'Step does not depend on the referenced step',
   'Supporting files': 'Supporting files',
   'A2A publishing file': 'A2A publishing file',
   'A2A publishing files': 'A2A publishing files',

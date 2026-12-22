@@ -2596,6 +2596,8 @@ export const baseChinese = {
   'Sibling Properties ({count})': '同级属性（{count}）',
   'Step id does not exist': '步骤 ID 不存在',
   'Step property does not exist': '步骤属性不存在',
+  'Param is not declared': '参数未声明',
+  'Step does not depend on the referenced step': '步骤未依赖所引用的步骤',
   'Supporting files': '支持文件',
   'A2A publishing file': 'A2A 发布文件',
   'A2A publishing files': 'A2A 发布文件',
