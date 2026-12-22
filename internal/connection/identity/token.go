@@ -16,6 +16,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 )
 
@@ -52,7 +53,8 @@ type TokenRequest struct {
 	StepRetry int
 }
 
-// Token is a signed identity token, with the claims that a trust policy names.
+// Token is a signed identity token, with the claims that a trust policy names
+// and the target that accepts it.
 type Token struct {
 	// Value is the signed token. Whoever holds it is the DAG to a verifier
 	// until it expires, so it must not reach a log, an error, or a record.
@@ -65,15 +67,18 @@ type Token struct {
 	Issuer   string
 	Subject  string
 	Audience string
+	// Target is the settings of the identity that the token was minted for.
+	// Its scope, audience, and Vault mount are never left to a default.
+	Target ir.IdentityTarget
 }
 
 // MintRequest is what a token says about a run. Its values come from the run's
 // records, never from what a step or a worker sends.
 type MintRequest struct {
-	// Audience is the identity's audience.
-	Audience string
-	// Scope is the identity's scope.
-	Scope Scope
+	// Target is the identity's settings. Its scope and audience decide the
+	// subject and the audience of the token, and default as WithDefaults
+	// says.
+	Target ir.IdentityTarget
 	// Identity is the connection's name, or the provider of an inline
 	// identity.
 	Identity string
@@ -159,15 +164,16 @@ func (m *Minter) Issuer(ctx context.Context) (string, error) {
 // subject, whatever the scope, when the key set cannot be read, and as Issuer
 // does. None of these failures pins an issuer, and no error holds a token.
 func (m *Minter) Mint(ctx context.Context, req MintRequest) (*Token, error) {
-	if req.Audience == "" {
+	target := req.Target.WithDefaults()
+	if target.Audience == "" {
 		return nil, errors.New("an identity token needs an audience")
 	}
 	// The dag and namespace claims are in the tokens of every scope, so they
 	// follow the rules of a subject even where the subject leaves them out.
-	if _, err := m.server.Subject(ScopeDAG, req.Namespace, req.DAG); err != nil {
+	if _, err := m.server.Subject(ir.IdentityScopeDAG, req.Namespace, req.DAG); err != nil {
 		return nil, err
 	}
-	subject, err := m.server.Subject(req.Scope, req.Namespace, req.DAG)
+	subject, err := m.server.Subject(target.Scope, req.Namespace, req.DAG)
 	if err != nil {
 		return nil, err
 	}
@@ -209,7 +215,7 @@ func (m *Minter) Mint(ctx context.Context, req MintRequest) (*Token, error) {
 			ExpiresAt: jwt.NewNumericDate(expiresAt),
 			ID:        id.String(),
 		},
-		Audience:  req.Audience,
+		Audience:  target.Audience,
 		ServerID:  m.server.ID,
 		Namespace: cmp.Or(req.Namespace, namespace.DefaultName),
 		DAG:       req.DAG.Path,
@@ -231,7 +237,8 @@ func (m *Minter) Mint(ctx context.Context, req MintRequest) (*Token, error) {
 		ID:       id.String(),
 		Issuer:   issuer,
 		Subject:  subject,
-		Audience: req.Audience,
+		Audience: target.Audience,
+		Target:   target,
 	}, nil
 }
 

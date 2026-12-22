@@ -29,6 +29,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/identitytest"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
 const (
@@ -64,6 +65,7 @@ func TestMint(t *testing.T) {
 		assert.Equal(t, "sts.amazonaws.com", token.Audience)
 		subject := "server:" + serverID + ":namespace:ops:dag:etl/daily"
 		assert.Equal(t, subject, token.Subject)
+		assert.Equal(t, awsTarget().WithDefaults(), token.Target)
 
 		keys, err := store.Keys(t.Context())
 		require.NoError(t, err)
@@ -106,7 +108,7 @@ func TestMintWithoutStep(t *testing.T) {
 	t.Parallel()
 	store := &identitytest.KeyStore{}
 	req := stepRequest()
-	req.Namespace, req.Step, req.StepRetry, req.Scope = "", "", 0, identity.ScopeServer
+	req.Namespace, req.Step, req.StepRetry, req.Target.Scope = "", "", 0, ir.IdentityScopeServer
 	token, err := identity.NewMinter(store, identity.Server{ID: serverID, PublicURL: publicURL, Licensed: licensed(false)}).Mint(t.Context(), req)
 	require.NoError(t, err)
 	assert.Equal(t, "server:"+serverID, token.Subject)
@@ -158,8 +160,10 @@ func TestMintRefused(t *testing.T) {
 		change func(*identity.Server, *identity.MintRequest)
 		want   string
 	}{
-		"NoAudience":       {func(_ *identity.Server, r *identity.MintRequest) { r.Audience = "" }, "needs an audience"},
-		"UnknownScope":     {func(_ *identity.Server, r *identity.MintRequest) { r.Scope = "step" }, `the identity scope "step"`},
+		"NoAudience": {func(_ *identity.Server, r *identity.MintRequest) {
+			r.Target = ir.IdentityTarget{Provider: ir.IdentityProviderOIDC}
+		}, "needs an audience"},
+		"UnknownScope":     {func(_ *identity.Server, r *identity.MintRequest) { r.Target.Scope = "step" }, `the identity scope "step"`},
 		"UnknownSource":    {func(_ *identity.Server, r *identity.MintRequest) { r.DAG.Source = "git" }, `unknown DAG source "git"`},
 		"ColonInDAG":       {func(_ *identity.Server, r *identity.MintRequest) { r.DAG.Path = "a:dag:b" }, `the DAG "a:dag:b"`},
 		"WildcardInDAG":    {func(_ *identity.Server, r *identity.MintRequest) { r.DAG.Path = "etl/*" }, `the DAG "etl/*"`},
@@ -167,7 +171,7 @@ func TestMintRefused(t *testing.T) {
 		"ColonInNamespace": {func(_ *identity.Server, r *identity.MintRequest) { r.Namespace = "a:b" }, `the namespace name "a:b"`},
 		// The claims name the DAG for every scope.
 		"WiderScope": {func(_ *identity.Server, r *identity.MintRequest) {
-			r.Scope, r.DAG.Path = identity.ScopeServer, "日次"
+			r.Target.Scope, r.DAG.Path = ir.IdentityScopeServer, "日次"
 		}, `the DAG "日次"`},
 		"NoIssuer": {func(s *identity.Server, _ *identity.MintRequest) { s.PublicURL = "" }, "dagu identity export --issuer"},
 		"ServerID": {func(s *identity.Server, _ *identity.MintRequest) { s.ID = "urn:uuid:" + serverID }, "is not a UUID"},
@@ -316,10 +320,10 @@ func TestSubject(t *testing.T) {
 	t.Parallel()
 	server := identity.Server{ID: serverID}
 	dag := identity.DAGRef{Source: identity.DAGSourceLibrary, Path: "etl/daily"}
-	for scope, want := range map[identity.Scope]string{
-		identity.ScopeServer:    "server:" + serverID,
-		identity.ScopeNamespace: "server:" + serverID + ":namespace:ops",
-		identity.ScopeDAG:       "server:" + serverID + ":namespace:ops:library:etl/daily",
+	for scope, want := range map[ir.IdentityScope]string{
+		ir.IdentityScopeServer:    "server:" + serverID,
+		ir.IdentityScopeNamespace: "server:" + serverID + ":namespace:ops",
+		ir.IdentityScopeDAG:       "server:" + serverID + ":namespace:ops:library:etl/daily",
 	} {
 		subject, err := server.Subject(scope, "ops", dag)
 		require.NoError(t, err)
@@ -327,10 +331,10 @@ func TestSubject(t *testing.T) {
 	}
 
 	// A scope needs only the segments it names.
-	subject, err := server.Subject(identity.ScopeNamespace, "", identity.DAGRef{})
+	subject, err := server.Subject(ir.IdentityScopeNamespace, "", identity.DAGRef{})
 	require.NoError(t, err)
 	assert.Equal(t, "server:"+serverID+":namespace:default", subject)
-	_, err = server.Subject(identity.ScopeDAG, "ops", identity.DAGRef{})
+	_, err = server.Subject(ir.IdentityScopeDAG, "ops", identity.DAGRef{})
 	require.Error(t, err)
 }
 
@@ -556,8 +560,7 @@ func (publicOnly) Sign(io.Reader, []byte, crypto.SignerOpts) ([]byte, error) {
 
 func stepRequest() identity.MintRequest {
 	return identity.MintRequest{
-		Audience:  "sts.amazonaws.com",
-		Scope:     identity.ScopeDAG,
+		Target:    awsTarget(),
 		Identity:  "aws",
 		Namespace: "ops",
 		DAG:       identity.DAGRef{Source: identity.DAGSourceFile, Path: "etl/daily"},
@@ -567,6 +570,15 @@ func stepRequest() identity.MintRequest {
 		RootRunID: "root-1",
 		Step:      "upload",
 		StepRetry: 2,
+	}
+}
+
+// awsTarget is an identity that leaves the scope and the audience to their
+// defaults.
+func awsTarget() ir.IdentityTarget {
+	return ir.IdentityTarget{
+		Provider: ir.IdentityProviderAWS,
+		AWS:      &ir.AWSIdentity{RoleARN: "arn:aws:iam::111122223333:role/etl"},
 	}
 }
 
