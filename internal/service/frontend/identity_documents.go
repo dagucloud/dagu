@@ -9,8 +9,6 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 )
 
@@ -35,8 +33,7 @@ func identityDocumentHandler[T any](document func(context.Context) (T, error)) h
 		}
 		if err != nil {
 			// The error can name files of the server, which a caller without
-			// a login must not learn.
-			logger.Error(r.Context(), "Failed to serve the identity document", tag.Path(r.URL.Path), tag.Error(err))
+			// a login must not learn. The publisher logs it.
 			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 			return
 		}

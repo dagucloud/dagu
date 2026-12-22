@@ -12,7 +12,6 @@ import (
 	"text/template"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 )
 
 // commentWidth is the column at which comment wraps.
@@ -63,10 +62,10 @@ func render(name string, data any) (string, error) {
 }
 
 // notes returns the head comment of a document: each text as a paragraph, and
-// identity.TrustBoundary when steps run on the server's host.
+// TrustBoundary when steps run on the server's host.
 func notes(localSteps bool, texts ...string) string {
 	if localSteps {
-		texts = append(texts, identity.TrustBoundary)
+		texts = append(texts, TrustBoundary)
 	}
 	paragraphs := make([]string, len(texts))
 	for i, text := range texts {

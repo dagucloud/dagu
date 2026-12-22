@@ -353,10 +353,13 @@ func identityClaimsOf(ctx *Context, owner identityOwner, target ir.IdentityTarge
 	}
 	claims := identityClaims{issuer: issuer, subject: subject, source: server.IssuerSource(issuer), pinned: pinned != ""}
 	if claims.source == identity.IssuerCloud {
-		if uploader := newIdentityUploader(ctx, nil); uploader != nil {
-			status := uploader.Status(ctx)
-			claims.cloudHasKeys, claims.cloudError = !status.AcknowledgedAt.IsZero(), status.Error
+		// Status uploads nothing, so it has no audit entry to record.
+		uploader, err := ctx.serverStores.IdentityUploader(ctx, nil)
+		if err != nil {
+			return identityClaims{}, err
 		}
+		status := uploader.Status(ctx)
+		claims.cloudHasKeys, claims.cloudError = !status.AcknowledgedAt.IsZero(), status.Error
 	}
 	return claims, nil
 }

@@ -5,15 +5,25 @@ package cmd_test
 
 import (
 	"crypto/x509"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmd"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/dagucloud/dagu/v2/internal/test/peercert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestStartAllCommand(t *testing.T) {
@@ -113,6 +123,52 @@ func TestStartAllCommand(t *testing.T) {
 		)
 		require.ErrorContains(t, err, "DAGU_COORDINATOR_ENABLED=false")
 	})
+}
+
+// Every command that serves the API sends the identity keys to Dagu Cloud. A
+// server that is pinned to Dagu Cloud without being connected says so.
+func TestServersUploadIdentityKeys(t *testing.T) {
+	t.Parallel()
+	for name, command := range map[string]*cobra.Command{"server": cmd.Server(), "start-all": cmd.StartAll()} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			th := test.SetupCommand(t, test.WithConfigMutator(func(cfg *config.Config) {
+				cfg.WorkloadIdentityEnabled = true
+				cfg.Server.Auth.Mode = config.AuthModeNone
+			}))
+			stores := file.NewServerStores(th.Config)
+			server, err := stores.IdentityServer()
+			require.NoError(t, err)
+			issuer, err := server.IssuerURL(identity.IssuerCloud)
+			require.NoError(t, err)
+			_, err = stores.IdentityKeyStore().PinIssuer(t.Context(), issuer)
+			require.NoError(t, err)
+
+			port := findPort(t)
+			status := make(chan api.IdentityStatus, 1)
+			go func() {
+				defer th.Cancel()
+				deadline := time.Now().Add(commandLogWaitTimeout())
+				var got api.IdentityStatus
+				for time.Now().Before(deadline) && (got.CloudUpload == nil || got.CloudUpload.Error == nil) {
+					time.Sleep(50 * time.Millisecond)
+					got = api.IdentityStatus{}
+					if resp, err := http.Get("http://127.0.0.1:" + port + "/api/v1/identity"); err == nil {
+						_ = json.NewDecoder(resp.Body).Decode(&got)
+						_ = resp.Body.Close()
+					}
+				}
+				status <- got
+			}()
+			th.RunCommand(t, command, test.CmdTest{Args: []string{name, "--host=127.0.0.1", "--port=" + port}})
+
+			got := <-status
+			require.NotNil(t, got.CloudUpload)
+			require.NotNil(t, got.CloudUpload.Error)
+			assert.Contains(t, *got.CloudUpload.Error, "not connected to Dagu Cloud")
+			assert.Len(t, got.Keys, 1, "the uploader makes the first key")
+		})
+	}
 }
 
 func TestStartAllSecondInterruptTerminatesBlockedCleanup(t *testing.T) {

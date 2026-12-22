@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -29,6 +30,8 @@ const (
 	// tried again.
 	minBackoff = time.Second
 	maxBackoff = 5 * time.Minute
+	// runTimeout bounds how long a run waits for an upload.
+	runTimeout = 5 * time.Second
 )
 
 // auditAction and auditUser are what an audit entry of keys that differ says
@@ -40,13 +43,13 @@ const (
 
 // Config is what an Uploader works with.
 type Config struct {
+	// Server gives the server's issuer at Dagu Cloud, and the issuer that
+	// its next token names.
+	Server identity.Server
 	// Keys keeps the server's key set and pinned issuer.
-	Keys identity.KeyStore
-	// Issuer is the server's issuer at Dagu Cloud. The keys are published
-	// only while the server is pinned to it.
-	Issuer string
-	Cloud  Cloud
-	// State keeps what Dagu Cloud last acknowledged.
+	Keys  identity.KeyStore
+	Cloud Cloud
+	// State keeps what Dagu Cloud last answered.
 	State StateStore
 	// Audit gets an entry when Dagu Cloud serves other keys than the
 	// server's. Nil records none.
@@ -61,7 +64,8 @@ type Cloud interface {
 	PublishIdentityKeys(ctx context.Context, keys identity.JWKS) (cloudconn.IdentityIssuer, error)
 }
 
-// StateStore keeps one record, which the processes of a server share.
+// StateStore keeps one record, which the processes of a server share. A reader
+// never sees a part of a record.
 type StateStore interface {
 	Load(ctx context.Context) (data []byte, found bool, err error)
 	Save(ctx context.Context, data []byte) error
@@ -69,75 +73,118 @@ type StateStore interface {
 
 // Status is how the server's keys stand at Dagu Cloud.
 type Status struct {
-	// Hosted reports whether Dagu Cloud is the server's issuer. The other
-	// fields are zero when it is not, or when the pinned issuer cannot be
-	// read.
+	// Hosted reports whether the server is pinned to its issuer at Dagu
+	// Cloud. The other fields are zero when it is not, or when the pinned
+	// issuer cannot be read.
 	Hosted bool
 	// AcknowledgedAt is when Dagu Cloud took the keys that the server
 	// publishes now. It is zero while it has not.
 	AcknowledgedAt time.Time
-	// Error says why the last upload failed, or why the keys cannot be read.
-	// It is empty once Dagu Cloud has the keys.
+	// Error says why Dagu Cloud does not have the keys, or why they cannot be
+	// read. It is empty once Dagu Cloud has them, and before the first answer.
 	Error string
 }
 
-// Uploader uploads a server's public keys to Dagu Cloud when they change.
+// ErrNextKeyMissing reports that Dagu Cloud, which publishes the server's keys,
+// does not have the key that is to sign next.
+var ErrNextKeyMissing = errors.New("Dagu Cloud does not have the server's next key")
+
+// Uploader uploads a server's public keys to Dagu Cloud when they change. Each
+// process of the server may have one.
+//
+// Keys that Dagu Cloud refuses in a way that asking again does not clear, or
+// serves differently, are sent again only by Upload, when Run starts, and after
+// LicenseChanged.
 type Uploader struct {
-	cfg     Config
-	changed chan struct{}
+	cfg Config
+	// issuer is the server's issuer at Dagu Cloud, or "" when it can have
+	// none.
+	issuer string
+	wake   chan struct{}
 
 	mu sync.Mutex
-	// failure is why the last upload failed, or nil.
+	// failure is why Run's last upload failed, or nil. A refusal is not kept
+	// here but in the record.
 	failure error
+	// askAgain makes Run send keys again that Dagu Cloud refused.
+	askAgain bool
 }
 
-// acknowledgment is what Dagu Cloud last took. Another license may be of
-// another workspace, where the server has to publish anew.
-type acknowledgment struct {
+// record is what Dagu Cloud answered. The processes of a server share it.
+type record struct {
+	// Accepted is the last upload that Dagu Cloud took. It goes on serving
+	// these keys after it refused others. It is zero when Dagu Cloud was
+	// found to serve something else since.
+	Accepted answer `json:"accepted,omitzero"`
+	// Refused is the last upload that it refused since, in a way that asking
+	// again does not clear.
+	Refused answer `json:"refused,omitzero"`
+}
+
+// answer is the answer to one upload. It is about those keys, of that license:
+// another license may be of another workspace, where the server has to publish
+// anew.
+type answer struct {
 	LicenseID string    `json:"license_id"`
 	Issuer    string    `json:"issuer"`
 	KeyIDs    []string  `json:"key_ids"`
-	At        time.Time `json:"acknowledged_at"`
+	At        time.Time `json:"at"`
+	// Reason is why Dagu Cloud refused the keys.
+	Reason string `json:"reason,omitempty"`
 }
 
-// finalError is a failure that the same keys would meet again, so they are not
-// sent again.
-type finalError struct{ message string }
+// refusalError is why Dagu Cloud does not have the keys, when sending them
+// again would not change that.
+type refusalError struct{ reason string }
 
-func (e *finalError) Error() string { return e.message }
+func (e *refusalError) Error() string { return e.reason }
 
-// New returns an Uploader. It sends nothing until Run or Upload is called.
+// New returns an Uploader. It sends nothing by itself.
 func New(cfg Config) *Uploader {
-	return &Uploader{cfg: cfg, changed: make(chan struct{}, 1)}
+	// A server without an issuer there, as for a cloud_url without HTTPS, has
+	// nothing to upload.
+	issuer, _ := cfg.Server.IssuerURL(identity.IssuerCloud)
+	return &Uploader{cfg: cfg, issuer: issuer, wake: make(chan struct{}, 1)}
 }
 
-// KeysChanged makes Run look at the key set and the pinned issuer again. Call
-// it after either changed. It does not wait for the upload.
+// KeysChanged makes Run look at the keys and the pinned issuer again. Call it
+// after one of them changed. It does not wait for the upload.
 func (u *Uploader) KeysChanged() {
 	select {
-	case u.changed <- struct{}{}:
+	case u.wake <- struct{}{}:
 	default:
 	}
 }
 
+// LicenseChanged makes Run send the keys also when Dagu Cloud refused them
+// before. Call it after the server got another license or other credentials. It
+// does not wait for the upload.
+func (u *Uploader) LicenseChanged() {
+	u.mu.Lock()
+	u.askAgain = true
+	u.mu.Unlock()
+	u.KeysChanged()
+}
+
 // Run uploads the keys that the server publishes until ctx is done: at once
-// unless Dagu Cloud has acknowledged them, after KeysChanged, and when a
-// retired key leaves them. A failed upload is repeated with growing waits. Keys
-// that Dagu Cloud refuses for good, or serves differently, are not sent again
-// until they change. While the server has another issuer, Run uploads nothing.
+// unless Dagu Cloud has acknowledged them, after KeysChanged and
+// LicenseChanged, and when a retired key leaves them. A failed upload is
+// repeated with growing waits. While the server is pinned to another issuer or
+// to none, Run uploads nothing.
 func (u *Uploader) Run(ctx context.Context) {
 	backoff := minBackoff
+	askAgain := true
 	for {
-		expiry, err := u.sync(ctx)
+		expiry, err := u.syncPinned(ctx, askAgain)
 		if ctx.Err() != nil {
 			return
 		}
-		u.report(ctx, err)
+		refused := u.report(ctx, err)
+		retry := err != nil && !refused
 
 		var wake <-chan time.Time
-		_, final := errors.AsType[*finalError](err)
 		switch {
-		case err != nil && !final:
+		case retry:
 			wake = time.After(backoff/2 + rand.N(backoff/2+1)) //nolint:gosec // jitter, not cryptographic
 			backoff = min(2*backoff, maxBackoff)
 		case !expiry.IsZero():
@@ -150,157 +197,263 @@ func (u *Uploader) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-u.changed:
+		case <-u.wake:
 		case <-wake:
 		}
+		u.mu.Lock()
+		// Keys that were to be sent again are, until Dagu Cloud answers.
+		askAgain, u.askAgain = u.askAgain || retry && askAgain, false
+		u.mu.Unlock()
 	}
 }
 
-// Upload sends the keys once, unless Dagu Cloud has them or is not the server's
-// issuer. It is for a command, which does not run long enough for Run.
+// Upload sends the keys once, unless Dagu Cloud has them or the server is not
+// pinned to its issuer there. It is for a command, which does not run long
+// enough for Run.
 func (u *Uploader) Upload(ctx context.Context) error {
-	_, err := u.sync(ctx)
+	_, err := u.syncPinned(ctx, true)
 	return err
 }
 
+// UploadForRun sends the keys before a run mints its first token, when that
+// token will name the server's issuer at Dagu Cloud. It creates the first key
+// if there is none, and pins no issuer. It returns within a few seconds, and
+// logs a failure as a warning, since the run goes on without the upload.
+func (u *Uploader) UploadForRun(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, runTimeout)
+	defer cancel()
+	pinned, err := u.cfg.Keys.Issuer(ctx)
+	if err == nil && u.issuer != "" {
+		pinned, err = u.cfg.Server.ChooseIssuer(ctx, pinned)
+	}
+	if err != nil || !u.hosts(pinned) {
+		// Minting fails for the same reason as the choice, and reports it.
+		return
+	}
+	if _, err := u.sync(ctx, false); err != nil {
+		logger.Warn(ctx, "Dagu Cloud does not have the server's identity keys, so clouds may refuse the tokens of this run", tag.Error(err))
+	}
+}
+
 // Status returns how the server's keys stand at Dagu Cloud. When it finds keys
-// that Run does not know of, as after the first token, which another process of
-// the server may mint, Run uploads them.
+// that were not sent yet, as after another process of the server changed them,
+// Run uploads them.
 func (u *Uploader) Status(ctx context.Context) Status {
-	if hosted, err := u.hosted(ctx); err != nil || !hosted {
+	pinned, err := u.cfg.Keys.Issuer(ctx)
+	if err != nil || !u.hosts(pinned) {
 		return Status{}
 	}
-	acknowledgedAt, err := u.acknowledgedAt(ctx)
-	if err == nil && acknowledgedAt.IsZero() {
-		u.mu.Lock()
-		err = u.failure
-		u.mu.Unlock()
-		if err == nil {
-			u.KeysChanged()
-		}
-	}
-	status := Status{Hosted: true, AcknowledgedAt: acknowledgedAt}
-	if err != nil {
+	status := Status{Hosted: true}
+	set, last, err := u.read(ctx)
+	question := u.question(set.JWKS(time.Now()))
+	u.mu.Lock()
+	failure := u.failure
+	u.mu.Unlock()
+	switch {
+	case err != nil:
 		status.Error = err.Error()
+	case last.Accepted.isTo(question):
+		status.AcknowledgedAt = last.Accepted.At
+	case failure != nil:
+		status.Error = failure.Error()
+	case last.Refused.isTo(question):
+		status.Error = last.Refused.Reason
+	default:
+		u.KeysChanged()
 	}
 	return status
 }
 
-// acknowledgedAt returns when Dagu Cloud took the keys that the server
-// publishes now, or the zero time when it has not.
-func (u *Uploader) acknowledgedAt(ctx context.Context) (time.Time, error) {
+// CheckActivation fails with ErrNextKeyMissing when the server's next key must
+// not sign yet, because Dagu Cloud publishes the server's keys and does not
+// have that one: clouds would refuse every token that it signs. It fails with
+// another error when it cannot tell. Without a next key, it does not fail.
+func (u *Uploader) CheckActivation(ctx context.Context) error {
+	pinned, err := u.cfg.Keys.Issuer(ctx)
+	if err != nil || !u.hosts(pinned) {
+		return err
+	}
+	set, last, err := u.read(ctx)
+	if err != nil {
+		return err
+	}
+	next := slices.IndexFunc(set, func(key identity.Key) bool { return key.State == identity.KeyNext })
+	if next < 0 || last.Accepted.Issuer == u.issuer && slices.Contains(last.Accepted.KeyIDs, set[next].ID) {
+		return nil
+	}
+	reason := "the server is sending it, so try again in a moment"
+	if status := u.Status(ctx); status.Error != "" {
+		reason = status.Error
+	}
+	return fmt.Errorf("%w, so clouds that fetch the keys would refuse every token that it signs: %s. "+
+		"Connect the server to Dagu Cloud so that it can send the key, or choose another issuer with \"dagu identity issuer set\"",
+		ErrNextKeyMissing, reason)
+}
+
+// read returns the server's keys, or none before its first, and what Dagu Cloud
+// answered.
+func (u *Uploader) read(ctx context.Context) (identity.KeySet, record, error) {
 	set, err := u.cfg.Keys.Keys(ctx)
 	if err != nil && !errors.Is(err, identity.ErrNoKeySet) {
+		return nil, record{}, err
+	}
+	last, err := u.lastRecord(ctx)
+	return set, last, err
+}
+
+// hosts reports whether issuer is the server's at Dagu Cloud.
+func (u *Uploader) hosts(issuer string) bool {
+	return u.issuer != "" && issuer == u.issuer
+}
+
+// syncPinned is sync while the server is pinned to its issuer at Dagu Cloud,
+// and does nothing otherwise.
+func (u *Uploader) syncPinned(ctx context.Context, askAgain bool) (expiry time.Time, err error) {
+	pinned, err := u.cfg.Keys.Issuer(ctx)
+	if err != nil || !u.hosts(pinned) {
 		return time.Time{}, err
 	}
-	acknowledged, err := u.acknowledged(ctx)
-	if err != nil || !acknowledged.covers(u.wanted(set.JWKS(time.Now()))) {
-		return time.Time{}, err
-	}
-	return acknowledged.At, nil
+	return u.sync(ctx, askAgain)
 }
 
 // sync uploads the keys unless Dagu Cloud acknowledged them, and returns when
-// they next change by themselves, or the zero time.
-func (u *Uploader) sync(ctx context.Context) (expiry time.Time, err error) {
-	hosted, err := u.hosted(ctx)
-	if err != nil || !hosted {
-		return time.Time{}, err
+// they next change by themselves, or the zero time. Keys that it refused are
+// sent again only with askAgain.
+func (u *Uploader) sync(ctx context.Context, askAgain bool) (expiry time.Time, err error) {
+	for {
+		// An admin can pin Dagu Cloud before the first token makes a key. The
+		// key is then published before a cloud asks for it.
+		now := time.Now()
+		set, err := identity.EnsureKeys(ctx, u.cfg.Keys, now)
+		if err != nil {
+			return time.Time{}, err
+		}
+		expiry = set.NextExpiry(now)
+		keys := set.JWKS(now)
+		last, err := u.lastRecord(ctx)
+		if err != nil {
+			return expiry, err
+		}
+		question := u.question(keys)
+		if last.Accepted.isTo(question) {
+			return expiry, nil
+		}
+		if last.Refused.isTo(question) && !askAgain {
+			return expiry, &refusalError{last.Refused.Reason}
+		}
+		if err := u.send(ctx, keys, last); err != nil {
+			return expiry, err
+		}
+		// Another process may have changed the keys and sent them in the
+		// meantime. These ones may have arrived last, and may hold a key that
+		// leaked, so the keys are compared again.
 	}
-	// An admin can pin Dagu Cloud before the first token makes a key. The key
-	// is then published before a cloud asks for it.
-	now := time.Now()
-	set, err := identity.EnsureKeys(ctx, u.cfg.Keys, now)
-	if err != nil {
-		return time.Time{}, err
-	}
-	expiry = set.NextExpiry(now)
-	keys := set.JWKS(now)
-	acknowledged, err := u.acknowledged(ctx)
-	if err != nil {
-		return expiry, err
-	}
-	wanted := u.wanted(keys)
-	if acknowledged.covers(wanted) {
-		return expiry, nil
+}
+
+// send uploads keys and saves Dagu Cloud's answer, given what it answered last.
+func (u *Uploader) send(ctx context.Context, keys identity.JWKS, last record) error {
+	given := u.question(keys)
+	given.At = time.Now().UTC()
+	var next record
+	served, err := u.cfg.Cloud.PublishIdentityKeys(ctx, keys)
+	switch {
+	case err != nil:
+		if given.Reason = u.refusal(err); given.Reason == "" {
+			return err
+		}
+		next = record{Accepted: last.Accepted, Refused: given}
+	case served.Issuer != u.issuer || !sameKeys(served.JWKS, keys):
+		u.auditMismatch(ctx, given, served)
+		given.Reason = fmt.Sprintf("Dagu Cloud does not serve what this server sent: "+
+			"it serves the issuer %q with the keys %q instead of the issuer %q with the keys %q",
+			served.Issuer, keyIDs(served.JWKS), given.Issuer, given.KeyIDs)
+		next = record{Refused: given}
+	default:
+		next = record{Accepted: given}
 	}
 
-	served, err := u.cfg.Cloud.PublishIdentityKeys(ctx, keys)
-	if refusal, ok := errors.AsType[*cloudconn.RefusalError](err); ok && refusal.Code == cloudconn.CodeIssuerElsewhere {
-		return expiry, &finalError{fmt.Sprintf("the identity issuer %s belongs to another Dagu Cloud workspace, "+
-			"so clouds that trust it refuse this server's tokens; connect the server to that workspace again, "+
-			"or choose another issuer with \"dagu identity issuer set\"", u.cfg.Issuer)}
-	}
-	if err != nil {
-		return expiry, err
-	}
-	if served.Issuer != u.cfg.Issuer || !sameKeys(served.JWKS, keys) {
-		u.auditMismatch(ctx, wanted, served)
-		return expiry, &finalError{fmt.Sprintf("Dagu Cloud does not serve what this server sent: "+
-			"it serves the issuer %q with the keys %q instead of the issuer %q with the keys %q",
-			served.Issuer, keyIDs(served.JWKS), wanted.Issuer, wanted.KeyIDs)}
-	}
-	wanted.At = time.Now().UTC()
-	data, err := json.Marshal(wanted)
+	data, err := json.Marshal(next)
 	if err == nil {
 		err = u.cfg.State.Save(ctx, data)
 	}
 	if err != nil {
-		return expiry, fmt.Errorf("save that Dagu Cloud has the identity keys: %w", err)
+		return fmt.Errorf("save Dagu Cloud's answer to the identity keys: %w", err)
 	}
-	logger.Info(ctx, "Identity keys published through Dagu Cloud", tag.URL(u.cfg.Issuer), tag.Count(len(keys.Keys)))
-	return expiry, nil
+	if given.Reason != "" {
+		return &refusalError{given.Reason}
+	}
+	logger.Info(ctx, "Identity keys published through Dagu Cloud", tag.URL(u.issuer), tag.Count(len(keys.Keys)))
+	return nil
 }
 
-// hosted reports whether the server is pinned to its issuer at Dagu Cloud.
-func (u *Uploader) hosted(ctx context.Context) (bool, error) {
-	pinned, err := u.cfg.Keys.Issuer(ctx)
-	return err == nil && pinned == u.cfg.Issuer, err
+// refusal returns why Dagu Cloud does not take the keys, when err is a refusal
+// that asking again does not clear, and "" otherwise.
+func (u *Uploader) refusal(err error) string {
+	if errors.Is(err, cloudconn.ErrNotConnected) {
+		return err.Error()
+	}
+	refused, ok := errors.AsType[*cloudconn.RefusalError](err)
+	switch {
+	case !ok:
+		return ""
+	case refused.Code == cloudconn.CodeIssuerElsewhere:
+		return fmt.Sprintf("the identity issuer %s belongs to another Dagu Cloud workspace, "+
+			"so clouds that trust it refuse this server's tokens; connect the server to that workspace again and restart it, "+
+			"or choose another issuer with \"dagu identity issuer set\"", u.issuer)
+	case refused.Status == http.StatusUnauthorized:
+		return fmt.Sprintf("%v; renew the server's license or connect the server to Dagu Cloud again, and restart it", refused)
+	case refused.Status == http.StatusBadRequest:
+		return refused.Error()
+	default:
+		return ""
+	}
 }
 
-// wanted returns the acknowledgment that keys need, without its time.
-func (u *Uploader) wanted(keys identity.JWKS) acknowledgment {
-	return acknowledgment{LicenseID: u.cfg.Cloud.LicenseID(), Issuer: u.cfg.Issuer, KeyIDs: keyIDs(keys)}
+// question returns what an answer to keys is about.
+func (u *Uploader) question(keys identity.JWKS) answer {
+	return answer{LicenseID: u.cfg.Cloud.LicenseID(), Issuer: u.issuer, KeyIDs: keyIDs(keys)}
 }
 
-// acknowledged returns what Dagu Cloud last took. A record that cannot be
-// decoded counts as none, so the keys are sent again.
-func (u *Uploader) acknowledged(ctx context.Context) (acknowledgment, error) {
+// isTo reports whether a is about what question asks.
+func (a answer) isTo(question answer) bool {
+	return a.LicenseID == question.LicenseID && a.Issuer == question.Issuer && slices.Equal(a.KeyIDs, question.KeyIDs)
+}
+
+// lastRecord returns what Dagu Cloud answered. A record that cannot be decoded
+// counts as none, so the keys are sent again.
+func (u *Uploader) lastRecord(ctx context.Context) (record, error) {
 	data, found, err := u.cfg.State.Load(ctx)
 	if err != nil {
-		return acknowledgment{}, fmt.Errorf("read which identity keys Dagu Cloud has: %w", err)
+		return record{}, fmt.Errorf("read which identity keys Dagu Cloud has: %w", err)
 	}
-	var last acknowledgment
+	var last record
 	if !found || json.Unmarshal(data, &last) != nil {
-		return acknowledgment{}, nil
+		return record{}, nil
 	}
 	return last, nil
 }
 
-// covers reports whether a acknowledges what wanted asks for.
-func (a acknowledgment) covers(wanted acknowledgment) bool {
-	return a.LicenseID == wanted.LicenseID && a.Issuer == wanted.Issuer && slices.Equal(a.KeyIDs, wanted.KeyIDs)
-}
-
-// report keeps err for Status and logs it. A failure that is retried is logged
-// once, until another one takes its place.
-func (u *Uploader) report(ctx context.Context, err error) {
+// report logs err, keeps it for Status, and reports whether it is a refusal. A
+// failure that is retried is logged once, until another one takes its place.
+func (u *Uploader) report(ctx context.Context, err error) (refused bool) {
+	_, refused = errors.AsType[*refusalError](err)
 	u.mu.Lock()
 	last := u.failure
 	u.failure = err
-	u.mu.Unlock()
-	if err == nil {
-		return
+	if refused {
+		u.failure = nil
 	}
-	if _, final := errors.AsType[*finalError](err); final {
+	u.mu.Unlock()
+	if refused {
 		logger.Error(ctx, "Identity keys are not published through Dagu Cloud", tag.Error(err))
-	} else if last == nil || last.Error() != err.Error() {
+	} else if err != nil && (last == nil || last.Error() != err.Error()) {
 		logger.Warn(ctx, "Identity keys are not published through Dagu Cloud yet; trying again", tag.Error(err))
 	}
+	return refused
 }
 
 // auditMismatch records that Dagu Cloud serves something else than it was sent.
-func (u *Uploader) auditMismatch(ctx context.Context, sent acknowledgment, served cloudconn.IdentityIssuer) {
+func (u *Uploader) auditMismatch(ctx context.Context, sent answer, served cloudconn.IdentityIssuer) {
 	if u.cfg.Audit == nil {
 		return
 	}

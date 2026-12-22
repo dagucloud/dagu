@@ -144,7 +144,7 @@ func TestIdentitySetupRefusals(t *testing.T) {
 		"TestFile":              {"", awsSetup("--dag=daily.test.yaml"), "a test file is not a DAG"},
 		"OtherWorkspace":        {"", awsSetup("--dag=daily", "--workspace=dev"), "the DAG daily is of the workspace global"},
 		"OtherNamespace":        {"weather", awsSetup("--dag=../intraday/hourly", "--namespace=weather"), "belongs to namespace intraday"},
-		"LongGoogleSubject":     {"", append(google, "--dag="+longDir+"/daily"), "more than the 127"},
+		"LongGoogleSubject":     {"", append(google, "--dag="+longDir+"/daily"), "at most 127"},
 		"UnknownForm":           {"", awsSetup("--dag=daily", "--format=json"), "--format must be terraform, cli, or cloudformation"},
 		"CloudFormationForGCP":  {"", append(google, "--dag=daily", "--format=cloudformation"), "--format cloudformation is for aws only"},
 		"HalfOfManagedIdentity": {"", []string{"azure", "--tenant-id", testTenantID, "--client-id", testClientID, "--managed-identity=loader"}, "--managed-identity and --resource-group are given together"},
@@ -317,8 +317,8 @@ func TestIdentitySetupCloudKeys(t *testing.T) {
 	assert.Contains(t, stderr, missing+". Google Cloud does not read them there")
 
 	require.NoError(t, cloudidentity.New(cloudidentity.Config{
-		Keys: keys, Issuer: issuer, Cloud: takingCloud{issuer},
-		State: filemonitor.NewStateStore(identityKeysStateFile(ctx.Config)),
+		Server: server, Keys: keys, Cloud: takingCloud{issuer},
+		State: filemonitor.NewStateStore(filepath.Join(ctx.Config.Paths.DataDir, "cloud", "identity-keys-state.json")),
 	}).Upload(ctx))
 	_, stderr, err = h.setUpIdentity(t, awsSetup("--dag=daily")...)
 	require.NoError(t, err)

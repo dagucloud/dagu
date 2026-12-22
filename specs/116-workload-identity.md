@@ -10,19 +10,21 @@ key `identity` is an unknown field of a DAG and of a step, the REST API
 refuses [identity connections](#identity-connections), `dagu identity`
 answers as a command that does not exist, and the paths of
 [Serving](#serving) and the [Identity API](#identity-api) are not found.
-Implemented so far, with the switch on:
-
-- [Naming an Identity](#naming-an-identity). A step gets no credentials yet.
-- [Issuer](#issuer), its [documents](#documents), and
-  [Key Rotation](#key-rotation), with the upload to [Dagu Cloud](#dagu-cloud)
-- [CLI](#cli) and [Identity API](#identity-api)
-- [Identity Connections](#identity-connections)
-- [Testing an Identity](#testing-an-identity)
-- [Setup Documents](#setup-documents), by `dagu identity setup`
 
 Behavior lands in parts, tracked in #5443. Each part that implements a
 section of this spec updates this status and adds conformance tests for what
 the binary shows.
+
+Implemented so far, with the switch on:
+
+- [Naming an Identity](#naming-an-identity). A step gets no credentials yet.
+- [Issuer](#issuer), its [documents](#documents), and
+  [Key Rotation](#key-rotation), with the upload to [Dagu Cloud](#dagu-cloud).
+  No run sends the keys yet.
+- [CLI](#cli) and [Identity API](#identity-api).
+- [Identity Connections](#identity-connections).
+- [Testing an Identity](#testing-an-identity).
+- [Setup Documents](#setup-documents), by `dagu identity setup`.
 
 ## Scope
 
@@ -353,14 +355,18 @@ The server serves both documents at `<base_path>/oidc`, which is its issuer
 when `public_url` holds the same base path.
 
 - They need no login, and a headless server serves them too.
-- The discovery document names the server's issuer, whoever publishes the
-  keys there. It is not found while the server has no issuer.
+- The discovery document names the pinned issuer, whoever publishes the keys
+  there, also while a setting contradicts the pin. While none is pinned, it
+  names the issuer that the next token pins, and is not found when there is
+  none.
 - The JWKS is not found before the first key exists. A request creates
   nothing.
 - Both are answered from memory. A key or an issuer that another process
   stored appears within one minute, and a rotation by the server at once.
-- When the key set cannot be read, the last keys that were read stay
-  published. The answer is 503 when there are none.
+- When the key set or the issuer cannot be read, the last answer stays
+  published for 20 minutes, since another process may have replaced a leaked
+  key. After that, and when there is no last answer, the answer is 503. The
+  server logs the failure at most once a minute.
 - A verifier may cache them for five minutes.
 
 #### Dagu Cloud
@@ -379,25 +385,27 @@ sends it the published keys.
   - when it starts, unless Dagu Cloud last accepted the same keys for the same
     license
   - after a [rotation](#key-rotation) through the server
-  - when [`GET /identity`](#identity-api) finds keys that Dagu Cloud lacks and
-    that were not sent yet, as after the first token, which the process of a
-    run mints
   - when a `retired` key leaves the published keys, or at the next start when
     the server did not run then
+  - when its license is activated, or renewed after it expired
+  - when [`GET /identity`](#identity-api) finds keys that were not sent yet
+- A run with an identity sends the published keys before its first step, when
+  its tokens will name the Dagu Cloud issuer and Dagu Cloud lacks the keys.
+  It creates the first key when there is none, and pins no issuer. After five
+  seconds, or a failure, the run goes on and logs a warning.
 - The request holds the license ID, the server ID, and the public keys, and is
   authenticated by the license's credentials. It never holds a private key.
-- A failed request is repeated, with waits that grow to five minutes, until
-  Dagu Cloud accepts it. Minting never waits for it.
-- A `next` key cannot be activated while Dagu Cloud lacks it: verifiers would
-  refuse every token that it signs. Replacing the keys at once stays possible.
+- The server repeats a failed request, with waits that grow to five minutes,
+  until Dagu Cloud accepts it. Minting never waits for it.
+- A refusal for the license, the server ID, or the keys is not repeated, nor
+  is a request without a connection to Dagu Cloud. The server logs an error,
+  and sends the keys again when it starts, and when they or the license
+  change. No run sends refused keys again.
 - Dagu Cloud keeps an issuer for the workspace that published keys under it
-  first. When the server is connected to another workspace, Dagu Cloud refuses
-  the keys. The server logs an error and does not repeat the request until the
-  keys change or it starts again.
+  first. It refuses the keys of a server that is connected to another one.
 - Dagu Cloud answers what it serves. When its issuer or keys differ from the
-  server's, the server logs an error, writes the audit entry
-  `identity_keys_mismatch` of category `system`, and does not count the keys
-  as accepted.
+  server's, the server treats that as a refusal, and writes the audit entry
+  `identity_keys_mismatch` of category `system`.
 
 ### Key Rotation
 
@@ -409,7 +417,12 @@ key only when the admin uploads it.
 - **Activate.** The `next` key becomes `current`, and the old `current` key
   becomes `retired`. It is refused when the set has no `next` key, or when
   that key has been published for less than one hour, since a verifier that
-  caches the keys may not know it yet.
+  caches the keys may not know it yet. While the server is pinned to its Dagu
+  Cloud issuer, it is also refused when the keys that Dagu Cloud last accepted
+  for that issuer lack the `next` key, or when that cannot be told: verifiers
+  would refuse every token that the key signs. The refusal says why Dagu Cloud
+  lacks the key, and that the admin can connect the server or choose another
+  issuer.
 - **Replace at once,** for a key that leaked. A new key becomes `current`,
   and every other key leaves the set, since whoever read one key could read
   them all. None of them is published again, so the tokens they signed stop

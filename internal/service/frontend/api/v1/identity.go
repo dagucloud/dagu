@@ -14,6 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
 )
 
 // WithWorkloadIdentity sets what publishes and rotates the server's identity
@@ -25,8 +26,8 @@ func WithWorkloadIdentity(publisher *identity.Publisher) APIOption {
 }
 
 // WithCloudIdentity sets what sends the server's identity keys to Dagu Cloud.
-// Without it, a rotation sends none, and the API does not tell how they stand
-// there.
+// Without it, or with nil, a rotation sends none, and the API does not tell how
+// they stand there.
 func WithCloudIdentity(uploader *cloudidentity.Uploader) APIOption {
 	return func(a *API) {
 		a.identityUploader = uploader
@@ -82,8 +83,12 @@ func (a *API) RotateIdentityKeys(ctx context.Context, request api.RotateIdentity
 	case now:
 		return nil, &Error{Code: api.ErrorCodeBadRequest, Message: "now needs activate", HTTPStatus: http.StatusBadRequest}
 	}
-	if step == identity.ActivateNextKey {
-		if err := a.requireKeysAtCloud(ctx); err != nil {
+	if step == identity.ActivateNextKey && a.identityUploader != nil {
+		err := a.identityUploader.CheckActivation(ctx)
+		if errors.Is(err, cloudidentity.ErrNextKeyMissing) {
+			return nil, &Error{Code: api.ErrorCodeConflict, Message: err.Error(), HTTPStatus: http.StatusConflict}
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -112,23 +117,6 @@ func (a *API) RotateIdentityKeys(ctx context.Context, request api.RotateIdentity
 	return api.RotateIdentityKeys200JSONResponse(status), nil
 }
 
-// requireKeysAtCloud refuses to activate a key that Dagu Cloud does not serve
-// although it is the issuer. Verifiers would refuse every token of that key.
-func (a *API) requireKeysAtCloud(ctx context.Context) error {
-	if a.identityUploader == nil {
-		return nil
-	}
-	upload := a.identityUploader.Status(ctx)
-	if !upload.Hosted || !upload.AcknowledgedAt.IsZero() {
-		return nil
-	}
-	message := "Dagu Cloud does not have the server's published keys yet, so verifiers would refuse the tokens of the next key"
-	if upload.Error != "" {
-		message += ": " + upload.Error
-	}
-	return &Error{Code: api.ErrorCodeConflict, Message: message, HTTPStatus: http.StatusConflict}
-}
-
 // identityStatus returns current for the API, with the state of the keys at
 // Dagu Cloud when that is the issuer.
 func (a *API) identityStatus(ctx context.Context, current identity.Status) api.IdentityStatus {
@@ -154,7 +142,7 @@ func toIdentityStatus(status identity.Status) api.IdentityStatus {
 		IssuerSource:  ptrOf(api.IdentityIssuerSource(status.IssuerSource)),
 		IssuerPinned:  status.IssuerPinned,
 		Keys:          make([]api.IdentityKey, len(status.Keys)),
-		TrustBoundary: identity.TrustBoundary,
+		TrustBoundary: setup.TrustBoundary,
 	}
 	if status.Err != nil {
 		resp.Error = new(status.Err.Error())

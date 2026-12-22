@@ -5,7 +5,14 @@ package file
 
 import (
 	"context"
+	"errors"
+	"io/fs"
+	"path/filepath"
 
+	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v2/internal/cloudconn"
+	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
@@ -26,8 +33,8 @@ func (s *ServerStores) IdentityServer() (identity.Server, error) {
 	return identity.Server{
 		ID:            id,
 		IssuerSetting: s.cfg.Identity.Issuer,
-		CloudURL:      s.cfg.License.CloudURL,
-		PublicURL:     s.cfg.Server.PublicURL,
+		CloudURL:      s.cfg.Identity.CloudURL,
+		PublicURL:     s.cfg.Identity.PublicURL,
 		Licensed:      s.connectedToCloud(id),
 	}, nil
 }
@@ -81,14 +88,46 @@ func (s *ServerStores) identitySigner(namespaceName, dagsDir string, runs *persi
 	}
 }
 
-// IdentityProber returns what tests an identity with the tokens of
-// IdentityMinter.
-func (s *ServerStores) IdentityProber() (*probe.Prober, error) {
+// IdentityUploader returns what sends the server's identity keys to Dagu Cloud.
+// Every process of the server may use one: they share what Dagu Cloud answered.
+//
+// Keys that Dagu Cloud serves differently are recorded in entries. Pass nil
+// only while the audit log is off, since no other process finds them again.
+func (s *ServerStores) IdentityUploader(ctx context.Context, entries audit.Store) (*cloudidentity.Uploader, error) {
 	server, err := s.IdentityServer()
 	if err != nil {
 		return nil, err
 	}
-	return &probe.Prober{Keys: s.IdentityKeyStore(), Server: server}, nil
+	cloud, err := cloudconn.ForServer(s.LicenseStore(ctx), server.CloudURL)
+	if err != nil {
+		return nil, err
+	}
+	return cloudidentity.New(cloudidentity.Config{
+		Server: server,
+		Keys:   s.IdentityKeyStore(),
+		Cloud:  cloud,
+		State:  identityUploadState{path: filepath.Join(s.cfg.Paths.DataDir, "cloud", "identity-keys-state.json")},
+		Audit:  entries,
+	}), nil
+}
+
+// identityUploadState keeps what Dagu Cloud answered to the last upload in a
+// file, which several processes may write at once.
+type identityUploadState struct{ path string }
+
+func (s identityUploadState) Load(context.Context) ([]byte, bool, error) {
+	data, err := fileutil.ReadFile(s.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false, nil
+	}
+	return data, err == nil, err
+}
+
+func (s identityUploadState) Save(_ context.Context, data []byte) error {
+	if err := fileutil.MkdirAll(filepath.Dir(s.path), 0o750); err != nil {
+		return err
+	}
+	return fileutil.WriteFileAtomic(s.path, data, 0o600)
 }
 
 // connectedToCloud returns the function that reports whether Dagu Cloud takes
@@ -99,7 +138,17 @@ func (s *ServerStores) connectedToCloud(serverID string) func(context.Context) (
 		if err != nil {
 			return false, err
 		}
-		cfg := license.ManagerConfig{LicenseDir: LicenseDir(s.cfg), ConfigKey: s.cfg.License.Key}
+		cfg := license.ManagerConfig{LicenseDir: LicenseDir(s.cfg), ConfigKey: s.cfg.Identity.LicenseKey}
 		return license.ConnectedToCloud(cfg, pubKey, s.LicenseStore(ctx), serverID)
 	}
+}
+
+// IdentityProber returns what tests an identity with the tokens of
+// IdentityMinter.
+func (s *ServerStores) IdentityProber() (*probe.Prober, error) {
+	server, err := s.IdentityServer()
+	if err != nil {
+		return nil, err
+	}
+	return &probe.Prober{Keys: s.IdentityKeyStore(), Server: server}, nil
 }
