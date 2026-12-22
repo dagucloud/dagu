@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 )
 
@@ -25,28 +26,16 @@ var (
 	dagPathPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$`)
 )
 
-// Scope is how much of a server a token's subject names, and so what one
-// trust policy can allow.
-type Scope string
-
-const (
-	ScopeServer    Scope = "server"
-	ScopeNamespace Scope = "namespace"
-	ScopeDAG       Scope = "dag"
-)
-
 // Subject returns the sub of a token of scope for dag in a namespace, which
-// is the default one when empty. The subject for ScopeServer is a prefix of
-// that for ScopeNamespace, and that one of that for ScopeDAG. A scope that
-// leaves out the namespace or the DAG ignores it. Subject fails when a
-// segment holds a character that could end it, such as ":", or that a trust
-// policy reads as a wildcard, such as "*".
-func (s Server) Subject(scope Scope, namespaceName string, dag DAGRef) (string, error) {
+// is the default one when empty. A scope that leaves out the namespace or the
+// DAG ignores it. Subject fails when a segment holds a character that could end
+// it, such as ":", or that a trust policy reads as a wildcard, such as "*".
+func (s Server) Subject(scope ir.IdentityScope, namespaceName string, dag DAGRef) (string, error) {
 	if err := s.validateID(); err != nil {
 		return "", err
 	}
 	subject := "server:" + s.ID
-	if scope == ScopeServer {
+	if scope == ir.IdentityScopeServer {
 		return subject, nil
 	}
 	namespaceName = cmp.Or(namespaceName, namespace.DefaultName)
@@ -54,10 +43,10 @@ func (s Server) Subject(scope Scope, namespaceName string, dag DAGRef) (string, 
 		return "", fmt.Errorf("the namespace name %q gets no identity token: it may hold only letters, digits, \"-\", and \"_\"", namespaceName)
 	}
 	subject += ":namespace:" + namespaceName
-	if scope == ScopeNamespace {
+	if scope == ir.IdentityScopeNamespace {
 		return subject, nil
 	}
-	if scope != ScopeDAG {
+	if scope != ir.IdentityScopeDAG {
 		return "", fmt.Errorf("the identity scope %q must be \"dag\", \"namespace\", or \"server\"", scope)
 	}
 	if err := dag.validate(); err != nil {
