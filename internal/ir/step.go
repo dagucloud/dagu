@@ -111,6 +111,8 @@ type Step struct {
 	// RepeatPolicyIgnored indicates the step was written with repeat policy
 	// settings that never repeat it.
 	RepeatPolicyIgnored bool `json:"-"`
+	// RepeatPolicyOff indicates the step was written with repeat: false.
+	RepeatPolicyOff bool `json:"-"`
 	// MailOnError is the flag to send mail on error.
 	MailOnError bool `json:"mailOnError,omitempty"`
 	// Preconditions contains the conditions to be met before running the step.

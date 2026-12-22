@@ -15,19 +15,19 @@ func TestDockerConfig(t *testing.T) {
 
 	for _, tc := range []struct {
 		file      string
+		command   string
 		wantError string
 	}{
-		{"create_basic.yaml", ""},
-		{"missing_target.yaml", `["image"]`},
-		{"missing_target_bare.yaml", `["image"]`},
-		{"dag_container.yaml", ""},
-		{"exec_without_container_name.yaml", "container_name"},
+		{"create_basic.yaml", "validate", ""},
+		{"missing_target.yaml", "validate", "image"},
+		{"missing_target_bare.yaml", "start", "docker step configuration is required"},
+		{"exec_without_container_name.yaml", "validate", "container_name"},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			t.Parallel()
 
 			dagu := harness.NewRunner(t)
-			result := dagu.Run("validate", tc.file)
+			result := dagu.Run(tc.command, tc.file)
 			if tc.wantError == "" {
 				result.ExpectExitCode(0)
 			} else {
@@ -36,6 +36,21 @@ func TestDockerConfig(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A step without a target only warns, since a DAG may never reach it.
+func TestDockerMissingTargetWarning(t *testing.T) {
+	t.Parallel()
+
+	const warning = "with has no image or container_name, and neither the step nor the DAG has a container"
+
+	result := harness.NewRunner(t).Run("validate", "missing_target_bare.yaml")
+	result.ExpectExitCode(0)
+	result.ExpectStderrContains(warning)
+
+	result = harness.NewRunner(t).Run("validate", "dag_container.yaml")
+	result.ExpectExitCode(0)
+	result.ExpectStderrNotContains(warning)
 }
 
 // An unknown field only warns, since a DAG that carries one still runs.

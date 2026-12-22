@@ -56,7 +56,7 @@ describe('actionTemplate', () => {
     });
   });
 
-  // The server rejects these steps without an image or a dsn.
+  // These steps fail when they run without an image or a dsn.
   it.each([
     ['container.run', 'image'],
     ['docker.run', 'image'],

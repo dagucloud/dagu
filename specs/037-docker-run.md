@@ -38,8 +38,11 @@ workloads against a daemon.
 
 ## Errors
 
-Missing target configuration fails validation. The diagnostic identifies the
-missing target.
+Missing target configuration fails validation or execution before a container
+starts. The diagnostic identifies the missing target or required configuration.
+A step that sets no other `with` field than `command` and has no `container` to
+run in still loads. `dagu validate` accepts it with a warning that names the
+step and the missing target, and the step fails when it runs.
 Exec options without a container name fail validation with a diagnostic naming
 `container_name`.
 

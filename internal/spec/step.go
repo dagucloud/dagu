@@ -698,8 +698,7 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	errs = append(errs, checkHarnessConnections(ctx, result)...)
 
 	// Validate executor config against registered schema
-	// Only validate when config has actual values (not just initialized as empty map).
-	// validateMissingConfigs checks an empty config once the DAG is complete.
+	// Only validate when config has actual values (not just initialized as empty map)
 	if len(result.ExecutorConfig.Config) > 0 {
 		if err := registry.ValidateExecutorConfig(result.ExecutorConfig.Type, result.ExecutorConfig.Config); err != nil {
 			errs = append(errs, wrapTransformError(s.executorConfigFieldName(), err))
@@ -713,7 +712,10 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 
 	deriveCapturedStepOutputs(result)
 
-	result.RepeatPolicyIgnored = ignoresRepeatPolicy(s.RepeatPolicy, result.RepeatPolicy)
+	if policy := s.RepeatPolicy; policy != nil {
+		result.RepeatPolicyOff = policy.Repeat.IsOff()
+		result.RepeatPolicyIgnored = result.RepeatPolicy.RepeatMode == "" && !reflect.ValueOf(*policy).IsZero()
+	}
 
 	if len(errs) > 0 {
 		return nil, appendAgentRunNeeds(ctx, errs, agentRun)
@@ -1211,13 +1213,6 @@ func buildStepRepeatPolicy(_ stepBuildContext, s *step) (ir.RepeatPolicy, error)
 	}
 
 	return result, nil
-}
-
-// ignoresRepeatPolicy reports whether policy has settings but builds into a
-// policy that never repeats. repeat: false asks for that, and an empty policy
-// clears an inherited one.
-func ignoresRepeatPolicy(policy *repeatPolicy, built ir.RepeatPolicy) bool {
-	return policy != nil && built.RepeatMode == "" && !policy.Repeat.IsOff() && !reflect.ValueOf(*policy).IsZero()
 }
 
 func buildStepSignalOnStop(_ stepBuildContext, s *step) (string, error) {
