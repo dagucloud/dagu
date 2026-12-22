@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -891,6 +892,11 @@ func (h *remoteTaskHandler) executeDAGRun(
 		}, task.ClaimToken, child, task.McpGateway)
 	}
 	childConnections := func(current *ir.DAG) rtagent.ConnectionChecker { return connections(current, true) }
+	identities := func(current *ir.DAG, runID string) identity.Source {
+		return h.identitySource(current, runID, run.owner, coordinator.WorkerAttempt{
+			WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID,
+		}, task.ClaimToken)
+	}
 	// Each run reads the nodes of its own DAG, so a child run gets its own.
 	nodes := func(current *ir.DAG) (runtime.NodeSelector, runtime.TrustedHostKeys) {
 		nodeRun := coordinator.WorkerAttempt{WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID, Namespace: h.namespace}
@@ -1003,6 +1009,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		SecretStore:              runtimeStores.SecretStore,
 		SecretReferenceResolver:  secretResolver(dag),
 		ConnectionChecker:        connections(dag, false),
+		IdentitySource:           identities(dag, dagRunID),
 		SkillFiles:               skillFiles,
 		Conversations:            conversations,
 		AgentRunOnWorker:         task.AgentRun,
@@ -1102,6 +1109,20 @@ func (h *remoteTaskHandler) connectionChecker(dag *ir.DAG, owner serviceregistry
 	c.inParentProcess, c.servesMCP = child, servesMCP
 	c.connectionsOff = h.config != nil && !h.config.ConnectionsEnabled
 	return c
+}
+
+// identitySource returns the source of the identity tokens of the run runID of
+// dag, which the attempt run runs, or nil when the coordinator client cannot
+// ask for them. claimToken is the claim token of the attempt's task.
+func (h *remoteTaskHandler) identitySource(dag *ir.DAG, runID string, owner serviceregistry.HostInfo, run coordinator.WorkerAttempt, claimToken string) identity.Source {
+	client, ok := h.coordinatorClient.(coordinator.IdentityTokenClient)
+	if !ok {
+		return nil
+	}
+	if dag != nil {
+		run.DAGName = dag.Name
+	}
+	return &remoteIdentities{client: client, owner: owner, run: run, claimToken: claimToken, dagRunID: runID, now: time.Now}
 }
 
 // skillFiles returns the source of the files of the attempt's skills, or
