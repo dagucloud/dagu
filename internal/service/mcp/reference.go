@@ -55,17 +55,17 @@ Keep generated DAGs explicit and small. Prefer clear step names, dependencies, a
 
 Actions:
 
-A step sets run to a shell command, or action to one of these, with its input under with. dagu_change mode=preview names a missing or unknown field.
+A step sets run to a shell command, or action to one of these, with its input under with. dagu_change mode=preview names each unknown key of with, except for a NAME@VERSION action. A missing key may fail only when the step runs.
 
 - a2a.get_task: read a task of a remote A2A agent
 - a2a.send: send a message to a remote A2A agent
 - agent.run: run a coding-agent CLI with only the tools, skills, and mcp_servers the step names
-- archive.create: pack files into an archive
-- archive.extract: unpack an archive
+- archive.create: pack files into an archive, replacing an existing one
+- archive.extract: unpack an archive; fails on a file that exists unless overwrite: true
 - archive.list: list the entries of an archive
-- artifact.list: list the artifacts of the run
+- artifact.list: list the run's artifacts directly in path, or all below it with recursive: true
 - artifact.read: read an artifact of the run
-- artifact.write: write content to an artifact of the run
+- artifact.write: write content to an artifact of the run; fails if it exists unless overwrite: true
 - browser.extract: read typed data from a web page
 - browser.run: operate a web page
 - chat.completion: ask a model, with optional tools
@@ -73,27 +73,27 @@ A step sets run to a shell command, or action to one of these, with its input un
 - computer.extract: read typed data from a desktop
 - computer.run: operate a desktop
 - container.run: same as docker.run
-- dag.enqueue: queue a run of another DAG
-- dag.run: run another DAG as a child; parallel runs one child per item
+- dag.enqueue: queue a run of another DAG, without waiting for it
+- dag.run: run another DAG as a child and wait for it; the child gets params, not the env of this run; parallel runs one child per item
 - data.convert: convert between json, yaml, csv, tsv, and text
 - data.filter: keep, sort, and limit rows by conditions on their fields
 - data.pick: select a value from data
 - decision.evaluate: answer choice, score, and yes/no questions with a model
-- docker.run: run command in a container of image, with Docker or Podman
+- docker.run: run command in a container of image, with Docker or Podman; the container is kept unless auto_remove: true
 - exec: run command with args without a shell
-- file.copy: copy source to destination
-- file.delete: delete path
-- file.list: list the files in path
+- file.copy: copy source to destination; fails if it exists unless overwrite: true
+- file.delete: delete path; a directory needs recursive: true
+- file.list: list the files directly in path, or all below it with recursive: true
 - file.mkdir: create the directory path
-- file.move: move source to destination
+- file.move: move source to destination; fails if it exists unless overwrite: true
 - file.read: read path
 - file.stat: read the metadata of path
-- file.write: write content to path
+- file.write: write content to path; fails if it exists unless overwrite: true
 - git.checkout: clone or update repository at path and check out ref
 - git.worktree.add: create or reuse a linked worktree
 - git.worktree.remove: remove a linked worktree
 - harness.run: run a coding-agent CLI with its own flags and sign-in
-- http.request: send an HTTP request
+- http.request: send an HTTP request; a status other than 2xx fails the step
 - human.task: wait for a person to do a task or fill in a form
 - jq.filter: run a jq filter on JSON
 - js.run: transform data with sandboxed JavaScript
@@ -101,7 +101,7 @@ A step sets run to a shell command, or action to one of these, with its input un
 - kubernetes.run: run a Kubernetes Job
 - log.write: write message to the step log
 - mail.organize: mark or move emails
-- mail.search: find emails in a mailbox
+- mail.search: find emails in a mailbox, the oldest 20 unless limit is set
 - mail.send: send an email
 - mcp.call: call a tool of a remote MCP server
 - noop: do nothing
@@ -110,9 +110,9 @@ A step sets run to a shell command, or action to one of these, with its input un
 - postgres.query: run query on the PostgreSQL database of dsn
 - redis.COMMAND: run a Redis command, such as redis.get
 - router.route: run only the steps that routes lists for the patterns value matches
-- s3.delete: delete S3 objects
+- s3.delete: delete the S3 object key, or every object under prefix
 - s3.download: download an S3 object
-- s3.list: list S3 objects
+- s3.list: list S3 objects directly under prefix, or all below it with recursive: true, up to max_keys, 1000 by default
 - s3.upload: upload a file to S3
 - sftp.download: download files over SFTP
 - sftp.upload: upload files over SFTP
@@ -120,25 +120,25 @@ A step sets run to a shell command, or action to one of these, with its input un
 - sqlite.query: run query on the SQLite database of dsn
 - ssh.run: run command on a remote host
 - state.delete: delete the value of key
-- state.diff: compare value with the stored one, and store it with update: true
-- state.get: read the value of key, kept across runs
+- state.diff: compare value with the stored one, and store it when changed, unless update: false
+- state.get: read the value of key, kept across the runs of this DAG unless scope says otherwise
 - state.list: list stored keys
 - state.set: store value under key for later runs
 - template.render: render a Go text/template with data
 - wait.duration: wait for duration, such as 5m
-- wait.file: wait until path exists or is gone
-- wait.http: wait until url returns the expected status
-- wait.until: wait until a time
+- wait.file: wait until path exists, or is gone with state: missing; only timeout_sec limits the wait
+- wait.http: wait until url returns status, 200 by default; only timeout_sec limits the wait
+- wait.until: wait until a time; a time already past succeeds at once
 - xlsx.append: add rows to a sheet
 - xlsx.convert: export a sheet to csv, json, or jsonl
 - xlsx.extract: read fields from a form-like sheet with a model
 - xlsx.info: describe a workbook
 - xlsx.list_sheets: list the sheets of a workbook
-- xlsx.read: read rows from a sheet
+- xlsx.read: read rows from a sheet, up to max_rows, 5000 by default
 - xlsx.sheet: add, copy, rename, or delete a sheet
 - xlsx.update_rows: write results back to rows by key
 - xlsx.validate: check a sheet against rules
-- xlsx.write: write rows to a sheet
+- xlsx.write: write rows to a sheet, replacing its content unless mode: append
 - xlsx.write_cells: fill cells of a template
 - NAME@VERSION: run an official packaged action, such as node-script@v1, python-script@v1, dbt@v1, or duckdb@v1
 
