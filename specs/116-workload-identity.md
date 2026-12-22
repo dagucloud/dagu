@@ -145,8 +145,8 @@ consumer, as [Spec 107](107-connections.md#workers) states.
 - a provider or a connection that occurs two times
 - `identity: false` on a DAG
 - `identity` in `defaults`, with the advice to set it on the DAG
-- an identity on a step that does not take it. The error
-  names the step and the reason.
+- an identity on a step that does not take it. The error names the step and
+  the reason.
 
 ## Configuration
 

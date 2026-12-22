@@ -210,6 +210,8 @@ type dag struct {
 	// Identity names the workload identities that the steps of the DAG get
 	// (Spec 116).
 	Identity any `yaml:"identity,omitempty"`
+	// identitySet reports that the DAG has the key identity, null included.
+	identitySet bool
 	// Tools contains DAG-level CLI tool dependencies.
 	Tools *toolsConfig `yaml:"tools,omitempty"`
 	// Defaults defines default values for step configuration fields.

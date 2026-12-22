@@ -139,6 +139,7 @@ func TestIdentityValueErrors(t *testing.T) {
 		value string
 		want  string
 	}{
+		{"null", "", "field 'identity': must be a map"},
 		{"true", "true", "field 'identity': must be a map from a provider to its target, the name of a connection, or a list of either, got bool"},
 		{"empty map", "{}", "field 'identity': the map names no provider"},
 		{"empty list", "[]", "field 'identity': the list names no identity"},

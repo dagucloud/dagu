@@ -31,11 +31,11 @@ var identityShortForms = map[ir.IdentityProvider]string{
 	ir.IdentityProviderOIDC: "audience",
 }
 
-// checkIdentityEnabled returns an error when value, the key identity of the
-// DAG or step that location names, is set and the configuration leaves
-// workload identity off. The key then reads as one that does not exist.
-func checkIdentityEnabled(ctx buildContext, location string, value any) error {
-	if value == nil || (ctx.ctx != nil && config.GetConfig(ctx.ctx).WorkloadIdentityEnabled) {
+// checkIdentityEnabled returns an error for the key identity of the DAG or
+// step that location names when the configuration leaves workload identity
+// off. The key then reads as one that does not exist.
+func checkIdentityEnabled(ctx buildContext, location string) error {
+	if ctx.ctx != nil && config.GetConfig(ctx.ctx).WorkloadIdentityEnabled {
 		return nil
 	}
 	return &ir.ValidationError{Field: identityKey, Err: fmt.Errorf("%s: unknown field %q", location, identityKey), Located: true}
@@ -43,13 +43,13 @@ func checkIdentityEnabled(ctx buildContext, location string, value any) error {
 
 // buildIdentity reads the key identity of the DAG.
 func buildIdentity(ctx buildContext, d *dag) ([]ir.Identity, error) {
-	if err := checkIdentityEnabled(ctx, dagLocation(""), d.Identity); err != nil {
+	if d.Identity == nil && !d.identitySet {
+		return nil, nil
+	}
+	if err := checkIdentityEnabled(ctx, dagLocation("")); err != nil {
 		return nil, err
 	}
-	switch d.Identity {
-	case nil:
-		return nil, nil
-	case false:
+	if d.Identity == false {
 		return nil, ir.NewValidationError(identityKey, nil,
 			errors.New("false is valid only on a step, which it opts out of the identity of the DAG"))
 	}
@@ -58,17 +58,17 @@ func buildIdentity(ctx buildContext, d *dag) ([]ir.Identity, error) {
 
 // buildStepIdentity reads the key identity of the step.
 func buildStepIdentity(ctx stepBuildContext, s *step, result *ir.Step) error {
+	if s.Identity == nil && !s.identitySet {
+		return nil
+	}
 	location := "Step"
 	if name := cmp.Or(s.ID, s.Name); name != "" {
 		location = fmt.Sprintf("Step %q", name)
 	}
-	if err := checkIdentityEnabled(ctx.buildContext, location, s.Identity); err != nil {
+	if err := checkIdentityEnabled(ctx.buildContext, location); err != nil {
 		return err
 	}
-	switch s.Identity {
-	case nil:
-		return nil
-	case false:
+	if s.Identity == false {
 		result.Identities = []ir.Identity{}
 		return nil
 	}

@@ -175,6 +175,8 @@ type step struct {
 	// outputSchemaSet reports that the step has the key output_schema, null
 	// included.
 	outputSchemaSet bool
+	// identitySet reports that the step has the key identity, null included.
+	identitySet bool
 	// stepDefaults holds the defaults applied to the step, or nil.
 	stepDefaults *defaults
 }
