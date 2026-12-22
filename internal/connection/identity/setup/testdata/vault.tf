@@ -3,7 +3,11 @@
 #
 # The auth mount serves this server alone.
 #
-# Add the setup of another sub as a file of its own. Replacing or removing
+# Configure the Vault provider without a namespace, and leave VAULT_NAMESPACE
+# unset. Otherwise this setup lands below that namespace, where the DAG does
+# not log in.
+#
+# Add the setup of another sub as a file of its own. Removing a block from
 # this file destroys what it made.
 #
 # While steps run on the host of the Dagu server, DAG authors can mint a token

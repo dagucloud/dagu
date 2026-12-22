@@ -218,7 +218,8 @@ network call.
 - Every form pins the token's `iss`, `sub`, and `aud`. The `sub` matches
   exactly, with no wildcard and no prefix.
 - Every form grants only the trust. It names no permission of the cloud, and
-  the admin adds those. For a Google Cloud principal without a service
+  the admin adds those. An application, a managed identity, or a service
+  account that exists gives the DAG every role it has. For a Google Cloud principal without a service
   account, the admin passes the role to the document when applying it, as the
   variable whose name ends in `_role` in Terraform and `DAGU_ROLE` in the
   script.
@@ -249,7 +250,7 @@ adds only what the new `sub` needs:
 | --- | --- | --- |
 | AWS | Reads the OIDC provider, and fails when it lacks the audience | Adds the audience to the OIDC provider |
 | Google Cloud | Reads the pool's provider, and fails when it has another issuer, attribute condition, or mapping of the `sub`, or lacks the audience | Replaces the provider's keys, attribute mapping, and attribute condition, and adds the audience to those it has |
-| Vault | Uses the mount as it is | Replaces the mount's configuration, and so its keys |
+| Vault | Uses the mount as it is | Replaces the mount's configuration, and so its keys. Keeps a role that already trusts the `sub` and the audience, with the claims and policies that the admin added |
 
 Azure has no such registration. Each `sub` is a credential of its own.
 
@@ -258,9 +259,9 @@ existing role to another DAG. A script changes nothing when:
 
 - the Google Cloud provider or the Vault mount trusts another issuer. After
   the server's own issuer changes, the admin changes it there first.
-- the Vault role exists and trusts another `sub`, or whether it does cannot be
-  read. Vault would keep the role's policies, and so give them to the new
-  `sub`.
+- the Vault role exists and trusts another `sub` or audience, or whether it
+  does cannot be read. Vault would keep the role's policies, and so give them
+  to the new `sub`.
 
 An AWS role that exists keeps its trust, and the script fails. Terraform cannot
 check a Vault role. It takes over one that exists, so the document tells the
@@ -276,6 +277,10 @@ admin to look first.
   server could act as a DAG of another.
 - Google Cloud checks the audience in the provider, not per `sub`. A token
   passes with any audience that an earlier setup added for this server.
+- Vault: the script changes nothing when the admin's `VAULT_ADDR` is not the
+  address of the identity. A DAG author writes that address, and the Vault CLI
+  sends the admin's token to it. The script also ignores `VAULT_AGENT_ADDR`,
+  and an admin's `VAULT_NAMESPACE` that is not the identity's.
 - Vault: a mount serves one server, since it has one list of keys. The role
   pins the issuer besides the mount.
 - A document that uploads keys holds those the server published when Dagu
@@ -300,6 +305,5 @@ when:
   600 characters, for Azure
 - the audience does not start with a letter or a digit, or holds a character
   other than those and `._~:/@+-`
-- the audience starts with `file://` or `fileb://`, for AWS
 - a setting of the provider is not in the form that the provider accepts
 - the server's keys are missing, or are not RS256 signature keys
