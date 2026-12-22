@@ -8611,6 +8611,18 @@ export interface components {
          * @enum {integer}
          */
         NodeStatus: NodeStatus;
+        UpdateStepStatusRequest: {
+            status: components["schemas"]["NodeStatus"];
+            /** @description Values the step publishes when it is marked successful (status 4),
+             *     by output name: its output variable and each of its declared value
+             *     outputs, all required. A retry passes them to the steps that read
+             *     them. They are stored as given, so they must not contain secrets.
+             *     Not allowed for a step whose executor generates its outputs.
+             *      */
+            outputs?: {
+                [key: string]: string;
+            };
+        };
         /**
          * @description Human-readable status description for the node
          * @enum {string}
@@ -20544,9 +20556,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    status: components["schemas"]["NodeStatus"];
-                };
+                "application/json": components["schemas"]["UpdateStepStatusRequest"];
             };
         };
         responses: {
@@ -22222,9 +22232,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    status: components["schemas"]["NodeStatus"];
-                };
+                "application/json": components["schemas"]["UpdateStepStatusRequest"];
             };
         };
         responses: {
