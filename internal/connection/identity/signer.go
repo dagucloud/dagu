@@ -14,7 +14,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
@@ -27,7 +26,7 @@ var ErrNotNamed = errors.New("the DAG does not name this identity")
 // from those.
 type Signer struct {
 	// Namespace is the name of the namespace. It is empty while namespaces
-	// are off, and each run then belongs to its DAG's workspace.
+	// are off, and each run then belongs to the workspace of its DAG's file.
 	Namespace string
 	// DAGsDir is the DAG directory of the namespace.
 	DAGsDir string
@@ -44,7 +43,8 @@ type Signer struct {
 // Run is a run that a source mints tokens for.
 type Run struct {
 	// DAG is the DAG that the run recorded. Its SourceFile decides the
-	// subject.
+	// subject, and its IdentityWorkspace the namespace while namespaces are
+	// off.
 	DAG *ir.DAG
 	ID  string
 	// AttemptID is the attempt that uses the tokens. It may be empty until
@@ -182,8 +182,8 @@ func (s *signerSource) Admit(ctx context.Context, attemptID string) error {
 	})
 }
 
-// prepare returns the minter and the records of the run, and fails when no
-// issuer can be in the run's tokens.
+// prepare returns the minter and the records of the run, and fails when the
+// minter could sign no token.
 func (s *signerSource) prepare(ctx context.Context) (*Minter, runRecords, error) {
 	records, err := s.readRecords(ctx)
 	if err != nil {
@@ -193,7 +193,7 @@ func (s *signerSource) prepare(ctx context.Context) (*Minter, runRecords, error)
 	if err != nil {
 		return nil, runRecords{}, err
 	}
-	if _, err := minter.Issuer(ctx); err != nil {
+	if err := minter.checkReady(ctx); err != nil {
 		return nil, runRecords{}, err
 	}
 	return minter, records, nil
@@ -227,7 +227,7 @@ func (s *signerSource) readRecords(ctx context.Context) (runRecords, error) {
 	if s.records != nil {
 		return *s.records, nil
 	}
-	namespaceName, err := s.signer.namespaceOf(ctx, s.run.DAG)
+	namespaceName, err := s.signer.namespaceOf(s.run.DAG)
 	if err != nil {
 		return runRecords{}, err
 	}
@@ -245,29 +245,35 @@ func (s *signerSource) readRecords(ctx context.Context) (runRecords, error) {
 }
 
 // namespaceOf returns the namespace of a run of dag, or, while namespaces are
-// off, the DAG's workspace, which is empty for a DAG without one. A label that
-// only the start of the run added chooses no workspace: who may start a DAG
-// may not make it a DAG of another workspace.
-func (s *Signer) namespaceOf(ctx context.Context, dag *ir.DAG) (string, error) {
+// off, the workspace of its file, which is empty for a file without one. It
+// fails for a run whose own label names another workspace.
+func (s *Signer) namespaceOf(dag *ir.DAG) (string, error) {
 	if s.Namespace != "" {
 		return s.Namespace, nil
 	}
-	name, state := workspace.WorkspaceLabelFromLabels(dag.Labels)
+	if dag.IdentityWorkspace == nil {
+		return "", errors.New("the run's record does not name the workspace of its DAG's file: start a new run")
+	}
+	owner := *dag.IdentityWorkspace
+	label, state := workspace.WorkspaceLabelFromLabels(dag.Labels)
 	switch state {
-	case workspace.WorkspaceLabelMissing:
-		return "", nil
 	case workspace.WorkspaceLabelInvalid:
 		return "", errors.New("the DAG's workspace labels name no single valid workspace")
 	case workspace.WorkspaceLabelValid:
+		if label != owner {
+			return "", fmt.Errorf("the run has the label workspace=%s, but its identities are those of %s",
+				label, describeWorkspace(owner))
+		}
+	case workspace.WorkspaceLabelMissing:
 	}
-	labels, err := spec.DefinedLabels(ctx, dag)
-	if err != nil {
-		return "", fmt.Errorf("read the labels of the DAG: %w", err)
+	return owner, nil
+}
+
+func describeWorkspace(name string) string {
+	if name == "" {
+		return "DAGs without a workspace"
 	}
-	if defined, _ := workspace.WorkspaceNameFromLabels(labels); defined != name {
-		return "", fmt.Errorf("the run got the label workspace=%s as it started, and only a label of the DAG chooses the workspace of its identities", name)
-	}
-	return name, nil
+	return fmt.Sprintf("the workspace %q", name)
 }
 
 // dagRef names dag by the file that the run recorded for its code, so a run
@@ -290,6 +296,23 @@ func (s *Signer) target(ctx context.Context, namespaceName string, identity ir.I
 		return ir.IdentityTarget{}, connection.ErrNotIdentityConnection
 	}
 	return conn.Identity.WithDefaults(), nil
+}
+
+// checkReady fails when no issuer can be in a token, or when the server has a
+// key set that cannot sign one. It creates neither.
+func (m *Minter) checkReady(ctx context.Context) error {
+	if _, err := m.Issuer(ctx); err != nil {
+		return err
+	}
+	keys, err := m.store.Keys(ctx)
+	if errors.Is(err, ErrNoKeySet) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = keys.current()
+	return err
 }
 
 // checkSubject fails when target gets no token for a run with records, or one

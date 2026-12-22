@@ -56,7 +56,8 @@ func TestAgent_AdmitIdentities(t *testing.T) {
 	require.Equal(t, []string{status.AttemptID}, admission.attempts)
 }
 
-// A refused identity fails the run before a secret is read or a step starts.
+// A refused identity fails the run before its profile or a secret is read, or a
+// step starts.
 func TestAgent_RefusedIdentity(t *testing.T) {
 	t.Parallel()
 
@@ -69,14 +70,16 @@ steps:
     identity: {oidc: inventory}
 `)
 	admission := &identityAdmission{err: errors.New(`connection "warehouse" not found`)}
-	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{IdentitySource: admission}))
+	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{IdentitySource: admission, ProfileName: "prod"}))
 	err := dagAgent.Run(dagAgent.Context)
 	require.ErrorContains(t, err, `connection "warehouse" not found`)
 	require.NotContains(t, err.Error(), "TOKEN")
+	require.NotContains(t, err.Error(), "profile")
 
 	status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
 	require.NoError(t, err)
 	require.Equal(t, ir.Failed, status.Status)
+	require.Equal(t, "prod", status.ProfileName)
 	require.Contains(t, status.Error, `connection "warehouse" not found`)
 	require.Equal(t, ir.NodeNotStarted, status.Nodes[0].Status)
 }

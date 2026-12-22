@@ -1295,9 +1295,7 @@ func (h *Handler) createAttemptForTask(ctx context.Context, task *coordinatorv1.
 	// Create new attempt (either first attempt or retry)
 	isRetry := task.Operation == coordinatorv1.Operation_OPERATION_RETRY || findErr == nil
 	opts := persis.DAGRunCreateAttemptOptions{Retry: isRetry, AttemptID: task.AttemptId, UniqueAttemptID: true}
-	if dag.SourceFile, err = h.sourceFileOf(ctx, task, dag); err != nil {
-		return nil, err
-	}
+	h.recordOrigin(ctx, task, dag)
 
 	attempt, err := h.stores(ctx).DAGRunRepository.CreateAttempt(ctx, dag, time.Now(), task.DagRunId, opts)
 	if errors.Is(err, dagrun.ErrAttemptIDExists) {
@@ -1419,9 +1417,7 @@ func (h *Handler) createSubAttemptForTask(ctx context.Context, task *coordinator
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse DAG definition: %w", err)
 	}
-	if dag.SourceFile, err = h.sourceFileOf(ctx, task, dag); err != nil {
-		return nil, err
-	}
+	h.recordOrigin(ctx, task, dag)
 	applyTaskWorkerSelector(dag, task)
 	if task.BaseConfigWorkspace != nil || (dag.BaseConfigWorkspace != nil && *dag.BaseConfigWorkspace == "") {
 		dag.BaseConfigWorkspace = task.BaseConfigWorkspace
@@ -1960,7 +1956,7 @@ func prepareAttemptErrorCode(err error) codes.Code {
 		return codes.FailedPrecondition
 	}
 	if errors.Is(err, errDispatchConflict) || errors.Is(err, errDispatchSuperseded) ||
-		errors.Is(err, errUnrecordedWorkspace) || errors.Is(err, errUntracedIdentity) {
+		errors.Is(err, errUntracedIdentity) {
 		return codes.FailedPrecondition
 	}
 	return codes.Internal

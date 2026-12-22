@@ -272,7 +272,7 @@ The subject follows the identity's scope. Each form is a prefix of the next:
 | `dag` | `server:<server-id>:namespace:<namespace>:<source>:<path>` |
 
 - `<namespace>` is the run's namespace. While namespaces are off, it is the
-  DAG's workspace, or `default` for a DAG without one.
+  workspace of the DAG's file, or `default` for a file without one.
 - `<source>` and `<path>` say where the DAG's code comes from:
 
 | `<source>` | `<path>` | When |
@@ -312,8 +312,10 @@ admitted:
 - The DAG directory and the library may themselves be links. A file behind a
   link below them has the path that Dagu recorded: with every link resolved
   for a DAG that it found by name, and as given for one started by its path.
-- While namespaces are off, a `workspace` label that only the start of the
-  run gave gets no token.
+- While namespaces are off, the workspace of a file is that of the first DAG
+  in it, and every DAG in the file has it. An action's DAG has the workspace
+  of the DAG that runs it. A run whose `workspace` label names another one,
+  whether its own DAG or its start gave the label, gets no token.
 
 A run with an identity fails before it reads a secret or starts a step, and
 its error names the connection, the setting, or the limit, when:
@@ -369,13 +371,19 @@ A dispatch names the DAG's file and its definition, and a worker can dispatch
 too: a child run of its run goes through its coordinator. So for a DAG that
 names an identity, the coordinator records what its own records show:
 
-- The run gets the file of a DAG with the same definition that the coordinator
-  recorded or finds by name, or else the file that the dispatch names, if that
-  file is in the DAG directory or the library and holds the definition.
-  Otherwise the DAG is `inline`.
-- While namespaces are off, a child run of an `inline` DAG that the coordinator
-  has no record of is refused when its `workspace` label is not that of the
-  root run's DAG.
+- The run gets the file and the workspace of a DAG with the same definition
+  that the coordinator recorded or finds by name. For a child run, it also
+  reads the file that the dispatch names, if that is in the DAG directory or
+  the library.
+- Without such a record, a child run is `inline` and has the workspace of the
+  run that calls it, as for an action's DAG. A `workspace` label in the
+  dispatch or in its base config gives it no other.
+- Without such a record, a root run gets the file that the dispatch names, if
+  it holds the definition, and the workspace of the definition. A file that
+  was edited since the dispatch gives the run no token while namespaces are
+  off. A spec without a file is `inline` in its own workspace.
+- A DAG that no record or declared name reaches, such as an action's, gets no
+  token when it runs in the process of its caller on a worker.
 - `root_dag` of a root run whose DAG names no identity is `inline` once the
   DAG's file no longer holds the definition that the run recorded.
 

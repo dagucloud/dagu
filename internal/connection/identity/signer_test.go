@@ -5,6 +5,7 @@ package identity_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -144,24 +145,58 @@ func TestSignerLinks(t *testing.T) {
 	assert.Equal(t, "namespace:default:inline:deploy-prod", f.subject(t, load(t, filepath.Join(link, "deploy-prod.yaml"), oidcStep, spec.WithName("deploy-prod"))))
 }
 
-// A label that the start of a run adds would move the DAG to a workspace that
-// its author may not write to.
+// The workspace of a file is that of its first DAG. A DAG that is defined later
+// in the file has it too, and none when its own label names another.
+func TestSignerFileWorkspace(t *testing.T) {
+	t.Parallel()
+
+	f := newSigner(t)
+	for name, tt := range map[string]struct{ file, child, want string }{
+		"Inherited":   {"labels: {workspace: ops}\n", "", "namespace:ops:dag:daily"},
+		"Same":        {"labels: {workspace: ops}\n", "labels: {workspace: ops}\n", "namespace:ops:dag:daily"},
+		"Other":       {"labels: {workspace: ops}\n", "labels: {workspace: payments}\n", ""},
+		"NoWorkspace": {"", "labels: {workspace: payments}\n", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			file := load(t, filepath.Join(f.DAGsDir, "daily.yaml"), tt.file+oidcStep+"---\nname: child\n"+tt.child+oidcStep)
+			child, ok := file.LocalDAG("child")
+			require.True(t, ok)
+			if tt.want == "" {
+				require.ErrorContains(t, f.admit(t, child), "workspace=payments")
+				return
+			}
+			assert.Equal(t, tt.want, f.subject(t, child))
+		})
+	}
+}
+
+// A label that the start of a run adds chooses no workspace, and a record that
+// names none gets no token.
 func TestSignerRunLabel(t *testing.T) {
 	t.Parallel()
 
 	f := newSigner(t)
-	for name, yaml := range map[string]string{"None": oidcStep, "Other": "labels: {workspace: ops}\n" + oidcStep} {
-		dag := load(t, filepath.Join(f.DAGsDir, "daily.yaml"), yaml)
-		dag.Labels = append(dag.Labels, ir.NewLabels([]string{"workspace=payments"})...)
-		require.ErrorContains(t, f.admit(t, dag), "workspace", name)
+	refused := func(dag *ir.DAG, want string) {
+		t.Helper()
+		require.ErrorContains(t, f.admit(t, dag), want)
 		_, err := f.token(t, identity.Run{DAG: dag, ID: "run-1", AttemptID: "attempt-1"}, identity.TokenRequest{Provider: "oidc", Step: "call"})
-		require.ErrorContains(t, err, "workspace", name)
+		require.ErrorContains(t, err, want)
 	}
+	path := filepath.Join(f.DAGsDir, "daily.yaml")
+	payments := ir.NewLabels([]string{"workspace=payments"})
+	for _, yaml := range []string{oidcStep, "labels: {workspace: ops}\n" + oidcStep} {
+		dag := load(t, path, yaml)
+		dag.Labels = append(dag.Labels, payments...)
+		refused(dag, "workspace")
+	}
+	dag := load(t, path, oidcStep)
+	dag.IdentityWorkspace = nil
+	refused(dag, "start a new run")
 
-	// In a namespace, labels choose nothing.
+	// In a namespace, neither chooses anything.
 	f.Namespace = "ops"
-	dag := load(t, filepath.Join(f.DAGsDir, "daily.yaml"), oidcStep)
-	dag.Labels = ir.NewLabels([]string{"workspace=payments"})
+	dag.Labels = payments
 	assert.Equal(t, "namespace:ops:dag:daily", f.subject(t, dag))
 }
 
@@ -327,4 +362,23 @@ func TestSignerIssuer(t *testing.T) {
 		return identity.NewMinter(&identitytest.KeyStore{}, identity.Server{ID: serverID, Licensed: licensed(false)}), nil
 	}
 	require.ErrorIs(t, f.admit(t, dag), identity.ErrNoIssuer)
+}
+
+// lostKeys is a key store whose key set cannot be read.
+type lostKeys struct{ *identitytest.KeyStore }
+
+func (lostKeys) Keys(context.Context) (identity.KeySet, error) {
+	return nil, errors.New("cannot decrypt the key set")
+}
+
+// A run is refused at its start when the server's keys cannot sign its tokens.
+func TestSignerKeys(t *testing.T) {
+	t.Parallel()
+
+	f := newSigner(t)
+	f.Minter = func() (*identity.Minter, error) {
+		return identity.NewMinter(lostKeys{f.store}, identity.Server{ID: serverID, PublicURL: publicURL, Licensed: licensed(false)}), nil
+	}
+	dag := load(t, filepath.Join(f.DAGsDir, "daily.yaml"), oidcStep)
+	require.ErrorContains(t, f.admit(t, dag), "cannot decrypt the key set")
 }

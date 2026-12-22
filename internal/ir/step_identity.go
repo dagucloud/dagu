@@ -29,11 +29,7 @@ func (d *DAG) NamesIdentity() bool {
 	if d == nil {
 		return false
 	}
-	found := len(d.SecretIdentities()) > 0
-	d.walkSteps(func(step *Step) {
-		found = found || len(step.Identities) > 0
-	})
-	return found
+	return len(d.SecretIdentities()) > 0 || len(d.IdentitySteps()) > 0
 }
 
 // IdentitiesOf returns the identities whose credentials the process of step
