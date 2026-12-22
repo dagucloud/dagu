@@ -216,11 +216,11 @@ credentials of the identity's role, and no others.
   identity fails before any request.
 - The bucket's region is the `region` of the step, or else of the `s3` block,
   or else `AWS_REGION` of the step's environment, which the identity's
-  `region` sets, or else `us-east-1`. An `AWS_REGION` of the Dagu process does
-  not count.
+  `region` [sets](#files-and-variables), or else `us-east-1`. An `AWS_REGION`
+  of the Dagu process does not count.
 - The token goes to STS in the identity's region, or else in the bucket's.
   `AWS_ENDPOINT_URL_STS`, or else `AWS_ENDPOINT_URL`, in the step's environment
-  names another endpoint, as it does for a `run` step.
+  names another endpoint, as it does for [a step's process](#aws).
 
 An `s3.*` step cannot have both an `aws` identity and one of `access_key_id`,
 `secret_access_key`, `session_token`, and `profile`:
