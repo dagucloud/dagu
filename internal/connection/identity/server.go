@@ -33,7 +33,8 @@ const (
 )
 
 var (
-	// ErrNoIssuer reports that no issuer is pinned and none can be chosen.
+	// ErrNoIssuer reports that no issuer is pinned and the settings give
+	// none.
 	ErrNoIssuer = errors.New("the server has no identity issuer")
 	// ErrIssuerMismatch reports a configured issuer that differs from the
 	// pinned one.
@@ -63,8 +64,9 @@ type Server struct {
 //
 // The pinned issuer stays, and a configured issuer that differs from it is
 // ErrIssuerMismatch. While none is pinned, the configured issuer applies, else
-// Dagu Cloud for a server with a license, else the server's public URL when it
-// can be an issuer, else ErrNoIssuer.
+// Dagu Cloud for a server with a license, else the server's public URL. When
+// that one cannot be used, such as IssuerCloud without a license, the error is
+// ErrNoIssuer.
 func (s Server) ChooseIssuer(ctx context.Context, pinned string) (string, error) {
 	if s.IssuerSetting != "" {
 		return s.configuredIssuer(ctx, pinned)
@@ -77,7 +79,11 @@ func (s Server) ChooseIssuer(ctx context.Context, pinned string) (string, error)
 		return "", err
 	}
 	if licensed {
-		return s.IssuerURL(IssuerCloud)
+		issuer, err := s.IssuerURL(IssuerCloud)
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", ErrNoIssuer, err)
+		}
+		return issuer, nil
 	}
 	issuer, err := s.IssuerURL(IssuerServer)
 	if err != nil {
@@ -90,7 +96,11 @@ func (s Server) ChooseIssuer(ctx context.Context, pinned string) (string, error)
 func (s Server) configuredIssuer(ctx context.Context, pinned string) (string, error) {
 	issuer, err := s.IssuerURL(s.IssuerSetting)
 	if err != nil {
-		return "", fmt.Errorf("identity.issuer: %w", err)
+		err = fmt.Errorf("identity.issuer: %w", err)
+		if pinned == "" {
+			err = fmt.Errorf("%w: %w", ErrNoIssuer, err)
+		}
+		return "", err
 	}
 	if pinned != "" {
 		if issuer != pinned {
@@ -105,7 +115,8 @@ func (s Server) configuredIssuer(ctx context.Context, pinned string) (string, er
 			return "", err
 		}
 		if !licensed {
-			return "", errors.New("identity.issuer is cloud, but the server has no license, so Dagu Cloud does not publish its keys")
+			return "", fmt.Errorf("%w: identity.issuer is cloud, but the server has no license, so Dagu Cloud does not publish its keys",
+				ErrNoIssuer)
 		}
 	}
 	return issuer, nil
@@ -149,7 +160,7 @@ func (s Server) IssuerURL(value string) (string, error) {
 // every token and document shows it, so it must hold no password.
 func cleanIssuer(name, rawURL string) (string, error) {
 	parsed, err := url.Parse(rawURL)
-	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || strings.ContainsAny(rawURL, "?#") {
+	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil || strings.ContainsAny(rawURL, "?#") {
 		return "", fmt.Errorf("%s must be an HTTPS URL without user, query, and fragment", name)
 	}
 	return strings.TrimRight(parsed.String(), "/"), nil

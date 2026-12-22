@@ -582,7 +582,7 @@ records `sub` on `AssumeRoleWithWebIdentity`, and the session name
 
 Each factory runs its own server on the plant network, unreachable from
 the internet, and the organization blocks service-account keys. Each
-server's issuer is its own `public_url`, never fetched.
+server's issuer is its own HTTPS `public_url`, never fetched.
 
 ```yaml
 # plant/ship-readings.yaml, the same file on every server

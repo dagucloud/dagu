@@ -27,6 +27,8 @@ const REASON_LABELS: Record<string, string> = {
   namespace_unavailable: 'Value is unavailable in this context',
   unknown_env_binding: 'Environment variable is supplied by a run',
   unknown_step_property: 'Step property does not exist',
+  unknown_param_name: 'Param is not declared',
+  missing_dependency: 'Step does not depend on the referenced step',
 };
 
 // Mirrors ValueReferenceNoticeReason.Class() on the server. Only consulted when
@@ -38,6 +40,8 @@ export const DEFECT_REASONS = new Set([
   'unknown_context_field',
   'unknown_const_name',
   'unknown_date_name',
+  'unknown_param_name',
+  'missing_dependency',
 ]);
 
 export { REASON_LABELS };

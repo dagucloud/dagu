@@ -140,7 +140,9 @@ func NewMinter(store KeyStore, server Server) *Minter {
 }
 
 // Issuer returns the issuer that the next token names, and pins nothing. It
-// fails as Mint would for the issuer: with ErrNoIssuer or ErrIssuerMismatch.
+// fails as Mint would for the issuer: with ErrNoIssuer, with
+// ErrIssuerMismatch, or with another error when the pin or the license cannot
+// be read or, beside a pin, identity.issuer gives no issuer.
 func (m *Minter) Issuer(ctx context.Context) (string, error) {
 	pinned, err := m.store.Issuer(ctx)
 	if err != nil {
@@ -196,8 +198,7 @@ func (m *Minter) Mint(ctx context.Context, req MintRequest) (*Token, error) {
 	if err != nil {
 		return nil, fmt.Errorf("generate the ID of an identity token: %w", err)
 	}
-	now := time.Now()
-	issuedAt := now.Truncate(time.Second)
+	issuedAt := time.Now().Truncate(time.Second)
 	expiresAt := issuedAt.Add(tokenLifetime)
 	value, err := sign(key, claims{
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -226,7 +227,7 @@ func (m *Minter) Mint(ctx context.Context, req MintRequest) (*Token, error) {
 	}
 	return &Token{
 		Value:    value,
-		Lifetime: expiresAt.Sub(now),
+		Lifetime: time.Until(expiresAt),
 		ID:       id.String(),
 		Issuer:   issuer,
 		Subject:  subject,

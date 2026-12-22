@@ -560,6 +560,24 @@ steps:
 	require.Empty(t, dag.WorkingDir)
 }
 
+// An inline spec loads without the base config, which can hold the container
+// that a docker step runs in.
+func TestLoadInlineDAGWithDockerStepWithoutTarget(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []*string{nil, ptrOf("inline_docker_test")} {
+		_, cleanup, err := (&API{}).loadInlineDAG(t.Context(), `
+name: inline_docker_test
+steps:
+  - action: docker.run
+    with:
+      command: echo hi
+`, name, "inline-docker-run")
+		require.NoError(t, err)
+		cleanup()
+	}
+}
+
 func TestRescheduleDAGRunPreservesSnapshotWorkingDir(t *testing.T) {
 	t.Parallel()
 
