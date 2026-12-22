@@ -52,6 +52,20 @@ type StepTextReference struct {
 	Field string
 }
 
+// JSONPathReference is a braced ${name.field...} reference whose field is not
+// a step property such as output or stdout. No step lookup resolves it, so it
+// reads only a JSON value bound to name.
+type JSONPathReference struct {
+	// Expression is the reference as written.
+	Expression string
+	// Name is the name the path is read from.
+	Name string
+	// Field is the first field of the path.
+	Field string
+	// Path is the text after Name, starting with a dot.
+	Path string
+}
+
 // scanReferences classifies strict references and eval refs. When escapes is
 // set, a reference whose dollar carries a backslash escape is skipped.
 func scanReferences(raw string, escapes bool) []reference {
@@ -467,6 +481,30 @@ func stepTextPathField(path string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// JSONPathReferences returns the JSON path references in raw, read as a value
+// of the field.
+func (f Field) JSONPathReferences(raw string) []JSONPathReference {
+	var out []JSONPathReference
+	for _, ref := range scanReferences(raw, f.escapesDollar()) {
+		if !ref.Braced || ref.Kind != referenceEval {
+			continue
+		}
+		name, path, ok := referenceParts(ref.Raw)
+		if !ok {
+			continue
+		}
+		field := path[1:]
+		if end := strings.IndexAny(field, ".[:"); end >= 0 {
+			field = field[:end]
+		}
+		if !validOutputPathSegment(field) || isStepRuntimeOutputPath("."+field) {
+			continue
+		}
+		out = append(out, JSONPathReference{Expression: ref.Raw, Name: name, Field: field, Path: path})
+	}
+	return out
 }
 
 // unqualifiedItemFieldReferences returns each unescaped ${alias.field} token in

@@ -2727,7 +2727,7 @@ export const baseFrench = {
   'Reschedule {count} Runs': 'Replanifier {count} exécutions',
   'Reset Password for {username}':
     'Réinitialiser le mot de passe de {username}',
-  'Resolved during a run ({count})': 'Résolu pendant une exécution ({count})',
+  'May resolve during a run ({count})': 'Peut être résolu pendant une exécution ({count})',
   'Retry {count} Run': 'Réessayer {count} exécution',
   'Retry {count} Runs': 'Réessayer {count} exécutions',
   'Reuse previous output for {step}':
@@ -2741,6 +2741,7 @@ export const baseFrench = {
   'Step references its own output': 'L’étape fait référence à sa propre sortie',
   'Sibling Properties ({count})': 'Propriétés de même niveau ({count})',
   'Step id does not exist': 'L’ID d’étape n’existe pas',
+  'Step property does not exist': 'La propriété d’étape n’existe pas',
   'Supporting files': 'Fichiers annexes',
   'A2A publishing file': 'fichier de publication A2A',
   'A2A publishing files': 'fichiers de publication A2A',

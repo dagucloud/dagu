@@ -22510,6 +22510,7 @@ components:
             - unknown_env_binding
             - unknown_const_name
             - unknown_date_name
+            - unknown_step_property
         class:
           type: string
           description: >-
