@@ -153,10 +153,11 @@ func (r *testRun) context() context.Context {
 	})
 	return runtime.WithEnv(ctx, runtime.Env{
 		Context: runtime.Context{
-			DAG:       &ir.DAG{Name: "orders"},
-			DAGRunID:  "run-1",
-			WorkerID:  "worker-a",
-			Namespace: "ops",
+			DAG:        &ir.DAG{Name: "orders"},
+			DAGRunID:   "run-1",
+			RootDAGRun: ir.NewDAGRunRef("month-end", "root-1"),
+			WorkerID:   "worker-a",
+			Namespace:  "ops",
 		},
 		Scope:       scope,
 		ForeachItem: r.foreachItem,
@@ -1527,6 +1528,8 @@ func TestAskWaitsAndResumesSameBrowser(t *testing.T) {
 	require.Len(t, records, 1)
 	assert.Equal(t, browserhost.StateDetached, records[0].State)
 	assert.Equal(t, "ops", records[0].Namespace, "the reaper reads the run in its namespace")
+	assert.Equal(t, "month-end", records[0].RootDAGName, "the reaper finds a child run under its root")
+	assert.Equal(t, "root-1", records[0].RootDAGRunID)
 	expiresAt, err := time.Parse(time.RFC3339Nano, interaction.ExpiresAt)
 	require.NoError(t, err)
 	assert.True(t, expiresAt.Equal(records[0].Deadline), "expiresAt %s, deadline %s", expiresAt, records[0].Deadline)

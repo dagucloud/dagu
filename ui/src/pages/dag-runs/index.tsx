@@ -1449,7 +1449,7 @@ function DAGRuns() {
   return (
     <div>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
           <Title>
             <I18nText text={'Executions'} />
           </Title>
