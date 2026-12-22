@@ -143,3 +143,14 @@ func TestRuntimeRepeatFailedCheckOutputUnix(t *testing.T) {
 	assert.Contains(t, prompts[1], "Attempt: 2 of 3\n")
 	assert.True(t, strings.HasSuffix(prompts[1], "\ncheck-said-no\n"), prompts[1])
 }
+
+// Interval and limit alone never repeat a step, which only a warning tells.
+// repeat: false says so itself.
+func TestValidateWarnsAboutPolicyThatNeverRepeats(t *testing.T) {
+	t.Parallel()
+
+	result := harness.NewRunner(t).Run("validate", "no_repeat_decision.yaml")
+	result.ExpectExitCode(0)
+	result.ExpectStderrContains(`step "steps.poll": repeat_policy has no repeat, condition, or exit_code`)
+	result.ExpectStderrNotContains("steps.off")
+}

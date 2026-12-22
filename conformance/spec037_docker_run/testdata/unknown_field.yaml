@@ -1,0 +1,10 @@
+steps:
+  - id: build
+    action: docker.run
+    with:
+      image: alpine:3
+      command: echo hello
+      volume: ["/a:/b"]
+      env: ["A=1"]
+      container:
+        Env: ["B=2"]
