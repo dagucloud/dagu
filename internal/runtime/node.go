@@ -54,9 +54,6 @@ type Node struct {
 	done         atomic.Bool
 	retryPolicy  RetryPolicy
 	cmdEvaluated atomic.Bool
-	// continueOnDecision caches ShouldContinue's answer for the current attempt,
-	// because matching continue_on.output reads the step's log. Guarded by mu.
-	continueOnDecision *bool
 	// bypassPreconditions skips step precondition evaluation for this node.
 	// Step-retry plans set it when the retry asks to bypass preconditions.
 	bypassPreconditions bool
@@ -187,8 +184,12 @@ func (n *Node) ShouldContinue(ctx context.Context) bool {
 
 	}
 
-	if n.continueOnDecision != nil {
-		return *n.continueOnDecision
+	if len(continueOn.ExitCode) == 0 && len(continueOn.Output) == 0 {
+		return false
+	}
+
+	if matched := n.State().ContinueOnMatched; matched != nil {
+		return *matched
 	}
 
 	if n.MatchExitCode(continueOn.ExitCode) {
@@ -249,13 +250,6 @@ func (n *Node) failOnError(cmd executor.Executor, exitCode int) error {
 		return fmt.Errorf("%w: output matched fail_on.output", errFailOn)
 	}
 	return nil
-}
-
-// cacheContinueOnDecision records decision for the current attempt and returns
-// it. The caller holds mu.
-func (n *Node) cacheContinueOnDecision(decision bool) bool {
-	n.continueOnDecision = &decision
-	return decision
 }
 
 func (n *Node) Execute(ctx context.Context, onSetup ...func()) error {
@@ -958,12 +952,10 @@ func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (co
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
-	// A new attempt decides again.
-	n.continueOnDecision = nil
 	// Its command has not run yet, so a forced stop stops it.
 	n.cmdReturned = false
 
-	// Reset the state
+	// Reset the state. A new attempt also decides again on continue_on.
 	n.ResetError()
 
 	// Reset the done flag

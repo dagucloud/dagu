@@ -1574,7 +1574,8 @@ func TestNodeShouldContinue(t *testing.T) {
 func TestNodeShouldContinueKeepsDecisionOutOfOutputs(t *testing.T) {
 	t.Parallel()
 
-	node := runtime.NewNode(ir.Step{Name: "check"}, runtime.NodeState{
+	step := ir.Step{Name: "check", ContinueOn: ir.ContinueOn{ExitCode: []int{2}}}
+	node := runtime.NewNode(step, runtime.NodeState{
 		Status:   ir.NodeFailed,
 		ExitCode: 1,
 	})
