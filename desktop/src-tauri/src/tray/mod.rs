@@ -410,7 +410,7 @@ fn runs_menu(
 ) -> tauri::Result<Submenu<Wry>> {
     let submenu = Submenu::new(app, format!("{label} ({})", runs.len()), true)?;
     for run in runs.iter().take(MAX_LISTED_RUNS) {
-        let text = match &run.failed_step {
+        let text = match &run.step {
             Some(step) => format!("{} — {step}", run.name),
             None => run.name.clone(),
         };
@@ -984,7 +984,7 @@ mod tests {
         let run = Run {
             name: "etl-daily".to_owned(),
             dag_run_id: "019b1f6e-8a2c-7d41".to_owned(),
-            failed_step: Some("load".to_owned()),
+            step: Some("load".to_owned()),
         };
 
         assert_eq!(

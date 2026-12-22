@@ -68,6 +68,7 @@
   "notice.openDagu": "Ouvrez Dagu pour les voir.",
   "notice.waiting": "{name} est en attente d’approbation",
   "notice.waitingBody": "Ouvrez l’exécution pour l’approuver ou la rejeter.",
+  "notice.stepWaiting": "L’étape {step} vous attend.",
   "notice.succeeded": "{name} a réussi",
   "notice.partiallySucceeded": "{name} a partiellement réussi",
   "notice.aborted": "{name} a été interrompu",
