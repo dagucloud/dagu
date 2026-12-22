@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 )
 
 // defaultStderrTailLimit is the fallback maximum number of bytes
@@ -22,9 +23,25 @@ const defaultStderrTailLimit = 1024
 type TailWriter struct {
 	mu         sync.Mutex
 	underlying io.Writer // may be nil; defaults to os.Stderr
-	max        int       // maximum bytes to retain in buf
-	buf        []byte    // rolling buffer of recent output (raw bytes)
-	encoding   string    // character encoding for decoding (e.g., "utf-8", "shift_jis", "euc-jp")
+	// masked fills buf. The text is masked before max cuts it, since part of
+	// a secret is not recognized as one.
+	masked   *masking.MaskingWriter
+	buf      rollingBuffer
+	encoding string // character encoding for decoding (e.g., "utf-8", "shift_jis", "euc-jp")
+}
+
+// rollingBuffer keeps the last max bytes written to it.
+type rollingBuffer struct {
+	max  int
+	data []byte
+}
+
+func (b *rollingBuffer) Write(p []byte) (int, error) {
+	b.data = append(b.data, p...)
+	if len(b.data) > b.max {
+		b.data = b.data[len(b.data)-b.max:]
+	}
+	return len(p), nil
 }
 
 // NewTailWriter creates a tailWriter that keeps a rolling buffer
@@ -38,16 +55,20 @@ func NewTailWriter(out io.Writer, max int) *TailWriter {
 	if max <= 0 {
 		max = defaultStderrTailLimit
 	}
-	return &TailWriter{underlying: out, max: max}
+	t := &TailWriter{underlying: out, buf: rollingBuffer{max: max}}
+	t.masked = masking.NewLogMaskingWriter(&t.buf, nil)
+	return t
 }
 
 // NewTailWriterWithEncoding creates a TailWriter with character encoding support.
 // The encoding parameter specifies the character encoding of output that is
 // not valid UTF-8 (e.g., "shift_jis", "euc-jp"). If empty, the console code
-// page of child processes is used where the platform has one.
-func NewTailWriterWithEncoding(out io.Writer, max int, encoding string) *TailWriter {
+// page of child processes is used where the platform has one. The tail, but not
+// what out gets, is masked with masker as a step log is, unless that is nil.
+func NewTailWriterWithEncoding(out io.Writer, max int, encoding string, masker *masking.Masker) *TailWriter {
 	tw := NewTailWriter(out, max)
 	tw.encoding = encoding
+	tw.masked = masking.NewLogMaskingWriter(&tw.buf, masker)
 	return tw
 }
 
@@ -61,15 +82,9 @@ func (t *TailWriter) Write(p []byte) (int, error) {
 		n = len(p)
 	}
 
-	// Update rolling buffer, keeping only the last `max` bytes
+	// A write to the rolling buffer does not fail.
 	t.mu.Lock()
-	if len(p) > 0 {
-		t.buf = append(t.buf, p...)
-		if len(t.buf) > t.max {
-			// Keep only the last t.max bytes
-			t.buf = t.buf[len(t.buf)-t.max:]
-		}
-	}
+	_, _ = t.masked.Write(p)
 	t.mu.Unlock()
 
 	return n, err
@@ -83,6 +98,7 @@ func (t *TailWriter) Tail() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
+	_ = t.masked.Flush()
 	if text := t.trimPartialRune(); utf8.Valid(text) {
 		return string(text)
 	}
@@ -92,27 +108,28 @@ func (t *TailWriter) Tail() string {
 // trimPartialRune drops the continuation bytes of a UTF-8 rune that the
 // rolling limit cut at the start of the buffer.
 func (t *TailWriter) trimPartialRune() []byte {
-	if len(t.buf) < t.max {
-		return t.buf
+	buf := t.buf.data
+	if len(buf) < t.buf.max {
+		return buf
 	}
-	for i := 0; i < utf8.UTFMax && i < len(t.buf); i++ {
-		if utf8.RuneStart(t.buf[i]) {
-			return t.buf[i:]
+	for i := 0; i < utf8.UTFMax && i < len(buf); i++ {
+		if utf8.RuneStart(buf[i]) {
+			return buf[i:]
 		}
 	}
-	return t.buf
+	return buf
 }
 
 // decode converts the buffer from the writer's encoding or, when none is set,
 // from the console code page of child processes.
 func (t *TailWriter) decode() string {
 	if t.encoding != "" {
-		return fileutil.DecodeString(t.encoding, t.buf)
+		return fileutil.DecodeString(t.encoding, t.buf.data)
 	}
 	if enc := consoleEncoding(); enc != nil {
-		if decoded, err := enc.NewDecoder().Bytes(t.buf); err == nil {
+		if decoded, err := enc.NewDecoder().Bytes(t.buf.data); err == nil {
 			return string(decoded)
 		}
 	}
-	return string(t.buf)
+	return string(t.buf.data)
 }

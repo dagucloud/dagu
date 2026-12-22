@@ -46,6 +46,18 @@ func (d *DAG) IdentitiesOf(step Step) []Identity {
 	return step.Identities
 }
 
+// IdentitySteps returns each step, handler, and step in the body of a foreach
+// step whose process gets the credentials of an identity.
+func (d *DAG) IdentitySteps() []Step {
+	var steps []Step
+	d.walkSteps(func(step *Step) {
+		if len(d.IdentitiesOf(*step)) > 0 {
+			steps = append(steps, *step)
+		}
+	})
+	return steps
+}
+
 // SecretIdentities returns the identities that the DAG's secrets can be read
 // with: those of the DAG, and the connections that the secrets name, each
 // once.

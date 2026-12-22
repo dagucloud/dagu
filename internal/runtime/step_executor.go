@@ -94,6 +94,9 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 	}
 
 	node.beginExecution()
+	stepEnv := GetEnv(ctx)
+	stepEnv.logMasker = node.outputs.logMasker()
+	ctx = WithEnv(ctx, stepEnv)
 
 	// The step's fields and its executor use the credentials, so the step gets
 	// them first. The close runs last, once the process has ended.

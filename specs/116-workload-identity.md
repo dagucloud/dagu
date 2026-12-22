@@ -408,7 +408,8 @@ when `public_url` holds the same base path.
   published for 20 minutes, since another process may have replaced a leaked
   key. After that, and when there is no last answer, the answer is 503. The
   server logs the failure at most once a minute.
-- A verifier may cache them for five minutes.
+- A verifier may cache them for five minutes. It may not cache the answer
+  that a document is not found.
 
 ### Key Rotation
 
@@ -750,7 +751,8 @@ expires. A process never reads part of a token.
 - Azure's client libraries use a token for ten minutes after they read it, so
   an `azure` file always holds one with at least ten minutes left.
 - When Dagu cannot get a new token, the file keeps the one it has, and Dagu
-  tries again every 30 seconds.
+  tries again every 30 seconds. A request for a token fails after 30 seconds
+  without an answer, also before the command.
 - Dagu does not renew the Vault token. Its lifetime is that of the role, and a
   longer step renews it itself.
 
@@ -760,7 +762,8 @@ A container that Dagu starts has the files at the same path, read-only.
 
 - `AZURE_CONFIG_DIR` is in the memory of the container, and can be written to.
 - The container of a DAG has the files of each step while that step runs, so
-  steps that run in it at the same time can read each other's.
+  steps that run in it at the same time can read each other's. It has no such
+  directory when no step or handler that runs in it has an identity.
 - The files belong to the user that runs Dagu. The process in the container
   reads them as root or with that user's ID.
 - The variables of the table are set and removed there too, whatever the
@@ -770,6 +773,7 @@ A step fails before its command when its container cannot get the files:
 
 - The container runs on a remote Docker host, whose address is not a local
   socket.
+- Dagu runs on Windows.
 - `container_name` names a container that already runs.
 
 #### Agents
@@ -783,7 +787,17 @@ fails when it needs the managed host.
 #### Logs and records
 
 - Each token, the Vault token included, is masked in the step's logs, its
-  outputs, its error, and its recorded fields.
+  outputs, its error, its recorded fields, and what Dagu logs about it. So is
+  the signature of a token alone, which is its secret part.
+- Text is masked before a limit cuts it, such as the end of the output that
+  the error of a step quotes.
+- A tool call of an `agent.run` step whose arguments hold a token is refused,
+  as [Spec 091](091-agent-node.md) refuses one with a secret, since a child
+  run records its params.
+- A token is masked until twice its lifetime after Dagu got it. No verifier
+  accepts it by then.
+- Dagu does not find a token that the process encodes, such as in Base64, and
+  does not change the files and artifacts that the process writes.
 - The record of the step holds, for each identity, the provider, the target,
   `sub`, the `jti` of the first token, and the number of tokens. It never
   holds a token.

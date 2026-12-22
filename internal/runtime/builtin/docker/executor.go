@@ -184,7 +184,7 @@ func (e *docker) Run(ctx context.Context) error {
 	// Wrap stderr with a tail writer to capture recent output for inclusion in
 	// error messages. Use encoding from DAGContext to properly decode non-UTF-8 output.
 	env := runtime.GetEnv(ctx)
-	tw := executor.NewTailWriterWithEncoding(e.stderr, 0, env.LogEncodingCharset)
+	tw := runtime.NewOutputTail(ctx, e.stderr)
 	e.stderr = tw
 
 	// Only use DAG-level container client if this step does NOT have its own container config.
@@ -260,7 +260,7 @@ func (e *docker) runInExistingContainer(ctx context.Context, cli *Client, tw *ex
 		logger.Debug(ctx, "Docker executor: executing command in existing container",
 			slog.Int("commandIndex", i+1),
 			slog.Int("totalCommands", len(e.step.Commands)),
-			commandAttr(execOpts.Identity, cmd),
+			slog.Any("cmd", cmd),
 		)
 
 		exitCode, err := cli.Exec(ctx, cmd, nil, e.stdout, e.stderr, execOpts)
@@ -305,7 +305,7 @@ func (e *docker) runInNewContainer(ctx context.Context, cli *Client, tw *executo
 		cmd = wrapCommandWithShell(e.cfg.Shell, cmd)
 
 		logger.Debug(ctx, "Docker executor: calling container.Run for single command",
-			commandAttr(e.cfg.Identity, cmd),
+			slog.Any("cmd", cmd),
 		)
 
 		exitCode, err := cli.Run(ctx, cmd, nil, e.stdout, e.stderr)
@@ -349,7 +349,7 @@ func (e *docker) runInNewContainer(ctx context.Context, cli *Client, tw *executo
 		logger.Debug(ctx, "Docker executor: executing command",
 			slog.Int("commandIndex", i+1),
 			slog.Int("totalCommands", len(e.step.Commands)),
-			commandAttr(e.cfg.Identity, cmd),
+			slog.Any("cmd", cmd),
 		)
 
 		exitCode, err := cli.Exec(ctx, cmd, nil, e.stdout, e.stderr, nativeExecOptions())

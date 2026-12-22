@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"os"
 	"regexp"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -175,8 +176,10 @@ func InitializeClient(ctx context.Context, cfg *Config) (*Client, error) {
 		return nil, err
 	}
 	logger.Debug(ctx, "Docker: docker client created successfully")
-	if cfg.Identity != nil && !daemonOnThisHost(dockerCli.DaemonHost()) {
-		return nil, errIdentityRemoteHost
+	if cfg.Identity != nil {
+		if err := identityMountError(dockerCli.DaemonHost(), goruntime.GOOS); err != nil {
+			return nil, err
+		}
 	}
 
 	platform, err := getPlatform(ctx, dockerCli, cfg)
@@ -600,7 +603,7 @@ func (c *Client) StopContainerKeepAlive(ctx context.Context) {
 // stdin is the whole standard input of the command.
 func (c *Client) Run(ctx context.Context, cmd []string, stdin []byte, stdout, stderr io.Writer) (int, error) {
 	logger.Debug(ctx, "Docker: Run started",
-		commandAttr(c.cfg.Identity, cmd),
+		slog.Any("cmd", cmd),
 		slog.String("containerID", c.containerID),
 	)
 
@@ -640,7 +643,7 @@ func (c *Client) Run(ctx context.Context, cmd []string, stdin []byte, stdout, st
 	// set to true.
 	logger.Debug(ctx, "Docker: Run starting new container",
 		slog.String("containerName", c.cfg.ContainerName),
-		commandAttr(c.cfg.Identity, cmd),
+		slog.Any("cmd", cmd),
 	)
 	// Stdin is attached before start, since a container that has already
 	// exited cannot be attached.
@@ -789,7 +792,7 @@ func (c *Client) startNewContainer(
 ) (string, error) {
 	logger.Debug(ctx, "Docker: startNewContainer started",
 		slog.String("name", name),
-		commandAttr(c.cfg.Identity, cmd),
+		slog.Any("cmd", cmd),
 		slog.Bool("clearEntrypoint", clearEntrypoint),
 		slog.Bool("openStdin", openStdin),
 	)
@@ -892,7 +895,7 @@ func (c *Client) startNewContainer(
 
 	logger.Debug(ctx, "Docker: startNewContainer calling ContainerCreate",
 		slog.String("image", ctCfg.Image),
-		commandAttr(c.cfg.Identity, ctCfg.Cmd),
+		slog.Any("cmd", ctCfg.Cmd),
 		slog.Any("entrypoint", ctCfg.Entrypoint),
 		slog.String("workingDir", ctCfg.WorkingDir),
 	)
