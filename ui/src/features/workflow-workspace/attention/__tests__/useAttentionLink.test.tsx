@@ -16,6 +16,7 @@ import { useAttentionLink } from '../useAttentionLink';
 const state = vi.hoisted(() => ({
   GET: vi.fn(),
   revealStep: vi.fn(),
+  openChat: vi.fn(),
   run: {} as { details: unknown },
 }));
 vi.mock('@/hooks/api', () => {
@@ -30,6 +31,9 @@ vi.mock('../../canvas/WorkspaceEditorContext', () => {
   const handle = { revealStep: state.revealStep };
   return { useWorkspaceEditor: () => ({ handle, state: null }) };
 });
+vi.mock('../../canvas/ChatPanelContext', () => ({
+  useChatPanel: () => ({ open: state.openChat }),
+}));
 
 const LINK = '/dags/demo?run=r1&focus=attention';
 const gate = (name: string, status = NodeStatus.Waiting) =>
@@ -61,6 +65,7 @@ function open(shown: ApiDAGRunDetails) {
 beforeEach(() => {
   state.GET.mockReset();
   state.revealStep.mockReset();
+  state.openChat.mockReset();
 });
 
 // The shown run still waits at the first gate, which was approved since.
@@ -77,6 +82,21 @@ it('opens the step that waits now and shows it on the canvas', async () => {
   );
   expect(state.revealStep).toHaveBeenCalledExactlyOnceWith('second');
   expect(state.GET).toHaveBeenCalledOnce();
+  expect(state.openChat).not.toHaveBeenCalled();
+});
+
+it('opens the chat of a step that waits for a message', async () => {
+  const chat = run(
+    'r1',
+    [node('draft', NodeStatus.Waiting, { step: { chat: true } })],
+    Status.Waiting
+  );
+  state.GET.mockResolvedValue({ data: { dagRunDetails: chat } });
+  open(chat);
+  await waitFor(() =>
+    expect(state.openChat).toHaveBeenCalledExactlyOnceWith('draft')
+  );
+  expect(location).toBe('/dags/demo?run=r1&step=draft&dock=actions');
 });
 
 it('opens the outputs of a run that succeeded with outputs', async () => {

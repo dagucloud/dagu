@@ -21,6 +21,7 @@ import { WorkflowBar } from './bar/WorkflowBar';
 import { RunStartProvider } from './bar/RunStartContext';
 import { useShowRun } from './bar/useShowRun';
 import { WorkspaceCanvas } from './canvas/WorkspaceCanvas';
+import { ChatPanelProvider } from './canvas/ChatPanelContext';
 import { WorkspaceEditorProvider } from './canvas/WorkspaceEditorContext';
 import { WorkflowCommands } from './commands/WorkflowCommands';
 import type { WorkflowWorkspaceProps } from './contracts';
@@ -193,40 +194,44 @@ export const WorkflowWorkspace = memo(function WorkflowWorkspace({
               <WorkspaceRunHosts>
                 <RunLinksHost>
                   <WorkspaceEditorProvider>
-                    <SettingsLeaveGuardProvider>
-                      <EditorLeaveGuard />
-                      <RunStartProvider>
-                        <WorkspaceLayout
-                          bar={
-                            <WorkflowBar
-                              fileName={fileName}
-                              dagData={dagData}
-                              workspaceName={workspaceName}
-                            />
-                          }
-                          main={
-                            <div
-                              data-testid="ww-pane"
-                              className="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col"
-                            >
-                              <StepLinksHost>
-                                <WorkspaceCanvas
-                                  fileName={fileName}
-                                  dagData={dagData}
-                                  workspaceName={workspaceName}
-                                />
-                              </StepLinksHost>
-                            </div>
-                          }
-                          // The dock is always mounted and shows the selected run.
-                          dock={<LogsDock fileName={fileName} dag={dag} />}
-                        />
-                        <WorkflowCommands fileName={fileName} dag={dag} />
-                        <WorkspaceKeys />
-                        <AttentionLink />
-                        {legacyHistoryIdx !== null && <LegacyHistoryRedirect />}
-                      </RunStartProvider>
-                    </SettingsLeaveGuardProvider>
+                    <ChatPanelProvider>
+                      <SettingsLeaveGuardProvider>
+                        <EditorLeaveGuard />
+                        <RunStartProvider>
+                          <WorkspaceLayout
+                            bar={
+                              <WorkflowBar
+                                fileName={fileName}
+                                dagData={dagData}
+                                workspaceName={workspaceName}
+                              />
+                            }
+                            main={
+                              <div
+                                data-testid="ww-pane"
+                                className="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col"
+                              >
+                                <StepLinksHost>
+                                  <WorkspaceCanvas
+                                    fileName={fileName}
+                                    dagData={dagData}
+                                    workspaceName={workspaceName}
+                                  />
+                                </StepLinksHost>
+                              </div>
+                            }
+                            // The dock is always mounted and shows the selected run.
+                            dock={<LogsDock fileName={fileName} dag={dag} />}
+                          />
+                          <WorkflowCommands fileName={fileName} dag={dag} />
+                          <WorkspaceKeys />
+                          <AttentionLink />
+                          {legacyHistoryIdx !== null && (
+                            <LegacyHistoryRedirect />
+                          )}
+                        </RunStartProvider>
+                      </SettingsLeaveGuardProvider>
+                    </ChatPanelProvider>
                   </WorkspaceEditorProvider>
                 </RunLinksHost>
               </WorkspaceRunHosts>
