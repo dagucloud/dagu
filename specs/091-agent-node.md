@@ -294,7 +294,9 @@ with `connection_required`.
 the value references of each string as in the prompt, and reads no option in it. An option in
 `args` is the choice of the author: the guarantees of this spec, such as the tools that the agent
 gets and the configuration that the CLI reads, do not cover what the option changes. The strings
-hold no secret of the run, as the prompt does.
+hold no secret of the run, as the prompt does. Dagu does not check them in a chat step, an
+`ask_user` step or a conversation step either, so an option that selects or forks a session is the
+choice of the author.
 
 The CLI gets the strings after its subcommand, when it has one, and before every argument that
 Dagu builds. `deepseek` reads its launcher options only before its other options, so it gets them
@@ -320,13 +322,22 @@ field 'with.fallback[<i>]': the provider "<provider>" lacks <capability>, which 
 After an attempt that fails with the kind `auth_required`, `rate_limited` or `error`, the step makes
 an attempt with the next entry. Before it, the step writes `agent: attempt <n>/<total> with <name>
 failed; trying fallback <n+1>/<total> with <name>` to stderr. The step succeeds with the first
-attempt that succeeds, and fails as the last attempt fails. No entry runs after a stop or a timeout
-of the step, after a failure of an ACP agent that starts no fallback provider in [Spec
-067](067-harness.md#session-continuation), or after an attempt whose agent ended its task with
-success, since a new attempt would repeat the task. A result that the step cannot check, type or
-write, such as a reply that does not match `output_schema`, fails the step there.
+attempt that succeeds, and fails as the last attempt fails. An attempt that fails with the reason
+`bridge_unavailable` or `gateway_unavailable` is such an attempt: its agent never reached its
+tools, so it did not do the task as configured. An entry runs the task again: what a failed attempt
+did, such as the files that it wrote and the DAG runs of its tool calls, remains.
 
-A chat step and a conversation step take no `fallback` ([Spec 114](114-agent-conversations.md)).
+No entry runs after a stop or a timeout of the step, after another failure of an ACP agent that
+starts no fallback provider in [Spec 067](067-harness.md#session-continuation), or after an attempt
+whose agent ended its task with success, since a new attempt would repeat the task. A result that
+the step cannot check, type, save or write, such as a reply that does not match `output_schema`,
+fails the step there.
+
+An attempt of a text or ACP agent publishes no `tool_calls`, so a later step can refer to the
+output `tool_calls` only when the step and each entry have a driven provider.
+
+A chat step, an `ask_user` step and a conversation step take no `fallback` ([Spec
+114](114-agent-conversations.md)).
 
 ## Orchestration stays in Dagu
 
@@ -599,7 +610,10 @@ the reply: it gets no built-in tool, no tool of the bridge, no `mcp_servers`, no
 system text, and it runs with the `args` of the attempt. A line in the stderr of the step says why
 the reply was rejected. When the correction fails or gives no match, the value is the JSON of the
 first reply, or its text, and the check below fails it with its reason. A reply above 1 MiB is not
-read as JSON, and one above 64 KiB or one that holds a secret value of the run gets no correction.
+read as JSON, and an empty reply, one above 64 KiB or one that holds a secret value of the run gets
+no correction. A text agent whose `args` or prefix arguments hold an option that makes its CLI
+write JSON of its own form, as [Spec 067](067-harness.md#typed-reply) defines it, gets neither the
+section nor a correction, and the value is its final text as it is.
 
 **Validation.** Dagu validates the value against the schema itself. An unknown field or a duplicate
 field is an error. The error names the key, the expected type and the value, cut at 80 bytes. Dagu checks
@@ -2934,7 +2948,7 @@ The run view shows the same sections, read-only.
 - `prompt` and `prompt_files` together, or neither of them
 - an entry of `fallback` with no `provider`, with a key other than `provider`, `connection`,
   `model`, `effort` and `args`, or whose provider lacks a capability that a key of the step needs
-- `fallback` on a chat step or a conversation step
+- `fallback` on a chat step, an `ask_user` step or a conversation step
 - a `secrets` list on an agent node ([Spec 103](103-step-secrets.md#the-key))
 - `container` on an agent node, or an agent node in a DAG with `container`
 
