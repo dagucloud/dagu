@@ -4,6 +4,7 @@
 package sql
 
 import (
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -137,6 +138,36 @@ func TestCSVReader_ByteOrderMark(t *testing.T) {
 	columns, err := reader.ReadHeader()
 	require.NoError(t, err)
 	assert.Equal(t, []string{"id", "name"}, columns)
+}
+
+// The byte order mark check reads ahead, so a read error that comes with
+// the first bytes must still reach the caller when the reader reports the
+// end of input on its next read.
+func TestCSVReader_FirstReadError(t *testing.T) {
+	t.Parallel()
+
+	errRead := errors.New("read failed")
+	opts := DefaultInputOptions("csv")
+	opts.HasHeader = false
+	reader := NewCSVReader(&failOnceReader{data: "1,", err: errRead}, opts)
+
+	_, err := reader.ReadRow()
+	require.ErrorIs(t, err, errRead)
+}
+
+// failOnceReader returns data with err on its first read and io.EOF after.
+type failOnceReader struct {
+	data string
+	err  error
+	done bool
+}
+
+func (r *failOnceReader) Read(p []byte) (int, error) {
+	if r.done {
+		return 0, io.EOF
+	}
+	r.done = true
+	return copy(p, r.data), r.err
 }
 
 func TestCSVReader_NoHeader(t *testing.T) {

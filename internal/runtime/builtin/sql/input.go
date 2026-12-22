@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -90,22 +91,19 @@ func DetectFormat(path string) string {
 
 // CSVReader implements InputReader for CSV/TSV formatted input.
 type CSVReader struct {
+	src        *bufio.Reader
 	r          *csv.Reader
 	columns    []string
 	hasHeader  bool
 	nullValues map[string]bool
 	headerRead bool
+	started    bool
 }
 
 // NewCSVReader creates a new CSV/TSV reader.
 func NewCSVReader(r io.Reader, opts InputOptions) *CSVReader {
-	// Excel and some Windows editors start a file with a byte order mark,
-	// which would otherwise become part of the first field.
-	br := bufio.NewReader(r)
-	if mark, _ := br.Peek(len(textenc.UTF8BOM)); string(mark) == textenc.UTF8BOM {
-		_, _ = br.Discard(len(mark))
-	}
-	csvReader := csv.NewReader(br)
+	src := bufio.NewReader(r)
+	csvReader := csv.NewReader(src)
 	csvReader.Comma = opts.Delimiter
 	csvReader.LazyQuotes = true
 	csvReader.TrimLeadingSpace = true
@@ -116,6 +114,7 @@ func NewCSVReader(r io.Reader, opts InputOptions) *CSVReader {
 	}
 
 	return &CSVReader{
+		src:        src,
 		r:          csvReader,
 		hasHeader:  opts.HasHeader,
 		nullValues: nullValues,
@@ -134,7 +133,7 @@ func (r *CSVReader) ReadHeader() ([]string, error) {
 		return r.columns, nil
 	}
 
-	record, err := r.r.Read()
+	record, err := r.read()
 	if err != nil {
 		return nil, fmt.Errorf("failed to read CSV header: %w", err)
 	}
@@ -152,7 +151,7 @@ func (r *CSVReader) ReadRow() ([]any, error) {
 		}
 	}
 
-	record, err := r.r.Read()
+	record, err := r.read()
 	if err != nil {
 		return nil, err // includes io.EOF
 	}
@@ -168,6 +167,22 @@ func (r *CSVReader) ReadRow() ([]any, error) {
 	}
 
 	return row, nil
+}
+
+// read returns the next record. Before the first one it drops a byte
+// order mark, which Excel and some Windows editors write at the start of
+// a file and which would otherwise become part of the first field.
+func (r *CSVReader) read() ([]string, error) {
+	if !r.started {
+		r.started = true
+		mark, err := r.src.Peek(len(textenc.UTF8BOM))
+		if string(mark) == textenc.UTF8BOM {
+			_, _ = r.src.Discard(len(mark))
+		} else if err != nil && !errors.Is(err, io.EOF) {
+			return nil, err
+		}
+	}
+	return r.r.Read()
 }
 
 // Close is a no-op for CSVReader (underlying reader should be closed by caller).
