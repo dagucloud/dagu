@@ -52,7 +52,7 @@ type Token struct {
 // fails when conns is nil, when the connection does not resolve, for a
 // Microsoft connection, whose service presets select its token, for an
 // mcp connection, whose token is for its MCP server alone, and for a model
-// connection, which has no token.
+// or identity connection, which has no token.
 func Resolve(ctx context.Context, conns broker.Connections, name string) (*Token, error) {
 	if conns == nil {
 		return nil, fmt.Errorf("connection %q: connections are not available to this run", name)
