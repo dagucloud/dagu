@@ -134,7 +134,7 @@ type GCPTarget struct {
 // GCP returns the setup of a gcp identity. Google's client libraries, gcloud,
 // and bq trade the token themselves, as the credential file tells them.
 func GCP(attempt Attempt, target GCPTarget) (Setup, error) {
-	credentials := gcpCredentials{
+	credentials := gcpCredentials{ //nolint:gosec // fixed endpoints and a token type, not credentials
 		Type:             "external_account",
 		Audience:         "//iam.googleapis.com/" + target.PoolProvider,
 		SubjectTokenType: "urn:ietf:params:oauth:token-type:jwt",
