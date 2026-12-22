@@ -55,6 +55,17 @@ Follow the restart procedure.`}
     ).toBeInTheDocument();
   });
 
+  it('hides YAML frontmatter from a page that starts with a byte order mark', () => {
+    const { container } = render(
+      <WikiPageMarkdownPreview
+        content={'\uFEFF---\r\ntitle: Deploy Guide\r\n---\r\n# Visible body'}
+      />
+    );
+
+    expect(container.textContent).toContain('Visible body');
+    expect(container.textContent).not.toContain('title: Deploy Guide');
+  });
+
   it('does not treat lines that only start with dashes as closing frontmatter delimiters', () => {
     const { container } = render(
       <WikiPageMarkdownPreview
