@@ -198,8 +198,7 @@ func (m *Minter) Mint(ctx context.Context, req MintRequest) (*Token, error) {
 	if err != nil {
 		return nil, fmt.Errorf("generate the ID of an identity token: %w", err)
 	}
-	now := time.Now()
-	issuedAt := now.Truncate(time.Second)
+	issuedAt := time.Now().Truncate(time.Second)
 	expiresAt := issuedAt.Add(tokenLifetime)
 	value, err := sign(key, claims{
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -228,7 +227,7 @@ func (m *Minter) Mint(ctx context.Context, req MintRequest) (*Token, error) {
 	}
 	return &Token{
 		Value:    value,
-		Lifetime: expiresAt.Sub(now),
+		Lifetime: time.Until(expiresAt),
 		ID:       id.String(),
 		Issuer:   issuer,
 		Subject:  subject,

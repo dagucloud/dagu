@@ -120,6 +120,36 @@ func TestMintWithoutStep(t *testing.T) {
 	assert.Equal(t, float64(0), payload["step_retry"])
 }
 
+// slowSigner signs after a delay, as a key service elsewhere would.
+type slowSigner struct {
+	crypto.Signer
+	delay time.Duration
+}
+
+func (s slowSigner) Sign(random io.Reader, digest []byte, opts crypto.SignerOpts) ([]byte, error) {
+	time.Sleep(s.delay)
+	return s.Signer.Sign(random, digest, opts)
+}
+
+// The time that signing takes is not left of the token's lifetime.
+func TestMintLifetime(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const delay = 2 * time.Second
+		keys, err := identity.NewKeySet(time.Now())
+		require.NoError(t, err)
+		keys[0].Signer = slowSigner{keys[0].Signer, delay}
+		store := &identitytest.KeyStore{}
+		_, err = store.CreateKeys(t.Context(), keys)
+		require.NoError(t, err)
+
+		server := identity.Server{ID: serverID, IssuerSetting: identity.IssuerServer, PublicURL: publicURL}
+		token, err := identity.NewMinter(store, server).Mint(t.Context(), stepRequest())
+		require.NoError(t, err)
+		assert.Equal(t, 15*time.Minute-delay, token.Lifetime)
+	})
+}
+
 // A request that gets no token leaves the server without keys and pin.
 func TestMintRefused(t *testing.T) {
 	t.Parallel()
