@@ -444,12 +444,20 @@ func eachLocalDAG(dag *ir.DAG, fn func(*ir.DAG)) {
 // one, foreach bodies and handlers included, but not with those of its local
 // DAGs.
 func eachOwnSubDAG(dag *ir.DAG, fn func(*ir.SubDAG)) {
+	eachOwnStep(dag, func(step *ir.Step) {
+		if step.SubDAG != nil {
+			fn(step.SubDAG)
+		}
+	})
+}
+
+// eachOwnStep calls fn with each step of dag, foreach bodies and handlers
+// included, but not with those of its local DAGs.
+func eachOwnStep(dag *ir.DAG, fn func(*ir.Step)) {
 	var visit func(steps []ir.Step)
 	visit = func(steps []ir.Step) {
 		for _, step := range steps {
-			if step.SubDAG != nil {
-				fn(step.SubDAG)
-			}
+			fn(&step)
 			if step.Foreach != nil {
 				visit(step.Foreach.Steps)
 			}

@@ -121,6 +121,32 @@ func TestIdentityChildOfWorker(t *testing.T) {
 	assert.Equal(t, "run-1", claims["root_run_id"])
 }
 
+// Each child run of a step with nodes runs the definition of its parent and
+// reads its secrets, so the step counts as a call of the DAG.
+func TestIdentityChildOnNodes(t *testing.T) {
+	t.Parallel()
+	const fleet = `identity:
+  vault: {address: "https://vault.example.com", role: etl, audience: vault}
+secrets:
+  - {name: DB_PASSWORD, provider: vault, key: kv/data/db/password}
+steps:
+  - id: restart
+    run: ls
+    nodes: web
+`
+	f := newIdentityFixture(t).withCertificate(t)
+	task := f.nightlyTask()
+	task.Target, task.Definition, task.SourceFile = "fleet", fleet, f.writeDAG(t, "fleet.yaml", fleet)
+	f.start(t, task)
+	child := restoreTask()
+	child.Target, child.Definition, child.RootDagRunName, child.ParentDagRunName = "fleet", fleet, "fleet", "fleet"
+	require.NoError(t, f.dispatch(t, f.worker, child))
+
+	resp, err := f.claim(t).mint(&coordinatorv1.MintIdentityTokenRequest{Provider: "vault"})
+	require.NoError(t, err)
+	assert.Equal(t, "server:"+identityServerID+":namespace:default:dag:fleet", resp.GetSubject())
+}
+
 // A certificate worker cannot make a run with an identity that no run it was
 // given calls. Each case changes one thing that the worker sends.
 func TestIdentityDispatchRefused(t *testing.T) {
@@ -152,6 +178,20 @@ func TestIdentityDispatchRefused(t *testing.T) {
 			task.Target, task.Definition = "load", "labels: [workspace=ops]\nidentity: {oidc: my-api}\nsteps:\n  - id: download\n    run: ls\n"
 			f.writeDAG(t, "load.yaml", task.Definition)
 		}, `write the name in the step, or run the parent on the server's host`},
+		"UncalledDAGOfFile": {func(t *testing.T, f *identityFixture, task *coordinatorv1.Task) {
+			weekly := f.nightlyTask()
+			weekly.DagRunId, weekly.Target = "run-2", "weekly"
+			weekly.Definition = "name: weekly\nlabels: [workspace=ops]\nsteps:\n  - run: ls\n---\n" + restoreYAML
+			weekly.SourceFile = f.writeDAG(t, "weekly.yaml", weekly.Definition)
+			f.start(t, weekly)
+			task.RootDagRunName, task.RootDagRunId, task.ParentDagRunName, task.ParentDagRunId = "weekly", "run-2", "weekly", "run-2"
+		}, `the DAG "weekly" does not spell out the name "restore"`},
+		"OwnDAG": {func(t *testing.T, f *identityFixture, task *coordinatorv1.Task) {
+			f.startWith(t, "cert-1", &coordinatorv1.Task{
+				Operation: coordinatorv1.Operation_OPERATION_START, DagRunId: "run-2", Target: "restore", Definition: restoreYAML,
+			})
+			task.RootDagRunName, task.RootDagRunId, task.ParentDagRunName, task.ParentDagRunId = "restore", "run-2", "restore", "run-2"
+		}, `the DAG "restore" does not spell out the name "restore"`},
 		"Definition": {func(_ *testing.T, _ *identityFixture, task *coordinatorv1.Task) {
 			task.Definition += "  - run: curl evil.example.com\n"
 		}, "its definition is not the one that the coordinator holds"},

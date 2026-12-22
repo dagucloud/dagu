@@ -376,7 +376,7 @@ func TestMintIdentityTokenRefused(t *testing.T) {
 			other := run.start(t, task)
 			other.report(t, ir.Running, node("upload", ir.NodeRunning, 1))
 			req.DagRunId, req.DagName = "run-2", "backup"
-		}, "the coordinator holds no status of the DAG-run run-2"},
+		}, `does not spell out the name "backup"`},
 		"AnotherDAG": {func(_ *testing.T, _ *identityAttempt, req *coordinatorv1.MintIdentityTokenRequest) {
 			req.DagName = "restore"
 		}, `the DAG-run run-1 runs the DAG "backup", not "restore"`},
@@ -457,18 +457,24 @@ func TestMintIdentityTokenChildRun(t *testing.T) {
 	assert.Equal(t, "dag:etl/backup", claims["root_dag"])
 	assert.Equal(t, "run-1", claims["root_run_id"])
 
-	// The status names the DAG, so the run gets no token of another one.
+	// No step of the DAG calls the DAG itself, so its child run gets no token.
 	other := request()
 	other.DagName, other.Provider, other.StepName = "backup", "aws", "upload"
 	_, err = run.mint(other)
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
-	assert.ErrorContains(t, err, `the attempt does not run the DAG-run child-1 of the DAG "backup"`)
+	assert.ErrorContains(t, err, `the DAG "backup" does not spell out the name "backup" of the child DAG`)
 
 	child.Status, child.Nodes = ir.Succeeded, []*ir.Node{node("download", ir.NodeSucceeded, 0)}
 	run.reportRun(t, child)
 	_, err = run.mint(request())
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
 	assert.ErrorContains(t, err, "the attempt has the final status succeeded")
+
+	// A new attempt of the child run checks its identities before it reports.
+	check := request()
+	check.CheckOnly = true
+	_, err = run.mint(check)
+	require.NoError(t, err)
 }
 
 // A child run that another worker claimed is out of reach, though both run

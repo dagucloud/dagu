@@ -211,8 +211,8 @@ func (h *Handler) checkCalls(ctx context.Context, lease *dispatch.DAGRunLease, d
 	if err != nil {
 		return errors.New(status.Convert(err).Message())
 	}
-	known, err := h.authorizedDAG(ctx, attempt, dag.Name, "")
-	if err != nil {
+	known := h.calledDAG(ctx, parent, dag.Name)
+	if known == nil {
 		return undeclaredChild(parent.Name, dag.Name)
 	}
 	if !bytes.Equal(known.YamlData, dag.YamlData) {
@@ -222,6 +222,54 @@ func (h *Handler) checkCalls(ctx context.Context, lease *dispatch.DAGRunLease, d
 		return errors.New("its base config is not the one that the coordinator holds")
 	}
 	return nil
+}
+
+// calledDAG returns the DAG called name that a step of parent runs by a name
+// that it spells out, or that a DAG so called runs in the same way. A step with
+// nodes runs its own DAG. It returns nil without such a step, also for a DAG
+// that only stands in the file of parent.
+func (h *Handler) calledDAG(ctx context.Context, parent *ir.DAG, name string) *ir.DAG {
+	type call struct{ file, name string }
+	visited := make(map[call]struct{})
+	// file is the DAG whose file holds dag.
+	var find func(file, dag *ir.DAG) *ir.DAG
+	find = func(file, dag *ir.DAG) (found *ir.DAG) {
+		eachOwnStep(dag, func(step *ir.Step) {
+			if found != nil {
+				return
+			}
+			if step.SubDAG == nil {
+				if step.Nodes != nil && dag.Name == name {
+					found = dag
+				}
+				return
+			}
+			next := call{file: file.Name, name: step.SubDAG.Name}
+			if _, ok := visited[next]; ok {
+				return
+			}
+			visited[next] = struct{}{}
+			child, local := file.LocalDAG(next.name)
+			childFile := file
+			if !local {
+				if h.stores(ctx).DAGRepository == nil {
+					return
+				}
+				var err error
+				if child, err = h.stores(ctx).DAGRepository.GetDetails(ctx, next.name, persis.DAGLoadOptions{}); err != nil {
+					return
+				}
+				childFile = child
+			}
+			if child.Name == name {
+				found = child
+				return
+			}
+			found = find(childFile, child)
+		})
+		return found
+	}
+	return find(parent, parent)
 }
 
 // undeclaredChild says what a call of a child DAG needs for the coordinator to

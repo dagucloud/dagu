@@ -348,9 +348,9 @@ its records show that:
 - the attempt was dispatched to the worker, which the claim token of the
   attempt proves, or the [worker certificate](108-peer-transport.md#runs-of-a-certificate)
   that accepted it
-- the run is that of the attempt, or a child run in the attempt's process: the
-  attempt's DAG calls the child DAG by name, and the worker reported the child
-  run
+- the run is that of the attempt, or a child run in the attempt's process: a
+  step of the attempt's DAG, or of a DAG that it calls, spells out the name of
+  the child DAG, and the worker reported the child run
 - the run has no final status
 - for a step, the step gets the identity, it has not ended, and the request
   has its retry count
@@ -358,7 +358,7 @@ its records show that:
 
 The check of a [run](#runs) before its first secret and step holds on a worker
 too: the worker asks the coordinator about each identity that the DAG names.
-The answer holds the settings and no token.
+The answer holds the settings and no token, and needs no report of the run.
 
 - With the switch off on the coordinator, it refuses each request. With the
   switch off on a worker, the worker does not report the consumer `identity`.
@@ -384,6 +384,10 @@ names an identity, the coordinator records what its own records show:
   off. A spec without a file is `inline` in its own workspace.
 - A DAG that no record or declared name reaches, such as an action's, gets no
   token when it runs in the process of its caller on a worker.
+- The coordinator records no definition of a child run in the process of its
+  caller. Such a run gets the identities that the child DAG's file names at the
+  time of the request, so an edit of the file applies to a run that has
+  started.
 - `root_dag` of a root run whose DAG names no identity is `inline` once the
   DAG's file no longer holds the definition that the run recorded.
 
@@ -403,8 +407,9 @@ What a worker can reach depends on how it joined:
   child DAG, with the definition and the base config that the coordinator
   holds. Any other start of such a DAG is refused before it runs, and the
   error gives the reason. When an expression gives the name, it says to write
-  the name in the step, or to run the parent on the server's host. A DAG that
-  names no identity starts as before, but no child run of it gets a token.
+  the name in the step, or to run the parent on the server's host. A worker
+  can still start any DAG that names no identity, but unless a DAG that it runs
+  calls that DAG in this way, no child run of it gets a token.
 - A coordinator that lost the record of a run that a certificate holds gives it
   no more tokens, and so does one whose switch was off when the run started.
   Start the run again.

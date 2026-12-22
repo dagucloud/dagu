@@ -180,7 +180,7 @@ func (h *Handler) identityRun(ctx context.Context, req *coordinatorv1.MintIdenti
 		status: runStatus,
 	}
 	if id := req.GetDagRunId(); id != "" && id != run.ID {
-		err = h.asChildRun(ctx, run, lease, attempt, req)
+		err = h.asChildRun(ctx, run, lease, req)
 	} else if name := req.GetDagName(); name != "" && name != dag.Name {
 		err = status.Errorf(codes.PermissionDenied, "%s: the DAG-run %s runs the DAG %q, not %q", identityTokenDenied, run.ID, dag.Name, name)
 	}
@@ -190,16 +190,13 @@ func (h *Handler) identityRun(ctx context.Context, req *coordinatorv1.MintIdenti
 // asChildRun makes run the DAG-run that req names, which the attempt of lease
 // runs in its own process. The records must show it: the DAG is one that the
 // attempt's DAG calls, and the latest status of the run, which is not final,
-// names the DAG, the worker, and the attempt that claimed it. A check can come
-// before that status.
-func (h *Handler) asChildRun(ctx context.Context, run *identityRun, lease *dispatch.DAGRunLease, attempt dagrun.Attempt, req *coordinatorv1.MintIdentityTokenRequest) error {
+// names the DAG, the worker, and the attempt that claimed it. A check comes
+// before the run reports a status of its own, so it needs none.
+func (h *Handler) asChildRun(ctx context.Context, run *identityRun, lease *dispatch.DAGRunLease, req *coordinatorv1.MintIdentityTokenRequest) error {
 	dagName, runID := req.GetDagName(), req.GetDagRunId()
-	dag, err := h.authorizedDAG(ctx, attempt, dagName, identityTokenDenied)
-	if status.Code(err) == codes.PermissionDenied {
+	dag := h.calledDAG(ctx, run.DAG, dagName)
+	if dag == nil {
 		return status.Errorf(codes.PermissionDenied, "%s: %v", identityTokenDenied, undeclaredChild(run.DAG.Name, dagName))
-	}
-	if err != nil {
-		return err
 	}
 	root := run.Root
 	if root.Zero() {
@@ -207,11 +204,11 @@ func (h *Handler) asChildRun(ctx context.Context, run *identityRun, lease *dispa
 	}
 	run.Run = identity.Run{DAG: dag, ID: runID, Root: root}
 	run.status = nil
+	if req.GetCheckOnly() {
+		return nil
+	}
 	child, err := h.stores(ctx).DAGRunRepository.FindSubAttempt(ctx, root, runID)
 	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
-		if req.GetCheckOnly() {
-			return nil
-		}
 		return status.Errorf(codes.PermissionDenied, "%s: the coordinator holds no status of the DAG-run %s of the DAG %q",
 			identityTokenDenied, runID, dagName)
 	}
