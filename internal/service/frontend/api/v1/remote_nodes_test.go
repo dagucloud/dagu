@@ -63,7 +63,9 @@ func TestTestNodeConnection(t *testing.T) {
 		assert.Contains(t, *result.Message, "credentials accepted")
 	})
 
-	t.Run("TrailingSlashInBaseURL", func(t *testing.T) {
+	// Base URLs are stored as typed, so the probe must normalize them as the
+	// request proxy does.
+	t.Run("UnnormalizedBaseURL", func(t *testing.T) {
 		t.Parallel()
 
 		// Like the API router, this remote does not serve a doubled slash.
@@ -76,12 +78,17 @@ func TestTestNodeConnection(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-		result := testNodeConnection(context.Background(), &remotenode.RemoteNode{
-			APIBaseURL: srv.URL + "/api/v1/",
-			AuthType:   remotenode.AuthTypeNone,
-		})
+		for _, baseURL := range []string{
+			srv.URL + "/api/v1/",
+			" " + srv.URL + "/api/v1/ ",
+		} {
+			result := testNodeConnection(context.Background(), &remotenode.RemoteNode{
+				APIBaseURL: baseURL,
+				AuthType:   remotenode.AuthTypeNone,
+			})
 
-		assert.True(t, result.Success)
+			assert.True(t, result.Success, "base URL %q: %s", baseURL, valueOf(result.Error))
+		}
 	})
 
 	// The regression: probing /health passed a node whose every real request 401s.

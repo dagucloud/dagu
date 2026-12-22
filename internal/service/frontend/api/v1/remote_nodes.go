@@ -320,7 +320,16 @@ func testNodeConnection(ctx context.Context, node *remotenode.RemoteNode) api.Te
 		},
 	}
 
-	probeURL := strings.TrimRight(node.APIBaseURL, "/") + "/dags?limit=1"
+	// Normalize the stored base URL as the request proxy does, so the probe
+	// requests the path that real requests use.
+	baseURL, err := remotenode.ParseAPIBaseURL(node.APIBaseURL)
+	if err != nil {
+		return api.TestRemoteNodeConnectionResponse{
+			Success: false,
+			Error:   ptrOf(fmt.Sprintf("Connection failed: %s", err.Error())),
+		}
+	}
+	probeURL := baseURL.String() + "/dags?limit=1"
 
 	status, err := probeRemoteNode(ctx, client, probeURL, node)
 	if err != nil {
