@@ -545,7 +545,7 @@ func writeHelperConfigFile(t *testing.T, cfg *config.Config, configPath string) 
 		// A subprocess must accept identities as its parent does.
 		configData["experimental_workload_identity"] = true
 		// Its tokens name the issuer that its parent's name.
-		configData["public_url"] = cfg.Server.PublicURL
+		configData["public_url"] = cfg.Identity.PublicURL
 	}
 
 	paths := map[string]any{
