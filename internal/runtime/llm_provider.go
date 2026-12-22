@@ -175,7 +175,7 @@ func CheckAPIKey(ctx context.Context, ref, value string) error {
 }
 
 // conventionalName matches a variable name in capitals, with digits only
-// beside an underscore, such as OPENAI_API_KEY.
+// if the name also has an underscore, such as K8S_KEY.
 var conventionalName = regexp.MustCompile(`^([A-Z]+|[A-Z0-9]*_[A-Z0-9_]*)$`)
 
 // isBareReference reports whether the whole of value is one ${...} or $NAME.

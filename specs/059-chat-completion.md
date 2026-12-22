@@ -223,8 +223,8 @@ answer.
 The error never holds the value of a variable. An `api_key_name` can be a key
 written in the wrong place, also one that is a valid variable name, so the
 error shows the name only when the DAG declares a secret of that name, or when
-it is in capitals, with digits only beside an underscore. For another name it
-says `the variable named by api_key_name`.
+it is in capitals, with digits only if the name also has an underscore. For
+another name it says `the variable named by api_key_name`.
 
 When no model gives a usable structured answer, the step fails with an
 error naming the last model and stating that no answer matched
