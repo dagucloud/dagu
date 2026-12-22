@@ -67,9 +67,9 @@ type capturedOutputContract struct {
 func capturedOutputs(step *ir.Step) capturedOutputContract {
 	contract := capturedOutputsOf(step)
 	contract.declarations = append(contract.declarations, fixedActionOutputs(step)...)
-	if step.AgentRun != nil && step.AgentRun.Agent == ir.AgentDriven {
-		// An agent.run step of a driven CLI also publishes the normalized
-		// calls of the agent.
+	if step.AgentRun != nil && step.AgentRun.PublishesToolCalls() {
+		// An agent.run step whose every attempt runs a driven CLI also
+		// publishes the normalized calls of the agent.
 		contract.declarations = append(contract.declarations, ir.StepOutputDeclaration{
 			Name:   ir.AgentToolCallsOutput,
 			Type:   ir.StepDeclaredOutputTypeJSON,

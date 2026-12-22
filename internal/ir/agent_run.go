@@ -62,12 +62,11 @@ type AgentRun struct {
 	// 095 "One Key"). Empty, not nil, when the key holds an empty list.
 	MCPServers []MCPServer `json:"mcpServers,omitzero"`
 	// Agent is the agent that the provider selected when Dagu loaded the
-	// step. Only an AgentDriven step publishes the output tool_calls (Spec
-	// 091, "Tool calls").
+	// step. Only an attempt of an AgentDriven provider publishes the output
+	// tool_calls (Spec 091, "Tool calls").
 	Agent AgentType `json:"agent,omitempty"`
-	// Needs are the keys of the step that need a capability of its provider
-	// (Spec 091, "Capabilities"): each such key of with that the step names,
-	// and output_schema when the step has it.
+	// Needs are the keys of the with of the step that need a capability of
+	// its provider (Spec 091, "Capabilities").
 	Needs []string `json:"needs,omitempty"`
 }
 
@@ -91,6 +90,44 @@ type AgentRunFallback struct {
 	// Needs are the keys of the step and of the entry that need a capability
 	// of its provider.
 	Needs []string `json:"needs,omitempty"`
+}
+
+// PublishesToolCalls reports whether every attempt of the step publishes the
+// output tool_calls: whether the step and each entry of its fallback have a
+// driven provider.
+func (r *AgentRun) PublishesToolCalls() bool {
+	for _, entry := range r.Fallback {
+		if entry.Agent != AgentDriven {
+			return false
+		}
+	}
+	return r.Agent == AgentDriven
+}
+
+// HarnessFallback returns the fallback of the harness.run step that the step
+// compiles to, whose with is with: an attempt for each entry, with the model
+// of the entry and the ACP session keys of with.
+func (r *AgentRun) HarnessFallback(with map[string]any) []any {
+	attempts := make([]any, 0, len(r.Fallback))
+	for _, entry := range r.Fallback {
+		attempt := map[string]any{"provider": entry.Provider}
+		if entry.Connection != "" {
+			attempt[HarnessConnectionKey] = entry.Connection
+		}
+		if entry.Model != "" {
+			attempt["model"] = entry.Model
+		}
+		if entry.Effort != "" {
+			attempt["effort"] = entry.Effort
+		}
+		for _, key := range []string{"session", "session_config"} {
+			if raw, present := with[key]; present {
+				attempt[key] = raw
+			}
+		}
+		attempts = append(attempts, attempt)
+	}
+	return attempts
 }
 
 // Providers returns the provider of the step, then that of each entry of

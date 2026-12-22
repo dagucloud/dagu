@@ -175,7 +175,7 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 		compiled.With["prompt_files"] = raw
 	}
 	if len(run.Fallback) > 0 {
-		compiled.With[fallbackKey] = compileAgentRunFallback(run.Fallback, compiled.With)
+		compiled.With[fallbackKey] = run.HarnessFallback(compiled.With)
 	}
 	// The build of the harness.run step reads chat, ask_user, and
 	// conversation (takeHarnessChat, takeHarnessConversation).
@@ -185,28 +185,6 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 		}
 	}
 	return &compiled, run, nil
-}
-
-// compileAgentRunFallback returns the fallback of the compiled step: an
-// attempt of harness.run for each entry, with the model of the entry and the
-// ACP session keys of the step in with.
-func compileAgentRunFallback(entries []ir.AgentRunFallback, with map[string]any) []any {
-	compiled := make([]any, 0, len(entries))
-	for _, entry := range entries {
-		attempt := map[string]any{"provider": entry.Provider}
-		for key, value := range map[string]string{ir.HarnessConnectionKey: entry.Connection, "model": entry.Model, "effort": entry.Effort} {
-			if value != "" {
-				attempt[key] = value
-			}
-		}
-		for _, key := range []string{"session", "session_config"} {
-			if raw, present := with[key]; present {
-				attempt[key] = raw
-			}
-		}
-		compiled = append(compiled, attempt)
-	}
-	return compiled
 }
 
 // appendAgentRunNeeds appends to errs, the errors of an agent.run step, the
@@ -369,7 +347,8 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 	add(err)
 	run.System, _, err = src.text("system")
 	add(err)
-	errs = append(errs, readAgentRunModel(src, provider, &run.Connection, &run.Model, &run.Effort)...)
+	model, modelErrs := readAgentRunModel(src, provider)
+	errs = append(errs, modelErrs...)
 	run.Args, err = readAgentRunArgs(src)
 	add(err)
 	if number, present, err := src.integer("max_tool_iterations", 1); present {
@@ -385,7 +364,8 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 	if raw, present := src.raw["session_config"]; present && raw == nil {
 		add(ir.NewValidationError(src.field("session_config"), nil, fmt.Errorf("session_config must be a list of single-key maps, got null")))
 	}
-	add(inheritAgentRunModel(ctx, src, run.Provider, &run.Connection, &run.Model))
+	add(inheritAgentRunModel(ctx, src, run.Provider, &model))
+	run.Connection, run.Model, run.Effort = model.connection, model.model, model.effort
 
 	errs = append(errs, compileAgentRunToolKeys(ctx, src, run, provider)...)
 	var fallbackErrs ir.ErrorList
@@ -530,30 +510,37 @@ func readAgentRunPromptFiles(src agentRunSource) ir.ErrorList {
 	return errs
 }
 
-// readAgentRunModel reads connection, model and effort of src into conn,
-// model and effort, the model of an attempt of provider.
-func readAgentRunModel(src agentRunSource, provider agentcli.Provider, conn, model, effort *string) ir.ErrorList {
+// agentRunModel is the model of an attempt of an agent.run step: the keys
+// connection, model and effort.
+type agentRunModel struct {
+	connection, model, effort string
+}
+
+// readAgentRunModel reads the model of src, the keys of an attempt of
+// provider.
+func readAgentRunModel(src agentRunSource, provider agentcli.Provider) (agentRunModel, ir.ErrorList) {
 	var errs ir.ErrorList
 	add := func(err error) {
 		if err != nil {
 			errs = append(errs, err)
 		}
 	}
+	var m agentRunModel
 	var err error
-	*conn, err = readAgentRunConnection(src)
+	m.connection, err = readAgentRunConnection(src)
 	add(err)
-	*model, _, err = src.str("model")
+	m.model, _, err = src.str("model")
 	add(err)
-	*effort, _, err = src.enum("effort", agentcli.EffortLevels()...)
+	m.effort, _, err = src.enum("effort", agentcli.EffortLevels()...)
 	add(err)
 	// The protocol of the connection, which can narrow the levels, is known
 	// only at admission.
-	if *effort != "" && provider.Model() != nil {
-		if err := provider.CLI.EffortError(*effort, ""); err != nil {
+	if m.effort != "" && provider.Model() != nil {
+		if err := provider.CLI.EffortError(m.effort, ""); err != nil {
 			add(ir.NewValidationError(src.field("effort"), nil, err))
 		}
 	}
-	return errs
+	return m, errs
 }
 
 // readAgentRunArgs reads args: a list of strings that the CLI gets as
@@ -605,10 +592,12 @@ func readAgentRunFallback(ctx stepBuildContext, step agentRunSource, run *ir.Age
 		provider, err := readAgentRunProvider(ctx, src)
 		add(err)
 		entry := ir.AgentRunFallback{Provider: provider.Name, Agent: provider.Type()}
-		errs = append(errs, readAgentRunModel(src, provider, &entry.Connection, &entry.Model, &entry.Effort)...)
+		model, modelErrs := readAgentRunModel(src, provider)
+		errs = append(errs, modelErrs...)
 		entry.Args, err = readAgentRunArgs(src)
 		add(err)
-		add(inheritAgentRunModel(ctx, src, entry.Provider, &entry.Connection, &entry.Model))
+		add(inheritAgentRunModel(ctx, src, entry.Provider, &model))
+		entry.Connection, entry.Model, entry.Effort = model.connection, model.model, model.effort
 		errs = append(errs, reservedToolNames(step, run.CLI, provider)...)
 		// A key of the entry replaces that of the step.
 		for _, need := range agentRunNeedTable {
@@ -622,13 +611,13 @@ func readAgentRunFallback(ctx stepBuildContext, step agentRunSource, run *ir.Age
 	return entries, errs
 }
 
-// inheritAgentRunModel gives an attempt of provider, whose keys are in src,
-// the connection and model of the DAG-level llm block, in conn and model
+// inheritAgentRunModel gives m, the model of an attempt of provider whose
+// keys are in src, the connection and model of the DAG-level llm block
 // (Spec 093 "Keys"). An agent node never uses the CLI's own sign-in, so a
 // provider with an adapter that names no connection takes llm.connection,
 // and an attempt on that connection with no model takes llm.model. An
 // attempt on a connection with no model fails.
-func inheritAgentRunModel(ctx stepBuildContext, src agentRunSource, provider string, conn, model *string) error {
+func inheritAgentRunModel(ctx stepBuildContext, src agentRunSource, provider string, m *agentRunModel) error {
 	var dagLLM *ir.LLMConfig
 	if ctx.dag != nil {
 		dagLLM = ctx.dag.LLM
@@ -636,20 +625,20 @@ func inheritAgentRunModel(ctx stepBuildContext, src agentRunSource, provider str
 	if dagLLM == nil || dagLLM.Connection == "" {
 		dagLLM = nil
 	}
-	if *conn == "" && !src.has("connection") && dagLLM != nil && agentcli.Resolve(provider, agentRunHarnesses(ctx)).Model() != nil {
-		*conn = dagLLM.Connection
+	if m.connection == "" && !src.has("connection") && dagLLM != nil && agentcli.Resolve(provider, agentRunHarnesses(ctx)).Model() != nil {
+		m.connection = dagLLM.Connection
 	}
-	if *conn == "" || src.has("model") {
+	if m.connection == "" || src.has("model") {
 		return nil
 	}
-	if dagLLM != nil && dagLLM.Connection == *conn {
+	if dagLLM != nil && dagLLM.Connection == m.connection {
 		if len(dagLLM.Models) > 0 {
-			return ir.NewValidationError("llm.model", nil, connectionBesideList(*conn))
+			return ir.NewValidationError("llm.model", nil, connectionBesideList(m.connection))
 		}
-		*model = dagLLM.Model
+		m.model = dagLLM.Model
 	}
-	if *model == "" {
-		return ir.NewValidationError(src.field("model"), nil, missingConnectionModel(*conn))
+	if m.model == "" {
+		return ir.NewValidationError(src.field("model"), nil, missingConnectionModel(m.connection))
 	}
 	return nil
 }

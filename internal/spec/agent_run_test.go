@@ -1111,6 +1111,7 @@ func TestAgentRunFallback(t *testing.T) {
 			`with.fallback[0].model': the provider "cursor" lacks a model adapter, which model needs`},
 		{"fallback: [{ provider: claude, effort: extreme }]", "with.fallback[0].effort"},
 		{"chat: true\n      fallback: [{ provider: claude }]", "fallback is not valid in a chat step"},
+		{"ask_user: true\n      fallback: [{ provider: claude }]", "fallback is not valid in an ask_user step"},
 	} {
 		_, err := loadAgentRunStep(t, t.TempDir(), "provider: claude\n      prompt: hi\n      "+tc.with)
 		require.ErrorContains(t, err, tc.want, tc.with)
@@ -1121,4 +1122,29 @@ func TestAgentRunFallback(t *testing.T) {
 		"    with: { provider: claude, connection: cle1, model: m, prompt: hi, fallback: [{ provider: codex }] }\n"), spec.WithDAGsDir(t.TempDir()))
 	require.ErrorIs(t, err, connection.ErrConnectionRequired)
 	require.ErrorContains(t, err, "field 'steps.s.with.fallback[0].connection': connection_required")
+}
+
+// A later step can refer to tool_calls only when every attempt of the step
+// runs a driven CLI, since a text or ACP agent publishes none (Spec 091,
+// "Fallback"). The step declares its outputs with output_schema, so a
+// reference to another name is a defect.
+func TestAgentRunToolCallsOutput(t *testing.T) {
+	t.Parallel()
+	for fallback, published := range map[string]bool{"codex": true, "cursor": false} {
+		yaml := agentRunLLM + "steps:\n  - id: review\n    action: agent.run\n" +
+			"    output_schema: { type: object, additionalProperties: false, properties: { verdict: { type: string } } }\n" +
+			"    with: { provider: claude, prompt: hi, fallback: [{ provider: " + fallback + " }] }\n" +
+			"  - id: report\n    depends: [review]\n    run: echo \"${review.outputs.tool_calls}\"\n"
+		result, err := spec.LoadYAMLWithResult(t.Context(), []byte(yaml), spec.WithoutEval())
+		require.NoError(t, err, fallback)
+		var tokens []string
+		for _, notice := range result.ValueReferenceNotices {
+			tokens = append(tokens, notice.Token)
+		}
+		if published {
+			assert.NotContains(t, tokens, "${review.outputs.tool_calls}", fallback)
+		} else {
+			assert.Contains(t, tokens, "${review.outputs.tool_calls}", fallback)
+		}
+	}
 }
