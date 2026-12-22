@@ -281,6 +281,66 @@ func TestEndChatInSubDAGRun(t *testing.T) {
 	require.False(t, fixture.node(t, "plan").Chat.Ended())
 }
 
+// The wait after a message returns the reply also when its turn ended the step.
+// It outlasts the start of the resumed attempt, which reports waiting for the
+// other chat step before the turn runs.
+func TestSendMessageWait(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	fixture := newChatFixture(t)
+	fixture.svc.watchPollInterval = 5 * time.Millisecond
+	first, err := fixture.runs.FindAttempt(ctx, ir.NewDAGRunRef(decisionDAGName, decisionDAGRunID))
+	require.NoError(t, err)
+	dag, err := first.ReadDAG(ctx)
+	require.NoError(t, err)
+	status, err := first.ReadStatus(ctx)
+	require.NoError(t, err)
+
+	resumed, err := fixture.runs.CreateAttempt(ctx, dag, time.Now(), decisionDAGRunID, persis.DAGRunCreateAttemptOptions{Retry: true})
+	require.NoError(t, err)
+	require.NoError(t, resumed.Open(ctx))
+	status.AttemptID, status.FinishedAt = resumed.ID(), ""
+	fix, err := status.NodeByName("fix")
+	require.NoError(t, err)
+	fix.Status = ir.NodeNotStarted
+	require.NoError(t, resumed.Write(ctx, *status))
+
+	output := map[string]any{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fixture.svc.waitForRun(ctx, executeInput{
+			Action: executeActionSendMessage, Name: decisionDAGName, StepName: "fix", WaitTimeoutSeconds: 10,
+		}, decisionDAGRunID, output)
+	}()
+	select {
+	case <-done:
+		require.Fail(t, "the wait ended before the turn ran", output)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	fixture.writeMessages(t, "fix",
+		ir.LLMMessage{Role: ir.LLMRoleUser, Content: "Postgres."},
+		ir.LLMMessage{Role: ir.LLMRoleAssistant, Content: "Fixed."},
+	)
+	fix.Status = ir.NodeSucceeded
+	status.FinishedAt = time.Now().UTC().Format(time.RFC3339)
+	require.NoError(t, resumed.Write(ctx, *status))
+	require.NoError(t, resumed.Close(ctx))
+	<-done
+
+	run, ok := output["run"].(map[string]any)
+	require.True(t, ok, output)
+	steps, ok := run["steps"].([]map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "fix", steps[1]["name"])
+	require.Equal(t, map[string]any{"messages": []map[string]any{
+		{"role": "user", "content": "Postgres."},
+		{"role": "assistant", "content": "Fixed."},
+	}}, steps[1]["chat"])
+}
+
 func TestSendMessageRequiresExecuteRole(t *testing.T) {
 	t.Parallel()
 

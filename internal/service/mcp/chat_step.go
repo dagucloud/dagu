@@ -33,8 +33,9 @@ const (
 )
 
 // runDetails returns the run detail model of the run at addr: its details,
-// its outputs, and the latest messages of its waiting chat steps.
-func (svc *Service) runDetails(ctx context.Context, result frontendapi.DAGRunDetailsWithOutputs, addr runAddress) (map[string]any, error) {
+// its outputs, and the latest messages of its waiting chat steps, and of the
+// step messagedStep, when set, whether or not it still waits.
+func (svc *Service) runDetails(ctx context.Context, result frontendapi.DAGRunDetailsWithOutputs, addr runAddress, messagedStep string) (map[string]any, error) {
 	run, err := dagRunDetailsFromResponse(result.Details)
 	if err != nil {
 		return nil, err
@@ -49,13 +50,13 @@ func (svc *Service) runDetails(ctx context.Context, result frontendapi.DAGRunDet
 	if addr.subRunID == "" {
 		addr.name, addr.dagRunID = run.Name, run.DagRunId
 	}
-	svc.addChatMessages(ctx, addr, details)
+	svc.addChatMessages(ctx, addr, details, messagedStep)
 	return details, nil
 }
 
-// addChatMessages adds the latest messages of each waiting chat step to its
-// chat entry in details, the model of the run at addr.
-func (svc *Service) addChatMessages(ctx context.Context, addr runAddress, details map[string]any) {
+// addChatMessages adds the latest messages of each waiting chat step, and of
+// messagedStep, to its chat entry in details, the model of the run at addr.
+func (svc *Service) addChatMessages(ctx context.Context, addr runAddress, details map[string]any, messagedStep string) {
 	type chatStep struct {
 		name  string
 		entry map[string]any
@@ -63,8 +64,13 @@ func (svc *Service) addChatMessages(ctx context.Context, addr runAddress, detail
 	var chats []chatStep
 	steps, _ := details["steps"].([]map[string]any)
 	for _, step := range steps {
-		if entry, ok := step["chat"].(map[string]any); ok {
-			name, _ := step["name"].(string)
+		name, _ := step["name"].(string)
+		entry, ok := step["chat"].(map[string]any)
+		if !ok && messagedStep != "" && name == messagedStep {
+			entry, ok = map[string]any{}, true
+			step["chat"] = entry
+		}
+		if ok {
 			chats = append(chats, chatStep{name: name, entry: entry})
 		}
 	}

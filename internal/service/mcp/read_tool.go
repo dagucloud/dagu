@@ -390,7 +390,7 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 			addr := runAddress{name: input.Name, dagRunID: input.DAGRunID, subRunID: input.SubRunID}
 			result, err = svc.apiIn(ctx).GetDAGRunDetailsWithOutputsData(ctx, input.Name, input.DAGRunID, input.SubRunID)
 			if err == nil {
-				data, err = svc.runDetails(ctx, result, addr)
+				data, err = svc.runDetails(ctx, result, addr, "")
 			}
 		}
 	case readTargetDiagnose:

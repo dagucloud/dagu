@@ -2264,7 +2264,7 @@
         },
         "remote_approvals": {
           "type": "boolean",
-          "description": "Whether calls from Dagu Cloud may approve, reject, or push back steps waiting for a person, at operator or above. Omit it to choose in the UI, where it starts off."
+          "description": "Whether calls from Dagu Cloud may approve, reject, or push back steps waiting for a person, and send messages to waiting chat steps or end their chats, at operator or above. Omit it to choose in the UI, where it starts off."
         },
         "run_key": {
           "type": "string",

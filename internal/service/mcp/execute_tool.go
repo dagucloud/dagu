@@ -504,6 +504,10 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 	if addr.subRunID != "" {
 		uriField = "subRunUri"
 	}
+	var messagedStep string
+	if input.Action == executeActionSendMessage {
+		messagedStep = input.StepName
+	}
 
 	output["completed"] = false
 	for waitCtx.Err() == nil {
@@ -521,11 +525,13 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 			output["statusLabel"] = run.StatusLabel
 
 			// A run at a waiting checkpoint makes no further progress until an
-			// operator resolves its waiting steps.
+			// operator resolves its waiting steps. A resumed attempt can report
+			// waiting for another step before its own steps start, and is at a
+			// checkpoint only once it has finished.
 			terminal := isTerminalStatus(int(run.Status))
-			waiting := ir.Status(run.Status).IsWaiting() && hasWaitingStep(run)
+			waiting := ir.Status(run.Status).IsWaiting() && isSetTimestamp(run.FinishedAt) && hasWaitingStep(run)
 			if terminal || waiting {
-				details, normalizeErr := svc.runDetails(waitCtx, result, addr)
+				details, normalizeErr := svc.runDetails(waitCtx, result, addr, messagedStep)
 				if normalizeErr != nil {
 					output["waitError"] = normalizeErr.Error()
 					return "Dagu execute action completed, but waiting for the run failed. Poll the " + uriField + " resource for completion."
