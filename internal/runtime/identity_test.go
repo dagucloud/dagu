@@ -4,7 +4,9 @@
 package runtime_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha512"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
@@ -12,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -27,6 +31,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -34,6 +39,7 @@ import (
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/stepmock"
 	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
+	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 )
 
 const (
@@ -57,6 +63,7 @@ type fakeSource struct {
 	tokens   []string
 	mintedAt map[string]time.Time
 	err      error
+	hangs    bool
 }
 
 func newFakeSource(targets ...ir.IdentityTarget) *fakeSource {
@@ -67,18 +74,27 @@ func newFakeSource(targets ...ir.IdentityTarget) *fakeSource {
 	return source
 }
 
-func (s *fakeSource) Token(_ context.Context, req identity.TokenRequest) (*identity.Token, error) {
+// Token returns a token that is longer than what the error of a step quotes of
+// its output, as real ones are.
+func (s *fakeSource) Token(ctx context.Context, req identity.TokenRequest) (*identity.Token, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.hangs {
+		s.mu.Unlock()
+		<-ctx.Done()
+		s.mu.Lock()
+		return nil, ctx.Err()
+	}
 	if s.err != nil {
 		return nil, s.err
 	}
 	i := slices.IndexFunc(s.targets, func(target ir.IdentityTarget) bool { return string(target.Provider) == req.Provider })
 	s.requests = append(s.requests, req)
 	id := fmt.Sprintf("jti-%d", len(s.requests))
-	payload, _ := json.Marshal(map[string]string{"jti": id, "dag": "team/etl", "run_id": "run-1"})
+	payload, _ := json.Marshal(map[string]string{"jti": id, "dag": "team/etl", "run_id": "run-1", "labels": strings.Repeat(id, 200)})
+	signature := sha512.Sum512(payload)
 	value := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256"}`)) + "." +
-		base64.RawURLEncoding.EncodeToString(payload) + ".c2lnbmF0dXJl"
+		base64.RawURLEncoding.EncodeToString(payload) + "." + base64.RawURLEncoding.EncodeToString(signature[:])
 	s.tokens = append(s.tokens, value)
 	s.mintedAt[value] = time.Now()
 	return &identity.Token{
@@ -104,6 +120,13 @@ func (s *fakeSource) fail(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.err = err
+}
+
+// hang makes every request wait until its caller gives up.
+func (s *fakeSource) hang(hangs bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hangs = hangs
 }
 
 // identities returns the key identity of a step for the targets of s.
@@ -365,6 +388,66 @@ func TestIdentityRetry(t *testing.T) {
 	assert.Empty(t, left())
 }
 
+// An attempt that gets no credentials leaves nothing of an earlier one: not its
+// outputs, and not its process as the one to stop.
+func TestIdentityLaterAttemptFails(t *testing.T) {
+	useTempDir(t)
+	declared := func(step *ir.Step) { step.Outputs = []ir.StepOutputDeclaration{{Name: "rows"}} }
+	t.Run("Outputs", func(t *testing.T) {
+		source := newFakeSource(awsTarget)
+		r := setupRunner(t)
+		plan := identityPlan(t, r, source, declared, withRepeatPolicy(true, time.Millisecond), withProcess(t, func(ctx context.Context, _, _ io.Writer) error {
+			source.fail(errors.New("the server is down"))
+			return os.WriteFile(env(ctx)["DAGU_OUTPUT_FILE"], []byte("rows=7\n"), 0o600)
+		}))
+		node := plan.assertRun(t, ir.Failed).nodeByName(t, "load")
+
+		assert.ErrorContains(t, node.State().Error, "the server is down")
+		assert.Nil(t, node.State().StepOutputsValue)
+	})
+	t.Run("Stop", func(t *testing.T) {
+		source := newFakeSource(awsTarget)
+		r := setupRunner(t)
+		plan := identityPlan(t, r, source, withRetryPolicy(1, 0), withProcess(t, func(context.Context, io.Writer, io.Writer) error {
+			source.hang(true)
+			return errors.New("denied")
+		}))
+		go func() {
+			time.Sleep(500 * time.Millisecond)
+			plan.signal(syscall.SIGTERM)
+		}()
+		started := time.Now()
+		plan.assertRun(t, ir.Aborted)
+		assert.Less(t, time.Since(started), 10*time.Second)
+	})
+}
+
+// A step that cannot make its directory in that of the DAG's container leaves
+// the other steps of the container their files.
+func TestIdentitySharedDirKept(t *testing.T) {
+	if goruntime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("the mode of a directory does not stop this user")
+	}
+	useTempDir(t)
+	dir, err := runtime.NewIdentityDir()
+	require.NoError(t, err)
+	login := filepath.Join(dir.ConfigPath(), "login")
+	require.NoError(t, os.WriteFile(login, nil, 0o600))
+	require.NoError(t, os.Chmod(dir.Path(), 0o500))
+	t.Cleanup(func() { _ = os.Chmod(dir.Path(), 0o700) })
+
+	source := newFakeSource(awsTarget)
+	step := newStep("load", withExecutorType("docker"))
+	step.Identities = source.identities()
+	node := runtime.NewNode(step, runtime.NodeState{})
+	ctx := runtime.NewContext(t.Context(), &ir.DAG{Name: "etl", Container: &ir.Container{Image: "etl"}, Steps: []ir.Step{step}},
+		"run-1", "dag.log", runtime.WithIdentitySource(source))
+	require.NoError(t, node.Prepare(ctx, t.TempDir(), "run-1"))
+	require.ErrorContains(t, runtime.NewStepExecutor().Execute(runtime.WithIdentityDir(ctx, dir), node), "create the directory of an identity")
+	require.NoError(t, node.Teardown())
+	assert.FileExists(t, login)
+}
+
 // A step whose action a mock replaces needs no credentials.
 func TestIdentityMockedStep(t *testing.T) {
 	r := setupRunner(t, withStepMocks(map[string]stepmock.Step{"load": {}}))
@@ -375,6 +458,30 @@ func TestIdentityMockedStep(t *testing.T) {
 	assert.Empty(t, source.minted())
 }
 
+// statusText returns the record of node in the status of its run.
+func statusText(t *testing.T, node *runtime.Node) string {
+	t.Helper()
+	status, err := json.Marshal(ir.NewStatusBuilder(&ir.DAG{Name: "etl"}).Create("run-1", ir.Succeeded, 1, time.Now(),
+		transform.WithNodes([]runtime.NodeData{node.NodeData()})))
+	require.NoError(t, err)
+	return string(status)
+}
+
+// assertNoToken fails when text holds one of tokens, or a part of one that
+// tells more than its header.
+func assertNoToken(t *testing.T, text string, tokens ...string) {
+	t.Helper()
+	const part = 32
+	for _, token := range tokens {
+		for i := 0; i == 0 || i+part <= len(token); i++ {
+			if strings.Contains(text, token[i:min(i+part, len(token))]) {
+				t.Errorf("the text holds a token from its byte %d on: %s", i, text)
+				return
+			}
+		}
+	}
+}
+
 // No token reaches the log, the output, the error, or the status of a step,
 // whichever way the step uses it.
 func TestIdentityTokensMasked(t *testing.T) {
@@ -383,8 +490,9 @@ func TestIdentityTokensMasked(t *testing.T) {
 	source := newFakeSource(awsTarget, vault.target())
 	r := setupRunner(t)
 	plan := identityPlan(t, r, source, func(step *ir.Step) {
-		// The resolved field holds the token, and becomes part of the status.
+		// The resolved fields hold the token, and become part of the status.
 		step.ExecutorConfig.Config = map[string]any{"token": "${VAULT_TOKEN}"}
+		step.Stdin = "/tmp/${VAULT_TOKEN}"
 		step.Output = "RESULT"
 	}, withProcess(t, func(ctx context.Context, stdout, stderr io.Writer) error {
 		content, err := os.ReadFile(env(ctx)["AWS_WEB_IDENTITY_TOKEN_FILE"])
@@ -396,16 +504,146 @@ func TestIdentityTokensMasked(t *testing.T) {
 	result := plan.assertRun(t, ir.Failed)
 	node := result.nodeByName(t, "load")
 
-	status, err := json.Marshal(ir.NewStatusBuilder(&ir.DAG{Name: "etl"}).Create("run-1", ir.Failed, 1, time.Now(),
-		transform.WithNodes([]runtime.NodeData{node.NodeData()})))
-	require.NoError(t, err)
-	assert.Contains(t, string(status), "refused *******")
+	status := statusText(t, node)
+	assert.Contains(t, status, "refused *******")
 	assert.Contains(t, readLog(t, node.GetStdout()), "*******")
-	for _, token := range append(source.minted(), identityVault) {
-		assert.NotContains(t, string(status), token)
-		assert.NotContains(t, result.Error.Error(), token)
-		assert.NotContains(t, readLog(t, node.GetStdout()), token)
-		assert.NotContains(t, readLog(t, node.GetStderr()), token)
+	for _, text := range []string{status, result.Error.Error(), readLog(t, node.GetStdout()), readLog(t, node.GetStderr())} {
+		assertNoToken(t, text, append(source.minted(), identityVault)...)
+	}
+}
+
+// Each way to publish an output of a step masks a token in it.
+func TestIdentityOutputsMasked(t *testing.T) {
+	useTempDir(t)
+	vault := newFakeVault(t, true)
+	for _, tc := range []struct {
+		name string
+		step stepOption
+		file bool
+	}{
+		{name: "Declared", file: true, step: func(step *ir.Step) {
+			step.Outputs = []ir.StepOutputDeclaration{{Name: "aws"}, {Name: "vault"}}
+		}},
+		{name: "Literal", step: func(step *ir.Step) {
+			step.StructuredOutput = map[string]ir.StepOutputEntry{"vault": {HasValue: true, Value: "${VAULT_TOKEN}"}}
+		}},
+		{name: "StdoutField", step: func(step *ir.Step) {
+			step.StdoutOutputs = &ir.StepOutputsConfig{Fields: map[string]ir.StepOutputEntry{
+				"aws":   {From: ir.StepOutputSourceStdout},
+				"vault": {HasValue: true, Value: "${VAULT_TOKEN}"},
+			}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := newFakeSource(awsTarget, vault.target())
+			r := setupRunner(t)
+			plan := identityPlan(t, r, source, tc.step, withProcess(t, func(ctx context.Context, stdout, _ io.Writer) error {
+				content, err := os.ReadFile(env(ctx)["AWS_WEB_IDENTITY_TOKEN_FILE"])
+				assert.NoError(t, err)
+				_, _ = fmt.Fprintf(stdout, "%s\n", content)
+				if !tc.file {
+					return nil
+				}
+				return os.WriteFile(env(ctx)["DAGU_OUTPUT_FILE"], fmt.Appendf(nil, "aws=%s\nvault=%s\n", content, env(ctx)["VAULT_TOKEN"]), 0o600)
+			}))
+			node := plan.assertRun(t, ir.Succeeded).nodeByName(t, "load")
+
+			require.NotNil(t, node.State().StepOutputsValue)
+			assert.Contains(t, *node.State().StepOutputsValue, `"vault":"*******"`)
+			assertNoToken(t, statusText(t, node), append(source.minted(), identityVault)...)
+		})
+	}
+}
+
+// The error of a step quotes only the end of its standard error, which cuts a
+// token that the step prints there.
+func TestIdentityTokenCut(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("the script is for a POSIX shell")
+	}
+	useTempDir(t)
+	source := newFakeSource(awsTarget)
+	r := setupRunner(t)
+	plan := identityPlan(t, r, source, withScript(`cat "$AWS_WEB_IDENTITY_TOKEN_FILE" >&2; echo " AccessDenied" >&2; exit 1`))
+	result := plan.assertRun(t, ir.Failed)
+	node := result.nodeByName(t, "load")
+
+	assert.Contains(t, node.State().Error.Error(), "AccessDenied")
+	for _, text := range []string{statusText(t, node), result.Error.Error(), readLog(t, node.GetStderr())} {
+		assertNoToken(t, text, source.minted()...)
+	}
+}
+
+// Without its signature a token is only claims, so the signature is masked
+// also where a tool prints it without the rest.
+func TestIdentitySignatureMasked(t *testing.T) {
+	useTempDir(t)
+	source := newFakeSource(awsTarget)
+	r := setupRunner(t)
+	plan := identityPlan(t, r, source, withProcess(t, func(_ context.Context, stdout, _ io.Writer) error {
+		token := source.minted()[0]
+		_, err := fmt.Fprintf(stdout, "signature %s\n", token[strings.LastIndex(token, ".")+1:])
+		return err
+	}))
+	node := plan.assertRun(t, ir.Succeeded).nodeByName(t, "load")
+	assert.Equal(t, "signature *******\n", readLog(t, node.GetStdout()))
+}
+
+// Executors write what they run, and why it failed, to Dagu's own log.
+func TestIdentityLogMasked(t *testing.T) {
+	useTempDir(t)
+	source := newFakeSource(awsTarget)
+	step := newStep("load", withProcess(t, func(ctx context.Context, _, _ io.Writer) error {
+		token := source.minted()[0]
+		logger.Debug(ctx, "Running", slog.Any("cmd", []string{"curl", "-H", "Authorization: Bearer " + token}))
+		logger.Error(ctx, "Failed", slog.Any("error", fmt.Errorf("exec %q: not found", "curl "+token)))
+		return nil
+	}))
+	step.Identities = source.identities()
+	var log bytes.Buffer
+	ctx := logger.WithLogger(t.Context(), logger.NewLogger(logger.WithDebug(), logger.WithQuiet(), logger.WithWriter(&log)))
+	ctx = runtime.NewContext(ctx, &ir.DAG{Name: "etl", Steps: []ir.Step{step}}, "run-1", "dag.log", runtime.WithIdentitySource(source))
+	node := runtime.NewNode(step, runtime.NodeState{})
+	require.NoError(t, node.Prepare(ctx, t.TempDir(), "run-1"))
+	require.NoError(t, runtime.NewStepExecutor().Execute(ctx, node))
+	require.NoError(t, node.Teardown())
+
+	assert.Contains(t, log.String(), "Bearer *******")
+	assertNoToken(t, log.String(), source.minted()...)
+}
+
+// Only a container in which a step uses an identity gets the files of one.
+func TestDAGContainerNeedsIdentity(t *testing.T) {
+	own := []ir.Identity{{Target: &awsTarget}}
+	inContainer := ir.Step{ExecutorConfig: ir.ExecutorConfig{Type: "docker"}}
+	onHost := ir.Step{ExecutorConfig: ir.ExecutorConfig{Type: "command"}}
+	with := func(step ir.Step, change func(*ir.Step)) ir.Step {
+		change(&step)
+		return step
+	}
+	uses := func(step *ir.Step) { step.Identities = own }
+	inherits := func(step *ir.Step) { step.InheritsIdentity = true }
+	for _, tc := range []struct {
+		name string
+		dag  ir.DAG
+		want bool
+	}{
+		{name: "Step", dag: ir.DAG{Steps: []ir.Step{onHost, with(inContainer, uses)}}, want: true},
+		{name: "InheritingStep", dag: ir.DAG{Identities: own, Steps: []ir.Step{with(inContainer, inherits)}}, want: true},
+		{name: "Agent", dag: ir.DAG{Steps: []ir.Step{with(ir.Step{ExecutorConfig: ir.ExecutorConfig{Type: "harness"}}, uses)}}, want: true},
+		{name: "Handler", dag: ir.DAG{Steps: []ir.Step{inContainer}, HandlerOn: ir.HandlerOn{Exit: new(with(inContainer, uses))}}, want: true},
+		{name: "HostStep", dag: ir.DAG{Steps: []ir.Step{inContainer, with(onHost, uses)}}},
+		{name: "HostHandler", dag: ir.DAG{Steps: []ir.Step{inContainer}, HandlerOn: ir.HandlerOn{Exit: new(with(onHost, uses))}}},
+		{name: "StepsOptOut", dag: ir.DAG{Identities: own, Steps: []ir.Step{inContainer}}},
+		{name: "OnlySecrets", dag: ir.DAG{Secrets: []secretref.Ref{{Name: "KEY", Identity: "aws-prod"}}, Steps: []ir.Step{inContainer}}},
+		{name: "OwnContainer", dag: ir.DAG{Steps: []ir.Step{with(inContainer, func(step *ir.Step) {
+			step.Identities, step.Container = own, &ir.Container{Image: "etl"}
+		})}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.dag.Container = &ir.Container{Image: "etl"}
+			assert.Equal(t, tc.want, runtime.DAGContainerNeedsIdentity(&tc.dag))
+		})
 	}
 }
 
@@ -419,22 +657,27 @@ func TestIdentityRefresh(t *testing.T) {
 		file    string
 		minLeft time.Duration
 		minted  int
-		// down and up are when the source stops and starts to answer.
+		// down and up are when the source stops and starts to answer. While it
+		// is down, it refuses each request, or hangs.
 		down, up time.Duration
+		hangs    bool
 	}{
 		{name: "AWS", target: awsTarget, file: "AWS_WEB_IDENTITY_TOKEN_FILE", minLeft: 5 * time.Minute, minted: 5},
 		{name: "Azure", target: azureTarget, file: "AZURE_FEDERATED_TOKEN_FILE", minLeft: 10 * time.Minute, minted: 11},
 		{name: "SourceDown", target: awsTarget, file: "AWS_WEB_IDENTITY_TOKEN_FILE", minLeft: 2 * time.Minute, minted: 4, down: time.Minute, up: 12 * time.Minute},
+		{name: "SourceHangs", target: awsTarget, file: "AWS_WEB_IDENTITY_TOKEN_FILE", minLeft: 2 * time.Minute, minted: 4, down: time.Minute, up: 12 * time.Minute, hangs: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logDir := t.TempDir()
 			source := newFakeSource(tc.target)
 			process := withProcess(t, func(ctx context.Context, stdout, _ io.Writer) error {
 				for start := time.Now(); time.Since(start) < 40*time.Minute; time.Sleep(17 * time.Second) {
-					if elapsed := time.Since(start); elapsed >= tc.down && elapsed < tc.up {
+					elapsed := time.Since(start)
+					down := elapsed >= tc.down && elapsed < tc.up
+					source.hang(down && tc.hangs)
+					source.fail(nil)
+					if down {
 						source.fail(errors.New("the server is down"))
-					} else {
-						source.fail(nil)
 					}
 					content, err := os.ReadFile(env(ctx)[tc.file])
 					if err != nil {

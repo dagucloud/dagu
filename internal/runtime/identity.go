@@ -39,6 +39,9 @@ const (
 	// identityRetryInterval is the wait after a refresh that failed, and the
 	// shortest wait before one.
 	identityRetryInterval = 30 * time.Second
+	// identityRequestTimeout bounds the wait for one token, so that a source
+	// that does not answer is asked again before the last token expires.
+	identityRequestTimeout = 30 * time.Second
 	// vaultRevokeTimeout bounds how long the end of an attempt waits for
 	// Vault.
 	vaultRevokeTimeout = 10 * time.Second
@@ -215,7 +218,7 @@ func (a *identityAttempt) start(ctx context.Context) error {
 func (a *identityAttempt) makeDir(ctx context.Context) error {
 	a.setup = &StepIdentity{Env: make(map[string]string), tokens: &a.node.outputs.identityTokens}
 	var err error
-	if shared, _ := ctx.Value(identityDirKey{}).(*IdentityDir); shared != nil && runsInDAGContainer(ctx, a.node.Step()) {
+	if shared, _ := ctx.Value(identityDirKey{}).(*IdentityDir); shared != nil && runsInDAGContainer(GetDAGContext(ctx).DAG, a.node.Step()) {
 		a.setup.Dir, a.setup.InDAGContainer = shared, true
 	} else if a.setup.Dir, err = NewIdentityDir(); err != nil {
 		return err
@@ -226,10 +229,18 @@ func (a *identityAttempt) makeDir(ctx context.Context) error {
 	return nil
 }
 
+// DAGContainerNeedsIdentity reports whether a step of dag, or a handler, uses
+// an identity in the container that dag names, which then mounts an
+// IdentityDir. Any other container of a DAG gets none, since the mount can
+// fail, such as when Dagu itself runs in a container.
+func DAGContainerNeedsIdentity(dag *ir.DAG) bool {
+	return slices.ContainsFunc(dag.IdentitySteps(), func(step ir.Step) bool { return runsInDAGContainer(dag, step) })
+}
+
 // runsInDAGContainer reports whether the process of step runs in the container
 // that the DAG names, as the docker and harness executors decide it.
-func runsInDAGContainer(ctx context.Context, step ir.Step) bool {
-	if dag := GetDAGContext(ctx).DAG; dag == nil || dag.Container == nil || step.Container != nil {
+func runsInDAGContainer(dag *ir.DAG, step ir.Step) bool {
+	if dag == nil || dag.Container == nil || step.Container != nil {
 		return false
 	}
 	switch step.ExecutorConfig.Type {
@@ -245,7 +256,13 @@ func runsInDAGContainer(ctx context.Context, step ir.Step) bool {
 // mint gets a new token of use, which the step's output masks from now on.
 func (a *identityAttempt) mint(ctx context.Context, use *identityUse) (*identity.Token, error) {
 	asked := time.Now()
-	token, err := a.source.Token(ctx, use.request)
+	requestCtx, cancel := context.WithTimeout(ctx, identityRequestTimeout)
+	defer cancel()
+	token, err := a.source.Token(requestCtx, use.request)
+	if err != nil && requestCtx.Err() != nil && ctx.Err() == nil {
+		// The runner would take the timeout for one of the step or of the run.
+		err = fmt.Errorf("no answer within %s", identityRequestTimeout)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("get a token of the identity %s: %w", use.name(), err)
 	}
@@ -257,6 +274,9 @@ func (a *identityAttempt) mint(ctx context.Context, use *identityUse) (*identity
 		useless = asked.Add(2 * token.Lifetime)
 	}
 	a.setup.tokens.add(token.Value, useless)
+	// The rest of a token is claims that the records of the run tell too, so
+	// its signature alone is as good as the token.
+	a.setup.tokens.add(token.Value[strings.LastIndexByte(token.Value, '.')+1:], useless)
 	use.tokens++
 	use.refreshAt = asked.Add(refreshDelay(token.Target.Provider, token.Lifetime))
 	a.record()
@@ -382,14 +402,15 @@ func writeIdentityFile(path string, content []byte, mode fs.FileMode) error {
 }
 
 // withEnv returns ctx for a process that uses the identities: its scope has
-// their variables, and none through which it would use other credentials.
+// their variables, and none through which it would use other credentials. The
+// logger masks their tokens, since an executor logs what it runs.
 func (a *identityAttempt) withEnv(ctx context.Context) context.Context {
 	env := GetEnv(ctx)
 	env.Scope = env.Scope.Without(func(entry cmnvalue.EnvEntry) bool {
 		return slices.ContainsFunc(a.setup.Unset, func(name string) bool { return sameEnvName(name, entry.Key) })
 	}).WithEntries(a.setup.Env, cmnvalue.EnvSourceStepEnv)
 	env.Identity = a.setup
-	return WithEnv(ctx, env)
+	return logger.WithMasking(WithEnv(ctx, env), a.node.outputs.captureMasker().MaskString)
 }
 
 // sameEnvName reports whether a and b name one environment variable of this
@@ -450,6 +471,8 @@ func (a *identityAttempt) close(ctx context.Context, err error) {
 func (a *identityAttempt) removeFiles() error {
 	switch {
 	case a.setup.Dir == nil:
+		return nil
+	case a.setup.InDAGContainer && a.files == "":
 		return nil
 	case a.setup.InDAGContainer:
 		return errors.Join(fileutil.RemoveAll(a.files), fileutil.RemoveAll(filepath.Join(a.setup.Dir.ConfigPath(), filepath.Base(a.files))))

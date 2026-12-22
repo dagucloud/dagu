@@ -6,7 +6,7 @@ package ir
 import "maps"
 
 // MaskStep returns step with mask applied to the text of its command, script,
-// env, and action, which can hold resolved values. It does not change the
+// stdin, env, and action, which can hold resolved values. It does not change the
 // slices and maps of step.
 func MaskStep(step Step, mask func(string) string) Step {
 	step.Command = mask(step.Command)
@@ -14,6 +14,7 @@ func MaskStep(step Step, mask func(string) string) Step {
 	step.CmdArgsSys = mask(step.CmdArgsSys)
 	step.ShellCmdArgs = mask(step.ShellCmdArgs)
 	step.Script = mask(step.Script)
+	step.Stdin = mask(step.Stdin)
 	step.Args = maskStrings(mask, step.Args)
 	step.Env = maskStrings(mask, step.Env)
 	if step.HumanTask != nil {

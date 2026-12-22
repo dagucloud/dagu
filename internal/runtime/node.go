@@ -449,6 +449,25 @@ func (n *Node) MarkError(err error) {
 	n.Data.MarkError(n.outputs.maskError(err))
 }
 
+// setVariable records an output of the step. Like the three setters below, it
+// masks the step's connection and identity tokens, whatever the source of the
+// output is.
+func (n *Node) setVariable(key, value string) {
+	n.Data.setVariable(key, n.outputs.maskCaptured(value))
+}
+
+func (n *Node) setOutputValue(value string) {
+	n.Data.setOutputValue(n.outputs.maskCaptured(value))
+}
+
+func (n *Node) setOutputsValue(document string) {
+	n.Data.setOutputsValue(n.outputs.maskCapturedJSON(document))
+}
+
+func (n *Node) setStepOutputsValue(document string) {
+	n.Data.setStepOutputsValue(n.outputs.maskCapturedJSON(document))
+}
+
 // captureOutput captures and stores the command output to a variable if configured.
 func (n *Node) captureOutput(ctx context.Context) error {
 	step := n.Step()
@@ -967,11 +986,16 @@ func (n *Node) beginExecution() {
 
 	// A new attempt decides again.
 	n.continueOnDecision = nil
-	// Its command has not run yet, so a forced stop stops it.
+	// Its command has not run yet, so a forced stop stops it. Until it has
+	// one, a stop ends its context, not the command of the last attempt.
 	n.cmdReturned = false
+	n.cmd = nil
 
 	// Reset the state
 	n.ResetError()
+	n.clearOutputValue()
+	n.clearOutputsValue()
+	n.clearStepOutputsValue()
 
 	// Reset the done flag
 	n.done.Store(false)
@@ -1127,9 +1151,6 @@ func replacementExecutor(ctx context.Context, override ExecutorOverride, step ir
 }
 
 func (n *Node) setupStepOutputFile(ctx context.Context) (context.Context, error) {
-	n.clearOutputValue()
-	n.clearOutputsValue()
-	n.clearStepOutputsValue()
 	n.setStepOutputFile("")
 
 	logDir := filepath.Dir(n.GetStdout())
