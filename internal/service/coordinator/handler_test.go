@@ -24,7 +24,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -863,35 +862,6 @@ func TestCreateAttemptForTaskAppliesWorkerSelector(t *testing.T) {
 		assert.Empty(t, dag.WorkerSelector)
 		assert.True(t, dag.ForceLocal)
 	})
-}
-
-// The record of a dispatched run names no workspace for its identities: the
-// text in the task may be one DAG of a file that has another workspace.
-func TestCreateAttemptForTaskIdentityWorkspace(t *testing.T) {
-	t.Parallel()
-
-	registerCommandExecutorCapsForCoordinatorTest()
-
-	ctx := config.WithConfig(t.Context(), &config.Config{WorkloadIdentityEnabled: true})
-	h := NewHandler(HandlerConfig{DAGRunRepository: newMockDAGRunStore().repository})
-	for name, create := range map[string]func(context.Context, *coordinatorv1.Task) (*preparedDispatchAttempt, error){
-		"RootRun": h.createAttemptForTask,
-		"SubRun":  h.createSubAttemptForTask,
-	} {
-		prepared, err := create(ctx, &coordinatorv1.Task{
-			RootDagRunName:   "parent",
-			RootDagRunId:     "run-parent",
-			ParentDagRunName: "parent",
-			ParentDagRunId:   "run-parent",
-			DagRunId:         "run-" + name,
-			Target:           "daily",
-			Definition:       "name: daily\nlabels: {workspace: ops}\nsteps:\n  - run: echo hello\n",
-		})
-		require.NoError(t, err, name)
-		dag, err := prepared.attempt.ReadDAG(ctx)
-		require.NoError(t, err, name)
-		assert.Nil(t, dag.IdentityWorkspace, name)
-	}
 }
 
 // The child of a command step with nodes is recorded as the step alone, in a

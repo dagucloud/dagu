@@ -78,7 +78,7 @@ func (h *Handler) identitySigner(ctx context.Context) *identity.Signer {
 	signer := *configured
 	signer.ReadDAG = func(ctx context.Context, run ir.DAGRunRef) (*ir.DAG, error) {
 		dag, err := configured.ReadDAG(ctx, run)
-		// sourceFileOf checked the file of a DAG that names an identity. Any
+		// recordOrigin checked the file of a DAG that names an identity. Any
 		// other DAG counts as inline unless its file still holds it.
 		if err != nil || holdsIdentity(dag) || !inDAGDirectory(configured, dag.Name, dag.SourceFile) ||
 			fileHolds(dag.SourceFile, dag.YamlData) {

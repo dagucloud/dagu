@@ -8,17 +8,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
+	"slices"
 
 	"google.golang.org/grpc/status"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
@@ -27,55 +29,64 @@ import (
 // dispatch says about the DAG counts only as far as the coordinator's records
 // show it.
 
-var (
-	// errUnrecordedWorkspace refuses a child run whose DAG only its dispatcher
-	// puts in a workspace.
-	errUnrecordedWorkspace = errors.New("the coordinator has no record of the DAG")
-	// errUntracedIdentity refuses a dispatch that traceDispatch cannot trace.
-	errUntracedIdentity = errors.New("a worker may not start this run, which uses an identity")
-)
+// errUntracedIdentity refuses a dispatch that traceDispatch cannot trace.
+var errUntracedIdentity = errors.New("a worker may not start this run, which uses an identity")
 
-// sourceFileOf returns the file that the record of the run of task names as the
-// one that holds dag, its definition. The file of a DAG that names an identity
-// is that of the coordinator's record of the definition, or else the one that
-// the task names if it still holds the definition. Without either, the DAG
-// counts as inline, and a child run is then refused in another workspace than
-// that of its root run.
-func (h *Handler) sourceFileOf(ctx context.Context, task *coordinatorv1.Task, dag *ir.DAG) (string, error) {
+// recordOrigin sets the file and the identity workspace that the record of the
+// run of task holds for dag, its definition. Those of a DAG that names an
+// identity are what the coordinator's own record of the definition holds.
+// Without one, only a root run, which the server starts, takes them from the
+// task, and the file must hold the definition alone: any other text can be a
+// part of a file that has another workspace. A child run then counts as inline
+// and gets the workspace of the run that calls it.
+func (h *Handler) recordOrigin(ctx context.Context, task *coordinatorv1.Task, dag *ir.DAG) {
+	defined := dag.IdentityWorkspace
+	dag.SourceFile, dag.IdentityWorkspace = task.SourceFile, nil
 	signer := h.identitySigner(ctx)
 	if signer == nil || !holdsIdentity(dag) {
-		return task.SourceFile, nil
+		return
 	}
-	if known := h.recordedDAG(ctx, task, dag.Name); known != nil {
-		return known.SourceFile, nil
+	// A run gets no token when a label given at its start names another
+	// workspace, so the record holds those too.
+	for _, label := range ir.NewLabels(splitTaskLabels(task.Labels)) {
+		if !slices.Contains(dag.Labels, label) {
+			dag.Labels = append(dag.Labels, label)
+		}
 	}
-	if inDAGDirectory(signer, dag.Name, task.SourceFile) && fileHolds(task.SourceFile, []byte(task.Definition)) {
-		return task.SourceFile, nil
+	if known := h.recordedDAG(ctx, signer, task, dag.Name); known != nil {
+		dag.SourceFile, dag.IdentityWorkspace = known.SourceFile, known.IdentityWorkspace
+		return
 	}
-	if task.ParentDagRunId == "" || signer.Namespace != "" {
-		return "", nil
+	dag.SourceFile = ""
+	switch {
+	case task.ParentDagRunId != "":
+		if parent := h.parentAttempt(ctx, task); parent != nil {
+			if caller, err := parent.ReadDAG(ctx); err == nil && caller != nil {
+				dag.IdentityWorkspace = caller.IdentityWorkspace
+			}
+		}
+	case task.SourceFile == "":
+		dag.IdentityWorkspace = defined
+	case fileHolds(task.SourceFile, []byte(task.Definition)):
+		dag.SourceFile, dag.IdentityWorkspace = task.SourceFile, defined
 	}
-	root, err := signer.ReadDAG(ctx, taskRoot(task))
+}
+
+// parentAttempt returns the latest attempt of the run that task names as its
+// parent, or nil without a record of it.
+func (h *Handler) parentAttempt(ctx context.Context, task *coordinatorv1.Task) dagrun.Attempt {
+	attempt, _, err := h.resolveLatestAttempt(ctx, task.ParentDagRunName, task.ParentDagRunId, taskRoot(task))
 	if err != nil {
-		return "", fmt.Errorf("read the DAG of the root run %s: %w", task.RootDagRunId, err)
+		return nil
 	}
-	labels, err := spec.DefinedLabels(ctx, root)
-	if err != nil {
-		return "", fmt.Errorf("read the labels of the DAG %q: %w", root.Name, err)
-	}
-	rootWorkspace, _ := workspace.WorkspaceNameFromLabels(labels)
-	if own, _ := workspace.WorkspaceNameFromLabels(dag.Labels); own != rootWorkspace {
-		return "", fmt.Errorf("%w %q, which uses an identity, so it runs only in the workspace of its root DAG %q: call it by a name that the DAG spells out",
-			errUnrecordedWorkspace, dag.Name, root.Name)
-	}
-	return "", nil
+	return attempt
 }
 
 // recordedDAG returns the DAG called dagName that the coordinator recorded, or
 // reads from the namespace's DAGs, with the definition of task: that of an
-// earlier attempt of the run, or for a child run one that the root run calls.
-// It returns nil without one.
-func (h *Handler) recordedDAG(ctx context.Context, task *coordinatorv1.Task, dagName string) *ir.DAG {
+// earlier attempt of the run, or for a child run one that its root run or its
+// parent run calls. It returns nil without one.
+func (h *Handler) recordedDAG(ctx context.Context, signer *identity.Signer, task *coordinatorv1.Task, dagName string) *ir.DAG {
 	holds := func(known *ir.DAG, err error) bool {
 		// A record made while workload identity was off names no identity, and
 		// its file was not checked.
@@ -90,13 +101,28 @@ func (h *Handler) recordedDAG(ctx context.Context, task *coordinatorv1.Task, dag
 	if task.ParentDagRunId == "" {
 		return nil
 	}
-	if attempt, err := h.stores(ctx).DAGRunRepository.FindAttempt(ctx, taskRoot(task)); err == nil {
-		if known, err := h.authorizedDAG(ctx, attempt, dagName, identityTokenDenied); holds(known, err) {
+	callers := []dagrun.Attempt{h.parentAttempt(ctx, task)}
+	if root, err := h.stores(ctx).DAGRunRepository.FindAttempt(ctx, taskRoot(task)); err == nil {
+		callers = append(callers, root)
+	}
+	for _, caller := range callers {
+		if caller == nil {
+			continue
+		}
+		if known, err := h.authorizedDAG(ctx, caller, dagName, identityTokenDenied); holds(known, err) {
 			return known
 		}
 	}
-	if h.stores(ctx).DAGRepository != nil {
-		if known, err := h.stores(ctx).DAGRepository.GetDetails(ctx, task.Target, persis.DAGLoadOptions{}); holds(known, err) {
+	if h.stores(ctx).DAGRepository == nil {
+		return nil
+	}
+	ids := []string{task.Target}
+	// A worker can write files outside of the DAG directories, such as logs.
+	if inDAGDirectory(signer, dagName, task.SourceFile) && fileHolds(task.SourceFile, []byte(task.Definition)) {
+		ids = append(ids, task.SourceFile)
+	}
+	for _, id := range ids {
+		if known, err := h.stores(ctx).DAGRepository.GetDetails(ctx, id, persis.DAGLoadOptions{}); holds(known, err) {
 			return known
 		}
 	}
@@ -230,9 +256,14 @@ func holdsIdentity(dag *ir.DAG) bool {
 	return found
 }
 
-// fileHolds reports whether file holds definition.
+// fileHolds reports whether file is a regular file that holds definition alone.
 func fileHolds(file string, definition []byte) bool {
 	if file == "" || len(definition) == 0 {
+		return false
+	}
+	// A dispatch can name any path, such as that of a device.
+	info, err := os.Stat(file)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(definition)) {
 		return false
 	}
 	data, err := fileutil.ReadFile(file)

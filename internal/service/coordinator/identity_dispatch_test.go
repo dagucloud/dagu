@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -172,26 +173,103 @@ func TestIdentityDispatchRefused(t *testing.T) {
 	}
 }
 
-// Whoever dispatches a child run whose DAG no record holds, its label gives it
-// no other workspace than that of the root run.
-func TestIdentityUnrecordedWorkspace(t *testing.T) {
+// While namespaces are off, the workspace in a subject is that of the DAG's
+// file, or of the caller for a DAG that the coordinator has no record of. The
+// text and the labels that a dispatch gives choose none.
+func TestIdentityWorkspace(t *testing.T) {
 	t.Parallel()
-	for name, want := range map[string]string{"ops": "server:" + identityServerID + ":namespace:ops:inline:load", "plant": ""} {
-		f := newIdentityFixture(t)
-		f.start(t, f.backupTask())
+	const (
+		load  = "identity: {oidc: my-api}\nsteps:\n  - id: download\n    run: ls\n"
+		child = "name: child\n" + load
+		daily = "labels: [workspace=ops]\nsteps:\n  - id: call\n    action: dag.run\n    with: {dag: child}\n---\n" + child
+	)
+	calledBy := func(parent, target, definition string) *coordinatorv1.Task {
 		task := restoreTask()
-		task.Target, task.Definition = "load", "labels: [workspace="+name+"]\nidentity: {oidc: my-api}\nsteps:\n  - id: download\n    run: ls\n"
-		task.RootDagRunName, task.ParentDagRunName = "backup", "backup"
-		err := f.dispatch(t, f.ctx, task)
-		if want == "" {
-			assert.Equal(t, codes.FailedPrecondition, status.Code(err))
-			assert.ErrorContains(t, err, `the coordinator has no record of the DAG "load"`)
-			continue
-		}
-		require.NoError(t, err)
-		resp, err := f.claim(t).mint(restoreRequest())
-		require.NoError(t, err)
-		assert.Equal(t, want, resp.GetSubject())
+		task.Target, task.Definition, task.RootDagRunName, task.ParentDagRunName = target, definition, parent, parent
+		return task
+	}
+	for name, test := range map[string]struct {
+		task func(t *testing.T, f *identityFixture) *coordinatorv1.Task
+		// want is the end of the subject, or refusal a part of the error.
+		want, refusal string
+	}{
+		"Caller": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
+			f.start(t, f.backupTask())
+			return calledBy("backup", "load", load)
+		}, want: ":namespace:ops:inline:load"},
+		"SameLabel": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
+			f.start(t, f.backupTask())
+			return calledBy("backup", "load", "labels: [workspace=ops]\n"+load)
+		}, want: ":namespace:ops:inline:load"},
+		"AnotherLabel": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
+			f.start(t, f.backupTask())
+			return calledBy("backup", "load", "labels: [workspace=plant]\n"+load)
+		}, refusal: "workspace=plant"},
+		"UnknownCaller": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
+			f.start(t, f.backupTask())
+			task := calledBy("backup", "load", "labels: [workspace=plant]\n"+load)
+			task.ParentDagRunId = "child-9"
+			return task
+		}, refusal: "does not name the workspace"},
+		"File": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
+			f.start(t, f.backupTask())
+			task := calledBy("backup", "child", child)
+			task.SourceFile = f.writeDAG(t, "etl/load.yaml", child)
+			return task
+		}, want: ":namespace:default:dag:etl/load"},
+		"FileOfAnotherDAG": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
+			f.start(t, f.backupTask())
+			f.writeDAG(t, "etl/load.yaml", child)
+			task := calledBy("backup", "child", child+"    env: [A: b]\n")
+			task.SourceFile = filepath.Join(f.dags, "etl", "load.yaml")
+			return task
+		}, want: ":namespace:ops:inline:child"},
+		"FileOutsideOfDirectory": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
+			f.start(t, f.backupTask())
+			definition := "labels: [workspace=plant]\n" + load
+			task := calledBy("backup", "load", definition)
+			task.SourceFile = filepath.Join(t.TempDir(), "load.yaml")
+			require.NoError(t, os.WriteFile(task.SourceFile, []byte(definition), 0o600))
+			return task
+		}, refusal: "workspace=plant"},
+		"LabelOfBaseConfig": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
+			f.start(t, f.backupTask())
+			task := calledBy("backup", "child", child)
+			task.SourceFile, task.BaseConfig = f.writeDAG(t, "etl/load.yaml", child), "labels: [workspace=plant]\n"
+			return task
+		}, refusal: "workspace=plant"},
+		"LabelOfStart": {task: func(_ *testing.T, f *identityFixture) *coordinatorv1.Task {
+			task := f.backupTask()
+			task.Target, task.Definition, task.SourceFile = "load", load, ""
+			task.Labels = "workspace=plant"
+			return task
+		}, refusal: "workspace=plant"},
+		"DAGOfFile": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
+			task := f.backupTask()
+			task.Target, task.Definition, task.SourceFile = "daily", daily, f.writeDAG(t, "etl/daily.yaml", daily)
+			f.start(t, task)
+			file, err := spec.LoadYAML(f.ctx, []byte(daily))
+			require.NoError(t, err)
+			return calledBy("daily", "child", string(file.LocalDAGs["child"].YamlData))
+		}, want: ":namespace:ops:dag:etl/daily"},
+		"PartOfFile": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
+			task := f.backupTask()
+			task.Target, task.Definition, task.SourceFile = "child", child, f.writeDAG(t, "etl/daily.yaml", daily)
+			return task
+		}, refusal: "does not name the workspace"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newIdentityFixture(t)
+			resp, err := f.start(t, test.task(t, f)).mint(restoreRequest())
+			if test.want == "" {
+				assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+				assert.ErrorContains(t, err, test.refusal)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, "server:"+identityServerID+test.want, resp.GetSubject())
+		})
 	}
 }
 
