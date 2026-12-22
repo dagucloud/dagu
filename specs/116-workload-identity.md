@@ -38,8 +38,8 @@ a document that Dagu writes, without composing a trust policy by hand.
 
 Dagu writes the setup of AWS, Google Cloud, Azure, and Vault in two forms: a
 Terraform configuration, and a POSIX shell script for the provider's own CLI.
-The forms are alternatives. Dagu applies neither, and writes them without a
-network call.
+AWS has a third form, [CloudFormation](#cloudformation). The forms are
+alternatives. Dagu applies none, and writes them without a network call.
 
 - Every form pins the token's `iss`, `sub`, and `aud`. The `sub` matches
   exactly, with no wildcard and no prefix.
@@ -85,6 +85,25 @@ Azure has no such registration. Each `sub` is a credential of its own.
   server could act as a DAG of another.
 - Vault: a mount serves one server, since it has one list of keys. The role
   pins the issuer besides the mount.
+
+#### CloudFormation
+
+The AWS setup is also a CloudFormation stack, with the same trust as the other
+forms.
+
+- One template serves every server and role. Its parameters are `Issuer`,
+  `Subject`, `Audience`, `RoleName`, `RolePath`, and `CreateOIDCProvider`,
+  which is `false` when the account already has the OIDC provider. The
+  parameters refuse a value that the policy would read as syntax.
+- A script deploys the template, saved as `dagu-identity-aws.yaml` in the
+  working directory, as the stack `dagu-identity-<role>`.
+- The quick-create link opens the AWS console with the published template and
+  every parameter filled in. There is no link when no template URL is
+  configured, or when the role is in another partition than `aws`.
+- The stack goes to the target's region, or to `us-east-1` without one. The
+  script uses the AWS CLI's region then.
+- The OIDC provider outlives the stack that made it, since roles of other
+  stacks may use it.
 
 #### Values
 
