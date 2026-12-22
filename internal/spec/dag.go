@@ -4127,7 +4127,8 @@ func validateHarnessProviderConfig(defs ir.HarnessDefinitions, cfg map[string]an
 	}
 	provider := agentcli.Resolve(providerName, defs)
 	if provider.Definition == nil && provider.CLI == nil {
-		return fmt.Errorf("harness: unknown provider %q", providerName)
+		known := append(agentcli.Names(), sortedKeys(defs)...)
+		return suggest(fmt.Errorf("unknown provider %q", providerName), providerName, known)
 	}
 	return provider.ArgsError(cfg)
 }
@@ -4626,7 +4627,7 @@ func transformRouterSteps(steps []ir.Step) error {
 			for j, ref := range route.Targets {
 				target, ok := stepIndex[ref]
 				if !ok {
-					return ir.NewValidationError("routes", ref,
+					return unknownStepRef("routes", ref, steps, func(name string) bool { return name != routerName },
 						fmt.Errorf("router %q references non-existent step %q", routerName, ref))
 				}
 				route.Targets[j] = target.Name

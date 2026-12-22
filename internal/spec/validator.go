@@ -392,10 +392,28 @@ func validateDependenciesExist(dag *ir.DAG, stepNames map[string]struct{}, errs 
 	for _, step := range dag.Steps {
 		for _, dep := range step.Depends {
 			if _, exists := stepNames[dep]; !exists {
-				*errs = append(*errs, ir.NewValidationError("depends", dep, fmt.Errorf("step %s depends on non-existent step %s", step.Name, dep)))
+				*errs = append(*errs, unknownStepRef("depends", dep, dag.Steps, func(name string) bool { return name != step.Name },
+					fmt.Errorf("step %s depends on non-existent step %s", step.Name, dep)))
 			}
 		}
 	}
+}
+
+// unknownStepRef returns err, the error of ref, which field gives and no step
+// of steps has as name or id. It suggests the step that ref may mean, among
+// the ones whose name fits.
+func unknownStepRef(field, ref string, steps []ir.Step, fits func(name string) bool, err error) error {
+	var known []string
+	for _, step := range steps {
+		if fits(step.Name) {
+			known = append(known, step.Name, step.ID)
+		}
+	}
+	if nameHint(ref, known) == "" {
+		return ir.NewValidationError(field, ref, err)
+	}
+	// The message names ref already, so nothing follows the suggestion.
+	return ir.NewValidationError(field, nil, suggest(err, ref, known))
 }
 
 func validateApprovalRewindTargets(dag *ir.DAG, stepNames map[string]struct{}, errs *ir.ErrorList) {
@@ -411,7 +429,10 @@ func validateApprovalRewindTargets(dag *ir.DAG, stepNames map[string]struct{}, e
 
 		target := step.Approval.RewindTo
 		if _, exists := stepNames[target]; !exists {
-			*errs = append(*errs, ir.NewValidationError("approval.rewind_to", target,
+			fits := func(name string) bool {
+				return name == step.Name || isUpstreamDependency(stepByName, step.Name, name)
+			}
+			*errs = append(*errs, unknownStepRef("approval.rewind_to", target, dag.Steps, fits,
 				fmt.Errorf("step %s approval.rewind_to references non-existent step %s", step.Name, target)))
 			continue
 		}
@@ -441,7 +462,9 @@ func validateHumanTaskRewindTargets(dag *ir.DAG, stepNames map[string]struct{}, 
 		var err error
 		switch _, exists := stepNames[target]; {
 		case !exists:
-			err = fmt.Errorf("step %s with.push_back.rewind_to references non-existent step %s", step.Name, target)
+			fits := func(name string) bool { return isUpstreamDependency(stepByName, step.Name, name) }
+			*errs = append(*errs, unknownStepRef("with.push_back.rewind_to", target, dag.Steps, fits,
+				fmt.Errorf("step %s with.push_back.rewind_to references non-existent step %s", step.Name, target)))
 		case target == step.Name:
 			err = fmt.Errorf("step %s with.push_back.rewind_to must reference an upstream dependency, not the task itself", step.Name)
 		case !isUpstreamDependency(stepByName, step.Name, target):
@@ -588,7 +611,7 @@ func validateForeachBodyDependencies(parent ir.Step, bodySteps []ir.Step, bodyNa
 					fmt.Errorf("foreach step %s body step %s depends on visible top-level step ID %s; body dependencies must stay inside foreach.steps", parent.Name, bodyStep.Name, dep)))
 				continue
 			}
-			*errs = append(*errs, ir.NewValidationError("foreach.steps.depends", dep,
+			*errs = append(*errs, unknownStepRef("foreach.steps.depends", dep, bodySteps, func(name string) bool { return name != bodyStep.Name },
 				fmt.Errorf("foreach step %s body step %s depends on non-existent body step %s", parent.Name, bodyStep.Name, dep)))
 		}
 	}

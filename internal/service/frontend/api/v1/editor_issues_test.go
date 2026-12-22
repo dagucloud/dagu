@@ -300,6 +300,18 @@ func TestIssueAttribution(t *testing.T) {
 			want:   wantIssue{step: "b", stepPath: "steps[1]", field: "steps[1].with"},
 		},
 		{
+			name:   "mistyped key of a with",
+			source: "steps:\n  - name: a\n    command: echo\n  - name: b\n    action: http.request\n    with:\n      metod: GET\n      url: x\n",
+			count:  1,
+			want:   wantIssue{step: "b", stepPath: "steps[1]", field: "steps[1].with.metod"},
+		},
+		{
+			name:   "unknown action of a step beside one that has it too",
+			source: "steps:\n  - name: a\n    action: http.reqest\n  - name: b\n    action: http.reqest\n",
+			count:  1,
+			want:   wantIssue{step: "a", stepPath: "steps[0]", field: "steps[0].action"},
+		},
+		{
 			name: "input of a custom action",
 			source: "step_types:\n  greet:\n    type: command\n    input_schema:\n      type: object\n      additionalProperties: false\n" +
 				"      properties:\n        repeat:\n          type: integer\n    template:\n      command: echo hi\n" +

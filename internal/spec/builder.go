@@ -70,6 +70,8 @@ type paramsState struct {
 type stepBuildContext struct {
 	buildContext
 	dag *ir.DAG
+	// location names the step in an error, such as `Step "backup"`.
+	location string
 }
 
 func (c buildContext) WithOpts(opts buildOpts) buildContext {
@@ -483,11 +485,12 @@ func buildStepFromRaw(ctx stepBuildContext, idx int, raw map[string]any, names m
 	if err := validateHarnessPromptCommand(ctx, raw); err != nil {
 		return nil, err
 	}
-	normalizedRaw, err := normalizeStepExecutionRaw(raw, ctx.customStepTypes)
+	location := stepLocation(raw, idx)
+	normalizedRaw, err := normalizeStepExecutionRaw(raw, ctx.customStepTypes, location)
 	if err != nil {
 		return nil, err
 	}
-	st, err := decodeStep(normalizedRaw, stepLocation(raw, idx))
+	st, err := decodeStep(normalizedRaw, location)
 	if err != nil {
 		return nil, err
 	}
@@ -523,15 +526,16 @@ func buildStepFromSpec(
 	forcedName string,
 ) (*ir.Step, error) {
 	written := raw
+	ctx.location = builtStepLocation(raw, idx, forcedName)
 	if raw != nil {
 		_, hasRun := raw["run"]
 		_, hasAction := raw["action"]
 		if hasRun || hasAction {
-			normalizedRaw, err := normalizeStepExecutionRaw(raw, ctx.customStepTypes)
+			normalizedRaw, err := normalizeStepExecutionRaw(raw, ctx.customStepTypes, ctx.location)
 			if err != nil {
 				return nil, err
 			}
-			normalizedSpec, err := decodeStep(normalizedRaw, builtStepLocation(raw, idx, forcedName))
+			normalizedSpec, err := decodeStep(normalizedRaw, ctx.location)
 			if err != nil {
 				return nil, err
 			}

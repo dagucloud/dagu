@@ -175,6 +175,29 @@ Unknown fields:
   no key is that close.
 - In a file of one document, an error does not name the document.
 
+Unknown names:
+
+- An unknown name gets the hint of the closest name, by the rule for the
+  closest field above. The hint follows the error after a period.
+- An `action` that names no action is reported as
+  `<location>: unknown action "<name>"`. The hint names a built-in or custom
+  action: `Step "fetch": unknown action "http.reqest". Did you mean "http.request"?`
+- A `provider` of `harness.run` that names no provider is reported as
+  `<location> with: unknown provider "<name>"`.
+- When `with` lacks a key that its action requires and has a key close to it,
+  the error is the unknown field error of that key, not the missing key:
+  `Step "fetch" with: unknown field "metod". Did you mean "method"?`
+- An error of a key that an action does not support in `with`, or of a `with`
+  that its schema rejects, starts with `<location>`.
+- An error of a step that `depends`, `rewind_to`, or a route names and that
+  does not exist names the step or router with the reference. The hint names a
+  step, by name or id, that the field can reference.
+- A step in the body of a `foreach` follows the step that holds it:
+  `Step "each" foreach: Step "fetch": unknown action "http.reqest"`.
+
+No validation error prints a map of the document, such as the `with` of a
+step, since its values can hold secrets.
+
 Color:
 
 - `dagu validate` colors its output on stderr, and `dagu test` its text

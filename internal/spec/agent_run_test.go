@@ -147,7 +147,7 @@ func TestAgentRunRejectsWhatTheEngineCannotRun(t *testing.T) {
 		with string
 		want []string
 	}{
-		{"unknown key", "provider: claude\n      bogus: 1", []string{`with.bogus: unknown field "bogus"`}},
+		{"unknown key", "provider: claude\n      bogus: 1", []string{`Step "s" with: unknown field "bogus".`}},
 		{"messages is not a key", "provider: claude\n      messages: []", []string{`unknown field "messages"`}},
 		{"fallback", "provider: claude\n      fallback: [{ provider: codex }]", []string{`unknown field "fallback"`}},
 		{"max_tools", "provider: claude\n      max_tools: 4", []string{`unknown field "max_tools"`}},
@@ -621,7 +621,7 @@ steps:
 `)
 	require.Error(t, err)
 	for _, part := range []string{
-		`with.bogus: unknown field "bogus"`,
+		`Step "s" with: unknown field "bogus".`,
 		`with.dags[0]: unknown field "bogus"`,
 		"with.tools.builtin.read",
 		"agent.run needs a prompt",

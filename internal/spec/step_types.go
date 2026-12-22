@@ -529,15 +529,13 @@ func isBuiltinStepTypeName(name string) bool {
 	return ok || registry.IsExecutorRegistered(name)
 }
 
-func validateCustomStepInput(stepTypeName string, schema *jsonschema.Resolved, fieldName string, input map[string]any) (map[string]any, error) {
+// validateCustomStepInput returns input with the defaults of schema, or the
+// error of input, which suggests the property a mistyped key may mean.
+func validateCustomStepInput(stepTypeName string, schema *jsonschema.Resolved, input map[string]any) (map[string]any, error) {
 	working := make(map[string]any, len(input))
 	maps.Copy(working, input)
 	if err := schema.ApplyDefaults(&working); err != nil {
-		return nil, ir.NewValidationError(
-			fieldName,
-			input,
-			fmt.Errorf("failed to apply %q input defaults: %w", stepTypeName, err),
-		)
+		return nil, fmt.Errorf("failed to apply %q input defaults: %w", stepTypeName, err)
 	}
 	if err := schema.Validate(working); err != nil {
 		if runtimeInput, ok := customStepRuntimeValidationInput(schema.Schema(), working); ok {
@@ -545,11 +543,14 @@ func validateCustomStepInput(stepTypeName string, schema *jsonschema.Resolved, f
 				return working, nil
 			}
 		}
-		return nil, ir.NewValidationError(
-			fieldName,
-			input,
-			fmt.Errorf("invalid %q input: %w", stepTypeName, err),
-		)
+		err = fmt.Errorf("invalid %q input: %w", stepTypeName, err)
+		known := sortedKeys(schema.Schema().Properties)
+		for _, key := range sortedKeys(input) {
+			if !slices.Contains(known, key) && closestKey(key, known) != "" {
+				return nil, suggest(err, key, known)
+			}
+		}
+		return nil, err
 	}
 	return working, nil
 }
@@ -950,9 +951,10 @@ func buildCustomStepFromSpecWithStack(
 	if config := callSite.executorConfig(); config != nil {
 		input = cloneMap(config)
 	}
-	validatedInput, err := validateCustomStepInput(customType.Name, customType.InputSchema, callSite.executorConfigFieldName(), input)
+	validatedInput, err := validateCustomStepInput(customType.Name, customType.InputSchema, input)
 	if err != nil {
-		return nil, err
+		field := callSite.executorConfigFieldName()
+		return nil, atLocation(within(ctx.location)(field), field, input, err)
 	}
 
 	rendered, err := renderCustomStepTemplate(customType.Name, customType.Template, validatedInput)
@@ -967,7 +969,7 @@ func buildCustomStepFromSpecWithStack(
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", customDefinitionErrorContext(customType), err)
 	}
-	normalizedRaw, err := normalizeStepExecutionRaw(mergedRaw, ctx.customStepTypes)
+	normalizedRaw, err := normalizeStepExecutionRaw(mergedRaw, ctx.customStepTypes, ctx.location)
 	if err != nil {
 		return nil, fmt.Errorf("%s: failed to normalize expanded template: %w", customDefinitionErrorContext(customType), err)
 	}
