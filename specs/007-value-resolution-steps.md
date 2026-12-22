@@ -61,7 +61,7 @@ Explicit inspection surfaces report a passive notice for that preserved referenc
 
 - Unsupported braced text such as `${step.outputs.name}`, `${steps.foo.bar}`, `${steps.build.outputs.metadata.tag}`, `${steps.build-step.outputs.image}`, `${steps.1build.outputs.image}`, `${build.output.image}`, and `${foo.steps.outputs.name}` is outside this spec.
 
-- Unsupported braced text is preserved silently by Spec 003.
+- Unsupported braced text is preserved silently by Spec 003, except where its "Unknown Step Properties" and "Short Step References" define a notice.
 
 ### Dependency Rules
 
@@ -194,7 +194,7 @@ Rules:
 
 - Escaped step-output-looking text must not produce a passive notice.
 
-- Unsupported braced text must not produce a passive notice.
+- Unsupported braced text must not produce a passive notice, except as Spec 003 defines.
 
 ## Examples
 

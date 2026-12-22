@@ -584,6 +584,7 @@ var metadataParamsEnvStage = transformStage{
 	dagField("param_schema", buildParamSchema, func(out *ir.DAG, v json.RawMessage) { out.ParamSchema = v }),
 	dagField("params_json", buildParamsJSON, func(out *ir.DAG, v string) { out.ParamsJSON = v }),
 	dagField("deferred_params", buildDeferredParams, func(out *ir.DAG, v []string) { out.DeferredParams = v }),
+	dagField("accepted_params", buildAcceptedParams, func(out *ir.DAG, v []string) { out.AcceptedParams = v }),
 	dagField("env", buildEnvs, func(out *ir.DAG, v []string) { out.Env = v }),
 }
 
@@ -964,7 +965,7 @@ func (s *dagBuildState) newPlacementResolver() (cmnvalue.Resolver, context.Conte
 			ParamsJSON: s.result.ParamsJSON,
 			Env:        scope,
 		},
-		cmnvalue.WithValueReferenceNotices(buildNoticeSink(s.ctx.valueReferenceNotices)),
+		cmnvalue.WithValueReferenceNotices(buildNoticeSink(s.ctx.valueReferenceNotices, s.result.AcceptedParams)),
 	)
 
 	evalCtx := s.ctx.ctx
@@ -1506,6 +1507,7 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 	}
 	inheritSSHAuth(effective, base, current)
 	effective.Params = mergeInheritedParams(base.Params, current.Params)
+	effective.AcceptedParams = current.AcceptedParams
 	applyHistoryRetentionOverride(effective, currentSpec.HistRetentionDays != nil, currentSpec.HistRetentionRuns != nil)
 	// Built-in defaults must not replace inherited values, while explicit
 	// false and empty values must be able to disable inherited behavior.
@@ -2526,6 +2528,8 @@ type paramsResult struct {
 	ParamsJSON    string // JSON representation of resolved params (original payload when provided as JSON)
 	// DeferredParams names the params whose eval waits for the run.
 	DeferredParams []string
+	// AcceptedParams holds the value of ir.DAG.AcceptedParams.
+	AcceptedParams []string
 }
 
 func buildParams(ctx buildContext, d *dag) ([]string, error) {
@@ -2538,6 +2542,7 @@ func buildParams(ctx buildContext, d *dag) ([]string, error) {
 		ctx.envScope.paramDeclarations = paramDeclarationsFromResult(result)
 		ctx.envScope.params = paramValuesFromResult(result)
 		ctx.envScope.paramsJSON = result.ParamsJSON
+		ctx.envScope.acceptedParams = result.AcceptedParams
 		if len(result.Params) > 0 {
 			paramVars := make(map[string]string, len(result.Params))
 			for _, p := range result.Params {
@@ -2614,6 +2619,14 @@ func buildDeferredParams(ctx buildContext, d *dag) ([]string, error) {
 		return nil, err
 	}
 	return result.DeferredParams, nil
+}
+
+func buildAcceptedParams(ctx buildContext, d *dag) ([]string, error) {
+	result, err := parseParamsInternal(ctx, d)
+	if err != nil {
+		return nil, err
+	}
+	return result.AcceptedParams, nil
 }
 
 func buildParamSchema(ctx buildContext, d *dag) (json.RawMessage, error) {

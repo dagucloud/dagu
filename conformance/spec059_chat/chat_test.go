@@ -106,6 +106,56 @@ type chatMessage struct {
 	Content string `json:"content"`
 }
 
+// The variable of the key is exported for the Dagu process only, so it does
+// not reach the step. No request goes out for that model, and a fallback model
+// on a server that needs no key answers without a credential.
+func TestChatMissingKey(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		fixture string
+		models  []string
+	}{
+		{"missing_key.yaml", nil},
+		{"missing_key_fallback.yaml", []string{"keyless-model"}},
+	} {
+		t.Run(tc.fixture, func(t *testing.T) {
+			t.Parallel()
+
+			var models []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req chatRequest
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Errorf("decode request: %v", err)
+				}
+				models = append(models, req.Model)
+				if got := r.Header.Values("Authorization"); len(got) > 0 {
+					t.Errorf("unexpected credential %q", got)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"Hello world"},"finish_reason":"stop"}]}`)
+			}))
+			t.Cleanup(srv.Close)
+
+			dagu := harness.NewRunner(t)
+			result := dagu.RunWithEnv([]string{"LLM_BASE_URL=" + srv.URL, "GATEWAY_KEY=sk-process-key"}, "start", tc.fixture)
+			// Closing waits for handlers before inspecting the captured models.
+			srv.Close()
+			require.Equal(t, tc.models, models)
+			result.ExpectStderrContains("the variable GATEWAY_KEY is unset or empty")
+			result.ExpectStderrNotContains("sk-process-key")
+			if tc.models == nil {
+				result.ExpectNonZeroExitCode()
+				return
+			}
+			result.ExpectExitCode(0)
+			data, err := os.ReadFile(dagu.ProjectPath("result.out"))
+			require.NoError(t, err)
+			require.Equal(t, "Hello world\n", string(data))
+		})
+	}
+}
+
 func TestChatConfig(t *testing.T) {
 	t.Parallel()
 

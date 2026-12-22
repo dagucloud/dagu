@@ -45,16 +45,12 @@ func newExecutor(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		return nil, fmt.Errorf("decision endpoint: %w", err)
 	}
 	env := runtime.GetEnv(ctx)
-	scope := env.Scope
-	if scope == nil {
-		return nil, fmt.Errorf("decision: API key environment variable %q is not set", keyName)
-	}
-	key, ok := scope.Get(keyName)
-	if !ok || key == "" {
-		return nil, fmt.Errorf("decision: API key environment variable %q is not set", keyName)
+	key, _ := env.Scope.Get(keyName)
+	if err := runtime.CheckAPIKey(ctx, keyName, key); err != nil {
+		return nil, fmt.Errorf("decision: %w", err)
 	}
 	secrets := []string{keyName + "=" + key}
-	for name, secret := range scope.AllSecrets() {
+	for name, secret := range env.Scope.AllSecrets() {
 		secrets = append(secrets, name+"="+secret)
 	}
 	limit := int64(ir.DefaultMaxOutputSize)
