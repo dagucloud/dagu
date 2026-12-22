@@ -6,8 +6,10 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -100,18 +102,22 @@ func TestIdentityRotate(t *testing.T) {
 // fakeCloudIssuer is Dagu Cloud as the issuer of one server.
 type fakeCloudIssuer struct {
 	issuer string
+	down   atomic.Bool
 	served chan identity.JWKS
 }
 
 func (*fakeCloudIssuer) LicenseID() string { return "lic-1" }
 
 func (c *fakeCloudIssuer) PublishIdentityKeys(_ context.Context, keys identity.JWKS) (cloudconn.IdentityIssuer, error) {
+	if c.down.Load() {
+		return cloudconn.IdentityIssuer{}, errors.New("cloud is down")
+	}
 	c.served <- keys
 	return cloudconn.IdentityIssuer{Issuer: c.issuer, JWKS: keys}, nil
 }
 
 // While Dagu Cloud is the issuer, a rotation reaches it, and GET /identity
-// tells that it has the keys.
+// tells whether it has the keys. A next key that it lacks cannot be activated.
 func TestIdentityRotateReachesDaguCloud(t *testing.T) {
 	t.Parallel()
 	cfg := &config.Config{
@@ -146,18 +152,35 @@ func TestIdentityRotateReachesDaguCloud(t *testing.T) {
 	require.Len(t, (<-cloud.served).Keys, 1)
 
 	admin := getAdminToken(t, server)
-	server.Client().Post("/api/v1/identity/rotate", map[string]bool{}).WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	rotate := func(activate bool, status int) *test.Response {
+		return server.Client().Post("/api/v1/identity/rotate", map[string]bool{"activate": activate}).
+			WithBearerToken(admin).ExpectStatus(status).Send(t)
+	}
+	waitForUpload := func(done func(api.IdentityCloudUpload) bool) api.IdentityStatus {
+		var status api.IdentityStatus
+		require.Eventually(t, func() bool {
+			status = api.IdentityStatus{}
+			server.Client().Get("/api/v1/identity").WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &status)
+			return status.CloudUpload != nil && done(*status.CloudUpload)
+		}, 30*time.Second, 50*time.Millisecond)
+		return status
+	}
+
+	cloud.down.Store(true)
+	rotate(false, http.StatusOK)
+	status := waitForUpload(func(upload api.IdentityCloudUpload) bool { return upload.Error != nil })
+	assert.Equal(t, "cloud is down", *status.CloudUpload.Error)
+	assert.Nil(t, status.CloudUpload.AcknowledgedAt)
+	assert.Contains(t, rotate(true, http.StatusConflict).Body, "Dagu Cloud does not have the server's published keys yet")
+
+	cloud.down.Store(false)
 	served := (<-cloud.served).Keys
 	require.Len(t, served, 2)
-	var status api.IdentityStatus
-	require.Eventually(t, func() bool {
-		status = api.IdentityStatus{}
-		server.Client().Get("/api/v1/identity").WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &status)
-		return status.CloudUpload != nil && status.CloudUpload.AcknowledgedAt != nil
-	}, 10*time.Second, 50*time.Millisecond)
+	status = waitForUpload(func(upload api.IdentityCloudUpload) bool { return upload.AcknowledgedAt != nil })
 	assert.Nil(t, status.CloudUpload.Error)
 	assert.Equal(t, new(api.IdentityIssuerSourceCloud), status.IssuerSource)
 	assert.Equal(t, served[1].ID, status.Keys[1].Kid)
+	assert.Contains(t, rotate(true, http.StatusConflict).Body, "it can be activated from")
 }
 
 // A verifier has no login, and reads the documents of a headless server under

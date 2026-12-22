@@ -73,6 +73,11 @@ func (a *API) RotateIdentityKeys(ctx context.Context, request api.RotateIdentity
 	case now:
 		return nil, &Error{Code: api.ErrorCodeBadRequest, Message: "now needs activate", HTTPStatus: http.StatusBadRequest}
 	}
+	if step == identity.ActivateNextKey {
+		if err := a.requireKeysAtCloud(ctx); err != nil {
+			return nil, err
+		}
+	}
 	err := a.identity.Rotate(ctx, step)
 	switch {
 	case errors.Is(err, identity.ErrNoKeySet), errors.Is(err, identity.ErrRotationRefused):
@@ -92,6 +97,23 @@ func (a *API) RotateIdentityKeys(ctx context.Context, request api.RotateIdentity
 		"keys":     status.Keys,
 	})
 	return api.RotateIdentityKeys200JSONResponse(status), nil
+}
+
+// requireKeysAtCloud refuses to activate a key that Dagu Cloud does not serve
+// although it is the issuer. Verifiers would refuse every token of that key.
+func (a *API) requireKeysAtCloud(ctx context.Context) error {
+	if a.identityUploader == nil {
+		return nil
+	}
+	upload := a.identityUploader.Status(ctx)
+	if !upload.Hosted || !upload.AcknowledgedAt.IsZero() {
+		return nil
+	}
+	message := "Dagu Cloud does not have the server's published keys yet, so verifiers would refuse the tokens of the next key"
+	if upload.Error != "" {
+		message += ": " + upload.Error
+	}
+	return &Error{Code: api.ErrorCodeConflict, Message: message, HTTPStatus: http.StatusConflict}
 }
 
 // identityStatus returns the state of the server's identity, and of its keys at

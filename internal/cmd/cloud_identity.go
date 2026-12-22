@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 
 	"github.com/dagucloud/dagu/v2/internal/audit"
@@ -55,6 +56,24 @@ func newIdentityUploader(ctx *Context, entries audit.Store) *cloudidentity.Uploa
 		State:  filemonitor.NewStateStore(identityKeysStateFile(ctx.Config)),
 		Audit:  entries,
 	})
+}
+
+// uploadIdentityKeys sends the server's identity keys to Dagu Cloud when that is
+// the pinned issuer, and tells how it went. The command that calls it succeeded
+// before, so a failure is only reported.
+func uploadIdentityKeys(ctx *Context) {
+	uploader := newIdentityUploader(ctx, nil)
+	if uploader == nil {
+		return
+	}
+	err := uploader.Upload(ctx)
+	switch {
+	case err != nil:
+		_, _ = fmt.Fprintf(ctx.Command.ErrOrStderr(), "Dagu Cloud does not have the server's keys, so clouds refuse its tokens: %v\n"+
+			"The server sends the keys when it starts, or when 'dagu identity show' asks a running one.\n", err)
+	case uploader.Status(ctx).Hosted:
+		_, _ = fmt.Fprintln(ctx.Command.OutOrStdout(), "Dagu Cloud has the server's keys.")
+	}
 }
 
 // startIdentityUploader runs uploader until the returned function stops it. It
