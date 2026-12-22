@@ -70,7 +70,8 @@ run_identity() {
 echo "Service as PUID: root commands join it"
 start -e PUID=1234 -e PGID=2345 "$image"
 write_dag 1234:2345
-docker exec "$name" dagu enqueue "$dag"
+notice=$(docker exec "$name" dagu enqueue "$dag" 2>&1 >/dev/null | grep -c "^Running as UID 1234,")
+expect "notices of the switch" "$notice" "1"
 identity=$(run_identity joined)
 expect "step of dagu start" "$identity" "1234:2345:2345:/home/dagu"
 others=$(not_owned_by 1234)

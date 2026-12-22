@@ -74,6 +74,10 @@ func runAsServiceUser(cmd *cobra.Command, dataDir string) error {
 			"Warning: running as root, but the Dagu service runs as UID %d and may not be able to write the files this command creates\n", service.uid)
 		return nil
 	}
+	if quiet, _ := cmd.Flags().GetBool("quiet"); !quiet {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(),
+			"Running as UID %d, the user of the Dagu service (set %s=0 to stay root)\n", service.uid, envKeyContainerUID)
+	}
 	return restartAs(service)
 }
 

@@ -127,7 +127,8 @@ default root startup path still performs initialization.
 root even though the entrypoint runs Dagu as `PUID`. A `dagu` command such as
 `docker exec <container> dagu enqueue ...` switches to the user of the Dagu
 service in the container, so the service can write to the files the command
-creates. The steps of `dagu start` then run as that user too.
+creates. It says so on stderr, unless `--quiet` is set. The steps of `dagu
+start` then run as that user too.
 
 The command stays root when the service runs as root, when the service cannot
 write to the data directory, or when no service runs in the container. It also
