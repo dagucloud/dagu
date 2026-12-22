@@ -84,7 +84,7 @@ describe('WorkflowPanel', () => {
   });
 
   it('leaves out what the workflow does not have', () => {
-    render(<WorkflowPanel dag={{ name: 'empty' } as DAG} />);
+    render(<WorkflowPanel fileName="empty" dag={{ name: 'empty' } as DAG} />);
 
     expect(screen.getByTestId('attributes')).toBeInTheDocument();
     expect(screen.queryByRole('region')).not.toBeInTheDocument();
