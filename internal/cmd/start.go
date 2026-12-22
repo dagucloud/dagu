@@ -89,7 +89,8 @@ Examples:
 
 This command parses the DAG definition, resolves parameters, and initiates the DAG-run execution.
 `,
-			Args: cobra.MinimumNArgs(1),
+			Args:       cobra.MinimumNArgs(1),
+			SuggestFor: []string{"run"},
 		}, startFlags, runStart,
 	)
 }

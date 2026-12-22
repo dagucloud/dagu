@@ -115,7 +115,7 @@ func newNamespaceCommand(cmd *cobra.Command, args cobra.PositionalArgs, run func
 			logger.Warn(ctx, fmt.Sprintf("dagu %s is read as dagu %s until v3.1; rename it",
 				legacyNamespaceCommandName, namespaceCommandName))
 		}
-		if err := args(ctx.Command, values); err != nil {
+		if err := withUsageLine(ctx.Command, args(ctx.Command, values)); err != nil {
 			return err
 		}
 		return run(ctx, values)

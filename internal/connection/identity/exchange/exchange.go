@@ -94,7 +94,7 @@ func (c Client) requestToken(ctx context.Context, call, endpoint string, form ur
 // do sends req and decodes the JSON answer into answer. Its errors name the
 // request with call, and mask secrets in what the cloud says.
 func (c Client) do(call string, req *http.Request, secrets *masking.Masker, answer any) error {
-	resp, err := c.httpClient().Do(req)
+	resp, err := c.httpClient().Do(req) //nolint:gosec // the host is the cloud's, or the authority host that the target sets
 	if err != nil {
 		return fmt.Errorf("%s: %w", call, err)
 	}
