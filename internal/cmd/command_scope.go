@@ -20,6 +20,7 @@ func scopeForCommand(name string) commandScope {
 	}
 	switch name {
 	case "start", "enqueue", "status", "history", "stop", "retry", "restart", "dequeue",
+		"identity show", "identity rotate",
 		"nodes list", "nodes show", "nodes add", "nodes remove", "nodes forget", "nodes test", "nodes import", "nodes export":
 		return commandScopeContextAware
 	case "version", "schema", "xlsx":

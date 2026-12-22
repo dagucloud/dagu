@@ -1,0 +1,48 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package cmd
+
+import (
+	"os"
+	"testing"
+
+	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// While workload identity is off, dagu identity answers as a command that does
+// not exist, and the root help does not list it.
+// It replaces how help ends the process, so it does not run in parallel.
+func TestIdentityCommandOff(t *testing.T) {
+	h := newNamespacesHome(t, false)
+	exitCode := 0
+	exitHiddenHelp = func(code int) { exitCode = code }
+	t.Cleanup(func() { exitHiddenHelp = os.Exit })
+
+	_, unknown, unknownErr := h.runDagu(t, []*cobra.Command{Version()}, "identity")
+	require.Error(t, unknownErr)
+	for _, args := range [][]string{
+		{"identity"},
+		{"identity", "show"},
+		{"identity", "export", "--out", t.TempDir()},
+		{"identity", "issuer", "set", "server", "--yes"},
+		{"identity", "rotate", "--now"},
+	} {
+		_, stderr, err := h.runDagu(t, []*cobra.Command{Version(), Identity()}, args...)
+		require.EqualError(t, err, unknownErr.Error(), args)
+		assert.Equal(t, unknown, stderr, args)
+	}
+	for _, args := range [][]string{{"identity", "--help"}, {"identity", "issuer", "set", "--help"}} {
+		exitCode = 0
+		stdout, stderr, _ := h.runDagu(t, []*cobra.Command{Version(), Identity()}, args...)
+		assert.Equal(t, 1, exitCode, args)
+		assert.Equal(t, unknown, stderr, args)
+		assert.Empty(t, stdout, args)
+	}
+
+	root := &cobra.Command{Use: "dagu"}
+	root.AddCommand(Version(), Identity())
+	assert.NotContains(t, root.UsageString(), identityCommandName)
+}
