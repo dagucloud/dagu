@@ -24,6 +24,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 
@@ -5261,7 +5262,7 @@ func TestRunnerKeptFailure(t *testing.T) {
 		require.NoError(t, err)
 		var restored ir.DAGRunStatus
 		require.NoError(t, json.Unmarshal(data, &restored))
-		require.NoError(t, os.Remove(restored.Nodes[0].Stdout))
+		require.NoError(t, fileutil.Remove(restored.Nodes[0].Stdout))
 
 		dag.Steps = append([]ir.Step{step, successStep("gate")}, downstream...)
 		nodes, err := transform.RetryNodes(dag, restored.Nodes)
