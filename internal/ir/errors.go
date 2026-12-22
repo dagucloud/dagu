@@ -150,8 +150,8 @@ func holdsMap(v reflect.Value) bool {
 			}
 		}
 	case reflect.Struct:
-		for i := range v.NumField() {
-			if holdsMap(v.Field(i)) {
+		for _, field := range v.Fields() {
+			if holdsMap(field) {
 				return true
 			}
 		}
