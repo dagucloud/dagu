@@ -303,6 +303,25 @@ steps:
 `,
 		},
 		{
+			// The variable of the body step holds the JSON that use reads.
+			name: "ForeachBodyOutputNamedLikeStep",
+			yaml: `
+steps:
+  - id: build
+    run: echo hi
+  - id: fan
+    foreach:
+      items: [1]
+      steps:
+        - id: inspect
+          run: ./inspect.sh
+          output: build
+        - id: use
+          depends: inspect
+          run: echo "${build.outputs.image}"
+`,
+		},
+		{
 			// String-form output may hold any JSON.
 			name: "StringOutputField",
 			yaml: `

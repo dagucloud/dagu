@@ -304,10 +304,12 @@ func newStepOutputNoticeContext(dag *ir.DAG) *stepOutputNoticeContext {
 	for _, secret := range dag.Secrets {
 		ctx.boundNames[secret.Name] = struct{}{}
 	}
-	for _, step := range dag.Steps {
+	walkSteps(dag, func(step ir.Step, _ string) {
 		if step.Output != "" {
 			ctx.boundNames[step.Output] = struct{}{}
 		}
+	})
+	for _, step := range dag.Steps {
 		if step.ID == "" {
 			continue
 		}
