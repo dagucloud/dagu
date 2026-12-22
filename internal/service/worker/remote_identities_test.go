@@ -38,8 +38,8 @@ func (c identityCoordinator) MintIdentityToken(_ context.Context, _ serviceregis
 func newTestIdentities(client coordinator.IdentityTokenClient) (*remoteIdentities, *testClock) {
 	clock := &testClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	return &remoteIdentities{
-		client: client, claimToken: "claim-1", dagRunID: "run-1", now: clock.Now,
-		run: coordinator.WorkerAttempt{WorkerID: "worker-1", AttemptKey: "key-1", AttemptID: "attempt-1", DAGName: "backup"},
+		client: client, claimToken: "claim-1", dag: &ir.DAG{Name: "backup"}, dagRunID: "run-1", now: clock.Now,
+		run: coordinator.WorkerAttempt{WorkerID: "worker-1", AttemptKey: "key-1", AttemptID: "attempt-1"},
 	}, clock
 }
 
@@ -101,6 +101,45 @@ func TestRemoteIdentitiesError(t *testing.T) {
 		assert.ErrorContains(t, err, want)
 		assert.NotContains(t, err.Error(), "signed")
 		assert.Nil(t, token)
+	}
+}
+
+// Before the first step the worker checks each identity of the DAG once, for
+// what uses it. The answers tell which connections have one provider.
+func TestRemoteIdentitiesAdmit(t *testing.T) {
+	t.Parallel()
+	backup, inline := ir.Identity{Connection: "backup-s3"}, ir.Identity{Target: &ir.IdentityTarget{Provider: ir.IdentityProviderOIDC, Audience: "a"}}
+	for name, test := range map[string]struct {
+		step []ir.Identity
+		err  error
+		want string
+	}{
+		"Admitted":   {step: []ir.Identity{backup, inline}},
+		"TwoOfAWS":   {step: []ir.Identity{backup, {Connection: "archive-s3"}}, want: `step "upload" has two identities of the provider aws`},
+		"Refused":    {step: []ir.Identity{inline}, err: status.Error(codes.FailedPrecondition, "the server has no identity issuer"), want: `identity "backup-s3": the server has no identity issuer`},
+		"OldVersion": {step: []ir.Identity{inline}, err: status.Error(codes.Unimplemented, "unknown method"), want: errIdentityCoordinatorUpgrade.Error()},
+	} {
+		var asked []string
+		source, _ := newTestIdentities(identityCoordinator(func(req *coordinatorv1.MintIdentityTokenRequest) (*coordinatorv1.MintIdentityTokenResponse, error) {
+			assert.True(t, req.GetCheckOnly(), name)
+			asked = append(asked, req.GetStepName()+":"+req.GetConnection()+req.GetProvider())
+			if test.err != nil {
+				return nil, test.err
+			}
+			target := backupTarget
+			if req.GetProvider() != "" {
+				target = *inline.Target
+			}
+			return &coordinatorv1.MintIdentityTokenResponse{Target: convert.IdentityTargetToProto(target)}, nil
+		}))
+		source.dag = &ir.DAG{Name: "backup", Identities: []ir.Identity{backup}, Steps: []ir.Step{{Name: "upload", Identities: test.step}, {Name: "check"}}}
+		err := source.Admit(t.Context(), "attempt-1")
+		if test.want != "" {
+			assert.ErrorContains(t, err, test.want, name)
+			continue
+		}
+		require.NoError(t, err, name)
+		assert.Equal(t, []string{":backup-s3", "upload:oidc"}, asked)
 	}
 }
 

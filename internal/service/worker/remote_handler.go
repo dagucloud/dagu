@@ -892,8 +892,8 @@ func (h *remoteTaskHandler) executeDAGRun(
 		}, task.ClaimToken, child, task.McpGateway)
 	}
 	childConnections := func(current *ir.DAG) rtagent.ConnectionChecker { return connections(current, true) }
-	identities := func(current *ir.DAG, runID string) identity.Source {
-		return h.identitySource(current, runID, run.owner, coordinator.WorkerAttempt{
+	identities := func(current identity.Run) identity.Source {
+		return h.identitySource(current, run.owner, coordinator.WorkerAttempt{
 			WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID,
 		}, task.ClaimToken)
 	}
@@ -961,6 +961,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		SecretStore:        runtimeStores.SecretStore,
 		SecretResolver:     secretResolver,
 		ConnectionChecker:  childConnections,
+		NewIdentitySource:  identities,
 		Nodes:              nodes,
 		ProfileStore:       runtimeStores.ProfileStore,
 		ProfileResolver:    profileResolver,
@@ -1009,7 +1010,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		SecretStore:              runtimeStores.SecretStore,
 		SecretReferenceResolver:  secretResolver(dag),
 		ConnectionChecker:        connections(dag, false),
-		IdentitySource:           identities(dag, dagRunID),
+		IdentitySource:           identities(identity.Run{DAG: dag, ID: dagRunID}),
 		SkillFiles:               skillFiles,
 		Conversations:            conversations,
 		AgentRunOnWorker:         task.AgentRun,
@@ -1111,18 +1112,17 @@ func (h *remoteTaskHandler) connectionChecker(dag *ir.DAG, owner serviceregistry
 	return c
 }
 
-// identitySource returns the source of the identity tokens of the run runID of
-// dag, which the attempt run runs, or nil when the coordinator client cannot
-// ask for them. claimToken is the claim token of the attempt's task.
-func (h *remoteTaskHandler) identitySource(dag *ir.DAG, runID string, owner serviceregistry.HostInfo, run coordinator.WorkerAttempt, claimToken string) identity.Source {
+// identitySource returns the source of the identity tokens of current, a run in
+// the process of the attempt run, or nil when the coordinator client cannot ask
+// for them. claimToken is the claim token of the attempt's task.
+func (h *remoteTaskHandler) identitySource(current identity.Run, owner serviceregistry.HostInfo, run coordinator.WorkerAttempt, claimToken string) identity.Source {
 	client, ok := h.coordinatorClient.(coordinator.IdentityTokenClient)
 	if !ok {
 		return nil
 	}
-	if dag != nil {
-		run.DAGName = dag.Name
+	return &remoteIdentities{
+		client: client, owner: owner, run: run, claimToken: claimToken, dag: current.DAG, dagRunID: current.ID, now: time.Now,
 	}
-	return &remoteIdentities{client: client, owner: owner, run: run, claimToken: claimToken, dagRunID: runID, now: time.Now}
 }
 
 // skillFiles returns the source of the files of the attempt's skills, or
