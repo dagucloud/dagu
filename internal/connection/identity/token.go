@@ -156,24 +156,49 @@ func (m *Minter) Issuer(ctx context.Context) (string, error) {
 	return m.server.ChooseIssuer(ctx, pinned)
 }
 
+// Check fails as Mint would for the target, the DAG, the namespace, and the
+// issuer of req. It signs nothing, reads no key, and pins no issuer.
+func (m *Minter) Check(ctx context.Context, req MintRequest) error {
+	if _, err := m.subject(req.Target.WithDefaults(), req); err != nil {
+		return err
+	}
+	_, err := m.Issuer(ctx)
+	return err
+}
+
+// subject returns the sub of a token for target, which has its defaults.
+func (m *Minter) subject(target ir.IdentityTarget, req MintRequest) (string, error) {
+	if target.Audience == "" {
+		return "", errors.New("an identity token needs an audience")
+	}
+	// The dag and namespace claims are in the tokens of every scope, so they
+	// follow the rules of a subject even where the subject leaves them out.
+	if _, err := m.server.Subject(ir.IdentityScopeDAG, req.Namespace, req.DAG); err != nil {
+		return "", err
+	}
+	subject, err := m.server.Subject(target.Scope, req.Namespace, req.DAG)
+	if err != nil {
+		return "", err
+	}
+	if target.Provider == ir.IdentityProviderGCP {
+		if err := CheckGoogleSubject(subject); err != nil {
+			return "", err
+		}
+	}
+	return subject, nil
+}
+
 // Mint returns a new token, good for 15 minutes. The first token of a server
 // creates its key set and pins its issuer. Mint reads the key set and the pin
 // each time, so a change by another process counts at once.
 //
 // Mint fails when a character of the DAG or the namespace is not allowed in a
-// subject, whatever the scope, when the key set cannot be read, and as Issuer
-// does. None of these failures pins an issuer, and no error holds a token.
+// subject, whatever the scope, when the subject of a gcp target is longer than
+// Google Cloud accepts, when the key set cannot be read, and as Issuer does.
+// None of these failures pins an issuer, and no error holds a token.
 func (m *Minter) Mint(ctx context.Context, req MintRequest) (*Token, error) {
 	target := req.Target.WithDefaults()
-	if target.Audience == "" {
-		return nil, errors.New("an identity token needs an audience")
-	}
-	// The dag and namespace claims are in the tokens of every scope, so they
-	// follow the rules of a subject even where the subject leaves them out.
-	if _, err := m.server.Subject(ir.IdentityScopeDAG, req.Namespace, req.DAG); err != nil {
-		return nil, err
-	}
-	subject, err := m.server.Subject(target.Scope, req.Namespace, req.DAG)
+	subject, err := m.subject(target, req)
 	if err != nil {
 		return nil, err
 	}

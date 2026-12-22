@@ -124,6 +124,23 @@ type DAGFile struct {
 	LibraryDir string
 }
 
+// Resolved returns f with the symbolic links of its paths followed, so that Ref
+// compares the files themselves. The part of a path that does not exist stays
+// as it is written.
+func (f DAGFile) Resolved() (DAGFile, error) {
+	for _, path := range []*string{&f.Path, &f.DAGsDir, &f.LibraryDir} {
+		if *path == "" {
+			continue
+		}
+		resolved, err := fileutil.ResolveExistingAncestor(*path)
+		if err != nil {
+			return DAGFile{}, fmt.Errorf("find the file of the DAG %q: %w", f.Name, err)
+		}
+		*path = resolved
+	}
+	return f, nil
+}
+
 // Ref names the DAG by the file's slash-separated path in the directory that
 // holds it, the inner one when one directory holds the other. A file outside
 // both, or whose name does not end in .yaml or .yml, counts as an inline spec,
