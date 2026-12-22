@@ -574,7 +574,7 @@ func TestNamespaceTestFiles(t *testing.T) {
 // A DAG name that the addressed namespace lacks fails every command that
 // resolves it, naming the other namespaces that have a DAG of that name, as
 // the API's 404 does, and the --namespace to use. A library DAG's name says
-// to give its file. A name nothing has fails as it did.
+// to give its file. A name nothing has is reported as no workflow's.
 func TestNamespaceDAGNameElsewhere(t *testing.T) {
 	t.Parallel()
 	h := newNamespacesHome(t, true)
@@ -611,8 +611,12 @@ func TestNamespaceDAGNameElsewhere(t *testing.T) {
 	for _, name := range []string{"nowhere", "base", "daily", "README"} {
 		err := run("start", name)
 		assert.NotContains(t, err.Error(), "not found in namespace", name)
-		assert.ErrorContains(t, err, name+".yaml")
+		assert.ErrorContains(t, err, "no workflow named "+name+" exists in "+h.dags)
 	}
+	// The command that lists the workflows addresses the same namespace.
+	assert.EqualError(t, run("start", "--namespace", "weather", "nowhere"),
+		"no workflow named nowhere exists in "+filepath.Join(h.dags, "namespaces", "weather")+
+			`. Run "dagu ls --namespace weather" to list workflows`)
 }
 
 // dagu validate reports a dag.run target given by the path of another

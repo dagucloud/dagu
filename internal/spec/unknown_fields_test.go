@@ -90,17 +90,3 @@ func TestUnknownFieldErrors(t *testing.T) {
 		})
 	}
 }
-
-// A suggestion is the closest known key within two edits and a third of
-// the length of the key, the first in lexicographic order on a tie.
-func TestClosestKey(t *testing.T) {
-	t.Parallel()
-
-	known := []string{"depends", "deps", "description", "dir_name"}
-	assert.Equal(t, "depends", closestKey("depnds", known))
-	assert.Equal(t, "depends", closestKey("dpeends", known), "an adjacent transposition is one edit")
-	assert.Equal(t, "deps", closestKey("dep", known), "one edit is a third of three letters")
-	assert.Empty(t, closestKey("de", known), "two edits are more than a third of two letters")
-	assert.Empty(t, closestKey("zzzzzz", known))
-	assert.Equal(t, "ab", closestKey("abc", []string{"ac", "ab"}), "a tie goes to the first key in order")
-}

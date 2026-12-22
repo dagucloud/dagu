@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"slices"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/go-viper/mapstructure/v2"
 )
@@ -165,53 +165,10 @@ func keyHint(key string, known []string) string {
 	if snake, ok := legacyToSnakeCaseKey[key]; ok {
 		return fmt.Sprintf("Did you mean %q?", snake)
 	}
-	if field := closestKey(key, known); field != "" {
+	if field := stringutil.Closest(key, known); field != "" {
 		return fmt.Sprintf("Did you mean %q?", field)
 	}
 	return ""
-}
-
-// closestKey returns the known key that key may mean: the one at the least
-// Damerau-Levenshtein distance, at most 2 and at most a third of the length
-// of key, and the first in lexicographic order on a tie. It returns "" when
-// no key is that close.
-func closestKey(key string, known []string) string {
-	best, bestDistance := "", 3
-	for _, candidate := range slices.Sorted(slices.Values(known)) {
-		d := editDistance(key, candidate)
-		if d < bestDistance && d*3 <= len(key) {
-			best, bestDistance = candidate, d
-		}
-	}
-	return best
-}
-
-// editDistance returns the Damerau-Levenshtein distance between a and b,
-// counting an adjacent transposition as one edit (the optimal string
-// alignment distance).
-func editDistance(a, b string) int {
-	ra, rb := []rune(a), []rune(b)
-	d := make([][]int, len(ra)+1)
-	for i := range d {
-		d[i] = make([]int, len(rb)+1)
-		d[i][0] = i
-	}
-	for j := range d[0] {
-		d[0][j] = j
-	}
-	for i := 1; i <= len(ra); i++ {
-		for j := 1; j <= len(rb); j++ {
-			cost := 1
-			if ra[i-1] == rb[j-1] {
-				cost = 0
-			}
-			d[i][j] = min(d[i-1][j]+1, d[i][j-1]+1, d[i-1][j-1]+cost)
-			if i > 1 && j > 1 && ra[i-1] == rb[j-2] && ra[i-2] == rb[j-1] {
-				d[i][j] = min(d[i][j], d[i-2][j-2]+1)
-			}
-		}
-	}
-	return d[len(ra)][len(rb)]
 }
 
 // stepLocation names a step in an error: by its id, else its name, else
