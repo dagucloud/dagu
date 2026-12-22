@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/go-viper/mapstructure/v2"
@@ -251,13 +252,25 @@ func locateWithKey(err error, location string, raw map[string]any) error {
 	return err
 }
 
+// maxSuggestLen is the longest name that gets a suggestion, in bytes. It
+// bounds the work of closestKey, whose names come from the DAG.
+const maxSuggestLen = 255
+
 // closestKey returns the known key that key may mean: the one at the least
 // Damerau-Levenshtein distance, at most 2 and at most a third of the length
 // of key, and the first in lexicographic order on a tie. It returns "" when
-// no key is that close.
+// no key is that close, or key is longer than maxSuggestLen.
 func closestKey(key string, known []string) string {
+	if len(key) > maxSuggestLen {
+		return ""
+	}
 	best, bestDistance := "", 3
+	length := utf8.RuneCountInString(key)
 	for _, candidate := range slices.Sorted(slices.Values(known)) {
+		// The distance is at least the difference of the lengths.
+		if diff := utf8.RuneCountInString(candidate) - length; diff >= bestDistance || -diff >= bestDistance {
+			continue
+		}
 		d := editDistance(key, candidate)
 		if d < bestDistance && d*3 <= len(key) {
 			best, bestDistance = candidate, d

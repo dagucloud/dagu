@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -183,6 +184,14 @@ func TestMistypedNameErrors(t *testing.T) {
 			want: `Step "a" with: invalid "greet" input: validating root: unexpected additional properties ["nme"]. Did you mean "name"?`,
 		},
 		{
+			// An open schema accepts the key close to "name", so the error is
+			// only about count.
+			name: "CustomActionOpenInput",
+			yaml: "actions:\n  greet:\n    input_schema: {type: object, additionalProperties: true, properties: {name: {type: string}, count: {type: integer}}}\n" +
+				"    template: {run: echo hi}\nsteps:\n  - id: a\n    action: greet\n    with: {names: x, count: abc}\n",
+			want: `Step "a" with: invalid "greet" input: validating root: validating /properties/count: type: abc has type "string", want "integer"`,
+		},
+		{
 			name: "Foreach",
 			yaml: "steps:\n  - id: a\n    foreach: {itmes: [s3cr3t], steps: [{run: echo a}]}\n",
 			want: `Step "a" foreach: unknown field "itmes". Did you mean "items"?`,
@@ -256,5 +265,8 @@ func TestClosestKey(t *testing.T) {
 	assert.Equal(t, "deps", closestKey("dep", known), "one edit is a third of three letters")
 	assert.Empty(t, closestKey("de", known), "two edits are more than a third of two letters")
 	assert.Empty(t, closestKey("zzzzzz", known))
+	long := strings.Repeat("a", maxSuggestLen)
+	assert.Equal(t, long+"b", closestKey(long, []string{long + "b"}))
+	assert.Empty(t, closestKey(long+"b", []string{long}), "a longer name gets no suggestion")
 	assert.Equal(t, "ab", closestKey("abc", []string{"ac", "ab"}), "a tie goes to the first key in order")
 }

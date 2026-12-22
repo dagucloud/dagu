@@ -530,7 +530,7 @@ func isBuiltinStepTypeName(name string) bool {
 }
 
 // validateCustomStepInput returns input with the defaults of schema, or the
-// error of input, which suggests the property a mistyped key may mean.
+// error of input under schema.
 func validateCustomStepInput(stepTypeName string, schema *jsonschema.Resolved, input map[string]any) (map[string]any, error) {
 	working := make(map[string]any, len(input))
 	maps.Copy(working, input)
@@ -543,16 +543,25 @@ func validateCustomStepInput(stepTypeName string, schema *jsonschema.Resolved, i
 				return working, nil
 			}
 		}
-		err = fmt.Errorf("invalid %q input: %w", stepTypeName, err)
-		known := sortedKeys(schema.Schema().Properties)
-		for _, key := range sortedKeys(input) {
-			if !slices.Contains(known, key) && closestKey(key, known) != "" {
-				return nil, suggest(err, key, known)
-			}
-		}
-		return nil, err
+		return nil, suggestInputKey(fmt.Errorf("invalid %q input: %w", stepTypeName, err), schema.Schema(), input)
 	}
 	return working, nil
+}
+
+// suggestInputKey returns err, the error of input under schema, followed by
+// the property that a key of input may mean. Only a schema that rejects
+// every key it does not define gets a suggestion.
+func suggestInputKey(err error, schema *jsonschema.Schema, input map[string]any) error {
+	if schema.AdditionalProperties == nil || schemaAdmitsAdditionalProperties(schema) || len(schema.PatternProperties) > 0 {
+		return err
+	}
+	known := sortedKeys(schema.Properties)
+	for _, key := range sortedKeys(input) {
+		if !slices.Contains(known, key) && closestKey(key, known) != "" {
+			return suggest(err, key, known)
+		}
+	}
+	return err
 }
 
 func customStepRuntimeValidationInput(root *jsonschema.Schema, input map[string]any) (map[string]any, bool) {

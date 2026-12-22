@@ -172,7 +172,7 @@ Unknown fields:
   swap of two adjacent characters as one edit, when that distance is at
   most 2 and at most a third of the length of `<key>`. Of keys at the same
   distance, the first in lexicographic order is named. No hint follows when
-  no key is that close.
+  no key is that close, or `<key>` is longer than 255 bytes.
 - In a file of one document, an error does not name the document.
 
 Unknown names:
@@ -195,8 +195,9 @@ Unknown names:
 - A step in the body of a `foreach` follows the step that holds it:
   `Step "each" foreach: Step "fetch": unknown action "http.reqest"`.
 
-No validation error prints a map of the document, such as the `with` of a
-step, since its values can hold secrets.
+A validation error that ends with the value at fault, as in `(value: <value>)`,
+leaves out a value that is or holds a map, such as the `with` of a step, since
+its entries can be secrets.
 
 Color:
 
