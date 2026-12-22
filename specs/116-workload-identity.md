@@ -272,7 +272,7 @@ The subject follows the identity's scope. Each form is a prefix of the next:
 | `dag` | `server:<server-id>:namespace:<namespace>:<source>:<path>` |
 
 - `<namespace>` is the run's namespace. While namespaces are off, it is the
-  DAG's workspace, or `default` for a DAG without one.
+  workspace of the DAG's file, or `default` for a file without one.
 - `<source>` and `<path>` say where the DAG's code comes from:
 
 | `<source>` | `<path>` | When |
@@ -312,8 +312,10 @@ admitted:
 - The DAG directory and the library may themselves be links. A file behind a
   link below them has the path that Dagu recorded: with every link resolved
   for a DAG that it found by name, and as given for one started by its path.
-- While namespaces are off, a `workspace` label that only the start of the
-  run gave gets no token.
+- While namespaces are off, the workspace of a file is that of the first DAG
+  in it, and every DAG in the file has it. An action's DAG has the workspace
+  of the DAG that runs it. A run whose `workspace` label names another one,
+  whether its own DAG or its start gave the label, gets no token.
 
 A run with an identity fails before it reads a secret or starts a step, and
 its error names the connection, the setting, or the limit, when:

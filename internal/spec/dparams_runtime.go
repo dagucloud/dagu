@@ -103,6 +103,10 @@ func ResolveRuntimeParams(ctx context.Context, dag *ir.DAG, params any, opts Res
 	if dag.BaseConfigWorkspace != nil {
 		resolved.BaseConfigWorkspace = dag.BaseConfigWorkspace
 	}
+	// Only the DAG's own file tells its workspace, not a copy of its text.
+	if dag.Location == "" || dag.Location != dag.SourceFile {
+		resolved.IdentityWorkspace = dag.IdentityWorkspace
+	}
 	return resolved, nil
 }
 

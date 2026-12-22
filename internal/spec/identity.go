@@ -15,6 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 // Spec 116, "Naming an identity". The key identity of a DAG or a step. The
@@ -464,4 +465,20 @@ func runsInExistingContainer(dag *ir.DAG, step *ir.Step) bool {
 		return false
 	}
 	return dag.Container != nil && dag.Container.IsExecMode()
+}
+
+// setIdentityWorkspace gives each DAG of a file the workspace of the file,
+// which is that of its first DAG. Labels that name no single valid workspace
+// leave it unknown.
+func setIdentityWorkspace(ctx buildContext, dags []*ir.DAG) {
+	if len(dags) == 0 || !identityEnabled(ctx) {
+		return
+	}
+	name, state := workspace.WorkspaceLabelFromLabels(dags[0].Labels)
+	if state == workspace.WorkspaceLabelInvalid {
+		return
+	}
+	for _, dag := range dags {
+		dag.IdentityWorkspace = &name
+	}
 }

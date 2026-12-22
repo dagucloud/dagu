@@ -67,3 +67,38 @@ func TestIdentityOfRequestedSpec(t *testing.T) {
 	}).ExpectStatus(http.StatusOK).Send(t)
 	assert.Equal(t, inline, subject("edit"))
 }
+
+// A run that is made from the record of another keeps the workspace of the file
+// that the record is of, which the text in the record does not tell.
+func TestIdentityOfRescheduledRun(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t, test.WithConfigMutator(withIdentity))
+	server.CreateDAGFile(t, server.Config.Paths.DAGsDir, "daily", []byte(`
+labels: {workspace: ops}
+steps:
+  - {id: queue, action: dag.enqueue, with: {dag: child}}
+---
+name: child
+steps:
+  - {id: call, run: echo ok, identity: {oidc: inventory}}
+`))
+	server.Client().Post("/api/v1/dags/daily/start", api.ExecuteDAGJSONRequestBody{DagRunId: new("run-1")}).
+		ExpectStatus(http.StatusOK).Send(t)
+	var queued string
+	waitForStoredDAGRunStatus(t, server, "daily", "run-1", 20*time.Second, func(status *ir.DAGRunStatus) bool {
+		if status.Status != ir.Succeeded || len(status.Nodes[0].SubRuns) != 1 {
+			return false
+		}
+		queued = status.Nodes[0].SubRuns[0].DAGRunID
+		return true
+	})
+
+	server.Client().Post("/api/v1/dag-runs/child/"+queued+"/reschedule", api.RescheduleDAGRunJSONRequestBody{DagRunId: new("run-2")}).
+		ExpectStatus(http.StatusOK).Send(t)
+	attempt, dag := test.WaitForAttemptSnapshotWithDAG(t, server, "child", "run-2")
+	token, err := file.NewServerStores(server.Config).IdentitySigner(server.DAGRunRepository).
+		Source(identity.Run{DAG: dag, ID: "run-2", AttemptID: attempt.ID()}).
+		Token(t.Context(), identity.TokenRequest{Provider: "oidc", Step: "call"})
+	require.NoError(t, err)
+	assert.Contains(t, token.Subject, ":namespace:ops:dag:daily")
+}

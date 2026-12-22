@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
@@ -36,10 +38,11 @@ func newIdentityHome(t *testing.T, namespaces bool, settings string) namespacesH
 // caller names the DAG and the root run in the token of a run.
 type caller struct{ Sub, RootDAG, RootRunID string }
 
-// callerOf returns the caller in a token of the root run, or of its child of
-// the DAG called child when that is set, for the step call. The run's stores
-// and record are those that its process signs with.
-func (h namespacesHome) callerOf(t *testing.T, namespaceName string, root ir.DAGRunRef, child string) caller {
+// callerOf returns the caller in a token of the root run for the step call, or
+// of the run that children lead to: each names the DAG of a child run of the
+// one before. The run's stores and record are those that its process signs
+// with.
+func (h namespacesHome) callerOf(t *testing.T, namespaceName string, root ir.DAGRunRef, children ...string) caller {
 	t.Helper()
 	ctx, err := NewContext(h.command(t, "start", namespaceName), nil)
 	require.NoError(t, err)
@@ -47,17 +50,8 @@ func (h namespacesHome) callerOf(t *testing.T, namespaceName string, root ir.DAG
 	attempt, err := runs.FindAttempt(ctx, root)
 	require.NoError(t, err)
 	run := identity.Run{ID: root.ID}
-	if child != "" {
-		status, err := attempt.ReadStatus(ctx)
-		require.NoError(t, err)
-		for _, node := range status.Nodes {
-			for _, sub := range node.SubRuns {
-				if sub.DAGName == child {
-					run = identity.Run{ID: sub.DAGRunID, Root: root}
-				}
-			}
-		}
-		require.NotEqual(t, root.ID, run.ID, "%s has no child run of %s", root, child)
+	for _, child := range children {
+		run = identity.Run{ID: subRunID(t, attempt, child), Root: root}
 		attempt, err = runs.FindSubAttempt(ctx, root, run.ID)
 		require.NoError(t, err)
 	}
@@ -75,6 +69,23 @@ func (h namespacesHome) callerOf(t *testing.T, namespaceName string, root ir.DAG
 	require.Equal(t, run.ID, claims["run_id"])
 	require.Equal(t, run.AttemptID, claims["attempt_id"])
 	return caller{Sub: sub, RootDAG: claims["root_dag"].(string), RootRunID: claims["root_run_id"].(string)}
+}
+
+// subRunID returns the ID of the run of the DAG called name that a step of the
+// run of attempt started.
+func subRunID(t *testing.T, attempt dagrun.Attempt, name string) string {
+	t.Helper()
+	status, err := attempt.ReadStatus(t.Context())
+	require.NoError(t, err)
+	for _, node := range status.Nodes {
+		for _, sub := range node.SubRuns {
+			if sub.DAGName == name {
+				return sub.DAGRunID
+			}
+		}
+	}
+	require.Failf(t, "no child run", "%s of %s", name, status.Name)
+	return ""
 }
 
 const identityStep = "steps:\n  - {id: call, run: echo ok, identity: {oidc: inventory}}\n"
@@ -104,10 +115,55 @@ name: deploy-prod
 	start("by-name", "child")
 	root := ir.NewDAGRunRef("daily", "by-path")
 	daily := caller{"default:dag:etl/daily", "dag:etl/daily", "by-path"}
-	assert.Equal(t, daily, h.callerOf(t, "", root, ""))
+	assert.Equal(t, daily, h.callerOf(t, "", root))
 	assert.Equal(t, daily, h.callerOf(t, "", root, "deploy-prod"), "a DAG in the file of another")
 	assert.Equal(t, caller{"default:dag:child", "dag:etl/daily", "by-path"}, h.callerOf(t, "", root, "child"))
-	assert.Equal(t, caller{"default:dag:child", "dag:child", "by-name"}, h.callerOf(t, "", ir.NewDAGRunRef("child", "by-name"), ""))
+	assert.Equal(t, caller{"default:dag:child", "dag:child", "by-name"}, h.callerOf(t, "", ir.NewDAGRunRef("child", "by-name")))
+}
+
+// The runs that a DAG file starts have the workspace of the file, unless they
+// are of another DAG file: those of the DAGs that it defines, at any depth and
+// in a queue, and those of an action, whose own label chooses nothing.
+func TestIdentityOfFileWorkspace(t *testing.T) {
+	t.Parallel()
+	h := newIdentityHome(t, false, "identity: {issuer: '"+identityIssuer+"'}\n")
+	h.write(t, "../notify/dagu-action.yaml", "apiVersion: v1alpha1\nname: notify\ndag: workflow.yaml\n")
+	h.write(t, "../notify/workflow.yaml", "name: notify\n"+identityStep)
+	h.write(t, "child.yaml", identityStep)
+	h.write(t, "daily.yaml", `
+labels: {workspace: ops}
+working_dir: `+strconv.Quote(h.home)+`
+steps:
+  - {id: local, action: dag.run, with: {dag: local}}
+  - {id: queue, action: dag.enqueue, with: {dag: nested}}
+  - {id: file, action: dag.run, with: {dag: child}}
+  - {id: act, action: "source:notify@local"}
+---
+name: local
+`+identityStep+`  - {id: nested, action: dag.run, with: {dag: nested}}
+---
+name: nested
+`+identityStep)
+	_, stderr, err := h.runDagu(t, []*cobra.Command{Start()}, "start", "--run-id=run-1", "daily")
+	require.NoError(t, err, stderr)
+
+	root := ir.NewDAGRunRef("daily", "run-1")
+	daily := caller{"ops:dag:daily", "dag:daily", "run-1"}
+	assert.Equal(t, daily, h.callerOf(t, "", root, "local"))
+	assert.Equal(t, daily, h.callerOf(t, "", root, "local", "nested"))
+	assert.Equal(t, caller{"default:dag:child", "dag:daily", "run-1"}, h.callerOf(t, "", root, "child"))
+	assert.Equal(t, caller{"ops:inline:notify", "dag:daily", "run-1"}, h.callerOf(t, "", root, "notify"))
+
+	ctx, err := NewContext(h.command(t, "start", ""), nil)
+	require.NoError(t, err)
+	attempt, err := ctx.namespaceStores.DAGRunRepository.FindAttempt(ctx, root)
+	require.NoError(t, err)
+	id := subRunID(t, attempt, "nested")
+	queued := caller{"ops:dag:daily", "dag:daily", id}
+	assert.Equal(t, queued, h.callerOf(t, "", ir.NewDAGRunRef("nested", id)))
+	_, stderr, err = h.runDagu(t, []*cobra.Command{Retry()}, "retry", "--run-id="+id, "nested")
+	require.NoError(t, err, stderr)
+	assert.Equal(t, queued, h.callerOf(t, "", ir.NewDAGRunRef("nested", id)))
 }
 
 // A retry keeps the file that the run recorded, after the file moved and
@@ -123,7 +179,7 @@ func TestIdentityOfRetry(t *testing.T) {
 
 	_, stderr, err := h.runDagu(t, []*cobra.Command{Retry()}, "retry", "--run-id=run-1", "daily")
 	require.NoError(t, err, stderr)
-	assert.Equal(t, caller{"default:dag:daily", "dag:daily", "run-1"}, h.callerOf(t, "", ir.NewDAGRunRef("daily", "run-1"), ""))
+	assert.Equal(t, caller{"default:dag:daily", "dag:daily", "run-1"}, h.callerOf(t, "", ir.NewDAGRunRef("daily", "run-1")))
 }
 
 // With namespaces on, the namespace of the run is in the subject, and the path
@@ -134,7 +190,7 @@ func TestIdentityOfNamespace(t *testing.T) {
 	h.write(t, "namespaces/weather/forecast.yaml", identityStep)
 	_, stderr, err := h.runDagu(t, []*cobra.Command{Start()}, "start", "--namespace=weather", "--run-id=run-1", "forecast")
 	require.NoError(t, err, stderr)
-	assert.Equal(t, caller{"weather:dag:forecast", "dag:forecast", "run-1"}, h.callerOf(t, "weather", ir.NewDAGRunRef("forecast", "run-1"), ""))
+	assert.Equal(t, caller{"weather:dag:forecast", "dag:forecast", "run-1"}, h.callerOf(t, "weather", ir.NewDAGRunRef("forecast", "run-1")))
 }
 
 // A run that can get no token of an identity fails before its first step, and
