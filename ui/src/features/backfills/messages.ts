@@ -107,6 +107,7 @@ export const backfillMessages = defineMessages({
       'Starts one backfill for each selected workflow. It runs the slots without a run between the first and last missed slot, oldest first and one at a time, and stops after a failed slot.',
     'Nothing to run': 'Nothing to run',
     'Backfill started': 'Backfill started',
+    'Backfill already running': 'Backfill already running',
     '{count} slots passed from {from} to {to} while {why}':
       '{count} slots passed from {from} to {to} while {why}',
     '1 slot passed at {at} while {why}': '1 slot passed at {at} while {why}',
@@ -274,6 +275,7 @@ export const backfillMessages = defineMessages({
       '为每个所选工作流启动一次回填。它会运行首个与最后一个错过时段之间没有运行的时段，从最早的开始，一次一个，并在某个时段失败后停止。',
     'Nothing to run': '没有要运行的时段',
     'Backfill started': '回填已启动',
+    'Backfill already running': '回填已在运行',
     '{count} slots passed from {from} to {to} while {why}':
       '{why}期间（{from} 至 {to}）错过了 {count} 个时段',
     '1 slot passed at {at} while {why}': '{why}期间错过了 {at} 的 1 个时段',
@@ -438,6 +440,7 @@ export const backfillMessages = defineMessages({
       '選択したワークフローごとにバックフィルを 1 件開始します。最初と最後の見逃したスロットの間で実行のないスロットを、古い順に 1 件ずつ実行し、スロットが失敗すると停止します。',
     'Nothing to run': '実行するスロットなし',
     'Backfill started': 'バックフィルを開始しました',
+    'Backfill already running': 'バックフィルは既に実行中',
     '{count} slots passed from {from} to {to} while {why}':
       '{why}（{from}〜{to}）に {count} スロットが過ぎました',
     '1 slot passed at {at} while {why}':
@@ -613,6 +616,7 @@ export const backfillMessages = defineMessages({
       'Startet für jeden ausgewählten Ablauf ein Nachholen. Es führt die Termine ohne Lauf zwischen dem ersten und letzten verpassten Termin aus, den ältesten zuerst und einen nach dem anderen, und hält nach einem fehlgeschlagenen Termin an.',
     'Nothing to run': 'Nichts auszuführen',
     'Backfill started': 'Nachholen gestartet',
+    'Backfill already running': 'Nachholen läuft bereits',
     '{count} slots passed from {from} to {to} while {why}':
       '{count} Termine verstrichen von {from} bis {to}, während {why}',
     '1 slot passed at {at} while {why}':
@@ -794,6 +798,7 @@ export const backfillMessages = defineMessages({
       'Démarre un rattrapage pour chaque workflow sélectionné. Il exécute les créneaux sans exécution entre le premier et le dernier créneau manqué, du plus ancien au plus récent et un à la fois, et s’arrête après un créneau en échec.',
     'Nothing to run': 'Rien à exécuter',
     'Backfill started': 'Rattrapage démarré',
+    'Backfill already running': 'Rattrapage déjà en cours',
     '{count} slots passed from {from} to {to} while {why}':
       '{count} créneaux sont passés du {from} au {to} pendant que {why}',
     '1 slot passed at {at} while {why}':

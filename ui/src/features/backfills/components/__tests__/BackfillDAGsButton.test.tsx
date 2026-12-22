@@ -11,6 +11,8 @@ import {
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MissedSlotsReason } from '@/api/v1/schema';
+import { UserPreferencesProvider } from '@/contexts/UserPreference';
+import { I18nProvider, useI18n } from '@/i18n/I18nProvider';
 import { preloadStaticCatalogs } from '@/test/catalogs';
 import type { MissedDAG } from '../../hooks/useBackfillDAGs';
 import { BackfillDAGsButton } from '../BackfillDAGsButton';
@@ -78,11 +80,26 @@ const button = (name: string) => screen.getByRole('button', { name });
 const row = (name: string) =>
   within(screen.getByRole('checkbox', { name }).closest('li')!);
 
+/** Picks Japanese, as the menu of Dagu Desktop may while the panel is open. */
+function JapaneseButton() {
+  const { setLocale } = useI18n();
+  return (
+    <button type="button" onClick={() => setLocale('ja')}>
+      Japanese
+    </button>
+  );
+}
+
 function open(dags: MissedDAG[], onStarted = vi.fn()) {
   const ui = (listed: MissedDAG[]) => (
-    <MemoryRouter>
-      <BackfillDAGsButton dags={listed} onStarted={onStarted} />
-    </MemoryRouter>
+    <UserPreferencesProvider>
+      <I18nProvider>
+        <MemoryRouter>
+          <JapaneseButton />
+          <BackfillDAGsButton dags={listed} onStarted={onStarted} />
+        </MemoryRouter>
+      </I18nProvider>
+    </UserPreferencesProvider>
   );
   const { rerender, unmount } = render(ui(dags));
   fireEvent.click(button(`Backfill missed slots (${dags.length})`));
@@ -92,6 +109,7 @@ function open(dags: MissedDAG[], onStarted = vi.fn()) {
 describe('BackfillDAGsButton', () => {
   beforeEach(() => {
     post.mockReset();
+    localStorage.clear();
   });
 
   it('is absent when no listed DAG missed slots', () => {
@@ -104,7 +122,10 @@ describe('BackfillDAGsButton', () => {
       { 'a-file': { data: plan(2, 'ra') }, 'b-file': { data: plan(1, 'rb') } },
       {
         'a-file': { data: { ...plan(2), backfill: { id: 'bfa' } } },
-        'b-file': { data: { ...plan(1), backfill: { id: 'bfb' } } },
+        // A backfill with the same options opened since the plan.
+        'b-file': {
+          data: { ...plan(1), backfill: { id: 'bfb' }, existing: true },
+        },
       }
     );
     const { onStarted, list } = open([dag('a', 1), dag('b', 4)]);
@@ -140,7 +161,10 @@ describe('BackfillDAGsButton', () => {
     // The dismissed DAGs leave the list; the panel still tells of them.
     list([]);
     expect(
-      row('b').getByRole('link', { name: 'Backfill started' })
+      row('a').getByRole('link', { name: 'Backfill started' })
+    ).toHaveAttribute('href', '/backfills/bfa?remoteNode=local');
+    expect(
+      row('b').getByRole('link', { name: 'Backfill already running' })
     ).toHaveAttribute('href', '/backfills/bfb?remoteNode=local');
     expect(button('Start')).toBeDisabled();
   });
@@ -185,6 +209,24 @@ describe('BackfillDAGsButton', () => {
     expect(button('Start')).toBeDisabled();
     fireEvent.click(all);
     expect(button('Start 3 runs')).toBeEnabled();
+  });
+
+  it('keeps the DAGs that started selected when clearing all', async () => {
+    answer(
+      { 'a-file': { data: plan(1) }, 'b-file': { data: plan(1) } },
+      {
+        'a-file': { data: { ...plan(1), backfill: { id: 'bfa' } } },
+        'b-file': { error: { message: 'queues are disabled' } },
+      }
+    );
+    const { onStarted } = open([dag('a', 1), dag('b', 1)]);
+    await waitFor(() => expect(button('Start 2 runs')).toBeEnabled());
+    fireEvent.click(button('Start 2 runs'));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'All workflows' }));
+    expect(screen.getByRole('checkbox', { name: 'a' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'b' })).not.toBeChecked();
   });
 
   it('tells a warning that every DAG has once, and others by DAG', async () => {
@@ -235,6 +277,33 @@ describe('BackfillDAGsButton', () => {
     ]);
   });
 
+  // Planning again would forget the backfills that started.
+  it('keeps what became of each DAG when the language changes', async () => {
+    answer(
+      { 'a-file': { data: plan(1) }, 'b-file': {} },
+      { 'a-file': { data: { ...plan(1), backfill: { id: 'bfa' } } } }
+    );
+    const { onStarted } = open([dag('a', 1), dag('b', 1)]);
+    await waitFor(() => expect(button('Start 1 run')).toBeEnabled());
+    expect(row('b').getByRole('alert')).toHaveTextContent(
+      'Failed to plan the backfill'
+    );
+    fireEvent.click(button('Start 1 run'));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    const requests = post.mock.calls.length;
+
+    // The modal dialog hides the rest of the page from its roles.
+    fireEvent.click(screen.getByText('Japanese'));
+
+    expect(
+      await row('a').findByRole('link', { name: 'バックフィルを開始しました' })
+    ).toBeVisible();
+    expect(row('b').getByRole('alert')).toHaveTextContent(
+      'バックフィルを計画できませんでした'
+    );
+    expect(post).toHaveBeenCalledTimes(requests);
+  });
+
   it('stays open during a start, and stops once the page is left', async () => {
     let finish: (answer: Answer) => void = () => {};
     post.mockImplementation(async (_path: string, { body }: Request) =>
@@ -242,7 +311,7 @@ describe('BackfillDAGsButton', () => {
         ? new Promise((resolve) => (finish = resolve))
         : { data: plan(1) }
     );
-    const { unmount } = open([dag('a', 1), dag('b', 1)]);
+    const { onStarted, unmount } = open([dag('a', 1), dag('b', 1)]);
     await waitFor(() => expect(button('Start 2 runs')).toBeEnabled());
     fireEvent.click(button('Start 2 runs'));
 
@@ -256,5 +325,6 @@ describe('BackfillDAGsButton', () => {
     await waitFor(() => expect(dismissed()).toEqual(['a-file']));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(starts().map(([fileName]) => fileName)).toEqual(['a-file']);
+    expect(onStarted).not.toHaveBeenCalled();
   });
 });

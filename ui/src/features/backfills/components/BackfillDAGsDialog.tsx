@@ -29,7 +29,7 @@ type Props = {
   dags: readonly MissedDAG[];
   remoteNode: string;
   onClose: () => void;
-  /** Called after a start, once every DAG was tried. */
+  /** Called once a start tried every DAG it chose. */
   onStarted: () => void;
 };
 
@@ -49,10 +49,10 @@ export function BackfillDAGsDialog({
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
 
   const kept = dags.filter((dag) => !excluded.has(dag.fileName));
-  // A DAG without a plan or an error is still being planned.
+  // A DAG without a plan or a failure is still being planned.
   const planning = kept.some(({ fileName }) => {
-    const { plan, error } = stateOf(fileName);
-    return !plan && !error;
+    const { plan, failure } = stateOf(fileName);
+    return !plan && !failure;
   });
   const chosen = kept.filter(({ fileName }) => canStart(stateOf(fileName)));
   const runs = chosen.reduce(
@@ -69,6 +69,11 @@ export function BackfillDAGsDialog({
         )
       : [];
   const started = dags.some(({ fileName }) => stateOf(fileName).backfill);
+  // A DAG whose backfill started stays selected.
+  const selectable = dags.filter(({ fileName }) => !stateOf(fileName).backfill);
+  const selected = selectable.filter(
+    ({ fileName }) => !excluded.has(fileName)
+  ).length;
 
   const keep = (fileNames: string[], checked: boolean) =>
     setExcluded((current) => {
@@ -84,8 +89,9 @@ export function BackfillDAGsDialog({
     });
 
   const startChosen = async () => {
-    await start(new Set(chosen.map((dag) => dag.fileName)));
-    onStarted();
+    if (await start(new Set(chosen.map((dag) => dag.fileName)))) {
+      onStarted();
+    }
   };
 
   return (
@@ -110,14 +116,14 @@ export function BackfillDAGsDialog({
             <label className="flex cursor-pointer items-center gap-2 self-start font-medium">
               <Checkbox
                 checked={
-                  kept.length === dags.length
+                  selected === selectable.length
                     ? true
-                    : kept.length > 0 && 'indeterminate'
+                    : selected > 0 && 'indeterminate'
                 }
-                disabled={starting}
+                disabled={starting || selectable.length === 0}
                 onCheckedChange={(checked) =>
                   keep(
-                    dags.map((dag) => dag.fileName),
+                    selectable.map((dag) => dag.fileName),
                     checked === true
                   )
                 }
@@ -141,7 +147,9 @@ export function BackfillDAGsDialog({
                   />
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <div className="flex items-baseline justify-between gap-3">
-                      <span className="truncate font-medium">{dag.name}</span>
+                      <span className="min-w-0 break-words font-medium">
+                        {dag.name}
+                      </span>
                       <span className="shrink-0 text-xs tabular-nums">
                         <DAGOutcome state={state} remoteNode={remoteNode} />
                       </span>
@@ -187,7 +195,7 @@ export function BackfillDAGsDialog({
 
 /** What a start would run for the DAG, or the backfill it started. */
 function DAGOutcome({
-  state: { plan, error, starting, backfill },
+  state: { plan, failure, starting, backfill, existing },
   remoteNode,
 }: {
   state: DAGBackfillState;
@@ -200,12 +208,12 @@ function DAGOutcome({
         to={backfillPath(backfill.id, remoteNode)}
         className="text-primary hover:underline"
       >
-        {ts('Backfill started')}
+        {existing ? ts('Backfill already running') : ts('Backfill started')}
       </Link>
     );
   }
   if (starting) return ts('Starting…');
-  if (!plan) return error ? null : ts('Planning…');
+  if (!plan) return failure ? null : ts('Planning…');
   if (plan.runs === 0) return ts('Nothing to run');
   return plan.runs === 1
     ? ts('Runs 1 slot')
@@ -214,7 +222,7 @@ function DAGOutcome({
 
 /** Why the DAG did not start, or what its plan warns of. */
 function DAGMessages({
-  state: { plan, stale, error, backfill },
+  state: { plan, stale, failure, backfill },
   shared,
 }: {
   state: DAGBackfillState;
@@ -237,9 +245,12 @@ function DAGMessages({
           {ts('The plan changed. Review it and start again.')}
         </span>
       )}
-      {error && (
+      {failure && (
         <span role="alert" className="text-xs text-destructive">
-          {error}
+          {failure.reason ??
+            (failure.request === 'plan'
+              ? ts('Failed to plan the backfill')
+              : ts('Failed to start the backfill'))}
         </span>
       )}
     </>
