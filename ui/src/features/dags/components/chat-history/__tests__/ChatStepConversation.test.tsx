@@ -1,7 +1,13 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -22,6 +28,7 @@ const api = vi.hoisted(() => ({
   mutate: vi.fn(),
   queries: [] as Array<{ path: string; config: unknown }>,
   messages: [] as unknown[],
+  isValidating: false,
 }));
 
 vi.mock('@/hooks/api', () => ({
@@ -36,6 +43,7 @@ vi.mock('@/hooks/api', () => ({
           }
         : undefined,
       isLoading: false,
+      isValidating: api.isValidating,
       mutate: api.mutate,
     };
   },
@@ -101,6 +109,7 @@ function renderConversation(dagRun: Details, onChanged = vi.fn()) {
 }
 
 beforeEach(() => {
+  api.isValidating = false;
   api.messages = [
     { role: ChatMessageRole.user, content: 'Propose a plan.' },
     { role: ChatMessageRole.assistant, content: 'reply 1' },
@@ -141,6 +150,41 @@ describe('ChatStepConversation', () => {
     expect(screen.getByText('Take plan B.')).toBeVisible();
     fireEvent.change(field, { target: { value: 'One more.' } });
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+  });
+
+  it('keeps what is written while a message is sent', async () => {
+    let deliver = (_: unknown) => {};
+    api.POST.mockReturnValue(new Promise((resolve) => (deliver = resolve)));
+    renderConversation(chatRun(chatNode(NodeStatus.Waiting)));
+    const field = screen.getByRole('textbox', { name: 'Message to plan' });
+    fireEvent.change(field, { target: { value: 'First' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    fireEvent.change(field, { target: { value: 'Second' } });
+
+    await act(async () => deliver({ data: { resumed: true } }));
+
+    expect(screen.getByText('First')).toBeVisible();
+    expect(field).toHaveValue('Second');
+  });
+
+  it('acts on a reply only after the conversation is read', () => {
+    api.isValidating = true;
+    renderConversation(chatRun(chatNode(NodeStatus.Waiting)));
+
+    expect(screen.getByRole('button', { name: 'Finish chat' })).toBeDisabled();
+  });
+
+  it('shows an image of a reply as a link', () => {
+    api.messages = [
+      { role: 'assistant', content: '![chart](https://example.com/a.png)' },
+    ];
+    renderConversation(chatRun(chatNode(NodeStatus.Waiting)));
+
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.getByRole('link', { name: 'chart' })).toHaveAttribute(
+      'href',
+      'https://example.com/a.png'
+    );
   });
 
   it('sends on Enter, but not on the Enter of an input method', async () => {

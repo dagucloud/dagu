@@ -196,7 +196,7 @@ export function StepMessagesTable(source: StepMessagesSource) {
                 <div className="flex gap-4 items-start">
                   <div className="flex-1 min-w-0">
                     {msg.content ? (
-                      <Markdown content={msg.content} />
+                      <Markdown imagesAsLinks content={msg.content} />
                     ) : msg.toolCalls && msg.toolCalls.length > 0 ? (
                       <div className="space-y-1">
                         <span className="text-xs text-purple-500 font-medium">

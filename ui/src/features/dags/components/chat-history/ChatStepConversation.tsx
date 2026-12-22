@@ -6,11 +6,17 @@ import {
   type ReactNode,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
 
-import { components, NodeStatus, Status } from '@/api/v1/schema';
+import {
+  components,
+  NodeStatus,
+  Status,
+  ChatMessageRole,
+} from '@/api/v1/schema';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
@@ -49,6 +55,8 @@ interface ChatStepConversationProps {
   onChanged?: () => void;
   /** Fills the height of the host: only the messages scroll. */
   fill?: boolean;
+  /** False while the host hides the chat, which then reads no log. */
+  shown?: boolean;
   /** What the step needs after its chat, such as its approval. */
   afterChat?: ReactNode;
 }
@@ -84,6 +92,7 @@ function StepConversation({
   node,
   onChanged,
   fill = false,
+  shown = true,
   afterChat,
 }: ChatStepConversationProps) {
   const { ts } = useI18n();
@@ -124,7 +133,7 @@ function StepConversation({
   // A turn starts and ends with a change of the step's state, which is when
   // its messages change.
   const refreshKey = [node.status, node.startedAt, node.finishedAt].join('|');
-  const { data, isLoading } = useStepMessages({
+  const { data, isLoading, isValidating } = useStepMessages({
     dagName: dagRun.name,
     dagRunId: dagRun.dagRunId,
     stepName,
@@ -135,19 +144,28 @@ function StepConversation({
     rootDagRunId: subRun ? dagRun.rootDAGRunId : undefined,
   });
   const messages = data?.messages ?? [];
-  const unkept = sent && messages.length <= sent.after ? sent : null;
   // The run details still show the step waiting just after a message is sent.
-  const starting = unkept?.refreshKey === refreshKey;
+  const starting = sent?.refreshKey === refreshKey;
   const answering = turnRuns || pending || starting;
-  const disabled = !waiting || starting || busy || !canExecute;
+  // The sent message shows until the conversation holds it.
+  const unkept =
+    sent &&
+    answering &&
+    !messages
+      .slice(sent.after)
+      .some((m) => m.role === ChatMessageRole.user && m.content === sent.text)
+      ? sent.text
+      : undefined;
+  // Accepting or answering a reply needs the current one on screen.
+  const disabled = !waiting || starting || busy || isValidating || !canExecute;
 
   // A new reply shows from its start; a turn in progress shows at the end.
   useLayoutEffect(() => {
     const box = scroller.current;
-    if (!fill || !box) return;
+    if (!fill || !shown || !box) return;
     const last = box.querySelector<HTMLElement>('[data-last-message]');
     box.scrollTop = answering || !last ? box.scrollHeight : last.offsetTop - 16;
-  }, [fill, answering, messages.length]);
+  }, [fill, shown, answering, messages.length]);
   useEffect(() => {
     const box = scroller.current;
     if (!fill || !answering || !box || !thread.current) return;
@@ -211,8 +229,9 @@ function StepConversation({
       ts('Failed to send the message')
     );
     if (!delivered) return;
-    setSent({ text: message, after: messages.length, refreshKey });
-    setMessage('');
+    setSent({ text: body.message, after: messages.length, refreshKey });
+    // The field may already hold the next message.
+    setMessage((current) => (current === body.message ? '' : current));
   };
 
   const end = () =>
@@ -239,7 +258,7 @@ function StepConversation({
 
   const typed = message.trim() !== '';
   const asks = node.step.askUser === true;
-  const next = stepsAfter(dagRun, stepName);
+  const next = useMemo(() => stepsAfter(dagRun, stepName), [dagRun, stepName]);
   let endLabel = ts('Finish chat');
   if (asks) endLabel = ts('Finish without answering');
   else if (!node.step.approval && next.length === 1)
@@ -274,9 +293,9 @@ function StepConversation({
             isLoading={isLoading}
             stepName={stepName}
             question={asks && waiting}
-            unsaved={unkept?.text}
+            unsaved={unkept}
           />
-          {answering && (
+          {answering && shown && (
             <ChatTurnProgress dagRun={dagRun} node={node} running={turnRuns} />
           )}
           {!open && (

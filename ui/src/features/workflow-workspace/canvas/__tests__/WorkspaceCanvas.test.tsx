@@ -965,15 +965,16 @@ describe('WorkspaceCanvas', () => {
       act(() => props().onStepClick?.('extract', AT));
       expect(column()).toHaveAttribute('data-tab', 'chat');
 
-      const draft = screen.getByLabelText('chat draft');
-      fireEvent.change(draft, { target: { value: 'half a reply' } });
+      fireEvent.change(screen.getByLabelText('chat draft'), {
+        target: { value: 'half a reply' },
+      });
       fireEvent.click(within(column()).getByRole('tab', { name: 'YAML' }));
       expect(column()).toHaveAttribute('data-tab', 'yaml');
       fireEvent.click(
         within(column()).getByRole('tab', { name: 'Chat: extract' })
       );
       expect(column()).toHaveAttribute('data-tab', 'chat');
-      expect(draft).toHaveValue('half a reply');
+      expect(screen.getByLabelText('chat draft')).toHaveValue('half a reply');
     });
 
     it('opens a link to the YAML panel in the YAML tab', () => {

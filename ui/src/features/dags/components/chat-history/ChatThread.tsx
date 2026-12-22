@@ -134,6 +134,7 @@ function Message({
       {content && (
         <Markdown
           content={content}
+          imagesAsLinks
           className={cn(
             'text-base',
             question && 'rounded-lg bg-warning-muted px-4 py-3 font-medium'

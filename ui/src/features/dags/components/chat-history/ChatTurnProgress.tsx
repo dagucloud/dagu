@@ -73,7 +73,7 @@ function StreamedReply({ dagRun, stepName }: TurnOutputProps) {
     dagRun,
   });
   return data?.content ? (
-    <Markdown content={data.content} className="text-base" />
+    <Markdown content={data.content} className="text-base" imagesAsLinks />
   ) : null;
 }
 

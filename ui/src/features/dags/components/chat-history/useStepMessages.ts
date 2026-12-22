@@ -73,7 +73,9 @@ export function useStepMessages({
   );
 
   // Use the appropriate query result
-  const { data, isLoading, mutate } = isSubDAGRun ? subDagQuery : regularQuery;
+  const { data, isLoading, isValidating, mutate } = isSubDAGRun
+    ? subDagQuery
+    : regularQuery;
 
   const readKey = useRef(refreshKey);
   useEffect(() => {
@@ -82,5 +84,5 @@ export function useStepMessages({
     void mutate();
   }, [refreshKey, mutate]);
 
-  return { data, isLoading };
+  return { data, isLoading, isValidating };
 }

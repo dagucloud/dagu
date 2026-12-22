@@ -911,6 +911,7 @@ export function WorkspaceCanvas({
                 node={chatNode}
                 onChanged={() => void run.refresh()}
                 fill
+                shown={chatShown}
                 afterChat={
                   getManualActionState(
                     run.details
