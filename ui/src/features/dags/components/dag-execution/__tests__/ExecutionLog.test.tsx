@@ -1085,6 +1085,29 @@ describe('log pagination controls', () => {
   });
 });
 
+describe('log download failure', () => {
+  it.each([
+    ['run', <ExecutionLog key="run" name="example" dagRunId="run" />],
+    [
+      'step',
+      <StepLog key="step" dagName="example" dagRunId="run" stepName="a" />,
+    ],
+  ])('says why the %s log was not downloaded', async (_, viewer) => {
+    vi.mocked(downloadFile).mockRejectedValue(
+      new Error('Download failed: Forbidden')
+    );
+    render(viewer, { wrapper: UserPreferencesProvider });
+
+    fireEvent.click(screen.getByTitle('Download full log'));
+
+    await vi.waitFor(() =>
+      expect(showToast).toHaveBeenCalledWith('Download failed: Forbidden', {
+        variant: 'error',
+      })
+    );
+  });
+});
+
 describe('ExecutionLog download feedback', () => {
   it.each([false, true])(
     'releases the button after the download (failure: %s)',

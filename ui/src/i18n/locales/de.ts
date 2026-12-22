@@ -331,6 +331,8 @@ export const baseGerman = {
   Apply: 'Anwenden',
   Approval: 'Freigabe',
   Approve: 'Freigeben',
+  'Approve: {step}': 'Freigeben: {step}',
+  'Approving...': 'Wird freigegeben …',
   'Approved by:': 'Freigegeben von:',
   'Are you sure you want to': 'Wirklich',
   'Are you sure you want to delete': 'Wirklich löschen:',
@@ -509,6 +511,7 @@ export const baseGerman = {
   'Copy message': 'Nachricht kopieren',
   'Copy URL': 'URL kopieren',
   'Copy value': 'Wert kopieren',
+  'Copy value for {name}': 'Wert von {name} kopieren',
   'Copy YAML': 'YAML kopieren',
   'Correlation ID': 'Korrelations-ID',
   'CPU Usage': 'CPU-Auslastung',
@@ -684,6 +687,7 @@ export const baseGerman = {
   'Double-click: Navigate to sub dagRun': 'Doppelklick: zum Unterlauf',
   Download: 'Herunterladen',
   'Download full log': 'Ganzes Protokoll herunterladen',
+  'Could not request download': 'Der Download konnte nicht angefordert werden',
   'Downstream steps keep their current status.':
     'Nachfolgende Schritte behalten ihren Status.',
   'Due now': 'Jetzt fällig',
@@ -731,6 +735,7 @@ export const baseGerman = {
     'Pfad für die neue Wiki-Seite eingeben. / trennt Verzeichnisse.',
   'Enter a search term and press Enter or click Search':
     'Suchbegriff eingeben und Enter drücken oder Suche klicken',
+  'Enter {field}': '{field} eingeben',
   'Enter a custom run ID': 'Eigene Lauf-ID eingeben',
   'Enter your license or trial key to activate Dagu features. You can obtain a key from':
     'Lizenz- oder Testschlüssel eingeben, um Dagu-Funktionen freizuschalten. Einen Schlüssel gibt es bei',
@@ -763,6 +768,8 @@ export const baseGerman = {
   Examples: 'Beispiele',
   'Execute permission is required to answer or restart this session.':
     'Zum Antworten oder Neustarten dieser Sitzung ist Ausführungsrecht nötig.',
+  'Execute permission is required to act on this approval.':
+    'Zum Bearbeiten dieser Freigabe ist Ausführungsrecht nötig.',
   'Execute permission is required to complete this task.':
     'Zum Erledigen dieser Aufgabe ist Ausführungsrecht nötig.',
   Execution: 'Ausführung',
@@ -786,6 +793,9 @@ export const baseGerman = {
   failed: 'fehlgeschlagen',
   Failed: 'Fehlgeschlagen',
   'Failed audit entries': 'Fehlgeschlagene Prüfeinträge',
+  'Failed to approve step': 'Schritt konnte nicht freigegeben werden',
+  'Failed to reject the run': 'Lauf konnte nicht abgelehnt werden',
+  'Failed to retry step': 'Schritt konnte nicht wiederholt werden',
   'Failed to load DAG run details': 'Laufdetails konnten nicht geladen werden',
   'Failed to load DAG spec:': 'DAG-Definition konnte nicht geladen werden:',
   'Failed to load data': 'Daten konnten nicht geladen werden',
@@ -1374,6 +1384,7 @@ export const baseGerman = {
   'Lifecycle handlers': 'Lebenszyklus-Handler',
   'Copy run ID': 'Lauf-ID kopieren',
   'Run ID copied to clipboard': 'Lauf-ID kopiert',
+  'Please fill in all required fields': 'Bitte alle Pflichtfelder ausfüllen',
   'Please check the following errors:': 'Bitte folgende Fehler prüfen:',
   pollers: 'Abfrager',
   Port: 'Port',
@@ -1454,6 +1465,7 @@ export const baseGerman = {
   rejected: 'abgelehnt',
   Rejected: 'Abgelehnt',
   'Rejected by:': 'Abgelehnt von:',
+  'Rejecting...': 'Wird abgelehnt …',
   'Rejection reason (optional)': 'Ablehnungsgrund (optional)',
   'Relative path without .md extension. Use / for directories.':
     'Relativer Pfad ohne .md-Endung. / trennt Verzeichnisse.',
@@ -1958,6 +1970,7 @@ export const baseGerman = {
   'Retry scope': 'Umfang der Wiederholung',
   'Retry selected': 'Gewählte wiederholen',
   'Retry step': 'Schritt wiederholen',
+  'Retry: {step}': 'Wiederholen: {step}',
   'Retry this step?': 'Diesen Schritt wiederholen?',
   'Retry unavailable while the DAG run is running.':
     'Wiederholen geht nicht, solange der Lauf läuft.',
@@ -2291,6 +2304,10 @@ export const baseGerman = {
     'Dieser Bereich nutzt den nächsten eingerichteten übergeordneten Weg.',
   'This starts a new conversation and retries this step with its original prompt. The previous conversation is retained until this DAG run is deleted. Files already changed in the workspace are not reverted.':
     'Das startet eine neue Unterhaltung und wiederholt diesen Schritt mit seinem ursprünglichen Prompt. Die vorherige Unterhaltung bleibt, bis dieser Lauf gelöscht wird. Bereits geänderte Dateien im Arbeitsbereich werden nicht zurückgesetzt.',
+  'Runs this step again, then waits for approval again.':
+    'Führt diesen Schritt erneut aus und wartet dann wieder auf Freigabe.',
+  'Runs {step} and every step that depends on it again, then waits for approval again.':
+    'Führt {step} und alle davon abhängigen Schritte erneut aus und wartet dann wieder auf Freigabe.',
   'This step and all downstream steps': 'Dieser Schritt und alle nachfolgenden',
   'This step only': 'Nur dieser Schritt',
   'This webhook currently accepts the existing token only. HMAC signing is off until you enable it.':

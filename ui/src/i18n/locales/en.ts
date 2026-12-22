@@ -321,6 +321,8 @@ export const baseEnglish = {
   Apply: 'Apply',
   Approval: 'Approval',
   Approve: 'Approve',
+  'Approve: {step}': 'Approve: {step}',
+  'Approving...': 'Approving...',
   'Approved by:': 'Approved by:',
   'Are you sure you want to': 'Are you sure you want to',
   'Are you sure you want to delete': 'Are you sure you want to delete',
@@ -495,6 +497,7 @@ export const baseEnglish = {
   'Copy message': 'Copy message',
   'Copy URL': 'Copy URL',
   'Copy value': 'Copy value',
+  'Copy value for {name}': 'Copy value for {name}',
   'Copy YAML': 'Copy YAML',
   'Correlation ID': 'Correlation ID',
   'CPU Usage': 'CPU Usage',
@@ -669,6 +672,7 @@ export const baseEnglish = {
     'Double-click: Navigate to sub dagRun',
   Download: 'Download',
   'Download full log': 'Download full log',
+  'Could not request download': 'Could not request download',
   'Downstream steps keep their current status.':
     'Downstream steps keep their current status.',
   'Due now': 'Due now',
@@ -715,6 +719,7 @@ export const baseEnglish = {
     'Enter a path for the new Wiki page. Use / for directories.',
   'Enter a search term and press Enter or click Search':
     'Enter a search term and press Enter or click Search',
+  'Enter {field}': 'Enter {field}',
   'Enter a custom run ID': 'Enter a custom run ID',
   'Enter your license or trial key to activate Dagu features. You can obtain a key from':
     'Enter your license or trial key to activate Dagu features. You can obtain a key from',
@@ -747,6 +752,8 @@ export const baseEnglish = {
   Examples: 'Examples',
   'Execute permission is required to answer or restart this session.':
     'Execute permission is required to answer or restart this session.',
+  'Execute permission is required to act on this approval.':
+    'Execute permission is required to act on this approval.',
   'Execute permission is required to complete this task.':
     'Execute permission is required to complete this task.',
   Execution: 'Execution',
@@ -770,6 +777,9 @@ export const baseEnglish = {
   failed: 'failed',
   Failed: 'Failed',
   'Failed audit entries': 'Failed audit entries',
+  'Failed to approve step': 'Failed to approve step',
+  'Failed to reject the run': 'Failed to reject the run',
+  'Failed to retry step': 'Failed to retry step',
   'Failed to load DAG run details': 'Failed to load DAG run details',
   'Failed to load DAG spec:': 'Failed to load DAG spec:',
   'Failed to load data': 'Failed to load data',
@@ -1341,6 +1351,7 @@ export const baseEnglish = {
   'Lifecycle handlers': 'Lifecycle handlers',
   'Copy run ID': 'Copy run ID',
   'Run ID copied to clipboard': 'Run ID copied to clipboard',
+  'Please fill in all required fields': 'Please fill in all required fields',
   'Please check the following errors:': 'Please check the following errors:',
   pollers: 'pollers',
   Port: 'Port',
@@ -1418,6 +1429,7 @@ export const baseEnglish = {
   rejected: 'rejected',
   Rejected: 'Rejected',
   'Rejected by:': 'Rejected by:',
+  'Rejecting...': 'Rejecting...',
   'Rejection reason (optional)': 'Rejection reason (optional)',
   'Relative path without .md extension. Use / for directories.':
     'Relative path without .md extension. Use / for directories.',
@@ -1929,6 +1941,7 @@ export const baseEnglish = {
   'Retry scope': 'Retry scope',
   'Retry selected': 'Retry selected',
   'Retry step': 'Retry step',
+  'Retry: {step}': 'Retry: {step}',
   'Retry this step?': 'Retry this step?',
   'Retry unavailable while the DAG run is running.':
     'Retry unavailable while the DAG run is running.',
@@ -2259,6 +2272,10 @@ export const baseEnglish = {
     'This scope uses the next configured parent route.',
   'This starts a new conversation and retries this step with its original prompt. The previous conversation is retained until this DAG run is deleted. Files already changed in the workspace are not reverted.':
     'This starts a new conversation and retries this step with its original prompt. The previous conversation is retained until this DAG run is deleted. Files already changed in the workspace are not reverted.',
+  'Runs this step again, then waits for approval again.':
+    'Runs this step again, then waits for approval again.',
+  'Runs {step} and every step that depends on it again, then waits for approval again.':
+    'Runs {step} and every step that depends on it again, then waits for approval again.',
   'This step and all downstream steps': 'This step and all downstream steps',
   'This step only': 'This step only',
   'This webhook currently accepts the existing token only. HMAC signing is off until you enable it.':

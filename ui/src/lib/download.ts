@@ -67,7 +67,10 @@ export async function downloadFile(
   }
   const response = await fetch(url, { headers: getSessionHeaders() });
   if (!response.ok) {
-    throw new Error(`Download failed: ${response.statusText}`);
+    // HTTP/2 has no status text.
+    throw new Error(
+      `Download failed: ${response.statusText || response.status}`
+    );
   }
   const blob = await response.blob();
   const filename =

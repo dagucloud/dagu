@@ -325,6 +325,8 @@ export const baseJapanese = {
   Apply: '適用',
   Approval: '承認',
   Approve: '承認',
+  'Approve: {step}': '承認: {step}',
+  'Approving...': '承認中...',
   'Approved by:': '承認者:',
   'Are you sure you want to': '実行してもよろしいですか?',
   'Are you sure you want to delete': '削除してもよろしいですか:',
@@ -503,6 +505,7 @@ export const baseJapanese = {
   'Copy message': 'メッセージをコピー',
   'Copy URL': 'URL をコピー',
   'Copy value': '値をコピー',
+  'Copy value for {name}': '{name} の値をコピー',
   'Copy YAML': 'YAML をコピー',
   'Correlation ID': '相関 ID',
   'CPU Usage': 'CPU 使用率',
@@ -677,6 +680,7 @@ export const baseJapanese = {
   'Double-click: Navigate to sub dagRun': 'ダブルクリック：サブ dagRun に移動',
   Download: 'ダウンロード',
   'Download full log': '完全なログをダウンロード',
+  'Could not request download': 'ダウンロードを要求できませんでした',
   'Downstream steps keep their current status.':
     '下流のステップは現在のステータスを保持します。',
   'Due now': '現在期限切れ',
@@ -724,6 +728,7 @@ export const baseJapanese = {
     '新しい Wiki ページのパスを入力してください。ディレクトリには / を使用します。',
   'Enter a search term and press Enter or click Search':
     '検索語を入力し、Enter キーを押すか、検索をクリックしてください',
+  'Enter {field}': '{field} を入力',
   'Enter a custom run ID': 'カスタム実行 ID を入力',
   'Enter your license or trial key to activate Dagu features. You can obtain a key from':
     'Dagu の機能を有効にするには、ライセンスキーまたはトライアルキーを入力してください。キーは以下から取得できます：',
@@ -756,6 +761,8 @@ export const baseJapanese = {
   Examples: '例',
   'Execute permission is required to answer or restart this session.':
     'このセッションに回答したり再起動したりするには、実行権限が必要です。',
+  'Execute permission is required to act on this approval.':
+    'この承認を処理するには、実行権限が必要です。',
   'Execute permission is required to complete this task.':
     'このタスクを完了するには、実行権限が必要です。',
   Execution: '実行',
@@ -779,6 +786,9 @@ export const baseJapanese = {
   failed: '失敗',
   Failed: '失敗',
   'Failed audit entries': '失敗した監査エントリ',
+  'Failed to approve step': 'ステップを承認できませんでした',
+  'Failed to reject the run': '実行を却下できませんでした',
+  'Failed to retry step': 'ステップを再試行できませんでした',
   'Failed to load DAG run details': 'DAG 実行の詳細を読み込めませんでした',
   'Failed to load DAG spec:': 'DAG 仕様の読み込みに失敗しました：',
   'Failed to load data': 'データの読み込みに失敗しました',
@@ -1359,6 +1369,7 @@ export const baseJapanese = {
   'Lifecycle handlers': 'ライフサイクルハンドラー',
   'Copy run ID': '実行 ID をコピー',
   'Run ID copied to clipboard': '実行 ID をクリップボードにコピーしました',
+  'Please fill in all required fields': '必須項目をすべて入力してください',
   'Please check the following errors:': '以下のエラーを確認してください：',
   pollers: 'ポーラー',
   Port: 'ポート',
@@ -1436,6 +1447,7 @@ export const baseJapanese = {
   rejected: '却下',
   Rejected: '却下',
   'Rejected by:': '却下者:',
+  'Rejecting...': '却下中...',
   'Rejection reason (optional)': '却下理由（任意）',
   'Relative path without .md extension. Use / for directories.':
     '.md 拡張子なしの相対パス。ディレクトリには / を使用します。',
@@ -1950,6 +1962,7 @@ export const baseJapanese = {
   'Retry scope': '再試行範囲',
   'Retry selected': '選択項目を再試行',
   'Retry step': 'ステップを再試行',
+  'Retry: {step}': '再試行: {step}',
   'Retry this step?': 'このステップを再試行しますか？',
   'Retry unavailable while the DAG run is running.':
     'DAG 実行が実行中のため再試行できません。',
@@ -2285,6 +2298,10 @@ export const baseJapanese = {
     'このスコープは、次に設定された親ルートを使用します。',
   'This starts a new conversation and retries this step with its original prompt. The previous conversation is retained until this DAG run is deleted. Files already changed in the workspace are not reverted.':
     '新しい会話を開始し、元のプロンプトでこのステップを再試行します。以前の会話は、この DAG の実行が削除されるまで保持されます。ワークスペースで既に変更されたファイルは元に戻されません。',
+  'Runs this step again, then waits for approval again.':
+    'このステップをもう一度実行し、再び承認を待ちます。',
+  'Runs {step} and every step that depends on it again, then waits for approval again.':
+    '{step} と、それに依存するすべてのステップをもう一度実行し、再び承認を待ちます。',
   'This step and all downstream steps': 'このステップとすべての下流ステップ',
   'This step only': 'このステップのみ',
   'This webhook currently accepts the existing token only. HMAC signing is off until you enable it.':
