@@ -276,7 +276,7 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 	}
 	for _, key := range sortedKeys(src.raw) {
 		if !slices.Contains(agentRunWithKeys, key) {
-			add(unknownEntryKey(src.field(key), key, agentRunWithKeys))
+			add(unknownStepKey(within(ctx.location)(src.label), src.label+"."+key, key, nil, agentRunWithKeys))
 		}
 	}
 

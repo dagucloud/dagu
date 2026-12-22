@@ -15,6 +15,7 @@ import (
 	"strings"
 	gotemplate "text/template"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/templatefuncs"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -529,15 +530,13 @@ func isBuiltinStepTypeName(name string) bool {
 	return ok || registry.IsExecutorRegistered(name)
 }
 
-func validateCustomStepInput(stepTypeName string, schema *jsonschema.Resolved, fieldName string, input map[string]any) (map[string]any, error) {
+// validateCustomStepInput returns input with the defaults of schema, or the
+// error of input under schema.
+func validateCustomStepInput(stepTypeName string, schema *jsonschema.Resolved, input map[string]any) (map[string]any, error) {
 	working := make(map[string]any, len(input))
 	maps.Copy(working, input)
 	if err := schema.ApplyDefaults(&working); err != nil {
-		return nil, ir.NewValidationError(
-			fieldName,
-			input,
-			fmt.Errorf("failed to apply %q input defaults: %w", stepTypeName, err),
-		)
+		return nil, fmt.Errorf("failed to apply %q input defaults: %w", stepTypeName, err)
 	}
 	if err := schema.Validate(working); err != nil {
 		if runtimeInput, ok := customStepRuntimeValidationInput(schema.Schema(), working); ok {
@@ -545,13 +544,25 @@ func validateCustomStepInput(stepTypeName string, schema *jsonschema.Resolved, f
 				return working, nil
 			}
 		}
-		return nil, ir.NewValidationError(
-			fieldName,
-			input,
-			fmt.Errorf("invalid %q input: %w", stepTypeName, err),
-		)
+		return nil, suggestInputKey(fmt.Errorf("invalid %q input: %w", stepTypeName, err), schema.Schema(), input)
 	}
 	return working, nil
+}
+
+// suggestInputKey returns err, the error of input under schema, followed by
+// the property that a key of input may mean. Only a schema that rejects
+// every key it does not define gets a suggestion.
+func suggestInputKey(err error, schema *jsonschema.Schema, input map[string]any) error {
+	if schema.AdditionalProperties == nil || schemaAdmitsAdditionalProperties(schema) || len(schema.PatternProperties) > 0 {
+		return err
+	}
+	known := sortedKeys(schema.Properties)
+	for _, key := range sortedKeys(input) {
+		if !slices.Contains(known, key) && stringutil.Closest(key, known) != "" {
+			return suggest(err, key, known)
+		}
+	}
+	return err
 }
 
 func customStepRuntimeValidationInput(root *jsonschema.Schema, input map[string]any) (map[string]any, bool) {
@@ -950,9 +961,10 @@ func buildCustomStepFromSpecWithStack(
 	if config := callSite.executorConfig(); config != nil {
 		input = cloneMap(config)
 	}
-	validatedInput, err := validateCustomStepInput(customType.Name, customType.InputSchema, callSite.executorConfigFieldName(), input)
+	validatedInput, err := validateCustomStepInput(customType.Name, customType.InputSchema, input)
 	if err != nil {
-		return nil, err
+		field := callSite.executorConfigFieldName()
+		return nil, atLocation(within(ctx.location)(field), field, input, err)
 	}
 
 	rendered, err := renderCustomStepTemplate(customType.Name, customType.Template, validatedInput)
@@ -967,12 +979,12 @@ func buildCustomStepFromSpecWithStack(
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", customDefinitionErrorContext(customType), err)
 	}
-	normalizedRaw, err := normalizeStepExecutionRaw(mergedRaw, ctx.customStepTypes)
+	normalizedRaw, err := normalizeStepExecutionRaw(mergedRaw, ctx.customStepTypes, ctx.location)
 	if err != nil {
 		return nil, fmt.Errorf("%s: failed to normalize expanded template: %w", customDefinitionErrorContext(customType), err)
 	}
 
-	expandedSpec, err := decodeStep(normalizedRaw, stepLocation(normalizedRaw, 0))
+	expandedSpec, err := decodeStep(normalizedRaw, ctx.location)
 	if err != nil {
 		return nil, fmt.Errorf("%s: failed to decode expanded template: %w", customDefinitionErrorContext(customType), err)
 	}
