@@ -63,10 +63,8 @@ func loadToolDAG(ctx context.Context, dagName string) (dag *ir.DAG, local bool, 
 
 	// A local DAG defined in the same file (using --- separator) wins. This
 	// follows the same pattern as SubDAGExecutor.NewSubDAGExecutor().
-	if rCtx.DAG != nil && rCtx.DAG.LocalDAGs != nil {
-		if localDAG, ok := rCtx.DAG.LocalDAGs[dagName]; ok {
-			return localDAG, true, nil
-		}
+	if localDAG, ok := rCtx.DAG.LocalDAG(dagName); ok {
+		return localDAG, true, nil
 	}
 
 	if rCtx.DAGLoader == nil {

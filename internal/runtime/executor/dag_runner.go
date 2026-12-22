@@ -80,32 +80,27 @@ func NewSubDAGExecutor(ctx context.Context, childName string) (*SubDAGExecutor, 
 	rCtx := runctx.GetContext(ctx)
 
 	// First, check if it's a local DAG in the parent
-	if rCtx.DAG != nil && rCtx.DAG.LocalDAGs != nil {
-		if localDAG, ok := rCtx.DAG.LocalDAGs[childName]; ok {
-			// Collect extra docs from other local DAGs
-			var extraDocs [][]byte
-			for _, otherDAG := range rCtx.DAG.LocalDAGs {
-				if otherDAG.Name != childName {
-					extraDocs = append(extraDocs, otherDAG.YamlData)
-				}
+	if dag, ok := rCtx.DAG.LocalDAG(childName); ok {
+		// Collect extra docs from other local DAGs
+		var extraDocs [][]byte
+		for _, otherDAG := range rCtx.DAG.LocalDAGs {
+			if otherDAG.Name != childName {
+				extraDocs = append(extraDocs, otherDAG.YamlData)
 			}
-
-			// Create a temporary file for the local DAG
-			tempFile, err := fileutil.CreateTempDAGFile("local-dags", childName, localDAG.YamlData, extraDocs...)
-			if err != nil {
-				return nil, fmt.Errorf("failed to create temp file for local DAG: %w", err)
-			}
-
-			// Clone the DAG and set the location to the temporary file
-			dag := localDAG.Clone()
-			dag.Location = tempFile
-
-			executor := newSubDAGExecutor(ctx, rCtx, dag, tempFile)
-			if seed, ok := workspaceSeedFromContext(ctx); ok {
-				executor.SetWorkspaceSeed(seed)
-			}
-			return executor, nil
 		}
+
+		// Create a temporary file for the local DAG
+		tempFile, err := fileutil.CreateTempDAGFile("local-dags", childName, dag.YamlData, extraDocs...)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create temp file for local DAG: %w", err)
+		}
+		dag.Location = tempFile
+
+		executor := newSubDAGExecutor(ctx, rCtx, dag, tempFile)
+		if seed, ok := workspaceSeedFromContext(ctx); ok {
+			executor.SetWorkspaceSeed(seed)
+		}
+		return executor, nil
 	}
 
 	// Load the named DAG when no inline definition matched.

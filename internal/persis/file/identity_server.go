@@ -6,9 +6,12 @@ package file
 import (
 	"context"
 
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 )
 
 // IdentityServer returns what the issuer and the subjects of the server's
@@ -37,6 +40,45 @@ func (s *ServerStores) IdentityMinter() (*identity.Minter, error) {
 		return nil, err
 	}
 	return identity.NewMinter(s.IdentityKeyStore(), server), nil
+}
+
+// IdentitySigner returns the signer of the identity tokens of the namespace's
+// runs, those of library DAGs for the stores of the library.
+func (s *NamespaceStores) IdentitySigner() *identity.Signer {
+	return s.server.identitySigner(s.dags.namespace, s.Paths.DAGsDir, s.DAGRunRepository)
+}
+
+// IdentitySigner returns the signer of the identity tokens of the runs in
+// runs, whose DAGs are in the configured DAG directory, while namespaces are
+// off.
+func (s *ServerStores) IdentitySigner(runs *persis.DAGRunRepository) *identity.Signer {
+	return s.identitySigner("", s.cfg.Paths.DAGsDir, runs)
+}
+
+func (s *ServerStores) identitySigner(namespaceName, dagsDir string, runs *persis.DAGRunRepository) *identity.Signer {
+	return &identity.Signer{
+		Namespace:  namespaceName,
+		DAGsDir:    dagsDir,
+		LibraryDir: s.cfg.Paths.AltDAGsDir,
+		Minter:     s.IdentityMinter,
+		Connection: func(ctx context.Context, key connection.Key) (*connection.Connection, error) {
+			if !s.cfg.ConnectionsEnabled {
+				return nil, connection.ErrDisabled
+			}
+			store, err := s.ConnectionStore()
+			if err != nil {
+				return nil, err
+			}
+			return store.Get(ctx, key)
+		},
+		ReadDAG: func(ctx context.Context, run ir.DAGRunRef) (*ir.DAG, error) {
+			attempt, err := runs.FindAttempt(ctx, run)
+			if err != nil {
+				return nil, err
+			}
+			return attempt.ReadDAG(ctx)
+		},
+	}
 }
 
 // IdentityProber returns what tests an identity with the tokens of
