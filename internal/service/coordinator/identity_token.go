@@ -49,7 +49,7 @@ func (cli *clientImpl) MintIdentityToken(ctx context.Context, owner serviceregis
 	err := cli.callOwnerOrAny(ctx, owner, "identity token", func(ctx context.Context, member serviceregistry.HostInfo, client *client) error {
 		var err error
 		resp, err = client.client.MintIdentityToken(ctx, req)
-		if err == nil && resp.GetToken() == "" {
+		if err == nil && !req.GetCheckOnly() && resp.GetToken() == "" {
 			return fmt.Errorf("coordinator %s returned an empty identity token response", member.ID)
 		}
 		return err
