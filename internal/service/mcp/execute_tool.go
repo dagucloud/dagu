@@ -446,7 +446,8 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 		output["retryPlan"] = retryPlan
 		message = "Dagu execute action completed. Retry preview only."
 	}
-	if decision || (input.Action == executeActionRetry && input.StepName != "") {
+	restore := input.Action == executeActionRestore
+	if decision || restore || (input.Action == executeActionRetry && input.StepName != "") {
 		output["stepName"] = input.StepName
 		if input.SubDAGRunID != "" {
 			output["subDAGRunId"] = input.SubDAGRunID
@@ -455,12 +456,8 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 	if decision {
 		message = stepDecisionMessage(input)
 	}
-	if input.Action == executeActionRestore {
-		output["stepName"] = input.StepName
+	if restore {
 		output["resumed"] = resumed
-		if input.SubDAGRunID != "" {
-			output["subDAGRunId"] = input.SubDAGRunID
-		}
 		message = "Dagu restored step " + input.StepName + "."
 	}
 	if input.Name != "" && dagRunID != "" {

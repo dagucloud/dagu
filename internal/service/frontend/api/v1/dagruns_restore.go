@@ -6,6 +6,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"reflect"
@@ -27,6 +28,17 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
+)
+
+const (
+	// maxRestoreReasonRunes bounds the reason stored in run history and audit.
+	maxRestoreReasonRunes = 2048
+	// restoreResumeTimeout leaves time for rollback, the status probe, and
+	// the response after a resume request.
+	restoreResumeTimeout = 40 * time.Second
+	// restoreStatusProbeTimeout bounds the read that tells whether a failed
+	// resume left the root stopped.
+	restoreStatusProbeTimeout = 5 * time.Second
 )
 
 func (a *API) RestoreDAGRunStep(ctx context.Context, req api.RestoreDAGRunStepRequestObject) (api.RestoreDAGRunStepResponseObject, error) {
@@ -63,15 +75,14 @@ func (a *API) restoreStep(ctx context.Context, root ir.DAGRunRef, childID, stepN
 		return result, restoreInputError("rootAttemptId applies to child runs")
 	}
 	reason := strings.TrimSpace(body.Reason)
-	if reason == "" || utf8.RuneCountInString(reason) > 2048 || strings.ContainsRune(reason, 0) {
-		return result, restoreInputError("reason must contain between 1 and 2048 characters and cannot contain NUL")
+	if reason == "" || utf8.RuneCountInString(reason) > maxRestoreReasonRunes || strings.ContainsRune(reason, 0) {
+		return result, restoreInputError(fmt.Sprintf("reason must contain between 1 and %d characters and cannot contain NUL", maxRestoreReasonRunes))
 	}
 
 	resume := body.Resume != nil && *body.Resume
 	if resume {
-		// Reserve time for rollback, the status probe and the response.
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 40*time.Second)
+		ctx, cancel = context.WithTimeout(ctx, restoreResumeTimeout)
 		defer cancel()
 	}
 	replacesOutputs := body.Stdout != nil || (body.Outputs != nil && len(*body.Outputs) != 0)
@@ -93,11 +104,11 @@ func (a *API) restoreStep(ctx context.Context, root ir.DAGRunRef, childID, stepN
 	// MCP calls this handler directly, without REST's strict middleware.
 	if subject, ok := a.externalSubject(ctx); ok {
 		resource := externalWorkflow(ctx, root.Name, root.ID)
-		if err := a.externalAuthz.Check(ctx, subject, extauthz.ActionRunsUpdate, resource); err != nil {
+		if err := a.checkExternal(ctx, subject, extauthz.ActionRunsUpdate, resource); err != nil {
 			return result, externalCheckError(err)
 		}
 		if resume {
-			if err := a.externalAuthz.Check(ctx, subject, extauthz.ActionRunsRetry, resource); err != nil {
+			if err := a.checkExternal(ctx, subject, extauthz.ActionRunsRetry, resource); err != nil {
 				return result, externalCheckError(err)
 			}
 		}
@@ -341,10 +352,17 @@ func validateRestoreCheckpoint(status *ir.DAGRunStatus, attemptID string, allowA
 	if allowAdmittedResume && status.Status == ir.Queued && status.Resume && status.RestorationPending && status.ResumeAdmission != nil {
 		return nil
 	}
-	if !status.Status.IsTerminal() || status.FinishedAt == "" || status.AwaitsAutoRetry() {
+	if !status.Status.IsTerminal() || status.FinishedAt == "" || awaitsScheduledRetry(status) {
 		return restoreConflict("DAG-run must be stopped with no automatic retry pending")
 	}
 	return nil
+}
+
+// awaitsScheduledRetry reports whether the scheduler will still retry the
+// run. It retries only root runs that allow retries, so a child's own retry
+// policy does not block restoring it.
+func awaitsScheduledRetry(status *ir.DAGRunStatus) bool {
+	return status.Parent.Zero() && !status.RetryDisabled && status.AwaitsAutoRetry()
 }
 
 func (a *API) validateRestoreAncestors(ctx context.Context, root *ir.DAGRunStatus, path dagrun.RetryPath, resume, replacesOutputs bool) error {
@@ -411,7 +429,7 @@ func (a *API) restoreRootStillStopped(ctx context.Context, checkpoint *ir.DAGRun
 	if !checkpoint.Status.IsTerminal() {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), restoreStatusProbeTimeout)
 	defer cancel()
 	attempt, err := a.dagRunRepository.FindAttempt(ctx, checkpoint.DAGRun())
 	if err != nil || attempt.ID() != checkpoint.AttemptID {
