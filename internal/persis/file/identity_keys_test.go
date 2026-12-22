@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/identitytest"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 )
@@ -46,9 +47,8 @@ func TestIdentityKeyStoreWrongEncryptionKey(t *testing.T) {
 			PublicURL:     "https://dagu.example.com",
 		}
 		_, err := identity.NewMinter(openIdentityKeys(dataDir), server).Mint(ctx, identity.MintRequest{
-			Audience: "sts.amazonaws.com",
-			Scope:    identity.ScopeDAG,
-			DAG:      identity.DAGRef{Source: identity.DAGSourceFile, Path: "daily"},
+			Target: ir.IdentityTarget{Provider: ir.IdentityProviderOIDC, Audience: "https://api.example"},
+			DAG:    identity.DAGRef{Source: identity.DAGSourceFile, Path: "daily"},
 		})
 		return err
 	}
