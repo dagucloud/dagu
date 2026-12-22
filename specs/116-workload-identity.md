@@ -288,8 +288,8 @@ two exceptions, `AWS_CONFIG_FILE` and the endpoint variables.
 | --- | --- | --- |
 | `aws` | `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_ROLE_ARN`, `AWS_ROLE_SESSION_NAME`, `AWS_SHARED_CREDENTIALS_FILE`; `AWS_REGION` and `AWS_DEFAULT_REGION` with `region` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_PROFILE`, and the older names `AWS_ACCESS_KEY`, `AWS_SECRET_KEY`, `AWS_DEFAULT_PROFILE`; `AWS_BEARER_TOKEN_BEDROCK` |
 | `gcp` | `GOOGLE_APPLICATION_CREDENTIALS`, `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`; `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE` and `CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT`, both empty; `GOOGLE_CLOUD_PROJECT` and `CLOUDSDK_CORE_PROJECT` with `project` | `CLOUDSDK_AUTH_ACCESS_TOKEN` |
-| `azure` | `AZURE_FEDERATED_TOKEN_FILE`, `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_CONFIG_DIR`; `AZURE_AUTHORITY_HOST` with `authority_host` | `AZURE_CLIENT_SECRET`, `AZURE_CLIENT_CERTIFICATE_PATH`, `AZURE_USERNAME`, `AZURE_PASSWORD`, `AZURE_TOKEN_CREDENTIALS`; `AZURE_AUTHORITY_HOST` without `authority_host` |
-| `vault` | `VAULT_ADDR`, `VAULT_TOKEN`; `VAULT_NAMESPACE` with `vault_namespace`, `VAULT_CACERT` with `ca_cert` | `VAULT_AGENT_ADDR`, `VAULT_SKIP_VERIFY`; `VAULT_NAMESPACE` without `vault_namespace` |
+| `azure` | `AZURE_FEDERATED_TOKEN_FILE`, `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_CONFIG_DIR`; `AZURE_AUTHORITY_HOST` with `authorityHost` | `AZURE_CLIENT_SECRET`, `AZURE_CLIENT_CERTIFICATE_PATH`, `AZURE_USERNAME`, `AZURE_PASSWORD`, `AZURE_TOKEN_CREDENTIALS`; `AZURE_AUTHORITY_HOST` without `authorityHost` |
+| `vault` | `VAULT_ADDR`, `VAULT_TOKEN`; `VAULT_NAMESPACE` with `vaultNamespace`, `VAULT_CACERT` with `caCert` | `VAULT_AGENT_ADDR`, `VAULT_SKIP_VERIFY`; `VAULT_NAMESPACE` without `vaultNamespace` |
 | `oidc` | `DAG_RUN_IDENTITY_TOKEN_FILE` | None |
 
 #### AWS
@@ -315,7 +315,7 @@ two exceptions, `AWS_CONFIG_FILE` and the endpoint variables.
 - Both credential variables name one external account credential file. It
   names the pool provider, Google's token service, and the token file, and
   holds no token.
-- With `service_account`, the file also names the service account to
+- With `serviceAccount`, the file also names the service account to
   impersonate.
 - An empty variable overrides the same setting in the gcloud config of the
   Dagu user. Otherwise a token file or an account to impersonate there would
@@ -338,7 +338,7 @@ two exceptions, `AWS_CONFIG_FILE` and the endpoint variables.
   role of the login. Other Vault settings, such as a proxy or a client
   certificate, come from the environment of the Dagu process.
 - The login always verifies the server's certificate, whatever
-  `VAULT_SKIP_VERIFY` says. A server with a private authority needs `ca_cert`,
+  `VAULT_SKIP_VERIFY` says. A server with a private authority needs `caCert`,
   or that authority among those that the Dagu process trusts. The
   certificate must match the host of `address`, or the name in the Dagu
   process's `VAULT_TLS_SERVER_NAME` when that is set.
