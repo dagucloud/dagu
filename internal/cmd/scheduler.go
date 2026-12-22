@@ -380,6 +380,7 @@ func runScheduler(ctx *Context, _ []string) error {
 	schedulerCtx := ctx.WithEventSource(eventstore.SourceServiceScheduler)
 	namespaces := ctx.newNamespaceStoreCache()
 	startBrowserReaper(schedulerCtx, ctx.Config.Paths.DataDir, runRepositoryOf(ctx.Persistence.DAGRunRepository, namespaces))
+	sweepAgentTurns(schedulerCtx, ctx.Config.Paths.DataDir)
 	scheduler, err := newScheduler(schedulerCtx, deps, namespaces)
 	if err != nil {
 		return fmt.Errorf("failed to initialize scheduler: %w", err)

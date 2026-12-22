@@ -192,6 +192,7 @@ func runWorker(ctx *Context, _ []string) error {
 	// Run status lives with the coordinator, so the worker closes waiting
 	// browsers by deadline and owner liveness only.
 	startBrowserReaper(ctx, ctx.Config.Paths.DataDir, nil)
+	sweepAgentTurns(ctx, ctx.Config.Paths.DataDir)
 
 	// Start the worker in a goroutine to allow for graceful shutdown. It gets
 	// the parent context because canceling it would cancel running tasks

@@ -91,6 +91,62 @@ steps:
 	expectNoConversationState(t, env)
 }
 
+// The process of a run that is killed during its turns leaves their files
+// where the CLI reads them, in ~/.claude and in the private folder of an
+// attempt. The next dagu start on the host removes them.
+func TestKilledTurnFiles(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	env := agentEnv(t, dagu)
+	own, attempt := t.TempDir(), t.TempDir()
+	dagu.WriteFile(agentFile, fmt.Sprintf(`name: %s
+type: graph
+working_dir: .
+labels: [workspace=ops]
+llm: { connection: anthropic-main, model: claude-sonnet-4-6 }
+steps:
+  - id: own
+    action: harness.run
+    env: { MARK_DIR: %q }
+    with: { provider: claude, prompt: hang, chat: true }
+  - id: attempt
+    action: agent.run
+    env: { MARK_DIR: %q }
+    with: { provider: claude, prompt: hang, chat: true }
+`, agentDAG, filepath.ToSlash(own), filepath.ToSlash(attempt)))
+	dagu.WriteFile("next.yaml", "steps:\n  - run: echo next\n")
+	transcripts := func() []string {
+		var paths []string
+		for _, pattern := range []string{
+			filepath.Join(envValue(env, "HOME"), ".claude", "projects", "*", "*.jsonl"),
+			filepath.Join(envValue(env, "TMPDIR"), "*", "projects", "*", "*.jsonl"),
+		} {
+			found, err := filepath.Glob(pattern)
+			require.NoError(t, err)
+			paths = append(paths, found...)
+		}
+		return paths
+	}
+
+	run := dagu.StartWithEnv(env, "start", agentFile)
+	waitForFile(t, filepath.Join(own, "hanging"))
+	waitForFile(t, filepath.Join(attempt, "hanging"))
+	run.Kill()
+	require.Len(t, transcripts(), 2)
+
+	// The CLIs end shortly after the process of their run. A start before
+	// that leaves their files to the next one.
+	deadline := time.Now().Add(harness.WaitTimeout(t))
+	for {
+		dagu.RunWithEnv(env, "start", "next.yaml").ExpectExitCode(0)
+		if len(transcripts()) == 0 || time.Now().After(deadline) {
+			break
+		}
+	}
+	expectNoConversationState(t, env)
+}
+
 // Steps that name a conversation continue it: a harness.run step after the
 // agent.run chat step plan, and an agent.run step of a child DAG-run, resume
 // the session of claude with the transcript of the turns before, so the
