@@ -195,12 +195,12 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 	var resourceService *resource.Service
 	var cloudReporter *cloudreport.Reporter
 	stopCloudAccess := func() {}
-	stopIdentityPublisher := func() {}
+	stopIdentityUploader := func() {}
 	waitCloudAudit := func() {}
 	defer func() {
 		stop()
 		stopCloudAccess()
-		stopIdentityPublisher()
+		stopIdentityUploader()
 		if cloudReporter != nil {
 			cloudReporter.Stop()
 		}
@@ -260,6 +260,10 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 	cloudAccess := newCloudAccess(serviceCtx)
 	if cloudAccess != nil {
 		serverOpts = append(serverOpts, frontend.WithAPIOption(apiv1.WithCloudAccess(cloudAccess)))
+	}
+	identityUploader := newIdentityUploader(serviceCtx, stores.Audit)
+	if identityUploader != nil {
+		serverOpts = append(serverOpts, frontend.WithAPIOption(apiv1.WithCloudIdentity(identityUploader)))
 	}
 	serverOpts = append(serverOpts, ctx.instance.apiOption())
 	printBanner := printStartupBanner(serviceCtx, stores.AuthSetupRequired)
@@ -328,7 +332,7 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 		cloudreport.Audit{Level: ctx.Config.Cloud.Audit, Backlog: auditShipper}, namespaces)
 	waitCloudAudit = watchCloudAudit(signalCtx, webStopped, auditShipper, ctx.Config.Cloud.AuditDrainTimeout)
 	stopCloudAccess = startCloudAccess(serviceCtx, cloudAccess, server)
-	stopIdentityPublisher = startIdentityPublisher(serviceCtx, stores.Audit)
+	stopIdentityUploader = startIdentityUploader(serviceCtx, identityUploader)
 
 	// The listeners close under the start lock.
 	err = restartExit(server.Serve(profile.webContext(serviceCtx, serviceStopTimeout)))

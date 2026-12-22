@@ -100,21 +100,21 @@ func newServer(t *testing.T) *server {
 	return s
 }
 
-// start runs a publisher, as a start of the server does, and waits until it
+// start runs an uploader, as a start of the server does, and waits until it
 // has nothing left to do for now.
-func (s *server) start() (publisher *cloudidentity.Publisher, stop func()) {
+func (s *server) start() (uploader *cloudidentity.Uploader, stop func()) {
 	ctx, cancel := context.WithCancel(logger.WithLogger(s.t.Context(),
 		logger.NewLogger(logger.WithQuiet(), logger.WithFormat("text"), logger.WithWriter(s.log))))
-	publisher = cloudidentity.New(cloudidentity.Config{
+	uploader = cloudidentity.New(cloudidentity.Config{
 		Keys: s.keys, Issuer: issuer, Cloud: s.cloud, State: s.state, Audit: s.audit,
 	})
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		publisher.Run(ctx)
+		uploader.Run(ctx)
 	}()
 	synctest.Wait()
-	return publisher, func() {
+	return uploader, func() {
 		cancel()
 		<-done
 	}
@@ -140,13 +140,6 @@ func activateNext(set identity.KeySet) (identity.KeySet, error) {
 	return set.ActivateNext(time.Now(), 0)
 }
 
-func status(t *testing.T, publisher *cloudidentity.Publisher) cloudidentity.Status {
-	t.Helper()
-	got, err := publisher.Status(t.Context())
-	require.NoError(t, err)
-	return got
-}
-
 // A start uploads the keys only when they are not those that Dagu Cloud last
 // acknowledged for the license.
 func TestUploadAtStart(t *testing.T) {
@@ -154,10 +147,10 @@ func TestUploadAtStart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newServer(t)
 		started := time.Now().UTC()
-		publisher, stop := s.start()
+		uploader, stop := s.start()
 		require.Len(t, s.cloud.uploads, 1)
 		assert.Len(t, s.cloud.uploads[0].keys, 1)
-		assert.Equal(t, cloudidentity.Status{Hosted: true, AcknowledgedAt: started}, status(t, publisher))
+		assert.Equal(t, cloudidentity.Status{Hosted: true, AcknowledgedAt: started}, uploader.Status(t.Context()))
 		time.Sleep(24 * time.Hour)
 		stop()
 
@@ -166,10 +159,10 @@ func TestUploadAtStart(t *testing.T) {
 		assert.Len(t, s.cloud.uploads, 1, "the keys are unchanged")
 
 		keys := s.rotate(addNext)
-		publisher, stop = s.start()
+		uploader, stop = s.start()
 		require.Len(t, s.cloud.uploads, 2)
 		assert.Equal(t, keys, s.cloud.uploads[1].keys)
-		assert.False(t, status(t, publisher).AcknowledgedAt.IsZero())
+		assert.False(t, uploader.Status(t.Context()).AcknowledgedAt.IsZero())
 		stop()
 
 		s.cloud.license = "lic-2"
@@ -186,14 +179,14 @@ func TestUploadBeforeFirstToken(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newServer(t)
 		s.keys = &identitytest.KeyStore{}
-		publisher, stop := s.start()
+		uploader, stop := s.start()
 		defer stop()
 		assert.Empty(t, s.cloud.uploads)
 		_, err := s.keys.Keys(t.Context())
 		require.ErrorIs(t, err, identity.ErrNoKeySet, "a server that uses no identity gets no key")
 
 		require.NoError(t, s.keys.ReplaceIssuer(t.Context(), issuer))
-		publisher.KeysChanged()
+		uploader.KeysChanged()
 		synctest.Wait()
 		assert.Len(t, s.cloud.uploads, 1)
 	})
@@ -206,7 +199,7 @@ func TestStatusFindsNewKeys(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newServer(t)
 		s.keys = &identitytest.KeyStore{}
-		publisher, stop := s.start()
+		uploader, stop := s.start()
 		defer stop()
 
 		keys, err := identity.EnsureKeys(t.Context(), s.keys, time.Now())
@@ -214,11 +207,11 @@ func TestStatusFindsNewKeys(t *testing.T) {
 		_, err = s.keys.PinIssuer(t.Context(), issuer)
 		require.NoError(t, err)
 		require.Empty(t, s.cloud.uploads)
-		assert.Equal(t, cloudidentity.Status{Hosted: true}, status(t, publisher))
+		assert.Equal(t, cloudidentity.Status{Hosted: true}, uploader.Status(t.Context()))
 		synctest.Wait()
 		require.Len(t, s.cloud.uploads, 1)
 		assert.Equal(t, []string{keys[0].ID}, s.cloud.uploads[0].keys)
-		assert.False(t, status(t, publisher).AcknowledgedAt.IsZero())
+		assert.False(t, uploader.Status(t.Context()).AcknowledgedAt.IsZero())
 	})
 }
 
@@ -227,10 +220,10 @@ func TestNoUploadForAnotherIssuer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newServer(t)
 		require.NoError(t, s.keys.ReplaceIssuer(t.Context(), "https://dagu.example.com/oidc"))
-		publisher, stop := s.start()
+		uploader, stop := s.start()
 		defer stop()
 		assert.Empty(t, s.cloud.uploads)
-		assert.Zero(t, status(t, publisher))
+		assert.Zero(t, uploader.Status(t.Context()))
 	})
 }
 
@@ -247,11 +240,11 @@ func TestRetiredKeyLeaves(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				s := newServer(t)
-				publisher, stop := s.start()
+				uploader, stop := s.start()
 				defer func() { stop() }()
 				keys := s.rotate(addNext, activateNext)
 				retired := time.Now()
-				publisher.KeysChanged()
+				uploader.KeysChanged()
 				synctest.Wait()
 
 				want := retired.Add(20 * time.Minute)
@@ -262,14 +255,14 @@ func TestRetiredKeyLeaves(t *testing.T) {
 					if time.Now().After(want) {
 						want = time.Now()
 					}
-					publisher, stop = s.start()
+					uploader, stop = s.start()
 				}
 				time.Sleep(24 * time.Hour)
 				synctest.Wait()
 				require.Len(t, s.cloud.uploads, 3)
 				assert.Equal(t, upload{at: retired, keys: keys}, s.cloud.uploads[1])
 				assert.Equal(t, upload{at: want, keys: keys[1:]}, s.cloud.uploads[2])
-				assert.Equal(t, want.UTC(), status(t, publisher).AcknowledgedAt)
+				assert.Equal(t, want.UTC(), uploader.Status(t.Context()).AcknowledgedAt)
 			})
 		})
 	}
@@ -284,7 +277,7 @@ func TestRetry(t *testing.T) {
 		s.cloud.answer = func(identity.JWKS) (cloudconn.IdentityIssuer, error) {
 			return cloudconn.IdentityIssuer{}, errors.New("cloud is down")
 		}
-		publisher, stop := s.start()
+		uploader, stop := s.start()
 		defer stop()
 		time.Sleep(time.Hour)
 		synctest.Wait()
@@ -296,14 +289,14 @@ func TestRetry(t *testing.T) {
 		}
 		last := failed[len(failed)-1].at.Sub(failed[len(failed)-2].at)
 		assert.GreaterOrEqual(t, last, 150*time.Second)
-		assert.Equal(t, cloudidentity.Status{Hosted: true, Error: "cloud is down"}, status(t, publisher))
+		assert.Equal(t, cloudidentity.Status{Hosted: true, Error: "cloud is down"}, uploader.Status(t.Context()))
 		assert.Equal(t, 1, bytes.Count(s.log.Bytes(), []byte("cloud is down")))
 
 		s.cloud.answer = nil
 		time.Sleep(24 * time.Hour)
 		synctest.Wait()
 		assert.Len(t, s.cloud.uploads, len(failed)+1)
-		assert.Empty(t, status(t, publisher).Error)
+		assert.Empty(t, uploader.Status(t.Context()).Error)
 	})
 }
 
@@ -318,11 +311,11 @@ func TestIssuerElsewhere(t *testing.T) {
 				Status: http.StatusConflict, Code: cloudconn.CodeIssuerElsewhere, Message: "the issuer belongs to another workspace",
 			}
 		}
-		publisher, stop := s.start()
+		uploader, stop := s.start()
 		defer stop()
 		time.Sleep(24 * time.Hour)
 		synctest.Wait()
-		got := status(t, publisher)
+		got := uploader.Status(t.Context())
 		assert.Zero(t, got.AcknowledgedAt)
 		assert.Contains(t, got.Error, "another Dagu Cloud workspace")
 		synctest.Wait()
@@ -330,7 +323,7 @@ func TestIssuerElsewhere(t *testing.T) {
 		assert.Contains(t, s.log.String(), "level=ERROR")
 
 		s.rotate(addNext)
-		publisher.KeysChanged()
+		uploader.KeysChanged()
 		synctest.Wait()
 		assert.Len(t, s.cloud.uploads, 2)
 	})
@@ -361,13 +354,13 @@ func TestMismatch(t *testing.T) {
 					change(&served)
 					return served, nil
 				}
-				publisher, stop := s.start()
+				uploader, stop := s.start()
 				defer stop()
 				time.Sleep(24 * time.Hour)
 				synctest.Wait()
 
 				require.Len(t, s.cloud.uploads, 1)
-				got := status(t, publisher)
+				got := uploader.Status(t.Context())
 				assert.Zero(t, got.AcknowledgedAt)
 				assert.NotEmpty(t, got.Error)
 				assert.Contains(t, s.log.String(), "level=ERROR")

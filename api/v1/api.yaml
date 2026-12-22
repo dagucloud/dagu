@@ -26913,6 +26913,8 @@ components:
           description: "The published keys, oldest first. Empty before the first token"
           items:
             $ref: "#/components/schemas/IdentityKey"
+        cloudUpload:
+          $ref: "#/components/schemas/IdentityCloudUpload"
         error:
           type: string
           description: "Why the server signs no token now, such as no issuer, an identity.issuer that differs from the pinned one, or keys that cannot be read"
@@ -26924,6 +26926,18 @@ components:
         - issuerPinned
         - keys
         - trustBoundary
+
+    IdentityCloudUpload:
+      type: object
+      description: "How the published keys stand at Dagu Cloud. Absent unless the server is pinned to its issuer there. With neither property, the upload is under way"
+      properties:
+        acknowledgedAt:
+          type: string
+          format: date-time
+          description: "When Dagu Cloud accepted the keys that the server publishes now. Absent until it has, and verifiers may refuse the server's tokens until then"
+        error:
+          type: string
+          description: "Why the last upload failed, or why the keys cannot be read. Absent once Dagu Cloud accepted the keys"
 
     IdentityIssuerSource:
       type: string

@@ -11,6 +11,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 )
 
@@ -19,6 +20,15 @@ import (
 func WithWorkloadIdentity(publisher *identity.Publisher) APIOption {
 	return func(a *API) {
 		a.identity = publisher
+	}
+}
+
+// WithCloudIdentity sets what sends the server's identity keys to Dagu Cloud.
+// Without it, a rotation sends none, and the API does not tell how they stand
+// there.
+func WithCloudIdentity(uploader *cloudidentity.Uploader) APIOption {
+	return func(a *API) {
+		a.identityUploader = uploader
 	}
 }
 
@@ -42,7 +52,7 @@ func (a *API) GetIdentity(ctx context.Context, _ api.GetIdentityRequestObject) (
 	if err := a.requireAdmin(ctx); err != nil {
 		return nil, err
 	}
-	return api.GetIdentity200JSONResponse(toIdentityStatus(a.identity.Status(ctx))), nil
+	return api.GetIdentity200JSONResponse(a.identityStatus(ctx)), nil
 }
 
 // RotateIdentityKeys adds a next key, activates it, or replaces every key.
@@ -71,13 +81,35 @@ func (a *API) RotateIdentityKeys(ctx context.Context, request api.RotateIdentity
 		return nil, err
 	}
 
-	status := toIdentityStatus(a.identity.Status(ctx))
+	if a.identityUploader != nil {
+		a.identityUploader.KeysChanged()
+	}
+
+	status := a.identityStatus(ctx)
 	a.logAudit(ctx, audit.CategorySystem, "identity_rotate", map[string]any{
 		"activate": activate,
 		"now":      now,
 		"keys":     status.Keys,
 	})
 	return api.RotateIdentityKeys200JSONResponse(status), nil
+}
+
+// identityStatus returns the state of the server's identity, and of its keys at
+// Dagu Cloud when that is the issuer.
+func (a *API) identityStatus(ctx context.Context) api.IdentityStatus {
+	status := toIdentityStatus(a.identity.Status(ctx))
+	if a.identityUploader == nil {
+		return status
+	}
+	upload := a.identityUploader.Status(ctx)
+	if !upload.Hosted {
+		return status
+	}
+	status.CloudUpload = &api.IdentityCloudUpload{Error: ptrOf(upload.Error)}
+	if !upload.AcknowledgedAt.IsZero() {
+		status.CloudUpload.AcknowledgedAt = &upload.AcknowledgedAt
+	}
+	return status
 }
 
 func toIdentityStatus(status identity.Status) api.IdentityStatus {

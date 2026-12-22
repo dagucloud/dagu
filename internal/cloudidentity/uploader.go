@@ -38,7 +38,7 @@ const (
 	auditUser   = "system"
 )
 
-// Config is what a Publisher works with.
+// Config is what an Uploader works with.
 type Config struct {
 	// Keys keeps the server's key set and pinned issuer.
 	Keys identity.KeyStore
@@ -70,18 +70,19 @@ type StateStore interface {
 // Status is how the server's keys stand at Dagu Cloud.
 type Status struct {
 	// Hosted reports whether Dagu Cloud is the server's issuer. The other
-	// fields are zero when it is not.
+	// fields are zero when it is not, or when the pinned issuer cannot be
+	// read.
 	Hosted bool
 	// AcknowledgedAt is when Dagu Cloud took the keys that the server
 	// publishes now. It is zero while it has not.
 	AcknowledgedAt time.Time
-	// Error says why the last upload failed. It is empty once Dagu Cloud has
-	// the keys.
+	// Error says why the last upload failed, or why the keys cannot be read.
+	// It is empty once Dagu Cloud has the keys.
 	Error string
 }
 
-// Publisher uploads a server's public keys to Dagu Cloud when they change.
-type Publisher struct {
+// Uploader uploads a server's public keys to Dagu Cloud when they change.
+type Uploader struct {
 	cfg     Config
 	changed chan struct{}
 
@@ -105,16 +106,16 @@ type finalError struct{ message string }
 
 func (e *finalError) Error() string { return e.message }
 
-// New returns a Publisher. It uploads nothing until Run is called.
-func New(cfg Config) *Publisher {
-	return &Publisher{cfg: cfg, changed: make(chan struct{}, 1)}
+// New returns an Uploader. It uploads nothing until Run is called.
+func New(cfg Config) *Uploader {
+	return &Uploader{cfg: cfg, changed: make(chan struct{}, 1)}
 }
 
 // KeysChanged makes Run look at the key set and the pinned issuer again. Call
 // it after either changed. It does not wait for the upload.
-func (p *Publisher) KeysChanged() {
+func (u *Uploader) KeysChanged() {
 	select {
-	case p.changed <- struct{}{}:
+	case u.changed <- struct{}{}:
 	default:
 	}
 }
@@ -124,14 +125,14 @@ func (p *Publisher) KeysChanged() {
 // retired key leaves them. A failed upload is repeated with growing waits. Keys
 // that Dagu Cloud refuses for good, or serves differently, are not sent again
 // until they change. While the server has another issuer, Run uploads nothing.
-func (p *Publisher) Run(ctx context.Context) {
+func (u *Uploader) Run(ctx context.Context) {
 	backoff := minBackoff
 	for {
-		expiry, err := p.sync(ctx)
+		expiry, err := u.sync(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		p.report(ctx, err)
+		u.report(ctx, err)
 
 		var wake <-chan time.Time
 		_, final := errors.AsType[*finalError](err)
@@ -149,7 +150,7 @@ func (p *Publisher) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-p.changed:
+		case <-u.changed:
 		case <-wake:
 		}
 	}
@@ -158,71 +159,76 @@ func (p *Publisher) Run(ctx context.Context) {
 // Status returns how the server's keys stand at Dagu Cloud. When it finds keys
 // that Run does not know of, as after the first token, which another process of
 // the server may mint, Run uploads them.
-func (p *Publisher) Status(ctx context.Context) (Status, error) {
-	hosted, err := p.hosted(ctx)
-	if err != nil || !hosted {
-		return Status{}, err
+func (u *Uploader) Status(ctx context.Context) Status {
+	if hosted, err := u.hosted(ctx); err != nil || !hosted {
+		return Status{}
 	}
-	status := Status{Hosted: true}
-	set, err := p.cfg.Keys.Keys(ctx)
-	if err != nil && !errors.Is(err, identity.ErrNoKeySet) {
-		return Status{}, err
+	acknowledgedAt, err := u.acknowledgedAt(ctx)
+	if err == nil && acknowledgedAt.IsZero() {
+		u.mu.Lock()
+		err = u.failure
+		u.mu.Unlock()
+		if err == nil {
+			u.KeysChanged()
+		}
 	}
-	acknowledged, err := p.acknowledged(ctx)
+	status := Status{Hosted: true, AcknowledgedAt: acknowledgedAt}
 	if err != nil {
-		return Status{}, err
+		status.Error = err.Error()
 	}
-	if acknowledged.covers(p.wanted(set.JWKS(time.Now()))) {
-		status.AcknowledgedAt = acknowledged.At
-		return status, nil
+	return status
+}
+
+// acknowledgedAt returns when Dagu Cloud took the keys that the server
+// publishes now, or the zero time when it has not.
+func (u *Uploader) acknowledgedAt(ctx context.Context) (time.Time, error) {
+	set, err := u.cfg.Keys.Keys(ctx)
+	if err != nil && !errors.Is(err, identity.ErrNoKeySet) {
+		return time.Time{}, err
 	}
-	p.mu.Lock()
-	failure := p.failure
-	p.mu.Unlock()
-	if failure == nil {
-		p.KeysChanged()
-		return status, nil
+	acknowledged, err := u.acknowledged(ctx)
+	if err != nil || !acknowledged.covers(u.wanted(set.JWKS(time.Now()))) {
+		return time.Time{}, err
 	}
-	status.Error = failure.Error()
-	return status, nil
+	return acknowledged.At, nil
 }
 
 // sync uploads the keys unless Dagu Cloud acknowledged them, and returns when
 // they next change by themselves, or the zero time.
-func (p *Publisher) sync(ctx context.Context) (expiry time.Time, err error) {
-	hosted, err := p.hosted(ctx)
+func (u *Uploader) sync(ctx context.Context) (expiry time.Time, err error) {
+	hosted, err := u.hosted(ctx)
 	if err != nil || !hosted {
 		return time.Time{}, err
 	}
 	// An admin can pin Dagu Cloud before the first token makes a key. The key
 	// is then published before a cloud asks for it.
 	now := time.Now()
-	set, err := identity.EnsureKeys(ctx, p.cfg.Keys, now)
+	set, err := identity.EnsureKeys(ctx, u.cfg.Keys, now)
 	if err != nil {
 		return time.Time{}, err
 	}
 	expiry = set.NextExpiry(now)
 	keys := set.JWKS(now)
-	acknowledged, err := p.acknowledged(ctx)
+	acknowledged, err := u.acknowledged(ctx)
 	if err != nil {
 		return expiry, err
 	}
-	wanted := p.wanted(keys)
+	wanted := u.wanted(keys)
 	if acknowledged.covers(wanted) {
 		return expiry, nil
 	}
 
-	served, err := p.cfg.Cloud.PublishIdentityKeys(ctx, keys)
+	served, err := u.cfg.Cloud.PublishIdentityKeys(ctx, keys)
 	if refusal, ok := errors.AsType[*cloudconn.RefusalError](err); ok && refusal.Code == cloudconn.CodeIssuerElsewhere {
 		return expiry, &finalError{fmt.Sprintf("the identity issuer %s belongs to another Dagu Cloud workspace, "+
 			"so clouds that trust it refuse this server's tokens; connect the server to that workspace again, "+
-			"or choose another issuer with \"dagu identity issuer set\"", p.cfg.Issuer)}
+			"or choose another issuer with \"dagu identity issuer set\"", u.cfg.Issuer)}
 	}
 	if err != nil {
 		return expiry, err
 	}
-	if served.Issuer != p.cfg.Issuer || !sameKeys(served.JWKS, keys) {
-		p.auditMismatch(ctx, wanted, served)
+	if served.Issuer != u.cfg.Issuer || !sameKeys(served.JWKS, keys) {
+		u.auditMismatch(ctx, wanted, served)
 		return expiry, &finalError{fmt.Sprintf("Dagu Cloud does not serve what this server sent: "+
 			"it serves the issuer %q with the keys %q instead of the issuer %q with the keys %q",
 			served.Issuer, keyIDs(served.JWKS), wanted.Issuer, wanted.KeyIDs)}
@@ -230,30 +236,30 @@ func (p *Publisher) sync(ctx context.Context) (expiry time.Time, err error) {
 	wanted.At = time.Now().UTC()
 	data, err := json.Marshal(wanted)
 	if err == nil {
-		err = p.cfg.State.Save(ctx, data)
+		err = u.cfg.State.Save(ctx, data)
 	}
 	if err != nil {
 		return expiry, fmt.Errorf("save that Dagu Cloud has the identity keys: %w", err)
 	}
-	logger.Info(ctx, "Identity keys published through Dagu Cloud", tag.URL(p.cfg.Issuer), tag.Count(len(keys.Keys)))
+	logger.Info(ctx, "Identity keys published through Dagu Cloud", tag.URL(u.cfg.Issuer), tag.Count(len(keys.Keys)))
 	return expiry, nil
 }
 
 // hosted reports whether the server is pinned to its issuer at Dagu Cloud.
-func (p *Publisher) hosted(ctx context.Context) (bool, error) {
-	pinned, err := p.cfg.Keys.Issuer(ctx)
-	return err == nil && pinned == p.cfg.Issuer, err
+func (u *Uploader) hosted(ctx context.Context) (bool, error) {
+	pinned, err := u.cfg.Keys.Issuer(ctx)
+	return err == nil && pinned == u.cfg.Issuer, err
 }
 
 // wanted returns the acknowledgment that keys need, without its time.
-func (p *Publisher) wanted(keys identity.JWKS) acknowledgment {
-	return acknowledgment{LicenseID: p.cfg.Cloud.LicenseID(), Issuer: p.cfg.Issuer, KeyIDs: keyIDs(keys)}
+func (u *Uploader) wanted(keys identity.JWKS) acknowledgment {
+	return acknowledgment{LicenseID: u.cfg.Cloud.LicenseID(), Issuer: u.cfg.Issuer, KeyIDs: keyIDs(keys)}
 }
 
 // acknowledged returns what Dagu Cloud last took. A record that cannot be
 // decoded counts as none, so the keys are sent again.
-func (p *Publisher) acknowledged(ctx context.Context) (acknowledgment, error) {
-	data, found, err := p.cfg.State.Load(ctx)
+func (u *Uploader) acknowledged(ctx context.Context) (acknowledgment, error) {
+	data, found, err := u.cfg.State.Load(ctx)
 	if err != nil {
 		return acknowledgment{}, fmt.Errorf("read which identity keys Dagu Cloud has: %w", err)
 	}
@@ -271,11 +277,11 @@ func (a acknowledgment) covers(wanted acknowledgment) bool {
 
 // report keeps err for Status and logs it. A failure that is retried is logged
 // once, until another one takes its place.
-func (p *Publisher) report(ctx context.Context, err error) {
-	p.mu.Lock()
-	last := p.failure
-	p.failure = err
-	p.mu.Unlock()
+func (u *Uploader) report(ctx context.Context, err error) {
+	u.mu.Lock()
+	last := u.failure
+	u.failure = err
+	u.mu.Unlock()
 	if err == nil {
 		return
 	}
@@ -287,8 +293,8 @@ func (p *Publisher) report(ctx context.Context, err error) {
 }
 
 // auditMismatch records that Dagu Cloud serves something else than it was sent.
-func (p *Publisher) auditMismatch(ctx context.Context, sent acknowledgment, served cloudconn.IdentityIssuer) {
-	if p.cfg.Audit == nil {
+func (u *Uploader) auditMismatch(ctx context.Context, sent acknowledgment, served cloudconn.IdentityIssuer) {
+	if u.cfg.Audit == nil {
 		return
 	}
 	details, err := json.Marshal(map[string]any{
@@ -299,7 +305,7 @@ func (p *Publisher) auditMismatch(ctx context.Context, sent acknowledgment, serv
 	})
 	if err == nil {
 		entry := audit.NewEntry(audit.CategorySystem, auditAction, "", auditUser).WithDetails(string(details))
-		err = p.cfg.Audit.Append(ctx, entry)
+		err = u.cfg.Audit.Append(ctx, entry)
 	}
 	if err != nil {
 		logger.Warn(ctx, "Failed to write the audit entry of differing identity keys", tag.Error(err))

@@ -11199,10 +11199,21 @@ export interface components {
             issuerPinned: boolean;
             /** @description The published keys, oldest first. Empty before the first token */
             keys: components["schemas"]["IdentityKey"][];
+            cloudUpload?: components["schemas"]["IdentityCloudUpload"];
             /** @description Why the server signs no token now, such as no issuer, an identity.issuer that differs from the pinned one, or keys that cannot be read */
             error?: string;
             /** @description What a trust policy on a subject is worth while steps run on the server's host */
             trustBoundary: string;
+        };
+        /** @description How the published keys stand at Dagu Cloud. Absent unless the server is pinned to its issuer there. With neither property, the upload is under way */
+        IdentityCloudUpload: {
+            /**
+             * Format: date-time
+             * @description When Dagu Cloud accepted the keys that the server publishes now. Absent until it has, and verifiers may refuse the server's tokens until then
+             */
+            acknowledgedAt?: string;
+            /** @description Why the last upload failed, or why the keys cannot be read. Absent once Dagu Cloud accepted the keys */
+            error?: string;
         };
         /**
          * @description Who publishes the keys at the issuer: cloud is Dagu Cloud, server is the server itself at public_url, and static is the admin, who copies the exported documents there

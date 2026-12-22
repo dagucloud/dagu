@@ -4,8 +4,10 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -13,9 +15,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/cloudconn"
+	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend"
+	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
@@ -64,6 +71,7 @@ func TestIdentityRotate(t *testing.T) {
 	assert.Equal(t, new(api.IdentityIssuerSourceServer), before.IssuerSource)
 	assert.False(t, before.IssuerPinned)
 	assert.Nil(t, before.Error)
+	assert.Nil(t, before.CloudUpload)
 	assert.Contains(t, before.TrustBoundary, "DAG authors can mint a token with any sub")
 	assert.Equal(t, []api.IdentityKeyState{api.IdentityKeyStateCurrent}, identityKeyStates(before))
 
@@ -87,6 +95,69 @@ func TestIdentityRotate(t *testing.T) {
 	server.Client().Get("/oidc/jwks.json").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &jwks)
 	require.Len(t, jwks.Keys, 1)
 	assert.Equal(t, replaced.Keys[0].Kid, jwks.Keys[0].ID)
+}
+
+// fakeCloudIssuer is Dagu Cloud as the issuer of one server.
+type fakeCloudIssuer struct {
+	issuer string
+	served chan identity.JWKS
+}
+
+func (*fakeCloudIssuer) LicenseID() string { return "lic-1" }
+
+func (c *fakeCloudIssuer) PublishIdentityKeys(_ context.Context, keys identity.JWKS) (cloudconn.IdentityIssuer, error) {
+	c.served <- keys
+	return cloudconn.IdentityIssuer{Issuer: c.issuer, JWKS: keys}, nil
+}
+
+// While Dagu Cloud is the issuer, a rotation reaches it, and GET /identity
+// tells that it has the keys.
+func TestIdentityRotateReachesDaguCloud(t *testing.T) {
+	t.Parallel()
+	cfg := &config.Config{
+		Paths:   config.PathsConfig{DataDir: t.TempDir()},
+		License: config.LicenseConfig{CloudURL: "https://console.example.com"},
+	}
+	stores := file.NewServerStores(cfg)
+	identityServer, err := stores.IdentityServer()
+	require.NoError(t, err)
+	issuer, err := identityServer.IssuerURL(identity.IssuerCloud)
+	require.NoError(t, err)
+	_, err = stores.IdentityKeyStore().PinIssuer(t.Context(), issuer)
+	require.NoError(t, err)
+
+	cloud := &fakeCloudIssuer{issuer: issuer, served: make(chan identity.JWKS, 4)}
+	uploader := cloudidentity.New(cloudidentity.Config{
+		Keys: stores.IdentityKeyStore(), Issuer: issuer, Cloud: cloud,
+		State: monitor.NewStateStore(filepath.Join(cfg.Paths.DataDir, "state.json")),
+	})
+	server := setupBuiltinAuthServerWith(t,
+		test.WithConfigMutator(func(c *config.Config) {
+			withIdentity(c)
+			c.Paths.DataDir, c.License.CloudURL = cfg.Paths.DataDir, cfg.License.CloudURL
+		}),
+		test.WithServerOptions(frontend.WithAPIOption(apiv1.WithCloudIdentity(uploader))))
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		uploader.Run(t.Context())
+	}()
+	t.Cleanup(func() { <-stopped })
+	require.Len(t, (<-cloud.served).Keys, 1)
+
+	admin := getAdminToken(t, server)
+	server.Client().Post("/api/v1/identity/rotate", map[string]bool{}).WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	served := (<-cloud.served).Keys
+	require.Len(t, served, 2)
+	var status api.IdentityStatus
+	require.Eventually(t, func() bool {
+		status = api.IdentityStatus{}
+		server.Client().Get("/api/v1/identity").WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &status)
+		return status.CloudUpload != nil && status.CloudUpload.AcknowledgedAt != nil
+	}, 10*time.Second, 50*time.Millisecond)
+	assert.Nil(t, status.CloudUpload.Error)
+	assert.Equal(t, new(api.IdentityIssuerSourceCloud), status.IssuerSource)
+	assert.Equal(t, served[1].ID, status.Keys[1].Kid)
 }
 
 // A verifier has no login, and reads the documents of a headless server under
