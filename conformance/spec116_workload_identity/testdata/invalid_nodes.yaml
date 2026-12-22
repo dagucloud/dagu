@@ -1,0 +1,5 @@
+steps:
+  - id: clean
+    identity: backup-s3
+    nodes: web
+    run: ./clean.sh

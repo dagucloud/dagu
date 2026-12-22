@@ -18,6 +18,7 @@ var humanTaskIncompatibleStepFields = []string{
 	"container",
 	"fail_on",
 	"foreach",
+	"identity",
 	"log_output",
 	"mail_on_error",
 	"output",
