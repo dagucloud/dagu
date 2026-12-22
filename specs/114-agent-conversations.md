@@ -2,19 +2,9 @@
 
 ## Status
 
-Partially implemented. Chat steps of `chat.completion`, `agent.run`, and
-`harness.run`, and steps that name a conversation, run on the server's host
-and on workers, as
-[Chat steps](#chat-steps),
-[States of a chat step](#states-of-a-chat-step),
-[Turns of `chat.completion`](#turns-of-chatcompletion),
-[Turns of `agent.run` and `harness.run`](#turns-of-agentrun-and-harnessrun),
-[Steps that ask the person](#steps-that-ask-the-person),
-[Conversations across steps](#conversations-across-steps),
-[Chat steps on workers](#chat-steps-on-workers),
-[The approval gate](#the-approval-gate), [Endpoints](#endpoints), and
-[`dagu chat`](#dagu-chat) state. `harness.run` chat steps of `codex` are
-not implemented; they add their section here.
+Implemented. `harness.run` chat steps of `codex` are not defined here yet:
+they wait for RFC 040 open question 1, how Dagu learns the ID of a new
+`codex` conversation, and will add their own section.
 
 ## Scope
 
