@@ -506,6 +506,76 @@ func TestIdentityBaseLayers(t *testing.T) {
 	}
 }
 
+// The decoder takes most keys in any letter case, so an identity follows its
+// command in any letter case too. It reads run and action in lowercase only,
+// and a handler's only when handler_on and its name are in lowercase as well:
+// a command that it ignores replaces none.
+func TestIdentityKeyCase(t *testing.T) {
+	t.Parallel()
+
+	const (
+		dagKeys   = "labels: [workspace=ops]\nidentity: dag-level\n"
+		dagStep   = "steps:\n  - run: ls\n"
+		handler   = "handler_on:\n  exit: {identity: lower, command: ./a.sh}\n"
+		optOut    = "handler_on:\n  exit: {identity: false, command: ./a.sh}\n"
+		noBase    = "env: [A: b]\n"
+		wantA     = "./a.sh"
+		wantB     = "./b.sh"
+		newAction = "Actions:\n  deploy: {input_schema: {type: object}, Template: {identity: lower, run: ./a.sh}}\n"
+		newType   = "Step_Types:\n  deploy: {type: command, input_schema: {type: object}, Template: {identity: lower, command: ./a.sh}}\n"
+	)
+	for _, tc := range []struct {
+		name              string
+		lower, upper, dag string
+		command           string
+		want              []string
+	}{
+		{"steps", "Steps:\n  a: {identity: lower, run: ./a.sh}\n", "Steps:\n  a: {run: ./b.sh}\n", "", wantB, []string{"dag-level"}},
+		{"handlers", "Handler_On:\n  Exit: {identity: lower, command: ./a.sh}\n", "Handler_On:\n  Exit: {command: ./b.sh}\n", dagStep, wantB, []string{"dag-level"}},
+		{"action template", newAction, "Actions:\n  deploy: {Template: {run: ./b.sh}}\n", "steps:\n  - action: deploy\n", wantB, []string{"dag-level"}},
+		{"step type template", newType, "Step_Types:\n  deploy: {Template: {command: ./b.sh}}\n", "steps:\n  - type: deploy\n", wantB, []string{"dag-level"}},
+		{"ignored template key", "actions:\n  deploy: {input_schema: {type: object}, template: {identity: lower, run: ./a.sh}}\n",
+			"actions:\n  deploy: {template: {Run: ./b.sh}}\n", "steps:\n  - action: deploy\n", wantA, []string{"lower"}},
+		{"DAG handler name", handler, noBase, dagStep + "handler_on:\n  Exit: {command: ./b.sh}\n", wantB, []string{"dag-level"}},
+		{"DAG handler section", handler, noBase, dagStep + "Handler_On:\n  exit: {command: ./b.sh}\n", wantB, []string{"dag-level"}},
+		{"DAG handler setting", handler, noBase, dagStep + "Handler_On:\n  Exit: {timeout_sec: 5}\n", wantA, []string{"lower"}},
+		{"ignored run", optOut, noBase, dagStep + "handler_on:\n  Exit: {run: ./b.sh}\n", wantA, nil},
+		{"ignored key", optOut, noBase, dagStep + "handler_on:\n  exit: {Run: ./b.sh}\n", wantA, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			for name, opts := range baseLayers(t, tc.lower, tc.upper) {
+				got := loadIdentityDAG(t, dagKeys+tc.dag, opts...)
+				step := got.Steps[0]
+				if got.HandlerOn.Exit != nil {
+					step = *got.HandlerOn.Exit
+				}
+				require.Len(t, step.Commands, 1, name)
+				assert.Equal(t, tc.command, step.Commands[0].CmdWithArgs, name)
+				assert.ElementsMatch(t, tc.want, namesOf(got, step), name)
+			}
+		})
+	}
+
+	for _, yaml := range []string{
+		"Identity:\nsteps:\n  - run: ls\n",
+		"steps:\n  - {run: ls, Identity: null}\n",
+	} {
+		_, err := spec.LoadYAML(identityContext(t), []byte(yaml))
+		require.ErrorContains(t, err, "field 'identity': must be a map", yaml)
+	}
+
+	// The prompt of a legacy harness step is under config.
+	for name, opts := range baseLayers(t,
+		"handler_on:\n  exit: {identity: lower, type: harness, Config: {provider: claude, prompt_files: [a.md]}}\n",
+		"handler_on:\n  exit: {Config: {prompt_files: [b.md]}}\n") {
+		got := loadIdentityDAG(t, dagKeys+dagStep, opts...)
+		assert.Equal(t, []string{"b.md"}, got.HandlerOn.Exit.HarnessPromptFiles, name)
+		assert.Empty(t, namesOf(got, *got.HandlerOn.Exit), name)
+	}
+}
+
 // An opt-out asks for nothing, so it is valid on a step that cannot have an
 // identity. A handler of the base config that opts out never makes a DAG
 // invalid.
