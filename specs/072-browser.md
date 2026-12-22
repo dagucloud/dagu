@@ -687,6 +687,15 @@ instructions as `%<as>%`. Rejecting the question fails the step. The browser
 stays open for `ask.timeout` (default one hour); an answer after that fails the
 step. The pending question carries that deadline as `expiresAt`.
 
+A step in a sub DAG-run, at any depth, is answered in the same way, and the
+runs that wait on the sub DAG-run resume with it (Spec 114). Each run has its
+own browser and question, so an answer reaches only the run it names, also
+when parallel sub DAG-runs run the same step.
+
+An answer for a browser on the server's own host that is gone, also after
+`ask.timeout`, is refused with `409` and leaves the step waiting. Restarting
+the session runs the step from its first operation.
+
 Answers are stored in the run's history like other human input.
 
 On Windows, where the browser cannot outlive the step process, an `ask`

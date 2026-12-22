@@ -212,6 +212,9 @@ func requireAgentRunStopped(status *ir.DAGRunStatus) error {
 	return nil
 }
 
+// requireAgentOwnerAvailable verifies that the host that owns the agent session
+// of a step of status can resume it. ref is the run that status is stored
+// under: a sub DAG-run is stored under its root.
 func (a *API) requireAgentOwnerAvailable(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus, stepName string) error {
 	node, err := agentSessionNode(status, stepName)
 	if err != nil {
@@ -223,9 +226,9 @@ func (a *API) requireAgentOwnerAvailable(ctx context.Context, ref ir.DAGRunRef, 
 	if workerID == "" || workerID == "local" {
 		switch session.Provider {
 		case browserhost.AgentProvider:
-			return a.requireLocalBrowserSession(ctx, ref, stepName)
+			return a.requireLocalBrowserSession(ctx, ref, status, stepName)
 		case computerhost.AgentProvider:
-			return a.requireLocalComputerSession(ctx, ref, stepName)
+			return a.requireLocalComputerSession(ctx, ref, status, stepName)
 		}
 		message := "The server that owns this OpenCode session is unavailable; the interaction remains pending"
 		if a.openCodeHost != nil {
@@ -262,16 +265,16 @@ func (a *API) requireAgentOwnerAvailable(ctx context.Context, ref ir.DAGRunRef, 
 
 // requireLocalBrowserSession verifies that the browser a waiting step left
 // open on this host still answers.
-func (a *API) requireLocalBrowserSession(ctx context.Context, ref ir.DAGRunRef, stepName string) error {
+func (a *API) requireLocalBrowserSession(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus, stepName string) error {
 	const message = "The browser waiting for this answer is no longer running; restart the session to run the step again"
-	waiting, err := browserSessionWaiting(ctx, a.config.Paths.DataDir, ref.ID, stepName, time.Now())
+	waiting, err := browserSessionWaiting(ctx, a.config.Paths.DataDir, status.DAGRunID, stepName, time.Now())
 	if err != nil {
 		return &agentSessionActionError{conflict: true, message: "The browser waiting for this answer could not be verified; the interaction remains pending"}
 	}
 	if waiting {
 		return nil
 	}
-	_ = a.markAgentSessionUnavailable(ctx, ref, stepName, message)
+	_ = a.storeAgentSessionUnavailable(ctx, ref, status, stepName, message)
 	return &agentSessionActionError{conflict: true, message: message}
 }
 
@@ -298,16 +301,16 @@ func browserSessionWaiting(ctx context.Context, dataDir, dagRunID, stepName stri
 
 // requireLocalComputerSession verifies that a computer step paused on this
 // host can still be resumed.
-func (a *API) requireLocalComputerSession(ctx context.Context, ref ir.DAGRunRef, stepName string) error {
+func (a *API) requireLocalComputerSession(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus, stepName string) error {
 	const message = "The computer step waiting for this answer can no longer be resumed; restart the session to run the step again"
-	waiting, err := computerSessionWaiting(a.config.Paths.DataDir, ref.ID, stepName, time.Now())
+	waiting, err := computerSessionWaiting(a.config.Paths.DataDir, status.DAGRunID, stepName, time.Now())
 	if err != nil {
 		return &agentSessionActionError{conflict: true, message: "The computer step waiting for this answer could not be verified; the interaction remains pending"}
 	}
 	if waiting {
 		return nil
 	}
-	_ = a.markAgentSessionUnavailable(ctx, ref, stepName, message)
+	_ = a.storeAgentSessionUnavailable(ctx, ref, status, stepName, message)
 	return &agentSessionActionError{conflict: true, message: message}
 }
 
@@ -357,6 +360,12 @@ func (a *API) markAgentSessionUnavailable(ctx context.Context, ref ir.DAGRunRef,
 	if err != nil {
 		return err
 	}
+	return a.storeAgentSessionUnavailable(ctx, ref, status, stepName, message)
+}
+
+// storeAgentSessionUnavailable marks the agent session of a step of status,
+// which is stored under ref, unavailable because of message.
+func (a *API) storeAgentSessionUnavailable(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus, stepName, message string) error {
 	_, swapped, err := a.compareAndSwapManualStatus(ctx, ref, status, func(latest *ir.DAGRunStatus) error {
 		node, nodeErr := agentSessionNode(latest, stepName)
 		if nodeErr != nil {

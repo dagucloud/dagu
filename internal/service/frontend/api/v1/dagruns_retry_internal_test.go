@@ -6,7 +6,9 @@ package api
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -14,6 +16,7 @@ import (
 
 	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/browserhost"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/computerhost"
@@ -23,6 +26,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/pathresume"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -407,6 +412,133 @@ func TestAgentRestartInChildOfBusyRoot(t *testing.T) {
 			require.Len(t, recorder.dispatched, 1)
 			assert.Equal(t, fixture.childID, recorder.dispatched[0].DAGRunID)
 		})
+	}
+}
+
+// An answer looks up the session of a step under the run that holds the step:
+// the root, a parallel child whose sibling runs the same step, or a child of
+// a child. A session that is gone refuses the answer and is marked unavailable
+// in that run alone. The session of a worker is not looked up on this host.
+func TestAgentAnswerFindsSessionOfRun(t *testing.T) {
+	t.Parallel()
+	const step = "login"
+	root := ir.NewDAGRunRef("root", "root-1")
+	child, sibling, nested := ir.NewDAGRunRef("child", "child-1"), ir.NewDAGRunRef("child", "child-2"), ir.NewDAGRunRef("nested", "nested-1")
+	runs := []ir.DAGRunRef{root, child, sibling, nested}
+	call := func(children ...ir.DAGRunRef) *ir.Node {
+		node := &ir.Node{Step: ir.Step{Name: "call", SubDAG: &ir.SubDAG{Name: children[0].Name}}, Status: ir.NodeWaiting}
+		for _, ref := range children {
+			node.SubRuns = append(node.SubRuns, ir.SubDAGRun{DAGRunID: ref.ID, DAGName: ref.Name})
+		}
+		return node
+	}
+	devtools := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"webSocketDebuggerUrl":"ws://127.0.0.1/devtools/browser/x"}`)
+	}))
+	t.Cleanup(devtools.Close)
+	keepSession := func(t *testing.T, dataDir, provider string, ref ir.DAGRunRef) {
+		t.Helper()
+		deadline := time.Now().Add(time.Hour)
+		if provider == browserhost.AgentProvider {
+			require.NoError(t, browserhost.NewStore(filepath.Join(dataDir, browserhost.DataDirName)).Save(browserhost.Record{
+				ID: browserhost.RecordID(ref.ID, "", step), State: browserhost.StateDetached, Deadline: deadline, CDPURL: devtools.URL,
+			}))
+			return
+		}
+		require.NoError(t, computerhost.NewStore(filepath.Join(dataDir, computerhost.DataDirName)).Save(computerhost.Record{
+			DAGRunID: ref.ID, StepName: step, Deadline: deadline,
+		}))
+	}
+
+	for _, provider := range []string{browserhost.AgentProvider, computerhost.AgentProvider} {
+		for name, answered := range map[string]ir.DAGRunRef{"Root": root, "ParallelChild": child, "NestedChild": nested} {
+			for _, tc := range []struct {
+				session string
+				owner   string
+				// keeps reports whether this host keeps the session of ref.
+				keeps func(ref ir.DAGRunRef) bool
+				gone  bool
+			}{
+				{session: "Open", keeps: func(ref ir.DAGRunRef) bool { return ref == answered }},
+				{session: "Gone", keeps: func(ref ir.DAGRunRef) bool { return ref != answered }, gone: true},
+				{session: "OnWorker", owner: "worker-1", keeps: func(ir.DAGRunRef) bool { return false }},
+			} {
+				t.Run(provider+"/"+name+"/"+tc.session, func(t *testing.T) {
+					t.Parallel()
+					repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+					login := func() *ir.Node {
+						return &ir.Node{Step: ir.Step{Name: step}, Status: ir.NodeWaiting, AgentSession: &ir.AgentSession{
+							Provider: provider, OwnerWorkerID: tc.owner, Generation: 1, State: ir.AgentSessionWaiting,
+							Interactions: []ir.AgentInteraction{{
+								ID: "ask-1", Kind: ir.AgentInteractionQuestion, Status: ir.AgentInteractionPending,
+								Questions: []ir.AgentQuestion{{Question: "Code?", Custom: true}},
+							}},
+						}}
+					}
+					writeWaitingRun(t, repository, root, ir.DAGRunRef{}, login(), call(child, sibling))
+					writeWaitingRun(t, repository, child, root, login())
+					writeWaitingRun(t, repository, sibling, root, login(), call(nested))
+					writeWaitingRun(t, repository, nested, root, login())
+					nestedAttempt, err := repository.FindSubAttempt(t.Context(), root, nested.ID)
+					require.NoError(t, err)
+					rewriteStatus(t, nestedAttempt, func(status *ir.DAGRunStatus) { status.Parent = sibling })
+					cfg := &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}}
+					for _, ref := range runs {
+						if tc.keeps(ref) {
+							keepSession(t, cfg.Paths.DataDir, provider, ref)
+						}
+					}
+					heartbeats := store.NewWorkerHeartbeatStore(file.NewCollection(t.TempDir()))
+					require.NoError(t, heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+						WorkerID: "worker-1", LastHeartbeatAt: time.Now().UnixMilli(),
+					}))
+					recorder := &retryCoordinatorRecorder{}
+					a := &API{
+						dagRunRepository: repository, procRepository: &manualStepProcRepository{},
+						dagRunMgr: runtimepkg.NewManager(repository, nil, cfg), config: cfg, coordinatorCli: recorder,
+						workerHeartbeatStore: heartbeats, defaultExecMode: config.ExecutionModeDistributed,
+					}
+					sessionOf := func(ref ir.DAGRunRef) *ir.AgentSession {
+						attempt, err := repository.FindAttempt(t.Context(), root)
+						if ref != root {
+							attempt, err = repository.FindSubAttempt(t.Context(), root, ref.ID)
+						}
+						require.NoError(t, err)
+						status, err := attempt.ReadStatusUncached(t.Context())
+						require.NoError(t, err)
+						node, err := status.NodeByName(step)
+						require.NoError(t, err)
+						return node.AgentSession
+					}
+					subRunID := ""
+					if answered != root {
+						subRunID = answered.ID
+					}
+
+					answers := [][]string{{"123456"}}
+					response, err := a.respondAgentInteraction(t.Context(), root, subRunID, step, "ask-1", &openapiv1.AgentInteractionResponseRequest{Answers: &answers})
+
+					if tc.gone {
+						require.Error(t, err)
+						assert.Equal(t, agentSessionActionConflict, classifyAgentSessionAction(err))
+						assert.Empty(t, recorder.dispatched)
+						for _, ref := range runs {
+							want := ir.AgentSessionWaiting
+							if ref == answered {
+								want = ir.AgentSessionUnavailable
+							}
+							assert.Equal(t, want, sessionOf(ref).State, ref.ID)
+						}
+						return
+					}
+					require.NoError(t, err)
+					assert.True(t, response.Resumed)
+					assert.Equal(t, answers, sessionOf(answered).Interactions[0].Answers)
+					require.Len(t, recorder.dispatched, 1)
+					assert.Equal(t, root.ID, recorder.dispatched[0].DAGRunID)
+				})
+			}
+		}
 	}
 }
 
