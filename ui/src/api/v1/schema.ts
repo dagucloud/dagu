@@ -6709,7 +6709,7 @@ export interface components {
             failedStep?: string;
             /** @description Error of the failed step or the run, shortened; set on attention runs */
             error?: string;
-            /** @description First step that waits for a person; set on waiting runs */
+            /** @description First step that waits, on a waiting run; absent when no step does, as while a resume is pending */
             waitingStep?: string;
             /** @description Queue the run runs or waits in; set on active runs */
             queue?: string;
