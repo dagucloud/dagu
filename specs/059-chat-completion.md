@@ -39,6 +39,28 @@ A `with.model` array with multiple entries tries the models in order until
 one succeeds. Requests for these fallback models disable streaming. A
 single model does not activate fallback.
 
+### API key
+
+The key of a model is in the variable that `api_key_name` names, or else in
+the default variable of the provider, read from the step's environment. A
+variable has no key when it is unset or empty, or when its whole value is a
+reference, `${NAME}` or `$NAME`, that nothing resolved. Dagu never sends such a reference as a key,
+and never takes the key from the environment of the Dagu process in its
+place. A model whose variable has no key fails before any request, and the
+next `with.model` entry is tried.
+
+A server that may need no key gets the request without a key instead:
+
+- any server of the provider `local`
+- a `base_url` on another host than the provider's own, when `api_key_name` is
+  not set
+
+A model on a [model connection](093-model-connections.md) reads no variable.
+
+The models of browser and computer steps, of `xlsx.extract`, and of a DAG of
+`type: agent` follow the same rules. A step that sends its model no request
+needs no key.
+
 ### Tool calling
 
 `with.dags` names other DAGs as callable functions. Each entry has the key
@@ -188,6 +210,21 @@ starts, as [Spec 095](095-mcp-servers.md#errors) states.
 With `output_schema`, `dagu validate` also rejects a schema without
 `type: object`, a schema that lists no properties, a `required` name that
 `properties` does not list, `with.web_search`, and a tool named `respond`.
+
+A model whose variable has no key fails with `no API key provided`. The error
+names the variable and says to declare it under `secrets` in the DAG, or, when
+the step does not get a declared secret ([Spec 103](103-step-secrets.md)), to
+add it to the secrets of the step. When `api_key_name` is set and `base_url` is
+on another host than the provider's own, the error also says to remove
+`api_key_name` if the server needs no key. When a server that got a request without a
+key answers 401, the step's error has the same text after the server's
+answer.
+
+The error never holds the value of a variable. An `api_key_name` can be a key
+written in the wrong place, also one that is a valid variable name, so the
+error shows the name only when the DAG declares a secret of that name, or when
+it is in capitals, with digits only if the name also has an underscore. For
+another name it says `the variable named by api_key_name`.
 
 When no model gives a usable structured answer, the step fails with an
 error naming the last model and stating that no answer matched

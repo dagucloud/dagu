@@ -5,8 +5,8 @@ Status: Implemented.
 ## Scope
 
 This spec defines the `dagu_execute` MCP tool-call contract: input fields,
-action contracts, step decisions, wait behavior, successful output, resource
-links, and tool-level errors.
+action contracts, step decisions, chat steps, wait behavior, successful
+output, resource links, and tool-level errors.
 
 This spec does not define the MCP endpoint, authentication, API-key surfaces,
 `dagu://` URI grammar, MCP resource reads, `dagu_read`, `dagu_change`,
@@ -19,12 +19,14 @@ authentication, and `dagu://` resource URI model used by this tool.
 reused by wait output and read before a step decision.
 [031: Human Task](031-human-task.md) defines human-task completion and
 push-back.
+[114: Agent Conversations](114-agent-conversations.md) defines chat steps.
 
 ## Goal
 
 `dagu_execute` gives MCP clients one way to start, enqueue, retry, and stop
-DAG-runs, to decide steps that wait for a person, and optionally to wait for an
-identified run's result inside the same tool call.
+DAG-runs, to decide steps that wait for a person, to talk with a waiting chat
+step, and optionally to wait for an identified run's result inside the same
+tool call.
 
 ## Behavior
 
@@ -44,11 +46,11 @@ Tool input is a JSON object. Fields outside this table fail with
 
 | Field | Type | Required rule | Meaning |
 | --- | --- | --- | --- |
-| `action` | string | Required. One of `start`, `enqueue`, `retry`, `stop`, `approve`, `reject`, `push_back`, `backfill`, `backfill_resume`, `backfill_cancel`, `add_worker`, `upgrade`. | Execution action. |
-| `targetType` | string | Optional. One of `dag`, `inline_spec`, `run`. | Target type. Defaults to `run` for `retry`, `stop`, `approve`, `reject`, and `push_back`, `inline_spec` when `spec` is present, otherwise `dag`. |
+| `action` | string | Required. One of `start`, `enqueue`, `retry`, `stop`, `approve`, `reject`, `push_back`, `send_message`, `end_chat`, `backfill`, `backfill_resume`, `backfill_cancel`, `add_worker`, `upgrade`. | Execution action. |
+| `targetType` | string | Optional. One of `dag`, `inline_spec`, `run`. | Target type. Defaults to `run` for `retry`, `stop`, `approve`, `reject`, `push_back`, `send_message`, and `end_chat`, `inline_spec` when `spec` is present, otherwise `dag`. |
 | `name` | string | Required, except for `add_worker` and `upgrade`, which refuse it. | DAG name, including the identity used for inline runs. |
 | `spec` | string | Required for `targetType=inline_spec`; otherwise forbidden. | Inline DAG YAML document for `start` and `enqueue`. |
-| `dagRunId` | string | Required for `retry`, `stop`, `approve`, `reject`, and `push_back`; optional override for `start` and `enqueue`. | DAG-run identifier. |
+| `dagRunId` | string | Required for `retry`, `stop`, `approve`, `reject`, `push_back`, `send_message`, and `end_chat`; optional override for `start` and `enqueue`. | DAG-run identifier. |
 | `params` | string or object | Optional for `start` and `enqueue`. | Runtime parameters. An object is canonicalized to its compact JSON encoding. |
 | `queue` | string | Optional for `enqueue`. | Queue override. |
 | `singleton` | boolean | Optional for `start` and `enqueue`. | Reject duplicate running or queued DAG-runs. |
@@ -56,12 +58,13 @@ Tool input is a JSON object. Fields outside this table fail with
 | `profile` | string | Optional for `start` and `enqueue`. | Runtime profile for this run only. When absent, a stored DAG keeps its default profile resolution and an inline spec runs without a profile. |
 | `labels` | array of strings | Optional for `start`, `enqueue`, and `add_worker`. | For `start` and `enqueue`, additional labels, each `key=value` or key-only. For `add_worker`, worker labels for the commands, each `key` or `key=value` that a worker accepts ([Spec 108](108-peer-transport.md) §Add Worker). |
 | `scheduleTime` | string | Optional for `start` and `enqueue` with `targetType=dag`. | Schedule slot the run is for: `latest`, a date, a time without an offset in the schedule's zone, or an RFC 3339 time with an offset. A slot later than now fails. A time that is not a fire time adds a warning. |
-| `stepName` | string | Optional for `retry`; required for `approve`, `reject`, and `push_back`. | Step to retry, or the waiting step to decide. |
+| `stepName` | string | Optional for `retry`; required for `approve`, `reject`, `push_back`, `send_message`, and `end_chat`. | Step to retry, or the waiting step to act on. |
 | `includeDownstream` | boolean | Optional for `retry`. Requires `stepName`. | Retry the selected step and every reachable descendant in the run that owns the step. |
-| `subDAGRunId` | string | Optional for `retry`, `approve`, `reject`, and `push_back`. Requires `stepName`. | Child DAG run of `dagRunId` that owns the step. For retry, it may be nested at any depth. |
+| `subDAGRunId` | string | Optional for `retry`, `approve`, `reject`, `push_back`, `send_message`, and `end_chat`. Requires `stepName`. | Child DAG run of `dagRunId` that owns the step. For retry, it may be nested at any depth. |
 | `inputs` | object | Optional for `approve` and `push_back`. | Values for the waiting step. |
 | `reason` | string | Optional for `reject`. | Reason recorded with the rejection. |
-| `attemptId` | string | Optional for `approve`, `reject`, and `push_back`. | Attempt the decision is based on. |
+| `message` | string | Required for `send_message`; otherwise forbidden. | The message to a waiting chat step, or the answer to its question. |
+| `attemptId` | string | Optional for `approve`, `reject`, `push_back`, `send_message`, and `end_chat`. | Attempt the action is based on. |
 | `backfillId` | string | Required for `backfill_resume` and `backfill_cancel`. | Backfill identifier. |
 | `from`, `to`, `by`, `slots`, `rerun` | string, string, string, array of strings, string | Optional for `backfill`. | The slots to backfill, as for `dagu backfill start` ([Spec 086](086-backfill.md)). |
 | `maxConcurrency`, `onFailure` | integer, string | Optional for `backfill` and `backfill_resume`. | Runs of the backfill at once, and `stop` or `continue` after a slot fails. |
@@ -77,19 +80,20 @@ Rules:
 - Unknown fields, non-null values of the wrong type, unknown `action` values,
   and unknown `targetType` values fail with `invalid_tool_input`.
 - `null` field values are treated as absent.
-- String values other than `spec` are trimmed of leading and trailing
-  whitespace; a string that is empty after trimming is treated as absent.
-- `targetType=run` is valid only for `retry`, `stop`, `approve`, `reject`, and
-  `push_back`, and those actions require it.
+- String values other than `spec` and `message` are trimmed of leading and
+  trailing whitespace; a string that is empty after trimming is treated as
+  absent.
+- `targetType=run` is valid only for `retry`, `stop`, `approve`, `reject`,
+  `push_back`, `send_message`, and `end_chat`, and those actions require it.
 - `params`, `singleton`, `noReuse`, `profile`, and `scheduleTime` are
   valid only for `start` and `enqueue`; `labels` is valid only for `start`,
   `enqueue`, and `add_worker`; `scheduleTime` is valid only with
   `targetType=dag`; `queue` is valid only for `enqueue`; `includeDownstream` is
-  valid only for `retry`; `stepName` is valid only for `retry`, `approve`,
-  `reject`, and `push_back`; `subDAGRunId` is valid only for `retry`, `approve`,
-  `reject`, and `push_back`; `attemptId` is valid only for `approve`, `reject`,
-  and `push_back`; `inputs` is valid only for `approve`
-  and `push_back`; and `reason` is valid only for `reject`.
+  valid only for `retry`; `stepName` and `subDAGRunId` are valid only for
+  `retry`, `approve`, `reject`, `push_back`, `send_message`, and `end_chat`;
+  `attemptId` is valid only for `approve`, `reject`, `push_back`,
+  `send_message`, and `end_chat`; `message` is valid only for `send_message`;
+  `inputs` is valid only for `approve` and `push_back`; and `reason` is valid only for `reject`.
 - The backfill actions take only `action`, `name`, and their own fields above;
   `backfill` also takes `params` and `profile`. Any other field fails with
   `invalid_tool_input`, and a backfill field fails with `invalid_tool_input`
@@ -115,6 +119,8 @@ Rules:
 | `approve` | Approves a waiting approval gate, or completes a waiting human task. |
 | `reject` | Rejects a waiting approval gate. |
 | `push_back` | Pushes a waiting approval gate or human task back for re-execution. |
+| `send_message` | Sends a message to a waiting chat step, whose next turn answers it. |
+| `end_chat` | Ends the chat of a waiting chat step. |
 | `backfill` | Plans a backfill of the DAG named by `name` and, unless `dryRun`, submits it. |
 | `backfill_resume` | Runs again the slots of a backfill that have neither succeeded nor been skipped. |
 | `backfill_cancel` | Cancels an open backfill. |
@@ -212,6 +218,34 @@ Human tasks:
 - Input that the task's form or feedback form refuses fails with
   `invalid_tool_input` and changes nothing.
 
+### Chat steps
+
+`send_message` and `end_chat` act on one step that the Spec 021 run detail
+model reports with `chat`: a chat or `ask_user` step
+([Spec 114](114-agent-conversations.md)) that waits for a person.
+
+| Action | Effect |
+| --- | --- |
+| `send_message` | Stores `message` and resumes the run. The step's next turn answers it. It also opens again a chat that has ended while its approval gate waits. |
+| `end_chat` | Ends a chat that waits for a message or an answer. The step succeeds with the outputs of its last turn, or waits for its approval when it has a gate. |
+
+Rules:
+
+- `name`, `dagRunId`, `subDAGRunId`, `stepName`, and `attemptId` select and
+  check the run and the step as for a step decision. `attemptId` is that of
+  the run that has the step.
+- Each action is the `POST` endpoint of Spec 114 for the step: it needs the
+  same authorization, writes the same audit entry, and resumes the run the
+  same way. A step that does not take the action fails with `conflict`, and a
+  step that is not a chat step or a `message` that is empty or longer than
+  65,536 bytes with `invalid_tool_input`; nothing changes.
+- `message` reaches the agent as written.
+- An `approve`, `reject`, or `push_back` of a step whose chat waits fails with
+  `invalid_tool_input` and changes nothing.
+- A call that Dagu Cloud carries over the relay needs what a step decision
+  needs there: the server allows remote approvals, and the call has
+  `attemptId`.
+
 ### Upgrade
 
 - `upgrade` starts the upgrade that the web UI's **Update now** starts. It
@@ -243,11 +277,13 @@ Rules:
   identified by `name` and a DAG-run ID.
 - The call returns when the run reaches a terminal state, stops at a waiting
   checkpoint, or the timeout elapses, whichever comes first.
-- A waiting checkpoint is a run with at least one step waiting on manual
-  action. A run that reports the waiting status with no such step resumes on
+- A waiting checkpoint is a run whose attempt has finished with at least one
+  step waiting on manual action. A run that reports the waiting status with no such step resumes on
   its own, and the wait continues.
 - A run stopped at a waiting checkpoint makes no further progress without an
   operator; the output reports `completed=false`.
+- For `send_message` and `end_chat` with `subDAGRunId`, the wait applies to that
+  sub-DAG run, since the root run waits on through the turns of its chat.
 - On timeout the run keeps executing; the output reports `completed=false`.
 - A wait failure after a successful action is reported inside the successful
   output, not as a tool error.
@@ -279,18 +315,29 @@ Structured output rules:
   parallel invocation).
 - `start` and `enqueue` output has `warnings`, an array of strings, when the
   request drew any, such as a `scheduleTime` that is not a fire time.
-- Step decision output also has `stepName`, and `subDAGRunId` when given.
-- Without `wait`, step decision output has the `status` and `statusLabel` of
-  the run that `name` and `dagRunId` identify, observed after the decision
-  when that run could be read.
+- Step decision and chat step output also has `stepName`, and `subDAGRunId`
+  when given.
+- Without `wait`, that output has the `status` and `statusLabel` of the run
+  that `name` and `dagRunId` identify, observed after the action when that run
+  could be read.
+- For `send_message` and `end_chat` with `subDAGRunId`, `subRunUri` is the
+  canonical URI of the sub-DAG run, `status` and `statusLabel` are those of
+  that run, and the guidance in `subscribe` and after a wait that did not
+  reach its result names `subRunUri`.
 - With `wait`, output has `completed` boolean plus the last observed `status`
   and `statusLabel` when at least one poll succeeded.
 - With `wait`, a completed run's output has `run` holding the Spec 021 run
   detail model, including per-step statuses and errors, and the run's outputs
   under the same `outputs`, `outputsOmitted`, and `outputsError` rules.
 - With `wait`, a run stopped at a waiting checkpoint has `run` holding the same
-  model, including each waiting step's human-task or approval prompt and, when
-  the step declares one, its normalized form.
+  model, including each waiting step's human-task or approval prompt, the
+  normalized form when the step declares one, and the `chat` of a waiting chat
+  step.
+- With `wait`, the step that `send_message` acted on has `chat` in `run` also
+  when it no longer waits, as when the agent of an `ask_user` step asks
+  nothing more. `chat` then has the messages of [Spec
+  021](021-mcp-read-tool.md) §Waiting chat steps, with the reply of the turn,
+  and no `waitingFor`.
 - With `wait`, a wait interruption or persistent poll failure is reported as
   `waitError` text alongside `completed=false`.
 
@@ -354,7 +401,7 @@ Common conditions map to codes as follows:
 | The accepted credential is not authorized for the requested execution. | `unauthorized` |
 | Tool input is malformed, misses a required field, or uses unknown values. | `invalid_tool_input` |
 | The named DAG, DAG-run, or runtime profile does not exist. | `resource_not_found` |
-| A singleton run is already running or queued, a DAG with a `restart_policy` has an active run, the step to decide is not waiting, `attemptId` names another attempt, the install cannot upgrade itself or is upgrading, or the action otherwise conflicts with current run state. | `conflict` |
+| A singleton run is already running or queued, a DAG with a `restart_policy` has an active run, the step to decide is not waiting, the chat of the step to talk with does not wait, `attemptId` names another attempt, the install cannot upgrade itself or is upgrading, or the action otherwise conflicts with current run state. | `conflict` |
 | The action target exists but cannot currently be acted on. | `resource_unavailable` |
 | The server fails unexpectedly while handling the action. | `internal_error` |
 
@@ -408,6 +455,20 @@ for the run to continue:
   "dagRunId": "20260701T010000Z",
   "stepName": "publish_gate",
   "inputs": {"ticket": "CHG-42"},
+  "attemptId": "att-2",
+  "wait": true
+}
+```
+
+Answer the question of a waiting `ask_user` step, and wait for the next turn:
+
+```json
+{
+  "action": "send_message",
+  "name": "fix-issue",
+  "dagRunId": "20260701T010000Z",
+  "stepName": "fix",
+  "message": "Use Postgres.",
   "attemptId": "att-2",
   "wait": true
 }

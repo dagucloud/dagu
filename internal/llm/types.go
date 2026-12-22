@@ -197,6 +197,12 @@ type Usage struct {
 type Config struct {
 	// APIKey is the authentication key for the provider.
 	APIKey string
+	// MissingKey, when set, says why APIKey is empty. Each request then fails
+	// with it before it is sent, unless KeyOptional is set.
+	MissingKey error
+	// KeyOptional sends requests without a credential when MissingKey is set,
+	// for a server that may need no key. A 401 answer reports MissingKey too.
+	KeyOptional bool
 	// BaseURL is the API endpoint URL. If empty, the provider's default is used.
 	BaseURL string
 	// ProviderOrder names the upstream providers OpenRouter tries first, in

@@ -560,6 +560,12 @@ Rules:
 
 The endpoints serve an ask_user step as they serve a chat step.
 
+An MCP client reads what a waiting step waits for and its latest messages with
+`dagu_read` `target=run` ([Spec 021](021-mcp-read-tool.md) §Waiting chat
+steps), and sends a message or ends the chat with `dagu_execute`
+`send_message` and `end_chat` ([Spec 036](036-mcp-execute-tool.md) §Chat
+steps), which act as the `POST` endpoints do.
+
 In the run details, a chat step's `step` has `chat: true`, and an ask_user
 step's has `askUser: true`. Its node has `chat` once a person acted on it:
 `messagePending` while a message waits for the turn that answers it, and
