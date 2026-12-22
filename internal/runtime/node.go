@@ -1303,10 +1303,21 @@ func resolveStepCommandArgs(ctx context.Context, step ir.Step) (ir.Step, error) 
 			return ir.Step{}, err
 		}
 		field := cmnvalue.ShellCommandField("with.prompt_files", registry.CommandResolution(ctx, step))
+		if step.AgentRun != nil {
+			field = cmnvalue.WorkflowField("with.prompt_files")
+		}
 		if err := validateHarnessPromptDependencies(ctx, GetEnv(ctx), field, prompt); err != nil {
 			return ir.Step{}, err
 		}
-		step.Commands = []ir.CommandEntry{{CmdWithArgs: prompt}}
+		if step.AgentRun != nil {
+			// The prompt of an agent.run step is a template that its
+			// executor resolves, with no command substitution.
+			run := *step.AgentRun
+			run.Prompt = prompt
+			step.AgentRun = &run
+		} else {
+			step.Commands = []ir.CommandEntry{{CmdWithArgs: prompt}}
+		}
 		step.HarnessPromptFiles = nil
 	}
 	// Explicit jq arguments keep filter source literal; config values resolve separately.

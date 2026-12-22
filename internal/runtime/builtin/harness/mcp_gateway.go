@@ -43,7 +43,7 @@ func (a *agentHarness) startGateway(ctx context.Context, registry *agenttools.To
 		return nil, func() {}, nil
 	}
 	if a.driver == nil || a.driver.GatewayMissed == nil {
-		return nil, nil, fmt.Errorf("agent.run: the provider %q has no MCP gateway", a.step.AgentRun.Provider)
+		return nil, nil, fmt.Errorf("agent.run: the provider %q has no MCP gateway", a.provider)
 	}
 	sources := make(map[string]string)
 	for _, tool := range registry.ToolDefinitions() {

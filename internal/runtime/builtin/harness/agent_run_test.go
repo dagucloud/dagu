@@ -707,6 +707,109 @@ func TestAgentRunTextAgent(t *testing.T) {
 	assert.Equal(t, "Review the notes.\n", stdout.String())
 }
 
+// textAgentRun runs step, an agent.run step whose providers are the shell
+// scripts of scripts by name, and returns its stdout, its stderr and the
+// error of its run.
+func textAgentRun(t *testing.T, step ir.Step, scripts map[string]string) (stdout, stderr string, err error) {
+	t.Helper()
+	if goruntime.GOOS == "windows" {
+		t.Skip("the entries run sh")
+	}
+	dag := &ir.DAG{Harnesses: ir.HarnessDefinitions{}}
+	for name, script := range scripts {
+		dag.Harnesses[name] = &ir.HarnessDefinition{Binary: "sh", PrefixArgs: []string{"-c", script, name}, PromptMode: ir.HarnessPromptModeStdin}
+	}
+	var fallback []any
+	for _, entry := range step.AgentRun.Fallback {
+		fallback = append(fallback, map[string]any{"provider": entry.Provider})
+	}
+	if fallback != nil {
+		step.ExecutorConfig.Config["fallback"] = fallback
+	}
+	exec, err := newHarness(newHarnessTestContext(t, dag, step), step)
+	require.NoError(t, err)
+	var out, errOut strings.Builder
+	exec.SetStdout(&out)
+	exec.SetStderr(&errOut)
+	err = exec.Run(t.Context())
+	return out.String(), errOut.String(), err
+}
+
+// echoArgs prints each of its arguments on a line, then its stdin.
+const echoArgs = `printf '%s\n' "$@"; cat`
+
+// A text agent gets the args of its attempt before the arguments that Dagu
+// builds, and the stdin of the step after the prompt, a blank line apart. A
+// failed attempt starts the next entry of fallback, with the args of the
+// entry, after a line that names both providers (Spec 091, "Fallback").
+func TestAgentRunFallback(t *testing.T) {
+	t.Parallel()
+	step := agentRunStepOf("broken", ir.AgentRun{
+		Prompt: "Review the notes.", Stdin: "the diff", Args: []string{"--step"},
+		Fallback: []ir.AgentRunFallback{{Provider: "echoer", Args: []string{"--entry"}}},
+	})
+	stdout, stderr, err := textAgentRun(t, step, map[string]string{"broken": "cat >/dev/null; exit 3", "echoer": echoArgs})
+	require.NoError(t, err)
+	assert.Equal(t, "--entry\nReview the notes.\n\nthe diff\n", stdout)
+	assert.Contains(t, stderr, "agent: attempt 1/2 with broken failed; trying fallback 2/2 with echoer\n")
+}
+
+// typist records each prompt that it gets in the folder $1, and replies in
+// prose, or in JSON to a correction when $2 is correct.
+const typist = `n=$(ls "$1" | wc -l | tr -d ' '); cat > "$1/prompt.$n"
+case "$2:$(cat "$1/prompt.$n")" in
+  correct:*"was rejected"*) echo '{"verdict":"accept"}' ;;
+  *) echo 'The verdict is accept.' ;;
+esac`
+
+// A provider with no schema input gets the schema at the end of its prompt,
+// and a reply that does not match it gets one correction, which holds the
+// reply and not the task. A correction that does not match fails the step
+// with the reason of the check and starts no fallback attempt (Spec 091,
+// "Typed result").
+func TestAgentRunTypedReply(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ scenario, stdout, reason string }{
+		{"correct", `{"verdict":"accept"}` + "\n", ""},
+		{"prose", "", "invalid_json"},
+	} {
+		t.Run(tc.scenario, func(t *testing.T) {
+			t.Parallel()
+			prompts := t.TempDir()
+			step := agentRunStepOf("typist", ir.AgentRun{
+				Prompt: "Review the notes.", Stdin: "the diff", Args: []string{prompts, tc.scenario},
+				Fallback: []ir.AgentRunFallback{{Provider: "echoer"}},
+			})
+			step.OutputSchema = map[string]any{
+				"type": "object", "additionalProperties": false, "required": []any{"verdict"},
+				"properties": map[string]any{"verdict": map[string]any{"type": "string", "enum": []any{"accept", "reject"}}},
+			}
+			stdout, stderr, err := textAgentRun(t, step, map[string]string{"typist": typist, "echoer": echoArgs})
+			assert.Equal(t, tc.stdout, stdout)
+			assert.Contains(t, stderr, "agent: the reply of typist does not match output_schema")
+			assert.NotContains(t, stderr, "trying fallback")
+			if tc.reason == "" {
+				require.NoError(t, err)
+			} else {
+				agentErr, ok := executor.AsAgentError(err)
+				require.True(t, ok, "%v", err)
+				assert.Equal(t, tc.reason, agentErr.Reason)
+				assert.Equal(t, 1, strings.Count(stderr, "agent: attempt ended error\n"))
+			}
+
+			task, err := os.ReadFile(filepath.Join(prompts, "prompt.0"))
+			require.NoError(t, err)
+			// The stdin follows the prompt, as in harness.run.
+			assert.True(t, strings.HasPrefix(string(task), "Review the notes.\n\n## Reply Format\n"), string(task))
+			assert.True(t, strings.HasSuffix(string(task), "\n\nthe diff"), string(task))
+			correction, err := os.ReadFile(filepath.Join(prompts, "prompt.1"))
+			require.NoError(t, err)
+			assert.Contains(t, string(correction), "The verdict is accept.")
+			assert.NotContains(t, string(correction), "Review the notes.")
+		})
+	}
+}
+
 // workerLogs stands in for the log stream of a run on a worker to its
 // coordinator.
 type workerLogs struct{}
