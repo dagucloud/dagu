@@ -194,8 +194,6 @@ func TestIdentityPlacement(t *testing.T) {
 			`field 'steps[0].identity': step "each" ` + onlySteps},
 		{"http", "steps:\n  - id: get\n" + named + "    action: http.request\n    with: {method: GET, url: 'https://example.com'}\n",
 			`step "get" ` + onlySteps},
-		{"false on http", "steps:\n  - id: get\n    identity: false\n    action: http.request\n    with: {method: GET, url: 'https://example.com'}\n",
-			`step "get" ` + onlySteps},
 		{"ssh", "steps:\n  - id: remote\n" + named + "    action: ssh.run\n    with: {user: a, host: example.com, command: ls}\n",
 			`step "remote" ` + onlySteps},
 		{"DAG over ssh", "ssh: {user: a, host: example.com}\nsteps:\n  - id: remote\n" + named + "    run: ls\n",
@@ -429,6 +427,25 @@ func TestIdentityBaseLayers(t *testing.T) {
 		writeBaseConfig(t, "handler_on:\n  exit: {identity: lower, action: docker.run, with: {image: a, command: ./a.sh}}\n"),
 		writeBaseConfig(t, "handler_on:\n  exit: {with: {command: ./b.sh}}\n")))
 	assert.Equal(t, []string{"dag-level"}, connectionsOf(dag, *dag.HandlerOn.Exit))
+}
+
+// An opt-out asks for nothing, so it is valid on a step that cannot have an
+// identity. A handler of the base config that opts out never makes a DAG
+// invalid.
+func TestIdentityOptOut(t *testing.T) {
+	t.Parallel()
+
+	base := writeBaseConfig(t, "handler_on:\n  exit:\n    identity: false\n    run: ./exit.sh\n")
+	for _, yaml := range []string{
+		"node: required\nsteps:\n  - run: ls\n",
+		"container: {exec: app}\nsteps:\n  - run: ls\n",
+		"identity: own\nsteps:\n  - run: ls\nhandler_on:\n  exit:\n    container: {exec: app}\n",
+		"steps:\n  - id: get\n    identity: false\n    action: http.request\n    with: {method: GET, url: 'https://example.com'}\n",
+		"steps:\n  - identity: false\n    nodes: web\n    run: ls\n",
+	} {
+		dag := loadIdentityDAG(t, yaml, spec.WithBaseConfig(base))
+		assert.Empty(t, connectionsOf(dag, *dag.HandlerOn.Exit), yaml)
+	}
 }
 
 // A run declares each connection that an identity names, and needs a worker

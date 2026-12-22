@@ -65,9 +65,15 @@ func TestNamingErrors(t *testing.T) {
 func TestNamingForms(t *testing.T) {
 	t.Parallel()
 
-	result := harness.NewRunner(t).RunWithEnv([]string{switchOn}, "validate", "valid_forms.yaml")
-	result.ExpectExitCode(0)
-	result.ExpectStderr("")
+	for _, file := range []string{"valid_forms.yaml", "valid_opt_out.yaml"} {
+		t.Run(file, func(t *testing.T) {
+			t.Parallel()
+
+			result := harness.NewRunner(t).RunWithEnv([]string{switchOn}, "validate", file)
+			result.ExpectExitCode(0)
+			result.ExpectStderr("")
+		})
+	}
 }
 
 // The run records what each step gets, so its steps need not run.

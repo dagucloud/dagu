@@ -82,7 +82,9 @@ provider of a connection is not known when a DAG loads.
 
 A step gets the identities that its own `identity` names. A step without
 the key gets those of the DAG, if the table says that it inherits them.
-`identity: false` gives it none. Handlers follow the same rules.
+`identity: false` gives it none, and is valid on every step but a
+`human.task` and the steps of a `foreach` body. Handlers follow the same
+rules.
 
 | Step | Takes `identity` | Inherits |
 | --- | --- | --- |
@@ -143,7 +145,7 @@ consumer, as [Spec 107](107-connections.md#workers) states.
 - a provider or a connection that occurs two times
 - `identity: false` on a DAG
 - `identity` in `defaults`, with the advice to set it on the DAG
-- `identity`, `false` included, on a step that does not take it. The error
+- an identity on a step that does not take it. The error
   names the step and the reason.
 
 ## Configuration

@@ -308,8 +308,8 @@ func hasAnyKey(raw map[string]any, keys []string) bool {
 }
 
 // resolveStepIdentities marks the steps and the handlers that inherit the
-// identity of the DAG, and refuses the key identity on every step that cannot
-// have one.
+// identity of the DAG, and refuses an identity on every step that cannot have
+// one. An opt-out asks for nothing, so any step can have it.
 func resolveStepIdentities(dag *ir.DAG) ir.ErrorList {
 	if len(dag.Identities) > 0 {
 		// The steps of a DAG that writes none are those of its base config,
@@ -320,7 +320,7 @@ func resolveStepIdentities(dag *ir.DAG) ir.ErrorList {
 	for _, ts := range trustSteps(dag) {
 		step := ts.step
 		refusal := identityRefusal(dag, step)
-		if refusal != "" && step.Identities != nil {
+		if refusal != "" && len(step.Identities) > 0 {
 			errs = append(errs, ir.NewValidationError(ts.path+"."+identityKey, nil,
 				fmt.Errorf("step %q cannot have the key %q: %s", step.Name, identityKey, refusal)))
 		}
