@@ -19,10 +19,11 @@ const (
 	identityFieldAudience = "audience"
 )
 
-// identityField is a setting of one identity provider: its key in the API,
-// and where a request or response and a target hold it.
+// identityField is a setting of one identity provider: its key in the API
+// and in a DAG, and where a request or response and a target hold it.
 type identityField struct {
 	name     string
+	dagKey   string
 	required bool
 	value    func(*api.ConnectionIdentity) **string
 	setting  func(*ir.IdentityTarget) *string
@@ -32,25 +33,25 @@ type identityField struct {
 // a client asks for them. Every provider also takes a scope and an audience.
 var identityFields = map[ir.IdentityProvider][]identityField{
 	ir.IdentityProviderAWS: {
-		{"roleArn", true, func(i *api.ConnectionIdentity) **string { return &i.RoleArn }, func(t *ir.IdentityTarget) *string { return &t.AWS.RoleARN }},
-		{"region", false, func(i *api.ConnectionIdentity) **string { return &i.Region }, func(t *ir.IdentityTarget) *string { return &t.AWS.Region }},
+		{"roleArn", "role_arn", true, func(i *api.ConnectionIdentity) **string { return &i.RoleArn }, func(t *ir.IdentityTarget) *string { return &t.AWS.RoleARN }},
+		{"region", "region", false, func(i *api.ConnectionIdentity) **string { return &i.Region }, func(t *ir.IdentityTarget) *string { return &t.AWS.Region }},
 	},
 	ir.IdentityProviderGCP: {
-		{"poolProvider", true, func(i *api.ConnectionIdentity) **string { return &i.PoolProvider }, func(t *ir.IdentityTarget) *string { return &t.GCP.PoolProvider }},
-		{"serviceAccount", false, func(i *api.ConnectionIdentity) **string { return &i.ServiceAccount }, func(t *ir.IdentityTarget) *string { return &t.GCP.ServiceAccount }},
-		{"project", false, func(i *api.ConnectionIdentity) **string { return &i.Project }, func(t *ir.IdentityTarget) *string { return &t.GCP.Project }},
+		{"poolProvider", "pool_provider", true, func(i *api.ConnectionIdentity) **string { return &i.PoolProvider }, func(t *ir.IdentityTarget) *string { return &t.GCP.PoolProvider }},
+		{"serviceAccount", "service_account", false, func(i *api.ConnectionIdentity) **string { return &i.ServiceAccount }, func(t *ir.IdentityTarget) *string { return &t.GCP.ServiceAccount }},
+		{"project", "project", false, func(i *api.ConnectionIdentity) **string { return &i.Project }, func(t *ir.IdentityTarget) *string { return &t.GCP.Project }},
 	},
 	ir.IdentityProviderAzure: {
-		{"tenantId", true, func(i *api.ConnectionIdentity) **string { return &i.TenantId }, func(t *ir.IdentityTarget) *string { return &t.Azure.TenantID }},
-		{"clientId", true, func(i *api.ConnectionIdentity) **string { return &i.ClientId }, func(t *ir.IdentityTarget) *string { return &t.Azure.ClientID }},
-		{"authorityHost", false, func(i *api.ConnectionIdentity) **string { return &i.AuthorityHost }, func(t *ir.IdentityTarget) *string { return &t.Azure.AuthorityHost }},
+		{"tenantId", "tenant_id", true, func(i *api.ConnectionIdentity) **string { return &i.TenantId }, func(t *ir.IdentityTarget) *string { return &t.Azure.TenantID }},
+		{"clientId", "client_id", true, func(i *api.ConnectionIdentity) **string { return &i.ClientId }, func(t *ir.IdentityTarget) *string { return &t.Azure.ClientID }},
+		{"authorityHost", "authority_host", false, func(i *api.ConnectionIdentity) **string { return &i.AuthorityHost }, func(t *ir.IdentityTarget) *string { return &t.Azure.AuthorityHost }},
 	},
 	ir.IdentityProviderVault: {
-		{"address", true, func(i *api.ConnectionIdentity) **string { return &i.Address }, func(t *ir.IdentityTarget) *string { return &t.Vault.Address }},
-		{"role", true, func(i *api.ConnectionIdentity) **string { return &i.Role }, func(t *ir.IdentityTarget) *string { return &t.Vault.Role }},
-		{"mount", false, func(i *api.ConnectionIdentity) **string { return &i.Mount }, func(t *ir.IdentityTarget) *string { return &t.Vault.Mount }},
-		{"vaultNamespace", false, func(i *api.ConnectionIdentity) **string { return &i.VaultNamespace }, func(t *ir.IdentityTarget) *string { return &t.Vault.Namespace }},
-		{"caCert", false, func(i *api.ConnectionIdentity) **string { return &i.CaCert }, func(t *ir.IdentityTarget) *string { return &t.Vault.CACert }},
+		{"address", "address", true, func(i *api.ConnectionIdentity) **string { return &i.Address }, func(t *ir.IdentityTarget) *string { return &t.Vault.Address }},
+		{"role", "role", true, func(i *api.ConnectionIdentity) **string { return &i.Role }, func(t *ir.IdentityTarget) *string { return &t.Vault.Role }},
+		{"mount", "mount", false, func(i *api.ConnectionIdentity) **string { return &i.Mount }, func(t *ir.IdentityTarget) *string { return &t.Vault.Mount }},
+		{"vaultNamespace", "vault_namespace", false, func(i *api.ConnectionIdentity) **string { return &i.VaultNamespace }, func(t *ir.IdentityTarget) *string { return &t.Vault.Namespace }},
+		{"caCert", "ca_cert", false, func(i *api.ConnectionIdentity) **string { return &i.CaCert }, func(t *ir.IdentityTarget) *string { return &t.Vault.CACert }},
 	},
 }
 
@@ -137,8 +138,8 @@ func errIdentityProvider(provider connection.Provider) error {
 }
 
 // identityTarget returns the target of provider that identity describes. It
-// refuses a setting of another provider and leaves every other check to the
-// record.
+// refuses a setting of another provider and a target that is not valid,
+// naming the setting as the API does.
 func identityTarget(provider connection.Provider, identity *api.ConnectionIdentity) (*ir.IdentityTarget, error) {
 	if identity == nil {
 		return nil, badConnectionRequest("An identity connection needs identity, the settings of its target")
@@ -158,7 +159,27 @@ func identityTarget(provider connection.Provider, identity *api.ConnectionIdenti
 			*field.setting(target) = value
 		}
 	}
+	if err := target.Validate(); err != nil {
+		return nil, identityTargetError(target.Provider, err)
+	}
 	return target, nil
+}
+
+// identityTargetError is the bad request of a target of provider that failed
+// with err. The key of scope and audience is the same in a DAG and the API.
+func identityTargetError(provider ir.IdentityProvider, err error) error {
+	setting, ok := errors.AsType[*ir.IdentitySettingError](err)
+	if !ok {
+		return badConnectionRequest(err.Error())
+	}
+	name := setting.Setting
+	for _, field := range identityFields[provider] {
+		if field.dagKey == name {
+			name = field.name
+			break
+		}
+	}
+	return badConnectionRequest(fmt.Sprintf("identity.%s %s", name, setting.Problem))
 }
 
 // emptyIdentityTarget returns a target of provider whose settings are unset.

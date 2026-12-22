@@ -110,7 +110,20 @@ func TestIdentityConnectionRefusals(t *testing.T) {
 		want string
 	}{
 		{"NoIdentity", apigen.CreateConnectionRequest{Provider: aws}, "needs identity"},
-		{"MissingSetting", apigen.CreateConnectionRequest{Provider: aws, Identity: &apigen.ConnectionIdentity{}}, "role_arn is required"},
+		// An error names a setting as the request does.
+		{"MissingSetting", apigen.CreateConnectionRequest{Provider: aws, Identity: &apigen.ConnectionIdentity{}}, "identity.roleArn is required"},
+		{
+			"MissingAudience",
+			apigen.CreateConnectionRequest{Provider: new(apigen.CreateConnectionRequestProviderOidc), Identity: &apigen.ConnectionIdentity{}},
+			"identity.audience is required",
+		},
+		{
+			"VaultPlainHTTP",
+			apigen.CreateConnectionRequest{Provider: new(apigen.CreateConnectionRequestProviderVault), Identity: &apigen.ConnectionIdentity{
+				Address: new("http://vault.example:8200"), Role: new("etl"), Audience: new("vault"),
+			}},
+			"identity.address must be an absolute https URL",
+		},
 		{
 			"SettingOfAnotherProvider",
 			apigen.CreateConnectionRequest{Provider: aws, Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN), PoolProvider: new(identityPoolProvider)}},
