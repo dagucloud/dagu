@@ -1,0 +1,221 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+)
+
+const (
+	identityFieldScope    = "scope"
+	identityFieldAudience = "audience"
+)
+
+// identityField is a setting of one identity provider: its key in the API,
+// and where a request or response and a target hold it.
+type identityField struct {
+	name     string
+	required bool
+	value    func(*api.ConnectionIdentity) **string
+	setting  func(*ir.IdentityTarget) *string
+}
+
+// identityFields holds the settings of each identity provider, in the order
+// a client asks for them. Every provider also takes a scope and an audience.
+var identityFields = map[ir.IdentityProvider][]identityField{
+	ir.IdentityProviderAWS: {
+		{"roleArn", true, func(i *api.ConnectionIdentity) **string { return &i.RoleArn }, func(t *ir.IdentityTarget) *string { return &t.AWS.RoleARN }},
+		{"region", false, func(i *api.ConnectionIdentity) **string { return &i.Region }, func(t *ir.IdentityTarget) *string { return &t.AWS.Region }},
+	},
+	ir.IdentityProviderGCP: {
+		{"poolProvider", true, func(i *api.ConnectionIdentity) **string { return &i.PoolProvider }, func(t *ir.IdentityTarget) *string { return &t.GCP.PoolProvider }},
+		{"serviceAccount", false, func(i *api.ConnectionIdentity) **string { return &i.ServiceAccount }, func(t *ir.IdentityTarget) *string { return &t.GCP.ServiceAccount }},
+		{"project", false, func(i *api.ConnectionIdentity) **string { return &i.Project }, func(t *ir.IdentityTarget) *string { return &t.GCP.Project }},
+	},
+	ir.IdentityProviderAzure: {
+		{"tenantId", true, func(i *api.ConnectionIdentity) **string { return &i.TenantId }, func(t *ir.IdentityTarget) *string { return &t.Azure.TenantID }},
+		{"clientId", true, func(i *api.ConnectionIdentity) **string { return &i.ClientId }, func(t *ir.IdentityTarget) *string { return &t.Azure.ClientID }},
+		{"authorityHost", false, func(i *api.ConnectionIdentity) **string { return &i.AuthorityHost }, func(t *ir.IdentityTarget) *string { return &t.Azure.AuthorityHost }},
+	},
+	ir.IdentityProviderVault: {
+		{"address", true, func(i *api.ConnectionIdentity) **string { return &i.Address }, func(t *ir.IdentityTarget) *string { return &t.Vault.Address }},
+		{"role", true, func(i *api.ConnectionIdentity) **string { return &i.Role }, func(t *ir.IdentityTarget) *string { return &t.Vault.Role }},
+		{"mount", false, func(i *api.ConnectionIdentity) **string { return &i.Mount }, func(t *ir.IdentityTarget) *string { return &t.Vault.Mount }},
+		{"vaultNamespace", false, func(i *api.ConnectionIdentity) **string { return &i.VaultNamespace }, func(t *ir.IdentityTarget) *string { return &t.Vault.Namespace }},
+		{"caCert", false, func(i *api.ConnectionIdentity) **string { return &i.CaCert }, func(t *ir.IdentityTarget) *string { return &t.Vault.CACert }},
+	},
+}
+
+// workloadIdentityEnabled reports whether the experimental_workload_identity
+// switch is on. While it is off, the identity providers are neither listed
+// nor accepted.
+func (a *API) workloadIdentityEnabled() bool {
+	return a.config != nil && a.config.WorkloadIdentityEnabled
+}
+
+// createIdentity creates the identity connection that body describes in ws.
+func (a *API) createIdentity(ctx context.Context, ws string, body *api.CreateConnectionRequest) (api.CreateConnectionResponseObject, error) {
+	provider := connection.Provider(valueOf(body.Provider))
+	if !a.workloadIdentityEnabled() {
+		return nil, errIdentityProvider(provider)
+	}
+	if body.App != nil || body.Resource != nil || body.Client != nil || body.Token != nil || body.Headers != nil || hasModelFields(body) {
+		return nil, badConnectionRequest("An identity connection takes no app, resource, client, token, headers, or model settings")
+	}
+	target, err := identityTarget(provider, body.Identity)
+	if err != nil {
+		return nil, err
+	}
+	grant := connection.GrantWorkloadIdentity
+	if body.Grant != nil {
+		grant = connection.Grant(*body.Grant)
+	}
+	created, err := a.storeInWorkspace(ctx, ws, &connection.Connection{
+		Workspace: ws,
+		Name:      body.Name,
+		Provider:  provider,
+		Grant:     grant,
+		Identity:  target,
+		// The record refuses these fields, naming them.
+		Services:         connectionServices(body.Services),
+		Scopes:           valueOf(body.Scopes),
+		BoundHosts:       valueOf(body.BoundHosts),
+		AllowTokenExport: valueOf(body.AllowTokenExport),
+	})
+	if err != nil {
+		return nil, err
+	}
+	a.logAudit(ctx, audit.CategoryConnection, "connection_create", connectionAuditDetails(created))
+	resp, err := a.connectionResponse(ctx, created)
+	if err != nil {
+		return nil, err
+	}
+	return api.CreateConnection201JSONResponse(resp), nil
+}
+
+// updateIdentityConnection replaces the target of conn, an identity
+// connection, with the one that body describes.
+func (a *API) updateIdentityConnection(ctx context.Context, conn *connection.Connection, body *api.UpdateConnectionRequest) (api.Connection, error) {
+	if !a.workloadIdentityEnabled() {
+		return api.Connection{}, errIdentityProvider(conn.Provider)
+	}
+	if body.Services != nil || body.Scopes != nil || body.BoundHosts != nil || body.AllowTokenExport != nil ||
+		body.Protocols != nil || body.ModelsUrl != nil || body.AllowedModels != nil || body.Key != nil {
+		return api.Connection{}, badConnectionRequest("Only identity is changed on an identity connection")
+	}
+	updated, err := a.connectionStore.Update(ctx, conn.Key(), func(c *connection.Connection) error {
+		if c.ID != conn.ID {
+			return connection.ErrNotFound
+		}
+		if body.Identity == nil {
+			return nil
+		}
+		var err error
+		c.Identity, err = identityTarget(c.Provider, body.Identity)
+		return err
+	})
+	if errors.Is(err, connection.ErrNotFound) {
+		return api.Connection{}, errConnectionNotFound
+	}
+	if err != nil {
+		return api.Connection{}, connectionWriteError("update connection", err)
+	}
+	a.logAudit(ctx, audit.CategoryConnection, "connection_update", connectionAuditDetails(updated))
+	return a.connectionResponse(ctx, updated)
+}
+
+func errIdentityProvider(provider connection.Provider) error {
+	return badConnectionRequest(fmt.Sprintf("The provider %s is not supported by this server", provider))
+}
+
+// identityTarget returns the target of provider that identity describes. It
+// refuses a setting of another provider and leaves every other check to the
+// record.
+func identityTarget(provider connection.Provider, identity *api.ConnectionIdentity) (*ir.IdentityTarget, error) {
+	if identity == nil {
+		return nil, badConnectionRequest("An identity connection needs identity, the settings of its target")
+	}
+	target := emptyIdentityTarget(provider)
+	target.Scope = ir.IdentityScope(valueOf(identity.Scope))
+	target.Audience = valueOf(identity.Audience)
+	for _, owner := range ir.IdentityProviders() {
+		for _, field := range identityFields[owner] {
+			value := valueOf(*field.value(identity))
+			if value == "" {
+				continue
+			}
+			if owner != target.Provider {
+				return nil, badConnectionRequest(fmt.Sprintf("identity.%s is a setting of %s, not of %s", field.name, owner, provider))
+			}
+			*field.setting(target) = value
+		}
+	}
+	return target, nil
+}
+
+// emptyIdentityTarget returns a target of provider whose settings are unset.
+func emptyIdentityTarget(provider connection.Provider) *ir.IdentityTarget {
+	target := &ir.IdentityTarget{Provider: ir.IdentityProvider(provider)}
+	switch target.Provider {
+	case ir.IdentityProviderAWS:
+		target.AWS = &ir.AWSIdentity{}
+	case ir.IdentityProviderGCP:
+		target.GCP = &ir.GCPIdentity{}
+	case ir.IdentityProviderAzure:
+		target.Azure = &ir.AzureIdentity{}
+	case ir.IdentityProviderVault:
+		target.Vault = &ir.VaultIdentity{}
+	case ir.IdentityProviderOIDC:
+	}
+	return target
+}
+
+// toConnectionIdentity returns target as the API shows it, or nil for a nil
+// target. A setting that is not set is absent: its default is in force.
+func toConnectionIdentity(target *ir.IdentityTarget) *api.ConnectionIdentity {
+	if target == nil {
+		return nil
+	}
+	identity := &api.ConnectionIdentity{
+		Scope:    ptrOf(api.ConnectionIdentityScope(target.Scope)),
+		Audience: ptrOf(target.Audience),
+	}
+	for _, field := range identityFields[target.Provider] {
+		*field.value(identity) = ptrOf(*field.setting(target))
+	}
+	return identity
+}
+
+// toIdentityFields returns the settings that a connection of provider, an
+// identity provider, takes. A default that depends on a required setting
+// holds that setting's key in angle brackets.
+func toIdentityFields(provider connection.Provider) []api.ConnectionIdentityField {
+	target := emptyIdentityTarget(provider)
+	settings := identityFields[target.Provider]
+	for _, field := range settings {
+		if field.required {
+			*field.setting(target) = "<" + field.name + ">"
+		}
+	}
+	defaults := target.WithDefaults()
+	fields := make([]api.ConnectionIdentityField, 0, len(settings)+2)
+	for _, field := range settings {
+		resp := api.ConnectionIdentityField{Name: field.name, Required: field.required}
+		if !field.required {
+			resp.Default = ptrOf(*field.setting(&defaults))
+		}
+		fields = append(fields, resp)
+	}
+	return append(fields,
+		api.ConnectionIdentityField{Name: identityFieldScope, Default: ptrOf(string(defaults.Scope))},
+		api.ConnectionIdentityField{Name: identityFieldAudience, Required: defaults.Audience == "", Default: ptrOf(defaults.Audience)},
+	)
+}

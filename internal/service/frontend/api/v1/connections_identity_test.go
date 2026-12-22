@@ -1,0 +1,235 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package api_test
+
+import (
+	"context"
+	"net/http"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	apigen "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+)
+
+const (
+	identityRoleARN      = "arn:aws:iam::111122223333:role/dagu-backup"
+	identityPoolProvider = "projects/123456789/locations/global/workloadIdentityPools/dagu/providers/osaka"
+	identityClientID     = "11111111-2222-3333-4444-555555555555"
+)
+
+// newIdentityFixture is newConnectionsFixture whose server has workload
+// identity on.
+func newIdentityFixture(t *testing.T) *connectionsFixture {
+	t.Helper()
+	f := newConnectionsFixture(t)
+	f.cfg.WorkloadIdentityEnabled = true
+	return f
+}
+
+// createIn creates the connection that body describes in the workspace ops.
+func (f *connectionsFixture) createIn(ctx context.Context, body *apigen.CreateConnectionRequest) (apigen.Connection, error) {
+	resp, err := f.api.CreateConnection(ctx, apigen.CreateConnectionRequestObject{Params: apigen.CreateConnectionParams{Workspace: new("ops")}, Body: body})
+	if err := expectResponse[apigen.CreateConnection201JSONResponse](resp, err); err != nil {
+		return apigen.Connection{}, err
+	}
+	return apigen.Connection(resp.(apigen.CreateConnection201JSONResponse)), nil
+}
+
+// identityFieldsOf returns the settings that the server lists for each
+// identity provider.
+func (f *connectionsFixture) identityFieldsOf(t *testing.T) map[apigen.ConnectionProviderName][]apigen.ConnectionIdentityField {
+	t.Helper()
+	resp, err := f.api.ListConnectionProviders(viewerIn("ops"), apigen.ListConnectionProvidersRequestObject{})
+	require.NoError(t, err)
+	fields := make(map[apigen.ConnectionProviderName][]apigen.ConnectionIdentityField)
+	for _, provider := range resp.(apigen.ListConnectionProviders200JSONResponse).Providers {
+		if provider.IdentityFields != nil {
+			assert.True(t, valueOf(provider.Available), provider.Name)
+			fields[provider.Name] = *provider.IdentityFields
+		}
+	}
+	return fields
+}
+
+// Every provider's settings come back as they were given, from the create,
+// the record, and the list, on a connection that is connected at once and
+// has no app.
+func TestCreateIdentityConnection(t *testing.T) {
+	t.Parallel()
+	for provider, identity := range map[apigen.CreateConnectionRequestProvider]apigen.ConnectionIdentity{
+		apigen.CreateConnectionRequestProviderAws: {RoleArn: new(identityRoleARN), Region: new("us-east-1")},
+		apigen.CreateConnectionRequestProviderGcp: {
+			PoolProvider: new(identityPoolProvider), ServiceAccount: new("loader@example-plant.iam.gserviceaccount.com"), Project: new("example-plant"),
+		},
+		apigen.CreateConnectionRequestProviderAzure: {
+			TenantId: new("contoso.example"), ClientId: new(identityClientID), AuthorityHost: new("https://login.microsoftonline.us"),
+			Scope: new(apigen.ConnectionIdentityScopeDag),
+		},
+		apigen.CreateConnectionRequestProviderVault: {
+			Address: new("https://vault.example:8200"), Role: new("etl"), Mount: new("teams/jwt"), VaultNamespace: new("admin"),
+			CaCert: new("/etc/ssl/vault.pem"), Audience: new("vault"),
+		},
+		apigen.CreateConnectionRequestProviderOidc: {Audience: new("https://api.example"), Scope: new(apigen.ConnectionIdentityScopeServer)},
+	} {
+		t.Run(string(provider), func(t *testing.T) {
+			t.Parallel()
+			f := newIdentityFixture(t)
+			created, err := f.createIn(opsManager(), &apigen.CreateConnectionRequest{Name: "target", Provider: &provider, Identity: &identity})
+			require.NoError(t, err)
+			assert.Equal(t, apigen.ConnectionProviderName(provider), created.Provider)
+			assert.Equal(t, apigen.ConnectionGrantWorkloadIdentity, created.Grant)
+			assert.Equal(t, apigen.ConnectionStatusConnected, created.Status)
+			assert.Empty(t, created.App)
+			assert.Equal(t, &identity, created.Identity)
+
+			got, err := f.api.GetConnection(viewerIn("ops"), apigen.GetConnectionRequestObject{Name: "target", Params: apigen.GetConnectionParams{Workspace: new("ops")}})
+			require.NoError(t, err)
+			assert.Equal(t, created, apigen.Connection(got.(apigen.GetConnection200JSONResponse)))
+			list, err := f.api.ListConnections(viewerIn("ops"), apigen.ListConnectionsRequestObject{Params: apigen.ListConnectionsParams{Workspace: new("ops")}})
+			require.NoError(t, err)
+			assert.Equal(t, []apigen.Connection{created}, list.(apigen.ListConnections200JSONResponse).Connections)
+
+			assert.Equal(t, []string{"connection_create"}, auditActions(f.audit))
+			assert.Contains(t, f.audit.entries[0].Details, `"identity":`+mustJSON(t, identity))
+		})
+	}
+}
+
+func TestIdentityConnectionRefusals(t *testing.T) {
+	t.Parallel()
+	f := newIdentityFixture(t)
+	aws := new(apigen.CreateConnectionRequestProviderAws)
+	role := &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN)}
+	for _, tt := range []struct {
+		name string
+		body apigen.CreateConnectionRequest
+		want string
+	}{
+		{"NoIdentity", apigen.CreateConnectionRequest{Provider: aws}, "needs identity"},
+		{"MissingSetting", apigen.CreateConnectionRequest{Provider: aws, Identity: &apigen.ConnectionIdentity{}}, "role_arn is required"},
+		{
+			"SettingOfAnotherProvider",
+			apigen.CreateConnectionRequest{Provider: aws, Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN), PoolProvider: new(identityPoolProvider)}},
+			"identity.poolProvider is a setting of gcp, not of aws",
+		},
+		{"App", apigen.CreateConnectionRequest{Provider: aws, Identity: role, App: new("app-1")}, "takes no app"},
+		{"Key", apigen.CreateConnectionRequest{Provider: aws, Identity: role, Key: new("AKIA")}, "model settings"},
+		{"Grant", apigen.CreateConnectionRequest{Provider: aws, Identity: role, Grant: new(apigen.CreateConnectionRequestGrantStatic)}, "uses the workload_identity grant"},
+		{"BoundHosts", apigen.CreateConnectionRequest{Provider: aws, Identity: role, BoundHosts: &[]string{"api.example"}}, "bound hosts"},
+		{"TokenExport", apigen.CreateConnectionRequest{Provider: aws, Identity: role, AllowTokenExport: new(true)}, "no token to export"},
+		{"NoProvider", apigen.CreateConnectionRequest{Identity: role}, "identity is taken only with provider aws"},
+		{"ModelProvider", apigen.CreateConnectionRequest{Provider: new(apigen.CreateConnectionRequestProviderModel), Identity: role}, "identity is taken only with provider aws"},
+	} {
+		tt.body.Name = "target"
+		_, err := f.createIn(f.admin(), &tt.body)
+		requireStatus(t, http.StatusBadRequest, err)
+		assert.ErrorContains(t, err, tt.want, tt.name)
+	}
+
+	app := f.createApp(t, f.admin())
+	_, err := f.createIn(f.admin(), &apigen.CreateConnectionRequest{Name: "target", App: &app.Id, Grant: new(apigen.CreateConnectionRequestGrantWorkloadIdentity)})
+	requireStatus(t, http.StatusBadRequest, err)
+	assert.ErrorContains(t, err, "only for an identity connection")
+}
+
+// A PATCH replaces the settings as a whole and changes nothing else.
+func TestUpdateIdentityConnection(t *testing.T) {
+	t.Parallel()
+	f := newIdentityFixture(t)
+	manager := opsManager()
+	created, err := f.createIn(manager, &apigen.CreateConnectionRequest{
+		Name: "target", Provider: new(apigen.CreateConnectionRequestProviderAws),
+		Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN), Region: new("us-east-1")},
+	})
+	require.NoError(t, err)
+
+	identity := apigen.ConnectionIdentity{RoleArn: new("arn:aws:iam::111122223333:role/dagu-restore"), Audience: new("sts.example")}
+	updated, err := f.updateModel(manager, "target", &apigen.UpdateConnectionRequest{Identity: &identity})
+	require.NoError(t, err)
+	assert.Equal(t, &identity, updated.Identity)
+	assert.Equal(t, apigen.ConnectionStatusConnected, updated.Status)
+	assert.Equal(t, created.CreatedAt, updated.CreatedAt)
+	assert.Equal(t, []string{"connection_create", "connection_update"}, auditActions(f.audit))
+
+	for _, body := range []apigen.UpdateConnectionRequest{
+		{Identity: &apigen.ConnectionIdentity{Region: new("us-east-1")}},
+		{Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN), TenantId: new("contoso.example")}},
+		{AllowTokenExport: new(true)},
+		{BoundHosts: &[]string{"api.example"}},
+		{Token: new("at-1")},
+		{Key: new("AKIA")},
+	} {
+		_, err := f.updateModel(f.admin(), "target", &body)
+		requireStatus(t, http.StatusBadRequest, err)
+	}
+	got, err := f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: "target"})
+	require.NoError(t, err)
+	assert.Equal(t, *identity.RoleArn, got.Identity.AWS.RoleARN)
+
+	app := f.createApp(t, f.admin())
+	f.createConnection(t, f.admin(), "ops", "mail", app.Id)
+	_, err = f.updateModel(f.admin(), "mail", &apigen.UpdateConnectionRequest{Identity: &identity})
+	requireStatus(t, http.StatusBadRequest, err)
+	assert.ErrorContains(t, err, "only for an identity connection")
+}
+
+// The provider list names each setting as identity takes it, marks exactly
+// those that a create needs, and gives the defaults in force.
+func TestIdentityProviderFields(t *testing.T) {
+	t.Parallel()
+	fields := newIdentityFixture(t).identityFieldsOf(t)
+	scope := func(name string) apigen.ConnectionIdentityField {
+		return apigen.ConnectionIdentityField{Name: "scope", Default: &name}
+	}
+	assert.Equal(t, map[apigen.ConnectionProviderName][]apigen.ConnectionIdentityField{
+		apigen.ConnectionProviderNameAws: {
+			{Name: "roleArn", Required: true}, {Name: "region"},
+			scope("dag"), {Name: "audience", Default: new("sts.amazonaws.com")},
+		},
+		apigen.ConnectionProviderNameGcp: {
+			{Name: "poolProvider", Required: true}, {Name: "serviceAccount"}, {Name: "project"},
+			scope("dag"), {Name: "audience", Default: new("https://iam.googleapis.com/<poolProvider>")},
+		},
+		apigen.ConnectionProviderNameAzure: {
+			{Name: "tenantId", Required: true}, {Name: "clientId", Required: true}, {Name: "authorityHost"},
+			scope("namespace"), {Name: "audience", Default: new("api://AzureADTokenExchange")},
+		},
+		apigen.ConnectionProviderNameVault: {
+			{Name: "address", Required: true}, {Name: "role", Required: true}, {Name: "mount", Default: new("jwt")},
+			{Name: "vaultNamespace"}, {Name: "caCert"},
+			scope("dag"), {Name: "audience", Required: true},
+		},
+		apigen.ConnectionProviderNameOidc: {scope("dag"), {Name: "audience", Required: true}},
+	}, fields)
+}
+
+// With the switch off, the server neither lists nor accepts the identity
+// providers, and a connection made while it was on can still be read and
+// removed.
+func TestIdentityProvidersSwitchedOff(t *testing.T) {
+	t.Parallel()
+	f := newIdentityFixture(t)
+	body := func(name string) *apigen.CreateConnectionRequest {
+		return &apigen.CreateConnectionRequest{
+			Name: name, Provider: new(apigen.CreateConnectionRequestProviderAws), Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN)},
+		}
+	}
+	created, err := f.createIn(opsManager(), body("target"))
+	require.NoError(t, err)
+
+	f.cfg.WorkloadIdentityEnabled = false
+	assert.Empty(t, f.identityFieldsOf(t))
+	_, err = f.createIn(f.admin(), body("other"))
+	requireStatus(t, http.StatusBadRequest, err)
+	assert.ErrorContains(t, err, "The provider aws is not supported by this server")
+	_, err = f.updateModel(f.admin(), "target", &apigen.UpdateConnectionRequest{Identity: created.Identity})
+	requireStatus(t, http.StatusBadRequest, err)
+
+	params := apigen.DeleteConnectionParams{Workspace: new("ops")}
+	resp, err := f.api.DeleteConnection(opsManager(), apigen.DeleteConnectionRequestObject{Name: "target", Params: params})
+	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](resp, err))
+}
