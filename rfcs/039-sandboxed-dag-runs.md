@@ -195,9 +195,9 @@ itself.
    │                                             ├─ agent CLI
  supervisor                                      └─ step processes
    ├─ status, logs, outputs  ◀── vsock ──────
-   ├─ model and MCP gateway  ◀── vsock ──────  loopback only
+   ├─ model and MCP gateway  ◀── vsock ──────  virtual network, made by init
    ├─ network allowlist      ◀── vsock ──────  no network device
-   ├─ granted DAG calls      ◀── vsock ──────  no DNS
+   ├─ granted DAG calls      ◀── vsock ──────  no outside DNS
    │
    ◀──────────────────────────────── copy_out
    │
@@ -390,24 +390,52 @@ though child runs share names otherwise.
 
 ### Network
 
-A guest has a loopback interface only. Dagu's init listens on loopback and
-carries each connection to the supervisor over vsock.
+The VM has no network device, but programs in it use the network as usual:
 
-`network` lists hosts, each with an optional port. The default port is 443.
-The supervisor accepts `CONNECT` requests, resolves the name on the host, and
-connects. The rules for exact and wildcard entries are those of Spec 105.
+```text
+guest                                      host
+program ─▶ virtual interface ─▶ init ── vsock ──▶ supervisor
+           db.example.com:5432                    in `network`?
+                                                  ├─ yes: resolve and connect
+                                                  └─ no: refuse and log
+```
+
+Dagu's init makes a virtual interface inside the guest, and answers DNS
+itself with an address that stands for the name. When a program connects to
+that address, init asks the supervisor for the name and the port. A program
+needs no proxy setting, and any protocol over TCP works. The supervisor
+decides on the host, so a guest that changes its init or its interface gains
+nothing.
+
+`network` lists hosts, each with an optional port. The default port is 443,
+and another port must be written.
+
+```yaml
+network:
+  - registry.npmjs.org        # port 443
+  - deb.debian.org:80
+  - db.example.com:5432
+```
+
+The supervisor compares the name, or the address if the program used one, and
+the port with the list. It then resolves the name on the host and connects.
+The rules for exact and wildcard entries are those of Spec 105.
 
 Some addresses are refused whatever the list says: loopback, link-local, and
 unspecified addresses, every address of the host itself, and the metadata
 addresses of clouds. The supervisor checks the address that it dials, each
 time. This keeps the guest from Dagu's own API.
 
-- Steps get `HTTPS_PROXY`. A program that ignores it cannot connect.
-- The guest cannot send DNS, UDP, or plain HTTP requests of its own.
-- Each allowed and refused destination is logged on the run.
+- A refused connection fails in the program as a closed connection, and the
+  run's log names the host and the port.
+- A DNS query never leaves the guest, so a name cannot carry data out.
+- There is no UDP and no ICMP. A program that tries HTTP/3 must fall back to
+  TCP.
+- The guest accepts no connection from outside.
 
-The list limits the address that the guest connects to, not what it sends.
-Through a tunnel, a guest can reach another site that the same servers host.
+The list limits the name and port that the guest asks for, not what it sends.
+Through a connection, a guest can reach another site that the same servers
+host.
 
 Model and MCP calls do not need `network`. They go to the gateways of
 Specs 094 and 095, which hold the keys. A step that uses a model needs a model
@@ -436,7 +464,7 @@ has its own kernel. To leave it, an attacker must break the hypervisor.
 | Host | VM | Needs |
 | --- | --- | --- |
 | Linux, x86-64 or ARM64 | Firecracker on KVM | Access to `/dev/kvm` |
-| macOS on Apple silicon | Virtualization framework | Dagu's signed helper, shipped with Dagu |
+| macOS on Apple silicon | Virtualization framework | Nothing to set up |
 
 Each guest runs Linux of the host's CPU architecture, so one DAG works on
 both. The VM has disks and vsock, and no other device that Dagu can leave
@@ -452,7 +480,9 @@ provider offers nested virtualization.
 **`isolation: container`** is for hosts that cannot run VMs. The author must
 write it. The run uses Docker or Podman, with no network, no capabilities, no
 host mount, and a non-root user, and reaches the supervisor over the
-container's stdin and stdout. All other rules of this RFC hold, but a kernel
+container's stdin and stdout. A virtual interface needs a capability, so its
+steps get `HTTPS_PROXY` and `HTTP_PROXY` instead, and a program that ignores
+them cannot connect. All other rules of this RFC hold, but a kernel
 bug can give the host. The UI and the run record say `container`.
 
 A host that cannot provide the isolation of a DAG fails the run before its
@@ -481,7 +511,24 @@ Dagu adds a second read-only disk with its init, its runner, and, for an
 - A CLI with no such build must be in the image. The run fails before its
   first step and says so.
 
-Dagu ships the guest kernel with each release, and no base image.
+### What Dagu ships
+
+Each VM needs programs beside `dagu`:
+
+| Host | Files |
+| --- | --- |
+| Linux | Firecracker, and the guest kernel |
+| macOS | A signed helper that starts VMs, the guest kernel, and the Linux build of `dagu` for the guest |
+
+macOS lets only a program with the virtualization entitlement start a VM. The
+helper has it, so `dagu` needs neither the entitlement nor cgo.
+
+Every package of Dagu holds these files: the installer, Homebrew, the
+container image, and Dagu Desktop. `dagu` uses only the versions of its own
+release, and checks their digests before it runs them. It never takes a
+Firecracker from `PATH`. A `dagu` binary that was installed alone lacks the
+files. A sandboxed run then fails before its first step, and `dagu sandbox
+check` says how to get them. Dagu ships no base image.
 
 ### Host limits
 
@@ -554,7 +601,7 @@ refused, and the granted DAG calls as child runs.
 | The host cannot provide the isolation | The run fails before its first step, with the reason and the fix |
 | A value for the guest holds a secret value of the run or of its parents | The run fails before the VM starts. The error names the field (Spec 103) |
 | A path of `copy_in` does not exist or leaves the working directory | The run fails before the VM starts |
-| A destination is not in `network` | The program gets status 403. The step log names the destination |
+| A destination is not in `network` | The program's connection closes. The run's log names the host and the port |
 | The guest runs out of memory or disk | The run fails and names the limit |
 | The VM or its runner dies | The run fails. Lifecycle handlers do not run, because they run in the guest |
 | A stop or a timeout | The guest gets the usual grace period. Then the host ends the VM |
@@ -603,10 +650,13 @@ Phase 1 starts with a prototype that settles the first three open questions.
 
 - A process in the guest cannot read the Dagu data directory, a file next to
   the DAG that is not in `copy_in`, or a variable of the parent run.
-- With `network` empty, nothing in the guest connects to an outside address,
-  and DNS fails, while a granted model call works. A listed host works. A
-  proxy request for an unlisted host, an address of the host, or
-  `169.254.169.254` gets 403, also through a listed name that resolves there.
+- With `network` empty, nothing in the guest reaches an outside address, and
+  no DNS query leaves the host for a name that the guest looks up, while a
+  granted model call works.
+- A program with no proxy support reaches a listed host and port, over TLS
+  and over plain TCP. The same host on another port is refused.
+- An unlisted host, an address of the host, and `169.254.169.254` are
+  refused, also through a listed name that resolves there.
 - No model key is in the guest's environment, files, or memory while an
   agent step runs.
 - A guest that sends a symbolic link, a device, or a path with `..` in
@@ -657,6 +707,8 @@ macOS.
   itself. It is the fallback if two VM drivers cost too much.
 - **A network device with firewall rules.** The rules must be kept correct,
   and DNS stays open. Without a device there is nothing to filter.
+- **Proxy variables only.** Simpler, but Java, the default `fetch` of Node.js,
+  and database clients ignore them, so a listed host would still fail.
 - **A shared folder.** Faster for large repositories, but the guest could
   change files while the host reads them.
 - **Secrets in the guest, replaced by the network proxy.** Useful for private
@@ -665,8 +717,8 @@ macOS.
 
 ## Consequences
 
-- Dagu ships a guest kernel and a macOS helper, and must release fixes for
-  both and for Firecracker.
+- Dagu ships a guest kernel, Firecracker, and a macOS helper, and must release
+  fixes for each. Its packages grow by their size.
 - A workflow with an agent and a privileged effect is two DAG documents. They
   can live in one file.
 - `agent.run` outside a sandbox keeps the limits that Spec 103 states.
