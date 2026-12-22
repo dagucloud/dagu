@@ -13,8 +13,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func marshalWebhookParamsJSON(t *testing.T, body string) string {
+func marshalWebhookParamsJSON(t *testing.T, body string, arrayJSON bool) string {
 	t.Helper()
+	if arrayJSON {
+		data, err := json.Marshal([]map[string]string{
+			{"WEBHOOK_PAYLOAD": body},
+			{"FOO": "bar"},
+			{"OTHER": "value"},
+		})
+		require.NoError(t, err)
+		return string(data)
+	}
 	data, err := json.Marshal(map[string]string{
 		"FOO":             "bar",
 		"WEBHOOK_PAYLOAD": body,
@@ -43,15 +52,16 @@ func TestWebhookPayload(t *testing.T) {
 		require.GreaterOrEqual(t, len(params[1]), maxEnvEntry())
 	}
 
-	withheld := map[string]string{"FOO": "bar", "OTHER": "value"}
-
 	tests := []struct {
 		name        string
 		body        string
 		withPayload bool
+		arrayJSON   bool
 		check       func(t *testing.T, params []string, paramsJSON string)
 		wantParams  []string
-		wantJSON    map[string]string
+		// wantJSON is the params JSON the run keeps; empty means there is no
+		// params JSON override.
+		wantJSON string
 	}{
 		{
 			name:        "oversized params JSON leaves the body out of params and params JSON",
@@ -59,14 +69,22 @@ func TestWebhookPayload(t *testing.T) {
 			withPayload: true,
 			check:       checkParamsJSONEntryOverflows,
 			wantParams:  []string{"FOO=bar", "OTHER=value"},
-			wantJSON:    withheld,
+			wantJSON:    `{"FOO":"bar","OTHER":"value"}`,
+		},
+		{
+			name:        "oversized array-shaped params JSON leaves the body out too",
+			body:        oversizedParamsJSONBody,
+			withPayload: true,
+			arrayJSON:   true,
+			check:       checkParamsJSONEntryOverflows,
+			wantParams:  []string{"FOO=bar", "OTHER=value"},
+			wantJSON:    `[{},{"FOO":"bar"},{"OTHER":"value"}]`,
 		},
 		{
 			name:        "small body keeps its params entry and params JSON",
 			body:        `{"event":"push"}`,
 			withPayload: true,
 			wantParams:  []string{"FOO=bar", webhookPayloadParam + `={"event":"push"}`, "OTHER=value"},
-			wantJSON:    nil,
 		},
 		{
 			name:        "oversized payload entry leaves the body out of params and params JSON",
@@ -74,13 +92,12 @@ func TestWebhookPayload(t *testing.T) {
 			withPayload: true,
 			check:       checkPayloadEntryOverflows,
 			wantParams:  []string{"FOO=bar", "OTHER=value"},
-			wantJSON:    withheld,
+			wantJSON:    `{"FOO":"bar","OTHER":"value"}`,
 		},
 		{
 			name:        "run without a webhook body keeps its params",
 			withPayload: false,
 			wantParams:  []string{"FOO=bar", "OTHER=value"},
-			wantJSON:    nil,
 		},
 	}
 	for _, tt := range tests {
@@ -91,7 +108,7 @@ func TestWebhookPayload(t *testing.T) {
 			var paramsJSON string
 			if tt.withPayload {
 				params = []string{"FOO=bar", webhookPayloadParam + "=" + tt.body, "OTHER=value"}
-				paramsJSON = marshalWebhookParamsJSON(t, tt.body)
+				paramsJSON = marshalWebhookParamsJSON(t, tt.body, tt.arrayJSON)
 			}
 			if tt.check != nil {
 				tt.check(t, params, paramsJSON)
@@ -102,13 +119,11 @@ func TestWebhookPayload(t *testing.T) {
 			t.Cleanup(got.cleanup)
 
 			require.Equal(t, tt.wantParams, got.params)
-			if tt.wantJSON == nil {
+			if tt.wantJSON == "" {
 				assert.Nil(t, got.paramsJSON)
 			} else {
 				require.NotNil(t, got.paramsJSON)
-				var gotJSON map[string]string
-				require.NoError(t, json.Unmarshal([]byte(*got.paramsJSON), &gotJSON))
-				assert.Equal(t, tt.wantJSON, gotJSON)
+				assert.JSONEq(t, tt.wantJSON, *got.paramsJSON)
 				assert.Less(t, paramsJSONEnvEntryLen(*got.paramsJSON), maxEnvEntry())
 			}
 

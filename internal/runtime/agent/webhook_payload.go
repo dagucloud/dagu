@@ -71,22 +71,62 @@ func paramsJSONEnvEntryLen(paramsJSON string) int {
 }
 
 // withoutParam returns params JSON without name, or nil when it is not an
-// object holding name.
+// object holding name or an array with an object holding it.
 func withoutParam(paramsJSON, name string) *string {
-	var params map[string]json.RawMessage
-	if json.Unmarshal([]byte(paramsJSON), &params) != nil {
-		return nil
+	trimmed := strings.TrimSpace(paramsJSON)
+	switch {
+	case strings.HasPrefix(trimmed, "{"):
+		var params map[string]json.RawMessage
+		if json.Unmarshal([]byte(trimmed), &params) != nil {
+			return nil
+		}
+		if _, ok := params[name]; !ok {
+			return nil
+		}
+		delete(params, name)
+		return marshalWithoutParam(params)
+	case strings.HasPrefix(trimmed, "["):
+		var items []json.RawMessage
+		if json.Unmarshal([]byte(trimmed), &items) != nil {
+			return nil
+		}
+		found := false
+		for i, item := range items {
+			var obj map[string]json.RawMessage
+			if json.Unmarshal(item, &obj) != nil {
+				continue
+			}
+			if _, ok := obj[name]; !ok {
+				continue
+			}
+			delete(obj, name)
+			data, err := json.Marshal(obj)
+			if err != nil {
+				return nil
+			}
+			items[i] = data
+			found = true
+		}
+		if !found {
+			return nil
+		}
+		data, err := json.Marshal(items)
+		if err != nil {
+			return nil
+		}
+		out := string(data)
+		return &out
 	}
-	if _, ok := params[name]; !ok {
-		return nil
-	}
-	delete(params, name)
+	return nil
+}
+
+func marshalWithoutParam(params map[string]json.RawMessage) *string {
 	data, err := json.Marshal(params)
 	if err != nil {
 		return nil
 	}
-	trimmed := string(data)
-	return &trimmed
+	out := string(data)
+	return &out
 }
 
 // maxEnvEntry bounds one NAME=VALUE environment entry: Linux refuses to start
