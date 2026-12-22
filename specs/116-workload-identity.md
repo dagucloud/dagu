@@ -22,8 +22,8 @@ Implemented so far, with the switch on:
   [Key Rotation](#key-rotation), without the upload to Dagu Cloud.
 - [CLI](#cli) and [Identity API](#identity-api).
 - [Identity Connections](#identity-connections).
-- [Runs](#runs), for a run on the server's host. A run on a worker gets no
-  tokens yet.
+- [Runs](#runs) and [Tokens on Workers](#tokens-on-workers).
+- [Secrets](#secrets).
 
 ## Scope
 
@@ -36,6 +36,7 @@ This spec defines:
 - the public documents by which verifiers learn the keys
 - the commands and the API by which an admin sees and changes these
 - the connections that hold the target of an identity, and what may use them
+- which identity a secret is read with
 - the files and the variables through which a step's process uses its identity
 - the documents that make a cloud or Vault trust the tokens of a server
 
@@ -56,6 +57,7 @@ or keys. The cloud's own CLIs and SDKs work in the step without code for Dagu.
 
 - [RFC 043: Workload Identity](../rfcs/043-workload-identity.md) gives the
   design and its reasons.
+- [Spec 069](069-secrets-providers.md) defines secrets and their providers.
 - [Spec 102](102-namespaces.md) defines namespaces and the library.
 - [Spec 107](107-connections.md) defines connections, their names, their
   owners, and who may manage them.
@@ -529,9 +531,10 @@ accepts this server's tokens, and with which settings. It holds no secret.
 
 #### Use
 
-- Only the key `identity` may name an identity connection, and it may name no
-  other connection. A DAG that breaks either rule fails admission with an
-  error that names the connection.
+- Only the key `identity`, and `options.identity` of a [secret](#secrets), may
+  name an identity connection, and neither may name another connection. A DAG
+  that breaks either rule fails admission with an error that names the
+  connection.
 - `with.connection`, mail, the `connection` secret provider, `mcp_servers`, and
   model steps refuse an identity connection.
 - No request returns a token for one. A worker that asks the coordinator for
@@ -554,6 +557,87 @@ accepts this server's tokens, and with which settings. It holds no secret.
   depends on another setting holds that setting's name in angle brackets.
 - The roles are those of Spec 107. Creating or changing an identity connection
   needs manager or above.
+
+### Secrets
+
+A secret of the provider `aws`, `gcp`, `azure`, or `vault` can be read with an
+identity in place of the credentials of the Dagu process.
+
+```yaml
+identity:
+  aws: arn:aws:iam::111122223333:role/dagu-etl
+secrets:
+  - name: DB_PASSWORD             # the DAG's aws identity
+    provider: aws
+    key: etl/db-password
+  - name: BILLING_KEY             # the identity connection billing-vault
+    provider: vault
+    key: kv/data/billing/key
+    options:
+      identity: billing-vault
+  - name: PROXY_PASSWORD          # the credentials of the Dagu process
+    provider: aws
+    key: shared/proxy-password
+    options:
+      identity: none
+```
+
+- `options.identity` names an identity connection of the secret's provider, or
+  is `none`. It is literal. A connection with the name `none` cannot be named.
+- Without it, the secret gets the DAG's identity of its provider. When the DAG
+  has none, the secret is read with the credentials of the Dagu process, as
+  Spec 069 states.
+- The identity of a step does not count, since secrets resolve before the
+  first step.
+- A registry secret, which has `ref`, takes no options and gets no identity.
+- Each read gets a token of its own, which names no step.
+- The token, and the credentials that the provider gives for it, stay in
+  memory and are dropped after the read. Dagu writes no file and sets no
+  variable for them.
+
+With an identity, no credentials of the Dagu process are used: not those of
+its variables, its files, its host, or its `secrets` configuration, such as
+`secrets.vault.token`. A secret whose identity cannot be used fails, and never
+falls back to them.
+
+The first of these that is set applies. An option holds for its secret alone:
+
+| Provider | Setting | Order |
+| --- | --- | --- |
+| `aws` | Region of the secret | `options.region` or the ARN, the identity's `region`, `secrets.aws.region`, the AWS settings of the Dagu process |
+| `aws` | Region of the trade at STS | The identity's `region`, `secrets.aws.region`, that of the secret, the AWS settings of the Dagu process |
+| `gcp` | Project | `options.project_id` or the resource name, the identity's `project`, `secrets.gcp.project_id` |
+| `azure` | Vault | `options.vault_url` or the secret's URL, `secrets.azure.vault_url` |
+| `vault` | Server, namespace, and CA certificate | The identity's alone |
+
+- **AWS.** The role session name is that of a [step](#aws). The endpoint
+  variables, such as `AWS_ENDPOINT_URL_STS`, and the settings in
+  `AWS_CONFIG_FILE` that are not credentials keep applying. `AWS_PROFILE`
+  selects the profile of those settings, so it must name one that exists.
+- **Google Cloud.** Tokens go to `googleapis.com`, whatever
+  `GOOGLE_CLOUD_UNIVERSE_DOMAIN` says.
+- **Azure.** Tokens go to the identity's `authority_host`, or else to the
+  public cloud, whatever `AZURE_AUTHORITY_HOST` says. An
+  `AZURE_REGIONAL_AUTHORITY_NAME` of the Dagu process still selects the
+  regional host of Microsoft Entra ID, which the Azure SDK gives no way to
+  turn off.
+- **Vault.** Dagu logs in as for a [step](#vault), reads the secret, and ends
+  the Vault token, also when the read fails. When Vault refuses to end it, the
+  run's log has a warning. A leased secret, such as a database account that
+  Vault makes for the read, would end with the token, so it is refused. A
+  secret with an identity takes none of `vault_address`, `vault_token`,
+  `vault_ca_cert`, `vault_client_cert`, and `vault_client_key`.
+
+Errors:
+
+- `dagu validate` rejects `options.identity` on a secret of another provider,
+  and a value that is neither `none` nor a name that a connection can have.
+- An identity connection of another provider than the secret's fails the run.
+- When a provider refuses the token, the run fails before its first step. The
+  error holds the provider's message and what the trust must hold, with the
+  token's `iss`, `sub`, and `aud`, and never the token. For a `gcp` identity
+  without `service_account`, a refused read gives this error too, since Google
+  accepts every subject that the pool provider accepts.
 
 ### Files and Variables
 
