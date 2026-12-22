@@ -209,7 +209,7 @@ describe('RunSummaryBlocks', () => {
         </I18nProvider>
       </UserPreferencesProvider>
     );
-    expect(screen.getByText('実行は拒否されました')).toBeInTheDocument();
+    expect(screen.getByText('実行は却下されました')).toBeInTheDocument();
   });
 
   it.each([Status.Success, Status.Failed, Status.NotStarted])(
