@@ -198,9 +198,9 @@ type Agent struct {
 
 	// finished is true if the dag-run is finished.
 	finished atomic.Bool
-	// statusReported is true once the coordinator accepted a status of the
-	// run's attempt.
-	statusReported atomic.Bool
+	// reportedStatus is the latest status of the run's attempt that the
+	// coordinator accepted, or nil before the first.
+	reportedStatus atomic.Pointer[ir.DAGRunStatus]
 	// stoppedByDeadline reports that the run's deadline, before any other
 	// stop, stopped the run.
 	stoppedByDeadline atomic.Bool
@@ -1061,6 +1061,11 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	if len(a.inheritedEnvs) > 0 {
 		contextOpts = append(contextOpts, runtime.WithInheritedEnvs(a.inheritedEnvs))
 	}
+	if a.identitySource != nil && a.statusPusher != nil {
+		a.identitySource = reportedIdentities{Source: a.identitySource, report: func(ctx context.Context, step string, retry int) error {
+			return a.reportStepOnce(ctx, attempt, step, retry)
+		}}
+	}
 	if conns := a.runConnections(); conns != nil {
 		contextOpts = append(contextOpts, runtime.WithConnections(conns))
 		if gateway := a.newModelGateway(); gateway != nil {
@@ -1756,7 +1761,7 @@ func (a *Agent) shouldDelayTerminalStatus(status ir.Status) bool {
 		if a.artifactFinalizer != nil && a.artifactDir != "" {
 			return true
 		}
-		if a.handlerFetchesSecret() {
+		if a.handlerFetchesSecret() || a.handlerGetsIdentity() {
 			return true
 		}
 		_, streamsSchedulerLog := a.logWriterFactory.(runtime.SchedulerLogStreamer)
@@ -1777,16 +1782,24 @@ func (a *Agent) handlerFetchesSecret() bool {
 	if !deferring {
 		return false
 	}
+	return a.anyFinalHandler(func(handler ir.Step) bool {
+		return slices.ContainsFunc(a.dag.SecretScopeOf(handler).Names, a.dag.StepFetchesSecret)
+	})
+}
+
+// handlerGetsIdentity reports whether a handler that runs after the steps gets
+// identity tokens (Spec 116), which need the lease as well.
+func (a *Agent) handlerGetsIdentity() bool {
+	return a.anyFinalHandler(func(handler ir.Step) bool { return len(a.dag.IdentitiesOf(handler)) > 0 })
+}
+
+// anyFinalHandler reports whether match holds for a handler that runs after
+// the steps.
+func (a *Agent) anyFinalHandler(match func(ir.Step) bool) bool {
 	handlers := a.dag.HandlerOn
-	for _, handler := range []*ir.Step{handlers.Success, handlers.Failure, handlers.Abort, handlers.Exit} {
-		if handler == nil {
-			continue
-		}
-		if slices.ContainsFunc(a.dag.SecretScopeOf(*handler).Names, a.dag.StepFetchesSecret) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc([]*ir.Step{handlers.Success, handlers.Failure, handlers.Abort, handlers.Exit}, func(handler *ir.Step) bool {
+		return handler != nil && match(*handler)
+	})
 }
 
 // nodeToModelNode converts a runner NodeData to an ir.Node.
@@ -2402,7 +2415,7 @@ func (a *Agent) writeStatus(ctx context.Context, attempt runstate.Attempt, statu
 			return err
 		}
 		pushed.markPushed(sent)
-		a.statusReported.Store(true)
+		a.reportedStatus.Store(&status)
 		return nil
 	}
 	return a.writeStatusLocally(ctx, attempt, status)
@@ -2448,8 +2461,24 @@ func (a *Agent) runConversations(ctx context.Context, attempt runstate.Attempt) 
 // run going, so a step that needs the coordinator to know the attempt
 // calls it first.
 func (a *Agent) reportStatusOnce(ctx context.Context, attempt runstate.Attempt) error {
-	if a.statusReported.Load() {
+	if a.reportedStatus.Load() != nil {
 		return nil
+	}
+	_, err := a.recordCurrentStatus(ctx, attempt)
+	return err
+}
+
+// reportStepOnce pushes the current status of the run unless the latest one
+// that the coordinator accepted shows step at its retry count, not ended.
+func (a *Agent) reportStepOnce(ctx context.Context, attempt runstate.Attempt, step string, retry int) error {
+	if reported := a.reportedStatus.Load(); reported != nil {
+		node, err := reported.NodeByName(step)
+		if err != nil {
+			node = &ir.Node{}
+		}
+		if node.RetryCount == retry && !node.Status.IsDone() {
+			return nil
+		}
 	}
 	_, err := a.recordCurrentStatus(ctx, attempt)
 	return err
