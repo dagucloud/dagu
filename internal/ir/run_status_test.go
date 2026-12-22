@@ -931,8 +931,7 @@ func TestAwaitsAutoRetry(t *testing.T) {
 		want   bool
 	}{
 		"retries left":      {status: ir.DAGRunStatus{Status: ir.Failed, AutoRetryCount: 1, AutoRetryLimit: 2}, want: true},
-		"child run":         {status: ir.DAGRunStatus{Status: ir.Failed, AutoRetryLimit: 2, Parent: ir.NewDAGRunRef("root", "run")}},
-		"retries disabled":  {status: ir.DAGRunStatus{Status: ir.Failed, AutoRetryLimit: 2, RetryDisabled: true}},
+		"restored":          {status: ir.DAGRunStatus{Status: ir.Failed, AutoRetryLimit: 2, RestorationPending: true}},
 		"retries spent":     {status: ir.DAGRunStatus{Status: ir.Failed, AutoRetryCount: 2, AutoRetryLimit: 2}},
 		"no retry policy":   {status: ir.DAGRunStatus{Status: ir.Failed}},
 		"not failed":        {status: ir.DAGRunStatus{Status: ir.Succeeded, AutoRetryLimit: 2}},

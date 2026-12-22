@@ -803,11 +803,11 @@ func (st *DAGRunStatus) MatchesStepRestoration(restoration *StepRestoration) boo
 	return st.RestorationPending && restoration != nil && restoration.AttemptID == st.AttemptID
 }
 
-// AwaitsAutoRetry reports whether a failed root can still retry from its
-// DAG-level policy. Unsettled failures and restored checkpoints require
-// operator action.
+// AwaitsAutoRetry reports whether the failed run has DAG-level automatic
+// retries left that will still run: a run with an unsettled failure or a
+// restored checkpoint has none, whatever its retry count.
 func (st *DAGRunStatus) AwaitsAutoRetry() bool {
-	return st != nil && st.Status == Failed && st.Parent.Zero() && !st.RetryDisabled && !st.RestorationPending &&
+	return st != nil && st.Status == Failed && !st.RestorationPending &&
 		st.AutoRetryCount < st.AutoRetryLimit && !st.HasUnsettledFailure()
 }
 

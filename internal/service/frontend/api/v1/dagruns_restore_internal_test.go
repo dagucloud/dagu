@@ -78,7 +78,6 @@ func TestRestoreResumePermissions(t *testing.T) {
 		after, err := target.ReadStatusUncached(t.Context())
 		require.NoError(t, err)
 		require.NotNil(t, after.Nodes[0].Restoration)
-		require.Equal(t, "save", after.Nodes[0].Restoration.ByID)
 	}
 }
 

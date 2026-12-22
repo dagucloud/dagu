@@ -14,7 +14,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
 )
 
 var (
@@ -43,13 +42,11 @@ func isManualStatusMutationError(err error) bool {
 }
 
 func manualActionSubject(ctx context.Context) (name, id string) {
-	if user, ok := auth.UserFromContext(ctx); ok && user != nil {
-		return user.Username, user.ID
+	user, ok := auth.UserFromContext(ctx)
+	if !ok || user == nil {
+		return "", ""
 	}
-	if subject, ok := extauthz.SubjectFromContext(ctx); ok {
-		return subject.ID, subject.ID
-	}
-	return "", ""
+	return user.Username, user.ID
 }
 
 func (a *API) compareAndSwapManualStatus(

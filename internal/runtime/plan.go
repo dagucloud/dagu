@@ -467,33 +467,35 @@ func (p *Plan) IsInferredDependency(producerID, consumerID int) bool {
 	return ok
 }
 
+// isCyclic checks for cycles in the graph using Kahn's algorithm.
 func (p *Plan) isCyclic() bool {
-	return len(p.topologicalOrder()) != len(p.nodes)
-}
-
-// topologicalOrder uses Kahn's algorithm. Nodes blocked by a cycle are omitted.
-func (p *Plan) topologicalOrder() []int {
-	inDegrees := make(map[int]int, len(p.DependencyMap))
+	inDegrees := make(map[int]int)
 	for id, deps := range p.DependencyMap {
 		inDegrees[id] = len(deps)
 	}
 
-	order := make([]int, 0, len(p.nodes))
+	var queue []int
 	for _, node := range p.nodes {
 		if inDegrees[node.id] == 0 {
-			order = append(order, node.id)
+			queue = append(queue, node.id)
 		}
 	}
 
-	for i := 0; i < len(order); i++ {
-		for _, v := range p.DependantMap[order[i]] {
+	processedCount := 0
+	for len(queue) > 0 {
+		u := queue[0]
+		queue = queue[1:]
+		processedCount++
+
+		for _, v := range p.DependantMap[u] {
 			inDegrees[v]--
 			if inDegrees[v] == 0 {
-				order = append(order, v)
+				queue = append(queue, v)
 			}
 		}
 	}
-	return order
+
+	return processedCount != len(p.nodes)
 }
 
 // setupRetry resets retryable nodes and their dependents. Checkpoint resumes
@@ -504,38 +506,60 @@ func (p *Plan) setupRetry(ctx context.Context, steps map[string]ir.Step, opts Re
 	// retried only after it stopped, so a node it records as running did not
 	// finish: its process died before the run's status was repaired.
 	toRetry := make(map[int]bool)
-	for _, id := range p.topologicalOrder() {
-		node := p.nodeByID[id]
-		status := node.Status()
-		shouldRetry := toRetry[id] ||
-			status == ir.NodeFailed ||
-			(status == ir.NodePartiallySucceeded && !opts.Resume) ||
-			status == ir.NodeRetrying ||
-			status == ir.NodeRunning ||
-			status == ir.NodeAborted ||
-			status == ir.NodeRejected
+	nodeStatus := make(map[int]ir.NodeStatus)
 
-		if shouldRetry && (!opts.PreserveCompleted || !preserveRestoredCheckpointNode(status)) {
-			logger.Debug(ctx, "Clearing node state", tag.Step(node.Name()))
-			step, err := retryStepForNode(node, steps)
-			if err != nil {
-				return err
-			}
-			clearNodeForRetry(node, step)
-			toRetry[id] = true
-		}
+	for _, node := range p.nodes {
+		nodeStatus[node.id] = node.Status()
+		toRetry[node.id] = false
+	}
 
-		// An upstream retry still propagates through a preserved checkpoint.
-		if toRetry[id] {
-			for _, dependent := range p.DependantMap[id] {
-				toRetry[dependent] = true
+	var frontier []int
+	for _, node := range p.nodes {
+		if len(p.DependencyMap[node.id]) == 0 {
+			frontier = append(frontier, node.id)
+		}
+	}
+
+	for len(frontier) > 0 {
+		var next []int
+		for _, u := range frontier {
+			shouldRetry := toRetry[u] ||
+				nodeStatus[u] == ir.NodeFailed ||
+				(nodeStatus[u] == ir.NodePartiallySucceeded && !opts.Resume) ||
+				nodeStatus[u] == ir.NodeRetrying ||
+				nodeStatus[u] == ir.NodeRunning ||
+				nodeStatus[u] == ir.NodeAborted ||
+				nodeStatus[u] == ir.NodeRejected
+
+			if shouldRetry && (!opts.PreserveCompleted || !preserveRestoredCheckpointNode(nodeStatus[u])) {
+				node := p.nodeByID[u]
+				logger.Debug(ctx, "Clearing node state",
+					tag.Step(node.Name()),
+				)
+				step, err := retryStepForNode(node, steps)
+				if err != nil {
+					return err
+				}
+				clearNodeForRetry(node, step)
+				toRetry[u] = true
+			}
+
+			for _, v := range p.DependantMap[u] {
+				if toRetry[u] {
+					toRetry[v] = true
+				}
+				next = append(next, v)
 			}
 		}
+		frontier = next
 	}
 
 	return nil
 }
 
+// preserveRestoredCheckpointNode reports whether a resume from a restored
+// checkpoint keeps the node's result. Its dependents still follow an
+// upstream retry.
 func preserveRestoredCheckpointNode(status ir.NodeStatus) bool {
 	return status == ir.NodeSucceeded || status == ir.NodePartiallySucceeded || status == ir.NodeSkipped || status == ir.NodeWaiting
 }
