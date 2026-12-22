@@ -18,6 +18,7 @@ import {
   Status,
   StatusLabel,
 } from '@/api/v1/schema';
+import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
 import { useClient } from '@/hooks/api';
 import { ApprovalTab } from '../ApprovalTab';
 
@@ -38,6 +39,10 @@ vi.mock('@/hooks/api', () => ({
 
 vi.mock('@/contexts/RemoteNodeContext', () => ({
   useRemoteNode: () => 'worker-a',
+}));
+
+vi.mock('@/contexts/AuthContext', () => ({
+  useCanExecuteForWorkspace: vi.fn(),
 }));
 
 function approvalNode(name: string, extra: Partial<Node> = {}): Node {
@@ -99,6 +104,7 @@ function approvalRun(extra: Partial<Details> = {}): Details {
 }
 
 beforeEach(() => {
+  vi.mocked(useCanExecuteForWorkspace).mockReturnValue(true);
   postMock.mockResolvedValue({ error: undefined });
   vi.mocked(useClient).mockReturnValue({
     POST: postMock,
@@ -156,6 +162,27 @@ describe('ApprovalTab', () => {
 
     expect(screen.getByRole('button', { name: 'Approve' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('disables the actions without workspace execute permission', () => {
+    vi.mocked(useCanExecuteForWorkspace).mockReturnValue(false);
+    render(
+      <ApprovalTab
+        dagRun={approvalRun({ workspace: 'production' })}
+        dagName="release"
+        stepName="gate-a"
+      />
+    );
+
+    expect(useCanExecuteForWorkspace).toHaveBeenCalledWith('production');
+    for (const name of ['Approve', 'Retry', 'Reject']) {
+      expect(screen.getByRole('button', { name })).toBeDisabled();
+    }
+    expect(
+      screen.getByText(
+        'Execute permission is required to act on this approval.'
+      )
+    ).toBeVisible();
   });
 
   it('shows the empty state for a step filter that waits for nothing', () => {

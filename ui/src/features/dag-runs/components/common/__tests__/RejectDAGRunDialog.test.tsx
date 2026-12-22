@@ -7,7 +7,6 @@ import { RejectDAGRunDialog } from '../RejectDAGRunDialog';
 
 const mocks = vi.hoisted(() => ({
   post: vi.fn(),
-  showError: vi.fn(),
   showToast: vi.fn(),
 }));
 
@@ -17,10 +16,6 @@ vi.mock('@/hooks/api', () => ({
 
 vi.mock('@/contexts/RemoteNodeContext', () => ({
   useRemoteNode: () => 'worker-a',
-}));
-
-vi.mock('@/components/ui/error-modal', () => ({
-  useErrorModal: () => ({ showError: mocks.showError }),
 }));
 
 vi.mock('@/components/ui/simple-toast', () => ({
@@ -71,20 +66,56 @@ describe('RejectDAGRunDialog', () => {
       }
     );
     expect(mocks.showToast).toHaveBeenCalledWith('DAG run rejected');
-    expect(mocks.showError).not.toHaveBeenCalled();
   });
 
-  it('reports transport failures and refreshes the run', async () => {
-    mocks.post.mockRejectedValueOnce(new Error('Network unavailable'));
-    const { onSettled } = renderDialog();
+  it.each([
+    [
+      'a refused request',
+      () => Promise.resolve({ error: { message: 'Run is locked' } }),
+      'Run is locked',
+    ],
+    [
+      'a transport failure',
+      () => Promise.reject(new Error('Network unavailable')),
+      'Network unavailable',
+    ],
+  ])('stays open with the reason after %s', async (_name, answer, message) => {
+    mocks.post.mockImplementationOnce(answer);
+    const { onOpenChange, onSettled } = renderDialog();
+    const reason = screen.getByLabelText('Rejection reason (optional)');
+    fireEvent.change(reason, { target: { value: 'Needs revision' } });
 
     fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
 
-    await waitFor(() => expect(onSettled).toHaveBeenCalledTimes(1));
-    expect(mocks.showError).toHaveBeenCalledWith(
-      'Failed to reject DAG run',
-      'Network unavailable'
-    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(reason).toHaveValue('Needs revision');
+    expect(onOpenChange).not.toHaveBeenCalled();
     expect(mocks.showToast).not.toHaveBeenCalled();
+
+    // The run may have moved on: the page reads it again once the dialog
+    // closes. A refresh before that could take the dialog and its error away.
+    expect(onSettled).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+    expect(onSettled).toHaveBeenCalledOnce();
+  });
+
+  it('stays open and sends one request while it waits for the answer', async () => {
+    let answer = () => {};
+    mocks.post.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = () => resolve({ error: undefined });
+      })
+    );
+    const { onOpenChange } = renderDialog();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rejecting...' }));
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(mocks.post).toHaveBeenCalledOnce();
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    answer();
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   });
 });
