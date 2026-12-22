@@ -490,7 +490,7 @@ These rules hold for a failed step of any kind.
 
 - The run is `partially_succeeded` when `continue_on` covers each failed step and at least one step succeeded. Otherwise the run is `failed`.
 
-- A failed step that `continue_on.mark_success` applies to ends `succeeded` and does not count as failed.
+- A failed step that `continue_on.mark_success` turns into `succeeded` does not count as failed. Some failures, such as a timeout, are never turned: the step stays `failed`, and when it is the only failed step, the run is `failed`.
 
 - A resume or a retry can run some steps and keep the others, as `dagu retry --step` does, and as an action on a sub DAG-run does in its root. A kept step that failed counts as if it had failed in the new attempt. It is not run again.
 
@@ -499,6 +499,8 @@ These rules hold for a failed step of any kind.
 - A run that waits, or that was rejected or aborted, has that status instead.
 
 - The status selects the handler: `handler_on.failure` runs for `failed`, and `handler_on.success` for `succeeded` and `partially_succeeded`.
+
+- While a DAG-level `retry_policy` will still retry a failed root DAG-run, `handler_on.failure` waits. It runs once no automatic retry follows: after the last attempt fails, or when a failure is unsettled (Spec 074).
 
 ### Validation Errors
 
