@@ -144,15 +144,19 @@ func (a *API) testIdentityConnection(ctx context.Context, conn *connection.Conne
 	if !a.workloadIdentityEnabled() || a.identityProber == nil {
 		return nil, errIdentityProvider(conn.Provider)
 	}
-	// The provider of a connection gets a token that is as good as a run's.
-	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
-		return nil, err
-	}
 	namespace := conn.Workspace
 	if namespace == secretpkg.GlobalWorkspace {
 		// The DAGs without a workspace use it, whose tokens name the default
 		// namespace.
 		namespace = ""
+	}
+	// The provider gets a token that is as good as a run's, so only who could
+	// write and run a DAG with the connection may have it sent.
+	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
+		return nil, err
+	}
+	if err := a.requireDAGWriteForWorkspace(ctx, namespace); err != nil {
+		return nil, err
 	}
 	result, err := a.identityProber.Test(ctx, probe.Request{Target: *conn.Identity, Name: conn.Name, Namespace: namespace})
 	switch {
@@ -161,6 +165,7 @@ func (a *API) testIdentityConnection(ctx context.Context, conn *connection.Conne
 	case err != nil:
 		return nil, fmt.Errorf("failed to test the identity connection: %w", err)
 	}
+	a.auditIdentityTest(ctx, conn, result)
 	return api.TestConnection200JSONResponse{
 		Services: toConnectionProbes([]connection.Probe{{Error: result.Failure}}),
 		Identity: &api.ConnectionIdentityTest{
@@ -172,6 +177,21 @@ func (a *API) testIdentityConnection(ctx context.Context, conn *connection.Conne
 			Notes:     nonNil(result.Notes),
 		},
 	}, nil
+}
+
+// auditIdentityTest records where a test of conn sent a token, which sub the
+// token had, and the outcome. The entry holds no token, and is written also
+// when the client left.
+func (a *API) auditIdentityTest(ctx context.Context, conn *connection.Connection, result *probe.Result) {
+	details := connectionAuditKey(conn)
+	details["provider"] = string(conn.Provider)
+	details["host"] = result.Host
+	details["subject"] = result.Subject
+	details["ok"] = result.Failure == ""
+	if result.Failure != "" {
+		details["reason"] = result.Failure
+	}
+	a.logAudit(context.WithoutCancel(ctx), audit.CategoryConnection, "connection_test", details)
 }
 
 // requireSignIn refuses an identity connection to the routes of a sign-in or

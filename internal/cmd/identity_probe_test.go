@@ -83,12 +83,12 @@ func TestIdentityTestVault(t *testing.T) {
 	assert.NotContains(t, stdout, vault.token)
 	assert.NotContains(t, stdout, "hvs.session-token")
 
-	// The key is new, so the refusal names the rotation that could cause it.
+	// The key is new, so Vault may not have it yet.
 	vault.refuse = true
 	stdout, stderr, err := test()
 	require.EqualError(t, err, "the test of vault failed")
 	assert.Contains(t, stdout, `claim "sub" does not match`)
-	assert.Contains(t, stdout, "dagu identity rotate --activate --now")
+	assert.Contains(t, stdout, "may not have it yet")
 	assert.NotContains(t, stdout+stderr, vault.token)
 }
 
@@ -105,6 +105,7 @@ func TestIdentityTestNamespace(t *testing.T) {
 		"Workspace":             {false, []string{"--workspace=ops"}, ":namespace:ops:test:oidc\n", ""},
 		"GlobalWorkspace":       {false, []string{"--workspace=global"}, ":namespace:default:test:oidc\n", ""},
 		"InvalidWorkspace":      {false, []string{"--workspace=ops:dag"}, "", "invalid workspace name"},
+		"UppercaseWorkspace":    {false, []string{"--workspace=Ops"}, "", `workspace "Ops" has uppercase letters`},
 		"Namespace":             {true, []string{"--namespace=weather"}, ":namespace:weather:test:oidc\n", ""},
 		"WorkspaceInNamespaces": {true, []string{"--workspace=ops"}, "", "--workspace is not used while namespaces are on"},
 		"ServerScope":           {false, []string{"--scope=server"}, "Subject:   server:", ""},

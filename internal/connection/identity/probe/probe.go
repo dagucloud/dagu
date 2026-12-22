@@ -54,6 +54,9 @@ type Result struct {
 	Audience string
 	// Trust says what the provider must hold to accept the token.
 	Trust string
+	// Host is the host that the trade sends the token to. It is empty when the
+	// token goes nowhere, as for ir.IdentityProviderOIDC.
+	Host string
 	// Principal is who the provider took the token for. It is empty when the
 	// trade failed, and for ir.IdentityProviderOIDC, which has none.
 	Principal string
@@ -106,78 +109,77 @@ func (p Prober) Test(ctx context.Context, req Request) (*Result, error) {
 		}
 	}
 
-	principal, notes, err := p.trade(ctx, token)
-	result.Principal = principal
-	result.Notes = append(result.Notes, notes...)
-	if err != nil {
+	if err := p.trade(ctx, token, result); err != nil {
 		result.Failure = err.Error()
-		if note := p.newKeyNote(ctx, err); note != "" {
-			result.Notes = append(result.Notes, note)
+		if errors.Is(err, exchange.ErrRefused) || errors.Is(err, vaultauth.ErrRefused) {
+			result.Notes = append(result.Notes, p.newKeyNotes(ctx)...)
 		}
 	}
 	return result, nil
 }
 
-// trade trades token with its provider and returns who the provider took it
-// for. The credentials that the provider gives are dropped, and a Vault token
-// is revoked.
-func (p Prober) trade(ctx context.Context, token *identity.Token) (principal string, notes []string, err error) {
-	switch target := token.Target; target.Provider {
+// trade trades token with its provider and adds to result the host and who the
+// provider took the token for. The credentials that the provider gives are
+// dropped, and a Vault token is revoked.
+func (p Prober) trade(ctx context.Context, token *identity.Token, result *Result) (err error) {
+	switch settings := token.Target; settings.Provider {
 	case ir.IdentityProviderAWS:
-		principal, err = p.Clouds.AWS(ctx, exchange.AWSTarget{RoleARN: target.AWS.RoleARN, Region: target.AWS.Region}, token.Value)
+		target := exchange.AWSTarget{RoleARN: settings.AWS.RoleARN, Region: settings.AWS.Region}
+		result.Host = target.Host()
+		result.Principal, err = p.Clouds.AWS(ctx, target, token.Value)
 	case ir.IdentityProviderGCP:
-		principal, err = p.Clouds.GCP(ctx, exchange.GCPTarget{
-			PoolProvider: target.GCP.PoolProvider, ServiceAccount: target.GCP.ServiceAccount,
-		}, token.Value)
+		target := exchange.GCPTarget{PoolProvider: settings.GCP.PoolProvider, ServiceAccount: settings.GCP.ServiceAccount}
+		result.Host = target.Host()
+		result.Principal, err = p.Clouds.GCP(ctx, target, token.Value)
 	case ir.IdentityProviderAzure:
-		principal, err = p.Clouds.Azure(ctx, exchange.AzureTarget{
-			TenantID: target.Azure.TenantID, ClientID: target.Azure.ClientID, AuthorityHost: target.Azure.AuthorityHost,
-		}, token.Value)
+		target := exchange.AzureTarget{
+			TenantID: settings.Azure.TenantID, ClientID: settings.Azure.ClientID, AuthorityHost: settings.Azure.AuthorityHost,
+		}
+		result.Host = target.Host()
+		result.Principal, err = p.Clouds.Azure(ctx, target, token.Value)
 	case ir.IdentityProviderVault:
-		return tradeVault(ctx, target.Vault, token.Value)
+		err = tradeVault(ctx, settings.Vault, token.Value, result)
 	case ir.IdentityProviderOIDC:
 		// Only the relying party knows how it takes a token.
 	}
-	return principal, nil, err
+	return err
 }
 
-// tradeVault logs in to Vault with token and revokes the Vault token at once.
-func tradeVault(ctx context.Context, target *ir.VaultIdentity, token string) (principal string, notes []string, err error) {
+// tradeVault is trade for Vault, whose token it revokes at once.
+func tradeVault(ctx context.Context, target *ir.VaultIdentity, token string, result *Result) error {
+	if address, err := url.Parse(target.Address); err == nil {
+		result.Host = address.Host
+	}
 	loginCtx, cancel := context.WithTimeout(ctx, vaultLoginTimeout)
 	defer cancel()
 	session, err := vaultauth.Login(loginCtx, vaultauth.Target{
 		Address: target.Address, Mount: target.Mount, Role: target.Role, Namespace: target.Namespace, CACert: target.CACert,
 	}, token)
 	if err != nil {
-		return "", nil, err
+		return err
 	}
 	// The Vault token is revoked also when nobody waits for the result.
 	revokeCtx, cancelRevoke := context.WithTimeout(context.WithoutCancel(ctx), vaultRevokeTimeout)
 	defer cancelRevoke()
 	if err := session.Revoke(revokeCtx); err != nil {
-		notes = append(notes, fmt.Sprintf("The Vault token of this test stays valid until its own end, since it could not be revoked: %v.", err))
+		result.Notes = append(result.Notes, fmt.Sprintf("The Vault token of this test stays valid until its own end, since it could not be revoked: %v.", err))
 	}
-	return fmt.Sprintf("the role %s with the policies %s", target.Role, strings.Join(session.Policies(), ", ")), notes, nil
+	result.Principal = fmt.Sprintf("the role %s with the policies %s", target.Role, strings.Join(session.Policies(), ", "))
+	return nil
 }
 
-// newKeyNote explains a trade that failed with err while the key that signs is
-// new, or returns "" when that cannot be the cause. After a leaked key was
-// replaced, every token fails at a verifier that does not have the new one.
-func (p Prober) newKeyNote(ctx context.Context, err error) string {
-	_, failed := errors.AsType[*url.Error](err)
-	if failed || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		// The provider did not answer.
-		return ""
-	}
+// newKeyNotes says, while the key that signs is new, that a provider that
+// refused its token may not have it yet. It returns none for an older key.
+func (p Prober) newKeyNotes(ctx context.Context) []string {
 	keys, err := p.Keys.Keys(ctx)
 	if err != nil {
-		return ""
+		return nil
 	}
 	current := slices.IndexFunc(keys, func(key identity.Key) bool { return key.State == identity.KeyCurrent })
 	if current < 0 || time.Since(keys[current].CreatedAt) >= identity.ActivationDelay {
-		return ""
+		return nil
 	}
-	return fmt.Sprintf("The key that signs, %s, exists only since %s. After 'dagu identity rotate --activate --now', "+
-		"a verifier refuses every token until it has the new key: one that holds uploaded keys needs those of 'dagu identity export', "+
-		"and one that caches them needs to fetch them again.", keys[current].ID, keys[current].CreatedAt.UTC().Format(time.RFC3339))
+	return []string{fmt.Sprintf("The key that signs, %s, exists only since %s, so the provider may not have it yet. "+
+		"A new key can take up to an hour to be accepted. Try again later.",
+		keys[current].ID, keys[current].CreatedAt.UTC().Format(time.RFC3339))}
 }

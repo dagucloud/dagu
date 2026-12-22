@@ -145,7 +145,7 @@ func TestIdentityTest(t *testing.T) {
 
 	refused := s.identity(args...)
 	refused.ExpectNonZeroExitCode()
-	expectStdout(t, refused, "sub claim does not match bound subject", "bound_subject", "dagu identity rotate --activate --now")
+	expectStdout(t, refused, "sub claim does not match bound subject", "bound_subject", "A new key can take up to an hour to be accepted")
 	tokens, requests := v.received()
 	expectNoSecret(t, refused, tokens)
 	assert.Equal(t, []string{"/v1/auth/jwt/login"}, requests)

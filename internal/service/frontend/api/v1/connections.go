@@ -797,20 +797,15 @@ func toConnectionResponse(conn *connection.Connection, state *connection.TokenSt
 	return resp
 }
 
-// parseConnectionWorkspace returns the workspace that raw names. Runs find
-// a connection by their DAG's workspace label, which is lowercased, so a
-// workspace name with an uppercase letter is refused: no run could use its
-// connections.
+// parseConnectionWorkspace returns the workspace that raw names. One that no
+// run can be in is refused: no run could use its connections.
 func parseConnectionWorkspace(raw *string) (string, error) {
 	name := strings.TrimSpace(valueOf(raw))
 	if name == "" || name == globalConnectionWorkspace {
 		return secretpkg.GlobalWorkspace, nil
 	}
-	if err := workspace.ValidateName(name); err != nil {
+	if err := workspace.ValidateRunWorkspace(name); err != nil {
 		return "", badConnectionRequest(err.Error())
-	}
-	if name != strings.ToLower(name) {
-		return "", badConnectionRequest(fmt.Sprintf("workspace %q has uppercase letters: DAG workspace labels are lowercased, so no run could use its connections", name))
 	}
 	return name, nil
 }

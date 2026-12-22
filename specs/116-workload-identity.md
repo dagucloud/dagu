@@ -328,7 +328,9 @@ A server has one issuer, which every trust policy names.
 - A pinned issuer stays: a license or a `public_url` that is added, changed,
   or removed later does not move it. Only an explicit command replaces it.
 - When `identity.issuer` differs from the pinned issuer, every mint fails
-  with an error that names both, and the pin stays.
+  with an error that names both, and the pin stays. So it does when
+  `identity.issuer` gives no issuer, such as `server` without a `public_url`.
+  The error then names the setting to correct.
 - When several processes pin at once, all use the first issuer stored.
 
 #### Documents
@@ -584,22 +586,27 @@ The result holds:
   provider's message
 - for scope `dag`, that the `sub` names the test. A trust of one DAG refuses
   the test, and a test that passes does not show that a DAG would
-- for a refusal while the key that signs is less than an hour old, that a
-  verifier may not have the key yet, as after
-  `dagu identity rotate --activate --now`
+- when the provider refuses the token and the key that signs is less than an
+  hour old, that the provider may not have the key yet and to try again later.
+  No other failure gets this note
 - that a Vault token could not be revoked. The test still passes
 
 Rules:
 
 - Neither the result nor an error holds the token or a credential that the
-  provider gave.
+  provider gave. Of an answer that is not in the provider's format, such as a
+  web page, they hold the status alone.
 - A command fails when the trade fails.
 - The endpoint answers 200 for a trade that fails. `services` has one result
   with an empty `service`, and `identity` has `issuer`, `subject`, `audience`,
   `trust`, `principal`, and `notes`.
-- Testing a connection needs developer or above, as in Spec 107, and a server
-  whose `run_dags` permission is on, since the token is as good as a run's.
-  The endpoint answers 403 otherwise.
+- The token is as good as a run's, so the endpoint takes a test only from who
+  could write and run a DAG with the connection: developer or above in its
+  namespace, on a server whose `write_dags` and `run_dags` permissions are on
+  and whose DAGs git sync does not keep read-only. It answers 403 otherwise.
+- The audit log records each test of a connection that minted a token: the
+  connection, its provider, the host that the token goes to, the `sub`, and
+  the outcome.
 - The test sends the token to the `address` or the `authorityHost` of the
   connection, which only a manager or above sets. No request names a target
   of its own.

@@ -91,7 +91,7 @@ func identityNamespace(ctx *Context) (string, error) {
 	case name == "" || name == secretGlobalWorkspaceName:
 		return "", nil
 	}
-	return name, workspace.ValidateName(name)
+	return name, workspace.ValidateRunWorkspace(name)
 }
 
 // identityTestResult returns what the server reported of a test of an identity
