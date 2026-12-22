@@ -2582,7 +2582,7 @@ export const baseChinese = {
   'Reschedule {count} Run': '重新调度 {count} 个 DAG 运行',
   'Reschedule {count} Runs': '重新调度 {count} 个 DAG 运行',
   'Reset Password for {username}': '重置 {username} 的密码',
-  'Resolved during a run ({count})': '运行时解析（{count}）',
+  'May resolve during a run ({count})': '可能在运行期间解析（{count}）',
   'Retry {count} Run': '重试 {count} 个 DAG 运行',
   'Retry {count} Runs': '重试 {count} 个 DAG 运行',
   'Reuse previous output for {step}': '复用 {step} 的上次输出',

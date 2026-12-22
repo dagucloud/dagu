@@ -2680,7 +2680,7 @@ export const baseJapanese = {
   'Reschedule {count} Run': 'DAG 実行を {count} 件再スケジュール',
   'Reschedule {count} Runs': 'DAG 実行を {count} 件再スケジュール',
   'Reset Password for {username}': '{username} のパスワードをリセット',
-  'Resolved during a run ({count})': '実行時に解決（{count}）',
+  'May resolve during a run ({count})': '実行時に解決される可能性あり（{count}）',
   'Retry {count} Run': 'DAG 実行を {count} 件再試行',
   'Retry {count} Runs': 'DAG 実行を {count} 件再試行',
   'Reuse previous output for {step}': '{step} の前回の出力を再利用',

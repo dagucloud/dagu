@@ -174,7 +174,7 @@ function ValueReferenceNoticesDialog({
               >
                 <span>
                   <I18nText
-                    text="Resolved during a run ({count})"
+                    text="May resolve during a run ({count})"
                     values={{ count: runtimeOnly.length }}
                   />
                 </span>

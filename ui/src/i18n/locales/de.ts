@@ -2689,7 +2689,7 @@ export const baseGerman = {
   'Reschedule {count} Run': '{count} Lauf neu einplanen',
   'Reschedule {count} Runs': '{count} Läufe neu einplanen',
   'Reset Password for {username}': 'Passwort zurücksetzen für {username}',
-  'Resolved during a run ({count})': 'Während eines Laufs aufgelöst ({count})',
+  'May resolve during a run ({count})': 'Wird möglicherweise während eines Laufs aufgelöst ({count})',
   'Retry {count} Run': '{count} Lauf wiederholen',
   'Retry {count} Runs': '{count} Läufe wiederholen',
   'Reuse previous output for {step}': 'Vorherige Ausgabe für {step} übernehmen',
