@@ -28,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
@@ -238,6 +239,8 @@ type Handler struct {
 	connectionsEnabled        bool                               // Whether experimental_connections is on
 	modelGateway              *aigateway.Gateway                 // Model gateway of the steps on workers; nil serves none
 	mcpGateway                runctx.MCPGateway                  // MCP gateway of the steps on workers; nil serves none
+	identityMinter            *identity.Minter                   // Signs the identity tokens of runs on workers; nil refuses them
+	libraryDir                string                             // Directory of the library DAGs; empty without a library
 	mcpAttempts               mcpAttempts                        // State of the MCP gateway for each attempt
 	mcpStepWait               time.Duration                      // Overrides mcpStartWait when positive
 	relayRecheckInterval      time.Duration                      // How often an open relay stream checks its lease; 0 is the default
@@ -373,6 +376,15 @@ type HandlerConfig struct {
 	// on workers (Spec 095). Optional - when nil, ListMCPTools and
 	// CallMCPTool refuse each request with gateway_unavailable.
 	MCPGateway runctx.MCPGateway
+	// IdentityMinter signs the identity tokens of runs on workers (Spec
+	// 116). Optional - when nil, MintIdentityToken refuses every request, and
+	// ResolveConnectionToken every identity connection.
+	IdentityMinter *identity.Minter
+	// DAGsDir is the DAG directory of the default namespace, and LibraryDir
+	// that of the library, or empty without one. An identity token names a
+	// DAG by its path in them.
+	DAGsDir    string
+	LibraryDir string
 	// SkillsDir is the skills directory of the default namespace, from which
 	// FetchSkillFiles serves the skills of its steps on workers. Optional -
 	// when empty, FetchSkillFiles refuses each request of the namespace.
@@ -484,6 +496,8 @@ func NewHandler(cfg HandlerConfig) *Handler {
 		connectionsEnabled:        cfg.ConnectionsEnabled,
 		modelGateway:              cfg.ModelGateway,
 		mcpGateway:                cfg.MCPGateway,
+		identityMinter:            cfg.IdentityMinter,
+		libraryDir:                cfg.LibraryDir,
 		namespacesEnabled:         cfg.NamespacesEnabled,
 		workerNodes:               newWorkerNodeRecorder(cfg.WorkerNodeStore),
 		h2cCallers:                cfg.H2CCallers,
@@ -512,6 +526,7 @@ func NewHandler(cfg HandlerConfig) *Handler {
 			TrustedHostKeys:          cfg.TrustedHostKeys,
 			AgentSessionCleanupQueue: cfg.AgentSessionCleanupQueue,
 			EventService:             cfg.EventService,
+			DAGsDir:                  cfg.DAGsDir,
 			SkillsDir:                cfg.SkillsDir,
 		},
 	}
@@ -1182,7 +1197,6 @@ func (h *Handler) createAttemptForTask(ctx context.Context, task *coordinatorv1.
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse DAG definition: %w", err)
 	}
-	dag.SourceFile = task.SourceFile
 	applyTaskWorkerSelector(dag, task)
 	// An unlabeled legacy child still needs its parent's provenance; named workspaces are already known.
 	if task.BaseConfigWorkspace != nil || (dag.BaseConfigWorkspace != nil && *dag.BaseConfigWorkspace == "") {
@@ -1283,6 +1297,7 @@ func (h *Handler) createAttemptForTask(ctx context.Context, task *coordinatorv1.
 	// Create new attempt (either first attempt or retry)
 	isRetry := task.Operation == coordinatorv1.Operation_OPERATION_RETRY || findErr == nil
 	opts := persis.DAGRunCreateAttemptOptions{Retry: isRetry, AttemptID: task.AttemptId, UniqueAttemptID: true}
+	dag.SourceFile = h.recordedSourceFile(ctx, task, dag)
 
 	attempt, err := h.stores(ctx).DAGRunRepository.CreateAttempt(ctx, dag, time.Now(), task.DagRunId, opts)
 	if errors.Is(err, dagrun.ErrAttemptIDExists) {
@@ -1404,7 +1419,7 @@ func (h *Handler) createSubAttemptForTask(ctx context.Context, task *coordinator
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse DAG definition: %w", err)
 	}
-	dag.SourceFile = task.SourceFile
+	dag.SourceFile = h.recordedSourceFile(ctx, task, dag)
 	applyTaskWorkerSelector(dag, task)
 	if task.BaseConfigWorkspace != nil || (dag.BaseConfigWorkspace != nil && *dag.BaseConfigWorkspace == "") {
 		dag.BaseConfigWorkspace = task.BaseConfigWorkspace

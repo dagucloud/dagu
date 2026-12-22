@@ -45,6 +45,9 @@ type NamespaceStores struct {
 	AgentSessionCleanupQueue *agentsession.CleanupQueue
 	// EventService records the events of the namespace's runs.
 	EventService *eventstore.Service
+	// DAGsDir is the DAG directory of the namespace whose runs these are. An
+	// identity token names a DAG by its path there (Spec 116).
+	DAGsDir string
 	// SkillsDir is the skills directory of the namespace whose runs these are
 	// (Spec 090, "Skill files"). Every read of a skill stays inside it. Empty
 	// serves no skill.
