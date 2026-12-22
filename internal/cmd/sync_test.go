@@ -14,6 +14,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
@@ -148,9 +149,9 @@ func TestSyncPublishAll(t *testing.T) {
 	t.Parallel()
 	th, remote := setupSyncCommand(t, "synced.yaml")
 	failPull := func() {
-		require.NoError(t, os.Rename(remote, remote+".away"))
+		require.NoError(t, fileutil.Rename(remote, remote+".away"))
 		require.Error(t, runSync(th, "pull"))
-		require.NoError(t, os.Rename(remote+".away", remote))
+		require.NoError(t, fileutil.Rename(remote+".away", remote))
 		state, err := gitsync.NewStateManager(th.Config.Paths.DataDir).GetState()
 		require.NoError(t, err)
 		require.NotNil(t, state.LastError)
@@ -207,7 +208,7 @@ func setupSyncCommand(t *testing.T, files ...string) (test.Command, string) {
 	require.NoError(t, err)
 
 	configFile := th.Config.Paths.ConfigFileUsed
-	data, err := os.ReadFile(configFile)
+	data, err := fileutil.ReadFile(configFile)
 	require.NoError(t, err)
 	settings := map[string]any{}
 	require.NoError(t, yaml.Unmarshal(data, &settings))
