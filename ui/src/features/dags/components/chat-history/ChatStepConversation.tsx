@@ -17,6 +17,7 @@ import {
   Status,
   ChatMessageRole,
 } from '@/api/v1/schema';
+import { InlineLoadError } from '@/components/PageStates';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
@@ -137,7 +138,13 @@ function StepConversation({
   // A turn starts and ends with a change of the step's state, which is when
   // its messages change.
   const refreshKey = [node.status, node.startedAt, node.finishedAt].join('|');
-  const { data, isLoading, isValidating } = useStepMessages({
+  const {
+    data,
+    error: readError,
+    isLoading,
+    isValidating,
+    retry,
+  } = useStepMessages({
     dagName: dagRun.name,
     dagRunId: dagRun.dagRunId,
     stepName,
@@ -162,7 +169,12 @@ function StepConversation({
       : undefined;
   // Accepting or answering a reply needs the current one on screen.
   const disabled =
-    !(waiting || reopened) || starting || busy || isValidating || !canExecute;
+    !(waiting || reopened) ||
+    starting ||
+    busy ||
+    isValidating ||
+    !!readError ||
+    !canExecute;
 
   // A new reply shows from its start; a turn in progress shows at the end.
   useLayoutEffect(() => {
@@ -317,7 +329,15 @@ function StepConversation({
           )}
         </div>
       </div>
-      {/* Outside the messages: a long reply does not hide the way back. */}
+      {/* Outside the messages: a long reply hides neither the error nor the
+          way back. */}
+      {!!readError && (
+        <div
+          className={cn('shrink-0', fill && 'border-t border-border px-4 py-2')}
+        >
+          <InlineLoadError error={readError} onRetry={retry} />
+        </div>
+      )}
       {atGate && !reopened && (
         <div
           className={cn(
