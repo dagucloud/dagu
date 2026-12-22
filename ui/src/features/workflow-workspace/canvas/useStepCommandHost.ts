@@ -29,6 +29,10 @@ export function runStepGates(
       const gate = run.can(step);
       return gate.retry && !gate.retryDisabled;
     },
+    retryDisabledReason: (step) => {
+      const gate = run.can(step);
+      return gate.retry && gate.retryDisabled ? gate.reason : undefined;
+    },
     canSetStatus: (step) => run.can(step).setStatus,
     hasSubRuns: (step) => run.can(step).subRuns,
   };

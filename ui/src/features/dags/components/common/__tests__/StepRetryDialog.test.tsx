@@ -135,8 +135,16 @@ describe('StepRetryDialog', () => {
     );
     const { rerender } = render(dialog(live, 'one'));
     const retry = screen.getByRole('button', { name: 'Retry' });
-    expect(screen.queryByRole('radio')).toBeNull();
-    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.getByRole('radio', { name: /This step only/ })).toBeChecked();
+    expect(
+      screen.getByRole('radio', { name: /This step and all downstream steps/ })
+    ).toBeDisabled();
+    expect(
+      screen.getByRole('checkbox', { name: /Bypass step preconditions/ })
+    ).toBeDisabled();
+    expect(
+      screen.queryByText('Downstream steps keep their current status.')
+    ).toBeNull();
     expect(screen.getByRole('dialog')).toHaveTextContent(
       'External side effects'
     );
@@ -208,6 +216,26 @@ describe('StepRetryDialog', () => {
         name: /This step and all downstream steps/,
       })
     ).not.toBeChecked();
+  });
+
+  it('updates the downstream preview when the completed run scope changes', async () => {
+    const { user } = renderDialog({
+      dagRun: {
+        ...rootRun,
+        nodes: [
+          { step: { name: 'publish', depends: ['build'] } },
+        ] as DAGRunDetails['nodes'],
+      },
+    });
+    const dialog = await openDialog(user);
+    expect(dialog).toHaveTextContent('Keep unchangedpublish');
+    await user.click(
+      within(dialog).getByRole('radio', {
+        name: /This step and all downstream steps/,
+      })
+    );
+    expect(dialog).toHaveTextContent('Retry downstreampublish');
+    expect(within(dialog).getByRole('checkbox')).toBeEnabled();
   });
 
   // D27: the server retries with the stored definition of the run.

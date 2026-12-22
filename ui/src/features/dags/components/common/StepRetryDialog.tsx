@@ -36,17 +36,22 @@ type Props = {
 
 // The running attempt owns the graph, including edges inferred from outputs.
 // The owner still checks eligibility when the operator confirms.
-function LiveRetryScope({
+function RetryImpact({
   nodes,
   stepName,
+  runningAttempt,
+  includeDownstream,
 }: {
   nodes: Props['dagRun']['nodes'];
   stepName: string;
+  runningAttempt: boolean;
+  includeDownstream: boolean;
 }) {
   const children = new Map<string, string[]>();
   const running: string[] = [];
   for (const { step, status } of nodes) {
-    if (status === NodeStatus.Running) running.push(step.name);
+    if (runningAttempt && status === NodeStatus.Running)
+      running.push(step.name);
     for (const parent of [
       ...(step.depends ?? []),
       ...(step.inferredDepends ?? []),
@@ -62,18 +67,21 @@ function LiveRetryScope({
   }
   recheck.delete(stepName);
 
+  if (!recheck.size && !running.length) return null;
   return (
-    <dl className="max-h-[30vh] space-y-2 overflow-y-auto break-words">
-      <div>
-        <dt className="text-xs text-muted-foreground">
-          <I18nText text="Retry step" />
-        </dt>
-        <dd className="font-mono">{stepName}</dd>
-      </div>
+    <dl className="max-h-[25vh] space-y-2 overflow-y-auto break-words rounded-md bg-muted p-3">
       {recheck.size > 0 && (
         <div>
           <dt className="text-xs text-muted-foreground">
-            <I18nText text="Recheck dependencies" />
+            <I18nText
+              text={
+                runningAttempt
+                  ? 'Recheck dependencies'
+                  : includeDownstream
+                    ? 'Retry downstream'
+                    : 'Keep unchanged'
+              }
+            />
           </dt>
           <dd className="font-mono">{[...recheck].join(', ')}</dd>
         </div>
@@ -240,24 +248,19 @@ export function StepRetryDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
             <I18nText text={'Retry this step?'} />
           </DialogTitle>
         </DialogHeader>
         <div className="py-2 text-sm space-y-3">
-          {open && target.running && !stale && (
-            <LiveRetryScope nodes={dagRun.nodes} stepName={target.stepName} />
-          )}
-          {!target.running && (
-            <p>
-              <I18nTemplate
-                text="This will re-execute {step}. Are you sure?"
-                values={{ step: <b>{target.stepName}</b> }}
-              />
-            </p>
-          )}
+          <p>
+            <I18nTemplate
+              text="This will re-execute {step}. Are you sure?"
+              values={{ step: <b>{target.stepName}</b> }}
+            />
+          </p>
           <p className="text-xs text-muted-foreground">
             <I18nTemplate
               text="Retries with the definition of run {id}"
@@ -279,82 +282,89 @@ export function StepRetryDialog({
               />
             </p>
           )}
-          {target.running ? (
-            <p>
-              <I18nText
-                text={
-                  'Retry in the current attempt. Other steps keep running. Blocked steps can start once their dependencies are satisfied. External side effects are not rolled back.'
-                }
+          <fieldset className="space-y-1.5">
+            <legend className="text-xs text-muted-foreground">
+              <I18nText text={'Retry scope'} />
+            </legend>
+            <label className="flex items-start gap-2 cursor-pointer">
+              <input
+                type="radio"
+                name="retry-scope"
+                className="mt-0.5"
+                checked={!includeDownstream}
+                onChange={() => setIncludeDownstream(false)}
               />
-            </p>
-          ) : (
-            <>
-              <fieldset className="space-y-1.5">
-                <legend className="text-xs text-muted-foreground">
-                  <I18nText text={'Retry scope'} />
-                </legend>
-                <label className="flex items-start gap-2 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="retry-scope"
-                    className="mt-0.5"
-                    checked={!includeDownstream}
-                    onChange={() => setIncludeDownstream(false)}
-                  />
-                  <span>
-                    <span className="font-medium">
-                      <I18nText text={'This step only'} />
-                    </span>
-                    <span className="block text-xs text-muted-foreground">
-                      <I18nText
-                        text={'Downstream steps keep their current status.'}
-                      />
-                    </span>
-                  </span>
-                </label>
-                <label className="flex items-start gap-2 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="retry-scope"
-                    className="mt-0.5"
-                    checked={includeDownstream}
-                    onChange={() => setIncludeDownstream(true)}
-                  />
-                  <span>
-                    <span className="font-medium">
-                      <I18nText text={'This step and all downstream steps'} />
-                    </span>
-                    <span className="block text-xs text-muted-foreground">
-                      <I18nText
-                        text={
-                          'Reset this step and every reachable descendant. Unrelated branches are left unchanged.'
-                        }
-                      />
-                    </span>
-                  </span>
-                </label>
-              </fieldset>
-              <label className="flex items-start gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  className="mt-0.5"
-                  checked={bypassPreconditions}
-                  onChange={(e) => setBypassPreconditions(e.target.checked)}
-                />
-                <span>
-                  <span className="font-medium">
-                    <I18nText text={'Bypass step preconditions'} />
-                  </span>
-                  <span className="block text-xs text-muted-foreground">
-                    <I18nText
-                      text={
-                        'Skip precondition checks for the retried steps. Workflow-level preconditions still apply.'
-                      }
-                    />
-                  </span>
+              <span>
+                <span className="font-medium">
+                  <I18nText text={'This step only'} />
                 </span>
-              </label>
-            </>
+                <span className="block text-xs text-muted-foreground">
+                  <I18nText
+                    text={
+                      target.running
+                        ? 'Blocked steps can start once their dependencies are satisfied.'
+                        : 'Downstream steps keep their current status.'
+                    }
+                  />
+                </span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2 cursor-pointer has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60">
+              <input
+                type="radio"
+                name="retry-scope"
+                className="mt-0.5"
+                disabled={target.running}
+                checked={includeDownstream}
+                onChange={() => setIncludeDownstream(true)}
+              />
+              <span>
+                <span className="font-medium">
+                  <I18nText text={'This step and all downstream steps'} />
+                </span>
+                <span className="block text-xs text-muted-foreground">
+                  <I18nText
+                    text={
+                      'Reset this step and every reachable descendant. Unrelated branches are left unchanged.'
+                    }
+                  />
+                </span>
+              </span>
+            </label>
+          </fieldset>
+          <label className="flex items-start gap-2 cursor-pointer has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60">
+            <input
+              type="checkbox"
+              disabled={target.running}
+              className="mt-0.5"
+              checked={bypassPreconditions}
+              onChange={(e) => setBypassPreconditions(e.target.checked)}
+            />
+            <span>
+              <span className="font-medium">
+                <I18nText text={'Bypass step preconditions'} />
+              </span>
+              <span className="block text-xs text-muted-foreground">
+                <I18nText
+                  text={
+                    'Skip precondition checks for the retried steps. Workflow-level preconditions still apply.'
+                  }
+                />
+              </span>
+            </span>
+          </label>
+          {open && !stale && (
+            <RetryImpact
+              nodes={dagRun.nodes}
+              stepName={target.stepName}
+              runningAttempt={target.running}
+              includeDownstream={includeDownstream}
+            />
+          )}
+          {target.running && (
+            <p className="text-xs text-muted-foreground">
+              <I18nText text="Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back." />
+            </p>
           )}
           {error && <div className="text-error mt-2">{error}</div>}
         </div>

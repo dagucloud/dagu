@@ -1948,6 +1948,12 @@ export const baseJapanese = {
   'Retry queue': '再試行キュー',
   'Retry request accepted': '再試行リクエストが承認されました',
   'Keep running': '実行を継続',
+  'Keep unchanged': '変更なし',
+  'Retry downstream': '後続ステップを再試行',
+  'Blocked steps can start once their dependencies are satisfied.':
+    '依存条件が満たされると、ブロックされたステップを開始できます。',
+  'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.':
+    '実行中は失敗したステップのみ再試行できます。前提条件は引き続き適用されます。外部への影響は取り消されません。',
   'Recheck dependencies': '依存関係を再確認',
   'Retry scope': '再試行範囲',
   'Retry selected': '選択項目を再試行',

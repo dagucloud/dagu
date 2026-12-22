@@ -71,7 +71,12 @@ const dagRun = {
   startedAt: '',
   finishedAt: '',
   autoRetryCount: 0,
-} as components['schemas']['DAGRunDetails'];
+  nodes: [],
+  rootDAGRunName: 'example',
+  rootDAGRunId: 'run-1',
+  log: '',
+  artifactsAvailable: false,
+} satisfies components['schemas']['DAGRunDetails'];
 
 const mockedUseQuery = vi.mocked(
   useQuery as unknown as (

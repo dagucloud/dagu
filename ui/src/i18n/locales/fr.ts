@@ -1980,6 +1980,12 @@ export const baseFrench = {
   'Retry queue': 'Réessayer la mise en file d’attente',
   'Retry request accepted': 'Demande de nouvelle tentative acceptée',
   'Keep running': 'Poursuivent leur exécution',
+  'Keep unchanged': 'Conserver en l’état',
+  'Retry downstream': 'Relancer les étapes en aval',
+  'Blocked steps can start once their dependencies are satisfied.':
+    'Les étapes bloquées peuvent démarrer dès que leurs dépendances sont satisfaites.',
+  'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.':
+    'Pendant l’exécution, seule l’étape en échec peut être relancée. Les préconditions restent applicables. Les effets externes ne sont pas annulés.',
   'Recheck dependencies': 'Revérifier les dépendances',
   'Retry scope': 'Portée de la nouvelle tentative',
   'Retry selected': 'Réessayer la sélection',

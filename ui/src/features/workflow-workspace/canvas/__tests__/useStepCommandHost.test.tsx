@@ -106,13 +106,17 @@ describe('runStepGates', () => {
     expect([g.hasSubRuns('a'), g.hasSubRuns('c')]).toEqual([false, true]);
   });
 
-  it('hides a disabled retry and rejects its stale command', () => {
+  it('explains a disabled retry and rejects its stale command', () => {
     const actions = makeActions();
     const disabled = runStepGates(
-      { can: (step) => ({ ...can(step), retryDisabled: true }) },
+      {
+        can: (step) => ({ ...can(step), retryDisabled: true, reason: 'busy' }),
+      },
       { canExecute: true }
     );
     expect(disabled.canRetry('a')).toBe(false);
+    expect(disabled.retryDisabledReason?.('a')).toBe('busy');
+    expect(disabled.retryDisabledReason?.('b')).toBeUndefined();
     const { result } = renderHook(() => useStepCommandHost(actions, disabled));
     result.current.onStepCommand({ kind: 'retryStep', step: 'a' });
     expect(actions.retryStep).not.toHaveBeenCalled();
