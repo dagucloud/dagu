@@ -9,10 +9,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/windows"
 )
 
 // A rename that a sharing violation delays checks again before it retries,
@@ -50,4 +52,37 @@ func TestWriteFileAtomicCheckedRetry(t *testing.T) {
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	assert.Len(t, entries, 1, "the staged file was removed")
+}
+
+// An exclusive write outlasts another process, such as a virus scanner, that
+// briefly holds the staged file. The check, which runs before each attempt,
+// opens the staged file before the first one and closes it before the second.
+func TestWriteFileAtomicExclusiveRetry(t *testing.T) {
+	t.Parallel()
+	filePath := filepath.Join(t.TempDir(), "key")
+	attempts := 0
+	release := func() {}
+	err := WriteFileAtomicChecked(filePath, []byte("new"), 0o600, true, func() error {
+		attempts++
+		if attempts > 1 {
+			release()
+			return nil
+		}
+		staged, err := filepath.Glob(filePath + ".tmp.*")
+		require.NoError(t, err)
+		require.Len(t, staged, 1)
+		name, err := windows.UTF16PtrFromString(staged[0])
+		require.NoError(t, err)
+		handle, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil,
+			windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+		require.NoError(t, err)
+		release = sync.OnceFunc(func() { _ = windows.CloseHandle(handle) })
+		t.Cleanup(release)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Greater(t, attempts, 1)
+	data, err := os.ReadFile(filePath)
+	require.NoError(t, err)
+	assert.Equal(t, "new", string(data))
 }
