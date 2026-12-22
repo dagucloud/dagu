@@ -167,6 +167,18 @@ func TestClaudePromptStdin(t *testing.T) {
 	}
 }
 
+// The args of an agent.run step come before the options that Dagu builds,
+// and its stdin follows the prompt after a blank line.
+func TestClaudeStepArgsAndStdin(t *testing.T) {
+	t.Parallel()
+	cli, ok := Lookup("claude")
+	require.True(t, ok)
+	command, err := cli.Agent.Command(Input{Prompt: "review", Stdin: "the diff", Args: []string{"--verbose", "-p"}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"--verbose", "-p", "-p"}, command.Args[:3])
+	assert.Equal(t, "review\n\nthe diff", string(command.Stdin))
+}
+
 // An attempt of no conversation keeps no session. A conversation starts
 // with the session ID that Dagu chose and continues by it, in agent.run and
 // in harness.run alike.

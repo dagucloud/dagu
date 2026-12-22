@@ -68,6 +68,7 @@ type run struct {
 	cfg       config
 	dagName   string
 	dagRunID  string
+	root      ir.DAGRunRef
 	stepName  string
 	workerID  string
 	namespace string
@@ -193,6 +194,7 @@ func newRun(ctx context.Context, e *browserExecutor) (*run, error) {
 		cfg:       e.cfg,
 		dagName:   dagName,
 		dagRunID:  env.DAGRunID,
+		root:      env.RootDAGRun,
 		stepName:  e.step.Name,
 		workerID:  env.WorkerID,
 		namespace: env.Namespace,
@@ -929,6 +931,8 @@ func (r *run) launch(ctx context.Context, recordID string, generation int) error
 		DAGName:          r.dagName,
 		DAGRunID:         r.dagRunID,
 		StepName:         r.stepName,
+		RootDAGName:      r.root.Name,
+		RootDAGRunID:     r.root.ID,
 		Namespace:        r.namespace,
 		Library:          r.library,
 		Generation:       generation,
