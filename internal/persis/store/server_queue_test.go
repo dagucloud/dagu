@@ -238,6 +238,27 @@ func TestServerQueueOwnListMovesSharedItems(t *testing.T) {
 	assert.Equal(t, "p1", shared[0].(queue.NamespaceItem).NamespaceID())
 }
 
+// A resume watch keeps what it guards when its queue moves between stores.
+func TestServerQueueMovesResumeWatch(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	server := store.NewServerQueueStore(file.NewCollection(filepath.Join(root, "server")))
+	local := store.NewQueueStore(file.NewCollection(filepath.Join(root, "local")))
+	watch := queue.ResumeWatch{AttemptID: "attempt", Step: "gate", Root: ir.NewDAGRunRef("root", "1"), WhenReady: true, Due: time.Now().UTC().Truncate(time.Second)}
+	before := server.ForNamespace("p1", local, []string{"shared"})
+	_, err := before.(queue.ResumeWatchStore).EnqueueResumeWatch(ctx, "shared", ir.NewDAGRunRef("a", "1"), watch)
+	require.NoError(t, err)
+
+	_, err = server.ForNamespace("p1", local, nil).(interface {
+		SettleQueues(context.Context) (int, error)
+	}).SettleQueues(ctx)
+	require.NoError(t, err)
+
+	items := mustList(t, local, "shared")
+	require.Len(t, items, 1)
+	assert.Equal(t, &watch, queue.ResumeWatchOf(items[0]))
+}
+
 // Releasing a run frees only the admission it holds: once the run is
 // admitted again, a late release of the earlier admission keeps the new one.
 func TestServerQueueReleaseKeepsNewerAdmission(t *testing.T) {

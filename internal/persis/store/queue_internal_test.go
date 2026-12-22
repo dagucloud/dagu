@@ -166,7 +166,7 @@ func TestQueueStoreCreateQueueItemSkipsExistingTimestamp(t *testing.T) {
 		UpdatedAt: start,
 	}))
 
-	gotID, err := s.createQueueItem(ctx, queueName, priority, dagRun, "", start)
+	gotID, err := s.createQueueItem(ctx, queueName, priority, dagRun, "", nil, start)
 	require.NoError(t, err)
 
 	wantQueuedAt := start.Add(time.Nanosecond)
@@ -268,7 +268,7 @@ func TestQueueCursorFindsUnindexedItemLater(t *testing.T) {
 // indexing it leaves it: the queue's index stays as it was.
 func enqueueUnindexed(t *testing.T, col persis.Collection, name string, priority queue.QueuePriority, dagRun ir.DAGRunRef) {
 	t.Helper()
-	_, err := NewQueueStore(col).createQueueItem(t.Context(), name, priority, dagRun, "", time.Now().UTC())
+	_, err := NewQueueStore(col).createQueueItem(t.Context(), name, priority, dagRun, "", nil, time.Now().UTC())
 	require.NoError(t, err)
 }
 

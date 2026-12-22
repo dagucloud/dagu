@@ -520,7 +520,7 @@ func (s *QueueStore) restoreItem(ctx context.Context, name string, item queue.Qu
 		}
 		data, err := persis.Encode(queueItemPayload{
 			FileName: itemID + ".json", DAGRun: from.dagRun, QueuedAt: from.queuedAt,
-			Admission: from.admission, Namespace: namespaceID, Origin: originID + "/" + from.id,
+			Admission: from.admission, Watch: from.watch, Namespace: namespaceID, Origin: originID + "/" + from.id,
 		})
 		if err != nil {
 			return "", false, fmt.Errorf("queue store: encode item: %w", err)
@@ -592,6 +592,7 @@ var (
 	_ queue.QueueStore          = (*namespaceQueues)(nil)
 	_ queue.Summarizer          = (*namespaceQueues)(nil)
 	_ queue.RetryAdmissionStore = (*namespaceQueues)(nil)
+	_ queue.ResumeWatchStore    = (*namespaceQueues)(nil)
 )
 
 func (v *namespaceQueues) isShared(name string) bool {
@@ -617,7 +618,15 @@ func (v *namespaceQueues) Enqueue(ctx context.Context, name string, priority que
 	if !v.isShared(name) {
 		return v.local.Enqueue(ctx, name, priority, dagRun)
 	}
-	return v.server.enqueue(ctx, name, priority, dagRun, v.namespace)
+	_, err := v.server.enqueue(ctx, name, priority, dagRun, v.namespace, nil)
+	return err
+}
+
+func (v *namespaceQueues) EnqueueResumeWatch(ctx context.Context, name string, dagRun ir.DAGRunRef, watch queue.ResumeWatch) (string, error) {
+	if !v.isShared(name) {
+		return v.local.EnqueueResumeWatch(ctx, name, dagRun, watch)
+	}
+	return v.server.enqueue(ctx, name, queue.QueuePriorityHigh, dagRun, v.namespace, &watch)
 }
 
 func (v *namespaceQueues) EnsureRetryAdmission(ctx context.Context, name string, priority queue.QueuePriority, dagRun ir.DAGRunRef, identity queue.RetryAdmissionIdentity) (bool, error) {

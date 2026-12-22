@@ -40,6 +40,33 @@ func TestDequeueCommand(t *testing.T) {
 	})
 }
 
+// Dequeuing the head of a queue passes over a resume watch, which queues no
+// run, and leaves it in place.
+func TestDequeueSkipsResumeWatch(t *testing.T) {
+	t.Parallel()
+
+	th := test.SetupCommand(t)
+	dag := th.DAG(t, `steps:
+  - name: "1"
+    run: "true"
+`)
+	waiting := &ir.DAGRunStatus{Name: dag.Name, DAGRunID: "waiting-run", AttemptID: "attempt", ProcGroup: dag.ProcGroup()}
+	require.NotNil(t, queue.WatchResume(th.Context, th.QueueStore, waiting, queue.ResumeWatch{Step: "1"}))
+	th.RunCommand(t, cmd.Enqueue(), test.CmdTest{
+		Args: []string{"enqueue", "--run-id", "queued-run", dag.Location},
+	})
+
+	th.RunCommand(t, cmd.Dequeue(), test.CmdTest{
+		Args:        []string{"dequeue", dag.ProcGroup()},
+		ExpectedOut: []string{"queued-run"},
+	})
+
+	items, err := th.QueueStore.List(th.Context, dag.ProcGroup())
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	assert.NotNil(t, queue.ResumeWatchOf(items[0]))
+}
+
 func TestDequeueCommand_PreservesState(t *testing.T) {
 	t.Parallel()
 

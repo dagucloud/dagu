@@ -32,6 +32,7 @@ var (
 	_ queue.QueueStore          = (*QueueStore)(nil)
 	_ queue.Summarizer          = (*QueueStore)(nil)
 	_ queue.RetryAdmissionStore = (*QueueStore)(nil)
+	_ queue.ResumeWatchStore    = (*QueueStore)(nil)
 )
 
 // QueueStore implements [queue.QueueStore] on top of a [persis.Collection].
@@ -60,33 +61,40 @@ func NewQueueStore(col persis.Collection) *QueueStore {
 
 // Enqueue adds a DAG-run reference to the named queue.
 func (s *QueueStore) Enqueue(ctx context.Context, name string, priority queue.QueuePriority, dagRun ir.DAGRunRef) error {
-	return s.enqueue(ctx, name, priority, dagRun, "")
+	_, err := s.enqueue(ctx, name, priority, dagRun, "", nil)
+	return err
 }
 
-// enqueue adds a run of the namespace with the given ID to the named queue.
-func (s *QueueStore) enqueue(ctx context.Context, name string, priority queue.QueuePriority, dagRun ir.DAGRunRef, namespace string) error {
+// EnqueueResumeWatch adds a resume watch of a DAG-run to the named queue.
+func (s *QueueStore) EnqueueResumeWatch(ctx context.Context, name string, dagRun ir.DAGRunRef, watch queue.ResumeWatch) (string, error) {
+	return s.enqueue(ctx, name, queue.QueuePriorityHigh, dagRun, "", &watch)
+}
+
+// enqueue adds a run of the namespace with the given ID to the named queue,
+// or watch of the run when it is set, and returns the item's ID.
+func (s *QueueStore) enqueue(ctx context.Context, name string, priority queue.QueuePriority, dagRun ir.DAGRunRef, namespace string, watch *queue.ResumeWatch) (string, error) {
 	if name == "" {
-		return fmt.Errorf("queue store: queue name is required")
+		return "", fmt.Errorf("queue store: queue name is required")
 	}
 	if err := ir.ValidateQueueName(name); err != nil {
-		return fmt.Errorf("queue store: %w", err)
+		return "", fmt.Errorf("queue store: %w", err)
 	}
 	if dagRun.Name == "" || dagRun.ID == "" {
-		return fmt.Errorf("queue store: dag-run reference is required")
+		return "", fmt.Errorf("queue store: dag-run reference is required")
 	}
 	if priority != queue.QueuePriorityHigh && priority != queue.QueuePriorityLow {
-		return fmt.Errorf("queue store: invalid queue priority %d", priority)
+		return "", fmt.Errorf("queue store: invalid queue priority %d", priority)
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	itemID, err := s.createQueueItem(ctx, name, priority, dagRun, namespace, time.Now().UTC())
+	itemID, err := s.createQueueItem(ctx, name, priority, dagRun, namespace, watch, time.Now().UTC())
 	if err != nil {
-		return err
+		return "", err
 	}
 	s.addQueueIndexItemLocked(ctx, name, priority, itemID, namespace, dagRun)
-	return nil
+	return itemID, nil
 }
 
 // EnsureRetryAdmission creates a deterministic item with an atomic Create,
@@ -213,6 +221,7 @@ func (s *QueueStore) createQueueItem(
 	priority queue.QueuePriority,
 	dagRun ir.DAGRunRef,
 	namespace string,
+	watch *queue.ResumeWatch,
 	start time.Time,
 ) (string, error) {
 	start = start.UTC()
@@ -223,6 +232,7 @@ func (s *QueueStore) createQueueItem(
 			FileName:  itemID + ".json",
 			DAGRun:    dagRun,
 			QueuedAt:  queuedAt,
+			Watch:     watch,
 			Namespace: namespace,
 		})
 		if err != nil {

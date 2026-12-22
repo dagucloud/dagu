@@ -66,8 +66,9 @@ func dequeueFirst(ctx *Context, queueName string) error {
 	if !ctx.Config.Queues.Enabled {
 		return fmt.Errorf("queues are disabled in configuration")
 	}
+	cursor := ""
 	for {
-		result, err := ctx.Persistence.QueueStore.ListCursor(ctx.Context, queueName, "", 1)
+		result, err := ctx.Persistence.QueueStore.ListCursor(ctx.Context, queueName, cursor, 1)
 		if err != nil {
 			return fmt.Errorf("failed to list queue %s: %w", queueName, err)
 		}
@@ -76,6 +77,14 @@ func dequeueFirst(ctx *Context, queueName string) error {
 		}
 
 		item := result.Items[0]
+		// A resume watch queues no DAG-run to dequeue.
+		if queue.ResumeWatchOf(item) != nil {
+			if !result.HasMore {
+				return fmt.Errorf("no dag-run found in queue %s", queueName)
+			}
+			cursor = result.NextCursor
+			continue
+		}
 		data, err := item.Data()
 		if err != nil {
 			if _, deleteErr := ctx.Persistence.QueueStore.DeleteByItemIDs(ctx.Context, queueName, []string{item.ID()}); deleteErr != nil {
