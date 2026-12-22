@@ -225,8 +225,12 @@ func TestIdentitySetupOfConnection(t *testing.T) {
 // stored.
 func TestIdentitySetupWithoutIssuer(t *testing.T) {
 	t.Parallel()
-	server := setupBuiltinAuthServer(t, func(cfg *config.Config) { cfg.WorkloadIdentityEnabled = true })
+	// A target in the request needs no connections, which are off here.
+	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
+		cfg.WorkloadIdentityEnabled, cfg.ConnectionsEnabled = true, false
+	})
 	admin := setupClient{server: server, token: getAdminToken(t, server)}
+	admin.do(t, api.IdentitySetupRequest{Connection: new("warehouse")}, http.StatusServiceUnavailable)
 	setup := admin.setup(t, api.IdentitySetupRequest{
 		Provider: new(api.ConnectionProviderNameAws),
 		Identity: &api.ConnectionIdentity{RoleArn: new(identityRoleARN), Scope: new(api.ConnectionIdentityScopeNamespace)},
