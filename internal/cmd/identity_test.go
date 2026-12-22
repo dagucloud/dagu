@@ -126,7 +126,10 @@ func (c echoCloud) PublishIdentityKeys(_ context.Context, keys identity.JWKS) (c
 // another issuer it says nothing of Dagu Cloud.
 func TestPrintIdentityUpload(t *testing.T) {
 	t.Parallel()
-	server := identity.Server{ID: "01900000-0000-7000-8000-000000000042", CloudURL: "https://console.example.com"}
+	server := identity.Server{
+		ID: "01900000-0000-7000-8000-000000000042", CloudURL: "https://console.example.com",
+		Licensed: func(context.Context) (bool, error) { return true, nil },
+	}
 	cloudIssuer, err := server.IssuerURL(identity.IssuerCloud)
 	require.NoError(t, err)
 	for name, test := range map[string]struct {

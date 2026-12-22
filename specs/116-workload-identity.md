@@ -378,9 +378,9 @@ sends it the published keys.
 - A server is connected to Dagu Cloud when its license is an activation that
   checks in there. A server with an offline license, from `license.jwt`,
   `DAGU_LICENSE`, or `DAGU_LICENSE_FILE`, never is.
-- When it cannot be told, no issuer is chosen: the activation cannot be read
-  or verified, the configured license key is not activated yet, or the
-  activation is for another server ID.
+- When it cannot be told, no issuer is chosen and no key is sent: the
+  activation cannot be read or verified, the configured license key is not
+  activated yet, or the activation is for another server ID.
 - While the server is pinned to its Dagu Cloud issuer, it sends the published
   keys:
   - when it starts, unless Dagu Cloud last accepted the same keys for the same

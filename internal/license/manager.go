@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -67,6 +68,10 @@ type Manager struct {
 	// when the license never checks in.
 	activation *ActivationData
 	onChange   func()
+
+	// unsaved reports whether the store lacks the current activation, which
+	// those who learn of a change read there.
+	unsaved atomic.Bool
 
 	transitionMu sync.Mutex
 
@@ -554,7 +559,9 @@ func (m *Manager) saveActivation(ad *ActivationData) {
 	if m.store == nil {
 		return
 	}
-	if err := m.store.Save(ad); err != nil {
+	err := m.store.Save(ad)
+	m.unsaved.Store(err != nil)
+	if err != nil {
 		m.logger.Warn("Failed to persist activation data", slog.String("error", err.Error()))
 	}
 }
@@ -706,7 +713,7 @@ func (m *Manager) applyToken(ad *ActivationData, token string, checkedInAt time.
 		return nil, fmt.Errorf("refreshed token verification failed: %w", err)
 	}
 
-	changed := m.changedBy(ad, newClaims)
+	changed := m.changedBy(ad, newClaims) || m.unsaved.Load()
 	m.state.Update(newClaims, token)
 	m.setFailure("")
 
@@ -716,7 +723,9 @@ func (m *Manager) applyToken(ad *ActivationData, token string, checkedInAt time.
 	updated.CheckedInAt = checkedInAt
 	m.setActivation(&updated)
 	if m.store != nil {
-		if err := m.store.Save(&updated); err != nil {
+		err := m.store.Save(&updated)
+		m.unsaved.Store(err != nil)
+		if err != nil {
 			m.logger.Warn("Failed to persist refreshed token",
 				slog.String("error", err.Error()))
 		}

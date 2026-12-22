@@ -1828,6 +1828,32 @@ func TestManager_OnChange(t *testing.T) {
 	}
 }
 
+// Those who learn of a change read the store, so a license that could not be
+// saved counts as changed again once it is.
+func TestManager_OnChangeAfterFailedSave(t *testing.T) {
+	t.Parallel()
+	pub, priv := testKeyPair(t)
+	token := signToken(t, priv, validClaims())
+	srv := newMockCloudServer(t, mockCloudServerConfig{
+		activateHandler: activateHandlerFn(token, "secret"), heartbeatHandler: heartbeatHandlerFn(token),
+	})
+	store := &mockActivationStore{saveErr: errors.New("disk is full")}
+	m := NewManager(ManagerConfig{LicenseDir: t.TempDir(), CloudURL: srv.URL}, pub, store, slog.Default())
+	t.Cleanup(m.Stop)
+	var changes atomic.Int32
+	m.OnChange(func() { changes.Add(1) })
+	_, err := m.ActivateWithKey(t.Context(), "KEY")
+	require.NoError(t, err)
+	require.EqualValues(t, 1, changes.Load())
+
+	store.mu.Lock()
+	store.saveErr = nil
+	store.mu.Unlock()
+	m.doHeartbeat(t.Context(), m.currentActivation())
+	m.doHeartbeat(t.Context(), m.currentActivation())
+	assert.EqualValues(t, 2, changes.Load())
+}
+
 func TestStoredCloudCredentials(t *testing.T) {
 	t.Parallel()
 	pub, priv := testKeyPair(t)

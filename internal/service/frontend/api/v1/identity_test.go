@@ -144,6 +144,7 @@ func newCloudHostedServer(t *testing.T, rotated func(identity.KeyStore) identity
 	_, err = stores.IdentityKeyStore().PinIssuer(t.Context(), issuer)
 	require.NoError(t, err)
 
+	identityServer.Licensed = func(context.Context) (bool, error) { return true, nil }
 	cloud := &fakeCloudIssuer{issuer: issuer, served: make(chan identity.JWKS, 4)}
 	uploader := cloudidentity.New(cloudidentity.Config{
 		Server: identityServer, Keys: stores.IdentityKeyStore(), Cloud: cloud,
@@ -210,7 +211,7 @@ func TestIdentityRotateReachesDaguCloud(t *testing.T) {
 	status := waitForUpload(func(upload api.IdentityCloudUpload) bool { return upload.Error != nil })
 	assert.Equal(t, "cloud is down", *status.CloudUpload.Error)
 	assert.Nil(t, status.CloudUpload.AcknowledgedAt)
-	assert.Contains(t, rotate(true, http.StatusConflict).Body, "Dagu Cloud does not have the server's next key")
+	assert.Contains(t, rotate(true, http.StatusConflict).Body, "the server's next key is not at Dagu Cloud")
 
 	cloud.down.Store(false)
 	served := (<-cloud.served).Keys

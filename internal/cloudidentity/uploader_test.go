@@ -461,6 +461,58 @@ func TestRefusedThenDown(t *testing.T) {
 	})
 }
 
+// The server's license decides whether it may send keys, not the credentials
+// that are on disk.
+func TestNoUploadWithoutConnection(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		licensed func(context.Context) (bool, error)
+		wantErr  string
+	}{
+		"OfflineLicense": {func(context.Context) (bool, error) { return false, nil }, "not connected to Dagu Cloud"},
+		"OtherServer":    {func(context.Context) (bool, error) { return false, errors.New("activated for another server ID") }, "another server ID"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				s := newServer(t)
+				s.identity.Licensed = test.licensed
+				uploader, stop := s.start()
+				defer stop()
+				s.runStarts()
+				time.Sleep(time.Hour)
+				synctest.Wait()
+				assert.Empty(t, s.cloud.got())
+				assert.Contains(t, uploader.Status(t.Context()).Error, test.wantErr)
+			})
+		})
+	}
+}
+
+// A status that finds other keys than those whose upload failed has them sent
+// at once. The same keys wait for their next attempt.
+func TestStatusFindsNewKeysWhileDown(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := newServer(t)
+		s.cloud.respond(func(identity.JWKS) (cloudconn.IdentityIssuer, error) {
+			return cloudconn.IdentityIssuer{}, errors.New("cloud is down")
+		})
+		uploader, stop := s.start()
+		defer stop()
+		uploader.Status(t.Context())
+		synctest.Wait()
+		require.Len(t, s.cloud.got(), 1)
+
+		s.rotate(addNext)
+		for range 2 {
+			assert.Equal(t, "cloud is down", uploader.Status(t.Context()).Error)
+			synctest.Wait()
+			assert.Len(t, s.cloud.got(), 2)
+		}
+	})
+}
+
 // A status that is read while an upload is under way asks for no other one.
 func TestStatusDuringUpload(t *testing.T) {
 	t.Parallel()
