@@ -267,10 +267,10 @@ func (t IdentityTarget) settings() []identitySetting {
 			{"ca_cert", t.Vault.CACert, false, nil},
 			audience,
 		}
-	default:
+	case IdentityProviderOIDC:
 		audience.required = true
-		return []identitySetting{audience}
 	}
+	return []identitySetting{audience}
 }
 
 func (s identitySetting) validate() error {
