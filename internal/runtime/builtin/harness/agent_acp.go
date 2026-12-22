@@ -41,13 +41,15 @@ func (a *agentHarness) runACPAgent(ctx context.Context, cfg providerConfig, text
 			failure = executor.NewAgentError(ir.AgentKindError, 1, reason, err)
 		}
 		ended := a.endAttempt(stepLog, failure)
-		if _, final := errors.AsType[noFallbackError](err); final {
+		// An agent that never reached its gateway did not do the task as
+		// configured, so the next entry runs (Spec 091, "Fallback").
+		if _, final := errors.AsType[noFallbackError](err); final && failure.Reason != reasonGatewayUnavailable {
 			return noFallbackError{ended}
 		}
 		return ended
 	}
 	masker := masking.NewValueMasker(runSecrets(ctx))
-	if typed := a.typedReply(); typed != nil {
+	if typed := a.typedReply(cfg, text.args); typed != nil {
 		// The correction starts a new session, which reaches no MCP server.
 		correction := withACPArgs(cfg, text.args)
 		delete(correction.flags, acpSessionKey)
@@ -57,7 +59,7 @@ func (a *agentHarness) runACPAgent(ctx context.Context, cfg providerConfig, text
 			corrected, err := a.acpText(ctx, correction, prompt)
 			return masker.MaskString(corrected.Text), err
 		}
-		if transcript, err = a.typedResult(ctx, cfg, typed, transcript, masker, correct); err != nil {
+		if transcript, err = a.typedResult(ctx, cfg.name, typed, transcript, masker, correct); err != nil {
 			return noFallbackError{a.endAttempt(stepLog, executor.NewAgentError(ir.AgentKindError, 1, reasonInterrupted, err))}
 		}
 	}

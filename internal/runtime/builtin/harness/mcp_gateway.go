@@ -35,10 +35,11 @@ const reasonGatewayUnavailable = "gateway_unavailable"
 // with the func that ends both. registry is the catalog of the tool bridge,
 // or nil, whose names no tool of the gateway may take, calls records each
 // call that the listener admits, and stepLog takes a line for each call. It
-// returns no listener when the step has no mcp_servers. A stop of the step
-// ends the start as the end of ctx does, with the reason interrupted.
+// returns no listener when the attempt reaches no MCP server: for a step
+// with no mcp_servers, and for a correction of a typed reply. A stop of the
+// step ends the start as the end of ctx does, with the reason interrupted.
 func (a *agentHarness) startGateway(ctx context.Context, registry *agenttools.ToolRegistry, calls *agenttools.CallLog, stepLog io.Writer) (*agenttools.MCPListener, func(), error) {
-	servers := a.step.AgentRun.MCPServers
+	servers := a.mcpServers()
 	if servers == nil {
 		return nil, func() {}, nil
 	}

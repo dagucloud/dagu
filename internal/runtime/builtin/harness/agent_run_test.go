@@ -15,6 +15,7 @@ import (
 	goruntime "runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -44,6 +45,12 @@ func agentRunStepOf(provider string, run ir.AgentRun) ir.Step {
 	}
 	if run.Effort != "" {
 		config["effort"] = run.Effort
+	}
+	if run.Session != "" {
+		config["session"] = run.Session
+	}
+	if len(run.Fallback) > 0 {
+		config["fallback"] = run.HarnessFallback(config)
 	}
 	return ir.Step{
 		Name:           "review",
@@ -708,25 +715,20 @@ func TestAgentRunTextAgent(t *testing.T) {
 }
 
 // textAgentRun runs step, an agent.run step whose providers are the shell
-// scripts of scripts by name, and returns its stdout, its stderr and the
-// error of its run.
-func textAgentRun(t *testing.T, step ir.Step, scripts map[string]string) (stdout, stderr string, err error) {
+// scripts of scripts by name, in a run with opts, and returns its stdout,
+// its stderr and the error of its run.
+func textAgentRun(t *testing.T, step ir.Step, scripts map[string]string, opts ...runtime.ContextOption) (stdout, stderr string, err error) {
 	t.Helper()
 	if goruntime.GOOS == "windows" {
 		t.Skip("the entries run sh")
 	}
-	dag := &ir.DAG{Harnesses: ir.HarnessDefinitions{}}
+	dag := &ir.DAG{Name: "release", WorkingDir: t.TempDir(), Harnesses: ir.HarnessDefinitions{}}
 	for name, script := range scripts {
 		dag.Harnesses[name] = &ir.HarnessDefinition{Binary: "sh", PrefixArgs: []string{"-c", script, name}, PromptMode: ir.HarnessPromptModeStdin}
 	}
-	var fallback []any
-	for _, entry := range step.AgentRun.Fallback {
-		fallback = append(fallback, map[string]any{"provider": entry.Provider})
-	}
-	if fallback != nil {
-		step.ExecutorConfig.Config["fallback"] = fallback
-	}
-	exec, err := newHarness(newHarnessTestContext(t, dag, step), step)
+	ctx := runtime.NewContext(t.Context(), dag, "run-1", "", opts...)
+	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+	exec, err := newHarness(ctx, step)
 	require.NoError(t, err)
 	var out, errOut strings.Builder
 	exec.SetStdout(&out)
@@ -754,39 +756,59 @@ func TestAgentRunFallback(t *testing.T) {
 	assert.Contains(t, stderr, "agent: attempt 1/2 with broken failed; trying fallback 2/2 with echoer\n")
 }
 
-// typist records each prompt that it gets in the folder $1, and replies in
-// prose, or in JSON to a correction when $2 is correct.
+// typist records each prompt that it gets in the folder $1, and replies as
+// $2 says: in JSON to a correction for correct, in JSON at once for json,
+// with nothing for empty, and in prose otherwise.
 const typist = `n=$(ls "$1" | wc -l | tr -d ' '); cat > "$1/prompt.$n"
 case "$2:$(cat "$1/prompt.$n")" in
-  correct:*"was rejected"*) echo '{"verdict":"accept"}' ;;
+  correct:*"was rejected"*|json:*) echo '{"verdict":"accept"}' ;;
+  empty:*) ;;
   *) echo 'The verdict is accept.' ;;
 esac`
 
 // A provider with no schema input gets the schema at the end of its prompt,
 // and a reply that does not match it gets one correction, which holds the
-// reply and not the task. A correction that does not match fails the step
-// with the reason of the check and starts no fallback attempt (Spec 091,
-// "Typed result").
+// reply and not the task. An empty reply and one that holds a secret of the
+// run get none, and neither does a text agent with an option that makes its
+// CLI write JSON of its own form, whose reply is checked as it is. A reply
+// that does not match fails the step with the reason of the check and starts
+// no fallback attempt (Spec 091, "Typed result").
 func TestAgentRunTypedReply(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ scenario, stdout, reason string }{
-		{"correct", `{"verdict":"accept"}` + "\n", ""},
-		{"prose", "", "invalid_json"},
+	const verdict = `{"verdict":"accept"}` + "\n"
+	for name, tc := range map[string]struct {
+		// scenario tells typist how to reply, and option is one more arg.
+		scenario, option string
+		opts             []runtime.ContextOption
+		stdout, reason   string
+		// typed tells whether the prompt asks for the format, and corrected
+		// whether the reply gets a correction.
+		typed, corrected bool
+	}{
+		"corrected": {scenario: "correct", stdout: verdict, typed: true, corrected: true},
+		"prose":     {scenario: "prose", reason: "invalid_json", typed: true, corrected: true},
+		"empty":     {scenario: "empty", reason: "no_result", typed: true},
+		"secret": {scenario: "prose", reason: "invalid_json", typed: true,
+			opts: []runtime.ContextOption{runtime.WithSecrets([]string{"VERDICT=verdict is accept"})}},
+		"own JSON": {scenario: "json", option: "--output-format=json", stdout: verdict},
 	} {
-		t.Run(tc.scenario, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			prompts := t.TempDir()
+			args := []string{prompts, tc.scenario}
+			if tc.option != "" {
+				args = append(args, tc.option)
+			}
 			step := agentRunStepOf("typist", ir.AgentRun{
-				Prompt: "Review the notes.", Stdin: "the diff", Args: []string{prompts, tc.scenario},
+				Prompt: "Review the notes.", Stdin: "the diff", Args: args,
 				Fallback: []ir.AgentRunFallback{{Provider: "echoer"}},
 			})
 			step.OutputSchema = map[string]any{
 				"type": "object", "additionalProperties": false, "required": []any{"verdict"},
 				"properties": map[string]any{"verdict": map[string]any{"type": "string", "enum": []any{"accept", "reject"}}},
 			}
-			stdout, stderr, err := textAgentRun(t, step, map[string]string{"typist": typist, "echoer": echoArgs})
+			stdout, stderr, err := textAgentRun(t, step, map[string]string{"typist": typist, "echoer": echoArgs}, tc.opts...)
 			assert.Equal(t, tc.stdout, stdout)
-			assert.Contains(t, stderr, "agent: the reply of typist does not match output_schema")
 			assert.NotContains(t, stderr, "trying fallback")
 			if tc.reason == "" {
 				require.NoError(t, err)
@@ -800,8 +822,18 @@ func TestAgentRunTypedReply(t *testing.T) {
 			task, err := os.ReadFile(filepath.Join(prompts, "prompt.0"))
 			require.NoError(t, err)
 			// The stdin follows the prompt, as in harness.run.
-			assert.True(t, strings.HasPrefix(string(task), "Review the notes.\n\n## Reply Format\n"), string(task))
-			assert.True(t, strings.HasSuffix(string(task), "\n\nthe diff"), string(task))
+			if tc.typed {
+				assert.True(t, strings.HasPrefix(string(task), "Review the notes.\n\n## Reply Format\n"), string(task))
+				assert.True(t, strings.HasSuffix(string(task), "\n\nthe diff"), string(task))
+			} else {
+				assert.Equal(t, "Review the notes.\n\nthe diff", string(task))
+			}
+			if !tc.corrected {
+				assert.NotContains(t, stderr, "does not match output_schema")
+				assert.NoFileExists(t, filepath.Join(prompts, "prompt.1"))
+				return
+			}
+			assert.Contains(t, stderr, "agent: the reply of typist does not match output_schema")
 			correction, err := os.ReadFile(filepath.Join(prompts, "prompt.1"))
 			require.NoError(t, err)
 			assert.Contains(t, string(correction), "The verdict is accept.")
@@ -909,6 +941,123 @@ func TestAgentRunClaudeRefused(t *testing.T) {
 		err = run.exec.Run(run.ctx)
 		require.EqualError(t, err, `agent.run: the description or input schema of the tool "lookup" holds the value of a secret of the run, which Dagu never passes to the CLI`, name)
 		assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start: %s", name)
+	}
+}
+
+// The stdin, the args of the step and of each entry of fallback, and the
+// model of each entry go to a CLI, so none of them can hold a secret of the
+// run, and no CLI starts (Spec 091, "Arguments").
+func TestAgentRunClaudeInputSecrets(t *testing.T) {
+	t.Parallel()
+	for field, change := range map[string]func(*ir.AgentRun){
+		"stdin":               func(run *ir.AgentRun) { run.Stdin = "Patch ${PATCH}." },
+		"args[0]":             func(run *ir.AgentRun) { run.Args = []string{"--name=${PATCH}"} },
+		"fallback[0].args[1]": func(run *ir.AgentRun) { run.Fallback[0].Args = []string{"-v", "${PATCH}"} },
+		"fallback[0].model":   func(run *ir.AgentRun) { run.Fallback[0].Model = "s3cr3t-value" },
+	} {
+		t.Run(field, func(t *testing.T) {
+			t.Parallel()
+			run := ir.AgentRun{Connection: "anthropic-main", Model: "m", Prompt: "Review.",
+				Fallback: []ir.AgentRunFallback{{Provider: "claude", Connection: "anthropic-main", Model: "m"}}}
+			change(&run)
+			cli, err := setUpStep(t, "claude", agentRunStep(run), nil,
+				runtime.WithEnvVars("PATCH=1 s3cr3t-value"), runtime.WithSecrets([]string{"TOKEN=s3cr3t-value"}))
+			require.NoError(t, err)
+			err = cli.exec.Run(cli.ctx)
+			require.EqualError(t, err, "agent.run: the "+field+" holds the value of a secret of the run, which never goes in the arguments of the CLI")
+			assert.NoFileExists(t, filepath.Join(cli.out, "args"), "no CLI started")
+		})
+	}
+}
+
+// An attempt of a driven CLI that fails with auth_required, or whose agent
+// never reached its tool bridge, starts the next entry of fallback. One whose
+// agent ended its task with success and that then fails the check of its
+// result or the save of its stream starts none, since a new attempt would
+// repeat the task, and neither does a stop or a timeout of the step (Spec
+// 091, "Fallback"). The entry runs the same fake CLI, which ends as the
+// first attempt did.
+func TestAgentRunClaudeFallback(t *testing.T) {
+	t.Parallel()
+	const success = `{"type":"result","subtype":"success","is_error":false,"result":"done"}`
+	for name, tc := range map[string]struct {
+		// tools gives the step a DAG tool, and so a tool bridge, schema an
+		// output_schema, and saveFails a stream that the coordinator does
+		// not keep.
+		tools, schema, saveFails bool
+		// stream and exit end the CLI, unless end ends the step first.
+		stream, exit string
+		end          func(run *cliRun, cancel context.CancelFunc) error
+		// reason is the reason of the failure, or "" to leave it unchecked.
+		reason   string
+		fallback bool
+	}{
+		"auth_required": {
+			stream: `{"type":"result","subtype":"success","is_error":true,"api_error_status":401}`, exit: "1",
+			reason: "auth_required", fallback: true,
+		},
+		"bridge_unavailable": {
+			tools: true, stream: `{"type":"system","subtype":"init","mcp_servers":[]}` + "\n" + success, exit: "0",
+			reason: "bridge_unavailable", fallback: true,
+		},
+		"result check": {
+			schema: true, stream: `{"type":"result","subtype":"success","is_error":false,"structured_output":{"verdict":"maybe"}}`, exit: "0",
+			reason: "schema_mismatch",
+		},
+		"stream save": {saveFails: true, stream: success, exit: "0", reason: reasonStdout},
+		"stop":        {end: func(run *cliRun, _ context.CancelFunc) error { return run.exec.Kill(syscall.SIGTERM) }},
+		// A timeout of the step ends its context.
+		"timeout": {end: func(_ *cliRun, cancel context.CancelFunc) error { cancel(); return nil }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			step := agentRunStep(ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review.",
+				Fallback: []ir.AgentRunFallback{{Provider: "claude", Connection: "anthropic-main", Model: "claude-sonnet-4-6"}}})
+			var opts []runtime.ContextOption
+			if tc.tools {
+				step.AgentRun.CLI = &ir.AgentCLIConfig{Tools: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup"}}}
+				opts = append(opts, runtime.WithDAGLoader(toolDAGs{"lookup": {Name: "lookup", YamlData: []byte("steps:\n  - run: echo\n")}}))
+			}
+			if tc.schema {
+				step.OutputSchema = map[string]any{
+					"type": "object", "additionalProperties": false, "required": []any{"verdict"},
+					"properties": map[string]any{"verdict": map[string]any{"type": "string", "enum": []any{"accept", "reject"}}},
+				}
+			}
+			run, err := setUpStep(t, "claude", step, nil, opts...)
+			require.NoError(t, err)
+			ctx, cancel := context.WithCancel(run.ctx)
+			defer cancel()
+			if tc.saveFails {
+				run.exec.(executor.StdoutLogAware).SetStdoutLog(filepath.Join(t.TempDir(), "review.out"))
+				rCtx := runtime.GetDAGContext(ctx)
+				rCtx.LogWriterFactory = streamLogs{err: errors.New("coordinator unavailable"), records: make(chan string, 2)}
+				ctx = runtime.WithDAGContext(ctx, rCtx)
+			}
+			_, done := run.start(t, ctx)
+			if tc.end != nil {
+				require.NoError(t, tc.end(run, cancel))
+				// An attempt that starts after the end exits at once.
+				run.exit(t, "1")
+			} else {
+				run.finish(t, tc.stream, tc.exit)
+			}
+
+			err = <-done
+			require.Error(t, err)
+			if tc.reason != "" {
+				agentErr, ok := executor.AsAgentError(err)
+				require.True(t, ok, "%v", err)
+				assert.Equal(t, tc.reason, agentErr.Reason)
+			}
+			stderr := run.stderr.String()
+			if !tc.fallback {
+				assert.NotContains(t, stderr, "trying fallback")
+				return
+			}
+			assert.Contains(t, stderr, "agent: attempt 1/2 with claude failed; trying fallback 2/2 with claude\n")
+			assert.Equal(t, 2, strings.Count(stderr, "agent: attempt ended "), stderr)
+		})
 	}
 }
 
