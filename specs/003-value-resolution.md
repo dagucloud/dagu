@@ -441,7 +441,7 @@ A defect names something no run can resolve, so `dagu validate` must report it
 by default and may present it at warning level.
 Neither class changes the exit code: a notice is still not a validation error.
 Inspection surfaces that render notices must let a reader tell the two apart.
-Current inspection surfaces are `dagu validate`, the DAG spec inspection API response, and the Web UI spec editor.
+Current inspection surfaces are `dagu validate`, the DAG spec inspection API response, the Web UI spec editor, and the `warnings` of `dagu_change` ([Spec 022](022-mcp-change-tool.md)), which hold defects only.
 Normal run execution must stay silent.
 Dagu must not write these notices to run logs, workflow events, status files, history files, artifacts, or DAG-run detail responses.
 Other specs that mention passive notices follow this inspection-only behavior.

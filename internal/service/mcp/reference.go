@@ -48,7 +48,7 @@ func referenceResources() []referenceResource {
 DAGs are YAML workflow definitions. Use dagu_change for edits:
 
 1. Call dagu_change with mode=preview, type=upsert_dag, name, and spec.
-2. Fix validation errors if valid=false.
+2. Fix validation errors if valid=false, and what warnings reports, such as a reference to a step that does not exist.
 3. Call dagu_change again with mode=apply only after the user intends to write.
 
 Keep generated DAGs explicit and small. Prefer clear step names, dependencies, and command bodies over clever shell composition. Preserve existing schedules, labels, parameters, workspace labels, and lifecycle hooks unless the user asked to change them.
@@ -284,6 +284,7 @@ Output:
 
 - Successful result text describes the previewed or applied change.
 - DAG output has dagName, valid, and applied. Definition changes include dagUri while the target exists. Profile changes include profile, which is null when clearing.
+- A valid upsert_dag that has something to fix or check has warnings, each with code and message, in preview and apply; the result text lists the messages. They are the warnings of dagu validate, such as deprecated syntax and references that no run can resolve, and those that depend on the server, such as a command its host lacks.
 - A valid upsert with profile-scoped schedules includes warning code profile_scoped_schedule_requires_default and the sorted profile names. Set a matching effective default with set_dag_profile when the schedule should be active.
 - Wiki output has workspace, path, valid, applied, and wikiPageUri when the target is a page. docUri remains as a compatibility alias.
 - Skill output has skillName, path for a file, valid, and applied. An upsert also has created, updated, and the errors and warnings of the content; valid is false when an error refuses it. After an apply that writes a file, skill holds the new hash of the skill, and its valid, errors, and warnings: a step refuses a skill that is not valid.
