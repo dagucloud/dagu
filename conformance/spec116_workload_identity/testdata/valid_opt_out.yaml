@@ -1,0 +1,11 @@
+node: required
+steps:
+  - id: clean
+    identity: false
+    run: ./clean.sh
+  - id: fetch
+    identity: false
+    action: http.request
+    with:
+      method: GET
+      url: https://api.example.com

@@ -5,25 +5,34 @@
 Not implemented.
 
 The behavior is behind the undocumented switch
-`experimental_workload_identity`, off by default. With the switch off,
-`dagu identity` answers as a command that does not exist, and the paths of
-[Serving](#serving) and the [Identity API](#identity-api) are not found.
-Implemented so far, with the switch on:
+`experimental_workload_identity`, off by default. With the switch off, the
+key `identity` is an unknown field of a DAG and of a step, and the REST API
+refuses [identity connections](#identity-connections). `dagu identity` answers
+as a command that does not exist, and the paths of [Serving](#serving) and the
+[Identity API](#identity-api) are not found. Implemented so far, with the
+switch on:
 
 - [Issuer](#issuer), its [documents](#documents), and
   [Key Rotation](#key-rotation), without the upload to Dagu Cloud
 - [CLI](#cli) and [Identity API](#identity-api)
-- [Identity Connections](#identity-connections). No step gets a token yet.
+- The key `identity` and [Identity Connections](#identity-connections). No step
+  gets a token yet.
 - [Testing an Identity](#testing-an-identity)
 
 Behavior lands in parts, tracked in #5443. Each part that implements a
 section of this spec updates this status and adds conformance tests for what
 the binary shows.
 
+Implemented so far, with the switch on:
+
+- [Naming an Identity](#naming-an-identity). A step gets no credentials yet.
+- [Identity Connections](#identity-connections).
+
 ## Scope
 
 This spec defines:
 
+- how a DAG names an identity, and which of its steps get it
 - the server's signing keys, their storage, and their rotation
 - the claims of an identity token, and its subject
 - the issuer, how it is chosen, and how it is pinned
@@ -65,6 +74,142 @@ A verifier is a system that checks a token: a cloud's token service, Vault,
 or another relying party.
 
 ## Behavior
+
+### Naming an Identity
+
+```yaml
+identity:                         # every step whose process Dagu starts
+  aws: arn:aws:iam::111122223333:role/dagu-etl
+steps:
+  - id: extract
+    run: aws s3 cp s3://example-raw/today.csv .
+  - id: load
+    identity:                     # replaces the DAG's identity for this step
+      gcp:
+        pool_provider: projects/123/locations/global/workloadIdentityPools/dagu/providers/osaka
+        project: example-plant
+    run: bq load plant.readings today.csv
+  - id: notify
+    identity: false               # opts out
+    run: ./notify.sh
+```
+
+#### Values
+
+`identity` on a DAG or a step takes one of:
+
+- a map from provider to target
+- the name of an identity connection
+- a list of either
+- `false`, on a step only
+
+It names at least one identity, and at most one per provider. A DAG that
+names a connection twice, or a provider twice inline, is invalid. The
+provider of a connection is not known when a DAG loads.
+
+| Provider | Required settings | Optional settings | Short form | Default `audience` |
+| --- | --- | --- | --- | --- |
+| `aws` | `role_arn` | `region` | `role_arn` | `sts.amazonaws.com` |
+| `gcp` | `pool_provider` | `service_account`, `project` | `pool_provider` | `https://iam.googleapis.com/` and `pool_provider` |
+| `azure` | `tenant_id`, `client_id` | `authority_host` | None | `api://AzureADTokenExchange` |
+| `vault` | `address`, `role`, `audience` | `mount` (default `jwt`), `vault_namespace`, `ca_cert` | None | None |
+| `oidc` | `audience` | None | `audience` | None |
+
+- A target written as text sets the setting of the short form.
+- Every target also takes `scope`: `dag`, `namespace`, or `server`. It
+  defaults to `dag`, and to `namespace` for `azure`.
+- Every setting is a string, and it and every connection name is literal. A
+  value reference is an error.
+- The key spells in snake case what the REST API, and so
+  [Files and Variables](#files-and-variables), spell in camel case:
+  `authority_host` is `authorityHost`, `vault_namespace` is `vaultNamespace`,
+  `ca_cert` is `caCert`, and `service_account` is `serviceAccount`.
+- `pool_provider` holds the number of the project, not its ID.
+- `authority_host` and `address` are HTTPS URLs without a user name, a query,
+  or a fragment. HTTP is refused, also to a loopback address.
+
+#### Which steps get it
+
+A step gets the identities that its own `identity` names. A step without
+the key gets those of the DAG, if the table says that it inherits them.
+`identity: false` gives it none, and is valid on every step but a
+`human.task` and the steps of a `foreach` body. Handlers follow the same
+rules.
+
+| Step | Takes `identity` | Inherits |
+| --- | --- | --- |
+| `run`, also in a container that Dagu starts | Yes | Yes |
+| `container.run` and `docker.run` with an image | Yes | Yes |
+| `s3.*` | Yes | Yes |
+| `harness.run`, `agent.run` | Yes | No |
+| Every other step | No | No |
+
+These are among the other steps:
+
+- `ssh.run`, `sftp.*`, `kubernetes.run`, and a `run` step of a DAG with `ssh`
+- a step with `nodes`, and a `run` step of a DAG with `node: required`
+- a step in a container that is there before the run: `container.exec`,
+  `container_name` without an image
+- `harness.run` whose every provider is a remote ACP agent
+- a `foreach` step and the steps of its body, a sub-DAG call, and
+  `human.task`
+
+`defaults` does not take `identity`.
+
+#### Base config
+
+An `identity` replaces the whole `identity` of the layer before it, and never
+merges with it. The layers are the base config of the server, that of the
+namespace or workspace, and the DAG.
+
+A step that a later layer changes keeps its `identity`, `false` included, as
+long as it keeps its command. A layer that writes another command for the
+step names an `identity` with it, or the step gets the DAG's, if it inherits
+one:
+
+| Before | A later layer sets | The step |
+| --- | --- | --- |
+| `identity: false`, `run: ./notify.sh` | `timeout_sec: 5` | gets none |
+| `identity: backup`, `run: ./notify.sh` | `timeout_sec: 5` | gets `backup` |
+| `identity: backup`, `run: ./notify.sh` | `run: ./report.sh` | gets the DAG's |
+| `identity: backup`, `run: ./notify.sh` | `identity: warehouse` | gets `warehouse` |
+
+This holds for every step that a later layer can change:
+
+| Layers | Steps |
+| --- | --- |
+| Two base configs | A handler, a step of a `steps` map, and the `template` of an entry of `actions` or `step_types` |
+| The base config and the DAG | A handler |
+
+A list of steps, and so a `foreach` body, is replaced whole.
+
+A step's command is its `run` or `action`, or a legacy key in place of them
+such as `command` or `type`, which an entry of `step_types` holds beside its
+`template`. Between two base configs it is also `command`, `args`, `prompt`,
+and `prompt_files` under `with` or `config`.
+
+A name is not followed: a step that keeps `action: deploy` keeps its
+`identity` when a later layer changes what `deploy` runs.
+
+#### Workers
+
+A DAG that names an identity, inline or by connection, has the connection
+consumer `identity`. It is dispatched only to a worker that reports that
+consumer, as [Spec 107](107-connections.md#workers) states.
+
+#### Errors
+
+`dagu validate` rejects these cases. The error names the field:
+
+- a value that is none of the forms above, or names no identity
+- an unknown provider or setting, a missing setting, and a setting that is
+  malformed, not a string, or not literal
+- a name that no connection can have
+- a provider or a connection that occurs two times
+- `identity: false` on a DAG
+- `identity` in `defaults`, with the advice to set it on the DAG
+- an identity on a step that does not take it. The error names the step and
+  the reason.
 
 ### Signing Key
 
@@ -163,8 +308,9 @@ A server has one issuer, which every trust policy names.
 - Every issuer is an HTTPS URL without user, query, and fragment: clouds
   refuse another scheme, and every token shows its issuer. A setting that
   gives another URL is refused.
-- `identity.issuer` is `cloud`, `server`, or a URL. A trailing `/` of a URL
-  is dropped.
+- `identity.issuer`, or `DAGU_IDENTITY_ISSUER`, is `cloud`, `server`, or a
+  URL. A trailing `/` of a URL is dropped. Another value stops Dagu when it
+  loads its configuration.
 - The first mint chooses the issuer and pins it, in `identity/issuer` of the
   data directory. The first of these that applies wins:
   1. `identity.issuer`. `cloud` needs a license, and `server` needs a
