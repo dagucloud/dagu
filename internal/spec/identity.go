@@ -102,7 +102,7 @@ func parseSecretIdentity(ctx buildContext, def secretRef) (identity string, opti
 			def.Provider, listNames(secretIdentityProviders))
 	}
 	if err := validateLiteralName(identity); err != nil {
-		return "", nil, fmt.Errorf("%w; it names an identity connection, or is %q", err, secretref.IdentityNone)
+		return "", nil, fmt.Errorf("the connection name %w; %q reads the secret without an identity", err, secretref.IdentityNone)
 	}
 	options = maps.Clone(def.Options)
 	delete(options, identityKey)
