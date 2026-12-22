@@ -66,6 +66,22 @@ type JSONPathReference struct {
 	Path string
 }
 
+// StepPropertyReference is a braced ${id.property...} reference, the short form
+// that reads a property of a step such as its captured output or exit code.
+type StepPropertyReference struct {
+	// Expression is the reference as written.
+	Expression string
+	// StepID is the name the property is read from.
+	StepID string
+	// Property is the step property, such as "output" or "exit_code".
+	Property string
+	// Field is the first field of a path below the property. It is empty when
+	// the reference reads the whole property or an element of it by index.
+	Field string
+	// Path is the text after StepID, starting with a dot.
+	Path string
+}
+
 // scanReferences classifies strict references and eval refs. When escapes is
 // set, a reference whose dollar carries a backslash escape is skipped.
 func scanReferences(raw string, escapes bool) []reference {
@@ -503,6 +519,37 @@ func (f Field) JSONPathReferences(raw string) []JSONPathReference {
 			continue
 		}
 		out = append(out, JSONPathReference{Expression: ref.Raw, Name: name, Field: field, Path: path})
+	}
+	return out
+}
+
+// StepPropertyReferences returns the short step references in raw, read as a
+// value of the field.
+func (f Field) StepPropertyReferences(raw string) []StepPropertyReference {
+	var out []StepPropertyReference
+	for _, ref := range scanReferences(raw, f.escapesDollar()) {
+		if !ref.Braced || ref.Kind != referenceEval {
+			continue
+		}
+		name, path, ok := referenceParts(ref.Raw)
+		if !ok || !isStepRuntimeOutputPath(path) {
+			continue
+		}
+		property, rest := path[1:], ""
+		if end := strings.IndexAny(property, ".[:"); end >= 0 {
+			property, rest = property[:end], property[end:]
+		}
+		field := ""
+		if after, ok := strings.CutPrefix(rest, "."); ok {
+			field = after
+			if end := strings.IndexAny(field, ".[:"); end >= 0 {
+				field = field[:end]
+			}
+		}
+		if !validOutputPathSegment(field) {
+			field = ""
+		}
+		out = append(out, StepPropertyReference{Expression: ref.Raw, StepID: name, Property: property, Field: field, Path: path})
 	}
 	return out
 }
