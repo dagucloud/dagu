@@ -162,8 +162,12 @@ func GCP(attempt Attempt, target GCPTarget) (Setup, error) {
 			"GOOGLE_APPLICATION_CREDENTIALS":         file.Path,
 			"CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE": file.Path,
 		},
-		// gcloud prefers either to the credential file.
-		Unset: []string{"CLOUDSDK_AUTH_ACCESS_TOKEN", "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE"},
+		Unset: []string{
+			// gcloud prefers either to the credential file.
+			"CLOUDSDK_AUTH_ACCESS_TOKEN", "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE",
+			// gcloud would act as this account instead of the identity.
+			"CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT",
+		},
 	}
 	if target.Project != "" {
 		setup.Env["GOOGLE_CLOUD_PROJECT"] = target.Project
@@ -232,9 +236,13 @@ func Vault(target vaultauth.Target, token string) Setup {
 			"VAULT_ADDR":  target.Address,
 			"VAULT_TOKEN": token,
 		},
-		// Vault's tools prefer an agent's address to VAULT_ADDR, and would
-		// send it the token.
-		Unset: []string{"VAULT_AGENT_ADDR"},
+		Unset: []string{
+			// Vault's tools prefer an agent's address to VAULT_ADDR, and would
+			// send it the token.
+			"VAULT_AGENT_ADDR",
+			// The login verified the server, so the process can too.
+			"VAULT_SKIP_VERIFY",
+		},
 	}
 	if target.Namespace != "" {
 		setup.Env["VAULT_NAMESPACE"] = target.Namespace

@@ -222,9 +222,9 @@ two exceptions, `AWS_CONFIG_FILE` and the endpoint variables.
 | Provider | Variables set | Variables removed |
 | --- | --- | --- |
 | `aws` | `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_ROLE_ARN`, `AWS_ROLE_SESSION_NAME`, `AWS_SHARED_CREDENTIALS_FILE`; `AWS_REGION` and `AWS_DEFAULT_REGION` with `region` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_PROFILE`, and the older names `AWS_ACCESS_KEY`, `AWS_SECRET_KEY`, `AWS_DEFAULT_PROFILE` |
-| `gcp` | `GOOGLE_APPLICATION_CREDENTIALS`, `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`; `GOOGLE_CLOUD_PROJECT` and `CLOUDSDK_CORE_PROJECT` with `project` | `CLOUDSDK_AUTH_ACCESS_TOKEN`, `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE` |
+| `gcp` | `GOOGLE_APPLICATION_CREDENTIALS`, `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`; `GOOGLE_CLOUD_PROJECT` and `CLOUDSDK_CORE_PROJECT` with `project` | `CLOUDSDK_AUTH_ACCESS_TOKEN`, `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE`, `CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT` |
 | `azure` | `AZURE_FEDERATED_TOKEN_FILE`, `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_CONFIG_DIR`; `AZURE_AUTHORITY_HOST` with `authority_host` | `AZURE_CLIENT_SECRET`, `AZURE_CLIENT_CERTIFICATE_PATH`, `AZURE_USERNAME`, `AZURE_PASSWORD`, `AZURE_TOKEN_CREDENTIALS`; `AZURE_AUTHORITY_HOST` without `authority_host` |
-| `vault` | `VAULT_ADDR`, `VAULT_TOKEN`; `VAULT_NAMESPACE` with `vault_namespace`, `VAULT_CACERT` with `ca_cert` | `VAULT_AGENT_ADDR`; `VAULT_NAMESPACE` without `vault_namespace` |
+| `vault` | `VAULT_ADDR`, `VAULT_TOKEN`; `VAULT_NAMESPACE` with `vault_namespace`, `VAULT_CACERT` with `ca_cert` | `VAULT_AGENT_ADDR`, `VAULT_SKIP_VERIFY`; `VAULT_NAMESPACE` without `vault_namespace` |
 | `oidc` | `DAG_RUN_IDENTITY_TOKEN_FILE` | None |
 
 #### AWS
@@ -269,6 +269,9 @@ two exceptions, `AWS_CONFIG_FILE` and the endpoint variables.
 - Only the identity's settings decide the server, the namespace, and the
   role of the login. Other Vault settings, such as a proxy or a client
   certificate, come from the environment of the Dagu process.
+- The login always verifies the server's certificate, whatever
+  `VAULT_SKIP_VERIFY` says. A server with a private authority needs `ca_cert`,
+  or that authority among those that the Dagu process trusts.
 - Dagu ends the Vault token with `auth/token/revoke-self`.
 - An error of the login or the revocation holds Vault's message, and never a
   token.

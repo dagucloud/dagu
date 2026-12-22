@@ -184,7 +184,9 @@ func TestGCP(t *testing.T) {
 			assert.Equal(t, path, setup.Files[0].Path)
 			assert.EqualValues(t, 0o600, setup.Files[0].Mode)
 			assert.Equal(t, tt.env, setup.Env)
-			assert.Equal(t, []string{"CLOUDSDK_AUTH_ACCESS_TOKEN", "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE"}, setup.Unset)
+			assert.Equal(t, []string{
+				"CLOUDSDK_AUTH_ACCESS_TOKEN", "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE", "CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT",
+			}, setup.Unset)
 		})
 	}
 }
@@ -303,7 +305,7 @@ func TestVault(t *testing.T) {
 	target := vaultauth.Target{Address: "https://vault.example.com:8200", Mount: "jwt", Role: "dagu"}
 	assert.Equal(t, identityenv.Setup{
 		Env:   map[string]string{"VAULT_ADDR": target.Address, "VAULT_TOKEN": "hvs.x"},
-		Unset: []string{"VAULT_AGENT_ADDR", "VAULT_NAMESPACE"},
+		Unset: []string{"VAULT_AGENT_ADDR", "VAULT_SKIP_VERIFY", "VAULT_NAMESPACE"},
 	}, identityenv.Vault(target, "hvs.x"))
 
 	target.Namespace = "team"
@@ -313,7 +315,7 @@ func TestVault(t *testing.T) {
 			"VAULT_ADDR": target.Address, "VAULT_TOKEN": "hvs.x",
 			"VAULT_NAMESPACE": "team", "VAULT_CACERT": "/etc/vault/ca.pem",
 		},
-		Unset: []string{"VAULT_AGENT_ADDR"},
+		Unset: []string{"VAULT_AGENT_ADDR", "VAULT_SKIP_VERIFY"},
 	}, identityenv.Vault(target, "hvs.x"))
 }
 
