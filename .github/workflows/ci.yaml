@@ -533,8 +533,9 @@ jobs:
       contains(github.event.pull_request.labels.*.name, 'full-ci'))))
     runs-on: windows-latest
     # The slower Windows runners take about 30 minutes with the Go cache, and
-    # a few minutes more without it.
-    timeout-minutes: 40
+    # a few minutes more without it. The limit leaves the conformance step
+    # time to reach its own limit first.
+    timeout-minutes: 45
     steps:
       # Defender scans each file the job writes and each program it starts,
       # which slows the cache restore, the builds, and the processes that the
