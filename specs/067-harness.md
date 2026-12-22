@@ -228,6 +228,35 @@ the managed server of `opencode` takes, such as `agent`, gets no warning in
 an attempt whose `managed` is not `false`, since `args` has no form for it.
 No warning prints a value.
 
+### Typed reply
+
+A `harness.run` step with `output_schema` asks for its reply in that shape:
+
+- The prompt of each attempt ends with a `## Reply Format` section, which
+  holds the schema as one line of JSON.
+- A reply that is one JSON value, with nothing around it but one code fence or
+  a `</think>` block before it, and that matches the schema is the reply of
+  the step. Its stdout then holds the JSON alone.
+- Any other reply gets one correction: Dagu runs the CLI of the attempt once
+  more, with the same options. The prompt holds the rejected reply, the
+  reason, and the schema. It does not hold the prompt or `with.stdin` of the
+  step, so the agent does not repeat the task, and the run has no
+  `mcp_servers`. In a step with `conversation`, the correction is a turn of
+  that conversation. A line in the step's stderr says why the reply was
+  rejected.
+- When the correction fails or gives no match, the step's stdout holds the
+  first reply, and the step fails as it does for any stdout that does not
+  match `output_schema`. This starts no `fallback` attempt, since the agent
+  did the task.
+- A reply above 1 MiB is not read, and one above 64 KiB gets no correction.
+  The check of `output_schema` alone decides on them.
+
+An attempt whose CLI writes JSON of its own form to stdout gets neither the
+section nor a correction, and its stdout must match the schema as it is. That
+is an attempt with an option named `json`, `json-schema`, or `output-schema`,
+or with an option whose value is `json`, `jsonl`, or `stream-json`, such as
+`--output-format json`. The `prefix_args` of a `harnesses:` entry count too.
+
 ### Model output in shell commands
 
 Dagu does not escape values inserted into a shell command (Spec 003), and a

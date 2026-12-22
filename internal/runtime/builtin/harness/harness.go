@@ -119,8 +119,13 @@ type harnessExecutor struct {
 	chatMessage *ir.ChatMessage
 	// questions records the calls of ask_user of a step with ask_user, or
 	// is nil.
-	questions           *agenttools.Questions
-	repeatCheck         *executor.RepeatCheck
+	questions   *agenttools.Questions
+	repeatCheck *executor.RepeatCheck
+	// typed is the check of the reply of the current attempt against the
+	// output_schema of the step, or nil. correction replaces the prompt of
+	// the run that corrects a rejected reply.
+	typed               *typedReply
+	correction          string
 	agentSession        *ir.AgentSession
 	progressCallback    func()
 	maskSecrets         func(values ...string)
@@ -323,10 +328,22 @@ func (e *harnessExecutor) SetRepeatCheck(check executor.RepeatCheck) {
 	e.repeatCheck = &check
 }
 
-// effectivePrompt is the prompt with the context of a push-back and of a
+// effectivePrompt is the prompt of the current run of the CLI: the task of
+// the step with the format of its typed reply, or a correction of that reply.
+func (e *harnessExecutor) effectivePrompt() string {
+	if e.correction != "" {
+		return e.correction
+	}
+	if e.typed != nil {
+		return e.typed.prompt(e.taskPrompt())
+	}
+	return e.taskPrompt()
+}
+
+// taskPrompt is the prompt with the context of a push-back and of a
 // failed repeat check, when the step has them. A turn of a chat step that
 // answers a message has the message as written.
-func (e *harnessExecutor) effectivePrompt() string {
+func (e *harnessExecutor) taskPrompt() string {
 	if e.chatMessage != nil {
 		return e.chatMessage.Content
 	}
@@ -405,7 +422,15 @@ func (e *harnessExecutor) Run(ctx context.Context) error {
 				return err
 			}
 		}
+		var err error
+		if e.typed, err = e.newTypedReply(cfg); err != nil {
+			e.exitCode = 1
+			return err
+		}
 		stdout, err := e.runOnce(ctx, cfg)
+		if err == nil && e.typed != nil {
+			stdout, err = e.typeReply(ctx, cfg, stdout)
+		}
 		if err == nil {
 			e.exitCode = 0
 			if writeErr := e.writeStdout(stdout); writeErr != nil {
@@ -483,7 +508,7 @@ func (e *harnessExecutor) runOnce(ctx context.Context, cfg providerConfig) (*os.
 	if cfg.definition != nil && cfg.definition.Protocol == ir.HarnessProtocolACP {
 		// An ACP agent does not report what its models used.
 		modelusage.FromContext(ctx).MarkNotReported(cfg.name)
-		return e.runACP(ctx, cfg, agentcli.FoldScript(e.effectivePrompt(), e.script))
+		return e.runACP(ctx, cfg, agentcli.FoldScript(e.effectivePrompt(), e.turnScript()))
 	}
 	if cfg.mode.Managed && e.step.Container == nil && !hasRootContainer {
 		host, available, err := opencodehost.ConfigFromContext(ctx)
@@ -576,7 +601,7 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 		}
 	}
 	var gateway *attemptGateway
-	if e.step.HarnessMCPServers != nil || e.questions != nil {
+	if e.correction == "" && (e.step.HarnessMCPServers != nil || e.questions != nil) {
 		if gateway, err = e.startAttemptGateway(ctx, cfg, stderr, at.files); err != nil {
 			e.exitCode = 1
 			return nil, err
@@ -821,7 +846,7 @@ func (e *harnessExecutor) runContainerOnce(ctx context.Context, cfg providerConf
 	tw := executor.NewTailWriterWithEncoding(e.stderrWriter(), 0, env.LogEncodingCharset)
 	e.stderrTail = tw
 
-	args, stdin, err := cfg.buildInvocation(e.effectivePrompt(), e.script)
+	args, stdin, err := cfg.buildInvocation(e.effectivePrompt(), e.turnScript())
 	if err != nil {
 		e.exitCode = 1
 		e.mu.Unlock()
@@ -991,7 +1016,7 @@ func (e *harnessExecutor) runSharedContainerOnce(ctx context.Context, cfg provid
 	tw := executor.NewTailWriterWithEncoding(e.stderrWriter(), 0, env.LogEncodingCharset)
 	e.stderrTail = tw
 
-	args, stdin, err := cfg.buildInvocation(e.effectivePrompt(), e.script)
+	args, stdin, err := cfg.buildInvocation(e.effectivePrompt(), e.turnScript())
 	if err != nil {
 		e.exitCode = 1
 		e.mu.Unlock()
