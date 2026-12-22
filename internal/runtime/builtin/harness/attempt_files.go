@@ -119,6 +119,17 @@ func (f *attemptFiles) newDir(pattern string) (string, error) {
 	return dir, nil
 }
 
+// holding returns the folder of the attempt that holds path, or "" when none
+// does.
+func (f *attemptFiles) holding(path string) string {
+	for _, folder := range f.folders {
+		if rel, err := filepath.Rel(folder.path, path); err == nil && filepath.IsLocal(rel) {
+			return folder.path
+		}
+	}
+	return ""
+}
+
 // close removes each folder of the attempt, and names in log each one that
 // stays.
 func (f *attemptFiles) close(log io.Writer) {

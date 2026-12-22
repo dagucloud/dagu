@@ -597,9 +597,10 @@ func (c *Context) inCaseDir(dir string) (*Context, error) {
 
 // casePaths moves every path that holds run records, logs, artifacts, state,
 // live-process records, queues, and locks into dir. The paths of the run's
-// inputs and the tools directory are kept.
+// inputs, the tools directory, and the data directory of the host are kept.
 func casePaths(paths config.PathsConfig, dir string) config.PathsConfig {
 	in := func(name string) string { return filepath.Join(dir, name) }
+	paths.HostDir = paths.HostDataDir()
 	paths.DataDir = dir
 	paths.LogDir = in("logs")
 	paths.AdminLogsDir = in("admin")

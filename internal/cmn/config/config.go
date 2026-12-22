@@ -4,6 +4,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -826,9 +827,19 @@ type PathsConfig struct {
 	// AdminConfigFile is the legacy admin.yaml that Load merged over the
 	// config file, or empty.
 	AdminConfigFile string
+	// HostDir replaces DataDir for the records that HostDataDir describes
+	// while DataDir is temporary, or is empty.
+	HostDir string
 	// Explicit reports which paths the configuration sets rather than
 	// leaving to their defaults.
 	Explicit ExplicitPaths
+}
+
+// HostDataDir returns the directory for the records of what Dagu leaves
+// outside its own directories on this host, which a temporary DataDir must
+// not take with it.
+func (p PathsConfig) HostDataDir() string {
+	return cmp.Or(p.HostDir, p.DataDir)
 }
 
 // ExplicitPaths reports, for each path, whether config.yaml or the

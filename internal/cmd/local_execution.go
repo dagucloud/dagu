@@ -119,6 +119,7 @@ func withPreparedLocalExecution(
 	buildAttempt func(context.Context) (dagrun.Attempt, error),
 	run func(dagrun.Attempt) error,
 ) error {
+	sweepAgentTurns(ctx, 0)
 	prepared, err := intake.PrepareLocalExecution(ctx.Context, intake.LocalRequest{
 		ProcRepository:   ctx.Persistence.ProcRepository,
 		DAGRunRepository: ctx.Persistence.DAGRunRepository,

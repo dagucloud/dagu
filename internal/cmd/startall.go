@@ -264,6 +264,7 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 
 	// Initialize all services using the signal-aware context
 	startBrowserReaper(signalCtx, ctx.Config.Paths.DataDir, runRepositoryOf(ctx.Persistence.DAGRunRepository, namespaces))
+	sweepAgentTurns(ctx, agentTurnsWait)
 	scheduler, err := newScheduler(serviceCtx, schedulerDeps, namespaces)
 	if err != nil {
 		return fmt.Errorf("failed to initialize scheduler: %w", err)

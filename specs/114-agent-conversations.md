@@ -135,13 +135,14 @@ Rules:
 
 An `agent.run` or `harness.run` chat step holds one conversation of its CLI.
 Dagu keeps the conversation with the root DAG-run, in the files that the
-CLI writes and a record of each turn. After a turn, no file of it stays
-where the CLI wrote it, unless its removal fails or the host stops during
-the turn; the next turn of the step on that host removes those files.
+CLI writes and a record of each turn. No file of it outlives its turn where
+the CLI wrote it. When the process of a turn or its host dies, the next
+start of Dagu on that host, under the same host name, removes the files
+([Files of a turn that died](#files-of-a-turn-that-died)).
 
 ```text
-start turn ─▶ place the files ─▶ CLI runs ─┬─ exits on its own ─▶ keep
-                                           └─ timeout, stop, kill ─▶ keep nothing
+start turn ─▶ record and place ─▶ CLI runs ─┬─ exits on its own ─▶ keep
+              the files                     └─ timeout, stop, kill ─▶ keep nothing
                                                             ▼
                                        remove the files where the CLI wrote them
 ```
@@ -177,9 +178,10 @@ Rules:
   `session-env/<id>`, `file-history/<id>`, and `tasks/<id>` of its config
   directory. The transcript holds what a resumed session needs;
   `file-history` holds copies of the files that the agent edited, for an
-  interactive rewind only. Dagu never follows a link. What a turn cannot
-  remove, the next turn of the step on the host removes before its CLI
-  starts. A state folder that a link holds is not removed.
+  interactive rewind only. Dagu never follows a link. A state folder that a
+  link holds is not removed. What a turn cannot remove stays recorded, as
+  the files of a turn that died do. The next turn of the step on the host
+  does not start its CLI while a file of the conversation stays.
 - The record of a turn holds its prompt and its reply, masked with the
   run's secrets: the result text of `agent.run`, or the stdout of
   `harness.run` up to the step's output limit. It also holds the person
@@ -198,6 +200,64 @@ Rules:
   not document these variables, and the `env` block of a settings file of
   the CLI, such as `~/.claude/settings.json` or `.claude/settings*.json` of
   the working directory, can still set one.
+
+### Files of a turn that died
+
+A turn whose process is killed, or whose host stops, cannot remove its
+files. Each host therefore records what a turn places before it places it,
+in `agent-turns/` of its data directory, which only its owner can use. A
+`dagu test` case records it there too, not in its temporary directory.
+
+```text
+entry on disk ─▶ files placed ─▶ CLI runs ─▶ files removed ─▶ entry removed
+                      │
+                      └─ process or host dies ─▶ next start or turn on the host
+                                                 removes the files, then the entry
+```
+
+Rules:
+
+- The entry is on stable storage before the first file of the conversation
+  is in a folder of the CLI. It holds the name of the CLI, the ID of the
+  conversation, the folders of [Turns of `agent.run` and
+  `harness.run`](#turns-of-agentrun-and-harnessrun), the host, and the
+  process of the CLI. It holds no prompt, reply, or content of a file. A
+  turn that cannot write its entry fails before its CLI starts.
+- The process of a turn locks its entry until the turn ends. The operating
+  system releases the lock when the process dies, so an entry of the host
+  with no lock belongs to a turn that died.
+- `dagu server`, `dagu scheduler`, `dagu worker`, and `dagu start-all`
+  remove what the entries of dead turns name as they start. So does each
+  process that runs a DAG-run on the host, such as `dagu start`, and each
+  turn before it places its files. Nothing scans for such files
+  periodically.
+- The removal takes the files that the end of the turn would have removed,
+  and nothing else: the files and the state of the conversation, and the
+  folders that the turn made. When the CLI ran on a private folder of the
+  attempt, as `agent.run` on a model connection does, it takes that folder.
+- The removal does not touch the files of a turn that runs. It leaves an
+  entry to a later start or turn while the CLI of the dead turn still runs,
+  or while a turn of the same conversation runs in any folder.
+- The removal follows no link. An entry whose folder a link replaced stays,
+  and so does one whose files cannot be removed. Dagu logs a warning, and a
+  later start or turn tries again.
+- Hosts can share a data directory. A host removes the files of its own
+  entries alone, by its host name: a free lock does not prove that a turn of
+  another host died, since some shared file systems keep a lock on one host.
+  It also keeps the files of a dead turn whose conversation has an entry of
+  another host.
+
+Limits:
+
+- The files and the entry of a host that never starts Dagu again under the
+  same host name stay. A container that is recreated with a new host name is
+  such a host. Give a container that keeps the folders of the CLI in a
+  volume a fixed host name. An operator can delete such an entry once its
+  files are gone.
+- A power loss right after a turn ended can undo the removal of its files
+  and not that of its entry. The files of a turn that died under a release
+  that kept no entries have none either. Only the next turn of the step on
+  that host removes such files.
 
 ### Steps that ask the person
 
@@ -362,9 +422,9 @@ A DAG-run with a chat step, an ask_user step, or a conversation step runs
 on a worker that runs chat steps, and every rule of this section holds for
 an ask_user step and a conversation step as for a chat step. The
 conversation stays with the root DAG-run on the coordinator's host, as on
-the server's host. A worker keeps no file of it after a turn that ends; a
-worker that stops during a turn leaves the files in the folder of the CLI,
-and only a later turn of the step on that worker removes them.
+the server's host. A worker keeps no file of it after a turn. A worker that
+dies during a turn removes the files when it starts again
+([Files of a turn that died](#files-of-a-turn-that-died)).
 
 ```text
 worker                         coordinator
@@ -592,6 +652,7 @@ A turn fails at run time:
 | Case | Error |
 | --- | --- |
 | A child DAG-run in another workspace than its root DAG-run names a conversation | `the conversation "<name>" belongs to the workspace "<root's>" of the root DAG-run, and the DAG-run of the turn is in the workspace "<its own>"`, after `chat:` on the server's host and after `conversation access denied:` on a worker |
+| The host cannot record the files of the turn in its data directory | `chat: record the files of the turn: ...` |
 
 ## Examples
 
