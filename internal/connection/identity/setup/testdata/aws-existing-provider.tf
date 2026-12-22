@@ -2,8 +2,11 @@
 # its policies separately.
 #
 # AWS fetches the keys from the issuer, which must answer on the internet.
+#
+# Add the setup of another sub as a file of its own. Replacing or removing
+# this file destroys what it made.
 
-data "aws_caller_identity" "dagu" {
+data "aws_caller_identity" "dagu_dagu_backup_1_x_96418404" {
   lifecycle {
     postcondition {
       condition     = self.account_id == "111122223333"
@@ -12,7 +15,7 @@ data "aws_caller_identity" "dagu" {
   }
 }
 
-data "aws_iam_openid_connect_provider" "dagu" {
+data "aws_iam_openid_connect_provider" "dagu_dagu_backup_1_x_96418404" {
   url = "https://console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34"
 
   lifecycle {
@@ -23,7 +26,7 @@ data "aws_iam_openid_connect_provider" "dagu" {
   }
 }
 
-resource "aws_iam_role" "dagu" {
+resource "aws_iam_role" "dagu_dagu_backup_1_x_96418404" {
   name = "dagu,backup+1@x"
   path = "/ci/"
 
@@ -32,7 +35,7 @@ resource "aws_iam_role" "dagu" {
     Statement = [{
       Effect = "Allow"
       Principal = {
-        Federated = data.aws_iam_openid_connect_provider.dagu.arn
+        Federated = data.aws_iam_openid_connect_provider.dagu_dagu_backup_1_x_96418404.arn
       }
       Action = "sts:AssumeRoleWithWebIdentity"
       Condition = {
@@ -43,4 +46,6 @@ resource "aws_iam_role" "dagu" {
       }
     }]
   })
+
+  depends_on = [data.aws_caller_identity.dagu_dagu_backup_1_x_96418404]
 }

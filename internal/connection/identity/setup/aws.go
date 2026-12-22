@@ -27,9 +27,11 @@ type awsData struct {
 	ProviderID  string
 	ProviderARN string
 	Account     string
-	RolePath    string
-	RoleName    string
-	Policy      iamPolicy
+	// TerraformName follows the role, so an edit of the trust keeps it.
+	TerraformName string
+	RolePath      string
+	RoleName      string
+	Policy        iamPolicy
 }
 
 type iamPolicy struct {
@@ -51,15 +53,7 @@ func AWS(trust Trust, target AWSTarget) (*Setup, error) {
 	if err != nil {
 		return nil, err
 	}
-	terraform, err := render("aws.tf.tmpl", data)
-	if err != nil {
-		return nil, err
-	}
-	cli, err := render("aws.sh.tmpl", data)
-	if err != nil {
-		return nil, err
-	}
-	return &Setup{Terraform: terraform, CLI: cli}, nil
+	return renderSetup("aws", data)
 }
 
 func newAWSData(trust Trust, target AWSTarget) (*awsData, error) {
@@ -78,12 +72,13 @@ func newAWSData(trust Trust, target AWSTarget) (*awsData, error) {
 	providerID := strings.TrimPrefix(trust.Issuer, "https://")
 	providerARN := fmt.Sprintf("arn:%s:iam::%s:oidc-provider/%s", partition, account, providerID)
 	return &awsData{
-		Trust:       trust,
-		ProviderID:  providerID,
-		ProviderARN: providerARN,
-		Account:     account,
-		RolePath:    path,
-		RoleName:    name,
+		Trust:         trust,
+		ProviderID:    providerID,
+		ProviderARN:   providerARN,
+		Account:       account,
+		TerraformName: terraformName(name, account, name),
+		RolePath:      path,
+		RoleName:      name,
 		Policy: iamPolicy{
 			Version: "2012-10-17",
 			Statement: []iamStatement{{
@@ -107,6 +102,10 @@ func checkAWSTrust(trust Trust) error {
 	}
 	if issuer.Port() != "" {
 		return fmt.Errorf("issuer %q: AWS accepts no issuer with a port", trust.Issuer)
+	}
+	// The issuer is part of the principal's ARN, in which IAM reads a wildcard.
+	if strings.Contains(trust.Issuer, "*") {
+		return fmt.Errorf("issuer %q: AWS accepts no issuer with a wildcard", trust.Issuer)
 	}
 	// The AWS CLI replaces a file:// or fileb:// value with the file.
 	if strings.HasPrefix(trust.Audience, "file://") || strings.HasPrefix(trust.Audience, "fileb://") {

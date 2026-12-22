@@ -1,9 +1,16 @@
-# The role trusts one sub of one Dagu server. It gets no policy but the
-# default one. Add token_policies separately.
+# The role trusts one sub of one Dagu server. A new role gets no policy but
+# the default one. Add token_policies separately.
 #
 # The auth mount serves this server alone.
+#
+# Add the setup of another sub as a file of its own. Replacing or removing
+# this file destroys what it made.
+#
+# Check first that the mount has no role of this name. Terraform takes over a
+# role that exists: the role keeps its policies, and trusts this sub instead of
+# its own.
 
-resource "vault_jwt_auth_backend_role" "dagu" {
+resource "vault_jwt_auth_backend_role" "dagu_dagu_19404fed" {
   backend         = "jwt"
   role_name       = "dagu"
   role_type       = "jwt"

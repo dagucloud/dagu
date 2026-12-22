@@ -5,9 +5,12 @@
 #
 # Apply it in the tenant 11111111-2222-4333-8444-555555555555.
 #
-# It needs version 4.65.0 or later of the azurerm provider.
+# Add the setup of another sub as a file of its own. Replacing or removing
+# this file destroys what it made.
+#
+# This document needs version 4.65.0 or later of the azurerm provider.
 
-data "azurerm_user_assigned_identity" "dagu" {
+data "azurerm_user_assigned_identity" "dagu_namespace_ops_dag_etl_nightly_backup_bf5000e2" {
   name                = "dagu-loader"
   resource_group_name = "rg_(plant)"
 
@@ -19,9 +22,9 @@ data "azurerm_user_assigned_identity" "dagu" {
   }
 }
 
-resource "azurerm_federated_identity_credential" "dagu" {
+resource "azurerm_federated_identity_credential" "dagu_namespace_ops_dag_etl_nightly_backup_bf5000e2" {
   name                      = "dagu-namespace-ops-dag-etl-nightly-backup-ea7d712d"
-  user_assigned_identity_id = data.azurerm_user_assigned_identity.dagu.id
+  user_assigned_identity_id = data.azurerm_user_assigned_identity.dagu_namespace_ops_dag_etl_nightly_backup_bf5000e2.id
   issuer                    = "https://console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34"
   subject                   = "server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:namespace:ops:dag:etl/nightly-backup"
   audience                  = ["api://AzureADTokenExchange"]

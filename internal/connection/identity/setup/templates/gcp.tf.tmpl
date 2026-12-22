@@ -1,7 +1,12 @@
-{{notes .LocalSteps "The provider accepts only tokens of one Dagu server, and the binding names one sub." "The project of the pool needs the APIs iam.googleapis.com, cloudresourcemanager.googleapis.com, iamcredentials.googleapis.com, and sts.googleapis.com."}}
+{{tfNotes .LocalSteps "The provider accepts only tokens of one Dagu server, and the binding names one sub." "The project of the pool needs the APIs iam.googleapis.com, cloudresourcemanager.googleapis.com, iamcredentials.googleapis.com, and sts.googleapis.com."}}
+{{- if not .ProviderExists}}
+#
+# This document holds the keys that the server publishes now. After a key
+# rotation, use a new one.
+{{- end}}
 {{- if .ProviderExists}}
 
-data "google_iam_workload_identity_pool_provider" "dagu" {
+data "google_iam_workload_identity_pool_provider" {{hcl .TerraformName}} {
   project                            = {{hcl .ProjectNumber}}
   workload_identity_pool_id          = {{hcl .PoolID}}
   workload_identity_pool_provider_id = {{hcl .ProviderID}}
@@ -15,20 +20,24 @@ data "google_iam_workload_identity_pool_provider" "dagu" {
       condition     = contains(self.oidc[0].allowed_audiences, {{hcl .Audience}})
       error_message = "The provider does not allow the audience of this trust."
     }
+    postcondition {
+      condition     = self.attribute_condition == {{hcl .Condition}} && self.attribute_mapping["google.subject"] == "assertion.sub"
+      error_message = "The provider has another attribute condition or mapping than Dagu's setup, and may accept the sub from another server."
+    }
   }
 }
 {{- else}}
 {{- if not .PoolExists}}
 
-resource "google_iam_workload_identity_pool" "dagu" {
+resource "google_iam_workload_identity_pool" {{hcl .TerraformName}} {
   project                   = {{hcl .ProjectNumber}}
   workload_identity_pool_id = {{hcl .PoolID}}
 }
 {{- end}}
 
-resource "google_iam_workload_identity_pool_provider" "dagu" {
+resource "google_iam_workload_identity_pool_provider" {{hcl .TerraformName}} {
   project                            = {{hcl .ProjectNumber}}
-  workload_identity_pool_id          = {{if .PoolExists}}{{hcl .PoolID}}{{else}}google_iam_workload_identity_pool.dagu.workload_identity_pool_id{{end}}
+  workload_identity_pool_id          = {{if .PoolExists}}{{hcl .PoolID}}{{else}}google_iam_workload_identity_pool.{{.TerraformName}}.workload_identity_pool_id{{end}}
   workload_identity_pool_provider_id = {{hcl .ProviderID}}
   attribute_condition                = {{hcl .Condition}}
   attribute_mapping = {
@@ -44,33 +53,33 @@ resource "google_iam_workload_identity_pool_provider" "dagu" {
 {{- end}}
 {{- if .ServiceAccount}}
 
-data "google_service_account" "dagu" {
+data "google_service_account" {{hcl .TerraformName}} {
   account_id = {{hcl .ServiceAccount}}
 }
 
-resource "google_service_account_iam_member" "dagu" {
-  service_account_id = data.google_service_account.dagu.name
+resource "google_service_account_iam_member" {{hcl .TerraformName}} {
+  service_account_id = data.google_service_account.{{.TerraformName}}.name
   role               = "roles/iam.workloadIdentityUser"
   member             = {{hcl .Principal}}
 {{- else}}
 {{- if not .Project}}
 
-variable "dagu_project" {
+variable {{hcl (print .TerraformName "_project")}} {
   description = "ID of the project on which the DAG gets the role."
   type        = string
 }
 {{- end}}
 
-variable "dagu_role" {
+variable {{hcl (print .TerraformName "_role")}} {
   description = "Role that the DAG gets on the project, such as roles/bigquery.dataEditor."
   type        = string
 }
 
-resource "google_project_iam_member" "dagu" {
-  project = {{if .Project}}{{hcl .Project}}{{else}}var.dagu_project{{end}}
-  role    = var.dagu_role
+resource "google_project_iam_member" {{hcl .TerraformName}} {
+  project = {{if .Project}}{{hcl .Project}}{{else}}var.{{.TerraformName}}_project{{end}}
+  role    = var.{{.TerraformName}}_role
   member  = {{hcl .Principal}}
 {{- end}}
 
-  depends_on = [{{if .ProviderExists}}data.{{end}}google_iam_workload_identity_pool_provider.dagu]
+  depends_on = [{{if .ProviderExists}}data.{{end}}google_iam_workload_identity_pool_provider.{{.TerraformName}}]
 }

@@ -5,6 +5,12 @@
 # cloudresourcemanager.googleapis.com, iamcredentials.googleapis.com, and
 # sts.googleapis.com.
 #
+# This document holds the keys that the server publishes now. After a key
+# rotation, use a new one.
+#
+# The provider serves this server alone: its keys, its attribute mapping, and
+# its attribute condition are replaced. Its audiences stay.
+#
 # Set DAGU_PROJECT first to the ID of the project on which the DAG gets a role,
 # and DAGU_ROLE to that role, such as roles/bigquery.dataEditor.
 (
@@ -35,10 +41,27 @@ cat >"$keys" <<'EOF'
   ]
 }
 EOF
-gcloud iam workload-identity-pools providers update-oidc \
-  projects/123456789/locations/global/workloadIdentityPools/dagu/providers/osaka \
-  --issuer-uri='https://dagu.osaka.example.com:8443/oidc' \
-  --allowed-audiences='https://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/dagu/providers/osaka' \
+provider=projects/123456789/locations/global/workloadIdentityPools/dagu/providers/osaka
+issuer='https://dagu.osaka.example.com:8443/oidc'
+audience='https://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/dagu/providers/osaka'
+found=$(gcloud iam workload-identity-pools providers describe "$provider" \
+  --format='value(oidc.issuerUri)')
+if [ "$found" != "$issuer" ]; then
+  echo "The provider trusts another issuer: $found" >&2
+  exit 1
+fi
+audiences=$(gcloud iam workload-identity-pools providers describe "$provider" \
+  --format='value(oidc.allowedAudiences.list())')
+if [ -z "$audiences" ]; then
+  audiences="//iam.googleapis.com/$provider,https://iam.googleapis.com/$provider"
+fi
+case ",$audiences," in
+*",$audience,"*) ;;
+*) audiences="$audiences,$audience" ;;
+esac
+gcloud iam workload-identity-pools providers update-oidc "$provider" \
+  --issuer-uri="$issuer" \
+  --allowed-audiences="$audiences" \
   --attribute-mapping=google.subject=assertion.sub \
   --attribute-condition='assertion.sub == "server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34" || assertion.sub.startsWith("server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:")' \
   --jwk-json-path="$keys"

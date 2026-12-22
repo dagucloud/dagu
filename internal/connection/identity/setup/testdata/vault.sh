@@ -1,22 +1,20 @@
-# The role trusts one sub of one Dagu server. It gets no policy but the
-# default one. Add token_policies separately.
+# The role trusts one sub of one Dagu server. A new role gets no policy but
+# the default one. Add token_policies separately.
 #
-# The auth mount serves this server alone: its keys and its issuer are
-# replaced.
+# The auth mount serves this server alone: its configuration is replaced.
+#
+# This document holds the keys that the server publishes now. After a key
+# rotation, use a new one.
 #
 # While steps run on the host of the Dagu server, DAG authors can mint a token
 # with any sub. A condition on one DAG or one namespace binds them only when
 # every run goes to workers.
 (
 set -e
-vault auth enable \
-  -address='https://vault.example.com:8200' \
-  -namespace=admin/plant \
-  -path=dagu/osaka jwt
-vault write \
-  -address='https://vault.example.com:8200' \
-  -namespace=admin/plant \
-  auth/dagu/osaka/config - <<'EOF'
+export VAULT_ADDR='https://vault.example.com:8200'
+export VAULT_NAMESPACE=admin/plant
+vault auth enable -path=dagu/osaka jwt
+vault write auth/dagu/osaka/config - <<'EOF'
 {
   "bound_issuer": "https://dagu.osaka.example.com:8443/oidc",
   "jwt_supported_algs": [
@@ -28,10 +26,7 @@ vault write \
   ]
 }
 EOF
-vault write \
-  -address='https://vault.example.com:8200' \
-  -namespace=admin/plant \
-  auth/dagu/osaka/role/nightly-backup - <<'EOF'
+vault write auth/dagu/osaka/role/nightly-backup - <<'EOF'
 {
   "role_type": "jwt",
   "bound_audiences": [

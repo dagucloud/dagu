@@ -5,18 +5,24 @@
 # cloudresourcemanager.googleapis.com, iamcredentials.googleapis.com, and
 # sts.googleapis.com.
 #
+# Add the setup of another sub as a file of its own. Replacing or removing
+# this file destroys what it made.
+#
 # While steps run on the host of the Dagu server, DAG authors can mint a token
 # with any sub. A condition on one DAG or one namespace binds them only when
 # every run goes to workers.
+#
+# This document holds the keys that the server publishes now. After a key
+# rotation, use a new one.
 
-resource "google_iam_workload_identity_pool" "dagu" {
+resource "google_iam_workload_identity_pool" "dagu_namespace_plant_8b34f3f0" {
   project                   = "123456789"
   workload_identity_pool_id = "dagu"
 }
 
-resource "google_iam_workload_identity_pool_provider" "dagu" {
+resource "google_iam_workload_identity_pool_provider" "dagu_namespace_plant_8b34f3f0" {
   project                            = "123456789"
-  workload_identity_pool_id          = google_iam_workload_identity_pool.dagu.workload_identity_pool_id
+  workload_identity_pool_id          = google_iam_workload_identity_pool.dagu_namespace_plant_8b34f3f0.workload_identity_pool_id
   workload_identity_pool_provider_id = "osaka"
   attribute_condition                = "assertion.sub == \"server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34\" || assertion.sub.startsWith(\"server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:\")"
   attribute_mapping = {
@@ -30,15 +36,15 @@ resource "google_iam_workload_identity_pool_provider" "dagu" {
   }
 }
 
-variable "dagu_role" {
+variable "dagu_namespace_plant_8b34f3f0_role" {
   description = "Role that the DAG gets on the project, such as roles/bigquery.dataEditor."
   type        = string
 }
 
-resource "google_project_iam_member" "dagu" {
+resource "google_project_iam_member" "dagu_namespace_plant_8b34f3f0" {
   project = "example-plant"
-  role    = var.dagu_role
+  role    = var.dagu_namespace_plant_8b34f3f0_role
   member  = "principal://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/dagu/subject/server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:namespace:plant"
 
-  depends_on = [google_iam_workload_identity_pool_provider.dagu]
+  depends_on = [google_iam_workload_identity_pool_provider.dagu_namespace_plant_8b34f3f0]
 }

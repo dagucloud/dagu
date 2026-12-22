@@ -1,22 +1,38 @@
-{{define "vaultFlags"}} \
-  -address={{sh .Address}} \
-{{- if .Namespace}}
-  -namespace={{sh .Namespace}} \
-{{- end}}
-{{- end -}}
-{{notes .LocalSteps "The role trusts one sub of one Dagu server. It gets no policy but the default one. Add token_policies separately." "The auth mount serves this server alone: its keys and its issuer are replaced."}}
+{{notes .LocalSteps "The role trusts one sub of one Dagu server. A new role gets no policy but the default one. Add token_policies separately." "The auth mount serves this server alone: its configuration is replaced." "This document holds the keys that the server publishes now. After a key rotation, use a new one."}}
 (
 set -e
-{{- if not .ProviderExists}}
-vault auth enable{{template "vaultFlags" .}}
-  -path={{sh .Mount}} jwt
+export VAULT_ADDR={{sh .Address}}
+{{- if .Namespace}}
+export VAULT_NAMESPACE={{sh .Namespace}}
 {{- end}}
-vault write{{template "vaultFlags" .}}
-  {{sh (print "auth/" .Mount "/config")}} - <<'EOF'
+{{- if not .ProviderExists}}
+vault auth enable -path={{sh .Mount}} jwt
+{{- else}}
+refuse_other() {
+  if found=$(vault read -field="$2" "$1" 2>&1); then
+    if [ "$found" != "$3" ]; then
+      echo "$1 exists with another $2: $found" >&2
+      exit 1
+    fi
+  else
+    case $found in
+    "No value found at "*) ;;
+    *)
+      echo "$found" >&2
+      exit 1
+      ;;
+    esac
+  fi
+}
+refuse_other {{sh (print "auth/" .Mount "/config")}} bound_issuer \
+  {{sh .Issuer}}
+refuse_other {{sh (print "auth/" .Mount "/role/" .Role)}} bound_subject \
+  {{sh .Subject}}
+{{- end}}
+vault write {{sh (print "auth/" .Mount "/config")}} - <<'EOF'
 {{jsonIndent .Config}}
 EOF
-vault write{{template "vaultFlags" .}}
-  {{sh (print "auth/" .Mount "/role/" .Role)}} - <<'EOF'
+vault write {{sh (print "auth/" .Mount "/role/" .Role)}} - <<'EOF'
 {{jsonIndent .RoleConfig}}
 EOF
 )

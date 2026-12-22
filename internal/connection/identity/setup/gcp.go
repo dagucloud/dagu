@@ -6,6 +6,7 @@ package setup
 import (
 	"fmt"
 	"regexp"
+	"strings"
 )
 
 // GCPTarget is the workload identity pool provider that a DAG goes through,
@@ -30,19 +31,23 @@ type GCPTarget struct {
 // passes the setup and fails every token exchange.
 const maxGoogleSubjectBytes = 127
 
+// googleIDPrefix starts the IDs of Google's own pools and providers.
+const googleIDPrefix = "gcp-"
+
 var (
 	// poolProviderPattern captures the project's number, the pool, and the
 	// provider.
 	poolProviderPattern = regexp.MustCompile(
 		`^projects/([0-9]+)/locations/global/workloadIdentityPools/([a-z0-9-]{4,32})/providers/([a-z0-9-]{4,32})$`)
 	serviceAccountPattern = regexp.MustCompile(
-		`^[a-z0-9][a-z0-9-]*@(?:[a-z0-9-]+\.)+gserviceaccount\.com$`)
-	projectPattern = regexp.MustCompile(`^(?:[a-z0-9.-]+:)?[a-z][a-z0-9-]*[a-z0-9]$`)
+		`^(?:[a-z0-9][a-z0-9-]*@(?:[a-z0-9-]+\.)+gserviceaccount\.com)?$`)
+	projectPattern = regexp.MustCompile(`^(?:(?:[a-z0-9.-]+:)?[a-z][a-z0-9-]*[a-z0-9])?$`)
 )
 
 type gcpData struct {
 	Trust
 	GCPTarget
+	TerraformName string
 	ProjectNumber string
 	Pool          string
 	PoolID        string
@@ -64,15 +69,7 @@ func GCP(trust Trust, target GCPTarget, jwks []byte) (*Setup, error) {
 	if err != nil {
 		return nil, err
 	}
-	terraform, err := render("gcp.tf.tmpl", data)
-	if err != nil {
-		return nil, err
-	}
-	cli, err := render("gcp.sh.tmpl", data)
-	if err != nil {
-		return nil, err
-	}
-	return &Setup{Terraform: terraform, CLI: cli}, nil
+	return renderSetup("gcp", data)
 }
 
 func newGCPData(trust Trust, target GCPTarget, jwks []byte) (*gcpData, error) {
@@ -88,18 +85,18 @@ func newGCPData(trust Trust, target GCPTarget, jwks []byte) (*gcpData, error) {
 		return nil, fmt.Errorf("pool_provider %q must be projects/<number>/locations/global/"+
 			"workloadIdentityPools/<pool>/providers/<provider>", target.PoolProvider)
 	}
-	if target.ServiceAccount != "" {
-		if err := checkSetting("service_account", target.ServiceAccount, serviceAccountPattern,
-			"the email of a service account"); err != nil {
-			return nil, err
+	for _, id := range provider[2:] {
+		if strings.HasPrefix(id, googleIDPrefix) {
+			return nil, fmt.Errorf("pool_provider %q: Google reserves IDs that start with %s", target.PoolProvider, googleIDPrefix)
 		}
 	}
-	if target.Project != "" {
-		if err := checkSetting("project", target.Project, projectPattern, "a project ID"); err != nil {
-			return nil, err
-		}
+	if err := checkSettings(
+		setting{"service_account", target.ServiceAccount, serviceAccountPattern, "empty or the email of a service account"},
+		setting{"project", target.Project, projectPattern, "empty or a project ID"},
+	); err != nil {
+		return nil, err
 	}
-	keys, err := parseJWKS(jwks)
+	keys, _, err := parseJWKS(jwks)
 	if err != nil {
 		return nil, err
 	}
@@ -107,8 +104,10 @@ func newGCPData(trust Trust, target GCPTarget, jwks []byte) (*gcpData, error) {
 	number, poolID, providerID := provider[1], provider[2], provider[3]
 	pool := fmt.Sprintf("projects/%s/locations/global/workloadIdentityPools/%s", number, poolID)
 	return &gcpData{
-		Trust:         trust,
-		GCPTarget:     target,
+		Trust:     trust,
+		GCPTarget: target,
+		TerraformName: terraformName(trust.scope(),
+			target.PoolProvider, target.ServiceAccount, target.Project, trust.Subject),
 		ProjectNumber: number,
 		Pool:          pool,
 		PoolID:        poolID,

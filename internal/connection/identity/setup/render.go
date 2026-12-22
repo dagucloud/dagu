@@ -20,8 +20,13 @@ const commentWidth = 78
 //go:embed templates/*.tmpl
 var templateFiles embed.FS
 
+// keepTerraformFile is a note of every Terraform document.
+const keepTerraformFile = "Add the setup of another sub as a file of its own. " +
+	"Replacing or removing this file destroys what it made."
+
 // templates returns the documents' templates. A template writes each value
-// through hcl or sh: text/template itself escapes nothing.
+// through hcl or sh, since text/template itself escapes nothing, and each
+// name of a Terraform block from terraformName.
 var templates = sync.OnceValue(func() *template.Template {
 	return template.Must(template.New("").Funcs(template.FuncMap{
 		"hcl":        hclString,
@@ -29,8 +34,24 @@ var templates = sync.OnceValue(func() *template.Template {
 		"jsonIndent": indentedJSON,
 		"notes":      notes,
 		"sh":         cmdutil.ShellQuote,
+		"tfNotes": func(localSteps bool, texts ...string) string {
+			return notes(localSteps, append(texts, keepTerraformFile)...)
+		},
 	}).ParseFS(templateFiles, "templates/*.tmpl"))
 })
+
+// renderSetup renders the templates of the provider in both forms.
+func renderSetup(provider string, data any) (*Setup, error) {
+	terraform, err := render(provider+".tf.tmpl", data)
+	if err != nil {
+		return nil, err
+	}
+	cli, err := render(provider+".sh.tmpl", data)
+	if err != nil {
+		return nil, err
+	}
+	return &Setup{Terraform: terraform, CLI: cli}, nil
+}
 
 func render(name string, data any) (string, error) {
 	var out bytes.Buffer
@@ -53,9 +74,9 @@ func notes(localSteps bool, texts ...string) string {
 	return strings.Join(paragraphs, "\n#\n")
 }
 
-// comment returns text as comment lines of HCL and of a shell. text must be a
-// constant without quotes and other characters that a shell reads: zsh runs
-// a pasted comment as a command unless INTERACTIVE_COMMENTS is set.
+// comment returns text as comment lines of HCL and of a shell. text must hold
+// no quote and no other character that a shell reads: zsh runs a pasted
+// comment as a command unless INTERACTIVE_COMMENTS is set.
 func comment(text string) string {
 	const prefix = "#"
 	var out strings.Builder
