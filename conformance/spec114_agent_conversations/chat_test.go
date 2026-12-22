@@ -84,9 +84,10 @@ func TestChatStep(t *testing.T) {
 	}, read.Messages)
 }
 
-// The approval gate of a chat step opens when its chat ends. A push-back runs
-// a turn with the step's prompt and the feedback in the same messages, and
-// the chat waits again.
+// The approval gate of a chat step opens when its chat ends. A message sent
+// while the gate waits opens the chat again. A push-back runs a turn with the
+// step's prompt and the feedback in the same messages, and the chat waits
+// again.
 func TestChatStepApproval(t *testing.T) {
 	t.Parallel()
 
@@ -110,21 +111,29 @@ func TestChatStepApproval(t *testing.T) {
 	}
 	step.post(t, "end-chat", nil).expect(t, http.StatusOK).decode(t, &ended)
 	require.False(t, ended.Resumed)
-	step.post(t, "messages", map[string]string{"message": "Too late."}).expect(t, http.StatusConflict)
-
-	step.post(t, "push-back", map[string]any{"inputs": map[string]string{"FEEDBACK": "cheaper"}}).expect(t, http.StatusOK)
+	step.post(t, "messages", map[string]string{"message": "One more thing."}).expect(t, http.StatusOK)
 	model.waitFor(t, 2)
 	dagu.WaitForStatus(env, runID, gatedFile, "Waiting")
-	second := model.received()[1]
-	require.Len(t, second, 4)
-	require.Equal(t, []chatMessage{user("Propose a plan."), assistant("reply 1"), user("Propose a plan.")}, second[:3])
-	require.Equal(t, "user", second[3].Role)
-	require.Contains(t, second[3].Content, "FEEDBACK: cheaper")
+	step.post(t, "approve", map[string]any{}).expect(t, http.StatusBadRequest)
+	step.post(t, "end-chat", nil).expect(t, http.StatusOK)
+
+	step.post(t, "push-back", map[string]any{"inputs": map[string]string{"FEEDBACK": "cheaper"}}).expect(t, http.StatusOK)
+	model.waitFor(t, 3)
+	dagu.WaitForStatus(env, runID, gatedFile, "Waiting")
+	third := model.received()[2]
+	require.Len(t, third, 6)
+	require.Equal(t, []chatMessage{
+		user("Propose a plan."), assistant("reply 1"),
+		user("One more thing."), assistant("reply 2"),
+		user("Propose a plan."),
+	}, third[:5])
+	require.Equal(t, "user", third[5].Role)
+	require.Contains(t, third[5].Content, "FEEDBACK: cheaper")
 
 	step.post(t, "end-chat", nil).expect(t, http.StatusOK)
 	step.post(t, "approve", map[string]any{}).expect(t, http.StatusOK)
 	dagu.WaitForStatus(env, runID, gatedFile, "Succeeded")
-	dagu.ExpectTextFileContent("after.txt", "reply 2\n")
+	dagu.ExpectTextFileContent("after.txt", "reply 3\n")
 }
 
 // A chat step of a sub DAG-run takes a message and an end through the
