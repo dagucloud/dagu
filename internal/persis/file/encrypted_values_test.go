@@ -6,11 +6,13 @@ package file_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
@@ -57,6 +59,19 @@ func TestHoldsEncryptedValues(t *testing.T) {
 
 		apps := persisfile.NewBackend(cfg.Paths).Collection(persis.CollectionOAuthApps)
 		require.NoError(t, apps.Put(ctx, &persis.Record{ID: "github", Data: []byte("{}")}))
+		assertEncryptedValues(t, cfg, true)
+	})
+
+	t.Run("IdentityKeys", func(t *testing.T) {
+		cfg := namespaceStoresConfig(t, false)
+		store := persisfile.NewServerStores(cfg).IdentityKeyStore()
+		// The issuer is not encrypted.
+		_, err := store.PinIssuer(ctx, "https://dagu.example.com/oidc")
+		require.NoError(t, err)
+		assertEncryptedValues(t, cfg, false)
+
+		_, err = identity.EnsureKeys(ctx, store, time.Now())
+		require.NoError(t, err)
 		assertEncryptedValues(t, cfg, true)
 	})
 }

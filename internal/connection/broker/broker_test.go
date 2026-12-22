@@ -21,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 )
 
@@ -277,6 +278,29 @@ func TestModelConnectionHasNoToken(t *testing.T) {
 	require.ErrorIs(t, err, connection.ErrModelConnection)
 	assert.Empty(t, token)
 	assert.NotContains(t, err.Error(), "sk-ant-key")
+}
+
+// An identity connection has no token, and neither a token nor a rejection
+// of one gets one.
+func TestIdentityConnectionHasNoToken(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, func(w http.ResponseWriter, _ tokenRequest) {
+		grantToken(w, "at-2", "rt-1")
+	})
+	conn, err := f.store.Create(context.Background(), &connection.Connection{
+		Workspace: "ops", Name: "vendor-api", Provider: connection.ProviderOIDC, Grant: connection.GrantWorkloadIdentity,
+		Identity: &ir.IdentityTarget{Provider: ir.IdentityProviderOIDC, Audience: "https://api.example"},
+	})
+	require.NoError(t, err)
+
+	b := f.process(t)
+	token, _, err := b.Token(f.ctx(t), conn, "", minTTL)
+	require.ErrorIs(t, err, connection.ErrIdentityConnection)
+	assert.Empty(t, token)
+	token, _, err = b.Rejected(f.ctx(t), conn, "", "at-1", minTTL)
+	require.ErrorIs(t, err, connection.ErrIdentityConnection)
+	assert.Empty(t, token)
+	assert.Zero(t, f.endpoint.calls())
 }
 
 // ModelKey hands the gateway the stored key with the base URLs and auth
