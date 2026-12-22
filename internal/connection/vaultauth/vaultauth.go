@@ -1,0 +1,153 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Package vaultauth logs in to HashiCorp Vault with a workload identity token
+// (Spec 116 §Files and Variables).
+package vaultauth
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/hashicorp/vault/api"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+)
+
+// maxMessageBytes bounds the server's message in an error. A proxy in front of
+// Vault can answer with a whole HTML page.
+const maxMessageBytes = 2048
+
+// Target is a role of a JWT auth method on a Vault server.
+type Target struct {
+	// Address is the server's URL.
+	Address string
+	// Mount is the path of the JWT auth method, such as "jwt".
+	Mount string
+	// Role is the role to log in to.
+	Role string
+	// Namespace is the Vault Enterprise namespace of the auth method. Empty
+	// means the root namespace.
+	Namespace string
+	// CACert is the path of a PEM file with the certificate authority of the
+	// server. Empty means the authorities that the process trusts.
+	CACert string
+}
+
+// Session is a login to Vault. Its token works until Revoke, or until the
+// token's lifetime ends.
+type Session struct {
+	client   *api.Client
+	policies []string
+}
+
+// Login trades token, a signed JWT, for a Vault token of target's role. Only
+// target decides the server, the namespace, and the role: the process's own
+// VAULT_ADDR, VAULT_AGENT_ADDR, VAULT_NAMESPACE, and VAULT_TOKEN have no
+// effect. An error carries Vault's message and never a token.
+func Login(ctx context.Context, target Target, token string) (*Session, error) {
+	client, err := newClient(target)
+	if err != nil {
+		return nil, fmt.Errorf("vault login: %w", err)
+	}
+
+	path := "auth/" + strings.Trim(target.Mount, "/") + "/login"
+	secret, err := client.Logical().WriteWithContext(ctx, path, map[string]any{
+		"role": target.Role,
+		"jwt":  token,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("vault login to role %q at %s: %w", target.Role, path, serverError(err, token))
+	}
+	if secret == nil || secret.Auth == nil || secret.Auth.ClientToken == "" {
+		return nil, fmt.Errorf("vault login to role %q at %s: the server returned no token", target.Role, path)
+	}
+
+	client.SetToken(secret.Auth.ClientToken)
+	return &Session{client: client, policies: secret.Auth.Policies}, nil
+}
+
+// Token returns the session's Vault token.
+func (s *Session) Token() string {
+	return s.client.Token()
+}
+
+// Policies returns the names of the policies that Vault gave the token.
+func (s *Session) Policies() []string {
+	return slices.Clone(s.policies)
+}
+
+// Revoke ends the session and every lease made with its token. It fails when
+// the token has already ended, and for a batch token, which Vault cannot
+// revoke. An error carries Vault's message and never a token.
+func (s *Session) Revoke(ctx context.Context) error {
+	if err := s.client.Auth().Token().RevokeSelfWithContext(ctx, ""); err != nil {
+		return fmt.Errorf("vault token revocation: %w", serverError(err, s.Token()))
+	}
+	return nil
+}
+
+// newClient returns a client for target that holds no token. Settings that
+// target does not have, such as a proxy or a client certificate, come from the
+// VAULT_* variables of the process.
+func newClient(target Target) (*api.Client, error) {
+	cfg := api.DefaultConfig()
+	cfg.Address = target.Address
+	// The client prefers an agent's address to Address.
+	cfg.AgentAddress = ""
+	// A session makes one request at its start and one at its end, so no
+	// connection stays open between them.
+	if transport, ok := cfg.HttpClient.Transport.(*http.Transport); ok {
+		transport.DisableKeepAlives = true
+	}
+	if target.CACert != "" {
+		if err := cfg.ConfigureTLS(&api.TLSConfig{CACert: target.CACert}); err != nil {
+			return nil, fmt.Errorf("CA certificate: %w", err)
+		}
+	}
+
+	client, err := api.NewClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	client.ClearToken()
+	client.ClearNamespace()
+	if target.Namespace != "" {
+		client.SetNamespace(target.Namespace)
+	}
+	return client, nil
+}
+
+// serverError returns err with Vault's own message on one line, and with token
+// masked in case the server echoes it. The result wraps err.
+func serverError(err error, token string) error {
+	message := err.Error()
+	var response *api.ResponseError
+	if errors.As(err, &response) {
+		text := strings.Join(strings.Fields(strings.Join(response.Errors, "; ")), " ")
+		if text == "" {
+			text = http.StatusText(response.StatusCode)
+		}
+		message = fmt.Sprintf("%d: %s", response.StatusCode, text)
+	}
+	message = masking.NewValueMasker([]string{token}).MaskString(message)
+	return &loginError{
+		message: stringutil.TruncUTF8Bytes(message, maxMessageBytes),
+		err:     err,
+	}
+}
+
+// loginError shows message in place of err's text.
+type loginError struct {
+	message string
+	err     error
+}
+
+func (e *loginError) Error() string { return e.message }
+
+func (e *loginError) Unwrap() error { return e.err }
