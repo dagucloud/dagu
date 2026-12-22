@@ -34,7 +34,7 @@ func TestResumeLosesRoot(t *testing.T) {
 	resumer := pathresume.Resumer{
 		Repository: repository,
 		// The other action takes the root after this one read it.
-		Settle: func(ctx context.Context, _ dagrun.Attempt, status *ir.DAGRunStatus) (*ir.DAGRunStatus, error) {
+		Settle: func(_ context.Context, _ dagrun.Attempt, status *ir.DAGRunStatus) (*ir.DAGRunStatus, error) {
 			taken := *status
 			taken.Status = ir.Queued
 			writeStatus(t, rootAttempt, taken)
