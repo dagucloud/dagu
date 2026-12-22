@@ -1,6 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { useChatPanel } from '../../canvas/ChatPanelContext';
 import {
   useCallback,
   useEffect,
@@ -356,6 +357,7 @@ function ArtifactsBody({ details, dag, step }: RunTabProps) {
 /** Human tasks and approval gates of the run, as one tab. */
 function ActionsBody({ run, details, step }: RunTabProps) {
   const { ts } = useI18n();
+  const chatPanel = useChatPanel();
   const {
     hasHumanTaskWork,
     waitingApprovalNodes,
@@ -420,13 +422,37 @@ function ActionsBody({ run, details, step }: RunTabProps) {
           onChanged={() => void run.refresh()}
         />
       )}
-      {waitingChatNodes.length > 0 && (
-        <WaitingChatSteps
-          dagRun={details}
-          bare
-          onChanged={() => void run.refresh()}
-        />
-      )}
+      {/* A chat has one place: the right column where the page has it. */}
+      {chatPanel.available &&
+        !isSubDAGRun(details) &&
+        waitingChatNodes.map((node) => (
+          <div
+            key={node.step.name}
+            className="flex items-center justify-between gap-2 text-sm"
+          >
+            <span>
+              {ts('{step} is waiting for your reply.', {
+                step: node.step.name,
+              })}
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => chatPanel.open(node.step.name)}
+            >
+              {ts('Reply')}
+            </Button>
+          </div>
+        ))}
+      {(!chatPanel.available || isSubDAGRun(details)) &&
+        waitingChatNodes.length > 0 && (
+          <WaitingChatSteps
+            dagRun={details}
+            bare
+            onChanged={() => void run.refresh()}
+          />
+        )}
       {/* The actions that wait in the runs that the steps called. */}
       {waitingSubRunNodes.map((node) => (
         <WaitingSubRuns

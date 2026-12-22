@@ -57,6 +57,12 @@ import { useSettingsLeaveGuard } from '../settings/useSettingsLeaveGuard';
 import { useWorkspaceNotices } from '../notices/useWorkspaceNotices';
 import { useWorkspaceUrl } from '../state/workspaceUrl';
 import { StepPanel } from '../step/StepPanel';
+import {
+  getManualActionState,
+  talksWithPerson,
+} from '@/features/dag-runs/lib/manualActionState';
+import { ChatStepConversation } from '@/features/dags/components/chat-history/ChatStepConversation';
+import { StepManualActions } from '../step/StepManualActions';
 import { StepRunTabs } from '../step/StepRunTabs';
 import { composeCarriers } from '@/features/visual-editor/run/reuseSource';
 import {
@@ -71,6 +77,7 @@ import { useDock } from '../dock/DockContext';
 import { useDockYield } from './useDockYield';
 import { useTestRunNotice } from './useTestRunNotice';
 import { useEscInStepYaml } from './useEscInStepYaml';
+import { useChatPanel } from './ChatPanelContext';
 import { useOpenStepDetails } from './useOpenStepDetails';
 import { RightColumn } from './RightColumn';
 import { useRightColumn, type RightColumnTab } from './useRightColumn';
@@ -618,12 +625,46 @@ export function WorkspaceCanvas({
     active: paneActive,
   });
   const panelStep = stepPanel.shown ? url.step : null;
+  // The chat of a step of the selected run is a tab of the column.
+  const chatPanel = useChatPanel();
+  const {
+    setAvailable: setChatAvailable,
+    open: openChat,
+    hide: hideChat,
+  } = chatPanel;
+  const chatAvailable = columnMode && !snapshot;
+  useEffect(() => {
+    setChatAvailable(chatAvailable);
+    return () => setChatAvailable(false);
+  }, [chatAvailable, setChatAvailable]);
+  const chatNode = chatPanel.step
+    ? run.nodeByStep.get(chatPanel.step)
+    : undefined;
+  const chatStep =
+    chatAvailable && run.details && chatNode && talksWithPerson(chatNode.step)
+      ? chatNode.step.name
+      : null;
+  const chatShown = chatStep !== null && chatPanel.shown;
+  const launcher = editorState?.launcher ?? null;
+  // A trigger panel that opens shows over the chat.
+  useEffect(() => {
+    if (launcher !== null) hideChat();
+  }, [launcher, hideChat]);
+  const onStepClick = (
+    step: string,
+    at: { clientX: number; clientY: number }
+  ) => {
+    stepPanel.show(at);
+    const waits = getManualActionState(
+      run.details ?? undefined
+    ).waitingChatNodes.some((node) => node.step.name === step);
+    if (waits && chatAvailable) openChat(step);
+    else hideChat();
+  };
   // The column is open on a tab of its own or on a temporary one: the
-  // details of a step or the panel of a trigger.
+  // details of a step, a chat or the panel of a trigger.
   const columnOpen =
-    columnTab !== null ||
-    panelStep !== null ||
-    (editorState?.launcher ?? null) !== null;
+    columnTab !== null || panelStep !== null || chatShown || launcher !== null;
   if (columnMaximized && !columnOpen) setColumnMaximized(false);
   const columnFills = columnMode && columnMaximized && !snapshot;
   const openStepDetails = useOpenStepDetails();
@@ -786,7 +827,7 @@ export function WorkspaceCanvas({
                           onRunStarted={onRunStarted}
                           selectedStepName={url.step}
                           onSelectedStepNameChange={onSelectedStepNameChange}
-                          onStepClick={(_step, at) => stepPanel.show(at)}
+                          onStepClick={onStepClick}
                           ndv={ndv}
                           openNdvOn="open"
                           renderStepOutput={renderStepOutput}
@@ -843,11 +884,13 @@ export function WorkspaceCanvas({
           tab={columnTab}
           onSelect={(tab: RightColumnTab) => {
             stepPanel.close();
+            hideChat();
             handle?.closeLauncher?.();
             setColumnTab(tab);
           }}
           onCollapse={() => {
             stepPanel.close();
+            hideChat();
             handle?.closeLauncher?.();
             setColumnTab(null);
           }}
@@ -856,7 +899,29 @@ export function WorkspaceCanvas({
           workflowRef={setWorkflowRoot}
           yamlRef={setYamlRoot}
           step={panelStep}
-          launcher={editorState?.launcher ?? null}
+          chatStep={chatStep}
+          chatShown={chatShown}
+          onShowChat={() => chatStep !== null && openChat(chatStep)}
+          onHideChat={hideChat}
+          chat={
+            run.details &&
+            chatNode && (
+              <ChatStepConversation
+                dagRun={run.details}
+                node={chatNode}
+                onChanged={() => void run.refresh()}
+                fill
+                afterChat={
+                  getManualActionState(
+                    run.details
+                  ).waitingApprovalNodes.includes(chatNode) && (
+                    <StepManualActions holder={run.details} node={chatNode} />
+                  )
+                }
+              />
+            )
+          }
+          launcher={launcher}
           launcherRef={setLauncherRoot}
           stepDetails={
             panelStep !== null && (

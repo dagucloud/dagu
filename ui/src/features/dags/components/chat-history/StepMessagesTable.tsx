@@ -3,28 +3,13 @@
 
 import { ChatMessageRole } from '@/api/v1/schema';
 import { Markdown } from '@/components/ui/markdown';
-import { useRemoteNode } from '@/contexts/RemoteNodeContext';
-import { useQuery } from '@/hooks/api';
-import { whenEnabled } from '@/hooks/queryUtils';
 import { cn } from '@/lib/utils';
 import { Check, ChevronRight, Copy, Loader2, Wrench } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ToolDefinitionCard } from './ToolDefinitionCard';
+import { type StepMessagesSource, useStepMessages } from './useStepMessages';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
-
-interface StepMessagesTableProps {
-  dagName: string;
-  dagRunId: string;
-  stepName: string;
-  isActive: boolean;
-  /** Reads the messages again each time it changes. */
-  refreshKey?: string;
-  // For sub-DAG runs
-  subDAGRunId?: string;
-  rootDagName?: string;
-  rootDagRunId?: string;
-}
 
 const roleConfig: Record<string, { label: string; borderColor: string }> = {
   [ChatMessageRole.system]: { label: 'SYS', borderColor: 'border-l-amber-500' },
@@ -67,68 +52,9 @@ function getMessagePreview(msg: {
   );
 }
 
-export function StepMessagesTable({
-  dagName,
-  dagRunId,
-  stepName,
-  isActive,
-  refreshKey,
-  subDAGRunId,
-  rootDagName,
-  rootDagRunId,
-}: StepMessagesTableProps) {
-  const remoteNode = useRemoteNode();
+export function StepMessagesTable(source: StepMessagesSource) {
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
-
-  // Determine if this is a sub-DAG run
-  const isSubDAGRun = !!subDAGRunId;
-  const effectiveName = isSubDAGRun ? rootDagName || dagName : dagName;
-  const effectiveRunId = isSubDAGRun ? rootDagRunId || dagRunId : dagRunId;
-
-  // Query for regular DAG runs
-  const regularQuery = useQuery(
-    '/dag-runs/{name}/{dagRunId}/steps/{stepName}/messages',
-    whenEnabled(!isSubDAGRun, {
-      params: {
-        path: { name: effectiveName, dagRunId: effectiveRunId, stepName },
-        query: { remoteNode },
-      },
-    }),
-    {
-      refreshInterval: isActive ? 2000 : 0,
-      revalidateOnFocus: false,
-    }
-  );
-
-  // Query for sub-DAG runs
-  const subDagQuery = useQuery(
-    '/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/messages',
-    whenEnabled(isSubDAGRun, {
-      params: {
-        path: {
-          name: effectiveName,
-          dagRunId: effectiveRunId,
-          subDAGRunId: subDAGRunId || '',
-          stepName,
-        },
-        query: { remoteNode },
-      },
-    }),
-    {
-      refreshInterval: isActive ? 2000 : 0,
-      revalidateOnFocus: false,
-    }
-  );
-
-  // Use the appropriate query result
-  const { data, isLoading, mutate } = isSubDAGRun ? subDagQuery : regularQuery;
-
-  const readKey = useRef(refreshKey);
-  useEffect(() => {
-    if (readKey.current === refreshKey) return;
-    readKey.current = refreshKey;
-    void mutate();
-  }, [refreshKey, mutate]);
+  const { data, isLoading } = useStepMessages(source);
 
   const messages = data?.messages || [];
   const toolDefinitions = data?.toolDefinitions || [];
@@ -255,7 +181,7 @@ export function StepMessagesTable({
                   <span className="text-xs text-muted-foreground truncate flex-1 min-w-0">
                     {getMessagePreview(msg)}
                   </span>
-                  {msg.metadata && (
+                  {msg.metadata?.model && (
                     <span className="text-xs text-muted-foreground font-mono shrink-0">
                       {msg.metadata.model} {msg.metadata.totalTokens}t
                     </span>
@@ -297,7 +223,7 @@ export function StepMessagesTable({
                     )}
                   </div>
                   <div className="shrink-0 flex flex-col items-end gap-1">
-                    {msg.metadata && (
+                    {msg.metadata?.model && (
                       <div className="text-xs text-muted-foreground font-mono text-right">
                         <div>
                           {msg.metadata.provider}/{msg.metadata.model}

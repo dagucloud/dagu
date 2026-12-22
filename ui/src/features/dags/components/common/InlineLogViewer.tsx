@@ -73,18 +73,30 @@ function PolledLogViewer({
   return <LogLines data={data} isLoading={isLoading} />;
 }
 
-function StreamedLogViewer({
+function StreamedLogViewer(props: InlineLogViewerProps) {
+  const { data, isLoading } = useLiveStdout(props);
+  return <LogLines data={data} isLoading={isLoading} />;
+}
+
+/**
+ * The last lines of the stdout of a running step. A root run delivers them
+ * over its SSE stream; a sub run, and a root run whose stream is
+ * unavailable, are polled.
+ */
+export function useLiveStdout({
   dagName,
   dagRunId,
   stepName,
-  stream,
   dagRun,
-}: InlineLogViewerProps) {
-  const sse = useStepLogSSE(dagName, dagRunId, stepName);
+}: Pick<
+  InlineLogViewerProps,
+  'dagName' | 'dagRunId' | 'stepName' | 'dagRun'
+>): { data: LogData | undefined; isLoading: boolean } {
+  const sse = useStepLogSSE(dagName, dagRunId, stepName, !isSubDAGRun(dagRun));
   const streaming = sse.isConnected && !sse.shouldUseFallback;
   const { data, isLoading } = useStepLogQuery(
     { dagName, dagRunId, stepName, dagRun },
-    { stream, tail: TAIL_LINES },
+    { stream: Stream.stdout, tail: TAIL_LINES },
     {
       refreshInterval: streaming ? 0 : LIVE_POLL_MS,
       dedupingInterval: 1000,
@@ -92,7 +104,7 @@ function StreamedLogViewer({
     }
   );
   const streamed = streaming && sse.data ? streamedTail(sse.data) : undefined;
-  return <LogLines data={streamed ?? data} isLoading={isLoading} />;
+  return { data: streamed ?? data, isLoading };
 }
 
 /** The last TAIL_LINES lines of a streamed log, as a poll would read them. */

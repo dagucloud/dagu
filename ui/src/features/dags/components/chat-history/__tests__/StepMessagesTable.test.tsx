@@ -119,4 +119,24 @@ describe('StepMessagesTable', () => {
     ).toBeNull();
     expect(screen.getByText('No messages recorded')).toBeInTheDocument();
   });
+
+  it('shows no model or token labels for a message without a model', () => {
+    useQueryMock.mockImplementation((_path, init) => ({
+      data: init
+        ? {
+            messages: [
+              { role: 'user', content: 'hi', metadata: { step: 'step-a' } },
+              { role: 'assistant', content: 'yo', metadata: { step: 'step-a' } },
+            ],
+          }
+        : undefined,
+      isLoading: false,
+      mutate: vi.fn(),
+    }));
+
+    const { container } = renderTable();
+
+    expect(screen.getByText('yo')).toBeInTheDocument();
+    expect(container.textContent).toBe('USERhiASSTyo');
+  });
 });

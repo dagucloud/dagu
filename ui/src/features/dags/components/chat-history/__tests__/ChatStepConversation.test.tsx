@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   ChatMessageRole,
@@ -21,6 +21,7 @@ const api = vi.hoisted(() => ({
   POST: vi.fn(),
   mutate: vi.fn(),
   queries: [] as Array<{ path: string; config: unknown }>,
+  messages: [] as unknown[],
 }));
 
 vi.mock('@/hooks/api', () => ({
@@ -30,10 +31,7 @@ vi.mock('@/hooks/api', () => ({
     return {
       data: init
         ? {
-            messages: [
-              { role: ChatMessageRole.user, content: 'Propose a plan.' },
-              { role: ChatMessageRole.assistant, content: 'reply 1' },
-            ],
+            messages: api.messages,
             toolDefinitions: [],
           }
         : undefined,
@@ -55,6 +53,10 @@ vi.mock('../../common/InlineLogViewer', () => ({
   InlineLogViewer: ({ stepName }: { stepName: string }) => (
     <div data-testid="turn-log">{stepName}</div>
   ),
+  useLiveStdout: () => ({
+    data: { content: 'half of the **reply**' },
+    isLoading: false,
+  }),
 }));
 
 function chatNode(status: NodeStatus, patch: Partial<Node> = {}): Node {
@@ -98,6 +100,13 @@ function renderConversation(dagRun: Details, onChanged = vi.fn()) {
   return { ...view, onChanged };
 }
 
+beforeEach(() => {
+  api.messages = [
+    { role: ChatMessageRole.user, content: 'Propose a plan.' },
+    { role: ChatMessageRole.assistant, content: 'reply 1' },
+  ];
+});
+
 afterEach(() => {
   api.POST.mockReset();
   api.mutate.mockReset();
@@ -128,6 +137,59 @@ describe('ChatStepConversation', () => {
       }
     );
     expect(field).toHaveValue('');
+    // The message shows before the kept conversation holds it.
+    expect(screen.getByText('Take plan B.')).toBeVisible();
+    fireEvent.change(field, { target: { value: 'One more.' } });
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+  });
+
+  it('sends on Enter, but not on the Enter of an input method', async () => {
+    api.POST.mockResolvedValue({ data: { resumed: true } });
+    renderConversation(chatRun(chatNode(NodeStatus.Waiting)));
+    const field = screen.getByRole('textbox', { name: 'Message to plan' });
+    fireEvent.change(field, { target: { value: '計画B' } });
+
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(field, { key: 'Enter', shiftKey: true });
+    expect(api.POST).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => expect(api.POST).toHaveBeenCalledTimes(1));
+  });
+
+  it('names the step that the run continues to and the output', () => {
+    const node = chatNode(NodeStatus.Waiting);
+    node.step = { ...node.step, output: 'PLAN' };
+    const next = chatNode(NodeStatus.NotStarted);
+    next.step = { name: 'publish', depends: ['plan'] };
+    renderConversation(chatRun(node, { nodes: [node, next] }));
+
+    expect(
+      screen.getByRole('button', { name: 'Continue to publish' })
+    ).toBeEnabled();
+    expect(screen.getByText('The last reply becomes PLAN.')).toBeVisible();
+  });
+
+  it('shows every message in full, with who sent it and where a step joins', () => {
+    const long = 'word '.repeat(60).trim();
+    api.messages = [
+      { role: 'user', content: 'Prompt of draft', metadata: { step: 'draft' } },
+      { role: 'assistant', content: long, metadata: { step: 'draft' } },
+      {
+        role: 'user',
+        content: 'Shorter.',
+        metadata: { step: 'draft', sentBy: 'alice' },
+      },
+      { role: 'assistant', content: 'Done.', metadata: { step: 'draft' } },
+      { role: 'user', content: 'Prompt of plan', metadata: { step: 'plan' } },
+      { role: 'assistant', content: 'Planned.', metadata: { step: 'plan' } },
+    ];
+    renderConversation(chatRun(chatNode(NodeStatus.Waiting)));
+
+    expect(screen.getByText(long)).toBeVisible();
+    expect(screen.getByText('alice')).toBeVisible();
+    expect(screen.getAllByText('Step prompt')).toHaveLength(2);
+    expect(screen.getByText('plan continues the conversation')).toBeVisible();
   });
 
   it('ends the chat of a step of a sub run through its root run', async () => {
@@ -140,7 +202,7 @@ describe('ChatStepConversation', () => {
       })
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'End chat' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Finish chat' }));
 
     await waitFor(() => expect(api.POST).toHaveBeenCalled());
     expect(api.POST).toHaveBeenCalledWith(
@@ -178,27 +240,32 @@ describe('ChatStepConversation', () => {
     expect(onChanged).not.toHaveBeenCalled();
   });
 
-  it('shows the log and disables the field while a turn runs', () => {
+  it('shows the reply of chat.completion while the model writes it', () => {
     renderConversation(chatRun(chatNode(NodeStatus.Running)));
 
-    expect(screen.getByTestId('turn-log')).toHaveTextContent('plan');
-    expect(
-      screen.getByRole('textbox', { name: 'Message to plan' })
-    ).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'End chat' })).toBeDisabled();
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Working on the reply'
+    );
+    expect(screen.getByText('reply', { selector: 'strong' })).toBeVisible();
   });
 
-  it('disables the field while a sent message waits for its turn', () => {
-    renderConversation(
-      chatRun(
-        chatNode(NodeStatus.NotStarted, { chat: { messagePending: true } }),
-        { status: Status.Queued, statusLabel: StatusLabel.queued }
-      )
-    );
+  it.each<[string, Node, Partial<Details>]>([
+    ['a turn runs', chatNode(NodeStatus.Running), {}],
+    [
+      'a sent message waits for its turn',
+      chatNode(NodeStatus.NotStarted, { chat: { messagePending: true } }),
+      { status: Status.Queued, statusLabel: StatusLabel.queued },
+    ],
+  ])('takes a draft but sends nothing while %s', (_, node, run) => {
+    renderConversation(chatRun(node, run));
 
-    expect(
-      screen.getByRole('textbox', { name: 'Message to plan' })
-    ).toBeDisabled();
+    const field = screen.getByRole('textbox', { name: 'Message to plan' });
+    fireEvent.change(field, { target: { value: 'Next' } });
+    expect(field).toHaveValue('Next');
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(api.POST).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Finish chat' })).toBeDisabled();
   });
 
   it('says that an ended chat has ended, without a field', () => {
@@ -230,7 +297,7 @@ describe('ChatStepConversation', () => {
 
     expect(screen.getByText('reply 1')).toBeVisible();
     expect(screen.queryByRole('textbox')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'End chat' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Finish chat' })).toBeNull();
   });
 
   it('starts another step without the draft of the previous one', () => {

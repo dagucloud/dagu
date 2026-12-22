@@ -1,13 +1,18 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { AlertTriangle, Send, Square } from 'lucide-react';
-import { useState } from 'react';
+import { AlertTriangle, ArrowRight, ArrowUp } from 'lucide-react';
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 
-import { components, NodeStatus, Status, Stream } from '@/api/v1/schema';
+import { components, NodeStatus, Status } from '@/api/v1/schema';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
 import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import {
@@ -18,8 +23,10 @@ import { isSubDAGRun } from '@/features/dags/hooks/useStepLogQuery';
 import { useClient } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import { isActiveNodeStatus, isLiveRunStatus } from '@/lib/status-utils';
-import { InlineLogViewer } from '../common/InlineLogViewer';
-import { StepMessagesTable } from './StepMessagesTable';
+import { cn } from '@/lib/utils';
+import { ChatThread } from './ChatThread';
+import { ChatTurnProgress } from './ChatTurnProgress';
+import { useStepMessages } from './useStepMessages';
 
 type DAGRunDetails = components['schemas']['DAGRunDetails'];
 type NodeData = components['schemas']['Node'];
@@ -32,19 +39,38 @@ function isOpenChat(node: NodeData): boolean {
   return talksWithPerson(node.step) && !node.chat?.endedAt;
 }
 
+/** How far from its end a scrolled view still counts as at the end, in px. */
+const AT_END_PX = 48;
+
 interface ChatStepConversationProps {
   dagRun: DAGRunDetails;
   node: NodeData;
   /** Called after a message or the end of the chat reached the server. */
   onChanged?: () => void;
+  /** Fills the height of the host: only the messages scroll. */
+  fill?: boolean;
+  /** What the step needs after its chat, such as its approval. */
+  afterChat?: ReactNode;
+}
+
+/** The steps that wait for `stepName`. */
+function stepsAfter(dagRun: DAGRunDetails, stepName: string): string[] {
+  return dagRun.nodes
+    .filter(({ step }) =>
+      [...(step.depends ?? []), ...(step.inferredDepends ?? [])].includes(
+        stepName
+      )
+    )
+    .map(({ step }) => step.name);
 }
 
 /**
- * The conversation of a chat step and, while the chat takes a message or
- * answers one, a field to send it a message and a button to end the chat.
- * The messages are read when it opens and again when the step's state in
- * `dagRun` changes, as the run's stream reports; the conversation is not
- * polled. While a turn runs, the step's log shows and the field is disabled.
+ * The conversation of a chat step and, until the chat ends, one box with its
+ * two ways on: accept the last reply, which ends the chat and lets the run
+ * continue, or send a message. The messages are read when it opens and again
+ * when the step's state in `dagRun` changes, as the run's stream reports;
+ * the conversation is not polled. While a turn runs, its progress shows, and
+ * the next message can be written but not sent.
  */
 export function ChatStepConversation(props: ChatStepConversationProps) {
   // A draft, a request, and its error belong to one step of one run: another
@@ -57,6 +83,8 @@ function StepConversation({
   dagRun,
   node,
   onChanged,
+  fill = false,
+  afterChat,
 }: ChatStepConversationProps) {
   const { ts } = useI18n();
   const client = useClient();
@@ -65,6 +93,17 @@ function StepConversation({
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The message that the kept conversation does not hold yet, with the state
+  // of the step that it was sent in.
+  const [sent, setSent] = useState<{
+    text: string;
+    after: number;
+    refreshKey: string;
+  } | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const thread = useRef<HTMLDivElement>(null);
+  // The view is at the end, where it stays while a reply grows.
+  const atEnd = useRef(true);
 
   const stepName = node.step.name;
   const subRun = isSubDAGRun(dagRun);
@@ -82,10 +121,42 @@ function StepConversation({
   // A chat that its run stopped, by a failure or a cancel, keeps only its
   // conversation.
   const showField = open && (waiting || pending || turnRuns);
-  const disabled = !waiting || busy || !canExecute;
   // A turn starts and ends with a change of the step's state, which is when
   // its messages change.
   const refreshKey = [node.status, node.startedAt, node.finishedAt].join('|');
+  const { data, isLoading } = useStepMessages({
+    dagName: dagRun.name,
+    dagRunId: dagRun.dagRunId,
+    stepName,
+    isActive: false,
+    refreshKey,
+    subDAGRunId: subRun ? dagRun.dagRunId : undefined,
+    rootDagName: subRun ? dagRun.rootDAGRunName : undefined,
+    rootDagRunId: subRun ? dagRun.rootDAGRunId : undefined,
+  });
+  const messages = data?.messages ?? [];
+  const unkept = sent && messages.length <= sent.after ? sent : null;
+  // The run details still show the step waiting just after a message is sent.
+  const starting = unkept?.refreshKey === refreshKey;
+  const answering = turnRuns || pending || starting;
+  const disabled = !waiting || starting || busy || !canExecute;
+
+  // A new reply shows from its start; a turn in progress shows at the end.
+  useLayoutEffect(() => {
+    const box = scroller.current;
+    if (!fill || !box) return;
+    const last = box.querySelector<HTMLElement>('[data-last-message]');
+    box.scrollTop = answering || !last ? box.scrollHeight : last.offsetTop - 16;
+  }, [fill, answering, messages.length]);
+  useEffect(() => {
+    const box = scroller.current;
+    if (!fill || !answering || !box || !thread.current) return;
+    const observer = new ResizeObserver(() => {
+      if (atEnd.current) box.scrollTop = box.scrollHeight;
+    });
+    observer.observe(thread.current);
+    return () => observer.disconnect();
+  }, [fill, answering]);
 
   const path = {
     name: subRun ? dagRun.rootDAGRunName : dagRun.name,
@@ -117,7 +188,7 @@ function StepConversation({
 
   const send = async () => {
     const body = { message };
-    const sent = await act(
+    const delivered = await act(
       () =>
         subRun
           ? client.POST(
@@ -139,7 +210,9 @@ function StepConversation({
             ),
       ts('Failed to send the message')
     );
-    if (sent) setMessage('');
+    if (!delivered) return;
+    setSent({ text: message, after: messages.length, refreshKey });
+    setMessage('');
   };
 
   const end = () =>
@@ -164,57 +237,71 @@ function StepConversation({
       ts('Failed to end the chat')
     );
 
+  const typed = message.trim() !== '';
+  const asks = node.step.askUser === true;
+  const next = stepsAfter(dagRun, stepName);
+  let endLabel = ts('Finish chat');
+  if (asks) endLabel = ts('Finish without answering');
+  else if (!node.step.approval && next.length === 1)
+    endLabel = ts('Continue to {step}', { step: next[0]! });
+  else if (!node.step.approval && next.length > 1) endLabel = ts('Continue');
+
+  let hint = ts('The last reply is the result of this step.');
+  if (answering) hint = ts('You can send the next message after the reply.');
+  else if (asks) hint = ts('The agent continues after your answer.');
+  else if (node.step.output)
+    hint = ts('The last reply becomes {output}.', { output: node.step.output });
+
   return (
-    <div className="space-y-3" data-testid="chat-step-conversation">
-      <StepMessagesTable
-        dagName={dagRun.name}
-        dagRunId={dagRun.dagRunId}
-        stepName={stepName}
-        isActive={false}
-        refreshKey={refreshKey}
-        subDAGRunId={subRun ? dagRun.dagRunId : undefined}
-        rootDagName={subRun ? dagRun.rootDAGRunName : undefined}
-        rootDagRunId={subRun ? dagRun.rootDAGRunId : undefined}
-      />
-      {turnRuns && (
-        <div>
-          <div className="mb-1 text-xs font-medium text-muted-foreground">
-            {ts('The agent is answering.')}
-          </div>
-          <InlineLogViewer
-            dagName={dagRun.name}
-            dagRunId={dagRun.dagRunId}
+    <div
+      className={cn('flex flex-col', fill ? 'h-full min-h-0' : 'gap-3')}
+      data-testid="chat-step-conversation"
+    >
+      <div
+        ref={scroller}
+        onScroll={({ currentTarget: box }) => {
+          atEnd.current =
+            box.scrollHeight - box.scrollTop - box.clientHeight < AT_END_PX;
+        }}
+        className={cn(
+          'relative',
+          fill && 'min-h-0 flex-1 overflow-y-auto px-5 py-4'
+        )}
+      >
+        <div ref={thread} className="mx-auto max-w-[680px] space-y-5">
+          <ChatThread
+            messages={messages}
+            isLoading={isLoading}
             stepName={stepName}
-            stream={Stream.stdout}
-            dagRun={dagRun}
-            live
-            sse
+            question={asks && waiting}
+            unsaved={unkept?.text}
           />
+          {answering && (
+            <ChatTurnProgress dagRun={dagRun} node={node} running={turnRuns} />
+          )}
+          {!open && (
+            <p className="text-sm text-muted-foreground">
+              {ts('The chat has ended.')}
+            </p>
+          )}
         </div>
-      )}
-      {!open && (
-        <p className="text-sm text-muted-foreground">
-          {ts('The chat has ended.')}
-        </p>
+      </div>
+      {!open && afterChat && (
+        <div className="max-h-[50%] shrink-0 overflow-y-auto border-t border-border p-4">
+          {afterChat}
+        </div>
       )}
       {showField && (
         <form
-          className="space-y-2"
+          className={cn(
+            'mx-auto w-full max-w-[712px] shrink-0 space-y-2',
+            fill && 'px-4 pb-4'
+          )}
           onSubmit={(event) => {
             event.preventDefault();
-            if (!disabled && message.trim()) void send();
+            if (!disabled && typed) void send();
           }}
         >
-          <Textarea
-            aria-label={ts('Message to {step}', { step: stepName })}
-            placeholder={
-              waiting ? ts('Write a message') : ts('Waiting for the reply')
-            }
-            value={message}
-            disabled={disabled}
-            onChange={(event) => setMessage(event.target.value)}
-            className="min-h-16 resize-y overflow-auto"
-          />
           {error && (
             <Alert variant="destructive">
               <AlertTriangle className="h-4 w-4" />
@@ -226,26 +313,55 @@ function StepConversation({
               {ts('Execute permission is required to chat with this step.')}
             </p>
           )}
-          <div className="flex justify-end gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={disabled}
-              onClick={() => void end()}
-            >
-              <Square className="h-4 w-4" />
-              {ts('End chat')}
-            </Button>
-            <Button
-              type="submit"
-              size="sm"
-              variant="primary"
-              disabled={disabled || !message.trim()}
-            >
-              <Send className="h-4 w-4" />
-              {ts('Send')}
-            </Button>
+          <div className="overflow-hidden rounded-lg border border-border-strong bg-card shadow-md focus-within:border-ring">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-variant py-2 pl-3 pr-2">
+              <span className="text-xs text-muted-foreground">{hint}</span>
+              {/* One main action at a time: a written message makes it Send. */}
+              <Button
+                type="button"
+                size="sm"
+                variant={typed || disabled || asks ? 'outline' : 'primary'}
+                disabled={disabled}
+                onClick={() => void end()}
+              >
+                {endLabel}
+                {!asks && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
+              </Button>
+            </div>
+            <div className="flex items-end gap-2 py-2 pl-3 pr-2">
+              <textarea
+                aria-label={ts('Message to {step}', { step: stepName })}
+                placeholder={
+                  asks ? ts('Answer the question') : ts('Or ask for a change')
+                }
+                rows={2}
+                value={message}
+                disabled={!canExecute}
+                onChange={(event) => setMessage(event.target.value)}
+                onKeyDown={(event) => {
+                  // Enter also confirms the text of an input method.
+                  if (
+                    event.key !== 'Enter' ||
+                    event.shiftKey ||
+                    event.nativeEvent.isComposing ||
+                    event.keyCode === 229
+                  )
+                    return;
+                  event.preventDefault();
+                  event.currentTarget.form?.requestSubmit();
+                }}
+                className="field-sizing-content max-h-48 min-h-12 min-w-0 flex-1 resize-none bg-transparent py-1 text-base outline-none placeholder:text-muted-foreground disabled:opacity-60"
+              />
+              <Button
+                type="submit"
+                size="icon-sm"
+                variant={typed && !disabled ? 'primary' : 'secondary'}
+                disabled={disabled || !typed}
+                aria-label={ts('Send')}
+              >
+                <ArrowUp className="h-4 w-4" aria-hidden="true" />
+              </Button>
+            </div>
           </div>
         </form>
       )}
