@@ -309,7 +309,7 @@ function ConnectionView({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 overflow-auto">
+    <div className="flex h-full min-h-0 flex-col gap-4 overflow-auto [&>*]:shrink-0">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
           <Title className="truncate">{connection.name}</Title>

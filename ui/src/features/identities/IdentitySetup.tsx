@@ -35,6 +35,14 @@ const TYPING_MS = 400;
 
 const DAG_SUGGESTIONS = 20;
 
+type Form = 'terraform' | 'cli' | 'cloudformation';
+
+const FORM_LABELS: Record<Form, string> = {
+  terraform: 'Terraform',
+  cli: 'CLI',
+  cloudformation: 'CloudFormation',
+};
+
 /** What a provider holds before the setup, which only the admin knows. */
 type Existing = Pick<
   IdentitySetupRequest,
@@ -106,6 +114,8 @@ export function IdentitySetup({
   const { enabled: namespacesEnabled } = useNamespaces();
   const [pickedDAG, setPickedDAG] = useState('');
   const [existing, setExisting] = useState<Existing>({});
+  // Kept here, so the next answer shows in the form that was picked.
+  const [form, setForm] = useState<Form>('terraform');
   const picksDAG = !dag && scope === ConnectionIdentityScope.dag;
   const file = dag ?? (picksDAG ? pickedDAG.trim() : '');
 
@@ -156,7 +166,7 @@ export function IdentitySetup({
       {error ? (
         <InlineLoadError error={error} onRetry={retry} />
       ) : setup ? (
-        <SetupResult setup={setup} />
+        <SetupResult setup={setup} form={form} onForm={setForm} />
       ) : (
         ready && (
           <p
@@ -326,8 +336,12 @@ function Question({
 
 function SetupResult({
   setup,
+  form,
+  onForm,
 }: {
   setup: IdentitySetupResponse;
+  form: Form;
+  onForm: (form: Form) => void;
 }): React.ReactElement {
   const { ts } = useI18n();
   const hasDocuments = !!setup.terraform && !!setup.cli;
@@ -371,7 +385,7 @@ function SetupResult({
         {ts(setup.trustBoundary)}
       </p>
       {hasDocuments ? (
-        <SetupDocuments setup={setup} />
+        <SetupDocuments setup={setup} form={form} onForm={onForm} />
       ) : (
         !setup.error && (
           <p>
@@ -385,23 +399,18 @@ function SetupResult({
   );
 }
 
-type Form = 'terraform' | 'cli' | 'cloudformation';
-
-const FORM_LABELS: Record<Form, string> = {
-  terraform: 'Terraform',
-  cli: 'CLI',
-  cloudformation: 'CloudFormation',
-};
-
 /** The documents of a setup, of which an admin applies one. */
 function SetupDocuments({
   setup,
+  form,
+  onForm,
 }: {
   setup: IdentitySetupResponse;
+  form: Form;
+  onForm: (form: Form) => void;
 }): React.ReactElement {
   const { ts } = useI18n();
   const id = useId();
-  const [form, setForm] = useState<Form>('terraform');
   const { cloudFormation } = setup;
   const forms: Form[] = [
     'terraform',
@@ -431,7 +440,7 @@ function SetupDocuments({
           controls: `${id}-panel`,
         }))}
         value={form}
-        onChange={(name) => setForm(name as Form)}
+        onChange={(name) => onForm(name as Form)}
         idPrefix={id}
       />
       <div

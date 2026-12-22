@@ -271,6 +271,14 @@ describe('identity connection page', () => {
     expect(
       screen.getByText(/must already list the audience sts\.amazonaws\.com/)
     ).toBeVisible();
+
+    // Another answer shows in the form that was picked.
+    await user.click(
+      screen.getByRole('checkbox', { name: /already has an IAM OIDC provider/ })
+    );
+    expect(
+      await screen.findByRole('link', { name: /Create the stack/ })
+    ).toBeVisible();
   });
 
   // The first token of a server pins its issuer, so the page asks again.
