@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 
@@ -33,6 +34,11 @@ const (
 // roleExpiryWindow is how long before their expiry the credentials of an
 // identity's role are replaced, so that no request is sent with expired ones.
 const roleExpiryWindow = 5 * time.Minute
+
+// stsTimeout bounds each request to STS. The SDK's cache of credentials
+// detaches the request from the step's context, so the end of the step does not
+// stop it.
+const stsTimeout = 30 * time.Second
 
 // webIdentity is the aws identity of a step.
 type webIdentity struct {
@@ -111,7 +117,10 @@ func identityVariable(scope *cmnvalue.EnvScope, key string) string {
 // gets them from STS, in region unless the identity sets one, and reads the
 // token file each time.
 func (i *webIdentity) credentials(region string) aws.CredentialsProvider {
-	options := sts.Options{Region: cmp.Or(i.region, region)}
+	options := sts.Options{
+		Region:     cmp.Or(i.region, region),
+		HTTPClient: awshttp.NewBuildableClient().WithTimeout(stsTimeout),
+	}
 	if i.stsEndpoint != "" {
 		options.BaseEndpoint = aws.String(i.stsEndpoint)
 	}
