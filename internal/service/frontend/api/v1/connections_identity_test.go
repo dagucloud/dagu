@@ -208,6 +208,10 @@ func TestIdentityConnectionSignIn(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	_, start := f.api.StartConnectionAuthorization(manager, apigen.StartConnectionAuthorizationRequestObject{
+		Name: "target", Params: apigen.StartConnectionAuthorizationParams{Workspace: new("ops")},
+		Body: &apigen.StartConnectionAuthorizationRequest{},
+	})
 	_, fetch := f.api.FetchConnectionToken(manager, apigen.FetchConnectionTokenRequestObject{
 		Name: "target", Params: apigen.FetchConnectionTokenParams{Workspace: new("ops")},
 	})
@@ -218,7 +222,7 @@ func TestIdentityConnectionSignIn(t *testing.T) {
 	_, cancel := f.api.CancelConnectionAuthorization(manager, apigen.CancelConnectionAuthorizationRequestObject{
 		Name: "target", Params: apigen.CancelConnectionAuthorizationParams{Workspace: new("ops"), Session: "session"},
 	})
-	for _, err := range []error{fetch, confirm, cancel} {
+	for _, err := range []error{start, fetch, confirm, cancel} {
 		requireStatus(t, http.StatusBadRequest, err)
 		assert.ErrorContains(t, err, `Connection "target" is an identity connection, which has nothing to sign in to`)
 	}

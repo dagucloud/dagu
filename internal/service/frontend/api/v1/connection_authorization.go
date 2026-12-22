@@ -62,6 +62,9 @@ func (a *API) StartConnectionAuthorization(ctx context.Context, request api.Star
 
 // startAuthorization starts a connect or reconnect of conn.
 func (a *API) startAuthorization(ctx context.Context, conn *connection.Connection, body api.StartConnectionAuthorizationRequest) (api.ConnectionAuthorizationStart, error) {
+	if err := requireSignIn(conn); err != nil {
+		return api.ConnectionAuthorizationStart{}, err
+	}
 	// An empty mode would choose like an omitted one, also when request
 	// validation is off.
 	if body.Mode != nil && *body.Mode == "" {
