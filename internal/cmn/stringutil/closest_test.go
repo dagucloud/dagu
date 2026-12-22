@@ -4,6 +4,7 @@
 package stringutil_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
@@ -21,5 +22,8 @@ func TestClosest(t *testing.T) {
 	assert.Equal(t, "deps", stringutil.Closest("dep", known), "one edit is a third of three letters")
 	assert.Empty(t, stringutil.Closest("de", known), "two edits are more than a third of two letters")
 	assert.Empty(t, stringutil.Closest("zzzzzz", known))
+	long := strings.Repeat("a", 255)
+	assert.Equal(t, long+"b", stringutil.Closest(long, []string{long + "b"}))
+	assert.Empty(t, stringutil.Closest(long+"b", []string{long}), "a longer string has no match")
 	assert.Equal(t, "ab", stringutil.Closest("abc", []string{"ac", "ab"}), "a tie goes to the first in order")
 }

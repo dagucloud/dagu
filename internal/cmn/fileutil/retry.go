@@ -208,7 +208,7 @@ func RenameDirNoReplace(ctx context.Context, source, target string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return renameDirNoReplace(source, target)
+		return renameNoReplace(source, target)
 	})
 }
 
