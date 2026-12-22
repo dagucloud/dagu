@@ -12353,7 +12353,7 @@ export interface components {
             identity?: components["schemas"]["ConnectionIdentity"];
             /** @description identity connection only: the iss of its tokens. Absent when the server has no issuer, and while workload identity is off. */
             issuer?: string;
-            /** @description identity connection only: the sub of its tokens for the scope namespace. That of the scope dag adds :dag: and the path of the DAG's file. Absent while workload identity is off. */
+            /** @description identity connection only: the sub of its tokens for the scope namespace. With the scope dag, the sub also names the DAG: POST /identity/setup returns it whole. Absent while workload identity is off. */
             subjectPrefix?: string;
             /** @description static mcp only: the host of the MCP server's URL, with its port when not 443. The rest of the URL can hold a secret, so no response shows it. */
             host?: string;

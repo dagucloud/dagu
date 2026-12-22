@@ -68,7 +68,7 @@ type identityOwner struct {
 func (a *API) identityOwnerOf(ctx context.Context, rawWorkspace, dagFile *string) (identityOwner, error) {
 	owner := identityOwner{workspace: rawWorkspace}
 	if dagFile == nil {
-		ws, err := a.connectionWorkspace(ctx, rawWorkspace, auth.Role.IsSet)
+		ws, err := a.connectionOwner(ctx, rawWorkspace, auth.Role.IsSet)
 		if err != nil {
 			return identityOwner{}, err
 		}
