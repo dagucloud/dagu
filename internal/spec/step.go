@@ -2702,9 +2702,9 @@ func buildStepForeach(ctx stepBuildContext, s *step, result *ir.Step) error {
 
 func validateForeachExecutionTarget(s *step) error {
 	targets := map[string]bool{
-		"run":      s.Run != nil,
+		// Both run and the deprecated command arrive as the command.
+		"run":      s.Run != nil || s.Command != nil,
 		"action":   s.Action != "",
-		"command":  s.Command != nil,
 		"exec":     s.Exec != nil,
 		"script":   s.Script != "",
 		"call":     s.Call != "",
