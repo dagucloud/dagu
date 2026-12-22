@@ -25,7 +25,6 @@ type queueItemPayload struct {
 	DAGRun    ir.DAGRunRef                  `json:"dagRun"`
 	QueuedAt  time.Time                     `json:"queuedAt"`
 	Admission *queue.RetryAdmissionIdentity `json:"admission,omitempty"`
-	Watch     *queue.ResumeWatch            `json:"resumeWatch,omitempty"`
 	// Namespace is the ID of the namespace whose run the item queues, in the
 	// server-wide store; empty for the default namespace.
 	Namespace string `json:"namespace,omitempty"`
@@ -44,15 +43,13 @@ type queueItem struct {
 	recordID  string
 	dataErr   error
 	admission *queue.RetryAdmissionIdentity
-	watch     *queue.ResumeWatch
 	namespace string
 	origin    string
 }
 
 var (
-	_ queue.QueuedItemData  = (*queueItem)(nil)
-	_ queue.NamespaceItem   = (*queueItem)(nil)
-	_ queue.ResumeWatchItem = (*queueItem)(nil)
+	_ queue.QueuedItemData = (*queueItem)(nil)
+	_ queue.NamespaceItem  = (*queueItem)(nil)
 )
 
 // MovedFrom returns where the item was before it was moved, as
@@ -88,14 +85,6 @@ func (i *queueItem) RetryAdmission() *queue.RetryAdmissionIdentity {
 	}
 	identity := *i.admission
 	return &identity
-}
-
-func (i *queueItem) ResumeWatch() *queue.ResumeWatch {
-	if i == nil || i.watch == nil {
-		return nil
-	}
-	watch := *i.watch
-	return &watch
 }
 
 func (i *queueItem) Data() (*ir.DAGRunRef, error) {
@@ -151,7 +140,6 @@ func queueItemFromRecord(rec *persis.Record) (*queueItem, error) {
 		dagRun:    payload.DAGRun,
 		recordID:  rec.ID,
 		admission: payload.Admission,
-		watch:     payload.Watch,
 		namespace: payload.Namespace,
 		origin:    payload.Origin,
 	}, nil

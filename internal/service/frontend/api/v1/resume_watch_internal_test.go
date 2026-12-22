@@ -12,12 +12,12 @@ import (
 
 	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/queue"
 	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 	"github.com/stretchr/testify/assert"
@@ -29,7 +29,7 @@ var (
 	gatedChild = ir.NewDAGRunRef("child", "child-1")
 )
 
-// Every action on a gate has a watch in the queue when the server resumes the
+// Every action on a gate has a watch when the server resumes the
 // run, so the scheduler continues a run whose server dies there. The watch
 // goes once the coordinator holds the run. It stays when the resume fails and
 // the action remains stored, and goes when the action is rolled back.
@@ -80,8 +80,8 @@ func TestGateActionWatch(t *testing.T) {
 				if tc.sub {
 					acted, root = gatedChild, gatedRoot
 				}
-				var during []queue.QueuedItemData
-				f.api.coordinatorCli = &retryCoordinatorRecorder{dispatchErr: dispatchErr, onDispatch: func() { during = f.items(t, acted.Name) }}
+				var during []dagrun.ResumeWatch
+				f.api.coordinatorCli = &retryCoordinatorRecorder{dispatchErr: dispatchErr, onDispatch: func() { during = f.watches(t) }}
 
 				err := tc.act(t.Context(), f.api)
 				if dispatchErr != nil && tc.undone {
@@ -91,16 +91,16 @@ func TestGateActionWatch(t *testing.T) {
 				}
 
 				require.Len(t, during, 1)
-				watch := queue.ResumeWatchOf(during[0])
-				require.NotNil(t, watch)
+				watch := during[0]
+				assert.Equal(t, acted, watch.DAGRun)
 				assert.Equal(t, "gate", watch.Step)
 				assert.Equal(t, root, watch.Root)
 				assert.Equal(t, tc.whenReady, watch.WhenReady)
 				assert.NotEmpty(t, watch.AttemptID)
 				if dispatchErr != nil && !tc.undone {
-					assert.Len(t, f.items(t, acted.Name), 1)
+					assert.Len(t, f.watches(t), 1)
 				} else {
-					assert.Empty(t, f.items(t, acted.Name))
+					assert.Empty(t, f.watches(t))
 				}
 			})
 		}
@@ -125,21 +125,20 @@ func TestApprovalRetryExitsEarly(t *testing.T) {
 	require.IsType(t, &openapiv1.ApproveDAGRunStep200JSONResponse{}, response)
 	<-processes.Idle()
 
-	items := f.items(t, gatedRoot.Name)
-	require.Len(t, items, 1)
-	assert.NotNil(t, queue.ResumeWatchOf(items[0]))
+	assert.Len(t, f.watches(t), 1)
 }
 
 type gateFixture struct {
-	api   *API
-	queue queue.QueueStore
+	api *API
 }
 
 // newGateFixture stores a root run that waits on the approval step gate, or,
 // with sub, on a sub-run that waits on it.
 func newGateFixture(t *testing.T, sub bool) *gateFixture {
 	t.Helper()
-	repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+	repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{
+		ResumeWatches: store.NewResumeWatchStore(file.NewCollection(t.TempDir())),
+	})
 	gate := &ir.Node{Step: ir.Step{Name: "gate", Approval: &ir.ApprovalConfig{}}, Status: ir.NodeWaiting}
 	write := func(ref, root ir.DAGRunRef, node *ir.Node) {
 		dag := &ir.DAG{Name: ref.Name, BaseConfigWorkspace: new(""), Steps: []ir.Step{node.Step}}
@@ -166,17 +165,16 @@ func newGateFixture(t *testing.T, sub bool) *gateFixture {
 		write(gatedRoot, ir.DAGRunRef{}, gate)
 	}
 	cfg := &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionRunDAGs: true}}}
-	queueStore := store.NewQueueStore(file.NewCollection(t.TempDir()))
-	return &gateFixture{queue: queueStore, api: &API{
+	return &gateFixture{api: &API{
 		config: cfg, dagRunRepository: repository, procRepository: &manualStepProcRepository{},
-		dagRunMgr: runtimepkg.NewManager(repository, nil, cfg), queueStore: queueStore,
+		dagRunMgr: runtimepkg.NewManager(repository, nil, cfg), queueStore: store.NewQueueStore(file.NewCollection(t.TempDir())),
 		defaultExecMode: config.ExecutionModeDistributed,
 	}}
 }
 
-func (f *gateFixture) items(t *testing.T, name string) []queue.QueuedItemData {
+func (f *gateFixture) watches(t *testing.T) []dagrun.ResumeWatch {
 	t.Helper()
-	items, err := f.queue.List(t.Context(), name)
+	watches, err := f.api.dagRunRepository.ResumeWatches().List(t.Context())
 	require.NoError(t, err)
-	return items
+	return watches
 }

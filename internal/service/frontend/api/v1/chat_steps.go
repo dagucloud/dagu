@@ -92,7 +92,7 @@ func (a *API) chatStepService(ctx context.Context) *chatstep.Service {
 		DAGRunRepository: a.dagRunRepository,
 		ProcRepository:   a.procRepository,
 		Resumer:          apiChatResumer{a},
-		QueueStore:       a.resumeWatchStore(ctx),
+		Watches:          a.resumeWatches(ctx),
 		Authorize:        a.requireDAGRunStatusExecute,
 		Audit: func(ctx context.Context, action string, details map[string]any) {
 			a.logAudit(ctx, audit.CategoryDAG, action, details)

@@ -1108,6 +1108,10 @@ func (s *Scheduler) startUnit(ctx context.Context, wg *sync.WaitGroup, state *st
 	})
 
 	wg.Go(func() {
+		s.startResumeWatcher(ctx)
+	})
+
+	wg.Go(func() {
 		s.startRetentionSweeper(ctx)
 	})
 

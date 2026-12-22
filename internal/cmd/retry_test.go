@@ -322,45 +322,6 @@ steps:
 		require.Equal(t, ir.TriggerTypeWebhook, latestStatus.TriggerType)
 	})
 
-	// A retry that claims its run removes the watch of the action it resumes.
-	// One that finds the run taken leaves it.
-	t.Run("ResumeWatch", func(t *testing.T) {
-		t.Parallel()
-
-		th := test.SetupCommand(t, test.WithBuiltExecutable())
-		dagFile := th.DAG(t, `name: resume-watch
-steps:
-  - name: "1"
-    run: echo ok
-`)
-		runID := "resume-watch-run"
-		run := ir.NewDAGRunRef(dagFile.Name, runID)
-		attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, dagFile.DAG, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
-		require.NoError(t, err)
-		status := ir.NewStatusBuilder(dagFile.DAG).Create(runID, ir.Queued, 0, time.Time{},
-			ir.WithAttemptID(attempt.ID()),
-			ir.WithQueuedAt(stringutil.FormatTime(time.Now())),
-			ir.WithLogFilePath(filepath.Join(th.Config.Paths.LogDir, "resume-watch.log")),
-		)
-		writeStatus(t, th.Context, attempt, status)
-		retry := func() error {
-			watch := queue.WatchResume(th.Context, th.QueueStore, &status, queue.ResumeWatch{Step: "1"})
-			env := append([]string{runenv.EnvKeyResumeWatch + "=" + watch.Ref()}, queueDispatchRetryEnv...)
-			_, err := test.RunBuiltCLICommand(t, th.Helper, env, "retry", "--run-id="+runID, dagFile.Location)
-			return err
-		}
-		watches := func() int {
-			items, err := th.QueueStore.ListByDAGName(th.Context, status.ProcGroup, run.Name)
-			require.NoError(t, err)
-			return len(items)
-		}
-
-		require.NoError(t, retry())
-		require.Zero(t, watches())
-		require.Error(t, retry())
-		require.Equal(t, 1, watches())
-	})
-
 	t.Run("QueueDispatchKeepsRetryDisabledAndTriggerSubject", func(t *testing.T) {
 		t.Parallel()
 

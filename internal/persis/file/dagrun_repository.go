@@ -12,6 +12,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/backfill"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -19,10 +20,14 @@ import (
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/slotindex"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 )
 
 // slotIndexDirName is the slot index directory under the data directory.
 const slotIndexDirName = "slot-index"
+
+// resumeWatchesDirName is the resume watch directory under the data directory.
+const resumeWatchesDirName = "resume-watches"
 
 // DAGRunRepositoryOption configures the file-backed DAG-run repository.
 type DAGRunRepositoryOption func(*dagRunRepositoryOptions)
@@ -88,25 +93,28 @@ func newDAGRunRepository(
 	if options.HistoryFileCache != nil {
 		storeOpts = append(storeOpts, filedagrun.WithHistoryFileCache(options.HistoryFileCache))
 	}
-	store := filedagrun.NewStore(p.DAGRunsDir, storeOpts...)
+	runStore := filedagrun.NewStore(p.DAGRunsDir, storeOpts...)
 	ephemeralStore := filedagrun.NewStore(ephemeralDir, storeOpts...)
 	workDirs := filedagrun.NewWorkDirStore(p.DAGRunWorkDir, p.DAGRunsDir)
 	var (
 		slots   persis.SlotIndex
+		watches dagrun.ResumeWatchStore
 		onRetry func(context.Context, *ir.DAGRunStatus) error
 	)
 	if p.OtherStateDir != "" {
 		slots = slotindex.New(filepath.Join(p.OtherStateDir, slotIndexDirName))
+		watches = store.NewResumeWatchStore(NewCollection(filepath.Join(p.OtherStateDir, resumeWatchesDirName)))
 		onRetry = followBackfillRetry(filebackfill.New(filebackfill.Dir(p.OtherStateDir)))
 	}
-	return persis.NewDAGRunRepository(store, workDirs, persis.DAGRunRepositoryOptions{
+	return persis.NewDAGRunRepository(runStore, workDirs, persis.DAGRunRepositoryOptions{
 		LatestStatusToday:      options.LatestStatusToday,
 		Location:               cfg.Core.Location,
 		RetentionDays:          cfg.DAGRuns.RetentionDays,
 		RemovalEnqueuer:        options.RemovalEnqueuer,
 		EphemeralStore:         ephemeralStore,
-		Conversations:          filedagrun.NewConversationStore(store, cfg.Conversations.MaxSize),
+		Conversations:          filedagrun.NewConversationStore(runStore, cfg.Conversations.MaxSize),
 		EphemeralConversations: filedagrun.NewConversationStore(ephemeralStore, cfg.Conversations.MaxSize),
+		ResumeWatches:          watches,
 		SlotIndex:              slots,
 		CalendarsDir:           cfg.Paths.CalendarsDir,
 		OnRetry:                onRetry,

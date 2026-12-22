@@ -23,9 +23,6 @@ type launchEnv struct {
 	// queueDispatchRetry is set when a retry consumes a run that is
 	// already queued.
 	queueDispatchRetry bool
-	// resumeWatch identifies the resume watch that a retry removes once it
-	// claims its run, or is empty.
-	resumeWatch string
 }
 
 // claimLaunchEnv reads launchEnv and removes its variables from the
@@ -36,7 +33,6 @@ func claimLaunchEnv() launchEnv {
 		runPlaced:          claimEnv(runenv.EnvKeyRunPlaced) != "",
 		definitionID:       claimEnv(runenv.EnvKeyDAGDefinitionID),
 		queueDispatchRetry: claimEnv(runenv.EnvKeyQueueDispatchRetry) != "",
-		resumeWatch:        claimEnv(runenv.EnvKeyResumeWatch),
 	}
 }
 

@@ -25,7 +25,9 @@ func TestChatMessageRetryExitsEarly(t *testing.T) {
 	t.Parallel()
 	goExecutable, err := exec.LookPath("go")
 	require.NoError(t, err)
-	repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+	repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{
+		ResumeWatches: store.NewResumeWatchStore(file.NewCollection(t.TempDir())),
+	})
 	dag := &ir.DAG{Name: "chat", BaseConfigWorkspace: new(""), Steps: []ir.Step{{Name: "plan", Chat: true}}}
 	attempt, err := repository.CreateAttempt(t.Context(), dag, time.Now(), "run", persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
@@ -35,13 +37,12 @@ func TestChatMessageRetryExitsEarly(t *testing.T) {
 	require.NoError(t, attempt.Open(t.Context()))
 	require.NoError(t, attempt.Write(t.Context(), status))
 	require.NoError(t, attempt.Close(t.Context()))
-	queueStore := store.NewQueueStore(file.NewCollection(t.TempDir()))
 	// The Go executable rejects "retry" before a Dagu attempt can start.
 	cfg := &config.Config{
 		Paths:  config.PathsConfig{Executable: goExecutable},
 		Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionRunDAGs: true}},
 	}
-	a := &API{config: cfg, dagRunRepository: repository, procRepository: &manualStepProcRepository{}, subCmdBuilder: launcher.NewSubCmdBuilder(cfg), queueStore: queueStore}
+	a := &API{config: cfg, dagRunRepository: repository, procRepository: &manualStepProcRepository{}, subCmdBuilder: launcher.NewSubCmdBuilder(cfg)}
 	processes := launcher.NewProcessRegistry()
 	ctx := launcher.ContextWithProcessRegistry(t.Context(), processes)
 
@@ -61,7 +62,7 @@ func TestChatMessageRetryExitsEarly(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, ir.NodeWaiting, node.Status)
 	require.Nil(t, node.Chat.PendingMessage())
-	items, err := queueStore.All(t.Context())
+	watches, err := repository.ResumeWatches().List(t.Context())
 	require.NoError(t, err)
-	require.Empty(t, items, "no resume is owed for an undone message")
+	require.Empty(t, watches, "no resume is owed for an undone message")
 }

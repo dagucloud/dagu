@@ -89,11 +89,6 @@ const (
 	// launched command removes it from its environment as it starts.
 	EnvKeyQueueDispatchRetry = "DAGU_QUEUE_DISPATCH_RETRY"
 
-	// EnvKeyResumeWatch names the resume watch that a launched retry removes
-	// once it claims its run. The launched command removes it from its
-	// environment as it starts.
-	EnvKeyResumeWatch = "DAGU_RESUME_WATCH"
-
 	// EnvKeyRunPlaced marks a start or retry that a Dagu process launched for
 	// a run it placed on its own host. The launched command removes it from
 	// its environment as it starts, so the run's steps do not inherit it.

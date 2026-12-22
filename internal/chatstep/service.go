@@ -56,9 +56,9 @@ type Service struct {
 	ProcRepository processRepository
 	// Resumer resumes a DAG-run after an action.
 	Resumer Resumer
-	// QueueStore, when set, holds the watch from which a scheduler resumes
-	// the DAG-run of an action whose process died before the resume took it.
-	QueueStore queue.QueueStore
+	// Watches, when set, keeps the watch from which a scheduler resumes the
+	// DAG-run of an action whose process died before the resume took it.
+	Watches dagrun.ResumeWatchStore
 	// Authorize, when set, refuses an action on a DAG-run, and on the root
 	// DAG-run of a sub DAG-run, that the caller may not take.
 	Authorize func(ctx context.Context, status *ir.DAGRunStatus) error
@@ -96,8 +96,9 @@ type TakenAction struct {
 	// retry it started exits before it claims the DAG-run.
 	Undo Undo
 	// Watch guards the action until a retry claims the DAG-run. A resumer
-	// that starts such a retry keeps it and has the retry remove it.
-	Watch *queue.WatchedResume
+	// that starts such a retry keeps it, and removes it once the retry exits
+	// after it claimed the DAG-run.
+	Watch *dagrun.WatchedResume
 }
 
 // Undo restores a chat step as it was before an action, unless the step
@@ -246,7 +247,7 @@ func (s *Service) apply(ctx context.Context, target Target, act action) (Result,
 		return Result{}, err
 	}
 
-	watch := queue.WatchResume(ctx, s.QueueStore, status, queue.ResumeWatch{
+	watch := dagrun.WatchResume(ctx, s.Watches, status, dagrun.ResumeWatch{
 		Step: target.Step, Root: subRunRoot(storageRoot, status), WhenReady: act.whenReady,
 	})
 	defer watch.Done(ctx)

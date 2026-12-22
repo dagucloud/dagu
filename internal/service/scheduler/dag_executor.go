@@ -221,9 +221,6 @@ type manualResume struct {
 	// owner is the worker that holds the agent sessions that path resumes,
 	// or "".
 	owner string
-	// watch identifies the resume watch that the retry removes once it
-	// claims the run, or is empty.
-	watch string
 }
 
 // executeResume continues the run of status, a sub-run too, as resume says.
@@ -388,7 +385,6 @@ func (e *DAGExecutor) executeDAG(
 			RetryPath:     resume.path,
 			TriggerActor:  triggerActor,
 			QueueDispatch: true,
-			ResumeWatch:   resume.watch,
 		})
 		spec.Env = append(spec.Env, e.managedOpenCodeEnv(ctx, dag)...)
 		// A queued run outlives the scheduler that started it, as a run started

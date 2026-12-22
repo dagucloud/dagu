@@ -847,9 +847,6 @@ func (d *queueDispatcher) dispatchQueuedItem(
 	runID := runRef.ID
 	ctx = logger.WithValues(ctx, tag.RunID(runID))
 	logger.Debug(ctx, "Processing queue item", tag.DAG(runRef.Name))
-	if watch := queuedomain.ResumeWatchOf(item); watch != nil {
-		return d.settleResumeWatch(ctx, queueName, runRef, item.ID(), watch)
-	}
 	// The item is durable already. Acknowledge its publication before any
 	// path can remove it, including a handoff that leaves the run Queued.
 	// Acknowledgement does not claim execution: launch failures leave this
@@ -1620,16 +1617,6 @@ func (d *queueDispatcher) selectRunnableQueueItemsInQueue(
 		if err != nil {
 			logger.Error(ctx, "Failed to get item data while selecting runnable queue items", tag.Error(err))
 			outcome.retryScan = true
-			continue
-		}
-		if watch := queuedomain.ResumeWatchOf(item); watch != nil {
-			// The process that placed the watch still has time to resume the
-			// run itself.
-			if time.Now().Before(watch.Due) {
-				outcome.retryScan = true
-			} else {
-				runnable = append(runnable, item)
-			}
 			continue
 		}
 		if d.dispatchAdmissionStore == nil && d.dispatchTaskStore != nil {

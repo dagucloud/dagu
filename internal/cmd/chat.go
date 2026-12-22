@@ -241,9 +241,9 @@ func newLocalChatService(ctx *Context, dagArg string, deps chatDeps) (*chatstep.
 		},
 		Now: deps.now,
 	}
-	// No scheduler reads the queues of a library.
+	// No scheduler settles the watches of a library.
 	if !ctx.inLibrary() {
-		service.QueueStore = ctx.Persistence.QueueStore
+		service.Watches = ctx.Persistence.DAGRunRepository.ResumeWatches()
 	}
 	return service, resumer
 }

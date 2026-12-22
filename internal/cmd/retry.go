@@ -328,11 +328,6 @@ func runRetry(ctx *Context, args []string) error {
 				return ctx.Persistence.DAGRunRepository.CreateAttempt(execCtx, dag, time.Now(), dagRunID, opts)
 			},
 			func(preparedAttempt dagrun.Attempt) error {
-				// The retry has claimed the run, and with it the action that
-				// the watch guards.
-				if err := queue.RemoveResumeWatch(ctx, ctx.Persistence.QueueStore, ctx.launch.resumeWatch); err != nil {
-					logger.Warn(ctx, "Failed to remove a resume watch", tag.Error(err))
-				}
 				prepared := run
 				prepared.preparedAttempt = preparedAttempt
 				return executeRetry(ctx, dag, status, prepared)

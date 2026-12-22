@@ -5,7 +5,11 @@ package scheduler
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,7 +21,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -49,7 +52,7 @@ func TestDeadChatProcess(t *testing.T) {
 				&ir.Node{Step: ir.Step{Name: "next", Depends: []string{"plan"}}, Status: ir.NodeNotStarted})
 			dead := &deadResumer{reached: make(chan struct{}), exit: make(chan struct{})}
 			service := &chatstep.Service{
-				DAGRunRepository: f.dagRunRepository, ProcRepository: runProcesses{f.procRepository}, QueueStore: f.queueStore, Resumer: dead,
+				DAGRunRepository: f.dagRunRepository, ProcRepository: runProcesses{f.procRepository}, Watches: f.dagRunRepository.ResumeWatches(), Resumer: dead,
 			}
 			acted := make(chan error, 1)
 			go func() {
@@ -63,18 +66,18 @@ func TestDeadChatProcess(t *testing.T) {
 			})
 			<-dead.reached
 
-			f.process(watchedRoot.Name)
+			f.settle(time.Now())
 			require.Equal(t, ir.Waiting, f.status(watchedRoot, ir.DAGRunRef{}).Status, "the process still has time to resume the run")
 
-			f.expireWatches(watchedRoot.Name)
-			f.process(watchedRoot.Name)
+			f.settle(time.Now().Add(2 * dagrun.ResumeWatchDelay))
 			require.Equal(t, ir.Queued, f.status(watchedRoot, ir.DAGRunRef{}).Status)
+			f.settle(time.Now().Add(2 * dagrun.ResumeWatchDelay))
 			f.process(watchedRoot.Name)
 			f.process(watchedRoot.Name)
 
 			assert.EqualValues(t, 1, f.dispatcher.callCount.Load())
 			assert.Equal(t, watchedRoot.ID, f.dispatcher.LastRequest().Task.DAGRunID)
-			assert.Empty(t, f.items(watchedRoot.Name))
+			assert.Empty(t, f.watches())
 		})
 	}
 }
@@ -118,14 +121,14 @@ func TestSettleRootResume(t *testing.T) {
 				tc.edit(status)
 				f.write(f.attempt(watchedRoot, ir.DAGRunRef{}), status)
 			}
-			f.watch(watchedRoot, queuedomain.ResumeWatch{AttemptID: status.AttemptID, Step: "gate", WhenReady: tc.whenReady})
+			f.watch(watchedRoot, dagrun.ResumeWatch{AttemptID: status.AttemptID, Step: "gate", WhenReady: tc.whenReady})
 
-			f.process(watchedRoot.Name)
+			f.settle(time.Now())
 			f.process(watchedRoot.Name)
 			f.process(watchedRoot.Name)
 
 			assert.Equal(t, tc.resumed, f.dispatcher.callCount.Load() == 1)
-			assert.Empty(t, f.items(watchedRoot.Name))
+			assert.Empty(t, f.watches())
 		})
 	}
 }
@@ -134,13 +137,13 @@ func TestSettleRootResume(t *testing.T) {
 func TestSettleLaterAttempt(t *testing.T) {
 	f := newResumeFixture(t)
 	f.writeRun(watchedRoot, ir.DAGRunRef{}, ir.Waiting, &ir.Node{Step: ir.Step{Name: "gate"}, Status: ir.NodeSucceeded})
-	f.watch(watchedRoot, queuedomain.ResumeWatch{AttemptID: "earlier", Step: "gate", WhenReady: true})
+	f.watch(watchedRoot, dagrun.ResumeWatch{AttemptID: "earlier", Step: "gate", WhenReady: true})
 
-	f.process(watchedRoot.Name)
+	f.settle(time.Now())
 
 	assert.Zero(t, f.dispatcher.callCount.Load())
 	assert.Equal(t, ir.Waiting, f.status(watchedRoot, ir.DAGRunRef{}).Status)
-	assert.Empty(t, f.items(watchedRoot.Name))
+	assert.Empty(t, f.watches())
 }
 
 // A sub-run that got a message or a push-back resumes alone. One whose
@@ -167,23 +170,17 @@ func TestSettleSubRunResume(t *testing.T) {
 		{name: "SubRunAdmitted", root: ir.Waiting, child: ir.Queued, gate: ir.NodeSucceeded, whenReady: true, want: path(dagrun.RetryLeafResume), launched: watchedRoot},
 		{name: "BothAdmitted", root: ir.Queued, child: ir.Queued, gate: ir.NodeSucceeded, whenReady: true, want: path(dagrun.RetryLeafResume), launched: watchedRoot},
 		{name: "Rejected", root: ir.Waiting, child: ir.Rejected, gate: ir.NodeRejected, whenReady: true, want: path(dagrun.RetryLeafReuse), launched: watchedRoot},
-		{name: "RootDone", root: ir.Succeeded, child: ir.Waiting, gate: ir.NodeSucceeded, whenReady: true, want: alone, launched: watchedChild},
 		{name: "RootRuns", root: ir.Running, child: ir.Queued, gate: ir.NodeSucceeded, whenReady: true, kept: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newResumeFixture(t)
-			f.writeRun(watchedRoot, ir.DAGRunRef{}, tc.root, &ir.Node{
-				Step: ir.Step{Name: "call", SubDAG: &ir.SubDAG{Name: watchedChild.Name}}, Status: ir.NodeWaiting,
-				SubRuns: []ir.SubDAGRun{{DAGRunID: watchedChild.ID, DAGName: watchedChild.Name}},
-			})
-			child := f.writeRun(watchedChild, watchedRoot, tc.child, &ir.Node{Step: ir.Step{Name: "gate"}, Status: tc.gate})
-			f.watch(watchedChild, queuedomain.ResumeWatch{AttemptID: child.AttemptID, Step: "gate", Root: watchedRoot, WhenReady: tc.whenReady})
+			f.watchSubRun(tc.root, tc.child, tc.gate, tc.whenReady)
 
-			f.process(watchedChild.Name)
+			f.settle(time.Now())
 
 			if tc.kept {
 				assert.Zero(t, f.dispatcher.callCount.Load())
-				assert.Len(t, f.items(watchedChild.Name), 1)
+				assert.Len(t, f.watches(), 1)
 				return
 			}
 			require.EqualValues(t, 1, f.dispatcher.callCount.Load())
@@ -194,9 +191,88 @@ func TestSettleSubRunResume(t *testing.T) {
 			got, err := dagrun.ParseRetryPath(task.RetryPath)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
-			assert.Empty(t, f.items(watchedChild.Name))
+			assert.Empty(t, f.watches())
 		})
 	}
+}
+
+// A sub-run does not resume once its root was stopped or finished. One that
+// a dead process left queued, which the stop could not end, ends too.
+func TestSettleSubRunOfEndedRoot(t *testing.T) {
+	for _, root := range []ir.Status{ir.Aborted, ir.Failed, ir.Succeeded} {
+		for child, want := range map[ir.Status]ir.Status{ir.Queued: ir.Aborted, ir.Waiting: ir.Waiting} {
+			t.Run(root.String()+"/"+child.String(), func(t *testing.T) {
+				f := newResumeFixture(t)
+				f.watchSubRun(root, child, ir.NodeSucceeded, true)
+
+				f.settle(time.Now())
+
+				assert.Zero(t, f.dispatcher.callCount.Load())
+				assert.Equal(t, want, f.status(watchedChild, watchedRoot).Status)
+				assert.Equal(t, root, f.status(watchedRoot, ir.DAGRunRef{}).Status)
+				assert.Empty(t, f.watches())
+			})
+		}
+	}
+}
+
+// A watch that cannot be settled yet takes no slot of the queue of its run.
+func TestUnsettledWatchKeepsQueueFree(t *testing.T) {
+	f := newResumeFixture(t)
+	f.watchSubRun(ir.Running, ir.Queued, ir.NodeSucceeded, true)
+	f.withDAG(watchedChild.Name, 1).enqueueRuns(1)
+
+	f.settle(time.Now())
+	f.process(watchedChild.Name)
+
+	require.EqualValues(t, 1, f.dispatcher.callCount.Load())
+	assert.Equal(t, "run-1", f.dispatcher.LastRequest().Task.DAGRunID)
+	assert.Len(t, f.watches(), 1)
+}
+
+// A retry on this host is not started again while it runs. Retries that exit
+// before they claim the sub-run are spaced out and end, and the sub-run then
+// still waits with its action stored.
+func TestRelaunchSubRun(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake executable is a shell script")
+	}
+	f := newResumeFixture(t)
+	dir := t.TempDir()
+	launches, release := filepath.Join(dir, "launches"), filepath.Join(dir, "release")
+	executable := filepath.Join(dir, "dagu")
+	script := fmt.Sprintf("#!/bin/sh\necho launch >> '%s'\nwhile [ ! -e '%s' ]; do sleep 0.02; done\nexit 1\n", launches, release)
+	require.NoError(t, os.WriteFile(executable, []byte(script), 0o700)) //nolint:gosec // The test runs the script.
+	f.watcher.executor = localDAGExecutor(executable)
+	f.watchSubRun(ir.Waiting, ir.Waiting, ir.NodeNotStarted, false)
+	launched := func() int {
+		data, err := os.ReadFile(launches) //nolint:gosec // The path is the test's own.
+		if err != nil {
+			return 0
+		}
+		return strings.Count(string(data), "launch")
+	}
+	later := time.Now().Add(time.Hour)
+
+	f.watcher.pass(f.ctx, later)
+	require.Eventually(t, func() bool { return launched() == 1 }, 10*time.Second, 10*time.Millisecond)
+	f.watcher.pass(f.ctx, later)
+	require.NoError(t, os.WriteFile(release, nil, 0o600))
+	f.watcher.settling.Wait()
+	require.Equal(t, 1, launched(), "the retry was still running")
+
+	f.settle(time.Now())
+	require.Equal(t, 1, launched(), "the next try is not due yet")
+
+	for range maxResumeFailures + 1 {
+		f.settle(later)
+	}
+	assert.Equal(t, maxResumeFailures, launched())
+	assert.Empty(t, f.watches())
+	assert.Contains(t, f.logs(), "Gave up resuming a DAG run")
+	child := f.status(watchedChild, watchedRoot)
+	assert.Equal(t, ir.Waiting, child.Status)
+	assert.Equal(t, ir.NodeNotStarted, child.Nodes[0].Status)
 }
 
 // resumeFixture is a queue fixture whose runs go to a coordinator that
@@ -204,6 +280,7 @@ func TestSettleSubRunResume(t *testing.T) {
 type resumeFixture struct {
 	*queueFixture
 	dispatcher *mockDispatcher
+	watcher    *resumeWatcher
 }
 
 func newResumeFixture(t *testing.T) *resumeFixture {
@@ -217,6 +294,10 @@ func newResumeFixture(t *testing.T) *resumeFixture {
 	activeStore := store.NewActiveDistributedRunStore(file.NewCollection(filepath.Join(f.distributedDir, "active-runs")))
 	tasks := store.NewDispatchTaskStore(file.NewCollection(f.distributedDir), store.WithDispatchAdmissionLiveness(f.leaseStore, activeStore))
 	f.processor.dispatchTaskStore, f.processor.dispatchAdmissionStore = tasks, tasks
+	f.watcher = &resumeWatcher{
+		repository: f.dagRunRepository, processes: runProcesses{f.procRepository}, queueStore: f.queueStore,
+		executor: f.processor.dagExecutor, closed: func() bool { return false },
+	}
 	return f
 }
 
@@ -270,40 +351,43 @@ func (f *resumeFixture) attempt(ref, root ir.DAGRunRef) dagrun.Attempt {
 	return attempt
 }
 
-// watch places a watch of ref that is due.
-func (f *resumeFixture) watch(ref ir.DAGRunRef, watch queuedomain.ResumeWatch) {
+// watchSubRun records a root that calls a sub-run, whose step gate has the
+// status gate, and a due watch of that sub-run.
+func (f *resumeFixture) watchSubRun(root, child ir.Status, gate ir.NodeStatus, whenReady bool) {
 	f.t.Helper()
-	watch.Due = time.Now().Add(-time.Second)
-	_, err := f.queueStore.EnqueueResumeWatch(f.ctx, ref.Name, ref, watch)
+	f.writeRun(watchedRoot, ir.DAGRunRef{}, root, &ir.Node{
+		Step: ir.Step{Name: "call", SubDAG: &ir.SubDAG{Name: watchedChild.Name}}, Status: ir.NodeWaiting,
+		SubRuns: []ir.SubDAGRun{{DAGRunID: watchedChild.ID, DAGName: watchedChild.Name}},
+	})
+	status := f.writeRun(watchedChild, watchedRoot, child, &ir.Node{Step: ir.Step{Name: "gate"}, Status: gate})
+	f.watch(watchedChild, dagrun.ResumeWatch{AttemptID: status.AttemptID, Step: "gate", Root: watchedRoot, WhenReady: whenReady})
+}
+
+// watch places a watch of ref that is due.
+func (f *resumeFixture) watch(ref ir.DAGRunRef, watch dagrun.ResumeWatch) {
+	f.t.Helper()
+	watch.DAGRun, watch.Due = ref, time.Now().Add(-time.Second)
+	_, err := f.dagRunRepository.ResumeWatches().Add(f.ctx, watch)
 	require.NoError(f.t, err)
 }
 
-// expireWatches replaces the watches of the queue with ones that are due.
-func (f *resumeFixture) expireWatches(name string) {
+func (f *resumeFixture) watches() []dagrun.ResumeWatch {
 	f.t.Helper()
-	for _, item := range f.items(name) {
-		watch := queuedomain.ResumeWatchOf(item)
-		if watch == nil {
-			continue
-		}
-		ref, err := item.Data()
-		require.NoError(f.t, err)
-		_, err = f.queueStore.DeleteByItemIDs(f.ctx, name, []string{item.ID()})
-		require.NoError(f.t, err)
-		f.watch(*ref, *watch)
-	}
+	watches, err := f.dagRunRepository.ResumeWatches().List(f.ctx)
+	require.NoError(f.t, err)
+	return watches
+}
+
+// settle settles the watches that are due at now.
+func (f *resumeFixture) settle(now time.Time) {
+	f.t.Helper()
+	f.watcher.pass(f.ctx, now)
+	f.watcher.settling.Wait()
 }
 
 func (f *resumeFixture) process(name string) {
 	f.t.Helper()
 	f.processor.ProcessQueueItems(f.ctx, name)
-}
-
-func (f *resumeFixture) items(name string) []queuedomain.QueuedItemData {
-	f.t.Helper()
-	items, err := f.queueStore.List(f.ctx, name)
-	require.NoError(f.t, err)
-	return items
 }
 
 // deadResumer stands for a process that dies when it would resume a run.

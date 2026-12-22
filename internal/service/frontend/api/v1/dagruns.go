@@ -4812,7 +4812,6 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 	opts := launcher.RetryOptions{
 		DAGRunID: runID, Step: step, RetryPath: path,
 		TriggerActor: status.TriggerActor, QueueDispatch: admission != nil,
-		ResumeWatch: action.Watch.Ref(),
 	}
 	if !status.Root.Zero() && status.Root.ID != runID {
 		opts.Root = status.Root
@@ -4824,7 +4823,9 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 		// Once it claims the run, rollback cannot change its newer state.
 		retrySpec.OnExit = func(exitErr error) {
 			if err := admission.Rollback(ctx); err != nil {
-				if !errors.Is(err, queue.ErrRetryStaleLatest) {
+				if errors.Is(err, queue.ErrRetryStaleLatest) {
+					action.Watch.Remove(ctx)
+				} else {
 					logger.Error(ctx, "Failed to restore manual resume checkpoint", tag.Error(err))
 				}
 				return
@@ -4837,7 +4838,7 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 			}
 		}
 	}
-	// The retry removes the watch once it claims the run.
+	// The watch stays until the retry exits or a scheduler sees its claim.
 	if _, err = launcher.StartProcess(ctx, retrySpec); err == nil {
 		action.Watch.Keep()
 	}
@@ -4852,23 +4853,23 @@ func withTakenAction(ctx context.Context, action chatstep.TakenAction) context.C
 	return context.WithValue(ctx, takenActionKey{}, action)
 }
 
-// resumeWatchStore returns the store that holds resume watches, or nil for a
-// library run: no scheduler reads the queues of a library.
-func (a *API) resumeWatchStore(ctx context.Context) queue.QueueStore {
+// resumeWatches returns the store of resume watches, or nil for a library
+// run: no scheduler settles the watches of a library.
+func (a *API) resumeWatches(ctx context.Context) dagrun.ResumeWatchStore {
 	if inLibraryScope(ctx) {
 		return nil
 	}
-	return a.queueStore
+	return a.dagRunRepository.ResumeWatches()
 }
 
 // watchManualResume watches the resume of an action on step of the waiting
 // run of status, which root's storage holds, and returns the context that
 // hands the watch to the retry. The caller ends the watch with Done.
-func (a *API) watchManualResume(ctx context.Context, root ir.DAGRunRef, status *ir.DAGRunStatus, step string, whenReady bool) (context.Context, *queue.WatchedResume) {
+func (a *API) watchManualResume(ctx context.Context, root ir.DAGRunRef, status *ir.DAGRunStatus, step string, whenReady bool) (context.Context, *dagrun.WatchedResume) {
 	if root == status.DAGRun() {
 		root = ir.DAGRunRef{}
 	}
-	watch := queue.WatchResume(ctx, a.resumeWatchStore(ctx), status, queue.ResumeWatch{Step: step, Root: root, WhenReady: whenReady})
+	watch := dagrun.WatchResume(ctx, a.resumeWatches(ctx), status, dagrun.ResumeWatch{Step: step, Root: root, WhenReady: whenReady})
 	return withTakenAction(ctx, chatstep.TakenAction{Watch: watch}), watch
 }
 

@@ -243,13 +243,13 @@ func (r *localChatResumer) launch(ctx context.Context) (runErr, err error) {
 	} else {
 		opts := pending.opts
 		opts.QueueDispatch = true
-		opts.ResumeWatch = pending.action.Watch.Ref()
 		opts.TriggerActor = pending.status.TriggerActor
 		opts.Target = r.libraryDAG
 		if !pending.status.Root.Zero() && pending.status.Root.ID != opts.DAGRunID {
 			opts.Root = pending.status.Root
 		}
 		if err = r.run(ctx, r.builder.Retry(prepared, opts)); err == nil {
+			pending.action.Watch.Remove(ctx)
 			return nil, nil
 		}
 	}
@@ -258,6 +258,7 @@ func (r *localChatResumer) launch(ctx context.Context) (runErr, err error) {
 	ctx = context.WithoutCancel(ctx)
 	rollbackErr := pending.admission.Rollback(ctx)
 	if errors.Is(rollbackErr, queue.ErrRetryStaleLatest) {
+		pending.action.Watch.Remove(ctx)
 		return fmt.Errorf("the resumed DAG-run failed: %w", err), nil
 	}
 	err = fmt.Errorf("resume DAG-run: %w", err)

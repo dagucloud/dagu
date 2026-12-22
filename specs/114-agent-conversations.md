@@ -514,9 +514,10 @@ die before the resumed run starts.
 
 Rules:
 
-- The process first places a resume watch in the queue of the run, and only
-  then stores the action. The watch names the waiting attempt and the step.
-  It holds no part of the action and does not queue the run.
+- The process first places a resume watch, and only then stores the action.
+  The watch names the waiting attempt and the step. It holds no part of the
+  action. It is kept apart from the queues: it does not queue the run, takes
+  no run slot, and appears in no queue list, count, or limit.
 - The watch is removed when the action is refused or undone, when the action
   leaves the run waiting, and when a queue, a coordinator, or a retry process
   has taken the resumed run.
@@ -525,17 +526,25 @@ Rules:
   resumed as the action would have resumed it: a root DAG-run through its
   queue, a sub DAG-run alone or with the runs that wait on it. Any other run
   is left as it is. The watch is then removed.
+- A sub DAG-run resumes only while its root waits. While the root runs, the
+  watch is kept. Once the root was stopped or has finished, the watch is
+  removed, and a sub DAG-run that was left `queued` becomes `aborted`.
+- A resume that fails, or whose retry exits before it claims the run, leaves
+  the run `waiting` with the action stored. The scheduler tries again after
+  30 seconds and doubles each further wait. After six failures it logs an
+  error and removes the watch. `dagu retry` then continues the run. A resume
+  under way is not started again.
 - The run's status alone decides, so an action resumes its run at most once,
   and a stale watch resumes nothing.
 - An approval whose resume fails stays stored, and its watch stays with it.
 - The scheduler writes no audit entry for the resume. The entry of an action
   is written at most once: a process that dies before it writes the entry
   leaves none.
-- Placing a watch is best effort. When the queue store refuses it, the action
+- Placing a watch is best effort. When its store refuses it, the action
   applies without one.
-- The recovery needs a running scheduler that knows resume watches. An older
-  scheduler drops them. No scheduler reads the queues of library DAGs, so
-  their runs have no watch. In both cases `dagu retry` continues the run.
+- The recovery needs a running scheduler that knows resume watches; an older
+  one ignores them. No scheduler settles watches of library DAGs, so their
+  runs have none. In both cases `dagu retry` continues the run.
 
 ### `dagu chat`
 
