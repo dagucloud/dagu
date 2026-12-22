@@ -33,6 +33,7 @@ func TestFindServiceUser(t *testing.T) {
 		{"one root service", []process{{1000, []string{"dagu", "server"}}, {0, []string{"dagu", "scheduler"}}}, 0},
 		{"different users", []process{{1000, []string{"dagu", "server"}}, {1001, []string{"dagu", "scheduler"}}}, 0},
 		{"one-off command", []process{{1000, []string{"dagu", "start", "server"}}}, 0},
+		{"worker check", []process{{1000, []string{"dagu", "worker"}}, {0, []string{"dagu", "worker", "--check"}}}, 1000},
 		{"other program", []process{{1000, []string{"nginx", "server"}}}, 0},
 		{"no process", nil, 0},
 	} {
@@ -59,6 +60,31 @@ func TestFindServiceUser(t *testing.T) {
 			require.Equal(t, 50, got.gid)
 			require.Equal(t, []int{50, 998}, got.groups)
 			require.True(t, got.canSwitchUser())
+		})
+	}
+}
+
+func TestCanCreateIn(t *testing.T) {
+	dir := t.TempDir()
+	owner, group := os.Getuid(), os.Getgid()
+	other := processIdentity{uid: owner + 1, gid: group + 1}
+	member := processIdentity{uid: owner + 1, gid: group + 1, groups: []int{group}}
+	for _, tc := range []struct {
+		name     string
+		identity processIdentity
+		mode     os.FileMode
+		want     bool
+	}{
+		{"owner", processIdentity{uid: owner}, 0o750, true},
+		{"group", member, 0o770, true},
+		{"group without write", member, 0o750, false},
+		{"other user", other, 0o770, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, os.Chmod(dir, tc.mode)) //nolint:gosec // the mode is what the test varies.
+			require.Equal(t, tc.want, tc.identity.canCreateIn(dir))
+			// A missing directory takes the answer of its parent.
+			require.Equal(t, tc.want, tc.identity.canCreateIn(filepath.Join(dir, "a", "b")))
 		})
 	}
 }

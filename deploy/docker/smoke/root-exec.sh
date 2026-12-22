@@ -49,7 +49,7 @@ YAML
 
 # not_owned_by lists the state that the UID does not own.
 not_owned_by() {
-  docker exec "$name" find "$home/data" "$home/logs" ! -user "$1"
+  docker exec "$name" find "$home" -mindepth 1 ! -user "$1"
 }
 
 expect() {
@@ -80,6 +80,17 @@ docker exec --user 1234:2345 "$name" dagu enqueue "$dag"
 echo "PUID=0 for one command: it stays root"
 identity=$(run_identity root -e PUID=0)
 expect "UID of a step of dagu start" "${identity%%:*}" "0"
+
+# The chart keeps state right in the volume, which stays owned by root and is
+# writable through fsGroup.
+echo "Volume writable through fsGroup: root commands join the service"
+start -e PUID=1234 -e PGID=2345 -e "DAGU_DATA_DIR=$home" "$image"
+docker exec "$name" sh -c "chown 0:2345 $home && chmod 2775 $home"
+write_dag 1234:2345
+docker exec "$name" dagu enqueue "$dag"
+others=$(not_owned_by 1234)
+expect "state of another user" "$others" ""
+docker exec --user 1234:2345 "$name" dagu enqueue "$dag"
 
 echo "Service as root: root commands stay root"
 start --entrypoint /usr/local/bin/tini "$image" -g -- dagu start-all

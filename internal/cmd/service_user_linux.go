@@ -5,7 +5,9 @@ package cmd
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -49,16 +51,21 @@ func (p processIdentity) canSwitchUser() bool {
 // create state in dataDir that the service cannot write to.
 //
 // The command keeps running as root when the service does too, when the
-// service does not own dataDir, or when no service runs in the container.
+// service cannot write to dataDir, or when no service runs in the container.
 func runAsServiceUser(cmd *cobra.Command, dataDir string) error {
-	if os.Geteuid() != 0 || !keepsServiceUser(commandFamilyName(cmd)) {
+	if os.Geteuid() != 0 || !sharesServiceState(cmd) || !canReloadConfig(cmd) {
 		return nil
 	}
 	if uid := os.Getenv(envKeyContainerUID); uid == "" || uid == "0" {
 		return nil
 	}
+	// The restart replaces root's home directory, so state below it would no
+	// longer be found.
+	if home := rootHome(); home != "" && isBelow(dataDir, home) {
+		return nil
+	}
 	service, ok := findServiceUser("/proc", cmd.Root())
-	if !ok || !ownedBy(dataDir, service.uid) {
+	if !ok || !service.canCreateIn(dataDir) {
 		return nil
 	}
 	self, err := readProcessIdentity("/proc/self/status")
@@ -70,11 +77,23 @@ func runAsServiceUser(cmd *cobra.Command, dataDir string) error {
 	return restartAs(service)
 }
 
-// keepsServiceUser reports whether the command shares the state of a running
-// service. The services themselves keep the user they were started as, and
-// upgrade replaces the binary, which root owns.
-func keepsServiceUser(commandName string) bool {
-	return !isServiceCommand(commandName) && commandName != "upgrade"
+// sharesServiceState reports whether cmd is a one-off command on the state of
+// a running service. The services themselves keep the user they were started
+// as, and upgrade replaces the binary, which root owns.
+func sharesServiceState(cmd *cobra.Command) bool {
+	name := commandFamilyName(cmd)
+	return name != "upgrade" && (!isServiceCommand(name) || isWorkerCheck(cmd))
+}
+
+// canReloadConfig reports whether the restarted command can read the config
+// file again, which it cannot when the file is a pipe.
+func canReloadConfig(cmd *cobra.Command) bool {
+	path, err := cmd.Flags().GetString("config")
+	if err != nil || path == "" {
+		return err == nil
+	}
+	info, err := os.Stat(path)
+	return err != nil || info.Mode().IsRegular()
 }
 
 func isServiceCommand(commandName string) bool {
@@ -118,8 +137,14 @@ func isServiceCmdline(cmdline []byte, root *cobra.Command) bool {
 	if filepath.Base(args[0]) != config.AppSlug {
 		return false
 	}
-	found, _, err := root.Find(args[1:])
-	return err == nil && isServiceCommand(commandFamilyName(found))
+	found, rest, err := root.Find(args[1:])
+	if err != nil || !isServiceCommand(commandFamilyName(found)) {
+		return false
+	}
+	// dagu worker --check prints a report and exits.
+	return !slices.ContainsFunc(rest, func(arg string) bool {
+		return arg == "--check" || strings.HasPrefix(arg, "--check=")
+	})
 }
 
 func readProcessIdentity(statusPath string) (processIdentity, error) {
@@ -166,13 +191,47 @@ func readProcessIdentity(statusPath string) (processIdentity, error) {
 	return identity, nil
 }
 
-func ownedBy(path string, uid int) bool {
-	info, err := os.Stat(path)
+// canCreateIn reports whether the permission bits let the process create
+// entries in dir or, when dir is missing, in its nearest existing parent. The
+// data directory is missing while a service starts for the first time, and
+// root owns it when it is a Kubernetes volume writable through fsGroup.
+func (p processIdentity) canCreateIn(dir string) bool {
+	info, err := os.Stat(dir)
+	for errors.Is(err, fs.ErrNotExist) && dir != filepath.Dir(dir) {
+		dir = filepath.Dir(dir)
+		info, err = os.Stat(dir)
+	}
 	if err != nil {
 		return false
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	return ok && int(stat.Uid) == uid
+	if !ok {
+		return false
+	}
+	const writeAndSearch = 0o3
+	mode := info.Mode().Perm()
+	switch gid := int(stat.Gid); {
+	case int(stat.Uid) == p.uid:
+		mode >>= 6
+	case gid == p.gid || slices.Contains(p.groups, gid):
+		mode >>= 3
+	}
+	return mode&writeAndSearch == writeAndSearch
+}
+
+// rootHome returns HOME when it is the home directory of root, which the
+// restart replaces, or "". A HOME that the caller chose is kept.
+func rootHome() string {
+	home := os.Getenv("HOME")
+	if account, err := user.LookupId("0"); err != nil || home != account.HomeDir {
+		return ""
+	}
+	return home
+}
+
+func isBelow(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && filepath.IsLocal(rel)
 }
 
 // restartAs replaces this process with the same command run as identity. It
@@ -199,16 +258,24 @@ func restartAs(identity processIdentity) error {
 	return nil
 }
 
-// userEnviron returns env with the variables that name the user and the home
-// directory set for uid, when uid has a passwd entry.
+// userEnviron returns env with the variables that name the user set for uid,
+// when uid has a passwd entry, and with its home directory in place of root's.
 func userEnviron(env []string, uid int) []string {
 	account, err := user.LookupId(strconv.Itoa(uid))
 	if err != nil {
 		return env
 	}
+	values := map[string]string{"USER": account.Username, "LOGNAME": account.Username}
+	if rootHome() != "" {
+		values["HOME"] = account.HomeDir
+	}
 	env = slices.DeleteFunc(slices.Clone(env), func(entry string) bool {
 		key, _, _ := strings.Cut(entry, "=")
-		return key == "HOME" || key == "USER" || key == "LOGNAME"
+		_, replaced := values[key]
+		return replaced
 	})
-	return append(env, "HOME="+account.HomeDir, "USER="+account.Username, "LOGNAME="+account.Username)
+	for key, value := range values {
+		env = append(env, key+"="+value)
+	}
+	return env
 }

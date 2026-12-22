@@ -129,9 +129,10 @@ root even though the entrypoint runs Dagu as `PUID`. A `dagu` command such as
 service in the container, so the service can write to the files the command
 creates. The steps of `dagu start` then run as that user too.
 
-The command stays root when the service runs as root, when the service does
-not own the data directory, or when no service runs in the container. `dagu
-upgrade` always stays root. To keep one command root, set `PUID=0` for it:
+The command stays root when the service runs as root, when the service cannot
+write to the data directory, or when no service runs in the container. It also
+does when the data directory is in root's home directory or the config file is
+a pipe. `dagu upgrade` always stays root. To keep one command root, set `PUID=0` for it:
 `docker exec -e PUID=0 <container> dagu ...`.
 
 Other commands, such as a shell that writes a DAG file, still run as root.
