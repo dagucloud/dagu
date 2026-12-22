@@ -14,14 +14,15 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
 )
 
-// The variables that give a step its aws identity (Spec 116), as the AWS SDKs
-// name them.
+// The variables of an aws identity (Spec 116) and of the endpoints, as the AWS
+// SDKs name them.
 const (
 	envTokenFile       = "AWS_WEB_IDENTITY_TOKEN_FILE" //nolint:gosec // the name of a variable
 	envRoleARN         = "AWS_ROLE_ARN"
@@ -42,34 +43,43 @@ const stsTimeout = 30 * time.Second
 
 // webIdentity is the aws identity of a step.
 type webIdentity struct {
-	// tokenFile holds the identity's token. Dagu replaces its content while the
-	// step runs.
-	tokenFile   string
+	tokenFile   tokenFile
 	roleARN     string
 	sessionName string
-	// region is the region that the identity sets, or empty.
+	// region is that of the identity, or else of the step's own environment, or
+	// empty.
 	region string
 	// stsEndpoint replaces the STS endpoint of the region, or is empty.
 	stsEndpoint string
 }
 
 // stepWebIdentity returns the aws identity of step, or nil when it has none.
-// A step that has one but did not get its variables fails, so that the
-// credentials of the Dagu process never take the place of the identity.
+// The token and the role are those that the run made for the step. A step that
+// has the identity but got none of them fails: the same variables from anywhere
+// else can hold an identity of the Dagu process, such as the role of a
+// Kubernetes service account.
 func stepWebIdentity(ctx context.Context, step ir.Step) (*webIdentity, error) {
 	env := runtimepkg.GetEnv(ctx)
 	hasAWS, err := namesAWS(ctx, env.Connections, env.DAG.IdentitiesOf(step))
 	if err != nil || !hasAWS {
 		return nil, err
 	}
+	var given map[string]string
+	if env.Identity != nil {
+		given = env.Identity.Env
+	}
 	identity := &webIdentity{
-		tokenFile:   identityVariable(env.Scope, envTokenFile),
-		roleARN:     identityVariable(env.Scope, envRoleARN),
-		sessionName: identityVariable(env.Scope, envRoleSessionName),
-		region:      identityVariable(env.Scope, envRegion),
+		tokenFile:   tokenFile(given[envTokenFile]),
+		roleARN:     given[envRoleARN],
+		sessionName: given[envRoleSessionName],
 	}
 	if identity.tokenFile == "" || identity.roleARN == "" {
 		return nil, fmt.Errorf("the step has an aws identity, but got no %s and %s for it", envTokenFile, envRoleARN)
+	}
+	// The scope has the identity's region in place of one that the DAG sets.
+	// That of the Dagu process is for the process's own account.
+	if region, ok := env.Scope.GetEntry(envRegion); ok && region.Source != cmnvalue.EnvSourceOS {
+		identity.region = region.Value
 	}
 	// As in a run step, the endpoint can also come from the Dagu process.
 	stsEndpoint, _ := env.Scope.Get(envSTSEndpoint)
@@ -102,15 +112,12 @@ func namesAWS(ctx context.Context, conns runtimepkg.Connections, identities []ir
 	return false, nil
 }
 
-// identityVariable returns the variable key of the step's environment. A
-// variable of the Dagu process does not count: it can hold an identity of the
-// process, such as the role of a Kubernetes service account.
-func identityVariable(scope *cmnvalue.EnvScope, key string) string {
-	entry, ok := scope.GetEntry(key)
-	if !ok || entry.Source == cmnvalue.EnvSourceOS {
-		return ""
-	}
-	return entry.Value
+// tokenFile is the path of a token file, which Dagu replaces while the step
+// runs.
+type tokenFile string
+
+func (f tokenFile) GetIdentityToken() ([]byte, error) {
+	return fileutil.ReadFile(string(f))
 }
 
 // credentials returns a provider of credentials of the identity's role. It
@@ -124,6 +131,6 @@ func (i *webIdentity) credentials(region string) aws.CredentialsProvider {
 	if i.stsEndpoint != "" {
 		options.BaseEndpoint = aws.String(i.stsEndpoint)
 	}
-	return stscreds.NewWebIdentityRoleProvider(sts.New(options), i.roleARN, stscreds.IdentityTokenFile(i.tokenFile),
+	return stscreds.NewWebIdentityRoleProvider(sts.New(options), i.roleARN, i.tokenFile,
 		func(o *stscreds.WebIdentityRoleOptions) { o.RoleSessionName = i.sessionName })
 }

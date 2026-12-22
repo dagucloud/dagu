@@ -86,12 +86,13 @@ func (c providerConnections) Connection(_ context.Context, name string) (*connec
 type identityUpload struct {
 	// dag holds the identities that the step inherits, and step its own.
 	dag, step []ir.Identity
-	// env are the variables that the step gets for its identity.
-	env    map[string]string
-	config map[string]any
+	// identity are the variables that the step gets for its identity, or nil
+	// when it gets none. env are those of its own.
+	identity, env map[string]string
+	config        map[string]any
 }
 
-// newExecutor builds the step's executor, whose S3 endpoint is that of fake.
+// newExecutor builds the step's executor, whose endpoints are those of fake.
 func (u identityUpload) newExecutor(t *testing.T, fake *fakeAWS) (*executorImpl, error) {
 	t.Helper()
 	workDir := t.TempDir()
@@ -110,7 +111,12 @@ func (u identityUpload) newExecutor(t *testing.T, fake *fakeAWS) (*executorImpl,
 		providers: map[string]connection.Provider{"backup-s3": connection.ProviderAWS, "warehouse": connection.ProviderGCP},
 	}))
 	env := runtimepkg.NewEnv(ctx, step)
-	env.Scope = env.Scope.WithEntries(u.env, cmnvalue.EnvSourceStepEnv)
+	env.Scope = env.Scope.WithEntries(u.env, cmnvalue.EnvSourceStepEnv).
+		WithEntries(u.identity, cmnvalue.EnvSourceStepEnv).
+		WithEntry("AWS_ENDPOINT_URL_STS", fake.url, cmnvalue.EnvSourceStepEnv)
+	if u.identity != nil {
+		env.Identity = &runtimepkg.StepIdentity{Env: u.identity}
+	}
 	exec, err := newExecutor(runtimepkg.WithEnv(ctx, env), step)
 	if err != nil {
 		return nil, err
@@ -134,12 +140,11 @@ func writeToken(t *testing.T, token string) string {
 }
 
 // identityEnv returns the variables that a step gets for an aws identity.
-func identityEnv(tokenFile string, fake *fakeAWS) map[string]string {
+func identityEnv(tokenFile string) map[string]string {
 	return map[string]string{
 		"AWS_WEB_IDENTITY_TOKEN_FILE": tokenFile,
 		"AWS_ROLE_ARN":                testRoleARN,
 		"AWS_ROLE_SESSION_NAME":       testSessionName,
-		"AWS_ENDPOINT_URL_STS":        fake.url,
 	}
 }
 
@@ -180,7 +185,7 @@ func TestIdentity_UsesRole(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := newFakeAWS(t)
-			tc.upload.env = identityEnv(writeToken(t, "step-token"), fake)
+			tc.upload.identity = identityEnv(writeToken(t, "step-token"))
 			exec, err := tc.upload.newExecutor(t, fake)
 			require.NoError(t, err)
 			require.NoError(t, exec.Run(t.Context()))
@@ -205,7 +210,7 @@ func TestIdentity_ReadsRefreshedToken(t *testing.T) {
 	fake := newFakeAWS(t)
 	fake.lifetime = roleExpiryWindow - time.Minute
 	tokenFile := writeToken(t, "first")
-	exec, err := identityUpload{dag: awsIdentity(), env: identityEnv(tokenFile, fake)}.newExecutor(t, fake)
+	exec, err := identityUpload{dag: awsIdentity(), identity: identityEnv(tokenFile)}.newExecutor(t, fake)
 	require.NoError(t, err)
 	require.NoError(t, exec.Run(t.Context()))
 	require.NoError(t, os.WriteFile(tokenFile, []byte("second"), 0o600))
@@ -232,9 +237,9 @@ func TestIdentity_Region(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := newFakeAWS(t)
-			upload := identityUpload{dag: awsIdentity(), env: identityEnv(writeToken(t, "step-token"), fake), config: map[string]any{"region": tc.config}}
+			upload := identityUpload{dag: awsIdentity(), identity: identityEnv(writeToken(t, "step-token")), config: map[string]any{"region": tc.config}}
 			if tc.identity != "" {
-				upload.env["AWS_REGION"] = tc.identity
+				upload.identity["AWS_REGION"] = tc.identity
 			}
 			exec, err := upload.newExecutor(t, fake)
 			require.NoError(t, err)
@@ -265,21 +270,27 @@ func TestIdentity_None(t *testing.T) {
 }
 
 // A step whose aws identity gave it no token fails before any request, and
-// never falls back to the credentials of the Dagu process.
+// never falls back to the credentials of the Dagu process, nor to a web
+// identity of that process that the DAG forwards in its env.
 func TestIdentity_FailsWithoutToken(t *testing.T) {
 	setProcessCredentials(t)
+	forwarded := map[string]string{
+		"AWS_WEB_IDENTITY_TOKEN_FILE": os.Getenv("AWS_WEB_IDENTITY_TOKEN_FILE"),
+		"AWS_ROLE_ARN":                os.Getenv("AWS_ROLE_ARN"),
+	}
 
 	for name, tc := range map[string]struct {
-		identities []ir.Identity
-		want       string
+		upload identityUpload
+		want   string
 	}{
-		"inline":             {awsIdentity(), "AWS_WEB_IDENTITY_TOKEN_FILE"},
-		"connection":         {[]ir.Identity{{Connection: "backup-s3"}}, "AWS_WEB_IDENTITY_TOKEN_FILE"},
-		"unknown connection": {[]ir.Identity{{Connection: "absent"}}, "absent"},
+		"inline":             {identityUpload{step: awsIdentity()}, "AWS_WEB_IDENTITY_TOKEN_FILE"},
+		"connection":         {identityUpload{step: []ir.Identity{{Connection: "backup-s3"}}}, "AWS_WEB_IDENTITY_TOKEN_FILE"},
+		"unknown connection": {identityUpload{step: []ir.Identity{{Connection: "absent"}}}, "absent"},
+		"forwarded":          {identityUpload{step: awsIdentity(), env: forwarded}, "AWS_WEB_IDENTITY_TOKEN_FILE"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := newFakeAWS(t)
-			_, err := identityUpload{step: tc.identities}.newExecutor(t, fake)
+			_, err := tc.upload.newExecutor(t, fake)
 			require.ErrorContains(t, err, tc.want)
 			assert.Empty(t, fake.uploads)
 		})
