@@ -63,6 +63,27 @@ func TestTestNodeConnection(t *testing.T) {
 		assert.Contains(t, *result.Message, "credentials accepted")
 	})
 
+	t.Run("TrailingSlashInBaseURL", func(t *testing.T) {
+		t.Parallel()
+
+		// Like the API router, this remote does not serve a doubled slash.
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/v1/dags" {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(srv.Close)
+
+		result := testNodeConnection(context.Background(), &remotenode.RemoteNode{
+			APIBaseURL: srv.URL + "/api/v1/",
+			AuthType:   remotenode.AuthTypeNone,
+		})
+
+		assert.True(t, result.Success)
+	})
+
 	// The regression: probing /health passed a node whose every real request 401s.
 	t.Run("RejectedTokenFails", func(t *testing.T) {
 		t.Parallel()

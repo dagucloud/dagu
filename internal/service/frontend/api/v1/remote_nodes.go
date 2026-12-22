@@ -320,7 +320,7 @@ func testNodeConnection(ctx context.Context, node *remotenode.RemoteNode) api.Te
 		},
 	}
 
-	probeURL := fmt.Sprintf("%s/dags?limit=1", node.APIBaseURL)
+	probeURL := strings.TrimRight(node.APIBaseURL, "/") + "/dags?limit=1"
 
 	status, err := probeRemoteNode(ctx, client, probeURL, node)
 	if err != nil {
