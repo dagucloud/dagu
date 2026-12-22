@@ -105,6 +105,9 @@ type dag struct {
 	// handlerOnRaw preserves raw handler maps so explicit zero-value call-site
 	// overrides remain distinguishable from omission during build.
 	handlerOnRaw map[string]map[string]any
+	// handlerOnAnyCase is the raw handler_on, whatever the letter case of its
+	// key and of the names in it.
+	handlerOnAnyCase map[string]any
 	// defaultsRaw preserves the authored defaults map so explicit zero/empty
 	// DAG-local overrides can replace inherited base defaults during merge.
 	defaultsRaw map[string]any
@@ -1435,7 +1438,7 @@ func (s *dagBuildState) buildHandlersAndSteps(defs *defaults) {
 		}
 	} else {
 		s.ownHandlers = handlerOn
-		composed, err := composeHandlerOn(s.result.HandlerOn, handlerOn, s.spec.rawHandler)
+		composed, err := composeHandlerOn(s.result.HandlerOn, handlerOn, s.spec.handlerBringsCommand)
 		if err != nil {
 			s.errs = append(s.errs, ir.NewValidationError("handlers", nil, err))
 		} else {
@@ -4232,8 +4235,8 @@ func composeSteps(inherited, current []ir.Step) []ir.Step {
 }
 
 // composeHandlerOn merges the handlers of a DAG over those of its base config.
-// raw returns a handler as the DAG writes it.
-func composeHandlerOn(inherited, current ir.HandlerOn, raw func(ir.HandlerType) map[string]any) (ir.HandlerOn, error) {
+// hasCommand reports whether the DAG says what a handler runs.
+func composeHandlerOn(inherited, current ir.HandlerOn, hasCommand func(ir.HandlerType) bool) (ir.HandlerOn, error) {
 	dest := &ir.DAG{
 		HandlerOn: cloneHandlerOn(inherited),
 	}
@@ -4263,7 +4266,7 @@ func composeHandlerOn(inherited, current ir.HandlerOn, raw func(ir.HandlerType) 
 		}
 		// An identity, false included, stays with the command it was written
 		// for.
-		if authored.Identities != nil || bringsCommand(raw(handler.name)) {
+		if authored.Identities != nil || hasCommand(handler.name) {
 			effective.Identities = authored.Identities
 		}
 		// A handler of another action, agent.run included, which compiles
