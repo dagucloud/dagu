@@ -311,17 +311,37 @@ func firstField(fields []connectionField, name string) *connectionField {
 	return &fields[i]
 }
 
-// connectionFields returns the fields of dag that name a connection: those
-// of its steps, foreach bodies, and handlers in editor order, then its
-// secrets, then its mail accounts by address, then its smtp. A mail account
-// is named by its key in doc, the DAG's first YAML document, when doc has
-// it, since the spec lowercases the address. With inherit, an attempt of a
-// CLI that names no connection names llm.connection.
+// connectionFields returns the fields of dag that name a connection: its
+// identity, then those of its steps, foreach bodies, and handlers in editor
+// order, then its secrets, then its mail accounts by address, then its smtp.
+// A mail account is named by its key in doc, the DAG's first YAML document,
+// when doc has it, since the spec lowercases the address. With inherit, an
+// attempt of a CLI that names no connection names llm.connection.
 func connectionFields(dag *ir.DAG, doc map[string]any, inherit bool) []connectionField {
 	keys := mailAccountKeys(doc)
 	var fields []connectionField
+	addIdentities := func(identities []ir.Identity, node map[string]any, owner connectionField) {
+		for _, identity := range identities {
+			if identity.Connection == "" {
+				continue
+			}
+			field := owner
+			field.ref = ir.ConnectionRef{Name: identity.Connection}
+			field.consumer = connection.ConsumerIdentity
+			// A list names the connection in one of its entries.
+			entries, _ := node["identity"].([]any)
+			if i := slices.Index(entries, any(identity.Connection)); i >= 0 {
+				field.fieldPath += fmt.Sprintf("[%d]", i)
+			}
+			fields = append(fields, field)
+		}
+	}
+	addIdentities(dag.Identities, doc, connectionField{label: "identity", fieldPath: "identity"})
 	var visit func(step *ir.Step, stepPath, path string)
 	visit = func(step *ir.Step, stepPath, path string) {
+		addIdentities(step.Identities, docStep(doc, path), connectionField{
+			label: fmt.Sprintf("step %q", step.Name), stepName: step.Name, stepPath: stepPath, fieldPath: path + ".identity",
+		})
 		if consumer, ref, ok := spec.StepConnection(*step); ok {
 			fields = append(fields, connectionField{
 				ref: ref, consumer: consumer, label: fmt.Sprintf("step %q", step.Name),
@@ -366,6 +386,12 @@ func connectionFields(dag *ir.DAG, doc map[string]any, inherit bool) []connectio
 			fields = append(fields, connectionField{
 				ref: ir.ConnectionRef{Name: sec.Key}, consumer: spec.ConnectionConsumerSecret,
 				label: fmt.Sprintf("secret %q", sec.Name), fieldPath: fmt.Sprintf("secrets[%d].key", i),
+			})
+		}
+		if sec.Identity != "" && sec.Identity != secretref.IdentityNone {
+			fields = append(fields, connectionField{
+				ref: ir.ConnectionRef{Name: sec.Identity}, consumer: connection.ConsumerIdentity,
+				label: fmt.Sprintf("secret %q", sec.Name), fieldPath: fmt.Sprintf("secrets[%d].options.identity", i),
 			})
 		}
 	}
