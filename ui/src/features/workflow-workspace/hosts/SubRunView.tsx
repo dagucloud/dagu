@@ -8,11 +8,15 @@ import {
   ChevronUp,
   FileCode,
   GanttChart,
+  GitBranch,
+  History,
   Info,
   Link2,
   ListChecks,
+  Maximize2,
   MessageSquare,
   Network,
+  Package,
   ScrollText,
   X,
 } from 'lucide-react';
@@ -29,7 +33,12 @@ import { NodeStatus, Stream, type components } from '@/api/v1/schema';
 import { CopyButton } from '@/components/ui/copy-button';
 import { IconButton } from '@/components/ui/icon-button';
 import StatusChip from '@/components/ui/status-chip';
-import { StatusDot } from '@/components/ui/status-dot';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { StepDetails } from '@/features/dags/components/step-details/StepDetails';
+import { StepFactsLine } from '../step/StepFactsLine';
+import { StepHistory } from '../history/StepHistory';
+import { stepHistory } from '../history/stepHistoryModel';
 import { TabStrip, tabStripTabId } from '@/components/ui/tab-strip';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { RunMetaLine } from '@/features/dag-runs/components/common/RunMetaLine';
@@ -47,7 +56,7 @@ import { useOpenSubRun } from '@/features/dags/components/common/SubRunStackModa
 import ExecutionLog from '@/features/dags/components/dag-execution/ExecutionLog';
 import StepLog from '@/features/dags/components/dag-execution/StepLog';
 import { runViewFacts } from '@/features/dags/lib/runViewTabs';
-import { buildRunOverlay } from '@/features/visual-editor/run/runOverlay';
+import { useCanvasOverlay } from '@/features/visual-editor/run/useRunOverlay';
 import { useI18n } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import type { ApiNode } from '../contracts';
@@ -56,7 +65,7 @@ import { WorkspaceDataContext } from '../data/context';
 import { hasNodeRuns, nodesByStep } from '../data/runFacts';
 import { RunTimelineWithOpener } from '../dock/tabs/runTabBodies';
 import { NodeRunsPanel } from '../nodes/NodeRunsPanel';
-import { StepFacts } from '../step/StepFacts';
+import { StepFactsContent, StepRunButtons } from '../step/StepFacts';
 import {
   LogPageLink,
   runLogPageURL,
@@ -65,7 +74,11 @@ import {
 import { StepManualActions } from '../step/StepManualActions';
 import type { StepRunTarget } from '../step/StepRunView';
 import { StepSubRunStrip } from '../step/StepSubRunStrip';
-import { allSubRunsOf, useStepSubRunsOpener } from '../step/useStepRunActions';
+import {
+  allSubRunsOf,
+  useStepRunActions,
+  useStepSubRunsOpener,
+} from '../step/useStepRunActions';
 import { Z } from '../zLayers';
 
 const DetailsCanvas = lazy(
@@ -112,7 +125,7 @@ export function SubRunView({
   onChanged?(): void;
 }): ReactElement {
   const dag = useMemo(() => dagOfRun(run), [run]);
-  const overlay = useMemo(() => buildRunOverlay(run), [run]);
+  const overlay = useCanvasOverlay(run);
   // A run that waits for a person opens on the step that waits.
   const [picked, setPicked] = useState<string | null>(
     () =>
@@ -396,12 +409,11 @@ function SubRunActivity({
   );
 }
 
-type PaneTab = 'details' | 'log';
+type PaneTab = 'details' | 'log' | 'history' | 'output';
 
 /**
- * One step of the run, over the right of the graph: its facts and actions
- * (retry, status, approval) in Details, its output in Log. A step that waits
- * for a person opens on Details, any other on Log.
+ * Retry and status stay above the tabs, with facts and approval in Details
+ * and logs in Log. Only a step that waits for a person opens on Details.
  */
 function RunStepPane({
   run,
@@ -425,6 +437,8 @@ function RunStepPane({
   const fileName = usePageFile(run);
   const remoteNode = useRemoteNode();
   const idPrefix = useId();
+  const actions = useStepRunActions({ holder: run, onChanged });
+  const [showStep, setShowStep] = useState(false);
   const [tab, setTab] = useState<PaneTab>(
     node.status === NodeStatus.Waiting ? 'details' : 'log'
   );
@@ -446,22 +460,47 @@ function RunStepPane({
       )}
     >
       <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
-        <StatusDot
-          kind="step"
-          status={node.status}
-          decorative
-          className="h-2 w-2 shrink-0"
-        />
-        <div className="min-w-0 flex-1 leading-tight">
-          <h3 className="truncate text-sm font-semibold text-foreground">
-            {step}
-          </h3>
-          <p className="truncate text-[11px] text-muted-foreground">
-            {node.statusLabel}
-          </p>
-        </div>
+        <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
+          {step}
+        </h3>
         <IconButton icon={X} size="sm" label={ts('Close')} onClick={onClose} />
       </header>
+      <StepFactsLine node={node} />
+      <StepRunButtons node={node} actions={actions}>
+        {actions.can(step).subRuns && (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            onClick={(event) =>
+              actions.openSubRun(step, {
+                newTab: event.metaKey || event.ctrlKey,
+              })
+            }
+          >
+            <GitBranch aria-hidden="true" />
+            {ts('Open sub-run')}
+          </Button>
+        )}
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          onClick={() => setShowStep(true)}
+        >
+          <Maximize2 aria-hidden="true" />
+          {ts('Open step')}
+        </Button>
+      </StepRunButtons>
+      {showStep && (
+        <Dialog open onOpenChange={setShowStep}>
+          <DialogContent className="max-h-[85vh] overflow-auto">
+            <DialogTitle>{step}</DialogTitle>
+            <StepDetails step={node.step} />
+          </DialogContent>
+        </Dialog>
+      )}
+      {actions.dialogs}
       <TabStrip
         label={ts('Step')}
         idPrefix={idPrefix}
@@ -469,6 +508,8 @@ function RunStepPane({
         tabs={[
           { id: 'details', label: ts('Details'), icon: Info },
           { id: 'log', label: ts('Log'), icon: ScrollText },
+          { id: 'history', label: ts('History'), icon: History },
+          { id: 'output', label: ts('Output'), icon: Package },
         ]}
         value={tab}
         onChange={(id) => setTab(id as PaneTab)}
@@ -478,14 +519,40 @@ function RunStepPane({
         aria-labelledby={tabStripTabId(idPrefix, tab)}
         className="min-h-0 flex-1 overflow-auto"
       >
-        {tab === 'details' ? (
+        {tab === 'history' ? (
+          <StepHistory
+            step={step}
+            entries={stepHistory([run], step, Date.now())}
+            selectedId={run.dagRunId}
+            onPick={() => setTab('details')}
+            onLog={() => setTab('log')}
+          />
+        ) : tab === 'output' ? (
+          <div className="space-y-2 p-3 text-xs">
+            {/* Child runs expose declarations, not the root-only output values endpoint. */}
+            {node.step.output || node.step.outputs?.length ? (
+              <>
+                <div>{ts('Declared outputs')}</div>
+                {node.step.output && <code>{node.step.output}</code>}
+                {node.step.outputs?.map((output) => (
+                  <div key={output.name}>
+                    <code>{output.name}</code> {output.type}
+                  </div>
+                ))}
+              </>
+            ) : (
+              ts('No outputs in this run')
+            )}
+          </div>
+        ) : tab === 'details' ? (
           <div className="space-y-3 p-3">
-            <StepFacts
+            <StepFactsContent
+              externalToolbar
+              actions={actions}
               target={target}
               holder={run}
               node={node}
               onOpenLogs={openLogs}
-              onRunChanged={onChanged}
               onOpenNodes={onOpenNodes}
             />
             <StepManualActions

@@ -1955,6 +1955,14 @@ export const baseGerman = {
   'Retry loading more': 'Mehr laden erneut versuchen',
   'Retry queue': 'Warteschlange erneut versuchen',
   'Retry request accepted': 'Wiederholungsanfrage angenommen',
+  'Keep running': 'Laufen weiter',
+  'Keep unchanged': 'Unverändert lassen',
+  'Retry downstream': 'Nachfolgende Schritte wiederholen',
+  'Blocked steps can start once their dependencies are satisfied.':
+    'Blockierte Schritte können starten, sobald ihre Abhängigkeiten erfüllt sind.',
+  'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.':
+    'Während des Laufs kann nur der fehlgeschlagene Schritt wiederholt werden. Vorbedingungen gelten weiterhin. Externe Auswirkungen werden nicht rückgängig gemacht.',
+  'Recheck dependencies': 'Abhängigkeiten erneut prüfen',
   'Retry scope': 'Umfang der Wiederholung',
   'Retry selected': 'Gewählte wiederholen',
   'Retry step': 'Schritt wiederholen',

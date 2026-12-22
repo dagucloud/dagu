@@ -642,13 +642,17 @@ func (r *Runner) persistAgent(ctx context.Context, node *Node, state *agentloop.
 // A failed persist is logged and does not alter the run outcome: the terminal
 // status write at the end of the run is the one that decides that.
 func (r *Runner) report(ctx context.Context, progressCh chan ProgressUpdate, node *Node) {
+	reportProgress(ctx, progressCh, ProgressUpdate{Node: node})
+}
+
+func reportProgress(ctx context.Context, progressCh chan ProgressUpdate, update ProgressUpdate) {
 	if progressCh == nil {
 		return
 	}
-	ack := make(chan error, 1)
-	progressCh <- ProgressUpdate{Node: node, ack: ack}
+	update.ack = make(chan error, 1)
+	progressCh <- update
 	select {
-	case err := <-ack:
+	case err := <-update.ack:
 		if err != nil {
 			logger.Error(ctx, "Failed to persist node status", tag.Error(err))
 		}

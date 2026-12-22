@@ -9,7 +9,31 @@ import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import type { RunOverlayResult } from '../contracts';
 import type { AgentRunInfo } from '../canvas/types';
 import { buildAgentRunInfo } from './agentRun';
-import { buildRunOverlay } from './runOverlay';
+import { getSubRunQueryContext } from '@/features/dags/components/visualization/timelineItems';
+import type { ApiDAGRunDetails } from '../contracts';
+import { buildRunOverlay, runningParallelCall } from './runOverlay';
+
+// Subscribe to the timeline's shared sub-run list without adding a polling timer.
+export function useCanvasOverlay(details?: ApiDAGRunDetails) {
+  const remoteNode = useRemoteNode();
+  const target = details?.nodes?.some(runningParallelCall)
+    ? getSubRunQueryContext(details)
+    : null;
+  const { data } = useQuery(
+    '/dag-runs/{name}/{dagRunId}/sub-dag-runs',
+    target
+      ? {
+          params: {
+            path: { name: target.rootDagName, dagRunId: target.rootDagRunId },
+            query: { remoteNode, parentSubDAGRunId: target.parentSubDAGRunId },
+          },
+        }
+      : null,
+    { refreshInterval: 0 }
+  );
+  const children = target ? data?.subRuns : undefined;
+  return useMemo(() => buildRunOverlay(details, children), [details, children]);
+}
 
 /** The overlay of a run, with the agent facts of an agent DAG run. */
 export interface RunOverlayWithAgent extends RunOverlayResult {
@@ -75,7 +99,7 @@ export function useRunOverlay({
     live.dagRunId === sseRunId &&
     !sse.shouldUseFallback;
   const details = useLive ? live : queried;
-  const overlay = useMemo(() => buildRunOverlay(details), [details]);
+  const overlay = useCanvasOverlay(details);
   const agent = useMemo(() => buildAgentRunInfo(details), [details]);
 
   if (!enabled) return NO_RUN;

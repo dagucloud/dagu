@@ -122,8 +122,10 @@ function nodeRows(node: CanvasNode, gates: ContextMenuGates): ContextMenuRow[] {
       rows.push(row('openSubRun', 'Open sub-run', 'open'));
     }
     if (!isAgent && !isHandler) {
-      if (run.canRetry(name)) {
-        rows.push(row('retryStep', 'Retry step', 'run'));
+      const retry = run.canRetry(name);
+      const reason = retry ? undefined : run.retryDisabledReason?.(name);
+      if (retry || reason) {
+        rows.push(row('retryStep', 'Retry step', 'run', { reason }));
       }
       if (run.canSetStatus(name)) {
         rows.push(row('setStatus', 'Change status', 'run'));

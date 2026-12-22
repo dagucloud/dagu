@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
@@ -1514,6 +1516,80 @@ func TestManagerStopAttemptLeavesOtherAttempt(t *testing.T) {
 	aborting, err := earlier.IsAborting(ctx)
 	require.NoError(t, err)
 	require.False(t, aborting)
+}
+
+func TestAttemptRetryGrant(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = t.TempDir()
+	// Windows CI's shared TEMP grants write access to the Users group.
+	require.NoError(t, fileutil.RestrictToOwner(cfg.Paths.DataDir))
+	now := time.Now()
+	mgr := runtime.NewManager(nil, nil, cfg, runtime.WithManagerClock(func() time.Time { return now }))
+	req := runtime.StepRetryRequest{Run: ir.NewDAGRunRef("test", "run"), AttemptID: "attempt", StepName: "B", FailureID: "one"}
+	sent := make(chan string, 1)
+	resume := make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
+	stop := startSocketServer(t, t.Context(), mgr.SocketAddr(req.Run), func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		sent <- string(body)
+		<-resume
+		w.WriteHeader(http.StatusAccepted)
+	})
+	defer stop()
+	defer release()
+	reply := make(chan error, 1)
+	go func() { reply <- mgr.RetryFailedStep(t.Context(), req) }()
+	var token string
+	select {
+	case token = <-sent:
+	case err := <-reply:
+		t.Fatalf("request did not reach the socket: %v", err)
+	}
+	got, err := mgr.VerifyStepRetry(token, req.Run)
+	require.NoError(t, err)
+	require.Equal(t, req, got)
+	dir := filepath.Join(cfg.Paths.DataDir, "auth", "step-retry")
+	require.NoError(t, fileutil.CheckPrivate(dir))
+	// A matching digest in an inherited Windows DACL or a shared Unix
+	// directory must not be trusted, even before the first legitimate grant.
+	saved := dir + "-private"
+	require.NoError(t, fileutil.Rename(dir, saved))
+	require.NoError(t, os.Mkdir(dir, 0750))
+	require.NoError(t, os.Chmod(dir, 0750))
+	entries, err := fileutil.ReadDir(saved)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.NoError(t, os.Mkdir(filepath.Join(dir, entries[0].Name()), 0700))
+	_, err = mgr.VerifyStepRetry(token, req.Run)
+	require.ErrorIs(t, err, sock.ErrRejected)
+	require.ErrorIs(t, mgr.RetryFailedStep(t.Context(), req), sock.ErrRejected)
+	require.Empty(t, sent)
+	require.NoError(t, fileutil.RemoveAll(dir))
+	require.NoError(t, fileutil.Rename(saved, dir))
+	// Valid JSON with the same fields but no matching frontend grant.
+	_, err = mgr.VerifyStepRetry(token+" ", req.Run)
+	require.ErrorIs(t, err, sock.ErrRejected)
+	other := runtime.NewManager(nil, nil, cfg, runtime.WithManagerNamespace("other"))
+	_, err = other.VerifyStepRetry(token, req.Run)
+	require.ErrorIs(t, err, sock.ErrRejected)
+	now = now.Add(time.Minute)
+	_, err = mgr.VerifyStepRetry(token, req.Run)
+	require.ErrorIs(t, err, sock.ErrRejected)
+	now = now.Add(-time.Minute)
+	release()
+	require.NoError(t, <-reply)
+	_, err = mgr.VerifyStepRetry(token, req.Run)
+	require.ErrorIs(t, err, sock.ErrRejected)
+
+	// Access to the socket and data directory alone cannot stand in for
+	// permission to publish a grant under the frontend's auth directory.
+	require.NoError(t, fileutil.Remove(dir))
+	require.NoError(t, os.WriteFile(filepath.Join(cfg.Paths.DataDir, "auth", "step-retry"), nil, 0600))
+	require.ErrorIs(t, mgr.RetryFailedStep(t.Context(), req), sock.ErrRejected)
+	require.Empty(t, sent)
 }
 
 // While the named attempt is the run's latest, StopAttempt reaches the run's

@@ -43,27 +43,30 @@ const (
 	executeErrorResourceUnavailable = "resource_unavailable"
 	executeErrorInternal            = "internal_error"
 
-	executeFieldAction             = "action"
-	executeFieldTargetType         = "targetType"
-	executeFieldName               = "name"
-	executeFieldSpec               = "spec"
-	executeFieldDAGRunID           = "dagRunId"
-	executeFieldParams             = "params"
-	executeFieldQueue              = "queue"
-	executeFieldSingleton          = "singleton"
-	executeFieldNoReuse            = "noReuse"
-	executeFieldScheduleTime       = "scheduleTime"
-	executeFieldProfile            = "profile"
-	executeFieldLabels             = "labels"
-	executeFieldTargetNodes        = "targetNodes"
-	executeFieldStepName           = "stepName"
-	executeFieldIncludeDownstream  = "includeDownstream"
-	executeFieldWait               = "wait"
-	executeFieldWaitTimeoutSeconds = "waitTimeoutSeconds"
-	executeFieldSubDAGRunID        = "subDAGRunId"
-	executeFieldInputs             = "inputs"
-	executeFieldReason             = "reason"
-	executeFieldAttemptID          = "attemptId"
+	executeFieldAction              = "action"
+	executeFieldTargetType          = "targetType"
+	executeFieldName                = "name"
+	executeFieldSpec                = "spec"
+	executeFieldDAGRunID            = "dagRunId"
+	executeFieldParams              = "params"
+	executeFieldQueue               = "queue"
+	executeFieldSingleton           = "singleton"
+	executeFieldNoReuse             = "noReuse"
+	executeFieldScheduleTime        = "scheduleTime"
+	executeFieldProfile             = "profile"
+	executeFieldLabels              = "labels"
+	executeFieldTargetNodes         = "targetNodes"
+	executeFieldStepName            = "stepName"
+	executeFieldIncludeDownstream   = "includeDownstream"
+	executeFieldWait                = "wait"
+	executeFieldWaitTimeoutSeconds  = "waitTimeoutSeconds"
+	executeFieldSubDAGRunID         = "subDAGRunId"
+	executeFieldInputs              = "inputs"
+	executeFieldReason              = "reason"
+	executeFieldAttemptID           = "attemptId"
+	executeFieldFailureID           = "failureId"
+	executeFieldParentStep          = "parentStep"
+	executeFieldBypassPreconditions = "bypassPreconditions"
 
 	executeWaitDefaultTimeoutSeconds = 60
 	executeWaitMaxTimeoutSeconds     = 300
@@ -91,9 +94,12 @@ type executeInput struct {
 	SubDAGRunID        string
 	// Inputs keeps the raw JSON object so human-task input reaches the
 	// human-task parser with its exact encoding.
-	Inputs    json.RawMessage
-	Reason    string
-	AttemptID string
+	Inputs              json.RawMessage
+	Reason              string
+	AttemptID           string
+	FailureID           string
+	ParentStep          string
+	BypassPreconditions bool
 	// Backfill holds the fields of the backfill actions.
 	Backfill backfillInput
 	// AddWorker holds the fields of the add_worker action.
@@ -186,7 +192,19 @@ func executeToolInputSchema() json.RawMessage {
 			},
 			"attemptId": {
 				"type": "string",
-				"description": "For approve, reject, and push_back: the attemptId from the dagu_read run details the decision is based on. The decision is refused with conflict when the run has moved to another attempt since that read."
+				"description": "For retry while the root is running, the running local root attemptId from dagu_read, paired with failureId and stepName. For approve, reject, and push_back, the attemptId of the run being decided."
+			},
+			"failureId": {
+				"type": "string",
+				"description": "For retry while the root is running. Use the failed root command's failureId, or the finished child's attemptId from dagu_read target=run with subRunId. Cannot be combined with dryRun."
+			},
+			"parentStep": {
+				"type": "string",
+				"description": "For retry of a child step under a running root, the running parallel step directly in the root. Requires subDAGRunId."
+			},
+			"bypassPreconditions": {
+				"type": "boolean",
+				"description": "For retry under a running parallel step. Skip the target step's preconditions."
 			},
 			"wait": {
 				"type": "boolean",
@@ -377,6 +395,9 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 			if err == nil {
 				dagRunID = retryPlan[0].DAGRunID
 			}
+		} else if input.AttemptID != "" {
+			dagRunID = input.DAGRunID
+			_, err = svc.apiIn(ctx).RetryAttempt(ctx, retryAttemptRequest(input))
 		} else {
 			dagRunID, err = svc.retryDAGRun(ctx, input)
 		}
@@ -424,6 +445,11 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 	}
 	if decision {
 		message = stepDecisionMessage(input)
+	}
+	if input.Action == executeActionRetry && input.AttemptID != "" {
+		output["accepted"] = true
+		output["attemptId"] = input.AttemptID
+		message = "Retry accepted. Read the run to check the execution outcome."
 	}
 	if input.Name != "" && dagRunID != "" {
 		run := input.ref().scopeURI(runURI(input.Name, dagRunID))
@@ -586,6 +612,10 @@ func parseExecuteToolInput(raw json.RawMessage, namespaces bool) (executeInput, 
 	for _, field := range keys {
 		value := fields[field]
 		if string(value) == "null" {
+			switch field {
+			case executeFieldAttemptID, executeFieldFailureID, executeFieldParentStep, executeFieldBypassPreconditions:
+				return executeInput{}, executeInputError("Field "+field+" cannot be null.", field)
+			}
 			continue
 		}
 		provided[field] = true
@@ -649,6 +679,12 @@ func parseExecuteToolInput(raw json.RawMessage, namespaces bool) (executeInput, 
 			input.Reason, parseErr = executeStringField(field, value)
 		case executeFieldAttemptID:
 			input.AttemptID, parseErr = executeStringField(field, value)
+		case executeFieldFailureID:
+			input.FailureID, parseErr = executeStringField(field, value)
+		case executeFieldParentStep:
+			input.ParentStep, parseErr = executeStringField(field, value)
+		case executeFieldBypassPreconditions:
+			input.BypassPreconditions, parseErr = executeBoolField(field, value)
 		case fieldNamespace:
 			if !namespaces {
 				parseErr = unknownFieldError(field)
@@ -721,6 +757,28 @@ func executeParamsField(value json.RawMessage) (string, *executeToolError) {
 		return "", executeInputError("Field params could not be encoded as JSON.", executeFieldParams)
 	}
 	return string(encoded), nil
+}
+
+// Validate by field presence: even an incomplete attempt request must never launch
+// an ordinary retry if the run has since finished.
+func validateAttemptRetry(input *executeInput, provided map[string]bool) *executeToolError {
+	switch {
+	case input.Action != executeActionRetry:
+		return executeInputError("Attempt retry fields require action=retry.", executeFieldAction)
+	case input.AttemptID == "":
+		return executeInputError("Retry on a running attempt requires the root attemptId.", executeFieldAttemptID)
+	case input.FailureID == "":
+		return executeInputError("Retry on a running attempt requires failureId.", executeFieldFailureID)
+	case input.StepName == "":
+		return executeInputError("Retry on a running attempt requires stepName.", executeFieldStepName)
+	case input.DryRun:
+		return executeInputError("Retry on a running attempt does not support dryRun.", executeFieldDryRun)
+	case input.SubDAGRunID != "" && input.ParentStep == "":
+		return executeInputError("Retry under a running parent requires parentStep.", executeFieldParentStep)
+	case input.SubDAGRunID == "" && (provided[executeFieldParentStep] || input.IncludeDownstream || provided[executeFieldBypassPreconditions]):
+		return executeInputError("Child retry options require subDAGRunId.", executeFieldSubDAGRunID)
+	}
+	return nil
 }
 
 func validateExecuteInput(input *executeInput, provided map[string]bool) *executeToolError {
@@ -840,8 +898,8 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 		switch {
 		case input.SubDAGRunID != "" && input.Action != executeActionRetry:
 			return executeInputError("The subDAGRunId field is only valid for retry, approve, reject, and push_back.", executeFieldSubDAGRunID)
-		case input.AttemptID != "":
-			return executeInputError("The attemptId field is only valid for approve, reject, and push_back.", executeFieldAttemptID)
+		case provided[executeFieldAttemptID] && input.Action != executeActionRetry:
+			return executeInputError("The attemptId field is only valid for retry, approve, reject, and push_back.", executeFieldAttemptID)
 		}
 	}
 	if provided[executeFieldInputs] && input.Action != executeActionApprove && input.Action != executeActionPushBack {
@@ -852,6 +910,12 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 	}
 	if !launchAction && input.DAGRunID == "" {
 		return executeInputError("The dagRunId field is required.", executeFieldDAGRunID)
+	}
+	if provided[executeFieldFailureID] || provided[executeFieldParentStep] || provided[executeFieldBypassPreconditions] ||
+		(input.Action == executeActionRetry && provided[executeFieldAttemptID]) {
+		if err := validateAttemptRetry(input, provided); err != nil {
+			return err
+		}
 	}
 	if decision && input.StepName == "" {
 		return executeInputError("The stepName field is required for "+input.Action+".", executeFieldStepName)

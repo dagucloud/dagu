@@ -136,6 +136,55 @@ describe('canRetryStep', () => {
     }
   });
 
+  it('excludes agent executors from a running parallel invocation', () => {
+    const run = {
+      dagRunId: 'child',
+      attemptId: 'old',
+      status: Status.Failed,
+      finishedAt: '2026-01-01',
+      rootDAGRunName: 'root',
+      rootDAGRunId: 'run',
+      parentDAGRunId: 'run',
+    };
+    const root = {
+      name: 'root',
+      dagRunId: 'run',
+      attemptId: 'a',
+      status: Status.Running,
+      nodes: [
+        {
+          status: NodeStatus.Running,
+          step: { name: 'fan', call: 'child', parallel: {} },
+          subRuns: [{ dagRunId: 'child' }],
+        },
+      ],
+    } as components['schemas']['DAGRunDetails'];
+    const p = { runDags: true, rootRunning: true, root };
+    const failed = node(NodeStatus.Failed);
+    expect(canRetryStep(run, failed, p).disabled).toBe(false);
+    failed.step.executorConfig = { type: 'agent' };
+    expect(canRetryStep(run, failed, p).disabled).toBe(true);
+  });
+
+  it('requires a failed step, an attempt and a current offer for a running root', () => {
+    const run = { status: Status.Running, attemptId: 'first' };
+    const failed = { ...node(NodeStatus.Failed), failureId: 'one' };
+    const p = { runDags: true, rootRunning: false };
+    expect(canRetryStep(run, failed, p).disabled).toBe(false);
+    expect(
+      canRetryStep(run, { ...failed, failureId: undefined }, p).disabled
+    ).toBe(true);
+    expect(
+      canRetryStep(run, { ...failed, status: NodeStatus.Success }, p).disabled
+    ).toBe(true);
+    expect(
+      canRetryStep(run, failed, { ...p, rootRunning: true }).disabled
+    ).toBe(true);
+    expect(
+      canRetryStep({ ...run, retryDisabled: true }, failed, p).disabled
+    ).toBe(true);
+  });
+
   it('disables the step retry of a run that cannot be retried', () => {
     const gate = canRetryStep(
       { status: Status.Failed, retryDisabled: true },

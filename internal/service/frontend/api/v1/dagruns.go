@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -31,6 +32,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/yamlutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
@@ -3335,6 +3337,100 @@ func deriveManualDAGRunStatus(nodes []*ir.Node, fallback ir.Status) ir.Status {
 func (a *API) SubmitRetry(ctx context.Context, request api.RetryDAGRunRequestObject) (string, error) {
 	result, err := a.retryDAGRunRequest(ctx, request, retryDAGRunOptions{})
 	return result.runID, err
+}
+
+// RetryAttempt never enters the run launch or enqueue paths.
+func (a *API) RetryAttempt(ctx context.Context, request api.RetryAttemptRequestObject) (api.RetryAttemptResponseObject, error) {
+	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
+		return nil, err
+	}
+	if err := a.requireAdmission(); err != nil {
+		return nil, err
+	}
+	body := request.Body
+	if body == nil || request.AttemptId == "" || body.FailureId == "" || body.StepName == "" || request.DagRunId == "" || request.DagRunId == "latest" {
+		return nil, &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeBadRequest, Message: "A specific run, attempt, step and failure are required"}
+	}
+	attempt, _, err := a.resolveAttemptForDAGRun(ctx, request.Name, request.DagRunId)
+	if err != nil {
+		return nil, err
+	}
+	dag, err := attempt.ReadDAG(ctx)
+	if err != nil {
+		return nil, err
+	}
+	st, err := attempt.ReadStatus(ctx)
+	if err != nil {
+		return nil, err
+	}
+	workspaceName := statusWorkspaceName(st)
+	if workspaceName == "" {
+		workspaceName = dagWorkspaceName(dag)
+	}
+	if err := a.requireExecuteForWorkspace(ctx, workspaceName); err != nil {
+		return nil, err
+	}
+	if err := rejectEphemeralRun(st, "retried"); err != nil {
+		return nil, err
+	}
+	if st.RetryDisabled {
+		return nil, retryDisabledError(queue.ErrRetryDisabled)
+	}
+	ref := ir.NewDAGRunRef(request.Name, request.DagRunId)
+	req := runtime.StepRetryRequest{Run: ref, AttemptID: request.AttemptId, StepName: body.StepName, FailureID: body.FailureId}
+	if child := body.Child; child != nil {
+		req.ParentStep = child.ParentStep
+		req.SubRunID = child.SubDAGRunId
+		req.IncludeDownstream = valueOf(child.IncludeDownstream)
+		req.BypassPreconditions = valueOf(child.BypassPreconditions)
+		req.Actor = triggerActorFromContext(ctx)
+		if req.ParentStep == "" || req.SubRunID == "" {
+			return nil, &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeBadRequest, Message: "A parallel invocation and child run are required"}
+		}
+	}
+	result := "rejected"
+	defer func() {
+		a.logAudit(context.WithoutCancel(ctx), audit.CategoryDAG, "dag_retry", map[string]any{
+			"dag_name": ref.Name, "dag_run_id": ref.ID, "attempt_id": req.AttemptID,
+			"step_name": req.StepName, "failure_id": req.FailureID, "result": result,
+			"parent_step": req.ParentStep, "sub_dag_run_id": req.SubRunID,
+			"include_downstream": req.IncludeDownstream, "bypass_preconditions": req.BypassPreconditions,
+		})
+	}()
+	if st.Status != ir.Running || !st.Parent.Zero() || dispatch.IsRemoteWorkerID(st.WorkerID) || st.DAGRun() != ref || st.AttemptID != req.AttemptID || attempt.ID() != req.AttemptID {
+		return nil, &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "This local attempt is no longer running"}
+	}
+	if req.SubRunID != "" {
+		path, runs, err := a.resolveStepRetry(ctx, ref, dag, st, req.StepName, req.SubRunID, false)
+		if err != nil {
+			return nil, err
+		}
+		if len(path.Hops) != 1 || path.RootStep() != req.ParentStep || runs[0].node.Status != ir.NodeRunning ||
+			runs[0].step.Parallel == nil || runs[0].step.Nodes != nil || runs[0].step.RepeatPolicy.RepeatMode != "" ||
+			!req.MatchesChild(runs[1].status) || humantask.ValidateRetry(runs[1].status, req.StepName) != nil {
+			return nil, &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "This parallel child retry is no longer available"}
+		}
+	}
+	if err := a.checkNewRunAfter(ctx, dag, dag, ref.ID); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// Once sent, observe the owner even if the browser disconnects. The
+	// socket bounds this single request independently of the HTTP client.
+	if err := a.dagRunMgr.RetryFailedStep(context.WithoutCancel(ctx), req); err != nil {
+		// A stale socket can refuse the connection before the owner sees
+		// the request. A broken connection after dialing is ambiguous.
+		op, isNetworkError := errors.AsType[*net.OpError](err)
+		if errors.Is(err, sock.ErrRejected) || errors.Is(err, os.ErrNotExist) || (isNetworkError && op.Op == "dial") {
+			return nil, &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "This failure is no longer available for retry. Refresh the run."}
+		}
+		result = "unconfirmed"
+		return nil, &Error{HTTPStatus: http.StatusBadGateway, Code: api.ErrorCodeBadGateway, Message: "The retry may have been accepted. Refresh the run before trying again."}
+	}
+	result = "accepted"
+	return api.RetryAttempt202Response{}, nil
 }
 
 func (a *API) RetryDAGRun(ctx context.Context, request api.RetryDAGRunRequestObject) (api.RetryDAGRunResponseObject, error) {

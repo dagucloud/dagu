@@ -15,6 +15,7 @@ export interface StepGate {
 export interface StepRetryGate extends StepGate {
   /** The retry is offered, but it cannot start now. reason tells why. */
   disabled: boolean;
+  parallelChild?: { rootAttemptId: string; parentStep: string };
 }
 
 /** Shown where a retry-disabled run offers a retry. */
@@ -58,14 +59,12 @@ export function canChangeStepStatus(
   return { ok: true };
 }
 
-/**
- * Tells whether the step table offers 'Retry step' for a step. A child run
- * cannot retry its steps while its root run is running.
- */
+type Run = components['schemas']['DAGRunDetails'];
+
 export function canRetryStep(
-  run: { status: Status; retryDisabled?: boolean } | null,
+  run: (Partial<Run> & Pick<Run, 'status'>) | null,
   node: Node,
-  p: { runDags: boolean; rootRunning: boolean }
+  p: { runDags: boolean; rootRunning: boolean; root?: Run | null }
 ): StepRetryGate {
   if (!p.runDags) {
     return {
@@ -105,6 +104,40 @@ export function canRetryStep(
     };
   }
   if (p.rootRunning) {
+    const root = p.root;
+    if (
+      root?.attemptId &&
+      !root.retryDisabled &&
+      (!root.workerId || root.workerId === 'local') &&
+      root.dagRunId === run.parentDAGRunId &&
+      root.dagRunId === run.rootDAGRunId &&
+      root.name === run.rootDAGRunName &&
+      run.attemptId &&
+      run.finishedAt &&
+      (!run.workerId || run.workerId === 'local') &&
+      (run.status === Status.Failed || run.status === Status.PartialSuccess) &&
+      node.status === NodeStatus.Failed &&
+      node.step.executorConfig?.type !== 'agent'
+    ) {
+      const parent = root.nodes.find(
+        (n) =>
+          n.status === NodeStatus.Running &&
+          n.step.parallel &&
+          n.step.call &&
+          !n.step.repeatPolicy &&
+          n.subRuns?.some((child) => child.dagRunId === run.dagRunId)
+      );
+      if (parent) {
+        return {
+          ok: true,
+          disabled: false,
+          parallelChild: {
+            rootAttemptId: root.attemptId,
+            parentStep: parent.step.name,
+          },
+        };
+      }
+    }
     return {
       ok: true,
       disabled: true,
@@ -112,6 +145,9 @@ export function canRetryStep(
     };
   }
   if (run.status === Status.Running) {
+    if (run.attemptId && node.status === NodeStatus.Failed && node.failureId) {
+      return { ok: true, disabled: false };
+    }
     return {
       ok: true,
       disabled: true,

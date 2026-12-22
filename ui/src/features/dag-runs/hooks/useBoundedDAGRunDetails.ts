@@ -25,6 +25,8 @@ type UseBoundedDAGRunDetailsOptions = {
   target: DAGRunDetailsRequestTarget | null;
   enabled?: boolean;
   pollIntervalMs?: number;
+  /** An accepted retry can still be queued behind a running sibling. */
+  followAttemptId?: string;
 };
 
 type UseBoundedDAGRunDetailsResult = {
@@ -35,8 +37,14 @@ type UseBoundedDAGRunDetailsResult = {
   refresh: () => Promise<void>;
 };
 
-function shouldKeepPolling(run: DAGRunDetails | null): boolean {
-  if (run?.status == null) {
+function shouldKeepPolling(
+  run: DAGRunDetails | null,
+  followAttemptId?: string
+): boolean {
+  if (
+    run?.status == null ||
+    (followAttemptId && run.attemptId === followAttemptId)
+  ) {
     return true;
   }
   return [
@@ -59,6 +67,7 @@ export function useBoundedDAGRunDetails({
   target: requested,
   enabled = true,
   pollIntervalMs = 0,
+  followAttemptId,
 }: UseBoundedDAGRunDetailsOptions): UseBoundedDAGRunDetailsResult {
   const namespace = useRequestNamespace();
   const target = useMemo(
@@ -92,6 +101,7 @@ export function useBoundedDAGRunDetails({
   const targetRef = useRef<DAGRunDetailsRequestTarget | null>(target);
   const enabledRef = useRef(enabled);
   const pollIntervalRef = useRef(pollIntervalMs);
+  const followAttemptRef = useRef(followAttemptId);
   const usePollingFallbackRef = useRef(shouldUsePollingFallback(sseState));
   const inFlightRef = useRef<Promise<void> | null>(null);
   const pendingRef = useRef(false);
@@ -110,6 +120,7 @@ export function useBoundedDAGRunDetails({
   targetRef.current = target;
   enabledRef.current = enabled;
   pollIntervalRef.current = pollIntervalMs;
+  followAttemptRef.current = followAttemptId;
   usePollingFallbackRef.current = shouldUsePollingFallback(sseState);
 
   const clearPollTimer = useCallback(() => {
@@ -133,7 +144,7 @@ export function useBoundedDAGRunDetails({
         !enabledRef.current ||
         pollIntervalRef.current <= 0 ||
         !usePollingFallbackRef.current ||
-        !shouldKeepPolling(dataRef.current)
+        !shouldKeepPolling(dataRef.current, followAttemptRef.current)
       ) {
         return;
       }
@@ -200,7 +211,7 @@ export function useBoundedDAGRunDetails({
           enabledRef.current &&
           targetRef.current != null &&
           pollIntervalRef.current > 0 &&
-          shouldKeepPolling(dataRef.current);
+          shouldKeepPolling(dataRef.current, followAttemptRef.current);
 
         if (shouldContinue) {
           setIsLoading(false);
@@ -281,7 +292,7 @@ export function useBoundedDAGRunDetails({
       target == null ||
       pollIntervalMs <= 0 ||
       !usePollingFallbackRef.current ||
-      !shouldKeepPolling(dataRef.current)
+      !shouldKeepPolling(dataRef.current, followAttemptRef.current)
     ) {
       clearPollTimer();
       return;
@@ -294,6 +305,7 @@ export function useBoundedDAGRunDetails({
     clearPollTimer,
     enabled,
     pollIntervalMs,
+    followAttemptId,
     requestKey,
     runFetch,
     schedulePoll,

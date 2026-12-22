@@ -885,6 +885,25 @@ describe('StepNode issues and run', () => {
     });
   });
 
+  it('shows the failed child count alongside the running duration', () => {
+    const run = {
+      status: NodeStatus.Running,
+      statusLabel: 'running',
+      startedAt: '2026-01-01T00:00:00Z',
+      retryCount: 0,
+      doneCount: 0,
+      failedChildCount: 2,
+    };
+    const view = renderIn(
+      <StepNode {...nodeProps(makeNode({ run }))} selected />
+    );
+    expect(view.getByText('2 failed')).toBeVisible();
+    expect(view.getByTestId('ve-node-duration')).toBeVisible();
+    expect(view.getByTestId('ve-canvas-node-steps[0]')).toHaveClass(
+      'ring-primary'
+    );
+  });
+
   // The node runs of a step with nodes sit in the meta row: the card keeps
   // its size.
   describe('node runs marker', () => {

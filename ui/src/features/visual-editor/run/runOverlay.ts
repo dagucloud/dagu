@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { NodeStatus, type components } from '@/api/v1/schema';
+import { NodeStatus, Status, type components } from '@/api/v1/schema';
 import type { RunOverlay, StepRunState } from '../contracts';
 import { outputsFromRunId, runInputProvenance } from './inputProvenance';
 
@@ -38,10 +38,29 @@ function toState(node: Node): StepRunState {
   return state;
 }
 
+export function runningParallelCall(node: Node): boolean {
+  return (
+    node.status === NodeStatus.Running &&
+    !!node.step.parallel &&
+    !!node.subRuns?.length
+  );
+}
+
 /** Maps the nodes and handler nodes of a run to step states, keyed by server step name. */
-export function buildRunOverlay(details?: DAGRunDetails): RunOverlay {
+export function buildRunOverlay(
+  details?: DAGRunDetails,
+  children?: readonly Pick<
+    components['schemas']['SubDAGRunDetail'],
+    'dagRunId' | 'status'
+  >[]
+): RunOverlay {
   const overlay: RunOverlay = {};
   if (!details) return overlay;
+  let failed: Set<string> | undefined;
+  for (const child of children ?? []) {
+    if (child.status === Status.Failed)
+      (failed ??= new Set()).add(child.dagRunId);
+  }
   const reused = runInputProvenance(details);
   // A run that took outputs from a source run: a step that it skipped without
   // carrying any is a step that the source could not give. The server writes
@@ -61,6 +80,14 @@ export function buildRunOverlay(details?: DAGRunDetails): RunOverlay {
     const name = node?.step?.name;
     if (!node || !name) continue;
     const state = toState(node);
+    if (failed?.size && runningParallelCall(node)) {
+      // Each child belongs to one call. Consume its ID once even if repeated.
+      let count = 0;
+      for (const child of node.subRuns ?? []) {
+        if (failed.delete(child.dagRunId)) count++;
+      }
+      if (count) state.failedChildCount = count;
+    }
     const source = reused.get(name);
     if (source) state.reused = source;
     else if (sourceRunId !== null && node.status === NodeStatus.Skipped) {

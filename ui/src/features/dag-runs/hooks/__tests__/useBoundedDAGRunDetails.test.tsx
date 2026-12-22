@@ -172,6 +172,50 @@ describe('useBoundedDAGRunDetails', () => {
     expect(fetchDAGRunDetailsMock).toHaveBeenCalledTimes(2);
   });
 
+  it('follows a queued child retry without SSE until the replacement finishes', async () => {
+    const previous = {
+      dagRunId: 'child',
+      attemptId: 'old',
+      status: Status.Failed,
+    };
+    const next = { ...previous, attemptId: 'new', status: Status.Success };
+    fetchDAGRunDetailsMock.mockResolvedValue(previous);
+    const { result, rerender } = renderHook(
+      (followAttemptId?: string) =>
+        useBoundedDAGRunDetails({
+          target: createTarget({
+            parentName: 'root',
+            parentDAGRunId: 'root-id',
+            subDAGRunId: 'child',
+          }),
+          pollIntervalMs: 2000,
+          followAttemptId,
+        }),
+      { initialProps: undefined as string | undefined }
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    rerender('old');
+    await act(async () => {
+      await result.current.refresh();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    expect(result.current.data).toEqual(previous);
+    fetchDAGRunDetailsMock.mockResolvedValue(next);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(result.current.data).toEqual(next);
+    const count = fetchDAGRunDetailsMock.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6000);
+    });
+    expect(fetchDAGRunDetailsMock).toHaveBeenCalledTimes(count);
+  });
+
   it('stops polling after a terminal fallback result', async () => {
     dagRunSSEState.current = {
       data: null,

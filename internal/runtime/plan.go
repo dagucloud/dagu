@@ -36,7 +36,8 @@ type Plan struct {
 	stepRetry     *stepRetrySelection
 	// retrySelection holds the steps a step retry selected. It is nil for every
 	// other plan, which sets out to run all of its steps.
-	retrySelection map[int]struct{}
+	retrySelection        map[int]struct{}
+	preserveRetryFailures bool
 
 	// Adjacency lists (immutable after planning; exposed for unit tests)
 	DependencyMap map[int][]int // node ID -> list of dependency node IDs (upstream)
@@ -157,6 +158,8 @@ func NewPlanFromNodes(nodes ...*Node) (*Plan, error) {
 
 // StepRetryPlanOptions configures a targeted step retry plan.
 type StepRetryPlanOptions struct {
+	// PreserveFailures counts failures that a step retry leaves in place.
+	PreserveFailures bool
 	// IncludeDownstream resets the selected step and every reachable descendant.
 	// Unrelated branches keep their existing status.
 	IncludeDownstream bool
@@ -210,6 +213,7 @@ func CreateStepRetryPlanWithOptions(dag *ir.DAG, nodes []*Node, stepName string,
 		targetNode.SetBypassPreconditions(true)
 	}
 	p.retrySelection = map[int]struct{}{targetNode.id: {}}
+	p.preserveRetryFailures = opts.PreserveFailures
 
 	if opts.IncludeDownstream {
 		p.stepRetry = &stepRetrySelection{
@@ -807,9 +811,13 @@ func (p *Plan) NodeData() []NodeData {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	var ret []NodeData
-	for _, node := range p.nodes {
-		// Node's internal lock is handled by NodeData()
+	for i, node := range p.nodes {
 		ret = append(ret, node.NodeData())
+		if node.retryPending {
+			// Queueing and reserving a slot are in-memory scheduling
+			// decisions. Crash repair must see the last execution.
+			ret[i].State.Status = ir.NodeFailed
+		}
 	}
 	return ret
 }

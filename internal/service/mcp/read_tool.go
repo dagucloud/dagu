@@ -2338,6 +2338,9 @@ func runStepEntry(addr runAddress, node daguapi.Node) map[string]any {
 	if node.RetryCount > 0 {
 		entry["retryCount"] = node.RetryCount
 	}
+	if node.FailureId != nil && *node.FailureId != "" {
+		entry["failureId"] = *node.FailureId
+	}
 	// Only a waiting step is still holding the run for an operator.
 	if node.Status == daguapi.NodeStatusWaiting {
 		if node.Step.HumanTask != nil {

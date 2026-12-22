@@ -30,6 +30,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/artifact"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/dagrun/statusfile"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
@@ -799,11 +800,25 @@ func isTransientStatusReadError(err error) bool {
 // attempt whose directory was removed stays removed: Abort then returns an
 // error satisfying fs.ErrNotExist.
 func (att *Attempt) Abort(ctx context.Context) error {
-	cancelFile := filepath.Join(filepath.Dir(att.file), CancelRequestedFlag)
+	dir := filepath.Dir(att.file)
+	cancelFile := filepath.Join(dir, CancelRequestedFlag)
 	if _, err := os.Stat(cancelFile); err == nil {
 		return nil
 	}
-	if err := fileutil.WriteFileAtomic(cancelFile, []byte{}, 0600); err != nil {
+	// A stop must remain durable even on a filesystem without advisory
+	// locks. Only stop may fall back; retry dispatch rechecks the marker
+	// after reserving the node and never proceeds without its lock.
+	attempted := false
+	write := func() error {
+		attempted = true
+		return fileutil.WriteFileAtomic(cancelFile, nil, 0600)
+	}
+	err := persis.WithAttemptCancelLock(ctx, dir, write)
+	if !attempted {
+		logger.Warn(ctx, "Recording stop without attempt lock", tag.Error(err))
+		err = write()
+	}
+	if err != nil {
 		return fmt.Errorf("failed to create cancel request file: %w", err)
 	}
 	logger.Info(ctx, "Cancel request created for attempt",

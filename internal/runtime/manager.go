@@ -5,10 +5,15 @@ package runtime
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -670,6 +675,88 @@ func (m *Manager) stopSocketCandidates(dagRun ir.DAGRunRef, dag *ir.DAG) []strin
 		return []string{own}
 	}
 	return m.dagSocketCandidates(dagRun, dag)
+}
+
+// StepRetryRequest addresses one failure of one local root attempt.
+type StepRetryRequest struct {
+	Run       ir.DAGRunRef
+	AttemptID string
+	StepName  string
+	FailureID string
+	// For a direct child, FailureID is its terminal attempt ID.
+	ParentStep          string
+	SubRunID            string
+	IncludeDownstream   bool
+	BypassPreconditions bool
+	Actor               string
+}
+
+// The frontend authorizes exactly one request by publishing its digest
+// under auth, not by sharing a signing secret with every store reader.
+// The nonce travels only over the socket. Reading the directory cannot
+// reproduce the request. As with auth/token_secret, writers are trusted.
+type retryGrant struct {
+	Request StepRetryRequest
+	Nonce   string
+	Expires time.Time
+}
+
+func (m *Manager) retryGrantPath(owner ir.DAGRunRef, token string) string {
+	digest := sha256.Sum256([]byte(m.SocketAddr(owner) + "\x00" + token))
+	return filepath.Join(m.dataDir, "auth", "step-retry", fmt.Sprintf("%x", digest))
+}
+
+// VerifyStepRetry checks the frontend's short-lived grant for this owner.
+// The graph consumes the authorized failure ID at most once.
+func (m *Manager) VerifyStepRetry(token string, owner ir.DAGRunRef) (StepRetryRequest, error) {
+	var grant retryGrant
+	if m.dataDir == "" || json.Unmarshal([]byte(token), &grant) != nil || grant.Request.Run != owner ||
+		grant.Nonce == "" || !m.nowFunc().Before(grant.Expires) {
+		return StepRetryRequest{}, sock.ErrRejected
+	}
+	path := m.retryGrantPath(owner, token)
+	// Check on the receiving side too: a request can arrive before the
+	// frontend has ever created the grant directory.
+	dir := filepath.Dir(path)
+	if fileutil.CheckOnlyOwnerWrites(filepath.Dir(dir)) != nil || fileutil.CheckPrivate(dir) != nil ||
+		fileutil.CheckOnlyOwnerWrites(path) != nil {
+		return StepRetryRequest{}, sock.ErrRejected
+	}
+	return grant.Request, nil
+}
+
+// RetryFailedStep contacts only this install's owner. A lost reply may mean
+// the retry was accepted, so never resend or fall back to a new attempt.
+func (m *Manager) RetryFailedStep(ctx context.Context, req StepRetryRequest) error {
+	if m.dataDir == "" {
+		return sock.ErrRejected
+	}
+	body, err := json.Marshal(retryGrant{Request: req, Nonce: rand.Text(), Expires: m.nowFunc().Add(5 * time.Second)})
+	if err != nil {
+		return err
+	}
+	token := string(body)
+	path := m.retryGrantPath(req.Run, token)
+	dir := filepath.Dir(path)
+	auth := filepath.Dir(dir)
+	if err := fileutil.CheckOnlyOwnerWrites(auth); errors.Is(err, os.ErrNotExist) {
+		if err := fileutil.EnsurePrivateDir(ctx, auth); err != nil {
+			return fmt.Errorf("%w: create auth directory: %w", sock.ErrRejected, err)
+		}
+	} else if err != nil {
+		return fmt.Errorf("%w: unsafe auth directory: %w", sock.ErrRejected, err)
+	}
+	if err := fileutil.EnsurePrivateDir(ctx, dir); err != nil {
+		return fmt.Errorf("%w: unsafe retry grant directory: %w", sock.ErrRejected, err)
+	}
+	// An empty directory publishes the digest exclusively in one operation.
+	if err := os.Mkdir(path, 0700); err != nil {
+		return fmt.Errorf("%w: publish retry grant: %w", sock.ErrRejected, err)
+	}
+	defer func() { _ = fileutil.Remove(path) }()
+	client := sock.NewClient(m.SocketAddr(req.Run))
+	_, err = client.RequestContext(ctx, "POST", "/retry", strings.NewReader(token))
+	return err
 }
 
 func isLocalWorkerID(workerID string) bool {

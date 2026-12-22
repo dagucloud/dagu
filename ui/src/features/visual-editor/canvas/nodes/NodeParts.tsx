@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
+  AlertTriangle,
   Check,
   Copy,
   CopyPlus,
@@ -337,6 +338,19 @@ export function RunStatus({
       >
         {text}
       </span>
+      {!!run.failedChildCount && (
+        <span
+          className={cn(
+            'pointer-events-none inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[10px] font-medium tabular-nums text-[var(--graph-warning)]',
+            noBadge && 'absolute right-1 top-0.5'
+          )}
+        >
+          <AlertTriangle aria-hidden="true" className="size-3" />
+          {noBadge
+            ? run.failedChildCount
+            : ts('{count} failed', { count: run.failedChildCount })}
+        </span>
+      )}
       {!noBadge && isSkipped(run, reuseOutline) && (
         <span
           aria-hidden="true"

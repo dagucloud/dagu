@@ -708,6 +708,9 @@ func toNode(node *ir.Node) api.Node {
 		RejectionReason:        ptrOf(node.RejectionReason),
 		ApprovalIteration:      ptrOf(node.ApprovalIteration),
 	}
+	if node.FailureID != "" {
+		result.FailureId = &node.FailureID
+	}
 	if node.AgentSession != nil {
 		result.AgentSession = toAgentSession(node.AgentSession)
 	}

@@ -27,6 +27,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -34,6 +35,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/chat"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/stepmock"
+	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/google/uuid"
@@ -4746,6 +4748,640 @@ func TestRunner_RetryPolicyDefaults(t *testing.T) {
 	node := result.nodeByName(t, "1")
 	// Should have retried once
 	assert.Equal(t, 1, node.State().RetryCount)
+}
+
+func TestAttemptRetryChecks(t *testing.T) {
+	if windowsShellTest() {
+		t.Skip("uses POSIX shell file gates")
+	}
+	for _, mode := range []string{"precondition", "route", "downstream", "joined-output", "new-output"} {
+		t.Run(mode, func(t *testing.T) {
+			r := setupRunner(t, withTimeout(10*time.Second), withDAGAutoRetry(0, 0, true))
+			steps := []ir.Step{
+				successStep("A"),
+				newStep("B", withDepends("A"), withScript("echo B >> runs; if test -f fixed; then exit 0; fi; exit 1")),
+				newStep("C", withScript("while [ ! -f release ]; do sleep 0.05; done")),
+				newStep("D", withDepends("B"), withScript("echo D >> runs")),
+			}
+			wantB, wantD, wantRuns := ir.NodeSkipped, ir.NodeSkipped, "B\n"
+			switch mode {
+			case "precondition":
+				steps[1].Preconditions = []*ir.Condition{{Condition: "no", Expected: "yes"}}
+			case "route":
+				steps[0].Router = &ir.RouterConfig{Value: "no", Routes: []ir.RouteEntry{{Pattern: "yes", Targets: []string{"B"}}}}
+			case "downstream":
+				steps[3].Preconditions = []*ir.Condition{{Condition: "no", Expected: "yes"}}
+				wantB, wantRuns = ir.NodeSucceeded, "B\nB\n"
+			case "joined-output", "new-output":
+				steps[1].Script = "echo B >> runs; if test -f fixed; then printf tail; else printf head; fi; exit 1"
+				steps[1].ContinueOn.Output = []string{"headtail"}
+				wantB, wantD, wantRuns = ir.NodeFailed, ir.NodeAborted, "B\nB\n"
+				if mode == "new-output" {
+					steps[1].ContinueOn.Output = []string{"re:^tail$"}
+					wantD, wantRuns = ir.NodeSucceeded, "B\nB\nD\n"
+				}
+			}
+			p := r.newPlan(t, steps...)
+			dag := &ir.DAG{Name: "checks", Steps: steps, WorkingDir: p.workDir}
+			p.GetNodeByName("A").SetStatus(ir.NodeSucceeded)
+			plan, err := runtime.CreateStepRetryPlanWithOptions(dag, p.Nodes(), "B", runtime.StepRetryPlanOptions{
+				BypassPreconditions: true, IncludeDownstream: mode == "downstream",
+			})
+			require.NoError(t, err)
+			ctx := runtime.NewContext(r.Context, dag, r.cfg.DAGRunID, "")
+			done := make(chan error, 1)
+			go func() { done <- r.runner.Run(ctx, plan, nil) }()
+			var id string
+			require.Eventually(t, func() bool {
+				_, ids := r.runner.NodesWithFailures(plan)
+				id = ids["B"]
+				return id != "" && plan.GetNodeByName("C").Status() == ir.NodeRunning
+			}, 5*time.Second, 10*time.Millisecond)
+			require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "fixed"), nil, 0600))
+			require.True(t, r.runner.RetryFailedStep(ctx, "B", id))
+			require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "release"), nil, 0600))
+			runErr := <-done
+			b := plan.GetNodeByName("B")
+			require.Equal(t, wantB, b.Status())
+			require.Equal(t, wantD, plan.GetNodeByName("D").Status())
+			if wantB == ir.NodeFailed {
+				require.Error(t, runErr)
+				log, err := os.ReadFile(b.State().Stdout)
+				require.NoError(t, err)
+				require.Equal(t, "headtail", string(log))
+			} else {
+				require.NoError(t, runErr)
+			}
+			got, err := os.ReadFile(filepath.Join(p.workDir, "runs"))
+			require.NoError(t, err)
+			require.Equal(t, wantRuns, string(got))
+		})
+	}
+}
+
+func TestAttemptRetryPushBack(t *testing.T) {
+	if windowsShellTest() {
+		t.Skip("uses POSIX shell file gates")
+	}
+	for _, mode := range []string{"reopen", "fail", "stop", "stop-running"} {
+		t.Run(mode, func(t *testing.T) {
+			r := setupRunner(t, withTimeout(10*time.Second), func(cfg *runtime.Config) {
+				cfg.DAGRunIsRoot = true
+				cfg.MaxActiveSteps = 1
+			})
+			dir := t.TempDir()
+			steps := []ir.Step{
+				newStep("B", withScript(`echo "$DAG_PUSHBACK_ITERATION:$feedback:$DAG_PUSHBACK_PREVIOUS_STDOUT_FILE"
+test -f fixed || exit 17
+touch retried
+while [ -f hold ]; do sleep 0.05; done`)),
+				newStep("C", withScript("while [ ! -f release ]; do sleep 0.05; done")),
+				newStep("review", withDepends("B"), withHumanTask(&ir.HumanTaskConfig{Prompt: "Review ${feedback}"})),
+			}
+			dag := &ir.DAG{Name: "pushback", Steps: steps, WorkingDir: dir}
+			status := &ir.DAGRunStatus{Status: ir.Waiting, Nodes: []*ir.Node{
+				{Step: steps[0], Status: ir.NodeSucceeded, Stdout: "previous.out"},
+				{Step: steps[1], Status: ir.NodeNotStarted},
+				{Step: steps[2], Status: ir.NodeWaiting},
+			}}
+			feedback := dagrun.PushBack{TargetName: "B", Inputs: map[string]string{"feedback": "tests"}, By: "alice"}
+			_, err := dagrun.ApplyPushBack(status, status.Nodes[2], feedback)
+			require.NoError(t, err)
+			nodes, err := transform.RetryNodes(dag, status.Nodes)
+			require.NoError(t, err)
+			ctx := runtime.NewContext(r.Context, dag, r.cfg.DAGRunID, "")
+			plan, err := runtime.CreateRetryPlanWithOptions(ctx, dag, runtime.RetryPlanOptions{Resume: true}, nodes...)
+			require.NoError(t, err)
+			done := make(chan error, 1)
+			go func() { done <- r.runner.Run(ctx, plan, nil) }()
+			var failure string
+			require.Eventually(t, func() bool {
+				_, ids := r.runner.NodesWithFailures(plan)
+				failure = ids["B"]
+				return failure != "" && plan.GetNodeByName("C").Status() == ir.NodeRunning
+			}, 5*time.Second, 10*time.Millisecond)
+			require.Equal(t, ir.NodeAborted, plan.GetNodeByName("review").Status())
+			log := plan.GetNodeByName("B").GetStdout()
+			require.True(t, r.runner.RetryFailedStep(ctx, "B", failure))
+			hold := filepath.Join(dir, "hold")
+			switch mode {
+			case "stop":
+				r.runner.RequestStop(plan)
+			case "reopen", "stop-running":
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "fixed"), nil, 0600))
+				if mode == "stop-running" {
+					require.NoError(t, os.WriteFile(hold, nil, 0600))
+				}
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "release"), nil, 0600))
+			if mode == "stop-running" {
+				require.Eventually(t, func() bool {
+					_, err := os.Stat(filepath.Join(dir, "retried"))
+					return err == nil
+				}, 5*time.Second, 10*time.Millisecond)
+				r.runner.RequestStop(plan)
+				require.NoError(t, os.Remove(hold))
+			}
+			err = <-done
+			saved := &ir.DAGRunStatus{Status: r.runner.Status(ctx, plan)}
+			transform.WithNodes(plan.NodeData())(saved)
+			b, review := saved.Nodes[0], saved.Nodes[2]
+			want := "1:tests:previous.out\n"
+			if mode != "stop" {
+				want += want
+			}
+			output, readErr := os.ReadFile(log)
+			require.NoError(t, readErr)
+			require.Equal(t, want, string(output))
+			require.Equal(t, log, b.Stdout)
+			require.Equal(t, "previous.out", b.PushBackPreviousStdout)
+			for _, node := range []*ir.Node{b, review} {
+				require.Equal(t, 1, node.ApprovalIteration)
+				require.Equal(t, feedback.Inputs, node.PushBackInputs)
+				require.Equal(t, status.Nodes[2].PushBackHistory, node.PushBackHistory)
+			}
+			switch mode {
+			case "reopen":
+				require.NoError(t, err)
+				require.Equal(t, ir.Waiting, saved.Status)
+				require.Equal(t, ir.NodeWaiting, review.Status)
+				require.Equal(t, "Review tests", review.Step.HumanTask.Prompt)
+				feedback.By = "bob"
+				iteration, err := dagrun.ApplyPushBack(saved, review, feedback)
+				require.NoError(t, err)
+				require.Equal(t, 2, iteration)
+				require.Len(t, review.PushBackHistory, 2)
+				require.Equal(t, "alice", review.PushBackHistory[0].By)
+				require.Equal(t, "bob", review.PushBackHistory[1].By)
+			case "stop-running":
+				require.Equal(t, ir.Aborted, saved.Status)
+				require.Equal(t, ir.NodeAborted, b.Status)
+				require.Equal(t, ir.NodeNotStarted, review.Status)
+			default:
+				require.Error(t, err)
+				require.Equal(t, ir.NodeFailed, b.Status)
+				require.Equal(t, ir.NodeAborted, review.Status)
+			}
+		})
+	}
+}
+
+func TestAttemptRetryLastFailure(t *testing.T) {
+	if windowsShellTest() {
+		t.Skip("uses POSIX shell file gates")
+	}
+	for _, mode := range []string{"untouched", "recover-B"} {
+		t.Run(mode, func(t *testing.T) {
+			r := setupRunner(t, withMaxActiveRuns(1), withTimeout(10*time.Second), withDAGAutoRetry(0, 0, true))
+			steps := []ir.Step{
+				newStep("A", withScript("exit 17")),
+				newStep("B", withScript("test -f fixed || exit 23")),
+			}
+			if mode == "recover-B" {
+				steps = append(steps, newStep("C", withScript("while [ ! -f release ]; do sleep 0.05; done")))
+			}
+			p := r.newPlan(t, steps...)
+			ctx := runtime.NewContext(r.Context, &ir.DAG{Name: "last", Steps: steps, WorkingDir: p.workDir}, r.cfg.DAGRunID, "")
+			if mode == "untouched" {
+				require.ErrorContains(t, r.runner.Run(ctx, p.Plan, nil), "exit status 23")
+				return
+			}
+			done := make(chan error, 1)
+			go func() { done <- r.runner.Run(ctx, p.Plan, nil) }()
+			var id string
+			require.Eventually(t, func() bool {
+				_, ids := r.runner.NodesWithFailures(p.Plan)
+				id = ids["B"]
+				return id != "" && p.GetNodeByName("C").Status() == ir.NodeRunning
+			}, 5*time.Second, 10*time.Millisecond)
+			require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "fixed"), nil, 0600))
+			require.True(t, r.runner.RetryFailedStep(ctx, "B", id))
+			require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "release"), nil, 0600))
+			require.ErrorContains(t, <-done, "exit status 17")
+			require.Equal(t, ir.NodeSucceeded, p.GetNodeByName("B").Status())
+		})
+	}
+}
+
+func TestAttemptRetryJoin(t *testing.T) {
+	if windowsShellTest() {
+		t.Skip("uses POSIX shell file gates")
+	}
+	for _, tc := range []struct {
+		parents []string
+		before  ir.NodeStatus
+	}{
+		{[]string{"C", "B"}, ir.NodeNotStarted},
+		{[]string{"B", "C"}, ir.NodeAborted},
+	} {
+		t.Run(strings.Join(tc.parents, ","), func(t *testing.T) {
+			r := setupRunner(t, withTimeout(10*time.Second), withDAGAutoRetry(0, 0, true))
+			gate := &ir.Condition{Condition: "no", Expected: "yes"}
+			steps := []ir.Step{
+				successStep("A"),
+				newStep("B", withDepends("A"), withScript("echo B >> runs; test -f fixed")),
+				newStep("C", withDepends("A"), withScript("while [ ! -f release ]; do sleep 0.05; done")),
+				newStep("D", withDepends(tc.parents...), withPrecondition(gate), withScript("echo D >> runs")),
+				newStep("E", withDepends("C"), withPrecondition(gate), withScript("echo E >> runs")),
+			}
+			p := r.newPlan(t, steps...)
+			dag := &ir.DAG{Name: "join", Steps: steps, WorkingDir: p.workDir}
+			plan, err := runtime.CreateStepRetryPlanWithOptions(dag, p.Nodes(), "A", runtime.StepRetryPlanOptions{
+				IncludeDownstream: true, BypassPreconditions: true,
+			})
+			require.NoError(t, err)
+			ctx := runtime.NewContext(r.Context, dag, r.cfg.DAGRunID, "")
+			done := make(chan error, 1)
+			go func() { done <- r.runner.Run(ctx, plan, nil) }()
+			var id string
+			require.Eventually(t, func() bool {
+				_, ids := r.runner.NodesWithFailures(plan)
+				id = ids["B"]
+				return id != "" && plan.GetNodeByName("C").Status() == ir.NodeRunning
+			}, 5*time.Second, 10*time.Millisecond)
+			join := plan.GetNodeByName("D")
+			require.Equal(t, tc.before, join.Status())
+			require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "fixed"), nil, 0600))
+			require.True(t, r.runner.RetryFailedStep(ctx, "B", id))
+			require.Eventually(t, func() bool {
+				return plan.GetNodeByName("B").Status() == ir.NodeSucceeded
+			}, 5*time.Second, 10*time.Millisecond)
+			require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "release"), nil, 0600))
+			require.NoError(t, <-done)
+			require.Equal(t, ir.NodeSkipped, join.Status())
+			// The sibling branch keeps the waiver granted by the retry of A.
+			require.Equal(t, ir.NodeSucceeded, plan.GetNodeByName("E").Status())
+			runs, err := os.ReadFile(filepath.Join(p.workDir, "runs"))
+			require.NoError(t, err)
+			require.Equal(t, "B\nB\nE\n", string(runs))
+		})
+	}
+}
+
+func TestAttemptRetryBudget(t *testing.T) {
+	if windowsShellTest() {
+		t.Skip("uses POSIX shell file gates")
+	}
+	r := setupRunner(t, withTimeout(10*time.Second), withDAGAutoRetry(0, 0, true))
+	steps := []ir.Step{
+		newStep("B", withScript("echo B >> runs; exit 1"), withRetryPolicy(1, time.Millisecond)),
+		newStep("C", withScript("while [ ! -f release ]; do sleep 0.05; done")),
+	}
+	p := r.newPlan(t, steps...)
+	ctx := runtime.NewContext(r.Context, &ir.DAG{Name: "budget", Steps: steps, WorkingDir: p.workDir}, r.cfg.DAGRunID, "")
+	done := make(chan error, 1)
+	go func() { done <- r.runner.Run(ctx, p.Plan, nil) }()
+	var id string
+	for range 2 {
+		require.Eventually(t, func() bool {
+			_, ids := r.runner.NodesWithFailures(p.Plan)
+			return ids["B"] != "" && ids["B"] != id
+		}, 4*time.Second, 10*time.Millisecond)
+		if id == "" {
+			_, ids := r.runner.NodesWithFailures(p.Plan)
+			id = ids["B"]
+			require.True(t, r.runner.RetryFailedStep(ctx, "B", id))
+		}
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "release"), nil, 0600))
+	require.Error(t, <-done)
+	content, err := os.ReadFile(filepath.Join(p.workDir, "runs"))
+	require.NoError(t, err)
+	require.Equal(t, "B\nB\nB\n", string(content))
+	require.Equal(t, 1, p.GetNodeByName("B").GetRetryCount())
+}
+
+func TestAttemptRetryDispatchFailure(t *testing.T) {
+	if windowsShellTest() {
+		t.Skip("uses POSIX shell file gates")
+	}
+	for _, mode := range []string{"lock", "read", "final-read", "contended-stop", "after-final-read", "queued-stop", "recover"} {
+		t.Run(mode, func(t *testing.T) {
+			th := test.Setup(t)
+			attempt := createLiveRootAttempt(t, th, th.DAG(t, "steps:\n  - run: echo hold\n").DAG, "dispatch")
+			dir := attempt.(interface{ Dir() string }).Dir()
+			errRead := errors.New("stop marker unavailable")
+			finalRead := make(chan struct{})
+			resume := make(chan struct{})
+			release := sync.OnceFunc(func() { close(resume) })
+			defer release()
+			checks := 0
+			var stop func()
+			r := setupRunner(t, withTimeout(10*time.Second), func(cfg *runtime.Config) {
+				cfg.DAGRunIsRoot = true
+				cfg.AttemptDir = dir
+				cfg.MaxActiveSteps = 1
+				if mode == "recover" {
+					cfg.MaxActiveSteps = 2
+				}
+				cfg.CheckAttemptStop = func(ctx context.Context) (bool, error) {
+					checks++
+					if mode == "after-final-read" && checks == 3 {
+						stopped, err := attempt.IsAborting(ctx)
+						close(finalRead)
+						<-resume
+						return stopped, err
+					}
+					if mode == "contended-stop" {
+						stopped, err := attempt.IsAborting(ctx)
+						if checks == 2 {
+							// The dispatcher still owns the lock and just read
+							// a clear marker. Force stop to use its fallback.
+							short, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+							defer cancel()
+							return stopped, attempt.Abort(short)
+						}
+						if stopped {
+							stop()
+						}
+						return stopped, err
+					}
+					if ((mode == "read" || mode == "recover") && checks == 2) || (mode == "final-read" && checks == 3) {
+						return false, errRead
+					}
+					return false, nil
+				}
+			})
+			steps := []ir.Step{
+				newStep("B", withScript("echo B >> count; test -f fixed || exit 17")),
+				newStep("C", withScript("while [ ! -f release ]; do sleep 0.05; done")),
+				newStep("D", withDepends("B"), withScript("echo D >> count")),
+			}
+			p := r.newPlan(t, steps...)
+			ctx := runtime.NewContext(r.Context, &ir.DAG{Name: "dispatch", Steps: steps, WorkingDir: p.workDir}, r.cfg.DAGRunID, "")
+			stop = func() { r.runner.RequestStop(p.Plan) }
+			updates := make(chan runtime.ProgressUpdate)
+			var failures, aborted []runtime.NodeState
+			var restored int
+			reported := make(chan struct{})
+			go func() {
+				defer close(reported)
+				for u := range updates {
+					if u.Node.Name() == "B" {
+						if u.Node.Status() == ir.NodeFailed {
+							failures = append(failures, u.Node.State())
+							if u.Restored {
+								restored++
+							}
+						}
+						if u.Node.Status() == ir.NodeAborted {
+							aborted = append(aborted, u.Node.State())
+						}
+					}
+					u.Ack(nil)
+				}
+			}()
+			done := make(chan error, 1)
+			go func() {
+				done <- r.runner.Run(ctx, p.Plan, updates)
+				close(updates)
+			}()
+			var id string
+			require.Eventually(t, func() bool {
+				_, ids := r.runner.NodesWithFailures(p.Plan)
+				id = ids["B"]
+				return id != "" && p.GetNodeByName("C").Status() == ir.NodeRunning
+			}, 5*time.Second, 10*time.Millisecond)
+			original := p.GetNodeByName("B").State()
+			child := p.GetNodeByName("D")
+			child.SetBypassPreconditions(true)
+			blocked := child.State()
+			require.True(t, r.runner.RetryFailedStep(ctx, "B", id))
+			if mode == "queued-stop" {
+				// C owns the only slot. Persist the same snapshot as a
+				// sibling progress update, then repair it without cleanup.
+				saved, err := attempt.ReadStatus(ctx)
+				require.NoError(t, err)
+				saved.Status = r.runner.Status(ctx, p.Plan)
+				transform.WithNodes(p.NodeData())(saved)
+				require.NoError(t, attempt.Open(ctx))
+				require.NoError(t, attempt.Write(ctx, *saved))
+				require.NoError(t, attempt.Close(ctx))
+				repaired, changed, err := runtime.RepairStaleLocalRun(ctx, attempt, nil)
+				require.NoError(t, err)
+				require.True(t, changed)
+				require.Equal(t, ir.Failed, repaired.Status)
+				require.Equal(t, staleLocalRunErrorText(), repaired.Nodes[1].Error)
+				require.Equal(t, original.Error.Error(), repaired.Nodes[0].Error)
+				require.Equal(t, stringutil.FormatTime(original.FinishedAt), repaired.Nodes[0].FinishedAt)
+				require.Equal(t, ir.NodeFailed, saved.Nodes[0].Status)
+				require.Equal(t, original.Stdout, repaired.Nodes[0].Stdout)
+				stop()
+			}
+			if mode == "recover" {
+				var fresh string
+				require.Eventually(t, func() bool {
+					_, ids := r.runner.NodesWithFailures(p.Plan)
+					fresh = ids["B"]
+					return fresh != "" && fresh != id
+				}, time.Second, 10*time.Millisecond)
+				require.False(t, r.runner.RetryFailedStep(ctx, "B", id))
+				require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "fixed"), nil, 0600))
+				require.True(t, r.runner.RetryFailedStep(ctx, "B", fresh))
+			}
+			if mode == "lock" {
+				lock := filepath.Join(dir, ".cancel.lock")
+				require.NoError(t, os.Remove(lock))
+				require.NoError(t, os.Symlink(lock, lock))
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "release"), nil, 0600))
+			if mode == "after-final-read" {
+				// Hold the clear read inside dispatch until Abort has timed
+				// out on its lock and published the marker without the socket.
+				select {
+				case <-finalRead:
+				case <-time.After(5 * time.Second):
+					t.Fatal("dispatch did not reach the final stop check")
+				}
+				b := p.GetNodeByName("B")
+				reserved := b.State()
+				short, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+				defer cancel()
+				require.NoError(t, attempt.Abort(short))
+				require.ErrorIs(t, short.Err(), context.DeadlineExceeded)
+				stopped, err := attempt.IsAborting(ctx)
+				require.NoError(t, err)
+				require.True(t, stopped)
+				require.Equal(t, ir.NodeRunning, reserved.Status)
+				require.Equal(t, ir.NodeRunning, b.Status())
+				// A reservation is not yet a new execution.
+				snapshot, ids := r.runner.NodesWithFailures(p.Plan)
+				require.Equal(t, original, snapshot[0].State)
+				require.Empty(t, ids["B"])
+				reserved.Status = ir.NodeFailed
+				require.Equal(t, original, reserved)
+				require.Equal(t, 1, r.runner.GetMetrics()["failedNodes"])
+				release()
+			}
+			err := <-done
+			<-reported
+			count, readErr := os.ReadFile(filepath.Join(p.workDir, "count"))
+			require.NoError(t, readErr)
+			if mode == "after-final-read" {
+				require.Equal(t, "B\nB\n", string(count))
+				require.Len(t, failures, 2)
+				require.Zero(t, restored)
+				require.Equal(t, 1, r.runner.GetMetrics()["failedNodes"])
+				return
+			}
+			if mode == "recover" {
+				require.NoError(t, err)
+				require.Equal(t, "B\nB\nD\n", string(count))
+				require.Equal(t, ir.Succeeded, r.runner.Status(ctx, p.Plan))
+				require.Zero(t, r.runner.GetMetrics()["failedNodes"])
+				require.Len(t, failures, 2)
+				require.Equal(t, 1, restored)
+				return
+			}
+			require.Equal(t, "B\n", string(count))
+			want := ir.Failed
+			if mode == "contended-stop" || mode == "queued-stop" {
+				want = ir.Aborted
+			}
+			require.Empty(t, aborted)
+			require.ErrorIs(t, err, original.Error)
+			require.Equal(t, 1, restored)
+			require.Equal(t, original, p.GetNodeByName("B").State())
+			require.Equal(t, want, r.runner.Status(ctx, p.Plan))
+			require.Equal(t, 1, r.runner.GetMetrics()["failedNodes"])
+			if mode == "queued-stop" {
+				// Only the sibling occupying the slot was interrupted.
+				require.Equal(t, ir.NodeAborted, p.GetNodeByName("C").Status())
+				require.Equal(t, 1, r.runner.GetMetrics()["canceledNodes"])
+			} else {
+				require.Zero(t, r.runner.GetMetrics()["canceledNodes"])
+			}
+			require.Equal(t, blocked, child.State())
+			require.True(t, child.BypassPreconditions())
+			require.Len(t, failures, 2)
+			require.NotZero(t, failures[1].FinishedAt)
+			require.Equal(t, failures[1].FinishedAt, p.GetNodeByName("B").State().FinishedAt)
+		})
+	}
+}
+
+func TestRetryFailedStep(t *testing.T) {
+	if windowsShellTest() {
+		t.Skip("uses POSIX shell file gates")
+	}
+	for _, tc := range []string{"recover", "independent failure", "consumed", "stop", "finish", "fail again", "blocked join", "race finish", "race stop"} {
+		t.Run(tc, func(t *testing.T) {
+			r := setupRunner(t, withTimeout(10*time.Second), withDAGAutoRetry(0, 0, true))
+			steps := []ir.Step{
+				newStep("A", withScript("echo A >> runs")),
+				newStep("B", withDepends("A"), withOutput("RESULT"), withScript("echo B >> runs; if test -f fixed; then echo new; else echo old; exit 1; fi")),
+				newStep("C", withScript("while [ ! -f release ]; do sleep 0.05; done")),
+				newStep("D", withDepends("B", "A"), withScript(`echo D "$RESULT" >> runs`)),
+				newStep("F", withDepends("D"), withScript("echo F >> runs")),
+			}
+			if tc == "independent failure" || tc == "blocked join" {
+				steps = append(steps, failStep("E"))
+			}
+			if tc == "blocked join" {
+				steps[3].Depends = []string{"E", "B"}
+			}
+			if tc == "consumed" {
+				steps[1].ContinueOn.Failure = true
+			}
+			p := r.newPlan(t, steps...)
+			dag := &ir.DAG{Name: "retry", Steps: steps, WorkingDir: p.workDir}
+			ctx := runtime.NewContext(r.Context, dag, r.cfg.DAGRunID, "")
+			done := make(chan error, 1)
+			go func() { done <- r.runner.Run(ctx, p.Plan, nil) }()
+			status := func(name string) ir.NodeStatus { return p.GetNodeByName(name).State().Status }
+			require.Eventually(t, func() bool {
+				return status("B") == ir.NodeFailed && status("C") == ir.NodeRunning &&
+					(status("D") == ir.NodeAborted || status("D") == ir.NodeSucceeded) &&
+					(tc != "independent failure" || status("E") == ir.NodeFailed)
+			}, 5*time.Second, 10*time.Millisecond)
+			start := p.GetNodeByName("C").State().StartedAt
+			token := func() string {
+				_, ids := r.runner.NodesWithFailures(p.Plan)
+				return ids["B"]
+			}
+			if tc == "consumed" {
+				require.Empty(t, token())
+			} else {
+				require.Eventually(t, func() bool { return token() != "" }, time.Second, 10*time.Millisecond)
+			}
+			id := token()
+			retry := func() bool { return r.runner.RetryFailedStep(ctx, "B", id) }
+			if tc == "stop" {
+				r.runner.Signal(ctx, p.Plan, syscall.SIGTERM, nil, false)
+			}
+			if tc == "finish" {
+				require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "release"), nil, 0600))
+				require.Error(t, <-done)
+				require.False(t, retry())
+				require.Equal(t, ir.Failed, r.runner.Status(ctx, p.Plan))
+				return
+			}
+			if tc == "fail again" {
+				require.True(t, retry())
+				require.Eventually(t, func() bool { return token() != "" && token() != id }, time.Second, 10*time.Millisecond)
+				require.False(t, retry())
+				id = token()
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "fixed"), nil, 0600))
+			if tc == "race finish" || tc == "race stop" {
+				result := make(chan bool, 1)
+				go func() { result <- retry() }()
+				if tc == "race stop" {
+					r.runner.Signal(ctx, p.Plan, syscall.SIGTERM, nil, false)
+				} else {
+					require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "release"), nil, 0600))
+				}
+				accepted, err := <-result, <-done
+				require.False(t, retry())
+				if tc == "race stop" {
+					require.Equal(t, ir.Aborted, r.runner.Status(ctx, p.Plan))
+				} else if accepted {
+					require.NoError(t, err)
+					require.Equal(t, ir.NodeSucceeded, status("F"))
+				} else {
+					require.Error(t, err)
+					require.Equal(t, ir.NodeAborted, status("F"))
+				}
+				return
+			}
+			recoverable := tc != "stop" && tc != "consumed"
+			accepted := make(chan bool, 2)
+			for range 2 {
+				go func() { accepted <- retry() }()
+			}
+			require.ElementsMatch(t, []bool{recoverable, false}, []bool{<-accepted, <-accepted})
+			if recoverable && tc != "blocked join" {
+				require.Eventually(t, func() bool { return status("F") == ir.NodeSucceeded }, 3*time.Second, 10*time.Millisecond)
+				require.Equal(t, start, p.GetNodeByName("C").State().StartedAt)
+				require.Equal(t, ir.NodeRunning, status("C"))
+				content, err := os.ReadFile(filepath.Join(p.workDir, "runs"))
+				require.NoError(t, err)
+				want := "A\nB\nB\nD new\nF\n"
+				if tc == "fail again" {
+					want = "A\nB\nB\nB\nD new\nF\n"
+				}
+				require.Equal(t, want, string(content))
+				log, err := os.ReadFile(p.GetNodeByName("B").State().Stdout)
+				require.NoError(t, err)
+				require.Contains(t, string(log), "old\nnew\n")
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "release"), nil, 0600))
+			err := <-done
+			want := map[string]ir.Status{"recover": ir.Succeeded, "fail again": ir.Succeeded, "blocked join": ir.Failed, "independent failure": ir.Failed, "consumed": ir.PartiallySucceeded, "stop": ir.Aborted}
+			require.Equal(t, want[tc], r.runner.Status(ctx, p.Plan))
+			if tc == "blocked join" {
+				require.Equal(t, ir.NodeAborted, status("F"))
+			}
+			if want[tc] == ir.Succeeded {
+				require.NoError(t, err)
+				require.Zero(t, r.runner.GetMetrics()["failedNodes"])
+			}
+			if tc == "independent failure" {
+				require.ErrorIs(t, err, p.GetNodeByName("E").Error())
+			}
+			require.False(t, retry())
+		})
+	}
 }
 
 func TestRunner_StepRetryExecution(t *testing.T) {

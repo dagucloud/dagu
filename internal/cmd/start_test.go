@@ -32,6 +32,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestStartLastFailure(t *testing.T) {
+	th := test.SetupCommand(t)
+	dag := th.DAG(t, `type: graph
+max_active_steps: 1
+steps:
+  - name: A
+    run: exit 17
+  - name: B
+    run: exit 23
+`)
+	err := th.RunCommandWithError(t, cmd.Start(), test.CmdTest{Args: []string{"start", dag.Location}})
+	require.ErrorContains(t, err, "exit status 23")
+}
+
 func TestStartCommand(t *testing.T) {
 	t.Parallel()
 

@@ -47,8 +47,11 @@ type parallelExecutor struct {
 	// Runtime state
 	results  map[string]*ir.RunStatus            // Maps DAG run ID to result
 	noResult map[string]struct{}                 // DAG run IDs whose latest attempt returned no result
-	errors   []error                             // Collects errors from failed executions
+	errors   map[string]error                    // Latest execution error by DAG run ID
 	children map[string]*executor.SubDAGExecutor // Active child executors keyed by attempt
+
+	childRetries chan childRetryRequest
+	runDone      chan struct{}
 
 	runCancel  context.CancelFunc
 	isCanceled atomic.Bool
@@ -63,17 +66,19 @@ type parallelExecutor struct {
 }
 
 type scheduledAttempt struct {
-	runParams executor.RunParams
-	stepName  string
-	readyAt   time.Time
-	reuse     bool
-	retryPath dagrun.RetryPath
+	runParams  executor.RunParams
+	stepName   string
+	readyAt    time.Time
+	reuse      bool
+	retryPath  dagrun.RetryPath
+	childRetry *runtime.ChildStepRetry
 }
 
 type attemptResult struct {
-	attempt scheduledAttempt
-	result  *ir.RunStatus
-	err     error
+	attempt       scheduledAttempt
+	result        *ir.RunStatus
+	err           error
+	notDispatched bool
 }
 
 func newParallelExecutor(
@@ -101,7 +106,8 @@ func newParallelExecutor(
 		workDir:       dir,
 		maxConcurrent: maxConcurrent,
 		results:       make(map[string]*ir.RunStatus),
-		errors:        make([]error, 0),
+		childRetries:  make(chan childRetryRequest),
+		runDone:       make(chan struct{}),
 		children:      make(map[string]*executor.SubDAGExecutor),
 		cancel:        make(chan struct{}),
 		workspace:     runCauseWorkspace(ctx),
@@ -110,6 +116,10 @@ func newParallelExecutor(
 
 func (e *parallelExecutor) Run(ctx context.Context) error {
 	defer e.recordNodeRuns(ctx)()
+	if e.runDone != nil {
+		defer close(e.runDone)
+	}
+	e.errors = make(map[string]error)
 	if len(e.runParamsList) == 0 {
 		return fmt.Errorf("no sub DAG runs to execute")
 	}
@@ -150,7 +160,7 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 
 	pending := make([]scheduledAttempt, 0, len(e.runParamsList))
 	pendingSet := make(map[string]struct{}, len(e.runParamsList))
-	busyRuns := make(map[string]struct{}, len(e.runParamsList))
+	busyRuns := make(busyChildren, len(e.runParamsList))
 	path := runctx.GetContext(ctx).RetryPath
 	hop, targeted := path.Current()
 	targeted = targeted && hop.Step == e.step.Name
@@ -184,8 +194,35 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 
 	resultCh := make(chan attemptResult, len(e.runParamsList))
 	inFlight := 0
+	waitingChildRetries := make(map[string]childRetryRequest)
+	// Reserve only this run while admission reads the store and Stop marker.
+	// The loop still owns the pending queue and can reclaim other slots.
+	var decisions chan childRetryDecision
+	authorizing := make(map[string]bool)
+	accept := func(call childRetryRequest) {
+		attempt, err := e.scheduleChildRetry(runCtx, call, pending, busyRuns)
+		if err != nil {
+			call.reply <- err
+			return
+		}
+		if decisions == nil {
+			decisions = make(chan childRetryDecision)
+		}
+		authorizing[attempt.runParams.RunID] = true
+		go func() {
+			ctx, cancel := context.WithCancel(call.ctx)
+			defer cancel()
+			stop := context.AfterFunc(runCtx, cancel)
+			defer stop()
+			err := call.delivery.Guard(ctx, false)
+			select {
+			case decisions <- childRetryDecision{call, attempt, err}:
+			case <-runCtx.Done():
+			}
+		}()
+	}
 
-	for len(pending) > 0 || inFlight > 0 {
+	for len(pending) > 0 || inFlight > 0 || len(authorizing) > 0 {
 		if e.cancelled() {
 			return errParallelCancelled
 		}
@@ -210,26 +247,42 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 			attempt := pending[idx]
 			pending = append(pending[:idx], pending[idx+1:]...)
 			delete(pendingSet, pendingAttemptKey(attempt))
-			busyRuns[attempt.runParams.RunID] = struct{}{}
+			busyRuns[attempt.runParams.RunID] = attempt.childRetry
 			inFlight++
 			e.noteNodeStart(attempt.runParams.RunID)
 
 			go func(a scheduledAttempt) {
-				res, err := e.runAttempt(runCtx, &a)
+				res := attemptResult{}
+				// The slot is provisional until the root authorizes dispatch.
+				// Automatic retries belong to the new child attempt.
+				if a.childRetry != nil && a.readyAt.IsZero() {
+					res.err = a.childRetry.Guard(runCtx, true)
+					res.notDispatched = res.err != nil
+				}
+				if !res.notDispatched {
+					res.result, res.err = e.runAttempt(runCtx, &a)
+				}
+				res.attempt = a
 				select {
-				case resultCh <- attemptResult{attempt: a, result: res, err: err}:
+				case resultCh <- res:
 				case <-runCtx.Done():
 				}
 			}(attempt)
 		}
 
-		if len(pending) == 0 && inFlight == 0 {
+		if len(pending) == 0 && inFlight == 0 && len(authorizing) == 0 {
 			break
 		}
 
 		var timer *time.Timer
-		if delay, ok := nextPendingDelay(pending, busyRuns, time.Now()); ok && delay > 0 {
-			timer = time.NewTimer(delay)
+		if e.maxConcurrent == 0 || inFlight < e.maxConcurrent {
+			if delay, ok := nextPendingDelay(pending, busyRuns, time.Now()); ok {
+				if delay == 0 {
+					// Backoff elapsed since the last runnable scan.
+					continue
+				}
+				timer = time.NewTimer(delay)
+			}
 		}
 		var timerCh <-chan time.Time
 		if timer != nil {
@@ -240,12 +293,25 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 		case res := <-resultCh:
 			inFlight--
 			delete(busyRuns, res.attempt.runParams.RunID)
+			if res.notDispatched {
+				// Release the reservation without replacing the previous failure.
+				logger.Warn(ctx, "Child retry not dispatched", tag.SubRunID(res.attempt.runParams.RunID), tag.Error(res.err))
+				if call, waiting := waitingChildRetries[res.attempt.runParams.RunID]; waiting {
+					delete(waitingChildRetries, res.attempt.runParams.RunID)
+					call.reply <- res.err
+				}
+				break
+			}
 
 			e.lock.Lock()
+			delete(e.errors, res.attempt.runParams.RunID)
 			if res.result != nil {
 				e.results[res.attempt.runParams.RunID] = res.result
 				delete(e.noResult, res.attempt.runParams.RunID)
 			} else {
+				if res.attempt.childRetry != nil {
+					delete(e.results, res.attempt.runParams.RunID)
+				}
 				if e.noResult == nil {
 					e.noResult = make(map[string]struct{})
 				}
@@ -270,10 +336,11 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 				scheduledAt := time.Now()
 				for _, retry := range res.result.PendingStepRetries {
 					next := scheduledAttempt{
-						runParams: res.attempt.runParams,
-						stepName:  retry.StepName,
-						readyAt:   scheduledAt.Add(retry.Interval),
-						retryPath: res.attempt.retryPath,
+						runParams:  res.attempt.runParams,
+						stepName:   retry.StepName,
+						readyAt:    scheduledAt.Add(retry.Interval),
+						retryPath:  res.attempt.retryPath,
+						childRetry: res.attempt.childRetry,
 					}
 					key := pendingAttemptKey(next)
 					if _, exists := pendingSet[key]; exists {
@@ -285,12 +352,49 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 				}
 			} else if res.err != nil && !errors.Is(res.err, errParallelCancelled) && !errors.Is(res.err, context.Canceled) {
 				if e.nodes != nil {
-					e.errors = append(e.errors, fmt.Errorf("node %s failed: %w", res.attempt.runParams.Node, res.err))
+					e.errors[res.attempt.runParams.RunID] = fmt.Errorf("node %s failed: %w", res.attempt.runParams.Node, res.err)
 				} else {
-					e.errors = append(e.errors, fmt.Errorf("sub DAG %s failed: %w", res.attempt.runParams.RunID, res.err))
+					e.errors[res.attempt.runParams.RunID] = fmt.Errorf("sub DAG %s failed: %w", res.attempt.runParams.RunID, res.err)
 				}
 			}
 			e.noteNodeFinish(res.attempt.runParams.RunID, res.result, retries)
+			if call, waiting := waitingChildRetries[res.attempt.runParams.RunID]; waiting {
+				delete(waitingChildRetries, res.attempt.runParams.RunID)
+				accept(call)
+			}
+
+		case decision := <-decisions:
+			attempt := decision.attempt
+			delete(authorizing, attempt.runParams.RunID)
+			if decision.err == nil {
+				if e.cancelled() || runCtx.Err() != nil {
+					decision.err = errParallelCancelled
+				} else {
+					pending = append(pending, attempt)
+					pendingSet[pendingAttemptKey(attempt)] = struct{}{}
+				}
+			}
+			decision.call.reply <- decision.err
+
+		case call := <-e.childRetries:
+			req := &call.delivery
+			if authorizing[req.SubRunID] {
+				call.reply <- fmt.Errorf("child DAG-run %s already has a retry pending", req.SubRunID)
+				break
+			}
+			active, busy := busyRuns[req.SubRunID]
+			// Admission saw a terminal child. If it saw the same attempt
+			// that triggered the running retry, reject it as still busy.
+			// Otherwise wait for the worker's result and any automatic retry.
+			if busy && (active == nil || active.FailureID != req.FailureID) {
+				if previous, waiting := waitingChildRetries[req.SubRunID]; waiting && previous.ctx.Err() == nil {
+					call.reply <- fmt.Errorf("child DAG-run %s already has a retry pending", req.SubRunID)
+				} else {
+					waitingChildRetries[req.SubRunID] = call
+				}
+			} else {
+				accept(call)
+			}
 
 		case <-e.cancel:
 			if timer != nil {
@@ -330,9 +434,9 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 			}
 		}
 		if e.nodes != nil {
-			return e.unsettledFailure(fmt.Errorf("%d of %d node(s) failed; first: %v", len(e.errors), len(e.runParamsList), e.errors[0]))
+			return e.unsettledFailure(fmt.Errorf("%d of %d node(s) failed; first: %v", len(e.errors), len(e.runParamsList), e.firstError()))
 		}
-		return e.unsettledFailure(fmt.Errorf("parallel execution failed with %d errors: %v", len(e.errors), e.errors[0]))
+		return e.unsettledFailure(fmt.Errorf("parallel execution failed with %d errors: %v", len(e.errors), e.firstError()))
 	}
 
 	// Check if any sub DAGs failed (even if they completed without execution errors)
@@ -362,6 +466,15 @@ func (e *parallelExecutor) unsettledFailure(err error) error {
 	e.lock.Lock()
 	defer e.lock.Unlock()
 	return unsettledFailure(err, slices.Collect(maps.Values(e.results))...)
+}
+
+func (e *parallelExecutor) firstError() error {
+	for _, params := range e.runParamsList {
+		if err := e.errors[params.RunID]; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (e *parallelExecutor) SetParamsList(paramsList []executor.RunParams) {
@@ -531,7 +644,7 @@ func (e *parallelExecutor) DetermineNodeStatus() (ir.NodeStatus, error) {
 		if len(e.errors) > 0 {
 			return ir.NodeFailed, fmt.Errorf(
 				"all %d sub DAG execution(s) failed; first error: %v",
-				len(e.runParamsList), e.errors[0],
+				len(e.runParamsList), e.firstError(),
 			)
 		}
 		return ir.NodeFailed, fmt.Errorf("no results available for node status determination")
@@ -620,6 +733,13 @@ func (e *parallelExecutor) runAttempt(ctx context.Context, attempt *scheduledAtt
 	if attempt.reuse {
 		return child.Reuse(ctx, attempt.runParams, e.workDir)
 	}
+	if attempt.childRetry != nil {
+		run := runctx.GetContext(ctx)
+		run.IncludeDownstream = attempt.childRetry.IncludeDownstream
+		run.BypassPreconditions = attempt.childRetry.BypassPreconditions
+		run.TriggerActor = attempt.childRetry.Actor
+		ctx = runctx.WithContext(ctx, run)
+	}
 	if attempt.stepName != "" {
 		return child.Retry(ctx, attempt.runParams, attempt.stepName, e.workDir, attempt.retryPath)
 	}
@@ -633,7 +753,7 @@ func pendingAttemptKey(attempt scheduledAttempt) string {
 func nextRunnableAttemptIndex(
 	pending []scheduledAttempt,
 	now time.Time,
-	busyRuns map[string]struct{},
+	busyRuns busyChildren,
 ) int {
 	bestIdx := -1
 	for i, attempt := range pending {
@@ -652,7 +772,7 @@ func nextRunnableAttemptIndex(
 
 func nextPendingDelay(
 	pending []scheduledAttempt,
-	busyRuns map[string]struct{},
+	busyRuns busyChildren,
 	now time.Time,
 ) (time.Duration, bool) {
 	var (

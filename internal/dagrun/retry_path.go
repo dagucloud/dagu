@@ -24,6 +24,8 @@ type RetryPath struct {
 	Hops []RetryHop `json:"hops"`
 	Step string     `json:"step"`
 	Leaf RetryLeaf  `json:"leaf,omitempty"`
+	// PreserveFailures preserves unselected failures in a local child retry.
+	PreserveFailures bool `json:"-"`
 }
 
 // RetryLeaf selects how the last child run on a path is entered when the path
