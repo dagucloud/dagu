@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -732,6 +733,47 @@ func serveSilentBrowser(t *testing.T) string {
 	}))
 	t.Cleanup(server.Close)
 	return server.URL
+}
+
+// serveProfileBrowser serves on listener the DevTools endpoint of a browser
+// started on profile, which answers every command with its command line.
+func serveProfileBrowser(t *testing.T, listener net.Listener, profile string) *httptest.Server {
+	t.Helper()
+	var server *httptest.Server
+	server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/json/version" {
+			wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/devtools/browser/profile"
+			_ = json.NewEncoder(w).Encode(map[string]string{"webSocketDebuggerUrl": wsURL})
+			return
+		}
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.CloseNow() }()
+		for {
+			_, data, err := conn.Read(r.Context())
+			if err != nil {
+				return
+			}
+			var request struct {
+				ID int `json:"id"`
+			}
+			_ = json.Unmarshal(data, &request)
+			response, _ := json.Marshal(map[string]any{"id": request.ID, "result": map[string]any{"commandLine": "chrome --user-data-dir=" + profile}})
+			if err := conn.Write(r.Context(), websocket.MessageText, response); err != nil {
+				return
+			}
+		}
+	}))
+	_ = server.Listener.Close()
+	server.Listener = listener
+	// A kept-alive connection would reach the browser after it stopped
+	// accepting connections.
+	server.Config.SetKeepAlivesEnabled(false)
+	server.Start()
+	t.Cleanup(server.Close)
+	return server
 }
 
 // serveExitingBrowser serves the DevTools endpoint of a browser that, asked
