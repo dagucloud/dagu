@@ -9,7 +9,7 @@
 set -e
 {{template "checkAccount" .}}
 {{- if .ProviderExists}}
-{{template "addAudience" .}}
+{{template "registerProvider" .}}
 {{- end}}
 aws cloudformation create-stack{{template "stackFlags" .}} \
   --template-body={{sh (print "file://" .TemplateFile)}} \

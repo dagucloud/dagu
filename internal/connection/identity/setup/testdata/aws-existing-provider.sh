@@ -11,8 +11,10 @@ if [ "$signed_in" != "$account" ]; then
   exit 1
 fi
 aws iam add-client-id-to-open-id-connect-provider \
-  --open-id-connect-provider-arn='arn:aws:iam::111122223333:oidc-provider/console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34' \
-  --client-id=sts.amazonaws.com
+  --cli-input-json '{
+  "ClientID": "sts.amazonaws.com",
+  "OpenIDConnectProviderArn": "arn:aws:iam::111122223333:oidc-provider/console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34"
+}'
 aws iam create-role \
   --role-name='dagu,backup+1@x' \
   --path=/ci/ \

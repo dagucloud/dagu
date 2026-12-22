@@ -96,10 +96,15 @@ func TestStackTrustPolicy(t *testing.T) {
 
 			provider := created.template.Resources["OIDCProvider"]
 			if created.resolve(t, created.template.Conditions[provider.Condition]).(bool) {
-				assert.Equal(t, calls[0].flag(t, "--url"), created.resolve(t, provider.Properties["Url"]))
+				var registered struct {
+					URL          string `json:"Url"`
+					ClientIDList []string
+				}
+				require.NoError(t, json.Unmarshal([]byte(calls[0].args[4]), &registered))
+				assert.Equal(t, registered.URL, created.resolve(t, provider.Properties["Url"]))
 				clientIDs := provider.Properties["ClientIdList"].([]any)
 				require.Len(t, clientIDs, 1)
-				assert.Equal(t, calls[0].flag(t, "--client-id-list"), created.resolve(t, clientIDs[0]))
+				assert.Equal(t, registered.ClientIDList, []string{created.resolve(t, clientIDs[0]).(string)})
 			} else {
 				// Both forms add the audience to the provider that exists.
 				assert.Contains(t, calls[0].args, "add-client-id-to-open-id-connect-provider")

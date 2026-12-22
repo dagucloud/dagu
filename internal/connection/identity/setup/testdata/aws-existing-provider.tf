@@ -3,7 +3,7 @@
 #
 # AWS fetches the keys from the issuer, which must answer on the internet.
 #
-# Add the setup of another sub as a file of its own. Replacing or removing
+# Add the setup of another sub as a file of its own. Removing a block from
 # this file destroys what it made.
 
 data "aws_caller_identity" "dagu_dagu_backup_1_x_96418404" {

@@ -1,3 +1,6 @@
+# VAULT_ADDR must already name the Vault of the role. The CLI sends your token
+# there, so set it only to a Vault that you know.
+#
 # The role trusts one sub of one Dagu server. A new role gets no policy but
 # the default one. Add token_policies separately.
 #
@@ -11,7 +14,13 @@
 # every run goes to workers.
 (
 set -e
-export VAULT_ADDR='https://vault.example.com:8200'
+address='https://vault.example.com:8200'
+if [ "${VAULT_ADDR%/}" != "$address" ]; then
+  echo "The role is in the Vault at $address, and VAULT_ADDR is ${VAULT_ADDR:-not set}." >&2
+  exit 1
+fi
+export VAULT_ADDR
+unset VAULT_AGENT_ADDR
 export VAULT_NAMESPACE=admin/plant
 vault auth enable -path=dagu/osaka jwt
 vault write auth/dagu/osaka/config - <<'EOF'

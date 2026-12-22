@@ -1,5 +1,5 @@
-# The credential trusts one sub of one Dagu server. It grants no role. Assign
-# the roles separately.
+# The credential trusts one sub of one Dagu server. It grants no role of its
+# own: the DAG gets every role that the application or managed identity has.
 #
 # Azure fetches the keys from the issuer, which must answer on the internet.
 #

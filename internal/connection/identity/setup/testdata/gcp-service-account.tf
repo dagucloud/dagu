@@ -5,8 +5,10 @@
 # cloudresourcemanager.googleapis.com, iamcredentials.googleapis.com, and
 # sts.googleapis.com.
 #
-# Add the setup of another sub as a file of its own. Replacing or removing
+# Add the setup of another sub as a file of its own. Removing a block from
 # this file destroys what it made.
+#
+# The DAG gets every role that the service account has.
 #
 # This document holds the keys that the server publishes now. After a key
 # rotation, use a new one.

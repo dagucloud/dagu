@@ -1,16 +1,13 @@
-{{tfNotes .LocalSteps "The role trusts one sub of one Dagu server. A new role gets no policy but the default one. Add token_policies separately." "The auth mount serves this server alone."}}
-{{- if not .ProviderExists}}
-#
-# This document holds the keys that the server publishes now. After a key
-# rotation, use a new one.
-{{- end}}
+{{tfNotes .LocalSteps "The role trusts one sub of one Dagu server. A new role gets no policy but the default one. Add token_policies separately." "The auth mount serves this server alone." "Configure the Vault provider without a namespace, and leave VAULT_NAMESPACE unset. Otherwise this setup lands below that namespace, where the DAG does not log in."}}
 {{- if .ProviderExists}}
 #
 # Check first that the mount has no role of this name. Terraform takes over a
 # role that exists: the role keeps its policies, and trusts this sub instead of
 # its own.
-{{- end}}
-{{- if not .ProviderExists}}
+{{- else}}
+#
+# This document holds the keys that the server publishes now. After a key
+# rotation, use a new one.
 
 resource "vault_jwt_auth_backend" {{hcl .TerraformName}} {
 {{- if .Namespace}}

@@ -1,3 +1,6 @@
+# VAULT_ADDR must already name the Vault of the role. The CLI sends your token
+# there, so set it only to a Vault that you know.
+#
 # The role trusts one sub of one Dagu server. A new role gets no policy but
 # the default one. Add token_policies separately.
 #
@@ -5,29 +8,37 @@
 #
 # This document holds the keys that the server publishes now. After a key
 # rotation, use a new one.
+#
+# A role that already trusts this sub keeps its claims and its policies.
 (
 set -e
-export VAULT_ADDR='https://vault.example.com:8200'
-refuse_other() {
+address='https://vault.example.com:8200'
+if [ "${VAULT_ADDR%/}" != "$address" ]; then
+  echo "The role is in the Vault at $address, and VAULT_ADDR is ${VAULT_ADDR:-not set}." >&2
+  exit 1
+fi
+export VAULT_ADDR
+unset VAULT_AGENT_ADDR
+unset VAULT_NAMESPACE
+exists_with() {
   if found=$(vault read -field="$2" "$1" 2>&1); then
-    if [ "$found" != "$3" ]; then
-      echo "$1 exists with another $2: $found" >&2
-      exit 1
-    fi
+    [ "$found" != "$3" ] || return 0
+    found="$1 exists with another $2: $found"
   else
     case $found in
-    "No value found at "*) ;;
-    *)
-      echo "$found" >&2
-      exit 1
-      ;;
+    "No value found at "*) return 1 ;;
     esac
   fi
+  echo "$found" >&2
+  exit 1
 }
-refuse_other auth/jwt/config bound_issuer \
-  'https://dagu.osaka.example.com:8443/oidc'
-refuse_other auth/jwt/role/dagu bound_subject \
-  'server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34'
+role=auth/jwt/role/dagu
+role_exists=
+exists_with auth/jwt/config bound_issuer 'https://dagu.osaka.example.com:8443/oidc' || :
+if exists_with "$role" bound_subject 'server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34'; then
+  exists_with "$role" bound_audiences '[vault]'
+  role_exists=1
+fi
 vault write auth/jwt/config - <<'EOF'
 {
   "bound_issuer": "https://dagu.osaka.example.com:8443/oidc",
@@ -40,6 +51,10 @@ vault write auth/jwt/config - <<'EOF'
   ]
 }
 EOF
+if [ -n "$role_exists" ]; then
+  echo "$role already trusts this sub, and is kept as it is." >&2
+  exit
+fi
 vault write auth/jwt/role/dagu - <<'EOF'
 {
   "role_type": "jwt",

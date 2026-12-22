@@ -15,8 +15,12 @@ if [ "$signed_in" != "$account" ]; then
   exit 1
 fi
 aws iam create-open-id-connect-provider \
-  --url='https://console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34' \
-  --client-id-list=sts.amazonaws.com
+  --cli-input-json '{
+  "ClientIDList": [
+    "sts.amazonaws.com"
+  ],
+  "Url": "https://console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34"
+}'
 aws iam create-role \
   --role-name=dagu-backup \
   --path=/ \
