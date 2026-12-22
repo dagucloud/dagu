@@ -72,6 +72,17 @@ func TestGetOrCreateServerID(t *testing.T) {
 		assert.Equal(t, known, id)
 	})
 
+	t.Run("returns an ID in uppercase in lowercase", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "server_id"), []byte("01900000-ABCD-7000-8000-000000000042"), 0600))
+
+		id, err := GetOrCreateServerID(dir)
+		require.NoError(t, err)
+		assert.Equal(t, "01900000-abcd-7000-8000-000000000042", id)
+	})
+
 	t.Run("regenerates when server_id file contains non-UUID data", func(t *testing.T) {
 		t.Parallel()
 
