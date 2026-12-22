@@ -29,9 +29,17 @@ type Existing struct {
 // of this version. No quick-create link is made while it is empty.
 const publishedTemplateURL = ""
 
+// HoldsKeys reports whether the setup of provider holds the server's public
+// keys, so that it must be made again once they change. Every other provider
+// reads them at the issuer.
+func HoldsKeys(provider ir.IdentityProvider) bool {
+	return provider == ir.IdentityProviderGCP || provider == ir.IdentityProviderVault
+}
+
 // For returns the setup that makes target accept the tokens of issuer with
 // subject, and target's audience. jwks is the JSON Web Key Set that the server
-// publishes. What target leaves out has its default.
+// publishes, for a provider whose setup HoldsKeys. What target leaves out has
+// its default.
 //
 // A target that is not valid fails as its Validate does, and one of the
 // provider oidc fails with ErrNoSetup.

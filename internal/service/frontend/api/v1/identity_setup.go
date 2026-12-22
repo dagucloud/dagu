@@ -101,7 +101,7 @@ func (a *API) identityOwnerOf(ctx context.Context, rawWorkspace, dagFile *string
 		}
 		if given != secretpkg.NormalizeWorkspace(workspaceName) {
 			return identityOwner{}, badConnectionRequest(fmt.Sprintf(
-				"The DAG %s is not of the workspace %s, so it cannot use its connections", *dagFile, connectionWorkspaceToAPI(given)))
+				"The DAG %s is not of the workspace %s", *dagFile, connectionWorkspaceToAPI(given)))
 		}
 	}
 	owner.workspace, owner.namespace = &workspaceName, workspaceName
@@ -157,6 +157,12 @@ func (a *API) setUpIdentity(ctx context.Context, target ir.IdentityTarget, owner
 	resp.IssuerSource = ptrOf(api.IdentityIssuerSource(status.IssuerSource))
 	resp.IssuerPinned = status.IssuerPinned
 
+	if body.Dag != nil {
+		// A DAG whose path a sub cannot hold gets no token of any scope.
+		if _, err := a.identity.Subject(ir.IdentityScopeDAG, owner.namespace, owner.dag); err != nil {
+			return err
+		}
+	}
 	subject, err := a.identity.Subject(target.Scope, owner.namespace, owner.dag)
 	if err != nil {
 		return err
@@ -165,13 +171,15 @@ func (a *API) setUpIdentity(ctx context.Context, target ir.IdentityTarget, owner
 	if status.Err != nil {
 		return status.Err
 	}
-	keys, err := a.identity.EnsureKeys(ctx)
-	if err != nil {
-		return err
-	}
-	jwks, err := json.Marshal(keys.JWKS(time.Now()))
-	if err != nil {
-		return err
+	var jwks []byte
+	if setup.HoldsKeys(target.Provider) {
+		keys, err := a.identity.EnsureKeys(ctx)
+		if err != nil {
+			return err
+		}
+		if jwks, err = json.Marshal(keys.JWKS(time.Now())); err != nil {
+			return err
+		}
 	}
 	existing := setup.Existing{Provider: valueOf(body.ProviderExists), Pool: valueOf(body.PoolExists)}
 	if managed := body.ManagedIdentity; managed != nil {

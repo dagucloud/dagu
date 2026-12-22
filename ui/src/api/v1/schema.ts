@@ -4766,7 +4766,7 @@ export interface paths {
         put?: never;
         /**
          * Get the setup of a workload identity
-         * @description Returns what the provider of an identity must trust, the iss, sub, and aud of its tokens, and the documents that make it do so. Dagu applies none of them. The identity is a connection, or a provider with its settings. The sub is that of the DAG that dag names, and of the workspace or namespace otherwise. The first call creates the server's keys when it has none, and pins no issuer. Needs viewer or above in the workspace. Not found while workload identity is off.
+         * @description Returns what the provider of an identity must trust, the iss, sub, and aud of its tokens, and the documents that make it do so. Dagu applies none of them. The identity is a connection, or a provider with its settings. The sub is that of the DAG that dag names, and of the workspace or namespace otherwise. For gcp and vault, whose setup holds the server's public keys, it creates the keys when there are none. It pins no issuer. Needs viewer or above in the workspace. Not found while workload identity is off.
          */
         post: operations["getIdentitySetup"];
         delete?: never;

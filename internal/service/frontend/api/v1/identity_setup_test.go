@@ -124,6 +124,8 @@ handler_on:
 	}
 	assert.Equal(t, "111122223333", aws.CloudFormation.Account)
 	assert.Contains(t, aws.CloudFormation.Template, "AWSTemplateFormatVersion")
+	// AWS reads the keys at the issuer, so its setup creates none.
+	assert.Empty(t, admin.status(t).Keys)
 
 	vault := admin.setup(t, api.IdentitySetupRequest{Dag: new("nightly"), Provider: identities[1].Provider, Identity: identities[1].Identity})
 	assert.Contains(t, *vault.Cli, "BEGIN PUBLIC KEY")
