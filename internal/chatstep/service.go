@@ -17,6 +17,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/humantask"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -79,14 +80,12 @@ type Resumer interface {
 	// ResumeRun resumes the waiting root DAG-run ref from status.
 	ResumeRun(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus, action TakenAction) error
 	// ResumeSubRun resumes the sub DAG-run subDAGRunID of the root DAG-run
-	// root. storageRoot is the DAG-run whose storage holds the sub DAG-run:
-	// root, or the sub DAG-run itself when it was enqueued as a DAG-run of
-	// its own.
-	ResumeSubRun(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID string, action TakenAction) error
-	// ResumeResolvedSubRun resumes the sub DAG-run subDAGRunID, none of whose
-	// steps waits, with the ancestors that wait on it. storageRoot is as for
-	// ResumeSubRun. stepName names a step of the sub DAG-run.
-	ResumeResolvedSubRun(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string, action TakenAction) error
+	// root with the ancestors that wait on it, so that they take its
+	// outcome. storageRoot is the DAG-run whose storage holds the sub
+	// DAG-run: root, or the sub DAG-run itself when it was enqueued as a
+	// DAG-run of its own, which resumes alone. stepName names a step of the
+	// sub DAG-run.
+	ResumeSubRun(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string, action TakenAction) error
 }
 
 // TakenAction is a stored action whose DAG-run resumes.
@@ -283,7 +282,7 @@ func (s *Service) apply(ctx context.Context, target Target, act action) (Result,
 			watch.Remove(ctx)
 			return nil
 		}
-		if err := s.resume(ctx, target, storageRoot, updated, node, TakenAction{Undo: undo, Watch: watch}); err != nil {
+		if err := s.resume(ctx, target, storageRoot, updated, TakenAction{Undo: undo, Watch: watch}); err != nil {
 			logger.Error(ctx, "Failed to resume DAG-run after chat action, rolling back", tag.Error(err))
 			if rollbackErr := undo(ctx); rollbackErr != nil {
 				// The action stays stored, so its watch stays too.
@@ -305,8 +304,8 @@ func (s *Service) apply(ctx context.Context, target Target, act action) (Result,
 // loadWaitingRun reads the settled status of the DAG-run of target and checks
 // that the caller may act on it and that it waits. It also returns the
 // DAG-run whose storage holds it (see findAttempt). For a sub DAG-run, the
-// caller must be allowed to act on the root DAG-run too, which ending the
-// chat can resume; the root must wait when it holds the sub DAG-run.
+// caller must be allowed to act on the root DAG-run too, which resumes with
+// it; the root must wait when it holds the sub DAG-run.
 func (s *Service) loadWaitingRun(ctx context.Context, target Target) (*ir.DAGRunStatus, ir.DAGRunRef, error) {
 	attempt, storageRoot, err := s.findAttempt(ctx, target)
 	if err != nil {
@@ -335,10 +334,40 @@ func (s *Service) loadWaitingRun(ctx context.Context, target Target) (*ir.DAGRun
 	if err := s.authorize(ctx, rootStatus); err != nil {
 		return nil, ir.DAGRunRef{}, err
 	}
-	if storageRoot == target.Root && rootStatus.Status != ir.Waiting {
+	if storageRoot != target.Root {
+		return status, storageRoot, nil
+	}
+	if rootStatus, err = s.waitRootParked(ctx, target.Root, rootStatus, status); err != nil {
+		return nil, ir.DAGRunRef{}, fmt.Errorf("error waiting for root DAG-run to settle: %w", err)
+	}
+	if rootStatus.Status != ir.Waiting {
 		return nil, ir.DAGRunRef{}, fmt.Errorf("%w: root DAG-run is not waiting (status: %s)", ErrConflict, rootStatus.Status)
 	}
 	return status, storageRoot, nil
+}
+
+// waitRootParked returns the status of the root DAG-run once it waits. The
+// root runs the turns of its sub DAG-runs and starts to wait a moment after
+// the one of subStatus does, so it gets the settle timeout from then. A root
+// that is still busy after that, as with another sub DAG-run, is returned as
+// it is.
+func (s *Service) waitRootParked(ctx context.Context, root ir.DAGRunRef, rootStatus, subStatus *ir.DAGRunStatus) (*ir.DAGRunStatus, error) {
+	finishedAt, err := stringutil.ParseTime(subStatus.FinishedAt)
+	if err != nil {
+		return rootStatus, nil
+	}
+	deadline := finishedAt.Add(s.settleTimeout())
+	for rootStatus.Status == ir.Running && time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(s.pollInterval()):
+		}
+		if rootStatus, err = s.readStatus(ctx, root); err != nil {
+			return nil, err
+		}
+	}
+	return rootStatus, nil
 }
 
 // findAttempt finds the latest attempt of the DAG-run of target and the
@@ -450,17 +479,14 @@ func subRunRoot(storageRoot ir.DAGRunRef, status *ir.DAGRunStatus) ir.DAGRunRef 
 	return storageRoot
 }
 
-func (s *Service) resume(ctx context.Context, target Target, storageRoot ir.DAGRunRef, status *ir.DAGRunStatus, node *ir.Node, action TakenAction) error {
+func (s *Service) resume(ctx context.Context, target Target, storageRoot ir.DAGRunRef, status *ir.DAGRunStatus, action TakenAction) error {
 	if s.Resumer == nil {
 		return errors.New("no resumer is configured")
 	}
 	if target.SubDAGRunID == "" {
 		return s.Resumer.ResumeRun(ctx, target.Root, status, action)
 	}
-	if node.Status == ir.NodeSucceeded {
-		return s.Resumer.ResumeResolvedSubRun(ctx, target.Root, storageRoot, target.SubDAGRunID, target.Step, action)
-	}
-	return s.Resumer.ResumeSubRun(ctx, target.Root, storageRoot, target.SubDAGRunID, action)
+	return s.Resumer.ResumeSubRun(ctx, target.Root, storageRoot, target.SubDAGRunID, target.Step, action)
 }
 
 // rollback restores the steps that applied changed from original, unless

@@ -13,11 +13,14 @@ import (
 	"fmt"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/humantask"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 )
+
+// ErrRootNotWaiting reports a root DAG-run that does not wait, or that left
+// its waiting checkpoint before the retry claimed it.
+var ErrRootNotWaiting = fmt.Errorf("root DAG-run is not waiting: %w", queue.ErrRetryStaleLatest)
 
 // Resumer admits and launches resumes along retry paths.
 type Resumer struct {
@@ -71,9 +74,9 @@ func (p *Plan) Rollback(ctx context.Context) error {
 // wait on its sub DAG-run subDAGRunID, and launches the retry with launch.
 // leaf selects whether the sub DAG-run resumes from its checkpoint or reports
 // its persisted result. stepName names any step of the sub DAG-run. It
-// returns false, with nothing changed, when the root does not wait on the sub
-// DAG-run that way, or left its waiting checkpoint before the retry claimed
-// it: the caller then resumes the sub DAG-run alone.
+// returns false, with nothing changed, when the root waits, but not on the
+// sub DAG-run: the caller then resumes the sub DAG-run alone. It fails with
+// ErrRootNotWaiting, with nothing changed, when the root does not wait.
 func (r Resumer) Resume(
 	ctx context.Context,
 	root ir.DAGRunRef,
@@ -103,12 +106,12 @@ func (r Resumer) Resume(
 	if err != nil {
 		return false, fmt.Errorf("wait for root DAG-run to settle: %w", err)
 	}
+	if rootStatus.Status != ir.Waiting {
+		return false, ErrRootNotWaiting
+	}
 	waiting, err := r.waitsAlongPath(ctx, root, rootStatus, path)
 	if err != nil || !waiting {
 		return false, err
-	}
-	if humantask.ValidateRetry(rootStatus, path.RootStep()) != nil {
-		return false, nil
 	}
 	rootDAG, err := rootAttempt.ReadDAG(ctx)
 	if err != nil {
@@ -142,8 +145,7 @@ func (r Resumer) Resume(
 		return false, errors.Join(err, rollbackErr)
 	}
 	if err == nil || errors.Is(err, queue.ErrRetryStaleLatest) {
-		// The root left its waiting checkpoint after it was read.
-		return false, nil
+		return false, ErrRootNotWaiting
 	}
 	return false, err
 }

@@ -1757,7 +1757,7 @@ func (a *API) ApproveSubDAGRunStep(ctx context.Context, request api.ApproveSubDA
 	// Child runs resume only after every manual step is resolved.
 	shouldResume := !hasWaitingSteps(updated.Nodes)
 	if shouldResume {
-		if err := a.resumeResolvedSubDAGRun(ctx, rootRef, mutationRef, request.SubDAGRunId, request.StepName); err != nil {
+		if err := a.resumeSubDAGRun(ctx, rootRef, mutationRef, request.SubDAGRunId, request.StepName); err != nil {
 			logger.Error(ctx, "Failed to resume sub DAG", tag.Error(err))
 			watch.Keep()
 			shouldResume = false
@@ -2373,7 +2373,7 @@ func (a *API) PushBackSubDAGRunStep(ctx context.Context, request api.PushBackSub
 	}
 	approvalIteration := updatedNode.ApprovalIteration
 
-	if err := a.resumeSubDAGRun(ctx, rootRef, request.SubDAGRunId); err != nil {
+	if err := a.resumeSubDAGRun(ctx, rootRef, mutationRef, request.SubDAGRunId, request.StepName); err != nil {
 		logger.Error(ctx, "Failed to resume sub DAG after push-back, rolling back", tag.Error(err))
 		if rollbackErr := a.rollbackPushBack(ctx, mutationRef, applied, original); rollbackErr != nil {
 			watch.Keep()
@@ -4651,7 +4651,8 @@ func (a *API) resumeWaitingDAGRun(ctx context.Context, ref ir.DAGRunRef, status 
 	return nil
 }
 
-func (a *API) resumeSubDAGRun(ctx context.Context, rootRef ir.DAGRunRef, subDAGRunID string) error {
+// resumeSubDAGRunAlone resumes a sub-run without the runs that called it.
+func (a *API) resumeSubDAGRunAlone(ctx context.Context, rootRef ir.DAGRunRef, subDAGRunID string) error {
 	attempt, storageRoot, err := a.getReferencedAttemptWithRoot(ctx, rootRef, subDAGRunID, "")
 	if err != nil {
 		return fmt.Errorf("find sub-attempt: %w", err)
@@ -4691,24 +4692,26 @@ func (a *API) resumeSubDAGRun(ctx context.Context, rootRef ir.DAGRunRef, subDAGR
 	return nil
 }
 
-// resumeResolvedSubDAGRun resumes a sub-run whose manual steps are all
-// resolved. Ancestors that wait on it resume with it; otherwise the sub-run
-// resumes alone.
-func (a *API) resumeResolvedSubDAGRun(ctx context.Context, rootRef, mutationRef ir.DAGRunRef, subDAGRunID, stepName string) error {
+// resumeSubDAGRun resumes a sub-run after a manual action. Ancestors that wait
+// on it resume with it and take its outcome, whether it ends or waits again.
+// A sub-run that no ancestor waits on, or that is a run of its own, resumes
+// alone. It fails with pathresume.ErrRootNotWaiting while the root of the
+// sub-run does not wait.
+func (a *API) resumeSubDAGRun(ctx context.Context, rootRef, mutationRef ir.DAGRunRef, subDAGRunID, stepName string) error {
 	if mutationRef == rootRef {
 		resumed, err := a.resumeSubDAGRunAncestors(ctx, rootRef, subDAGRunID, stepName, dagrun.RetryLeafResume)
 		if err != nil || resumed {
 			return err
 		}
 	}
-	return a.resumeSubDAGRun(ctx, rootRef, subDAGRunID)
+	return a.resumeSubDAGRunAlone(ctx, rootRef, subDAGRunID)
 }
 
 // resumeSubDAGRunAncestors continues a waiting root run through the call steps
 // that wait on subDAGRunID, so every ancestor takes the sub-run's outcome. leaf
 // selects whether the sub-run resumes from its checkpoint or reports its
-// persisted result. stepName names any step of the sub-run. It returns false,
-// with nothing changed, when the root does not wait on the sub-run that way.
+// persisted result. stepName names any step of the sub-run. It reports what
+// pathresume.Resumer.Resume does.
 func (a *API) resumeSubDAGRunAncestors(
 	ctx context.Context,
 	rootRef ir.DAGRunRef,

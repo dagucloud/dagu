@@ -81,7 +81,8 @@ func TestGateActionWatch(t *testing.T) {
 					acted, root = gatedChild, gatedRoot
 				}
 				var during []dagrun.ResumeWatch
-				f.api.coordinatorCli = &retryCoordinatorRecorder{dispatchErr: dispatchErr, onDispatch: func() { during = f.watches(t) }}
+				coordinator := &retryCoordinatorRecorder{dispatchErr: dispatchErr, onDispatch: func() { during = f.watches(t) }}
+				f.api.coordinatorCli = coordinator
 
 				err := tc.act(t.Context(), f.api)
 				if dispatchErr != nil && tc.undone {
@@ -90,6 +91,8 @@ func TestGateActionWatch(t *testing.T) {
 					require.NoError(t, err)
 				}
 
+				require.Len(t, coordinator.dispatched, 1)
+				assert.Equal(t, gatedRoot.ID, coordinator.dispatched[0].DAGRunID, "an action on a sub-run resumes its root")
 				require.Len(t, during, 1)
 				watch := during[0]
 				assert.Equal(t, acted, watch.DAGRun)

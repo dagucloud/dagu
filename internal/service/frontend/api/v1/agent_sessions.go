@@ -22,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/humantask"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
+	"github.com/dagucloud/dagu/v2/internal/pathresume"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 )
@@ -424,7 +425,7 @@ func (a *API) respondAgentInteraction(ctx context.Context, root ir.DAGRunRef, su
 		if subDAGRunID == "" {
 			err = a.resumeWaitingDAGRun(ctx, root, updated)
 		} else {
-			err = a.resumeResolvedSubDAGRun(ctx, root, mutationRef, subDAGRunID, stepName)
+			err = a.resumeAgentSubDAGRun(ctx, root, mutationRef, subDAGRunID, stepName)
 		}
 		if err != nil {
 			if rollbackErr := a.rollbackPushBack(ctx, mutationRef, applied, original); rollbackErr != nil {
@@ -484,7 +485,7 @@ func (a *API) restartAgentSession(ctx context.Context, root ir.DAGRunRef, subDAG
 	if subDAGRunID == "" {
 		err = a.resumeWaitingDAGRun(ctx, root, updated)
 	} else {
-		err = a.resumeResolvedSubDAGRun(ctx, root, mutationRef, subDAGRunID, stepName)
+		err = a.resumeAgentSubDAGRun(ctx, root, mutationRef, subDAGRunID, stepName)
 	}
 	if err != nil {
 		_ = a.rollbackPushBack(ctx, mutationRef, applied, original)
@@ -501,6 +502,17 @@ func (a *API) restartAgentSession(ctx context.Context, root ir.DAGRunRef, subDAG
 		DagRunId: responseDAGRunID(root.ID, subDAGRunID), StepName: stepName, Generation: node.AgentSession.Generation,
 		Resumed: true, SubDAGRunId: optionalAgentSubRunID(subDAGRunID),
 	}, nil
+}
+
+// resumeAgentSubDAGRun resumes a sub-run as resumeSubDAGRun does. While the
+// root still runs, as it does when the sub-run went to a worker, the root
+// follows the sub-run, which resumes alone.
+func (a *API) resumeAgentSubDAGRun(ctx context.Context, rootRef, mutationRef ir.DAGRunRef, subDAGRunID, stepName string) error {
+	err := a.resumeSubDAGRun(ctx, rootRef, mutationRef, subDAGRunID, stepName)
+	if errors.Is(err, pathresume.ErrRootNotWaiting) {
+		return a.resumeSubDAGRunAlone(ctx, rootRef, subDAGRunID)
+	}
+	return err
 }
 
 func agentSessionNode(status *ir.DAGRunStatus, stepName string) (*ir.Node, error) {

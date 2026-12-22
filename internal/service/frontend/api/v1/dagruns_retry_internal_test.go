@@ -20,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
+	"github.com/dagucloud/dagu/v2/internal/pathresume"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -86,7 +87,7 @@ func TestResumeSubDAGRunDispatchesCheckpointWithRoot(t *testing.T) {
 		defaultExecMode:  config.ExecutionModeLocal,
 	}
 
-	require.NoError(t, a.resumeSubDAGRun(t.Context(), fixture.root, fixture.childID))
+	require.NoError(t, a.resumeSubDAGRunAlone(t.Context(), fixture.root, fixture.childID))
 	require.Len(t, recorder.dispatched, 1)
 	task := recorder.dispatched[0]
 	assert.Equal(t, fixture.childID, task.DAGRunID)
@@ -114,7 +115,7 @@ func TestResumeSubDAGRunDispatchFailureRollsBackChild(t *testing.T) {
 		defaultExecMode:  config.ExecutionModeLocal,
 	}
 
-	err := a.resumeSubDAGRun(t.Context(), fixture.root, fixture.childID)
+	err := a.resumeSubDAGRunAlone(t.Context(), fixture.root, fixture.childID)
 	require.ErrorIs(t, err, dispatchErr)
 	latest, readErr := fixture.childAttempt.ReadStatusUncached(t.Context())
 	require.NoError(t, readErr)
@@ -132,7 +133,7 @@ func TestResumeSubDAGRunLaunchFailureRollsBackChild(t *testing.T) {
 		subCmdBuilder:    launcher.NewSubCmdBuilder(cfg),
 	}
 
-	require.Error(t, a.resumeSubDAGRun(t.Context(), fixture.root, fixture.childID))
+	require.Error(t, a.resumeSubDAGRunAlone(t.Context(), fixture.root, fixture.childID))
 	latest, err := fixture.childAttempt.ReadStatusUncached(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, ir.Waiting, latest.Status)
@@ -152,7 +153,7 @@ func TestResumeSubDAGRunActiveChild(t *testing.T) {
 			repository := persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{})
 			a := &API{dagRunRepository: repository}
 
-			err := a.resumeSubDAGRun(t.Context(), root, status.DAGRunID)
+			err := a.resumeSubDAGRunAlone(t.Context(), root, status.DAGRunID)
 			if statusCode == ir.Running {
 				require.ErrorContains(t, err, "not waiting for resume")
 			} else {
@@ -212,9 +213,9 @@ func newStoredChildResumeFixture(t *testing.T) storedChildResumeFixture {
 	return storedChildResumeFixture{repository: repository, root: root, childID: childID, childAttempt: childAttempt}
 }
 
-// A resolved child of a waiting root resumes through a step retry of the
-// root's call step, so a worker continues the child inside the root run.
-func TestResumeResolvedSubDAGRunDispatchesRootPath(t *testing.T) {
+// A child of a waiting root resumes through a step retry of the root's call
+// step, so a worker continues the child inside the root run.
+func TestResumeSubDAGRunDispatchesRootPath(t *testing.T) {
 	t.Parallel()
 	fixture := newStoredWaitingCallFixture(t)
 	recorder := &retryCoordinatorRecorder{}
@@ -225,7 +226,7 @@ func TestResumeResolvedSubDAGRunDispatchesRootPath(t *testing.T) {
 		defaultExecMode:  config.ExecutionModeLocal,
 	}
 
-	require.NoError(t, a.resumeResolvedSubDAGRun(t.Context(), fixture.root, fixture.root, fixture.childID, "gate"))
+	require.NoError(t, a.resumeSubDAGRun(t.Context(), fixture.root, fixture.root, fixture.childID, "gate"))
 	require.Len(t, recorder.dispatched, 1)
 	task := recorder.dispatched[0]
 	assert.Equal(t, fixture.root.ID, task.DAGRunID)
@@ -250,7 +251,7 @@ func TestResumeResolvedSubDAGRunDispatchesRootPath(t *testing.T) {
 // attempt's claim, as a sub-run in the root's process does. A sub-run
 // dispatched on its own has its own claim, even on the root's worker, so its
 // session does not pin the root.
-func TestResumeResolvedSubDAGRunTargetsSessionOwner(t *testing.T) {
+func TestResumeSubDAGRunTargetsSessionOwner(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name       string
@@ -281,7 +282,7 @@ func TestResumeResolvedSubDAGRunTargetsSessionOwner(t *testing.T) {
 				defaultExecMode:  config.ExecutionModeLocal,
 			}
 
-			require.NoError(t, a.resumeResolvedSubDAGRun(t.Context(), fixture.root, fixture.root, fixture.childID, "gate"))
+			require.NoError(t, a.resumeSubDAGRun(t.Context(), fixture.root, fixture.root, fixture.childID, "gate"))
 			require.Len(t, recorder.dispatched, 1)
 			assert.Equal(t, "call-child", recorder.dispatched[0].Step)
 			assert.Equal(t, tt.want, recorder.dispatched[0].TargetWorkerID)
@@ -300,7 +301,7 @@ func rewriteStatus(t *testing.T, attempt dagrun.Attempt, edit func(*ir.DAGRunSta
 	require.NoError(t, attempt.Close(t.Context()))
 }
 
-func TestResumeResolvedSubDAGRunDispatchFailureRollsBackPath(t *testing.T) {
+func TestResumeSubDAGRunDispatchFailureRollsBackPath(t *testing.T) {
 	t.Parallel()
 	fixture := newStoredWaitingCallFixture(t)
 	dispatchErr := errors.New("coordinator unavailable")
@@ -311,7 +312,7 @@ func TestResumeResolvedSubDAGRunDispatchFailureRollsBackPath(t *testing.T) {
 		defaultExecMode:  config.ExecutionModeLocal,
 	}
 
-	err := a.resumeResolvedSubDAGRun(t.Context(), fixture.root, fixture.root, fixture.childID, "gate")
+	err := a.resumeSubDAGRun(t.Context(), fixture.root, fixture.root, fixture.childID, "gate")
 	require.ErrorIs(t, err, dispatchErr)
 	root, err := fixture.rootAttempt.ReadStatusUncached(t.Context())
 	require.NoError(t, err)
@@ -320,6 +321,33 @@ func TestResumeResolvedSubDAGRunDispatchFailureRollsBackPath(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ir.Waiting, child.Status)
 	assert.False(t, child.Resume)
+}
+
+// A root that runs takes no child back along its path: the resume is refused
+// with nothing changed. The session of a coding agent resumes the child alone,
+// since a root that runs follows a child it sent to a worker.
+func TestResumeSubDAGRunOfRunningRoot(t *testing.T) {
+	t.Parallel()
+	fixture := newStoredWaitingCallFixture(t)
+	rewriteStatus(t, fixture.rootAttempt, func(status *ir.DAGRunStatus) { status.Status = ir.Running })
+	recorder := &retryCoordinatorRecorder{}
+	a := &API{
+		dagRunRepository: fixture.repository,
+		config:           &config.Config{},
+		coordinatorCli:   recorder,
+		defaultExecMode:  config.ExecutionModeDistributed,
+	}
+
+	err := a.resumeSubDAGRun(t.Context(), fixture.root, fixture.root, fixture.childID, "gate")
+	require.ErrorIs(t, err, pathresume.ErrRootNotWaiting)
+	assert.Empty(t, recorder.dispatched)
+	child, err := fixture.childAttempt.ReadStatusUncached(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, ir.Waiting, child.Status)
+
+	require.NoError(t, a.resumeAgentSubDAGRun(t.Context(), fixture.root, fixture.root, fixture.childID, "gate"))
+	require.Len(t, recorder.dispatched, 1)
+	assert.Equal(t, fixture.childID, recorder.dispatched[0].DAGRunID)
 }
 
 type storedWaitingCallFixture struct {
