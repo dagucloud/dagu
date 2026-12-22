@@ -34,6 +34,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 )
 
 type retryCoordinatorRecorder struct {
@@ -418,7 +420,8 @@ func TestAgentRestartInChildOfBusyRoot(t *testing.T) {
 // An answer looks up the session of a step under the run that holds the step:
 // the root, a parallel child whose sibling runs the same step, or a child of
 // a child. A session that is gone refuses the answer and is marked unavailable
-// in that run alone. The session of a worker is not looked up on this host.
+// in that run alone. The session of a worker is not looked up on this host, and
+// is gone with the worker.
 func TestAgentAnswerFindsSessionOfRun(t *testing.T) {
 	t.Parallel()
 	const step = "login"
@@ -432,6 +435,7 @@ func TestAgentAnswerFindsSessionOfRun(t *testing.T) {
 		}
 		return node
 	}
+	keepsNone := func(ir.DAGRunRef) bool { return false }
 	devtools := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"webSocketDebuggerUrl":"ws://127.0.0.1/devtools/browser/x"}`)
 	}))
@@ -456,12 +460,15 @@ func TestAgentAnswerFindsSessionOfRun(t *testing.T) {
 				session string
 				owner   string
 				// keeps reports whether this host keeps the session of ref.
-				keeps func(ref ir.DAGRunRef) bool
-				gone  bool
+				keeps       func(ref ir.DAGRunRef) bool
+				dispatchErr error
+				gone        bool
 			}{
 				{session: "Open", keeps: func(ref ir.DAGRunRef) bool { return ref == answered }},
 				{session: "Gone", keeps: func(ref ir.DAGRunRef) bool { return ref != answered }, gone: true},
-				{session: "OnWorker", owner: "worker-1", keeps: func(ir.DAGRunRef) bool { return false }},
+				{session: "OnWorker", owner: "worker-1", keeps: keepsNone},
+				{session: "OnLostWorker", owner: "worker-2", keeps: keepsNone, gone: true},
+				{session: "OnWorkerThatRefuses", owner: "worker-1", keeps: keepsNone, dispatchErr: grpcstatus.Error(codes.FailedPrecondition, "no worker"), gone: true},
 			} {
 				t.Run(provider+"/"+name+"/"+tc.session, func(t *testing.T) {
 					t.Parallel()
@@ -492,7 +499,7 @@ func TestAgentAnswerFindsSessionOfRun(t *testing.T) {
 					require.NoError(t, heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
 						WorkerID: "worker-1", LastHeartbeatAt: time.Now().UnixMilli(),
 					}))
-					recorder := &retryCoordinatorRecorder{}
+					recorder := &retryCoordinatorRecorder{dispatchErr: tc.dispatchErr}
 					a := &API{
 						dagRunRepository: repository, procRepository: &manualStepProcRepository{},
 						dagRunMgr: runtimepkg.NewManager(repository, nil, cfg), config: cfg, coordinatorCli: recorder,
@@ -521,7 +528,9 @@ func TestAgentAnswerFindsSessionOfRun(t *testing.T) {
 					if tc.gone {
 						require.Error(t, err)
 						assert.Equal(t, agentSessionActionConflict, classifyAgentSessionAction(err))
-						assert.Empty(t, recorder.dispatched)
+						if tc.dispatchErr == nil {
+							assert.Empty(t, recorder.dispatched)
+						}
 						for _, ref := range runs {
 							want := ir.AgentSessionWaiting
 							if ref == answered {
@@ -539,6 +548,29 @@ func TestAgentAnswerFindsSessionOfRun(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// A second answer, as from an old browser tab, is refused once the step has
+// gone on, and leaves the session as it ended.
+func TestAgentAnswerAfterSessionEnded(t *testing.T) {
+	t.Parallel()
+	for name, step := range map[string]ir.NodeStatus{"StepSucceeded": ir.NodeSucceeded, "StepWaitsForApproval": ir.NodeWaiting} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newAgentResumeFixture(t, true, false)
+			sessions := computerhost.NewStore(filepath.Join(f.api.config.Paths.DataDir, computerhost.DataDirName))
+			require.NoError(t, sessions.Delete(f.subRunID, "agent"))
+			node := f.status.Nodes[0]
+			node.Status, node.AgentSession.State = step, ir.AgentSessionSucceeded
+
+			answers := [][]string{{"yes"}}
+			_, err := f.api.respondAgentInteraction(t.Context(), f.root, f.subRunID, "agent", "ask-1", &openapiv1.AgentInteractionResponseRequest{Answers: &answers})
+
+			require.Error(t, err)
+			assert.Equal(t, agentSessionActionConflict, classifyAgentSessionAction(err))
+			assert.Equal(t, ir.AgentSessionSucceeded, f.status.Nodes[0].AgentSession.State)
+		})
 	}
 }
 

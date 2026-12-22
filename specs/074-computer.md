@@ -665,9 +665,9 @@ the step execution, leaving the desktop as it is. Answering the question from
 the Web UI or REST API resumes the step on the same host at the operation
 after the `ask`, with the answer available as `%<as>%` and the outputs
 extracted before the pause. Rejecting the question fails the step. An answer
-after `ask.timeout` (default one hour) fails the step. The pending question
-carries that deadline as `expiresAt`. Restarting the session runs the step
-from its first operation.
+after `ask.timeout` (default one hour) fails a step on a worker. The pending
+question carries that deadline as `expiresAt`. Restarting the session runs the
+step from its first operation.
 
 A step in a sub DAG-run, at any depth, is answered in the same way, and the
 runs that wait on the sub DAG-run resume with it (Spec 114). Each run has its

@@ -34,7 +34,7 @@ const (
 	openCodeAgentProvider           = "opencode"
 )
 
-var errAgentSessionAlreadyUnavailable = errors.New("managed-agent session is already unavailable")
+var errAgentSessionNotWaiting = errors.New("managed-agent session is not waiting for input")
 
 type agentSessionActionClass uint8
 
@@ -244,12 +244,12 @@ func (a *API) requireAgentOwnerAvailable(ctx context.Context, ref ir.DAGRunRef, 
 				return nil
 			}
 		}
-		_ = a.markAgentSessionUnavailable(ctx, ref, stepName, message)
+		_ = a.markAgentSessionUnavailable(ctx, ref, status, stepName, message)
 		return &agentSessionActionError{conflict: true, message: message}
 	}
 	message := fmt.Sprintf("The worker that owns this %s session is unavailable; the interaction remains pending", label)
 	if a.workerHeartbeatStore == nil {
-		_ = a.markAgentSessionUnavailable(ctx, ref, stepName, message)
+		_ = a.markAgentSessionUnavailable(ctx, ref, status, stepName, message)
 		return &agentSessionActionError{conflict: true, message: message}
 	}
 	record, heartbeatErr := a.workerHeartbeatStore.Get(ctx, workerID)
@@ -259,7 +259,7 @@ func (a *API) requireAgentOwnerAvailable(ctx context.Context, ref ir.DAGRunRef, 
 	if heartbeatErr != nil && !errors.Is(heartbeatErr, dispatch.ErrWorkerHeartbeatNotFound) {
 		return &agentSessionActionError{conflict: true, message: "The owning worker could not be verified; the interaction remains pending"}
 	}
-	_ = a.markAgentSessionUnavailable(ctx, ref, stepName, message)
+	_ = a.markAgentSessionUnavailable(ctx, ref, status, stepName, message)
 	return &agentSessionActionError{conflict: true, message: message}
 }
 
@@ -274,7 +274,7 @@ func (a *API) requireLocalBrowserSession(ctx context.Context, ref ir.DAGRunRef, 
 	if waiting {
 		return nil
 	}
-	_ = a.storeAgentSessionUnavailable(ctx, ref, status, stepName, message)
+	_ = a.markAgentSessionUnavailable(ctx, ref, status, stepName, message)
 	return &agentSessionActionError{conflict: true, message: message}
 }
 
@@ -310,7 +310,7 @@ func (a *API) requireLocalComputerSession(ctx context.Context, ref ir.DAGRunRef,
 	if waiting {
 		return nil
 	}
-	_ = a.storeAgentSessionUnavailable(ctx, ref, status, stepName, message)
+	_ = a.markAgentSessionUnavailable(ctx, ref, status, stepName, message)
 	return &agentSessionActionError{conflict: true, message: message}
 }
 
@@ -355,31 +355,25 @@ func agentProviderRestartable(provider string) bool {
 	return provider == openCodeAgentProvider || provider == browserhost.AgentProvider || provider == computerhost.AgentProvider
 }
 
-func (a *API) markAgentSessionUnavailable(ctx context.Context, ref ir.DAGRunRef, stepName, message string) error {
-	status, err := a.dagRunMgr.GetSavedStatus(ctx, ref)
-	if err != nil {
-		return err
-	}
-	return a.storeAgentSessionUnavailable(ctx, ref, status, stepName, message)
-}
-
-// storeAgentSessionUnavailable marks the agent session of a step of status,
-// which is stored under ref, unavailable because of message.
-func (a *API) storeAgentSessionUnavailable(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus, stepName, message string) error {
+// markAgentSessionUnavailable marks the agent session of a step of status,
+// which is stored under ref, unavailable because of message. A session that no
+// longer waits for input keeps its state, as after a second answer to a step
+// that finished meanwhile.
+func (a *API) markAgentSessionUnavailable(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus, stepName, message string) error {
 	_, swapped, err := a.compareAndSwapManualStatus(ctx, ref, status, func(latest *ir.DAGRunStatus) error {
 		node, nodeErr := agentSessionNode(latest, stepName)
 		if nodeErr != nil {
 			return nodeErr
 		}
-		if node.AgentSession.State == ir.AgentSessionUnavailable && node.AgentSession.LastError == message {
-			return errAgentSessionAlreadyUnavailable
+		if !agentSessionWaiting(node) {
+			return errAgentSessionNotWaiting
 		}
 		node.AgentSession.State = ir.AgentSessionUnavailable
 		node.AgentSession.LastError = message
 		appendAgentAPIEvent(node.AgentSession, "lifecycle", "unavailable", message)
 		return nil
 	})
-	if errors.Is(err, errAgentSessionAlreadyUnavailable) {
+	if errors.Is(err, errAgentSessionNotWaiting) {
 		return nil
 	}
 	if err != nil {
@@ -443,7 +437,7 @@ func (a *API) respondAgentInteraction(ctx context.Context, root ir.DAGRunRef, su
 			}
 			if isAgentOwnerDispatchUnavailable(err) {
 				label := agentProviderLabel(agentSessionProvider(applied, stepName))
-				_ = a.markAgentSessionUnavailable(ctx, mutationRef, stepName, fmt.Sprintf("The worker that owns this %s session is unavailable", label))
+				_ = a.markAgentSessionUnavailable(ctx, mutationRef, original, stepName, fmt.Sprintf("The worker that owns this %s session is unavailable", label))
 				return api.AgentInteractionResponse{}, &agentSessionActionError{conflict: true, message: fmt.Sprintf("The worker that owns this %s session is unavailable; the response remains pending", label)}
 			}
 			return api.AgentInteractionResponse{}, fmt.Errorf("resume managed-agent session: %w", err)
@@ -551,9 +545,15 @@ func agentSessionNode(status *ir.DAGRunStatus, stepName string) (*ir.Node, error
 	return node, nil
 }
 
+// agentSessionWaiting reports whether the agent session of node waits for
+// input. A finished session whose step waits for its approval does not.
+func agentSessionWaiting(node *ir.Node) bool {
+	return node.Status == ir.NodeWaiting && node.AgentSession.State == ir.AgentSessionWaiting
+}
+
 func applyAgentInteractionResponse(ctx context.Context, node *ir.Node, interactionID string, body *api.AgentInteractionResponseRequest) error {
-	if node.Status != ir.NodeWaiting || node.AgentSession.State != ir.AgentSessionWaiting {
-		return errors.New("managed-agent session is not waiting for input")
+	if !agentSessionWaiting(node) {
+		return errAgentSessionNotWaiting
 	}
 	for i := range node.AgentSession.Interactions {
 		interaction := &node.AgentSession.Interactions[i]
