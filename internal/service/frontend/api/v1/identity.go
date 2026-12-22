@@ -13,6 +13,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
 )
 
 // WithWorkloadIdentity sets what publishes and rotates the server's identity
@@ -132,7 +133,7 @@ func toIdentityStatus(status identity.Status) api.IdentityStatus {
 		IssuerSource:  ptrOf(api.IdentityIssuerSource(status.IssuerSource)),
 		IssuerPinned:  status.IssuerPinned,
 		Keys:          make([]api.IdentityKey, len(status.Keys)),
-		TrustBoundary: identity.TrustBoundary,
+		TrustBoundary: setup.TrustBoundary,
 	}
 	if status.Err != nil {
 		resp.Error = new(status.Err.Error())

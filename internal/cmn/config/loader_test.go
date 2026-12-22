@@ -1464,6 +1464,7 @@ scheduler:
 		Cache:              CacheModeNormal,
 		Sources:            cfg.Sources, // TestLoadSources covers it
 		ConnectionsEnabled: true,
+		Identity:           IdentityConfig{PublicURL: "https://dagu.example.com/workflows/"},
 	}
 
 	assert.Equal(t, expected, cfg)
