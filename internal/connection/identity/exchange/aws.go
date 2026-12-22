@@ -126,5 +126,8 @@ func awsError(ctx context.Context, call string, err error, secrets *masking.Mask
 	if resp, ok := errors.AsType[*smithyhttp.ResponseError](err); ok && resp.HTTPStatusCode() != http.StatusOK {
 		return statusError(call, resp.HTTPStatusCode())
 	}
+	if _, ok := errors.AsType[*smithy.DeserializationError](err); ok {
+		return fmt.Errorf("%s: the response is not the expected XML", call)
+	}
 	return fmt.Errorf("%s: %s", call, secrets.MaskString(err.Error()))
 }
