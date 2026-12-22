@@ -17,6 +17,7 @@ func ReportValueReferenceNotices(dag *ir.DAG, sink cmnvalue.ValueReferenceNotice
 	if dag == nil || sink == nil {
 		return
 	}
+	sink = undeclaredParamSink{sink: sink, accepted: dag.AcceptedParams}
 
 	staticScope := cmnvalue.StaticScope{Consts: cmnvalue.Values(dag.Consts), Params: dag.ParamDeclarations(), Dates: dag.DateNames()}
 	runtimeScope := cmnvalue.RuntimeScope{
@@ -93,6 +94,7 @@ func ReportValueReferenceNotices(dag *ir.DAG, sink cmnvalue.ValueReferenceNotice
 		)
 		_, _ = resolver.String(context.Background(), field.Value, field.Field)
 	}
+	reportStepPropertyReferences(dag, stepOutputNotices, stepEnvScopes, sink)
 }
 
 // isForeachItemScopeFieldPath reports whether a field resolves with item scope:
