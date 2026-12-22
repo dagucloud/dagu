@@ -470,6 +470,10 @@ func TestUnusableTrust(t *testing.T) {
 		{"AWSFileAudience", cloudIssuer, dagSubject, "file:///etc/hosts", awsRole, "file"},
 		{"GCPLongSubject", ownIssuer, dagSubject + long, gcpAudience, gcpProvider, "at most 127"},
 		{"GCPReservedID", ownIssuer, dagSubject, gcpAudience, gcp(setup.GCPTarget{PoolProvider: pool + "/providers/gcp-x"}), "gcp-"},
+		{
+			"VaultHTTPAddress", ownIssuer, dagSubject, vaultAudience,
+			vault(setup.VaultTarget{Address: "http://127.0.0.1:8200", Mount: "jwt", Role: "dagu"}), "address",
+		},
 		{"AzureLongIssuer", cloudIssuer + long, dagSubject, azureAudience, azureApplication, "issuer has"},
 		{"AzureLongSubject", cloudIssuer, dagSubject + long, azureAudience, azureApplication, "sub has"},
 		{"AzureLongAudience", cloudIssuer, dagSubject, azureAudience + long, azureApplication, "audience has"},
