@@ -98,9 +98,10 @@ func TestAskUserEnd(t *testing.T) {
 	require.Len(t, model.received(), 1)
 }
 
-// The approval gate of an ask_user step opens when a turn asks nothing. A
-// push-back runs a turn with the step's prompt and the feedback in the same
-// messages, and the gate opens again when that turn asks nothing.
+// The approval gate of an ask_user step opens when a turn asks nothing.
+// A message sent while the gate waits runs one more turn. A push-back runs a
+// turn with the step's prompt and the feedback in the same messages. The gate
+// opens again when such a turn asks nothing.
 func TestAskUserApproval(t *testing.T) {
 	t.Parallel()
 
@@ -121,18 +122,20 @@ func TestAskUserApproval(t *testing.T) {
 	step.post(t, "messages", map[string]string{"message": "Postgres."}).expect(t, http.StatusOK)
 	model.waitFor(t, 2)
 	dagu.WaitForStatus(env, runID, askFile, "Waiting")
-	step.post(t, "messages", map[string]string{"message": "Too late."}).expect(t, http.StatusConflict)
-
-	step.post(t, "push-back", map[string]any{"inputs": map[string]string{"FEEDBACK": "cheaper"}}).expect(t, http.StatusOK)
+	step.post(t, "messages", map[string]string{"message": "MySQL instead."}).expect(t, http.StatusOK)
 	model.waitFor(t, 3)
 	dagu.WaitForStatus(env, runID, askFile, "Waiting")
-	third := model.received()[2]
-	require.Equal(t, []chatMessage{user("Postgres."), assistant("reply 2"), user("ask:Which database?")}, third[len(third)-4:len(third)-1])
-	require.Contains(t, third[len(third)-1].Content, "FEEDBACK: cheaper")
+
+	step.post(t, "push-back", map[string]any{"inputs": map[string]string{"FEEDBACK": "cheaper"}}).expect(t, http.StatusOK)
+	model.waitFor(t, 4)
+	dagu.WaitForStatus(env, runID, askFile, "Waiting")
+	fourth := model.received()[3]
+	require.Equal(t, []chatMessage{user("MySQL instead."), assistant("reply 3"), user("ask:Which database?")}, fourth[len(fourth)-4:len(fourth)-1])
+	require.Contains(t, fourth[len(fourth)-1].Content, "FEEDBACK: cheaper")
 
 	step.post(t, "approve", map[string]any{}).expect(t, http.StatusOK)
 	dagu.WaitForStatus(env, runID, askFile, "Succeeded")
-	dagu.ExpectTextFileContent("after.txt", "reply 3\n")
+	dagu.ExpectTextFileContent("after.txt", "reply 4\n")
 }
 
 // The fake claude of an agent.run step with ask_user asks through the tool
