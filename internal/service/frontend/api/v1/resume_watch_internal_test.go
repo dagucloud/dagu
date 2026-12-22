@@ -11,6 +11,7 @@ import (
 	"time"
 
 	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -81,7 +82,8 @@ func TestGateActionWatch(t *testing.T) {
 					acted, root = gatedChild, gatedRoot
 				}
 				var during []dagrun.ResumeWatch
-				f.api.coordinatorCli = &retryCoordinatorRecorder{dispatchErr: dispatchErr, onDispatch: func() { during = f.watches(t) }}
+				coordinator := &retryCoordinatorRecorder{dispatchErr: dispatchErr, onDispatch: func() { during = f.watches(t) }}
+				f.api.coordinatorCli = coordinator
 
 				err := tc.act(t.Context(), f.api)
 				if dispatchErr != nil && tc.undone {
@@ -90,6 +92,8 @@ func TestGateActionWatch(t *testing.T) {
 					require.NoError(t, err)
 				}
 
+				require.Len(t, coordinator.dispatched, 1)
+				assert.Equal(t, gatedRoot.ID, coordinator.dispatched[0].DAGRunID, "an action on a sub-run resumes its root")
 				require.Len(t, during, 1)
 				watch := during[0]
 				assert.Equal(t, acted, watch.DAGRun)
@@ -105,6 +109,38 @@ func TestGateActionWatch(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A push-back in a sub-run runs its root too, so it needs the permission to
+// run the root's workspace.
+func TestPushBackSubDAGRunNeedsRoot(t *testing.T) {
+	t.Parallel()
+	f := newGateFixture(t, true)
+	coordinator := &retryCoordinatorRecorder{}
+	f.api.coordinatorCli = coordinator
+	f.api.authService = struct{ AuthService }{}
+	root, err := f.api.dagRunRepository.FindAttempt(t.Context(), gatedRoot)
+	require.NoError(t, err)
+	rewriteStatus(t, root, func(status *ir.DAGRunStatus) { status.Labels = []string{"workspace=ops"} })
+	sub, err := f.api.dagRunRepository.FindSubAttempt(t.Context(), gatedRoot, gatedChild.ID)
+	require.NoError(t, err)
+	rewriteStatus(t, sub, func(status *ir.DAGRunStatus) { status.Labels = []string{"workspace=dev"} })
+	pushBackAs := func(workspaces ...string) error {
+		access := &auth.WorkspaceAccess{}
+		for _, name := range workspaces {
+			access.Grants = append(access.Grants, auth.WorkspaceGrant{Workspace: name, Role: auth.RoleOperator})
+		}
+		ctx := auth.WithUser(t.Context(), &auth.User{Username: "alice", Role: auth.RoleViewer, WorkspaceAccess: access})
+		_, err := f.api.PushBackSubDAGRunStep(ctx, openapiv1.PushBackSubDAGRunStepRequestObject{
+			Name: gatedRoot.Name, DagRunId: gatedRoot.ID, SubDAGRunId: gatedChild.ID, StepName: "gate",
+		})
+		return err
+	}
+
+	require.ErrorIs(t, pushBackAs("dev"), errInsufficientPermissions)
+	assert.Empty(t, coordinator.dispatched)
+	require.NoError(t, pushBackAs("dev", "ops"))
+	assert.Len(t, coordinator.dispatched, 1)
 }
 
 // An approval stays stored when the retry on this host exits before it claims

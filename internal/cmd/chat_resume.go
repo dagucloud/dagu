@@ -107,7 +107,8 @@ func (r *localChatResumer) ResumeRun(ctx context.Context, ref ir.DAGRunRef, stat
 	return nil
 }
 
-func (r *localChatResumer) ResumeSubRun(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID string, action chatstep.TakenAction) error {
+// resumeSubRunAlone resumes the sub DAG-run without the runs that called it.
+func (r *localChatResumer) resumeSubRunAlone(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID string, action chatstep.TakenAction) error {
 	attempt, err := r.findSubAttempt(ctx, root, storageRoot, subDAGRunID)
 	if err != nil {
 		return err
@@ -144,10 +145,10 @@ func (r *localChatResumer) ResumeSubRun(ctx context.Context, root, storageRoot i
 	return nil
 }
 
-// ResumeResolvedSubRun resumes the root DAG-run through the call steps that
-// wait on the sub DAG-run, so that every ancestor takes its outcome. A sub
-// DAG-run that no waiting root calls that way resumes alone.
-func (r *localChatResumer) ResumeResolvedSubRun(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string, action chatstep.TakenAction) error {
+// ResumeSubRun resumes the root DAG-run through the call steps that wait on
+// the sub DAG-run, so that every ancestor takes its outcome. A sub DAG-run
+// that the waiting root does not call that way resumes alone.
+func (r *localChatResumer) ResumeSubRun(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string, action chatstep.TakenAction) error {
 	if storageRoot == root {
 		processes := r.ctx.Persistence.ProcRepository
 		resumer := pathresume.Resumer{
@@ -176,7 +177,7 @@ func (r *localChatResumer) ResumeResolvedSubRun(ctx context.Context, root, stora
 			return err
 		}
 	}
-	return r.ResumeSubRun(ctx, root, storageRoot, subDAGRunID, action)
+	return r.resumeSubRunAlone(ctx, root, storageRoot, subDAGRunID, action)
 }
 
 // placedOnWorker reports whether the rules place a retry of the DAG-run of
