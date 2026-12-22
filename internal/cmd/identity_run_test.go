@@ -204,7 +204,7 @@ func TestIdentityAdmission(t *testing.T) {
 	}{
 		"NoIssuer":       {"", identityStep, nil, "no identity issuer"},
 		"ConnectionsOff": {"experimental_connections: false\n", "identity: warehouse\nsteps:\n  - run: echo ok\n", nil, "connections are not enabled"},
-		"Missing":        {"experimental_connections: true\n", "identity: warehouse\nsteps:\n  - run: echo ok\n", nil, `connection not found: "warehouse"`},
+		"Missing":        {"experimental_connections: true\n", "identity: warehouse\nsteps:\n  - run: echo ok\n", nil, `connection "warehouse": connection not found`},
 		"Workspace":      {"", identityStep, []string{"--labels=workspace=payments"}, "workspace"},
 	} {
 		t.Run(name, func(t *testing.T) {
