@@ -263,19 +263,6 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 	if err != nil {
 		return nil, false, err
 	}
-	if isSubDAG && req.RootGuard != nil {
-		rootAttempt, err := run.LatestAttempt(ctx, store.cache)
-		if err != nil {
-			return nil, false, err
-		}
-		rootStatus, err := rootAttempt.ReadStatusUncached(ctx)
-		if err != nil {
-			return nil, false, err
-		}
-		if err := req.RootGuard(rootStatus); err != nil {
-			return nil, false, err
-		}
-	}
 	if isSubDAG {
 		run, err = run.FindSubDAGRun(ctx, dagRun.ID)
 		if err != nil {

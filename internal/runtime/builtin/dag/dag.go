@@ -163,7 +163,7 @@ func (e *dagExecutor) Run(ctx context.Context) error {
 		}
 		e.runParams.ContinuesRun = path.ContinuesRuns() && !e.runParams.Retried
 		switch path.NextLeaf() {
-		case dagrun.RetryLeafResume, dagrun.RetryLeafRestore:
+		case dagrun.RetryLeafResume:
 			// Executing an existing child run continues it from its checkpoint.
 			result, execErr = e.child.Execute(ctx, e.runParams, e.workDir)
 		case dagrun.RetryLeafReuse:

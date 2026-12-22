@@ -112,7 +112,6 @@ It must not be treated as product behavior until implementation catches up.
 | [113: MCP Watch Tool](113-mcp-watch-tool.md) | Implemented |
 | [114: Agent Conversations](114-agent-conversations.md) | Implemented |
 | [115: MCP Sync Tool](115-mcp-sync-tool.md) | Implemented |
-| [116: Step Restoration](116-step-restoration.md) | Implemented |
 
 **Writing guidelines:**
 

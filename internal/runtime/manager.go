@@ -539,7 +539,7 @@ func (m *Manager) ResolveRootStatus(ctx context.Context, attempt dagrun.Attempt,
 	if err != nil {
 		logger.Error(ctx, "Failed to read DAG for stale status check", tag.Error(err))
 	}
-	return m.resolveRunningStatus(ctx, dag, st, true)
+	return m.resolveRunningStatus(ctx, dag, attempt, st, true)
 }
 
 // getPersistedOrCurrentStatus retrieves the persisted status of a dag-run by its ID.
@@ -559,7 +559,7 @@ func (m *Manager) getPersistedOrCurrentStatus(ctx context.Context, dag *ir.DAG, 
 	}
 
 	if st.Status == ir.Running {
-		st = m.resolveRunningStatus(ctx, dag, st, true)
+		st = m.resolveRunningStatus(ctx, dag, attempt, st, true)
 	}
 
 	return st, nil
@@ -596,7 +596,7 @@ func (m *Manager) FindSubDAGRunStatus(ctx context.Context, rootDAGRun ir.DAGRunR
 		return status, nil
 	}
 
-	return m.resolveRunningStatus(ctx, dag, status, false), nil
+	return m.resolveRunningStatus(ctx, dag, attempt, status, false), nil
 }
 
 // AttemptAlive implements dagrun.AttemptLiveness: the attempt runs while it
@@ -686,6 +686,7 @@ func (m *Manager) findAttemptForProcEntry(ctx context.Context, entry proc.ProcEn
 func (m *Manager) resolveRunningStatus(
 	ctx context.Context,
 	dag *ir.DAG,
+	attempt dagrun.Attempt,
 	status *ir.DAGRunStatus,
 	isRoot bool,
 ) *ir.DAGRunStatus {
@@ -701,7 +702,7 @@ func (m *Manager) resolveRunningStatus(
 		logger.Debug(ctx, "Failed to get current status from socket", tag.Error(err))
 	}
 
-	repaired, repairErr := m.repairStaleLocalRunIfDead(ctx, dag, status)
+	repaired, repairErr := m.repairStaleLocalRunIfDead(ctx, attempt, dag, status)
 	if repairErr != nil {
 		logger.Error(ctx, "Failed to repair stale running status", tag.Error(repairErr))
 		return status
@@ -759,7 +760,7 @@ func (m *Manager) readLatestStatus(ctx context.Context, dag *ir.DAG, backfill, r
 				continue
 			}
 			if repair {
-				st = m.resolveRunningStatus(ctx, dag, st, entry.IsRoot())
+				st = m.resolveRunningStatus(ctx, dag, attempt, st, entry.IsRoot())
 			}
 			return *st, nil
 		}
@@ -788,7 +789,7 @@ func (m *Manager) readLatestStatus(ctx context.Context, dag *ir.DAG, backfill, r
 			dag = runDAG
 		}
 	}
-	return *m.resolveRunningStatus(ctx, dag, st, st.Parent.Zero()), nil
+	return *m.resolveRunningStatus(ctx, dag, attempt, st, st.Parent.Zero()), nil
 }
 
 // CheckNewRun returns an error wrapping ir.ErrDAGDisabled when dag sets
@@ -843,6 +844,7 @@ func (m *Manager) serviceRunActive(status *ir.DAGRunStatus) bool {
 // heartbeats are not authoritative for remote workers.
 func (m *Manager) repairStaleLocalRunIfDead(
 	ctx context.Context,
+	attempt dagrun.Attempt,
 	dag *ir.DAG,
 	st *ir.DAGRunStatus,
 ) (*ir.DAGRunStatus, error) {
@@ -909,7 +911,7 @@ func (m *Manager) repairStaleLocalRunIfDead(
 		}
 	}
 
-	repaired, _, err := RepairStaleLocalRun(ctx, m.dagRunRepository, st, dag)
+	repaired, _, err := RepairStaleLocalRun(ctx, attempt, dag)
 	if err != nil {
 		return nil, fmt.Errorf("repair stale local run: %w", err)
 	}

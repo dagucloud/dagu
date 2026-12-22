@@ -30,7 +30,6 @@ const (
 	executeActionApprove  = "approve"
 	executeActionReject   = "reject"
 	executeActionPushBack = "push_back"
-	executeActionRestore  = "restore"
 
 	executeTargetTypeDAG        = "dag"
 	executeTargetTypeInlineSpec = "inline_spec"
@@ -65,10 +64,6 @@ const (
 	executeFieldInputs             = "inputs"
 	executeFieldReason             = "reason"
 	executeFieldAttemptID          = "attemptId"
-	executeFieldRootAttemptID      = "rootAttemptId"
-	executeFieldOutputs            = "outputs"
-	executeFieldStdout             = "stdout"
-	executeFieldResume             = "resume"
 
 	executeWaitDefaultTimeoutSeconds = 60
 	executeWaitMaxTimeoutSeconds     = 300
@@ -96,13 +91,9 @@ type executeInput struct {
 	SubDAGRunID        string
 	// Inputs keeps the raw JSON object so human-task input reaches the
 	// human-task parser with its exact encoding.
-	Inputs        json.RawMessage
-	Reason        string
-	AttemptID     string
-	RootAttemptID *string
-	Outputs       *map[string]string
-	Stdout        *string
-	Resume        bool
+	Inputs    json.RawMessage
+	Reason    string
+	AttemptID string
 	// Backfill holds the fields of the backfill actions.
 	Backfill backfillInput
 	// AddWorker holds the fields of the add_worker action.
@@ -119,13 +110,13 @@ func executeToolInputSchema() json.RawMessage {
 		"properties": {
 			"action": {
 				"type": "string",
-				"enum": ["start", "enqueue", "retry", "stop", "approve", "reject", "push_back", "restore", "backfill", "backfill_resume", "backfill_cancel", "add_worker", "upgrade"],
+				"enum": ["start", "enqueue", "retry", "stop", "approve", "reject", "push_back", "backfill", "backfill_resume", "backfill_cancel", "add_worker", "upgrade"],
 				"description": "Execution action. approve, reject, and push_back decide a step that waits for a person: an approval gate or a human task, as listed under the steps of dagu_read target=run. approve completes a human task; human tasks cannot be rejected. backfill plans and submits runs of the DAG for past schedule slots, oldest first; backfill_resume runs again a backfill's slots that have not succeeded; backfill_cancel cancels one. add_worker, admin only, returns whether the coordinators accept workers from other hosts and what to change, and with address creates a worker invite once they do; it takes no name. upgrade, admin only, upgrades Dagu to the latest release and restarts it; it takes no other field."
 			},
 			"targetType": {
 				"type": "string",
 				"enum": ["dag", "inline_spec", "run"],
-				"description": "Target type. Defaults to run for retry, stop, approve, reject, push_back, and restore, inline_spec when spec is present, otherwise dag."
+				"description": "Target type. Defaults to run for retry, stop, approve, reject, and push_back, inline_spec when spec is present, otherwise dag."
 			},
 			"name": {
 				"type": "string",
@@ -137,7 +128,7 @@ func executeToolInputSchema() json.RawMessage {
 			},
 			"dagRunId": {
 				"type": "string",
-				"description": "DAG-run ID. Required for retry, stop, approve, reject, push_back, and restore; optional override for start and enqueue."
+				"description": "DAG-run ID. Required for retry, stop, approve, reject, and push_back; optional override for start and enqueue."
 			},
 			"params": {
 				"type": ["string", "object"],
@@ -175,7 +166,7 @@ func executeToolInputSchema() json.RawMessage {
 			},
 			"stepName": {
 				"type": "string",
-				"description": "Optional step name for retry. Required for approve, reject, push_back, and restore."
+				"description": "Optional step name for retry. Required for approve, reject, and push_back: the waiting step to decide."
 			},
 			"includeDownstream": {
 				"type": "boolean",
@@ -183,7 +174,7 @@ func executeToolInputSchema() json.RawMessage {
 			},
 			"subDAGRunId": {
 				"type": "string",
-				"description": "For retry, approve, reject, push_back, and restore: ID of the child run of dagRunId that owns stepName. For retry, a nested child ID is supported and requires stepName."
+				"description": "For retry, approve, reject, and push_back: ID of the child run of dagRunId that owns stepName. For retry, a nested child ID is supported and requires stepName."
 			},
 			"inputs": {
 				"type": "object",
@@ -191,28 +182,11 @@ func executeToolInputSchema() json.RawMessage {
 			},
 			"reason": {
 				"type": "string",
-				"description": "Optional reason for reject. Required for restore."
+				"description": "Optional reason for reject."
 			},
 			"attemptId": {
 				"type": "string",
-				"description": "For approve, reject, push_back, and restore: the attemptId of the run owning the step from dagu_read. Required for restore. The decision is refused with conflict when the run has moved to another attempt since that read."
-			},
-			"rootAttemptId": {
-				"type": "string",
-				"description": "Required for restoring a child step. The latest root run attemptId."
-			},
-			"outputs": {
-				"type": "object",
-				"additionalProperties": {"type": "string"},
-				"description": "For restore: replacement values keyed by declared output name. Supply JSON-typed values as JSON text."
-			},
-			"stdout": {
-				"type": "string",
-				"description": "For restore: replacement JSON stdout if the step declares output_schema."
-			},
-			"resume": {
-				"type": "boolean",
-				"description": "For restore: resume the original run after recording the step as successful."
+				"description": "For approve, reject, and push_back: the attemptId from the dagu_read run details the decision is based on. The decision is refused with conflict when the run has moved to another attempt since that read."
 			},
 			"wait": {
 				"type": "boolean",
@@ -387,7 +361,6 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 
 	var (
 		dagRunID  string
-		resumed   bool
 		warnings  []string
 		retryPlan []frontendapi.StepRetryImpact
 		err       error
@@ -409,9 +382,6 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 		}
 	case executeActionStop:
 		err = svc.stopDAGRun(ctx, input)
-		dagRunID = input.DAGRunID
-	case executeActionRestore:
-		resumed, err = svc.restoreStep(ctx, input)
 		dagRunID = input.DAGRunID
 	case executeActionApprove, executeActionReject, executeActionPushBack:
 		if err = svc.allowRemoteDecision(ctx, input); err == nil {
@@ -446,8 +416,7 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 		output["retryPlan"] = retryPlan
 		message = "Dagu execute action completed. Retry preview only."
 	}
-	restore := input.Action == executeActionRestore
-	if decision || restore || (input.Action == executeActionRetry && input.StepName != "") {
+	if decision || (input.Action == executeActionRetry && input.StepName != "") {
 		output["stepName"] = input.StepName
 		if input.SubDAGRunID != "" {
 			output["subDAGRunId"] = input.SubDAGRunID
@@ -455,10 +424,6 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 	}
 	if decision {
 		message = stepDecisionMessage(input)
-	}
-	if restore {
-		output["resumed"] = resumed
-		message = "Dagu restored step " + input.StepName + "."
 	}
 	if input.Name != "" && dagRunID != "" {
 		run := input.ref().scopeURI(runURI(input.Name, dagRunID))
@@ -684,36 +649,6 @@ func parseExecuteToolInput(raw json.RawMessage, namespaces bool) (executeInput, 
 			input.Reason, parseErr = executeStringField(field, value)
 		case executeFieldAttemptID:
 			input.AttemptID, parseErr = executeStringField(field, value)
-		case executeFieldRootAttemptID:
-			var id string
-			id, parseErr = executeStringField(field, value)
-			if id != "" {
-				input.RootAttemptID = &id
-			}
-		case executeFieldStdout:
-			var str string
-			if err := json.Unmarshal(value, &str); err != nil {
-				parseErr = executeInputError("Field "+field+" must be a string.", field)
-			} else {
-				input.Stdout = &str
-			}
-		case executeFieldResume:
-			input.Resume, parseErr = executeBoolField(field, value)
-		case executeFieldOutputs:
-			var values map[string]*string
-			if err := json.Unmarshal(value, &values); err != nil {
-				parseErr = executeInputError("Field outputs must be an object of string values.", field)
-				break
-			}
-			outputs := make(map[string]string, len(values))
-			for name, value := range values {
-				if value == nil {
-					parseErr = executeInputError("Field outputs must be an object of string values.", field)
-					break
-				}
-				outputs[name] = *value
-			}
-			input.Outputs = &outputs
 		case fieldNamespace:
 			if !namespaces {
 				parseErr = unknownFieldError(field)
@@ -793,7 +728,7 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 	case "":
 		return executeInputError("The action field is required.", executeFieldAction)
 	case executeActionStart, executeActionEnqueue, executeActionRetry, executeActionStop,
-		executeActionApprove, executeActionReject, executeActionPushBack, executeActionRestore:
+		executeActionApprove, executeActionReject, executeActionPushBack:
 	case executeActionBackfill, executeActionBackfillResume, executeActionBackfillCancel:
 		return validateBackfillInput(input, provided)
 	case executeActionAddWorker:
@@ -825,12 +760,11 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 			return executeInputError("The "+field+" field is only valid for add_worker.", field)
 		}
 	}
-	restore := input.Action == executeActionRestore
-	stepAction := isStepDecisionAction(input.Action) || restore
+	decision := isStepDecisionAction(input.Action)
 
 	if input.TargetType == "" {
 		switch {
-		case input.Action == executeActionRetry || input.Action == executeActionStop || stepAction:
+		case input.Action == executeActionRetry || input.Action == executeActionStop || decision:
 			input.TargetType = executeTargetTypeRun
 		case strings.TrimSpace(input.Spec) != "":
 			input.TargetType = executeTargetTypeInlineSpec
@@ -856,9 +790,9 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 				return executeInputError("The spec field is required for targetType inline_spec.", executeFieldSpec)
 			}
 		default:
-			return executeInputError("The run targetType is only valid for retry, stop, approve, reject, push_back, and restore.", executeFieldTargetType)
+			return executeInputError("The run targetType is only valid for retry, stop, approve, reject, and push_back.", executeFieldTargetType)
 		}
-	case executeActionRetry, executeActionStop, executeActionApprove, executeActionReject, executeActionPushBack, executeActionRestore:
+	case executeActionRetry, executeActionStop, executeActionApprove, executeActionReject, executeActionPushBack:
 		if input.TargetType != executeTargetTypeRun {
 			return executeInputError("The "+input.Action+" action requires targetType run.", executeFieldTargetType)
 		}
@@ -895,49 +829,31 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 		return executeInputError("The scheduleTime field is only valid for targetType dag.", executeFieldScheduleTime)
 	}
 	if input.Action != executeActionRetry {
-		if input.StepName != "" && !stepAction {
-			return executeInputError("The stepName field is only valid for retry, approve, reject, push_back, and restore.", executeFieldStepName)
+		if input.StepName != "" && !decision {
+			return executeInputError("The stepName field is only valid for retry, approve, reject, and push_back.", executeFieldStepName)
 		}
 		if provided[executeFieldIncludeDownstream] {
 			return executeInputError("The includeDownstream field is only valid for retry.", executeFieldIncludeDownstream)
 		}
 	}
-	if !stepAction {
+	if !decision {
 		switch {
 		case input.SubDAGRunID != "" && input.Action != executeActionRetry:
-			return executeInputError("The subDAGRunId field is only valid for retry, approve, reject, push_back, and restore.", executeFieldSubDAGRunID)
+			return executeInputError("The subDAGRunId field is only valid for retry, approve, reject, and push_back.", executeFieldSubDAGRunID)
 		case input.AttemptID != "":
-			return executeInputError("The attemptId field is only valid for approve, reject, push_back, and restore.", executeFieldAttemptID)
+			return executeInputError("The attemptId field is only valid for approve, reject, and push_back.", executeFieldAttemptID)
 		}
 	}
 	if provided[executeFieldInputs] && input.Action != executeActionApprove && input.Action != executeActionPushBack {
 		return executeInputError("The inputs field is only valid for approve and push_back.", executeFieldInputs)
 	}
-	if input.Reason != "" && input.Action != executeActionReject && !restore {
-		return executeInputError("The reason field is only valid for reject and restore.", executeFieldReason)
-	}
-	if restore {
-		switch {
-		case input.AttemptID == "":
-			return executeInputError("attemptId is required for restore.", executeFieldAttemptID)
-		case input.Reason == "":
-			return executeInputError("reason is required for restore.", executeFieldReason)
-		case input.DAGRunID == "latest":
-			return executeInputError("restore requires a concrete dagRunId.", executeFieldDAGRunID)
-		case input.SubDAGRunID != "" && input.RootAttemptID == nil:
-			return executeInputError("rootAttemptId is required when restoring a child step.", executeFieldRootAttemptID)
-		}
-	} else {
-		for _, field := range []string{executeFieldRootAttemptID, executeFieldOutputs, executeFieldStdout, executeFieldResume} {
-			if provided[field] {
-				return executeInputError("The "+field+" field is only valid for restore.", field)
-			}
-		}
+	if input.Reason != "" && input.Action != executeActionReject {
+		return executeInputError("The reason field is only valid for reject.", executeFieldReason)
 	}
 	if !launchAction && input.DAGRunID == "" {
 		return executeInputError("The dagRunId field is required.", executeFieldDAGRunID)
 	}
-	if stepAction && input.StepName == "" {
+	if decision && input.StepName == "" {
 		return executeInputError("The stepName field is required for "+input.Action+".", executeFieldStepName)
 	}
 	if input.IncludeDownstream && strings.TrimSpace(input.StepName) == "" {
@@ -1051,16 +967,6 @@ func classifyExecuteToolError(input executeInput, err error) *executeToolError {
 	if apiErr, ok := errors.AsType[*frontendapi.Error](err); ok {
 		out.Message = apiErr.Message
 		out.Reason, _ = apiErr.Details["reason"].(string)
-		if input.Action == executeActionRestore {
-			for _, key := range []string{"restorationStored", "resumePending", "resumeUnconfirmed"} {
-				if value, ok := apiErr.Details[key].(bool); ok {
-					if out.Details == nil {
-						out.Details = make(map[string]any)
-					}
-					out.Details[key] = value
-				}
-			}
-		}
 		switch apiErr.HTTPStatus {
 		case http.StatusUnauthorized:
 			out.Code = executeErrorUnauthenticated

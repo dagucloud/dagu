@@ -857,47 +857,6 @@ func TestExecuteBackfillInputErrors(t *testing.T) {
 	}), "invalid_tool_input", "dagRunId")
 }
 
-func TestExecuteRestoresFailedStep(t *testing.T) {
-	t.Parallel()
-	const name = "mcp_execute_restore"
-	server := mcptest.NewServer(t)
-	spec, err := os.ReadFile("testdata/restore_failed_step.yaml")
-	require.NoError(t, err)
-	server.CreateDAG(t, name, string(spec))
-	session := server.Connect(t, "")
-	start := callExecute(t, session, map[string]any{
-		"action": "start", "name": name, "wait": true, "waitTimeoutSeconds": 25,
-	})
-	require.False(t, start.IsError)
-	started := mcptest.StructuredMap(t, start)
-	require.Equal(t, "failed", started["statusLabel"])
-	runID := started["dagRunId"].(string)
-	before := readRun(t, session, name, runID, "")
-	restore := map[string]any{
-		"action": "restore", "name": name, "dagRunId": runID,
-		"stepName": "broken", "attemptId": requireAttemptID(t, before),
-		"reason":  "Verified the external result",
-		"outputs": map[string]string{"RECOVERED": "replacement"},
-	}
-	saved := callExecute(t, session, restore)
-	require.False(t, saved.IsError)
-	require.Equal(t, false, mcptest.StructuredMap(t, saved)["resumed"])
-	checkpoint := readRun(t, session, name, runID, "")
-	require.Equal(t, "failed", checkpoint["statusLabel"])
-	require.Equal(t, map[string]any{"recovered": "replacement"}, checkpoint["outputs"])
-
-	restore["resume"], restore["wait"], restore["waitTimeoutSeconds"] = true, true, 25
-	resume := callExecute(t, session, restore)
-	require.False(t, resume.IsError)
-	output := mcptest.StructuredMap(t, resume)
-	require.Equal(t, true, output["resumed"])
-	require.Equal(t, true, output["completed"])
-	require.Equal(t, "succeeded", output["statusLabel"])
-	run := output["run"].(map[string]any)
-	require.Equal(t, map[string]any{"recovered": "replacement", "downstream": "replacement"}, run["outputs"])
-	requireExecuteError(t, callExecute(t, session, restore), "conflict", "")
-}
-
 // An install that cannot upgrade itself, as one that no service restarts,
 // says why through dagu_read, and dagu_execute refuses with that reason.
 func TestExecuteUpgradeUnavailable(t *testing.T) {

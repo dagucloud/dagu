@@ -78,14 +78,9 @@ type EnqueueRetryOptions struct {
 	// RootDAGRun identifies the root storage tree when admitting a child
 	// attempt. Empty preserves root DAG-run behavior.
 	RootDAGRun ir.DAGRunRef
-	// AdmissionGuard checks related checkpoints under the run tree lock
-	// before this retry is admitted. It must not acquire that lock again.
-	AdmissionGuard func(context.Context, *ir.DAGRunStatus) error
 	// Resume preserves partially succeeded nodes and completed manual gates in
 	// a checkpoint resume. Ordinary retries leave this false.
 	Resume bool
-	// Restore marks a retry of an operator-restored checkpoint, including a root resuming a child.
-	Restore bool
 	// AutoRetry marks scheduler-issued DAG auto-retries. These consume the
 	// DAG-level retry budget at enqueue time.
 	AutoRetry bool
@@ -96,13 +91,6 @@ type EnqueueRetryOptions struct {
 	// the run. User retries wait briefly; automatic retries defer immediately.
 	// Nil skips the check.
 	Processes RunProcesses
-}
-
-// WaitForAttemptRelease waits for a terminal attempt's closing write and
-// process lease to finish before its checkpoint is changed.
-func WaitForAttemptRelease(ctx context.Context, processes RunProcesses, dag *ir.DAG, status *ir.DAGRunStatus) error {
-	_, err := awaitSourceRelease(ctx, processes, dag, status, true)
-	return err
 }
 
 // Settle waits until the attempt that recorded a waiting status has
@@ -334,7 +322,7 @@ func prepareRetry(
 	if err := CheckRetryable(status); err != nil {
 		return nil, err
 	}
-	if opts.AutoRetry && (status.HasUnsettledFailure() || status.RestorationPending) {
+	if opts.AutoRetry && status.HasUnsettledFailure() {
 		return nil, ErrAutoRetryUnsettled
 	}
 	if status.Status == ir.Queued {
@@ -356,20 +344,11 @@ func prepareRetry(
 		status.AttemptID,
 		status.Status,
 		func(latest *ir.DAGRunStatus) error {
-			if opts.Restore && (!status.SameExecutionCheckpoint(latest) ||
-				status.RestorationPending != latest.RestorationPending) {
-				return ErrRetryStaleLatest
-			}
-			if opts.AdmissionGuard != nil {
-				if err := opts.AdmissionGuard(ctx, latest); err != nil {
-					return err
-				}
-			}
 			// The caller's status may be a summary without the attribute or nodes.
 			if err := CheckRetryable(latest); err != nil {
 				return err
 			}
-			if opts.AutoRetry && (latest.HasUnsettledFailure() || latest.RestorationPending) {
+			if opts.AutoRetry && latest.HasUnsettledFailure() {
 				return ErrAutoRetryUnsettled
 			}
 			snapshot := *latest
@@ -386,7 +365,6 @@ func prepareRetry(
 			latest.LeaseAt = 0
 			latest.TriggerType = ir.TriggerTypeRetry
 			latest.Resume = opts.Resume
-			latest.RestorationPending = latest.RestorationPending || opts.Restore
 			latest.ResumeAdmission = nil
 			if recoverable {
 				latest.ResumeAdmission = &ir.ResumeAdmission{ID: uuid.NewString()}
@@ -413,9 +391,7 @@ func prepareRetry(
 		return nil, fmt.Errorf("persist queued retry status: %w", err)
 	}
 	if !swapped {
-		// A restoration with a stopped snapshot cannot publish a queue
-		// admission created by a later execution of the same attempt.
-		if !opts.Restore && updatedStatus != nil &&
+		if updatedStatus != nil &&
 			updatedStatus.AttemptID == status.AttemptID &&
 			updatedStatus.Status == ir.Queued {
 			return nil, nil
@@ -474,7 +450,6 @@ func rollbackQueuedRetry(
 			latest.TriggerType = original.TriggerType
 			latest.TriggerActor = original.TriggerActor
 			latest.Resume = original.Resume
-			latest.RestorationPending = original.RestorationPending
 			latest.ResumeAdmission = original.ResumeAdmission
 			latest.AutoRetryCount = original.AutoRetryCount
 			latest.Root = original.Root

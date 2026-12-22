@@ -12,7 +12,6 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
-	"maps"
 	"mime"
 	"net/http"
 	"net/url"
@@ -46,7 +45,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
 	"github.com/dagucloud/dagu/v2/internal/runtimeenv"
 	runtimeenvtransport "github.com/dagucloud/dagu/v2/internal/runtimeenv/transport"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -1221,15 +1219,18 @@ func (a *API) GetDAGRunOutputs(ctx context.Context, request api.GetDAGRunOutputs
 		return api.GetDAGRunOutputs404JSONResponse{Code: api.ErrorCodeNotFound, Message: notFound}, nil
 	}
 
-	// A legacy attempt can still have a readable outputs file without status.
-	runStatus, _ := attempt.ReadStatus(ctx)
-	resolvedRunID := request.DagRunId
-	if runStatus != nil && runStatus.DAGRunID != "" {
-		resolvedRunID = runStatus.DAGRunID
-	}
-	outputs, err := readAttemptOutputs(ctx, attempt, runStatus, tag.DAG(request.Name), tag.RunID(resolvedRunID))
+	outputs, err := attempt.ReadOutputs(ctx)
 	if err != nil {
-		return nil, err
+		resolvedRunID := request.DagRunId
+		if status, statusErr := attempt.ReadStatus(ctx); statusErr == nil && status != nil && status.DAGRunID != "" {
+			resolvedRunID = status.DAGRunID
+		}
+		logger.Error(ctx, "Failed to read outputs",
+			tag.Error(err),
+			tag.DAG(request.Name),
+			tag.RunID(resolvedRunID),
+		)
+		return nil, fmt.Errorf("error reading outputs: %w", err)
 	}
 
 	if outputs == nil {
@@ -1292,8 +1293,10 @@ func (a *API) GetDAGRunDetailsWithOutputsData(ctx context.Context, name, dagRunI
 			return DAGRunDetailsWithOutputs{}, err
 		}
 		result := DAGRunDetailsWithOutputs{Details: details.response}
+		// The outputs file is written before the final status, so a run
+		// with a terminal status has its outputs on disk.
 		if details.status.Status.IsTerminal() {
-			result.Outputs, result.OutputsErr = readAttemptOutputs(readCtx, details.attempt, details.status,
+			result.Outputs, result.OutputsErr = readAttemptOutputs(readCtx, details.attempt,
 				tag.DAG(name),
 				tag.RunID(details.status.DAGRunID),
 			)
@@ -1304,74 +1307,13 @@ func (a *API) GetDAGRunDetailsWithOutputsData(ctx context.Context, name, dagRunI
 
 // readAttemptOutputs reads the outputs of attempt and logs a read error with
 // the given run identity attributes.
-func readAttemptOutputs(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus, runAttrs ...slog.Attr) (*ir.DAGRunOutputs, error) {
+func readAttemptOutputs(ctx context.Context, attempt dagrun.Attempt, runAttrs ...slog.Attr) (*ir.DAGRunOutputs, error) {
 	outputs, err := attempt.ReadOutputs(ctx)
 	if err != nil {
 		logOutputsError(ctx, "Failed to read outputs", err, runAttrs...)
 		return nil, fmt.Errorf("error reading outputs: %w", err)
 	}
-	if status != nil && status.Status.IsTerminal() && status.RestorationPending {
-		// A local resume can replace outputs in the same attempt directory.
-		current, err := attempt.ReadStatusUncached(ctx)
-		if err != nil {
-			logOutputsError(ctx, "Failed to recheck restored checkpoint", err, runAttrs...)
-			return nil, fmt.Errorf("error checking restored outputs: %w", err)
-		}
-		if !status.SameExecutionCheckpoint(current) || !current.RestorationPending {
-			return nil, restoreConflict("DAG-run checkpoint changed while reading outputs. Read the run again.")
-		}
-		outputs = withRestoredRunOutputs(outputs, status)
-	}
 	return outputs, nil
-}
-
-// withRestoredRunOutputs uses the saved checkpoint for restored nodes and the
-// already-masked output file for ordinary nodes. Run-order precedence still
-// applies when multiple nodes publish the same key.
-func withRestoredRunOutputs(recorded *ir.DAGRunOutputs, status *ir.DAGRunStatus) *ir.DAGRunOutputs {
-	isRestored := func(node *ir.Node) bool {
-		return node != nil && node.Status == ir.NodeSucceeded && status.MatchesStepRestoration(node.Restoration)
-	}
-	nodes := status.NodesInRunOrder()
-	var replacements map[string]string
-	for _, node := range nodes {
-		restored := isRestored(node)
-		if node == nil || (!restored && len(replacements) == 0) {
-			continue
-		}
-		for key, value := range runtime.RunOutputs([]runtime.NodeData{transform.ToNode(node).NodeData()}) {
-			if restored {
-				if replacements == nil {
-					replacements = make(map[string]string)
-				}
-				replacements[key] = value
-			} else {
-				delete(replacements, key)
-			}
-		}
-	}
-	if len(replacements) == 0 {
-		return recorded
-	}
-	result := &ir.DAGRunOutputs{Outputs: replacements}
-	if recorded == nil {
-		result.Metadata = ir.OutputsMetadata{
-			DAGName: status.Name, DAGRunID: status.DAGRunID, AttemptID: status.AttemptID,
-			Status: status.Status.String(), CompletedAt: status.FinishedAt,
-		}
-		if len(status.ParamsList) > 0 {
-			params, _ := json.Marshal(status.ParamsList) // []string always marshals
-			result.Metadata.Params = string(params)
-		}
-	} else {
-		result.Metadata = recorded.Metadata
-		result.Outputs = maps.Clone(recorded.Outputs)
-		if result.Outputs == nil {
-			result.Outputs = make(map[string]string, len(replacements))
-		}
-		maps.Copy(result.Outputs, replacements)
-	}
-	return result
 }
 
 // logOutputsError logs why a run's outputs could not be loaded. MCP clients
@@ -5235,7 +5177,7 @@ func (a *API) getSubDAGRunDetails(ctx context.Context, name, dagRunID, subDAGRun
 			logOutputsError(readCtx, "Failed to find sub DAG run attempt for outputs", err, runAttrs...)
 			return subRead{details: details, outputsErr: err}, nil
 		}
-		outputs, outputsErr := readAttemptOutputs(readCtx, attempt, dagStatus, runAttrs...)
+		outputs, outputsErr := readAttemptOutputs(readCtx, attempt, runAttrs...)
 		return subRead{details: details, outputs: outputs, outputsErr: outputsErr}, nil
 	})
 	if err != nil {

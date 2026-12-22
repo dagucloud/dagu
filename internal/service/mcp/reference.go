@@ -127,7 +127,7 @@ Detailed tool references:
 
 - dagu://reference/read-tool: dagu_read inputs, targets, URI mode, query parameters, outputs, and errors.
 - dagu://reference/change-tool: dagu_change preview and apply contract for DAG YAML, DAG profiles, Wiki, and skill changes.
-- dagu://reference/execute-tool: dagu_execute start, enqueue, retry, stop, approve, reject, push_back, restore, add_worker, and upgrade contract.
+- dagu://reference/execute-tool: dagu_execute start, enqueue, retry, stop, approve, reject, push_back, add_worker, and upgrade contract.
 - dagu://reference/watch-tool: dagu_watch inputs, versions, waiting, outputs, and errors.
 - dagu://reference/sync-tool: dagu_sync revisions, publish, pull, discard, conflicts, and errors.
 - dagu://reference/apps: interactive run inspector behavior for MCP Apps hosts.
@@ -309,11 +309,11 @@ Purpose: control DAG execution through start, enqueue, retry, and stop actions, 
 
 Fields:
 
-- action: required. Values are start, enqueue, retry, stop, approve, reject, push_back, restore, add_worker, and upgrade.
-- targetType: dag, inline_spec, or run. Defaults to run for retry, stop, approve, reject, push_back, and restore, inline_spec when spec is present, otherwise dag.
+- action: required. Values are start, enqueue, retry, stop, approve, reject, push_back, add_worker, and upgrade.
+- targetType: dag, inline_spec, or run. Defaults to run for retry, stop, approve, reject, and push_back, inline_spec when spec is present, otherwise dag.
 - name: DAG name. Required for every action except add_worker and upgrade, including inline runs.
 - spec: inline DAG YAML for start or enqueue with targetType=inline_spec; otherwise invalid.
-- dagRunId: DAG-run identifier. Required for retry, stop, approve, reject, push_back, and restore. Optional override for start and enqueue.
+- dagRunId: DAG-run identifier. Required for retry, stop, approve, reject, and push_back. Optional override for start and enqueue.
 - params: run parameters for start and enqueue, as a JSON object or a JSON-encoded string.
 - queue: queue name for enqueue.
 - singleton: singleton run flag for start and enqueue.
@@ -321,17 +321,13 @@ Fields:
 - profile: runtime profile name for start and enqueue. Selects the profile for this run only. When omitted, a stored DAG keeps its default profile resolution and an inline spec runs without a profile. The profile must exist and be usable by the caller.
 - labels: labels for start and enqueue, each key=value or key-only. For add_worker, worker labels put into the commands, each key or key=value as a worker accepts at start: a key holds only letters, digits, -, _, and ., a value only those and /, each key once, and not os or arch. A refusal names a label by its position.
 - targetNodes: for start and enqueue, the nodes the run is narrowed to. Its steps with nodes, and those of its child runs, run only on listed nodes; a step none of whose nodes is listed is skipped without blocking later steps, and a run whose list leaves every such step without a node fails. A node: required DAG needs exactly one node and runs bound to it, on that worker for a worker node. Each name must be a node, inventory or worker.
-- stepName: optional step name for retry. Required for approve, reject, push_back, and restore: the waiting step to decide or the failed step to restore.
+- stepName: optional step name for retry. Required for approve, reject, and push_back: the waiting step to decide.
 - includeDownstream: when true, retry the selected step and every reachable descendant in the run that owns that step. Requires stepName.
-- subDAGRunId: for retry, approve, reject, push_back, and restore, the child DAG run of dagRunId that owns stepName. For retry, it may be nested at any depth and requires stepName. Keep name and dagRunId set to the root run.
+- subDAGRunId: for retry, approve, reject, and push_back, the child DAG run of dagRunId that owns stepName. For retry, it may be nested at any depth and requires stepName. Keep name and dagRunId set to the root run.
 - dryRun: for retry with stepName, preview the impact without starting a retry. Omit wait. Also used for backfill and backfill_resume.
 - inputs: object for approve and push_back. An approval gate takes string values for the names its input list declares; a human task takes its form values on approve and its push-back feedback on push_back.
-- reason: optional for reject and required for restore.
-- rootAttemptId: required to restore a child step. Read it from the root run.
-- outputs: for restore, the step's declared output names and replacement string values. Send JSON-typed values as JSON text.
-- stdout: for restore with output_schema, the replacement JSON stdout.
-- resume: for restore, resume the original run from the restored checkpoint.
-- attemptId: for approve, reject, and push_back, the attemptId from the run details the decision is based on. This is required for restore. When the run has moved to another attempt, the decision is refused with conflict.
+- reason: optional reason for reject.
+- attemptId: for approve, reject, and push_back, the attemptId from the run details the decision is based on. When the run has moved to another attempt, the decision is refused with conflict.
 - wait: when true, wait for the identified run to reach a terminal state or a waiting checkpoint before returning. Requires a name that identifies the run.
 - waitTimeoutSeconds: maximum seconds to wait, from 1 to 300. Defaults to 60.
 - address, reusable, expiresIn: for add_worker only. address is the host:port workers dial: one IP address without a zone or one DNS name, and not 0.0.0.0, [::], a loopback or link-local address, localhost, or a container ID. reusable makes an invite any number of workers join with; expiresIn is a Go duration such as 24h.
@@ -343,8 +339,7 @@ Action behavior:
 - retry retries an existing DAG-run and may target a root or child step with stepName. A child retry re-enters the ancestor invocation steps and reuses the other parallel child runs. includeDownstream applies inside the target run.
 - stop stops an existing DAG-run.
 - approve, reject, and push_back decide a step that dagu_read target=run reports as waiting with approval or humanTask. For an approval gate, approve lets the step continue with inputs, reject rejects it with reason, and push_back sends it back for re-execution with inputs as feedback. For a human task, approve completes it and push_back pushes it back; human tasks cannot be rejected.
-- restore saves a successful outcome for a failed step in a stopped local run. Use the child and root attempt IDs when restoring a child, and set resume to continue the run.
-- Fields unsupported by an action are invalid. params, singleton, noReuse, profile, and targetNodes apply only to start and enqueue; labels only to start, enqueue, and add_worker; queue only to enqueue; includeDownstream only to retry; stepName only to retry, approve, reject, push_back, and restore; subDAGRunId only to retry, approve, reject, push_back, and restore; attemptId only to approve, reject, push_back, and restore; inputs only to approve and push_back; reason only to reject and restore; rootAttemptId, outputs, stdout, and resume only to restore.
+- Fields unsupported by an action are invalid. params, singleton, noReuse, profile, and targetNodes apply only to start and enqueue; labels only to start, enqueue, and add_worker; queue only to enqueue; includeDownstream only to retry; stepName only to retry, approve, reject, and push_back; subDAGRunId only to retry, approve, reject, and push_back; attemptId only to approve, reject, and push_back; inputs only to approve and push_back; reason only to reject.
 - add_worker is admin only and takes only address, reusable, expiresIn, and labels. It walks through Add worker as the Workers section of System status does:
   1. Call it without address. coordinators lists each coordinator with ready, its report, and, when not ready, changes or error and errorReason to show the user. Each change needs a restart of the coordinator; call add_worker again after it. notes hold reminders that apply even when ready, such as publishing the port of a container.
   2. Ask the user for the address workers dial. addressOptions.initial is the address of the last invite or coordinator.advertise; addressOptions.suggestions are the coordinators' own addresses. In a container there are none, and addressOptions.note says to ask for the address of the machine that runs it. Never fill in a host name the result does not give.

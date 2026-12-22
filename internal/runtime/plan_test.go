@@ -224,35 +224,6 @@ func TestRetryPlanResume(t *testing.T) {
 	require.Equal(t, ir.NodeSucceeded, independent.State().Status)
 }
 
-func TestRetryPlanJoinWithLateFailedPrerequisite(t *testing.T) {
-	t.Parallel()
-
-	dag := &ir.DAG{Steps: []ir.Step{
-		{Name: "start"},
-		{Name: "slow", Depends: []string{"start"}},
-		{Name: "failed", Depends: []string{"slow"}},
-		{Name: "join", Depends: []string{"start", "failed"}},
-		{Name: "after", Depends: []string{"join"}},
-	}}
-	for _, preserve := range []bool{false, true} {
-		join := makeNode("join", ir.NodeSucceeded)
-		after := makeNode("after", ir.NodeWaiting)
-		failed := makeNode("failed", ir.NodeFailed)
-		opts := runtime.RetryPlanOptions{Resume: true, PreserveCompleted: preserve}
-		_, err := runtime.CreateRetryPlanWithOptions(t.Context(), dag, opts,
-			after, join, failed, makeNode("slow", ir.NodeSucceeded), makeNode("start", ir.NodeSucceeded))
-		require.NoError(t, err)
-		require.Equal(t, ir.NodeNotStarted, failed.Status())
-		if preserve {
-			require.Equal(t, ir.NodeSucceeded, join.Status())
-			require.Equal(t, ir.NodeWaiting, after.Status())
-		} else {
-			require.Equal(t, ir.NodeNotStarted, join.Status())
-			require.Equal(t, ir.NodeNotStarted, after.Status())
-		}
-	}
-}
-
 func TestRetryPlanWithRejectedNode(t *testing.T) {
 	ctx := context.Background()
 	dag := &ir.DAG{Steps: []ir.Step{

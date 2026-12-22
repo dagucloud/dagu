@@ -128,7 +128,6 @@ type DAGRunCompareAndSwapStatusRequest struct {
 	RootDAGRun         ir.DAGRunRef
 	ExpectedAttemptID  string
 	ExpectedAttemptKey string
-	RootGuard          func(*ir.DAGRunStatus) error
 	ExpectedStatus     ir.Status
 	Mutate             func(*ir.DAGRunStatus) error
 }
@@ -378,10 +377,6 @@ type DAGRunListOptions struct {
 
 // DAGRunCompareAndSwapOptions configures an atomic latest-attempt status update.
 type DAGRunCompareAndSwapOptions struct {
-	// RootGuard checks the latest root status before a child update, under
-	// the run tree lock that the update holds. An error refuses the update.
-	// It must not acquire that lock again.
-	RootGuard func(*ir.DAGRunStatus) error
 	// RootDAGRun identifies the root containing a child attempt.
 	RootDAGRun ir.DAGRunRef
 	// ExpectedAttemptKey rejects an update when the persisted key differs.

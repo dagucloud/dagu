@@ -383,9 +383,6 @@ func (s *RetryScanner) evaluateRetryDecision(
 	if metadata.limit <= 0 {
 		return retryDecision{reason: "retry_policy_missing"}
 	}
-	if status.RestorationPending {
-		return retryDecision{reason: "restored_checkpoint"}
-	}
 	if status.HasUnsettledFailure() {
 		return retryDecision{reason: "unsettled_failure"}
 	}

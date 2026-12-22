@@ -154,7 +154,6 @@ type NodeState struct {
 	// ApprovalInputs stores key-value parameters provided during approval.
 	// These are available as environment variables in subsequent steps.
 	ApprovalInputs map[string]string
-	Restoration    *ir.StepRestoration
 	// ApprovedAt is the time when the step was approved.
 	ApprovedAt string
 	// ApprovedBy is the username of the user who approved the step.
