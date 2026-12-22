@@ -133,7 +133,7 @@ type API struct {
 	cloud                *cloudconn.Client
 	identity             *identity.Publisher // nil while workload identity is off
 	identityUploader     *cloudidentity.Uploader
-	identityProber       *probe.Prober       // nil while workload identity is off
+	identityProber       *probe.Prober // nil while workload identity is off
 	storedConnections    func() (connection.Store, error)
 	connectEngine        *connect.Engine
 	toolCatalog          *toolcatalog.Reader
