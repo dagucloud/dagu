@@ -5,6 +5,7 @@ package identity_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -361,4 +362,23 @@ func TestSignerIssuer(t *testing.T) {
 		return identity.NewMinter(&identitytest.KeyStore{}, identity.Server{ID: serverID, Licensed: licensed(false)}), nil
 	}
 	require.ErrorIs(t, f.admit(t, dag), identity.ErrNoIssuer)
+}
+
+// lostKeys is a key store whose key set cannot be read.
+type lostKeys struct{ *identitytest.KeyStore }
+
+func (lostKeys) Keys(context.Context) (identity.KeySet, error) {
+	return nil, errors.New("cannot decrypt the key set")
+}
+
+// A run is refused at its start when the server's keys cannot sign its tokens.
+func TestSignerKeys(t *testing.T) {
+	t.Parallel()
+
+	f := newSigner(t)
+	f.Minter = func() (*identity.Minter, error) {
+		return identity.NewMinter(lostKeys{f.store}, identity.Server{ID: serverID, PublicURL: publicURL, Licensed: licensed(false)}), nil
+	}
+	dag := load(t, filepath.Join(f.DAGsDir, "daily.yaml"), oidcStep)
+	require.ErrorContains(t, f.admit(t, dag), "cannot decrypt the key set")
 }

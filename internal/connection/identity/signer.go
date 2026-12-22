@@ -182,8 +182,8 @@ func (s *signerSource) Admit(ctx context.Context, attemptID string) error {
 	})
 }
 
-// prepare returns the minter and the records of the run, and fails when no
-// issuer can be in the run's tokens.
+// prepare returns the minter and the records of the run, and fails when the
+// minter could sign no token.
 func (s *signerSource) prepare(ctx context.Context) (*Minter, runRecords, error) {
 	records, err := s.readRecords(ctx)
 	if err != nil {
@@ -193,7 +193,7 @@ func (s *signerSource) prepare(ctx context.Context) (*Minter, runRecords, error)
 	if err != nil {
 		return nil, runRecords{}, err
 	}
-	if _, err := minter.Issuer(ctx); err != nil {
+	if err := minter.checkReady(ctx); err != nil {
 		return nil, runRecords{}, err
 	}
 	return minter, records, nil
@@ -296,6 +296,23 @@ func (s *Signer) target(ctx context.Context, namespaceName string, identity ir.I
 		return ir.IdentityTarget{}, connection.ErrNotIdentityConnection
 	}
 	return conn.Identity.WithDefaults(), nil
+}
+
+// checkReady fails when no issuer can be in a token, or when the server has a
+// key set that cannot sign one. It creates neither.
+func (m *Minter) checkReady(ctx context.Context) error {
+	if _, err := m.Issuer(ctx); err != nil {
+		return err
+	}
+	keys, err := m.store.Keys(ctx)
+	if errors.Is(err, ErrNoKeySet) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = keys.current()
+	return err
 }
 
 // checkSubject fails when target gets no token for a run with records, or one
