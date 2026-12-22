@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -36,9 +35,6 @@ type Writer struct {
 	// counting what the buffer holds. A larger file means that another writer
 	// appended since.
 	end int64
-	// A replacement descriptor's size says nothing about which execution
-	// wrote the file while the old descriptor was unavailable.
-	recheck bool
 }
 
 // WriterOption defines functional options for configuring a Writer.
@@ -137,19 +133,6 @@ func endsMidLine(path string) bool {
 	return last[0] != '\n'
 }
 
-// atCurrentEnd reports whether the last append still ends the file at target.
-func (w *Writer) atCurrentEnd() bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-
-	open, err := w.file.Stat()
-	if err != nil {
-		return false
-	}
-	current, err := os.Stat(w.target)
-	return err == nil && os.SameFile(open, current) && current.Size() == w.end
-}
-
 // prepareAppend readies the open file for the next record. It opens the target
 // again when the path names another file than the open one, as after another
 // writer of the same file compacted it, or when the open file can no longer be
@@ -157,7 +140,7 @@ func (w *Writer) atCurrentEnd() bool {
 // Appends to such a file would reach no reader. A usable open file is kept
 // when the path cannot be read. When another writer appended to the open file,
 // it may have left a partial line, which the next record must not join.
-func (w *Writer) prepareAppend(ctx context.Context, incoming *ir.DAGRunStatus) error {
+func (w *Writer) prepareAppend() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
@@ -166,25 +149,7 @@ func (w *Writer) prepareAppend(ctx context.Context, incoming *ir.DAGRunStatus) e
 	}
 	open, openErr := w.file.Stat()
 	current, err := os.Stat(w.target)
-	same := openErr == nil && err == nil && os.SameFile(open, current)
-	if w.recheck && err != nil {
-		return err
-	}
-	if err == nil && current.Size() > 0 && (w.recheck || !same || current.Size() != w.end) {
-		// A stale execution can still have the file open when another
-		// writer repairs it to Failed and an operator restores that stop.
-		// Do not follow that replacement, even on a repeated write.
-		latest, readErr := readLatestStatus(ctx, w.target)
-		if readErr != nil && !errors.Is(readErr, io.EOF) {
-			return readErr
-		}
-		if saved := latest.Status; saved != nil && (saved.RestorationPending ||
-			saved.QueuedAt != incoming.QueuedAt || (saved.Status.IsTerminal() && !incoming.Status.IsTerminal())) {
-			return errors.New("status writer superseded by a newer checkpoint")
-		}
-	}
-	w.recheck = false
-	if same || (openErr == nil && err != nil) {
+	if openErr == nil && (err != nil || os.SameFile(open, current)) {
 		if open.Size() != w.end {
 			w.endPartialLineLocked()
 			w.end = open.Size()
@@ -245,7 +210,6 @@ func (w *Writer) write(st ir.DAGRunStatus) error {
 // left in the buffer. A buffer that failed to write keeps failing, so the file
 // must be opened again before the next write.
 func (w *Writer) discardLocked() {
-	w.recheck = true
 	_ = w.file.Close()
 	w.file = nil
 	w.buffer = nil
@@ -281,8 +245,6 @@ func (w *Writer) close() error {
 		errs = append(errs, fmt.Errorf("close error: %w", err))
 	}
 
-	// A compaction can also leave this writer closed if reopening fails.
-	w.recheck = true
 	w.file = nil
 	w.buffer = nil
 

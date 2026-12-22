@@ -185,7 +185,6 @@ func (a *API) restoreStep(ctx context.Context, root ir.DAGRunRef, childID, stepN
 	opts := persis.DAGRunCompareAndSwapOptions{ExpectedAttemptKey: target.AttemptKey}
 	if childID != "" {
 		opts.RootDAGRun = root
-		opts.RootCheckpoint = rootStatus
 		opts.RootGuard = func(latest *ir.DAGRunStatus) error {
 			if !rootStatus.SameExecutionCheckpoint(latest) {
 				return restoreConflict("Root DAG-run execution changed before the step could be restored")

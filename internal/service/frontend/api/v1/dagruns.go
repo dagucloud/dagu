@@ -4876,9 +4876,6 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 	}
 	retrySpec := a.subCmdBuilder.Retry(prepared, opts)
 	retrySpec.Env = append(retrySpec.Env, a.managedOpenCodeEnv(ctx, prepared)...)
-	if err := a.requireAdmission(); err != nil {
-		return err
-	}
 	if admission != nil {
 		// A subprocess can fail before claiming the admitted checkpoint.
 		// Once it claims the run, rollback cannot change its newer state.

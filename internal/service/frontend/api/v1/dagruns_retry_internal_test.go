@@ -18,7 +18,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -134,26 +133,6 @@ func TestResumeSubDAGRunLaunchFailureRollsBackChild(t *testing.T) {
 	}
 
 	require.Error(t, a.resumeSubDAGRun(t.Context(), fixture.root, fixture.childID))
-	latest, err := fixture.childAttempt.ReadStatusUncached(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, ir.Waiting, latest.Status)
-	assert.False(t, latest.Resume)
-}
-
-func TestResumeSubDAGRunAdmissionClosedRollsBackChild(t *testing.T) {
-	t.Parallel()
-	fixture := newStoredChildResumeFixture(t)
-	cfg := &config.Config{Paths: config.PathsConfig{Executable: filepath.Join(t.TempDir(), "missing-dagu")}}
-	a := &API{
-		dagRunRepository: fixture.repository,
-		config:           cfg,
-		subCmdBuilder:    launcher.NewSubCmdBuilder(cfg),
-		admission:        new(intake.Gate),
-	}
-	a.admission.Close("service draining")
-
-	err := a.resumeSubDAGRun(t.Context(), fixture.root, fixture.childID)
-	require.ErrorContains(t, err, "service draining")
 	latest, err := fixture.childAttempt.ReadStatusUncached(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, ir.Waiting, latest.Status)
