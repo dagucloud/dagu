@@ -224,9 +224,10 @@ credentials of the identity's role, and no others.
 - Dagu trades the identity's token for them at AWS STS, under the session name
   of the step. It trades again, with the token of that time, before they
   expire.
+- The token and the role are those that Dagu gave the step, whatever the `env`
+  of the DAG or the step sets. A step that got none fails before any request.
 - The AWS credentials of the Dagu process do not apply: its variables, its
-  files in `~/.aws`, and a role of its own. A step that has no token for its
-  identity fails before any request.
+  files in `~/.aws`, and a role of its own.
 - The bucket's region is the `region` of the step, or else of the `s3` block,
   or else `AWS_REGION` of the step's environment, which the identity's
   `region` [sets](#files-and-variables), or else `us-east-1`. An `AWS_REGION`
@@ -246,6 +247,11 @@ An `s3.*` step cannot have both an `aws` identity and one of `access_key_id`,
 - An empty string in `with` drops the setting of the `s3` block for that step.
 - A step without the identity, such as one with `identity: false`, keeps the
   settings.
+
+An `s3.*` step of a `foreach` body [gets no identity](#which-steps-get-it),
+also when the DAG has an `aws` identity. It works with the settings of its
+`with` and of the `s3` block, or else with the AWS credentials of the Dagu
+process.
 
 ### Signing Key
 
