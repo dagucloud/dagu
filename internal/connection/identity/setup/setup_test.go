@@ -27,6 +27,7 @@ const (
 	serverID    = "0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34"
 	cloudIssuer = "https://console.dagu.sh/oidc/servers/" + serverID
 	ownIssuer   = "https://dagu.osaka.example.com:8443/oidc"
+	oddIssuer   = `https://id_p.example.com/a//-._~%2f!$&'(id);$(id)'+,=:@[x]`
 
 	serverSubject    = "server:" + serverID
 	namespaceSubject = serverSubject + ":namespace:plant"
@@ -43,6 +44,8 @@ const (
 	tenantID     = "11111111-2222-4333-8444-555555555555"
 	clientID     = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 	vaultAddress = "https://vault.example.com:8200"
+
+	templateURL = "https://example-bucket.s3.us-east-1.amazonaws.com/v0.0.0/dagu-identity-aws.yaml"
 )
 
 // generator renders the setup of a trust for one target.
@@ -95,7 +98,7 @@ var documentCases = []documentCase{
 	{
 		name:     "aws",
 		trust:    setup.Trust{Issuer: cloudIssuer, Subject: dagSubject, Audience: awsAudience, LocalSteps: true},
-		generate: aws(setup.AWSTarget{RoleARN: roleARN}),
+		generate: aws(setup.AWSTarget{RoleARN: roleARN, Region: "ap-northeast-1", TemplateURL: templateURL}),
 	},
 	{
 		name:     "aws-existing-provider",
@@ -160,6 +163,9 @@ func TestDocuments(t *testing.T) {
 			t.Parallel()
 			got := tc.setup(t)
 			documents := map[string]string{tc.name + ".tf": got.Terraform, tc.name + ".sh": got.CLI}
+			if got.CloudFormation != nil {
+				documents[tc.name+".cloudformation.sh"] = got.CloudFormation.CLI
+			}
 			for name, document := range documents {
 				assertGolden(t, name, document)
 				// Each form is applied alone, so each pins all three claims.
@@ -251,6 +257,7 @@ func TestCLICalls(t *testing.T) {
 		assert.Empty(t, failingScript(t, caseNamed(t, "gcp").CLI), "the admin has not chosen the role")
 		// A trust in the wrong account or subscription is a hole.
 		assert.Empty(t, failingScript(t, caseNamed(t, "aws").CLI, "STUB_ACCOUNT=444455556666"))
+		assert.Empty(t, failingScript(t, caseNamed(t, "aws").CloudFormation.CLI, "STUB_ACCOUNT=444455556666"))
 		assert.Empty(t, failingScript(t, caseNamed(t, "azure-managed-identity").CLI, "STUB_CLIENT_ID="+tenantID))
 		// The CLI would send the admin's token to a Vault that the DAG names.
 		assert.Empty(t, failingScript(t, caseNamed(t, "vault").CLI, "VAULT_ADDR=https://vault.example.org"))
@@ -307,13 +314,13 @@ func TestCLICalls(t *testing.T) {
 }
 
 // IAM allows any printable character in the path of a role, so a valid ARN
-// can hold what a shell and HCL each read as syntax.
+// can hold what a shell, HCL, and a URL each read as syntax.
 func TestRolePathStaysData(t *testing.T) {
 	t.Parallel()
 	const path = `/'$(touch${IFS}pwned)'"` + "`id`" + `;&|#%{if}${file("x")}\n&param_Subject=*/`
 	got, err := setup.AWS(
 		setup.Trust{Issuer: cloudIssuer, Subject: dagSubject, Audience: awsAudience},
-		setup.AWSTarget{RoleARN: "arn:aws:iam::111122223333:role" + path + "backup"},
+		setup.AWSTarget{RoleARN: "arn:aws:iam::111122223333:role" + path + "backup", TemplateURL: templateURL},
 	)
 	require.NoError(t, err)
 
@@ -322,8 +329,15 @@ func TestRolePathStaysData(t *testing.T) {
 	assert.Equal(t, path, calls[1].flag(t, "--path"))
 	assert.Equal(t, "backup", calls[1].flag(t, "--role-name"))
 
+	created := createdStack(t, got.CloudFormation, runScript(t, got.CloudFormation.CLI))
+	assert.Equal(t, path, created.parameters["RolePath"])
+
 	assert.Contains(t, got.Terraform,
 		`  path = "/'$(touch$${IFS}pwned)'\"`+"`id`"+`;&|#%%{if}$${file(\"x\")}\\n&param_Subject=*/"`+"\n")
+
+	parameters := linkParameters(t, got.CloudFormation.QuickCreateLink)
+	assert.Equal(t, []string{path}, parameters["param_RolePath"])
+	assert.Equal(t, []string{dagSubject}, parameters["param_Subject"])
 }
 
 // A name that Dagu never puts in a sub, and a setting that the cloud never
@@ -349,6 +363,8 @@ func TestHostileSettings(t *testing.T) {
 			{"sub", withSubject(dagSubject + v), awsRole},
 			{"audience", setup.Trust{Issuer: cloudIssuer, Subject: dagSubject, Audience: awsAudience + v}, awsRole},
 			{"role_arn", valid, aws(setup.AWSTarget{RoleARN: roleARN + v})},
+			{"region", valid, aws(setup.AWSTarget{RoleARN: roleARN, Region: "us-east-1" + v})},
+			{"template URL", valid, aws(setup.AWSTarget{RoleARN: roleARN, TemplateURL: templateURL + v})},
 			{"pool_provider", valid, gcp(setup.GCPTarget{PoolProvider: poolProvider + v})},
 			{"service_account", valid, gcp(setup.GCPTarget{PoolProvider: poolProvider, ServiceAccount: v + "@p.iam.gserviceaccount.com"})},
 			{"project", valid, gcp(setup.GCPTarget{PoolProvider: poolProvider, Project: "plant" + v})},
@@ -372,21 +388,20 @@ func TestHostileSettings(t *testing.T) {
 // reads some of them as syntax.
 func TestIssuerStaysData(t *testing.T) {
 	t.Parallel()
-	const issuer = `https://id_p.example.com/a//-._~%2f!$&'(id);$(id)'+,=:@[x]`
 	for name, generate := range map[string]generator{
 		"AWS":   aws(setup.AWSTarget{RoleARN: roleARN}),
 		"GCP":   gcp(setup.GCPTarget{PoolProvider: poolProvider, ServiceAccount: "a@p.iam.gserviceaccount.com"}),
 		"Azure": azure(setup.AzureTarget{TenantID: tenantID, ClientID: clientID}),
 		"Vault": vault(setup.VaultTarget{Address: vaultAddress, Mount: "jwt", Role: "dagu"}),
 	} {
-		got, err := generate(t, setup.Trust{Issuer: issuer, Subject: dagSubject, Audience: awsAudience})
+		got, err := generate(t, setup.Trust{Issuer: oddIssuer, Subject: dagSubject, Audience: awsAudience})
 		require.NoError(t, err, name)
 		var sent strings.Builder
 		for _, call := range runScript(t, got.CLI) {
 			sent.WriteString(strings.Join(call.args, "\n") + call.stdin)
 		}
-		assert.Contains(t, sent.String(), issuer, name)
-		assert.Contains(t, got.Terraform, `"`+issuer+`"`, name)
+		assert.Contains(t, sent.String(), oddIssuer, name)
+		assert.Contains(t, got.Terraform, `"`+oddIssuer+`"`, name)
 	}
 }
 
@@ -471,6 +486,8 @@ func TestUnusableTrust(t *testing.T) {
 		{"NoSubject", cloudIssuer, "", awsAudience, awsRole, "sub"},
 		{"NoAudience", cloudIssuer, dagSubject, "", awsRole, "audience"},
 		{"AWSIssuerPort", ownIssuer, dagSubject, awsAudience, awsRole, "port"},
+		{"AWSIssuerEmptyPort", "https://dagu.example.com:", dagSubject, awsAudience, awsRole, "port"},
+		{"AWSIssuerIPv6", "https://[2001:db8::1]/oidc", dagSubject, awsAudience, awsRole, "IPv6"},
 		{"AWSIssuerWildcard", cloudIssuer + "/*", dagSubject, awsAudience, awsRole, "wildcard"},
 		{"GCPLongSubject", ownIssuer, dagSubject + long, gcpAudience, gcpProvider, "at most 127"},
 		{"GCPReservedID", ownIssuer, dagSubject, gcpAudience, gcp(setup.GCPTarget{PoolProvider: pool + "/providers/gcp-x"}), "gcp-"},

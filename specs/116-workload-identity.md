@@ -500,8 +500,8 @@ two exceptions, `AWS_CONFIG_FILE` and the endpoint variables.
 
 Dagu writes the setup of AWS, Google Cloud, Azure, and Vault in two forms: a
 Terraform configuration, and a POSIX shell script for the provider's own CLI.
-The forms are alternatives. Dagu applies neither, and writes them without a
-network call.
+AWS has a third form, [CloudFormation](#cloudformation). The forms are
+alternatives. Dagu applies none, and writes them without a network call.
 
 - Every form pins the token's `iss`, `sub`, and `aud`. The `sub` matches
   exactly, with no wildcard and no prefix.
@@ -537,6 +537,7 @@ adds only what the new `sub` needs:
 | Provider | Terraform | Script |
 | --- | --- | --- |
 | AWS | Reads the OIDC provider, and fails when it lacks the audience | Adds the audience to the OIDC provider |
+| AWS, [CloudFormation](#cloudformation) | | Adds the audience to the OIDC provider, then creates the stack. The quick-create link does not add it, so the provider must list it already |
 | Google Cloud | Reads the pool's provider, and fails when it has another issuer, attribute condition, or mapping of the `sub`, or lacks the audience | Replaces the provider's keys, attribute mapping, and attribute condition, and adds the audience to those it has |
 | Vault | Uses the mount as it is | Replaces the mount's configuration, and so its keys. Keeps a role that already pins the issuer, the `sub`, and the audience, with the claims and policies that the admin added |
 
@@ -559,7 +560,8 @@ admin to look first.
 
 - AWS and the managed identities of Azure: the document fails before it
   changes anything when the CLI or the Terraform provider is signed in to
-  another account, or finds a managed identity with another client ID.
+  another account, or finds a managed identity with another client ID. The
+  [quick-create link](#cloudformation) has no such check.
 - Google Cloud: the pool's provider refuses a token whose `sub` names another
   server. The providers of one pool share their principals, so without this a
   server could act as a DAG of another.
@@ -574,6 +576,35 @@ admin to look first.
 - A document that uploads keys holds those the server published when Dagu
   wrote it. After a key rotation, the admin applies a new one.
 
+#### CloudFormation
+
+The AWS setup is also a CloudFormation stack, with the same trust as the other
+forms.
+
+- One template serves every server and role. Its parameters are `Issuer`,
+  `Subject`, `Audience`, `RoleName`, `RolePath`, and `CreateOIDCProvider`,
+  which is `false` when the account already has the OIDC provider. The
+  parameters refuse a value that the policy would read as syntax.
+- A script creates a stack from the template, saved as
+  `dagu-identity-aws.yaml` in the working directory, and waits until the stack
+  is complete. It never updates a stack: when the role's stack exists, the
+  script fails, and the role keeps its trust.
+- A failed creation leaves a stack in `ROLLBACK_COMPLETE`, which has no role
+  but keeps its name. The script tells the admin to delete that stack before
+  running it again.
+- The stack's name is `dagu-identity-<role>`. A character that a stack name
+  does not take becomes `-`, and the name then ends with a hash of the role's
+  name, so no two roles share a stack.
+- The quick-create link opens the AWS console with the published template and
+  every parameter filled in. There is no link when no template URL is
+  configured, or when the role is in another partition than `aws`.
+- The link creates the role in the account that the browser is signed in to,
+  and does not check that it is the account of the role's ARN.
+- The stack goes to the target's region. Without one, it goes to `us-east-1`
+  in the partition `aws`, and to the AWS CLI's region in the others.
+- The OIDC provider outlives the stack that made it, since roles of other
+  stacks may use it.
+
 #### Values
 
 A value reaches a document quoted for the place it is in, so no value adds a
@@ -585,7 +616,7 @@ when:
 - the issuer or the address of Vault is not an `https` URL, has user
   information, a query, or a fragment, or holds a character that a URI does
   not take unescaped in its host or path
-- the issuer ends with `/`, or, for AWS, has a port or a `*`
+- the issuer ends with `/`, or, for AWS, has a port, an IPv6 address, or a `*`
 - the mount or the namespace of Vault has a segment of dots alone, which
   would lead to another path
 - the `sub` is not one that Dagu signs
