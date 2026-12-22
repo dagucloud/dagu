@@ -821,7 +821,7 @@ func TestAttempt_HideAndIsHidden(t *testing.T) {
 func createTempDir(t *testing.T) string {
 	t.Helper()
 
-	attemptID, err := genAttemptID()
+	attemptID, err := dagrun.NewAttemptID()
 	require.NoError(t, err)
 
 	dir, err := os.MkdirTemp("", attemptDirName(persis.NewUTC(time.Now()), attemptID))
