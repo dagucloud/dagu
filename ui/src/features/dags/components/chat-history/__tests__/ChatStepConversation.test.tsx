@@ -211,7 +211,10 @@ describe('ChatStepConversation', () => {
     expect(
       screen.getByRole('button', { name: 'Continue to publish' })
     ).toBeEnabled();
-    expect(screen.getByText('The last reply becomes PLAN.')).toBeVisible();
+    expect(screen.getByText(/The last reply becomes PLAN\./)).toBeVisible();
+    expect(
+      screen.getByText(/You cannot come back to the chat after this\./)
+    ).toBeVisible();
   });
 
   it('shows every message in full, with who sent it and where a step joins', () => {
@@ -310,6 +313,41 @@ describe('ChatStepConversation', () => {
     expect(api.POST).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Finish chat' })).toBeDisabled();
+  });
+
+  it('goes back to an ended chat while its approval waits', async () => {
+    api.POST.mockResolvedValue({ data: { resumed: true } });
+    const node = chatNode(NodeStatus.Waiting, {
+      chat: { endedAt: '2026-12-20T00:01:00Z', endedBy: 'alice' },
+    });
+    node.step = { ...node.step, approval: { prompt: 'Proceed?' } };
+    const dagRun = chatRun(node);
+    render(
+      <ChatStepConversation
+        dagRun={dagRun}
+        node={node}
+        afterChat={<p>Approval card</p>}
+      />
+    );
+    expect(screen.queryByRole('textbox')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to chat' }));
+    expect(screen.queryByText('Approval card')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to approval' }));
+    expect(screen.getByText('Approval card')).toBeVisible();
+    expect(api.POST).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to chat' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message to plan' }), {
+      target: { value: 'One more change.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() =>
+      expect(api.POST).toHaveBeenCalledWith(
+        '/dag-runs/{name}/{dagRunId}/steps/{stepName}/messages',
+        expect.objectContaining({ body: { message: 'One more change.' } })
+      )
+    );
   });
 
   it('says that an ended chat has ended, without a field', () => {

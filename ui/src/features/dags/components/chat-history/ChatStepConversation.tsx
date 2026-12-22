@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { AlertTriangle, ArrowRight, ArrowUp } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ArrowRight, ArrowUp } from 'lucide-react';
 import {
   type ReactNode,
   useEffect,
@@ -109,6 +109,8 @@ function StepConversation({
     after: number;
     refreshKey: string;
   } | null>(null);
+  // The end of the chat that the person came back from, to send a message.
+  const [backFrom, setBackFrom] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const thread = useRef<HTMLDivElement>(null);
   // The view is at the end, where it stays while a reply grows.
@@ -118,10 +120,12 @@ function StepConversation({
   const subRun = isSubDAGRun(dagRun);
   const open = isOpenChat(node);
   // The server takes a message only while the run waits, as the step does.
-  const waiting =
-    open &&
-    dagRun.status === Status.Waiting &&
-    node.status === NodeStatus.Waiting;
+  const stepWaits =
+    dagRun.status === Status.Waiting && node.status === NodeStatus.Waiting;
+  const waiting = open && stepWaits;
+  // An ended chat takes a message until its approval is decided.
+  const atGate = !open && stepWaits && node.step.approval !== undefined;
+  const reopened = atGate && backFrom === node.chat?.endedAt;
   const turnRuns = isActiveNodeStatus(node.status);
   // A sent message waits for its turn until the run ends.
   const pending =
@@ -129,7 +133,7 @@ function StepConversation({
     (dagRun.status === Status.Queued || isLiveRunStatus(dagRun.status));
   // A chat that its run stopped, by a failure or a cancel, keeps only its
   // conversation.
-  const showField = open && (waiting || pending || turnRuns);
+  const showField = reopened || (open && (waiting || pending || turnRuns));
   // A turn starts and ends with a change of the step's state, which is when
   // its messages change.
   const refreshKey = [node.status, node.startedAt, node.finishedAt].join('|');
@@ -157,7 +161,8 @@ function StepConversation({
       ? sent.text
       : undefined;
   // Accepting or answering a reply needs the current one on screen.
-  const disabled = !waiting || starting || busy || isValidating || !canExecute;
+  const disabled =
+    !(waiting || reopened) || starting || busy || isValidating || !canExecute;
 
   // A new reply shows from its start; a turn in progress shows at the end.
   useLayoutEffect(() => {
@@ -270,6 +275,13 @@ function StepConversation({
   else if (asks) hint = ts('The agent continues after your answer.');
   else if (node.step.output)
     hint = ts('The last reply becomes {output}.', { output: node.step.output });
+  if (!answering && !asks && !node.step.approval)
+    hint += ` ${ts('You cannot come back to the chat after this.')}`;
+  if (reopened && !answering) hint = ts('The chat goes on with your message.');
+
+  let placeholder = ts('Or ask for a change');
+  if (reopened) placeholder = ts('Ask for a change');
+  else if (asks) placeholder = ts('Answer the question');
 
   return (
     <div
@@ -298,14 +310,38 @@ function StepConversation({
           {answering && shown && (
             <ChatTurnProgress dagRun={dagRun} node={node} running={turnRuns} />
           )}
-          {!open && (
+          {!open && !atGate && (
             <p className="text-sm text-muted-foreground">
               {ts('The chat has ended.')}
             </p>
           )}
         </div>
       </div>
-      {!open && afterChat && (
+      {/* Outside the messages: a long reply does not hide the way back. */}
+      {atGate && !reopened && (
+        <div
+          className={cn(
+            'flex shrink-0 flex-wrap items-center justify-between gap-2',
+            fill && 'border-t border-border px-4 py-2'
+          )}
+        >
+          <p className="text-sm text-muted-foreground">
+            {ts('The chat has ended.')}
+          </p>
+          {canExecute && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setBackFrom(node.chat?.endedAt ?? null)}
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              {ts('Back to chat')}
+            </Button>
+          )}
+        </div>
+      )}
+      {!open && !reopened && afterChat && (
         <div className="max-h-[50%] shrink-0 overflow-y-auto border-t border-border p-4">
           {afterChat}
         </div>
@@ -333,26 +369,41 @@ function StepConversation({
             </p>
           )}
           <div className="overflow-hidden rounded-lg border border-border-strong bg-card shadow-md focus-within:border-ring">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-variant py-2 pl-3 pr-2">
-              <span className="text-xs text-muted-foreground">{hint}</span>
+            <div className="flex items-center justify-between gap-3 border-b border-border bg-surface-variant py-2 pl-3 pr-2">
+              <span className="min-w-0 text-xs text-muted-foreground">
+                {hint}
+              </span>
               {/* One main action at a time: a written message makes it Send. */}
-              <Button
-                type="button"
-                size="sm"
-                variant={typed || disabled || asks ? 'outline' : 'primary'}
-                disabled={disabled}
-                onClick={() => void end()}
-              >
-                {endLabel}
-                {!asks && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
-              </Button>
+              {reopened ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy || starting}
+                  onClick={() => setBackFrom(null)}
+                >
+                  {ts('Back to approval')}
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={typed || disabled || asks ? 'outline' : 'primary'}
+                  disabled={disabled}
+                  onClick={() => void end()}
+                >
+                  {endLabel}
+                  {!asks && (
+                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </Button>
+              )}
             </div>
             <div className="flex items-end gap-2 py-2 pl-3 pr-2">
               <textarea
                 aria-label={ts('Message to {step}', { step: stepName })}
-                placeholder={
-                  asks ? ts('Answer the question') : ts('Or ask for a change')
-                }
+                placeholder={placeholder}
+                autoFocus={reopened}
                 rows={2}
                 value={message}
                 disabled={!canExecute}

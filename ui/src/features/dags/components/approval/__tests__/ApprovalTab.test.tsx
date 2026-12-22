@@ -145,6 +145,19 @@ describe('ApprovalTab', () => {
     expect(container.querySelector('.rounded-lg')).toBeNull();
   });
 
+  // Its chat takes the change that a person wants; a retry would send the
+  // prompt of the step again.
+  it('offers no retry for a chat step whose retry takes no input', () => {
+    const chat = approvalNode('plan', { chat: { endedAt: 'x' } });
+    chat.step = { ...chat.step, chat: true, approval: { prompt: 'Proceed?' } };
+    render(
+      <ApprovalTab dagRun={approvalRun({ nodes: [chat] })} dagName="release" />
+    );
+
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
   it('shows the empty state for a step filter that waits for nothing', () => {
     render(
       <ApprovalTab dagRun={approvalRun()} dagName="release" stepName="build" />

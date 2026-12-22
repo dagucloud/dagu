@@ -6,7 +6,10 @@ import React, { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
-import { getManualActionState } from '@/features/dag-runs/lib/manualActionState';
+import {
+  getManualActionState,
+  talksWithPerson,
+} from '@/features/dag-runs/lib/manualActionState';
 import { RejectDAGRunDialog } from '@/features/dag-runs/components/common/RejectDAGRunDialog';
 import { useClient } from '@/hooks/api';
 import { components, Stream } from '../../../../api/v1/schema';
@@ -30,6 +33,19 @@ interface ApprovalTabProps {
   bare?: boolean;
   /** Called after an approval or a push back reached the server. */
   onChanged?: () => void;
+}
+
+/**
+ * Whether the step can run again from its approval. A chat step goes on in
+ * its chat instead, unless its approval has inputs or a step to rewind to.
+ */
+function takesRetry({ approval, ...step }: NodeData['step']): boolean {
+  if (!approval) return false;
+  return (
+    !talksWithPerson(step) ||
+    !!approval.rewindTo ||
+    (approval.input?.length ?? 0) > 0
+  );
 }
 
 function ApprovalCard({
@@ -82,7 +98,7 @@ function ApprovalCard({
             <Ban className="h-4 w-4" />
             <I18nText text={'Reject'} />
           </Button>
-          {step.approval && (
+          {takesRetry(step) && (
             <Button
               size="sm"
               variant="default"

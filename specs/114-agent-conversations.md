@@ -511,7 +511,9 @@ Rules:
 - While the chat waits for a message, the step's `approve`, `reject`, and
   `push-back` endpoints fail with `400`.
 - Ending the chat leaves the step `waiting` for its approval. A message to
-  it then fails with `409`.
+  it then opens the chat again: its next turn answers the message, and the
+  chat waits for a message after it. Once the step is approved, a message
+  fails with `409`.
 - Approving lets the steps that depend on it start. Rejecting ends the run,
   as for any step.
 - A push-back runs a turn with the step's prompt and then the push-back's

@@ -48,7 +48,7 @@ func TestSendChatMessageRefused(t *testing.T) {
 
 	running := waitingChatNode(nil)
 	running.Status = ir.NodeRunning
-	ended := waitingChatNode(&ir.ApprovalConfig{})
+	ended := waitingChatNode(nil)
 	require.NoError(t, dagrun.EndChat(ended, "alice", "u-1", time.Now()))
 	gate := waitingChatNode(&ir.ApprovalConfig{})
 	gate.Step.Chat = false
@@ -73,6 +73,21 @@ func TestSendChatMessageRefused(t *testing.T) {
 	}
 }
 
+// A message to an ended chat whose approval gate waits opens the chat again:
+// the next turn answers it, and the gate opens when the chat ends once more.
+func TestSendChatMessageAtGate(t *testing.T) {
+	t.Parallel()
+
+	node := waitingChatNode(&ir.ApprovalConfig{})
+	require.NoError(t, dagrun.EndChat(node, "alice", "u-1", time.Now()))
+	message := ir.ChatMessage{Content: "One more change."}
+	require.NoError(t, dagrun.SendChatMessage(node, message))
+
+	assert.Equal(t, ir.NodeNotStarted, node.Status)
+	assert.Equal(t, &message, node.Chat.PendingMessage())
+	assert.False(t, node.Chat.Ended())
+}
+
 // Ending the chat succeeds the step, or opens its approval gate.
 func TestEndChat(t *testing.T) {
 	t.Parallel()
@@ -95,7 +110,7 @@ func TestEndChat(t *testing.T) {
 
 // An ask_user step that waits on its question takes an answer and an end,
 // as a chat step does. One whose agent ended the conversation and that
-// waits for its approval takes neither.
+// waits for its approval takes no other end.
 func TestAskUserStepActions(t *testing.T) {
 	t.Parallel()
 

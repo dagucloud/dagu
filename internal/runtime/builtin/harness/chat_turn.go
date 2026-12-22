@@ -198,7 +198,7 @@ func (t *chatTurn) readReply(stdout *os.File, limit int) error {
 // runs the step's prompt, and none for one that answers a message, which
 // goes as written.
 func (e *harnessExecutor) turnScript() string {
-	if e.step.HoldsConversation() && e.chatMessage != nil {
+	if e.correction != "" || e.step.HoldsConversation() && e.chatMessage != nil {
 		return ""
 	}
 	return e.script

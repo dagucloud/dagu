@@ -147,17 +147,9 @@ type answerSchema struct {
 // newAnswerSchema prepares an output_schema for answers. It fails when the
 // schema cannot be resolved for validation.
 func newAnswerSchema(schema map[string]any) (*answerSchema, error) {
-	data, err := json.Marshal(schema)
+	resolved, err := agentstep.ResolveSchema(schema)
 	if err != nil {
-		return nil, fmt.Errorf("failed to marshal output_schema: %w", err)
-	}
-	var parsed jsonschema.Schema
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		return nil, fmt.Errorf("failed to parse output_schema: %w", err)
-	}
-	resolved, err := parsed.Resolve(&jsonschema.ResolveOptions{ValidateDefaults: true})
-	if err != nil {
-		return nil, fmt.Errorf("failed to resolve output_schema: %w", err)
+		return nil, err
 	}
 	properties, _ := schema["properties"].(map[string]any)
 	return &answerSchema{

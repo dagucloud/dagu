@@ -109,6 +109,8 @@ func TestFormatRules(t *testing.T) {
 		{name: "warning short description", folder: "demo", content: skillMD("name: demo\ndescription: Short one"), rule: skill.RuleDescriptionShort, file: "SKILL.md", sev: skill.SeverityWarning},
 		{name: "not utf8", folder: "demo", content: "---\nname: demo\ndescription: A description of the skill.\n---\n\xff\xfe\n", rule: skill.RuleNotUTF8, file: "SKILL.md"},
 		{name: "crlf is accepted", folder: "demo", content: "---\r\nname: demo\r\ndescription: A description of the skill.\r\n---\r\nBody\r\n"},
+		{name: "utf8 bom is accepted", folder: "demo", content: "\xEF\xBB\xBF" + good},
+		{name: "utf8 bom with crlf is accepted", folder: "demo", content: "\xEF\xBB\xBF---\r\nname: demo\r\ndescription: A description of the skill.\r\n---\r\nBody\r\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
