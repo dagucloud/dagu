@@ -733,7 +733,7 @@ func textAgentRun(t *testing.T, step ir.Step, scripts map[string]string, opts ..
 	var out, errOut strings.Builder
 	exec.SetStdout(&out)
 	exec.SetStderr(&errOut)
-	err = exec.Run(t.Context())
+	err = exec.Run(ctx)
 	return out.String(), errOut.String(), err
 }
 

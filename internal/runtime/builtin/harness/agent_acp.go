@@ -31,18 +31,20 @@ func (a *agentHarness) runACPAgent(ctx context.Context, cfg providerConfig, text
 	if err != nil {
 		failure, ok := executor.AsAgentError(err)
 		if !ok {
-			reason := reasonTurnFailed
+			reason, cause := reasonTurnFailed, err
 			if ctx.Err() != nil || a.isStopRequested() {
 				reason = reasonInterrupted
 			}
 			if errors.Is(err, errACPGateway) {
-				reason = reasonGatewayUnavailable
+				// An agent that never reached its gateway did not do the
+				// task as configured, so the next entry runs (Spec 091,
+				// "Fallback"). The cause keeps the text of err without the
+				// noFallbackError that harness.run gives it.
+				reason, cause = reasonGatewayUnavailable, errors.New(err.Error())
 			}
-			failure = executor.NewAgentError(ir.AgentKindError, 1, reason, err)
+			failure = executor.NewAgentError(ir.AgentKindError, 1, reason, cause)
 		}
 		ended := a.endAttempt(stepLog, failure)
-		// An agent that never reached its gateway did not do the task as
-		// configured, so the next entry runs (Spec 091, "Fallback").
 		if _, final := errors.AsType[noFallbackError](err); final && failure.Reason != reasonGatewayUnavailable {
 			return noFallbackError{ended}
 		}
