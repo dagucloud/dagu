@@ -53,6 +53,95 @@ DAGs are YAML workflow definitions. Use dagu_change for edits:
 
 Keep generated DAGs explicit and small. Prefer clear step names, dependencies, and command bodies over clever shell composition. Preserve existing schedules, labels, parameters, workspace labels, and lifecycle hooks unless the user asked to change them.
 
+Actions:
+
+A step sets run to a shell command, or action to one of these, with its input under with. dagu_change mode=preview names a missing or unknown field.
+
+- a2a.get_task: read a task of a remote A2A agent
+- a2a.send: send a message to a remote A2A agent
+- agent.run: run a coding-agent CLI with only the tools, skills, and mcp_servers the step names
+- archive.create: pack files into an archive
+- archive.extract: unpack an archive
+- archive.list: list the entries of an archive
+- artifact.list: list the artifacts of the run
+- artifact.read: read an artifact of the run
+- artifact.write: write content to an artifact of the run
+- browser.extract: read typed data from a web page
+- browser.run: operate a web page
+- chat.completion: ask a model, with optional tools
+- clickhouse.query: run SQL on ClickHouse
+- computer.extract: read typed data from a desktop
+- computer.run: operate a desktop
+- container.run: same as docker.run
+- dag.enqueue: queue a run of another DAG
+- dag.run: run another DAG as a child; parallel runs one child per item
+- data.convert: convert between json, yaml, csv, tsv, and text
+- data.filter: keep, sort, and limit rows by conditions on their fields
+- data.pick: select a value from data
+- decision.evaluate: answer choice, score, and yes/no questions with a model
+- docker.run: run command in a container of image, with Docker or Podman
+- exec: run command with args without a shell
+- file.copy: copy source to destination
+- file.delete: delete path
+- file.list: list the files in path
+- file.mkdir: create the directory path
+- file.move: move source to destination
+- file.read: read path
+- file.stat: read the metadata of path
+- file.write: write content to path
+- git.checkout: clone or update repository at path and check out ref
+- git.worktree.add: create or reuse a linked worktree
+- git.worktree.remove: remove a linked worktree
+- harness.run: run a coding-agent CLI with its own flags and sign-in
+- http.request: send an HTTP request
+- human.task: wait for a person to do a task or fill in a form
+- jq.filter: run a jq filter on JSON
+- js.run: transform data with sandboxed JavaScript
+- k8s.run: same as kubernetes.run
+- kubernetes.run: run a Kubernetes Job
+- log.write: write message to the step log
+- mail.organize: mark or move emails
+- mail.search: find emails in a mailbox
+- mail.send: send an email
+- mcp.call: call a tool of a remote MCP server
+- noop: do nothing
+- outputs.write: publish values as step outputs
+- postgres.import: load a file into a PostgreSQL table
+- postgres.query: run query on the PostgreSQL database of dsn
+- redis.COMMAND: run a Redis command, such as redis.get
+- router.route: run only the steps that routes lists for the patterns value matches
+- s3.delete: delete S3 objects
+- s3.download: download an S3 object
+- s3.list: list S3 objects
+- s3.upload: upload a file to S3
+- sftp.download: download files over SFTP
+- sftp.upload: upload files over SFTP
+- sqlite.import: load a file into a SQLite table
+- sqlite.query: run query on the SQLite database of dsn
+- ssh.run: run command on a remote host
+- state.delete: delete the value of key
+- state.diff: compare value with the stored one, and store it with update: true
+- state.get: read the value of key, kept across runs
+- state.list: list stored keys
+- state.set: store value under key for later runs
+- template.render: render a Go text/template with data
+- wait.duration: wait for duration, such as 5m
+- wait.file: wait until path exists or is gone
+- wait.http: wait until url returns the expected status
+- wait.until: wait until a time
+- xlsx.append: add rows to a sheet
+- xlsx.convert: export a sheet to csv, json, or jsonl
+- xlsx.extract: read fields from a form-like sheet with a model
+- xlsx.info: describe a workbook
+- xlsx.list_sheets: list the sheets of a workbook
+- xlsx.read: read rows from a sheet
+- xlsx.sheet: add, copy, rename, or delete a sheet
+- xlsx.update_rows: write results back to rows by key
+- xlsx.validate: check a sheet against rules
+- xlsx.write: write rows to a sheet
+- xlsx.write_cells: fill cells of a template
+- NAME@VERSION: run an official packaged action, such as node-script@v1, python-script@v1, dbt@v1, or duckdb@v1
+
 Authoring rules:
 
 - Use scoped references for Dagu-managed values: ${consts.NAME}, ${params.NAME}, ${env.NAME}, ${context.run.id}, and ${steps.step_id.outputs.name}.
@@ -83,6 +172,10 @@ Authoring rules:
 - Containerized harness runs support Dagu CLI providers and custom providers, and pass with.stdin and a prompt_mode=stdin prompt to the process as on the host. They do not support provider=builtin.
 - Docker or Podman is selected by the Dagu service process through DAGU_CONTAINER_RUNTIME and optional DAGU_PODMAN_HOST, not by a DAG YAML runtime field.
 - chat.completion with a step-level output_schema answers through a forced respond tool whose parameters are the schema. The schema needs type: object and at least one property; unlisted properties are dropped, the rest is validated, and each listed property becomes ${steps.step_id.outputs.name}, so do not declare outputs on the step. web_search cannot be combined with it. Leave a field out of required when the input may lack it; a required field makes the model invent a value.
+- harness.run with a step-level output_schema asks the agent for one JSON value of that shape, so the prompt need not describe the format. A reply that does not match gets one correction, then the step fails. Each listed property becomes ${steps.step_id.outputs.name}. A CLI option that prints the CLI's own JSON, such as --output-format json, turns this off, and stdout must match the schema as it is.
+- with.chat: true makes a chat.completion, agent.run, or harness.run step a chat: after each turn the step waits for a person's message, the prompt of the next turn, until the person ends the chat. with.ask_user: true waits only when the agent asks the person a question. An agent CLI step with either needs provider claude, or codex in agent.run. Neither goes with output_schema or repeat_policy.
+- with.conversation: NAME on agent.run or harness.run continues one agent session across the steps of a run that give the same name. Those steps need the same provider, claude or, in agent.run, codex, and an order set by depends.
+- preconditions, on a step or the DAG, lists conditions that must all hold before it starts: {condition: "${params.ENV}", expected: prod} compares a value, where expected may be re:PATTERN or num:>=0.8, and {condition: "test -f ready.flag"} runs a command that must exit 0. negate: true inverts one. A step whose conditions do not hold is skipped, and so are the steps that depend on it unless it sets continue_on: {skipped: true}. A DAG whose conditions do not hold ends as aborted.
 - browser.extract and browser.run drive a local Chrome using the DAG-level llm block or with.llm, which replaces it. browser.run takes with.do, a list where each item sets one of goto, act, upload, extract, expect, wait, screenshot, or ask, plus optional when and timeout.
 - Browser steps publish the top-level properties of each extract schema as ${steps.step_id.outputs.name}; do not declare outputs on the step. A field for the address a link points to needs format: uri and a place in required; without the format it gets the link's element id, such as 0-11, and without required some models leave it out. Pass secrets through with.variables and reference them as %name% in act instructions; never write a secret into an instruction. An instruction containing a declared secret value of four or more characters fails the step, and only such values are masked, so shorter secrets are neither caught nor masked. A %name% that is not a variable or an earlier ask.as fails validation.
 - Browser expect and when take a statement the model judges or a fixed check object with one of text, selector, or url; prefer fixed checks for repeatable results. A fixed when reads the page once unless within is set. allowed_domains matches exact hosts and *.example.com matches subdomains only; the browser runtime applies it to HTTP(S) requests, so list CDN hosts too, and Dagu fails the step when the page URL leaves it. A headless browser sends the user agent of the same Chrome with a window, so showing the window does not change how a site sees it; a step that fails on a page the site refused, with a bot check or a 403 or 429, ends its error with the refusal.

@@ -23,6 +23,7 @@ import (
 	daguapi "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/schema"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
@@ -479,6 +480,33 @@ steps:
 			require.Contains(t, text.Text, "\n- "+warning)
 		}
 	}
+}
+
+// The authoring reference is where a client learns which actions exist, so a
+// new builtin action needs a line in it.
+func TestAuthoringReferenceListsActions(t *testing.T) {
+	t.Parallel()
+
+	var dagSchema struct {
+		Definitions struct {
+			ActionName struct {
+				AnyOf []struct {
+					Enum []string `json:"enum"`
+				} `json:"anyOf"`
+			} `json:"actionName"`
+		} `json:"definitions"`
+	}
+	require.NoError(t, json.Unmarshal(schema.DAGSchemaJSON, &dagSchema))
+	require.NotEmpty(t, dagSchema.Definitions.ActionName.AnyOf)
+	actions := dagSchema.Definitions.ActionName.AnyOf[0].Enum
+	require.NotEmpty(t, actions)
+
+	authoring, ok := referenceByTopic("authoring")
+	require.True(t, ok)
+	missing := slices.DeleteFunc(slices.Clone(actions), func(action string) bool {
+		return strings.Contains(authoring.text, "\n- "+action+": ")
+	})
+	require.Empty(t, missing)
 }
 
 func TestRetryRequiresStepNameForIncludeDownstream(t *testing.T) {

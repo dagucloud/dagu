@@ -1789,6 +1789,7 @@ Harness behavior:
 - A non-null custom definition shadows a built-in provider with the same name. Deleting the custom definition exposes the built-in again.
 - `fallback` is an ordered list of provider configs. Nested fallback is not supported.
 - Provider value references must resolve to a concrete provider string before execution. Unresolved `${...}` provider values fail at runtime.
+- With a step-level `output_schema`, Dagu asks the agent for one JSON value of that shape, so the prompt need not describe the format. A reply that does not match gets one correction that does not repeat the task, then the step fails without a `fallback` attempt. Each listed property becomes `${steps.<id>.outputs.<name>}`. An option that makes the CLI print its own JSON, such as `--output-format json`, turns this off, and stdout must match the schema as it is.
 - A harness step is named with `action: harness.run`. A top-level `harness:` config supplies defaults to those steps and does not set the type of any other step, so a step written with `run:`, `exec:`, or `script:` under one stays a local command.
 
 Container support:
