@@ -28,6 +28,7 @@ const api = vi.hoisted(() => ({
   mutate: vi.fn(),
   queries: [] as Array<{ path: string; config: unknown }>,
   messages: [] as unknown[],
+  error: undefined as unknown,
   isValidating: false,
 }));
 
@@ -42,6 +43,7 @@ vi.mock('@/hooks/api', () => ({
             toolDefinitions: [],
           }
         : undefined,
+      error: init ? api.error : undefined,
       isLoading: false,
       isValidating: api.isValidating,
       mutate: api.mutate,
@@ -110,6 +112,7 @@ function renderConversation(dagRun: Details, onChanged = vi.fn()) {
 
 beforeEach(() => {
   api.isValidating = false;
+  api.error = undefined;
   api.messages = [
     { role: ChatMessageRole.user, content: 'Propose a plan.' },
     { role: ChatMessageRole.assistant, content: 'reply 1' },
@@ -172,6 +175,18 @@ describe('ChatStepConversation', () => {
     renderConversation(chatRun(chatNode(NodeStatus.Waiting)));
 
     expect(screen.getByRole('button', { name: 'Finish chat' })).toBeDisabled();
+  });
+
+  // The kept messages can be older than the reply that could not be read.
+  it('says that the read failed and acts on no reply until it succeeds', () => {
+    api.error = { code: 'internal_error', message: 'permission denied' };
+    renderConversation(chatRun(chatNode(NodeStatus.Waiting)));
+
+    expect(screen.getByText('reply 1')).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent('permission denied');
+    expect(screen.getByRole('button', { name: 'Finish chat' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(api.mutate).toHaveBeenCalledTimes(1);
   });
 
   it('shows an image of a reply as a link', () => {

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import React, { useState, useMemo } from 'react';
-import { ArrowUpDown, Check, Copy, Package, Search } from 'lucide-react';
+import { ArrowUpDown, Package, Search } from 'lucide-react';
 import { Status, StatusLabel } from '../../../../api/v1/schema';
 import { useQuery } from '../../../../hooks/api';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
@@ -14,10 +14,13 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { InlineLoadError } from '@/components/PageStates';
+import { CopyButton } from '@/components/ui/copy-button';
 import { Input } from '@/components/ui/input';
 import StatusChip from '@/components/ui/status-chip';
 import dayjs from '@/lib/dayjs';
 import { JsonValue } from '@/features/visual-editor/references/JsonValue';
+import { readFailure } from '@/lib/queryErrors';
 import { cn } from '@/lib/utils';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -90,9 +93,8 @@ function DAGRunOutputs({
     key: 'name',
     direction: 'asc',
   });
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  const { data, isLoading, error } = useQuery(
+  const { data, isLoading, error, mutate } = useQuery(
     '/dag-runs/{name}/{dagRunId}/outputs',
     {
       params: {
@@ -145,15 +147,14 @@ function DAGRunOutputs({
     }));
   };
 
-  const handleCopy = async (key: string, value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedKey(key);
-      setTimeout(() => setCopiedKey(null), 2000);
-    } catch {
-      // Clipboard access denied or unavailable
-    }
-  };
+  const outputCount = Object.keys(data?.outputs ?? {}).length;
+  const failure = readFailure(error);
+  const loadError = failure ? (
+    <InlineLoadError error={failure} onRetry={() => void mutate()} />
+  ) : null;
+  if (loadError && outputCount === 0) {
+    return <div className={messageClass}>{loadError}</div>;
+  }
 
   // Only show loading on initial load when no data exists
   if (isLoading && !data) {
@@ -164,7 +165,8 @@ function DAGRunOutputs({
     );
   }
 
-  if (error || !data) {
+  // Outputs that no longer exist are empty, whatever an earlier read found.
+  if (!data || (error && !failure)) {
     return (
       <div className={messageClass}>
         <I18nText text={'No outputs available'} />
@@ -172,8 +174,7 @@ function DAGRunOutputs({
     );
   }
 
-  const { metadata, outputs } = data;
-  const outputCount = Object.keys(outputs).length;
+  const { metadata } = data;
 
   // Show simple message when no outputs
   if (outputCount === 0) {
@@ -186,6 +187,8 @@ function DAGRunOutputs({
 
   return (
     <div className="space-y-4">
+      {loadError}
+
       {/* Metadata Header */}
       {!bare && (
         <div className="bg-surface border border-border rounded-lg p-4">
@@ -304,22 +307,13 @@ function DAGRunOutputs({
                     {prettyValues ? <JsonValue value={String(value)} /> : value}
                   </TableCell>
                   <TableCell>
-                    {!prettyValues && (
-                      <I18nProps>
-                        <button
-                          type="button"
-                          onClick={() => handleCopy(key, value)}
-                          className="p-1 hover:bg-accent rounded focus:outline-none"
-                          title="Copy value"
-                          aria-label={`Copy value for ${key}`}
-                        >
-                          {copiedKey === key ? (
-                            <Check className="h-3.5 w-3.5 text-success" />
-                          ) : (
-                            <Copy className="h-3.5 w-3.5 text-muted-foreground" />
-                          )}
-                        </button>
-                      </I18nProps>
+                    {!prettyValues && value && (
+                      <CopyButton
+                        text={value}
+                        label={ts('Copy value for {name}', { name: key })}
+                        size="sm"
+                        className="text-muted-foreground"
+                      />
                     )}
                   </TableCell>
                 </TableRow>

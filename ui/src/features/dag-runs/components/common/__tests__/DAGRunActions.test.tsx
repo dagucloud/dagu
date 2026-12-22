@@ -347,6 +347,37 @@ describe('DAGRunActions', () => {
     expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
   });
 
+  it('does not open the reject dialog again for the next approval', () => {
+    const actions = (waitingStep?: string) => (
+      <DAGRunActions
+        dagRun={
+          {
+            ...waitingRun,
+            nodes: waitingStep
+              ? [
+                  {
+                    step: { name: waitingStep, approval: {} },
+                    status: NodeStatus.Waiting,
+                  },
+                ]
+              : [],
+          } as unknown as ComponentProps<typeof DAGRunActions>['dagRun']
+        }
+        name="etl"
+        displayMode="full"
+      />
+    );
+    const { rerender } = render(actions('gate-a'));
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    expect(screen.getByRole('dialog', { name: 'Reject run' })).toBeVisible();
+
+    // Another person approves gate-a, then the run reaches gate-b.
+    rerender(actions());
+    rerender(actions('gate-b'));
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('disables Retry on a terminal run that cannot be retried', () => {
     render(
       <DAGRunActions
