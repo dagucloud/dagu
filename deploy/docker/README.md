@@ -43,11 +43,13 @@ Coordinator port `50055` remains inside `dagu-net`. Before connecting external w
 ## Connect an external worker
 
 The worker initiates a gRPC connection to the coordinator. Forward only TCP
-port `50055` for that connection. Keep peer authentication enabled. With the
-CA-issued certificates above, a worker checks the coordinator certificate
-against the host in `DAGU_WORKER_COORDINATORS`, even through a tunnel. To reach
-a forwarded address under a name the certificate covers, map that name to the
-address in the worker's `/etc/hosts` (`extra_hosts` in Compose).
+port `50055` for that connection. Keep mTLS on: give the worker the
+`DAGU_PEER_*` settings of `dagu-worker` in `compose.prod.yaml`, with `ca.crt`
+and a client key pair issued by that CA. With these certificates, a worker
+checks the coordinator certificate against the host in
+`DAGU_WORKER_COORDINATORS`, even through a tunnel. To reach a forwarded address
+under a name the certificate covers, map that name to the address in the
+worker's `/etc/hosts` (`extra_hosts` in Compose).
 
 **Direct Tailscale connection.** A standalone coordinator defaults to
 `coordinator.host: 127.0.0.1`. Joining the tailnet alone leaves it on loopback.
@@ -94,8 +96,9 @@ an `-L` tunnel in the worker's network namespace.
 and need no forwarding. Each binds all interfaces in its network namespace:
 the coordinator's (default `8091`) regardless of `coordinator.host`, and the
 worker's (default `8092`). Keep them private, or disable them with
-`--coordinator.health-port=0` or `--worker.health-port=0` and adjust any probes
-that depend on them. The process keeps running without its health endpoint.
+`DAGU_COORDINATOR_HEALTH_PORT=0` or `DAGU_WORKER_HEALTH_PORT=0` and adjust any
+probes that depend on them. The process keeps running without its health
+endpoint.
 
 ## Run as a non-root user
 
