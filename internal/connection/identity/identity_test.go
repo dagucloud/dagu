@@ -15,7 +15,6 @@ import (
 	"io"
 	"maps"
 	"math/big"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -153,8 +152,7 @@ func TestMintLifetime(t *testing.T) {
 	})
 }
 
-// A request that gets no token leaves the server without keys and pin, and
-// Check refuses it for the same reason.
+// A request that gets no token leaves the server without keys and pin.
 func TestMintRefused(t *testing.T) {
 	t.Parallel()
 	server := identity.Server{ID: serverID, PublicURL: publicURL, Licensed: licensed(false)}
@@ -175,10 +173,6 @@ func TestMintRefused(t *testing.T) {
 		"WiderScope": {func(_ *identity.Server, r *identity.MintRequest) {
 			r.Target.Scope, r.DAG.Path = ir.IdentityScopeServer, "日次"
 		}, `the DAG "日次"`},
-		"LongGoogleSubject": {func(_ *identity.Server, r *identity.MintRequest) {
-			r.Target = ir.IdentityTarget{Provider: ir.IdentityProviderGCP, GCP: &ir.GCPIdentity{PoolProvider: "projects/1/x"}}
-			r.DAG.Path = strings.Repeat("a", 127)
-		}, "more than the 127 that Google Cloud accepts"},
 		"NoIssuer": {func(s *identity.Server, _ *identity.MintRequest) { s.PublicURL = "" }, "dagu identity export --issuer"},
 		"ServerID": {func(s *identity.Server, _ *identity.MintRequest) { s.ID = "urn:uuid:" + serverID }, "is not a UUID"},
 	} {
@@ -187,10 +181,8 @@ func TestMintRefused(t *testing.T) {
 			store := &identitytest.KeyStore{}
 			server, req := server, stepRequest()
 			test.change(&server, &req)
-			minter := identity.NewMinter(store, server)
-			_, err := minter.Mint(t.Context(), req)
+			_, err := identity.NewMinter(store, server).Mint(t.Context(), req)
 			require.ErrorContains(t, err, test.want)
-			require.EqualError(t, minter.Check(t.Context(), req), err.Error())
 
 			_, err = store.Keys(t.Context())
 			require.ErrorIs(t, err, identity.ErrNoKeySet)
@@ -199,21 +191,6 @@ func TestMintRefused(t *testing.T) {
 			assert.Empty(t, issuer)
 		})
 	}
-}
-
-// A check passes for a request that gets a token, and leaves the server
-// without keys and pin.
-func TestCheck(t *testing.T) {
-	t.Parallel()
-	store := &identitytest.KeyStore{}
-	minter := identity.NewMinter(store, identity.Server{ID: serverID, PublicURL: publicURL, Licensed: licensed(false)})
-	require.NoError(t, minter.Check(t.Context(), stepRequest()))
-
-	_, err := store.Keys(t.Context())
-	require.ErrorIs(t, err, identity.ErrNoKeySet)
-	issuer, err := store.Issuer(t.Context())
-	require.NoError(t, err)
-	assert.Empty(t, issuer)
 }
 
 // The first token pins the issuer. A license added later does not move the
@@ -403,38 +380,6 @@ func TestDAGFileRefUnique(t *testing.T) {
 	} {
 		ref := identity.DAGFile{Path: filepath.Join(dir, file), Name: "deploy-prod", DAGsDir: dir}.Ref()
 		assert.Equal(t, want, ref.String(), file)
-	}
-}
-
-// A DAG file is found in its directory whichever of the two a link leads to,
-// also once the file is gone. A link in the directory to a file elsewhere gives
-// that file no path of the directory.
-func TestDAGFileResolved(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	for _, dir := range []string{"real", "elsewhere"} {
-		require.NoError(t, os.Mkdir(filepath.Join(root, dir), 0o750))
-		require.NoError(t, os.WriteFile(filepath.Join(root, dir, "daily.yaml"), nil, 0o600))
-	}
-	link := func(target, name string) {
-		if err := os.Symlink(filepath.Join(root, target), filepath.Join(root, name)); err != nil {
-			t.Skipf("links are not available: %v", err)
-		}
-	}
-	link("real", "dags")
-	link("elsewhere/daily.yaml", "real/linked.yaml")
-
-	for path, want := range map[string]string{
-		"real/daily.yaml":  "dag:daily",
-		"dags/daily.yaml":  "dag:daily",
-		"real/gone.yaml":   "dag:gone",
-		"dags/linked.yaml": "inline:deploy-prod",
-	} {
-		file, err := identity.DAGFile{
-			Path: filepath.Join(root, filepath.FromSlash(path)), Name: "deploy-prod", DAGsDir: filepath.Join(root, "dags"),
-		}.Resolved()
-		require.NoError(t, err)
-		assert.Equal(t, want, file.Ref().String(), path)
 	}
 }
 

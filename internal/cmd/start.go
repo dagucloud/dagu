@@ -20,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/intake"
@@ -803,6 +804,7 @@ func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, 
 			SecretStore:              as.SecretStore,
 			SecretReferenceResolver:  as.SecretResolver,
 			ConnectionChecker:        as.connectionsFor(opts.workerID),
+			IdentitySource:           as.identitySource(opts.workerID, identity.Run{DAG: d, ID: dagRunID, Root: opts.root}),
 			ProfileStore:             as.ProfileStore,
 			ProfileResolver:          as.ProfileResolver,
 			NodeSelector:             as.Nodes,

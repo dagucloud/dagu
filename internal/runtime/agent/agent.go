@@ -309,7 +309,8 @@ type Agent struct {
 	// The dag-run was already created by the enqueue command.
 	queuedRun bool
 
-	// attemptID is the attempt ID from the coordinator.
+	// attemptID is the attempt ID from the coordinator, or the one that
+	// chooseAttemptID gave the run.
 	// When set, the agent creates an attempt with this ID instead of generating a new one.
 	attemptID string
 
@@ -496,8 +497,9 @@ type Options struct {
 	// first step. When nil, the run does not check them.
 	ConnectionChecker ConnectionChecker
 	// IdentitySource mints the identity tokens of the run's steps and
-	// secrets (Spec 116). When nil, a step or a secret that uses an identity
-	// fails.
+	// secrets (Spec 116). An identity.Admission also checks the identities
+	// that the DAG names before the run's first step. When nil, a step or a
+	// secret that uses an identity fails.
 	IdentitySource identity.Source
 	// SecretValues, when non-nil, holds the value of each DAG secrets entry
 	// by name and of each SSH credential secret ref by ref, and no secret
@@ -654,7 +656,7 @@ func New(
 		secretStore:              opts.SecretStore,
 		secretReferenceResolver:  secretReferenceResolverForDAG(dag, opts),
 		connectionChecker:        opts.ConnectionChecker,
-		identitySource:           opts.IdentitySource,
+		identitySource:           identitySourceOf(opts),
 		secretValues:             opts.SecretValues,
 		parentSecrets:            slices.Clone(opts.ParentSecrets),
 		redirectRoot:             opts.RedirectRoot,
@@ -831,6 +833,9 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		return a.abortStartup(ctx, nil)
 	}
 
+	if err := a.chooseAttemptID(); err != nil {
+		return err
+	}
 	startup, err := a.resolveStartup(logger.WithValues(startupCtx, centralLogFields...))
 	if err != nil {
 		return a.abortStartup(ctx, nil)

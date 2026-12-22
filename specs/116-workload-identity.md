@@ -6,8 +6,10 @@ Not implemented.
 
 The behavior is behind the undocumented switch
 `experimental_workload_identity`, off by default. With the switch off, the
-key `identity` is an unknown field of a DAG and of a step, and the REST API
-refuses [identity connections](#identity-connections).
+key `identity` is an unknown field of a DAG and of a step, the REST API
+refuses [identity connections](#identity-connections), `dagu identity`
+answers as a command that does not exist, and the paths of
+[Serving](#serving) and the [Identity API](#identity-api) are not found.
 
 Behavior lands in parts, tracked in #5443. Each part that implements a
 section of this spec updates this status and adds conformance tests for what
@@ -16,7 +18,12 @@ the binary shows.
 Implemented so far, with the switch on:
 
 - [Naming an Identity](#naming-an-identity). A step gets no credentials yet.
+- [Issuer](#issuer), its [documents](#documents), and
+  [Key Rotation](#key-rotation), without the upload to Dagu Cloud.
+- [CLI](#cli) and [Identity API](#identity-api).
 - [Identity Connections](#identity-connections).
+- [Runs](#runs), for a run on the server's host. A run on a worker gets no
+  tokens yet.
 
 ## Scope
 
@@ -27,8 +34,10 @@ This spec defines:
 - the claims of an identity token, and its subject
 - the issuer, how it is chosen, and how it is pinned
 - the public documents by which verifiers learn the keys
+- the commands and the API by which an admin sees and changes these
 - the connections that hold the target of an identity, and what may use them
 - the files and the variables through which a step's process uses its identity
+- the documents that make a cloud or Vault trust the tokens of a server
 
 This spec does not define:
 
@@ -283,6 +292,43 @@ The subject follows the identity's scope. Each form is a prefix of the next:
   of a trust policy.
 - Google Cloud accepts a subject of at most 127 bytes.
 
+#### Runs
+
+The server mints the tokens of a run. A step gets a token only of an identity
+that [is its own](#which-steps-get-it), and a secret only of one that the DAG
+names for its secrets.
+
+The DAG's file, name, and labels are those that the run recorded when it was
+admitted:
+
+- A retry keeps the subject after the file moved or changed its name. A run
+  that starts later gets the new path.
+- `working_dir` and the DAG's name change no path. A spec in a request, an
+  edited retry, and a draft are `inline`, whatever file has their name.
+- A child run takes the file of its own DAG. `root_dag` names the file of the
+  DAG that the root run recorded.
+- The DAG directory and the library may themselves be links. A file behind a
+  link below them has the path that Dagu recorded: with every link resolved
+  for a DAG that it found by name, and as given for one started by its path.
+- While namespaces are off, a `workspace` label that only the start of the
+  run gave gets no token.
+
+A run with an identity fails before it reads a secret or starts a step, and
+its error names the connection, the setting, or the limit, when:
+
+- a name is not an identity connection of the run's namespace, or connections
+  are off
+- the DAG or a step has two identities of one provider. Validation finds
+  those that do not depend on a connection's record
+- no issuer applies, or `identity.issuer` differs from the pinned one
+- the DAG or its namespace gets no token for a character in it
+- the subject for a `gcp` identity is over 127 bytes
+
+This check mints no token and pins no issuer.
+
+A [workflow test](101-workflow-tests.md) mints no token: it would act as the
+DAG.
+
 ### Issuer
 
 A server has one issuer, which every trust policy names.
@@ -336,6 +382,26 @@ time, and never a private key.
 - The PEM form has one `PUBLIC KEY` block per key, for verifiers that take
   keys instead of a URL.
 
+#### Serving
+
+The server serves both documents at `<base_path>/oidc`, which is its issuer
+when `public_url` holds the same base path.
+
+- They need no login, and a headless server serves them too.
+- The discovery document names the pinned issuer, whoever publishes the keys
+  there, also while a setting contradicts the pin. While none is pinned, it
+  names the issuer that the next token pins, and is not found when there is
+  none.
+- The JWKS is not found before the first key exists. A request creates
+  nothing.
+- Both are answered from memory. A key or an issuer that another process
+  stored appears within one minute, and a rotation by the server at once.
+- When the key set or the issuer cannot be read, the last answer stays
+  published for 20 minutes, since another process may have replaced a leaked
+  key. After that, and when there is no last answer, the answer is 503. The
+  server logs the failure at most once a minute.
+- A verifier may cache them for five minutes.
+
 ### Key Rotation
 
 Rotation is never automatic. A verifier that holds uploaded keys learns of a
@@ -345,7 +411,8 @@ key only when the admin uploads it.
   that has a `next` key refuses another.
 - **Activate.** The `next` key becomes `current`, and the old `current` key
   becomes `retired`. It is refused when the set has no `next` key, or when
-  that key has been published for less than the least publish time.
+  that key has been published for less than one hour, since a verifier that
+  caches the keys may not know it yet.
 - **Replace at once,** for a key that leaked. A new key becomes `current`,
   and every other key leaves the set, since whoever read one key could read
   them all. None of them is published again, so the tokens they signed stop
@@ -357,6 +424,75 @@ key only when the admin uploads it.
   which happens only when keys are rotated several times within 20 minutes.
 - A rotation counts for the next token of every process that shares the data
   directory.
+
+### CLI
+
+| Command | Effect |
+| --- | --- |
+| `dagu identity show` | Shows the state that [`GET /identity`](#identity-api) returns |
+| `dagu identity export [--issuer <url>] --out <dir>` | Writes the public documents |
+| `dagu identity issuer set <cloud\|server\|url>` | Changes the pinned issuer |
+| `dagu identity rotate [--activate [--now]]` | [Rotates](#key-rotation) the keys |
+
+- No command prints a token or a private key.
+- `show` and `rotate` call the server of the CLI context, which must run.
+  `export` and `issuer set` work on the data directory, without a server.
+
+`export`:
+
+- writes `.well-known/openid-configuration`, `jwks.json`, and `keys.pem`,
+  which holds the PEM form, and replaces those of an earlier export
+- creates the first key when there is none
+- with `--issuer`, pins that issuer when none is pinned, and fails when
+  another one is pinned
+- without `--issuer`, uses the pinned issuer, or the one that the next token
+  would pin. It pins nothing
+
+`issuer set`:
+
+- refuses an issuer that no token could name: `cloud` without a license,
+  `server` without a `public_url` that gives an issuer, and one that
+  `identity.issuer` contradicts
+- names, when another issuer is pinned, both issuers and the trusts that stop
+  working, and asks to confirm
+- takes effect with the next token
+
+`rotate`:
+
+- adds a `next` key without a flag, and activates it with `--activate`
+- with `--activate --now`, replaces every key at once. It first says that
+  tokens already signed stop verifying, and that a running step fails until
+  its token is replaced, and asks to confirm
+- refuses `--now` without `--activate`
+
+A command that asks to confirm changes nothing without a terminal, unless
+`--yes` is set.
+
+### Identity API
+
+Both endpoints need the admin role, and return the same state:
+
+| Endpoint | Effect |
+| --- | --- |
+| `GET /identity` | Changes nothing |
+| `POST /identity/rotate` | [Rotates](#key-rotation) the keys, with `activate` and `now` as the flags of `dagu identity rotate`. It is recorded in the audit log |
+
+| Field | Value |
+| --- | --- |
+| `serverId` | The server ID |
+| `issuer` | The pinned issuer, or the one that the next token would pin. Absent when there is none |
+| `issuerSource` | Who publishes the keys at the issuer: `cloud`, `server`, or `static` for the admin |
+| `issuerPinned` | Whether the issuer is pinned |
+| `keys` | The published keys, each with `kid`, `state`, and `createdAt`. A `next` key has `activatableAt`, and a `retired` one `retiredAt` |
+| `error` | Why the server signs no token now, such as an `identity.issuer` that differs from the pinned issuer |
+| `trustBoundary` | The trust boundary, as a sentence |
+
+- A rotation that the key set does not allow answers 409, as does one before
+  the first key exists. `now` without `activate` answers 400.
+- The trust boundary: while steps run on the server's host, DAG authors can
+  mint a token with any `sub`. A condition on one DAG or one namespace binds
+  them only when every run goes to workers. It is always present, since a DAG
+  can choose the server's host for its steps.
 
 ### Identity Connections
 
@@ -494,3 +630,134 @@ two exceptions, `AWS_CONFIG_FILE` and the endpoint variables.
 - Dagu ends the Vault token with `auth/token/revoke-self`.
 - An error of the login or the revocation holds Vault's message, and never a
   token.
+
+### Setup Documents
+
+Dagu writes the setup of AWS, Google Cloud, Azure, and Vault in two forms: a
+Terraform configuration, and a POSIX shell script for the provider's own CLI.
+AWS has a third form, [CloudFormation](#cloudformation). The forms are
+alternatives. Dagu applies none, and writes them without a network call.
+
+- Every form pins the token's `iss`, `sub`, and `aud`. The `sub` matches
+  exactly, with no wildcard and no prefix.
+- Every form grants only the trust. It names no permission of the cloud, and
+  the admin adds those. An application, a managed identity, or a service
+  account that exists gives the DAG every role it has. For a Google Cloud
+  principal without a service account, the admin passes the role to the
+  document when applying it, as the variable whose name ends in `_role` in
+  Terraform and `DAGU_ROLE` in the script.
+- While steps run on the server's host, each form carries this sentence:
+
+  > While steps run on the host of the Dagu server, DAG authors can mint a
+  > token with any sub. A condition on one DAG or one namespace binds them
+  > only when every run goes to workers.
+
+- A script stops at its first failure.
+- The names of the Terraform blocks follow what the setup creates, so the
+  setups of several DAGs can be files of one directory. Two setups that write
+  one role or credential have the same block names, which Terraform refuses.
+
+| Provider | Creates | Verifies tokens with |
+| --- | --- | --- |
+| AWS | An IAM OIDC provider, and the role with its trust policy | The keys at the issuer |
+| Google Cloud | A pool, an OIDC provider in it, and the binding of the `sub`'s principal to the service account or the project | The server's keys, uploaded |
+| Azure | A federated credential on the application or the managed identity | The keys at the issuer |
+| Vault | A JWT auth mount and a role in it | The server's keys, uploaded |
+
+#### Existing Providers
+
+A cloud registers an issuer once. When it already trusts the server, the setup
+adds only what the new `sub` needs:
+
+| Provider | Terraform | Script |
+| --- | --- | --- |
+| AWS | Reads the OIDC provider, and fails when it lacks the audience | Adds the audience to the OIDC provider |
+| AWS, [CloudFormation](#cloudformation) | | Adds the audience to the OIDC provider, then creates the stack. The quick-create link does not add it, so the provider must list it already |
+| Google Cloud | Reads the pool's provider, and fails when it has another issuer, attribute condition, or mapping of the `sub`, or lacks the audience | Replaces the provider's keys, attribute mapping, and attribute condition, and adds the audience to those it has |
+| Vault | Uses the mount as it is | Replaces the mount's configuration, and so its keys. Keeps a role that already pins the issuer, the `sub`, and the audience, with the claims and policies that the admin added |
+
+Azure has no such registration. Each `sub` is a credential of its own.
+
+An existing provider can belong to another server or another login, and an
+existing role to another DAG. A script changes nothing when:
+
+- the Google Cloud provider or the Vault mount trusts another issuer. After
+  the server's own issuer changes, the admin changes it there first.
+- the Vault role exists and pins another issuer, `sub`, or audience, or
+  whether it does cannot be read. Vault would keep the role's policies, and so
+  give them to the new `sub`.
+
+An AWS role that exists keeps its trust, and the script fails. Terraform cannot
+check a Vault role. It takes over one that exists, so the document tells the
+admin to look first.
+
+#### Provider Rules
+
+- AWS and the managed identities of Azure: the document fails before it
+  changes anything when the CLI or the Terraform provider is signed in to
+  another account, or finds a managed identity with another client ID. The
+  [quick-create link](#cloudformation) has no such check.
+- Google Cloud: the pool's provider refuses a token whose `sub` names another
+  server. The providers of one pool share their principals, so without this a
+  server could act as a DAG of another.
+- Google Cloud checks the audience in the provider, not per `sub`. A token
+  passes with any audience that an earlier setup added for this server.
+- Vault: the script changes nothing when the admin's `VAULT_ADDR` is not the
+  address of the identity. A DAG author writes that address, and the Vault CLI
+  sends the admin's token to it. The script also ignores `VAULT_AGENT_ADDR`,
+  and an admin's `VAULT_NAMESPACE` that is not the identity's.
+- Vault: a mount serves one server, since it has one list of keys. The role
+  pins the issuer besides the mount.
+- A document that uploads keys holds those the server published when Dagu
+  wrote it. After a key rotation, the admin applies a new one.
+
+#### CloudFormation
+
+The AWS setup is also a CloudFormation stack, with the same trust as the other
+forms.
+
+- One template serves every server and role. Its parameters are `Issuer`,
+  `Subject`, `Audience`, `RoleName`, `RolePath`, and `CreateOIDCProvider`,
+  which is `false` when the account already has the OIDC provider. The
+  parameters refuse a value that the policy would read as syntax.
+- A script creates a stack from the template, saved as
+  `dagu-identity-aws.yaml` in the working directory, and waits until the stack
+  is complete. It never updates a stack: when the role's stack exists, the
+  script fails, and the role keeps its trust.
+- A failed creation leaves a stack in `ROLLBACK_COMPLETE`, which has no role
+  but keeps its name. The script tells the admin to delete that stack before
+  running it again.
+- The stack's name is `dagu-identity-<role>`. A character that a stack name
+  does not take becomes `-`, and the name then ends with a hash of the role's
+  name, so no two roles share a stack.
+- The quick-create link opens the AWS console with the published template and
+  every parameter filled in. There is no link when no template URL is
+  configured, or when the role is in another partition than `aws`.
+- The link creates the role in the account that the browser is signed in to,
+  and does not check that it is the account of the role's ARN.
+- The stack goes to the target's region. Without one, it goes to `us-east-1`
+  in the partition `aws`, and to the AWS CLI's region in the others.
+- The OIDC provider outlives the stack that made it, since roles of other
+  stacks may use it.
+
+#### Values
+
+A value reaches a document quoted for the place it is in, so no value adds a
+command, an expression, or a claim.
+
+The setup fails with an error that names the setting, and writes no document,
+when:
+
+- the issuer or the address of Vault is not an `https` URL, has user
+  information, a query, or a fragment, or holds a character that a URI does
+  not take unescaped in its host or path
+- the issuer ends with `/`, or, for AWS, has a port, an IPv6 address, or a `*`
+- the mount or the namespace of Vault has a segment of dots alone, which
+  would lead to another path
+- the `sub` is not one that Dagu signs
+- the `sub` has more than 127 bytes, for Google Cloud, or a claim more than
+  600 characters, for Azure
+- the audience does not start with a letter or a digit, or holds a character
+  other than those and `._~:/@+-`
+- a setting of the provider is not in the form that the provider accepts
+- the server's keys are missing, or are not RS256 signature keys

@@ -166,6 +166,36 @@ steps:
 	}
 }
 
+// An embedded run signs its own identity tokens, so it checks that it can
+// before its first step.
+func TestEngineRunChecksIdentities(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), engineTestTimeout(20*time.Second))
+	defer cancel()
+
+	home := t.TempDir()
+	configFile := filepath.Join(home, "config.yaml")
+	require.NoError(t, os.WriteFile(configFile, []byte("experimental_workload_identity: true\n"), 0o600))
+	engine, err := dagu.New(ctx, dagu.Options{HomeDir: home, ConfigFile: configFile})
+	require.NoError(t, err, "New()")
+	defer func() {
+		require.NoError(t, engine.Close(context.Background()))
+	}()
+
+	marker := filepath.Join(home, "executed.txt")
+	run, err := engine.RunYAML(ctx, fmt.Appendf(nil, `
+name: embedded-identity
+steps:
+  - action: file.write
+    with: {path: %q, content: executed}
+  - run: echo ok
+    identity: {oidc: inventory}
+`, marker))
+	require.NoError(t, err, "RunYAML()")
+	_, err = run.Wait(ctx)
+	require.ErrorContains(t, err, "no identity issuer", "Wait()")
+	require.NoFileExists(t, marker)
+}
+
 // An embedded run reads the secret and profile default of the workspace its
 // DAG's label names, as in v2. With namespaces on, the engine refuses to
 // start, since it would keep runs where a server with namespaces on does not

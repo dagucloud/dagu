@@ -49,6 +49,7 @@ func (a *Agent) resolveStartup(ctx context.Context) (startupResolution, error) {
 		secretReferenceResolver: a.secretReferenceResolver,
 		connectionChecker:       a.connectionChecker,
 		identitySource:          a.identitySource,
+		attemptID:               a.attemptID,
 		dagRunMgr:               a.dagRunMgr,
 		boundNode:               a.boundNode,
 		workerID:                a.workerID,
@@ -82,8 +83,12 @@ func (a *Agent) resolveStartup(ctx context.Context) (startupResolution, error) {
 			return
 		}
 		// Connections are checked first, since a connection secret takes
-		// its token from a checked connection.
+		// its token from a checked connection, and a secret may be read with
+		// a checked identity.
 		result.connectionErr = snapshot.checkConnections(ctx)
+		if result.connectionErr == nil {
+			result.connectionErr = snapshot.admitIdentities(ctx)
+		}
 		if result.connectionErr != nil || ctx.Err() != nil {
 			return
 		}

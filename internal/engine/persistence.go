@@ -11,6 +11,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/build"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -63,6 +64,9 @@ type RuntimeStores struct {
 	// ConnectionCatalogLocks are the locks that the MCP gateway of a run
 	// lists tool catalogs under. When nil, a run has no MCP gateway.
 	ConnectionCatalogLocks connection.CatalogLocks
+	// NewIdentitySource makes the source of the identity tokens of a run in
+	// this process. When nil, a step that uses an identity fails.
+	NewIdentitySource func(identity.Run) identity.Source
 
 	// connectionChecker checks a run's connections against the store that
 	// OpenConnectionStore opens, or is nil without it. It refuses every

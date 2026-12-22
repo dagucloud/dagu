@@ -19,6 +19,12 @@ import (
 // google.subject.
 const googleSubjectLimit = 127
 
+// TrustBoundary states what a trust policy on a subject is worth while steps run
+// where the server keeps its signing key. A DAG chooses that host for its steps
+// with worker_selector: local, whatever the server's default is.
+const TrustBoundary = "While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. " +
+	"A condition on one DAG or one namespace binds them only when every run goes to workers."
+
 var (
 	// namespacePattern holds the names of namespaces and workspaces.
 	namespacePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -120,23 +126,6 @@ type DAGFile struct {
 	DAGsDir string
 	// LibraryDir is the library, or empty when there is none.
 	LibraryDir string
-}
-
-// Resolved returns f with the symbolic links of its paths followed, so that Ref
-// compares the files themselves. The part of a path that does not exist stays
-// as it is written.
-func (f DAGFile) Resolved() (DAGFile, error) {
-	for _, path := range []*string{&f.Path, &f.DAGsDir, &f.LibraryDir} {
-		if *path == "" {
-			continue
-		}
-		resolved, err := fileutil.ResolveExistingAncestor(*path)
-		if err != nil {
-			return DAGFile{}, fmt.Errorf("find the file of the DAG %q: %w", f.Name, err)
-		}
-		*path = resolved
-	}
-	return f, nil
 }
 
 // Ref names the DAG by the file's slash-separated path in the directory that
