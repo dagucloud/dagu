@@ -107,6 +107,8 @@ Rules:
 - A message is stored in the step's status before the run resumes. The step
   becomes `not started` until the resumed run starts its turn, which
   answers the message. That turn's success leaves the step `waiting` again.
+  The run also resumes when the process that stored the message dies before
+  the run does ([Interrupted resume](#interrupted-resume)).
 - Ending the chat succeeds the step with the outputs of its last turn, and
   the run resumes, so the steps that depend on it start. A step with an
   approval gate waits for its approval instead
@@ -502,6 +504,38 @@ step's has `askUser: true`. Its node has `chat` once a person acted on it:
 `endedAt` and `endedBy` once the chat ended. An ask_user step whose agent
 ended the conversation has `endedAt` alone. The node never holds the text
 of a message.
+
+### Interrupted resume
+
+A message, the end of a chat, an approval, a push-back, a rejection in a sub
+DAG-run, and an answer to a coding agent's question are each stored before
+the run resumes. The process that stores one, the server or `dagu chat`, can
+die before the resumed run starts.
+
+Rules:
+
+- The process first places a resume watch in the queue of the run, and only
+  then stores the action. The watch names the waiting attempt and the step.
+  It holds no part of the action and does not queue the run.
+- The watch is removed when the action is refused or undone, when the action
+  leaves the run waiting, and when a queue, a coordinator, or a retry process
+  has taken the resumed run.
+- A scheduler leaves a watch alone for one minute. It then reads the run. A
+  run whose status shows the action, with no attempt that took it, is
+  resumed as the action would have resumed it: a root DAG-run through its
+  queue, a sub DAG-run alone or with the runs that wait on it. Any other run
+  is left as it is. The watch is then removed.
+- The run's status alone decides, so an action resumes its run at most once,
+  and a stale watch resumes nothing.
+- An approval whose resume fails stays stored, and its watch stays with it.
+- The scheduler writes no audit entry for the resume. The entry of an action
+  is written at most once: a process that dies before it writes the entry
+  leaves none.
+- Placing a watch is best effort. When the queue store refuses it, the action
+  applies without one.
+- The recovery needs a running scheduler that knows resume watches. An older
+  scheduler drops them. No scheduler reads the queues of library DAGs, so
+  their runs have no watch. In both cases `dagu retry` continues the run.
 
 ### `dagu chat`
 
