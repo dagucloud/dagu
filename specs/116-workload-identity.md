@@ -895,14 +895,16 @@ flags of [`dagu connection add`](#connection-commands).
 - The issuer is the pinned one, or the one that the next token would pin. The
   command pins nothing, and says when no issuer is pinned.
 - The `sub` is that of the tokens in the DAG's runs. It names the file as its
-  directory lists it, on a file system that ignores case too.
+  directory lists it, on a file system that ignores case too. A run that is
+  started under another spelling has that one in its `sub`, and the command
+  says so.
 - A run that the server starts follows a symbolic link of the DAG's file, and
   `dagu start <path>` does not. When the two give the DAG two subjects, the
   command refuses it for the scope `dag`.
 - A document that uploads keys needs one, so the command creates the first key
   for Google Cloud and Vault. It creates none for the others.
 - The form `cloudformation` is one script, which saves the template and then
-  creates the stack.
+  creates the stack. It creates none when it cannot save the template.
 - The documents go to standard output. Standard error gets the `iss`, `sub`,
   and `aud`, the address of a Vault, the quick-create link when there is one,
   and what can make the trust fail or reach further than expected: an issuer

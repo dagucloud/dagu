@@ -5,6 +5,8 @@ package cmd
 
 import (
 	"context"
+	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -194,6 +196,11 @@ func TestIdentitySetupIgnoredCase(t *testing.T) {
 	_, stderr, err := h.setUpIdentity(t, awsSetup("--dag=ETL/Daily")...)
 	require.NoError(t, err)
 	assert.Regexp(t, `Subject: .*:dag:etl/daily\n`, stderr)
+	assert.Contains(t, stderr, "started as ETL/Daily")
+
+	_, stderr, err = h.setUpIdentity(t, awsSetup("--dag=etl/daily")...)
+	require.NoError(t, err)
+	assert.NotContains(t, stderr, "started as")
 }
 
 func TestIdentitySetupForms(t *testing.T) {
@@ -235,10 +242,13 @@ func TestIdentitySetupCloudFormationRuns(t *testing.T) {
 	bin, work := t.TempDir(), t.TempDir()
 	aws := "#!/bin/sh\ncase $1 in sts) echo 111122223333 ;; *) echo \"$1 $2\" >> calls ;; esac\n"
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "aws"), []byte(aws), 0o700)) //nolint:gosec // It must be executable.
-	command := exec.Command("sh")
-	command.Dir, command.Stdin = work, strings.NewReader(script)
-	command.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	output, err := command.CombinedOutput()
+	run := func() ([]byte, error) {
+		command := exec.Command("sh")
+		command.Dir, command.Stdin = work, strings.NewReader(script)
+		command.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		return command.CombinedOutput()
+	}
+	output, err := run()
 	require.NoError(t, err, string(output))
 	calls, err := os.ReadFile(filepath.Join(work, "calls"))
 	require.NoError(t, err)
@@ -247,6 +257,31 @@ func TestIdentitySetupCloudFormationRuns(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(template), "\nAWSTemplateFormatVersion: ")
 	assert.True(t, strings.HasSuffix(string(template), "Fn::GetAtt: [Role, Arn]\n"))
+
+	// A template that cannot be saved creates no stack, not even from an older
+	// one.
+	require.NoError(t, os.Remove(filepath.Join(work, "calls")))
+	require.NoError(t, os.Remove(filepath.Join(work, "dagu-identity-aws.yaml")))
+	require.NoError(t, os.Mkdir(filepath.Join(work, "dagu-identity-aws.yaml"), 0o750))
+	_, err = run()
+	require.Error(t, err)
+	assert.NoFileExists(t, filepath.Join(work, "calls"))
+}
+
+// A setup that could not be written, as to a full disk, does not end as one
+// that was.
+func TestIdentitySetupWriteError(t *testing.T) {
+	t.Parallel()
+	h := newIdentityHome(t, false)
+	h.file(t, "daily.yaml")
+	full, out := io.Pipe()
+	require.NoError(t, full.CloseWithError(errors.New("no space left")))
+	root := &cobra.Command{Use: "dagu"}
+	root.AddCommand(Identity())
+	root.SetOut(out)
+	root.SetErr(io.Discard)
+	root.SetArgs(append([]string{"identity", "setup"}, awsSetup("--dag=daily", "--dagu-home="+h.home, "--config="+h.config)...))
+	require.ErrorContains(t, root.ExecuteContext(t.Context()), "no space left")
 }
 
 // The setup of Google Cloud and Vault holds the server's public keys, and no

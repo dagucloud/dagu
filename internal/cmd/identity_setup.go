@@ -173,7 +173,9 @@ func setUpIdentity(ctx *Context, named ir.Identity) error {
 		// The relying party pins what was just printed.
 		return err
 	}
-	printIdentitySetup(ctx.Command.OutOrStdout(), documents, format)
+	if _, err := io.WriteString(ctx.Command.OutOrStdout(), identitySetupText(documents, format)); err != nil {
+		return fmt.Errorf("write the setup: %w", err)
+	}
 	notes := claims.notes(target.Provider)
 	notes = append(notes, owner.notes(target.Scope)...)
 	if named.Target != nil {
@@ -198,8 +200,8 @@ type identityOwner struct {
 	file string
 	// dag names the DAG in a run that is given its file, and served in a run
 	// that the server or the scheduler starts, which follow the links of the
-	// file.
-	dag, served identity.DAGRef
+	// file. typed names it in a run that is given the path as --dag spells it.
+	dag, served, typed identity.DAGRef
 }
 
 // identityOwnerOf returns the DAG that --dag names, or else the namespace or
@@ -216,11 +218,11 @@ func identityOwnerOf(ctx *Context, signer *identity.Signer) (identityOwner, erro
 	if arg == "" {
 		return identityOwner{namespace: namespaceName}, nil
 	}
-	dag, err := identityDAG(ctx, signer, arg)
+	dag, typed, err := identityDAG(ctx, signer, arg)
 	if err != nil {
 		return identityOwner{}, err
 	}
-	owner := identityOwner{file: dag.SourceFile}
+	owner := identityOwner{file: dag.SourceFile, typed: typed}
 	if owner.namespace, owner.dag, err = signer.DAGClaims(ctx, dag); err != nil {
 		return identityOwner{}, fmt.Errorf("the DAG %s: %w", arg, err)
 	}
@@ -237,29 +239,30 @@ func identityOwnerOf(ctx *Context, signer *identity.Signer) (identityOwner, erro
 }
 
 // identityDAG returns the DAG that arg names, as 'dagu start' finds it, and
-// refuses one that the addressed namespace cannot run.
-func identityDAG(ctx *Context, signer *identity.Signer, arg string) (*ir.DAG, error) {
+// what names it in a run that is given arg. It refuses a DAG that the addressed
+// namespace cannot run.
+func identityDAG(ctx *Context, signer *identity.Signer, arg string) (*ir.DAG, identity.DAGRef, error) {
 	if spec.IsTestFile(arg) {
-		return nil, fmt.Errorf("%s: %w", arg, spec.ErrTestFile)
+		return nil, identity.DAGRef{}, fmt.Errorf("%s: %w", arg, spec.ErrTestFile)
 	}
 	dag, err := ctx.loadDAGArg(arg, spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
 	if err != nil {
-		return nil, err
+		return nil, identity.DAGRef{}, err
 	}
 	if err := ctx.checkDAGOwner(arg, dag.SourceFile); err != nil {
-		return nil, err
+		return nil, identity.DAGRef{}, err
 	}
 	if err := ctx.namespaceStores.CheckStart(ctx, dag.SourceFile); err != nil {
-		return nil, err
+		return nil, identity.DAGRef{}, err
 	}
 	_, ref, err := signer.DAGClaims(ctx, dag)
 	if err != nil {
-		return nil, fmt.Errorf("the DAG %s: %w", arg, err)
+		return nil, identity.DAGRef{}, fmt.Errorf("the DAG %s: %w", arg, err)
 	}
 	if ref.Source != identity.DAGSourceInline {
 		dag.SourceFile = listedPath(dag.SourceFile, strings.Count(ref.Path, "/")+1)
 	}
-	return dag, nil
+	return dag, ref, nil
 }
 
 // listedPath returns path with its last n elements as their directories list
@@ -314,6 +317,8 @@ func (o identityOwner) notes(scope ir.IdentityScope) []string {
 		return []string{fmt.Sprintf("The scope of the identity is %s, so the provider trusts every DAG of the %s, not only %s.", scope, scope, o.dag.Path)}
 	case o.dag.Source == identity.DAGSourceInline:
 		return []string{fmt.Sprintf("%s is outside the DAG directory, so its sub is that of an inline DAG. Any inline DAG of the namespace that is named %s has the same sub.", o.file, o.dag.Path)}
+	case o.typed != o.dag:
+		return []string{fmt.Sprintf("The DAG is %s. A run that is started as %s has that spelling in its sub, and the provider refuses it.", o.dag.Path, o.typed.Path)}
 	}
 	return nil
 }
@@ -519,9 +524,9 @@ func printIdentityClaims(out io.Writer, claims identityClaims, target ir.Identit
 	_, _ = fmt.Fprintln(out)
 }
 
-// printIdentitySetup prints the form of documents that format names, or every
+// identitySetupText returns the form of documents that format names, or every
 // form under its own heading.
-func printIdentitySetup(out io.Writer, documents *setup.Setup, format string) {
+func identitySetupText(documents *setup.Setup, format string) string {
 	type form struct{ format, title, text string }
 	forms := []form{
 		{identityFormTerraform, "Terraform", documents.Terraform},
@@ -530,22 +535,21 @@ func printIdentitySetup(out io.Writer, documents *setup.Setup, format string) {
 	if stack := documents.CloudFormation; stack != nil {
 		forms = append(forms, form{identityFormCloudFormation, "CloudFormation", cloudFormationScript(stack)})
 	}
-	for i, form := range forms {
-		switch {
-		case format == form.format:
-			_, _ = fmt.Fprintln(out, strings.TrimSuffix(form.text, "\n"))
-		case format == "":
-			if i > 0 {
-				_, _ = fmt.Fprintln(out)
-			}
-			_, _ = fmt.Fprintf(out, "==> %s (--format %s)\n\n%s\n", form.title, form.format, strings.TrimSuffix(form.text, "\n"))
+	var sections []string
+	for _, form := range forms {
+		text := strings.TrimSuffix(form.text, "\n") + "\n"
+		if format == form.format {
+			return text
 		}
+		sections = append(sections, fmt.Sprintf("==> %s (--format %s)\n\n%s", form.title, form.format, text))
 	}
+	return strings.Join(sections, "\n")
 }
 
 // cloudFormationScript returns a shell script that saves the template of stack
-// where the script of stack reads it, and then runs that one.
+// where the script of stack reads it, and then runs that one. It runs nothing
+// when it cannot save the template, since an older one may be there.
 func cloudFormationScript(stack *setup.CloudFormation) string {
 	const end = "DAGU_TEMPLATE"
-	return fmt.Sprintf("cat > %s <<'%s'\n%s\n%s\n%s", setup.TemplateFile, end, strings.TrimSuffix(stack.Template, "\n"), end, stack.CLI)
+	return fmt.Sprintf("cat > %s <<'%s' &&\n%s\n%s\n%s", setup.TemplateFile, end, strings.TrimSuffix(stack.Template, "\n"), end, stack.CLI)
 }
