@@ -4,8 +4,10 @@
 package setup_test
 
 import (
+	"encoding/json"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -70,33 +72,90 @@ func TestNoQuickCreateLink(t *testing.T) {
 	})
 }
 
-// The stack's role trusts what the role of the CLI form trusts, whether the
-// stack creates the OIDC provider or uses one.
+// The stack trusts what the CLI form trusts, whether it creates the OIDC
+// provider or uses one.
 func TestStackTrustPolicy(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"aws", "aws-existing-provider"} {
+	odd, err := setup.AWS(setup.Trust{Issuer: oddIssuer, Subject: dagSubject, Audience: awsAudience},
+		setup.AWSTarget{RoleARN: roleARN})
+	require.NoError(t, err)
+	for name, got := range map[string]*setup.Setup{
+		"NewProvider":      caseNamed(t, "aws"),
+		"ExistingProvider": caseNamed(t, "aws-existing-provider"),
+		"OddIssuer":        odd,
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			got := caseNamed(t, name)
 			calls := runScript(t, got.CLI)
 			require.Len(t, calls, 2)
 
-			deploy := runScript(t, got.CloudFormation.CLI)
-			require.Len(t, deploy, 1)
-			assert.Equal(t, setup.TemplateFile, deploy[0].flag(t, "--template-file"))
-			deployed := stack{template: parseTemplate(t, got.CloudFormation.Template), parameters: map[string]string{}}
-			for parameter := range deployed.template.Parameters {
-				value := deploy[0].flag(t, parameter)
-				assertAllowed(t, deployed.template, parameter, value)
-				deployed.parameters[parameter] = value
+			stackCalls := runScript(t, got.CloudFormation.CLI)
+			created := createdStack(t, got.CloudFormation, stackCalls)
+
+			provider := created.template.Resources["OIDCProvider"]
+			if created.resolve(t, created.template.Conditions[provider.Condition]).(bool) {
+				assert.Equal(t, calls[0].flag(t, "--url"), created.resolve(t, provider.Properties["Url"]))
+				clientIDs := provider.Properties["ClientIdList"].([]any)
+				require.Len(t, clientIDs, 1)
+				assert.Equal(t, calls[0].flag(t, "--client-id-list"), created.resolve(t, clientIDs[0]))
+			} else {
+				// Both forms add the audience to the provider that exists.
+				assert.Contains(t, calls[0].args, "add-client-id-to-open-id-connect-provider")
+				assert.Equal(t, calls[0], stackCalls[0])
 			}
 
-			role := deployed.template.Resources["Role"].Properties
+			role := created.template.Resources["Role"].Properties
 			assert.JSONEq(t, calls[1].flag(t, "--assume-role-policy-document"),
-				deployed.resolve(t, role["AssumeRolePolicyDocument"]).(string))
-			assert.Equal(t, calls[1].flag(t, "--role-name"), deployed.resolve(t, role["RoleName"]))
-			assert.Equal(t, calls[1].flag(t, "--path"), deployed.resolve(t, role["Path"]))
+				created.resolve(t, role["AssumeRolePolicyDocument"]).(string))
+			assert.Equal(t, calls[1].flag(t, "--role-name"), created.resolve(t, role["RoleName"]))
+			assert.Equal(t, calls[1].flag(t, "--path"), created.resolve(t, role["Path"]))
 		})
+	}
+}
+
+// Roles of other stacks may use the provider, so it goes only with the failed
+// creation of its own stack.
+func TestStackKeepsProvider(t *testing.T) {
+	t.Parallel()
+	provider := parseTemplate(t, caseNamed(t, "aws").CloudFormation.Template).Resources["OIDCProvider"]
+	assert.Equal(t, "RetainExceptOnCreate", provider.DeletionPolicy)
+	assert.Equal(t, "Retain", provider.UpdateReplacePolicy)
+}
+
+// An update of the stack of another setup would hand its role, with the role's
+// permissions, to this sub.
+func TestStackIsOnlyCreated(t *testing.T) {
+	t.Parallel()
+	script := caseNamed(t, "aws").CloudFormation.CLI
+	calls := runScript(t, script)
+	require.Len(t, calls, 2)
+	assert.Equal(t, []string{"aws", "cloudformation", "create-stack"}, calls[0].args[:3])
+	assert.Equal(t, []string{"aws", "cloudformation", "wait", "stack-create-complete"}, calls[1].args[:4])
+	for _, name := range []string{"--stack-name", "--region"} {
+		assert.Equal(t, calls[0].flag(t, name), calls[1].flag(t, name))
+	}
+	assert.Len(t, failingScript(t, script, "STUB_FAILS=1"), 1)
+}
+
+// The script and the link name the same stack, which no other role has.
+func TestStackNames(t *testing.T) {
+	t.Parallel()
+	roles := map[string]string{}
+	for _, role := range []string{"etl-prod", "etl_prod", "etl.prod"} {
+		got, err := setup.AWS(
+			setup.Trust{Issuer: cloudIssuer, Subject: dagSubject, Audience: awsAudience},
+			setup.AWSTarget{RoleARN: "arn:aws:iam::111122223333:role/" + role, TemplateURL: templateURL},
+		)
+		require.NoError(t, err)
+		call := runScript(t, got.CloudFormation.CLI)[0]
+		name := call.flag(t, "--stack-name")
+		assert.Regexp(t, `^dagu-identity-etl-prod(-[0-9a-f]{8})?$`, name)
+		assert.NotContains(t, roles, name, "%s and %s", role, roles[name])
+		roles[name] = role
+
+		assert.Equal(t, name, linkParameters(t, got.CloudFormation.QuickCreateLink).Get("stackName"))
+		assert.Equal(t, "us-east-1", call.flag(t, "--region"))
+		assert.Contains(t, got.CloudFormation.QuickCreateLink, "https://us-east-1.console.aws.amazon.com/")
 	}
 }
 
@@ -142,7 +201,10 @@ type templateParameter struct {
 }
 
 type templateResource struct {
-	Properties map[string]any `yaml:"Properties"`
+	Condition           string         `yaml:"Condition"`
+	DeletionPolicy      string         `yaml:"DeletionPolicy"`
+	UpdateReplacePolicy string         `yaml:"UpdateReplacePolicy"`
+	Properties          map[string]any `yaml:"Properties"`
 }
 
 func parseTemplate(t *testing.T, text string) stackTemplate {
@@ -166,6 +228,25 @@ func assertAllowed(t *testing.T, template stackTemplate, name, value string) {
 type stack struct {
 	template   stackTemplate
 	parameters map[string]string
+}
+
+// createdStack returns the stack that the calls of a script create.
+func createdStack(t *testing.T, got *setup.CloudFormation, calls []cliCall) stack {
+	t.Helper()
+	index := slices.IndexFunc(calls, func(call cliCall) bool { return slices.Contains(call.args, "create-stack") })
+	require.GreaterOrEqual(t, index, 0)
+	assert.Equal(t, "file://"+setup.TemplateFile, calls[index].flag(t, "--template-body"))
+
+	var parameters []struct{ ParameterKey, ParameterValue string }
+	require.NoError(t, json.Unmarshal([]byte(calls[index].flag(t, "--parameters")), &parameters))
+	created := stack{template: parseTemplate(t, got.Template), parameters: map[string]string{}}
+	require.Len(t, parameters, len(created.template.Parameters))
+	for _, parameter := range parameters {
+		require.Contains(t, created.template.Parameters, parameter.ParameterKey)
+		assertAllowed(t, created.template, parameter.ParameterKey, parameter.ParameterValue)
+		created.parameters[parameter.ParameterKey] = parameter.ParameterValue
+	}
+	return created
 }
 
 var subVariable = regexp.MustCompile(`\$\{([^}]+)\}`)

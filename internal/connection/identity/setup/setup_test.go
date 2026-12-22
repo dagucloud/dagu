@@ -27,6 +27,7 @@ const (
 	serverID    = "0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34"
 	cloudIssuer = "https://console.dagu.sh/oidc/servers/" + serverID
 	ownIssuer   = "https://dagu.osaka.example.com:8443/oidc"
+	oddIssuer   = `https://id_p.example.com/a//-._~%2f!$&'(id);$(id)'+,=:@[x]`
 
 	serverSubject    = "server:" + serverID
 	namespaceSubject = serverSubject + ":namespace:plant"
@@ -304,9 +305,8 @@ func TestRolePathStaysData(t *testing.T) {
 	assert.Equal(t, path, calls[1].flag(t, "--path"))
 	assert.Equal(t, "backup", calls[1].flag(t, "--role-name"))
 
-	calls = runScript(t, got.CloudFormation.CLI)
-	require.Len(t, calls, 1)
-	assert.Contains(t, calls[0].args, "RolePath="+path)
+	created := createdStack(t, got.CloudFormation, runScript(t, got.CloudFormation.CLI))
+	assert.Equal(t, path, created.parameters["RolePath"])
 
 	assert.Contains(t, got.Terraform,
 		`  path = "/'$(touch$${IFS}pwned)'\"`+"`id`"+`;&|#%%{if}$${file(\"x\")}\\n&param_Subject=*/"`+"\n")
@@ -368,21 +368,20 @@ func TestHostileSettings(t *testing.T) {
 // reads some of them as syntax.
 func TestIssuerStaysData(t *testing.T) {
 	t.Parallel()
-	const issuer = `https://id_p.example.com/a//-._~%2f!$&'(id);$(id)'+,=:@[x]`
 	for name, generate := range map[string]generator{
 		"AWS":   aws(setup.AWSTarget{RoleARN: roleARN}),
 		"GCP":   gcp(setup.GCPTarget{PoolProvider: poolProvider, ServiceAccount: "a@p.iam.gserviceaccount.com"}),
 		"Azure": azure(setup.AzureTarget{TenantID: tenantID, ClientID: clientID}),
 		"Vault": vault(setup.VaultTarget{Address: vaultAddress, Mount: "jwt", Role: "dagu"}),
 	} {
-		got, err := generate(t, setup.Trust{Issuer: issuer, Subject: dagSubject, Audience: awsAudience})
+		got, err := generate(t, setup.Trust{Issuer: oddIssuer, Subject: dagSubject, Audience: awsAudience})
 		require.NoError(t, err, name)
 		var sent strings.Builder
 		for _, call := range runScript(t, got.CLI) {
 			sent.WriteString(strings.Join(call.args, "\n") + call.stdin)
 		}
-		assert.Contains(t, sent.String(), issuer, name)
-		assert.Contains(t, got.Terraform, `"`+issuer+`"`, name)
+		assert.Contains(t, sent.String(), oddIssuer, name)
+		assert.Contains(t, got.Terraform, `"`+oddIssuer+`"`, name)
 	}
 }
 

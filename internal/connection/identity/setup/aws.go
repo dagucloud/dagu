@@ -14,8 +14,9 @@ import (
 type AWSTarget struct {
 	// RoleARN names the role to create.
 	RoleARN string
-	// Region is where the CloudFormation stack goes. IAM is global, so an
-	// empty Region puts the stack in us-east-1.
+	// Region is where the CloudFormation stack goes. IAM is global, so any
+	// region of the role's partition will do. An empty Region is us-east-1,
+	// or outside the partition aws, the region that the AWS CLI uses.
 	Region string
 	// TemplateURL is the S3 URL of the published CloudFormation template.
 	// Without it, the setup has no quick-create link.
@@ -98,6 +99,10 @@ func newAWSData(trust Trust, target AWSTarget) (*awsData, error) {
 	}
 
 	partition, account, path, name := role[1], role[2], role[3], role[4]
+	region := target.Region
+	if region == "" && partition == publicPartition {
+		region = defaultStackRegion
+	}
 	providerID := strings.TrimPrefix(trust.Issuer, "https://")
 	providerARN := fmt.Sprintf("arn:%s:iam::%s:oidc-provider/%s", partition, account, providerID)
 	data := &awsData{
@@ -121,7 +126,7 @@ func newAWSData(trust Trust, target AWSTarget) (*awsData, error) {
 			}},
 		},
 		Partition:    partition,
-		Region:       target.Region,
+		Region:       region,
 		TemplateURL:  target.TemplateURL,
 		TemplateFile: TemplateFile,
 		StackName:    stackName(name),

@@ -6,14 +6,17 @@ if [ "$signed_in" != "$account" ]; then
   exit 1
 fi
 {{- end -}}
+{{define "addAudience" -}}
+aws iam add-client-id-to-open-id-connect-provider \
+  --open-id-connect-provider-arn={{sh .ProviderARN}} \
+  --client-id={{sh .Audience}}
+{{- end -}}
 {{notes .LocalSteps "The role trusts one sub of one Dagu server. It gets no permission. Attach its policies separately." "AWS fetches the keys from the issuer, which must answer on the internet."}}
 (
 set -e
 {{template "checkAccount" .}}
 {{- if .ProviderExists}}
-aws iam add-client-id-to-open-id-connect-provider \
-  --open-id-connect-provider-arn={{sh .ProviderARN}} \
-  --client-id={{sh .Audience}}
+{{template "addAudience" .}}
 {{- else}}
 aws iam create-open-id-connect-provider \
   --url={{sh .Issuer}} \

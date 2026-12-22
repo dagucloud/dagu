@@ -12,15 +12,41 @@ if [ "$signed_in" != "$account" ]; then
   echo "The role is in account $account, and the AWS CLI is signed in to $signed_in." >&2
   exit 1
 fi
-aws cloudformation deploy \
-  --template-file=dagu-identity-aws.yaml \
-  --stack-name=dagu-identity-dagu-backup-1-x \
+aws iam add-client-id-to-open-id-connect-provider \
+  --open-id-connect-provider-arn='arn:aws:iam::111122223333:oidc-provider/console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34' \
+  --client-id=sts.amazonaws.com
+aws cloudformation create-stack \
+  --region=us-east-1 \
+  --stack-name=dagu-identity-dagu-backup-1-x-c84fcfbc \
+  --template-body='file://dagu-identity-aws.yaml' \
   --capabilities=CAPABILITY_NAMED_IAM \
-  --parameter-overrides \
-  'Issuer=https://console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34' \
-  'Subject=server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34' \
-  'Audience=sts.amazonaws.com' \
-  'RoleName=dagu,backup+1@x' \
-  'RolePath=/ci/' \
-  'CreateOIDCProvider=false'
+  --parameters='[
+  {
+    "ParameterKey": "Issuer",
+    "ParameterValue": "https://console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34"
+  },
+  {
+    "ParameterKey": "Subject",
+    "ParameterValue": "server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34"
+  },
+  {
+    "ParameterKey": "Audience",
+    "ParameterValue": "sts.amazonaws.com"
+  },
+  {
+    "ParameterKey": "RoleName",
+    "ParameterValue": "dagu,backup+1@x"
+  },
+  {
+    "ParameterKey": "RolePath",
+    "ParameterValue": "/ci/"
+  },
+  {
+    "ParameterKey": "CreateOIDCProvider",
+    "ParameterValue": "false"
+  }
+]'
+aws cloudformation wait stack-create-complete \
+  --region=us-east-1 \
+  --stack-name=dagu-identity-dagu-backup-1-x-c84fcfbc
 )

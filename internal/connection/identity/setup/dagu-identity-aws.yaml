@@ -41,7 +41,10 @@ Parameters:
     AllowedPattern: ^/([!-~]+/)?$
     ConstraintDescription: Must be a slash, or start and end with one.
   CreateOIDCProvider:
-    Description: Whether to create the OIDC provider. Choose false when the account already has one for the issuer.
+    Description: >-
+      Whether to create the OIDC provider. Choose false when the account
+      already has one for the issuer. That one must list the audience as a
+      client ID, or AWS refuses every token.
     Type: String
     Default: "true"
     AllowedValues: ["true", "false"]

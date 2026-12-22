@@ -20,13 +20,18 @@ type CloudFormation struct {
 	// Template is the stack's template. It is the same for every server and
 	// role, which its parameters name.
 	Template string
-	// CLI is a POSIX shell script that deploys Template, saved as
-	// TemplateFile in the working directory, with this trust's parameters.
+	// CLI is a POSIX shell script that creates a stack from Template, saved
+	// as TemplateFile in the working directory, with this trust's
+	// parameters. It fails when the role's stack exists.
 	CLI string
 	// QuickCreateLink opens the AWS console with the published template and
 	// this trust's parameters filled in. It is empty without a published
 	// template, and outside the partition aws, whose S3 objects the other
 	// partitions do not read.
+	//
+	// Unlike the other forms, the link does not check that the browser is
+	// signed in to the role's account, or that an existing OIDC provider
+	// lists the audience. Whoever shows the link says so.
 	QuickCreateLink string
 }
 
@@ -49,8 +54,8 @@ var (
 
 // stackParameter is a value for a parameter of the template.
 type stackParameter struct {
-	Name  string
-	Value string
+	Name  string `json:"ParameterKey"`
+	Value string `json:"ParameterValue"`
 }
 
 func stackParameters(data *awsData) []stackParameter {
@@ -64,10 +69,15 @@ func stackParameters(data *awsData) []stackParameter {
 	}
 }
 
-// stackName returns a stack name for the role. A stack name takes fewer
-// characters than a role name.
+// stackName returns a stack name that no other role has. A stack name takes
+// fewer characters than a role name, so a hash tells apart the roles whose
+// names differ only in the others.
 func stackName(roleName string) string {
-	return stackNamePrefix + notStackNameChars.ReplaceAllString(roleName, "-")
+	name := notStackNameChars.ReplaceAllString(roleName, "-")
+	if name != roleName {
+		name += "-" + shortHash(roleName)
+	}
+	return stackNamePrefix + name
 }
 
 func newCloudFormation(data *awsData) (*CloudFormation, error) {
@@ -86,12 +96,8 @@ func quickCreateLink(data *awsData) string {
 	if data.TemplateURL == "" || data.Partition != publicPartition {
 		return ""
 	}
-	region := data.Region
-	if region == "" {
-		region = defaultStackRegion
-	}
 	var link strings.Builder
-	link.WriteString("https://" + region + ".console.aws.amazon.com/cloudformation/home?region=" + region +
+	link.WriteString("https://" + data.Region + ".console.aws.amazon.com/cloudformation/home?region=" + data.Region +
 		"#/stacks/create/review")
 	link.WriteString("?templateURL=" + url.QueryEscape(data.TemplateURL))
 	link.WriteString("&stackName=" + url.QueryEscape(data.StackName))
