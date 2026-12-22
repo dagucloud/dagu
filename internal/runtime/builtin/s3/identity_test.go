@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -96,9 +97,7 @@ func (u identityUpload) newExecutor(t *testing.T, fake *fakeAWS) (*executorImpl,
 	workDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(workDir, "app.dump"), []byte("dump"), 0o600))
 	config := map[string]any{"endpoint": fake.url, "force_path_style": true, "bucket": "backups", "key": "app.dump", "source": "app.dump"}
-	for key, value := range u.config {
-		config[key] = value
-	}
+	maps.Copy(config, u.config)
 	step := ir.Step{
 		Name:             "upload",
 		Commands:         []ir.CommandEntry{{Command: opUpload}},
