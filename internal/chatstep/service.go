@@ -49,6 +49,16 @@ var (
 	ErrConflict = errors.New("conflict")
 )
 
+// rootBusyError is an ErrConflict: a chat step of a sub DAG-run takes no
+// action while the root DAG-run runs another step.
+type rootBusyError struct{}
+
+func (rootBusyError) Error() string {
+	return "Another step of this run is still working. Try again when it finishes."
+}
+
+func (rootBusyError) Is(target error) bool { return target == ErrConflict }
+
 // Service acts on the chat steps of the DAG-runs in DAGRunRepository.
 type Service struct {
 	DAGRunRepository *persis.DAGRunRepository
@@ -339,6 +349,9 @@ func (s *Service) loadWaitingRun(ctx context.Context, target Target) (*ir.DAGRun
 	}
 	if rootStatus, err = s.waitRootParked(ctx, target.Root, rootStatus, status); err != nil {
 		return nil, ir.DAGRunRef{}, fmt.Errorf("error waiting for root DAG-run to settle: %w", err)
+	}
+	if rootStatus.Status == ir.Running || rootStatus.Status == ir.Queued {
+		return nil, ir.DAGRunRef{}, rootBusyError{}
 	}
 	if rootStatus.Status != ir.Waiting {
 		return nil, ir.DAGRunRef{}, fmt.Errorf("%w: root DAG-run is not waiting (status: %s)", ErrConflict, rootStatus.Status)

@@ -136,9 +136,18 @@ Rules:
 - The other sub DAG-runs of the root keep their state. Those that wait still
   wait, and the root waits until each of them has ended.
 - The root runs one turn at a time for all of its sub DAG-runs. While it
-  runs, an action on another waiting sub DAG-run is refused, a message or an
-  end with `409`. A message sent within 5 seconds of the end of a turn waits
-  for the root to wait again.
+  runs, an action on another waiting step is refused, in the root as in its
+  sub DAG-runs: a message, the end of a chat, and a human task with `409`, an
+  approval, a rejection, and a push-back with `400`. A message or an end sent
+  to a sub DAG-run within 5 seconds of the end of a turn waits for the root
+  to wait again.
+- An answer to a coding agent in a sub DAG-run, and a restart of its session,
+  resume the runs in the same way and are refused with `409` while the root
+  runs. A sub DAG-run on a worker resumes alone instead, since its root stays
+  `running` and follows it. So does one whose root has ended.
+- Each time, the steps that call the sub DAG-run evaluate their preconditions
+  again, and one that is not met skips the step. The steps of the sub DAG-run
+  run as its DAG defines them now, without those added since it started.
 - A human task of the root that waits does not hold a sub DAG-run back, and
   keeps waiting.
 - A sub DAG-run that `dag.enqueue` started is a run of its own and resumes

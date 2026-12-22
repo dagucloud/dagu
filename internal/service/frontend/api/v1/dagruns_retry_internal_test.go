@@ -16,12 +16,14 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v2/internal/computerhost"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/pathresume"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
@@ -324,8 +326,7 @@ func TestResumeSubDAGRunDispatchFailureRollsBackPath(t *testing.T) {
 }
 
 // A root that runs takes no child back along its path: the resume is refused
-// with nothing changed. The session of a coding agent resumes the child alone,
-// since a root that runs follows a child it sent to a worker.
+// with nothing changed.
 func TestResumeSubDAGRunOfRunningRoot(t *testing.T) {
 	t.Parallel()
 	fixture := newStoredWaitingCallFixture(t)
@@ -344,10 +345,64 @@ func TestResumeSubDAGRunOfRunningRoot(t *testing.T) {
 	child, err := fixture.childAttempt.ReadStatusUncached(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, ir.Waiting, child.Status)
+}
 
-	require.NoError(t, a.resumeAgentSubDAGRun(t.Context(), fixture.root, fixture.root, fixture.childID, "gate"))
-	require.Len(t, recorder.dispatched, 1)
-	assert.Equal(t, fixture.childID, recorder.dispatched[0].DAGRunID)
+// A root that does not wait takes the outcome of a resumed child only from a
+// worker, whose run it follows. The session of any other child is refused
+// until the root waits or has ended, or the root would wait for good.
+func TestAgentRestartInChildOfBusyRoot(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		root     ir.Status
+		workerID string
+		refused  bool
+	}{
+		"LocalChild":    {root: ir.Running, refused: true},
+		"WorkerChild":   {root: ir.Running, workerID: "worker-1"},
+		"RootHasEnded":  {root: ir.Failed},
+		"RootIsResumed": {root: ir.Queued, refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fixture := newStoredWaitingCallFixture(t)
+			rewriteStatus(t, fixture.rootAttempt, func(status *ir.DAGRunStatus) { status.Status = tc.root })
+			rewriteStatus(t, fixture.childAttempt, func(status *ir.DAGRunStatus) {
+				status.WorkerID = tc.workerID
+				status.Nodes[0].Status = ir.NodeWaiting
+				status.Nodes[0].AgentSession = &ir.AgentSession{
+					Provider: computerhost.AgentProvider, Generation: 1, State: ir.AgentSessionWaiting,
+				}
+			})
+			recorder := &retryCoordinatorRecorder{}
+			cfg := &config.Config{}
+			a := &API{
+				dagRunRepository: fixture.repository,
+				procRepository:   &manualStepProcRepository{},
+				dagRunMgr:        runtimepkg.NewManager(fixture.repository, nil, cfg),
+				config:           cfg,
+				coordinatorCli:   recorder,
+				defaultExecMode:  config.ExecutionModeDistributed,
+			}
+
+			_, err := a.restartAgentSession(t.Context(), fixture.root, fixture.childID, "gate")
+
+			child, readErr := fixture.childAttempt.ReadStatusUncached(t.Context())
+			require.NoError(t, readErr)
+			if tc.refused {
+				var apiErr *Error
+				require.ErrorAs(t, err, &apiErr)
+				assert.Equal(t, http.StatusConflict, apiErr.HTTPStatus)
+				assert.Empty(t, recorder.dispatched)
+				assert.Equal(t, ir.Waiting, child.Status)
+				assert.Equal(t, ir.NodeWaiting, child.Nodes[0].Status)
+				assert.Equal(t, 1, child.Nodes[0].AgentSession.Generation)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, recorder.dispatched, 1)
+			assert.Equal(t, fixture.childID, recorder.dispatched[0].DAGRunID)
+		})
+	}
 }
 
 type storedWaitingCallFixture struct {

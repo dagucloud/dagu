@@ -169,6 +169,7 @@ func TestSubDAGRunBeforeRootWaits(t *testing.T) {
 
 			if tc.refused {
 				require.ErrorIs(t, err, chatstep.ErrConflict)
+				assert.EqualError(t, err, "Another step of this run is still working. Try again when it finishes.")
 				assert.Empty(t, f.resumer.calls)
 				return
 			}
