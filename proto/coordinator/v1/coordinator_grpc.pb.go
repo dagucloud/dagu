@@ -48,6 +48,7 @@ const (
 	CoordinatorService_ResolveRuntimeProfile_FullMethodName       = "/coordinator.v1.CoordinatorService/ResolveRuntimeProfile"
 	CoordinatorService_ResolveNodes_FullMethodName                = "/coordinator.v1.CoordinatorService/ResolveNodes"
 	CoordinatorService_ResolveConnectionToken_FullMethodName      = "/coordinator.v1.CoordinatorService/ResolveConnectionToken"
+	CoordinatorService_MintIdentityToken_FullMethodName           = "/coordinator.v1.CoordinatorService/MintIdentityToken"
 	CoordinatorService_RelayModelRequest_FullMethodName           = "/coordinator.v1.CoordinatorService/RelayModelRequest"
 	CoordinatorService_GetJoinReadiness_FullMethodName            = "/coordinator.v1.CoordinatorService/GetJoinReadiness"
 	CoordinatorService_CreateInvite_FullMethodName                = "/coordinator.v1.CoordinatorService/CreateInvite"
@@ -136,6 +137,10 @@ type CoordinatorServiceClient interface {
 	// check_only the binding alone. Used by workers that cannot read the
 	// coordinator's connection store.
 	ResolveConnectionToken(ctx context.Context, in *ResolveConnectionTokenRequest, opts ...grpc.CallOption) (*ResolveConnectionTokenResponse, error)
+	// MintIdentityToken answers a new token of an identity that the DAG of a
+	// run on a worker names (Spec 116), with the identity's settings. Every
+	// claim comes from the coordinator's records of the run.
+	MintIdentityToken(ctx context.Context, in *MintIdentityTokenRequest, opts ...grpc.CallOption) (*MintIdentityTokenResponse, error)
 	// RelayModelRequest carries one HTTP request that a step on a worker
 	// sends to a model connection, and its answer (Spec 094). The coordinator
 	// adds the connection's key. No message carries a key.
@@ -475,6 +480,16 @@ func (c *coordinatorServiceClient) ResolveConnectionToken(ctx context.Context, i
 	return out, nil
 }
 
+func (c *coordinatorServiceClient) MintIdentityToken(ctx context.Context, in *MintIdentityTokenRequest, opts ...grpc.CallOption) (*MintIdentityTokenResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MintIdentityTokenResponse)
+	err := c.cc.Invoke(ctx, CoordinatorService_MintIdentityToken_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *coordinatorServiceClient) RelayModelRequest(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[RelayClientMessage, RelayServerMessage], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[4], CoordinatorService_RelayModelRequest_FullMethodName, cOpts...)
@@ -702,6 +717,10 @@ type CoordinatorServiceServer interface {
 	// check_only the binding alone. Used by workers that cannot read the
 	// coordinator's connection store.
 	ResolveConnectionToken(context.Context, *ResolveConnectionTokenRequest) (*ResolveConnectionTokenResponse, error)
+	// MintIdentityToken answers a new token of an identity that the DAG of a
+	// run on a worker names (Spec 116), with the identity's settings. Every
+	// claim comes from the coordinator's records of the run.
+	MintIdentityToken(context.Context, *MintIdentityTokenRequest) (*MintIdentityTokenResponse, error)
 	// RelayModelRequest carries one HTTP request that a step on a worker
 	// sends to a model connection, and its answer (Spec 094). The coordinator
 	// adds the connection's key. No message carries a key.
@@ -840,6 +859,9 @@ func (UnimplementedCoordinatorServiceServer) ResolveNodes(context.Context, *Reso
 }
 func (UnimplementedCoordinatorServiceServer) ResolveConnectionToken(context.Context, *ResolveConnectionTokenRequest) (*ResolveConnectionTokenResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ResolveConnectionToken not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) MintIdentityToken(context.Context, *MintIdentityTokenRequest) (*MintIdentityTokenResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method MintIdentityToken not implemented")
 }
 func (UnimplementedCoordinatorServiceServer) RelayModelRequest(grpc.BidiStreamingServer[RelayClientMessage, RelayServerMessage]) error {
 	return status.Errorf(codes.Unimplemented, "method RelayModelRequest not implemented")
@@ -1329,6 +1351,24 @@ func _CoordinatorService_ResolveConnectionToken_Handler(srv interface{}, ctx con
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CoordinatorService_MintIdentityToken_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MintIdentityTokenRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CoordinatorServiceServer).MintIdentityToken(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CoordinatorService_MintIdentityToken_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CoordinatorServiceServer).MintIdentityToken(ctx, req.(*MintIdentityTokenRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _CoordinatorService_RelayModelRequest_Handler(srv interface{}, stream grpc.ServerStream) error {
 	return srv.(CoordinatorServiceServer).RelayModelRequest(&grpc.GenericServerStream[RelayClientMessage, RelayServerMessage]{ServerStream: stream})
 }
@@ -1621,6 +1661,10 @@ var CoordinatorService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ResolveConnectionToken",
 			Handler:    _CoordinatorService_ResolveConnectionToken_Handler,
+		},
+		{
+			MethodName: "MintIdentityToken",
+			Handler:    _CoordinatorService_MintIdentityToken_Handler,
 		},
 		{
 			MethodName: "GetJoinReadiness",
