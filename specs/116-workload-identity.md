@@ -12,19 +12,15 @@ answers as a command that does not exist, and the paths of
 [Serving](#serving) and the [Identity API](#identity-api) are not found.
 Implemented so far, with the switch on:
 
+- [Naming an Identity](#naming-an-identity). A step gets no credentials yet.
 - [Issuer](#issuer), its [documents](#documents), and
   [Key Rotation](#key-rotation), without the upload to Dagu Cloud
 - [CLI](#cli) and [Identity API](#identity-api)
-- [Identity Connections](#identity-connections). No step gets a token yet.
+- [Identity Connections](#identity-connections)
 
 Behavior lands in parts, tracked in #5443. Each part that implements a
 section of this spec updates this status and adds conformance tests for what
 the binary shows.
-
-Implemented so far, with the switch on:
-
-- [Naming an Identity](#naming-an-identity). A step gets no credentials yet.
-- [Identity Connections](#identity-connections).
 
 ## Scope
 
