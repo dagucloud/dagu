@@ -36,16 +36,26 @@ func marshalWebhookParamsJSON(t *testing.T, body string, arrayJSON bool) string 
 func TestWebhookPayload(t *testing.T) {
 	t.Parallel()
 
+	// paramsJSONEntryLen is the length of the longer environment entry the
+	// run context sets the params JSON under.
+	paramsJSONEntryLen := func(paramsJSON string) int {
+		return len("DAGU_PARAMS_JSON=") + len(paramsJSON)
+	}
+
 	// A body of quotes grows past an environment entry in the params JSON
 	// while the WEBHOOK_PAYLOAD entry still fits.
 	oversizedParamsJSONBody := strings.Repeat(`"`, maxEnvEntry()/2)
+	// A body of x's this long puts the params JSON entry exactly at the limit.
+	atLimit := maxEnvEntry() - paramsJSONEntryLen(marshalWebhookParamsJSON(t, "", false))
+	atLimitBody := strings.Repeat("x", atLimit)
+	underLimitBody := strings.Repeat("x", atLimit-1)
 	// The body alone is too big for the WEBHOOK_PAYLOAD entry.
 	oversizedPayloadBody := strings.Repeat("x", maxEnvEntry())
 
 	checkParamsJSONEntryOverflows := func(t *testing.T, params []string, paramsJSON string) {
 		t.Helper()
 		require.Less(t, len(params[1]), maxEnvEntry())
-		require.GreaterOrEqual(t, paramsJSONEnvEntryLen(paramsJSON), maxEnvEntry())
+		require.GreaterOrEqual(t, paramsJSONEntryLen(paramsJSON), maxEnvEntry())
 	}
 	checkPayloadEntryOverflows := func(t *testing.T, params []string, _ string) {
 		t.Helper()
@@ -79,6 +89,20 @@ func TestWebhookPayload(t *testing.T) {
 			check:       checkParamsJSONEntryOverflows,
 			wantParams:  []string{"FOO=bar", "OTHER=value"},
 			wantJSON:    `[{},{"FOO":"bar"},{"OTHER":"value"}]`,
+		},
+		{
+			name:        "params JSON entry at the limit leaves the body out",
+			body:        atLimitBody,
+			withPayload: true,
+			check:       checkParamsJSONEntryOverflows,
+			wantParams:  []string{"FOO=bar", "OTHER=value"},
+			wantJSON:    `{"FOO":"bar","OTHER":"value"}`,
+		},
+		{
+			name:        "params JSON entry under the limit keeps the body",
+			body:        underLimitBody,
+			withPayload: true,
+			wantParams:  []string{"FOO=bar", webhookPayloadParam + "=" + underLimitBody, "OTHER=value"},
 		},
 		{
 			name:        "small body keeps its params entry and params JSON",
@@ -124,7 +148,7 @@ func TestWebhookPayload(t *testing.T) {
 			} else {
 				require.NotNil(t, got.paramsJSON)
 				assert.JSONEq(t, tt.wantJSON, *got.paramsJSON)
-				assert.Less(t, paramsJSONEnvEntryLen(*got.paramsJSON), maxEnvEntry())
+				assert.Less(t, paramsJSONEntryLen(*got.paramsJSON), maxEnvEntry())
 			}
 
 			if !tt.withPayload {
