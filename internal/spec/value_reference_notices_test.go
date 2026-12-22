@@ -354,6 +354,82 @@ steps:
 			wantToken:   "${build.version}",
 			wantMessage: "${build.version} in steps[0].run was left unchanged because step build has no property version.",
 		},
+		{
+			name: "Slice",
+			yaml: `
+steps:
+  - id: build
+    run: echo '{"version":"1.2"}'
+    output: BUILD
+  - id: deploy
+    depends: build
+    run: echo "${build.version:0:3}"
+`,
+			wantField:   "steps[1].run",
+			wantToken:   "${build.version:0:3}",
+			wantMessage: "${build.version:0:3} in steps[1].run was left unchanged because step build has no property version.",
+		},
+		{
+			name: "DefaultWord",
+			yaml: `
+steps:
+  - id: build
+    run: echo '{"version":"1.2"}'
+    output: BUILD
+  - id: deploy
+    depends: build
+    run: echo "${build.version:-none}"
+`,
+			wantField:   "steps[1].run",
+			wantToken:   "${build.version:-none}",
+			wantMessage: "${build.version:-none} in steps[1].run was left unchanged because step build has no property version.",
+		},
+		{
+			name: "CommandPrecondition",
+			yaml: `
+steps:
+  - id: build
+    run: echo '{"version":"1.2"}'
+    output: BUILD
+  - id: deploy
+    depends: build
+    preconditions:
+      - condition: test "${build.version}" = 1.2
+    run: echo done
+`,
+			wantField:   "steps[1].preconditions[0].condition",
+			wantToken:   "${build.version}",
+			wantMessage: "${build.version} in steps[1].preconditions[0].condition was left unchanged because step build has no property version. Use ${build.output.version} to read its captured output.",
+		},
+		{
+			name: "DAGPrecondition",
+			yaml: `
+preconditions:
+  - condition: test "${build.version}" = 1.2
+steps:
+  - id: build
+    run: echo '{"version":"1.2"}'
+    output: BUILD
+`,
+			wantField:   "preconditions[0].condition",
+			wantToken:   "${build.version}",
+			wantMessage: "${build.version} in preconditions[0].condition was left unchanged because step build has no property version.",
+		},
+		{
+			name: "InitHandler",
+			yaml: `
+handler_on:
+  init:
+    run: echo ${build.version}
+steps:
+  - id: build
+    run: echo '{"version":"1.2"}'
+    output: BUILD
+`,
+			wantField:   "handler_on.init.run",
+			wantToken:   "${build.version}",
+			wantMessage: "${build.version} in handler_on.init.run was left unchanged because step build has no property version.",
+		},
 	}
 
 	for _, tt := range tests {
@@ -447,6 +523,65 @@ steps:
   - id: deploy
     depends: [build, version]
     run: echo ${build.version}
+`,
+		},
+		{
+			name: "Secret",
+			yaml: `
+secrets:
+  - name: build
+    provider: env
+    key: BUILD_JSON
+steps:
+  - id: build
+    run: echo build
+  - id: deploy
+    depends: build
+    run: echo ${build.version}
+`,
+		},
+		{
+			name: "DAGContainerEnv",
+			yaml: `
+container:
+  image: alpine
+  env:
+    - build: '{"version":1}'
+steps:
+  - id: build
+    run: echo build
+  - id: deploy
+    depends: build
+    run: echo ${build.version}
+`,
+		},
+		{
+			name: "StepContainerEnv",
+			yaml: `
+steps:
+  - id: build
+    run: echo build
+  - id: deploy
+    depends: build
+    container:
+      image: alpine
+      env:
+        - build: '{"version":1}'
+    run: echo ${build.version}
+`,
+		},
+		{
+			name: "ValueMatchPrecondition",
+			yaml: `
+steps:
+  - id: build
+    run: echo build
+  - id: deploy
+    depends: build
+    preconditions:
+      - condition: "${build.version}"
+        expected: "1"
+    run: echo done
 `,
 		},
 	}

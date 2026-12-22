@@ -212,10 +212,11 @@ func ReportStepOutputReferenceNotice(sink ValueReferenceNoticeSink, field, token
 // ReportUnknownStepPropertyNotice reports a passive notice for ref, whose name
 // is a step ID and whose field is not a property of that step. With
 // capturedOutput, the message names the reference that reads the same path
-// from the step's captured output.
+// from the step's captured output, unless the path has a shell-style modifier
+// such as :0:3 or :-word, which a JSON path does not support.
 func ReportUnknownStepPropertyNotice(sink ValueReferenceNoticeSink, field string, ref JSONPathReference, capturedOutput bool) {
 	message := fmt.Sprintf("%s in %s was left unchanged because step %s has no property %s.", ref.Expression, field, ref.Name, ref.Field)
-	if capturedOutput {
+	if capturedOutput && !strings.Contains(ref.Path, ":") {
 		message += fmt.Sprintf(" Use ${%s.output%s} to read its captured output.", ref.Name, ref.Path)
 	}
 	reason := ValueReferenceReasonUnknownStepProperty

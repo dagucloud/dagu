@@ -466,14 +466,16 @@ Dagu preserves it unless the run binds a JSON value named `<id>`.
 
 Inspection reports a runtime-only passive notice with reason `unknown_step_property` for that text when all of these hold:
 
-- Dagu resolves the field and then hands its text to a shell or script interpreter, as for a step `run` string or array entry. A `js` or `template` script, which Dagu passes on as written, gets no notice.
+- Dagu resolves the field and then hands its text to a shell or script interpreter, as for a step `run` string or array entry, or a `condition` that is a command check. A `js` or `template` script, which Dagu passes on as written, gets no notice.
 - The field has no `foreach` item scope.
-- No param, `env` entry in the field's scope, or string-form step `output` variable is named `<id>`.
+- No param, declared secret, `env` entry in the field's scope, `env` entry of the container the step runs in, or string-form step `output` variable is named `<id>`.
 
 The notice follows the class and visibility rules of "Unresolved Supported References".
 It is runtime-only because a value the run supplies, such as a dotenv entry named `<id>`, may still resolve the text.
 
 When step `<id>` is not the owning step and stores captured output through string-form `output`, object-form `output`, or `output_schema`, the notice names `${<id>.output.<field>}`, keeping any longer path, which reads that output.
+It names no replacement when the path contains `:`, as in `${<id>.<field>:0:3}` or `${<id>.<field>:-word}`, because a path into captured output supports no such modifier.
+It also names none in a DAG-level field or the `init` handler, which resolve before any step runs.
 
 ```yaml
 steps:

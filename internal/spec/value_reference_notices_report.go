@@ -118,6 +118,7 @@ func reportStepEnvValueReferenceNotices(
 	scopes := make(map[string]*cmnvalue.EnvScope)
 	var reportStep func(string, ir.Step)
 	reportStep = func(path string, step ir.Step) {
+		stepOutputNotices.addContainerEnv(path, dag, step)
 		scopes[path] = reportSingleStepEnvValueReferenceNotices(
 			path,
 			step,
@@ -274,16 +275,20 @@ func isEnvReferenceFieldPath(path string) bool {
 type stepOutputNoticeContext struct {
 	stepsByID   map[string]ir.Step
 	outputNames map[string]map[string]struct{}
-	// boundNames holds the names of params and step output variables, whose
-	// JSON values a ${name.path} reference reads during a run.
+	// boundNames holds the names of params, secrets, and step output variables,
+	// whose JSON values a ${name.path} reference reads during a run.
 	boundNames map[string]struct{}
+	// containerEnvNames holds, by step path, the env names of the container
+	// that the step runs in.
+	containerEnvNames map[string]map[string]struct{}
 }
 
 func newStepOutputNoticeContext(dag *ir.DAG) *stepOutputNoticeContext {
 	ctx := &stepOutputNoticeContext{
-		stepsByID:   make(map[string]ir.Step),
-		outputNames: make(map[string]map[string]struct{}),
-		boundNames:  make(map[string]struct{}),
+		stepsByID:         make(map[string]ir.Step),
+		outputNames:       make(map[string]map[string]struct{}),
+		boundNames:        make(map[string]struct{}),
+		containerEnvNames: make(map[string]map[string]struct{}),
 	}
 	if dag == nil {
 		return ctx
@@ -293,6 +298,9 @@ func newStepOutputNoticeContext(dag *ir.DAG) *stepOutputNoticeContext {
 	}
 	for name := range dag.ParamValues() {
 		ctx.boundNames[name] = struct{}{}
+	}
+	for _, secret := range dag.Secrets {
+		ctx.boundNames[secret.Name] = struct{}{}
 	}
 	for _, step := range dag.Steps {
 		if step.Output != "" {
@@ -309,6 +317,24 @@ func newStepOutputNoticeContext(dag *ir.DAG) *stepOutputNoticeContext {
 		ctx.outputNames[step.ID] = names
 	}
 	return ctx
+}
+
+// addContainerEnv records the env names of the container that the step at path
+// runs in. A step container replaces the DAG container.
+func (c *stepOutputNoticeContext) addContainerEnv(path string, dag *ir.DAG, step ir.Step) {
+	container := step.Container
+	if container == nil {
+		container = dag.Container
+	}
+	if container == nil {
+		return
+	}
+	names := make(map[string]struct{}, len(container.Env))
+	for _, entry := range container.Env {
+		name, _, _ := strings.Cut(entry, "=")
+		names[name] = struct{}{}
+	}
+	c.containerEnvNames[path] = names
 }
 
 // publishesRuntimeOnlyOutputs reports whether a step's published output names
@@ -347,33 +373,42 @@ func (c *stepOutputNoticeContext) report(
 // reportUnknownStepProperties reports each ${id.field...} in a field that a
 // shell or script interpreter parses, where id is a step ID and field is not a
 // property of that step. Dagu leaves such text as written, so the interpreter
-// receives it unresolved. A name that a param, an entry of env, or a step
-// output variable binds is skipped, since a run reads the path from its value.
+// receives it unresolved. A name that a param, a secret, an entry of env or of
+// the container env, or a step output variable binds is skipped, since a run
+// reads the path from its value.
 func (c *stepOutputNoticeContext) reportUnknownStepProperties(
 	field ReferenceField,
 	env *cmnvalue.EnvScope,
 	sink cmnvalue.ValueReferenceNoticeSink,
 ) {
-	if !field.Field.ReachesShell() {
+	if !field.Field.ReachesShell() && !field.commandCheck {
 		return
 	}
 	for _, ref := range field.Field.JSONPathReferences(field.Value) {
 		producer, ok := c.stepsByID[ref.Name]
-		if !ok || c.binds(ref.Name, env) {
+		if !ok || c.binds(ref.Name, field.OwnerStepPath, env) {
 			continue
 		}
-		// A step cannot read its own output while it runs.
-		capturedOutput := producer.ID != field.OwnerStepID && capturesOutput(producer)
+		capturedOutput := runsAfterSteps(field) && producer.ID != field.OwnerStepID && capturesOutput(producer)
 		cmnvalue.ReportUnknownStepPropertyNotice(sink, field.noticeFieldPath(), ref, capturedOutput)
 	}
 }
 
-func (c *stepOutputNoticeContext) binds(name string, env *cmnvalue.EnvScope) bool {
+func (c *stepOutputNoticeContext) binds(name, stepPath string, env *cmnvalue.EnvScope) bool {
 	if _, ok := c.boundNames[name]; ok {
+		return true
+	}
+	if _, ok := c.containerEnvNames[stepPath][name]; ok {
 		return true
 	}
 	_, ok := env.Get(name)
 	return ok
+}
+
+// runsAfterSteps reports whether a step may have finished when the field
+// resolves. DAG-level fields and the init handler resolve before any step runs.
+func runsAfterSteps(field ReferenceField) bool {
+	return field.OwnerStepPath != "" && field.OwnerStepPath != "handler_on.init"
 }
 
 // capturesOutput reports whether a run of the step stores the captured output
