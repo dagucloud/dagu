@@ -371,7 +371,6 @@ func (r *Runner) startStepRetry(plan *Plan, node *Node, retry *queuedStepRetry) 
 	node.retryLog = strings.TrimSuffix(previous.Stdout, filepath.Ext(previous.Stdout))
 	node.bypassPreconditions = false
 	node.continueOnStart = -1
-	node.continueOnDecision = nil
 	node.cmd = nil
 	node.cmdReturned = false
 	node.done.Store(false)

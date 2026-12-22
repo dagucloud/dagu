@@ -137,6 +137,10 @@ type Node struct {
 	// a retry of this step with nodes keeps: those of the step's latest
 	// attempt that recorded its nodes (RFC 013 §Retry).
 	RetryNodeRunsDir string `json:"retryNodeRunsDir,omitempty"`
+	// ContinueOnMatched records whether the failed node matched the exit_code
+	// or output conditions of its step's continue_on. A later attempt that keeps
+	// the node has neither its exit code nor, on another host, its log.
+	ContinueOnMatched *bool `json:"continueOnMatched,omitempty"`
 	// ToolProgress is the live state of the latest tool calls of an
 	// A2A-triggered ACP step. It is cleared when the step ends and is never
 	// restored into a new attempt, whose process holds none of those calls.

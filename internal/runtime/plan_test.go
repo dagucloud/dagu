@@ -890,6 +890,7 @@ func TestPlan_NodeStates(t *testing.T) {
 		wantHasWaiting    bool
 		wantHasNotStarted bool
 		wantHasRejected   bool
+		wantHasFailed     bool
 	}{
 		{
 			name: "all succeeded",
@@ -925,6 +926,14 @@ func TestPlan_NodeStates(t *testing.T) {
 			wantHasNotStarted: true,
 		},
 		{
+			name: "one failed",
+			nodes: []*runtime.Node{
+				makeNode("a", ir.NodeFailed),
+				makeNode("b", ir.NodeSucceeded),
+			},
+			wantHasFailed: true,
+		},
+		{
 			name: "rejected and waiting together",
 			nodes: []*runtime.Node{
 				makeNode("a", ir.NodeRejected),
@@ -957,6 +966,7 @@ func TestPlan_NodeStates(t *testing.T) {
 			require.Equal(t, tt.wantHasWaiting, states.HasWaiting, "hasWaiting")
 			require.Equal(t, tt.wantHasNotStarted, states.HasNotStarted, "hasNotStarted")
 			require.Equal(t, tt.wantHasRejected, states.HasRejected, "hasRejected")
+			require.Equal(t, tt.wantHasFailed, states.HasFailed, "hasFailed")
 		})
 	}
 }
