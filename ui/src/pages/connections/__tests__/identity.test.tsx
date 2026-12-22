@@ -273,6 +273,70 @@ describe('identity connection page', () => {
     ).toBeVisible();
   });
 
+  // The first token of a server pins its issuer, so the page asks again.
+  it('shows the token that a test minted and what the provider said', async () => {
+    const user = userEvent.setup();
+    mocks.routes['GET /connections/{name}'] = () =>
+      identityConnection({
+        identity: { roleArn: ROLE, scope: ConnectionIdentityScope.namespace },
+      });
+    let pinned = false;
+    mocks.routes['POST /identity/setup'] = ({ body }) => ({
+      ...awsSetup(body as SetupRequest),
+      issuerPinned: pinned,
+    });
+    const test = {
+      issuer: ISSUER,
+      subject: `${NAMESPACE}:tested`,
+      audience: 'sts.amazonaws.com',
+      trust: 'The trust policy must accept the provider.',
+      notes: ['This sub names the test.'],
+    };
+    mocks.routes['POST /connections/{name}/test'] = () => {
+      pinned = true;
+      return {
+        services: [{ service: '', ok: false, error: 'AccessDenied' }],
+        identity: test,
+      };
+    };
+    renderAt('/connections/warehouse?workspace=ops');
+    expect(await screen.findByText(/The issuer is not pinned/)).toBeVisible();
+    const results = async () => {
+      await user.click(screen.getByRole('button', { name: 'Test' }));
+      const heading = await screen.findByRole('heading', {
+        name: 'Test results',
+      });
+      return within(heading.parentElement!);
+    };
+    let result = await results();
+    expect(result.getByText('AWS')).toBeVisible();
+    expect(result.getByText('AccessDenied')).toBeVisible();
+    expect(result.getByText(test.subject)).toBeVisible();
+    expect(result.getByText(test.trust)).toBeVisible();
+    expect(result.getByText(test.notes[0]!)).toBeVisible();
+    expect(result.queryByText('MCP server')).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByText(/The issuer is not pinned/)).toBeNull()
+    );
+
+    mocks.routes['POST /connections/{name}/test'] = () => ({
+      services: [{ service: '', ok: true }],
+      identity: { ...test, principal: 'arn:aws:sts::111122223333:etl' },
+    });
+    result = await results();
+    expect(
+      await result.findByText('Accepted as arn:aws:sts::111122223333:etl')
+    ).toBeVisible();
+
+    // The token of an oidc identity goes to no provider.
+    mocks.routes['POST /connections/{name}/test'] = () => ({
+      services: [{ service: '', ok: true }],
+      identity: test,
+    });
+    result = await results();
+    expect(await result.findByText(/no provider checked it/)).toBeVisible();
+  });
+
   it('shows why there is no setup', async () => {
     mocks.routes['GET /connections/{name}'] = () =>
       identityConnection({

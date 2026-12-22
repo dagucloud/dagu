@@ -59,6 +59,10 @@ export const identityMessages = defineMessages({
     'Copy the setup': 'Copy the setup',
     'Copy the script': 'Copy the script',
     'Copy the template': 'Copy the template',
+    'Accepted as {principal}': 'Accepted as {principal}',
+    'The token was minted, and no provider checked it.':
+      'The token was minted, and no provider checked it.',
+    'Needed trust': 'Needed trust',
     'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.':
       'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.',
     '{setting} (optional)': '{setting} (optional)',
@@ -171,6 +175,10 @@ export const identityMessages = defineMessages({
     'Copy the setup': '复制设置内容',
     'Copy the script': '复制脚本',
     'Copy the template': '复制模板',
+    'Accepted as {principal}': '被接受为 {principal}',
+    'The token was minted, and no provider checked it.':
+      '令牌已签发，但没有提供方检查过它。',
+    'Needed trust': '所需的信任',
     'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.':
       '步骤会获得此目标的短期凭据，不存储任何机密。添加后，连接的页面会说明如何让提供方信任此服务器。',
     '{setting} (optional)': '{setting}（可选）',
@@ -283,6 +291,10 @@ export const identityMessages = defineMessages({
     'Copy the setup': 'セットアップをコピー',
     'Copy the script': 'スクリプトをコピー',
     'Copy the template': 'テンプレートをコピー',
+    'Accepted as {principal}': '{principal} として受け入れられました',
+    'The token was minted, and no provider checked it.':
+      'トークンは発行されましたが、プロバイダーによる確認は行われていません。',
+    'Needed trust': '必要な信頼',
     'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.':
       'ステップはこの対象の短期間の認証情報を受け取り、シークレットは保存されません。追加すると、このサーバーをプロバイダーに信頼させる方法が接続のページに表示されます。',
     '{setting} (optional)': '{setting}（任意）',
@@ -395,6 +407,10 @@ export const identityMessages = defineMessages({
     'Copy the setup': 'Einrichtung kopieren',
     'Copy the script': 'Skript kopieren',
     'Copy the template': 'Vorlage kopieren',
+    'Accepted as {principal}': 'Akzeptiert als {principal}',
+    'The token was minted, and no provider checked it.':
+      'Das Token wurde ausgestellt, und kein Anbieter hat es geprüft.',
+    'Needed trust': 'Nötiges Vertrauen',
     'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.':
       'Schritte erhalten kurzlebige Zugangsdaten für dieses Ziel, und kein Geheimnis wird gespeichert. Nach dem Hinzufügen zeigt die Seite der Verbindung, wie der Anbieter diesem Server vertraut.',
     '{setting} (optional)': '{setting} (optional)',
@@ -510,6 +526,10 @@ export const identityMessages = defineMessages({
     'Copy the setup': 'Copier la configuration',
     'Copy the script': 'Copier le script',
     'Copy the template': 'Copier le modèle',
+    'Accepted as {principal}': 'Accepté en tant que {principal}',
+    'The token was minted, and no provider checked it.':
+      'Le jeton a été émis, et aucun fournisseur ne l’a vérifié.',
+    'Needed trust': 'Confiance requise',
     'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.':
       'Les étapes reçoivent des identifiants de courte durée pour cette cible, et aucun secret n’est conservé. Une fois la connexion ajoutée, sa page montre comment amener le fournisseur à faire confiance à ce serveur.',
     '{setting} (optional)': '{setting} (facultatif)',

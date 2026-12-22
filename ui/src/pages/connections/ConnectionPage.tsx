@@ -23,6 +23,7 @@ import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
 import { isIdentityProvider } from '@/features/identities/settings';
+import { useRefreshIdentitySetups } from '@/features/identities/useIdentitySetup';
 import { isNotFoundQueryError } from '@/lib/queryErrors';
 import {
   KeyRound,
@@ -42,6 +43,7 @@ import {
 import { ConnectDialog, ProbeResults, ScopeList } from './ConnectDialog';
 import { ConnectionTools } from './ConnectionTools';
 import { IdentitySettings } from './IdentitySettings';
+import { IdentityTestResult } from './IdentityTestResult';
 import { MCPSettings } from './MCPSettings';
 import {
   ModelSettings,
@@ -49,6 +51,7 @@ import {
   modelReadFetch,
   useModelCatalog,
 } from './ModelSettings';
+import { identityTestFetch } from './identity';
 import { hasModelsUrl } from './model';
 import { OAuth2Settings } from './OAuth2Settings';
 import { RotateCredentialsDialog, StaticSettings } from './StaticMCP';
@@ -69,6 +72,7 @@ import {
 } from './shared';
 
 type ConnectionProbe = components['schemas']['ConnectionProbe'];
+type IdentityTest = components['schemas']['ConnectionIdentityTest'];
 
 /**
  * Shows one connection: its status and why, its account, services, and
@@ -180,6 +184,8 @@ function ConnectionView({
   const [testing, setTesting] = useState(false);
   const [fetching, setFetching] = useState(false);
   const [probes, setProbes] = useState<ConnectionProbe[] | null>(null);
+  const [identityTest, setIdentityTest] = useState<IdentityTest | null>(null);
+  const refreshSetups = useRefreshIdentitySetups();
   const [actionError, setActionError] = useState<string | null>(null);
   // Advances on each confirmed reconnect, which may sign in another account,
   // so the tools panel lists that account's tools.
@@ -243,28 +249,28 @@ function ConnectionView({
     try {
       const { data, error } = await client.POST('/connections/{name}/test', {
         params,
-        // A model connection's test reads its models, which can outlast
-        // the default timeout.
-        ...(isModel ? { fetch: modelReadFetch } : {}),
+        // A model connection's test reads its models, and an identity
+        // connection's trades a token, which can outlast the default timeout.
+        ...(isModel
+          ? { fetch: modelReadFetch }
+          : isIdentity
+            ? { fetch: identityTestFetch }
+            : {}),
       });
       if (error || !data) {
         throw new Error(error?.message || ts('The test failed.'));
       }
       // A model connection's one result is its read of the models, which
       // also saved the catalog; a static connection's is its listing of
-      // the tools, which may change its status; an identity connection's is
-      // its trade with the provider.
-      const unnamed = isModel
-        ? ts('Models')
-        : isIdentity
-          ? PROVIDER_LABELS[connection.provider]
-          : ts('MCP server');
+      // the tools, which may change its status.
+      const unnamed = isModel ? ts('Models') : ts('MCP server');
       setProbes(
         data.services.map((probe) => ({
           ...probe,
           service: probe.service || unnamed,
         }))
       );
+      setIdentityTest(data.identity ?? null);
       if (isModel) models.refresh();
     } catch (err) {
       setActionError(
@@ -277,6 +283,11 @@ function ConnectionView({
       if (isStatic) {
         setReconnects((count) => count + 1);
         onChanged();
+      }
+      // The first token of a server pins its issuer.
+      if (isIdentity) {
+        onChanged();
+        refreshSetups();
       }
     }
   }
@@ -406,7 +417,15 @@ function ConnectionView({
       {probes && (
         <section className="card-obsidian p-3 text-sm">
           <h2 className="mb-2 text-sm font-semibold">{ts('Test results')}</h2>
-          <ProbeResults probes={probes} />
+          {identityTest && probes[0] ? (
+            <IdentityTestResult
+              provider={connection.provider}
+              probe={probes[0]}
+              test={identityTest}
+            />
+          ) : (
+            <ProbeResults probes={probes} />
+          )}
         </section>
       )}
 

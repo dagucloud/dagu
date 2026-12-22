@@ -8,9 +8,22 @@ import {
   type components,
 } from '@/api/v1/schema';
 import type { IdentityTarget } from '@/features/identities/settings';
+import { fetchWithTimeout } from '@/lib/requestTimeout';
 
 type CreateConnectionRequest = components['schemas']['CreateConnectionRequest'];
 type IdentityField = components['schemas']['ConnectionIdentityField'];
+
+/**
+ * How long the page waits for the test of an identity connection: the
+ * server's longest, a Vault login of 30 seconds and a revocation of 10, and a
+ * little more, so the server's answer reaches the page.
+ */
+const IDENTITY_TEST_TIMEOUT_MS = (30 + 10 + 5) * 1000;
+
+/** The fetch of a request that tests an identity connection. */
+export function identityTestFetch(request: Request): Promise<Response> {
+  return fetchWithTimeout(request, undefined, IDENTITY_TEST_TIMEOUT_MS);
+}
 
 /** The identity wizard's settings, by the names the API gives them. */
 export type IdentityDraft = {
