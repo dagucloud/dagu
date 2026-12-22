@@ -432,6 +432,7 @@ func init() {
 		Script:           true,
 		Shell:            true,
 		Stdin:            true,
+		Identity:         true,
 		CommandContext: func(ctx context.Context, step ir.Step) cmnvalue.CommandContext {
 			shell := commandContextShell(ctx, step)
 			return cmnvalue.CommandContext{
