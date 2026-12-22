@@ -294,13 +294,13 @@ func mcpServerCLIs(step ir.Step) []string {
 // with.connection, including foreach bodies and handlers, that
 // chat.completion steps and the attempts of harness.run steps use as model
 // connections, each with its step's consumer, that the key identity of the
-// DAG and its steps names, that secrets of the connection provider name in
-// key, and that mail accounts and smtp name. The connections of mcp_servers
-// join them as declareMCPConnections states. Each connection is listed once,
-// with the consumers that name it,
-// the servers that steps name beside it, and the origins of the literal
-// http.request URLs that receive its token. The CLIs of the attempts that
-// name no connection and can take llm.connection go to
+// DAG and its steps names, that secrets name in options.identity, that
+// secrets of the connection provider name in key, and that mail accounts and
+// smtp name. The connections of mcp_servers join them as
+// declareMCPConnections states. Each connection is listed once, with the
+// consumers that name it, the servers that steps name beside it, and the
+// origins of the literal http.request URLs that receive its token. The CLIs
+// of the attempts that name no connection and can take llm.connection go to
 // DAG.InheritedConnections apart.
 // Names and servers must be literals, so that a run checks them before any
 // value is evaluated and building a DAG reads no connection record. A
@@ -321,7 +321,7 @@ func (s *dagBuildState) collectConnections() {
 		}
 		return i
 	}
-	// The parser of the key identity has checked its names.
+	// The parsers of the key identity and of the secrets have checked the names.
 	addIdentities := func(identities []ir.Identity) {
 		for _, identity := range identities {
 			if identity.Connection != "" {
@@ -329,7 +329,7 @@ func (s *dagBuildState) collectConnections() {
 			}
 		}
 	}
-	addIdentities(s.result.Identities)
+	addIdentities(s.result.SecretIdentities())
 	walkSteps(s.result, func(step ir.Step, path string) {
 		addIdentities(step.Identities)
 		// The llm parser has checked the names.

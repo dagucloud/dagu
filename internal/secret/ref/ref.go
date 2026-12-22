@@ -8,6 +8,10 @@ package ref
 // token. Its key is the connection's name.
 const ProviderConnection = "connection"
 
+// IdentityNone is the value of Ref.Identity that reads the secret with the
+// credentials of the Dagu process.
+const IdentityNone = "none"
+
 // Ref identifies a secret that is resolved at DAG execution time.
 type Ref struct {
 	// Name is the environment variable name to set.
@@ -20,4 +24,8 @@ type Ref struct {
 	Key string `json:"key,omitempty"`
 	// Options contains provider-specific configuration.
 	Options map[string]string `json:"options,omitempty"`
+	// Identity is the identity connection that reads the secret (Spec 116),
+	// or IdentityNone. Empty means the identity that the DAG has for Provider,
+	// if any.
+	Identity string `json:"identity,omitempty"`
 }
