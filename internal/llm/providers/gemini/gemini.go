@@ -97,6 +97,14 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 			return nil, err
 		}
 	}
+	if len(resp.Candidates) > 0 && len(resp.Candidates[0].Content.Parts) == 0 {
+		if err := blockedCandidateError(resp.Candidates[0].FinishReason); err != nil {
+			if resp.UsageMetadata != nil {
+				llm.RecordUsage(ctx, llm.UsageRecord{Provider: providerName, Model: req.Model, Usage: resp.UsageMetadata.llm()})
+			}
+			return nil, err
+		}
+	}
 
 	// Extract content and function calls from response
 	var content strings.Builder
@@ -518,6 +526,7 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 	var usage *llm.Usage
+	var answered bool
 
 	for scanner.Scan() {
 		select {
@@ -567,6 +576,7 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 		// Extract text content
 		if len(chunk.Candidates) > 0 {
 			candidate := chunk.Candidates[0]
+			answered = answered || len(candidate.Content.Parts) > 0
 			for _, part := range candidate.Content.Parts {
 				if part.Text != "" {
 					events <- llm.StreamEvent{Delta: part.Text}
@@ -575,7 +585,11 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 
 			// Check for completion
 			if candidate.FinishReason != "" && candidate.FinishReason != "UNSPECIFIED" {
-				events <- llm.StreamEvent{Done: true, Usage: usage, FinishReason: candidate.FinishReason}
+				event := llm.StreamEvent{Done: true, Usage: usage, FinishReason: candidate.FinishReason}
+				if !answered {
+					event.Error = blockedCandidateError(candidate.FinishReason)
+				}
+				events <- event
 				return
 			}
 		}
@@ -717,4 +731,14 @@ func (f *promptFeedback) blockError() error {
 		return nil
 	}
 	return llm.WrapError(providerName, fmt.Errorf("blocked: %s", f.BlockReason))
+}
+
+// blockedCandidateError returns an error for a finish reason that means a
+// safety or policy filter withheld the answer.
+func blockedCandidateError(finishReason string) error {
+	switch finishReason {
+	case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII":
+		return llm.WrapError(providerName, fmt.Errorf("blocked: %s", finishReason))
+	}
+	return nil
 }
