@@ -22,6 +22,8 @@ Implemented so far, with the switch on:
   [Key Rotation](#key-rotation), without the upload to Dagu Cloud.
 - [CLI](#cli) and [Identity API](#identity-api).
 - [Identity Connections](#identity-connections).
+- [Runs](#runs), for a run on the server's host. A run on a worker gets no
+  tokens yet.
 
 ## Scope
 
@@ -288,6 +290,43 @@ The subject follows the identity's scope. Each form is a prefix of the next:
   token, whatever the scope. So no part of a subject holds `:` or a wildcard
   of a trust policy.
 - Google Cloud accepts a subject of at most 127 bytes.
+
+#### Runs
+
+The server mints the tokens of a run. A step gets a token only of an identity
+that [is its own](#which-steps-get-it), and a secret only of one that the DAG
+names for its secrets.
+
+The DAG's file, name, and labels are those that the run recorded when it was
+admitted:
+
+- A retry keeps the subject after the file moved or changed its name. A run
+  that starts later gets the new path.
+- `working_dir` and the DAG's name change no path. A spec in a request, an
+  edited retry, and a draft are `inline`, whatever file has their name.
+- A child run takes the file of its own DAG. `root_dag` names the file of the
+  DAG that the root run recorded.
+- The DAG directory and the library may themselves be links. A file behind a
+  link below them has the path that Dagu recorded: with every link resolved
+  for a DAG that it found by name, and as given for one started by its path.
+- While namespaces are off, a `workspace` label that only the start of the
+  run gave gets no token.
+
+A run with an identity fails before it reads a secret or starts a step, and
+its error names the connection, the setting, or the limit, when:
+
+- a name is not an identity connection of the run's namespace, or connections
+  are off
+- the DAG or a step has two identities of one provider. Validation finds
+  those that do not depend on a connection's record
+- no issuer applies, or `identity.issuer` differs from the pinned one
+- the DAG or its namespace gets no token for a character in it
+- the subject for a `gcp` identity is over 127 bytes
+
+This check mints no token and pins no issuer.
+
+A [workflow test](101-workflow-tests.md) mints no token: it would act as the
+DAG.
 
 ### Issuer
 
