@@ -170,6 +170,10 @@ Text content is mode and validation dependent:
 | Preview validation succeeded. | `DAG spec is valid. Re-run with mode=apply to write it.` |
 | Apply validation succeeded and the DAG was written. | `DAG change applied.` |
 
+When the output has `warnings`, the text goes on with a blank line, the line
+`Warnings:`, and one line `- <message>` for each warning, since some clients
+show only the text.
+
 Structured output has this top-level envelope:
 
 ```json
@@ -210,6 +214,19 @@ Conditional fields:
 | `dag` | Validation succeeds and Dagu can return a normalized DAG model. |
 | `created` | `applied=true`. |
 | `updated` | `applied=true`. |
+| `warnings` | `valid=true` and the DAG has a warning, in preview and apply alike. |
+
+`warnings` is an array of objects, each with a `code` and a `message` string.
+A warning neither makes the DAG invalid nor stops an apply. A `message` is
+reported once.
+
+| `code` | Warning |
+| --- | --- |
+| `deprecated_syntax` | Deprecated syntax, as `dagu validate` reports it ([Spec 002](002-yaml-schema.md)). |
+| The reason of the notice, such as `unknown_step_id` | A value reference of the defect class ([Spec 003](003-value-resolution.md)). A runtime-only reference is not a warning. |
+| `warning` | Another warning that loading the DAG gives. |
+| `host`, `connection` | A problem that depends on the server, such as a command its host lacks or a connection that does not exist. |
+| `profile_scoped_schedule_requires_default` | Schedules that run only under a matching default profile. `profiles` is the sorted array of their profile names. |
 
 Implementations may add fields inside the structured output. Conformance tests
 must not require absence of additional fields.

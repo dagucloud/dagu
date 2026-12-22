@@ -1,0 +1,13 @@
+type: graph
+params:
+  - name: env
+    type: string
+steps:
+  - id: build
+    run: "true"
+    output: IMAGE
+  - id: test
+    run: echo "${build.output}"
+  - id: deploy
+    depends: build
+    run: echo "${params.evn}" "${biuld.output}"
