@@ -49,6 +49,7 @@ type Config struct {
 	Tunnel          TunnelConfig
 	License         LicenseConfig
 	Cloud           CloudConfig
+	Identity        IdentityConfig
 	Notices         []string
 	Warnings        []string
 	// Sources holds, by config key such as "coordinator.host", where Load
@@ -1154,6 +1155,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.validateLicense(); err != nil {
+		return err
+	}
+	if err := c.validateIdentity(); err != nil {
 		return err
 	}
 	if err := c.validateProc(); err != nil {
