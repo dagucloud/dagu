@@ -13,6 +13,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -151,12 +152,13 @@ func TestLLMProviderMissingKey(t *testing.T) {
 	unset := runtime.Env{Scope: cmnvalue.NewEnvScope(nil, false)}
 	inDAG := unset
 	inDAG.DAG = &ir.DAG{}
-	step := ir.Step{Name: "ask"}
-	dag := &ir.DAG{Steps: []ir.Step{step, {Name: "push", Secrets: []string{"GATEWAY_KEY"}}}}
-	withheld := runtime.Context{
-		DAG:      dag,
-		EnvScope: cmnvalue.NewEnvScope(nil, false).WithEntry("GATEWAY_KEY", "sk-withheld", cmnvalue.EnvSourceSecret),
-	}.StepContext(step)
+	// Only the step push lists the secret that the DAG declares.
+	unlisted := unset
+	unlisted.Step = ir.Step{Name: "ask"}
+	unlisted.DAG = &ir.DAG{
+		Secrets: []secretref.Ref{{Name: "GATEWAY_KEY", Ref: "gateway-key"}},
+		Steps:   []ir.Step{unlisted.Step, {Name: "push", Secrets: []string{"GATEWAY_KEY"}}},
+	}
 
 	for name, tc := range map[string]struct {
 		provider string
@@ -177,7 +179,7 @@ func TestLLMProviderMissingKey(t *testing.T) {
 		// Dagu process has no such variable.
 		"Unresolved": {"openai", "GATEWAY_KEY", envOf("${GATEWAY_KEY}"), "the variable GATEWAY_KEY is unset or empty"},
 		"InDAG":      {"openai", "GATEWAY_KEY", inDAG, "declare it under secrets in the DAG"},
-		"Withheld":   {"openai", "GATEWAY_KEY", runtime.Env{Context: withheld, Scope: withheld.EnvScope}, "this step does not get the secret GATEWAY_KEY"},
+		"Unlisted":   {"openai", "GATEWAY_KEY", unlisted, "this step does not get the secret GATEWAY_KEY"},
 		"KeyAsName":  {"openai", "sk-pasted-key", unset, "api_key_name must be the name of an environment variable"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -215,14 +217,14 @@ func TestLLMProviderKeylessServer(t *testing.T) {
 	}
 }
 
-// The provider's own endpoint always needs the key, also when base_url spells
-// it out. The canceled context keeps a request off the network.
+// The provider's own endpoint always needs the key, however base_url spells
+// it. The canceled context keeps a request off the network.
 func TestLLMProviderMissingKeyOfficialEndpoint(t *testing.T) {
 	t.Parallel()
 
 	ctx, cancel := context.WithCancel(runtime.WithEnv(t.Context(), runtime.Env{Scope: cmnvalue.NewEnvScope(nil, false)}))
 	cancel()
-	for _, baseURL := range []string{"", "https://api.openai.com/v1/"} {
+	for _, baseURL := range []string{"", "https://api.openai.com/v1/", "https://API.openai.com:443/v1"} {
 		provider, err := runtime.NewLLMProvider(ctx, &ir.LLMConfig{Provider: "openai", Model: "test-model", BaseURL: baseURL})
 		require.NoError(t, err)
 		_, err = provider.ChatStream(ctx, &llmpkg.ChatRequest{Model: "test-model"})

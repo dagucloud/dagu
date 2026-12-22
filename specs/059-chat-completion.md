@@ -49,10 +49,11 @@ and never takes the key from the environment of the Dagu process in its
 place. A model whose variable has no key fails before any request, and the
 next `with.model` entry is tried.
 
-A server that may need no key gets the request without a credential instead:
+A server that may need no key gets the request without a key instead:
 
 - any server of the provider `local`
-- a `base_url` other than the provider's own, when `api_key_name` is not set
+- a `base_url` on another host than the provider's own, when `api_key_name` is
+  not set
 
 A model on a [model connection](093-model-connections.md) reads no variable.
 
@@ -214,7 +215,7 @@ A model whose variable has no key fails with `no API key provided`. The error
 names the variable and says to declare it under `secrets` in the DAG, or, when
 the step does not get a declared secret ([Spec 103](103-step-secrets.md)), to
 add it to the secrets of the step. When a server that got a request without a
-credential answers 401, the step's error has the same text after the server's
+key answers 401, the step's error has the same text after the server's
 answer. The error never holds the value of a variable, nor an `api_key_name`
 that is not a variable name, since that can be a key written in the wrong
 place.

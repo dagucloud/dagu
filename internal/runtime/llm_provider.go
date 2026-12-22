@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,7 +17,7 @@ import (
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
+	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 )
 
 // NewLLMProvider builds an LLM provider from a resolved DAG or step LLM config.
@@ -24,8 +26,8 @@ import (
 //
 // A key variable without a key fails the provider's requests before they are
 // sent, with an error that names the variable. A server that may need no key
-// gets the request without one instead: the local provider, and a custom base
-// URL when the config names no key variable.
+// gets the request without one instead: the local provider, and a base URL on
+// another host than the provider's own when the config names no key variable.
 func NewLLMProvider(ctx context.Context, cfg *ir.LLMConfig) (llmpkg.Provider, error) {
 	providerType, err := llmpkg.ParseProviderType(cfg.Provider)
 	if err != nil {
@@ -58,11 +60,10 @@ func NewLLMProvider(ctx context.Context, cfg *ir.LLMConfig) (llmpkg.Provider, er
 	if baseURL == "" {
 		baseURL = defaultBaseURL
 	}
-	customServer := strings.TrimRight(baseURL, "/") != defaultBaseURL
 
 	clientCfg := llmClientConfig(apiKey, baseURL)
 	clientCfg.MissingKey = missingKey
-	clientCfg.KeyOptional = providerType == llmpkg.ProviderLocal || (customServer && cfg.APIKeyName == "")
+	clientCfg.KeyOptional = providerType == llmpkg.ProviderLocal || (cfg.APIKeyName == "" && !sameHost(baseURL, defaultBaseURL))
 	clientCfg.ProviderOrder = cfg.ProviderOrder
 	provider, err := llmpkg.NewProvider(providerType, clientCfg)
 	if err != nil {
@@ -119,6 +120,17 @@ func apiKeyName(cfg *ir.LLMConfig, providerType llmpkg.ProviderType) string {
 	return llmpkg.DefaultAPIKeyEnvVar(providerType)
 }
 
+// sameHost reports whether two URLs name the same host, whatever their port
+// and path.
+func sameHost(a, b string) bool {
+	first, err := url.Parse(a)
+	if err != nil {
+		return false
+	}
+	second, err := url.Parse(b)
+	return err == nil && strings.EqualFold(first.Hostname(), second.Hostname())
+}
+
 // ResolveAPIKey returns the model API key in the variable that ref names, as
 // NAME, $NAME, or ${NAME}, read from the current runtime env. When the variable
 // has no key, the error wraps llm.ErrNoAPIKey, names the variable, and says how
@@ -147,16 +159,14 @@ func missingKeyError(env Env, expr string) error {
 		// The text can be a key written in place of the name, so it is not shown.
 		return fmt.Errorf("%w: api_key_name must be the name of an environment variable, not a key", llmpkg.ErrNoAPIKey)
 	}
-	if env.Scope != nil {
-		_, held := env.Scope.Get(name)
-		if _, declared := runctx.WithWithheldSecrets(env.Scope).Get(name); declared && !held {
-			return fmt.Errorf("%w: this step does not get the secret %s; add it to the secrets of the step", llmpkg.ErrNoAPIKey, name)
-		}
-	}
 	// An interactive browser session has no DAG and reads the process's own
 	// variables.
 	if env.DAG == nil {
 		return fmt.Errorf("%w: the variable %s is unset or empty", llmpkg.ErrNoAPIKey, name)
+	}
+	declared := slices.ContainsFunc(env.DAG.Secrets, func(secret secretref.Ref) bool { return secret.Name == name })
+	if declared && !env.DAG.SecretScopeOf(env.Step).Allows(name) {
+		return fmt.Errorf("%w: this step does not get the secret %s; add it to the secrets of the step", llmpkg.ErrNoAPIKey, name)
 	}
 	return fmt.Errorf("%w: the variable %s is unset or empty for this step; "+
 		"a variable exported for the Dagu process does not reach a step by itself, so declare it under secrets in the DAG",
