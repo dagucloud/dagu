@@ -284,7 +284,7 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 		profile.closed(webStopped, nil, serviceStopTimeout)
 	}))
 	startBrowserReaper(signalCtx, ctx.Config.Paths.DataDir, runRepositoryOf(ctx.Persistence.DAGRunRepository, namespaces))
-	sweepAgentTurns(signalCtx, ctx.Config.Paths.DataDir)
+	sweepAgentTurns(ctx, agentTurnsWait)
 	serverOpts = append(serverOpts, serviceCtx.servedNamespaces(namespaces)...)
 	// The server is listed before its cache opens any store, so a delete
 	// never misses it.

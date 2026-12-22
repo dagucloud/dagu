@@ -137,7 +137,7 @@ An `agent.run` or `harness.run` chat step holds one conversation of its CLI.
 Dagu keeps the conversation with the root DAG-run, in the files that the
 CLI writes and a record of each turn. No file of it outlives its turn where
 the CLI wrote it. When the process of a turn or its host dies, the next
-start of Dagu on that host removes the files
+start of Dagu on that host, under the same host name, removes the files
 ([Files of a turn that died](#files-of-a-turn-that-died)).
 
 ```text
@@ -205,7 +205,8 @@ Rules:
 
 A turn whose process is killed, or whose host stops, cannot remove its
 files. Each host therefore records what a turn places before it places it,
-in `agent-turns/` of its data directory, which only its owner can use.
+in `agent-turns/` of its data directory, which only its owner can use. A
+`dagu test` case records it there too, not in its temporary directory.
 
 ```text
 entry on disk ─▶ files placed ─▶ CLI runs ─▶ files removed ─▶ entry removed
@@ -223,8 +224,8 @@ Rules:
   process of the CLI. It holds no prompt, reply, or content of a file. A
   turn that cannot write its entry fails before its CLI starts.
 - The process of a turn locks its entry until the turn ends. The operating
-  system releases the lock when the process dies, so an entry with no lock
-  belongs to a turn that died.
+  system releases the lock when the process dies, so an entry of the host
+  with no lock belongs to a turn that died.
 - `dagu server`, `dagu scheduler`, `dagu worker`, and `dagu start-all`
   remove what the entries of dead turns name as they start. So does each
   process that runs a DAG-run on the host, such as `dagu start`, and each
@@ -236,12 +237,27 @@ Rules:
   attempt, as `agent.run` on a model connection does, it takes that folder.
 - The removal does not touch the files of a turn that runs. It leaves an
   entry to a later start or turn while the CLI of the dead turn still runs,
-  or while a turn of the same conversation runs in the same folder.
+  or while a turn of the same conversation runs in any folder.
 - The removal follows no link. An entry whose folder a link replaced stays,
   and so does one whose files cannot be removed. Dagu logs a warning, and a
   later start or turn tries again.
-- Hosts can share a data directory. A host drops the entry of another host
-  only when it found the files of that entry.
+- Hosts can share a data directory. A host removes the files of its own
+  entries alone, by its host name: a free lock does not prove that a turn of
+  another host died, since some shared file systems keep a lock on one host.
+  It also keeps the files of a dead turn whose conversation has an entry of
+  another host.
+
+Limits:
+
+- The files and the entry of a host that never starts Dagu again under the
+  same host name stay. A container that is recreated with a new host name is
+  such a host. Give a container that keeps the folders of the CLI in a
+  volume a fixed host name. An operator can delete such an entry once its
+  files are gone.
+- A power loss right after a turn ended can undo the removal of its files
+  and not that of its entry. The files of a turn that died under a release
+  that kept no entries have none either. Only the next turn of the step on
+  that host removes such files.
 
 ### Steps that ask the person
 

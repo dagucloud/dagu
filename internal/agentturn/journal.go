@@ -35,9 +35,10 @@ import (
 //	              └─ the process or the host dies ─▶ Sweep ─▶ files, then entry removed
 //
 // The process of a turn holds the lock of its entry until the turn ends. The
-// operating system releases the lock when the process dies, so an entry
-// whose lock is free belongs to a dead turn, whatever the process ID, the
-// container, or the restart. Each change of the entries happens under the
+// operating system releases the lock when the process dies, so an entry of
+// this host whose lock is free belongs to a dead turn, whatever the process
+// ID or the restart. Some shared file systems keep a lock on one host, so a
+// free lock tells nothing about an entry of another host. Each change of the entries happens under the
 // lock of the journal, so no process takes an entry between its creation and
 // its lock, or between its release and its removal.
 
@@ -50,6 +51,10 @@ const (
 	turnDirMode     = 0o700
 	// lockInterval is how often a turn tries again to lock the journal.
 	lockInterval = 20 * time.Millisecond
+	// startTimeSlack is how far two readings of the start time of one process
+	// can differ in milliseconds: some containers derive it from a clock in
+	// seconds.
+	startTimeSlack = 2000
 	// endLockTimeout bounds how long the end of a turn waits for the lock
 	// of the journal. The next sweep drops an entry that stays.
 	endLockTimeout = 10 * time.Second
@@ -64,7 +69,8 @@ type Journal struct {
 	dir string
 }
 
-// NewJournal returns the journal in the data directory dataDir.
+// NewJournal returns the journal in the data directory dataDir, which is that
+// of the host and not of a test case.
 func NewJournal(dataDir string) Journal {
 	if dataDir == "" {
 		return Journal{}
@@ -82,8 +88,7 @@ type Turn struct {
 
 // entry is what a turn records before it places a file.
 type entry struct {
-	// Host is the host of the turn. Hosts can share a data directory and
-	// not the folders of the CLI.
+	// Host names the host of the turn for a person who reads the entry.
 	Host  string `json:"host"`
 	Files Files  `json:"files"`
 }
@@ -91,7 +96,8 @@ type entry struct {
 // cliProcess is the process of the CLI of a turn, which the entry holds after
 // the CLI started.
 type cliProcess struct {
-	PID       int   `json:"pid"`
+	PID int `json:"pid"`
+	// StartedAt is 0 when the host could not tell it.
 	StartedAt int64 `json:"startedAt"`
 }
 
@@ -106,7 +112,7 @@ func (j Journal) Begin(ctx context.Context, files Files) (*Turn, error) {
 	if err = fileutil.MkdirAll(turn.files.Dir, turnDirMode); err == nil {
 		// A turn that a sweep left alone, or one of a release with no
 		// journal, may have left files of the conversation.
-		_, err = turn.files.removeConversation()
+		err = turn.files.removeConversation()
 	}
 	if err != nil {
 		return nil, errors.Join(err, turn.End(ctx))
@@ -145,7 +151,7 @@ func (j Journal) record(ctx context.Context, files Files) (_ *Turn, err error) {
 	if err != nil {
 		return nil, err
 	}
-	path := filepath.Join(j.dir, files.key()+"-"+uuid.NewString()+entryExt)
+	path := filepath.Join(j.dir, files.key()+"-"+shortHash(host)+"-"+uuid.NewString()+entryExt)
 	lock, err := fileutil.TryLockFile(ctx, path, journalFileMode)
 	if err != nil {
 		return nil, err
@@ -159,11 +165,8 @@ func (j Journal) record(ctx context.Context, files Files) (_ *Turn, err error) {
 // Started records the process pid of the CLI, so that no sweep removes the
 // files while that process outlives the process of the turn.
 func (t *Turn) Started(pid int) error {
-	startedAt, ok := procutil.StartTime(pid)
-	if !ok {
-		// The process has ended.
-		return nil
-	}
+	// Without a start time, a live process with this ID counts as the CLI.
+	startedAt, _ := procutil.StartTime(pid)
 	data, err := json.Marshal(cliProcess{PID: pid, StartedAt: startedAt})
 	if err != nil {
 		return err
@@ -176,7 +179,7 @@ func (t *Turn) Started(pid int) error {
 // End removes the files of the turn, also after ctx ended. When some stay,
 // their entry stays for the next sweep of the journal.
 func (t *Turn) End(ctx context.Context) error {
-	if _, err := t.files.remove(); err != nil {
+	if err := t.files.remove(); err != nil {
 		return errors.Join(err, t.lock.Unlock())
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endLockTimeout)
@@ -189,10 +192,11 @@ func (t *Turn) End(ctx context.Context) error {
 	return drop(t.path, t.lock)
 }
 
-// Sweep removes the files that dead turns left on this host. It does nothing
-// while another process sweeps the journal. The files of a live turn, and of
-// a turn whose CLI still runs, stay.
-func (j Journal) Sweep(ctx context.Context) error {
+// Sweep removes the files that dead turns left on this host. The files of a
+// live turn, and of a turn whose CLI still runs, stay. While another process
+// holds the lock of the journal, Sweep waits for up to wait, and does nothing
+// when wait is 0.
+func (j Journal) Sweep(ctx context.Context, wait time.Duration) error {
 	if j.dir == "" {
 		return nil
 	}
@@ -200,14 +204,16 @@ func (j Journal) Sweep(ctx context.Context) error {
 	if err != nil || len(names) == 0 {
 		return err
 	}
-	lock, err := fileutil.TryLockFile(ctx, filepath.Join(j.dir, journalLockFile), journalFileMode)
-	if errors.Is(err, fileutil.ErrLocked) {
+	lockCtx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	unlock, err := j.lock(lockCtx)
+	if wait == 0 && errors.Is(err, context.DeadlineExceeded) {
 		return nil
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("lock the journal of the turns: %w", err)
 	}
-	defer func() { _ = lock.Unlock() }()
+	defer unlock()
 	return j.sweep(ctx)
 }
 
@@ -248,20 +254,30 @@ func (j Journal) entries() ([]string, error) {
 	return names, nil
 }
 
-// sweep removes the files and the entry of each dead turn. The caller holds
-// the lock of the journal.
+// sweep removes the files and the entry of each dead turn of this host. The
+// caller holds the lock of the journal.
 func (j Journal) sweep(ctx context.Context) error {
 	names, err := j.entries()
+	if err != nil {
+		return err
+	}
+	host, err := os.Hostname()
 	if err != nil {
 		return err
 	}
 	var errs []error
 	live, dead := map[string]bool{}, map[string]*fileutil.FileLock{}
 	for _, name := range names {
+		key, rest, _ := strings.Cut(name, "-")
+		if !strings.HasPrefix(rest, shortHash(host)+"-") {
+			// The turn of another host may run.
+			live[key] = true
+			continue
+		}
 		lock, err := fileutil.TryLockFile(ctx, filepath.Join(j.dir, name), journalFileMode)
 		switch {
 		case errors.Is(err, fileutil.ErrLocked):
-			live[entryKey(name)] = true
+			live[key] = true
 		case err != nil:
 			errs = append(errs, err)
 		default:
@@ -269,9 +285,8 @@ func (j Journal) sweep(ctx context.Context) error {
 		}
 	}
 	for name, lock := range dead {
-		// A live turn of the same conversation in the same folder has files
-		// of the same names.
-		if live[entryKey(name)] {
+		// A live turn of the same conversation has files of the same names.
+		if key, _, _ := strings.Cut(name, "-"); live[key] {
 			errs = append(errs, lock.Unlock())
 			continue
 		}
@@ -286,7 +301,7 @@ func (j Journal) sweep(ctx context.Context) error {
 }
 
 // removeDead removes the files of the dead turn whose entry lock holds, and
-// reports whether the entry has served its purpose.
+// returns false while the CLI of the turn still runs.
 func removeDead(lock *fileutil.FileLock) (bool, error) {
 	data, err := lock.Contents()
 	if err != nil {
@@ -299,21 +314,11 @@ func removeDead(lock *fileutil.FileLock) (bool, error) {
 		// before the turn placed a file.
 		return true, nil
 	}
-	host, err := os.Hostname()
-	if err != nil {
-		return false, err
-	}
 	var cli cliProcess
-	if e.Host == host && json.Unmarshal([]byte(rest), &cli) == nil && cli.alive() {
+	if json.Unmarshal([]byte(rest), &cli) == nil && cli.alive() {
 		return false, nil
 	}
-	found, err := e.Files.remove()
-	if err != nil {
-		return false, err
-	}
-	// Another host that shares the data directory may hold the files in
-	// folders that this host does not see.
-	return found || e.Host == host, nil
+	return true, e.Files.remove()
 }
 
 // alive reports whether p still runs.
@@ -321,8 +326,8 @@ func (p cliProcess) alive() bool {
 	if !procutil.IsAlive(p.PID) {
 		return false
 	}
-	matched, _, ok := procutil.MatchesStartTime(p.PID, p.StartedAt)
-	return !ok || matched
+	startedAt, ok := procutil.StartTime(p.PID)
+	return !ok || p.StartedAt == 0 || max(startedAt-p.StartedAt, p.StartedAt-startedAt) <= startTimeSlack
 }
 
 // drop releases the lock of the entry at path and removes the entry. Windows
@@ -331,15 +336,18 @@ func drop(path string, lock *fileutil.FileLock) error {
 	return errors.Join(lock.Unlock(), fileutil.Remove(path))
 }
 
-// key returns the start of the name of an entry of f, which entries of the
-// same conversation in the same folder share.
+// key returns the start of the name of an entry of f, which every entry of
+// the same conversation shares. The files and the state of a conversation
+// have the names of its ID in whatever folder a turn runs.
 func (f Files) key() string {
-	sum := sha256.Sum256([]byte(f.CLI + "\x00" + f.Dir + "\x00" + f.Conversation))
-	return hex.EncodeToString(sum[:16])
+	if f.Conversation == "" {
+		return shortHash(f.CLI + "\x00" + f.Dir)
+	}
+	return shortHash(f.CLI + "\x00" + f.Conversation)
 }
 
-// entryKey returns Files.key of the entry called name.
-func entryKey(name string) string {
-	key, _, _ := strings.Cut(name, "-")
-	return key
+// shortHash returns a hash of text as a part of the name of an entry.
+func shortHash(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:16])
 }

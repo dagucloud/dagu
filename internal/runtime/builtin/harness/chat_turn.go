@@ -268,7 +268,7 @@ func (t *chatTurn) place(ctx context.Context, env []string, workDir string, file
 	if err != nil {
 		return "", fmt.Errorf("chat: place the conversation: %w", err)
 	}
-	if t.placed, err = agentturn.NewJournal(config.GetConfig(ctx).Paths.DataDir).Begin(ctx, agentturn.Files{
+	if t.placed, err = agentturn.NewJournal(config.GetConfig(ctx).Paths.HostDataDir()).Begin(ctx, agentturn.Files{
 		CLI: t.cli, Conversation: t.turn.ID, Dir: placement.Dir, StateDir: placement.StateDir,
 		AttemptDir: files.holding(placement.Dir),
 	}); err != nil {

@@ -153,7 +153,7 @@ func claudeTurn(t *testing.T, config string) turnProcess {
 
 func sweep(t *testing.T, dataDir string) {
 	t.Helper()
-	require.NoError(t, agentturn.NewJournal(dataDir).Sweep(t.Context()))
+	require.NoError(t, agentturn.NewJournal(dataDir).Sweep(t.Context(), 0))
 }
 
 // entries returns the paths of the entries of the journal in dataDir.
@@ -228,6 +228,8 @@ func TestSweepAttemptDir(t *testing.T) {
 	mine := filepath.Join(tmp, "dagu-codex-2", "sessions", "keep.jsonl")
 	require.NoError(t, writeFile(mine))
 	turn.start(t)()
+	// The agent can leave a folder that its owner cannot write.
+	require.NoError(t, os.Chmod(filepath.Dir(turn.Placed[0]), 0o500))
 
 	sweep(t, turn.DataDir)
 	assert.NoDirExists(t, attempt)
@@ -247,7 +249,7 @@ func TestSweepLinkedFolder(t *testing.T) {
 		t.Skip("this host makes no links: ", err)
 	}
 
-	require.Error(t, agentturn.NewJournal(turn.DataDir).Sweep(t.Context()))
+	require.Error(t, agentturn.NewJournal(turn.DataDir).Sweep(t.Context(), 0))
 	assert.FileExists(t, filepath.Join(outside, session+".jsonl"))
 
 	require.NoError(t, os.Remove(turn.Files.Dir))
@@ -257,54 +259,61 @@ func TestSweepLinkedFolder(t *testing.T) {
 	assert.Empty(t, entries(t, turn.DataDir))
 }
 
-// The files of a dead turn stay while its CLI still runs. They then go with
-// no file of a live turn of the same conversation, which has the same names.
+// The files of a dead turn stay while its CLI still runs. A live turn of the
+// same conversation in another working directory shares the session state, so
+// a sweep then leaves the dead turn until the live one ends.
 func TestSweepRunningCLI(t *testing.T) {
 	t.Parallel()
 	cli, _, killCLI := startSelf(t, idleEnv+"=1")
-	turn := claudeTurn(t, t.TempDir())
+	config := t.TempDir()
+	turn := claudeTurn(t, config)
 	turn.CLI = cli.Process.Pid
 	turn.start(t)()
 
 	sweep(t, turn.DataDir)
 	assert.FileExists(t, turn.Placed[0], "the CLI runs")
 
-	live, err := agentturn.NewJournal(turn.DataDir).Begin(t.Context(), turn.Files)
+	files := turn.Files
+	files.Dir = filepath.Join(config, "projects", "-elsewhere")
+	live, err := agentturn.NewJournal(turn.DataDir).Begin(t.Context(), files)
 	require.NoError(t, err)
-	assert.NoFileExists(t, turn.Placed[0], "a turn starts with no file of the conversation")
-	require.NoError(t, writeFile(turn.Placed[0]))
+	state := filepath.Join(config, "file-history", session, "x")
+	require.NoError(t, writeFile(state))
 	killCLI()
 	sweep(t, turn.DataDir)
-	assert.FileExists(t, turn.Placed[0], "the turn runs")
+	assert.FileExists(t, state, "the turn runs")
 
 	require.NoError(t, live.End(t.Context()))
-	assert.NoFileExists(t, turn.Placed[0])
+	assert.NoFileExists(t, state)
 	sweep(t, turn.DataDir)
+	assert.NoFileExists(t, turn.Placed[0])
 	assert.Empty(t, entries(t, turn.DataDir))
 }
 
-// Hosts that share a data directory may not share the folders of the CLI:
-// only a host that sees the files of a dead turn drops its entry.
+// A free lock does not prove that a turn of another host died, since a
+// shared file system can keep locks on one host. A sweep leaves the files of
+// that turn, also when a dead turn of this host had the same conversation.
 func TestSweepOtherHost(t *testing.T) {
 	t.Parallel()
 	turn := claudeTurn(t, t.TempDir())
 	turn.start(t)()
 	paths := entries(t, turn.DataDir)
 	require.Len(t, paths, 1)
-	host, err := os.Hostname()
-	require.NoError(t, err)
-	data, err := os.ReadFile(paths[0])
-	require.NoError(t, err)
-	moved := strings.Replace(string(data), fmt.Sprintf("%q", host), `"other-host"`, 1)
-	require.NotEqual(t, string(data), moved)
-	require.NoError(t, os.WriteFile(paths[0], []byte(moved), 0o600))
+	// The second part of the name tells the host.
+	parts := strings.SplitN(filepath.Base(paths[0]), "-", 3)
+	parts[1] = strings.Repeat("0", len(parts[1]))
+	foreign := filepath.Join(filepath.Dir(paths[0]), strings.Join(parts, "-"))
+	require.NoError(t, os.Rename(paths[0], foreign))
 
-	config := turn.Files.StateDir
-	require.NoError(t, os.Rename(config, config+"-away"))
 	sweep(t, turn.DataDir)
-	assert.Equal(t, paths, entries(t, turn.DataDir))
+	assert.FileExists(t, turn.Placed[0])
+	assert.Equal(t, []string{foreign}, entries(t, turn.DataDir))
 
-	require.NoError(t, os.Rename(config+"-away", config))
+	turn.start(t)()
+	sweep(t, turn.DataDir)
+	assert.FileExists(t, turn.Placed[0])
+
+	require.NoError(t, os.Remove(foreign))
 	sweep(t, turn.DataDir)
 	assert.NoFileExists(t, turn.Placed[0])
 	assert.Empty(t, entries(t, turn.DataDir))

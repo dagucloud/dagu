@@ -615,7 +615,7 @@ func TestCasePaths(t *testing.T) {
 	// paths it names are moved.
 	kept := []string{
 		"DAGsDir", "NamespacesDir", "AltDAGsDir", "BaseConfig", "CalendarsDir", "A2ADir", "WikiDir", "WikiDirLegacy",
-		"Executable", "ToolsDir", "ConfigFileUsed", "ConfigFilesUsed", "DefaultConfigFile", "AdminConfigFile", "Explicit",
+		"Executable", "ToolsDir", "ConfigFileUsed", "ConfigFilesUsed", "DefaultConfigFile", "AdminConfigFile", "HostDir", "Explicit",
 	}
 
 	configured := filepath.Join(t.TempDir(), "configured")
@@ -654,6 +654,9 @@ func TestCasePaths(t *testing.T) {
 		assert.True(t, err == nil && !strings.HasPrefix(rel, ".."),
 			"PathsConfig.%s is %s, neither moved into the case directory nor kept", name, path)
 	}
+
+	host := config.PathsConfig{DataDir: configured}
+	assert.Equal(t, configured, casePaths(host, dir).HostDataDir(), "what a case leaves on the host is recorded outside the case directory")
 }
 
 // The run reaches its waiting checkpoint as a real run does: handler_on.wait

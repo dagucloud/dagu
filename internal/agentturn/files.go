@@ -112,64 +112,70 @@ func openRoot(dir string) (*os.Root, error) {
 	return os.OpenRoot(dir)
 }
 
-// remove removes what f names and reports whether it found any of it.
-func (f Files) remove() (bool, error) {
+// remove removes what f names.
+func (f Files) remove() error {
 	if f.AttemptDir != "" {
 		return f.removeAttemptDir()
 	}
-	found, err := f.removeConversation()
-	if err == nil {
-		f.removeMadeFolders()
+	if err := f.removeConversation(); err != nil {
+		return err
 	}
-	return found, err
+	f.removeMadeFolders()
+	return nil
 }
 
-// removeAttemptDir removes the private folder of the attempt.
-func (f Files) removeAttemptDir() (bool, error) {
+// removeAttemptDir removes the private folder of the attempt, also when a
+// process left a folder in it that its owner cannot write or read.
+func (f Files) removeAttemptDir() error {
 	root, err := openRoot(filepath.Dir(f.AttemptDir))
 	if root == nil {
-		return false, err
+		return err
 	}
 	defer func() { _ = root.Close() }()
 	name := filepath.Base(f.AttemptDir)
-	if _, err := root.Lstat(name); errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+	if fileutil.RemoveAllInRoot(root, name) == nil {
+		return nil
 	}
+	// WalkDir passes each folder to the func before it reads the folder.
+	_ = fs.WalkDir(root.FS(), name, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.IsDir() {
+			_ = root.Chmod(filepath.FromSlash(path), turnDirMode)
+		}
+		return nil
+	})
 	if err := fileutil.RemoveAllInRoot(root, name); err != nil {
-		return true, fmt.Errorf("the folder of the attempt was not removed: %w", err)
+		return fmt.Errorf("the folder of the attempt was not removed: %w", err)
 	}
-	return true, nil
+	return nil
 }
 
 // removeConversation removes the files of the conversation and the session
-// state that no turn keeps, and reports whether it found any.
-func (f Files) removeConversation() (bool, error) {
+// state that no turn keeps.
+func (f Files) removeConversation() error {
 	if f.Conversation == "" {
 		// The CLI chooses the ID, so no file names one before the CLI ran,
 		// and a turn that learned none holds no file that Dagu can tell.
-		return false, nil
+		return nil
 	}
 	cli, ok := agentcli.Lookup(f.CLI)
 	if !ok || cli.Conversation == nil {
-		return false, fmt.Errorf("the CLI %q of the turn holds no conversation", f.CLI)
+		return fmt.Errorf("the CLI %q of the turn holds no conversation", f.CLI)
 	}
-	foundFiles, filesErr := f.removeFiles(cli.Conversation)
-	foundState, stateErr := f.removeState(cli.Conversation)
-	return foundFiles || foundState, errors.Join(filesErr, stateErr)
+	return errors.Join(f.removeFiles(cli.Conversation), f.removeState(cli.Conversation))
 }
 
 // removeFiles removes the files of the conversation from Dir, and each
 // folder that they leave empty. It never follows a link: the adapter lists
 // regular files alone.
-func (f Files) removeFiles(adapter *agentcli.Conversation) (bool, error) {
+func (f Files) removeFiles(adapter *agentcli.Conversation) error {
 	root, err := openRoot(f.Dir)
 	if root == nil {
-		return false, err
+		return err
 	}
 	defer func() { _ = root.Close() }()
 	names, err := adapter.Files(root.FS(), f.Conversation)
 	if err != nil {
-		return false, fmt.Errorf("list the files of the conversation in %s: %w", f.Dir, err)
+		return fmt.Errorf("list the files of the conversation in %s: %w", f.Dir, err)
 	}
 	var errs []error
 	folders := map[string]bool{}
@@ -189,24 +195,23 @@ func (f Files) removeFiles(adapter *agentcli.Conversation) (bool, error) {
 		_ = fileutil.RemoveInRoot(root, filepath.FromSlash(dir))
 	}
 	if len(errs) > 0 {
-		return true, fmt.Errorf("the files of the conversation in %s were not all removed: %w", f.Dir, errors.Join(errs...))
+		return fmt.Errorf("the files of the conversation in %s were not all removed: %w", f.Dir, errors.Join(errs...))
 	}
-	return len(names) > 0, nil
+	return nil
 }
 
 // removeState removes the folders of the session state that no turn keeps.
 // It never follows a link: a link in place of a folder is removed, not the
 // folder that it names.
-func (f Files) removeState(adapter *agentcli.Conversation) (bool, error) {
+func (f Files) removeState(adapter *agentcli.Conversation) error {
 	if adapter.Discard == nil || f.StateDir == "" {
-		return false, nil
+		return nil
 	}
 	root, err := openRoot(f.StateDir)
 	if root == nil {
-		return false, err
+		return err
 	}
 	defer func() { _ = root.Close() }()
-	found := false
 	var errs []error
 	for _, dir := range adapter.Discard(f.Conversation) {
 		dir = filepath.FromSlash(dir)
@@ -220,18 +225,14 @@ func (f Files) removeState(adapter *agentcli.Conversation) (bool, error) {
 		if linked {
 			continue
 		}
-		if _, err := root.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		found = true
 		if err := fileutil.RemoveAllInRoot(root, dir); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	if len(errs) > 0 {
-		return found, fmt.Errorf("the session state in %s was not all removed: %w", f.StateDir, errors.Join(errs...))
+		return fmt.Errorf("the session state in %s was not all removed: %w", f.StateDir, errors.Join(errs...))
 	}
-	return found, nil
+	return nil
 }
 
 // removeMadeFolders removes the folders that the turn made for its files,

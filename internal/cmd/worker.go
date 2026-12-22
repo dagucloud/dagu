@@ -115,6 +115,9 @@ func runWorker(ctx *Context, _ []string) error {
 	}
 	signalCtx, stop := notifyShutdownContext(ctx.Context, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	// Joining the cluster can fail or wait, and the files of a dead turn
+	// must go all the same.
+	sweepAgentTurns(ctx, agentTurnsWait)
 
 	workerID := ctx.Config.Worker.ID
 	// Default to hostname@PID if not configured
@@ -192,7 +195,6 @@ func runWorker(ctx *Context, _ []string) error {
 	// Run status lives with the coordinator, so the worker closes waiting
 	// browsers by deadline and owner liveness only.
 	startBrowserReaper(ctx, ctx.Config.Paths.DataDir, nil)
-	sweepAgentTurns(ctx, ctx.Config.Paths.DataDir)
 
 	// Start the worker in a goroutine to allow for graceful shutdown. It gets
 	// the parent context because canceling it would cancel running tasks
