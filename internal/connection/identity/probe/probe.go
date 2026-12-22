@@ -99,6 +99,12 @@ func (p Prober) Test(ctx context.Context, req Request) (*Result, error) {
 		result.Notes = append(result.Notes,
 			"Dagu does not trade this token, since only the relying party can say whether it accepts it.")
 	}
+	if token.Target.Provider == ir.IdentityProviderGCP {
+		if err := identity.CheckGoogleSubject(token.Subject); err != nil {
+			result.Failure = err.Error()
+			return result, nil
+		}
+	}
 
 	principal, notes, err := p.trade(ctx, token)
 	result.Principal = principal
@@ -120,9 +126,6 @@ func (p Prober) trade(ctx context.Context, token *identity.Token) (principal str
 	case ir.IdentityProviderAWS:
 		principal, err = p.Clouds.AWS(ctx, exchange.AWSTarget{RoleARN: target.AWS.RoleARN, Region: target.AWS.Region}, token.Value)
 	case ir.IdentityProviderGCP:
-		if err := identity.CheckGoogleSubject(token.Subject); err != nil {
-			return "", nil, err
-		}
 		principal, err = p.Clouds.GCP(ctx, exchange.GCPTarget{
 			PoolProvider: target.GCP.PoolProvider, ServiceAccount: target.GCP.ServiceAccount,
 		}, token.Value)
@@ -161,7 +164,9 @@ func tradeVault(ctx context.Context, target *ir.VaultIdentity, token string) (pr
 // new, or returns "" when that cannot be the cause. After a leaked key was
 // replaced, every token fails at a verifier that does not have the new one.
 func (p Prober) newKeyNote(ctx context.Context, err error) string {
-	if _, unanswered := errors.AsType[*url.Error](err); unanswered {
+	_, failed := errors.AsType[*url.Error](err)
+	if failed || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		// The provider did not answer.
 		return ""
 	}
 	keys, err := p.Keys.Keys(ctx)

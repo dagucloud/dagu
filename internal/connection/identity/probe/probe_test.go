@@ -4,6 +4,7 @@
 package probe_test
 
 import (
+	"context"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -265,6 +266,20 @@ func TestTestUnreachable(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, result.Failure, "127.0.0.1:1")
 	assert.NotContains(t, strings.Join(result.Notes, "\n"), rotateNow)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	hung := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		// The request ends only once its body was read.
+		_, _ = io.Copy(io.Discard, r.Body)
+		cancel()
+		<-r.Context().Done()
+	}))
+	defer hung.Close()
+	prober.Clouds.Endpoints.AWSSTS = hung.URL
+	result, err = prober.Test(ctx, probe.Request{Target: awsTarget(), Name: "aws"})
+	require.NoError(t, err)
+	assert.Contains(t, result.Failure, "context canceled")
+	assert.NotContains(t, strings.Join(result.Notes, "\n"), rotateNow)
 }
 
 // Google would refuse a longer sub without naming its limit.
@@ -277,6 +292,7 @@ func TestTestLongGoogleSubject(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Contains(t, result.Failure, "more than the 127 that Google Cloud accepts")
+	assert.NotContains(t, strings.Join(result.Notes, "\n"), rotateNow)
 	assert.Empty(t, fake.requests)
 }
 
