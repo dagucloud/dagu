@@ -141,8 +141,8 @@ func checkAWSTrust(trust Trust) error {
 	if err != nil {
 		return fmt.Errorf("issuer: %w", err)
 	}
-	if issuer.Port() != "" {
-		return fmt.Errorf("issuer %q: AWS accepts no issuer with a port", trust.Issuer)
+	if strings.ContainsAny(issuer.Host, ":[") {
+		return fmt.Errorf("issuer %q: AWS accepts no issuer with a port or an IPv6 address", trust.Issuer)
 	}
 	// The issuer is part of the principal's ARN, in which IAM reads a wildcard.
 	if strings.Contains(trust.Issuer, "*") {

@@ -320,7 +320,7 @@ when:
 - the issuer or the address of Vault is not an `https` URL, has user
   information, a query, or a fragment, or holds a character that a URI does
   not take unescaped in its host or path
-- the issuer ends with `/`, or, for AWS, has a port or a `*`
+- the issuer ends with `/`, or, for AWS, has a port, an IPv6 address, or a `*`
 - the mount or the namespace of Vault has a segment of dots alone, which
   would lead to another path
 - the `sub` is not one that Dagu signs

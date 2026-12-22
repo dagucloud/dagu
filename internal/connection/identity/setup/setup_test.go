@@ -466,6 +466,8 @@ func TestUnusableTrust(t *testing.T) {
 		{"NoSubject", cloudIssuer, "", awsAudience, awsRole, "sub"},
 		{"NoAudience", cloudIssuer, dagSubject, "", awsRole, "audience"},
 		{"AWSIssuerPort", ownIssuer, dagSubject, awsAudience, awsRole, "port"},
+		{"AWSIssuerEmptyPort", "https://dagu.example.com:", dagSubject, awsAudience, awsRole, "port"},
+		{"AWSIssuerIPv6", "https://[2001:db8::1]/oidc", dagSubject, awsAudience, awsRole, "IPv6"},
 		{"AWSIssuerWildcard", cloudIssuer + "/*", dagSubject, awsAudience, awsRole, "wildcard"},
 		{"AWSFileAudience", cloudIssuer, dagSubject, "file:///etc/hosts", awsRole, "file"},
 		{"GCPLongSubject", ownIssuer, dagSubject + long, gcpAudience, gcpProvider, "at most 127"},
