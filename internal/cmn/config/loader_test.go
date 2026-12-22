@@ -1634,14 +1634,30 @@ func TestLoad_IdentityIssuer(t *testing.T) {
 func TestLoad_IssuerURLsForEveryService(t *testing.T) {
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	require.NoError(t, os.WriteFile(configFile, []byte(`
-public_url: https://dagu.example.com/ops/
+public_url: https://dagu.example.com/ops
 license:
   cloud_url: https://console.example.com
 `), 0600))
 	for service := range serviceRequirements {
 		cfg := testLoad(t, WithConfigFile(configFile), WithService(service))
-		assert.Equal(t, "https://dagu.example.com/ops", cfg.Server.PublicURL, "service %v", service)
-		assert.Equal(t, "https://console.example.com", cfg.License.CloudURL, "service %v", service)
+		assert.Equal(t, "https://dagu.example.com/ops", cfg.Identity.PublicURL, "service %v", service)
+		assert.Equal(t, "https://console.example.com", cfg.Identity.CloudURL, "service %v", service)
+	}
+}
+
+// A service that serves no link and holds no license starts with URLs that it
+// does not use, also when no issuer can follow from them.
+func TestLoad_UnusedIssuerURLs(t *testing.T) {
+	for content, services := range map[string][]Service{
+		"public_url: dagu.example.com\n":                      {ServiceWorker, ServiceCoordinator, ServiceAgent},
+		"license:\n  cloud_url: http://console.example.com\n": {ServiceScheduler, ServiceWorker, ServiceCoordinator},
+	} {
+		configFile := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(configFile, []byte("experimental_workload_identity: true\n"+content), 0600))
+		for _, service := range services {
+			assert.NoError(t, testLoadWithError(t, WithConfigFile(configFile), WithService(service)), "service %v: %s", service, content)
+		}
+		assert.Error(t, testLoadWithError(t, WithConfigFile(configFile), WithService(ServiceServer)), content)
 	}
 }
 

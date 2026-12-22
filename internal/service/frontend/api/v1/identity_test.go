@@ -21,7 +21,7 @@ import (
 
 func withIdentity(cfg *config.Config) {
 	cfg.WorkloadIdentityEnabled = true
-	cfg.Server.PublicURL = "https://dagu.example.com/ops"
+	cfg.Identity.PublicURL = "https://dagu.example.com/ops"
 }
 
 // createIdentityKeys creates the server's key set, as the first token does in
@@ -126,7 +126,7 @@ func TestIdentityDocuments(t *testing.T) {
 func TestIdentityOff(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
-		cfg.Server.PublicURL = "https://dagu.example.com"
+		cfg.Identity.PublicURL = "https://dagu.example.com"
 	}))
 	client := server.Client()
 	client.Get("/oidc/.well-known/openid-configuration").ExpectStatus(http.StatusNotFound).Send(t)
