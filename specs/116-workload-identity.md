@@ -322,7 +322,9 @@ A server has one issuer, which every trust policy names.
 - A pinned issuer stays: a license or a `public_url` that is added, changed,
   or removed later does not move it. Only an explicit command replaces it.
 - When `identity.issuer` differs from the pinned issuer, every mint fails
-  with an error that names both, and the pin stays.
+  with an error that names both, and the pin stays. So it does when
+  `identity.issuer` gives no issuer, such as `server` without a `public_url`.
+  The error then names the setting to correct.
 - When several processes pin at once, all use the first issuer stored.
 
 #### Documents

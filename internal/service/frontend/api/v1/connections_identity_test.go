@@ -68,17 +68,18 @@ func (f *fakeSTS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // newProbedFixture is newIdentityFixture whose tests of a connection trade with
 // sts, as the server that setting, an identity.issuer, configures.
-func newProbedFixture(t *testing.T, sts *fakeSTS, setting string) *connectionsFixture {
+func newProbedFixture(t *testing.T, sts *fakeSTS, setting string) (*connectionsFixture, *probe.Prober) {
 	t.Helper()
 	server := httptest.NewServer(sts)
 	t.Cleanup(server.Close)
-	f := newIdentityFixture(t, apiv1.WithIdentityProber(&probe.Prober{
+	prober := &probe.Prober{
 		Keys:   &identitytest.KeyStore{},
 		Server: identity.Server{ID: identityServerID, IssuerSetting: setting},
 		Clouds: exchange.Client{Endpoints: exchange.Endpoints{AWSSTS: server.URL}},
-	}))
+	}
+	f := newIdentityFixture(t, apiv1.WithIdentityProber(prober))
 	f.cfg.Server.Permissions = map[config.Permission]bool{config.PermissionRunDAGs: true}
-	return f
+	return f, prober
 }
 
 // test tests the connection target in the workspace ws.
@@ -351,7 +352,7 @@ func TestIdentityProvidersSwitchedOff(t *testing.T) {
 func TestTestIdentityConnection(t *testing.T) {
 	t.Parallel()
 	sts := &fakeSTS{}
-	f := newProbedFixture(t, sts, identityIssuer)
+	f, _ := newProbedFixture(t, sts, identityIssuer)
 	body := &apigen.CreateConnectionRequest{
 		Name: "target", Provider: new(apigen.CreateConnectionRequestProviderAws), Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN)},
 	}
@@ -394,7 +395,7 @@ func TestTestIdentityConnection(t *testing.T) {
 // name the default namespace.
 func TestTestGlobalIdentityConnection(t *testing.T) {
 	t.Parallel()
-	f := newProbedFixture(t, &fakeSTS{}, identityIssuer)
+	f, _ := newProbedFixture(t, &fakeSTS{}, identityIssuer)
 	resp, err := f.api.CreateConnection(f.admin(), apigen.CreateConnectionRequestObject{
 		Params: apigen.CreateConnectionParams{Workspace: new("global")},
 		Body: &apigen.CreateConnectionRequest{
@@ -415,7 +416,7 @@ func TestTestGlobalIdentityConnection(t *testing.T) {
 func TestTestIdentityConnectionRefused(t *testing.T) {
 	t.Parallel()
 	sts := &fakeSTS{}
-	f := newProbedFixture(t, sts, identity.IssuerServer)
+	f, prober := newProbedFixture(t, sts, identity.IssuerServer)
 	_, err := f.createIn(opsManager(), &apigen.CreateConnectionRequest{
 		Name: "target", Provider: new(apigen.CreateConnectionRequestProviderAws), Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN)},
 	})
@@ -423,6 +424,12 @@ func TestTestIdentityConnectionRefused(t *testing.T) {
 	_, err = f.test(opsManager(), "ops")
 	requireStatus(t, http.StatusConflict, err)
 	assert.ErrorContains(t, err, "public_url")
+
+	_, err = prober.Keys.PinIssuer(t.Context(), identityIssuer)
+	require.NoError(t, err)
+	_, err = f.test(opsManager(), "ops")
+	requireStatus(t, http.StatusConflict, err)
+	assert.ErrorContains(t, err, "public_url is not set, and the server is pinned to "+identityIssuer)
 
 	f.cfg.WorkloadIdentityEnabled = false
 	_, err = f.test(opsManager(), "ops")
@@ -436,7 +443,7 @@ func TestTestIdentityConnectionRefused(t *testing.T) {
 func TestTestIdentityConnectionNeedsRun(t *testing.T) {
 	t.Parallel()
 	sts := &fakeSTS{}
-	f := newProbedFixture(t, sts, identityIssuer)
+	f, _ := newProbedFixture(t, sts, identityIssuer)
 	f.cfg.Server.Permissions[config.PermissionRunDAGs] = false
 	_, err := f.createIn(opsManager(), &apigen.CreateConnectionRequest{
 		Name: "target", Provider: new(apigen.CreateConnectionRequestProviderAws), Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN)},
