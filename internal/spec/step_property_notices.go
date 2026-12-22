@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
@@ -82,7 +83,7 @@ func (n *stepPropertyNotices) unknownStep(field ReferenceField, ref cmnvalue.Ste
 		return "", ""
 	}
 	ids := slices.DeleteFunc(sortedKeys(n.outputs.stepsByID), func(id string) bool { return id == field.OwnerStepID })
-	id := closestKey(ref.StepID, ids)
+	id := stringutil.Closest(ref.StepID, ids)
 	if id == "" {
 		return "", ""
 	}
@@ -98,7 +99,7 @@ func unknownOutputField(producer ir.Step, ref cmnvalue.StepPropertyReference) (c
 		return "", ""
 	}
 	cause := fmt.Sprintf("step %s publishes no %s.%s.", ref.StepID, ref.Property, ref.Field)
-	if name := closestKey(ref.Field, names); name != "" {
+	if name := stringutil.Closest(ref.Field, names); name != "" {
 		prefix := "." + ref.Property + "."
 		cause += fmt.Sprintf(" Did you mean ${%s%s%s%s}?", ref.StepID, prefix, name, ref.Path[len(prefix)+len(ref.Field):])
 	}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"slices"
 
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -35,7 +36,7 @@ func loadTaskNeeds(ctx context.Context, task *coordinatorv1.Task) taskNeeds {
 // runConnectionConsumers returns the connection consumers that a run of dag
 // uses, or of its command step with nodes nodeStep when one is named. Such a
 // run has no agent.run or chat step, so it needs no worker that runs
-// either.
+// either, and no identity but the DAG's own.
 func runConnectionConsumers(dag *ir.DAG, nodeStep string) []string {
 	consumers := spec.ConnectionConsumers(dag)
 	if nodeStep == "" {
@@ -47,7 +48,8 @@ func runConnectionConsumers(dag *ir.DAG, nodeStep string) []string {
 	}
 	return slices.DeleteFunc(consumers, func(consumer string) bool {
 		return spec.IsAgentRunConsumer(consumer) && !child.HasAgentRunStep() ||
-			consumer == spec.ConnectionConsumerChat && !child.HasChatSteps()
+			consumer == spec.ConnectionConsumerChat && !child.HasChatSteps() ||
+			consumer == connection.ConsumerIdentity && !child.NamesIdentity()
 	})
 }
 

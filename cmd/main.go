@@ -85,6 +85,7 @@ func init() {
 	rootCmd.AddCommand(cmd.Migrate())
 	rootCmd.AddCommand(cmd.Nodes())
 	rootCmd.AddCommand(cmd.Connection())
+	rootCmd.AddCommand(cmd.Identity())
 	rootCmd.AddCommand(cmd.HumanTask())
 	rootCmd.AddCommand(cmd.Chat())
 	rootCmd.AddCommand(cmd.Secret())
@@ -92,6 +93,7 @@ func init() {
 	rootCmd.AddCommand(cmd.Computer())
 	rootCmd.AddCommand(cmd.Xlsx())
 	rootCmd.AddCommand(cmd.EgressProxy())
+	cmd.AddUsageHints(rootCmd)
 
 	config.Version = version
 }

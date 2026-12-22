@@ -4715,6 +4715,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/identity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the server's workload identity
+         * @description Returns the issuer that the server's identity tokens name and who publishes its keys there, the server ID that every subject holds, and the published keys, never a private one. It changes nothing. Admin only. Not found while workload identity is off.
+         */
+        get: operations["getIdentity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/identity/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate the server's identity keys
+         * @description Without activate, adds a next key, which is published at once and does not sign yet. With activate, the next key signs from now on, once it was published for one hour, and the key it replaces stays published for 20 minutes. With activate and now, for a key that leaked, one new key replaces every key at once, and tokens already signed stop verifying. Admin only, and audited. Not found while workload identity is off.
+         */
+        post: operations["rotateIdentityKeys"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/wiki": {
         parameters: {
             query?: never;
@@ -5877,7 +5917,7 @@ export interface paths {
         put?: never;
         /**
          * Create a connection
-         * @description Creates a connection in pending status, without tokens, for the authorization code grant. A client_credentials connection fetches its token at once: it is connected when the fetch succeeds, and otherwise pending with the provider's error as its reason. A model connection, with provider model, is connected at once with its key, or with no key for the none grant, and calls no provider. The workspace must exist. Needs manager or above in the workspace, and admin to allow token export or to use client_credentials. A body over 1 MiB is refused with 413.
+         * @description Creates a connection in pending status, without tokens, for the authorization code grant. A client_credentials connection fetches its token at once: it is connected when the fetch succeeds, and otherwise pending with the provider's error as its reason. A model connection, with provider model, is connected at once with its key, or with no key for the none grant, and calls no provider. An identity connection, with provider aws, gcp, azure, vault, or oidc, is connected at once and calls no provider either. The workspace must exist. Needs manager or above in the workspace, and admin to allow token export or to use client_credentials. A body over 1 MiB is refused with 413.
          */
         post: operations["createConnection"];
         delete?: never;
@@ -5916,7 +5956,7 @@ export interface paths {
         head?: never;
         /**
          * Change a connection's metadata
-         * @description Changes the fields given and leaves the tokens as they are, so a service added later shows its missing scopes until a reconnect. New scopes of a client_credentials connection instead replace its token with one fetched for them; when that fetch fails, the change still succeeds, no token is left, and the next token request fetches again. The name, workspace, app, and resource never change. A model connection takes only protocols, modelsUrl, allowedModels, and key: a key rotates the stored one, and the key, base URLs, auth forms, and models URL change together. Needs manager or above in the workspace, and admin to change token export or to set the scopes or bound hosts of a client_credentials connection. A body over 1 MiB is refused with 413.
+         * @description Changes the fields given and leaves the tokens as they are, so a service added later shows its missing scopes until a reconnect. New scopes of a client_credentials connection instead replace its token with one fetched for them; when that fetch fails, the change still succeeds, no token is left, and the next token request fetches again. The name, workspace, app, and resource never change. A model connection takes only protocols, modelsUrl, allowedModels, and key: a key rotates the stored one, and the key, base URLs, auth forms, and models URL change together. An identity connection takes only identity. Needs manager or above in the workspace, and admin to change token export or to set the scopes or bound hosts of a client_credentials connection. A body over 1 MiB is refused with 413.
          */
         patch: operations["updateConnection"];
         trace?: never;
@@ -11148,6 +11188,53 @@ export interface components {
             /** @description The Dagu Cloud user the call ran as */
             user?: string;
         };
+        /** @description A server's workload identity: what its tokens name, and the keys that verify them */
+        IdentityStatus: {
+            /** @description The server's ID, a UUID that every subject starts with */
+            serverId: string;
+            /** @description The issuer that the server's tokens name, or that the first one will pin. Absent when the settings give none */
+            issuer?: string;
+            issuerSource?: components["schemas"]["IdentityIssuerSource"];
+            /** @description Whether the issuer is pinned. While it is not, a license or public_url may still change it */
+            issuerPinned: boolean;
+            /** @description The published keys, oldest first. Empty before the first token */
+            keys: components["schemas"]["IdentityKey"][];
+            /** @description Why the server signs no token now, such as no issuer, an identity.issuer that differs from the pinned one, or keys that cannot be read */
+            error?: string;
+            /** @description What a trust policy on a subject is worth while steps run on the server's host */
+            trustBoundary: string;
+        };
+        /**
+         * @description Who publishes the keys at the issuer: cloud is Dagu Cloud, server is the server itself at public_url, and static is the admin, who copies the exported documents there
+         * @enum {string}
+         */
+        IdentityIssuerSource: IdentityIssuerSource;
+        /** @description A public key of the server */
+        IdentityKey: {
+            /** @description The key's ID, its JWK thumbprint */
+            kid: string;
+            state: components["schemas"]["IdentityKeyState"];
+            /**
+             * Format: date-time
+             * @description When the key was created and published
+             */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description From when a next key can be activated. Absent for other keys
+             */
+            activatableAt?: string;
+            /**
+             * Format: date-time
+             * @description When a retired key stopped signing. Absent for other keys
+             */
+            retiredAt?: string;
+        };
+        /**
+         * @description current signs. next is published and does not sign yet. retired no longer signs and stays published for 20 minutes
+         * @enum {string}
+         */
+        IdentityKeyState: IdentityKeyState;
         /** @description Request body for changing password */
         ChangePasswordRequest: {
             /** @description Current password for verification */
@@ -11985,7 +12072,7 @@ export interface components {
             total: number;
         };
         /**
-         * @description github is a GitHub account that Dagu Cloud holds; git sync adds it to a namespace.
+         * @description github is a GitHub account that Dagu Cloud holds; git sync adds it to a namespace. aws, gcp, azure, vault, and oidc are the providers of identity connections.
          * @enum {string}
          */
         ConnectionProviderName: ConnectionProviderName;
@@ -12161,15 +12248,16 @@ export interface components {
             /** @description global for the connections of DAGs without a workspace label, otherwise the workspace name. While namespaces are on, global for every connection of the namespace. */
             workspace: string;
             provider: components["schemas"]["ConnectionProviderName"];
-            /** @description The ID of the OAuth app, or of the shared key of a model connection. Empty for a model connection with its own key or none, and for a static mcp connection. */
+            /** @description The ID of the OAuth app, or of the shared key of a model connection. Empty for a model connection with its own key or none, for a static mcp connection, and for an identity connection. */
             app: string;
             /** @description model only: the name of the shared key the connection uses. Such a connection holds no key; it takes its preset, protocols, and models URL from the key, and shows the key's keySet, keyUpdatedAt, and, while the key is invalid, the status needs_reconnect. */
             sharedKey?: string;
             /**
-             * @description api_key and none are the grants of a model connection: its own key, or no key for a local model. static is an mcp connection with a fixed token or headers. Absent for a github connection, whose grant Dagu Cloud holds.
+             * @description api_key and none are the grants of a model connection: its own key, or no key for a local model. static is an mcp connection with a fixed token or headers. workload_identity is an identity connection. Absent for a github connection, whose grant Dagu Cloud holds.
              * @enum {string}
              */
             grant?: ConnectionGrant;
+            identity?: components["schemas"]["ConnectionIdentity"];
             /** @description static mcp only: the host of the MCP server's URL, with its port when not 443. The rest of the URL can hold a secret, so no response shows it. */
             host?: string;
             /** @description static mcp only: whether the connection holds a token. No response holds the token or a value derived from it. */
@@ -12202,7 +12290,7 @@ export interface components {
             resource?: string;
             allowTokenExport: boolean;
             /**
-             * @description broken when the connection's token state is missing or cannot be decoded or decrypted. Remove the connection and add it again.
+             * @description broken when the connection's token state is missing or cannot be decoded or decrypted. Remove the connection and add it again. An identity connection has no token state and is always connected.
              * @enum {string}
              */
             status: ConnectionStatus;
@@ -12223,6 +12311,49 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+        };
+        /** @description aws, gcp, azure, vault, and oidc only: the target that accepts this server's tokens. The provider's fields in GET /connection-providers name the settings it takes. Values are literal and none is a secret. A setting other than scope that is an empty string counts as absent. */
+        ConnectionIdentity: {
+            /** @description aws: the ARN of the IAM role to assume. */
+            roleArn?: string;
+            /** @description aws: the region that tools work in. */
+            region?: string;
+            /** @description gcp: the resource name of the workload identity pool's provider, with the number of its project. */
+            poolProvider?: string;
+            /** @description gcp: the email of the service account to impersonate. Absent, the pool's principal is used. */
+            serviceAccount?: string;
+            /** @description gcp: the ID of the project that tools work in. */
+            project?: string;
+            /** @description azure: the ID or a domain name of the Microsoft Entra ID tenant. */
+            tenantId?: string;
+            /** @description azure: the client ID of the app registration or managed identity, a UUID. */
+            clientId?: string;
+            /** @description azure: the HTTPS URL of a national cloud's sign-in endpoint, without a user name, query, or fragment. */
+            authorityHost?: string;
+            /** @description vault: the HTTPS URL of the Vault server, without a user name, query, or fragment. */
+            address?: string;
+            /** @description vault: the role of the JWT auth method. */
+            role?: string;
+            /** @description vault: the path of the JWT auth method, with no . or .. segment. Absent, it is jwt. */
+            mount?: string;
+            /** @description vault: the Vault namespace of the auth method. */
+            vaultNamespace?: string;
+            /** @description vault: the path of the CA certificate file, on the host of the step, that signed the server's certificate. */
+            caCert?: string;
+            /**
+             * @description How much of this server the subject of a token names. Absent, it is the provider's default: namespace for azure, else dag.
+             * @enum {string}
+             */
+            scope?: ConnectionIdentityScope;
+            /** @description The audience of a token. Absent, it is the provider's default. Required for vault and oidc, which have none. */
+            audience?: string;
+        };
+        ConnectionIdentityField: {
+            /** @description The setting's key in identity. */
+            name: string;
+            required: boolean;
+            /** @description The value in force when the setting is absent, with another setting in it as its name in angle brackets, such as <poolProvider>. */
+            default?: string;
         };
         /** @description mcp only, in GET /connections, for developer or above in the workspace: the tool catalog that GET /connections/{name}/tools serves, as stored for the connection's current credential. It is read without a request to the MCP server. */
         ConnectionCatalogSummary: {
@@ -12339,10 +12470,11 @@ export interface components {
             /** @description Up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit. */
             name: string;
             /**
-             * @description model, which makes a model connection with no app, or mcp, only with the grant static. Other connections take the provider of their app.
+             * @description model, which makes a model connection with no app, mcp, only with the grant static, or aws, gcp, azure, vault, or oidc, which makes an identity connection of identity, with no app. Other connections take the provider of their app.
              * @enum {string}
              */
             provider?: CreateConnectionRequestProvider;
+            identity?: components["schemas"]["ConnectionIdentity"];
             /** @description model only, and required: a preset ID, such as anthropic or ollama, or custom. It never changes. */
             preset?: string;
             /** @description model only: the protocols the connection serves, keyed by anthropic-messages, openai-chat, openai-responses, or gemini-generate-content. Omitted, every protocol of the preset with its defaults. A protocol the preset lacks is refused; custom takes any. */
@@ -12370,11 +12502,11 @@ export interface components {
              */
             client?: CreateConnectionRequestClient;
             /**
-             * @description Defaults to authorization_code, or api_key for a model connection. device_code, for an oauth2 app with a public client and a device authorization URL, signs in with a code entered on another device. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin. none, for a model connection on a local-model preset, holds no key. static makes an mcp connection with resource and a fixed token, headers, or neither, and no app; the create lists its tools at once, which sets connected, or pending with the error.
+             * @description Defaults to authorization_code, api_key for a model connection, or workload_identity, the one grant of an identity connection. device_code, for an oauth2 app with a public client and a device authorization URL, signs in with a code entered on another device. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin. none, for a model connection on a local-model preset, holds no key. static makes an mcp connection with resource and a fixed token, headers, or neither, and no app; the create lists its tools at once, which sets connected, or pending with the error.
              * @enum {string}
              */
             grant?: CreateConnectionRequestGrant;
-            /** @description Presets of the provider. An oauth2 connection has none, and names its scopes and bound hosts instead. An mcp or model connection has none. */
+            /** @description Presets of the provider. An oauth2 connection has none, and names its scopes and bound hosts instead. An mcp, model, or identity connection has none. */
             services?: components["schemas"]["ConnectionServiceRequest"][];
             scopes?: string[];
             /** @description Hostnames or host:port entries, without a scheme, path, or wildcard. */
@@ -12402,6 +12534,8 @@ export interface components {
             duplicates: string[];
         };
         UpdateConnectionRequest: {
+            /** @description Identity connections only: the full settings from now on; a setting left out is removed. */
+            identity?: components["schemas"]["ConnectionIdentity"];
             /** @description model only: the full set of protocols the connection serves from now on; a protocol left out is removed. Omitted, the stored protocols stay. An entry without baseUrl or auth takes the preset's default, not the stored value, so an auth-only change of a protocol with a custom base URL repeats that URL. An empty map resets the connection to every protocol of the preset, with the preset's defaults. A new or changed base URL of a connection that holds a key needs key in the same request. */
             protocols?: {
                 [key: string]: components["schemas"]["ModelProtocolRequest"];
@@ -12468,6 +12602,8 @@ export interface components {
             services: components["schemas"]["ConnectionPreset"][];
             /** @description model only: the presets a create request's preset takes, in the order a client offers them, custom last. */
             modelPresets?: components["schemas"]["ModelPreset"][];
+            /** @description aws, gcp, azure, vault, and oidc only: the settings that identity takes, in the order a client asks for them. None is a secret. */
+            identityFields?: components["schemas"]["ConnectionIdentityField"][];
         };
         ModelPreset: {
             name: string;
@@ -29421,6 +29557,135 @@ export interface operations {
             };
         };
     };
+    getIdentity: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The server's workload identity */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityStatus"];
+                };
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Workload identity is off. The body is that of a path that does not exist */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    rotateIdentityKeys: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * @description Make the next key sign
+                     * @default false
+                     */
+                    activate?: boolean;
+                    /**
+                     * @description Replace every key with a new one at once. Needs activate
+                     * @default false
+                     */
+                    now?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The server's workload identity after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityStatus"];
+                };
+            };
+            /** @description now without activate */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Workload identity is off. The body is that of a path that does not exist */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The keys do not allow the change: there is no key yet, a next key exists already, or it is missing or was published for less than one hour */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     listWikiPages: {
         parameters: {
             query?: {
@@ -36045,6 +36310,16 @@ export enum LicenseRemoteAccessLevel {
     operator = "operator",
     developer = "developer"
 }
+export enum IdentityIssuerSource {
+    cloud = "cloud",
+    server = "server",
+    static = "static"
+}
+export enum IdentityKeyState {
+    next = "next",
+    current = "current",
+    retired = "retired"
+}
 export enum APIKeyAllowedSurfaces {
     rest_api = "rest_api",
     mcp = "mcp",
@@ -36173,7 +36448,12 @@ export enum ConnectionProviderName {
     oauth2 = "oauth2",
     mcp = "mcp",
     model = "model",
-    github = "github"
+    github = "github",
+    aws = "aws",
+    gcp = "gcp",
+    azure = "azure",
+    vault = "vault",
+    oidc = "oidc"
 }
 export enum OAuthClientType {
     web = "web",
@@ -36209,13 +36489,19 @@ export enum ConnectionGrant {
     client_credentials = "client_credentials",
     api_key = "api_key",
     none = "none",
-    static = "static"
+    static = "static",
+    workload_identity = "workload_identity"
 }
 export enum ConnectionStatus {
     pending = "pending",
     connected = "connected",
     needs_reconnect = "needs_reconnect",
     broken = "broken"
+}
+export enum ConnectionIdentityScope {
+    dag = "dag",
+    namespace = "namespace",
+    server = "server"
 }
 export enum ModelAuth {
     x_api_key = "x-api-key",
@@ -36239,7 +36525,12 @@ export enum CreateNotificationConnectionRequestGrant {
 }
 export enum CreateConnectionRequestProvider {
     model = "model",
-    mcp = "mcp"
+    mcp = "mcp",
+    aws = "aws",
+    gcp = "gcp",
+    azure = "azure",
+    vault = "vault",
+    oidc = "oidc"
 }
 export enum CreateConnectionRequestClient {
     cimd = "cimd",
@@ -36251,7 +36542,8 @@ export enum CreateConnectionRequestGrant {
     client_credentials = "client_credentials",
     api_key = "api_key",
     none = "none",
-    static = "static"
+    static = "static",
+    workload_identity = "workload_identity"
 }
 export enum ImportConnectionRequestGrant {
     authorization_code = "authorization_code",

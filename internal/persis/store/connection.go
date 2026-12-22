@@ -473,9 +473,10 @@ func (s *ConnectionStore) create(ctx context.Context, conn *connection.Connectio
 	return &stored, nil
 }
 
-// resetTokenState gives conn pending token state, replacing any left under
-// its key, so a new connection never inherits an earlier one's tokens.
-// Catalogs need no reset: Catalog returns only those saved for conn.
+// resetTokenState gives conn pending token state, or none for an identity
+// connection, replacing any left under its key, so a new connection never
+// inherits an earlier one's tokens. Catalogs need no reset: Catalog returns
+// only those saved for conn.
 func (s *ConnectionStore) resetTokenState(ctx context.Context, conn *connection.Connection, held func() error) error {
 	id := s.recordID(conn.Key())
 	data, err := s.encodeTokenState(pendingTokenState(conn))
@@ -489,6 +490,12 @@ func (s *ConnectionStore) resetTokenState(ctx context.Context, conn *connection.
 		}
 		if err := held(); err != nil {
 			return err
+		}
+		if conn.Provider.WorkloadIdentity() {
+			if current == nil {
+				return nil
+			}
+			return s.tokens.CompareAndDelete(ctx, current)
 		}
 		now := time.Now().UTC()
 		return createOrSwap(ctx, s.tokens, current, &persis.Record{ID: id, Data: data, CreatedAt: now, UpdatedAt: now})
@@ -712,6 +719,9 @@ func deleteConnectionRecord(
 func (s *ConnectionStore) TokenState(ctx context.Context, conn *connection.Connection) (*connection.TokenState, error) {
 	if conn == nil || !s.holds(conn.Key()) {
 		return nil, connection.ErrNotFound
+	}
+	if conn.Provider.WorkloadIdentity() {
+		return pendingTokenState(conn), nil
 	}
 	rec, err := s.tokens.Get(ctx, s.recordID(conn.Key()))
 	if errors.Is(err, persis.ErrNotFound) {
@@ -1005,10 +1015,11 @@ func tokenStateError(err error) error {
 }
 
 func pendingTokenState(conn *connection.Connection) *connection.TokenState {
-	if conn.App != "" && conn.Provider.HoldsModelKey() || conn.Provider.CloudHeld() {
+	if conn.App != "" && conn.Provider.HoldsModelKey() || conn.Provider.CloudHeld() || conn.Provider.WorkloadIdentity() {
 		// A connection on a shared key holds no key of its own: the key's
 		// status stands for its own. Dagu Cloud holds the account of a
-		// cloud-held connection, which its token requests report on.
+		// cloud-held connection, which its token requests report on. An
+		// identity connection has nothing to connect.
 		return &connection.TokenState{ConnectionID: conn.ID, Status: connection.TokenStatusConnected}
 	}
 	return &connection.TokenState{ConnectionID: conn.ID, Status: connection.TokenStatusPending}

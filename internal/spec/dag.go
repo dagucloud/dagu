@@ -105,6 +105,9 @@ type dag struct {
 	// handlerOnRaw preserves raw handler maps so explicit zero-value call-site
 	// overrides remain distinguishable from omission during build.
 	handlerOnRaw map[string]map[string]any
+	// handlerOnAnyCase is the raw handler_on, whatever the letter case of its
+	// key and of the names in it.
+	handlerOnAnyCase map[string]any
 	// defaultsRaw preserves the authored defaults map so explicit zero/empty
 	// DAG-local overrides can replace inherited base defaults during merge.
 	defaultsRaw map[string]any
@@ -207,6 +210,11 @@ type dag struct {
 	Kubernetes map[string]any `yaml:"kubernetes,omitempty"`
 	// Secrets contains references to external secrets.
 	Secrets []secretRef `yaml:"secrets,omitempty"`
+	// Identity names the workload identities that the steps of the DAG get
+	// (Spec 116).
+	Identity any `yaml:"identity,omitempty"`
+	// identitySet reports that the DAG has the key identity, null included.
+	identitySet bool
 	// Tools contains DAG-level CLI tool dependencies.
 	Tools *toolsConfig `yaml:"tools,omitempty"`
 	// Defaults defines default values for step configuration fields.
@@ -666,6 +674,7 @@ var fullExecutionDefaultsStage = transformStage{
 	dagField("harness", buildHarness, func(out *ir.DAG, v *ir.HarnessConfig) { out.Harness = v }),
 	dagField("kubernetes", buildKubernetes, func(out *ir.DAG, v ir.KubernetesConfig) { out.Kubernetes = v }),
 	dagField("secrets", buildSecrets, func(out *ir.DAG, v []secretref.Ref) { out.Secrets = v }),
+	dagField("identity", buildIdentity, func(out *ir.DAG, v []ir.Identity) { out.Identities = v }),
 	dagField("tools", buildTools, func(out *ir.DAG, v *ir.ToolConfig) { out.Tools = v }),
 	dagField("dotenv", buildDotenv, func(out *ir.DAG, v []string) { out.Dotenv = v }),
 }
@@ -1424,10 +1433,12 @@ func (s *dagBuildState) buildActionGraph() {
 // composes them with those inherited from base config.
 func (s *dagBuildState) buildHandlersAndSteps(defs *defaults) {
 	if handlerOn, err := buildHandlers(s.ctx, s.spec, s.result, defs); err != nil {
-		s.errs = append(s.errs, ir.NewValidationError("handlers", nil, err))
+		for _, e := range splitLocated(err) {
+			s.errs = append(s.errs, ir.NewValidationError("handlers", nil, e))
+		}
 	} else {
 		s.ownHandlers = handlerOn
-		composed, err := composeHandlerOn(s.result.HandlerOn, handlerOn)
+		composed, err := composeHandlerOn(s.result.HandlerOn, handlerOn, s.spec.handlerBringsCommand)
 		if err != nil {
 			s.errs = append(s.errs, ir.NewValidationError("handlers", nil, err))
 		} else {
@@ -1476,6 +1487,7 @@ func (s *dagBuildState) validateResult() {
 		s.errs = append(s.errs, validateNodeRequired(s.result)...)
 		s.errs = append(s.errs, validateNodeCommandSteps(s.result)...)
 		s.errs = append(s.errs, validateStepTrust(s.result, s.spec.Env)...)
+		s.errs = append(s.errs, resolveStepIdentities(s.result)...)
 		s.errs = append(s.errs, validateToolInputSecrets(s.result)...)
 		s.errs = append(s.errs, validateCLIMCPSecrets(s.result)...)
 		s.errs = append(s.errs, validateWorkspaceNodes(s.result)...)
@@ -4202,7 +4214,8 @@ func validateHarnessProviderConfig(defs ir.HarnessDefinitions, cfg map[string]an
 	}
 	provider := agentcli.Resolve(providerName, defs)
 	if provider.Definition == nil && provider.CLI == nil {
-		return fmt.Errorf("harness: unknown provider %q", providerName)
+		known := append(agentcli.Names(), sortedKeys(defs)...)
+		return suggest(fmt.Errorf("unknown provider %q", providerName), providerName, known)
 	}
 	return provider.ArgsError(cfg)
 }
@@ -4221,7 +4234,9 @@ func composeSteps(inherited, current []ir.Step) []ir.Step {
 	return current
 }
 
-func composeHandlerOn(inherited, current ir.HandlerOn) (ir.HandlerOn, error) {
+// composeHandlerOn merges the handlers of a DAG over those of its base config.
+// hasCommand reports whether the DAG says what a handler runs.
+func composeHandlerOn(inherited, current ir.HandlerOn, hasCommand func(ir.HandlerType) bool) (ir.HandlerOn, error) {
 	dest := &ir.DAG{
 		HandlerOn: cloneHandlerOn(inherited),
 	}
@@ -4234,17 +4249,25 @@ func composeHandlerOn(inherited, current ir.HandlerOn) (ir.HandlerOn, error) {
 	// Unlike an omitted key, an explicitly empty skills or mcp_servers list
 	// clears the inherited one. Preserve this distinction across zero-value
 	// merges.
-	for _, pair := range [][2]*ir.Step{
-		{current.Init, dest.HandlerOn.Init},
-		{current.Failure, dest.HandlerOn.Failure},
-		{current.Success, dest.HandlerOn.Success},
-		{current.Abort, dest.HandlerOn.Abort},
-		{current.Exit, dest.HandlerOn.Exit},
-		{current.Wait, dest.HandlerOn.Wait},
+	for _, handler := range []struct {
+		name                ir.HandlerType
+		authored, effective *ir.Step
+	}{
+		{ir.HandlerOnInit, current.Init, dest.HandlerOn.Init},
+		{ir.HandlerOnFailure, current.Failure, dest.HandlerOn.Failure},
+		{ir.HandlerOnSuccess, current.Success, dest.HandlerOn.Success},
+		{ir.HandlerOnAbort, current.Abort, dest.HandlerOn.Abort},
+		{ir.HandlerOnExit, current.Exit, dest.HandlerOn.Exit},
+		{ir.HandlerOnWait, current.Wait, dest.HandlerOn.Wait},
 	} {
-		authored, effective := pair[0], pair[1]
+		authored, effective := handler.authored, handler.effective
 		if authored == nil || effective == nil {
 			continue
+		}
+		// An identity, false included, stays with the command it was written
+		// for.
+		if authored.Identities != nil || hasCommand(handler.name) {
+			effective.Identities = authored.Identities
 		}
 		// A handler of another action, agent.run included, which compiles
 		// to harness, names none of the skills of an inherited harness.run
@@ -4314,12 +4337,13 @@ func buildHandlers(ctx buildContext, d *dag, result *ir.DAG, defs *defaults) (ir
 			return nil, nil
 		}
 		rawHandler := d.rawHandler(name)
+		location := builtStepLocation(rawHandler, 0, name.String())
 		if err := validateHarnessPromptCommand(buildCtx, rawHandler); err != nil {
-			return nil, err
+			return nil, locateStep(location, "handlers", rawHandler, err)
 		}
 		handler, err := buildStepFromSpec(buildCtx, 0, s, rawHandler, map[string]struct{}{}, defs, name.String())
 		if err != nil {
-			return nil, err
+			return nil, locateStep(location, "handlers", rawHandler, err)
 		}
 		if handler.HumanTask != nil {
 			return nil, fmt.Errorf("action human.task cannot be used in handler_on.%s", handlerFieldName(name))
@@ -4535,7 +4559,7 @@ func buildStepsFromArray(
 		for _, item := range group {
 			st, err := buildStepFromRaw(buildCtx, i, item, names, defs)
 			if err != nil {
-				return nil, err
+				return nil, locateStep(stepLocation(item, i), "steps", item, err)
 			}
 			if err := validateBuiltStepForDAG(result, st); err != nil {
 				return nil, err
@@ -4603,12 +4627,13 @@ func buildStepsFromMap(
 	var steps []ir.Step
 	for name, st := range stepsMap {
 		rawStep, _ := entries[name].(map[string]any)
+		location := builtStepLocation(rawStep, 0, name)
 		if err := validateHarnessPromptCommand(buildCtx, rawStep); err != nil {
-			return nil, err
+			return nil, locateStep(location, "steps", rawStep, err)
 		}
 		builtStep, err := buildStepFromSpec(buildCtx, 0, &st, rawStep, names, defs, name)
 		if err != nil {
-			return nil, err
+			return nil, locateStep(location, "steps", rawStep, err)
 		}
 		if err := validateBuiltStepForDAG(result, builtStep); err != nil {
 			return nil, err
@@ -4701,7 +4726,7 @@ func transformRouterSteps(steps []ir.Step) error {
 			for j, ref := range route.Targets {
 				target, ok := stepIndex[ref]
 				if !ok {
-					return ir.NewValidationError("routes", ref,
+					return unknownStepRef("routes", ref, steps, func(name string) bool { return name != routerName },
 						fmt.Errorf("router %q references non-existent step %q", routerName, ref))
 				}
 				route.Targets[j] = target.Name

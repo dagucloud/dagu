@@ -331,7 +331,13 @@ func (c *Context) loadDAGArg(arg string, opts ...spec.LoadOption) (*ir.DAG, erro
 	if err != nil {
 		return nil, err
 	}
-	return spec.Load(c, target, append(c.namespaceLoadOptions(), opts...)...)
+	dag, err := spec.Load(c, target, append(c.namespaceLoadOptions(), opts...)...)
+	if err != nil {
+		if missing := c.dagNotFound(target); missing != nil {
+			return nil, missing
+		}
+	}
+	return dag, err
 }
 
 // localOSSubject returns the local OS account running the command as an actor

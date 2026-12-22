@@ -43,16 +43,8 @@ func Migrate() *cobra.Command {
 	}
 	registerFlag(cmd, configFlag)
 	registerFlag(cmd, daguHomeFlag)
-	// As for dagu namespace, the help answers as for a command that does not
-	// exist while namespaces are off.
-	help := cmd.HelpFunc()
-	cmd.SetHelpFunc(func(c *cobra.Command, args []string) {
-		if cfg, _, err := loadCommandConfig(c, nil); err == nil && cfg.NamespacesEnabled {
-			help(c, args)
-			return
-		}
-		_ = unknownCommand(c, migrateCommandName)
-		exitNamespaceHelp(1)
+	hideHelp(cmd, namespacesOn, func(c *cobra.Command) error {
+		return unknownCommand(c, migrateCommandName)
 	})
 	cmd.AddCommand(migrateWorkspacesCommand())
 	return cmd

@@ -186,6 +186,10 @@ Provider-specific behavior covered here:
   malformed reference (for example, `kubernetes` requires `key` to be
   `secret-name/data-key` or for `options.secret_name` to be set).
 
+[Spec 116](116-workload-identity.md#secrets) defines `options.identity` of the
+`aws`, `gcp`, `azure`, and `vault` providers, and the identity that they read a
+secret with.
+
 ## Errors
 
 Build-time validation failures exit `dagu validate` (and `dagu start`)

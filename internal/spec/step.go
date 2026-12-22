@@ -157,6 +157,10 @@ type step struct {
 	// Secrets lists the names of the DAG secrets that the step gets (Spec 103).
 	Secrets []string `yaml:"secrets,omitempty"`
 
+	// Identity names the workload identities that the step gets, or is false
+	// for none (Spec 116).
+	Identity any `yaml:"identity,omitempty"`
+
 	// Router configuration (type: router)
 	// Value is the expression to evaluate for routing
 	Value string `yaml:"value,omitempty"`
@@ -172,6 +176,8 @@ type step struct {
 	// outputSchemaSet reports that the step has the key output_schema, null
 	// included.
 	outputSchemaSet bool
+	// identitySet reports that the step has the key identity, null included.
+	identitySet bool
 	// stepDefaults holds the defaults applied to the step, or nil.
 	stepDefaults *defaults
 }
@@ -695,13 +701,17 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	// Capabilities-based validators handle all execution type conflicts
 	errs = append(errs, runStepValidationStages(result)...)
 	errs = append(errs, buildStepTrust(s, result)...)
+	if err := buildStepIdentity(ctx, s, result); err != nil {
+		errs = append(errs, err)
+	}
 	errs = append(errs, checkHarnessConnections(ctx, result)...)
 
 	// Validate executor config against registered schema
 	// Only validate when config has actual values (not just initialized as empty map)
 	if len(result.ExecutorConfig.Config) > 0 {
 		if err := registry.ValidateExecutorConfig(result.ExecutorConfig.Type, result.ExecutorConfig.Config); err != nil {
-			errs = append(errs, wrapTransformError(s.executorConfigFieldName(), err))
+			field := s.executorConfigFieldName()
+			errs = append(errs, atLocation(within(ctx.location)(field), field, nil, err))
 		}
 	}
 
@@ -2388,19 +2398,17 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 		result.ExecutorConfig.Config = mergeKubernetesExecutorConfig(ctx.dag.Kubernetes, result.ExecutorConfig.Config)
 	}
 	if result.ExecutorConfig.Type != "" && !isBuiltinStepTypeName(result.ExecutorConfig.Type) {
-		return ir.NewValidationError(
-			"type",
-			result.ExecutorConfig.Type,
-			fmt.Errorf("unknown action %q", result.ExecutorConfig.Type),
-		)
+		return atLocation(ctx.location, "type", result.ExecutorConfig.Type,
+			unknownType(result.ExecutorConfig.Type, ctx.customStepTypes))
 	}
 	if result.ExecutorConfig.Type == "harness" {
 		var defs ir.HarnessDefinitions
 		if ctx.dag != nil {
 			defs = ctx.dag.Harnesses
 		}
+		field := s.executorConfigFieldName()
 		if err := validateHarnessProviderConfig(defs, result.ExecutorConfig.Config); err != nil {
-			return err
+			return atLocation(within(ctx.location)(field), field, nil, err)
 		}
 		fallbacks, err := extractHarnessFallback(cloneMap(result.ExecutorConfig.Config))
 		if err != nil {
@@ -2408,7 +2416,8 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 		}
 		for i := range fallbacks {
 			if err := validateHarnessProviderConfig(defs, fallbacks[i]); err != nil {
-				return fmt.Errorf("harness: invalid fallback[%d]: %w", i, err)
+				path := fmt.Sprintf("%s.fallback[%d]", field, i)
+				return atLocation(within(ctx.location)(path), path, nil, err)
 			}
 		}
 	}
@@ -2604,7 +2613,7 @@ func isRedisZeroValue(v any) bool {
 }
 
 // buildStepParallel parses the parallel field in the step definition.
-func buildStepParallel(_ stepBuildContext, s *step, result *ir.Step) error {
+func buildStepParallel(ctx stepBuildContext, s *step, result *ir.Step) error {
 	if s.Parallel == nil {
 		return nil
 	}
@@ -2672,7 +2681,8 @@ func buildStepParallel(_ stepBuildContext, s *step, result *ir.Step) error {
 					return ir.NewValidationError("parallel.max_concurrent", val, fmt.Errorf("parallel.max_concurrent must be an integer, got %T", val))
 				}
 			default:
-				return ir.NewValidationError("parallel", v, fmt.Errorf("unknown parallel field %q", key))
+				return unknownStepKey(within(ctx.location)("parallel"), "parallel", key, v,
+					[]string{"items", "separator", "max_concurrent"})
 			}
 		}
 
@@ -2707,9 +2717,9 @@ func buildStepForeach(ctx stepBuildContext, s *step, result *ir.Step) error {
 
 func validateForeachExecutionTarget(s *step) error {
 	targets := map[string]bool{
-		"run":      s.Run != nil,
+		// Both run and the deprecated command arrive as the command.
+		"run":      s.Run != nil || s.Command != nil,
 		"action":   s.Action != "",
-		"command":  s.Command != nil,
 		"exec":     s.Exec != nil,
 		"script":   s.Script != "",
 		"call":     s.Call != "",
@@ -2785,8 +2795,8 @@ func parseForeachConfig(ctx stepBuildContext, raw any, defs *defaults) (*ir.Fore
 			}
 			cfg.Collect = collect
 		default:
-			return nil, ir.NewValidationError("foreach", raw,
-				fmt.Errorf("unknown foreach field %q", key))
+			return nil, unknownStepKey(within(ctx.location)("foreach"), "foreach", key, obj,
+				[]string{"items", "as", "key", "max_concurrent", "steps", "collect"})
 		}
 	}
 
@@ -2863,12 +2873,19 @@ func parseForeachSteps(ctx stepBuildContext, value any, defs *defaults) ([]ir.St
 			return nil, ir.NewValidationError("foreach.steps", rawStep,
 				fmt.Errorf("foreach.steps[%d] must be an object, got %T", idx, rawStep))
 		}
-		if err := rejectStepTrustKeys(fmt.Sprintf("foreach.steps[%d]", idx), stepMap, "a step of foreach.steps", ""); err != nil {
+		if err := rejectStepTrustKeys(fmt.Sprintf("foreach.steps[%d]", idx), stepMap, "a step of foreach.steps", nil); err != nil {
 			return nil, err
 		}
 		builtStep, err := buildStepFromRaw(ctx, idx, stepMap, names, defs)
 		if err != nil {
-			return nil, ir.NewValidationError("foreach.steps", rawStep, err)
+			parent, body := within(ctx.location)("foreach"), stepLocation(stepMap, idx)
+			return nil, mapErrors(err, func(e error) error {
+				location := parent
+				if !strings.Contains(e.Error(), body) {
+					location += ": " + body
+				}
+				return atLocation(location, "foreach.steps", nil, e)
+			})
 		}
 		steps = append(steps, *builtStep)
 	}

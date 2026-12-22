@@ -72,6 +72,12 @@ const claude = connectionHint({
   status: ConnectionStatus.connected,
   tools: { state: 'none' },
 });
+const backup = connectionHint({
+  name: 'backup',
+  provider: ConnectionProviderName.aws,
+  status: ConnectionStatus.connected,
+  tools: { state: 'none' },
+});
 
 // Two services of one connection that list a tool of the same name.
 const search = (description: string): ConnectionTool => ({
@@ -102,7 +108,7 @@ describe.skipIf(!realSchema)('connection completion', () => {
     [],
     [],
     [],
-    [tracker, github, notes, claude]
+    [tracker, github, notes, claude, backup]
   );
   const definitions = schema.definitions!;
   // The schema of a field of the config named definition, for its YAML.
@@ -111,7 +117,8 @@ describe.skipIf(!realSchema)('connection completion', () => {
 
   // An mcp connection's token is only for its MCP server, so a field that
   // sends the token to bound hosts does not offer it. A model connection
-  // holds a model key, which only model steps take.
+  // holds a model key, which only model steps take. An identity connection
+  // has no token, so no field offers it.
   it('offers each field the connections it can use', () => {
     expect(at('mcpCallActionConfig', 'connection')?.examples).toEqual([
       'tracker',

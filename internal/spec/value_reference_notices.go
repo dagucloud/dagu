@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 )
 
@@ -46,7 +47,7 @@ func (s undeclaredParamSink) Report(notice cmnvalue.ValueReferenceNotice) {
 		return
 	}
 	cause := fmt.Sprintf("the DAG declares no param %s.", names[0])
-	if name := closestKey(names[0], s.accepted); name != "" {
+	if name := stringutil.Closest(names[0], s.accepted); name != "" {
 		cause += fmt.Sprintf(" Did you mean ${params.%s}?", name)
 	}
 	cmnvalue.ReportPreservedReferenceNotice(s.sink, notice.FieldPath, notice.Token, cmnvalue.ValueReferenceReasonUnknownParamName, cause)

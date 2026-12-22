@@ -68,8 +68,11 @@ For a driven provider of `agent.run`, as Spec 091 states today:
 - **G2.** An attempt loads no configuration of the account other than the
   CLI's sign-in, and no setting, rule, or hook of the working directory.
 - **G3.** The step gets no secret of the run (Spec 103).
-- **G4.** A key or an option that Dagu cannot keep within G1 to G3 is a
-  validation error.
+- **G4.** A key that Dagu cannot keep within G1 to G3 is a validation
+  error.
+
+`args` belong to the author. Dagu passes them as written and does not check
+them, so an option in `args` can grant what the step's keys do not.
 
 The only change to Spec 091 is in G2: an attempt may use the CLI's own
 sign-in. The sign-in decides who pays, not what the agent can do. A text
@@ -82,7 +85,7 @@ agent and an ACP agent run as Spec 091 states, with G3.
 - `agent.run` is the governed agent step, and `harness.run` the unmanaged
   one.
 - `agent.run` takes the CLI's own sign-in, `prompt_files`, `stdin`,
-  `fallback`, and `args`, under G1 to G4.
+  `fallback`, and `args`. Dagu does not check `args`.
 - `output_schema` and `system` work for every provider of `agent.run`.
 - `harness.run` does not change.
 
@@ -142,8 +145,8 @@ steps:
 | --- | --- |
 | The CLI's own sign-in | A step without `connection` runs on the sign-in of the CLI on the host, under G2. A provider that cannot give its CLI the sign-in without the rest of the account's configuration needs `connection`. A step of it without one fails validation, and the error says so. `ai.require_connections: true` still requires a connection (Spec 093). |
 | `prompt_files`, `stdin` | As in Spec 067. |
-| `fallback` | As in Spec 067. Each entry runs under the step's keys and guarantees, and is checked against them as the step's own provider is. |
-| `args` | Options of the CLI, passed as written after the options that Dagu builds (Spec 067). Each adapter declares the options that `args` cannot hold: those that Dagu sets, and those that would grant a tool, a permission, or a configuration (G4). Dagu reads the options by name, as Spec 067 does, and refuses a short option where it cannot tell which option one names. |
+| `fallback` | As in Spec 067. Each entry runs under the step's keys and guarantees, and is checked against them as the step's own provider is. After an attempt that fails with `auth_required`, `rate_limited`, or `error`, the next entry runs. A reply that does not match `output_schema` starts none, since the agent did the task, and neither does a stop or the step's timeout. |
+| `args` | Options of the CLI, passed as written, after any subcommand and before the options that Dagu builds. Dagu does not check them: a list of options per CLI would go stale with each CLI release. Where the CLI keeps the last value of a repeated option, Dagu's value wins, such as the output format and the built-in tools. |
 
 ### Keys that work for every provider
 
@@ -161,7 +164,6 @@ Every other key needs its capability (Spec 091, Capabilities).
 | Event | Result |
 | --- | --- |
 | A step without `connection` on a provider that cannot use its own sign-in under G2 | Validation error that names `connection` |
-| An option in `args` that the adapter refuses, or a short option where it refuses them | Validation error that names the option |
 | A `fallback` entry whose provider lacks a capability that the step's keys need | Validation error that names the entry and the key |
 | The CLI has no sign-in on the host | The attempt fails with `auth_required` and is not retried (Spec 091) |
 | A final text that does not match `output_schema` after its correction | The attempt fails with `invalid_json` or `schema_mismatch` |
@@ -170,7 +172,7 @@ Every other key needs its capability (Spec 091, Capabilities).
 
 - **Per attempt.** Giving the CLI its sign-in is a few file operations in
   the attempt's configuration. A `fallback` entry runs an attempt only after
-  a failed one.
+  a failed one, and a typed reply runs at most one correction.
 - **Bytes stored.** Unchanged: an `agent.run` attempt already keeps its
   event stream next to its stdout log (Spec 091).
 - **Nothing periodic.** No ticker, polling, or scan. No index change and no
@@ -182,12 +184,11 @@ Every other key needs its capability (Spec 091, Capabilities).
 
 Phases:
 
-1. The CLI's own sign-in for `claude`, and `prompt_files`, `stdin`,
-   `fallback`, and `args` for every driven provider.
-2. `output_schema` and `system` for every provider, with the typed reply
-   of `harness.run`.
-3. The CLI's own sign-in for each other driven CLI, as its adapter learns to
-   keep G2 with it.
+1. `prompt_files`, `stdin`, `fallback`, and `args`, and `output_schema`
+   for every provider with the typed reply of `harness.run`.
+2. `system` for every provider.
+3. The CLI's own sign-in for `claude`, then for each other driven CLI as its
+   adapter learns to keep G2 with it.
 
 ## Security
 
@@ -195,9 +196,9 @@ Phases:
   that reads files outside its folder, such as `shell`, can read it. A model
   connection keeps the key out of the attempt (Spec 093). Dagu does not read
   or store the sign-in.
-- The options that an adapter refuses in `args` keep G1 and G2. An adapter
-  that misses an option weakens them until it follows, as with MCP options
-  in Spec 067.
+- An option in `args` can loosen G1 and G2, such as one that skips the
+  CLI's permission checks or loads the account's settings. That is the
+  author's choice, and it is visible in the DAG. Dagu does not check it.
 - `harness.run` runs with the account's setup and the run's secrets, as
   today. The docs present it as the step for a person's own setup, not for
   unattended work.
@@ -212,9 +213,7 @@ Phases:
 - `prompt_files` and `stdin` reach the CLI as they do in `harness.run`.
 - After a failed attempt, the next `fallback` entry runs, with the same
   built-in tools.
-- An option in `args` that grants a tool or loads a configuration fails
-  validation, and an option that the adapter allows reaches the CLI after
-  Dagu's options.
+- An option in `args` reaches the CLI as written, before Dagu's options.
 - A step with `output_schema` on a provider without a schema input
   publishes the typed result when the final text matches, gets one
   correction when it does not, and fails with `schema_mismatch` when the
@@ -234,14 +233,17 @@ Phases:
   governed agent for it.
 - **Refuse `output_schema` without a schema input, as today.** A typed result
   then depends on the provider.
+- **Check `args` against a list of options per CLI.** It would keep G1 and G2
+  against the author too, but every CLI release can add an option that the
+  list misses, and nobody can keep the lists current.
 
 ## Consequences
 
 - There are two agent actions, and each has a stated reason.
 - Each adapter must know how to give its CLI the sign-in without the rest of
-  the account's configuration, and which options `args` cannot hold. A CLI
-  update that moves the sign-in or adds such an option breaks this until the
-  adapter follows. Adapters pin CLI versions (Spec 093).
+  the account's configuration. A CLI update that moves the sign-in breaks
+  this until the adapter follows. Adapters pin CLI versions (Spec 093).
+- G1 and G2 hold for the keys of a step, not for its `args`.
 
 ## Open questions
 

@@ -71,6 +71,8 @@ type paramsState struct {
 type stepBuildContext struct {
 	buildContext
 	dag *ir.DAG
+	// location names the step in an error, such as `Step "backup"`.
+	location string
 }
 
 func (c buildContext) WithOpts(opts buildOpts) buildContext {
@@ -288,7 +290,7 @@ var (
 )
 
 // parseSecretRefs parses secret references from the YAML definition.
-func parseSecretRefs(_ buildContext, d *dag) ([]secretref.Ref, error) {
+func parseSecretRefs(ctx buildContext, d *dag) ([]secretref.Ref, error) {
 	secretRefs := d.Secrets
 
 	// Convert secretRef to secretref.Ref and validate
@@ -333,12 +335,18 @@ func parseSecretRefs(_ buildContext, d *dag) ([]secretref.Ref, error) {
 			return nil, ir.NewValidationError("secrets", def, fmt.Errorf("secret %q: registry ref must be a slash-separated lowercase slug path", def.Name))
 		}
 
+		identity, options, err := parseSecretIdentity(ctx, def)
+		if err != nil {
+			return nil, ir.NewValidationError("secrets", nil, fmt.Errorf("secret %q: options.%s: %w", def.Name, identityKey, err))
+		}
+
 		secrets = append(secrets, secretref.Ref{
 			Name:     def.Name,
 			Ref:      def.Ref,
 			Provider: def.Provider,
 			Key:      def.Key,
-			Options:  def.Options,
+			Options:  options,
+			Identity: identity,
 		})
 	}
 
@@ -439,7 +447,7 @@ func validateHarnessPromptCommand(ctx stepBuildContext, raw map[string]any) erro
 }
 
 // decodeStep decodes the step written as raw. location names the step in
-// the error of a key that a step does not define.
+// the error of a key that does not decode.
 func decodeStep(raw map[string]any, location string) (*step, error) {
 	if err := validateStepConfigAliasRaw(raw); err != nil {
 		return nil, err
@@ -459,11 +467,12 @@ func decodeStep(raw map[string]any, location string) (*step, error) {
 		if errs := unknownFields(err, reflect.TypeFor[step](), within(location)); errs != nil {
 			return nil, locatedErrors("steps", raw, errs)
 		}
-		return nil, ir.NewValidationError("steps", raw, err)
+		return nil, atLocation(location, "steps", raw, err)
 	}
 	_, st.outputsSet = raw["outputs"]
 	_, st.inputsSet = raw["inputs"]
 	_, st.outputSchemaSet = raw["output_schema"]
+	st.identitySet = hasRawKey(raw, identityKey)
 	return &st, nil
 }
 
@@ -490,11 +499,12 @@ func buildStepFromRaw(ctx stepBuildContext, idx int, raw map[string]any, names m
 	if err := validateHarnessPromptCommand(ctx, raw); err != nil {
 		return nil, err
 	}
-	normalizedRaw, err := normalizeStepExecutionRaw(raw, ctx.customStepTypes)
+	location := stepLocation(raw, idx)
+	normalizedRaw, err := normalizeStepExecutionRaw(raw, ctx.customStepTypes, location)
 	if err != nil {
 		return nil, err
 	}
-	st, err := decodeStep(normalizedRaw, stepLocation(raw, idx))
+	st, err := decodeStep(normalizedRaw, location)
 	if err != nil {
 		return nil, err
 	}
@@ -530,15 +540,16 @@ func buildStepFromSpec(
 	forcedName string,
 ) (*ir.Step, error) {
 	written := raw
+	ctx.location = builtStepLocation(raw, idx, forcedName)
 	if raw != nil {
 		_, hasRun := raw["run"]
 		_, hasAction := raw["action"]
 		if hasRun || hasAction {
-			normalizedRaw, err := normalizeStepExecutionRaw(raw, ctx.customStepTypes)
+			normalizedRaw, err := normalizeStepExecutionRaw(raw, ctx.customStepTypes, ctx.location)
 			if err != nil {
 				return nil, err
 			}
-			normalizedSpec, err := decodeStep(normalizedRaw, builtStepLocation(raw, idx, forcedName))
+			normalizedSpec, err := decodeStep(normalizedRaw, ctx.location)
 			if err != nil {
 				return nil, err
 			}
@@ -552,6 +563,7 @@ func buildStepFromSpec(
 		_, stCopy.outputsSet = raw["outputs"]
 		_, stCopy.inputsSet = raw["inputs"]
 		_, stCopy.outputSchemaSet = raw["output_schema"]
+		stCopy.identitySet = hasRawKey(raw, identityKey)
 	}
 	if forcedName != "" {
 		stCopy.Name = forcedName
