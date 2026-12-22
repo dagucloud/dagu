@@ -704,6 +704,7 @@ func (a *API) connectionResponseState(ctx context.Context, conn *connection.Conn
 	if conn.Workspace != "" && conn.Workspace == a.connectionNamespace() {
 		resp.Workspace = globalConnectionWorkspace
 	}
+	a.setIdentityClaims(ctx, &resp, conn)
 	return resp, state, nil
 }
 

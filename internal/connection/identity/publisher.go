@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
 // ActivationDelay is how long a next key is published before it may be
@@ -78,6 +80,19 @@ func (p *Publisher) Discovery(ctx context.Context) (Discovery, error) {
 		return Discovery{}, err
 	}
 	return NewDiscovery(issuer), nil
+}
+
+// Subject returns the sub of a token as Server.Subject does.
+func (p *Publisher) Subject(scope ir.IdentityScope, namespaceName string, dag DAGRef) (string, error) {
+	return p.minter.server.Subject(scope, namespaceName, dag)
+}
+
+// EnsureKeys returns the published keys, and creates the server's key set when
+// it has none, for a verifier that is set up before the server's first token.
+func (p *Publisher) EnsureKeys(ctx context.Context) (KeySet, error) {
+	now := time.Now()
+	keys, err := EnsureKeys(ctx, p.minter.store, now)
+	return keys.Published(now), err
 }
 
 // Rotate changes the server's keys by step and returns the keys that are

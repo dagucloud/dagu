@@ -133,4 +133,5 @@ func TestIdentityOff(t *testing.T) {
 	client.Get("/oidc/jwks.json").ExpectStatus(http.StatusNotFound).Send(t)
 	client.Get("/api/v1/identity").ExpectStatus(http.StatusNotFound).Send(t)
 	client.Post("/api/v1/identity/rotate", map[string]bool{}).ExpectStatus(http.StatusNotFound).Send(t)
+	client.Post("/api/v1/identity/setup", map[string]string{"connection": "target"}).ExpectStatus(http.StatusNotFound).Send(t)
 }
