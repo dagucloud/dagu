@@ -256,14 +256,32 @@ func listNames[T ~string](names []T) string {
 // commandKeys are the keys by which a step says what it runs.
 var commandKeys = []string{"run", "action", "command", "exec", "script", "call", "foreach", "type", "llm", "messages"}
 
-// withCommandKeys are the settings of an action, under with, that hold the
-// command of a step that can have an identity.
-var withCommandKeys = []string{"command", "args", "prompt", "prompt_files"}
+// settingCommandKeys are the settings of an action, under with or config, that
+// hold the command of a step that can have an identity.
+var settingCommandKeys = []string{"command", "args", "prompt", "prompt_files"}
 
-// bringsCommand reports whether raw, a handler merged over another, says what
-// it runs. Without, it only changes the settings of the other's command.
+// bringsCommand reports whether raw, a step merged over another, says what it
+// runs. Without, it only changes the settings of the other's command.
 func bringsCommand(raw map[string]any) bool {
 	return hasAnyKey(raw, commandKeys)
+}
+
+// rawStepSection is a key of a raw DAG or base config that maps names to
+// steps.
+type rawStepSection struct {
+	key string
+	// template says that an entry holds its step under the key template.
+	template bool
+}
+
+// rawStepSections are all places where a raw DAG or base config holds a step
+// that merges key by key. A list of steps never merges, so a foreach body,
+// which is always a list, is none.
+var rawStepSections = []rawStepSection{
+	{key: "steps"},
+	{key: "handler_on"},
+	{key: "actions", template: true},
+	{key: "step_types", template: true},
 }
 
 // replaceMergedIdentities corrects the key identity in merged, the raw base
@@ -272,17 +290,31 @@ func bringsCommand(raw map[string]any) bool {
 // command it was written for.
 func replaceMergedIdentities(merged, override map[string]any) {
 	replaceMergedIdentity(merged, override, false)
-	mergedHandlers, _ := merged["handler_on"].(map[string]any)
-	handlers, _ := override["handler_on"].(map[string]any)
-	for name, value := range handlers {
-		handler, _ := value.(map[string]any)
-		mergedHandler, _ := mergedHandlers[name].(map[string]any)
-		with, _ := handler["with"].(map[string]any)
-		replaceMergedIdentity(mergedHandler, handler, bringsCommand(handler) || hasAnyKey(with, withCommandKeys))
+	for _, section := range rawStepSections {
+		mergedEntries := asRawMap(merged[section.key])
+		for name, value := range asRawMap(override[section.key]) {
+			entry, mergedStep := asRawMap(value), asRawMap(mergedEntries[name])
+			step := entry
+			if section.template {
+				step, mergedStep = asRawMap(entry["template"]), asRawMap(mergedStep["template"])
+			}
+			// The type of a step_types entry, beside its template, says what
+			// the template runs.
+			replaces := bringsCommand(entry) || bringsCommand(step) ||
+				hasAnyKey(asRawMap(step["with"]), settingCommandKeys) ||
+				hasAnyKey(asRawMap(step["config"]), settingCommandKeys)
+			replaceMergedIdentity(mergedStep, step, replaces)
+		}
 	}
 }
 
-// replaceMergedIdentity gives merged, a DAG or a handler, the key identity of
+// asRawMap returns value as a raw map, or nil when it is none.
+func asRawMap(value any) map[string]any {
+	raw, _ := value.(map[string]any)
+	return raw
+}
+
+// replaceMergedIdentity gives merged, a DAG or a step, the key identity of
 // override when override has the key or drops the inherited one.
 func replaceMergedIdentity(merged, override map[string]any, dropsInherited bool) {
 	isIdentity := func(key string, _ any) bool { return strings.EqualFold(key, identityKey) }

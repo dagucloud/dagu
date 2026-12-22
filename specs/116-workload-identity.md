@@ -145,21 +145,34 @@ An `identity` replaces the whole `identity` of the layer before it, and never
 merges with it. The layers are the base config of the server, that of the
 namespace or workspace, and the DAG.
 
-A handler that a later layer also sets keeps its `identity`, `false`
-included, as long as it keeps its command. A layer that writes another
-command for the handler names an `identity` with it, or the handler gets the
-DAG's:
+A step that a later layer changes keeps its `identity`, `false` included, as
+long as it keeps its command. A layer that writes another command for the
+step names an `identity` with it, or the step gets the DAG's, if it inherits
+one:
 
-| Before | A later layer sets | The handler |
+| Before | A later layer sets | The step |
 | --- | --- | --- |
 | `identity: false`, `run: ./notify.sh` | `timeout_sec: 5` | gets none |
 | `identity: backup`, `run: ./notify.sh` | `timeout_sec: 5` | gets `backup` |
 | `identity: backup`, `run: ./notify.sh` | `run: ./report.sh` | gets the DAG's |
 | `identity: backup`, `run: ./notify.sh` | `identity: warehouse` | gets `warehouse` |
 
-A handler's command is its `run` or `action`, or a legacy key in place of
-them such as `command`. Between two base configs it is also `with.command`,
-`with.args`, `with.prompt`, and `with.prompt_files`.
+This holds for every step that a later layer can change:
+
+| Layers | Steps |
+| --- | --- |
+| Two base configs | A handler, a step of a `steps` map, and the `template` of an entry of `actions` or `step_types` |
+| The base config and the DAG | A handler |
+
+A list of steps, and so a `foreach` body, is replaced whole.
+
+A step's command is its `run` or `action`, or a legacy key in place of them
+such as `command` or `type`, which an entry of `step_types` holds beside its
+`template`. Between two base configs it is also `command`, `args`, `prompt`,
+and `prompt_files` under `with` or `config`.
+
+A name is not followed: a step that keeps `action: deploy` keeps its
+`identity` when a later layer changes what `deploy` runs.
 
 #### Workers
 
