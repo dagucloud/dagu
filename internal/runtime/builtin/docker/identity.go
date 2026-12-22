@@ -27,7 +27,7 @@ import (
 var (
 	errIdentityRemoteHost = errors.New("a container on a remote Docker host cannot get the files of the step's identity")
 	errIdentityRunning    = errors.New("a container that runs before the step cannot get the files of the step's identity")
-	errIdentityNotMounted = errors.New("the container of the DAG does not have the files of the step's identity: a container on a remote Docker host cannot get them")
+	errIdentityNotMounted = errors.New("the container of the DAG does not have the files of the step's identity: it runs on a remote Docker host, or ran before the DAG")
 )
 
 // OnThisHost reports whether the containers of c can mount files of this host.
