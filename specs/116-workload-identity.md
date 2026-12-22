@@ -248,6 +248,7 @@ adds only what the new `sub` needs:
 | Provider | Terraform | Script |
 | --- | --- | --- |
 | AWS | Reads the OIDC provider, and fails when it lacks the audience | Adds the audience to the OIDC provider |
+| AWS, [CloudFormation](#cloudformation) | | Adds the audience to the OIDC provider, then creates the stack. The quick-create link does not add it, so the provider must list it already |
 | Google Cloud | Reads the pool's provider, and fails when it has another issuer, attribute condition, or mapping of the `sub`, or lacks the audience | Replaces the provider's keys, attribute mapping, and attribute condition, and adds the audience to those it has |
 | Vault | Uses the mount as it is | Replaces the mount's configuration, and so its keys |
 
@@ -270,7 +271,8 @@ admin to look first.
 
 - AWS and the managed identities of Azure: the document fails before it
   changes anything when the CLI or the Terraform provider is signed in to
-  another account, or finds a managed identity with another client ID.
+  another account, or finds a managed identity with another client ID. The
+  [quick-create link](#cloudformation) has no such check.
 - Google Cloud: the pool's provider refuses a token whose `sub` names another
   server. The providers of one pool share their principals, so without this a
   server could act as a DAG of another.
@@ -290,13 +292,20 @@ forms.
   `Subject`, `Audience`, `RoleName`, `RolePath`, and `CreateOIDCProvider`,
   which is `false` when the account already has the OIDC provider. The
   parameters refuse a value that the policy would read as syntax.
-- A script deploys the template, saved as `dagu-identity-aws.yaml` in the
-  working directory, as the stack `dagu-identity-<role>`.
+- A script creates a stack from the template, saved as
+  `dagu-identity-aws.yaml` in the working directory, and waits until the stack
+  is complete. It never updates a stack: when the role's stack exists, the
+  script fails, and the role keeps its trust.
+- The stack's name is `dagu-identity-<role>`. A character that a stack name
+  does not take becomes `-`, and the name then ends with a hash of the role's
+  name, so no two roles share a stack.
 - The quick-create link opens the AWS console with the published template and
   every parameter filled in. There is no link when no template URL is
   configured, or when the role is in another partition than `aws`.
-- The stack goes to the target's region, or to `us-east-1` without one. The
-  script uses the AWS CLI's region then.
+- The link creates the role in the account that the browser is signed in to,
+  and does not check that it is the account of the role's ARN.
+- The stack goes to the target's region. Without one, it goes to `us-east-1`
+  in the partition `aws`, and to the AWS CLI's region in the others.
 - The OIDC provider outlives the stack that made it, since roles of other
   stacks may use it.
 
