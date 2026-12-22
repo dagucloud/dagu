@@ -120,13 +120,36 @@ func StructuredAnswer(resp *llmpkg.ChatResponse) (json.RawMessage, error) {
 			return json.RawMessage(call.Function.Arguments), nil
 		}
 	}
-	if answer, ok := jsonAnswer(resp.Content); ok {
-		return answer, nil
-	}
-	if answer, ok := jsonAnswer(withoutThink(resp.Content)); ok {
+	if answer, ok := JSONAnswer(resp.Content); ok {
 		return answer, nil
 	}
 	return nil, errors.New("model did not return structured output")
+}
+
+// JSONAnswer returns the JSON value that content holds and nothing else but
+// one markdown fence or a think block around it.
+func JSONAnswer(content string) (json.RawMessage, bool) {
+	if answer, ok := jsonAnswer(content); ok {
+		return answer, true
+	}
+	return jsonAnswer(withoutThink(content))
+}
+
+// ResolveSchema prepares an output_schema to check answers.
+func ResolveSchema(schema map[string]any) (*jsonschema.Resolved, error) {
+	data, err := json.Marshal(schema)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal output_schema: %w", err)
+	}
+	var parsed jsonschema.Schema
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return nil, fmt.Errorf("failed to parse output_schema: %w", err)
+	}
+	resolved, err := parsed.Resolve(&jsonschema.ResolveOptions{ValidateDefaults: true})
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve output_schema: %w", err)
+	}
+	return resolved, nil
 }
 
 // jsonAnswer returns text when it is JSON, after one markdown fence is removed.
