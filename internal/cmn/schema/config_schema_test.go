@@ -160,10 +160,10 @@ func TestConfigSchemaIdentityIssuer(t *testing.T) {
 	t.Parallel()
 
 	resolved := mustResolveConfigSchema(t)
-	for _, issuer := range []string{"''", "cloud", "server", "https://keys", "https://keys.example.com/dagu"} {
+	for _, issuer := range []string{"''", "cloud", "server", "https://keys", "https://keys.example.com/dagu/"} {
 		require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, "identity:\n  issuer: "+issuer+"\n")), issuer)
 	}
-	for _, issuer := range []string{"other", "http://keys.example.com", "https://keys.example.com/", "https://user@keys.example.com"} {
+	for _, issuer := range []string{"other", "http://keys.example.com", "https://keys.example.com?a=b", "https://user@keys.example.com"} {
 		require.Error(t, resolved.Validate(mustParseYAMLDocument(t, "identity:\n  issuer: "+issuer+"\n")), issuer)
 	}
 }
