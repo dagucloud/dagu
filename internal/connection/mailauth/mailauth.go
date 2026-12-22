@@ -76,8 +76,8 @@ func Accepts(provider connection.Provider) bool {
 // refuseProvider returns why mail takes no connection of provider, or nil
 // when it takes one.
 func refuseProvider(provider connection.Provider) error {
-	if provider.HoldsModelKey() {
-		return connection.ErrModelConnection
+	if err := provider.NoToken(); err != nil {
+		return err
 	}
 	if provider.ResourceBound() {
 		return fmt.Errorf("mail cannot use an %s connection; its token is only for its MCP server, which mcp.call calls", provider)
