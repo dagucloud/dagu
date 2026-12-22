@@ -20,6 +20,7 @@ Implemented so far, with the switch on:
 - [Naming an Identity](#naming-an-identity). A step gets no credentials yet.
 - [Issuer](#issuer), its [documents](#documents), and
   [Key Rotation](#key-rotation), with the upload to [Dagu Cloud](#dagu-cloud).
+  No run sends the keys yet.
 - [CLI](#cli) and [Identity API](#identity-api).
 - [Identity Connections](#identity-connections).
 
@@ -380,25 +381,27 @@ sends it the published keys.
   - when it starts, unless Dagu Cloud last accepted the same keys for the same
     license
   - after a [rotation](#key-rotation) through the server
-  - when [`GET /identity`](#identity-api) finds keys that Dagu Cloud lacks and
-    that were not sent yet, as after the first token, which the process of a
-    run mints
   - when a `retired` key leaves the published keys, or at the next start when
     the server did not run then
+  - when its license is activated, or renewed after it expired
+  - when [`GET /identity`](#identity-api) finds keys that were not sent yet
+- A run with an identity sends the published keys before its first step, when
+  its tokens will name the Dagu Cloud issuer and Dagu Cloud lacks the keys.
+  It creates the first key when there is none, and pins no issuer. After five
+  seconds, or a failure, the run goes on and logs a warning.
 - The request holds the license ID, the server ID, and the public keys, and is
   authenticated by the license's credentials. It never holds a private key.
-- A failed request is repeated, with waits that grow to five minutes, until
-  Dagu Cloud accepts it. Minting never waits for it.
-- A `next` key cannot be activated while Dagu Cloud lacks it: verifiers would
-  refuse every token that it signs. Replacing the keys at once stays possible.
+- The server repeats a failed request, with waits that grow to five minutes,
+  until Dagu Cloud accepts it. Minting never waits for it.
+- A refusal for the license, the server ID, or the keys is not repeated, nor
+  is a request without a connection to Dagu Cloud. The server logs an error,
+  and sends the keys again when it starts, and when they or the license
+  change. No run sends refused keys again.
 - Dagu Cloud keeps an issuer for the workspace that published keys under it
-  first. When the server is connected to another workspace, Dagu Cloud refuses
-  the keys. The server logs an error and does not repeat the request until the
-  keys change or it starts again.
+  first. It refuses the keys of a server that is connected to another one.
 - Dagu Cloud answers what it serves. When its issuer or keys differ from the
-  server's, the server logs an error, writes the audit entry
-  `identity_keys_mismatch` of category `system`, and does not count the keys
-  as accepted.
+  server's, the server treats that as a refusal, and writes the audit entry
+  `identity_keys_mismatch` of category `system`.
 
 ### Key Rotation
 
@@ -410,7 +413,12 @@ key only when the admin uploads it.
 - **Activate.** The `next` key becomes `current`, and the old `current` key
   becomes `retired`. It is refused when the set has no `next` key, or when
   that key has been published for less than one hour, since a verifier that
-  caches the keys may not know it yet.
+  caches the keys may not know it yet. While the server is pinned to its Dagu
+  Cloud issuer, it is also refused when the keys that Dagu Cloud last accepted
+  for that issuer lack the `next` key, or when that cannot be told: verifiers
+  would refuse every token that the key signs. The refusal says why Dagu Cloud
+  lacks the key, and that the admin can connect the server or choose another
+  issuer.
 - **Replace at once,** for a key that leaked. A new key becomes `current`,
   and every other key leaves the set, since whoever read one key could read
   them all. None of them is published again, so the tokens they signed stop
