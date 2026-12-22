@@ -654,7 +654,7 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 		}
 	}
 
-	l.loadServerURLs(&cfg, def)
+	l.loadIssuerSettings(&cfg, def)
 	l.loadCacheConfig(&cfg, def)
 	l.loadWebhooksConfig(&cfg, def)
 	l.loadConversationsConfig(&cfg, def)
@@ -1004,12 +1004,13 @@ func (l *ConfigLoader) loadServerConfig(cfg *Config, def Definition) {
 	l.loadServerDefaults(cfg, def)
 }
 
-// loadServerURLs loads the URLs that a server's identity issuer follows from.
-// Every service needs them: the coordinator and a run's process sign identity
-// tokens too, and must name the issuer that the server names.
-func (l *ConfigLoader) loadServerURLs(cfg *Config, def Definition) {
+// loadIssuerSettings loads the settings that a server's identity issuer
+// follows from. Every service needs them: the coordinator and a run's process
+// sign identity tokens too, and must name the issuer that the server names.
+func (l *ConfigLoader) loadIssuerSettings(cfg *Config, def Definition) {
 	cfg.Server.PublicURL = def.PublicURL
 	if def.License != nil {
+		cfg.License.Key = def.License.Key
 		cfg.License.CloudURL = def.License.CloudURL
 	}
 }
@@ -2403,7 +2404,6 @@ func (l *ConfigLoader) loadLicenseConfig(cfg *Config, def Definition) {
 	if def.License == nil {
 		return
 	}
-	cfg.License.Key = def.License.Key
 	cfg.License.ServerName = def.License.ServerName
 }
 

@@ -5,7 +5,6 @@ package file
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/license"
@@ -25,7 +24,7 @@ func (s *ServerStores) IdentityServer() (identity.Server, error) {
 		IssuerSetting: s.cfg.Identity.Issuer,
 		CloudURL:      s.cfg.License.CloudURL,
 		PublicURL:     s.cfg.Server.PublicURL,
-		Licensed:      s.checksIn,
+		Licensed:      s.connectedToCloud(id),
 	}, nil
 }
 
@@ -39,13 +38,15 @@ func (s *ServerStores) IdentityMinter() (*identity.Minter, error) {
 	return identity.NewMinter(s.IdentityKeyStore(), server), nil
 }
 
-// checksIn reports whether the server's license checks in with Dagu Cloud.
-// Dagu Cloud takes the keys of such a server only: an offline license has no
-// credentials to send them with.
-func (s *ServerStores) checksIn(ctx context.Context) (bool, error) {
-	activation, err := s.LicenseStore(ctx).Load()
-	if err != nil {
-		return false, fmt.Errorf("read the license activation: %w", err)
+// connectedToCloud returns the function that reports whether Dagu Cloud takes
+// the keys of the server called serverID.
+func (s *ServerStores) connectedToCloud(serverID string) func(context.Context) (bool, error) {
+	return func(ctx context.Context) (bool, error) {
+		pubKey, err := license.PublicKey()
+		if err != nil {
+			return false, err
+		}
+		cfg := license.ManagerConfig{LicenseDir: LicenseDir(s.cfg), ConfigKey: s.cfg.License.Key}
+		return license.ConnectedToCloud(cfg, pubKey, s.LicenseStore(ctx), serverID)
 	}
-	return activation != nil && activation.HeartbeatSecret != "", nil
 }

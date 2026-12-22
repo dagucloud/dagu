@@ -239,7 +239,7 @@ func TestChooseIssuer(t *testing.T) {
 		"ConfiguredURL":       {server: identity.Server{IssuerSetting: staticIssuer + "/", Licensed: licensed(true)}, want: staticIssuer},
 		"ConfiguredAsPinned":  {server: identity.Server{IssuerSetting: "cloud"}, pinned: cloudIssuer, want: cloudIssuer},
 		"ConfiguredElse":      {server: identity.Server{IssuerSetting: staticIssuer}, pinned: serverIssuer, err: identity.ErrIssuerMismatch, errMsg: serverIssuer},
-		"CloudWithoutLicense": {server: identity.Server{IssuerSetting: "cloud", Licensed: licensed(false)}, err: identity.ErrNoIssuer, errMsg: "has no license"},
+		"CloudWithoutLicense": {server: identity.Server{IssuerSetting: "cloud", Licensed: licensed(false)}, err: identity.ErrNoIssuer, errMsg: "is not connected to Dagu Cloud"},
 		"ServerWithoutURL":    {server: identity.Server{IssuerSetting: "server"}, err: identity.ErrNoIssuer, errMsg: "public_url is not set"},
 		// Clouds refuse an issuer without HTTPS, and every token shows its
 		// issuer.

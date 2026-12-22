@@ -1631,17 +1631,19 @@ func TestLoad_IdentityIssuer(t *testing.T) {
 
 // Every process of a server signs with one issuer, so each reads the settings
 // that give it.
-func TestLoad_IssuerURLsForEveryService(t *testing.T) {
+func TestLoad_IssuerSettingsForEveryService(t *testing.T) {
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	require.NoError(t, os.WriteFile(configFile, []byte(`
 public_url: https://dagu.example.com/ops/
 license:
+  key: DAGU-KEY
   cloud_url: https://console.example.com
 `), 0600))
 	for service := range serviceRequirements {
 		cfg := testLoad(t, WithConfigFile(configFile), WithService(service))
 		assert.Equal(t, "https://dagu.example.com/ops", cfg.Server.PublicURL, "service %v", service)
 		assert.Equal(t, "https://console.example.com", cfg.License.CloudURL, "service %v", service)
+		assert.Equal(t, "DAGU-KEY", cfg.License.Key, "service %v", service)
 	}
 }
 
