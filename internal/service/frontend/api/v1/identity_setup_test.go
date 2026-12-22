@@ -14,7 +14,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
@@ -118,7 +118,7 @@ handler_on:
 	assert.Equal(t, new(namespace+":dag:nightly"), aws.Subject)
 	assert.Equal(t, new(setupIssuer), aws.Issuer)
 	assert.Equal(t, new("sts.amazonaws.com"), aws.Identity.Audience)
-	assert.Equal(t, identity.TrustBoundary, aws.TrustBoundary)
+	assert.Equal(t, setup.TrustBoundary, aws.TrustBoundary)
 	for _, document := range []string{*aws.Terraform, *aws.Cli, aws.CloudFormation.Cli} {
 		assert.Contains(t, document, *aws.Subject)
 	}

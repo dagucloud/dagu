@@ -43,7 +43,7 @@ func (a *API) GetIdentitySetup(ctx context.Context, request api.GetIdentitySetup
 	resp := api.GetIdentitySetup200JSONResponse{
 		Provider:      api.ConnectionProviderName(target.Provider),
 		Identity:      *toConnectionIdentity(target),
-		TrustBoundary: identity.TrustBoundary,
+		TrustBoundary: setup.TrustBoundary,
 	}
 	if err := a.setUpIdentity(ctx, *target, owner, body, &resp); err != nil {
 		resp.Error = new(err.Error())
