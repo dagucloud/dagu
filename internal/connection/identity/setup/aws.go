@@ -14,12 +14,21 @@ import (
 type AWSTarget struct {
 	// RoleARN names the role to create.
 	RoleARN string
+	// Region is where the CloudFormation stack goes. IAM is global, so an
+	// empty Region puts the stack in us-east-1.
+	Region string
+	// TemplateURL is the S3 URL of the published CloudFormation template.
+	// Without it, the setup has no quick-create link.
+	TemplateURL string
 }
 
-// roleARNPattern captures the partition, the account, the path, and the name.
-// A path holds any printable ASCII character, as IAM allows.
-var roleARNPattern = regexp.MustCompile(
-	`^arn:(aws[a-z-]*):iam::([0-9]{12}):role(/(?:[!-~]+/)?)([A-Za-z0-9_+=,.@-]{1,64})$`)
+var (
+	// roleARNPattern captures the partition, the account, the path, and the
+	// name. A path holds any printable ASCII character, as IAM allows.
+	roleARNPattern = regexp.MustCompile(
+		`^arn:(aws[a-z-]*):iam::([0-9]{12}):role(/(?:[!-~]+/)?)([A-Za-z0-9_+=,.@-]{1,64})$`)
+	regionPattern = regexp.MustCompile(`^[a-z]+(?:-[a-z]+)+-[0-9]+$`)
+)
 
 type awsData struct {
 	Trust
@@ -30,6 +39,13 @@ type awsData struct {
 	RolePath    string
 	RoleName    string
 	Policy      iamPolicy
+
+	Partition    string
+	Region       string
+	TemplateURL  string
+	TemplateFile string
+	StackName    string
+	Parameters   []stackParameter
 }
 
 type iamPolicy struct {
@@ -59,7 +75,11 @@ func AWS(trust Trust, target AWSTarget) (*Setup, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Setup{Terraform: terraform, CLI: cli}, nil
+	cloudFormation, err := newCloudFormation(data)
+	if err != nil {
+		return nil, err
+	}
+	return &Setup{Terraform: terraform, CLI: cli, CloudFormation: cloudFormation}, nil
 }
 
 func newAWSData(trust Trust, target AWSTarget) (*awsData, error) {
@@ -73,11 +93,22 @@ func newAWSData(trust Trust, target AWSTarget) (*awsData, error) {
 	if role == nil {
 		return nil, fmt.Errorf("role_arn %q must be arn:aws:iam::<account>:role/<name>", target.RoleARN)
 	}
+	if target.Region != "" {
+		if err := checkSetting("region", target.Region, regionPattern, "an AWS region, such as us-east-1"); err != nil {
+			return nil, err
+		}
+	}
+	if target.TemplateURL != "" {
+		if err := checkSetting("template URL", target.TemplateURL, templateURLPattern,
+			"the https URL of an S3 object"); err != nil {
+			return nil, err
+		}
+	}
 
 	partition, account, path, name := role[1], role[2], role[3], role[4]
 	providerID := strings.TrimPrefix(trust.Issuer, "https://")
 	providerARN := fmt.Sprintf("arn:%s:iam::%s:oidc-provider/%s", partition, account, providerID)
-	return &awsData{
+	data := &awsData{
 		Trust:       trust,
 		ProviderID:  providerID,
 		ProviderARN: providerARN,
@@ -96,7 +127,14 @@ func newAWSData(trust Trust, target AWSTarget) (*awsData, error) {
 				}},
 			}},
 		},
-	}, nil
+		Partition:    partition,
+		Region:       target.Region,
+		TemplateURL:  target.TemplateURL,
+		TemplateFile: TemplateFile,
+		StackName:    stackName(name),
+	}
+	data.Parameters = stackParameters(data)
+	return data, nil
 }
 
 // checkAWSTrust refuses what IAM or the AWS CLI does not take as it is.

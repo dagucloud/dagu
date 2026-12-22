@@ -44,6 +44,8 @@ const (
 	tenantID     = "11111111-2222-4333-8444-555555555555"
 	clientID     = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 	vaultAddress = "https://vault.example.com:8200"
+
+	templateURL = "https://example-bucket.s3.us-east-1.amazonaws.com/v0.0.0/dagu-identity-aws.yaml"
 )
 
 // documentCase is a setup whose documents are kept in testdata.
@@ -88,7 +90,7 @@ var documentCases = []documentCase{
 	{
 		name:     "aws",
 		trust:    setup.Trust{Issuer: cloudIssuer, Subject: dagSubject, Audience: awsAudience, LocalSteps: true},
-		generate: aws(setup.AWSTarget{RoleARN: roleARN}),
+		generate: aws(setup.AWSTarget{RoleARN: roleARN, Region: "ap-northeast-1", TemplateURL: templateURL}),
 	},
 	{
 		name:     "aws-existing-provider",
@@ -164,6 +166,9 @@ func TestDocuments(t *testing.T) {
 			t.Parallel()
 			got := tc.setup(t)
 			documents := map[string]string{tc.name + ".tf": got.Terraform, tc.name + ".sh": got.CLI}
+			if got.CloudFormation != nil {
+				documents[tc.name+".cloudformation.sh"] = got.CloudFormation.CLI
+			}
 			for name, document := range documents {
 				assertGolden(t, name, document)
 				// Each form is applied alone, so each pins all three claims.
@@ -269,7 +274,9 @@ func TestCLICalls(t *testing.T) {
 	// wrong one is a hole.
 	t.Run("OtherAccount", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, runScript(t, caseNamed(t, "aws").CLI, "STUB_ACCOUNT=444455556666"))
+		got := caseNamed(t, "aws")
+		assert.Empty(t, runScript(t, got.CLI, "STUB_ACCOUNT=444455556666"))
+		assert.Empty(t, runScript(t, got.CloudFormation.CLI, "STUB_ACCOUNT=444455556666"))
 		assert.Empty(t, runScript(t, caseNamed(t, "azure-managed-identity").CLI, "STUB_CLIENT_ID="+tenantID))
 	})
 
@@ -282,13 +289,13 @@ func TestCLICalls(t *testing.T) {
 }
 
 // IAM allows any printable character in the path of a role, so a valid ARN
-// can hold what a shell and HCL each read as syntax.
+// can hold what a shell, HCL, and a URL each read as syntax.
 func TestRolePathStaysData(t *testing.T) {
 	t.Parallel()
 	const path = `/'$(touch${IFS}pwned)'"` + "`id`" + `;&|#%{if}${file("x")}\n&param_Subject=*/`
 	got, err := setup.AWS(
 		setup.Trust{Issuer: cloudIssuer, Subject: dagSubject, Audience: awsAudience},
-		setup.AWSTarget{RoleARN: "arn:aws:iam::111122223333:role" + path + "backup"},
+		setup.AWSTarget{RoleARN: "arn:aws:iam::111122223333:role" + path + "backup", TemplateURL: templateURL},
 	)
 	require.NoError(t, err)
 
@@ -297,8 +304,16 @@ func TestRolePathStaysData(t *testing.T) {
 	assert.Equal(t, path, calls[1].flag(t, "--path"))
 	assert.Equal(t, "backup", calls[1].flag(t, "--role-name"))
 
+	calls = runScript(t, got.CloudFormation.CLI)
+	require.Len(t, calls, 1)
+	assert.Contains(t, calls[0].args, "RolePath="+path)
+
 	assert.Contains(t, got.Terraform,
 		`  path = "/'$(touch$${IFS}pwned)'\"`+"`id`"+`;&|#%%{if}$${file(\"x\")}\\n&param_Subject=*/"`+"\n")
+
+	parameters := linkParameters(t, got.CloudFormation.QuickCreateLink)
+	assert.Equal(t, []string{path}, parameters["param_RolePath"])
+	assert.Equal(t, []string{dagSubject}, parameters["param_Subject"])
 }
 
 // A name that Dagu never puts in a sub, and a setting that the cloud never
@@ -345,6 +360,12 @@ func TestHostileSettings(t *testing.T) {
 		}},
 		{"role_arn", func(v string) result {
 			return run(aws(setup.AWSTarget{RoleARN: roleARN + v})(t, valid))
+		}},
+		{"region", func(v string) result {
+			return run(aws(setup.AWSTarget{RoleARN: roleARN, Region: "us-east-1" + v})(t, valid))
+		}},
+		{"template URL", func(v string) result {
+			return run(aws(setup.AWSTarget{RoleARN: roleARN, TemplateURL: templateURL + v})(t, valid))
 		}},
 		{"pool_provider", func(v string) result {
 			return run(gcp(setup.GCPTarget{PoolProvider: poolProvider + v})(t, valid))

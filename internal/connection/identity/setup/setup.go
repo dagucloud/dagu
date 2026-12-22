@@ -51,6 +51,8 @@ type Setup struct {
 	// CLI is a POSIX shell script that calls the cloud's own CLI and stops
 	// at the first failure.
 	CLI string
+	// CloudFormation is set for AWS only.
+	CloudFormation *CloudFormation
 }
 
 var (

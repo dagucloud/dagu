@@ -1,0 +1,16 @@
+{{notes .LocalSteps (print "Save the template as " .TemplateFile " in the working directory first.") "The role trusts one sub of one Dagu server. It gets no permission. Attach its policies separately." "AWS fetches the keys from the issuer, which must answer on the internet."}}
+(
+set -e
+{{template "checkAccount" .}}
+aws cloudformation deploy \
+{{- if .Region}}
+  --region={{sh .Region}} \
+{{- end}}
+  --template-file={{sh .TemplateFile}} \
+  --stack-name={{sh .StackName}} \
+  --capabilities=CAPABILITY_NAMED_IAM \
+  --parameter-overrides
+{{- range .Parameters}} \
+  {{sh (print .Name "=" .Value)}}
+{{- end}}
+)
