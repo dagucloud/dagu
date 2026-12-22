@@ -63,7 +63,7 @@ expect() {
 run_identity() {
   local run_id=$1
   shift
-  docker exec "$@" "$name" dagu start --run-id "$run_id" "$dag" >/dev/null
+  docker exec "$@" "$name" dagu start --run-id "$run_id" "$dag" >/dev/null || return
   docker exec "$name" cat "/tmp/$run_id"
 }
 
