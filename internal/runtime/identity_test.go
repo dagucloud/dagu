@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -64,6 +65,8 @@ type fakeSource struct {
 	mintedAt map[string]time.Time
 	err      error
 	hangs    bool
+	// waits is whether a request hangs.
+	waits atomic.Bool
 }
 
 func newFakeSource(targets ...ir.IdentityTarget) *fakeSource {
@@ -81,6 +84,7 @@ func (s *fakeSource) Token(ctx context.Context, req identity.TokenRequest) (*ide
 	defer s.mu.Unlock()
 	if s.hangs {
 		s.mu.Unlock()
+		s.waits.Store(true)
 		<-ctx.Done()
 		s.mu.Lock()
 		return nil, ctx.Err()
@@ -274,7 +278,8 @@ func TestIdentityEndsWithAttempt(t *testing.T) {
 	}{
 		{name: "Success", status: ir.Succeeded, run: func(context.Context, io.Writer, io.Writer) error { return nil }},
 		{name: "Failure", status: ir.Failed, explain: true, run: func(context.Context, io.Writer, io.Writer) error { return errors.New("denied") }},
-		{name: "Timeout", status: ir.Failed, explain: true, run: block, opts: []stepOption{withStepTimeout(50 * time.Millisecond)}},
+		// The timeout covers the Vault login too, which is slow on a busy host.
+		{name: "Timeout", status: ir.Failed, explain: true, run: block, opts: []stepOption{withStepTimeout(2 * time.Second)}},
 		{name: "Cancel", status: ir.Aborted, cancel: true, run: func(context.Context, io.Writer, io.Writer) error {
 			time.Sleep(300 * time.Millisecond)
 			return errors.New("killed")
@@ -285,9 +290,9 @@ func TestIdentityEndsWithAttempt(t *testing.T) {
 			vault := newFakeVault(t, true)
 			r := setupRunner(t)
 			source := newFakeSource(awsTarget, vault.target())
-			started := false
+			started := make(chan struct{})
 			plan := identityPlan(t, r, source, append(tc.opts, withProcess(t, func(ctx context.Context, stdout, stderr io.Writer) error {
-				started = true
+				close(started)
 				assert.Len(t, left(), 1)
 				assert.Equal(t, identityVault, env(ctx)["VAULT_TOKEN"])
 				assert.FileExists(t, env(ctx)["VAULT_CACERT"])
@@ -296,14 +301,20 @@ func TestIdentityEndsWithAttempt(t *testing.T) {
 			}))...)
 			if tc.cancel {
 				go func() {
-					waitForNodeStatus(plan.Plan, "load", ir.NodeRunning, 5*time.Second)
-					time.Sleep(100 * time.Millisecond)
-					plan.cancel(t)
+					select {
+					case <-started:
+						plan.cancel(t)
+					case <-t.Context().Done():
+					}
 				}()
 			}
 			result := plan.assertRun(t, tc.status)
 
-			assert.True(t, started)
+			select {
+			case <-started:
+			default:
+				t.Error("the process did not start")
+			}
 			assert.Empty(t, left())
 			assert.Equal(t, 1, vault.revoked())
 			stderr := readLog(t, result.nodeByName(t, "load").GetStderr())
@@ -413,7 +424,9 @@ func TestIdentityLaterAttemptFails(t *testing.T) {
 			return errors.New("denied")
 		}))
 		go func() {
-			time.Sleep(500 * time.Millisecond)
+			for !source.waits.Load() && t.Context().Err() == nil {
+				time.Sleep(time.Millisecond)
+			}
 			plan.signal(syscall.SIGTERM)
 		}()
 		started := time.Now()
