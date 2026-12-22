@@ -157,6 +157,9 @@ func printIdentity(ctx *Context, status *api.IdentityStatus, now time.Time) erro
 	}
 	w := tabwriter.NewWriter(ctx.Command.OutOrStdout(), 0, 2, 2, ' ', 0)
 	_, _ = fmt.Fprintf(w, "Issuer:\t%s\nServer ID:\t%s\n", issuer, status.ServerId)
+	if status.CloudUpload != nil {
+		_, _ = fmt.Fprintf(w, "Dagu Cloud:\t%s\n", cloudUploadText(status.CloudUpload))
+	}
 	if status.Error != nil {
 		_, _ = fmt.Fprintf(w, "Error:\t%s\n", *status.Error)
 	}
@@ -174,6 +177,19 @@ func printIdentity(ctx *Context, status *api.IdentityStatus, now time.Time) erro
 	}
 	_, _ = fmt.Fprintf(w, "\n%s\n", status.TrustBoundary)
 	return w.Flush()
+}
+
+// cloudUploadText says whether Dagu Cloud has the keys that the server
+// publishes.
+func cloudUploadText(upload *api.IdentityCloudUpload) string {
+	switch {
+	case upload.AcknowledgedAt != nil:
+		return "has the keys since " + upload.AcknowledgedAt.Local().Format(connectionTimeLayout)
+	case upload.Error != nil:
+		return "does not have the keys: " + *upload.Error
+	default:
+		return "does not have the keys yet; the server is sending them"
+	}
 }
 
 func issuerSourceText(source *api.IdentityIssuerSource) string {
@@ -316,6 +332,8 @@ func identityIssuerSetCommand() *cobra.Command {
 for the server's own public_url, or the HTTPS URL of a copy that
 'dagu identity export' writes.
 
+With cloud, the command also sends the server's public keys to Dagu Cloud.
+
 Every trust policy names the issuer, so each one stops accepting the server's
 tokens until it names the new one. The command says so and asks first. --yes
 changes it without asking, and is needed without a terminal.`,
@@ -351,6 +369,7 @@ changes it without asking, and is needed without a terminal.`,
 		if server.IssuerSource(issuer) == identity.IssuerStatic {
 			_, _ = fmt.Fprintln(out, "Write its documents with 'dagu identity export --out <dir>', and publish them under that URL.")
 		}
+		uploadIdentityKeys(ctx)
 		return nil
 	})
 }
@@ -442,6 +461,9 @@ func printRotation(ctx *Context, status *api.IdentityStatus, activate, now bool)
 		return nil
 	}
 	todo := "Run 'dagu identity export --out <dir>', and give keys.pem or jwks.json to each verifier that holds uploaded keys."
+	if status.CloudUpload != nil {
+		todo += " The server sends the keys to Dagu Cloud itself; 'dagu identity show' says whether it has them."
+	}
 	if valueOrEmpty(status.IssuerSource) == api.IdentityIssuerSourceStatic {
 		todo += " Publish the documents at " + valueOrEmpty(status.Issuer) + "."
 	}

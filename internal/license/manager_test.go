@@ -1805,6 +1805,66 @@ func TestStoredCloudCredentials(t *testing.T) {
 	assert.Equal(t, defaultCloudURL, got.CloudURL)
 }
 
+// Whether a server is connected decides an issuer that stays pinned, so
+// records that do not tell are an error, not a no.
+func TestConnectedToCloud(t *testing.T) {
+	t.Setenv("DAGU_LICENSE", "")
+	t.Setenv("DAGU_LICENSE_KEY", "")
+	t.Setenv("DAGU_LICENSE_FILE", "")
+	pub, priv := testKeyPair(t)
+	_, otherPriv := testKeyPair(t)
+	online := ActivationData{
+		Token: signToken(t, priv, validClaims()), HeartbeatSecret: "hb-secret", ServerID: "srv-1", LicenseKey: "KEY-1",
+	}
+	offlineDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(offlineDir, "license.jwt"), []byte(online.Token), 0o600))
+
+	for name, test := range map[string]struct {
+		cfg     ManagerConfig
+		change  func(*ActivationData)
+		none    bool
+		loadErr error
+		want    bool
+		wantErr string
+	}{
+		"Activated":       {want: true},
+		"ActivatedByKey":  {cfg: ManagerConfig{ConfigKey: "KEY-1"}, want: true},
+		"Expired":         {change: func(ad *ActivationData) { ad.Token = signToken(t, priv, expiredInGraceClaims()) }, want: true},
+		"NoLicense":       {none: true},
+		"OfflineLicense":  {cfg: ManagerConfig{LicenseDir: offlineDir}, none: true},
+		"NoSecret":        {change: func(ad *ActivationData) { ad.HeartbeatSecret = "" }},
+		"Unreadable":      {loadErr: errors.New("disk error"), wantErr: "disk error"},
+		"KeyNotActivated": {cfg: ManagerConfig{ConfigKey: "KEY-1"}, none: true, wantErr: "not activated yet"},
+		"OtherKey":        {cfg: ManagerConfig{ConfigKey: "KEY-2"}, wantErr: "not activated yet"},
+		"ForeignToken":    {change: func(ad *ActivationData) { ad.Token = signToken(t, otherPriv, validClaims()) }, wantErr: "does not verify"},
+		"OtherServerID":   {change: func(ad *ActivationData) { ad.ServerID = "srv-2" }, wantErr: "activated for the server ID srv-2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := &mockActivationStore{loadErr: test.loadErr}
+			if !test.none {
+				ad := online
+				if test.change != nil {
+					test.change(&ad)
+				}
+				store.data = &ad
+			}
+			connected, err := ConnectedToCloud(test.cfg, pub, store, "srv-1")
+			if test.wantErr != "" {
+				require.ErrorContains(t, err, test.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, test.want, connected)
+		})
+	}
+
+	// An inline license wins over an earlier activation, and never checks in.
+	t.Setenv("DAGU_LICENSE", online.Token)
+	connected, err := ConnectedToCloud(ManagerConfig{}, pub, &mockActivationStore{data: &online}, "srv-1")
+	require.NoError(t, err)
+	assert.False(t, connected)
+}
+
 // changingActivationStore holds different credentials on every load.
 type changingActivationStore struct {
 	mockActivationStore

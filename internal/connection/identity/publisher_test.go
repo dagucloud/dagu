@@ -189,8 +189,8 @@ func TestIssuerToPin(t *testing.T) {
 		"Server":             {server: identity.Server{PublicURL: publicURL}, value: "server", want: serverIssuer},
 		"NoPublicURL":        {value: "server", errMsg: "public_url is not set"},
 		"Cloud":              {server: identity.Server{Licensed: licensed(true)}, value: "cloud", want: cloudIssuer},
-		"Unlicensed":         {server: identity.Server{Licensed: licensed(false)}, value: "cloud", errMsg: "has no license"},
-		"UnlicensedCloudURL": {server: identity.Server{Licensed: licensed(false)}, value: cloudIssuer, errMsg: "has no license"},
+		"Unlicensed":         {server: identity.Server{Licensed: licensed(false)}, value: "cloud", errMsg: "is not connected to Dagu Cloud"},
+		"UnlicensedCloudURL": {server: identity.Server{Licensed: licensed(false)}, value: cloudIssuer, errMsg: "is not connected to Dagu Cloud"},
 		"Configured":         {server: identity.Server{IssuerSetting: staticIssuer}, value: staticIssuer, want: staticIssuer},
 		"Contradicted": {
 			server: identity.Server{IssuerSetting: "server", PublicURL: publicURL}, value: staticIssuer,

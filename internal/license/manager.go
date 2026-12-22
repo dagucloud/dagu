@@ -239,6 +239,44 @@ func StoredCloudCredentials(store ActivationStore, pubKey ed25519.PublicKey, clo
 	}
 }
 
+// ConnectedToCloud reports whether the server called serverID holds the
+// credentials that Dagu Cloud takes requests with, as store and cfg record
+// them. A server without a license is not connected, and neither is one with
+// an offline license, which never checks in.
+//
+// It fails when the records do not tell: when they cannot be read or verified,
+// when the configured license key is not activated yet, and when the activation
+// is for another server ID, whose requests would not count for serverID.
+func ConnectedToCloud(cfg ManagerConfig, pubKey ed25519.PublicKey, store ActivationStore, serverID string) (bool, error) {
+	found, err := Discover(cfg.LicenseDir, cfg.ConfigKey, store)
+	if err != nil {
+		return false, err
+	}
+	if !found.Source.NeedsHeartbeat() {
+		return false, nil
+	}
+	ad := found.Activation
+	if found.LicenseKey != "" {
+		if ad, err = store.Load(); err != nil {
+			return false, err
+		}
+		if ad == nil || ad.LicenseKey != found.LicenseKey {
+			return false, errors.New("the configured license key is not activated yet; start the server while it can reach Dagu Cloud")
+		}
+	}
+	if ad.HeartbeatSecret == "" {
+		return false, nil
+	}
+	if _, err := VerifyTokenLenient(pubKey, ad.Token); err != nil {
+		return false, fmt.Errorf("the license activation does not verify: %w", err)
+	}
+	if ad.ServerID != serverID {
+		return false, fmt.Errorf("the license is activated for the server ID %s, but the server's ID is %s; activate the license again",
+			ad.ServerID, serverID)
+	}
+	return true, nil
+}
+
 // Start performs discovery, optional activation, JWT verification, and starts the heartbeat loop.
 // It always returns nil for graceful degradation: license errors are logged but never prevent
 // the application from starting.
