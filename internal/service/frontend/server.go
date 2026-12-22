@@ -1905,7 +1905,7 @@ func (srv *Server) setupOAuthCallbackRoute(r *chi.Mux, basePath string) {
 // which verifiers fetch without a Dagu login. While workload identity is off,
 // their paths are not found, where the web UI would answer with its page.
 func (srv *Server) setupIdentityRoutes(r *chi.Mux, basePath string) {
-	discovery, jwks := http.HandlerFunc(http.NotFound), http.HandlerFunc(http.NotFound)
+	discovery, jwks := http.HandlerFunc(identityDocumentNotFound), http.HandlerFunc(identityDocumentNotFound)
 	if srv.identity != nil {
 		discovery = identityDocumentHandler(srv.identity.Discovery)
 		jwks = identityDocumentHandler(srv.identity.JWKS)

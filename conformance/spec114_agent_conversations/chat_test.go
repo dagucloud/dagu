@@ -166,8 +166,9 @@ steps:
 	step := stepAPI{path: fmt.Sprintf("%s/dag-runs/%s/%s/sub-dag-runs/%s/steps/plan/", api.base, subDAG, runID, child)}
 
 	step.post(t, "messages", map[string]string{"message": "Take plan B."}).expect(t, http.StatusOK)
-	// The parent waits throughout, so the child's status tells when the
-	// turn, which the model's second request started, has ended.
+	// The model's second request started the turn, and the child waits again
+	// once it has ended. The end of the chat does not race the parent, which
+	// starts to wait a moment later.
 	model.waitFor(t, 2)
 	api.waitForSubRun(t, subDAG, runID, "waiting")
 	require.Equal(t, []chatMessage{user("Propose a plan."), assistant("reply 1"), user("Take plan B.")}, model.received()[1])

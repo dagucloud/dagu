@@ -24,7 +24,7 @@ func identityDocumentHandler[T any](document func(context.Context) (T, error)) h
 	return func(w http.ResponseWriter, r *http.Request) {
 		doc, err := document(r.Context())
 		if errors.Is(err, identity.ErrNoKeySet) || errors.Is(err, identity.ErrNoIssuer) {
-			http.NotFound(w, r)
+			identityDocumentNotFound(w, r)
 			return
 		}
 		var body []byte
@@ -42,4 +42,12 @@ func identityDocumentHandler[T any](document func(context.Context) (T, error)) h
 		h.Set("Cache-Control", identityDocumentMaxAge)
 		_, _ = w.Write(body)
 	}
+}
+
+// identityDocumentNotFound answers that a public document does not exist. A
+// cache may keep a 404 that does not forbid it, and would then hide the
+// document from verifiers after the first token.
+func identityDocumentNotFound(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	http.NotFound(w, r)
 }
