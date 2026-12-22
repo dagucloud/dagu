@@ -178,6 +178,7 @@ func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 		ParamSchema:    paramSchema,
 		ParamsJSON:     paramsJSON,
 		DeferredParams: deferred,
+		AcceptedParams: plan.closedParamNames(),
 	}, nil
 }
 

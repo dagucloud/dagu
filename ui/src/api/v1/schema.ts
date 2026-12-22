@@ -35793,7 +35793,9 @@ export enum ValueReferenceNoticeReason {
     unknown_env_binding = "unknown_env_binding",
     unknown_const_name = "unknown_const_name",
     unknown_date_name = "unknown_date_name",
-    unknown_step_property = "unknown_step_property"
+    unknown_step_property = "unknown_step_property",
+    unknown_param_name = "unknown_param_name",
+    missing_dependency = "missing_dependency"
 }
 export enum ValueReferenceNoticeClass {
     defect = "defect",

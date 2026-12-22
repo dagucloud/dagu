@@ -167,7 +167,7 @@ func NewProvider(providerType ProviderType, cfg Config) (Provider, error) {
 	}
 
 	// Try to get API key from environment if not provided
-	if cfg.APIKey == "" {
+	if cfg.APIKey == "" && cfg.MissingKey == nil {
 		cfg.APIKey = GetAPIKeyFromEnv(providerType)
 	}
 
