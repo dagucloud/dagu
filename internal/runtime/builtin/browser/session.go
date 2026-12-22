@@ -988,11 +988,12 @@ func (s *Sessions) Describe(ctx context.Context, req DescribeRequest) (DescribeR
 	}
 	result.URL, result.Title = masker.MaskString(snap.URL), masker.MaskString(snap.Title)
 	if req.Tree {
-		tree, cut := cutSessionTree(snap.Tree)
+		// Masking before the cut hides a secret that the cut would split.
+		tree, cut := cutSessionTree(masker.MaskString(snap.Tree))
 		if cut {
 			warnings = append(warnings, fmt.Sprintf("the tree is cut at %d characters", maxSessionTreeChars))
 		}
-		result.Tree = masker.MaskString(tree)
+		result.Tree = tree
 	} else {
 		text, truncated, matches := renderOutline(snap, outlineOptions{Find: req.Find, MaxChars: cmp.Or(req.MaxChars, DefaultDescribeChars)})
 		result.Outline, result.OutlineTruncated = masker.MaskString(text), truncated

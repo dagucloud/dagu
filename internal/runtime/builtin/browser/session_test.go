@@ -387,6 +387,24 @@ func TestDescribeTreeCutsOnRuneBoundary(t *testing.T) {
 	}
 }
 
+// A secret that the cap falls inside is masked whole before the tree is cut,
+// so no prefix of it is returned.
+func TestDescribeTreeMasksSecretAtCut(t *testing.T) {
+	const env = "DAGU_SESSION_TEST_TREE_SECRET"
+	t.Setenv(env, "s3cret-value")
+
+	ts := newTestSessions(t, pageModel(nil))
+	opened := ts.open(SessionOptions{URL: "https://portal.example.com/login", LLM: testModel})
+	_, err := ts.do(opened.ID, `{"act": "Type %password% into the Password field", "variables": {"password": {"env": "`+env+`"}}}`)
+	require.NoError(t, err)
+
+	ts.engine.snapshot = pageSnapshot{Tree: strings.Repeat("a", maxSessionTreeChars-5) + "s3cret-value", Title: "Page"}
+	described, err := ts.sessions.Describe(ts.context(), DescribeRequest{ID: opened.ID, Tree: true})
+	require.NoError(t, err)
+	assert.False(t, strings.Contains(described.Tree, "s3cr"), "a prefix of the secret is returned")
+	assert.Equal(t, maxSessionTreeChars, utf8.RuneCountInString(described.Tree))
+}
+
 // An operation the browser stopped answering leaves the page unread: the
 // refusal seen on it stays, for the commands that follow.
 func TestSessionKeepsRefusalWhenBrowserStopsAnswering(t *testing.T) {
