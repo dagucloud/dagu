@@ -8,7 +8,6 @@ import (
 	"maps"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/goccy/go-yaml"
 )
 
 // PrepareDAGSnapshot returns a copy without SMTP inherited from base configuration.
@@ -22,7 +21,7 @@ func PrepareDAGSnapshot(dag *ir.DAG) (*ir.DAG, error) {
 		}
 		if _, ok := base.values["smtp"]; ok {
 			delete(base.values, "smtp")
-			data, err := yaml.Marshal(base.values)
+			data, err := marshalDefinitionYAML(base.values)
 			if err != nil {
 				return nil, fmt.Errorf("encode snapshot base config: %w", err)
 			}
@@ -120,7 +119,7 @@ func refreshBaseSMTP(dag *ir.DAG, opts buildOpts, base *baseConfigSource, inheri
 	copy := *dag
 	copy.BaseConfigWorkspace = &workspaceName
 	if len(dag.BaseConfigData) > 0 || base != nil || workspaceBase != nil {
-		copy.BaseConfigData, err = yaml.Marshal(values)
+		copy.BaseConfigData, err = marshalDefinitionYAML(values)
 		if err != nil {
 			return nil, fmt.Errorf("encode runtime base config: %w", err)
 		}

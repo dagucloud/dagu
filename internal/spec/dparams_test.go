@@ -6,6 +6,7 @@ package spec
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/goccy/go-yaml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -143,6 +145,58 @@ params:
 	require.NoError(t, err)
 	assert.Contains(t, dag.Env, "BUDGET=2500000.5")
 	assert.Equal(t, []string{"RATE=0.00001", "limit=1500000.5"}, dag.Params)
+}
+
+func TestLoadYAML_ExponentFloatsInDecimalForm(t *testing.T) {
+	t.Parallel()
+
+	const definition = `
+env:
+  - RATE: 0.00001
+  - BUDGET: 1000000.0
+labels:
+  rate: 0.00001
+  budget: 1000000.0
+params:
+  - LIMIT: 0.00001
+steps:
+  - name: step
+    env:
+      RATE: 0.00001
+    run: echo
+`
+	assertDecimal := func(t *testing.T, dag *ir.DAG) {
+		t.Helper()
+		assert.Contains(t, dag.Env, "RATE=0.00001")
+		assert.Contains(t, dag.Env, "BUDGET=1000000")
+		assert.ElementsMatch(t, []string{"rate=0.00001", "budget=1000000"}, dag.Labels.Strings())
+		assert.Equal(t, []string{"LIMIT=0.00001"}, dag.Params)
+		require.Len(t, dag.Steps, 1)
+		assert.Contains(t, dag.Steps[0].Env, "RATE=0.00001")
+	}
+
+	dag, err := LoadYAML(context.Background(), []byte("name: main"+definition+"---\nname: child"+definition))
+	require.NoError(t, err)
+	assertDecimal(t, dag)
+
+	// The stored YAML of a later document is loaded again when it runs.
+	require.Contains(t, dag.LocalDAGs, "child")
+	child, err := LoadYAML(context.Background(), dag.LocalDAGs["child"].YamlData)
+	require.NoError(t, err)
+	assertDecimal(t, child)
+}
+
+func TestMarshalDefinitionYAML_KeepsFloats(t *testing.T) {
+	t.Parallel()
+
+	for _, want := range []float64{0, 1, -0.00001, 1e6, 2500000.5, 1e21, math.Inf(1), math.Inf(-1)} {
+		data, err := marshalDefinitionYAML(map[string]any{"v": want, "list": []any{want}})
+		require.NoError(t, err)
+
+		var got map[string]any
+		require.NoError(t, yaml.Unmarshal(data, &got))
+		assert.Equal(t, map[string]any{"v": want, "list": []any{want}}, got)
+	}
 }
 
 func TestInlineParamDefs_DescriptionOnlyDefaultsToString(t *testing.T) {

@@ -7,10 +7,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"dario.cat/mergo"
@@ -806,7 +808,7 @@ func readBaseFallback(files []string) (*baseConfigSource, string, error) {
 		if err != nil {
 			return nil, "", err
 		}
-		raw, err := yaml.Marshal(values)
+		raw, err := marshalDefinitionYAML(values)
 		if err != nil {
 			return nil, "", fmt.Errorf("failed to marshal merged base config: %w", err)
 		}
@@ -932,7 +934,7 @@ func labelsValueFromRaw(raw any) (types.LabelsValue, bool) {
 		return types.LabelsValue{}, false
 	}
 
-	data, err := yaml.Marshal(raw)
+	data, err := marshalDefinitionYAML(raw)
 	if err != nil {
 		return types.LabelsValue{}, false
 	}
@@ -963,7 +965,7 @@ func mergeBaseDefinitionData(base *baseDefinition, override *baseConfigSource) (
 	if err != nil {
 		return nil, fmt.Errorf("failed to decode merged base config: %w", err)
 	}
-	mergedRaw, err := yaml.Marshal(mergedMap)
+	mergedRaw, err := marshalDefinitionYAML(mergedMap)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal merged base config: %w", err)
 	}
@@ -1143,7 +1145,7 @@ func documentYAML(index int, doc map[string]any, fullData []byte) ([]byte, error
 	if index == 0 {
 		return fullData, nil
 	}
-	return yaml.Marshal(doc)
+	return marshalDefinitionYAML(doc)
 }
 
 // buildBaseDAG builds a new base DAG from the base definition.
@@ -1577,7 +1579,7 @@ func decodeViaYAML[T any](data any) (T, error) {
 		return result, nil
 	}
 	// Convert the data to YAML bytes
-	yamlBytes, err := yaml.Marshal(data)
+	yamlBytes, err := marshalDefinitionYAML(data)
 	if err != nil {
 		return result, fmt.Errorf("failed to marshal to YAML: %w", err)
 	}
@@ -1586,6 +1588,23 @@ func decodeViaYAML[T any](data any) (T, error) {
 		return result, fmt.Errorf("failed to unmarshal from YAML: %w", err)
 	}
 	return result, nil
+}
+
+// marshalDefinitionYAML encodes definition values that are decoded again later.
+// The default encoder writes some floats with an exponent and no decimal point
+// (1e-05), which the decoder reads back as a string, so floats are written in
+// decimal form.
+func marshalDefinitionYAML(value any) ([]byte, error) {
+	return yaml.MarshalWithOptions(value, yaml.CustomMarshaler(func(v float64) ([]byte, error) {
+		if math.IsInf(v, 0) || math.IsNaN(v) {
+			return yaml.Marshal(v)
+		}
+		text := strconv.FormatFloat(v, 'f', -1, 64)
+		if !strings.Contains(text, ".") {
+			text += ".0" // keep it a float
+		}
+		return []byte(text), nil
+	}))
 }
 
 // merge merges the source ir.DAG into the destination DAG.
