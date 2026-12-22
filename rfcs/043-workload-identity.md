@@ -91,7 +91,8 @@ prints the cloud side, ready to apply.
   Dagu's API stays a non-goal, as in [RFC 036](036-service-accounts.md).
 - **Steps that run elsewhere.** `ssh` steps, `kubernetes.run`, remote
   nodes, and containers on a remote Docker host run their command where
-  Dagu writes no file. They refuse `identity`.
+  Dagu writes no file. They refuse `identity`. So do containers on a Windows
+  host, which cannot have the files at the same path.
 
 ## Guarantees
 
@@ -389,7 +390,8 @@ write there.
   Azure's client libraries use a token for 10 minutes after they read it, so
   the file must never hold one with less left.
 - Each token, and each Vault token, is added to the step's masker while the
-  step runs, as RFC 025 masks a refreshed access token.
+  step runs, as RFC 025 masks a refreshed access token. The masker drops it
+  after twice its lifetime, when no verifier accepts it.
 - When the attempt ends, by success, failure, timeout, or cancel, Dagu
   deletes the directory. A file that a crash leaves holds a token that
   expires within 15 minutes.
