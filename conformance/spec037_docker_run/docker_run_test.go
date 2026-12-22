@@ -37,3 +37,15 @@ func TestDockerConfig(t *testing.T) {
 		})
 	}
 }
+
+// An unknown field only warns, since a DAG that carries one still runs.
+func TestDockerUnknownField(t *testing.T) {
+	t.Parallel()
+
+	result := harness.NewRunner(t).Run("validate", "unknown_field.yaml")
+	result.ExpectExitCode(0)
+	result.ExpectStderrContains(
+		`step "steps.build": unknown setting "volume" in with is ignored; did you mean "volumes"?`,
+		`step "steps.build": unknown setting "env" in with is ignored`,
+	)
+}

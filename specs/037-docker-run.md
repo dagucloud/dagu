@@ -29,6 +29,10 @@ workloads against a daemon.
 - `with.command` accepts the command shapes defined by
   [Spec 014: Step Run Command](014-step-run-command.md).
 - `dagu validate` accepts a valid image-based action without contacting a daemon.
+- A `with` field the action does not define is ignored. `dagu validate` accepts
+  the step with a warning that names the field and, when a defined field is a
+  likely misspelling of it, suggests that field. The keys inside `container`,
+  `host`, `network`, and `exec` are not checked.
 
 ## Errors
 
