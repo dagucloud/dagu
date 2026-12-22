@@ -17,6 +17,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
 // TestFingerprint shows that a fingerprint identifies its key and holds
@@ -80,6 +82,23 @@ func TestResolveKeyConcurrent(t *testing.T) {
 			require.Equal(t, stored, key)
 		}
 	}
+}
+
+// A new key survives a power loss, and so does the directory made for it.
+// Otherwise what the key encrypted could outlive it.
+func TestResolveKeyDurable(t *testing.T) {
+	t.Setenv(keyEnvVariable, "")
+	dataDir := t.TempDir()
+	var synced []string
+	fileutil.OnSyncDirForTest(t, func(path string) error {
+		synced = append(synced, path)
+		return nil
+	})
+
+	_, err := ResolveKey(dataDir)
+	require.NoError(t, err)
+	assert.Contains(t, synced, dataDir)
+	assert.Contains(t, synced, filepath.Dir(KeyFile(dataDir)))
 }
 
 // An empty key file holds no key, so ResolveKey generates one.

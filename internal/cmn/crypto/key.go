@@ -64,7 +64,7 @@ func ResolveKey(dataDir string) (string, error) {
 	}
 	key = base64.StdEncoding.EncodeToString(rawKey)
 
-	if err := os.MkdirAll(filepath.Dir(keyPath), keyDirPerms); err != nil {
+	if err := fileutil.MkdirAllDurable(filepath.Dir(keyPath), keyDirPerms); err != nil {
 		return "", fmt.Errorf("crypto: failed to create key directory: %w", err)
 	}
 
