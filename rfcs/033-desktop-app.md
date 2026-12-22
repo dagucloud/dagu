@@ -129,7 +129,8 @@ dismisses the error.
 - While Dagu runs, the tray menu lists the runs that need the user, each
   list with its count in the tooltip: Waiting for Approval, and Failed Runs
   with the latest run of each DAG whose latest run in the last 24 hours
-  failed. Clicking a run opens it in the window, as its notification does.
+  failed. A run is listed with the step that waits or failed. Clicking a
+  run opens it in the window, as its notification does.
 - A notification tells of each run that fails, waits for an approval, is
   rejected, is aborted, partially succeeds or succeeds, and clicking it
   opens the run at what needs the user, as the run is then: the step that

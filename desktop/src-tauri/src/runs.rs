@@ -71,8 +71,8 @@ pub(crate) struct Run {
     /// The name of its DAG.
     pub(crate) name: String,
     pub(crate) dag_run_id: String,
-    /// The first step that failed, when known.
-    pub(crate) failed_step: Option<String>,
+    /// The first step that waits or failed, when known.
+    pub(crate) step: Option<String>,
 }
 
 /// The runs that need the user.
@@ -119,6 +119,7 @@ struct ActivityRun {
     dag_run_id: String,
     status: u8,
     failed_step: Option<String>,
+    waiting_step: Option<String>,
     error: Option<String>,
     started_at: Option<i64>,
     finished_at: Option<i64>,
@@ -234,7 +235,7 @@ impl Attention {
                 .map(|run| Run {
                     name: run.name.clone(),
                     dag_run_id: run.dag_run_id.clone(),
-                    failed_step: run.failed_step.clone(),
+                    step: run.waiting_step.clone().or_else(|| run.failed_step.clone()),
                 })
                 .collect()
         };
@@ -337,7 +338,10 @@ fn one(status: u8, run: &ActivityRun) -> (String, String) {
     match status {
         WAITING => (
             tf("notice.waiting", &[("name", name)]),
-            t("notice.waitingBody").to_owned(),
+            match &run.waiting_step {
+                Some(step) => tf("notice.stepWaiting", &[("step", step)]),
+                None => t("notice.waitingBody").to_owned(),
+            },
         ),
         SUCCEEDED => (tf("notice.succeeded", &[("name", name)]), finished(run)),
         PARTIALLY_SUCCEEDED => (
@@ -422,7 +426,9 @@ mod tests {
         let mut failed = change(3, "etl", "2", FAILED);
         failed["run"]["failedStep"] = "load".into();
         failed["run"]["error"] = "exit status 1".into();
-        let later = notices(&[failed, change(2, "deploy", "3", WAITING), before[0].clone()]);
+        let mut waiting = change(2, "deploy", "3", WAITING);
+        waiting["run"]["waitingStep"] = "approve-prod".into();
+        let later = notices(&[failed, waiting, before[0].clone()]);
         let new = tracker.update(&later);
         let told = notices_of(&new, &Notifications::default(), PROFILE);
         assert_eq!(
@@ -430,6 +436,7 @@ mod tests {
             ["etl failed", "deploy is waiting for approval"]
         );
         assert_eq!(told[0].body, "load: exit status 1");
+        assert_eq!(told[1].body, "Step approve-prod is waiting for you.");
         assert_eq!(
             told[1].target,
             Target::Run {
@@ -541,12 +548,12 @@ mod tests {
             waiting: vec![Run {
                 name: "deploy".to_owned(),
                 dag_run_id: "1".to_owned(),
-                failed_step: None,
+                step: None,
             }],
             failed: vec![Run {
                 name: "etl".to_owned(),
                 dag_run_id: "2".to_owned(),
-                failed_step: None,
+                step: None,
             }],
         };
         let run = |name: &str, id: &str, status: u8| -> ActivityRun {

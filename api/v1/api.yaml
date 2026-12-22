@@ -18492,6 +18492,9 @@ components:
         error:
           type: string
           description: "Error of the failed step or the run, shortened; set on attention runs"
+        waitingStep:
+          type: string
+          description: "First step that waits for a person; set on waiting runs"
         queue:
           type: string
           description: "Queue the run runs or waits in; set on active runs"
