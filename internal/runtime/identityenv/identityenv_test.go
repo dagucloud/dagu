@@ -240,7 +240,7 @@ func TestAzure(t *testing.T) {
 		},
 		Unset: []string{
 			"AZURE_CLIENT_SECRET", "AZURE_CLIENT_CERTIFICATE_PATH", "AZURE_USERNAME", "AZURE_PASSWORD",
-			"AZURE_AUTHORITY_HOST",
+			"AZURE_TOKEN_CREDENTIALS", "AZURE_AUTHORITY_HOST",
 		},
 	}
 	target := identityenv.AzureTarget{TenantID: "tenant", ClientID: "client"}
@@ -248,31 +248,29 @@ func TestAzure(t *testing.T) {
 
 	target.AuthorityHost = "https://login.microsoftonline.us"
 	want.Env["AZURE_AUTHORITY_HOST"] = target.AuthorityHost
-	want.Unset = want.Unset[:4]
+	want.Unset = want.Unset[:5]
 	assert.Equal(t, want, identityenv.Azure(attempt, target))
 }
 
-// Azure's library trades the token at the identity's authority. The credential
-// that reads static secrets, which DefaultAzureCredential tries first, finds
-// none.
+// Azure's default credential trades the token at the identity's authority. It
+// tries static secrets first, and AZURE_TOKEN_CREDENTIALS can make it skip the
+// token, so neither may be inherited.
 func TestAzureWithSDK(t *testing.T) {
 	for _, name := range []string{
 		"AZURE_CLIENT_SECRET", "AZURE_CLIENT_CERTIFICATE_PATH", "AZURE_USERNAME", "AZURE_PASSWORD",
 	} {
 		t.Setenv(name, "inherited")
 	}
+	t.Setenv("AZURE_TOKEN_CREDENTIALS", "ManagedIdentityCredential")
 	apply(t, identityenv.Azure(newAttempt(t), identityenv.AzureTarget{
 		TenantID: "tenant", ClientID: "client", AuthorityHost: "https://login.example.com",
 	}))
 
-	_, err := azidentity.NewEnvironmentCredential(nil)
-	require.Error(t, err)
-
 	const authority = "https://login.example.com/tenant"
 	var trade url.Values
-	credential, err := azidentity.NewWorkloadIdentityCredential(&azidentity.WorkloadIdentityCredentialOptions{
+	credential, err := azidentity.NewDefaultAzureCredential(&azidentity.DefaultAzureCredentialOptions{
 		DisableInstanceDiscovery: true,
-		ClientOptions: azcore.ClientOptions{Transport: roundTripper(func(r *http.Request) any {
+		ClientOptions: azcore.ClientOptions{Retry: policy.RetryOptions{MaxRetries: -1}, Transport: roundTripper(func(r *http.Request) any {
 			switch r.URL.Scheme + "://" + r.URL.Host + r.URL.Path {
 			case authority + "/v2.0/.well-known/openid-configuration":
 				return map[string]any{

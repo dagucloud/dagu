@@ -212,6 +212,8 @@ func Azure(attempt Attempt, target AzureTarget) Setup {
 		Unset: []string{
 			"AZURE_CLIENT_SECRET", "AZURE_CLIENT_CERTIFICATE_PATH",
 			"AZURE_USERNAME", "AZURE_PASSWORD",
+			// It can make DefaultAzureCredential skip the token file.
+			"AZURE_TOKEN_CREDENTIALS",
 		},
 	}
 	if target.AuthorityHost != "" {

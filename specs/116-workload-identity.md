@@ -43,20 +43,27 @@ file holds the identity's token alone.
 
 Dagu also removes variables that the process would inherit, when a tool would
 use them instead of the identity's credentials, or would send those
-credentials to a server that the identity does not name.
+credentials to a server that the identity does not name. [AWS](#aws) has
+two exceptions, `AWS_CONFIG_FILE` and the endpoint variables.
 
 | Provider | Variables set | Variables removed |
 | --- | --- | --- |
 | `aws` | `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_ROLE_ARN`, `AWS_ROLE_SESSION_NAME`, `AWS_SHARED_CREDENTIALS_FILE`; `AWS_REGION` and `AWS_DEFAULT_REGION` with `region` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_PROFILE`, and the older names `AWS_ACCESS_KEY`, `AWS_SECRET_KEY`, `AWS_DEFAULT_PROFILE` |
 | `gcp` | `GOOGLE_APPLICATION_CREDENTIALS`, `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`; `GOOGLE_CLOUD_PROJECT` and `CLOUDSDK_CORE_PROJECT` with `project` | `CLOUDSDK_AUTH_ACCESS_TOKEN`, `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE` |
-| `azure` | `AZURE_FEDERATED_TOKEN_FILE`, `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_CONFIG_DIR`; `AZURE_AUTHORITY_HOST` with `authority_host` | `AZURE_CLIENT_SECRET`, `AZURE_CLIENT_CERTIFICATE_PATH`, `AZURE_USERNAME`, `AZURE_PASSWORD`; `AZURE_AUTHORITY_HOST` without `authority_host` |
+| `azure` | `AZURE_FEDERATED_TOKEN_FILE`, `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_CONFIG_DIR`; `AZURE_AUTHORITY_HOST` with `authority_host` | `AZURE_CLIENT_SECRET`, `AZURE_CLIENT_CERTIFICATE_PATH`, `AZURE_USERNAME`, `AZURE_PASSWORD`, `AZURE_TOKEN_CREDENTIALS`; `AZURE_AUTHORITY_HOST` without `authority_host` |
 | `vault` | `VAULT_ADDR`, `VAULT_TOKEN`; `VAULT_NAMESPACE` with `vault_namespace`, `VAULT_CACERT` with `ca_cert` | `VAULT_AGENT_ADDR`; `VAULT_NAMESPACE` without `vault_namespace` |
 | `oidc` | `DAG_RUN_IDENTITY_TOKEN_FILE` | None |
 
 #### AWS
 
 - `AWS_SHARED_CREDENTIALS_FILE` names an empty file, so the keys in
-  `~/.aws/credentials` do not apply. `AWS_CONFIG_FILE` stays as it is.
+  `~/.aws/credentials` do not apply.
+- `AWS_CONFIG_FILE` stays as it is, since the file also holds settings such as
+  the region. Some SDKs prefer the credentials or the role of its `[default]`
+  profile to the identity.
+- `AWS_ENDPOINT_URL_STS` and `AWS_ENDPOINT_URL` stay as they are, and the
+  CLIs and SDKs send the token to the endpoint that they name. A private or
+  compatible endpoint needs them, and an identity has no setting for it.
 - `AWS_ROLE_SESSION_NAME` is `dagu-<dag>-<run-id>`, where `<dag>` is the DAG's
   path. AWS shows it in CloudTrail on each call.
 - The session name has at most 64 characters. The end of `<dag>` is cut
@@ -75,6 +82,8 @@ credentials to a server that the identity does not name.
 
 #### Azure
 
+- `AZURE_TOKEN_CREDENTIALS` selects the credentials that Azure's default
+  credential tries, and can leave out the token file.
 - `AZURE_CONFIG_DIR` is in the attempt's directory, so a login of the Azure
   CLI ends with the attempt.
 - The Azure CLI does not read the token file. A step logs in with
