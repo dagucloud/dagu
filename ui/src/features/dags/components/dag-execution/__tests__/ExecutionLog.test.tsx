@@ -402,7 +402,7 @@ describe('StepLog', () => {
         wrapper: UserPreferencesProvider,
       }
     );
-    expect(screen.getByText('Showing 2 of 3 lines')).toBeVisible();
+    expect(screen.getByText(/^Showing 2 of 3 lines/)).toBeVisible();
   });
 
   it('retains streamed output while reconnecting and accepts fresh REST output', () => {
