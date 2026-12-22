@@ -309,21 +309,39 @@ func TestDAGFileRef(t *testing.T) {
 		want string
 	}{
 		"Namespace":        {identity.DAGFile{Path: path("dags/etl/daily.yaml"), DAGsDir: path("dags"), LibraryDir: path("library")}, "dag:etl/daily"},
-		"Library":          {identity.DAGFile{Path: path("library/daily.yml"), DAGsDir: path("dags"), LibraryDir: path("library")}, "library:daily"},
+		"Library":          {identity.DAGFile{Path: path("library/daily.yaml"), DAGsDir: path("dags"), LibraryDir: path("library")}, "library:daily"},
 		"InlineSpec":       {identity.DAGFile{DAGsDir: path("dags"), LibraryDir: path("library")}, "inline:deploy-prod"},
 		"OutsideBoth":      {identity.DAGFile{Path: path("tmp/daily.yaml"), DAGsDir: path("dags"), LibraryDir: path("library")}, "inline:deploy-prod"},
 		"SiblingOfDir":     {identity.DAGFile{Path: path("dags-old/daily.yaml"), DAGsDir: path("dags")}, "inline:deploy-prod"},
 		"LibraryInDAGsDir": {identity.DAGFile{Path: path("dags/shared/daily.yaml"), DAGsDir: path("dags"), LibraryDir: path("dags/shared")}, "library:daily"},
 		"DAGsDirInLibrary": {identity.DAGFile{Path: path("library/ops/daily.yaml"), DAGsDir: path("library/ops"), LibraryDir: path("library")}, "dag:daily"},
-		// Only the extension of a DAG file is dropped, so no other file
-		// shares the subject of a DAG.
-		"OtherExtension": {identity.DAGFile{Path: path("dags/daily.v1"), DAGsDir: path("dags")}, "dag:daily.v1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			test.file.Name = "deploy-prod"
 			assert.Equal(t, test.want, test.file.Ref().String())
 		})
+	}
+}
+
+// Files whose names differ only in the extension can all run, so each gets
+// its own reference. Otherwise a new daily.yml would get what a trust policy
+// allows daily.yaml.
+func TestDAGFileRefUnique(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for file, want := range map[string]string{
+		"daily.yaml":      "dag:daily",
+		"daily.yml":       "dag:daily.yml",
+		"daily.YAML":      "dag:daily.YAML",
+		"daily.yml.yaml":  "dag:daily.yml.yaml",
+		"daily.YAML.yaml": "dag:daily.YAML.yaml",
+		"daily.v1.yaml":   "dag:daily.v1",
+		"daily.v1":        "inline:deploy-prod",
+		"daily":           "inline:deploy-prod",
+	} {
+		ref := identity.DAGFile{Path: filepath.Join(dir, file), Name: "deploy-prod", DAGsDir: dir}.Ref()
+		assert.Equal(t, want, ref.String(), file)
 	}
 }
 

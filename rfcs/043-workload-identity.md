@@ -170,8 +170,9 @@ the identity. The three forms are prefixes of one another:
   the DAG's workspace, or `default` for a DAG without one, the name v3.0
   gives that namespace (Spec 102).
 - `<source>` and `<path>` say where the code came from: `dag` and the
-  file's path in the namespace's DAG directory without extension
-  (`etl/daily`); `library` and the file's path in the library; `inline`
+  file's path in the namespace's DAG directory without `.yaml`
+  (`etl/daily`), while a `.yml` file keeps its extension, since both files
+  can run; `library` and the file's path in the library; `inline`
   and the DAG's name, for an inline spec (`executeDAGRunFromSpec`), a
   draft, or a file outside both directories; `test` and the identity's
   name, for `dagu identity test`. A DAG defined inside another file takes

@@ -118,11 +118,14 @@ The subject follows the identity's scope. Each form is a prefix of the next:
 | --- | --- | --- |
 | `dag` | The file's path in the namespace's DAG directory | The file is in that directory |
 | `library` | The file's path in the library | The file is in the library |
-| `inline` | The DAG's name | An inline spec, a draft, or a file outside both directories |
+| `inline` | The DAG's name | An inline spec, a draft, a file outside both directories, or a file whose name does not end in `.yaml` or `.yml` |
 | `test` | The identity's name | A test of an identity, which runs no DAG |
 
-- A file's path has `/` between its parts and no `.yaml` or `.yml` extension:
+- A file's path has `/` between its parts and no `.yaml` extension:
   `etl/daily`. When one directory holds the other, the inner one decides.
+- Two files of one directory never share a path, since both can run. So
+  `etl/daily.yml` keeps its extension, and so does a file whose path without
+  `.yaml` would still end in `.yaml` or `.yml`.
 - A DAG defined inside another DAG's file takes that file's path.
 - A namespace holds only letters, digits, `-`, and `_`. A DAG path holds only
   those, `.`, and `/`. A DAG or a namespace with another character gets no
