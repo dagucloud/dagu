@@ -68,9 +68,6 @@ func ReportValueReferenceNotices(dag *ir.DAG, sink cmnvalue.ValueReferenceNotice
 			continue
 		}
 		foreachItemScopeField := isForeachItemScopeFieldPath(field.noticeFieldPath())
-		if !foreachItemScopeField {
-			stepOutputNotices.report(field.noticeFieldPath(), field.Value, field.Field, field.OwnerStepName, field.OwnerStepID, sink)
-		}
 		fieldRuntimeScope := runtimeScope
 		fieldRuntimeScope.BuiltinContext = noticeBuiltinContext(dag.Name, field.OwnerStepName, field.OwnerStepID)
 		// A step's working directory is resolved before its env is added.
@@ -78,6 +75,10 @@ func ReportValueReferenceNotices(dag *ir.DAG, sink cmnvalue.ValueReferenceNotice
 			if scope, ok := stepEnvScopes[field.OwnerStepPath]; ok && scope != nil {
 				fieldRuntimeScope.Env = scope
 			}
+		}
+		if !foreachItemScopeField {
+			stepOutputNotices.report(field.noticeFieldPath(), field.Value, field.Field, field.OwnerStepName, field.OwnerStepID, sink)
+			stepOutputNotices.reportUnknownStepProperties(field, fieldRuntimeScope.Env, sink)
 		}
 		resolver := cmnvalue.NewResolver(
 			staticScope,
@@ -273,17 +274,30 @@ func isEnvReferenceFieldPath(path string) bool {
 type stepOutputNoticeContext struct {
 	stepsByID   map[string]ir.Step
 	outputNames map[string]map[string]struct{}
+	// boundNames holds the names of params and step output variables, whose
+	// JSON values a ${name.path} reference reads during a run.
+	boundNames map[string]struct{}
 }
 
 func newStepOutputNoticeContext(dag *ir.DAG) *stepOutputNoticeContext {
 	ctx := &stepOutputNoticeContext{
 		stepsByID:   make(map[string]ir.Step),
 		outputNames: make(map[string]map[string]struct{}),
+		boundNames:  make(map[string]struct{}),
 	}
 	if dag == nil {
 		return ctx
 	}
+	for name := range dag.ParamDeclarations() {
+		ctx.boundNames[name] = struct{}{}
+	}
+	for name := range dag.ParamValues() {
+		ctx.boundNames[name] = struct{}{}
+	}
 	for _, step := range dag.Steps {
+		if step.Output != "" {
+			ctx.boundNames[step.Output] = struct{}{}
+		}
 		if step.ID == "" {
 			continue
 		}
@@ -321,23 +335,6 @@ func (c *stepOutputNoticeContext) report(
 	if c == nil || sink == nil {
 		return
 	}
-	if strings.HasSuffix(fieldPath, ".run") {
-		for _, ref := range field.PossibleStepProperties(value) {
-			producer, ok := c.stepsByID[ref.StepName]
-			if !ok || producer.Output == ref.StepName {
-				continue
-			}
-			root := producer.ID + ".output"
-			if producer.Output != "" {
-				root = producer.Output
-			}
-			reason := cmnvalue.ValueReferenceReasonUnknownStepProperty
-			sink.Report(cmnvalue.ValueReferenceNotice{
-				FieldPath: fieldPath, Token: ref.Expression, Reason: reason, Class: reason.Class(),
-				Message: fmt.Sprintf("%s: step %q has no property %q. To read its output, try ${%s.%s}", ref.Expression, producer.ID, ref.Path[0], root, strings.Join(ref.Path, ".")),
-			})
-		}
-	}
 	for _, ref := range field.StepOutputReferences(value) {
 		reason, ok := c.reason(fieldPath, ownerStepName, ownerStepID, ref)
 		if !ok {
@@ -345,6 +342,44 @@ func (c *stepOutputNoticeContext) report(
 		}
 		cmnvalue.ReportStepOutputReferenceNotice(sink, fieldPath, ref.Expression, reason)
 	}
+}
+
+// reportUnknownStepProperties reports each ${id.field...} in a field that a
+// shell or script interpreter parses, where id is a step ID and field is not a
+// property of that step. Dagu leaves such text as written, so the interpreter
+// receives it unresolved. A name that a param, an entry of env, or a step
+// output variable binds is skipped, since a run reads the path from its value.
+func (c *stepOutputNoticeContext) reportUnknownStepProperties(
+	field ReferenceField,
+	env *cmnvalue.EnvScope,
+	sink cmnvalue.ValueReferenceNoticeSink,
+) {
+	if !field.Field.ReachesShell() {
+		return
+	}
+	for _, ref := range field.Field.JSONPathReferences(field.Value) {
+		producer, ok := c.stepsByID[ref.Name]
+		if !ok || c.binds(ref.Name, env) {
+			continue
+		}
+		// A step cannot read its own output while it runs.
+		capturedOutput := producer.ID != field.OwnerStepID && capturesOutput(producer)
+		cmnvalue.ReportUnknownStepPropertyNotice(sink, field.noticeFieldPath(), ref, capturedOutput)
+	}
+}
+
+func (c *stepOutputNoticeContext) binds(name string, env *cmnvalue.EnvScope) bool {
+	if _, ok := c.boundNames[name]; ok {
+		return true
+	}
+	_, ok := env.Get(name)
+	return ok
+}
+
+// capturesOutput reports whether a run of the step stores the captured output
+// that ${<id>.output} reads.
+func capturesOutput(step ir.Step) bool {
+	return step.Output != "" || step.HasStructuredOutput() || step.HasOutputSchema()
 }
 
 func (c *stepOutputNoticeContext) reason(

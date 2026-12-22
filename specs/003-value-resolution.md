@@ -127,7 +127,7 @@ ${steps.step_id.outputs.name}
 
 - Braced text that does not match a supported reference form is not interpreted by Dagu.
 - Dagu preserves unsupported braced text as ordinary string content.
-- During inspection of a `run` field, a braced dotted path rooted at a declared step ID with an unknown first property produces a runtime-only notice. An environment binding might still supply it. A step capturing output under its own ID is exempt. For parallel steps, `${id.output}` and the capture variable hold the aggregate, while `${id.outputs}` holds child outputs.
+- Unsupported braced text does not produce a passive notice, except as "Unknown Step Properties" below defines.
 
 - Escaped supported-looking text is not a Dagu-owned reference.
 - Escape behavior is defined by "Escaped Dagu References" below.
@@ -138,7 +138,7 @@ ${steps.step_id.outputs.name}
 
 - `$consts.name`, `$params.name`, `$env.NAME`, and `$steps.step_id.outputs.name` are ordinary string content.
 
-- Unsupported reference-looking text is preserved silently at runtime.
+- Unsupported reference-looking text is preserved silently, except as "Unknown Step Properties" below defines.
 
 ### Namespace Registry
 
@@ -421,7 +421,7 @@ That condition is a passive notice for explicit inspection surfaces.
 It is not a validation or execution error by itself.
 Dagu must keep the original reference text in the field value.
 This rule applies only to unescaped supported reference forms.
-Escaped supported-looking text and unsupported braced text must not produce passive notices.
+Escaped supported-looking text and unsupported braced text must not produce passive notices, except as "Unknown Step Properties" below defines.
 
 The notice must identify the owning field and the original reference text.
 
@@ -457,6 +457,35 @@ This rule applies to these misses:
 - Step-output reference that cannot resolve because of ordering or ownership.
 
 If a typed field later consumes the preserved text, that field may still fail because the literal text is not valid for that field type.
+
+### Unknown Step Properties
+
+A step property is `stdout`, `stderr`, `exit_code`, `exitCode`, `output`, or `outputs`.
+Braced `${<id>.<field>}` text, alone or followed by a longer path, where `<id>` is the id of a top-level step and `<field>` is not a step property, does not read that step.
+Dagu preserves it unless the run binds a JSON value named `<id>`.
+
+Inspection reports a runtime-only passive notice with reason `unknown_step_property` for that text when all of these hold:
+
+- Dagu resolves the field and then hands its text to a shell or script interpreter, as for a step `run` string or array entry. A `js` or `template` script, which Dagu passes on as written, gets no notice.
+- The field has no `foreach` item scope.
+- No param, `env` entry in the field's scope, or string-form step `output` variable is named `<id>`.
+
+The notice follows the class and visibility rules of "Unresolved Supported References".
+It is runtime-only because a value the run supplies, such as a dotenv entry named `<id>`, may still resolve the text.
+
+When step `<id>` is not the owning step and stores captured output through string-form `output`, object-form `output`, or `output_schema`, the notice names `${<id>.output.<field>}`, keeping any longer path, which reads that output.
+
+```yaml
+steps:
+  - id: get_pvc
+    run: echo '{"summary":{"succeeded":2}}'
+    output: PVC
+  - id: read
+    depends: get_pvc
+    run: echo "${get_pvc.summary.succeeded}"
+```
+
+`dagu validate --show-unresolved` reports `${get_pvc.summary.succeeded}` in `steps[1].run` and names `${get_pvc.output.summary.succeeded}`.
 
 ### Resolution Timing
 

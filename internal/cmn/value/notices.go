@@ -22,7 +22,6 @@ type ValueReferenceNotice struct {
 type ValueReferenceNoticeReason string
 
 const (
-	ValueReferenceReasonUnknownStepProperty  ValueReferenceNoticeReason = "unknown_step_property"
 	ValueReferenceReasonUnknownStepID        ValueReferenceNoticeReason = "unknown_step_id"
 	ValueReferenceReasonUnknownOutputName    ValueReferenceNoticeReason = "unknown_output_name"
 	ValueReferenceReasonSelfReference        ValueReferenceNoticeReason = "self_reference"
@@ -31,6 +30,7 @@ const (
 	ValueReferenceReasonUnknownEnvBinding    ValueReferenceNoticeReason = "unknown_env_binding"
 	ValueReferenceReasonUnknownConstName     ValueReferenceNoticeReason = "unknown_const_name"
 	ValueReferenceReasonUnknownDateName      ValueReferenceNoticeReason = "unknown_date_name"
+	ValueReferenceReasonUnknownStepProperty  ValueReferenceNoticeReason = "unknown_step_property"
 )
 
 // ValueReferenceNoticeClass separates references that no run can resolve from
@@ -60,8 +60,9 @@ func (r ValueReferenceNoticeReason) Class() ValueReferenceNoticeClass {
 		ValueReferenceReasonUnknownConstName,
 		ValueReferenceReasonUnknownDateName:
 		return NoticeClassDefect
-	case ValueReferenceReasonUnknownStepProperty, ValueReferenceReasonNamespaceUnavailable,
-		ValueReferenceReasonUnknownEnvBinding:
+	case ValueReferenceReasonNamespaceUnavailable,
+		ValueReferenceReasonUnknownEnvBinding,
+		ValueReferenceReasonUnknownStepProperty:
 		return NoticeClassRuntimeOnly
 	}
 	// An unclassified reason says nothing about the spec being wrong, so treat
@@ -189,7 +190,8 @@ func ReportStepOutputReferenceNotice(sink ValueReferenceNoticeSink, field, token
 		message = fmt.Sprintf("%s was left unchanged because %s has no step-output lookup scope.", token, evaluatedField)
 	case ValueReferenceReasonUnknownContextField:
 		message = fmt.Sprintf("%s was left unchanged because the context field is not defined when %s was evaluated.", token, evaluatedField)
-	case ValueReferenceReasonUnknownEnvBinding, ValueReferenceReasonUnknownConstName, ValueReferenceReasonUnknownDateName:
+	case ValueReferenceReasonUnknownEnvBinding, ValueReferenceReasonUnknownConstName, ValueReferenceReasonUnknownDateName,
+		ValueReferenceReasonUnknownStepProperty:
 		// Not reachable from a step-output reference; keep the generic message.
 	}
 	class := reason.Class()
@@ -204,6 +206,25 @@ func ReportStepOutputReferenceNotice(sink ValueReferenceNoticeSink, field, token
 		Token:     token,
 		Reason:    reason,
 		Class:     class,
+	})
+}
+
+// ReportUnknownStepPropertyNotice reports a passive notice for ref, whose name
+// is a step ID and whose field is not a property of that step. With
+// capturedOutput, the message names the reference that reads the same path
+// from the step's captured output.
+func ReportUnknownStepPropertyNotice(sink ValueReferenceNoticeSink, field string, ref JSONPathReference, capturedOutput bool) {
+	message := fmt.Sprintf("%s in %s was left unchanged because step %s has no property %s.", ref.Expression, field, ref.Name, ref.Field)
+	if capturedOutput {
+		message += fmt.Sprintf(" Use ${%s.output%s} to read its captured output.", ref.Name, ref.Path)
+	}
+	reason := ValueReferenceReasonUnknownStepProperty
+	sink.Report(ValueReferenceNotice{
+		Message:   message,
+		FieldPath: field,
+		Token:     ref.Expression,
+		Reason:    reason,
+		Class:     reason.Class(),
 	})
 }
 

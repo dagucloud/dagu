@@ -226,6 +226,24 @@ func TestDefectAndRuntimeOnlyNoticeClassification(t *testing.T) {
 		result.ExpectExitCode(0)
 		result.ExpectStderrContains("${params.environment}")
 	})
+
+	t.Run("runtime-only: unknown step property stays quiet by default", func(t *testing.T) {
+		t.Parallel()
+
+		dagu := harness.NewRunner(t)
+		result := dagu.Run("validate", "notice_unknown_step_property.yaml")
+		result.ExpectExitCode(0)
+		result.ExpectStderr("")
+	})
+
+	t.Run("runtime-only: unknown step property names the captured output under --show-unresolved", func(t *testing.T) {
+		t.Parallel()
+
+		dagu := harness.NewRunner(t)
+		result := dagu.Run("validate", "--show-unresolved", "notice_unknown_step_property.yaml")
+		result.ExpectExitCode(0)
+		result.ExpectStderrContains("${get_pvc.summary.succeeded}", "steps[1].run", "${get_pvc.output.summary.succeeded}")
+	})
 }
 
 // TestStepWorkingDirResolvesStepOutput proves that steps[].working_dir is
