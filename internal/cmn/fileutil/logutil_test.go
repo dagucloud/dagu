@@ -612,6 +612,93 @@ func TestReadLogLinesTailWithUnderestimatedCount(t *testing.T) {
 	require.GreaterOrEqual(t, result.TotalLines, result.LineCount+1)
 }
 
+// Reading by page must reach the last line even when the sampled line count
+// underestimates the file, and the page that ends the file has counted it.
+func TestReadLogLinesRangeWithUnderestimatedCount(t *testing.T) {
+	var skewed strings.Builder
+	for range 1000 {
+		skewed.WriteString(strings.Repeat("h", 1000))
+		skewed.WriteByte('\n')
+	}
+	for i := range 20000 {
+		fmt.Fprintf(&skewed, "line-%d\n", i)
+	}
+
+	tests := []struct {
+		name      string
+		content   string
+		options   LogReadOptions
+		wantCount int
+		wantLast  string
+		wantMore  bool
+		wantTotal int // Exact total, checked when wantMore is false
+	}{
+		{
+			name:      "NoTrailingNewline",
+			content:   strings.Repeat("x", 20*1024) + "\nresult",
+			wantCount: 2,
+			wantLast:  "result",
+			wantTotal: 2,
+		},
+		{
+			name:      "HeadNoTrailingNewline",
+			content:   strings.Repeat("x", 20*1024) + "\nresult",
+			options:   LogReadOptions{Head: 1},
+			wantCount: 1,
+			wantLast:  strings.Repeat("x", 20*1024),
+			wantMore:  true,
+		},
+		{
+			name:      "MiddlePage",
+			content:   skewed.String(),
+			options:   LogReadOptions{Offset: 15001, Limit: 1000},
+			wantCount: 1000,
+			wantLast:  "line-14999",
+			wantMore:  true,
+		},
+		{
+			name:      "LastPage",
+			content:   skewed.String(),
+			options:   LogReadOptions{Offset: 20001, Limit: 1000},
+			wantCount: 1000,
+			wantLast:  "line-19999",
+			wantTotal: 21000,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "range.log")
+			require.NoError(t, os.WriteFile(path, []byte(tt.content), 0o600))
+
+			result, err := ReadLogLines(path, tt.options)
+
+			require.NoError(t, err)
+			require.Len(t, result.Lines, tt.wantCount)
+			require.Equal(t, tt.wantLast, result.Lines[tt.wantCount-1])
+			require.Equal(t, tt.wantMore, result.HasMore)
+			if tt.wantMore {
+				require.Greater(t, result.TotalLines, max(tt.options.Offset, 1)+tt.wantCount-1)
+				return
+			}
+			require.Equal(t, tt.wantTotal, result.TotalLines)
+			require.False(t, result.IsEstimate)
+		})
+	}
+}
+
+// A line too long to read must not hide the page before it.
+func TestReadLogLinesRangeBeforeTooLongLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "toolong.log")
+	content := "a\nb\n" + strings.Repeat("x", ScannerMaxTokenSize+1) + "\n"
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+
+	result, err := ReadLogLines(path, LogReadOptions{Offset: 1, Limit: 2})
+
+	require.NoError(t, err)
+	require.Equal(t, []string{"a", "b"}, result.Lines)
+	require.True(t, result.HasMore)
+}
+
 func TestReadLogLinesTailLineEndings(t *testing.T) {
 	tests := []struct {
 		name      string
