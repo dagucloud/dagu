@@ -645,6 +645,12 @@ func (a *API) connectionWorkspace(ctx context.Context, raw *string, allowed func
 	if a.connectionStore == nil || a.connectEngine == nil {
 		return "", errConnectionsUnavailable
 	}
+	return a.connectionOwner(ctx, raw, allowed)
+}
+
+// connectionOwner returns what connectionWorkspace does, also while
+// connections are off, for a caller that reads none.
+func (a *API) connectionOwner(ctx context.Context, raw *string, allowed func(auth.Role) bool) (string, error) {
 	ws, err := parseConnectionWorkspace(raw)
 	if err != nil {
 		return "", err
