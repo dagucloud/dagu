@@ -15,6 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/stretchr/testify/assert"
@@ -618,6 +619,64 @@ func TestIdentityConnections(t *testing.T) {
 }
 
 // While workload identity is off, the key reads as one that does not exist.
+// options.identity leaves the options of a secret, so its provider gets only
+// its own.
+func TestSecretIdentity(t *testing.T) {
+	t.Parallel()
+
+	const yaml = `
+identity: dag-vault
+secrets:
+  - {name: INHERITED, provider: vault, key: kv/a}
+  - {name: NAMED, provider: aws, key: db, options: {identity: secret-aws, region: us-east-1}}
+  - {name: AMBIENT, provider: gcp, key: db, options: {identity: none}}
+steps:
+  - run: ls
+`
+	dag := loadIdentityDAG(t, yaml)
+	assert.Equal(t, []secretref.Ref{
+		{Name: "INHERITED", Provider: "vault", Key: "kv/a"},
+		{Name: "NAMED", Provider: "aws", Key: "db", Options: map[string]string{"region": "us-east-1"}, Identity: "secret-aws"},
+		{Name: "AMBIENT", Provider: "gcp", Key: "db", Options: map[string]string{}, Identity: secretref.IdentityNone},
+	}, dag.Secrets)
+	assert.Equal(t, []ir.ConnectionRef{
+		{Name: "dag-vault", Consumers: []string{connection.ConsumerIdentity}},
+		{Name: "secret-aws", Consumers: []string{connection.ConsumerIdentity}},
+	}, dag.Connections)
+
+	onlySecret := loadIdentityDAG(t, "secrets:\n  - {name: A, provider: aws, key: db, options: {identity: secret-aws}}\nsteps:\n  - run: ls\n")
+	assert.Contains(t, spec.ConnectionConsumers(onlySecret), connection.ConsumerIdentity)
+	ambient := loadIdentityDAG(t, "secrets:\n  - {name: A, provider: aws, key: db, options: {identity: none}}\nsteps:\n  - run: ls\n")
+	assert.Empty(t, spec.ConnectionConsumers(ambient))
+}
+
+func TestSecretIdentityErrors(t *testing.T) {
+	t.Parallel()
+
+	for name, tt := range map[string]struct{ provider, identity, want string }{
+		"Reference":   {"aws", "'${ROLE}'", "must be a literal name"},
+		"InvalidName": {"aws", "Backup_S3", `the connection name "Backup_S3" must be up to 63`},
+		"Empty":       {"aws", "''", "must be up to 63"},
+		"Provider":    {"env", "backup-s3", "a secret of env cannot be read with an identity; the providers that can are aws, gcp, azure and vault"},
+	} {
+		_, err := spec.LoadYAML(identityContext(t), []byte("secrets:\n  - {name: DB, provider: "+tt.provider+
+			", key: db, options: {identity: "+tt.identity+"}}\nsteps:\n  - run: ls\n"))
+		require.ErrorContains(t, err, `secret "DB": options.identity`, name)
+		require.ErrorContains(t, err, tt.want, name)
+	}
+}
+
+// With the switch off, a provider gets the option as any other.
+func TestSecretIdentityOff(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(t.Context(), []byte("secrets:\n  - {name: DB, provider: env, key: db, options: {identity: Any_Text}}\nsteps:\n  - run: ls\n"))
+	require.NoError(t, err)
+	assert.Equal(t, []secretref.Ref{{Name: "DB", Provider: "env", Key: "db", Options: map[string]string{"identity": "Any_Text"}}}, dag.Secrets)
+	assert.Empty(t, dag.Connections)
+	assert.False(t, dag.NamesIdentity())
+}
+
 func TestIdentityOff(t *testing.T) {
 	t.Parallel()
 

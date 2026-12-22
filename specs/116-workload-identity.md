@@ -19,6 +19,8 @@ Implemented so far, with the switch on:
 - [S3 Actions](#s3-actions). An `s3` step with an `aws` identity fails until
   steps get credentials.
 - [Identity Connections](#identity-connections).
+- [Secrets](#secrets). A secret with an identity fails until runs get a signer
+  of tokens.
 
 ## Scope
 
@@ -31,7 +33,9 @@ This spec defines:
 - the issuer, how it is chosen, and how it is pinned
 - the public documents by which verifiers learn the keys
 - the connections that hold the target of an identity, and what may use them
+- which identity a secret is read with
 - the files and the variables through which a step's process uses its identity
+- the documents that make a cloud or Vault trust the tokens of a server
 
 This spec does not define:
 
@@ -51,6 +55,7 @@ or keys. The cloud's own CLIs and SDKs work in the step without code for Dagu.
 - [RFC 043: Workload Identity](../rfcs/043-workload-identity.md) gives the
   design and its reasons.
 - [Spec 056](056-s3.md) defines the S3 actions.
+- [Spec 069](069-secrets-providers.md) defines secrets and their providers.
 - [Spec 102](102-namespaces.md) defines namespaces and the library.
 - [Spec 107](107-connections.md) defines connections, their names, their
   owners, and who may manage them.
@@ -428,9 +433,10 @@ accepts this server's tokens, and with which settings. It holds no secret.
 
 #### Use
 
-- Only the key `identity` may name an identity connection, and it may name no
-  other connection. A DAG that breaks either rule fails admission with an
-  error that names the connection.
+- Only the key `identity`, and `options.identity` of a [secret](#secrets), may
+  name an identity connection, and neither may name another connection. A DAG
+  that breaks either rule fails admission with an error that names the
+  connection.
 - `with.connection`, mail, the `connection` secret provider, `mcp_servers`, and
   model steps refuse an identity connection.
 - No request returns a token for one. A worker that asks the coordinator for
@@ -453,6 +459,87 @@ accepts this server's tokens, and with which settings. It holds no secret.
   depends on another setting holds that setting's name in angle brackets.
 - The roles are those of Spec 107. Creating or changing an identity connection
   needs manager or above.
+
+### Secrets
+
+A secret of the provider `aws`, `gcp`, `azure`, or `vault` can be read with an
+identity in place of the credentials of the Dagu process.
+
+```yaml
+identity:
+  aws: arn:aws:iam::111122223333:role/dagu-etl
+secrets:
+  - name: DB_PASSWORD             # the DAG's aws identity
+    provider: aws
+    key: etl/db-password
+  - name: BILLING_KEY             # the identity connection billing-vault
+    provider: vault
+    key: kv/data/billing/key
+    options:
+      identity: billing-vault
+  - name: PROXY_PASSWORD          # the credentials of the Dagu process
+    provider: aws
+    key: shared/proxy-password
+    options:
+      identity: none
+```
+
+- `options.identity` names an identity connection of the secret's provider, or
+  is `none`. It is literal. A connection with the name `none` cannot be named.
+- Without it, the secret gets the DAG's identity of its provider. When the DAG
+  has none, the secret is read with the credentials of the Dagu process, as
+  Spec 069 states.
+- The identity of a step does not count, since secrets resolve before the
+  first step.
+- A registry secret, which has `ref`, takes no options and gets no identity.
+- Each read gets a token of its own, which names no step.
+- The token, and the credentials that the provider gives for it, stay in
+  memory and are dropped after the read. Dagu writes no file and sets no
+  variable for them.
+
+With an identity, no credentials of the Dagu process are used: not those of
+its variables, its files, its host, or its `secrets` configuration, such as
+`secrets.vault.token`. A secret whose identity cannot be used fails, and never
+falls back to them.
+
+The first of these that is set applies. An option holds for its secret alone:
+
+| Provider | Setting | Order |
+| --- | --- | --- |
+| `aws` | Region of the secret | `options.region` or the ARN, the identity's `region`, `secrets.aws.region`, the AWS settings of the Dagu process |
+| `aws` | Region of the trade at STS | The identity's `region`, `secrets.aws.region`, that of the secret, the AWS settings of the Dagu process |
+| `gcp` | Project | `options.project_id` or the resource name, the identity's `project`, `secrets.gcp.project_id` |
+| `azure` | Vault | `options.vault_url` or the secret's URL, `secrets.azure.vault_url` |
+| `vault` | Server, namespace, and CA certificate | The identity's alone |
+
+- **AWS.** The role session name is that of a [step](#aws). The endpoint
+  variables, such as `AWS_ENDPOINT_URL_STS`, and the settings in
+  `AWS_CONFIG_FILE` that are not credentials keep applying. `AWS_PROFILE`
+  selects the profile of those settings, so it must name one that exists.
+- **Google Cloud.** Tokens go to `googleapis.com`, whatever
+  `GOOGLE_CLOUD_UNIVERSE_DOMAIN` says.
+- **Azure.** Tokens go to the identity's `authority_host`, or else to the
+  public cloud, whatever `AZURE_AUTHORITY_HOST` says. An
+  `AZURE_REGIONAL_AUTHORITY_NAME` of the Dagu process still selects the
+  regional host of Microsoft Entra ID, which the Azure SDK gives no way to
+  turn off.
+- **Vault.** Dagu logs in as for a [step](#vault), reads the secret, and ends
+  the Vault token, also when the read fails. When Vault refuses to end it, the
+  run's log has a warning. A leased secret, such as a database account that
+  Vault makes for the read, would end with the token, so it is refused. A
+  secret with an identity takes none of `vault_address`, `vault_token`,
+  `vault_ca_cert`, `vault_client_cert`, and `vault_client_key`.
+
+Errors:
+
+- `dagu validate` rejects `options.identity` on a secret of another provider,
+  and a value that is neither `none` nor a name that a connection can have.
+- An identity connection of another provider than the secret's fails the run.
+- When a provider refuses the token, the run fails before its first step. The
+  error holds the provider's message and what the trust must hold, with the
+  token's `iss`, `sub`, and `aud`, and never the token. For a `gcp` identity
+  without `service_account`, a refused read gives this error too, since Google
+  accepts every subject that the pool provider accepts.
 
 ### Files and Variables
 
@@ -529,3 +616,134 @@ two exceptions, `AWS_CONFIG_FILE` and the endpoint variables.
 - Dagu ends the Vault token with `auth/token/revoke-self`.
 - An error of the login or the revocation holds Vault's message, and never a
   token.
+
+### Setup Documents
+
+Dagu writes the setup of AWS, Google Cloud, Azure, and Vault in two forms: a
+Terraform configuration, and a POSIX shell script for the provider's own CLI.
+AWS has a third form, [CloudFormation](#cloudformation). The forms are
+alternatives. Dagu applies none, and writes them without a network call.
+
+- Every form pins the token's `iss`, `sub`, and `aud`. The `sub` matches
+  exactly, with no wildcard and no prefix.
+- Every form grants only the trust. It names no permission of the cloud, and
+  the admin adds those. An application, a managed identity, or a service
+  account that exists gives the DAG every role it has. For a Google Cloud
+  principal without a service account, the admin passes the role to the
+  document when applying it, as the variable whose name ends in `_role` in
+  Terraform and `DAGU_ROLE` in the script.
+- While steps run on the server's host, each form carries this sentence:
+
+  > While steps run on the host of the Dagu server, DAG authors can mint a
+  > token with any sub. A condition on one DAG or one namespace binds them
+  > only when every run goes to workers.
+
+- A script stops at its first failure.
+- The names of the Terraform blocks follow what the setup creates, so the
+  setups of several DAGs can be files of one directory. Two setups that write
+  one role or credential have the same block names, which Terraform refuses.
+
+| Provider | Creates | Verifies tokens with |
+| --- | --- | --- |
+| AWS | An IAM OIDC provider, and the role with its trust policy | The keys at the issuer |
+| Google Cloud | A pool, an OIDC provider in it, and the binding of the `sub`'s principal to the service account or the project | The server's keys, uploaded |
+| Azure | A federated credential on the application or the managed identity | The keys at the issuer |
+| Vault | A JWT auth mount and a role in it | The server's keys, uploaded |
+
+#### Existing Providers
+
+A cloud registers an issuer once. When it already trusts the server, the setup
+adds only what the new `sub` needs:
+
+| Provider | Terraform | Script |
+| --- | --- | --- |
+| AWS | Reads the OIDC provider, and fails when it lacks the audience | Adds the audience to the OIDC provider |
+| AWS, [CloudFormation](#cloudformation) | | Adds the audience to the OIDC provider, then creates the stack. The quick-create link does not add it, so the provider must list it already |
+| Google Cloud | Reads the pool's provider, and fails when it has another issuer, attribute condition, or mapping of the `sub`, or lacks the audience | Replaces the provider's keys, attribute mapping, and attribute condition, and adds the audience to those it has |
+| Vault | Uses the mount as it is | Replaces the mount's configuration, and so its keys. Keeps a role that already pins the issuer, the `sub`, and the audience, with the claims and policies that the admin added |
+
+Azure has no such registration. Each `sub` is a credential of its own.
+
+An existing provider can belong to another server or another login, and an
+existing role to another DAG. A script changes nothing when:
+
+- the Google Cloud provider or the Vault mount trusts another issuer. After
+  the server's own issuer changes, the admin changes it there first.
+- the Vault role exists and pins another issuer, `sub`, or audience, or
+  whether it does cannot be read. Vault would keep the role's policies, and so
+  give them to the new `sub`.
+
+An AWS role that exists keeps its trust, and the script fails. Terraform cannot
+check a Vault role. It takes over one that exists, so the document tells the
+admin to look first.
+
+#### Provider Rules
+
+- AWS and the managed identities of Azure: the document fails before it
+  changes anything when the CLI or the Terraform provider is signed in to
+  another account, or finds a managed identity with another client ID. The
+  [quick-create link](#cloudformation) has no such check.
+- Google Cloud: the pool's provider refuses a token whose `sub` names another
+  server. The providers of one pool share their principals, so without this a
+  server could act as a DAG of another.
+- Google Cloud checks the audience in the provider, not per `sub`. A token
+  passes with any audience that an earlier setup added for this server.
+- Vault: the script changes nothing when the admin's `VAULT_ADDR` is not the
+  address of the identity. A DAG author writes that address, and the Vault CLI
+  sends the admin's token to it. The script also ignores `VAULT_AGENT_ADDR`,
+  and an admin's `VAULT_NAMESPACE` that is not the identity's.
+- Vault: a mount serves one server, since it has one list of keys. The role
+  pins the issuer besides the mount.
+- A document that uploads keys holds those the server published when Dagu
+  wrote it. After a key rotation, the admin applies a new one.
+
+#### CloudFormation
+
+The AWS setup is also a CloudFormation stack, with the same trust as the other
+forms.
+
+- One template serves every server and role. Its parameters are `Issuer`,
+  `Subject`, `Audience`, `RoleName`, `RolePath`, and `CreateOIDCProvider`,
+  which is `false` when the account already has the OIDC provider. The
+  parameters refuse a value that the policy would read as syntax.
+- A script creates a stack from the template, saved as
+  `dagu-identity-aws.yaml` in the working directory, and waits until the stack
+  is complete. It never updates a stack: when the role's stack exists, the
+  script fails, and the role keeps its trust.
+- A failed creation leaves a stack in `ROLLBACK_COMPLETE`, which has no role
+  but keeps its name. The script tells the admin to delete that stack before
+  running it again.
+- The stack's name is `dagu-identity-<role>`. A character that a stack name
+  does not take becomes `-`, and the name then ends with a hash of the role's
+  name, so no two roles share a stack.
+- The quick-create link opens the AWS console with the published template and
+  every parameter filled in. There is no link when no template URL is
+  configured, or when the role is in another partition than `aws`.
+- The link creates the role in the account that the browser is signed in to,
+  and does not check that it is the account of the role's ARN.
+- The stack goes to the target's region. Without one, it goes to `us-east-1`
+  in the partition `aws`, and to the AWS CLI's region in the others.
+- The OIDC provider outlives the stack that made it, since roles of other
+  stacks may use it.
+
+#### Values
+
+A value reaches a document quoted for the place it is in, so no value adds a
+command, an expression, or a claim.
+
+The setup fails with an error that names the setting, and writes no document,
+when:
+
+- the issuer or the address of Vault is not an `https` URL, has user
+  information, a query, or a fragment, or holds a character that a URI does
+  not take unescaped in its host or path
+- the issuer ends with `/`, or, for AWS, has a port, an IPv6 address, or a `*`
+- the mount or the namespace of Vault has a segment of dots alone, which
+  would lead to another path
+- the `sub` is not one that Dagu signs
+- the `sub` has more than 127 bytes, for Google Cloud, or a claim more than
+  600 characters, for Azure
+- the audience does not start with a letter or a digit, or holds a character
+  other than those and `._~:/@+-`
+- a setting of the provider is not in the form that the provider accepts
+- the server's keys are missing, or are not RS256 signature keys
