@@ -40,7 +40,11 @@ func TestIdentityKeyStore(t *testing.T) {
 func TestIdentityKeyStoreWrongEncryptionKey(t *testing.T) {
 	ctx, dataDir := t.Context(), t.TempDir()
 	mint := func() error {
-		server := identity.Server{ID: "01900000-0000-7000-8000-000000000042", PublicURL: "https://dagu.example.com"}
+		server := identity.Server{
+			ID:            "01900000-0000-7000-8000-000000000042",
+			IssuerSetting: identity.IssuerServer,
+			PublicURL:     "https://dagu.example.com",
+		}
 		_, err := identity.NewMinter(openIdentityKeys(dataDir), server).Mint(ctx, identity.MintRequest{
 			Audience: "sts.amazonaws.com",
 			Scope:    identity.ScopeDAG,

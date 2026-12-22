@@ -44,7 +44,12 @@ type identityKeyStore struct {
 	lock      dirLockOn
 }
 
-// identityKeyRecord is a key as the key set's file holds it.
+// identityKeysRecord is the key set as its file holds it.
+type identityKeysRecord struct {
+	Keys []identityKeyRecord `json:"keys"`
+}
+
+// identityKeyRecord is one key of an identityKeysRecord.
 type identityKeyRecord struct {
 	ID        string            `json:"kid"`
 	State     identity.KeyState `json:"state"`
@@ -52,10 +57,6 @@ type identityKeyRecord struct {
 	RetiredAt time.Time         `json:"retired_at,omitzero"`
 	// PrivateKeyEnc is the PKCS #8 form of the private key, encrypted.
 	PrivateKeyEnc string `json:"private_key_enc"`
-}
-
-type identityKeysRecord struct {
-	Keys []identityKeyRecord `json:"keys"`
 }
 
 // IdentityKeyStore returns the store of the server's identity key set and
