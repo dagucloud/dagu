@@ -49,7 +49,9 @@ type Session struct {
 // Login trades token, a signed JWT, for a Vault token of target's role. Only
 // target decides the server, the namespace, and the role: the process's own
 // VAULT_ADDR, VAULT_AGENT_ADDR, VAULT_NAMESPACE, and VAULT_TOKEN have no
-// effect. An error carries Vault's message and never a token.
+// effect. Login always verifies the server's certificate, whatever
+// VAULT_SKIP_VERIFY says. The text of an error holds Vault's message and never
+// a token.
 func Login(ctx context.Context, target Target, token string) (*Session, error) {
 	client, err := newClient(target)
 	if err != nil {
@@ -84,10 +86,18 @@ func (s *Session) Policies() []string {
 
 // Revoke ends the session and every lease made with its token. It fails when
 // the token has already ended, and for a batch token, which Vault cannot
-// revoke. An error carries Vault's message and never a token.
+// revoke. The text of an error holds Vault's message and never a token.
 func (s *Session) Revoke(ctx context.Context) error {
-	if err := s.client.Auth().Token().RevokeSelfWithContext(ctx, ""); err != nil {
+	response, err := s.client.Logical().WriteRawWithContext(ctx, "auth/token/revoke-self", nil)
+	if response != nil {
+		defer func() { _ = response.Body.Close() }()
+	}
+	if err != nil {
 		return fmt.Errorf("vault token revocation: %w", serverError(err, s.Token()))
+	}
+	// The client reports no error for a redirect that it does not follow.
+	if response.StatusCode >= http.StatusMultipleChoices {
+		return fmt.Errorf("vault token revocation: %d: %s", response.StatusCode, http.StatusText(response.StatusCode))
 	}
 	return nil
 }
@@ -100,11 +110,16 @@ func newClient(target Target) (*api.Client, error) {
 	cfg.Address = target.Address
 	// The client prefers an agent's address to Address.
 	cfg.AgentAddress = ""
+	transport, ok := cfg.HttpClient.Transport.(*http.Transport)
+	if !ok {
+		return nil, fmt.Errorf("unsupported HTTP transport %T", cfg.HttpClient.Transport)
+	}
 	// A session makes one request at its start and one at its end, so no
 	// connection stays open between them.
-	if transport, ok := cfg.HttpClient.Transport.(*http.Transport); ok {
-		transport.DisableKeepAlives = true
-	}
+	transport.DisableKeepAlives = true
+	// VAULT_SKIP_VERIFY would send the token to a server that nothing proves
+	// to be target's.
+	transport.TLSClientConfig.InsecureSkipVerify = false
 	if target.CACert != "" {
 		if err := cfg.ConfigureTLS(&api.TLSConfig{CACert: target.CACert}); err != nil {
 			return nil, fmt.Errorf("CA certificate: %w", err)
@@ -117,6 +132,8 @@ func newClient(target Target) (*api.Client, error) {
 	}
 	client.ClearToken()
 	client.ClearNamespace()
+	// VAULT_WRAP_TTL would make Vault answer with a wrapping token.
+	client.SetWrappingLookupFunc(func(string, string) string { return "" })
 	if target.Namespace != "" {
 		client.SetNamespace(target.Namespace)
 	}
@@ -128,12 +145,13 @@ func newClient(target Target) (*api.Client, error) {
 func serverError(err error, token string) error {
 	message := err.Error()
 	if response, ok := errors.AsType[*api.ResponseError](err); ok {
-		text := strings.Join(strings.Fields(strings.Join(response.Errors, "; ")), " ")
+		text := strings.Join(response.Errors, "; ")
 		if text == "" {
 			text = http.StatusText(response.StatusCode)
 		}
 		message = fmt.Sprintf("%d: %s", response.StatusCode, text)
 	}
+	message = strings.Join(strings.Fields(message), " ")
 	message = masking.NewValueMasker([]string{token}).MaskString(message)
 	return &maskedError{
 		message: stringutil.TruncUTF8Bytes(message, maxMessageBytes),

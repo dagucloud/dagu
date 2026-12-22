@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -59,7 +60,9 @@ func (v *fakeVault) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	v.requests = append(v.requests, got)
 
 	reply, ok := v.answers[r.URL.Path]
-	if !ok {
+	if r.Header.Get("X-Vault-Wrap-TTL") != "" {
+		reply = answer{status: http.StatusOK, body: `{"wrap_info": {"token": "hvs.wrapping", "ttl": 60}}`}
+	} else if !ok {
 		reply = answer{status: http.StatusNotFound, body: `{"errors": []}`}
 	}
 	w.WriteHeader(reply.status)
@@ -73,11 +76,13 @@ func TestLoginAndRevoke(t *testing.T) {
 	}}
 	server := httptest.NewServer(vault)
 	defer server.Close()
-	// The process's own Vault settings name another server and namespace.
+	// The process's own Vault settings name another server and namespace, and
+	// ask Vault to wrap its answers.
 	t.Setenv("VAULT_ADDR", "http://127.0.0.1:1")
 	t.Setenv("VAULT_AGENT_ADDR", "http://127.0.0.1:1")
 	t.Setenv("VAULT_NAMESPACE", "inherited")
 	t.Setenv("VAULT_TOKEN", "inherited")
+	t.Setenv("VAULT_WRAP_TTL", "60")
 
 	target := vaultauth.Target{Address: server.URL, Mount: "ci/jwt/", Role: "etl", Namespace: "team"}
 	session, err := vaultauth.Login(t.Context(), target, testJWT)
@@ -109,18 +114,36 @@ func TestLoginCACert(t *testing.T) {
 		"/v1/auth/jwt/login": {http.StatusOK, loggedIn},
 	}})
 	defer server.Close()
-	caCert := filepath.Join(t.TempDir(), "ca.pem")
-	require.NoError(t, os.WriteFile(caCert, pem.EncodeToMemory(&pem.Block{
-		Type: "CERTIFICATE", Bytes: server.Certificate().Raw,
-	}), 0o600))
 
-	target := vaultauth.Target{Address: server.URL, Mount: "jwt", Role: "etl", CACert: caCert}
+	target := vaultauth.Target{Address: server.URL, Mount: "jwt", Role: "etl", CACert: writeCACert(t, server)}
 	_, err := vaultauth.Login(t.Context(), target, testJWT)
 	require.NoError(t, err)
 
 	target.CACert = filepath.Join(t.TempDir(), "missing.pem")
 	_, err = vaultauth.Login(t.Context(), target, testJWT)
 	require.ErrorContains(t, err, "CA certificate")
+}
+
+// VAULT_SKIP_VERIFY of the process does not send the token to a server whose
+// certificate does not match.
+func TestLoginVerifiesServer(t *testing.T) {
+	vault := &fakeVault{answers: map[string]answer{"/v1/auth/jwt/login": {http.StatusOK, loggedIn}}}
+	server := httptest.NewTLSServer(vault)
+	defer server.Close()
+	server.Config.ErrorLog = log.New(io.Discard, "", 0)
+	t.Setenv("VAULT_SKIP_VERIFY", "true")
+	t.Setenv("VAULT_MAX_RETRIES", "0")
+
+	target := vaultauth.Target{Address: server.URL, Mount: "jwt", Role: "etl"}
+	_, err := vaultauth.Login(t.Context(), target, testJWT)
+	require.ErrorContains(t, err, "certificate")
+
+	// The certificate names 127.0.0.1, not localhost.
+	target.Address = strings.Replace(server.URL, "127.0.0.1", "localhost", 1)
+	target.CACert = writeCACert(t, server)
+	_, err = vaultauth.Login(t.Context(), target, testJWT)
+	require.ErrorContains(t, err, "certificate")
+	assert.Empty(t, vault.requests)
 }
 
 func TestLoginErrors(t *testing.T) {
@@ -141,6 +164,11 @@ func TestLoginErrors(t *testing.T) {
 			name:  "SeveralLines",
 			reply: answer{http.StatusForbidden, `{"errors": ["1 error occurred:\n\t* permission denied\n\n"]}`},
 			want:  `vault login to role "etl" at auth/jwt/login: 403: 1 error occurred: * permission denied`,
+		},
+		{
+			name:  "SeveralLinesWithData",
+			reply: answer{http.StatusOK, `{"errors": ["first\nsecond"], "extra": true}`},
+			want:  `vault login to role "etl" at auth/jwt/login: first second`,
 		},
 		{
 			name:  "NoMessage",
@@ -209,4 +237,28 @@ func TestRevokeError(t *testing.T) {
 	session, err := vaultauth.Login(t.Context(), vaultauth.Target{Address: server.URL, Mount: "jwt", Role: "etl"}, testJWT)
 	require.NoError(t, err)
 	require.EqualError(t, session.Revoke(t.Context()), "vault token revocation: 403: permission denied; bad *******")
+}
+
+// A server that redirects the revocation has not done it.
+func TestRevokeRedirected(t *testing.T) {
+	server := httptest.NewServer(&fakeVault{answers: map[string]answer{
+		"/v1/auth/jwt/login":         {http.StatusOK, loggedIn},
+		"/v1/auth/token/revoke-self": {http.StatusTemporaryRedirect, ""},
+	}})
+	defer server.Close()
+	t.Setenv("VAULT_DISABLE_REDIRECTS", "true")
+
+	session, err := vaultauth.Login(t.Context(), vaultauth.Target{Address: server.URL, Mount: "jwt", Role: "etl"}, testJWT)
+	require.NoError(t, err)
+	require.EqualError(t, session.Revoke(t.Context()), "vault token revocation: 307: Temporary Redirect")
+}
+
+// writeCACert writes the certificate of server to a file and returns its path.
+func writeCACert(t *testing.T, server *httptest.Server) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "ca.pem")
+	require.NoError(t, os.WriteFile(path, pem.EncodeToMemory(&pem.Block{
+		Type: "CERTIFICATE", Bytes: server.Certificate().Raw,
+	}), 0o600))
+	return path
 }
