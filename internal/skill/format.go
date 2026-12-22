@@ -14,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/textenc"
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"
 	"github.com/goccy/go-yaml/parser"
@@ -84,7 +85,8 @@ func IsSafeFolderName(name string) bool {
 // splitFrontMatter cuts SKILL.md into the YAML between the first two --- lines
 // and the text after the second one. The file MUST start with a --- line.
 func splitFrontMatter(data []byte) (front []byte, body string, issue *Issue) {
-	text := bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+	text := bytes.TrimPrefix(data, []byte(textenc.UTF8BOM))
+	text = bytes.ReplaceAll(text, []byte("\r\n"), []byte("\n"))
 	const fence = "---\n"
 	if !bytes.HasPrefix(text, []byte(fence)) {
 		return nil, "", &Issue{Severity: SeverityError, Rule: RuleFrontMatterStart, File: FileName,

@@ -86,7 +86,8 @@ follows it as it stood on 2026-11-05.
 
 `SKILL.md` has a front matter block and a Markdown body. The first line of the file MUST be `---`.
 The front matter is the YAML text up to the next line that holds only `---`. The body is the text
-after that line. Dagu accepts the line ends LF and CRLF.
+after that line. Dagu accepts the line ends LF and CRLF. Dagu ignores a UTF-8 byte order mark at
+the start of the file.
 
 The front matter has a closed schema. A key that is not in the table is an error, and the message
 names the key. This includes the extension keys of Claude Code, such as `argument-hint`,
