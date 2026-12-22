@@ -5,9 +5,13 @@ package runtime_test
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -106,4 +110,123 @@ func TestNewLLMProviderRefusesProviderOrder(t *testing.T) {
 		ProviderOrder: []string{"azure/eu"},
 	})
 	require.ErrorContains(t, err, `provider_order is only supported by the openrouter provider, not "anthropic"`)
+}
+
+// askWithoutKey sends a chat request with cfg and the variables of env to a
+// server that refuses each request with a 401. It returns the credential
+// headers of each request that the server received, and the error. The process
+// holds an OpenAI key, which no step declares.
+func askWithoutKey(t *testing.T, cfg *ir.LLMConfig, env runtime.Env) ([][]string, error) {
+	t.Helper()
+	t.Setenv("OPENAI_API_KEY", "sk-process-key")
+
+	var requests [][]string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var credentials []string
+		for _, header := range []string{"Authorization", "X-Api-Key", "X-Goog-Api-Key"} {
+			credentials = append(credentials, r.Header.Values(header)...)
+		}
+		requests = append(requests, credentials)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	cfg.Model, cfg.BaseURL = "test-model", server.URL
+	ctx := runtime.WithEnv(t.Context(), env)
+	// A step that asks its model nothing runs without the key.
+	provider, err := runtime.NewLLMProvider(ctx, cfg)
+	require.NoError(t, err)
+	_, err = provider.Chat(ctx, &llmpkg.ChatRequest{
+		Model:    cfg.Model,
+		Messages: []llmpkg.Message{{Role: llmpkg.RoleUser, Content: "hello"}},
+	})
+	server.Close()
+	return requests, err
+}
+
+// A step that names its key variable sends nothing when the variable has no
+// key, and the error names the variable and never a value.
+func TestLLMProviderMissingKey(t *testing.T) {
+	envOf := func(value string) runtime.Env {
+		return runtime.Env{Scope: cmnvalue.NewEnvScope(nil, false).WithEntry("GATEWAY_KEY", value, cmnvalue.EnvSourceDAGEnv)}
+	}
+	unset := runtime.Env{Scope: cmnvalue.NewEnvScope(nil, false)}
+	inDAG := unset
+	inDAG.DAG = &ir.DAG{}
+	step := ir.Step{Name: "ask"}
+	dag := &ir.DAG{Steps: []ir.Step{step, {Name: "push", Secrets: []string{"GATEWAY_KEY"}}}}
+	withheld := runtime.Context{
+		DAG:      dag,
+		EnvScope: cmnvalue.NewEnvScope(nil, false).WithEntry("GATEWAY_KEY", "sk-withheld", cmnvalue.EnvSourceSecret),
+	}.StepContext(step)
+
+	for name, tc := range map[string]struct {
+		provider string
+		keyName  string
+		env      runtime.Env
+		want     string
+	}{
+		"OpenAI":     {"openai", "GATEWAY_KEY", unset, "the variable GATEWAY_KEY is unset or empty"},
+		"OpenCode":   {"opencode", "GATEWAY_KEY", unset, "the variable GATEWAY_KEY is unset or empty"},
+		"OpenRouter": {"openrouter", "GATEWAY_KEY", unset, "the variable GATEWAY_KEY is unset or empty"},
+		"ZAI":        {"zai", "GATEWAY_KEY", unset, "the variable GATEWAY_KEY is unset or empty"},
+		"Anthropic":  {"anthropic", "GATEWAY_KEY", unset, "the variable GATEWAY_KEY is unset or empty"},
+		"Gemini":     {"gemini", "GATEWAY_KEY", unset, "the variable GATEWAY_KEY is unset or empty"},
+		"NoScope":    {"openai", "GATEWAY_KEY", runtime.Env{}, "the variable GATEWAY_KEY is unset or empty"},
+		"EnvForm":    {"openai", "${env.GATEWAY_KEY}", unset, "the variable GATEWAY_KEY is unset or empty"},
+		"Empty":      {"openai", "GATEWAY_KEY", envOf(""), "the variable GATEWAY_KEY is unset or empty"},
+		// env: GATEWAY_KEY: ${GATEWAY_KEY} keeps the reference when the
+		// Dagu process has no such variable.
+		"Unresolved": {"openai", "GATEWAY_KEY", envOf("${GATEWAY_KEY}"), "the variable GATEWAY_KEY is unset or empty"},
+		"InDAG":      {"openai", "GATEWAY_KEY", inDAG, "declare it under secrets in the DAG"},
+		"Withheld":   {"openai", "GATEWAY_KEY", runtime.Env{Context: withheld, Scope: withheld.EnvScope}, "this step does not get the secret GATEWAY_KEY"},
+		"KeyAsName":  {"openai", "sk-pasted-key", unset, "api_key_name must be the name of an environment variable"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			requests, err := askWithoutKey(t, &ir.LLMConfig{Provider: tc.provider, APIKeyName: tc.keyName}, tc.env)
+			require.ErrorIs(t, err, llmpkg.ErrNoAPIKey)
+			require.ErrorContains(t, err, tc.want)
+			assert.NotContains(t, err.Error(), "sk-")
+			assert.Empty(t, requests)
+		})
+	}
+}
+
+// A server that may need no key gets the request without a credential. Its 401
+// names the variable that would hold the key.
+func TestLLMProviderKeylessServer(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cfg      ir.LLMConfig
+		variable string
+	}{
+		"OpenAI":       {ir.LLMConfig{Provider: "openai"}, "OPENAI_API_KEY"},
+		"OpenCode":     {ir.LLMConfig{Provider: "opencode"}, "OPENCODE_API_KEY"},
+		"OpenRouter":   {ir.LLMConfig{Provider: "openrouter"}, "OPENROUTER_API_KEY"},
+		"ZAI":          {ir.LLMConfig{Provider: "zai"}, "ZAI_API_KEY"},
+		"Anthropic":    {ir.LLMConfig{Provider: "anthropic"}, "ANTHROPIC_API_KEY"},
+		"Gemini":       {ir.LLMConfig{Provider: "gemini"}, "GOOGLE_API_KEY"},
+		"Local":        {ir.LLMConfig{Provider: "local"}, ""},
+		"LocalWithKey": {ir.LLMConfig{Provider: "local", APIKeyName: "LOCAL_KEY"}, "LOCAL_KEY"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			requests, err := askWithoutKey(t, &tc.cfg, runtime.Env{Scope: cmnvalue.NewEnvScope(nil, false)})
+			require.ErrorContains(t, err, "status 401")
+			require.ErrorContains(t, err, tc.variable)
+			assert.Equal(t, [][]string{nil}, requests)
+		})
+	}
+}
+
+// The provider's own endpoint always needs the key, also when base_url spells
+// it out. The canceled context keeps a request off the network.
+func TestLLMProviderMissingKeyOfficialEndpoint(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(runtime.WithEnv(t.Context(), runtime.Env{Scope: cmnvalue.NewEnvScope(nil, false)}))
+	cancel()
+	for _, baseURL := range []string{"", "https://api.openai.com/v1/"} {
+		provider, err := runtime.NewLLMProvider(ctx, &ir.LLMConfig{Provider: "openai", Model: "test-model", BaseURL: baseURL})
+		require.NoError(t, err)
+		_, err = provider.ChatStream(ctx, &llmpkg.ChatRequest{Model: "test-model"})
+		require.ErrorIs(t, err, llmpkg.ErrNoAPIKey)
+		require.ErrorContains(t, err, "OPENAI_API_KEY")
+	}
 }

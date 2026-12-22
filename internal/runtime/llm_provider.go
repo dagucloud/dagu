@@ -5,6 +5,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -14,11 +15,17 @@ import (
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
 )
 
 // NewLLMProvider builds an LLM provider from a resolved DAG or step LLM config.
 // The API key and base URL are evaluated against the current runtime env. A
 // config with a provider order is refused unless its provider is openrouter.
+//
+// A key variable without a key fails the provider's requests before they are
+// sent, with an error that names the variable. A server that may need no key
+// gets the request without one instead: the local provider, and a custom base
+// URL when the config names no key variable.
 func NewLLMProvider(ctx context.Context, cfg *ir.LLMConfig) (llmpkg.Provider, error) {
 	providerType, err := llmpkg.ParseProviderType(cfg.Provider)
 	if err != nil {
@@ -29,12 +36,14 @@ func NewLLMProvider(ctx context.Context, cfg *ir.LLMConfig) (llmpkg.Provider, er
 		return nil, fmt.Errorf("provider_order is only supported by the openrouter provider, not %q", cfg.Provider)
 	}
 
-	apiKeyEnvVar := apiKeyName(cfg, providerType)
 	var apiKey string
-	if apiKeyEnvVar != "" {
-		apiKey, err = ResolveString(ctx, NormalizeEnvVarExpr(apiKeyEnvVar), cmnvalue.WorkflowField("api_key"))
-		if err != nil {
-			return nil, fmt.Errorf("failed to evaluate API key: %w", err)
+	var missingKey error
+	if name := apiKeyName(cfg, providerType); name != "" {
+		apiKey, err = ResolveAPIKey(ctx, name)
+		if errors.Is(err, llmpkg.ErrNoAPIKey) {
+			missingKey = err
+		} else if err != nil {
+			return nil, err
 		}
 	}
 
@@ -45,11 +54,15 @@ func NewLLMProvider(ctx context.Context, cfg *ir.LLMConfig) (llmpkg.Provider, er
 			return nil, fmt.Errorf("failed to evaluate baseURL: %w", err)
 		}
 	}
+	defaultBaseURL := llmpkg.DefaultBaseURL(providerType)
 	if baseURL == "" {
-		baseURL = llmpkg.DefaultBaseURL(providerType)
+		baseURL = defaultBaseURL
 	}
+	customServer := strings.TrimRight(baseURL, "/") != defaultBaseURL
 
 	clientCfg := llmClientConfig(apiKey, baseURL)
+	clientCfg.MissingKey = missingKey
+	clientCfg.KeyOptional = providerType == llmpkg.ProviderLocal || (customServer && cfg.APIKeyName == "")
 	clientCfg.ProviderOrder = cfg.ProviderOrder
 	provider, err := llmpkg.NewProvider(providerType, clientCfg)
 	if err != nil {
@@ -104,6 +117,50 @@ func apiKeyName(cfg *ir.LLMConfig, providerType llmpkg.ProviderType) string {
 		return cfg.APIKeyName
 	}
 	return llmpkg.DefaultAPIKeyEnvVar(providerType)
+}
+
+// ResolveAPIKey returns the model API key in the variable that ref names, as
+// NAME, $NAME, or ${NAME}, read from the current runtime env. When the variable
+// has no key, the error wraps llm.ErrNoAPIKey, names the variable, and says how
+// to give it to the step.
+func ResolveAPIKey(ctx context.Context, ref string) (string, error) {
+	expr := NormalizeEnvVarExpr(ref)
+	key, err := ResolveString(ctx, expr, cmnvalue.WorkflowField("api_key"))
+	if err != nil {
+		return "", fmt.Errorf("failed to evaluate API key: %w", err)
+	}
+	// A reference to an unset variable stays as written, here or in the env
+	// entry that the variable comes from.
+	unresolved := strings.HasPrefix(key, "${") && strings.HasSuffix(key, "}")
+	if key == "" || unresolved {
+		return "", missingKeyError(GetEnv(ctx), expr)
+	}
+	return key, nil
+}
+
+// missingKeyError says that the variable of expr, a ${NAME} reference, has no
+// key in env, and how to give it one.
+func missingKeyError(env Env, expr string) error {
+	name := strings.TrimSuffix(strings.TrimPrefix(expr, "${"), "}")
+	name = strings.TrimPrefix(name, "env.")
+	if !cmnvalue.ValidEnvName(name) {
+		// The text can be a key written in place of the name, so it is not shown.
+		return fmt.Errorf("%w: api_key_name must be the name of an environment variable, not a key", llmpkg.ErrNoAPIKey)
+	}
+	if env.Scope != nil {
+		_, held := env.Scope.Get(name)
+		if _, declared := runctx.WithWithheldSecrets(env.Scope).Get(name); declared && !held {
+			return fmt.Errorf("%w: this step does not get the secret %s; add it to the secrets of the step", llmpkg.ErrNoAPIKey, name)
+		}
+	}
+	// An interactive browser session has no DAG and reads the process's own
+	// variables.
+	if env.DAG == nil {
+		return fmt.Errorf("%w: the variable %s is unset or empty", llmpkg.ErrNoAPIKey, name)
+	}
+	return fmt.Errorf("%w: the variable %s is unset or empty for this step; "+
+		"a variable exported for the Dagu process does not reach a step by itself, so declare it under secrets in the DAG",
+		llmpkg.ErrNoAPIKey, name)
 }
 
 // ResolveModels evaluates variable substitution in the provider and model name of
