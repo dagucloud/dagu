@@ -108,6 +108,10 @@ provider of a connection is not known when a DAG loads.
   defaults to `dag`, and to `namespace` for `azure`.
 - Every setting is a string, and it and every connection name is literal. A
   value reference is an error.
+- The key spells in snake case what the REST API, and so
+  [Files and Variables](#files-and-variables), spell in camel case:
+  `authority_host` is `authorityHost`, `vault_namespace` is `vaultNamespace`,
+  `ca_cert` is `caCert`, and `service_account` is `serviceAccount`.
 - `pool_provider` holds the number of the project, not its ID.
 - `authority_host` and `address` are HTTPS URLs without a user name, a query,
   or a fragment. HTTP is refused, also to a loopback address.
