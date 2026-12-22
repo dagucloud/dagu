@@ -508,7 +508,7 @@ func writeFileAtomicExclusive(filePath string, data []byte, perm os.FileMode, ch
 		return err
 	}
 	attempt, rejected := checkedAttempt(check, func() error { return installFileNoReplace(tempPath, filePath) })
-	if err := attempt(); err != nil {
+	if err := retryWindowsFileOp(attempt); err != nil {
 		_ = Remove(tempPath)
 		if *rejected != nil {
 			return *rejected
