@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -736,12 +737,15 @@ func serveSilentBrowser(t *testing.T) string {
 }
 
 // serveProfileBrowser serves on listener the DevTools endpoint of a browser
-// started on profile, which answers every command with its command line.
-func serveProfileBrowser(t *testing.T, listener net.Listener, profile string) *httptest.Server {
+// started on profile, which answers every command with its command line. It
+// also returns how many times the endpoint was asked for its version.
+func serveProfileBrowser(t *testing.T, listener net.Listener, profile string) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
+	versions := new(atomic.Int32)
 	var server *httptest.Server
 	server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/json/version" {
+			versions.Add(1)
 			wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/devtools/browser/profile"
 			_ = json.NewEncoder(w).Encode(map[string]string{"webSocketDebuggerUrl": wsURL})
 			return
@@ -773,7 +777,7 @@ func serveProfileBrowser(t *testing.T, listener net.Listener, profile string) *h
 	server.Config.SetKeepAlivesEnabled(false)
 	server.Start()
 	t.Cleanup(server.Close)
-	return server
+	return server, versions
 }
 
 // serveExitingBrowser serves the DevTools endpoint of a browser that, asked

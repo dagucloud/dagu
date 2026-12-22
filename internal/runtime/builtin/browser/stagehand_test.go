@@ -3127,7 +3127,7 @@ func TestWatchFallbackPortSeesTakerExit(t *testing.T) {
 	}
 	profile := t.TempDir()
 	serveProfileBrowser(t, own, profile)
-	taker := serveProfileBrowser(t, held, t.TempDir())
+	taker, takerProbes := serveProfileBrowser(t, held, t.TempDir())
 
 	ctx, cancel := context.WithCancelCause(t.Context())
 	defer cancel(nil)
@@ -3138,8 +3138,9 @@ func TestWatchFallbackPortSeesTakerExit(t *testing.T) {
 	}()
 
 	// While the taker answers, the launch may still finish on it, and
-	// confirmLaunched then tells it is not the launch's own.
-	time.Sleep(5 * fallbackPortPoll)
+	// confirmLaunched then tells it is not the launch's own. The watch asks
+	// the taker only once it has seen the launch's browser at ::1.
+	require.Eventually(t, func() bool { return takerProbes.Load() > 0 }, 30*time.Second, 10*time.Millisecond)
 	require.NoError(t, context.Cause(ctx))
 	taker.Close()
 	select {
