@@ -51,6 +51,33 @@ func TestResumeLosesRoot(t *testing.T) {
 	assert.Equal(t, []string{root.ID}, store.swapped)
 }
 
+// A step that runs again lists no sub DAG-run until it starts them. The root is
+// busy then, not free of the sub DAG-run, which must not resume alone.
+func TestResumeWhileRootRunsCallStepAgain(t *testing.T) {
+	t.Parallel()
+	root, child := ir.NewDAGRunRef("root", "root-run"), ir.NewDAGRunRef("child", "child-run")
+	repository := persis.NewDAGRunRepository(filedagrun.NewStore(t.TempDir()), nil, persis.DAGRunRepositoryOptions{})
+	rootAttempt := writeWaitingRun(t, repository, root, ir.DAGRunRef{}, &ir.Node{
+		Step: ir.Step{Name: "call", SubDAG: &ir.SubDAG{Name: child.Name}}, Status: ir.NodeRunning,
+	})
+	status, err := rootAttempt.ReadStatus(t.Context())
+	require.NoError(t, err)
+	running := *status
+	running.Status = ir.Running
+	writeStatus(t, rootAttempt, running)
+	writeWaitingRun(t, repository, child, root, &ir.Node{Step: ir.Step{Name: "fix"}, Status: ir.NodeNotStarted})
+	resumer := pathresume.Resumer{
+		Repository: repository,
+		Settle: func(_ context.Context, _ dagrun.Attempt, status *ir.DAGRunStatus) (*ir.DAGRunStatus, error) {
+			return status, nil
+		},
+	}
+
+	_, err = resumer.Resume(t.Context(), root, child.ID, "fix", dagrun.RetryLeafResume, nil)
+
+	require.ErrorIs(t, err, pathresume.ErrRootNotWaiting)
+}
+
 // recordingStore records the DAG-runs whose status a caller tried to swap.
 type recordingStore struct {
 	persis.DAGRunStore

@@ -84,15 +84,6 @@ func (r Resumer) Resume(
 	leaf dagrun.RetryLeaf,
 	launch Launch,
 ) (bool, error) {
-	resolved, subStatus, err := r.Repository.ResolveRetryPath(ctx, root, subDAGRunID, stepName)
-	if errors.Is(err, dagrun.ErrInvalidRetryPath) || errors.Is(err, dagrun.ErrRepeatingStepTarget) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("resolve sub DAG-run path: %w", err)
-	}
-	path := dagrun.RetryPath{Hops: resolved.Hops, Leaf: leaf}
-
 	rootAttempt, err := r.Repository.FindAttempt(ctx, root)
 	if err != nil {
 		return false, fmt.Errorf("find root attempt: %w", err)
@@ -106,9 +97,19 @@ func (r Resumer) Resume(
 	if err != nil {
 		return false, fmt.Errorf("wait for root DAG-run to settle: %w", err)
 	}
+	// A root that runs may list no sub DAG-runs for a moment, as when a call
+	// step starts again, so its path is resolved only once it waits.
 	if rootStatus.Status != ir.Waiting {
 		return false, ErrRootNotWaiting
 	}
+	resolved, subStatus, err := r.Repository.ResolveRetryPath(ctx, root, subDAGRunID, stepName)
+	if errors.Is(err, dagrun.ErrInvalidRetryPath) || errors.Is(err, dagrun.ErrRepeatingStepTarget) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("resolve sub DAG-run path: %w", err)
+	}
+	path := dagrun.RetryPath{Hops: resolved.Hops, Leaf: leaf}
 	waiting, err := r.waitsAlongPath(ctx, root, rootStatus, path)
 	if err != nil || !waiting {
 		return false, err
