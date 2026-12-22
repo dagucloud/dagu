@@ -262,13 +262,8 @@ function ConnectionView({
       }
       // A model connection's one result is its read of the models, which
       // also saved the catalog; a static connection's is its listing of
-      // the tools, which may change its status; an identity connection's is
-      // its trade with the provider.
-      const unnamed = isModel
-        ? ts('Models')
-        : isIdentity
-          ? PROVIDER_LABELS[connection.provider]
-          : ts('MCP server');
+      // the tools, which may change its status.
+      const unnamed = isModel ? ts('Models') : ts('MCP server');
       setProbes(
         data.services.map((probe) => ({
           ...probe,
