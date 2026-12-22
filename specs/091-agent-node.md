@@ -319,6 +319,10 @@ own:
 field 'with.fallback[<i>]': the provider "<provider>" lacks <capability>, which <key> needs
 ```
 
+A step with a driven provider takes only entries with a driven provider, since a text or ACP agent
+runs with the tools of its own CLI, out of the reach of the keys of the step. Another entry is a
+validation error of `with.fallback[<i>].provider`. A step of a text or ACP agent takes any entry.
+
 After an attempt that fails with the kind `auth_required`, `rate_limited` or `error`, the step makes
 an attempt with the next entry. Before it, the step writes `agent: attempt <n>/<total> with <name>
 failed; trying fallback <n+1>/<total> with <name>` to stderr. The step succeeds with the first
@@ -334,7 +338,7 @@ the step cannot read, check, type, save or write, such as a reply that does not 
 fails the step there.
 
 An attempt of a text or ACP agent publishes no `tool_calls`, so a later step can refer to the
-output `tool_calls` only when the step and each entry have a driven provider.
+output `tool_calls` only when the step has a driven provider.
 
 A chat step, an `ask_user` step and a conversation step take no `fallback` ([Spec
 114](114-agent-conversations.md)).

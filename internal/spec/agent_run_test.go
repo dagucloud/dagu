@@ -1105,13 +1105,14 @@ func TestAgentRunFallback(t *testing.T) {
 	for _, tc := range []struct{ with, want string }{
 		{"tools: { builtin: { read: true } }\n      fallback: [{ provider: codex, connection: openai-team, model: m }]",
 			`with.fallback[0]': the provider "codex" has no built-in tool "read"`},
-		{"system: be brief\n      fallback: [{ provider: cursor }]",
-			`with.fallback[0]': the provider "cursor" lacks a system channel, which system needs`},
+		{"system: be brief\n      fallback: [{ provider: deepseek }]",
+			`with.fallback[0]': the provider "deepseek" lacks a system channel, which system needs`},
 		// An entry that is not a map keeps the index of each later entry.
-		{"system: be brief\n      fallback: [false, { provider: cursor }]",
-			`with.fallback[1]': the provider "cursor" lacks a system channel, which system needs`},
-		{"fallback: [{ provider: cursor, model: m }]",
-			`with.fallback[0].model': the provider "cursor" lacks a model adapter, which model needs`},
+		{"system: be brief\n      fallback: [false, { provider: deepseek }]",
+			`with.fallback[1]': the provider "deepseek" lacks a system channel, which system needs`},
+		// A text agent would run with the tools of its own CLI.
+		{"fallback: [{ provider: cursor }]",
+			`with.fallback[0].provider': a step with a driven provider takes only driven providers in fallback, and "cursor" is not driven`},
 		{"fallback: [{ provider: claude, effort: extreme }]", "with.fallback[0].effort"},
 		{"chat: true\n      fallback: [{ provider: claude }]", "fallback is not valid in a chat step"},
 		{"ask_user: true\n      fallback: [{ provider: claude }]", "fallback is not valid in an ask_user step"},
@@ -1120,6 +1121,12 @@ func TestAgentRunFallback(t *testing.T) {
 		require.ErrorContains(t, err, tc.want, tc.with)
 	}
 
+	// A step of a text agent takes any entry; a driven one only adds limits.
+	_, err = loadAgentRunStep(t, t.TempDir(), "provider: cursor\n      prompt: hi\n      fallback: [{ provider: codex }, { provider: cursor }]")
+	require.NoError(t, err)
+	_, err = loadAgentRunStep(t, t.TempDir(), "provider: cursor\n      prompt: hi\n      fallback: [{ provider: cursor, model: m }]")
+	require.ErrorContains(t, err, `with.fallback[0].model': the provider "cursor" lacks a model adapter, which model needs`)
+
 	// An entry on a provider with an adapter runs on a model connection.
 	_, err = spec.LoadYAML(t.Context(), []byte("steps:\n  - id: s\n    action: agent.run\n"+
 		"    with: { provider: claude, connection: cle1, model: m, prompt: hi, fallback: [{ provider: codex }] }\n"), spec.WithDAGsDir(t.TempDir()))
@@ -1127,27 +1134,27 @@ func TestAgentRunFallback(t *testing.T) {
 	require.ErrorContains(t, err, "field 'steps.s.with.fallback[0].connection': connection_required")
 }
 
-// A later step can refer to tool_calls only when every attempt of the step
-// runs a driven CLI, since a text or ACP agent publishes none (Spec 091,
-// "Fallback"). The step declares its outputs with output_schema, so a
-// reference to another name is a defect.
+// A later step can refer to tool_calls only when the step runs a driven CLI,
+// since a text or ACP agent publishes none, whatever its fallback names
+// (Spec 091, "Fallback"). The step declares its outputs with output_schema,
+// so a reference to another name is a defect.
 func TestAgentRunToolCallsOutput(t *testing.T) {
 	t.Parallel()
-	for fallback, published := range map[string]bool{"codex": true, "cursor": false} {
+	for provider, published := range map[string]bool{"claude": true, "cursor": false} {
 		yaml := agentRunLLM + "steps:\n  - id: review\n    action: agent.run\n" +
 			"    output_schema: { type: object, additionalProperties: false, properties: { verdict: { type: string } } }\n" +
-			"    with: { provider: claude, prompt: hi, fallback: [{ provider: " + fallback + " }] }\n" +
+			"    with: { provider: " + provider + ", prompt: hi, fallback: [{ provider: codex }] }\n" +
 			"  - id: report\n    depends: [review]\n    run: echo \"${review.outputs.tool_calls}\"\n"
 		result, err := spec.LoadYAMLWithResult(t.Context(), []byte(yaml), spec.WithoutEval())
-		require.NoError(t, err, fallback)
+		require.NoError(t, err, provider)
 		var tokens []string
 		for _, notice := range result.ValueReferenceNotices {
 			tokens = append(tokens, notice.Token)
 		}
 		if published {
-			assert.NotContains(t, tokens, "${review.outputs.tool_calls}", fallback)
+			assert.NotContains(t, tokens, "${review.outputs.tool_calls}", provider)
 		} else {
-			assert.Contains(t, tokens, "${review.outputs.tool_calls}", fallback)
+			assert.Contains(t, tokens, "${review.outputs.tool_calls}", provider)
 		}
 	}
 }

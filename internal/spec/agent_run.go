@@ -594,6 +594,12 @@ func readAgentRunFallback(ctx stepBuildContext, step agentRunSource, run *ir.Age
 		provider, err := readAgentRunProvider(ctx, src)
 		add(err)
 		entry := ir.AgentRunFallback{Provider: provider.Name, Agent: provider.Type()}
+		// Another agent would run with the tools of its own CLI, out of the
+		// reach of the keys that limit a driven step.
+		if run.Agent == ir.AgentDriven && entry.Agent != "" && entry.Agent != ir.AgentDriven {
+			add(ir.NewValidationError(src.field("provider"), nil, fmt.Errorf(
+				"a step with a driven provider takes only driven providers in fallback, and %q is not driven", provider.Name)))
+		}
 		model, modelErrs := readAgentRunModel(src, provider)
 		errs = append(errs, modelErrs...)
 		entry.Args, err = readAgentRunArgs(src)

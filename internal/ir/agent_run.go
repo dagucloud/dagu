@@ -92,18 +92,6 @@ type AgentRunFallback struct {
 	Needs []string `json:"needs,omitempty"`
 }
 
-// PublishesToolCalls reports whether every attempt of the step publishes the
-// output tool_calls: whether the step and each entry of its fallback have a
-// driven provider.
-func (r *AgentRun) PublishesToolCalls() bool {
-	for _, entry := range r.Fallback {
-		if entry.Agent != AgentDriven {
-			return false
-		}
-	}
-	return r.Agent == AgentDriven
-}
-
 // HarnessFallback returns the fallback of the harness.run step that the step
 // compiles to, whose with is with: an attempt for each entry, with the model
 // of the entry and the ACP session keys of with.
