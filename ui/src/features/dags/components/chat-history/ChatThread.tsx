@@ -1,17 +1,15 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { Check, Copy, Loader2 } from 'lucide-react';
-import { useState } from 'react';
+import { Loader2 } from 'lucide-react';
 
 import { ChatMessageRole, components } from '@/api/v1/schema';
+import { CopyButton } from '@/components/ui/copy-button';
 import { Markdown } from '@/components/ui/markdown';
 import { useI18n } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 
 type ChatMessage = components['schemas']['ChatMessage'];
-
-const COPIED_MS = 2000;
 
 interface ChatThreadProps {
   messages: readonly ChatMessage[];
@@ -129,7 +127,14 @@ function Message({
             {ts('{count} tokens', { count: metadata.totalTokens ?? 0 })}
           </span>
         )}
-        {content && <CopyButton text={content} />}
+        {content && (
+          <CopyButton
+            text={content}
+            label={ts('Copy message')}
+            size="sm"
+            className="ml-auto text-muted-foreground"
+          />
+        )}
       </div>
       {content && (
         <Markdown
@@ -162,34 +167,5 @@ function Bubble({ text, sentBy }: { text: string; sentBy?: string }) {
         </div>
       )}
     </div>
-  );
-}
-
-function CopyButton({ text }: { text: string }) {
-  const { ts } = useI18n();
-  const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), COPIED_MS);
-    } catch (err) {
-      console.warn('Clipboard access denied:', err);
-    }
-  };
-  return (
-    <button
-      type="button"
-      onClick={() => void copy()}
-      aria-label={ts('Copy message')}
-      title={ts('Copy message')}
-      className="ml-auto rounded p-1 text-muted-foreground hover:bg-accent"
-    >
-      {copied ? (
-        <Check className="h-3.5 w-3.5 text-success" />
-      ) : (
-        <Copy className="h-3.5 w-3.5" />
-      )}
-    </button>
   );
 }

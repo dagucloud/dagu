@@ -1,7 +1,9 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { InlineLoadError } from '@/components/PageStates';
 import { AnsiLine } from '@/lib/ansi';
+import { readFailure } from '@/lib/queryErrors';
 import { components, Stream } from '../../../../api/v1/schema';
 import { I18nText } from '@/i18n/I18nText';
 import { type StepLogSSEResponse, useStepLogSSE } from '@/hooks/useStepLogSSE';
@@ -29,6 +31,14 @@ type InlineLogViewerProps = {
 };
 
 type LogData = { content?: string; totalLines?: number; lineCount?: number };
+
+type LogRead = {
+  data: LogData | undefined;
+  isLoading: boolean;
+  /** Why the read failed. A log that does not exist yet is no failure. */
+  error: unknown;
+  retry: () => void;
+};
 
 /** How often a live log is read again when no stream delivers it, in ms. */
 const LIVE_POLL_MS = 2000;
@@ -60,7 +70,7 @@ function PolledLogViewer({
   foreach,
   live = false,
 }: InlineLogViewerProps) {
-  const { data, isLoading } = useStepLogQuery(
+  const { data, isLoading, error, mutate } = useStepLogQuery(
     { dagName, dagRunId, stepName, dagRun, foreach },
     { stream, tail: TAIL_LINES },
     {
@@ -70,12 +80,18 @@ function PolledLogViewer({
       revalidateOnFocus: false,
     }
   );
-  return <LogLines data={data} isLoading={isLoading} />;
+  return (
+    <LogLines
+      data={data}
+      isLoading={isLoading}
+      error={readFailure(error)}
+      retry={() => void mutate()}
+    />
+  );
 }
 
 function StreamedLogViewer(props: InlineLogViewerProps) {
-  const { data, isLoading } = useLiveStdout(props);
-  return <LogLines data={data} isLoading={isLoading} />;
+  return <LogLines {...useLiveStdout(props)} />;
 }
 
 /**
@@ -91,10 +107,10 @@ export function useLiveStdout({
 }: Pick<
   InlineLogViewerProps,
   'dagName' | 'dagRunId' | 'stepName' | 'dagRun'
->): { data: LogData | undefined; isLoading: boolean } {
+>): LogRead {
   const sse = useStepLogSSE(dagName, dagRunId, stepName, !isSubDAGRun(dagRun));
   const streaming = sse.isConnected && !sse.shouldUseFallback;
-  const { data, isLoading } = useStepLogQuery(
+  const { data, isLoading, error, mutate } = useStepLogQuery(
     { dagName, dagRunId, stepName, dagRun },
     { stream: Stream.stdout, tail: TAIL_LINES },
     {
@@ -104,7 +120,12 @@ export function useLiveStdout({
     }
   );
   const streamed = streaming && sse.data ? streamedTail(sse.data) : undefined;
-  return { data: streamed ?? data, isLoading };
+  return {
+    data: streamed ?? data,
+    isLoading,
+    error: streamed ? undefined : readFailure(error),
+    retry: () => void mutate(),
+  };
 }
 
 /** The last TAIL_LINES lines of a streamed log, as a poll would read them. */
@@ -121,13 +142,7 @@ function streamedTail(log: StepLogSSEResponse): LogData {
   };
 }
 
-function LogLines({
-  data,
-  isLoading,
-}: {
-  data: LogData | undefined;
-  isLoading: boolean;
-}) {
+function LogLines({ data, isLoading, error, retry }: LogRead) {
   // Process log content
   const content = data?.content || '';
   const lines = content ? content.split('\n') : [];
@@ -136,7 +151,11 @@ function LogLines({
 
   return (
     <div className="bg-muted rounded overflow-hidden border border-border">
-      {isLoading && !data ? (
+      {error && lines.length === 0 ? (
+        <div className="px-3 py-4">
+          <InlineLoadError error={error} onRetry={retry} />
+        </div>
+      ) : isLoading && !data ? (
         <div className="text-muted-foreground text-xs py-4 px-3">
           <I18nText text={'Loading logs...'} />
         </div>

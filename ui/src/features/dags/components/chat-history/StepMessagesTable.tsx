@@ -2,14 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { ChatMessageRole } from '@/api/v1/schema';
+import { InlineLoadError } from '@/components/PageStates';
+import { CopyButton } from '@/components/ui/copy-button';
 import { Markdown } from '@/components/ui/markdown';
 import { cn } from '@/lib/utils';
-import { Check, ChevronRight, Copy, Loader2, Wrench } from 'lucide-react';
+import { ChevronRight, Loader2, Wrench } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ToolDefinitionCard } from './ToolDefinitionCard';
 import { type StepMessagesSource, useStepMessages } from './useStepMessages';
 import { I18nText } from '@/i18n/I18nText';
-import { I18nProps } from '@/i18n/I18nProps';
+import { useI18n } from '@/i18n/I18nProvider';
 
 const roleConfig: Record<string, { label: string; borderColor: string }> = {
   [ChatMessageRole.system]: { label: 'SYS', borderColor: 'border-l-amber-500' },
@@ -53,8 +55,8 @@ function getMessagePreview(msg: {
 }
 
 export function StepMessagesTable(source: StepMessagesSource) {
-  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
-  const { data, isLoading } = useStepMessages(source);
+  const { ts } = useI18n();
+  const { data, isLoading, error, retry } = useStepMessages(source);
 
   const messages = data?.messages || [];
   const toolDefinitions = data?.toolDefinitions || [];
@@ -87,15 +89,13 @@ export function StepMessagesTable(source: StepMessagesSource) {
     });
   };
 
-  const handleCopy = async (content: string, index: number) => {
-    try {
-      await navigator.clipboard.writeText(content);
-      setCopiedIndex(index);
-      setTimeout(() => setCopiedIndex(null), 2000);
-    } catch (err) {
-      console.warn('Clipboard access denied:', err);
-    }
-  };
+  if (error && messages.length === 0) {
+    return (
+      <div className="p-2">
+        <InlineLoadError error={error} onRetry={retry} />
+      </div>
+    );
+  }
 
   if (isLoading && messages.length === 0) {
     return (
@@ -235,23 +235,14 @@ export function StepMessagesTable(source: StepMessagesSource) {
                         </div>
                       </div>
                     )}
-                    <I18nProps>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleCopy(msg.content, i);
-                        }}
-                        className="p-1 hover:bg-accent rounded"
-                        type="button"
-                        title="Copy message"
-                      >
-                        {copiedIndex === i ? (
-                          <Check className="h-3 w-3 text-green-500" />
-                        ) : (
-                          <Copy className="h-3 w-3 text-muted-foreground" />
-                        )}
-                      </button>
-                    </I18nProps>
+                    {msg.content && (
+                      <CopyButton
+                        text={msg.content}
+                        label={ts('Copy message')}
+                        size="sm"
+                        className="text-muted-foreground"
+                      />
+                    )}
                   </div>
                 </div>
               </div>

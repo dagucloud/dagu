@@ -1,8 +1,8 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { components, Stream } from '@/api/v1/schema';
 import { InlineLogViewer } from '../InlineLogViewer';
@@ -17,7 +17,13 @@ const log = vi.hoisted(() => ({
   },
   sseCalls: 0,
   intervals: [] as number[],
+  polled: {} as { data?: unknown; error?: unknown },
+  mutate: vi.fn(),
 }));
+
+const POLLED = {
+  data: { content: 'polled line', totalLines: 1, lineCount: 1 },
+};
 
 vi.mock('@/hooks/useStepLogSSE', () => ({
   useStepLogSSE: () => {
@@ -35,10 +41,7 @@ vi.mock('../../../hooks/useStepLogQuery', () => ({
     options: { refreshInterval: number }
   ) => {
     log.intervals.push(options.refreshInterval);
-    return {
-      data: { content: 'polled line', totalLines: 1, lineCount: 1 },
-      isLoading: false,
-    };
+    return { ...log.polled, isLoading: false, mutate: log.mutate };
   },
 }));
 
@@ -62,6 +65,11 @@ function renderLog(dagRun: Details = rootRun) {
     />
   );
 }
+
+beforeEach(() => {
+  log.polled = POLLED;
+  log.mutate.mockReset();
+});
 
 afterEach(() => {
   log.sse = { data: null, isConnected: false, shouldUseFallback: false };
@@ -123,5 +131,37 @@ describe('InlineLogViewer with sse', () => {
 
     expect(log.sseCalls).toBe(0);
     expect(log.intervals[log.intervals.length - 1]).toBe(2000);
+  });
+});
+
+// An approver reads this log before a decision, so a failed read must not
+// look like a step that printed nothing.
+describe('InlineLogViewer after a failed read', () => {
+  const failure = { code: 'internal_error', message: 'permission denied' };
+
+  it('shows the error in place of the empty log and reads again on request', () => {
+    log.polled = { error: failure };
+    renderLog();
+
+    expect(screen.getByRole('alert')).toHaveTextContent('permission denied');
+    expect(screen.queryByText('<No log output>')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(log.mutate).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the lines of an earlier read', () => {
+    log.polled = { ...POLLED, error: failure };
+    renderLog();
+
+    expect(screen.getByText('polled line')).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('shows a log that does not exist yet as empty', () => {
+    log.polled = { error: { code: 'not_found', message: 'log not found' } };
+    renderLog();
+
+    expect(screen.getByText('<No log output>')).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

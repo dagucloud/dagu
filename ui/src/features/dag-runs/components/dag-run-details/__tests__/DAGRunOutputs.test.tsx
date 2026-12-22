@@ -4,6 +4,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StatusLabel } from '@/api/v1/schema';
+import { ToastProvider } from '@/components/ui/simple-toast';
 import dayjs from '@/lib/dayjs';
 import DAGRunOutputs from '../DAGRunOutputs';
 
@@ -35,6 +36,7 @@ function answer(state: {
   data?: unknown;
   isLoading?: boolean;
   error?: unknown;
+  mutate?: () => void;
 }) {
   h.useQuery.mockReturnValue({
     data: undefined,
@@ -115,11 +117,35 @@ describe('DAGRunOutputs', () => {
     expect(rows()).toEqual([['a', '1']]);
   });
 
-  it('says No outputs available on an error', () => {
-    answer({ error: { message: 'not found' } });
+  it('says No outputs available for outputs that do not exist', () => {
+    answer({ error: { code: 'not_found', message: 'not found' } });
     renderOutputs();
 
     expect(screen.getByText('No outputs available')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  // The second read is the one that polls for the outputs of an ended run.
+  it.each([
+    ['the first read', undefined],
+    ['a read after an empty one', outputs({})],
+  ])('shows the error of %s and reads again on request', (_, data) => {
+    const mutate = vi.fn();
+    const error = { code: 'internal_error', message: 'permission denied' };
+    answer({ data, error, mutate });
+    renderOutputs();
+
+    expect(screen.getByRole('alert')).toHaveTextContent('permission denied');
+    expect(screen.queryByText(/^No outputs/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(mutate).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the outputs when a later read fails', () => {
+    answer({ data: outputs({ a: '1' }), error: { message: 'timeout' } });
+    renderOutputs();
+
+    expect(rows()).toEqual([['a', '1']]);
   });
 
   it('says No outputs available without data', () => {
@@ -256,6 +282,21 @@ describe('DAGRunOutputs', () => {
     });
 
     expect(writeText).toHaveBeenCalledWith('abc');
+  });
+
+  it('says so when a value cannot be copied', async () => {
+    writeText.mockRejectedValueOnce(new Error('denied'));
+    document.execCommand = vi.fn(() => false);
+    answer({ data: outputs({ token: 'abc' }) });
+    render(<DAGRunOutputs dagName="nightly" dagRunId="run-42" />, {
+      wrapper: ToastProvider,
+    });
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Copy value for token' })
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Copy failed');
   });
 
   it('filters by key or value and says when nothing matches', () => {

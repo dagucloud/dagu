@@ -3,6 +3,7 @@
 
 import { useMemo } from 'react';
 import { Stream } from '@/api/v1/schema';
+import { InlineLoadError } from '@/components/PageStates';
 import {
   lineAt,
   useLogOrder,
@@ -15,6 +16,7 @@ import {
 import { useI18n } from '@/i18n/I18nProvider';
 import { shortRunId } from '@/lib/shortRunId';
 import { stripAnsi } from '@/lib/ansi';
+import { readFailure } from '@/lib/queryErrors';
 import type { ApiDAGRunDetails } from '../contracts';
 
 /** Lines read from the end of each cached log. */
@@ -194,11 +196,15 @@ function CachedStepLines({
     [err.data?.content]
   );
 
-  if (out.isLoading || err.isLoading) {
+  // A failed read that loads again keeps its error and the other lines.
+  if ([out, err].some((read) => read.isLoading && !read.error)) {
     return <CachedNote>{ts('Loading...')}</CachedNote>;
   }
+  const failed = [out, err].filter(
+    (read) => !read.data && readFailure(read.error)
+  );
   // A source run that the server dropped (a test run expires) has no log.
-  if (out.error && err.error) {
+  if (out.error && err.error && failed.length === 0) {
     return (
       <CachedNote testId="cached-log-gone">
         {ts('Log of run {id} is no longer available', {
@@ -215,6 +221,14 @@ function CachedStepLines({
   const cut = total > outLines.length ? total : null;
   return (
     <>
+      {failed[0] && (
+        <div className="border-b border-border px-3 py-1">
+          <InlineLoadError
+            error={failed[0].error}
+            onRetry={() => failed.forEach((read) => void read.mutate())}
+          />
+        </div>
+      )}
       {cut !== null && !newestFirst && (
         <CachedNote>
           {ts('Showing {visible} of {total} lines', {
