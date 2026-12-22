@@ -696,6 +696,9 @@ An answer for a browser on the server's own host that is gone, also after
 `ask.timeout`, is refused with `409` and leaves the step waiting. Restarting
 the session runs the step from its first operation.
 
+Stopping a run that waits closes its browsers and those of the sub DAG-runs it
+waits on, on the server's own host, within about a minute.
+
 Answers are stored in the run's history like other human input.
 
 On Windows, where the browser cannot outlive the step process, an `ask`
