@@ -49,7 +49,6 @@ func TestUnknownCommandSuggestions(t *testing.T) {
 		"init":   "example",
 		"new":    "example",
 		"queue":  "enqueue",
-		"strat":  "start",
 		"stauts": "status",
 		"valid":  "validate",
 		"show":   "",

@@ -15,6 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/pagination"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -47,24 +48,33 @@ func (c *Context) dagNotFound(arg string) error {
 	}
 
 	name := fileutil.TrimYAMLFileExtension(filepath.ToSlash(filepath.Clean(arg)))
-	arguments := map[string]string{}
+	// The file of each DAG by the names it goes by. The name of a file wins
+	// over the same name given in another file.
+	files := map[string]string{}
 	for _, item := range c.listedDAGs() {
-		argument := dagArgument(dagsDir, item.Location)
 		if item.Name == name || item.ID == name {
 			return &dagNotFoundError{
-				msg:       fmt.Sprintf("workflow %s is defined in %s; use %q for this command", name, item.Location, argument),
+				msg: fmt.Sprintf("workflow %s is defined in %s; use %q for this command",
+					name, item.Location, dagArgument(dagsDir, item.Location)),
 				definedIn: item.Location,
 			}
 		}
-		arguments[fileutil.TrimYAMLFileExtension(argument)] = argument
+		if _, taken := files[item.Name]; !taken {
+			files[item.Name] = item.Location
+		}
+		files[fileutil.TrimYAMLFileExtension(pathInDAGsDir(dagsDir, item.Location))] = item.Location
 	}
 
 	msg := fmt.Sprintf("no workflow named %s exists in %s.", name, dagsDir)
 	if arg != name {
 		msg = fmt.Sprintf("workflow file %s exists neither in the current directory nor in %s.", arg, dagsDir)
 	}
-	if near := stringutil.Closest(name, slices.Collect(maps.Keys(arguments))); near != "" {
-		msg += fmt.Sprintf(" Did you mean %q?", arguments[near])
+	if near := stringutil.Closest(name, slices.Collect(maps.Keys(files))); near != "" {
+		argument, defines := dagArgument(dagsDir, files[near]), ""
+		if fileutil.TrimYAMLFileExtension(argument) != near {
+			defines = ", which defines " + near
+		}
+		msg += fmt.Sprintf(" Did you mean %q%s?", argument, defines)
 	}
 	ls := "dagu ls"
 	if c.Config.NamespacesEnabled && !strings.EqualFold(c.namespace.Name, namespace.DefaultName) {
@@ -89,15 +99,26 @@ func (c *Context) listedDAGs() []persis.DAGListItem {
 	return list.Items
 }
 
-// dagArgument returns the shortest argument that finds the DAG file at
-// location: its path in dagsDir, or its base name when it runs in place
-// elsewhere. Only the extension .yaml can be left out.
-func dagArgument(dagsDir, location string) string {
+// pathInDAGsDir returns the path of the DAG file at location in dagsDir, with /
+// as the separator, or location when the file lies elsewhere.
+func pathInDAGsDir(dagsDir, location string) string {
 	rel, err := filepath.Rel(dagsDir, location)
 	if err != nil || !filepath.IsLocal(rel) {
-		rel = filepath.Base(location)
+		return location
 	}
-	return strings.TrimSuffix(filepath.ToSlash(rel), ".yaml")
+	return filepath.ToSlash(rel)
+}
+
+// dagArgument returns the shortest argument that the loader resolves to the
+// DAG file at location.
+func dagArgument(dagsDir, location string) string {
+	// Only the extension .yaml can be left out.
+	short := strings.TrimSuffix(pathInDAGsDir(dagsDir, location), ".yaml")
+	// Something of that name in the current directory comes first.
+	if path, err := spec.ResolveDAGFile(short, dagsDir); err != nil || path != location {
+		return filepath.ToSlash(location)
+	}
+	return short
 }
 
 // noLatestRunError returns why the DAG that arg names has no latest run under
@@ -115,8 +136,13 @@ func (c *Context) noLatestRunError(arg, name string) error {
 		return fmt.Errorf("the workflow in %s is named %s; use %q for this command", dag.Location, dag.Name, dag.Name)
 	}
 	// latest_status_today hides the runs of earlier days.
-	if _, err := c.Persistence.DAGRunRepository.LatestAttempt(c, name, persis.DAGRunLatestAttemptOptions{AllHistory: true}); err == nil {
+	_, err = c.Persistence.DAGRunRepository.LatestAttempt(c, name, persis.DAGRunLatestAttemptOptions{AllHistory: true})
+	switch {
+	case err == nil:
 		return fmt.Errorf("workflow %s has not run today", name)
+	case errors.Is(err, dagrun.ErrDAGRunIDNotFound), errors.Is(err, dagrun.ErrNoStatusData):
+		return fmt.Errorf("workflow %s has not run yet", name)
+	default:
+		return fmt.Errorf("failed to find the latest run of workflow %s: %w", name, err)
 	}
-	return fmt.Errorf("workflow %s has not run yet", name)
 }

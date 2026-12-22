@@ -4,6 +4,7 @@
 package cmd_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -49,7 +50,14 @@ func TestDAGNotFound(t *testing.T) {
 	gone := filepath.Join(t.TempDir(), "gone.yaml")
 	assert.EqualError(t, run("start", gone), "workflow file "+gone+" does not exist")
 
+	// A name of the current directory comes before one of the DAGs directory, so
+	// the hint gives the file in full. The directory of this test has chat.go.
+	inFull := th.CreateDAGFile(t, "chat.go.yaml", steps)
+	assert.EqualError(t, run("start", "chatt.go"),
+		fmt.Sprintf("no workflow named chatt.go exists in %s. Did you mean %q, which defines chat.go?%s", dags, filepath.ToSlash(inFull), ls))
+
 	// dagu ls lists a DAG by its name, which is not always its file's.
+	assert.EqualError(t, run("start", "biling"), "no workflow named biling exists in "+dags+`. Did you mean "invoice", which defines billing?`+ls)
 	assert.EqualError(t, run("start", "billing"), "workflow billing is defined in "+invoice+`; use "invoice" for this command`)
 
 	stderr, err := runValidateCommand(t, th, "bakcup")
