@@ -2850,6 +2850,8 @@ export const baseEnglish = {
     'Default for every workflow unless workspace or workflow settings are configured.',
   'Failed to stop DAG run': 'Failed to stop DAG run',
   'Failed to cancel DAG run': 'Failed to cancel DAG run',
+  'The current process accepts Clear in this attempt. If it exits before saving the new state, recovery uses the last snapshot and does not automatically replay this request.':
+    'The current process accepts Clear in this attempt. If it exits before saving the new state, recovery uses the last snapshot and does not automatically replay this request.',
   'The DAG run may have already completed or the worker is unavailable.':
     'The DAG run may have already completed or the worker is unavailable.',
   'The DAG run may have already changed state. Refresh and try again.':

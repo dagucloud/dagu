@@ -2774,6 +2774,8 @@ export const baseChinese = {
     '默认用于每个工作流，除非配置了工作区或工作流设置。',
   'Failed to stop DAG run': '停止 DAG 运行失败',
   'Failed to cancel DAG run': '取消 DAG 运行失败',
+  'The current process accepts Clear in this attempt. If it exits before saving the new state, recovery uses the last snapshot and does not automatically replay this request.':
+    '当前进程会在本次尝试中接受 Clear 请求。如果进程在保存新状态前退出，系统将从最近一次快照恢复，不会自动重新执行此请求。',
   'The DAG run may have already completed or the worker is unavailable.':
     'DAG 运行可能已完成，或工作节点不可用。',
   'The DAG run may have already changed state. Refresh and try again.':

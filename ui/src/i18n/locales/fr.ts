@@ -2930,6 +2930,8 @@ export const baseFrench = {
     'Valeur par défaut pour chaque workflow, sauf si des réglages d’espace de travail ou de workflow sont configurés.',
   'Failed to stop DAG run': 'Impossible d’arrêter l’exécution',
   'Failed to cancel DAG run': 'Impossible d’annuler l’exécution',
+  'The current process accepts Clear in this attempt. If it exits before saving the new state, recovery uses the last snapshot and does not automatically replay this request.':
+    'Le processus actuel accepte la demande Clear pour cette tentative. S’il se termine avant d’enregistrer le nouvel état, le système restaure le dernier instantané sans réexécuter automatiquement cette demande.',
   'The DAG run may have already completed or the worker is unavailable.':
     'L’exécution est peut-être déjà terminée, ou le worker est indisponible.',
   'The DAG run may have already changed state. Refresh and try again.':

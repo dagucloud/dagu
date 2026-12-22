@@ -2880,6 +2880,8 @@ export const baseJapanese = {
     'ワークスペースまたはワークフローの設定がない限り、すべてのワークフローに適用されます。',
   'Failed to stop DAG run': 'DAG 実行を停止できませんでした',
   'Failed to cancel DAG run': 'DAG 実行のキャンセルに失敗しました',
+  'The current process accepts Clear in this attempt. If it exits before saving the new state, recovery uses the last snapshot and does not automatically replay this request.':
+    '現在のプロセスが今回の試行で Clear リクエストを受け付けます。新しい状態を保存する前にプロセスが終了すると、最後のスナップショットから復旧し、このリクエストは自動的には再実行されません。',
   'The DAG run may have already completed or the worker is unavailable.':
     'DAG 実行はすでに完了しているか、ワーカーを利用できない可能性があります。',
   'The DAG run may have already changed state. Refresh and try again.':

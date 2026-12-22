@@ -2887,6 +2887,8 @@ export const baseGerman = {
     'Standard für jeden Ablauf, sofern keine Einstellungen für Arbeitsbereich oder Ablauf bestehen.',
   'Failed to stop DAG run': 'Lauf konnte nicht gestoppt werden',
   'Failed to cancel DAG run': 'Lauf konnte nicht abgebrochen werden',
+  'The current process accepts Clear in this attempt. If it exits before saving the new state, recovery uses the last snapshot and does not automatically replay this request.':
+    'Der aktuelle Prozess nimmt die Clear-Anfrage für diesen Versuch an. Endet er, bevor er den neuen Zustand speichert, wird der letzte Snapshot wiederhergestellt. Die Anfrage wird nicht automatisch erneut ausgeführt.',
   'The DAG run may have already completed or the worker is unavailable.':
     'Der Lauf ist vielleicht schon fertig, oder der Worker ist nicht erreichbar.',
   'The DAG run may have already changed state. Refresh and try again.':
