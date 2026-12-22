@@ -739,7 +739,7 @@ func paramScopeName(entry dagParamEntry, index int) string {
 func normalizeTypedParamValue(value any, paramType string) (any, error) {
 	switch paramType {
 	case ir.ParamDefTypeString:
-		return stringifyUntypedValue(value), nil
+		return cmnvalue.FormatScalar(value), nil
 
 	case ir.ParamDefTypeInteger:
 		switch v := value.(type) {

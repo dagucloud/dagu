@@ -125,6 +125,26 @@ params:
 	assert.Equal(t, `environment="staging" TAG="latest" DRY_RUN="true"`, dag.DefaultParams)
 }
 
+func TestParamsAndEnv_NumbersInDecimalForm(t *testing.T) {
+	t.Parallel()
+
+	yaml := []byte(`
+name: decimal-numbers
+env:
+  - BUDGET: 2500000.5
+params:
+  - RATE: 0.00001
+  - name: limit
+    type: string
+    default: 1500000.5
+`)
+
+	dag, err := LoadYAML(context.Background(), yaml)
+	require.NoError(t, err)
+	assert.Contains(t, dag.Env, "BUDGET=2500000.5")
+	assert.Equal(t, []string{"RATE=0.00001", "limit=1500000.5"}, dag.Params)
+}
+
 func TestInlineParamDefs_DescriptionOnlyDefaultsToString(t *testing.T) {
 	t.Parallel()
 

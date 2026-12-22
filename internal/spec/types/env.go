@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"
 	"github.com/goccy/go-yaml/parser"
@@ -125,16 +126,7 @@ func yamlNodeString(node ast.Node) (string, error) {
 	if err := yaml.Unmarshal(data, &raw); err != nil {
 		return "", err
 	}
-	return stringifyValue(raw), nil
-}
-
-func stringifyValue(v any) string {
-	switch val := v.(type) {
-	case string:
-		return val
-	default:
-		return fmt.Sprintf("%v", val)
-	}
+	return cmnvalue.FormatScalar(raw), nil
 }
 
 // Prepend returns a new EnvValue with other's entries before this value's entries.

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/goccy/go-yaml"
 )
@@ -161,7 +162,7 @@ func (t *LabelsValue) parseMapEntries(index int, m map[string]any) error {
 
 	for _, key := range keys {
 		k := strings.TrimSpace(key)
-		v := strings.TrimSpace(stringifyValue(m[key]))
+		v := strings.TrimSpace(cmnvalue.FormatScalar(m[key]))
 
 		if err := validateLabelEntry(k, v); err != nil {
 			if index >= 0 {
