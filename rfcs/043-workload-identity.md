@@ -114,6 +114,8 @@ Not promised:
 - **Protection from the server's admin, or from DAG authors on a server
   that runs steps locally.** Both can read the key. See
   [Trust boundary](#trust-boundary).
+- **Protection from a compromised worker that joined with the peer
+  token.** It can get any token that its coordinator can mint.
 - **Short life of the cloud's credentials.** The cloud decides how long
   the credentials it trades for a token last.
 
@@ -433,6 +435,11 @@ new RPC, `MintIdentityToken`.
   same RPC. The coordinator never calls a cloud.
 - A worker reports the consumer `identity`. A DAG that names an identity
   is dispatched only to a worker that reports it, as Spec 107 rules.
+- **Dispatches** count as requests, since a worker starts the child runs
+  of its runs through the coordinator. The coordinator takes the file and
+  the workspace of a DAG that names an identity from its own records, and
+  refuses such a DAG from a worker certificate unless a run of that worker
+  calls it. See [Trust boundary](#trust-boundary).
 
 ### Setup generation
 
@@ -718,6 +725,15 @@ connections.
   can read the key, as RFC 025 states for tokens. Only when every run goes
   to workers do `sub` conditions bind DAG authors. The UI and the setup
   output say so (see [CLI, API, and UI](#cli-api-and-ui)).
+- **With the peer token, every worker is trusted with every identity that
+  its coordinator can mint.** All workers and the server share that
+  credential, so a compromised worker can start any DAG, be given the run,
+  and get its tokens. The same holds for an inline spec in any namespace,
+  or with any workspace label. A coordinator that accepts calls without
+  the token trusts everyone who reaches its port. With worker certificates (Spec 108), a
+  worker gets tokens only for the runs that it was given and for the child
+  runs that those call by a name spelled out in the DAG. So `sub`
+  conditions bind a compromised worker only with worker certificates.
 - **Who writes the file controls its `sub`.** Through the UI, the API, git
   sync, or the file system. A namespace role covers every DAG in the
   namespace, which is why `namespace` scope costs little against people.

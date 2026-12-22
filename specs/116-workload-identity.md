@@ -331,6 +331,80 @@ This check mints no token and pins no issuer.
 A [workflow test](101-workflow-tests.md) mints no token: it would act as the
 DAG.
 
+#### Tokens on Workers
+
+A worker holds no key and signs nothing. It asks its coordinator for each
+token, with the request `MintIdentityToken`. The coordinator signs the token
+with the keys, the server ID, and the pinned issuer of its data directory, and
+answers it with its lifetime in seconds and the identity's settings. It calls
+no cloud.
+
+A request says which run, step, retry, and identity it is for. Nothing in it
+becomes a claim: the coordinator refuses it, with `PermissionDenied`, unless
+its records show that:
+
+- the attempt was dispatched to the worker, which the claim token of the
+  attempt proves, or the [worker certificate](108-peer-transport.md#runs-of-a-certificate)
+  that accepted it
+- the run is that of the attempt, or a child run in the attempt's process: the
+  attempt's DAG calls the child DAG by name, and the worker reported the child
+  run
+- the run has no final status
+- for a step, the step gets the identity, it has not ended, and the request
+  has its retry count
+- for a secret, the DAG names the identity for its secrets
+
+The check of a [run](#runs) before its first secret and step holds on a worker
+too: the worker asks the coordinator about each identity that the DAG names.
+The answer holds the settings and no token.
+
+- With the switch off on the coordinator, it refuses each request. With the
+  switch off on a worker, the worker does not report the consumer `identity`.
+- A coordinator that does not know the request fails the run, and the error
+  says to upgrade the coordinator.
+- When the coordinator cannot be reached, the step or the secret fails.
+- No log of the coordinator or of the worker holds a token.
+
+A dispatch names the DAG's file and its definition, and a worker can dispatch
+too: a child run of its run goes through its coordinator. So for a DAG that
+names an identity, the coordinator records what its own records show:
+
+- The run gets the file of a DAG with the same definition that the coordinator
+  recorded or finds by name, or else the file that the dispatch names, if that
+  file is in the DAG directory or the library and holds the definition.
+  Otherwise the DAG is `inline`.
+- While namespaces are off, a child run of an `inline` DAG that the coordinator
+  has no record of is refused when its `workspace` label is not that of the
+  root run's DAG.
+- `root_dag` of a root run whose DAG names no identity is `inline` once the
+  DAG's file no longer holds the definition that the run recorded.
+
+What a worker can reach depends on how it joined:
+
+- **With the peer token, every worker is trusted with every identity that its
+  coordinator can mint.** All of them hold the same credential, which is also
+  that of the server and the scheduler. A worker that is taken over can start
+  any DAG and be given the run. It can also start an inline spec in any
+  namespace, or with any `workspace` label, and get tokens for it. A coordinator that
+  accepts calls without the token trusts everyone who reaches its port in the
+  same way.
+- **With a [worker certificate](108-peer-transport.md#worker-certificate), a
+  worker gets tokens only for the runs that it was given**, and for the child
+  runs that those call. It starts a run of a DAG that names an identity only as
+  a child run, and only when a DAG that it runs spells out the name of the
+  child DAG, with the definition and the base config that the coordinator
+  holds. Any other start of such a DAG is refused before it runs, and the
+  error gives the reason. When an expression gives the name, it says to write
+  the name in the step, or to run the parent on the server's host. A DAG that
+  names no identity starts as before, but no child run of it gets a token.
+- A coordinator that lost the record of a run that a certificate holds gives it
+  no more tokens, and so does one whose switch was off when the run started.
+  Start the run again.
+- In a run that it was given, a worker decides what the steps do. It also says
+  which step runs, at which retry, which child runs start, and with which
+  parameters. So `step`, `step_retry`, and the `run_id` of a child run are
+  what the worker reported.
+
 ### Issuer
 
 A server has one issuer, which every trust policy names.
@@ -537,8 +611,8 @@ accepts this server's tokens, and with which settings. It holds no secret.
   connection.
 - `with.connection`, mail, the `connection` secret provider, `mcp_servers`, and
   model steps refuse an identity connection.
-- No request returns a token for one. A worker that asks the coordinator for
-  its token is refused.
+- No request for the token of a connection returns one for it. A worker asks
+  for the tokens of a run as [Tokens on Workers](#tokens-on-workers) states.
 - A run on a worker may use one whatever host its settings name: the host that
   runs the step reaches the target.
 

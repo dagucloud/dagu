@@ -1,0 +1,154 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package spec116_workload_identity_test
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
+
+	"github.com/dagucloud/dagu/v2/conformance/harness"
+	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+)
+
+// vaultServer takes every identity token and keeps its subject.
+type vaultServer struct {
+	address, caCert string
+
+	mu       sync.Mutex
+	subjects []string
+}
+
+func startVault(t *testing.T) *vaultServer {
+	t.Helper()
+	v := &vaultServer{caCert: filepath.Join(t.TempDir(), "ca.pem")}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/auth/jwt/login":
+			var login struct{ JWT string }
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&login))
+			var claims jwt.RegisteredClaims
+			_, _, err := jwt.NewParser().ParseUnverified(login.JWT, &claims)
+			assert.NoError(t, err)
+			v.mu.Lock()
+			v.subjects = append(v.subjects, claims.Subject)
+			v.mu.Unlock()
+			_, _ = io.WriteString(w, `{"auth": {"client_token": "vault-session"}}`)
+		case "/v1/auth/token/revoke-self":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			_, _ = io.WriteString(w, `{"data": {"data": {"password": "from-vault"}}}`)
+		}
+	}))
+	t.Cleanup(server.Close)
+	v.address = server.URL
+	require.NoError(t, os.WriteFile(v.caCert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0o600))
+	return v
+}
+
+// startCertificateWorker starts the services of s and a worker of another data
+// directory, with the label test=true, which joins with an invite.
+func (s *issuerServer) startCertificateWorker(t *testing.T) {
+	t.Helper()
+	const token = "spec116-peer-token"
+	s.runner.Run("peer", "init", "--out", "peer").ExpectExitCode(0)
+	s.env = append(s.env, "DAGU_PEER_TOKEN="+token, "DAGU_CHECK_UPDATES=false",
+		"DAGU_PEER_CA_CERT_FILE="+s.runner.ProjectPath("peer/ca.crt"), "DAGU_PEER_CA_KEY_FILE="+s.runner.ProjectPath("peer/ca.key"))
+	address := fmt.Sprintf("127.0.0.1:%d", harness.FreePort(t))
+	services := s.runner.StartWithEnv(s.env, "start-all", "--host=127.0.0.1", "--port=0",
+		"--coordinator.host=127.0.0.1", "--coordinator.advertise=127.0.0.1", "--coordinator.port="+address[len("127.0.0.1:"):])
+	t.Cleanup(services.Stop)
+
+	ca, err := os.ReadFile(s.runner.ProjectPath("peer/ca.crt"))
+	require.NoError(t, err)
+	roots := x509.NewCertPool()
+	require.True(t, roots.AppendCertsFromPEM(ca))
+	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(credentials.NewTLS(
+		&tls.Config{RootCAs: roots, ServerName: "coordinator.dagu.invalid", MinVersion: tls.VersionTLS13})))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(t.Context(), "dagu-peer-token", token), harness.WaitTimeout(t))
+	defer cancel()
+	invite, err := coordinatorv1.NewCoordinatorServiceClient(conn).CreateInvite(ctx, &coordinatorv1.CreateInviteRequest{}, grpc.WaitForReady(true))
+	require.NoError(t, err)
+
+	worker := s.runner.StartWithEnv([]string{"DAGU_HOME=" + t.TempDir(), "DAGU_WORKER_INVITE=" + invite.Invite, "DAGU_EXPERIMENTAL_WORKLOAD_IDENTITY=true"},
+		"worker", "--worker.id=spec116-worker", "--worker.health-port=0", "--worker.labels=test=true", "--worker.coordinators="+address)
+	t.Cleanup(worker.Stop)
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("services:\n%s\nworker:\n%s", services.Output(), worker.Output())
+		}
+	})
+}
+
+// Spec 116 "Tokens on Workers": a worker with a certificate gets tokens for
+// the runs that it was given and for the child runs that those call by a name
+// written in the DAG, each with the subject of its own DAG. It starts no DAG
+// with an identity by a computed name, and the error says what to do.
+func TestTokensOnWorkers(t *testing.T) {
+	t.Parallel()
+	vault, s, dir := startVault(t), newIssuerServer(t), t.TempDir()
+	s.env = append(s.env, "DAGU_DAGS_DIR="+dir, "DAGU_IDENTITY_ISSUER="+staticIssuer)
+	reading := fmt.Sprintf(`
+worker_selector: {test: "true"}
+identity:
+  vault: {address: %q, role: etl, audience: vault, ca_cert: %q}
+secrets:
+  - {name: DB_PASSWORD, provider: vault, key: kv/data/db/password}
+steps:
+  - name: read
+    run: echo "${DB_PASSWORD}"
+    identity: false
+`, vault.address, vault.caCert)
+	const calling = `
+worker_selector: {test: "true"}
+params: {TARGET: load}
+steps:
+  - name: call
+    action: dag.run
+    with: {dag: "${TARGET}"}
+`
+	for name, spec := range map[string]string{
+		"load": reading, "computed": calling,
+		"nightly": reading + "  - name: call\n    action: dag.run\n    with: {dag: load}\n",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name+".yaml"), []byte(spec), 0o600))
+	}
+	s.startCertificateWorker(t)
+
+	s.runner.RunWithEnv(s.env, "enqueue", "--run-id=named", filepath.Join(dir, "nightly.yaml")).ExpectExitCode(0)
+	s.runner.WaitForStatus(s.env, "named", filepath.Join(dir, "nightly.yaml"), "Succeeded")
+	vault.mu.Lock()
+	require.Len(t, vault.subjects, 2)
+	assert.Regexp(t, `^server:[0-9a-f-]{36}:namespace:default:dag:nightly$`, vault.subjects[0])
+	assert.Regexp(t, `^server:[0-9a-f-]{36}:namespace:default:dag:load$`, vault.subjects[1])
+	vault.mu.Unlock()
+
+	s.runner.RunWithEnv(s.env, "enqueue", "--run-id=computed", filepath.Join(dir, "computed.yaml")).ExpectExitCode(0)
+	result := s.runner.WaitForStatus(s.env, "computed", filepath.Join(dir, "computed.yaml"), "Failed")
+	// The command wraps the error.
+	assert.Contains(t, strings.Join(strings.Fields(result.Stdout()), " "), "write the name in the step, or run the parent on the server's host")
+	vault.mu.Lock()
+	defer vault.mu.Unlock()
+	assert.Len(t, vault.subjects, 2)
+}
