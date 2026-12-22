@@ -126,11 +126,11 @@ func validateBuildStep(dag *ir.DAG, step ir.Step, errs *ir.ErrorList) {
 	if hasPaths {
 		if dag.Type != ir.TypeBuild {
 			*errs = append(*errs, ir.NewValidationError("type", dag.Type,
-				fmt.Errorf("step %s declares build paths but ir.DAG type is not %q", step.Name, ir.TypeBuild)))
+				fmt.Errorf("declares build paths but ir.DAG type is not %q", ir.TypeBuild)))
 		}
 		if pathOutputs > 1 {
 			*errs = append(*errs, ir.NewValidationError("outputs", step.Outputs,
-				fmt.Errorf("step %s declares more than one path output", step.Name)))
+				fmt.Errorf("declares more than one path output")))
 		}
 		if dag.Container != nil || step.Container != nil {
 			*errs = append(*errs, ir.NewValidationError("container", step.Name,
@@ -153,7 +153,7 @@ func validateBuildStep(dag *ir.DAG, step ir.Step, errs *ir.ErrorList) {
 		validateNoAttemptOutputReferences(errs, "fail_on.output", step.FailOn.Output)
 		if pathOutputs > 0 && step.ContinueOn.MarkSuccess {
 			*errs = append(*errs, ir.NewValidationError("continue_on.mark_success", true,
-				fmt.Errorf("build path output step %s cannot mark a failed attempt as successful", step.Name)))
+				fmt.Errorf("a step with a build path output cannot mark a failed attempt as successful")))
 		}
 		validateNoPreExecutionPathReference(errs, "signal_on_stop", step.SignalOnStop)
 		validateNoPreExecutionPathReference(errs, "retry_policy.limit", step.RetryPolicy.LimitStr)
