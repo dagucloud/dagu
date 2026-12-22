@@ -113,8 +113,12 @@ func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG, doc map[string]
 				field.ref.Name, connection.ProviderMCP, connection.ProviderOAuth2)))
 		}
 		// Each step is checked with its own server and URL, so a failure
-		// names the step that caused it. Mail accounts are checked at use.
+		// names the step that caused it. Mail accounts are checked at use,
+		// where a connection without a token fails.
 		if field.consumer == spec.ConnectionConsumerMail {
+			if err := conn.Provider.NoToken(); err != nil {
+				issues = append(issues, connectionIssue(&field, fmt.Sprintf("connection %q: %v", field.ref.Name, err)))
+			}
 			continue
 		}
 		if err := conn.Admit(ctx, a.connectionStore, []connection.Consumer{spec.RefConsumer(field.consumer)}, field.ref.Servers, field.ref.Origins); err != nil {

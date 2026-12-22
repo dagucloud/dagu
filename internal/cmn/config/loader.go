@@ -617,6 +617,7 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 	}
 	cfg.NamespacesEnabled = l.v.GetBool(namespacesSwitchKey)
 	cfg.ConnectionsEnabled = l.v.GetBool(connectionsSwitchKey)
+	cfg.WorkloadIdentityEnabled = l.v.GetBool(workloadIdentitySwitchKey)
 	if err := l.loadSecretFiles(&def); err != nil {
 		return nil, err
 	}
