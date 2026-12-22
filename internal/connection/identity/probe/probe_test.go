@@ -32,7 +32,7 @@ import (
 const (
 	serverID     = "01900000-0000-7000-8000-000000000042"
 	issuer       = "https://dagu.example.com/oidc"
-	rotateNow    = "dagu identity rotate --activate --now"
+	newKey       = "may not have it yet"
 	roleARN      = "arn:aws:iam::111122223333:role/dagu-backup"
 	sessionARN   = "arn:aws:sts::111122223333:assumed-role/dagu-backup/dagu-identity-test"
 	poolProvider = "projects/123/locations/global/workloadIdentityPools/dagu/providers/osaka"
@@ -48,6 +48,8 @@ type provider struct {
 	// refuse makes it refuse every token and echo it, as a careless proxy
 	// does.
 	refuse bool
+	// answer replaces the answer to a login or a trade when it is set.
+	answer func(http.ResponseWriter)
 	// keepsVaultTokens makes a revocation fail.
 	keepsVaultTokens bool
 
@@ -66,6 +68,10 @@ func (p *provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	p.requests = append(p.requests, call)
 
+	if p.answer != nil {
+		p.answer(w)
+		return
+	}
 	switch call {
 	case "AssumeRoleWithWebIdentity":
 		p.verify(form.Get("WebIdentityToken"))
@@ -251,8 +257,80 @@ func TestTestRefused(t *testing.T) {
 			assert.Empty(t, result.Principal)
 			assert.Contains(t, result.Failure, "AssumeRoleWithWebIdentity: AccessDenied: Not authorized")
 			assert.Contains(t, result.Trust, "server:"+serverID+":namespace:default:test:aws")
-			assert.Equal(t, tt.noted, strings.Contains(strings.Join(result.Notes, "\n"), rotateNow))
+			assert.Equal(t, tt.noted, strings.Contains(strings.Join(result.Notes, "\n"), newKey))
 			assert.NotContains(t, fmt.Sprintf("%+v", *result), fake.token)
+		})
+	}
+}
+
+// Only a provider that refuses the token itself may lack its key. No other
+// failure gets the note of a new key.
+func TestTestNewKeyNote(t *testing.T) {
+	t.Parallel()
+	reply := func(status int, body string) func(http.ResponseWriter) {
+		return func(w http.ResponseWriter) {
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, body)
+		}
+	}
+	const stsError = "<ErrorResponse><Error><Code>%s</Code><Message>no</Message></Error></ErrorResponse>"
+	gcp := ir.IdentityTarget{Provider: ir.IdentityProviderGCP, Audience: "gcp", GCP: &ir.GCPIdentity{PoolProvider: poolProvider}}
+	impersonating := ir.IdentityTarget{Provider: ir.IdentityProviderGCP, Audience: "gcp", GCP: &ir.GCPIdentity{
+		PoolProvider: poolProvider, ServiceAccount: "loader@example-plant.iam.gserviceaccount.com",
+	}}
+	azure := ir.IdentityTarget{Provider: ir.IdentityProviderAzure, Azure: &ir.AzureIdentity{TenantID: "contoso.example", ClientID: clientID}}
+	vault := ir.IdentityTarget{Provider: ir.IdentityProviderVault, Audience: "vault", Vault: &ir.VaultIdentity{Role: "etl"}}
+	unknownPartition := awsTarget()
+	unknownPartition.AWS = &ir.AWSIdentity{RoleARN: "arn:aws-iso:iam::111122223333:role/dagu-backup"}
+	missingCA := vault
+	missingCA.Vault = &ir.VaultIdentity{Role: "etl", CACert: "missing.pem"}
+
+	for name, tt := range map[string]struct {
+		target ir.IdentityTarget
+		answer func(http.ResponseWriter)
+		noted  bool
+	}{
+		"AWSRefusal":       {awsTarget(), reply(http.StatusBadRequest, fmt.Sprintf(stsError, "InvalidIdentityToken")), true},
+		"GCPRefusal":       {gcp, reply(http.StatusBadRequest, `{"error":"invalid_grant","error_description":"no"}`), true},
+		"AzureRefusal":     {azure, reply(http.StatusUnauthorized, `{"error":"invalid_client","error_description":"no"}`), true},
+		"VaultRefusal":     {vault, reply(http.StatusBadRequest, `{"errors":["error validating token"]}`), true},
+		"AWSUnavailable":   {awsTarget(), reply(http.StatusServiceUnavailable, fmt.Sprintf(stsError, "ServiceUnavailable")), false},
+		"AzureUnavailable": {azure, reply(http.StatusServiceUnavailable, `{"error":"temporarily_unavailable"}`), false},
+		// The Vault client repeats a request after any other 5xx status.
+		"VaultFailure":     {vault, reply(http.StatusNotImplemented, `{"errors":["not supported"]}`), false},
+		"NotGoogle":        {gcp, reply(http.StatusForbidden, "<html>blocked</html>"), false},
+		"NotVault":         {vault, reply(http.StatusForbidden, "<html>blocked</html>"), false},
+		"UnknownPartition": {unknownPartition, nil, false},
+		"MissingCACert":    {missingCA, nil, false},
+		// Google accepted the token before it refused the service account.
+		"ServiceAccountRefused": {impersonating, nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := &provider{answer: tt.answer}
+			prober := newProber(t, fake, 0)
+			if tt.target.Vault != nil {
+				server := httptest.NewServer(fake)
+				defer server.Close()
+				settings := *tt.target.Vault
+				settings.Address = server.URL
+				tt.target.Vault = &settings
+			}
+			if tt.target.Provider == ir.IdentityProviderGCP {
+				denied := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					reply(http.StatusForbidden, `{"error":{"status":"PERMISSION_DENIED","message":"no"}}`)(w)
+				}))
+				defer denied.Close()
+				prober.Clouds.Endpoints.GoogleIAMCredentials = denied.URL
+			}
+			result, err := prober.Test(t.Context(), probe.Request{Target: tt.target, Name: "target"})
+			require.NoError(t, err)
+			require.NotEmpty(t, result.Failure)
+			notes := strings.Join(result.Notes, "\n")
+			assert.Equal(t, tt.noted, strings.Contains(notes, newKey), result.Failure)
+			// The command would break every token in use.
+			assert.NotContains(t, notes, "rotate")
+			assert.NotContains(t, result.Failure, "blocked")
 		})
 	}
 }
@@ -265,7 +343,7 @@ func TestTestUnreachable(t *testing.T) {
 	result, err := prober.Test(t.Context(), probe.Request{Target: awsTarget(), Name: "aws"})
 	require.NoError(t, err)
 	assert.Contains(t, result.Failure, "127.0.0.1:1")
-	assert.NotContains(t, strings.Join(result.Notes, "\n"), rotateNow)
+	assert.NotContains(t, strings.Join(result.Notes, "\n"), newKey)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	hung := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -279,7 +357,7 @@ func TestTestUnreachable(t *testing.T) {
 	result, err = prober.Test(ctx, probe.Request{Target: awsTarget(), Name: "aws"})
 	require.NoError(t, err)
 	assert.Contains(t, result.Failure, "context canceled")
-	assert.NotContains(t, strings.Join(result.Notes, "\n"), rotateNow)
+	assert.NotContains(t, strings.Join(result.Notes, "\n"), newKey)
 }
 
 // Google would refuse a longer sub without naming its limit.
@@ -292,7 +370,7 @@ func TestTestLongGoogleSubject(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Contains(t, result.Failure, "more than the 127 that Google Cloud accepts")
-	assert.NotContains(t, strings.Join(result.Notes, "\n"), rotateNow)
+	assert.NotContains(t, strings.Join(result.Notes, "\n"), newKey)
 	assert.Empty(t, fake.requests)
 }
 

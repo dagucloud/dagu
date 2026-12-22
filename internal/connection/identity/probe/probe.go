@@ -10,7 +10,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -111,8 +110,8 @@ func (p Prober) Test(ctx context.Context, req Request) (*Result, error) {
 	result.Notes = append(result.Notes, notes...)
 	if err != nil {
 		result.Failure = err.Error()
-		if note := p.newKeyNote(ctx, err); note != "" {
-			result.Notes = append(result.Notes, note)
+		if errors.Is(err, exchange.ErrRefused) || errors.Is(err, vaultauth.ErrRefused) {
+			result.Notes = append(result.Notes, p.newKeyNotes(ctx)...)
 		}
 	}
 	return result, nil
@@ -160,24 +159,18 @@ func tradeVault(ctx context.Context, target *ir.VaultIdentity, token string) (pr
 	return fmt.Sprintf("the role %s with the policies %s", target.Role, strings.Join(session.Policies(), ", ")), notes, nil
 }
 
-// newKeyNote explains a trade that failed with err while the key that signs is
-// new, or returns "" when that cannot be the cause. After a leaked key was
-// replaced, every token fails at a verifier that does not have the new one.
-func (p Prober) newKeyNote(ctx context.Context, err error) string {
-	_, failed := errors.AsType[*url.Error](err)
-	if failed || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		// The provider did not answer.
-		return ""
-	}
+// newKeyNotes says, while the key that signs is new, that a provider that
+// refused its token may not have it yet. It returns none for an older key.
+func (p Prober) newKeyNotes(ctx context.Context) []string {
 	keys, err := p.Keys.Keys(ctx)
 	if err != nil {
-		return ""
+		return nil
 	}
 	current := slices.IndexFunc(keys, func(key identity.Key) bool { return key.State == identity.KeyCurrent })
 	if current < 0 || time.Since(keys[current].CreatedAt) >= identity.ActivationDelay {
-		return ""
+		return nil
 	}
-	return fmt.Sprintf("The key that signs, %s, exists only since %s. After 'dagu identity rotate --activate --now', "+
-		"a verifier refuses every token until it has the new key: one that holds uploaded keys needs those of 'dagu identity export', "+
-		"and one that caches them needs to fetch them again.", keys[current].ID, keys[current].CreatedAt.UTC().Format(time.RFC3339))
+	return []string{fmt.Sprintf("The key that signs, %s, exists only since %s, so the provider may not have it yet. "+
+		"A new key can take up to an hour to be accepted. Try again later.",
+		keys[current].ID, keys[current].CreatedAt.UTC().Format(time.RFC3339))}
 }

@@ -27,6 +27,11 @@ const (
 	maxResponse  = 1 << 20
 )
 
+// ErrRefused reports that a cloud refused the identity token. An error of a
+// cloud that is unreachable or overloaded is not one, nor is an error of a
+// call after the cloud accepted the token.
+var ErrRefused = errors.New("the cloud refused the identity token")
+
 // Client trades identity tokens. The zero value calls the clouds' public
 // endpoints. Each call is tried once and follows no redirect. An error of a
 // trade holds neither the token nor a credential.
@@ -105,7 +110,7 @@ func (c Client) do(call string, req *http.Request, secrets *masking.Masker, answ
 	}
 	if resp.StatusCode != http.StatusOK {
 		if code, message := jsonError(data); code != "" {
-			return refusal(call, code, message, secrets)
+			return refusal(call, resp.StatusCode, code, message, secrets)
 		}
 		return statusError(call, resp.StatusCode)
 	}
@@ -150,7 +155,24 @@ func jsonError(data []byte) (code, message string) {
 
 // refusal returns the error that a cloud answered call with, on one line. A
 // cloud may quote the request, so secrets masks the message.
-func refusal(call, code, message string, secrets *masking.Masker) error {
+func refusal(call string, status int, code, message string, secrets *masking.Masker) error {
 	text := strings.Join(strings.Fields(call+": "+code+": "+message), " ")
-	return errors.New(strings.TrimSuffix(secrets.MaskString(text), ":"))
+	text = strings.TrimSuffix(secrets.MaskString(text), ":")
+	if sendsIdentityToken(call) && status/100 == 4 && status != http.StatusTooManyRequests {
+		return refusedError(text)
+	}
+	return errors.New(text)
 }
+
+// sendsIdentityToken reports whether call sends the identity token. The other
+// calls send a credential that the cloud gave for it.
+func sendsIdentityToken(call string) bool {
+	return call == callAssumeRole || call == callGoogleSTS || call == callEntra
+}
+
+// refusedError is the text of an ErrRefused.
+type refusedError string
+
+func (e refusedError) Error() string { return string(e) }
+
+func (e refusedError) Is(target error) bool { return target == ErrRefused }

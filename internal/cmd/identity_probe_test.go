@@ -83,12 +83,12 @@ func TestIdentityTestVault(t *testing.T) {
 	assert.NotContains(t, stdout, vault.token)
 	assert.NotContains(t, stdout, "hvs.session-token")
 
-	// The key is new, so the refusal names the rotation that could cause it.
+	// The key is new, so Vault may not have it yet.
 	vault.refuse = true
 	stdout, stderr, err := test()
 	require.EqualError(t, err, "the test of vault failed")
 	assert.Contains(t, stdout, `claim "sub" does not match`)
-	assert.Contains(t, stdout, "dagu identity rotate --activate --now")
+	assert.Contains(t, stdout, "may not have it yet")
 	assert.NotContains(t, stdout+stderr, vault.token)
 }
 

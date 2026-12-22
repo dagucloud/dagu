@@ -114,8 +114,9 @@ func (t AWSTarget) region() (string, error) {
 // chain, it keeps only one of the transport or of ctx: the SDK's own errors
 // hold the request and the response.
 func awsError(ctx context.Context, call string, err error, secrets *masking.Masker) error {
-	if refused, ok := errors.AsType[smithy.APIError](err); ok && refused.ErrorCode() != awsUnknownError {
-		return refusal(call, refused.ErrorCode(), refused.ErrorMessage(), secrets)
+	resp, answered := errors.AsType[*smithyhttp.ResponseError](err)
+	if refused, ok := errors.AsType[smithy.APIError](err); ok && answered && refused.ErrorCode() != awsUnknownError {
+		return refusal(call, resp.HTTPStatusCode(), refused.ErrorCode(), refused.ErrorMessage(), secrets)
 	}
 	if ctx.Err() != nil {
 		return fmt.Errorf("%s: %w", call, ctx.Err())
@@ -123,7 +124,7 @@ func awsError(ctx context.Context, call string, err error, secrets *masking.Mask
 	if transport, ok := errors.AsType[*url.Error](err); ok {
 		return fmt.Errorf("%s: %w", call, transport)
 	}
-	if resp, ok := errors.AsType[*smithyhttp.ResponseError](err); ok && resp.HTTPStatusCode() != http.StatusOK {
+	if answered && resp.HTTPStatusCode() != http.StatusOK {
 		return statusError(call, resp.HTTPStatusCode())
 	}
 	if _, ok := errors.AsType[*smithy.DeserializationError](err); ok {

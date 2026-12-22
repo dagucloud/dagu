@@ -581,9 +581,9 @@ The result holds:
   provider's message
 - for scope `dag`, that the `sub` names the test. A trust of one DAG refuses
   the test, and a test that passes does not show that a DAG would
-- for a refusal while the key that signs is less than an hour old, that a
-  verifier may not have the key yet, as after
-  `dagu identity rotate --activate --now`
+- when the provider refuses the token and the key that signs is less than an
+  hour old, that the provider may not have the key yet and to try again later.
+  No other failure gets this note
 - that a Vault token could not be revoked. The test still passes
 
 Rules:
