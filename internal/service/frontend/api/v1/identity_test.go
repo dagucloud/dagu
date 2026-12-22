@@ -116,10 +116,22 @@ func (c *fakeCloudIssuer) PublishIdentityKeys(_ context.Context, keys identity.J
 	return cloudconn.IdentityIssuer{Issuer: c.issuer, JWKS: keys}, nil
 }
 
-// While Dagu Cloud is the issuer, a rotation reaches it, and GET /identity
-// tells whether it has the keys. A next key that it lacks cannot be activated.
-func TestIdentityRotateReachesDaguCloud(t *testing.T) {
-	t.Parallel()
+// lateFailure is a key store whose updates fail after they stored the keys, as
+// when the sync of the directory fails.
+type lateFailure struct{ identity.KeyStore }
+
+func (s lateFailure) UpdateKeys(ctx context.Context, fn func(identity.KeySet) (identity.KeySet, error)) (identity.KeySet, error) {
+	if _, err := s.KeyStore.UpdateKeys(ctx, fn); err != nil {
+		return nil, err
+	}
+	return nil, errors.New("sync the directory: input/output error")
+}
+
+// newCloudHostedServer returns a server that is pinned to its issuer at Dagu
+// Cloud, which has its first key already. The API rotates the keys in the store
+// that rotated returns.
+func newCloudHostedServer(t *testing.T, rotated func(identity.KeyStore) identity.KeyStore) (test.Server, *fakeCloudIssuer) {
+	t.Helper()
 	cfg := &config.Config{
 		Paths:    config.PathsConfig{DataDir: t.TempDir()},
 		Identity: config.IdentityConfig{CloudURL: "https://console.example.com"},
@@ -134,7 +146,7 @@ func TestIdentityRotateReachesDaguCloud(t *testing.T) {
 
 	cloud := &fakeCloudIssuer{issuer: issuer, served: make(chan identity.JWKS, 4)}
 	uploader := cloudidentity.New(cloudidentity.Config{
-		Keys: stores.IdentityKeyStore(), Issuer: issuer, Cloud: cloud,
+		Server: identityServer, Keys: stores.IdentityKeyStore(), Cloud: cloud,
 		State: monitor.NewStateStore(filepath.Join(cfg.Paths.DataDir, "state.json")),
 	})
 	server := setupBuiltinAuthServerWith(t,
@@ -142,7 +154,11 @@ func TestIdentityRotateReachesDaguCloud(t *testing.T) {
 			withIdentity(c)
 			c.Paths.DataDir, c.Identity.CloudURL = cfg.Paths.DataDir, cfg.Identity.CloudURL
 		}),
-		test.WithServerOptions(frontend.WithAPIOption(apiv1.WithCloudIdentity(uploader))))
+		test.WithServerOptions(
+			frontend.WithAPIOption(apiv1.WithCloudIdentity(uploader)),
+			frontend.WithAPIOption(apiv1.WithWorkloadIdentity(
+				identity.NewPublisher(identity.NewMinter(rotated(stores.IdentityKeyStore()), identityServer)))),
+		))
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
@@ -150,6 +166,29 @@ func TestIdentityRotateReachesDaguCloud(t *testing.T) {
 	}()
 	t.Cleanup(func() { <-stopped })
 	require.Len(t, (<-cloud.served).Keys, 1)
+	return server, cloud
+}
+
+// A rotation that fails can have stored its keys. Dagu Cloud gets them all the
+// same, since the rotation may have replaced a key that leaked.
+func TestIdentityFailedRotateReachesDaguCloud(t *testing.T) {
+	t.Parallel()
+	server, cloud := newCloudHostedServer(t, func(store identity.KeyStore) identity.KeyStore { return lateFailure{store} })
+	server.Client().Post("/api/v1/identity/rotate", map[string]bool{}).
+		WithBearerToken(getAdminToken(t, server)).ExpectStatus(http.StatusInternalServerError).Send(t)
+	select {
+	case served := <-cloud.served:
+		assert.Len(t, served.Keys, 2)
+	case <-time.After(30 * time.Second):
+		t.Fatal("Dagu Cloud did not get the keys that the rotation stored")
+	}
+}
+
+// While Dagu Cloud is the issuer, a rotation reaches it, and GET /identity
+// tells whether it has the keys. A next key that it lacks cannot be activated.
+func TestIdentityRotateReachesDaguCloud(t *testing.T) {
+	t.Parallel()
+	server, cloud := newCloudHostedServer(t, func(store identity.KeyStore) identity.KeyStore { return store })
 
 	admin := getAdminToken(t, server)
 	rotate := func(activate bool, status int) *test.Response {
@@ -171,7 +210,7 @@ func TestIdentityRotateReachesDaguCloud(t *testing.T) {
 	status := waitForUpload(func(upload api.IdentityCloudUpload) bool { return upload.Error != nil })
 	assert.Equal(t, "cloud is down", *status.CloudUpload.Error)
 	assert.Nil(t, status.CloudUpload.AcknowledgedAt)
-	assert.Contains(t, rotate(true, http.StatusConflict).Body, "Dagu Cloud does not have the server's published keys yet")
+	assert.Contains(t, rotate(true, http.StatusConflict).Body, "Dagu Cloud does not have the server's next key")
 
 	cloud.down.Store(false)
 	served := (<-cloud.served).Keys

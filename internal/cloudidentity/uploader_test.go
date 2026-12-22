@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -25,7 +26,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/identitytest"
 )
 
-const issuer = "https://console.example.com/oidc/servers/01900000-0000-7000-8000-000000000042"
+const (
+	serverID  = "01900000-0000-7000-8000-000000000042"
+	cloudURL  = "https://console.example.com"
+	publicURL = "https://dagu.example.com"
+	issuer    = cloudURL + "/oidc/servers/" + serverID
+)
 
 // upload is one request that fakeCloud got.
 type upload struct {
@@ -36,7 +42,9 @@ type upload struct {
 // fakeCloud is Dagu Cloud. It serves what it is sent unless answer says
 // otherwise.
 type fakeCloud struct {
-	license string
+	license atomic.Value
+	// hang makes it answer nothing.
+	hang bool
 
 	mu      sync.Mutex
 	uploads []upload
@@ -45,7 +53,7 @@ type fakeCloud struct {
 
 type answerFunc func(keys identity.JWKS) (cloudconn.IdentityIssuer, error)
 
-func (c *fakeCloud) LicenseID() string { return c.license }
+func (c *fakeCloud) LicenseID() string { return c.license.Load().(string) }
 
 // respond makes answer the answer to later uploads. Nil serves what was sent.
 func (c *fakeCloud) respond(answer answerFunc) {
@@ -61,16 +69,21 @@ func (c *fakeCloud) got() []upload {
 	return slices.Clone(c.uploads)
 }
 
-func (c *fakeCloud) PublishIdentityKeys(_ context.Context, keys identity.JWKS) (cloudconn.IdentityIssuer, error) {
+func (c *fakeCloud) PublishIdentityKeys(ctx context.Context, keys identity.JWKS) (cloudconn.IdentityIssuer, error) {
 	sent := upload{at: time.Now()}
 	for _, key := range keys.Keys {
 		sent.keys = append(sent.keys, key.ID)
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.uploads = append(c.uploads, sent)
-	if c.answer != nil {
-		return c.answer(keys)
+	answer := c.answer
+	c.mu.Unlock()
+	if c.hang {
+		<-ctx.Done()
+		return cloudconn.IdentityIssuer{}, ctx.Err()
+	}
+	if answer != nil {
+		return answer(keys)
 	}
 	// The order of a key set means nothing.
 	served := slices.Clone(keys.Keys)
@@ -110,19 +123,25 @@ func (l *auditLog) Append(_ context.Context, entry *audit.Entry) error {
 
 // server is a Dagu server pinned to its issuer at Dagu Cloud, with one key.
 type server struct {
-	t     *testing.T
-	keys  *identitytest.KeyStore
-	cloud *fakeCloud
-	state *memory
-	audit *auditLog
-	log   *bytes.Buffer
+	t        *testing.T
+	identity identity.Server
+	keys     *identitytest.KeyStore
+	cloud    *fakeCloud
+	state    *memory
+	audit    *auditLog
+	log      *bytes.Buffer
 }
 
 func newServer(t *testing.T) *server {
 	s := &server{
-		t: t, keys: &identitytest.KeyStore{}, cloud: &fakeCloud{license: "lic-1"},
+		t: t, keys: &identitytest.KeyStore{}, cloud: &fakeCloud{},
+		identity: identity.Server{
+			ID: serverID, CloudURL: cloudURL, PublicURL: publicURL,
+			Licensed: func(context.Context) (bool, error) { return true, nil },
+		},
 		state: &memory{}, audit: &auditLog{}, log: &bytes.Buffer{},
 	}
+	s.cloud.license.Store("lic-1")
 	_, err := s.keys.PinIssuer(t.Context(), issuer)
 	require.NoError(t, err)
 	_, err = identity.EnsureKeys(t.Context(), s.keys, time.Now())
@@ -131,14 +150,13 @@ func newServer(t *testing.T) *server {
 }
 
 func (s *server) config() cloudidentity.Config {
-	return cloudidentity.Config{Keys: s.keys, Issuer: issuer, Cloud: s.cloud, State: s.state, Audit: s.audit}
+	return cloudidentity.Config{Server: s.identity, Keys: s.keys, Cloud: s.cloud, State: s.state, Audit: s.audit}
 }
 
 // start runs an uploader, as a start of the server does, and waits until it
 // has nothing left to do for now.
 func (s *server) start() (uploader *cloudidentity.Uploader, stop func()) {
-	ctx, cancel := context.WithCancel(logger.WithLogger(s.t.Context(),
-		logger.NewLogger(logger.WithQuiet(), logger.WithFormat("text"), logger.WithWriter(s.log))))
+	ctx, cancel := context.WithCancel(s.logged())
 	uploader = cloudidentity.New(s.config())
 	done := make(chan struct{})
 	go func() {
@@ -150,6 +168,16 @@ func (s *server) start() (uploader *cloudidentity.Uploader, stop func()) {
 		cancel()
 		<-done
 	}
+}
+
+// runStarts uploads as another process does at the start of a run.
+func (s *server) runStarts() {
+	cloudidentity.New(s.config()).UploadForRun(s.logged())
+}
+
+func (s *server) logged() context.Context {
+	return logger.WithLogger(s.t.Context(),
+		logger.NewLogger(logger.WithQuiet(), logger.WithFormat("text"), logger.WithWriter(s.log)))
 }
 
 // rotate changes the key set and returns the IDs of its keys.
@@ -197,7 +225,7 @@ func TestUploadAtStart(t *testing.T) {
 		assert.False(t, uploader.Status(t.Context()).AcknowledgedAt.IsZero())
 		stop()
 
-		s.cloud.license = "lic-2"
+		s.cloud.license.Store("lic-2")
 		_, stop = s.start()
 		stop()
 		assert.Len(t, s.cloud.got(), 3, "another license may be another workspace's")
@@ -354,33 +382,291 @@ func TestRetry(t *testing.T) {
 	})
 }
 
-// Another workspace keeps the issuer, so asking again cannot help until
-// something changes.
-func TestIssuerElsewhere(t *testing.T) {
+// Asking again does not clear these refusals, so the keys are sent again only
+// when they, the issuer, or the license changed, and when the server starts.
+func TestRefused(t *testing.T) {
+	t.Parallel()
+	refuse := func(status int, code, message string) error {
+		return &cloudconn.RefusalError{Status: status, Code: code, Message: message}
+	}
+	for name, test := range map[string]struct {
+		err  error
+		want string
+	}{
+		"IssuerElsewhere": {refuse(http.StatusConflict, cloudconn.CodeIssuerElsewhere, "it belongs to another workspace"), "another Dagu Cloud workspace"},
+		"Unauthorized":    {refuse(http.StatusUnauthorized, "unauthorized", "the server's credentials are not valid"), "are not valid; renew the server's license"},
+		"InvalidRequest":  {refuse(http.StatusBadRequest, "invalid_request", "the server ID is not a UUID in lowercase"), "the server ID is not a UUID in lowercase"},
+		"NotConnected":    {cloudconn.ErrNotConnected, "not connected to Dagu Cloud"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				s := newServer(t)
+				s.cloud.respond(func(identity.JWKS) (cloudconn.IdentityIssuer, error) {
+					return cloudconn.IdentityIssuer{}, test.err
+				})
+				uploader, stop := s.start()
+				time.Sleep(24 * time.Hour)
+				s.runStarts()
+				got := uploader.Status(t.Context())
+				synctest.Wait()
+				assert.Zero(t, got.AcknowledgedAt)
+				assert.Contains(t, got.Error, test.want)
+				assert.Len(t, s.cloud.got(), 1)
+
+				s.rotate(addNext)
+				uploader.KeysChanged()
+				synctest.Wait()
+				assert.Len(t, s.cloud.got(), 2, "a rotation")
+				uploader.KeysChanged()
+				synctest.Wait()
+				assert.Len(t, s.cloud.got(), 2, "the same keys")
+				uploader.LicenseChanged()
+				synctest.Wait()
+				assert.Len(t, s.cloud.got(), 3, "a change of the license")
+				stop()
+
+				s.cloud.respond(nil)
+				uploader, stop = s.start()
+				stop()
+				assert.Len(t, s.cloud.got(), 4, "a start")
+				assert.Empty(t, uploader.Status(t.Context()).Error)
+			})
+		})
+	}
+}
+
+// The first attempt after a start may fail for another reason than the last
+// refusal, which is then no reason to stop.
+func TestRefusedThenDown(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		s := newServer(t)
 		s.cloud.respond(func(identity.JWKS) (cloudconn.IdentityIssuer, error) {
-			return cloudconn.IdentityIssuer{}, &cloudconn.RefusalError{
-				Status: http.StatusConflict, Code: cloudconn.CodeIssuerElsewhere, Message: "the issuer belongs to another workspace",
-			}
+			return cloudconn.IdentityIssuer{}, cloudconn.ErrNotConnected
+		})
+		_, stop := s.start()
+		stop()
+
+		s.cloud.respond(func(identity.JWKS) (cloudconn.IdentityIssuer, error) {
+			return cloudconn.IdentityIssuer{}, errors.New("cloud is down")
 		})
 		uploader, stop := s.start()
 		defer stop()
-		time.Sleep(24 * time.Hour)
+		assert.Equal(t, "cloud is down", uploader.Status(t.Context()).Error)
+		s.cloud.respond(nil)
+		time.Sleep(time.Minute)
 		synctest.Wait()
-		got := uploader.Status(t.Context())
-		assert.Zero(t, got.AcknowledgedAt)
-		assert.Contains(t, got.Error, "another Dagu Cloud workspace")
+		assert.False(t, uploader.Status(t.Context()).AcknowledgedAt.IsZero())
+	})
+}
+
+// A status that is read while an upload is under way asks for no other one.
+func TestStatusDuringUpload(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := newServer(t)
+		s.cloud.respond(func(identity.JWKS) (cloudconn.IdentityIssuer, error) {
+			time.Sleep(time.Second)
+			return cloudconn.IdentityIssuer{Issuer: "https://elsewhere.example.com"}, nil
+		})
+		uploader, stop := s.start()
+		defer stop()
+		assert.Equal(t, cloudidentity.Status{Hosted: true}, uploader.Status(t.Context()))
+		time.Sleep(time.Hour)
 		synctest.Wait()
 		assert.Len(t, s.cloud.got(), 1)
-		assert.Contains(t, s.log.String(), "level=ERROR")
+		assert.Len(t, s.audit.entries, 1)
+	})
+}
+
+// Dagu Cloud goes on serving the keys that it took, so the next key can sign
+// once it is one of them, whatever became of later uploads.
+func TestCheckActivation(t *testing.T) {
+	t.Parallel()
+	down := func(identity.JWKS) (cloudconn.IdentityIssuer, error) {
+		return cloudconn.IdentityIssuer{}, errors.New("cloud is down")
+	}
+	for name, test := range map[string]struct {
+		change  func(*server, *cloudidentity.Uploader)
+		wantErr string
+	}{
+		"Uploaded": {change: func(s *server, u *cloudidentity.Uploader) {
+			s.rotate(addNext)
+			u.KeysChanged()
+		}},
+		"RetiredKeyExpiredWhileDown": {change: func(s *server, u *cloudidentity.Uploader) {
+			s.rotate(addNext, activateNext, addNext)
+			u.KeysChanged()
+			synctest.Wait()
+			s.cloud.respond(down)
+			time.Sleep(time.Hour)
+		}},
+		"DisconnectedSince": {change: func(s *server, u *cloudidentity.Uploader) {
+			s.rotate(addNext)
+			u.KeysChanged()
+			synctest.Wait()
+			s.cloud.respond(func(identity.JWKS) (cloudconn.IdentityIssuer, error) {
+				return cloudconn.IdentityIssuer{}, cloudconn.ErrNotConnected
+			})
+			s.cloud.license.Store("")
+			u.LicenseChanged()
+		}},
+		"NoNextKey": {change: func(s *server, _ *cloudidentity.Uploader) {
+			s.cloud.respond(down)
+			s.rotate(addNext, activateNext)
+		}},
+		"OtherIssuer": {change: func(s *server, _ *cloudidentity.Uploader) {
+			s.rotate(addNext)
+			require.NoError(s.t, s.keys.ReplaceIssuer(s.t.Context(), publicURL+"/oidc"))
+		}},
+		"Down": {wantErr: "cloud is down", change: func(s *server, u *cloudidentity.Uploader) {
+			s.cloud.respond(down)
+			s.rotate(addNext)
+			u.KeysChanged()
+		}},
+		"Disconnected": {wantErr: "not connected to Dagu Cloud", change: func(s *server, u *cloudidentity.Uploader) {
+			s.cloud.respond(func(identity.JWKS) (cloudconn.IdentityIssuer, error) {
+				return cloudconn.IdentityIssuer{}, cloudconn.ErrNotConnected
+			})
+			s.rotate(addNext)
+			u.KeysChanged()
+		}},
+		"ServedDifferently": {wantErr: "does not serve what this server sent", change: func(s *server, u *cloudidentity.Uploader) {
+			s.rotate(addNext)
+			u.KeysChanged()
+			synctest.Wait()
+			s.cloud.respond(func(identity.JWKS) (cloudconn.IdentityIssuer, error) {
+				return cloudconn.IdentityIssuer{Issuer: "https://elsewhere.example.com"}, nil
+			})
+			s.cloud.license.Store("lic-2")
+			u.LicenseChanged()
+		}},
+		"UnderWay": {wantErr: "is sending it", change: func(s *server, _ *cloudidentity.Uploader) { s.rotate(addNext) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				s := newServer(t)
+				uploader, stop := s.start()
+				defer stop()
+				test.change(s, uploader)
+				synctest.Wait()
+				err := uploader.CheckActivation(t.Context())
+				if test.wantErr == "" {
+					require.NoError(t, err)
+					return
+				}
+				require.ErrorIs(t, err, cloudidentity.ErrNextKeyMissing)
+				require.ErrorContains(t, err, test.wantErr)
+				require.ErrorContains(t, err, "dagu identity issuer set")
+			})
+		})
+	}
+}
+
+// unreadablePin is a key store whose pinned issuer cannot be read.
+type unreadablePin struct{ identity.KeyStore }
+
+func (unreadablePin) Issuer(context.Context) (string, error) {
+	return "", errors.New("input/output error")
+}
+
+// Whether Dagu Cloud is the issuer is then unknown, so the key must not sign.
+func TestCheckActivationUnreadable(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	s.rotate(addNext)
+	cfg := s.config()
+	cfg.Keys = unreadablePin{s.keys}
+	require.ErrorContains(t, cloudidentity.New(cfg).CheckActivation(t.Context()), "input/output error")
+}
+
+// The first token is minted by a run, and is of no use before Dagu Cloud has
+// its key. A run also sends the keys that nobody could send before.
+func TestUploadForRun(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := newServer(t)
+		s.keys = &identitytest.KeyStore{}
+		s.runStarts()
+		s.runStarts()
+		require.Len(t, s.cloud.got(), 1)
+		keys, err := s.keys.Keys(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, []string{keys[0].ID}, s.cloud.got()[0].keys)
+		pinned, err := s.keys.Issuer(t.Context())
+		require.NoError(t, err)
+		assert.Empty(t, pinned, "only a token pins the issuer")
+		assert.NotContains(t, s.log.String(), "level=WARN")
 
 		s.rotate(addNext)
-		uploader.KeysChanged()
-		synctest.Wait()
+		s.runStarts()
 		assert.Len(t, s.cloud.got(), 2)
 	})
+}
+
+// A run goes on without Dagu Cloud, which may not answer at all.
+func TestUploadForRunTimeout(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := newServer(t)
+		s.cloud.hang = true
+		started := time.Now()
+		s.runStarts()
+		assert.Equal(t, 5*time.Second, time.Since(started))
+		assert.Contains(t, s.log.String(), "level=WARN")
+
+		s.cloud.hang = false
+		s.runStarts()
+		assert.Len(t, s.cloud.got(), 2, "the next run tries again")
+	})
+}
+
+// A server that has another issuer, or cannot tell which, gets no key and
+// sends none.
+func TestUploadForRunElsewhere(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func(*server){
+		"NotConnected": func(s *server) {
+			s.identity.Licensed = func(context.Context) (bool, error) { return false, nil }
+		},
+		"UnknownLicense": func(s *server) {
+			s.identity.Licensed = func(context.Context) (bool, error) { return false, errors.New("unreadable") }
+		},
+		"Setting":       func(s *server) { s.identity.IssuerSetting = identity.IssuerServer },
+		"Pinned":        func(s *server) { require.NoError(s.t, s.keys.ReplaceIssuer(s.t.Context(), publicURL+"/oidc")) },
+		"NoCloudIssuer": func(s *server) { s.identity.CloudURL = "http://console.example.com" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newServer(t)
+			s.keys = &identitytest.KeyStore{}
+			change(s)
+			s.runStarts()
+			assert.Empty(t, s.cloud.got())
+			_, err := s.keys.Keys(t.Context())
+			require.ErrorIs(t, err, identity.ErrNoKeySet)
+		})
+	}
+}
+
+// The keys that one process sends can arrive after those of a rotation in
+// another, and must not bring back a key that leaked.
+func TestKeysChangeDuringUpload(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	var rotated []string
+	s.cloud.respond(func(sent identity.JWKS) (cloudconn.IdentityIssuer, error) {
+		if rotated == nil {
+			rotated = s.rotate(func(identity.KeySet) (identity.KeySet, error) { return identity.NewKeySet(time.Now()) })
+		}
+		return cloudconn.IdentityIssuer{Issuer: issuer, JWKS: sent}, nil
+	})
+	s.runStarts()
+	uploads := s.cloud.got()
+	require.Len(t, uploads, 2)
+	assert.Equal(t, rotated, uploads[1].keys)
 }
 
 // Dagu Cloud that serves something else than the server's keys is reported at

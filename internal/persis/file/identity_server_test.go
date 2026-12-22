@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/cloudconn"
+	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/license"
@@ -72,4 +74,27 @@ func TestIdentityMinterIssuer(t *testing.T) {
 		require.Error(t, err)
 		assert.NotErrorIs(t, err, identity.ErrNoIssuer)
 	})
+}
+
+// Every process of a server sees what Dagu Cloud answered to one of them, so
+// none repeats a request that was refused.
+func TestIdentityUploaderSharesAnswer(t *testing.T) {
+	t.Parallel()
+	stores := NewServerStores(&config.Config{
+		Paths:    config.PathsConfig{DataDir: t.TempDir()},
+		Identity: config.IdentityConfig{CloudURL: "https://console.example.com"},
+	})
+	server, err := stores.IdentityServer()
+	require.NoError(t, err)
+	issuer, err := server.IssuerURL(identity.IssuerCloud)
+	require.NoError(t, err)
+	_, err = stores.IdentityKeyStore().PinIssuer(t.Context(), issuer)
+	require.NoError(t, err)
+
+	command, err := stores.IdentityUploader(t.Context(), nil)
+	require.NoError(t, err)
+	require.EqualError(t, command.Upload(t.Context()), cloudconn.ErrNotConnected.Error())
+	other, err := stores.IdentityUploader(t.Context(), nil)
+	require.NoError(t, err)
+	assert.Equal(t, cloudidentity.Status{Hosted: true, Error: cloudconn.ErrNotConnected.Error()}, other.Status(t.Context()))
 }
