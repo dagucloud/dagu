@@ -16,7 +16,7 @@ const (
 	callGenerateAccessToken = "Google IAM generateAccessToken" //nolint:gosec // the name of a call
 
 	googleSTSEndpoint            = "https://sts.googleapis.com"
-	googleIAMCredentialsEndpoint = "https://iamcredentials.googleapis.com"
+	googleIAMCredentialsEndpoint = "https://iamcredentials.googleapis.com" //nolint:gosec // a fixed endpoint, not a credential
 
 	// googleScope covers both the STS exchange and generateAccessToken. IAM
 	// decides what the token may do.
