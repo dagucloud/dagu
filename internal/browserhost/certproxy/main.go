@@ -106,16 +106,12 @@ func serve(ctx context.Context, cfg Config, public *x509.CertPool, ready func(Re
 		return fmt.Errorf("create the certificate proxy key: %w", err)
 	}
 	system := cfg.SystemPAC
-	env := systemPACEnv()
-	if cfg.GeneratedPAC {
-		env.timeout = 0
-	}
-	evaluator, err := newPACEvaluator(system, env)
+	evaluator, err := newPACEvaluator(ctx, system, systemPACEnv())
 	if err != nil {
 		// The browser runs the system script inside Dagu's; one that cannot
 		// run would take the certificate hosts down with it.
 		system = ""
-		evaluator, _ = newPACEvaluator(system, env)
+		evaluator, _ = newPACEvaluator(ctx, system, systemPACEnv())
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

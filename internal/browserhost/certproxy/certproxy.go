@@ -64,10 +64,6 @@ type Config struct {
 	// SystemPAC is a PAC script for the device's own routing. Empty routes
 	// everything directly.
 	SystemPAC string `json:"system_pac"`
-	// GeneratedPAC reports that Dagu wrote SystemPAC for an explicit proxy.
-	// Such a script always answers, so no timeout cuts it off, which would
-	// send requests past the proxy.
-	GeneratedPAC bool `json:"generated_pac,omitempty"`
 	// Entries are the certificates; the first whose hosts match a host is
 	// presented to it.
 	Entries []Entry `json:"entries"`
