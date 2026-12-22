@@ -223,6 +223,7 @@ const CONNECTION_FIELDS: Record<string, ConnectionUse | null> = {
   'llmConfig.properties.model.oneOf.1.items': 'model',
   chatCompletionActionConfig: 'model',
   agentRunActionConfig: 'model',
+  'agentRunActionConfig.properties.fallback.items': 'model',
   harnessProviderConfig: null,
   harnessExecutorConfig: null,
   'mcpServers.items.oneOf.1': null,
