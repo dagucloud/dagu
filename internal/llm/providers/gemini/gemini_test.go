@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/stretchr/testify/assert"
@@ -855,6 +856,27 @@ func TestToolCallArguments_PreserveLargeIntegers(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(body), `"order_id":9007199254740993`)
 	assert.Contains(t, string(body), `"parent_id":9007199254740995`)
+}
+
+// A tool result object keeps its values as written, so its invalid UTF-8
+// must still be replaced for the request to stay valid JSON text.
+func TestBuildRequestBody_ToolResultInvalidUTF8(t *testing.T) {
+	t.Parallel()
+
+	provider := &Provider{config: llm.Config{APIKey: "test-key"}}
+	body, err := provider.buildRequestBody(&llm.ChatRequest{
+		Model: "gemini-2.5-flash",
+		Messages: []llm.Message{
+			{Role: llm.RoleUser, Content: "read the file"},
+			{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{
+				{ID: "call_0", Type: "function", Function: llm.ToolCallFunction{Name: "read_file", Arguments: `{}`}},
+			}},
+			{Role: llm.RoleTool, ToolCallID: "call_0", Content: "{\"name\":\"caf\xe9\"}"},
+		},
+	})
+	require.NoError(t, err)
+	assert.True(t, utf8.Valid(body))
+	assert.Contains(t, string(body), "\"name\":\"caf\uFFFD\"")
 }
 
 func TestToolCallsAndResponses_AvoidNullJSONObjects(t *testing.T) {

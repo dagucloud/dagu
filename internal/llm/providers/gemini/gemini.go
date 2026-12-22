@@ -296,9 +296,11 @@ func (p *Provider) processMessages(reqMessages []llm.Message) (*systemInstructio
 			// Gemini uses functionResponse part for tool results
 			// The response should be a map or the raw content
 			var response any = map[string]string{"result": m.Content}
-			// Try to parse as JSON
+			// Try to parse as JSON. Raw values go out as written, so invalid
+			// UTF-8 is replaced first to keep the request valid.
 			var jsonResponse map[string]json.RawMessage
-			if err := json.Unmarshal([]byte(m.Content), &jsonResponse); err == nil && jsonResponse != nil {
+			text := strings.ToValidUTF8(m.Content, "\uFFFD")
+			if err := json.Unmarshal([]byte(text), &jsonResponse); err == nil && jsonResponse != nil {
 				response = jsonResponse
 			}
 			name := m.Name
