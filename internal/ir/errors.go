@@ -115,6 +115,8 @@ func (e ErrorList) Unwrap() []error {
 // ValidationError represents an error in a specific field of the configuration
 type ValidationError struct {
 	Field string
+	// Value is the value at fault. The message leaves out a value that holds
+	// a map, since its entries can be secrets.
 	Value any
 	Err   error
 	// Located marks an Err whose message names the place it is about, so
@@ -127,10 +129,34 @@ func (e *ValidationError) Error() string {
 	if e.located() {
 		return e.Err.Error()
 	}
-	if e.Value == nil {
+	if e.Value == nil || holdsMap(reflect.Indirect(reflect.ValueOf(e.Value))) {
 		return fmt.Sprintf("field '%s': %v", e.Field, e.Err)
 	}
 	return fmt.Sprintf("field '%s': %v (value: %+v)", e.Field, e.Err, e.Value)
+}
+
+// holdsMap reports whether v is or contains a map, such as the with of a
+// step, whose entries can hold secrets.
+func holdsMap(v reflect.Value) bool {
+	switch v.Kind() { //nolint:exhaustive // The other kinds print no element.
+	case reflect.Map:
+		return true
+	case reflect.Interface:
+		return holdsMap(v.Elem())
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			if holdsMap(v.Index(i)) {
+				return true
+			}
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if holdsMap(v.Field(i)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (e *ValidationError) Unwrap() error {
