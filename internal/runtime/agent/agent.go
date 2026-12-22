@@ -833,8 +833,12 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		return a.abortStartup(ctx, nil)
 	}
 
+	dispatched := a.attemptID != ""
 	if err := a.chooseAttemptID(); err != nil {
 		return err
+	}
+	if !dispatched {
+		a.reportForSecrets(ctx)
 	}
 	startup, err := a.resolveStartup(logger.WithValues(startupCtx, centralLogFields...))
 	if err != nil {
