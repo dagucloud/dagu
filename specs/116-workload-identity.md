@@ -7,9 +7,10 @@ Not implemented.
 The behavior is behind the undocumented switch
 `experimental_workload_identity`, off by default. With the switch off, the
 key `identity` is an unknown field of a DAG and of a step, the REST API
-refuses [identity connections](#identity-connections), `dagu identity`
-answers as a command that does not exist, and the paths of
-[Serving](#serving) and the [Identity API](#identity-api) are not found.
+refuses [identity connections](#identity-connections), `dagu identity` and
+the identity providers of `dagu connection add` answer as commands that do
+not exist, and the paths of [Serving](#serving) and the
+[Identity API](#identity-api) are not found.
 
 Behavior lands in parts, tracked in #5443. Each part that implements a
 section of this spec updates this status and adds conformance tests for what
