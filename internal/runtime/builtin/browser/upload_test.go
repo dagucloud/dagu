@@ -192,7 +192,10 @@ func TestUploadIntoHoldingSecretIsRejected(t *testing.T) {
 func TestResolveUploadFiles(t *testing.T) {
 	t.Parallel()
 
-	dir := t.TempDir()
+	root := t.TempDir()
+	// Glob characters in the working directory are part of its name.
+	dir := filepath.Join(root, "data[1]")
+	shared := writeFiles(t, root, "shared/c.pdf")[0]
 	paths := writeFiles(t, dir, "invoices/b.pdf", "invoices/a.pdf", "invoices/notes.txt", "receipt.png")
 	b, a, notes, receipt := paths[0], paths[1], paths[2], paths[3]
 	attachments, err := json.Marshal([]map[string]any{
@@ -217,6 +220,7 @@ func TestResolveUploadFiles(t *testing.T) {
 		{name: "relative to the working directory", entries: []string{"receipt.png"}, want: []string{receipt}},
 		{name: "absolute", entries: []string{receipt}, want: []string{receipt}},
 		{name: "glob, sorted", entries: []string{"invoices/*.pdf"}, want: []string{a, b}},
+		{name: "glob above the working directory", entries: []string{"../shared/*.pdf"}, want: []string{shared}},
 		{name: "one per line", entries: []string{receipt + "\n\n" + notes + "\n"}, want: []string{receipt, notes}},
 		{name: "JSON list of paths", entries: []string{`["receipt.png","invoices/b.pdf"]`}, want: []string{receipt, b}},
 		{name: "JSON list of attachments", entries: []string{string(attachments)}, want: []string{a, receipt}},

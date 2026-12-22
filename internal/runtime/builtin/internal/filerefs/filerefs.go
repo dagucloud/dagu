@@ -8,9 +8,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
 // Paths returns the files the entries name, in order and each once. An
@@ -122,7 +125,7 @@ func expand(path, workDir string) ([]string, error) {
 	if _, err := os.Lstat(resolved); err == nil || !strings.ContainsAny(path, "*?[") {
 		return []string{resolved}, nil
 	}
-	matches, err := filepath.Glob(resolved)
+	matches, err := glob(path, workDir)
 	if err != nil {
 		return nil, fmt.Errorf("files pattern %s: %w", path, err)
 	}
@@ -131,6 +134,21 @@ func expand(path, workDir string) ([]string, error) {
 	}
 	slices.Sort(matches)
 	return matches, nil
+}
+
+// glob matches the pattern in path. Its leading directories without glob
+// characters, and workDir, are taken literally.
+func glob(pattern, workDir string) ([]string, error) {
+	dir, rest := "", filepath.ToSlash(pattern)
+	meta := strings.IndexAny(rest, `*?[\`)
+	if slash := strings.LastIndexByte(rest[:meta], '/'); slash >= 0 {
+		dir, rest = rest[:slash+1], rest[slash+1:]
+	}
+	base, err := abs(filepath.FromSlash(dir), workDir)
+	if err != nil {
+		return nil, err
+	}
+	return fileutil.GlobIn(base, path.Clean(rest))
 }
 
 // abs makes path absolute: a leading ~ is the home directory, and a

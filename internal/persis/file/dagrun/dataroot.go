@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -54,7 +55,7 @@ type DataRoot struct {
 	paths       runpath.Mapper // How run records store their paths
 	prefix      string         // Sanitized prefix for directory names
 	dagRunsDir  string         // Path to the dag-runs directory
-	globPattern string         // Pattern for finding run directories
+	globPattern string         // Pattern for finding run directories, relative to dagRunsDir
 }
 
 // NewDataRoot creates a new DataRoot instance for managing a DAG's run history.
@@ -79,7 +80,7 @@ func NewDataRootWithArtifactDir(baseDir, dagName, artifactDir string) DataRoot {
 func newDataRoot(baseDir, dirName, artifactDir string) DataRoot {
 	root := DataRoot{baseDir: baseDir, artifactDir: artifactDir, prefix: dirName}
 	root.dagRunsDir = filepath.Join(baseDir, root.prefix, "dag-runs")
-	root.globPattern = filepath.Join(root.dagRunsDir, "*", "*", "*", DAGRunDirPrefix+"*")
+	root.globPattern = path.Join("*", "*", "*", DAGRunDirPrefix+"*")
 	root.DirLock = dirlock.New(root.dagRunsDir, &dirlock.LockOptions{
 		StaleThreshold: LockStaleThreshold,
 		RetryInterval:  lockRetryInterval,
@@ -313,7 +314,7 @@ func (dr DataRoot) IsEmpty() bool {
 	if err != nil && os.IsNotExist(err) {
 		return true
 	}
-	matches, err := filepath.Glob(dr.globPattern)
+	matches, err := fileutil.GlobIn(dr.dagRunsDir, dr.globPattern)
 	if err != nil {
 		return false
 	}
@@ -593,7 +594,7 @@ SCAN:
 					}
 				} else {
 					// Fallback: direct filesystem scan.
-					files, err := filepath.Glob(filepath.Join(dayPath, DAGRunDirPrefix+"*"))
+					files, err := fileutil.GlobIn(dayPath, DAGRunDirPrefix+"*")
 					if err != nil {
 						continue
 					}
