@@ -54,6 +54,9 @@ func newACPHTTPPeer(t *testing.T, mode string) acpHTTPPeer {
 	result := func(id, value any) any { return map[string]any{"jsonrpc": "2.0", "id": id, "result": value} }
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "Bearer test-token", r.Header.Get("Authorization"))
+		if mode == "echo" {
+			assert.Equal(t, "acp.example.internal", r.Host)
+		}
 		if mode == "unauthorized" {
 			http.Error(w, "secret diagnostic", http.StatusUnauthorized)
 			return
@@ -196,7 +199,11 @@ func TestACPHTTP(t *testing.T) {
 				peerMode = "permission"
 			}
 			peer := newACPHTTPPeer(t, peerMode)
-			def := &ir.HarnessDefinition{Protocol: "acp", Transport: "http", URL: peer.server.URL, Cwd: "/remote/workspace", Headers: map[string]string{"Authorization": "Bearer ${ACP_TOKEN}"}}
+			headers := map[string]string{"Authorization": "Bearer ${ACP_TOKEN}"}
+			if mode == "echo" {
+				headers["Host"] = "acp.example.internal"
+			}
+			def := &ir.HarnessDefinition{Protocol: "acp", Transport: "http", URL: peer.server.URL, Cwd: "/remote/workspace", Headers: headers}
 			step := ir.Step{ExecutorConfig: ir.ExecutorConfig{Config: map[string]any{"provider": "remote", "acp_permission": "allow"}}, Commands: []ir.CommandEntry{{Command: "hello"}}}
 			if mode == "denied" {
 				step.ExecutorConfig.Config["acp_permission"] = "deny"

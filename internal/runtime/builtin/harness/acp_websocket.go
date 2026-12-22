@@ -115,7 +115,12 @@ func sendsCleartext(raw string) bool {
 // dialACPWebSocket authenticates the handshake without exposing credentials in errors.
 func dialACPWebSocket(ctx context.Context, def *ir.HarnessDefinition, client *http.Client) (*websocket.Conn, error) {
 	headers := make(http.Header, len(def.Headers))
+	var host string
 	for key, value := range def.Headers {
+		if strings.EqualFold(key, "Host") {
+			host = value
+			continue
+		}
 		headers.Set(key, value)
 	}
 	protocols := []string{"acp.v1"}
@@ -129,7 +134,7 @@ func dialACPWebSocket(ctx context.Context, def *ir.HarnessDefinition, client *ht
 	dialCtx, cancel := context.WithTimeout(ctx, acpRequestTimeout)
 	defer cancel()
 	socket, response, err := websocket.Dial(dialCtx, def.URL, &websocket.DialOptions{
-		HTTPClient: client, HTTPHeader: headers, Subprotocols: protocols,
+		HTTPClient: client, HTTPHeader: headers, Host: host, Subprotocols: protocols,
 	})
 	if response != nil && response.Body != nil {
 		_ = response.Body.Close()

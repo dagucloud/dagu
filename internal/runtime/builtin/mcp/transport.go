@@ -84,6 +84,10 @@ func (t *observingTransport) RoundTrip(req *http.Request) (*http.Response, error
 	}
 	req = req.Clone(ctx)
 	for k, v := range t.headers {
+		if strings.EqualFold(k, "Host") {
+			req.Host = v
+			continue
+		}
 		req.Header.Set(k, v)
 	}
 	resp, err := t.base.RoundTrip(req)

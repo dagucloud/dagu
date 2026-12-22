@@ -1670,6 +1670,10 @@ func (s *Service) postWebhookBody(ctx context.Context, target notificationmodel.
 		}
 		req.Header.Set("Content-Type", "application/json")
 		for key, value := range target.Webhook.Headers {
+			if strings.EqualFold(key, "Host") {
+				req.Host = value
+				continue
+			}
 			req.Header.Set(key, value)
 		}
 		if target.Webhook.HMACSecret != "" {

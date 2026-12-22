@@ -297,6 +297,10 @@ func (s *acpHTTPStream) request(ctx context.Context, method, session string, bod
 		return nil, errors.New("invalid ACP HTTP endpoint")
 	}
 	for key, value := range s.def.Headers {
+		if strings.EqualFold(key, "Host") {
+			req.Host = value
+			continue
+		}
 		req.Header.Set(key, value)
 	}
 	req.Header.Del(acpConnectionHeader)

@@ -95,6 +95,30 @@ func TestBearerResumesRefusedStream(t *testing.T) {
 	}
 }
 
+func TestBearerRefusesMismatchedHost(t *testing.T) {
+	t.Parallel()
+	var reached atomic.Bool
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached.Store(true)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	u, err := url.Parse(srv.URL)
+	require.NoError(t, err)
+	conn := &connection.Connection{Name: "work", Provider: connection.ProviderOAuth2, BoundHosts: []string{u.Host}}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/mcp", nil)
+	require.NoError(t, err)
+	req.Host = "evil.example.com"
+	resp, err := mcpclient.NewBearer(&fakeSource{}, conn, srv.Client().Transport, nil).RoundTrip(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+
+	require.ErrorContains(t, err, "refused to send connection")
+	assert.False(t, reached.Load())
+}
+
 // A confirmation request with null params gets an invalid-params error
 // instead of reaching the answer, and the call goes on.
 func TestNewClientNullForm(t *testing.T) {

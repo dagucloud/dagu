@@ -46,6 +46,7 @@ func startACPWebSocketPeer(t *testing.T, tls bool) acpWebSocketPeer {
 		if r.URL.Query().Has("authenticate") {
 			assert.Equal(t, "Bearer test-token", r.Header.Get("Authorization"))
 			assert.Equal(t, "test-value", r.Header.Get("X-Agent"))
+			assert.Equal(t, "acp-ws.internal", r.Host)
 			assert.NotContains(t, r.Header.Get("Sec-WebSocket-Protocol"), "bearer.test-token")
 		}
 		socket, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"acp.v1"}})
@@ -409,7 +410,7 @@ func TestACPWebSocket(t *testing.T) {
 			t.Parallel()
 			server, prompted, cancelled := newACPWebSocketPeer(t, false)
 			def := &ir.HarnessDefinition{Protocol: "acp", Transport: "websocket", URL: strings.Replace(server.URL, "http", "ws", 1) + tc.path, Cwd: "/remote/workspace",
-				Headers: map[string]string{"Authorization": "Bearer ${ACP_TOKEN}", "X-Agent": "test-value"}}
+				Headers: map[string]string{"Authorization": "Bearer ${ACP_TOKEN}", "X-Agent": "test-value", "Host": "acp-ws.internal"}}
 			cfg := map[string]any{"provider": "remote"}
 			if tc.policy != "" {
 				cfg["acp_permission"] = tc.policy

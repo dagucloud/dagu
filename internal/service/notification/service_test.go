@@ -240,9 +240,11 @@ func TestService_SendTestWebhookIncludesPayloadHeadersAndSignature(t *testing.T)
 	var receivedBody []byte
 	var receivedSignature string
 	var receivedHeader string
+	var receivedHost string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		receivedSignature = r.Header.Get("X-Dagu-Signature")
 		receivedHeader = r.Header.Get("X-Test")
+		receivedHost = r.Host
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
 			t.Errorf("read request body: %v", err)
@@ -265,7 +267,7 @@ func TestService_SendTestWebhookIncludesPayloadHeadersAndSignature(t *testing.T)
 			Enabled: true,
 			Webhook: &notificationmodel.WebhookTarget{
 				URL:                 server.URL,
-				Headers:             map[string]string{"X-Test": "yes"},
+				Headers:             map[string]string{"X-Test": "yes", "Host": "hooks.example.internal"},
 				HMACSecret:          "secret",
 				AllowInsecureHTTP:   true,
 				AllowPrivateNetwork: true,
@@ -282,6 +284,7 @@ func TestService_SendTestWebhookIncludesPayloadHeadersAndSignature(t *testing.T)
 	require.Len(t, results, 1)
 	assert.True(t, results[0].Delivered)
 	assert.Equal(t, "yes", receivedHeader)
+	assert.Equal(t, "hooks.example.internal", receivedHost)
 
 	mac := hmac.New(sha256.New, []byte("secret"))
 	_, _ = mac.Write(receivedBody)

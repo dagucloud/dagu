@@ -43,6 +43,7 @@ type fixture struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
 	headers []http.Header
+	hosts   []string
 	calls   atomic.Int32
 }
 
@@ -103,6 +104,7 @@ func newFixture(t *testing.T) *fixture {
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.headers = append(f.headers, r.Header.Clone())
+		f.hosts = append(f.hosts, r.Host)
 		f.mu.Unlock()
 		if r.Header.Get("Authorization") != "Bearer "+token {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -321,13 +323,19 @@ func TestCallSendsHeadersOnce(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 
-	_, err := run(t.Context(), t, f.cfg("echo", nil))
+	_, err := run(t.Context(), t, f.cfg("echo", map[string]any{
+		"headers": map[string]any{"Authorization": "Bearer " + token, "Host": "localhost:8443"},
+	}))
 	require.NoError(t, err)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	require.NotEmpty(t, f.headers)
 	for _, h := range f.headers {
 		assert.Equal(t, "Bearer "+token, h.Get("Authorization"))
+	}
+	require.NotEmpty(t, f.hosts)
+	for _, host := range f.hosts {
+		assert.Equal(t, "localhost:8443", host)
 	}
 }
 
@@ -341,6 +349,7 @@ func TestConfigValidation(t *testing.T) {
 		"unknown key":  {"url": "http://x", "tool": "t", "retries": 3},
 		// The connection's token takes the place of an Authorization header.
 		"authorization with connection": {"connection": "work-google", "server": "gmail", "tool": "t", "headers": map[string]any{"authorization": "Bearer x"}},
+		"host with connection":          {"connection": "work-google", "server": "gmail", "tool": "t", "headers": map[string]any{"host": "evil.example.com"}},
 		"server without connection":     {"url": "http://x", "tool": "t", "server": "gmail"},
 		// Artifacts disabled explicitly leave no directory for the files.
 		"save_binary without artifacts": {"url": "http://x", "tool": "t", "save_binary": true},

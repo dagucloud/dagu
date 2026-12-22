@@ -97,9 +97,15 @@ func (c config) validate(loadTime bool) error {
 	}
 	// The DAG builder validates the connection's name and server, which it
 	// collects for the run's admission checks. The connection's token takes
-	// the place of an Authorization header.
-	if c.Connection != "" && setsAuthorization(c.Headers) {
-		return errors.New("mcp.call: with.headers must not set Authorization with with.connection")
+	// the place of an Authorization header, and Host must stay bound to the
+	// connection's target.
+	if c.Connection != "" {
+		if hasHeader(c.Headers, "Authorization") {
+			return errors.New("mcp.call: with.headers must not set Authorization with with.connection")
+		}
+		if hasHeader(c.Headers, "Host") {
+			return errors.New("mcp.call: with.headers must not set Host with with.connection")
+		}
 	}
 	if c.URL == "" {
 		if c.Connection != "" {
@@ -120,9 +126,9 @@ func (c config) validate(loadTime bool) error {
 	return nil
 }
 
-func setsAuthorization(headers map[string]string) bool {
+func hasHeader(headers map[string]string, target string) bool {
 	for name := range headers {
-		if strings.EqualFold(name, "Authorization") {
+		if strings.EqualFold(name, target) {
 			return true
 		}
 	}
