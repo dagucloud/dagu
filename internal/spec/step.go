@@ -10,6 +10,7 @@ import (
 	"math"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -711,6 +712,11 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	}
 
 	deriveCapturedStepOutputs(result)
+
+	if policy := s.RepeatPolicy; policy != nil {
+		result.RepeatPolicyOff = policy.Repeat.IsOff()
+		result.RepeatPolicyIgnored = result.RepeatPolicy.RepeatMode == "" && !reflect.ValueOf(*policy).IsZero()
+	}
 
 	if len(errs) > 0 {
 		return nil, appendAgentRunNeeds(ctx, errs, agentRun)
