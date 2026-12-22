@@ -134,8 +134,12 @@ func TestClearReblockedAfterRetry(t *testing.T) {
 	b := NewNode(ir.Step{Name: "b", Depends: []string{"a", "side"}}, NodeState{Status: ir.NodeAborted, UpstreamBlock: ErrUpstreamFailed.Error()})
 	x := NewNode(ir.Step{Name: "x"}, NodeState{Status: ir.NodeFailed})
 	dag := &ir.DAG{Name: "demo", WorkingDir: dir, Steps: []ir.Step{a.Step(), side.Step(), b.Step(), x.Step()}}
-	dag.Steps[0].Commands = []ir.CommandEntry{{Command: "true"}}
-	dag.Steps[3].Commands = []ir.CommandEntry{{Command: "true"}}
+	// Run a native command without requiring Unix utilities on PATH.
+	self, err := os.Executable()
+	require.NoError(t, err)
+	for _, i := range []int{0, 3} {
+		dag.Steps[i].Commands = []ir.CommandEntry{{Command: self, Args: []string{"-test.run=^$"}}}
+	}
 	p, err := CreateStepRetryPlan(dag, []*Node{a, side, b, x}, "x")
 	require.NoError(t, err)
 	require.NoError(t, upstreamBlock(p), "historical block")
