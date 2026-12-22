@@ -3,8 +3,6 @@
 
 package ir
 
-import "slices"
-
 // Spec 116, "Naming an identity". The rules in this file are the single
 // source for the runtime and the coordinator, which hand a step its
 // credentials.
@@ -42,13 +40,17 @@ func (d *DAG) IdentitiesOf(step Step) []Identity {
 	return step.Identities
 }
 
-// identityConnections returns the entries of Connections that the DAG names
-// in its own key identity.
+// identityConsumer is the consumer by which the key identity names a
+// connection. It is connection.ConsumerIdentity, of a package above this one.
+const identityConsumer = "identity"
+
+// identityConnections returns the connections that the DAG names in its own
+// key identity, each with that consumer alone.
 func (d *DAG) identityConnections() []ConnectionRef {
 	var refs []ConnectionRef
-	for _, ref := range d.Connections {
-		if slices.ContainsFunc(d.Identities, func(id Identity) bool { return id.Connection == ref.Name }) {
-			refs = append(refs, ref)
+	for _, identity := range d.Identities {
+		if identity.Connection != "" {
+			refs = append(refs, ConnectionRef{Name: identity.Connection, Consumers: []string{identityConsumer}})
 		}
 	}
 	return refs
