@@ -368,8 +368,8 @@ func (a *Agent) newRunConnections() runtime.Connections {
 // llm.connection one that its CLI can use. Then it checks the effort level
 // of each attempt on a model connection against the protocol of its CLI
 // there, and that no s3 step has AWS credentials of its own beside the
-// identity of a connection. It returns the failures together. A workflow test case reads no
-// connection record, as it reads no secret through a provider.
+// identity of a connection. It returns the failures together. A workflow test
+// case reads no connection record, as it reads no secret through a provider.
 func (a *Agent) checkConnections(ctx context.Context) error {
 	if a.testSideEffects != nil {
 		return nil
