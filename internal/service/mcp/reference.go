@@ -74,14 +74,14 @@ A step sets run to a shell command, or action to one of these, with its input un
 - computer.run: operate a desktop
 - container.run: same as docker.run
 - dag.enqueue: queue a run of another DAG, without waiting for it
-- dag.run: run another DAG as a child and wait for it; the child gets params, not the env of this run; parallel runs one child per item
+- dag.run: run another DAG as a child and wait for it; pass values in params, though a local child also sees this run's env and secrets; parallel runs one child per item
 - data.convert: convert between json, yaml, csv, tsv, and text
 - data.filter: keep, sort, and limit rows by conditions on their fields
 - data.pick: select a value from data
 - decision.evaluate: answer choice, score, and yes/no questions with a model
 - docker.run: run command in a container of image, with Docker or Podman; the container is kept unless auto_remove: true
 - exec: run command with args without a shell
-- file.copy: copy source to destination; fails if it exists unless overwrite: true
+- file.copy: copy source to destination; fails on a file that exists unless overwrite: true; a directory needs recursive: true and merges into an existing one
 - file.delete: delete path; a directory needs recursive: true
 - file.list: list the files directly in path, or all below it with recursive: true
 - file.mkdir: create the directory path
@@ -93,7 +93,7 @@ A step sets run to a shell command, or action to one of these, with its input un
 - git.worktree.add: create or reuse a linked worktree
 - git.worktree.remove: remove a linked worktree
 - harness.run: run a coding-agent CLI with its own flags and sign-in
-- http.request: send an HTTP request; a status other than 2xx fails the step
+- http.request: send an HTTP request; a status other than 2xx fails the step unless status_exit_codes maps it to 0
 - human.task: wait for a person to do a task or fill in a form
 - jq.filter: run a jq filter on JSON
 - js.run: transform data with sandboxed JavaScript
