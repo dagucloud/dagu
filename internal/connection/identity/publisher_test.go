@@ -57,7 +57,11 @@ func TestPublisherRotate(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := &identitytest.KeyStore{}
 		publisher := newPublisher(store)
-		require.ErrorIs(t, publisher.Rotate(t.Context(), identity.AddNextKey), identity.ErrNoKeySet)
+		rotate := func(step identity.RotationStep) error {
+			_, err := publisher.Rotate(t.Context(), step)
+			return err
+		}
+		require.ErrorIs(t, rotate(identity.AddNextKey), identity.ErrNoKeySet)
 		_, err := publisher.JWKS(t.Context())
 		require.ErrorIs(t, err, identity.ErrNoKeySet)
 
@@ -68,15 +72,15 @@ func TestPublisherRotate(t *testing.T) {
 		first := servedIDs(t, publisher)
 		require.Len(t, first, 1)
 
-		require.NoError(t, publisher.Rotate(t.Context(), identity.AddNextKey))
+		require.NoError(t, rotate(identity.AddNextKey))
 		both := servedIDs(t, publisher)
 		require.Len(t, both, 2)
 		assert.Equal(t, first[0], both[0])
 
 		time.Sleep(time.Hour - time.Second)
-		require.ErrorIs(t, publisher.Rotate(t.Context(), identity.ActivateNextKey), identity.ErrRotationRefused)
+		require.ErrorIs(t, rotate(identity.ActivateNextKey), identity.ErrRotationRefused)
 		time.Sleep(time.Second)
-		require.NoError(t, publisher.Rotate(t.Context(), identity.ActivateNextKey))
+		require.NoError(t, rotate(identity.ActivateNextKey))
 		assert.Equal(t, both, servedIDs(t, publisher))
 
 		time.Sleep(20*time.Minute - time.Second)
@@ -84,7 +88,7 @@ func TestPublisherRotate(t *testing.T) {
 		time.Sleep(time.Second)
 		assert.Equal(t, both[1:], servedIDs(t, publisher))
 
-		require.NoError(t, publisher.Rotate(t.Context(), identity.ReplaceKeys))
+		require.NoError(t, rotate(identity.ReplaceKeys))
 		replaced := servedIDs(t, publisher)
 		require.Len(t, replaced, 1)
 		assert.NotContains(t, both, replaced[0])
@@ -106,7 +110,8 @@ func TestPublisherReads(t *testing.T) {
 		}
 		assert.Equal(t, 1, store.reads)
 
-		require.NoError(t, newPublisher(&store.KeyStore).Rotate(t.Context(), identity.AddNextKey))
+		_, err = newPublisher(&store.KeyStore).Rotate(t.Context(), identity.AddNextKey)
+		require.NoError(t, err)
 		time.Sleep(time.Minute)
 		assert.Len(t, servedIDs(t, publisher), 2)
 
@@ -116,7 +121,8 @@ func TestPublisherReads(t *testing.T) {
 
 		// Replaced keys may have leaked, so no failure publishes them again.
 		store.err = nil
-		require.NoError(t, publisher.Rotate(t.Context(), identity.ReplaceKeys))
+		_, err = publisher.Rotate(t.Context(), identity.ReplaceKeys)
+		require.NoError(t, err)
 		store.err = errors.New("the storage does not answer")
 		_, err = publisher.JWKS(t.Context())
 		assert.ErrorIs(t, err, store.err)

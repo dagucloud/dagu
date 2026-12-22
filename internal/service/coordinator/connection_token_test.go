@@ -133,6 +133,11 @@ func newConnectionRun(t *testing.T) connectionRun {
 				Labels:      ir.NewLabels([]string{"workspace=ops"}),
 				Connections: []ir.ConnectionRef{{Name: "work", Consumers: []string{"claude"}}},
 			},
+			"identities": {
+				Name:        "identities",
+				Labels:      ir.NewLabels([]string{"workspace=ops"}),
+				Connections: []ir.ConnectionRef{{Name: "backup-s3", Consumers: []string{connection.ConsumerIdentity}}},
+			},
 			"inherits": {
 				Name:                 "inherits",
 				Labels:               ir.NewLabels([]string{"workspace=ops"}),
@@ -302,6 +307,30 @@ func TestResolveConnectionTokenModel(t *testing.T) {
 	_, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", DagName: "models", CheckOnly: true})
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 	assert.ErrorContains(t, err, `connection "work": the base URL of anthropic-messages, http://localhost:11434, is local to the host that dials it, so a run on a worker cannot use it`)
+}
+
+// An identity connection has no token to answer: a check-only request passes
+// for the key identity, and a token request is refused.
+func TestResolveConnectionTokenIdentity(t *testing.T) {
+	t.Parallel()
+	run := newConnectionRun(t)
+	_, err := run.conns.Create(context.Background(), &connection.Connection{
+		Workspace: "ops", Name: "backup-s3", Provider: connection.ProviderAWS, Grant: connection.GrantWorkloadIdentity,
+		Identity: &ir.IdentityTarget{
+			Provider: ir.IdentityProviderAWS, AWS: &ir.AWSIdentity{RoleARN: "arn:aws:iam::111122223333:role/dagu-backup"},
+		},
+	})
+	require.NoError(t, err)
+
+	resp, err := run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "backup-s3", DagName: "identities"})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	assert.ErrorContains(t, err, `connection "backup-s3": an identity connection serves only identity`)
+	assert.Nil(t, resp)
+
+	resp, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "backup-s3", DagName: "identities", CheckOnly: true})
+	require.NoError(t, err)
+	assert.Equal(t, "aws", resp.GetBinding().GetProvider())
+	assert.Empty(t, resp.GetAccessToken())
 }
 
 // A connection that only CLI steps naming no connection declare, which take

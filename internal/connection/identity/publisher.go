@@ -80,11 +80,11 @@ func (p *Publisher) Discovery(ctx context.Context) (Discovery, error) {
 	return NewDiscovery(issuer), nil
 }
 
-// Rotate changes the server's keys by step. It fails with ErrRotationRefused
-// when the key set does not allow the step, and with ErrNoKeySet before the
-// server's first token.
-func (p *Publisher) Rotate(ctx context.Context, step RotationStep) error {
-	_, err := p.minter.store.UpdateKeys(ctx, func(set KeySet) (KeySet, error) {
+// Rotate changes the server's keys by step and returns the keys that are
+// published since. It fails with ErrRotationRefused when the key set does not
+// allow the step, and with ErrNoKeySet before the server's first token.
+func (p *Publisher) Rotate(ctx context.Context, step RotationStep) (KeySet, error) {
+	set, err := p.minter.store.UpdateKeys(ctx, func(set KeySet) (KeySet, error) {
 		now := time.Now()
 		switch step {
 		case AddNextKey:
@@ -96,16 +96,17 @@ func (p *Publisher) Rotate(ctx context.Context, step RotationStep) error {
 		}
 		return nil, fmt.Errorf("unknown step %d of a key rotation", step)
 	})
-	if err != nil {
-		return err
+	if errors.Is(err, ErrRotationRefused) || errors.Is(err, ErrNoKeySet) {
+		return nil, err
 	}
 	// The next request reads the store, so of rotations at the same time the
 	// last one is published. The keys from before are forgotten, since one of
-	// them may have leaked.
+	// them may have leaked, also after an error: the store may hold the new
+	// ones all the same.
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.keys = remembered[KeySet]{}
-	return nil
+	return set.Published(time.Now()), err
 }
 
 // Status is the state of a server's identity.

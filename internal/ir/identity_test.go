@@ -130,13 +130,17 @@ func TestIdentityTargetValidate(t *testing.T) {
 		{name: "AzurePlainHTTP", target: azure(ir.AzureIdentity{
 			TenantID: testClientID, ClientID: testClientID, AuthorityHost: "http://login.example",
 		}), wantErr: "authority_host must be an absolute https URL"},
+		{name: "AzureTenantDots", target: azure(ir.AzureIdentity{TenantID: "..", ClientID: testClientID}), wantErr: "tenant_id"},
 
 		{name: "VaultAllSettings", target: vault(ir.VaultIdentity{
-			Address: "http://127.0.0.1:8200", Role: "etl", Mount: "teams/jwt", Namespace: "admin/data", CACert: "/etc/ssl/vault.pem",
+			Address: "https://127.0.0.1:8200", Role: "etl", Mount: "teams/jwt.v2", Namespace: "admin/data", CACert: "/etc/ssl/vault.pem",
 		})},
 		{name: "VaultNoAddress", target: vault(ir.VaultIdentity{Role: "etl"}), wantErr: "address is required"},
 		{name: "VaultNoRole", target: vault(ir.VaultIdentity{Address: "https://vault.example"}), wantErr: "role is required"},
 		{name: "VaultMount", target: vault(ir.VaultIdentity{Address: "https://vault.example", Role: "etl", Mount: "/jwt/"}), wantErr: "mount"},
+		{name: "VaultMountDots", target: vault(ir.VaultIdentity{Address: "https://vault.example", Role: "etl", Mount: "../../sys"}), wantErr: "mount"},
+		// A login sends the token and gets a Vault token back.
+		{name: "VaultPlainHTTP", target: vault(ir.VaultIdentity{Address: "http://127.0.0.1:8200", Role: "etl"}), wantErr: "address must be an absolute https URL"},
 		{name: "VaultQuery", target: vault(ir.VaultIdentity{Address: "https://vault.example?x=1", Role: "etl"}), wantErr: "address"},
 		{name: "VaultNoAudience", target: ir.IdentityTarget{
 			Provider: ir.IdentityProviderVault, Vault: &ir.VaultIdentity{Address: "https://vault.example", Role: "etl"},

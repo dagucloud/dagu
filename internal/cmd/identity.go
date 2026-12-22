@@ -460,7 +460,7 @@ func printRotation(ctx *Context, status *api.IdentityStatus, activate, now bool)
 	if activate && !now {
 		return nil
 	}
-	todo := "Run 'dagu identity export', and give keys.pem or jwks.json to each verifier that holds uploaded keys."
+	todo := "Run 'dagu identity export --out <dir>', and give keys.pem or jwks.json to each verifier that holds uploaded keys."
 	if status.CloudUpload != nil {
 		todo += " The server sends the keys to Dagu Cloud itself; 'dagu identity show' says whether it has them."
 	}
