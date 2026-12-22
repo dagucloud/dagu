@@ -170,8 +170,9 @@ the identity. The three forms are prefixes of one another:
   the DAG's workspace, or `default` for a DAG without one, the name v3.0
   gives that namespace (Spec 102).
 - `<source>` and `<path>` say where the code came from: `dag` and the
-  file's path in the namespace's DAG directory without extension
-  (`etl/daily`); `library` and the file's path in the library; `inline`
+  file's path in the namespace's DAG directory without `.yaml`
+  (`etl/daily`), while a `.yml` file keeps its extension, since both files
+  can run; `library` and the file's path in the library; `inline`
   and the DAG's name, for an inline spec (`executeDAGRunFromSpec`), a
   draft, or a file outside both directories; `test` and the identity's
   name, for `dagu identity test`. A DAG defined inside another file takes
@@ -214,12 +215,12 @@ The issuer is in every trust policy, so Dagu picks it once and pins it.
 | Issuer | When | Who publishes the keys |
 | --- | --- | --- |
 | Dagu Cloud: `<license.cloud_url>/oidc/servers/<server-id>` | The server has a license | Dagu Cloud, from the server's uploads |
-| The server: `<public_url>/oidc` | No license, `public_url` set | The server, to verifiers that reach it |
+| The server: `<public_url>/oidc` | No license, an HTTPS `public_url` | The server, to verifiers that reach it |
 | A static copy, such as an S3 URL | Neither; set by `dagu identity export --issuer <url>` | The admin, who copies the exported files there |
 
 - **Default and pin.** `identity.issuer` may set `cloud`, `server`, or a
   URL. Without it, the first mint picks by the order above and writes the
-  issuer to `<data_dir>/identity/issuer`. Without a license or
+  issuer to `<data_dir>/identity/issuer`. Without a license or an HTTPS
   `public_url`, minting fails until the admin runs `dagu identity export
   --issuer <url>`, which pins that URL.
 - **Change.** Only `dagu identity issuer set <value>` changes a pinned
@@ -265,9 +266,11 @@ is never automatic: a verifier with uploaded keys learns of a key only when
 the admin uploads it.
 
 For a leaked key, `dagu identity rotate --activate --now` adds and
-activates a key and retires the old one at once. The admin then removes the
-old key from each verifier; Dagu Cloud drops it on the upload that the
-rotation sends.
+activates a key and deletes every other one, without the 20 minutes of a
+retired key: a JWKS exported or uploaded in that time would keep the leaked
+key trusted. Tokens that the old keys signed stop verifying. The admin then
+uploads the new JWKS or PEM file to each verifier that holds uploaded keys;
+Dagu Cloud drops the old keys on the upload that the rotation sends.
 
 ### Naming an identity
 
@@ -579,7 +582,7 @@ records `sub` on `AssumeRoleWithWebIdentity`, and the session name
 
 Each factory runs its own server on the plant network, unreachable from
 the internet, and the organization blocks service-account keys. Each
-server's issuer is its own `public_url`, never fetched.
+server's issuer is its own HTTPS `public_url`, never fetched.
 
 ```yaml
 # plant/ship-readings.yaml, the same file on every server
@@ -637,7 +640,7 @@ steps:
 
 | Situation | Behavior |
 | --- | --- |
-| No license, no `public_url`, nothing exported | The step fails before its command, naming `dagu identity export --issuer` |
+| No license, no HTTPS `public_url`, nothing exported | The step fails before its command, naming `dagu identity export --issuer` |
 | `identity.issuer` differs from the pinned issuer | Every mint fails, naming both; the server logs it at start |
 | Unknown connection, or one of another provider | The run fails admission, naming the connection |
 | `gcp` with a `sub` over 127 bytes | The run fails admission, naming the limit |
