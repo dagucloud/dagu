@@ -285,6 +285,9 @@ func validateDAGFile(ctx *Context, report *validateReport, target validateFile, 
 
 	loadResult, err := spec.LoadWithResult(ctx, file, loadOpts...)
 	if err != nil {
+		if missing := fileCtx.dagNotFound(file); missing != nil {
+			err = missing
+		}
 		return nil, newValidationFailure(file, err)
 	}
 	dag := loadResult.DAG

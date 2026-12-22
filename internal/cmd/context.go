@@ -980,7 +980,13 @@ func NewCommand(cmd *cobra.Command, flags []commandLineFlag, runFunc func(cmd *C
 			return err
 		}
 		ctx.launch = launch
-		return runFunc(ctx, args)
+		err = runFunc(ctx, args)
+		// That a DAG does not exist is the whole error, whatever the command
+		// wanted it for.
+		if missing, ok := errors.AsType[*dagNotFoundError](err); ok {
+			return missing
+		}
+		return err
 	}
 
 	return cmd

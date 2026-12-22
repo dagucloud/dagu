@@ -127,6 +127,14 @@ Rules:
   the caller's directory as named joined with the child's path below it,
   such as `workflows/etl/daily.yaml`; for a child elsewhere it is its
   absolute path.
+- A DAG name that finds no file in the DAGs directory is an invalid file:
+  `no workflow named <name> exists in <dags_dir>. Did you mean "<near>"? Run
+  "dagu ls" to list workflows`. `<near>` is the DAG closest to `<name>` by the
+  rule for an unknown field below, and the question is left out when no DAG is
+  that close. For the name of a DAG whose file has another name, the error
+  names that file instead. A path that finds no file is reported as a workflow
+  file that does not exist. `dagu start`, and every other command that loads
+  the DAG it is given, fails with the same text.
 - An error or warning whose text spans lines continues on lines indented by
   seven spaces, so they align with `<file>`, without blank lines.
 - Validation failures must not print command usage text.
