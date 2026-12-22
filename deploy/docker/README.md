@@ -120,3 +120,27 @@ sets the UID, GID and supplementary groups. The entrypoint ignores `PUID`,
 and `sudo`. Provide a writable `DAGU_HOME`, an accessible working directory
 and a writable `HOME`, especially for UIDs without a passwd entry. The
 default root startup path still performs initialization.
+
+## Run commands in a running container
+
+`docker exec` and `kubectl exec` skip the image entrypoint, so they run as
+root even though the entrypoint runs Dagu as `PUID`. A `dagu` command such as
+`docker exec <container> dagu enqueue ...` switches to the user of the Dagu
+service in the container, so the service can write to the files the command
+creates. It says so on stderr, unless `--quiet` is set. The steps of `dagu
+start` then run as that user too.
+
+The command stays root when the service runs as root, when the service cannot
+write to the data directory, or when no service runs in the container. It also
+does when the data directory is in root's home directory or the config file is
+a pipe. `dagu upgrade` always stays root. To keep one command root, set `PUID=0` for it:
+`docker exec -e PUID=0 <container> dagu ...`.
+
+Other commands, such as a shell that writes a DAG file, still run as root.
+Run them with `docker exec --user <uid>:<gid>`, or through `sudo -u dagu` with
+`kubectl exec`. To repair a volume that already holds root-owned state, use
+the container's `PUID` and `PGID`:
+
+```sh
+docker exec <container> sh -c 'chown -R "$PUID:$PGID" "$DAGU_HOME"'
+```
