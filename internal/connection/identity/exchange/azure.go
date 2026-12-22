@@ -36,8 +36,8 @@ var nationalGraphs = map[string]string{
 type AzureTarget struct {
 	TenantID string
 	ClientID string
-	// AuthorityHost is the HTTPS URL of the cloud's Microsoft Entra ID.
-	// Empty is the global cloud's.
+	// AuthorityHost is the URL of the cloud's Microsoft Entra ID, which must
+	// be HTTPS. Empty is the global cloud's.
 	AuthorityHost string
 }
 
@@ -54,6 +54,9 @@ func (c Client) Azure(ctx context.Context, target AzureTarget, token string) (st
 	host, err := url.Parse(authority)
 	if err != nil {
 		return "", fmt.Errorf("authority host: %w", err)
+	}
+	if host.Scheme != "https" || host.Hostname() == "" {
+		return "", fmt.Errorf("authority host %q: it must be an HTTPS URL", host.Redacted())
 	}
 	endpoint, err := url.JoinPath(cmp.Or(c.Endpoints.Entra, authority),
 		url.PathEscape(target.TenantID), "oauth2/v2.0/token")

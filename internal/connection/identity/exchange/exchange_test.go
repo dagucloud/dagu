@@ -228,6 +228,25 @@ func TestAzure(t *testing.T) {
 	}
 }
 
+// The token is never sent in the clear. Azure's client libraries refuse such
+// an authority host too, so a step could not use it.
+func TestAzureNeedsHTTPS(t *testing.T) {
+	for name, authority := range map[string]string{
+		"http":      "http://login.microsoftonline.com",
+		"no scheme": "login.microsoftonline.us",
+		"no host":   "https:///",
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, fake := newFake(t, entraGranted)
+			target := exchange.AzureTarget{TenantID: tenantID, ClientID: clientID, AuthorityHost: authority}
+			identity, err := client.Azure(t.Context(), target, identityToken)
+			assert.EqualError(t, err, `authority host "`+authority+`": it must be an HTTPS URL`)
+			assert.Empty(t, identity)
+			assert.Empty(t, fake.requests)
+		})
+	}
+}
+
 // The trades of each cloud, for the tests of what they have in common.
 var (
 	aws = func(ctx context.Context, c exchange.Client) (string, error) {
