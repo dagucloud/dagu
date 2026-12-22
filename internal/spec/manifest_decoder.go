@@ -78,6 +78,7 @@ func (d *manifestDecoder) Decode(input map[string]any) (*dag, error) {
 
 	decoded.handlerOnRaw = extractRawHandlerOn(input)
 	decoded.defaultsRaw = extractRawDefaults(input)
+	_, decoded.identitySet = input[identityKey]
 	return decoded, nil
 }
 

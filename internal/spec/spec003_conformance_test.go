@@ -6,11 +6,9 @@ package spec_test
 import (
 	"context"
 	"strings"
-	"sync"
 	"testing"
 
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/stretchr/testify/assert"
@@ -345,8 +343,6 @@ func TestSpec003ConformanceStringInsertionIsOnePass(t *testing.T) {
 func loadSpec003DAG(t *testing.T, yaml string) *ir.DAG {
 	t.Helper()
 
-	registerSpec003ExecutorCapabilities()
-
 	dag, err := spec.LoadYAML(
 		context.Background(),
 		[]byte(strings.TrimSpace(yaml)),
@@ -354,34 +350,6 @@ func loadSpec003DAG(t *testing.T, yaml string) *ir.DAG {
 	)
 	require.NoError(t, err)
 	return dag
-}
-
-var registerSpec003ExecutorCapabilitiesOnce sync.Once
-
-func registerSpec003ExecutorCapabilities() {
-	registerSpec003ExecutorCapabilitiesOnce.Do(func() {
-		for _, typ := range []string{"", "shell", "command"} {
-			registry.RegisterExecutorCapabilities(typ, registry.ExecutorCapabilities{
-				Command: true, MultipleCommands: true, Script: true, Shell: true, Stdin: true,
-			})
-		}
-		for _, typ := range []string{"docker", "container"} {
-			registry.RegisterExecutorCapabilities(typ, registry.ExecutorCapabilities{
-				Command: true, MultipleCommands: true, Container: true,
-			})
-		}
-		for _, typ := range []string{"dag", "subworkflow", "parallel", ir.ExecutorTypeDAGEnqueue} {
-			registry.RegisterExecutorCapabilities(typ, registry.ExecutorCapabilities{
-				SubDAG: true, WorkerSelector: true,
-			})
-		}
-		registry.RegisterExecutorCapabilities("chat", registry.ExecutorCapabilities{LLM: true, Messages: true})
-		registry.RegisterExecutorCapabilities("harness", registry.ExecutorCapabilities{
-			Command: true, Script: true, Container: true,
-		})
-		registry.RegisterExecutorCapabilities("log", registry.ExecutorCapabilities{})
-		registry.RegisterExecutorCapabilities("template", registry.ExecutorCapabilities{Script: true})
-	})
 }
 
 func resolveSpec003Fields(t *testing.T, dag *ir.DAG, params cmnvalue.Values) map[string]string {
