@@ -25,8 +25,8 @@ Implemented so far, with the switch on:
 - [Identity Connections](#identity-connections).
 - [Secrets](#secrets). A secret with an identity fails until runs get a signer
   of tokens.
-- [Setup Documents](#setup-documents), by the [Setup API](#setup-api). No
-  template is published yet, so there is no quick-create link.
+- [Setup Documents](#setup-documents), by the [Setup API](#setup-api) and the
+  web UI. No template is published yet, so there is no quick-create link.
 
 ## Scope
 

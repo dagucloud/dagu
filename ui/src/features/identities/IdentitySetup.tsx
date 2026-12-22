@@ -89,23 +89,19 @@ const HOLDS_KEYS: ReadonlySet<ConnectionProviderName> = new Set([
  * What the provider of an identity must trust, the claims of its tokens, and
  * the documents that make it do so, each to copy. It asks for what the server
  * cannot know: what the provider already holds, and, for an identity that
- * trusts one DAG, which one, unless dag names it.
+ * trusts one DAG, which one.
  */
 export function IdentitySetup({
   identity,
   provider,
   scope,
-  dag,
   workspace,
   remoteNode,
 }: {
   /** The identity: a connection, or a provider with its settings. */
   identity: Pick<IdentitySetupRequest, 'connection' | 'provider' | 'identity'>;
-  /** The identity's provider, or undefined while the page does not know it. */
-  provider?: ConnectionProviderName;
-  scope?: ConnectionIdentityScope;
-  /** The file name of the DAG whose tokens the setup is for. */
-  dag?: string;
+  provider: ConnectionProviderName;
+  scope: ConnectionIdentityScope;
   /** The workspace whose connections the identity is of. */
   workspace: string;
   remoteNode: string;
@@ -116,8 +112,8 @@ export function IdentitySetup({
   const [existing, setExisting] = useState<Existing>({});
   // Kept here, so the next answer shows in the form that was picked.
   const [form, setForm] = useState<Form>('terraform');
-  const picksDAG = !dag && scope === ConnectionIdentityScope.dag;
-  const file = dag ?? (picksDAG ? pickedDAG.trim() : '');
+  const picksDAG = scope === ConnectionIdentityScope.dag;
+  const file = picksDAG ? pickedDAG.trim() : '';
 
   // Half a managed identity names none, so it waits for the other half.
   const managed = existing.managedIdentity;
@@ -140,11 +136,6 @@ export function IdentitySetup({
       ...(namespacesEnabled ? {} : { workspace }),
     }
   );
-  // A connection that a DAG names tells its provider only in the answer. The
-  // questions stay while another answer is on its way.
-  const [answered, setAnswered] = useState<ConnectionProviderName>();
-  if (setup && setup.provider !== answered) setAnswered(setup.provider);
-  const asked = provider ?? answered;
 
   return (
     <div className="space-y-3 text-sm">
@@ -156,13 +147,11 @@ export function IdentitySetup({
           remoteNode={remoteNode}
         />
       )}
-      {asked && (
-        <ExistingQuestions
-          provider={asked}
-          existing={existing}
-          onExisting={setExisting}
-        />
-      )}
+      <ExistingQuestions
+        provider={provider}
+        existing={existing}
+        onExisting={setExisting}
+      />
       {error ? (
         <InlineLoadError error={error} onRetry={retry} />
       ) : setup ? (
