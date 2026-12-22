@@ -471,14 +471,15 @@ The first of these that is set applies. An option holds for its secret alone:
 | Provider | Setting | Order |
 | --- | --- | --- |
 | `aws` | Region of the secret | `options.region` or the ARN, the identity's `region`, `secrets.aws.region`, the AWS settings of the Dagu process |
-| `aws` | Region of the trade at STS | The identity's `region`, `secrets.aws.region`, that of the secret |
+| `aws` | Region of the trade at STS | The identity's `region`, `secrets.aws.region`, that of the secret, the AWS settings of the Dagu process |
 | `gcp` | Project | `options.project_id` or the resource name, the identity's `project`, `secrets.gcp.project_id` |
 | `azure` | Vault | `options.vault_url` or the secret's URL, `secrets.azure.vault_url` |
 | `vault` | Server, namespace, and CA certificate | The identity's alone |
 
 - **AWS.** The role session name is that of a [step](#aws). The endpoint
   variables, such as `AWS_ENDPOINT_URL_STS`, and the settings in
-  `AWS_CONFIG_FILE` that are not credentials keep applying.
+  `AWS_CONFIG_FILE` that are not credentials keep applying. `AWS_PROFILE`
+  selects the profile of those settings, so it must name one that exists.
 - **Google Cloud.** Tokens go to `googleapis.com`, whatever
   `GOOGLE_CLOUD_UNIVERSE_DOMAIN` says.
 - **Azure.** Tokens go to the identity's `authority_host`, or else to the

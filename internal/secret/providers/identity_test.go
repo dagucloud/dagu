@@ -95,10 +95,9 @@ func (r *identityRun) context(ctx context.Context) context.Context {
 	})
 }
 
-// secretsOf returns three secrets of provider: one that uses the DAG's
-// identity, one that names the connection, and one that uses none. Between
-// them, a provider that kept a client or its credentials would read one secret
-// as another.
+// secretsOf returns secrets of provider that use the DAG's identity, the
+// connection, none, and the DAG's identity again. A provider that kept a client
+// or its credentials between them would read one secret as another.
 func secretsOf(provider, key string) []secretref.Ref {
 	return []secretref.Ref{
 		{Name: "OWN", Provider: provider, Key: key},
@@ -108,8 +107,8 @@ func secretsOf(provider, key string) []secretref.Ref {
 	}
 }
 
-// The fakes below answer a read with the credentials that made it. A trade
-// that they refuse gets refusalText, which echoes the token.
+// The fakes below answer a read with the name of the credentials that made it.
+// refusalText is their answer to a trade that they refuse, before the token.
 const refusalText = "the subject is not allowed: "
 
 func setenv(t *testing.T, env map[string]string) {
