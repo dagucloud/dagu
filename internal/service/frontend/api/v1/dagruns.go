@@ -2284,6 +2284,10 @@ func (a *API) PushBackSubDAGRunStep(ctx context.Context, request api.PushBackSub
 		if err != nil {
 			return nil, fmt.Errorf("error reading root dag-run status: %w", err)
 		}
+		// The root resumes with the sub-run.
+		if err := a.requireDAGRunStatusExecute(ctx, rootStatus); err != nil {
+			return nil, err
+		}
 		if rootStatus.Status != ir.Waiting {
 			return &api.PushBackSubDAGRunStep400JSONResponse{
 				Code:    api.ErrorCodeBadRequest,

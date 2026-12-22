@@ -118,24 +118,28 @@ func (r Resumer) Resume(
 		return false, fmt.Errorf("read root DAG: %w", err)
 	}
 
+	// Two actions can reach the root through different sub DAG-runs. The root
+	// is admitted first, so that the retry of the one that got it never reads
+	// a sub DAG-run that the other left queued for a moment.
 	plan := &Plan{RootDAG: rootDAG, Path: path}
-	if leaf == dagrun.RetryLeafResume {
-		plan.sub, err = r.admitSubRun(ctx, root, subStatus)
-		if err != nil || plan.sub == nil {
-			return false, err
-		}
-	}
 	plan.root, err = queue.PrepareRetry(ctx, r.Repository, rootDAG, rootStatus, queue.EnqueueRetryOptions{
 		Processes: r.Processes, Resume: true, TriggerActor: r.TriggerActor,
 	})
-	if err == nil && plan.root != nil {
-		plan.Status = plan.root.Status
-		// The admitted checkpoints drop the workers that ran them, which the
-		// owner rule compares, so it reads the statuses before admission.
-		var resumedSub *ir.DAGRunStatus
-		if plan.sub != nil {
-			resumedSub = subStatus
-		}
+	if errors.Is(err, queue.ErrRetryStaleLatest) || (err == nil && plan.root == nil) {
+		return false, ErrRootNotWaiting
+	}
+	if err != nil {
+		return false, err
+	}
+	plan.Status = plan.root.Status
+	// The admitted checkpoints drop the workers that ran them, which the
+	// owner rule compares, so it reads the statuses before admission.
+	var resumedSub *ir.DAGRunStatus
+	if leaf == dagrun.RetryLeafResume {
+		resumedSub = subStatus
+		plan.sub, err = r.admitSubRun(ctx, root, subStatus)
+	}
+	if err == nil && (resumedSub == nil || plan.sub != nil) {
 		plan.Owner = ir.RetryPathAgentOwnerWorkerID(rootStatus, path.RootStep(), resumedSub, "", false)
 		if err = launch(ctx, plan); err == nil {
 			return true, nil
@@ -143,9 +147,6 @@ func (r Resumer) Resume(
 	}
 	if rollbackErr := plan.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, queue.ErrRetryStaleLatest) {
 		return false, errors.Join(err, rollbackErr)
-	}
-	if err == nil || errors.Is(err, queue.ErrRetryStaleLatest) {
-		return false, ErrRootNotWaiting
 	}
 	return false, err
 }

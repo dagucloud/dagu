@@ -140,11 +140,11 @@ func TestSubDAGRun(t *testing.T) {
 func TestSubDAGRunBeforeRootWaits(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		finishedAt time.Time
-		refused    bool
+		ago     time.Duration
+		refused bool
 	}{
-		"turn just ended":   {finishedAt: time.Now()},
-		"turn ended before": {finishedAt: time.Now().Add(-time.Hour), refused: true},
+		"turn just ended":   {},
+		"turn ended before": {ago: time.Hour, refused: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -153,7 +153,7 @@ func TestSubDAGRunBeforeRootWaits(t *testing.T) {
 			root.Status = ir.Running
 			f.write(t, rootRef, ir.DAGRunRef{}, root)
 			child := f.writeRun(t, childRef, rootRef, chatNodes(nil))
-			child.FinishedAt = tc.finishedAt.UTC().Format(time.RFC3339Nano)
+			child.FinishedAt = time.Now().Add(-tc.ago).UTC().Format(time.RFC3339Nano)
 			f.write(t, childRef, rootRef, child)
 			// The service first reads the root while it runs.
 			reads := 0
