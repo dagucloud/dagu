@@ -127,8 +127,7 @@ func newClient(target Target) (*api.Client, error) {
 // masked in case the server echoes it. The result wraps err.
 func serverError(err error, token string) error {
 	message := err.Error()
-	var response *api.ResponseError
-	if errors.As(err, &response) {
+	if response, ok := errors.AsType[*api.ResponseError](err); ok {
 		text := strings.Join(strings.Fields(strings.Join(response.Errors, "; ")), " ")
 		if text == "" {
 			text = http.StatusText(response.StatusCode)
@@ -136,18 +135,19 @@ func serverError(err error, token string) error {
 		message = fmt.Sprintf("%d: %s", response.StatusCode, text)
 	}
 	message = masking.NewValueMasker([]string{token}).MaskString(message)
-	return &loginError{
+	return &maskedError{
 		message: stringutil.TruncUTF8Bytes(message, maxMessageBytes),
 		err:     err,
 	}
 }
 
-// loginError shows message in place of err's text.
-type loginError struct {
+// maskedError is an error of a login or a revocation. It shows message in
+// place of err's text, which can hold a token.
+type maskedError struct {
 	message string
 	err     error
 }
 
-func (e *loginError) Error() string { return e.message }
+func (e *maskedError) Error() string { return e.message }
 
-func (e *loginError) Unwrap() error { return e.err }
+func (e *maskedError) Unwrap() error { return e.err }
