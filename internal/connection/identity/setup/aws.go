@@ -27,7 +27,7 @@ var (
 	// name. A path holds any printable ASCII character, as IAM allows.
 	roleARNPattern = regexp.MustCompile(
 		`^arn:(aws[a-z-]*):iam::([0-9]{12}):role(/(?:[!-~]+/)?)([A-Za-z0-9_+=,.@-]{1,64})$`)
-	regionPattern = regexp.MustCompile(`^[a-z]+(?:-[a-z]+)+-[0-9]+$`)
+	regionPattern = regexp.MustCompile(`^(?:[a-z]+(?:-[a-z]+)+-[0-9]+)?$`)
 )
 
 type awsData struct {
@@ -36,9 +36,11 @@ type awsData struct {
 	ProviderID  string
 	ProviderARN string
 	Account     string
-	RolePath    string
-	RoleName    string
-	Policy      iamPolicy
+	// TerraformName follows the role, so an edit of the trust keeps it.
+	TerraformName string
+	RolePath      string
+	RoleName      string
+	Policy        iamPolicy
 
 	Partition    string
 	Region       string
@@ -67,19 +69,14 @@ func AWS(trust Trust, target AWSTarget) (*Setup, error) {
 	if err != nil {
 		return nil, err
 	}
-	terraform, err := render("aws.tf.tmpl", data)
+	got, err := renderSetup("aws", data)
 	if err != nil {
 		return nil, err
 	}
-	cli, err := render("aws.sh.tmpl", data)
-	if err != nil {
+	if got.CloudFormation, err = newCloudFormation(data); err != nil {
 		return nil, err
 	}
-	cloudFormation, err := newCloudFormation(data)
-	if err != nil {
-		return nil, err
-	}
-	return &Setup{Terraform: terraform, CLI: cli, CloudFormation: cloudFormation}, nil
+	return got, nil
 }
 
 func newAWSData(trust Trust, target AWSTarget) (*awsData, error) {
@@ -93,28 +90,24 @@ func newAWSData(trust Trust, target AWSTarget) (*awsData, error) {
 	if role == nil {
 		return nil, fmt.Errorf("role_arn %q must be arn:aws:iam::<account>:role/<name>", target.RoleARN)
 	}
-	if target.Region != "" {
-		if err := checkSetting("region", target.Region, regionPattern, "an AWS region, such as us-east-1"); err != nil {
-			return nil, err
-		}
-	}
-	if target.TemplateURL != "" {
-		if err := checkSetting("template URL", target.TemplateURL, templateURLPattern,
-			"the https URL of an S3 object"); err != nil {
-			return nil, err
-		}
+	if err := checkSettings(
+		setting{"region", target.Region, regionPattern, "empty or an AWS region, such as us-east-1"},
+		setting{"template URL", target.TemplateURL, templateURLPattern, "empty or the https URL of an S3 object"},
+	); err != nil {
+		return nil, err
 	}
 
 	partition, account, path, name := role[1], role[2], role[3], role[4]
 	providerID := strings.TrimPrefix(trust.Issuer, "https://")
 	providerARN := fmt.Sprintf("arn:%s:iam::%s:oidc-provider/%s", partition, account, providerID)
 	data := &awsData{
-		Trust:       trust,
-		ProviderID:  providerID,
-		ProviderARN: providerARN,
-		Account:     account,
-		RolePath:    path,
-		RoleName:    name,
+		Trust:         trust,
+		ProviderID:    providerID,
+		ProviderARN:   providerARN,
+		Account:       account,
+		TerraformName: terraformName(name, account, name),
+		RolePath:      path,
+		RoleName:      name,
 		Policy: iamPolicy{
 			Version: "2012-10-17",
 			Statement: []iamStatement{{
@@ -145,6 +138,10 @@ func checkAWSTrust(trust Trust) error {
 	}
 	if issuer.Port() != "" {
 		return fmt.Errorf("issuer %q: AWS accepts no issuer with a port", trust.Issuer)
+	}
+	// The issuer is part of the principal's ARN, in which IAM reads a wildcard.
+	if strings.Contains(trust.Issuer, "*") {
+		return fmt.Errorf("issuer %q: AWS accepts no issuer with a wildcard", trust.Issuer)
 	}
 	// The AWS CLI replaces a file:// or fileb:// value with the file.
 	if strings.HasPrefix(trust.Audience, "file://") || strings.HasPrefix(trust.Audience, "fileb://") {

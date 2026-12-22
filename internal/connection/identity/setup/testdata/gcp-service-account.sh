@@ -4,6 +4,9 @@
 # The project of the pool needs the APIs iam.googleapis.com,
 # cloudresourcemanager.googleapis.com, iamcredentials.googleapis.com, and
 # sts.googleapis.com.
+#
+# This document holds the keys that the server publishes now. After a key
+# rotation, use a new one.
 (
 set -e
 keys=$(mktemp)

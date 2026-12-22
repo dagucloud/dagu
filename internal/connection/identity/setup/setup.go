@@ -11,8 +11,11 @@
 package setup
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"regexp"
+	"strings"
 )
 
 // TrustBoundary states what a trust on a sub is worth while steps run where
@@ -33,8 +36,8 @@ type Trust struct {
 	// ProviderExists states that an earlier setup made the cloud trust
 	// Issuer: that the IAM OIDC provider, the pool provider, or the Vault
 	// mount exists. The documents then add Subject to it. The CLI form also
-	// brings its keys, issuer, and audience up to date. Azure has no such
-	// object and ignores it.
+	// brings its keys and audience up to date, and fails when it trusts
+	// another issuer. Azure has no such object and ignores it.
 	ProviderExists bool
 	// LocalSteps states that steps run on the server's host, which adds
 	// TrustBoundary to each document.
@@ -54,9 +57,12 @@ type Setup struct {
 	CloudFormation *CloudFormation
 }
 
-// urlAfterScheme leaves out what an iss or an address never holds: user info,
-// a query, a fragment, and a trailing slash.
-const urlAfterScheme = `://(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]+)?(?:/[A-Za-z0-9._~%-]+)*$`
+// urlAfterScheme takes the characters of a URI's host and path. It leaves out
+// what an iss or an address never holds: user info, a query, a fragment, and a
+// trailing slash. Shells read some of these characters as syntax, so only the
+// quoting keeps a URL data.
+const urlAfterScheme = `://(?:(?:[A-Za-z0-9._~!$&'()*+,;=-]|%[89A-Fa-f][0-9A-Fa-f])+|\[[0-9A-Fa-f:.]+\])(?::[0-9]*)?` +
+	`(?:/+(?:[A-Za-z0-9._~!$&'()*+,;=:@\[\]-]|%[0-9A-Fa-f]{2})+)*$`
 
 var (
 	issuerPattern = regexp.MustCompile(`^https` + urlAfterScheme)
@@ -71,16 +77,12 @@ var (
 )
 
 func (t Trust) validate() error {
-	if err := checkSetting("issuer", t.Issuer, issuerPattern,
-		"an https URL whose path holds only letters, digits, and ._~%-, without a trailing slash"); err != nil {
-		return err
-	}
-	if err := checkSetting("sub", t.Subject, subjectPattern,
-		"server:<id>, optionally with :namespace:<name> and :<source>:<path>"); err != nil {
-		return err
-	}
-	return checkSetting("audience", t.Audience, audiencePattern,
-		"letters, digits, and any of ._~:/@+-, starting with a letter or digit")
+	return checkSettings(
+		setting{"issuer", t.Issuer, issuerPattern, "an https URL without user, query, fragment, and trailing slash"},
+		setting{"sub", t.Subject, subjectPattern, "server:<id>, optionally with :namespace:<name> and :<source>:<path>"},
+		setting{"audience", t.Audience, audiencePattern,
+			"letters, digits, and any of ._~:/@+-, starting with a letter or digit"},
+	)
 }
 
 // serverSubject returns the server:<id> that every subject of the server
@@ -89,11 +91,49 @@ func (t Trust) serverSubject() string {
 	return subjectPattern.FindStringSubmatch(t.Subject)[1]
 }
 
-// checkSetting returns an error that names the setting when value does not
-// match pattern, which want describes.
-func checkSetting(name, value string, pattern *regexp.Regexp, want string) error {
-	if pattern.MatchString(value) {
-		return nil
+// scope returns what follows the server in the subject, or "server" for a
+// subject that names the server alone.
+func (t Trust) scope() string {
+	scope := strings.TrimPrefix(strings.TrimPrefix(t.Subject, t.serverSubject()), ":")
+	if scope == "" {
+		return "server"
 	}
-	return fmt.Errorf("%s %q must be %s", name, value, want)
+	return scope
+}
+
+// setting is a value that must match pattern, which want describes.
+type setting struct {
+	name    string
+	value   string
+	pattern *regexp.Regexp
+	want    string
+}
+
+// checkSettings returns an error that names the first setting whose value does
+// not match its pattern.
+func checkSettings(settings ...setting) error {
+	for _, s := range settings {
+		if !s.pattern.MatchString(s.value) {
+			return fmt.Errorf("%s %q must be %s", s.name, s.value, s.want)
+		}
+	}
+	return nil
+}
+
+var notIdentifierChars = regexp.MustCompile(`[^A-Za-z0-9_]+`)
+
+// terraformName returns the name of a document's Terraform blocks. label tells
+// an admin what they are for. ids name what the setup creates, so documents
+// that create different things can share a directory, and Terraform refuses two
+// that would write the same one.
+func terraformName(label string, ids ...string) string {
+	return "dagu_" + notIdentifierChars.ReplaceAllString(label, "_") + "_" + shortHash(strings.Join(ids, "\n"))
+}
+
+// shortHash returns a suffix that tells apart names which would otherwise be
+// equal once a character that the cloud does not take is replaced.
+func shortHash(s string) string {
+	const size = 4
+	hash := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(hash[:size])
 }

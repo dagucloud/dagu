@@ -1,13 +1,19 @@
-# The role trusts one sub of one Dagu server. It gets no policy but the
-# default one. Add token_policies separately.
+# The role trusts one sub of one Dagu server. A new role gets no policy but
+# the default one. Add token_policies separately.
 #
 # The auth mount serves this server alone.
+#
+# Add the setup of another sub as a file of its own. Replacing or removing
+# this file destroys what it made.
 #
 # While steps run on the host of the Dagu server, DAG authors can mint a token
 # with any sub. A condition on one DAG or one namespace binds them only when
 # every run goes to workers.
+#
+# This document holds the keys that the server publishes now. After a key
+# rotation, use a new one.
 
-resource "vault_jwt_auth_backend" "dagu" {
+resource "vault_jwt_auth_backend" "dagu_nightly_backup_c4941be9" {
   namespace          = "admin/plant"
   path               = "dagu/osaka"
   type               = "jwt"
@@ -19,9 +25,9 @@ resource "vault_jwt_auth_backend" "dagu" {
   ]
 }
 
-resource "vault_jwt_auth_backend_role" "dagu" {
+resource "vault_jwt_auth_backend_role" "dagu_nightly_backup_c4941be9" {
   namespace       = "admin/plant"
-  backend         = vault_jwt_auth_backend.dagu.path
+  backend         = vault_jwt_auth_backend.dagu_nightly_backup_c4941be9.path
   role_name       = "nightly-backup"
   role_type       = "jwt"
   bound_audiences = ["vault"]

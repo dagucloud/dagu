@@ -1,4 +1,9 @@
-{{notes .LocalSteps "The provider accepts only tokens of one Dagu server, and the binding names one sub." "The project of the pool needs the APIs iam.googleapis.com, cloudresourcemanager.googleapis.com, iamcredentials.googleapis.com, and sts.googleapis.com."}}
+{{notes .LocalSteps "The provider accepts only tokens of one Dagu server, and the binding names one sub." "The project of the pool needs the APIs iam.googleapis.com, cloudresourcemanager.googleapis.com, iamcredentials.googleapis.com, and sts.googleapis.com." "This document holds the keys that the server publishes now. After a key rotation, use a new one."}}
+{{- if .ProviderExists}}
+#
+# The provider serves this server alone: its keys, its attribute mapping, and
+# its attribute condition are replaced. Its audiences stay.
+{{- end}}
 {{- if not .ServiceAccount}}
 #
 {{- if .Project}}
@@ -25,10 +30,34 @@ EOF
 {{- if not (or .PoolExists .ProviderExists)}}
 gcloud iam workload-identity-pools create {{sh .Pool}}
 {{- end}}
-gcloud iam workload-identity-pools providers {{if .ProviderExists}}update-oidc{{else}}create-oidc{{end}} \
+{{- if .ProviderExists}}
+provider={{sh .PoolProvider}}
+issuer={{sh .Issuer}}
+audience={{sh .Audience}}
+found=$(gcloud iam workload-identity-pools providers describe "$provider" \
+  --format='value(oidc.issuerUri)')
+if [ "$found" != "$issuer" ]; then
+  echo "The provider trusts another issuer: $found" >&2
+  exit 1
+fi
+audiences=$(gcloud iam workload-identity-pools providers describe "$provider" \
+  --format='value(oidc.allowedAudiences.list())')
+if [ -z "$audiences" ]; then
+  audiences="//iam.googleapis.com/$provider,https://iam.googleapis.com/$provider"
+fi
+case ",$audiences," in
+*",$audience,"*) ;;
+*) audiences="$audiences,$audience" ;;
+esac
+gcloud iam workload-identity-pools providers update-oidc "$provider" \
+  --issuer-uri="$issuer" \
+  --allowed-audiences="$audiences" \
+{{- else}}
+gcloud iam workload-identity-pools providers create-oidc \
   {{sh .PoolProvider}} \
   --issuer-uri={{sh .Issuer}} \
   --allowed-audiences={{sh .Audience}} \
+{{- end}}
   --attribute-mapping=google.subject=assertion.sub \
   --attribute-condition={{sh .Condition}} \
   --jwk-json-path="$keys"

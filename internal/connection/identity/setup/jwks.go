@@ -40,39 +40,28 @@ type jwk struct {
 }
 
 // parseJWKS returns the keys of a JSON Web Key Set, which must all be ones
-// that Dagu signs with.
-func parseJWKS(data []byte) (jwkSet, error) {
+// that Dagu signs with, and each of them in PEM.
+func parseJWKS(data []byte) (jwkSet, []string, error) {
 	var set jwkSet
 	if err := json.Unmarshal(data, &set); err != nil {
-		return jwkSet{}, fmt.Errorf("public keys: %w", err)
+		return jwkSet{}, nil, fmt.Errorf("public keys: %w", err)
 	}
 	if len(set.Keys) == 0 {
-		return jwkSet{}, errors.New("public keys: the key set is empty")
+		return jwkSet{}, nil, errors.New("public keys: the key set is empty")
 	}
-	for _, key := range set.Keys {
+	pems := make([]string, len(set.Keys))
+	for i, key := range set.Keys {
 		if key.KeyType != "RSA" || key.Algorithm != signingAlgorithm || key.Use != "sig" ||
 			key.Exponent != publicExponentJWK || key.KeyID == "" {
-			return jwkSet{}, fmt.Errorf("public keys: key %q is not an %s signature key with an ID",
+			return jwkSet{}, nil, fmt.Errorf("public keys: key %q is not an %s signature key with an ID",
 				key.KeyID, signingAlgorithm)
 		}
-		if _, err := key.pem(); err != nil {
-			return jwkSet{}, fmt.Errorf("public keys: key %q: %w", key.KeyID, err)
+		var err error
+		if pems[i], err = key.pem(); err != nil {
+			return jwkSet{}, nil, fmt.Errorf("public keys: key %q: %w", key.KeyID, err)
 		}
 	}
-	return set, nil
-}
-
-// pems returns each key in PEM.
-func (s jwkSet) pems() ([]string, error) {
-	keys := make([]string, 0, len(s.Keys))
-	for _, key := range s.Keys {
-		encoded, err := key.pem()
-		if err != nil {
-			return nil, err
-		}
-		keys = append(keys, encoded)
-	}
-	return keys, nil
+	return set, pems, nil
 }
 
 // pem returns the key in PEM without a final newline, as Vault stores it.

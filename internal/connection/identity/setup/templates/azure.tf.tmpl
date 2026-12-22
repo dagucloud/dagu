@@ -1,9 +1,9 @@
-{{notes .LocalSteps "The credential trusts one sub of one Dagu server. It grants no role. Assign the roles separately." "Azure fetches the keys from the issuer, which must answer on the internet." (print "Apply it in the tenant " .TenantID ".")}}
+{{tfNotes .LocalSteps "The credential trusts one sub of one Dagu server. It grants no role. Assign the roles separately." "Azure fetches the keys from the issuer, which must answer on the internet." (print "Apply it in the tenant " .TenantID ".")}}
 {{- if .ManagedIdentity}}
 #
-# It needs version 4.65.0 or later of the azurerm provider.
+# This document needs version 4.65.0 or later of the azurerm provider.
 
-data "azurerm_user_assigned_identity" "dagu" {
+data "azurerm_user_assigned_identity" {{hcl .TerraformName}} {
   name                = {{hcl .ManagedIdentity.Name}}
   resource_group_name = {{hcl .ManagedIdentity.ResourceGroup}}
 
@@ -15,21 +15,21 @@ data "azurerm_user_assigned_identity" "dagu" {
   }
 }
 
-resource "azurerm_federated_identity_credential" "dagu" {
+resource "azurerm_federated_identity_credential" {{hcl .TerraformName}} {
   name                      = {{hcl .CredentialName}}
-  user_assigned_identity_id = data.azurerm_user_assigned_identity.dagu.id
+  user_assigned_identity_id = data.azurerm_user_assigned_identity.{{.TerraformName}}.id
   issuer                    = {{hcl .Issuer}}
   subject                   = {{hcl .Subject}}
   audience                  = [{{hcl .Audience}}]
 }
 {{- else}}
 
-data "azuread_application" "dagu" {
+data "azuread_application" {{hcl .TerraformName}} {
   client_id = {{hcl .ClientID}}
 }
 
-resource "azuread_application_federated_identity_credential" "dagu" {
-  application_id = data.azuread_application.dagu.id
+resource "azuread_application_federated_identity_credential" {{hcl .TerraformName}} {
+  application_id = data.azuread_application.{{.TerraformName}}.id
   display_name   = {{hcl .CredentialName}}
   issuer         = {{hcl .Issuer}}
   subject        = {{hcl .Subject}}

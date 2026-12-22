@@ -4,8 +4,14 @@
 # The project of the pool needs the APIs iam.googleapis.com,
 # cloudresourcemanager.googleapis.com, iamcredentials.googleapis.com, and
 # sts.googleapis.com.
+#
+# Add the setup of another sub as a file of its own. Replacing or removing
+# this file destroys what it made.
+#
+# This document holds the keys that the server publishes now. After a key
+# rotation, use a new one.
 
-resource "google_iam_workload_identity_pool_provider" "dagu" {
+resource "google_iam_workload_identity_pool_provider" "dagu_namespace_plant_d7815747" {
   project                            = "123456789"
   workload_identity_pool_id          = "dagu"
   workload_identity_pool_provider_id = "osaka"
@@ -21,14 +27,14 @@ resource "google_iam_workload_identity_pool_provider" "dagu" {
   }
 }
 
-data "google_service_account" "dagu" {
+data "google_service_account" "dagu_namespace_plant_d7815747" {
   account_id = "loader@example-plant.iam.gserviceaccount.com"
 }
 
-resource "google_service_account_iam_member" "dagu" {
-  service_account_id = data.google_service_account.dagu.name
+resource "google_service_account_iam_member" "dagu_namespace_plant_d7815747" {
+  service_account_id = data.google_service_account.dagu_namespace_plant_d7815747.name
   role               = "roles/iam.workloadIdentityUser"
   member             = "principal://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/dagu/subject/server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:namespace:plant"
 
-  depends_on = [google_iam_workload_identity_pool_provider.dagu]
+  depends_on = [google_iam_workload_identity_pool_provider.dagu_namespace_plant_d7815747]
 }

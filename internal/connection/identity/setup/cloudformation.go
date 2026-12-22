@@ -43,7 +43,7 @@ var (
 	// templateURLPattern matches the S3 URLs that a quick-create link takes:
 	// path style and virtual-hosted style, both with a region.
 	templateURLPattern = regexp.MustCompile(
-		`^https://(?:[a-z0-9.-]+\.)?s3[.-][a-z0-9-]+\.amazonaws\.com(?:/[A-Za-z0-9._~%-]+)+$`)
+		`^(?:https://(?:[a-z0-9.-]+\.)?s3[.-][a-z0-9-]+\.amazonaws\.com(?:/[A-Za-z0-9._~%-]+)+)?$`)
 	notStackNameChars = regexp.MustCompile(`[^A-Za-z0-9-]`)
 )
 

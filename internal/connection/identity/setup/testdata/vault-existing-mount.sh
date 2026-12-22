@@ -1,13 +1,34 @@
-# The role trusts one sub of one Dagu server. It gets no policy but the
-# default one. Add token_policies separately.
+# The role trusts one sub of one Dagu server. A new role gets no policy but
+# the default one. Add token_policies separately.
 #
-# The auth mount serves this server alone: its keys and its issuer are
-# replaced.
+# The auth mount serves this server alone: its configuration is replaced.
+#
+# This document holds the keys that the server publishes now. After a key
+# rotation, use a new one.
 (
 set -e
-vault write \
-  -address='https://vault.example.com:8200' \
-  auth/jwt/config - <<'EOF'
+export VAULT_ADDR='https://vault.example.com:8200'
+refuse_other() {
+  if found=$(vault read -field="$2" "$1" 2>&1); then
+    if [ "$found" != "$3" ]; then
+      echo "$1 exists with another $2: $found" >&2
+      exit 1
+    fi
+  else
+    case $found in
+    "No value found at "*) ;;
+    *)
+      echo "$found" >&2
+      exit 1
+      ;;
+    esac
+  fi
+}
+refuse_other auth/jwt/config bound_issuer \
+  'https://dagu.osaka.example.com:8443/oidc'
+refuse_other auth/jwt/role/dagu bound_subject \
+  'server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34'
+vault write auth/jwt/config - <<'EOF'
 {
   "bound_issuer": "https://dagu.osaka.example.com:8443/oidc",
   "jwt_supported_algs": [
@@ -19,9 +40,7 @@ vault write \
   ]
 }
 EOF
-vault write \
-  -address='https://vault.example.com:8200' \
-  auth/jwt/role/dagu - <<'EOF'
+vault write auth/jwt/role/dagu - <<'EOF'
 {
   "role_type": "jwt",
   "bound_audiences": [

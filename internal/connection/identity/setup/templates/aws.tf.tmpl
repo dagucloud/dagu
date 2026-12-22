@@ -1,6 +1,6 @@
-{{notes .LocalSteps "The role trusts one sub of one Dagu server. It gets no permission. Attach its policies separately." "AWS fetches the keys from the issuer, which must answer on the internet."}}
+{{tfNotes .LocalSteps "The role trusts one sub of one Dagu server. It gets no permission. Attach its policies separately." "AWS fetches the keys from the issuer, which must answer on the internet."}}
 
-data "aws_caller_identity" "dagu" {
+data "aws_caller_identity" {{hcl .TerraformName}} {
   lifecycle {
     postcondition {
       condition     = self.account_id == {{hcl .Account}}
@@ -10,7 +10,7 @@ data "aws_caller_identity" "dagu" {
 }
 {{- if .ProviderExists}}
 
-data "aws_iam_openid_connect_provider" "dagu" {
+data "aws_iam_openid_connect_provider" {{hcl .TerraformName}} {
   url = {{hcl .Issuer}}
 
   lifecycle {
@@ -22,13 +22,15 @@ data "aws_iam_openid_connect_provider" "dagu" {
 }
 {{- else}}
 
-resource "aws_iam_openid_connect_provider" "dagu" {
+resource "aws_iam_openid_connect_provider" {{hcl .TerraformName}} {
   url            = {{hcl .Issuer}}
   client_id_list = [{{hcl .Audience}}]
+
+  depends_on = [data.aws_caller_identity.{{.TerraformName}}]
 }
 {{- end}}
 
-resource "aws_iam_role" "dagu" {
+resource "aws_iam_role" {{hcl .TerraformName}} {
   name = {{hcl .RoleName}}
   path = {{hcl .RolePath}}
 
@@ -37,7 +39,7 @@ resource "aws_iam_role" "dagu" {
     Statement = [{
       Effect = "Allow"
       Principal = {
-        Federated = {{if .ProviderExists}}data.{{end}}aws_iam_openid_connect_provider.dagu.arn
+        Federated = {{if .ProviderExists}}data.{{end}}aws_iam_openid_connect_provider.{{.TerraformName}}.arn
       }
       Action = "sts:AssumeRoleWithWebIdentity"
       Condition = {
@@ -48,4 +50,6 @@ resource "aws_iam_role" "dagu" {
       }
     }]
   })
+
+  depends_on = [data.aws_caller_identity.{{.TerraformName}}]
 }

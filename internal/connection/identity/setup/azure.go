@@ -4,8 +4,7 @@
 package setup
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
+	"fmt"
 	"regexp"
 	"strings"
 )
@@ -34,8 +33,8 @@ const (
 	// maxCredentialSlug keeps the name of a federated credential, with its
 	// prefix and hash, within Azure's 120 characters.
 	maxCredentialSlug = 100
-	// credentialHashBytes tells apart credentials whose slugs are equal.
-	credentialHashBytes = 4
+	// maxCredentialField is Azure's limit of each claim in a credential.
+	maxCredentialField = 600
 )
 
 var (
@@ -50,6 +49,7 @@ var (
 type azureData struct {
 	Trust
 	AzureTarget
+	TerraformName  string
 	CredentialName string
 	// Credential is the body that az ad app federated-credential takes.
 	Credential azureCredential
@@ -69,36 +69,29 @@ func Azure(trust Trust, target AzureTarget) (*Setup, error) {
 	if err != nil {
 		return nil, err
 	}
-	terraform, err := render("azure.tf.tmpl", data)
-	if err != nil {
-		return nil, err
-	}
-	cli, err := render("azure.sh.tmpl", data)
-	if err != nil {
-		return nil, err
-	}
-	return &Setup{Terraform: terraform, CLI: cli}, nil
+	return renderSetup("azure", data)
 }
 
 func newAzureData(trust Trust, target AzureTarget) (*azureData, error) {
 	if err := trust.validate(); err != nil {
 		return nil, err
 	}
-	if err := checkSetting("tenant_id", target.TenantID, tenantPattern, "a tenant's ID or domain"); err != nil {
-		return nil, err
+	for _, field := range [][2]string{{"issuer", trust.Issuer}, {"sub", trust.Subject}, {"audience", trust.Audience}} {
+		if n := len(field[1]); n > maxCredentialField {
+			return nil, fmt.Errorf("%s has %d characters, and Azure accepts at most %d", field[0], n, maxCredentialField)
+		}
 	}
-	if err := checkSetting("client_id", target.ClientID, guidPattern, "a UUID"); err != nil {
-		return nil, err
+	settings := []setting{
+		{"tenant_id", target.TenantID, tenantPattern, "a tenant's ID or domain"},
+		{"client_id", target.ClientID, guidPattern, "a UUID"},
 	}
 	if identity := target.ManagedIdentity; identity != nil {
-		if err := checkSetting("resource group", identity.ResourceGroup, resourceGroupPattern,
-			"the name of a resource group"); err != nil {
-			return nil, err
-		}
-		if err := checkSetting("managed identity", identity.Name, managedIdentityPattern,
-			"the name of a managed identity"); err != nil {
-			return nil, err
-		}
+		settings = append(settings,
+			setting{"resource group", identity.ResourceGroup, resourceGroupPattern, "the name of a resource group"},
+			setting{"managed identity", identity.Name, managedIdentityPattern, "the name of a managed identity"})
+	}
+	if err := checkSettings(settings...); err != nil {
+		return nil, err
 	}
 	// Azure prints a client ID in lower case, and the documents compare it.
 	target.ClientID = strings.ToLower(target.ClientID)
@@ -106,6 +99,7 @@ func newAzureData(trust Trust, target AzureTarget) (*azureData, error) {
 	return &azureData{
 		Trust:          trust,
 		AzureTarget:    target,
+		TerraformName:  terraformName(trust.scope(), target.ClientID, trust.Issuer, trust.Subject),
 		CredentialName: name,
 		Credential: azureCredential{
 			Name:      name,
@@ -119,14 +113,9 @@ func newAzureData(trust Trust, target AzureTarget) (*azureData, error) {
 // credentialName returns a name that is the same for each setup of the trust
 // and differs between trusts, since a name is unique in an application.
 func credentialName(trust Trust) string {
-	scope := strings.TrimPrefix(strings.TrimPrefix(trust.Subject, trust.serverSubject()), ":")
-	if scope == "" {
-		scope = "server"
-	}
-	slug := notCredentialNameChars.ReplaceAllString(scope, "-")
+	slug := notCredentialNameChars.ReplaceAllString(trust.scope(), "-")
 	if len(slug) > maxCredentialSlug {
 		slug = slug[:maxCredentialSlug]
 	}
-	hash := sha256.Sum256([]byte(trust.Issuer + "\n" + trust.Subject))
-	return credentialNamePrefix + slug + "-" + hex.EncodeToString(hash[:credentialHashBytes])
+	return credentialNamePrefix + slug + "-" + shortHash(trust.Issuer+"\n"+trust.Subject)
 }

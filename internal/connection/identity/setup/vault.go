@@ -21,9 +21,18 @@ type VaultTarget struct {
 	Namespace string
 }
 
+const (
+	// vaultPathSegment is a segment of a mount or a namespace. Not every
+	// character is a dot, since the Vault CLI resolves a segment .. to
+	// another path.
+	vaultPathSegment = `[A-Za-z0-9_.-]*[A-Za-z0-9_-][A-Za-z0-9_.-]*`
+	vaultPath        = vaultPathSegment + `(?:/` + vaultPathSegment + `)*`
+)
+
 var (
-	addressPattern   = regexp.MustCompile(`^https?` + urlAfterScheme)
-	vaultPathPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$`)
+	addressPattern        = regexp.MustCompile(`^https?` + urlAfterScheme)
+	vaultPathPattern      = regexp.MustCompile(`^` + vaultPath + `$`)
+	vaultNamespacePattern = regexp.MustCompile(`^(?:` + vaultPath + `)?$`)
 	// vaultRolePattern is the pattern of Vault's own route.
 	vaultRolePattern = regexp.MustCompile(`^\w(?:[\w.-]*\w)?$`)
 )
@@ -31,10 +40,9 @@ var (
 type vaultData struct {
 	Trust
 	VaultTarget
-	// PublicKeys holds one PEM block per key.
-	PublicKeys []string
-	Config     vaultConfig
-	RoleConfig vaultRole
+	TerraformName string
+	Config        vaultConfig
+	RoleConfig    vaultRole
 }
 
 type vaultConfig struct {
@@ -60,15 +68,7 @@ func Vault(trust Trust, target VaultTarget, jwks []byte) (*Setup, error) {
 	if err != nil {
 		return nil, err
 	}
-	terraform, err := render("vault.tf.tmpl", data)
-	if err != nil {
-		return nil, err
-	}
-	cli, err := render("vault.sh.tmpl", data)
-	if err != nil {
-		return nil, err
-	}
-	return &Setup{Terraform: terraform, CLI: cli}, nil
+	return renderSetup("vault", data)
 }
 
 func newVaultData(trust Trust, target VaultTarget, jwks []byte) (*vaultData, error) {
@@ -80,34 +80,23 @@ func newVaultData(trust Trust, target VaultTarget, jwks []byte) (*vaultData, err
 	if err := trust.validate(); err != nil {
 		return nil, err
 	}
-	if err := checkSetting("address", target.Address, addressPattern, "an http or https URL without a query"); err != nil {
+	if err := checkSettings(
+		setting{"address", target.Address, addressPattern, "an http or https URL without a query"},
+		setting{"mount", target.Mount, vaultPathPattern, "the path of an auth mount"},
+		setting{"role", target.Role, vaultRolePattern,
+			"letters, digits, and any of _.-, starting and ending with a letter, a digit, or _"},
+		setting{"vault_namespace", target.Namespace, vaultNamespacePattern, "empty or the path of a namespace"},
+	); err != nil {
 		return nil, err
 	}
-	if err := checkSetting("mount", target.Mount, vaultPathPattern, "the path of an auth mount"); err != nil {
-		return nil, err
-	}
-	if err := checkSetting("role", target.Role, vaultRolePattern,
-		"letters, digits, and any of _.-, starting and ending with a letter, a digit, or _"); err != nil {
-		return nil, err
-	}
-	if target.Namespace != "" {
-		if err := checkSetting("vault_namespace", target.Namespace, vaultPathPattern,
-			"the path of a namespace"); err != nil {
-			return nil, err
-		}
-	}
-	set, err := parseJWKS(jwks)
-	if err != nil {
-		return nil, err
-	}
-	keys, err := set.pems()
+	_, keys, err := parseJWKS(jwks)
 	if err != nil {
 		return nil, err
 	}
 	return &vaultData{
-		Trust:       trust,
-		VaultTarget: target,
-		PublicKeys:  keys,
+		Trust:         trust,
+		VaultTarget:   target,
+		TerraformName: terraformName(target.Role, target.Address, target.Namespace, target.Mount, target.Role),
 		Config: vaultConfig{
 			BoundIssuer:          trust.Issuer,
 			JWTSupportedAlgs:     []string{signingAlgorithm},

@@ -13,8 +13,8 @@ Parameters:
     Description: The issuer of the server's tokens, their iss.
     Type: String
     MaxLength: 255
-    AllowedPattern: ^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~%-]+)*$
-    ConstraintDescription: Must be an https URL without a port, a query, or a trailing slash.
+    AllowedPattern: ^https://([A-Za-z0-9._~!$&'()+,;=-]|%[89A-Fa-f][0-9A-Fa-f])+(/+([A-Za-z0-9._~!$&'()+,;=:@\[\]-]|%[0-9A-Fa-f]{2})+)*$
+    ConstraintDescription: Must be an https URL without a port, a query, a wildcard, or a trailing slash.
   Subject:
     Description: The sub of the tokens that may assume the role.
     Type: String
