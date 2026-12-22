@@ -3,6 +3,11 @@
 
 package ir
 
+import (
+	"reflect"
+	"slices"
+)
+
 // Spec 116, "Naming an identity". The rules in this file are the single
 // source for the runtime and the coordinator, which hand a step its
 // credentials.
@@ -54,4 +59,39 @@ func (d *DAG) identityConnections() []ConnectionRef {
 		}
 	}
 	return refs
+}
+
+// IdentityUse is an identity that a DAG names, and what gets its credentials.
+type IdentityUse struct {
+	Identity Identity
+	// OfDAG reports whether the DAG itself names the identity, rather than
+	// only steps of it.
+	OfDAG bool
+	// Steps are the names of the steps and handlers that get the identity,
+	// in the order they are written.
+	Steps []string
+}
+
+// IdentityUses returns every identity that the DAG, a step, or a handler
+// names, each once: those of the DAG first, then in the order of the steps.
+func (d *DAG) IdentityUses() []IdentityUse {
+	var uses []IdentityUse
+	use := func(identity Identity) *IdentityUse {
+		i := slices.IndexFunc(uses, func(use IdentityUse) bool { return reflect.DeepEqual(use.Identity, identity) })
+		if i < 0 {
+			i = len(uses)
+			uses = append(uses, IdentityUse{Identity: identity})
+		}
+		return &uses[i]
+	}
+	for _, identity := range d.Identities {
+		use(identity).OfDAG = true
+	}
+	d.walkSteps(func(step *Step) {
+		for _, identity := range d.IdentitiesOf(*step) {
+			u := use(identity)
+			u.Steps = append(u.Steps, step.Name)
+		}
+	})
+	return uses
 }

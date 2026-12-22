@@ -175,3 +175,30 @@ func TestIdentityTargetValidate(t *testing.T) {
 		assert.NotContains(t, err.Error(), "hunter2")
 	})
 }
+
+// An identity counts once, however many steps name it, and reaches a step from
+// the DAG only where the step inherits it.
+func TestIdentityUses(t *testing.T) {
+	t.Parallel()
+	target := func(role string) ir.Identity {
+		return ir.Identity{Target: &ir.IdentityTarget{Provider: ir.IdentityProviderAWS, AWS: &ir.AWSIdentity{RoleARN: role}}}
+	}
+	own, shared := target("arn:aws:iam::111122223333:role/own"), target("arn:aws:iam::111122223333:role/shared")
+	warehouse := ir.Identity{Connection: "warehouse"}
+	dag := &ir.DAG{
+		Identities: []ir.Identity{shared},
+		Steps: []ir.Step{
+			{Name: "inherits", InheritsIdentity: true},
+			{Name: "names", Identities: []ir.Identity{own, warehouse}},
+			{Name: "each", Foreach: &ir.ForeachConfig{Steps: []ir.Step{{Name: "body", Identities: []ir.Identity{warehouse}}}}},
+			{Name: "none"},
+		},
+		HandlerOn: ir.HandlerOn{Failure: &ir.Step{Name: "onFailure", Identities: []ir.Identity{target("arn:aws:iam::111122223333:role/shared")}}},
+	}
+	assert.Equal(t, []ir.IdentityUse{
+		{Identity: shared, OfDAG: true, Steps: []string{"inherits", "onFailure"}},
+		{Identity: own, Steps: []string{"names"}},
+		{Identity: warehouse, Steps: []string{"names", "body"}},
+	}, dag.IdentityUses())
+	assert.Empty(t, (&ir.DAG{Steps: []ir.Step{{Name: "none"}}}).IdentityUses())
+}
