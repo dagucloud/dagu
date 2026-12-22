@@ -46,6 +46,7 @@ describe('WorkflowPanel', () => {
   it('shows the description, the attributes and the handlers', () => {
     render(
       <WorkflowPanel
+        fileName="etl"
         dag={
           {
             name: 'etl',
@@ -70,6 +71,7 @@ describe('WorkflowPanel', () => {
   it('has no table of steps', () => {
     render(
       <WorkflowPanel
+        fileName="etl"
         dag={
           { name: 'etl', steps: [{ name: 'extract' }, { name: 'load' }] } as DAG
         }
@@ -93,6 +95,7 @@ describe('WorkflowPanel', () => {
   it('shows the tasks and actions of an agent DAG', () => {
     render(
       <WorkflowPanel
+        fileName="etl"
         dag={
           {
             name: 'ship',
@@ -113,6 +116,7 @@ describe('WorkflowPanel', () => {
   it('stacks the handler table in a narrow panel and never clips it', () => {
     render(
       <WorkflowPanel
+        fileName="etl"
         dag={
           {
             name: 'etl',

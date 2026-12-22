@@ -3,6 +3,7 @@
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { identityMessages } from '@/features/identities/messages';
 import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
@@ -3571,6 +3572,7 @@ export const chinese = {
   ...workerAdminMessages['zh-CN'],
   ...inventoryMessages['zh-CN'],
   ...connectionMessages['zh-CN'],
+  ...identityMessages['zh-CN'],
   ...namespaceMessages['zh-CN'],
   ...libraryMessages['zh-CN'],
   ...skillMessages['zh-CN'],
