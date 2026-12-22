@@ -131,7 +131,7 @@ func (s *signerSource) mint(ctx context.Context, identity ir.Identity, req Token
 	if err != nil {
 		return nil, err
 	}
-	target, err := s.signer.target(ctx, records.namespace, identity)
+	target, err := s.signer.Target(ctx, records.namespace, identity)
 	if err != nil {
 		return nil, err
 	}
@@ -203,7 +203,7 @@ func (s *signerSource) prepare(ctx context.Context) (*Minter, runRecords, error)
 // no token of it, or one that its provider refuses for the length of its
 // subject.
 func (s *signerSource) check(ctx context.Context, minter *Minter, records runRecords, identity ir.Identity) (ir.IdentityTarget, error) {
-	target, err := s.signer.target(ctx, records.namespace, identity)
+	target, err := s.signer.Target(ctx, records.namespace, identity)
 	if err == nil {
 		err = minter.checkSubject(target, records)
 	}
@@ -227,11 +227,11 @@ func (s *signerSource) readRecords(ctx context.Context) (runRecords, error) {
 	if s.records != nil {
 		return *s.records, nil
 	}
-	namespaceName, err := s.signer.namespaceOf(ctx, s.run.DAG)
+	namespaceName, dagRef, err := s.signer.DAGClaims(ctx, s.run.DAG)
 	if err != nil {
 		return runRecords{}, err
 	}
-	records := runRecords{namespace: namespaceName, dag: s.signer.dagRef(s.run.DAG), rootRunID: s.run.ID}
+	records := runRecords{namespace: namespaceName, dag: dagRef, rootRunID: s.run.ID}
 	records.rootDAG = records.dag
 	if root := s.run.Root; !root.Zero() && root.ID != s.run.ID {
 		dag, err := s.signer.ReadDAG(ctx, root)
@@ -242,6 +242,18 @@ func (s *signerSource) readRecords(ctx context.Context) (runRecords, error) {
 	}
 	s.records = &records
 	return records, nil
+}
+
+// DAGClaims returns what the tokens of the runs of dag say about it: its
+// namespace, which is empty for the default one while namespaces are off, and
+// the DAG as a subject names it. Server.Subject tells whether a token can name
+// them.
+func (s *Signer) DAGClaims(ctx context.Context, dag *ir.DAG) (namespaceName string, ref DAGRef, err error) {
+	namespaceName, err = s.namespaceOf(ctx, dag)
+	if err != nil {
+		return "", DAGRef{}, err
+	}
+	return namespaceName, s.dagRef(dag), nil
 }
 
 // namespaceOf returns the namespace of a run of dag, or, while namespaces are
@@ -276,9 +288,10 @@ func (s *Signer) dagRef(dag *ir.DAG) DAGRef {
 	return DAGFile{Path: dag.SourceFile, Name: dag.Name, DAGsDir: s.DAGsDir, LibraryDir: s.LibraryDir}.Ref()
 }
 
-// target returns the settings of identity, which are those of its connection
-// in the namespace when it names one.
-func (s *Signer) target(ctx context.Context, namespaceName string, identity ir.Identity) (ir.IdentityTarget, error) {
+// Target returns the settings of identity, with every default filled in, for
+// the DAGs of namespaceName: those of the namespace's connection when identity
+// names one. The name is as DAGClaims returns it.
+func (s *Signer) Target(ctx context.Context, namespaceName string, identity ir.Identity) (ir.IdentityTarget, error) {
 	if identity.Target != nil {
 		return identity.Target.WithDefaults(), nil
 	}
