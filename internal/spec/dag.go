@@ -1369,7 +1369,7 @@ func (s *dagBuildState) buildHandlersAndSteps(defs *defaults) {
 	if handlerOn, err := buildHandlers(s.ctx, s.spec, s.result, defs); err != nil {
 		s.errs = append(s.errs, ir.NewValidationError("handlers", nil, err))
 	} else {
-		composed, err := composeHandlerOn(s.result.HandlerOn, handlerOn)
+		composed, err := composeHandlerOn(s.result.HandlerOn, handlerOn, s.spec.rawHandler)
 		if err != nil {
 			s.errs = append(s.errs, ir.NewValidationError("handlers", nil, err))
 		} else {
@@ -4164,7 +4164,9 @@ func composeSteps(inherited, current []ir.Step) []ir.Step {
 	return current
 }
 
-func composeHandlerOn(inherited, current ir.HandlerOn) (ir.HandlerOn, error) {
+// composeHandlerOn merges the handlers of a DAG over those of its base config.
+// raw returns a handler as the DAG writes it.
+func composeHandlerOn(inherited, current ir.HandlerOn, raw func(ir.HandlerType) map[string]any) (ir.HandlerOn, error) {
 	dest := &ir.DAG{
 		HandlerOn: cloneHandlerOn(inherited),
 	}
@@ -4177,21 +4179,26 @@ func composeHandlerOn(inherited, current ir.HandlerOn) (ir.HandlerOn, error) {
 	// Unlike an omitted key, an explicitly empty skills or mcp_servers list
 	// clears the inherited one. Preserve this distinction across zero-value
 	// merges.
-	for _, pair := range [][2]*ir.Step{
-		{current.Init, dest.HandlerOn.Init},
-		{current.Failure, dest.HandlerOn.Failure},
-		{current.Success, dest.HandlerOn.Success},
-		{current.Abort, dest.HandlerOn.Abort},
-		{current.Exit, dest.HandlerOn.Exit},
-		{current.Wait, dest.HandlerOn.Wait},
+	for _, handler := range []struct {
+		name                ir.HandlerType
+		authored, effective *ir.Step
+	}{
+		{ir.HandlerOnInit, current.Init, dest.HandlerOn.Init},
+		{ir.HandlerOnFailure, current.Failure, dest.HandlerOn.Failure},
+		{ir.HandlerOnSuccess, current.Success, dest.HandlerOn.Success},
+		{ir.HandlerOnAbort, current.Abort, dest.HandlerOn.Abort},
+		{ir.HandlerOnExit, current.Exit, dest.HandlerOn.Exit},
+		{ir.HandlerOnWait, current.Wait, dest.HandlerOn.Wait},
 	} {
-		authored, effective := pair[0], pair[1]
+		authored, effective := handler.authored, handler.effective
 		if authored == nil || effective == nil {
 			continue
 		}
-		// The credentials of an inherited handler never reach the command of
-		// the one that replaces it, which names its own or takes the DAG's.
-		effective.Identities = authored.Identities
+		// An identity, false included, stays with the command it was written
+		// for.
+		if authored.Identities != nil || bringsCommand(raw(handler.name)) {
+			effective.Identities = authored.Identities
+		}
 		// A handler of another action, agent.run included, which compiles
 		// to harness, names none of the skills of an inherited harness.run
 		// handler.

@@ -14,6 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -40,6 +41,23 @@ func loadIdentityDAG(t *testing.T, yaml string, opts ...spec.LoadOption) *ir.DAG
 func awsIdentity(roleARN string) ir.Identity {
 	target := ir.IdentityTarget{Provider: ir.IdentityProviderAWS, AWS: &ir.AWSIdentity{RoleARN: roleARN}}.WithDefaults()
 	return ir.Identity{Target: &target}
+}
+
+// writeBaseConfig writes a base config file and returns its path.
+func writeBaseConfig(t *testing.T, yaml string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "base.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(yaml), 0o600))
+	return path
+}
+
+// connectionsOf returns the names of the connections that step gets.
+func connectionsOf(dag *ir.DAG, step ir.Step) []string {
+	var names []string
+	for _, identity := range dag.IdentitiesOf(step) {
+		names = append(names, identity.Connection)
+	}
+	return names
 }
 
 // Each form of the key names the same targets, with the provider's defaults.
@@ -312,33 +330,105 @@ func TestIdentityAbsent(t *testing.T) {
 	assert.NotContains(t, string(data), "dentit")
 }
 
-// A DAG takes the identity of its base config unless it has its own, and a
-// handler that replaces an inherited one never takes that one's identity.
+// A DAG takes the identity of its base config unless it has its own.
 func TestIdentityBaseConfig(t *testing.T) {
 	t.Parallel()
 
-	base := filepath.Join(t.TempDir(), "base.yaml")
-	require.NoError(t, os.WriteFile(base, []byte("identity: [base-aws, base-gcp]\nhandler_on:\n"+
-		"  exit:\n    identity: base-exit\n    run: ./exit.sh\n  failure:\n    run: ./failure.sh\n"), 0o600))
+	base := writeBaseConfig(t, "identity: [base-aws, base-gcp]\nhandler_on:\n"+
+		"  exit:\n    identity: base-exit\n    run: ./exit.sh\n  failure:\n    run: ./failure.sh\n")
 	load := func(yaml string) *ir.DAG { return loadIdentityDAG(t, yaml, spec.WithBaseConfig(base)) }
-	baseIdentities := []ir.Identity{{Connection: "base-aws"}, {Connection: "base-gcp"}}
 
 	dag := load("steps:\n  - run: ls\n")
-	assert.Equal(t, baseIdentities, dag.IdentitiesOf(dag.Steps[0]))
-	assert.Equal(t, baseIdentities, dag.IdentitiesOf(*dag.HandlerOn.Failure))
-	assert.Equal(t, []ir.Identity{{Connection: "base-exit"}}, dag.IdentitiesOf(*dag.HandlerOn.Exit))
+	assert.Equal(t, []string{"base-aws", "base-gcp"}, connectionsOf(dag, dag.Steps[0]))
+	assert.Equal(t, []string{"base-aws", "base-gcp"}, connectionsOf(dag, *dag.HandlerOn.Failure))
+	assert.Equal(t, []string{"base-exit"}, connectionsOf(dag, *dag.HandlerOn.Exit))
 
-	dag = load("identity: own\nsteps:\n  - run: ls\nhandler_on:\n  exit:\n    run: ./other.sh\n")
-	own := []ir.Identity{{Connection: "own"}}
-	assert.Equal(t, own, dag.IdentitiesOf(dag.Steps[0]))
-	assert.Equal(t, own, dag.IdentitiesOf(*dag.HandlerOn.Failure))
-	assert.Equal(t, own, dag.IdentitiesOf(*dag.HandlerOn.Exit))
-
-	dag = load("steps:\n  - run: ls\nhandler_on:\n  exit:\n    identity: false\n    run: ./other.sh\n")
-	assert.Empty(t, dag.IdentitiesOf(*dag.HandlerOn.Exit))
+	dag = load("identity: own\nsteps:\n  - run: ls\n")
+	assert.Equal(t, []string{"own"}, connectionsOf(dag, dag.Steps[0]))
+	assert.Equal(t, []string{"own"}, connectionsOf(dag, *dag.HandlerOn.Failure))
+	assert.Equal(t, []string{"base-exit"}, connectionsOf(dag, *dag.HandlerOn.Exit))
 
 	dag = load("ssh: {user: a, host: example.com}\nsteps:\n  - run: ls\n")
-	assert.Empty(t, dag.IdentitiesOf(dag.Steps[0]))
+	assert.Empty(t, connectionsOf(dag, dag.Steps[0]))
+}
+
+// The identity of a handler stays with the command it was written for,
+// whichever layers of the base config and the DAG set the rest of the handler.
+func TestIdentityHandlerLayers(t *testing.T) {
+	t.Parallel()
+
+	dagLevel := []string{"dag-level"}
+	for _, tc := range []struct {
+		name  string
+		lower string
+		upper string
+		want  []string
+	}{
+		{"opt-out and a setting", "{identity: false, run: ./a.sh}", "{timeout_sec: 5}", nil},
+		{"opt-out and an env", "{identity: false, run: ./a.sh}", "{env: [A: b]}", nil},
+		{"opt-out and a shell", "{identity: false, run: ./a.sh}", "{with: {shell: bash}}", nil},
+		{"opt-out and an image", "{identity: false, run: ./a.sh}", "{container: {image: alpine}}", nil},
+		{"identity and a setting", "{identity: lower, run: ./a.sh}", "{timeout_sec: 5}", []string{"lower"}},
+		{"identity and an image", "{identity: lower, action: docker.run, with: {image: a, command: ls}}", "{with: {image: b}}", []string{"lower"}},
+		{"another identity", "{identity: lower, run: ./a.sh}", "{identity: upper}", []string{"upper"}},
+		{"another opt-out", "{identity: lower, run: ./a.sh}", "{identity: false}", nil},
+		{"opt-out and an identity", "{identity: false, run: ./a.sh}", "{identity: upper}", []string{"upper"}},
+		{"another command", "{identity: lower, run: ./a.sh}", "{run: ./b.sh}", dagLevel},
+		{"opt-out and another command", "{identity: false, run: ./a.sh}", "{run: ./b.sh}", dagLevel},
+		{"another command with an identity", "{identity: lower, run: ./a.sh}", "{identity: upper, run: ./b.sh}", []string{"upper"}},
+		{"another command with an opt-out", "{identity: lower, run: ./a.sh}", "{identity: false, run: ./b.sh}", nil},
+		{"another action", "{identity: lower, action: docker.run, with: {image: a}}", "{action: container.run, with: {image: b}}", dagLevel},
+		{"an agent", "{identity: lower, command: ./a.sh}", "{type: harness, command: hi, with: {provider: claude}}", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			dag := "identity: dag-level\nsteps:\n  - run: ls\n"
+			lower, upper := "handler_on:\n  exit: "+tc.lower+"\n", "handler_on:\n  exit: "+tc.upper+"\n"
+			for name, load := range map[string]func() *ir.DAG{
+				"base config and DAG": func() *ir.DAG {
+					return loadIdentityDAG(t, dag+upper, spec.WithBaseConfig(writeBaseConfig(t, lower)))
+				},
+				"two base configs": func() *ir.DAG {
+					return loadIdentityDAG(t, dag, spec.WithBaseConfigFallback(writeBaseConfig(t, lower), writeBaseConfig(t, upper)))
+				},
+				"base config and workspace base config": func() *ir.DAG {
+					workspaces := t.TempDir()
+					require.NoError(t, os.Mkdir(filepath.Join(workspaces, "ops"), 0o750))
+					require.NoError(t, os.WriteFile(filepath.Join(workspaces, "ops", workspace.BaseConfigFileName), []byte(upper), 0o600))
+					return loadIdentityDAG(t, "labels: [workspace=ops]\n"+dag,
+						spec.WithBaseConfig(writeBaseConfig(t, lower)), spec.WithWorkspaceBaseConfigDir(workspaces))
+				},
+			} {
+				got := load()
+				assert.ElementsMatch(t, tc.want, connectionsOf(got, *got.HandlerOn.Exit), name)
+			}
+		})
+	}
+}
+
+// A base config that names an identity replaces the whole identity of the one
+// before it, and never mixes in its settings.
+func TestIdentityBaseLayers(t *testing.T) {
+	t.Parallel()
+
+	const lower = "identity: {aws: {role_arn: '" + testRoleARN + "', region: eu-west-1}, oidc: lower}\n"
+	for upper, want := range map[string][]ir.Identity{
+		"identity: {aws: '" + testRoleARN + "'}\n": {awsIdentity(testRoleARN)},
+		"identity: upper\n":                        {{Connection: "upper"}},
+	} {
+		dag := loadIdentityDAG(t, "steps:\n  - run: ls\n", spec.WithBaseConfigFallback(writeBaseConfig(t, lower), writeBaseConfig(t, upper)))
+		assert.Equal(t, want, dag.Identities, upper)
+	}
+
+	dag := loadIdentityDAG(t, "steps:\n  - run: ls\n", spec.WithBaseConfigFallback(writeBaseConfig(t, lower), writeBaseConfig(t, "env: [A: b]\n")))
+	assert.Len(t, dag.Identities, 2)
+
+	// The settings of an action merge, its command among them.
+	dag = loadIdentityDAG(t, "identity: dag-level\nsteps:\n  - run: ls\n", spec.WithBaseConfigFallback(
+		writeBaseConfig(t, "handler_on:\n  exit: {identity: lower, action: docker.run, with: {image: a, command: ./a.sh}}\n"),
+		writeBaseConfig(t, "handler_on:\n  exit: {with: {command: ./b.sh}}\n")))
+	assert.Equal(t, []string{"dag-level"}, connectionsOf(dag, *dag.HandlerOn.Exit))
 }
 
 // A run declares each connection that an identity names, and needs a worker

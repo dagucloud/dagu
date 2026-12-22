@@ -106,9 +106,25 @@ These are among the other steps:
 
 ### Base config
 
-The `identity` of a DAG replaces the whole `identity` of the base config. A
-handler of a DAG that replaces a handler of the base config does not take its
-`identity`: it names its own, or gets the DAG's.
+An `identity` replaces the whole `identity` of the layer before it, and never
+merges with it. The layers are the base config of the server, that of the
+namespace or workspace, and the DAG.
+
+A handler that a later layer also sets keeps its `identity`, `false`
+included, as long as it keeps its command. A layer that writes another
+command for the handler names an `identity` with it, or the handler gets the
+DAG's:
+
+| Before | A later layer sets | The handler |
+| --- | --- | --- |
+| `identity: false`, `run: ./notify.sh` | `timeout_sec: 5` | gets none |
+| `identity: backup`, `run: ./notify.sh` | `timeout_sec: 5` | gets `backup` |
+| `identity: backup`, `run: ./notify.sh` | `run: ./report.sh` | gets the DAG's |
+| `identity: backup`, `run: ./notify.sh` | `identity: warehouse` | gets `warehouse` |
+
+A handler's command is its `run` or `action`, or a legacy key in place of
+them such as `command`. Between two base configs it is also `with.command`,
+`with.args`, `with.prompt`, and `with.prompt_files`.
 
 ### Workers
 

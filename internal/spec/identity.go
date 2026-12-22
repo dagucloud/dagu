@@ -253,6 +253,60 @@ func listNames[T ~string](names []T) string {
 	return strings.Join(texts[:last], ", ") + " and " + texts[last]
 }
 
+// commandKeys are the keys by which a step says what it runs.
+var commandKeys = []string{"run", "action", "command", "exec", "script", "call", "foreach", "type", "llm", "messages"}
+
+// withCommandKeys are the settings of an action, under with, that hold the
+// command of a step that can have an identity.
+var withCommandKeys = []string{"command", "args", "prompt", "prompt_files"}
+
+// bringsCommand reports whether raw, a handler merged over another, says what
+// it runs. Without, it only changes the settings of the other's command.
+func bringsCommand(raw map[string]any) bool {
+	return hasAnyKey(raw, commandKeys)
+}
+
+// replaceMergedIdentities corrects the key identity in merged, the raw base
+// config override merged key by key over another. An identity replaces the
+// other's whole, and one that override does not write stays only with the
+// command it was written for.
+func replaceMergedIdentities(merged, override map[string]any) {
+	replaceMergedIdentity(merged, override, false)
+	mergedHandlers, _ := merged["handler_on"].(map[string]any)
+	handlers, _ := override["handler_on"].(map[string]any)
+	for name, value := range handlers {
+		handler, _ := value.(map[string]any)
+		mergedHandler, _ := mergedHandlers[name].(map[string]any)
+		with, _ := handler["with"].(map[string]any)
+		replaceMergedIdentity(mergedHandler, handler, bringsCommand(handler) || hasAnyKey(with, withCommandKeys))
+	}
+}
+
+// replaceMergedIdentity gives merged, a DAG or a handler, the key identity of
+// override when override has the key or drops the inherited one.
+func replaceMergedIdentity(merged, override map[string]any, dropsInherited bool) {
+	isIdentity := func(key string, _ any) bool { return strings.EqualFold(key, identityKey) }
+	if dropsInherited || hasAnyKey(override, []string{identityKey}) {
+		maps.DeleteFunc(merged, isIdentity)
+	}
+	for key, value := range override {
+		if isIdentity(key, value) {
+			merged[key] = cloneAny(value)
+		}
+	}
+}
+
+// hasAnyKey reports whether raw has one of keys in any letter case, as the
+// step decoder matches keys.
+func hasAnyKey(raw map[string]any, keys []string) bool {
+	for key := range raw {
+		if slices.ContainsFunc(keys, func(want string) bool { return strings.EqualFold(key, want) }) {
+			return true
+		}
+	}
+	return false
+}
+
 // resolveStepIdentities marks the steps and the handlers that inherit the
 // identity of the DAG, and refuses the key identity on every step that cannot
 // have one.
