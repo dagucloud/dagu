@@ -30,6 +30,9 @@ type Resumer struct {
 	Settle func(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) (*ir.DAGRunStatus, error)
 	// TriggerActor, when set, is the actor recorded on the resumed root.
 	TriggerActor *string
+	// Recover also continues checkpoints that an earlier resume admitted
+	// before its process died, which left them queued.
+	Recover bool
 }
 
 // Plan is an admitted resume of a root DAG-run along a retry path.
@@ -116,21 +119,27 @@ func (r Resumer) Resume(
 	}
 
 	plan := &Plan{RootDAG: rootDAG, Path: path}
-	if leaf == dagrun.RetryLeafResume {
+	if leaf == dagrun.RetryLeafResume && !r.admitted(subStatus) {
 		plan.sub, err = r.admitSubRun(ctx, root, subStatus)
 		if err != nil || plan.sub == nil {
 			return false, err
 		}
 	}
-	plan.root, err = queue.PrepareRetry(ctx, r.Repository, rootDAG, rootStatus, queue.EnqueueRetryOptions{
-		Processes: r.Processes, Resume: true, TriggerActor: r.TriggerActor,
-	})
-	if err == nil && plan.root != nil {
-		plan.Status = plan.root.Status
+	if r.admitted(rootStatus) {
+		plan.Status = rootStatus
+	} else {
+		plan.root, err = queue.PrepareRetry(ctx, r.Repository, rootDAG, rootStatus, queue.EnqueueRetryOptions{
+			Processes: r.Processes, Resume: true, TriggerActor: r.TriggerActor,
+		})
+		if plan.root != nil {
+			plan.Status = plan.root.Status
+		}
+	}
+	if err == nil && plan.Status != nil {
 		// The admitted checkpoints drop the workers that ran them, which the
 		// owner rule compares, so it reads the statuses before admission.
 		var resumedSub *ir.DAGRunStatus
-		if plan.sub != nil {
+		if leaf == dagrun.RetryLeafResume {
 			resumedSub = subStatus
 		}
 		plan.Owner = ir.RetryPathAgentOwnerWorkerID(rootStatus, path.RootStep(), resumedSub, "", false)
@@ -146,6 +155,11 @@ func (r Resumer) Resume(
 		return false, nil
 	}
 	return false, err
+}
+
+// admitted reports whether status is a checkpoint that Recover continues.
+func (r Resumer) admitted(status *ir.DAGRunStatus) bool {
+	return r.Recover && status != nil && status.Status == ir.Queued && status.Resume
 }
 
 // admitSubRun admits status as a resume checkpoint, so the sub DAG-run keeps
@@ -170,7 +184,7 @@ func (r Resumer) admitSubRun(ctx context.Context, root ir.DAGRunRef, status *ir.
 func (r Resumer) waitsAlongPath(ctx context.Context, root ir.DAGRunRef, rootStatus *ir.DAGRunStatus, path dagrun.RetryPath) (bool, error) {
 	parent := rootStatus
 	for i, hop := range path.Hops {
-		if parent == nil || parent.Status != ir.Waiting {
+		if parent == nil || (parent.Status != ir.Waiting && !(i == 0 && r.admitted(parent))) {
 			return false, nil
 		}
 		node, err := parent.NodeByName(hop.Step)
