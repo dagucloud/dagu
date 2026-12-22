@@ -183,6 +183,32 @@ func (oc *OutputCoordinator) maskCaptured(text string) string {
 	return oc.maskTokens(text)
 }
 
+// maskCapturedJSON is maskCaptured for a JSON document, which stays JSON.
+func (oc *OutputCoordinator) maskCapturedJSON(document string) string {
+	oc.mu.Lock()
+	defer oc.mu.Unlock()
+	if oc.tokenMasker == nil {
+		return document
+	}
+	return oc.tokenMasker.MaskJSON(document)
+}
+
+// captureMasker returns the masker of the step's connection and identity
+// tokens.
+func (oc *OutputCoordinator) captureMasker() *masking.Masker {
+	oc.mu.Lock()
+	defer oc.mu.Unlock()
+	return oc.tokenMaskerLocked()
+}
+
+// logMasker returns the masker of the step's logs, or nil when they hold
+// nothing to mask.
+func (oc *OutputCoordinator) logMasker() *masking.Masker {
+	oc.mu.Lock()
+	defer oc.mu.Unlock()
+	return oc.masker
+}
+
 // maskError returns err with the step's connection and identity tokens masked
 // in its text, which the run status records. The result unwraps to err.
 func (oc *OutputCoordinator) maskError(err error) error {

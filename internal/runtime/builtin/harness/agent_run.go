@@ -721,7 +721,7 @@ func (a *agentHarness) runCLI(ctx context.Context, at *agentAttempt) (exitCode i
 		a.mu.Unlock()
 		return 0, nil, context.Canceled
 	}
-	tw := executor.NewTailWriterWithEncoding(at.stepLog, 0, runtime.GetEnv(ctx).LogEncodingCharset)
+	tw := runtime.NewOutputTail(ctx, at.stepLog)
 	a.stderrTail = tw
 	cmd, err := a.invocationCommand(ctx, at.cfg, at.command.Args, at.command.Stdin, at.spool, tw)
 	if err != nil {

@@ -6,6 +6,7 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -20,8 +21,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
 // Env holds information about the DAG and the current step to execute
@@ -69,6 +72,10 @@ type Env struct {
 	// It is nil for a step without one.
 	Identity *StepIdentity
 
+	// logMasker masks the logs of the step, or is nil when they hold nothing
+	// to mask.
+	logMasker *masking.Masker
+
 	// reportedRefs records strict step-output references already warned about,
 	// so one unresolved reference in a step logs once even though the command
 	// text is resolved more than once. A nil map disables the deduplication.
@@ -79,6 +86,13 @@ type Env struct {
 	// 2. Current working directory if Dir is not specified
 	// This path is also set as the PWD environment variable
 	WorkingDir string
+}
+
+// NewOutputTail returns a writer to out that keeps the end of the text, masked
+// as the logs of the step are, for the error of the step.
+func NewOutputTail(ctx context.Context, out io.Writer) *executor.TailWriter {
+	env := GetEnv(ctx)
+	return executor.NewTailWriterWithEncoding(out, 0, env.LogEncodingCharset, env.logMasker)
 }
 
 // AllEnvs returns all environment variables that needs to be passed to the command.

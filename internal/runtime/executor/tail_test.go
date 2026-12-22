@@ -8,6 +8,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/stretchr/testify/assert"
 	"golang.org/x/text/encoding/japanese"
 )
@@ -69,9 +70,24 @@ func TestTailWriter_TrimToLimit(t *testing.T) {
 	assert.Equal(t, "bcdef", tw.Tail())
 }
 
+// The limit cuts a secret that is longer, and what is left of one is not
+// recognized, so the tail is masked first. The writer behind it masks itself.
+func TestTailWriter_MasksBeforeCut(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	tw := NewTailWriterWithEncoding(&out, 20, "", masking.NewValueMasker([]string{"0123456789abcdefghijklmnopqrstuvwxyz"}))
+
+	for _, part := range []string{"token 0123456789abc", "defghijklmnopqrst", "uvwxyz denied"} {
+		_, err := tw.Write([]byte(part))
+		assert.NoError(t, err)
+	}
+	assert.Equal(t, "token ******* denied", tw.Tail())
+	assert.Equal(t, "token 0123456789abcdefghijklmnopqrstuvwxyz denied", out.String())
+}
+
 func TestTailWriter_DecodesConfiguredEncoding(t *testing.T) {
 	t.Parallel()
-	tw := NewTailWriterWithEncoding(&bytes.Buffer{}, 100, "shift_jis")
+	tw := NewTailWriterWithEncoding(&bytes.Buffer{}, 100, "shift_jis", nil)
 
 	sjis, err := japanese.ShiftJIS.NewEncoder().Bytes([]byte("発生場所 s:1"))
 	assert.NoError(t, err)
@@ -84,7 +100,7 @@ func TestTailWriter_DecodesConfiguredEncoding(t *testing.T) {
 // encoding, so output that is already UTF-8 must not be decoded again.
 func TestTailWriter_KeepsUTF8WithConfiguredEncoding(t *testing.T) {
 	t.Parallel()
-	tw := NewTailWriterWithEncoding(&bytes.Buffer{}, 100, "shift_jis")
+	tw := NewTailWriterWithEncoding(&bytes.Buffer{}, 100, "shift_jis", nil)
 
 	_, _ = tw.Write([]byte("Get-Item: ここ"))
 
@@ -95,7 +111,7 @@ func TestTailWriter_KeepsUTF8WithConfiguredEncoding(t *testing.T) {
 // rest of the UTF-8 output must still be returned as is.
 func TestTailWriter_TrimSplitsUTF8Rune(t *testing.T) {
 	t.Parallel()
-	tw := NewTailWriterWithEncoding(&bytes.Buffer{}, 10, "shift_jis")
+	tw := NewTailWriterWithEncoding(&bytes.Buffer{}, 10, "shift_jis", nil)
 
 	_, _ = tw.Write([]byte("発生場所"))
 

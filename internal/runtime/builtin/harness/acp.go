@@ -21,7 +21,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
 )
 
@@ -137,8 +136,7 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 	default:
 		return nil, fmt.Errorf("harness: unsupported ACP transport %q", cfg.definition.Transport)
 	}
-	env := runtime.GetEnv(ctx)
-	tw := executor.NewTailWriterWithEncoding(e.stderrWriter(), 0, env.LogEncodingCharset)
+	tw := runtime.NewOutputTail(ctx, e.stderrWriter())
 	e.stderrTail = tw
 	args := append([]string(nil), cfg.definition.PrefixArgs...)
 	args = append(args, agentcli.Custom(cfg.definition).Flags(flags)...)
