@@ -1769,7 +1769,14 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Preview or clear a command in a running local attempt */
+        /**
+         * Preview or clear a command in a running or completed local run
+         * @description During a run, the current process accepts Clear in the same attempt.
+         *     If it exits before saving the new state, recovery uses the last snapshot
+         *     and does not automatically replay the unsaved request.
+         *     Clearing a completed run starts a new attempt of the same run.
+         *
+         */
         post: operations["clearStep"];
         delete?: never;
         options?: never;
@@ -19344,7 +19351,10 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Preview or accepted scope */
+            /** @description Preview or accepted scope. Live acceptance lasts only in the current
+             *     process until saved; recovery uses the last snapshot without replaying
+             *     unsaved requests. A completed run gets a new attempt.
+             *      */
             200: {
                 headers: {
                     [name: string]: unknown;

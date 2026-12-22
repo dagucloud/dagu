@@ -5056,7 +5056,12 @@ paths:
 
   /dag-runs/{name}/{dagRunId}/attempts/{attemptId}/clear:
     post:
-      summary: Preview or clear a command in a running local attempt
+      summary: Preview or clear a command in a running or completed local run
+      description: |
+        During a run, the current process accepts Clear in the same attempt.
+        If it exits before saving the new state, recovery uses the last snapshot
+        and does not automatically replay the unsaved request.
+        Clearing a completed run starts a new attempt of the same run.
       operationId: clearStep
       tags: [dag-runs]
       parameters:
@@ -5085,7 +5090,10 @@ paths:
                   description: Omit to preview. Submit the returned confirmation to clear exactly that scope.
       responses:
         "200":
-          description: Preview or accepted scope
+          description: |
+            Preview or accepted scope. Live acceptance lasts only in the current
+            process until saved; recovery uses the last snapshot without replaying
+            unsaved requests. A completed run gets a new attempt.
           content:
             application/json:
               schema:

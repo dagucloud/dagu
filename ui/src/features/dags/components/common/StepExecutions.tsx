@@ -173,7 +173,9 @@ function ClearForm({
     <>
       <p className="text-sm">
         {run.status === Status.Running
-          ? ts('Commands run again in this attempt.')
+          ? ts(
+              'The current process accepts Clear in this attempt. If it exits before saving the new state, recovery uses the last snapshot and does not automatically replay this request.'
+            )
           : ts(
               'Clear starts a new attempt of the same run. The original attempt stays unchanged.'
             )}{' '}

@@ -3683,7 +3683,7 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts re
 
 	// Wait briefly for the retry process to start, matching the pattern used
 	// by the start endpoint to confirm the subprocess launched successfully.
-	if err := a.waitForRetryStarted(ctx, dag, retryDagRunID, attempt.ID(), process.Done); err != nil {
+	if err := a.waitForRetryStarted(ctx, dag, retryDagRunID, attempt.ID(), process); err != nil {
 		return retryDAGRunResult{}, err
 	}
 
@@ -3749,64 +3749,87 @@ func (a *API) logRetryAudit(ctx context.Context, dagName, dagRunID, stepName str
 	a.logAudit(ctx, audit.CategoryDAG, "dag_retry", detailsMap)
 }
 
-// waitForRetryStarted polls briefly to confirm the retry subprocess has started.
-// A live subprocess can still publish its first status after the timeout.
-func (a *API) waitForRetryStarted(ctx context.Context, dag *ir.DAG, dagRunID, sourceID string, done <-chan error) error {
-	clearWon := &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "Clear already started a new attempt of this run."}
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		exited := false
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-done:
-			exited = true
-		default:
-		}
-		status, _ := a.dagRunMgr.GetCurrentStatus(ctx, dag, dagRunID)
-		if status != nil {
-			if status.ClearSource == sourceID && sourceID != "" {
-				return clearWon
+// A successor belongs to this launch only when both process identifiers agree.
+// The source itself can become queued without this subprocess starting a retry.
+func (a *API) waitForRetryStarted(ctx context.Context, dag *ir.DAG, dagRunID, sourceID string, process *launcher.StartResult) error {
+	var conflict string
+	observed := false
+	matches := func(st *ir.DAGRunStatus) bool {
+		if st.AttemptID == sourceID || st.AttemptID == "" {
+			if st.Status == ir.Queued || st.Status == ir.Running {
+				observed = true
 			}
-			if status.Status == ir.Running || status.Status == ir.Queued || status.AttemptID != sourceID {
-				return nil
-			}
+			return false
 		}
-		if exited {
-			break
+		observed = true
+		if st.ClearSource == sourceID {
+			conflict = "Clear already started a new attempt of this run."
+			return false
 		}
-		if !time.Now().Before(deadline) {
-			return nil
+		havePID := st.PID > 0 && process.PID > 0
+		haveTime := st.PIDStartedAt > 0 && process.PIDStartedAt > 0
+		if (havePID && int(st.PID) != process.PID) || (haveTime && st.PIDStartedAt != process.PIDStartedAt) {
+			conflict = "Retry lost the attempt to another process. Refresh the run."
+			return false
 		}
-		time.Sleep(100 * time.Millisecond)
+		return havePID && haveTime
 	}
 
-	// Only an exited process and an unowned, statusless successor establish
-	// an abandoned launch. A concurrent retry may already own that directory.
-	ref := ir.NewDAGRunRef(dag.Name, dagRunID)
-	attempts, err := a.dagRunRepository.ListAttempts(ctx, ref)
+	deadline := time.Now().Add(3 * time.Second)
+	poll := time.NewTicker(100 * time.Millisecond)
+	defer poll.Stop()
+	exited := false
+	for {
+		status, _ := a.dagRunMgr.GetCurrentStatus(ctx, dag, dagRunID)
+		if status != nil && matches(status) {
+			return nil
+		}
+		if conflict != "" || exited || !time.Now().Before(deadline) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-process.Done:
+			exited = true
+		case <-poll.C:
+		}
+	}
+
+	// A fast retry may have finished and been superseded between polls.
+	// ListAttempts is newest first. Never attribute an older attempt to us.
+	attempts, err := a.dagRunRepository.ListAttempts(ctx, ir.NewDAGRunRef(dag.Name, dagRunID))
 	if err != nil {
 		return err
 	}
-	if len(attempts) == 0 || attempts[0].ID() == sourceID {
-		return nil
-	}
-	latest := attempts[0]
-	st, err := latest.ReadStatusUncached(ctx)
-	if err == nil {
-		if st.ClearSource == sourceID && sourceID != "" {
-			return clearWon
+	for _, att := range attempts {
+		if att.ID() == sourceID {
+			break
 		}
-		return nil
+		st, err := att.ReadStatusUncached(ctx)
+		if errors.Is(err, dagrun.ErrNoStatusData) || errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if matches(st) {
+			return nil
+		}
 	}
-	if !errors.Is(err, dagrun.ErrNoStatusData) && !errors.Is(err, os.ErrNotExist) {
-		return err
+	if conflict == "" {
+		select {
+		case <-process.Done:
+			exited = true
+		default:
+		}
+		if !exited && !observed {
+			// Preserve slow startup when nothing else has claimed the run.
+			return nil
+		}
+		conflict = "Retry was not confirmed. Refresh the run before trying again."
 	}
-	alive, err := a.procRepository.IsAttemptAlive(ctx, dag.ProcGroup(), ref, latest.ID())
-	if err != nil || alive {
-		return err
-	}
-	return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "Retry exited before publishing a new attempt status. Refresh the run."}
+	return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: conflict}
 }
 
 func failedAutoRetryCancelError(status *ir.DAGRunStatus) *Error {

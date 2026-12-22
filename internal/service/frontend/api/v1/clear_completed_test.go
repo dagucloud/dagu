@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dagrun/execution"
@@ -346,18 +348,134 @@ func TestClearRetryStatuslessTimeout(t *testing.T) {
 	f.api.dagRunMgr = runtime.NewManager(repo, nil, f.api.config)
 	done := make(chan error)
 	close(done)
-	wait := func() error { return f.api.waitForRetryStarted(ctx, f.dag, f.input.Run.ID, f.attempt.ID(), done) }
+	process := &launcher.StartResult{PID: 17, PIDStartedAt: 1234, Done: done}
+	wait := func() error { return f.api.waitForRetryStarted(ctx, f.dag, f.input.Run.ID, f.attempt.ID(), process) }
 	var conflict *Error
 	require.ErrorAs(t, wait(), &conflict)
 	require.Equal(t, 409, conflict.HTTPStatus)
 	f.api.procRepository = &manualStepProcRepository{alive: true}
-	require.NoError(t, wait())
+	require.ErrorContains(t, wait(), "not confirmed")
 	st := ir.InitialStatus(f.dag)
 	st.DAGRunID, st.AttemptID, st.ClearSource = f.input.Run.ID, att.ID(), f.attempt.ID()
 	require.NoError(t, att.Open(ctx))
 	require.NoError(t, att.Write(ctx, st))
 	require.NoError(t, att.Close(ctx))
 	require.ErrorContains(t, wait(), "Clear already started")
+}
+
+func (f clearFixture) publishRetry(t *testing.T, when time.Time, pid int, started int64) {
+	t.Helper()
+	ctx := t.Context()
+	att, err := f.api.dagRunRepository.CreateAttempt(ctx, f.dag, when, f.input.Run.ID, persis.DAGRunCreateAttemptOptions{Retry: true})
+	require.NoError(t, err)
+	st := ir.NewStatusBuilder(f.dag).Create(f.input.Run.ID, ir.Succeeded, pid, when, ir.WithAttemptID(att.ID()), ir.WithPIDStartedAt(started))
+	require.NoError(t, att.Open(ctx))
+	require.NoError(t, att.Write(ctx, st))
+	require.NoError(t, att.Close(ctx))
+}
+
+func TestRetryDAGRunIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		pid     int
+		started int64
+		want    string
+	}{
+		{"completed", 17, 1234, ""},
+		{"replaced", 18, 1235, ""},
+		{"different PID", 18, 0, "another process"},
+		{"PID reused", 17, 1235, "another process"},
+		{"missing PID", 0, 1234, "not confirmed"},
+		{"missing start", 17, 0, "not confirmed"},
+		{"missing launch time", 17, 1234, "not confirmed"},
+		{"queued source", 17, 1234, "not confirmed"},
+		{"no successor", 0, 0, "not confirmed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := completedClearSource(t, ir.Failed)
+			ctx, repo := t.Context(), f.api.dagRunRepository
+			f.api.dagRunMgr = runtime.NewManager(repo, nil, f.api.config)
+			done := make(chan error)
+			close(done)
+			process := &launcher.StartResult{PID: 17, PIDStartedAt: 1234, Done: done}
+			if tc.name == "missing launch time" {
+				process.PIDStartedAt = 0
+			}
+			now := time.Now()
+			switch tc.name {
+			case "queued source":
+				_, ok, err := repo.CompareAndSwapLatestAttemptStatus(ctx, f.input.Run, f.attempt.ID(), ir.Failed, func(st *ir.DAGRunStatus) error {
+					st.Status, st.PID, st.PIDStartedAt = ir.Queued, ir.PID(tc.pid), tc.started
+					return nil
+				}, persis.DAGRunCompareAndSwapOptions{})
+				require.NoError(t, err)
+				require.True(t, ok)
+			case "no successor":
+			default:
+				if tc.name == "replaced" {
+					f.publishRetry(t, now, process.PID, process.PIDStartedAt)
+				}
+				f.publishRetry(t, now.Add(time.Second), tc.pid, tc.started)
+			}
+			err := f.api.waitForRetryStarted(ctx, f.dag, f.input.Run.ID, f.attempt.ID(), process)
+			if tc.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			var conflict *Error
+			require.ErrorAs(t, err, &conflict)
+			require.Equal(t, 409, conflict.HTTPStatus)
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+func TestRetryDAGRunCompetingSteps(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("requires a POSIX executable script")
+	}
+	f := completedClearSource(t, ir.Failed)
+	dir := t.TempDir()
+	store := &restAuditStore{}
+	f.api.auditService = audit.New(store)
+	f.api.dagRunMgr = runtime.NewManager(f.api.dagRunRepository, nil, f.api.config)
+	f.api.config.Paths.Executable = filepath.Join(dir, "retry")
+	// Hold both launches on the same source until the winning step publishes.
+	script := `#!/bin/sh
+printf '%s' "$$" > "${0%/*}/${4#--step=}"
+exec sleep 4
+`
+	require.NoError(t, os.WriteFile(f.api.config.Paths.Executable, []byte(script), 0700))
+	f.api.subCmdBuilder = launcher.NewSubCmdBuilder(f.api.config)
+	launch := func(step string) <-chan error {
+		result := make(chan error, 1)
+		go func() {
+			_, err := f.api.retryDAGRun(t.Context(), f.dag.Name, f.input.Run.ID, retryDAGRunOptions{stepName: step})
+			result <- err
+		}()
+		return result
+	}
+	winner, loser := launch("a"), launch("side")
+	var pid int
+	require.Eventually(t, func() bool {
+		b, err := os.ReadFile(filepath.Join(dir, "a"))
+		if err != nil {
+			return false
+		}
+		pid, err = strconv.Atoi(string(b))
+		_, other := os.Stat(filepath.Join(dir, "side"))
+		return err == nil && other == nil
+	}, 2*time.Second, 10*time.Millisecond)
+	started, ok := procutil.StartTime(pid)
+	require.True(t, ok)
+	f.publishRetry(t, time.Now(), pid, started)
+	require.NoError(t, <-winner)
+	var conflict *Error
+	require.ErrorAs(t, <-loser, &conflict)
+	require.Equal(t, 409, conflict.HTTPStatus)
+	require.Len(t, store.entries, 1)
+	require.Equal(t, "dag_retry", store.entries[0].Action)
+	require.Contains(t, store.entries[0].Details, `"step_name":"a"`)
 }
 
 func TestRetryDAGRunSlowStartupAudit(t *testing.T) {
