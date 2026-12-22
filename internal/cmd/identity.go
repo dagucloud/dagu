@@ -68,14 +68,14 @@ var (
 func Identity() *cobra.Command {
 	cmd := identityGroup(&cobra.Command{
 		Use:    identityCommandName,
-		Short:  "Show, export, test, and rotate the server's workload identity",
+		Short:  "Show, export, set up, test, and rotate the server's workload identity",
 		Hidden: true,
 		Long: `Work with the server's workload identity: the keys that sign the tokens that
 steps trade for cloud credentials, and the issuer that names the server in
 every trust policy.
 
 No command prints a token or a private key.`,
-	}, identityShowCommand(), identityExportCommand(), identityTestCommand(), identityRotateCommand(),
+	}, identityShowCommand(), identityExportCommand(), identitySetupCommand(), identityTestCommand(), identityRotateCommand(),
 		identityGroup(&cobra.Command{Use: "issuer", Short: "Change the server's issuer"}, identityIssuerSetCommand()))
 	hideHelp(cmd, identityOn, unknownIdentityCommand)
 	return cmd

@@ -1,0 +1,548 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package cmd
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	api "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/spec"
+)
+
+// The forms of a setup, as --format names them.
+const (
+	identityFormTerraform      = "terraform"
+	identityFormCLI            = "cli"
+	identityFormCloudFormation = "cloudformation"
+)
+
+var (
+	identityConnectionFlag = commandLineFlag{
+		name:  "connection",
+		usage: "Name of the identity connection to set up, in the workspace of the DAG",
+	}
+	identityDAGFlag = commandLineFlag{
+		name:  "dag",
+		usage: "DAG that the provider must trust, by name or by the path of its file (required for the scope dag)",
+	}
+	identityFormatFlag = commandLineFlag{
+		name:  "format",
+		usage: "Print one form alone: terraform, cli, or, for aws, cloudformation (default: every form)",
+	}
+
+	// The flags below tell what the admin's cloud holds before the setup.
+	identityProviderExistsFlag = commandLineFlag{
+		name:   "provider-exists",
+		usage:  "The IAM OIDC provider, the pool provider, or the Vault mount exists, from an earlier setup of this server",
+		isBool: true,
+	}
+	identityPoolExistsFlag = commandLineFlag{
+		name:   "pool-exists",
+		usage:  "The Google Cloud workload identity pool exists",
+		isBool: true,
+	}
+	identityManagedIdentityFlag = commandLineFlag{
+		name:  "managed-identity",
+		usage: "Name of the Azure managed identity that the client ID belongs to (default: the client ID is an application's)",
+	}
+	identityResourceGroupFlag = commandLineFlag{
+		name:  "resource-group",
+		usage: "Azure resource group of --managed-identity",
+	}
+)
+
+// identityExistingFlags are the flags by which an admin tells what the
+// provider holds before the setup.
+var identityExistingFlags = map[ir.IdentityProvider][]commandLineFlag{
+	ir.IdentityProviderAWS:   {identityProviderExistsFlag},
+	ir.IdentityProviderGCP:   {identityPoolExistsFlag, identityProviderExistsFlag},
+	ir.IdentityProviderAzure: {identityManagedIdentityFlag, identityResourceGroupFlag},
+	ir.IdentityProviderVault: {identityProviderExistsFlag},
+}
+
+func identitySetupCommand() *cobra.Command {
+	cmd := newIdentityCommand(&cobra.Command{
+		Use:   "setup --connection <name>",
+		Short: "Print what makes a provider trust the server's tokens",
+		Long: `Print the documents that make AWS, Google Cloud, Azure, or Vault trust the
+tokens of one DAG, one namespace, or the whole server: a Terraform
+configuration, a script for the provider's own CLI, and, for AWS, a script that
+creates a CloudFormation stack. They are alternatives; apply one. They grant no
+permission beyond the trust.
+
+The target is an identity connection, or a provider with the settings that the
+DAG gives it. --dag names the DAG as 'dagu start' does. Without it, the setup is
+for the namespace, or, while namespaces are off, for the DAGs of --workspace.
+
+It reads the data directory, so the server need not run, and pins no issuer.
+The documents for Google Cloud and Vault hold the server's public keys, and the
+first one creates the key. After a key rotation, print and apply them again.
+
+The documents go to stdout. What the tokens name, and what to know before
+applying a document, goes to stderr.`,
+	}, []commandLineFlag{
+		identityConnectionFlag, identityDAGFlag, identityWorkspaceFlag, identityFormatFlag,
+		identityProviderExistsFlag, identityPoolExistsFlag, identityManagedIdentityFlag, identityResourceGroupFlag,
+	}, cobra.NoArgs, func(ctx *Context, _ []string) error {
+		name, err := ctx.StringParam(identityConnectionFlag.name)
+		if err != nil {
+			return err
+		}
+		if name == "" {
+			return withUsageLine(ctx.Command, errors.New("name a provider, as in 'dagu identity setup aws', or an identity connection with --connection"))
+		}
+		return setUpIdentity(ctx, ir.Identity{Connection: name})
+	})
+	for _, provider := range ir.IdentityProviders() {
+		if provider != ir.IdentityProviderOIDC {
+			cmd.AddCommand(identitySetupProviderCommand(provider))
+		}
+	}
+	return cmd
+}
+
+func identitySetupProviderCommand(provider ir.IdentityProvider) *cobra.Command {
+	flags := slices.Concat(identityTargetFlags(provider),
+		[]commandLineFlag{identityDAGFlag, identityWorkspaceFlag, identityFormatFlag}, identityExistingFlags[provider])
+	return newIdentityCommand(&cobra.Command{
+		Use:   string(provider),
+		Short: "Print what makes " + identityProviderTitles[provider] + " trust the server's tokens",
+	}, flags, cobra.NoArgs, func(ctx *Context, _ []string) error {
+		target, err := identityTargetOf(ctx, provider)
+		if err != nil {
+			return err
+		}
+		if err := validateIdentityTarget(target); err != nil {
+			return withUsageLine(ctx.Command, err)
+		}
+		return setUpIdentity(ctx, ir.Identity{Target: target})
+	})
+}
+
+// setUpIdentity prints the setup of the provider of named for the DAG or the
+// namespace that the command's flags name.
+func setUpIdentity(ctx *Context, named ir.Identity) error {
+	signer := ctx.namespaceStores.IdentitySigner()
+	owner, err := identityOwnerOf(ctx, signer)
+	if err != nil {
+		return err
+	}
+	target, err := signer.Target(ctx, owner.namespace, named)
+	if err != nil {
+		return fmt.Errorf("connection %q: %w", named.Connection, err)
+	}
+	format, err := identityFormat(ctx, target.Provider)
+	if err != nil {
+		return withUsageLine(ctx.Command, err)
+	}
+	existing, err := identityExisting(ctx, target.Provider)
+	if err != nil {
+		return withUsageLine(ctx.Command, err)
+	}
+	claims, err := identityClaimsOf(ctx, owner, target)
+	if err != nil {
+		return err
+	}
+	jwks, err := identitySetupKeys(ctx, target.Provider)
+	if err != nil {
+		return err
+	}
+	documents, err := setup.For(target, claims.issuer, claims.subject, jwks, existing)
+	if err != nil && !errors.Is(err, setup.ErrNoSetup) {
+		return err
+	}
+
+	stderr := ctx.Command.ErrOrStderr()
+	printIdentityClaims(stderr, claims, target)
+	if err != nil {
+		// The relying party pins what was just printed.
+		return err
+	}
+	printIdentitySetup(ctx.Command.OutOrStdout(), documents, format)
+	notes := claims.notes(target.Provider)
+	notes = append(notes, owner.notes(target.Scope)...)
+	if named.Target != nil {
+		notes = append(notes, identitySettingsNote(target)...)
+	}
+	notes = append(notes, identityExistingNotes(target.Provider, existing)...)
+	if stack := documents.CloudFormation; stack != nil && stack.QuickCreateLink != "" {
+		notes = append(notes, fmt.Sprintf("This link creates the CloudFormation stack in the account that the browser is signed in to, which must be the role's. "+
+			"An IAM OIDC provider that exists must already list the audience %s.\n%s", target.Audience, stack.QuickCreateLink))
+	}
+	for _, note := range notes {
+		_, _ = fmt.Fprintf(stderr, "\n%s\n", note)
+	}
+	return nil
+}
+
+// identityOwner is whose tokens a setup is for.
+type identityOwner struct {
+	// namespace is what the sub names, or empty for the default one.
+	namespace string
+	// file is the DAG's file, or empty for an owner that is no DAG.
+	file string
+	// dag names the DAG in a run that is given its file, and served in a run
+	// that the server or the scheduler starts, which follow the links of the
+	// file.
+	dag, served identity.DAGRef
+}
+
+// identityOwnerOf returns the DAG that --dag names, or else the namespace or
+// the workspace that the command addresses.
+func identityOwnerOf(ctx *Context, signer *identity.Signer) (identityOwner, error) {
+	namespaceName, err := identityNamespace(ctx)
+	if err != nil {
+		return identityOwner{}, err
+	}
+	arg, err := ctx.StringParam(identityDAGFlag.name)
+	if err != nil {
+		return identityOwner{}, err
+	}
+	if arg == "" {
+		return identityOwner{namespace: namespaceName}, nil
+	}
+	dag, err := identityDAG(ctx, signer, arg)
+	if err != nil {
+		return identityOwner{}, err
+	}
+	owner := identityOwner{file: dag.SourceFile}
+	if owner.namespace, owner.dag, err = signer.DAGClaims(ctx, dag); err != nil {
+		return identityOwner{}, fmt.Errorf("the DAG %s: %w", arg, err)
+	}
+	if ctx.Command.Flags().Changed(identityWorkspaceFlag.name) && owner.namespace != namespaceName {
+		return identityOwner{}, fmt.Errorf("the DAG %s is of the workspace %s, not of the one that --%s names",
+			arg, cmp.Or(owner.namespace, secretGlobalWorkspaceName), identityWorkspaceFlag.name)
+	}
+	followed := *dag
+	if followed.SourceFile, err = filepath.EvalSymlinks(dag.SourceFile); err != nil {
+		return identityOwner{}, err
+	}
+	_, owner.served, err = signer.DAGClaims(ctx, &followed)
+	return owner, err
+}
+
+// identityDAG returns the DAG that arg names, as 'dagu start' finds it, and
+// refuses one that the addressed namespace cannot run.
+func identityDAG(ctx *Context, signer *identity.Signer, arg string) (*ir.DAG, error) {
+	if spec.IsTestFile(arg) {
+		return nil, fmt.Errorf("%s: %w", arg, spec.ErrTestFile)
+	}
+	dag, err := ctx.loadDAGArg(arg, spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.checkDAGOwner(arg, dag.SourceFile); err != nil {
+		return nil, err
+	}
+	if err := ctx.namespaceStores.CheckStart(ctx, dag.SourceFile); err != nil {
+		return nil, err
+	}
+	_, ref, err := signer.DAGClaims(ctx, dag)
+	if err != nil {
+		return nil, fmt.Errorf("the DAG %s: %w", arg, err)
+	}
+	if ref.Source != identity.DAGSourceInline {
+		dag.SourceFile = listedPath(dag.SourceFile, strings.Count(ref.Path, "/")+1)
+	}
+	return dag, nil
+}
+
+// listedPath returns path with its last n elements as their directories list
+// them. A file system that ignores case also finds the file by other
+// spellings, and a run that starts by schedule has none of those in its sub.
+func listedPath(path string, n int) string {
+	if n == 0 {
+		return path
+	}
+	dir, name := listedPath(filepath.Dir(path), n-1), filepath.Base(path)
+	// What cannot be listed keeps its spelling.
+	entries, _ := os.ReadDir(dir)
+	listed := name
+	for _, entry := range entries {
+		if entry.Name() == name {
+			return filepath.Join(dir, name)
+		}
+		if strings.EqualFold(entry.Name(), name) {
+			listed = entry.Name()
+		}
+	}
+	return filepath.Join(dir, listed)
+}
+
+// subject returns the sub of the owner's tokens of scope.
+func (o identityOwner) subject(server identity.Server, scope ir.IdentityScope) (string, error) {
+	if o.file != "" {
+		// A DAG whose path a sub cannot hold gets no token of any scope.
+		if _, err := server.Subject(ir.IdentityScopeDAG, o.namespace, o.dag); err != nil {
+			return "", err
+		}
+	}
+	if scope == ir.IdentityScopeDAG {
+		switch {
+		case o.file == "":
+			return "", errors.New("--dag is required: the scope of the identity is dag, so the sub names one DAG")
+		case o.dag != o.served:
+			return "", fmt.Errorf("%s is a symbolic link, so no one sub is that of the DAG: it is %s in a run that the scheduler or the server starts, and %s in one that is given this path. "+
+				"Put the file itself in the DAG directory, or give the identity the scope namespace", o.file, o.served, o.dag)
+		}
+	}
+	return server.Subject(scope, o.namespace, o.dag)
+}
+
+// notes returns what an admin must know of the DAGs that share the owner's sub
+// of scope.
+func (o identityOwner) notes(scope ir.IdentityScope) []string {
+	switch {
+	case o.file == "":
+		return nil
+	case scope != ir.IdentityScopeDAG:
+		return []string{fmt.Sprintf("The scope of the identity is %s, so the provider trusts every DAG of the %s, not only %s.", scope, scope, o.dag.Path)}
+	case o.dag.Source == identity.DAGSourceInline:
+		return []string{fmt.Sprintf("%s is outside the DAG directory, so its sub is that of an inline DAG. Any inline DAG of the namespace that is named %s has the same sub.", o.file, o.dag.Path)}
+	}
+	return nil
+}
+
+// identityClaims is what the tokens of an identity name.
+type identityClaims struct {
+	issuer  string
+	subject string
+	// source says who publishes the keys at the issuer, as Server.IssuerSource
+	// does.
+	source string
+	pinned bool
+	// cloudHasKeys reports whether Dagu Cloud acknowledged the keys that the
+	// server publishes now, and cloudError why the last upload failed.
+	cloudHasKeys bool
+	cloudError   string
+}
+
+// identityClaimsOf returns what the tokens for target name in the runs of
+// owner. It pins no issuer.
+func identityClaimsOf(ctx *Context, owner identityOwner, target ir.IdentityTarget) (identityClaims, error) {
+	server, err := ctx.serverStores.IdentityServer()
+	if err != nil {
+		return identityClaims{}, err
+	}
+	subject, err := owner.subject(server, target.Scope)
+	if err != nil {
+		return identityClaims{}, err
+	}
+	pinned, err := ctx.serverStores.IdentityKeyStore().Issuer(ctx)
+	if err != nil {
+		return identityClaims{}, err
+	}
+	issuer, err := server.ChooseIssuer(ctx, pinned)
+	if err != nil {
+		return identityClaims{}, err
+	}
+	claims := identityClaims{issuer: issuer, subject: subject, source: server.IssuerSource(issuer), pinned: pinned != ""}
+	if claims.source == identity.IssuerCloud {
+		if uploader := newIdentityUploader(ctx, nil); uploader != nil {
+			status := uploader.Status(ctx)
+			claims.cloudHasKeys, claims.cloudError = !status.AcknowledgedAt.IsZero(), status.Error
+		}
+	}
+	return claims, nil
+}
+
+// notes returns what can keep provider from accepting tokens with the claims.
+func (c identityClaims) notes(provider ir.IdentityProvider) []string {
+	var notes []string
+	if !c.pinned {
+		pin := c.source
+		if pin == identity.IssuerStatic {
+			pin = c.issuer
+		}
+		notes = append(notes, fmt.Sprintf("The issuer is not pinned yet: a license or public_url can still change it before the first token, and the setup would then trust the wrong one. "+
+			"To pin it, run 'dagu identity issuer set %s'.", pin))
+	}
+	if c.source == identity.IssuerCloud && !c.cloudHasKeys {
+		note := "Dagu Cloud has not acknowledged the server's keys yet"
+		if c.cloudError != "" {
+			note += ": " + c.cloudError
+		}
+		if identitySetupHoldsKeys(provider) {
+			note += fmt.Sprintf(". %s does not read them there, since the setup holds them.", identityProviderTitles[provider])
+		} else {
+			note += fmt.Sprintf(". %s refuses the server's tokens until it has. 'dagu identity show' tells when it has.", identityProviderTitles[provider])
+		}
+		notes = append(notes, note)
+	}
+	return notes
+}
+
+// identitySetupHoldsKeys reports whether the setup of provider holds the
+// server's public keys, rather than leaving the provider to read them at the
+// issuer.
+func identitySetupHoldsKeys(provider ir.IdentityProvider) bool {
+	return provider == ir.IdentityProviderGCP || provider == ir.IdentityProviderVault
+}
+
+// identitySetupKeys returns the JSON Web Key Set for the setup of provider, or
+// nil when that holds no keys. It creates the server's first key.
+func identitySetupKeys(ctx *Context, provider ir.IdentityProvider) ([]byte, error) {
+	if !identitySetupHoldsKeys(provider) {
+		return nil, nil
+	}
+	now := time.Now()
+	keys, err := identity.EnsureKeys(ctx, ctx.serverStores.IdentityKeyStore(), now)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(keys.JWKS(now))
+}
+
+// identitySettingsNote names the settings without which the tokens of a DAG
+// that names target have another sub or audience.
+func identitySettingsNote(target ir.IdentityTarget) []string {
+	defaults := target
+	defaults.Scope, defaults.Audience = "", ""
+	defaults = defaults.WithDefaults()
+	var settings []string
+	if target.Scope != defaults.Scope {
+		settings = append(settings, "scope: "+string(target.Scope))
+	}
+	// A provider without a default audience requires one in the DAG anyway.
+	if defaults.Audience != "" && target.Audience != defaults.Audience {
+		settings = append(settings, "audience: "+target.Audience)
+	}
+	if len(settings) == 0 {
+		return nil
+	}
+	return []string{fmt.Sprintf("The identity in the DAG must set %s, or its tokens do not match the setup.", strings.Join(settings, " and "))}
+}
+
+// identityFormat returns the form that --format names, or "" for all that
+// provider has.
+func identityFormat(ctx *Context, provider ir.IdentityProvider) (string, error) {
+	format, err := ctx.StringParam(identityFormatFlag.name)
+	if err != nil {
+		return "", err
+	}
+	switch format {
+	case "", identityFormTerraform, identityFormCLI:
+		return format, nil
+	case identityFormCloudFormation:
+		if provider != ir.IdentityProviderAWS {
+			return "", fmt.Errorf("--%s %s is for aws only", identityFormatFlag.name, format)
+		}
+		return format, nil
+	}
+	return "", fmt.Errorf("--%s must be %s, %s, or %s", identityFormatFlag.name,
+		identityFormTerraform, identityFormCLI, identityFormCloudFormation)
+}
+
+// identityExisting returns what the command's flags tell of what provider
+// holds. It refuses a flag of another provider.
+func identityExisting(ctx *Context, provider ir.IdentityProvider) (setup.Existing, error) {
+	for _, flags := range identityExistingFlags {
+		for _, flag := range flags {
+			if ctx.Command.Flags().Changed(flag.name) && !slices.Contains(identityExistingFlags[provider], flag) {
+				return setup.Existing{}, fmt.Errorf("--%s is not for %s", flag.name, provider)
+			}
+		}
+	}
+	// The command of one provider lacks the flags of the others.
+	value := func(flag commandLineFlag) string {
+		if given := ctx.Command.Flags().Lookup(flag.name); given != nil {
+			return given.Value.String()
+		}
+		return ""
+	}
+	existing := setup.Existing{
+		Provider: value(identityProviderExistsFlag) == "true",
+		Pool:     value(identityPoolExistsFlag) == "true",
+	}
+	managed := setup.AzureManagedIdentity{ResourceGroup: value(identityResourceGroupFlag), Name: value(identityManagedIdentityFlag)}
+	if (managed.Name == "") != (managed.ResourceGroup == "") {
+		return setup.Existing{}, fmt.Errorf("--%s and --%s are given together", identityManagedIdentityFlag.name, identityResourceGroupFlag.name)
+	}
+	if managed.Name != "" {
+		existing.ManagedIdentity = &managed
+	}
+	return existing, nil
+}
+
+// identityExistingNotes returns which flags to pass when provider already
+// holds a part of what the setup creates.
+func identityExistingNotes(provider ir.IdentityProvider, existing setup.Existing) []string {
+	switch {
+	case provider == ir.IdentityProviderAWS && !existing.Provider:
+		return []string{"The setup creates the IAM OIDC provider of the issuer. If an earlier setup of this server did, pass --provider-exists."}
+	case provider == ir.IdentityProviderGCP && !existing.Provider && !existing.Pool:
+		return []string{"The setup creates the pool and its provider. If the pool exists, pass --pool-exists. If an earlier setup of this server created the provider, pass --provider-exists."}
+	case provider == ir.IdentityProviderGCP && !existing.Provider:
+		return []string{"The setup creates the provider in the pool. If an earlier setup of this server did, pass --provider-exists."}
+	case provider == ir.IdentityProviderAzure && existing.ManagedIdentity == nil:
+		return []string{"The setup is for the client ID of an application. For that of a managed identity, pass --managed-identity and --resource-group."}
+	case provider == ir.IdentityProviderVault && !existing.Provider:
+		return []string{"The setup enables the auth method. If an earlier setup of this server did, pass --provider-exists."}
+	}
+	return nil
+}
+
+func printIdentityClaims(out io.Writer, claims identityClaims, target ir.IdentityTarget) {
+	pin := "not pinned"
+	if claims.pinned {
+		pin = "pinned"
+	}
+	rows := []labeledValue{
+		{"Issuer", fmt.Sprintf("%s (%s, %s)", claims.issuer, issuerSourceText(new(api.IdentityIssuerSource(claims.source))), pin)},
+		{"Subject", claims.subject},
+		{"Audience", target.Audience},
+	}
+	if target.Vault != nil {
+		// The Vault CLI sends the admin's token to VAULT_ADDR, so the admin
+		// compares the two.
+		rows = append(rows, labeledValue{"Vault address", target.Vault.Address})
+	}
+	printLabeled(out, "", rows)
+	_, _ = fmt.Fprintln(out)
+}
+
+// printIdentitySetup prints the form of documents that format names, or every
+// form under its own heading.
+func printIdentitySetup(out io.Writer, documents *setup.Setup, format string) {
+	type form struct{ format, title, text string }
+	forms := []form{
+		{identityFormTerraform, "Terraform", documents.Terraform},
+		{identityFormCLI, "CLI", documents.CLI},
+	}
+	if stack := documents.CloudFormation; stack != nil {
+		forms = append(forms, form{identityFormCloudFormation, "CloudFormation", cloudFormationScript(stack)})
+	}
+	for i, form := range forms {
+		switch {
+		case format == form.format:
+			_, _ = fmt.Fprintln(out, strings.TrimSuffix(form.text, "\n"))
+		case format == "":
+			if i > 0 {
+				_, _ = fmt.Fprintln(out)
+			}
+			_, _ = fmt.Fprintf(out, "==> %s (--format %s)\n\n%s\n", form.title, form.format, strings.TrimSuffix(form.text, "\n"))
+		}
+	}
+}
+
+// cloudFormationScript returns a shell script that saves the template of stack
+// where the script of stack reads it, and then runs that one.
+func cloudFormationScript(stack *setup.CloudFormation) string {
+	const end = "DAGU_TEMPLATE"
+	return fmt.Sprintf("cat > %s <<'%s'\n%s\n%s\n%s", setup.TemplateFile, end, strings.TrimSuffix(stack.Template, "\n"), end, stack.CLI)
+}

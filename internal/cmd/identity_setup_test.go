@@ -1,0 +1,326 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package cmd
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/cloudconn"
+	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
+)
+
+const (
+	testPoolProvider = "projects/123456789/locations/global/workloadIdentityPools/dagu/providers/osaka"
+	testTenantID     = "11111111-2222-4333-8444-555555555555"
+	testClientID     = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+
+	// awsIdentityDAG is a DAG whose step call has the identity of awsSetup.
+	awsIdentityDAG = "steps:\n  - id: call\n    identity: {aws: " + testRoleARN + "}\n    run: echo ok\n"
+)
+
+// awsSetup returns the arguments of the setup of testRoleARN.
+func awsSetup(args ...string) []string {
+	return append([]string{"aws", "--role-arn", testRoleARN}, args...)
+}
+
+func (h namespacesHome) setUpIdentity(t *testing.T, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	return h.runDagu(t, []*cobra.Command{Identity()}, append([]string{"identity", "setup"}, args...)...)
+}
+
+// The setup names the issuer and the sub that the tokens of the DAG's runs
+// carry, wherever the DAG's file lies, and pins no issuer.
+func TestIdentitySetupMatchesToken(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		namespace string
+		file      string // Relative to the DAG directory.
+		yaml      string
+		dag       string // As --dag gets it, or empty for the file's path.
+		subject   string
+	}{
+		"Name":             {"", "etl/daily.yaml", awsIdentityDAG, "etl/daily", ":namespace:default:dag:etl/daily"},
+		"Path":             {"", "etl/daily.yaml", awsIdentityDAG, "", ":namespace:default:dag:etl/daily"},
+		"YmlExtension":     {"", "weekly.yml", awsIdentityDAG, "weekly.yml", ":namespace:default:dag:weekly.yml"},
+		"Workspace":        {"", "daily.yaml", "labels: [workspace=ops]\n" + awsIdentityDAG, "daily", ":namespace:ops:dag:daily"},
+		"Library":          {"", "library/shared.yaml", awsIdentityDAG, "", ":namespace:default:library:shared"},
+		"Inline":           {"", "../elsewhere/daily.yaml", awsIdentityDAG, "", ":namespace:default:inline:daily"},
+		"Namespace":        {"weather", "namespaces/weather/etl/daily.yaml", awsIdentityDAG, "etl/daily", ":namespace:weather:dag:etl/daily"},
+		"NamespaceLibrary": {"weather", "library/shared.yaml", awsIdentityDAG, "", ":namespace:weather:library:shared"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newIdentityHome(t, tt.namespace != "")
+			path := h.write(t, tt.file, tt.yaml)
+			if tt.dag == "" {
+				tt.dag = path
+			}
+			args := awsSetup("--dag", tt.dag)
+			if tt.namespace != "" {
+				args = append(args, "--namespace", tt.namespace)
+			}
+			stdout, stderr, err := h.setUpIdentity(t, args...)
+			require.NoError(t, err)
+			assert.NoFileExists(t, filepath.Join(h.home, "data", "identity", "issuer"))
+			assert.Contains(t, stderr, "The issuer is not pinned yet")
+
+			ctx, err := NewContext(h.command(t, "start", tt.namespace), nil)
+			require.NoError(t, err)
+			dag, err := ctx.loadDAGArg(tt.dag)
+			require.NoError(t, err)
+			run := identity.Run{DAG: dag, ID: "run", AttemptID: "attempt"}
+			token, err := ctx.namespaceStores.IdentitySigner().Source(run).Token(ctx, identity.TokenRequest{Provider: "aws", Step: "call"})
+			require.NoError(t, err)
+			require.True(t, strings.HasSuffix(token.Subject, tt.subject), token.Subject)
+			assert.Regexp(t, `Issuer: +`+token.Issuer+` \(`, stderr)
+			assert.Regexp(t, `Subject: +`+token.Subject+`\n`, stderr)
+			assert.Regexp(t, `Audience: +`+token.Audience+`\n`, stderr)
+			// Once in each form.
+			assert.Equal(t, 3, strings.Count(stdout, token.Subject+`"`))
+		})
+	}
+}
+
+// Without a DAG, and at a scope that names none, the sub is that of the
+// namespace, of the workspace, or of the server.
+func TestIdentitySetupScope(t *testing.T) {
+	t.Parallel()
+	azure := []string{"azure", "--tenant-id", testTenantID, "--client-id", testClientID}
+	for name, tt := range map[string]struct {
+		namespace string
+		args      []string
+		subject   string
+		note      string
+	}{
+		"Workspace":        {"", awsSetup("--scope=namespace", "--workspace=ops"), ":namespace:ops", "The identity in the DAG must set scope: namespace, or"},
+		"DefaultNamespace": {"", awsSetup("--scope=namespace", "--audience=dagu"), ":namespace:default", "must set scope: namespace and audience: dagu, or"},
+		"Namespace":        {"weather", awsSetup("--scope=namespace", "--namespace=weather"), ":namespace:weather", "scope: namespace"},
+		"Server":           {"", awsSetup("--scope=server", "--dag=daily"), "", "trusts every DAG of the server, not only daily"},
+		"AzureDefault":     {"", append(azure, "--dag=daily"), ":namespace:ops", "trusts every DAG of the namespace, not only daily"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newIdentityHome(t, tt.namespace != "")
+			h.write(t, "daily.yaml", "labels: [workspace=ops]\n"+awsIdentityDAG)
+			stdout, stderr, err := h.setUpIdentity(t, tt.args...)
+			require.NoError(t, err)
+			assert.Regexp(t, `Subject: +server:[0-9a-f-]{36}`+tt.subject+`\n`, stderr)
+			assert.Regexp(t, `server:[0-9a-f-]{36}`+tt.subject+`"`, stdout)
+			assert.Contains(t, stderr, tt.note)
+		})
+	}
+}
+
+// A command that would print a sub that no token carries, or the wrong
+// provider's setup, prints nothing.
+func TestIdentitySetupRefusals(t *testing.T) {
+	t.Parallel()
+	google := []string{"gcp", "--pool-provider", testPoolProvider}
+	longDir := strings.Repeat("x", 80)
+	for name, tt := range map[string]struct {
+		namespace string
+		args      []string
+		err       string
+	}{
+		"NoProvider":            {"", nil, "name a provider"},
+		"UnknownProvider":       {"", []string{"oidc"}, `unknown command "oidc"`},
+		"NoDAG":                 {"", awsSetup(), "--dag is required"},
+		"MissingDAG":            {"", awsSetup("--dag=nosuch"), "nosuch"},
+		"TestFile":              {"", awsSetup("--dag=daily.test.yaml"), "a test file is not a DAG"},
+		"OtherWorkspace":        {"", awsSetup("--dag=daily", "--workspace=dev"), "the DAG daily is of the workspace global"},
+		"OtherNamespace":        {"weather", awsSetup("--dag=../intraday/hourly", "--namespace=weather"), "belongs to namespace intraday"},
+		"LongGoogleSubject":     {"", append(google, "--dag="+longDir+"/daily"), "more than the 127"},
+		"UnknownForm":           {"", awsSetup("--dag=daily", "--format=json"), "--format must be terraform, cli, or cloudformation"},
+		"CloudFormationForGCP":  {"", append(google, "--dag=daily", "--format=cloudformation"), "--format cloudformation is for aws only"},
+		"HalfOfManagedIdentity": {"", []string{"azure", "--tenant-id", testTenantID, "--client-id", testClientID, "--managed-identity=loader"}, "--managed-identity and --resource-group are given together"},
+		"InvalidSetting":        {"", []string{"aws", "--role-arn=dagu", "--dag=daily"}, "--role-arn"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newIdentityHome(t, tt.namespace != "")
+			h.file(t, "daily.yaml")
+			h.file(t, longDir+"/daily.yaml")
+			h.file(t, "namespaces/intraday/hourly.yaml")
+			stdout, _, err := h.setUpIdentity(t, tt.args...)
+			require.ErrorContains(t, err, tt.err)
+			assert.Empty(t, stdout)
+		})
+	}
+}
+
+// The server follows the link of a DAG's file and 'dagu start <path>' does not,
+// so the two give the DAG two subs, and no setup for one DAG holds for both.
+func TestIdentitySetupLinkedFile(t *testing.T) {
+	t.Parallel()
+	h := newIdentityHome(t, false)
+	link := filepath.Join(h.dags, "daily.yaml")
+	if err := os.Symlink(h.file(t, "releases/7/daily.yaml"), link); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	stdout, _, err := h.setUpIdentity(t, awsSetup("--dag=daily")...)
+	require.ErrorContains(t, err, "is a symbolic link")
+	require.ErrorContains(t, err, "dag:releases/7/daily in a run that the scheduler")
+	assert.Empty(t, stdout)
+
+	_, stderr, err := h.setUpIdentity(t, awsSetup("--dag=daily", "--scope=namespace")...)
+	require.NoError(t, err)
+	assert.Regexp(t, `Subject: +server:[0-9a-f-]{36}:namespace:default\n`, stderr)
+}
+
+// A scheduled run names the DAG as its directory lists the file, however the
+// admin writes it.
+func TestIdentitySetupIgnoredCase(t *testing.T) {
+	t.Parallel()
+	h := newIdentityHome(t, false)
+	path := h.file(t, "etl/daily.yaml")
+	if !fileutil.IsCaseInsensitiveFS(path) {
+		t.Skip("the file system tells etl/daily from ETL/Daily")
+	}
+	_, stderr, err := h.setUpIdentity(t, awsSetup("--dag=ETL/Daily")...)
+	require.NoError(t, err)
+	assert.Regexp(t, `Subject: .*:dag:etl/daily\n`, stderr)
+}
+
+func TestIdentitySetupForms(t *testing.T) {
+	t.Parallel()
+	h := newIdentityHome(t, false)
+	h.file(t, "daily.yaml")
+	forms := map[string]string{}
+	for _, format := range []string{identityFormTerraform, identityFormCLI, identityFormCloudFormation} {
+		stdout, _, err := h.setUpIdentity(t, awsSetup("--dag=daily", "--format", format)...)
+		require.NoError(t, err)
+		forms[format] = stdout
+	}
+	assert.Contains(t, forms[identityFormTerraform], `resource "aws_iam_role"`)
+	assert.Contains(t, forms[identityFormCLI], "aws iam create-role")
+
+	every, _, err := h.setUpIdentity(t, awsSetup("--dag=daily")...)
+	require.NoError(t, err)
+	assert.Equal(t, "==> Terraform (--format terraform)\n\n"+forms[identityFormTerraform]+
+		"\n==> CLI (--format cli)\n\n"+forms[identityFormCLI]+
+		"\n==> CloudFormation (--format cloudformation)\n\n"+forms[identityFormCloudFormation], every)
+
+	vault, _, err := h.setUpIdentity(t, "vault", "--address=https://vault.example.com", "--role=etl", "--audience=vault", "--dag=daily")
+	require.NoError(t, err)
+	assert.NotContains(t, vault, "CloudFormation")
+}
+
+// The CloudFormation form is one script: it saves the template that its stack
+// is made from.
+func TestIdentitySetupCloudFormationRuns(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	h := newIdentityHome(t, false)
+	h.file(t, "daily.yaml")
+	script, _, err := h.setUpIdentity(t, awsSetup("--dag=daily", "--format=cloudformation")...)
+	require.NoError(t, err)
+
+	bin, work := t.TempDir(), t.TempDir()
+	aws := "#!/bin/sh\ncase $1 in sts) echo 111122223333 ;; *) echo \"$1 $2\" >> calls ;; esac\n"
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "aws"), []byte(aws), 0o700)) //nolint:gosec // It must be executable.
+	command := exec.Command("sh")
+	command.Dir, command.Stdin = work, strings.NewReader(script)
+	command.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	output, err := command.CombinedOutput()
+	require.NoError(t, err, string(output))
+	calls, err := os.ReadFile(filepath.Join(work, "calls"))
+	require.NoError(t, err)
+	assert.Equal(t, "cloudformation create-stack\ncloudformation wait\n", string(calls))
+	template, err := os.ReadFile(filepath.Join(work, "dagu-identity-aws.yaml"))
+	require.NoError(t, err)
+	assert.Contains(t, string(template), "\nAWSTemplateFormatVersion: ")
+	assert.True(t, strings.HasSuffix(string(template), "Fn::GetAtt: [Role, Arn]\n"))
+}
+
+// The setup of Google Cloud and Vault holds the server's public keys, and no
+// private one. That of the others creates no key.
+func TestIdentitySetupKeys(t *testing.T) {
+	t.Parallel()
+	h := newIdentityHome(t, false)
+	h.file(t, "daily.yaml")
+	keys := filepath.Join(h.home, "data", "identity", "keys.json")
+	_, _, err := h.setUpIdentity(t, awsSetup("--dag=daily")...)
+	require.NoError(t, err)
+	assert.NoFileExists(t, keys)
+
+	google, stderr, err := h.setUpIdentity(t, "gcp", "--pool-provider", testPoolProvider, "--dag=daily", "--pool-exists")
+	require.NoError(t, err)
+	assert.FileExists(t, keys)
+	assert.NotContains(t, google, `resource "google_iam_workload_identity_pool" `)
+	assert.Contains(t, stderr, "pass --provider-exists")
+	vault, stderr, err := h.setUpIdentity(t, "vault", "--address=https://vault.example.com", "--role=etl", "--audience=vault", "--dag=daily")
+	require.NoError(t, err)
+	assert.Regexp(t, `Vault address: +https://vault\.example\.com\n`, stderr)
+
+	ctx, err := NewContext(h.command(t, "start", ""), nil)
+	require.NoError(t, err)
+	set, err := ctx.serverStores.IdentityKeyStore().Keys(ctx)
+	require.NoError(t, err)
+	jwks := set.JWKS(time.Now())
+	require.Len(t, jwks.Keys, 1)
+	assert.Contains(t, google, jwks.Keys[0].Modulus)
+	assert.Contains(t, vault, "BEGIN PUBLIC KEY")
+	assert.NotContains(t, google+vault, "PRIVATE")
+}
+
+// takingCloud is a Dagu Cloud that serves the keys it is sent.
+type takingCloud struct{ issuer string }
+
+func (takingCloud) LicenseID() string { return "" }
+
+func (c takingCloud) PublishIdentityKeys(_ context.Context, keys identity.JWKS) (cloudconn.IdentityIssuer, error) {
+	return cloudconn.IdentityIssuer{Issuer: c.issuer, JWKS: keys}, nil
+}
+
+// Until Dagu Cloud acknowledged the keys, a provider that reads them there
+// refuses the server's tokens.
+func TestIdentitySetupCloudKeys(t *testing.T) {
+	t.Parallel()
+	h := newNamespacesHome(t, false)
+	h.configure(t, "experimental_workload_identity: true\n")
+	h.file(t, "daily.yaml")
+	ctx, err := NewContext(h.command(t, "start", ""), nil)
+	require.NoError(t, err)
+	server, err := ctx.serverStores.IdentityServer()
+	require.NoError(t, err)
+	issuer, err := server.IssuerURL(identity.IssuerCloud)
+	require.NoError(t, err)
+	keys := ctx.serverStores.IdentityKeyStore()
+	_, err = keys.PinIssuer(ctx, issuer)
+	require.NoError(t, err)
+
+	const missing = "Dagu Cloud has not acknowledged the server's keys yet"
+	_, stderr, err := h.setUpIdentity(t, awsSetup("--dag=daily")...)
+	require.NoError(t, err)
+	assert.Contains(t, stderr, issuer+" (published by Dagu Cloud, pinned)")
+	assert.Contains(t, stderr, missing+". AWS refuses the server's tokens until it has.")
+	assert.NotContains(t, stderr, "not pinned")
+	_, stderr, err = h.setUpIdentity(t, "gcp", "--pool-provider", testPoolProvider, "--dag=daily")
+	require.NoError(t, err)
+	assert.Contains(t, stderr, missing+". Google Cloud does not read them there")
+
+	require.NoError(t, cloudidentity.New(cloudidentity.Config{
+		Keys: keys, Issuer: issuer, Cloud: takingCloud{issuer},
+		State: filemonitor.NewStateStore(identityKeysStateFile(ctx.Config)),
+	}).Upload(ctx))
+	_, stderr, err = h.setUpIdentity(t, awsSetup("--dag=daily")...)
+	require.NoError(t, err)
+	assert.NotContains(t, stderr, missing)
+}
