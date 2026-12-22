@@ -54,8 +54,8 @@ the agent wrote gives the agent its authority.
    by name, and nothing else.
 3. **Copy, never share.** Files cross the boundary as copies, at the start
    and at the end.
-4. **Dagu performs the privileged effects.** They are DAGs, so they have
-   typed params, approvals, logs, and retries.
+4. **Dagu performs the privileged effects**, outside the guest, from
+   definitions that the guest cannot change.
 5. **Fail closed.** Dagu never runs a sandboxed DAG with less isolation than
    the DAG asks for.
 
@@ -83,15 +83,17 @@ the agent wrote gives the agent its authority.
 For `isolation: vm`:
 
 - **G1.** All code that the run executes, Dagu's runner and lifecycle
-  handlers included, runs in a VM with its own kernel, used by no other run.
-- **G2.** The guest holds no secret that Dagu manages: no step secret, model
-  key, MCP credential, or worker certificate.
-- **G3.** The guest has no network device. Every byte that leaves it passes
-  the supervisor on the host.
+  handlers included, runs in a VM with its own kernel. Only the run and the
+  child runs that it runs in the same guest use that VM.
+- **G2.** Dagu gives the guest no secret that it manages: no step or profile
+  secret, model key, MCP credential, or worker certificate.
+- **G3.** The guest has no network device. Every byte that leaves it goes
+  through the host, which limits the size of each output.
 - **G4.** The guest sees no host file except copies of those that the DAG
   lists.
-- **G5.** The supervisor knows which run is calling from the channel, not
-  from what the guest says.
+- **G5.** The supervisor knows which sandbox is calling from the channel, and
+  what it may do from the trusted definition. Neither comes from what the
+  guest says.
 - **G6.** The host reads a file from the guest only as a copy that the guest
   can no longer change, and never executes it.
 - **G7.** A run records its isolation, its image digest, and what it was
@@ -100,7 +102,9 @@ For `isolation: vm`:
 ## Example
 
 ```yaml
-name: fix-and-pr
+# fix-and-pr.yaml
+type: chain
+worker_selector: local        # the folder repo must survive the approval
 params:
   - ISSUE: "123"
 secrets:
@@ -108,9 +112,11 @@ secrets:
     ref: github-token
 
 steps:
-  - id: clone
+  - id: fetch
     secrets: [GH_TOKEN]
-    run: gh repo clone acme/shop repo
+    run: |
+      gh repo clone acme/shop repo
+      gh issue view "$ISSUE" --repo acme/shop --json title,body > issue.json
 
   - id: fix
     action: dag.run
@@ -122,12 +128,12 @@ steps:
     action: human.task
     with:
       prompt: Review the patch.
-      artifacts: [sandbox/fix/fix.patch]
+      artifacts: ["${steps.fix.outputs.files}/fix.patch"]
 
   - id: pr
     secrets: [GH_TOKEN]
     env:
-      - PATCH: ${steps.fix.outputs.files}/fix.patch
+      - PATCH: ${DAG_RUN_ARTIFACTS_DIR}/${steps.fix.outputs.files}/fix.patch
     run: |
       cd repo
       git switch -c "fix-${ISSUE}"
@@ -137,11 +143,12 @@ steps:
       gh pr create --fill
 ---
 name: fix-in-box
+type: chain
 params:
   - ISSUE: ""
 sandbox:
   image: node:22
-  copy_in: [repo]
+  copy_in: [repo, issue.json]
   copy_out: [fix.patch]
   network: [registry.npmjs.org]
 
@@ -152,9 +159,9 @@ steps:
       provider: claude
       connection: anthropic-main
       model: claude-sonnet-5-5
-      prompt: Fix issue ${ISSUE} in the folder repo.
+      prompt: Fix the issue in issue.json in the folder repo.
       tools:
-        builtin: { read: true, search: true, edit: true, write: true, shell: true }
+        builtin: { read: true, search: true, edit: true, write: true }
 
   - id: test
     run: cd repo && npm ci && npm test
@@ -170,7 +177,8 @@ steps:
   `npm test` runs can push or read one.
 - `pr` runs on the host with the token. It applies the patch to its own
   clone and runs none of the patched code.
-- The patch can still be wrong or hostile. The person at `approve` decides.
+- The patch can still be wrong or hostile. The person at `approve` decides,
+  and `pr` reads the same file that the person saw.
 
 A DAG with no privileged work needs no second document. It sets `sandbox` on
 itself.
@@ -219,13 +227,32 @@ on a step. An empty `sandbox` is an error, because `image` is required.
 ### What runs in the guest
 
 Everything that the DAG runs, runs in the guest: steps, preconditions,
-`params[].eval`, and lifecycle handlers. Dagu's runner is in the guest too.
-If the runner stayed on the host, an `http` or `sql` step would make requests
-from the host with inputs that the agent can shape.
+`params[].eval`, command substitution, `dotenv` files, and lifecycle
+handlers. Dagu's runner is in the guest too. If the runner stayed on the
+host, an `http` or `sql` step would make requests from the host with inputs
+that the agent can shape.
 
 The host does what must happen before a guest exists or must hold against
 it: it loads and validates the DAG, admits and queues the run, enforces its
 timeout and stop, stores what the guest reports, and sends notifications.
+On every path that starts or retries a sandboxed run, the host evaluates
+nothing that runs a command or reads the host's environment. A field that
+the host needs, such as `queue`, `worker_selector`, the working directory, or
+`copy_in`, must resolve without that, or validation fails.
+
+The guest receives only this:
+
+- the definitions of the DAG and of the DAGs that it runs in the same guest,
+  without the fields that only Dagu reads, such as `smtp` and
+  `registry_auths`
+- the params, and the item of a `parallel` call only as a param
+- the files of `copy_in`, and the skills that the DAG names
+- run metadata, such as the run's ID and its attempt
+
+The host checks all of it, except the contents of files, for the secret
+values of the run and of its parents (Spec 103). The values that it masks,
+the secrets of runtime profiles, and its environment never enter the guest.
+It masks what comes back.
 
 A sandboxed DAG that needs the host fails validation:
 
@@ -234,11 +261,10 @@ A sandboxed DAG that needs the host fails validation:
   target
 - `state.*` steps, because state outlives the run and would carry the
   agent's data into a later one
+- `dag.enqueue`, because the queued run outlives the guest
 - a connection used for anything other than a model or `mcp_servers`
-- a queue or a worker selector that needs `params[].eval`
-
-Fields of the base config that only Dagu reads, such as `smtp` and
-`registry_auths`, stay on the host. So does the host's environment.
+- an entry of `mcp_servers` with a `url`, because the host would then call an
+  address that the guest chose. An entry names a connection.
 
 An `agent.run` step keeps its rules (Spec 091). The sandbox limits what a
 granted tool can reach.
@@ -250,29 +276,45 @@ sandboxed child run. The child gets the params and nothing else of its
 caller. `pass_env` is an error on that step, and the child does not see the
 environment of its parent, as an in-process child does today (Spec 006).
 
-Inside the guest, a `dag.run` step or a DAG tool of an agent has two cases:
+Inside the guest, a `dag.run` step has two cases:
 
-- **The DAG is in `sandbox.dags`.** It runs outside the guest, under its own
-  definition, as a child of the sandboxed run. It can have secrets, an
-  approval, or a sandbox of its own.
-- **Any other DAG** runs in the same guest, with the same limits. If its
-  definition has `secrets` or `sandbox`, the call is an error that names
-  `sandbox.dags`.
+- **The DAG is in `sandbox.dags`.** It runs outside the guest, as a child of
+  the sandboxed run, and can have secrets. The host resolves its definition.
+- **Any other DAG** runs in the same guest, with the same limits. The host
+  sends its definition before the guest starts, so its name must be in the
+  DAG as plain text. If it has `secrets` or `sandbox`, or its name is known
+  only at run time, the run fails before the guest starts. It cannot add a
+  grant.
 
 So a call never adds authority unless the author granted it by name.
-
-A granted call carries params only. The host checks them against the params
-that the called DAG declares, and returns its status and outputs to the
-guest. The called DAG must treat the params as the agent's words.
 
 ```yaml
 sandbox:
   image: node:22
-  dags: [request-deploy]   # this DAG asks a person, then deploys
+  dags: [lookup-order]   # holds a database password that the agent never sees
 ```
 
-This is how an agent gets a privileged effect without a privilege. The
-effect is a DAG run, with its own approval, log, and record.
+A granted call carries params only. The host checks them against the params
+that the called DAG declares. The guest can read the outcome and the declared
+outputs, masked, and cancel the call, for the runs that it started and no
+others.
+
+A granted DAG ends within the call. It cannot wait for a person, and neither
+it nor a DAG that it calls can be sandboxed, since the caller would hold its
+slot while it waits for another. An agent can also have a granted DAG as a
+tool, under the rules that Spec 091 has for tool DAGs.
+
+An effect that needs a person's approval goes after the sandboxed run, as in
+the example: the run ends with a request as its output, a person approves it,
+and a step of the trusted DAG performs it.
+
+**A grant belongs to the whole guest.** Every process in the guest can use
+every model, MCP tool, and DAG that the run was granted, at any time, because
+the agent can take over the guest's runner. The supervisor therefore reads
+the grants from the trusted definition and enforces them itself: the allowed
+tools, the inputs that the author fixed, the pinned tool definitions, and the
+limits on calls. It never asks the guest which step is running. A sandboxed
+DAG that lists a tool for one step has given it to all of its steps.
 
 ### Files
 
@@ -282,6 +324,10 @@ path in the guest's working directory. A path that leaves the working
 directory is an error. A symbolic link is copied as a link and never
 followed. Nothing is copied by default, so a script, a prompt file, or a
 `.env` file next to the DAG reaches the guest only when it is listed.
+
+Each listed folder is copied whole, hidden folders such as `.git` included.
+This differs from a workspace bundle, which leaves out `.git` and refuses
+links.
 
 **Out.** When the last step or handler ends, the guest sends the files of
 `copy_out`, relative to its working directory. The host then stops the VM and
@@ -294,20 +340,30 @@ keeps the copies. The guest can send any bytes, so the host:
 - never mounts the guest's disk, since a crafted disk can attack the host's
   file system code
 
-The files become artifacts of the root DAG-run, in `sandbox/<step id>/`, or
-in `sandbox/` for a run with no caller. A `parallel` call adds a folder for
-each child, named by its run ID. The calling step publishes the folder as the
-output `files`. A `human.task` step can show them, as in the example.
+The files become artifacts of the calling run, or of the run itself if it has
+no caller, in a new folder for each attempt that nothing else writes to. A
+DAG that calls one with `copy_out` stores artifacts, as if it had an
+`artifact.*` step.
+
+The calling step publishes the folder as the output `files`, relative to the
+artifact directory. So `human.task` can show a file, and a command can read
+the same one below `DAG_RUN_ARTIFACTS_DIR`. The files are there for every
+later attempt of the calling run, on a worker too. Each child of a `parallel`
+call has its own `files` in its outputs. A sandboxed DAG cannot declare an
+output named `files`.
 
 A listed path that does not exist fails a run that otherwise succeeded. After
 a failed run, the host keeps the files that exist. Files that steps write to
-their artifact directory leave the guest as artifacts, under the same checks.
+their artifact directory become artifacts of the sandboxed run, under the same
+checks.
 
 ### Values from the guest
 
 Status, logs, outputs, and file contents come from the guest, so an agent can
-choose them. The host stores them under the calling run only, applies the
-usual size limits, and never evaluates them.
+choose them. The host accepts only what a guest can own: the state, times,
+and errors of steps, their outputs, and log text. It sets everything else
+itself, such as paths, run IDs, parents, grants, and the audit record. A
+notification can therefore not attach a host file that the guest names.
 
 A step output that is written into a script becomes part of the script
 (Spec 007). A trusted step passes a value of a sandboxed run through `env` and
@@ -316,18 +372,21 @@ Dagu does not restrict it. The author decides.
 
 ### Approvals
 
-`human.task`, `approval`, and chat steps work in a sandboxed run. They let a
-person guide the work. They protect nothing outside the guest, because the
-guest's runner acts on the answer. An approval that guards an effect belongs
-in the DAG that performs the effect, outside the guest.
+`human.task`, `approval`, `chat`, and `ask_user` work in a sandboxed run, with
+their own rules for child runs. Today `human.task` works only in a root run.
+They let a person guide the work. They protect nothing outside the guest,
+because the guest's runner acts on the answer. An approval that guards an
+effect belongs in the trusted DAG that performs the effect.
 
 While a run waits, no VM runs. The guest flushes its disk, the host stops the
-VM, and the disk stays in the run's directory. The run resumes in a new VM on
-that disk. Processes do not survive a wait, as they do not today.
+VM, and the disk and the image stay on that host. The run resumes in a new VM
+on that disk, so it resumes on the same host, whatever Specs 031 and 114 say
+of other runs. Processes do not survive a wait, as they do not today.
 
-A conversation ([RFC 040](040-agent-conversations.md)) of a sandboxed run
-belongs to that run. Steps outside the guest cannot continue it, and it
-cannot continue theirs.
+A sandbox is a boundary for conversations too
+([RFC 040](040-agent-conversations.md)). A conversation named `main` in a
+sandboxed run is not the `main` of its root run or of another sandbox, even
+though child runs share names otherwise.
 
 ### Network
 
@@ -336,18 +395,24 @@ carries each connection to the supervisor over vsock.
 
 `network` lists hosts, each with an optional port. The default port is 443.
 The supervisor accepts `CONNECT` requests, resolves the name on the host, and
-connects. The rules for exact and wildcard entries are those of Spec 105. In
-addition, loopback and link-local addresses of the host are always refused,
-which covers Dagu's own API and cloud metadata.
+connects. The rules for exact and wildcard entries are those of Spec 105.
+
+Some addresses are refused whatever the list says: loopback, link-local, and
+unspecified addresses, every address of the host itself, and the metadata
+addresses of clouds. The supervisor checks the address that it dials, each
+time. This keeps the guest from Dagu's own API.
 
 - Steps get `HTTPS_PROXY`. A program that ignores it cannot connect.
-- There is no DNS, UDP, or plain HTTP.
+- The guest cannot send DNS, UDP, or plain HTTP requests of its own.
 - Each allowed and refused destination is logged on the run.
 
+The list limits the address that the guest connects to, not what it sends.
+Through a tunnel, a guest can reach another site that the same servers host.
+
 Model and MCP calls do not need `network`. They go to the gateways of
-Specs 094 and 095, which hold the keys and check the connections that the
-DAG names. A step in a sandbox needs a model connection. A CLI's own sign-in
-would put its token in the guest, and is not supported.
+Specs 094 and 095, which hold the keys. A step that uses a model needs a model
+connection. A CLI's own sign-in would put its token in the guest, and is not
+supported.
 
 ### The channel
 
@@ -358,7 +423,7 @@ VM's channel. It serves:
 - status, logs, artifacts, and conversation turns of this run
 - model and MCP requests of the connections that the DAG names
 - skill files that the DAG names
-- granted DAG calls, their status, and their cancellation
+- granted DAG calls, and the outcome and cancellation of the runs they started
 
 It refuses every other call. On a worker, the supervisor passes these calls
 to the coordinator with the worker's credentials, which the guest never sees.
@@ -375,11 +440,13 @@ has its own kernel. To leave it, an attacker must break the hypervisor.
 
 Each guest runs Linux of the host's CPU architecture, so one DAG works on
 both. The VM has disks and vsock, and no other device that Dagu can leave
-out.
+out. Output on a device that the guest can still reach, such as Firecracker's
+serial console, is discarded.
 
-On Linux, the Firecracker process is confined too: its own user, mount, PID,
-and network namespaces, and its seccomp filter. This needs no root where the
-host allows unprivileged user namespaces. A cloud VM works only if the
+The supervisor reads what the guest sends, so it is part of the boundary, as
+the VM process is. On Linux, the Firecracker process is confined too: its own
+user, mount, PID, and network namespaces, and its seccomp filter. This needs
+no root where the host allows unprivileged user namespaces. A cloud VM works only if the
 provider offers nested virtualization.
 
 **`isolation: container`** is for hosts that cannot run VMs. The author must
@@ -394,12 +461,16 @@ first step, and names the reason and the fix. It never uses a weaker one.
 ### Image
 
 The host pulls the image from its registry, without a container daemon, and
-turns its layers into a read-only disk. It is kept by digest and shared by
-the runs that use it. Each run writes to a disk of its own.
+turns its layers into a read-only disk. It takes the Linux image of the
+host's CPU architecture, and the run fails if the reference has none. The
+run keeps that digest until it ends, also across a wait, even if the tag
+moves. Runs of one digest share its disk, and each writes to a disk of its
+own.
 
 Steps get the image's environment, such as `PATH`, and run as the image's
-user. The entrypoint is ignored. `registry_auths` gives the login for a
-private registry, and stays on the host.
+user. With `isolation: container`, an image whose user is root runs as a
+non-root user instead. The entrypoint is ignored. `registry_auths` gives the
+login for a private registry, and stays on the host.
 
 Dagu adds a second read-only disk with its init, its runner, and, for an
 `agent.run` step, the agent's CLI:
@@ -427,7 +498,7 @@ sandbox:
 ```
 
 A DAG that asks for more fails, with the key and the limit. Dagu does not
-lower a value silently. A run past `max_running` waits for a slot.
+lower a value silently. `deny_network` wins over the DAG's list. A run past `max_running` waits for a slot.
 
 An agent that could edit DAGs could remove `sandbox` from one. A guest cannot
 write a DAG, so this needs a granted DAG or an MCP server that can.
@@ -439,8 +510,8 @@ execution mode. The worker's supervisor runs the VM. A worker reports whether
 it can run each isolation, and the coordinator sends a sandboxed run only to
 one that can. If no matching worker can, the run waits and shows the reason.
 
-`copy_in` travels as a workspace bundle, and `copy_out` returns as artifacts,
-both of which exist today. A run that waited resumes on the worker that holds
+`copy_in` travels over the transport that workspace bundles use, and
+`copy_out` returns as artifacts. A run that waited resumes on the worker that holds
 its disk. If that worker is gone, the run fails and says so.
 
 ### Retry
@@ -481,14 +552,15 @@ refused, and the granted DAG calls as child runs.
 | Event | Result |
 | --- | --- |
 | The host cannot provide the isolation | The run fails before its first step, with the reason and the fix |
-| A param or a field of the definition holds a secret value of the parent run | The run fails before the VM starts. The error names the field (Spec 103) |
+| A value for the guest holds a secret value of the run or of its parents | The run fails before the VM starts. The error names the field (Spec 103) |
 | A path of `copy_in` does not exist or leaves the working directory | The run fails before the VM starts |
 | A destination is not in `network` | The program gets status 403. The step log names the destination |
 | The guest runs out of memory or disk | The run fails and names the limit |
 | The VM or its runner dies | The run fails. Lifecycle handlers do not run, because they run in the guest |
 | A stop or a timeout | The guest gets the usual grace period. Then the host ends the VM |
 | The supervisor's process dies | The VM ends with it. The run is recovered as any lost run is |
-| The guest reports status for another run | The supervisor drops it and logs it |
+| The guest asks for something that it was not granted | The supervisor refuses it and logs it |
+| Logs, outputs, or files from the guest pass their size limit | The run fails and names the limit |
 
 ## Performance
 
@@ -499,7 +571,8 @@ refused, and the granted DAG calls as child runs.
   the total. A waiting run holds none.
 - **Disk.** One copy of each image, and what each run writes until it ends.
 - **Stored per run.** The sandbox record, a few hundred bytes, and one log
-  line for each network destination. Copied files are artifacts and follow
+  line for each network destination, up to a fixed number. Logs of a sandboxed
+  run have a size limit. Copied files are artifacts and follow
   their retention.
 - **When it stops.** Every process, channel, and log line ends with the run.
   There is no ticker, watcher, or scan. The leftover disk of a lost run is
@@ -520,8 +593,8 @@ Phases:
 2. macOS on Apple silicon.
 3. Workers, which also gives Windows servers a sandbox.
 4. Granted DAG calls and MCP servers.
-5. Runs that wait: `human.task`, `approval`, and chat steps. Until then they
-   fail validation in a sandboxed DAG.
+5. Runs that wait: `human.task`, `approval`, `chat`, and `ask_user`. Until
+   then they fail validation in a sandboxed DAG.
 6. `isolation: container`.
 
 Phase 1 starts with a prototype that settles the first three open questions.
@@ -530,9 +603,10 @@ Phase 1 starts with a prototype that settles the first three open questions.
 
 - A process in the guest cannot read the Dagu data directory, a file next to
   the DAG that is not in `copy_in`, or a variable of the parent run.
-- With `network` empty, no connection leaves the guest, and DNS fails. A
-  listed host works. An unlisted host, a host loopback address, and
-  `169.254.169.254` get 403.
+- With `network` empty, nothing in the guest connects to an outside address,
+  and DNS fails, while a granted model call works. A listed host works. A
+  proxy request for an unlisted host, an address of the host, or
+  `169.254.169.254` gets 403, also through a listed name that resolves there.
 - No model key is in the guest's environment, files, or memory while an
   agent step runs.
 - A guest that sends a symbolic link, a device, or a path with `..` in
@@ -542,11 +616,18 @@ Phase 1 starts with a prototype that settles the first three open questions.
   granted one runs on the host, with its own secrets, which the guest never
   receives.
 - A guest that calls the supervisor for another run, for a secret, or for a
-  DAG that is not granted is refused.
+  DAG or tool that is not granted is refused.
+- A guest that reports a host path as a log file does not make Dagu read it.
+- Starting, queueing, and retrying a sandboxed DAG runs no `params[].eval`
+  command on the host.
+- A default profile secret, and a secret of the parent run, are not in the
+  guest's memory.
+- `fix.patch` of an earlier attempt does not change when the call is
+  retried.
 - After the run ends, its VM process and its disk are gone, also after the
   Dagu process is killed.
-- A host without `/dev/kvm` fails the run before its first step, and
-  `dagu sandbox check` says why.
+- A Linux host without `/dev/kvm` fails a run with `isolation: vm` before its
+  first step, and `dagu sandbox check` says why.
 - The example of this RFC runs with the same YAML on Linux and macOS.
 
 Conformance tests need runners with `/dev/kvm`, and Apple silicon runners for
@@ -600,7 +681,8 @@ macOS.
 2. Whether converting an image in Go, without root, is fast enough for large
    images on Linux and macOS.
 3. Which agent CLIs run on images with musl, such as Alpine.
-4. Whether a granted DAG call can carry files from the guest.
+4. Whether a granted DAG call can carry files from the guest, and whether a
+   granted DAG can wait for a person, with the guest stopped meanwhile.
 5. How the guest kernel is configured and how often it is rebuilt.
 6. How a CLI's own sign-in ([RFC 041](041-governed-agent-steps.md)) could
    work without its token in the guest, and whether vendors' terms allow it.
