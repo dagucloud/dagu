@@ -65,10 +65,14 @@ type OutputCoordinator struct {
 	// fail_on.output.
 	failOnOutput *outputMatcher
 
-	// tokenMasker masks the connection tokens the step uses in the output
-	// it captures, which becomes its outputs and run status. The run masks
-	// its own secrets there, but it never sees these tokens.
+	// tokenMasker masks the connection and identity tokens the step uses in
+	// the output it captures, which becomes its outputs and run status. The
+	// run masks its own secrets there, but it never sees these tokens.
 	tokenMasker *masking.Masker
+
+	// identityTokens feeds the tokens of the step's identities to
+	// tokenMasker and masker.
+	identityTokens identityTokenMask
 
 	// Masker for environment variable masking
 	masker *masking.Masker
@@ -113,16 +117,20 @@ func (oc *OutputCoordinator) setupMasker(ctx context.Context, data NodeData) err
 	// connection gets one in any case, so that it can mask tokens minted
 	// while it runs and Google token formats in its logs, and so does a step
 	// whose CLI uses a model connection, for its relay secret, and a step
-	// with mcp_servers, for the secret of its MCP gateway. So does a step
-	// of a run in which a step can fetch a registry secret while this one
-	// runs (Spec 103).
+	// with mcp_servers, for the secret of its MCP gateway, and a step with an
+	// identity, for its tokens. So does a step of a run in which a step can
+	// fetch a registry secret while this one runs (Spec 103).
+	hasIdentity := len(rCtx.DAG.IdentitiesOf(data.Step)) > 0
 	if len(secretEnvs) > 0 || stepConnection(ctx, data.Step) != "" || usesModelConnection(ctx, data.Step) ||
-		data.Step.MCPServers() != nil || rCtx.RunSecrets != nil {
+		data.Step.MCPServers() != nil || hasIdentity || rCtx.RunSecrets != nil {
 		oc.masker = masking.NewMasker(masking.SourcedEnvVars{
 			Secrets: secretEnvs,
 		})
 	} else {
 		oc.masker = nil
+	}
+	if hasIdentity {
+		oc.identityTokens.feed(oc.masker, oc.tokenMaskerLocked())
 	}
 	oc.stopSecretWatchLocked()
 	if rCtx.RunSecrets != nil {
@@ -175,8 +183,8 @@ func (oc *OutputCoordinator) maskCaptured(text string) string {
 	return oc.maskTokens(text)
 }
 
-// maskError returns err with the step's connection tokens masked in its
-// text, which the run status records. The result unwraps to err.
+// maskError returns err with the step's connection and identity tokens masked
+// in its text, which the run status records. The result unwraps to err.
 func (oc *OutputCoordinator) maskError(err error) error {
 	if err == nil {
 		return nil
@@ -197,13 +205,24 @@ type maskedError struct {
 func (e *maskedError) Error() string { return e.text }
 func (e *maskedError) Unwrap() error { return e.err }
 
-// maskTokens masks the step's connection tokens in captured text. The
-// caller holds oc.mu.
+// maskTokens masks the step's connection and identity tokens in captured text.
+// The caller holds oc.mu.
 func (oc *OutputCoordinator) maskTokens(text string) string {
 	if oc.tokenMasker == nil {
 		return text
 	}
 	return oc.tokenMasker.MaskString(text)
+}
+
+// writeStderr appends text to the step's standard error log.
+func (oc *OutputCoordinator) writeStderr(text string) error {
+	oc.mu.Lock()
+	defer oc.mu.Unlock()
+	if oc.closed || oc.stderrWriter == nil {
+		return nil
+	}
+	_, err := io.WriteString(oc.stderrWriter, text)
+	return err
 }
 
 // maskChatMessages returns a copy of msgs with the step's secrets and

@@ -189,6 +189,9 @@ type Node struct {
 	ModelUsage *StepModelUsage `json:"modelUsage,omitempty"`
 	// Connection is the connection the step's latest attempt used.
 	Connection *NodeConnection `json:"connection,omitempty"`
+	// Identities are the workload identities of the step's latest attempt
+	// that got a token.
+	Identities []NodeIdentity `json:"identities,omitempty"`
 	// ConnectionCause names the connections that caused the failure of the
 	// sub-DAG runs of the step's latest attempt, when each failed run had
 	// one, as DAGRunStatus.ConnectionCause gives it.
@@ -233,6 +236,20 @@ func (c *NodeConnection) Clone() *NodeConnection {
 	}
 	clone := *c
 	return &clone
+}
+
+// NodeIdentity is a workload identity that a step used (Spec 116 §Run
+// Records). It holds no token.
+type NodeIdentity struct {
+	Provider IdentityProvider `json:"provider"`
+	// Target is what accepts the tokens, as IdentityTarget.Name gives it.
+	Target string `json:"target"`
+	// Subject is the sub of the tokens.
+	Subject string `json:"sub"`
+	// TokenID is the jti of the first token.
+	TokenID string `json:"jti"`
+	// Tokens counts the tokens minted for the attempt.
+	Tokens int `json:"tokens"`
 }
 
 // NodeMCPConnection is a connection of a step's mcp_servers (Spec 107

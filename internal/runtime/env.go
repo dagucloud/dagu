@@ -65,6 +65,10 @@ type Env struct {
 	// Outputs contains attempt staging paths scoped to the current step.
 	Outputs cmnvalue.Values
 
+	// Identity is what the step's process needs to use the step's identities.
+	// It is nil for a step without one.
+	Identity *StepIdentity
+
 	// reportedRefs records strict step-output references already warned about,
 	// so one unresolved reference in a step logs once even though the command
 	// text is resolved more than once. A nil map disables the deduplication.

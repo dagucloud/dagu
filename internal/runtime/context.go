@@ -146,6 +146,9 @@ var (
 	WithHostKeys = runctx.WithHostKeys
 	// WithConnections sets where the run's steps get their connections.
 	WithConnections = runctx.WithConnections
+	// WithIdentitySource sets what mints the identity tokens of the run's
+	// steps.
+	WithIdentitySource = runctx.WithIdentitySource
 	// WithModelGateway sets the gateway of the run's model requests.
 	WithModelGateway = runctx.WithModelGateway
 	// WithMCPGateway sets the gateway of the MCP servers of the run's steps.
