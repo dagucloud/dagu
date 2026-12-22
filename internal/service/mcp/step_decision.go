@@ -80,19 +80,7 @@ func (svc *Service) decideWaitingStep(ctx context.Context, input executeInput) e
 // decidedRun reads the run that owns the step of input, and refuses it when it
 // is not at the attempt the caller expects.
 func (svc *Service) decidedRun(ctx context.Context, input executeInput) (daguapi.DAGRunDetails, error) {
-	var (
-		raw any
-		err error
-	)
-	if input.SubDAGRunID == "" {
-		raw, err = svc.apiIn(ctx).GetDAGRunDetailsData(ctx, input.Name+"/"+input.DAGRunID)
-	} else {
-		raw, err = svc.apiIn(ctx).GetSubDAGRunDetailsData(ctx, input.Name+"/"+input.DAGRunID+"/"+input.SubDAGRunID)
-	}
-	if err != nil {
-		return daguapi.DAGRunDetails{}, err
-	}
-	run, err := dagRunDetailsFromResponse(raw)
+	run, err := svc.readRun(ctx, runAddress{name: input.Name, dagRunID: input.DAGRunID, subRunID: input.SubDAGRunID})
 	if err != nil {
 		return daguapi.DAGRunDetails{}, err
 	}
@@ -111,6 +99,23 @@ func (svc *Service) decidedRun(ctx context.Context, input executeInput) (daguapi
 		}
 	}
 	return run, nil
+}
+
+// readRun reads the details of the run at addr.
+func (svc *Service) readRun(ctx context.Context, addr runAddress) (daguapi.DAGRunDetails, error) {
+	var (
+		raw any
+		err error
+	)
+	if addr.subRunID == "" {
+		raw, err = svc.apiIn(ctx).GetDAGRunDetailsData(ctx, addr.name+"/"+addr.dagRunID)
+	} else {
+		raw, err = svc.apiIn(ctx).GetSubDAGRunDetailsData(ctx, addr.name+"/"+addr.dagRunID+"/"+addr.subRunID)
+	}
+	if err != nil {
+		return daguapi.DAGRunDetails{}, err
+	}
+	return dagRunDetailsFromResponse(raw)
 }
 
 // waitingStep returns the step of input once it is known to wait for a person
@@ -312,14 +317,11 @@ func stepDecisionError(status int, body daguapi.Error) error {
 	return &frontendapi.Error{HTTPStatus: status, Code: body.Code, Message: body.Message}
 }
 
-// recordRunStatus adds the run's current status to output. A failed read
-// leaves output unchanged, since the decision itself already succeeded.
-func (svc *Service) recordRunStatus(ctx context.Context, name, dagRunID string, output map[string]any) {
-	raw, err := svc.apiIn(ctx).GetDAGRunDetailsData(ctx, name+"/"+dagRunID)
-	if err != nil {
-		return
-	}
-	run, err := dagRunDetailsFromResponse(raw)
+// recordRunStatus adds the current status of the run at addr to output. A
+// failed read leaves output unchanged, since the action itself already
+// succeeded.
+func (svc *Service) recordRunStatus(ctx context.Context, addr runAddress, output map[string]any) {
+	run, err := svc.readRun(ctx, addr)
 	if err != nil {
 		return
 	}

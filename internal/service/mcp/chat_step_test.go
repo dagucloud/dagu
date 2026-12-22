@@ -277,6 +277,7 @@ func TestEndChatInSubDAGRun(t *testing.T) {
 	run, ok := output["run"].(map[string]any)
 	require.True(t, ok, output)
 	require.Equal(t, "dagu://runs/release/run-1/sub/child-1", run["uri"])
+	require.Equal(t, run["uri"], output["subRunUri"])
 	require.False(t, fixture.node(t, "plan").Chat.Ended())
 }
 

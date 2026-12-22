@@ -461,12 +461,19 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 			description: "Logs for this DAG-run.",
 			mimeType:    resourceMIMEJSON,
 		})
+		followed := input.followedRun(dagRunID)
+		if followed.subRunID != "" {
+			output["subRunUri"] = input.ref().scopeURI(followed.uri())
+		}
 		if input.Wait {
 			message = svc.waitForRun(ctx, input, dagRunID, output)
 		} else if !input.DryRun {
 			output["subscribe"] = "Subscribe to " + run + " to receive an MCP resource update notification when the run reaches a terminal state or stops at a waiting checkpoint."
+			if followed.subRunID != "" {
+				output["subscribe"] = "Follow the child run with dagu_watch or dagu_read and the subRunUri: the root run keeps waiting through the turns of its chat and sends no update for them."
+			}
 			if waitingStep {
-				svc.recordRunStatus(ctx, input.Name, dagRunID, output)
+				svc.recordRunStatus(ctx, followed, output)
 			}
 		}
 	}
@@ -493,10 +500,9 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 
-	addr := runAddress{name: input.Name, dagRunID: dagRunID}
-	if isChatAction(input.Action) {
-		// The root run waits on through the turns of a sub DAG-run's chat.
-		addr.subRunID = input.SubDAGRunID
+	addr, uriField := input.followedRun(dagRunID), "runUri"
+	if addr.subRunID != "" {
+		uriField = "subRunUri"
 	}
 
 	output["completed"] = false
@@ -509,7 +515,7 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 			run, detailsErr := dagRunDetailsFromResponse(result.Details)
 			if detailsErr != nil {
 				output["waitError"] = detailsErr.Error()
-				return "Dagu execute action completed, but waiting for the run failed. Poll the runUri resource for completion."
+				return "Dagu execute action completed, but waiting for the run failed. Poll the " + uriField + " resource for completion."
 			}
 			output["status"] = run.Status
 			output["statusLabel"] = run.StatusLabel
@@ -522,7 +528,7 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 				details, normalizeErr := svc.runDetails(waitCtx, result, addr)
 				if normalizeErr != nil {
 					output["waitError"] = normalizeErr.Error()
-					return "Dagu execute action completed, but waiting for the run failed. Poll the runUri resource for completion."
+					return "Dagu execute action completed, but waiting for the run failed. Poll the " + uriField + " resource for completion."
 				}
 				output["completed"] = terminal
 				output["run"] = details
@@ -533,7 +539,7 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 			}
 		} else if !isTransientWaitError(input.Action, err) {
 			output["waitError"] = err.Error()
-			return "Dagu execute action completed, but waiting for the run failed. Poll the runUri resource for completion."
+			return "Dagu execute action completed, but waiting for the run failed. Poll the " + uriField + " resource for completion."
 		}
 
 		select {
@@ -543,10 +549,10 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 	}
 	if err := ctx.Err(); err != nil {
 		output["waitError"] = err.Error()
-		return "Dagu execute action completed, but waiting was interrupted. Poll the runUri resource for completion."
+		return "Dagu execute action completed, but waiting was interrupted. Poll the " + uriField + " resource for completion."
 	}
 	return "Dagu execute action completed. The run did not reach a terminal state within " +
-		strconv.Itoa(timeoutSeconds) + "s; poll the runUri resource for completion."
+		strconv.Itoa(timeoutSeconds) + "s; poll the " + uriField + " resource for completion."
 }
 
 // hasWaitingStep reports whether a run is parked on a step that needs manual

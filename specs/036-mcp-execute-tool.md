@@ -320,6 +320,10 @@ Structured output rules:
 - Without `wait`, that output has the `status` and `statusLabel` of the run
   that `name` and `dagRunId` identify, observed after the action when that run
   could be read.
+- For `send_message` and `end_chat` with `subDAGRunId`, `subRunUri` is the
+  canonical URI of the sub-DAG run, `status` and `statusLabel` are those of
+  that run, and the guidance in `subscribe` and after a wait that did not
+  reach its result names `subRunUri`.
 - With `wait`, output has `completed` boolean plus the last observed `status`
   and `statusLabel` when at least one poll succeeded.
 - With `wait`, a completed run's output has `run` holding the Spec 021 run

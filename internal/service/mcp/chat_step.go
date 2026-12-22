@@ -179,6 +179,17 @@ func isChatAction(action string) bool {
 	return action == executeActionSendMessage || action == executeActionEndChat
 }
 
+// followedRun returns the address of the run whose progress shows the effect
+// of input on the run dagRunID. A root run waits on through the turns of a sub
+// DAG-run's chat, so a chat action is followed in the run that has the step.
+func (input executeInput) followedRun(dagRunID string) runAddress {
+	addr := runAddress{name: input.Name, dagRunID: dagRunID}
+	if isChatAction(input.Action) {
+		addr.subRunID = input.SubDAGRunID
+	}
+	return addr
+}
+
 // actOnChat sends the message of input to its chat step, or ends the chat,
 // through the REST handler of the action, which checks that the step takes it.
 func (svc *Service) actOnChat(ctx context.Context, input executeInput) error {
