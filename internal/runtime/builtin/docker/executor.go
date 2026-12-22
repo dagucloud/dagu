@@ -240,6 +240,8 @@ func (e *docker) Run(ctx context.Context) error {
 // runInExistingContainer executes commands in an existing container from context.
 func (e *docker) runInExistingContainer(ctx context.Context, cli *Client, tw *executor.TailWriter) error {
 	execOpts := nativeExecOptions()
+	execOpts.Identity = runtime.GetEnv(ctx).Identity
+	defer cli.RemoveIdentityConfig(ctx, execOpts.Identity)
 
 	// If no commands, run with empty command (use image default)
 	if len(e.step.Commands) == 0 {
@@ -258,7 +260,7 @@ func (e *docker) runInExistingContainer(ctx context.Context, cli *Client, tw *ex
 		logger.Debug(ctx, "Docker executor: executing command in existing container",
 			slog.Int("commandIndex", i+1),
 			slog.Int("totalCommands", len(e.step.Commands)),
-			slog.Any("cmd", cmd),
+			commandAttr(execOpts.Identity, cmd),
 		)
 
 		exitCode, err := cli.Exec(ctx, cmd, nil, e.stdout, e.stderr, execOpts)
@@ -303,7 +305,7 @@ func (e *docker) runInNewContainer(ctx context.Context, cli *Client, tw *executo
 		cmd = wrapCommandWithShell(e.cfg.Shell, cmd)
 
 		logger.Debug(ctx, "Docker executor: calling container.Run for single command",
-			slog.Any("cmd", cmd),
+			commandAttr(e.cfg.Identity, cmd),
 		)
 
 		exitCode, err := cli.Run(ctx, cmd, nil, e.stdout, e.stderr)
@@ -347,7 +349,7 @@ func (e *docker) runInNewContainer(ctx context.Context, cli *Client, tw *executo
 		logger.Debug(ctx, "Docker executor: executing command",
 			slog.Int("commandIndex", i+1),
 			slog.Int("totalCommands", len(e.step.Commands)),
-			slog.Any("cmd", cmd),
+			commandAttr(e.cfg.Identity, cmd),
 		)
 
 		exitCode, err := cli.Exec(ctx, cmd, nil, e.stdout, e.stderr, nativeExecOptions())
@@ -461,6 +463,7 @@ func newDocker(ctx context.Context, step ir.Step) (executor.Executor, error) {
 
 	if cfg != nil {
 		env := runtime.GetEnv(ctx)
+		cfg.Identity = env.Identity
 		if env.DAG != nil && env.DAG.Resources.HasLimits() &&
 			!ApplyResourceLimitsToConfig(cfg, env.DAG.Resources.Limits) {
 			logger.Warn(ctx, "Resource limits requested but cannot be applied to an existing container")
