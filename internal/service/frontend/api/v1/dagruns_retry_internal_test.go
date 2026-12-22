@@ -347,27 +347,32 @@ func TestResumeSubDAGRunOfRunningRoot(t *testing.T) {
 	assert.Equal(t, ir.Waiting, child.Status)
 }
 
-// A root that does not wait takes the outcome of a resumed child only from a
-// worker, whose run it follows. The session of any other child is refused
-// until the root waits or has ended, or the root would wait for good.
+// A root that does not wait takes the outcome of a resumed child only when it
+// dispatched the child to a worker, since it follows that run. The session of
+// any other child is refused until the root waits or has ended, or the root
+// would wait for good. A child in the process of its caller names the same
+// worker, but reports under the claim of the caller.
 func TestAgentRestartInChildOfBusyRoot(t *testing.T) {
 	t.Parallel()
+	const ownKey, callerKey = "child-key:attempt", "root-key:attempt"
 	for name, tc := range map[string]struct {
 		root     ir.Status
 		workerID string
+		claimKey string
 		refused  bool
 	}{
-		"LocalChild":    {root: ir.Running, refused: true},
-		"WorkerChild":   {root: ir.Running, workerID: "worker-1"},
-		"RootHasEnded":  {root: ir.Failed},
-		"RootIsResumed": {root: ir.Queued, refused: true},
+		"LocalChild":             {root: ir.Running, refused: true},
+		"DispatchedChild":        {root: ir.Running, workerID: "worker-1", claimKey: ownKey},
+		"ChildInProcessOfCaller": {root: ir.Running, workerID: "worker-1", claimKey: callerKey, refused: true},
+		"RootHasEnded":           {root: ir.Failed},
+		"RootIsResumed":          {root: ir.Queued, refused: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			fixture := newStoredWaitingCallFixture(t)
 			rewriteStatus(t, fixture.rootAttempt, func(status *ir.DAGRunStatus) { status.Status = tc.root })
 			rewriteStatus(t, fixture.childAttempt, func(status *ir.DAGRunStatus) {
-				status.WorkerID = tc.workerID
+				status.WorkerID, status.AttemptKey, status.ClaimKey = tc.workerID, ownKey, tc.claimKey
 				status.Nodes[0].Status = ir.NodeWaiting
 				status.Nodes[0].AgentSession = &ir.AgentSession{
 					Provider: computerhost.AgentProvider, Generation: 1, State: ir.AgentSessionWaiting,

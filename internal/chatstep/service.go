@@ -19,6 +19,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/humantask"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -49,15 +50,21 @@ var (
 	ErrConflict = errors.New("conflict")
 )
 
-// rootBusyError is an ErrConflict: a chat step of a sub DAG-run takes no
-// action while the root DAG-run runs another step.
-type rootBusyError struct{}
+// conflictError is an ErrConflict with the text that a person reads.
+type conflictError string
 
-func (rootBusyError) Error() string {
-	return "Another step of this run is still working. Try again when it finishes."
-}
+func (e conflictError) Error() string { return string(e) }
 
-func (rootBusyError) Is(target error) bool { return target == ErrConflict }
+func (conflictError) Is(target error) bool { return target == ErrConflict }
+
+const (
+	// errRootBusy refuses an action on a sub DAG-run while the root DAG-run
+	// runs another step.
+	errRootBusy conflictError = "Another step of this run is still working. Try again when it finishes."
+	// errDispatched refuses an action on a sub DAG-run that a worker took as a
+	// task of its own: its root DAG-run follows it and never waits.
+	errDispatched conflictError = "A chat in a sub DAG-run on a worker cannot go on, because its root DAG-run does not wait for it."
+)
 
 // Service acts on the chat steps of the DAG-runs in DAGRunRepository.
 type Service struct {
@@ -351,7 +358,10 @@ func (s *Service) loadWaitingRun(ctx context.Context, target Target) (*ir.DAGRun
 		return nil, ir.DAGRunRef{}, fmt.Errorf("error waiting for root DAG-run to settle: %w", err)
 	}
 	if rootStatus.Status == ir.Running || rootStatus.Status == ir.Queued {
-		return nil, ir.DAGRunRef{}, rootBusyError{}
+		if dispatch.IsDispatched(status) {
+			return nil, ir.DAGRunRef{}, errDispatched
+		}
+		return nil, ir.DAGRunRef{}, errRootBusy
 	}
 	if rootStatus.Status != ir.Waiting {
 		return nil, ir.DAGRunRef{}, fmt.Errorf("%w: root DAG-run is not waiting (status: %s)", ErrConflict, rootStatus.Status)

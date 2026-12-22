@@ -143,8 +143,13 @@ Rules:
   to wait again.
 - An answer to a coding agent in a sub DAG-run, and a restart of its session,
   resume the runs in the same way and are refused with `409` while the root
-  runs. A sub DAG-run on a worker resumes alone instead, since its root stays
-  `running` and follows it. So does one whose root has ended.
+  runs. A sub DAG-run whose root has ended resumes alone.
+- A sub DAG-run that was dispatched to a worker leaves its root `running`: the
+  root follows it and takes its outcome. A coding agent there resumes the sub
+  DAG-run alone. A chat step there cannot go on: a message and the end of the
+  chat are refused with `409`. This does not cover a sub DAG-run that runs in
+  the process of its caller on a worker, which the root does not follow once
+  it waits.
 - Each time, the steps that call the sub DAG-run evaluate their preconditions
   again, and one that is not met skips the step. The steps of the sub DAG-run
   run as its DAG defines them now, without those added since it started.

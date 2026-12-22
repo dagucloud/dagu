@@ -506,15 +506,15 @@ func (a *API) restartAgentSession(ctx context.Context, root ir.DAGRunRef, subDAG
 }
 
 // resumeAgentSubDAGRun resumes the sub-run of status as resumeSubDAGRun does.
-// While its root does not wait, the sub-run resumes alone if it went to a
-// worker, since the root still follows it, or if the root has ended. Any other
-// sub-run is refused: the root would never take its outcome.
+// While its root does not wait, the sub-run resumes alone if it was dispatched
+// to a worker, since the root still follows it, or if the root has ended. Any
+// other sub-run is refused: the root would never take its outcome.
 func (a *API) resumeAgentSubDAGRun(ctx context.Context, rootRef, mutationRef ir.DAGRunRef, status *ir.DAGRunStatus, stepName string) error {
 	err := a.resumeSubDAGRun(ctx, rootRef, mutationRef, status.DAGRunID, stepName)
 	if !errors.Is(err, pathresume.ErrRootNotWaiting) {
 		return err
 	}
-	if !dispatch.IsRemoteWorkerID(status.WorkerID) {
+	if !dispatch.IsDispatched(status) {
 		root, err := a.dagRunMgr.GetSavedStatus(ctx, rootRef)
 		if err != nil {
 			return fmt.Errorf("read root DAG-run status: %w", err)

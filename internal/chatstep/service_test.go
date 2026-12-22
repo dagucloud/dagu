@@ -136,15 +136,18 @@ func TestSubDAGRun(t *testing.T) {
 
 // The root runs the turn of a sub DAG-run and starts to wait a moment after
 // it. A message sent in between waits for the root, and one sent while the
-// root is busy with something else is refused at once.
+// root is busy with something else is refused at once. So is one to a sub
+// DAG-run on a worker, which the root follows without ever waiting.
 func TestSubDAGRunBeforeRootWaits(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		ago     time.Duration
-		refused bool
+		ago      time.Duration
+		workerID string
+		refusal  string
 	}{
 		"turn just ended":   {},
-		"turn ended before": {ago: time.Hour, refused: true},
+		"turn ended before": {ago: time.Hour, refusal: "Another step of this run is still working. Try again when it finishes."},
+		"on a worker":       {ago: time.Hour, workerID: "worker-1", refusal: "A chat in a sub DAG-run on a worker cannot go on, because its root DAG-run does not wait for it."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -154,11 +157,12 @@ func TestSubDAGRunBeforeRootWaits(t *testing.T) {
 			f.write(t, rootRef, ir.DAGRunRef{}, root)
 			child := f.writeRun(t, childRef, rootRef, chatNodes(nil))
 			child.FinishedAt = time.Now().Add(-tc.ago).UTC().Format(time.RFC3339Nano)
+			child.WorkerID = tc.workerID
 			f.write(t, childRef, rootRef, child)
 			// The service first reads the root while it runs.
 			reads := 0
 			f.service.Authorize = func(context.Context, *ir.DAGRunStatus) error {
-				if reads++; reads == 2 && !tc.refused {
+				if reads++; reads == 2 && tc.refusal == "" {
 					root.Status = ir.Waiting
 					f.write(t, rootRef, ir.DAGRunRef{}, root)
 				}
@@ -167,9 +171,9 @@ func TestSubDAGRunBeforeRootWaits(t *testing.T) {
 
 			_, err := f.service.Send(t.Context(), chatstep.Target{Root: rootRef, SubDAGRunID: childRef.ID, Step: planStep}, "Take plan B.", alice)
 
-			if tc.refused {
+			if tc.refusal != "" {
 				require.ErrorIs(t, err, chatstep.ErrConflict)
-				assert.EqualError(t, err, "Another step of this run is still working. Try again when it finishes.")
+				assert.EqualError(t, err, tc.refusal)
 				assert.Empty(t, f.resumer.calls)
 				return
 			}
