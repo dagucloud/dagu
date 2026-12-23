@@ -90,8 +90,8 @@ type Login struct {
 type PullOptions struct {
 	// Login authenticates to the registry. Without it, a pull is anonymous.
 	Login Login
-	// OnPull, when set, is called once when Get has to wait for a download
-	// of the image: its own, or one that another Get runs.
+	// OnPull, when set, is called once when Get downloads the image, or
+	// waits for another Get or Delete of the image to finish.
 	OnPull func(Pull)
 }
 
