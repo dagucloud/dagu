@@ -64,7 +64,25 @@ func Login(ctx context.Context, target Target, token string) (*Session, error) {
 	if err != nil {
 		return nil, fmt.Errorf("vault login: %w", err)
 	}
+	return login(ctx, client, target, token)
+}
 
+// LoginOnce is Login that does not repeat the login. Login repeats one that the
+// server fails to answer, or answers with a 5xx status. The session repeats its
+// own requests as one of Login does.
+func LoginOnce(ctx context.Context, target Target, token string) (*Session, error) {
+	client, err := newClient(target)
+	if err != nil {
+		return nil, fmt.Errorf("vault login: %w", err)
+	}
+	retries := client.MaxRetries()
+	client.SetMaxRetries(0)
+	defer client.SetMaxRetries(retries)
+	return login(ctx, client, target, token)
+}
+
+// login is Login with client, which it gives the Vault token.
+func login(ctx context.Context, client *api.Client, target Target, token string) (*Session, error) {
 	recording, status := recordStatus(client)
 	path := "auth/" + strings.Trim(target.Mount, "/") + "/login"
 	secret, err := recording.Logical().WriteWithContext(ctx, path, map[string]any{
