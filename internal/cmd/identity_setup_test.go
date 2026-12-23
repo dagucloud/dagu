@@ -29,9 +29,10 @@ import (
 )
 
 const (
-	testPoolProvider = "projects/123456789/locations/global/workloadIdentityPools/dagu/providers/osaka"
-	testTenantID     = "11111111-2222-4333-8444-555555555555"
-	testClientID     = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+	testPoolProvider   = "projects/123456789/locations/global/workloadIdentityPools/dagu/providers/osaka"
+	testServiceAccount = "etl@example.iam.gserviceaccount.com"
+	testTenantID       = "11111111-2222-4333-8444-555555555555"
+	testClientID       = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 
 	// awsIdentityDAG is a DAG whose step call has the identity of awsSetup.
 	awsIdentityDAG = "steps:\n  - id: call\n    identity: {aws: " + testRoleARN + "}\n    run: echo ok\n"
@@ -149,7 +150,9 @@ func TestIdentitySetupRefusals(t *testing.T) {
 		"MissingDAG":            {"", awsSetup("--dag=nosuch"), "nosuch"},
 		"TestFile":              {"", awsSetup("--dag=daily.test.yaml"), "a test file is not a DAG"},
 		"OtherWorkspace":        {"", awsSetup("--dag=daily", "--workspace=dev"), "the DAG daily is of the workspace global"},
-		"TwoScopes":             {"", awsSetup("--dag=scopes"), "with the scopes dag and namespace: choose one with --scope"},
+		"TwoScopesOfRole":       {"", awsSetup("--dag=scopes"), "with the scopes dag and namespace, but the role trusts one sub and one audience, so these identities need the same scope and audience, or a role each"},
+		"TwoAudiencesOfRole":    {"", []string{"vault", "--address=https://vault.example.com", "--role=etl", "--dag=scopes"}, "with the audiences one and two, but the role trusts one sub"},
+		"TwoScopesOfPool":       {"", append(google, "--dag=scopes"), "with the scopes dag and namespace: choose one with --scope, and set up each"},
 		"TwoWorkspaces":         {"", awsSetup("--dag=two"), "name no single valid workspace"},
 		"OtherNamespace":        {"weather", awsSetup("--dag=../intraday/hourly", "--namespace=weather"), "belongs to namespace intraday"},
 		"LongGoogleSubject":     {"", append(google, "--dag="+longDir+"/daily"), "at most 127"},
@@ -164,7 +167,12 @@ func TestIdentitySetupRefusals(t *testing.T) {
 			h.file(t, "daily.yaml")
 			h.file(t, longDir+"/daily.yaml")
 			h.file(t, "namespaces/intraday/hourly.yaml")
-			h.write(t, "scopes.yaml", awsIdentityDAG+"  - {run: ls, identity: {aws: {role_arn: '"+testRoleARN+"', scope: namespace}}}\n")
+			h.write(t, "scopes.yaml", awsIdentityDAG+
+				"  - {run: ls, identity: {aws: {role_arn: '"+testRoleARN+"', scope: namespace}}}\n"+
+				"  - {run: ls, identity: {gcp: {pool_provider: '"+testPoolProvider+"'}}}\n"+
+				"  - {run: ls, identity: {gcp: {pool_provider: '"+testPoolProvider+"', scope: namespace}}}\n"+
+				"  - {run: ls, identity: {vault: {address: 'https://vault.example.com', role: etl, audience: one}}}\n"+
+				"  - {run: ls, identity: {vault: {address: 'https://vault.example.com', role: etl, audience: two}}}\n")
 			h.write(t, "two.yaml", "labels: [workspace=dev, workspace=ops]\n"+awsIdentityDAG)
 			stdout, _, err := h.setUpIdentity(t, tt.args...)
 			require.ErrorContains(t, err, tt.err)
@@ -252,18 +260,29 @@ func TestIdentitySetupOverridesDAG(t *testing.T) {
 	assert.Contains(t, stderr, "WARNING: --scope is dag, but the identity in the DAG has the scope namespace")
 	assert.NotContains(t, stderr, "--audience is")
 
-	// Each scope of a target needs its own setup.
+	// The role takes the tokens of one scope alone.
 	h.write(t, "both.yaml", "steps:\n"+
 		"  - {run: ls, identity: {aws: {role_arn: '"+testRoleARN+"', audience: one}}}\n"+
 		"  - {run: ls, identity: {aws: {role_arn: '"+testRoleARN+"', audience: two, scope: namespace}}}\n")
 	_, stderr, err = h.setUpIdentity(t, awsSetup("--dag=both", "--scope=dag")...)
 	require.NoError(t, err)
 	assert.Regexp(t, `Audience: +one\n`, stderr)
-	assert.Contains(t, stderr, "The DAG also names this target with the scope namespace")
+	assert.Contains(t, stderr, "WARNING: The DAG also names this target with the scope namespace, but the role trusts one sub and one audience, so")
 
 	_, stderr, err = h.setUpIdentity(t, awsSetup("--dag=other")...)
 	require.NoError(t, err)
 	assert.Regexp(t, `Subject: .*:dag:other\n`, stderr)
+
+	// Google Cloud gives a service account's access only through that account.
+	h.write(t, "google.yaml", "identity: {gcp: {pool_provider: '"+testPoolProvider+"', service_account: "+testServiceAccount+", scope: namespace}}\nsteps:\n  - run: ls\n")
+	google := []string{"gcp", "--pool-provider", testPoolProvider, "--dag=google"}
+	_, stderr, err = h.setUpIdentity(t, google...)
+	require.NoError(t, err)
+	assert.Contains(t, stderr, "WARNING: The identity in the DAG acts as the service account "+testServiceAccount+", which this setup gives no access. Pass --service-account "+testServiceAccount+".")
+	_, stderr, err = h.setUpIdentity(t, append(google, "--service-account", testServiceAccount)...)
+	require.NoError(t, err)
+	assert.Regexp(t, `Subject: .*:namespace:default\n`, stderr)
+	assert.NotContains(t, stderr, "acts as")
 
 	_, stderr, err = h.setUpIdentity(t, "vault", "--address=https://vault.example.com/", "--role=etl", "--dag=vault")
 	require.NoError(t, err)

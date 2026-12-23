@@ -941,7 +941,11 @@ flags of [`dagu connection add`](#connection-commands).
 - With a provider's own flags, `--dag` also gives the defaults of `--scope` and
   `--audience`: those of the DAG's identities for the same role, service
   account, client ID, or Vault role. The command warns when a flag differs from
-  them, and refuses to choose when they differ from one another.
+  them, and refuses to choose when they differ from one another. An AWS or Vault
+  role holds one trust, so there the identities need the same scope and
+  audience, or a role each.
+- The command warns when the DAG's identity for the Google Cloud pool provider
+  acts as another service account than `--service-account` names.
 - The setup is for the server whose data directory the command reads, so it
   runs where that server does. Each document starts with a comment that names
   the server ID and that directory, in which `_` replaces a character that a

@@ -436,13 +436,13 @@ func (o identityOwner) completeTarget(target *ir.IdentityTarget) ([]string, erro
 		}
 	}
 	if len(same) == 0 {
-		return identitySettingsNote(target.WithDefaults()), nil
+		return append(identitySettingsNote(target.WithDefaults()), o.serviceAccountNotes(*target)...), nil
 	}
 	scopes := make([]string, len(same))
 	for i, own := range same {
 		scopes[i] = string(own.Scope)
 	}
-	scope, notes, err := chooseIdentitySetting(identityScopeSetting, string(target.Scope), scopes)
+	scope, notes, err := chooseIdentitySetting(target.Provider, identityScopeSetting, string(target.Scope), scopes)
 	if err != nil {
 		return nil, err
 	}
@@ -453,19 +453,49 @@ func (o identityOwner) completeTarget(target *ir.IdentityTarget) ([]string, erro
 			audiences = append(audiences, own.Audience)
 		}
 	}
-	audience, more, err := chooseIdentitySetting("audience", target.Audience, audiences)
+	audience, more, err := chooseIdentitySetting(target.Provider, "audience", target.Audience, audiences)
 	target.Audience = audience
 	return append(notes, more...), err
 }
 
-// chooseIdentitySetting returns the value of setting for the setup: given, the value
-// of its flag, or else the one that the DAG's identities have. The notes name
-// the identities whose tokens do not match given.
-func chooseIdentitySetting(setting, given string, own []string) (string, []string, error) {
+// serviceAccountNotes warns when the DAG's identities for the pool provider of
+// target act as other service accounts. Google Cloud lets a token act as one
+// only by the access that the setup gives on that account.
+func (o identityOwner) serviceAccountNotes(target ir.IdentityTarget) []string {
+	if target.Provider != ir.IdentityProviderGCP {
+		return nil
+	}
+	var notes []string
+	for _, own := range o.targets {
+		if own.Provider != target.Provider || own.GCP.PoolProvider != target.GCP.PoolProvider {
+			continue
+		}
+		note := fmt.Sprintf("WARNING: The identity in the DAG acts as the service account %[1]s, which this setup gives no access. Pass --service-account %[1]s.", own.GCP.ServiceAccount)
+		if own.GCP.ServiceAccount == "" {
+			note = "WARNING: The identity in the DAG acts as no service account, and this setup gives access to one alone. Omit --service-account."
+		}
+		if !slices.Contains(notes, note) {
+			notes = append(notes, note)
+		}
+	}
+	return notes
+}
+
+// chooseIdentitySetting returns the value of setting for the setup: given, the
+// value of its flag, or else the one that the DAG's identities have. The notes
+// name the identities whose tokens do not match given.
+func chooseIdentitySetting(provider ir.IdentityProvider, setting, given string, own []string) (string, []string, error) {
+	// A role of AWS or Vault holds the trust of one setup. Another setup for
+	// the role fails, or takes the role from the first.
+	const oneTrust = "but the role trusts one sub and one audience, so these identities need the same scope and audience, or a role each"
+	isRole := provider == ir.IdentityProviderAWS || provider == ir.IdentityProviderVault
+
 	own = slices.Compact(slices.Sorted(slices.Values(own)))
 	others := slices.DeleteFunc(slices.Clone(own), func(value string) bool { return value == given })
 	names := strings.Join(others, " and ")
 	switch {
+	case given == "" && len(own) > 1 && isRole:
+		return "", nil, fmt.Errorf("the DAG names this target with the %ss %s, %s", setting, names, oneTrust)
 	case given == "" && len(own) > 1:
 		return "", nil, fmt.Errorf("the DAG names this target with the %ss %s: choose one with --%s, and set up each", setting, names, setting)
 	case given == "":
@@ -473,6 +503,8 @@ func chooseIdentitySetting(setting, given string, own []string) (string, []strin
 	case len(others) == len(own):
 		return given, []string{fmt.Sprintf("WARNING: --%s is %s, but the identity in the DAG has the %s %s. The provider refuses its tokens until the two are the same.",
 			setting, given, setting, names)}, nil
+	case len(others) > 0 && isRole:
+		return given, []string{fmt.Sprintf("WARNING: The DAG also names this target with the %s %s, %s.", setting, names, oneTrust)}, nil
 	case len(others) > 0:
 		return given, []string{fmt.Sprintf("The DAG also names this target with the %s %s, which needs a setup of its own.", setting, names)}, nil
 	}
