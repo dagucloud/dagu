@@ -548,7 +548,8 @@ Rules:
 - A waiting run on a worker ends its process, as on the server's host, and
   releases its lease and slot. The next turn runs on whichever worker that
   runs chat steps claims the resumed run. A message sent while there is none
-  waits for one.
+  waits for one. An attempt that is stopped, or whose worker is lost, before
+  it reports a status keeps the message, and a retry answers it.
 
 ### The approval gate
 

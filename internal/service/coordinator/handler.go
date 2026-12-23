@@ -1742,7 +1742,7 @@ func (h *Handler) dispatchOutstanding(ctx context.Context, attemptKey string, fr
 // writeInitialStatus writes an initial NotStarted status to the attempt.
 // This ensures the status file is not empty when read before the worker reports its first status.
 func (h *Handler) writeInitialStatus(ctx context.Context, attempt dagrun.Attempt, task *coordinatorv1.Task, dagName string, root ir.DAGRunRef, labels []string) error {
-	nodeList, err := retriedNodeList(task)
+	retried, err := retriedStatus(task)
 	if err != nil {
 		return err
 	}
@@ -1764,30 +1764,34 @@ func (h *Handler) writeInitialStatus(ctx context.Context, attempt dagrun.Attempt
 		DefinitionID:     task.DefinitionId,
 		ProfileName:      task.ProfileName,
 		TargetNodes:      task.TargetNodes,
-		NodeList:         nodeList,
+		// An attempt that is lost or stopped before its agent writes a status
+		// keeps what the run did, and the message that a chat step answers.
+		Nodes: retried.Nodes,
 		// Only a run bound to a worker node names its node in the task.
 		BoundWorker: task.BoundNode,
 		// Every step's model usage is recorded from the start.
 		ModelUsageRecorded: true,
 	}
+	if len(task.TargetNodes) > 0 {
+		initialStatus.NodeList = retried.NodeList
+	}
 	return attempt.Write(ctx, initialStatus)
 }
 
-// retriedNodeList returns the record of the node list that a retry of a
-// narrowed run continues, so an attempt lost before its agent writes a
-// status keeps it.
-func retriedNodeList(task *coordinatorv1.Task) (*ir.NodeListRecord, error) {
-	if len(task.TargetNodes) == 0 || task.Operation != coordinatorv1.Operation_OPERATION_RETRY || task.PreviousStatus == nil {
-		return nil, nil
+// retriedStatus returns the status of the run that task retries, which is
+// empty when task starts a run.
+func retriedStatus(task *coordinatorv1.Task) (*ir.DAGRunStatus, error) {
+	if task.Operation != coordinatorv1.Operation_OPERATION_RETRY || task.PreviousStatus == nil {
+		return &ir.DAGRunStatus{}, nil
 	}
 	previous, err := convert.ProtoToDAGRunStatus(task.PreviousStatus)
 	if err != nil {
 		return nil, fmt.Errorf("decode previous task status: %w", err)
 	}
 	if previous == nil {
-		return nil, nil
+		return &ir.DAGRunStatus{}, nil
 	}
-	return previous.NodeList, nil
+	return previous, nil
 }
 
 // applyTaskWorkerSelector records the selector the task was dispatched with in
@@ -5381,9 +5385,10 @@ func finalizeNotStartedCancellation(ctx context.Context, attempt dagrun.Attempt)
 		return nil
 	}
 
-	finishedAt := stringutil.FormatTime(time.Now().UTC())
-	status.Status = ir.Aborted
-	status.FinishedAt = finishedAt
+	// A resumed run holds the steps that wait, such as the one that calls the
+	// sub DAG-run it was to continue. They end as in the stop of a waiting
+	// run, so that a retry runs them again.
+	dagrun.AbortWaiting(status, stringutil.FormatTime(time.Now().UTC()))
 	status.Error = notStartedCancellationReason
 	status.WorkerID = ""
 	status.PID = 0

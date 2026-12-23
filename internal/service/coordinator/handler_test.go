@@ -1424,14 +1424,19 @@ func TestHandler_Poll(t *testing.T) {
 		require.Equal(t, ir.TriggerTypeManual, status.TriggerType)
 	})
 
-	// A retry of a narrowed run keeps the list and the record of what its
+	// A retry keeps the steps of the run with the message that a chat step
+	// answers, and the list of a narrowed run with the record of what its
 	// steps with nodes did, so an attempt lost before its agent starts does
 	// not reset them.
-	t.Run("WriteInitialStatusKeepsNodeList", func(t *testing.T) {
+	t.Run("WriteInitialStatusKeepsRetriedRun", func(t *testing.T) {
 		t.Parallel()
 
 		record := &ir.NodeListRecord{Skipped: true, Ran: true}
-		previous, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{TargetNodes: []string{"web01"}, NodeList: record})
+		steps := []*ir.Node{
+			{Step: ir.Step{Name: "build"}, Status: ir.NodeSucceeded},
+			{Step: ir.Step{Name: "plan", Chat: true}, Chat: &ir.NodeChat{Message: &ir.ChatMessage{Content: "Ship it."}}},
+		}
+		previous, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{TargetNodes: []string{"web01"}, NodeList: record, Nodes: steps})
 		require.NoError(t, err)
 		h := NewHandler(HandlerConfig{})
 		attempt := &mockAttempt{}
@@ -1446,6 +1451,9 @@ func TestHandler_Poll(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, []string{"web01"}, status.TargetNodes)
 		require.Equal(t, record, status.NodeList)
+		require.Len(t, status.Nodes, 2)
+		require.Equal(t, ir.NodeSucceeded, status.Nodes[0].Status)
+		require.Equal(t, "Ship it.", status.Nodes[1].Chat.Message.Content)
 	})
 
 	t.Run("WriteInitialStatusRecordsModelUsage", func(t *testing.T) {
@@ -7199,6 +7207,8 @@ func TestHandler_RequestCancel(t *testing.T) {
 			DAGRunID:  "child-run",
 			AttemptID: "attempt-1",
 			Status:    ir.NotStarted,
+			// The child resumes a step that waits on a child of its own.
+			Nodes: []*ir.Node{{Step: ir.Step{Name: "call"}, Status: ir.NodeWaiting}, {Step: ir.Step{Name: "after"}}},
 		})
 
 		resp, err := h.RequestCancel(ctx, &coordinatorv1.RequestCancelRequest{
@@ -7220,6 +7230,8 @@ func TestHandler_RequestCancel(t *testing.T) {
 		require.Equal(t, ir.Aborted, attempt.status.Status)
 		require.NotEmpty(t, attempt.status.FinishedAt)
 		require.Equal(t, notStartedCancellationReason, attempt.status.Error)
+		require.Equal(t, ir.NodeAborted, attempt.status.Nodes[0].Status)
+		require.Equal(t, ir.NodeNotStarted, attempt.status.Nodes[1].Status)
 	})
 
 	t.Run("LeavesActiveSubAttemptForWorkerShutdown", func(t *testing.T) {
