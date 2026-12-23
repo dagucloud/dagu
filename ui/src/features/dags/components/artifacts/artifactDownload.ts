@@ -45,11 +45,12 @@ export async function fetchArtifactDownload(
         signal,
       });
 
-  if (request.error) {
+  // An answer with an empty body has neither data nor an error.
+  if (request.error || !request.response.ok) {
     throw new Error(
-      request.error.message || request.response.statusText || 'Download failed'
+      request.error?.message || request.response.statusText || 'Download failed'
     );
   }
 
-  return request;
+  return { data: request.data ?? new Blob(), response: request.response };
 }

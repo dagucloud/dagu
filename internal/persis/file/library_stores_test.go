@@ -15,6 +15,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -230,6 +231,130 @@ func TestLibraryDAGRepository(t *testing.T) {
 	require.Len(t, ask.Steps, 1)
 	require.NotNil(t, ask.Steps[0].LLM)
 	assert.Len(t, ask.Steps[0].LLM.Skills, 1)
+}
+
+// A renamed library DAG keeps the settings that the namespace has for it,
+// while those of the namespace's own DAG of the name stay with that DAG.
+func TestLibraryDAGRepositoryRename(t *testing.T) {
+	ctx := context.Background()
+	cfg, _ := libraryConfig(t, true)
+	stores := openNamespace(t, cfg, persisfile.NewServerStores(cfg), "weather")
+	writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, sampleDAG+".yaml"))
+	writeDAGFile(t, filepath.Join(cfg.Paths.AltDAGsDir, "cleanup.yaml"))
+	settings, err := stores.DAGSettingsStore()
+	require.NoError(t, err)
+	for _, name := range []string{sampleDAG, "cleanup"} {
+		require.NoError(t, settings.Upsert(ctx, &dagsettings.Settings{DAGName: name, Profile: name}))
+	}
+	repo, err := stores.LibraryDAGRepository()
+	require.NoError(t, err)
+
+	// Neither file has to load.
+	for _, path := range []string{filepath.Join(stores.Paths.DAGsDir, sampleDAG+".yaml"), filepath.Join(cfg.Paths.AltDAGsDir, "cleanup.yaml")} {
+		require.NoError(t, os.WriteFile(path, []byte("steps: ["), 0o600))
+	}
+
+	require.NoError(t, repo.Rename(ctx, sampleDAG, "renamed"))
+	require.NoError(t, repo.Rename(ctx, "cleanup", "sweep"))
+
+	for name, profile := range map[string]string{sampleDAG: sampleDAG, "sweep": "cleanup"} {
+		got, err := settings.Get(ctx, name)
+		require.NoError(t, err, name)
+		assert.Equal(t, profile, got.Profile)
+	}
+	for _, name := range []string{"renamed", "cleanup"} {
+		_, err := settings.Get(ctx, name)
+		assert.ErrorIs(t, err, dagsettings.ErrNotFound, name)
+	}
+}
+
+// A rename to the name of another DAG is refused, wherever that DAG lies, and
+// both keep their settings.
+func TestRenameToNameInUse(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		path func(stores *persisfile.NamespaceStores, cfg *config.Config) string
+	}{
+		{name: "OtherExtension", path: func(stores *persisfile.NamespaceStores, _ *config.Config) string {
+			return filepath.Join(stores.Paths.DAGsDir, "report.yml")
+		}},
+		{name: "Library", path: func(_ *persisfile.NamespaceStores, cfg *config.Config) string {
+			return filepath.Join(cfg.Paths.AltDAGsDir, "report.yaml")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, _ := libraryConfig(t, true)
+			stores := openNamespace(t, cfg, persisfile.NewServerStores(cfg), "weather")
+			etl := filepath.Join(stores.Paths.DAGsDir, "etl.yaml")
+			writeDAGFile(t, etl)
+			writeDAGFile(t, tc.path(stores, cfg))
+			settings, err := stores.DAGSettingsStore()
+			require.NoError(t, err)
+			for _, name := range []string{"etl", "report"} {
+				require.NoError(t, settings.Upsert(ctx, &dagsettings.Settings{DAGName: name, Profile: name}))
+			}
+
+			require.ErrorIs(t, stores.DAGRepository.Rename(ctx, "etl", "report"), persis.ErrDAGAlreadyExists)
+
+			assert.FileExists(t, etl)
+			for _, name := range []string{"etl", "report"} {
+				got, err := settings.Get(ctx, name)
+				require.NoError(t, err, name)
+				assert.Equal(t, name, got.Profile)
+			}
+		})
+	}
+}
+
+// A DAG does not stand in the way of its own rename.
+func TestRenameKeepsOwnName(t *testing.T) {
+	ctx := context.Background()
+	cfg, _ := libraryConfig(t, true)
+	stores := openNamespace(t, cfg, persisfile.NewServerStores(cfg), "weather")
+	dir := stores.Paths.DAGsDir
+	writeDAGFile(t, filepath.Join(dir, "report.yml"))
+	settings, err := stores.DAGSettingsStore()
+	require.NoError(t, err)
+	require.NoError(t, settings.Upsert(ctx, &dagsettings.Settings{DAGName: "report", Profile: "prod"}))
+
+	require.NoError(t, stores.DAGRepository.Rename(ctx, "report", "report"))
+	assert.FileExists(t, filepath.Join(dir, "report.yaml"))
+
+	if _, err := os.Stat(filepath.Join(dir, "REPORT.yaml")); err == nil {
+		t.Skip("the file system ignores case")
+	}
+	require.NoError(t, stores.DAGRepository.Rename(ctx, "report", "Report"))
+	assert.FileExists(t, filepath.Join(dir, "Report.yaml"))
+	got, err := settings.Get(ctx, "Report")
+	require.NoError(t, err)
+	assert.Equal(t, "prod", got.Profile)
+}
+
+// A name is in use when a DAG file has it that a lookup reads: also a new one,
+// one that does not load, and the library's. One in a folder counts only where
+// folders are read.
+func TestNamesInUse(t *testing.T) {
+	ctx := context.Background()
+	for _, recursive := range []bool{false, true} {
+		cfg, _ := libraryConfig(t, true)
+		cfg.DAGDiscovery.Recursive = recursive
+		stores := openNamespace(t, cfg, persisfile.NewServerStores(cfg), "weather")
+		writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, "top.yaml"))
+		_, _, err := stores.DAGRepository.List(ctx, persis.DAGListOptions{})
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(stores.Paths.DAGsDir, "broken.yaml"), []byte("steps: ["), 0o600))
+		writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, "team", "report.yaml"))
+
+		inUse, err := stores.DAGRepository.NamesInUse(ctx, []string{"top", "broken", "report", sampleDAG, "free"}, "")
+
+		require.NoError(t, err)
+		want := map[string]bool{"top": true, "broken": true, sampleDAG: true}
+		if recursive {
+			want["report"] = true
+		}
+		assert.Equal(t, want, inUse, "recursive: %t", recursive)
+	}
 }
 
 // With dag_discovery.symlinks on, the library store lists and finds a DAG

@@ -147,6 +147,53 @@ func TestRetryStepKeepsOtherFailure(t *testing.T) {
 	})
 }
 
+// TestRetryStepLeavesLaterSteps proves a run does not succeed when --step
+// leaves steps that never ran: it ends aborted, and says which steps are left
+// and how to run them. A retry of the whole run then runs only those.
+func TestRetryStepLeavesLaterSteps(t *testing.T) {
+	t.Parallel()
+
+	start := func(t *testing.T, runID string) (*harness.Runner, []string) {
+		t.Helper()
+		dagu := harness.NewRunner(t)
+		env := sharedEnv(t)
+		dagu.RunWithEnv(env, "start", "--run-id="+runID, "retry_step_chain.yaml").ExpectNonZeroExitCode()
+		dagu.WriteFile("allow-b", "")
+		return dagu, env
+	}
+
+	t.Run("step only", func(t *testing.T) {
+		t.Parallel()
+		const runID = "cli-retry-step-unrun"
+		dagu, env := start(t, runID)
+
+		retry := dagu.RunWithEnv(env, "retry", "--run-id="+runID, "--step=b", "retry_step_chain")
+		retry.ExpectNonZeroExitCode()
+		retry.ExpectStderrContains("steps not completed: c;")
+		retry.ExpectStderrContains("--downstream")
+
+		status := dagu.RunWithEnv(env, "status", "--run-id="+runID, "retry_step_chain")
+		require.Contains(t, status.Stdout(), "Result: Aborted")
+		require.Contains(t, status.Stdout(), "steps not completed: c;")
+		dagu.ExpectFileContent("chain-steps.out", "a\nb\n")
+		dagu.ExpectFileContent("chain-handlers.out", "failure\nabort\n")
+
+		dagu.RunWithEnv(env, "retry", "--run-id="+runID, "retry_step_chain").ExpectExitCode(0)
+		dagu.ExpectFileContent("chain-steps.out", "a\nb\nc\n")
+		dagu.ExpectFileContent("chain-handlers.out", "failure\nabort\nsuccess\n")
+	})
+
+	t.Run("downstream", func(t *testing.T) {
+		t.Parallel()
+		const runID = "cli-retry-step-downstream"
+		dagu, env := start(t, runID)
+
+		dagu.RunWithEnv(env, "retry", "--run-id="+runID, "--step=b", "--downstream", "retry_step_chain").ExpectExitCode(0)
+		dagu.ExpectFileContent("chain-steps.out", "a\nb\nc\n")
+		dagu.ExpectFileContent("chain-handlers.out", "failure\nsuccess\n")
+	})
+}
+
 // TestRetryReplacesStdoutArtifact proves a stdout artifact holds the output of
 // the latest attempt, not the output of every attempt of the run.
 func TestRetryReplacesStdoutArtifact(t *testing.T) {

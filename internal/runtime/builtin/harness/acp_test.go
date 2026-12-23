@@ -188,6 +188,12 @@ func TestACPAgent(_ *testing.T) {
 				_ = os.WriteFile("prompted", nil, 0o600)
 				continue
 			}
+			if mode == "identity" {
+				token, _ := os.ReadFile(os.Getenv("DAG_RUN_IDENTITY_TOKEN_FILE"))
+				chunk(`{"status":"` + string(token) + `"}`)
+				finish("end_turn")
+				continue
+			}
 			if strings.HasPrefix(mode, "mcp") && mode != "mcp-ignore" && mode != "mcp-nohttp" && (mcpURL != "" || mode == "mcp-always") {
 				if mcpURL != "" {
 					request, _ := http.NewRequest(http.MethodPost, mcpURL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`))

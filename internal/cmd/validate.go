@@ -11,14 +11,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/goccy/go-yaml/ast"
-	"github.com/goccy/go-yaml/parser"
 	"github.com/spf13/cobra"
 )
 
@@ -41,7 +38,8 @@ const (
 
 // Validate creates the 'validate' CLI command that checks DAG specs for errors.
 //
-// It follows the same validation logic used by the API's UpdateDAGSpec handler:
+// It reports the errors that the MCP tool dagu_change refuses to save:
+// - Check the documents with spec.ValidateDocuments, which loading does not
 // - Load the YAML without evaluation
 // - Run DAG.Validate()
 //
@@ -327,7 +325,7 @@ func validateDAGFile(ctx *Context, report *validateReport, target validateFile, 
 		return children, newValidationFailure(file, problems)
 	}
 
-	warnings := append(dag.BuildWarnings, collectDeprecatedSyntaxWarnings(dag)...)
+	warnings := append(dag.BuildWarnings, spec.DeprecatedSyntaxWarnings(dag.YamlData)...)
 	libraryWarning, err := libraryScheduleWarning(ctx, dag)
 	if err != nil {
 		return children, err
@@ -349,7 +347,7 @@ func libraryScheduleWarning(ctx *Context, dag *ir.DAG) (string, error) {
 	if err != nil || !owner.Library {
 		return "", err
 	}
-	return "library DAGs are not scheduled, so the schedule of this DAG never starts a run", nil
+	return spec.LibraryScheduleWarning, nil
 }
 
 // validateReport writes what dagu validate finds to stderr, one line for
@@ -500,157 +498,10 @@ func validateWorkflowFile(path string) (bool, error) {
 		}
 		return false, err
 	}
-	return true, validateWorkflowData(data)
-}
-
-func validateWorkflowData(data []byte) error {
-	file, err := parser.ParseBytes(data, 0)
-	if err != nil {
-		return err
+	if errs := spec.ValidateDocuments(data); len(errs) > 0 {
+		return true, errs
 	}
-	if file == nil || len(file.Docs) == 0 {
-		return errors.New("yaml stream must contain at least one DAG document")
-	}
-
-	var errs workflowValidationErrors
-	names := map[string]struct{}{}
-	for i, doc := range file.Docs {
-		errs.add(validateWorkflowDocument(i, doc, names)...)
-	}
-	if len(errs) > 0 {
-		return errs
-	}
-	return nil
-}
-
-func validateWorkflowDocument(index int, doc *ast.DocumentNode, names map[string]struct{}) []error {
-	var errs workflowValidationErrors
-	label := validateDocumentLabel(index)
-
-	root, err := validateDocumentRoot(label, doc)
-	if err != nil {
-		return []error{err}
-	}
-
-	fields := collectValidateRootFields(root)
-	errs.add(validateDocumentName(index, label, fields, names)...)
-	errs.add(validateDocumentSteps(label, fields)...)
-	return errs
-}
-
-func validateDocumentRoot(label string, doc *ast.DocumentNode) (*ast.MappingNode, error) {
-	if doc == nil || doc.Body == nil {
-		return nil, fmt.Errorf("%s must not be empty", label)
-	}
-
-	root, ok := doc.Body.(*ast.MappingNode)
-	if !ok || root == nil || len(root.Values) == 0 {
-		return nil, fmt.Errorf("%s must not be empty", label)
-	}
-
-	return root, nil
-}
-
-func collectValidateRootFields(root *ast.MappingNode) map[string]*ast.MappingValueNode {
-	fields := map[string]*ast.MappingValueNode{}
-	for _, item := range root.Values {
-		key, ok := validateScalarString(item.Key)
-		if ok {
-			fields[key] = item
-		}
-	}
-	return fields
-}
-
-func validateDocumentName(index int, label string, fields map[string]*ast.MappingValueNode, names map[string]struct{}) []error {
-	var errs workflowValidationErrors
-	if _, ok := fields["name"]; index == 0 && ok {
-		errs.add(fmt.Errorf("%s must not define name", label))
-	}
-	if index > 0 {
-		nameField, ok := fields["name"]
-		if !ok {
-			errs.add(fmt.Errorf("%s must define name", label))
-		} else if name, ok := validateScalarString(nameField.Value); !ok || strings.TrimSpace(name) == "" {
-			errs.add(fmt.Errorf("%s name must be a non-empty string", label))
-		} else if _, exists := names[name]; exists {
-			errs.add(fmt.Errorf("DAG document name %q must be unique", name))
-		} else {
-			names[name] = struct{}{}
-		}
-	}
-	return errs
-}
-
-func validateDocumentSteps(label string, fields map[string]*ast.MappingValueNode) []error {
-	stepsField, ok := fields["steps"]
-	if !ok {
-		return []error{fmt.Errorf("%s must define steps", label)}
-	}
-
-	steps, ok := stepsField.Value.(*ast.SequenceNode)
-	if !ok || steps == nil || len(steps.Values) == 0 {
-		return []error{fmt.Errorf("%s steps must be a non-empty sequence", label)}
-	}
-	return nil
-}
-
-func validateDocumentLabel(index int) string {
-	if index == 0 {
-		return "entrypoint document"
-	}
-	return fmt.Sprintf("document %d", index+1)
-}
-
-func validateScalarString(node ast.Node) (string, bool) {
-	switch n := node.(type) {
-	case *ast.StringNode:
-		return n.Value, true
-	default:
-		return "", false
-	}
-}
-
-type workflowValidationErrors []error
-
-func (e *workflowValidationErrors) add(errs ...error) {
-	for _, err := range errs {
-		if err != nil {
-			*e = append(*e, err)
-		}
-	}
-}
-
-func (e workflowValidationErrors) Error() string {
-	var b strings.Builder
-	for i, err := range e {
-		if i > 0 {
-			b.WriteByte('\n')
-		}
-		b.WriteString(err.Error())
-	}
-	return b.String()
-}
-
-func collectDeprecatedSyntaxWarnings(dag *ir.DAG) []string {
-	if dag == nil {
-		return nil
-	}
-
-	warnings := spec.DeprecatedSyntaxWarnings(dag.YamlData)
-	if len(dag.LocalDAGs) == 0 {
-		return warnings
-	}
-
-	names := make([]string, 0, len(dag.LocalDAGs))
-	for name := range dag.LocalDAGs {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		warnings = append(warnings, spec.DeprecatedSyntaxWarnings(dag.LocalDAGs[name].YamlData)...)
-	}
-	return warnings
+	return true, nil
 }
 
 // validationFailure is the error of an invalid file.

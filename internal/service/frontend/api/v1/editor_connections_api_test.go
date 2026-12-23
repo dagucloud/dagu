@@ -5,6 +5,7 @@ package api_test
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -225,6 +226,24 @@ func TestEditorRequireConnections(t *testing.T) {
 	require.Len(t, issues, 1)
 	assert.Equal(t, api.ValidationIssueSeverityWarning, issues[0].Severity)
 	assert.Contains(t, issues[0].Message, `step "review": field 'with.connection': connection_required`)
+}
+
+// dagu_change refuses the steps on which the editor warns, as dagu validate
+// does.
+func TestMCPChangeRequireConnections(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t, test.WithConfigMutator(func(c *config.Config) { c.AI.RequireConnections = true }))
+	output, failed := callMCP(t, connectMCP(t, server, ""), "dagu_change", map[string]any{
+		"mode": "apply", "name": "review",
+		"spec": "steps:\n  - id: review\n    action: harness.run\n    with: {provider: claude, prompt: Review.}\n",
+	})
+	require.False(t, failed, output)
+	assert.Equal(t, false, output["valid"])
+	assert.Equal(t, false, output["applied"])
+	errs, _ := output["errors"].([]any)
+	require.Len(t, errs, 1)
+	assert.Contains(t, errs[0], `step "review": field 'with.connection': connection_required`)
+	assert.NoFileExists(t, filepath.Join(server.Config.Paths.DAGsDir, "review.yaml"))
 }
 
 // The editor checks the model connections of a chat.completion step as a run

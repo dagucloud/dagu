@@ -327,6 +327,48 @@ func TestDeriveManualDAGRunStatusMixedNotStartedAndSucceededIsNonRunning(t *test
 	assert.Equal(t, ir.PartiallySucceeded, status)
 }
 
+// A run that a step retry left incomplete stays aborted until a person settles
+// every step left aborted. Its error names the steps still left, and an error
+// of another cause stays.
+func TestSetManualStepStatusOfIncompleteRun(t *testing.T) {
+	t.Parallel()
+
+	const other = "failed to upload artifacts: denied"
+	status := &ir.DAGRunStatus{
+		Status:     ir.Aborted,
+		Incomplete: true,
+		Error:      ir.IncompleteRunError([]string{"c", "d"}) + "; " + other,
+		Nodes: []*ir.Node{
+			{Step: ir.Step{Name: "a", ContinueOn: ir.ContinueOn{Failure: true}}, Status: ir.NodeFailed},
+			{Step: ir.Step{Name: "b"}, Status: ir.NodeSucceeded},
+			{Step: ir.Step{Name: "c"}, Status: ir.NodeAborted},
+			{Step: ir.Step{Name: "d"}, Status: ir.NodeAborted},
+		},
+	}
+	setManualStepStatus(status, 2, ir.NodeSucceeded)
+	assert.Equal(t, ir.Aborted, status.Status)
+	assert.Equal(t, ir.IncompleteRunError([]string{"d"})+"; "+other, status.Error)
+
+	setManualStepStatus(status, 3, ir.NodeSucceeded)
+	assert.Equal(t, ir.PartiallySucceeded, status.Status)
+	assert.Equal(t, other, status.Error)
+	assert.False(t, status.Incomplete)
+}
+
+// The agent of an agent DAG decides whether the work is done, so an action left
+// aborted does not outweigh a failure that continue_on covers.
+func TestDeriveManualDAGRunStatusOfAgentDAG(t *testing.T) {
+	t.Parallel()
+
+	status := deriveManualDAGRunStatus([]*ir.Node{
+		{Step: ir.Step{Name: ir.AgentStepName}, Status: ir.NodeSucceeded},
+		{Step: ir.Step{Name: "covered", ContinueOn: ir.ContinueOn{Failure: true}}, Status: ir.NodeFailed},
+		{Step: ir.Step{Name: "action"}, Status: ir.NodeAborted},
+	}, ir.Succeeded)
+
+	assert.Equal(t, ir.PartiallySucceeded, status)
+}
+
 func TestApplyPushBackRewindToResetsNamedStepAndDependents(t *testing.T) {
 	t.Parallel()
 

@@ -232,10 +232,12 @@ func (a *API) pullSync(ctx context.Context) (*gitsync.SyncResult, error) {
 		return nil, err
 	}
 	a.logAudit(ctx, audit.CategoryGitSync, "sync_pull", map[string]any{
-		"synced":    result.Synced,
-		"deleted":   result.Deleted,
-		"modified":  result.Modified,
-		"conflicts": result.Conflicts,
+		"synced":       result.Synced,
+		"deleted":      result.Deleted,
+		"modified":     result.Modified,
+		"conflicts":    result.Conflicts,
+		"suspended":    result.Suspended,
+		"leftWebhooks": result.LeftWebhooks,
 	})
 	return result, nil
 }

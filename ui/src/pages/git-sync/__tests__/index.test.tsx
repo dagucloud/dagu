@@ -187,6 +187,42 @@ describe('GitSyncPage', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('names the DAGs that a pull suspended', async () => {
+    mocks.post.mockResolvedValue({
+      data: { synced: ['nightly'], deleted: ['etl'], suspended: ['nightly'] },
+    });
+    renderPage();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Pull' }));
+
+    await waitFor(() =>
+      expect(mocks.showToast).toHaveBeenCalledWith(
+        'Suspended, as renames of a suspended DAG: nightly',
+        { variant: 'info' }
+      )
+    );
+  });
+
+  it('names the webhooks that a pull left under the old names', async () => {
+    mocks.post.mockResolvedValue({
+      data: {
+        synced: ['nightly'],
+        deleted: ['etl'],
+        leftWebhooks: [{ from: 'etl', to: 'nightly' }],
+      },
+    });
+    renderPage();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Pull' }));
+
+    await waitFor(() =>
+      expect(mocks.showToast).toHaveBeenCalledWith(
+        'Webhooks still point to the old names of renamed DAGs: etl → nightly. Create new ones and give senders their URLs.',
+        expect.objectContaining({ variant: 'info' })
+      )
+    );
+  });
+
   it('lists calendars under their own filter', () => {
     renderPage('?type=calendar');
 

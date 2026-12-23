@@ -210,6 +210,20 @@ func TestJQExecutor_RawOutput(t *testing.T) {
 			raw:            true,
 			expectedOutput: "[\"https://example.test/?a=1&b=2\"]\n",
 		},
+		{
+			name:           "IntegerAbove2Pow53WithRawTrue",
+			query:          ".id",
+			script:         `{"id": 1234567890123456789, "n": 1.5}`,
+			raw:            true,
+			expectedOutput: "1234567890123456789\n",
+		},
+		{
+			name:           "IntegerAbove2Pow53WithRawFalse",
+			query:          ".",
+			script:         `{"id": 1234567890123456789, "n": 1.5}`,
+			raw:            false,
+			expectedOutput: "{\n    \"id\": 1234567890123456789,\n    \"n\": 1.5\n}\n",
+		},
 	}
 
 	for _, tt := range tests {

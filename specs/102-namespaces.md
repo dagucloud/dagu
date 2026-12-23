@@ -881,7 +881,7 @@ namespaces/day-ahead   day-ahead DAG ──dag.run──┘
 #### Library Definitions
 
 - Library DAGs are not listed among a namespace's DAGs and are not scheduled.
-  Validation warns when a library DAG has a `schedule`.
+  `dagu validate` and `dagu_change` warn when a library DAG has a `schedule`.
 - Every user can read library DAG definitions, through every namespace.
   Through the API, the request names a namespace the caller can see, since
   a namespace the caller cannot see gets `404` on every path.

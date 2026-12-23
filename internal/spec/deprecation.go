@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
+	"github.com/dagucloud/dagu/v2/internal/cmn/yamlutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/goccy/go-yaml"
 )
@@ -45,7 +46,7 @@ var deprecatedStepExecutionFields = []deprecatedStepField{
 // DAG syntax. Runtime loading intentionally does not call this function.
 func DeprecatedSyntaxWarnings(data []byte) []string {
 	var warnings []string
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder := yaml.NewDecoder(bytes.NewReader(yamlutil.TrimByteOrderMark(data)))
 	docIndex := 0
 	for {
 		var doc map[string]any

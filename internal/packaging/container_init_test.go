@@ -38,10 +38,12 @@ func TestEntrypointRuntimeUID(t *testing.T) {
 		{"missing command", "echo 1000", []string{entrypoint}, 1, "entrypoint: missing command\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
 			// Only id is on PATH so the test cannot modify host users or run sudo.
 			bin := t.TempDir()
 			require.NoError(t, os.WriteFile(filepath.Join(bin, "id"), []byte("#!/bin/sh\n"+tc.id+"\n"), 0o700))
+			// Every id is written before a subtest starts a process: a process
+			// that inherits the open file keeps it from being executed.
+			t.Parallel()
 			cmd := exec.CommandContext(t.Context(), "/bin/sh", tc.args...)
 			cmd.Env = []string{"PATH=" + bin}
 			out, err := cmd.CombinedOutput()

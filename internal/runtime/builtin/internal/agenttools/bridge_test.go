@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -151,6 +153,53 @@ func startTestBridge(t *testing.T, runs *childRuns) *Bridge {
 	t.Helper()
 	bridge, _ := startTestBridgeWith(t, runs, 0, "", nil)
 	return bridge
+}
+
+type identitySource struct{ target ir.IdentityTarget }
+
+func (s identitySource) Token(context.Context, identity.TokenRequest) (*identity.Token, error) {
+	return &identity.Token{Value: "header.payload.signature", Lifetime: 15 * time.Minute, Target: s.target}, nil
+}
+
+// inStep is a step whose action calls itself.
+type inStep func(ctx context.Context) error
+
+func (inStep) SetStdout(io.Writer)               {}
+func (inStep) SetStderr(io.Writer)               {}
+func (inStep) Kill(os.Signal) error              { return nil }
+func (run inStep) Run(ctx context.Context) error { return run(ctx) }
+
+// A call with a token of the step's identities is refused like one with a
+// secret, since a child run records its params.
+func TestBridgeRefusesIdentityToken(t *testing.T) {
+	checked := false
+	executor.RegisterExecutor("test-bridge-identity", func(context.Context, ir.Step) (executor.Executor, error) {
+		return inStep(func(ctx context.Context) error {
+			registry, err := BuildAgentToolRegistry(ctx, []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup", Params: map[string]ir.ToolParam{"QUERY": {FromAI: true}}}}, nil)
+			if err != nil {
+				return err
+			}
+			bridge, err := StartBridge(ctx, BridgeOptions{Registry: registry, Calls: &CallLog{}})
+			if err != nil {
+				return err
+			}
+			assert.True(t, bridge.holdsSecret("lookup", []byte(`{"QUERY":"Bearer header.payload.signature"}`)))
+			assert.False(t, bridge.holdsSecret("lookup", []byte(`{"QUERY":"refund"}`)))
+			checked = true
+			return bridge.Close()
+		}), nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { executor.UnregisterExecutor("test-bridge-identity") })
+
+	target := ir.IdentityTarget{Provider: ir.IdentityProviderOIDC, Audience: "https://api.example.com"}
+	step := ir.Step{Name: "ask", ExecutorConfig: ir.ExecutorConfig{Type: "test-bridge-identity"}, Identities: []ir.Identity{{Target: &target}}}
+	dag := &ir.DAG{Name: "parent", Steps: []ir.Step{step}, LocalDAGs: map[string]*ir.DAG{"lookup": definedDAG("lookup", "Look up a ticket", "QUERY")}}
+	ctx := runtime.NewContext(executor.WithSubWorkflowRunner(t.Context(), &childRuns{}), dag, "run-1", "/tmp/log", runtime.WithIdentitySource(identitySource{target}))
+	node := runtime.NewNode(step, runtime.NodeState{})
+	require.NoError(t, node.Prepare(ctx, t.TempDir(), "run-1"))
+	require.NoError(t, runtime.NewStepExecutor().Execute(ctx, node))
+	require.NoError(t, node.Teardown())
+	assert.True(t, checked)
 }
 
 // startTestBridgeWith is startTestBridge with the limit maxToolCalls and the
