@@ -53,6 +53,8 @@ export const identityMessages = defineMessages({
       'They also give the trusted DAGs a role on a project. You name both: in DAGU_PROJECT and DAGU_ROLE for the CLI, or in the variables that end in _project and _role for Terraform.',
     'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.':
       'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.',
+    'This form holds this server’s public keys. After they change, check above that the provider or the auth mount exists, then run the new script. Until then, the old keys stay trusted, also a leaked one.':
+      'This form holds this server’s public keys. After they change, check above that the provider or the auth mount exists, then run the new script. Until then, the old keys stay trusted, also a leaked one.',
     'This form holds no keys, since the provider or the auth mount exists. After this server’s keys change, update them there with a new CLI form, or with a new one of the document that made it. Until then, the old keys stay trusted, also a leaked one.':
       'This form holds no keys, since the provider or the auth mount exists. After this server’s keys change, update them there with a new CLI form, or with a new one of the document that made it. Until then, the old keys stay trusted, also a leaked one.',
     'Forms of the setup': 'Forms of the setup',
@@ -155,7 +157,7 @@ export const identityMessages = defineMessages({
     'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
       '只要步骤在 Dagu 服务器的主机上运行，DAG 作者就能签发带任意 sub 的令牌。只有当所有运行都交给 worker 时，针对单个 DAG 或单个命名空间的条件才能约束他们。',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
-      '此服务器还没有签名密钥，而此提供方的设置内容必须包含它。可以在此创建连接的人（例如经理或管理员）打开此设置内容即可创建密钥。',
+      '此服务器还没有签名密钥，而此提供方的设置内容必须包含它。可以在此创建连接的人（例如管理者或管理员）打开此设置内容即可创建密钥。',
     'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.':
       'sub 只包含此 DAG 的名称，因为它的文件在 DAG 目录之外。任何可以在此命名空间中运行内联规范的人都可以给它取相同的名称，其运行会获得相同的 sub。要让 sub 指明文件，请把文件本身而不是指向它的链接放在 DAG 目录中。',
     'Configure the service that takes the tokens to accept only this issuer, subject, and audience.':
@@ -174,6 +176,8 @@ export const identityMessages = defineMessages({
       '它们还会授予受信任的 DAG 某个项目上的一个角色。两者都由你指定：CLI 使用 DAGU_PROJECT 和 DAGU_ROLE，Terraform 使用以 _project 和 _role 结尾的变量。',
     'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.':
       '此形式包含此服务器的公钥。密钥更换后，请应用此页面上的新内容。在此之前，旧密钥（包括已泄露的密钥）仍受信任。',
+    'This form holds this server’s public keys. After they change, check above that the provider or the auth mount exists, then run the new script. Until then, the old keys stay trusted, also a leaked one.':
+      '此形式包含此服务器的公钥。密钥更换后，请在上方勾选提供方或认证挂载已存在，然后运行新的脚本。在此之前，旧密钥（包括已泄露的密钥）仍受信任。',
     'This form holds no keys, since the provider or the auth mount exists. After this server’s keys change, update them there with a new CLI form, or with a new one of the document that made it. Until then, the old keys stay trusted, also a leaked one.':
       '此形式不包含密钥，因为提供方或认证挂载已存在。此服务器的密钥更换后，请用新的 CLI 形式，或用创建它的那份文档的新版本，在那里更新密钥。在此之前，旧密钥（包括已泄露的密钥）仍受信任。',
     'Forms of the setup': '设置的形式',
@@ -294,6 +298,8 @@ export const identityMessages = defineMessages({
       '信頼された DAG には、プロジェクトのロールも一つ付与されます。どちらも自分で指定します。CLI では DAGU_PROJECT と DAGU_ROLE、Terraform では _project と _role で終わる変数を使います。',
     'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.':
       'この形式には、このサーバーの公開鍵が含まれます。鍵が変わったら、このページの新しいものを適用してください。それまでは、漏えいした鍵も含めて古い鍵が信頼され続けます。',
+    'This form holds this server’s public keys. After they change, check above that the provider or the auth mount exists, then run the new script. Until then, the old keys stay trusted, also a leaked one.':
+      'この形式には、このサーバーの公開鍵が含まれます。鍵が変わったら、プロバイダーまたは認証のマウントが既にあることを上でチェックしてから、新しいスクリプトを実行してください。それまでは、漏えいした鍵も含めて古い鍵が信頼され続けます。',
     'This form holds no keys, since the provider or the auth mount exists. After this server’s keys change, update them there with a new CLI form, or with a new one of the document that made it. Until then, the old keys stay trusted, also a leaked one.':
       'プロバイダーまたは認証のマウントが既にあるため、この形式には鍵が含まれません。このサーバーの鍵が変わったら、新しい CLI の形式、またはそれを作成したドキュメントの新しいもので、そこにある鍵を更新してください。それまでは、漏えいした鍵も含めて古い鍵が信頼され続けます。',
     'Forms of the setup': 'セットアップの形式',
@@ -414,6 +420,8 @@ export const identityMessages = defineMessages({
       'Sie geben den vertrauten DAGs auch eine Rolle in einem Projekt. Beides nennen Sie: für die CLI in DAGU_PROJECT und DAGU_ROLE, für Terraform in den Variablen, die auf _project und _role enden.',
     'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.':
       'Diese Form enthält die öffentlichen Schlüssel dieses Servers. Wenden Sie nach einem Schlüsselwechsel eine neue von dieser Seite an. Bis dahin wird den alten Schlüsseln weiter vertraut, auch einem kompromittierten.',
+    'This form holds this server’s public keys. After they change, check above that the provider or the auth mount exists, then run the new script. Until then, the old keys stay trusted, also a leaked one.':
+      'Diese Form enthält die öffentlichen Schlüssel dieses Servers. Haken Sie nach einem Schlüsselwechsel oben an, dass der Anbieter oder der Auth-Mount existiert, und führen Sie dann das neue Skript aus. Bis dahin wird den alten Schlüsseln weiter vertraut, auch einem kompromittierten.',
     'This form holds no keys, since the provider or the auth mount exists. After this server’s keys change, update them there with a new CLI form, or with a new one of the document that made it. Until then, the old keys stay trusted, also a leaked one.':
       'Diese Form enthält keine Schlüssel, da der Anbieter oder der Auth-Mount bereits existiert. Aktualisieren Sie sie dort nach einem Schlüsselwechsel dieses Servers mit einer neuen CLI-Form oder mit einer neuen Fassung des Dokuments, das ihn erstellt hat. Bis dahin wird den alten Schlüsseln weiter vertraut, auch einem kompromittierten.',
     'Forms of the setup': 'Formen der Einrichtung',
@@ -537,6 +545,8 @@ export const identityMessages = defineMessages({
       'Ils donnent aussi aux DAG de confiance un rôle sur un projet. Vous indiquez les deux\u00a0: dans DAGU_PROJECT et DAGU_ROLE pour la CLI, ou dans les variables qui se terminent par _project et _role pour Terraform.',
     'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.':
       'Cette forme contient les clés publiques de ce serveur. Quand elles changent, appliquez-en une nouvelle depuis cette page. D’ici là, les anciennes clés restent acceptées, même une clé compromise.',
+    'This form holds this server’s public keys. After they change, check above that the provider or the auth mount exists, then run the new script. Until then, the old keys stay trusted, also a leaked one.':
+      'Cette forme contient les clés publiques de ce serveur. Quand elles changent, cochez ci-dessus que le fournisseur ou le point de montage existe, puis exécutez le nouveau script. D’ici là, les anciennes clés restent acceptées, même une clé compromise.',
     'This form holds no keys, since the provider or the auth mount exists. After this server’s keys change, update them there with a new CLI form, or with a new one of the document that made it. Until then, the old keys stay trusted, also a leaked one.':
       'Cette forme ne contient aucune clé, car le fournisseur ou le point de montage existe déjà. Quand les clés de ce serveur changent, mettez-les à jour là-bas avec une nouvelle forme CLI, ou avec une nouvelle version du document qui l’a créé. D’ici là, les anciennes clés restent acceptées, même une clé compromise.',
     'Forms of the setup': 'Formes de la configuration',

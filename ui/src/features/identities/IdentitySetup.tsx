@@ -515,16 +515,25 @@ function SetupDocuments({
         )}
         {HOLDS_KEYS.has(setup.provider) && (
           <p className="text-xs text-muted-foreground">
-            {ts(
-              providerExists && form === 'terraform'
-                ? 'This form holds no keys, since the provider or the auth mount exists. After this server’s keys change, update them there with a new CLI form, or with a new one of the document that made it. Until then, the old keys stay trusted, also a leaked one.'
-                : 'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.'
-            )}
+            {ts(rotationText(form, providerExists))}
           </p>
         )}
       </div>
     </div>
   );
+}
+
+/**
+ * How new keys reach a provider that holds them, as a key of the static
+ * messages. A script for a provider that does not exist stops where one does.
+ */
+function rotationText(form: Form, providerExists: boolean): string {
+  if (form === 'cli') {
+    return 'This form holds this server’s public keys. After they change, check above that the provider or the auth mount exists, then run the new script. Until then, the old keys stay trusted, also a leaked one.';
+  }
+  return providerExists
+    ? 'This form holds no keys, since the provider or the auth mount exists. After this server’s keys change, update them there with a new CLI form, or with a new one of the document that made it. Until then, the old keys stay trusted, also a leaked one.'
+    : 'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.';
 }
 
 /** What the documents of setup grant, as a key of the static messages. */
