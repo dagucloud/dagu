@@ -119,8 +119,13 @@ type refRecord struct {
 // Open returns the store in dir, and makes the directory if it is missing.
 // A pull downloads at most maxSize bytes, its layers hold at most maxSize
 // bytes uncompressed, and the file system of the image it stores takes at
-// most maxSize bytes.
+// most maxSize bytes. Open fails on Windows, where sandboxes do not run.
 func Open(dir string, maxSize int64) (*Store, error) {
+	if runtime.GOOS == "windows" {
+		// A store removes lock files that it holds open, which Windows
+		// refuses.
+		return nil, errors.New("the image store does not run on Windows")
+	}
 	if maxSize <= 0 {
 		return nil, fmt.Errorf("the size limit %d is not positive", maxSize)
 	}
