@@ -274,6 +274,11 @@ type serviceImpl struct {
 	// tokens hands out the tokens of AuthTypeConnection, or is nil.
 	tokens TokenSource
 
+	// syncErr is the error of the last failed pull when it could not be
+	// saved in the state file, so GetStatus still reports it. Guarded by mu;
+	// a successful sync clears it.
+	syncErr error
+
 	// excluded returns the paths the service leaves out, or is nil.
 	excluded func(cfg *Config) ([]string, error)
 	// excludedNow holds excluded's paths while an operation runs, so that
@@ -2790,6 +2795,12 @@ func (s *serviceImpl) GetStatus(ctx context.Context) (*OverallStatus, error) {
 		// An error saved by an earlier version may repeat the URL whole.
 		status.LastError = new(redactCredentialText(*state.LastError, s.cfg))
 	}
+	if s.syncErr != nil {
+		// A pull failed while the state file could not be read, so the
+		// state above still shows the sync before it.
+		status.LastSyncStatus = "error"
+		status.LastError = new(redactCredentialText(s.syncErr.Error(), s.cfg))
+	}
 	status.Items = cloneSyncItemStates(state.Items)
 
 	status.Counts = computeStatusCounts(state.Items)
@@ -2808,7 +2819,7 @@ func (s *serviceImpl) GetStatus(ctx context.Context) (*OverallStatus, error) {
 		status.Summary = SummaryPending
 	}
 
-	if state.LastError != nil {
+	if state.LastError != nil || s.syncErr != nil {
 		status.Summary = SummaryError
 	}
 	if files := s.handedOffFiles(state); len(files) > 0 {
@@ -3540,8 +3551,12 @@ func (s *serviceImpl) runAutoSync(ctx context.Context, stop <-chan struct{}, int
 func (s *serviceImpl) updateLastSyncError(err error) {
 	state, stateErr := s.stateManager.GetState()
 	if stateErr != nil {
+		// Keep the failure where GetStatus can see it once the state file
+		// is readable again.
+		s.syncErr = err
 		return
 	}
+	s.syncErr = nil
 	state.LastError = new(err.Error())
 	state.LastSyncStatus = "error"
 	_ = s.stateManager.Save(state)
@@ -4747,6 +4762,7 @@ func (s *serviceImpl) updateSuccessStateWithCommit(state *State, commitHash stri
 	state.LastSyncCommit = commitHash
 	state.LastSyncStatus = "success"
 	state.LastError = nil
+	s.syncErr = nil
 	state.Repository = s.cfg.Repository
 	state.Branch = s.cfg.Branch
 	_ = s.stateManager.Save(state) // Best effort - state will be recovered on next load
