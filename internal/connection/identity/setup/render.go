@@ -61,15 +61,17 @@ func render(name string, data any) (string, error) {
 	return out.String(), nil
 }
 
-// notes returns the head comment of a document: each text as a paragraph, and
-// TrustBoundary when steps run on the server's host.
+// notes returns the head comment of a document: each text that is not empty as a
+// paragraph, and TrustBoundary when steps run on the server's host.
 func notes(localSteps bool, texts ...string) string {
 	if localSteps {
 		texts = append(texts, TrustBoundary)
 	}
-	paragraphs := make([]string, len(texts))
-	for i, text := range texts {
-		paragraphs[i] = comment(text)
+	var paragraphs []string
+	for _, text := range texts {
+		if text != "" {
+			paragraphs = append(paragraphs, comment(text))
+		}
 	}
 	return strings.Join(paragraphs, "\n#\n")
 }

@@ -24,6 +24,9 @@ type CloudFormation struct {
 	// as TemplateFile in the working directory, with this trust's
 	// parameters. It fails when the role's stack exists.
 	CLI string
+	// Script is CLI, except that it saves Template itself. It creates no
+	// stack when it cannot.
+	Script string
 	// QuickCreateLink opens the AWS console with the published template and
 	// this trust's parameters filled in. It is empty without a published
 	// template, and outside the partition aws, whose S3 objects the other
@@ -85,9 +88,16 @@ func newCloudFormation(data *awsData) (*CloudFormation, error) {
 	if err != nil {
 		return nil, err
 	}
+	saving := *data
+	saving.SavedTemplate = stackTemplate
+	script, err := render("aws-cloudformation.sh.tmpl", &saving)
+	if err != nil {
+		return nil, err
+	}
 	return &CloudFormation{
 		Template:        stackTemplate,
 		CLI:             cli,
+		Script:          script,
 		QuickCreateLink: quickCreateLink(data),
 	}, nil
 }

@@ -4,10 +4,15 @@
 {{- end}}
   --stack-name={{sh .StackName}}
 {{- end -}}
-{{notes .LocalSteps (print "Save the template as " .TemplateFile " in the working directory first.") "A failed creation leaves a stack in ROLLBACK_COMPLETE, which has no role. Delete that stack before you run this again." "The role trusts one sub of one Dagu server. It gets no permission. Attach its policies separately." "AWS fetches the keys from the issuer, which must answer on the internet."}}
+{{$save := ""}}{{if not .SavedTemplate}}{{$save = print "Save the template as " .TemplateFile " in the working directory first."}}{{end -}}
+{{notes .LocalSteps $save "A failed creation leaves a stack in ROLLBACK_COMPLETE, which has no role. Delete that stack before you run this again." "The role trusts one sub of one Dagu server. It gets no permission. Attach its policies separately." "AWS fetches the keys from the issuer, which must answer on the internet."}}
 (
 set -e
 {{template "checkAccount" .}}
+{{- if .SavedTemplate}}
+cat >{{.TemplateFile}} <<'DAGU_TEMPLATE'
+{{.SavedTemplate}}DAGU_TEMPLATE
+{{- end}}
 {{- if .ProviderExists}}
 {{template "registerProvider" .}}
 {{- end}}

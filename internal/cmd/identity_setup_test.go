@@ -240,34 +240,46 @@ func TestIdentitySetupCloudFormationRuns(t *testing.T) {
 	h.file(t, "daily.yaml")
 	script, _, err := h.setUpIdentity(t, awsSetup("--dag=daily", "--format=cloudformation")...)
 	require.NoError(t, err)
+	assert.NotContains(t, script, "Save the template")
+	published, err := os.ReadFile(filepath.Join("..", "connection", "identity", "setup", "dagu-identity-aws.yaml"))
+	require.NoError(t, err)
 
-	bin, work := t.TempDir(), t.TempDir()
-	aws := "#!/bin/sh\ncase $1 in sts) echo 111122223333 ;; *) echo \"$1 $2\" >> calls ;; esac\n"
-	require.NoError(t, os.WriteFile(filepath.Join(bin, "aws"), []byte(aws), 0o700)) //nolint:gosec // It must be executable.
-	run := func() ([]byte, error) {
-		command := exec.Command("sh")
-		command.Dir, command.Stdin = work, strings.NewReader(script)
-		command.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-		return command.CombinedOutput()
+	// An interactive zsh, where macOS users paste, runs a comment as a command.
+	for name, shell := range map[string][]string{"sh": {"sh"}, "InteractiveZsh": {"zsh", "-f", "-i"}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := exec.LookPath(shell[0]); err != nil {
+				t.Skip(err)
+			}
+			bin, work := t.TempDir(), t.TempDir()
+			calls, template := filepath.Join(work, "calls"), filepath.Join(work, "dagu-identity-aws.yaml")
+			aws := "#!/bin/sh\ncase $1 in sts) echo 111122223333 ;; *) echo \"$1 $2\" >> calls ;; esac\n"
+			require.NoError(t, os.WriteFile(filepath.Join(bin, "aws"), []byte(aws), 0o700)) //nolint:gosec // It must be executable.
+			run := func() ([]byte, error) {
+				command := exec.Command(shell[0], shell[1:]...) //nolint:gosec // The shells above.
+				command.Dir, command.Stdin = work, strings.NewReader(script)
+				command.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+				return command.CombinedOutput()
+			}
+			output, err := run()
+			require.NoError(t, err, string(output))
+			called, err := os.ReadFile(calls)
+			require.NoError(t, err)
+			assert.Equal(t, "cloudformation create-stack\ncloudformation wait\n", string(called))
+			saved, err := os.ReadFile(template)
+			require.NoError(t, err)
+			assert.Equal(t, string(published), string(saved))
+
+			// A template that cannot be saved creates no stack, not even from an
+			// older one.
+			require.NoError(t, os.Remove(calls))
+			require.NoError(t, os.Remove(template))
+			require.NoError(t, os.Mkdir(template, 0o750))
+			_, err = run()
+			require.Error(t, err)
+			assert.NoFileExists(t, calls)
+		})
 	}
-	output, err := run()
-	require.NoError(t, err, string(output))
-	calls, err := os.ReadFile(filepath.Join(work, "calls"))
-	require.NoError(t, err)
-	assert.Equal(t, "cloudformation create-stack\ncloudformation wait\n", string(calls))
-	template, err := os.ReadFile(filepath.Join(work, "dagu-identity-aws.yaml"))
-	require.NoError(t, err)
-	assert.Contains(t, string(template), "\nAWSTemplateFormatVersion: ")
-	assert.True(t, strings.HasSuffix(string(template), "Fn::GetAtt: [Role, Arn]\n"))
-
-	// A template that cannot be saved creates no stack, not even from an older
-	// one.
-	require.NoError(t, os.Remove(filepath.Join(work, "calls")))
-	require.NoError(t, os.Remove(filepath.Join(work, "dagu-identity-aws.yaml")))
-	require.NoError(t, os.Mkdir(filepath.Join(work, "dagu-identity-aws.yaml"), 0o750))
-	_, err = run()
-	require.Error(t, err)
-	assert.NoFileExists(t, filepath.Join(work, "calls"))
 }
 
 // A setup that could not be written, as to a full disk, does not end as one

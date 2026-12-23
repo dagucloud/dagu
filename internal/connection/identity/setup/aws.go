@@ -48,8 +48,11 @@ type awsData struct {
 	Region       string
 	TemplateURL  string
 	TemplateFile string
-	StackName    string
-	Parameters   []stackParameter
+	// SavedTemplate is the template that the CloudFormation script saves, or
+	// empty when the admin does.
+	SavedTemplate string
+	StackName     string
+	Parameters    []stackParameter
 }
 
 type iamPolicy struct {

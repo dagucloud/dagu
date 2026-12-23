@@ -533,7 +533,7 @@ func identitySetupText(documents *setup.Setup, format string) string {
 		{identityFormCLI, "CLI", documents.CLI},
 	}
 	if stack := documents.CloudFormation; stack != nil {
-		forms = append(forms, form{identityFormCloudFormation, "CloudFormation", cloudFormationScript(stack)})
+		forms = append(forms, form{identityFormCloudFormation, "CloudFormation", stack.Script})
 	}
 	var sections []string
 	for _, form := range forms {
@@ -544,12 +544,4 @@ func identitySetupText(documents *setup.Setup, format string) string {
 		sections = append(sections, fmt.Sprintf("==> %s (--format %s)\n\n%s", form.title, form.format, text))
 	}
 	return strings.Join(sections, "\n")
-}
-
-// cloudFormationScript returns a shell script that saves the template of stack
-// where the script of stack reads it, and then runs that one. It runs nothing
-// when it cannot save the template, since an older one may be there.
-func cloudFormationScript(stack *setup.CloudFormation) string {
-	const end = "DAGU_TEMPLATE"
-	return fmt.Sprintf("cat > %s <<'%s' &&\n%s\n%s\n%s", setup.TemplateFile, end, strings.TrimSuffix(stack.Template, "\n"), end, stack.CLI)
 }
