@@ -616,7 +616,8 @@ func firstDocument(data []byte) map[string]any {
 	if len(data) == 0 {
 		return nil
 	}
-	decoder := yaml.NewDecoder(bytes.NewReader(yamlutil.ClearEmptyDocumentSeparators(data)))
+	data = yamlutil.ClearEmptyDocumentSeparators(yamlutil.TrimByteOrderMark(data))
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	var doc map[string]any
 	for len(doc) == 0 {
 		if err := decoder.Decode(&doc); err != nil {
