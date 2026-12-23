@@ -165,6 +165,67 @@ func TestAgentRunACPMCPGateway(t *testing.T) {
 	assert.Equal(t, 1, run.gateway.attemptsEnded())
 }
 
+// An ACP agent of agent.run gets the args of its attempt after the prefix
+// arguments of its entry, and the stdin of the step after the prompt, a
+// blank line apart (Spec 091, "Arguments").
+func TestAgentRunACPInputs(t *testing.T) {
+	t.Parallel()
+	step := agentRunStepOf("agent", ir.AgentRun{Prompt: "hello", Stdin: "the diff", Args: []string{"--verbose", "two words"}})
+	run := newACPMCPRun(t, step, acpMCPDAG(t, "echo"), false)
+
+	require.NoError(t, run.exec.Run(run.ctx), run.stderr.String())
+
+	assert.Equal(t, "reply:hello\n\nthe diff\n", run.stdout.String())
+	assert.Equal(t, "--verbose\ntwo words", run.file(t, "argv"))
+}
+
+// A reply of an ACP agent that does not match output_schema gets one
+// correction, with the args of the attempt, in a new session that reaches
+// no MCP server, and the step publishes its typed result. session_id stays
+// the session of the task (Spec 091, "Typed result").
+func TestAgentRunACPTypedReply(t *testing.T) {
+	t.Parallel()
+	step := agentRunStepOf("agent", ir.AgentRun{Prompt: "hello", Session: "prev", Args: []string{"--verbose"},
+		MCPServers: []ir.MCPServer{{Connection: gatewayConnection, Unattended: []string{"search"}}}})
+	step.OutputSchema = map[string]any{
+		"type": "object", "additionalProperties": false, "required": []any{"verdict"},
+		"properties": map[string]any{"verdict": map[string]any{"type": "string"}},
+	}
+	step.Outputs = []ir.StepOutputDeclaration{{Name: acpSessionOutput}}
+	outputFile := filepath.Join(t.TempDir(), "output")
+	require.NoError(t, os.WriteFile(outputFile, nil, 0o600))
+	run := newACPMCPRun(t, step, acpMCPDAG(t, "mcp-typed"), true, runtime.WithEnvVars("DAGU_OUTPUT_FILE="+outputFile))
+
+	require.NoError(t, run.exec.Run(run.ctx), run.stderr.String())
+
+	assert.Equal(t, `{"verdict":"accept"}`+"\n", run.stdout.String())
+	assert.Contains(t, run.stderr.String(), "agent: the reply of agent does not match output_schema")
+	assert.Equal(t, "prev", run.file(t, "loaded"), "the task ran in the session of the step")
+	assert.Len(t, run.acpMCPServers(t, "mcp-load.json"), 1)
+	assert.Empty(t, run.acpMCPServers(t, "mcp-new.json"), "the correction ran in a new session with no MCP server")
+	assert.Equal(t, 1, run.gateway.attemptsEnded(), "only the task had a gateway")
+	assert.Equal(t, "--verbose", run.file(t, "argv"))
+	published, err := os.ReadFile(outputFile)
+	require.NoError(t, err)
+	assert.Equal(t, acpSessionOutput+"=prev\n", string(published))
+}
+
+// An ACP agent that ends its turn without a request to the gateway did not
+// do the task as configured, so the next entry of fallback runs (Spec 091,
+// "Fallback").
+func TestAgentRunACPGatewayFallback(t *testing.T) {
+	t.Parallel()
+	step := agentRunStepOf("agent", ir.AgentRun{Prompt: "hello",
+		MCPServers: []ir.MCPServer{{Connection: gatewayConnection, Unattended: []string{"search"}}},
+		Fallback:   []ir.AgentRunFallback{{Provider: "agent"}}})
+	run := newACPMCPRun(t, step, acpMCPDAG(t, "mcp-ignore"), true)
+
+	require.ErrorContains(t, run.exec.Run(run.ctx), "gateway_unavailable")
+
+	assert.Contains(t, run.stderr.String(), "agent: attempt 1/2 with agent failed; trying fallback 2/2 with agent\n")
+	assert.Equal(t, 2, run.gateway.attemptsEnded())
+}
+
 // A deadline that passes while session/close is pending keeps the result of
 // the finished turn, whose agent used the gateway (Spec 067 "Session close").
 func TestACPMCPDeadlineDuringClose(t *testing.T) {

@@ -471,7 +471,6 @@ func decodeStep(raw map[string]any, location string) (*step, error) {
 	}
 	_, st.outputsSet = raw["outputs"]
 	_, st.inputsSet = raw["inputs"]
-	_, st.outputSchemaSet = raw["output_schema"]
 	st.identitySet = hasRawKey(raw, identityKey)
 	return &st, nil
 }
@@ -562,7 +561,6 @@ func buildStepFromSpec(
 	if raw != nil {
 		_, stCopy.outputsSet = raw["outputs"]
 		_, stCopy.inputsSet = raw["inputs"]
-		_, stCopy.outputSchemaSet = raw["output_schema"]
 		stCopy.identitySet = hasRawKey(raw, identityKey)
 	}
 	if forcedName != "" {

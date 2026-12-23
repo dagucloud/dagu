@@ -14,6 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
 	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/dagpin"
@@ -106,6 +107,8 @@ type Stores struct {
 	// Identity publishes and rotates the keys of the server's identity
 	// tokens. It is nil while workload identity is off.
 	Identity *identity.Publisher
+	// IdentityProber tests identity connections. It is nil while Identity is.
+	IdentityProber *probe.Prober
 	// RecordConnectionStatus records a status change that this process
 	// made to a connection or an OAuth app.
 	RecordConnectionStatus func(context.Context, broker.StatusChange)

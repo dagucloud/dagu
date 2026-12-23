@@ -160,15 +160,16 @@ func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, 
 	return mount, nil
 }
 
-// provisionWorkDirSkills gives the skills of the step to a provider that takes
-// them in the working directory, as harness.run gives them, records them, and
-// returns prompt with the line that names them. It returns prompt as it is
-// for any other provider. A skill that Dagu cannot give is a skillsFailure.
-func (a *agentHarness) provisionWorkDirSkills(ctx context.Context, prompt string, secrets []string) (string, error) {
-	cfg := a.configs[0]
+// provisionWorkDirSkills gives the skills of the step to cfg, an attempt of a
+// provider that takes them in the working directory, as harness.run gives
+// them, records them, and returns prompt with the line that names them. It
+// returns prompt as it is for any other provider. A skill that Dagu cannot
+// give is a skillsFailure.
+func (a *agentHarness) provisionWorkDirSkills(ctx context.Context, cfg providerConfig, prompt string, secrets []string) (string, error) {
 	if cfg.skillRoot == "" {
 		return prompt, nil
 	}
+	a.projectSkills = workDirSkills(a.step, cfg)
 	masker := masking.NewValueMasker(secrets)
 	skills, err := a.provisionSkills(ctx, cfg)
 	if err != nil {

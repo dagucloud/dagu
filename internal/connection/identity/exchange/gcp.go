@@ -33,6 +33,9 @@ type GCPTarget struct {
 	ServiceAccount string
 }
 
+// Host returns the host that GCP sends the token to.
+func (GCPTarget) Host() string { return hostOf(googleSTSEndpoint) }
+
 // GCP trades token at Google's Security Token Service and, for a target
 // with a service account, trades the result for a token of that account. It
 // returns the service account, or else the pool provider, since the

@@ -328,6 +328,14 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 		}
 	}()
 
+	// The run can end here, waiting, and a later attempt that keeps a failed step
+	// can no longer decide whether its continue_on matched.
+	for _, node := range plan.Nodes() {
+		if node.State().Status == ir.NodeFailed {
+			node.ShouldContinue(ctx)
+		}
+	}
+
 	// A step retry can keep the failed or aborted upstream of a step it selected,
 	// which then never runs and records no failure. This waits for every step to
 	// end, since a repeating step clears the last error.
@@ -359,6 +367,9 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	var eventHandlers []ir.HandlerType
 	deferredFailureHandler := false
 	finalStatus := r.Status(ctx, plan)
+	if finalStatus == ir.Failed && !r.isError() {
+		r.setLastError(failedStepError(ctx, plan))
+	}
 	switch finalStatus {
 	case ir.Succeeded:
 		eventHandlers = append(eventHandlers, ir.HandlerOnSuccess)
@@ -1740,7 +1751,8 @@ func (r *Runner) Status(ctx context.Context, p *Plan) ir.Status {
 		return ir.PartiallySucceeded
 	}
 
-	if r.isError() {
+	// A step that an earlier attempt left failed set no error in this one.
+	if r.isError() || states.HasFailed {
 		return ir.Failed
 	}
 
@@ -1831,6 +1843,30 @@ func upstreamBlock(plan *Plan) error {
 		block = err
 	}
 	return block
+}
+
+// failedStepError returns the error of a failed step, preferring one that
+// continue_on does not cover, or nil if no step failed.
+func failedStepError(ctx context.Context, plan *Plan) error {
+	var failure error
+	for _, node := range plan.Nodes() {
+		state := node.State()
+		if state.Status != ir.NodeFailed {
+			continue
+		}
+		covered := node.ShouldContinue(ctx)
+		if failure != nil && covered {
+			continue
+		}
+		failure = fmt.Errorf("step %q failed", node.Name())
+		if state.Error != nil {
+			failure = fmt.Errorf("%w: %w", failure, state.Error)
+		}
+		if !covered {
+			return failure
+		}
+	}
+	return failure
 }
 
 // noListedNode reports a narrowed run whose node list skipped a step with

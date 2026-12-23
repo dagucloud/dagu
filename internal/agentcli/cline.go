@@ -261,10 +261,10 @@ func clineCommand(in Input) (Command, error) {
 	if in.AgentDir != "" {
 		config = in.AgentDir
 	}
-	attempt := Attempt{Options: in.Attempt.Options, Args: append(slices.Clone(in.Attempt.Args),
+	attempt := Attempt{Options: in.Attempt.Options, Args: slices.Concat(in.Args, in.Attempt.Args, []string{
 		"--json", "--act", "--auto-approve", "true",
 		"--config", config, "--data-dir", filepath.Join(in.ConfigDir, clineDataDir),
-	)}
+	})}
 	args, stdin, err := clineHarness.Args(attempt, in.Prompt, "")
 	if err != nil {
 		return Command{}, err

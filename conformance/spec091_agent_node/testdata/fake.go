@@ -70,6 +70,9 @@ type toolCall struct {
 // contractAnswer is the answer of the contract scenario text.
 const contractAnswer = "contract answer"
 
+// contractStdin is the stdin of the contract scenario stdin.
+const contractStdin = "contract-stdin-text"
+
 // maxTurns bounds the model requests of the contract scenario turns of a CLI
 // whose relay keeps the limit.
 const maxTurns = 10
@@ -97,9 +100,17 @@ func main() {
 	record(n, "env", strings.Join(names, "\n")+"\n")
 	record(n, "path", os.Getenv("PATH"))
 
-	scenario, _, _ := strings.Cut(cli.start(n), " ")
+	prompt := cli.start(n)
+	scenario, _, _ := strings.Cut(strings.TrimSpace(prompt), " ")
+	scenario, _, _ = strings.Cut(scenario, "\n")
 	switch scenario {
-	case "contract-text":
+	case "contract-text", "contract-args":
+		cli.answer(contractAnswer, nil)
+	case "contract-stdin":
+		// The stdin of the step follows the prompt after a blank line.
+		if !strings.Contains(prompt, "contract-stdin\n\n"+contractStdin) {
+			check(fmt.Errorf("no stdin after the prompt in %q", prompt))
+		}
 		cli.answer(contractAnswer, nil)
 	case "contract-bridge":
 		call(toolCall{server: "dagu", tool: "lookup"})

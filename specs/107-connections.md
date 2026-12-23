@@ -1703,6 +1703,7 @@ dagu connection import NAME --app APP --scopes a,b --bound-host HOST [--device-c
     [--workspace W]
 dagu connection add model [NAME] --preset P [--base-url PROTOCOL=URL]... [--auth PROTOCOL=FORM]... \
     [--allowed-model ID]... [--key-stdin | --no-key]
+dagu connection add aws|gcp|azure|vault|oidc [NAME] SETTINGS   # Spec 116, not released
 dagu connection list
 dagu connection show NAME
 dagu connection test NAME
@@ -1896,6 +1897,8 @@ The audit log records:
 - app and connection changes;
 - connects, reconnects, imports, and removals;
 - status changes;
+- tests of identity connections, as in
+  [Spec 116](116-workload-identity.md#testing-an-identity);
 - tool calls from Try it.
 
 Token issuance is not audited. No audit entry holds a secret.

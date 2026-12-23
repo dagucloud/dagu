@@ -40,8 +40,8 @@ var (
 	// ErrNoIssuer reports that no issuer is pinned and the settings give
 	// none.
 	ErrNoIssuer = errors.New("the server has no identity issuer")
-	// ErrIssuerMismatch reports a configured issuer that differs from the
-	// pinned one.
+	// ErrIssuerMismatch reports a pinned issuer that the setting
+	// identity.issuer does not give: it gives another one, or none.
 	ErrIssuerMismatch = errors.New("the configured identity issuer differs from the pinned one")
 )
 
@@ -66,11 +66,11 @@ type Server struct {
 // ChooseIssuer returns the issuer of the server's tokens, given the pinned
 // one, or "" when none is pinned.
 //
-// The pinned issuer stays, and a configured issuer that differs from it is
-// ErrIssuerMismatch. While none is pinned, the configured issuer applies, else
-// Dagu Cloud for a server with a license, else the server's public URL. When
-// that one cannot be used, such as IssuerCloud without a license, the error is
-// ErrNoIssuer.
+// The pinned issuer stays, and an identity.issuer that gives another one, or
+// none, is ErrIssuerMismatch. While none is pinned, the configured issuer
+// applies, else Dagu Cloud for a server with a license, else the server's
+// public URL. When that one cannot be used, such as IssuerCloud without a
+// license, the error is ErrNoIssuer.
 func (s Server) ChooseIssuer(ctx context.Context, pinned string) (string, error) {
 	if s.IssuerSetting != "" {
 		return s.configuredIssuer(ctx, pinned)
@@ -100,11 +100,11 @@ func (s Server) ChooseIssuer(ctx context.Context, pinned string) (string, error)
 func (s Server) configuredIssuer(ctx context.Context, pinned string) (string, error) {
 	issuer, err := s.IssuerURL(s.IssuerSetting)
 	if err != nil {
-		err = fmt.Errorf("identity.issuer: %w", err)
 		if pinned == "" {
-			err = fmt.Errorf("%w: %w", ErrNoIssuer, err)
+			return "", fmt.Errorf("%w: identity.issuer: %w", ErrNoIssuer, err)
 		}
-		return "", err
+		return "", fmt.Errorf("%w: identity.issuer gives none, since %w, and the server is pinned to %s; correct the setting",
+			ErrIssuerMismatch, err, pinned)
 	}
 	if pinned != "" {
 		if issuer != pinned {
