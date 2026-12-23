@@ -134,7 +134,6 @@ function awsSetup(body: SetupRequest): Setup {
       templateFile: 'dagu-aws-trust.yaml',
       cli: 'the stack script',
       account: '111122223333',
-      quickCreateLink: 'https://console.aws.amazon.com/cloudformation',
     },
     trustBoundary: 'DAG authors can mint a token with any sub.',
     notes: [],
@@ -340,16 +339,9 @@ describe('identity connection page', () => {
 
     await user.click(screen.getByRole('tab', { name: 'CloudFormation' }));
     expect(
-      screen.getByRole('link', { name: /Create the stack/ })
-    ).toHaveAttribute('href', 'https://console.aws.amazon.com/cloudformation');
-    expect(
-      screen.getByText(/Sign in to AWS account 111122223333/)
-    ).toBeVisible();
-    expect(
-      screen.getByText(/must already list the audience sts\.amazonaws\.com/)
-    ).toBeVisible();
-    expect(
-      screen.getByText(/^The script saves the template as dagu-aws-trust\.yaml/)
+      screen.getByText(
+        /^The script saves the template as dagu-aws-trust\.yaml .* signed in to AWS account 111122223333\.$/
+      )
     ).toBeVisible();
     expect(screen.getByText('the stack script')).toBeVisible();
 
@@ -357,9 +349,7 @@ describe('identity connection page', () => {
     await user.click(
       screen.getByRole('checkbox', { name: /already has an IAM OIDC provider/ })
     );
-    expect(
-      await screen.findByRole('link', { name: /Create the stack/ })
-    ).toBeVisible();
+    expect(await screen.findByText('the stack script')).toBeVisible();
   });
 
   it('shows the token that a test minted and what the provider said', async () => {

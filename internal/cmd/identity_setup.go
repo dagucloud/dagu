@@ -242,10 +242,6 @@ func setUpIdentity(ctx *Context, named ir.Identity) error {
 		return fmt.Errorf("write the setup: %w", err)
 	}
 	notes = slices.Concat(notes, owner.notes(target.Scope), identityExistingNotes(target.Provider, existing))
-	if stack := documents.CloudFormation; stack != nil && stack.QuickCreateLink != "" {
-		notes = append(notes, fmt.Sprintf("This link creates the CloudFormation stack in the account that the browser is signed in to, which must be the role's. "+
-			"An IAM OIDC provider that exists must already list the audience %s.\n%s", target.Audience, stack.QuickCreateLink))
-	}
 	for _, note := range notes {
 		_, _ = fmt.Fprintf(stderr, "\n%s\n", note)
 	}

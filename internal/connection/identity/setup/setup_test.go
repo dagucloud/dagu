@@ -44,8 +44,6 @@ const (
 	tenantID     = "11111111-2222-4333-8444-555555555555"
 	clientID     = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 	vaultAddress = "https://vault.example.com:8200"
-
-	templateURL = "https://example-bucket.s3.us-east-1.amazonaws.com/v0.0.0/dagu-identity-aws.yaml"
 )
 
 // generator renders the setup of a trust for one target.
@@ -98,7 +96,7 @@ var documentCases = []documentCase{
 	{
 		name:     "aws",
 		trust:    setup.Trust{Issuer: cloudIssuer, Subject: dagSubject, Audience: awsAudience, LocalSteps: true},
-		generate: aws(setup.AWSTarget{RoleARN: roleARN, Region: "ap-northeast-1", TemplateURL: templateURL}),
+		generate: aws(setup.AWSTarget{RoleARN: roleARN, Region: "ap-northeast-1"}),
 	},
 	{
 		name:     "aws-existing-provider",
@@ -314,13 +312,13 @@ func TestCLICalls(t *testing.T) {
 }
 
 // IAM allows any printable character in the path of a role, so a valid ARN
-// can hold what a shell, HCL, and a URL each read as syntax.
+// can hold what a shell and HCL each read as syntax.
 func TestRolePathStaysData(t *testing.T) {
 	t.Parallel()
 	const path = `/'$(touch${IFS}pwned)'"` + "`id`" + `;&|#%{if}${file("x")}\n&param_Subject=*/`
 	got, err := setup.AWS(
 		setup.Trust{Issuer: cloudIssuer, Subject: dagSubject, Audience: awsAudience},
-		setup.AWSTarget{RoleARN: "arn:aws:iam::111122223333:role" + path + "backup", TemplateURL: templateURL},
+		setup.AWSTarget{RoleARN: "arn:aws:iam::111122223333:role" + path + "backup"},
 	)
 	require.NoError(t, err)
 
@@ -334,10 +332,6 @@ func TestRolePathStaysData(t *testing.T) {
 
 	assert.Contains(t, got.Terraform,
 		`  path = "/'$(touch$${IFS}pwned)'\"`+"`id`"+`;&|#%%{if}$${file(\"x\")}\\n&param_Subject=*/"`+"\n")
-
-	parameters := linkParameters(t, got.CloudFormation.QuickCreateLink)
-	assert.Equal(t, []string{path}, parameters["param_RolePath"])
-	assert.Equal(t, []string{dagSubject}, parameters["param_Subject"])
 }
 
 // A name that Dagu never puts in a sub, and a setting that the cloud never
@@ -364,7 +358,6 @@ func TestHostileSettings(t *testing.T) {
 			{"audience", setup.Trust{Issuer: cloudIssuer, Subject: dagSubject, Audience: awsAudience + v}, awsRole},
 			{"role_arn", valid, aws(setup.AWSTarget{RoleARN: roleARN + v})},
 			{"region", valid, aws(setup.AWSTarget{RoleARN: roleARN, Region: "us-east-1" + v})},
-			{"template URL", valid, aws(setup.AWSTarget{RoleARN: roleARN, TemplateURL: templateURL + v})},
 			{"pool_provider", valid, gcp(setup.GCPTarget{PoolProvider: poolProvider + v})},
 			{"service_account", valid, gcp(setup.GCPTarget{PoolProvider: poolProvider, ServiceAccount: v + "@p.iam.gserviceaccount.com"})},
 			{"project", valid, gcp(setup.GCPTarget{PoolProvider: poolProvider, Project: "plant" + v})},

@@ -276,11 +276,10 @@ func (a *API) setUpIdentity(ctx context.Context, target ir.IdentityTarget, owner
 	resp.Cli = &documents.CLI
 	if stack := documents.CloudFormation; stack != nil {
 		resp.CloudFormation = &api.IdentityCloudFormation{
-			Template:        stack.Template,
-			TemplateFile:    setup.TemplateFile,
-			Cli:             stack.CLI,
-			Account:         stack.Account,
-			QuickCreateLink: ptrOf(stack.QuickCreateLink),
+			Template:     stack.Template,
+			TemplateFile: setup.TemplateFile,
+			Cli:          stack.CLI,
+			Account:      stack.Account,
 		}
 	}
 	return nil

@@ -18,9 +18,6 @@ type AWSTarget struct {
 	// region of the role's partition will do. An empty Region is us-east-1,
 	// or outside the partition aws, the region that the AWS CLI uses.
 	Region string
-	// TemplateURL is the S3 URL of the published CloudFormation template.
-	// Without it, the setup has no quick-create link.
-	TemplateURL string
 }
 
 var (
@@ -46,7 +43,6 @@ type awsData struct {
 
 	Partition    string
 	Region       string
-	TemplateURL  string
 	Template     string
 	TemplateFile string
 	StackName    string
@@ -95,7 +91,6 @@ func newAWSData(trust Trust, target AWSTarget) (*awsData, error) {
 	}
 	if err := checkSettings(
 		setting{"region", target.Region, regionPattern, "empty or an AWS region, such as us-east-1"},
-		setting{"template URL", target.TemplateURL, templateURLPattern, "empty or the https URL of an S3 object"},
 	); err != nil {
 		return nil, err
 	}
@@ -133,7 +128,6 @@ func newAWSData(trust Trust, target AWSTarget) (*awsData, error) {
 		},
 		Partition:    partition,
 		Region:       region,
-		TemplateURL:  target.TemplateURL,
 		Template:     stackTemplate,
 		TemplateFile: TemplateFile,
 		StackName:    stackName(name),

@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { ExternalLink, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import React, { useEffect, useId, useState } from 'react';
 import {
   ConnectionIdentityScope,
@@ -516,10 +516,7 @@ function SetupDocuments({
         className="space-y-2"
       >
         {form === 'cloudformation' && cloudFormation ? (
-          <CloudFormationSetup
-            stack={cloudFormation}
-            audience={setup.identity.audience ?? ''}
-          />
+          <CloudFormationSetup stack={cloudFormation} />
         ) : (
           <CommandBlock
             text={(form === 'cli' ? setup.cli : setup.terraform) ?? ''}
@@ -561,39 +558,12 @@ function grantText({ provider, identity }: IdentitySetupResponse): string {
 
 function CloudFormationSetup({
   stack,
-  audience,
 }: {
   stack: CloudFormation;
-  audience: string;
 }): React.ReactElement {
   const { ts } = useI18n();
   return (
     <>
-      {stack.quickCreateLink && (
-        <div className="space-y-1 rounded-md border border-border p-2">
-          <a
-            href={stack.quickCreateLink}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
-          >
-            {ts('Create the stack in the AWS console')}
-            <ExternalLink className="h-3.5 w-3.5" />
-          </a>
-          <p className="text-xs">
-            {ts(
-              'Sign in to AWS account {account}, the account of the role, first. The link cannot check which account the browser is signed in to.',
-              { account: stack.account }
-            )}
-          </p>
-          <p className="text-xs">
-            {ts(
-              'An IAM OIDC provider that exists must already list the audience {audience}.',
-              { audience }
-            )}
-          </p>
-        </div>
-      )}
       <p className="text-xs text-muted-foreground">
         {ts(
           'The script saves the template as {file} in the working directory and creates the stack from it. Run it signed in to AWS account {account}.',

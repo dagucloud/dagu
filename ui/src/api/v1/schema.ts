@@ -11348,8 +11348,6 @@ export interface components {
             cli: string;
             /** @description The ID of the AWS account of the role */
             account: string;
-            /** @description Opens the AWS console with the stack filled in. The link creates it in the account that the browser is signed in to, which must be account, and an OIDC provider that exists must already list the audience. Absent when no template is published for the role's partition */
-            quickCreateLink?: string;
         };
         /** @description An identity that a DAG names: a connection, or a provider with its settings */
         DAGIdentity: {

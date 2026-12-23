@@ -29,8 +29,7 @@ Implemented so far, with the switch on:
   [Files and Variables](#files-and-variables), and
   [Step Attempts](#step-attempts).
 - [Setup Documents](#setup-documents), by `dagu identity setup`, the
-  [Setup API](#setup-api), and the web UI. No template is published yet, so
-  there is no quick-create link.
+  [Setup API](#setup-api), and the web UI.
 
 ## Scope
 
@@ -1155,10 +1154,10 @@ flags of [`dagu connection add`](#connection-commands).
   so the command [sends the keys](#dagu-cloud) to Dagu Cloud before it prints
   the setup, and creates the first one when there is none.
 - The documents go to standard output. Standard error gets the `iss`, `sub`,
-  and `aud`, the server ID, the data directory, the address of a Vault, the
-  quick-create link when there is one, and what can make the trust fail or reach
-  further than expected: keys that Dagu Cloud did not get, a `sub` that other
-  DAGs share, and a scope or an audience that the DAG must set too.
+  and `aud`, the server ID, the data directory, the address of a Vault, and
+  what can make the trust fail or reach further than expected: keys that Dagu
+  Cloud did not get, a `sub` that other DAGs share, and a scope or an audience
+  that the DAG must set too.
 - An `oidc` connection has no setup. The command prints its `iss`, `sub`, and
   `aud`, which the relying party must pin, and fails.
 
@@ -1170,7 +1169,7 @@ adds only what the new `sub` needs:
 | Provider | Terraform | Script |
 | --- | --- | --- |
 | AWS | Reads the OIDC provider, and fails when it lacks the audience | Adds the audience to the OIDC provider |
-| AWS, [CloudFormation](#cloudformation) | | Adds the audience to the OIDC provider, then creates the stack. The quick-create link does not add it, so the provider must list it already |
+| AWS, [CloudFormation](#cloudformation) | | Adds the audience to the OIDC provider, then creates the stack |
 | Google Cloud | Reads the pool's provider, and fails when it has another issuer, attribute condition, or mapping of the `sub`, or lacks the audience | Replaces the provider's keys, attribute mapping, and attribute condition, and adds the audience to those it has |
 | Vault | Uses the mount as it is | Replaces the mount's configuration, and so its keys. Keeps a role that already pins the issuer, the `sub`, and the audience, with the claims and policies that the admin added |
 
@@ -1193,8 +1192,7 @@ admin to look first.
 
 - AWS and the managed identities of Azure: the document fails before it
   changes anything when the CLI or the Terraform provider is signed in to
-  another account, or finds a managed identity with another client ID. The
-  [quick-create link](#cloudformation) has no such check.
+  another account, or finds a managed identity with another client ID.
 - Google Cloud: the pool's provider refuses a token whose `sub` names another
   server. The providers of one pool share their principals, so without this a
   server could act as a DAG of another.
@@ -1236,11 +1234,6 @@ forms.
 - The stack's name is `dagu-identity-<role>`. A character that a stack name
   does not take becomes `-`, and the name then ends with a hash of the role's
   name, so no two roles share a stack.
-- The quick-create link opens the AWS console with the published template and
-  every parameter filled in. There is no link when no template URL is
-  configured, or when the role is in another partition than `aws`.
-- The link creates the role in the account that the browser is signed in to,
-  and does not check that it is the account of the role's ARN.
 - The stack goes to the target's region. Without one, it goes to `us-east-1`
   in the partition `aws`, and to the AWS CLI's region in the others.
 - The OIDC provider outlives the stack that made it, since roles of other

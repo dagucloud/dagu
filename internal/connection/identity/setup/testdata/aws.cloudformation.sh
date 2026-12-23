@@ -18,8 +18,8 @@ if [ "$signed_in" != "$account" ]; then
   exit 1
 fi
 cat >dagu-identity-aws.yaml <<'DAGU_TEMPLATE'
-# This template is published under one URL per Dagu version, so it holds no
-# value of any server. Its parameters name the server and the role.
+# One template serves every server, so it holds no value of any. Its parameters
+# name the server and the role.
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   An IAM role that one Dagu server assumes with the tokens it signs, and the

@@ -59,12 +59,6 @@ export const identityMessages = defineMessages({
     'This form holds no keys, since the provider or the auth mount exists. After this server’s keys change, update them there with a new CLI form, or with a new one of the document that made it. Until then, the old keys stay trusted, also a leaked one.':
       'This form holds no keys, since the provider or the auth mount exists. After this server’s keys change, update them there with a new CLI form, or with a new one of the document that made it. Until then, the old keys stay trusted, also a leaked one.',
     'Forms of the setup': 'Forms of the setup',
-    'Create the stack in the AWS console':
-      'Create the stack in the AWS console',
-    'Sign in to AWS account {account}, the account of the role, first. The link cannot check which account the browser is signed in to.':
-      'Sign in to AWS account {account}, the account of the role, first. The link cannot check which account the browser is signed in to.',
-    'An IAM OIDC provider that exists must already list the audience {audience}.':
-      'An IAM OIDC provider that exists must already list the audience {audience}.',
     'The script saves the template as {file} in the working directory and creates the stack from it. Run it signed in to AWS account {account}.':
       'The script saves the template as {file} in the working directory and creates the stack from it. Run it signed in to AWS account {account}.',
     'Copy the setup': 'Copy the setup',
@@ -192,11 +186,6 @@ export const identityMessages = defineMessages({
     'This form holds no keys, since the provider or the auth mount exists. After this server’s keys change, update them there with a new CLI form, or with a new one of the document that made it. Until then, the old keys stay trusted, also a leaked one.':
       '此形式不包含密钥，因为提供方或认证挂载已存在。此服务器的密钥更换后，请用新的 CLI 形式，或用创建它的那份文档的新版本，在那里更新密钥。在此之前，旧密钥（包括已泄露的密钥）仍受信任。',
     'Forms of the setup': '设置的形式',
-    'Create the stack in the AWS console': '在 AWS 控制台中创建堆栈',
-    'Sign in to AWS account {account}, the account of the role, first. The link cannot check which account the browser is signed in to.':
-      '请先登录角色所属的 AWS 账户 {account}。该链接无法检查浏览器登录的是哪个账户。',
-    'An IAM OIDC provider that exists must already list the audience {audience}.':
-      '已存在的 IAM OIDC 提供方必须已列出受众 {audience}。',
     'The script saves the template as {file} in the working directory and creates the stack from it. Run it signed in to AWS account {account}.':
       '脚本会将模板以 {file} 为名保存到工作目录，并用它创建堆栈。请以 AWS 账户 {account} 的身份运行脚本。',
     'Copy the setup': '复制设置内容',
@@ -324,11 +313,6 @@ export const identityMessages = defineMessages({
     'This form holds no keys, since the provider or the auth mount exists. After this server’s keys change, update them there with a new CLI form, or with a new one of the document that made it. Until then, the old keys stay trusted, also a leaked one.':
       'プロバイダーまたは認証のマウントが既にあるため、この形式には鍵が含まれません。このサーバーの鍵が変わったら、新しい CLI の形式、またはそれを作成したドキュメントの新しいもので、そこにある鍵を更新してください。それまでは、漏えいした鍵も含めて古い鍵が信頼され続けます。',
     'Forms of the setup': 'セットアップの形式',
-    'Create the stack in the AWS console': 'AWS コンソールでスタックを作成',
-    'Sign in to AWS account {account}, the account of the role, first. The link cannot check which account the browser is signed in to.':
-      '先に、ロールのアカウントである AWS アカウント {account} にサインインしてください。ブラウザーがどのアカウントにサインインしているかをリンクは確認できません。',
-    'An IAM OIDC provider that exists must already list the audience {audience}.':
-      '既存の IAM OIDC プロバイダーには、オーディエンス {audience} が既に登録されている必要があります。',
     'The script saves the template as {file} in the working directory and creates the stack from it. Run it signed in to AWS account {account}.':
       'スクリプトは、テンプレートを {file} として作業ディレクトリに保存し、それを使ってスタックを作成します。AWS アカウント {account} にサインインした状態で実行してください。',
     'Copy the setup': 'セットアップをコピー',
@@ -456,11 +440,6 @@ export const identityMessages = defineMessages({
     'This form holds no keys, since the provider or the auth mount exists. After this server’s keys change, update them there with a new CLI form, or with a new one of the document that made it. Until then, the old keys stay trusted, also a leaked one.':
       'Diese Form enthält keine Schlüssel, da der Anbieter oder der Auth-Mount bereits existiert. Aktualisieren Sie sie dort nach einem Schlüsselwechsel dieses Servers mit einer neuen CLI-Form oder mit einer neuen Fassung des Dokuments, das ihn erstellt hat. Bis dahin wird den alten Schlüsseln weiter vertraut, auch einem kompromittierten.',
     'Forms of the setup': 'Formen der Einrichtung',
-    'Create the stack in the AWS console': 'Stack in der AWS-Konsole erstellen',
-    'Sign in to AWS account {account}, the account of the role, first. The link cannot check which account the browser is signed in to.':
-      'Melden Sie sich zuerst beim AWS-Konto {account} an, dem Konto der Rolle. Der Link kann nicht prüfen, bei welchem Konto der Browser angemeldet ist.',
-    'An IAM OIDC provider that exists must already list the audience {audience}.':
-      'Ein vorhandener IAM-OIDC-Anbieter muss die Zielgruppe {audience} bereits aufführen.',
     'The script saves the template as {file} in the working directory and creates the stack from it. Run it signed in to AWS account {account}.':
       'Das Skript speichert die Vorlage als {file} im Arbeitsverzeichnis und erstellt daraus den Stack. Führen Sie es aus, während Sie beim AWS-Konto {account} angemeldet sind.',
     'Copy the setup': 'Einrichtung kopieren',
@@ -591,11 +570,6 @@ export const identityMessages = defineMessages({
     'This form holds no keys, since the provider or the auth mount exists. After this server’s keys change, update them there with a new CLI form, or with a new one of the document that made it. Until then, the old keys stay trusted, also a leaked one.':
       'Cette forme ne contient aucune clé, car le fournisseur ou le point de montage existe déjà. Quand les clés de ce serveur changent, mettez-les à jour là-bas avec une nouvelle forme CLI, ou avec une nouvelle version du document qui l’a créé. D’ici là, les anciennes clés restent acceptées, même une clé compromise.',
     'Forms of the setup': 'Formes de la configuration',
-    'Create the stack in the AWS console': 'Créer la pile dans la console AWS',
-    'Sign in to AWS account {account}, the account of the role, first. The link cannot check which account the browser is signed in to.':
-      'Connectez-vous d’abord au compte AWS {account}, celui du rôle. Le lien ne peut pas vérifier à quel compte le navigateur est connecté.',
-    'An IAM OIDC provider that exists must already list the audience {audience}.':
-      'Un fournisseur OIDC IAM existant doit déjà lister l’audience {audience}.',
     'The script saves the template as {file} in the working directory and creates the stack from it. Run it signed in to AWS account {account}.':
       'Le script enregistre le modèle sous le nom {file} dans le répertoire de travail et crée la pile à partir de ce fichier. Exécutez-le en étant connecté au compte AWS {account}.',
     'Copy the setup': 'Copier la configuration',

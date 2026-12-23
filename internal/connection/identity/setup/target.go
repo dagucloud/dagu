@@ -25,10 +25,6 @@ type Existing struct {
 	ManagedIdentity *AzureManagedIdentity
 }
 
-// publishedTemplateURL is the S3 URL of the published CloudFormation template
-// of this version. No quick-create link is made while it is empty.
-const publishedTemplateURL = ""
-
 // HoldsKeys reports whether the setup of provider holds the server's public
 // keys, so that it must be made again once they change. Every other provider
 // reads them at the issuer.
@@ -59,11 +55,7 @@ func For(target ir.IdentityTarget, issuer, subject string, jwks []byte, existing
 	}
 	switch target.Provider {
 	case ir.IdentityProviderAWS:
-		return AWS(trust, AWSTarget{
-			RoleARN:     target.AWS.RoleARN,
-			Region:      target.AWS.Region,
-			TemplateURL: publishedTemplateURL,
-		})
+		return AWS(trust, AWSTarget{RoleARN: target.AWS.RoleARN, Region: target.AWS.Region})
 	case ir.IdentityProviderGCP:
 		return GCP(trust, GCPTarget{
 			PoolProvider:   target.GCP.PoolProvider,

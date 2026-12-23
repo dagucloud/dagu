@@ -468,20 +468,13 @@ or a scope, and prints the cloud side with the issuer,
 
 | Provider | Terraform | Native form |
 | --- | --- | --- |
-| `aws` | IAM OIDC provider and a role with the trust policy | `aws iam create-open-id-connect-provider` and `create-role`; a CloudFormation template and its quick-create link |
+| `aws` | IAM OIDC provider and a role with the trust policy | `aws iam create-open-id-connect-provider` and `create-role`; a CloudFormation template and a script that creates the stack |
 | `gcp` | Pool, OIDC provider with the current JWKS, and the principal's binding | `gcloud iam workload-identity-pools ... create-oidc --jwk-json-path` |
 | `azure` | Federated identity credential on the app or managed identity | `az ad app federated-credential create` or `az identity federated-credential create` |
 | `vault` | JWT auth backend with the PEM keys, and a role with `bound_subject`, `bound_audiences`, and `user_claim` | `vault write auth/<mount>/config` and `auth/<mount>/role/<role>` |
 
 - The output grants no cloud permission beyond the trust: the author adds
   the role's permissions.
-- **Quick-create link.** CloudFormation opens a stack from a link only when
-  `templateURL` is an S3 URL. The Dagu project publishes one template per
-  version to a public, versioned S3 bucket, and never overwrites one. The
-  template holds no value of any server; the link passes the issuer,
-  `sub`, audience, and role name as `param_` values, and reuses an
-  existing OIDC provider when asked. A server with no AWS access still
-  prints a working link.
 - After a rotation, the output holds the new keys for Google and Vault.
 - The Connections page and the identity panel of a DAG show the same
   output with copy buttons, from `POST /identity/setup`.
@@ -574,7 +567,7 @@ steps:
 
 `dagu identity setup aws --role-arn <arn> --namespace ops --dag
 nightly-backup` prints the IAM OIDC provider and this trust policy, in
-Terraform, CLI, and CloudFormation forms, with a quick-create link:
+Terraform, CLI, and CloudFormation forms:
 
 ```json
 {
@@ -706,9 +699,8 @@ inline and DAG-level identities, `s3.*` and the secret providers, the
 worker RPC, `dagu identity`, setup generation, and the Dagu Cloud issuer.
 Until that release, the undocumented switch
 `experimental_workload_identity`, off by default, hides every surface on
-`main`, and the release removes it. Dagu Cloud's endpoints and the
-CloudFormation template deploy before the release, so the issuer and the
-quick-create link work from its first day.
+`main`, and the release removes it. Dagu Cloud's endpoints deploy before the
+release, so the issuer works from its first day.
 
 The behavior goes into a new spec, which Spec 107 links for identity
 connections.
@@ -836,6 +828,10 @@ connections.
   every provider, and AWS and Azure did not depend on Dagu Cloud. They
   also brought a choice, a pin, and ways for a trust to break that every
   user would have to learn. Either can be added later.
+- **A link that opens the AWS console with the stack filled in.**
+  CloudFormation takes a template from a link only when the template is in
+  S3, so the Dagu project would have to publish each version of it in a
+  public bucket. The script creates the same stack, and checks the account.
 - **The DAG name in `sub`, and automatic rotation.** See [Tokens](#tokens)
   and [Key rotation](#key-rotation).
 

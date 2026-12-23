@@ -5,7 +5,6 @@ package setup_test
 
 import (
 	"encoding/json"
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -18,60 +17,16 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
 )
 
-func TestQuickCreateLink(t *testing.T) {
+// Other partitions have regions of their own, so the AWS CLI's applies there.
+func TestStackOtherPartition(t *testing.T) {
 	t.Parallel()
-	got := caseNamed(t, "aws").CloudFormation
-	template := parseTemplate(t, got.Template)
-
-	page, _, _ := strings.Cut(got.QuickCreateLink, "#")
-	assert.Equal(t, "https://ap-northeast-1.console.aws.amazon.com/cloudformation/home?region=ap-northeast-1", page)
-
-	sent := linkParameters(t, got.QuickCreateLink)
-	assert.Equal(t, templateURL, sent.Get("templateURL"))
-	assert.Equal(t, "dagu-identity-dagu-backup", sent.Get("stackName"))
-	assert.Equal(t, cloudIssuer, sent.Get("param_Issuer"))
-	assert.Equal(t, dagSubject, sent.Get("param_Subject"))
-	assert.Equal(t, awsAudience, sent.Get("param_Audience"))
-	assert.Equal(t, "dagu-backup", sent.Get("param_RoleName"))
-	assert.Equal(t, "true", sent.Get("param_CreateOIDCProvider"))
-
-	// The console ignores a parameter that the template does not have, and
-	// refuses a value that its pattern does not match.
-	for name := range sent {
-		if parameter, ok := strings.CutPrefix(name, "param_"); ok {
-			require.Contains(t, template.Parameters, parameter)
-			assertAllowed(t, template, parameter, sent.Get(name))
-		}
-	}
-	for name := range template.Parameters {
-		assert.True(t, sent.Has("param_"+name), name)
-	}
-}
-
-func TestNoQuickCreateLink(t *testing.T) {
-	t.Parallel()
-	trust := setup.Trust{Issuer: cloudIssuer, Subject: dagSubject, Audience: awsAudience}
-
-	t.Run("NoPublishedTemplate", func(t *testing.T) {
-		t.Parallel()
-		got, err := setup.AWS(trust, setup.AWSTarget{RoleARN: roleARN})
-		require.NoError(t, err)
-		assert.Empty(t, got.CloudFormation.QuickCreateLink)
-		assert.NotEmpty(t, got.CloudFormation.CLI)
-	})
-	// Other partitions have consoles and S3 buckets of their own.
-	t.Run("OtherPartition", func(t *testing.T) {
-		t.Parallel()
-		got, err := setup.AWS(trust, setup.AWSTarget{
-			RoleARN:     "arn:aws-cn:iam::111122223333:role/dagu-backup",
-			TemplateURL: templateURL,
-		})
-		require.NoError(t, err)
-		assert.Empty(t, got.CloudFormation.QuickCreateLink)
-		assert.Contains(t, got.CLI, "arn:aws-cn:iam::111122223333:oidc-provider/")
-		// The partition does not have the default region, so the AWS CLI's applies.
-		assert.NotContains(t, got.CloudFormation.CLI, "--region")
-	})
+	got, err := setup.AWS(
+		setup.Trust{Issuer: cloudIssuer, Subject: dagSubject, Audience: awsAudience},
+		setup.AWSTarget{RoleARN: "arn:aws-cn:iam::111122223333:role/dagu-backup"},
+	)
+	require.NoError(t, err)
+	assert.Contains(t, got.CLI, "arn:aws-cn:iam::111122223333:oidc-provider/")
+	assert.NotContains(t, got.CloudFormation.CLI, "--region")
 }
 
 // The stack trusts what the CLI form trusts, whether it creates the OIDC
@@ -144,14 +99,14 @@ func TestStackIsOnlyCreated(t *testing.T) {
 	assert.Len(t, failingScript(t, script, "STUB_FAILS=1"), 1)
 }
 
-// The script and the link name the same stack, which no other role has.
+// No two roles share a stack.
 func TestStackNames(t *testing.T) {
 	t.Parallel()
 	roles := map[string]string{}
 	for _, role := range []string{"etl-prod", "etl_prod", "etl.prod"} {
 		got, err := setup.AWS(
 			setup.Trust{Issuer: cloudIssuer, Subject: dagSubject, Audience: awsAudience},
-			setup.AWSTarget{RoleARN: "arn:aws:iam::111122223333:role/" + role, TemplateURL: templateURL},
+			setup.AWSTarget{RoleARN: "arn:aws:iam::111122223333:role/" + role},
 		)
 		require.NoError(t, err)
 		call := runScript(t, got.CloudFormation.CLI)[0]
@@ -160,13 +115,11 @@ func TestStackNames(t *testing.T) {
 		assert.NotContains(t, roles, name, "%s and %s", role, roles[name])
 		roles[name] = role
 
-		assert.Equal(t, name, linkParameters(t, got.CloudFormation.QuickCreateLink).Get("stackName"))
 		assert.Equal(t, "us-east-1", call.flag(t, "--region"))
-		assert.Contains(t, got.CloudFormation.QuickCreateLink, "https://us-east-1.console.aws.amazon.com/")
 	}
 }
 
-// The template is published once for every server.
+// One template serves every server.
 func TestTemplateNamesNoServer(t *testing.T) {
 	t.Parallel()
 	withoutSteps, withSteps := caseNamed(t, "aws-existing-provider"), caseNamed(t, "aws")
@@ -310,15 +263,4 @@ func (s stack) ref(t *testing.T, name string) string {
 	}
 	require.Contains(t, s.parameters, name)
 	return s.parameters[name]
-}
-
-// linkParameters returns the query of a quick-create link, which is a part of
-// the URL's fragment.
-func linkParameters(t *testing.T, link string) url.Values {
-	t.Helper()
-	_, query, found := strings.Cut(link, "#/stacks/create/review?")
-	require.True(t, found, link)
-	parameters, err := url.ParseQuery(query)
-	require.NoError(t, err)
-	return parameters
 }
