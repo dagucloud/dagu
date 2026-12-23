@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -120,6 +121,23 @@ func TestLimits(t *testing.T) {
 				}
 			},
 			err: fmt.Sprintf("the token service sent more than %d bytes", maxTokenSize),
+		},
+		{
+			name:  "redirects",
+			image: small,
+			intercept: func(*testRegistry) func(http.ResponseWriter, *http.Request) bool {
+				var redirects atomic.Int32
+				return func(w http.ResponseWriter, r *http.Request) bool {
+					// The registry sends a request back to itself, but stops
+					// after 100 times, so that a pull without the bound ends.
+					if redirects.Add(1) > 100 {
+						return false
+					}
+					http.Redirect(w, r, r.URL.Path, http.StatusTemporaryRedirect)
+					return true
+				}
+			},
+			err: fmt.Sprintf("stopped after %d redirects", maxRedirects),
 		},
 	}
 	for _, tt := range tests {

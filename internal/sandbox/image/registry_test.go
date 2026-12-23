@@ -305,8 +305,14 @@ func TestPlatform(t *testing.T) {
 	require.ErrorContains(t, err, "the image is for windows/")
 }
 
-// A pull stores nothing that does not match the descriptors that name it,
-// by digest and size.
+// unsupportedDigest is a well-formed digest of an algorithm that the store
+// does not have.
+var unsupportedDigest = digest.Digest("sha1:" + strings.Repeat("0", 40))
+
+// A pull checks each descriptor that names a part of the image: the config
+// must have the type of an image's config, and each part must match its
+// digest and size. A digest of an algorithm that the store lacks fails the
+// pull. A failed pull stores nothing.
 func TestDigests(t *testing.T) {
 	tests := []struct {
 		name string
@@ -349,6 +355,25 @@ func TestDigests(t *testing.T) {
 			err:          "the size -1 is negative",
 		},
 		{
+			name:         "config type",
+			editManifest: func(m *ocispec.Manifest) { m.Config.MediaType = "application/vnd.cncf.helm.config.v1+json" },
+			err:          "is not an image's",
+		},
+		{
+			name:         "layer digest",
+			editManifest: func(m *ocispec.Manifest) { m.Layers[0].Digest = unsupportedDigest },
+			err:          "layer 1: unsupported digest algorithm",
+		},
+		{
+			name: "platform digest",
+			tamper: func(reg *testRegistry, image ocispec.Descriptor) {
+				image.Digest = unsupportedDigest
+				reg.pushIndex("app", "multi", image)
+			},
+			ref: func(ocispec.Descriptor) string { return "app:multi" },
+			err: "unsupported digest algorithm",
+		},
+		{
 			name: "pinned manifest",
 			tamper: func(reg *testRegistry, image ocispec.Descriptor) {
 				reg.serveManifest("app", image.Digest, append(reg.manifestBody(image), ' '))
@@ -376,15 +401,47 @@ func TestDigests(t *testing.T) {
 	}
 }
 
-// A layer must hold the tar that the config names by its diff ID.
+// The config of an image must name the tar of each layer by a diff ID, of
+// an algorithm that the store has, and each uncompressed layer must match
+// its diff ID. The type of the root file system must be layers.
 func TestDiffID(t *testing.T) {
-	reg := newTestRegistry(t)
-	reg.push("app", "1", testImage{
-		layers:     []testLayer{layerOf(file("f", "f"))},
-		editConfig: func(c *ocispec.Image) { c.RootFS.DiffIDs[0] = digest.FromString("another layer") },
-	})
-	s, dir := openStore(t, 1<<30)
-	_, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
-	require.ErrorContains(t, err, "the layer does not match its diff ID")
-	assert.Zero(t, storedBytes(t, dir))
+	tests := []struct {
+		name       string
+		editConfig func(*ocispec.Image)
+		err        string
+	}{
+		{
+			name:       "mismatch",
+			editConfig: func(c *ocispec.Image) { c.RootFS.DiffIDs[0] = digest.FromString("another layer") },
+			err:        "the layer does not match its diff ID",
+		},
+		{
+			name:       "missing",
+			editConfig: func(c *ocispec.Image) { c.RootFS.DiffIDs = nil },
+			err:        "the config has 0 diff IDs for 2 layers",
+		},
+		{
+			name:       "unsupported",
+			editConfig: func(c *ocispec.Image) { c.RootFS.DiffIDs[0] = unsupportedDigest },
+			err:        "unsupported digest algorithm",
+		},
+		{
+			name:       "root file system type",
+			editConfig: func(c *ocispec.Image) { c.RootFS.Type = "other" },
+			err:        `has the type "other"`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reg := newTestRegistry(t)
+			reg.push("app", "1", testImage{
+				layers:     []testLayer{layerOf(file("a", "a")), layerOf(file("b", "b"))},
+				editConfig: tt.editConfig,
+			})
+			s, dir := openStore(t, 1<<30)
+			_, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
+			require.ErrorContains(t, err, tt.err)
+			assert.Zero(t, storedBytes(t, dir))
+		})
+	}
 }

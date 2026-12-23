@@ -250,6 +250,7 @@ func TestLayers(t *testing.T) {
 		},
 		{name: "path out of the image", layers: [][]entry{{file("../x", "x")}}, err: "the path leaves the image"},
 		{name: "hard link out of the image", layers: [][]entry{{hardlink("x", "../etc/passwd")}}, err: "the path leaves the image"},
+		{name: "hard link to the root", layers: [][]entry{{hardlink("x", ".")}}, err: "hard link to the root"},
 		{name: "hard link to a missing file", layers: [][]entry{{hardlink("x", "y")}}, err: "no such file"},
 		{name: "hard link to a directory", layers: [][]entry{{dir("d"), hardlink("x", "d")}}, err: "hard link to the directory"},
 		{name: "symbolic link loop", layers: [][]entry{{symlink("a", "b"), symlink("b", "a"), file("a/x", "x")}}, err: "too many levels of symbolic links"},

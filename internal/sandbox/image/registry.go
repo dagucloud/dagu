@@ -188,8 +188,11 @@ func (r *registry) resolve(ctx context.Context, named reference.Named) (*remoteI
 	if !platforms.OnlyStrict(hostPlatform()).Match(config.Platform) {
 		return nil, fmt.Errorf("the image is for %s, not %s", platforms.Format(config.Platform), platforms.Format(hostPlatform()))
 	}
-	if config.RootFS.Type != "layers" || len(config.RootFS.DiffIDs) != len(m.Layers) {
-		return nil, fmt.Errorf("the config lists %d layers of type %q for %d layers", len(config.RootFS.DiffIDs), config.RootFS.Type, len(m.Layers))
+	if config.RootFS.Type != "layers" {
+		return nil, fmt.Errorf("the config's root file system has the type %q, not layers", config.RootFS.Type)
+	}
+	if len(config.RootFS.DiffIDs) != len(m.Layers) {
+		return nil, fmt.Errorf("the config has %d diff IDs for %d layers", len(config.RootFS.DiffIDs), len(m.Layers))
 	}
 	for i, d := range config.RootFS.DiffIDs {
 		if err := d.Validate(); err != nil {

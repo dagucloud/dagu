@@ -107,6 +107,20 @@ func TestDelete(t *testing.T) {
 	assert.Greater(t, reg.count("/manifests/"), manifests, "the reference pulls again")
 }
 
+// Delete refuses a digest that is not valid, which could name a path out of
+// the store.
+func TestDeleteInvalid(t *testing.T) {
+	parent := t.TempDir()
+	s, err := Open(filepath.Join(parent, "store"), 1<<30)
+	require.NoError(t, err)
+	outside := filepath.Join(parent, "outside")
+	require.NoError(t, os.WriteFile(outside, []byte("kept"), 0o600))
+
+	err = s.Delete(context.Background(), "sha256:../../../../outside")
+	assert.ErrorContains(t, err, "invalid checksum digest")
+	assert.FileExists(t, outside)
+}
+
 // Two stores on one directory, as two processes would have, download an
 // image once when they pull it at the same time, and both report the pull.
 func TestGetConcurrent(t *testing.T) {
