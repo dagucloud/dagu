@@ -38,7 +38,7 @@ func (s server) setup(t *testing.T, body string) identitySetup {
 	return setup
 }
 
-// Setup API: the setup names the claims that a connection's tokens have, and
+// Setup API: the setup names the claims that the server's tokens have, and
 // every form of a DAG's setup pins them.
 func TestSetupAPI(t *testing.T) {
 	t.Parallel()
@@ -59,12 +59,15 @@ func TestSetupAPI(t *testing.T) {
 	assert.Empty(t, setup.Error)
 	assert.Empty(t, setup.CLI)
 
-	var connection struct{ Issuer, SubjectPrefix string }
-	require.NoError(t, json.Unmarshal([]byte(answer), &connection))
-	assert.Equal(t, staticIssuer, connection.Issuer)
-	assert.Equal(t, connection.Issuer, setup.Issuer)
-	assert.Equal(t, connection.SubjectPrefix, setup.Subject)
-	assert.Equal(t, "https://api.example.com", setup.Identity["audience"])
+	status, answer = s.do(t, http.MethodPost, "/connections/partner/test", "")
+	require.Equal(t, http.StatusOK, status, answer)
+	var tested struct {
+		Identity struct{ Issuer, Subject, Audience string } `json:"identity"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(answer), &tested))
+	assert.Equal(t, tested.Identity.Issuer, setup.Issuer)
+	assert.Equal(t, tested.Identity.Subject, setup.Subject)
+	assert.Equal(t, tested.Identity.Audience, setup.Identity["audience"])
 
 	status, answer = s.do(t, http.MethodGet, "/dags/nightly", "")
 	require.Equal(t, http.StatusOK, status, answer)

@@ -144,7 +144,7 @@ export function scopeLabel(scope: ConnectionIdentityScope): string {
 
 /** What provider trusts with scope, as a key of the static messages. */
 export function scopeHint(
-  provider: ConnectionProviderName | null,
+  provider: ConnectionProviderName | null | undefined,
   scope: ConnectionIdentityScope
 ): string {
   if (

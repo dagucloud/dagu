@@ -2454,11 +2454,19 @@ function DAGSpec({
                             preview.dag ? (
                               renderWorkflowPanel ? (
                                 renderWorkflowPanel(
-                                  <WorkflowPanel dag={preview.dag} />,
+                                  <WorkflowPanel
+                                    dag={preview.dag}
+                                    fileName={fileName}
+                                    workspace={dagWorkspaceName}
+                                  />,
                                   preview.dag
                                 )
                               ) : (
-                                <WorkflowPanel dag={preview.dag} />
+                                <WorkflowPanel
+                                  dag={preview.dag}
+                                  fileName={fileName}
+                                  workspace={dagWorkspaceName}
+                                />
                               )
                             ) : undefined
                           }
@@ -2525,7 +2533,11 @@ function DAGSpec({
                         customActions={visualCustomActions}
                         workflowPanel={
                           preview.dag ? (
-                            <WorkflowPanel dag={preview.dag} />
+                            <WorkflowPanel
+                              dag={preview.dag}
+                              fileName={fileName}
+                              workspace={dagWorkspaceName}
+                            />
                           ) : undefined
                         }
                         // A child runs only from the step of its parent
@@ -2552,7 +2564,13 @@ function DAGSpec({
                         dag={preview.dag}
                         directionScope={fileName}
                         onOpenStep={(step) => void openCall(step, false)}
-                        workflowPanel={<WorkflowPanel dag={preview.dag} />}
+                        workflowPanel={
+                          <WorkflowPanel
+                            dag={preview.dag}
+                            fileName={fileName}
+                            workspace={dagWorkspaceName}
+                          />
+                        }
                         // The order of the parent: selector, Workflow, YAML,
                         // then the actions.
                         toolbarStart={toolbarPicker}

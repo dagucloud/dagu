@@ -6,6 +6,11 @@ import { defineMessages } from '@/features/workflow-workspace/messages/define';
 /** The static messages of workload identities and their setup. */
 export const identityMessages = defineMessages({
   en: {
+    Identities: 'Identities',
+    'Secrets: {secrets}': 'Secrets: {secrets}',
+    'Steps: {steps}': 'Steps: {steps}',
+    'No step gets it.': 'No step gets it.',
+    'Open the connection': 'Open the connection',
     'Could not get the setup.': 'Could not get the setup.',
     'Issuer (iss)': 'Issuer (iss)',
     'Subject (sub)': 'Subject (sub)',
@@ -37,6 +42,8 @@ export const identityMessages = defineMessages({
       'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.',
     'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.':
       'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.',
+    'Dagu shows the setup of an identity on a remote node only to admins. Open this page on that server instead.':
+      'Dagu shows the setup of an identity on a remote node only to admins. Open this page on that server instead.',
     'Configure the service that takes the tokens to accept only this issuer, subject, and audience.':
       'Configure the service that takes the tokens to accept only this issuer, subject, and audience.',
     'Pick a DAG from the list, or type its file name and press Enter.':
@@ -69,6 +76,15 @@ export const identityMessages = defineMessages({
     'Copy the setup': 'Copy the setup',
     'Copy the script': 'Copy the script',
     'Copy the template': 'Copy the template',
+    'Accepted as {principal}': 'Accepted as {principal}',
+    'The token was minted, and no provider checked it.':
+      'The token was minted, and no provider checked it.',
+    'Use it in a DAG': 'Use it in a DAG',
+    'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.':
+      'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.',
+    'If the provider refused the token, the trust can still be right. The token names this test, not a DAG, and a provider that trusts one DAG refuses it. Run the DAG to check its trust.':
+      'If the provider refused the token, the trust can still be right. The token names this test, not a DAG, and a provider that trusts one DAG refuses it. Run the DAG to check its trust.',
+    'Needed trust': 'Needed trust',
     'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.':
       'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.',
     '{setting} (optional)': '{setting} (optional)',
@@ -129,6 +145,11 @@ export const identityMessages = defineMessages({
       'The provider trusts every DAG of this server.',
   },
   'zh-CN': {
+    Identities: '身份',
+    'Secrets: {secrets}': '密钥：{secrets}',
+    'Steps: {steps}': '步骤：{steps}',
+    'No step gets it.': '没有步骤获得它。',
+    'Open the connection': '打开连接',
     'Could not get the setup.': '无法获取设置内容。',
     'Issuer (iss)': '签发者 (iss)',
     'Subject (sub)': '主体 (sub)',
@@ -160,6 +181,8 @@ export const identityMessages = defineMessages({
       '此服务器还没有签名密钥，而此提供方的设置内容必须包含它。可以在此创建连接的人（例如管理者或管理员）打开此设置内容即可创建密钥。',
     'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.':
       'sub 只包含此 DAG 的名称，因为它的文件在 DAG 目录之外。任何可以在此命名空间中运行内联规范的人都可以给它取相同的名称，其运行会获得相同的 sub。要让 sub 指明文件，请把文件本身而不是指向它的链接放在 DAG 目录中。',
+    'Dagu shows the setup of an identity on a remote node only to admins. Open this page on that server instead.':
+      'Dagu 只向管理员显示远程节点上身份的设置内容。请改为在那台服务器上打开此页面。',
     'Configure the service that takes the tokens to accept only this issuer, subject, and audience.':
       '请将接收令牌的服务配置为只接受此签发者、主体和受众。',
     'Pick a DAG from the list, or type its file name and press Enter.':
@@ -191,6 +214,15 @@ export const identityMessages = defineMessages({
     'Copy the setup': '复制设置内容',
     'Copy the script': '复制脚本',
     'Copy the template': '复制模板',
+    'Accepted as {principal}': '被接受为 {principal}',
+    'The token was minted, and no provider checked it.':
+      '令牌已签发，但没有提供方检查过它。',
+    'Use it in a DAG': '在 DAG 中使用',
+    'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.':
+      '将其添加到提供方信任的 DAG，或该 DAG 的某个步骤中。步骤随后会获得短期凭据。',
+    'If the provider refused the token, the trust can still be right. The token names this test, not a DAG, and a provider that trusts one DAG refuses it. Run the DAG to check its trust.':
+      '如果提供方拒绝了该令牌，信任配置仍可能是正确的。该令牌指明的是此测试，而不是 DAG，只信任单个 DAG 的提供方会拒绝它。请运行该 DAG 来检查其信任关系。',
+    'Needed trust': '所需的信任',
     'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.':
       '步骤会获得此目标的短期凭据，不存储任何机密。添加后，连接的页面会说明如何让提供方信任此服务器。',
     '{setting} (optional)': '{setting}（可选）',
@@ -251,6 +283,11 @@ export const identityMessages = defineMessages({
       '提供方信任此服务器上的所有 DAG。',
   },
   ja: {
+    Identities: 'アイデンティティ',
+    'Secrets: {secrets}': 'シークレット: {secrets}',
+    'Steps: {steps}': 'ステップ: {steps}',
+    'No step gets it.': 'これを受け取るステップはありません。',
+    'Open the connection': '接続を開く',
     'Could not get the setup.': 'セットアップを取得できませんでした。',
     'Issuer (iss)': '発行者 (iss)',
     'Subject (sub)': 'サブジェクト (sub)',
@@ -282,6 +319,8 @@ export const identityMessages = defineMessages({
       'このサーバーにはまだ署名鍵がなく、このプロバイダーのセットアップには署名鍵が必要です。ここで接続を作成できる人（マネージャーや管理者など）がこのセットアップを開くと、鍵が作成されます。',
     'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.':
       'この DAG のファイルは DAG ディレクトリの外にあるため、sub には DAG の名前しか入りません。この名前空間でインライン仕様を実行できる人は誰でも同じ名前を付けられ、その実行は同じ sub を受け取ります。sub でファイルを特定するには、リンクではなくファイルそのものを DAG ディレクトリに置いてください。',
+    'Dagu shows the setup of an identity on a remote node only to admins. Open this page on that server instead.':
+      'リモートノードにあるアイデンティティのセットアップは管理者にのみ表示されます。代わりに、そのサーバーでこのページを開いてください。',
     'Configure the service that takes the tokens to accept only this issuer, subject, and audience.':
       'トークンを受け取るサービスを、この発行者、サブジェクト、オーディエンスだけを受け入れるように設定してください。',
     'Pick a DAG from the list, or type its file name and press Enter.':
@@ -313,6 +352,15 @@ export const identityMessages = defineMessages({
     'Copy the setup': 'セットアップをコピー',
     'Copy the script': 'スクリプトをコピー',
     'Copy the template': 'テンプレートをコピー',
+    'Accepted as {principal}': '{principal} として受け入れられました',
+    'The token was minted, and no provider checked it.':
+      'トークンは発行されましたが、プロバイダーによる確認は行われていません。',
+    'Use it in a DAG': 'DAG で使う',
+    'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.':
+      'プロバイダーが信頼する DAG、またはそのステップの一つに追加してください。ステップは短期間の認証情報を受け取ります。',
+    'If the provider refused the token, the trust can still be right. The token names this test, not a DAG, and a provider that trusts one DAG refuses it. Run the DAG to check its trust.':
+      'プロバイダーがトークンを拒否した場合でも、信頼の設定は正しい可能性があります。このトークンが示すのはテストであり、DAG ではないため、一つの DAG だけを信頼するプロバイダーはこれを拒否します。信頼を確認するには DAG を実行してください。',
+    'Needed trust': '必要な信頼',
     'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.':
       'ステップはこの対象の短期間の認証情報を受け取り、シークレットは保存されません。追加すると、このサーバーをプロバイダーに信頼させる方法が接続のページに表示されます。',
     '{setting} (optional)': '{setting}（任意）',
@@ -373,6 +421,11 @@ export const identityMessages = defineMessages({
       'プロバイダーはこのサーバーのすべての DAG を信頼します。',
   },
   de: {
+    Identities: 'Identitäten',
+    'Secrets: {secrets}': 'Geheimnisse: {secrets}',
+    'Steps: {steps}': 'Schritte: {steps}',
+    'No step gets it.': 'Kein Schritt erhält sie.',
+    'Open the connection': 'Verbindung öffnen',
     'Could not get the setup.': 'Die Einrichtung konnte nicht geladen werden.',
     'Issuer (iss)': 'Aussteller (iss)',
     'Subject (sub)': 'Subjekt (sub)',
@@ -404,6 +457,8 @@ export const identityMessages = defineMessages({
       'Dieser Server hat noch keinen Signaturschlüssel, und die Einrichtung für diesen Anbieter muss ihn enthalten. Wer hier Verbindungen erstellen darf, etwa ein Manager oder Admin, erstellt den Schlüssel, indem er diese Einrichtung öffnet.',
     'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.':
       'Der sub enthält nur den Namen dieses DAGs, da seine Datei außerhalb des DAG-Verzeichnisses liegt. Wer in diesem Namespace eine Inline-Spezifikation ausführen darf, kann ihr denselben Namen geben, und ihre Ausführung erhält denselben sub. Damit der sub die Datei nennt, legen Sie die Datei selbst im DAG-Verzeichnis ab, nicht einen Link darauf.',
+    'Dagu shows the setup of an identity on a remote node only to admins. Open this page on that server instead.':
+      'Dagu zeigt die Einrichtung einer Identität auf einem entfernten Knoten nur Admins. Öffnen Sie diese Seite stattdessen auf jenem Server.',
     'Configure the service that takes the tokens to accept only this issuer, subject, and audience.':
       'Konfigurieren Sie den Dienst, der die Tokens annimmt, so, dass er nur diesen Aussteller, dieses Subjekt und diese Zielgruppe akzeptiert.',
     'Pick a DAG from the list, or type its file name and press Enter.':
@@ -435,6 +490,15 @@ export const identityMessages = defineMessages({
     'Copy the setup': 'Einrichtung kopieren',
     'Copy the script': 'Skript kopieren',
     'Copy the template': 'Vorlage kopieren',
+    'Accepted as {principal}': 'Akzeptiert als {principal}',
+    'The token was minted, and no provider checked it.':
+      'Das Token wurde ausgestellt, und kein Anbieter hat es geprüft.',
+    'Use it in a DAG': 'In einem DAG verwenden',
+    'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.':
+      'Fügen Sie dies einem DAG hinzu, dem der Anbieter vertraut, oder einem seiner Schritte. Die Schritte erhalten dann kurzlebige Zugangsdaten.',
+    'If the provider refused the token, the trust can still be right. The token names this test, not a DAG, and a provider that trusts one DAG refuses it. Run the DAG to check its trust.':
+      'Falls der Anbieter das Token abgelehnt hat, kann das Vertrauen trotzdem stimmen. Das Token nennt diesen Test, keinen DAG, und ein Anbieter, der nur einem DAG vertraut, lehnt es ab. Führen Sie den DAG aus, um das Vertrauen in ihn zu prüfen.',
+    'Needed trust': 'Nötiges Vertrauen',
     'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.':
       'Schritte erhalten kurzlebige Zugangsdaten für dieses Ziel, und kein Geheimnis wird gespeichert. Nach dem Hinzufügen zeigt die Seite der Verbindung, wie der Anbieter diesem Server vertraut.',
     '{setting} (optional)': '{setting} (optional)',
@@ -497,6 +561,11 @@ export const identityMessages = defineMessages({
       'Der Anbieter vertraut jedem DAG dieses Servers.',
   },
   fr: {
+    Identities: 'Identités',
+    'Secrets: {secrets}': 'Secrets\u00a0: {secrets}',
+    'Steps: {steps}': 'Étapes\u00a0: {steps}',
+    'No step gets it.': 'Aucune étape ne la reçoit.',
+    'Open the connection': 'Ouvrir la connexion',
     'Could not get the setup.': 'Impossible d’obtenir la configuration.',
     'Issuer (iss)': 'Émetteur (iss)',
     'Subject (sub)': 'Sujet (sub)',
@@ -529,6 +598,8 @@ export const identityMessages = defineMessages({
       'Ce serveur n’a pas encore de clé de signature, et la configuration de ce fournisseur doit la contenir. Une personne qui peut créer des connexions ici, comme un gestionnaire ou un administrateur, crée la clé en ouvrant cette configuration.',
     'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.':
       'Le sub ne contient que le nom de ce DAG, car son fichier est hors du répertoire des DAG. Toute personne qui peut exécuter une spécification en ligne dans cet espace de noms peut lui donner le même nom, et son exécution reçoit le même sub. Pour un sub qui désigne le fichier, gardez le fichier lui-même dans le répertoire des DAG, et non un lien vers lui.',
+    'Dagu shows the setup of an identity on a remote node only to admins. Open this page on that server instead.':
+      'Dagu ne montre la configuration d’une identité sur un nœud distant qu’aux administrateurs. Ouvrez plutôt cette page sur ce serveur.',
     'Configure the service that takes the tokens to accept only this issuer, subject, and audience.':
       'Configurez le service qui reçoit les jetons pour n’accepter que cet émetteur, ce sujet et cette audience.',
     'Pick a DAG from the list, or type its file name and press Enter.':
@@ -560,6 +631,15 @@ export const identityMessages = defineMessages({
     'Copy the setup': 'Copier la configuration',
     'Copy the script': 'Copier le script',
     'Copy the template': 'Copier le modèle',
+    'Accepted as {principal}': 'Accepté en tant que {principal}',
+    'The token was minted, and no provider checked it.':
+      'Le jeton a été émis, et aucun fournisseur ne l’a vérifié.',
+    'Use it in a DAG': 'L’utiliser dans un DAG',
+    'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.':
+      'Ajoutez ceci à un DAG auquel le fournisseur fait confiance, ou à l’une de ses étapes. Les étapes reçoivent alors des identifiants de courte durée.',
+    'If the provider refused the token, the trust can still be right. The token names this test, not a DAG, and a provider that trusts one DAG refuses it. Run the DAG to check its trust.':
+      'Si le fournisseur a refusé le jeton, la confiance peut quand même être correcte. Le jeton désigne ce test, et non un DAG, et un fournisseur qui fait confiance à un seul DAG le refuse. Exécutez le DAG pour vérifier sa confiance.',
+    'Needed trust': 'Confiance requise',
     'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.':
       'Les étapes reçoivent des identifiants de courte durée pour cette cible, et aucun secret n’est conservé. Une fois la connexion ajoutée, sa page montre comment amener le fournisseur à faire confiance à ce serveur.',
     '{setting} (optional)': '{setting} (facultatif)',

@@ -42,7 +42,11 @@ func (t *Token) RequiredTrust() string {
 // iamCondition returns the condition of an IAM policy that requires each key to
 // equal its value.
 func iamCondition(equal map[string]string) string {
-	// Strings always marshal.
-	condition, _ := json.Marshal(map[string]any{"StringEquals": equal})
-	return string(condition)
+	var condition strings.Builder
+	encoder := json.NewEncoder(&condition)
+	// A person reads the condition, so it has no HTML escapes.
+	encoder.SetEscapeHTML(false)
+	// Strings always encode.
+	_ = encoder.Encode(map[string]any{"StringEquals": equal})
+	return strings.TrimSpace(condition.String())
 }
