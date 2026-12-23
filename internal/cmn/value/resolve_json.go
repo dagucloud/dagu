@@ -49,6 +49,21 @@ func parseJSONValue(ctx context.Context, varName, jsonStr string) (any, bool) {
 	return NormalizeJSONNumbers(raw), true
 }
 
+// DecodeJSON decodes data as one JSON value of any type, with the numbers of
+// DecodeJSONObject.
+func DecodeJSON(data []byte) (any, error) {
+	if err := json.Unmarshal(data, new(any)); err != nil {
+		return nil, err
+	}
+	var value any
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&value); err != nil {
+		return nil, err
+	}
+	return NormalizeJSONNumbers(value), nil
+}
+
 // DecodeJSONObject decodes data as one JSON object, accepting the same input
 // as json.Unmarshal. Numbers decode to float64, except an integer a float64
 // cannot hold exactly, which stays a json.Number with every digit. JSON null

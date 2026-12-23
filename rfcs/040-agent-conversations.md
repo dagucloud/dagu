@@ -373,8 +373,8 @@ changed. The fourth phase keeps those changes: with the turn's files, the
 host sends the diff of what the turn changed in the dispatch's workspace,
 and a later dispatch that continues the conversation applies the diffs in
 order to its new workspace.
-A sandboxed step of RFC 039 copies its changes back to the working directory
-after each turn, so the same rules hold.
+A sandboxed step of RFC 039 shares its working directory with the host, so the
+same rules hold.
 
 ### Retry
 
@@ -512,7 +512,7 @@ Phases:
 - A conversation step refuses session options, so it cannot continue a
   conversation of another run by ID. Other steps on a host run as the same
   user and can read the files during a turn, as today. RFC 039 lets an
-  author run them in a VM.
+  author run them in a sandbox.
 - An agent wrote the conversation's files. Dagu never parses them, and
   `conversations.max_size` bounds them.
 - Replies are untrusted text, shown as plain text.
