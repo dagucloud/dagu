@@ -368,9 +368,9 @@ its records show that:
 - the attempt was dispatched to the worker, which the claim token of the
   attempt proves, or the [worker certificate](108-peer-transport.md#runs-of-a-certificate)
   that accepted it
-- the run is that of the attempt, or a child run in the attempt's process: a
-  step of the attempt's DAG, or of a DAG that it calls, [calls](#calls-on-workers)
-  the child DAG, and the worker reported the child run
+- the run is that of the attempt, or a child run in the attempt's process: each
+  [call](#calls-on-workers) that leads to it is one of the DAG before it, and the
+  worker reported the child run
 - the run has no final status
 - for a step, the step gets the identity, it has not ended, and the request
   has its retry count
@@ -396,23 +396,25 @@ The answer holds the settings and no token, and needs no report of the run.
 ##### Calls on Workers
 
 The file of a child DAG decides its `sub`, and two files can hold DAGs of one
-name. So a worker says how the step calls the DAG, by the name that the step
-gives and the definition that the worker loaded, and the coordinator finds the
-file itself:
+name. So a worker tells the calls that lead to a child run, from the run that it
+was given down: for each call, the name that the step gives and the SHA-256 of
+the definition that the worker loaded. The coordinator starts at its own record
+of the run that the worker was given, and finds each DAG itself:
 
-- A step calls a DAG when it spells out the name. A DAG that only stands in the
-  same file, or that a step only enqueues, is not called. A step with `nodes`
-  calls its own DAG.
-- The name and the definition must fit one file. The `name` of a DAG finds
-  none, and a call that fits several files is refused.
+- A step of the DAG reached so far must spell out the name. A DAG that only
+  stands in the same file, or that a step only enqueues, is not called. A step
+  with `nodes` calls its own DAG.
+- The name finds a DAG as the step does: one in the file of the DAG reached so
+  far, or else a DAG file. A DAG of the same name and text in another file does
+  not count, not even in that of a run further up.
 - The definition must be the one that the coordinator holds at the time of the
   request. It records none of a child run in the process of its caller, so when
   that child's file is edited, the run gets no more tokens. Start the root run
   again.
-- A DAG that no step calls by a spelled-out name, such as an action's, gets no
-  token when it runs in the process of its caller on a worker. Neither does a
-  step with `nodes` in a child DAG of its caller's file when that file defines
-  more DAGs.
+- A run below a DAG that no step calls by a spelled-out name, such as one that
+  an expression names, an action's, or a tool's of an agent step, gets no
+  token. Neither does that DAG.
+- At most 100 calls can lead to a run.
 
 ##### Dispatches of Workers
 
@@ -421,15 +423,15 @@ too: a child run of its run goes through its coordinator. So for a DAG that
 names an identity, the coordinator records what its own records show:
 
 - The run gets the file and the workspace of the DAG that the coordinator
-  recorded for the run before, or that the call finds in its records, with the
-  same definition. When the call finds none, it also reads the file that the
-  dispatch names, if that is in the DAG directory or the library. A dispatch
-  that fits several files is refused.
+  recorded for the run before, with the same definition, or that its
+  [calls](#calls-on-workers) find. When its caller runs on a worker and the
+  calls find none, the dispatch is refused.
 - A run of a [backfill](086-backfill.md) keeps the file of the text that the
   backfill pinned, and so do its retries and the runs of the DAGs in that text.
-- Without such a record, a child run is `inline` and has the workspace of the
-  run that calls it, as for an action's DAG. A `workspace` label in the
-  dispatch or in its base config gives it no other.
+- A caller on the server's host may compute the name. When that name does not
+  find the definition, the child run is `inline` and has the workspace of its
+  caller, as for an action's DAG. A `workspace` label in the dispatch or in its
+  base config gives it no other.
 - Without such a record, a root run gets the file that the dispatch names, if
   it holds the definition, and the workspace of the definition. A file that
   was edited since the dispatch gives the run no token while namespaces are
@@ -451,13 +453,13 @@ What a worker can reach depends on how it joined:
 - **With a [worker certificate](108-peer-transport.md#worker-certificate), a
   worker gets tokens only for the runs that it holds**, and for the child runs
   that those call. It starts a run of a DAG that names an identity only as
-  a child run, and only when a DAG that it runs spells out the name of the
-  child DAG, with the definition and the base config that the coordinator
+  a child run, and only when the [calls](#calls-on-workers) that lead to it
+  begin at a run that it holds, with the base config that the coordinator
   holds. Any other start of such a DAG is refused before it runs, and the
   error gives the reason. When an expression gives the name, it says to write
   the name in the step, or to run the parent on the server's host. A worker
-  can still start any DAG that names no identity, but unless a DAG that it runs
-  calls that DAG in this way, no child run of it gets a token.
+  can still start any DAG that names no identity, but unless calls lead to that
+  DAG in the same way, no child run of it gets a token.
 - **A certificate does not limit which waiting runs a worker can claim.** It
   binds neither the worker's ID nor its labels, so a worker that is taken over
   can claim a run that `worker_selector` meant for others, and get its tokens.

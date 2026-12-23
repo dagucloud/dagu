@@ -444,9 +444,12 @@ new RPC, `MintIdentityToken`.
   refuses such a DAG from a worker certificate unless a run of that worker
   calls it. See [Trust boundary](#trust-boundary).
 - **Calls.** Two files can hold DAGs of one name. So for a child run the
-  worker says the name that the step spells and the definition that it
-  loaded. Both must fit one file, and the coordinator refuses the run
-  otherwise.
+  worker sends the calls that lead to it from the run that it was given:
+  for each, the name that the step gives and the hash of the definition
+  that it loaded. The coordinator starts at its own record and checks one
+  call at a time. A step of the DAG reached so far must spell out the name,
+  the name must find a DAG from there, and that DAG must have the hash. The
+  coordinator refuses the run otherwise.
 
 ### Setup generation
 
