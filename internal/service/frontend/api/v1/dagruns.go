@@ -6183,12 +6183,17 @@ func (a *API) dagRunSourceInfo(ctx context.Context, attempt dagrun.Attempt) (spe
 	if err != nil || dag == nil {
 		return false, ""
 	}
-	if dag.SourceFile == "" || !fileExists(dag.SourceFile) {
+	// loadCurrentRescheduleDAG looks for the current file in the same order.
+	sourceFile := dag.SubjectFile()
+	if !fileExists(sourceFile) {
+		sourceFile = dag.SourceFile
+	}
+	if sourceFile == "" || !fileExists(sourceFile) {
 		return false, ""
 	}
 	// Only return sourceFileName if the file is under the DAGs directory,
 	// since the definition page route only resolves files within it.
-	absSource, err := filepath.Abs(dag.SourceFile)
+	absSource, err := filepath.Abs(sourceFile)
 	if err != nil {
 		return true, ""
 	}
@@ -6203,7 +6208,7 @@ func (a *API) dagRunSourceInfo(ctx context.Context, attempt dagrun.Attempt) (spe
 	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return true, ""
 	}
-	base := filepath.Base(dag.SourceFile)
+	base := filepath.Base(sourceFile)
 	ext := filepath.Ext(base)
 	return true, strings.TrimSuffix(base, ext)
 }

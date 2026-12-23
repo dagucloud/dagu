@@ -169,7 +169,15 @@ func TestIdentityOfMovedLink(t *testing.T) {
 	assert.Equal(t, "echo ops", command)
 	assert.Equal(t, "dag:linked", sub)
 
+	// The web UI offers the current file, also when only the link has one, as
+	// after an update of a Kubernetes ConfigMap.
+	alice := filepath.Join(outside, "alice", "job.yaml")
+	require.NoError(t, os.Rename(alice, alice+".old"))
+	assertRescheduleSpecSourceFlag(t, server, "linked", "started", true)
+	require.NoError(t, os.Rename(alice+".old", alice))
+
 	require.NoError(t, os.Remove(entry))
+	assertRescheduleSpecSourceFlag(t, server, "linked", "started", true)
 	command, sub = reschedule("removed")
 	assert.Equal(t, "echo alice", command)
 	assert.Equal(t, "inline:linked", sub)
