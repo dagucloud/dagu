@@ -229,7 +229,7 @@ func gooseCommand(in Input) (Command, error) {
 	if err != nil {
 		return Command{}, fmt.Errorf("write the recipe of goose: %w", err)
 	}
-	args := []string{"run", "--no-session", "--output-format", "stream-json", "--recipe", path}
+	args := slices.Concat([]string{"run"}, in.Args, []string{"--no-session", "--output-format", "stream-json", "--recipe", path})
 	if in.Model != "" {
 		args = append(args, "--"+gooseModelFlag, in.Model)
 	}

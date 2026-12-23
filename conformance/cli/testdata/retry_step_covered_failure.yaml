@@ -1,0 +1,14 @@
+type: graph
+working_dir: .
+handler_on:
+  success:
+    run: printf 'success\n' >> covered-handlers.out
+  failure:
+    run: printf 'failure %s\n' "$DAG_FAILED_STEPS" >> covered-handlers.out
+steps:
+  - id: bad
+    run: exit 3
+    continue_on:
+      exit_code: [3]
+  - id: flaky
+    run: test -f allow-flaky

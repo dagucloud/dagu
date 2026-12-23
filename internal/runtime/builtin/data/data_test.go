@@ -106,6 +106,21 @@ func TestConvertJSONLargeNumberToCSV(t *testing.T) {
 	assert.Equal(t, "id,ratio\n12345678,0.5\n", out.String())
 }
 
+func TestConvertTSVKeepsEmptyCells(t *testing.T) {
+	t.Parallel()
+
+	out := runDataConvert(t, map[string]any{
+		"from": "tsv",
+		"to":   "json",
+		"data": "id\temail\tcity\n1\t\tOslo\n\tbob@example.com\tBern\n",
+	})
+
+	assert.JSONEq(t, `[
+		{"id":"1","email":"","city":"Oslo"},
+		{"id":"","email":"bob@example.com","city":"Bern"}
+	]`, out.String())
+}
+
 func TestPickCSVRowAsJSON(t *testing.T) {
 	t.Parallel()
 
@@ -169,23 +184,32 @@ func TestDataOutputKeepsHTMLCharacters(t *testing.T) {
 func TestConvertInputFile(t *testing.T) {
 	t.Parallel()
 
-	workDir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(workDir, "users.csv"), []byte("name\nAlice\n"), 0o600))
+	for name, content := range map[string]string{
+		"Plain":         "name\nAlice\n",
+		"ByteOrderMark": "\ufeff\"name\"\nAlice\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	step := dataStep(opConvert, map[string]any{
-		"from":  "csv",
-		"to":    "json",
-		"input": "users.csv",
-	})
-	ctx := dataContext(workDir, step)
+			workDir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(workDir, "users.csv"), []byte(content), 0o600))
 
-	exec, err := newExecutor(ctx, step)
-	require.NoError(t, err)
+			step := dataStep(opConvert, map[string]any{
+				"from":  "csv",
+				"to":    "json",
+				"input": "users.csv",
+			})
+			ctx := dataContext(workDir, step)
 
-	out := &bytes.Buffer{}
-	exec.SetStdout(out)
-	require.NoError(t, exec.Run(ctx))
-	assert.JSONEq(t, `[{"name":"Alice"}]`, out.String())
+			exec, err := newExecutor(ctx, step)
+			require.NoError(t, err)
+
+			out := &bytes.Buffer{}
+			exec.SetStdout(out)
+			require.NoError(t, exec.Run(ctx))
+			assert.JSONEq(t, `[{"name":"Alice"}]`, out.String())
+		})
+	}
 }
 
 // The with object resolves before the executor runs, so the input path is used

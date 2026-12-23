@@ -83,6 +83,19 @@ func ValidateName(name string) error {
 	return nil
 }
 
+// ValidateRunWorkspace checks whether a run can be in the workspace called
+// name. A run's workspace is its DAG's workspace label, which is lowercased, so
+// a valid name with an uppercase letter is refused.
+func ValidateRunWorkspace(name string) error {
+	if err := ValidateName(name); err != nil {
+		return err
+	}
+	if name != strings.ToLower(name) {
+		return fmt.Errorf("workspace %q has uppercase letters: DAG workspace labels are lowercased, so no run is in it", name)
+	}
+	return nil
+}
+
 // WorkspaceForStorage is used for JSON serialization to persistent storage.
 type WorkspaceForStorage struct {
 	ID          string    `json:"id"`

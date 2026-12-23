@@ -132,12 +132,15 @@ func validateChatSteps(dag *ir.DAG) ir.ErrorList {
 			return
 		}
 		kind := conversationKind(step)
+		if len(attempts) > 1 {
+			add("with.fallback", fmt.Errorf("fallback is not valid in %s; a fallback provider would hold another conversation", kind))
+		}
 		var adapter *agentcli.Conversation
 		var err error
 		if run := step.AgentRun; run != nil {
 			adapter, err = agentcli.Resolve(run.Provider, dag.Harnesses).Conversation(false)
 		} else {
-			adapter, err = harnessChatAdapter(dag, attempts, kind, add)
+			adapter, err = harnessChatAdapter(dag, attempts[0], kind)
 		}
 		if err != nil {
 			add("with.provider", err)
@@ -174,13 +177,9 @@ func validateChatSteps(dag *ir.DAG) ir.ErrorList {
 }
 
 // harnessChatAdapter returns the conversation adapter of the provider of a
-// harness.run step of kind with the provider attempts attempts, and reports
-// through add what keeps the step from one conversation.
-func harnessChatAdapter(dag *ir.DAG, attempts []map[string]any, kind string, add func(string, error)) (*agentcli.Conversation, error) {
-	if len(attempts) > 1 {
-		add("with.fallback", fmt.Errorf("fallback is not valid in %s; a fallback provider would hold another conversation", kind))
-	}
-	provider := harnessProviderName(attempts[0])
+// harness.run step of kind whose first attempt is primary.
+func harnessChatAdapter(dag *ir.DAG, primary map[string]any, kind string) (*agentcli.Conversation, error) {
+	provider := harnessProviderName(primary)
 	if strings.Contains(provider, "${") {
 		return nil, fmt.Errorf("the provider of %s must be a literal name, since Dagu checks its conversation when it loads the DAG", kind)
 	}

@@ -16,10 +16,12 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/datapath"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/textenc"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -238,10 +240,11 @@ func parseYAML(value any) (any, error) {
 }
 
 func parseDelimited(raw string, cfg config) (any, error) {
-	reader := csv.NewReader(strings.NewReader(raw))
+	reader := csv.NewReader(strings.NewReader(strings.TrimPrefix(raw, textenc.UTF8BOM)))
 	reader.Comma = delimiterFor(cfg)
 	reader.LazyQuotes = true
-	reader.TrimLeadingSpace = true
+	// With a tab as the delimiter, trimming would also drop empty fields.
+	reader.TrimLeadingSpace = !unicode.IsSpace(reader.Comma)
 
 	records, err := reader.ReadAll()
 	if err != nil {
