@@ -28054,6 +28054,11 @@ components:
           items:
             type: string
           description: "New DAGs that a pull suspended, since it found them renamed from a suspended DAG"
+        notSuspended:
+          type: array
+          items:
+            type: string
+          description: "New DAGs that a pull found renamed from a suspended DAG and that are not suspended, since another DAG has the name and would be suspended too"
         leftWebhooks:
           type: array
           items:

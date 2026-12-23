@@ -520,6 +520,16 @@ export default function GitSyncPage() {
             { variant: 'info' }
           );
         }
+        const notSuspended = response.data?.notSuspended ?? [];
+        if (notSuspended.length > 0) {
+          showToast(
+            ts(
+              'Not suspended, since another DAG has the new name of a suspended DAG: {names}',
+              { names: notSuspended.join(', ') }
+            ),
+            { variant: 'info', duration: ACTION_TOAST_MS }
+          );
+        }
         const webhooks = response.data?.leftWebhooks ?? [];
         if (webhooks.length > 0) {
           showToast(

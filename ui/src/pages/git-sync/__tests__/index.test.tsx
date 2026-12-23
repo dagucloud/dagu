@@ -203,11 +203,12 @@ describe('GitSyncPage', () => {
     );
   });
 
-  it('names the webhooks that a pull left under the old names', async () => {
+  it('names what a pull could not give to renamed DAGs', async () => {
     mocks.post.mockResolvedValue({
       data: {
         synced: ['nightly'],
         deleted: ['etl'],
+        notSuspended: ['team/report'],
         leftWebhooks: [{ from: 'etl', to: 'nightly' }],
       },
     });
@@ -220,6 +221,10 @@ describe('GitSyncPage', () => {
         'Webhooks still point to the old names of renamed DAGs: etl → nightly. Create new ones and give senders their URLs.',
         expect.objectContaining({ variant: 'info' })
       )
+    );
+    expect(mocks.showToast).toHaveBeenCalledWith(
+      'Not suspended, since another DAG has the new name of a suspended DAG: team/report',
+      expect.objectContaining({ variant: 'info' })
     );
   });
 
