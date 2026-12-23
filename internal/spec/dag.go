@@ -3976,11 +3976,11 @@ func buildHarness(ctx buildContext, d *dag) (*ir.HarnessConfig, error) {
 	}, nil
 }
 
-func buildSecrets(ctx buildContext, d *dag) ([]secretref.Ref, error) {
+func buildSecrets(_ buildContext, d *dag) ([]secretref.Ref, error) {
 	if len(d.Secrets) == 0 {
 		return nil, nil
 	}
-	return parseSecretRefs(ctx, d)
+	return parseSecretRefs(d)
 }
 
 func buildTools(_ buildContext, d *dag) (*ir.ToolConfig, error) {

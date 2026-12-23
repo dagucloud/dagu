@@ -292,7 +292,7 @@ var (
 )
 
 // parseSecretRefs parses secret references from the YAML definition.
-func parseSecretRefs(ctx buildContext, d *dag) ([]secretref.Ref, error) {
+func parseSecretRefs(d *dag) ([]secretref.Ref, error) {
 	secretRefs := d.Secrets
 
 	// Convert secretRef to secretref.Ref and validate
