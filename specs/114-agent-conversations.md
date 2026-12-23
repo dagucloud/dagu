@@ -554,16 +554,23 @@ Rules:
 - A waiting run on a worker ends its process, as on the server's host, and
   releases its lease and slot. The next turn runs on whichever worker that
   runs chat steps claims the resumed run.
-- A root DAG-run that resumes through a sub DAG-run while no worker can take
-  the root is refused, and both keep waiting. A message, the end of a chat,
+- A root DAG-run that resumes through a sub DAG-run while a worker is up for
+  the sub DAG-run, but none for the root, is refused, and both keep waiting. A message, the end of a chat,
   and an answer to a coding agent are undone; an approval stays stored.
-- A sub DAG-run that resumes while no worker can take it is `queued` for
-  `coordinator.worker_wait_timeout`, 2 minutes by default, as at its first
-  start. It then waits again, and so does its root, with the action stored
-  and the other waiting steps unchanged. The scheduler resumes both again
-  through a [resume watch](#interrupted-resume), until a worker takes the sub
-  DAG-run or the root is stopped. A sub DAG-run that only the worker of its
-  agent session can continue fails instead.
+- A sub DAG-run on a worker of its own resumes only when a worker is up that
+  matches the selector with which its caller last started it, and that can run
+  its steps. Until then its root does not run: every run stays `waiting` in
+  its attempt, with the action stored, and no `handler_on.wait`, mail, or
+  notification repeats. The scheduler resumes them once such a worker is up,
+  through a [resume watch](#interrupted-resume). Without a running scheduler
+  the action is refused and undone, and an approval stays stored.
+- A worker is up while it sends heartbeats. One that stopped no longer counts
+  after 5 seconds.
+- When the last such worker stops after that check, the resumed sub DAG-run is
+  `queued` for `coordinator.worker_wait_timeout`, 2 minutes by default, as at
+  its first start. It then waits again, and so does its root, with the action
+  stored and the other waiting steps unchanged, until a worker is up. A sub
+  DAG-run that only the worker of its agent session can continue fails instead.
 - An attempt that fails or is stopped before a worker reports its status
   keeps the message, and a retry answers it.
 
@@ -614,6 +621,9 @@ Rules:
   not its text.
 - A `POST` while the step does not wait for a message fails with `409`: the
   run is not `waiting`, a turn is pending or runs, or the chat has ended.
+  A message is pending until its turn ends, also while no worker is up for it.
+- A `POST` whose run needs a worker that is not up, while no scheduler runs to
+  resume the run later, fails with `503` and changes nothing.
 - A `POST` to a step that is not a chat step fails with `400`. So does a
   message that is empty or longer than 65,536 bytes.
 - A run or step that does not exist answers `404`.
@@ -656,7 +666,8 @@ Rules:
 - The watch is removed when the action is refused or undone, when the action
   leaves the run waiting, and when a queue, a coordinator, or a retry process
   has taken the resumed run.
-- A scheduler leaves a watch alone for one minute. It then reads the run. A
+- A scheduler leaves a watch alone for one minute, unless the process hands the
+  resume over since no worker is up for it. It then reads the run. A
   run whose status shows the action, with no attempt that took it, is
   resumed as the action would have resumed it: a root DAG-run through its
   queue, a sub DAG-run with the runs that wait on it. Any other run is left as
@@ -717,6 +728,9 @@ Rules:
   the command says so. A resume that must run on a worker and cannot be
   queued, such as a root that resumes through the step that calls a sub
   DAG-run, is refused and leaves the step as it was.
+- While no worker is up for a sub DAG-run that runs on a worker of its own,
+  the scheduler resumes the run once one is, also a root on a worker, and the
+  command says so. The command is refused when no scheduler runs.
 - The run of a library DAG is named by the path of its file, and its
   resume runs in the library's stores. A resume of it that would be queued
   is refused and leaves the step as it was, as `dagu retry` refuses it: no
