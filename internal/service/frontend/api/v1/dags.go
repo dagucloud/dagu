@@ -2021,7 +2021,7 @@ func (a *API) dispatchStartToCoordinator(ctx context.Context, dag *ir.DAG, opts 
 	taskOpts = append(taskOpts, executor.WithTriggerType(opts.triggerType), executor.WithSkills(ir.SkillEntries(dag)))
 	taskOpts = append(taskOpts, executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, a.config.Paths.BaseConfig), dag.BaseConfigWorkspace))
 	if dag.SourceFile != "" {
-		taskOpts = append(taskOpts, executor.WithSourceFile(dag.SourceFile))
+		taskOpts = append(taskOpts, executor.WithSourceFile(dag.SourceFile, dag.IdentityFile))
 	}
 	task := executor.CreateTask(
 		dag.Name,

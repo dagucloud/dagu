@@ -29,6 +29,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -55,6 +56,24 @@ func (c *retryCoordinatorRecorder) Dispatch(_ context.Context, req dispatch.Disp
 		c.onDispatch()
 	}
 	return c.dispatchErr
+}
+
+// A worker's run of a DAG file behind links has no other source for the entry
+// that names it.
+func TestDispatchStartSendsIdentityFile(t *testing.T) {
+	t.Parallel()
+	recorder := &retryCoordinatorRecorder{dispatchErr: errors.New("coordinator unavailable")}
+	a := &API{config: &config.Config{}, coordinatorCli: recorder}
+	dag := &ir.DAG{Name: "etl", SourceFile: "/dags/..data-v1/etl.yaml", IdentityFile: "/dags/etl.yaml"}
+	require.ErrorIs(t, a.dispatchStartToCoordinator(t.Context(), dag, startDAGRunOptions{dagRunID: "run-1"}, "", 0), recorder.dispatchErr)
+
+	require.Len(t, recorder.dispatched, 1)
+	wire, err := convert.DispatchTaskToProto(recorder.dispatched[0])
+	require.NoError(t, err)
+	task, err := convert.ProtoToDispatchTask(wire)
+	require.NoError(t, err)
+	assert.Equal(t, dag.SourceFile, task.SourceFile)
+	assert.Equal(t, dag.IdentityFile, task.IdentityFile)
 }
 
 func TestResumeManagedAttemptTargetsOwningWorker(t *testing.T) {

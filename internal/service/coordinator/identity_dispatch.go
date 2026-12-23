@@ -5,7 +5,6 @@ package coordinator
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -58,7 +57,10 @@ var (
 // workspace. It fails when the records do not show the call of a child run.
 func (h *Handler) recordOrigin(ctx context.Context, task *coordinatorv1.Task, dag *ir.DAG, latest dagrun.Attempt) error {
 	defined := dag.IdentityWorkspace
-	dag.SourceFile, dag.IdentityWorkspace = task.SourceFile, nil
+	dag.SourceFile, dag.IdentityFile, dag.IdentityWorkspace = task.SourceFile, "", nil
+	if task.SourceFile != "" {
+		dag.IdentityFile = task.IdentityFile
+	}
 	if h.identitySigner(ctx) == nil {
 		return nil
 	}
@@ -109,14 +111,17 @@ func (h *Handler) recordOrigin(ctx context.Context, task *coordinatorv1.Task, da
 		dag.SourceFile, dag.IdentityFile, dag.IdentityWorkspace = known.SourceFile, known.IdentityFile, known.IdentityWorkspace
 		return nil
 	}
-	holds, err := fileHolds(task.SourceFile, []byte(task.Definition))
+	holds, err := fileHolds(dag.SourceFile, []byte(task.Definition))
+	if holds && dag.IdentityFile != "" {
+		holds, err = fileHolds(dag.IdentityFile, []byte(task.Definition))
+	}
 	switch {
 	case err != nil:
 		return err
 	case holds || task.SourceFile == "":
 		dag.IdentityWorkspace = defined
 	default:
-		dag.SourceFile = ""
+		dag.SourceFile, dag.IdentityFile = "", ""
 	}
 	return nil
 }
@@ -300,7 +305,7 @@ func (h *Handler) checkStarter(ctx context.Context, starter *dispatch.RunStarter
 		if !givesName(calls, known, dag.Name) {
 			return fmt.Errorf("its call does not give it the name %q", dag.Name)
 		}
-		if holdsIdentity(dag) && identityFile(known) != identityFile(dag) {
+		if holdsIdentity(dag) && known.SubjectFile() != dag.SubjectFile() {
 			return errors.New("an earlier attempt of the run ran a DAG of another file")
 		}
 		if !sameBaseConfig(dag, caller) && !sameBaseConfig(dag, known) {
@@ -437,11 +442,6 @@ func givesName(calls []ir.DAGCall, known *ir.DAG, name string) bool {
 		calls = calls[:last]
 	}
 	return name == known.Name || len(calls) > 0 && name == calls[len(calls)-1].Name
-}
-
-// identityFile returns the file that names dag in a subject.
-func identityFile(dag *ir.DAG) string {
-	return cmp.Or(dag.IdentityFile, dag.SourceFile)
 }
 
 // undeclaredChild says what a call of a child DAG needs for the coordinator to

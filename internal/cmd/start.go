@@ -939,7 +939,7 @@ func dispatchToCoordinatorAndWait(ctx *Context, d *ir.DAG, dagRunID string, opts
 		taskOpts = append(taskOpts, executor.WithLabels(strings.Join(d.Labels.Strings(), ",")))
 	}
 	if d.SourceFile != "" {
-		taskOpts = append(taskOpts, executor.WithSourceFile(d.SourceFile))
+		taskOpts = append(taskOpts, executor.WithSourceFile(d.SourceFile, d.IdentityFile))
 	}
 	if opts.scheduleTime != "" {
 		taskOpts = append(taskOpts,

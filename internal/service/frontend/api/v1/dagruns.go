@@ -3715,7 +3715,7 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts re
 			opts = append(opts, executor.WithTargetWorkerID(owner))
 		}
 		if dag.SourceFile != "" {
-			opts = append(opts, executor.WithSourceFile(dag.SourceFile))
+			opts = append(opts, executor.WithSourceFile(dag.SourceFile, dag.IdentityFile))
 		}
 		if stepName != "" {
 			opts = append(opts, executor.WithStep(stepName))
@@ -4919,7 +4919,7 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 			options = append(options, executor.WithTargetWorkerID(owner))
 		}
 		if dag.SourceFile != "" {
-			options = append(options, executor.WithSourceFile(dag.SourceFile))
+			options = append(options, executor.WithSourceFile(dag.SourceFile, dag.IdentityFile))
 		}
 		if step != "" {
 			options = append(options, executor.WithStep(step), executor.WithRetryPath(path))

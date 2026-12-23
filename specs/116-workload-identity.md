@@ -396,7 +396,7 @@ The subject holds the path at which the directory lists the DAG, whatever the
 links on it lead to. In a mounted Kubernetes ConfigMap, `etl.yaml` is `dag:etl`.
 
 - It is the same for a run that the command line, the API, a schedule, a parent
-  DAG, or a backfill starts.
+  DAG, or a backfill starts, on the server's host or on a worker.
 - It stays when a link is pointed elsewhere, as an update of a ConfigMap or
   git-sync does, also for a retry and for a run that was still queued.
 - A link in the directory to a file outside of it names its DAG as a file
@@ -1205,8 +1205,6 @@ flags of [`dagu connection add`](#connection-commands).
   directory lists it, on a file system that ignores case too, and also when
   `--dag` reaches that directory by another path. A run that is started with
   another spelling or path can have another `sub`, and the command says so.
-- A file [behind a link](#files-behind-links) can have two subjects. The command
-  then refuses the DAG for the scope `dag`.
 - With a provider's own flags, `--dag` also gives the settings whose flags are
   omitted: `--scope`, `--audience`, and, for Vault, `--mount` and
   `--vault-namespace`. They come from the DAG's identity for the same role, pool
