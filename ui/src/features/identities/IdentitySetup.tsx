@@ -343,7 +343,7 @@ function SetupResult({
           role="alert"
           className="whitespace-normal break-words rounded-md bg-destructive/10 p-2 text-destructive"
         >
-          {setup.error}
+          {ts(setup.error)}
         </p>
       )}
       <div className="space-y-2">
@@ -372,9 +372,11 @@ function SetupResult({
           )}
         </p>
       )}
-      <p className="rounded-md bg-warning/10 p-2 text-xs">
-        {ts(setup.trustBoundary)}
-      </p>
+      {[...setup.notes, setup.trustBoundary].map((note) => (
+        <p key={note} className="rounded-md bg-warning/10 p-2 text-xs">
+          {ts(note)}
+        </p>
+      ))}
       {hasDocuments ? (
         <SetupDocuments setup={setup} form={form} onForm={onForm} />
       ) : (

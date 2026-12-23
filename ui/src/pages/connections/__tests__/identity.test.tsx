@@ -17,6 +17,7 @@ import {
   type components,
 } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { IdentitySetup } from '@/features/identities/IdentitySetup';
 import ConnectionsPage from '..';
 import ConnectionPage from '../ConnectionPage';
 
@@ -28,6 +29,9 @@ type Handler = (init: { params?: unknown; body?: unknown }) => unknown;
 const ROLE = 'arn:aws:iam::111122223333:role/dagu-etl';
 const ISSUER = 'https://dagu.example.com/oidc';
 const NAMESPACE = 'server:0198:namespace:ops';
+
+/** What a handler returns to refuse the caller. */
+const FORBIDDEN = Symbol('forbidden');
 
 const mocks = vi.hoisted(() => ({
   routes: {} as Record<string, Handler>,
@@ -45,7 +49,14 @@ function call(method: string) {
         response: { status: 404 },
       };
     }
-    return { data: await handler(init ?? {}), response: { status: 200 } };
+    const answer = await handler(init ?? {});
+    if (answer === FORBIDDEN) {
+      return {
+        error: { message: 'Insufficient permissions' },
+        response: { status: 403 },
+      };
+    }
+    return { data: answer, response: { status: 200 } };
   };
 }
 
@@ -126,6 +137,7 @@ function awsSetup(body: SetupRequest): Setup {
       quickCreateLink: 'https://console.aws.amazon.com/cloudformation',
     },
     trustBoundary: 'DAG authors can mint a token with any sub.',
+    notes: [],
   };
 }
 
@@ -303,6 +315,39 @@ describe('identity connection page', () => {
     expect(screen.queryByLabelText('DAG to trust')).toBeNull();
     expect(setupBodies()).toEqual([{ connection: 'warehouse' }]);
     expect(screen.queryByRole('tab')).toBeNull();
+  });
+
+  it('shows what to know of the subject', async () => {
+    const user = userEvent.setup();
+    mocks.routes['POST /identity/setup'] = ({ body }) => ({
+      ...awsSetup(body as SetupRequest),
+      notes: ['An inline spec can get the same sub.'],
+    });
+    renderAt('/connections/warehouse?workspace=ops');
+    await fill(user, await screen.findByLabelText('DAG to trust'), 'linked');
+    expect(
+      await screen.findByText('An inline spec can get the same sub.')
+    ).toBeVisible();
+  });
+
+  // Dagu refuses the setup of a remote node to everyone but an admin.
+  it.each([
+    ['plant', /only to admins/],
+    ['local', 'Insufficient permissions'],
+  ])('says why the setup of the node %s is refused', async (node, reason) => {
+    mocks.routes['POST /identity/setup'] = () => FORBIDDEN;
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <IdentitySetup
+          identity={{ connection: 'warehouse' }}
+          provider={ConnectionProviderName.aws}
+          scope={ConnectionIdentityScope.namespace}
+          workspace="ops"
+          remoteNode={node}
+        />
+      </SWRConfig>
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(reason);
   });
 
   // The server then sends neither the issuer nor the sub.
