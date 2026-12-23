@@ -7,6 +7,7 @@ package image
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -180,7 +181,8 @@ func TestSameOrigin(t *testing.T) {
 }
 
 // A registry on the loopback interface is reached over HTTPS, or over HTTP
-// when it serves plain HTTP.
+// when it answers in plain HTTP. No other failure of HTTPS selects HTTP: a
+// certificate that the host does not trust fails the pull.
 func TestLoopback(t *testing.T) {
 	for name, start := range map[string]func(*testing.T) *testRegistry{"https": newTLSRegistry, "http": newTestRegistry} {
 		t.Run(name, func(t *testing.T) {
@@ -191,15 +193,26 @@ func TestLoopback(t *testing.T) {
 			assert.Equal(t, desc.Digest, get(t, s, reg.ref("app:1")).Digest)
 		})
 	}
+	t.Run("untrusted certificate", func(t *testing.T) {
+		reg := newTLSRegistry(t)
+		reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("f", "f"))}})
+		s, _ := openStore(t, 1<<30)
+		_, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
+		var certErr *tls.CertificateVerificationError
+		require.ErrorAs(t, err, &certErr)
+	})
 }
 
-// A pull reaches a registry only over HTTPS, but for one on the loopback
-// interface, also when the registry sends it elsewhere. An error names a
-// URL without its user and query, which can hold a credential.
+// A pull uses plain HTTP only with a registry on the loopback interface, and
+// only on the registry's own host and port: a token service or a redirect
+// that the registry names elsewhere must be HTTPS. An error names a URL
+// without its user and query, which can hold a credential.
 func TestHTTPSOnly(t *testing.T) {
 	tests := []struct {
-		name      string
-		intercept func(reg *testRegistry) func(http.ResponseWriter, *http.Request) bool
+		name string
+		// intercept sends the pull to plain HTTP elsewhere. other serves
+		// plain HTTP on another port of the loopback interface.
+		intercept func(other *testRegistry) func(http.ResponseWriter, *http.Request) bool
 	}{
 		{name: "token service", intercept: func(*testRegistry) func(http.ResponseWriter, *http.Request) bool {
 			return func(w http.ResponseWriter, _ *http.Request) bool {
@@ -209,27 +222,38 @@ func TestHTTPSOnly(t *testing.T) {
 			}
 		}},
 		{name: "redirect", intercept: func(*testRegistry) func(http.ResponseWriter, *http.Request) bool {
-			return func(w http.ResponseWriter, r *http.Request) bool {
-				if !strings.Contains(r.URL.Path, "/blobs/") {
-					return false
-				}
-				http.Redirect(w, r, "http://alice:hunter2@cdn.example.com"+r.URL.Path+"?X-Amz-Signature=SECRET", http.StatusTemporaryRedirect)
-				return true
-			}
+			return redirectBlobs("http://alice:hunter2@cdn.example.com", "?X-Amz-Signature=SECRET")
+		}},
+		{name: "another port", intercept: func(other *testRegistry) func(http.ResponseWriter, *http.Request) bool {
+			return redirectBlobs(other.server.URL, "")
 		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			reg := newTestRegistry(t)
+			other := newTestRegistry(t)
 			reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("f", "f"))}})
-			reg.setIntercept(tt.intercept(reg))
+			reg.setIntercept(tt.intercept(other))
 			s, _ := openStore(t, 1<<30)
 			_, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
 			require.ErrorContains(t, err, "registries are reached over HTTPS")
+			assert.Zero(t, other.count("/"), "requests to another port")
 			for _, secret := range []string{"alice", "hunter2", "SECRET"} {
 				assert.NotContains(t, err.Error(), secret)
 			}
 		})
+	}
+}
+
+// redirectBlobs returns an intercept that redirects each request for a blob
+// to its path on base, followed by query.
+func redirectBlobs(base, query string) func(http.ResponseWriter, *http.Request) bool {
+	return func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.Contains(r.URL.Path, "/blobs/") {
+			return false
+		}
+		http.Redirect(w, r, base+r.URL.Path+query, http.StatusTemporaryRedirect)
+		return true
 	}
 }
 
@@ -261,7 +285,8 @@ func TestSignedURL(t *testing.T) {
 
 // A registry that is not on the loopback interface is reached only over
 // HTTPS: one that serves plain HTTP gets no request, and a redirect to plain
-// HTTP on the registry's own host is refused.
+// HTTP, on the registry's own host or on the loopback interface, is
+// refused.
 func TestRemoteHTTPS(t *testing.T) {
 	t.Run("plain registry", func(t *testing.T) {
 		reg := newTestRegistry(t)
@@ -270,31 +295,39 @@ func TestRemoteHTTPS(t *testing.T) {
 	})
 	t.Run("redirect", func(t *testing.T) {
 		reg := newTLSRegistry(t)
-		reg.setIntercept(func(w http.ResponseWriter, r *http.Request) bool {
-			if !strings.Contains(r.URL.Path, "/blobs/") {
-				return false
-			}
-			http.Redirect(w, r, "http://"+r.Host+r.URL.Path, http.StatusTemporaryRedirect)
-			return true
-		})
+		reg.setIntercept(redirectBlobs("http://"+remoteHost, ""))
 		require.ErrorContains(t, getRemote(t, reg), "registries are reached over HTTPS")
+	})
+	t.Run("redirect to the loopback interface", func(t *testing.T) {
+		reg := newTLSRegistry(t)
+		local := newTestRegistry(t)
+		reg.setIntercept(redirectBlobs(local.server.URL, ""))
+		require.ErrorContains(t, getRemote(t, reg), "registries are reached over HTTPS")
+		assert.Zero(t, local.count("/"), "requests to the loopback interface")
 	})
 }
 
-// getRemote pulls an image from reg by the host example.com, which is not on
-// the loopback interface, and which the certificate of a TLS registry names.
+// remoteHost is a host that is not on the loopback interface, which the
+// certificate of a TLS registry names.
+const remoteHost = "example.com"
+
+// getRemote pulls an image from reg by remoteHost. Requests to remoteHost
+// reach reg, and others their own address.
 func getRemote(t *testing.T, reg *testRegistry) error {
 	t.Helper()
 	reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("f", "f"))}})
 	transport := reg.server.Client().Transport.(*http.Transport).Clone()
 	addr := reg.server.Listener.Addr().String()
-	transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if host, _, _ := net.SplitHostPort(address); host == remoteHost {
+			address = addr
+		}
 		var d net.Dialer
-		return d.DialContext(ctx, network, addr)
+		return d.DialContext(ctx, network, address)
 	}
 	s, _ := openStore(t, 1<<30)
 	s.transport = transport
-	_, err := s.Get(context.Background(), "example.com/app:1", PullOptions{})
+	_, err := s.Get(context.Background(), remoteHost+"/app:1", PullOptions{})
 	return err
 }
 
