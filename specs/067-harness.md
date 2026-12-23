@@ -368,7 +368,7 @@ the parameter, so a DAG that forwards an untrusted parameter into
 `with.skills` lets that caller choose which skill content the agent loads.
 Forward only trusted parameters. Concurrent runs, and steps of one DAG
 that share a working directory, naming one skill from different sources are
-not detected when a variable supplies a source, and a
+not detected, as for literal sources of different DAGs, and a
 publication interrupted before its ownership record is written needs a manual
 cleanup of the skill directory.
 
