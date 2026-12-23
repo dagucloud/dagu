@@ -65,6 +65,40 @@ func TestRetireAbandonedStaleRecord(t *testing.T) {
 	}
 }
 
+// A step that keeps its browser for an answer saves its record before its
+// process exits, so a sweep that listed the record while the step ran can
+// find that step gone. It must not close the browser the step kept.
+func TestSweepStaleRecord(t *testing.T) {
+	t.Parallel()
+
+	store := NewStore(t.TempDir())
+	kept := Record{ID: "ab2cd3ef4g", State: StateDetached, Deadline: time.Now().Add(time.Hour), ExtensionDir: t.TempDir()}
+	path := store.path(kept.ID)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, syscall.Mkfifo(path, 0o600))
+
+	done := make(chan error, 1)
+	go func() { done <- Sweep(context.Background(), store, time.Now(), nil) }()
+
+	listed := readerOf(t, path)
+	// Reads after the listing see the record the step saved.
+	require.NoError(t, store.Save(kept))
+	running := kept
+	running.State, running.OwnerPID = StateRunning, 1<<30
+	send(t, listed, running)
+
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("Sweep did not return")
+	}
+	got, err := store.Load(kept.ID)
+	require.NoError(t, err, "the sweep released the browser the step kept")
+	assert.Equal(t, StateDetached, got.State)
+	assert.DirExists(t, kept.ExtensionDir)
+}
+
 // readerOf waits until something opens the named pipe at path to read it,
 // and returns the pipe's write end.
 func readerOf(t *testing.T, path string) *os.File {
