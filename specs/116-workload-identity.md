@@ -24,7 +24,7 @@ Implemented so far, with the switch on:
 - [CLI](#cli) and [Identity API](#identity-api).
 - [Identity Connections](#identity-connections).
 - [Testing an Identity](#testing-an-identity).
-- [Runs](#runs), [Secrets](#secrets),
+- [Runs](#runs), [Secrets](#secrets), [S3 Actions](#s3-actions),
   [Files and Variables](#files-and-variables), and
   [Step Attempts](#step-attempts), for a run on the server's host. A run on a
   worker gets no tokens yet, so a step or a secret with an identity fails
@@ -37,6 +37,7 @@ Implemented so far, with the switch on:
 This spec defines:
 
 - how a DAG names an identity, and which of its steps get it
+- how `s3.*` steps use an `aws` identity
 - the server's signing keys, their storage, and their rotation
 - the claims of an identity token, and its subject
 - the issuer, how it is chosen, and how it is pinned
@@ -66,6 +67,7 @@ or keys. The cloud's own CLIs and SDKs work in the step without code for Dagu.
 
 - [RFC 043: Workload Identity](../rfcs/043-workload-identity.md) gives the
   design and its reasons.
+- [Spec 056](056-s3.md) defines the S3 actions.
 - [Spec 069](069-secrets-providers.md) defines secrets and their providers.
 - [Spec 102](102-namespaces.md) defines namespaces and the library.
 - [Spec 107](107-connections.md) defines connections, their names, their
@@ -218,6 +220,44 @@ consumer, as [Spec 107](107-connections.md#workers) states.
 - `identity` in `defaults`, with the advice to set it on the DAG
 - an identity on a step that does not take it. The error names the step and
   the reason.
+
+### S3 Actions
+
+An `s3.*` step with an `aws` identity, its own or the DAG's, works with the
+credentials of the identity's role, and no others.
+
+- Dagu trades the identity's token for them at AWS STS, under the session name
+  of the step. It trades again, with the token of that time, before they
+  expire.
+- The token and the role are those that Dagu gave the step, whatever the `env`
+  of the DAG or the step sets. A step that got none fails before any request.
+- The AWS credentials of the Dagu process do not apply: its variables, its
+  files in `~/.aws`, and a role of its own.
+- The bucket's region is the `region` of the step, or else of the `s3` block,
+  or else `AWS_REGION` of the step's environment, which the identity's
+  `region` [sets](#files-and-variables), or else `us-east-1`. An `AWS_REGION`
+  of the Dagu process does not count.
+- The token goes to STS in the region of that `AWS_REGION`, or else in the
+  bucket's. `AWS_ENDPOINT_URL_STS`, or else `AWS_ENDPOINT_URL`, in the step's
+  environment names another endpoint, as it does for
+  [a step's process](#aws).
+
+An `s3.*` step cannot have both an `aws` identity and one of `access_key_id`,
+`secret_access_key`, `session_token`, and `profile`:
+
+- The setting counts whether the step's `with` or the `s3` block of the DAG
+  has it, and whichever layer, base config or DAG, sets it or the identity.
+- `dagu validate` rejects a step with an inline identity. For an identity
+  connection, whose provider only its record tells, the run fails before its
+  first step. The error names the step and the settings.
+- An empty string in `with` drops the setting of the `s3` block for that step.
+- A step without the identity, such as one with `identity: false`, keeps the
+  settings.
+
+An `s3.*` step of a `foreach` body [gets no identity](#which-steps-get-it),
+also when the DAG has an `aws` identity. It works with the settings of its
+`with` and of the `s3` block, or else with the AWS credentials of the Dagu
+process.
 
 ### Signing Key
 

@@ -1,0 +1,11 @@
+s3:
+  bucket: example-backups
+  profile: backup
+steps:
+  - id: upload
+    identity:
+      aws: arn:aws:iam::111122223333:role/dagu-backup
+    action: s3.upload
+    with:
+      key: app.dump
+      source: app.dump
