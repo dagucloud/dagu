@@ -257,9 +257,7 @@ describe('identity connection page', () => {
     await user.click(screen.getByLabelText('DAG to trust'));
     await user.click(await screen.findByText('daily'));
     expect(await screen.findByText(`${NAMESPACE}:dag:daily`)).toBeVisible();
-    expect(setupBodies()).toEqual([
-      { connection: 'warehouse', dag: 'daily' },
-    ]);
+    expect(setupBodies()).toEqual([{ connection: 'warehouse', dag: 'daily' }]);
     expect(screen.getByText(/can mint a token with any sub/)).toBeVisible();
     expect(screen.getByText(/The issuer is not pinned yet/)).toBeVisible();
     expect(screen.getByText(/^terraform for/)).toBeVisible();
