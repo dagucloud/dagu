@@ -5,6 +5,7 @@ package api_test
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -68,17 +69,18 @@ func (f *fakeSTS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // newProbedFixture is newIdentityFixture whose tests of a connection trade with
 // sts, as the server that setting, an identity.issuer, configures.
-func newProbedFixture(t *testing.T, sts *fakeSTS, setting string) *connectionsFixture {
+func newProbedFixture(t *testing.T, sts *fakeSTS, setting string) (*connectionsFixture, *probe.Prober) {
 	t.Helper()
 	server := httptest.NewServer(sts)
 	t.Cleanup(server.Close)
-	f := newIdentityFixture(t, apiv1.WithIdentityProber(&probe.Prober{
+	prober := &probe.Prober{
 		Keys:   &identitytest.KeyStore{},
 		Server: identity.Server{ID: identityServerID, IssuerSetting: setting},
 		Clouds: exchange.Client{Endpoints: exchange.Endpoints{AWSSTS: server.URL}},
-	}))
-	f.cfg.Server.Permissions = map[config.Permission]bool{config.PermissionRunDAGs: true}
-	return f
+	}
+	f := newIdentityFixture(t, apiv1.WithIdentityProber(prober))
+	f.cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: true, config.PermissionRunDAGs: true}
+	return f, prober
 }
 
 // test tests the connection target in the workspace ws.
@@ -88,6 +90,20 @@ func (f *connectionsFixture) test(ctx context.Context, ws string) (apigen.TestCo
 		return apigen.TestConnection200JSONResponse{}, err
 	}
 	return resp.(apigen.TestConnection200JSONResponse), nil
+}
+
+// auditEntriesOf returns the details of each entry of action in store.
+func auditEntriesOf(t *testing.T, store *recordingAuditStore, action string) []map[string]any {
+	t.Helper()
+	var entries []map[string]any
+	for _, entry := range store.entries {
+		if entry.Action == action {
+			var details map[string]any
+			require.NoError(t, json.Unmarshal([]byte(entry.Details), &details))
+			entries = append(entries, details)
+		}
+	}
+	return entries
 }
 
 // createIn creates the connection that body describes in the workspace ops.
@@ -351,7 +367,7 @@ func TestIdentityProvidersSwitchedOff(t *testing.T) {
 func TestTestIdentityConnection(t *testing.T) {
 	t.Parallel()
 	sts := &fakeSTS{}
-	f := newProbedFixture(t, sts, identityIssuer)
+	f, _ := newProbedFixture(t, sts, identityIssuer)
 	body := &apigen.CreateConnectionRequest{
 		Name: "target", Provider: new(apigen.CreateConnectionRequestProviderAws), Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN)},
 	}
@@ -387,14 +403,28 @@ func TestTestIdentityConnection(t *testing.T) {
 	assert.Contains(t, valueOf(refused.Services[0].Error), "AccessDenied: Not authorized")
 	assert.Nil(t, refused.Identity.Principal)
 	assert.NotContains(t, mustJSON(t, refused), sts.token)
-	assert.Equal(t, []string{"connection_create"}, auditActions(f.audit))
+
+	// Both tests are in the audit log, which holds no token.
+	entries := auditEntriesOf(t, f.audit, "connection_test")
+	require.Len(t, entries, 2)
+	for _, details := range entries {
+		assert.Equal(t, "target", details["name"])
+		assert.Equal(t, "aws", details["provider"])
+		assert.Equal(t, "sts.us-east-1.amazonaws.com", details["host"])
+		assert.Equal(t, subject+":test:target", details["subject"])
+		assert.NotContains(t, mustJSON(t, details), sts.token)
+	}
+	assert.Equal(t, true, entries[0]["ok"])
+	assert.NotContains(t, entries[0], "reason")
+	assert.Equal(t, false, entries[1]["ok"])
+	assert.Contains(t, entries[1]["reason"], "AccessDenied: Not authorized")
 }
 
 // The DAGs without a workspace use the global connections, and their tokens
 // name the default namespace.
 func TestTestGlobalIdentityConnection(t *testing.T) {
 	t.Parallel()
-	f := newProbedFixture(t, &fakeSTS{}, identityIssuer)
+	f, _ := newProbedFixture(t, &fakeSTS{}, identityIssuer)
 	resp, err := f.api.CreateConnection(f.admin(), apigen.CreateConnectionRequestObject{
 		Params: apigen.CreateConnectionParams{Workspace: new("global")},
 		Body: &apigen.CreateConnectionRequest{
@@ -415,7 +445,7 @@ func TestTestGlobalIdentityConnection(t *testing.T) {
 func TestTestIdentityConnectionRefused(t *testing.T) {
 	t.Parallel()
 	sts := &fakeSTS{}
-	f := newProbedFixture(t, sts, identity.IssuerServer)
+	f, prober := newProbedFixture(t, sts, identity.IssuerServer)
 	_, err := f.createIn(opsManager(), &apigen.CreateConnectionRequest{
 		Name: "target", Provider: new(apigen.CreateConnectionRequestProviderAws), Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN)},
 	})
@@ -424,25 +454,41 @@ func TestTestIdentityConnectionRefused(t *testing.T) {
 	requireStatus(t, http.StatusConflict, err)
 	assert.ErrorContains(t, err, "public_url")
 
+	_, err = prober.Keys.PinIssuer(t.Context(), identityIssuer)
+	require.NoError(t, err)
+	_, err = f.test(opsManager(), "ops")
+	requireStatus(t, http.StatusConflict, err)
+	assert.ErrorContains(t, err, "public_url is not set, and the server is pinned to "+identityIssuer)
+
 	f.cfg.WorkloadIdentityEnabled = false
 	_, err = f.test(opsManager(), "ops")
 	requireStatus(t, http.StatusBadRequest, err)
 	assert.Empty(t, sts.token)
+	assert.Empty(t, auditEntriesOf(t, f.audit, "connection_test"))
 }
 
-// A test mints a token as a run does, so a server that lets nobody run a DAG
-// refuses it. Otherwise whoever sets a connection's host would get a token
-// there that no run could give them.
-func TestTestIdentityConnectionNeedsRun(t *testing.T) {
+// Only who could write and run a DAG with the connection may have a token sent.
+// Otherwise whoever sets a connection's host would get a token there that no
+// run could give them.
+func TestTestIdentityConnectionNeedsDAGRights(t *testing.T) {
 	t.Parallel()
-	sts := &fakeSTS{}
-	f := newProbedFixture(t, sts, identityIssuer)
-	f.cfg.Server.Permissions[config.PermissionRunDAGs] = false
-	_, err := f.createIn(opsManager(), &apigen.CreateConnectionRequest{
-		Name: "target", Provider: new(apigen.CreateConnectionRequestProviderAws), Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN)},
-	})
-	require.NoError(t, err)
-	_, err = f.test(opsManager(), "ops")
-	requireForbidden(t, err)
-	assert.Empty(t, sts.token)
+	for name, restrict := range map[string]func(*connectionsFixture){
+		"NoRuns":          func(f *connectionsFixture) { f.cfg.Server.Permissions[config.PermissionRunDAGs] = false },
+		"NoWrites":        func(f *connectionsFixture) { f.cfg.Server.Permissions[config.PermissionWriteDAGs] = false },
+		"ReadOnlyGitSync": func(f *connectionsFixture) { f.api.SetGitSyncMode(true, false) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			sts := &fakeSTS{}
+			f, _ := newProbedFixture(t, sts, identityIssuer)
+			_, err := f.createIn(opsManager(), &apigen.CreateConnectionRequest{
+				Name: "target", Provider: new(apigen.CreateConnectionRequestProviderAws), Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN)},
+			})
+			require.NoError(t, err)
+			restrict(f)
+			_, err = f.test(opsManager(), "ops")
+			requireForbidden(t, err)
+			assert.Empty(t, sts.token)
+		})
+	}
 }

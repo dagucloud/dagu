@@ -23,6 +23,13 @@ import (
 // Vault can answer with a whole HTML page.
 const maxMessageBytes = 2048
 
+// notVaultMessage replaces the page of a server or proxy that is not Vault.
+const notVaultMessage = "the answer is not one of Vault"
+
+// ErrRefused reports that Vault refused the request. An error of a server that
+// is unreachable, overloaded, sealed, or not Vault is not one.
+var ErrRefused = errors.New("vault refused the request")
+
 // Target is a role of a JWT auth method on a Vault server.
 type Target struct {
 	// Address is the server's URL.
@@ -183,11 +190,17 @@ func newClient(target Target) (*api.Client, error) {
 
 // serverError returns err with Vault's own message on one line, after status
 // when a server answered, and with token masked in case the server echoes it.
-// The result wraps err.
+// It leaves out the page of a server that is not Vault, since whoever reads the
+// error may have no access to that server. The result wraps err.
 func serverError(err error, status int, token string) error {
-	message := err.Error()
+	message, refused := err.Error(), false
 	if response, ok := errors.AsType[*api.ResponseError](err); ok {
 		message = strings.Join(response.Errors, "; ")
+		if response.RawError {
+			message = notVaultMessage
+		} else {
+			refused = status/100 == 4 && status != http.StatusTooManyRequests
+		}
 		if message == "" {
 			message = http.StatusText(status)
 		}
@@ -199,6 +212,7 @@ func serverError(err error, status int, token string) error {
 	message = masking.NewValueMasker([]string{token}).MaskString(message)
 	return &maskedError{
 		message: stringutil.TruncUTF8Bytes(message, maxMessageBytes),
+		refused: refused,
 		err:     err,
 	}
 }
@@ -207,9 +221,13 @@ func serverError(err error, status int, token string) error {
 // message in place of err's text, which can hold a token.
 type maskedError struct {
 	message string
+	// refused makes the error an ErrRefused.
+	refused bool
 	err     error
 }
 
 func (e *maskedError) Error() string { return e.message }
 
 func (e *maskedError) Unwrap() error { return e.err }
+
+func (e *maskedError) Is(target error) bool { return e.refused && target == ErrRefused }
