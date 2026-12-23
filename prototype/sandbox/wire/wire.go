@@ -1,6 +1,12 @@
 // Package wire is what the guest and the host say to each other over vsock.
 package wire
 
+import (
+	"time"
+
+	"github.com/dagucloud/dagu/v2/prototype/sandbox/tree"
+)
+
 const (
 	// ControlPort carries the job and its results, as gob messages.
 	ControlPort = 1024
@@ -41,3 +47,35 @@ type Dial struct {
 	Host string `json:"host"`
 	Port uint16 `json:"port"`
 }
+
+// SessionPort carries one step each. The guest keeps one unused connection
+// open, and the host uses it for the next step.
+const SessionPort = 1026
+
+// Open starts a session: a step, or the end of the VM when Stop is set.
+type Open struct {
+	Stop    bool
+	Dir     string
+	Exclude []string
+	Tree    tree.Tree
+	Argv    []string
+	Env     []string
+}
+
+// Want lists what the guest needs from the host's working directory.
+type Want struct{ Paths []string }
+
+// Out is what a step's guest side reports: log text, then its exit, then the
+// changed files.
+type Out struct {
+	Log    []byte
+	Exited bool
+	Exit   int
+	Err    string
+	Item   *tree.Item
+	// Copied is how long the guest took before and after the command.
+	Copied [2]time.Duration
+}
+
+// Kept tells the guest which changes the host has now.
+type Kept struct{ Paths []string }

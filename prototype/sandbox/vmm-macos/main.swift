@@ -91,7 +91,7 @@ listener.delegate = bridge
 vm.start { result in
     if case .failure(let error) = result { fail("\(error)") }
     guard let device = vm.socketDevices.first as? VZVirtioSocketDevice else { fail("no vsock") }
-    for port in [UInt32(1024), 1025] { device.setSocketListener(listener, forPort: port) }
+    for port in [UInt32(1024), 1025, 1026] { device.setSocketListener(listener, forPort: port) }
 }
 Thread.detachNewThread {
     while !FileHandle.standardInput.availableData.isEmpty {}

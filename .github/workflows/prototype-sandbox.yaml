@@ -43,6 +43,7 @@ jobs:
           CGO_ENABLED=0 go build -ldflags='-s -w' -o "$BUILD/init" ./cmd/init
           go run ./cmd/initrd "$BUILD/init" "$BUILD/initrd"
           CGO_ENABLED=0 go build -o "$BUILD/jail" ./cmd/jail
+          go build -o "$BUILD/box" ./cmd/box
           go build -o "$BUILD/supervisor" ./cmd/supervisor
           go build -o "$BUILD/image" ./cmd/image
           for i in alpine:3.22 node:22; do "$BUILD/image" "$i" amd64 "$BUILD/cache" "$BUILD/$(echo $i | tr : -).ext4"; done
@@ -85,6 +86,15 @@ jobs:
           for n in user mnt pid net ipc; do echo "$n: $(readlink /proc/$p/ns/$n) host $(readlink /proc/self/ns/$n)"; done
           sudo ls -l /proc/$p/root/ /proc/$p/root/dev
           kill -9 $(pgrep -x supervisor); sleep 1; pgrep -x fc && echo "VM outlived the supervisor" || echo "VM ended with the supervisor"
+      - name: Named VMs and file copies
+        run: |
+          export EMPTY="$BUILD/empty.ext4" BOX_HOME="$RUNNER_TEMP/boxes" IMAGE="$BUILD/node-22.ext4"
+          mkdir -p "$BOX_HOME"
+          prototype/sandbox/box-test.sh || { cat "$BOX_HOME"/*/log; exit 1; }
+          git clone -q --depth 1 https://github.com/microsoft/TypeScript "$RUNNER_TEMP/big"
+          for c in 'true' 'true' 'echo x >> README.md'; do
+            "$BUILD/box" run -v -name big -image "$IMAGE" -dir "$RUNNER_TEMP/big" -env PATH=/usr/bin:/bin -- sh -c "$c"
+          done
       - name: In a container
         run: |
           sudo chmod 660 /dev/kvm

@@ -35,9 +35,15 @@ func main() {
 	_ = unix.Reboot(how)
 }
 
+// serving makes the guest run many steps instead of one job.
+var serving bool
+
 func run() error {
 	if err := mountRoot(); err != nil {
 		return err
+	}
+	if serving {
+		return serveSessions()
 	}
 	conn, err := vsock.Dial(vsock.Host, wire.ControlPort, nil)
 	if err != nil {
@@ -145,7 +151,9 @@ func mountRoot() error {
 	}
 	upper := "ext4"
 	source := "/dev/vdb"
-	if cmdline, _ := os.ReadFile("/proc/cmdline"); strings.Contains(string(cmdline), "scratch=tmpfs") {
+	cmdline, _ := os.ReadFile("/proc/cmdline")
+	serving = strings.Contains(string(cmdline), "dagu.serve")
+	if strings.Contains(string(cmdline), "scratch=tmpfs") {
 		upper, source = "tmpfs", "tmpfs"
 	}
 	steps := []struct {
