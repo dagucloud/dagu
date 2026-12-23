@@ -75,27 +75,47 @@ type registry struct {
 	auth string
 }
 
-// newRegistry returns the registry of named, which it reaches through
-// transport.
-func newRegistry(named reference.Named, login Login, transport http.RoundTripper) *registry {
+// connect returns the registry of named, which it reaches through
+// transport. A registry on the loopback interface is reached over HTTPS, or
+// over HTTP when it answers HTTPS in plain HTTP; others only over HTTPS.
+func connect(ctx context.Context, named reference.Named, login Login, transport http.RoundTripper) (*registry, error) {
 	host := reference.Domain(named)
 	if host == "docker.io" {
 		host = dockerHub
 	}
-	scheme, plainHost := "https", ""
-	if isLoopback(host) {
-		scheme, plainHost = "http", host
+	loopback := isLoopback(host)
+	plainHost := ""
+	if loopback {
+		plainHost = host
 	}
-	return &registry{
+	r := &registry{
 		client: &http.Client{
 			Transport:     httpsOnly{next: transport, plainHost: plainHost},
 			CheckRedirect: checkRedirect,
 		},
-		scheme: scheme,
+		scheme: "https",
 		host:   host,
 		repo:   reference.Path(named),
 		login:  login,
 	}
+	if !loopback {
+		return r, nil
+	}
+	// Any answer of the registry's version check tells the scheme.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.endpoint("/v2/"), nil) //nolint:gosec // the registry is the one that the image reference names
+	if err != nil {
+		return nil, err
+	}
+	resp, err := r.do(req)
+	switch {
+	case errors.Is(err, http.ErrSchemeMismatch):
+		r.scheme = "http"
+	case err != nil:
+		return nil, err
+	default:
+		discard(resp)
+	}
+	return r, nil
 }
 
 // endpoint returns the URL of a path on the registry.

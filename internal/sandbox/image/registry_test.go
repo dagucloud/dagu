@@ -153,6 +153,20 @@ func TestLoginOrigin(t *testing.T) {
 	}
 }
 
+// A registry on the loopback interface is reached over HTTPS, or over HTTP
+// when it serves plain HTTP.
+func TestLoopback(t *testing.T) {
+	for name, start := range map[string]func(*testing.T) *testRegistry{"https": newTLSRegistry, "http": newTestRegistry} {
+		t.Run(name, func(t *testing.T) {
+			reg := start(t)
+			desc := reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("f", "f"))}})
+			s, _ := openStore(t, 1<<30)
+			s.transport = reg.server.Client().Transport
+			assert.Equal(t, desc.Digest, get(t, s, reg.ref("app:1")).Digest)
+		})
+	}
+}
+
 // A pull reaches a registry only over HTTPS, but for one on the loopback
 // interface, also when the registry sends it elsewhere. An error names a
 // URL without its user and query, which can hold a credential.

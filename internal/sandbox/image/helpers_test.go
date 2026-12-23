@@ -28,8 +28,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// testRegistry is an OCI registry in memory, served over HTTP on the
-// loopback interface.
+// testRegistry is an OCI registry in memory, served on the loopback
+// interface.
 type testRegistry struct {
 	t      *testing.T
 	server *httptest.Server
@@ -51,7 +51,18 @@ type served struct {
 	body      []byte
 }
 
+// newTestRegistry returns a registry served over plain HTTP.
 func newTestRegistry(t *testing.T) *testRegistry {
+	return startRegistry(t, httptest.NewServer)
+}
+
+// newTLSRegistry returns a registry served over HTTPS, with the certificate
+// that the transport of its server trusts.
+func newTLSRegistry(t *testing.T) *testRegistry {
+	return startRegistry(t, httptest.NewTLSServer)
+}
+
+func startRegistry(t *testing.T, start func(http.Handler) *httptest.Server) *testRegistry {
 	r := &testRegistry{
 		t:         t,
 		manifests: map[string]served{},
@@ -59,14 +70,14 @@ func newTestRegistry(t *testing.T) *testRegistry {
 		images:    map[digest.Digest]ocispec.Manifest{},
 		requests:  map[string]int{},
 	}
-	r.server = httptest.NewServer(http.HandlerFunc(r.serve))
+	r.server = start(http.HandlerFunc(r.serve))
 	t.Cleanup(r.server.Close)
 	return r
 }
 
 // ref returns the reference of repo:tag in the registry.
 func (r *testRegistry) ref(repoTag string) string {
-	return strings.TrimPrefix(r.server.URL, "http://") + "/" + repoTag
+	return r.server.Listener.Addr().String() + "/" + repoTag
 }
 
 func (r *testRegistry) setIntercept(fn func(w http.ResponseWriter, req *http.Request) bool) {

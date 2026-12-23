@@ -186,7 +186,10 @@ func (s *Store) find(named reference.Named) (Image, error) {
 }
 
 func (s *Store) pull(ctx context.Context, named reference.Named, opts PullOptions) (Image, error) {
-	reg := newRegistry(named, opts.Login, s.transport)
+	reg, err := connect(ctx, named, opts.Login, s.transport)
+	if err != nil {
+		return Image{}, err
+	}
 	remote, err := reg.resolve(ctx, named)
 	if err != nil {
 		return Image{}, err
