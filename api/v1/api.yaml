@@ -6011,12 +6011,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              properties:
-                status:
-                  $ref: "#/components/schemas/NodeStatus"
-              required:
-                - status
+              $ref: "#/components/schemas/UpdateStepStatusRequest"
       responses:
         "200":
           description: "A successful response"
@@ -7279,12 +7274,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              properties:
-                status:
-                  $ref: "#/components/schemas/NodeStatus"
-              required:
-                - status
+              $ref: "#/components/schemas/UpdateStepStatusRequest"
       responses:
         "200":
           description: "A successful response"
@@ -22201,6 +22191,26 @@ components:
         7: "Waiting for manual action"
         8: "Rejected"
         9: "Retrying"
+
+    UpdateStepStatusRequest:
+      type: object
+      properties:
+        status:
+          $ref: "#/components/schemas/NodeStatus"
+        outputs:
+          type: object
+          description: |
+            Outputs to record as published by the step when it is marked
+            successful (status 4), by name: its output variable, a declared
+            output, or, when the step declares none, any name read as
+            ${steps.<id>.outputs.<name>}. Each replaces the stored output of
+            the same name; other outputs are kept. A retry passes them to the
+            steps that read them. They are stored as given, so they must not
+            contain secrets.
+          additionalProperties:
+            type: string
+      required:
+        - status
 
     NodeStatusLabel:
       type: string
