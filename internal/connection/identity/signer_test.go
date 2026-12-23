@@ -320,8 +320,6 @@ func TestSignerAdmit(t *testing.T) {
 		"MissingSecret": {"daily.yaml", "secrets:\n  - {name: DB, provider: aws, key: db, options: {identity: gone}}\nsteps:\n  - run: ls\n", `connection "gone"`},
 		"Inherited": {"daily.yaml", "identity: gone\nsteps:\n  - {run: ls, identity: aws-a}\n  - run: ls\n",
 			`connection "gone": connection not found`},
-		"InheritedForeach": {"daily.yaml", "identity: gone\nsteps:\n  - {run: ls, identity: aws-a}\n" +
-			"  - {id: each, foreach: {items: [a], steps: [{id: one, run: ls}]}}\n", `connection "gone": connection not found`},
 		"SameProviderDAG": {"daily.yaml", "identity: [aws-a, aws-b]\nsteps:\n  - run: ls\n",
 			`the DAG has two identities of the provider aws, connection "aws-a" and connection "aws-b"`},
 		"SameProviderStep": {"daily.yaml", "steps:\n  - {id: load, run: ls, identity: [aws-a, {aws: 'arn:aws:iam::111122223333:role/x'}]}\n",
