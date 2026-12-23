@@ -152,8 +152,7 @@ func newCloudHostedServer(t *testing.T, rotated func(identity.KeyStore) identity
 	}
 	test.ConnectToCloud(t, cfg)
 	stores := file.NewServerStores(cfg)
-	identityServer, err := stores.IdentityServer()
-	require.NoError(t, err)
+	identityServer := stores.IdentityServer()
 	issuer, err := identityServer.IssuerURL()
 	require.NoError(t, err)
 	_, err = identity.EnsureKeys(t.Context(), stores.IdentityKeyStore(), time.Now())

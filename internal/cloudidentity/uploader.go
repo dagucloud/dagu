@@ -93,10 +93,8 @@ type Status struct {
 // serves differently, are sent again only when Run starts and after
 // LicenseChanged.
 type Uploader struct {
-	cfg Config
-	// issuer is the server's issuer, or "" when it has none.
-	issuer string
-	wake   chan struct{}
+	cfg  Config
+	wake chan struct{}
 
 	mu sync.Mutex
 	// failure is why Run's last upload failed, or nil. A refusal is not kept
@@ -155,10 +153,14 @@ func (e *refusalError) Error() string { return e.reason }
 
 // New returns an Uploader. It sends nothing by itself.
 func New(cfg Config) *Uploader {
-	// A server without an issuer, as for a cloud_url without HTTPS, has nothing
-	// to upload.
-	issuer, _ := cfg.Server.IssuerURL()
-	return &Uploader{cfg: cfg, issuer: issuer, wake: make(chan struct{}, 1)}
+	return &Uploader{cfg: cfg, wake: make(chan struct{}, 1)}
+}
+
+// issuer returns the server's issuer, or "" when it has none, as for a
+// cloud_url without HTTPS. There is nothing to upload then.
+func (u *Uploader) issuer() string {
+	issuer, _ := u.cfg.Server.IssuerURL()
+	return issuer
 }
 
 // KeysChanged makes Run look at the keys again. Call it after they changed. It
@@ -246,7 +248,7 @@ func (u *Uploader) UploadForRun(ctx context.Context) {
 // that were not sent yet, as after another process of the server changed them,
 // Run uploads them.
 func (u *Uploader) Status(ctx context.Context) Status {
-	if u.issuer == "" {
+	if u.issuer() == "" {
 		return Status{}
 	}
 	set, last, err := u.read(ctx)
@@ -255,7 +257,7 @@ func (u *Uploader) Status(ctx context.Context) Status {
 	}
 	var status Status
 	if next, ok := nextKey(set); ok {
-		status.NextActivatableAt = last.activatableAt(u.issuer, next)
+		status.NextActivatableAt = last.activatableAt(u.issuer(), next)
 	}
 	question := u.question(set.JWKS(time.Now()))
 	u.mu.Lock()
@@ -296,7 +298,7 @@ func (u *Uploader) CheckActivation(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
-	allowed := last.activatableAt(u.issuer, next)
+	allowed := last.activatableAt(u.issuer(), next)
 	if allowed.IsZero() {
 		if _, err := u.cfg.Server.Issuer(ctx); err != nil {
 			// The failure of an earlier upload does not say what is wrong now.
@@ -337,9 +339,6 @@ func (u *Uploader) read(ctx context.Context) (identity.KeySet, record, error) {
 // sent again only with askAgain. There is nothing to upload while the server has
 // no key or no issuer.
 func (u *Uploader) sync(ctx context.Context, askAgain bool) (expiry time.Time, err error) {
-	if u.issuer == "" {
-		return time.Time{}, nil
-	}
 	for {
 		now := time.Now()
 		set, err := u.cfg.Keys.Keys(ctx)
@@ -348,6 +347,12 @@ func (u *Uploader) sync(ctx context.Context, askAgain bool) (expiry time.Time, e
 		}
 		if err != nil {
 			return time.Time{}, err
+		}
+		if _, err := u.cfg.Server.ID(); err != nil {
+			return time.Time{}, fmt.Errorf("open the server ID: %w", err)
+		}
+		if u.issuer() == "" {
+			return time.Time{}, nil
 		}
 		expiry = set.NextExpiry(now)
 		keys := set.JWKS(now)
@@ -387,7 +392,7 @@ func (u *Uploader) send(ctx context.Context, keys identity.JWKS, last record) er
 		}
 		next = last
 		next.Refused = given
-	case served.Issuer != u.issuer || !sameKeys(served.JWKS, keys):
+	case served.Issuer != u.issuer() || !sameKeys(served.JWKS, keys):
 		u.auditMismatch(ctx, given, served)
 		given.Reason = fmt.Sprintf("Dagu Cloud does not serve what this server sent: "+
 			"it serves the issuer %q with the keys %q instead of the issuer %q with the keys %q",
@@ -413,7 +418,7 @@ func (u *Uploader) send(ctx context.Context, keys identity.JWKS, last record) er
 	if given.Reason != "" {
 		return &refusalError{given.Reason}
 	}
-	logger.Info(ctx, "Identity keys published through Dagu Cloud", tag.URL(u.issuer), tag.Count(len(keys.Keys)))
+	logger.Info(ctx, "Identity keys published through Dagu Cloud", tag.URL(u.issuer()), tag.Count(len(keys.Keys)))
 	return nil
 }
 
@@ -444,7 +449,7 @@ func (u *Uploader) refusal(err error) string {
 		return ""
 	case refused.Code == cloudconn.CodeIssuerElsewhere:
 		return fmt.Sprintf("the identity issuer %s belongs to another Dagu Cloud workspace, "+
-			"so clouds that trust it refuse this server's tokens; connect the server to that workspace again and restart it", u.issuer)
+			"so clouds that trust it refuse this server's tokens; connect the server to that workspace again and restart it", u.issuer())
 	case refused.Status == http.StatusUnauthorized:
 		return fmt.Sprintf("%v; renew the server's license or connect the server to Dagu Cloud again, and restart it", refused)
 	case refused.Status == http.StatusBadRequest:
@@ -456,7 +461,7 @@ func (u *Uploader) refusal(err error) string {
 
 // question returns what an answer to keys is about.
 func (u *Uploader) question(keys identity.JWKS) answer {
-	return answer{LicenseID: u.cfg.Cloud.LicenseID(), Issuer: u.issuer, KeyIDs: keyIDs(keys)}
+	return answer{LicenseID: u.cfg.Cloud.LicenseID(), Issuer: u.issuer(), KeyIDs: keyIDs(keys)}
 }
 
 // isTo reports whether a is about what question asks.

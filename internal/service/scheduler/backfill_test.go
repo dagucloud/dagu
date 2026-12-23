@@ -97,11 +97,11 @@ steps:
 	ctx := config.WithConfig(f.ctx, cfg)
 	const serverID = "0190f0f0-0000-7000-8000-000000000001"
 	keys := &identitytest.KeyStore{}
-	signer := &identity.Signer{DAGsDir: dagsDir, Minter: func() (*identity.Minter, error) {
+	signer := &identity.Signer{DAGsDir: dagsDir, Minter: func() *identity.Minter {
 		return identity.NewMinter(keys, identity.Server{
-			ID: serverID, CloudURL: "https://console.example.com",
+			ID: identitytest.ServerID(serverID), CloudURL: "https://console.example.com",
 			Licensed: func(context.Context) (bool, error) { return true, nil },
-		}), nil
+		})
 	}}
 	subject := func(dag *ir.DAG) string {
 		t.Helper()

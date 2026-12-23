@@ -79,7 +79,7 @@ func (f *fakeSTS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // connectedServer is a server that is connected to Dagu Cloud, whose tokens name
 // identityIssuer.
 func connectedServer() identity.Server {
-	return identity.Server{ID: identityServerID, Licensed: func(context.Context) (bool, error) { return true, nil }}
+	return identity.Server{ID: identitytest.ServerID(identityServerID), Licensed: func(context.Context) (bool, error) { return true, nil }}
 }
 
 // newProbedFixture is newIdentityFixture for server, whose tests of a connection

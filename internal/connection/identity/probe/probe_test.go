@@ -148,7 +148,7 @@ func newProber(t *testing.T, fake *provider, age time.Duration) probe.Prober {
 	t.Cleanup(server.Close)
 	return probe.Prober{
 		Keys:   fake.keys,
-		Server: identity.Server{ID: serverID, Licensed: func(context.Context) (bool, error) { return true, nil }},
+		Server: identity.Server{ID: identitytest.ServerID(serverID), Licensed: func(context.Context) (bool, error) { return true, nil }},
 		Clouds: exchange.Client{Endpoints: exchange.Endpoints{AWSSTS: server.URL, GoogleSTS: server.URL, Entra: server.URL}},
 	}
 }

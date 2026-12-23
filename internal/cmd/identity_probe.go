@@ -67,14 +67,10 @@ func identityTestProviderCommand(provider ir.IdentityProvider) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		prober, err := ctx.serverStores.IdentityProber()
-		if err != nil {
-			return err
-		}
 		if err := uploadIdentityKeysForRun(ctx); err != nil {
 			return err
 		}
-		result, err := prober.Test(ctx, probe.Request{Target: *target, Name: string(provider), Namespace: namespace})
+		result, err := ctx.serverStores.IdentityProber().Test(ctx, probe.Request{Target: *target, Name: string(provider), Namespace: namespace})
 		if err != nil {
 			return err
 		}

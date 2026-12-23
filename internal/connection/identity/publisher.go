@@ -82,6 +82,7 @@ func (p *Publisher) Rotate(ctx context.Context, step RotationStep) (KeySet, erro
 
 // Status is the state of a server's identity.
 type Status struct {
+	// ServerID is empty when Err says why the server has none.
 	ServerID string
 	// Issuer is what the server's tokens name, as Server.IssuerURL tells. It is
 	// empty when the server has none.
@@ -102,8 +103,9 @@ func (p *Publisher) Status(ctx context.Context) Status {
 		keysErr = nil
 	}
 	_, issuerErr := server.Issuer(ctx)
-	status := Status{ServerID: server.ID, Keys: keys.Published(time.Now()), Err: errors.Join(issuerErr, keysErr)}
-	// The issuer is known before the server is connected.
+	status := Status{Keys: keys.Published(time.Now()), Err: errors.Join(issuerErr, keysErr)}
+	// Both are known before the server is connected.
+	status.ServerID, _ = server.ID()
 	status.Issuer, _ = server.IssuerURL()
 	return status
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"sync"
 
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/cloudconn"
@@ -26,28 +27,43 @@ import (
 
 // IdentityServer returns what the issuer and the subjects of the server's
 // identity tokens depend on, from its configuration, its license, and its
-// server ID, which it creates when the server has none. Every process that
-// shares the data directory and the configuration gets the same.
-func (s *ServerStores) IdentityServer() (identity.Server, error) {
-	id, err := license.GetOrCreateServerID(LicenseDir(s.cfg))
-	if err != nil {
-		return identity.Server{}, err
-	}
+// server ID. Every process that shares the data directory and the configuration
+// gets the same. It reads nothing until it is used, and creates the server ID
+// when something then needs one that the server lacks.
+func (s *ServerStores) IdentityServer() identity.Server {
+	serverID := openedServerID(LicenseDir(s.cfg))
 	return identity.Server{
-		ID:       id,
+		ID:       serverID,
 		CloudURL: s.cfg.Identity.CloudURL,
-		Licensed: s.connectedToCloud(id),
-	}, nil
+		Licensed: s.connectedToCloud(serverID),
+	}
+}
+
+// openedServerID returns a function that opens the server ID in licenseDir on
+// its first call, and keeps it from then on. A call after one that failed tries
+// again.
+func openedServerID(licenseDir string) func() (string, error) {
+	var mu sync.Mutex
+	var id string
+	return func() (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if id != "" {
+			return id, nil
+		}
+		opened, err := license.GetOrCreateServerID(licenseDir)
+		if err != nil {
+			return "", err
+		}
+		id = opened
+		return id, nil
+	}
 }
 
 // IdentityMinter returns the minter of the server's identity tokens, which
 // signs with the key set of IdentityKeyStore.
-func (s *ServerStores) IdentityMinter() (*identity.Minter, error) {
-	server, err := s.IdentityServer()
-	if err != nil {
-		return nil, err
-	}
-	return identity.NewMinter(s.IdentityKeyStore(), server), nil
+func (s *ServerStores) IdentityMinter() *identity.Minter {
+	return identity.NewMinter(s.IdentityKeyStore(), s.IdentityServer())
 }
 
 // IdentitySigner returns the signer of the identity tokens of the namespace's
@@ -113,12 +129,8 @@ func (s *ServerStores) uploadKeysForRun(ctx context.Context) {
 
 // IdentityProber returns what tests an identity with the tokens of
 // IdentityMinter.
-func (s *ServerStores) IdentityProber() (*probe.Prober, error) {
-	server, err := s.IdentityServer()
-	if err != nil {
-		return nil, err
-	}
-	return &probe.Prober{Keys: s.IdentityKeyStore(), Server: server}, nil
+func (s *ServerStores) IdentityProber() *probe.Prober {
+	return &probe.Prober{Keys: s.IdentityKeyStore(), Server: s.IdentityServer()}
 }
 
 // IdentityUploader returns what sends the server's identity keys to Dagu Cloud.
@@ -127,10 +139,7 @@ func (s *ServerStores) IdentityProber() (*probe.Prober, error) {
 // Keys that Dagu Cloud serves differently are recorded in entries. Pass nil
 // only while the audit log is off, since no other process finds them again.
 func (s *ServerStores) IdentityUploader(ctx context.Context, entries audit.Store) (*cloudidentity.Uploader, error) {
-	server, err := s.IdentityServer()
-	if err != nil {
-		return nil, err
-	}
+	server := s.IdentityServer()
 	cloud, err := cloudconn.ForServer(s.LicenseStore(ctx), server.CloudURL)
 	if err != nil {
 		return nil, err
@@ -164,14 +173,18 @@ func (s identityUploadState) Save(_ context.Context, data []byte) error {
 }
 
 // connectedToCloud returns the function that reports whether Dagu Cloud takes
-// the keys of the server called serverID.
-func (s *ServerStores) connectedToCloud(serverID string) func(context.Context) (bool, error) {
+// the keys of the server whose ID serverID returns.
+func (s *ServerStores) connectedToCloud(serverID func() (string, error)) func(context.Context) (bool, error) {
 	return func(ctx context.Context) (bool, error) {
+		id, err := serverID()
+		if err != nil {
+			return false, err
+		}
 		pubKey, err := license.PublicKey()
 		if err != nil {
 			return false, err
 		}
 		cfg := license.ManagerConfig{LicenseDir: LicenseDir(s.cfg), ConfigKey: s.cfg.Identity.LicenseKey}
-		return license.ConnectedToCloud(cfg, pubKey, s.LicenseStore(ctx), serverID)
+		return license.ConnectedToCloud(cfg, pubKey, s.LicenseStore(ctx), id)
 	}
 }

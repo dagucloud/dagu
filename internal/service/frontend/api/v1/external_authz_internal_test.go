@@ -671,7 +671,7 @@ func TestExternalIdentityKey(t *testing.T) {
 	env := newExternalTestEnv(t, "alice connections.write namespace:default")
 	keys := &identitytest.KeyStore{}
 	env.api.identity = identity.NewPublisher(identity.NewMinter(keys, identity.Server{
-		ID:       "0f9ad1c1-5c8e-4e0b-9d3c-7a1c2b3d4e5f",
+		ID:       identitytest.ServerID("0f9ad1c1-5c8e-4e0b-9d3c-7a1c2b3d4e5f"),
 		Licensed: func(context.Context) (bool, error) { return true, nil },
 	}))
 	request := generatedapi.GetIdentitySetupRequestObject{Body: &generatedapi.IdentitySetupRequest{
@@ -701,7 +701,7 @@ func TestExternalIdentityKey(t *testing.T) {
 	// The policy knows no admin, so nobody reads why the server cannot sign.
 	publisher := env.api.identity
 	env.api.identity = identity.NewPublisher(identity.NewMinter(keys, identity.Server{
-		ID:       "0f9ad1c1-5c8e-4e0b-9d3c-7a1c2b3d4e5f",
+		ID:       identitytest.ServerID("0f9ad1c1-5c8e-4e0b-9d3c-7a1c2b3d4e5f"),
 		Licensed: func(context.Context) (bool, error) { return false, errors.New("read license.json") },
 	}))
 	require.NotContains(t, *setup("alice").Error, "license.json")

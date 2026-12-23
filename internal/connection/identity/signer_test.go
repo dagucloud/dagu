@@ -54,7 +54,7 @@ func newSigner(t *testing.T) *signerFixture {
 	f.Signer = identity.Signer{
 		DAGsDir:    filepath.Join(root, "dags"),
 		LibraryDir: filepath.Join(root, "library"),
-		Minter:     func() (*identity.Minter, error) { return identity.NewMinter(f.store, connectedServer()), nil },
+		Minter:     func() *identity.Minter { return identity.NewMinter(f.store, connectedServer()) },
 		Connection: func(_ context.Context, key connection.Key) (*connection.Connection, error) {
 			if target, ok := f.connections[key]; ok {
 				return &connection.Connection{Workspace: key.Workspace, Name: key.Name, Identity: &target}, nil
@@ -419,8 +419,8 @@ func TestSignerNotConnected(t *testing.T) {
 	t.Parallel()
 
 	f := newSigner(t)
-	f.Minter = func() (*identity.Minter, error) {
-		return identity.NewMinter(f.store, identity.Server{ID: serverID, Licensed: licensed(false)}), nil
+	f.Minter = func() *identity.Minter {
+		return identity.NewMinter(f.store, identity.Server{ID: identitytest.ServerID(serverID), Licensed: licensed(false)})
 	}
 	path := filepath.Join(f.DAGsDir, "daily.yaml")
 	require.ErrorIs(t, f.admit(t, load(t, path, oidcStep)), identity.ErrNotConnected)
@@ -441,8 +441,8 @@ func TestSignerKeys(t *testing.T) {
 	t.Parallel()
 
 	f := newSigner(t)
-	f.Minter = func() (*identity.Minter, error) {
-		return identity.NewMinter(lostKeys{f.store}, connectedServer()), nil
+	f.Minter = func() *identity.Minter {
+		return identity.NewMinter(lostKeys{f.store}, connectedServer())
 	}
 	dag := load(t, filepath.Join(f.DAGsDir, "daily.yaml"), oidcStep)
 	require.ErrorContains(t, f.admit(t, dag), "cannot decrypt the key set")

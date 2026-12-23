@@ -43,7 +43,7 @@ func TestIdentityKeyStoreWrongEncryptionKey(t *testing.T) {
 	ctx, dataDir := t.Context(), t.TempDir()
 	mint := func() error {
 		server := identity.Server{
-			ID:       "01900000-0000-7000-8000-000000000042",
+			ID:       identitytest.ServerID("01900000-0000-7000-8000-000000000042"),
 			Licensed: func(context.Context) (bool, error) { return true, nil },
 		}
 		_, err := identity.NewMinter(openIdentityKeys(dataDir), server).Mint(ctx, identity.MintRequest{

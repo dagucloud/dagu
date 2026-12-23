@@ -178,14 +178,8 @@ func initStores(
 	}
 
 	if cfg.WorkloadIdentityEnabled {
-		minter, err := server.IdentityMinter()
-		if err != nil {
-			return fmt.Errorf("failed to initialize workload identity: %w", err)
-		}
-		stores.Identity = identity.NewPublisher(minter)
-		if stores.IdentityProber, err = server.IdentityProber(); err != nil {
-			return fmt.Errorf("failed to initialize workload identity: %w", err)
-		}
+		stores.Identity = identity.NewPublisher(server.IdentityMinter())
+		stores.IdentityProber = server.IdentityProber()
 	}
 
 	stores.View = namespace.ViewStore()

@@ -32,8 +32,8 @@ type Signer struct {
 	DAGsDir string
 	// LibraryDir is the library, or empty when there is none.
 	LibraryDir string
-	// Minter opens the minter of the server.
-	Minter func() (*Minter, error)
+	// Minter returns the minter of the server.
+	Minter func() *Minter
 	// Connection reads a connection, or fails with connection.ErrNotFound.
 	Connection func(ctx context.Context, key connection.Key) (*connection.Connection, error)
 	// ReadDAG returns the DAG that a root run recorded.
@@ -144,11 +144,7 @@ func (s *signerSource) mint(ctx context.Context, identity ir.Identity, req Token
 	if err != nil {
 		return nil, err
 	}
-	minter, err := s.signer.Minter()
-	if err != nil {
-		return nil, err
-	}
-	return minter.Mint(ctx, MintRequest{
+	return s.signer.Minter().Mint(ctx, MintRequest{
 		Target:    target,
 		Identity:  cmp.Or(identity.Connection, string(target.Provider)),
 		Namespace: records.namespace,
@@ -203,10 +199,7 @@ func (s *signerSource) prepare(ctx context.Context) (*Minter, runRecords, error)
 	if err != nil {
 		return nil, runRecords{}, err
 	}
-	minter, err := s.signer.Minter()
-	if err != nil {
-		return nil, runRecords{}, err
-	}
+	minter := s.signer.Minter()
 	if err := minter.checkReady(ctx); err != nil {
 		return nil, runRecords{}, err
 	}

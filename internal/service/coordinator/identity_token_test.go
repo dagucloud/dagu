@@ -117,7 +117,7 @@ func newIdentityFixture(t *testing.T) *identityFixture {
 		ConnectionsEnabled:   true,
 		IdentitySigner: &identity.Signer{
 			DAGsDir:    f.dags,
-			Minter:     func() (*identity.Minter, error) { return identity.NewMinter(f.keys, identityServer(true)), nil },
+			Minter:     func() *identity.Minter { return identity.NewMinter(f.keys, identityServer(true)) },
 			Connection: conns.Get,
 			ReadDAG: func(ctx context.Context, run ir.DAGRunRef) (*ir.DAG, error) {
 				attempt, err := f.runs.FindAttempt(ctx, run)
@@ -135,7 +135,7 @@ func newIdentityFixture(t *testing.T) *identityFixture {
 // identityServer is the server of the tests, connected to Dagu Cloud or not.
 func identityServer(connected bool) identity.Server {
 	return identity.Server{
-		ID: identityServerID, CloudURL: "https://console.example.com",
+		ID: identitytest.ServerID(identityServerID), CloudURL: "https://console.example.com",
 		Licensed: func(context.Context) (bool, error) { return connected, nil },
 	}
 }
@@ -674,8 +674,8 @@ func TestCheckIdentityConnection(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newIdentityFixture(t)
-			f.h.defaults.IdentitySigner.Minter = func() (*identity.Minter, error) {
-				return identity.NewMinter(f.keys, identityServer(!test.disconnected)), nil
+			f.h.defaults.IdentitySigner.Minter = func() *identity.Minter {
+				return identity.NewMinter(f.keys, identityServer(!test.disconnected))
 			}
 			f.connect(t, "lake", ir.IdentityTarget{Provider: ir.IdentityProviderGCP, GCP: &ir.GCPIdentity{PoolProvider: google}})
 			run := f.start(t, &coordinatorv1.Task{

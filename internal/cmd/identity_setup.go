@@ -639,7 +639,8 @@ type identityClaims struct {
 // identityClaimsOf returns what the tokens for target name in the runs of
 // owner. It fails while the server cannot sign them.
 func identityClaimsOf(ctx *Context, owner identityOwner, target ir.IdentityTarget) (identityClaims, error) {
-	server, err := ctx.serverStores.IdentityServer()
+	server := ctx.serverStores.IdentityServer()
+	serverID, err := server.ID()
 	if err != nil {
 		return identityClaims{}, err
 	}
@@ -651,7 +652,7 @@ func identityClaimsOf(ctx *Context, owner identityOwner, target ir.IdentityTarge
 	if err != nil {
 		return identityClaims{}, err
 	}
-	return identityClaims{serverID: server.ID, issuer: issuer, subject: subject}, nil
+	return identityClaims{serverID: serverID, issuer: issuer, subject: subject}, nil
 }
 
 // identitySetupKeys returns the JSON Web Key Set for the setup of provider, or

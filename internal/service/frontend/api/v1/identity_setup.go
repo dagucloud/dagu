@@ -223,6 +223,10 @@ func (a *API) identityToSetUp(ctx context.Context, workspace *string, body *api.
 func (a *API) setUpIdentity(ctx context.Context, target ir.IdentityTarget, owner identityOwner, body *api.IdentitySetupRequest, resp *api.GetIdentitySetup200JSONResponse) error {
 	status := a.identity.Status(ctx)
 	resp.Issuer = ptrOf(status.Issuer)
+	if status.ServerID == "" {
+		// No sub is known either.
+		return a.cannotSign(ctx, status.Err)
+	}
 
 	if body.Dag != nil {
 		// A DAG whose path a sub cannot hold gets no token of any scope.

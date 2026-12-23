@@ -31,10 +31,11 @@ var (
 // DAG ignores it. Subject fails when a segment holds a character that could end
 // it, such as ":", or that a trust policy reads as a wildcard, such as "*".
 func (s Server) Subject(scope ir.IdentityScope, namespaceName string, dag DAGRef) (string, error) {
-	if err := s.validateID(); err != nil {
+	id, err := s.validID()
+	if err != nil {
 		return "", err
 	}
-	subject := "server:" + s.ID
+	subject := "server:" + id
 	if scope == ir.IdentityScopeServer {
 		return subject, nil
 	}

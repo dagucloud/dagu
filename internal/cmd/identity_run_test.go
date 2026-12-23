@@ -276,9 +276,9 @@ func TestIdentityKeysReachDaguCloud(t *testing.T) {
 			}
 			ctx, err := NewContext(h.command(t, "start", ""), nil)
 			require.NoError(t, err)
-			identityServer, err := ctx.serverStores.IdentityServer()
+			serverID, err := ctx.serverStores.IdentityServer().ID()
 			require.NoError(t, err)
-			assert.Equal(t, tt.sent, cloud.sent[identityServer.ID])
+			assert.Equal(t, tt.sent, cloud.sent[serverID])
 
 			// The server finds what the command was answered.
 			uploader, err := ctx.serverStores.IdentityUploader(ctx, nil)

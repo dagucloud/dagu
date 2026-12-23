@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -163,6 +164,34 @@ func TestServersUploadIdentityKeys(t *testing.T) {
 			require.NotNil(t, got.CloudUpload.Error)
 			assert.Contains(t, *got.CloudUpload.Error, "reaching Dagu Cloud")
 		})
+	}
+}
+
+// A server that uses no identity gets neither a server ID nor a key, and does
+// not need the license directory that would hold the ID.
+func TestServersWithoutIdentities(t *testing.T) {
+	t.Parallel()
+	for name, command := range map[string]func() *cobra.Command{
+		"server": func() *cobra.Command { return cmd.Server() }, "start-all": cmd.StartAll,
+	} {
+		for _, licenseDirUsable := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/LicenseDirUsable=%t", name, licenseDirUsable), func(t *testing.T) {
+				t.Parallel()
+				th := test.SetupCommand(t)
+				if !licenseDirUsable {
+					// A file in its place fails for root and on Windows too.
+					require.NoError(t, os.MkdirAll(th.Config.Paths.DataDir, 0o750))
+					require.NoError(t, os.WriteFile(file.LicenseDir(th.Config), nil, 0o600))
+				}
+				cancelWhenLogContains(t, th, "Server is starting")
+				th.RunCommand(t, command(), test.CmdTest{Args: []string{name, "--host=127.0.0.1", "--port=" + findPort(t)}})
+
+				for _, path := range []string{"license/server_id", "identity", "cloud"} {
+					_, err := os.Lstat(filepath.Join(th.Config.Paths.DataDir, filepath.FromSlash(path)))
+					assert.Error(t, err, path)
+				}
+			})
+		}
 	}
 }
 
