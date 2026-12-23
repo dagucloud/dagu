@@ -561,7 +561,7 @@ func (e *Engine) runDistributed(ctx context.Context, dag *ir.DAG, runID string, 
 		taskOpts = append(taskOpts, runtimeexec.WithLabels(strings.Join(dag.Labels.Strings(), ",")))
 	}
 	if dag.SourceFile != "" {
-		taskOpts = append(taskOpts, runtimeexec.WithSourceFile(dag.SourceFile))
+		taskOpts = append(taskOpts, runtimeexec.WithSourceFile(dag.SourceFile, dag.IdentityFile))
 	} else if dag.WorkingDir != "" {
 		taskOpts = append(taskOpts, runtimeexec.WithSourceWorkDir(dag.WorkingDir))
 	}

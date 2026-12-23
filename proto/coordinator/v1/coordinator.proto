@@ -320,6 +320,9 @@ message Task {
   // that dispatches the task was started for. Empty for a root run.
   repeated DAGCall calls = 58;
   string called_from = 59;
+  // Path of source_file in its DAG directory when links on it lead to
+  // source_file, or empty. It names the DAG in the subject of identity tokens.
+  string identity_file = 60;
 }
 
 // DAGCall is how a step of a run starts a child run.

@@ -106,7 +106,7 @@ steps:
     identity: false
 `))
 
-	_, err := f.dispatchDirect(executor.WithSourceFile(f.dagWrapper.SourceFile))
+	_, err := f.dispatchDirect(executor.WithSourceFile(f.dagWrapper.SourceFile, ""))
 	require.NoError(t, err)
 	status := f.waitForStatusIn([]ir.Status{ir.Succeeded, ir.Failed}, executionStatusTimeout())
 	require.Equal(t, ir.Succeeded, status.Status, status.Error)
@@ -213,7 +213,7 @@ secrets:
 				require.NoError(t, os.WriteFile(path, []byte(definition), 0o600))
 			}
 
-			_, err := f.dispatchDirect(executor.WithSourceFile(f.dagWrapper.SourceFile))
+			_, err := f.dispatchDirect(executor.WithSourceFile(f.dagWrapper.SourceFile, ""))
 			require.NoError(t, err)
 			status := f.waitForStatusIn([]ir.Status{ir.Succeeded, ir.Failed}, executionStatusTimeout())
 			require.Equal(t, ir.Succeeded, status.Status, status.Error)
@@ -294,7 +294,7 @@ steps:
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(f.coord.Config.Paths.DAGsDir, "y.yaml"), []byte(y), 0o600))
 
-			_, err := f.dispatchDirect(executor.WithSourceFile(f.dagWrapper.SourceFile))
+			_, err := f.dispatchDirect(executor.WithSourceFile(f.dagWrapper.SourceFile, ""))
 			require.NoError(t, err)
 			status := f.waitForStatusIn([]ir.Status{ir.Succeeded, ir.Failed}, executionStatusTimeout())
 			vault.mu.Lock()

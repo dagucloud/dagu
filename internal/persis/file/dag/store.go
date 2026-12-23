@@ -798,6 +798,7 @@ func (store *Store) metadata(ctx context.Context, name, baseState string) (*ir.D
 	}
 	loadOpts := store.defaultLoadOptions(
 		spec.WithDefaultName(fileutil.TrimYAMLFileExtension(filepath.Base(resolved.EntryPath))),
+		spec.WithEntryFile(resolved.EntryPath),
 		spec.OnlyMetadata(),
 		spec.WithoutEval(),
 		spec.SkipSchemaValidation(),

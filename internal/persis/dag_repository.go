@@ -130,7 +130,7 @@ func (r *DAGRepository) loadDetails(ctx context.Context, id string, definition D
 	loadOpts = append(loadOpts, spec.WithoutEval())
 	var dag *ir.DAG
 	if definition.SourcePath != "" {
-		loadOpts = append(loadOpts, spec.WithDefaultName(definition.ID))
+		loadOpts = append(loadOpts, spec.WithDefaultName(definition.ID), spec.WithEntryFile(definition.EntryPath))
 		dag, err = spec.LoadYAMLAt(ctx, definition.Source, definition.SourcePath, loadOpts...)
 	} else {
 		loadOpts = append(loadOpts, spec.WithName(definition.ID))

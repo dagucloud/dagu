@@ -871,6 +871,31 @@ func (s *localDAGRunStore) FindSubAttempt(_ context.Context, root ir.DAGRunRef, 
 	return s.subAttempt, nil
 }
 
+// A child that is read again from its file is named by its entry in the DAG
+// directory for the text it was resolved to, and for another text only while
+// the entry leads to the file.
+func TestLoadInProcessDAGIdentityFile(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	source, entry := filepath.Join(dir, "job.yaml"), filepath.Join(dir, "gone.yaml")
+	load := func(text string) string {
+		require.NoError(t, os.WriteFile(source, []byte(text), 0o600))
+		dag, err := subflow.LoadInProcessDAG(context.Background(), executor.SubWorkflowRequest{
+			DAG: &ir.DAG{
+				Name: "job", Location: source, SourceFile: source, IdentityFile: entry,
+				YamlData: []byte("steps:\n  - run: echo hi\n"), BaseConfigData: []byte("{}\n"),
+			},
+			RunID:      "child-1",
+			RootDAGRun: ir.NewDAGRunRef("parent", "run-1"),
+		})
+		require.NoError(t, err)
+		return dag.IdentityFile
+	}
+	require.Equal(t, entry, load("steps:\n  - run: echo hi\n"))
+	require.Empty(t, load("steps:\n  - run: echo edited\n"))
+}
+
 // An in-memory child definition with the file it was written at loads with the
 // defaults of that file, its working directory and its location, without a
 // read of the file, which does not exist here.

@@ -155,6 +155,8 @@ type buildOpts struct {
 	// definition is loaded from a copy, so relative paths keep resolving
 	// against the file the author wrote rather than the copy.
 	SourceFile string
+	// EntryFile is the path of the loaded file in its DAG directory.
+	EntryFile string
 	// Flags stores all boolean options controlling build behaviour.
 	Flags buildFlag
 	// BuildEnv provides pre-populated environment variables for the build.

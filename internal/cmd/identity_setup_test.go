@@ -168,8 +168,7 @@ func TestIdentitySetupRefusals(t *testing.T) {
 	}
 }
 
-// The server follows the link of a DAG's file and 'dagu start <path>' does not,
-// so the two give the DAG two subs, and no setup for one DAG holds for both.
+// Every run of a DAG behind a link has the sub of the link.
 func TestIdentitySetupLinkedFile(t *testing.T) {
 	t.Parallel()
 	h := newIdentityHome(t, false)
@@ -177,14 +176,9 @@ func TestIdentitySetupLinkedFile(t *testing.T) {
 	if err := os.Symlink(h.file(t, "releases/7/daily.yaml"), link); err != nil {
 		t.Skipf("no symbolic links here: %v", err)
 	}
-	stdout, _, err := h.setUpIdentity(t, awsSetup("--dag=daily")...)
-	require.ErrorContains(t, err, "is behind a symbolic link")
-	require.ErrorContains(t, err, "dag:daily for 'dagu start', and dag:releases/7/daily for a run that the server starts, if it finds the file")
-	assert.Empty(t, stdout)
-
-	_, stderr, err := h.setUpIdentity(t, awsSetup("--dag=daily", "--scope=namespace")...)
+	_, stderr, err := h.setUpIdentity(t, awsSetup("--dag=daily")...)
 	require.NoError(t, err)
-	assert.Regexp(t, `Subject: +server:[0-9a-f-]{36}:namespace:default\n`, stderr)
+	assert.Regexp(t, `Subject: .*:namespace:default:dag:daily\n`, stderr)
 }
 
 // A scheduled run names the DAG as its directory lists the file, however the
@@ -217,13 +211,13 @@ func TestIdentitySetupIgnoredCase(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, stderr, "started as")
 
-	// The sub of a run that follows a link out of the directory holds the name
-	// of the DAG.
+	// A link is listed as a file is, wherever it leads.
 	if err := os.Symlink(h.file(t, "../releases/7.yaml"), filepath.Join(h.dags, "linked.yaml")); err != nil {
 		t.Skipf("no symbolic links here: %v", err)
 	}
-	_, _, err = h.setUpIdentity(t, awsSetup("--dag=Linked")...)
-	require.ErrorContains(t, err, "it is dag:linked for 'dagu start', and inline:linked for a run that the server starts")
+	_, stderr, err = h.setUpIdentity(t, awsSetup("--dag=Linked")...)
+	require.NoError(t, err)
+	assert.Regexp(t, `Subject: .*:dag:linked\n`, stderr)
 }
 
 // A path that reaches the DAG directory by another name still names a DAG of

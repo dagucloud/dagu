@@ -349,6 +349,77 @@ func TestIdentityAbsent(t *testing.T) {
 	assert.NotContains(t, string(data), "dentit")
 }
 
+// A file that is loaded from where its links lead keeps the path that names it,
+// in every DAG that it defines. Nothing is stored when that is the file itself.
+func TestIdentityEntryFile(t *testing.T) {
+	t.Parallel()
+
+	path, entry := linkedDAGFile(t, "steps:\n  - run: ls\n---\nname: child\nsteps:\n  - run: ls\n")
+	moved, elsewhere := linkedDAGFile(t, "steps: []\n")
+	require.NotEqual(t, path, moved)
+	for name, tt := range map[string]struct{ entry, want string }{
+		"Linked":    {entry, entry},
+		"Elsewhere": {elsewhere, ""},
+		"Same":      {path, ""},
+		"Unknown":   {"", ""},
+	} {
+		dag, err := spec.Load(t.Context(), path, spec.WithEntryFile(tt.entry))
+		require.NoError(t, err)
+		assert.Equal(t, tt.want, dag.IdentityFile, name)
+		assert.Equal(t, tt.want, dag.LocalDAGs["child"].IdentityFile, name)
+		assert.Equal(t, path, dag.SourceFile, name)
+	}
+}
+
+// A DAG that is loaded again keeps its entry while its text is the same, and
+// for another text only while the entry still leads to the file.
+func TestIdentityFileReloaded(t *testing.T) {
+	t.Parallel()
+
+	for name, tt := range map[string]struct {
+		edited, moved bool
+		want          bool
+	}{
+		"Unchanged":      {want: true},
+		"Edited":         {edited: true, want: true},
+		"Moved":          {moved: true, want: true},
+		"MovedAndEdited": {edited: true, moved: true},
+	} {
+		path, entry := linkedDAGFile(t, "steps:\n  - run: ls\n")
+		dag, err := spec.Load(t.Context(), path, spec.WithEntryFile(entry))
+		require.NoError(t, err)
+		if tt.moved {
+			require.NoError(t, os.Remove(entry))
+			require.NoError(t, os.WriteFile(entry, []byte("steps:\n  - run: pwd\n"), 0o600))
+		}
+		if tt.edited {
+			require.NoError(t, os.WriteFile(path, []byte("steps:\n  - run: whoami\n"), 0o600))
+		}
+		resolved, err := spec.ResolveRuntimeParams(t.Context(), dag, "", spec.ResolveRuntimeParamsOptions{})
+		require.NoError(t, err)
+		want := ""
+		if tt.want {
+			want = entry
+		}
+		assert.Equal(t, want, resolved.IdentityFile, name)
+	}
+}
+
+// linkedDAGFile writes yaml to a file and returns its path, and that of a link
+// to it, as a mounted Kubernetes ConfigMap has them.
+func linkedDAGFile(t *testing.T, yaml string) (path, entry string) {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	path, entry = filepath.Join(dir, "..data-v1", "etl.yaml"), filepath.Join(dir, "etl.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+	require.NoError(t, os.WriteFile(path, []byte(yaml), 0o600))
+	if err := os.Symlink(filepath.Join("..data-v1", "etl.yaml"), entry); err != nil {
+		t.Skipf("symlink creation is unavailable: %v", err)
+	}
+	return path, entry
+}
+
 // A DAG takes the identity of its base config unless it has its own.
 func TestIdentityBaseConfig(t *testing.T) {
 	t.Parallel()

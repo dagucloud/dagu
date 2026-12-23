@@ -324,7 +324,7 @@ func (e *DAGExecutor) executeDAG(
 			taskOpts = append(taskOpts, executor.WithRootDagRun(resume.root), executor.WithParentDagRun(previousStatus.Parent))
 		}
 		if dag.SourceFile != "" {
-			taskOpts = append(taskOpts, executor.WithSourceFile(dag.SourceFile))
+			taskOpts = append(taskOpts, executor.WithSourceFile(dag.SourceFile, dag.IdentityFile))
 		}
 		if scheduleTime != "" {
 			taskOpts = append(taskOpts, executor.WithScheduleTime(scheduleTime))

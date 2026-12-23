@@ -80,16 +80,18 @@ func (h *Handler) identitySigner(ctx context.Context) (*identity.Signer, error) 
 			}
 			return nil, err
 		}
-		// recordOrigin checked the file of a DAG that uses an identity. Any
-		// other DAG counts as inline unless its file still holds it.
-		if holdsIdentity(dag) || !inDAGDirectory(configured, dag.Name, dag.SourceFile) {
+		// recordOrigin checked the file of a DAG that uses an identity, and a
+		// backfill pins the text of its file, which the record of its run does
+		// not name as SourceFile. Any other DAG counts as inline unless its file
+		// still holds it.
+		if holdsIdentity(dag) || dag.SourceFile == "" || !inDAGDirectory(configured, dag.Name, dag.SubjectFile()) {
 			return dag, nil
 		}
-		if holds, err := fileHolds(dag.SourceFile, dag.YamlData); err != nil || holds {
+		if holds, err := fileHolds(dag.SubjectFile(), dag.YamlData); err != nil || holds {
 			return dag, err
 		}
 		dag = dag.Clone()
-		dag.SourceFile = ""
+		dag.SourceFile, dag.IdentityFile = "", ""
 		return dag, nil
 	}
 	return &signer, nil

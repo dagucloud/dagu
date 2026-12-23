@@ -3442,3 +3442,24 @@ func TestHasLegacyOnlyFlags(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, pending, "every legacy flag has its copy")
 }
+
+// The metadata that a scheduled run starts from names the DAG by its entry in
+// the DAG directory, and loads the file that the links lead to.
+func TestMetadataEntryFile(t *testing.T) {
+	t.Parallel()
+
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	target, entry := filepath.Join(dir, "..data-v1", "etl.yaml"), filepath.Join(dir, "etl.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o750))
+	require.NoError(t, os.WriteFile(target, []byte("steps:\n  - run: ls\n"), 0o600))
+	if err := os.Symlink(filepath.Join("..data-v1", "etl.yaml"), entry); err != nil {
+		t.Skipf("symlink creation is unavailable: %v", err)
+	}
+	for _, id := range []string{"etl", "./etl.yaml", entry} {
+		dag, err := newRepository(dir, WithSkipExamples(true)).GetMetadata(t.Context(), id)
+		require.NoError(t, err)
+		assert.Equal(t, entry, dag.IdentityFile, id)
+		assert.Equal(t, target, dag.SourceFile, id)
+	}
+}

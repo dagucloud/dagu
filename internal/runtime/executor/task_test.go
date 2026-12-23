@@ -605,7 +605,7 @@ func TestTaskOption_Functions(t *testing.T) {
 		t.Parallel()
 
 		task := &dispatch.DispatchTask{}
-		executor.WithSourceFile("/dags/test-dag.yaml")(task)
+		executor.WithSourceFile("/dags/test-dag.yaml", "")(task)
 
 		assert.Equal(t, "/dags/test-dag.yaml", task.SourceFile)
 	})

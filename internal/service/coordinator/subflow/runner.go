@@ -470,7 +470,7 @@ func (r *Runner) taskOptions(
 		options = append(options, executor.WithBaseConfig(string(baseConfig), subWorkflowBaseWorkspace(req)))
 	}
 	if req.DAG.SourceFile != "" {
-		options = append(options, executor.WithSourceFile(req.DAG.SourceFile))
+		options = append(options, executor.WithSourceFile(req.DAG.SourceFile, req.DAG.IdentityFile))
 	}
 	if req.ExternalStepRetry {
 		options = append(options, executor.WithExternalStepRetry(true))
