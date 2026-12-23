@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -18,6 +19,23 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestAttemptStopBeforeCleanup(t *testing.T) {
+	dag := &ir.DAG{Name: "stop", Steps: []ir.Step{{Name: "B"}}}
+	p, err := runtime.NewPlan(dag.Steps...)
+	require.NoError(t, err)
+	r := runtime.New(&runtime.Config{})
+	a := &Agent{dag: dag, runner: r, plan: p, dagRunID: "run", dagRunAttemptID: "attempt"}
+	// Delay the cleanup path completely. A request that already captured
+	// the runner must see the stop even before process signaling starts.
+	startup, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	a.startupCancel = cancel
+	a.requestStop(t.Context(), syscall.SIGTERM, true)
+	require.ErrorIs(t, startup.Err(), context.Canceled)
+	require.Equal(t, ir.Aborted, r.Status(t.Context(), p))
+	require.Nil(t, a.runningAttemptLocked())
+}
 
 func TestMailerConfigFromSMTP(t *testing.T) {
 	t.Parallel()

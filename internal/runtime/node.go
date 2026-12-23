@@ -54,6 +54,13 @@ type Node struct {
 	done         atomic.Bool
 	retryPolicy  RetryPolicy
 	cmdEvaluated atomic.Bool
+	// continueOnStart excludes diagnostic history kept across step retries.
+	continueOnStart int64
+	// retryPending keeps the completed failure visible until dispatch.
+	// Guarded by the plan lock.
+	retryPending bool
+	// retryLog keeps the original log files for a step retry.
+	retryLog string
 	// bypassPreconditions skips step precondition evaluation for this node.
 	// Step-retry plans set it when the retry asks to bypass preconditions.
 	bypassPreconditions bool
@@ -202,8 +209,8 @@ func (n *Node) ShouldContinue(ctx context.Context) bool {
 		return n.cacheContinueOnDecision(true)
 	}
 
-	if len(continueOn.Output) > 0 {
-		ok, err := n.LogContainsPattern(ctx, continueOn.Output)
+	if len(continueOn.Output) > 0 && n.continueOnStart >= 0 {
+		ok, err := n.logContainsPattern(ctx, continueOn.Output, n.continueOnStart)
 		if err != nil {
 			logger.Error(ctx, "Failed to check log for pattern", tag.Error(err))
 			// Not cached: a failed read says nothing about the log, and the next
@@ -1539,11 +1546,20 @@ func (n *Node) Prepare(ctx context.Context, logDir string, dagRunID string) erro
 	}
 
 	logFile := filepath.Join(logDir, logFilename)
+	retrying := n.retryLog != ""
+	if retrying {
+		logFile = n.retryLog
+		n.retryLog = ""
+	}
 	if err := n.Setup(ctx, logFile, startedAt); err != nil {
 		return fmt.Errorf("failed to setup node data: %w", err)
 	}
 	if err := n.outputs.setup(outputCtx, n.NodeData()); err != nil {
 		return fmt.Errorf("failed to setup outputs: %w", err)
+	}
+	n.continueOnStart = 0
+	if retrying {
+		n.continueOnStart, _ = n.outputs.logSizes()
 	}
 	if err := n.setupRetryPolicy(ctx); err != nil {
 		return fmt.Errorf("failed to setup retry policy: %w", err)
@@ -1595,6 +1611,10 @@ func (n *Node) Teardown() error {
 // Returns false if no log file exists or no pattern is found.
 // Returns error if there are issues reading the file or invalid regex pattern.
 func (n *Node) LogContainsPattern(ctx context.Context, patterns []string) (bool, error) {
+	return n.logContainsPattern(ctx, patterns, 0)
+}
+
+func (n *Node) logContainsPattern(ctx context.Context, patterns []string, start int64) (bool, error) {
 	if len(patterns) == 0 {
 		return false, nil
 	}
@@ -1616,6 +1636,12 @@ func (n *Node) LogContainsPattern(ctx context.Context, patterns []string) (bool,
 	defer func() {
 		_ = file.Close()
 	}()
+
+	if start > 0 {
+		if _, err := file.Seek(start, io.SeekStart); err != nil {
+			return false, fmt.Errorf("seek to step retry output: %w", err)
+		}
+	}
 
 	// Get maxOutputSize from DAG configuration
 	var maxOutputSize = defaultMaxOutputSizeBytes

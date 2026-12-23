@@ -898,6 +898,78 @@ func TestHeldSubRunResumeWaitsAgain(t *testing.T) {
 	})
 }
 
+// A sub DAG-run on the way to the one that a person acted on is retried along
+// the path to that one. When no worker takes it, it waits again too, instead of
+// failing its root, and the watch lets a scheduler resume the run acted on.
+func TestCallerOfResumedSubRunWaitsAgain(t *testing.T) {
+	t.Parallel()
+
+	labels := map[string]string{"type": "cpu"}
+	rootRef := ir.NewDAGRunRef("routed", "root-run")
+	for _, tc := range []struct {
+		name string
+		// started tells that a worker was up at the dispatch and stopped after.
+		started bool
+		leaf    dagrun.RetryLeaf
+		status  ir.Status
+		node    ir.NodeStatus
+	}{
+		{name: "Held", leaf: dagrun.RetryLeafResume, status: ir.Queued, node: ir.NodeNotStarted},
+		{name: "WorkerStops", started: true, leaf: dagrun.RetryLeafResume, status: ir.Queued, node: ir.NodeNotStarted},
+		{name: "Rejected", leaf: dagrun.RetryLeafReuse, status: ir.Rejected, node: ir.NodeRejected},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newHoldFixture(t, holdWait)
+			if tc.started {
+				f.heartbeat(t, "worker-cpu", labels)
+			}
+			acted := &ir.DAGRunStatus{
+				Name: "acted", DAGRunID: "acted-run", AttemptID: "acted-attempt", Root: rootRef, Parent: ir.NewDAGRunRef("routed", "caller-run"),
+				Status: tc.status, Resume: tc.status == ir.Queued,
+				Nodes: []*ir.Node{{Step: ir.Step{Name: "gate"}, Status: ir.NodeWaiting}, {Step: ir.Step{Name: "plan"}, Status: tc.node}},
+			}
+			f.runs.addSubAttempt(rootRef, acted.DAGRunID, acted)
+			f.dispatchRetry(t, rootRef, &ir.DAGRunStatus{
+				Name: "routed", DAGRunID: "caller-run", AttemptID: "first", Root: rootRef, Parent: rootRef, Status: ir.Waiting, ClaimKey: "caller-claim",
+				Nodes: []*ir.Node{{
+					Step: ir.Step{Name: "call"}, Status: ir.NodeWaiting,
+					SubRuns: []ir.SubDAGRun{{DAGRunID: acted.DAGRunID, DAGName: acted.Name}},
+				}},
+			}, func(task *coordinatorv1.Task) {
+				task.Step = "call"
+				task.RetryPath = dagrun.RetryPath{Hops: []dagrun.RetryHop{{Step: "call", RunID: acted.DAGRunID}}, Leaf: tc.leaf}.Encode()
+			})
+			if tc.started {
+				require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+					WorkerID: "worker-cpu", Labels: labels, LastHeartbeatAt: time.Now().Add(-time.Hour).UnixMilli(),
+				}))
+			}
+
+			later := time.Now().Add(2 * holdWait)
+			f.h.expireGoneWorkerDispatches(t.Context(), later)
+			f.h.expireHeldDispatches(t.Context(), later)
+
+			attempt, err := f.runs.repository.FindSubAttempt(t.Context(), rootRef, "caller-run")
+			require.NoError(t, err)
+			caller, err := attempt.ReadStatus(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, ir.Waiting, caller.Status, caller.Error)
+			assert.Equal(t, "caller-claim", caller.ClaimKey)
+			require.Len(t, caller.Nodes, 1)
+			assert.Equal(t, ir.NodeWaiting, caller.Nodes[0].Status)
+			watches, err := f.runs.repository.ResumeWatches().List(t.Context())
+			require.NoError(t, err)
+			require.Len(t, watches, 1)
+			assert.Equal(t, dagrun.ResumeWatch{
+				ID: watches[0].ID, DAGRun: acted.DAGRun(), Root: rootRef, AttemptID: acted.AttemptID, Step: "plan",
+				WhenReady: tc.status == ir.Rejected, Due: watches[0].Due,
+			}, watches[0])
+			f.pollNone(t, "worker-cpu", labels)
+		})
+	}
+}
+
 // A pass over the pending resumes of sub DAG-runs lists the heartbeats once,
 // however many there are.
 func TestGoneWorkerPassListsHeartbeatsOnce(t *testing.T) {
@@ -946,12 +1018,19 @@ func (s *countingHeartbeatStore) List(ctx context.Context) ([]dispatch.WorkerHea
 // root runs.
 func (f *holdFixture) dispatchResume(t *testing.T, root ir.DAGRunRef, checkpoint *ir.DAGRunStatus, targetWorker string) {
 	t.Helper()
+	f.dispatchRetry(t, root, checkpoint, func(task *coordinatorv1.Task) { task.TargetWorkerId = targetWorker })
+}
+
+// dispatchRetry dispatches the retry of the sub DAG-run of status, as set
+// changes it, whose root runs.
+func (f *holdFixture) dispatchRetry(t *testing.T, root ir.DAGRunRef, status *ir.DAGRunStatus, set func(*coordinatorv1.Task)) {
+	t.Helper()
 	f.runs.addAttempt(root, &ir.DAGRunStatus{Name: root.Name, DAGRunID: root.ID, Status: ir.Running})
-	f.runs.addSubAttempt(root, checkpoint.DAGRunID, checkpoint)
-	task := resumeTask(t, checkpoint)
+	f.runs.addSubAttempt(root, status.DAGRunID, status)
+	task := resumeTask(t, status)
 	task.RootDagRunName, task.RootDagRunId = root.Name, root.ID
 	task.ParentDagRunName, task.ParentDagRunId = root.Name, root.ID
-	task.TargetWorkerId = targetWorker
+	set(task)
 	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
 	require.NoError(t, err)
 }

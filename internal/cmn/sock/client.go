@@ -19,6 +19,10 @@ var (
 	ErrTimeout          = errors.New("unix socket timeout")
 	ErrTransport        = errors.New("unix socket transport error")
 	ErrUnexpectedStatus = errors.New("unexpected HTTP status")
+	// ErrRejected reports that the server refused the request.
+	ErrRejected = errors.New("unix socket request rejected")
+	// ErrNotSent reports that no server took the connection.
+	ErrNotSent = errors.New("unix socket request not sent")
 )
 
 // Client is a unix socket client that can send requests
@@ -83,19 +87,28 @@ func normalizePath(path string) string {
 // Request sends a request to the frontend and returns the response body.
 // Non-successful HTTP responses are returned as errors.
 func (cl *Client) Request(method, path string) (string, error) {
+	return cl.RequestContext(context.Background(), method, path, nil)
+}
+
+// RequestContext sends a bounded request with an optional body.
+func (cl *Client) RequestContext(ctx context.Context, method, path string, data io.Reader) (string, error) {
 	requestURL := &url.URL{
 		Scheme: "http",
 		Host:   "unix",
 		Path:   normalizePath(path),
 	}
-	request, err := http.NewRequest(method, requestURL.String(), nil)
+	request, err := http.NewRequestWithContext(ctx, method, requestURL.String(), data)
 	if err != nil {
 		return "", fmt.Errorf("build request: %w", err)
 	}
 
 	response, err := cl.client.Do(request)
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrTransport, wrapTimeout("send request", err))
+		transportErr := fmt.Errorf("%w: %w", ErrTransport, wrapTimeout("send request", err))
+		if op, ok := errors.AsType[*net.OpError](err); ok && op.Op == "dial" {
+			return "", fmt.Errorf("%w: %w", ErrNotSent, transportErr)
+		}
+		return "", transportErr
 	}
 	defer func() {
 		_ = response.Body.Close()
@@ -104,10 +117,14 @@ func (cl *Client) Request(method, path string) (string, error) {
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		body, _ := io.ReadAll(io.LimitReader(response.Body, maxUnexpectedStatusBodyBytes))
 		detail := strings.TrimSpace(string(body))
-		if detail == "" {
-			return "", fmt.Errorf("%w: %s", ErrUnexpectedStatus, response.Status)
+		statusErr := ErrUnexpectedStatus
+		if response.StatusCode >= 400 && response.StatusCode < 500 {
+			statusErr = fmt.Errorf("%w: %w", ErrUnexpectedStatus, ErrRejected)
 		}
-		return "", fmt.Errorf("%w: %s: %s", ErrUnexpectedStatus, response.Status, detail)
+		if detail == "" {
+			return "", fmt.Errorf("%w: %s", statusErr, response.Status)
+		}
+		return "", fmt.Errorf("%w: %s: %s", statusErr, response.Status, detail)
 	}
 
 	body, err := io.ReadAll(response.Body)

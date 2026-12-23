@@ -4,11 +4,14 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -670,6 +673,18 @@ func (m *Manager) stopSocketCandidates(dagRun ir.DAGRunRef, dag *ir.DAG) []strin
 		return []string{own}
 	}
 	return m.dagSocketCandidates(dagRun, dag)
+}
+
+// RetryFailedStep sends the request to the process that runs req.Run on this
+// host. An error that is not sock.ErrRejected can follow an accepted retry
+// whose reply was lost, so the caller must not send the request again.
+func (m *Manager) RetryFailedStep(ctx context.Context, req StepRetryRequest) error {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	_, err = sock.NewClient(m.SocketAddr(req.Run)).RequestContext(ctx, http.MethodPost, "/retry", bytes.NewReader(body))
+	return err
 }
 
 func isLocalWorkerID(workerID string) bool {

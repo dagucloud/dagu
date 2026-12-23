@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
@@ -163,11 +164,18 @@ type DispatchTaskStore interface {
 	NotifyLeaseRelease()
 }
 
-// ResumesSubRun reports whether the task resumes a sub DAG-run that any
-// matching worker may continue.
+// ResumesSubRun reports whether the task continues a waiting sub DAG-run that
+// any matching worker may take: one that resumes, or one that waits on the way
+// to the sub DAG-run that a person acted on.
 func (t *DispatchTask) ResumesSubRun() bool {
-	return t.ParentDAGRunID != "" && t.TargetWorkerID == "" &&
-		t.PreviousStatus != nil && t.PreviousStatus.Status == ir.Queued && t.PreviousStatus.Resume
+	if t.ParentDAGRunID == "" || t.TargetWorkerID != "" || t.PreviousStatus == nil {
+		return false
+	}
+	if t.PreviousStatus.Status == ir.Queued && t.PreviousStatus.Resume {
+		return true
+	}
+	path, err := dagrun.ParseRetryPath(t.RetryPath)
+	return err == nil && path.ContinuesRuns() && t.PreviousStatus.Status == ir.Waiting
 }
 
 // WorkerHeartbeatRecord is the shared presence record for a worker.

@@ -578,11 +578,12 @@ Rules:
 - When the last such worker stops after that check, a resumed sub DAG-run on a
   worker of its own waits for one for `coordinator.worker_wait_timeout`,
   2 minutes by default, while its root runs, as at its first start. It then
-  waits again, and so does its root, with the action stored and the other
-  waiting steps unchanged, until a worker is up. A root DAG-run that was
-  dispatched to that worker stays `queued` for the next one and keeps its run
-  slot, as any DAG-run dispatched from a queue does. A sub DAG-run that only
-  the worker of its agent session can continue fails instead.
+  waits again, and so does each run that calls it, with the action stored and
+  the other waiting steps unchanged, until a worker is up. The same holds for a
+  sub DAG-run between the root and the one that the person acted on. A root
+  DAG-run that was dispatched to that worker stays `queued` for the next one
+  and keeps its run slot, as any DAG-run dispatched from a queue does. A sub
+  DAG-run that only the worker of its agent session can continue fails instead.
 - An attempt that fails or is stopped before a worker reports its status
   keeps the message, and a retry answers it.
 

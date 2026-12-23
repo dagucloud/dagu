@@ -1946,6 +1946,15 @@ export const baseEnglish = {
   'Retry loading more': 'Retry loading more',
   'Retry queue': 'Retry queue',
   'Retry request accepted': 'Retry request accepted',
+  'Blocked steps can start once their dependencies are satisfied.':
+    'Blocked steps can start once their dependencies are satisfied.',
+  'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.':
+    'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.',
+  'Retry not confirmed. Check the run before trying again.':
+    'Retry not confirmed. Check the run before trying again.',
+  'This retry is no longer available. Close this dialog and check the run.':
+    'This retry is no longer available. Close this dialog and check the run.',
+  'Step retry accepted': 'Step retry accepted',
   'Retry scope': 'Retry scope',
   'Retry selected': 'Retry selected',
   'Retry step': 'Retry step',
