@@ -96,6 +96,32 @@ func TestYAMLTimestampsKeepTheirText(t *testing.T) {
 		})
 		assert.Equal(t, "2024-01-15\n", out.String())
 	})
+
+	// An alias shares the node of its anchor, yet as a key it is text and as
+	// a value in YAML output it stays a timestamp.
+	t.Run("YAMLAliases", func(t *testing.T) {
+		t.Parallel()
+
+		out := runDataConvert(t, map[string]any{"from": "yaml", "to": "yaml", "data": `
+? &key 2024-01-15
+: x
+value: *key
+day: &day 2024-02-01
+*day : z
+`})
+		assert.Equal(t, "\"2024-01-15\": x\n\"2024-02-01\": z\nday: 2024-02-01T00:00:00Z\nvalue: 2024-01-15T00:00:00Z\n", out.String())
+	})
+
+	t.Run("RejectsInvalidTimestamp", func(t *testing.T) {
+		t.Parallel()
+
+		exec, err := newExecutor(context.Background(), dataStep(opConvert, map[string]any{
+			"from": "yaml", "to": "json", "data": "a: !!timestamp soon\n",
+		}))
+		require.NoError(t, err)
+		exec.SetStdout(&bytes.Buffer{})
+		require.ErrorContains(t, exec.Run(context.Background()), "as a !!timestamp")
+	})
 }
 
 func TestConvertJSONToCSVWithoutHeader(t *testing.T) {

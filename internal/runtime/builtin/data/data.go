@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/datapath"
@@ -253,12 +254,34 @@ func parseYAML(value any, keepTimestamps bool) (any, error) {
 // the other timestamps as they are.
 func timestampsAsText(node *yaml.Node, keepValues bool) {
 	for i, child := range node.Content {
-		isKey := node.Kind == yaml.MappingNode && i%2 == 0
-		if child.Kind == yaml.ScalarNode && child.ShortTag() == "!!timestamp" && (isKey || !keepValues) {
-			child.Tag = "!!str"
+		switch {
+		case !keepValues:
+			if isTimestamp(child) {
+				child.Tag = "!!str"
+			}
+		case node.Kind == yaml.MappingNode && i%2 == 0:
+			// The key gets a node of its own, since an alias used as a value
+			// can share the node the key is written as.
+			key := child
+			if key.Kind == yaml.AliasNode {
+				key = key.Alias
+			}
+			if isTimestamp(key) {
+				node.Content[i] = &yaml.Node{
+					Kind: yaml.ScalarNode, Tag: "!!str", Value: key.Value,
+					Line: child.Line, Column: child.Column,
+				}
+			}
 		}
 		timestampsAsText(child, keepValues)
 	}
+}
+
+// isTimestamp reports a scalar that decodes as a timestamp. Text tagged
+// !!timestamp that is no timestamp keeps its tag, so decoding rejects it.
+func isTimestamp(node *yaml.Node) bool {
+	var t time.Time
+	return node.Kind == yaml.ScalarNode && node.ShortTag() == "!!timestamp" && node.Decode(&t) == nil
 }
 
 func parseDelimited(raw string, cfg config) (any, error) {
