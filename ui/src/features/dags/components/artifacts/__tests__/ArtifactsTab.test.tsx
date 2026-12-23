@@ -547,7 +547,7 @@ describe('ArtifactsTab', () => {
       });
     mockNavigationArtifacts({
       preview: { truncated: true },
-      download: { data: { text } },
+      download: { data: { text }, response: new Response() },
     });
     renderArtifactsTab();
     await screen.findByText('contents of out/a.txt');
