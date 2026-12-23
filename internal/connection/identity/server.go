@@ -21,12 +21,12 @@ const issuerPath = "/oidc/servers/"
 
 var (
 	// ErrNoIssuer reports that the server has no issuer at which verifiers find
-	// its keys, so it signs no token.
+	// its keys, or cannot tell whether it has one, so it signs no token.
 	ErrNoIssuer = errors.New("this server cannot sign identity tokens")
 	// ErrNotConnected is the ErrNoIssuer of a server that is not connected to
 	// Dagu Cloud. It tells a person how to connect it.
 	ErrNotConnected = fmt.Errorf("%w: it is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. "+
-		"Connect it on the License page of the web UI, or with 'dagu license activate'. "+
+		"Connect it on the page 'Plan & features' of the web UI, or with 'dagu license activate'. "+
 		"A free license is enough; an offline license does not connect a server", ErrNoIssuer)
 )
 
@@ -56,7 +56,7 @@ func (s Server) Issuer(ctx context.Context) (string, error) {
 	}
 	licensed, err := s.Licensed(ctx)
 	if err != nil {
-		return "", fmt.Errorf("check whether the server is connected to Dagu Cloud: %w", err)
+		return "", fmt.Errorf("%w: it cannot tell whether it is connected to Dagu Cloud: %w", ErrNoIssuer, err)
 	}
 	if !licensed {
 		return "", ErrNotConnected

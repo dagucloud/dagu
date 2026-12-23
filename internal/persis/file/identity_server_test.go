@@ -69,7 +69,7 @@ func TestIdentityServerIssuer(t *testing.T) {
 		require.Len(t, files, 1)
 		require.NoError(t, os.WriteFile(files[0], []byte("{"), 0o600))
 		_, _, err = issuerOf(t, cfg)
-		require.Error(t, err)
-		assert.NotErrorIs(t, err, identity.ErrNoIssuer)
+		require.ErrorIs(t, err, identity.ErrNoIssuer)
+		assert.NotErrorIs(t, err, identity.ErrNotConnected)
 	})
 }

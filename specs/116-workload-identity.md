@@ -775,8 +775,8 @@ provider answered. No DAG has to run.
 - Its namespace is that of the connection. `dagu identity test` takes
   `--namespace`, or `--workspace` while namespaces are off.
 - As with a run, the first token of a server creates the key. A test fails
-  while the server is not [connected](#connection) or has no issuer. The
-  endpoint then answers 409.
+  while the server is not [connected](#connection), cannot tell whether it is,
+  or has no issuer. The endpoint then answers 409 with the reason.
 
 The trade depends on the provider:
 

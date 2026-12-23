@@ -1922,7 +1922,7 @@ func TestConnectedToCloud(t *testing.T) {
 		"KeyNotActivated": {cfg: ManagerConfig{ConfigKey: "KEY-1"}, none: true, wantErr: "not activated yet"},
 		"OtherKey":        {cfg: ManagerConfig{ConfigKey: "KEY-2"}, wantErr: "not activated yet"},
 		"ForeignToken":    {change: func(ad *ActivationData) { ad.Token = signToken(t, otherPriv, validClaims()) }, wantErr: "does not verify"},
-		"OtherServerID":   {change: func(ad *ActivationData) { ad.ServerID = "srv-2" }, wantErr: "activated for the server ID srv-2"},
+		"OtherServerID":   {change: func(ad *ActivationData) { ad.ServerID = "srv-2" }, wantErr: "activated for the server ID srv-2, but the server's ID is srv-1; activate the license again"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := &mockActivationStore{loadErr: test.loadErr}

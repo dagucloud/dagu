@@ -6,6 +6,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -543,7 +544,8 @@ func TestTestIdentityConnectionRefused(t *testing.T) {
 	t.Parallel()
 	sts := &fakeSTS{}
 	server := connectedServer()
-	server.Licensed = func(context.Context) (bool, error) { return false, nil }
+	var unreadable error
+	server.Licensed = func(context.Context) (bool, error) { return false, unreadable }
 	f := newProbedFixture(t, sts, server)
 	_, err := f.createIn(opsManager(), &apigen.CreateConnectionRequest{
 		Name: "target", Provider: new(apigen.CreateConnectionRequestProviderAws), Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN)},
@@ -552,6 +554,11 @@ func TestTestIdentityConnectionRefused(t *testing.T) {
 	_, err = f.test(opsManager(), "ops")
 	requireStatus(t, http.StatusConflict, err)
 	assert.ErrorContains(t, err, identity.ErrNotConnected.Error())
+
+	unreadable = errors.New("the license is activated for another server ID")
+	_, err = f.test(opsManager(), "ops")
+	requireStatus(t, http.StatusConflict, err)
+	assert.ErrorContains(t, err, unreadable.Error())
 
 	f.cfg.WorkloadIdentityEnabled = false
 	_, err = f.test(opsManager(), "ops")
