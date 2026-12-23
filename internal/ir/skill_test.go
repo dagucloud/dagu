@@ -61,7 +61,7 @@ func TestSkillEntriesOfAnAgentStep(t *testing.T) {
 
 func TestParseHarnessSkillsJSON(t *testing.T) {
 	t.Parallel()
-	skills, err := ParseHarnessSkills(`[{"source":"owner/repo","name":"tdd"}, "local"]`)
+	skills, err := ParseHarnessSkills(`[{"source":"owner/repo","name":"tdd"}]`)
 	assert.NoError(t, err)
 	assert.Equal(t, []HarnessSkill{{Source: "owner/repo", Name: "tdd"}}, skills)
 
@@ -69,7 +69,7 @@ func TestParseHarnessSkillsJSON(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Empty(t, skills)
 
-	for _, bad := range []string{`nope`, `{"a":1}`, `[{"source":"x","name":"tdd"}]`, `["a","a"]`} {
+	for _, bad := range []string{`nope`, `["local"]`, `{"a":1}`, `[{"source":"x","name":"tdd"}]`, `["a","a"]`} {
 		_, err = ParseHarnessSkills(bad)
 		assert.Error(t, err, bad)
 	}

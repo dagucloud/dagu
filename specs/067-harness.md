@@ -356,7 +356,9 @@ names included.
 `skills: ${params.skills}` whose value is a JSON-encoded array of the same
 items, so one reusable DAG can take its skills from its caller. The value is
 validated when the step runs, before the provider is invoked, and `[]` means
-no skills. At load, such a step is assumed to need skills from GitHub: Dagu
+no skills. Its items must be `{source, name}` objects; a skill of the skills
+directory is named only in a literal list, and a name string in a variable's
+value is refused. At load, such a step is assumed to need skills from GitHub: Dagu
 infers Node.js for the DAG and applies the host-local check; the duplicate
 and one-source-per-name checks run against the resolved value of the step
 only.

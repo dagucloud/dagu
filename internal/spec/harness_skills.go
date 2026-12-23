@@ -68,6 +68,11 @@ func inferHarnessSkillTools(dag *ir.DAG) error {
 			if err := validateSkillProvider(dag.Harnesses, cfg, false); err != nil {
 				return fmt.Errorf("step %q: %w", step.Name, err)
 			}
+			for _, fallback := range fallbacks {
+				if err := validateSkillProvider(dag.Harnesses, fallback, false); err != nil {
+					return fmt.Errorf("step %q fallback: %w", step.Name, err)
+				}
+			}
 			needed = true
 			continue
 		}
