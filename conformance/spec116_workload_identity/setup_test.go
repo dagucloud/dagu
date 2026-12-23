@@ -92,15 +92,18 @@ secrets:
 		for _, dag := range dags {
 			result := s.runner.RunWithEnv(s.env, "start", dag)
 			tokens, _ := v.received()
-			require.Len(t, tokens, 1, result.Stderr())
+			require.NotEmpty(t, tokens, result.Stderr())
 			if dag != trusted {
 				result.ExpectNonZeroExitCode()
 				continue
 			}
 			result.ExpectExitCode(0)
-			claims := claimsOf(tokens[0])
-			assert.Equal(t, subject, claims["sub"])
-			printed.ExpectStderrContains(claims["iss"].(string))
+			// The secret and the step each log in with a token.
+			for _, token := range tokens {
+				claims := claimsOf(token)
+				assert.Equal(t, subject, claims["sub"])
+				printed.ExpectStderrContains(claims["iss"].(string))
+			}
 		}
 	}
 }
