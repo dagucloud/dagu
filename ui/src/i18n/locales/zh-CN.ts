@@ -561,6 +561,7 @@ export const baseChinese = {
   'DAGRun is queued for execution': 'DAG 运行已加入执行队列',
   'Execution was aborted': '执行已中止',
   'Waiting for manual action': '等待手动操作',
+  'Waiting for a worker': '正在等待 Worker',
   'Execution was rejected': '执行已被拒绝',
   Workflow: '工作流',
   DAGs: 'DAG 列表',
@@ -3197,6 +3198,9 @@ export const baseChinese = {
   'Answer the question': '回答问题',
   'Or ask for a change': '或要求修改',
   'Working on the reply': '正在生成回复',
+  'Message saved. Waits for a worker': '消息已保存。正在等待 Worker',
+  'Message saved. Waits for a worker with {selector}':
+    '消息已保存。正在等待带有 {selector} 的 Worker',
   'Step prompt': '步骤提示词',
   'System prompt': '系统提示词',
   'Tool result': '工具结果',

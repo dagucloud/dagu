@@ -359,32 +359,47 @@ func toTriggerType(t ir.TriggerType) *api.TriggerType {
 }
 
 func toDAGRunConditions(status ir.Status, conditions []ir.DAGRunCondition) *[]api.DAGRunCondition {
-	if status != ir.Queued || len(conditions) == 0 {
+	if status != ir.Queued && status != ir.Waiting {
 		return nil
 	}
 
 	result := make([]api.DAGRunCondition, 0, len(conditions))
 	for _, condition := range conditions {
-		checkedAt, err := time.Parse(time.RFC3339, condition.CheckedAt)
-		if err != nil {
-			continue
+		if converted := toDAGRunCondition(&condition); converted != nil {
+			result = append(result, *converted)
 		}
-		conditionStatus, ok := toDAGRunConditionStatus(condition.Status)
-		if !ok {
-			continue
-		}
-		result = append(result, api.DAGRunCondition{
-			Type:      condition.Type,
-			Status:    conditionStatus,
-			Reason:    condition.Reason,
-			Message:   condition.Message,
-			CheckedAt: checkedAt,
-		})
 	}
 	if len(result) == 0 {
 		return nil
 	}
 	return &result
+}
+
+// toDAGRunCondition returns condition, or nil for none and for one that does
+// not decode.
+func toDAGRunCondition(condition *ir.DAGRunCondition) *api.DAGRunCondition {
+	if condition == nil {
+		return nil
+	}
+	checkedAt, err := time.Parse(time.RFC3339, condition.CheckedAt)
+	if err != nil {
+		return nil
+	}
+	conditionStatus, ok := toDAGRunConditionStatus(condition.Status)
+	if !ok {
+		return nil
+	}
+	converted := &api.DAGRunCondition{
+		Type:      condition.Type,
+		Status:    conditionStatus,
+		Reason:    condition.Reason,
+		Message:   condition.Message,
+		CheckedAt: checkedAt,
+	}
+	if len(condition.WorkerSelector) > 0 {
+		converted.WorkerSelector = &condition.WorkerSelector
+	}
+	return converted
 }
 
 func toDAGRunConditionStatus(status string) (api.DAGRunConditionStatus, bool) {

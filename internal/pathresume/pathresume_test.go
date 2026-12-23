@@ -5,6 +5,8 @@ package pathresume_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -12,10 +14,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/pathresume"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v2/internal/queue"
 )
 
 // Two actions on different sub DAG-runs of a root can find it waiting. The
@@ -24,8 +30,8 @@ import (
 func TestResumeLosesRoot(t *testing.T) {
 	t.Parallel()
 	root, child := ir.NewDAGRunRef("root", "root-run"), ir.NewDAGRunRef("child", "child-run")
-	store := &recordingStore{DAGRunStore: filedagrun.NewStore(t.TempDir())}
-	repository := persis.NewDAGRunRepository(store, nil, persis.DAGRunRepositoryOptions{})
+	runs := &recordingStore{DAGRunStore: filedagrun.NewStore(t.TempDir())}
+	repository := persis.NewDAGRunRepository(runs, nil, persis.DAGRunRepositoryOptions{})
 	rootAttempt := writeWaitingRun(t, repository, root, ir.DAGRunRef{}, &ir.Node{
 		Step: ir.Step{Name: "call", SubDAG: &ir.SubDAG{Name: child.Name}}, Status: ir.NodeWaiting,
 		SubRuns: []ir.SubDAGRun{{DAGRunID: child.ID, DAGName: child.Name}},
@@ -48,7 +54,7 @@ func TestResumeLosesRoot(t *testing.T) {
 	})
 
 	require.ErrorIs(t, err, pathresume.ErrRootNotWaiting)
-	assert.Equal(t, []string{root.ID}, store.swapped)
+	assert.Equal(t, []string{root.ID}, runs.swapped)
 }
 
 // A step that runs again lists no sub DAG-run until it starts them. The root is
@@ -78,6 +84,78 @@ func TestResumeWhileRootRunsCallStepAgain(t *testing.T) {
 	require.ErrorIs(t, err, pathresume.ErrRootNotWaiting)
 }
 
+// A resume needs a worker for the root, unless the root runs on this host, and
+// one for each sub DAG-run that runs on a worker of its own. While one is not
+// up, no DAG-run changes and each tells the worker that it waits for.
+func TestResumeNeedsWorkers(t *testing.T) {
+	t.Parallel()
+	gpu, cpu := map[string]string{"gpu": "true"}, map[string]string{"cpu": "true"}
+	for _, tc := range []struct {
+		name       string
+		rootClaim  string
+		childClaim string
+		up         []map[string]string
+		waitsFor   map[string]string
+	}{
+		{name: "OnThisHost"},
+		{name: "RootAndChildInOneProcess", rootClaim: "root", childClaim: "root", waitsFor: gpu},
+		{name: "DispatchedByThisHost", childClaim: "child", waitsFor: cpu},
+		{name: "DispatchedByWorker", rootClaim: "root", childClaim: "child", up: []map[string]string{gpu}, waitsFor: cpu},
+		{name: "BothUp", rootClaim: "root", childClaim: "child", up: []map[string]string{gpu, cpu}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root, child := ir.NewDAGRunRef("root", "root-run"), ir.NewDAGRunRef("child", "child-run")
+			runs := &recordingStore{DAGRunStore: filedagrun.NewStore(t.TempDir())}
+			repository := persis.NewDAGRunRepository(runs, nil, persis.DAGRunRepositoryOptions{})
+			writeRoutedRun(t, repository, root, ir.DAGRunRef{}, gpu, tc.rootClaim, &ir.Node{
+				Step: ir.Step{Name: "call", SubDAG: &ir.SubDAG{Name: child.Name}}, Status: ir.NodeWaiting,
+				SubRuns: []ir.SubDAGRun{{DAGRunID: child.ID, DAGName: child.Name}},
+			})
+			writeRoutedRun(t, repository, child, root, cpu, tc.childClaim, &ir.Node{Step: ir.Step{Name: "fix"}, Status: ir.NodeNotStarted})
+			heartbeats := store.NewWorkerHeartbeatStore(file.NewCollection(t.TempDir()))
+			for i, labels := range tc.up {
+				require.NoError(t, heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+					WorkerID: fmt.Sprint("worker-", i), Labels: labels, LastHeartbeatAt: time.Now().UnixMilli(),
+				}))
+			}
+			resumer := pathresume.Resumer{
+				Repository: repository,
+				Settle: func(_ context.Context, _ dagrun.Attempt, status *ir.DAGRunStatus) (*ir.DAGRunStatus, error) {
+					return status, nil
+				},
+				Workers: &queue.Workers{Heartbeats: heartbeats},
+				AnyWorker: func(context.Context, *ir.DAG, *ir.DAGRunStatus) (bool, error) {
+					return tc.rootClaim != "", nil
+				},
+			}
+
+			launched := false
+			_, err := resumer.Resume(t.Context(), root, child.ID, "fix", dagrun.RetryLeafResume, func(context.Context, *pathresume.Plan) error {
+				launched = true
+				return nil
+			})
+
+			if tc.waitsFor == nil {
+				require.NoError(t, err)
+				assert.True(t, launched)
+				return
+			}
+			wait, ok := errors.AsType[*pathresume.WorkerWait](err)
+			require.True(t, ok, "%v", err)
+			assert.False(t, launched)
+			assert.Empty(t, runs.swapped)
+			require.NoError(t, wait.Record(t.Context(), repository))
+			for ref, storage := range map[ir.DAGRunRef]ir.DAGRunRef{root: {}, child: root} {
+				status := readStatus(t, repository, ref, storage)
+				assert.Equal(t, ir.Waiting, status.Status)
+				require.NotNil(t, status.WorkerWait())
+				assert.Equal(t, tc.waitsFor, status.WorkerWait().WorkerSelector)
+			}
+		})
+	}
+}
+
 // recordingStore records the DAG-runs whose status a caller tried to swap.
 type recordingStore struct {
 	persis.DAGRunStore
@@ -91,18 +169,37 @@ func (s *recordingStore) CompareAndSwapLatestAttemptStatus(ctx context.Context, 
 
 func writeWaitingRun(t *testing.T, repository *persis.DAGRunRepository, ref, root ir.DAGRunRef, node *ir.Node) dagrun.Attempt {
 	t.Helper()
-	dag := &ir.DAG{Name: ref.Name, Steps: []ir.Step{node.Step}}
+	return writeRoutedRun(t, repository, ref, root, nil, "", node)
+}
+
+// writeRoutedRun records a waiting DAG-run that a worker of selector claimed
+// with claim, or that ran on this host when claim is empty.
+func writeRoutedRun(t *testing.T, repository *persis.DAGRunRepository, ref, root ir.DAGRunRef, selector map[string]string, claim string, node *ir.Node) dagrun.Attempt {
+	t.Helper()
+	dag := &ir.DAG{Name: ref.Name, WorkerSelector: selector, Steps: []ir.Step{node.Step}}
 	attempt, err := repository.CreateAttempt(t.Context(), dag, time.Now(), ref.ID, persis.DAGRunCreateAttemptOptions{RootDAGRun: root})
 	require.NoError(t, err)
 	status := ir.DAGRunStatus{
 		Name: ref.Name, DAGRunID: ref.ID, AttemptID: attempt.ID(), Root: ref, Status: ir.Waiting,
-		FinishedAt: time.Now().Format(time.RFC3339), Nodes: []*ir.Node{node},
+		FinishedAt: time.Now().Format(time.RFC3339), Nodes: []*ir.Node{node}, ClaimKey: claim,
 	}
 	if !root.Zero() {
 		status.Root, status.Parent = root, root
 	}
 	writeStatus(t, attempt, status)
 	return attempt
+}
+
+func readStatus(t *testing.T, repository *persis.DAGRunRepository, ref, root ir.DAGRunRef) *ir.DAGRunStatus {
+	t.Helper()
+	attempt, err := repository.FindAttempt(t.Context(), ref)
+	if !root.Zero() {
+		attempt, err = repository.FindSubAttempt(t.Context(), root, ref.ID)
+	}
+	require.NoError(t, err)
+	status, err := attempt.ReadStatusUncached(t.Context())
+	require.NoError(t, err)
+	return status
 }
 
 func writeStatus(t *testing.T, attempt dagrun.Attempt, status ir.DAGRunStatus) {

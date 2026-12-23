@@ -101,6 +101,7 @@ type API struct {
 	procRepository       processRepository
 	dagRunLeaseStore     dispatch.DAGRunLeaseStore
 	workerHeartbeatStore dispatch.WorkerHeartbeatStore
+	workerCertificates   persis.WorkerCertificateStore
 	remoteNodeResolver   *remotenode.Resolver
 	remoteNodeStore      remotenode.Store
 	logEncodingCharset   string
@@ -680,6 +681,14 @@ func WithDAGRunLeaseStore(store dispatch.DAGRunLeaseStore) APIOption {
 func WithSharedQueues(store queue.SharedQueues) APIOption {
 	return func(a *API) {
 		a.sharedQueues = store
+	}
+}
+
+// WithWorkerCertificateStore sets the records that tell which workers are in
+// removal, and so take no more runs.
+func WithWorkerCertificateStore(store persis.WorkerCertificateStore) APIOption {
+	return func(a *API) {
+		a.workerCertificates = store
 	}
 }
 

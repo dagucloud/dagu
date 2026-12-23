@@ -50,6 +50,12 @@ func TestLoadBaseEnv(t *testing.T) {
 		// git in a step use the agent's keys.
 		{"SSH_AUTH_SOCK", true},
 
+		// The desktop session that computer steps operate.
+		{"DISPLAY", unixExpected},
+		{"XAUTHORITY", unixExpected},
+		{"XDG_RUNTIME_DIR", unixExpected},
+		{"DBUS_SESSION_BUS_ADDRESS", unixExpected},
+
 		// Docker credentials must NOT leak through the global env.
 		{"DOCKER_AUTH_CONFIG", false},
 

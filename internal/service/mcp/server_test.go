@@ -2358,7 +2358,7 @@ func TestHasWaitingStep(t *testing.T) {
 			t.Parallel()
 
 			run := daguapi.DAGRunDetails{Status: daguapi.StatusWaiting, Nodes: tt.nodes}
-			require.Equal(t, tt.want, hasWaitingStep(run))
+			require.Equal(t, tt.want, hasWaitingStep(run, false))
 		})
 	}
 }

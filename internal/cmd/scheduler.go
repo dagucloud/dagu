@@ -106,6 +106,7 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, namespaces *persisf
 	deps.LeaseReleases = ctx.Persistence.LeaseReleases
 	deps.DispatchTaskStore = ctx.Persistence.DispatchTaskStore
 	deps.WorkerHeartbeatStore = ctx.Persistence.WorkerHeartbeatStore
+	deps.WorkerCertificates = ctx.workerCertificateStore()
 	deps.LicenseManager = ctx.LicenseManager
 	deps.LibraryDAGRunRepository, deps.LibraryProcRepository = ctx.namespaceStores.LibraryRuns()
 	if namespaces != nil {
@@ -180,6 +181,7 @@ func unitDependencies(ctx *Context, p namespace.Namespace, stores *persisfile.Na
 	deps.DAGRunLeaseStore = ownLeases(server.DAGRunLeaseStore, scope)
 	deps.DispatchTaskStore = server.DispatchTaskStore
 	deps.WorkerHeartbeatStore = server.WorkerHeartbeatStore
+	deps.WorkerCertificates = ctx.workerCertificateStore()
 	// A queued run bound to a worker node is checked against the namespace's
 	// nodes when it is dispatched (Spec 089).
 	if inventories, err := stores.CachedInventoryStore(); err != nil {

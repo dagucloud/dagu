@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	daguapi "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -339,6 +340,92 @@ func TestSendMessageWait(t *testing.T) {
 		{"role": "user", "content": "Postgres."},
 		{"role": "assistant", "content": "Fixed."},
 	}}, steps[1]["chat"])
+}
+
+// A run whose message waits for a worker is at a checkpoint only when a step of
+// it waits for a person: the wait goes on otherwise. Each answer names the
+// worker. A step that calls a sub DAG-run may wait for the worker itself.
+func TestSendMessageWaitsForWorker(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	fixture := newChatFixture(t)
+	attempt, err := fixture.runs.FindAttempt(ctx, ir.NewDAGRunRef(decisionDAGName, decisionDAGRunID))
+	require.NoError(t, err)
+	status, err := attempt.ReadStatus(ctx)
+	require.NoError(t, err)
+	status.Conditions = ir.WithWorkerSelector(ir.NoMatchingWorkerConditions(time.Now()), map[string]string{"gpu": "true"})
+	plan, fix := status.Nodes[0], status.Nodes[1]
+	plan.Status = ir.NodeNotStarted
+	write := func() {
+		require.NoError(t, attempt.Open(ctx))
+		require.NoError(t, attempt.Write(ctx, *status))
+		require.NoError(t, attempt.Close(ctx))
+	}
+	noWait := func(output map[string]any) string {
+		return fixture.svc.recordRunStatus(ctx, runAddress{name: decisionDAGName, dagRunID: decisionDAGRunID}, output)
+	}
+	wait := func(output map[string]any) string {
+		return fixture.svc.waitForRun(ctx, executeInput{
+			Action: executeActionSendMessage, Name: decisionDAGName, StepName: "plan", WaitTimeoutSeconds: 1,
+		}, decisionDAGRunID, output)
+	}
+
+	for _, tc := range []struct {
+		name       string
+		act        func(output map[string]any) string
+		other      ir.NodeStatus
+		calls      []ir.SubDAGRun
+		checkpoint bool
+	}{
+		{name: "NoWait", act: noWait, other: ir.NodeWaiting},
+		{name: "Wait", act: wait, other: ir.NodeSucceeded},
+		{name: "WaitWithCallStep", act: wait, other: ir.NodeWaiting, calls: []ir.SubDAGRun{{DAGRunID: chatSubDAGRunID, DAGName: "child"}}},
+		{name: "WaitWithPersonsStep", act: wait, other: ir.NodeWaiting, checkpoint: true},
+	} {
+		fix.Status, fix.SubRuns = tc.other, tc.calls
+		write()
+		output := map[string]any{}
+		text := tc.act(output)
+		require.Contains(t, text, "waits for a worker with {gpu: true}", tc.name)
+		require.EqualValues(t, ir.Waiting, output["status"], tc.name)
+		workerWait, ok := output["workerWait"].(daguapi.DAGRunCondition)
+		require.True(t, ok, tc.name)
+		require.Equal(t, &map[string]string{"gpu": "true"}, workerWait.WorkerSelector, tc.name)
+		require.Equal(t, tc.checkpoint, strings.Contains(text, "waiting for manual action"), tc.name)
+		_, details := output["run"]
+		require.Equal(t, tc.checkpoint, details, tc.name)
+	}
+}
+
+// An approval in a sub DAG-run tells the worker that this run waits for when
+// its root tells none, as for the sub DAG-run of a repeating step.
+func TestSubRunApprovalWaitsForWorker(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	fixture := newChatFixture(t)
+	fixture.addSubRun(t)
+	attempt, err := fixture.runs.FindSubAttempt(ctx, ir.NewDAGRunRef(decisionDAGName, decisionDAGRunID), chatSubDAGRunID)
+	require.NoError(t, err)
+	status, err := attempt.ReadStatus(ctx)
+	require.NoError(t, err)
+	status.Conditions = ir.WithWorkerSelector(ir.NoMatchingWorkerConditions(time.Now()), map[string]string{"gpu": "true"})
+	require.NoError(t, attempt.Open(ctx))
+	require.NoError(t, attempt.Write(ctx, *status))
+	require.NoError(t, attempt.Close(ctx))
+
+	input := executeInput{
+		Action: executeActionApprove, Name: decisionDAGName, SubDAGRunID: chatSubDAGRunID, StepName: "plan", WaitTimeoutSeconds: 1,
+	}
+	for name, record := range map[string]func(context.Context, executeInput, string, map[string]any) string{
+		"NoWait": fixture.svc.recordActionStatus,
+		"Wait":   fixture.svc.waitForRun,
+	} {
+		output := map[string]any{}
+		require.Contains(t, record(ctx, input, decisionDAGRunID, output), "The sub DAG-run waits for a worker with {gpu: true}", name)
+		require.Contains(t, output, "workerWait", name)
+	}
 }
 
 func TestSendMessageRequiresExecuteRole(t *testing.T) {

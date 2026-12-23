@@ -578,6 +578,7 @@ export const baseJapanese = {
     'DAG 実行は実行待ちのキューに登録されています',
   'Execution was aborted': '実行は中止されました',
   'Waiting for manual action': '手動操作を待っています',
+  'Waiting for a worker': 'ワーカーを待っています',
   'Execution was rejected': '実行は却下されました',
   Workflow: 'ワークフロー',
   DAGs: 'DAG',
@@ -3318,6 +3319,9 @@ export const baseJapanese = {
   'Answer the question': '質問に回答',
   'Or ask for a change': 'または変更を依頼',
   'Working on the reply': '返信を作成中',
+  'Message saved. Waits for a worker': 'メッセージを保存しました。ワーカーを待っています',
+  'Message saved. Waits for a worker with {selector}':
+    'メッセージを保存しました。{selector} のワーカーを待っています',
   'Step prompt': 'ステップのプロンプト',
   'System prompt': 'システムプロンプト',
   'Tool result': 'ツールの結果',

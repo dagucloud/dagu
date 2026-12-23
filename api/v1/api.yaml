@@ -18761,6 +18761,10 @@ components:
         resumed:
           type: boolean
           description: "Whether resume execution was accepted, directly or through a queue"
+        workerWait:
+          allOf:
+            - $ref: "#/components/schemas/DAGRunCondition"
+          description: "Set when the action is stored and no worker can take the DAG-run yet: the WorkerReady condition under which it waits. It resumes once a worker can."
       required:
         - dagRunId
         - stepName
@@ -23207,6 +23211,11 @@ components:
           type: string
           format: date-time
           description: "RFC 3339 timestamp when the condition was observed"
+        workerSelector:
+          type: object
+          additionalProperties:
+            type: string
+          description: "Labels of the worker that the DAG-run waits for, on a WorkerReady condition of a DAG-run that selects its worker"
       required:
         - type
         - status
@@ -23475,7 +23484,7 @@ components:
           description: "True when the DAG-run cannot be retried once it is terminal. Later attempts keep it."
         conditions:
           type: array
-          description: "Type-keyed current-state runtime conditions for the DAG-run. This list reports the latest condition for each type, not a history of queued reasons."
+          description: "Type-keyed current-state runtime conditions for a queued DAG-run, or for a waiting one whose resume finds no worker. This list reports the latest condition for each type, not a history of queued reasons."
           items:
             $ref: "#/components/schemas/DAGRunCondition"
         labels:

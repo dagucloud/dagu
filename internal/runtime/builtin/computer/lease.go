@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -33,6 +34,8 @@ const (
 	workAppFile = "work-app"
 	// appLocksDir holds a lock for each application a step works in.
 	appLocksDir = "apps"
+	// displaysDir holds a directory for each X display.
+	displaysDir = "displays"
 )
 
 // desktopLease holds a lock steps on one host share. The desktop lock
@@ -48,13 +51,24 @@ type desktopLease struct {
 
 // userDesktopLock returns the lock shared by every Dagu process of the user,
 // whatever its data directory, since they all operate the same desktop. It
-// is empty when the user has no cache directory.
+// is empty when the user has no cache directory. An X display is a desktop
+// of its own, so each has its own lock.
 func userDesktopLock() string {
 	dir, err := os.UserCacheDir()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(dir, "dagu", computerhost.DataDirName, desktopLockName)
+	dir = filepath.Join(dir, "dagu", computerhost.DataDirName)
+	if display := os.Getenv("DISPLAY"); runtime.GOOS == "linux" && display != "" {
+		dir = filepath.Join(dir, displaysDir, displayName(display))
+	}
+	return filepath.Join(dir, desktopLockName)
+}
+
+// displayName names an X display's directory. A display's first screen may
+// be named or left out, as :1.0 and :1, and is one desktop either way.
+func displayName(display string) string {
+	return appLockName(strings.TrimSuffix(display, ".0"))
 }
 
 // acquireDesktop waits for the desktop lock in lockDir.
