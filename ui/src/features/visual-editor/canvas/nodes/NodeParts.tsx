@@ -326,6 +326,9 @@ export function RunStatus({
     : (hostStatusLabel(run) ??
       ts(reuseFailed ? 'Reused, failed' : nodeStatusText(run.status)));
   const waitingLabel = ts('Waiting');
+  const failedLabel = ts('{count} failed', {
+    count: run.failedChildCount ?? 0,
+  });
   return (
     <>
       <span
@@ -340,15 +343,15 @@ export function RunStatus({
       </span>
       {!!run.failedChildCount && (
         <span
+          role="img"
+          aria-label={failedLabel}
           className={cn(
             'pointer-events-none inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[10px] font-medium tabular-nums text-[var(--graph-warning)]',
             noBadge && 'absolute right-1 top-0.5'
           )}
         >
           <AlertTriangle aria-hidden="true" className="size-3" />
-          {noBadge
-            ? run.failedChildCount
-            : ts('{count} failed', { count: run.failedChildCount })}
+          {noBadge ? run.failedChildCount : failedLabel}
         </span>
       )}
       {!noBadge && isSkipped(run, reuseOutline) && (

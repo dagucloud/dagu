@@ -1968,6 +1968,11 @@ export const baseJapanese = {
     '依存条件が満たされると、ブロックされたステップを開始できます。',
   'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.':
     '実行中は失敗したステップのみ再試行できます。前提条件は引き続き適用されます。外部への影響は取り消されません。',
+  'Retry not confirmed. Check the run before trying again.':
+    '再試行を確認できませんでした。もう一度試す前に実行を確認してください。',
+  'This retry is no longer available. Close this dialog and check the run.':
+    'この再試行は利用できなくなりました。このダイアログを閉じて実行を確認してください。',
+  'Step retry accepted': 'ステップの再試行が受け付けられました',
   'Recheck dependencies': '依存関係を再確認',
   'Retry scope': '再試行範囲',
   'Retry selected': '選択項目を再試行',

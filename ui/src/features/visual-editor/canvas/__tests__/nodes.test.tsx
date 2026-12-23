@@ -897,7 +897,9 @@ describe('StepNode issues and run', () => {
     const view = renderIn(
       <StepNode {...nodeProps(makeNode({ run }))} selected />
     );
-    expect(view.getByText('2 failed')).toBeVisible();
+    expect(view.getByRole('img', { name: '2 failed' })).toHaveTextContent(
+      '2 failed'
+    );
     expect(view.getByTestId('ve-node-duration')).toBeVisible();
     expect(view.getByTestId('ve-canvas-node-steps[0]')).toHaveClass(
       'ring-primary'

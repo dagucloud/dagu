@@ -14,6 +14,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useClient } from '@/hooks/api';
+import { useI18n } from '@/i18n/I18nProvider';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { I18nText } from '@/i18n/I18nText';
 import { Play, X } from 'lucide-react';
@@ -121,6 +122,7 @@ export function StepRetryDialog({
   const followChildRetry = useContext(FollowChildRetryContext);
   const remoteNode = useRemoteNode();
   const { showToast } = useSimpleToast();
+  const { ts } = useI18n();
   const [includeDownstream, setIncludeDownstream] = useState(false);
   const [bypassPreconditions, setBypassPreconditions] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -220,7 +222,7 @@ export function StepRetryDialog({
         if (error) {
           setError(
             error.message ||
-              'Retry not confirmed. Check the run before trying again.'
+              ts('Retry not confirmed. Check the run before trying again.')
           );
         } else {
           if (child) {
@@ -231,7 +233,7 @@ export function StepRetryDialog({
             });
           }
           onOpenChange(false);
-          showToast('Step retry accepted');
+          showToast(ts('Step retry accepted'));
         }
         return;
       }
