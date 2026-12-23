@@ -266,7 +266,7 @@ function DAGRunTable({
               <div className="flex items-start gap-2 min-w-0">
                 {onToggleBulkSelect && (
                   <div
-                    className="flex h-8 w-8 items-center justify-center rounded-md transition-colors hover:bg-muted focus-within:ring-2 focus-within:ring-ring"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-muted focus-within:ring-2 focus-within:ring-ring"
                     onClick={(event) => {
                       event.stopPropagation();
                       if (event.target !== event.currentTarget) {
@@ -293,7 +293,7 @@ function DAGRunTable({
                 )}
                 <PeekLink
                   peek={{ dag: dagRun.name, run: dagRun.dagRunId }}
-                  className="font-normal text-sm hover:underline"
+                  className="min-w-0 break-words font-normal text-sm hover:underline"
                   onClick={(event) => event.stopPropagation()}
                 >
                   {dagRun.name}

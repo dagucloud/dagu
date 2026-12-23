@@ -95,7 +95,8 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 	client.load = acp.SessionId(session)
 	client.config = sessionConfig
 	defer func() {
-		if err != nil {
+		// The session of a correction of agent.run holds no task.
+		if err != nil || e.step.AgentRun != nil && e.correction != "" {
 			return
 		}
 		// The turn has run, so a fallback provider must not repeat it.

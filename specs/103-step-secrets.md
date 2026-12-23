@@ -106,9 +106,10 @@ each secret value of the run in every field. A value matches in each spelling th
   step log names the variable, never the value.
 - The step fails before the CLI starts when a variable that the CLI needs holds a secret value:
   `HOME`, `TMPDIR`, `PATH`, `DAGU_OUTPUT_FILE`, or one that Dagu sets for the CLI.
-- The step fails before the CLI starts when its `prompt`, `system`, model, shell patterns,
-  `output_schema`, working directory, or the name, description or input schema of a tool of its
-  tool bridge holds a secret value. The error names the field.
+- The step fails before the CLI starts when its `prompt`, the text of its `prompt_files`, its
+  `stdin`, `system`, `args`, the model of an attempt, shell patterns, `output_schema`, working
+  directory, or the name, description or input schema of a tool of its tool bridge holds a secret
+  value. The error names the field.
 - The step fails before the CLI starts when an argument of the CLI, or a file that Dagu writes for
   the CLI of the attempt, holds a secret value, however Dagu encoded the value there. The error names
   the file, never the value.

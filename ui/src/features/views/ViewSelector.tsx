@@ -296,7 +296,7 @@ export function ViewSelector({
               ref={triggerRef}
               type="button"
               variant="outline"
-              className="h-9 min-w-[190px] max-w-[280px] justify-start px-3"
+              className="h-9 min-w-0 max-w-[280px] shrink justify-start px-3 sm:min-w-[190px]"
               aria-label={copy.triggerAria(selectedLabel)}
             >
               {activeView?.pinned ? (

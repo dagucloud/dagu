@@ -9,6 +9,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -79,6 +80,16 @@ func (s *ServerStores) identitySigner(namespaceName, dagsDir string, runs *persi
 			return attempt.ReadDAG(ctx)
 		},
 	}
+}
+
+// IdentityProber returns what tests an identity with the tokens of
+// IdentityMinter.
+func (s *ServerStores) IdentityProber() (*probe.Prober, error) {
+	server, err := s.IdentityServer()
+	if err != nil {
+		return nil, err
+	}
+	return &probe.Prober{Keys: s.IdentityKeyStore(), Server: server}, nil
 }
 
 // checksIn reports whether the server's license checks in with Dagu Cloud.

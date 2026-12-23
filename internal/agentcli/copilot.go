@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
@@ -197,7 +198,7 @@ const (
 // token usage of the session to a file of the private folder.
 func copilotCommand(in Input) (Command, error) {
 	usage := &UsageFile{Path: filepath.Join(in.ConfigDir, copilotUsageFile), Decode: copilotUsage}
-	args := []string{"--output-format", "json", "--no-custom-instructions"}
+	args := append(slices.Clone(in.Args), "--output-format", "json", "--no-custom-instructions")
 	if in.Model != "" {
 		args = append(args, "--model="+in.Model)
 	}

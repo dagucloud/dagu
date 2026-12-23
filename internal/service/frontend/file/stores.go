@@ -184,6 +184,9 @@ func initStores(
 			return fmt.Errorf("failed to initialize workload identity: %w", err)
 		}
 		stores.Identity = publisher
+		if stores.IdentityProber, err = server.IdentityProber(); err != nil {
+			return fmt.Errorf("failed to initialize workload identity: %w", err)
+		}
 	}
 
 	stores.View = namespace.ViewStore()

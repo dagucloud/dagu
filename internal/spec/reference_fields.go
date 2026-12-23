@@ -179,8 +179,9 @@ func (w *referenceFieldWalker) walkStep(path string, step ir.Step) {
 }
 
 // walkAgentRun adds the fields of an agent.run step that no other walker
-// reaches: the prompt, the system text, the fixed inputs of the DAG tools,
-// and the url and header values of its inline mcp_servers entries.
+// reaches: the prompt, the stdin, the system text, the args of the step and
+// of each entry of its fallback, the fixed inputs of the DAG tools, and the
+// url and header values of its inline mcp_servers entries.
 func (w *referenceFieldWalker) walkAgentRun(path string, agent *ir.AgentRun, base ReferenceField) {
 	if agent == nil {
 		return
@@ -191,10 +192,25 @@ func (w *referenceFieldWalker) walkAgentRun(path string, agent *ir.AgentRun, bas
 	base.agentText = true
 	promptPath := path + ".with.prompt"
 	w.add(base.withPathValue(promptPath, agent.Prompt).withField(cmnvalue.WorkflowField(promptPath)))
+	stdinPath := path + ".with.stdin"
+	w.add(base.withPathValue(stdinPath, agent.Stdin).withField(cmnvalue.WorkflowField(stdinPath)))
 	systemPath := path + ".with.system"
 	w.add(base.withPathValue(systemPath, agent.System).withField(cmnvalue.WorkflowField(systemPath)))
+	w.walkAgentRunArgs(path+".with", agent.Args, base)
+	for i, entry := range agent.Fallback {
+		w.walkAgentRunArgs(fmt.Sprintf("%s.with.fallback[%d]", path, i), entry.Args, base)
+	}
 	if agent.CLI != nil {
 		w.walkToolEntries(path+".with.dags", agent.CLI.Tools, base)
+	}
+}
+
+// walkAgentRunArgs adds each of args, the args of an agent.run attempt at
+// path, which the step resolves when it starts.
+func (w *referenceFieldWalker) walkAgentRunArgs(path string, args []string, base ReferenceField) {
+	for i, arg := range args {
+		argPath := fmt.Sprintf("%s.args[%d]", path, i)
+		w.add(base.withPathValue(argPath, arg).withField(cmnvalue.WorkflowField(argPath)))
 	}
 }
 
