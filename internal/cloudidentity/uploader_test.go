@@ -546,6 +546,7 @@ func TestCheckActivation(t *testing.T) {
 		"Uploaded": {change: func(s *server, u *cloudidentity.Uploader) {
 			s.rotate(addNext)
 			u.KeysChanged()
+			time.Sleep(time.Hour)
 		}},
 		"RetiredKeyExpiredWhileDown": {change: func(s *server, u *cloudidentity.Uploader) {
 			s.rotate(addNext, activateNext, addNext)
@@ -563,6 +564,7 @@ func TestCheckActivation(t *testing.T) {
 			})
 			s.cloud.license.Store("")
 			u.LicenseChanged()
+			time.Sleep(time.Hour)
 		}},
 		"NoNextKey": {change: func(s *server, _ *cloudidentity.Uploader) {
 			s.cloud.respond(down)
@@ -609,12 +611,45 @@ func TestCheckActivation(t *testing.T) {
 					require.NoError(t, err)
 					return
 				}
-				require.ErrorIs(t, err, cloudidentity.ErrNextKeyMissing)
+				require.ErrorIs(t, err, identity.ErrRotationRefused)
 				require.ErrorContains(t, err, test.wantErr)
 				require.ErrorContains(t, err, "dagu identity issuer set")
 			})
 		})
 	}
+}
+
+// Verifiers can learn the next key only once Dagu Cloud has it, so the wait
+// before it may sign starts then, and not when the key was made. A later upload
+// of the same key does not start it again.
+func TestActivationWaitsAfterAcceptance(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := newServer(t)
+		uploader, stop := s.start()
+		defer stop()
+		s.cloud.respond(func(identity.JWKS) (cloudconn.IdentityIssuer, error) {
+			return cloudconn.IdentityIssuer{}, errors.New("cloud is down")
+		})
+		s.rotate(addNext, activateNext, addNext)
+		uploader.KeysChanged()
+		time.Sleep(19 * time.Minute)
+		require.ErrorContains(t, uploader.CheckActivation(t.Context()), "cloud is down")
+		require.Zero(t, uploader.Status(t.Context()).NextActivatableAt)
+
+		s.cloud.respond(nil)
+		uploader.KeysChanged()
+		synctest.Wait()
+		accepted := uploader.Status(t.Context()).AcknowledgedAt
+		require.Equal(t, time.Now().UTC(), accepted)
+		time.Sleep(identity.ActivationDelay - time.Second)
+		require.True(t, uploader.Status(t.Context()).AcknowledgedAt.After(accepted), "sent again without the retired key")
+		activatable := accepted.Add(identity.ActivationDelay)
+		require.Equal(t, activatable, uploader.Status(t.Context()).NextActivatableAt)
+		require.ErrorContains(t, uploader.CheckActivation(t.Context()), "it can be activated from "+activatable.Format(time.RFC3339))
+		time.Sleep(time.Second)
+		require.NoError(t, uploader.CheckActivation(t.Context()))
+	})
 }
 
 // unreadablePin is a key store whose pinned issuer cannot be read.
