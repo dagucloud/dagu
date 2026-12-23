@@ -377,7 +377,7 @@ func TestRenameKeepsSuspension(t *testing.T) {
 	began, _ := since("report")
 	require.NoError(t, os.WriteFile(filepath.Join(legacyDir, "nightly.suspend"), nil, 0o600))
 
-	require.NoError(t, repo.Rename(ctx, "report", "nightly"))
+	require.NoError(t, repo.Rename(ctx, "report.yaml", "nightly.yaml"))
 	got, suspended := since("nightly")
 	assert.True(t, suspended)
 	assert.True(t, began.Equal(got), "%s is not %s", got, began)

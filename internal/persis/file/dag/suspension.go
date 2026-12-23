@@ -67,39 +67,41 @@ func (store *Store) SetSuspended(ctx context.Context, id string, suspended bool)
 	})
 }
 
-// CarrySuspension gives the DAG newID, whose file does not exist yet, the
-// suspension of the DAG oldID, so that a suspended DAG is never seen active
-// under its new name. The flag of oldID stays, as after a delete: it holds
-// back the runs queued or retried under that name.
+// CarrySuspension suspends the DAG newID since the same time when the DAG
+// oldID is suspended. It resumes no DAG. The flag of oldID stays, as after a
+// delete: it holds back the runs queued or retried under that name.
 func (store *Store) CarrySuspension(ctx context.Context, oldID, newID string) error {
-	flag := fileName(newID)
-	if flag == fileName(oldID) {
-		return nil
+	// Without a flag to carry, the flags directory is not created.
+	if suspended, err := store.IsSuspended(ctx, oldID); err != nil || !suspended {
+		return err
 	}
 	return store.withSuspendFlagsLock(ctx, func() error {
-		defer store.invalidateIndex()
 		since, suspended, err := store.SuspendedSince(ctx, oldID)
-		if err != nil {
+		if err != nil || !suspended {
 			return err
 		}
-		legacyDir, err := store.legacySuspendFlagsDir()
-		if err != nil {
-			return err
-		}
-		// A flag of newID is one that a deleted or renamed DAG left.
-		target := filepath.Join(store.flagsBaseDir, flag)
-		if suspended {
-			if err := fileutil.WriteFileAtomic(target, suspendFlagData(since), flagPermission); err != nil {
-				return err
-			}
-		} else if err := removeSuspendFlag(target); err != nil {
-			return err
-		}
-		if legacyDir == "" {
-			return nil
-		}
-		return removeSuspendFlag(filepath.Join(legacyDir, flag))
+		defer store.invalidateIndex()
+		return writeSuspendFlag(filepath.Join(store.flagsBaseDir, fileName(newID)), since)
 	})
+}
+
+// replaceSuspension gives newID, a name that no DAG has, the suspension of
+// the DAG oldID, which is about to take it.
+func (store *Store) replaceSuspension(ctx context.Context, oldID, newID string) error {
+	if fileName(oldID) == fileName(newID) {
+		return nil
+	}
+	// A deleted or renamed DAG leaves its flag.
+	leftover, err := store.IsSuspended(ctx, newID)
+	if err != nil {
+		return err
+	}
+	if leftover {
+		if err := store.SetSuspended(ctx, newID, false); err != nil {
+			return err
+		}
+	}
+	return store.CarrySuspension(ctx, oldID, newID)
 }
 
 func (store *Store) IsSuspended(_ context.Context, id string) (bool, error) {
