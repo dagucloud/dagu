@@ -1345,7 +1345,11 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		return initErr
 	}
 
-	_ = a.writeStatus(ctx, attempt, a.Status(ctx))
+	// The steps of a resumed run may read as waiting before any runs, which
+	// would tell the coordinator that this process has ended.
+	st = a.Status(ctx)
+	st.Status = ir.Running
+	_ = a.writeStatus(ctx, attempt, st)
 
 	// Ensure working directory exists
 	if a.preparesForRealSteps() {
