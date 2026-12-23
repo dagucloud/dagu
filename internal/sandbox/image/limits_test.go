@@ -62,9 +62,20 @@ func TestLimits(t *testing.T) {
 			err: fmt.Sprintf("the layers have more than %d bytes", limit),
 		},
 		{
-			name:  "uncompressed layers",
+			name:  "uncompressed layer",
 			image: testImage{layers: []testLayer{layerOf(file("zeros", strings.Repeat("\x00", 8*limit)))}},
 			err:   fmt.Sprintf("the uncompressed layers hold more than %d bytes", limit),
+		},
+		{
+			// Each layer holds less than the limit, and both more. The
+			// second replaces the file of the first, so the image stays
+			// within the limit.
+			name: "uncompressed layers",
+			image: testImage{layers: []testLayer{
+				layerOf(file("f", strings.Repeat("a", limit*3/5))),
+				layerOf(file("f", strings.Repeat("b", limit*3/5))),
+			}},
+			err: fmt.Sprintf("the uncompressed layers hold more than %d bytes", limit),
 		},
 		{
 			name: "zstd window",
