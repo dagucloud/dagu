@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/creack/pty"
-	"github.com/mdlayher/vsock"
 
 	"github.com/dagucloud/dagu/v2/prototype/sandbox/tree"
 	"github.com/dagucloud/dagu/v2/prototype/sandbox/wire"
@@ -47,7 +46,7 @@ func serveSessions() error {
 			return nil
 		case <-next:
 		}
-		conn, err := vsock.Dial(vsock.Host, wire.SessionPort, nil)
+		conn, err := dialPort(wire.SessionPort)
 		if err != nil {
 			return fmt.Errorf("session channel: %w", err)
 		}
@@ -148,11 +147,13 @@ func (s *session) send(v any) error {
 func (s *session) step(open wire.Open, d *folder) error {
 	var copied [2]time.Duration
 	start := time.Now()
-	if err := s.copyIn(open, d); err != nil {
-		return fmt.Errorf("copy in: %w", err)
+	if !open.Shared {
+		if err := s.copyIn(open, d); err != nil {
+			return fmt.Errorf("copy in: %w", err)
+		}
+		copied[0] = time.Since(start)
+		defer func() { d.mu.Lock(); d.active--; d.mu.Unlock() }()
 	}
-	copied[0] = time.Since(start)
-	defer func() { d.mu.Lock(); d.active--; d.mu.Unlock() }()
 
 	usePath(open.Env)
 	cmd := exec.Command(open.Argv[0], open.Argv[1:]...)
@@ -182,6 +183,9 @@ func (s *session) step(open wire.Open, d *folder) error {
 			return err
 		}
 		code = exit.ExitCode()
+	}
+	if open.Shared {
+		return s.send(wire.Out{Exited: true, Exit: code})
 	}
 	start = time.Now()
 	if err := s.copyOut(open, d, kept, code, copied, start); err != nil {

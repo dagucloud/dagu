@@ -114,6 +114,7 @@ func run(home string, args []string) (int, error) {
 	image := fs.String("image", "", "image disk")
 	dir := fs.String("dir", "", "working directory")
 	idle := fs.Duration("idle", 5*time.Second, "how long the VM stays without a step")
+	shared := fs.Bool("shared", false, "the VM sees the folder itself")
 	verbose := fs.Bool("v", false, "print timings")
 	var env, exclude, network list
 	fs.Var(&env, "env", "NAME=value")
@@ -146,6 +147,9 @@ func run(home string, args []string) (int, error) {
 	defer func() { _ = conn.Close() }()
 	ready := time.Since(start)
 
+	if *shared {
+		return runShared(conn, wire.Open{Shared: true, Dir: work, Argv: fs.Args(), Env: env})
+	}
 	start = time.Now()
 	host, err := tree.Scan(work, exclude)
 	if err != nil {
@@ -234,6 +238,26 @@ func run(home string, args []string) (int, error) {
 		code = 1
 	}
 	return code, nil
+}
+
+func runShared(conn net.Conn, open wire.Open) (int, error) {
+	if err := gob.NewEncoder(conn).Encode(open); err != nil {
+		return 0, err
+	}
+	dec := gob.NewDecoder(bufio.NewReader(conn))
+	for {
+		var out wire.Out
+		if err := dec.Decode(&out); err != nil {
+			return 0, fmt.Errorf("the VM ended: %w", err)
+		}
+		if out.Exited {
+			if out.Err != "" {
+				return 0, errors.New(out.Err)
+			}
+			return out.Exit, nil
+		}
+		_, _ = os.Stdout.Write(out.Log)
+	}
 }
 
 // connect reaches the VM's process, and starts it when there is none.

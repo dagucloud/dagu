@@ -60,6 +60,8 @@ type Open struct {
 	Tree    tree.Tree
 	Argv    []string
 	Env     []string
+	// Shared means that Dir is the host's own folder, so nothing is copied.
+	Shared bool
 	// Shell gives the command a terminal and copies no files.
 	Shell      bool
 	Rows, Cols uint16

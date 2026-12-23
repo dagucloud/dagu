@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/mdlayher/vsock"
 	"github.com/vishvananda/netlink"
 	"golang.org/x/net/dns/dnsmessage"
 	"gvisor.dev/gvisor/pkg/tcpip"
@@ -171,7 +170,7 @@ func configure() error {
 }
 
 func dialHost(host string, port uint16) (net.Conn, bool) {
-	c, err := vsock.Dial(vsock.Host, wire.DialPort, nil)
+	c, err := dialPort(wire.DialPort)
 	if err != nil {
 		return nil, false
 	}

@@ -75,6 +75,11 @@ if ProcessInfo.processInfo.environment["VMM_CONSOLE"] != nil {
     console.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading: nil, fileHandleForWriting: .standardError)
     config.serialPorts = [console]
 }
+if let path = ProcessInfo.processInfo.environment["VMM_SHARE"] {
+    let share = VZVirtioFileSystemDeviceConfiguration(tag: "work")
+    share.share = VZSingleDirectoryShare(directory: VZSharedDirectory(url: URL(fileURLWithPath: path), readOnly: false))
+    config.directorySharingDevices = [share]
+}
 do {
     config.storageDevices = try args[5...].enumerated().map { index, path in
         VZVirtioBlockDeviceConfiguration(attachment: try VZDiskImageStorageDeviceAttachment(

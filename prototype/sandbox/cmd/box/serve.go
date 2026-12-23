@@ -40,7 +40,7 @@ func serve(args []string) error {
 	defer func() { _ = lock.Close() }()
 
 	disk := filepath.Join(*box, "disk.ext4")
-	if _, err := os.Stat(disk); err != nil {
+	if _, err := os.Stat(disk); err != nil && os.Getenv("GVISOR") == "" {
 		if out, err := clone(os.Getenv("EMPTY"), disk).CombinedOutput(); err != nil {
 			return fmt.Errorf("new disk: %s", out)
 		}
@@ -173,6 +173,9 @@ func clone(from, to string) *exec.Cmd {
 
 func vmCommand(vm, image, disk string) (*exec.Cmd, error) {
 	build, kernel := os.Getenv("BUILD"), os.Getenv("KERNEL")
+	if os.Getenv("GVISOR") != "" {
+		return gvisorCommand(vm, image, filepath.Dir(disk))
+	}
 	initrd := filepath.Join(build, "initrd")
 	if runtime.GOOS == "darwin" {
 		cmdline := "quiet panic=-1 dagu.serve"

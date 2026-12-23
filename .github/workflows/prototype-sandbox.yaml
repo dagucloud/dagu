@@ -100,3 +100,55 @@ jobs:
           sudo chmod 660 /dev/kvm
           docker pull -q ghcr.io/dagucloud/dagu:latest
           prototype/sandbox/docker.sh
+  gvisor:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    env:
+      BUILD: ${{ github.workspace }}/bin
+      GVISOR: ${{ github.workspace }}/bin/runsc
+      ROOTFS: ${{ github.workspace }}/bin/rootfs
+      GOTOOLCHAIN: auto
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Files
+        run: |
+          mkdir -p "$BUILD" "$ROOTFS"; cd "$BUILD"
+          curl -sSLfO https://storage.googleapis.com/gvisor/releases/release/latest/x86_64/gvisor.tar.zstd
+          curl -sSLfO https://storage.googleapis.com/gvisor/releases/release/latest/x86_64/gvisor.tar.zstd.sha512
+          sha512sum -c gvisor.tar.zstd.sha512 && tar --zstd -xf gvisor.tar.zstd
+          c=$(docker create node:22); docker export "$c" | tar x -C "$ROOTFS" --no-same-owner --exclude='dev/*'
+          chmod -R u+rwX "$ROOTFS"; chmod -R a+rX "$BUILD"
+          cd ../prototype/sandbox
+          for c in init box; do CGO_ENABLED=0 go build -o "$BUILD/$c" ./cmd/$c; done
+          docker pull -q ghcr.io/dagucloud/dagu:latest
+          sudo chmod 000 /dev/kvm
+      - name: As a normal user, no setup
+        id: plain
+        continue-on-error: true
+        run: prototype/sandbox/gvisor-test.sh
+      - name: With an AppArmor profile
+        if: steps.plain.outcome == 'failure'
+        run: |
+          sudo tee /etc/apparmor.d/dagu-sandbox >/dev/null <<P
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile dagu-sandbox $BUILD/{runsc,gvisor-bin/*} flags=(unconfined) {
+            userns,
+          }
+          P
+          sudo apparmor_parser -r /etc/apparmor.d/dagu-sandbox
+          prototype/sandbox/gvisor-test.sh
+      - name: In Dagu's image
+        if: always()
+        run: |
+          sudo chown -R 1000:1000 "$ROOTFS"
+          for o in "" "--security-opt seccomp=unconfined" "--security-opt seccomp=unconfined --security-opt apparmor=unconfined" "--privileged"; do
+            echo "=== docker run $o"
+            docker run --rm $o -v "$BUILD:$BUILD" -v "$PWD:$PWD:ro" -w "$PWD" -e BUILD -e GVISOR -e ROOTFS ghcr.io/dagucloud/dagu:latest prototype/sandbox/gvisor-test.sh 2>&1 | tail -14 | cut -c1-300
+          done

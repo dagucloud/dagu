@@ -9,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -26,6 +28,9 @@ func main() {
 	if err := run(); err != nil {
 		fmt.Println("init:", err)
 	}
+	if hostDir != "" {
+		return
+	}
 	unix.Sync()
 	// Firecracker on x86-64 has no power switch. It ends on a reset.
 	how := unix.LINUX_REBOOT_CMD_POWER_OFF
@@ -38,14 +43,27 @@ func main() {
 // serving makes the guest run many steps instead of one job.
 var serving bool
 
+// hostDir holds the host's sockets where there is no vsock, as in gVisor.
+var hostDir = os.Getenv("DAGU_HOST_DIR")
+
+func dialPort(port uint32) (net.Conn, error) {
+	if hostDir != "" {
+		return net.Dial("unix", filepath.Join(hostDir, "v_"+strconv.Itoa(int(port))))
+	}
+	return vsock.Dial(vsock.Host, port, nil)
+}
+
 func run() error {
+	if hostDir != "" {
+		return serveSessions()
+	}
 	if err := mountRoot(); err != nil {
 		return err
 	}
 	if serving {
 		return serveSessions()
 	}
-	conn, err := vsock.Dial(vsock.Host, wire.ControlPort, nil)
+	conn, err := dialPort(wire.ControlPort)
 	if err != nil {
 		return fmt.Errorf("control channel: %w", err)
 	}
