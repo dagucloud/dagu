@@ -177,10 +177,8 @@ func initStores(
 		stores.Audit = auditStore
 	}
 
-	if cfg.WorkloadIdentityEnabled {
-		stores.Identity = identity.NewPublisher(server.IdentityMinter())
-		stores.IdentityProber = server.IdentityProber()
-	}
+	stores.Identity = identity.NewPublisher(server.IdentityMinter())
+	stores.IdentityProber = server.IdentityProber()
 
 	stores.View = namespace.ViewStore()
 

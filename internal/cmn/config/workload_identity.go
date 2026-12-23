@@ -3,10 +3,6 @@
 
 package config
 
-// workloadIdentitySwitchKey is the undocumented key that turns workload
-// identity on.
-const workloadIdentitySwitchKey = "experimental_workload_identity"
-
 // IdentityConfig holds what the issuer of the server's workload identities
 // follows from (Spec 116). Every service has it, since the coordinator and a
 // run's process sign tokens too.

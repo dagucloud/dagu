@@ -85,8 +85,9 @@ var identityExistingFlags = map[ir.IdentityProvider][]commandLineFlag{
 }
 
 func identitySetupCommand() *cobra.Command {
-	cmd := newIdentityCommand(&cobra.Command{
+	cmd := NewCommand(&cobra.Command{
 		Use:   "setup --connection <name>",
+		Args:  cobra.NoArgs,
 		Short: "Print what makes a provider trust the server's tokens",
 		Long: `Print the documents that make AWS, Google Cloud, Azure, or Vault trust the
 tokens of one DAG, one namespace, or the whole server: a Terraform
@@ -122,7 +123,7 @@ applying a document, goes to stderr.`,
 	}, []commandLineFlag{
 		identityConnectionFlag, identityDAGFlag, identityWorkspaceFlag, identityFormatFlag,
 		identityProviderExistsFlag, identityPoolExistsFlag, identityManagedIdentityFlag, identityResourceGroupFlag,
-	}, cobra.NoArgs, func(ctx *Context, _ []string) error {
+	}, func(ctx *Context, _ []string) error {
 		name, err := ctx.StringParam(identityConnectionFlag.name)
 		if err != nil {
 			return err
@@ -153,12 +154,13 @@ func identitySetupProviderCommand(provider ir.IdentityProvider) *cobra.Command {
 	if provider == ir.IdentityProviderVault {
 		settings = "the scope, the audience, the mount, and the Vault namespace"
 	}
-	return newIdentityCommand(&cobra.Command{
+	return NewCommand(&cobra.Command{
 		Use:   string(provider),
+		Args:  cobra.NoArgs,
 		Short: short,
 		Long: short + ".\n\nWith --dag, omitted settings come from the DAG's identity for the target:\n" +
 			settings + ". The defaults below\nare for a DAG without such an identity.",
-	}, flags, cobra.NoArgs, func(ctx *Context, _ []string) error {
+	}, flags, func(ctx *Context, _ []string) error {
 		target, err := identityTargetOf(ctx, provider)
 		if err != nil {
 			return err

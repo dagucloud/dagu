@@ -167,7 +167,9 @@ func TestMintRefused(t *testing.T) {
 			r.Target.Scope, r.DAG.Path = ir.IdentityScopeServer, "日次"
 		}, `the DAG "日次"`},
 		"NotConnected": {func(s *identity.Server, _ *identity.MintRequest) { s.Licensed = licensed(false) }, "is not connected to Dagu Cloud"},
-		"ServerID":     {func(s *identity.Server, _ *identity.MintRequest) { s.ID = identitytest.ServerID("urn:uuid:" + serverID) }, "is not a UUID"},
+		"ServerID": {func(s *identity.Server, _ *identity.MintRequest) {
+			s.ID = identitytest.ServerID("urn:uuid:" + serverID)
+		}, "is not a UUID"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

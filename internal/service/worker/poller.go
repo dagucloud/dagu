@@ -40,9 +40,6 @@ type Poller struct {
 	// namespaces is set for a worker with namespaces on: it claims the tasks
 	// of every namespace, from coordinators that serve every namespace.
 	namespaces bool
-	// identities is set for a worker with workload identity on, which can
-	// load and run a DAG that names an identity.
-	identities bool
 }
 
 // NewPoller creates a new poller instance
@@ -210,15 +207,10 @@ func isRetryableTaskClaimAckError(err error) bool {
 	return code == codes.Unavailable || code == codes.DeadlineExceeded
 }
 
-// connectionConsumers returns the connection consumers that a worker runs,
-// with that of an identity when identities is set. The coordinator gives a
-// worker no run that needs another.
-func connectionConsumers(identities bool) []string {
-	consumers := spec.SupportedConnectionConsumers()
-	if identities {
-		consumers = append(consumers, connection.ConsumerIdentity)
-	}
-	return consumers
+// connectionConsumers returns the connection consumers that a worker runs. The
+// coordinator gives a worker no run that needs another.
+func connectionConsumers() []string {
+	return append(spec.SupportedConnectionConsumers(), connection.ConsumerIdentity)
 }
 
 // pollForTask polls the coordinator for a task with retry on failure
@@ -235,7 +227,7 @@ func (p *Poller) pollForTask(ctx context.Context, policy backoff.RetryPolicy) (*
 		// The remote task handler asks the coordinator for connection
 		// tokens, for each consumer the DAG loader recognizes.
 		ConnectionTokens:    true,
-		ConnectionConsumers: connectionConsumers(p.identities),
+		ConnectionConsumers: connectionConsumers(),
 		Namespaces:          p.namespaces,
 	}
 

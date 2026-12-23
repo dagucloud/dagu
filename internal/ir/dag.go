@@ -268,12 +268,11 @@ type DAG struct {
 	// while namespaces are off, or empty for a DAG without a workspace. It is
 	// that of the first document of the DAG's file, or, for an action, that of
 	// the DAG that runs it. Nil is unknown, and a run then gets no identity
-	// token. It is set only while workload identity is on.
+	// token.
 	IdentityWorkspace *string `json:"identityWorkspace,omitempty"`
 	// IdentityFile is the file that names the DAG in the subject of its
 	// workload identities when SourceFile does not hold it, as for a run of
-	// the text that a backfill pinned. It changes nothing else of a run, and
-	// is set only while workload identity is on.
+	// the text that a backfill pinned. It changes nothing else of a run.
 	IdentityFile string `json:"identityFile,omitempty"`
 	// Container contains the container definition for the DAG.
 	Container *Container `json:"container,omitempty"`

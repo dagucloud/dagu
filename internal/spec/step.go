@@ -698,7 +698,7 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	// Capabilities-based validators handle all execution type conflicts
 	errs = append(errs, runStepValidationStages(result)...)
 	errs = append(errs, buildStepTrust(s, result)...)
-	if err := buildStepIdentity(ctx, s, result); err != nil {
+	if err := buildStepIdentity(s, result); err != nil {
 		errs = append(errs, err)
 	}
 	errs = append(errs, checkHarnessConnections(ctx, result)...)

@@ -396,7 +396,7 @@ func TestIdentitySetupNamesHost(t *testing.T) {
 	content, err := os.ReadFile(h.config)
 	require.NoError(t, err)
 	settings := "paths:\n  data_dir: " + strconv.Quote(data) + "\n" + strings.TrimPrefix(string(content), "paths:\n") +
-		identityConfig(test.CloudURL)
+		cloudConfig(test.CloudURL)
 
 	require.NoError(t, os.WriteFile(h.config, []byte(settings), 0o600))
 	_, stderr, err := h.setUpIdentity(t, awsSetup("--dag=daily")...)

@@ -15,11 +15,8 @@ import (
 )
 
 // newIdentityUploader returns what keeps Dagu Cloud's copy of the server's
-// identity keys current, or nil while workload identity is off.
+// identity keys current.
 func newIdentityUploader(ctx *Context, entries audit.Store) (*cloudidentity.Uploader, error) {
-	if !ctx.Config.WorkloadIdentityEnabled {
-		return nil, nil
-	}
 	uploader, err := ctx.serverStores.IdentityUploader(ctx, entries)
 	if err != nil {
 		return nil, fmt.Errorf("publish the identity keys through Dagu Cloud: %w", err)
@@ -30,12 +27,8 @@ func newIdentityUploader(ctx *Context, entries audit.Store) (*cloudidentity.Uplo
 	return uploader, nil
 }
 
-// startIdentityUploader runs uploader until the returned function stops it. It
-// does nothing when uploader is nil.
+// startIdentityUploader runs uploader until the returned function stops it.
 func startIdentityUploader(ctx *Context, uploader *cloudidentity.Uploader) (stop func()) {
-	if uploader == nil {
-		return func() {}
-	}
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -69,8 +62,6 @@ func uploadIdentityKeysForRun(ctx *Context) error {
 	if err != nil {
 		return err
 	}
-	if uploader != nil {
-		uploader.UploadForRun(ctx)
-	}
+	uploader.UploadForRun(ctx)
 	return nil
 }

@@ -327,10 +327,9 @@ func (a *API) createIdentityKey(ctx context.Context, workspace *string) (identit
 }
 
 // setIdentityClaims sets in resp what the tokens for conn, an identity
-// connection, name. It sets nothing for another connection, and while workload
-// identity is off.
+// connection, name. It sets nothing for another connection.
 func (a *API) setIdentityClaims(ctx context.Context, resp *api.Connection, conn *connection.Connection) {
-	if a.identity == nil || !conn.Provider.WorkloadIdentity() {
+	if !conn.Provider.WorkloadIdentity() {
 		return
 	}
 	prefix, err := a.identity.Subject(ir.IdentityScopeNamespace, a.identityNamespace(conn.Workspace), identity.DAGRef{})

@@ -59,9 +59,6 @@ var (
 func (h *Handler) recordOrigin(ctx context.Context, task *coordinatorv1.Task, dag *ir.DAG, latest dagrun.Attempt) error {
 	defined := dag.IdentityWorkspace
 	dag.SourceFile, dag.IdentityWorkspace = task.SourceFile, nil
-	if h.identitySigner(ctx) == nil {
-		return nil
-	}
 	child := task.ParentDagRunId != ""
 	if !holdsIdentity(dag) {
 		// A retry of a run whose task names no file, such as that of a
@@ -90,9 +87,8 @@ func (h *Handler) recordOrigin(ctx context.Context, task *coordinatorv1.Task, da
 			return unread(err)
 		}
 	}
-	// A run keeps its definition when it is retried after an edit. A record
-	// made while workload identity was off has no identity, and its file was
-	// not checked.
+	// A run keeps its definition when it is retried after an edit. A record of
+	// an earlier version of Dagu has no identity, and its file was not checked.
 	known, err := recordedDAG(ctx, latest, task)
 	if err != nil {
 		return err
@@ -173,8 +169,8 @@ func (h *Handler) calledByTask(ctx context.Context, task *coordinatorv1.Task) (*
 	}
 	last := path.Calls[len(path.Calls)-1]
 	fits := func(known *ir.DAG) bool {
-		// The file of a record made while workload identity was off was not
-		// checked, and its DAGs have no identity.
+		// The file of a record of an earlier version of Dagu was not checked,
+		// and its DAGs have no identity.
 		return holdsIdentity(known) && runsDefinition(known, last, []byte(task.Definition))
 	}
 	if h.callerCertificate(ctx) == nil {
@@ -243,9 +239,6 @@ func taskCallPath(task *coordinatorv1.Task) ir.CallPath {
 // that worker calls the DAG. For any other DAG it only notes the caller, which
 // reads nothing. Whoever holds the peer token acts as the server.
 func (h *Handler) startDispatch(ctx context.Context, task *coordinatorv1.Task, prepared *preparedDispatchAttempt) (*dispatch.RunStarter, error) {
-	if h.identitySigner(ctx) == nil {
-		return nil, nil
-	}
 	if h.callerCertificate(ctx) == nil {
 		return &dispatch.RunStarter{}, nil
 	}

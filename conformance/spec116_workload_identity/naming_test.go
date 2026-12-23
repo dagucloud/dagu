@@ -15,8 +15,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 )
 
-const switchOn = "DAGU_EXPERIMENTAL_WORKLOAD_IDENTITY=true"
-
 func TestNamingErrors(t *testing.T) {
 	t.Parallel()
 
@@ -56,7 +54,7 @@ func TestNamingErrors(t *testing.T) {
 		t.Run(tc.file, func(t *testing.T) {
 			t.Parallel()
 
-			result := harness.NewRunner(t).RunWithEnv([]string{switchOn}, "validate", tc.file)
+			result := harness.NewRunner(t).Run("validate", tc.file)
 			result.ExpectNonZeroExitCode()
 			result.ExpectStderrContains(tc.parts...)
 		})
@@ -70,7 +68,7 @@ func TestNamingForms(t *testing.T) {
 		t.Run(file, func(t *testing.T) {
 			t.Parallel()
 
-			result := harness.NewRunner(t).RunWithEnv([]string{switchOn}, "validate", file)
+			result := harness.NewRunner(t).Run("validate", file)
 			result.ExpectExitCode(0)
 			result.ExpectStderr("")
 		})
@@ -83,7 +81,7 @@ func TestInheritance(t *testing.T) {
 
 	const runID = "spec116-inherit"
 	home := t.TempDir()
-	harness.NewRunner(t).RunWithEnv([]string{switchOn, "DAGU_HOME=" + home}, "start", "--run-id="+runID, "inherit.yaml")
+	harness.NewRunner(t).RunWithEnv([]string{"DAGU_HOME=" + home}, "start", "--run-id="+runID, "inherit.yaml")
 
 	repository := testutil.NewFileDAGRunRepository(filepath.Join(home, "data", "dag-runs"), persis.DAGRunRepositoryOptions{})
 	attempt, err := repository.FindAttempt(t.Context(), ir.NewDAGRunRef("inherit", runID))
@@ -112,13 +110,4 @@ func provider(identities []ir.Identity) string {
 		return ""
 	}
 	return string(identities[0].Target.Provider)
-}
-
-// The switch hides the key.
-func TestSwitchOff(t *testing.T) {
-	t.Parallel()
-
-	result := harness.NewRunner(t).Run("validate", "valid_forms.yaml")
-	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains(`unknown field "identity"`)
 }

@@ -4,14 +4,12 @@
 package spec
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
@@ -39,28 +37,10 @@ var secretIdentityProviders = []ir.IdentityProvider{
 	ir.IdentityProviderAWS, ir.IdentityProviderGCP, ir.IdentityProviderAzure, ir.IdentityProviderVault,
 }
 
-// identityEnabled reports whether the configuration turns workload identity on.
-func identityEnabled(ctx buildContext) bool {
-	return ctx.ctx != nil && config.GetConfig(ctx.ctx).WorkloadIdentityEnabled
-}
-
-// checkIdentityEnabled returns an error for the key identity of the DAG or
-// step that location names when the configuration leaves workload identity
-// off. The key then reads as one that does not exist.
-func checkIdentityEnabled(ctx buildContext, location string) error {
-	if identityEnabled(ctx) {
-		return nil
-	}
-	return &ir.ValidationError{Field: identityKey, Err: fmt.Errorf("%s: unknown field %q", location, identityKey), Located: true}
-}
-
 // buildIdentity reads the key identity of the DAG.
-func buildIdentity(ctx buildContext, d *dag) ([]ir.Identity, error) {
+func buildIdentity(_ buildContext, d *dag) ([]ir.Identity, error) {
 	if d.Identity == nil && !d.identitySet {
 		return nil, nil
-	}
-	if err := checkIdentityEnabled(ctx, dagLocation("")); err != nil {
-		return nil, err
 	}
 	if d.Identity == false {
 		return nil, ir.NewValidationError(identityKey, nil,
@@ -70,16 +50,9 @@ func buildIdentity(ctx buildContext, d *dag) ([]ir.Identity, error) {
 }
 
 // buildStepIdentity reads the key identity of the step.
-func buildStepIdentity(ctx stepBuildContext, s *step, result *ir.Step) error {
+func buildStepIdentity(s *step, result *ir.Step) error {
 	if s.Identity == nil && !s.identitySet {
 		return nil
-	}
-	location := "Step"
-	if name := cmp.Or(s.ID, s.Name); name != "" {
-		location = fmt.Sprintf("Step %q", name)
-	}
-	if err := checkIdentityEnabled(ctx.buildContext, location); err != nil {
-		return err
 	}
 	if s.Identity == false {
 		result.Identities = []ir.Identity{}
@@ -91,11 +64,10 @@ func buildStepIdentity(ctx stepBuildContext, s *step, result *ir.Step) error {
 }
 
 // parseSecretIdentity returns the identity that the options of the secret def
-// name, or "", and the options that are left for its provider. While the
-// configuration leaves workload identity off, the provider gets every option.
-func parseSecretIdentity(ctx buildContext, def secretRef) (identity string, options map[string]string, err error) {
+// name, or "", and the options that are left for its provider.
+func parseSecretIdentity(def secretRef) (identity string, options map[string]string, err error) {
 	identity, ok := def.Options[identityKey]
-	if !ok || !identityEnabled(ctx) {
+	if !ok {
 		return "", def.Options, nil
 	}
 	if !slices.Contains(secretIdentityProviders, ir.IdentityProvider(def.Provider)) {
@@ -470,8 +442,8 @@ func runsInExistingContainer(dag *ir.DAG, step *ir.Step) bool {
 // setIdentityWorkspace gives each DAG of a file the workspace of the file,
 // which is that of its first DAG. Labels that name no single valid workspace
 // leave it unknown.
-func setIdentityWorkspace(ctx buildContext, dags []*ir.DAG) {
-	if len(dags) == 0 || !identityEnabled(ctx) {
+func setIdentityWorkspace(dags []*ir.DAG) {
+	if len(dags) == 0 {
 		return
 	}
 	name, state := workspace.WorkspaceLabelFromLabels(dags[0].Labels)

@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
@@ -18,7 +17,7 @@ import (
 )
 
 // WithWorkloadIdentity sets what shows and rotates the server's identity keys.
-// Without it, the API answers no identity endpoint.
+// Every API that serves identities needs it.
 func WithWorkloadIdentity(publisher *identity.Publisher) APIOption {
 	return func(a *API) {
 		a.identity = publisher
@@ -34,26 +33,11 @@ func WithCloudIdentity(uploader *cloudidentity.Uploader) APIOption {
 	}
 }
 
-// WithIdentityProber sets what tests identity connections. Without it, the API
-// refuses to test one.
+// WithIdentityProber sets what tests identity connections. Every API that
+// serves identities needs it.
 func WithIdentityProber(prober *probe.Prober) APIOption {
 	return func(a *API) {
 		a.identityProber = prober
-	}
-}
-
-// hideIdentityRoutes answers every identity endpoint as the router answers a
-// path it does not serve, for use while workload identity is off.
-func hideIdentityRoutes(mountedAPIPath string) func(http.Handler) http.Handler {
-	root := strings.TrimRight(mountedAPIPath, "/") + "/identity"
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == root || strings.HasPrefix(r.URL.Path, root+"/") {
-				http.NotFound(w, r)
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
 	}
 }
 

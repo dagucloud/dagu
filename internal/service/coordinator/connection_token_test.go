@@ -326,12 +326,6 @@ func TestResolveConnectionTokenIdentity(t *testing.T) {
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
 	assert.ErrorContains(t, err, `connection "backup-s3": an identity connection serves only identity`)
 	assert.Nil(t, resp)
-
-	// This coordinator has workload identity off.
-	resp, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "backup-s3", DagName: "identities", CheckOnly: true})
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
-	assert.ErrorContains(t, err, "workload identity is not enabled on the coordinator")
-	assert.Nil(t, resp)
 }
 
 // A connection that only CLI steps naming no connection declare, which take

@@ -23,8 +23,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
-// newIdentityHome is newNamespacesHome with workload identity on, whose server
-// is connected to test.CloudURL.
+// newIdentityHome is newNamespacesHome whose server is connected to
+// test.CloudURL.
 func newIdentityHome(t *testing.T, namespaces bool) namespacesHome {
 	t.Helper()
 	return newConnectedHome(t, namespaces, test.CloudURL)
@@ -33,15 +33,15 @@ func newIdentityHome(t *testing.T, namespaces bool) namespacesHome {
 func newConnectedHome(t *testing.T, namespaces bool, cloudURL string) namespacesHome {
 	t.Helper()
 	h := newNamespacesHome(t, namespaces)
-	h.configure(t, identityConfig(cloudURL))
+	h.configure(t, cloudConfig(cloudURL))
 	test.ConnectToCloud(t, &config.Config{Paths: config.PathsConfig{DataDir: filepath.Join(h.home, "data")}})
 	return h
 }
 
-// identityConfig returns the lines of a configuration file that turn workload
-// identity on, with the Dagu Cloud at cloudURL.
-func identityConfig(cloudURL string) string {
-	return "experimental_workload_identity: true\nlicense: {cloud_url: '" + cloudURL + "'}\n"
+// cloudConfig returns the line of a configuration file that sets the Dagu Cloud
+// at cloudURL.
+func cloudConfig(cloudURL string) string {
+	return "license: {cloud_url: '" + cloudURL + "'}\n"
 }
 
 // configure adds text to the home's configuration file.

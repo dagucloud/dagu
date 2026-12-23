@@ -91,7 +91,7 @@ steps:
 `
 	f := newQueueFixture(t)
 	dagsDir := t.TempDir()
-	cfg := &config.Config{Core: config.Core{Location: time.UTC}, WorkloadIdentityEnabled: true}
+	cfg := &config.Config{Core: config.Core{Location: time.UTC}}
 	cfg.Paths.LogDir = t.TempDir()
 	cfg.Paths.DAGsDir = dagsDir
 	ctx := config.WithConfig(f.ctx, cfg)
@@ -133,13 +133,6 @@ steps:
 		assert.Equal(t, "data", dag.WorkingDir, runID)
 		assert.Empty(t, dag.SourceFile, runID)
 	}
-
-	off := &Scheduler{config: &config.Config{Core: cfg.Core}}
-	target, err := off.backfillTarget(f.ctx, &backfill.Record{
-		DAGName: "nightly", Definition: []byte("steps:\n  - run: ls\n"), SourceFile: filepath.Join(dagsDir, "etl.yaml"),
-	})
-	require.NoError(t, err)
-	assert.Empty(t, target.DAG.IdentityFile, "with the switch off")
 }
 
 // writeQueuedRun writes a queued run of the fixture's DAG, a backfill run

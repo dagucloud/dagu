@@ -472,9 +472,7 @@ func filePersistenceFactory(ctx context.Context, cfg *config.Config) (iengine.Pe
 				},
 				ConnectionLocks:        file.NewServerStores(cfg).ConnectionLocks(),
 				ConnectionCatalogLocks: file.NewServerStores(cfg).ConnectionCatalogLocks(),
-			}
-			if cfg.WorkloadIdentityEnabled {
-				stores.NewIdentitySource = file.NewServerStores(cfg).IdentitySigner(dagRunRepository).Source
+				NewIdentitySource:      file.NewServerStores(cfg).IdentitySigner(dagRunRepository).Source,
 			}
 			return stores
 		},

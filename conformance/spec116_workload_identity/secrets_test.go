@@ -29,7 +29,7 @@ func TestSecretErrors(t *testing.T) {
 		t.Run(tc.file, func(t *testing.T) {
 			t.Parallel()
 
-			result := harness.NewRunner(t).RunWithEnv([]string{switchOn}, "validate", tc.file)
+			result := harness.NewRunner(t).Run("validate", tc.file)
 			result.ExpectNonZeroExitCode()
 			result.ExpectStderrContains(tc.parts...)
 		})
@@ -54,16 +54,7 @@ func TestSecretNone(t *testing.T) {
 		"AWS_ACCESS_KEY_ID=process-key", "AWS_SECRET_ACCESS_KEY=process-secret", "AWS_SESSION_TOKEN=",
 	}
 
-	result := harness.NewRunner(t).RunWithEnv(append(env, switchOn), "start", "secret_none.yaml")
+	result := harness.NewRunner(t).RunWithEnv(env, "start", "secret_none.yaml")
 	result.ExpectExitCode(0)
 	require.Contains(t, result.Stdout(), "value is *******")
-}
-
-// With the switch off, the provider refuses the option as any it does not have.
-func TestSecretSwitchOff(t *testing.T) {
-	t.Parallel()
-
-	result := harness.NewRunner(t).Run("start", "invalid_secret_identity.yaml")
-	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains(`unsupported option "identity"`)
 }

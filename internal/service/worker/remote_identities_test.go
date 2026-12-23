@@ -6,7 +6,6 @@ package worker
 import (
 	"context"
 	"errors"
-	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -169,42 +168,38 @@ func TestRemoteConnectionsIdentity(t *testing.T) {
 }
 
 // A worker reports the consumer of identities, without which it gets no run
-// that names one, only while it can load such a DAG.
+// that names one.
 func TestWorkerReportsIdentity(t *testing.T) {
 	t.Parallel()
-	for _, enabled := range []bool{true, false} {
-		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-		client := newMockRemoteCoordinatorClient()
-		var mu sync.Mutex
-		var heartbeat, poll []string
-		client.HeartbeatFunc = func(_ context.Context, req *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			heartbeat = req.GetConnectionConsumers()
-			if poll != nil {
-				cancel()
-			}
-			return &coordinatorv1.HeartbeatResponse{}, nil
-		}
-		client.PollFunc = func(ctx context.Context, _ backoff.RetryPolicy, req *coordinatorv1.PollRequest) (*coordinatorv1.Task, error) {
-			mu.Lock()
-			poll = req.GetConnectionConsumers()
-			if heartbeat != nil {
-				cancel()
-			}
-			mu.Unlock()
-			<-ctx.Done()
-			return nil, ctx.Err()
-		}
-		w := NewWorker("worker-1", 1, client, nil, &config.Config{WorkloadIdentityEnabled: enabled}, nil)
-		w.SetHandler(noopHealthTaskHandler{})
-		require.NoError(t, w.Start(ctx))
-		cancel()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	client := newMockRemoteCoordinatorClient()
+	var mu sync.Mutex
+	var heartbeat, poll []string
+	client.HeartbeatFunc = func(_ context.Context, req *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error) {
 		mu.Lock()
-		for name, consumers := range map[string][]string{"heartbeat": heartbeat, "poll": poll} {
-			require.NotEmpty(t, consumers, name)
-			assert.Equal(t, enabled, slices.Contains(consumers, connection.ConsumerIdentity), name)
+		defer mu.Unlock()
+		heartbeat = req.GetConnectionConsumers()
+		if poll != nil {
+			cancel()
+		}
+		return &coordinatorv1.HeartbeatResponse{}, nil
+	}
+	client.PollFunc = func(ctx context.Context, _ backoff.RetryPolicy, req *coordinatorv1.PollRequest) (*coordinatorv1.Task, error) {
+		mu.Lock()
+		poll = req.GetConnectionConsumers()
+		if heartbeat != nil {
+			cancel()
 		}
 		mu.Unlock()
+		<-ctx.Done()
+		return nil, ctx.Err()
 	}
+	w := NewWorker("worker-1", 1, client, nil, &config.Config{}, nil)
+	w.SetHandler(noopHealthTaskHandler{})
+	require.NoError(t, w.Start(ctx))
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Contains(t, heartbeat, connection.ConsumerIdentity)
+	assert.Contains(t, poll, connection.ConsumerIdentity)
 }

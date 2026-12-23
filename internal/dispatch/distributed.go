@@ -348,8 +348,9 @@ type DAGRunLease struct {
 	// or empty for a worker on the peer token or a lease that a
 	// coordinator predating it wrote.
 	CertificateID string `json:"certificateId,omitempty"`
-	// Starter is who started the run. It is nil while workload identity is
-	// off, and a worker certificate then gets no identity token (Spec 116).
+	// Starter is who started the run. It is nil in a lease that a coordinator
+	// predating it wrote, and a worker certificate then gets no identity token
+	// (Spec 116).
 	Starter *RunStarter `json:"starter,omitempty"`
 	// StopRequested is set once a removal with stop asked the attempt to
 	// stop.

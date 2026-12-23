@@ -173,9 +173,7 @@ func TestEngineRunChecksIdentities(t *testing.T) {
 	defer cancel()
 
 	home := t.TempDir()
-	configFile := filepath.Join(home, "config.yaml")
-	require.NoError(t, os.WriteFile(configFile, []byte("experimental_workload_identity: true\n"), 0o600))
-	engine, err := dagu.New(ctx, dagu.Options{HomeDir: home, ConfigFile: configFile})
+	engine, err := dagu.New(ctx, dagu.Options{HomeDir: home})
 	require.NoError(t, err, "New()")
 	defer func() {
 		require.NoError(t, engine.Close(context.Background()))

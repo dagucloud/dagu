@@ -41,9 +41,6 @@ func (a *API) ListConnectionProviders(ctx context.Context, _ api.ListConnectionP
 	available := a.connectEngine.Providers()
 	resp.Providers = []api.ConnectionProvider{}
 	for _, provider := range connection.Providers() {
-		if provider.WorkloadIdentity() && !a.workloadIdentityEnabled() {
-			continue
-		}
 		p := toConnectionProvider(provider, a.connectEngine.Guide(provider))
 		// A model connection holds a key, and an identity connection its
 		// settings. Neither signs anyone in, so every server with

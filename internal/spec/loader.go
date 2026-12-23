@@ -686,7 +686,7 @@ func loadDAGsFromData(ctx buildContext, data []byte, filePath string, base *base
 	if err := validateUniqueNames(dags); err != nil {
 		return nil, err
 	}
-	setIdentityWorkspace(ctx, dags)
+	setIdentityWorkspace(dags)
 	for _, dag := range dags {
 		dag.BuildWarnings = append(dag.BuildWarnings, ctx.skillLoads.warningList()...)
 	}

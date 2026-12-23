@@ -27,8 +27,8 @@ const cloudURL = "https://127.0.0.1"
 // activate signs licenses for issuerServer.
 var activate = license.TrustTestLicenses()
 
-// issuerServer is the home of a dagu server that is connected to Dagu Cloud,
-// with workload identity on, and the server once it is started.
+// issuerServer is the home of a dagu server that is connected to Dagu Cloud, and
+// the server once it is started.
 type issuerServer struct {
 	server
 	runner *harness.Runner
@@ -52,8 +52,7 @@ func newIssuerServer(t *testing.T) *issuerServer {
 		runner: harness.NewRunner(t),
 		home:   home,
 		env: []string{
-			"DAGU_HOME=" + home, "DAGU_AUTH_MODE=none", "DAGU_EXPERIMENTAL_WORKLOAD_IDENTITY=true",
-			"DAGU_LICENSE_CLOUD_URL=" + cloudURL,
+			"DAGU_HOME=" + home, "DAGU_AUTH_MODE=none", "DAGU_LICENSE_CLOUD_URL=" + cloudURL,
 			"DAGU_TEST_LICENSE_PUBLIC_KEY=" + base64.StdEncoding.EncodeToString(key),
 		},
 		issuer: cloudURL + "/oidc/servers/" + serverID,

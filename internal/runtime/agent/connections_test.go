@@ -309,7 +309,7 @@ func TestAgent_S3CredentialsBesideIdentityConnection(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) { cfg.WorkloadIdentityEnabled = true }))
+	th := test.Setup(t)
 	require.NoError(t, os.WriteFile(th.Config.Paths.BaseConfig, []byte("s3: {profile: backup}\n"), 0o600))
 	dag := th.DAG(t, `
 labels:

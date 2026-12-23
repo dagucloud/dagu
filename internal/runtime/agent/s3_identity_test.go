@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
@@ -73,7 +72,7 @@ func TestAgentS3UsesDAGIdentity(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) { cfg.WorkloadIdentityEnabled = true }))
+	th := test.Setup(t)
 	source := filepath.Join(t.TempDir(), "source.txt")
 	require.NoError(t, os.WriteFile(source, []byte("dump"), 0o600))
 	dag := th.DAG(t, fmt.Sprintf(`

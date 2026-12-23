@@ -11,7 +11,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
@@ -37,17 +36,11 @@ func (*identityAdmission) Token(context.Context, identity.TokenRequest) (*identi
 	return &identity.Token{Value: identityToken, Target: ir.IdentityTarget{Provider: ir.IdentityProviderOIDC}}, nil
 }
 
-func setupIdentities(t *testing.T) test.Helper {
-	return test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) {
-		cfg.WorkloadIdentityEnabled = true
-	}))
-}
-
 // The admission names the attempt that the run then records.
 func TestAgent_AdmitIdentities(t *testing.T) {
 	t.Parallel()
 
-	th := setupIdentities(t)
+	th := test.Setup(t)
 	dag := th.DAG(t, "steps:\n  - run: echo started\n    identity: {oidc: inventory}\n")
 	admission := &identityAdmission{}
 	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{IdentitySource: admission}))
@@ -64,7 +57,7 @@ func TestAgent_AdmitIdentities(t *testing.T) {
 func TestAgent_RefusedIdentity(t *testing.T) {
 	t.Parallel()
 
-	th := setupIdentities(t)
+	th := test.Setup(t)
 	dag := th.DAG(t, `
 secrets:
   - {name: TOKEN, provider: file, key: /nonexistent}
@@ -104,7 +97,7 @@ func TestAgent_NoIdentityAdmission(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			th := setupIdentities(t)
+			th := test.Setup(t)
 			dag := th.DAG(t, "steps:\n  - run: echo started\n"+tt.identity)
 			admission := &identityAdmission{err: errors.New("refused")}
 			tt.options.IdentitySource = admission
@@ -152,7 +145,7 @@ func (s *secretSource) Token(_ context.Context, _ identity.TokenRequest) (*ident
 func TestAgent_ReportsRunBeforeSecretToken(t *testing.T) {
 	t.Parallel()
 
-	th := setupIdentities(t)
+	th := test.Setup(t)
 	dag := th.DAG(t, `
 params: [PASSWORD=from-parent]
 identity:

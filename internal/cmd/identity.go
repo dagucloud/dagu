@@ -15,12 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 )
-
-// identityCommandName names the command group. It stays hidden while workload
-// identity is experimental.
-const identityCommandName = "identity"
 
 var (
 	identityYesFlag = commandLineFlag{
@@ -44,60 +39,31 @@ var (
 // Identity returns the command group for the server's workload identity
 // (Spec 116).
 func Identity() *cobra.Command {
-	cmd := identityGroup(&cobra.Command{
-		Use:    identityCommandName,
-		Short:  "Show, set up, test, and rotate the server's workload identity",
-		Hidden: true,
+	cmd := newCommandGroup(&cobra.Command{
+		Use:   "identity",
+		Args:  cobra.NoArgs,
+		Short: "Show, set up, test, and rotate the server's workload identity",
 		Long: `Work with the server's workload identity: the keys that sign the tokens that
 steps trade for cloud credentials, and the issuer that names the server in
 every trust policy. Dagu Cloud publishes the public keys at the issuer, so the
 server must be connected to it, for which a free license is enough.
 
 No command prints a token or a private key.`,
-	}, identityShowCommand(), identitySetupCommand(), identityTestCommand(), identityRotateCommand())
-	hideHelp(cmd, identityOn, unknownIdentityCommand)
-	return cmd
-}
-
-func identityOn(cfg *config.Config) bool { return cfg.WorkloadIdentityEnabled }
-
-func unknownIdentityCommand(cmd *cobra.Command) error {
-	return unknownCommand(cmd, identityCommandName)
-}
-
-// identityGroup returns a command that prints its help and holds subcommands.
-func identityGroup(cmd *cobra.Command, subcommands ...*cobra.Command) *cobra.Command {
-	cmd = newIdentityCommand(cmd, nil, cobra.NoArgs, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
-	cmd.AddCommand(subcommands...)
+	cmd.AddCommand(identityShowCommand(), identitySetupCommand(), identityTestCommand(), identityRotateCommand())
 	return cmd
-}
-
-// newIdentityCommand returns a command that, while workload identity is off,
-// answers as for a command that does not exist, whatever its arguments.
-func newIdentityCommand(cmd *cobra.Command, flags []commandLineFlag, args cobra.PositionalArgs, run func(*Context, []string) error) *cobra.Command {
-	cmd.Args = cobra.ArbitraryArgs
-	return NewCommand(cmd, flags, func(ctx *Context, values []string) error {
-		if !identityOn(ctx.Config) {
-			return unknownIdentityCommand(ctx.Command)
-		}
-		if err := withUsageLine(ctx.Command, args(ctx.Command, values)); err != nil {
-			return err
-		}
-		return run(ctx, values)
-	})
 }
 
 func identityShowCommand() *cobra.Command {
-	return newIdentityCommand(&cobra.Command{
+	return NewCommand(&cobra.Command{
 		Use:   "show",
+		Args:  cobra.NoArgs,
 		Short: "Show the server's issuer, ID, and published keys",
 		Long: `Show the issuer that the server's tokens name, the server ID that every
 subject holds, each published key, and whether Dagu Cloud has the keys.
 
 It asks the server, which must be running.`,
-	}, nil, cobra.NoArgs, func(ctx *Context, _ []string) error {
+	}, nil, func(ctx *Context, _ []string) error {
 		status, err := callIdentityAPI(ctx, http.MethodGet, "/identity", nil)
 		if err != nil {
 			return err
@@ -116,7 +82,7 @@ func callIdentityAPI(ctx *Context, method, path string, body any) (*api.Identity
 	var status api.IdentityStatus
 	err = c.client.do(ctx, method, path, body, &status, nil)
 	if rerr, ok := errors.AsType[*remoteError](err); ok && rerr.NotFound() {
-		return nil, fmt.Errorf("the server at %s does not serve workload identity: experimental_workload_identity is off there, or the server predates it", c.client.baseURL)
+		return nil, fmt.Errorf("the server at %s has no workload identity; upgrade it to use this command", c.client.baseURL)
 	}
 	if err != nil {
 		return nil, c.explain(err)
@@ -192,8 +158,9 @@ func confirmIdentityChange(ctx *Context, warning string) (bool, error) {
 }
 
 func identityRotateCommand() *cobra.Command {
-	return newIdentityCommand(&cobra.Command{
+	return NewCommand(&cobra.Command{
 		Use:   "rotate [--activate [--now]]",
+		Args:  cobra.NoArgs,
 		Short: "Rotate the keys that sign the server's tokens",
 		Long: `Rotate the server's keys in two steps. Without a flag, a next key is added. It
 is sent to Dagu Cloud at once and does not sign yet. With --activate, that key
@@ -207,7 +174,7 @@ fails until its token is replaced. The command says so and asks first. --yes
 rotates without asking, and is needed without a terminal.
 
 It asks the server, which must be running.`,
-	}, []commandLineFlag{identityActivateFlag, identityNowFlag, identityYesFlag}, cobra.NoArgs, func(ctx *Context, _ []string) error {
+	}, []commandLineFlag{identityActivateFlag, identityNowFlag, identityYesFlag}, func(ctx *Context, _ []string) error {
 		activate, err := ctx.Command.Flags().GetBool(identityActivateFlag.name)
 		if err != nil {
 			return err

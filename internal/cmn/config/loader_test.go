@@ -1596,21 +1596,6 @@ func TestLoad_NamespacesSwitch(t *testing.T) {
 	})
 }
 
-func TestLoad_WorkloadIdentitySwitch(t *testing.T) {
-	t.Run("OffByDefault", func(t *testing.T) {
-		assert.False(t, loadFromYAML(t, "# empty").WorkloadIdentityEnabled)
-	})
-
-	t.Run("Config", func(t *testing.T) {
-		assert.True(t, loadFromYAML(t, "experimental_workload_identity: true\n").WorkloadIdentityEnabled)
-	})
-
-	t.Run("Environment", func(t *testing.T) {
-		cfg := loadWithEnv(t, "# empty", map[string]string{"DAGU_EXPERIMENTAL_WORKLOAD_IDENTITY": "true"})
-		assert.True(t, cfg.WorkloadIdentityEnabled)
-	})
-}
-
 // Every process of a server signs with one issuer, so each reads the settings
 // that give it.
 func TestLoad_IssuerSettingsForEveryService(t *testing.T) {
@@ -1635,7 +1620,7 @@ func TestLoad_UnusedIssuerURLs(t *testing.T) {
 		"license:\n  cloud_url: http://console.example.com\n": {ServiceScheduler, ServiceWorker, ServiceCoordinator},
 	} {
 		configFile := filepath.Join(t.TempDir(), "config.yaml")
-		require.NoError(t, os.WriteFile(configFile, []byte("experimental_workload_identity: true\n"+content), 0600))
+		require.NoError(t, os.WriteFile(configFile, []byte(content), 0600))
 		for _, service := range services {
 			assert.NoError(t, testLoadWithError(t, WithConfigFile(configFile), WithService(service)), "service %v: %s", service, content)
 		}

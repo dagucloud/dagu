@@ -37,7 +37,7 @@ func TestS3Credentials(t *testing.T) {
 
 			home := t.TempDir()
 			require.NoError(t, os.WriteFile(filepath.Join(home, "base.yaml"), []byte(tc.base), 0o600))
-			result := harness.NewRunner(t).RunWithEnv([]string{switchOn, "DAGU_HOME=" + home}, "validate", tc.file)
+			result := harness.NewRunner(t).RunWithEnv([]string{"DAGU_HOME=" + home}, "validate", tc.file)
 			if tc.settings == "" {
 				result.ExpectExitCode(0)
 				return

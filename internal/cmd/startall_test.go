@@ -134,7 +134,6 @@ func TestServersUploadIdentityKeys(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			th := test.SetupCommand(t, test.WithConfigMutator(func(cfg *config.Config) {
-				cfg.WorkloadIdentityEnabled = true
 				cfg.Server.Auth.Mode = config.AuthModeNone
 				test.ConnectToCloud(t, cfg)
 			}))

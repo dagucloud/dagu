@@ -455,7 +455,7 @@ func TestIdentitySetupNotConnected(t *testing.T) {
 	t.Parallel()
 	// A target in the request needs no connections, which are off here.
 	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
-		cfg.WorkloadIdentityEnabled, cfg.ConnectionsEnabled = true, false
+		cfg.ConnectionsEnabled = false
 		cfg.Identity.CloudURL = test.CloudURL
 	})
 	admin := setupClient{server: server, token: getAdminToken(t, server)}

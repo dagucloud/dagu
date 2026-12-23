@@ -27,13 +27,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
-// withIdentity turns workload identity on, on a server that is connected to Dagu
-// Cloud.
+// withIdentity connects a server to Dagu Cloud, without which it signs no
+// identity token.
 func withIdentity(t *testing.T) func(*config.Config) {
-	return func(cfg *config.Config) {
-		cfg.WorkloadIdentityEnabled = true
-		test.ConnectToCloud(t, cfg)
-	}
+	return func(cfg *config.Config) { test.ConnectToCloud(t, cfg) }
 }
 
 // cloudIssuer is the issuer of the server called serverID that withIdentity
@@ -104,7 +101,6 @@ func TestIdentityRotate(t *testing.T) {
 func TestIdentityNotConnected(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
-		cfg.WorkloadIdentityEnabled = true
 		cfg.Identity.CloudURL = test.CloudURL
 	}))
 	var status api.IdentityStatus
@@ -164,7 +160,6 @@ func newCloudHostedServer(t *testing.T, rotated func(identity.KeyStore) identity
 	})
 	server := setupBuiltinAuthServerWith(t,
 		test.WithConfigMutator(func(c *config.Config) {
-			c.WorkloadIdentityEnabled = true
 			c.Paths.DataDir, c.Identity.CloudURL = cfg.Paths.DataDir, cfg.Identity.CloudURL
 		}),
 		test.WithServerOptions(
@@ -234,13 +229,4 @@ func TestIdentityRotateReachesDaguCloud(t *testing.T) {
 	assert.Equal(t, served[1].ID, status.Keys[1].Kid)
 	assert.Equal(t, new(status.CloudUpload.AcknowledgedAt.Add(time.Hour)), status.Keys[1].ActivatableAt)
 	assert.Contains(t, rotate(true, http.StatusConflict).Body, "it can be activated from")
-}
-
-func TestIdentityOff(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t)
-	client := server.Client()
-	client.Get("/api/v1/identity").ExpectStatus(http.StatusNotFound).Send(t)
-	client.Post("/api/v1/identity/rotate", map[string]bool{}).ExpectStatus(http.StatusNotFound).Send(t)
-	client.Post("/api/v1/identity/setup", map[string]string{"connection": "target"}).ExpectStatus(http.StatusNotFound).Send(t)
 }

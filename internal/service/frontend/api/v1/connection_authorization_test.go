@@ -381,9 +381,10 @@ func TestListConnectionProviders(t *testing.T) {
 	}
 	assert.Equal(t, []apigen.ConnectionProviderName{
 		apigen.ConnectionProviderNameGoogle, apigen.ConnectionProviderNameMcp, apigen.ConnectionProviderNameOauth2,
-		apigen.ConnectionProviderNameModel,
+		apigen.ConnectionProviderNameModel, apigen.ConnectionProviderNameAws, apigen.ConnectionProviderNameGcp,
+		apigen.ConnectionProviderNameAzure, apigen.ConnectionProviderNameVault, apigen.ConnectionProviderNameOidc,
 	}, names)
-	assert.Equal(t, []bool{true, true, true, true}, available)
+	assert.NotContains(t, available, false)
 	assert.Empty(t, public.Providers[1].Services)
 	assert.Empty(t, public.Providers[2].Services)
 	assert.Nil(t, public.Providers[0].ModelPresets)

@@ -25,12 +25,9 @@ var identityWorkspaceFlag = commandLineFlag{
 var errIdentityWorkspaceInNamespaces = errors.New("--workspace is not used while namespaces are on: --namespace names the namespace whose DAGs the token stands for")
 
 func identityTestCommand() *cobra.Command {
-	var providers []*cobra.Command
-	for _, provider := range ir.IdentityProviders() {
-		providers = append(providers, identityTestProviderCommand(provider))
-	}
-	return identityGroup(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "test",
+		Args:  cobra.NoArgs,
 		Short: "Test that a provider accepts the server's tokens",
 		Long: `Mint a token for the target that the flags describe, trade it once with the
 provider, and print the token's issuer, sub, and audience, what the trust at
@@ -48,14 +45,19 @@ server's host.
 
 The command prints neither the token nor a credential, and fails when the
 provider refuses the token. A Vault token is revoked at once.`,
-	}, providers...)
+	})
+	for _, provider := range ir.IdentityProviders() {
+		cmd.AddCommand(identityTestProviderCommand(provider))
+	}
+	return cmd
 }
 
 func identityTestProviderCommand(provider ir.IdentityProvider) *cobra.Command {
-	return newIdentityCommand(&cobra.Command{
+	return NewCommand(&cobra.Command{
 		Use:   string(provider),
+		Args:  cobra.NoArgs,
 		Short: "Test the server's tokens at " + identityProviderTitles[provider],
-	}, append(identityTargetFlags(provider), identityWorkspaceFlag), cobra.NoArgs, func(ctx *Context, _ []string) error {
+	}, append(identityTargetFlags(provider), identityWorkspaceFlag), func(ctx *Context, _ []string) error {
 		target, err := identityTargetOf(ctx, provider)
 		if err != nil {
 			return err

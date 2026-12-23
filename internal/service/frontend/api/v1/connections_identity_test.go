@@ -41,13 +41,12 @@ const (
 	identitySessionARN   = "arn:aws:sts::111122223333:assumed-role/dagu-backup/test"
 )
 
-// newIdentityFixture is newConnectionsFixture whose server has workload
-// identity on.
+// newIdentityFixture is newConnectionsFixture whose server has an identity,
+// which opts can replace.
 func newIdentityFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFixture {
 	t.Helper()
-	f := newConnectionsFixture(t, opts...)
-	f.cfg.WorkloadIdentityEnabled = true
-	return f
+	publisher := identity.NewPublisher(identity.NewMinter(&identitytest.KeyStore{}, connectedServer()))
+	return newConnectionsFixture(t, append([]apiv1.APIOption{apiv1.WithWorkloadIdentity(publisher)}, opts...)...)
 }
 
 // fakeSTS is an AWS STS that assumes the role of any token, or refuses each
@@ -348,33 +347,6 @@ func TestIdentityProviderFields(t *testing.T) {
 	}, fields)
 }
 
-// With the switch off, the server neither lists nor accepts the identity
-// providers, and a connection made while it was on can still be read and
-// removed.
-func TestIdentityProvidersSwitchedOff(t *testing.T) {
-	t.Parallel()
-	f := newIdentityFixture(t)
-	body := func(name string) *apigen.CreateConnectionRequest {
-		return &apigen.CreateConnectionRequest{
-			Name: name, Provider: new(apigen.CreateConnectionRequestProviderAws), Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN)},
-		}
-	}
-	created, err := f.createIn(opsManager(), body("target"))
-	require.NoError(t, err)
-
-	f.cfg.WorkloadIdentityEnabled = false
-	assert.Empty(t, f.identityFieldsOf(t))
-	_, err = f.createIn(f.admin(), body("other"))
-	requireStatus(t, http.StatusBadRequest, err)
-	assert.ErrorContains(t, err, "The provider aws is not supported by this server")
-	_, err = f.updateModel(f.admin(), "target", &apigen.UpdateConnectionRequest{Identity: created.Identity})
-	requireStatus(t, http.StatusBadRequest, err)
-
-	params := apigen.DeleteConnectionParams{Workspace: new("ops")}
-	resp, err := f.api.DeleteConnection(opsManager(), apigen.DeleteConnectionRequestObject{Name: "target", Params: params})
-	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](resp, err))
-}
-
 // A developer tests an identity connection as every other one. The response
 // holds what the provider took the token for, but neither the token nor a
 // credential.
@@ -559,10 +531,6 @@ func TestTestIdentityConnectionRefused(t *testing.T) {
 	_, err = f.test(opsManager(), "ops")
 	requireStatus(t, http.StatusConflict, err)
 	assert.ErrorContains(t, err, unreadable.Error())
-
-	f.cfg.WorkloadIdentityEnabled = false
-	_, err = f.test(opsManager(), "ops")
-	requireStatus(t, http.StatusBadRequest, err)
 	assert.Empty(t, sts.token)
 	assert.Empty(t, auditEntriesOf(t, f.audit, "connection_test"))
 }

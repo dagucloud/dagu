@@ -655,16 +655,4 @@ describe('identity connection page', () => {
       })
     );
   });
-
-  // The server then sends neither the issuer nor the sub.
-  it('shows no setup while workload identity is off', async () => {
-    mocks.routes['GET /connections/{name}'] = () =>
-      identityConnection({ issuer: undefined, subjectPrefix: undefined });
-    renderAt('/connections/warehouse?workspace=ops');
-    expect(await screen.findByText(ROLE)).toBeVisible();
-    await waitFor(() =>
-      expect(screen.queryByText('Trust this server')).toBeNull()
-    );
-    expect(setupBodies()).toEqual([]);
-  });
 });

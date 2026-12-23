@@ -1056,14 +1056,6 @@ func TestIdentitySourceFileUnread(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "dag:nightly", claimsOf(t, resp.GetToken())["root_dag"])
 	})
-	t.Run("Off", func(t *testing.T) {
-		t.Parallel()
-		f := newIdentityFixture(t)
-		f.h.defaults.IdentitySigner = nil
-		task := f.backupTask()
-		require.NoError(t, os.Chmod(task.SourceFile, 0))
-		f.start(t, task)
-	})
 }
 
 // A called file that does not load refuses the run with the cause, and no

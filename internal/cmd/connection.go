@@ -55,8 +55,9 @@ func Connection() *cobra.Command {
 		Aliases: []string{"connections"},
 		Short:   "Add, list, test, reconnect, and remove connections",
 		Long: `Work with connections: named OAuth sign-ins, such as a Google Workspace
-account, that a workspace's DAGs name from steps such as mcp.call, and
-model connections, which hold a model provider's API key.
+account, that a workspace's DAGs name from steps such as mcp.call, model
+connections, which hold a model provider's API key, and identity connections,
+which hold the settings of a target that trusts the server's workload identity.
 
 Every subcommand calls the server's REST API. With a remote context it
 acts on that server; with the local context it calls the server that this

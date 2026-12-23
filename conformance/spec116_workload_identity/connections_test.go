@@ -83,7 +83,7 @@ func parseConnection(t *testing.T, body string) identityConnection {
 // the request names it.
 func TestIdentityConnections(t *testing.T) {
 	t.Parallel()
-	s := startServer(t, "DAGU_EXPERIMENTAL_WORKLOAD_IDENTITY=true")
+	s := startServer(t)
 
 	code, body := s.do(t, http.MethodPost, "/connections", createBackup)
 	require.Equal(t, http.StatusCreated, code, body)
@@ -120,18 +120,4 @@ func TestIdentityConnections(t *testing.T) {
 	code, body = s.do(t, http.MethodGet, "/connections/backup-s3", "")
 	require.Equal(t, http.StatusOK, code, body)
 	assert.Equal(t, restore, parseConnection(t, body).Identity)
-}
-
-// Without the development switch, a server refuses the identity providers and
-// does not list them.
-func TestIdentityConnectionsOff(t *testing.T) {
-	t.Parallel()
-	s := startServer(t)
-
-	code, body := s.do(t, http.MethodPost, "/connections", createBackup)
-	assert.Equal(t, http.StatusBadRequest, code, body)
-	assert.Contains(t, body, "The provider aws is not supported by this server")
-	code, body = s.do(t, http.MethodGet, "/connection-providers", "")
-	require.Equal(t, http.StatusOK, code, body)
-	assert.NotContains(t, body, "identityFields")
 }

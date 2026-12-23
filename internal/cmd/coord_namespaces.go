@@ -155,11 +155,9 @@ func openCoordinatorStores(ctx context.Context, cfg *config.Config, name string,
 		ProfileStore:             namespace.ProfileStore(ctx),
 		AgentSessionCleanupQueue: runs.AgentSessionCleanupQueue,
 		EventService:             newEventService(ctx, cfg, namespace.Paths.EventStoreDir),
+		IdentitySigner:           runs.IdentitySigner(),
 		// A library DAG reads the skills of the namespace that runs it.
 		SkillsDir: filepath.Join(namespace.Paths.DAGsDir, spec.SkillsDirName),
-	}
-	if cfg.WorkloadIdentityEnabled {
-		stores.IdentitySigner = runs.IdentitySigner()
 	}
 	complete := stores.SecretStore != nil && stores.ProfileStore != nil &&
 		(stores.EventService != nil || !cfg.EventStore.Enabled)

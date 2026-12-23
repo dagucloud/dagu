@@ -227,12 +227,6 @@ func (w *Worker) namespacesEnabled() bool {
 	return w.cfg != nil && w.cfg.NamespacesEnabled
 }
 
-// identitiesEnabled reports whether the worker has workload identity on. One
-// that has it off cannot load a DAG that names an identity.
-func (w *Worker) identitiesEnabled() bool {
-	return w.cfg != nil && w.cfg.WorkloadIdentityEnabled
-}
-
 // Start begins the worker's operation, launching multiple polling goroutines.
 func (w *Worker) Start(ctx context.Context) (err error) {
 	if w.labelErr != nil {
@@ -329,7 +323,6 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 			poller := NewPoller(w.id, w.coordinatorCli, wrappedHandler, pollerIndex, w.labels)
 			poller.removal = w.removal
 			poller.namespaces = w.namespacesEnabled()
-			poller.identities = w.identitiesEnabled()
 			poller.Run(pollCtx)
 		}(i)
 	}
@@ -1102,7 +1095,7 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 		// The remote task handler asks the coordinator for connection
 		// tokens, so the worker may run a DAG that declares connections.
 		ConnectionTokens:    true,
-		ConnectionConsumers: connectionConsumers(w.identitiesEnabled()),
+		ConnectionConsumers: connectionConsumers(),
 		Environment:         coordinator.ProcessEnvironment(),
 		Namespaces:          w.namespacesEnabled(),
 	}

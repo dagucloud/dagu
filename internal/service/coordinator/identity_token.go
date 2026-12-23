@@ -28,10 +28,7 @@ import (
 
 const identityTokenDenied = "identity token denied"
 
-// errIdentityOff refuses what needs workload identity while the coordinator
-// has it off. The switch of a worker does not count for the coordinator.
-var errIdentityOff = status.Error(codes.PermissionDenied,
-	identityTokenDenied+": workload identity is not enabled on the coordinator; set experimental_workload_identity: true on it to use it")
+var errNoIdentitySigner = status.Error(codes.Unavailable, "identity signer is not configured")
 
 // IdentityTokenClient asks a coordinator for the identity tokens of a run on a
 // worker.
@@ -68,11 +65,11 @@ type identityRun struct {
 }
 
 // identitySigner returns the signer of the identity tokens of the runs that ctx
-// addresses, or nil while workload identity is off.
-func (h *Handler) identitySigner(ctx context.Context) *identity.Signer {
+// addresses.
+func (h *Handler) identitySigner(ctx context.Context) (*identity.Signer, error) {
 	configured := h.stores(ctx).IdentitySigner
 	if configured == nil {
-		return nil
+		return nil, errNoIdentitySigner
 	}
 	signer := *configured
 	signer.ReadDAG = func(ctx context.Context, run ir.DAGRunRef) (*ir.DAG, error) {
@@ -95,15 +92,12 @@ func (h *Handler) identitySigner(ctx context.Context) *identity.Signer {
 		dag.SourceFile = ""
 		return dag, nil
 	}
-	return &signer
+	return &signer, nil
 }
 
 // MintIdentityToken answers a new token of an identity that the DAG of a run
 // on the calling worker has for a step or for its secrets.
 func (h *Handler) MintIdentityToken(ctx context.Context, req *coordinatorv1.MintIdentityTokenRequest) (*coordinatorv1.MintIdentityTokenResponse, error) {
-	if h.identitySigner(ctx) == nil {
-		return nil, errIdentityOff
-	}
 	if req.GetConnection() == "" && req.GetProvider() == "" {
 		return nil, status.Error(codes.InvalidArgument, "connection or provider is required")
 	}
@@ -111,9 +105,9 @@ func (h *Handler) MintIdentityToken(ctx context.Context, req *coordinatorv1.Mint
 	if err != nil {
 		return nil, err
 	}
-	signer := h.identitySigner(ctx)
-	if signer == nil {
-		return nil, errIdentityOff
+	signer, err := h.identitySigner(ctx)
+	if err != nil {
+		return nil, err
 	}
 	wanted := identity.TokenRequest{
 		Connection: req.GetConnection(), Provider: req.GetProvider(), Step: req.GetStepName(), StepRetry: int(req.GetStepRetry()),
@@ -283,9 +277,9 @@ func (r *identityRun) checkStep(wanted identity.TokenRequest) error {
 // checkIdentity reports why no run of dag could get a token of the identity
 // connection called name, which dag declares.
 func (h *Handler) checkIdentity(ctx context.Context, dag *ir.DAG, name string) error {
-	signer := h.identitySigner(ctx)
-	if signer == nil {
-		return errIdentityOff
+	signer, err := h.identitySigner(ctx)
+	if err != nil {
+		return err
 	}
 	wanted := identity.TokenRequest{Connection: name}
 	for _, use := range dag.UsedIdentities() {

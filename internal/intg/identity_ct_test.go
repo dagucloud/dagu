@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
@@ -32,7 +31,7 @@ func TestIdentityNotInDAGContainer(t *testing.T) {
 	requireDockerDaemon(t)
 	requireLinuxContainerRuntime(t)
 	t.Setenv("TMPDIR", t.TempDir())
-	th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) { cfg.WorkloadIdentityEnabled = true }))
+	th := test.Setup(t)
 
 	dag := th.DAG(t, `
 container:
@@ -62,7 +61,7 @@ func TestIdentityInContainers(t *testing.T) {
 	requireLinuxContainerRuntime(t)
 	tempDir := t.TempDir()
 	t.Setenv("TMPDIR", tempDir)
-	th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) { cfg.WorkloadIdentityEnabled = true }))
+	th := test.Setup(t)
 
 	const script = `sh -c 'test -s $AZURE_FEDERATED_TOKEN_FILE && echo read;
       (echo x > $AZURE_FEDERATED_TOKEN_FILE) 2>/dev/null || echo readonly;

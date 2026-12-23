@@ -4,7 +4,6 @@
 package spec_test
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
@@ -27,16 +25,9 @@ const (
 	testPoolProvider = "projects/123/locations/global/workloadIdentityPools/dagu/providers/osaka"
 )
 
-// identityContext returns a context whose configuration turns workload
-// identity on.
-func identityContext(t *testing.T) context.Context {
-	t.Helper()
-	return config.WithConfig(t.Context(), &config.Config{WorkloadIdentityEnabled: true})
-}
-
 func loadIdentityDAG(t *testing.T, yaml string, opts ...spec.LoadOption) *ir.DAG {
 	t.Helper()
-	dag, err := spec.LoadYAML(identityContext(t), []byte(yaml), opts...)
+	dag, err := spec.LoadYAML(t.Context(), []byte(yaml), opts...)
 	require.NoError(t, err)
 	return dag
 }
@@ -190,7 +181,7 @@ func TestIdentityValueErrors(t *testing.T) {
 				"steps:\n  - id: load\n    identity: " + tc.value + "\n    run: ./load.sh\n",
 				"steps:\n  - run: ./load.sh\nhandler_on:\n  exit:\n    identity: " + tc.value + "\n    run: ./load.sh\n",
 			} {
-				_, err := spec.LoadYAML(identityContext(t), []byte(yaml))
+				_, err := spec.LoadYAML(t.Context(), []byte(yaml))
 				require.ErrorContains(t, err, tc.want, yaml)
 			}
 		})
@@ -247,7 +238,7 @@ func TestIdentityPlacement(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := spec.LoadYAML(identityContext(t), []byte(tc.yaml))
+			_, err := spec.LoadYAML(t.Context(), []byte(tc.yaml))
 			require.ErrorContains(t, err, tc.want)
 		})
 	}
@@ -344,23 +335,18 @@ handler_on:
 }
 
 // A DAG without an identity stores only its workspace, which an action that it
-// runs takes. With the switch off it stores nothing.
+// runs takes.
 func TestIdentityAbsent(t *testing.T) {
 	t.Parallel()
 
-	const yaml = "steps:\n  - run: ls\n"
-	on := loadIdentityDAG(t, yaml)
-	require.NotNil(t, on.IdentityWorkspace)
-	assert.Empty(t, *on.IdentityWorkspace)
-	on.IdentityWorkspace = nil
-	off, err := spec.LoadYAML(t.Context(), []byte(yaml))
-	require.NoError(t, err)
+	dag := loadIdentityDAG(t, "steps:\n  - run: ls\n")
+	require.NotNil(t, dag.IdentityWorkspace)
+	assert.Empty(t, *dag.IdentityWorkspace)
+	dag.IdentityWorkspace = nil
 
-	for name, dag := range map[string]*ir.DAG{"On": on, "Off": off} {
-		data, err := json.Marshal(dag)
-		require.NoError(t, err)
-		assert.NotContains(t, string(data), "dentit", name)
-	}
+	data, err := json.Marshal(dag)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "dentit")
 }
 
 // A DAG takes the identity of its base config unless it has its own.
@@ -573,7 +559,7 @@ func TestIdentityKeyCase(t *testing.T) {
 		"Identity:\nsteps:\n  - run: ls\n",
 		"steps:\n  - {run: ls, Identity: null}\n",
 	} {
-		_, err := spec.LoadYAML(identityContext(t), []byte(yaml))
+		_, err := spec.LoadYAML(t.Context(), []byte(yaml))
 		require.ErrorContains(t, err, "field 'identity': must be a map", yaml)
 	}
 
@@ -636,7 +622,6 @@ func TestIdentityConnections(t *testing.T) {
 	assert.Empty(t, spec.ConnectionConsumers(loadIdentityDAG(t, "steps:\n  - run: ls\n")))
 }
 
-// While workload identity is off, the key reads as one that does not exist.
 // options.identity leaves the options of a secret, so its provider gets only
 // its own.
 func TestSecretIdentity(t *testing.T) {
@@ -675,36 +660,9 @@ func TestSecretIdentityErrors(t *testing.T) {
 		"Empty":       {"aws", "''", "must be up to 63"},
 		"Provider":    {"env", "backup-s3", "a secret of env cannot be read with an identity; the providers that can are aws, gcp, azure and vault"},
 	} {
-		_, err := spec.LoadYAML(identityContext(t), []byte("secrets:\n  - {name: DB, provider: "+tt.provider+
+		_, err := spec.LoadYAML(t.Context(), []byte("secrets:\n  - {name: DB, provider: "+tt.provider+
 			", key: db, options: {identity: "+tt.identity+"}}\nsteps:\n  - run: ls\n"))
 		require.ErrorContains(t, err, `secret "DB": options.identity`, name)
 		require.ErrorContains(t, err, tt.want, name)
-	}
-}
-
-// With the switch off, a provider gets the option as any other.
-func TestSecretIdentityOff(t *testing.T) {
-	t.Parallel()
-
-	dag, err := spec.LoadYAML(t.Context(), []byte("secrets:\n  - {name: DB, provider: env, key: db, options: {identity: Any_Text}}\nsteps:\n  - run: ls\n"))
-	require.NoError(t, err)
-	assert.Equal(t, []secretref.Ref{{Name: "DB", Provider: "env", Key: "db", Options: map[string]string{"identity": "Any_Text"}}}, dag.Secrets)
-	assert.Empty(t, dag.Connections)
-	assert.False(t, dag.UsesIdentity())
-}
-
-func TestIdentityOff(t *testing.T) {
-	t.Parallel()
-
-	off := config.WithConfig(t.Context(), &config.Config{})
-	for yaml, want := range map[string]string{
-		"identity: backup-s3\nsteps:\n  - run: ls\n":                                        `DAG: unknown field "identity"`,
-		"steps:\n  - id: load\n    identity: false\n    run: ls\n":                          `Step "load": unknown field "identity"`,
-		"steps:\n  - run: ls\nhandler_on:\n  exit:\n    identity: backup-s3\n    run: ls\n": `unknown field "identity"`,
-	} {
-		for _, ctx := range []context.Context{off, t.Context()} {
-			_, err := spec.LoadYAML(ctx, []byte(yaml))
-			require.ErrorContains(t, err, want)
-		}
 	}
 }

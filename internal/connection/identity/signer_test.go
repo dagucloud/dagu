@@ -19,7 +19,6 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cloudconn"
 	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/identitytest"
@@ -94,13 +93,12 @@ func (f *signerFixture) admit(t *testing.T, dag *ir.DAG) error {
 // load loads a DAG that was written at path, or an inline spec without one.
 func load(t *testing.T, path, yaml string, opts ...spec.LoadOption) *ir.DAG {
 	t.Helper()
-	ctx := config.WithConfig(t.Context(), &config.Config{WorkloadIdentityEnabled: true})
 	if path == "" {
-		dag, err := spec.LoadYAML(ctx, []byte(yaml), opts...)
+		dag, err := spec.LoadYAML(t.Context(), []byte(yaml), opts...)
 		require.NoError(t, err)
 		return dag
 	}
-	dag, err := spec.LoadYAMLAt(ctx, []byte(yaml), path, opts...)
+	dag, err := spec.LoadYAMLAt(t.Context(), []byte(yaml), path, opts...)
 	require.NoError(t, err)
 	return dag
 }

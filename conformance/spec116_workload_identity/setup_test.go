@@ -210,7 +210,4 @@ func TestSetupAPI(t *testing.T) {
 			assert.Contains(t, document, pinned, form)
 		}
 	}
-
-	status, _ = startServer(t).do(t, http.MethodPost, "/identity/setup", `{"connection": "partner"}`)
-	assert.Equal(t, http.StatusNotFound, status, "with the switch off")
 }

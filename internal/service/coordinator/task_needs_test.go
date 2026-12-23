@@ -4,7 +4,6 @@
 package coordinator
 
 import (
-	"context"
 	"slices"
 	"testing"
 
@@ -71,15 +70,11 @@ func TestTaskNeedsIdentity(t *testing.T) {
 		"node step, DAG's identity": {"identity: backup-s3\nsteps:\n" + nodeStep, "clean", true},
 		"node step, secret":         {secret + nodeStep, "clean", true},
 	} {
-		_, err := WorkloadIdentityUnaryInterceptor()(t.Context(), nil, nil, func(ctx context.Context, _ any) (any, error) {
-			task := &coordinatorv1.Task{Target: "needs", Definition: tc.definition, NodeStep: tc.nodeStep}
-			_, err := loadNeedsDAG(ctx, task)
-			require.NoError(t, err, name)
-			needs := loadTaskNeeds(ctx, task)
-			assert.True(t, needs.metByRecord(dispatch.WorkerHeartbeatRecord{ConnectionConsumers: []string{connection.ConsumerIdentity}}), name)
-			assert.Equal(t, tc.want, !needs.metByRecord(dispatch.WorkerHeartbeatRecord{}), name)
-			return nil, nil
-		})
-		require.NoError(t, err)
+		task := &coordinatorv1.Task{Target: "needs", Definition: tc.definition, NodeStep: tc.nodeStep}
+		_, err := loadNeedsDAG(t.Context(), task)
+		require.NoError(t, err, name)
+		needs := loadTaskNeeds(t.Context(), task)
+		assert.True(t, needs.metByRecord(dispatch.WorkerHeartbeatRecord{ConnectionConsumers: []string{connection.ConsumerIdentity}}), name)
+		assert.Equal(t, tc.want, !needs.metByRecord(dispatch.WorkerHeartbeatRecord{}), name)
 	}
 }

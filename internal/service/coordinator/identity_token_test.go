@@ -96,8 +96,7 @@ func newIdentityFixture(t *testing.T) *identityFixture {
 	t.Helper()
 	registerCommandExecutorCapsForCoordinatorTest()
 	f := &identityFixture{logs: &bytes.Buffer{}, dags: t.TempDir(), keys: &identitytest.KeyStore{}}
-	f.ctx = config.WithConfig(t.Context(), &config.Config{WorkloadIdentityEnabled: true})
-	f.ctx = logger.WithLogger(f.ctx, logger.NewLogger(logger.WithDebug(), logger.WithQuiet(), logger.WithWriter(f.logs)))
+	f.ctx = logger.WithLogger(t.Context(), logger.NewLogger(logger.WithDebug(), logger.WithQuiet(), logger.WithWriter(f.logs)))
 	f.worker = f.ctx
 	f.writeDAG(t, "etl/backup.yaml", backupDAG)
 
@@ -269,8 +268,7 @@ func callOf(name, definition string) ir.DAGCall {
 // DAG file.
 func definitionIn(t *testing.T, file, name string) string {
 	t.Helper()
-	ctx := config.WithConfig(t.Context(), &config.Config{WorkloadIdentityEnabled: true})
-	dag, err := spec.LoadYAML(ctx, []byte(file))
+	dag, err := spec.LoadYAML(t.Context(), []byte(file))
 	require.NoError(t, err)
 	require.Contains(t, dag.LocalDAGs, name)
 	return string(dag.LocalDAGs[name].YamlData)
@@ -805,13 +803,4 @@ func TestMintIdentityTokenUploadsKeys(t *testing.T) {
 			assert.Len(t, cloud.got, 2, "accepted keys are not sent again")
 		})
 	}
-}
-
-// Without workload identity a coordinator mints nothing, whatever the switch
-// of the worker.
-func TestMintIdentityTokenOff(t *testing.T) {
-	t.Parallel()
-	_, err := NewHandler(HandlerConfig{}).MintIdentityToken(t.Context(), &coordinatorv1.MintIdentityTokenRequest{Provider: "aws"})
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
-	assert.ErrorContains(t, err, "experimental_workload_identity")
 }

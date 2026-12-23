@@ -41,8 +41,7 @@ type executionStores struct {
 	// the worker nodes. It is nil without inventories.
 	Nodes    runtime.NodeSelector
 	HostKeys inventory.HostKeyStore
-	// NewIdentitySource makes the source of a run's identity tokens. It is nil
-	// while workload identity is off.
+	// NewIdentitySource makes the source of a run's identity tokens.
 	NewIdentitySource func(identity.Run) identity.Source
 }
 
@@ -67,7 +66,7 @@ func (c *Context) runtimeStores() executionStores {
 		stores.Connections = agent.NewStoreConnectionChecker(c.serverStores.ConnectionStore, c.serverStores.ConnectionLocks(),
 			c.serverStores.ConnectionCatalogLocks(), recorder.Record)
 	}
-	if c.Config.WorkloadIdentityEnabled && c.namespaceStores != nil {
+	if c.namespaceStores != nil {
 		stores.NewIdentitySource = c.namespaceStores.IdentitySigner().Source
 	}
 	if c.Config.NamespacesEnabled {
