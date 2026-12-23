@@ -69,6 +69,11 @@ Measured on an M4 Pro with macOS 27.2, and on GitHub's Ubuntu runners.
   PostgreSQL does not install. `runsc fscheckpoint` saves the overlay with its
   owners, about 1 s for 1.1 GB, and `run --fs-restore-image-path` brings it
   back. The container must have the same name.
+  `BOX_SAVE=1` does both on every stop and start. Owners and deleted files are
+  kept, and a sandbox that is killed comes back as last saved.
+- Without root, `--overlay2` limits what a sandbox writes, and CPU affinity its
+  CPUs. Nothing in gVisor limits memory without a cgroup, but `runsc events`
+  reports what is used, so Dagu must watch it.
 - `claude` refuses `--dangerously-skip-permissions` as root, unless
   `IS_SANDBOX=1` is set.
 - The first `git status` after the other side ran one reads every file again,

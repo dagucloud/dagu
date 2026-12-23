@@ -146,6 +146,11 @@ func serve(args []string) error {
 		return errors.New("the VM died")
 	case <-quit:
 	}
+	if saves() {
+		if err := save(*box); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+	}
 	select {
 	case g := <-guests:
 		_ = gob.NewEncoder(g).Encode(wire.Open{Stop: true})

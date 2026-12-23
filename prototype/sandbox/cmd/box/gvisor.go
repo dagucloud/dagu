@@ -2,10 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // gvisorCommand runs the guest's init in gVisor. The image is a folder, and
@@ -69,6 +72,42 @@ func gvisorCommand(sockets, image, box string) (*exec.Cmd, error) {
 		return nil, err
 	}
 	args := append(strings.Fields(os.Getenv("GVISOR_FLAGS")), "--root", filepath.Join(box, "state"), "--rootless", "--ignore-cgroups",
-		"--network=none", "--host-uds=open", "run", "--bundle", bundle, "box")
-	return exec.Command(os.Getenv("GVISOR"), args...), nil
+		"--network=none", "--host-uds=open")
+	if saves() {
+		store := filepath.Join(box, "store")
+		if err := errors.Join(os.RemoveAll(store), os.MkdirAll(store, 0o700)); err != nil {
+			return nil, err
+		}
+		size := os.Getenv("BOX_DISK")
+		if size == "" {
+			size = "20g"
+		}
+		args = append(args, "--overlay2=root:dir="+store+",size="+size)
+	}
+	args = append(args, "run", "--bundle", bundle)
+	if _, err := os.Stat(filepath.Join(box, "saved", "fscheckpoint.pb")); err == nil && saves() {
+		args = append(args, "--fs-restore-image-path="+filepath.Join(box, "saved"))
+	}
+	return exec.Command(os.Getenv("GVISOR"), append(args, "box")...), nil
+}
+
+func saves() bool { return os.Getenv("GVISOR") != "" && os.Getenv("BOX_SAVE") != "" }
+
+// save keeps what the sandbox wrote to its root, and ends the sandbox.
+func save(box string) error {
+	next, saved, old := filepath.Join(box, "saving"), filepath.Join(box, "saved"), filepath.Join(box, "replaced")
+	if err := errors.Join(os.RemoveAll(next), os.RemoveAll(old), os.MkdirAll(next, 0o700)); err != nil {
+		return err
+	}
+	start := time.Now()
+	out, err := exec.Command(os.Getenv("GVISOR"), "--root", filepath.Join(box, "state"), "--rootless", "--ignore-cgroups",
+		"fscheckpoint", "--image-path", next, "box").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("save: %w: %s", err, out)
+	}
+	fmt.Fprintf(os.Stderr, "saved in %d ms\n", time.Since(start).Milliseconds())
+	if err := os.Rename(saved, old); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return errors.Join(os.Rename(next, saved), os.RemoveAll(old))
 }
