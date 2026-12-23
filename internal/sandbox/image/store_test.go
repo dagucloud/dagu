@@ -157,6 +157,64 @@ func TestGetConcurrent(t *testing.T) {
 	assert.Equal(t, int32(2), pulls.Load(), "a report of the pull for each Get")
 }
 
+// While a pull runs, another process can list the store, which removes what
+// ended pulls left behind but not the work of this one, and a deletion of the
+// image waits for the pull to finish.
+func TestRunningPull(t *testing.T) {
+	reg := newTestRegistry(t)
+	desc := reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("f", string(randomBytes(t, 100000))))}})
+	layer := reg.layers(desc)[0].Digest
+	blob := reg.blob(layer)
+	held, release := make(chan struct{}), make(chan struct{})
+	reg.setIntercept(func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.HasSuffix(r.URL.Path, layer.String()) {
+			return false
+		}
+		_, _ = w.Write(blob[:1000])
+		w.(http.Flusher).Flush()
+		close(held)
+		<-release
+		_, _ = w.Write(blob[1000:])
+		return true
+	})
+	// Runs before the registry's cleanup, which waits for the held download.
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	s, dir := openStore(t, 1<<30)
+	pulled := make(chan error, 1)
+	go func() {
+		_, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
+		pulled <- err
+	}()
+	select {
+	case <-held:
+	case err := <-pulled:
+		t.Fatalf("the pull ended before its download: %v", err)
+	}
+
+	other, err := Open(dir, 1<<30)
+	require.NoError(t, err)
+	images, err := other.List()
+	require.NoError(t, err)
+	assert.Empty(t, images)
+	deleted := make(chan error, 1)
+	go func() { deleted <- other.Delete(context.Background(), desc.Digest) }()
+	// A Delete that did not wait would return well within this time.
+	assert.Never(t, func() bool { return len(deleted) > 0 }, 3*lockPoll, lockPoll/10, "Delete returns during the pull")
+
+	close(release)
+	require.NoError(t, <-pulled)
+	require.NoError(t, <-deleted)
+	images, err = other.List()
+	require.NoError(t, err)
+	assert.Empty(t, images, "the deletion follows the pull")
+}
+
 // A cancelled pull stores nothing and leaves nothing behind.
 func TestGetCancelled(t *testing.T) {
 	reg := newTestRegistry(t)
