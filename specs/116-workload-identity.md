@@ -656,7 +656,8 @@ Both endpoints need the admin role, and return the same state:
 | `trustBoundary` | The trust boundary, as a sentence |
 
 - A rotation that the key set does not allow answers 409, as does one before
-  the first key exists. `now` without `activate` answers 400.
+  the first key exists or while the server ID cannot be read. It then changes
+  no key. `now` without `activate` answers 400.
 - The trust boundary: while steps run on the server's host, DAG authors can
   mint a token with any `sub`. A condition on one DAG or one namespace binds
   them only when every run goes to workers. It is always present, since a DAG

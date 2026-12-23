@@ -60,8 +60,12 @@ func (p *Publisher) EnsureKeys(ctx context.Context) (KeySet, error) {
 
 // Rotate changes the server's keys by step and returns the keys that are
 // published since. It fails with ErrRotationRefused when the key set does not
-// allow the step, and with ErrNoKeySet before the server's first token.
+// allow the step, with ErrNoKeySet before the server's first token, and with
+// ErrNoIssuer while the server ID cannot be opened.
 func (p *Publisher) Rotate(ctx context.Context, step RotationStep) (KeySet, error) {
+	if _, err := p.minter.server.openID(); err != nil {
+		return nil, err
+	}
 	set, err := p.minter.store.UpdateKeys(ctx, func(set KeySet) (KeySet, error) {
 		now := time.Now()
 		switch step {

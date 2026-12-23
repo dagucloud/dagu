@@ -77,7 +77,7 @@ func (a *API) RotateIdentityKeys(ctx context.Context, request api.RotateIdentity
 		}
 	}
 	keys, err := a.identity.Rotate(ctx, step)
-	if errors.Is(err, identity.ErrNoKeySet) || errors.Is(err, identity.ErrRotationRefused) {
+	if errors.Is(err, identity.ErrNoKeySet) || errors.Is(err, identity.ErrRotationRefused) || errors.Is(err, identity.ErrNoIssuer) {
 		return nil, &Error{Code: api.ErrorCodeConflict, Message: err.Error(), HTTPStatus: http.StatusConflict}
 	}
 	if a.identityUploader != nil {

@@ -80,6 +80,7 @@ steps:
 | `namespace` | `server:<server-id>:namespace:<namespace>` | Every DAG of one namespace, or of one workspace while namespaces are off |
 | `server` | `server:<server-id>` | Every DAG of the server |
 
+- A DAG of the library has `library:<path>` in place of `dag:<path>`. A DAG in neither directory, such as a spec sent to the API, has `inline:` and its name.
 - `<path>` is the path of the file in the DAG directory without `.yaml`, such as `etl/daily`. Moving or renaming the file changes the `sub`, so set up the trust again.
 - A path holds only letters, digits, `-`, `_`, `.`, and `/`. A DAG with another character in its path gets no token.
 - Google Cloud takes a `sub` of at most 127 bytes.
