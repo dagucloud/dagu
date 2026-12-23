@@ -61,7 +61,7 @@ type Cloud interface {
 	// LicenseID returns the license that the server is connected with, or ""
 	// while it is not connected.
 	LicenseID() string
-	PublishIdentityKeys(ctx context.Context, keys identity.JWKS) (cloudconn.IdentityIssuer, error)
+	PublishIdentityKeys(ctx context.Context, keys identity.JWKS, proof string) (cloudconn.IdentityIssuer, error)
 }
 
 // StateStore keeps one record, which the processes of a server share. A reader
@@ -365,7 +365,13 @@ func (u *Uploader) sync(ctx context.Context, askAgain bool) (expiry time.Time, e
 		if last.Refused.isTo(question) && !askAgain {
 			return expiry, &refusalError{last.Refused.Reason}
 		}
-		if err := u.send(ctx, keys, last); err != nil {
+		err = u.send(ctx, set, keys, last)
+		if errors.Is(err, identity.ErrKeysLost) && u.changed(ctx, question.KeyIDs, now) {
+			// Another process replaced the keys and sent the new ones, so these
+			// are no longer the server's.
+			continue
+		}
+		if err != nil {
 			return expiry, err
 		}
 		// Another process may have changed the keys and sent them in the
@@ -374,11 +380,19 @@ func (u *Uploader) sync(ctx context.Context, askAgain bool) (expiry time.Time, e
 	}
 }
 
-// send uploads keys and saves Dagu Cloud's answer, given what it answered last.
-func (u *Uploader) send(ctx context.Context, keys identity.JWKS, last record) error {
+// changed reports whether the server publishes other keys at now than those with
+// the IDs sent.
+func (u *Uploader) changed(ctx context.Context, sent []string, now time.Time) bool {
+	set, err := u.cfg.Keys.Keys(ctx)
+	return err == nil && !slices.Equal(keyIDs(set.JWKS(now)), sent)
+}
+
+// send uploads keys, which set publishes, and saves Dagu Cloud's answer, given
+// what it answered last.
+func (u *Uploader) send(ctx context.Context, set identity.KeySet, keys identity.JWKS, last record) error {
 	given := u.question(keys)
 	var next record
-	served, err := u.publish(ctx, keys)
+	served, err := u.publish(ctx, set, keys)
 	given.At = time.Now().UTC()
 	switch {
 	case err != nil:
@@ -414,14 +428,35 @@ func (u *Uploader) send(ctx context.Context, keys identity.JWKS, last record) er
 		return &refusalError{given.Reason}
 	}
 	logger.Info(ctx, "Identity keys published through Dagu Cloud", tag.URL(u.issuer), tag.Count(len(keys.Keys)))
+	u.dropKeys(ctx, set, given.KeyIDs)
 	return nil
 }
 
-// publish sends keys to Dagu Cloud if the server is connected to it. The
-// credentials alone do not tell: those of an activation stay on disk under an
-// offline license, and those copied from another server would replace the keys of
-// that one.
-func (u *Uploader) publish(ctx context.Context, keys identity.JWKS) (cloudconn.IdentityIssuer, error) {
+// dropKeys deletes the keys of set that the server published before, now that
+// Dagu Cloud has the keys held instead. Those that a failure leaves do no harm,
+// and go after the next upload.
+func (u *Uploader) dropKeys(ctx context.Context, set identity.KeySet, held []string) {
+	now := time.Now()
+	if len(set.DropUnpublished(now, held)) == len(set) {
+		return
+	}
+	_, err := u.cfg.Keys.UpdateKeys(ctx, func(set identity.KeySet) (identity.KeySet, error) {
+		return set.DropUnpublished(now, held), nil
+	})
+	if err != nil {
+		logger.Warn(ctx, "Failed to delete identity keys that are no longer needed", tag.Error(err))
+	}
+}
+
+// publish sends keys, which set publishes, to Dagu Cloud if the server is
+// connected to it. The credentials alone do not tell: those of an activation
+// stay on disk under an offline license, and those copied from another server
+// are for the keys of that one.
+//
+// Dagu Cloud replaces keys that it has only with a proof from one of them, and
+// says which those are. The record cannot say it, since an upload may have
+// arrived although its answer did not.
+func (u *Uploader) publish(ctx context.Context, set identity.KeySet, keys identity.JWKS) (cloudconn.IdentityIssuer, error) {
 	connected, err := u.cfg.Server.Licensed(ctx)
 	if err != nil {
 		return cloudconn.IdentityIssuer{}, err
@@ -429,7 +464,32 @@ func (u *Uploader) publish(ctx context.Context, keys identity.JWKS) (cloudconn.I
 	if !connected {
 		return cloudconn.IdentityIssuer{}, cloudconn.ErrNotConnected
 	}
-	return u.cfg.Cloud.PublishIdentityKeys(ctx, keys)
+	served, err := u.cfg.Cloud.PublishIdentityKeys(ctx, keys, "")
+	refused, ok := errors.AsType[*cloudconn.RefusalError](err)
+	if !ok || refused.Code != cloudconn.CodeKeyProofRequired {
+		return served, err
+	}
+	proof, err := set.ProveUpload(u.cfg.Server, refused.KeyIDs, keys, time.Now())
+	if errors.Is(err, identity.ErrKeysLost) {
+		return cloudconn.IdentityIssuer{}, lostKeysError(err, set, refused.ConnectURL)
+	}
+	if err != nil {
+		return cloudconn.IdentityIssuer{}, err
+	}
+	return u.cfg.Cloud.PublishIdentityKeys(ctx, keys, proof)
+}
+
+// lostKeysError says what a person does about err, an identity.ErrKeysLost of
+// set. Run repeats the upload, so it needs no restart afterwards.
+func lostKeysError(err error, set identity.KeySet, allowURL string) error {
+	var current string
+	for _, key := range set {
+		if key.State == identity.KeyCurrent {
+			current = key.ID
+		}
+	}
+	return fmt.Errorf("%w, so clouds refuse its tokens. Restore the data directory that has the keys, or have an owner of the "+
+		"Dagu Cloud workspace allow the new key %s at %s. The server sends its keys again within five minutes", err, current, allowURL)
 }
 
 // refusal returns why Dagu Cloud does not take the keys, when err is a refusal

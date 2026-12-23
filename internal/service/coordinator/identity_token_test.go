@@ -773,7 +773,7 @@ type fakeCloud struct {
 
 func (*fakeCloud) LicenseID() string { return "license-1" }
 
-func (c *fakeCloud) PublishIdentityKeys(ctx context.Context, keys identity.JWKS) (cloudconn.IdentityIssuer, error) {
+func (c *fakeCloud) PublishIdentityKeys(ctx context.Context, keys identity.JWKS, _ string) (cloudconn.IdentityIssuer, error) {
 	c.got = append(c.got, keys)
 	_, c.bounded = ctx.Deadline()
 	return cloudconn.IdentityIssuer{Issuer: c.issuer, JWKS: keys}, c.err

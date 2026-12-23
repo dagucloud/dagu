@@ -58,6 +58,9 @@ const (
 	// CodeIssuerElsewhere: another workspace published keys for this server's
 	// ID first, so its identity issuer is that workspace's.
 	CodeIssuerElsewhere = "issuer_elsewhere"
+	// CodeKeyProofRequired: Dagu Cloud has other keys for this server than the
+	// ones sent, and replaces them only with a proof signed by one of them.
+	CodeKeyProofRequired = "key_proof_required"
 )
 
 // ErrNotConnected means this server is not connected to Dagu Cloud.
@@ -116,6 +119,9 @@ type RefusalError struct {
 	Message string
 	// ConnectURL is the Dagu Console page that fixes the refusal, if any.
 	ConnectURL string
+	// KeyIDs are the keys that can sign the proof that Dagu Cloud asks for with
+	// CodeKeyProofRequired.
+	KeyIDs []string
 }
 
 func (e *RefusalError) Error() string {
@@ -237,9 +243,16 @@ func (c *Client) Token(ctx context.Context, req TokenRequest) (Token, error) {
 
 // PublishIdentityKeys replaces the public keys that Dagu Cloud serves for this
 // server's identity tokens with keys, and returns what it serves from then on.
-func (c *Client) PublishIdentityKeys(ctx context.Context, keys identity.JWKS) (IdentityIssuer, error) {
+// Unless it is empty, proof tells that keys are this server's, as
+// identity.KeySet.ProveUpload does. Dagu Cloud needs it to replace keys that it
+// has for the server, and refuses with CodeKeyProofRequired without it.
+func (c *Client) PublishIdentityKeys(ctx context.Context, keys identity.JWKS, proof string) (IdentityIssuer, error) {
+	body := map[string]any{"jwks": keys}
+	if proof != "" {
+		body["proof"] = proof
+	}
 	var served IdentityIssuer
-	if err := c.post(ctx, keysPath, map[string]any{"jwks": keys}, &served); err != nil {
+	if err := c.post(ctx, keysPath, body, &served); err != nil {
 		return IdentityIssuer{}, err
 	}
 	return served, nil
@@ -283,12 +296,13 @@ func (c *Client) post(ctx context.Context, path string, body map[string]any, out
 	if res.StatusCode != http.StatusOK {
 		refusal := &RefusalError{Status: res.StatusCode}
 		var fields struct {
-			Code       string `json:"code"`
-			Message    string `json:"message"`
-			ConnectURL string `json:"connect_url"`
+			Code       string   `json:"code"`
+			Message    string   `json:"message"`
+			ConnectURL string   `json:"connect_url"`
+			KeyIDs     []string `json:"key_ids"`
 		}
 		if json.Unmarshal(reply, &fields) == nil {
-			refusal.Code, refusal.Message, refusal.ConnectURL = fields.Code, fields.Message, fields.ConnectURL
+			refusal.Code, refusal.Message, refusal.ConnectURL, refusal.KeyIDs = fields.Code, fields.Message, fields.ConnectURL, fields.KeyIDs
 		}
 		return refusal
 	}
