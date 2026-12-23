@@ -500,7 +500,7 @@ These rules hold for a step of any kind.
 
 - A kept step that is `aborted` has not done its work. When such a step is left and the run would otherwise be `succeeded` or `partially_succeeded`, the run is `aborted`. A DAG-level `retry_policy` does not retry it.
 
-- The error of that run names the steps that have not run or not finished, and says that a retry of the run runs them and that `--downstream` makes a step retry run the later steps too. The CLI command exits with a non-zero code. A later retry that leaves no `aborted` step ends the run by the other rules.
+- The error of that run names the steps left `aborted`, and says that a retry of the run runs them and that `--downstream` makes a step retry run the later steps too. A CLI command that waits for the run exits with a non-zero code. A later retry that leaves no `aborted` step ends the run by the other rules.
 
 - A step retry in a sub DAG-run that ends `aborted` for this reason leaves the step that called it `aborted` too, not `failed`, unless another child run of that step failed. The retry policies of the step and of the root DAG-run therefore start nothing.
 

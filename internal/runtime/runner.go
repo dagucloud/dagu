@@ -1767,29 +1767,16 @@ func (r *Runner) Status(ctx context.Context, p *Plan) ir.Status {
 }
 
 // IncompleteError returns the error of a run that ends aborted although nobody
-// stopped it, because a retry left aborted steps as they were. It names those
-// steps and how to run them. It returns nil for any other run.
+// stopped it, because a retry left aborted steps as they were. It returns nil
+// for any other run.
 func (r *Runner) IncompleteError(ctx context.Context, p *Plan) error {
 	if r.isCanceled() || r.Status(ctx, p) != ir.Aborted {
 		return nil
 	}
-	left := "not run"
-	var names []string
-	for _, node := range p.Nodes() {
-		state := node.State()
-		if state.Status != ir.NodeAborted {
-			continue
-		}
-		names = append(names, node.Name())
-		if !state.StartedAt.IsZero() {
-			left = "not finished"
-		}
+	if text := ir.IncompleteRunError(p.StepNames(ir.NodeAborted)); text != "" {
+		return errors.New(text)
 	}
-	if len(names) == 0 {
-		return nil
-	}
-	return fmt.Errorf("the run is incomplete, steps %s: %s; retry the run to run them, "+
-		"or retry a step with --downstream to run the steps after it too", left, strings.Join(names, ", "))
+	return nil
 }
 
 func (r *Runner) isError() bool {

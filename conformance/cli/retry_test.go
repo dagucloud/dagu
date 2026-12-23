@@ -169,12 +169,12 @@ func TestRetryStepLeavesLaterSteps(t *testing.T) {
 
 		retry := dagu.RunWithEnv(env, "retry", "--run-id="+runID, "--step=b", "retry_step_chain")
 		retry.ExpectNonZeroExitCode()
-		retry.ExpectStderrContains("steps not run: c;")
+		retry.ExpectStderrContains("steps not completed: c;")
 		retry.ExpectStderrContains("--downstream")
 
 		status := dagu.RunWithEnv(env, "status", "--run-id="+runID, "retry_step_chain")
 		require.Contains(t, status.Stdout(), "Result: Aborted")
-		require.Contains(t, status.Stdout(), "steps not run: c;")
+		require.Contains(t, status.Stdout(), "steps not completed: c;")
 		dagu.ExpectFileContent("chain-steps.out", "a\nb\n")
 		dagu.ExpectFileContent("chain-handlers.out", "failure\nabort\n")
 

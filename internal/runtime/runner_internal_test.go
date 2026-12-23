@@ -527,7 +527,7 @@ func TestRunner_StepRetryBlockedByFailedUpstreamFails(t *testing.T) {
 			map[string]NodeState{first.Name: wasAborted, second.Name: wasAborted},
 			first, second, third)
 
-		require.ErrorContains(t, err, "steps not run: second, third")
+		require.ErrorContains(t, err, "steps not completed: second, third")
 		assert.Equal(t, ir.Aborted, runner.Status(ctx, plan))
 		assert.Equal(t, ir.NodeSucceeded, plan.GetNodeByName(first.Name).State().Status)
 		assert.Equal(t, ir.NodeAborted, plan.GetNodeByName(second.Name).State().Status)
@@ -553,7 +553,7 @@ func TestRunner_StepRetryBlockedByFailedUpstreamFails(t *testing.T) {
 			map[string]NodeState{failed.Name: {Status: ir.NodeSucceeded}, blocked.Name: restored, other.Name: wasFailed},
 			failed, blocked, other)
 
-		require.ErrorContains(t, err, "steps not run: blocked")
+		require.ErrorContains(t, err, "steps not completed: blocked")
 		assert.Equal(t, ir.Aborted, runner.Status(ctx, plan))
 		assert.Equal(t, ir.NodeSucceeded, plan.GetNodeByName(other.Name).State().Status)
 	})

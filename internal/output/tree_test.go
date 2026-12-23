@@ -403,12 +403,12 @@ func TestRenderDAGStatus_RunError(t *testing.T) {
 	status := &ir.DAGRunStatus{
 		Name:   "test-dag",
 		Status: ir.Aborted,
-		Error:  "the run is incomplete, steps not run: c",
+		Error:  "the run is incomplete, steps not completed: c",
 	}
 
 	output := newTestRenderer().RenderDAGStatus(dag, status)
 
-	require.Contains(t, output, "Result: Aborted\nError: the run is incomplete, steps not run: c\n")
+	require.Contains(t, output, "Result: Aborted\nError: the run is incomplete, steps not completed: c\n")
 }
 
 func TestRenderDAGStatus_PartiallySucceededStatus(t *testing.T) {

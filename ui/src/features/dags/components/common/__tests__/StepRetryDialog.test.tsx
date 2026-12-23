@@ -112,7 +112,7 @@ describe('StepRetryDialog', () => {
     expect(within(dialog).getByText('build').tagName).toBe('B');
     expect(
       within(dialog).getByText(
-        'Downstream steps keep their current status. The run ends as aborted if any of them has not run.'
+        'Downstream steps keep their current status. If any of them is aborted, the run does not succeed.'
       )
     ).toBeVisible();
     expect(

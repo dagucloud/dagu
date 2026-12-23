@@ -590,6 +590,16 @@ func (st *DAGRunStatus) ErrorText() string {
 	return stringutil.StripANSI(text)
 }
 
+// IncompleteRunError returns the error of a run that ends aborted although
+// nobody stopped it, because steps are left aborted. It is empty when no step is.
+func IncompleteRunError(steps []string) string {
+	if len(steps) == 0 {
+		return ""
+	}
+	return "the run is incomplete, steps not completed: " + strings.Join(steps, ", ") +
+		"; retry the run to run them, or retry a step with --downstream to run the steps after it too"
+}
+
 // ConnectionCause returns the connections that caused a failed run: the
 // connections of its failed steps, when each of them failed on a connection
 // that needs attention or ran sub-DAG runs that such connections failed

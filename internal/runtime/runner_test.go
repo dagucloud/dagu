@@ -5348,7 +5348,7 @@ func TestRunnerStepRetryKeepsAborted(t *testing.T) {
 			steps:   chain,
 			states:  map[string]runtime.NodeState{"a": succeeded, "b": failed, "c": aborted, "d": aborted},
 			want:    ir.Aborted,
-			wantErr: "steps not run: c, d; retry the run to run them, or retry a step with --downstream",
+			wantErr: "steps not completed: c, d; retry the run to run them, or retry a step with --downstream",
 		},
 		{
 			name:       "Downstream",
@@ -5362,7 +5362,7 @@ func TestRunnerStepRetryKeepsAborted(t *testing.T) {
 			steps:   []ir.Step{successStep("b"), successStep("other")},
 			states:  map[string]runtime.NodeState{"b": stopped, "other": stopped},
 			want:    ir.Aborted,
-			wantErr: "steps not finished: other",
+			wantErr: "steps not completed: other",
 		},
 		{
 			// A stop leaves the later steps unstarted, so they run now.
@@ -5380,7 +5380,7 @@ func TestRunnerStepRetryKeepsAborted(t *testing.T) {
 			},
 			states:  map[string]runtime.NodeState{"bad": failed, "b": failed, "c": aborted},
 			want:    ir.Aborted,
-			wantErr: "steps not run: c",
+			wantErr: "steps not completed: c",
 		},
 		{
 			name:    "OtherFailure",
