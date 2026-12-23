@@ -146,12 +146,14 @@ func TestLostWriteGateFailsTheStep(t *testing.T) {
 	assert.True(t, run.engine.closed)
 }
 
+// The policy file starts with the byte order mark that some Windows editors
+// write.
 func TestWriteGateSecretsComeFromTheStep(t *testing.T) {
 	t.Parallel()
 
 	run := newTestRun(t, pageModel(nil))
 	policy := filepath.Join(t.TempDir(), "policy.yaml")
-	require.NoError(t, os.WriteFile(policy, []byte("sign_in:\n  - host: login.example.com\n    path: /session\n    secret: PORTAL_PASSWORD\n"), 0o600))
+	require.NoError(t, os.WriteFile(policy, []byte("\ufeffsign_in:\n  - host: login.example.com\n    path: /session\n    secret: PORTAL_PASSWORD\n"), 0o600))
 	run.hostWritePolicy = policy
 	run.secrets = map[string]string{"PORTAL_PASSWORD": "s3cret"}
 	run.engine.handle.WriteGate = runningGate()

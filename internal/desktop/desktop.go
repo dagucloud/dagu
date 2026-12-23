@@ -21,7 +21,7 @@ import (
 )
 
 // ErrUnsupported reports an operating system without a desktop backend.
-var ErrUnsupported = errors.New("desktop automation is supported on macOS and Windows only")
+var ErrUnsupported = errors.New("desktop automation is supported on macOS, Windows, and Linux only")
 
 // Button is a pointer button.
 type Button string
@@ -160,6 +160,7 @@ const (
 	problemScreenRecording = "screen_recording"
 	problemAccessibility   = "accessibility"
 	problemServiceSession  = "service_session"
+	problemWindowManager   = "no_window_manager"
 )
 
 // Err summarizes the problems as one error, or returns nil.

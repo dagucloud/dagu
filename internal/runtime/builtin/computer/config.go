@@ -810,7 +810,7 @@ func pinnedBySystem(value func() *jsonschema.Schema) *jsonschema.Schema {
 	return &jsonschema.Schema{
 		Type:                 "object",
 		AdditionalProperties: agentstep.NoExtraProperties(),
-		Properties:           map[string]*jsonschema.Schema{systemWindows: value(), systemMacOS: value()},
+		Properties:           map[string]*jsonschema.Schema{systemWindows: value(), systemMacOS: value(), systemLinux: value()},
 	}
 }
 

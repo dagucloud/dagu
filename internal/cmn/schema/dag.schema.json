@@ -9839,10 +9839,11 @@
               "recorded": {
                 "type": "object",
                 "additionalProperties": false,
-                "description": "The pinned steps that clear the screen, keyed by system (windows or macos).",
+                "description": "The pinned steps that clear the screen, keyed by system (windows, macos, or linux).",
                 "properties": {
                   "windows": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/computerPinnedStep" } },
-                  "macos": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/computerPinnedStep" } }
+                  "macos": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/computerPinnedStep" } },
+                  "linux": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/computerPinnedStep" } }
                 }
               }
             }
@@ -9853,7 +9854,7 @@
           "description": "Model for this step. Replaces the DAG-level llm block entirely."
         }
       },
-      "description": "Configuration for action: computer.run. Operates the desktop of a macOS or Windows worker; extract operations publish their schema fields as step outputs."
+      "description": "Configuration for action: computer.run. Operates the desktop of a macOS, Windows, or Linux worker; extract operations publish their schema fields as step outputs."
     },
     "computerMode": {
       "type": "string",
@@ -9933,7 +9934,7 @@
               "description": "How long to keep looking before deciding, such as 30s. A statement is judged once by default; an exact when reads once, and an exact expect keeps looking until the operation timeout. A value takes none."
             }
           },
-          "description": "A statement the model judges, an exact check that reads the window's elements without a model call (macOS and 64-bit Windows), or a check on the step's data with value and equals or not_equals."
+          "description": "A statement the model judges, an exact check that reads the window's elements without a model call (macOS, 64-bit Windows, and Linux), or a check on the step's data with value and equals or not_equals."
         }
       ]
     },
@@ -10163,10 +10164,11 @@
                 "recorded": {
                   "type": "object",
                   "additionalProperties": false,
-                  "description": "Pinned steps, keyed by system (windows or macos). A device of that system runs them first, ahead of its own recording, so a learned act travels across devices.",
+                  "description": "Pinned steps, keyed by system (windows, macos, or linux). A device of that system runs them first, ahead of its own recording, so a learned act travels across devices.",
                   "properties": {
                     "windows": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/computerPinnedStep" } },
-                    "macos": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/computerPinnedStep" } }
+                    "macos": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/computerPinnedStep" } },
+                    "linux": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/computerPinnedStep" } }
                   }
                 }
               }
@@ -10197,10 +10199,11 @@
             "fields": {
               "type": "object",
               "additionalProperties": false,
-              "description": "Pinned field bindings, keyed by system (windows or macos) then by output name, so a device reads them with no model even if it never learned them. A scalar field is a selector; a table field is a container selector and columns.",
+              "description": "Pinned field bindings, keyed by system (windows, macos, or linux) then by output name, so a device reads them with no model even if it never learned them. A scalar field is a selector; a table field is a container selector and columns.",
               "properties": {
                 "windows": { "type": "object", "additionalProperties": { "$ref": "#/definitions/computerPinnedField" } },
-                "macos": { "type": "object", "additionalProperties": { "$ref": "#/definitions/computerPinnedField" } }
+                "macos": { "type": "object", "additionalProperties": { "$ref": "#/definitions/computerPinnedField" } },
+                "linux": { "type": "object", "additionalProperties": { "$ref": "#/definitions/computerPinnedField" } }
               }
             }
           },
