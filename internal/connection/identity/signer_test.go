@@ -367,7 +367,7 @@ type fakeCloud struct {
 
 func (c *fakeCloud) LicenseID() string { return "license-1" }
 
-func (c *fakeCloud) PublishIdentityKeys(ctx context.Context, keys identity.JWKS) (cloudconn.IdentityIssuer, error) {
+func (c *fakeCloud) PublishIdentityKeys(ctx context.Context, keys identity.JWKS, _ string) (cloudconn.IdentityIssuer, error) {
 	c.got = append(c.got, keys)
 	if c.hang {
 		<-ctx.Done()

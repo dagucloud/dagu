@@ -42,6 +42,10 @@ const (
 	// KeyRetired is a key that no longer signs and stays published until
 	// the tokens it signed have expired.
 	KeyRetired KeyState = "retired"
+	// KeyWithdrawn is a key that is not published and signs no token. Dagu
+	// Cloud may still have it, and then replaces it only with a proof that it
+	// signed, as ProveUpload returns.
+	KeyWithdrawn KeyState = "withdrawn"
 )
 
 // Key is one RSA signing key.
@@ -51,12 +55,17 @@ type Key struct {
 	State KeyState
 	// CreatedAt is when the key joined the set, and so was published.
 	CreatedAt time.Time
-	// RetiredAt is when the key stopped signing. It is zero unless State is
-	// KeyRetired.
+	// RetiredAt is when the key became KeyRetired. It is zero for a key that
+	// never did.
 	RetiredAt time.Time
 	Public    *rsa.PublicKey
 	// Signer signs with the private key, which it does not need to reveal.
 	Signer crypto.Signer
+}
+
+// published reports whether verifiers accept the key at now.
+func (k Key) published(now time.Time) bool {
+	return k.State != KeyWithdrawn && (k.State != KeyRetired || now.Before(k.publishedUntil()))
 }
 
 // publishedUntil returns when a retired key leaves the published keys.
@@ -87,12 +96,22 @@ func NewKeySet(now time.Time) (KeySet, error) {
 	return KeySet{key}, nil
 }
 
-// Published returns the keys that verifiers accept at now: all but those
-// that retired 20 minutes ago or earlier.
+// Published returns the keys that verifiers accept at now: all but the withdrawn
+// ones and those that retired 20 minutes ago or earlier.
 func (s KeySet) Published(now time.Time) KeySet {
-	return slices.DeleteFunc(slices.Clone(s), func(k Key) bool {
-		return k.State == KeyRetired && !now.Before(k.publishedUntil())
-	})
+	return slices.DeleteFunc(slices.Clone(s), func(k Key) bool { return !k.published(now) })
+}
+
+// withdrawUnpublished returns a copy of the set in which every key that
+// verifiers do not accept at now is withdrawn.
+func (s KeySet) withdrawUnpublished(now time.Time) KeySet {
+	set := slices.Clone(s)
+	for i := range set {
+		if !set[i].published(now) {
+			set[i].State = KeyWithdrawn
+		}
+	}
+	return set
 }
 
 // NextExpiry returns when the next retired key leaves the keys published at
@@ -107,8 +126,10 @@ func (s KeySet) NextExpiry(now time.Time) time.Time {
 	return next
 }
 
-// AddNext returns the published keys and a new next key. It fails with
-// ErrRotationRefused when the set has a next key.
+// AddNext returns the set with a new next key. It fails with ErrRotationRefused
+// when the set has a next key. Keys that are not published any more are
+// withdrawn, as is the key that retired first when more than three would be
+// published.
 func (s KeySet) AddNext(now time.Time) (KeySet, error) {
 	if s.index(KeyNext) >= 0 {
 		return nil, fmt.Errorf("%w: the key set already has a next key; activate it first", ErrRotationRefused)
@@ -117,14 +138,15 @@ func (s KeySet) AddNext(now time.Time) (KeySet, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(s.Published(now), key).capped(), nil
+	return append(s.withdrawUnpublished(now), key).capped(now), nil
 }
 
-// ActivateNext returns the published keys with the next key current and the
-// current one retired. It fails with ErrRotationRefused when the set has no
-// next key, or when that key was published for less than minPublished.
+// ActivateNext returns the set with the next key current and the current one
+// retired. It fails with ErrRotationRefused when the set has no next key, or
+// when that key was published for less than minPublished. Keys that are not
+// published any more are withdrawn.
 func (s KeySet) ActivateNext(now time.Time, minPublished time.Duration) (KeySet, error) {
-	set := s.Published(now)
+	set := s.withdrawUnpublished(now)
 	next := set.index(KeyNext)
 	if next < 0 {
 		return nil, fmt.Errorf("%w: the key set has no next key; add one first", ErrRotationRefused)
@@ -138,11 +160,19 @@ func (s KeySet) ActivateNext(now time.Time, minPublished time.Duration) (KeySet,
 	return set, nil
 }
 
-// ReplaceCurrent returns a set with one new key, for a current key that
-// leaked. No other key stays published: whoever read the leaked key could read
-// the others too. So the tokens that the old keys signed stop verifying.
-func (KeySet) ReplaceCurrent(now time.Time) (KeySet, error) {
-	return NewKeySet(now)
+// ReplaceCurrent returns the set with a new current key and every other one
+// withdrawn, for a current key that leaked: whoever read the leaked key could
+// read the others too. So the tokens that the old keys signed stop verifying.
+func (s KeySet) ReplaceCurrent(now time.Time) (KeySet, error) {
+	key, err := generateKey(KeyCurrent, now)
+	if err != nil {
+		return nil, err
+	}
+	set := slices.Clone(s)
+	for i := range set {
+		set[i].State = KeyWithdrawn
+	}
+	return append(set, key), nil
 }
 
 // current returns the key that signs.
@@ -161,14 +191,13 @@ func (s KeySet) retireCurrent(now time.Time) {
 	}
 }
 
-// capped drops the keys that retired first until the set fits in maxKeys. A
-// set outgrows it only when keys are rotated several times within
-// retiredKeyLifetime. A verifier that Dagu Cloud serves would otherwise never
-// learn of the newest key.
-func (s KeySet) capped() KeySet {
-	for len(s) > maxKeys {
-		oldest := s.index(KeyRetired)
-		s = slices.Delete(s, oldest, oldest+1)
+// capped withdraws, in place, the keys that retired first until at most maxKeys
+// are published. A set outgrows that only when keys are rotated several times
+// within retiredKeyLifetime. A verifier that Dagu Cloud serves would otherwise
+// never learn of the newest key.
+func (s KeySet) capped(now time.Time) KeySet {
+	for len(s.Published(now)) > maxKeys {
+		s[s.index(KeyRetired)].State = KeyWithdrawn
 	}
 	return s
 }

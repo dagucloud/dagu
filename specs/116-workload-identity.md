@@ -243,6 +243,7 @@ process.
 | `next` | Yes | No |
 | `current` | Yes | Yes |
 | `retired` | For 20 minutes after it retired | No |
+| `withdrawn` | No | No. It only [proves an upload](#proof-of-an-upload) |
 
 - The key set is in `identity/keys.json` of the data directory. The
   directory has mode `0700`, and its files have mode `0600`. On Windows, only
@@ -554,8 +555,8 @@ time, as a JSON Web Key Set (RFC 7517). Each key has `kty`, `use: "sig"`,
 issuer, with the discovery document `<issuer>/.well-known/openid-configuration`.
 
 - The server sends the published keys:
-  - when it starts, unless Dagu Cloud last accepted the same keys for the same
-    license
+  - once when it starts, also when Dagu Cloud accepted the same keys before: a
+    restored data directory may hold older keys than Dagu Cloud has
   - after a [rotation](#key-rotation) through the server
   - when a `retired` key leaves the published keys, or at the next start when
     the server did not run then
@@ -587,6 +588,51 @@ issuer, with the discovery document `<issuer>/.well-known/openid-configuration`.
   server's, the server treats that as a refusal, and writes the audit entry
   `identity_keys_mismatch` of category `system`.
 
+##### Proof of an Upload
+
+All servers of a workspace can be activated with the same license key, so the
+credentials of an upload do not tell which server sent it. Dagu Cloud therefore
+replaces the keys of a server ID only with a proof that one of the keys that it
+has for the ID signed.
+
+- The first upload for a server ID needs no proof, and neither does one of the
+  keys that Dagu Cloud has already.
+- The server first sends the keys without a proof. When Dagu Cloud needs one, it
+  answers 409 with the code `key_proof_required` and, in `key_ids`, the IDs of
+  the keys that can sign it. The server signs the proof with one of those, which
+  may be in any [state](#signing-key), and sends the keys again with it. So a
+  rotation needs nobody, whatever became of the uploads before it.
+- The proof is a JWT in the field `proof`, signed with RS256:
+
+| Part | Value |
+| --- | --- |
+| Header `typ` | `dagu-identity-keys+jwt` |
+| Header `kid` | The ID of the key that signed it |
+| `iss`, `sub` | The server ID |
+| `aud` | The [issuer](#issuer), followed by `/keys` |
+| `iat`, `exp` | When it was signed, and five minutes later |
+| `keys` | The IDs of the uploaded keys, in the order of the upload |
+
+- The proof is for one set of keys of one server, since the ID of a key is its
+  thumbprint. No token of a step is a proof, and no cloud takes a proof for a
+  token. It is not logged.
+- **A server that has none of the keys** of Dagu Cloud lost them, such as with
+  a new data directory and the same server ID. Its keys are not published, so
+  clouds that fetch them refuse its tokens. The error names the server's
+  `current` key and the page of Dagu Cloud where an owner of the workspace
+  allows that key once. It also says how to replace that key first, since one
+  from an old backup may have leaked. This is a failure and not a refusal, so
+  the server repeats the request, and each run with an identity tries again.
+- **A clock that is wrong** by more than five minutes spoils the proof. Dagu
+  Cloud answers 409 with the code `clock_skew`. This too is a failure and not a
+  refusal, so the keys are sent once the clock is right.
+- A restored data directory shares a key with Dagu Cloud unless every key was
+  replaced since the backup. So after a rotation, the server's start publishes
+  the restored keys. After a leak, it does not bring the leaked key back: the
+  server has then lost its keys.
+- A server whose data directory is not kept, but whose server ID is, loses its
+  keys with every new directory.
+
 ### Key Rotation
 
 Rotation is never automatic. A verifier that holds uploaded keys learns of a
@@ -602,14 +648,18 @@ key only when the admin uploads it.
   would refuse every token that the key signs. The refusal says why Dagu Cloud
   lacks the key. The `current` key goes on signing.
 - **Replace at once,** for a key that leaked. A new key becomes `current`,
-  and every other key leaves the set, since whoever read one key could read
-  them all. None of them is published again, so the tokens they signed stop
-  verifying.
+  and every other key becomes `withdrawn`, since whoever read one key could
+  read them all. None of them is published again, so the tokens they signed
+  stop verifying.
 - A `retired` key leaves the published keys 20 minutes after it retired: the
-  15 minutes of the longest token, and five minutes for clocks that differ.
-  The private key is deleted when the set next changes.
-- A set holds at most three keys. A fourth drops the key that retired first,
-  which happens only when keys are rotated several times within 20 minutes.
+  15 minutes of the longest token, and five minutes for clocks that differ. It
+  becomes `withdrawn` when the keys are next rotated.
+- At most three keys are published. A fourth withdraws the key that retired
+  first, which happens only when keys are rotated several times within 20
+  minutes.
+- The private key of a key that is not published any more is deleted once Dagu
+  Cloud accepted keys without it. Until then it may be needed for a
+  [proof](#proof-of-an-upload).
 - A rotation counts for the next token of every process that shares the data
   directory.
 

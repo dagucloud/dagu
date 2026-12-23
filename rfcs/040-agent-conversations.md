@@ -71,9 +71,11 @@ next turn.
 - Conversations that outlive their root DAG-run.
 - Interrupting a turn that runs.
 - Messages to an agent that no step waits for.
-- Managed OpenCode, `browser`, and `computer` steps, and agents that hold
-  their own state, such as remote ACP agents. `with.session` keeps serving
-  ACP agents.
+- Managed OpenCode, `browser`, and `computer` steps.
+- Copying an ACP agent's own session state into Dagu, or deleting it with
+  the root DAG-run. The agent keeps it until it expires it (see
+  [ACP agents](#acp-agents)). `with.session` keeps serving ACP agents
+  outside chat and conversation steps.
 
 ## Guarantees
 
@@ -86,14 +88,22 @@ next turn.
 - **S5.** A conversation is stored only with its root DAG-run. A host holds
   its files only during a turn.
 - **S6.** A turn whose CLI does not exit on its own leaves the conversation
-  as it was before the turn.
+  as it was before the turn. An ACP conversation is the exception: the
+  agent may keep part of such a turn, so the conversation cannot be
+  continued unless Dagu can establish that it never sent `session/prompt`
+  (see [ACP agents](#acp-agents)).
+- **S7.** An ACP conversation is continued only by the agent that started
+  it. If that agent cannot continue it, the step fails. Dagu starts no
+  other agent in its place, and no new session unless it can establish
+  that it never sent `session/prompt` (see [ACP agents](#acp-agents)).
 
 ## Design
 
 ### Terms
 
 - **Conversation.** One agent's conversation with one provider, keyed by
-  root DAG-run and name.
+  root DAG-run and name. For an ACP agent, the agent holds the session and
+  Dagu holds its ID.
 - **Turn.** One run of the agent's CLI on one prompt in a conversation. In
   a `chat.completion` step, one answer of the model, tool calls included.
 - **Chat step.** An `agent.run`, `harness.run`, or `chat.completion` step
@@ -154,7 +164,8 @@ steps:
 - `output_schema` is a validation error in a chat step.
 - `with.ask_user: true` lets the agent end the conversation itself (see
   [Agent-led conversations](#agent-led-conversations)). It is a validation
-  error beside `chat`.
+  error beside `chat`, and with an ACP provider, which gets no `ask_user`
+  tool (Spec 067): an ACP conversation is person-led.
 - Steps of one DAG that name the same conversation must be ordered by
   `depends`. Two that could run at once are a validation error.
 
@@ -294,7 +305,11 @@ bounds the files of one conversation.
 1. **Start.** A compare-and-swap on `head.json` makes the turn the active
    one. A turn that finds another turn active fails, naming the
    conversation, unless that turn's attempt no longer runs, in which case it
-   replaces that turn.
+   replaces that turn. An ACP turn marks `head.json` before it writes
+   `session/prompt`, and a stale turn with that mark is never replaced: the
+   conversation is non-continuable (see [ACP agents](#acp-agents)). The mark
+   is cleared only when the turn is kept, or when Dagu can establish that no
+   prompt was sent.
 2. **Fetch.** The host gets the files at the head. On the server's host they
    come from the run directory. A worker fetches them through the
    coordinator.
@@ -314,7 +329,8 @@ turn, and the next turn cuts them off.
 
 ### Providers
 
-A provider supports conversations when its adapter declares:
+A file-backed provider (not ACP, see [ACP agents](#acp-agents)) supports
+conversations when its adapter declares:
 
 1. how a turn starts a conversation, and how one continues it by ID;
 2. how Dagu learns the ID of a new conversation, by a means that the
@@ -355,6 +371,67 @@ In `harness.run`, `codex` shares `CODEX_HOME` with other runs, so a new
 rollout file there does not show which conversation it holds (see
 [Open questions](#open-questions)).
 
+### ACP agents
+
+An ACP agent (Spec 067) keeps its own session, local over stdio or remote
+over HTTP or WebSocket, so Dagu keeps no session files for it. A chat or
+conversation step with an ACP provider works as follows. `opencode acp` is the
+first agent to test.
+
+- **Start.** The first turn calls `session/new`. Dagu stores the session ID
+  with the root DAG-run, beside the provider, the agent's endpoint, and its
+  auth context. `turns.jsonl` keeps the transcript as for any provider.
+- **Continue.** Each later turn connects, calls `session/load` with the ID
+  and the step's working directory, and sends the message as the prompt. This
+  needs the agent's `loadSession` capability. Without it, or when the load
+  fails, the step fails with the agent's error, as Spec 067 specifies for
+  `with.session`. Dagu never calls `session/new` or starts a fallback
+  provider in its place.
+- **Replay.** The history that the agent replays during `session/load` is
+  discarded. Only the new turn's updates become its reply.
+- **Between turns.** A turn ends the session with `session/close` when the
+  agent advertises it, then closes the process or connection. Nothing of the
+  step runs while it waits (S3). A turn cancelled by a stop or timeout
+  cancels the prompt turn, and Dagu keeps no turn line for it.
+- **Cancelled and uncertain turns.** The agent may have recorded the prompt
+  or tool results before it received the cancel, or before the host or
+  connection was lost, and Dagu cannot roll its session back to the previous
+  head. The same holds when the agent completed a sent prompt but Dagu could
+  not commit the turn (`KeepConversationTurn` or the `head.json` update
+  failed). So after such a turn the conversation cannot be continued: a later
+  turn or retry of it fails with a clear error, and Dagu never replays the
+  turn on its own. The exception is a turn that failed before Dagu wrote
+  `session/prompt`, such as when connect, `initialize`, `session/new`, or
+  `session/load` failed. Its retry or the next turn loads the stored
+  session again. For a first turn, whose agent may never have saved the
+  session, it calls `session/new` instead and replaces the stored ID. A
+  missing turn line alone is not enough, since a cancelled turn may have
+  run the prompt or a tool call.
+- **Scope.** A session ID is valid only for its root DAG-run, conversation
+  name, provider, endpoint, auth context, and for a local agent its resolved
+  binary and command, since each DAG defines its own harnesses and a child
+  DAG may continue the root's conversation. Dagu stores them with the session
+  ID and checks them, and the owner, before loading. A step whose provider,
+  endpoint, credentials, or local agent differ from the first turn's fails,
+  and the session is never reassigned to another conversation.
+- **Local agents.** The session lives on the host that ran the agent, so
+  the next turn must run on the host that ran the last one. Dagu records
+  that host as it does for managed OpenCode sessions, as the owner stored
+  with the conversation's session: a worker ID, or the server's host for a
+  local run. A server-host owner is distinct from a missing one, and its
+  turns run on the server. Every step that continues the conversation,
+  including a later step that names it, targets that owner. Retry and
+  resume reuse the routing of `RetryAgentOwnerWorkerID`, which returns no
+  worker when there are none or several owners. Failing the step then is
+  Dagu's policy on top of that. A skipped or failed `session/close` changes
+  neither the stored owner nor the ID, and the next turn still loads the
+  session. If the worker is gone, the load fails and so does the step.
+  Remote agents have no such pin.
+- **Limits.** How long a session lasts is up to the agent, and a local
+  agent keeps it on its own host. Dagu cannot extend either. An expired or
+  lost session fails the step, and `turns.jsonl` keeps the transcript for
+  reading.
+
 Exact flags and paths belong to Specs 091 and 067. An adapter that follows a
 new CLI version updates its declaration.
 
@@ -384,7 +461,10 @@ A retry continues the conversation from its head.
   sees what went wrong. So are the files it changed in the working
   directory.
 - A turn that ended by timeout, by a stop, or with its host is not kept. A
-  retry runs it again from the head.
+  retry runs it again from the head. An ACP conversation is the exception:
+  its retry fails, since the session may have changed (see
+  [ACP agents](#acp-agents)), unless Dagu can establish that it never sent
+  `session/prompt`.
 - A retry of a chat step whose turn failed runs that turn's prompt again.
 - A retry of a step that had succeeded, by hand or after a push-back of
   Spec 031, runs its `prompt` again in the same conversation.
@@ -440,13 +520,15 @@ lists its waiting chat steps, as it lists waiting human tasks.
 | `chat` or `conversation` with an unsupported provider or in DAG-level defaults, `conversation` in a `chat.completion` step, steps of one conversation with different providers, or `with.session`, `fallback`, `output_schema`, an option that the adapter refuses, or a short option where they are refused | Validation error |
 | Two steps of one conversation that could run at once | Validation error |
 | A message or an end while a turn runs or after the conversation ended | `409` |
-| `chat` and `ask_user` in one step | Validation error |
+| `chat` and `ask_user` in one step, or `ask_user` with an ACP provider | Validation error |
 | A turn's CLI fails | The turn is kept. The step fails, and its retry policy applies |
-| A turn times out, is stopped, or loses its host | The turn keeps nothing. The step fails, and its retry policy applies |
+| An ACP turn completes but Dagu cannot commit it | The conversation cannot be continued. A later turn or retry fails |
+| A turn times out, is stopped, or loses its host | The turn keeps nothing. The step fails, and its retry policy applies. For ACP, a retry fails unless Dagu can establish that it never sent `session/prompt` |
 | A turn that starts while another turn of the conversation runs | The turn fails, naming the conversation |
 | The host cannot send the turn's files | The turn keeps nothing, and the step fails |
 | A turn would make the conversation larger than `conversations.max_size` | The turn keeps nothing and fails, naming the limit |
-| A provider writes no conversation file | The turn fails, since the conversation cannot continue |
+| A file-backed provider writes no conversation file | The turn fails, since the conversation cannot continue |
+| When continuing an ACP conversation: an agent without `loadSession`, a failed `session/load`, a lost session, or a local agent's worker that is gone | The step fails with a clear error. Dagu starts no new session or fallback |
 
 ## Performance
 
@@ -499,6 +581,7 @@ Phases:
 5. `codex` in `harness.run`, once Dagu can learn the ID of its new
    conversation.
 6. Conversations in sandboxed steps, in RFC 039.
+7. Chat and conversation steps of ACP agents, with `opencode acp` first.
 
 ## Security
 
@@ -513,6 +596,9 @@ Phases:
   conversation of another run by ID. Other steps on a host run as the same
   user and can read the files during a turn, as today. RFC 039 lets an
   author run them in a sandbox.
+- A chat or conversation step of an ACP agent publishes no `session_id`
+  output (Spec 067), so no other step learns the ID to load the session
+  with `with.session`.
 - An agent wrote the conversation's files. Dagu never parses them, and
   `conversations.max_size` bounds them.
 - Replies are untrusted text, shown as plain text.
@@ -534,10 +620,13 @@ Phases:
   next turn, and succeeds after a turn without a question.
 - A message or an end during a turn or after the conversation ended gets
   `409`.
-- On workers, a chat step's next turn runs on another worker after the
-  first one is gone, and the agent recalls the earlier turns.
-- A turn whose host is killed keeps nothing, and a retry runs it from the
-  head on another host.
+- For providers whose state moves with the conversation, a chat step's next
+  turn runs on another worker after the first one is gone, and the agent
+  recalls the earlier turns. For a local ACP agent, the step fails.
+- A turn whose host is killed keeps nothing, and for such providers a retry
+  runs it from the head on another host. A killed or cancelled ACP turn
+  cannot be continued, and the retry fails clearly, unless Dagu can establish
+  that it never sent `session/prompt`.
 - After a turn, no file of the conversation is left in the CLI's directory
   on the host, `~/.claude` included for `harness.run`.
 - A step that names the conversation of a finished chat step recalls the
@@ -557,6 +646,20 @@ Phases:
   `with.args` or as a key, where refused, fails validation. `-r` fails with
   an error that asks for the long form.
 - A `harness.run` chat step passes its `with.args` on every turn.
+- With a fake ACP agent, in tests and conformance, a chat step starts with
+  `session/new`, continues with `session/load` without replayed history in the
+  reply, and fails clearly without `loadSession`, on a failed load, and on a
+  changed endpoint. A local agent's next turn runs on the same worker.
+- With the fake ACP agent, a first turn that fails before `session/prompt`
+  is written, and left no mark in `head.json`, calls `session/new` again on
+  retry and replaces the stored ID. A later turn that fails the same way
+  loads the stored session again on retry. A first turn that lost its host
+  with a mark, or with no way to tell, fails the retry. A first turn
+  cancelled after `session/prompt` was sent, or one that completed but
+  could not be committed, fails the retry. A step whose resolved local
+  agent differs from the stored one fails before loading.
+- `opencode acp` continues a conversation across turns as the first real
+  interop check.
 - Prompts and replies are stored masked, and reading them needs the
   permission to read logs.
 
@@ -568,7 +671,9 @@ Phases:
 - **Step-level `chat:` and `session:` fields.** Options of one action belong
   in its `with`, next to the others.
 - **`with.session` for the name.** It already holds the ID of an ACP
-  session.
+  session. A conversation stores that ID itself.
+- **Replay messages to an ACP agent.** The agent keeps its state, and a replay
+  cannot rebuild it, so a lost session fails the step.
 - **Messages to a conversation from outside any step.** Each message would
   run in a child DAG-run with the settings of some earlier step, turns would
   need a queue, and the workflow would not know when the person is done.
@@ -616,6 +721,8 @@ Phases:
   the runs.
 - A turn on a worker moves its conversation over the network: whole on the
   way in, and what it appended on the way out.
+- An ACP conversation depends on the agent's retention, and a local one ties
+  its turns to one worker.
 
 ## Open questions
 
@@ -630,4 +737,5 @@ Phases:
    when the person ends the chat.
 5. Interrupting a turn that runs.
 6. Conversations that span root runs, for long-lived agents.
-7. More providers, ACP agents, and managed OpenCode.
+7. More providers, and managed OpenCode. How long ACP agents keep sessions
+   between turns.
