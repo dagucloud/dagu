@@ -11,7 +11,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -68,6 +70,39 @@ func (p *Plan) Rollback(ctx context.Context) error {
 		return nil
 	}
 	return p.sub.Rollback(ctx)
+}
+
+// AwaitRoot returns the status of the DAG-run root, last read as rootStatus,
+// once it no longer runs. A root starts to wait a moment after its sub DAG-run
+// of subStatus does, so it gets timeout from then, and is read every poll. A
+// root that still runs after that, as with another step, is returned as it is.
+func AwaitRoot(
+	ctx context.Context,
+	repository *persis.DAGRunRepository,
+	root ir.DAGRunRef,
+	rootStatus, subStatus *ir.DAGRunStatus,
+	timeout, poll time.Duration,
+) (*ir.DAGRunStatus, error) {
+	finishedAt, err := stringutil.ParseTime(subStatus.FinishedAt)
+	if err != nil {
+		return rootStatus, nil
+	}
+	deadline := finishedAt.Add(timeout)
+	for rootStatus.Status == ir.Running && time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(poll):
+		}
+		attempt, err := repository.FindAttempt(ctx, root)
+		if err != nil {
+			return nil, err
+		}
+		if rootStatus, err = attempt.ReadStatus(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return rootStatus, nil
 }
 
 // Resume continues the waiting root DAG-run root through the call steps that

@@ -22,12 +22,23 @@ var errClientWithoutNamespaces = errors.New("the coordinator client cannot addre
 // namespaceCaller addresses a namespace in the calls of a Client whose arguments
 // name none.
 type namespaceCaller interface {
-	getDAGRunStatus(ctx context.Context, scope dispatch.NamespaceScope, caller *coordinatorv1.CallerAttempt, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error)
+	getDAGRunStatus(ctx context.Context, scope dispatch.NamespaceScope, caller *coordinatorv1.CallerAttempt, dagName, dagRunID string, rootRef *ir.DAGRunRef, chatMessages bool) (*dispatch.DAGRunStatusResult, error)
 	requestCancel(ctx context.Context, scope dispatch.NamespaceScope, dagName, dagRunID string, rootRef *ir.DAGRunRef) error
 	getDAG(ctx context.Context, scope dispatch.NamespaceScope, caller *coordinatorv1.CallerAttempt, name string) (string, error)
 }
 
-var _ namespaceCaller = (*clientImpl)(nil)
+var (
+	_ namespaceCaller   = (*clientImpl)(nil)
+	_ RetryStatusClient = (*clientImpl)(nil)
+	_ RetryStatusClient = (*namespaceClient)(nil)
+)
+
+// RetryStatusClient reads the status that a retry of a DAG-run starts from.
+type RetryStatusClient interface {
+	// GetRetryStatus is Client.GetDAGRunStatus with the messages of the chat
+	// and ask_user steps of the DAG-run in the status.
+	GetRetryStatus(ctx context.Context, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error)
+}
 
 // InNamespace returns a client whose calls for runs address the runs that
 // scope addresses: the tasks it dispatches, the statuses, logs, and
@@ -79,7 +90,15 @@ func (c *namespaceClient) GetDAGRunStatus(ctx context.Context, dagName, dagRunID
 	if !ok {
 		return nil, errClientWithoutNamespaces
 	}
-	return caller.getDAGRunStatus(ctx, c.scope, c.caller, dagName, dagRunID, rootRef)
+	return caller.getDAGRunStatus(ctx, c.scope, c.caller, dagName, dagRunID, rootRef, false)
+}
+
+func (c *namespaceClient) GetRetryStatus(ctx context.Context, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
+	caller, ok := c.Client.(namespaceCaller)
+	if !ok {
+		return nil, errClientWithoutNamespaces
+	}
+	return caller.getDAGRunStatus(ctx, c.scope, c.caller, dagName, dagRunID, rootRef, true)
 }
 
 func (c *namespaceClient) RequestCancel(ctx context.Context, dagName, dagRunID string, rootRef *ir.DAGRunRef) error {

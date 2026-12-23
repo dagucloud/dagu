@@ -69,6 +69,20 @@ func TestAttemptOwnershipStatusDecision(t *testing.T) {
 		assert.Equal(t, remoteAttemptRejectedLeaseInactive, reason)
 	})
 
+	t.Run("accepts a sub DAG-run that a later claim runs again", func(t *testing.T) {
+		t.Parallel()
+
+		ownership := newAttemptOwnership(attemptOwnershipConfig{})
+		accepted, reason := ownership.statusDecision(ctx,
+			&ir.DAGRunStatus{AttemptID: "child-1", AttemptKey: "child-key", ClaimKey: "root-attempt-1", Status: ir.Failed},
+			&ir.DAGRunStatus{AttemptID: "child-1", AttemptKey: "child-key", ClaimKey: "root-attempt-2", Status: ir.Running},
+			statusDecisionOptions{ClaimKey: "root-attempt-2"},
+		)
+
+		assert.True(t, accepted)
+		assert.Empty(t, reason)
+	})
+
 	t.Run("accepts duplicate terminal status", func(t *testing.T) {
 		t.Parallel()
 

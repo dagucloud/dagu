@@ -5825,15 +5825,16 @@ func (b0 GetWorkspaceBundleRequest_builder) Build() *GetWorkspaceBundleRequest {
 
 // Request message for getting DAG run status.
 type GetDAGRunStatusRequest struct {
-	state                     protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_DagName        string                 `protobuf:"bytes,1,opt,name=dag_name,json=dagName,proto3"`
-	xxx_hidden_DagRunId       string                 `protobuf:"bytes,2,opt,name=dag_run_id,json=dagRunId,proto3"`
-	xxx_hidden_RootDagRunName string                 `protobuf:"bytes,3,opt,name=root_dag_run_name,json=rootDagRunName,proto3"`
-	xxx_hidden_RootDagRunId   string                 `protobuf:"bytes,4,opt,name=root_dag_run_id,json=rootDagRunId,proto3"`
-	xxx_hidden_Namespace      *NamespaceScope        `protobuf:"bytes,5,opt,name=namespace,proto3"`
-	xxx_hidden_Caller         *CallerAttempt         `protobuf:"bytes,6,opt,name=caller,proto3"`
-	unknownFields             protoimpl.UnknownFields
-	sizeCache                 protoimpl.SizeCache
+	state                       protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_DagName          string                 `protobuf:"bytes,1,opt,name=dag_name,json=dagName,proto3"`
+	xxx_hidden_DagRunId         string                 `protobuf:"bytes,2,opt,name=dag_run_id,json=dagRunId,proto3"`
+	xxx_hidden_RootDagRunName   string                 `protobuf:"bytes,3,opt,name=root_dag_run_name,json=rootDagRunName,proto3"`
+	xxx_hidden_RootDagRunId     string                 `protobuf:"bytes,4,opt,name=root_dag_run_id,json=rootDagRunId,proto3"`
+	xxx_hidden_Namespace        *NamespaceScope        `protobuf:"bytes,5,opt,name=namespace,proto3"`
+	xxx_hidden_Caller           *CallerAttempt         `protobuf:"bytes,6,opt,name=caller,proto3"`
+	xxx_hidden_WithChatMessages bool                   `protobuf:"varint,7,opt,name=with_chat_messages,json=withChatMessages,proto3"`
+	unknownFields               protoimpl.UnknownFields
+	sizeCache                   protoimpl.SizeCache
 }
 
 func (x *GetDAGRunStatusRequest) Reset() {
@@ -5903,6 +5904,13 @@ func (x *GetDAGRunStatusRequest) GetCaller() *CallerAttempt {
 	return nil
 }
 
+func (x *GetDAGRunStatusRequest) GetWithChatMessages() bool {
+	if x != nil {
+		return x.xxx_hidden_WithChatMessages
+	}
+	return false
+}
+
 func (x *GetDAGRunStatusRequest) SetDagName(v string) {
 	x.xxx_hidden_DagName = v
 }
@@ -5925,6 +5933,10 @@ func (x *GetDAGRunStatusRequest) SetNamespace(v *NamespaceScope) {
 
 func (x *GetDAGRunStatusRequest) SetCaller(v *CallerAttempt) {
 	x.xxx_hidden_Caller = v
+}
+
+func (x *GetDAGRunStatusRequest) SetWithChatMessages(v bool) {
+	x.xxx_hidden_WithChatMessages = v
 }
 
 func (x *GetDAGRunStatusRequest) HasNamespace() bool {
@@ -5961,6 +5973,9 @@ type GetDAGRunStatusRequest_builder struct {
 	Namespace      *NamespaceScope
 	// The attempt the call acts for; unset on a call that acts for none.
 	Caller *CallerAttempt
+	// Whether the status holds the messages of its chat and ask_user steps, as
+	// the status that a retry sends to a worker does.
+	WithChatMessages bool
 }
 
 func (b0 GetDAGRunStatusRequest_builder) Build() *GetDAGRunStatusRequest {
@@ -5973,6 +5988,7 @@ func (b0 GetDAGRunStatusRequest_builder) Build() *GetDAGRunStatusRequest {
 	x.xxx_hidden_RootDagRunId = b.RootDagRunId
 	x.xxx_hidden_Namespace = b.Namespace
 	x.xxx_hidden_Caller = b.Caller
+	x.xxx_hidden_WithChatMessages = b.WithChatMessages
 	return m0
 }
 
@@ -14724,7 +14740,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x1aHasWorkspaceBundleResponse\x12\x16\n" +
 	"\x06exists\x18\x01 \x01(\bR\x06exists\"3\n" +
 	"\x19GetWorkspaceBundleRequest\x12\x16\n" +
-	"\x06digest\x18\x01 \x01(\tR\x06digest\"\x98\x02\n" +
+	"\x06digest\x18\x01 \x01(\tR\x06digest\"\xc6\x02\n" +
 	"\x16GetDAGRunStatusRequest\x12\x19\n" +
 	"\bdag_name\x18\x01 \x01(\tR\adagName\x12\x1c\n" +
 	"\n" +
@@ -14732,7 +14748,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x11root_dag_run_name\x18\x03 \x01(\tR\x0erootDagRunName\x12%\n" +
 	"\x0froot_dag_run_id\x18\x04 \x01(\tR\frootDagRunId\x12<\n" +
 	"\tnamespace\x18\x05 \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\x125\n" +
-	"\x06caller\x18\x06 \x01(\v2\x1d.coordinator.v1.CallerAttemptR\x06caller\"\x80\x01\n" +
+	"\x06caller\x18\x06 \x01(\v2\x1d.coordinator.v1.CallerAttemptR\x06caller\x12,\n" +
+	"\x12with_chat_messages\x18\a \x01(\bR\x10withChatMessages\"\x80\x01\n" +
 	"\x17GetDAGRunStatusResponse\x12\x14\n" +
 	"\x05found\x18\x01 \x01(\bR\x05found\x129\n" +
 	"\x06status\x18\x02 \x01(\v2!.coordinator.v1.DAGRunStatusProtoR\x06status\x12\x14\n" +

@@ -85,8 +85,14 @@ func (o *attemptOwnership) statusDecision(
 	if claimKey == "" {
 		claimKey = latest.EffectiveClaimKey()
 	}
-	if o.leaseInactive(ctx, claimKey) && (incoming.Status.IsActive() || incoming.Status == ir.NotStarted) {
+	leaseInactive := o.leaseInactive(ctx, claimKey)
+	if leaseInactive && (incoming.Status.IsActive() || incoming.Status == ir.NotStarted) {
 		return false, remoteAttemptRejectedLeaseInactive
+	}
+	// A sub DAG-run in the process of its caller keeps its attempt ID when a
+	// later attempt of the caller, which holds another claim, runs it again.
+	if !leaseInactive && claimKey != latest.EffectiveClaimKey() {
+		return true, ""
 	}
 	if latest.Status == incoming.Status {
 		return true, ""

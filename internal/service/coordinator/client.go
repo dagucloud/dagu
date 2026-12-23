@@ -1728,12 +1728,17 @@ func shuffleCoordinatorMembers(members []serviceregistry.HostInfo) {
 
 // GetDAGRunStatus retrieves the status of a DAG run from the coordinator.
 func (cli *clientImpl) GetDAGRunStatus(ctx context.Context, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
-	return cli.getDAGRunStatus(ctx, dispatch.NamespaceScope{}, nil, dagName, dagRunID, rootRef)
+	return cli.getDAGRunStatus(ctx, dispatch.NamespaceScope{}, nil, dagName, dagRunID, rootRef, false)
+}
+
+func (cli *clientImpl) GetRetryStatus(ctx context.Context, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
+	return cli.getDAGRunStatus(ctx, dispatch.NamespaceScope{}, nil, dagName, dagRunID, rootRef, true)
 }
 
 // getDAGRunStatus retrieves the status of a DAG run of the runs scope
-// addresses, for the attempt caller names.
-func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.NamespaceScope, caller *coordinatorv1.CallerAttempt, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
+// addresses, for the attempt caller names. chatMessages adds the messages of
+// its chat and ask_user steps.
+func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.NamespaceScope, caller *coordinatorv1.CallerAttempt, dagName, dagRunID string, rootRef *ir.DAGRunRef, chatMessages bool) (*dispatch.DAGRunStatusResult, error) {
 	members, err := cli.getCoordinatorMembers(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", dispatch.ErrCoordinatorUnavailable, err)
@@ -1743,10 +1748,11 @@ func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.Names
 	}
 
 	req := &coordinatorv1.GetDAGRunStatusRequest{
-		DagName:   dagName,
-		DagRunId:  dagRunID,
-		Namespace: convert.NamespaceScopeToProto(scope),
-		Caller:    caller,
+		DagName:          dagName,
+		DagRunId:         dagRunID,
+		Namespace:        convert.NamespaceScopeToProto(scope),
+		Caller:           caller,
+		WithChatMessages: chatMessages,
 	}
 
 	// Include root reference for sub-DAG queries

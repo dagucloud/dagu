@@ -142,14 +142,16 @@ Rules:
   to a sub DAG-run within 5 seconds of the end of a turn waits for the root
   to wait again.
 - An answer to a coding agent in a sub DAG-run, and a restart of its session,
-  resume the runs in the same way and are refused with `409` while the root
-  runs. A sub DAG-run whose root has ended resumes alone.
-- A sub DAG-run that was dispatched to a worker leaves its root `running`: the
-  root follows it and takes its outcome. A coding agent there resumes the sub
-  DAG-run alone. A chat step there cannot go on: a message and the end of the
-  chat are refused with `409`. This does not cover a sub DAG-run that runs in
-  the process of its caller on a worker, which the root does not follow once
-  it waits.
+  resume the runs in the same way, wait the same 5 seconds, and are refused
+  with `409` while the root runs. A sub DAG-run whose root has ended resumes
+  alone.
+- The rules are the same wherever the runs run: on the server's host, on a
+  worker, or in the process of their caller on one. A sub DAG-run that waits
+  on a worker, and each run that calls it, ends its process and holds no
+  lease or slot. A sub DAG-run that was dispatched to a worker is dispatched
+  again for each turn ([Chat steps on workers](#chat-steps-on-workers)). One
+  that a coding agent's answer resumes goes back to the worker that holds
+  the session.
 - Each time, the steps that call the sub DAG-run evaluate their preconditions
   again, and one that is not met skips the step. The steps of the sub DAG-run
   run as its DAG defines them now, without those added since it started.
@@ -540,9 +542,13 @@ Rules:
   step. The coordinator writes them to the run's messages before it
   accepts the status, and fails the report when it cannot. A resumed run
   on a worker gets them with the status that it retries.
+- A sub DAG-run in the process of its caller on a worker reads the status
+  that it continues from, with those messages, from the coordinator. It does
+  so once each time an attempt that retries or resumes its caller runs it.
 - A waiting run on a worker ends its process, as on the server's host, and
   releases its lease and slot. The next turn runs on whichever worker that
-  runs chat steps claims the resumed run.
+  runs chat steps claims the resumed run. A message sent while there is none
+  waits for one.
 
 ### The approval gate
 

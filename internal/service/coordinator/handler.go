@@ -3533,7 +3533,9 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 		persisted, swapped, err := h.stores(ctx).DAGRunRepository.CompareAndSwapLatestAttemptStatus(
 			ctx,
 			dagRunStatus.DAGRun(),
-			latestAttempt.ID(),
+			// A sub DAG-run in the process of its caller on a worker reports
+			// an attempt ID of its own, which the stored status holds.
+			latestStatus.AttemptID,
 			latestStatus.Status,
 			func(current *ir.DAGRunStatus) error {
 				if !preservesCompletedManualActions(current, dagRunStatus) {
@@ -4059,10 +4061,8 @@ func writeChatStepMessages(ctx context.Context, attempt dagrun.Attempt, chatStep
 	return nil
 }
 
-// withChatStepMessages puts in the status of the run that task retries the
-// messages of each of its chat and ask_user steps from the run's messages
-// store, which attempt reads. A worker keeps no messages between turns, and
-// a status record leaves them out, so the next turn gets them this way.
+// withChatStepMessages puts the messages of the run's chat and ask_user steps
+// in the status of the run that task retries.
 func withChatStepMessages(ctx context.Context, attempt dagrun.Attempt, task *coordinatorv1.Task) error {
 	if attempt == nil || task.Operation != coordinatorv1.Operation_OPERATION_RETRY || task.PreviousStatus == nil ||
 		!slices.Contains(task.ConnectionConsumers, spec.ConnectionConsumerChat) {
@@ -4072,16 +4072,28 @@ func withChatStepMessages(ctx context.Context, attempt dagrun.Attempt, task *coo
 	if err != nil || previous == nil {
 		return err
 	}
-	for _, node := range previous.Nodes {
+	if err := readChatStepMessages(ctx, attempt, previous); err != nil {
+		return err
+	}
+	task.PreviousStatus, err = convert.DAGRunStatusToProto(previous)
+	return err
+}
+
+// readChatStepMessages puts in runStatus the messages of each of its chat and
+// ask_user steps from the run's messages store, which attempt reads. A worker
+// keeps no messages between turns, and a status record leaves them out, so
+// the next turn gets them this way.
+func readChatStepMessages(ctx context.Context, attempt dagrun.Attempt, runStatus *ir.DAGRunStatus) error {
+	for _, node := range runStatus.Nodes {
 		if node == nil || !node.Step.TalksWithPerson() {
 			continue
 		}
+		var err error
 		if node.ChatMessages, err = attempt.ReadStepMessages(ctx, node.Step.Name); err != nil {
 			return fmt.Errorf("read the messages of chat step %q: %w", node.Step.Name, err)
 		}
 	}
-	task.PreviousStatus, err = convert.DAGRunStatusToProto(previous)
-	return err
+	return nil
 }
 
 func (h *Handler) getOrOpenRootLocked(ctx context.Context, dagName, dagRunID string) (dagrun.Attempt, error) {
@@ -4307,6 +4319,11 @@ func (h *Handler) GetDAGRunStatus(ctx context.Context, req *coordinatorv1.GetDAG
 	runStatus, err := attempt.ReadStatus(ctx)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "failed to read DAG run status: "+err.Error())
+	}
+	if req.WithChatMessages {
+		if err := readChatStepMessages(ctx, attempt, runStatus); err != nil {
+			return nil, status.Error(codes.Internal, err.Error())
+		}
 	}
 
 	protoStatus, convErr := convert.DAGRunStatusToProto(runStatus)

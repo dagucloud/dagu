@@ -7472,6 +7472,57 @@ func TestReportStatusRecoversStatuslessSubAttempt(t *testing.T) {
 	assert.Equal(t, ir.Running, saved.Status)
 }
 
+// A sub DAG-run in the process of its caller on a worker reports an attempt ID
+// that is not the one of its stored attempt. It can wait for a message, and a
+// later attempt of its caller reads its messages to continue it.
+func TestSubDAGRunInWorkerProcessWaits(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	runStore := filedagrun.NewStore(filepath.Join(t.TempDir(), "dag-runs"))
+	repo := persis.NewDAGRunRepository(runStore, nil, persis.DAGRunRepositoryOptions{})
+	h := NewHandler(HandlerConfig{DAGRunRepository: repo})
+	t.Cleanup(func() { h.Close(context.Background()) })
+	rootRef := ir.NewDAGRunRef("root-dag", "root-run")
+	root, err := repo.CreateAttempt(ctx, &ir.DAG{Name: rootRef.Name}, time.Now(), rootRef.ID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, root.Open(ctx))
+	require.NoError(t, root.Write(ctx, ir.DAGRunStatus{Name: rootRef.Name, DAGRunID: rootRef.ID, AttemptID: root.ID(), Status: ir.Running}))
+	require.NoError(t, root.Close(ctx))
+
+	messages := []ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "Propose a plan."}, {Role: ir.LLMRoleAssistant, Content: "Plan A."}}
+	report := func(runStatus ir.Status, node *ir.Node) {
+		t.Helper()
+		reported, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{
+			Name: "child-dag", DAGRunID: "child-run", Root: rootRef, Parent: rootRef,
+			AttemptID: "child-run", WorkerID: "worker-1", Status: runStatus, Nodes: []*ir.Node{node},
+		})
+		require.NoError(t, err)
+		resp, err := h.ReportStatus(ctx, &coordinatorv1.ReportStatusRequest{Status: reported, WorkerId: "worker-1"})
+		require.NoError(t, err)
+		require.True(t, resp.Accepted, resp.Error)
+	}
+	step := ir.Step{Name: "plan", Chat: true}
+	report(ir.Running, &ir.Node{Step: step, Status: ir.NodeRunning})
+	report(ir.Waiting, &ir.Node{Step: step, Status: ir.NodeWaiting, ChatMessages: messages})
+
+	for _, withMessages := range []bool{false, true} {
+		resp, err := h.GetDAGRunStatus(ctx, &coordinatorv1.GetDAGRunStatusRequest{
+			DagName: "child-dag", DagRunId: "child-run", RootDagRunName: rootRef.Name, RootDagRunId: rootRef.ID,
+			WithChatMessages: withMessages,
+		})
+		require.NoError(t, err)
+		saved, err := convert.ProtoToDAGRunStatus(resp.Status)
+		require.NoError(t, err)
+		assert.Equal(t, ir.Waiting, saved.Status)
+		if withMessages {
+			assert.Equal(t, messages, saved.Nodes[0].ChatMessages)
+		} else {
+			assert.Empty(t, saved.Nodes[0].ChatMessages)
+		}
+	}
+}
+
 // An accepted status report names the attempt of the status the coordinator
 // saved, for the report that creates the sub-DAG attempt and for a later one.
 func TestReportStatusNamesSavedAttempt(t *testing.T) {
