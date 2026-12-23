@@ -1,0 +1,366 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Package guest runs a command in a sandbox, as package os/exec runs one on
+// the host. A command takes a session stream of package wire, whose hello
+// was read, and talks over it to init, the first process of the sandbox.
+// Everything that comes over the stream is treated as hostile: a message
+// that breaks the protocol ends the command with an error that wraps
+// wire.ErrProtocol.
+package guest
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+)
+
+// killWait is how long a command whose context is done waits for init to
+// report that it ended, before the command lets go of the stream.
+const killWait = 10 * time.Second
+
+// ErrEnded is the error of a command whose stream ended before the command
+// did, because the sandbox ended.
+var ErrEnded = errors.New("the sandbox ended while the command ran")
+
+// Share is a folder or a file that the host shares with the sandbox, for the
+// command to see at its host path.
+type Share = wire.Share
+
+// TerminalSize is the size of a terminal in characters.
+type TerminalSize = wire.TerminalSize
+
+// Refusal is a connection of a program in the sandbox that the host refused.
+type Refusal struct {
+	// Host is the host name or address that the program dialed.
+	Host string
+	Port int
+	// Reason is one of the errors of package sandbox that name a reason for
+	// a refusal.
+	Reason error
+}
+
+// ExitError is the error of a command that exited with a code other than
+// zero, or that a signal killed. Its message has the form of the message of
+// exec.ExitError.
+type ExitError struct {
+	// Code is the exit code, or -1 when a signal killed the command.
+	Code int
+	// Signal is the name of the signal that killed the command, such as
+	// SIGKILL, or empty.
+	Signal string
+}
+
+func (e *ExitError) Error() string {
+	if e.Signal != "" {
+		return "signal: " + e.Signal
+	}
+	return fmt.Sprintf("exit status %d", e.Code)
+}
+
+// Cmd is a command in a sandbox. Set its fields before Start.
+type Cmd struct {
+	// Args are the command and its arguments. The sandbox looks the command
+	// up in the PATH of Env when it has no slash.
+	Args []string
+	// Env is the whole environment of the command.
+	Env []string
+	// Dir is the absolute path of the working directory in the sandbox.
+	Dir string
+	// Shares are the folders and files that the command needs at their host
+	// paths. They stay in the sandbox until it stops.
+	Shares []Share
+	// Exclude are folders of Dir, as relative paths, at which the command
+	// sees a folder that the sandbox keeps for Dir, instead of the shared
+	// one (Spec 117, "Excluded Folders").
+	Exclude []string
+	// Terminal, if set, gives the command a terminal of this size, which is
+	// its standard input, output, and error. Stdout then gets all output.
+	Terminal *TerminalSize
+	// Stdin is the input of the command. Nil gives it none. A read that
+	// fails ends the input, and Wait reports the failure. Wait does not wait
+	// for a read of Stdin that blocks.
+	Stdin io.Reader
+	// Stdout and Stderr get the output and the error output of the command.
+	// Nil discards it.
+	Stdout io.Writer
+	Stderr io.Writer
+	// Refused, if set, is called once for each destination that the host
+	// refused to a program in the sandbox while the command ran, up to a
+	// limit that init sets. Its calls come in order with the output.
+	Refused func(Refusal)
+
+	ctx      context.Context
+	conn     io.ReadWriteCloser
+	messages *wire.Writer
+	started  bool
+	// done closes when the command ended or its stream broke. It is nil
+	// until the command runs.
+	done chan struct{}
+	// result is the outcome of the command, set before done closes.
+	result    error
+	outputErr error
+	stdinErr  atomic.Pointer[error]
+	// credit is how many more bytes of Stdin init takes now.
+	credit      atomic.Int64
+	creditAdded chan struct{}
+	stopKilling func() bool
+	waited      sync.Once
+}
+
+// Command returns a command that runs name with arg over conn, a session
+// stream whose hello was read. If ctx is done before the command ends, the
+// command and the processes of its group are killed, and Wait returns at
+// most ten seconds later, with ctx.Err() if init did not report the end,
+// unless a write to Stdout or Stderr or a call of Refused blocks. Wait
+// closes conn.
+func Command(ctx context.Context, conn io.ReadWriteCloser, name string, arg ...string) *Cmd {
+	return &Cmd{
+		Args:     append([]string{name}, arg...),
+		ctx:      ctx,
+		conn:     conn,
+		messages: wire.NewWriter(conn),
+	}
+}
+
+// Start starts the command and returns once it runs in the sandbox. A
+// command that does not start leaves nothing in the sandbox, and closes the
+// stream.
+func (c *Cmd) Start() error {
+	if c.started {
+		return errors.New("the command was started already")
+	}
+	c.started = true
+	if err := c.start(); err != nil {
+		_ = c.conn.Close()
+		return err
+	}
+	c.done = make(chan struct{})
+	c.creditAdded = make(chan struct{}, 1)
+	c.credit.Store(wire.StdinWindow)
+	go c.receive()
+	go c.sendStdin()
+	c.stopKilling = context.AfterFunc(c.ctx, func() {
+		// The close comes first, since an init that reads nothing holds the
+		// kill.
+		time.AfterFunc(killWait, func() { _ = c.conn.Close() })
+		_ = c.messages.Write(wire.Signal{Number: linuxSIGKILL})
+	})
+	return nil
+}
+
+// start sends the command and reads whether it started. A done ctx closes
+// the stream, after which init ends what it started.
+func (c *Cmd) start() error {
+	if len(c.Args) == 0 || !path.IsAbs(c.Dir) {
+		return errors.New("a command in a sandbox needs arguments and an absolute working directory")
+	}
+	stop := context.AfterFunc(c.ctx, func() { _ = c.conn.Close() })
+	err := c.messages.Write(wire.Start{
+		Args: c.Args, Env: c.Env, Dir: c.Dir, Shares: c.Shares, Exclude: c.Exclude, Terminal: c.Terminal,
+	})
+	var m wire.Message
+	if err == nil {
+		m, err = wire.NewHostReader(c.conn).Read()
+	}
+	if !stop() {
+		return c.ctx.Err()
+	}
+	switch m := m.(type) {
+	case wire.Started:
+		return nil
+	case wire.StartFailed:
+		return fmt.Errorf("the sandbox did not start the command: %s", m.Reason)
+	case nil:
+		return c.streamError(err)
+	default:
+		return fmt.Errorf("%w: %T before the command started", wire.ErrProtocol, m)
+	}
+}
+
+// Wait waits for the command to end, and returns nil, an *ExitError, or why
+// the outcome of the command is unknown. It closes the stream.
+func (c *Cmd) Wait() error {
+	if c.done == nil {
+		return errors.New("the command did not start")
+	}
+	err := errors.New("the command was waited for already")
+	c.waited.Do(func() {
+		<-c.done
+		c.stopKilling()
+		_ = c.conn.Close()
+		var stdinErr error
+		if p := c.stdinErr.Load(); p != nil {
+			stdinErr = *p
+		}
+		err = cmp.Or(c.result, c.outputErr, stdinErr)
+	})
+	return err
+}
+
+// Run starts the command and waits for it.
+func (c *Cmd) Run() error {
+	if err := c.Start(); err != nil {
+		return err
+	}
+	return c.Wait()
+}
+
+// Signal sends sig to the process group of the command in the sandbox. It
+// returns os.ErrProcessDone after the command ended.
+func (c *Cmd) Signal(sig os.Signal) error {
+	number, err := linuxSignal(sig)
+	if err != nil {
+		return err
+	}
+	return c.send(wire.Signal{Number: number})
+}
+
+// Resize changes the size of the terminal of the command.
+func (c *Cmd) Resize(size TerminalSize) error {
+	if c.Terminal == nil {
+		return errors.New("the command has no terminal")
+	}
+	return c.send(wire.Resize(size))
+}
+
+func (c *Cmd) send(m wire.Message) error {
+	if c.done == nil {
+		return errors.New("the command did not start")
+	}
+	select {
+	case <-c.done:
+		return os.ErrProcessDone
+	default:
+	}
+	if err := c.messages.Write(m); err != nil {
+		return c.streamError(err)
+	}
+	return nil
+}
+
+// receive reads what init sends until the command exits or the stream
+// breaks, and sets the result.
+func (c *Cmd) receive() {
+	defer close(c.done)
+	r := wire.NewHostReader(c.conn)
+	for {
+		m, err := r.Read()
+		if err != nil {
+			c.result = c.streamError(err)
+			return
+		}
+		switch m := m.(type) {
+		case wire.Stdout:
+			c.output(c.Stdout, m)
+		case wire.Stderr:
+			if c.Terminal != nil {
+				c.result = fmt.Errorf("%w: error output from a terminal", wire.ErrProtocol)
+				return
+			}
+			c.output(c.Stderr, m)
+		case wire.StdinCredit:
+			if c.credit.Add(int64(m.Bytes)) > wire.StdinWindow {
+				c.result = fmt.Errorf("%w: a credit over the window of input", wire.ErrProtocol)
+				return
+			}
+			select {
+			case c.creditAdded <- struct{}{}:
+			default:
+			}
+		case wire.Refused:
+			if c.Refused != nil {
+				c.Refused(Refusal{Host: m.Host, Port: m.Port, Reason: m.Reason})
+			}
+		case wire.Exit:
+			c.result = exitError(m)
+			return
+		default:
+			c.result = fmt.Errorf("%w: %T while the command runs", wire.ErrProtocol, m)
+			return
+		}
+	}
+}
+
+// output writes p to w. After w fails, the output goes nowhere, and Wait
+// reports the failure.
+func (c *Cmd) output(w io.Writer, p []byte) {
+	if w == nil || c.outputErr != nil {
+		return
+	}
+	if _, err := w.Write(p); err != nil {
+		c.outputErr = fmt.Errorf("write the output of the command: %w", err)
+	}
+}
+
+// sendStdin sends Stdin as init grants credit, and then CloseStdin. A write
+// that fails means that the stream broke, which receive reports.
+func (c *Cmd) sendStdin() {
+	stdin := c.Stdin
+	if stdin == nil {
+		stdin = strings.NewReader("")
+	}
+	buf := make([]byte, wire.MaxData)
+	for {
+		credit := c.credit.Load()
+		if credit == 0 {
+			select {
+			case <-c.creditAdded:
+				continue
+			case <-c.done:
+				return
+			}
+		}
+		n, err := stdin.Read(buf[:min(int64(len(buf)), credit)])
+		if n > 0 {
+			// The credit shrinks before init can grant the bytes back.
+			c.credit.Add(int64(-n))
+			if c.messages.Write(wire.Stdin(buf[:n])) != nil {
+				return
+			}
+		}
+		if err != nil {
+			// The failure is stored before the input ends, so that it is
+			// there when the command ends for the lack of input.
+			if err != io.EOF {
+				err = fmt.Errorf("read the input of the command: %w", err)
+				c.stdinErr.Store(&err)
+			}
+			_ = c.messages.Write(wire.CloseStdin{})
+			return
+		}
+	}
+}
+
+// streamError explains an error of the stream: a break of the protocol, a
+// done context, or the end of the sandbox.
+func (c *Cmd) streamError(err error) error {
+	switch {
+	case errors.Is(err, wire.ErrProtocol):
+		return err
+	case c.ctx.Err() != nil:
+		return c.ctx.Err()
+	default:
+		return fmt.Errorf("%w: %w", ErrEnded, err)
+	}
+}
+
+func exitError(m wire.Exit) error {
+	switch {
+	case m.Signal != 0:
+		return &ExitError{Code: -1, Signal: linuxSignalName(m.Signal)}
+	case m.Code != 0:
+		return &ExitError{Code: m.Code}
+	}
+	return nil
+}

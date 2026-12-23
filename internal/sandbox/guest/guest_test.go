@@ -1,0 +1,229 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package guest_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"testing/iotest"
+	"testing/synctest"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+)
+
+// fakeInit is the side of init of a session stream, scripted by a test.
+type fakeInit struct {
+	t    *testing.T
+	conn net.Conn
+	r    *wire.Reader
+	w    *wire.Writer
+}
+
+// session returns a command of a session stream whose other end is f.
+func session(t *testing.T, ctx context.Context, name string, arg ...string) (*guest.Cmd, *fakeInit) {
+	t.Helper()
+	host, init := net.Pipe()
+	t.Cleanup(func() { _ = init.Close() })
+	cmd := guest.Command(ctx, host, name, arg...)
+	cmd.Dir = "/work"
+	return cmd, &fakeInit{t: t, conn: init, r: wire.NewInitReader(init), w: wire.NewWriter(init)}
+}
+
+func (f *fakeInit) read() wire.Message {
+	f.t.Helper()
+	m, err := f.r.Read()
+	require.NoError(f.t, err)
+	return m
+}
+
+func (f *fakeInit) send(m wire.Message) {
+	f.t.Helper()
+	require.NoError(f.t, f.w.Write(m))
+}
+
+// start answers Start with Started, and returns the Start.
+func (f *fakeInit) start() wire.Start {
+	f.t.Helper()
+	start, ok := f.read().(wire.Start)
+	require.True(f.t, ok)
+	f.send(wire.Started{})
+	return start
+}
+
+func TestRun(t *testing.T) {
+	t.Parallel()
+
+	cmd, init := session(t, context.Background(), "cat", "-")
+	cmd.Env = []string{"PATH=/bin"}
+	cmd.Shares = []guest.Share{{Name: "1", Path: "/work"}}
+	cmd.Exclude = []string{"node_modules"}
+	cmd.Stdin = strings.NewReader("input")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	var refusals []guest.Refusal
+	cmd.Refused = func(r guest.Refusal) { refusals = append(refusals, r) }
+
+	go func() {
+		start := init.start()
+		assert.Equal(t, wire.Start{
+			Args: []string{"cat", "-"}, Env: []string{"PATH=/bin"}, Dir: "/work",
+			Shares: []wire.Share{{Name: "1", Path: "/work"}}, Exclude: []string{"node_modules"},
+		}, start)
+		assert.Equal(t, wire.Stdin("input"), init.read())
+		assert.Equal(t, wire.CloseStdin{}, init.read())
+		init.send(wire.Stdout("input"))
+		init.send(wire.Stderr("warning"))
+		init.send(wire.Refused{Host: "example.com", Port: 443, Reason: sandbox.ErrNotListed})
+		init.send(wire.Exit{Code: 3})
+	}()
+
+	err := cmd.Run()
+	var exitErr *guest.ExitError
+	require.ErrorAs(t, err, &exitErr)
+	assert.Equal(t, 3, exitErr.Code)
+	assert.Equal(t, "exit status 3", err.Error())
+	assert.Equal(t, "input", stdout.String())
+	assert.Equal(t, "warning", stderr.String())
+	assert.Equal(t, []guest.Refusal{{Host: "example.com", Port: 443, Reason: sandbox.ErrNotListed}}, refusals)
+}
+
+func TestStartFailed(t *testing.T) {
+	t.Parallel()
+
+	cmd, init := session(t, context.Background(), "missing")
+	go func() {
+		init.read()
+		init.send(wire.StartFailed{Reason: `"missing" is not in the PATH of the command`})
+	}()
+	err := cmd.Start()
+	require.ErrorContains(t, err, `"missing" is not in the PATH`)
+	assert.Error(t, cmd.Wait())
+	_, err = init.conn.Read(make([]byte, 1))
+	assert.ErrorIs(t, err, io.EOF, "the stream of a command that did not start closes")
+}
+
+// TestStdinWindow checks that the host sends no more input than init has
+// granted.
+func TestStdinWindow(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		cmd, init := session(t, context.Background(), "cat")
+		cmd.Stdin = bytes.NewReader(make([]byte, 2*wire.StdinWindow))
+		go init.start()
+		require.NoError(t, cmd.Start())
+
+		var received atomic.Int64
+		go func() {
+			for {
+				m, err := init.r.Read()
+				if err != nil {
+					return
+				}
+				if data, ok := m.(wire.Stdin); ok {
+					received.Add(int64(len(data)))
+				}
+			}
+		}()
+		// Wait returns once the host is blocked: it sent all that it may.
+		synctest.Wait()
+		assert.Equal(t, int64(wire.StdinWindow), received.Load())
+		init.send(wire.StdinCredit{Bytes: 1000})
+		synctest.Wait()
+		assert.Equal(t, int64(wire.StdinWindow+1000), received.Load())
+
+		init.send(wire.Exit{})
+		require.NoError(t, cmd.Wait())
+	})
+}
+
+func TestHostileInit(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		terminal bool
+		messages []wire.Message
+		want     error
+	}{
+		"a second Started":              {messages: []wire.Message{wire.Started{}}, want: wire.ErrProtocol},
+		"a message that the host sends": {messages: []wire.Message{wire.Answer{}}, want: wire.ErrProtocol},
+		"error output from a terminal":  {terminal: true, messages: []wire.Message{wire.Stderr("x")}, want: wire.ErrProtocol},
+		"a credit over the window":      {messages: []wire.Message{wire.StdinCredit{Bytes: 1}}, want: wire.ErrProtocol},
+		"the end of the stream":         {want: guest.ErrEnded},
+	} {
+		cmd, init := session(t, context.Background(), "true")
+		if tc.terminal {
+			cmd.Terminal = &guest.TerminalSize{Rows: 24, Cols: 80}
+		}
+		go func() {
+			init.start()
+			init.read()
+			for _, m := range tc.messages {
+				// The host can hang up before it reads the whole frame.
+				_ = init.w.Write(m)
+			}
+			_ = init.conn.Close()
+		}()
+		require.NoError(t, cmd.Start(), name)
+		assert.ErrorIs(t, cmd.Wait(), tc.want, name)
+	}
+}
+
+func TestContextKills(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cmd, init := session(t, ctx, "sleep", "60")
+		go init.start()
+		require.NoError(t, cmd.Start())
+		assert.Equal(t, wire.CloseStdin{}, init.read())
+		cancel()
+		assert.Equal(t, wire.Signal{Number: 9}, init.read())
+		init.send(wire.Exit{Signal: 9})
+		assert.EqualError(t, cmd.Wait(), "signal: SIGKILL")
+	})
+}
+
+// TestContextKillsWithoutInit lets go of a command whose init neither
+// reads the kill nor reports the end.
+func TestContextKillsWithoutInit(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cmd, init := session(t, ctx, "sleep", "60")
+		go init.start()
+		require.NoError(t, cmd.Start())
+		assert.Equal(t, wire.CloseStdin{}, init.read())
+		cancel()
+		assert.True(t, errors.Is(cmd.Wait(), context.Canceled))
+	})
+}
+
+// TestStdinFails reports a read of the input that failed, which ends the
+// input as its end does.
+func TestStdinFails(t *testing.T) {
+	t.Parallel()
+
+	cmd, init := session(t, context.Background(), "cat")
+	cmd.Stdin = iotest.ErrReader(errors.New("disk failed"))
+	go func() {
+		init.start()
+		assert.Equal(t, wire.CloseStdin{}, init.read())
+		init.send(wire.Exit{})
+	}()
+	assert.ErrorContains(t, cmd.Run(), "disk failed")
+}
