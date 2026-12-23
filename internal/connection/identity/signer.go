@@ -302,7 +302,7 @@ func describeWorkspace(name string) string {
 // dagRef names dag by the file that the run recorded for its code, so a run
 // keeps its subject when the file moves.
 func (s *Signer) dagRef(dag *ir.DAG) DAGRef {
-	return DAGFile{Path: cmp.Or(dag.IdentityFile, dag.SourceFile), Name: dag.Name, DAGsDir: s.DAGsDir, LibraryDir: s.LibraryDir}.Ref()
+	return DAGFile{Path: dag.SubjectFile(), Name: dag.Name, DAGsDir: s.DAGsDir, LibraryDir: s.LibraryDir}.Ref()
 }
 
 // target returns the settings of identity, which are those of its connection

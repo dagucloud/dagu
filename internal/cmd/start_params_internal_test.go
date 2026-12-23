@@ -9,8 +9,24 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// The server starts a run whose DAG file is gone from a copy of its recorded
+// text, which keeps the file and its entry in the DAG directory.
+func TestStartCopyKeepsEntryFile(t *testing.T) {
+	ctx, home := newCaseTestContext(t)
+	copied := filepath.Join(home, "copy.yaml")
+	require.NoError(t, os.WriteFile(copied, []byte("steps:\n  - run: ls\n"), 0o600))
+	const source, entry = "/dags/..data-v1/etl.yaml", "/dags/etl.yaml"
+	require.NoError(t, ctx.Command.ParseFlags([]string{"--source-file", source, "--entry-file", entry}))
+
+	dag, _, err := loadDAGWithParams(ctx, []string{copied}, false)
+	require.NoError(t, err)
+	assert.Equal(t, source, dag.SourceFile)
+	assert.Equal(t, entry, dag.IdentityFile)
+}
 
 // pipeStdin replaces process stdin with a pipe holding input until the test
 // ends. Not parallel-safe: it swaps the process-global os.Stdin.

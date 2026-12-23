@@ -79,10 +79,11 @@ func WithParallelItem(item string) TaskOption {
 	}
 }
 
-// WithSourceFile sets the original DAG source file path for provenance-aware flows.
-func WithSourceFile(sourceFile string) TaskOption {
+// WithSourceFile sets the original DAG source file path for provenance-aware
+// flows, and the DAG's IdentityFile, which is empty when that path names the DAG.
+func WithSourceFile(sourceFile, identityFile string) TaskOption {
 	return func(task *dispatch.DispatchTask) {
-		task.SourceFile = sourceFile
+		task.SourceFile, task.IdentityFile = sourceFile, identityFile
 	}
 }
 

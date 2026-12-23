@@ -279,6 +279,16 @@ func WithSourceFile(sourceFile string) LoadOption {
 	}
 }
 
+// WithEntryFile sets the path that the loaded file has in its DAG directory,
+// for a file that is loaded from where its symbolic links lead. It names the
+// DAG in its workload identities while the links lead to the loaded file, and
+// changes nothing else.
+func WithEntryFile(entryFile string) LoadOption {
+	return func(o *buildOpts) {
+		o.EntryFile = entryFile
+	}
+}
+
 // WithBuildEnvSnapshot provides transported build values and their resolution state.
 func WithBuildEnvSnapshot(snapshot buildenv.Snapshot) LoadOption {
 	return func(o *buildOpts) {
@@ -687,6 +697,7 @@ func loadDAGsFromData(ctx buildContext, data []byte, filePath string, base *base
 		return nil, err
 	}
 	setIdentityWorkspace(ctx, dags)
+	setIdentityFile(ctx, dags, filePath)
 	for _, dag := range dags {
 		dag.BuildWarnings = append(dag.BuildWarnings, ctx.skillLoads.warningList()...)
 	}

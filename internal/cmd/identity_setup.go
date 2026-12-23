@@ -285,11 +285,10 @@ type identityOwner struct {
 	namespace string
 	// file is the DAG's file, or empty for an owner that is no DAG.
 	file string
-	// dag names the DAG in a run that is given its file, and served in a run
-	// that the server or the scheduler starts, which follow the links of the
-	// file. typed names it in a run that is given arg, the value of --dag.
-	dag, served, typed identity.DAGRef
-	arg                string
+	// dag names the DAG in a run, and typed in one that is given arg, the value
+	// of --dag.
+	dag, typed identity.DAGRef
+	arg        string
 	// targets are the targets of the identities that the DAGs in the file
 	// name.
 	targets []ir.IdentityTarget
@@ -320,13 +319,6 @@ func identityOwnerOf(ctx *Context, signer *identity.Signer) (identityOwner, erro
 	if ctx.Command.Flags().Changed(identityWorkspaceFlag.name) && owner.namespace != namespaceName {
 		return identityOwner{}, fmt.Errorf("the DAG %s is of the workspace %s, not of the one that --%s names",
 			arg, cmp.Or(owner.namespace, secretGlobalWorkspaceName), identityWorkspaceFlag.name)
-	}
-	followed := *dag
-	if followed.SourceFile, err = filepath.EvalSymlinks(dag.SourceFile); err != nil {
-		return identityOwner{}, err
-	}
-	if _, owner.served, err = signer.DAGClaims(&followed); err != nil {
-		return identityOwner{}, err
 	}
 	owner.targets = identityTargetsIn(ctx, signer, owner.namespace, dag)
 	return owner, nil
@@ -464,10 +456,6 @@ func (o identityOwner) subject(server identity.Server, scope ir.IdentityScope) (
 		if _, err := server.Subject(ir.IdentityScopeDAG, o.namespace, o.dag); err != nil {
 			return "", err
 		}
-	}
-	if scope == ir.IdentityScopeDAG && o.dag != o.served {
-		return "", fmt.Errorf("%s is behind a symbolic link, so its sub depends on how a run starts: it is %s for 'dagu start', and %s for a run that the server starts, if it finds the file. "+
-			"Put the file itself in the DAG directory, or give the identity the scope namespace", o.file, o.dag, o.served)
 	}
 	return server.Subject(scope, o.namespace, o.dag)
 }

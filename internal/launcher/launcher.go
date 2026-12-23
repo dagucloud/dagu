@@ -228,6 +228,7 @@ func (b *SubCmdBuilder) Start(dag *ir.DAG, opts StartOptions) CmdSpec {
 	if opts.SourceFile != nil {
 		args = append(args, fmt.Sprintf("--source-file=%s", *opts.SourceFile))
 	}
+	args = append(args, entryFileArgs(dag)...)
 	if opts.TriggerType != "" {
 		args = append(args, fmt.Sprintf("--trigger-type=%s", opts.TriggerType))
 	}
@@ -291,6 +292,7 @@ func (b *SubCmdBuilder) Enqueue(dag *ir.DAG, opts EnqueueOptions) CmdSpec {
 	if opts.Queue != "" {
 		args = append(args, "--queue", opts.Queue)
 	}
+	args = append(args, entryFileArgs(dag)...)
 	if opts.TriggerType != "" {
 		args = append(args, fmt.Sprintf("--trigger-type=%s", opts.TriggerType))
 	}
@@ -481,6 +483,15 @@ type EnqueueOptions struct {
 	WorkerSelector map[string]string
 	// TargetNodes narrows the run's steps with nodes (RFC 013).
 	TargetNodes []string
+}
+
+// entryFileArgs names the DAG of a file that the command is given by where the
+// file's links lead.
+func entryFileArgs(dag *ir.DAG) []string {
+	if dag.IdentityFile == "" {
+		return nil
+	}
+	return []string{"--entry-file=" + dag.IdentityFile}
 }
 
 // workerLabelArgs renders a per-run worker selector as repeatable

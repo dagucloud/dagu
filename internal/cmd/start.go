@@ -97,7 +97,7 @@ This command parses the DAG definition, resolves parameters, and initiates the D
 }
 
 // Command line flags for the start command
-var startFlags = []commandLineFlag{paramsFlag, paramsStdinFlag, nameFlag, dagRunIDFlag, fromRunIDFlag, parentDAGRunFlag, rootDAGRunFlag, workerLabelFlag, nodeFlag, labelsFlag, tagsFlag, defaultWorkingDirFlag, profileFlag, startWorkerIDFlag, attemptIDFlag, triggerTypeFlag, triggerActorFlag, scheduleTimeFlag, scheduledAtFlag, sourceFileFlag, noReuseFlag, onlyFlag, outputsFromFlag, outputFromFlag, outputFlag, allowChangedFlag, reuseFromFlag, recursiveOutputFlag}
+var startFlags = []commandLineFlag{paramsFlag, paramsStdinFlag, nameFlag, dagRunIDFlag, fromRunIDFlag, parentDAGRunFlag, rootDAGRunFlag, workerLabelFlag, nodeFlag, labelsFlag, tagsFlag, defaultWorkingDirFlag, profileFlag, startWorkerIDFlag, attemptIDFlag, triggerTypeFlag, triggerActorFlag, scheduleTimeFlag, scheduledAtFlag, sourceFileFlag, entryFileFlag, noReuseFlag, onlyFlag, outputsFromFlag, outputFromFlag, outputFlag, allowChangedFlag, reuseFromFlag, recursiveOutputFlag}
 
 var fromRunIDFlag = commandLineFlag{
 	name:  "from-run-id",
@@ -174,6 +174,14 @@ var scheduledAtFlag = commandLineFlag{
 var sourceFileFlag = commandLineFlag{
 	name:   "source-file",
 	usage:  "Original DAG source file path for provenance-aware worker execution",
+	hidden: true,
+}
+
+// entryFileFlag names the path in the DAG directory of a file that the server
+// gives by where its symbolic links lead.
+var entryFileFlag = commandLineFlag{
+	name:   "entry-file",
+	usage:  "Path of the DAG file in its DAG directory",
 	hidden: true,
 }
 
@@ -529,6 +537,11 @@ func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool, extraOpts 
 	if defaultWorkingDir != "" {
 		loadOpts = append(loadOpts, spec.WithDefaultWorkingDir(defaultWorkingDir))
 	}
+	entryFile, err := ctx.StringParam(entryFileFlag.name)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to get entry-file: %w", err)
+	}
+	loadOpts = append(loadOpts, spec.WithEntryFile(entryFile))
 	presolvedBuildEnv, err := buildenv.Load()
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to load presolved build env: %w", err)
@@ -603,6 +616,11 @@ func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool, extraOpts 
 			return nil, "", fmt.Errorf("failed to get source file override: %w", err)
 		}
 		dag.SourceFile = sourceFile
+		// The loaded file is a copy of a text of the source file, which had
+		// the entry when it was read.
+		if dag.Location != sourceFile {
+			dag.IdentityFile = entryFile
+		}
 	}
 
 	return dag, params, nil
@@ -926,7 +944,7 @@ func dispatchToCoordinatorAndWait(ctx *Context, d *ir.DAG, dagRunID string, opts
 		taskOpts = append(taskOpts, executor.WithLabels(strings.Join(d.Labels.Strings(), ",")))
 	}
 	if d.SourceFile != "" {
-		taskOpts = append(taskOpts, executor.WithSourceFile(d.SourceFile))
+		taskOpts = append(taskOpts, executor.WithSourceFile(d.SourceFile, d.IdentityFile))
 	}
 	if opts.scheduleTime != "" {
 		taskOpts = append(taskOpts,

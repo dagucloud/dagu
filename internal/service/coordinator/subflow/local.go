@@ -872,7 +872,7 @@ func loadInProcessDAG(
 	}
 	dag.SourceFile = req.DAG.SourceFile
 	dag.IdentityWorkspace = req.DAG.IdentityWorkspace
-	dag.IdentityFile = req.DAG.IdentityFile
+	spec.KeepIdentityFile(dag, req.DAG)
 	// A DAG of the parent's file runs from a copy that writes the other DAGs
 	// anew, and the coordinator knows them by the text of the file.
 	if calls := req.CallPath.Calls; len(calls) > 0 && req.ParentDAG != nil && req.ParentDAG.LocalDAGs[calls[len(calls)-1].Name] != nil {

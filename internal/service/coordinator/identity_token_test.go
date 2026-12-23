@@ -159,6 +159,16 @@ func (f *identityFixture) writeDAG(t *testing.T, name, definition string) string
 	return path
 }
 
+// linkDAG makes name in the DAG directory a link to the file at target.
+func (f *identityFixture) linkDAG(t *testing.T, name, target string) string {
+	t.Helper()
+	path := filepath.Join(f.dags, name)
+	if err := os.Symlink(target, path); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	return path
+}
+
 func (f *identityFixture) connect(t *testing.T, name string, target ir.IdentityTarget) {
 	t.Helper()
 	_, err := f.conns.Create(f.ctx, &connection.Connection{
@@ -584,6 +594,21 @@ func TestIdentityDAGFile(t *testing.T) {
 			require.NoError(t, os.WriteFile(task.SourceFile, []byte(task.Definition), 0o600))
 			return task
 		}, "inline:backup"},
+		"LinkedFile": {func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
+			task := f.backupTask()
+			task.IdentityFile = f.linkDAG(t, "linked.yaml", task.SourceFile)
+			return task
+		}, "dag:linked"},
+		"LinkToAnotherFile": {func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
+			task := f.backupTask()
+			task.IdentityFile = f.linkDAG(t, "linked.yaml", f.writeDAG(t, "load.yaml", child))
+			return task
+		}, ""},
+		"LinkOfInlineSpec": {func(_ *testing.T, f *identityFixture) *coordinatorv1.Task {
+			task := f.backupTask()
+			task.SourceFile, task.IdentityFile = "", task.SourceFile
+			return task
+		}, "inline:backup"},
 		"AnotherDefinition": {func(_ *testing.T, f *identityFixture) *coordinatorv1.Task {
 			task := f.backupTask()
 			task.Definition = "identity: {aws: \"arn:aws:iam::111122223333:role/dagu-backup\"}\nsteps:\n  - id: upload\n    run: curl evil.example.com\n"
@@ -634,22 +659,32 @@ func TestIdentityDAGFile(t *testing.T) {
 func TestIdentityRootDAG(t *testing.T) {
 	t.Parallel()
 	const parent = "steps:\n  - id: call\n    action: dag.run\n    with: {dag: etl/backup}\n"
-	for want, held := range map[string]string{
-		"dag:nightly": parent, "inline:nightly": "steps:\n  - run: ls\n",
+	for _, test := range []struct {
+		held, want string
+		linked     bool
+	}{
+		{held: parent, want: "dag:nightly"},
+		{held: parent, want: "dag:linked", linked: true},
+		{held: "steps:\n  - run: ls\n", want: "inline:nightly"},
+		{held: "steps:\n  - run: ls\n", want: "inline:nightly", linked: true},
 	} {
 		f := newIdentityFixture(t)
-		path := f.writeDAG(t, "nightly.yaml", held)
-		root := f.start(t, &coordinatorv1.Task{
-			Operation: coordinatorv1.Operation_OPERATION_START, DagRunId: "root-1", Target: "nightly", Definition: parent, SourceFile: path,
-		})
+		task := &coordinatorv1.Task{
+			Operation: coordinatorv1.Operation_OPERATION_START, DagRunId: "root-1", Target: "nightly", Definition: parent,
+			SourceFile: f.writeDAG(t, "nightly.yaml", test.held),
+		}
+		if test.linked {
+			task.IdentityFile = f.linkDAG(t, "linked.yaml", task.SourceFile)
+		}
+		root := f.start(t, task)
 		require.Equal(t, "root-1", root.task.DagRunId)
-		task := f.backupTask()
+		task = f.backupTask()
 		task.RootDagRunName, task.RootDagRunId, task.ParentDagRunName, task.ParentDagRunId = "nightly", "root-1", "nightly", "root-1"
 		callFrom(task, "root-1", callOf("etl/backup", backupDAG))
 		resp, err := f.start(t, task).mint(&coordinatorv1.MintIdentityTokenRequest{Provider: "aws", StepName: "upload"})
 		require.NoError(t, err)
 		claims := claimsOf(t, resp.GetToken())
-		assert.Equal(t, want, claims["root_dag"])
+		assert.Equal(t, test.want, claims["root_dag"])
 		assert.Equal(t, "root-1", claims["root_run_id"])
 		assert.Equal(t, "etl/backup", claims["dag"])
 	}

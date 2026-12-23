@@ -3859,7 +3859,7 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts re
 			opts = append(opts, executor.WithTargetWorkerID(owner))
 		}
 		if dag.SourceFile != "" {
-			opts = append(opts, executor.WithSourceFile(dag.SourceFile))
+			opts = append(opts, executor.WithSourceFile(dag.SourceFile, dag.IdentityFile))
 		}
 		if stepName != "" {
 			opts = append(opts, executor.WithStep(stepName))
@@ -4372,7 +4372,7 @@ func (a *API) rescheduleDAGRun(ctx context.Context, dagName, dagRunID string, op
 		return rescheduleDAGRunResult{}, fmt.Errorf("failed to read DAG snapshot: DAG data is nil")
 	}
 	snapshot := dag
-	storedSourceFile := dag.SourceFile
+	storedSourceFile, storedEntryFile := dag.SourceFile, dag.IdentityFile
 
 	snapshotDAG, preservedSnapshotParams, err := a.restoreDAGRunSnapshot(ctx, dag, status)
 	if err != nil {
@@ -4422,7 +4422,7 @@ func (a *API) rescheduleDAGRun(ctx context.Context, dagName, dagRunID string, op
 	// the snapshot carries the selector the run was routed with.
 	var rescheduleSelector map[string]string
 	if opts.useCurrentDAGFile {
-		dag, err = a.loadCurrentRescheduleDAG(ctx, storedSourceFile, runName)
+		dag, err = a.loadCurrentRescheduleDAG(ctx, storedSourceFile, storedEntryFile, runName)
 		if err != nil {
 			return rescheduleDAGRunResult{}, err
 		}
@@ -5100,7 +5100,7 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 			options = append(options, executor.WithTargetWorkerID(owner))
 		}
 		if dag.SourceFile != "" {
-			options = append(options, executor.WithSourceFile(dag.SourceFile))
+			options = append(options, executor.WithSourceFile(dag.SourceFile, dag.IdentityFile))
 		}
 		if step != "" {
 			options = append(options, executor.WithStep(step), executor.WithRetryPath(path))
@@ -6303,7 +6303,19 @@ func clampInt(value, minVal, maxVal int) int {
 	return max(minVal, min(value, maxVal))
 }
 
-func (a *API) loadCurrentRescheduleDAG(ctx context.Context, sourceFile, nameOverride string) (*ir.DAG, error) {
+// loadCurrentRescheduleDAG loads the current definition of the DAG of a run
+// that was loaded from sourceFile. entryFile is the path of that file in its
+// DAG directory when links lead from there to sourceFile. The current file is
+// then the one that they lead to now, if the DAG store still finds it.
+func (a *API) loadCurrentRescheduleDAG(ctx context.Context, sourceFile, entryFile, nameOverride string) (*ir.DAG, error) {
+	if entryFile != "" && a.config.WorkloadIdentityEnabled {
+		current, err := a.dagRepository.GetDetails(ctx, entryFile, persis.DAGLoadOptions{AllowBuildErrors: true})
+		if err == nil {
+			sourceFile = current.SourceFile
+		} else {
+			entryFile = ""
+		}
+	}
 	if sourceFile == "" || !fileExists(sourceFile) {
 		return nil, &Error{
 			HTTPStatus: http.StatusBadRequest,
@@ -6318,6 +6330,7 @@ func (a *API) loadCurrentRescheduleDAG(ctx context.Context, sourceFile, nameOver
 		spec.WithBaseConfigFallback(a.baseConfigFallback...),
 		spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),
 		spec.WithDAGsDir(a.config.Paths.DAGsDir),
+		spec.WithEntryFile(entryFile),
 	}
 	if nameOverride != "" {
 		loadOpts = append(loadOpts, spec.WithName(nameOverride))
@@ -6343,12 +6356,17 @@ func (a *API) dagRunSourceInfo(ctx context.Context, attempt dagrun.Attempt) (spe
 	if err != nil || dag == nil {
 		return false, ""
 	}
-	if dag.SourceFile == "" || !fileExists(dag.SourceFile) {
+	// loadCurrentRescheduleDAG looks for the current file in the same order.
+	sourceFile := dag.SubjectFile()
+	if !fileExists(sourceFile) {
+		sourceFile = dag.SourceFile
+	}
+	if sourceFile == "" || !fileExists(sourceFile) {
 		return false, ""
 	}
 	// Only return sourceFileName if the file is under the DAGs directory,
 	// since the definition page route only resolves files within it.
-	absSource, err := filepath.Abs(dag.SourceFile)
+	absSource, err := filepath.Abs(sourceFile)
 	if err != nil {
 		return true, ""
 	}
@@ -6363,7 +6381,7 @@ func (a *API) dagRunSourceInfo(ctx context.Context, attempt dagrun.Attempt) (spe
 	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return true, ""
 	}
-	base := filepath.Base(dag.SourceFile)
+	base := filepath.Base(sourceFile)
 	ext := filepath.Ext(base)
 	return true, strings.TrimSuffix(base, ext)
 }
