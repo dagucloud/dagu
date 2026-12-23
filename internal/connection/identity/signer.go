@@ -42,9 +42,9 @@ type Signer struct {
 
 // Run is a run that a source mints tokens for.
 type Run struct {
-	// DAG is the DAG that the run recorded. Its SourceFile decides the
-	// subject, and its IdentityWorkspace the namespace while namespaces are
-	// off.
+	// DAG is the DAG that the run recorded. Its IdentityFile, or else its
+	// SourceFile, decides the subject, and its IdentityWorkspace the
+	// namespace while namespaces are off.
 	DAG *ir.DAG
 	ID  string
 	// AttemptID is the attempt that uses the tokens. It may be empty until
@@ -276,7 +276,7 @@ func describeWorkspace(name string) string {
 // dagRef names dag by the file that the run recorded for its code, so a run
 // keeps its subject when the file moves.
 func (s *Signer) dagRef(dag *ir.DAG) DAGRef {
-	return DAGFile{Path: dag.SourceFile, Name: dag.Name, DAGsDir: s.DAGsDir, LibraryDir: s.LibraryDir}.Ref()
+	return DAGFile{Path: cmp.Or(dag.IdentityFile, dag.SourceFile), Name: dag.Name, DAGsDir: s.DAGsDir, LibraryDir: s.LibraryDir}.Ref()
 }
 
 // target returns the settings of identity, which are those of its connection

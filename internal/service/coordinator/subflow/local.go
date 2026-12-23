@@ -850,6 +850,7 @@ func loadInProcessDAG(
 	}
 	dag.SourceFile = req.DAG.SourceFile
 	dag.IdentityWorkspace = req.DAG.IdentityWorkspace
+	dag.IdentityFile = req.DAG.IdentityFile
 	if baseWorkspace := subWorkflowBaseWorkspace(req); baseWorkspace != nil ||
 		(dag.BaseConfigWorkspace != nil && *dag.BaseConfigWorkspace == "") {
 		dag.BaseConfigWorkspace = baseWorkspace
