@@ -621,7 +621,8 @@ sends it the published keys.
 - A run with an identity sends the published keys before its first step, when
   its tokens will name the Dagu Cloud issuer and Dagu Cloud lacks the keys.
   It creates the first key when there is none, and pins no issuer. After five
-  seconds, or a failure, the run goes on and logs a warning.
+  seconds, or a failure, the run goes on and logs a warning. For a run on a
+  worker, the coordinator sends the keys and logs the warning.
 - A [test of an identity](#testing-an-identity) does the same before it mints.
   When the server runs the test, it then repeats a failed request, as below.
   `dagu identity test` runs in its own process and tries once. The next test

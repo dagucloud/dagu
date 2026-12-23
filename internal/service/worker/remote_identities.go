@@ -50,7 +50,9 @@ type remoteIdentities struct {
 var _ identity.Admission = (*remoteIdentities)(nil)
 
 // Admit checks each identity that the DAG names on the coordinator, whose
-// records also name the attempt.
+// records also name the attempt. The coordinator sends the server's keys to
+// Dagu Cloud with the first check, that of the first secret identity or else of
+// the first step's.
 func (s *remoteIdentities) Admit(ctx context.Context, _ string) error {
 	providers := make(map[string]ir.IdentityProvider)
 	var checked []ir.Identity

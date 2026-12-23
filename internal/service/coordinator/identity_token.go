@@ -124,6 +124,11 @@ func (h *Handler) MintIdentityToken(ctx context.Context, req *coordinatorv1.Mint
 		if err != nil {
 			return nil, identityRPCError(err)
 		}
+		if admission, ok := signer.Source(run.Run).(identity.Admission); ok && isFirstCheck(run.DAG, wanted) {
+			// Admit sends the server's keys to Dagu Cloud. What it refuses is the
+			// answer to the check of that identity.
+			_ = admission.Admit(ctx, run.AttemptID)
+		}
 		return &coordinatorv1.MintIdentityTokenResponse{Target: convert.IdentityTargetToProto(target)}, nil
 	}
 	if err := run.checkStep(wanted); err != nil {
@@ -141,6 +146,21 @@ func (h *Handler) MintIdentityToken(ctx context.Context, req *coordinatorv1.Mint
 		Subject:         token.Subject,
 		Target:          convert.IdentityTargetToProto(token.Target),
 	}, nil
+}
+
+// isFirstCheck reports whether wanted is the first identity that a worker checks
+// before a run of dag. The run is admitted with that check alone, so that it
+// waits for Dagu Cloud once.
+func isFirstCheck(dag *ir.DAG, wanted identity.TokenRequest) bool {
+	step, identities := "", dag.SecretIdentities()
+	if steps := dag.IdentitySteps(); len(identities) == 0 && len(steps) > 0 {
+		step, identities = steps[0].Name, steps[0].Identities
+	}
+	if len(identities) == 0 || wanted.Step != step || wanted.Connection != identities[0].Connection {
+		return false
+	}
+	target := identities[0].Target
+	return target == nil || wanted.Provider == string(target.Provider)
 }
 
 // identityRPCError is the answer to a request that the signer failed.
