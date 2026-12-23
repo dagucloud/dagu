@@ -7,6 +7,38 @@
 // Everything that comes over the stream is treated as hostile: a message
 // that breaks the protocol ends the command with an error that wraps
 // wire.ErrProtocol.
+//
+// # The owner of a sandbox
+//
+// One process on the host owns a sandbox, and serves the streams that its
+// init opens. In gVisor, it listens on a Unix socket that the sandbox sees at
+// wire.HostSocket, and runs runsc with --host-uds=open. It reads the hello of
+// each stream, and closes a stream whose hello fails:
+//
+//	kind, err := wire.ReadHello(conn)
+//	switch kind {
+//	case wire.KindNetwork:
+//		go server.Serve(ctx, conn) // one egress.Server for each sandbox
+//	case wire.KindSession:
+//		idle <- conn // init keeps one session stream open for the next command
+//	}
+//
+// A command takes an idle session stream, and ends with it:
+//
+//	cmd := guest.Command(ctx, <-idle, "/bin/sh", "-c", script)
+//	cmd.Env, cmd.Dir = env, dir
+//	cmd.Stdout, cmd.Stderr = stdout, stderr
+//	cmd.Shares = []guest.Share{{Name: "1", Path: dir}}
+//	err := cmd.Run()
+//
+// Before Start, the owner makes each share appear in wire.ShareRoot under
+// its name, and keeps it there until the sandbox stops. In gVisor, runsc runs
+// in a user and mount namespace of the owner. A folder of the host there is a
+// mount of shared propagation, which the configuration of the sandbox binds
+// at wire.ShareRoot. A folder or a file that the owner binds into it later
+// appears in the sandbox that runs. In the VM on a Mac, wire.ShareRoot is a
+// virtiofs share of VZMultipleDirectoryShare, whose directories the owner
+// replaces while the VM runs.
 package guest
 
 import (
