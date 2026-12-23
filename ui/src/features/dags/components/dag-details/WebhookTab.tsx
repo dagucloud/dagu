@@ -128,41 +128,34 @@ function toHMACAuthMode(mode: WebhookAuthMode): WebhookHMACAuthMode {
   }
 }
 
+type FilterAction = 'save' | 'clear';
+type FilterEditor = {
+  draft?: string;
+  pending?: { action: FilterAction };
+  result?: { error?: string };
+};
+
 function WebhookFilter({
   saved,
-  draft,
+  editor,
   setDraft,
   onSave,
 }: {
   saved: string;
-  draft: string | undefined;
+  editor: FilterEditor;
   setDraft: (value: string) => void;
-  onSave: (filter: string) => Promise<string | undefined>;
+  onSave: (action: FilterAction) => void;
 }) {
-  const [saving, setSaving] = useState<'save' | 'clear'>();
-  const [result, setResult] = useState<{ error?: string }>();
-  const [flashing, setFlashing] = useState(false);
+  const { draft, pending, result } = editor;
+  const saving = pending?.action;
+  const [expired, setExpired] = useState<FilterEditor['result']>();
   const value = draft ?? saved;
 
   useEffect(() => {
     if (!result) return;
-    const timer = window.setTimeout(() => setFlashing(false), 900);
+    const timer = window.setTimeout(() => setExpired(result), 900);
     return () => window.clearTimeout(timer);
   }, [result]);
-
-  async function submit(action: 'save' | 'clear') {
-    setSaving(action);
-    setResult(undefined);
-    try {
-      const error = await onSave(action === 'clear' ? '' : value);
-      setResult({ error });
-    } catch {
-      setResult({ error: 'Could not reach the server to save the filter' });
-    } finally {
-      setFlashing(true);
-      setSaving(undefined);
-    }
-  }
 
   return (
     <Card className="gap-0 py-0">
@@ -188,7 +181,7 @@ function WebhookFilter({
           className="resize-y overflow-auto font-mono text-xs transition-none aria-invalid:border-input aria-invalid:ring-0 aria-invalid:focus-visible:border-ring aria-invalid:focus-visible:ring-2 aria-invalid:focus-visible:ring-ring/20"
           style={{
             borderColor:
-              flashing && result
+              result && result !== expired
                 ? result.error
                   ? 'var(--color-red-500)'
                   : 'var(--color-green-500)'
@@ -196,12 +189,8 @@ function WebhookFilter({
           }}
           rows={3}
           spellCheck={false}
-          disabled={!!saving}
           value={value}
-          onChange={(event) => {
-            setDraft(event.target.value);
-            setResult(undefined);
-          }}
+          onChange={(event) => setDraft(event.target.value)}
         />
         {result?.error ? (
           <div
@@ -226,7 +215,7 @@ function WebhookFilter({
             size="sm"
             disabled={!!saving || value === saved}
             aria-busy={saving === 'save'}
-            onClick={() => submit('save')}
+            onClick={() => onSave('save')}
           >
             {saving === 'save' && (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
@@ -238,7 +227,7 @@ function WebhookFilter({
             variant="outline"
             disabled={!!saving || (!saved && !value)}
             aria-busy={saving === 'clear'}
-            onClick={() => submit('clear')}
+            onClick={() => onSave('clear')}
           >
             {saving === 'clear' && (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
@@ -266,16 +255,12 @@ function WebhookTab({
 
   // State
   const [webhook, setWebhook] = useState<WebhookDetails | null>(null);
-  // Showing a one-time secret unmounts the cards, but not their drafts.
-  const [filterDraft, setFilterDraft] = useState<{ value: string }>();
-  const filterSaves = useRef({ submitted: 0, succeeded: 0 });
+  // A one-time secret unmounts the card, but not its draft or pending write.
+  const [filter, setFilter] = useState<FilterEditor>({});
   useHoldUnsavedEdits(
-    filterDraft !== undefined && filterDraft.value !== (webhook?.jqFilter ?? '')
+    filter.draft !== undefined && filter.draft !== (webhook?.jqFilter ?? '')
   );
-  useEffect(() => {
-    filterSaves.current = { submitted: 0, succeeded: 0 };
-    setFilterDraft(undefined);
-  }, [webhook?.id]);
+  useEffect(() => setFilter({}), [webhook?.id]);
   const [secretReveal, setSecretReveal] = useState<{
     kind: 'token' | 'hmac' | 'sender';
     value: string;
@@ -399,37 +384,57 @@ function WebhookTab({
     setDraftEnforcementMode(savedEnforcement);
   }, [webhook?.id, savedAuthMode, savedEnforcement]);
 
-  // The card can remount during a save when a one-time secret is shown.
-  const saveFilter = async (jqFilter: string) => {
-    const saves = filterSaves.current;
-    const submission = ++saves.submitted;
-    const { data, error, response } = await client.PUT(
-      '/dags/{fileName}/webhook/filter',
-      {
-        params: {
-          path: { fileName },
-          query: { remoteNode: getRemoteNodeParam() },
-        },
-        body: { jqFilter },
-      }
-    );
-    // A newer failed PUT does not supersede a successful write.
-    if (saves !== filterSaves.current || submission < saves.succeeded) return;
-    if (!data) {
-      return response.status === 400 && error?.message
-        ? error.message
-        : 'Failed to save webhook filter';
-    }
-    if (data.id !== webhook?.id) return;
-    saves.succeeded = submission;
+  // Other settings return snapshots that can predate a successful filter PUT.
+  const updateSettings = (data: WebhookDetails) => {
     setWebhook((current) =>
       current?.id === data.id
-        ? { ...current, jqFilter: data.jqFilter }
+        ? { ...data, jqFilter: current.jqFilter }
         : current
     );
-    setFilterDraft((current) =>
-      current === filterDraft ? undefined : current
-    );
+  };
+
+  const saveFilter = async (action: FilterAction) => {
+    if (!webhook || filter.pending) return;
+    const jqFilter = action === 'clear' ? '' : (filter.draft ?? '');
+    const pending = { action };
+    setFilter({ draft: filter.draft, pending });
+    let message: string | undefined;
+    try {
+      const { data, error, response } = await client.PUT(
+        '/dags/{fileName}/webhook/filter',
+        {
+          params: {
+            path: { fileName },
+            query: { remoteNode: getRemoteNodeParam() },
+          },
+          body: { jqFilter, expectedWebhookId: webhook.id },
+        }
+      );
+      if (data?.id === webhook.id) {
+        setWebhook((current) =>
+          current?.id === data.id
+            ? { ...current, jqFilter: data.jqFilter }
+            : current
+        );
+      } else if (data || response.status === 409 || response.status === 404) {
+        message = 'Webhook changed. Refresh before saving the filter.';
+      } else {
+        message =
+          response.status === 400 && error?.message
+            ? error.message
+            : 'Failed to save webhook filter';
+      }
+    } catch {
+      message = 'Could not reach the server to save the filter';
+    }
+    setFilter((current) => {
+      if (current.pending !== pending) return current;
+      if (current.draft !== filter.draft) return { draft: current.draft };
+      return {
+        draft: message ? current.draft : undefined,
+        result: { error: message },
+      };
+    });
   };
 
   // Create webhook
@@ -512,7 +517,7 @@ function WebhookTab({
       }
 
       const data = await response.json();
-      setWebhook(data.webhook);
+      updateSettings(data.webhook);
       setSecretReveal({ kind: 'token', value: data.token });
     } catch (err) {
       setError(
@@ -549,7 +554,7 @@ function WebhookTab({
       }
 
       const data = await response.json();
-      setWebhook(data);
+      updateSettings(data);
       refreshSharedWebhook();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to toggle webhook');
@@ -591,7 +596,7 @@ function WebhookTab({
         throw new Error(apiError?.message || 'Failed to enable HMAC');
       }
 
-      setWebhook(data.webhook);
+      updateSettings(data.webhook);
       setDraftAuthMode(data.webhook.authMode);
       setDraftEnforcementMode(
         data.webhook.hmac.enforcementMode ||
@@ -631,7 +636,7 @@ function WebhookTab({
         throw new Error(apiError?.message || 'Failed to update HMAC settings');
       }
 
-      setWebhook(data);
+      updateSettings(data);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Failed to update HMAC settings'
@@ -660,7 +665,7 @@ function WebhookTab({
         throw new Error(apiError?.message || 'Failed to disable HMAC');
       }
 
-      setWebhook(data);
+      updateSettings(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to disable HMAC');
     } finally {
@@ -689,7 +694,7 @@ function WebhookTab({
         );
       }
 
-      setWebhook(data.webhook);
+      updateSettings(data.webhook);
       setSecretReveal({ kind: 'hmac', value: data.hmacSecret });
     } catch (err) {
       setError(
@@ -959,8 +964,8 @@ function WebhookTab({
       <WebhookFilter
         key={webhook.id}
         saved={webhook.jqFilter ?? ''}
-        draft={filterDraft?.value}
-        setDraft={(value) => setFilterDraft({ value })}
+        editor={filter}
+        setDraft={(draft) => setFilter(({ pending }) => ({ draft, pending }))}
         onSave={saveFilter}
       />
 
@@ -970,7 +975,7 @@ function WebhookTab({
         isAdmin={isAdmin}
         remoteNode={getRemoteNodeParam()}
         webhook={webhook}
-        onWebhookChange={setWebhook}
+        onWebhookChange={updateSettings}
         onSecretCreated={(secret) =>
           setSecretReveal({ kind: 'sender', value: secret })
         }
@@ -1163,7 +1168,7 @@ function WebhookTab({
         remoteNode={remoteNode}
         webhook={webhook}
         onActiveProfileNamesChange={setActiveProfileNames}
-        onWebhookChange={setWebhook}
+        onWebhookChange={updateSettings}
       />
 
       <WebhookProfileTokensCard
@@ -1172,7 +1177,7 @@ function WebhookTab({
         remoteNode={remoteNode}
         webhook={webhook}
         activeProfileNames={activeProfileNames}
-        onWebhookChange={setWebhook}
+        onWebhookChange={updateSettings}
         onTokenCreated={(token) =>
           setSecretReveal({ kind: 'token', value: token })
         }

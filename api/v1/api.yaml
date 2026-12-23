@@ -9376,6 +9376,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "409":
+          description: "The webhook was replaced"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         default:
           description: "Unexpected error"
           content:
@@ -20096,6 +20102,9 @@ components:
       type: object
       required: [jqFilter]
       properties:
+        expectedWebhookId:
+          type: string
+          description: "If provided, update only this webhook ID. Omit to update by DAG name."
         jqFilter:
           type: string
           x-go-type: "*string"

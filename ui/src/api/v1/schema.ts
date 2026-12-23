@@ -7513,6 +7513,8 @@ export interface components {
             updatedAt?: string;
         };
         WebhookFilterRequest: {
+            /** @description If provided, update only this webhook ID. Omit to update by DAG name. */
+            expectedWebhookId?: string;
             jqFilter: string;
         };
         /** @description Webhook configuration details (token not included) */
@@ -25279,6 +25281,15 @@ export interface operations {
             };
             /** @description Webhook not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The webhook was replaced */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -194,6 +194,34 @@ func TestNamespaceWebhookAuthenticatesWithNamespaceWebhook(t *testing.T) {
 	server.trigger(t, "nowhere/hook", token, http.StatusNotFound)
 }
 
+func TestWebhookFilterReplacement(t *testing.T) {
+	server := setupNamespaceWebhookServer(t)
+	admin := getWebhookAdminToken(t, server.Server)
+	server.writeDAG(t, namespace.DefaultName, "hook")
+	const base = "/api/v1/dags/hook/webhook"
+	read := func() api.WebhookDetails {
+		var details api.WebhookDetails
+		server.Client().Get(base).WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &details)
+		return details
+	}
+	write := func(id, filter string, status int) {
+		server.Client().Put(base+"/filter", map[string]string{"expectedWebhookId": id, "jqFilter": filter}).
+			WithBearerToken(admin).ExpectStatus(status).Send(t)
+	}
+	server.createWebhook(t, namespace.DefaultName, "hook")
+	old := read()
+	server.Client().Delete(base).WithBearerToken(admin).ExpectStatus(http.StatusNoContent).Send(t)
+	server.createWebhook(t, namespace.DefaultName, "hook")
+	replacement := read()
+	write(replacement.Id.String(), ".replacement", http.StatusOK)
+	for _, filter := range []string{".stale", ""} {
+		write(old.Id.String(), filter, http.StatusConflict)
+		require.Equal(t, ".replacement", read().JqFilter)
+	}
+	write(replacement.Id.String(), "", http.StatusOK)
+	require.Empty(t, read().JqFilter)
+}
+
 func TestWebhookFilter(t *testing.T) {
 	server := setupNamespaceWebhookServer(t, namespace.CreateInput{Name: "weather"})
 	admin := getWebhookAdminToken(t, server.Server)

@@ -271,8 +271,10 @@ func (a *API) ConfigureDAGWebhookFilter(ctx context.Context, request api.Configu
 	if request.Body == nil || request.Body.JqFilter == nil {
 		return api.ConfigureDAGWebhookFilter400JSONResponse{Code: api.ErrorCodeBadRequest, Message: "jqFilter is required"}, nil
 	}
-	wh, err := hooks.ConfigureWebhookFilter(ctx, request.FileName, *request.Body.JqFilter)
+	wh, err := hooks.ConfigureWebhookFilter(ctx, request.FileName, *request.Body.JqFilter, request.Body.ExpectedWebhookId)
 	switch {
+	case errors.Is(err, authservice.ErrWebhookReplaced):
+		return api.ConfigureDAGWebhookFilter409JSONResponse{Code: api.ErrorCodeConflict, Message: "Webhook was replaced. Refresh before saving the filter."}, nil
 	case errors.Is(err, webhookfilter.ErrInvalidFilter), errors.Is(err, webhookfilter.ErrTooLong):
 		return api.ConfigureDAGWebhookFilter400JSONResponse{Code: api.ErrorCodeBadRequest, Message: err.Error()}, nil
 	case errors.Is(err, auth.ErrWebhookNotFound):

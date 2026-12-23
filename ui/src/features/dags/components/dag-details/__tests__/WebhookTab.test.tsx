@@ -146,7 +146,7 @@ async function delayFilterSave() {
     target: { value: '.first' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Save filter' }));
-  expect(screen.getByLabelText('Filter')).toBeDisabled();
+  expect(screen.getByLabelText('Filter')).toBeEnabled();
   return () =>
     act(async () => {
       pending.resolve({ data: { ...webhook, jqFilter: '.first' } });
@@ -267,7 +267,7 @@ describe('WebhookTab', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     expect(field.style.borderColor).toBe('');
     fireEvent.click(save);
-    await waitFor(() => expect(field).toBeEnabled());
+    await screen.findByRole('status');
     expect(field).toHaveValue(jqFilter);
     expect(save).toBeDisabled();
     expect(screen.getByRole('status')).toHaveTextContent('Filter saved');
@@ -279,13 +279,16 @@ describe('WebhookTab', () => {
           path: { fileName: 'deploy' },
           query: { remoteNode: 'local' },
         },
-        body: { jqFilter },
+        body: { jqFilter, expectedWebhookId: webhook.id },
       }
     );
     clientPut.mockResolvedValueOnce({ data: webhook });
     fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }));
     await waitFor(() => expect(field).toHaveValue(''));
-    expect(clientPut.mock.lastCall?.[1].body).toEqual({ jqFilter: '' });
+    expect(clientPut.mock.lastCall?.[1].body).toEqual({
+      jqFilter: '',
+      expectedWebhookId: webhook.id,
+    });
     expect(screen.getByRole('status')).toHaveTextContent('Filter cleared');
   });
 
@@ -302,72 +305,93 @@ describe('WebhookTab', () => {
     expect(screen.getByRole('button', { name: 'Save filter' })).toBeDisabled();
   });
 
-  it.each([false, true])(
-    'keeps edits after rotation when a previous save returns (new save: %s)',
-    async (saveAgain) => {
+  it.each(['Save filter', 'Clear filter'])(
+    'keeps the draft and requests a refresh on a stale %s',
+    async (name) => {
       renderTab();
-      const finish = await delayFilterSave();
-      const rotated = {
-        ...webhook,
-        tokenPrefix: 'rotated',
-        jqFilter: '.first',
-      };
-      const field = await rotateToken(rotated);
-      const next = '.second and\n.active';
-      fireEvent.change(field, { target: { value: next } });
-      if (saveAgain) {
-        clientPut.mockResolvedValueOnce({
-          data: { ...rotated, jqFilter: next },
-        });
-        fireEvent.click(screen.getByRole('button', { name: 'Save filter' }));
-        await waitFor(() => expect(field).toBeEnabled());
-      }
-      await finish();
-      expect(screen.getByText('rotated')).toBeVisible();
-      expect(field).toHaveValue(next);
-      expect(
-        screen.getByRole('button', { name: 'Save filter' })
-      ).toHaveProperty('disabled', saveAgain);
-    }
-  );
-
-  it.each(['before', 'after'])(
-    'keeps the saved baseline when a newer PUT fails %s the first response',
-    async (order) => {
-      renderTab();
-      const finishFirst = await delayFilterSave();
-      const rotated = { ...webhook, tokenPrefix: 'rotated' };
-      const field = await rotateToken(rotated);
-      const save = screen.getByRole('button', { name: 'Save filter' });
-      const second = deferred();
-      clientPut.mockReturnValueOnce(second.promise);
-      fireEvent.change(field, { target: { value: 'env' } });
-      fireEvent.click(save);
-      if (order === 'after') await finishFirst();
-      second.resolve({
-        response: { status: 400 },
-        error: { message: 'Invalid filter' },
+      const field = await screen.findByLabelText('Filter');
+      fireEvent.change(field, { target: { value: '.draft' } });
+      clientPut.mockResolvedValueOnce({ response: { status: 409 } });
+      fireEvent.click(screen.getByRole('button', { name }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Refresh');
+      expect(screen.queryByRole('status')).toBeNull();
+      expect(field).toHaveValue('.draft');
+      expect(clientPut.mock.lastCall?.[1].body).toEqual({
+        expectedWebhookId: webhook.id,
+        jqFilter: name === 'Save filter' ? '.draft' : '',
       });
-      await screen.findByRole('alert');
-      if (order === 'before') await finishFirst();
-
-      expect(screen.getByText('rotated')).toBeVisible();
-      expect(field).toHaveValue('env');
-      expect(screen.getByRole('alert')).toHaveTextContent('Invalid filter');
-      fireEvent.change(field, { target: { value: '.first' } });
-      expect(save).toBeDisabled();
-      fireEvent.change(field, { target: { value: '' } });
-      expect(save).toBeEnabled();
-      clientPut.mockResolvedValueOnce({ data: rotated });
-      fireEvent.click(save);
-      await waitFor(() => expect(field).toBeEnabled());
-      expect(clientPut.mock.lastCall?.[1].body).toEqual({ jqFilter: '' });
-      expect(save).toBeDisabled();
-      expect(
-        screen.getByRole('button', { name: 'Clear filter' })
-      ).toBeDisabled();
     }
   );
+
+  it('keeps the saved rule when rotation returns an older snapshot', async () => {
+    renderTab();
+    const field = await screen.findByLabelText('Filter');
+    const rotation = deferred();
+    fetchMock.mockReturnValueOnce(rotation.promise);
+    fireEvent.click(screen.getByRole('button', { name: 'Regenerate token' }));
+    fireEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', {
+        name: 'Regenerate',
+      })
+    );
+    fireEvent.change(field, { target: { value: '.new' } });
+    clientPut.mockResolvedValueOnce({ data: { ...webhook, jqFilter: '.new' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save filter' }));
+    await screen.findByRole('status');
+    rotation.resolve(
+      await json({
+        webhook: { ...webhook, tokenPrefix: 'rotated' },
+        token: 'new-token',
+      })
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Done' }));
+    expect(screen.getByText('rotated')).toBeVisible();
+    expect(screen.getByLabelText('Filter')).toHaveValue('.new');
+    expect(screen.getByRole('button', { name: 'Save filter' })).toBeDisabled();
+  });
+
+  it('blocks overlapping writes across rotation but allows editing and retry', async () => {
+    renderTab();
+    const finish = await delayFilterSave();
+    const rotated = { ...webhook, tokenPrefix: 'rotated' };
+    const field = await rotateToken(rotated);
+    const save = screen.getByRole('button', { name: 'Save filter' });
+    const clear = screen.getByRole('button', { name: 'Clear filter' });
+    fireEvent.change(field, { target: { value: 'env' } });
+    expect(save).toBeDisabled();
+    expect(clear).toBeDisabled();
+    fireEvent.click(clear);
+    fireEvent.click(save);
+    expect(clientPut).toHaveBeenCalledTimes(1);
+    await finish();
+    expect(screen.getByText('rotated')).toBeVisible();
+    expect(field).toHaveValue('env');
+    expect(screen.queryByRole('status')).toBeNull();
+    clientPut.mockResolvedValueOnce({
+      response: { status: 400 },
+      error: { message: 'Invalid filter' },
+    });
+    fireEvent.click(save);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Invalid filter'
+    );
+    expect(field).toHaveValue('env');
+    fireEvent.change(field, { target: { value: '.first' } });
+    expect(save).toBeDisabled();
+    fireEvent.change(field, { target: { value: '' } });
+    expect(save).toBeEnabled();
+    clientPut.mockResolvedValueOnce({ data: rotated });
+    fireEvent.click(clear);
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Filter cleared'
+    );
+    expect(clientPut.mock.lastCall?.[1].body).toEqual({
+      jqFilter: '',
+      expectedWebhookId: webhook.id,
+    });
+    expect(save).toBeDisabled();
+    expect(clear).toBeDisabled();
+  });
 
   it('ignores a save for a deleted webhook after recreation', async () => {
     renderTab();
@@ -393,9 +417,23 @@ describe('WebhookTab', () => {
     );
     fireEvent.click(create);
     fireEvent.click(await screen.findByRole('button', { name: 'Done' }));
+    const field = await screen.findByLabelText('Filter');
+    expect(field).toHaveValue('');
+    fireEvent.change(field, { target: { value: '.replacement' } });
+    const save = screen.getByRole('button', { name: 'Save filter' });
+    expect(save).toBeEnabled();
+    const replacement = deferred();
+    clientPut.mockReturnValueOnce(replacement.promise);
+    fireEvent.click(save);
     await finish();
     expect(screen.getByText('replacement-token')).toBeVisible();
-    expect(screen.getByLabelText('Filter')).toHaveValue('');
+    expect(field).toHaveValue('.replacement');
+    expect(save).toHaveAttribute('aria-busy', 'true');
+    replacement.resolve({
+      data: { ...webhook, id: 'replacement', jqFilter: '.replacement' },
+    });
+    expect(await screen.findByRole('status')).toHaveTextContent('Filter saved');
+    expect(save).toBeDisabled();
   });
 
   // parity:webhook-regenerate-token parity:webhook-secret-reveal

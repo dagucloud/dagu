@@ -44,6 +44,7 @@ var (
 	ErrInvalidWebhookToken               = errors.New("invalid webhook token")
 	ErrWebhookNotConfigured              = errors.New("webhook management is not configured")
 	ErrWebhookDisabled                   = errors.New("webhook is disabled")
+	ErrWebhookReplaced                   = errors.New("webhook was replaced")
 	ErrInvalidWebhookAuthMode            = errors.New("invalid webhook auth mode")
 	ErrInvalidWebhookHMACEnforcementMode = errors.New("invalid webhook HMAC enforcement mode")
 	ErrWebhookHMACNotSupported           = errors.New("webhook HMAC is not supported by this store")
@@ -1385,7 +1386,7 @@ func (s *Service) ToggleWebhook(ctx context.Context, dagName string, enabled boo
 }
 
 // ConfigureWebhookFilter replaces the predicate on this webhook's request body.
-func (s *Service) ConfigureWebhookFilter(ctx context.Context, dagName, filter string) (*auth.Webhook, error) {
+func (s *Service) ConfigureWebhookFilter(ctx context.Context, dagName, filter string, expectedID *string) (*auth.Webhook, error) {
 	if s.webhookStore == nil {
 		return nil, ErrWebhookNotConfigured
 	}
@@ -1396,6 +1397,9 @@ func (s *Service) ConfigureWebhookFilter(ctx context.Context, dagName, filter st
 		filter = ""
 	}
 	return s.updateWebhook(ctx, dagName, func(webhook *auth.Webhook) error {
+		if expectedID != nil && webhook.ID != *expectedID {
+			return ErrWebhookReplaced
+		}
 		webhook.JQFilter = filter
 		return nil
 	})
