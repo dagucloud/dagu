@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -1202,6 +1203,40 @@ func TestSQLiteExecutor_ImportJSONL(t *testing.T) {
 	require.NoError(t, importExec.Run(ctx))
 
 	assert.Contains(t, stderr.String(), `"rows_imported":2`)
+}
+
+func TestSQLiteExecutor_ImportJSONLKeepsIntegers(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+	jsonlPath := filepath.Join(tmpDir, "users.jsonl")
+	jsonlContent := `{"id":1234567890123456789,"code":12345,"score":1.5}
+{"id":1234567890123456788,"code":67890,"score":2}
+`
+	require.NoError(t, os.WriteFile(jsonlPath, []byte(jsonlContent), 0o644))
+	dbPath := filepath.Join(tmpDir, "test.db")
+
+	run := func(script string, config map[string]any) string {
+		config["dsn"] = dbPath
+		exec, err := newSQLiteExecutor(t, ctx, ir.Step{
+			Name:           "step",
+			ExecutorConfig: ir.ExecutorConfig{Type: "sqlite", Config: config},
+			Script:         script,
+		})
+		require.NoError(t, err)
+		var stdout bytes.Buffer
+		exec.SetStdout(&stdout)
+		exec.SetStderr(io.Discard)
+		require.NoError(t, exec.Run(ctx))
+		return stdout.String()
+	}
+
+	run("CREATE TABLE users (id INTEGER, code TEXT, score REAL);", map[string]any{})
+	run("", map[string]any{"import": map[string]any{"input_file": jsonlPath, "table": "users"}})
+	got := run("SELECT id, code, score FROM users ORDER BY rowid;", map[string]any{"output_format": "csv"})
+
+	assert.Equal(t, "1234567890123456789,12345,1.5\n1234567890123456788,67890,2\n", got)
 }
 
 func TestSQLiteExecutor_ImportWithTransaction(t *testing.T) {

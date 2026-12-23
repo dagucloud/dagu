@@ -341,14 +341,14 @@ func TestJSONLReader_BasicRead(t *testing.T) {
 	row1, err := reader.ReadRow()
 	require.NoError(t, err)
 	assert.Equal(t, "Alice", row1[0])
-	assert.Equal(t, float64(30), row1[1]) // JSON numbers are float64
+	assert.Equal(t, int64(30), row1[1]) // JSON integers are int64
 	assert.Equal(t, "NYC", row1[2])
 
 	// Read second row
 	row2, err := reader.ReadRow()
 	require.NoError(t, err)
 	assert.Equal(t, "Bob", row2[0])
-	assert.Equal(t, float64(25), row2[1])
+	assert.Equal(t, int64(25), row2[1])
 	assert.Equal(t, "LA", row2[2])
 
 	// EOF
@@ -479,7 +479,7 @@ func TestJSONLReader_AutoDetectColumns(t *testing.T) {
 		}
 	}
 	assert.Equal(t, "Alice", nameVal)
-	assert.Equal(t, float64(30), ageVal)
+	assert.Equal(t, int64(30), ageVal)
 
 	// Second row
 	row2, err := reader.ReadRow()
@@ -493,7 +493,7 @@ func TestJSONLReader_AutoDetectColumns(t *testing.T) {
 		}
 	}
 	assert.Equal(t, "Bob", nameVal)
-	assert.Equal(t, float64(25), ageVal)
+	assert.Equal(t, int64(25), ageVal)
 
 	// EOF
 	_, err = reader.ReadRow()

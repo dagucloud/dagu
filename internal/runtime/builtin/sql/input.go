@@ -246,8 +246,8 @@ func (r *JSONLReader) ReadHeader() ([]string, error) {
 		return nil, fmt.Errorf("empty first line in JSONL")
 	}
 
-	var obj map[string]any
-	if err := json.Unmarshal([]byte(line), &obj); err != nil {
+	obj, err := decodeJSONLObject(line)
+	if err != nil {
 		return nil, fmt.Errorf("failed to parse JSONL header line: %w", err)
 	}
 
@@ -296,8 +296,8 @@ func (r *JSONLReader) ReadRow() ([]any, error) {
 		// Skip empty lines and continue loop
 	}
 
-	var obj map[string]any
-	if err := json.Unmarshal([]byte(line), &obj); err != nil {
+	obj, err := decodeJSONLObject(line)
+	if err != nil {
 		return nil, fmt.Errorf("failed to parse JSONL row: %w", err)
 	}
 
@@ -319,6 +319,37 @@ func (r *JSONLReader) ReadRow() ([]any, error) {
 	}
 
 	return row, nil
+}
+
+// decodeJSONLObject decodes one line as a JSON object. An integer becomes an
+// int64, so the database receives every digit and no decimal point. Other
+// numbers, and integers outside the int64 range, become a float64.
+func decodeJSONLObject(line string) (map[string]any, error) {
+	decoder := json.NewDecoder(strings.NewReader(line))
+	decoder.UseNumber()
+	var obj map[string]any
+	if err := decoder.Decode(&obj); err != nil {
+		return nil, err
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("unexpected data after the JSON object")
+	}
+	for key, val := range obj {
+		number, ok := val.(json.Number)
+		if !ok {
+			continue
+		}
+		if integer, err := number.Int64(); err == nil {
+			obj[key] = integer
+			continue
+		}
+		float, err := number.Float64()
+		if err != nil {
+			return nil, err
+		}
+		obj[key] = float
+	}
+	return obj, nil
 }
 
 // Close is a no-op for JSONLReader.
