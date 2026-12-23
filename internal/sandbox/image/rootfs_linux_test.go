@@ -93,6 +93,27 @@ func TestGet(t *testing.T) {
 	assert.Equal(t, uint64(1700000000), files["/big"].mtime)
 }
 
+func dir(name string) entry {
+	return entry{hdr: tar.Header{Typeflag: tar.TypeDir, Name: name, Mode: 0o755}}
+}
+
+func symlink(name, target string) entry {
+	return entry{hdr: tar.Header{Typeflag: tar.TypeSymlink, Name: name, Linkname: target, Mode: 0o777}}
+}
+
+func hardlink(name, target string) entry {
+	return entry{hdr: tar.Header{Typeflag: tar.TypeLink, Name: name, Linkname: target}}
+}
+
+// layerSize returns the bytes of the layers of an image that push made.
+func (r *testRegistry) layerSize(image ocispec.Descriptor) int64 {
+	var n int64
+	for _, l := range r.layers(image) {
+		n += l.Size
+	}
+	return n
+}
+
 // Layers apply as the OCI image spec defines, and an entry that would
 // reach outside the image, or that Linux cannot hold, fails the pull.
 func TestLayers(t *testing.T) {

@@ -178,18 +178,6 @@ func file(name, body string) entry {
 	return entry{hdr: tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: 0o644}, body: body}
 }
 
-func dir(name string) entry {
-	return entry{hdr: tar.Header{Typeflag: tar.TypeDir, Name: name, Mode: 0o755}}
-}
-
-func symlink(name, target string) entry {
-	return entry{hdr: tar.Header{Typeflag: tar.TypeSymlink, Name: name, Linkname: target, Mode: 0o777}}
-}
-
-func hardlink(name, target string) entry {
-	return entry{hdr: tar.Header{Typeflag: tar.TypeLink, Name: name, Linkname: target}}
-}
-
 func layerOf(entries ...entry) testLayer {
 	return testLayer{entries: entries}
 }
@@ -297,15 +285,6 @@ func (r *testRegistry) serveBlob(d digest.Digest, b []byte) {
 // layers returns the layers of an image that push made.
 func (r *testRegistry) layers(image ocispec.Descriptor) []ocispec.Descriptor {
 	return r.manifest(image).Layers
-}
-
-// layerSize returns the bytes of the layers of an image that push made.
-func (r *testRegistry) layerSize(image ocispec.Descriptor) int64 {
-	var n int64
-	for _, l := range r.layers(image) {
-		n += l.Size
-	}
-	return n
 }
 
 // pushIndex serves an index of manifests under repo:tag.
