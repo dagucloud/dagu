@@ -303,6 +303,53 @@ func TestLayers(t *testing.T) {
 	}
 }
 
+// Directories of several blocks, the longest link target, and more inodes
+// than a block holds read back, in order and by name.
+func TestBlocks(t *testing.T) {
+	const root = "dir 0755 0:0"
+	s, _ := openStore(t, 1<<30)
+	// An entry with a name of four bytes takes 16 bytes of a directory block,
+	// and "." and ".." take 27 bytes of the first block, so the first block
+	// holds perBlock-2 such entries and each other block perBlock.
+	perBlock := int(s.blockSize / 16)
+	dirs := []struct {
+		name    string
+		entries int
+	}{
+		{"full", 2*perBlock - 2},    // two full blocks
+		{"partial", 2*perBlock - 3}, // a last block too full to follow the inode
+		{"tail", 2*perBlock - 1},    // two full blocks, and one entry after the inode
+		{"inline", perBlock - 6},    // nearly a block after the inode, which must start a block
+	}
+	// With blocks of 4 KiB, the target does not fit after its inode.
+	target := strings.Repeat("d/", maxLinkLen/2) + "x"
+	entries := []entry{
+		symlink("link", target),
+		// Names that sort before and after "." and "..".
+		file("sorted/-x", ""), file("sorted/.x", ""), file("sorted/x", ""),
+	}
+	want := map[string]string{
+		"/":          root,
+		"/link":      "link 0777 0:0 -> " + target,
+		"/sorted":    root,
+		"/sorted/-x": `file 0644 0:0 ""`,
+		"/sorted/.x": `file 0644 0:0 ""`,
+		"/sorted/x":  `file 0644 0:0 ""`,
+	}
+	for _, d := range dirs {
+		want["/"+d.name] = root
+		for i := range d.entries {
+			path := fmt.Sprintf("%s/%04x", d.name, i)
+			entries = append(entries, file(path, ""))
+			want["/"+path] = `file 0644 0:0 ""`
+		}
+	}
+	reg := newTestRegistry(t)
+	reg.push("app", "1", testImage{layers: []testLayer{layerOf(entries...)}})
+
+	assert.Equal(t, want, listing(t, get(t, s, reg.ref("app:1")).RootFS))
+}
+
 // testFile is what a test checks of a file of an image.
 type testFile struct {
 	mode     uint16
@@ -318,8 +365,9 @@ type testFile struct {
 }
 
 // readImage reads the files of an EROFS image with gVisor's reader, which
-// is how a sandbox reads it on Linux, and checks the entries "." and ".."
-// and the types in the entries of each directory.
+// is how a sandbox reads it on Linux. It checks the entries "." and ".."
+// and the types in the entries of each directory, and that a lookup of each
+// name, which searches the sorted entries, finds it.
 func readImage(t *testing.T, path string) map[string]testFile {
 	t.Helper()
 	f, err := os.Open(path)
@@ -328,10 +376,18 @@ func readImage(t *testing.T, path string) map[string]testFile {
 	require.NoError(t, err)
 	t.Cleanup(img.Close)
 
+	sb := img.SuperBlock()
+	blockSize := uint64(img.BlockSize())
 	files := map[string]testFile{}
 	read := func(nid uint64) (gerofs.Inode, testFile) {
 		ino, err := img.Inode(nid)
 		require.NoError(t, err)
+		// Linux, which mounts the image in the VM on a Mac, refuses data
+		// after an inode that leaves the inode's block. gVisor reads it.
+		if ino.DataLayout() == gerofs.InodeDataLayoutFlatInline {
+			end := sb.NidToOffset(nid)%blockSize + inodeSize + ino.Size()%blockSize
+			require.LessOrEqual(t, end, blockSize, "the data after inode %d stays in its block", nid)
+		}
 		tf := testFile{mode: ino.Mode(), uid: ino.UID(), gid: ino.GID(), nlink: ino.Nlink(), nid: nid, mtime: ino.Mtime()}
 		switch {
 		case ino.IsRegular():
@@ -362,6 +418,9 @@ func readImage(t *testing.T, path string) map[string]testFile {
 		}
 		dots := 0
 		require.NoError(t, ino.IterDirents(func(name string, typ uint8, child uint64) error {
+			found, err := ino.Lookup(name)
+			require.NoError(t, err, "look up %s/%s", path, name)
+			require.Equal(t, child, found, "look up %s/%s", path, name)
 			switch name {
 			case ".":
 				require.Equal(t, nid, child, "%s/.", path)
