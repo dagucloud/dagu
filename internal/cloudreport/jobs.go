@@ -93,7 +93,8 @@ type JobReports struct {
 	Getenv   func(string) string
 	Hostname func() (string, error)
 	// Client sends the reports; nil uses Go's default transport, which
-	// honors HTTPS_PROXY, NO_PROXY, and the system's certificates.
+	// honors HTTPS_PROXY, NO_PROXY, and the system's certificates, and
+	// follows no redirect.
 	Client *http.Client
 	// ServerReports reports whether a server sends the run to Dagu Console
 	// instead; nil is never. It is asked before each report, and the report
@@ -231,7 +232,7 @@ type jobReporter struct {
 func newJobReporter(ctx context.Context, reports *JobReports) *jobReporter {
 	client := reports.Client
 	if client == nil {
-		client = &http.Client{}
+		client = license.NewHTTPClient(0)
 	}
 	r := &jobReporter{
 		reports: reports,
