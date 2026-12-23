@@ -113,6 +113,8 @@ type opResult struct {
 	// PageURL is the page an act or an upload started on, when it was
 	// recorded.
 	PageURL string
+	// Kept is the recording an act replayed or made; nil when it has none.
+	Kept *keptRecording
 	// Values are the values an extract read, limited to the properties its
 	// schema lists.
 	Values map[string]any
@@ -338,6 +340,10 @@ func (o *operator) act(ctx context.Context, index int, spec actSpec, timeout tim
 			return opResult{}, err
 		}
 		if replayed == len(actions) {
+			var kept *keptRecording
+			if !isCommit {
+				kept = &keptRecording{key: at, rec: rec, replayed: true}
+			}
 			return opResult{
 				Report: agentstep.Report{
 					Index: index, Kind: opAct, Subject: spec.Instruction, Status: agentstep.StatusCacheHit, Via: agentstep.ViaElement,
@@ -345,6 +351,7 @@ func (o *operator) act(ctx context.Context, index int, spec actSpec, timeout tim
 				},
 				Actions: actions,
 				PageURL: pageURL,
+				Kept:    kept,
 			}, nil
 		}
 		if choice == aiNever {
@@ -371,8 +378,10 @@ func (o *operator) act(ctx context.Context, index int, spec actSpec, timeout tim
 		}
 		return opResult{}, fmt.Errorf("act did not complete: %s", outcome.Message)
 	}
+	var kept *keptRecording
 	if recorded && len(outcome.Actions) > 0 {
-		o.keep(key, literal, pageURL, recordAct(spec.Instruction, outcome.Actions, o.variables))
+		rec := recordAct(spec.Instruction, outcome.Actions, o.variables)
+		kept = &keptRecording{key: o.keep(key, literal, pageURL, rec), rec: rec}
 	}
 	detail := describeActions(outcome.Actions)
 	if len(outcome.Actions) == 0 {
@@ -388,6 +397,7 @@ func (o *operator) act(ctx context.Context, index int, spec actSpec, timeout tim
 		},
 		Actions: outcome.Actions,
 		PageURL: pageURL,
+		Kept:    kept,
 	}, nil
 }
 
@@ -429,12 +439,12 @@ func (o *operator) recordingAt(choice, key, literal string) (recording, string, 
 }
 
 // keep stages rec, what the model did for an operation on pageURL, under
-// the key keepKey picks. It replaces the record's own recording wherever
+// the key keepKey picks, which it returns. It replaces the record's own recording wherever
 // rec goes, whether or not the run read it, since that recording would
 // otherwise replay before rec. A shared recording that rec does not replace
 // stays for the records it fits; one a replay contradicted is already
 // dropped.
-func (o *operator) keep(key, literal, pageURL string, rec recording) {
+func (o *operator) keep(key, literal, pageURL string, rec recording) string {
 	to := keepKey(key, literal, pageURL, rec.Actions)
 	// The cache removes only a recording the run looked up.
 	if to != literal {
@@ -443,6 +453,7 @@ func (o *operator) keep(key, literal, pageURL string, rec recording) {
 		}
 	}
 	o.recorder.stage(to, rec)
+	return to
 }
 
 // lookup returns what was recorded under key, if it holds any action.
