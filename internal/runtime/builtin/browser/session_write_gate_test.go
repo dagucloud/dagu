@@ -84,12 +84,11 @@ func TestSessionGateTellsWhoHoldsTheBrowser(t *testing.T) {
 	ts.engine.handle.WriteGate = &writegate.Handle{URL: gate.URL + "/token", PID: runningGate().PID}
 	opened := ts.open(SessionOptions{URL: "https://books.example.com/", Headless: true, WriteGate: writegate.ModeRehearse})
 
-	const page = "PAGE1"
-	result, err := ts.sessions.Gate(ts.context(), GateRequest{ID: opened.ID, Person: page})
+	result, err := ts.sessions.Gate(ts.context(), GateRequest{ID: opened.ID, Person: "PAGE1"})
 	require.NoError(t, err)
-	assert.Equal(t, page, result.Person)
+	assert.True(t, result.Person)
 	assert.Equal(t, writegate.ModeRehearse, result.WriteGate)
-	assert.Equal(t, page, ts.state(opened.ID).Person)
+	assert.True(t, ts.state(opened.ID).Person)
 	_, err = ts.sessions.Gate(ts.context(), GateRequest{ID: opened.ID})
 	require.NoError(t, err)
 	mu.Lock()
@@ -98,7 +97,7 @@ func TestSessionGateTellsWhoHoldsTheBrowser(t *testing.T) {
 
 	ungated := newTestSessions(t, pageModel(nil))
 	plain := ungated.open(SessionOptions{URL: "https://books.example.com/", Headless: true})
-	_, err = ungated.sessions.Gate(ungated.context(), GateRequest{ID: plain.ID, Person: page})
+	_, err = ungated.sessions.Gate(ungated.context(), GateRequest{ID: plain.ID, Person: "PAGE1"})
 	assert.Equal(t, CodeInvalidInput, sessionCode(err))
 }
 

@@ -1035,9 +1035,9 @@ type GateRequest struct {
 type GateResult struct {
 	ID        string `json:"id"`
 	WriteGate string `json:"write_gate"`
-	// Person names the page target a person holds, whose writes the gate
-	// sends; empty when no person holds the browser.
-	Person       string    `json:"person,omitempty"`
+	// Person reports that the gate sends the browser's writes, which a
+	// person makes.
+	Person       bool      `json:"person"`
 	IdleDeadline time.Time `json:"idle_deadline"`
 }
 
@@ -1062,12 +1062,13 @@ func (s *Sessions) Gate(ctx context.Context, req GateRequest) (GateResult, error
 		return GateResult{}, err
 	}
 	state := use.state
-	state.Person = req.Person
+	person := req.Person != ""
+	state.Person = person
 	deadline := s.now().Add(state.idleTimeout())
 	if err := use.park(ctx, state, deadline); err != nil {
 		return GateResult{}, err
 	}
-	return GateResult{ID: req.ID, WriteGate: state.WriteGate, Person: req.Person, IdleDeadline: deadline}, nil
+	return GateResult{ID: req.ID, WriteGate: state.WriteGate, Person: person, IdleDeadline: deadline}, nil
 }
 
 // CloseRequest closes a session.
