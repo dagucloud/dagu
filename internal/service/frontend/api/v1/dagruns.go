@@ -4196,6 +4196,7 @@ func (a *API) rescheduleDAGRun(ctx context.Context, dagName, dagRunID string, op
 		}
 		dag.SourceFile = snapshotDAG.SourceFile
 		dag.IdentityWorkspace = snapshotDAG.IdentityWorkspace
+		dag.IdentityFile = snapshotDAG.IdentityFile
 		dag.WorkingDir = snapshotDAG.WorkingDir
 	}
 	// The new run keeps the node list of its run, checked again, since the

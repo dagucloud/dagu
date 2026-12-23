@@ -21,20 +21,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
-const identityIssuer = "https://keys.example.com/dagu"
-
-// newIdentityHome returns a home where workload identity is on, with settings
-// added to its configuration.
-func newIdentityHome(t *testing.T, namespaces bool, settings string) namespacesHome {
-	t.Helper()
-	h := newNamespacesHome(t, namespaces)
-	config, err := os.ReadFile(h.config)
-	require.NoError(t, err)
-	settings = "experimental_workload_identity: true\n" + settings
-	require.NoError(t, os.WriteFile(h.config, append(config, settings...), 0o600))
-	return h
-}
-
 // caller names the DAG and the root run in the token of a run.
 type caller struct{ Sub, RootDAG, RootRunID string }
 
@@ -95,7 +81,7 @@ const identityStep = "steps:\n  - {id: call, run: echo ok, identity: {oidc: inve
 // DAG runs.
 func TestIdentityOfRun(t *testing.T) {
 	t.Parallel()
-	h := newIdentityHome(t, false, "identity: {issuer: '"+identityIssuer+"'}\n")
+	h := newIdentityHome(t, false)
 	h.write(t, "etl/daily.yaml", `
 steps:
   - {id: call, run: echo ok, identity: {oidc: inventory}}
@@ -126,7 +112,7 @@ name: deploy-prod
 // in a queue, and those of an action, whose own label chooses nothing.
 func TestIdentityOfFileWorkspace(t *testing.T) {
 	t.Parallel()
-	h := newIdentityHome(t, false, "identity: {issuer: '"+identityIssuer+"'}\n")
+	h := newIdentityHome(t, false)
 	h.write(t, "../notify/dagu-action.yaml", "apiVersion: v1alpha1\nname: notify\ndag: workflow.yaml\n")
 	h.write(t, "../notify/workflow.yaml", "name: notify\n"+identityStep)
 	h.write(t, "child.yaml", identityStep)
@@ -170,7 +156,7 @@ name: nested
 // another took its place.
 func TestIdentityOfRetry(t *testing.T) {
 	t.Parallel()
-	h := newIdentityHome(t, false, "identity: {issuer: '"+identityIssuer+"'}\n")
+	h := newIdentityHome(t, false)
 	path := h.write(t, "daily.yaml", identityStep)
 	_, _, err := h.runDagu(t, []*cobra.Command{Start()}, "start", "--run-id=run-1", "daily")
 	require.NoError(t, err)
@@ -186,7 +172,7 @@ func TestIdentityOfRetry(t *testing.T) {
 // is that in the namespace's DAG directory.
 func TestIdentityOfNamespace(t *testing.T) {
 	t.Parallel()
-	h := newIdentityHome(t, true, "identity: {issuer: '"+identityIssuer+"'}\n")
+	h := newIdentityHome(t, true)
 	h.write(t, "namespaces/weather/forecast.yaml", identityStep)
 	_, stderr, err := h.runDagu(t, []*cobra.Command{Start()}, "start", "--namespace=weather", "--run-id=run-1", "forecast")
 	require.NoError(t, err, stderr)
@@ -209,13 +195,16 @@ func TestIdentityAdmission(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			settings := tt.settings
+			settings := "experimental_workload_identity: true\n" + tt.settings
 			if name != "NoIssuer" {
-				settings += "identity: {issuer: '" + identityIssuer + "'}\n"
+				settings += "identity: {issuer: '" + testIssuer + "'}\n"
 			}
-			h := newIdentityHome(t, false, settings)
+			h := newNamespacesHome(t, false)
+			config, err := os.ReadFile(h.config)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(h.config, append(config, settings...), 0o600))
 			h.write(t, "daily.yaml", tt.yaml)
-			_, _, err := h.runDagu(t, []*cobra.Command{Start()}, append([]string{"start", "--run-id=run-1", "daily"}, tt.args...)...)
+			_, _, err = h.runDagu(t, []*cobra.Command{Start()}, append([]string{"start", "--run-id=run-1", "daily"}, tt.args...)...)
 			require.ErrorContains(t, err, tt.want)
 
 			ctx, err := NewContext(h.command(t, "start", ""), nil)

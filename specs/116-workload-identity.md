@@ -307,14 +307,15 @@ The DAG's file, name, and labels are those that the run recorded when it was
 admitted:
 
 - A retry keeps the subject after the file moved or changed its name. A run
-  that starts later gets the new path.
+  that starts later gets the new path. Links are an
+  [exception](#files-behind-links).
 - `working_dir` and the DAG's name change no path. A spec in a request, an
   edited retry, and a draft are `inline`, whatever file has their name.
 - A child run takes the file of its own DAG. `root_dag` names the file of the
   DAG that the root run recorded.
-- The DAG directory and the library may themselves be links. A file behind a
-  link below them has the path that Dagu recorded: with every link resolved
-  for a DAG that it found by name, and as given for one started by its path.
+- A backfilled run takes the file that the backfill's definition was read from.
+  A backfill that an earlier version recorded names no file, so its runs are
+  `inline`.
 - While namespaces are off, the workspace of a file is that of the first DAG
   in it, and every DAG in the file has it. An action's DAG has the workspace
   of the DAG that runs it. A run whose `workspace` label names another one,
@@ -336,6 +337,21 @@ This check mints no token and pins no issuer.
 
 A [workflow test](101-workflow-tests.md) mints no token: it would act as the
 DAG.
+
+##### Files Behind Links
+
+The DAG directory and the library may themselves be links. `dagu start` and
+`dagu enqueue` record a DAG's file as it is written in the directory. A start
+from the API, a schedule, or a parent DAG records it with every link resolved.
+So the subject has two limits:
+
+- A file behind a link below the directory can have two subjects. In a mounted
+  Kubernetes ConfigMap, `etl.yaml` is `dag:etl` for `dagu start etl`. For the
+  other starts it has the path that the link leads to, which changes with each
+  update of the mount.
+- The directory may be a link that is then pointed elsewhere, as git-sync does.
+  A retry of a run that was recorded with its links resolved, and such a run
+  that was still queued, are then `inline`.
 
 #### Tokens on Workers
 
