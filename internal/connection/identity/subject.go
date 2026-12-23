@@ -109,9 +109,7 @@ func (r DAGRef) validate() error {
 	return nil
 }
 
-// DAGFile is what decides how a subject names a DAG. Paths are absolute, and
-// symbolic links count as they are written, so a caller resolves them in all
-// paths or in none.
+// DAGFile is what decides how a subject names a DAG. Paths are absolute.
 type DAGFile struct {
 	// Path is the file that holds the DAG's code: for a DAG defined inside
 	// another DAG's file, that file. It is empty for an inline spec.
@@ -129,6 +127,11 @@ type DAGFile struct {
 // both, or whose name does not end in .yaml or .yml, counts as an inline spec,
 // so no trust policy on a file's path matches it.
 //
+// Dagu records a file that it finds by name with its symbolic links resolved,
+// and a file given by its path as that path. So each directory counts both as
+// written and with its links resolved. Links of the file itself are not
+// followed: by now they may lead to another file than the one whose code runs.
+//
 // Two files never get the same path, since each could otherwise use what a
 // trust policy allows the other. So only .yaml is left out: etl/daily is
 // etl/daily.yaml, and etl/daily.yml keeps its extension.
@@ -140,7 +143,9 @@ func (f DAGFile) Ref() DAGRef {
 		source DAGSource
 	}{
 		{f.DAGsDir, DAGSourceFile},
+		{resolveLinks(f.DAGsDir), DAGSourceFile},
 		{f.LibraryDir, DAGSourceLibrary},
+		{resolveLinks(f.LibraryDir), DAGSourceLibrary},
 	} {
 		if root.dir == "" || !fileutil.IsYAMLFile(f.Path) {
 			continue
@@ -154,6 +159,19 @@ func (f DAGFile) Ref() DAGRef {
 		ref = DAGRef{Source: root.source, Path: dagFilePath(filepath.ToSlash(rel))}
 	}
 	return ref
+}
+
+// resolveLinks returns dir with its symbolic links resolved, or "" when it has
+// no directory to name.
+func resolveLinks(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return ""
+	}
+	return resolved
 }
 
 // dagFilePath returns rel, the path of a DAG file, without .yaml. It keeps

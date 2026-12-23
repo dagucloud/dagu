@@ -38,7 +38,7 @@ func connectionIssues(body api.ValidateDAGSpec200JSONResponse) []api.ValidationI
 // has. The warnings block neither saving nor running.
 func TestEditorConnectionIssues(t *testing.T) {
 	t.Parallel()
-	server := test.SetupServer(t, test.WithConfigMutator(func(c *config.Config) { c.ConnectionsEnabled = true }))
+	server := test.SetupServer(t, test.WithConfigMutator(func(c *config.Config) { c.ConnectionsEnabled, c.WorkloadIdentityEnabled = true, true }))
 	store, err := persisfile.NewServerStores(server.Config).ConnectionStore()
 	require.NoError(t, err)
 	for _, conn := range []*connection.Connection{
@@ -108,6 +108,30 @@ func TestEditorConnectionIssues(t *testing.T) {
 			spec:      "mail_accounts:\n  ops@example.com:\n    imap: {host: imap.example.com}\n    connection: vendor-api\nsteps:\n  - run: echo ok\n",
 			fieldPath: `mail_accounts["ops@example.com"].connection`,
 			message:   `mail account "ops@example.com": connection "vendor-api": an identity connection serves only identity`,
+		},
+		{
+			name:      "MissingInIdentity",
+			spec:      "identity: absent\nsteps:\n  - run: echo ok\n",
+			fieldPath: "identity",
+			message:   `identity: connection "absent" is not in the connections of DAGs without a workspace label; a run fails before its first step`,
+		},
+		{
+			name:      "MissingInStepIdentities",
+			spec:      "steps:\n  - name: load\n    identity: [vendor-api, absent]\n    run: echo ok\n",
+			fieldPath: "steps[0].identity[1]",
+			message:   `step "load": connection "absent" is not in the connections of DAGs without a workspace label; a run fails before its first step`,
+		},
+		{
+			name:      "ProviderInStepIdentity",
+			spec:      "steps:\n  - name: load\n    identity: api\n    run: echo ok\n",
+			fieldPath: "steps[0].identity",
+			message:   `step "load": connection "api": identity takes only an identity connection, not one of the provider oauth2`,
+		},
+		{
+			name:      "MissingInSecretIdentity",
+			spec:      "secrets:\n  - name: TOKEN\n    provider: aws\n    key: etl/token\n    options: {identity: absent}\nsteps:\n  - run: echo ok\n",
+			fieldPath: "secrets[0].options.identity",
+			message:   `secret "TOKEN": connection "absent" is not in the connections of DAGs without a workspace label; a run fails before its first step`,
 		},
 		{
 			// The spec lowercases the address, but the path names the key

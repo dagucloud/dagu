@@ -23,6 +23,8 @@ import (
 
 	generatedapi "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/identitytest"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
@@ -396,6 +398,43 @@ func TestExternalAuthzModelChoices(t *testing.T) {
 	}, env.pdp.questions())
 }
 
+// The setup of an identity asks for the right to read what the request names: a
+// connection, a DAG, or both. One that names neither describes a connection.
+func TestExternalAuthzIdentitySetup(t *testing.T) {
+	t.Parallel()
+	const (
+		readConnections = "alice connections.read namespace:default"
+		readForecast    = "alice workflows.read workflow:default/forecast"
+	)
+	provider := new(generatedapi.ConnectionProviderNameAws)
+	for name, tc := range map[string]struct {
+		body generatedapi.IdentitySetupRequest
+		asks []string
+	}{
+		"connection":        {generatedapi.IdentitySetupRequest{Connection: new("warehouse")}, []string{readConnections}},
+		"DAG":               {generatedapi.IdentitySetupRequest{Provider: provider, Dag: new("forecast.yaml")}, []string{readForecast}},
+		"connection of DAG": {generatedapi.IdentitySetupRequest{Connection: new("warehouse"), Dag: new("forecast")}, []string{readConnections, readForecast}},
+		"neither":           {generatedapi.IdentitySetupRequest{Provider: provider}, []string{readConnections}},
+		"empty DAG":         {generatedapi.IdentitySetupRequest{Provider: provider, Dag: new("")}, []string{readConnections}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			route := externalRoute{
+				method: http.MethodPost, pattern: "/api/v1/identity/setup", operationID: "GetIdentitySetup", takesNamespace: true,
+				request: generatedapi.GetIdentitySetupRequestObject{Body: &tc.body},
+			}
+			env := newExternalTestEnv(t, tc.asks...)
+			code, _ := env.serve(t, route, "/api/v1/identity/setup", "alice")
+			require.Equal(t, http.StatusOK, code)
+			require.Equal(t, tc.asks, env.pdp.questions())
+
+			code, called := newExternalTestEnv(t, tc.asks[1:]...).serve(t, route, "/api/v1/identity/setup", "alice")
+			require.Equal(t, http.StatusForbidden, code)
+			require.False(t, called)
+		})
+	}
+}
+
 // An operation of a namespace is asked on the namespace the request addresses;
 // one that takes no namespace, or searches every namespace, is asked on the
 // server.
@@ -624,6 +663,63 @@ func asSubject(sub string) context.Context {
 	return extauthz.WithSubject(context.Background(), extauthz.Subject{Type: extauthz.SubjectTypeUser, ID: sub})
 }
 
+// Reading the setup of an identity creates the server's first key only for a
+// caller whom the PDP lets write connections.
+func TestExternalIdentityKey(t *testing.T) {
+	t.Parallel()
+	env := newExternalTestEnv(t, "alice connections.write namespace:default")
+	keys := &identitytest.KeyStore{}
+	env.api.identity = identity.NewPublisher(identity.NewMinter(keys, identity.Server{
+		ID: "0f9ad1c1-5c8e-4e0b-9d3c-7a1c2b3d4e5f", IssuerSetting: identity.IssuerServer, PublicURL: "https://dagu.example.com",
+		Licensed: func(context.Context) (bool, error) { return false, nil },
+	}))
+	request := generatedapi.GetIdentitySetupRequestObject{Body: &generatedapi.IdentitySetupRequest{
+		Provider: new(generatedapi.ConnectionProviderNameVault),
+		Identity: &generatedapi.ConnectionIdentity{
+			Address: new("https://vault.example.com"), Role: new("etl"), Audience: new("vault"),
+			Scope: new(generatedapi.ConnectionIdentityScopeNamespace),
+		},
+	}}
+	setup := func(sub string) generatedapi.GetIdentitySetup200JSONResponse {
+		resp, err := env.api.GetIdentitySetup(asSubject(sub), request)
+		require.NoError(t, err)
+		return resp.(generatedapi.GetIdentitySetup200JSONResponse)
+	}
+
+	// Without a decision nobody was refused, so the request fails.
+	setDown := func(down bool) {
+		env.pdp.mu.Lock()
+		defer env.pdp.mu.Unlock()
+		env.pdp.down = down
+	}
+	setDown(true)
+	_, err := env.api.GetIdentitySetup(asSubject("alice"), request)
+	require.Equal(t, errExternalUnavailable, err)
+	setDown(false)
+
+	// The policy knows no admin, so nobody reads why the server cannot sign.
+	publisher := env.api.identity
+	env.api.identity = identity.NewPublisher(identity.NewMinter(keys, identity.Server{
+		ID: "0f9ad1c1-5c8e-4e0b-9d3c-7a1c2b3d4e5f", IssuerSetting: identity.IssuerServer,
+	}))
+	require.NotContains(t, *setup("alice").Error, "public_url")
+	env.api.identity = publisher
+
+	refused := setup("bob")
+	require.Equal(t, new(generatedapi.IdentitySetupErrorCodeNoKey), refused.ErrorCode)
+	require.NotNil(t, refused.Subject)
+	require.Nil(t, refused.Cli)
+	_, err = keys.Keys(t.Context())
+	require.ErrorIs(t, err, identity.ErrNoKeySet)
+
+	require.NotNil(t, setup("alice").Cli)
+	require.NotNil(t, setup("bob").Cli)
+	require.Equal(t, []string{
+		"bob connections.write namespace:default",
+		"alice connections.write namespace:default",
+	}, env.pdp.questions(), "a key that exists needs no right to create one")
+}
+
 // An edit retry records its run under the name its spec or dagName gives,
 // so a name other than the source run's is also checked. The test is not
 // parallel; see setupEditRetryAPI.
@@ -702,6 +798,8 @@ func TestExternalOperationsCoverAPI(t *testing.T) {
 					requireRunAsName(t, id)
 				case scopeModelChoicesWorkflow:
 					require.Equalf(t, "ListModelChoices", id, "%s is checked on the workflow of a dag query parameter it lacks", id)
+				case scopeSetupConnection, scopeSetupWorkflow:
+					require.Equalf(t, "GetIdentitySetup", id, "%s is checked on the connection or DAG of a setup it does not return", id)
 				case scopeNamespace, scopeNewWorkflow, scopeRenamedWorkflow, scopeValidatedWorkflow:
 					// These fit any path: they read the namespace or the body.
 				}
