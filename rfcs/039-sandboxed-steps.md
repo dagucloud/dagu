@@ -414,7 +414,7 @@ sandbox:
   max_running: 4        # sandboxes at once on this host
   max_memory: 8GiB      # for one sandbox
   max_disk: 60GiB       # images and sandboxes together
-  keep_unused: 14d
+  keep_unused: 336h
   deny_network: ["*.internal"]
 ```
 
@@ -556,9 +556,11 @@ settled these points:
 - Codex and Claude Code can start their own sign-in in the VM, with a code that
   a person enters in a browser or pastes.
 
-It did not test a completed sign-in, an agent's work in gVisor, saving and
-starting again as one flow, limits on CPU, memory, and disk in gVisor, or
-network disks.
+gVisor saves its files when a sandbox stops and has them back at the next start,
+with owners and deletions. Without root, limits on CPU and disk hold.
+
+It did not test a completed sign-in, an agent's work in gVisor, a limit on memory
+in gVisor, or network disks.
 
 ## Verification and acceptance criteria
 
@@ -629,7 +631,8 @@ Conformance tests for macOS need Apple silicon runners.
    holds up. The other way writes to the unpacked image directly. It needs no
    save, but files cannot have several owners, so some packages do not install.
 2. How an image keeps the owners of its files when it is unpacked without root.
-3. How the limits on CPU, memory, and disk are enforced in gVisor without root.
+3. How well Dagu can hold `memory` in gVisor without root. gVisor reports what a
+   sandbox uses but does not limit it, so Dagu must watch it and act.
 4. Whether Dagu can offer a narrower profile for Docker than turning two of its
    protections off. 5. Whether a sign-in in a sandbox keeps working over time,
    and whether vendors' terms allow it. 6. Whether `exclude` needs more
