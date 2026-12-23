@@ -54,6 +54,8 @@ type parallelExecutor struct {
 	isCanceled atomic.Bool
 	cancel     chan struct{}
 	cancelOnce sync.Once
+	// retriesStep reports that Run retried a step of a child run that ended.
+	retriesStep bool
 
 	// nodes is set for a step with nodes, which runs one child per node.
 	nodes *nodeDispatch
@@ -167,6 +169,7 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 				case dagrun.RetryLeafReuse:
 					attempt.reuse = true
 				default:
+					e.retriesStep = true
 					attempt.stepName = path.NextStep()
 					attempt.retryPath = path.Advance()
 				}
@@ -542,8 +545,15 @@ func (e *parallelExecutor) DetermineNodeStatus() (ir.NodeStatus, error) {
 	var (
 		partialSuccess bool
 		hasWaiting     bool
+		hasAborted     bool
 	)
 	for _, result := range e.results {
+		// A step retry can leave steps of a child run unrun. As a failure, that
+		// would start an automatic retry of the step or of the root.
+		if result.Status == ir.Aborted && !result.PreconditionNotMet && e.retriesStep && len(e.noResult) == 0 {
+			hasAborted = true
+			continue
+		}
 		switch result.Status {
 		case ir.Succeeded:
 			// continue checking other results
@@ -563,6 +573,9 @@ func (e *parallelExecutor) DetermineNodeStatus() (ir.NodeStatus, error) {
 	// This takes priority over partial success since we need human action
 	if hasWaiting {
 		return ir.NodeWaiting, nil
+	}
+	if hasAborted {
+		return ir.NodeAborted, nil
 	}
 
 	// Check count of items equal to count of succeeded items
