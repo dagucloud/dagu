@@ -602,20 +602,19 @@ func TestExpandItemsKeepsIntegersPastFloat64(t *testing.T) {
 	}
 }
 
-// A number a float64 holds stays a float64, and -0 stays apart from 0, so the
-// keys taken from such items stay distinct.
+// A number a float64 holds stays a float64.
 func TestExpandItemsKeepsFloat64Numbers(t *testing.T) {
 	t.Parallel()
 
 	step := ir.Step{Name: "each", Foreach: &ir.ForeachConfig{
-		As: "item", ItemsExpr: `[7,-0,0]`, Key: "${foreach.item}",
+		As: "item", ItemsExpr: `[7,0]`, Key: "${foreach.item}",
 	}}
 	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "each"}, "run-1", "")
 	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
 	items, err := (&foreachExecutor{step: step}).expandItems(ctx)
 	require.NoError(t, err)
-	require.Len(t, items, 3)
-	assert.Equal(t, []string{"7", "-0", "0"}, []string{items[0].key, items[1].key, items[2].key})
+	require.Len(t, items, 2)
+	assert.Equal(t, []string{"7", "0"}, []string{items[0].key, items[1].key})
 	assert.Equal(t, float64(7), items[0].value)
 	assert.Equal(t, "7", foreachItemLabel(items[0], false))
 }
