@@ -2412,7 +2412,7 @@ func TestResultWriter_JSONTypes(t *testing.T) {
 	require.NoError(t, err)
 
 	// Test all type branches in convertValue
-	testTime := time.Date(2024, 1, 15, 10, 30, 0, 0, time.UTC)
+	testTime := time.Date(2024, 1, 15, 10, 30, 0, 123456000, time.UTC)
 	err = writer.WriteRow([]any{
 		[]byte("byte data"),
 		testTime,
@@ -2441,7 +2441,8 @@ func TestResultWriter_JSONTypes(t *testing.T) {
 
 	output := buf.String()
 	assert.Contains(t, output, `"bytes":"byte data"`)
-	assert.Contains(t, output, `"time":"2024-01-15T10:30:00Z"`)
+	assert.Contains(t, output, `"time":"2024-01-15T10:30:00.123456Z"`)
+	assert.Contains(t, output, `"null_time":"2024-01-15T10:30:00.123456Z"`)
 	assert.Contains(t, output, `"null_str":"valid string"`)
 	assert.Contains(t, output, `"null_int":42`)
 	assert.Contains(t, output, `"null_float":3.14`)
@@ -2458,7 +2459,7 @@ func TestResultWriter_CSVTypes(t *testing.T) {
 	err := writer.WriteHeader([]string{"int", "int64", "float", "bool", "time", "bytes", "str"})
 	require.NoError(t, err)
 
-	testTime := time.Date(2024, 1, 15, 10, 30, 0, 0, time.UTC)
+	testTime := time.Date(2024, 1, 15, 10, 30, 0, 123456000, time.UTC)
 	err = writer.WriteRow([]any{
 		int(42),
 		int64(123456),
@@ -2491,6 +2492,8 @@ func TestResultWriter_CSVTypes(t *testing.T) {
 	assert.Contains(t, output, "3.14159")
 	assert.Contains(t, output, "true")
 	assert.Contains(t, output, "NULL")
+	assert.Contains(t, output, "true,2024-01-15T10:30:00.123456Z,bytes")
+	assert.Contains(t, output, "false,2024-01-15T10:30:00.123456Z,null str")
 }
 
 func TestResultWriter_JSONWriter(t *testing.T) {
