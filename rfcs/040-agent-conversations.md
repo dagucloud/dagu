@@ -72,9 +72,10 @@ next turn.
 - Interrupting a turn that runs.
 - Messages to an agent that no step waits for.
 - Managed OpenCode, `browser`, and `computer` steps.
-- Copying an ACP agent's own session state into Dagu. The agent keeps it
-  (see [ACP agents](#acp-agents)). `with.session` keeps serving ACP
-  agents outside chat and conversation steps.
+- Copying an ACP agent's own session state into Dagu, or deleting it with
+  the root DAG-run. The agent keeps it until it expires it (see
+  [ACP agents](#acp-agents)). `with.session` keeps serving ACP agents
+  outside chat and conversation steps.
 
 ## Guarantees
 
@@ -89,7 +90,8 @@ next turn.
 - **S6.** A turn whose CLI does not exit on its own leaves the conversation
   as it was before the turn. An ACP conversation is the exception: the
   agent may keep part of such a turn, so the conversation cannot be
-  continued (see [ACP agents](#acp-agents)).
+  continued unless Dagu can establish that it never sent `session/prompt`
+  (see [ACP agents](#acp-agents)).
 - **S7.** An ACP conversation is continued only by the agent that started
   it. If that agent cannot continue it, the step fails. Dagu starts no
   other agent in its place, and no new session unless it can establish
