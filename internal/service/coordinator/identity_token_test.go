@@ -39,7 +39,7 @@ import (
 
 const (
 	identityServerID = "01900000-0000-7000-8000-000000000042"
-	identityIssuer   = "https://dagu.example.com/oidc"
+	identityIssuer   = "https://console.example.com/oidc/servers/" + identityServerID
 	identityWorker   = "worker-1"
 
 	backupDAG = `
@@ -85,8 +85,7 @@ type identityFixture struct {
 	// worker is the context of the calls of identityWorker: ctx, for a worker
 	// on the peer token, unless withCertificate gave it a certificate.
 	worker context.Context
-	// keys holds the pinned issuer.
-	keys *identitytest.KeyStore
+	keys   *identitytest.KeyStore
 	// logs is all that the calls with ctx log.
 	logs *bytes.Buffer
 	// dags is the DAG directory.
@@ -118,7 +117,7 @@ func newIdentityFixture(t *testing.T) *identityFixture {
 		ConnectionsEnabled:   true,
 		IdentitySigner: &identity.Signer{
 			DAGsDir:    f.dags,
-			Minter:     func() (*identity.Minter, error) { return f.minter(identity.IssuerServer), nil },
+			Minter:     func() (*identity.Minter, error) { return identity.NewMinter(f.keys, identityServer(true)), nil },
 			Connection: conns.Get,
 			ReadDAG: func(ctx context.Context, run ir.DAGRunRef) (*ir.DAG, error) {
 				attempt, err := f.runs.FindAttempt(ctx, run)
@@ -133,13 +132,12 @@ func newIdentityFixture(t *testing.T) *identityFixture {
 	return f
 }
 
-// minter mints with the key set of f, for a server with the issuer setting and
-// without a license.
-func (f *identityFixture) minter(issuer string) *identity.Minter {
-	return identity.NewMinter(f.keys, identity.Server{
-		ID: identityServerID, IssuerSetting: issuer, PublicURL: "https://dagu.example.com",
-		Licensed: func(context.Context) (bool, error) { return false, nil },
-	})
+// identityServer is the server of the tests, connected to Dagu Cloud or not.
+func identityServer(connected bool) identity.Server {
+	return identity.Server{
+		ID: identityServerID, CloudURL: "https://console.example.com",
+		Licensed: func(context.Context) (bool, error) { return connected, nil },
+	}
 }
 
 // noTokens is a token source that no test asks.
@@ -658,25 +656,27 @@ func TestIdentityRootDAG(t *testing.T) {
 }
 
 // A check of an identity connection answers its settings, once a token for it
-// could be minted, and pins no issuer.
+// could be minted.
 func TestCheckIdentityConnection(t *testing.T) {
 	t.Parallel()
 	const google = "projects/123/locations/global/workloadIdentityPools/dagu/providers/osaka"
 	definition := "labels: [workspace=ops]\nidentity: lake\nsteps:\n  - run: ls\n"
 	for name, test := range map[string]struct {
-		folder string
-		issuer string
-		want   string
+		folder       string
+		disconnected bool
+		want         string
 	}{
-		"Answered":       {"etl", identity.IssuerServer, ""},
-		"NoIssuer":       {"etl", identity.IssuerCloud, "the server has no identity issuer"},
-		"LongDAGPath":    {strings.Repeat("etl", 30), identity.IssuerServer, "more than the 127 that Google Cloud accepts"},
-		"NonASCIIFolder": {"日次", identity.IssuerServer, `connection "lake": the DAG "日次/load" gets no identity token`},
+		"Answered":       {"etl", false, ""},
+		"NotConnected":   {"etl", true, "not connected to Dagu Cloud"},
+		"LongDAGPath":    {strings.Repeat("etl", 30), false, "more than the 127 that Google Cloud accepts"},
+		"NonASCIIFolder": {"日次", false, `connection "lake": the DAG "日次/load" gets no identity token`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newIdentityFixture(t)
-			f.h.defaults.IdentitySigner.Minter = func() (*identity.Minter, error) { return f.minter(test.issuer), nil }
+			f.h.defaults.IdentitySigner.Minter = func() (*identity.Minter, error) {
+				return identity.NewMinter(f.keys, identityServer(!test.disconnected)), nil
+			}
 			f.connect(t, "lake", ir.IdentityTarget{Provider: ir.IdentityProviderGCP, GCP: &ir.GCPIdentity{PoolProvider: google}})
 			run := f.start(t, &coordinatorv1.Task{
 				Operation: coordinatorv1.Operation_OPERATION_START, DagRunId: "run-1", Target: "load", Definition: definition,
@@ -686,9 +686,6 @@ func TestCheckIdentityConnection(t *testing.T) {
 				WorkerId: identityWorker, AttemptKey: run.task.AttemptKey, AttemptId: run.task.AttemptId, ClaimToken: run.task.ClaimToken,
 				Connection: "lake", CheckOnly: true,
 			})
-			pinned, storeErr := f.keys.Issuer(f.ctx)
-			require.NoError(t, storeErr)
-			assert.Empty(t, pinned)
 			if test.want != "" {
 				assert.Equal(t, codes.InvalidArgument, status.Code(err))
 				assert.ErrorContains(t, err, test.want)
@@ -707,8 +704,7 @@ func TestCheckIdentityConnection(t *testing.T) {
 }
 
 // A check answers the settings alone. It comes before the first step, so also
-// before the first status of a child run, and it pins no issuer. It refuses
-// what the DAG does not name.
+// before the first status of a child run. It refuses what the DAG does not name.
 func TestMintIdentityTokenCheck(t *testing.T) {
 	t.Parallel()
 	f := newIdentityFixture(t)
@@ -728,9 +724,6 @@ func TestMintIdentityTokenCheck(t *testing.T) {
 	}
 	_, err := run.mint(&coordinatorv1.MintIdentityTokenRequest{Provider: "aws", StepName: "notify", CheckOnly: true})
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
-	pinned, err := f.keys.Issuer(f.ctx)
-	require.NoError(t, err)
-	assert.Empty(t, pinned)
 }
 
 // fakeCloud is Dagu Cloud. It serves the keys that it is sent under issuer, or
@@ -753,8 +746,8 @@ func (c *fakeCloud) PublishIdentityKeys(ctx context.Context, keys identity.JWKS)
 
 // A worker checks each identity of a run before the first step. The first check
 // sends the server's keys to Dagu Cloud, so a run waits for that once, for a
-// bounded time, and goes on when it fails. It pins no issuer. A run that any
-// check refuses sends nothing.
+// bounded time, and goes on when it fails. A run that any check refuses sends
+// nothing.
 func TestMintIdentityTokenUploadsKeys(t *testing.T) {
 	t.Parallel()
 	const ops = "labels: [workspace=ops]\n"
@@ -778,17 +771,9 @@ func TestMintIdentityTokenUploadsKeys(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newIdentityFixture(t)
-			server := identity.Server{
-				ID: identityServerID, CloudURL: "https://console.example.com",
-				Licensed: func(context.Context) (bool, error) { return true, nil },
-			}
-			issuer, err := server.IssuerURL(identity.IssuerCloud)
-			require.NoError(t, err)
-			cloud := &fakeCloud{issuer: issuer, err: errors.New("no route to Dagu Cloud")}
-			signer := f.h.defaults.IdentitySigner
-			signer.Minter = func() (*identity.Minter, error) { return identity.NewMinter(f.keys, server), nil }
-			signer.UploadKeys = cloudidentity.New(cloudidentity.Config{
-				Server: server, Keys: f.keys, Cloud: cloud, State: filemonitor.NewStateStore(filepath.Join(t.TempDir(), "state.json")),
+			cloud := &fakeCloud{issuer: identityIssuer, err: errors.New("no route to Dagu Cloud")}
+			f.h.defaults.IdentitySigner.UploadKeys = cloudidentity.New(cloudidentity.Config{
+				Server: identityServer(true), Keys: f.keys, Cloud: cloud, State: filemonitor.NewStateStore(filepath.Join(t.TempDir(), "state.json")),
 			}).UploadForRun
 			task := f.backupTask()
 			task.Definition, task.SourceFile = test.definition, f.writeDAG(t, "etl/backup.yaml", test.definition)
@@ -818,9 +803,6 @@ func TestMintIdentityTokenUploadsKeys(t *testing.T) {
 			require.NoError(t, admit())
 			require.NoError(t, admit())
 			assert.Len(t, cloud.got, 2, "accepted keys are not sent again")
-			pinned, err := f.keys.Issuer(f.ctx)
-			require.NoError(t, err)
-			assert.Empty(t, pinned)
 		})
 	}
 }

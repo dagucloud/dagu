@@ -25,7 +25,7 @@ const TrustBoundary = "While steps run on the host of the Dagu server, DAG autho
 
 // Trust is what the cloud checks on a token.
 type Trust struct {
-	// Issuer is the token's iss, the issuer that the server pinned.
+	// Issuer is the token's iss, the server's issuer.
 	Issuer string
 	// Subject is the token's sub: server:<id>, optionally followed by
 	// :namespace:<name>, and that by :<source>:<path>. It matches only

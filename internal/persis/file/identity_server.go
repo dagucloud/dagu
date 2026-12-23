@@ -34,16 +34,14 @@ func (s *ServerStores) IdentityServer() (identity.Server, error) {
 		return identity.Server{}, err
 	}
 	return identity.Server{
-		ID:            id,
-		IssuerSetting: s.cfg.Identity.Issuer,
-		CloudURL:      s.cfg.Identity.CloudURL,
-		PublicURL:     s.cfg.Identity.PublicURL,
-		Licensed:      s.connectedToCloud(id),
+		ID:       id,
+		CloudURL: s.cfg.Identity.CloudURL,
+		Licensed: s.connectedToCloud(id),
 	}, nil
 }
 
 // IdentityMinter returns the minter of the server's identity tokens, which
-// signs with the key set and the pinned issuer of IdentityKeyStore.
+// signs with the key set of IdentityKeyStore.
 func (s *ServerStores) IdentityMinter() (*identity.Minter, error) {
 	server, err := s.IdentityServer()
 	if err != nil {

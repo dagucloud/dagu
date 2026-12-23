@@ -60,7 +60,7 @@ export function useIdentitySetup(
   return { setup: data, error, retry: () => void mutate() };
 }
 
-/** Asks again for each setup that a page shows, as after the issuer's pin. */
+/** Asks again for each setup that a page shows, as after the first key. */
 export function useRefreshIdentitySetups(): () => void {
   const { mutate } = useSWRConfig();
   return useCallback(() => {

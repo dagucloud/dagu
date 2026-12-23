@@ -4724,7 +4724,7 @@ export interface paths {
         };
         /**
          * Get the server's workload identity
-         * @description Returns the issuer that the server's identity tokens name and who publishes its keys there, the server ID that every subject holds, and the published keys, never a private one. It changes nothing. Admin only. Not found while workload identity is off.
+         * @description Returns the issuer that the server's identity tokens name, the server ID that every subject holds, and the published keys, never a private one. It changes nothing. Admin only. Not found while workload identity is off.
          */
         get: operations["getIdentity"];
         put?: never;
@@ -4746,7 +4746,7 @@ export interface paths {
         put?: never;
         /**
          * Rotate the server's identity keys
-         * @description Without activate, adds a next key, which is published at once and does not sign yet. With activate, the next key signs from now on, once it was published for one hour, at Dagu Cloud when that is the issuer, and the key it replaces stays published for 20 minutes. With activate and now, for a key that leaked, one new key replaces every key at once, and tokens already signed stop verifying. Admin only, and audited. Not found while workload identity is off.
+         * @description Without activate, adds a next key, which is published at once and does not sign yet. With activate, the next key signs from now on, once Dagu Cloud has published it for one hour, and the key it replaces stays published for 20 minutes. With activate and now, for a key that leaked, one new key replaces every key at once, and tokens already signed stop verifying. Admin only, and audited. Not found while workload identity is off.
          */
         post: operations["rotateIdentityKeys"];
         delete?: never;
@@ -4766,7 +4766,7 @@ export interface paths {
         put?: never;
         /**
          * Get the setup of a workload identity
-         * @description Returns what the provider of an identity must trust, the iss, sub, and aud of its tokens, and the documents that make it do so. Dagu applies none of them. The identity is a connection, or a provider with its settings. The sub is that of the DAG that dag names, and of the workspace or namespace otherwise. The setup for gcp and vault holds the server's public keys. When there are none yet, a caller who may create connections in the workspace creates them, and anyone else gets the claims and an error that says so. It pins no issuer. Needs viewer or above in the workspace. Not found while workload identity is off.
+         * @description Returns what the provider of an identity must trust, the iss, sub, and aud of its tokens, and the documents that make it do so. Dagu applies none of them. The identity is a connection, or a provider with its settings. The sub is that of the DAG that dag names, and of the workspace or namespace otherwise. The setup for gcp and vault holds the server's public keys. When there are none yet, a caller who may create connections in the workspace creates them, and anyone else gets the claims and an error that says so. Needs viewer or above in the workspace. Not found while workload identity is off.
          */
         post: operations["getIdentitySetup"];
         delete?: never;
@@ -6242,7 +6242,7 @@ export interface paths {
         put?: never;
         /**
          * Test a connection
-         * @description Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection with tokens that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. A model connection reads its models instead, as POST .../models/reload does, and returns 200 with one result with an empty service, which fails, without calling the provider, while the connection's key needs a rotation; one with no models URL is refused with 400. An identity connection mints a token as a run does, which needs no DAG, and trades it once with the provider, except for oidc; it returns 200 with one result with an empty service, and identity, and is refused with 409 when the server has no issuer to name, and with 403 when the caller could not write and run a DAG in the workspace, as while the server lets nobody do so. Each such test is audited. Needs developer or above in the workspace.
+         * @description Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection with tokens that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. A model connection reads its models instead, as POST .../models/reload does, and returns 200 with one result with an empty service, which fails, without calling the provider, while the connection's key needs a rotation; one with no models URL is refused with 400. An identity connection mints a token as a run does, which needs no DAG, and trades it once with the provider, except for oidc; it returns 200 with one result with an empty service, and identity, and is refused with 409 while the server is not connected to Dagu Cloud, and with 403 when the caller could not write and run a DAG in the workspace, as while the server lets nobody do so. Each such test is audited. Needs developer or above in the workspace.
          */
         post: operations["testConnection"];
         delete?: never;
@@ -11234,20 +11234,17 @@ export interface components {
         IdentityStatus: {
             /** @description The server's ID, a UUID that every subject starts with */
             serverId: string;
-            /** @description The issuer that the server's tokens name, or that the first one will pin. Absent when the settings give none */
+            /** @description The issuer that the server's tokens name, its URL at Dagu Cloud. Absent when the server ID or license.cloud_url gives none */
             issuer?: string;
-            issuerSource?: components["schemas"]["IdentityIssuerSource"];
-            /** @description Whether the issuer is pinned. While it is not, a license or public_url may still change it */
-            issuerPinned: boolean;
             /** @description The published keys, oldest first. Empty before the first token */
             keys: components["schemas"]["IdentityKey"][];
             cloudUpload?: components["schemas"]["IdentityCloudUpload"];
-            /** @description Why the server signs no token now, such as no issuer, an identity.issuer that differs from the pinned one, or keys that cannot be read */
+            /** @description Why the server signs no token now, such as no connection to Dagu Cloud, or keys that cannot be read */
             error?: string;
             /** @description What a trust policy on a subject is worth while steps run on the server's host */
             trustBoundary: string;
         };
-        /** @description How the published keys stand at Dagu Cloud. Absent unless the server is pinned to its issuer there. With neither property, the upload is under way */
+        /** @description How the published keys stand at Dagu Cloud. Absent before the first key, and while the server signs no token. With neither property, the upload is under way */
         IdentityCloudUpload: {
             /**
              * Format: date-time
@@ -11257,11 +11254,6 @@ export interface components {
             /** @description Why the last upload failed, or why the keys cannot be read. Absent once Dagu Cloud accepted the keys */
             error?: string;
         };
-        /**
-         * @description Who publishes the keys at the issuer: cloud is Dagu Cloud, server is the server itself at public_url, and static is the admin, who copies the exported documents there
-         * @enum {string}
-         */
-        IdentityIssuerSource: IdentityIssuerSource;
         /** @description A public key of the server */
         IdentityKey: {
             /** @description The key's ID, its JWK thumbprint */
@@ -11274,7 +11266,7 @@ export interface components {
             createdAt: string;
             /**
              * Format: date-time
-             * @description From when a next key can be activated. Absent for other keys, and while Dagu Cloud, the issuer, does not have the key
+             * @description From when a next key can be activated. Absent for other keys, and while Dagu Cloud does not have the key
              */
             activatableAt?: string;
             /**
@@ -11317,14 +11309,11 @@ export interface components {
         IdentitySetup: {
             provider: components["schemas"]["ConnectionProviderName"];
             identity: components["schemas"]["ConnectionIdentity"];
-            /** @description The iss of the tokens. Absent when the settings give none */
+            /** @description The iss of the tokens, the server's URL at Dagu Cloud. Absent when the server ID or license.cloud_url gives none */
             issuer?: string;
-            issuerSource?: components["schemas"]["IdentityIssuerSource"];
-            /** @description Whether the issuer is pinned. While it is not, a license or public_url may still change it */
-            issuerPinned: boolean;
             /** @description The sub of the tokens. Absent when the DAG or its namespace gets no token */
             subject?: string;
-            /** @description Why there is no document, such as no issuer, no key yet, or a sub that is too long for Google Cloud. Why the server cannot sign tokens shows to an admin alone. Others read that the server's log has it */
+            /** @description Why there is no document, such as no connection to Dagu Cloud, no key yet, or a sub that is too long for Google Cloud. Another reason why the server cannot sign tokens shows to an admin alone. Others read that the server's log has it */
             error?: string;
             errorCode?: components["schemas"]["IdentitySetupErrorCode"];
             /** @description A Terraform configuration */
@@ -11338,7 +11327,7 @@ export interface components {
             notes: components["schemas"]["IdentitySetupNote"][];
         };
         /**
-         * @description Which error it is, for the errors that have a code. no_key: the server has no signing key yet, and the caller may not create it. Later versions may add values, so a client shows the text in error for a value that it does not know
+         * @description Which error it is, for the errors that have a code. no_key: the server has no signing key yet, and the caller may not create it. not_connected: the server is not connected to Dagu Cloud. Later versions may add values, so a client shows the text in error for a value that it does not know
          * @enum {string}
          */
         IdentitySetupErrorCode: IdentitySetupErrorCode;
@@ -12411,7 +12400,7 @@ export interface components {
              */
             grant?: ConnectionGrant;
             identity?: components["schemas"]["ConnectionIdentity"];
-            /** @description identity connection only: the iss of its tokens. Absent when the server has no issuer, and while workload identity is off. */
+            /** @description identity connection only: the iss of its tokens. Absent when the server ID or license.cloud_url gives none, and while workload identity is off. */
             issuer?: string;
             /** @description identity connection only: the sub of its tokens for the scope namespace. With the scope dag, the sub also names the DAG: POST /identity/setup returns it whole. Absent while workload identity is off. */
             subjectPrefix?: string;
@@ -29835,7 +29824,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The keys do not allow the change: there is no key yet, a next key exists already, or it is missing, was published for less than one hour, or has not reached Dagu Cloud, the issuer */
+            /** @description The keys do not allow the change: there is no key yet, a next key exists already, or it is missing, was published for less than one hour, or has not reached Dagu Cloud */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -36548,18 +36537,14 @@ export enum LicenseRemoteAccessLevel {
     operator = "operator",
     developer = "developer"
 }
-export enum IdentityIssuerSource {
-    cloud = "cloud",
-    server = "server",
-    static = "static"
-}
 export enum IdentityKeyState {
     next = "next",
     current = "current",
     retired = "retired"
 }
 export enum IdentitySetupErrorCode {
-    no_key = "no_key"
+    no_key = "no_key",
+    not_connected = "not_connected"
 }
 export enum IdentitySetupNoteCode {
     inline_subject = "inline_subject"

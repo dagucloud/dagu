@@ -284,11 +284,8 @@ function ConnectionView({
         setReconnects((count) => count + 1);
         onChanged();
       }
-      // The first token of a server pins its issuer.
-      if (isIdentity) {
-        onChanged();
-        refreshSetups();
-      }
+      // A test creates the server's first key, which some setups hold.
+      if (isIdentity) refreshSetups();
     }
   }
 
