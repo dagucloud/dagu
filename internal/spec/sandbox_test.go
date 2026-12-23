@@ -6,6 +6,7 @@ package spec_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -15,8 +16,15 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
-// sandboxDataDir is the data directory of Dagu while the tests load a DAG.
-var sandboxDataDir = filepath.Join(os.TempDir(), "sandbox-test", "data")
+var (
+	// sandboxDataDir is the data directory of Dagu while the tests load a DAG.
+	sandboxDataDir = filepath.Join(os.TempDir(), "sandbox-test", "data")
+	// sandboxRoot is the root folder of the volume that holds the temporary
+	// directory, since "/" is not absolute on Windows.
+	sandboxRoot = filepath.VolumeName(os.TempDir()) + string(filepath.Separator)
+	// sandboxProject is a folder of a project, which is not broad.
+	sandboxProject = filepath.Join(sandboxRoot, "srv", "shop")
+)
 
 func loadSandboxed(t *testing.T, yaml string, opts ...spec.LoadOption) *ir.DAG {
 	t.Helper()
@@ -141,14 +149,19 @@ func TestSandboxWarnsAboutBroadWorkingDir(t *testing.T) {
 
 	home, err := os.UserHomeDir()
 	require.NoError(t, err)
+	// The variable that os.UserHomeDir reads.
+	homeVariable := "$HOME"
+	if runtime.GOOS == "windows" {
+		homeVariable = "$USERPROFILE"
+	}
 	for _, tc := range []struct {
 		name, dagDir, stepDir, warning string
 	}{
-		{"root", "/", ".", "is the root folder"},
+		{"root", sandboxRoot, ".", "is the root folder"},
 		{"home", home, "./", "is the home folder"},
-		{"home variable", "$HOME", "", "is the home folder"},
+		{"home variable", homeVariable, "", "is the home folder"},
 		{"data dir", filepath.Dir(sandboxDataDir), "", "holds the data directory of Dagu"},
-		{"project", "/srv/shop", "./web", ""},
+		{"project", sandboxProject, "./web", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -170,7 +183,7 @@ func TestSandboxWarningIgnoresCurrentDir(t *testing.T) {
 	home, err := os.UserHomeDir()
 	require.NoError(t, err)
 	t.Chdir(home)
-	require.Empty(t, loadSandboxed(t, sandboxedSteps("/srv/shop", ".")).BuildWarnings)
+	require.Empty(t, loadSandboxed(t, sandboxedSteps(sandboxProject, ".")).BuildWarnings)
 }
 
 // sandboxedSteps returns a DAG with two sandboxed steps in stepDir, below
