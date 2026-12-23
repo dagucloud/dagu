@@ -224,9 +224,9 @@ func printRotation(ctx *Context, status *api.IdentityStatus, activate, now bool)
 		return nil
 	}
 	_, err := fmt.Fprint(out, `The server sends the keys to Dagu Cloud itself. 'dagu identity show' says whether it has them.
-Google Cloud and Vault hold the keys themselves. For each provider or auth mount there, run 'dagu identity setup' again and apply what it prints:
-  - set up with the script: with --provider-exists --format cli
-  - set up with Terraform: with the first flags and --format terraform, without --provider-exists, in place of the old file
+Google Cloud and Vault hold the keys themselves. For each provider or auth mount there, run 'dagu identity setup' again:
+  - set up with the script: with --provider-exists --format cli, and run what it prints
+  - set up with Terraform: with --format terraform, without --provider-exists, and copy jwks_json or jwt_validation_pubkeys into the configuration that you have
 `)
 	return err
 }

@@ -641,9 +641,10 @@ has for the ID signed.
 Rotation is never automatic. A verifier that holds uploaded keys, which are
 Google Cloud and Vault, learns of a key only when the admin uploads it. Two
 [setups](#existing-providers) do that: the script with `--provider-exists`, and
-the Terraform configuration with the flags that it had when it made the provider
-or the mount. A Terraform configuration with `--provider-exists` holds no keys.
-`dagu identity rotate` says so when it adds a key or replaces them.
+the Terraform configuration that makes the provider or the mount, whose keys the
+admin copies into the configuration that exists. A Terraform configuration with
+`--provider-exists` holds no keys. `dagu identity rotate` says so when it adds a
+key or replaces them.
 
 - **Add.** A new key joins the set as `next` and is published at once. A set
   that has a `next` key refuses another.

@@ -112,6 +112,7 @@ func TestPrintRotationNamesKeyUpload(t *testing.T) {
 			}
 			assert.Contains(t, stdout.String(), "--provider-exists --format cli")
 			assert.Contains(t, stdout.String(), "--format terraform, without --provider-exists")
+			assert.Contains(t, stdout.String(), "copy jwks_json or jwt_validation_pubkeys")
 		})
 	}
 }
