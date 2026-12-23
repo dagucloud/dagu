@@ -385,12 +385,12 @@ has none. Sandboxes of one digest share the unpacked image, which is read-only,
 and each keeps what it writes for itself.
 
 The host unpacks an image into one file in EROFS, a read-only file system of
-Linux. Writing the file needs no root, so each file of the image keeps its owner
-and mode, and links, hard links, and devices stay as they are. gVisor mounts the
-file as the root of a sandbox, with an overlay above it for what the sandbox
-writes. The VM on a Mac mounts the same file as a disk. Extended attributes,
-such as file capabilities, are not kept, because gVisor cannot read a file that
-has them in EROFS.
+Linux. Writing the file needs no root, so the file keeps the owner and mode of
+each file of the image, and its links, hard links, and device files. gVisor
+mounts the file as the root of a sandbox, with an overlay above it for what the
+sandbox writes. The VM on a Mac mounts the same file as a disk. Extended
+attributes, such as file capabilities, are not kept, because gVisor cannot read
+a file that has them in EROFS.
 
 A test with runsc release-20261223.0 pulled `postgres:17-alpine` and ran it
 without root: PostgreSQL started as the image's `postgres` user. Linux mounted
