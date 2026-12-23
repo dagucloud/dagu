@@ -16,6 +16,7 @@ Use these files with an AI agent when authoring, validating, or troubleshooting 
 - [Context References, Scoped Values, And Step Outputs](https://raw.githubusercontent.com/dagucloud/dagu/main/skills/dagu/references/context.md): Load when using `${context.*}` metadata references or declared step `outputs:`
 - [Build Workflows](https://raw.githubusercontent.com/dagucloud/dagu/main/skills/dagu/references/build.md): Load when creating or troubleshooting a `type: build` file workflow, path references, reuse decisions, or `--no-reuse`
 - [File Dependencies](https://raw.githubusercontent.com/dagucloud/dagu/main/skills/dagu/references/file-dependencies.md): Load when a DAG needs scripts, configuration, or other files from its working directory
+- [Workload Identity](https://raw.githubusercontent.com/dagucloud/dagu/main/skills/dagu/references/identity.md): Load when a step or a secret needs AWS, Google Cloud, Azure, Vault, or another service that accepts OIDC tokens and no cloud key should be stored in Dagu, or when a run with `identity` fails
 - [External Harnesses](https://raw.githubusercontent.com/dagucloud/dagu/main/skills/dagu/references/harnesses.md): Load only when the DAG invokes external CLI harnesses through `harness.run`
 - [Operating a Running Dagu Server](https://raw.githubusercontent.com/dagucloud/dagu/main/skills/dagu/references/server-operations.md): Load when the task targets a running Dagu server: reading or changing DAGs, starting, stopping or retrying runs, or checking run status and logs through MCP, REST, or a remote context
 - [Coming From Rundeck](https://raw.githubusercontent.com/dagucloud/dagu/main/skills/dagu/references/coming-from-rundeck.md): Load when moving Rundeck nodes, node filters, or jobs that dispatch to nodes to Dagu inventories and steps with `nodes`
@@ -23,4 +24,4 @@ Use these files with an AI agent when authoring, validating, or troubleshooting 
 
 ## Optional
 
-- [All files in one document](https://raw.githubusercontent.com/dagucloud/dagu/main/llms-full.txt): Every file above, about 349 KB.
+- [All files in one document](https://raw.githubusercontent.com/dagucloud/dagu/main/llms-full.txt): Every file above, about 360 KB.

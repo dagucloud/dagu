@@ -1021,6 +1021,8 @@ steps:
 
 Connection fields: `region`, `endpoint`, `access_key_id`, `secret_access_key`, `session_token`, `profile`, `force_path_style`.
 
+With an `aws` `identity`, the step's own or the DAG's, the step uses the credentials of that role and needs no stored key. It then takes no `access_key_id`, `secret_access_key`, `session_token`, or `profile`. See `references/identity.md`.
+
 Custom endpoints may include a path prefix. Dagu preserves the prefix when constructing and signing S3 requests. For example, Supabase can be configured at the DAG level:
 
 ```yaml
