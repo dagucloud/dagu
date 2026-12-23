@@ -223,6 +223,14 @@ func TestIdentitySetupIgnoredCase(t *testing.T) {
 	_, stderr, err = h.setUpIdentity(t, awsSetup("--dag=etl/daily")...)
 	require.NoError(t, err)
 	assert.NotContains(t, stderr, "started as")
+
+	// The sub of a run that follows a link out of the directory holds the name
+	// of the DAG.
+	if err := os.Symlink(h.file(t, "../releases/7.yaml"), filepath.Join(h.dags, "linked.yaml")); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	_, _, err = h.setUpIdentity(t, awsSetup("--dag=Linked")...)
+	require.ErrorContains(t, err, "it is dag:linked for 'dagu start', and inline:linked for a run that the server starts")
 }
 
 // A path that reaches the DAG directory by another name still names a DAG of

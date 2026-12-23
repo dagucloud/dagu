@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"github.com/spf13/cobra"
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
@@ -333,7 +335,8 @@ func identityDAG(ctx *Context, signer *identity.Signer, arg string) (*ir.DAG, id
 	if spec.IsTestFile(arg) {
 		return nil, identity.DAGRef{}, fmt.Errorf("%s: %w", arg, spec.ErrTestFile)
 	}
-	dag, err := ctx.loadDAGArg(arg, spec.WithoutEval(), spec.SkipSchemaValidation(), spec.SkipSkillRead())
+	options := []spec.LoadOption{spec.WithoutEval(), spec.SkipSchemaValidation(), spec.SkipSkillRead()}
+	dag, err := ctx.loadDAGArg(arg, options...)
 	if err != nil {
 		return nil, identity.DAGRef{}, err
 	}
@@ -341,13 +344,22 @@ func identityDAG(ctx *Context, signer *identity.Signer, arg string) (*ir.DAG, id
 	if err != nil {
 		return nil, identity.DAGRef{}, fmt.Errorf("the DAG %s: %w", arg, err)
 	}
-	// The checks below, and the sub, compare names.
+	// The checks below compare names, and the sub holds the path or the name.
 	paths := ctx.Config.Paths
 	for _, dir := range []string{signer.DAGsDir, signer.LibraryDir, paths.NamespacesDir, paths.DAGsDir} {
-		if path, ok := listedPath(dir, dag.SourceFile); ok {
-			dag.SourceFile = path
-			break
+		path, err := listedPath(dir, dag.SourceFile)
+		if err != nil {
+			return nil, identity.DAGRef{}, err
 		}
+		if path == "" {
+			continue
+		}
+		if path != dag.SourceFile {
+			if dag, err = ctx.loadDAGArg(path, options...); err != nil {
+				return nil, identity.DAGRef{}, err
+			}
+		}
+		break
 	}
 	if err := ctx.checkDAGOwner(arg, dag.SourceFile); err != nil {
 		return nil, identity.DAGRef{}, err
@@ -359,45 +371,55 @@ func identityDAG(ctx *Context, signer *identity.Signer, arg string) (*ir.DAG, id
 }
 
 // listedPath returns path as one below dir, with each name as its directory
-// lists it. It reports false when no directory of path is dir. A file system
-// that ignores case also finds a file by other spellings, and a link leads to
-// dir by another path. A run that starts by schedule has none of those in its
-// sub.
-func listedPath(dir, path string) (string, bool) {
+// lists it, or "" when no directory of path is dir. A file system that ignores
+// case also finds a file by other spellings, and a link leads to dir by another
+// path. A run that starts by schedule has none of those in its sub.
+func listedPath(dir, path string) (string, error) {
 	root, err := os.Stat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
 	if err != nil {
-		return "", false
+		return "", err
 	}
 	var names []string // From the file up.
 	for found := false; !found; {
 		parent := filepath.Dir(path)
 		if parent == path {
-			return "", false
+			return "", nil
 		}
 		names, path = append(names, filepath.Base(path)), parent
 		info, err := os.Stat(path)
 		found = err == nil && os.SameFile(root, info)
 	}
 	for _, name := range slices.Backward(names) {
-		dir = filepath.Join(dir, listedName(dir, name))
+		if name, err = listedName(dir, name); err != nil {
+			return "", err
+		}
+		dir = filepath.Join(dir, name)
 	}
-	return dir, true
+	return dir, nil
 }
 
-// listedName returns the entry of dir that name finds, as dir lists it. What
-// cannot be listed keeps its spelling.
-func listedName(dir, name string) string {
-	entries, _ := os.ReadDir(dir)
+// listedName returns the entry of dir that name finds, as dir lists it.
+func listedName(dir, name string) (string, error) {
+	if !fileutil.IsCaseInsensitiveFS(filepath.Join(dir, name)) {
+		return name, nil
+	}
+	entries, err := fileutil.ReadDir(dir)
+	if err != nil {
+		return "", fmt.Errorf("list the directory of the DAG: %w", err)
+	}
 	listed := name
 	for _, entry := range entries {
 		if entry.Name() == name {
-			return name
+			return name, nil
 		}
 		if strings.EqualFold(entry.Name(), name) {
 			listed = entry.Name()
 		}
 	}
-	return listed
+	return listed, nil
 }
 
 // subject returns the sub of the owner's tokens of scope.
