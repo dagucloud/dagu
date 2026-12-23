@@ -416,7 +416,10 @@ func (p *namespaceSyncs) startLocked(ns namespace.Namespace, running *namespaceS
 		running.err = errDAGDirMissing
 		return
 	}
-	opts := []gitsync.ServiceOption{gitsync.WithDAGFileLocks(running.stores.DAGRepository.WithFileLocks)}
+	opts := []gitsync.ServiceOption{
+		gitsync.WithDAGFileLocks(running.stores.DAGRepository.WithFileLocks),
+		gitsync.WithDAGSuspensions(running.stores.DAGRepository),
+	}
 	if inventories, err := running.stores.InventoryStore(); err == nil {
 		opts = append(opts, gitsync.WithInventories(inventories))
 	} else {

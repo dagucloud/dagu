@@ -11719,6 +11719,8 @@ export interface components {
             modified?: string[];
             /** @description Sync item IDs with conflicts */
             conflicts?: string[];
+            /** @description New DAGs that a pull suspended, since it found them renamed from a suspended DAG */
+            suspended?: string[];
             errors?: components["schemas"]["SyncError"][];
             /** Format: date-time */
             timestamp: string;

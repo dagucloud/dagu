@@ -169,6 +169,7 @@ func (r *run) resumeSession(ctx context.Context, recordID string, session *ir.Ag
 		AllowedDomains: r.cfg.Browser.AllowedDomains,
 		DismissConfirm: r.cfg.dismissesConfirm(),
 		Generate:       r.bridge.generate,
+		Shared:         r.shared != nil,
 	}
 	eng, err := r.exec.launcher.Reattach(ctx, recordedHandle(record), opts)
 	if err != nil {

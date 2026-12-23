@@ -178,6 +178,8 @@ type fakeEngine struct {
 	lateDownloadErr error
 	// downloadWaits records the timeout of each download wait.
 	downloadWaits []time.Duration
+	// downloadGraces records how long each allowed a download to begin.
+	downloadGraces []time.Duration
 	// uploadHow is how uploads report the files reached the page;
 	// uploadDirect when unset.
 	uploadHow string
@@ -559,6 +561,7 @@ func (e *fakeEngine) WaitForDownloads(_ context.Context, grace time.Duration, ti
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.downloadWaits = append(e.downloadWaits, timeout)
+	e.downloadGraces = append(e.downloadGraces, grace)
 	e.keepWrites(e.downloadWrites)
 	e.downloadWrites = nil
 	downloads, err := e.downloads, e.downloadErr

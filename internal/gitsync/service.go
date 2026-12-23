@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"os"
 	"path"
@@ -25,6 +26,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/a2apub"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/skill"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
 )
@@ -138,6 +140,10 @@ type SyncResult struct {
 	// InventoriesUpdated reports that a pull changed the node inventories
 	// to match the inventory file.
 	InventoriesUpdated bool `json:"inventoriesUpdated,omitempty"`
+
+	// Suspended lists the new DAGs that a pull suspended, since it found them
+	// renamed from a suspended DAG.
+	Suspended []string `json:"suspended,omitempty"`
 }
 
 // SyncError represents an error during sync.
@@ -290,6 +296,9 @@ type serviceImpl struct {
 	// dagFileLocks orders the service's writes of DAG files with the DAG
 	// store's, or is nil.
 	dagFileLocks DAGFileLocks
+
+	// dagSuspensions holds the suspensions that a renamed DAG keeps, or is nil.
+	dagSuspensions DAGSuspensions
 }
 
 // DAGFileLocks runs fn while holding the DAG store's write lock of each DAG
@@ -303,6 +312,183 @@ func WithDAGFileLocks(locks DAGFileLocks) ServiceOption {
 	return func(s *serviceImpl) {
 		s.dagFileLocks = locks
 	}
+}
+
+// DAGSuspensions holds the suspensions of DAGs, by the names of their files.
+type DAGSuspensions interface {
+	IsSuspended(ctx context.Context, name string) (bool, error)
+	// CarrySuspension suspends the DAG called newName when the one called
+	// oldName is suspended.
+	CarrySuspension(ctx context.Context, oldName, newName string) error
+}
+
+// WithDAGSuspensions makes a DAG that the service renames, or that a pull
+// finds renamed on the remote, stay suspended under its new name.
+func WithDAGSuspensions(suspensions DAGSuspensions) ServiceOption {
+	return func(s *serviceImpl) {
+		s.dagSuspensions = suspensions
+	}
+}
+
+// carrySuspension keeps an item suspended that is renamed from oldID to
+// newID. Only a DAG can be suspended.
+func (s *serviceImpl) carrySuspension(ctx context.Context, kind SyncItemKind, oldID, newID string) error {
+	if kind != SyncItemKindDAG || s.dagSuspensions == nil {
+		return nil
+	}
+	if err := s.dagSuspensions.CarrySuspension(ctx, path.Base(oldID), path.Base(newID)); err != nil {
+		return fmt.Errorf("failed to keep the suspension of %q as %q: %w", oldID, newID, err)
+	}
+	return nil
+}
+
+// renamedDAGs holds the IDs of DAGs with one content: those that left the
+// repository, and those that a pull brings.
+type renamedDAGs struct {
+	from, to []string
+}
+
+// dagFile is a DAG and the hash of its content.
+type dagFile struct {
+	id, hash string
+}
+
+// inAnyFolder returns the file without its folder, which is no part of the
+// name that a DAG's suspension is kept by.
+func (f dagFile) inAnyFolder() dagFile {
+	return dagFile{id: path.Base(f.id), hash: f.hash}
+}
+
+// remoteRenames returns the DAGs that the remote renamed: new DAGs with the
+// content that DAGs which left the repository were last synced with. A DAG
+// that only moved to another folder is not renamed.
+func (s *serviceImpl) remoteRenames(state *State, items []repoSyncItem, repoFileSet map[string]struct{}) ([]*renamedDAGs, error) {
+	var left []dagFile
+	for id, item := range state.Items {
+		// A DAG that an earlier pull found deleted, and one that another sync
+		// took over, did not leave with this pull.
+		if _, stays := repoFileSet[id]; stays || item.Kind != SyncItemKindDAG || item.LastSyncedHash == "" || item.RemoteDeleted || item.HandedOff {
+			continue
+		}
+		left = append(left, dagFile{id: id, hash: item.LastSyncedHash})
+	}
+	if len(left) == 0 {
+		return nil, nil
+	}
+	added, err := s.newDAGs(state, items)
+	if err != nil {
+		return nil, err
+	}
+
+	leftNames, addedNames := make(map[dagFile]struct{}), make(map[dagFile]struct{})
+	for _, dag := range left {
+		leftNames[dag.inAnyFolder()] = struct{}{}
+	}
+	for _, dag := range added {
+		addedNames[dag.inAnyFolder()] = struct{}{}
+	}
+	byHash := make(map[string]*renamedDAGs)
+	for _, dag := range left {
+		if _, moved := addedNames[dag.inAnyFolder()]; moved {
+			continue
+		}
+		if byHash[dag.hash] == nil {
+			byHash[dag.hash] = &renamedDAGs{}
+		}
+		byHash[dag.hash].from = append(byHash[dag.hash].from, dag.id)
+	}
+	var renames []*renamedDAGs
+	for _, dag := range added {
+		renamed := byHash[dag.hash]
+		if _, moved := leftNames[dag.inAnyFolder()]; moved || renamed == nil {
+			continue
+		}
+		if top := state.Items[path.Base(dag.id)]; top != nil && top.Kind == SyncItemKindDAG {
+			// The suspension of the name is that of the DAG at the top.
+			continue
+		}
+		if len(renamed.to) == 0 {
+			slices.Sort(renamed.from)
+			renames = append(renames, renamed)
+		}
+		renamed.to = append(renamed.to, dag.id)
+	}
+	return renames, nil
+}
+
+// newDAGs returns the DAGs of items that are not here yet.
+func (s *serviceImpl) newDAGs(state *State, items []repoSyncItem) ([]dagFile, error) {
+	var added []dagFile
+	for _, item := range items {
+		if item.kind != SyncItemKindDAG || state.Items[item.id] != nil {
+			continue
+		}
+		localPath, err := s.safeItemFilePath(item.id, item.kind, item.extension)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := os.Lstat(localPath); !os.IsNotExist(err) || s.untrackedDAGExtension(item) != "" {
+			continue
+		}
+		repoFilePath, err := s.safeRepoPathToFilePath(item.repoPath)
+		if err != nil {
+			return nil, err
+		}
+		hash, err := safeHashFileWithinBase(s.gitClient.repoPath, repoFilePath)
+		if err != nil {
+			return nil, err
+		}
+		added = append(added, dagFile{id: item.id, hash: hash})
+	}
+	return added, nil
+}
+
+// suspendRemoteRenames keeps the DAGs suspended that the remote renamed, and
+// returns their IDs. Which of several DAGs of one content became which is
+// unknown, so one that is suspended counts for all of them. A pull calls it
+// before it removes anything, so that the pull after one that fails here
+// finds the renames again.
+func (s *serviceImpl) suspendRemoteRenames(ctx context.Context, state *State, items []repoSyncItem, repoFileSet map[string]struct{}) ([]string, error) {
+	if s.dagSuspensions == nil {
+		return nil, nil
+	}
+	renames, err := s.remoteRenames(state, items, repoFileSet)
+	if err != nil {
+		return nil, err
+	}
+	var suspended []string
+	for _, renamed := range renames {
+		oldID, err := s.firstSuspended(ctx, renamed.from)
+		if err != nil {
+			return nil, err
+		}
+		if oldID == "" {
+			continue
+		}
+		for _, newID := range renamed.to {
+			if err := s.carrySuspension(ctx, SyncItemKindDAG, oldID, newID); err != nil {
+				return nil, err
+			}
+			logger.Info(ctx, "Suspended a DAG that a pull found renamed from a suspended one",
+				slog.String("from", oldID), slog.String("to", newID))
+			suspended = append(suspended, newID)
+		}
+	}
+	return suspended, nil
+}
+
+// firstSuspended returns the first of the DAGs ids that is suspended, or "".
+func (s *serviceImpl) firstSuspended(ctx context.Context, ids []string) (string, error) {
+	for _, id := range ids {
+		suspended, err := s.dagSuspensions.IsSuspended(ctx, path.Base(id))
+		if err != nil {
+			return "", fmt.Errorf("failed to read the suspension of %q: %w", id, err)
+		}
+		if suspended {
+			return id, nil
+		}
+	}
+	return "", nil
 }
 
 // locksDAGFiles reports whether the files of items of kind have write locks
@@ -518,6 +704,7 @@ func (s *serviceImpl) Pull(ctx context.Context) (*SyncResult, error) {
 	result.Synced = syncResult.synced
 	result.Deleted = syncResult.deleted
 	result.Conflicts = syncResult.conflicts
+	result.Suspended = syncResult.suspended
 
 	// Inventories are compared even when the repository is up to date, so
 	// a change made to them in Dagu is undone.
@@ -534,6 +721,9 @@ func (s *serviceImpl) Pull(ctx context.Context) (*SyncResult, error) {
 	result.Message = s.buildPullMessage(pullResult.AlreadyUpToDate, syncResult.synced, syncResult.deleted, syncResult.conflicts)
 	if result.InventoriesUpdated {
 		result.Message += "; node inventories updated"
+	}
+	if len(result.Suspended) > 0 {
+		result.Message += "; suspended, as renames of a suspended DAG: " + strings.Join(result.Suspended, ", ")
 	}
 
 	return result, nil
@@ -553,6 +743,7 @@ type localSyncResult struct {
 	synced    []string
 	deleted   []string
 	conflicts []string
+	suspended []string
 }
 
 func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResult, commitHash string) (localSyncResult, error) {
@@ -605,6 +796,10 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 		repoFileSet[item.id] = struct{}{}
 	}
 	if err := s.forgetMovedWikiEdits(state, items, repoFileSet); err != nil {
+		return localSyncResult{}, err
+	}
+	suspended, err := s.suspendRemoteRenames(ctx, state, items, repoFileSet)
+	if err != nil {
 		return localSyncResult{}, err
 	}
 	deleted, deleteConflicts, err := s.syncRemoteDeletes(ctx, state, repoFileSet, tracked, pullResult.CurrentCommit)
@@ -885,7 +1080,7 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 	state.Path = cleanRepoPath(s.cfg.Path)
 	s.updateSuccessStateWithCommit(state, commitHash)
 
-	return localSyncResult{synced: synced, deleted: deleted, conflicts: conflicts}, nil
+	return localSyncResult{synced: synced, deleted: deleted, conflicts: conflicts, suspended: suspended}, nil
 }
 
 func newItemState(item repoSyncItem, commitHash, contentHash string, now time.Time) *SyncItemState {
@@ -2702,6 +2897,12 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 	if message == "" {
 		message = fmt.Sprintf("Move %s to %s", oldID, newID)
 	}
+	if !oldFileExists {
+		// The file was renamed before this move, which records it.
+		if err := s.carrySuspension(ctx, oldState.Kind, oldID, newID); err != nil {
+			return err
+		}
+	}
 	commitHash, err := s.gitClient.commitAndPush(ctx, message, func() error {
 		if err := safeWriteFileWithinBase(s.gitClient.repoPath, newRepoAbsPath, content, perm); err != nil {
 			return fmt.Errorf("failed to write to repo: %w", err)
@@ -2715,6 +2916,13 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 	}
 	if oldFileExists {
 		err := s.withDAGLocks(ctx, oldState.Kind, func() error {
+			// The rename refuses a file made there since the check above, which
+			// then keeps its own suspension.
+			if _, err := os.Lstat(newLocalPath); os.IsNotExist(err) {
+				if err := s.carrySuspension(ctx, oldState.Kind, oldID, newID); err != nil {
+					return err
+				}
+			}
 			return s.renameItemFile(oldID, newID, oldState.Kind, oldLocalPath, newLocalPath)
 		}, oldID, newID)
 		if err != nil {
