@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"os"
 	"path/filepath"
 	"sort"
@@ -22,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/textenc"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -220,8 +222,8 @@ func parseJSON(value any) (any, error) {
 	if !ok {
 		return value, nil
 	}
-	var decoded any
-	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+	decoded, err := cmnvalue.DecodeJSON([]byte(raw))
+	if err != nil {
 		return nil, fmt.Errorf("data: failed to decode JSON: %w", err)
 	}
 	return decoded, nil
@@ -310,7 +312,7 @@ func writeValue(w io.Writer, cfg config, value any) error {
 		_, err = fmt.Fprintln(w, string(data))
 		return err
 	case formatYAML:
-		data, err := yaml.Marshal(value)
+		data, err := yaml.Marshal(yamlNumbers(value))
 		if err != nil {
 			return fmt.Errorf("data: failed to encode YAML: %w", err)
 		}
@@ -323,6 +325,32 @@ func writeValue(w io.Writer, cfg config, value any) error {
 		return err
 	default:
 		return fmt.Errorf("%w: unsupported to format %q", errConfig, cfg.To)
+	}
+}
+
+// yamlNumbers returns value with each json.Number and big.Int, which a select
+// expression can compute, as a plain YAML scalar. YAML would otherwise quote
+// them as strings.
+func yamlNumbers(value any) any {
+	switch typed := value.(type) {
+	case json.Number:
+		return &yaml.Node{Kind: yaml.ScalarNode, Value: typed.String()}
+	case *big.Int:
+		return &yaml.Node{Kind: yaml.ScalarNode, Value: typed.String()}
+	case map[string]any:
+		result := make(map[string]any, len(typed))
+		for key, val := range typed {
+			result[key] = yamlNumbers(val)
+		}
+		return result
+	case []any:
+		result := make([]any, len(typed))
+		for i, val := range typed {
+			result[i] = yamlNumbers(val)
+		}
+		return result
+	default:
+		return value
 	}
 }
 
