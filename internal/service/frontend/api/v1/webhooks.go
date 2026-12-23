@@ -18,6 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -829,17 +830,15 @@ func (a *API) triggerWebhook(
 		if err := validateDAGRunID(dagRunID); err != nil {
 			return nil, err
 		}
-		// Check if a dag-run with this ID already exists
-		statuses, err := target.DAGRunRepository.ListStatuses(ctx, persis.DAGRunListOptions{DAGRunID: dagRunID})
-		if err != nil {
+		_, err := target.DAGRunRepository.FindAttempt(ctx, ir.NewDAGRunRef(dag.Name, dagRunID))
+		if err != nil && !errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
 			return nil, &Error{
 				HTTPStatus: http.StatusInternalServerError,
 				Code:       api.ErrorCodeInternalError,
 				Message:    "failed to verify webhook DAG-run ID",
 			}
 		}
-		if len(statuses) > 0 {
-			// DAG run already exists - return 409 Conflict
+		if err == nil {
 			logger.Info(ctx, "Webhook: DAG run already exists (idempotency)",
 				tag.DAG(dag.Name),
 				tag.RunID(dagRunID),

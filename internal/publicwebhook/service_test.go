@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,9 +31,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
+	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/command"
 	"github.com/dagucloud/dagu/v2/internal/webhooksig"
 )
 
@@ -183,6 +187,8 @@ func digestOf(token string) string {
 type fakeRuns struct {
 	// unavailable makes DAG report the namespace unavailable.
 	unavailable atomic.Bool
+	dagReads    atomic.Int32
+	repo        *persis.DAGRepository
 	mu          sync.Mutex
 	queued      int
 	err         error
@@ -193,7 +199,11 @@ type enqueued struct {
 	dagName, runID, params string
 }
 
-func (r *fakeRuns) DAG(_ context.Context, wh *auth.Webhook) (*ir.DAG, error) {
+func (r *fakeRuns) DAG(ctx context.Context, wh *auth.Webhook) (*ir.DAG, error) {
+	r.dagReads.Add(1)
+	if r.repo != nil {
+		return r.repo.GetDetails(ctx, wh.DAGName, persis.DAGLoadOptions{})
+	}
 	if r.unavailable.Load() {
 		return nil, publicwebhook.ErrUnavailable
 	}
@@ -201,17 +211,6 @@ func (r *fakeRuns) DAG(_ context.Context, wh *auth.Webhook) (*ir.DAG, error) {
 		return nil, errors.New("DAG missing not found")
 	}
 	return &ir.DAG{Name: wh.DAGName, Disabled: wh.DAGName == "disabled", Webhook: &ir.WebhookConfig{ForwardHeaders: []string{"x-github-event"}}}, nil
-}
-
-func (r *fakeRuns) Started(_ context.Context, wh *auth.Webhook, runID string) (bool, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, run := range r.enqueued {
-		if run.dagName == wh.DAGName && run.runID == runID {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 func (r *fakeRuns) Queued(context.Context, *auth.Webhook, *ir.DAG) (int, error) {
@@ -337,6 +336,10 @@ func deliveryFrame(id, hook string, header map[string]string, body string) map[s
 
 func TestServiceWebhookFilterRedelivery(t *testing.T) {
 	h := newHarness(t, 2)
+	dir := t.TempDir()
+	h.runs.repo = persis.NewDAGRepository(filedag.NewStore(dir, filedag.WithSkipExamples(true)), persis.DAGRepositoryOptions{})
+	path := filepath.Join(dir, "nightly.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("name: original-name\nsteps:\n  - name: check\n    command: echo ok\n"), 0o600))
 	wh := h.addWebhook(t, "nightly", &auth.WebhookPublic{Token: "one", CreatedAt: time.Now()})
 	other := h.addWebhook(t, "other", &auth.WebhookPublic{Token: "two", CreatedAt: time.Now()})
 	h.run(t)
@@ -346,8 +349,9 @@ func TestServiceWebhookFilterRedelivery(t *testing.T) {
 	started := func() {
 		t.Helper()
 		ws.write(t, frame)
-		require.Equal(t, "started", ws.next(t, "delivered")["outcome"])
+		outcome := ws.next(t, "delivered")["outcome"]
 		logged := h.delivery(t, wh.ID)
+		require.Equal(t, "started", outcome, logged.Error)
 		require.Equal(t, publicwebhook.OutcomeStarted, logged.Outcome)
 		require.Equal(t, "original", logged.RunID)
 	}
@@ -374,10 +378,34 @@ func TestServiceWebhookFilterRedelivery(t *testing.T) {
 		assert.Equal(t, publicwebhook.OutcomeSkipped, d.Outcome)
 		assert.Empty(t, d.RunID)
 	}
+	// Reconnect without relying on a current DAG definition or its run name.
+	require.NoError(t, ws.ws.CloseNow())
+	ws = h.cloud.relay(t)
+	ws.next(t, "hooks")
+	require.NoError(t, os.WriteFile(path, []byte("name: renamed\nsteps:\n  - name: check\n    command: echo ok\n"), 0o600))
 	started()
+	require.NoError(t, os.WriteFile(path, []byte("steps: ["), 0o600))
+	ws.write(t, deliveryFrame("invalid-yaml", hookOf(wh), nil, `{}`))
+	require.Equal(t, "ignored", ws.next(t, "delivered")["outcome"])
+	// A direct trigger using the same run ID has no relay delivery.
+	require.NoError(t, h.runs.Enqueue(t.Context(), wh, nil, "direct", ""))
+	ws.write(t, deliveryFrame("direct", hookOf(wh), nil, `{}`))
+	require.Equal(t, "ignored", ws.next(t, "delivered")["outcome"])
+	assert.Empty(t, h.delivery(t, wh.ID).RunID)
+	require.NoError(t, h.webhooks.Delete(t.Context(), wh.ID))
+	replacement := h.addWebhook(t, wh.DAGName, &auth.WebhookPublic{Token: "new", CreatedAt: time.Now()})
+	_, err = h.webhooks.UpdateByDAGName(t.Context(), replacement.DAGName, func(current *auth.Webhook) error {
+		current.JQFilter = "false"
+		return nil
+	})
+	require.NoError(t, err)
+	ws.write(t, deliveryFrame("original", hookOf(replacement), nil, `{}`))
+	require.Equal(t, "ignored", ws.next(t, "delivered")["outcome"])
+	assert.Empty(t, h.delivery(t, replacement.ID).RunID)
+	assert.EqualValues(t, 1, h.runs.dagReads.Load())
 	h.runs.mu.Lock()
 	defer h.runs.mu.Unlock()
-	require.Len(t, h.runs.enqueued, 1)
+	require.Len(t, h.runs.enqueued, 2)
 }
 
 func TestServiceWebhookFilter(t *testing.T) {

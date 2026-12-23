@@ -59,6 +59,37 @@ func TestPublicWebhookLog(t *testing.T) {
 	assert.Empty(t, log.Deliveries)
 }
 
+func TestPublicWebhookReplay(t *testing.T) {
+	ctx := t.Context()
+	col := testutil.NewMemoryBackend().Collection("public_webhooks")
+	s := store.NewPublicWebhookStore(col)
+	now := time.Now()
+	for _, d := range []publicwebhook.Delivery{
+		{ID: "expired", Received: now.Add(-8 * 24 * time.Hour), Outcome: publicwebhook.OutcomeStarted},
+		{ID: "recent", Received: now.Add(-6 * 24 * time.Hour), Outcome: publicwebhook.OutcomeStarted},
+		{ID: "skipped", Received: now, Outcome: publicwebhook.OutcomeSkipped},
+	} {
+		require.NoError(t, s.AddDelivery(ctx, "one", d))
+	}
+	for i := range publicwebhook.LogSize {
+		require.NoError(t, s.AddDelivery(ctx, "one", publicwebhook.Delivery{ID: fmt.Sprint(i)}))
+	}
+	s = store.NewPublicWebhookStore(col)
+	check := func(hook, id string, want bool) {
+		t.Helper()
+		got, err := s.Started(ctx, hook, id)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, "%s/%s", hook, id)
+	}
+	check("one", "recent", true)
+	check("one", "expired", false)
+	check("one", "skipped", false)
+	check("one", "new", false)
+	check("two", "recent", false)
+	require.NoError(t, s.DeleteLog(ctx, "one"))
+	check("one", "recent", false)
+}
+
 func TestPublicWebhookMissed(t *testing.T) {
 	ctx := context.Background()
 	s := newPublicWebhookStore()

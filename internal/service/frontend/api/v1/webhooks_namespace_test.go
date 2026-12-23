@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -224,7 +226,7 @@ func TestWebhookFilterReplacement(t *testing.T) {
 }
 
 func TestWebhookFilterRetry(t *testing.T) {
-	server := setupNamespaceWebhookServer(t)
+	server := setupNamespaceWebhookServer(t, namespace.CreateInput{Name: "weather"})
 	admin := getWebhookAdminToken(t, server.Server)
 	server.writeDAG(t, namespace.DefaultName, "hook")
 	token := server.createWebhook(t, namespace.DefaultName, "hook")
@@ -233,13 +235,35 @@ func TestWebhookFilterRetry(t *testing.T) {
 		server.Client().Post("/api/v1/webhooks/"+path, api.WebhookRequest{DagRunId: &id}).
 			WithBearerToken(token).ExpectStatus(status).Send(t)
 	}
-	post("hook", "original", http.StatusOK)
+	ctx := t.Context()
+	seed := func(ns, name, id string, at time.Time) {
+		t.Helper()
+		stores, err := persisfile.NewNamespaceStores(ctx, server.Config, server.stores,
+			namespace.Namespace{Name: ns}, persisfile.NamespaceStoreOptions{})
+		require.NoError(t, err)
+		attempt, err := stores.DAGRunRepository.CreateAttempt(ctx, &ir.DAG{Name: name}, at, id, persis.DAGRunCreateAttemptOptions{})
+		require.NoError(t, err)
+		require.NoError(t, attempt.Open(ctx))
+		require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{
+			Name: name, DAGRunID: id, AttemptID: attempt.ID(), StartedAt: at.Format(time.RFC3339), Status: ir.Succeeded,
+		}))
+		require.NoError(t, attempt.Close(ctx))
+	}
+	now := time.Now()
+	seed(namespace.DefaultName, "hook", "yesterday", now.Add(-48*time.Hour))
+	seed(namespace.DefaultName, "other", "other-dag", now)
+	seed("weather", "hook", "other-namespace", now)
+	post("hook", "abc-123", http.StatusOK)
 	server.Client().Put("/api/v1/dags/hook/webhook/filter", map[string]string{"jqFilter": "false"}).
 		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
 	for _, path := range []string{"hook", "default/hook"} {
-		server.Client().Post("/api/v1/webhooks/"+path, api.WebhookRequest{DagRunId: new("original")}).
+		server.Client().Post("/api/v1/webhooks/"+path, api.WebhookRequest{DagRunId: new("abc-123")}).
 			WithBearerToken("dagu_wh_wrong").ExpectStatus(http.StatusUnauthorized).Send(t)
-		post(path, "original", http.StatusConflict)
+		post(path, "abc-123", http.StatusConflict)
+		post(path, "yesterday", http.StatusConflict)
+		post(path, "abc", http.StatusNoContent)
+		post(path, "other-dag", http.StatusNoContent)
+		post(path, "other-namespace", http.StatusNoContent)
 		post(path, "../bad", http.StatusBadRequest)
 		post(path, "new", http.StatusNoContent)
 	}
@@ -252,7 +276,37 @@ func TestWebhookFilterRetry(t *testing.T) {
 	runs, err := stores.DAGRunRepository.ListStatuses(t.Context(), persis.DAGRunListOptions{ExactName: "hook"})
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
-	assert.Equal(t, "original", runs[0].DAGRunID)
+	assert.Equal(t, "abc-123", runs[0].DAGRunID)
+}
+
+type failingWebhookHistory struct {
+	persis.DAGRunStore
+	reads atomic.Int32
+}
+
+func (s *failingWebhookHistory) FindAttempt(context.Context, ir.DAGRunRef) (dagrun.Attempt, error) {
+	s.reads.Add(1)
+	return nil, errors.New("history unavailable")
+}
+
+func TestWebhookFilterUnavailableHistory(t *testing.T) {
+	server := setupNamespaceWebhookServer(t, namespace.CreateInput{Name: "weather"})
+	server.writeDAG(t, "weather", "hook")
+	token := server.createWebhook(t, "weather", "hook")
+	target, err := server.late.Get(t.Context(), "weather")
+	require.NoError(t, err)
+	_, err = target.Webhooks.UpdateByDAGName(t.Context(), "hook", func(wh *auth.Webhook) error {
+		wh.JQFilter = "false"
+		return nil
+	})
+	require.NoError(t, err)
+	history := &failingWebhookHistory{}
+	target.DAGRunRepository = persis.NewDAGRunRepository(history, nil, persis.DAGRunRepositoryOptions{})
+	server.trigger(t, "weather/hook", token, http.StatusNoContent)
+	assert.Zero(t, history.reads.Load())
+	server.Client().Post("/api/v1/webhooks/weather/hook", api.WebhookRequest{DagRunId: new("explicit")}).
+		WithBearerToken(token).ExpectStatus(http.StatusInternalServerError).Send(t)
+	assert.EqualValues(t, 1, history.reads.Load())
 }
 
 func TestWebhookFilter(t *testing.T) {

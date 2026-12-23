@@ -59,8 +59,6 @@ type Webhooks interface {
 type Runs interface {
 	// DAG loads the DAG wh starts.
 	DAG(ctx context.Context, wh *auth.Webhook) (*ir.DAG, error)
-	// Started reports whether this delivery already started a run for wh.
-	Started(ctx context.Context, wh *auth.Webhook, runID string) (bool, error)
 	// Queued counts the runs waiting on the queue of wh's DAG, or, when each
 	// run of the DAG resolves its own queue, the DAG's runs on any queue.
 	Queued(ctx context.Context, wh *auth.Webhook, dag *ir.DAG) (int, error)
@@ -377,7 +375,14 @@ func (s *Service) deliver(ctx context.Context, d cloudrelay.Delivery) cloudrelay
 	logged := Delivery{ID: d.ID, Received: d.Received.UTC(), Size: len(d.Body), Event: event}
 	record := func(outcome, runID, reason string) {
 		logged.Outcome, logged.RunID, logged.Error = outcome, runID, reason
-		if err := s.cfg.Store.AddDelivery(ctx, wh.ID, logged); err != nil {
+		// A disconnect after enqueue must not cancel the replay evidence.
+		writeCtx := ctx
+		if outcome == OutcomeStarted {
+			var cancel context.CancelFunc
+			writeCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), storageRetry)
+			defer cancel()
+		}
+		if err := s.cfg.Store.AddDelivery(writeCtx, wh.ID, logged); err != nil {
 			logger.Warn(ctx, "Public webhooks: a delivery could not be logged", tag.DAG(dagName), tag.Error(err))
 		}
 	}
@@ -418,14 +423,7 @@ func (s *Service) deliver(ctx context.Context, d cloudrelay.Delivery) cloudrelay
 	if !matched {
 		// The relay may have lost our acknowledgement before a filter edit.
 		// Matching deliveries already go through idempotent enqueue below.
-		if log, err := s.cfg.Store.Log(ctx, wh.ID); err == nil {
-			for _, prior := range log.Deliveries {
-				if prior.ID == d.ID && prior.Outcome == OutcomeStarted {
-					return cloudrelay.OutcomeStarted
-				}
-			}
-		}
-		started, lookupErr := s.cfg.Runs.Started(ctx, wh, d.ID)
+		started, lookupErr := s.cfg.Store.Started(ctx, wh.ID, d.ID)
 		if lookupErr != nil {
 			return cloudrelay.OutcomeRetry(storageRetry)
 		}

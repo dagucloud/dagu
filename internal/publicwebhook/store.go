@@ -84,6 +84,9 @@ type Status struct {
 type Store interface {
 	// Log returns a webhook's log; an empty one when it has none.
 	Log(ctx context.Context, webhookID string) (Log, error)
+	// Started includes public deliveries still eligible for redelivery
+	// after they have left the visible log. The delivery ID is the run ID.
+	Started(ctx context.Context, webhookID, deliveryID string) (bool, error)
 	// AddDelivery puts d first in a webhook's log, replacing an entry for the
 	// same delivery, and keeps the latest LogSize.
 	AddDelivery(ctx context.Context, webhookID string, d Delivery) error

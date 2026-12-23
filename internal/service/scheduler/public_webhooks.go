@@ -19,7 +19,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -108,31 +107,6 @@ func (r *webhookRuns) DAG(ctx context.Context, wh *auth.Webhook) (*ir.DAG, error
 		}
 	}
 	return dag, nil
-}
-
-// Started uses the same run key as enqueue, even after the delivery has
-// fallen out of the webhook's short activity log.
-func (r *webhookRuns) Started(ctx context.Context, wh *auth.Webhook, runID string) (bool, error) {
-	dag, err := r.DAG(ctx, wh)
-	if errors.Is(err, persis.ErrDAGNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	attempt, err := r.dagRunRepository.FindAttempt(ctx, ir.NewDAGRunRef(dag.Name, runID))
-	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	status, err := attempt.ReadStatus(ctx)
-	if err != nil {
-		return false, err
-	}
-	return status.DAGDefinitionID() == wh.DAGName && status.CreatedAt >= wh.CreatedAt.UnixMilli() &&
-		(status.TriggerType == ir.TriggerTypeWebhook || status.TriggerType == ir.TriggerTypeRetry), nil
 }
 
 // Queued counts the runs waiting on dag's queue. A DAG whose runs resolve
@@ -342,14 +316,6 @@ func (p *namespaceWebhooks) DAG(ctx context.Context, wh *auth.Webhook) (dag *ir.
 		return err
 	})
 	return dag, err
-}
-
-func (p *namespaceWebhooks) Started(ctx context.Context, wh *auth.Webhook, runID string) (started bool, err error) {
-	err = p.inNamespace(ctx, wh, func(ctx context.Context, runs *webhookRuns) error {
-		started, err = runs.Started(ctx, wh, runID)
-		return err
-	})
-	return started, err
 }
 
 func (p *namespaceWebhooks) Queued(ctx context.Context, wh *auth.Webhook, dag *ir.DAG) (queued int, err error) {

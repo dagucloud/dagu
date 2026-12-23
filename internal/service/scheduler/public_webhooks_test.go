@@ -18,6 +18,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
@@ -103,12 +105,20 @@ func TestPublicWebhookReplayNamespace(t *testing.T) {
 	dag, err := every.DAG(t.Context(), a)
 	require.NoError(t, err)
 	require.NoError(t, every.Enqueue(t.Context(), a, dag, "shared-id", ""))
-	started, err := every.Started(t.Context(), a, "shared-id")
-	require.NoError(t, err)
-	assert.True(t, started)
-	started, err = every.Started(t.Context(), b, "shared-id")
-	require.NoError(t, err)
-	assert.False(t, started)
+	log := store.NewPublicWebhookStore(testutil.NewMemoryBackend().Collection(persis.CollectionPublicWebhooks))
+	require.NoError(t, log.AddDelivery(t.Context(), a.ID, publicwebhook.Delivery{
+		ID: "shared-id", RunID: "shared-id", Received: time.Now(), Outcome: publicwebhook.OutcomeStarted,
+	}))
+	for i := range publicwebhook.LogSize {
+		require.NoError(t, log.AddDelivery(t.Context(), a.ID, publicwebhook.Delivery{ID: fmt.Sprint(i)}))
+	}
+	for _, hook := range []*auth.Webhook{a, b} {
+		wh, err := every.GetByID(t.Context(), hook.ID)
+		require.NoError(t, err)
+		started, err := log.Started(t.Context(), wh.ID, "shared-id")
+		require.NoError(t, err)
+		assert.Equal(t, hook == a, started)
+	}
 }
 
 // The relay the scheduler holds takes the public webhooks of every namespace
@@ -167,18 +177,8 @@ func TestPublicWebhooksOfEveryNamespace(t *testing.T) {
 	dag, err := every.DAG(context.Background(), forecast)
 	require.NoError(t, err)
 	require.NoError(t, every.Enqueue(context.Background(), forecast, dag, "delivery-1", ""))
-	started, err := every.Started(t.Context(), forecast, "delivery-1")
-	require.NoError(t, err)
-	assert.True(t, started)
-	started, err = every.Started(t.Context(), forecast, "delivery-2")
-	require.NoError(t, err)
-	assert.False(t, started)
 	unit, ok := f.units.snapshot()[weather.ID]
 	require.True(t, ok)
-	replacement := &auth.Webhook{DAGName: forecast.DAGName, CreatedAt: time.Now().Add(time.Second)}
-	started, err = unit.scheduler.webhookRuns().Started(t.Context(), replacement, "delivery-1")
-	require.NoError(t, err)
-	assert.False(t, started)
 	queued, err := unit.stores.QueueStore.Len(context.Background(), dag.ProcGroup())
 	require.NoError(t, err)
 	assert.Equal(t, 1, queued, "the run waits in the namespace's queue")
