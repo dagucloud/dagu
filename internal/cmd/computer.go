@@ -56,6 +56,10 @@ service, and the screen must stay unlocked. A Remote Desktop or child
 session must stay connected: once its client is gone the session stops
 drawing, which the check reports as session_disconnected.
 
+On Linux, computer steps operate the X display DISPLAY names, which needs a
+window manager. A virtual display such as Xvfb works; a Wayland session does
+not.
+
 Computer steps are not supported on other systems.
 
 With --format json, the result is one JSON object: os, width, height, ready,

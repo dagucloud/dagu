@@ -646,6 +646,10 @@ func TestParseSessionInput(t *testing.T) {
 	assert.JSONEq(t, `{"expect":{"text":"Orders","within":"5s"}}`, string(op))
 	assert.Empty(t, variables)
 
+	op, _, err = ParseSessionInput([]byte("\ufeffact: Click Sign in\n"))
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"act":"Click Sign in"}`, string(op), "a leading byte order mark is ignored")
+
 	for _, input := range []string{"", "[1, 2]", `{"act": "x", "variables": {"p": {"file": "/etc/passwd"}}}`} {
 		_, _, err := ParseSessionInput([]byte(input))
 		assert.Equal(t, CodeInvalidInput, sessionCode(err), input)

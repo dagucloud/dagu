@@ -7,16 +7,12 @@ import (
 	"context"
 	"crypto"
 	"crypto/rsa"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"io"
-	"maps"
 	"math/big"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -33,11 +29,8 @@ import (
 )
 
 const (
-	serverID     = "01900000-0000-7000-8000-000000000042"
-	cloudIssuer  = "https://console.dagu.sh/oidc/servers/" + serverID
-	publicURL    = "https://dagu.example.com/base"
-	serverIssuer = publicURL + "/oidc"
-	staticIssuer = "https://keys.s3.amazonaws.com/dagu"
+	serverID = "01900000-0000-7000-8000-000000000042"
+	issuer   = "https://console.dagu.sh/oidc/servers/" + serverID
 )
 
 func TestKeyStoreFake(t *testing.T) {
@@ -49,19 +42,19 @@ func TestKeyStoreFake(t *testing.T) {
 }
 
 // A token carries the claims of its request, and verifies with the published
-// JWKS and with the PEM keys.
+// JWKS.
 func TestMint(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		store := &identitytest.KeyStore{}
-		minter := identity.NewMinter(store, identity.Server{ID: serverID, PublicURL: publicURL, Licensed: licensed(false)})
+		minter := identity.NewMinter(store, connectedServer())
 		time.Sleep(300 * time.Millisecond)
 		issuedAt := time.Now().Truncate(time.Second)
 
 		token, err := minter.Mint(t.Context(), stepRequest())
 		require.NoError(t, err)
 		assert.Equal(t, 15*time.Minute-300*time.Millisecond, token.Lifetime)
-		assert.Equal(t, serverIssuer, token.Issuer)
+		assert.Equal(t, issuer, token.Issuer)
 		assert.Equal(t, "sts.amazonaws.com", token.Audience)
 		subject := "server:" + serverID + ":namespace:ops:dag:etl/daily"
 		assert.Equal(t, subject, token.Subject)
@@ -74,7 +67,7 @@ func TestMint(t *testing.T) {
 		require.NoError(t, err)
 		payload := verify(t, keys, token.Value)
 		assert.Equal(t, map[string]any{
-			"iss":         serverIssuer,
+			"iss":         issuer,
 			"sub":         subject,
 			"aud":         "sts.amazonaws.com",
 			"iat":         float64(issuedAt.Unix()),
@@ -93,7 +86,6 @@ func TestMint(t *testing.T) {
 			"step_retry":  float64(2),
 			"identity":    "aws",
 		}, payload)
-		assert.ElementsMatch(t, identity.NewDiscovery(serverIssuer).Claims, slices.Collect(maps.Keys(payload)))
 
 		id, err := uuid.Parse(token.ID)
 		require.NoError(t, err)
@@ -112,7 +104,7 @@ func TestMintWithoutStep(t *testing.T) {
 	store := &identitytest.KeyStore{}
 	req := stepRequest()
 	req.Namespace, req.Step, req.StepRetry, req.Target.Scope = "", "", 0, ir.IdentityScopeServer
-	token, err := identity.NewMinter(store, identity.Server{ID: serverID, PublicURL: publicURL, Licensed: licensed(false)}).Mint(t.Context(), req)
+	token, err := identity.NewMinter(store, connectedServer()).Mint(t.Context(), req)
 	require.NoError(t, err)
 	assert.Equal(t, "server:"+serverID, token.Subject)
 
@@ -148,17 +140,15 @@ func TestMintLifetime(t *testing.T) {
 		_, err = store.CreateKeys(t.Context(), keys)
 		require.NoError(t, err)
 
-		server := identity.Server{ID: serverID, IssuerSetting: identity.IssuerServer, PublicURL: publicURL}
-		token, err := identity.NewMinter(store, server).Mint(t.Context(), stepRequest())
+		token, err := identity.NewMinter(store, connectedServer()).Mint(t.Context(), stepRequest())
 		require.NoError(t, err)
 		assert.Equal(t, 15*time.Minute-delay, token.Lifetime)
 	})
 }
 
-// A request that gets no token leaves the server without keys and pin.
+// A request that gets no token leaves the server without keys.
 func TestMintRefused(t *testing.T) {
 	t.Parallel()
-	server := identity.Server{ID: serverID, PublicURL: publicURL, Licensed: licensed(false)}
 	for name, test := range map[string]struct {
 		change func(*identity.Server, *identity.MintRequest)
 		want   string
@@ -176,177 +166,74 @@ func TestMintRefused(t *testing.T) {
 		"WiderScope": {func(_ *identity.Server, r *identity.MintRequest) {
 			r.Target.Scope, r.DAG.Path = ir.IdentityScopeServer, "日次"
 		}, `the DAG "日次"`},
-		"NoIssuer": {func(s *identity.Server, _ *identity.MintRequest) { s.PublicURL = "" }, "dagu identity export --issuer"},
-		"ServerID": {func(s *identity.Server, _ *identity.MintRequest) { s.ID = "urn:uuid:" + serverID }, "is not a UUID"},
+		"NotConnected": {func(s *identity.Server, _ *identity.MintRequest) { s.Licensed = licensed(false) }, "is not connected to Dagu Cloud"},
+		"ServerID":     {func(s *identity.Server, _ *identity.MintRequest) { s.ID = "urn:uuid:" + serverID }, "is not a UUID"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			store := &identitytest.KeyStore{}
-			server, req := server, stepRequest()
+			server, req := connectedServer(), stepRequest()
 			test.change(&server, &req)
 			_, err := identity.NewMinter(store, server).Mint(t.Context(), req)
 			require.ErrorContains(t, err, test.want)
 
 			_, err = store.Keys(t.Context())
 			require.ErrorIs(t, err, identity.ErrNoKeySet)
-			issuer, err := store.Issuer(t.Context())
-			require.NoError(t, err)
-			assert.Empty(t, issuer)
 		})
 	}
 }
 
-// The first token pins the issuer. A license added later does not move the
-// pin, and a configured issuer that differs from it fails every token.
-func TestMintPinsIssuer(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	store := &identitytest.KeyStore{}
-	server := identity.Server{ID: serverID, PublicURL: publicURL, Licensed: licensed(false)}
-	issuer, err := identity.NewMinter(store, server).Issuer(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, serverIssuer, issuer)
-	pinned, err := store.Issuer(ctx)
-	require.NoError(t, err)
-	require.Empty(t, pinned, "asking for the issuer pinned it")
-
-	_, err = identity.NewMinter(store, server).Mint(ctx, stepRequest())
-	require.NoError(t, err)
-	server.Licensed = licensed(true)
-	token, err := identity.NewMinter(store, server).Mint(ctx, stepRequest())
-	require.NoError(t, err)
-	assert.Equal(t, serverIssuer, token.Issuer)
-
-	server.IssuerSetting = identity.IssuerCloud
-	_, err = identity.NewMinter(store, server).Mint(ctx, stepRequest())
-	require.ErrorIs(t, err, identity.ErrIssuerMismatch)
-	assert.ErrorContains(t, err, serverIssuer)
-	assert.ErrorContains(t, err, cloudIssuer)
-	pinned, err = store.Issuer(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, serverIssuer, pinned)
-}
-
-func TestChooseIssuer(t *testing.T) {
+func TestIssuer(t *testing.T) {
 	t.Parallel()
 	unknown := errors.New("license unreadable")
 	for name, test := range map[string]struct {
-		server identity.Server
-		pinned string
-		want   string
-		err    error
-		errMsg string
+		cloudURL string
+		licensed func(context.Context) (bool, error)
+		want     string
+		err      error
+		errMsg   string
 	}{
-		"License":            {server: identity.Server{Licensed: licensed(true), PublicURL: publicURL}, want: cloudIssuer},
-		"PublicURL":          {server: identity.Server{Licensed: licensed(false), PublicURL: publicURL}, want: serverIssuer},
-		"Nothing":            {server: identity.Server{Licensed: licensed(false)}, err: identity.ErrNoIssuer, errMsg: "dagu identity export --issuer"},
-		"Pinned":             {server: identity.Server{Licensed: licensed(true)}, pinned: staticIssuer, want: staticIssuer},
-		"ConfiguredCloud":    {server: identity.Server{IssuerSetting: "cloud", Licensed: licensed(true)}, want: cloudIssuer},
-		"ConfiguredServer":   {server: identity.Server{IssuerSetting: "server", Licensed: licensed(true), PublicURL: publicURL}, want: serverIssuer},
-		"ConfiguredURL":      {server: identity.Server{IssuerSetting: staticIssuer + "/", Licensed: licensed(true)}, want: staticIssuer},
-		"ConfiguredAsPinned": {server: identity.Server{IssuerSetting: "cloud"}, pinned: cloudIssuer, want: cloudIssuer},
-		"ConfiguredElse":     {server: identity.Server{IssuerSetting: staticIssuer}, pinned: serverIssuer, err: identity.ErrIssuerMismatch, errMsg: serverIssuer},
-		"PinnedServerWithoutURL": {
-			server: identity.Server{IssuerSetting: "server"}, pinned: staticIssuer,
-			err: identity.ErrIssuerMismatch, errMsg: "public_url is not set, and the server is pinned to " + staticIssuer,
-		},
-		"PinnedServerWithoutTLS": {
-			server: identity.Server{IssuerSetting: "server", PublicURL: "http://dagu.example.com"}, pinned: staticIssuer,
-			err: identity.ErrIssuerMismatch, errMsg: "public_url must be an HTTPS URL",
-		},
-		"CloudWithoutLicense": {server: identity.Server{IssuerSetting: "cloud", Licensed: licensed(false)}, err: identity.ErrNoIssuer, errMsg: "is not connected to Dagu Cloud"},
-		"ServerWithoutURL":    {server: identity.Server{IssuerSetting: "server"}, err: identity.ErrNoIssuer, errMsg: "public_url is not set"},
+		"Connected": {licensed: licensed(true), want: issuer},
+		"CloudURL":  {cloudURL: "https://cloud.example.com/", licensed: licensed(true), want: "https://cloud.example.com/oidc/servers/" + serverID},
+		// The error says how to connect the server.
+		"NotConnected": {licensed: licensed(false), err: identity.ErrNotConnected, errMsg: "dagu license activate"},
 		// Clouds refuse an issuer without HTTPS, and every token shows its
 		// issuer.
-		"PublicURLWithoutTLS": {
-			server: identity.Server{PublicURL: "http://dagu.example.com", Licensed: licensed(false)},
-			err:    identity.ErrNoIssuer, errMsg: "public_url must be an HTTPS URL",
-		},
-		"PublicURLWithPassword": {
-			server: identity.Server{PublicURL: "https://admin:s3cret@dagu.example.com", Licensed: licensed(false)},
-			err:    identity.ErrNoIssuer, errMsg: "public_url must be an HTTPS URL",
-		},
-		"ConfiguredServerWithoutTLS": {
-			server: identity.Server{IssuerSetting: "server", PublicURL: "http://dagu.example.com"},
-			err:    identity.ErrNoIssuer, errMsg: "public_url must be an HTTPS URL",
-		},
-		"PublicURLWithoutHost": {
-			server: identity.Server{PublicURL: "https://:8443", Licensed: licensed(false)},
-			err:    identity.ErrNoIssuer, errMsg: "public_url must be an HTTPS URL",
-		},
-		// A wrong issuer would stay pinned, so an unknown license is no
-		// missing license.
-		"UnknownLicense": {
-			server: identity.Server{PublicURL: publicURL, Licensed: func(context.Context) (bool, error) { return false, unknown }},
-			err:    unknown,
-		},
-		"MissingLicenseCheck": {server: identity.Server{PublicURL: publicURL}, errMsg: "whether the server has a license"},
+		"WithoutTLS":   {cloudURL: "http://cloud.example.com", licensed: licensed(true), err: identity.ErrNoIssuer, errMsg: "license.cloud_url must be an HTTPS URL"},
+		"WithPassword": {cloudURL: "https://admin:s3cret@cloud.example.com", licensed: licensed(true), err: identity.ErrNoIssuer, errMsg: "license.cloud_url must be an HTTPS URL"},
+		"WithQuery":    {cloudURL: "https://cloud.example.com?a=b", licensed: licensed(true), err: identity.ErrNoIssuer, errMsg: "license.cloud_url must be an HTTPS URL"},
+		"WithoutHost":  {cloudURL: "https://:8443", licensed: licensed(true), err: identity.ErrNoIssuer, errMsg: "license.cloud_url must be an HTTPS URL"},
+		// A license that cannot be read is no missing one.
+		"UnknownLicense":      {licensed: func(context.Context) (bool, error) { return false, unknown }, err: unknown},
+		"MissingLicenseCheck": {errMsg: "whether the server is connected"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			test.server.ID = serverID
-			issuer, err := test.server.ChooseIssuer(t.Context(), test.pinned)
-			if test.err == nil && test.errMsg == "" {
+			got, err := identity.Server{ID: serverID, CloudURL: test.cloudURL, Licensed: test.licensed}.Issuer(t.Context())
+			assert.Equal(t, test.want, got)
+			if test.want != "" {
 				require.NoError(t, err)
-			} else {
-				require.Error(t, err)
+				return
 			}
+			require.ErrorContains(t, err, test.errMsg)
 			if test.err != nil {
 				require.ErrorIs(t, err, test.err)
 			}
-			if test.errMsg != "" {
-				require.ErrorContains(t, err, test.errMsg)
-			}
-			assert.Equal(t, test.want, issuer)
-			if err != nil {
-				assert.NotContains(t, err.Error(), "s3cret")
-			}
+			assert.NotContains(t, err.Error(), "s3cret")
 		})
 	}
 }
 
-// Dagu Cloud publishes no keys for another spelling of a server ID, so its
-// issuer must not be pinned for one. The other issuers do not hold the ID, but
-// a subject does, so the error offers them only for an ID that a subject takes.
-func TestCloudIssuerServerID(t *testing.T) {
+// Dagu Cloud publishes no keys for another spelling of a server ID.
+func TestIssuerServerID(t *testing.T) {
 	t.Parallel()
-	for id, otherIssuer := range map[string]bool{
-		"01900000-ABCD-7000-8000-000000000042":          true,
-		"01900000abcd70008000000000000042":              false,
-		"{01900000-abcd-7000-8000-000000000042}":        false,
-		"urn:uuid:01900000-abcd-7000-8000-000000000042": false,
+	for _, id := range []string{
+		"", "01900000-ABCD-7000-8000-000000000042", "01900000abcd70008000000000000042",
+		"{01900000-abcd-7000-8000-000000000042}", "urn:uuid:01900000-abcd-7000-8000-000000000042",
 	} {
-		server := identity.Server{ID: id, PublicURL: publicURL, Licensed: licensed(true)}
-		_, err := server.ChooseIssuer(t.Context(), "")
+		_, err := identity.Server{ID: id, Licensed: licensed(true)}.Issuer(t.Context())
 		require.ErrorIs(t, err, identity.ErrNoIssuer, id)
 		require.ErrorContains(t, err, "license/server_id", id)
-		assert.Equal(t, otherIssuer, strings.Contains(err.Error(), "identity.issuer"), id)
-
-		server.IssuerSetting = identity.IssuerServer
-		issuer, err := server.ChooseIssuer(t.Context(), "")
-		require.NoError(t, err, id)
-		assert.Equal(t, serverIssuer, issuer)
-	}
-}
-
-func TestIssuerURL(t *testing.T) {
-	t.Parallel()
-	server := identity.Server{ID: serverID, CloudURL: "https://cloud.example.com/", PublicURL: publicURL + "/"}
-	for value, want := range map[string]string{
-		"cloud":                       "https://cloud.example.com/oidc/servers/" + serverID,
-		"server":                      serverIssuer,
-		"https://keys.example.com/a/": "https://keys.example.com/a",
-	} {
-		issuer, err := server.IssuerURL(value)
-		require.NoError(t, err, value)
-		assert.Equal(t, want, issuer)
-	}
-	for _, value := range []string{
-		"", "Cloud", "keys.example.com", "http://keys.example.com", "https://", "https://u@keys.example.com",
-		"https://keys.example.com?a=b", "https://keys.example.com/?", "https://keys.example.com#a",
-	} {
-		_, err := server.IssuerURL(value)
-		assert.Error(t, err, value)
 	}
 }
 
@@ -521,7 +408,7 @@ func TestMintAfterRotation(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	store := &identitytest.KeyStore{}
-	minter := identity.NewMinter(store, identity.Server{ID: serverID, PublicURL: publicURL, Licensed: licensed(false)})
+	minter := identity.NewMinter(store, connectedServer())
 	before, err := minter.Mint(ctx, stepRequest())
 	require.NoError(t, err)
 	_, err = store.UpdateKeys(ctx, func(set identity.KeySet) (identity.KeySet, error) {
@@ -544,7 +431,7 @@ func TestMintAfterRotation(t *testing.T) {
 // A key's ID is its RFC 7638 thumbprint, here that of the RFC's example, and
 // its public form holds what Entra ID and Dagu Cloud require and nothing of
 // the private key.
-func TestPublicDocuments(t *testing.T) {
+func TestJWKS(t *testing.T) {
 	t.Parallel()
 	const modulus = "0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78LhWx4cbbfAAtVT86zwu1RK7aPFFxuhDR1L6tSoc_BJECPebWKRXjBZCiFV4n3oknjhMstn64tZ_2W" +
 		"-5JsGY4Hc5n9yBXArwl93lqt7_RN5w6Cf0h4QyQ5v-65YGjQR0_FDW2QvzqY368QQMicAtaSqzs8KJZgnYb9c7d0zgdAZHzu6qMQvRL5hajrn1n91CbOpbISD08qNLyrdkt" +
@@ -555,33 +442,13 @@ func TestPublicDocuments(t *testing.T) {
 	require.NoError(t, err)
 	key.State = identity.KeyCurrent
 
-	now := time.Now()
-	document, err := json.Marshal(identity.KeySet{key}.JWKS(now))
+	document, err := json.Marshal(identity.KeySet{key}.JWKS(time.Now()))
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"keys": [{
 		"kty": "RSA", "use": "sig", "alg": "RS256", "e": "AQAB",
 		"kid": "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs",
 		"n": "`+modulus+`"}]}`, string(document))
 
-	blocks, err := identity.KeySet{key}.PublicKeyPEMs(now)
-	require.NoError(t, err)
-	require.Len(t, blocks, 1)
-	block, rest := pem.Decode([]byte(blocks[0]))
-	require.NotNil(t, block)
-	assert.Empty(t, rest)
-	assert.Equal(t, "PUBLIC KEY", block.Type)
-
-	document, err = json.Marshal(identity.NewDiscovery(staticIssuer))
-	require.NoError(t, err)
-	assert.JSONEq(t, `{
-		"issuer": "https://keys.s3.amazonaws.com/dagu",
-		"jwks_uri": "https://keys.s3.amazonaws.com/dagu/jwks.json",
-		"id_token_signing_alg_values_supported": ["RS256"],
-		"response_types_supported": ["id_token"],
-		"subject_types_supported": ["public"],
-		"claims_supported": ["iss", "sub", "aud", "iat", "nbf", "exp", "jti", "server_id", "namespace", "dag", "dag_source",
-			"run_id", "attempt_id", "root_dag", "root_run_id", "step", "step_retry", "identity"]
-	}`, string(document))
 }
 
 // publicOnly is a signer whose private key is kept elsewhere.
@@ -617,17 +484,20 @@ func awsTarget() ir.IdentityTarget {
 	}
 }
 
+// connectedServer is a server that is connected to Dagu Cloud.
+func connectedServer() identity.Server {
+	return identity.Server{ID: serverID, Licensed: licensed(true)}
+}
+
 func licensed(licensed bool) func(context.Context) (bool, error) {
 	return func(context.Context) (bool, error) { return licensed, nil }
 }
 
-// verify checks token as a verifier does, once with the key that the set's
-// JWKS holds under the token's kid and once with the set's PEM keys, and
-// returns its claims.
+// verify checks token as a verifier does, with the key that the set's JWKS holds
+// under the token's kid, and returns its claims.
 func verify(t *testing.T, set identity.KeySet, token string) map[string]any {
 	t.Helper()
-	now := time.Now()
-	document, err := json.Marshal(set.JWKS(now))
+	document, err := json.Marshal(set.JWKS(time.Now()))
 	require.NoError(t, err)
 	var jwks struct {
 		Keys []struct{ Kid, N, E string }
@@ -638,7 +508,7 @@ func verify(t *testing.T, set identity.KeySet, token string) map[string]any {
 		require.NoError(t, err)
 		return new(big.Int).SetBytes(data)
 	}
-	fromJWKS := func(token *jwt.Token) (any, error) {
+	published := func(token *jwt.Token) (any, error) {
 		for _, key := range jwks.Keys {
 			if key.Kid == token.Header["kid"] {
 				return &rsa.PublicKey{N: number(key.N), E: int(number(key.E).Int64())}, nil
@@ -646,21 +516,9 @@ func verify(t *testing.T, set identity.KeySet, token string) map[string]any {
 		}
 		return nil, errors.New("no such key")
 	}
-	blocks, err := set.PublicKeyPEMs(now)
-	require.NoError(t, err)
-	var fromPEM jwt.VerificationKeySet
-	for _, text := range blocks {
-		block, _ := pem.Decode([]byte(text))
-		key, err := x509.ParsePKIXPublicKey(block.Bytes)
-		require.NoError(t, err)
-		fromPEM.Keys = append(fromPEM.Keys, key)
-	}
-
 	claims := jwt.MapClaims{}
-	for _, keys := range []jwt.Keyfunc{fromJWKS, func(*jwt.Token) (any, error) { return fromPEM, nil }} {
-		_, err := jwt.ParseWithClaims(token, claims, keys, jwt.WithValidMethods([]string{"RS256"}), jwt.WithExpirationRequired())
-		require.NoError(t, err)
-	}
+	_, err = jwt.ParseWithClaims(token, claims, published, jwt.WithValidMethods([]string{"RS256"}), jwt.WithExpirationRequired())
+	require.NoError(t, err)
 	return claims
 }
 

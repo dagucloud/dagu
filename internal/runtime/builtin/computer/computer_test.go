@@ -732,7 +732,7 @@ func TestExactConditions(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			run := newTestRun(t)
 			execution := run.execute(`{"do": [{"expect": {"text": "完了"}}]}`, nil)
-			require.ErrorContains(t, execution.err, "exact checks need macOS or 64-bit Windows: accessible elements are supported on macOS and 64-bit Windows only")
+			require.ErrorContains(t, execution.err, "exact checks need macOS, 64-bit Windows, or Linux: accessible elements are supported on macOS, 64-bit Windows, and Linux only")
 		})
 	})
 

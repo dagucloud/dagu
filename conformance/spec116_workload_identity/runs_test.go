@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -25,7 +26,7 @@ import (
 )
 
 // Spec 116 "Runs": a run that can get no token of an identity fails before its
-// first step and says why, and the check pins no issuer.
+// first step and says why.
 func TestRunAdmission(t *testing.T) {
 	t.Parallel()
 
@@ -34,31 +35,35 @@ func TestRunAdmission(t *testing.T) {
 		gcp  = "{gcp: projects/123/locations/global/workloadIdentityPools/dagu/providers/osaka}"
 		role = "arn:aws:iam::111122223333:role/"
 	)
-	issuer := "DAGU_IDENTITY_ISSUER=" + staticIssuer
 	for _, tt := range []struct {
 		name, file, identity string
 		// connections are the names of the aws connections to create.
 		connections []string
-		env, args   []string
+		// disconnected takes the license from the server.
+		disconnected bool
+		args         []string
 		// want is empty for a run that starts its step.
 		want []string
 	}{
-		{name: "Admitted", identity: oidc, env: []string{issuer}},
-		{name: "NoIssuer", identity: oidc, want: []string{"no identity issuer", "dagu identity export --issuer <url>"}},
-		{name: "OneConnection", identity: "aws-a", connections: []string{"aws-a"}, env: []string{issuer}},
+		{name: "Admitted", identity: oidc},
+		{name: "NotConnected", identity: oidc, disconnected: true, want: []string{
+			"not connected to Dagu Cloud", "dagu license activate", "A free license is enough; an offline license does not connect a server",
+		}},
+		{name: "OneConnection", identity: "aws-a", connections: []string{"aws-a"}},
 		{
-			name: "SameProvider", identity: "[aws-a, aws-b]", connections: []string{"aws-a", "aws-b"}, env: []string{issuer},
+			name: "SameProvider", identity: "[aws-a, aws-b]", connections: []string{"aws-a", "aws-b"},
 			want: []string{`two identities of the provider aws, connection "aws-a" and connection "aws-b"`},
 		},
-		{name: "GoogleLimit", file: strings.Repeat("daily-", 12), identity: gcp, env: []string{issuer}, want: []string{"the inline gcp identity", "127"}},
-		{name: "RunLabel", identity: oidc, env: []string{issuer}, args: []string{"--labels=workspace=payments"}, want: []string{"workspace=payments"}},
+		{name: "GoogleLimit", file: strings.Repeat("daily-", 12), identity: gcp, want: []string{"the inline gcp identity", "127"}},
+		{name: "RunLabel", identity: oidc, args: []string{"--labels=workspace=payments"}, want: []string{"workspace=payments"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			s, dir := newIssuerServer(t), t.TempDir()
-			dataDir := filepath.Join(dir, "data")
-			s.env = append(s.env, "DAGU_DAGS_DIR="+dir, "DAGU_DATA_DIR="+dataDir)
-			s.env = append(s.env, tt.env...)
+			s.env = append(s.env, "DAGU_DAGS_DIR="+dir)
+			if tt.disconnected {
+				require.NoError(t, os.RemoveAll(filepath.Join(s.home, "data", "license")))
+			}
 			if len(tt.connections) > 0 {
 				s.start(t)
 			}
@@ -80,25 +85,25 @@ func TestRunAdmission(t *testing.T) {
 					assert.Contains(t, result.Stdout()+result.Stderr(), want)
 				}
 				assert.NotContains(t, result.Stdout(), "step-ran")
-				assert.NoFileExists(t, filepath.Join(dataDir, "identity", "issuer"))
 			}
 		})
 	}
 }
 
-// verifier exports the server's keys, and returns what verifies a token with
-// them for an audience.
+// verifier returns what verifies a token for an audience with the server's
+// public key, as the setup for Vault gives it.
 func (s *issuerServer) verifier(t *testing.T) func(token, audience string) (jwt.MapClaims, error) {
 	t.Helper()
-	export := t.TempDir()
-	s.identity("export", "--issuer", staticIssuer, "--out", export).ExpectExitCode(0)
-	publicKey, err := os.ReadFile(filepath.Join(export, "keys.pem"))
-	require.NoError(t, err)
+	setup := s.identity("setup", "vault", "--address=https://vault.example.com", "--role=etl", "--audience=vault", "--scope=server", "--format=cli")
+	setup.ExpectExitCode(0)
+	var publicKey string
+	literal := regexp.MustCompile(`"-----BEGIN PUBLIC KEY-----[^"]*"`).FindString(setup.Stdout())
+	require.NoError(t, json.Unmarshal([]byte(literal), &publicKey), setup.Stdout())
 	return func(token, audience string) (jwt.MapClaims, error) {
 		claims := jwt.MapClaims{}
 		_, err := jwt.ParseWithClaims(token, claims, func(*jwt.Token) (any, error) {
-			return jwt.ParseRSAPublicKeyFromPEM(publicKey)
-		}, jwt.WithIssuer(staticIssuer), jwt.WithAudience(audience), jwt.WithExpirationRequired())
+			return jwt.ParseRSAPublicKeyFromPEM([]byte(publicKey))
+		}, jwt.WithIssuer(s.issuer), jwt.WithAudience(audience), jwt.WithExpirationRequired())
 		return claims, err
 	}
 }
@@ -140,9 +145,9 @@ func (f *fakeAWS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // Spec 116 "Runs", "Step Attempts", and "S3 Actions": the process of a step
-// reads a token, and an s3 step trades one, that the keys of `dagu identity
-// export` verify. Each names the step and its run, whether `dagu start` runs the
-// DAG or the scheduler of `start-all` does.
+// reads a token, and an s3 step trades one, that the server's public key
+// verifies. Each names the step and its run, whether `dagu start` runs the DAG or
+// the scheduler of `start-all` does.
 func TestStepsUseTokens(t *testing.T) {
 	t.Parallel()
 
@@ -208,8 +213,8 @@ steps:
 }
 
 // Spec 116 "Runs" and "Secrets": a run on the server's host reads a secret with
-// a token that the keys of `dagu identity export` verify, and that names the
-// run's own DAG and no step.
+// a token that the server's public key verifies, and that names the run's own
+// DAG and no step.
 func TestRunReadsSecret(t *testing.T) {
 	t.Parallel()
 

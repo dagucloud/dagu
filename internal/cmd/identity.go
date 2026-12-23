@@ -4,13 +4,11 @@
 package cmd
 
 import (
-	"encoding/json"
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
-	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -18,33 +16,13 @@ import (
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 )
 
 // identityCommandName names the command group. It stays hidden while workload
 // identity is experimental.
 const identityCommandName = "identity"
 
-const (
-	// identityExportDirMode and identityExportFileMode are those of files to
-	// publish: an export holds public keys only.
-	identityExportDirMode  = 0o755
-	identityExportFileMode = 0o644
-	// identityPEMFile is the export's file for verifiers that take keys
-	// instead of a URL.
-	identityPEMFile = "keys.pem"
-)
-
 var (
-	identityExportIssuerFlag = commandLineFlag{
-		name:  "issuer",
-		usage: "HTTPS URL that the files will be published at. It becomes the server's issuer when none is pinned",
-	}
-	identityExportOutFlag = commandLineFlag{
-		name:  "out",
-		usage: "Directory to write the files to (required)",
-	}
 	identityYesFlag = commandLineFlag{
 		name:      "yes",
 		shorthand: "y",
@@ -68,15 +46,15 @@ var (
 func Identity() *cobra.Command {
 	cmd := identityGroup(&cobra.Command{
 		Use:    identityCommandName,
-		Short:  "Show, export, set up, test, and rotate the server's workload identity",
+		Short:  "Show, set up, test, and rotate the server's workload identity",
 		Hidden: true,
 		Long: `Work with the server's workload identity: the keys that sign the tokens that
 steps trade for cloud credentials, and the issuer that names the server in
-every trust policy.
+every trust policy. Dagu Cloud publishes the public keys at the issuer, so the
+server must be connected to it, for which a free license is enough.
 
 No command prints a token or a private key.`,
-	}, identityShowCommand(), identityExportCommand(), identitySetupCommand(), identityTestCommand(), identityRotateCommand(),
-		identityGroup(&cobra.Command{Use: "issuer", Short: "Change the server's issuer"}, identityIssuerSetCommand()))
+	}, identityShowCommand(), identitySetupCommand(), identityTestCommand(), identityRotateCommand())
 	hideHelp(cmd, identityOn, unknownIdentityCommand)
 	return cmd
 }
@@ -115,8 +93,8 @@ func identityShowCommand() *cobra.Command {
 	return newIdentityCommand(&cobra.Command{
 		Use:   "show",
 		Short: "Show the server's issuer, ID, and published keys",
-		Long: `Show the issuer that the server's tokens name and who publishes its keys
-there, the server ID that every subject holds, and each published key.
+		Long: `Show the issuer that the server's tokens name, the server ID that every
+subject holds, each published key, and whether Dagu Cloud has the keys.
 
 It asks the server, which must be running.`,
 	}, nil, cobra.NoArgs, func(ctx *Context, _ []string) error {
@@ -147,16 +125,8 @@ func callIdentityAPI(ctx *Context, method, path string, body any) (*api.Identity
 }
 
 func printIdentity(ctx *Context, status *api.IdentityStatus, now time.Time) error {
-	issuer := "none"
-	if status.Issuer != nil {
-		pin := "not pinned until the first token"
-		if status.IssuerPinned {
-			pin = "pinned"
-		}
-		issuer = fmt.Sprintf("%s (%s, %s)", *status.Issuer, issuerSourceText(status.IssuerSource), pin)
-	}
 	w := tabwriter.NewWriter(ctx.Command.OutOrStdout(), 0, 2, 2, ' ', 0)
-	_, _ = fmt.Fprintf(w, "Issuer:\t%s\nServer ID:\t%s\n", issuer, status.ServerId)
+	_, _ = fmt.Fprintf(w, "Issuer:\t%s\nServer ID:\t%s\n", cmp.Or(valueOrEmpty(status.Issuer), "none"), status.ServerId)
 	if status.CloudUpload != nil {
 		_, _ = fmt.Fprintf(w, "Dagu Cloud:\t%s\n", cloudUploadText(status.CloudUpload))
 	}
@@ -171,7 +141,7 @@ func printIdentity(ctx *Context, status *api.IdentityStatus, now time.Time) erro
 		// for one that a token can create.
 		_, _ = fmt.Fprint(w, "Keys:\tnone to show while the error lasts\n")
 	default:
-		_, _ = fmt.Fprint(w, "Keys:\tnone yet; the first token or export creates one\n")
+		_, _ = fmt.Fprint(w, "Keys:\tnone yet; the first token creates one\n")
 	}
 	for _, key := range status.Keys {
 		state := string(key.State)
@@ -195,188 +165,6 @@ func cloudUploadText(upload *api.IdentityCloudUpload) string {
 	default:
 		return "does not have the keys yet; the server is sending them"
 	}
-}
-
-func issuerSourceText(source *api.IdentityIssuerSource) string {
-	if source != nil {
-		switch *source {
-		case api.IdentityIssuerSourceCloud:
-			return "published by Dagu Cloud"
-		case api.IdentityIssuerSourceServer:
-			return "published by this server"
-		case api.IdentityIssuerSourceStatic:
-		}
-	}
-	return "a copy that you publish"
-}
-
-func identityExportCommand() *cobra.Command {
-	return newIdentityCommand(&cobra.Command{
-		Use:   "export [--issuer <url>] --out <dir>",
-		Short: "Write the public documents that verifiers read",
-		Long: `Write the public documents of the server's identity to a directory:
-.well-known/openid-configuration and jwks.json, to publish under the issuer's
-URL, and keys.pem, for verifiers that take keys instead of a URL. They hold no
-private key.
-
-It reads the data directory, so the server need not run. It creates the first
-key when there is none. --issuer pins the URL as the server's issuer when none
-is pinned, which every later token then names.`,
-	}, []commandLineFlag{identityExportIssuerFlag, identityExportOutFlag}, cobra.NoArgs, func(ctx *Context, _ []string) error {
-		value, err := ctx.StringParam(identityExportIssuerFlag.name)
-		if err != nil {
-			return err
-		}
-		dir, err := ctx.StringParam(identityExportOutFlag.name)
-		if err != nil {
-			return err
-		}
-		if dir == "" {
-			return withUsageLine(ctx.Command, errors.New("--out is required"))
-		}
-		return exportIdentity(ctx, value, dir)
-	})
-}
-
-// exportIdentity writes the public documents to dir. It pins the issuer that
-// value names, unless value is empty.
-func exportIdentity(ctx *Context, value, dir string) error {
-	server, err := ctx.serverStores.IdentityServer()
-	if err != nil {
-		return err
-	}
-	keyStore := ctx.serverStores.IdentityKeyStore()
-	pinned, err := keyStore.Issuer(ctx)
-	if err != nil {
-		return err
-	}
-	var issuer string
-	if value == "" {
-		issuer, err = server.ChooseIssuer(ctx, pinned)
-	} else {
-		issuer, err = server.IssuerToPin(ctx, value)
-	}
-	if err != nil {
-		return err
-	}
-	if pinned != "" && pinned != issuer {
-		return issuerPinnedError(pinned)
-	}
-
-	now := time.Now()
-	keys, err := identity.EnsureKeys(ctx, keyStore, now)
-	if err != nil {
-		return err
-	}
-	if err := writeIdentityDocuments(dir, issuer, keys, now); err != nil {
-		return err
-	}
-	if value != "" {
-		// The pin comes last, so an export that fails moves nothing.
-		if pinned, err = keyStore.PinIssuer(ctx, issuer); err != nil {
-			return err
-		}
-		if pinned != issuer {
-			return issuerPinnedError(pinned)
-		}
-	}
-
-	out := ctx.Command.OutOrStdout()
-	_, _ = fmt.Fprintf(out, "Wrote the public documents of the issuer %s to %s.\n", issuer, dir)
-	if pinned == "" {
-		_, _ = fmt.Fprintln(out, "The issuer is not pinned yet: a license or public_url can still change it before the first token.")
-	}
-	if server.IssuerSource(issuer) == identity.IssuerStatic {
-		_, _ = fmt.Fprintf(out, "Publish %s and %s under that URL, and again after each key rotation.\n",
-			strings.TrimPrefix(identity.DiscoveryPath, "/"), strings.TrimPrefix(identity.JWKSPath, "/"))
-	}
-	return nil
-}
-
-func issuerPinnedError(pinned string) error {
-	return fmt.Errorf("the server's issuer is pinned to %s; to change it, run 'dagu identity issuer set'", pinned)
-}
-
-func writeIdentityDocuments(dir, issuer string, keys identity.KeySet, now time.Time) error {
-	jwks, err := json.MarshalIndent(keys.JWKS(now), "", "  ")
-	if err != nil {
-		return err
-	}
-	discovery, err := json.MarshalIndent(identity.NewDiscovery(issuer), "", "  ")
-	if err != nil {
-		return err
-	}
-	blocks, err := keys.PublicKeyPEMs(now)
-	if err != nil {
-		return err
-	}
-	for _, file := range []struct {
-		name string
-		data []byte
-	}{
-		{identity.JWKSPath, append(jwks, '\n')},
-		{identityPEMFile, []byte(strings.Join(blocks, ""))},
-		{identity.DiscoveryPath, append(discovery, '\n')},
-	} {
-		path := filepath.Join(dir, filepath.FromSlash(file.name))
-		if err := fileutil.MkdirAll(filepath.Dir(path), identityExportDirMode); err != nil {
-			return err
-		}
-		if err := fileutil.WriteFileAtomic(path, file.data, identityExportFileMode); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func identityIssuerSetCommand() *cobra.Command {
-	return newIdentityCommand(&cobra.Command{
-		Use:   "set <cloud|server|url>",
-		Short: "Change the issuer that the server's tokens name",
-		Long: `Change the issuer that the server is pinned to: cloud for Dagu Cloud, server
-for the server's own public_url, or the HTTPS URL of a copy that
-'dagu identity export' writes.
-
-With cloud, the command also sends the server's public keys to Dagu Cloud.
-
-Every trust policy names the issuer, so each one stops accepting the server's
-tokens until it names the new one. The command says so and asks first. --yes
-changes it without asking, and is needed without a terminal.`,
-	}, []commandLineFlag{identityYesFlag}, cobra.ExactArgs(1), func(ctx *Context, args []string) error {
-		server, err := ctx.serverStores.IdentityServer()
-		if err != nil {
-			return err
-		}
-		issuer, err := server.IssuerToPin(ctx, args[0])
-		if err != nil {
-			return err
-		}
-		keyStore := ctx.serverStores.IdentityKeyStore()
-		// Without a pin, no trust names an issuer of the server yet.
-		pinned, err := keyStore.PinIssuer(ctx, issuer)
-		if err != nil {
-			return err
-		}
-		if pinned != issuer {
-			confirmed, err := confirmIdentityChange(ctx, fmt.Sprintf(
-				"This changes the server's issuer from %s to %s. Every trust that names the old issuer stops accepting this server's tokens: "+
-					"IAM OIDC providers and roles in AWS, workload identity providers in Google Cloud, federated credentials in Entra ID, "+
-					"JWT auth roles in Vault, and any other verifier. Steps with an identity fail until each names the new issuer.", pinned, issuer))
-			if err != nil || !confirmed {
-				return err
-			}
-			if err := keyStore.ReplaceIssuer(ctx, issuer); err != nil {
-				return err
-			}
-		}
-		out := ctx.Command.OutOrStdout()
-		_, _ = fmt.Fprintf(out, "The server's issuer is %s. New tokens name it from now on.\n", issuer)
-		if server.IssuerSource(issuer) == identity.IssuerStatic {
-			_, _ = fmt.Fprintln(out, "Write its documents with 'dagu identity export --out <dir>', and publish them under that URL.")
-		}
-		uploadIdentityKeys(ctx)
-		return nil
-	})
 }
 
 // confirmIdentityChange prints warning and asks whether to go on. It asks
@@ -408,11 +196,10 @@ func identityRotateCommand() *cobra.Command {
 		Use:   "rotate [--activate [--now]]",
 		Short: "Rotate the keys that sign the server's tokens",
 		Long: `Rotate the server's keys in two steps. Without a flag, a next key is added. It
-is published at once and does not sign yet. With --activate, that key signs from
-now on, and the key it replaces stays published for 20 minutes. --activate is
-refused until the next key was published for one hour, so that verifiers that
-cache the keys know it. When Dagu Cloud is the issuer, the hour starts once it
-has the key.
+is sent to Dagu Cloud at once and does not sign yet. With --activate, that key
+signs from now on, and the key it replaces stays published for 20 minutes.
+--activate is refused until Dagu Cloud has had the next key for one hour, so that
+verifiers that cache the keys know it.
 
 For a key that leaked, --activate --now replaces every key with a new one at
 once. Tokens already signed stop verifying, and a running step that uses one
@@ -469,13 +256,8 @@ func printRotation(ctx *Context, status *api.IdentityStatus, activate, now bool)
 	if activate && !now {
 		return nil
 	}
-	todo := "Run 'dagu identity export --out <dir>', and give keys.pem or jwks.json to each verifier that holds uploaded keys."
-	if status.CloudUpload != nil {
-		todo += " The server sends the keys to Dagu Cloud itself; 'dagu identity show' says whether it has them."
-	}
-	if valueOrEmpty(status.IssuerSource) == api.IdentityIssuerSourceStatic {
-		todo += " Publish the documents at " + valueOrEmpty(status.Issuer) + "."
-	}
-	_, err := fmt.Fprintln(out, todo)
+	_, err := fmt.Fprintln(out, "Google Cloud and Vault hold the keys themselves: for each identity there, apply what "+
+		"'dagu identity setup --provider-exists' prints. The server sends the keys to Dagu Cloud itself; "+
+		"'dagu identity show' says whether it has them.")
 	return err
 }

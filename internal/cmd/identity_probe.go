@@ -40,11 +40,11 @@ With the scope dag, the token's sub names the test and no DAG, so a provider
 that trusts one DAG refuses it. The trust is then shown for the sub of a DAG,
 with <path> in place of the DAG's path.
 
-It uses the key and the issuer in the data directory, so the server need not
-run, and the trade starts from this host. As a run does, the first token creates
-the key and pins the issuer. When Dagu Cloud is the issuer, it gets the key
-first. 'dagu connection test' tests the settings of an identity connection from
-the server's host.
+It uses the key in the data directory, so the server need not run, but it must
+be connected to Dagu Cloud. The trade starts from this host. As a run does, the
+first token creates the key, and Dagu Cloud gets it first.
+'dagu connection test' tests the settings of an identity connection from the
+server's host.
 
 The command prints neither the token nor a credential, and fails when the
 provider refuses the token. A Vault token is revoked at once.`,

@@ -137,8 +137,11 @@ type Actor struct {
 
 // Result is the outcome of an action that applied.
 type Result struct {
-	// Resumed reports that the DAG-run was resumed.
+	// Resumed reports that the DAG-run was resumed, or resumes once a worker
+	// can take it.
 	Resumed bool
+	// WorkerWait tells why no worker can take the DAG-run yet, or is nil.
+	WorkerWait *ir.DAGRunCondition
 }
 
 // Conversation is the state and the messages of a chat step.
@@ -151,6 +154,8 @@ type Conversation struct {
 	Ended bool
 	// Messages are the messages of the turns that ran, as stored: masked.
 	Messages []ir.LLMMessage
+	// WorkerWait tells why no worker can take the DAG-run yet, or is nil.
+	WorkerWait *ir.DAGRunCondition
 }
 
 // action is a person's action on a waiting chat step.
@@ -239,6 +244,8 @@ func (s *Service) Conversation(ctx context.Context, target Target) (*Conversatio
 		Waiting:  dagrun.ChatWaiting(node),
 		Ended:    node.Chat.Ended(),
 		Messages: messages,
+
+		WorkerWait: status.WorkerWait(),
 	}, nil
 }
 
@@ -311,7 +318,24 @@ func (s *Service) apply(ctx context.Context, target Target, act action) (Result,
 		)
 	}
 	s.audit(ctx, target, act, resumed)
-	return Result{Resumed: resumed}, nil
+	result := Result{Resumed: resumed}
+	if resumed {
+		result.WorkerWait = s.workerWait(ctx, target)
+	}
+	return result, nil
+}
+
+// workerWait tells why no worker can take the resumed DAG-run of target yet.
+func (s *Service) workerWait(ctx context.Context, target Target) *ir.DAGRunCondition {
+	attempt, _, err := s.findAttempt(ctx, target)
+	if err != nil {
+		return nil
+	}
+	status, err := attempt.ReadStatus(ctx)
+	if err != nil {
+		return nil
+	}
+	return status.WorkerWait()
 }
 
 // loadWaitingRun reads the settled status of the DAG-run of target and checks

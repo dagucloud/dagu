@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/stretchr/testify/assert"
@@ -220,33 +222,127 @@ func TestSettleSubRunWaitsForWorker(t *testing.T) {
 	assert.Empty(t, f.watches())
 }
 
-// While no worker is up for a sub-run on a worker of its own, its root does not
-// run again, which would only tell anew that it waits, and neither run gets a
-// new attempt. Both resume once a worker is up.
-func TestSettleSubRunBeforeItsWorker(t *testing.T) {
-	f := newResumeFixture(t)
-	heartbeats := store.NewWorkerHeartbeatStore(file.NewCollection(t.TempDir()))
-	f.watcher.workers = &queuedomain.Workers{Heartbeats: heartbeats, StaleAfter: time.Minute}
-	f.childSelector = map[string]string{"gpu": "true"}
-	f.watchSubRun(ir.Waiting, ir.Waiting, ir.NodeNotStarted, false)
-	root, child := f.status(watchedRoot, ir.DAGRunRef{}), f.status(watchedChild, watchedRoot)
-
-	for range 2 * maxResumeFailures {
-		f.settle(time.Now().Add(time.Hour))
+// While no worker is up for a sub-run, both runs wait and tell so, and a pass
+// looks up no run. They resume once a worker is up that takes the root, or the
+// sub-run when it runs on a worker of its own. A sub-run of a repeating step
+// resumes without its root, which then tells nothing. A rejected sub-run has
+// ended, and only its root waits.
+func TestParkedSubRunResumesOnWorker(t *testing.T) {
+	for name, place := range map[string]func(*resumeFixture){
+		"Root":             func(*resumeFixture) {},
+		"SubRun":           func(f *resumeFixture) { f.dispatchedAlone = true },
+		"SubRunOfRepeated": func(f *resumeFixture) { f.repeats = true },
+		"RejectedSubRun":   func(f *resumeFixture) { f.rejected = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newResumeFixture(t)
+			place(f)
+			testParkedSubRunResumes(t, f)
+		})
 	}
-	require.Zero(t, f.dispatcher.callCount.Load())
-	require.Equal(t, root, f.status(watchedRoot, ir.DAGRunRef{}))
-	require.Equal(t, child, f.status(watchedChild, watchedRoot))
-	require.Len(t, f.watches(), 1)
+}
 
-	require.NoError(t, heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
-		WorkerID: "gpu-1", Labels: f.childSelector, LastHeartbeatAt: time.Now().UnixMilli(),
-	}))
-	f.settle(time.Now().Add(time.Hour))
-	f.settle(time.Now().Add(2 * time.Hour))
+func testParkedSubRunResumes(t *testing.T, f *resumeFixture) {
+	t.Helper()
+	store := f.parkSubRun()
+
+	lookups := store.lookups.Load()
+	for i := range 5 {
+		f.settle(time.Now().Add(time.Duration(i+1) * time.Hour))
+		f.watcher.checkWorkers(f.ctx)
+		f.watcher.settling.Wait()
+	}
+	assert.Equal(t, lookups, store.lookups.Load())
+	assert.Zero(t, f.dispatcher.callCount.Load(), "a run that no worker can take takes no slot")
+
+	f.heartbeat("cpu-2", map[string]string{"gpu": "false"})
+	f.watcher.checkWorkers(f.ctx)
+	f.watcher.settling.Wait()
+	assert.Zero(t, f.dispatcher.callCount.Load())
+	require.True(t, f.watcher.waitsForWorker())
+
+	f.heartbeat("gpu-1", map[string]string{"gpu": "true"})
+	f.watcher.checkWorkers(f.ctx)
+	f.watcher.settling.Wait()
 	assert.EqualValues(t, 1, f.dispatcher.callCount.Load())
-	assert.Equal(t, watchedRoot.ID, f.dispatcher.LastRequest().Task.DAGRunID)
 	assert.Empty(t, f.watches())
+	resumed, root := watchedRoot, ir.DAGRunRef{}
+	if f.repeats {
+		resumed, root = watchedChild, watchedRoot
+	}
+	assert.Equal(t, resumed.ID, f.dispatcher.LastRequest().Task.DAGRunID)
+	status := f.status(resumed, root)
+	assert.Equal(t, ir.Queued, status.Status)
+	assert.Nil(t, status.WorkerWait())
+}
+
+// The signal that a resume waits for a worker follows its parking, so that the
+// watcher which it wakes finds the resume.
+func TestParkedSubRunSignals(t *testing.T) {
+	f := newResumeFixture(t)
+	f.parkSubRun()
+	<-f.watcher.changed
+
+	f.watcher.mu.Lock()
+	for _, state := range f.watcher.states {
+		f.watcher.start(f.ctx, state.parked.watch, state)
+	}
+	select {
+	case <-f.watcher.changed:
+		t.Error("signalled before the resume was parked")
+	case <-time.After(200 * time.Millisecond):
+	}
+	f.watcher.mu.Unlock()
+	f.watcher.settling.Wait()
+
+	assert.True(t, f.watcher.waitsForWorker())
+	assert.Len(t, f.watcher.changed, 1)
+}
+
+// The runs of a resume that needs two workers name the one that is missing now.
+func TestParkedSubRunNamesMissingWorker(t *testing.T) {
+	f := newResumeFixture(t)
+	f.dispatchedAlone, f.rootSelector = true, map[string]string{"disk": "large"}
+	f.parkSubRun()
+
+	f.heartbeat("disk-1", f.rootSelector)
+	f.watcher.checkWorkers(f.ctx)
+	f.watcher.settling.Wait()
+
+	require.True(t, f.watcher.waitsForWorker())
+	assert.Zero(t, f.dispatcher.callCount.Load())
+	assert.Equal(t, f.selector, f.status(watchedRoot, ir.DAGRunRef{}).WorkerWait().WorkerSelector)
+	assert.Equal(t, f.selector, f.status(watchedChild, watchedRoot).WorkerWait().WorkerSelector)
+}
+
+// A run that was stopped or deleted while it waits for a worker is not tried
+// again, whichever run of the resume that is.
+func TestParkedSubRunEnds(t *testing.T) {
+	stop := func(f *resumeFixture, ref, root ir.DAGRunRef) {
+		status := f.status(ref, root)
+		dagrun.AbortWaiting(status, time.Now().UTC().Format(time.RFC3339))
+		f.write(f.attempt(ref, root), status)
+	}
+	for name, end := range map[string]func(*resumeFixture){
+		"RootStopped":   func(f *resumeFixture) { stop(f, watchedRoot, ir.DAGRunRef{}) },
+		"SubRunStopped": func(f *resumeFixture) { stop(f, watchedChild, watchedRoot) },
+		"Deleted": func(f *resumeFixture) {
+			require.NoError(f.t, f.dagRunRepository.RemoveDAGRun(f.ctx, watchedRoot, persis.DAGRunRemoveOptions{}))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newResumeFixture(t)
+			f.parkSubRun()
+
+			end(f)
+			f.settle(time.Now().Add(time.Hour))
+
+			assert.Empty(t, f.watches())
+			f.settle(time.Now().Add(2 * time.Hour))
+			assert.False(t, f.watcher.waitsForWorker())
+			assert.Zero(t, f.dispatcher.callCount.Load())
+		})
+	}
 }
 
 // A sub-run does not resume once its root was stopped or finished. One that
@@ -334,9 +430,17 @@ type resumeFixture struct {
 	*queueFixture
 	dispatcher *mockDispatcher
 	watcher    *resumeWatcher
-	// childSelector, when set, is the worker selector of a sub-run that ran on
-	// a worker of its own.
-	childSelector map[string]string
+	heartbeats dispatch.WorkerHeartbeatStore
+	// selector is the worker selector of the runs that writeRun records.
+	selector map[string]string
+	// dispatchedAlone puts the sub-runs on a worker of their own. Any worker
+	// takes their root then, unless it has rootSelector.
+	dispatchedAlone bool
+	rootSelector    map[string]string
+	// repeats makes the step that calls the sub-runs a repeating one.
+	repeats bool
+	// rejected makes the action on the sub-run a rejection, which ended it.
+	rejected bool
 }
 
 func newResumeFixture(t *testing.T) *resumeFixture {
@@ -362,8 +466,10 @@ func newResumeFixture(t *testing.T) *resumeFixture {
 func (f *resumeFixture) writeRun(ref, root ir.DAGRunRef, runStatus ir.Status, nodes ...*ir.Node) *ir.DAGRunStatus {
 	f.t.Helper()
 	dag := &ir.DAG{Name: ref.Name}
-	if !root.Zero() {
-		dag.WorkerSelector = f.childSelector
+	if root.Zero() && f.dispatchedAlone {
+		dag.WorkerSelector = f.rootSelector
+	} else {
+		dag.WorkerSelector = f.selector
 	}
 	for _, node := range nodes {
 		dag.Steps = append(dag.Steps, node.Step)
@@ -376,7 +482,7 @@ func (f *resumeFixture) writeRun(ref, root ir.DAGRunRef, runStatus ir.Status, no
 	}
 	if !root.Zero() {
 		status.Root, status.Parent = root, root
-		if f.childSelector != nil {
+		if f.dispatchedAlone {
 			status.ClaimKey = "child-claim"
 		}
 	}
@@ -417,12 +523,83 @@ func (f *resumeFixture) attempt(ref, root ir.DAGRunRef) dagrun.Attempt {
 // status gate, and a due watch of that sub-run.
 func (f *resumeFixture) watchSubRun(root, child ir.Status, gate ir.NodeStatus, whenReady bool) {
 	f.t.Helper()
+	call := ir.Step{Name: "call", SubDAG: &ir.SubDAG{Name: watchedChild.Name}}
+	if f.repeats {
+		call.RepeatPolicy.RepeatMode = ir.RepeatModeWhile
+	}
 	f.writeRun(watchedRoot, ir.DAGRunRef{}, root, &ir.Node{
-		Step: ir.Step{Name: "call", SubDAG: &ir.SubDAG{Name: watchedChild.Name}}, Status: ir.NodeWaiting,
+		Step: call, Status: ir.NodeWaiting,
 		SubRuns: []ir.SubDAGRun{{DAGRunID: watchedChild.ID, DAGName: watchedChild.Name}},
 	})
 	status := f.writeRun(watchedChild, watchedRoot, child, &ir.Node{Step: ir.Step{Name: "gate"}, Status: gate})
 	f.watch(watchedChild, dagrun.ResumeWatch{AttemptID: status.AttemptID, Step: "gate", Root: watchedRoot, WhenReady: whenReady})
+}
+
+// parkSubRun settles the watch of a sub-run while no gpu worker is up, which
+// the run that resumes needs. It returns the store that counts the lookups of
+// runs.
+func (f *resumeFixture) parkSubRun() *lookupStore {
+	f.t.Helper()
+	runs := &lookupStore{DAGRunStore: filedagrun.NewStore(f.t.TempDir())}
+	f.dagRunRepository = persis.NewDAGRunRepository(runs, nil, persis.DAGRunRepositoryOptions{ResumeWatches: f.dagRunRepository.ResumeWatches()})
+	f.watcher.repository = f.dagRunRepository
+	f.heartbeats = store.NewWorkerHeartbeatStore(file.NewCollection(f.t.TempDir()))
+	f.watcher.workers = &queuedomain.Workers{Heartbeats: f.heartbeats}
+	f.watcher.changed = make(chan struct{}, 1)
+	f.heartbeat("cpu-1", map[string]string{"gpu": "false"})
+	f.selector = map[string]string{"gpu": "true"}
+	if f.rejected {
+		f.watchSubRun(ir.Waiting, ir.Rejected, ir.NodeRejected, true)
+	} else {
+		f.watchSubRun(ir.Waiting, ir.Waiting, ir.NodeNotStarted, false)
+	}
+
+	f.settle(time.Now())
+
+	require.True(f.t, f.watcher.waitsForWorker())
+	missing := f.selector
+	if f.rootSelector != nil {
+		missing = f.rootSelector
+	}
+	for ref, root := range map[ir.DAGRunRef]ir.DAGRunRef{watchedRoot: {}, watchedChild: watchedRoot} {
+		status := f.status(ref, root)
+		if f.rejected && !root.Zero() {
+			require.Equal(f.t, ir.Rejected, status.Status)
+			continue
+		}
+		require.Equal(f.t, ir.Waiting, status.Status)
+		if f.repeats && root.Zero() {
+			require.Nil(f.t, status.WorkerWait())
+			continue
+		}
+		require.NotNil(f.t, status.WorkerWait())
+		require.Equal(f.t, missing, status.WorkerWait().WorkerSelector)
+	}
+	return runs
+}
+
+// heartbeat reports a worker that is up.
+func (f *resumeFixture) heartbeat(workerID string, labels map[string]string) {
+	f.t.Helper()
+	require.NoError(f.t, f.heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
+		WorkerID: workerID, Labels: labels, LastHeartbeatAt: time.Now().UnixMilli(),
+	}))
+}
+
+// lookupStore counts the lookups of runs.
+type lookupStore struct {
+	persis.DAGRunStore
+	lookups atomic.Int32
+}
+
+func (s *lookupStore) FindAttempt(ctx context.Context, ref ir.DAGRunRef) (dagrun.Attempt, error) {
+	s.lookups.Add(1)
+	return s.DAGRunStore.FindAttempt(ctx, ref)
+}
+
+func (s *lookupStore) FindSubAttempt(ctx context.Context, ref ir.DAGRunRef, subDAGRunID string) (dagrun.Attempt, error) {
+	s.lookups.Add(1)
+	return s.DAGRunStore.FindSubAttempt(ctx, ref, subDAGRunID)
 }
 
 // watch places a watch of ref that is due.

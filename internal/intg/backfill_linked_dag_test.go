@@ -24,7 +24,6 @@ import (
 func TestBackfillOfLinkedDAG(t *testing.T) {
 	server := test.SetupServer(t, test.WithCaptureLoggingOutput(), test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.WorkloadIdentityEnabled = true
-		cfg.Identity.PublicURL = "https://dagu.example.com/ops"
 	}))
 	dags := server.Config.Paths.DAGsDir
 	entry := filepath.Join(dags, "etl.yaml")

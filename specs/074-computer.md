@@ -63,8 +63,19 @@ duration such as `30s`; the default is five minutes.
 ### Where steps run
 
 A computer step operates the primary display of the desktop session the Dagu
-process runs in, on macOS or Windows. On other systems the step fails with
-`desktop automation is supported on macOS and Windows only`.
+process runs in, on macOS, Windows, or Linux. On other systems the step fails
+with `desktop automation is supported on macOS, Windows, and Linux only`.
+
+On Linux the desktop is the X display `DISPLAY` names. It may be a virtual
+one, such as Xvfb provides, so one host can hold many desktops, each with a
+Dagu worker of its own. A window manager must run on it, or the step fails with
+the problem `no_window_manager`. A Wayland session, whose X display shows only
+part of it, is refused as `unsupported`. Elements are read over AT-SPI, which
+needs `at-spi2-core` and one D-Bus session shared by Dagu and the
+applications. A field with no name of its own, and every combo box, takes the
+name of its label. Elements are acted on with the pointer and the keyboard, so
+under `input: direct` only setting the text of a GTK field leaves them alone.
+A window's application is its window class.
 
 The process must run in a logged-in user session: on Windows not as a service
 in session 0, with the screen unlocked, and, in a Remote Desktop or child
@@ -100,13 +111,14 @@ Accessibility prompts for the permissions that are missing. With
 `--format json` it prints one object with `os`, `width`, `height`, `ready`, and
 `problems`, each problem with a `message` and one of these `code`s:
 `unsupported`, `load_failed`, `no_session`, `other_session`, `no_display`,
-`screen_locked`, `screen_recording`, `accessibility`, `service_session`, or
-`session_disconnected`. `width` and `height` are 0 when the display size is
+`screen_locked`, `screen_recording`, `accessibility`, `service_session`,
+`session_disconnected`, or `no_window_manager`. `width` and `height` are 0 when the display size is
 unknown.
 
 Computer DAGs are routed to such hosts with a DAG-level `worker_selector`.
 
-One computer step at a time holds a user's desktop, across every Dagu
+One computer step at a time holds a user's desktop, which on Linux is one X
+display, across every Dagu
 process that user runs on the host, whatever their data directories, and
 only a step that holds it sends pointer or key input or moves a window or
 the focus. An operation holds the desktop from the look at the screen its
@@ -219,7 +231,7 @@ and earlier `ask` answers, which validation checks as it does for an
 `act`; a selector's `id` and `app` are identifiers and stay as written. An
 exact check never reaches the model, so the secret check does not apply to
 it, and its values are masked in the timeline as typed values are. Exact
-checks need macOS or 64-bit Windows; elsewhere the step fails at the first
+checks need macOS, 64-bit Windows, or Linux; elsewhere the step fails at the first
 one.
 
 ### Model
@@ -713,12 +725,12 @@ the model read it.
 A recording lives on the device that learned it. To run a step on every
 device of a system with no first-time learning, an act takes `recorded` and
 an extract takes `fields`, written into the step and keyed by system
-(`windows` or `macos`). A device whose system matches runs them ahead of its
-own recording; a block for another system is ignored. The system is the
-host's: Windows runs the `windows` block, macOS the `macos` block. A host
-that cannot read elements, such as a Windows host that cannot open UI
-Automation, misses a pin rather than failing, and `on_miss` hands the act to
-the model while `never` reports the miss.
+(`windows`, `macos`, or `linux`). A device whose system matches runs them
+ahead of its own recording; a block for another system is ignored. The system
+is the host's: Windows runs the `windows` block, macOS the `macos` block, and
+Linux the `linux` block. A host that cannot read elements, such as a Windows
+host that cannot open UI Automation, misses a pin rather than failing, and
+`on_miss` hands the act to the model while `never` reports the miss.
 
 `recorded` is a list of steps, each exactly one of: `click`, `double_click`,
 `right_click` (a selector); `type` (`{into, text}`, where `text` keeps its

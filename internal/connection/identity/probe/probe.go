@@ -76,8 +76,7 @@ type Result struct {
 // Test mints a token for the identity that req names and trades it once. A
 // provider that refuses the token is no error but a Result with a Failure. An
 // error says why the server cannot mint, as identity.Minter.Mint does. The
-// first token of a server creates its key and pins its issuer, as that of a run
-// does.
+// first token of a server creates its key, as that of a run does.
 func (p Prober) Test(ctx context.Context, req Request) (*Result, error) {
 	// A test is no DAG, so its token never has the sub of one.
 	dag := identity.DAGRef{Source: identity.DAGSourceTest, Path: req.Name}

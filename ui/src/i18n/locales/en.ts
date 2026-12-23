@@ -568,6 +568,7 @@ export const baseEnglish = {
   'DAGRun is queued for execution': 'DAGRun is queued for execution',
   'Execution was aborted': 'Execution was aborted',
   'Waiting for manual action': 'Waiting for manual action',
+  'Waiting for a worker': 'Waiting for a worker',
   'Execution was rejected': 'Execution was rejected',
   Workflow: 'Workflow',
   DAGs: 'DAGs',
@@ -3276,6 +3277,9 @@ export const baseEnglish = {
   'Answer the question': 'Answer the question',
   'Or ask for a change': 'Or ask for a change',
   'Working on the reply': 'Working on the reply',
+  'Message saved. Waits for a worker': 'Message saved. Waits for a worker',
+  'Message saved. Waits for a worker with {selector}':
+    'Message saved. Waits for a worker with {selector}',
   'Step prompt': 'Step prompt',
   'System prompt': 'System prompt',
   'Tool result': 'Tool result',

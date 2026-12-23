@@ -121,7 +121,10 @@ func newServer(
 		ResourceService:      rs,
 		Stores:               stores,
 		NamespaceStores:      namespaces,
-	}, append(opts, frontend.WithAPIOption(apiv1.WithCloudIdentity(uploader)))...)
+	}, append(opts,
+		frontend.WithAPIOption(apiv1.WithCloudIdentity(uploader)),
+		frontend.WithAPIOption(apiv1.WithWorkerCertificateStore(ctx.workerCertificateStore())),
+	)...)
 	if err != nil {
 		return nil, nil, err
 	}

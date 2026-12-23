@@ -16,7 +16,7 @@ import (
 var ErrNoElements = errors.New("the application exposes no accessible elements")
 
 // ErrElementsUnsupported reports a system that cannot read elements.
-var ErrElementsUnsupported = errors.New("accessible elements are supported on macOS and 64-bit Windows only")
+var ErrElementsUnsupported = errors.New("accessible elements are supported on macOS, 64-bit Windows, and Linux only")
 
 // ErrNoWindow reports that no application window is in front, as for a
 // moment between one window closing and the next one opening.

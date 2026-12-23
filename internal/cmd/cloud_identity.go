@@ -74,28 +74,3 @@ func uploadIdentityKeysForRun(ctx *Context) error {
 	}
 	return nil
 }
-
-// uploadIdentityKeys sends the server's identity keys to Dagu Cloud when that is
-// the pinned issuer, and prints how it went. The change that the command made
-// stands either way.
-func uploadIdentityKeys(ctx *Context) {
-	uploader, err := newCommandIdentityUploader(ctx)
-	if err != nil {
-		logger.Error(ctx, "Dagu Cloud was not sent the server's keys", tag.Error(err))
-		return
-	}
-	if uploader != nil {
-		printIdentityUpload(ctx, uploader)
-	}
-}
-
-func printIdentityUpload(ctx *Context, uploader *cloudidentity.Uploader) {
-	err := uploader.Upload(ctx)
-	switch {
-	case err != nil:
-		_, _ = fmt.Fprintf(ctx.Command.ErrOrStderr(), "Dagu Cloud does not have the server's keys, so clouds refuse its tokens: %v\n"+
-			"The server sends the keys when it starts.\n", err)
-	case uploader.Status(ctx).Hosted:
-		_, _ = fmt.Fprintln(ctx.Command.OutOrStdout(), "Dagu Cloud has the server's keys.")
-	}
-}

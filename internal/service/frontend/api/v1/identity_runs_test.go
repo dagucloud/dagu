@@ -26,10 +26,11 @@ import (
 
 // A spec in a request never gets the subject of the DAG file whose name it
 // takes, whether it is started, tried as a draft of the file, run in part, or
-// an edit of a run of the file.
+// an edit of a run of the file. The subject follows from what the run recorded.
+// The runs fail, since their process does not trust the license of the test.
 func TestIdentityOfRequestedSpec(t *testing.T) {
 	t.Parallel()
-	server := test.SetupServer(t, test.WithConfigMutator(withIdentity))
+	server := test.SetupServer(t, test.WithConfigMutator(withIdentity(t)))
 	const (
 		name     = "deploy-prod"
 		spec     = "steps:\n  - {id: call, run: echo ok, identity: {oidc: inventory}}\n  - {id: rest, run: echo ok}\n"
@@ -39,7 +40,7 @@ func TestIdentityOfRequestedSpec(t *testing.T) {
 	signer := file.NewServerStores(server.Config).IdentitySigner(server.DAGRunRepository)
 	subject := func(runID string) string {
 		waitForStoredDAGRunStatus(t, server, name, runID, 20*time.Second, func(status *ir.DAGRunStatus) bool {
-			return status.Status == ir.Succeeded
+			return status.Status == ir.Failed
 		})
 		attempt, dag := test.WaitForAttemptSnapshotWithDAG(t, server, name, runID)
 		token, err := signer.Source(identity.Run{DAG: dag, ID: runID, AttemptID: attempt.ID()}).
@@ -76,7 +77,7 @@ func TestIdentityOfRequestedSpec(t *testing.T) {
 // that the record is of, which the text in the record does not tell.
 func TestIdentityOfRescheduledRun(t *testing.T) {
 	t.Parallel()
-	server := test.SetupServer(t, test.WithConfigMutator(withIdentity))
+	server := test.SetupServer(t, test.WithConfigMutator(withIdentity(t)))
 	server.CreateDAGFile(t, server.Config.Paths.DAGsDir, "daily", []byte(`
 labels: {workspace: ops}
 steps:
@@ -126,7 +127,7 @@ steps:
 func TestIdentityOfMovedLink(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
-		withIdentity(cfg)
+		withIdentity(t)(cfg)
 		cfg.DAGDiscovery.Symlinks = true
 	}))
 	outside := t.TempDir()
@@ -143,8 +144,9 @@ func TestIdentityOfMovedLink(t *testing.T) {
 	}
 	server.Client().Post("/api/v1/dags/linked/start", api.ExecuteDAGJSONRequestBody{DagRunId: new("started")}).
 		ExpectStatus(http.StatusOK).Send(t)
+	// The process of the run does not trust the license of the test.
 	waitForStoredDAGRunStatus(t, server, "linked", "started", 20*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Succeeded
+		return status.Status == ir.Failed
 	})
 
 	signer := file.NewServerStores(server.Config).IdentitySigner(server.DAGRunRepository)
@@ -192,15 +194,16 @@ func TestIdentityOfLinkedFile(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Join(mount, "..data-"+version), 0o750))
 		link("..data-"+version, filepath.Join(mount, "..data"))
 		for name, spec := range map[string]string{
-			"etl.yaml":   call + "  - {id: child, action: dag.run, with: {dag: child}}\n",
-			"child.yaml": call,
+			"etl.yaml":    call,
+			"parent.yaml": "steps:\n  - {id: child, action: dag.run, with: {dag: child}}\n",
+			"child.yaml":  call,
 		} {
 			require.NoError(t, os.WriteFile(filepath.Join(mount, "..data", name), []byte(spec), 0o600))
 			link(filepath.Join("..data", name), filepath.Join(mount, name))
 		}
 	}
 	link("v1", dags)
-	server := test.SetupServer(t, test.WithConfigMutator(withIdentity), test.WithDAGsDir(dags))
+	server := test.SetupServer(t, test.WithConfigMutator(withIdentity(t)), test.WithDAGsDir(dags))
 
 	signer := file.NewServerStores(server.Config).IdentitySigner(server.DAGRunRepository)
 	subject := func(attempt dagrun.Attempt, root ir.DAGRunRef, runID string) string {
@@ -226,13 +229,19 @@ func TestIdentityOfLinkedFile(t *testing.T) {
 		check(runID)
 	}
 
-	server.Client().Post("/api/v1/dags/etl/start", api.ExecuteDAGJSONRequestBody{DagRunId: new("started")}).
-		ExpectStatus(http.StatusOK).Send(t)
-	status := waitForStoredDAGRunStatus(t, server, "etl", "started", 20*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Succeeded
-	})
-	started, childID := ir.NewDAGRunRef("etl", "started"), status.Nodes[1].SubRuns[0].DAGRunID
-	child, err := server.DAGRunRepository.FindSubAttempt(t.Context(), started, childID)
+	// The subject follows from what a run recorded. The runs with an identity
+	// fail, since their process does not trust the license of the test.
+	start := func(name string) *ir.DAGRunStatus {
+		t.Helper()
+		server.Client().Post("/api/v1/dags/"+name+"/start", api.ExecuteDAGJSONRequestBody{DagRunId: new("started")}).
+			ExpectStatus(http.StatusOK).Send(t)
+		return waitForStoredDAGRunStatus(t, server, name, "started", 20*time.Second, func(status *ir.DAGRunStatus) bool {
+			return status.Status == ir.Failed
+		})
+	}
+	start("etl")
+	parent, childID := ir.NewDAGRunRef("parent", "started"), start("parent").Nodes[0].SubRuns[0].DAGRunID
+	child, err := server.DAGRunRepository.FindSubAttempt(t.Context(), parent, childID)
 	require.NoError(t, err)
 	server.Client().Post("/api/v1/dags/etl/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{DagRunId: new("queued")}).
 		ExpectStatus(http.StatusOK).Send(t)
@@ -242,7 +251,7 @@ func TestIdentityOfLinkedFile(t *testing.T) {
 		link(target, dags)
 		check("started")
 		check("queued")
-		assert.Equal(t, "dag:child", subject(child, started, childID), target)
+		assert.Equal(t, "dag:child", subject(child, parent, childID), target)
 		reschedule("stored-"+target, false)
 		reschedule("current-"+target, true)
 	}

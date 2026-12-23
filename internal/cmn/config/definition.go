@@ -107,7 +107,6 @@ type Definition struct {
 	Tunnel     *TunnelDef     `mapstructure:"tunnel"`
 	License    *LicenseDef    `mapstructure:"license"`
 	Cloud      *CloudDef      `mapstructure:"cloud"`
-	Identity   *IdentityDef   `mapstructure:"identity"`
 	// Conversations configures the agent conversations of chat steps.
 	Conversations *ConversationsDef `mapstructure:"conversations"`
 }
@@ -709,11 +708,6 @@ type LicenseDef struct {
 	Key        string `mapstructure:"key"`
 	CloudURL   string `mapstructure:"cloud_url"`
 	ServerName string `mapstructure:"server_name"`
-}
-
-// IdentityDef configures the workload identities of runs.
-type IdentityDef struct {
-	Issuer string `mapstructure:"issuer"` // cloud, server, or an HTTPS URL; unset picks one
 }
 
 // CloudDef configures what a licensed server shares with Dagu Console.

@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
@@ -22,10 +21,9 @@ import (
 
 const (
 	// identityDirName is the directory in paths.data_dir that holds the
-	// identity key set and the pinned issuer.
-	identityDirName    = "identity"
-	identityKeysFile   = "keys.json"
-	identityIssuerFile = "issuer"
+	// identity key set.
+	identityDirName  = "identity"
+	identityKeysFile = "keys.json"
 
 	identityDirMode  = 0o700
 	identityFileMode = 0o600
@@ -33,9 +31,8 @@ const (
 
 var _ identity.KeyStore = (*identityKeyStore)(nil)
 
-// identityKeyStore keeps the key set and the pinned issuer as one file each.
-// The first of several processes to create a file wins, and the others read
-// it.
+// identityKeyStore keeps the key set as one file. The first of several
+// processes to create the file wins, and the others read it.
 type identityKeyStore struct {
 	dir string
 	// encryptor returns the encryptor of private keys. It may create the
@@ -59,9 +56,9 @@ type identityKeyRecord struct {
 	PrivateKeyEnc string `json:"private_key_enc"`
 }
 
-// IdentityKeyStore returns the store of the server's identity key set and
-// pinned issuer, whose private keys it encrypts with the server's key. It
-// does not access the filesystem.
+// IdentityKeyStore returns the store of the server's identity key set, whose
+// private keys it encrypts with the server's key. It does not access the
+// filesystem.
 func (s *ServerStores) IdentityKeyStore() identity.KeyStore {
 	dir := filepath.Join(s.cfg.Paths.DataDir, identityDirName)
 	return &identityKeyStore{
@@ -72,7 +69,7 @@ func (s *ServerStores) IdentityKeyStore() identity.KeyStore {
 }
 
 func (s *identityKeyStore) Keys(context.Context) (identity.KeySet, error) {
-	path := s.path(identityKeysFile)
+	path := s.path()
 	data, err := fileutil.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, identity.ErrNoKeySet
@@ -92,7 +89,7 @@ func (s *identityKeyStore) CreateKeys(ctx context.Context, set identity.KeySet) 
 	if err != nil {
 		return nil, err
 	}
-	err = s.create(identityKeysFile, data)
+	err = s.create(data)
 	if errors.Is(err, fs.ErrExist) {
 		if stored, readErr := s.Keys(ctx); !errors.Is(readErr, identity.ErrNoKeySet) {
 			return stored, readErr
@@ -123,7 +120,7 @@ func (s *identityKeyStore) UpdateKeys(ctx context.Context, fn func(identity.KeyS
 		if err != nil {
 			return err
 		}
-		if err := fileutil.WriteFileAtomicChecked(s.path(identityKeysFile), data, identityFileMode, false, held); err != nil {
+		if err := fileutil.WriteFileAtomicChecked(s.path(), data, identityFileMode, false, held); err != nil {
 			return fmt.Errorf("write the identity key set: %w", err)
 		}
 		return nil
@@ -134,67 +131,24 @@ func (s *identityKeyStore) UpdateKeys(ctx context.Context, fn func(identity.KeyS
 	return set, nil
 }
 
-func (s *identityKeyStore) Issuer(context.Context) (string, error) {
-	path := s.path(identityIssuerFile)
-	data, err := fileutil.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("read the pinned identity issuer: %w", err)
-	}
-	issuer := strings.TrimSpace(string(data))
-	if issuer == "" {
-		return "", fmt.Errorf("the file of the pinned identity issuer %s is empty", path)
-	}
-	return issuer, nil
+func (s *identityKeyStore) path() string {
+	return filepath.Join(s.dir, identityKeysFile)
 }
 
-func (s *identityKeyStore) PinIssuer(ctx context.Context, issuer string) (string, error) {
-	err := s.create(identityIssuerFile, []byte(issuer+"\n"))
-	if errors.Is(err, fs.ErrExist) {
-		if pinned, readErr := s.Issuer(ctx); pinned != "" || readErr != nil {
-			return pinned, readErr
-		}
-	}
-	if err != nil {
-		return "", fmt.Errorf("pin the identity issuer: %w", err)
-	}
-	return issuer, nil
-}
-
-func (s *identityKeyStore) ReplaceIssuer(_ context.Context, issuer string) error {
-	err := s.ensureDir()
-	if err == nil {
-		err = fileutil.WriteFileAtomic(s.path(identityIssuerFile), []byte(issuer+"\n"), identityFileMode)
-	}
-	if err != nil {
-		return fmt.Errorf("replace the pinned identity issuer: %w", err)
-	}
-	return nil
-}
-
-func (s *identityKeyStore) path(name string) string {
-	return filepath.Join(s.dir, name)
-}
-
-// create writes the file name with data, and fails with an error satisfying
+// create writes the file with data, and fails with an error satisfying
 // fs.ErrExist when it exists. So it does when the file or its directory is a
 // link to nothing, and then there is no file to read.
-func (s *identityKeyStore) create(name string, data []byte) error {
-	if err := s.ensureDir(); err != nil {
-		return err
-	}
-	return fileutil.WriteFileAtomicExclusive(s.path(name), data, identityFileMode)
-}
-
-// ensureDir creates the directory for its owner only. It survives a power
-// loss as the files in it do: a lost key set breaks every trust policy.
-func (s *identityKeyStore) ensureDir() error {
+//
+// The directory is its owner's only. It survives a power loss as the file does:
+// a lost key set breaks every trust policy.
+func (s *identityKeyStore) create(data []byte) error {
 	if err := fileutil.MkdirAllDurable(s.dir, identityDirMode); err != nil {
 		return err
 	}
-	return fileutil.RestrictToOwner(s.dir)
+	if err := fileutil.RestrictToOwner(s.dir); err != nil {
+		return err
+	}
+	return fileutil.WriteFileAtomicExclusive(s.path(), data, identityFileMode)
 }
 
 func (s *identityKeyStore) encode(set identity.KeySet) ([]byte, error) {

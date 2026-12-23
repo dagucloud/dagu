@@ -71,8 +71,11 @@ func (a *API) GetIdentitySetup(ctx context.Context, request api.GetIdentitySetup
 			return nil, refused
 		}
 		resp.Error = new(err.Error())
-		if errors.Is(err, errNoIdentityKey) {
+		switch {
+		case errors.Is(err, errNoIdentityKey):
 			resp.ErrorCode = new(api.IdentitySetupErrorCodeNoKey)
+		case errors.Is(err, identity.ErrNotConnected):
+			resp.ErrorCode = new(api.IdentitySetupErrorCodeNotConnected)
 		}
 	}
 	return resp, nil
@@ -220,8 +223,6 @@ func (a *API) identityToSetUp(ctx context.Context, workspace *string, body *api.
 func (a *API) setUpIdentity(ctx context.Context, target ir.IdentityTarget, owner identityOwner, body *api.IdentitySetupRequest, resp *api.GetIdentitySetup200JSONResponse) error {
 	status := a.identity.Status(ctx)
 	resp.Issuer = ptrOf(status.Issuer)
-	resp.IssuerSource = ptrOf(api.IdentityIssuerSource(status.IssuerSource))
-	resp.IssuerPinned = status.IssuerPinned
 
 	if body.Dag != nil {
 		// A DAG whose path a sub cannot hold gets no token of any scope.
@@ -240,17 +241,25 @@ func (a *API) setUpIdentity(ctx context.Context, target ir.IdentityTarget, owner
 	if status.Err != nil {
 		return a.cannotSign(ctx, status.Err)
 	}
-	var jwks []byte
-	if setup.HoldsKeys(target.Provider) {
-		keys := status.Keys
-		if len(keys) == 0 {
-			if keys, err = a.createIdentityKey(ctx, owner.workspace); err != nil {
-				return err
-			}
+	holdsKeys, keys := setup.HoldsKeys(target.Provider), status.Keys
+	if len(keys) == 0 {
+		// Without a key, only a setup that holds the keys cannot be made.
+		if keys, err = a.createIdentityKey(ctx, owner.workspace); err != nil && (holdsKeys || !errors.Is(err, errNoIdentityKey)) {
+			return err
 		}
+	}
+	var jwks []byte
+	if holdsKeys {
 		if jwks, err = json.Marshal(keys.JWKS(time.Now())); err != nil {
 			return err
 		}
+	}
+	if len(keys) > 0 && a.identityUploader != nil {
+		if !holdsKeys {
+			// The provider reads the keys at the issuer.
+			a.identityUploader.UploadForRun(ctx)
+		}
+		a.identityUploader.KeysChanged()
 	}
 	existing := setup.Existing{Provider: valueOf(body.ProviderExists), Pool: valueOf(body.PoolExists)}
 	if managed := body.ManagedIdentity; managed != nil {
@@ -280,8 +289,11 @@ func (a *API) setUpIdentity(ctx context.Context, target ir.IdentityTarget, owner
 // cannotSign logs cause, why the server cannot sign a token, and returns it for
 // an admin. It can name files of the server, so another caller gets
 // errCannotSign, as does everyone while an external policy, which knows no
-// admin, decides.
+// admin, decides. Every caller learns that the server is not connected.
 func (a *API) cannotSign(ctx context.Context, cause error) error {
+	if errors.Is(cause, identity.ErrNotConnected) {
+		return identity.ErrNotConnected
+	}
 	logger.Warn(ctx, "The setup of an identity cannot be made: the server cannot sign tokens", tag.Error(cause))
 	if _, external := a.externalSubject(ctx); external || a.requireAdmin(ctx) != nil {
 		return errCannotSign
@@ -325,8 +337,8 @@ func (a *API) setIdentityClaims(ctx context.Context, resp *api.Connection, conn 
 	}
 	resp.SubjectPrefix = &prefix
 	// The setup says why there is no issuer.
-	if discovery, err := a.identity.Discovery(ctx); err == nil {
-		resp.Issuer = &discovery.Issuer
+	if issuer, err := a.identity.IssuerURL(); err == nil {
+		resp.Issuer = &issuer
 	}
 }
 
