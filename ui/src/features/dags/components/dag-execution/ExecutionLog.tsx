@@ -520,7 +520,7 @@ function ExecutionLog({
 
   // API may count trailing newline as extra line; use lines.length if within 1
   const effectiveTotalLines =
-    totalLines - lines.length <= 1 ? lines.length : totalLines;
+    !hasMore && totalLines - lines.length <= 1 ? lines.length : totalLines;
 
   const totalPages = calculateTotalPages(effectiveTotalLines, pageSize);
   const showNavigation = effectiveTotalLines > lines.length || hasMore;

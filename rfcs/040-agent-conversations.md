@@ -5,8 +5,8 @@
 - **Builds on:** Spec 091 (`agent.run`), Spec 067 (`harness.run`), Spec 059
   (`chat.completion`), Spec 093 (model connections and adapters), and
   Spec 031 (human tasks)
-- **Used by:** [RFC 039](039-sandboxed-agent-sessions.md) (sandboxed agent
-  sessions)
+- **Used by:** [RFC 039](039-sandboxed-dag-runs.md) (sandboxed DAG
+  runs)
 - **Affected areas:** `spec` (`with.chat` and `with.conversation`), `ir`
   (conversation records), `persis` (conversation storage), `runtime` (turns,
   waiting, retry), `agentcli` (provider conversations),
@@ -63,7 +63,7 @@ next turn.
 3. Waiting for a person holds no process and no worker slot.
 4. A conversation lives and dies with its root DAG-run, on the server, and
    no host keeps it between turns.
-5. RFC 039 builds isolation on conversations.
+5. Conversations work in the sandboxed runs of RFC 039.
 
 ## Non-goals
 
@@ -374,7 +374,7 @@ changed. The fourth phase keeps those changes: with the turn's files, the
 host sends the diff of what the turn changed in the dispatch's workspace,
 and a later dispatch that continues the conversation applies the diffs in
 order to its new workspace.
-RFC 039 keeps a sandboxed session's files on its session disk.
+A sandboxed run of RFC 039 keeps its files on its own disk while it waits.
 
 ### Retry
 
@@ -498,7 +498,7 @@ Phases:
    dispatches on workers.
 5. `codex` in `harness.run`, once Dagu can learn the ID of its new
    conversation.
-6. Sandbox hosts, in RFC 039.
+6. Conversations in sandboxed runs, in RFC 039.
 
 ## Security
 

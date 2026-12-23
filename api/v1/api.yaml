@@ -17029,7 +17029,7 @@ paths:
       - $ref: "#/components/parameters/RemoteNode"
     post:
       summary: "Test a connection"
-      description: "Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection with tokens that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. A model connection reads its models instead, as POST .../models/reload does, and returns 200 with one result with an empty service, which fails, without calling the provider, while the connection's key needs a rotation; one with no models URL is refused with 400. Needs developer or above in the workspace."
+      description: "Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection with tokens that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. A model connection reads its models instead, as POST .../models/reload does, and returns 200 with one result with an empty service, which fails, without calling the provider, while the connection's key needs a rotation; one with no models URL is refused with 400. An identity connection mints a token as a run does, which needs no DAG, and trades it once with the provider, except for oidc; it returns 200 with one result with an empty service, and identity, and is refused with 409 when the server has no issuer to name, and with 403 when the caller could not write and run a DAG in the workspace, as while the server lets nobody do so. Each such test is audited. Needs developer or above in the workspace."
       operationId: "testConnection"
       tags:
         - "connections"
@@ -30125,6 +30125,39 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ConnectionProbe"
+        identity:
+          $ref: "#/components/schemas/ConnectionIdentityTest"
+
+    ConnectionIdentityTest:
+      type: object
+      description: "aws, gcp, azure, vault, and oidc only: the token that the test minted, and who the provider took it for. The token itself is not returned."
+      required:
+        - issuer
+        - subject
+        - audience
+        - trust
+        - notes
+      properties:
+        issuer:
+          type: string
+          description: "The token's iss."
+        subject:
+          type: string
+          description: "The token's sub. With scope dag, it names the test and not a DAG."
+        audience:
+          type: string
+          description: "The token's aud."
+        trust:
+          type: string
+          description: "What the provider must hold to accept the token."
+        principal:
+          type: string
+          description: "Who the provider took the token for, such as the ARN of the assumed role. Absent when the trade failed, and for oidc, whose token is not traded."
+        notes:
+          type: array
+          description: "What a person needs to know to read the result."
+          items:
+            type: string
 
     ConnectionTool:
       type: object
