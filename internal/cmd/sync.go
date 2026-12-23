@@ -94,7 +94,7 @@ func runSyncStatus(ctx *Context, _ []string) error {
 	}
 
 	// Print overall status
-	fmt.Printf("Repository:  %s\n", status.Repository)
+	fmt.Printf("Repository:  %s\n", gitsync.DisplayURL(status.Repository))
 	fmt.Printf("Branch:      %s\n", status.Branch)
 	fmt.Printf("Status:      %s\n", status.Summary)
 
