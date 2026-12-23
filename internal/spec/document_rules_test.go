@@ -57,7 +57,8 @@ func TestValidateDocumentsEdit(t *testing.T) {
 		steps   = "steps:\n  - run: echo ok\n"
 		refused = "entrypoint document must not define name"
 		kept    = refused + `, but keep the line in this DAG: without it the DAG is called "etl", and its run history, DAG-scoped state, and default queue stay under "legacy"`
-		renamed = `this edit changes the name of the DAG from "legacy" to "etl": its run history, DAG-scoped state, and default queue stay under "legacy"`
+		unknown = refused + `; the stored file is not valid YAML, so its name is unknown: keep the line only if the file had it before, as without it its run history, DAG-scoped state, and default queue stay under "legacy"`
+		renamed = `this edit changes the name of the DAG from "legacy" to "etl": its run history, DAG-scoped state, and default queue stay under "legacy"; once saved, dagu_change does not accept the name line again, but the web editor does`
 	)
 	for _, tc := range []struct {
 		name     string
@@ -73,8 +74,8 @@ func TestValidateDocumentsEdit(t *testing.T) {
 		{name: "DroppedName", stored: "\xef\xbb\xbfname: legacy\n" + steps, data: steps, warnings: []string{renamed}},
 		{name: "DroppedFileName", stored: "name: etl\n" + steps, data: steps},
 		// The name that a broken file had cannot be read, so the edit that
-		// repairs it is not told to drop the name.
-		{name: "NameOfBrokenFile", stored: "name: legacy\nsteps: [\n", data: "name: legacy\n" + steps, warnings: []string{kept}},
+		// repairs it is told to keep the name only if it was there.
+		{name: "NameOfBrokenFile", stored: "name: legacy\nsteps: [\n", data: "name: legacy\n" + steps, warnings: []string{unknown}},
 		{
 			name:     "OldAndNewBreach",
 			stored:   "steps: {}\n",

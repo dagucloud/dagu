@@ -63,7 +63,7 @@ func ValidateDocumentsEdit(stored, data []byte, fileName string) (ir.ErrorList, 
 			named = true
 			// Whether a file that cannot be read had the name is unknown.
 			tolerated = !oldKnown || tolerated && oldName == newName
-			warning = keptNameWarning(newName, fileName)
+			warning = keptNameWarning(newName, fileName, oldKnown)
 		}
 		if tolerated {
 			warnings = append(warnings, warning)
@@ -72,15 +72,21 @@ func ValidateDocumentsEdit(stored, data []byte, fileName string) (ir.ErrorList, 
 		}
 	}
 	if !named && oldKnown && newKnown && oldName != newName {
-		warnings = append(warnings, fmt.Sprintf("this edit changes the name of the DAG from %q to %q: %s",
+		warnings = append(warnings, fmt.Sprintf("this edit changes the name of the DAG from %q to %q: %s; once saved, dagu_change does not accept the name line again, but the web editor does",
 			oldName, newName, leftBehind(oldName)))
 	}
 	return errs, warnings
 }
 
-func keptNameWarning(name, fileName string) string {
+// keptNameWarning is the warning on an edit with the entrypoint name name.
+// storedKnown reports that the stored file could be read, and has that name.
+func keptNameWarning(name, fileName string, storedKnown bool) string {
 	if name == fileName {
 		return errEntrypointName.Error() + "; it is the file name, so the line can be removed"
+	}
+	if !storedKnown {
+		return fmt.Sprintf("%s; the stored file is not valid YAML, so its name is unknown: keep the line only if the file had it before, as without it %s",
+			errEntrypointName, leftBehind(name))
 	}
 	return fmt.Sprintf("%s, but keep the line in this DAG: without it the DAG is called %q, and %s",
 		errEntrypointName, fileName, leftBehind(name))
