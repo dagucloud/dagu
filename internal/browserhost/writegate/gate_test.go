@@ -455,7 +455,7 @@ func (g *sharedGate) take(t *testing.T) (*site, *page, *turn) {
 	t.Cleanup(func() {
 		ctx := context.Background()
 		assert.NoError(t, closeTarget(ctx, g.browser, p.target))
-		assert.NoError(t, writegate.SetPerson(ctx, g.controls, false))
+		assert.NoError(t, writegate.SetPerson(ctx, g.controls, ""))
 		assert.NoError(t, writegate.End(ctx, g.controls))
 	})
 	return s, p, &turn{controls: g.controls, since: since}
@@ -505,6 +505,7 @@ func TestGateRehearses(t *testing.T) {
 		{"LoadsAFormThatReads", loadsAFormThatReads},
 		{"HoldsALoadWhoeverStartsIt", holdsALoadWhoeverStartsIt},
 		{"SendsSignInAndWhatAPersonDoes", sendsSignInAndWhatAPersonDoes},
+		{"HoldsOtherPagesWritesWhileAPersonHoldsOne", holdsOtherPagesWritesWhileAPersonHoldsOne},
 		{"RefusesSockets", refusesSockets},
 		{"SeesASocketAWorkerOpensAtStart", seesASocketAWorkerOpensAtStart},
 		{"CutsLargeBodies", cutsLargeBodies},
@@ -628,9 +629,9 @@ func sendsSignInAndWhatAPersonDoes(t *testing.T, g *sharedGate) {
 
 	assert.Equal(t, "ok 200", p.eval(`post('/w/session', {body: 'user=a&password=s3cret+pw'})`))
 	assert.Contains(t, p.eval(`post('/w/session', {body: 'user=a&password=guess'})`), "error", "a sign-in without the secret is a write")
-	require.NoError(t, writegate.SetPerson(t.Context(), tn.controls, true))
+	require.NoError(t, writegate.SetPerson(t.Context(), tn.controls, p.target))
 	assert.Equal(t, "ok 200", p.eval(`post('/w/person')`))
-	require.NoError(t, writegate.SetPerson(t.Context(), tn.controls, false))
+	require.NoError(t, writegate.SetPerson(t.Context(), tn.controls, ""))
 	assert.Contains(t, p.eval(`post('/w/after')`), "error")
 
 	assert.Equal(t, map[string]int{"/w/session": 1, "/w/person": 1}, s.written())
@@ -640,6 +641,44 @@ func sendsSignInAndWhatAPersonDoes(t *testing.T, g *sharedGate) {
 		assert.NotContains(t, e.Body, "s3cret")
 	}
 	assert.Equal(t, []string{"sign_in sent", "write blocked", "person sent", "write blocked"}, classes)
+}
+
+// While a person holds a page, only the writes that page makes count as
+// theirs: a write another page of the browser makes, and a service worker's,
+// stay held and reported.
+func holdsOtherPagesWritesWhileAPersonHoldsOne(t *testing.T, g *sharedGate) {
+	s, p, tn := g.take(t)
+	p.goTo(s.URL + "/")
+	other := openPage(t, g.browser)
+	t.Cleanup(func() { assert.NoError(t, closeTarget(context.Background(), g.browser, other.target)) })
+	other.goTo(s.URL + "/?other")
+
+	require.NoError(t, writegate.SetPerson(t.Context(), tn.controls, p.target))
+	assert.Equal(t, "ok 200", p.eval(`post('/w/held')`))
+	assert.Contains(t, other.eval(`post('/w/other')`), "error", "a write another page makes is not the person's")
+	reply := p.eval(`(async () => {
+  await navigator.serviceWorker.register('/sw.js');
+  await navigator.serviceWorker.ready;
+  if (!navigator.serviceWorker.controller) await new Promise(res => navigator.serviceWorker.addEventListener('controllerchange', res, {once: true}));
+  return await new Promise(res => { navigator.serviceWorker.addEventListener('message', e => res(e.data), {once: true}); navigator.serviceWorker.controller.postMessage('go'); });
+})()`)
+	assert.Contains(t, reply, "error", "a service worker's write is not the person's: %s", reply)
+	require.NoError(t, writegate.SetPerson(t.Context(), tn.controls, ""))
+	assert.Contains(t, p.eval(`post('/w/after')`), "error")
+
+	assert.Equal(t, map[string]int{"/w/held": 1}, s.written())
+	var writes []string
+	for _, e := range tn.events(t) {
+		if e.Kind == writegate.KindWrite {
+			writes = append(writes, strings.TrimPrefix(e.URL, s.URL)+" "+e.Class+" "+e.Outcome)
+		}
+	}
+	assert.Equal(t, []string{
+		"/w/held person sent",
+		"/w/other write blocked",
+		"/w/service-worker write blocked",
+		"/w/after write blocked",
+	}, writes)
 }
 
 func refusesSockets(t *testing.T, g *sharedGate) {
@@ -702,7 +741,7 @@ func cutsLargeBodies(t *testing.T, g *sharedGate) {
 func letsAStreamedAnswerThrough(t *testing.T, g *sharedGate) {
 	s, p, tn := g.take(t)
 	p.goTo(s.URL + "/")
-	require.NoError(t, writegate.SetPerson(t.Context(), tn.controls, true))
+	require.NoError(t, writegate.SetPerson(t.Context(), tn.controls, p.target))
 
 	read := `fetch('/w/stream', {method: 'POST', body: 'x'}).then(r => r.body.getReader().read()).then(c => new TextDecoder().decode(c.value))`
 	assert.Equal(t, "data: hi\n\n", p.eval(read))

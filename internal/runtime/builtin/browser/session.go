@@ -1026,24 +1026,25 @@ func (s *Sessions) Describe(ctx context.Context, req DescribeRequest) (DescribeR
 // GateRequest tells a session's write gate who holds the browser.
 type GateRequest struct {
 	ID string
-	// Person reports that a person holds the browser, whose writes the
-	// gate sends; false hands it back to the gate's mode.
-	Person bool
+	// Person names the page target a person holds, whose writes the gate
+	// sends; empty hands the browser back to the gate's mode.
+	Person string
 }
 
 // GateResult reports a session's write gate.
 type GateResult struct {
 	ID        string `json:"id"`
 	WriteGate string `json:"write_gate"`
-	// Person reports that the gate sends the browser's writes, which a
-	// person makes.
-	Person       bool      `json:"person"`
+	// Person names the page target a person holds, whose writes the gate
+	// sends; empty when no person holds the browser.
+	Person       string    `json:"person,omitempty"`
 	IdleDeadline time.Time `json:"idle_deadline"`
 }
 
-// Gate tells the session's write gate whether a person holds the browser.
-// The gate then sends every write, still reporting each; it never stops
-// deciding, since a request it does not pause is never seen.
+// Gate tells the session's write gate who holds the browser: the person
+// holding the page target named, whose writes the gate then sends. The gate
+// still decides and reports every write, since a request it does not pause
+// is never seen.
 func (s *Sessions) Gate(ctx context.Context, req GateRequest) (GateResult, error) {
 	use, err := s.use(ctx, req.ID)
 	if err != nil {
