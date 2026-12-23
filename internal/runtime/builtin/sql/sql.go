@@ -440,7 +440,7 @@ func (e *sqlExecutor) executeQuery(ctx context.Context, query string) error {
 	qe := GetQueryExecutor(db, tx)
 
 	// Determine if query returns rows
-	if isSelectQuery(convertedQuery, e.commentSyntax()) {
+	if isSelectQuery(convertedQuery, e.syntax()) {
 		rowCount, err := e.executeSelectQuery(ctx, qe, convertedQuery, params)
 		if err != nil {
 			metrics.Status = "error"
@@ -535,7 +535,7 @@ func (e *sqlExecutor) executeStatement(ctx context.Context, qe QueryExecutor, st
 		return err
 	}
 
-	if isSelectQuery(convertedStmt, e.commentSyntax()) {
+	if isSelectQuery(convertedStmt, e.syntax()) {
 		rowCount, err := e.executeSelectQuery(ctx, qe, convertedStmt, params)
 		if err != nil {
 			metrics.Status = "error"
@@ -657,7 +657,7 @@ func (e *sqlExecutor) executeSelectQuery(ctx context.Context, qe QueryExecutor, 
 func (e *sqlExecutor) executeExecQuery(ctx context.Context, qe QueryExecutor, query string, params []any) (int64, error) {
 	// The SQLite driver returns no result for a query without a statement,
 	// and RowsAffected on that result panics.
-	if !hasStatement(query, e.commentSyntax()) {
+	if !hasStatement(query, e.syntax().commentSyntax) {
 		return 0, nil
 	}
 	result, err := qe.ExecContext(ctx, query, params...)
@@ -684,14 +684,14 @@ func (e *sqlExecutor) writeMetrics(metrics *ExecutionMetrics) {
 }
 
 // isSelectQuery determines if a query is a SELECT statement.
-func isSelectQuery(query string, syntax commentSyntax) bool {
-	trimmed := strings.ToUpper(trimLeadingComments(query, syntax))
-
+func isSelectQuery(query string, syntax sqlSyntax) bool {
 	// Check for RETURNING clause (PostgreSQL/SQLite)
 	// INSERT/UPDATE/DELETE with RETURNING returns rows like SELECT
-	if strings.Contains(trimmed, " RETURNING ") || strings.HasSuffix(trimmed, " RETURNING") {
+	if hasReturning(query, syntax) {
 		return true
 	}
+
+	trimmed := strings.ToUpper(trimLeadingComments(query, syntax.commentSyntax))
 
 	// Standard select-like statements
 	return strings.HasPrefix(trimmed, "SELECT") ||
@@ -699,6 +699,28 @@ func isSelectQuery(query string, syntax commentSyntax) bool {
 		strings.HasPrefix(trimmed, "TABLE") ||
 		strings.HasPrefix(trimmed, "VALUES") ||
 		strings.HasPrefix(trimmed, "PRAGMA")
+}
+
+// hasReturning reports whether query has the keyword RETURNING, next to any
+// whitespace or punctuation, outside string literals, quoted identifiers, and
+// comments.
+func hasReturning(query string, syntax sqlSyntax) bool {
+	found := false
+	scanSQLCode(query, syntax, func(i int) int {
+		if !isParamStart(query[i]) {
+			return i + 1
+		}
+		end := i + 1
+		for end < len(query) && isParamPart(query[end]) {
+			end++
+		}
+		if !followsIdentChar(query, i) && strings.EqualFold(query[i:end], "RETURNING") {
+			found = true
+			return len(query)
+		}
+		return end
+	})
+	return found
 }
 
 // commentSyntax is how a SQL dialect ends its comments.
@@ -717,11 +739,9 @@ type commentSyntax struct {
 // block comments, and ends an unclosed block comment at the end of the input.
 var postgresComments = commentSyntax{lineEndsAtCR: true, nestedBlocks: true, blockNeedsClose: true}
 
-func (e *sqlExecutor) commentSyntax() commentSyntax {
-	if e.driver.Name() == "postgres" {
-		return postgresComments
-	}
-	return commentSyntax{}
+// syntax returns the lexical rules of the executor's dialect.
+func (e *sqlExecutor) syntax() sqlSyntax {
+	return syntaxFor(e.driver.PlaceholderFormat())
 }
 
 // hasStatement reports whether query holds a statement, not only whitespace,
