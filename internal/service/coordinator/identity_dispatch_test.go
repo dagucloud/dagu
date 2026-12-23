@@ -666,7 +666,7 @@ func TestIdentityCall(t *testing.T) {
 	}
 }
 
-// One request reads each lease at most once, whatever the runs that the worker
+// One request checks each lease at most once, whatever the runs that the worker
 // dispatched before say about their callers.
 func TestIdentityLeaseReads(t *testing.T) {
 	t.Parallel()
