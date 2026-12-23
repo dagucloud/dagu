@@ -108,7 +108,8 @@ func (s *issuerServer) startCertificateWorker(t *testing.T) {
 // Spec 116 "Tokens on Workers": a worker with a certificate gets tokens for
 // the runs that it was given and for the child runs that those call by a name
 // written in the DAG, each with the subject of its own DAG. It starts no DAG
-// with an identity by a computed name, and the error says what to do.
+// with an identity by a computed name, and the error says what to do. A parent
+// on the server's host may compute the name.
 func TestTokensOnWorkers(t *testing.T) {
 	t.Parallel()
 	vault, s, home := startVault(t), newIssuerServer(t), t.TempDir()
@@ -136,6 +137,7 @@ steps:
 `
 	for name, spec := range map[string]string{
 		"load": reading, "computed": calling,
+		"hosted":  strings.ReplaceAll(calling, `worker_selector: {test: "true"}`, ""),
 		"nightly": reading + "  - name: call\n    action: dag.run\n    with: {dag: load}\n",
 	} {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, name+".yaml"), []byte(spec), 0o600))
@@ -165,6 +167,12 @@ steps:
 	refusal := strings.Join(strings.Fields(run("computed", "Failed")), " ")
 	assert.Contains(t, refusal, "write the name in the step, or run the parent on the server's host")
 	vault.mu.Lock()
-	defer vault.mu.Unlock()
 	assert.Len(t, vault.subjects, 2)
+	vault.mu.Unlock()
+
+	run("hosted", "Succeeded")
+	vault.mu.Lock()
+	defer vault.mu.Unlock()
+	require.Len(t, vault.subjects, 3)
+	assert.Equal(t, vault.subjects[1], vault.subjects[2])
 }
