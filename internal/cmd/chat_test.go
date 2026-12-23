@@ -158,6 +158,36 @@ func TestChatSubDAGRunOnWorker(t *testing.T) {
 	assert.False(t, f.node(t, chatTestChild, chatTestRoot).Chat.Ended())
 }
 
+// A sub DAG-run on a worker of its own needs a worker to resume. While none is
+// up, its root is not run, and the scheduler resumes both later.
+func TestChatSubDAGRunWithoutWorker(t *testing.T) {
+	t.Parallel()
+	f := newChatFixture(t)
+	call := &ir.Node{
+		Step:    ir.Step{Name: "call", SubDAG: &ir.SubDAG{Name: chatTestChild.Name}},
+		Status:  ir.NodeWaiting,
+		SubRuns: []ir.SubDAGRun{{DAGRunID: chatTestChild.ID, DAGName: chatTestChild.Name}},
+	}
+	f.writeRun(t, chatTestRoot, ir.DAGRunRef{}, []*ir.Node{call})
+	f.writeRun(t, chatTestChild, chatTestRoot, chatTestNodes())
+	attempt := f.attempt(t, chatTestChild, chatTestRoot)
+	status, err := attempt.ReadStatusUncached(t.Context())
+	require.NoError(t, err)
+	status.ClaimKey = "child-claim"
+	writeChatStatus(t, attempt, *status)
+	ctx := f.context(t, chatSendCommand(), chatTestChild.ID)
+	ctx.Persistence.WorkerHeartbeatStore = store.NewWorkerHeartbeatStore(file.NewCollection(t.TempDir()))
+
+	require.NoError(t, runChatSend(ctx, []string{"deploy", "Take plan B."}, f.deps()))
+
+	assert.Empty(t, f.specs)
+	assert.Equal(t, "Sent the message to step plan; the scheduler resumes the DAG-run once a worker is up.\n", f.output.String())
+	assert.NotNil(t, f.node(t, chatTestChild, chatTestRoot).Chat.PendingMessage())
+	watches := f.watches(t)
+	require.Len(t, watches, 1)
+	assert.False(t, watches[0].Due.After(time.Now()))
+}
+
 // dag.enqueue stores its child as a DAG-run of its own. Ending the chat of
 // the child resumes the child alone, as a root: in the foreground, or
 // through its queue when one is configured.

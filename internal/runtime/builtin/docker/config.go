@@ -11,6 +11,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/moby/moby/api/types/container"
@@ -51,6 +52,11 @@ type Config struct {
 	AutoRemove bool
 	// AuthManager is responsible for managing registry authentication.
 	AuthManager *RegistryAuthManager
+
+	// Identity is what the container's process needs to use the identities of
+	// its step (Spec 116), or nil. Its Env is empty for the container of the
+	// DAG, whose steps have their own.
+	Identity *runtime.StepIdentity
 
 	// Startup mode for DAG-level container: "keepalive" (default) | "entrypoint" | "command"
 	Startup string

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -591,6 +592,51 @@ func (p *rejectingStatusPusher) Push(_ context.Context, status ir.DAGRunStatus) 
 		err = rejectedAttempt{}
 	})
 	return err
+}
+
+// runStatusPusher keeps the run statuses that an agent pushes.
+type runStatusPusher struct {
+	mu       sync.Mutex
+	statuses []ir.Status
+}
+
+func (p *runStatusPusher) Push(_ context.Context, status ir.DAGRunStatus) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.statuses = append(p.statuses, status.Status)
+	return nil
+}
+
+// The coordinator takes a run that reports waiting for one whose process
+// ended. A resumed run reports it only when it ends, also when a step waits
+// from the start.
+func TestResumedRunReportsWaitingLast(t *testing.T) {
+	t.Parallel()
+	th := test.Setup(t)
+	dag := th.DAG(t, `type: graph
+steps:
+  - id: first
+    run: exit 0
+    approval: {}
+  - id: second
+    run: exit 0
+    approval: {}
+  - id: next
+    run: exit 0
+    depends: [first]
+`)
+	run := dag.Agent()
+	require.NoError(t, run.Run(run.Context))
+	waiting := run.Status(th.Context)
+	require.Equal(t, ir.Waiting, waiting.Status)
+	waiting.Nodes[0].Status = ir.NodeSucceeded
+
+	pusher := &runStatusPusher{}
+	resumed := dag.Agent(test.WithAgentOptions(agent.Options{RetryTarget: &waiting, StatusPusher: pusher}))
+	require.NoError(t, resumed.Run(resumed.Context))
+
+	require.Greater(t, len(pusher.statuses), 1)
+	require.Equal(t, len(pusher.statuses)-1, slices.Index(pusher.statuses, ir.Waiting), "%v", pusher.statuses)
 }
 
 // Rejection must not block the consumer that drains runner progress and handlers.

@@ -516,15 +516,44 @@ func (h *Handler) authorizedConversation(ctx context.Context, caller *coordinato
 	if repo == nil {
 		return nil, status.Error(codes.FailedPrecondition, "DAG-run repository is not configured")
 	}
-	root := lease.Root
-	if root.Zero() {
-		root = lease.DAGRun
-	}
+	root := leaseRoot(lease)
 	conv, err := repo.Conversations().Open(ctx, root, caller.GetConversation())
 	if err != nil {
 		return nil, conversationRPCError(err)
 	}
 	return &conversationCall{ctx: ctx, id: id, lease: lease, root: root, name: caller.GetConversation(), conv: conv}, nil
+}
+
+// authorizeChatMessages refuses a read of the messages of a DAG-run unless its
+// caller may read the conversations of the DAG-run's root: it proves the
+// dispatch of an attempt of that root and holds the attempt's fresh lease.
+func (h *Handler) authorizeChatMessages(ctx context.Context, req *coordinatorv1.GetDAGRunStatusRequest) error {
+	caller := req.GetCaller()
+	lease, err := h.dispatchLease(ctx, relayIdentity{
+		workerID: caller.GetWorkerId(), attemptKey: caller.GetAttemptKey(), attemptID: caller.GetAttemptId(), claimToken: caller.GetClaimToken(),
+	}, conversationDenied)
+	if err != nil {
+		return err
+	}
+	if err := h.checkLeaseNamespace(ctx, lease); err != nil {
+		return err
+	}
+	root := ir.NewDAGRunRef(req.GetRootDagRunName(), req.GetRootDagRunId())
+	if root.Zero() {
+		root = ir.NewDAGRunRef(req.GetDagName(), req.GetDagRunId())
+	}
+	if root != leaseRoot(lease) {
+		return status.Errorf(codes.PermissionDenied, "%s: the DAG-run belongs to another root DAG-run", conversationDenied)
+	}
+	return nil
+}
+
+// leaseRoot returns the root DAG-run of the attempt of lease.
+func leaseRoot(lease *dispatch.DAGRunLease) ir.DAGRunRef {
+	if lease.Root.Zero() {
+		return lease.DAGRun
+	}
+	return lease.Root
 }
 
 // conversationRPCError maps an error of the conversation store to its

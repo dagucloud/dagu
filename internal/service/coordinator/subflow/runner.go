@@ -368,6 +368,11 @@ func (r *Runner) buildRetryTask(
 	bypassPreconditions bool,
 ) (*dispatch.DispatchTask, error) {
 	extra := []executor.TaskOption{executor.WithPreviousStatus(previousStatus)}
+	// The agent sessions that the retry resumes live on the worker that
+	// started them.
+	if owner := ir.RetryAgentOwnerWorkerID(previousStatus, stepName, includeDownstream); owner != "" && req.TargetWorkerID == "" {
+		extra = append(extra, executor.WithTargetWorkerID(owner))
+	}
 	if stepName != "" {
 		extra = append(extra, executor.WithStep(stepName))
 	}
@@ -606,6 +611,14 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 				return result, nil
 			}
 
+			// A child that waits for a person may wait for days, so the
+			// parent waits as well, with no process to follow it. The action
+			// that ends the wait resumes the parent, which continues the child.
+			if result.Status == ir.Waiting {
+				logger.Info(waitCtx, "Distributed child workflow waits for a person", tag.SubDAG(result.Name))
+				return result, nil
+			}
+
 			if result.Status.IsActive() || result.Status == ir.NotStarted {
 				logger.Debug(waitCtx, "Child workflow run not completed yet")
 				continue
@@ -716,6 +729,7 @@ func statusToRunStatus(status *ir.DAGRunStatus, runID string) *ir.RunStatus {
 		OutputValues:       outputValuesFromNodes(nodes),
 		Status:             status.Status,
 		PreconditionNotMet: preconditionNotMet(status),
+		Incomplete:         status.Status == ir.Aborted && status.Incomplete,
 		PendingStepRetries: ir.PendingStepRetriesFromStatus(status),
 		ModelUsage:         status.ModelUsageTotal(),
 		ConnectionCause:    status.ConnectionCause(),
@@ -749,8 +763,12 @@ func stepProgress(status *ir.DAGRunStatus) *ir.StepProgress {
 
 // childFailure returns the error of a failed child run: the error of the step
 // that failed last, which is what a child run in the parent's process returns,
-// so the parent step gets the same exit code either way.
+// so the parent step gets the same exit code either way. An incomplete child run
+// returns its own error for the same reason.
 func childFailure(status *ir.DAGRunStatus, runID string) error {
+	if status.Status == ir.Aborted && status.Incomplete {
+		return errors.New(status.Error)
+	}
 	if status.Status != ir.Failed {
 		return nil
 	}

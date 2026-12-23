@@ -6,6 +6,7 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -20,8 +21,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
 // Env holds information about the DAG and the current step to execute
@@ -54,6 +57,12 @@ type Env struct {
 	// ForeachItem identifies, within the DAG run, the foreach item whose
 	// body the step runs in, nested items included; empty outside a body.
 	ForeachItem string
+	// ForeachLane tells the item apart from the items that run beside it:
+	// a foreach step runs at most max_concurrent items at a time, each in a
+	// lane, and a lane runs its items one after another. It names the step
+	// and the lane, after those of the enclosing loops, and is empty outside
+	// a body.
+	ForeachLane string
 	// ForeachParentEntries holds the values a foreach body step reads from
 	// its foreach step: that step's env and the output variables visible to
 	// it. They are kept apart from the DAG context scope because a child run
@@ -65,6 +74,14 @@ type Env struct {
 	// Outputs contains attempt staging paths scoped to the current step.
 	Outputs cmnvalue.Values
 
+	// Identity is what the step's process needs to use the step's identities.
+	// It is nil for a step without one.
+	Identity *StepIdentity
+
+	// logMasker masks the logs of the step, or is nil when they hold nothing
+	// to mask.
+	logMasker *masking.Masker
+
 	// reportedRefs records strict step-output references already warned about,
 	// so one unresolved reference in a step logs once even though the command
 	// text is resolved more than once. A nil map disables the deduplication.
@@ -75,6 +92,13 @@ type Env struct {
 	// 2. Current working directory if Dir is not specified
 	// This path is also set as the PWD environment variable
 	WorkingDir string
+}
+
+// NewOutputTail returns a writer to out that keeps the end of the text, masked
+// as the logs of the step are, for the error of the step.
+func NewOutputTail(ctx context.Context, out io.Writer) *executor.TailWriter {
+	env := GetEnv(ctx)
+	return executor.NewTailWriterWithEncoding(out, 0, env.LogEncodingCharset, env.logMasker)
 }
 
 // AllEnvs returns all environment variables that needs to be passed to the command.
@@ -187,11 +211,12 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 	// and adds step-specific environment variables
 	scope := rCtx.EnvScope
 	var foreach cmnvalue.Values
-	var foreachItem string
+	var foreachItem, foreachLane string
 	var foreachParentEntries []cmnvalue.EnvEntry
 	if inherited, ok := LookupEnv(ctx); ok {
 		foreach = inherited.Foreach
 		foreachItem = inherited.ForeachItem
+		foreachLane = inherited.ForeachLane
 		foreachParentEntries = inherited.ForeachParentEntries
 	}
 	if scope == nil {
@@ -215,6 +240,7 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 		StepMap:              make(map[string]cmnvalue.StepInfo, len(steps)),
 		Foreach:              foreach,
 		ForeachItem:          foreachItem,
+		ForeachLane:          foreachLane,
 		ForeachParentEntries: foreachParentEntries,
 		WorkingDir:           workingDir,
 		reportedRefs:         make(map[string]struct{}),

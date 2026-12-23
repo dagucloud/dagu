@@ -696,8 +696,8 @@ export const baseFrench = {
   Download: 'Télécharger',
   'Download full log': 'Télécharger le journal complet',
   'Could not request download': 'Impossible de demander le téléchargement',
-  'Downstream steps keep their current status.':
-    'Les étapes en aval conservent leur statut actuel.',
+  'Downstream steps keep their current status. If any of them is aborted, the run does not succeed.':
+    'Les étapes en aval conservent leur statut actuel. Si l’une d’elles est interrompue, l’exécution ne réussit pas.',
   'Due now': 'Prévu maintenant',
   Duration: 'Durée',
   'Duration:': 'Durée\u00a0:',
@@ -915,6 +915,10 @@ export const baseFrench = {
   '{count} matches shown': 'Correspondances affichées\u00a0: {count}',
   'Pulled {synced}, removed {deleted}':
     'Éléments récupérés\u00a0: {synced}, supprimés\u00a0: {deleted}',
+  'Suspended, as renames of a suspended DAG: {names}':
+    'Suspendus, car renommés à partir d’un DAG suspendu\u00a0: {names}',
+  'Webhooks still point to the old names of renamed DAGs: {names}. Create new ones and give senders their URLs.':
+    'Des webhooks pointent encore vers les anciens noms de DAG renommés\u00a0: {names}. Créez-en de nouveaux et donnez leurs URL aux expéditeurs.',
   'Published {item}': '{item} publié',
   'Published {count} item': '{count} élément publié',
   'Published {count} items': 'Éléments publiés\u00a0: {count}',

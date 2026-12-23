@@ -283,7 +283,7 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 					pendingSet[key] = struct{}{}
 					retries++
 				}
-			} else if res.err != nil && !errors.Is(res.err, errParallelCancelled) && !errors.Is(res.err, context.Canceled) {
+			} else if res.err != nil && !isIncomplete(res.result) && !errors.Is(res.err, errParallelCancelled) && !errors.Is(res.err, context.Canceled) {
 				if e.nodes != nil {
 					e.errors = append(e.errors, fmt.Errorf("node %s failed: %w", res.attempt.runParams.Node, res.err))
 				} else {
@@ -336,11 +336,11 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 	}
 
 	// Check if any sub DAGs failed (even if they completed without execution errors)
-	// Wait status is not treated as failure - DetermineNodeStatus handles it
+	// Wait and incomplete status are not treated as failure - DetermineNodeStatus handles them
 	e.lock.Lock()
 	failedCount := 0
 	for _, result := range e.results {
-		if !result.Status.IsSuccess() && result.Status != ir.Waiting {
+		if !result.Status.IsSuccess() && result.Status != ir.Waiting && !isIncomplete(result) {
 			failedCount++
 		}
 	}
@@ -542,8 +542,13 @@ func (e *parallelExecutor) DetermineNodeStatus() (ir.NodeStatus, error) {
 	var (
 		partialSuccess bool
 		hasWaiting     bool
+		hasIncomplete  bool
 	)
 	for _, result := range e.results {
+		if isIncomplete(result) && len(e.errors) == 0 {
+			hasIncomplete = true
+			continue
+		}
 		switch result.Status {
 		case ir.Succeeded:
 			// continue checking other results
@@ -563,6 +568,9 @@ func (e *parallelExecutor) DetermineNodeStatus() (ir.NodeStatus, error) {
 	// This takes priority over partial success since we need human action
 	if hasWaiting {
 		return ir.NodeWaiting, nil
+	}
+	if hasIncomplete {
+		return ir.NodeAborted, nil
 	}
 
 	// Check count of items equal to count of succeeded items

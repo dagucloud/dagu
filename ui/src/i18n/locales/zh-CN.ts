@@ -662,7 +662,8 @@ export const baseChinese = {
   Download: '下载',
   'Download full log': '下载完整日志',
   'Could not request download': '无法请求下载',
-  'Downstream steps keep their current status.': '下游步骤保持当前状态。',
+  'Downstream steps keep their current status. If any of them is aborted, the run does not succeed.':
+    '下游步骤保持当前状态。如果其中有步骤已中止，本次运行不会成功。',
   'Due now': '即将到期',
   Duration: '持续时间',
   'Duration:': '持续时间：',
@@ -871,6 +872,10 @@ export const baseChinese = {
   '{count} matches shown': '显示 {count} 处匹配',
   'Pulled {synced}, removed {deleted}':
     '已拉取 {synced} 项，已移除 {deleted} 项',
+  'Suspended, as renames of a suspended DAG: {names}':
+    '已作为已暂停 DAG 的重命名而暂停：{names}',
+  'Webhooks still point to the old names of renamed DAGs: {names}. Create new ones and give senders their URLs.':
+    'Webhook 仍指向重命名前的 DAG 名称：{names}。请创建新的 Webhook，并将其 URL 告知发送方。',
   'Published {item}': '已发布 {item}',
   'Published {count} item': '已发布 {count} 项',
   'Published {count} items': '已发布 {count} 项',

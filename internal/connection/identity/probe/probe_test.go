@@ -50,6 +50,8 @@ type provider struct {
 	refuse bool
 	// answer replaces the answer to a login or a trade when it is set.
 	answer func(http.ResponseWriter)
+	// failsOnce is a call whose first request gets a 503.
+	failsOnce string
 	// keepsVaultTokens makes a revocation fail.
 	keepsVaultTokens bool
 
@@ -70,6 +72,12 @@ func (p *provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if p.answer != nil {
 		p.answer(w)
+		return
+	}
+	if call == p.failsOnce {
+		p.failsOnce = ""
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, `{"errors":["Vault is sealed"]}`)
 		return
 	}
 	switch call {
@@ -250,6 +258,37 @@ func TestTestVault(t *testing.T) {
 	}
 }
 
+// A test trades its token once, so it does not repeat a login that Vault fails
+// to take. It repeats a revocation, since the Vault token must not outlive it.
+func TestTestVaultLogsInOnce(t *testing.T) {
+	t.Parallel()
+	const login, revoke = "/v1/auth/jwt/login", "/v1/auth/token/revoke-self"
+	for name, tt := range map[string]struct {
+		failsOnce string
+		requests  []string
+		failure   string
+	}{
+		"Login":      {login, []string{login}, `vault login to role "etl" at auth/jwt/login: 503: Vault is sealed`},
+		"Revocation": {revoke, []string{login, revoke, revoke}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := &provider{failsOnce: tt.failsOnce}
+			prober := newProber(t, fake, 0)
+			vault := httptest.NewServer(fake)
+			defer vault.Close()
+			result, err := prober.Test(t.Context(), probe.Request{Name: "vault", Target: ir.IdentityTarget{
+				Provider: ir.IdentityProviderVault, Audience: "vault", Scope: ir.IdentityScopeNamespace,
+				Vault: &ir.VaultIdentity{Address: vault.URL, Role: "etl"},
+			}})
+			require.NoError(t, err)
+			assert.Equal(t, tt.requests, fake.requests)
+			assert.Equal(t, tt.failure, result.Failure)
+			assert.Empty(t, result.Notes)
+		})
+	}
+}
+
 // A refusal comes with the provider's words, without the token that the
 // provider echoed, and points to a rotation only while the key is new.
 func TestTestRefused(t *testing.T) {
@@ -305,8 +344,7 @@ func TestTestNewKeyNote(t *testing.T) {
 		"VaultRefusal":     {vault, reply(http.StatusBadRequest, `{"errors":["error validating token"]}`), true},
 		"AWSUnavailable":   {awsTarget(), reply(http.StatusServiceUnavailable, fmt.Sprintf(stsError, "ServiceUnavailable")), false},
 		"AzureUnavailable": {azure, reply(http.StatusServiceUnavailable, `{"error":"temporarily_unavailable"}`), false},
-		// The Vault client repeats a request after any other 5xx status.
-		"VaultFailure":     {vault, reply(http.StatusNotImplemented, `{"errors":["not supported"]}`), false},
+		"VaultSealed":      {vault, reply(http.StatusServiceUnavailable, `{"errors":["Vault is sealed"]}`), false},
 		"NotGoogle":        {gcp, reply(http.StatusForbidden, "<html>blocked</html>"), false},
 		"NotVault":         {vault, reply(http.StatusForbidden, "<html>blocked</html>"), false},
 		"JSONNotOfVault":   {vault, reply(http.StatusForbidden, `{"message":"Forbidden"}`), false},

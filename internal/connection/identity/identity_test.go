@@ -254,7 +254,7 @@ func TestChooseIssuer(t *testing.T) {
 			server: identity.Server{IssuerSetting: "server", PublicURL: "http://dagu.example.com"}, pinned: staticIssuer,
 			err: identity.ErrIssuerMismatch, errMsg: "public_url must be an HTTPS URL",
 		},
-		"CloudWithoutLicense": {server: identity.Server{IssuerSetting: "cloud", Licensed: licensed(false)}, err: identity.ErrNoIssuer, errMsg: "has no license"},
+		"CloudWithoutLicense": {server: identity.Server{IssuerSetting: "cloud", Licensed: licensed(false)}, err: identity.ErrNoIssuer, errMsg: "is not connected to Dagu Cloud"},
 		"ServerWithoutURL":    {server: identity.Server{IssuerSetting: "server"}, err: identity.ErrNoIssuer, errMsg: "public_url is not set"},
 		// Clouds refuse an issuer without HTTPS, and every token shows its
 		// issuer.
@@ -302,6 +302,30 @@ func TestChooseIssuer(t *testing.T) {
 				assert.NotContains(t, err.Error(), "s3cret")
 			}
 		})
+	}
+}
+
+// Dagu Cloud publishes no keys for another spelling of a server ID, so its
+// issuer must not be pinned for one. The other issuers do not hold the ID, but
+// a subject does, so the error offers them only for an ID that a subject takes.
+func TestCloudIssuerServerID(t *testing.T) {
+	t.Parallel()
+	for id, otherIssuer := range map[string]bool{
+		"01900000-ABCD-7000-8000-000000000042":          true,
+		"01900000abcd70008000000000000042":              false,
+		"{01900000-abcd-7000-8000-000000000042}":        false,
+		"urn:uuid:01900000-abcd-7000-8000-000000000042": false,
+	} {
+		server := identity.Server{ID: id, PublicURL: publicURL, Licensed: licensed(true)}
+		_, err := server.ChooseIssuer(t.Context(), "")
+		require.ErrorIs(t, err, identity.ErrNoIssuer, id)
+		require.ErrorContains(t, err, "license/server_id", id)
+		assert.Equal(t, otherIssuer, strings.Contains(err.Error(), "identity.issuer"), id)
+
+		server.IssuerSetting = identity.IssuerServer
+		issuer, err := server.ChooseIssuer(t.Context(), "")
+		require.NoError(t, err, id)
+		assert.Equal(t, serverIssuer, issuer)
 	}
 }
 
@@ -430,6 +454,9 @@ func TestRotation(t *testing.T) {
 	assert.Equal(t, []identity.KeyState{identity.KeyRetired, identity.KeyCurrent}, states(rotated))
 
 	gone := activated.Add(20 * time.Minute)
+	assert.Zero(t, withNext.NextExpiry(start))
+	assert.Equal(t, gone, rotated.NextExpiry(activated))
+	assert.Zero(t, rotated.NextExpiry(gone))
 	assert.Equal(t, []string{first, second}, publishedIDs(rotated, gone.Add(-time.Second)))
 	assert.Equal(t, []string{second}, publishedIDs(rotated, gone))
 	// The next change of the set forgets the private key.
@@ -447,6 +474,7 @@ func TestRotationKeepsThreeKeys(t *testing.T) {
 	set, err := identity.NewKeySet(now)
 	require.NoError(t, err)
 	first := set[0].ID
+	firstRetired := now.Add(time.Minute)
 	for range 2 {
 		now = now.Add(time.Minute)
 		set, err = set.AddNext(now)
@@ -455,6 +483,7 @@ func TestRotationKeepsThreeKeys(t *testing.T) {
 		require.NoError(t, err)
 	}
 	require.Contains(t, publishedIDs(set, now), first)
+	assert.Equal(t, firstRetired.Add(20*time.Minute), set.NextExpiry(now), "the key that retired first")
 
 	set, err = set.AddNext(now)
 	require.NoError(t, err)
