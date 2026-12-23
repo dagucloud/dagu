@@ -142,7 +142,6 @@ func expectNoSecret(t *testing.T, result *harness.Result, tokens []string) {
 func TestIdentityTest(t *testing.T) {
 	t.Parallel()
 	s, v := newIssuerServer(t), newVault(t)
-	s.env = append(s.env, "DAGU_IDENTITY_ISSUER="+staticIssuer)
 	args := []string{"test", "vault", "--address", v.url, "--ca-cert", v.caCert, "--role", "etl", "--audience", "vault"}
 
 	refused := s.identity(args...)
@@ -152,12 +151,12 @@ func TestIdentityTest(t *testing.T) {
 	expectNoSecret(t, refused, tokens)
 	assert.Equal(t, []string{"/v1/auth/jwt/login"}, requests)
 	claims := claimsOf(tokens[0])
-	assert.Equal(t, []any{staticIssuer, "vault", "test", "vault"}, []any{claims["iss"], claims["aud"], claims["dag_source"], claims["identity"]})
+	assert.Equal(t, []any{s.issuer, "vault", "test", "vault"}, []any{claims["iss"], claims["aud"], claims["dag_source"], claims["identity"]})
 
 	v.accept(subjectIn(t, refused.Stdout()))
 	accepted := s.identity(args...)
 	accepted.ExpectExitCode(0)
-	expectStdout(t, accepted, staticIssuer, "the role etl with the policies default, etl")
+	expectStdout(t, accepted, s.issuer, "the role etl with the policies default, etl")
 	tokens, requests = v.received()
 	expectNoSecret(t, accepted, tokens)
 	assert.Equal(t, []string{"/v1/auth/jwt/login", "/v1/auth/token/revoke-self"}, requests)
@@ -175,7 +174,6 @@ func TestIdentityTest(t *testing.T) {
 func TestConnectionCommands(t *testing.T) {
 	t.Parallel()
 	s, v := newIssuerServer(t), newVault(t)
-	s.env = append(s.env, "DAGU_IDENTITY_ISSUER="+staticIssuer)
 	s.start(t)
 	connection := func(args ...string) *harness.Result {
 		return s.runner.RunWithEnv(s.env, append([]string{"connection"}, args...)...)
@@ -199,7 +197,7 @@ func TestConnectionCommands(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(body), &tested))
 	require.Len(t, tested.Services, 1)
 	assert.True(t, tested.Services[0].Ok)
-	assert.Equal(t, staticIssuer, tested.Identity.Issuer)
+	assert.Equal(t, s.issuer, tested.Identity.Issuer)
 	assert.Equal(t, "the role etl with the policies default, etl", tested.Identity.Principal)
 	tokens, requests := v.received()
 	require.Len(t, tokens, 1)

@@ -22,19 +22,16 @@ import (
 // in the server's DAG directory.
 func (s *issuerServer) writeDAG(t *testing.T, rel, labels, more string) {
 	t.Helper()
-	home, ok := strings.CutPrefix(s.env[0], "DAGU_HOME=")
-	require.True(t, ok)
-	path := filepath.Join(home, "dags", rel)
+	path := filepath.Join(s.home, "dags", rel)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
 	require.NoError(t, os.WriteFile(path, []byte("labels: ["+labels+"]\n"+more+"steps:\n  - run: echo ok\n"), 0o600))
 }
 
-// Spec 116 "Setup": the setup needs no server, pins no issuer, and names the
-// issuer that export writes and the sub that Vault then gets in a token.
+// Spec 116 "Setup": the setup needs no running server, and names the issuer and
+// the sub that Vault then gets in a token.
 func TestSetup(t *testing.T) {
 	t.Parallel()
-	s, v, dir := newIssuerServer(t), newVault(t), t.TempDir()
-	s.env = append(s.env, "DAGU_IDENTITY_ISSUER="+staticIssuer)
+	s, v := newIssuerServer(t), newVault(t)
 	s.writeDAG(t, "etl/daily.yaml", "workspace=ops", "")
 	s.writeDAG(t, "weekly.yml", "workspace=ops", "")
 	target := []string{"vault", "--address", v.url, "--ca-cert", v.caCert, "--role", "etl", "--audience", "vault"}
@@ -45,22 +42,21 @@ func TestSetup(t *testing.T) {
 	}
 
 	daily := setUp("--dag", "etl/daily")
-	daily.ExpectStderrContains("is not pinned yet", "dagu identity issuer set "+staticIssuer, v.url)
+	daily.ExpectStderrContains(s.issuer, v.url)
 	assert.True(t, strings.HasSuffix(subjectIn(t, daily.Stderr()), ":namespace:ops:dag:etl/daily"), daily.Stderr())
-	expectStdout(t, daily, "==> Terraform", "==> CLI", subjectIn(t, daily.Stderr()), staticIssuer, "BEGIN PUBLIC KEY",
+	expectStdout(t, daily, "==> Terraform", "==> CLI", subjectIn(t, daily.Stderr()), s.issuer, "BEGIN PUBLIC KEY",
 		"DAG authors can mint a token")
 	assert.NotContains(t, daily.Stdout(), "PRIVATE")
 	weekly := setUp("--dag", "weekly.yml", "--format", "cli")
 	assert.True(t, strings.HasSuffix(subjectIn(t, weekly.Stderr()), ":namespace:ops:dag:weekly.yml"), weekly.Stderr())
 	assert.NotContains(t, weekly.Stdout(), "==>")
 
-	s.identity("export", "--out", dir).ExpectExitCode(0)
-	assert.Equal(t, staticIssuer, exportedIssuer(t, dir))
 	namespace := setUp("--scope", "namespace", "--workspace", "ops")
-	namespace.ExpectStderrContains("is not pinned yet")
 	v.accept(subjectIn(t, namespace.Stderr()))
 	s.identity(append(append([]string{"test"}, target...), "--scope", "namespace", "--workspace", "ops")...).ExpectExitCode(0)
-	assert.NotContains(t, setUp("--dag", "etl/daily").Stderr(), "is not pinned yet")
+	tokens, _ := v.received()
+	require.Len(t, tokens, 1)
+	assert.Equal(t, s.issuer, claimsOf(tokens[0])["iss"])
 
 	refused := s.identity(append([]string{"setup"}, target...)...)
 	refused.ExpectNonZeroExitCode()
@@ -73,7 +69,6 @@ func TestSetup(t *testing.T) {
 func TestSetupMatchesRun(t *testing.T) {
 	t.Parallel()
 	s, v := newIssuerServer(t), newVault(t)
-	s.env = append(s.env, "DAGU_IDENTITY_ISSUER="+staticIssuer)
 	secret := fmt.Sprintf(`
 identity:
   vault: {address: %q, role: etl, audience: vault, ca_cert: %q}
@@ -113,7 +108,6 @@ secrets:
 func TestSetupConnection(t *testing.T) {
 	t.Parallel()
 	s := newIssuerServer(t)
-	s.env = append(s.env, "DAGU_IDENTITY_ISSUER="+staticIssuer)
 	s.writeDAG(t, "daily.yaml", "", "")
 	s.start(t)
 	add := func(args ...string) {
@@ -165,10 +159,8 @@ func (s server) setup(t *testing.T, body string) identitySetup {
 // every form of a DAG's setup pins them.
 func TestSetupAPI(t *testing.T) {
 	t.Parallel()
-	home := t.TempDir()
 	s := newIssuerServer(t)
-	s.env = append(s.env, "DAGU_HOME="+home, "DAGU_IDENTITY_ISSUER="+staticIssuer)
-	dags := filepath.Join(home, "dags")
+	dags := filepath.Join(s.home, "dags")
 	require.NoError(t, os.MkdirAll(dags, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(dags, "nightly.yaml"), []byte(
 		"identity: {aws: \"arn:aws:iam::111122223333:role/dagu-etl\"}\n"+
@@ -214,7 +206,7 @@ func TestSetupAPI(t *testing.T) {
 	require.NotNil(t, aws.CloudFormation)
 	assert.Equal(t, "111122223333", aws.CloudFormation.Account)
 	for form, document := range map[string]string{"terraform": aws.Terraform, "cli": aws.CLI, "cloudFormation": aws.CloudFormation.CLI} {
-		for _, pinned := range []string{strings.TrimPrefix(staticIssuer, "https://"), aws.Subject, "sts.amazonaws.com"} {
+		for _, pinned := range []string{strings.TrimPrefix(s.issuer, "https://"), aws.Subject, "sts.amazonaws.com"} {
 			assert.Contains(t, document, pinned, form)
 		}
 	}
