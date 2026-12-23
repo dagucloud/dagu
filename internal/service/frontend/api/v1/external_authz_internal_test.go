@@ -697,6 +697,14 @@ func TestExternalIdentityKey(t *testing.T) {
 	require.Equal(t, errExternalUnavailable, err)
 	setDown(false)
 
+	// The policy knows no admin, so nobody reads why the server cannot sign.
+	publisher := env.api.identity
+	env.api.identity = identity.NewPublisher(identity.NewMinter(keys, identity.Server{
+		ID: "0f9ad1c1-5c8e-4e0b-9d3c-7a1c2b3d4e5f", IssuerSetting: identity.IssuerServer,
+	}))
+	require.NotContains(t, *setup("alice").Error, "public_url")
+	env.api.identity = publisher
+
 	refused := setup("bob")
 	require.Equal(t, new(generatedapi.IdentitySetupErrorCodeNoKey), refused.ErrorCode)
 	require.NotNil(t, refused.Subject)

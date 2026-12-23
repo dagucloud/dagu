@@ -904,7 +904,7 @@ above in the workspace or the namespace, as reading a connection does.
   400. A DAG or a connection that does not exist, or that the caller may not
   see, answers 404.
 - On a file system that ignores case, the `sub` has the name of the DAG's
-  file, however `dag` spells it.
+  file or link as its directory lists it, however `dag` spells it.
 
 | Response field | Value |
 | --- | --- |
@@ -918,14 +918,17 @@ above in the workspace or the namespace, as reading a connection does.
 
 - Without an issuer, for a refused [value](#values), or for a DAG that gets no
   token, the answer is 200 with `error` and the claims that are known.
+- Why the server cannot sign a token, such as a key file that it cannot read,
+  is logged, and shows in `error` to an admin alone. Others, and everyone while
+  an external policy decides, read there that the server's log has it.
+- Later versions may add codes. A client shows the text for one that it does
+  not know.
 - `oidc` has no form and no `error`. Its relying party must require the
   `issuer`, the `subject`, and the audience.
 - A setup for Google Cloud or Vault holds the server's keys. While there are
-  none, a caller who may create connections in the workspace or the namespace
-  creates the first one, after the checks of a new connection there: a
-  workspace that does not exist answers 404. For anyone else, the answer is
-  200 with the claims, and `error` says that there is no key and who can
-  create it.
+  none, only a caller who may create connections in the workspace or the
+  namespace creates the first one. For anyone else, the answer is 200 with the
+  claims, and `error` says that there is no key and who can create it.
 - No setup pins the issuer.
 - For a `sub` with the source `inline`, the note `inline_subject` says that a
   run of an inline spec of the same name in the namespace gets the same `sub`.

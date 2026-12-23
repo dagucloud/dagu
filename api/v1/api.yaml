@@ -13048,7 +13048,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: "No such connection, DAG, or workspace. While workload identity is off, the body is that of a path that does not exist"
+          description: "No such connection or DAG. While workload identity is off, the body is that of a path that does not exist"
           content:
             application/json:
               schema:
@@ -27073,7 +27073,7 @@ components:
           description: "The sub of the tokens. Absent when the DAG or its namespace gets no token"
         error:
           type: string
-          description: "Why there is no document, such as no issuer, no key yet, or a sub that is too long for Google Cloud"
+          description: "Why there is no document, such as no issuer, no key yet, or a sub that is too long for Google Cloud. Why the server cannot sign tokens shows to an admin alone. Others read that the server's log has it"
         errorCode:
           $ref: "#/components/schemas/IdentitySetupErrorCode"
         terraform:
@@ -27096,7 +27096,7 @@ components:
     IdentitySetupErrorCode:
       type: string
       enum: ["no_key"]
-      description: "Which error it is, for the errors that have a code. no_key: the server has no signing key yet, and the caller may not create it"
+      description: "Which error it is, for the errors that have a code. no_key: the server has no signing key yet, and the caller may not create it. Later versions may add values, so a client shows the text in error for a value that it does not know"
 
     IdentitySetupNote:
       type: object
@@ -27107,7 +27107,7 @@ components:
         code:
           type: string
           enum: ["inline_subject"]
-          description: "inline_subject: the sub holds only the name of the DAG, so a run of an inline spec of that name in the namespace gets the same one"
+          description: "inline_subject: the sub holds only the name of the DAG, so a run of an inline spec of that name in the namespace gets the same one. Later versions may add values, so a client shows message for a value that it does not know"
         message:
           type: string
 

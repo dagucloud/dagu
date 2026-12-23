@@ -275,10 +275,6 @@ func TestIdentitySetupCreatesKey(t *testing.T) {
 		assert.Nil(t, setup.Terraform)
 		assert.Nil(t, setup.Cli)
 	}
-	// A workspace must exist, as for a new connection.
-	missing := admin
-	missing.query = "?workspace=missing"
-	assert.Contains(t, missing.do(t, google, http.StatusNotFound).Body, "Workspace")
 	assert.Empty(t, admin.status(t).Keys)
 
 	created := inLab.setup(t, google)
@@ -325,21 +321,97 @@ func TestIdentitySetupOfLinkedDAG(t *testing.T) {
 }
 
 // A file system that ignores case finds a DAG by any spelling, and only that of
-// its file is in the sub of its scheduled runs.
+// its file is in the sub of its scheduled runs. The sub of a linked DAG holds
+// its name, which is that of the link.
 func TestIdentitySetupNamesListedFile(t *testing.T) {
 	t.Parallel()
-	server := setupBuiltinAuthServer(t, withIdentity)
-	dagsDir := server.Config.Paths.DAGsDir
-	writeDAG(t, dagsDir, "nightly.yaml", "steps:\n  - run: \"true\"\n")
+	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
+		withIdentity(cfg)
+		cfg.DAGDiscovery.Symlinks = true
+	})
+	dagsDir, outside := server.Config.Paths.DAGsDir, t.TempDir()
+	const spec = "steps:\n  - run: \"true\"\n"
+	writeDAG(t, dagsDir, "nightly.yaml", spec)
+	writeDAG(t, outside, "report.yaml", spec)
 	if !fileutil.IsCaseInsensitiveFS(filepath.Join(dagsDir, "nightly.yaml")) {
 		t.Skip("the file system tells names apart by case")
 	}
+	if err := os.Symlink(filepath.Join(outside, "report.yaml"), filepath.Join(dagsDir, "linked.yaml")); err != nil {
+		t.Skipf("symlink creation is unavailable: %v", err)
+	}
 	admin := setupClient{server: server, token: getAdminToken(t, server)}
-	for _, dag := range []string{"nightly", "Nightly"} {
+	for dag, subject := range map[string]string{
+		"nightly": ":dag:nightly", "Nightly": ":dag:nightly",
+		"linked": ":inline:linked", "Linked": ":inline:linked", "LINKED": ":inline:linked",
+	} {
 		setup := admin.setup(t, api.IdentitySetupRequest{
 			Dag: &dag, Provider: new(api.ConnectionProviderNameAws), Identity: &api.ConnectionIdentity{RoleArn: new(identityRoleARN)},
 		})
-		assert.True(t, strings.HasSuffix(*setup.Subject, ":dag:nightly"), *setup.Subject)
+		assert.True(t, strings.HasSuffix(*setup.Subject, subject), "%s: %s", dag, *setup.Subject)
+	}
+}
+
+// The key belongs to the server, so a DAG whose label names a workspace that
+// has no record gets the same setup before the key exists as after.
+func TestIdentitySetupWithoutWorkspaceRecord(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t, withIdentity)
+	admin := setupClient{server: server, token: getAdminToken(t, server)}
+	writeDAG(t, server.Config.Paths.DAGsDir, "of-data.yaml", "labels: [workspace=data]\nsteps:\n  - run: \"true\"\n")
+	setup := admin.setup(t, api.IdentitySetupRequest{
+		Dag: new("of-data"), Provider: new(api.ConnectionProviderNameVault),
+		Identity: &api.ConnectionIdentity{Address: new(setupVault), Role: new("etl"), Audience: new("vault")},
+	})
+	assert.Nil(t, setup.Error)
+	assert.Contains(t, *setup.Cli, "BEGIN PUBLIC KEY")
+}
+
+// Why a key store fails names files of the server. Only an admin reads it, as
+// in the identity's status, and the log has it for everyone else.
+func TestIdentitySetupHidesPaths(t *testing.T) {
+	t.Parallel()
+	const keysFile = "keys.json"
+	for _, tc := range []struct {
+		name  string
+		role  api.UserRole
+		spoil func(t *testing.T, dir string)
+	}{
+		{"UnreadableKeys", api.UserRoleViewer, func(t *testing.T, dir string) {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, keysFile), []byte("spoiled"), 0o600))
+		}},
+		// A link to nothing reads as a missing file and lets none be created.
+		{"UncreatableKeys", api.UserRoleManager, func(t *testing.T, dir string) {
+			if err := os.Symlink(filepath.Join(dir, "missing"), filepath.Join(dir, keysFile)); err != nil {
+				t.Skipf("symlink creation is unavailable: %v", err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			server := setupBuiltinAuthServerWith(t, test.WithConfigMutator(withIdentity), test.WithCaptureLoggingOutput())
+			admin := setupClient{server: server, token: getAdminToken(t, server)}
+			dir := filepath.Join(server.Config.Paths.DataDir, "identity")
+			require.NoError(t, os.MkdirAll(dir, 0o700))
+			tc.spoil(t, dir)
+			vault := api.IdentitySetupRequest{
+				Provider: new(api.ConnectionProviderNameVault),
+				Identity: &api.ConnectionIdentity{
+					Address: new(setupVault), Role: new("etl"), Audience: new("vault"), Scope: new(api.ConnectionIdentityScopeNamespace),
+				},
+			}
+
+			other := admin
+			other.token = createAPIKeyForRole(t, server, admin.token, "other", tc.role)
+			setup := other.setup(t, vault)
+			require.NotNil(t, setup.Error)
+			assert.Nil(t, setup.ErrorCode)
+			assert.NotContains(t, *setup.Error, keysFile)
+			assert.Contains(t, *setup.Error, "the server's log")
+			assert.NotNil(t, setup.Subject)
+			assert.Regexp(t, "cannot sign tokens.*"+keysFile, server.LoggingOutput.String())
+
+			assert.Contains(t, *admin.setup(t, vault).Error, keysFile)
+		})
 	}
 }
 
