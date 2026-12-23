@@ -195,14 +195,16 @@ func TestIdentityAdmission(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			settings := tt.settings + "experimental_workload_identity: true\n"
+			settings := "experimental_workload_identity: true\n" + tt.settings
 			if name != "NoIssuer" {
 				settings += "identity: {issuer: '" + testIssuer + "'}\n"
 			}
 			h := newNamespacesHome(t, false)
-			h.configure(t, settings)
+			config, err := os.ReadFile(h.config)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(h.config, append(config, settings...), 0o600))
 			h.write(t, "daily.yaml", tt.yaml)
-			_, _, err := h.runDagu(t, []*cobra.Command{Start()}, append([]string{"start", "--run-id=run-1", "daily"}, tt.args...)...)
+			_, _, err = h.runDagu(t, []*cobra.Command{Start()}, append([]string{"start", "--run-id=run-1", "daily"}, tt.args...)...)
 			require.ErrorContains(t, err, tt.want)
 
 			ctx, err := NewContext(h.command(t, "start", ""), nil)

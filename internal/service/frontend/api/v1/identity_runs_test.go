@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
@@ -93,12 +94,25 @@ steps:
 		return true
 	})
 
-	server.Client().Post("/api/v1/dag-runs/child/"+queued+"/reschedule", api.RescheduleDAGRunJSONRequestBody{DagRunId: new("run-2")}).
-		ExpectStatus(http.StatusOK).Send(t)
-	attempt, dag := test.WaitForAttemptSnapshotWithDAG(t, server, "child", "run-2")
-	token, err := file.NewServerStores(server.Config).IdentitySigner(server.DAGRunRepository).
-		Source(identity.Run{DAG: dag, ID: "run-2", AttemptID: attempt.ID()}).
-		Token(t.Context(), identity.TokenRequest{Provider: "oidc", Step: "call"})
+	reschedule := func(runID, newRunID string) *ir.DAG {
+		server.Client().Post("/api/v1/dag-runs/child/"+runID+"/reschedule", api.RescheduleDAGRunJSONRequestBody{DagRunId: &newRunID}).
+			ExpectStatus(http.StatusOK).Send(t)
+		attempt, dag := test.WaitForAttemptSnapshotWithDAG(t, server, "child", newRunID)
+		token, err := file.NewServerStores(server.Config).IdentitySigner(server.DAGRunRepository).
+			Source(identity.Run{DAG: dag, ID: newRunID, AttemptID: attempt.ID()}).
+			Token(t.Context(), identity.TokenRequest{Provider: "oidc", Step: "call"})
+		require.NoError(t, err)
+		assert.Contains(t, token.Subject, ":namespace:ops:dag:daily", newRunID)
+		return dag
+	}
+	dag := reschedule(queued, "run-2")
+
+	// A backfilled run names its file for its identities alone.
+	dag.SourceFile, dag.IdentityFile = "", dag.SourceFile
+	attempt, err := server.DAGRunRepository.CreateAttempt(t.Context(), dag, time.Now(), "run-3", persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
-	assert.Contains(t, token.Subject, ":namespace:ops:dag:daily")
+	require.NoError(t, attempt.Open(t.Context()))
+	require.NoError(t, attempt.Write(t.Context(), ir.DAGRunStatus{Name: "child", DAGRunID: "run-3", AttemptID: attempt.ID(), Status: ir.Succeeded}))
+	require.NoError(t, attempt.Close(t.Context()))
+	reschedule("run-3", "run-4")
 }

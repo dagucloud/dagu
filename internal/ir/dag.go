@@ -270,6 +270,11 @@ type DAG struct {
 	// the DAG that runs it. Nil is unknown, and a run then gets no identity
 	// token. It is set only while workload identity is on.
 	IdentityWorkspace *string `json:"identityWorkspace,omitempty"`
+	// IdentityFile is the file that names the DAG in the subject of its
+	// workload identities when SourceFile does not hold it, as for a run of
+	// the text that a backfill pinned. It changes nothing else of a run, and
+	// is set only while workload identity is on.
+	IdentityFile string `json:"identityFile,omitempty"`
 	// Container contains the container definition for the DAG.
 	Container *Container `json:"container,omitempty"`
 	// RunConfig contains configuration for controlling user interactions during DAG runs.
@@ -485,7 +490,8 @@ func (d *DAG) UnmarshalJSON(data []byte) error {
 
 // LocalDAG returns a copy of the DAG named name that is defined in d's file. Its
 // SourceFile is d's when d has one: d may run from a copy of its file, and its
-// local DAGs were then loaded from that copy. Its IdentityWorkspace is d's.
+// local DAGs were then loaded from that copy. Its IdentityWorkspace and
+// IdentityFile are d's.
 func (d *DAG) LocalDAG(name string) (*DAG, bool) {
 	if d == nil {
 		return nil, false
@@ -497,6 +503,7 @@ func (d *DAG) LocalDAG(name string) (*DAG, bool) {
 	local = local.Clone()
 	local.SourceFile = cmp.Or(d.SourceFile, local.SourceFile)
 	local.IdentityWorkspace = d.IdentityWorkspace
+	local.IdentityFile = d.IdentityFile
 	return local, true
 }
 
