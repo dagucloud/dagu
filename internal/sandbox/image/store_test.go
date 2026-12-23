@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -98,16 +99,17 @@ func TestDelete(t *testing.T) {
 }
 
 // Two stores on one directory, as two processes would have, download an
-// image once when they pull it at the same time.
+// image once when they pull it at the same time, and both report the pull.
 func TestGetConcurrent(t *testing.T) {
 	reg := newTestRegistry(t)
 	desc := reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("f", "content"))}})
 	layer := reg.layers(desc)[0].Digest.String()
+	var pulls atomic.Int32
 	reg.setIntercept(func(_ http.ResponseWriter, r *http.Request) bool {
 		if strings.HasSuffix(r.URL.Path, layer) {
-			// Hold the download until the other pull has resolved the
-			// image and waits for it.
-			assert.Eventually(t, func() bool { return reg.count("/manifests/") >= 2 }, 10*time.Second, 10*time.Millisecond)
+			// Hold the download until the other Get reports that it waits
+			// for it.
+			assert.Eventually(t, func() bool { return pulls.Load() == 2 }, 10*time.Second, 10*time.Millisecond)
 		}
 		return false
 	})
@@ -119,7 +121,7 @@ func TestGetConcurrent(t *testing.T) {
 		s, err := Open(dir, 1<<30)
 		require.NoError(t, err)
 		wg.Go(func() {
-			img, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
+			img, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{OnPull: func(Pull) { pulls.Add(1) }})
 			assert.NoError(t, err)
 			images[i] = img
 		})
@@ -129,6 +131,7 @@ func TestGetConcurrent(t *testing.T) {
 	assert.Equal(t, images[0], images[1])
 	assert.Equal(t, desc.Digest, images[0].Digest)
 	assert.Equal(t, 1, reg.count(layer), "one download of the layer")
+	assert.Equal(t, int32(2), pulls.Load(), "a report of the pull for each Get")
 }
 
 // A cancelled pull stores nothing and leaves nothing behind.

@@ -13,6 +13,7 @@
 //	    image.json              its environment
 //	refs/<hash>                 the digest that a reference named last
 //	locks/<algorithm>-<hex>     held while a pull or a deletion of the digest runs
+//	locks/refs                  held while a record of refs changes
 //	tmp/<algorithm>-<hex>/      the work of that pull or deletion
 package image
 
@@ -89,7 +90,8 @@ type Login struct {
 type PullOptions struct {
 	// Login authenticates to the registry. Without it, a pull is anonymous.
 	Login Login
-	// OnPull, when set, is called when a download starts.
+	// OnPull, when set, is called once when Get has to wait for a download
+	// of the image: its own, or one that another Get runs.
 	OnPull func(Pull)
 }
 
@@ -186,7 +188,9 @@ func (s *Store) find(named reference.Named) (Image, error) {
 	return s.load(rec.Digest)
 }
 
-func (s *Store) pull(ctx context.Context, named reference.Named, opts PullOptions) (Image, error) {
+// pull stores the image of named, unless the store has it, and records that
+// named names it.
+func (s *Store) pull(ctx context.Context, named reference.Named, opts PullOptions) (_ Image, err error) {
 	reg, err := connect(ctx, named, opts.Login, s.transport)
 	if err != nil {
 		return Image{}, err
@@ -195,40 +199,58 @@ func (s *Store) pull(ctx context.Context, named reference.Named, opts PullOption
 	if err != nil {
 		return Image{}, err
 	}
-	img, err := s.store(ctx, reg, remote, func(size int64) {
-		if opts.OnPull != nil {
+	size, err := s.downloadSize(remote.layers)
+	if err != nil {
+		return Image{}, err
+	}
+	reported := false
+	report := func() {
+		if !reported && opts.OnPull != nil {
+			reported = true
 			opts.OnPull(Pull{Reference: named.String(), Digest: remote.digest, Size: size})
 		}
-	})
+	}
+
+	// The lock is held until the record is written, so that a deletion of
+	// the image, which forgets the records that name it, runs before the
+	// record is written or after.
+	unlock, err := lock(ctx, s.path(locksDir, remote.digest), report)
 	if err != nil {
 		return Image{}, err
 	}
-	rec, err := json.Marshal(refRecord{Reference: named.String(), Digest: img.Digest})
+	defer func() { err = errors.Join(err, unlock()) }()
+	img, err := s.load(remote.digest)
+	if errors.Is(err, fs.ErrNotExist) {
+		report()
+		img, err = s.store(ctx, reg, remote)
+	}
 	if err != nil {
 		return Image{}, err
 	}
-	if err := fileutil.WriteFileAtomic(s.refPath(named), rec, fileMode); err != nil {
+	if err := s.setRef(ctx, named, img.Digest); err != nil {
 		return Image{}, err
 	}
 	return img, nil
 }
 
-// store downloads and stores an image, unless the store has it. It calls
-// started when the download starts, with its size.
-func (s *Store) store(ctx context.Context, reg *registry, remote *remoteImage, started func(size int64)) (_ Image, err error) {
-	unlock, err := s.lock(ctx, remote.digest)
-	if err != nil {
-		return Image{}, err
+// downloadSize returns the bytes of the layers, which may be at most the
+// store's limit.
+func (s *Store) downloadSize(layers []ocispec.Descriptor) (int64, error) {
+	var size int64
+	for _, l := range layers {
+		// Compared before it is added, as a sum of sizes that a manifest
+		// declares can overflow.
+		if l.Size > s.maxSize-size {
+			return 0, fmt.Errorf("the layers have more than %d bytes", s.maxSize)
+		}
+		size += l.Size
 	}
-	defer func() { err = errors.Join(err, unlock()) }()
-	if img, err := s.load(remote.digest); !errors.Is(err, fs.ErrNotExist) {
-		return img, err
-	}
+	return size, nil
+}
 
-	size, err := s.downloadSize(remote.layers)
-	if err != nil {
-		return Image{}, err
-	}
+// store downloads and stores an image. The caller holds the lock of its
+// digest.
+func (s *Store) store(ctx context.Context, reg *registry, remote *remoteImage) (_ Image, err error) {
 	if err := s.sweep(); err != nil {
 		return Image{}, err
 	}
@@ -242,7 +264,6 @@ func (s *Store) store(ctx context.Context, reg *registry, remote *remoteImage, s
 	// Once the image is in place, work no longer exists.
 	defer func() { err = errors.Join(err, os.RemoveAll(work)) }() //nolint:gosec // path is built from the store's own layout
 
-	started(size)
 	layers := make([]layer, len(remote.layers))
 	for i, d := range remote.layers {
 		path := filepath.Join(work, fmt.Sprintf("layer-%d", i))
@@ -267,21 +288,6 @@ func (s *Store) store(ctx context.Context, reg *registry, remote *remoteImage, s
 		return Image{}, err
 	}
 	return s.load(remote.digest)
-}
-
-// downloadSize returns the bytes of the layers, which may be at most the
-// store's limit.
-func (s *Store) downloadSize(layers []ocispec.Descriptor) (int64, error) {
-	var size int64
-	for _, l := range layers {
-		// Compared before it is added, as a sum of sizes that a manifest
-		// declares can overflow.
-		if l.Size > s.maxSize-size {
-			return 0, fmt.Errorf("the layers have more than %d bytes", s.maxSize)
-		}
-		size += l.Size
-	}
-	return size, nil
 }
 
 func download(ctx context.Context, reg *registry, d ocispec.Descriptor, path string) error {
@@ -368,7 +374,7 @@ func (s *Store) Delete(ctx context.Context, d digest.Digest) (err error) {
 	if err := d.Validate(); err != nil {
 		return err
 	}
-	unlock, err := s.lock(ctx, d)
+	unlock, err := lock(ctx, s.path(locksDir, d), nil)
 	if err != nil {
 		return err
 	}
@@ -385,11 +391,32 @@ func (s *Store) Delete(ctx context.Context, d digest.Digest) (err error) {
 	if err := os.RemoveAll(work); err != nil { //nolint:gosec // path is built from the store's own layout
 		return err
 	}
-	return s.forget(d)
+	return s.forget(ctx, d)
 }
 
-// forget removes the records of the references that name d.
-func (s *Store) forget(d digest.Digest) error {
+// setRef records that named names the image of digest d.
+func (s *Store) setRef(ctx context.Context, named reference.Named, d digest.Digest) (err error) {
+	rec, err := json.Marshal(refRecord{Reference: named.String(), Digest: d})
+	if err != nil {
+		return err
+	}
+	unlock, err := s.lockRefs(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, unlock()) }()
+	return fileutil.WriteFileAtomic(s.refPath(named), rec, fileMode)
+}
+
+// forget removes the records of the references that name d. The lock of the
+// records keeps a pull from replacing a record between its read and its
+// removal, which would remove the record of another image.
+func (s *Store) forget(ctx context.Context, d digest.Digest) (err error) {
+	unlock, err := s.lockRefs(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, unlock()) }()
 	dir := filepath.Join(s.dir, refsDir)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -440,15 +467,23 @@ func (s *Store) sweep() error {
 	return nil
 }
 
-// lock takes the lock of digest d, and waits while another holder has it.
-func (s *Store) lock(ctx context.Context, d digest.Digest) (unlock func() error, err error) {
-	path := s.path(locksDir, d)
+// lockRefs takes the lock of the records of refs.
+func (s *Store) lockRefs(ctx context.Context) (unlock func() error, err error) {
+	return lock(ctx, filepath.Join(s.dir, locksDir, refsDir), nil)
+}
+
+// lock takes the lock file at path, and waits while another holder has it.
+// It calls waiting, when set, once before it waits.
+func lock(ctx context.Context, path string, waiting func()) (unlock func() error, err error) {
 	ticker := time.NewTicker(lockPoll)
 	defer ticker.Stop()
-	for {
+	for first := true; ; first = false {
 		unlock, ok, err := tryLock(path)
 		if err != nil || ok {
 			return unlock, err
+		}
+		if first && waiting != nil {
+			waiting()
 		}
 		select {
 		case <-ctx.Done():
