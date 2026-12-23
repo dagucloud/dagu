@@ -360,6 +360,51 @@ func TestIdentitySetupMissingSkill(t *testing.T) {
 	assert.Regexp(t, `Subject: .*:dag:daily\n`, stderr)
 }
 
+// Where a DAG logs in to Vault decides which role its tokens reach, so an
+// omitted flag takes the DAG's setting.
+func TestIdentitySetupVaultLoginOfDAG(t *testing.T) {
+	t.Parallel()
+	const login = "vault: {address: 'https://vault.example.com', role: etl, audience: internal"
+	for name, tt := range map[string]struct {
+		logins []string // More settings of each identity in the DAG.
+		args   []string
+		script []string // Lines of the script for the Vault CLI.
+		note   string
+		err    string
+	}{
+		"Omitted":        {[]string{"mount: ci, vault_namespace: team"}, nil, []string{"auth/ci/role/etl", "VAULT_NAMESPACE=team"}, "", ""},
+		"Same":           {[]string{"mount: ci, vault_namespace: team"}, []string{"--mount=ci", "--vault-namespace=team/"}, []string{"auth/ci/role/etl", "VAULT_NAMESPACE=team"}, "", ""},
+		"OtherMount":     {[]string{"mount: ci"}, []string{"--mount=jwt"}, []string{"auth/jwt/role/etl"}, "WARNING: --mount is jwt, but the identity in the DAG has the mount ci.", ""},
+		"OtherNamespace": {[]string{"vault_namespace: team"}, []string{"--vault-namespace=ops"}, []string{"VAULT_NAMESPACE=ops"}, "WARNING: --vault-namespace is ops, but the identity in the DAG has the vault_namespace team.", ""},
+		"NoNamespace":    {[]string{"mount: ci"}, []string{"--vault-namespace=ops"}, []string{"auth/ci/role/etl", "VAULT_NAMESPACE=ops"}, "WARNING: --vault-namespace is ops, but the identity in the DAG has the vault_namespace (none).", ""},
+		"TwoMounts":      {[]string{"mount: ci", "mount: jwt"}, nil, nil, "", "with the mounts ci and jwt: choose one with --mount, and set up each"},
+		"OneOfTwoMounts": {[]string{"mount: ci, scope: namespace", "mount: jwt"}, []string{"--mount=ci"}, []string{"auth/ci/role/etl", ":namespace:default\""}, "The DAG also names this target with the mount jwt, which needs a setup of its own.", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newIdentityHome(t, false)
+			steps := "steps:\n"
+			for _, settings := range tt.logins {
+				steps += "  - {run: ls, identity: {" + login + ", " + settings + "}}}\n"
+			}
+			h.write(t, "daily.yaml", steps)
+			stdout, stderr, err := h.setUpIdentity(t, append([]string{"vault", "--address=https://vault.example.com", "--role=etl", "--dag=daily", "--format=cli"}, tt.args...)...)
+			if tt.err != "" {
+				require.ErrorContains(t, err, tt.err)
+				return
+			}
+			require.NoError(t, err)
+			for _, line := range tt.script {
+				assert.Contains(t, stdout, line)
+			}
+			if tt.note == "" {
+				assert.NotContains(t, stderr, "but the identity in the DAG")
+			}
+			assert.Contains(t, stderr, tt.note)
+		})
+	}
+}
+
 func TestIdentitySetupForms(t *testing.T) {
 	t.Parallel()
 	h := newIdentityHome(t, false)

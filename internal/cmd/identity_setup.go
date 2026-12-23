@@ -98,7 +98,8 @@ DAG gives it. --dag names the DAG to trust, as 'dagu start' does. The scope dag
 needs it, and is the default of every provider but azure. To trust more than one
 DAG, pass --scope namespace, for the namespace, or, while namespaces are off,
 the DAGs of --workspace, or --scope server. With --dag, the scope and the
-audience that the DAG gives the target are the defaults.
+audience that the DAG gives the target are the defaults, and for Vault the mount
+and the Vault namespace too.
 
 Run it where the Dagu server runs, as its user and with its DAGU_HOME. It reads
 the server's identity in the data directory, and creates one where there is
@@ -451,37 +452,67 @@ func errNoIdentityDAG(named ir.Identity) error {
 	return errors.New(problem + ", or --scope namespace for every DAG of the namespace")
 }
 
-// completeTarget gives target the scope and the audience that it lacks, from
-// the DAG's identities for the same trust. It returns the notes on what an
+// identityChoice is a setting that a setup takes from the DAG when its flag is
+// omitted.
+type identityChoice struct {
+	key string
+	of  func(*ir.IdentityTarget) *string
+	// oneTrust reports that what holds the trust takes one value alone.
+	oneTrust bool
+}
+
+// identityChoices returns the choices of a setup for provider. The value of
+// each one narrows down the identities that the next one is taken from.
+func identityChoices(provider ir.IdentityProvider) []identityChoice {
+	var choices []identityChoice
+	if provider == ir.IdentityProviderVault {
+		// These two say which role the DAG logs in with.
+		choices = append(choices,
+			identityChoice{key: "vault_namespace", of: func(t *ir.IdentityTarget) *string { return &t.Vault.Namespace }},
+			identityChoice{key: "mount", of: func(t *ir.IdentityTarget) *string { return &t.Vault.Mount }})
+	}
+	// A role of AWS or Vault holds the trust of one setup. Another setup for
+	// the role fails, or takes the role from the first.
+	isRole := provider == ir.IdentityProviderAWS || provider == ir.IdentityProviderVault
+	return append(choices,
+		identityChoice{identityScopeSetting, func(t *ir.IdentityTarget) *string { return (*string)(&t.Scope) }, isRole},
+		identityChoice{"audience", func(t *ir.IdentityTarget) *string { return &t.Audience }, isRole})
+}
+
+// completeTarget gives target the settings of identityChoices that it lacks,
+// from the DAG's identities for the same trust. It returns the notes on what an
 // identity in the DAG must say for its tokens to match.
 func (o identityOwner) completeTarget(target *ir.IdentityTarget) ([]string, error) {
+	*target = trimVaultNamespace(*target)
 	var same []ir.IdentityTarget
 	for _, own := range o.targets {
 		if slices.Equal(identityTrustOf(own), identityTrustOf(*target)) {
-			same = append(same, own)
+			same = append(same, trimVaultNamespace(own))
 		}
 	}
 	if len(same) == 0 {
 		return append(identitySettingsNote(target.WithDefaults()), o.serviceAccountNotes(*target)...), nil
 	}
-	scopes := make([]string, len(same))
-	for i, own := range same {
-		scopes[i] = string(own.Scope)
-	}
-	scope, notes, err := chooseIdentitySetting(target.Provider, identityScopeSetting, string(target.Scope), scopes)
-	if err != nil {
-		return nil, err
-	}
-	target.Scope = ir.IdentityScope(scope)
-	var audiences []string
-	for _, own := range same {
-		if own.Scope == target.Scope || !slices.Contains(scopes, scope) {
-			audiences = append(audiences, own.Audience)
+	var notes []string
+	for _, choice := range identityChoices(target.Provider) {
+		own := make([]string, len(same))
+		for i := range same {
+			own[i] = *choice.of(&same[i])
+		}
+		given := choice.of(target)
+		value, note, err := choice.choose(*given, own)
+		if err != nil {
+			return nil, err
+		}
+		if note != "" {
+			notes = append(notes, note)
+		}
+		*given = value
+		if slices.Contains(own, value) {
+			same = slices.DeleteFunc(same, func(own ir.IdentityTarget) bool { return *choice.of(&own) != value })
 		}
 	}
-	audience, more, err := chooseIdentitySetting(target.Provider, "audience", target.Audience, audiences)
-	target.Audience = audience
-	return append(notes, more...), err
+	return notes, nil
 }
 
 // serviceAccountNotes warns when the DAG's identities for the pool provider of
@@ -507,41 +538,55 @@ func (o identityOwner) serviceAccountNotes(target ir.IdentityTarget) []string {
 	return notes
 }
 
-// chooseIdentitySetting returns the value of setting for the setup: given, the
-// value of its flag, or else the one that the DAG's identities have. The notes
-// name the identities whose tokens do not match given.
-func chooseIdentitySetting(provider ir.IdentityProvider, setting, given string, own []string) (string, []string, error) {
-	// A role of AWS or Vault holds the trust of one setup. Another setup for
-	// the role fails, or takes the role from the first.
-	const oneTrust = "but the role trusts one sub and one audience, so these identities need the same scope and audience, or a role each"
-	isRole := provider == ir.IdentityProviderAWS || provider == ir.IdentityProviderVault
+// trimVaultNamespace returns target with its Vault namespace in one spelling:
+// Vault prints it with a trailing slash, and takes it with and without.
+func trimVaultNamespace(target ir.IdentityTarget) ir.IdentityTarget {
+	if target.Vault != nil {
+		vault := *target.Vault
+		vault.Namespace = strings.Trim(vault.Namespace, "/")
+		target.Vault = &vault
+	}
+	return target
+}
 
+// choose returns the value of the setting for the setup: given, the value of its
+// flag, or else the one that the DAG's identities have. The note names the
+// identities whose tokens do not match given.
+func (c identityChoice) choose(given string, own []string) (value, note string, err error) {
+	const oneTrust = "but the role trusts one sub and one audience, so these identities need the same scope and audience, or a role each"
+
+	flag := identityFlagName(c.key)
 	own = slices.Compact(slices.Sorted(slices.Values(own)))
-	others := slices.DeleteFunc(slices.Clone(own), func(value string) bool { return value == given })
+	var others []string
+	for _, value := range own {
+		if value != given {
+			others = append(others, cmp.Or(value, "(none)"))
+		}
+	}
 	names := strings.Join(others, " and ")
 	switch {
-	case given == "" && len(own) > 1 && isRole:
-		return "", nil, fmt.Errorf("the DAG names this target with the %ss %s, %s", setting, names, oneTrust)
-	case given == "" && len(own) > 1:
-		return "", nil, fmt.Errorf("the DAG names this target with the %ss %s: choose one with --%s, and set up each", setting, names, setting)
-	case given == "":
-		return own[0], nil, nil
+	case len(others) == 0:
+		return given, "", nil
+	case given == "" && len(others) == len(own):
+		if len(own) == 1 {
+			return own[0], "", nil
+		}
+		if c.oneTrust {
+			return "", "", fmt.Errorf("the DAG names this target with the %ss %s, %s", c.key, names, oneTrust)
+		}
+		return "", "", fmt.Errorf("the DAG names this target with the %ss %s: choose one with --%s, and set up each", c.key, names, flag)
 	case len(others) == len(own):
-		return given, []string{fmt.Sprintf("WARNING: --%s is %s, but the identity in the DAG has the %s %s. The provider refuses its tokens until the two are the same.",
-			setting, given, setting, names)}, nil
-	case len(others) > 0 && isRole:
-		return given, []string{fmt.Sprintf("WARNING: The DAG also names this target with the %s %s, %s.", setting, names, oneTrust)}, nil
-	case len(others) > 0:
-		return given, []string{fmt.Sprintf("The DAG also names this target with the %s %s, which needs a setup of its own.", setting, names)}, nil
+		return given, fmt.Sprintf("WARNING: --%s is %s, but the identity in the DAG has the %s %s. The provider refuses its tokens until the two are the same.",
+			flag, given, c.key, names), nil
+	case c.oneTrust:
+		return given, fmt.Sprintf("WARNING: The DAG also names this target with the %s %s, %s.", c.key, names, oneTrust), nil
 	}
-	return given, nil, nil
+	return given, fmt.Sprintf("The DAG also names this target with the %s %s, which needs a setup of its own.", c.key, names), nil
 }
 
 // identityTrustOf returns the settings of target that say what at the provider
-// holds the trust, such as the IAM role. Identities that differ in another
-// setting alone need one setup.
+// holds the trust, such as the IAM role, without those of identityChoices.
 func identityTrustOf(target ir.IdentityTarget) []string {
-	target = target.WithDefaults()
 	trust := []string{string(target.Provider)}
 	switch target.Provider {
 	case ir.IdentityProviderAWS:
@@ -551,7 +596,7 @@ func identityTrustOf(target ir.IdentityTarget) []string {
 	case ir.IdentityProviderAzure:
 		return append(trust, strings.ToLower(target.Azure.TenantID), strings.ToLower(target.Azure.ClientID))
 	case ir.IdentityProviderVault:
-		return append(trust, strings.TrimRight(target.Vault.Address, "/"), target.Vault.Namespace, target.Vault.Mount, target.Vault.Role)
+		return append(trust, strings.TrimRight(target.Vault.Address, "/"), target.Vault.Role)
 	case ir.IdentityProviderOIDC:
 	}
 	return trust
