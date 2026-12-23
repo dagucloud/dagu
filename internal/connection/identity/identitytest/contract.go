@@ -57,6 +57,15 @@ func RunKeyStoreContract(t *testing.T, newServer func(t *testing.T) (open func()
 		stored, err := open().Keys(ctx)
 		require.NoError(t, err)
 		assertSameKeys(t, updated, stored)
+
+		replaced, err := open().UpdateKeys(ctx, func(set identity.KeySet) (identity.KeySet, error) {
+			return set.ReplaceCurrent(now.Add(time.Hour))
+		})
+		require.NoError(t, err)
+		require.Len(t, replaced, 3)
+		stored, err = open().Keys(ctx)
+		require.NoError(t, err)
+		assertSameKeys(t, replaced, stored)
 	})
 
 	t.Run("UpdateRefused", func(t *testing.T) {

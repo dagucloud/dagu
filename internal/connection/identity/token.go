@@ -26,6 +26,8 @@ const (
 	// tokenBackdate moves a token's nbf into the past, for verifiers whose
 	// clock runs behind.
 	tokenBackdate = time.Minute
+	// tokenType is the typ of a token.
+	tokenType = "JWT"
 )
 
 // Source mints the tokens of one run. On the server's host it signs them, and
@@ -184,7 +186,7 @@ func (m *Minter) Mint(ctx context.Context, req MintRequest) (*Token, error) {
 	}
 	issuedAt := time.Now().Truncate(time.Second)
 	expiresAt := issuedAt.Add(tokenLifetime)
-	value, err := sign(key, claims{
+	value, err := sign(key, tokenType, claims{
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    issuer,
 			Subject:   subject,
@@ -220,19 +222,20 @@ func (m *Minter) Mint(ctx context.Context, req MintRequest) (*Token, error) {
 	}, nil
 }
 
-// sign returns the RS256 token of payload, signed by key. It signs through
-// the key's signer, since a key's custody may keep the private key.
-func sign(key Key, payload claims) (string, error) {
+// sign returns the RS256 JWT of payload with the header typ, signed by key. It
+// signs through the key's signer, since a key's custody may keep the private key.
+func sign(key Key, typ string, payload jwt.Claims) (string, error) {
 	token := jwt.NewWithClaims(jwt.SigningMethodRS256, payload)
+	token.Header["typ"] = typ
 	token.Header["kid"] = key.ID
 	input, err := token.SigningString()
 	if err != nil {
-		return "", fmt.Errorf("encode an identity token: %w", err)
+		return "", fmt.Errorf("encode a JWT of an identity key: %w", err)
 	}
 	digest := sha256.Sum256([]byte(input))
 	signature, err := key.Signer.Sign(rand.Reader, digest[:], crypto.SHA256)
 	if err != nil {
-		return "", fmt.Errorf("sign an identity token with the key %s: %w", key.ID, err)
+		return "", fmt.Errorf("sign with the identity key %s: %w", key.ID, err)
 	}
 	return input + "." + token.EncodeSegment(signature), nil
 }
