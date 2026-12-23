@@ -156,7 +156,7 @@ var configSchema = &jsonschema.Schema{
 			{Type: "object", AdditionalProperties: &jsonschema.Schema{}},
 			{Type: "string", Description: "Whole-value reference resolving to a JSON object."},
 		}, Description: "JSON arguments passed to the tool."},
-		"headers":     {Type: "object", Description: "HTTP headers sent with every request, for example Authorization: Bearer ${SECRET}. With connection, Authorization is not allowed.", AdditionalProperties: &jsonschema.Schema{Type: "string"}},
+		"headers":     {Type: "object", Description: "HTTP headers sent with every request, for example Authorization: Bearer ${SECRET}. With connection, Authorization and Host are not allowed.", AdditionalProperties: &jsonschema.Schema{Type: "string"}},
 		"include_raw": {Type: "boolean", Description: "Also emit the unmodified MCP tool result under raw."},
 		"save_binary": {Type: "boolean", Description: "Save image, audio, and blob resource data as run artifacts and output each file's path instead of base64. Requires artifacts."},
 	},

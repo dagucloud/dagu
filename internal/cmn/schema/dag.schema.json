@@ -8578,7 +8578,7 @@
         "headers": {
           "type": "object",
           "additionalProperties": { "type": "string" },
-          "description": "HTTP headers sent with every request, for example Authorization: Bearer ${SECRET}. With connection, Authorization is not allowed."
+          "description": "HTTP headers sent with every request, for example Authorization: Bearer ${SECRET}. With connection, Authorization and Host are not allowed."
         },
         "include_raw": {
           "type": "boolean",
