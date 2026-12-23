@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/netutil"
 	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
 )
 
@@ -83,13 +84,7 @@ func (t *observingTransport) RoundTrip(req *http.Request) (*http.Response, error
 		}
 	}
 	req = req.Clone(ctx)
-	for k, v := range t.headers {
-		if strings.EqualFold(k, "Host") {
-			req.Host = v
-			continue
-		}
-		req.Header.Set(k, v)
-	}
+	netutil.SetRequestHeaders(req, t.headers)
 	resp, err := t.base.RoundTrip(req)
 	if err != nil {
 		cancel()

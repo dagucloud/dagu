@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/netutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
@@ -296,13 +297,7 @@ func (s *acpHTTPStream) request(ctx context.Context, method, session string, bod
 	if err != nil {
 		return nil, errors.New("invalid ACP HTTP endpoint")
 	}
-	for key, value := range s.def.Headers {
-		if strings.EqualFold(key, "Host") {
-			req.Host = value
-			continue
-		}
-		req.Header.Set(key, value)
-	}
+	netutil.SetRequestHeaders(req, s.def.Headers)
 	req.Header.Del(acpConnectionHeader)
 	req.Header.Del(acpSessionHeader)
 	s.mu.Lock()

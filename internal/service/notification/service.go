@@ -1669,13 +1669,7 @@ func (s *Service) postWebhookBody(ctx context.Context, target notificationmodel.
 			return err
 		}
 		req.Header.Set("Content-Type", "application/json")
-		for key, value := range target.Webhook.Headers {
-			if strings.EqualFold(key, "Host") {
-				req.Host = value
-				continue
-			}
-			req.Header.Set(key, value)
-		}
+		netutil.SetRequestHeaders(req, target.Webhook.Headers)
 		if target.Webhook.HMACSecret != "" {
 			req.Header.Set("X-Dagu-Signature", "sha256="+signWebhookBody(body, target.Webhook.HMACSecret))
 		}
