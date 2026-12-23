@@ -73,6 +73,9 @@ type stepBuildContext struct {
 	dag *ir.DAG
 	// location names the step in an error, such as `Step "backup"`.
 	location string
+	// baseTemplate is the template of the base config whose expansion holds
+	// the step, at any depth, or nil.
+	baseTemplate *customStepType
 }
 
 func (c buildContext) WithOpts(opts buildOpts) buildContext {

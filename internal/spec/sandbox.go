@@ -337,8 +337,8 @@ func (s *dagBuildState) resolveSandboxes() {
 }
 
 // baseSandboxErrors refuses each place where d, a base config that builds to
-// built, has the key sandbox: d itself, its steps and handlers, and the
-// templates of its actions and step_types, which steps of the DAG expand.
+// built, has the key sandbox: d itself, and its steps and handlers.
+// checkTemplateSandbox covers its templates when steps expand them.
 func baseSandboxErrors(ctx buildContext, d *dag, built *ir.DAG) ir.ErrorList {
 	var errs ir.ErrorList
 	if d.sandboxSet {
@@ -352,45 +352,51 @@ func baseSandboxErrors(ctx buildContext, d *dag, built *ir.DAG) ir.ErrorList {
 			errs = append(errs, baseSandboxError(ts.path+"."+sandboxKey))
 		}
 	}
-	// With sandboxes off, the key of a template is an unknown field of the
-	// step that expands it.
-	if !sandboxEnabled(ctx) {
-		return errs
-	}
-	for _, definitions := range []struct {
-		field string
-		specs map[string]customStepTypeSpec
-	}{{"actions", d.Actions}, {"step_types", d.StepTypes}} {
-		for _, name := range slices.Sorted(maps.Keys(definitions.specs)) {
-			path := definitions.field + "." + name + ".template"
-			for _, field := range templateSandboxFields(path, definitions.specs[name].Template) {
-				errs = append(errs, baseSandboxError(field))
-			}
-		}
-	}
 	return errs
 }
 
-// templateSandboxFields returns the path of each key sandbox in step, a step
-// as a template writes it at path, and in the steps of its foreach body at
-// any depth. Keys match in any letter case, as the step decoder matches them.
-func templateSandboxFields(path string, step map[string]any) []string {
-	var fields []string
+// checkTemplateSandbox refuses the key sandbox in rendered, what template
+// expands a step to, when the step is part of the expansion of a template of
+// the base config. Values there can come from the base config, also through
+// the defaults of an input, so no template sets sandbox on such a step. With
+// sandboxes off, the key is an unknown field of the step.
+func checkTemplateSandbox(ctx stepBuildContext, template *customStepType, rendered map[string]any) error {
+	if ctx.baseTemplate == nil || !sandboxEnabled(ctx.buildContext) {
+		return nil
+	}
+	field := sandboxFieldOf(rendered)
+	if field == "" {
+		return nil
+	}
+	err := fmt.Errorf("%s of the base config cannot set sandbox, also not from its input; set it in the DAG that needs it",
+		customDefinitionErrorContext(template))
+	if !template.fromBaseConfig {
+		err = fmt.Errorf("%s cannot set sandbox in a step that %s of the base config expands; set it in the DAG, on the step itself",
+			customDefinitionErrorContext(template), customDefinitionErrorContext(ctx.baseTemplate))
+	}
+	return ir.NewValidationError(field, nil, err)
+}
+
+// sandboxFieldOf returns the path of a key sandbox in step, a step as
+// written, or in a step of its foreach body at any depth, or "". Keys match
+// in any letter case, as the step decoder matches them.
+func sandboxFieldOf(step map[string]any) string {
 	for _, key := range slices.Sorted(maps.Keys(step)) {
 		switch {
 		case strings.EqualFold(key, sandboxKey):
-			fields = append(fields, path+"."+key)
+			return key
 		case strings.EqualFold(key, "foreach"):
 			foreach, _ := step[key].(map[string]any)
 			body, _ := foreach["steps"].([]any)
 			for i, item := range body {
-				if bodyStep, ok := item.(map[string]any); ok {
-					fields = append(fields, templateSandboxFields(fmt.Sprintf("%s.%s.steps[%d]", path, key, i), bodyStep)...)
+				bodyStep, _ := item.(map[string]any)
+				if field := sandboxFieldOf(bodyStep); field != "" {
+					return fmt.Sprintf("%s.steps[%d].%s", key, i, field)
 				}
 			}
 		}
 	}
-	return fields
+	return ""
 }
 
 // hasSandboxKey reports whether the step was written with the key sandbox.

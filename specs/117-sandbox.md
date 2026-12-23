@@ -112,8 +112,10 @@ steps:
 - A size is a whole number with `MiB` or `GiB`.
 - A document can describe a name more than once only with the same settings,
   where a key that is left out has its default.
-- A base config cannot have the field, and neither can its steps, its
-  handlers, and the templates of its `actions` and `step_types`.
+- A base config cannot have the field, and neither can its steps and its
+  handlers. In a step that a template of its `actions` or `step_types` expands,
+  no template can set the field, also not from its input, defaults included.
+  Only the keys that the DAG writes on such a step set it.
 
 ### Which Steps Run in a Sandbox
 

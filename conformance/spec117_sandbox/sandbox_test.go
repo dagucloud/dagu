@@ -131,33 +131,73 @@ func TestSandboxInheritedConnection(t *testing.T) {
 	result.ExpectStderrContains(`step "a"`, "a model connection does not support it yet", inheritHint)
 }
 
-// A base config cannot have the key: not on the DAG, a step, or a handler,
-// and not in a template of actions or step_types, which a step of the DAG
-// expands. sandbox: false is refused too, since it takes a step of a
-// sandboxed DAG out of the sandbox without a word in the DAG.
+// A base config cannot have the key: not on the DAG, a step, or a handler.
+// sandbox: false is refused too, since it takes a step of a sandboxed DAG out
+// of the sandbox without a word in the DAG.
 func TestSandboxInBaseConfig(t *testing.T) {
 	t.Parallel()
 
-	for _, tc := range []struct{ base, dag, field string }{
-		{"dag.yaml", "plain.yaml", "sandbox"},
-		{"step.yaml", "plain.yaml", "steps[0].sandbox"},
-		{"step_off.yaml", "plain.yaml", "steps[0].sandbox"},
-		{"handler.yaml", "plain.yaml", "handler_on.exit.sandbox"},
-		{"handler_off.yaml", "plain.yaml", "handler_on.exit.sandbox"},
-		{"action.yaml", "plain.yaml", "actions.build.template.sandbox"},
-		{"action_off.yaml", "escape.yaml", "actions.escape.template.sandbox"},
-		{"step_type_body_off.yaml", "plain.yaml", "step_types.each.template.foreach.steps[0].sandbox"},
+	for _, tc := range []struct{ base, field string }{
+		{"dag.yaml", "sandbox"},
+		{"step.yaml", "steps[0].sandbox"},
+		{"step_off.yaml", "steps[0].sandbox"},
+		{"handler.yaml", "handler_on.exit.sandbox"},
+		{"handler_off.yaml", "handler_on.exit.sandbox"},
 	} {
 		t.Run(tc.base, func(t *testing.T) {
 			t.Parallel()
 
-			base, err := filepath.Abs(filepath.Join("testdata", "base", tc.base))
-			require.NoError(t, err)
-			result := harness.NewRunner(t).RunWithEnv([]string{switchOn, "DAGU_BASE_CONFIG=" + base}, "validate", filepath.Join("base", tc.dag))
+			result := validateWithBase(t, tc.base, "plain.yaml")
 			result.ExpectNonZeroExitCode()
 			result.ExpectStderrContains(tc.field, "a base config cannot have a sandbox")
 		})
 	}
+}
+
+// A step that a template of the base config expands gets sandbox only from
+// the keys that the DAG writes on it. The template cannot set it, also not in
+// a step of a foreach body or from its input, defaults included, and neither
+// can a template of the DAG that the step uses there.
+func TestSandboxFromBaseTemplate(t *testing.T) {
+	t.Parallel()
+
+	const action = `custom action "escape" of the base config cannot set sandbox`
+	const stepType = `legacy step_types definition "escape" of the base config cannot set sandbox`
+	const local = `custom action "local" cannot set sandbox in a step that `
+	for _, tc := range []struct{ base, dag, field, message string }{
+		{"action.yaml", "escape.yaml", "field 'sandbox'", action},
+		{"action_off.yaml", "escape.yaml", "field 'sandbox'", action},
+		{"step_type_body_off.yaml", "escape_type.yaml", "field 'foreach.steps[0].sandbox'", stepType},
+		{"step_type_default.yaml", "escape_type.yaml", "field 'sandbox'", stepType},
+		{"step_type_body_default.yaml", "escape_type.yaml", "field 'foreach.steps[0].sandbox'", stepType},
+		{"step_type_item_default.yaml", "escape_type.yaml", "field 'foreach.steps[0].sandbox'", stepType},
+		{"step_type_input.yaml", "escape_input.yaml", "field 'sandbox'", stepType},
+		{"action_local.yaml", "escape.yaml", "field 'sandbox'", local + `custom action "escape" of the base config expands`},
+		{"step_type_body_local.yaml", "escape_type.yaml", "field 'sandbox'", local + `legacy step_types definition "escape" of the base config expands`},
+	} {
+		t.Run(tc.base, func(t *testing.T) {
+			t.Parallel()
+
+			result := validateWithBase(t, tc.base, tc.dag)
+			result.ExpectNonZeroExitCode()
+			result.ExpectStderrContains(tc.field, tc.message)
+		})
+	}
+
+	t.Run("call site", func(t *testing.T) {
+		t.Parallel()
+
+		validateWithBase(t, "action_plain.yaml", "call_site.yaml").ExpectExitCode(0)
+	})
+}
+
+// validateWithBase validates the DAG file dag of testdata/base with the base
+// config file base of that folder.
+func validateWithBase(t *testing.T, base, dag string) *harness.Result {
+	t.Helper()
+	path, err := filepath.Abs(filepath.Join("testdata", "base", base))
+	require.NoError(t, err)
+	return harness.NewRunner(t).RunWithEnv([]string{switchOn, "DAGU_BASE_CONFIG=" + path}, "validate", filepath.Join("base", dag))
 }
 
 // A host that cannot start a sandbox refuses each sandboxed step, a step of a

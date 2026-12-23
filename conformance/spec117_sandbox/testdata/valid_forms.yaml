@@ -4,6 +4,10 @@ params:
 env:
   - TOOLS: python:3.13
 working_dir: /srv/shop
+actions:
+  check:
+    input_schema: { type: object }
+    template: { run: npm run check, sandbox: dev }
 steps:
   - id: fix
     sandbox: { name: dev, image: "${params.image}" }
@@ -31,3 +35,5 @@ steps:
     run: python check.py
   - id: push
     run: git push
+  - id: check
+    action: check

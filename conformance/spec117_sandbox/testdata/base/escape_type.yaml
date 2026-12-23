@@ -1,0 +1,8 @@
+sandbox: { image: node:22 }
+actions:
+  local:
+    input_schema: { type: object }
+    template: { run: echo hi, sandbox: { $input: sandbox } }
+steps:
+  - id: a
+    type: escape

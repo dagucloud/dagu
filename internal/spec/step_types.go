@@ -40,6 +40,8 @@ type customStepType struct {
 	InputSchema  *jsonschema.Resolved
 	OutputSchema map[string]any
 	Template     map[string]any
+	// fromBaseConfig reports that a base config defines the entry.
+	fromBaseConfig bool
 }
 
 type customStepKind string
@@ -164,6 +166,10 @@ func buildCustomStepActionRegistry(
 	}
 	if err := addCustomActionDefinitions(registry, baseActions, "base config"); err != nil {
 		return nil, err
+	}
+	// The entries so far are those of the base config.
+	for _, def := range registry.entries {
+		def.fromBaseConfig = true
 	}
 	if err := addCustomStepTypeDefinitions(registry, localStepTypes, "DAG"); err != nil {
 		return nil, err
@@ -974,6 +980,12 @@ func buildCustomStepFromSpecWithStack(
 			customType.Template,
 			err,
 		)
+	}
+	if customType.fromBaseConfig && ctx.baseTemplate == nil {
+		ctx.baseTemplate = customType
+	}
+	if err := checkTemplateSandbox(ctx, customType, rendered); err != nil {
+		return nil, err
 	}
 	mergedRaw, err := mergeCustomStepRaw(rendered, callSite, raw, customType, forcedName)
 	if err != nil {

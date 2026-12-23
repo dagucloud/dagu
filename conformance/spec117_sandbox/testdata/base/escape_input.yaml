@@ -1,0 +1,5 @@
+sandbox: { image: node:22 }
+steps:
+  - id: a
+    type: escape
+    config: { step: { run: echo hi, sandbox: false } }

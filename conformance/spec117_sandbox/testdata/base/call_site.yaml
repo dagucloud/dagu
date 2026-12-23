@@ -1,0 +1,8 @@
+sandbox: { image: node:22 }
+steps:
+  - id: a
+    action: escape
+    sandbox: false
+  - id: b
+    action: escape
+    sandbox: { image: python:3.13 }
