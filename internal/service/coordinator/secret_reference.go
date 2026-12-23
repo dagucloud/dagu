@@ -340,6 +340,9 @@ func (h *Handler) authorizedAttempt(ctx context.Context, lease *dispatch.DAGRunL
 	return attempt, nil
 }
 
+// authorizedDAG returns the DAG of attempt, or the one called dagName that a
+// declared edge reaches from it. Its SourceFile and its IdentityWorkspace are
+// those of the file that holds it.
 func (h *Handler) authorizedDAG(ctx context.Context, attempt dagrun.Attempt, dagName, deniedMessage string) (*ir.DAG, error) {
 	dag, err := attempt.ReadDAG(ctx)
 	if err != nil {
@@ -354,6 +357,11 @@ func (h *Handler) authorizedDAG(ctx context.Context, attempt dagrun.Attempt, dag
 	// Follow only declared DAG edges so repository contents do not grant access.
 	child := h.reachableDAG(ctx, dag, dagName, map[string]struct{}{dag.Name: {}})
 	if child != nil {
+		if localDAGByName(dag, dagName) == child {
+			// The snapshot alone records the file that holds them both.
+			child = child.Clone()
+			child.SourceFile, child.IdentityWorkspace = dag.SourceFile, dag.IdentityWorkspace
+		}
 		return child, nil
 	}
 	return nil, status.Error(codes.PermissionDenied, deniedMessage)
@@ -436,12 +444,20 @@ func eachLocalDAG(dag *ir.DAG, fn func(*ir.DAG)) {
 // one, foreach bodies and handlers included, but not with those of its local
 // DAGs.
 func eachOwnSubDAG(dag *ir.DAG, fn func(*ir.SubDAG)) {
+	eachOwnStep(dag, func(step *ir.Step) {
+		if step.SubDAG != nil {
+			fn(step.SubDAG)
+		}
+	})
+}
+
+// eachOwnStep calls fn with each step of dag, foreach bodies and handlers
+// included, but not with those of its local DAGs.
+func eachOwnStep(dag *ir.DAG, fn func(*ir.Step)) {
 	var visit func(steps []ir.Step)
 	visit = func(steps []ir.Step) {
 		for _, step := range steps {
-			if step.SubDAG != nil {
-				fn(step.SubDAG)
-			}
+			fn(&step)
 			if step.Foreach != nil {
 				visit(step.Foreach.Steps)
 			}

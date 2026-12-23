@@ -36,6 +36,7 @@ func newSubmitFixture(t *testing.T) submitFixture {
 	})
 	dag, err := spec.LoadYAML(ctx, []byte("name: etl\nschedule: \"0 2 * * *\"\nsteps:\n  - run: echo hi\n"))
 	require.NoError(t, err)
+	dag.SourceFile = "/dags/etl.yaml"
 	store := filebackfill.New(filepath.Join(dir, "backfills"))
 	now := at(20, 0)
 	sched := backfill.SlotSchedule{Schedules: dag.Schedule, Location: time.UTC}
@@ -75,6 +76,7 @@ func TestSubmitRecordsTheSlotsToRun(t *testing.T) {
 	assert.Len(t, result.Record.ID, 8)
 	assert.Equal(t, "alice", result.Record.Actor)
 	assert.Contains(t, string(result.Record.Definition), "0 2 * * *", "the definition is pinned")
+	assert.Equal(t, "/dags/etl.yaml", result.Record.SourceFile, "with the file it is from")
 	require.Len(t, result.Record.Slots, 3)
 	assert.Equal(t, at(1, 2), result.Record.Slots[0].At)
 	assert.Equal(t, at(1, 2), result.Record.Slots[1].Window.Start, "each slot keeps its window")

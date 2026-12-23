@@ -211,12 +211,14 @@ type testFixture struct {
 	coordinatorClient   coordinator.Client
 	workerMaxActiveRuns int
 	workers             []*worker.Worker
-	scheduler           *scheduler.Scheduler
-	schedulerCancel     context.CancelFunc
-	schedulerCtx        context.Context
-	schedulerErrCh      chan error
-	schedulerErr        error
-	schedulerErrSet     bool
+	// workerDataDirs are the data directories of the isolated workers.
+	workerDataDirs  []string
+	scheduler       *scheduler.Scheduler
+	schedulerCancel context.CancelFunc
+	schedulerCtx    context.Context
+	schedulerErrCh  chan error
+	schedulerErr    error
+	schedulerErrSet bool
 	// schedulerLog holds what the schedulers log, with withSchedulerLog.
 	schedulerLog *logBuffer
 }
@@ -335,6 +337,7 @@ func (f *testFixture) setupWorkerMode(
 		cfgCopy := *workerConfig
 		pathsCopy := cfgCopy.Paths
 		workerDataDir := filepath.Join(f.t.TempDir(), workerID)
+		f.workerDataDirs = append(f.workerDataDirs, workerDataDir)
 		pathsCopy.DataDir = workerDataDir
 		pathsCopy.LogDir = filepath.Join(workerDataDir, "logs")
 		pathsCopy.ArtifactDir = filepath.Join(workerDataDir, "artifacts")

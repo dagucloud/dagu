@@ -71,12 +71,8 @@ func identityTestProviderCommand(provider ir.IdentityProvider) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		uploader, err := newCommandIdentityUploader(ctx)
-		if err != nil {
+		if err := uploadIdentityKeysForRun(ctx); err != nil {
 			return err
-		}
-		if uploader != nil {
-			uploader.UploadForRun(ctx)
 		}
 		result, err := prober.Test(ctx, probe.Request{Target: *target, Name: string(provider), Namespace: namespace})
 		if err != nil {

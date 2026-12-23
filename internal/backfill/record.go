@@ -72,6 +72,9 @@ type Record struct {
 	// Definition is the DAG's YAML pinned at submit; later slots run it
 	// whatever edits follow.
 	Definition []byte `json:"definition"`
+	// SourceFile is the file that Definition was read from. A backfill that
+	// an earlier version recorded has none.
+	SourceFile string `json:"sourceFile,omitempty"`
 	// Labels are the DAG's labels with its definition. They place the
 	// backfill in the DAG's workspace, also once the DAG is gone.
 	Labels    ir.Labels `json:"labels,omitempty"`

@@ -331,9 +331,9 @@ func TestRenameKeepsOwnName(t *testing.T) {
 	assert.Equal(t, "prod", got.Profile)
 }
 
-// A name is in use when a DAG file has it that a lookup reads: also a new one,
-// one that does not load, and the library's. One in a folder counts only where
-// folders are read.
+// A name is taken when a DAG file has it that a lookup reads: also a new one,
+// and one that does not load. One in a folder counts only where folders are
+// read. A file hides the library's DAG of its name, but only where it is read.
 func TestNamesInUse(t *testing.T) {
 	ctx := context.Background()
 	for _, recursive := range []bool{false, true} {
@@ -346,12 +346,16 @@ func TestNamesInUse(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(stores.Paths.DAGsDir, "broken.yaml"), []byte("steps: ["), 0o600))
 		writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, "team", "report.yaml"))
 
-		inUse, err := stores.DAGRepository.NamesInUse(ctx, []string{"top", "broken", "report", sampleDAG, "free"}, "")
+		inUse, err := stores.DAGRepository.NamesInUse(ctx, []string{"top", "broken", "report", "team/broken", sampleDAG, "team/" + sampleDAG, "free"}, "")
 
 		require.NoError(t, err)
-		want := map[string]bool{"top": true, "broken": true, sampleDAG: true}
+		want := map[string]persis.DAGNameUse{
+			"top": persis.DAGNameTaken, "broken": persis.DAGNameTaken, "team/broken": persis.DAGNameTaken,
+			sampleDAG: persis.DAGNameHiding, "team/" + sampleDAG: persis.DAGNameTaken,
+		}
 		if recursive {
-			want["report"] = true
+			want["report"] = persis.DAGNameTaken
+			want["team/"+sampleDAG] = persis.DAGNameHiding
 		}
 		assert.Equal(t, want, inUse, "recursive: %t", recursive)
 	}

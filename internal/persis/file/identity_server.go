@@ -13,9 +13,15 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cloudconn"
 	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
 )
 
 // IdentityServer returns what the issuer and the subjects of the server's
@@ -44,6 +50,67 @@ func (s *ServerStores) IdentityMinter() (*identity.Minter, error) {
 		return nil, err
 	}
 	return identity.NewMinter(s.IdentityKeyStore(), server), nil
+}
+
+// IdentitySigner returns the signer of the identity tokens of the namespace's
+// runs, those of library DAGs for the stores of the library.
+func (s *NamespaceStores) IdentitySigner() *identity.Signer {
+	return s.server.identitySigner(s.dags.namespace, s.Paths.DAGsDir, s.DAGRunRepository)
+}
+
+// IdentitySigner returns the signer of the identity tokens of the runs in
+// runs, whose DAGs are in the configured DAG directory, while namespaces are
+// off.
+func (s *ServerStores) IdentitySigner(runs *persis.DAGRunRepository) *identity.Signer {
+	return s.identitySigner("", s.cfg.Paths.DAGsDir, runs)
+}
+
+func (s *ServerStores) identitySigner(namespaceName, dagsDir string, runs *persis.DAGRunRepository) *identity.Signer {
+	return &identity.Signer{
+		Namespace:  namespaceName,
+		DAGsDir:    dagsDir,
+		LibraryDir: s.cfg.Paths.AltDAGsDir,
+		Minter:     s.IdentityMinter,
+		Connection: func(ctx context.Context, key connection.Key) (*connection.Connection, error) {
+			if !s.cfg.ConnectionsEnabled {
+				return nil, connection.ErrDisabled
+			}
+			store, err := s.ConnectionStore()
+			if err != nil {
+				return nil, err
+			}
+			return store.Get(ctx, key)
+		},
+		ReadDAG: func(ctx context.Context, run ir.DAGRunRef) (*ir.DAG, error) {
+			attempt, err := runs.FindAttempt(ctx, run)
+			if err != nil {
+				return nil, err
+			}
+			return attempt.ReadDAG(ctx)
+		},
+		UploadKeys: s.uploadKeysForRun,
+	}
+}
+
+// uploadKeysForRun is Uploader.UploadForRun in the process of a run, which
+// opens the audit log itself.
+func (s *ServerStores) uploadKeysForRun(ctx context.Context) {
+	var entries audit.Store
+	if s.cfg.Server.Audit.Enabled {
+		secrets := NewSecretStore(ctx, s.cfg, s.backend.Collection(persis.CollectionSecrets))
+		log, err := s.AuditStore(0, fileaudit.WithMasker(audit.NewMasker(secrets)))
+		if err != nil {
+			logger.Warn(ctx, "Failed to open the audit log", tag.Error(err))
+		} else {
+			entries = log
+		}
+	}
+	uploader, err := s.IdentityUploader(ctx, entries)
+	if err != nil {
+		logger.Warn(ctx, "Dagu Cloud was not sent the server's identity keys", tag.Error(err))
+		return
+	}
+	uploader.UploadForRun(ctx)
 }
 
 // IdentityProber returns what tests an identity with the tokens of

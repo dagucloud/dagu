@@ -121,14 +121,28 @@ type DAGDefinitionStore interface {
 	CarrySuspension(ctx context.Context, oldID, newID string) error
 	// CarryData is Carry of the store's DAGData. Rename moves the data itself.
 	CarryData(ctx context.Context, oldID, newID string, keep, webhook bool) (drop func(context.Context) (webhookLeft bool), err error)
-	// NamesInUse returns which of names a lookup finds a DAG by, or a DAG file
-	// has that does not load. The file at the path except does not count. It
-	// reads the DAG directory, once for all names.
-	NamesInUse(ctx context.Context, names []string, except string) (map[string]bool, error)
+	// NamesInUse returns how other DAGs use the file name of each of ids, which
+	// are paths in the DAG directory without an extension. A DAG that does not
+	// load counts, and the file at the path except does not. It reads the DAG
+	// directory, once for all ids.
+	NamesInUse(ctx context.Context, ids []string, except string) (map[string]DAGNameUse, error)
 	// SuspendedSince reports when the suspension of a DAG began, or false
 	// when the DAG is not suspended. Suspending a suspended DAG keeps it.
 	SuspendedSince(ctx context.Context, id string) (time.Time, bool, error)
 }
+
+// DAGNameUse says how other DAGs use the file name of a DAG.
+type DAGNameUse int
+
+const (
+	// DAGNameFree is a name that no other DAG has.
+	DAGNameFree DAGNameUse = iota
+	// DAGNameHiding is a name that only a DAG in a search path or the library
+	// has, which the DAG's file hides.
+	DAGNameHiding
+	// DAGNameTaken is a name that another DAG keeps.
+	DAGNameTaken
+)
 
 // DAGData moves what is kept for a DAG under the name of its file, such as its
 // settings, notifications, and webhook, when the DAG is renamed. The

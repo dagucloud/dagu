@@ -246,9 +246,12 @@ dagu backfill start <DAG> (--from <time> [--to <time>] [--by <dates entry>] | --
   file is gone and a new one has the content it was last synced with. When
   several files with that content are gone, the new DAG is suspended when one
   of them was. The pull's result and the log name the DAGs that it suspended.
-  When git sync renames a DAG to a name that another DAG has, the two have one
-  suspend flag, which stays as it is. If it is not set, the renamed DAG is not
-  suspended, and the result of the move or pull and the log say so.
+  When git sync renames a DAG to a name that another DAG in the DAG directory
+  has, the two have one suspend flag, which stays as it is. If it is not set, the
+  renamed DAG is not suspended, and the result of the move or pull and the log
+  say so. When only a DAG in a search path or the library has the name, the
+  renamed DAG hides it and stays suspended. The flag also holds back the queued
+  runs and retries of the hidden DAG, which the result and the log say too.
   A file that comes back with its name and content in another folder is no
   rename, since a folder is no part of the name that a suspension is kept by,
   and a file that an earlier pull found gone counts no more. The old name

@@ -452,16 +452,18 @@ func filePersistenceFactory(ctx context.Context, cfg *config.Config) (iengine.Pe
 		return iengine.Persistence{}, err
 	}
 
+	dagRunRepository := file.NewDAGRunRepository(cfg, file.WithDAGRunLatestStatusToday(false))
+
 	return iengine.Persistence{
 		DAGRepository:    dagRepository,
-		DAGRunRepository: file.NewDAGRunRepository(cfg, file.WithDAGRunLatestStatusToday(false)),
+		DAGRunRepository: dagRunRepository,
 		ProcRepository:   procRepository,
 		StateStore:       store.NewDAGStateStore(backend.Collection(persis.CollectionDAGState)),
 		ServiceRegistry:  file.NewServiceRegistry(cfg),
 
 		DAGRepositoryFactory: fileEngineDAGRepository,
 		RuntimeStoresFactory: func(ctx context.Context, cfg *config.Config) iengine.RuntimeStores {
-			return iengine.RuntimeStores{
+			stores := iengine.RuntimeStores{
 				SecretStore:          file.NewSecretStore(ctx, cfg, backend.Collection(persis.CollectionSecrets)),
 				ProfileStore:         file.NewProfileStore(ctx, cfg, backend.Collection(persis.CollectionProfiles)),
 				MaterializationStore: filematerialization.New(filepath.Join(cfg.Paths.DataDir, "materializations")),
@@ -471,6 +473,10 @@ func filePersistenceFactory(ctx context.Context, cfg *config.Config) (iengine.Pe
 				ConnectionLocks:        file.NewServerStores(cfg).ConnectionLocks(),
 				ConnectionCatalogLocks: file.NewServerStores(cfg).ConnectionCatalogLocks(),
 			}
+			if cfg.WorkloadIdentityEnabled {
+				stores.NewIdentitySource = file.NewServerStores(cfg).IdentitySigner(dagRunRepository).Source
+			}
+			return stores
 		},
 	}, nil
 }

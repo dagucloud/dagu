@@ -71,8 +71,8 @@ export const identityMessages = defineMessages({
       'Sign in to AWS account {account}, the account of the role, first. The link cannot check which account the browser is signed in to.',
     'An IAM OIDC provider that exists must already list the audience {audience}.':
       'An IAM OIDC provider that exists must already list the audience {audience}.',
-    'Save the template as {file}, then run the script next to it, signed in to AWS account {account}.':
-      'Save the template as {file}, then run the script next to it, signed in to AWS account {account}.',
+    'The script saves the template as {file} in the working directory and creates the stack from it. Run it signed in to AWS account {account}.':
+      'The script saves the template as {file} in the working directory and creates the stack from it. Run it signed in to AWS account {account}.',
     'Copy the setup': 'Copy the setup',
     'Copy the script': 'Copy the script',
     'Copy the template': 'Copy the template',
@@ -209,8 +209,8 @@ export const identityMessages = defineMessages({
       '请先登录角色所属的 AWS 账户 {account}。该链接无法检查浏览器登录的是哪个账户。',
     'An IAM OIDC provider that exists must already list the audience {audience}.':
       '已存在的 IAM OIDC 提供方必须已列出受众 {audience}。',
-    'Save the template as {file}, then run the script next to it, signed in to AWS account {account}.':
-      '将模板保存为 {file}，然后在同一目录中以 AWS 账户 {account} 的身份运行脚本。',
+    'The script saves the template as {file} in the working directory and creates the stack from it. Run it signed in to AWS account {account}.':
+      '脚本会将模板以 {file} 为名保存到工作目录，并用它创建堆栈。请以 AWS 账户 {account} 的身份运行脚本。',
     'Copy the setup': '复制设置内容',
     'Copy the script': '复制脚本',
     'Copy the template': '复制模板',
@@ -347,8 +347,8 @@ export const identityMessages = defineMessages({
       '先に、ロールのアカウントである AWS アカウント {account} にサインインしてください。ブラウザーがどのアカウントにサインインしているかをリンクは確認できません。',
     'An IAM OIDC provider that exists must already list the audience {audience}.':
       '既存の IAM OIDC プロバイダーには、オーディエンス {audience} が既に登録されている必要があります。',
-    'Save the template as {file}, then run the script next to it, signed in to AWS account {account}.':
-      'テンプレートを {file} として保存し、AWS アカウント {account} にサインインした状態で、同じ場所でスクリプトを実行してください。',
+    'The script saves the template as {file} in the working directory and creates the stack from it. Run it signed in to AWS account {account}.':
+      'スクリプトは、テンプレートを {file} として作業ディレクトリに保存し、それを使ってスタックを作成します。AWS アカウント {account} にサインインした状態で実行してください。',
     'Copy the setup': 'セットアップをコピー',
     'Copy the script': 'スクリプトをコピー',
     'Copy the template': 'テンプレートをコピー',
@@ -485,8 +485,8 @@ export const identityMessages = defineMessages({
       'Melden Sie sich zuerst beim AWS-Konto {account} an, dem Konto der Rolle. Der Link kann nicht prüfen, bei welchem Konto der Browser angemeldet ist.',
     'An IAM OIDC provider that exists must already list the audience {audience}.':
       'Ein vorhandener IAM-OIDC-Anbieter muss die Zielgruppe {audience} bereits aufführen.',
-    'Save the template as {file}, then run the script next to it, signed in to AWS account {account}.':
-      'Speichern Sie die Vorlage als {file} und führen Sie dann das Skript daneben aus, angemeldet beim AWS-Konto {account}.',
+    'The script saves the template as {file} in the working directory and creates the stack from it. Run it signed in to AWS account {account}.':
+      'Das Skript speichert die Vorlage als {file} im Arbeitsverzeichnis und erstellt daraus den Stack. Führen Sie es aus, während Sie beim AWS-Konto {account} angemeldet sind.',
     'Copy the setup': 'Einrichtung kopieren',
     'Copy the script': 'Skript kopieren',
     'Copy the template': 'Vorlage kopieren',
@@ -626,8 +626,8 @@ export const identityMessages = defineMessages({
       'Connectez-vous d’abord au compte AWS {account}, celui du rôle. Le lien ne peut pas vérifier à quel compte le navigateur est connecté.',
     'An IAM OIDC provider that exists must already list the audience {audience}.':
       'Un fournisseur OIDC IAM existant doit déjà lister l’audience {audience}.',
-    'Save the template as {file}, then run the script next to it, signed in to AWS account {account}.':
-      'Enregistrez le modèle sous le nom {file}, puis exécutez le script dans le même dossier, connecté au compte AWS {account}.',
+    'The script saves the template as {file} in the working directory and creates the stack from it. Run it signed in to AWS account {account}.':
+      'Le script enregistre le modèle sous le nom {file} dans le répertoire de travail et crée la pile à partir de ce fichier. Exécutez-le en étant connecté au compte AWS {account}.',
     'Copy the setup': 'Copier la configuration',
     'Copy the script': 'Copier le script',
     'Copy the template': 'Copier le modèle',

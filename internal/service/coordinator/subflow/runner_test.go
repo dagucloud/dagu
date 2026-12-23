@@ -14,6 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
@@ -186,6 +187,27 @@ func TestRunnerShouldRun(t *testing.T) {
 
 			assert.Equal(t, tt.want, tt.runner.ShouldRun(context.Background(), tt.req))
 		})
+	}
+}
+
+// The files that another DAG of the parent's file needs do not send a child to
+// a worker.
+func TestRunnerShouldRunLocalDAG(t *testing.T) {
+	t.Parallel()
+
+	parent := &ir.DAG{Name: "parent", LocalDAGs: map[string]*ir.DAG{
+		"child": {Name: "child", YamlData: []byte("name: child\nsteps:\n  - run: ls\n")},
+		"build": {Name: "build", Steps: []ir.Step{{Dependencies: []string{"input.txt"}}}},
+	}}
+	ctx := runctx.WithContext(context.Background(), runctx.Context{DAG: parent})
+	runner := subflow.New(&mockDispatcher{}, config.ExecutionModeLocal)
+	for name, want := range map[string]bool{"child": false, "build": true} {
+		child, err := runtimeexec.NewSubDAGExecutor(ctx, name)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = child.Cleanup(ctx) })
+		assert.Equal(t, want, runner.ShouldRun(ctx, runtimeexec.SubWorkflowRequest{
+			DAG: child.DAG, ParentDAG: parent, RootDAGRun: ir.NewDAGRunRef("parent", "root-1"), RunID: "child-1",
+		}), name)
 	}
 }
 

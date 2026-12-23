@@ -22,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logpath"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -464,6 +465,10 @@ func (e *Engine) runLocal(ctx context.Context, dag *ir.DAG, runID string, opts R
 	if e.dagRunRepository != nil {
 		conversations = e.dagRunRepository.Conversations()
 	}
+	var identitySource identity.Source
+	if stores.NewIdentitySource != nil {
+		identitySource = stores.NewIdentitySource(identity.Run{DAG: dag, ID: runID})
+	}
 	agentInstance := rtagent.New(
 		runID,
 		dag,
@@ -483,6 +488,7 @@ func (e *Engine) runLocal(ctx context.Context, dag *ir.DAG, runID string, opts R
 			SecretStore:              stores.SecretStore,
 			SecretReferenceResolver:  stores.secretResolver,
 			ConnectionChecker:        stores.connectionChecker,
+			IdentitySource:           identitySource,
 			ProfileStore:             stores.ProfileStore,
 			ProfileResolver:          stores.profileResolver,
 			ServiceRegistry:          e.serviceRegistry,

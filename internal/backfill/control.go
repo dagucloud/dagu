@@ -192,7 +192,7 @@ func (s *Service) Resume(ctx context.Context, req ResumeRequest, control RunCont
 		windows[slot.At.UTC()] = slot.Window
 	}
 	record.Generation++
-	record.Definition, record.Labels = req.DAG.YamlData, req.DAG.Labels
+	record.Definition, record.SourceFile, record.Labels = req.DAG.YamlData, req.DAG.SourceFile, req.DAG.Labels
 	record.PlannedAt = plan.Now.UTC()
 	record.Revision = result.Plan.Revision
 	record.Status, record.EndedAt = "", time.Time{}

@@ -7,6 +7,7 @@ import (
 	"context"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -58,6 +59,9 @@ type SubWorkflowRunnerConfig struct {
 	// LocalAddress is Config.LocalAddress for the dispatcher that the factory
 	// opens.
 	LocalAddress func(advertised string) string
+	// NewIdentitySource, when set, makes the source of each child run's
+	// identity tokens.
+	NewIdentitySource func(identity.Run) identity.Source
 	// Nodes, when set, gives each child run the nodes of its DAG in place of
 	// its parent's.
 	Nodes func(*ir.DAG) (runtime.NodeSelector, runtime.TrustedHostKeys)
@@ -103,6 +107,7 @@ func NewSubWorkflowRunnerFactory(cfg SubWorkflowRunnerConfig) func(context.Conte
 				subflow.WithLocalSecretStore(cfg.SecretStore),
 				subflow.WithLocalSecretResolver(cfg.SecretResolver),
 				subflow.WithLocalConnectionChecker(cfg.ConnectionChecker),
+				subflow.WithLocalNewIdentitySource(cfg.NewIdentitySource),
 				subflow.WithLocalNodes(cfg.Nodes),
 				subflow.WithLocalProfileStore(cfg.ProfileStore),
 				subflow.WithLocalProfileResolver(cfg.ProfileResolver),

@@ -225,11 +225,10 @@ func (r *DAGRepository) CarryData(ctx context.Context, oldID, newID string, keep
 	return r.store.CarryData(ctx, oldID, newID, keep, webhook)
 }
 
-// NamesInUse returns which of names a DAG has already, also one that does not
-// load, but not the one whose file is at the path except. It reads the DAG
-// directory, once for all names.
-func (r *DAGRepository) NamesInUse(ctx context.Context, names []string, except string) (map[string]bool, error) {
-	return r.store.NamesInUse(ctx, names, except)
+// NamesInUse returns how other DAGs than the one whose file is at the path
+// except use the file name of each of ids. See [DAGDefinitionStore].
+func (r *DAGRepository) NamesInUse(ctx context.Context, ids []string, except string) (map[string]DAGNameUse, error) {
+	return r.store.NamesInUse(ctx, ids, except)
 }
 
 // SuspendedSince reports when the suspension of a DAG began, or false when
