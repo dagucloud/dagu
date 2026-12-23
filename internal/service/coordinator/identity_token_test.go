@@ -606,7 +606,7 @@ func TestIdentityDAGFile(t *testing.T) {
 			task.IdentityFile = f.linkDAG(t, "linked.yaml", f.writeDAG(t, "load.yaml", child))
 			return task
 		}, ""},
-		"LinkOfInlineSpec": {func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
+		"LinkOfInlineSpec": {func(_ *testing.T, f *identityFixture) *coordinatorv1.Task {
 			task := f.backupTask()
 			task.SourceFile, task.IdentityFile = "", task.SourceFile
 			return task
