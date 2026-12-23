@@ -327,6 +327,30 @@ func TestDeriveManualDAGRunStatusMixedNotStartedAndSucceededIsNonRunning(t *test
 	assert.Equal(t, ir.PartiallySucceeded, status)
 }
 
+// A run that a step retry left incomplete stays aborted, with its error, until
+// a person settles every step that has not run.
+func TestSettleManualDAGRunStatusOfIncompleteRun(t *testing.T) {
+	t.Parallel()
+
+	status := &ir.DAGRunStatus{
+		Status: ir.Aborted,
+		Error:  "the run is incomplete, steps not run: c",
+		Nodes: []*ir.Node{
+			{Step: ir.Step{Name: "a", ContinueOn: ir.ContinueOn{Failure: true}}, Status: ir.NodeFailed},
+			{Step: ir.Step{Name: "b"}, Status: ir.NodeSucceeded},
+			{Step: ir.Step{Name: "c"}, Status: ir.NodeAborted},
+		},
+	}
+	settleManualDAGRunStatus(status)
+	assert.Equal(t, ir.Aborted, status.Status)
+	assert.NotEmpty(t, status.Error)
+
+	status.Nodes[2].Status = ir.NodeSucceeded
+	settleManualDAGRunStatus(status)
+	assert.Equal(t, ir.PartiallySucceeded, status.Status)
+	assert.Empty(t, status.Error)
+}
+
 func TestApplyPushBackRewindToResetsNamedStepAndDependents(t *testing.T) {
 	t.Parallel()
 

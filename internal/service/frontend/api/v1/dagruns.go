@@ -1489,7 +1489,7 @@ func (a *API) UpdateDAGRunStepStatus(ctx context.Context, request api.UpdateDAGR
 			return errManualStepHumanTask
 		}
 		latest.Nodes[latestStepIdx].Status = newStatus
-		latest.Status = deriveManualDAGRunStatus(latest.Nodes, latest.Status)
+		settleManualDAGRunStatus(latest)
 		return nil
 	})
 	if err != nil {
@@ -3213,7 +3213,7 @@ func (a *API) UpdateSubDAGRunStepStatus(ctx context.Context, request api.UpdateS
 			return errManualStepHumanTask
 		}
 		latest.Nodes[latestStepIdx].Status = newStatus
-		latest.Status = deriveManualDAGRunStatus(latest.Nodes, latest.Status)
+		settleManualDAGRunStatus(latest)
 		return nil
 	})
 	if err != nil {
@@ -3254,6 +3254,17 @@ var nodeStatusMapping = map[api.NodeStatus]ir.NodeStatus{
 	api.NodeStatusWaiting:        ir.NodeWaiting,
 	api.NodeStatusRejected:       ir.NodeRejected,
 	api.NodeStatusRetrying:       ir.NodeRetrying,
+}
+
+// settleManualDAGRunStatus sets the status of a run whose step a person changed.
+// The error of an aborted run says which steps are left, so it goes when the run
+// is no longer aborted.
+func settleManualDAGRunStatus(status *ir.DAGRunStatus) {
+	previous := status.Status
+	status.Status = deriveManualDAGRunStatus(status.Nodes, previous)
+	if previous == ir.Aborted && status.Status != ir.Aborted {
+		status.Error = ""
+	}
 }
 
 func deriveManualDAGRunStatus(nodes []*ir.Node, fallback ir.Status) ir.Status {
@@ -3318,6 +3329,8 @@ func deriveManualDAGRunStatus(nodes []*ir.Node, fallback ir.Status) ir.Status {
 		return ir.Rejected
 	case hasFailed && hasUncontinuableFailure:
 		return ir.Failed
+	case hasContinuableFailure && hasSuccess && hasAborted:
+		return ir.Aborted
 	case hasFailed && hasContinuableFailure && hasSuccess:
 		return ir.PartiallySucceeded
 	case hasFailed:
