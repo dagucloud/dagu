@@ -427,6 +427,9 @@ The answer holds the settings and no token, and needs no report of the run.
   the parent and run the child in its own process. The child then fails when the
   DAG or a step has the key, but a Vault secret that names an identity is read
   with the `VAULT_TOKEN` of the worker.
+- When the matching workers lack only that consumer, what the waiting run shows
+  and the error name the identity, and say to upgrade the workers. The run waits
+  as any run without a matching worker does.
 - A coordinator that does not know the request fails the run, and the error
   says to upgrade the coordinator.
 - When the coordinator cannot be reached, the step or the secret fails.
@@ -635,8 +638,12 @@ has for the ID signed.
 
 ### Key Rotation
 
-Rotation is never automatic. A verifier that holds uploaded keys learns of a
-key only when the admin uploads it.
+Rotation is never automatic. A verifier that holds uploaded keys, which are
+Google Cloud and Vault, learns of a key only when the admin uploads it. Two
+[setups](#existing-providers) do that: the script with `--provider-exists`, and
+the Terraform configuration with the flags that it had when it made the provider
+or the mount. A Terraform configuration with `--provider-exists` holds no keys.
+`dagu identity rotate` says so when it adds a key or replaces them.
 
 - **Add.** A new key joins the set as `next` and is published at once. A set
   that has a `next` key refuses another.

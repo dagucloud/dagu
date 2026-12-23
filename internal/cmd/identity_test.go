@@ -87,3 +87,31 @@ func TestPrintRotation(t *testing.T) {
 		})
 	}
 }
+
+// Google Cloud and Vault refuse a new key until an admin uploads it. A
+// Terraform configuration for a provider that exists holds no keys, so the
+// advice must not name that one.
+func TestPrintRotationNamesKeyUpload(t *testing.T) {
+	t.Parallel()
+	keys := []api.IdentityKey{{Kid: "current", State: api.IdentityKeyStateCurrent}, {Kid: "next", State: api.IdentityKeyStateNext}}
+	for name, test := range map[string]struct {
+		activate, now bool
+		advises       bool
+	}{
+		"Add":      {advises: true},
+		"Replace":  {activate: true, now: true, advises: true},
+		"Activate": {activate: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, stdout, _ := printContext(t)
+			require.NoError(t, printRotation(ctx, &api.IdentityStatus{Keys: keys}, test.activate, test.now))
+			if !test.advises {
+				assert.NotContains(t, stdout.String(), "Vault")
+				return
+			}
+			assert.Contains(t, stdout.String(), "--provider-exists --format cli")
+			assert.Contains(t, stdout.String(), "--format terraform, without --provider-exists")
+		})
+	}
+}

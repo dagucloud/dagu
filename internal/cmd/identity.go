@@ -223,8 +223,10 @@ func printRotation(ctx *Context, status *api.IdentityStatus, activate, now bool)
 	if activate && !now {
 		return nil
 	}
-	_, err := fmt.Fprintln(out, "Google Cloud and Vault hold the keys themselves: for each identity there, apply what "+
-		"'dagu identity setup --provider-exists' prints. The server sends the keys to Dagu Cloud itself; "+
-		"'dagu identity show' says whether it has them.")
+	_, err := fmt.Fprint(out, `The server sends the keys to Dagu Cloud itself. 'dagu identity show' says whether it has them.
+Google Cloud and Vault hold the keys themselves. For each provider or auth mount there, run 'dagu identity setup' again and apply what it prints:
+  - set up with the script: with --provider-exists --format cli
+  - set up with Terraform: with the first flags and --format terraform, without --provider-exists, in place of the old file
+`)
 	return err
 }

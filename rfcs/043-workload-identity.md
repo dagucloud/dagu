@@ -491,7 +491,8 @@ or a scope, and prints the cloud side with the issuer,
 
 - The output grants no cloud permission beyond the trust: the author adds
   the role's permissions.
-- After a rotation, the output holds the new keys for Google and Vault.
+- After a rotation, the output holds the new keys for Google and Vault, except
+  a Terraform configuration for a provider or a mount that exists.
 - The Connections page and the identity panel of a DAG show the same
   output with copy buttons, from `POST /identity/setup`.
 
