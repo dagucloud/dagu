@@ -303,8 +303,8 @@ func WithDAGFileLocks(locks DAGFileLocks) ServiceOption {
 	}
 }
 
-// DAGSuspensionCarrier gives the DAG called newName, whose file does not
-// exist yet, the suspension of the DAG called oldName.
+// DAGSuspensionCarrier suspends the DAG called newName when the one called
+// oldName is suspended.
 type DAGSuspensionCarrier func(ctx context.Context, oldName, newName string) error
 
 // WithDAGSuspension makes a DAG that the service renames, or that a pull finds
@@ -315,29 +315,60 @@ func WithDAGSuspension(carry DAGSuspensionCarrier) ServiceOption {
 	}
 }
 
-// carrySuspension keeps the suspension of an item renamed from oldID to newID
-// before its file appears under newID. Only a DAG has one.
+// carrySuspension keeps an item suspended that is renamed from oldID to
+// newID. Only a DAG can be suspended.
 func (s *serviceImpl) carrySuspension(ctx context.Context, kind SyncItemKind, oldID, newID string) error {
 	if kind != SyncItemKindDAG || s.carryDAGSuspension == nil {
 		return nil
 	}
 	if err := s.carryDAGSuspension(ctx, path.Base(oldID), path.Base(newID)); err != nil {
-		return fmt.Errorf("failed to carry the suspension of %q to %q: %w", oldID, newID, err)
+		return fmt.Errorf("failed to keep the suspension of %q as %q: %w", oldID, newID, err)
 	}
 	return nil
 }
 
-// removedDAGs returns the ID of each synced DAG that the repository no longer
-// has, by the hash of its content. A new DAG with that content is that DAG
-// renamed.
-func removedDAGs(state *State, repoFileSet map[string]struct{}) map[string]string {
-	removed := make(map[string]string)
+// carryRemoteRenames keeps the DAGs suspended that the remote renamed: a new
+// DAG with the content of a synced DAG that the repository no longer has. When
+// several of those have the content, one that is suspended counts. A pull
+// calls it before it removes anything, so that one that fails here finds the
+// renames again.
+func (s *serviceImpl) carryRemoteRenames(ctx context.Context, state *State, items []repoSyncItem, repoFileSet map[string]struct{}) error {
+	removed := make(map[string][]string)
 	for id, item := range state.Items {
 		if _, exists := repoFileSet[id]; !exists && item.Kind == SyncItemKindDAG && item.LastSyncedHash != "" {
-			removed[item.LastSyncedHash] = id
+			removed[item.LastSyncedHash] = append(removed[item.LastSyncedHash], id)
 		}
 	}
-	return removed
+	if len(removed) == 0 {
+		return nil
+	}
+	for _, item := range items {
+		if item.kind != SyncItemKindDAG || state.Items[item.id] != nil {
+			continue
+		}
+		localPath, err := s.safeItemFilePath(item.id, item.kind, item.extension)
+		if err != nil {
+			return err
+		}
+		if _, err := os.Lstat(localPath); !os.IsNotExist(err) || s.untrackedDAGExtension(item) != "" {
+			// A DAG that is here already has a suspension of its own.
+			continue
+		}
+		repoFilePath, err := s.safeRepoPathToFilePath(item.repoPath)
+		if err != nil {
+			return err
+		}
+		hash, err := safeHashFileWithinBase(s.gitClient.repoPath, repoFilePath)
+		if err != nil {
+			return err
+		}
+		for _, oldID := range removed[hash] {
+			if err := s.carrySuspension(ctx, item.kind, oldID, item.id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // locksDAGFiles reports whether the files of items of kind have write locks
@@ -642,7 +673,9 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 	if err := s.forgetMovedWikiEdits(state, items, repoFileSet); err != nil {
 		return localSyncResult{}, err
 	}
-	removed := removedDAGs(state, repoFileSet)
+	if err := s.carryRemoteRenames(ctx, state, items, repoFileSet); err != nil {
+		return localSyncResult{}, err
+	}
 	deleted, deleteConflicts, err := s.syncRemoteDeletes(ctx, state, repoFileSet, tracked, pullResult.CurrentCommit)
 	if err != nil {
 		return localSyncResult{}, err
@@ -777,11 +810,6 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 					}
 				}
 
-				if oldID, renamed := removed[repoHash]; renamed {
-					if err := s.carrySuspension(ctx, item.kind, oldID, item.id); err != nil {
-						return false, err
-					}
-				}
 				if err := s.copyRepoItemFile(item.id, item.kind, repoFilePath, localPath, remoteExecutable); err != nil {
 					return false, fmt.Errorf("failed to write synced item %q: %w", item.id, err)
 				}
@@ -2743,6 +2771,12 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 	if message == "" {
 		message = fmt.Sprintf("Move %s to %s", oldID, newID)
 	}
+	if !oldFileExists {
+		// The file was renamed before this move, which records it.
+		if err := s.carrySuspension(ctx, oldState.Kind, oldID, newID); err != nil {
+			return err
+		}
+	}
 	commitHash, err := s.gitClient.commitAndPush(ctx, message, func() error {
 		if err := safeWriteFileWithinBase(s.gitClient.repoPath, newRepoAbsPath, content, perm); err != nil {
 			return fmt.Errorf("failed to write to repo: %w", err)
@@ -2756,8 +2790,12 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 	}
 	if oldFileExists {
 		err := s.withDAGLocks(ctx, oldState.Kind, func() error {
-			if err := s.carrySuspension(ctx, oldState.Kind, oldID, newID); err != nil {
-				return err
+			// The rename refuses a file made there since the check above, which
+			// then keeps its own suspension.
+			if _, err := os.Lstat(newLocalPath); os.IsNotExist(err) {
+				if err := s.carrySuspension(ctx, oldState.Kind, oldID, newID); err != nil {
+					return err
+				}
 			}
 			return s.renameItemFile(oldID, newID, oldState.Kind, oldLocalPath, newLocalPath)
 		}, oldID, newID)
