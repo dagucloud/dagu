@@ -196,8 +196,8 @@ func slowLayer() testLayer {
 // A pull whose process is killed leaves no image, and the store removes
 // what it left behind.
 func TestGetKilled(t *testing.T) {
-	if args := os.Getenv("DAGU_TEST_IMAGE_PULL"); args != "" {
-		dir, ref, _ := strings.Cut(args, " ")
+	if dir := os.Getenv("DAGU_TEST_IMAGE_STORE"); dir != "" {
+		ref := os.Getenv("DAGU_TEST_IMAGE_REF")
 		s, err := Open(dir, 1<<30)
 		require.NoError(t, err)
 		_, err = s.Get(context.Background(), ref, PullOptions{})
@@ -210,7 +210,7 @@ func TestGetKilled(t *testing.T) {
 	s, dir := openStore(t, 1<<30)
 
 	cmd := exec.Command(os.Args[0], "-test.run=^TestGetKilled$")
-	cmd.Env = append(os.Environ(), "DAGU_TEST_IMAGE_PULL="+dir+" "+reg.ref("app:1"))
+	cmd.Env = append(os.Environ(), "DAGU_TEST_IMAGE_STORE="+dir, "DAGU_TEST_IMAGE_REF="+reg.ref("app:1"))
 	var out strings.Builder
 	cmd.Stdout, cmd.Stderr = &out, &out
 	t.Cleanup(func() {
@@ -219,6 +219,12 @@ func TestGetKilled(t *testing.T) {
 		}
 	})
 	require.NoError(t, cmd.Start())
+	// Runs before the registry's cleanup, which waits for the stalled
+	// request of the process.
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
 	require.Eventually(t, func() bool { return storedBytes(t, dir) > 0 }, 5*time.Second, 10*time.Millisecond, "the pull writes part of the layer")
 	require.NoError(t, cmd.Process.Kill())
 	_ = cmd.Wait()
