@@ -26,10 +26,6 @@ type ImportMetrics struct {
 	Error        string    `json:"error,omitempty"`
 }
 
-// maxInsertParams is the most values one INSERT statement binds. SQLite accepts
-// 32766 and PostgreSQL 65535, so a file with many columns gets smaller batches.
-const maxInsertParams = 32766
-
 // Importer handles data import from files to database tables.
 type Importer struct {
 	db      *sql.DB
@@ -142,7 +138,9 @@ func (i *Importer) resolveColumns(reader InputReader) ([]string, error) {
 }
 
 func (i *Importer) processBatches(ctx context.Context, reader InputReader, columns []string) error {
-	batchSize := min(i.cfg.BatchSize, max(1, maxInsertParams/len(columns)))
+	// A file with many columns gets smaller batches, so that each statement
+	// stays within the driver's limit.
+	batchSize := min(i.cfg.BatchSize, max(1, i.driver.MaxParams()/len(columns)))
 	batch := make([][]any, 0, batchSize)
 	skippedRows := 0
 	pendingRows := int64(0) // Track rows in current batch
