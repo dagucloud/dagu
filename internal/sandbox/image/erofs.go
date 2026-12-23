@@ -135,7 +135,7 @@ func layOut(t *tree, blockSize, maxSize int64) (*erofsImage, error) {
 		if off%blockSize+need > blockSize {
 			off = alignUp(off, blockSize)
 		}
-		ino.nid = uint64(off >> slotBits)
+		ino.nid = uint64(off >> slotBits) //nolint:gosec // an offset in the image is not negative
 		off = alignUp(off+need, 1<<slotBits)
 	}
 

@@ -232,11 +232,11 @@ func (s *Store) store(ctx context.Context, reg *registry, remote *remoteImage, s
 	if err := os.RemoveAll(work); err != nil { //nolint:gosec // path is built from the store's own layout
 		return Image{}, err
 	}
-	if err := os.Mkdir(work, dirMode); err != nil {
+	if err := os.Mkdir(work, dirMode); err != nil { //nolint:gosec // path is built from the store's own layout
 		return Image{}, err
 	}
 	// Once the image is in place, work no longer exists.
-	defer func() { err = errors.Join(err, os.RemoveAll(work)) }()
+	defer func() { err = errors.Join(err, os.RemoveAll(work)) }() //nolint:gosec // path is built from the store's own layout
 
 	started(size)
 	layers := make([]layer, len(remote.layers))
@@ -251,12 +251,12 @@ func (s *Store) store(ctx context.Context, reg *registry, remote *remoteImage, s
 		return Image{}, err
 	}
 	for _, l := range layers {
-		if err := os.Remove(l.path); err != nil {
+		if err := os.Remove(l.path); err != nil { //nolint:gosec // path is built from the store's own layout
 			return Image{}, err
 		}
 	}
 	dir := s.path(imagesDir, remote.digest)
-	if err := os.Rename(work, dir); err != nil {
+	if err := os.Rename(work, dir); err != nil { //nolint:gosec // path is built from the store's own layout
 		return Image{}, err
 	}
 	if err := fileutil.SyncDir(filepath.Dir(dir)); err != nil {
@@ -305,7 +305,7 @@ func (s *Store) load(d digest.Digest) (Image, error) {
 		return Image{}, fmt.Errorf("read the config of %s: %w", d, err)
 	}
 	rootfs := filepath.Join(dir, rootFSFile)
-	info, err := os.Stat(rootfs)
+	info, err := os.Stat(rootfs) //nolint:gosec // path is built from the store's own layout
 	if err != nil {
 		return Image{}, err
 	}
@@ -355,15 +355,15 @@ func (s *Store) Delete(ctx context.Context, d digest.Digest) (err error) {
 	}
 	defer func() { err = errors.Join(err, unlock()) }()
 	work := s.path(tmpDir, d)
-	if err := os.RemoveAll(work); err != nil {
+	if err := os.RemoveAll(work); err != nil { //nolint:gosec // path is built from the store's own layout
 		return err
 	}
 	// The rename makes the image vanish at once, also when the removal stops
 	// half way.
-	if err := os.Rename(s.path(imagesDir, d), work); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := os.Rename(s.path(imagesDir, d), work); err != nil && !errors.Is(err, fs.ErrNotExist) { //nolint:gosec // path is built from the store's own layout
 		return err
 	}
-	if err := os.RemoveAll(work); err != nil {
+	if err := os.RemoveAll(work); err != nil { //nolint:gosec // path is built from the store's own layout
 		return err
 	}
 	return s.forget(d)
@@ -378,7 +378,7 @@ func (s *Store) forget(d digest.Digest) error {
 	}
 	for _, e := range entries {
 		path := filepath.Join(dir, e.Name())
-		data, err := os.ReadFile(path)
+		data, err := os.ReadFile(path) //nolint:gosec // path is built from the store's own layout
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -453,9 +453,9 @@ func tryLock(path string) (unlock func() error, ok bool, err error) {
 		if err != nil {
 			return nil, false, errors.Join(err, l.Close())
 		}
-		current, err := os.Stat(path)
+		current, err := os.Stat(path) //nolint:gosec // path is built from the store's own layout
 		if err == nil && os.SameFile(held, current) {
-			return func() error { return errors.Join(os.Remove(path), l.Close()) }, true, nil
+			return func() error { return errors.Join(os.Remove(path), l.Close()) }, true, nil //nolint:gosec // path is built from the store's own layout
 		}
 		if err := errors.Join(ignoreNotExist(err), l.Close()); err != nil {
 			return nil, false, err

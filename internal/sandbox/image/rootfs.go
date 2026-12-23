@@ -71,7 +71,7 @@ func readLayers(layers []layer, maxSize int64, fn func(i int, r io.Reader) error
 }
 
 func (l layer) read(budget *byteBudget, fn func(io.Reader) error) error {
-	f, err := os.Open(l.path)
+	f, err := os.Open(l.path) //nolint:gosec // path is built from the store's own layout
 	if err != nil {
 		return err
 	}
