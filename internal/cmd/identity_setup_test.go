@@ -143,7 +143,7 @@ func TestIdentitySetupRefusals(t *testing.T) {
 	}{
 		"NoProvider":            {"", nil, "name a provider"},
 		"UnknownProvider":       {"", []string{"oidc"}, `unknown command "oidc"`},
-		"NoDAG":                 {"", awsSetup(), "--dag is required"},
+		"NoDAG":                 {"", awsSetup(), "add --dag <name>, or --scope namespace for every DAG of the namespace"},
 		"MissingDAG":            {"", awsSetup("--dag=nosuch"), "nosuch"},
 		"TestFile":              {"", awsSetup("--dag=daily.test.yaml"), "a test file is not a DAG"},
 		"OtherWorkspace":        {"", awsSetup("--dag=daily", "--workspace=dev"), "the DAG daily is of the workspace global"},
@@ -179,8 +179,8 @@ func TestIdentitySetupLinkedFile(t *testing.T) {
 		t.Skipf("no symbolic links here: %v", err)
 	}
 	stdout, _, err := h.setUpIdentity(t, awsSetup("--dag=daily")...)
-	require.ErrorContains(t, err, "is a symbolic link")
-	require.ErrorContains(t, err, "dag:releases/7/daily in a run that the scheduler")
+	require.ErrorContains(t, err, "is behind a symbolic link")
+	require.ErrorContains(t, err, "dag:daily for 'dagu start', and dag:releases/7/daily for a run that the server starts, if it finds the file")
 	assert.Empty(t, stdout)
 
 	_, stderr, err := h.setUpIdentity(t, awsSetup("--dag=daily", "--scope=namespace")...)
@@ -200,11 +200,37 @@ func TestIdentitySetupIgnoredCase(t *testing.T) {
 	_, stderr, err := h.setUpIdentity(t, awsSetup("--dag=ETL/Daily")...)
 	require.NoError(t, err)
 	assert.Regexp(t, `Subject: .*:dag:etl/daily\n`, stderr)
-	assert.Contains(t, stderr, "started as ETL/Daily")
+	assert.Contains(t, stderr, "started as ETL/Daily has the sub of dag:ETL/Daily")
+
+	shouted := filepath.Join(filepath.Dir(h.dags), strings.ToUpper(filepath.Base(h.dags)), "ETL", "Daily.yaml")
+	_, stderr, err = h.setUpIdentity(t, awsSetup("--dag", shouted)...)
+	require.NoError(t, err)
+	assert.Regexp(t, `Subject: .*:dag:etl/daily\n`, stderr)
+	assert.Contains(t, stderr, "has the sub of inline:Daily")
 
 	_, stderr, err = h.setUpIdentity(t, awsSetup("--dag=etl/daily")...)
 	require.NoError(t, err)
 	assert.NotContains(t, stderr, "started as")
+}
+
+// A path that reaches the DAG directory by another name still names a DAG of
+// that directory, as its scheduled runs do.
+func TestIdentitySetupOtherPathToDirectory(t *testing.T) {
+	t.Parallel()
+	h := newIdentityHome(t, true)
+	h.file(t, "namespaces/weather/etl/daily.yaml")
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(h.dags, alias); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	path := filepath.Join(alias, "namespaces", "weather", "etl", "daily.yaml")
+	_, stderr, err := h.setUpIdentity(t, awsSetup("--dag", path, "--namespace=weather")...)
+	require.NoError(t, err)
+	assert.Regexp(t, `Subject: .*:namespace:weather:dag:etl/daily\n`, stderr)
+	assert.Contains(t, stderr, "A run that is started as "+path+" has the sub of inline:daily")
+
+	_, _, err = h.setUpIdentity(t, awsSetup("--dag", path, "--namespace=intraday")...)
+	require.ErrorContains(t, err, "belongs to namespace weather")
 }
 
 // The setup is for the identity in the data directory of this host. Each

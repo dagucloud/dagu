@@ -41,7 +41,7 @@ var (
 	}
 	identityDAGFlag = commandLineFlag{
 		name:  "dag",
-		usage: "DAG that the provider must trust, by name or by the path of its file (required for the scope dag)",
+		usage: "DAG that the provider must trust, by name or by the path of its file (required for the scope dag, the default of all but azure)",
 	}
 	identityFormatFlag = commandLineFlag{
 		name:  "format",
@@ -150,6 +150,9 @@ func setUpIdentity(ctx *Context, named ir.Identity) error {
 	if err != nil {
 		return fmt.Errorf("connection %q: %w", named.Connection, err)
 	}
+	if target.Scope == ir.IdentityScopeDAG && owner.file == "" {
+		return withUsageLine(ctx.Command, errNoIdentityDAG(named))
+	}
 	format, err := identityFormat(ctx, target.Provider)
 	if err != nil {
 		return withUsageLine(ctx.Command, err)
@@ -232,8 +235,9 @@ type identityOwner struct {
 	file string
 	// dag names the DAG in a run that is given its file, and served in a run
 	// that the server or the scheduler starts, which follow the links of the
-	// file. typed names it in a run that is given the path as --dag spells it.
+	// file. typed names it in a run that is given arg, the value of --dag.
 	dag, served, typed identity.DAGRef
+	arg                string
 }
 
 // identityOwnerOf returns the DAG that --dag names, or else the namespace or
@@ -254,7 +258,7 @@ func identityOwnerOf(ctx *Context, signer *identity.Signer) (identityOwner, erro
 	if err != nil {
 		return identityOwner{}, err
 	}
-	owner := identityOwner{file: dag.SourceFile, typed: typed}
+	owner := identityOwner{file: dag.SourceFile, typed: typed, arg: arg}
 	if owner.namespace, owner.dag, err = signer.DAGClaims(dag); err != nil {
 		return identityOwner{}, fmt.Errorf("the DAG %s: %w", arg, err)
 	}
@@ -281,6 +285,16 @@ func identityDAG(ctx *Context, signer *identity.Signer, arg string) (*ir.DAG, id
 	if err != nil {
 		return nil, identity.DAGRef{}, err
 	}
+	_, typed, err := signer.DAGClaims(dag)
+	if err != nil {
+		return nil, identity.DAGRef{}, fmt.Errorf("the DAG %s: %w", arg, err)
+	}
+	for _, dir := range []string{signer.DAGsDir, signer.LibraryDir, ctx.Config.Paths.DAGsDir} {
+		if path, ok := pathThrough(dir, dag.SourceFile); ok {
+			dag.SourceFile = path
+			break
+		}
+	}
 	if err := ctx.checkDAGOwner(arg, dag.SourceFile); err != nil {
 		return nil, identity.DAGRef{}, err
 	}
@@ -294,7 +308,28 @@ func identityDAG(ctx *Context, signer *identity.Signer, arg string) (*ir.DAG, id
 	if ref.Source != identity.DAGSourceInline {
 		dag.SourceFile = listedPath(dag.SourceFile, strings.Count(ref.Path, "/")+1)
 	}
-	return dag, ref, nil
+	return dag, typed, nil
+}
+
+// pathThrough returns path as a path that starts with dir, when one of its
+// directories is dir by another name: another spelling on a file system that
+// ignores case, or a link.
+func pathThrough(dir, path string) (string, bool) {
+	root, err := os.Stat(dir)
+	if err != nil {
+		return "", false
+	}
+	rest, parent := filepath.Base(path), filepath.Dir(path)
+	for {
+		if info, err := os.Stat(parent); err == nil && os.SameFile(root, info) {
+			return filepath.Join(dir, rest), true
+		}
+		above := filepath.Dir(parent)
+		if above == parent {
+			return "", false
+		}
+		rest, parent = filepath.Join(filepath.Base(parent), rest), above
+	}
 }
 
 // listedPath returns path with its last n elements as their directories list
@@ -327,16 +362,21 @@ func (o identityOwner) subject(server identity.Server, scope ir.IdentityScope) (
 			return "", err
 		}
 	}
-	if scope == ir.IdentityScopeDAG {
-		switch {
-		case o.file == "":
-			return "", errors.New("--dag is required: the scope of the identity is dag, so the sub names one DAG")
-		case o.dag != o.served:
-			return "", fmt.Errorf("%s is a symbolic link, so no one sub is that of the DAG: it is %s in a run that the scheduler or the server starts, and %s in one that is given this path. "+
-				"Put the file itself in the DAG directory, or give the identity the scope namespace", o.file, o.served, o.dag)
-		}
+	if scope == ir.IdentityScopeDAG && o.dag != o.served {
+		return "", fmt.Errorf("%s is behind a symbolic link, so its sub depends on how a run starts: it is %s for 'dagu start', and %s for a run that the server starts, if it finds the file. "+
+			"Put the file itself in the DAG directory, or give the identity the scope namespace", o.file, o.dag, o.served)
 	}
 	return server.Subject(scope, o.namespace, o.dag)
+}
+
+// errNoIdentityDAG reports that the scope of named is dag and that --dag names
+// none. It says what to type.
+func errNoIdentityDAG(named ir.Identity) error {
+	const problem = "the scope of the identity is dag, so the setup is for one DAG: add --dag <name>"
+	if named.Target == nil {
+		return errors.New(problem)
+	}
+	return errors.New(problem + ", or --scope namespace for every DAG of the namespace")
 }
 
 // notes returns what an admin must know of the DAGs that share the owner's sub
@@ -350,7 +390,7 @@ func (o identityOwner) notes(scope ir.IdentityScope) []string {
 	case o.dag.Source == identity.DAGSourceInline:
 		return []string{fmt.Sprintf("%s is outside the DAG directory, so its sub is that of an inline DAG. Any inline DAG of the namespace that is named %s has the same sub.", o.file, o.dag.Path)}
 	case o.typed != o.dag:
-		return []string{fmt.Sprintf("The DAG is %s. A run that is started as %s has that spelling in its sub, and the provider refuses it.", o.dag.Path, o.typed.Path)}
+		return []string{fmt.Sprintf("The DAG is %s. A run that is started as %s has the sub of %s, and the provider refuses it.", o.dag, o.arg, o.typed)}
 	}
 	return nil
 }
