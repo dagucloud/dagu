@@ -396,10 +396,12 @@ func (e *laneExecutor) Run(ctx context.Context) error {
 func TestItemsRunInLanes(t *testing.T) {
 	for name, tc := range map[string]struct {
 		browser map[string]any
+		nested  bool
 		lanes   int
 	}{
 		"max_concurrent":     {browser: map[string]any{"share": "shop"}, lanes: 3},
 		"a browser per lane": {browser: map[string]any{"share": "shop", "share_scope": "lane"}, lanes: 2},
+		"nested":             {browser: map[string]any{"share": "shop", "share_scope": "lane"}, nested: true, lanes: 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			executorType := "test-foreach-lane"
@@ -416,9 +418,13 @@ func TestItemsRunInLanes(t *testing.T) {
 			}, nil, registry.ExecutorCapabilities{})
 			t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
 
+			body := []ir.Step{{Name: "add", ID: "add", ExecutorConfig: ir.ExecutorConfig{Type: executorType, Config: map[string]any{"browser": tc.browser}}}}
+			if tc.nested {
+				body = []ir.Step{{Name: "inner", ID: "inner", ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeForeach},
+					Foreach: &ir.ForeachConfig{Items: []any{"x", "y", "z"}, MaxConcurrent: 3, Steps: body}}}
+			}
 			e := &foreachExecutor{step: ir.Step{Name: "each", Foreach: &ir.ForeachConfig{
-				Items: []any{"a", "b", "c", "d", "e", "f", "g"}, MaxConcurrent: 3,
-				Steps: []ir.Step{{Name: "add", ID: "add", ExecutorConfig: ir.ExecutorConfig{Type: executorType, Config: map[string]any{"browser": tc.browser}}}},
+				Items: []any{"a", "b", "c", "d", "e", "f", "g"}, MaxConcurrent: 3, Steps: body,
 			}}}
 			e.SetStdout(io.Discard)
 			e.SetStderr(io.Discard)

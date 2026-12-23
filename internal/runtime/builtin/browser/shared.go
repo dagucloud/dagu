@@ -76,6 +76,10 @@ type parkedBrowser struct {
 // shareScopeRun shares a browser among all the steps of a run.
 const shareScopeRun = "run"
 
+// laneSeparator stands between the name a browser is shared under and the
+// lane whose steps share it. No name a step gives holds a space.
+const laneSeparator = " lane "
+
 type sharedBrowsersKey struct{}
 
 // WithSharedBrowsers returns a context under which the browser steps that
@@ -193,6 +197,30 @@ func (s *sharedBrowsers) close() error {
 	s.closed = true
 	browsers := slices.Collect(maps.Values(s.browsers))
 	s.mu.Unlock()
+	return closeParked(browsers)
+}
+
+// CloseLanes closes the browsers the lanes whose names start with prefix
+// keep, as a foreach step does once its items have ended.
+func CloseLanes(ctx context.Context, prefix string) error {
+	s := sharedBrowsersFrom(ctx)
+	if s == nil {
+		return nil
+	}
+	var browsers []*sharedBrowser
+	s.mu.Lock()
+	for name, b := range s.browsers {
+		if _, lane, ok := strings.Cut(name, laneSeparator); ok && strings.HasPrefix(lane, prefix) {
+			browsers = append(browsers, b)
+			delete(s.browsers, name)
+		}
+	}
+	s.mu.Unlock()
+	return closeParked(browsers)
+}
+
+// closeParked closes those of browsers that are open and no step uses.
+func closeParked(browsers []*sharedBrowser) error {
 	var errs []error
 	for _, b := range browsers {
 		parked := b.claim()
@@ -274,8 +302,7 @@ func (r *run) takeShared(ctx context.Context) error {
 		return nil
 	}
 	if lane := runtime.GetEnv(ctx).ForeachLane; lane != "" && r.cfg.Browser.ShareScope == ir.BrowserShareScopeLane {
-		// No name a step gives holds a space, so this is none of them.
-		name += " lane " + lane
+		name += laneSeparator + lane
 	}
 	shared := sharedBrowsersFrom(ctx)
 	if shared == nil {

@@ -695,12 +695,13 @@ for the lane's next item, on the page the item before left. So one number,
           browser: {share: desk, share_scope: lane}
 ```
 
-Lanes are numbered within their `foreach`, so a later `foreach` of the run
-that gives the same name continues in the same browsers. In a nested
-`foreach`, a lane is one of the inner step's within one of the outer's.
-Outside a `foreach`, `lane` means the run. When `browser.max_open` is lower
-than `max_concurrent`, a `foreach` whose body gives `lane` runs only that
-many items at a time and says so. `lane` needs `share` and refuses
+The lanes of two `foreach` steps never share a browser, and a lane's browser
+closes when its `foreach` ends. In a nested `foreach`, a lane is one of the
+inner step's within one of the outer's. Outside a `foreach`, `lane` means the
+run. When `browser.max_open` is lower than `max_concurrent`, a `foreach`
+whose body gives `lane`, itself or in a nested `foreach`, runs only that many
+items at a time and says so; nested loops divide the limit among the lanes
+of the outer one. `lane` needs `share` and refuses
 `profile`, which one browser at a time can have open.
 
 The browser closes when the run ends, including a run that waits for a

@@ -56,8 +56,9 @@ type Env struct {
 	ForeachItem string
 	// ForeachLane tells the item apart from the items that run beside it:
 	// a foreach step runs at most max_concurrent items at a time, each in a
-	// lane, and a lane runs its items one after another. It holds the lanes
-	// of the enclosing loops, outermost first, and is empty outside a body.
+	// lane, and a lane runs its items one after another. It names the step
+	// and the lane, after those of the enclosing loops, and is empty outside
+	// a body.
 	ForeachLane string
 	// ForeachParentEntries holds the values a foreach body step reads from
 	// its foreach step: that step's env and the output variables visible to

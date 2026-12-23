@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -259,16 +260,28 @@ func TestSharedBrowserPerLane(t *testing.T) {
 
 	run, closeBrowsers := shareRun(t)
 	step := `{"url": "https://shop.example.com/orders", "browser": {"share": "shop", "share_scope": "lane"}, "do": [{"act": "Add the order"}]}`
-	for _, lane := range []string{"1", "2", "1", "2"} {
+	seen := map[string]browserhost.Record{}
+	for _, lane := range []string{`"enter"[1]`, `"enter"[2]`, `"enter"[1]`, `"other"[1]`, `"enter"[2]`} {
 		run.foreachLane = lane
 		require.NoError(t, run.executeStep("add", step, nil).err)
+		id := browserhost.SharedRecordID("run-1", "shop lane "+lane)
+		records := run.records()
+		i := slices.IndexFunc(records, func(r browserhost.Record) bool { return r.ID == id })
+		require.GreaterOrEqual(t, i, 0, "lane %s keeps a browser of its own", lane)
+		if before, ok := seen[lane]; ok {
+			assert.Equal(t, before.CDPURL, records[i].CDPURL)
+		}
+		seen[lane] = records[i]
 	}
-	assert.Len(t, run.launcher.launches, 2, "each lane starts one browser")
+	assert.Len(t, run.launcher.launches, 3, "each lane starts one browser")
 	assert.Len(t, run.launcher.reattaches, 2, "and uses it for its next item")
-	assert.Len(t, run.records(), 2)
 
+	require.NoError(t, CloseLanes(run.base, `"enter"[`))
+	records := run.records()
+	require.Len(t, records, 1, "the end of one foreach leaves the browsers of another")
+	assert.Equal(t, browserhost.SharedRecordID("run-1", `shop lane "other"[1]`), records[0].ID)
 	require.NoError(t, closeBrowsers())
-	assert.Empty(t, run.records(), "the run's end closes both")
+	assert.Empty(t, run.records())
 }
 
 // Steps sharing a browser take turns: one waits while another uses it.
