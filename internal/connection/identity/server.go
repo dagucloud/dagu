@@ -193,8 +193,11 @@ func (s Server) licensed(ctx context.Context) (bool, error) {
 func (s Server) IssuerURL(value string) (string, error) {
 	switch value {
 	case IssuerCloud:
-		if err := s.validateID(); err != nil {
-			return "", err
+		// Dagu Cloud publishes no keys for another spelling of the ID.
+		if id, err := uuid.Parse(s.ID); err != nil || id.String() != s.ID {
+			return "", fmt.Errorf("the server ID %q must be a UUID in lowercase with hyphens for Dagu Cloud to be the issuer; "+
+				"write it that way in license/server_id of the data directory and activate the license again, "+
+				"or set identity.issuer to another issuer", s.ID)
 		}
 		return cleanIssuer("license.cloud_url", license.NewCloudClient(s.CloudURL).BaseURL()+cloudIssuerPath+s.ID)
 	case IssuerServer:

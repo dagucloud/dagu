@@ -305,6 +305,27 @@ func TestChooseIssuer(t *testing.T) {
 	}
 }
 
+// Dagu Cloud publishes no keys for another spelling of a server ID, so its
+// issuer must not be pinned for one. The other issuers do not hold the ID.
+func TestCloudIssuerServerID(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{
+		"01900000-ABCD-7000-8000-000000000042", "01900000abcd70008000000000000042",
+		"{01900000-abcd-7000-8000-000000000042}", "urn:uuid:01900000-abcd-7000-8000-000000000042",
+	} {
+		server := identity.Server{ID: id, PublicURL: publicURL, Licensed: licensed(true)}
+		_, err := server.ChooseIssuer(t.Context(), "")
+		require.ErrorIs(t, err, identity.ErrNoIssuer, id)
+		require.ErrorContains(t, err, "license/server_id", id)
+		require.ErrorContains(t, err, "identity.issuer", id)
+
+		server.IssuerSetting = identity.IssuerServer
+		issuer, err := server.ChooseIssuer(t.Context(), "")
+		require.NoError(t, err, id)
+		assert.Equal(t, serverIssuer, issuer)
+	}
+}
+
 func TestIssuerURL(t *testing.T) {
 	t.Parallel()
 	server := identity.Server{ID: serverID, CloudURL: "https://cloud.example.com/", PublicURL: publicURL + "/"}
