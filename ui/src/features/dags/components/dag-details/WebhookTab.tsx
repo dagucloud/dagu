@@ -384,13 +384,42 @@ function WebhookTab({
     setDraftEnforcementMode(savedEnforcement);
   }, [webhook?.id, savedAuthMode, savedEnforcement]);
 
-  // Other settings return snapshots that can predate a successful filter PUT.
+  // Settings snapshots include changes from other clients. Only a conflicting
+  // local PUT during this request makes the snapshot's filter ambiguous.
+  const lastFilterSave = useRef<WebhookDetails | null>(null);
+  const saveAtStart = lastFilterSave.current;
   const updateSettings = (data: WebhookDetails) => {
-    setWebhook((current) =>
-      current?.id === data.id
-        ? { ...data, jqFilter: current.jqFilter }
-        : current
-    );
+    const saved = lastFilterSave.current;
+    if (
+      saved === saveAtStart ||
+      saved?.id !== data.id ||
+      saved.jqFilter === data.jqFilter
+    ) {
+      setWebhook((current) => (current?.id === data.id ? data : current));
+      return;
+    }
+
+    const snapshot = { ...data, jqFilter: saved.jqFilter };
+    setWebhook((current) => (current?.id === data.id ? snapshot : current));
+
+    void client
+      .GET('/dags/{fileName}/webhook', {
+        params: {
+          path: { fileName },
+          query: { remoteNode: getRemoteNodeParam() },
+        },
+      })
+      .then(({ data: fresh }) => {
+        if (fresh?.id !== data.id) return;
+        setWebhook((current) =>
+          current === snapshot
+            ? { ...current, jqFilter: fresh.jqFilter }
+            : current
+        );
+      })
+      .catch(() => {
+        // Keep the confirmed PUT if the conflict read fails.
+      });
   };
 
   const saveFilter = async (action: FilterAction) => {
@@ -399,6 +428,7 @@ function WebhookTab({
     const pending = { action };
     setFilter({ draft: filter.draft, pending });
     let message: string | undefined;
+    let identityChanged = false;
     try {
       const { data, error, response } = await client.PUT(
         '/dags/{fileName}/webhook/filter',
@@ -411,12 +441,14 @@ function WebhookTab({
         }
       );
       if (data?.id === webhook.id) {
+        lastFilterSave.current = data;
         setWebhook((current) =>
           current?.id === data.id
             ? { ...current, jqFilter: data.jqFilter }
             : current
         );
       } else if (data || response.status === 409 || response.status === 404) {
+        identityChanged = true;
         message = 'Webhook changed. Refresh before saving the filter.';
       } else {
         message =
@@ -429,7 +461,9 @@ function WebhookTab({
     }
     setFilter((current) => {
       if (current.pending !== pending) return current;
-      if (current.draft !== filter.draft) return { draft: current.draft };
+      if (!identityChanged && current.draft !== filter.draft) {
+        return { draft: current.draft };
+      }
       return {
         draft: message ? current.draft : undefined,
         result: { error: message },

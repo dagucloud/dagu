@@ -26,6 +26,7 @@ import type { paths } from '../../../../../api/v1/schema';
 import { deferred } from '@/features/workflow-workspace/data/__tests__/fixtures';
 import WebhookTab from '../WebhookTab';
 
+const clientGet = vi.hoisted(() => vi.fn());
 const clientPost = vi.hoisted(() => vi.fn());
 const clientPut = vi.hoisted(() => vi.fn());
 
@@ -43,7 +44,7 @@ vi.mock('../../../../../contexts/AuthContext', () => ({
 }));
 
 vi.mock('../../../../../hooks/api', () => ({
-  useClient: () => ({ GET: vi.fn(), POST: clientPost, PUT: clientPut }),
+  useClient: () => ({ GET: clientGet, POST: clientPost, PUT: clientPut }),
 }));
 
 // The cards hand their one-time secrets to the tab, which shows them.
@@ -202,6 +203,7 @@ describe('WebhookTab', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     fetchMock.mockReset();
+    clientGet.mockReset();
     clientPost.mockReset();
     clientPut.mockReset();
   });
@@ -311,17 +313,31 @@ describe('WebhookTab', () => {
       renderTab();
       const field = await screen.findByLabelText('Filter');
       fireEvent.change(field, { target: { value: '.draft' } });
-      clientPut.mockResolvedValueOnce({ response: { status: 409 } });
+      const pending = deferred();
+      clientPut.mockReturnValueOnce(pending.promise);
       fireEvent.click(screen.getByRole('button', { name }));
+      fireEvent.change(field, { target: { value: '.edited' } });
+      pending.resolve({ response: { status: 409 } });
       expect(await screen.findByRole('alert')).toHaveTextContent('Refresh');
       expect(screen.queryByRole('status')).toBeNull();
-      expect(field).toHaveValue('.draft');
+      expect(field).toHaveValue('.edited');
       expect(clientPut.mock.lastCall?.[1].body).toEqual({
         expectedWebhookId: webhook.id,
         jqFilter: name === 'Save filter' ? '.draft' : '',
       });
     }
   );
+
+  it('picks up external filter changes after each token rotation', async () => {
+    renderTab();
+    await screen.findByLabelText('Filter');
+    const updated = { ...webhook, jqFilter: '.external' };
+    expect(await rotateToken(updated)).toHaveValue('.external');
+    expect(screen.getByRole('button', { name: 'Clear filter' })).toBeEnabled();
+    expect(await rotateToken(webhook)).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Clear filter' })).toBeDisabled();
+    expect(clientGet).not.toHaveBeenCalled();
+  });
 
   it('keeps the saved rule when rotation returns an older snapshot', async () => {
     renderTab();
@@ -338,6 +354,8 @@ describe('WebhookTab', () => {
     clientPut.mockResolvedValueOnce({ data: { ...webhook, jqFilter: '.new' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save filter' }));
     await screen.findByRole('status');
+    const read = deferred();
+    clientGet.mockReturnValueOnce(read.promise);
     rotation.resolve(
       await json({
         webhook: { ...webhook, tokenPrefix: 'rotated' },
@@ -348,6 +366,13 @@ describe('WebhookTab', () => {
     expect(screen.getByText('rotated')).toBeVisible();
     expect(screen.getByLabelText('Filter')).toHaveValue('.new');
     expect(screen.getByRole('button', { name: 'Save filter' })).toBeDisabled();
+    expect(clientGet).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      read.resolve({ data: { ...webhook, jqFilter: '.external' } });
+      await read.promise;
+    });
+    expect(screen.getByLabelText('Filter')).toHaveValue('.external');
+    expect(screen.getByText('rotated')).toBeVisible();
   });
 
   it('blocks overlapping writes across rotation but allows editing and retry', async () => {
@@ -672,6 +697,9 @@ describe('WebhookTab', () => {
     fireEvent.change(await screen.findByLabelText('Filter'), {
       target: { value: '.old' },
     });
+    const stale = deferred();
+    clientPut.mockReturnValueOnce(stale.promise);
+    fireEvent.click(screen.getByRole('button', { name: 'Save filter' }));
     fetchMock.mockResolvedValueOnce(
       json({ ...webhook, id: 'other', jqFilter: '.new' })
     );
@@ -679,6 +707,12 @@ describe('WebhookTab', () => {
     await waitFor(() =>
       expect(screen.getByLabelText('Filter')).toHaveValue('.new')
     );
+    await act(async () => {
+      stale.resolve({ response: { status: 409 } });
+      await stale.promise;
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByLabelText('Filter')).toHaveValue('.new');
   });
 
   // parity:webhook-hmac-settings parity:webhook-hmac-rotate-disable
