@@ -152,7 +152,7 @@ func setSandboxField(result *ir.Sandbox, key string, value any) (err error) {
 		result.Exclude, err = sandboxList(value, validateSandboxExclude)
 	case "network":
 		result.Network, err = sandboxList(value, func(entry string) error {
-			_, err := sandbox.ParseDestination(entry, sandbox.DefaultPort)
+			_, err := sandbox.ParseDestination(entry)
 			return err
 		})
 	case "cpus":
