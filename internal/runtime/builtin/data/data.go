@@ -6,6 +6,7 @@ package data
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -242,12 +243,14 @@ func parseYAML(value any, keepTimestamps bool) (any, error) {
 		return nil, fmt.Errorf("data: failed to decode YAML: %w", err)
 	}
 	timestampsAsText(&doc, keepTimestamps)
-	markBigInts(&doc)
+	// Random, so that no text of the input can start with it.
+	bigIntMark := rand.Text()
+	markBigInts(&doc, bigIntMark)
 	var decoded any
 	if err := doc.Decode(&decoded); err != nil {
 		return nil, fmt.Errorf("data: failed to decode YAML: %w", err)
 	}
-	return normalizeYAMLValue(decoded), nil
+	return normalizeYAMLValue(decoded, bigIntMark), nil
 }
 
 // timestampsAsText makes timestamps decode to the text they are written as,
@@ -285,21 +288,18 @@ func isTimestamp(node *yaml.Node) bool {
 	return node.Kind == yaml.ScalarNode && node.ShortTag() == "!!timestamp" && node.Decode(&t) == nil
 }
 
-// bigIntMark starts the text that stands for an integer above 64 bits while
-// YAML decodes. normalizeYAMLValue turns that text into a json.Number.
-const bigIntMark = "\x00dagu:int:"
-
-// markBigInts makes integers that do not fit in 64 bits decode to their marked
-// digits, because YAML would round them to a float64. Map keys are always text
-// and need no mark.
-func markBigInts(node *yaml.Node) {
+// markBigInts makes integers that do not fit in 64 bits decode to text, mark
+// followed by the digits, because YAML would round them to a float64.
+// normalizeYAMLValue turns that text into a json.Number. Map keys are always
+// text and need no mark.
+func markBigInts(node *yaml.Node, mark string) {
 	for i, child := range node.Content {
 		// An alias shares the node of its anchor, which can be a map key.
 		scalar := child
 		if scalar.Kind == yaml.AliasNode {
 			scalar = scalar.Alias
 		}
-		digits, ok := strings.CutPrefix(scalar.Value, bigIntMark)
+		digits, ok := strings.CutPrefix(scalar.Value, mark)
 		if !ok {
 			digits, ok = bigIntDigits(scalar)
 		}
@@ -311,9 +311,9 @@ func markBigInts(node *yaml.Node) {
 				Line: child.Line, Column: child.Column,
 			}
 		default:
-			scalar.Tag, scalar.Value = "!!str", bigIntMark+digits
+			scalar.Tag, scalar.Value = "!!str", mark+digits
 		}
-		markBigInts(child)
+		markBigInts(child, mark)
 	}
 }
 
@@ -661,24 +661,24 @@ func writeRawValue(w io.Writer, value any) error {
 	}
 }
 
-func normalizeYAMLValue(value any) any {
+func normalizeYAMLValue(value any, bigIntMark string) any {
 	switch typed := value.(type) {
 	case map[string]any:
 		result := make(map[string]any, len(typed))
 		for key, val := range typed {
-			result[key] = normalizeYAMLValue(val)
+			result[key] = normalizeYAMLValue(val, bigIntMark)
 		}
 		return result
 	case map[any]any:
 		result := make(map[string]any, len(typed))
 		for key, val := range typed {
-			result[fmt.Sprint(key)] = normalizeYAMLValue(val)
+			result[fmt.Sprint(key)] = normalizeYAMLValue(val, bigIntMark)
 		}
 		return result
 	case []any:
 		result := make([]any, len(typed))
 		for i, val := range typed {
-			result[i] = normalizeYAMLValue(val)
+			result[i] = normalizeYAMLValue(val, bigIntMark)
 		}
 		return result
 	case string:

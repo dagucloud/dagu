@@ -175,6 +175,16 @@ func TestYAMLKeepsIntegersAbove64Bits(t *testing.T) {
 		assert.Equal(t, "108204268033311374519\n", out.String())
 	})
 
+	t.Run("TextStaysText", func(t *testing.T) {
+		t.Parallel()
+
+		out := runDataConvert(t, map[string]any{"from": "yaml", "to": "text", "data": `
+id: 108204268033311374519
+"\0dagu:int:1": "\0dagu:int:123"
+`})
+		assert.Equal(t, `{"\u0000dagu:int:1":"\u0000dagu:int:123","id":108204268033311374519}`, out.String())
+	})
+
 	// An alias shares the node of its anchor, as a key or as a value.
 	t.Run("Aliases", func(t *testing.T) {
 		t.Parallel()
