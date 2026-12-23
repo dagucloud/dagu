@@ -970,6 +970,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		DAGRunLogDir:       h.namespaceDir(h.config.Paths.LogDir),
 		DAGRunArtifactDir:  h.namespaceDir(h.config.Paths.ArtifactDir),
 		EnqueueStoresFor:   refuseWorkerEnqueue,
+		ChildStatus:        h.childStatus(run, attemptID),
 	})
 
 	skillFiles, removeSkillFiles := h.skillFiles(run.owner, coordinator.WorkerAttempt{
@@ -1068,6 +1069,27 @@ func (h *remoteTaskHandler) executeDAGRun(
 		tag.RunID(dagRunID))
 
 	return nil
+}
+
+// childStatus returns how the child DAG-runs of run in this process read the
+// status that they continue from, which the coordinator records. A run that
+// is no retry has no child DAG-run yet, so it reads none.
+func (h *remoteTaskHandler) childStatus(run remoteRun, attemptID string) func(ctx context.Context, root ir.DAGRunRef, name, runID string) (*ir.DAGRunStatus, error) {
+	client, ok := h.coordinatorClient.(coordinator.RetryStatusClient)
+	if !ok || run.retry == nil {
+		return nil
+	}
+	attempt := coordinator.WorkerAttempt{WorkerID: h.workerID, AttemptKey: run.task.AttemptKey, AttemptID: attemptID, Namespace: h.namespace}
+	return func(ctx context.Context, root ir.DAGRunRef, name, runID string) (*ir.DAGRunStatus, error) {
+		result, err := client.GetRetryStatus(ctx, attempt, run.task.ClaimToken, name, runID, root)
+		if err != nil {
+			return nil, err
+		}
+		if !result.Found || result.Status == nil {
+			return nil, dagrun.ErrDAGRunIDNotFound
+		}
+		return result.Status, nil
+	}
 }
 
 func (h *remoteTaskHandler) secretReferenceResolver(dag *ir.DAG, owner serviceregistry.HostInfo, run coordinator.WorkerAttempt) providers.ReferenceResolver {

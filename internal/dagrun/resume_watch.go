@@ -5,6 +5,8 @@ package dagrun
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -59,7 +61,7 @@ type ResumeWatchStore interface {
 // watch that could not be placed; its methods do nothing.
 type WatchedResume struct {
 	store ResumeWatchStore
-	id    string
+	watch ResumeWatch
 	kept  bool
 }
 
@@ -78,7 +80,30 @@ func WatchResume(ctx context.Context, store ResumeWatchStore, status *ir.DAGRunS
 		logger.Warn(ctx, "Failed to watch the resume of a manual action", tag.Error(err), tag.RunID(status.DAGRunID))
 		return nil
 	}
-	return &WatchedResume{store: store, id: id}
+	watch.ID = id
+	return &WatchedResume{store: store, watch: watch}
+}
+
+// ErrNotWatched reports a resume that cannot be left to a scheduler, since no
+// watch guards it.
+var ErrNotWatched = errors.New("no scheduler can resume the DAG-run: its resume is not recorded")
+
+// HandOver leaves the resume to a scheduler, which looks at it from now on
+// instead of after ResumeWatchDelay.
+func (w *WatchedResume) HandOver(ctx context.Context) error {
+	if w == nil {
+		return ErrNotWatched
+	}
+	due := w.watch
+	due.Due = time.Now().UTC()
+	id, err := w.store.Add(ctx, due)
+	if err != nil {
+		return fmt.Errorf("leave the resume to the scheduler: %w", err)
+	}
+	w.Remove(ctx)
+	due.ID = id
+	w.watch, w.kept = due, true
+	return nil
 }
 
 // Keep leaves the watch in place when Done is called, since a retry that has
@@ -105,7 +130,7 @@ func (w *WatchedResume) Remove(ctx context.Context) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resumeWatchRemovalTimeout)
 	defer cancel()
-	if err := w.store.Remove(ctx, w.id); err != nil {
+	if err := w.store.Remove(ctx, w.watch.ID); err != nil {
 		logger.Warn(ctx, "Failed to remove a resume watch", tag.Error(err))
 	}
 }

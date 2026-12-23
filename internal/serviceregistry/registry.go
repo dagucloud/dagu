@@ -26,6 +26,27 @@ type ServiceRegistry interface {
 	UpdateStatus(ctx context.Context, serviceName ServiceName, status ServiceStatus) error
 }
 
+// Running reports whether an instance of the service name in registry is
+// active, and whether that can be told at all. A member in an unknown state
+// may be active, so it leaves the answer unknown unless another member is.
+func Running(ctx context.Context, registry ServiceRegistry, name ServiceName) (running, known bool, err error) {
+	members, err := registry.GetServiceMembers(ctx, name)
+	if err != nil {
+		return false, false, err
+	}
+	known = true
+	for _, member := range members {
+		switch member.Status {
+		case ServiceStatusActive:
+			return true, true, nil
+		case ServiceStatusUnknown:
+			known = false
+		case ServiceStatusInactive:
+		}
+	}
+	return false, known, nil
+}
+
 // ServiceName represents the name of a service in the service registry system
 type ServiceName string
 
