@@ -9,7 +9,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
@@ -17,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/assert"
@@ -25,8 +25,9 @@ import (
 
 // A hostile image or registry cannot make a pull take more than its bounds:
 // the store's size limit in downloads, uncompressed layers, and the image it
-// stores, and fixed bounds on what the pull reads into memory and on the
-// message of its error.
+// stores, and fixed bounds on what the pull reads of each response and on
+// the message of its error. A pull stops reading a response at its bound, so
+// a registry that sends more fails the pull at once.
 func TestLimits(t *testing.T) {
 	const limit = 1 << 20
 	many := make([]entry, 400)
@@ -37,8 +38,9 @@ func TestLimits(t *testing.T) {
 	tests := []struct {
 		name  string
 		image testImage
-		// intercept, when set, answers requests instead of the registry.
-		intercept func(reg *testRegistry) func(http.ResponseWriter, *http.Request) bool
+		// intercept, when set, answers requests instead of the registry. It
+		// gets the descriptor of the image that the registry serves.
+		intercept func(reg *testRegistry, image ocispec.Descriptor) func(http.ResponseWriter, *http.Request) bool
 		err       string
 	}{
 		{
@@ -93,15 +95,8 @@ func TestLimits(t *testing.T) {
 		{
 			name:  "manifest",
 			image: small,
-			intercept: func(*testRegistry) func(http.ResponseWriter, *http.Request) bool {
-				return func(w http.ResponseWriter, r *http.Request) bool {
-					if !strings.Contains(r.URL.Path, "/manifests/") {
-						return false
-					}
-					w.Header().Set("Content-Type", ocispec.MediaTypeImageManifest)
-					_, _ = w.Write(bytes.Repeat([]byte(" "), maxManifestSize+1))
-					return true
-				}
+			intercept: func(*testRegistry, ocispec.Descriptor) func(http.ResponseWriter, *http.Request) bool {
+				return overflow("/manifests/", http.StatusOK, maxManifestSize)
 			},
 			err: fmt.Sprintf("the manifest has more than %d bytes", maxManifestSize),
 		},
@@ -116,10 +111,10 @@ func TestLimits(t *testing.T) {
 		{
 			name:  "token",
 			image: small,
-			intercept: func(reg *testRegistry) func(http.ResponseWriter, *http.Request) bool {
+			intercept: func(reg *testRegistry, _ ocispec.Descriptor) func(http.ResponseWriter, *http.Request) bool {
+				token := overflow("/token", http.StatusOK, maxTokenSize)
 				return func(w http.ResponseWriter, r *http.Request) bool {
-					if r.URL.Path == "/token" {
-						_ = json.NewEncoder(w).Encode(map[string]string{"token": strings.Repeat("t", maxTokenSize)})
+					if token(w, r) {
 						return true
 					}
 					w.Header().Set("WWW-Authenticate", `Bearer realm="`+reg.server.URL+`/token"`)
@@ -130,9 +125,28 @@ func TestLimits(t *testing.T) {
 			err: fmt.Sprintf("the token service sent more than %d bytes", maxTokenSize),
 		},
 		{
+			name:  "error body",
+			image: small,
+			intercept: func(*testRegistry, ocispec.Descriptor) func(http.ResponseWriter, *http.Request) bool {
+				return overflow("/manifests/", http.StatusNotFound, maxErrorSize)
+			},
+			err: "404 Not Found",
+		},
+		{
+			// The layer has more bytes than its descriptor declares, which
+			// the pull would write to disk.
+			name:  "layer body",
+			image: small,
+			intercept: func(reg *testRegistry, image ocispec.Descriptor) func(http.ResponseWriter, *http.Request) bool {
+				l := reg.layers(image)[0]
+				return overflow(l.Digest.String(), http.StatusOK, l.Size)
+			},
+			err: "the registry sent",
+		},
+		{
 			name:  "redirects",
 			image: small,
-			intercept: func(*testRegistry) func(http.ResponseWriter, *http.Request) bool {
+			intercept: func(*testRegistry, ocispec.Descriptor) func(http.ResponseWriter, *http.Request) bool {
 				var redirects atomic.Int32
 				return func(w http.ResponseWriter, r *http.Request) bool {
 					// The registry sends a request back to itself, but stops
@@ -150,16 +164,39 @@ func TestLimits(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			reg := newTestRegistry(t)
-			reg.push("app", "1", tt.image)
+			image := reg.push("app", "1", tt.image)
 			if tt.intercept != nil {
-				reg.setIntercept(tt.intercept(reg))
+				reg.setIntercept(tt.intercept(reg, image))
 			}
 			s, dir := openStore(t, limit)
-			_, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
+			// A pull that reads a response past its bound waits for the
+			// rest until this deadline.
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			_, err := s.Get(ctx, reg.ref("app:1"), PullOptions{})
 			require.ErrorContains(t, err, tt.err)
+			require.NoError(t, ctx.Err(), "the pull waited for the registry")
 			assert.LessOrEqual(t, len(err.Error()), maxMessage)
 			assert.Zero(t, storedBytes(t, dir))
 		})
+	}
+}
+
+// overflow returns an intercept that answers requests for paths that
+// contain part with status and bound+1 bytes, and then holds the response
+// open until the client goes away. It also sends the bytes that discard
+// drains of a response that a pull drops, so that only a read past a bound
+// waits for more.
+func overflow(part string, status int, bound int64) func(http.ResponseWriter, *http.Request) bool {
+	return func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.Contains(r.URL.Path, part) {
+			return false
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write(bytes.Repeat([]byte(" "), int(bound)+1+maxErrorSize))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+		return true
 	}
 }
 
