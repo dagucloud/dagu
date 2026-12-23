@@ -245,7 +245,11 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 		contextStoreWarning error
 	)
 
-	if isContextCommand(cmd) || scope != commandScopeStatic {
+	if opensNoState(commandName) {
+		if err := requireLocalContext(cmd, cfg); err != nil {
+			return nil, err
+		}
+	} else if isContextCommand(cmd) || scope != commandScopeStatic {
 		if err := checkStoreKey(ctx, cfg); err != nil {
 			return nil, err
 		}
@@ -306,6 +310,22 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 	}
 	if launchesRuns(commandName) && !isWorkerCheck(cmd) {
 		applyLoginShellPath(ctx, cfg)
+	}
+
+	// Before anything creates or migrates state.
+	if opensNoState(commandName) {
+		return &Context{
+			Context:      ctx,
+			Command:      cmd,
+			Config:       cfg,
+			Quiet:        quiet,
+			Flags:        flags,
+			configLoader: loader,
+			CLIContext:   selectedContext,
+			ContextName:  selectedContextName,
+			Scope:        scope,
+			serverStores: file.NewServerStores(cfg),
+		}, nil
 	}
 
 	baseCtx := ctx
@@ -746,6 +766,13 @@ func serviceForCommand(cmdName string) config.Service {
 // or namespace stores, so it works on a host that only runs workers.
 func isWorkerCommand(name string) bool {
 	return name == "worker" || name == workerInviteCommandName
+}
+
+// opensNoState reports whether the command family needs only the
+// configuration, so that starting it neither creates nor migrates state. Its
+// Context has no run or namespace stores.
+func opensNoState(name string) bool {
+	return name == "upgrade"
 }
 
 // servesNamespaces reports whether the command starts a process that serves
