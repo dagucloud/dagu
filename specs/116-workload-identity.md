@@ -353,8 +353,7 @@ The DAG's file, name, and labels are those that the run recorded when it was
 admitted:
 
 - A retry keeps the subject after the file moved or changed its name. A run
-  that starts later gets the new path. Links are an
-  [exception](#files-behind-links).
+  that starts later gets the new path.
 - `working_dir` and the DAG's name change no path. A spec in a request, an
   edited retry, and a draft are `inline`, whatever file has their name.
 - A child run takes the file of its own DAG. `root_dag` names the file of the
@@ -387,18 +386,19 @@ DAG.
 
 ##### Files Behind Links
 
-The DAG directory and the library may themselves be links. `dagu start` and
-`dagu enqueue` record a DAG's file as it is written in the directory. A start
-from the API, a schedule, or a parent DAG records it with every link resolved.
-So the subject has two limits:
+The subject holds the path at which the directory lists the DAG, whatever the
+links on it lead to. In a mounted Kubernetes ConfigMap, `etl.yaml` is `dag:etl`.
 
-- A file behind a link below the directory can have two subjects. In a mounted
-  Kubernetes ConfigMap, `etl.yaml` is `dag:etl` for `dagu start etl`. For the
-  other starts it has the path that the link leads to, which changes with each
-  update of the mount.
-- The directory may be a link that is then pointed elsewhere, as git-sync does.
-  A retry of a run that was recorded with its links resolved, and such a run
-  that was still queued, are then `inline`.
+- It is the same for a run that the command line, the API, a schedule, a parent
+  DAG, or a backfill starts.
+- It stays when a link is pointed elsewhere, as an update of a ConfigMap or
+  git-sync does, also for a retry and for a run that was still queued.
+- A link in the directory to a file outside of it names its DAG as a file
+  there does. Two links to one file are two DAGs.
+- The DAG directory and the library may themselves be links.
+- A file that `dagu start` or `dagu enqueue` is given by another path has that
+  path. The file that a link in the directory leads to, given by its own path,
+  is another DAG than the link, or `inline` when it is outside the directory.
 
 ### Issuer
 
