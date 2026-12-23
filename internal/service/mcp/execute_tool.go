@@ -473,7 +473,7 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 				output["subscribe"] = "Follow the child run with dagu_watch or dagu_read and the subRunUri: the root run keeps waiting through the turns of its chat and sends no update for them."
 			}
 			if waitingStep {
-				message += svc.recordRunStatus(ctx, followed, output)
+				message += svc.recordActionStatus(ctx, input, dagRunID, output)
 			}
 		}
 	}

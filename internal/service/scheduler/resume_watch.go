@@ -84,9 +84,10 @@ type resumeWatchState struct {
 // parkedResume is a resume that waits for a worker. Until one is up, only the
 // workers and the statuses of the two runs are read, not the runs' history.
 type parkedResume struct {
-	watch     dagrun.ResumeWatch
-	needs     []queuedomain.WorkerNeed
-	shortfall queuedomain.WorkerShortfall
+	watch dagrun.ResumeWatch
+	needs []queuedomain.WorkerNeed
+	// missing is the worker that the runs tell.
+	missing queuedomain.NoWorkerError
 	// root and sub are the attempts whose runs wait.
 	root, sub dagrun.Attempt
 	// rootTells is set when the root is part of the resume, and so tells the
@@ -196,7 +197,7 @@ func (w *resumeWatcher) waitsForWorker() bool {
 }
 
 // checkWorkers reads the workers once, and starts to settle each watch whose
-// workers are up now, or miss for another reason than its runs tell.
+// workers are up now, or that misses another worker than its runs tell.
 func (w *resumeWatcher) checkWorkers(ctx context.Context) {
 	if w.closed() {
 		return
@@ -215,7 +216,7 @@ func (w *resumeWatcher) checkWorkers(ctx context.Context) {
 			continue
 		}
 		err := w.workers.Missing(ctx, records, previous, state.parked.needs...)
-		if missing, ok := errors.AsType[*queuedomain.NoWorkerError](err); !ok || missing.Shortfall != state.parked.shortfall {
+		if missing, ok := errors.AsType[*queuedomain.NoWorkerError](err); !ok || !missing.Same(state.parked.missing) {
 			w.start(ctx, state.parked.watch, state)
 		}
 	}
@@ -295,7 +296,7 @@ func (w *resumeWatcher) park(ctx context.Context, watch dagrun.ResumeWatch, err 
 	default:
 	}
 	return &parkedResume{
-		watch: watch, needs: wait.Needs, shortfall: wait.Missing.Shortfall,
+		watch: watch, needs: wait.Needs, missing: *wait.Missing,
 		root: root, sub: sub, rootTells: rootStatus.WorkerWait() != nil,
 	}
 }

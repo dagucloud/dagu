@@ -274,6 +274,22 @@ func testParkedSubRunResumes(t *testing.T, f *resumeFixture) {
 	assert.Nil(t, status.WorkerWait())
 }
 
+// The runs of a resume that needs two workers name the one that is missing now.
+func TestParkedSubRunNamesMissingWorker(t *testing.T) {
+	f := newResumeFixture(t)
+	f.dispatchedAlone, f.rootSelector = true, map[string]string{"disk": "large"}
+	f.parkSubRun()
+
+	f.heartbeat("disk-1", f.rootSelector)
+	f.watcher.checkWorkers(f.ctx)
+	f.watcher.settling.Wait()
+
+	require.True(t, f.watcher.waitsForWorker())
+	assert.Zero(t, f.dispatcher.callCount.Load())
+	assert.Equal(t, f.selector, f.status(watchedRoot, ir.DAGRunRef{}).WorkerWait().WorkerSelector)
+	assert.Equal(t, f.selector, f.status(watchedChild, watchedRoot).WorkerWait().WorkerSelector)
+}
+
 // A run that was stopped or deleted while it waits for a worker is not tried
 // again, whichever run of the resume that is.
 func TestParkedSubRunEnds(t *testing.T) {
@@ -393,8 +409,9 @@ type resumeFixture struct {
 	// selector is the worker selector of the runs that writeRun records.
 	selector map[string]string
 	// dispatchedAlone puts the sub-runs on a worker of their own. Any worker
-	// takes their root then.
+	// takes their root then, unless it has rootSelector.
 	dispatchedAlone bool
+	rootSelector    map[string]string
 	// repeats makes the step that calls the sub-runs a repeating one.
 	repeats bool
 }
@@ -422,7 +439,9 @@ func newResumeFixture(t *testing.T) *resumeFixture {
 func (f *resumeFixture) writeRun(ref, root ir.DAGRunRef, runStatus ir.Status, nodes ...*ir.Node) *ir.DAGRunStatus {
 	f.t.Helper()
 	dag := &ir.DAG{Name: ref.Name}
-	if !root.Zero() || !f.dispatchedAlone {
+	if root.Zero() && f.dispatchedAlone {
+		dag.WorkerSelector = f.rootSelector
+	} else {
 		dag.WorkerSelector = f.selector
 	}
 	for _, node := range nodes {
@@ -507,6 +526,10 @@ func (f *resumeFixture) parkSubRun() *lookupStore {
 	f.settle(time.Now())
 
 	require.True(f.t, f.watcher.waitsForWorker())
+	missing := f.selector
+	if f.rootSelector != nil {
+		missing = f.rootSelector
+	}
 	for ref, root := range map[ir.DAGRunRef]ir.DAGRunRef{watchedRoot: {}, watchedChild: watchedRoot} {
 		status := f.status(ref, root)
 		require.Equal(f.t, ir.Waiting, status.Status)
@@ -515,7 +538,7 @@ func (f *resumeFixture) parkSubRun() *lookupStore {
 			continue
 		}
 		require.NotNil(f.t, status.WorkerWait())
-		require.Equal(f.t, f.selector, status.WorkerWait().WorkerSelector)
+		require.Equal(f.t, missing, status.WorkerWait().WorkerSelector)
 	}
 	return runs
 }

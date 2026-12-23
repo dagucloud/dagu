@@ -1185,6 +1185,9 @@ func (s *DispatchTaskStore) ListBoundPending(ctx context.Context, cutoff time.Ti
 	if err := s.ensureDispatchIndex(ctx); err != nil {
 		return nil, err
 	}
+	if _, err := s.reconcileDispatchIndexIDsIfDue(ctx, time.Now().UTC()); err != nil {
+		return nil, err
+	}
 	var bound []*dispatch.DispatchTask
 	for _, id := range append([]string(nil), s.index.pendingIDs...) {
 		entry, ok := s.index.pending[id]

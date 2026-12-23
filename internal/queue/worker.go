@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -209,6 +210,11 @@ func (e *NoWorkerError) Error() string {
 		return "no worker can take the DAG-run"
 	}
 	return "no worker with " + ir.FormatWorkerSelector(e.Selector) + " can take the DAG-run"
+}
+
+// Same reports whether other misses the same worker for the same reason.
+func (e *NoWorkerError) Same(other NoWorkerError) bool {
+	return e.Shortfall == other.Shortfall && maps.Equal(e.Selector, other.Selector)
 }
 
 // Workers tells which workers are up.

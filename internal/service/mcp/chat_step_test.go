@@ -378,6 +378,32 @@ func TestSendMessageWaitsForWorker(t *testing.T) {
 	}
 }
 
+// An approval in a sub DAG-run tells the worker that this run waits for when
+// its root tells none, as for the sub DAG-run of a repeating step.
+func TestSubRunApprovalWaitsForWorker(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	fixture := newChatFixture(t)
+	fixture.addSubRun(t)
+	attempt, err := fixture.runs.FindSubAttempt(ctx, ir.NewDAGRunRef(decisionDAGName, decisionDAGRunID), chatSubDAGRunID)
+	require.NoError(t, err)
+	status, err := attempt.ReadStatus(ctx)
+	require.NoError(t, err)
+	status.Conditions = ir.WithWorkerSelector(ir.NoMatchingWorkerConditions(time.Now()), map[string]string{"gpu": "true"})
+	require.NoError(t, attempt.Open(ctx))
+	require.NoError(t, attempt.Write(ctx, *status))
+	require.NoError(t, attempt.Close(ctx))
+
+	output := map[string]any{}
+	text := fixture.svc.recordActionStatus(ctx, executeInput{
+		Action: executeActionApprove, Name: decisionDAGName, SubDAGRunID: chatSubDAGRunID, StepName: "plan",
+	}, decisionDAGRunID, output)
+
+	require.Contains(t, text, "waits for a worker with {gpu: true}")
+	require.Contains(t, output, "workerWait")
+}
+
 func TestSendMessageRequiresExecuteRole(t *testing.T) {
 	t.Parallel()
 

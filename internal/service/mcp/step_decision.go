@@ -318,6 +318,23 @@ func stepDecisionError(status int, body daguapi.Error) error {
 	return &frontendapi.Error{HTTPStatus: status, Code: body.Code, Message: body.Message}
 }
 
+// recordActionStatus records the status of the run in which input is followed,
+// as recordRunStatus does. A sub DAG-run of a repeating step waits for a worker
+// without its root, so its wait is recorded when the root tells none.
+func (svc *Service) recordActionStatus(ctx context.Context, input executeInput, dagRunID string, output map[string]any) string {
+	addr := input.followedRun(dagRunID)
+	text := svc.recordRunStatus(ctx, addr, output)
+	if text != "" || addr.subRunID == input.SubDAGRunID {
+		return text
+	}
+	addr.subRunID = input.SubDAGRunID
+	run, err := svc.readRun(ctx, addr)
+	if err != nil {
+		return ""
+	}
+	return recordWorkerWait(run, output)
+}
+
 // recordRunStatus adds the current status of the run at addr, and the worker
 // it waits for, to output, and returns the text that tells the latter. A
 // failed read leaves output unchanged, since the action itself already
@@ -335,6 +352,12 @@ func (svc *Service) recordRunStatus(ctx context.Context, addr runAddress, output
 func recordRun(run daguapi.DAGRunDetails, output map[string]any) string {
 	output["status"] = run.Status
 	output["statusLabel"] = run.StatusLabel
+	return recordWorkerWait(run, output)
+}
+
+// recordWorkerWait adds the worker that run waits for to output, and returns
+// the text that tells it, or "" when run waits for none.
+func recordWorkerWait(run daguapi.DAGRunDetails, output map[string]any) string {
 	delete(output, "workerWait")
 	wait := workerWait(run)
 	if wait == nil {
