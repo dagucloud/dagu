@@ -5,16 +5,16 @@
 - **Builds on:** [RFC 025](025-connections.md) (connections), Spec 103
   (step secrets), Spec 107 (connections), and Spec 102 (namespaces)
 - **Amends:** [RFC 002](002-dagu-cloud-connector.md) (goal 5)
-- **Affected areas:** `connection` (identity providers and records), a new
-  `connection/identity` (signing key, tokens, discovery documents, setup
-  generation), `persis/file` (key store), `spec` and `ir` (the key
-  `identity`), `runtime` (token files, environment, refresh), `runtime/agent`
-  (local signer), `runtime/builtin/s3`, `secret/providers` (`aws`, `gcp`,
-  `azure`, `vault`), `service/coordinator` and `service/worker` (token RPC),
-  `proto`, `service/frontend` (discovery routes, identity and connections
-  API), `cloudconn` (key upload), `cmd` (`dagu identity`), `api/v1`, `ui`,
-  `specs`, `conformance`, `docs`, and Dagu Cloud (key upload and discovery
-  endpoints)
+- **Affected areas:** `connection` (identity providers and records), a
+  new `connection/identity` (signing key, tokens, setup generation),
+  `persis/file` (key store), `spec` and `ir` (the key `identity`),
+  `runtime` (token files, environment, refresh), `runtime/agent` (local
+  signer), `runtime/builtin/s3`, `secret/providers` (`aws`, `gcp`,
+  `azure`, `vault`), `service/coordinator` and `service/worker` (token
+  RPC), `proto`, `service/frontend` (identity and connections API),
+  `cloudconn` (key upload), `cmd` (`dagu identity`), `api/v1`, `ui`,
+  `specs`, `conformance`, `docs`, and Dagu Cloud (key upload and
+  discovery endpoints)
 
 ## Summary
 
@@ -25,8 +25,9 @@ self-hosted Dagu servers.
 
 Each server signs its own tokens with a key that never leaves it. A token
 names the server, the namespace, and the DAG. The cloud checks the
-signature against the server's public keys and trades the token for its
-own short-lived credentials. Minting is local: no token needs Dagu Cloud.
+signature against the server's public keys, which Dagu Cloud publishes, and
+trades the token for its own short-lived credentials. Minting is local: no
+token needs a call to Dagu Cloud.
 
 A DAG or a step names its target inline, `identity: {aws:
 arn:aws:iam::111122223333:role/dagu-backup}`, or through a reusable
@@ -46,7 +47,7 @@ prints the cloud side, ready to apply.
    |-- step ends: remove the files           |                       |
                                                                      |
  public keys: <issuer>/jwks.json -------------------------- fetched or uploaded
-   served by the server, copied to static hosting, or hosted by Dagu Cloud
+   sent by the server to Dagu Cloud, which publishes them
 ```
 
 ## Problem statement
@@ -78,8 +79,8 @@ prints the cloud side, ready to apply.
 3. The AWS CLI and SDKs, `gcloud`, `bq`, Google's and Azure's client
    libraries, and the Vault CLI work in the step without Dagu-specific
    code.
-4. Minting needs no network call. A server without Dagu Cloud, or without
-   internet access, can use Google Cloud and Vault.
+4. Minting needs no network call. A server that is connected to Dagu Cloud goes
+   on signing while it cannot reach it.
 5. Cloud audit logs name the server, the DAG, and, on AWS, the run.
 6. DAGs that use no identity behave as before.
 7. Dagu writes the cloud side of a trust, and a denied token tells the
@@ -108,7 +109,7 @@ Promised:
   attempt runs.
 - A token is never stored in run status, outputs, events, or audit
   entries, and its value is masked in step logs.
-- The issuer never changes without an explicit command.
+- The issuer changes only with the server ID or `license.cloud_url`.
 
 Not promised:
 
@@ -147,7 +148,7 @@ Not promised:
 
 | Claim | Value |
 | --- | --- |
-| `iss` | The pinned issuer |
+| `iss` | The issuer |
 | `sub` | See below |
 | `aud` | The identity's audience |
 | `iat`, `nbf` | Now, and 60 seconds before it, for verifiers whose clock runs behind |
@@ -213,54 +214,39 @@ changes its `dag` `sub`.
 
 ### Issuer and discovery
 
-The issuer is in every trust policy, so Dagu picks it once and pins it.
+The issuer is in every trust policy. It is always at Dagu Cloud:
+`<license.cloud_url>/oidc/servers/<server-id>`.
 
-| Issuer | When | Who publishes the keys |
-| --- | --- | --- |
-| Dagu Cloud: `<license.cloud_url>/oidc/servers/<server-id>` | The server has a license | Dagu Cloud, from the server's uploads |
-| The server: `<public_url>/oidc` | No license, an HTTPS `public_url` | The server, to verifiers that reach it |
-| A static copy, such as an S3 URL | Neither; set by `dagu identity export --issuer <url>` | The admin, who copies the exported files there |
-
-- **Default and pin.** `identity.issuer` may set `cloud`, `server`, or a
-  URL. Without it, the first mint picks by the order above and writes the
-  issuer to `<data_dir>/identity/issuer`. Without a license or an HTTPS
-  `public_url`, minting fails until the admin runs `dagu identity export
-  --issuer <url>`, which pins that URL.
-- **Change.** Only `dagu identity issuer set <value>` changes a pinned
-  issuer. It warns that every trust policy naming the old issuer breaks,
-  and asks to confirm. A configured `identity.issuer` that differs from
-  the pin fails every mint and the server's start check, naming both. A
-  license added later does not move the pin.
+- **Decided on 2026-12-23: Dagu Cloud is the only issuer.** Nobody uses the
+  feature yet, one way is simpler to set up and to explain, and another can be
+  added later, while removing one after a release breaks the users of it. See
+  [Alternatives considered](#alternatives-considered) for the ways that this
+  leaves out.
+- **Connection.** Minting needs a server that is connected to Dagu Cloud, with a
+  license of any plan, the free one included. An offline license does not
+  connect a server. Without a connection, a run with an identity is refused
+  before its first step, and so are a test and a setup, saying to connect it.
 - **Documents.** The discovery document at
   `<issuer>/.well-known/openid-configuration` names `issuer`, `jwks_uri`
   (`<issuer>/jwks.json`), `id_token_signing_alg_values_supported:
   ["RS256"]`, `response_types_supported: ["id_token"]`,
   `subject_types_supported: ["public"]`, and `claims_supported`.
-- **The server serves both** at `/oidc/.well-known/openid-configuration`
-  and `/oidc/jwks.json` under its base path, without authentication, from
-  memory.
-- **AWS and Azure** fetch the documents themselves, so they need a public
-  HTTPS issuer: Dagu Cloud, a reachable server, or a static copy.
+- **AWS and Azure** fetch the documents themselves.
 - **Google** takes an uploaded JWKS (`--jwk-json-path`) and **Vault** PEM
-  keys (`jwt_validation_pubkeys`), and then never fetch. Any issuer works
-  for them.
+  keys (`jwt_validation_pubkeys`), and then never fetch.
 - **One issuer per server, never per workspace.** A shared issuer would let
   a compromised server A mint a token that claims to be server B.
-- A coordinator signs with the key set, server ID, and pinned issuer of its
-  data directory, as it must already share that directory to serve
-  connections.
+- A coordinator signs with the key set, server ID, and license of its data
+  directory, as it must already share that directory to serve connections.
 
 ### Key rotation
 
-1. `dagu identity rotate` adds a `next` key. It is published at once: the
-   server serves it, Dagu Cloud receives it, and `dagu identity export`
-   and `dagu identity setup` include it.
-2. The admin uploads the new JWKS or PEM file to each verifier that holds
-   uploaded keys.
+1. `dagu identity rotate` adds a `next` key. It is published at once: Dagu
+   Cloud receives it, and `dagu identity setup` includes it.
+2. The admin applies the new setup to each verifier that holds uploaded keys.
 3. `dagu identity rotate --activate` makes the `next` key `current`. The
-   old key becomes `retired`. This is refused until the `next` key was
-   published for one hour, since verifiers cache the keys. While Dagu Cloud is
-   the issuer, the hour starts when it accepts the key: AWS and Azure would
+   old key becomes `retired`. This is refused until Dagu Cloud has had the
+   `next` key for one hour, since verifiers cache the keys: AWS and Azure would
    refuse every token signed before. Until then, the old key goes on signing.
    A later failed upload does not matter, since Dagu Cloud goes on serving the
    keys that it accepted.
@@ -268,16 +254,16 @@ The issuer is in every trust policy, so Dagu picks it once and pins it.
    longest token lifetime plus five minutes of skew. Reading the set
    applies this, so no timer runs; the next write deletes its private key.
 
-`rotate` acts through the server (`POST /identity/rotate`, admins only), so
-the server's documents and the Dagu Cloud upload follow at once. Rotation
-is never automatic: a verifier with uploaded keys learns of a key only when
-the admin uploads it.
+`rotate` acts through the server (`POST /identity/rotate`, admins only),
+so the Dagu Cloud upload follows at once. Rotation is never automatic: a
+verifier with uploaded keys learns of a key only when the admin uploads
+it.
 
 For a leaked key, `dagu identity rotate --activate --now` adds and
 activates a key and deletes every other one, without the 20 minutes of a
-retired key: a JWKS exported or uploaded in that time would keep the leaked
-key trusted. Tokens that the old keys signed stop verifying. The admin then
-uploads the new JWKS or PEM file to each verifier that holds uploaded keys;
+retired key: a setup applied in that time would keep the leaked key trusted.
+Tokens that the old keys signed stop verifying. The admin then applies the new
+setup to each verifier that holds uploaded keys;
 Dagu Cloud drops the old keys on the upload that the rotation sends.
 
 ### Naming an identity
@@ -516,8 +502,8 @@ or a scope, and prints the cloud side with the issuer,
 
 ### Dagu Cloud
 
-Dagu Cloud hosts the discovery documents of each server whose issuer is
-Dagu Cloud. It never receives a private key and never signs.
+Dagu Cloud hosts the discovery documents of each connected server. It never
+receives a private key and never signs.
 
 ```http
 POST /api/v1/servers/identity/keys
@@ -535,8 +521,9 @@ GET /oidc/servers/<server-id>/jwks.json
   token requests, not `cloudreport`'s periodic report, whose level may be
   off.
 - **When.** At start, when the key set differs from the last one Dagu Cloud
-  acknowledged, and after each rotation. A failure retries with backoff
-  until accepted. Nothing else is periodic.
+  acknowledged, after each rotation, and before the first step of a run whose
+  key it lacks. A failure retries with backoff until accepted. Nothing else is
+  periodic.
 - **Check.** When the answer's JWKS or issuer differs from the server's
   own, the server logs an error and writes an audit entry.
 - **Rules.** Dagu Cloud accepts only 2048-bit RSA public keys marked
@@ -548,9 +535,7 @@ GET /oidc/servers/<server-id>/jwks.json
 
 | Command | Purpose |
 | --- | --- |
-| `dagu identity show` | Issuer and its source, server ID, keys with `kid`, state, and age, the Dagu Cloud upload state, and the trust boundary |
-| `dagu identity issuer set <value>` | Changes the pinned issuer, after a warning |
-| `dagu identity export [--issuer <url>] --out <dir>` | Writes `.well-known/openid-configuration`, `jwks.json`, and `keys.pem` |
+| `dagu identity show` | Issuer, server ID, keys with `kid`, state, and age, the Dagu Cloud upload state, and the trust boundary |
 | `dagu identity rotate [--activate] [--now]` | [Key rotation](#key-rotation) |
 | `dagu identity setup ...` | [Setup generation](#setup-generation) |
 | `dagu identity test ...` | [Explaining denials](#explaining-denials) |
@@ -558,7 +543,7 @@ GET /oidc/servers/<server-id>/jwks.json
 
 The REST API gains `GET /identity`, `POST /identity/rotate`, and `POST
 /identity/setup`, and the connections API accepts the new providers. Only
-admins rotate or change the issuer.
+admins rotate.
 
 **The trust boundary is shown where trusts are made.** While any step runs
 on the server's host, the Connections page, the output of `dagu identity
@@ -570,8 +555,7 @@ every run goes to workers.
 
 ### 1. Nightly S3 backup from an on-premises server
 
-The server has a license, so its issuer is Dagu Cloud. It keeps no AWS
-key.
+The server is connected to Dagu Cloud. It keeps no AWS key.
 
 ```yaml
 # ops/nightly-backup.yaml
@@ -610,8 +594,8 @@ records `sub` on `AssumeRoleWithWebIdentity`, and the session name
 ### 2. Factory servers sending data to BigQuery
 
 Each factory runs its own server on the plant network, unreachable from
-the internet, and the organization blocks service-account keys. Each
-server's issuer is its own HTTPS `public_url`, never fetched.
+the internet, and the organization blocks service-account keys. Google Cloud
+holds each server's keys and never fetches them.
 
 ```yaml
 # plant/ship-readings.yaml, the same file on every server
@@ -660,17 +644,16 @@ steps:
 
 **RFC 002.** Goal 5 gains a second exception:
 
-> A step whose identity's issuer is Dagu Cloud ([RFC 043](043-workload-identity.md))
-> needs no call to Dagu Cloud, but its cloud provider fetches the server's
-> keys from Dagu Cloud. While Dagu Cloud cannot serve them, the provider may
-> refuse the token.
+> A step with an identity ([RFC 043](043-workload-identity.md)) needs a server
+> that is connected to Dagu Cloud. It needs no call to Dagu Cloud, but AWS and
+> Azure fetch the server's keys from there. While Dagu Cloud cannot serve them,
+> they may refuse the token.
 
 ## Failure behavior
 
 | Situation | Behavior |
 | --- | --- |
-| No license, no HTTPS `public_url`, nothing exported | The step fails before its command, naming `dagu identity export --issuer` |
-| `identity.issuer` differs from the pinned issuer | Every mint fails, naming both; the server logs it at start |
+| The server is not connected to Dagu Cloud | The run fails admission, saying how to connect the server |
 | Unknown connection, or one of another provider | The run fails admission, naming the connection |
 | `gcp` with a `sub` over 127 bytes | The run fails admission, naming the limit |
 | `s3.*` with static keys or a profile beside an `aws` identity | Validation fails |
@@ -696,11 +679,9 @@ steps:
   signature per second on the signing process.
 - **Bytes.** A token is about 800 bytes. Node status grows by about 200
   bytes per step that uses an identity: 20 MB a day at 100,000 such steps.
-  The issuer pin is one small file. Nothing grows with stored runs or DAGs.
+  Nothing grows with stored runs or DAGs.
 - **Dagu Cloud.** No call per token. One upload at start when keys changed,
   and one per rotation.
-- **Discovery routes.** Two small documents served from memory. No file
-  read per request.
 - **Idle cost.** None. No ticker, watcher, or scan. No index change and no
   migration.
 
@@ -713,19 +694,18 @@ of a DAG without one keeps its ambient credentials.
   serves no connection of the new providers.
 - A worker older than its coordinator does not report `identity`, so
   identity DAGs are not dispatched to it.
-- A downgrade leaves the key set and the pin unused. Upgrading again uses
-  them.
-- Copying a data directory copies its server ID, keys, and pin: the copy is
-  the same issuer.
+- A downgrade leaves the key set unused. Upgrading again uses it.
+- Copying a data directory copies its server ID, keys, and license: the copy
+  is the same issuer.
 
 Everything ships in one release: the key set, minting, all five providers,
 inline and DAG-level identities, `s3.*` and the secret providers, the
-worker RPC, `dagu identity`, setup generation, the discovery routes, and
-the Dagu Cloud issuer. Until that release, the undocumented switch
+worker RPC, `dagu identity`, setup generation, and the Dagu Cloud issuer.
+Until that release, the undocumented switch
 `experimental_workload_identity`, off by default, hides every surface on
 `main`, and the release removes it. Dagu Cloud's endpoints and the
-CloudFormation template deploy before the release, so every issuer and
-the quick-create link work from its first day.
+CloudFormation template deploy before the release, so the issuer and the
+quick-create link work from its first day.
 
 The behavior goes into a new spec, which Spec 107 links for identity
 connections.
@@ -769,10 +749,10 @@ connections.
 - **Parameters cross into child runs.** A child DAG's steps take the
   child's `sub`, so a role pinned to a child DAG trusts its callers'
   parameters. The `root_dag` claim lets a policy also pin the caller.
-- **A Dagu Cloud issuer puts Dagu Cloud in the verification path.** It
-  cannot sign, but a compromised Dagu Cloud could publish a key of its own
-  for the server's issuer. The upload check detects a changed set. A static
-  copy or uploaded keys keep Dagu Cloud out.
+- **Dagu Cloud is in the verification path of AWS and Azure.** It cannot
+  sign, but a compromised Dagu Cloud could publish a key of its own for the
+  server's issuer. The upload check detects a changed set. Google Cloud and
+  Vault hold the keys themselves, which keeps Dagu Cloud out.
 
 ### Keys and tokens
 
@@ -792,8 +772,7 @@ connections.
 
 ## Verification and acceptance criteria
 
-1. An `aws` step uploads to S3 with no AWS key on the host, through a
-   Dagu Cloud issuer and through a static copy on S3.
+1. An `aws` step uploads to S3 with no AWS key on the host.
 2. A `gcp` step runs `bq load` against a provider with an uploaded JWKS,
    from a server with no inbound access.
 3. A `vault` step reads a secret with the Vault token Dagu got, and the
@@ -816,15 +795,15 @@ connections.
     were.
 11. The upload check logs an error when Dagu Cloud serves a key the server
     does not have.
-12. An `azure` step reads a blob with Azure's client library through a
-    Dagu Cloud issuer, with no client secret on the host.
+12. An `azure` step reads a blob with Azure's client library, with no client
+    secret on the host.
 13. Applying `dagu identity setup`'s Terraform, CLI, or CloudFormation
     output for each provider makes criteria 1, 2, 3, and 12 pass without
     hand edits.
 14. A DAG-level `aws` identity serves a `run` step, `s3.upload`, and an
     `aws` secret, and not an `agent.run` step that names none.
-15. A configured issuer that differs from the pin fails every mint and
-    never changes the pin.
+15. A server that is not connected to Dagu Cloud refuses a run with an
+    identity before its first step, and says how to connect it.
 16. A denied `aws` step's log ends with its `iss`, `sub`, and `aud`.
 
 ## Alternatives considered
@@ -845,9 +824,15 @@ connections.
   offers. `oidc` with an inline audience gives the same reach, and
   relying parties pin `sub`. An endpoint would add a process listener for
   no gain.
-- **An issuer with no default.** Every server would need a setting before
-  its first identity step. Pinning the first choice gives the same
-  stability without it.
+- **More issuers than Dagu Cloud.** Until 2026-12-23, the design had two
+  more: the server itself, which served the documents at
+  `<public_url>/oidc`, and a static copy, such as one on S3, that `dagu
+  identity export` wrote. A server chose its issuer at its first token
+  and pinned it, a setting could name another, and `dagu identity issuer
+  set` changed it. With them, a server without Dagu Cloud could use
+  every provider, and AWS and Azure did not depend on Dagu Cloud. They
+  also brought a choice, a pin, and ways for a trust to break that every
+  user would have to learn. Either can be added later.
 - **The DAG name in `sub`, and automatic rotation.** See [Tokens](#tokens)
   and [Key rotation](#key-rotation).
 
@@ -856,12 +841,12 @@ connections.
 1. **Key custody.** A signer under another OS user, or a cloud KMS key, so
    local steps cannot read the private key. That would make `sub`
    conditions hold in local mode.
-2. **Activation delay.** How long a Dagu Cloud or self-served issuer should
-   publish a `next` key before `--activate` is allowed, given verifiers'
-   JWKS caches. One hour is the proposal.
+2. **Activation delay.** How long Dagu Cloud should publish a `next` key
+   before `--activate` is allowed, given verifiers' JWKS caches. One hour is
+   the proposal.
 3. **AWS session tags.** Adding `https://aws.amazon.com/tags` with the
    namespace, DAG, and run, so IAM policies and CloudTrail see them as
    principal tags.
-4. **Dagu Cloud plans.** Whether hosted discovery needs a plan, and what
-   happens to a server's issuer when it moves to another workspace.
+4. **Moving to another workspace.** What happens to a server's issuer when it
+   moves to another Dagu Cloud workspace.
 5. **`foreach` bodies** and containers on remote Docker hosts.
