@@ -31,8 +31,8 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
 COPY --from=ui-builder /notices/web-ui.txt /tmp/web-ui-notices.txt
 RUN sh scripts/notices/generate.sh dagu ./bin/dagu /tmp/web-ui-notices.txt ./bin/THIRD-PARTY-NOTICES.txt
 
-# Stage 3: Final Image
-FROM --platform=$TARGETPLATFORM ubuntu:26.04
+# Stage 3: Dagu
+FROM --platform=$TARGETPLATFORM ubuntu:26.04 AS dagu
 
 ARG USER="dagu"
 ARG USER_UID=1000
@@ -141,3 +141,35 @@ ENV DEBIAN_FRONTEND=noninteractive
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/tini", "-g", "--", "/entrypoint.sh"]
 CMD ["dagu", "start-all"]
+
+# Stage 4: Dagu on a virtual display, for computer steps. Built with
+# --target desktop.
+FROM dagu AS desktop
+RUN set -eux; \
+    for attempt in 1 2 3 4 5; do \
+      rm -rf /var/lib/apt/lists/*; \
+      apt-get update -o Acquire::Retries=5 \
+                     -o APT::Update::Error-Mode=any && \
+      apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
+      at-spi2-core \
+      dbus-daemon \
+      dbus-session-bus-common \
+      fonts-dejavu-core \
+      fonts-noto-cjk \
+      openbox \
+      xvfb && break; \
+      if [ "$attempt" = 5 ]; then exit 1; fi; \
+      apt-get clean; \
+      sleep $((attempt * 10)); \
+    done; \
+    apt-get clean && rm -rf /var/lib/apt/lists/*; \
+    install -d -m 1777 /tmp/.X11-unix
+COPY deploy/docker/desktop/dagu-desktop.sh /usr/local/bin/dagu-desktop
+# A display takes one computer step at a time, so a worker takes one run.
+ENV DAGU_WORKER_LABELS=desktop=true
+ENV DAGU_WORKER_MAX_ACTIVE_RUNS=1
+ENTRYPOINT ["/usr/local/bin/tini", "-g", "--", "/entrypoint.sh", "dagu-desktop"]
+CMD ["dagu", "worker"]
+
+# The last stage is what a build without --target makes.
+FROM dagu
