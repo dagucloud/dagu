@@ -200,8 +200,10 @@ func TestTestAccepted(t *testing.T) {
 			// that holds it refuses every DAG, so the needed one names a DAG.
 			notes := strings.Join(result.Notes, "\n")
 			if strings.Contains(tt.subject, ":test:") {
-				assert.Contains(t, notes, namespaceSubject+":dag:<path>")
-				assert.Contains(t, result.Trust, namespaceSubject+":dag:<path>")
+				for _, text := range []string{notes, result.Trust} {
+					assert.Contains(t, text, namespaceSubject+":dag:<path>")
+					assert.Contains(t, text, "library:<path>")
+				}
 				assert.NotContains(t, result.Trust, ":test:")
 			} else {
 				assert.NotContains(t, notes, ":dag:")

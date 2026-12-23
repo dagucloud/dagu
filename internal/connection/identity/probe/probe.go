@@ -98,15 +98,16 @@ func (p Prober) Test(ctx context.Context, req Request) (*Result, error) {
 		Trust:    token.RequiredTrust(),
 	}
 	if token.Target.Scope == ir.IdentityScopeDAG {
+		file := identity.DAGRef{Source: identity.DAGSourceFile, Path: pathPlaceholder}
+		library := identity.DAGRef{Source: identity.DAGSourceLibrary, Path: pathPlaceholder}
 		// A trust that holds the sub of the test refuses every DAG.
 		ofDAG := *token
-		ofDAG.Subject = strings.TrimSuffix(token.Subject, dag.String()) +
-			identity.DAGRef{Source: identity.DAGSourceFile, Path: pathPlaceholder}.String()
-		result.Trust = fmt.Sprintf("%s Here, %s stands for the path of the DAG. The setup for that DAG gives its exact sub.",
-			ofDAG.RequiredTrust(), pathPlaceholder)
+		ofDAG.Subject = strings.TrimSuffix(token.Subject, dag.String()) + file.String()
+		result.Trust = fmt.Sprintf("%s Here, %s stands for the path of the DAG, and the sub of a library DAG ends in %s. "+
+			"The setup for the DAG gives its exact sub.", ofDAG.RequiredTrust(), pathPlaceholder, library)
 		result.Notes = append(result.Notes, fmt.Sprintf(
-			"This sub names the test. A DAG has the sub %s instead, so a trust of one DAG refuses the test, "+
-				"and a test that passes does not show that a DAG would.", ofDAG.Subject))
+			"This sub names the test. A DAG has the sub %s instead, which ends in %s for a library DAG. So a trust of one DAG "+
+				"refuses the test, and a test that passes does not show that a DAG would.", ofDAG.Subject, library))
 	}
 	if token.Target.Provider == ir.IdentityProviderOIDC {
 		result.Notes = append(result.Notes,

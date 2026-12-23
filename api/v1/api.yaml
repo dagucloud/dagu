@@ -30302,7 +30302,7 @@ components:
           description: "The token's aud."
         trust:
           type: string
-          description: "What the provider must hold to accept the token. With scope dag, it says so of a DAG's token, with <path> in place of the DAG's path, since a trust that holds the sub of the test refuses every DAG."
+          description: "What the provider must hold to accept the token. With scope dag, it says so of a DAG's token, with <path> in place of the DAG's path, and names the form of a library DAG, since a trust that holds the sub of the test refuses every DAG."
         principal:
           type: string
           description: "Who the provider took the token for, such as the ARN of the assumed role. Absent when the trade failed, and for oidc, whose token is not traded."
