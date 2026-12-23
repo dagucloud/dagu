@@ -781,7 +781,7 @@ func newSyncService(ctx *Context) (gitsync.Service, error) {
 		gitsync.WithA2ADir(ctx.Config.Paths.A2ADir),
 		// The locks of DAG files are the same in every namespace's store.
 		gitsync.WithDAGFileLocks(ctx.Persistence.DAGRepository.WithFileLocks),
-		gitsync.WithDAGSuspensions(ctx.Persistence.DAGRepository),
+		gitsync.WithDAGData(ctx.Persistence.DAGRepository),
 	}
 	if syncCfg.InventoryPath != "" {
 		settings, err := file.NewNamespaceSettings(ctx.Config, ctx.serverStores, namespace.DefaultName)

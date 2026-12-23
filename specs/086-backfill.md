@@ -252,6 +252,27 @@ dagu backfill start <DAG> (--from <time> [--to <time>] [--by <dates entry>] | --
   keeps its suspend flag, which holds back the runs queued or retried under it.
 - An active DAG that is renamed through the API stays active, also under a name
   that has the flag of an earlier DAG.
+- A renamed DAG keeps what is stored for it under its file name: its DAG
+  settings, notification settings, incident policy, webhook, pin, and own
+  periods. That holds for the same renames as the suspension.
+  - A rename through the API that cannot move them fails, and the DAG keeps its
+    old name with all of them. What a deleted DAG left under the new name gives
+    way to what the DAG has. A webhook left there does not, since its callers
+    would start the renamed DAG: the rename answers HTTP 409.
+  - Git sync copies them before the file has its new name, and removes them
+    from the old name once that file is gone. A pull that cannot copy them
+    fails before it changes a file, and the next one tries again. A webhook
+    left under the new name stays, the DAG's own stays under the old name, and
+    the log says so.
+  - A git sync move that records a rename made on disk keeps what the new name
+    has of its own; the rest stays under the old name.
+  - When a pull keeps the old DAG for its local edits, that DAG keeps its
+    webhook and pin, and both DAGs have the rest.
+  - When a pull finds several gone or several new files with one content, which
+    DAG became which is unknown. What they have stays under the old names, and
+    the log names them.
+  - What is stored under a name that files in several folders have is that of
+    the DAG at the top of the DAG directory.
 - A DAG's latest run is its newest run that is not a backfill run, wherever
   the latest run is shown or checked: the DAG list, the DAG's details,
   `dagu status`, and the scheduler. A DAG whose only runs are backfill runs

@@ -61,6 +61,7 @@ type Options struct {
 	legacyFlagsBaseDir     string
 	indexDir               string
 	specLockDir            string
+	dagData                persis.DAGData
 	dagRecords             persis.Collection
 	namespace              *namespaceScope
 	confineSymlinks        bool
@@ -134,9 +135,15 @@ func WithFlagsBaseDir(dir string) Option {
 	}
 }
 
+// WithDAGData moves the data of a DAG when the DAG is renamed.
+func WithDAGData(data persis.DAGData) Option {
+	return func(o *Options) {
+		o.dagData = data
+	}
+}
+
 // WithDAGRecords sets the scheduler state collection whose record of a DAG,
-// the periods its slots could not run, moves with the DAG on a rename and
-// goes with it on a delete.
+// the periods its slots could not run, goes with the DAG on a delete.
 func WithDAGRecords(col persis.Collection) Option {
 	return func(o *Options) {
 		o.dagRecords = col
@@ -251,6 +258,7 @@ func NewStore(baseDir string, opts ...Option) *Store {
 		changeMarker:           NewChangeMarker(ChangeMarkerPath(options.indexDir, baseDir)),
 		flagsBaseDir:           options.FlagsBaseDir,
 		legacyFlagsBaseDir:     options.legacyFlagsBaseDir,
+		dagData:                options.dagData,
 		dagRecords:             options.dagRecords,
 		fileCache:              options.FileCache,
 		searchPaths:            searchPaths,
@@ -277,7 +285,8 @@ type Store struct {
 	changeMarker           *ChangeMarker // Signals DAG definition changes to other hosts
 	flagsBaseDir           string        // Base directory for flag store
 	legacyFlagsBaseDir     string
-	dagRecords             persis.Collection        // Optional records that move and go with a DAG
+	dagData                persis.DAGData           // Optional data that moves with a DAG
+	dagRecords             persis.Collection        // Optional records that go with a DAG
 	fileCache              *fileutil.Cache[*ir.DAG] // Optional cache for DAG objects
 	searchPaths            []string                 // Additional search paths for DAG files
 	baseConfigPath         string                   // Optional base config file applied when loading DAGs
@@ -1199,16 +1208,23 @@ func (store *Store) Rename(ctx context.Context, oldID, newID string) error {
 	if fileExists(newFilePath) || store.recursive && store.stemExists(newID, exceptPath) {
 		return persis.ErrDAGAlreadyExists
 	}
-	// The flag comes first, so that a suspended DAG is never seen active under
-	// its new name.
 	oldName := fileutil.TrimYAMLFileExtension(filepath.Base(resolved.EntryPath))
 	newName := fileutil.TrimYAMLFileExtension(filepath.Base(newFilePath))
-	if err := store.withSuspensionOf(ctx, oldName, newName, func() error {
-		return fileutil.Rename(resolved.EntryPath, newFilePath)
-	}); err != nil {
+	rename := func() error {
+		// The flag comes first, so that a suspended DAG is never seen active
+		// under its new name.
+		return store.withSuspensionOf(ctx, oldName, newName, func() error {
+			return fileutil.Rename(resolved.EntryPath, newFilePath)
+		})
+	}
+	if store.dagData != nil && oldName != newName {
+		err = store.dagData.Rename(ctx, oldName, newName, rename)
+	} else {
+		err = rename()
+	}
+	if err != nil {
 		return err
 	}
-	store.moveDAGRecord(ctx, oldID, newID)
 	store.invalidateIndex()
 	store.changeMarker.Bump(ctx)
 	return nil
@@ -1226,40 +1242,13 @@ func (store *Store) renameTarget(located ResolvedFile, newID string) (newFilePat
 	return store.generateFilePath(newID), ""
 }
 
-// moveDAGRecord moves a renamed DAG's record to its new name, replacing one
-// a deleted DAG of that name left. A write to the old record while it moves
-// is moved too. A failure is logged and leaves the rename made.
-func (store *Store) moveDAGRecord(ctx context.Context, oldID, newID string) {
-	from, to := persis.SchedulerDAGRecordID(oldID), persis.SchedulerDAGRecordID(newID)
-	if store.dagRecords == nil || from == to {
-		return
+// CarryData gives the DAG newID a copy of the data of the DAG oldID, as the
+// store's DAGData does.
+func (store *Store) CarryData(ctx context.Context, oldID, newID string, keep bool) (func(context.Context), error) {
+	if store.dagData == nil {
+		return func(context.Context) {}, nil
 	}
-	err := func() error {
-		for {
-			rec, err := store.dagRecords.Get(ctx, from)
-			if errors.Is(err, persis.ErrNotFound) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			if err := store.dagRecords.Put(ctx, &persis.Record{ID: to, Data: rec.Data, CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt}); err != nil {
-				return err
-			}
-			// The old record is removed only as it was read; one changed
-			// since is read and moved again.
-			err = store.dagRecords.CompareAndDelete(ctx, rec)
-			if errors.Is(err, persis.ErrNotFound) {
-				return nil
-			}
-			if !errors.Is(err, persis.ErrConflict) {
-				return err
-			}
-		}
-	}()
-	if err != nil {
-		logger.Warn(ctx, "Failed to move the record of a renamed DAG", tag.Error(err), tag.Name(oldID))
-	}
+	return store.dagData.Carry(ctx, oldID, newID, keep)
 }
 
 // removeDAGRecord removes a deleted DAG's record. A failure is logged and

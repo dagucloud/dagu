@@ -132,6 +132,7 @@ func NewNamespaceStores(
 		paths:     paths,
 		calendars: server.Calendars,
 		records:   backend.Collection(persis.CollectionSchedulerState),
+		data:      store.NewDAGData(backend, true),
 		library:   cfg.Paths.AltDAGsDir,
 		// Creating a namespace makes its DAG directory, and only the default
 		// namespace's gets example DAGs. A directory gone later marks the
@@ -408,8 +409,9 @@ func (s *NamespaceStores) LibraryDAGRepository() (*persis.DAGRepository, error) 
 	src.loadDir = namespace.dags.paths.DAGsDir
 	src.library, src.namespace, src.owners = "", "", nil
 	src.confined = true
-	// Renames and deletes of library DAGs move no scheduler record.
+	// A library DAG has no scheduler record.
 	src.records = nil
+	src.data = libraryDAGData{DAGData: store.NewDAGData(namespace.backend, false), namespace: namespace}
 	return newDAGRepository(s.cfg, src,
 		WithDAGSkipExamples(true),
 		WithDAGSkipDirectoryCreation(true),
@@ -438,20 +440,50 @@ func (s *NamespaceStores) CheckStart(ctx context.Context, path string) error {
 		return nil
 	}
 	name := fileutil.TrimYAMLFileExtension(filepath.Base(path))
+	own, err := s.hasOwnDAG(ctx, name)
+	if err != nil {
+		return fmt.Errorf("library DAG %s cannot start in namespace %q: %w", path, s.dags.namespace, err)
+	}
+	if !own {
+		return nil
+	}
+	return fmt.Errorf("library DAG %s cannot start in namespace %q, which has a DAG named %s", path, s.dags.namespace, name)
+}
+
+// hasOwnDAG reports whether the namespace has a DAG called name that is not the
+// library's. The name then addresses that DAG, and what is kept by the name is
+// that DAG's.
+func (s *NamespaceStores) hasOwnDAG(ctx context.Context, name string) (bool, error) {
 	own, err := s.DAGRepository.GetMetadata(ctx, name)
 	switch {
 	// A blocked file of the name still shadows the library DAG.
 	case errors.Is(err, os.ErrNotExist) && !errors.Is(err, persis.ErrDAGBlocked):
-		return nil
+		return false, nil
 	case err != nil:
-		return fmt.Errorf("library DAG %s cannot start in namespace %q: read its DAG named %s in %s: %w",
-			path, s.dags.namespace, name, s.Paths.DAGsDir, err)
+		return false, fmt.Errorf("read its DAG named %s in %s: %w", name, s.Paths.DAGsDir, err)
 	}
-	shadow, err := s.dags.owners.Of(ctx, own.Location)
-	if err != nil || shadow.Library {
-		return err
+	library, err := s.isLibraryDAG(ctx, own.Location)
+	return !library, err
+}
+
+// libraryDAGData moves the data that a namespace keeps for a library DAG. The
+// data of a name that the namespace has a DAG of its own for stays.
+type libraryDAGData struct {
+	persis.DAGData
+	namespace *NamespaceStores
+}
+
+func (d libraryDAGData) Rename(ctx context.Context, oldName, newName string, rename func() error) error {
+	for _, name := range []string{oldName, newName} {
+		own, err := d.namespace.hasOwnDAG(ctx, name)
+		if err != nil {
+			return fmt.Errorf("find the DAG that the data of %s is kept for: %w", name, err)
+		}
+		if own {
+			return rename()
+		}
 	}
-	return fmt.Errorf("library DAG %s cannot start in namespace %q, which has a DAG named %s", path, s.dags.namespace, name)
+	return d.DAGData.Rename(ctx, oldName, newName, rename)
 }
 
 // NewNamespaceSettings returns the settings of the namespace called name, for a

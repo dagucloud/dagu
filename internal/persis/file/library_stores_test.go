@@ -15,6 +15,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -230,6 +231,36 @@ func TestLibraryDAGRepository(t *testing.T) {
 	require.Len(t, ask.Steps, 1)
 	require.NotNil(t, ask.Steps[0].LLM)
 	assert.Len(t, ask.Steps[0].LLM.Skills, 1)
+}
+
+// A renamed library DAG keeps the settings that the namespace has for it,
+// while those of the namespace's own DAG of the name stay with that DAG.
+func TestLibraryDAGRepositoryRename(t *testing.T) {
+	ctx := context.Background()
+	cfg, _ := libraryConfig(t, true)
+	stores := openNamespace(t, cfg, persisfile.NewServerStores(cfg), "weather")
+	writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, sampleDAG+".yaml"))
+	writeDAGFile(t, filepath.Join(cfg.Paths.AltDAGsDir, "cleanup.yaml"))
+	settings, err := stores.DAGSettingsStore()
+	require.NoError(t, err)
+	for _, name := range []string{sampleDAG, "cleanup"} {
+		require.NoError(t, settings.Upsert(ctx, &dagsettings.Settings{DAGName: name, Profile: name}))
+	}
+	repo, err := stores.LibraryDAGRepository()
+	require.NoError(t, err)
+
+	require.NoError(t, repo.Rename(ctx, sampleDAG, "renamed"))
+	require.NoError(t, repo.Rename(ctx, "cleanup", "sweep"))
+
+	for name, profile := range map[string]string{sampleDAG: sampleDAG, "sweep": "cleanup"} {
+		got, err := settings.Get(ctx, name)
+		require.NoError(t, err, name)
+		assert.Equal(t, profile, got.Profile)
+	}
+	for _, name := range []string{"renamed", "cleanup"} {
+		_, err := settings.Get(ctx, name)
+		assert.ErrorIs(t, err, dagsettings.ErrNotFound, name)
+	}
 }
 
 // With dag_discovery.symlinks on, the library store lists and finds a DAG

@@ -297,8 +297,8 @@ type serviceImpl struct {
 	// store's, or is nil.
 	dagFileLocks DAGFileLocks
 
-	// dagSuspensions holds the suspensions that a renamed DAG keeps, or is nil.
-	dagSuspensions DAGSuspensions
+	// dagData holds what a renamed DAG keeps, or is nil.
+	dagData DAGData
 }
 
 // DAGFileLocks runs fn while holding the DAG store's write lock of each DAG
@@ -314,32 +314,81 @@ func WithDAGFileLocks(locks DAGFileLocks) ServiceOption {
 	}
 }
 
-// DAGSuspensions holds the suspensions of DAGs, by the names of their files.
-type DAGSuspensions interface {
+// DAGData holds what is kept for DAGs by the names of their files.
+type DAGData interface {
 	IsSuspended(ctx context.Context, name string) (bool, error)
 	// CarrySuspension suspends the DAG called newName when the one called
 	// oldName is suspended.
 	CarrySuspension(ctx context.Context, oldName, newName string) error
+	// CarryData gives the DAG called newName a copy of the settings,
+	// notifications, and the like of the one called oldName. drop takes them
+	// from oldName, with what cannot be copied, such as the webhook. With
+	// keep, newName keeps what it has of its own.
+	CarryData(ctx context.Context, oldName, newName string, keep bool) (drop func(context.Context), err error)
 }
 
-// WithDAGSuspensions makes a DAG that the service renames, or that a pull
-// finds renamed on the remote, stay suspended under its new name.
-func WithDAGSuspensions(suspensions DAGSuspensions) ServiceOption {
+// WithDAGData makes a DAG that the service renames, or that a pull finds
+// renamed on the remote, keep under its new name what data holds for it.
+func WithDAGData(data DAGData) ServiceOption {
 	return func(s *serviceImpl) {
-		s.dagSuspensions = suspensions
+		s.dagData = data
 	}
 }
 
 // carrySuspension keeps an item suspended that is renamed from oldID to
 // newID. Only a DAG can be suspended.
 func (s *serviceImpl) carrySuspension(ctx context.Context, kind SyncItemKind, oldID, newID string) error {
-	if kind != SyncItemKindDAG || s.dagSuspensions == nil {
+	if kind != SyncItemKindDAG || s.dagData == nil {
 		return nil
 	}
-	if err := s.dagSuspensions.CarrySuspension(ctx, path.Base(oldID), path.Base(newID)); err != nil {
+	if err := s.dagData.CarrySuspension(ctx, path.Base(oldID), path.Base(newID)); err != nil {
 		return fmt.Errorf("failed to keep the suspension of %q as %q: %w", oldID, newID, err)
 	}
 	return nil
+}
+
+// carryData gives the DAG newID, renamed from oldID, a copy of the settings,
+// notifications, and the like of oldID, and returns the function that takes
+// them from oldID, to call once its file is gone. With keep, newID keeps what
+// it has of its own.
+func (s *serviceImpl) carryData(ctx context.Context, state *State, kind SyncItemKind, oldID, newID string, keep bool) (drop func(context.Context), err error) {
+	oldName, newName := path.Base(oldID), path.Base(newID)
+	if kind != SyncItemKindDAG || s.dagData == nil || oldName == newName {
+		return func(context.Context) {}, nil
+	}
+	// What is kept by a name that several files have is that of the DAG at the
+	// top.
+	oldShared, newShared := s.sharesName(state, oldID), s.sharesName(state, newID)
+	if oldShared && oldName != oldID || newShared && newName != newID {
+		logger.Warn(ctx, "The settings of a renamed DAG stay under its old name, as another DAG has one of the names",
+			slog.String("from", oldID), slog.String("to", newID))
+		return func(context.Context) {}, nil
+	}
+	if drop, err = s.dagData.CarryData(ctx, oldName, newName, keep || newShared); err != nil {
+		return nil, fmt.Errorf("failed to keep the settings of %q as %q: %w", oldID, newID, err)
+	}
+	return drop, nil
+}
+
+// sharesName reports whether a DAG in another folder has the file name of the
+// DAG id.
+func (s *serviceImpl) sharesName(state *State, id string) bool {
+	name := path.Base(id)
+	for otherID, other := range state.Items {
+		if otherID != id && other.Kind == SyncItemKindDAG && other.Status != StatusMissing && path.Base(otherID) == name {
+			return true
+		}
+	}
+	if name == id {
+		return false
+	}
+	// One at the top may not be in the state yet.
+	for _, extension := range []string{dagYAMLExtension, dagYMLExtension} {
+		if localPath, err := s.safeItemFilePath(name, SyncItemKindDAG, extension); err == nil && fileutil.FileExists(localPath) {
+			return true
+		}
+	}
+	return false
 }
 
 // renamedDAGs holds the IDs of DAGs with one content: those that left the
@@ -445,17 +494,8 @@ func (s *serviceImpl) newDAGs(state *State, items []repoSyncItem) ([]dagFile, er
 
 // suspendRemoteRenames keeps the DAGs suspended that the remote renamed, and
 // returns their IDs. Which of several DAGs of one content became which is
-// unknown, so one that is suspended counts for all of them. A pull calls it
-// before it removes anything, so that the pull after one that fails here
-// finds the renames again.
-func (s *serviceImpl) suspendRemoteRenames(ctx context.Context, state *State, items []repoSyncItem, repoFileSet map[string]struct{}) ([]string, error) {
-	if s.dagSuspensions == nil {
-		return nil, nil
-	}
-	renames, err := s.remoteRenames(state, items, repoFileSet)
-	if err != nil {
-		return nil, err
-	}
+// unknown, so one that is suspended counts for all of them.
+func (s *serviceImpl) suspendRemoteRenames(ctx context.Context, renames []*renamedDAGs) ([]string, error) {
 	var suspended []string
 	for _, renamed := range renames {
 		oldID, err := s.firstSuspended(ctx, renamed.from)
@@ -477,10 +517,45 @@ func (s *serviceImpl) suspendRemoteRenames(ctx context.Context, state *State, it
 	return suspended, nil
 }
 
+// carryRemoteRenames gives the DAGs that the remote renamed the settings,
+// notifications, and the like of their old names, and returns the function
+// that ends the renames: it takes them from each old name whose DAG is gone. A
+// DAG that stays as a conflict keeps its own. Which of several DAGs of one
+// content became which is unknown, so what they have stays where it is.
+func (s *serviceImpl) carryRemoteRenames(ctx context.Context, state *State, renames []*renamedDAGs) (finish func(), err error) {
+	var drops []func()
+	for _, renamed := range renames {
+		if len(renamed.from) != 1 || len(renamed.to) != 1 {
+			logger.Warn(ctx, "The settings of renamed DAGs stay under their old names, as several DAGs have one content",
+				slog.Any("from", renamed.from), slog.Any("to", renamed.to))
+			continue
+		}
+		oldID := renamed.from[0]
+		oldPath, err := s.safeItemFilePath(oldID, SyncItemKindDAG, s.syncItemFileExtension(oldID, state.Items[oldID]))
+		if err != nil {
+			return nil, err
+		}
+		drop, err := s.carryData(ctx, state, SyncItemKindDAG, oldID, renamed.to[0], false)
+		if err != nil {
+			return nil, err
+		}
+		drops = append(drops, func() {
+			if _, err := os.Lstat(oldPath); os.IsNotExist(err) {
+				drop(ctx)
+			}
+		})
+	}
+	return func() {
+		for _, drop := range drops {
+			drop()
+		}
+	}, nil
+}
+
 // firstSuspended returns the first of the DAGs ids that is suspended, or "".
 func (s *serviceImpl) firstSuspended(ctx context.Context, ids []string) (string, error) {
 	for _, id := range ids {
-		suspended, err := s.dagSuspensions.IsSuspended(ctx, path.Base(id))
+		suspended, err := s.dagData.IsSuspended(ctx, path.Base(id))
 		if err != nil {
 			return "", fmt.Errorf("failed to read the suspension of %q: %w", id, err)
 		}
@@ -798,9 +873,22 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 	if err := s.forgetMovedWikiEdits(state, items, repoFileSet); err != nil {
 		return localSyncResult{}, err
 	}
-	suspended, err := s.suspendRemoteRenames(ctx, state, items, repoFileSet)
-	if err != nil {
-		return localSyncResult{}, err
+	// What the DAGs keep comes before anything is removed, so that the pull
+	// after one that fails here finds the renames again.
+	var suspended []string
+	if s.dagData != nil {
+		renames, err := s.remoteRenames(state, items, repoFileSet)
+		if err != nil {
+			return localSyncResult{}, err
+		}
+		if suspended, err = s.suspendRemoteRenames(ctx, renames); err != nil {
+			return localSyncResult{}, err
+		}
+		finishRenames, err := s.carryRemoteRenames(ctx, state, renames)
+		if err != nil {
+			return localSyncResult{}, err
+		}
+		defer finishRenames()
 	}
 	deleted, deleteConflicts, err := s.syncRemoteDeletes(ctx, state, repoFileSet, tracked, pullResult.CurrentCommit)
 	if err != nil {
@@ -2897,9 +2985,13 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 	if message == "" {
 		message = fmt.Sprintf("Move %s to %s", oldID, newID)
 	}
+	dropData := func(context.Context) {}
 	if !oldFileExists {
 		// The file was renamed before this move, which records it.
 		if err := s.carrySuspension(ctx, oldState.Kind, oldID, newID); err != nil {
+			return err
+		}
+		if dropData, err = s.carryData(ctx, state, oldState.Kind, oldID, newID, true); err != nil {
 			return err
 		}
 	}
@@ -2917,9 +3009,13 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 	if oldFileExists {
 		err := s.withDAGLocks(ctx, oldState.Kind, func() error {
 			// The rename refuses a file made there since the check above, which
-			// then keeps its own suspension.
+			// then keeps its own suspension and settings.
 			if _, err := os.Lstat(newLocalPath); os.IsNotExist(err) {
 				if err := s.carrySuspension(ctx, oldState.Kind, oldID, newID); err != nil {
+					return err
+				}
+				var err error
+				if dropData, err = s.carryData(ctx, state, oldState.Kind, oldID, newID, false); err != nil {
 					return err
 				}
 			}
@@ -2929,6 +3025,7 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 			return fmt.Errorf("remote move committed but local rename failed; pull to reconcile: %w", err)
 		}
 	}
+	dropData(ctx)
 
 	contentHash := ComputeContentHash(content)
 	newItemState := s.newSyncedItemState(oldState.Kind, fileExtension, commitHash, contentHash, executable)

@@ -210,20 +210,25 @@ func TestPullHoldsStoreLock(t *testing.T) {
 	assert.Equal(t, lockTestSaved, readPullExternalTestFile(t, filepath.Join(env.dagsDir, "ops", "etl.yaml")))
 }
 
-// testSuspensions holds the names of suspended DAGs. onCarry, when set, runs
-// before a suspension is carried to newName.
-type testSuspensions struct {
-	names   map[string]bool
-	reads   int
-	onCarry func(newName string) error
+// testDAGData holds the names of suspended DAGs, and by the name of each DAG
+// with settings, whose they are. onCarry and onCarryData, when set, run before
+// a suspension or settings are carried to newName, and onDrop before oldName
+// loses its settings.
+type testDAGData struct {
+	names       map[string]bool
+	settings    map[string]string
+	reads       int
+	onCarry     func(newName string) error
+	onCarryData func(newName string) error
+	onDrop      func(oldName string)
 }
 
-func (s *testSuspensions) IsSuspended(_ context.Context, name string) (bool, error) {
+func (s *testDAGData) IsSuspended(_ context.Context, name string) (bool, error) {
 	s.reads++
 	return s.names[name], nil
 }
 
-func (s *testSuspensions) CarrySuspension(_ context.Context, oldName, newName string) error {
+func (s *testDAGData) CarrySuspension(_ context.Context, oldName, newName string) error {
 	if s.onCarry != nil {
 		if err := s.onCarry(newName); err != nil {
 			return err
@@ -235,22 +240,41 @@ func (s *testSuspensions) CarrySuspension(_ context.Context, oldName, newName st
 	return nil
 }
 
-func (s *testSuspensions) list() []string {
+func (s *testDAGData) CarryData(_ context.Context, oldName, newName string, keep bool) (func(context.Context), error) {
+	if s.onCarryData != nil {
+		if err := s.onCarryData(newName); err != nil {
+			return nil, err
+		}
+	}
+	settings, ok := s.settings[oldName]
+	if _, taken := s.settings[newName]; !ok || taken && keep {
+		return func(context.Context) {}, nil
+	}
+	s.settings[newName] = settings
+	return func(context.Context) {
+		if s.onDrop != nil {
+			s.onDrop(oldName)
+		}
+		delete(s.settings, oldName)
+	}, nil
+}
+
+func (s *testDAGData) list() []string {
 	return slices.Sorted(maps.Keys(s.names))
 }
 
 // withSuspensions returns a service on the files of e, whose DAGs named are
-// suspended, and their suspensions.
-func (e *pullExternalPushTest) withSuspensions(t *testing.T, names ...string) (gitsync.Service, *testSuspensions) {
+// suspended, and what the DAGs have.
+func (e *pullExternalPushTest) withSuspensions(t *testing.T, names ...string) (gitsync.Service, *testDAGData) {
 	t.Helper()
 	cfg, err := e.svc.GetConfig(e.ctx)
 	require.NoError(t, err)
-	suspensions := &testSuspensions{names: make(map[string]bool)}
+	suspensions := &testDAGData{names: make(map[string]bool), settings: make(map[string]string)}
 	for _, name := range names {
 		suspensions.names[name] = true
 	}
 	return gitsync.NewService(cfg, e.dagsDir, filepath.Join(e.dagsDir, "wiki"), e.calendarsDir, e.dataDir,
-		gitsync.WithDAGSuspensions(suspensions)), suspensions
+		gitsync.WithDAGData(suspensions)), suspensions
 }
 
 // changeRemote commits the removal of the DAGs removed and the DAGs added,
@@ -439,4 +463,137 @@ func TestMoveKeepsDAGSuspended(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, svc.Move(env.ctx, "ops/load", "ops/import", "", false))
 	assert.Equal(t, []string{"etl", "import", "load", "nightly"}, suspensions.list())
+}
+
+// A pull of a rename gives the DAG's settings to its new name.
+func TestPullKeepsSettingsOfRenamedDAG(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name                   string
+		before, removed, added []string
+		edited                 string
+		settings, want         map[string]string
+	}{
+		{
+			// What a deleted DAG left under the new name gives way.
+			name:   "Renamed",
+			before: []string{"ops/etl"}, removed: []string{"ops/etl"}, added: []string{"ops/nightly"},
+			settings: map[string]string{"etl": "etl", "nightly": "deleted"},
+			want:     map[string]string{"nightly": "etl"},
+		},
+		{
+			// The DAG with the old name stays for its local edits.
+			name:   "OldOneStays",
+			before: []string{"ops/etl"}, removed: []string{"ops/etl"}, added: []string{"ops/nightly"}, edited: "ops/etl",
+			settings: map[string]string{"etl": "etl"},
+			want:     map[string]string{"etl": "etl", "nightly": "etl"},
+		},
+		{
+			// Which of the two became which is unknown.
+			name:   "SeveralOfOneContent",
+			before: []string{"etl", "load"}, removed: []string{"etl", "load"}, added: []string{"east", "west"},
+			settings: map[string]string{"etl": "etl", "load": "load"},
+			want:     map[string]string{"etl": "etl", "load": "load"},
+		},
+		{
+			name:   "OldNameInFolder",
+			before: []string{"etl", "sub/etl"}, removed: []string{"etl"}, added: []string{"nightly"},
+			settings: map[string]string{"etl": "etl"},
+			want:     map[string]string{"nightly": "etl"},
+		},
+		{
+			// The settings of the name are those of the DAG at the top.
+			name:   "OldNameAtTop",
+			before: []string{"etl", "sub/etl"}, removed: []string{"sub/etl"}, added: []string{"sub/nightly"},
+			settings: map[string]string{"etl": "etl"},
+			want:     map[string]string{"etl": "etl"},
+		},
+		{
+			name:   "NewNameInFolder",
+			before: []string{"etl", "sub/nightly"}, removed: []string{"etl"}, added: []string{"nightly"},
+			settings: map[string]string{"etl": "etl", "nightly": "nightly"},
+			want:     map[string]string{"etl": "etl", "nightly": "nightly"},
+		},
+		{
+			// A folder is no part of the name that settings are kept by.
+			name:   "MovedToFolder",
+			before: []string{"a/etl"}, removed: []string{"a/etl"}, added: []string{"b/etl"},
+			settings: map[string]string{"etl": "etl"},
+			want:     map[string]string{"etl": "etl"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			files := []pullExternalTestFile{{path: "main.yaml", content: lockTestRemote}}
+			for _, id := range tc.before {
+				files = append(files, pullExternalTestFile{path: id + ".yaml", content: lockTestSynced})
+			}
+			env := newPullExternalPushTest(t, files)
+			env.changeRemote(t, tc.removed, tc.added)
+			if tc.edited != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(env.dagsDir, tc.edited+".yaml"), []byte(lockTestSaved), 0o600))
+			}
+			svc, data := env.withSuspensions(t)
+			data.settings = tc.settings
+
+			_, err := svc.Pull(env.ctx)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, data.settings)
+		})
+	}
+}
+
+// The new DAG has its settings before its file appears, and the old name has
+// them until its file is gone. A pull that fails to carry them changes
+// nothing, so the next one finds the rename again.
+func TestPullCarriesSettingsBeforeFiles(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "etl.yaml", content: lockTestSynced}})
+	env.changeRemote(t, []string{"etl"}, []string{"nightly"})
+	svc, data := env.withSuspensions(t)
+	data.settings["etl"] = "etl"
+	data.onCarryData = func(string) error { return assert.AnError }
+
+	_, err := svc.Pull(env.ctx)
+	require.ErrorIs(t, err, assert.AnError)
+	assert.FileExists(t, filepath.Join(env.dagsDir, "etl.yaml"))
+
+	data.onCarryData = func(newName string) error {
+		assert.NoFileExists(t, filepath.Join(env.dagsDir, newName+".yaml"))
+		return nil
+	}
+	data.onDrop = func(oldName string) {
+		assert.NoFileExists(t, filepath.Join(env.dagsDir, oldName+".yaml"))
+		assert.FileExists(t, filepath.Join(env.dagsDir, "nightly.yaml"))
+	}
+	_, err = svc.Pull(env.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"nightly": "etl"}, data.settings)
+}
+
+// A move gives the DAG's settings to its new name. A DAG that was renamed on
+// disk before keeps the settings it has got since.
+func TestMoveKeepsSettings(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{
+		{path: "etl.yaml", content: lockTestSynced},
+		{path: "load.yaml", content: lockTestRemote},
+		{path: "report.yaml", content: lockTestSaved},
+	})
+	svc, data := env.withSuspensions(t)
+	data.settings = map[string]string{"etl": "etl", "nightly": "deleted", "load": "load", "report": "report", "weekly": "weekly"}
+
+	require.NoError(t, svc.Move(env.ctx, "etl", "nightly", "", false))
+	for oldName, newName := range map[string]string{"load": "import", "report": "weekly"} {
+		require.NoError(t, os.Rename(filepath.Join(env.dagsDir, oldName+".yaml"), filepath.Join(env.dagsDir, newName+".yaml")))
+		_, err := svc.GetStatus(env.ctx)
+		require.NoError(t, err)
+		require.NoError(t, svc.Move(env.ctx, oldName, newName, "", false))
+	}
+
+	assert.Equal(t, map[string]string{"nightly": "etl", "import": "load", "report": "report", "weekly": "weekly"}, data.settings)
 }
