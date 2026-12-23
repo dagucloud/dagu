@@ -1,5 +1,6 @@
 params:
   - image: node:22
+  - env: ci
 working_dir: /srv/shop
 steps:
   - id: fix
@@ -20,6 +21,9 @@ steps:
       memory: 512MiB
       disk: 2GiB
     run: python build.py
+  - id: lint
+    sandbox: { name: "lint-${params.env}", image: node:22 }
+    run: npm run lint
   - id: offline
     sandbox: { image: python:3.13, network: [] }
     run: python check.py

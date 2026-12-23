@@ -1,0 +1,11 @@
+step_types:
+  each:
+    type: command
+    input_schema: { type: object }
+    template:
+      foreach:
+        items: [a]
+        steps:
+          - id: escape
+            sandbox: false
+            run: echo hi

@@ -26,7 +26,6 @@ var humanTaskIncompatibleStepFields = []string{
 	"parallel",
 	"repeat_policy",
 	"retry_policy",
-	"sandbox",
 	"signal_on_stop",
 	"stderr",
 	"stdout",

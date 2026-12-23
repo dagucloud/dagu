@@ -40,7 +40,9 @@ var defaultSandboxExclude = []string{"node_modules", ".venv"}
 
 var (
 	sandboxNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
-	sandboxSizePattern = regexp.MustCompile(`^([1-9][0-9]*)(MiB|GiB)$`)
+	// sandboxNameTextPattern matches the text of a name around its references.
+	sandboxNameTextPattern = regexp.MustCompile(`^[a-z0-9-]{0,63}$`)
+	sandboxSizePattern     = regexp.MustCompile(`^([1-9][0-9]*)(MiB|GiB)$`)
 )
 
 // sandboxFields are the keys that describe a sandbox.
@@ -50,11 +52,19 @@ var sandboxFields = []string{"image", "name", "exclude", "network", "cpus", "mem
 // which have their values before the first step starts.
 var sandboxReferenceScopes = []string{"params", "env"}
 
+// sandboxReferenceRule ends the error of an image or a name with another
+// reference.
+const sandboxReferenceRule = "can refer only to params and env, which have their values before the first step starts"
+
+func sandboxEnabled(ctx buildContext) bool {
+	return ctx.ctx != nil && config.GetConfig(ctx.ctx).SandboxEnabled
+}
+
 // checkSandboxEnabled returns an error for the key sandbox of the DAG or step
 // that location names when the configuration leaves sandboxes off. The key then
 // reads as one that does not exist.
 func checkSandboxEnabled(ctx buildContext, location string) error {
-	if ctx.ctx != nil && config.GetConfig(ctx.ctx).SandboxEnabled {
+	if sandboxEnabled(ctx) {
 		return nil
 	}
 	return &ir.ValidationError{Field: sandboxKey, Err: fmt.Errorf("%s: unknown field %q", location, sandboxKey), Located: true}
@@ -69,9 +79,6 @@ func buildSandbox(ctx buildContext, d *dag) (*ir.Sandbox, string, error) {
 	}
 	if err := checkSandboxEnabled(ctx, dagLocation("")); err != nil {
 		return nil, "", err
-	}
-	if ctx.opts.Has(buildFlagBaseDefinition) {
-		return nil, "", baseSandboxError(sandboxKey)
 	}
 	if d.Sandbox == false {
 		return nil, "", ir.NewValidationError(sandboxKey, nil,
@@ -175,15 +182,17 @@ func sandboxText(value any) (string, error) {
 	if containsCommandSubstitution(text) || slices.ContainsFunc(cmnvalue.ReferenceScopes(text), func(scope string) bool {
 		return !slices.Contains(sandboxReferenceScopes, scope)
 	}) {
-		return "", fmt.Errorf("%q can refer only to params and env, which have their values before the first step starts", text)
+		return "", fmt.Errorf("%q %s", text, sandboxReferenceRule)
 	}
 	return text, nil
 }
 
-// validateSandboxName checks a name. One with a reference is checked when the
-// run has its value.
+// validateSandboxName checks a name. A name with references, whose values the
+// load does not know, is refused only when no values can make it valid.
 func validateSandboxName(name string) error {
-	if strings.Contains(name, "$") || sandboxNamePattern.MatchString(name) {
+	text := cmnvalue.WithoutReferences(name)
+	if sandboxNamePattern.MatchString(name) ||
+		text != name && sandboxNameTextPattern.MatchString(text) && !strings.HasPrefix(name, "-") {
 		return nil
 	}
 	return fmt.Errorf("the sandbox name %q must have 1 to 63 lowercase letters, digits, and -, and start with a letter or a digit", name)
@@ -273,6 +282,9 @@ func sandboxSize(value any) (int64, error) {
 type sandboxResolver struct {
 	dag   *ir.DAG
 	named map[string]*ir.Sandbox
+	// outputs are the variables that steps set with output, which have no
+	// value before the first step starts.
+	outputs []string
 	// inheritConnection reports that a harness.run attempt without a
 	// connection takes llm.connection, as under ai.require_connections.
 	inheritConnection bool
@@ -285,6 +297,10 @@ func (s *dagBuildState) resolveSandboxes() {
 	if s.ctx.opts.Has(buildFlagOnlyMetadata) {
 		return
 	}
+	if s.ctx.opts.Has(buildFlagBaseDefinition) {
+		s.errs = append(s.errs, baseSandboxErrors(s.ctx, s.spec, s.result)...)
+		return
+	}
 	described, name, err := buildSandbox(s.ctx, s.spec)
 	if err != nil {
 		s.errs = append(s.errs, err)
@@ -295,18 +311,15 @@ func (s *dagBuildState) resolveSandboxes() {
 		return
 	}
 	steps := sandboxSteps(s.result)
-	if s.ctx.opts.Has(buildFlagBaseDefinition) {
-		for _, ts := range steps {
-			if hasSandboxKey(ts.step) {
-				s.errs = append(s.errs, baseSandboxError(ts.path+"."+sandboxKey))
-			}
-		}
-		return
-	}
 	r := &sandboxResolver{
 		dag:               s.result,
 		named:             map[string]*ir.Sandbox{},
 		inheritConnection: config.GetConfig(s.ctx.ctx).AI.RequireConnections,
+	}
+	for _, ts := range steps {
+		if ts.step.Output != "" {
+			r.outputs = append(r.outputs, ts.step.Output)
+		}
 	}
 	r.describe(sandboxKey, described)
 	for _, ts := range steps {
@@ -325,6 +338,63 @@ func (s *dagBuildState) resolveSandboxes() {
 		r.resolve(ts.path+"."+sandboxKey, ts.step)
 	}
 	s.errs = append(s.errs, r.errs...)
+}
+
+// baseSandboxErrors refuses each place where d, a base config that builds to
+// built, has the key sandbox: d itself, its steps and handlers, and the
+// templates of its actions and step_types, which steps of the DAG expand.
+func baseSandboxErrors(ctx buildContext, d *dag, built *ir.DAG) ir.ErrorList {
+	var errs ir.ErrorList
+	if d.sandboxSet {
+		if err := checkSandboxEnabled(ctx, dagLocation("")); err != nil {
+			return append(errs, err)
+		}
+		errs = append(errs, baseSandboxError(sandboxKey))
+	}
+	for _, ts := range sandboxSteps(built) {
+		if hasSandboxKey(ts.step) {
+			errs = append(errs, baseSandboxError(ts.path+"."+sandboxKey))
+		}
+	}
+	// With sandboxes off, the key of a template is an unknown field of the
+	// step that expands it.
+	if !sandboxEnabled(ctx) {
+		return errs
+	}
+	for _, definitions := range []struct {
+		field string
+		specs map[string]customStepTypeSpec
+	}{{"actions", d.Actions}, {"step_types", d.StepTypes}} {
+		for _, name := range slices.Sorted(maps.Keys(definitions.specs)) {
+			path := definitions.field + "." + name + ".template"
+			for _, field := range templateSandboxFields(path, definitions.specs[name].Template) {
+				errs = append(errs, baseSandboxError(field))
+			}
+		}
+	}
+	return errs
+}
+
+// templateSandboxFields returns the path of each key sandbox in step, a step
+// as a template writes it at path, and in the steps of its foreach body at
+// any depth. Keys match in any letter case, as the step decoder matches them.
+func templateSandboxFields(path string, step map[string]any) []string {
+	var fields []string
+	for _, key := range slices.Sorted(maps.Keys(step)) {
+		switch {
+		case strings.EqualFold(key, sandboxKey):
+			fields = append(fields, path+"."+key)
+		case strings.EqualFold(key, "foreach"):
+			foreach, _ := step[key].(map[string]any)
+			body, _ := foreach["steps"].([]any)
+			for i, item := range body {
+				if bodyStep, ok := item.(map[string]any); ok {
+					fields = append(fields, templateSandboxFields(fmt.Sprintf("%s.%s.steps[%d]", path, key, i), bodyStep)...)
+				}
+			}
+		}
+	}
+	return fields
 }
 
 // hasSandboxKey reports whether the step was written with the key sandbox.
@@ -370,10 +440,15 @@ func (r *sandboxResolver) fail(path string, err error) {
 	r.errs = append(r.errs, ir.NewValidationError(path, nil, err))
 }
 
-// describe records s, the value at path, when it describes a named sandbox.
-// Two descriptions of a name must have the same settings, defaults included.
+// describe checks s, the value at path, and records it when it describes a
+// named sandbox. Two descriptions of a name must have the same settings,
+// defaults included.
 func (r *sandboxResolver) describe(path string, s *ir.Sandbox) {
-	if s == nil || s.Name == "" {
+	if s == nil {
+		return
+	}
+	r.checkOutputReferences(path, s)
+	if s.Name == "" {
 		return
 	}
 	known, ok := r.named[s.Name]
@@ -382,6 +457,18 @@ func (r *sandboxResolver) describe(path string, s *ir.Sandbox) {
 		return
 	}
 	r.named[s.Name] = s
+}
+
+// checkOutputReferences refuses image and name of s, the value at path, when
+// they refer to a variable that a step sets with output.
+func (r *sandboxResolver) checkOutputReferences(path string, s *ir.Sandbox) {
+	for _, field := range []struct{ key, text string }{{"image", s.Image}, {"name", s.Name}} {
+		names := cmnvalue.EnvReferenceNames(field.text)
+		if i := slices.IndexFunc(names, func(name string) bool { return slices.Contains(r.outputs, name) }); i >= 0 {
+			r.fail(path+"."+field.key, fmt.Errorf("%q refers to %s, which a step sets with output; it %s",
+				field.text, names[i], sandboxReferenceRule))
+		}
+	}
 }
 
 func (r *sandboxResolver) lookUp(path, name string) *ir.Sandbox {
@@ -416,12 +503,14 @@ func (r *sandboxResolver) resolve(path string, step *ir.Step) {
 }
 
 // defaultSandboxApplies reports whether the sandbox of the DAG is meant for the
-// step: one that runs a command or an agent on the host that runs the DAG.
+// step: one that runs a command or an agent on the host that runs the DAG. A
+// step with a container and an agent.run step count as such, so that they are
+// errors unless they set sandbox: false.
 func defaultSandboxApplies(dag *ir.DAG, step *ir.Step) bool {
 	switch {
 	case step.Nodes != nil, step.HumanTask != nil:
 		return false
-	case step.Container != nil:
+	case step.Container != nil, step.AgentRun != nil:
 		return true
 	case step.ExecutorConfig.Type == "harness":
 		return !harnessRunsRemotely(step.ExecutorConfig.Config, dag.Harnesses)
@@ -433,7 +522,8 @@ func defaultSandboxApplies(dag *ir.DAG, step *ir.Step) bool {
 // refusal returns why the step cannot run in a sandbox, or "" when it can.
 func (r *sandboxResolver) refusal(step *ir.Step) string {
 	dag := r.dag
-	harness := step.ExecutorConfig.Type == "harness"
+	// A human.task step has the executor type of a run step.
+	harness, command := step.ExecutorConfig.Type == "harness", isShellStep(step) && step.HumanTask == nil
 	switch {
 	case step.Container != nil:
 		return "it has a container"
@@ -445,11 +535,11 @@ func (r *sandboxResolver) refusal(step *ir.Step) string {
 		return "agent.run does not support it yet"
 	case step.ExecutorConfig.Type == "ssh":
 		return "it runs its command over SSH on another host"
-	case !harness && !isShellStep(step):
-		return fmt.Sprintf("only run and harness.run steps can, not action %q", step.ExecutorConfig.Type)
-	case !harness && dag.NodeRequired:
+	case !harness && !command:
+		return fmt.Sprintf("only run and harness.run steps can, not action %q", ActionName(step))
+	case command && dag.NodeRequired:
 		return "it runs on the node that the run is bound to"
-	case !harness:
+	case command:
 		return ""
 	case harnessReachesRemoteAgent(step.ExecutorConfig.Config, dag.Harnesses):
 		return "its provider or a fallback entry is a remote agent, which runs on another host"

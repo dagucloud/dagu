@@ -1,0 +1,4 @@
+actions:
+  build:
+    input_schema: { type: object }
+    template: { run: npm run build, sandbox: { image: node:22 } }

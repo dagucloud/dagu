@@ -1,0 +1,7 @@
+steps:
+  - id: tag
+    run: echo 22
+    output: IMAGE_TAG
+  - id: a
+    sandbox: { image: "node:${IMAGE_TAG}", name: "dev-$IMAGE_TAG" }
+    run: ls

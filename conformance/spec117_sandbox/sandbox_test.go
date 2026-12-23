@@ -51,9 +51,20 @@ func TestSandboxErrors(t *testing.T) {
 		{"invalid_cpus.yaml", []string{"sandbox.cpus", "must be at least 1, got 0"}},
 		{"invalid_cpus_text.yaml", []string{"sandbox.cpus", `must be a whole number, got "2" of type string`}},
 		{"invalid_dag_false.yaml", []string{"sandbox", "false is valid only on a step"}},
-		{"invalid_http.yaml", []string{`step "a"`, `only run and harness.run steps can, not action "http"`}},
+		{"invalid_output_reference.yaml", []string{
+			"steps[1].sandbox.image", `"node:${IMAGE_TAG}" refers to IMAGE_TAG, which a step sets with output`,
+			"steps[1].sandbox.name", `"dev-$IMAGE_TAG" refers to IMAGE_TAG`,
+		}},
+		// A dollar that starts no reference is a character of the name.
+		{"invalid_name_dollar.yaml", []string{"sandbox.name", `"Bad Name_$"`}},
+		{"invalid_string_name_dollar.yaml", []string{"field 'sandbox'", `"bad_$"`}},
+		// The text around a reference must fit the rule whatever its value.
+		{"invalid_name_around_reference.yaml", []string{"sandbox.name", `"Dev_${params.env}"`}},
+		{"invalid_http.yaml", []string{`step "a"`, `only run and harness.run steps can, not action "http.request"`}},
+		{"invalid_human_task.yaml", []string{`step "a"`, `only run and harness.run steps can, not action "human.task"`}},
 		{"invalid_agent_run.yaml", []string{`step "a"`, "agent.run does not support it yet"}},
 		{"invalid_dag_agent_run.yaml", []string{`step "a"`, "agent.run does not support it yet", inheritHint}},
+		{"invalid_dag_remote_agent_run.yaml", []string{`step "a"`, "agent.run does not support it yet", inheritHint}},
 		{"invalid_step_container.yaml", []string{`step "a"`, "it has a container"}},
 		{"invalid_dag_step_container.yaml", []string{`step "a"`, "it has a container", inheritHint}},
 		{"invalid_dag_container.yaml", []string{"a DAG cannot have both sandbox and container"}},
@@ -84,8 +95,9 @@ func TestSandboxErrors(t *testing.T) {
 }
 
 // The sandbox of the DAG skips the steps it is not meant for: an action
-// other than run and harness.run, an agent that runs on another host, a step
-// with nodes, and a run step of a DAG with ssh or node: required.
+// other than run and harness.run, human.task included, a harness.run step
+// whose agents all run on another host, a step with nodes, and a run step of
+// a DAG with ssh or node: required.
 func TestSandboxForms(t *testing.T) {
 	t.Parallel()
 
@@ -112,14 +124,33 @@ func TestSandboxInheritedConnection(t *testing.T) {
 	result.ExpectStderrContains(`step "a"`, "a model connection does not support it yet", inheritHint)
 }
 
+// A base config cannot have the key: not on the DAG, a step, or a handler,
+// and not in a template of actions or step_types, which a step of the DAG
+// expands. sandbox: false is refused too, since it takes a step of a
+// sandboxed DAG out of the sandbox without a word in the DAG.
 func TestSandboxInBaseConfig(t *testing.T) {
 	t.Parallel()
 
-	base, err := filepath.Abs("testdata/base/base.yaml")
-	require.NoError(t, err)
-	result := harness.NewRunner(t).RunWithEnv([]string{switchOn, "DAGU_BASE_CONFIG=" + base}, "validate", "base/plain.yaml")
-	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains("a base config cannot have a sandbox")
+	for _, tc := range []struct{ base, dag, field string }{
+		{"dag.yaml", "plain.yaml", "sandbox"},
+		{"step.yaml", "plain.yaml", "steps[0].sandbox"},
+		{"step_off.yaml", "plain.yaml", "steps[0].sandbox"},
+		{"handler.yaml", "plain.yaml", "handler_on.exit.sandbox"},
+		{"handler_off.yaml", "plain.yaml", "handler_on.exit.sandbox"},
+		{"action.yaml", "plain.yaml", "actions.build.template.sandbox"},
+		{"action_off.yaml", "escape.yaml", "actions.escape.template.sandbox"},
+		{"step_type_body_off.yaml", "plain.yaml", "step_types.each.template.foreach.steps[0].sandbox"},
+	} {
+		t.Run(tc.base, func(t *testing.T) {
+			t.Parallel()
+
+			base, err := filepath.Abs(filepath.Join("testdata", "base", tc.base))
+			require.NoError(t, err)
+			result := harness.NewRunner(t).RunWithEnv([]string{switchOn, "DAGU_BASE_CONFIG=" + base}, "validate", filepath.Join("base", tc.dag))
+			result.ExpectNonZeroExitCode()
+			result.ExpectStderrContains(tc.field, "a base config cannot have a sandbox")
+		})
+	}
 }
 
 // A host that cannot start a sandbox refuses each sandboxed step, a step of a
@@ -172,11 +203,17 @@ func TestSandboxDryRun(t *testing.T) {
 	}, report.Checks)
 }
 
-// The switch hides the key.
+// The switch hides the key, also on an action that cannot have it.
 func TestSwitchOff(t *testing.T) {
 	t.Parallel()
 
-	result := harness.NewRunner(t).Run("validate", "valid_forms.yaml")
-	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains(`unknown field "sandbox"`)
+	for _, file := range []string{"valid_forms.yaml", "invalid_human_task.yaml"} {
+		t.Run(file, func(t *testing.T) {
+			t.Parallel()
+
+			result := harness.NewRunner(t).Run("validate", file)
+			result.ExpectNonZeroExitCode()
+			result.ExpectStderrContains(`unknown field "sandbox"`)
+		})
+	}
 }

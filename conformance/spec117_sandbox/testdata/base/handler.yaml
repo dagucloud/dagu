@@ -1,0 +1,4 @@
+handler_on:
+  exit:
+    sandbox: { image: node:22 }
+    run: echo done

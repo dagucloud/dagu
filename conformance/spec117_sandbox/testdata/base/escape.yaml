@@ -1,0 +1,4 @@
+sandbox: { image: node:22 }
+steps:
+  - id: a
+    action: escape

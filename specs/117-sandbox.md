@@ -105,13 +105,14 @@ steps:
 - A name has 1 to 63 characters: lowercase letters, digits, and `-`, and it
   starts with a letter or a digit.
 - `image` and `name` can use params and `env`, and no other reference, so that
-  they have their values before the first step starts. The other keys are
-  literal.
+  they have their values before the first step starts. They cannot use a
+  variable that a step sets with `output`. The other keys are literal.
 - `cpus` is a whole number from 1 to 2147483647.
 - A size is a whole number with `MiB` or `GiB`.
 - A document can describe a name more than once only with the same settings,
   where a key that is left out has its default.
-- A base config cannot have the field, and neither can its steps and handlers.
+- A base config cannot have the field, and neither can its steps, its
+  handlers, and the templates of its `actions` and `step_types`.
 
 ### Which Steps Run in a Sandbox
 
@@ -393,7 +394,8 @@ ran since the start of the sandbox shares one.
 - a string that no object in the document describes
 - two objects of one name that differ
 - `false` on a DAG
-- `image` or `name` with a reference to anything but params and `env`
+- `image` or `name` with a reference to anything but params and `env`, or to a
+  variable that a step sets with `output`
 - `sandbox` on a step whose action cannot run in one, or that runs on another
   host: with `nodes`, or a `run` step of a DAG with `ssh` or `node: required`
 - `sandbox` together with `container` on one step, or on one DAG

@@ -1,0 +1,4 @@
+steps:
+  - id: a
+    sandbox: "bad_$"
+    run: ls

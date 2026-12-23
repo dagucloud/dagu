@@ -1632,7 +1632,7 @@
     },
     "sandboxName": {
       "type": "string",
-      "pattern": "^([a-z0-9][a-z0-9-]{0,62}|.*\\$.*)$"
+      "pattern": "^([a-z0-9][a-z0-9-]{0,62}|([a-z0-9][a-z0-9-]*)?\\$(\\{[^}]+\\}|[A-Za-z_]\\w*|[0-9]+)([a-z0-9-]|\\$(\\{[^}]+\\}|[A-Za-z_]\\w*|[0-9]+))*)$"
     },
     "sandboxSize": {
       "type": "string",
@@ -2973,7 +2973,6 @@
                 { "required": ["parallel"] },
                 { "required": ["repeat_policy"] },
                 { "required": ["retry_policy"] },
-                { "required": ["sandbox"] },
                 { "required": ["signal_on_stop"] },
                 { "required": ["stderr"] },
                 { "required": ["stdin"] },

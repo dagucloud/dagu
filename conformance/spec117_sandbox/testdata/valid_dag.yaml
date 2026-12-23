@@ -20,6 +20,9 @@ steps:
   - id: remote
     action: harness.run
     with: { provider: remote, prompt: Review. }
+  - id: approve
+    action: human.task
+    with: { prompt: Approve the release. }
   - id: fan
     run: uptime
     nodes: web
