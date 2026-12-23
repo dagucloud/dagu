@@ -8,6 +8,7 @@ package image
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"io/fs"
@@ -330,13 +331,13 @@ func (r *testRegistry) pushIndex(repo, tag string, manifests ...ocispec.Descript
 func compress(t *testing.T, l testLayer, raw []byte) (string, []byte) {
 	var buf bytes.Buffer
 	switch l.mediaType {
-	case "", ocispec.MediaTypeImageLayerGzip:
+	case "", ocispec.MediaTypeImageLayerGzip, mediaTypeDockerLayerGzip:
 		w := gzip.NewWriter(&buf)
 		_, err := w.Write(raw)
 		require.NoError(t, err)
 		require.NoError(t, w.Close())
-		return ocispec.MediaTypeImageLayerGzip, buf.Bytes()
-	case ocispec.MediaTypeImageLayerZstd:
+		return cmp.Or(l.mediaType, ocispec.MediaTypeImageLayerGzip), buf.Bytes()
+	case ocispec.MediaTypeImageLayerZstd, mediaTypeDockerLayerZstd:
 		if l.zstdWindowLog != 0 {
 			return l.mediaType, zstdFrame(t, l.zstdWindowLog, raw)
 		}

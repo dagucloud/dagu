@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -472,6 +473,27 @@ func TestDigests(t *testing.T) {
 			assert.Zero(t, storedBytes(t, dir))
 		})
 	}
+}
+
+// A pull takes layers of each type that OCI and Docker images have. Each
+// uncompressed layer must match its diff ID, so a pull that succeeds read
+// each layer as its type says.
+func TestLayerTypes(t *testing.T) {
+	var layers []testLayer
+	for i, mediaType := range []string{
+		ocispec.MediaTypeImageLayer,
+		ocispec.MediaTypeImageLayerGzip,
+		ocispec.MediaTypeImageLayerZstd,
+		mediaTypeDockerLayer,
+		mediaTypeDockerLayerGzip,
+		mediaTypeDockerLayerZstd,
+	} {
+		layers = append(layers, testLayer{mediaType: mediaType, entries: []entry{file(fmt.Sprintf("f%d", i), "x")}})
+	}
+	reg := newTestRegistry(t)
+	desc := reg.push("app", "1", testImage{layers: layers})
+	s, _ := openStore(t, 1<<30)
+	assert.Equal(t, desc.Digest, get(t, s, reg.ref("app:1")).Digest)
 }
 
 // The config of an image must name the tar of each layer by a diff ID, of

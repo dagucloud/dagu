@@ -21,6 +21,7 @@ import (
 const (
 	mediaTypeDockerLayer     = "application/vnd.docker.image.rootfs.diff.tar"
 	mediaTypeDockerLayerGzip = "application/vnd.docker.image.rootfs.diff.tar.gzip"
+	mediaTypeDockerLayerZstd = "application/vnd.docker.image.rootfs.diff.tar.zstd"
 )
 
 // maxZstdWindow bounds the memory that a zstd layer can make the decoder
@@ -111,6 +112,7 @@ var decompressors = map[string]func(io.Reader) (io.ReadCloser, error){
 	ocispec.MediaTypeImageLayerGzip: gunzip,
 	mediaTypeDockerLayerGzip:        gunzip,
 	ocispec.MediaTypeImageLayerZstd: unzstd,
+	mediaTypeDockerLayerZstd:        unzstd,
 }
 
 func uncompressed(r io.Reader) (io.ReadCloser, error) { return io.NopCloser(r), nil }
