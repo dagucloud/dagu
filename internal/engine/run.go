@@ -435,7 +435,7 @@ func (e *Engine) runLocal(ctx context.Context, dag *ir.DAG, runID string, opts R
 		return nil, err
 	}
 	dagRepository, err := e.dagRepositoryFactory(ctx, e.cfg, DAGRepositoryFactoryOptions{
-		SearchPaths: []string{filepath.Dir(dag.Location)},
+		SearchPaths: dag.ChildDirs(),
 	})
 	if err != nil {
 		_ = logFile.Close()

@@ -778,7 +778,7 @@ func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, 
 	}
 
 	dr, err := ctx.dagRepository(dagRepositoryConfig{
-		SearchPaths:           []string{filepath.Dir(d.Location)},
+		SearchPaths:           d.ChildDirs(),
 		SkipDirectoryCreation: opts.workerID != "local",
 	})
 	if err != nil {

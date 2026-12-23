@@ -758,7 +758,7 @@ func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts run
 	}
 
 	dr, err := ctx.dagRepository(dagRepositoryConfig{
-		SearchPaths:           []string{filepath.Dir(dag.Location)},
+		SearchPaths:           dag.ChildDirs(),
 		SkipDirectoryCreation: opts.workerID != "local",
 	})
 	if err != nil {
