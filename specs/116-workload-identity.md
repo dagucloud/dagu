@@ -28,8 +28,9 @@ Implemented so far, with the switch on:
   [Secrets](#secrets), [S3 Actions](#s3-actions),
   [Files and Variables](#files-and-variables), and
   [Step Attempts](#step-attempts).
-- [Setup Documents](#setup-documents), by the [Setup API](#setup-api) and the
-  web UI. No template is published yet, so there is no quick-create link.
+- [Setup Documents](#setup-documents), by `dagu identity setup`, the
+  [Setup API](#setup-api), and the web UI. No template is published yet, so
+  there is no quick-create link.
 
 ## Scope
 
@@ -627,6 +628,8 @@ sends it the published keys.
   When the server runs the test, it then repeats a failed request, as below.
   `dagu identity test` runs in its own process and tries once. The next test
   tries again, and the server sends the keys at the next of the times above.
+- [`dagu identity setup`](#setup-command) does as `dagu identity test`, except
+  for Google Cloud and Vault, whose setup holds the keys.
 - The request holds the license ID, the server ID, and the public keys, and is
   authenticated by the license's credentials. It never holds a private key.
 - The server repeats a failed request, with waits that grow to five minutes,
@@ -681,13 +684,14 @@ key only when the admin uploads it.
 | `dagu identity show` | Shows the state that [`GET /identity`](#identity-api) returns |
 | `dagu identity export [--issuer <url>] --out <dir>` | Writes the public documents |
 | `dagu identity issuer set <cloud\|server\|url>` | Changes the pinned issuer |
+| `dagu identity setup <provider> <settings>`, or `--connection <name>` | [Prints](#setup-command) what makes a target trust the server's tokens |
 | `dagu identity test <provider> <settings>` | [Tests](#testing-an-identity) a target that the flags describe |
 | `dagu identity rotate [--activate [--now]]` | [Rotates](#key-rotation) the keys |
 
 - No command prints a token or a private key.
 - `show` and `rotate` call the server of the CLI context, which must run.
-  `export`, `issuer set`, and `test` work on the data directory, without a
-  server.
+  `export`, `issuer set`, `setup`, and `test` work on the data directory,
+  without a server.
 
 `export`:
 
@@ -1175,6 +1179,64 @@ alternatives. Dagu applies none, and writes them without a network call.
 | Azure | A federated credential on the application or the managed identity | The keys at the issuer |
 | Vault | A JWT auth mount and a role in it | The server's keys, uploaded |
 
+#### Setup Command
+
+`dagu identity setup` prints the documents. Its target is an identity
+connection with `--connection`, or `aws`, `gcp`, `azure`, or `vault` with the
+flags of [`dagu connection add`](#connection-commands).
+
+| Flag | Meaning |
+| --- | --- |
+| `--dag` | The DAG to trust, by name or by path, as `dagu start` takes it. The scope `dag` requires it, which is the default of every provider but Azure |
+| `--namespace`, or `--workspace` while namespaces are off | The namespace to trust. A DAG names its own workspace, and another `--workspace` is refused |
+| `--format` | `terraform`, `cli`, or, for AWS, `cloudformation`, to print that form alone. Every form is printed without it |
+| `--provider-exists`, `--pool-exists` | That the provider's [registration](#existing-providers), or the Google Cloud pool, exists |
+| `--managed-identity` with `--resource-group` | The Azure managed identity that the client ID belongs to. Without them, it belongs to an application |
+
+- The issuer is the pinned one, or the one that the next token would pin. The
+  command pins nothing, and says when no issuer is pinned.
+- The `sub` is that of the tokens in the DAG's runs. It names the file as its
+  directory lists it, on a file system that ignores case too, and also when
+  `--dag` reaches that directory by another path. A run that is started with
+  another spelling or path can have another `sub`, and the command says so.
+- A file [behind a link](#files-behind-links) can have two subjects. The command
+  then refuses the DAG for the scope `dag`.
+- With a provider's own flags, `--dag` also gives the settings whose flags are
+  omitted: `--scope`, `--audience`, and, for Vault, `--mount` and
+  `--vault-namespace`. They come from the DAG's identity for the same role, pool
+  provider, client ID, or Vault role that has the value of each of these flags
+  given, and of `--service-account`. An empty `--vault-namespace` is the root
+  namespace. `--region`, `--gcp-project`, `--authority-host`, and `--ca-cert`
+  are not compared, and never come from the DAG.
+  - When several identities match, the command refuses to choose, and lists the
+    flags of each. When one matches, the command warns of the others, which the
+    setup gives no access.
+  - When none matches, the command uses the flags and the general defaults, and
+    warns that no identity of the DAG matches.
+  - The Google Cloud service account never comes from the DAG. The warning names
+    the one that the DAG has.
+  - An AWS or Vault role holds one trust, so the identities that share one need
+    the same scope and audience, or a role each. An Azure client ID takes one
+    audience for each `sub`, so its identities of one scope need the same
+    audience, or a client ID each.
+- The setup is for the server whose data directory the command reads, so it
+  runs where that server does. Each document starts with a comment that names
+  the server ID and that directory, in which `_` replaces a character that a
+  shell reads. The command warns when it created the server ID or the first
+  signing key, even when it then fails.
+- A document that uploads keys needs one, so the command creates the first key
+  for Google Cloud and Vault. The other providers read the keys at the issuer.
+  When that is Dagu Cloud, the command [sends the keys](#dagu-cloud) there
+  before it prints the setup, and creates the first one when there is none.
+- The documents go to standard output. Standard error gets the `iss`, `sub`,
+  and `aud`, the server ID, the data directory, the address of a Vault, the
+  quick-create link when there is one, and what can make the trust fail or reach
+  further than expected: an issuer that is not pinned, keys that Dagu Cloud did
+  not get, a `sub` that other DAGs share, and a scope or an audience
+  that the DAG must set too.
+- An `oidc` connection has no setup. The command prints its `iss`, `sub`, and
+  `aud`, which the relying party must pin, and fails.
+
 #### Existing Providers
 
 A cloud registers an issuer once. When it already trusts the server, the setup
@@ -1239,10 +1301,10 @@ forms.
   `Subject`, `Audience`, `RoleName`, `RolePath`, and `CreateOIDCProvider`,
   which is `false` when the account already has the OIDC provider. The
   parameters refuse a value that the policy would read as syntax.
-- A script creates a stack from the template, saved as
-  `dagu-identity-aws.yaml` in the working directory, and waits until the stack
-  is complete. It never updates a stack: when the role's stack exists, the
-  script fails, and the role keeps its trust.
+- A script saves the template as `dagu-identity-aws.yaml` in the working
+  directory, creates a stack from it, and waits until the stack is complete. It
+  creates no stack when it cannot save the template. It never updates a stack:
+  when the role's stack exists, the script fails, and the role keeps its trust.
 - A failed creation leaves a stack in `ROLLBACK_COMPLETE`, which has no role
   but keeps its name. The script tells the admin to delete that stack before
   running it again.

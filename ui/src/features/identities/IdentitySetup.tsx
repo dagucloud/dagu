@@ -609,7 +609,7 @@ function CloudFormationSetup({
       )}
       <p className="text-xs text-muted-foreground">
         {ts(
-          'Save the template as {file}, then run the script next to it, signed in to AWS account {account}.',
+          'The script saves the template as {file} in the working directory and creates the stack from it. Run it signed in to AWS account {account}.',
           { file: stack.templateFile, account: stack.account }
         )}
       </p>

@@ -69,6 +69,8 @@ func (v *vault) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"auth":{"client_token":"`+vaultToken+`","policies":["default","`+login.Role+`"]}}`)
 	case "/v1/auth/token/revoke-self":
 		w.WriteHeader(http.StatusNoContent)
+	case "/v1/kv/data/db":
+		_, _ = io.WriteString(w, `{"data":{"data":{"password":"db-password"}}}`)
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
