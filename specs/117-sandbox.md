@@ -108,8 +108,9 @@ steps:
 
 - A name has 1 to 63 characters: lowercase letters, digits, and `-`, and it
   starts with a letter or a digit.
-- `image` and `name` resolve their references when the step starts, as
-  `container.image` does (Spec 003). A name without a reference is checked
+- `image` and `name` resolve their references as `container.image` does
+  (Spec 003): those of a step when the step starts, and those of the DAG
+  before the sandbox of the DAG is used. A name without a reference is checked
   when the DAG loads, and a name with one when it resolves.
 - The string form and the other keys are literal.
 - `cpus` is a whole number from 1 to 2147483647.
@@ -155,8 +156,8 @@ step on the host. The exit code of the step is the exit code of its command.
 - With a name, a step uses the sandbox of that name in the run's namespace on the
   host. Steps of every DAG and run of the namespace that use the name share it.
 - Without a name, it uses a sandbox of its DAG run. Steps of the run whose objects
-  are equal share it. Dagu deletes it when the run ends, also when the run fails.
-  A retry of the run starts with a new one.
+  are equal once `image` resolves share it. Dagu deletes it when the run ends,
+  also when the run fails. A retry of the run starts with a new one.
 
 Steps that share a sandbox can run at the same time. They see each other's
 processes and files.
