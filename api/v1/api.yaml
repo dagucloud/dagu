@@ -13048,7 +13048,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: "No such connection or DAG. While workload identity is off, the body is that of a path that does not exist"
+          description: "No such connection, DAG, or workspace. While workload identity is off, the body is that of a path that does not exist"
           content:
             application/json:
               schema:
@@ -27074,6 +27074,8 @@ components:
         error:
           type: string
           description: "Why there is no document, such as no issuer, no key yet, or a sub that is too long for Google Cloud"
+        errorCode:
+          $ref: "#/components/schemas/IdentitySetupErrorCode"
         terraform:
           type: string
           description: "A Terraform configuration"
@@ -27087,9 +27089,27 @@ components:
           description: "What a trust on a subject is worth while steps run on the server's host"
         notes:
           type: array
-          description: "What to know of this subject before a provider trusts it, such as that a run of an inline spec can get the same one"
+          description: "What to know of this subject before a provider trusts it"
           items:
-            type: string
+            $ref: "#/components/schemas/IdentitySetupNote"
+
+    IdentitySetupErrorCode:
+      type: string
+      enum: ["no_key"]
+      description: "Which error it is, for the errors that have a code. no_key: the server has no signing key yet, and the caller may not create it"
+
+    IdentitySetupNote:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          enum: ["inline_subject"]
+          description: "inline_subject: the sub holds only the name of the DAG, so a run of an inline spec of that name in the namespace gets the same one"
+        message:
+          type: string
 
     IdentityCloudFormation:
       type: object

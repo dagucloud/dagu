@@ -8,10 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection"
@@ -22,9 +26,12 @@ import (
 )
 
 // inlineSubjectNote warns of a sub that names a DAG by its name alone.
-const inlineSubjectNote = "The sub holds only the name of this DAG, since its file is outside the DAG directory. " +
-	"Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. " +
-	"For a sub that names the file, keep the file itself in the DAG directory, not a link to it."
+var inlineSubjectNote = api.IdentitySetupNote{
+	Code: api.IdentitySetupNoteCodeInlineSubject,
+	Message: "The sub holds only the name of this DAG, since its file is outside the DAG directory. " +
+		"Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. " +
+		"For a sub that names the file, keep the file itself in the DAG directory, not a link to it.",
+}
 
 // errNoIdentityKey is why a caller who may not create the server's first key
 // gets no setup that holds it.
@@ -54,10 +61,16 @@ func (a *API) GetIdentitySetup(ctx context.Context, request api.GetIdentitySetup
 		Provider:      api.ConnectionProviderName(target.Provider),
 		Identity:      *toConnectionIdentity(target),
 		TrustBoundary: setup.TrustBoundary,
-		Notes:         []string{},
+		Notes:         []api.IdentitySetupNote{},
 	}
 	if err := a.setUpIdentity(ctx, *target, owner, body, &resp); err != nil {
+		if refused, ok := errors.AsType[*Error](err); ok {
+			return nil, refused
+		}
 		resp.Error = new(err.Error())
+		if errors.Is(err, errNoIdentityKey) {
+			resp.ErrorCode = new(api.IdentitySetupErrorCodeNoKey)
+		}
 	}
 	return resp, nil
 }
@@ -87,6 +100,9 @@ func (a *API) identityOwnerOf(ctx context.Context, rawWorkspace, dagFile *string
 		return owner, nil
 	}
 
+	if *dagFile == "" {
+		return identityOwner{}, badConnectionRequest("dag is empty")
+	}
 	if err := ir.ValidateDAGName(*dagFile); err != nil {
 		return identityOwner{}, badConnectionRequest(err.Error())
 	}
@@ -95,12 +111,16 @@ func (a *API) identityOwnerOf(ctx context.Context, rawWorkspace, dagFile *string
 		return identityOwner{}, err
 	}
 	owner.dag = identity.DAGFile{
-		Path:       dag.SourceFile,
+		Path:       listedPath(dag.SourceFile),
 		Name:       dag.Name,
 		DAGsDir:    a.config.Paths.DAGsDir,
 		LibraryDir: a.config.Paths.AltDAGsDir,
 	}.Ref()
 	if owner.namespace = a.connectionNamespace(); owner.namespace != "" {
+		// Its connections take no workspace.
+		if _, err := a.connectionOwner(ctx, rawWorkspace, auth.Role.IsSet); err != nil {
+			return identityOwner{}, err
+		}
 		return owner, nil
 	}
 
@@ -120,6 +140,28 @@ func (a *API) identityOwnerOf(ctx context.Context, rawWorkspace, dagFile *string
 	}
 	owner.workspace, owner.namespace = &workspaceName, workspaceName
 	return owner, nil
+}
+
+// listedPath returns path with its file name as the directory lists it. A file
+// system that ignores case also finds a file by other spellings, which are not
+// in the sub of the runs that a schedule starts.
+func listedPath(path string) string {
+	if !fileutil.IsCaseInsensitiveFS(path) {
+		return path
+	}
+	dir, name := filepath.Split(path)
+	// What cannot be listed keeps its spelling.
+	entries, _ := os.ReadDir(dir)
+	listed := name
+	for _, entry := range entries {
+		if entry.Name() == name {
+			return path
+		}
+		if strings.EqualFold(entry.Name(), name) {
+			listed = entry.Name()
+		}
+	}
+	return filepath.Join(dir, listed)
 }
 
 // identityNamespace returns the namespace that the subject of a DAG names
@@ -225,14 +267,24 @@ func (a *API) setUpIdentity(ctx context.Context, target ir.IdentityTarget, owner
 	return nil
 }
 
-// createIdentityKey creates the server's first key for a caller who may create
-// connections of workspace, and fails with errNoIdentityKey for another one.
+// createIdentityKey creates the server's first key after the checks of a new
+// connection of workspace. It fails with errNoIdentityKey for a caller who may
+// not create one.
 func (a *API) createIdentityKey(ctx context.Context, workspace *string) (identity.KeySet, error) {
-	if _, err := a.connectionOwner(ctx, workspace, auth.Role.CanManageAudit); err != nil {
-		return nil, errNoIdentityKey
+	ws, err := a.connectionOwner(ctx, workspace, auth.Role.CanManageAudit)
+	if err == nil {
+		err = a.requireExternalConnectionsWrite(ctx)
 	}
-	if err := a.requireExternalConnectionsWrite(ctx); err != nil {
+	switch {
+	case errors.Is(err, errInsufficientPermissions), errors.Is(err, errExternalDenied),
+		// The caller has no role for these connections.
+		errors.Is(err, errConnectionNotFound):
 		return nil, errNoIdentityKey
+	case err != nil:
+		return nil, err
+	}
+	if err := a.requireWorkspaceExists(ctx, ws); err != nil {
+		return nil, err
 	}
 	return a.identity.EnsureKeys(ctx)
 }
