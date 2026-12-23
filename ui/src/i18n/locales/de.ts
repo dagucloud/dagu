@@ -688,8 +688,8 @@ export const baseGerman = {
   Download: 'Herunterladen',
   'Download full log': 'Ganzes Protokoll herunterladen',
   'Could not request download': 'Der Download konnte nicht angefordert werden',
-  'Downstream steps keep their current status.':
-    'Nachfolgende Schritte behalten ihren Status.',
+  'Downstream steps keep their current status. The run ends as aborted if any of them has not run.':
+    'Nachfolgende Schritte behalten ihren Status. Der Lauf endet mit dem Status „abgebrochen“, wenn einer davon nicht ausgeführt wurde.',
   'Due now': 'Jetzt fällig',
   Duration: 'Dauer',
   'Duration:': 'Dauer:',

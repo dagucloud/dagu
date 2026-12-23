@@ -168,7 +168,9 @@ export function StepRetryDialog({
                 </span>
                 <span className="block text-xs text-muted-foreground">
                   <I18nText
-                    text={'Downstream steps keep their current status.'}
+                    text={
+                      'Downstream steps keep their current status. The run ends as aborted if any of them has not run.'
+                    }
                   />
                 </span>
               </span>

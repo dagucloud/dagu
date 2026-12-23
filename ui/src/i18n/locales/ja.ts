@@ -681,8 +681,8 @@ export const baseJapanese = {
   Download: 'ダウンロード',
   'Download full log': '完全なログをダウンロード',
   'Could not request download': 'ダウンロードを要求できませんでした',
-  'Downstream steps keep their current status.':
-    '下流のステップは現在のステータスを保持します。',
+  'Downstream steps keep their current status. The run ends as aborted if any of them has not run.':
+    '下流のステップは現在のステータスを保持します。その中に未実行のステップがある場合、実行のステータスは「中止」になります。',
   'Due now': '現在期限切れ',
   Duration: '所要時間',
   'Duration:': '所要時間：',

@@ -661,7 +661,8 @@ export const baseChinese = {
   Download: '下载',
   'Download full log': '下载完整日志',
   'Could not request download': '无法请求下载',
-  'Downstream steps keep their current status.': '下游步骤保持当前状态。',
+  'Downstream steps keep their current status. The run ends as aborted if any of them has not run.':
+    '下游步骤保持当前状态。如果其中有步骤尚未执行，本次运行的状态将为“已中止”。',
   'Due now': '即将到期',
   Duration: '持续时间',
   'Duration:': '持续时间：',
