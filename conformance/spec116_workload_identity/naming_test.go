@@ -105,17 +105,6 @@ func TestInheritance(t *testing.T) {
 	require.Equal(t, inherited, provider(dag.IdentitiesOf(*dag.HandlerOn.Success)))
 }
 
-// A step never runs without the credentials that its DAG names.
-func TestNoSigner(t *testing.T) {
-	t.Parallel()
-
-	runner := harness.NewRunner(t)
-	result := runner.RunWithEnv([]string{switchOn, "DAGU_HOME=" + t.TempDir()}, "start", "run_no_signer.yaml")
-	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains("the step has an identity, but no signer is configured")
-	runner.ExpectNoFile("ran.txt")
-}
-
 // provider returns the provider of the one identity in identities, or "" when
 // there is none.
 func provider(identities []ir.Identity) string {

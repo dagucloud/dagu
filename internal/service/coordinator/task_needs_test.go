@@ -48,22 +48,28 @@ func TestTaskNeedsLoadsWhatAdmissionAccepts(t *testing.T) {
 	}
 }
 
-// A definition that names an identity, inline or by connection, goes only to
-// a worker that reports it. The run of one step with nodes needs it only for
-// the identity of the DAG.
+// A definition that uses an identity, inline, by connection, or for a secret
+// alone, goes only to a worker that reports it. The run of one step with nodes
+// needs it only for the secrets of the DAG.
 func TestTaskNeedsIdentity(t *testing.T) {
 	registerCommandExecutorCapsForCoordinatorTest()
 
-	const nodeStep = "  - id: clean\n    nodes: web\n    run: ls\n"
+	const (
+		nodeStep = "  - id: clean\n    nodes: web\n    run: ls\n"
+		secret   = "secrets: [{name: A, provider: vault, key: kv/a, options: {identity: vault-ops}}]\nsteps:\n"
+	)
 	for name, tc := range map[string]struct {
 		definition, nodeStep string
 		want                 bool
 	}{
 		"inline":                    {"steps:\n  - identity: {oidc: a}\n    run: ls\n", "", true},
 		"connection":                {"identity: backup-s3\nsteps:\n  - run: ls\n", "", true},
+		"secret":                    {secret + "  - run: ls\n", "", true},
 		"none":                      {"steps:\n  - run: ls\n", "", false},
 		"node step":                 {"steps:\n  - identity: {oidc: a}\n    run: ls\n" + nodeStep, "clean", false},
-		"node step, DAG's identity": {"identity: backup-s3\nsteps:\n" + nodeStep, "clean", true},
+		"unused":                    {"identity: backup-s3\nsteps:\n  - identity: false\n    run: ls\n", "", false},
+		"node step, DAG's identity": {"identity: backup-s3\nsteps:\n" + nodeStep, "clean", false},
+		"node step, secret":         {secret + nodeStep, "clean", true},
 	} {
 		_, err := WorkloadIdentityUnaryInterceptor()(t.Context(), nil, nil, func(ctx context.Context, _ any) (any, error) {
 			task := &coordinatorv1.Task{Target: "needs", Definition: tc.definition, NodeStep: tc.nodeStep}

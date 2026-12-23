@@ -1206,11 +1206,11 @@ func (store *Store) Rename(ctx context.Context, oldID, newID string) error {
 	newFilePath := store.renameTarget(resolved, newID)
 	oldName := fileutil.TrimYAMLFileExtension(filepath.Base(resolved.EntryPath))
 	newName := fileutil.TrimYAMLFileExtension(filepath.Base(newFilePath))
-	inUse, err := store.NamesInUse(ctx, []string{newName}, resolved.EntryPath)
+	uses, err := store.NamesInUse(ctx, []string{newName}, resolved.EntryPath)
 	if err != nil {
 		return err
 	}
-	if inUse[newName] || fileExists(newFilePath) {
+	if uses[newName] != persis.DAGNameFree || fileExists(newFilePath) {
 		return persis.ErrDAGAlreadyExists
 	}
 	rename := func() error {
@@ -1254,37 +1254,46 @@ func (store *Store) CarryData(ctx context.Context, oldID, newID string, keep, we
 }
 
 // NamesInUse implements [persis.DAGDefinitionStore].
-func (store *Store) NamesInUse(ctx context.Context, names []string, except string) (map[string]bool, error) {
+func (store *Store) NamesInUse(ctx context.Context, ids []string, except string) (map[string]persis.DAGNameUse, error) {
 	// The saved index may lack a file that was made since.
 	scan, err := Discover(store.baseDir, store.discoveryOptions(store.recursive))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("failed to discover DAGs: %w", err)
 	}
+	recorded, err := store.recordedInPlace(ctx)
+	if err != nil {
+		return nil, err
+	}
+	inPlace, _ := store.filesInPlace(recorded)
 	here := make(map[string]bool, len(scan.Files))
-	for _, file := range scan.Files {
+	for _, file := range slices.Concat(scan.Files, inPlace) {
 		entryPath := filepath.Join(store.baseDir, filepath.FromSlash(file.RelPath))
 		if !sameEntry(entryPath, except) {
 			here[fileutil.TrimYAMLFileExtension(filepath.Base(entryPath))] = true
 		}
 	}
-	inUse := make(map[string]bool)
-	for _, name := range names {
+	uses := make(map[string]persis.DAGNameUse, len(ids))
+	for _, id := range ids {
+		name := path.Base(id)
 		if here[name] {
-			inUse[name] = true
+			uses[id] = persis.DAGNameTaken
 			continue
 		}
-		// A search path or the library can have the name.
+		// A search path or the library can have the name. A file at id hides
+		// that DAG, unless DAGs are not read from the folder of id.
 		found, err := store.locateDAG(context.WithValue(ctx, savedIndexLookupKey{}, true), name)
 		switch {
-		case err == nil:
-			inUse[name] = !sameEntry(found.EntryPath, except)
-		case errors.Is(err, persis.ErrDAGBlocked):
-			inUse[name] = true
+		case err == nil && sameEntry(found.EntryPath, except):
+			uses[id] = persis.DAGNameFree
+		case err == nil && (store.recursive || name == id):
+			uses[id] = persis.DAGNameHiding
+		case err == nil || errors.Is(err, persis.ErrDAGBlocked):
+			uses[id] = persis.DAGNameTaken
 		case !errors.Is(err, os.ErrNotExist) && !errors.Is(err, persis.ErrDAGNotFound):
 			return nil, fmt.Errorf("failed to look up DAG %s: %w", name, err)
 		}
 	}
-	return inUse, nil
+	return uses, nil
 }
 
 // removeDAGRecord removes a deleted DAG's record. A failure is logged and

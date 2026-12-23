@@ -15,6 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -299,6 +300,7 @@ func executeDAGWithRunID(
 			SecretStore:              as.SecretStore,
 			SecretReferenceResolver:  as.SecretResolver,
 			ConnectionChecker:        as.Connections,
+			IdentitySource:           as.identitySource("local", identity.Run{DAG: dag, ID: dagRunID}),
 			ProfileStore:             as.ProfileStore,
 			ProfileResolver:          as.ProfileResolver,
 			NodeSelector:             as.Nodes,

@@ -8,11 +8,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/backfill"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/identitytest"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filebackfill "github.com/dagucloud/dagu/v2/internal/persis/file/backfill"
@@ -69,6 +72,71 @@ steps:
 		require.NoError(t, err)
 		require.Contains(t, status.ParamsList, tc.want)
 	}
+}
+
+// A backfilled run and the DAGs of its file have the subject of the file, which
+// is set beside the definition and changes nothing else of the run. A backfill
+// that an earlier version recorded names no file, and still runs.
+func TestBackfillIdentity(t *testing.T) {
+	const definition = `
+name: nightly
+schedule: "0 2 * * *"
+working_dir: data
+steps:
+  - {id: call, run: ./call.sh, identity: {oidc: inventory}}
+---
+name: child
+steps:
+  - {id: call, run: ./call.sh, identity: {oidc: inventory}}
+`
+	f := newQueueFixture(t)
+	dagsDir := t.TempDir()
+	cfg := &config.Config{Core: config.Core{Location: time.UTC}, WorkloadIdentityEnabled: true}
+	cfg.Paths.LogDir = t.TempDir()
+	cfg.Paths.DAGsDir = dagsDir
+	ctx := config.WithConfig(f.ctx, cfg)
+	const serverID = "0190f0f0-0000-7000-8000-000000000001"
+	keys := &identitytest.KeyStore{}
+	signer := &identity.Signer{DAGsDir: dagsDir, Minter: func() (*identity.Minter, error) {
+		return identity.NewMinter(keys, identity.Server{ID: serverID, IssuerSetting: "https://keys.example.com"}), nil
+	}}
+	subject := func(dag *ir.DAG) string {
+		t.Helper()
+		token, err := signer.Source(identity.Run{DAG: dag, ID: "run-1", AttemptID: "attempt-1"}).
+			Token(ctx, identity.TokenRequest{Provider: "oidc", Step: "call"})
+		require.NoError(t, err)
+		return strings.TrimPrefix(token.Subject, "server:"+serverID+":namespace:default:")
+	}
+
+	for runID, tc := range map[string]struct{ file, want, child string }{
+		"recorded": {filepath.Join(dagsDir, "etl.yaml"), "dag:etl", "dag:etl"},
+		"earlier":  {"", "inline:nightly", "inline:child"},
+	} {
+		s := &Scheduler{config: cfg, scope: configScope(cfg), dagRunRepository: f.dagRunRepository, queueStore: f.queueStore}
+		record := &backfill.Record{ID: "bf123456", DAGName: "nightly", Definition: []byte(definition), SourceFile: tc.file}
+		target, err := s.backfillTarget(ctx, record)
+		require.NoError(t, err)
+		slot := backfill.RecordSlot{At: time.Date(2026, 12, 23, 2, 0, 0, 0, time.UTC)}
+		require.NoError(t, s.enqueueBackfillRun(ctx, record, target, slot, runID))
+
+		attempt, err := f.dagRunRepository.FindAttempt(ctx, ir.NewDAGRunRef("nightly", runID))
+		require.NoError(t, err)
+		dag, err := attempt.ReadDAG(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, subject(dag), runID)
+		child, ok := dag.LocalDAG("child")
+		require.True(t, ok)
+		assert.Equal(t, tc.child, subject(child), runID)
+		assert.Equal(t, "data", dag.WorkingDir, runID)
+		assert.Empty(t, dag.SourceFile, runID)
+	}
+
+	off := &Scheduler{config: &config.Config{Core: cfg.Core}}
+	target, err := off.backfillTarget(f.ctx, &backfill.Record{
+		DAGName: "nightly", Definition: []byte("steps:\n  - run: ls\n"), SourceFile: filepath.Join(dagsDir, "etl.yaml"),
+	})
+	require.NoError(t, err)
+	assert.Empty(t, target.DAG.IdentityFile, "with the switch off")
 }
 
 // writeQueuedRun writes a queued run of the fixture's DAG, a backfill run

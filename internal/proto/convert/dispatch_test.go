@@ -216,6 +216,19 @@ func TestDispatchTaskParentSecretsRoundTrips(t *testing.T) {
 	assert.Equal(t, []string{"s3cr3t", "other"}, got.ParentSecrets)
 }
 
+func TestDispatchTaskCallPathRoundTrips(t *testing.T) {
+	t.Parallel()
+
+	task := &dispatch.DispatchTask{CallPath: ir.CallPath{
+		From: "run-1", Calls: []ir.DAGCall{{Name: "etl/load", Digest: "ab12"}, {NodeStep: "restart"}},
+	}}
+	wire, err := convert.DispatchTaskToProto(task)
+	require.NoError(t, err)
+	got, err := convert.ProtoToDispatchTask(wire)
+	require.NoError(t, err)
+	assert.Equal(t, task.CallPath, got.CallPath)
+}
+
 func TestDispatchTaskTargetNodesRoundTrips(t *testing.T) {
 	t.Parallel()
 

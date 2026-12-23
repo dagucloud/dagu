@@ -1,5 +1,3 @@
-# Save the template as dagu-identity-aws.yaml in the working directory first.
-#
 # A failed creation leaves a stack in ROLLBACK_COMPLETE, which has no role.
 # Delete that stack before you run this again.
 #
@@ -19,6 +17,123 @@ if [ "$signed_in" != "$account" ]; then
   echo "The role is in account $account, and the AWS CLI is signed in to $signed_in." >&2
   exit 1
 fi
+cat >dagu-identity-aws.yaml <<'DAGU_TEMPLATE'
+# This template is published under one URL per Dagu version, so it holds no
+# value of any server. Its parameters name the server and the role.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  An IAM role that one Dagu server assumes with the tokens it signs, and the
+  OIDC provider that verifies them. The role trusts one sub. It gets no
+  permission. Attach its policies separately. While steps run on the host of
+  the Dagu server, DAG authors can mint a token with any sub. A condition on
+  one DAG or one namespace binds them only when every run goes to workers.
+
+Parameters:
+  Issuer:
+    Description: The issuer of the server's tokens, their iss.
+    Type: String
+    MaxLength: 255
+    AllowedPattern: ^https://([A-Za-z0-9._~!$&'()+,;=-]|%[89A-Fa-f][0-9A-Fa-f])+(/+([A-Za-z0-9._~!$&'()+,;=:@\[\]-]|%[0-9A-Fa-f]{2})+)*$
+    ConstraintDescription: Must be an https URL without a port, a query, a wildcard, or a trailing slash.
+  Subject:
+    Description: The sub of the tokens that may assume the role.
+    Type: String
+    AllowedPattern: ^server:[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}(:namespace:[A-Za-z0-9_-]+(:(dag|library|inline|test):[A-Za-z0-9_./-]+)?)?$
+    ConstraintDescription: Must be the sub that Dagu prints for the DAG, the namespace, or the server.
+  Audience:
+    Description: The aud of the tokens.
+    Type: String
+    Default: sts.amazonaws.com
+    MaxLength: 255
+    AllowedPattern: ^[A-Za-z0-9][A-Za-z0-9._~:/@+-]*$
+    ConstraintDescription: Must be the audience of the DAG's identity.
+  RoleName:
+    Description: The name of the role to create.
+    Type: String
+    MaxLength: 64
+    AllowedPattern: ^[A-Za-z0-9_+=,.@-]+$
+    ConstraintDescription: Must be a valid IAM role name.
+  RolePath:
+    Description: The path of the role to create.
+    Type: String
+    Default: /
+    MaxLength: 512
+    AllowedPattern: ^/([!-~]+/)?$
+    ConstraintDescription: Must be a slash, or start and end with one.
+  CreateOIDCProvider:
+    Description: >-
+      Whether to create the OIDC provider. Choose false when the account
+      already has one for the issuer. That one must list the audience as a
+      client ID, or AWS refuses every token.
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+
+Conditions:
+  CreatesProvider:
+    Fn::Equals: [{Ref: CreateOIDCProvider}, "true"]
+
+Resources:
+  OIDCProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: CreatesProvider
+    # The roles of other stacks may use the provider, so it outlives this one.
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Url: {Ref: Issuer}
+      ClientIdList: [{Ref: Audience}]
+
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: {Ref: RoleName}
+      Path: {Ref: RolePath}
+      # The condition keys hold the issuer. Only Fn::Sub on the whole policy
+      # can fill in a key. The parameters' patterns allow no quote or
+      # backslash, so a value cannot change the policy's structure.
+      AssumeRolePolicyDocument:
+        Fn::Sub:
+          - |
+            {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Principal": {
+                    "Federated": "${ProviderArn}"
+                  },
+                  "Action": "sts:AssumeRoleWithWebIdentity",
+                  "Condition": {
+                    "StringEquals": {
+                      "${ProviderId}:aud": "${Audience}",
+                      "${ProviderId}:sub": "${Subject}"
+                    }
+                  }
+                }
+              ]
+            }
+          - ProviderId:
+              Fn::Select:
+                - 1
+                - Fn::Split: ["https://", {Ref: Issuer}]
+            ProviderArn:
+              Fn::If:
+                - CreatesProvider
+                - {Ref: OIDCProvider}
+                - Fn::Sub:
+                    - arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/${Id}
+                    - Id:
+                        Fn::Select:
+                          - 1
+                          - Fn::Split: ["https://", {Ref: Issuer}]
+
+Outputs:
+  RoleArn:
+    Description: The role for the identity of the DAG.
+    Value:
+      Fn::GetAtt: [Role, Arn]
+DAGU_TEMPLATE
 aws cloudformation create-stack \
   --region=ap-northeast-1 \
   --stack-name=dagu-identity-dagu-backup \

@@ -352,12 +352,10 @@ describe('identity connection page', () => {
     expect(
       screen.getByText(/must already list the audience sts\.amazonaws\.com/)
     ).toBeVisible();
-    // The script reads the file that the template is saved as.
     expect(
-      screen
-        .getByText('the template')
-        .compareDocumentPosition(screen.getByText('the stack script'))
-    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      screen.getByText(/^The script saves the template as dagu-aws-trust\.yaml/)
+    ).toBeVisible();
+    expect(screen.getByText('the stack script')).toBeVisible();
 
     // Another answer shows in the form that was picked.
     await user.click(

@@ -697,12 +697,14 @@ retry as a new certificate.
   that accepted it: a status report, a run heartbeat, a log or artifact
   stream, a request for a secret, connection token, node, or runtime
   profile, and a read of DAG state, a DAG definition, or a run status that
-  names the attempt it acts for. A call with another worker certificate that names the run's
+  names the attempt it acts for. A request for an identity token is one too
+  (Spec 116 §Tokens on Workers). A call with another worker certificate that names the run's
   worker is refused: a request with `PermissionDenied`, the others as for a
   superseded attempt. A call on the peer token acts for any run, as before
   this spec, since every worker on it shares one credential. A connection
-  token request is the exception: on the peer token it acts only for the
-  attempt whose claim token it carries (Spec 107 §Workers).
+  token request and an identity token request are the exceptions: on the peer
+  token they act only for the attempt whose claim token they carry (Spec 107
+  §Workers).
 - A lease written again names the certificate that accepted the run: the
   one that reported the status it is written from, or else the one the
   run's status records. A lease that the stale-run check writes again for

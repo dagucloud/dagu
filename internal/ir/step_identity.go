@@ -24,17 +24,41 @@ type Identity struct {
 	Target *IdentityTarget `json:"target,omitempty"`
 }
 
-// NamesIdentity reports whether the DAG, a step, a handler, or a secret names
-// an identity.
-func (d *DAG) NamesIdentity() bool {
+// UsedIdentity is an identity that a run of a DAG uses.
+type UsedIdentity struct {
+	Identity Identity
+	// Step is the first step or handler that gets the identity. It is empty
+	// when a secret uses it.
+	Step string
+}
+
+// UsedIdentities returns the identities that the secrets, the steps, and the
+// handlers of the DAG use, inherited ones included. It has each once, those of
+// the secrets first. The admission of a run checks them in this order, also
+// when a worker asks the coordinator. An identity that the DAG names and
+// nothing uses is not among them.
+func (d *DAG) UsedIdentities() []UsedIdentity {
 	if d == nil {
-		return false
+		return nil
 	}
-	found := len(d.SecretIdentities()) > 0
-	d.walkSteps(func(step *Step) {
-		found = found || len(step.Identities) > 0
-	})
-	return found
+	var used []UsedIdentity
+	add := func(step string, identities []Identity) {
+		for _, identity := range identities {
+			if !slices.ContainsFunc(used, func(u UsedIdentity) bool { return u.Identity == identity }) {
+				used = append(used, UsedIdentity{Identity: identity, Step: step})
+			}
+		}
+	}
+	add("", d.SecretIdentities())
+	for _, step := range d.IdentitySteps() {
+		add(step.Name, d.IdentitiesOf(step))
+	}
+	return used
+}
+
+// UsesIdentity reports whether the DAG has UsedIdentities.
+func (d *DAG) UsesIdentity() bool {
+	return len(d.UsedIdentities()) > 0
 }
 
 // IdentitiesOf returns the identities whose credentials the process of step
@@ -63,15 +87,29 @@ func (d *DAG) IdentitySteps() []Step {
 	return steps
 }
 
-// SecretIdentities returns the identities that the DAG's secrets can be read
-// with: those of the DAG, and the connections that the secrets name, each
-// once.
+// SecretIdentities returns the identities that the DAG's secrets use, each
+// once: the connections that they name, and for a secret that names none, the
+// DAG's target of its provider. The connections of the DAG count for such a
+// secret too, since only their records tell their providers.
 func (d *DAG) SecretIdentities() []Identity {
-	identities := slices.Clone(d.Identities)
+	var identities []Identity
+	add := func(identity Identity) {
+		if !slices.Contains(identities, identity) {
+			identities = append(identities, identity)
+		}
+	}
 	for _, secret := range d.Secrets {
-		named := Identity{Connection: secret.Identity}
-		if secret.Identity != "" && secret.Identity != secretref.IdentityNone && !slices.Contains(identities, named) {
-			identities = append(identities, named)
+		provider := IdentityProvider(secret.Provider)
+		switch {
+		case secret.Identity == secretref.IdentityNone:
+		case secret.Identity != "":
+			add(Identity{Connection: secret.Identity})
+		case slices.Contains(IdentityProviders(), provider):
+			for _, own := range d.Identities {
+				if own.Target == nil || own.Target.Provider == provider {
+					add(own)
+				}
+			}
 		}
 	}
 	return identities
@@ -81,8 +119,8 @@ func (d *DAG) SecretIdentities() []Identity {
 // connection. It is connection.ConsumerIdentity, of a package above this one.
 const identityConsumer = "identity"
 
-// identityConnections returns the connections that the DAG names in its own
-// key identity and in its secrets, each with that consumer alone.
+// identityConnections returns the connections that the DAG's secrets use as
+// identities, each with that consumer alone.
 func (d *DAG) identityConnections() []ConnectionRef {
 	var refs []ConnectionRef
 	for _, identity := range d.SecretIdentities() {

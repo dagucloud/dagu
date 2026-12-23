@@ -11375,9 +11375,9 @@ export interface components {
         /** @description aws only: the setup as a CloudFormation stack */
         IdentityCloudFormation: {
             template: string;
-            /** @description The file name that the script reads the template from */
+            /** @description The file name that the script saves the template as, in the working directory */
             templateFile: string;
-            /** @description A shell script that creates the stack */
+            /** @description A shell script that saves the template and creates the stack from it */
             cli: string;
             /** @description The ID of the AWS account of the role */
             account: string;

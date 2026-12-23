@@ -9,6 +9,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
 	"github.com/dagucloud/dagu/v2/internal/connection/statusevent"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
@@ -39,6 +40,9 @@ type executionStores struct {
 	// the worker nodes. It is nil without inventories.
 	Nodes    runtime.NodeSelector
 	HostKeys inventory.HostKeyStore
+	// NewIdentitySource makes the source of a run's identity tokens. It is nil
+	// while workload identity is off.
+	NewIdentitySource func(identity.Run) identity.Source
 }
 
 // runtimeStores creates the runtime store bundle for this command context.
@@ -61,6 +65,9 @@ func (c *Context) runtimeStores() executionStores {
 		recorder := c.connectionStatusRecorder(eventstore.SourceServiceCLI)
 		stores.Connections = agent.NewStoreConnectionChecker(c.serverStores.ConnectionStore, c.serverStores.ConnectionLocks(),
 			c.serverStores.ConnectionCatalogLocks(), recorder.Record)
+	}
+	if c.Config.WorkloadIdentityEnabled && c.namespaceStores != nil {
+		stores.NewIdentitySource = c.namespaceStores.IdentitySigner().Source
 	}
 	if c.Config.NamespacesEnabled {
 		if stores.SecretStore != nil {
@@ -134,6 +141,26 @@ func (s executionStores) subDAGConnections(workerID string) func(*ir.DAG) agent.
 		return nil
 	}
 	return func(*ir.DAG) agent.ConnectionChecker { return checker }
+}
+
+// newIdentitySourceFor returns what makes the source of the identity tokens of
+// a run that workerID executes, or nil for a run on a worker, which signs no
+// token.
+func (s executionStores) newIdentitySourceFor(workerID string) func(identity.Run) identity.Source {
+	if workerID != "local" {
+		return nil
+	}
+	return s.NewIdentitySource
+}
+
+// identitySource returns the source of the identity tokens of run, which
+// workerID executes, or nil when it has none.
+func (s executionStores) identitySource(workerID string, run identity.Run) identity.Source {
+	newSource := s.newIdentitySourceFor(workerID)
+	if newSource == nil {
+		return nil
+	}
+	return newSource(run)
 }
 
 // subDAGSecretResolver returns the resolver a sub-DAG run uses for its
