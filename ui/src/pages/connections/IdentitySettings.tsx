@@ -3,16 +3,15 @@
 
 import { IdentitySettingsList } from '@/features/identities/IdentitySettingsList';
 import { IdentitySetup } from '@/features/identities/IdentitySetup';
-import { scopeOf, subjectForm } from '@/features/identities/settings';
+import { scopeOf } from '@/features/identities/settings';
 import { useI18n } from '@/i18n/I18nProvider';
 import React from 'react';
-import { type Connection, CopyableValue, LOCAL_NODE } from './shared';
+import { type Connection, LOCAL_NODE } from './shared';
 
 /**
- * The target of an identity connection, the issuer and the form of the sub
- * that its provider must trust, and the setup that makes it do so. The server
- * leaves the sub out while workload identity is off, and then only the
- * target shows.
+ * The target of an identity connection, and the setup that makes its provider
+ * trust this server. The server leaves the sub out while workload identity is
+ * off, and then only the target shows.
  */
 export function IdentitySettings({
   connection,
@@ -27,19 +26,6 @@ export function IdentitySettings({
       <section className="card-obsidian space-y-3 p-3 text-sm">
         <h2 className="text-sm font-semibold">{ts('Identity')}</h2>
         <IdentitySettingsList identity={{ ...identity, scope }} />
-        {connection.issuer && (
-          <CopyableValue label={ts('Issuer (iss)')} value={connection.issuer} />
-        )}
-        {connection.subjectPrefix && (
-          <CopyableValue
-            label={ts('Form of the subject (sub)')}
-            value={subjectForm(
-              scope,
-              connection.subjectPrefix,
-              ts('path of the DAG’s file')
-            )}
-          />
-        )}
       </section>
       {connection.subjectPrefix && (
         <section className="card-obsidian space-y-3 p-3 text-sm">

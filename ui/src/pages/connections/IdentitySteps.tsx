@@ -11,7 +11,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { SCOPE_TEXTS, settingText } from '@/features/identities/settings';
+import {
+  scopeHint,
+  scopeLabel,
+  settingText,
+} from '@/features/identities/settings';
 import { useI18n } from '@/i18n/I18nProvider';
 import React from 'react';
 import { type IdentityDraft, draftScope } from './identity';
@@ -46,6 +50,11 @@ export function IdentityConnectionStep({
 }): React.ReactElement {
   const { ts } = useI18n();
   const scope = draftScope(draft, fields);
+  // Both parts keep the server's order.
+  const ordered = [
+    ...fields.filter((field) => field.required),
+    ...fields.filter((field) => !field.required),
+  ];
 
   function set(setting: string, value: string) {
     onDraft({ ...draft, settings: { ...draft.settings, [setting]: value } });
@@ -66,7 +75,7 @@ export function IdentityConnectionStep({
         onName={onName}
         placeholder={`${draft.provider}-main`}
       />
-      {fields.map((field) => {
+      {ordered.map((field) => {
         const id = `identity-${field.name}`;
         const text = settingText(field.name);
         if (field.name === 'scope') {
@@ -83,13 +92,13 @@ export function IdentityConnectionStep({
                 <SelectContent>
                   {Object.values(ConnectionIdentityScope).map((value) => (
                     <SelectItem key={value} value={value}>
-                      {ts(SCOPE_TEXTS[value].label)}
+                      {ts(scopeLabel(value))}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
               <p className="text-xs text-muted-foreground">
-                {ts(SCOPE_TEXTS[scope].hint)}
+                {ts(scopeHint(draft.provider, scope))}
               </p>
             </div>
           );
