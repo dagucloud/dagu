@@ -330,8 +330,9 @@ func TestPAXNames(t *testing.T) {
 
 // The memory of the tree follows the files that it holds, not the files that
 // its layers ever wrote. Each layer fills a directory and removes the files
-// of the directory that the layer before it filled, so the tree holds as
-// many files after the last layer as after the first.
+// of the directory that the layer before it filled, all of them or all but
+// one, so the tree holds about as many files after the last layer as after
+// the first.
 func TestTreeMemory(t *testing.T) {
 	const files, layers = 1 << 13, 8
 	tests := []struct {
@@ -344,10 +345,13 @@ func TestTreeMemory(t *testing.T) {
 			remove: func(dir string) []entry { return []entry{file(dir+"/"+opaqueWhiteout, "")} },
 		},
 		{
+			// The first file stays, so that the case needs a directory
+			// left with few entries, not only an empty one, to give back
+			// the memory of its map.
 			name: "whiteouts",
 			remove: func(dir string) []entry {
 				var entries []entry
-				for i := range files {
+				for i := 1; i < files; i++ {
 					entries = append(entries, file(fmt.Sprintf("%s/%sf%d", dir, whiteoutPrefix, i), ""))
 				}
 				return entries
