@@ -352,6 +352,15 @@ explicit empty list clears skills that a handler would otherwise inherit. A
 handler that a DAG writes with its own list replaces the inherited list,
 names included.
 
+`with.skills` may instead be a variable reference such as
+`skills: ${params.skills}` whose value is a JSON-encoded array of the same
+items, so one reusable DAG can take its skills from its caller. The value is
+validated when the step runs, before the provider is invoked, and `[]` means
+no skills. At load, such a step is assumed to need skills from GitHub: Dagu
+infers Node.js for the DAG and applies the host-local check; the duplicate
+and one-source-per-name checks run against the resolved value of the step
+only.
+
 Within a DAG, a skill name has one source: a skill of the skills directory and
 a skill from GitHub, or two different GitHub sources, cannot share a name.
 
@@ -498,7 +507,8 @@ binary, unlike a remote action's schema. It checks:
 - A `harnesses:` entry's `prompt_flag` set when `prompt_mode` is not
   `flag`, or unset when it is: `prompt_flag is only valid when prompt_mode
   is flag` / `prompt_flag is required when prompt_mode is flag`.
-- `with.skills` not an array of `{source, name}` objects, with an invalid
+- `with.skills` not an array, or a JSON-encoded array when it resolves from a
+  variable, of `{source, name}` objects, with an invalid
   source (an abbreviated commit included) or name, or with a duplicate name:
   for example `skills[0].source must be GitHub owner/repo, optionally
   followed by @<tag> or @<full commit SHA>`.

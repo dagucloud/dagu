@@ -4,6 +4,7 @@
 package ir
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -40,11 +41,25 @@ func validHarnessSkillRevision(revision string) bool {
 		!strings.HasSuffix(revision, ".") && !strings.Contains(revision+"/", ".lock/")
 }
 
+// IsHarnessSkillsRef reports whether raw is a variable reference, such as
+// ${params.skills}, whose value is known only at execution.
+func IsHarnessSkillsRef(raw any) bool {
+	s, ok := raw.(string)
+	return ok && strings.Contains(s, "${")
+}
+
 // ParseHarnessSkills checks literal skill declarations at load and execution
-// and returns the skills from GitHub. Skill names are checked only for
+// and returns the skills from GitHub. A string is a JSON-encoded array, which
+// a variable reference yields once resolved at execution. Skill names are checked only for
 // duplicates; Step.HarnessSkills holds those skills.
 func ParseHarnessSkills(raw any) ([]HarnessSkill, error) {
 	var list []any
+	if text, ok := raw.(string); ok {
+		if err := json.Unmarshal([]byte(text), &list); err != nil {
+			return nil, fmt.Errorf("skills must be an array or a JSON-encoded array of skill names and objects")
+		}
+		raw = list
+	}
 	switch v := raw.(type) {
 	case []any:
 		list = v

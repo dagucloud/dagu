@@ -59,6 +59,18 @@ func inferHarnessSkillTools(dag *ir.DAG) error {
 		if !ok {
 			continue
 		}
+		if ir.IsHarnessSkillsRef(raw) {
+			// The value is known at execution, where it is validated and
+			// its duplicates and sources are checked; assume GitHub skills.
+			if dag.Container != nil || step.Container != nil || step.Nodes != nil {
+				return fmt.Errorf("step %q: skills require host-local harness execution", step.Name)
+			}
+			if err := validateSkillProvider(dag.Harnesses, cfg, false); err != nil {
+				return fmt.Errorf("step %q: %w", step.Name, err)
+			}
+			needed = true
+			continue
+		}
 		skills, err := ir.ParseHarnessSkills(raw)
 		if err != nil {
 			return fmt.Errorf("step %q with.skills: %w", step.Name, err)
