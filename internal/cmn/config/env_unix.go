@@ -38,6 +38,13 @@ func init() {
 		"XDG_CACHE_HOME",  // User cache (usually ~/.cache)
 		"XDG_STATE_HOME",  // User state (usually ~/.local/state)
 
+		// The desktop session, so computer steps and the applications they
+		// start reach its display and its D-Bus session.
+		"DISPLAY",
+		"XAUTHORITY",
+		"XDG_RUNTIME_DIR",
+		"DBUS_SESSION_BUS_ADDRESS",
+
 		// ssh-agent socket, so ssh and git in a step use the agent's keys
 		"SSH_AUTH_SOCK",
 

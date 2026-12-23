@@ -168,7 +168,7 @@ func TestComputerCheckJSON(t *testing.T) {
 	if goruntime.GOOS == "darwin" || goruntime.GOOS == "windows" {
 		t.Skip("the result depends on the desktop session")
 	}
-	t.Parallel()
+	t.Setenv("DISPLAY", "")
 
 	th := test.SetupCommand(t)
 	out, err := runCommand(th, cmd.Computer(), "computer", "check", "--format", "json")
@@ -190,8 +190,8 @@ func TestComputerCheckJSON(t *testing.T) {
 	assert.Equal(t, goruntime.GOOS, result.OS)
 	assert.False(t, result.Ready)
 	require.Len(t, result.Problems, 1)
-	assert.Equal(t, "unsupported", result.Problems[0].Code)
-	assert.Contains(t, result.Problems[0].Message, "macOS and Windows only")
+	assert.Equal(t, "no_display", result.Problems[0].Code)
+	assert.Contains(t, result.Problems[0].Message, "DISPLAY is not set")
 }
 
 // Flags that cannot run are refused before the desktop is touched, as the
@@ -235,12 +235,12 @@ func TestComputerElementsInvalidInput(t *testing.T) {
 	}
 }
 
-// A system that cannot read elements says so with a code.
-func TestComputerElementsUnsupported(t *testing.T) {
+// A host whose desktop cannot be read says so with a code.
+func TestComputerElementsWithoutDisplay(t *testing.T) {
 	if goruntime.GOOS == "windows" || goruntime.GOOS == "darwin" {
-		t.Skip("macOS and Windows read elements; the result depends on the desktop session")
+		t.Skip("the result depends on the desktop session")
 	}
-	t.Parallel()
+	t.Setenv("DISPLAY", "")
 
 	th := test.SetupCommand(t)
 	out, err := runCommand(th, cmd.Computer(), "computer", "elements", "--format", "json")
@@ -251,7 +251,7 @@ func TestComputerElementsUnsupported(t *testing.T) {
 		} `json:"error"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &result), out)
-	assert.Equal(t, "unsupported", result.Error.Code)
+	assert.Equal(t, "no_display", result.Error.Code)
 }
 
 func computerReplayCache(th test.Command) *replaycache.Store {
