@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,11 +20,13 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
@@ -764,6 +767,177 @@ type runLookups struct {
 func (s *runLookups) FindAttempt(ctx context.Context, ref ir.DAGRunRef) (dagrun.Attempt, error) {
 	s.count.Add(1)
 	return s.DAGRunStore.FindAttempt(ctx, ref)
+}
+
+var errSlowDisk = errors.New("the disk did not answer")
+
+// slowDisk fails the reads of the coordinator that a test turns off.
+type slowDisk struct{ rootRuns, childRuns, recordedDAGs, files bool }
+
+// withSlowDisk puts the runs and the DAG files of f on the returned disk.
+func (f *identityFixture) withSlowDisk(t *testing.T) *slowDisk {
+	t.Helper()
+	disk := &slowDisk{}
+	f.runs = persis.NewDAGRunRepository(slowRuns{filedagrun.NewStore(t.TempDir()), disk}, nil, persis.DAGRunRepositoryOptions{})
+	f.h.defaults.DAGRunRepository = f.runs
+	f.h.defaults.DAGRepository = persis.NewDAGRepository(slowFiles{filedag.NewStore(f.dags), disk}, persis.DAGRepositoryOptions{})
+	return disk
+}
+
+type slowRuns struct {
+	persis.DAGRunStore
+	disk *slowDisk
+}
+
+func (s slowRuns) FindSubAttempt(ctx context.Context, root ir.DAGRunRef, childRunID string) (dagrun.Attempt, error) {
+	if s.disk.childRuns {
+		return nil, errSlowDisk
+	}
+	return s.attempt(s.DAGRunStore.FindSubAttempt(ctx, root, childRunID))
+}
+
+func (s slowRuns) FindAttempt(ctx context.Context, ref ir.DAGRunRef) (dagrun.Attempt, error) {
+	if s.disk.rootRuns {
+		return nil, errSlowDisk
+	}
+	return s.attempt(s.DAGRunStore.FindAttempt(ctx, ref))
+}
+
+func (s slowRuns) attempt(attempt dagrun.Attempt, err error) (dagrun.Attempt, error) {
+	if err != nil {
+		return nil, err
+	}
+	return slowAttempt{attempt, s.disk}, nil
+}
+
+type slowAttempt struct {
+	dagrun.Attempt
+	disk *slowDisk
+}
+
+func (a slowAttempt) ReadDAG(ctx context.Context) (*ir.DAG, error) {
+	if a.disk.recordedDAGs {
+		return nil, errSlowDisk
+	}
+	return a.Attempt.ReadDAG(ctx)
+}
+
+type slowFiles struct {
+	persis.DAGDefinitionStore
+	disk *slowDisk
+}
+
+func (s slowFiles) Get(ctx context.Context, id string) (persis.DAGDefinition, error) {
+	if s.disk.files {
+		return persis.DAGDefinition{}, errSlowDisk
+	}
+	return s.DAGDefinitionStore.Get(ctx, id)
+}
+
+// A record that the coordinator cannot read shows nothing about a run: the
+// dispatch fails with the cause, and works once the read does.
+func TestIdentityReadFails(t *testing.T) {
+	t.Parallel()
+	retry := func(t *testing.T, f *identityFixture) (context.Context, *coordinatorv1.Task) {
+		run := f.start(t, f.backupTask())
+		run.report(t, ir.Failed)
+		f.writeDAG(t, "etl/backup.yaml", backupDAG+"# edited\n")
+		task := f.backupTask()
+		task.Operation = coordinatorv1.Operation_OPERATION_RETRY
+		return f.ctx, task
+	}
+	// The record tells a retry without a file which file a backfill pinned.
+	retryWithoutFile := func(t *testing.T, f *identityFixture) (context.Context, *coordinatorv1.Task) {
+		task := f.nightlyTask()
+		task.SourceFile = ""
+		f.start(t, proto.CloneOf(task)).report(t, ir.Failed)
+		task.Operation = coordinatorv1.Operation_OPERATION_RETRY
+		return f.ctx, task
+	}
+	ofWorker := func(t *testing.T, f *identityFixture) (context.Context, *coordinatorv1.Task) {
+		f.start(t, f.nightlyTask())
+		return f.worker, restoreTask()
+	}
+	ofHost := func(t *testing.T, f *identityFixture) (context.Context, *coordinatorv1.Task) {
+		f.runOnHost(t, "nightly", "run-1", nightlyYAML, filepath.Join(f.dags, "nightly.yaml"))
+		return f.ctx, restoreTask()
+	}
+	for name, test := range map[string]struct {
+		task func(t *testing.T, f *identityFixture) (context.Context, *coordinatorv1.Task)
+		disk slowDisk
+		// want is the file in the subject, or empty for a DAG without an
+		// identity.
+		want string
+	}{
+		"Retry":            {retry, slowDisk{recordedDAGs: true}, "etl/backup"},
+		"RetryWithoutFile": {retryWithoutFile, slowDisk{recordedDAGs: true}, ""},
+		"ChildRun":         {ofWorker, slowDisk{childRuns: true}, "restore"},
+		"CallerOnWorker":   {ofWorker, slowDisk{recordedDAGs: true}, "restore"},
+		"CalledByWorker":   {ofWorker, slowDisk{files: true}, "restore"},
+		"CallerOnHost":     {ofHost, slowDisk{recordedDAGs: true}, "restore"},
+		"CalledByHost":     {ofHost, slowDisk{files: true}, "restore"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newIdentityFixture(t).withCertificate(t)
+			disk := f.withSlowDisk(t)
+			ctx, task := test.task(t, f)
+
+			*disk = test.disk
+			err := f.dispatch(t, ctx, proto.CloneOf(task))
+			assert.Equal(t, codes.Internal, status.Code(err))
+			assert.ErrorContains(t, err, errSlowDisk.Error())
+			assert.NotContains(t, status.Convert(err).Message(), "a worker may not start this run")
+
+			*disk = slowDisk{}
+			require.NoError(t, f.dispatch(t, ctx, task))
+			request := restoreRequest()
+			switch test.want {
+			case "":
+				return
+			case "etl/backup":
+				request = &coordinatorv1.MintIdentityTokenRequest{Provider: "aws", StepName: "upload"}
+			}
+			resp, err := f.claim(t).mint(request)
+			require.NoError(t, err)
+			assert.Equal(t, "server:"+identityServerID+":namespace:ops:dag:"+test.want, resp.GetSubject())
+		})
+	}
+}
+
+// A request for a token whose calls cannot be read is one to repeat, for the
+// calls that lead to the attempt and for those in its process.
+func TestMintIdentityTokenReadFails(t *testing.T) {
+	t.Parallel()
+	f := newIdentityFixture(t).withCertificate(t)
+	disk := f.withSlowDisk(t)
+	f.writeDAG(t, "middle.yaml", middleYAML)
+	outer := f.nightlyTask()
+	outer.Definition = "name: nightly\nsteps:\n  - action: dag.run\n    with: {dag: middle}\n"
+	outer.SourceFile = f.writeDAG(t, "nightly.yaml", outer.Definition)
+	root := f.start(t, outer)
+	middle := restoreTask()
+	middle.DagRunId, middle.Target, middle.Definition = "middle-1", "middle", middleYAML
+	require.NoError(t, f.dispatch(t, f.worker, callFrom(middle, "run-1", callOf("middle", middleYAML))))
+	child := f.claim(t)
+
+	restore := callOf("restore", restoreYAML)
+	for name, test := range map[string]struct {
+		run   *identityAttempt
+		calls []ir.DAGCall
+		disk  slowDisk
+	}{
+		"CallInProcess":   {root, []ir.DAGCall{callOf("middle", middleYAML), restore}, slowDisk{files: true}},
+		"CallOfAttempt":   {child, []ir.DAGCall{restore}, slowDisk{files: true}},
+		"CallerOfAttempt": {child, []ir.DAGCall{restore}, slowDisk{rootRuns: true}},
+	} {
+		*disk = test.disk
+		request := called(restoreRequest(), test.calls...)
+		request.DagRunId, request.DagName = "child-1", "restore"
+		_, err := test.run.mint(request)
+		assert.Equal(t, codes.Unavailable, status.Code(err), name)
+		assert.ErrorContains(t, err, errSlowDisk.Error(), name)
+	}
 }
 
 // The file of a run is found without another lookup of the run.

@@ -41,6 +41,9 @@ var (
 	errChangedDefinition = errors.New("its definition is not the one that the coordinator holds; if its file changed, start the root run again")
 	errNoCalls           = errors.New("the worker did not say which calls lead to it: a worker starts only child runs, and one of an earlier version must be upgraded")
 	errTooManyCalls      = fmt.Errorf("more than %d calls lead to it", maxCalls)
+	// errRecordUnread is a failed read of a record, which shows nothing about
+	// a run. The caller can try again.
+	errRecordUnread = errors.New("the coordinator could not read its records")
 )
 
 // recordOrigin sets the files and the identity workspace that the record of the
@@ -62,7 +65,11 @@ func (h *Handler) recordOrigin(ctx context.Context, task *coordinatorv1.Task, da
 		// A retry of a run whose task names no file, such as that of a
 		// backfill, stays the same root to the child runs that have one.
 		if task.SourceFile == "" && !child {
-			if earlier := recordedDAG(ctx, latest, task); earlier != nil {
+			earlier, err := recordedDAG(ctx, latest, task)
+			if err != nil {
+				return err
+			}
+			if earlier != nil {
 				dag.IdentityFile = earlier.IdentityFile
 			}
 		}
@@ -76,19 +83,24 @@ func (h *Handler) recordOrigin(ctx context.Context, task *coordinatorv1.Task, da
 		}
 	}
 	if child {
-		latest, _ = h.latestAttempt(ctx, task, dag.Name)
+		var err error
+		if latest, err = h.latestAttempt(ctx, task, dag.Name); err != nil && !isNoRecord(err) {
+			return unread(err)
+		}
 	}
 	// A run keeps its definition when it is retried after an edit. A record
 	// made while workload identity was off names no identity, and its file was
 	// not checked.
-	known := recordedDAG(ctx, latest, task)
+	known, err := recordedDAG(ctx, latest, task)
+	if err != nil {
+		return err
+	}
 	if known != nil && !holdsIdentity(known) {
 		known = nil
 	}
 	if known == nil && child {
-		var err error
 		if known, err = h.calledByTask(ctx, task); err != nil {
-			return fmt.Errorf("%w: %w", errUntracedIdentity, err)
+			return untraced(err)
 		}
 	}
 	switch {
@@ -102,17 +114,39 @@ func (h *Handler) recordOrigin(ctx context.Context, task *coordinatorv1.Task, da
 	return nil
 }
 
-// recordedDAG returns the DAG that latest recorded, or nil when that has another
-// definition than task.
-func recordedDAG(ctx context.Context, latest dagrun.Attempt, task *coordinatorv1.Task) *ir.DAG {
+// recordedDAG returns the DAG that latest recorded, or nil when it recorded none
+// or one with another definition than task.
+func recordedDAG(ctx context.Context, latest dagrun.Attempt, task *coordinatorv1.Task) (*ir.DAG, error) {
 	if latest == nil {
-		return nil
+		return nil, nil
 	}
 	dag, err := latest.ReadDAG(ctx)
-	if err != nil || dag == nil || !bytes.Equal(dag.YamlData, []byte(task.Definition)) {
-		return nil
+	if err != nil && !isNoRecord(err) {
+		return nil, unread(err)
 	}
-	return dag
+	if err != nil || dag == nil || !bytes.Equal(dag.YamlData, []byte(task.Definition)) {
+		return nil, nil
+	}
+	return dag, nil
+}
+
+// isNoRecord reports whether err, that of a read of a run, says that the
+// coordinator has no such record.
+func isNoRecord(err error) bool {
+	return errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) || errors.Is(err, os.ErrNotExist)
+}
+
+func unread(err error) error {
+	return fmt.Errorf("%w: %w", errRecordUnread, err)
+}
+
+// untraced refuses a dispatch for err, unless err says that a record could not
+// be read.
+func untraced(err error) error {
+	if errors.Is(err, errRecordUnread) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", errUntracedIdentity, err)
 }
 
 // calledByTask returns the DAG that the call of task, a child run, finds. For a
@@ -133,9 +167,16 @@ func (h *Handler) calledByTask(ctx context.Context, task *coordinatorv1.Task) (*
 	}
 	if h.callerCertificate(ctx) == nil {
 		caller, callerStatus, err := h.recordedRun(ctx, task.ParentDagRunId, root)
+		if err != nil && !isNoRecord(err) {
+			return nil, unread(err)
+		}
 		// A worker may not have reported the run yet, which then names none.
 		if err == nil && callerStatus.WorkerID != "" && !dispatch.IsRemoteWorkerID(callerStatus.WorkerID) {
-			if known, err := h.resolveCall(ctx, caller, last); err == nil && fits(known) {
+			known, err := h.resolveCall(ctx, caller, last)
+			if errors.Is(err, errRecordUnread) {
+				return nil, err
+			}
+			if err == nil && fits(known) {
 				return known, nil
 			}
 			return &ir.DAG{IdentityWorkspace: caller.IdentityWorkspace}, nil
@@ -143,7 +184,7 @@ func (h *Handler) calledByTask(ctx context.Context, task *coordinatorv1.Task) (*
 	}
 	held, _, err := h.recordedRun(ctx, path.From, root)
 	if err != nil {
-		return nil, unknownCaller(path.From, root)
+		return nil, callerError(err, path.From, root)
 	}
 	known, err := h.followCalls(ctx, held, path.Calls)
 	if err != nil {
@@ -205,7 +246,7 @@ func (h *Handler) startDispatch(ctx context.Context, task *coordinatorv1.Task, p
 		return nil, fmt.Errorf("failed to read the DAG of the prepared attempt: %w", err)
 	}
 	if err := h.checkStarter(ctx, starter, taskRoot(task), dag); err != nil {
-		return nil, fmt.Errorf("%w: %w", errUntracedIdentity, err)
+		return nil, untraced(err)
 	}
 	return &dispatch.RunStarter{}, nil
 }
@@ -263,7 +304,10 @@ func (h *Handler) heldCaller(ctx context.Context, starter *dispatch.RunStarter, 
 	from := starter.CallPath.From
 	unknown := unknownCaller(from, root)
 	attempt, runStatus, err := h.resolveLatestAttempt(ctx, root.Name, from, root)
-	if err != nil || h.dagRunLeaseStore == nil {
+	if err != nil {
+		return nil, nil, callerError(err, from, root)
+	}
+	if h.dagRunLeaseStore == nil {
 		return nil, nil, unknown
 	}
 	lease, err := h.dagRunLeaseStore.Get(ctx, runStatus.EffectiveClaimKey())
@@ -271,7 +315,7 @@ func (h *Handler) heldCaller(ctx context.Context, starter *dispatch.RunStarter, 
 		return nil, nil, unknown
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, unread(err)
 	}
 	// The status of a run in the process of another names the lease of that one.
 	if lease.CertificateID != starter.CertificateID || lease.Namespace != scopeOf(ctx) || lease.Root != root ||
@@ -280,7 +324,7 @@ func (h *Handler) heldCaller(ctx context.Context, starter *dispatch.RunStarter, 
 	}
 	dag, err := attempt.ReadDAG(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, callerError(err, from, root)
 	}
 	return lease, dag, nil
 }
@@ -316,6 +360,15 @@ func unknownCaller(runID string, root ir.DAGRunRef) error {
 	return fmt.Errorf("the worker was given no DAG-run %s of the root run %s", runID, root.ID)
 }
 
+// callerError is the refusal of unknownCaller when err says that the coordinator
+// has no record of the run.
+func callerError(err error, runID string, root ir.DAGRunRef) error {
+	if isNoRecord(err) {
+		return unknownCaller(runID, root)
+	}
+	return unread(err)
+}
+
 // spellsOut reports whether a step of dag runs the DAG called name by that name.
 // The run of a dag.enqueue step is not a child run, and the coordinator starts
 // it from its own record.
@@ -342,8 +395,12 @@ func (h *Handler) resolveCall(ctx context.Context, dag *ir.DAG, call ir.DAGCall)
 		return local, nil
 	}
 	if dags := h.stores(ctx).DAGRepository; dags != nil && call.Name != "" {
-		if found, err := dags.GetDetails(ctx, call.Name, persis.DAGLoadOptions{}); err == nil {
+		found, err := dags.GetDetails(ctx, call.Name, persis.DAGLoadOptions{})
+		if err == nil {
 			return found, nil
+		}
+		if !errors.Is(err, persis.ErrDAGNotFound) {
+			return nil, unread(err)
 		}
 	}
 	return nil, fmt.Errorf("the coordinator finds no DAG %q", call.Name)

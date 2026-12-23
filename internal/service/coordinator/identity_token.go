@@ -173,6 +173,9 @@ func (h *Handler) identityRun(ctx context.Context, req *coordinatorv1.MintIdenti
 	}
 	if lease.CertificateID != "" {
 		if err := h.checkStarter(ctx, lease.Starter, lease.Root, dag); err != nil {
+			if errors.Is(err, errRecordUnread) {
+				return ctx, nil, status.Error(codes.Unavailable, err.Error())
+			}
 			return ctx, nil, status.Errorf(codes.PermissionDenied, "%s: a worker started the DAG-run %s, and the coordinator's records do not show that a run it was given calls the DAG: %v",
 				identityTokenDenied, lease.DAGRun.ID, err)
 		}
@@ -197,6 +200,9 @@ func (h *Handler) identityRun(ctx context.Context, req *coordinatorv1.MintIdenti
 func (h *Handler) asChildRun(ctx context.Context, run *identityRun, lease *dispatch.DAGRunLease, req *coordinatorv1.MintIdentityTokenRequest) error {
 	dagName, runID := req.GetDagName(), req.GetDagRunId()
 	dag, err := h.followCalls(ctx, run.DAG, convert.ProtoToDAGCalls(req.GetCalls()))
+	if errors.Is(err, errRecordUnread) {
+		return status.Error(codes.Unavailable, err.Error())
+	}
 	if err != nil {
 		return status.Errorf(codes.PermissionDenied, "%s: the DAG-run %s of the DAG %q: %v", identityTokenDenied, runID, dagName, err)
 	}
