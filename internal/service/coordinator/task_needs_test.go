@@ -48,9 +48,9 @@ func TestTaskNeedsLoadsWhatAdmissionAccepts(t *testing.T) {
 	}
 }
 
-// A definition that uses an identity, inline, by connection, or for a secret
-// alone, goes only to a worker that reports it. The run of one step with nodes
-// needs it only for the secrets of the DAG.
+// A definition with the key identity goes only to a worker that can read the
+// key, also when nothing uses the identity. The run of one step with nodes
+// needs such a worker too, since the worker loads the whole definition.
 func TestTaskNeedsIdentity(t *testing.T) {
 	registerCommandExecutorCapsForCoordinatorTest()
 
@@ -66,9 +66,9 @@ func TestTaskNeedsIdentity(t *testing.T) {
 		"connection":                {"identity: backup-s3\nsteps:\n  - run: ls\n", "", true},
 		"secret":                    {secret + "  - run: ls\n", "", true},
 		"none":                      {"steps:\n  - run: ls\n", "", false},
-		"node step":                 {"steps:\n  - identity: {oidc: a}\n    run: ls\n" + nodeStep, "clean", false},
-		"unused":                    {"identity: backup-s3\nsteps:\n  - identity: false\n    run: ls\n", "", false},
-		"node step, DAG's identity": {"identity: backup-s3\nsteps:\n" + nodeStep, "clean", false},
+		"node step":                 {"steps:\n  - identity: {oidc: a}\n    run: ls\n" + nodeStep, "clean", true},
+		"unused":                    {"identity: backup-s3\nsteps:\n  - identity: false\n    run: ls\n", "", true},
+		"node step, DAG's identity": {"identity: backup-s3\nsteps:\n" + nodeStep, "clean", true},
 		"node step, secret":         {secret + nodeStep, "clean", true},
 	} {
 		_, err := WorkloadIdentityUnaryInterceptor()(t.Context(), nil, nil, func(ctx context.Context, _ any) (any, error) {

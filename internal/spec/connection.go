@@ -200,8 +200,8 @@ func ChatConnections(step ir.Step) []ChatModelConnection {
 
 // ConnectionConsumers returns the connection consumers that dag and its
 // local DAGs use, sorted and each once. A DAG that declares no connection
-// uses none but the consumers of its agent.run and chat steps, and that of an
-// identity, which it can also write inline.
+// uses none but the consumers of its agent.run and chat steps, and that of the
+// key identity, which stands for a worker that can read the key.
 func ConnectionConsumers(dag *ir.DAG) []string {
 	var consumers []string
 	add := func(consumer string) {
@@ -251,7 +251,7 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 		if dag.HasChatSteps() {
 			add(ConnectionConsumerChat)
 		}
-		if dag.UsesIdentity() {
+		if hasIdentityKey(dag) {
 			add(connection.ConsumerIdentity)
 		}
 		if slices.ContainsFunc(dag.Secrets, func(sec secretref.Ref) bool { return sec.Provider == secretref.ProviderConnection }) {
@@ -277,6 +277,18 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 	visit(dag)
 	slices.Sort(consumers)
 	return consumers
+}
+
+// hasIdentityKey reports whether dag, a step, a handler, or a secret has the
+// key identity. An opt-out and an identity that nothing uses count, since a
+// worker without workload identity cannot read the key.
+func hasIdentityKey(dag *ir.DAG) bool {
+	found := len(dag.Identities) > 0 ||
+		slices.ContainsFunc(dag.Secrets, func(sec secretref.Ref) bool { return sec.Identity != "" })
+	walkSteps(dag, func(step ir.Step, _ string) {
+		found = found || step.Identities != nil
+	})
+	return found
 }
 
 // mcpServerCLIs returns the provider of each attempt of step, fallback

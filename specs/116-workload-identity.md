@@ -435,11 +435,13 @@ The answer holds the settings and no token, and needs no report of the run.
 
 - With the switch off on the coordinator, it refuses each request.
 - **Upgrade every worker, and turn the switch on there, before any DAG names an
-  identity.** A run whose DAG, or a DAG in the same file, uses one goes only
-  to a worker that reports the consumer `identity`. A child DAG of another file
-  does not count, so a worker without the feature or with the switch off can be
-  given the parent and run such a child in its own process. That worker ignores
-  the key `identity`. A Vault secret of the child is then read with the
+  identity.** A run whose DAG, or a DAG in the same file, has the key
+  `identity` goes only to a worker that reports the consumer `identity`, also
+  when [nothing uses](#runs) the identity or the key is an opt-out, since any
+  other worker cannot read the key. A child DAG of another file does not count,
+  so a worker without the feature or with the switch off can be given the parent
+  and run such a child in its own process. The child then fails when the DAG or
+  a step has the key, but a Vault secret that names an identity is read with the
   `VAULT_TOKEN` of the worker.
 - A coordinator that does not know the request fails the run, and the error
   says to upgrade the coordinator.
