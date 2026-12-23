@@ -25,7 +25,8 @@ import (
 )
 
 // An image that the store has is used without the registry, also after its
-// tag moves, until the image is deleted.
+// tag moves, until the image is deleted. Another reference to it downloads
+// nothing, whatever the store's limit is now.
 func TestGetStored(t *testing.T) {
 	reg := newTestRegistry(t)
 	first := reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("v", "1"))}})
@@ -34,11 +35,18 @@ func TestGetStored(t *testing.T) {
 	requests := reg.count("/")
 
 	second := reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("v", "2"))}})
-	reopened, err := Open(dir, 1<<30)
+	// A limit below the layers of the image.
+	reopened, err := Open(dir, 1)
 	require.NoError(t, err)
 	assert.Equal(t, first.Digest, get(t, reopened, reg.ref("app:1")).Digest)
 	assert.Equal(t, first.Digest, get(t, reopened, reg.ref("app@"+first.Digest.String())).Digest)
 	assert.Equal(t, requests, reg.count("/"), "no request reaches the registry")
+
+	reg.addManifest("app", "copy", ocispec.MediaTypeImageManifest, reg.manifestBody(first))
+	layer := reg.layers(first)[0].Digest.String()
+	downloads := reg.count(layer)
+	assert.Equal(t, first.Digest, get(t, reopened, reg.ref("app:copy")).Digest)
+	assert.Equal(t, downloads, reg.count(layer), "no download of the layer")
 
 	require.NoError(t, s.Delete(context.Background(), first.Digest))
 	assert.Equal(t, second.Digest, get(t, s, reg.ref("app:1")).Digest)

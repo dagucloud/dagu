@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -204,10 +205,7 @@ func (s *Store) pull(ctx context.Context, named reference.Named, opts PullOption
 	if err != nil {
 		return Image{}, err
 	}
-	size, err := s.downloadSize(remote.layers)
-	if err != nil {
-		return Image{}, err
-	}
+	size := downloadSize(remote.layers)
 	reported := false
 	report := func() {
 		if !reported && opts.OnPull != nil {
@@ -226,6 +224,9 @@ func (s *Store) pull(ctx context.Context, named reference.Named, opts PullOption
 	defer func() { err = errors.Join(err, unlock()) }()
 	img, err := s.load(remote.digest)
 	if errors.Is(err, fs.ErrNotExist) {
+		if size > s.maxSize {
+			return Image{}, fmt.Errorf("the layers have more than %d bytes", s.maxSize)
+		}
 		report()
 		img, err = s.store(ctx, reg, remote)
 	}
@@ -238,19 +239,17 @@ func (s *Store) pull(ctx context.Context, named reference.Named, opts PullOption
 	return img, nil
 }
 
-// downloadSize returns the bytes of the layers, which may be at most the
-// store's limit.
-func (s *Store) downloadSize(layers []ocispec.Descriptor) (int64, error) {
+// downloadSize returns the bytes of the layers, or math.MaxInt64 when they
+// have more, as the sizes that a manifest declares can overflow a sum.
+func downloadSize(layers []ocispec.Descriptor) int64 {
 	var size int64
 	for _, l := range layers {
-		// Compared before it is added, as a sum of sizes that a manifest
-		// declares can overflow.
-		if l.Size > s.maxSize-size {
-			return 0, fmt.Errorf("the layers have more than %d bytes", s.maxSize)
+		if l.Size > math.MaxInt64-size {
+			return math.MaxInt64
 		}
 		size += l.Size
 	}
-	return size, nil
+	return size
 }
 
 // store downloads and stores an image. The caller holds the lock of its
