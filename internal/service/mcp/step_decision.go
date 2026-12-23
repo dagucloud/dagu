@@ -11,6 +11,7 @@ import (
 
 	daguapi "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/humantask"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 )
 
@@ -317,14 +318,46 @@ func stepDecisionError(status int, body daguapi.Error) error {
 	return &frontendapi.Error{HTTPStatus: status, Code: body.Code, Message: body.Message}
 }
 
-// recordRunStatus adds the current status of the run at addr to output. A
+// recordRunStatus adds the current status of the run at addr, and the worker
+// it waits for, to output, and returns the text that tells the latter. A
 // failed read leaves output unchanged, since the action itself already
 // succeeded.
-func (svc *Service) recordRunStatus(ctx context.Context, addr runAddress, output map[string]any) {
+func (svc *Service) recordRunStatus(ctx context.Context, addr runAddress, output map[string]any) string {
 	run, err := svc.readRun(ctx, addr)
 	if err != nil {
-		return
+		return ""
 	}
+	return recordRun(run, output)
+}
+
+// recordRun adds the status of run, and the worker it waits for, to output,
+// and returns the text that tells the latter, or "" when it waits for none.
+func recordRun(run daguapi.DAGRunDetails, output map[string]any) string {
 	output["status"] = run.Status
 	output["statusLabel"] = run.StatusLabel
+	delete(output, "workerWait")
+	wait := workerWait(run)
+	if wait == nil {
+		return ""
+	}
+	output["workerWait"] = *wait
+	worker := "a worker"
+	if wait.WorkerSelector != nil {
+		worker += " with " + ir.FormatWorkerSelector(*wait.WorkerSelector)
+	}
+	return " The run waits for " + worker + " and resumes once one is up. " + wait.Message
+}
+
+// workerWait returns the condition that tells why no worker can take run, or
+// nil when it does not wait for one.
+func workerWait(run daguapi.DAGRunDetails) *daguapi.DAGRunCondition {
+	if run.Conditions == nil {
+		return nil
+	}
+	for _, condition := range *run.Conditions {
+		if condition.Type == ir.DAGRunConditionWorkerReady && condition.Status == daguapi.DAGRunConditionStatusFalse {
+			return &condition
+		}
+	}
+	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	daguapi "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -339,6 +340,42 @@ func TestSendMessageWait(t *testing.T) {
 		{"role": "user", "content": "Postgres."},
 		{"role": "assistant", "content": "Fixed."},
 	}}, steps[1]["chat"])
+}
+
+// A run whose message waits for a worker is not at a checkpoint: the wait goes
+// on, and both answers name the worker.
+func TestSendMessageWaitsForWorker(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	fixture := newChatFixture(t)
+	attempt, err := fixture.runs.FindAttempt(ctx, ir.NewDAGRunRef(decisionDAGName, decisionDAGRunID))
+	require.NoError(t, err)
+	status, err := attempt.ReadStatus(ctx)
+	require.NoError(t, err)
+	status.Conditions = ir.WithWorkerSelector(ir.NoMatchingWorkerConditions(time.Now()), map[string]string{"gpu": "true"})
+	require.NoError(t, attempt.Open(ctx))
+	require.NoError(t, attempt.Write(ctx, *status))
+	require.NoError(t, attempt.Close(ctx))
+
+	for name, act := range map[string]func(output map[string]any) string{
+		"NoWait": func(output map[string]any) string {
+			return fixture.svc.recordRunStatus(ctx, runAddress{name: decisionDAGName, dagRunID: decisionDAGRunID}, output)
+		},
+		"Wait": func(output map[string]any) string {
+			return fixture.svc.waitForRun(ctx, executeInput{
+				Action: executeActionSendMessage, Name: decisionDAGName, StepName: "plan", WaitTimeoutSeconds: 1,
+			}, decisionDAGRunID, output)
+		},
+	} {
+		output := map[string]any{}
+		require.Contains(t, act(output), "waits for a worker with {gpu: true}", name)
+		require.EqualValues(t, ir.Waiting, output["status"], name)
+		wait, ok := output["workerWait"].(daguapi.DAGRunCondition)
+		require.True(t, ok, name)
+		require.Equal(t, &map[string]string{"gpu": "true"}, wait.WorkerSelector, name)
+		require.NotContains(t, output, "run", name)
+	}
 }
 
 func TestSendMessageRequiresExecuteRole(t *testing.T) {

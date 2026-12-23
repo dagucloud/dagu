@@ -473,7 +473,7 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 				output["subscribe"] = "Follow the child run with dagu_watch or dagu_read and the subRunUri: the root run keeps waiting through the turns of its chat and sends no update for them."
 			}
 			if waitingStep {
-				svc.recordRunStatus(ctx, followed, output)
+				message += svc.recordRunStatus(ctx, followed, output)
 			}
 		}
 	}
@@ -510,6 +510,7 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 	}
 
 	output["completed"] = false
+	var workerText string
 	for waitCtx.Err() == nil {
 		result, err := svc.apiIn(ctx).GetDAGRunDetailsWithOutputsData(waitCtx, addr.name, addr.dagRunID, addr.subRunID)
 		if waitCtx.Err() != nil {
@@ -521,15 +522,15 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 				output["waitError"] = detailsErr.Error()
 				return "Dagu execute action completed, but waiting for the run failed. Poll the " + uriField + " resource for completion."
 			}
-			output["status"] = run.Status
-			output["statusLabel"] = run.StatusLabel
+			workerText = recordRun(run, output)
 
 			// A run at a waiting checkpoint makes no further progress until an
 			// operator resolves its waiting steps. A resumed attempt can report
 			// waiting for another step before its own steps start, and is at a
-			// checkpoint only once it has finished.
+			// checkpoint only once it has finished. A run that waits for a
+			// worker goes on without an operator.
 			terminal := isTerminalStatus(int(run.Status))
-			waiting := ir.Status(run.Status).IsWaiting() && isSetTimestamp(run.FinishedAt) && hasWaitingStep(run)
+			waiting := ir.Status(run.Status).IsWaiting() && workerText == "" && isSetTimestamp(run.FinishedAt) && hasWaitingStep(run)
 			if terminal || waiting {
 				details, normalizeErr := svc.runDetails(waitCtx, result, addr, messagedStep)
 				if normalizeErr != nil {
@@ -558,7 +559,7 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 		return "Dagu execute action completed, but waiting was interrupted. Poll the " + uriField + " resource for completion."
 	}
 	return "Dagu execute action completed. The run did not reach a terminal state within " +
-		strconv.Itoa(timeoutSeconds) + "s; poll the " + uriField + " resource for completion."
+		strconv.Itoa(timeoutSeconds) + "s; poll the " + uriField + " resource for completion." + workerText
 }
 
 // hasWaitingStep reports whether a run is parked on a step that needs manual
