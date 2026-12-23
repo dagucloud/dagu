@@ -72,7 +72,7 @@ type Service interface {
 	DeleteAllMissing(ctx context.Context, message string) ([]string, error)
 
 	// Move renames a tracked item.
-	Move(ctx context.Context, oldID, newID, message string, force bool) error
+	Move(ctx context.Context, oldID, newID, message string, force bool) (*SyncResult, error)
 
 	// Items returns the items that selectors name, as their files on disk
 	// are now, with their revisions. It changes no state, and stops waiting
@@ -145,6 +145,11 @@ type SyncResult struct {
 	// renamed from a suspended DAG.
 	Suspended []string `json:"suspended,omitempty"`
 
+	// NotSuspended lists the DAGs that a pull or a move renamed from a
+	// suspended DAG and that are not suspended: another DAG has the new name,
+	// and the two have one suspend flag.
+	NotSuspended []string `json:"notSuspended,omitempty"`
+
 	// LeftWebhooks lists the webhooks that a pull left under the old names of
 	// DAGs that it found renamed.
 	LeftWebhooks []LeftWebhook `json:"leftWebhooks,omitempty"`
@@ -163,6 +168,13 @@ type LeftWebhook struct {
 func (w LeftWebhook) String() string {
 	oldName, newName := path.Base(w.From), path.Base(w.To)
 	return fmt.Sprintf("the webhook of %s still points to %s: create one for %s and give senders its URL", oldName, oldName, newName)
+}
+
+// noteNotSuspended adds the DAGs of NotSuspended to the message.
+func (r *SyncResult) noteNotSuspended() {
+	if len(r.NotSuspended) > 0 {
+		r.Message += "; not suspended, since another DAG has the new name of a suspended DAG: " + strings.Join(r.NotSuspended, ", ")
+	}
 }
 
 // SyncError represents an error during sync.
@@ -358,70 +370,145 @@ func WithDAGData(data DAGData) ServiceOption {
 	}
 }
 
-// carrySuspension keeps an item suspended that is renamed from oldID to
-// newID. Only a DAG can be suspended.
-func (s *serviceImpl) carrySuspension(ctx context.Context, kind SyncItemKind, oldID, newID string) error {
-	if kind != SyncItemKindDAG || s.dagData == nil {
-		return nil
+// renamedDAGs holds the IDs of DAGs with one content: those that are gone, and
+// the new ones. With more than one of either, which became which is unknown.
+type renamedDAGs struct {
+	from, to []string
+}
+
+// carryOptions says how carryRenames treats the renames of a move or a pull.
+type carryOptions struct {
+	// items is what the repository has when a pull brings the new DAGs, of
+	// which two can have one name.
+	items []repoSyncItem
+	// newPath is the file of a DAG that was renamed on disk before, which
+	// does not count as another DAG with its name.
+	newPath string
+	// keep leaves the new name what it has of its own.
+	keep bool
+	// webhook carries the webhook too.
+	webhook bool
+}
+
+// carriedRenames is what renamed DAGs have under their new names.
+type carriedRenames struct {
+	dags []*carriedDAG
+	// suspended and notSuspended hold the new IDs of suspended DAGs, the
+	// latter of those whose names other DAGs have.
+	suspended, notSuspended []string
+}
+
+// carriedDAG is a renamed DAG whose new name has a copy of what the old one
+// has. Its file was at oldPath.
+type carriedDAG struct {
+	from, to, oldPath string
+	drop              func(context.Context) (webhookLeft bool)
+}
+
+// carryRenames suspends the renamed DAGs whose old names are suspended, and
+// gives their new names a copy of the settings, notifications, and the like of
+// the old ones, which finishRename then takes from the old names. Every move
+// and every pull carries them here, where nothing goes to a name that another
+// DAG has.
+func (s *serviceImpl) carryRenames(ctx context.Context, state *State, renames []*renamedDAGs, opts carryOptions) (carriedRenames, error) {
+	var result carriedRenames
+	if s.dagData == nil || len(renames) == 0 {
+		return result, nil
 	}
-	if err := s.dagData.CarrySuspension(ctx, path.Base(oldID), path.Base(newID)); err != nil {
-		return fmt.Errorf("failed to keep the suspension of %q as %q: %w", oldID, newID, err)
+	var newNames []string
+	for _, renamed := range renames {
+		for _, newID := range renamed.to {
+			newNames = append(newNames, path.Base(newID))
+		}
+	}
+	inUse, err := s.dagData.NamesInUse(ctx, newNames, opts.newPath)
+	if err != nil {
+		return result, fmt.Errorf("failed to look up the new names of renamed DAGs: %w", err)
+	}
+	arriving := make(map[string]int)
+	for _, item := range opts.items {
+		if item.kind == SyncItemKindDAG {
+			arriving[path.Base(item.id)]++
+		}
+	}
+	// What is kept by a name that several files have is that of the DAG at the
+	// top.
+	taken := func(newID string) bool {
+		name := path.Base(newID)
+		return inUse[name] || name != newID && arriving[name] > 1
+	}
+
+	for _, renamed := range renames {
+		if err := s.carrySuspension(ctx, renamed, taken, &result); err != nil {
+			return result, err
+		}
+		if len(renamed.from) != 1 || len(renamed.to) != 1 {
+			warnSettingsStay(ctx, renamed.from, renamed.to, "several DAGs have one content")
+			continue
+		}
+		dag, err := s.carryData(ctx, state, renamed.from[0], renamed.to[0], taken, opts)
+		if err != nil {
+			return result, err
+		}
+		if dag != nil {
+			result.dags = append(result.dags, dag)
+		}
+	}
+	return result, nil
+}
+
+// carrySuspension keeps the renamed DAGs suspended. Which of several became
+// which is unknown, so one that is suspended counts for all of them. A DAG
+// whose new name another one has shares its suspend flag, which stays as it is.
+func (s *serviceImpl) carrySuspension(ctx context.Context, renamed *renamedDAGs, taken func(newID string) bool, result *carriedRenames) error {
+	oldID, err := s.firstSuspended(ctx, renamed.from)
+	if err != nil || oldID == "" {
+		return err
+	}
+	for _, newID := range renamed.to {
+		if !taken(newID) {
+			if err := s.dagData.CarrySuspension(ctx, path.Base(oldID), path.Base(newID)); err != nil {
+				return fmt.Errorf("failed to keep the suspension of %q as %q: %w", oldID, newID, err)
+			}
+			logger.Info(ctx, "Suspended a DAG renamed from a suspended one",
+				slog.String("from", oldID), slog.String("to", newID))
+			result.suspended = append(result.suspended, newID)
+			continue
+		}
+		suspended, err := s.firstSuspended(ctx, []string{newID})
+		if err != nil {
+			return err
+		}
+		if suspended == "" {
+			logger.Warn(ctx, "A DAG renamed from a suspended one is not suspended, since another DAG has the new name",
+				slog.String("from", oldID), slog.String("to", newID))
+			result.notSuspended = append(result.notSuspended, newID)
+		}
 	}
 	return nil
 }
 
-// dagRename is a DAG renamed from one ID to another, whose file was at oldPath.
-type dagRename struct {
-	from, to, oldPath string
-}
-
-// carriedDAG is a renamed DAG whose new name has a copy of what the old one has.
-type carriedDAG struct {
-	dagRename
-	drop func(context.Context) (webhookLeft bool)
-}
-
-// carryData gives the new names of the DAGs a copy of the settings,
-// notifications, and the like of the old ones, which finishRename then takes
-// from the old names. Every move and every pull carries them here, where a DAG
-// is left out when another one has its old or its new name.
-//
-// newPath is the file of a DAG that was renamed on disk before, which does not
-// count as another one. With keep, a new name keeps what it has of its own, and
-// with webhook, the webhook goes along.
-func (s *serviceImpl) carryData(ctx context.Context, state *State, renames []dagRename, newPath string, keep, webhook bool) ([]*carriedDAG, error) {
-	renames = slices.DeleteFunc(renames, func(dag dagRename) bool {
-		return path.Base(dag.from) == path.Base(dag.to)
-	})
-	if s.dagData == nil || len(renames) == 0 {
+// carryData gives the DAG newID a copy of what oldID has. It returns nil when
+// that stays under the old name, since another DAG has either name.
+func (s *serviceImpl) carryData(ctx context.Context, state *State, oldID, newID string, taken func(newID string) bool, opts carryOptions) (*carriedDAG, error) {
+	oldName, newName := path.Base(oldID), path.Base(newID)
+	if oldName != oldID && s.sharesName(state, oldID) {
+		warnSettingsStay(ctx, []string{oldID}, []string{newID}, "another DAG has the old name")
 		return nil, nil
 	}
-	newNames := make([]string, len(renames))
-	for i, dag := range renames {
-		newNames[i] = path.Base(dag.to)
+	if taken(newID) {
+		warnSettingsStay(ctx, []string{oldID}, []string{newID}, "another DAG has the new name")
+		return nil, nil
 	}
-	inUse, err := s.dagData.NamesInUse(ctx, newNames, newPath)
+	oldPath, err := s.safeItemFilePath(oldID, SyncItemKindDAG, s.syncItemFileExtension(oldID, state.Items[oldID]))
 	if err != nil {
-		return nil, fmt.Errorf("failed to look up the new names of renamed DAGs: %w", err)
+		return nil, err
 	}
-	var carried []*carriedDAG
-	for _, dag := range renames {
-		oldName, newName := path.Base(dag.from), path.Base(dag.to)
-		if oldName != dag.from && s.sharesName(state, dag.from) {
-			warnSettingsStay(ctx, []string{dag.from}, []string{dag.to}, "another DAG has the old name")
-			continue
-		}
-		if inUse[newName] {
-			warnSettingsStay(ctx, []string{dag.from}, []string{dag.to}, "another DAG has the new name")
-			continue
-		}
-		drop, err := s.dagData.CarryData(ctx, oldName, newName, keep, webhook)
-		if err != nil {
-			return nil, fmt.Errorf("failed to keep the settings of %q as %q: %w", dag.from, dag.to, err)
-		}
-		carried = append(carried, &carriedDAG{dagRename: dag, drop: drop})
+	drop, err := s.dagData.CarryData(ctx, oldName, newName, opts.keep, opts.webhook)
+	if err != nil {
+		return nil, fmt.Errorf("failed to keep the settings of %q as %q: %w", oldID, newID, err)
 	}
-	return carried, nil
+	return &carriedDAG{from: oldID, to: newID, oldPath: oldPath, drop: drop}, nil
 }
 
 func warnSettingsStay(ctx context.Context, from, to []string, reason string) {
@@ -465,12 +552,6 @@ func (s *serviceImpl) sharesName(state *State, id string) bool {
 	return false
 }
 
-// renamedDAGs holds the IDs of DAGs with one content: those that left the
-// repository, and those that a pull brings.
-type renamedDAGs struct {
-	from, to []string
-}
-
 // dagFile is a DAG and the hash of its content.
 type dagFile struct {
 	id, hash string
@@ -503,13 +584,11 @@ func (s *serviceImpl) remoteRenames(state *State, items []repoSyncItem, repoFile
 		return nil, err
 	}
 
-	addedIDs := make(map[string]struct{}, len(added))
 	leftNames, addedNames := make(map[dagFile]struct{}), make(map[dagFile]struct{})
 	for _, dag := range left {
 		leftNames[dag.inAnyFolder()] = struct{}{}
 	}
 	for _, dag := range added {
-		addedIDs[dag.id] = struct{}{}
 		addedNames[dag.inAnyFolder()] = struct{}{}
 	}
 	byHash := make(map[string]*renamedDAGs)
@@ -527,13 +606,6 @@ func (s *serviceImpl) remoteRenames(state *State, items []repoSyncItem, repoFile
 		renamed := byHash[dag.hash]
 		if _, moved := leftNames[dag.inAnyFolder()]; moved || renamed == nil {
 			continue
-		}
-		if topID := path.Base(dag.id); topID != dag.id {
-			// What is kept by the name is that of the DAG at the top.
-			_, topAdded := addedIDs[topID]
-			if top := state.Items[topID]; topAdded || top != nil && top.Kind == SyncItemKindDAG {
-				continue
-			}
 		}
 		if len(renamed.to) == 0 {
 			slices.Sort(renamed.from)
@@ -569,64 +641,6 @@ func (s *serviceImpl) newDAGs(state *State, items []repoSyncItem) ([]dagFile, er
 		added = append(added, dagFile{id: item.id, hash: hash})
 	}
 	return added, nil
-}
-
-// suspendRemoteRenames keeps the DAGs suspended that the remote renamed, and
-// returns their IDs. Which of several DAGs of one content became which is
-// unknown, so one that is suspended counts for all of them.
-func (s *serviceImpl) suspendRemoteRenames(ctx context.Context, renames []*renamedDAGs) ([]string, error) {
-	var suspended []string
-	for _, renamed := range renames {
-		oldID, err := s.firstSuspended(ctx, renamed.from)
-		if err != nil {
-			return nil, err
-		}
-		if oldID == "" {
-			continue
-		}
-		for _, newID := range renamed.to {
-			if err := s.carrySuspension(ctx, SyncItemKindDAG, oldID, newID); err != nil {
-				return nil, err
-			}
-			logger.Info(ctx, "Suspended a DAG that a pull found renamed from a suspended one",
-				slog.String("from", oldID), slog.String("to", newID))
-			suspended = append(suspended, newID)
-		}
-	}
-	return suspended, nil
-}
-
-// carryRemoteRenames gives the DAGs that the remote renamed the settings,
-// notifications, and the like of their old names, but not the webhook. Nothing
-// moves when it is unknown whose it is, as with several DAGs of one content.
-func (s *serviceImpl) carryRemoteRenames(ctx context.Context, state *State, items []repoSyncItem, renames []*renamedDAGs) ([]*carriedDAG, error) {
-	if len(renames) == 0 {
-		return nil, nil
-	}
-	arriving := make(map[string]int)
-	for _, item := range items {
-		if item.kind == SyncItemKindDAG {
-			arriving[path.Base(item.id)]++
-		}
-	}
-	var dags []dagRename
-	for _, renamed := range renames {
-		if len(renamed.from) != 1 || len(renamed.to) != 1 {
-			warnSettingsStay(ctx, renamed.from, renamed.to, "several DAGs have one content")
-			continue
-		}
-		oldID, newID := renamed.from[0], renamed.to[0]
-		if newName := path.Base(newID); newName != newID && arriving[newName] > 1 {
-			warnSettingsStay(ctx, renamed.from, renamed.to, "the pull brings another DAG with the new name")
-			continue
-		}
-		oldPath, err := s.safeItemFilePath(oldID, SyncItemKindDAG, s.syncItemFileExtension(oldID, state.Items[oldID]))
-		if err != nil {
-			return nil, err
-		}
-		dags = append(dags, dagRename{from: oldID, to: newID, oldPath: oldPath})
-	}
-	return s.carryData(ctx, state, dags, "", false, false)
 }
 
 // finishRemoteRenames ends the renames of the DAGs, and returns the webhooks
@@ -871,6 +885,7 @@ func (s *serviceImpl) Pull(ctx context.Context) (*SyncResult, error) {
 	result.Deleted = syncResult.deleted
 	result.Conflicts = syncResult.conflicts
 	result.Suspended = syncResult.suspended
+	result.NotSuspended = syncResult.notSuspended
 	result.LeftWebhooks = syncResult.leftWebhooks
 
 	// Inventories are compared even when the repository is up to date, so
@@ -892,6 +907,7 @@ func (s *serviceImpl) Pull(ctx context.Context) (*SyncResult, error) {
 	if len(result.Suspended) > 0 {
 		result.Message += "; suspended, as renames of a suspended DAG: " + strings.Join(result.Suspended, ", ")
 	}
+	result.noteNotSuspended()
 	for _, webhook := range result.LeftWebhooks {
 		result.Message += "; " + webhook.String()
 	}
@@ -914,6 +930,7 @@ type localSyncResult struct {
 	deleted      []string
 	conflicts    []string
 	suspended    []string
+	notSuspended []string
 	leftWebhooks []LeftWebhook
 }
 
@@ -971,20 +988,16 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 	}
 	// What the DAGs keep comes before anything is removed, so that the pull
 	// after one that fails here finds the renames again.
-	var suspended []string
+	var carried carriedRenames
 	if s.dagData != nil {
 		renames, err := s.remoteRenames(state, items, repoFileSet)
 		if err != nil {
 			return localSyncResult{}, err
 		}
-		if suspended, err = s.suspendRemoteRenames(ctx, renames); err != nil {
+		if carried, err = s.carryRenames(ctx, state, renames, carryOptions{items: items}); err != nil {
 			return localSyncResult{}, err
 		}
-		carried, err := s.carryRemoteRenames(ctx, state, items, renames)
-		if err != nil {
-			return localSyncResult{}, err
-		}
-		defer func() { result.leftWebhooks = s.finishRemoteRenames(ctx, carried) }()
+		defer func() { result.leftWebhooks = s.finishRemoteRenames(ctx, carried.dags) }()
 	}
 	deleted, deleteConflicts, err := s.syncRemoteDeletes(ctx, state, repoFileSet, tracked, pullResult.CurrentCommit)
 	if err != nil {
@@ -1264,7 +1277,10 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 	state.Path = cleanRepoPath(s.cfg.Path)
 	s.updateSuccessStateWithCommit(state, commitHash)
 
-	return localSyncResult{synced: synced, deleted: deleted, conflicts: conflicts, suspended: suspended}, nil
+	return localSyncResult{
+		synced: synced, deleted: deleted, conflicts: conflicts,
+		suspended: carried.suspended, notSuspended: carried.notSuspended,
+	}, nil
 }
 
 func newItemState(item repoSyncItem, commitHash, contentHash string, now time.Time) *SyncItemState {
@@ -2903,9 +2919,9 @@ func (s *serviceImpl) DeleteAllMissing(ctx context.Context, message string) ([]s
 }
 
 // Move renames a tracked item.
-func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, force bool) error {
+func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, force bool) (*SyncResult, error) {
 	if err := s.validatePushEnabled(); err != nil {
-		return err
+		return nil, err
 	}
 
 	s.mu.Lock()
@@ -2914,10 +2930,10 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := s.requirePulledPath(state); err != nil {
-		return err
+		return nil, err
 	}
 
 	oldState, exists := state.Items[oldID]
@@ -2927,50 +2943,50 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 	}
 	normalized, err := normalizeItemID(oldID, kind)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if normalized != oldID {
-		return &InvalidDAGIDError{DAGID: oldID, Reason: fmt.Sprintf("must be normalized as %q", normalized)}
+		return nil, &InvalidDAGIDError{DAGID: oldID, Reason: fmt.Sprintf("must be normalized as %q", normalized)}
 	}
 	normalized, err = normalizeItemID(newID, kind)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if normalized != newID {
-		return &InvalidDAGIDError{DAGID: newID, Reason: fmt.Sprintf("must be normalized as %q", normalized)}
+		return nil, &InvalidDAGIDError{DAGID: newID, Reason: fmt.Sprintf("must be normalized as %q", normalized)}
 	}
 	if !exists {
 		if SyncItemKindForID(oldID) != SyncItemKindForID(newID) {
-			return &ValidationError{Field: "newItemId", Message: "source and destination must have the same item type"}
+			return nil, &ValidationError{Field: "newItemId", Message: "source and destination must have the same item type"}
 		}
-		return &DAGNotFoundError{DAGID: oldID}
+		return nil, &DAGNotFoundError{DAGID: oldID}
 	}
 	if oldState.Kind == SyncItemKindWikiPageAsset && !isValidAssetItemID(newID) {
-		return &ValidationError{Field: "newItemId", Message: "destination is not a valid attachment path"}
+		return nil, &ValidationError{Field: "newItemId", Message: "destination is not a valid attachment path"}
 	}
 	if oldState.Kind == SyncItemKindWikiPage && !isWikiPageFile(newID) {
-		return &ValidationError{Field: "newItemId", Message: "source and destination must have the same item type"}
+		return nil, &ValidationError{Field: "newItemId", Message: "source and destination must have the same item type"}
 	}
 	// A .yml DAG under a2a/ is a DAG, not a publishing file, so it may move
 	// within that folder when the folder is not the publishing directory.
 	ymlDAGInA2AFolder := isA2AItemID(newID) && strings.EqualFold(oldState.FileExtension, dagYMLExtension) && !s.inA2ADir(newID)
 	if oldState.Kind == SyncItemKindDAG && SyncItemKindForID(newID) != SyncItemKindDAG && !ymlDAGInA2AFolder {
-		return &ValidationError{Field: "newItemId", Message: "source and destination must have the same item type"}
+		return nil, &ValidationError{Field: "newItemId", Message: "source and destination must have the same item type"}
 	}
 	if oldState.Kind == SyncItemKindDAG && s.inA2ADir(newID) {
-		return &ValidationError{Field: "newItemId", Message: "destination lies in the A2A publishing directory"}
+		return nil, &ValidationError{Field: "newItemId", Message: "destination lies in the A2A publishing directory"}
 	}
 	if oldState.Kind == SyncItemKindCalendar && !isCalendarItemID(newID) {
-		return &ValidationError{Field: "newItemId", Message: "destination must be a calendar in the calendars folder"}
+		return nil, &ValidationError{Field: "newItemId", Message: "destination must be a calendar in the calendars folder"}
 	}
 	if oldState.Kind == SyncItemKindA2APublishing && !isA2AItemID(newID) {
-		return &ValidationError{Field: "newItemId", Message: "destination must be a publishing file in the a2a folder"}
+		return nil, &ValidationError{Field: "newItemId", Message: "destination must be a publishing file in the a2a folder"}
 	}
 	if isFileKind(oldState.Kind) {
 		// The kind of a path depends on the folders under the sync path.
 		destRepoPath, err := s.itemRepoPath(newID, oldState.Kind, "")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		item, ok := s.repoFileItem(TrackedFile{Path: destRepoPath})
 		if !ok || item.kind != oldState.Kind {
@@ -2978,13 +2994,13 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 			if oldState.Kind == SyncItemKindSkill {
 				noun = "a file of a skill"
 			}
-			return &ValidationError{Field: "newItemId", Message: "destination must remain " + noun}
+			return nil, &ValidationError{Field: "newItemId", Message: "destination must remain " + noun}
 		}
 	}
 
 	// Reject untracked source — not tracked in remote
 	if oldState.Status == StatusUntracked {
-		return &ValidationError{
+		return nil, &ValidationError{
 			Field:   oldID,
 			Message: "untracked sync items cannot be moved — publish first",
 		}
@@ -2992,7 +3008,7 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 
 	// Reject conflict without force
 	if oldState.inConflict() && !force {
-		return &ConflictError{
+		return nil, &ConflictError{
 			DAGID:         oldID,
 			RemoteCommit:  oldState.RemoteCommit,
 			RemoteAuthor:  oldState.RemoteAuthor,
@@ -3003,7 +3019,7 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 	// Check destination is not already tracked (except untracked in retroactive mode)
 	if destState, destExists := state.Items[newID]; destExists {
 		if destState.Status != StatusUntracked {
-			return &ValidationError{
+			return nil, &ValidationError{
 				Field:   "newItemId",
 				Message: fmt.Sprintf("destination %q is already tracked with status %s", newID, destState.Status),
 			}
@@ -3014,19 +3030,19 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 	fileExtension := s.syncItemFileExtension(oldID, oldState)
 	oldLocalPath, err := s.safeItemFilePath(oldID, oldState.Kind, fileExtension)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	newLocalPath, err := s.safeItemFilePath(newID, oldState.Kind, fileExtension)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	oldRepoPath, err := s.safeItemRepoPath(oldID, oldState.Kind, fileExtension)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	newRepoPath, err := s.safeItemRepoPath(newID, oldState.Kind, fileExtension)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for itemID, itemState := range state.Items {
 		if itemID == oldID || itemID == newID {
@@ -3034,7 +3050,7 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 		}
 		itemPath, err := s.safeItemFilePath(itemID, itemState.Kind, itemState.FileExtension)
 		if err == nil && filepath.Clean(itemPath) == filepath.Clean(newLocalPath) {
-			return &ValidationError{Field: "newItemId", Message: "destination collides with another sync item"}
+			return nil, &ValidationError{Field: "newItemId", Message: "destination collides with another sync item"}
 		}
 	}
 
@@ -3043,33 +3059,33 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 	content, fileInfo, readErr := s.readItemFileInfo(oldID, oldState.Kind, oldLocalPath)
 	oldFileExists := readErr == nil
 	if readErr != nil && !os.IsNotExist(readErr) {
-		return fmt.Errorf("failed to read source file: %w", readErr)
+		return nil, fmt.Errorf("failed to read source file: %w", readErr)
 	}
 	if !oldFileExists {
 		if oldState.Status != StatusMissing {
-			return &ValidationError{
+			return nil, &ValidationError{
 				Field:   oldID,
 				Message: "source file does not exist on disk and destination file is not present",
 			}
 		}
 		content, fileInfo, readErr = s.readItemFileInfo(newID, oldState.Kind, newLocalPath)
 		if os.IsNotExist(readErr) {
-			return &ValidationError{
+			return nil, &ValidationError{
 				Field:   oldID,
 				Message: "source file does not exist on disk and destination file is not present",
 			}
 		}
 		if readErr != nil {
-			return fmt.Errorf("failed to read destination file: %w", readErr)
+			return nil, fmt.Errorf("failed to read destination file: %w", readErr)
 		}
 	} else if _, _, err := s.inspectItemFile(newID, oldState.Kind, newLocalPath, false); err == nil {
-		return &ValidationError{Field: "newItemId", Message: "destination file already exists"}
+		return nil, &ValidationError{Field: "newItemId", Message: "destination file already exists"}
 	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("failed to inspect destination file: %w", err)
+		return nil, fmt.Errorf("failed to inspect destination file: %w", err)
 	}
 
 	if err := s.gitClient.Open(); err != nil {
-		return err
+		return nil, err
 	}
 
 	executable := isFileKind(oldState.Kind) && executableMode(fileInfo.Mode(), oldState.LastSyncedExecutable)
@@ -3081,19 +3097,18 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 	if message == "" {
 		message = fmt.Sprintf("Move %s to %s", oldID, newID)
 	}
-	var carried []*carriedDAG
-	// carry gives the DAG under its new name what it has under the old one.
-	carry := func(keep bool) error {
-		err := s.carrySuspension(ctx, oldState.Kind, oldID, newID)
-		if err == nil && oldState.Kind == SyncItemKindDAG {
-			carried, err = s.carryData(ctx, state, []dagRename{{from: oldID, to: newID, oldPath: oldLocalPath}}, newLocalPath, keep, true)
-		}
-		return err
+	var renames []*renamedDAGs
+	// A folder is no part of the name that a DAG's suspension and settings are
+	// kept by.
+	if oldState.Kind == SyncItemKindDAG && path.Base(oldID) != path.Base(newID) {
+		renames = []*renamedDAGs{{from: []string{oldID}, to: []string{newID}}}
 	}
+	var carried carriedRenames
 	if !oldFileExists {
 		// The file was renamed before this move, which records it.
-		if err := carry(true); err != nil {
-			return err
+		carried, err = s.carryRenames(ctx, state, renames, carryOptions{newPath: newLocalPath, keep: true, webhook: true})
+		if err != nil {
+			return nil, err
 		}
 	}
 	commitHash, err := s.gitClient.commitAndPush(ctx, message, func() error {
@@ -3105,30 +3120,30 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 		return s.gitClient.addFileMode(newRepoPath, executable)
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if oldFileExists {
 		err := s.withDAGLocks(ctx, oldState.Kind, func() error {
 			// The rename refuses a file made there since the check above, which
 			// then keeps its own suspension and settings.
 			if _, err := os.Lstat(newLocalPath); os.IsNotExist(err) {
-				if err := carry(false); err != nil {
+				if carried, err = s.carryRenames(ctx, state, renames, carryOptions{webhook: true}); err != nil {
 					return err
 				}
 			}
 			if err := s.renameItemFile(oldID, newID, oldState.Kind, oldLocalPath, newLocalPath); err != nil {
 				return err
 			}
-			for _, dag := range carried {
+			for _, dag := range carried.dags {
 				dag.drop(ctx)
 			}
 			return nil
 		}, oldID, newID)
 		if err != nil {
-			return fmt.Errorf("remote move committed but local rename failed; pull to reconcile: %w", err)
+			return nil, fmt.Errorf("remote move committed but local rename failed; pull to reconcile: %w", err)
 		}
 	} else {
-		for _, dag := range carried {
+		for _, dag := range carried.dags {
 			s.finishRename(ctx, dag)
 		}
 	}
@@ -3146,7 +3161,14 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 	state.Items[newID] = newItemState
 	s.updateSuccessStateWithCommit(state, commitHash)
 
-	return nil
+	result := &SyncResult{
+		Success:      true,
+		Message:      fmt.Sprintf("Moved %s to %s", oldID, newID),
+		Timestamp:    time.Now(),
+		NotSuspended: carried.notSuspended,
+	}
+	result.noteNotSuspended()
+	return result, nil
 }
 
 // GetStatus returns the overall sync status.

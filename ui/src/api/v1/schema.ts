@@ -11855,6 +11855,8 @@ export interface components {
             conflicts?: string[];
             /** @description New DAGs that a pull suspended, since it found them renamed from a suspended DAG */
             suspended?: string[];
+            /** @description New DAGs that a pull found renamed from a suspended DAG and that are not suspended, since another DAG has the name and would be suspended too */
+            notSuspended?: string[];
             /** @description Webhooks that a pull left under the old names of DAGs that it found renamed. The new DAGs need new ones */
             leftWebhooks?: components["schemas"]["SyncLeftWebhook"][];
             errors?: components["schemas"]["SyncError"][];

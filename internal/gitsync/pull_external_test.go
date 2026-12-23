@@ -403,7 +403,7 @@ func TestCalendarWriteLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "holidays: [2027-01-11]\n", pullExternalFileContent(t, env.remoteRepo, "calendars/ops.yaml"))
 
-	require.NoError(t, env.svc.Move(env.ctx, "calendars/ops", "calendars/ops-v2", "rename calendar", false))
+	require.NoError(t, moveError(env.svc.Move(env.ctx, "calendars/ops", "calendars/ops-v2", "rename calendar", false)))
 	assertPullExternalHeadFileMissing(t, env.remoteRepo, "calendars/ops.yaml")
 	assert.Equal(t, "holidays: [2027-01-11]\n", readPullExternalTestFile(t, filepath.Join(env.calendarsDir, "ops-v2.yaml")))
 
@@ -948,7 +948,7 @@ func TestRejectedPushPreservesDestructiveTargets(t *testing.T) {
 				{path: "scripts/run.sh", content: "echo run\n"},
 			},
 			run: func(t *testing.T, env *pullExternalPushTest) {
-				err := env.svc.Move(env.ctx, "scripts/run.sh", "scripts/job.sh", "move script", false)
+				_, err := env.svc.Move(env.ctx, "scripts/run.sh", "scripts/job.sh", "move script", false)
 				require.Error(t, err)
 				assert.Equal(t, "echo run\n", pullExternalFileContent(t, env.remoteRepo, "scripts/run.sh"))
 				assertPullExternalHeadFileMissing(t, env.remoteRepo, "scripts/job.sh")
@@ -1226,7 +1226,7 @@ func TestSupportingFileNamedBaseOperations(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "edited\n", pullExternalFileContent(t, env.remoteRepo, "base"))
 
-	require.NoError(t, env.svc.Move(env.ctx, "base", "renamed", "move base", false))
+	require.NoError(t, moveError(env.svc.Move(env.ctx, "base", "renamed", "move base", false)))
 	assertPullExternalHeadFileMissing(t, env.remoteRepo, "base")
 	assert.Equal(t, "edited\n", pullExternalFileContent(t, env.remoteRepo, "renamed"))
 	assert.NoFileExists(t, localPath)
@@ -1356,7 +1356,7 @@ func TestSupportingFileWriteLifecycle(t *testing.T) {
 	linkPath := filepath.Join(dagsDir, "scripts", "leak.sh")
 	require.NoError(t, os.Symlink(secretPath, linkPath))
 
-	err = svc.Move(ctx, "scripts/missing.sh", "scripts/leak.sh", "reject symlink", false)
+	_, err = svc.Move(ctx, "scripts/missing.sh", "scripts/leak.sh", "reject symlink", false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "symlink")
 	assert.Equal(t, "echo missing\n", pullExternalFileContent(t, remoteRepo, "scripts/missing.sh"))
@@ -1383,13 +1383,13 @@ func TestSupportingFileWriteLifecycle(t *testing.T) {
 	require.NoError(t, os.WriteFile(existingPath, []byte("keep local\n"), 0600))
 	_, err = svc.GetStatus(ctx)
 	require.NoError(t, err)
-	err = svc.Move(ctx, "scripts/run.sh", "scripts/existing.sh", "reject existing destination", false)
+	_, err = svc.Move(ctx, "scripts/run.sh", "scripts/existing.sh", "reject existing destination", false)
 	require.Error(t, err)
 	assert.Equal(t, "keep local\n", readPullExternalTestFile(t, existingPath))
 	assert.Equal(t, "echo published\n", readPullExternalTestFile(t, localPath))
 	assertPullExternalHeadFileMissing(t, remoteRepo, "scripts/existing.sh")
 
-	require.NoError(t, svc.Move(ctx, "scripts/run.sh", "scripts/job.sh", "move script", false))
+	require.NoError(t, moveError(svc.Move(ctx, "scripts/run.sh", "scripts/job.sh", "move script", false)))
 	assertPullExternalHeadFileMissing(t, remoteRepo, "scripts/run.sh")
 	file = pullExternalHeadFile(t, remoteRepo, "scripts/job.sh")
 	assert.Equal(t, filemode.Executable, file.Mode)
@@ -1433,13 +1433,13 @@ func TestSupportingFileExecutableModePreserved(t *testing.T) {
 	assert.Equal(t, filemode.Executable, pullExternalHeadFile(t, env.remoteRepo, "scripts/single.sh").Mode)
 	assert.Equal(t, filemode.Executable, pullExternalHeadFile(t, env.remoteRepo, "scripts/batch.sh").Mode)
 
-	require.NoError(t, env.svc.Move(
+	require.NoError(t, moveError(env.svc.Move(
 		env.ctx,
 		"scripts/single.sh",
 		"scripts/moved.sh",
 		"move executable",
 		false,
-	))
+	)))
 	assertPullExternalHeadFileMissing(t, env.remoteRepo, "scripts/single.sh")
 	assert.Equal(t, filemode.Executable, pullExternalHeadFile(t, env.remoteRepo, "scripts/moved.sh").Mode)
 }
@@ -1833,6 +1833,11 @@ func clonePullExternalTestRepo(ctx context.Context, t *testing.T, dataDir, remot
 	require.NoError(t, err)
 }
 
+// moveError returns the error of a move whose result does not matter.
+func moveError(_ *gitsync.SyncResult, err error) error {
+	return err
+}
+
 func commitPullExternalTestFile(t *testing.T, repo *git.Repository, repoPath, filePath, content, message string) plumbing.Hash {
 	t.Helper()
 
@@ -2090,7 +2095,7 @@ func TestWritesWaitForPathPull(t *testing.T) {
 	require.ErrorIs(t, err, gitsync.ErrPathPullPending)
 	assert.EqualError(t, err, `the sync path changed to "new" and no pull of it has finished; pull, then retry`)
 	require.ErrorIs(t, svc.Delete(env.ctx, "kept", "", false), gitsync.ErrPathPullPending)
-	require.ErrorIs(t, svc.Move(env.ctx, "kept", "moved", "", false), gitsync.ErrPathPullPending)
+	require.ErrorIs(t, moveError(svc.Move(env.ctx, "kept", "moved", "", false)), gitsync.ErrPathPullPending)
 	// The item still lies under "old", so "new" cannot be handed over.
 	_, err = svc.Release(env.ctx, []string{"new"}, func() error {
 		t.Error("commit ran while the path waits for a pull")
@@ -2369,8 +2374,8 @@ func TestA2APublishingLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "dag: workflow\nretired: true\n", pullExternalFileContent(t, env.remoteRepo, "a2a/ops.yaml"))
 
-	require.Error(t, env.svc.Move(env.ctx, "a2a/ops", "a2a/nested/ops", "bad move", false))
-	require.NoError(t, env.svc.Move(env.ctx, "a2a/ops", "a2a/ops-v2", "rename agent", false))
+	require.Error(t, moveError(env.svc.Move(env.ctx, "a2a/ops", "a2a/nested/ops", "bad move", false)))
+	require.NoError(t, moveError(env.svc.Move(env.ctx, "a2a/ops", "a2a/ops-v2", "rename agent", false)))
 	assertPullExternalHeadFileMissing(t, env.remoteRepo, "a2a/ops.yaml")
 	assert.Equal(t, "dag: workflow\nretired: true\n", readPullExternalTestFile(t, filepath.Join(a2aDir, "ops-v2.yaml")))
 
@@ -2540,7 +2545,7 @@ func TestMoveRefusesDestinationInPublishingDirectory(t *testing.T) {
 	_, err := svc.Pull(ctx)
 	require.NoError(t, err)
 
-	err = svc.Move(ctx, "workflow", "team/agents/workflow", "move", false)
+	_, err = svc.Move(ctx, "workflow", "team/agents/workflow", "move", false)
 	var invalid *gitsync.ValidationError
 	require.ErrorAs(t, err, &invalid)
 	assert.Equal(t, "newItemId", invalid.Field)
@@ -2565,7 +2570,7 @@ func TestMoveYMLDAGWithinA2AFolder(t *testing.T) {
 	require.NoError(t, err)
 	require.FileExists(t, filepath.Join(env.dagsDir, "a2a", "ops.yml"))
 
-	require.NoError(t, svc.Move(env.ctx, "a2a/ops", "a2a/ops-v2", "rename", false))
+	require.NoError(t, moveError(svc.Move(env.ctx, "a2a/ops", "a2a/ops-v2", "rename", false)))
 	assert.Equal(t, "steps: []\n", pullExternalFileContent(t, env.remoteRepo, "a2a/ops-v2.yml"))
 	assertPullExternalHeadFileMissing(t, env.remoteRepo, "a2a/ops.yml")
 	assert.FileExists(t, filepath.Join(env.dagsDir, "a2a", "ops-v2.yml"))
@@ -2638,8 +2643,8 @@ func TestSkillSyncLifecycle(t *testing.T) {
 		assert.Equal(t, filemode.Executable, pullExternalHeadFile(t, env.remoteRepo, "skills/tone/scripts/greet.sh").Mode)
 	}
 
-	require.Error(t, env.svc.Move(env.ctx, "skills/tone/scripts/greet.sh", "scripts/greet.sh", "move out", false))
-	require.NoError(t, env.svc.Move(env.ctx, "skills/tone/scripts/greet.sh", "skills/tone/scripts/hello.sh", "rename", false))
+	require.Error(t, moveError(env.svc.Move(env.ctx, "skills/tone/scripts/greet.sh", "scripts/greet.sh", "move out", false)))
+	require.NoError(t, moveError(env.svc.Move(env.ctx, "skills/tone/scripts/greet.sh", "skills/tone/scripts/hello.sh", "rename", false)))
 	assertPullExternalHeadFileMissing(t, env.remoteRepo, "skills/tone/scripts/greet.sh")
 	assert.FileExists(t, filepath.Join(skillsDir, "tone", "scripts", "hello.sh"))
 }
@@ -2681,8 +2686,8 @@ func TestSkillMoveUnderSyncPath(t *testing.T) {
 		{path: "skills/skills/tone/SKILL.md", content: "---\nname: tone\ndescription: How to talk.\n---\n"},
 		{path: "skills/skills/tone/scripts/greet.sh", content: "#!/bin/sh\necho hi\n", executable: true},
 	})
-	require.Error(t, env.svc.Move(env.ctx, "skills/tone/scripts/greet.sh", "scripts/greet.sh", "move out", false))
-	require.NoError(t, env.svc.Move(env.ctx, "skills/tone/scripts/greet.sh", "skills/tone/scripts/hello.sh", "rename", false))
+	require.Error(t, moveError(env.svc.Move(env.ctx, "skills/tone/scripts/greet.sh", "scripts/greet.sh", "move out", false)))
+	require.NoError(t, moveError(env.svc.Move(env.ctx, "skills/tone/scripts/greet.sh", "skills/tone/scripts/hello.sh", "rename", false)))
 	assert.Equal(t, "#!/bin/sh\necho hi\n", pullExternalFileContent(t, env.remoteRepo, "skills/skills/tone/scripts/hello.sh"))
 	assertPullExternalHeadFileMissing(t, env.remoteRepo, "skills/skills/tone/scripts/greet.sh")
 }
