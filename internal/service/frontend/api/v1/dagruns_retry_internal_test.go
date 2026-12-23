@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -359,32 +360,33 @@ func TestResumeSubDAGRunOfRunningRoot(t *testing.T) {
 	assert.Equal(t, ir.Waiting, child.Status)
 }
 
-// A root that does not wait takes the outcome of a resumed child only when it
-// dispatched the child to a worker, since it follows that run. The session of
-// any other child is refused until the root waits or has ended, or the root
-// would wait for good. A child in the process of its caller names the same
-// worker, but reports under the claim of the caller.
+// A session of a child resumes the root, which takes the outcome of the child.
+// It is refused while the root runs, or the root would wait for good, except
+// that a root about to wait on the child gets a moment to. A child whose root
+// has ended resumes alone. All of it holds for a child on a worker too.
 func TestAgentRestartInChildOfBusyRoot(t *testing.T) {
 	t.Parallel()
-	const ownKey, callerKey = "child-key:attempt", "root-key:attempt"
+	const rootRun, childRun = "root-run", "child-run"
 	for name, tc := range map[string]struct {
-		root     ir.Status
-		workerID string
-		claimKey string
-		refused  bool
+		root      ir.Status
+		workerID  string
+		childEnds time.Duration // How long ago the child started to wait.
+		rootWaits bool          // The root starts to wait during the restart.
+		resumed   string        // The DAG-run that resumes, or "" when refused.
 	}{
-		"LocalChild":             {root: ir.Running, refused: true},
-		"DispatchedChild":        {root: ir.Running, workerID: "worker-1", claimKey: ownKey},
-		"ChildInProcessOfCaller": {root: ir.Running, workerID: "worker-1", claimKey: callerKey, refused: true},
-		"RootHasEnded":           {root: ir.Failed},
-		"RootIsResumed":          {root: ir.Queued, refused: true},
+		"RootRuns":              {root: ir.Running, childEnds: time.Hour},
+		"RootOfDispatchedChild": {root: ir.Running, childEnds: time.Hour, workerID: "worker-1"},
+		"RootIsResumed":         {root: ir.Queued},
+		"RootAboutToWait":       {root: ir.Running, workerID: "worker-1", rootWaits: true, resumed: rootRun},
+		"RootHasEnded":          {root: ir.Failed, resumed: childRun},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			fixture := newStoredWaitingCallFixture(t)
 			rewriteStatus(t, fixture.rootAttempt, func(status *ir.DAGRunStatus) { status.Status = tc.root })
 			rewriteStatus(t, fixture.childAttempt, func(status *ir.DAGRunStatus) {
-				status.WorkerID, status.AttemptKey, status.ClaimKey = tc.workerID, ownKey, tc.claimKey
+				status.FinishedAt = time.Now().Add(-tc.childEnds).Format(time.RFC3339Nano)
+				status.WorkerID = tc.workerID
 				status.Nodes[0].Status = ir.NodeWaiting
 				status.Nodes[0].AgentSession = &ir.AgentSession{
 					Provider: computerhost.AgentProvider, Generation: 1, State: ir.AgentSessionWaiting,
@@ -400,16 +402,24 @@ func TestAgentRestartInChildOfBusyRoot(t *testing.T) {
 				coordinatorCli:   recorder,
 				defaultExecMode:  config.ExecutionModeDistributed,
 			}
+			var parked sync.WaitGroup
+			if tc.rootWaits {
+				parked.Go(func() {
+					time.Sleep(200 * time.Millisecond)
+					rewriteStatus(t, fixture.rootAttempt, func(status *ir.DAGRunStatus) { status.Status = ir.Waiting })
+				})
+			}
 
 			_, err := a.restartAgentSession(t.Context(), fixture.root, fixture.childID, "gate")
+			parked.Wait()
 
-			child, readErr := fixture.childAttempt.ReadStatusUncached(t.Context())
-			require.NoError(t, readErr)
-			if tc.refused {
+			if tc.resumed == "" {
 				var apiErr *Error
 				require.ErrorAs(t, err, &apiErr)
 				assert.Equal(t, http.StatusConflict, apiErr.HTTPStatus)
 				assert.Empty(t, recorder.dispatched)
+				child, err := fixture.childAttempt.ReadStatusUncached(t.Context())
+				require.NoError(t, err)
 				assert.Equal(t, ir.Waiting, child.Status)
 				assert.Equal(t, ir.NodeWaiting, child.Nodes[0].Status)
 				assert.Equal(t, 1, child.Nodes[0].AgentSession.Generation)
@@ -417,7 +427,7 @@ func TestAgentRestartInChildOfBusyRoot(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Len(t, recorder.dispatched, 1)
-			assert.Equal(t, fixture.childID, recorder.dispatched[0].DAGRunID)
+			assert.Equal(t, tc.resumed, recorder.dispatched[0].DAGRunID)
 		})
 	}
 }

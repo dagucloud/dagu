@@ -3377,6 +3377,49 @@ func TestUpdateDAGRunStepStatusRecomputesAggregateStatus(t *testing.T) {
 	require.Equal(t, ir.Failed, status.Status)
 }
 
+// Outputs given with a manual success reach the steps after it when the run
+// is retried, and the step does not run again.
+func TestUpdateDAGRunStepStatusOutputsReachRetry(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+	const dagName = "manual_step_outputs"
+	spec := fmt.Sprintf(`steps:
+  - id: export
+    run: exit 1
+    output: EXPORT_ID
+    outputs:
+      - name: receipt
+  - name: notify
+    depends: [export]
+    env:
+      RECEIPT: ${steps.export.outputs.receipt}
+    run: %s
+    output: NOTIFIED
+`, test.ForOS(`echo "$EXPORT_ID $RECEIPT"`, `Write-Output "$env:EXPORT_ID $env:RECEIPT"`))
+	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: dagName, Spec: &spec}).
+		ExpectStatus(http.StatusCreated).Send(t)
+	var started api.ExecuteDAG200JSONResponse
+	server.Client().Post("/api/v1/dags/"+dagName+"/start", api.ExecuteDAGJSONRequestBody{}).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &started)
+	waitForStoredDAGRunStatus(t, server, dagName, started.DagRunId, 10*time.Second,
+		func(status *ir.DAGRunStatus) bool { return status.Status == ir.Failed })
+
+	outputs := map[string]string{"EXPORT_ID": "export-37", "receipt": "r-1"}
+	server.Client().Patch(
+		fmt.Sprintf("/api/v1/dag-runs/%s/%s/steps/export/status", dagName, started.DagRunId),
+		api.UpdateDAGRunStepStatusJSONRequestBody{Status: api.NodeStatusSuccess, Outputs: &outputs},
+	).ExpectStatus(http.StatusOK).Send(t)
+	server.Client().Post(
+		fmt.Sprintf("/api/v1/dag-runs/%s/%s/retry", dagName, started.DagRunId),
+		api.RetryDAGRunJSONRequestBody{DagRunId: started.DagRunId},
+	).ExpectStatus(http.StatusOK).Send(t)
+
+	status := waitForStoredDAGRunStatus(t, server, dagName, started.DagRunId, 10*time.Second,
+		func(status *ir.DAGRunStatus) bool { return status.Status == ir.Succeeded })
+	notified, _ := requireNodeByName(t, status, "notify").OutputVariables.Load("NOTIFIED")
+	require.Equal(t, "NOTIFIED=export-37 r-1", notified)
+}
+
 func TestDeleteDAGRun(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t)

@@ -230,8 +230,10 @@ func (s namespaceSyncService) DeleteAllMissing(ctx context.Context, message stri
 	return call(s, func(svc gitsync.Service) ([]string, error) { return svc.DeleteAllMissing(ctx, message) })
 }
 
-func (s namespaceSyncService) Move(ctx context.Context, oldID, newID, message string, force bool) error {
-	return s.use(func(svc gitsync.Service) error { return svc.Move(ctx, oldID, newID, message, force) })
+func (s namespaceSyncService) Move(ctx context.Context, oldID, newID, message string, force bool) (*gitsync.SyncResult, error) {
+	return call(s, func(svc gitsync.Service) (*gitsync.SyncResult, error) {
+		return svc.Move(ctx, oldID, newID, message, force)
+	})
 }
 
 func (s namespaceSyncService) GetSyncItemStatus(ctx context.Context, itemID string) (*gitsync.SyncItemState, error) {

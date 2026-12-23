@@ -46,6 +46,8 @@ describe('WorkflowPanel', () => {
   it('shows the description, the attributes and the handlers', () => {
     render(
       <WorkflowPanel
+        fileName="etl"
+        workspace=""
         dag={
           {
             name: 'etl',
@@ -70,6 +72,8 @@ describe('WorkflowPanel', () => {
   it('has no table of steps', () => {
     render(
       <WorkflowPanel
+        fileName="etl"
+        workspace=""
         dag={
           { name: 'etl', steps: [{ name: 'extract' }, { name: 'load' }] } as DAG
         }
@@ -82,7 +86,13 @@ describe('WorkflowPanel', () => {
   });
 
   it('leaves out what the workflow does not have', () => {
-    render(<WorkflowPanel dag={{ name: 'empty' } as DAG} />);
+    render(
+      <WorkflowPanel
+        fileName="empty"
+        workspace=""
+        dag={{ name: 'empty' } as DAG}
+      />
+    );
 
     expect(screen.getByTestId('attributes')).toBeInTheDocument();
     expect(screen.queryByRole('region')).not.toBeInTheDocument();
@@ -93,6 +103,8 @@ describe('WorkflowPanel', () => {
   it('shows the tasks and actions of an agent DAG', () => {
     render(
       <WorkflowPanel
+        fileName="etl"
+        workspace=""
         dag={
           {
             name: 'ship',
@@ -113,6 +125,8 @@ describe('WorkflowPanel', () => {
   it('stacks the handler table in a narrow panel and never clips it', () => {
     render(
       <WorkflowPanel
+        fileName="etl"
+        workspace=""
         dag={
           {
             name: 'etl',

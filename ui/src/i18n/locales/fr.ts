@@ -3,6 +3,7 @@
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { identityMessages } from '@/features/identities/messages';
 import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
@@ -916,6 +917,10 @@ export const baseFrench = {
     'Éléments récupérés\u00a0: {synced}, supprimés\u00a0: {deleted}',
   'Suspended, as renames of a suspended DAG: {names}':
     'Suspendus, car renommés à partir d’un DAG suspendu\u00a0: {names}',
+  'Not suspended, since another DAG has the new name of a suspended DAG: {names}':
+    'Non suspendus, car un autre DAG porte le nouveau nom d’un DAG suspendu\u00a0: {names}',
+  'Webhooks still point to the old names of renamed DAGs: {names}. Create new ones and give senders their URLs.':
+    'Des webhooks pointent encore vers les anciens noms de DAG renommés\u00a0: {names}. Créez-en de nouveaux et donnez leurs URL aux expéditeurs.',
   'Published {item}': '{item} publié',
   'Published {count} item': '{count} élément publié',
   'Published {count} items': 'Éléments publiés\u00a0: {count}',
@@ -3799,6 +3804,7 @@ export const french = {
   ...workerAdminMessages.fr,
   ...inventoryMessages.fr,
   ...connectionMessages.fr,
+  ...identityMessages.fr,
   ...namespaceMessages.fr,
   ...libraryMessages.fr,
   ...skillMessages.fr,

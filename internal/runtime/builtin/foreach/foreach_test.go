@@ -13,7 +13,9 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
+	cmnconfig "github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logpath"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
@@ -376,6 +378,62 @@ func TestBodyStepsKnowTheirItem(t *testing.T) {
 	}
 	assert.Len(t, distinct, 6, "each body has an item of its own: %q", first)
 	assert.ElementsMatch(t, first, run(), "a body keeps its item from run to run")
+}
+
+// laneExecutor reports the lane it runs in and stays there for a moment.
+type laneExecutor struct{ itemExecutor }
+
+func (e *laneExecutor) Run(ctx context.Context) error {
+	lane := runtime.GetEnv(ctx).ForeachLane
+	e.report("+" + lane)
+	time.Sleep(20 * time.Millisecond)
+	e.report("-" + lane)
+	return nil
+}
+
+// A foreach runs one item at a time in each of its lanes, and no more lanes
+// than browser.max_open when each keeps a browser open.
+func TestItemsRunInLanes(t *testing.T) {
+	for name, tc := range map[string]struct {
+		browser map[string]any
+		nested  bool
+		lanes   int
+	}{
+		"max_concurrent":     {browser: map[string]any{"share": "shop"}, lanes: 3},
+		"a browser per lane": {browser: map[string]any{"share": "shop", "share_scope": "lane"}, lanes: 2},
+		"nested":             {browser: map[string]any{"share": "shop", "share_scope": "lane"}, nested: true, lanes: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			executorType := "test-foreach-lane"
+			var mu sync.Mutex
+			running, seen := map[string]bool{}, map[string]bool{}
+			runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+				return &laneExecutor{itemExecutor{report: func(event string) {
+					mu.Lock()
+					defer mu.Unlock()
+					lane, starts := event[1:], event[0] == '+'
+					assert.NotEqual(t, starts, running[lane], "lane %s runs one item at a time", lane)
+					running[lane], seen[lane] = starts, true
+				}}}, nil
+			}, nil, registry.ExecutorCapabilities{})
+			t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+
+			body := []ir.Step{{Name: "add", ID: "add", ExecutorConfig: ir.ExecutorConfig{Type: executorType, Config: map[string]any{"browser": tc.browser}}}}
+			if tc.nested {
+				body = []ir.Step{{Name: "inner", ID: "inner", ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeForeach},
+					Foreach: &ir.ForeachConfig{Items: []any{"x", "y", "z"}, MaxConcurrent: 3, Steps: body}}}
+			}
+			e := &foreachExecutor{step: ir.Step{Name: "each", Foreach: &ir.ForeachConfig{
+				Items: []any{"a", "b", "c", "d", "e", "f", "g"}, MaxConcurrent: 3, Steps: body,
+			}}}
+			e.SetStdout(io.Discard)
+			e.SetStderr(io.Discard)
+			ctx := cmnconfig.WithConfig(context.Background(), &cmnconfig.Config{Browser: cmnconfig.BrowserConfig{MaxOpen: 2}})
+			ctx = runtime.NewContext(ctx, &ir.DAG{Name: "each"}, "run-1", "", runtime.WithDAGRunLogDir(t.TempDir()))
+			require.NoError(t, e.Run(ctx))
+			assert.Len(t, seen, tc.lanes)
+		})
+	}
 }
 
 // A body step has a span of its own, so the trace context of the foreach

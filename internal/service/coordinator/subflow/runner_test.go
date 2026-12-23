@@ -863,6 +863,64 @@ func TestRunnerRetryDispatchesPreviousStatus(t *testing.T) {
 	assert.Equal(t, ir.Succeeded, result.Status)
 }
 
+// A child that waits for a person ends the call, so that its parent waits as
+// well instead of following the child.
+func TestRunnerRunReturnsWaitingChild(t *testing.T) {
+	t.Parallel()
+
+	dispatcher := &mockDispatcher{statuses: []*dispatch.DAGRunStatusResult{
+		{Found: false},
+		{Found: true, Status: &ir.DAGRunStatus{Name: "child", DAGRunID: "child-1", Status: ir.Running}},
+		{Found: true, Status: &ir.DAGRunStatus{Name: "child", DAGRunID: "child-1", Status: ir.Waiting}},
+	}}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	result, err := newFastRunner(dispatcher).Run(ctx, runtimeexec.SubWorkflowRequest{
+		DAG:        &ir.DAG{Name: "child", YamlData: []byte("name: child")},
+		RootDAGRun: ir.NewDAGRunRef("parent", "root-1"),
+		RunID:      "child-1",
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, ir.Waiting, result.Status)
+	assert.Len(t, dispatcher.dispatches, 1)
+}
+
+// A child that resumes goes back to the worker that holds the agent session
+// it waited for. A child without one can go to any worker.
+func TestRunnerRunResumesAgentSessionOnItsWorker(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		session *ir.AgentSession
+		want    string
+	}{
+		"session on a worker": {session: &ir.AgentSession{OwnerWorkerID: "worker-1"}, want: "worker-1"},
+		"no session":          {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dispatcher := &mockDispatcher{statuses: []*dispatch.DAGRunStatusResult{
+				{Found: true, Status: &ir.DAGRunStatus{Name: "child", DAGRunID: "child-1", Status: ir.Queued, Nodes: []*ir.Node{
+					{Step: ir.Step{Name: "login"}, Status: ir.NodeNotStarted, AgentSession: tc.session},
+				}}},
+				{Found: true, Status: &ir.DAGRunStatus{Name: "child", DAGRunID: "child-1", Status: ir.Succeeded}},
+			}}
+
+			_, err := newFastRunner(dispatcher).Run(t.Context(), runtimeexec.SubWorkflowRequest{
+				DAG:        &ir.DAG{Name: "child", YamlData: []byte("name: child")},
+				RootDAGRun: ir.NewDAGRunRef("parent", "root-1"),
+				RunID:      "child-1",
+			})
+
+			require.NoError(t, err)
+			require.Len(t, dispatcher.dispatches, 1)
+			assert.Equal(t, tc.want, dispatcher.dispatches[0].TargetWorkerID)
+		})
+	}
+}
+
 // A distributed child's model usage reaches the parent step while the child
 // runs and when it ends, each report replacing the one before.
 func TestRunnerReportsChildModelUsage(t *testing.T) {

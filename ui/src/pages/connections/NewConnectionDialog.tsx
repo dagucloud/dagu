@@ -46,6 +46,7 @@ import { cn } from '@/lib/utils';
 import { ExternalLink, Loader2 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import { ScopeList } from './ConnectDialog';
+import { IdentityConnectionStep } from './IdentitySteps';
 import {
   BLANK_URL,
   EMPTY_MCP_DRAFT,
@@ -63,6 +64,12 @@ import {
   defaultGrant,
   oauth2DraftReady,
 } from './OAuth2Steps';
+import {
+  EMPTY_IDENTITY_DRAFT,
+  type IdentityDraft,
+  identityDraftReady,
+  identityRequest,
+} from './identity';
 import { MCPClientChoice, MCPCredential, MCP_CREDENTIALS } from './mcp';
 import {
   EMPTY_MODEL_DRAFT,
@@ -103,7 +110,8 @@ type Step =
   | 'oauth2-app'
   | 'oauth2-connection'
   | 'mcp'
-  | 'model';
+  | 'model'
+  | 'identity';
 
 // The rule of Spec 107, Names.
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -130,6 +138,11 @@ const WIZARD_STARTS: Partial<Record<ConnectionProviderName, Step>> = {
   [ConnectionProviderName.mcp]: 'mcp',
   [ConnectionProviderName.oauth2]: 'oauth2-app',
   [ConnectionProviderName.model]: 'model',
+  [ConnectionProviderName.aws]: 'identity',
+  [ConnectionProviderName.gcp]: 'identity',
+  [ConnectionProviderName.azure]: 'identity',
+  [ConnectionProviderName.vault]: 'identity',
+  [ConnectionProviderName.oidc]: 'identity',
 };
 
 /** Whether the dialog has a wizard that adds connections of provider. */
@@ -210,12 +223,13 @@ function clientFileType(text: string): OAuthClientType | null {
  * Adds a connection to a workspace: the provider gallery, then the Google
  * wizard's Services, Agents, and OAuth app steps, the OAuth2 wizard's
  * OAuth app and connection steps, the MCP wizard's one step, whose client
- * the server discovers as it creates the connection, or the model wizard's
- * one step. Once created, the dialog closes and hands the connection to
- * onCreated, whose Consent and Done steps run in the connect dialog. A
- * client credentials connection fetches its token as it is created
- * instead, a model connection holds its key once created, and a static
- * mcp connection holds its credential and has its tools listed. With
+ * the server discovers as it creates the connection, the model wizard's one
+ * step, or the one step of the identity providers. Once created, the dialog
+ * closes and hands the connection to onCreated, whose Consent and Done steps
+ * run in the connect dialog. A client credentials connection fetches its
+ * token as it is created instead, a model connection holds its key once
+ * created, a static mcp connection holds its credential and has its tools
+ * listed, and an identity connection has nothing to sign in to. With
  * onShared, an admin may also create a shared key and share it, after
  * which the dialog closes and hands onShared its name and whether the
  * workspace got a connection on it.
@@ -262,6 +276,7 @@ export function NewConnectionDialog({
   const urlRef = useRef<HTMLInputElement>(null);
   const staticCredential = useStaticCredential();
   const [model, setModel] = useState<ModelDraft>(EMPTY_MODEL_DRAFT);
+  const [identity, setIdentity] = useState<IdentityDraft>(EMPTY_IDENTITY_DRAFT);
   // The model key stays in its field, out of any state, until it is sent.
   const keyRef = useRef<HTMLInputElement>(null);
   const [keyEntered, setKeyEntered] = useState(false);
@@ -292,6 +307,7 @@ export function NewConnectionDialog({
   const oauth2Wizard = step === 'oauth2-app' || step === 'oauth2-connection';
   const mcpWizard = step === 'mcp';
   const modelWizard = step === 'model';
+  const identityWizard = step === 'identity';
   // Fetched once per opening of the OAuth2 wizard, or once the MCP wizard
   // asks for an app, and again only after an admin registers an app.
   const {
@@ -331,6 +347,9 @@ export function NewConnectionDialog({
   const modelPresets = providers?.providers.find(
     (provider) => provider.name === ConnectionProviderName.model
   )?.modelPresets;
+  const identityFields =
+    providers?.providers.find((provider) => provider.name === identity.provider)
+      ?.identityFields ?? [];
   const presets = (google?.services ?? []).filter(
     (preset) => chosen[preset.name]
   );
@@ -338,10 +357,11 @@ export function NewConnectionDialog({
   // A shared key may skip this workspace, so only Share refuses its name.
   const taken = !sharing && existing.includes(name);
   // A client credentials connection has its token once created, a model
-  // connection its key, and a static mcp connection its credential, so no
-  // sign-in follows.
+  // connection its key, and a static mcp connection its credential, while an
+  // identity connection holds none, so no sign-in follows.
   const signsIn =
     !modelWizard &&
+    !identityWizard &&
     (!mcpWizard || mcp.credential === MCPCredential.signIn) &&
     (!oauth2Wizard ||
       oauth2.grant !== CreateConnectionRequestGrant.client_credentials);
@@ -362,6 +382,7 @@ export function NewConnectionDialog({
     setMCP(EMPTY_MCP_DRAFT);
     staticCredential.reset();
     setModel(EMPTY_MODEL_DRAFT);
+    setIdentity(EMPTY_IDENTITY_DRAFT);
     setKeyEntered(false);
     setShareTarget(null);
     setUnsharedKey(null);
@@ -389,6 +410,7 @@ export function NewConnectionDialog({
     if (modelWizard) {
       return modelRequest(name, model, keyRef.current?.value ?? '');
     }
+    if (identityWizard) return identityRequest(name, identity);
     if (!appId) return null;
     return oauth2Wizard
       ? {
@@ -540,6 +562,10 @@ export function NewConnectionDialog({
             modelDraftReady(model, keyEntered) &&
             (!sharing || shareRequest(shareTarget) !== null),
     },
+    identity: {
+      ready:
+        nameValid && !taken && identityDraftReady(identity, identityFields),
+    },
   };
   const back: Partial<Record<Step, Step>> = {
     services: 'gallery',
@@ -549,9 +575,14 @@ export function NewConnectionDialog({
     'oauth2-connection': 'oauth2-app',
     mcp: 'gallery',
     model: 'gallery',
+    identity: 'gallery',
   };
   const createStep =
-    step === 'app' || step === 'oauth2-connection' || mcpWizard || modelWizard;
+    step === 'app' ||
+    step === 'oauth2-connection' ||
+    mcpWizard ||
+    modelWizard ||
+    identityWizard;
 
   return (
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && close()}>
@@ -566,7 +597,11 @@ export function NewConnectionDialog({
                   ? ts('Connect an MCP server')
                   : modelWizard
                     ? ts('Connect a model API')
-                    : ts('Connect Google Workspace')}
+                    : identityWizard && identity.provider
+                      ? ts('Connect {name}', {
+                          name: PROVIDER_LABELS[identity.provider],
+                        })
+                      : ts('Connect Google Workspace')}
           </DialogTitle>
           <DialogDescription>
             {namespaceLabel
@@ -617,7 +652,7 @@ export function NewConnectionDialog({
               providers={providers.providers.filter((provider) =>
                 offers(provider.name)
               )}
-              onPick={(start) => {
+              onPick={(provider, start) => {
                 // Each wizard lists its own provider's apps, so an app
                 // picked in one never carries into the other.
                 setAppId(null);
@@ -625,6 +660,7 @@ export function NewConnectionDialog({
                 setMCP(EMPTY_MCP_DRAFT);
                 staticCredential.reset();
                 setModel(EMPTY_MODEL_DRAFT);
+                setIdentity({ provider, settings: {} });
                 setKeyEntered(false);
                 go(start);
               }}
@@ -742,6 +778,18 @@ export function NewConnectionDialog({
               }
             />
           )}
+          {identityWizard && providers && (
+            <IdentityConnectionStep
+              workspace={workspace}
+              name={name}
+              nameValid={nameValid}
+              taken={taken}
+              onName={setName}
+              fields={identityFields}
+              draft={identity}
+              onDraft={setIdentity}
+            />
+          )}
         </div>
 
         <DialogFooter>
@@ -795,7 +843,7 @@ function Gallery({
   onPick,
 }: {
   providers: Provider[];
-  onPick: (start: Step) => void;
+  onPick: (provider: ConnectionProviderName, start: Step) => void;
 }): React.ReactElement {
   const { ts } = useI18n();
   const descriptions: Partial<Record<ConnectionProviderName, string>> = {
@@ -811,6 +859,19 @@ function Gallery({
     [ConnectionProviderName.model]: ts(
       'Anthropic, OpenAI, a local model, and more, by API key.'
     ),
+    [ConnectionProviderName.aws]: ts('An IAM role, without access keys.'),
+    [ConnectionProviderName.gcp]: ts(
+      'A workload identity pool, without a service account key.'
+    ),
+    [ConnectionProviderName.azure]: ts(
+      'An app registration or a managed identity, without a client secret.'
+    ),
+    [ConnectionProviderName.vault]: ts(
+      'A role of the JWT auth method, without a stored token.'
+    ),
+    [ConnectionProviderName.oidc]: ts(
+      'Any service that accepts OIDC tokens, by the audience it checks.'
+    ),
   };
   return (
     <div className="grid gap-2 sm:grid-cols-2">
@@ -822,7 +883,7 @@ function Gallery({
             key={provider}
             type="button"
             disabled={!start}
-            onClick={() => start && onPick(start)}
+            onClick={() => start && onPick(provider, start)}
             className="rounded-md border border-border bg-card px-3 py-2 text-left transition-colors enabled:hover:border-border-strong enabled:hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
           >
             <span className="block font-medium">

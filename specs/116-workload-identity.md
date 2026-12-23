@@ -9,8 +9,8 @@ The behavior is behind the undocumented switch
 key `identity` is an unknown field of a DAG and of a step, the REST API
 refuses [identity connections](#identity-connections), `dagu identity` and
 the identity providers of `dagu connection add` answer as commands that do
-not exist, and the paths of [Serving](#serving) and the
-[Identity API](#identity-api) are not found.
+not exist, and the paths of [Serving](#serving), the
+[Identity API](#identity-api), and the [Setup API](#setup-api) are not found.
 
 Behavior lands in parts, tracked in #5443. Each part that implements a
 section of this spec updates this status and adds conformance tests for what
@@ -18,24 +18,33 @@ the binary shows.
 
 Implemented so far, with the switch on:
 
-- [Naming an Identity](#naming-an-identity). A step gets no credentials yet.
+- [Naming an Identity](#naming-an-identity).
+- [S3 Actions](#s3-actions).
 - [Issuer](#issuer), its [documents](#documents), and
-  [Key Rotation](#key-rotation), without the upload to Dagu Cloud.
+  [Key Rotation](#key-rotation), with the upload to [Dagu Cloud](#dagu-cloud).
+  No run sends the keys yet.
 - [CLI](#cli) and [Identity API](#identity-api).
 - [Identity Connections](#identity-connections).
+- [Files and Variables](#files-and-variables) and
+  [Step Attempts](#step-attempts). A step with an identity, an `s3` step
+  included, fails before its command until runs get a signer of tokens.
 - [Testing an Identity](#testing-an-identity).
 - [Secrets](#secrets). A secret with an identity fails until runs get a signer
   of tokens.
+- [Setup Documents](#setup-documents), by the [Setup API](#setup-api) and the
+  web UI. No template is published yet, so there is no quick-create link.
 
 ## Scope
 
 This spec defines:
 
 - how a DAG names an identity, and which of its steps get it
+- how `s3.*` steps use an `aws` identity
 - the server's signing keys, their storage, and their rotation
 - the claims of an identity token, and its subject
 - the issuer, how it is chosen, and how it is pinned
-- the public documents by which verifiers learn the keys
+- the public documents by which verifiers learn the keys, and how Dagu Cloud
+  gets them
 - the commands and the API by which an admin sees and changes these
 - the connections that hold the target of an identity, and what may use them
 - the test of an identity, and how it trades a token with each provider
@@ -60,6 +69,7 @@ or keys. The cloud's own CLIs and SDKs work in the step without code for Dagu.
 
 - [RFC 043: Workload Identity](../rfcs/043-workload-identity.md) gives the
   design and its reasons.
+- [Spec 056](056-s3.md) defines the S3 actions.
 - [Spec 069](069-secrets-providers.md) defines secrets and their providers.
 - [Spec 102](102-namespaces.md) defines namespaces and the library.
 - [Spec 107](107-connections.md) defines connections, their names, their
@@ -213,6 +223,44 @@ consumer, as [Spec 107](107-connections.md#workers) states.
 - an identity on a step that does not take it. The error names the step and
   the reason.
 
+### S3 Actions
+
+An `s3.*` step with an `aws` identity, its own or the DAG's, works with the
+credentials of the identity's role, and no others.
+
+- Dagu trades the identity's token for them at AWS STS, under the session name
+  of the step. It trades again, with the token of that time, before they
+  expire.
+- The token and the role are those that Dagu gave the step, whatever the `env`
+  of the DAG or the step sets. A step that got none fails before any request.
+- The AWS credentials of the Dagu process do not apply: its variables, its
+  files in `~/.aws`, and a role of its own.
+- The bucket's region is the `region` of the step, or else of the `s3` block,
+  or else `AWS_REGION` of the step's environment, which the identity's
+  `region` [sets](#files-and-variables), or else `us-east-1`. An `AWS_REGION`
+  of the Dagu process does not count.
+- The token goes to STS in the region of that `AWS_REGION`, or else in the
+  bucket's. `AWS_ENDPOINT_URL_STS`, or else `AWS_ENDPOINT_URL`, in the step's
+  environment names another endpoint, as it does for
+  [a step's process](#aws).
+
+An `s3.*` step cannot have both an `aws` identity and one of `access_key_id`,
+`secret_access_key`, `session_token`, and `profile`:
+
+- The setting counts whether the step's `with` or the `s3` block of the DAG
+  has it, and whichever layer, base config or DAG, sets it or the identity.
+- `dagu validate` rejects a step with an inline identity. For an identity
+  connection, whose provider only its record tells, the run fails before its
+  first step. The error names the step and the settings.
+- An empty string in `with` drops the setting of the `s3` block for that step.
+- A step without the identity, such as one with `identity: false`, keeps the
+  settings.
+
+An `s3.*` step of a `foreach` body [gets no identity](#which-steps-get-it),
+also when the DAG has an `aws` identity. It works with the settings of its
+`with` and of the `s3` block, or else with the AWS credentials of the Dagu
+process.
+
 ### Signing Key
 
 - A server signs with 2048-bit RSA keys and RS256 only.
@@ -315,14 +363,15 @@ A server has one issuer, which every trust policy names.
   loads its configuration.
 - The first mint chooses the issuer and pins it, in `identity/issuer` of the
   data directory. The first of these that applies wins:
-  1. `identity.issuer`. `cloud` needs a license, and `server` needs a
+  1. `identity.issuer`. `cloud` needs a server that is
+     [connected to Dagu Cloud](#dagu-cloud), and `server` needs a
      `public_url` that gives an issuer.
-  2. Dagu Cloud, when the server has a license.
+  2. Dagu Cloud, when the server is connected to it.
   3. The server, when `public_url` gives an issuer.
 - When none applies, the mint fails and names
   `dagu identity export --issuer <url>`, which pins a URL.
-- When Dagu cannot tell whether the server has a license, the mint fails and
-  pins nothing.
+- When Dagu cannot tell whether the server is connected to Dagu Cloud, the
+  mint fails and pins nothing.
 - A pinned issuer stays: a license or a `public_url` that is added, changed,
   or removed later does not move it. Only an explicit command replaces it.
 - When `identity.issuer` differs from the pinned issuer, every mint fails
@@ -373,6 +422,54 @@ when `public_url` holds the same base path.
 - A verifier may cache them for five minutes. It may not cache the answer
   that a document is not found.
 
+#### Dagu Cloud
+
+Dagu Cloud serves the documents of a server whose issuer it is. The server
+sends it the published keys.
+
+- A server is connected to Dagu Cloud when its license is an activation that
+  checks in there. A server with an offline license, from `license.jwt`,
+  `DAGU_LICENSE`, or `DAGU_LICENSE_FILE`, never is.
+- Dagu Cloud can be the issuer only for a server ID in lowercase with hyphens,
+  as Dagu creates it. For another spelling, the choice of Dagu Cloud fails and
+  pins nothing.
+- When it cannot be told, no issuer is chosen and no key is sent: the
+  activation cannot be read or verified, the configured license key is not
+  activated yet, or the activation is for another server ID.
+- While the server is pinned to its Dagu Cloud issuer, it sends the published
+  keys:
+  - when it starts, unless Dagu Cloud last accepted the same keys for the same
+    license
+  - after a [rotation](#key-rotation) through the server
+  - when a `retired` key leaves the published keys, or at the next start when
+    the server did not run then
+  - when its license is activated, or renewed after it expired
+  - when [`GET /identity`](#identity-api) finds keys that were not sent yet
+- A run with an identity sends the published keys before its first step, when
+  its tokens will name the Dagu Cloud issuer and Dagu Cloud lacks the keys.
+  It creates the first key when there is none, and pins no issuer. After five
+  seconds, or a failure, the run goes on and logs a warning.
+- A [test of an identity](#testing-an-identity) does the same before it mints.
+  When the server runs the test, it then repeats a failed request, as below.
+  `dagu identity test` runs in its own process and tries once. The next test
+  tries again, and the server sends the keys at the next of the times above.
+- The request holds the license ID, the server ID, and the public keys, and is
+  authenticated by the license's credentials. It never holds a private key.
+- The server repeats a failed request, with waits that grow to five minutes,
+  until Dagu Cloud accepts it. Minting never waits for it.
+- A refusal for the license, the server ID, or the keys is not repeated, nor
+  is a request without a connection to Dagu Cloud. The server logs an error,
+  and sends the keys again when it starts, and when they or the license
+  change. No run sends refused keys again.
+- Dagu Cloud keeps an issuer for the workspace that published keys under it
+  first. It refuses the keys of a server that is connected to another one.
+- Dagu Cloud answers what it serves. When its issuer or keys differ from the
+  server's, the server treats that as a refusal, and writes the audit entry
+  `identity_keys_mismatch` of category `system`.
+- After another issuer is pinned, the server sends nothing more, and Dagu Cloud
+  goes on serving the last keys it accepted, one that leaked since included.
+  The admin removes every trust in the Dagu Cloud issuer.
+
 ### Key Rotation
 
 Rotation is never automatic. A verifier that holds uploaded keys learns of a
@@ -383,14 +480,21 @@ key only when the admin uploads it.
 - **Activate.** The `next` key becomes `current`, and the old `current` key
   becomes `retired`. It is refused when the set has no `next` key, or when
   that key has been published for less than one hour, since a verifier that
-  caches the keys may not know it yet.
+  caches the keys may not know it yet. While the server is pinned to its Dagu
+  Cloud issuer, the hour starts when Dagu Cloud first accepted the key. It is
+  then also refused when the keys that Dagu Cloud last accepted for that issuer
+  lack the `next` key, or when that cannot be told: verifiers would refuse
+  every token that the key signs. The refusal says why Dagu Cloud lacks the
+  key, and that the admin can connect the server or choose another issuer. The
+  `current` key goes on signing.
 - **Replace at once,** for a key that leaked. A new key becomes `current`,
   and every other key leaves the set, since whoever read one key could read
   them all. None of them is published again, so the tokens they signed stop
   verifying.
 - A `retired` key leaves the published keys 20 minutes after it retired: the
   15 minutes of the longest token, and five minutes for clocks that differ.
-  No timer does this. The private key is deleted when the set next changes.
+  The server's own documents then leave it out without a change of the set.
+  The private key is deleted when the set next changes.
 - A set holds at most three keys. A fourth drops the key that retired first,
   which happens only when keys are rotated several times within 20 minutes.
 - A rotation counts for the next token of every process that shares the data
@@ -423,12 +527,14 @@ key only when the admin uploads it.
 
 `issuer set`:
 
-- refuses an issuer that no token could name: `cloud` without a license,
-  `server` without a `public_url` that gives an issuer, and one that
-  `identity.issuer` contradicts
+- refuses an issuer that no token could name: `cloud` on a server that is not
+  [connected to Dagu Cloud](#dagu-cloud), `server` without a `public_url`
+  that gives an issuer, and one that `identity.issuer` contradicts
 - names, when another issuer is pinned, both issuers and the trusts that stop
   working, and asks to confirm
 - takes effect with the next token
+- with `cloud`, sends the published keys to Dagu Cloud. When that fails, the
+  issuer is still changed, and the command says why Dagu Cloud lacks the keys
 
 `rotate`:
 
@@ -447,7 +553,7 @@ Both endpoints need the admin role, and return the same state:
 
 | Endpoint | Effect |
 | --- | --- |
-| `GET /identity` | Changes nothing |
+| `GET /identity` | Changes no key and no issuer |
 | `POST /identity/rotate` | [Rotates](#key-rotation) the keys, with `activate` and `now` as the flags of `dagu identity rotate`. It is recorded in the audit log |
 
 | Field | Value |
@@ -456,7 +562,8 @@ Both endpoints need the admin role, and return the same state:
 | `issuer` | The pinned issuer, or the one that the next token would pin. Absent when there is none |
 | `issuerSource` | Who publishes the keys at the issuer: `cloud`, `server`, or `static` for the admin |
 | `issuerPinned` | Whether the issuer is pinned |
-| `keys` | The published keys, each with `kid`, `state`, and `createdAt`. A `next` key has `activatableAt`, and a `retired` one `retiredAt` |
+| `keys` | The published keys, each with `kid`, `state`, and `createdAt`. A `next` key has `activatableAt`, except while the issuer is Dagu Cloud and lacks the key, and a `retired` one has `retiredAt` |
+| `cloudUpload` | How the published keys stand at [Dagu Cloud](#dagu-cloud): `acknowledgedAt`, when it accepted them, or `error`, why the last upload failed. With neither, the upload is under way. Absent unless the server is pinned to its Dagu Cloud issuer |
 | `error` | Why the server signs no token now, such as an `identity.issuer` that differs from the pinned issuer |
 | `trustBoundary` | The trust boundary, as a sentence |
 
@@ -526,6 +633,9 @@ accepts this server's tokens, and with which settings. It holds no secret.
 - `GET /connection-providers` lists, in `identityFields`, the settings of each
   provider, which of them are required, and their defaults. A default that
   depends on another setting holds that setting's name in angle brackets.
+- A response also has `issuer`, the `iss` of the connection's tokens, and
+  `subjectPrefix`, their `sub` with the scope `namespace`. `issuer` is absent
+  when there is none, and both are while the switch is off.
 - The roles are those of Spec 107. Creating or changing an identity connection
   needs manager or above.
 
@@ -577,7 +687,10 @@ The result holds:
 
 - the token's `iss`, `sub`, and `aud`
 - what the provider must hold to accept them, in the provider's own terms. For
-  `aws`, it is the condition of the role's trust policy
+  `aws`, it is the condition of the role's trust policy. For scope `dag`, it
+  holds the `sub` of a DAG with `<path>` in place of the path, since a trust
+  that holds the `sub` of the test refuses every DAG. It also names the form of
+  a library DAG, and says that the setup for the DAG gives the exact `sub`
 - who the provider took the token for, or the error of the trade, with the
   provider's message
 - for scope `dag`, that the `sub` names the test. A trust of one DAG refuses
@@ -740,8 +853,9 @@ two exceptions, `AWS_CONFIG_FILE` and the endpoint variables.
 
 - `AZURE_TOKEN_CREDENTIALS` selects the credentials that Azure's default
   credential tries, and can leave out the token file.
-- `AZURE_CONFIG_DIR` is in the attempt's directory, so a login of the Azure
-  CLI ends with the attempt.
+- `AZURE_CONFIG_DIR` names a directory of the attempt that the Azure CLI
+  creates and can write to, also [in a container](#containers). A login ends
+  with the attempt.
 - The Azure CLI does not read the token file. A step logs in with
   `az login --service-principal --federated-token`.
 
@@ -763,6 +877,96 @@ two exceptions, `AWS_CONFIG_FILE` and the endpoint variables.
 - Dagu ends the Vault token with `auth/token/revoke-self`.
 - An error of the login or the revocation holds Vault's message, and never a
   token.
+
+### Step Attempts
+
+- After a step's preconditions and before its command, Dagu gets a token for
+  each identity of the step, logs in to Vault, and writes the files. A retry
+  and a repetition are new attempts, with new tokens.
+- The files are in a new directory below the system's temporary directory,
+  with mode `0700`.
+- When the attempt ends, by success, failure, timeout, or cancel, Dagu revokes
+  the Vault token and deletes the directory. When Dagu itself is killed, the
+  directory stays, with tokens that expire within 15 minutes.
+- When a token, a file, or the Vault login fails, the step fails before its
+  command. Its retry policy applies.
+- A step whose action a [workflow test](101-workflow-tests.md) mocks gets no
+  token.
+
+#### Refresh
+
+While the attempt runs, Dagu replaces each token file before its token
+expires. A process never reads part of a token.
+
+| Provider | A new token replaces one with | Interval |
+| --- | --- | --- |
+| `aws`, `gcp`, `oidc` | 5 minutes left | 10 minutes |
+| `azure` | 11 minutes left | 4 minutes |
+
+- Azure's client libraries use a token for ten minutes after they read it, so
+  an `azure` file always holds one with at least ten minutes left.
+- When Dagu cannot get a new token, the file keeps the one it has, and Dagu
+  tries again every 30 seconds. A request for a token fails after 30 seconds
+  without an answer, also before the command.
+- Dagu does not renew the Vault token. Its lifetime is that of the role, and a
+  longer step renews it itself.
+
+#### Containers
+
+A container that Dagu starts has the files at the same path, read-only.
+
+- `AZURE_CONFIG_DIR` is in the memory of the container, and can be written to.
+- The container of a DAG has the files of each step while that step runs, so
+  steps that run in it at the same time can read each other's. It has no such
+  directory when no step or handler that runs in it has an identity.
+- The files belong to the user that runs Dagu. The process in the container
+  reads them as root or with that user's ID.
+- The variables of the table are set and removed there too, whatever the
+  container or its image sets.
+
+A step fails before its command when its container cannot get the files:
+
+- The container runs on a remote Docker host, whose address is not a local
+  socket.
+- Dagu runs on Windows.
+- `container_name` names a container that already runs.
+
+#### Agents
+
+A token is not a secret of the run, so
+[Spec 103](103-step-secrets.md) does not remove it from the environment of
+an `agent.run` step. The managed host of OpenCode has one environment for
+every step, so a step with an identity uses the OpenCode CLI instead, and
+fails when it needs the managed host.
+
+#### Logs and records
+
+- Each token, the Vault token included, is masked in the step's logs, its
+  outputs, its error, its recorded fields, and what Dagu logs about it. So is
+  the signature of a token alone, which is its secret part.
+- Text is masked before a limit cuts it, such as the end of the output that
+  the error of a step quotes.
+- A tool call of an `agent.run` step whose arguments hold a token is refused,
+  as [Spec 091](091-agent-node.md) refuses one with a secret, since a child
+  run records its params.
+- A token is masked until twice its lifetime after Dagu got it. No verifier
+  accepts it by then.
+- Dagu does not find a token that the process encodes, such as in Base64, and
+  does not change the files and artifacts that the process writes.
+- The files that a CLI keeps of a
+  [conversation](114-agent-conversations.md) stay as the CLI wrote them, since
+  a changed one cannot be continued. A token that the agent saw can be in
+  them. The API never serves them.
+- The record of the step holds, for each identity, the provider, the target,
+  `sub`, the `jti` of the first token, and the number of tokens. It never
+  holds a token.
+- When the process of a step fails, the step's log ends with one line for each
+  identity. It names the target, `iss`, `sub`, and `aud`, and says what the
+  target must hold to accept the token. Dagu does not know why the process
+  failed, so the line does not say that the target refused. A canceled step
+  has no such line.
+- When the Vault login fails, the line is there too, and the error of the step
+  has Vault's message.
 
 ### Setup Documents
 
@@ -842,7 +1046,15 @@ admin to look first.
 - Vault: a mount serves one server, since it has one list of keys. The role
   pins the issuer besides the mount.
 - A document that uploads keys holds those the server published when Dagu
-  wrote it. After a key rotation, the admin applies a new one.
+  wrote it. After a key rotation, the admin applies a new one. A script is then
+  one for an [existing provider](#existing-providers), also where a script made
+  the provider or the mount, and it says so: the other script stops where one
+  exists.
+- The Terraform form for an [existing provider](#existing-providers) of Google
+  Cloud, or an existing mount of Vault, uploads no keys, and says so. After a
+  key rotation, the admin updates the keys with the script, or with the
+  document that made the provider or the mount. Until then, the cloud accepts
+  tokens of the old keys, also of a leaked one.
 
 #### CloudFormation
 
@@ -872,6 +1084,60 @@ forms.
   in the partition `aws`, and to the AWS CLI's region in the others.
 - The OIDC provider outlives the stack that made it, since roles of other
   stacks may use it.
+
+#### Setup API
+
+`POST /identity/setup` returns the setup of one identity. It needs viewer or
+above in the workspace or the namespace, as reading a connection does.
+
+| Request field | Value |
+| --- | --- |
+| `connection` | The name of an identity connection |
+| `provider`, `identity` | Instead of `connection`: a provider and its settings, as `POST /connections` takes them |
+| `dag` | The file name of the DAG that the provider must trust, without a directory. Required for the scope `dag` |
+| `providerExists` | Whether the cloud already trusts this server: its OIDC provider, or the mount of Vault, [exists](#existing-providers) |
+| `poolExists` | Whether the pool of Google Cloud exists |
+| `managedIdentity` | The `resourceGroup` and `name` of the managed identity of Azure that the client ID belongs to. Absent, it belongs to an application |
+
+- With `dag`, the `sub` and the connection are those of that DAG's runs.
+  Without it, they are of the namespace that the request addresses, or, while
+  namespaces are off, of the query parameter `workspace`.
+- A `workspace` other than the DAG's, or any while namespaces are on, answers
+  400. A DAG or a connection that does not exist, or that the caller may not
+  see, answers 404.
+- On a file system that ignores case, the `sub` has the name of the DAG's
+  file or link as its directory lists it, however `dag` spells it.
+
+| Response field | Value |
+| --- | --- |
+| `provider`, `identity` | The target, with every default filled in |
+| `issuer`, `issuerSource`, `issuerPinned` | As in the [Identity API](#identity-api) |
+| `subject` | The `sub` |
+| `terraform`, `cli`, `cloudFormation` | The forms. `cloudFormation` also has the `account` of the role |
+| `error`, `errorCode` | Why there is no form. The code is `no_key` when there is no key yet and the caller may not create it, and absent for the other reasons |
+| `trustBoundary` | The trust boundary, as a sentence |
+| `notes` | What to know of this `sub` before a provider trusts it, each with a `code` and a `message` |
+
+- Without an issuer, for a refused [value](#values), or for a DAG that gets no
+  token, the answer is 200 with `error` and the claims that are known.
+- Why the server cannot sign a token, such as a key file that it cannot read,
+  is logged, and shows in `error` to an admin alone. Others, and everyone while
+  an external policy decides, read there that the server's log has it.
+- Later versions may add codes. A client shows the text for one that it does
+  not know.
+- `oidc` has no form and no `error`. Its relying party must require the
+  `issuer`, the `subject`, and the audience.
+- A setup for Google Cloud or Vault holds the server's keys. While there are
+  none, only a caller who may create connections in the workspace or the
+  namespace creates the first one. For anyone else, the answer is 200 with the
+  claims, and `error` says that there is no key and who can create it.
+- No setup pins the issuer.
+- For a `sub` with the source `inline`, the note `inline_subject` says that a
+  run of an inline spec of the same name in the namespace gets the same `sub`.
+- The details of a DAG list, in `identities`, each identity that the DAG, a
+  step, a handler, or a secret names, with the names of the steps that get it
+  and of the secrets read with it. A secret that gets a connection of the DAG
+  by its provider is not named there.
 
 #### Values
 

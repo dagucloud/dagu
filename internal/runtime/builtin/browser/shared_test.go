@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -250,6 +251,37 @@ func TestSharedBrowserWaitsForAnAnswer(t *testing.T) {
 	assert.Len(t, run.launcher.launches, 1)
 	assert.Len(t, run.launcher.reattaches, 2, "the answer and the next step each reattach")
 	assert.False(t, run.engine.closed)
+}
+
+// Under share_scope: lane, the items of a foreach that run at the same time
+// each have a browser, which the next item of the lane uses again.
+func TestSharedBrowserPerLane(t *testing.T) {
+	t.Parallel()
+
+	run, closeBrowsers := shareRun(t)
+	step := `{"url": "https://shop.example.com/orders", "browser": {"share": "shop", "share_scope": "lane"}, "do": [{"act": "Add the order"}]}`
+	seen := map[string]browserhost.Record{}
+	for _, lane := range []string{`"enter"[1]`, `"enter"[2]`, `"enter"[1]`, `"other"[1]`, `"enter"[2]`} {
+		run.foreachLane = lane
+		require.NoError(t, run.executeStep("add", step, nil).err)
+		id := browserhost.SharedRecordID("run-1", "shop lane "+lane)
+		records := run.records()
+		i := slices.IndexFunc(records, func(r browserhost.Record) bool { return r.ID == id })
+		require.GreaterOrEqual(t, i, 0, "lane %s keeps a browser of its own", lane)
+		if before, ok := seen[lane]; ok {
+			assert.Equal(t, before.CDPURL, records[i].CDPURL)
+		}
+		seen[lane] = records[i]
+	}
+	assert.Len(t, run.launcher.launches, 3, "each lane starts one browser")
+	assert.Len(t, run.launcher.reattaches, 2, "and uses it for its next item")
+
+	require.NoError(t, CloseLanes(run.base, `"enter"[`))
+	records := run.records()
+	require.Len(t, records, 1, "the end of one foreach leaves the browsers of another")
+	assert.Equal(t, browserhost.SharedRecordID("run-1", `shop lane "other"[1]`), records[0].ID)
+	require.NoError(t, closeBrowsers())
+	assert.Empty(t, run.records())
 }
 
 // Steps sharing a browser take turns: one waits while another uses it.

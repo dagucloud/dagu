@@ -3,6 +3,7 @@
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { identityMessages } from '@/features/identities/messages';
 import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
@@ -897,6 +898,10 @@ export const baseJapanese = {
     '{synced} 件を取得し、{deleted} 件を削除しました',
   'Suspended, as renames of a suspended DAG: {names}':
     '停止中の DAG の名前変更として停止しました: {names}',
+  'Not suspended, since another DAG has the new name of a suspended DAG: {names}':
+    '停止中の DAG の新しい名前を別の DAG が使っているため、停止していません: {names}',
+  'Webhooks still point to the old names of renamed DAGs: {names}. Create new ones and give senders their URLs.':
+    'Webhook は名前を変更した DAG の古い名前を指したままです: {names}。新しい Webhook を作成し、送信元に URL を伝えてください。',
   'Published {item}': '{item} を公開しました',
   'Published {count} item': '{count} 件を公開しました',
   'Published {count} items': '{count} 件を公開しました',
@@ -3725,6 +3730,7 @@ export const japanese = {
   ...workerAdminMessages.ja,
   ...inventoryMessages.ja,
   ...connectionMessages.ja,
+  ...identityMessages.ja,
   ...namespaceMessages.ja,
   ...libraryMessages.ja,
   ...skillMessages.ja,

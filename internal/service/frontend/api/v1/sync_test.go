@@ -112,11 +112,13 @@ func (m *mockSyncService) DeleteAllMissing(ctx context.Context, message string) 
 	return nil, nil
 }
 
-func (m *mockSyncService) Move(ctx context.Context, oldID, newID, message string, force bool) error {
+func (m *mockSyncService) Move(ctx context.Context, oldID, newID, message string, force bool) (*gitsync.SyncResult, error) {
 	if m.moveFn != nil {
-		return m.moveFn(ctx, oldID, newID, message, force)
+		if err := m.moveFn(ctx, oldID, newID, message, force); err != nil {
+			return nil, err
+		}
 	}
-	return nil
+	return &gitsync.SyncResult{Message: "moved " + oldID}, nil
 }
 
 func (m *mockSyncService) GetStatus(ctx context.Context) (*gitsync.OverallStatus, error) {
@@ -1026,8 +1028,7 @@ func TestMoveSyncItem(t *testing.T) {
 			},
 		})
 		require.NoError(t, err)
-		_, ok := resp.(apigen.MoveSyncItem200JSONResponse)
-		assert.True(t, ok)
+		assert.Equal(t, apigen.MoveSyncItem200JSONResponse{Message: "moved old-dag"}, resp)
 		assert.Equal(t, "old-dag", gotOld)
 		assert.Equal(t, "new-dag", gotNew)
 		assert.Equal(t, "rename workflow", gotMsg)
@@ -1149,6 +1150,19 @@ func TestToAPISyncResultIncludesDeletedItems(t *testing.T) {
 
 	require.NotNil(t, result.Deleted)
 	assert.Equal(t, []string{"scripts/run.sh"}, *result.Deleted)
+}
+
+func TestToAPISyncResultNamesWhatRenamesLeave(t *testing.T) {
+	t.Parallel()
+
+	result := toAPISyncResult(&gitsync.SyncResult{
+		NotSuspended: []string{"team/report"},
+		LeftWebhooks: []gitsync.LeftWebhook{{From: "etl", To: "nightly"}},
+	})
+
+	assert.Equal(t, &[]string{"team/report"}, result.NotSuspended)
+	assert.Equal(t, &[]apigen.SyncLeftWebhook{{From: "etl", To: "nightly"}}, result.LeftWebhooks)
+	assert.Nil(t, toAPISyncResult(&gitsync.SyncResult{}).LeftWebhooks)
 }
 
 // configSyncService keeps the settings that UpdateConfig saves, and

@@ -70,6 +70,7 @@ type testRun struct {
 	noAsk bool
 	// foreachItem is the foreach item whose body runs the step, if any.
 	foreachItem string
+	foreachLane string
 }
 
 func newTestRun(t *testing.T, answer func(*llmpkg.ChatRequest) (string, error)) *testRun {
@@ -161,6 +162,7 @@ func (r *testRun) context() context.Context {
 		},
 		Scope:       scope,
 		ForeachItem: r.foreachItem,
+		ForeachLane: r.foreachLane,
 	})
 }
 

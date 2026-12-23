@@ -415,14 +415,6 @@ func IsRemoteWorkerID(workerID string) bool {
 	return workerID != "" && workerID != "local"
 }
 
-// IsDispatched reports whether the DAG-run of status went to a remote worker
-// as a task of its own, so that the DAG-run that called it follows it. A sub
-// DAG-run in the process of its caller names the same worker, but reports
-// under the claim of the caller.
-func IsDispatched(status *ir.DAGRunStatus) bool {
-	return IsRemoteWorkerID(status.WorkerID) && status.EffectiveClaimKey() == status.AttemptKey
-}
-
 // AttemptKeyForStatus resolves the authoritative attempt key for a persisted
 // status. When older statuses omit AttemptKey, it is regenerated from the
 // stored DAG-run identity and attempt ID.

@@ -34,12 +34,17 @@ func identityTestCommand() *cobra.Command {
 		Short: "Test that a provider accepts the server's tokens",
 		Long: `Mint a token for the target that the flags describe, trade it once with the
 provider, and print the token's issuer, sub, and audience, what the trust at
-the provider must hold for them, and the provider's answer. No DAG has to run.
+the provider must hold, and the provider's answer. No DAG has to run.
+
+With the scope dag, the token's sub names the test and no DAG, so a provider
+that trusts one DAG refuses it. The trust is then shown for the sub of a DAG,
+with <path> in place of the DAG's path.
 
 It uses the key and the issuer in the data directory, so the server need not
 run, and the trade starts from this host. As a run does, the first token creates
-the key and pins the issuer. 'dagu connection test' tests the settings of an
-identity connection from the server's host.
+the key and pins the issuer. When Dagu Cloud is the issuer, it gets the key
+first. 'dagu connection test' tests the settings of an identity connection from
+the server's host.
 
 The command prints neither the token nor a credential, and fails when the
 provider refuses the token. A Vault token is revoked at once.`,
@@ -65,6 +70,13 @@ func identityTestProviderCommand(provider ir.IdentityProvider) *cobra.Command {
 		prober, err := ctx.serverStores.IdentityProber()
 		if err != nil {
 			return err
+		}
+		uploader, err := newCommandIdentityUploader(ctx)
+		if err != nil {
+			return err
+		}
+		if uploader != nil {
+			uploader.UploadForRun(ctx)
 		}
 		result, err := prober.Test(ctx, probe.Request{Target: *target, Name: string(provider), Namespace: namespace})
 		if err != nil {

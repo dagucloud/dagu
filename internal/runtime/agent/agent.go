@@ -1067,6 +1067,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 			contextOpts = append(contextOpts, runtime.WithModelGateway(gateway))
 		}
 	}
+	contextOpts = append(contextOpts, runtime.WithIdentitySource(a.identitySource))
 	// A step with an empty mcp_servers needs the gateway too, in a run that
 	// declares no connection.
 	if gateway := a.newMCPGateway(); gateway != nil {
@@ -1345,7 +1346,11 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		return initErr
 	}
 
-	_ = a.writeStatus(ctx, attempt, a.Status(ctx))
+	// The steps of a resumed run may read as waiting before any runs, which
+	// would tell the coordinator that this process has ended.
+	st = a.Status(ctx)
+	st.Status = ir.Running
+	_ = a.writeStatus(ctx, attempt, st)
 
 	// Ensure working directory exists
 	if a.preparesForRealSteps() {
@@ -1393,6 +1398,23 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		}
 		// Exec mode uses an existing container and does not create a new one.
 		isExecMode := expandedContainer.IsExecMode()
+		// The files of the steps' identities are mounted when the container is
+		// created, and removed after it stops.
+		var identityDir *runtime.IdentityDir
+		if !isExecMode && runtime.DAGContainerNeedsIdentity(a.dag) && ctCli.CanMountIdentity() {
+			if identityDir, err = runtime.NewIdentityDir(); err != nil {
+				ctCli.Close(ctx)
+				initErr = err
+				return initErr
+			}
+			defer func() {
+				if err := identityDir.Remove(); err != nil {
+					logger.Error(ctx, "Failed to remove the identity directory of the run", tag.Error(err))
+				}
+			}()
+			ctCfg.Identity = &runtime.StepIdentity{Dir: identityDir}
+		}
+		ctx = runtime.WithIdentityDir(ctx, identityDir)
 		defer func() {
 			// Only stop containers created for this DAG run.
 			if !isExecMode {
@@ -1569,14 +1591,17 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		a.watchCancelRequested(ctx, attempt)
 	})
 
+	// Goroutines started above read ctx, so what only the steps need goes in a
+	// context of their own.
+	stepsCtx := ctx
 	// Add registry authentication to context for docker executors
 	if len(a.evaluatedRegistryAuths) > 0 {
-		ctx = docker.WithRegistryAuth(ctx, a.evaluatedRegistryAuths)
+		stepsCtx = docker.WithRegistryAuth(stepsCtx, a.evaluatedRegistryAuths)
 	}
 
 	// Add S3 configuration to context for S3 executors
 	if a.evaluatedS3 != nil {
-		ctx = s3.WithS3Config(ctx, a.evaluatedS3)
+		stepsCtx = s3.WithS3Config(stepsCtx, a.evaluatedS3)
 	}
 
 	if a.dag.Container == nil && a.dag.Resources.HasLimits() && a.preparesForRealSteps() {
@@ -1595,7 +1620,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 				slog.String("cpu", a.dag.Resources.Limits.CPU),
 				slog.String("memory", a.dag.Resources.Limits.Memory),
 			)
-			ctx = resourcelimit.WithGuard(ctx, guard)
+			stepsCtx = resourcelimit.WithGuard(stepsCtx, guard)
 			defer func() {
 				if err := guard.Close(ctx); err != nil {
 					logger.Warn(ctx, "Failed to clean up resource limits", tag.Error(err))
@@ -1613,11 +1638,10 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		return context.Canceled
 	}
 	executionStarted = true
-	stepsCtx, releaseSteps := a.stepsContext(ctx)
+	stepsCtx, releaseSteps := a.stepsContext(stepsCtx)
 	defer releaseSteps()
 	// Browser steps that give the same browser.share name use one browser,
-	// which stays open until the run ends. Goroutines started above read
-	// ctx, so the steps get a context of their own.
+	// which stays open until the run ends.
 	stepsCtx, closeBrowsers := browser.WithSharedBrowsers(stepsCtx)
 	defer func() {
 		if err := closeBrowsers(); err != nil {

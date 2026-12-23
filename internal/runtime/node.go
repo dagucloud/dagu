@@ -97,8 +97,14 @@ func NewNode(step ir.Step, state NodeState) *Node {
 
 func NodeWithData(data NodeData) *Node { return &Node{Data: newSafeData(data)} }
 
+// NodeData returns a snapshot of the node for the run's records. A resolved
+// field of its step can hold a token of the step's identities, which is masked.
 func (n *Node) NodeData() NodeData {
-	return n.Data.Data()
+	data := n.Data.Data()
+	if len(data.State.Identities) > 0 {
+		data.Step = ir.MaskStep(data.Step, n.outputs.maskCaptured)
+	}
+	return data
 }
 
 // recordChatMessages stores the step's transcript, which the run persists and
@@ -442,6 +448,25 @@ func (n *Node) SetError(err error) {
 // the step's connection tokens masked in the error's text.
 func (n *Node) MarkError(err error) {
 	n.Data.MarkError(n.outputs.maskError(err))
+}
+
+// setVariable records an output of the step. Like the three setters below, it
+// masks the step's connection and identity tokens, whatever the source of the
+// output is.
+func (n *Node) setVariable(key, value string) {
+	n.Data.setVariable(key, n.outputs.maskCaptured(value))
+}
+
+func (n *Node) setOutputValue(value string) {
+	n.Data.setOutputValue(n.outputs.maskCaptured(value))
+}
+
+func (n *Node) setOutputsValue(document string) {
+	n.Data.setOutputsValue(n.outputs.maskCapturedJSON(document))
+}
+
+func (n *Node) setStepOutputsValue(document string) {
+	n.Data.setStepOutputsValue(n.outputs.maskCapturedJSON(document))
 }
 
 // captureOutput captures and stores the command output to a variable if configured.
@@ -955,21 +980,32 @@ func (n *Node) determineNodeStatus(cmd executor.Executor) error {
 	return nil
 }
 
-func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (context.Context, executor.Executor, error) {
+// beginExecution clears what an earlier execution of the node left.
+func (n *Node) beginExecution() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
-	// Its command has not run yet, so a forced stop stops it.
+	// Its command has not run yet, so a forced stop stops it. Until it has
+	// one, a stop ends its context, not the command of the last attempt.
 	n.cmdReturned = false
+	n.cmd = nil
 
 	// Reset the state. A new attempt also decides again on continue_on.
 	n.ResetError()
+	n.clearOutputValue()
+	n.clearOutputsValue()
+	n.clearStepOutputsValue()
 
 	// Reset the done flag
 	n.done.Store(false)
 
 	// The execution's output starts where the step's logs end now.
 	n.setExecutionStart(n.outputs.logSizes())
+}
+
+func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (context.Context, executor.Executor, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
 
 	var err error
 	ctx, err = n.setupStepOutputFile(ctx)
@@ -1114,9 +1150,6 @@ func replacementExecutor(ctx context.Context, override ExecutorOverride, step ir
 }
 
 func (n *Node) setupStepOutputFile(ctx context.Context) (context.Context, error) {
-	n.clearOutputValue()
-	n.clearOutputsValue()
-	n.clearStepOutputsValue()
 	n.setStepOutputFile("")
 
 	logDir := filepath.Dir(n.GetStdout())

@@ -6,7 +6,8 @@
 # sts.googleapis.com.
 #
 # This document holds the keys that the server publishes now. After a key
-# rotation, use a new one.
+# rotation, make a new one for a provider that exists, since this one stops
+# where there is one.
 #
 # The DAG gets every role that the service account has.
 (

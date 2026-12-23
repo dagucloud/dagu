@@ -9425,6 +9425,11 @@
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
           "description": "Shared browser name. The steps of a run that give the same name use one browser in turn, each starting on the page the step before left, signed in as it left it; it closes when the run ends. They give the same headless, executable, viewport, proxy, profile, client_certificates, and write_gate."
         },
+        "share_scope": {
+          "type": "string",
+          "enum": ["run", "lane"],
+          "description": "Who uses the browser share names: every step of the run in turn (run, the default), or the steps of one lane of a foreach (lane). A foreach runs max_concurrent items at a time, one in each lane, so with lane the items that run together each have a browser, and it stays open for the lane's next item. browser.max_open lowers how many run together. It cannot be combined with profile."
+        },
         "write_gate": {
           "type": "string",
           "enum": ["off", "record", "ask", "rehearse"],

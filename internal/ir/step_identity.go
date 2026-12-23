@@ -4,6 +4,7 @@
 package ir
 
 import (
+	"reflect"
 	"slices"
 
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
@@ -46,6 +47,22 @@ func (d *DAG) IdentitiesOf(step Step) []Identity {
 	return step.Identities
 }
 
+// IdentitySteps returns the steps for which IdentitiesOf is not empty: those
+// that name an identity, and those that inherit the ones of the DAG. It covers
+// the steps of the DAG, its handlers, and the bodies of its foreach steps, but
+// no child DAG. A step with identity: false is not among them, nor is one
+// without the key that does not inherit, such as a harness.run or agent.run
+// step.
+func (d *DAG) IdentitySteps() []Step {
+	var steps []Step
+	d.walkSteps(func(step *Step) {
+		if len(d.IdentitiesOf(*step)) > 0 {
+			steps = append(steps, *step)
+		}
+	})
+	return steps
+}
+
 // SecretIdentities returns the identities that the DAG's secrets can be read
 // with: those of the DAG, and the connections that the secrets name, each
 // once.
@@ -74,4 +91,68 @@ func (d *DAG) identityConnections() []ConnectionRef {
 		}
 	}
 	return refs
+}
+
+// IdentityUse is an identity that a DAG names, and what gets its credentials.
+type IdentityUse struct {
+	Identity Identity
+	// OfDAG reports whether the DAG itself names the identity, rather than
+	// only steps or secrets of it.
+	OfDAG bool
+	// Steps are the names of the steps and handlers that get the identity,
+	// in the order they are written.
+	Steps []string
+	// Secrets are the names of the secrets that are read with the identity,
+	// for as far as the DAG tells: which secrets get a connection of the DAG
+	// depends on the connection's provider.
+	Secrets []string
+}
+
+// IdentityUses returns every identity that the DAG, a secret, a step, or a
+// handler names, each once and in this order.
+func (d *DAG) IdentityUses() []IdentityUse {
+	var uses []IdentityUse
+	use := func(identity Identity) *IdentityUse {
+		i := slices.IndexFunc(uses, func(use IdentityUse) bool { return reflect.DeepEqual(use.Identity, identity) })
+		if i < 0 {
+			i = len(uses)
+			uses = append(uses, IdentityUse{Identity: identity})
+		}
+		return &uses[i]
+	}
+	for _, identity := range d.Identities {
+		use(identity).OfDAG = true
+	}
+	for _, secret := range d.Secrets {
+		if identity, ok := d.identityOf(secret); ok {
+			u := use(identity)
+			u.Secrets = append(u.Secrets, secret.Name)
+		}
+	}
+	d.walkSteps(func(step *Step) {
+		for _, identity := range d.IdentitiesOf(*step) {
+			u := use(identity)
+			u.Steps = append(u.Steps, step.Name)
+		}
+	})
+	return uses
+}
+
+// identityOf returns the identity that secret names, or else the target that
+// the DAG has for the secret's provider.
+func (d *DAG) identityOf(secret secretref.Ref) (Identity, bool) {
+	switch secret.Identity {
+	case secretref.IdentityNone:
+		return Identity{}, false
+	case "":
+		i := slices.IndexFunc(d.Identities, func(own Identity) bool {
+			return own.Target != nil && string(own.Target.Provider) == secret.Provider
+		})
+		if i < 0 {
+			return Identity{}, false
+		}
+		return d.Identities[i], true
+	default:
+		return Identity{Connection: secret.Identity}, true
+	}
 }
