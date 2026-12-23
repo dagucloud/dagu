@@ -125,6 +125,22 @@ params:
 	assert.Equal(t, `environment="staging" TAG="latest" DRY_RUN="true"`, dag.DefaultParams)
 }
 
+func TestInlineParamDefs_StringDefaultInDecimalForm(t *testing.T) {
+	t.Parallel()
+
+	yaml := []byte(`
+name: decimal-default
+params:
+  - name: limit
+    type: string
+    default: 1500000.5
+`)
+
+	dag, err := LoadYAML(context.Background(), yaml)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"limit=1500000.5"}, dag.Params)
+}
+
 func TestInlineParamDefs_DescriptionOnlyDefaultsToString(t *testing.T) {
 	t.Parallel()
 

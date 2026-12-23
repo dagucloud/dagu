@@ -226,15 +226,7 @@ type pair struct {
 // slice. Each entry in the map must have a string key and a string value.
 func parseKeyValue(m map[string]any, pairs *[]pair) error {
 	for key, v := range m {
-		var val string
-		switch v := v.(type) {
-		case string:
-			val = v
-		default:
-			val = fmt.Sprintf("%v", v)
-		}
-
-		*pairs = append(*pairs, pair{key: key, val: val})
+		*pairs = append(*pairs, pair{key: key, val: cmnvalue.FormatScalar(v)})
 	}
 	return nil
 }
