@@ -85,3 +85,8 @@ jobs:
           for n in user mnt pid net ipc; do echo "$n: $(readlink /proc/$p/ns/$n) host $(readlink /proc/self/ns/$n)"; done
           sudo ls -l /proc/$p/root/ /proc/$p/root/dev
           kill -9 $(pgrep -x supervisor); sleep 1; pgrep -x fc && echo "VM outlived the supervisor" || echo "VM ended with the supervisor"
+      - name: In a container
+        run: |
+          sudo chmod 660 /dev/kvm
+          docker pull -q ghcr.io/dagucloud/dagu:latest
+          prototype/sandbox/docker.sh

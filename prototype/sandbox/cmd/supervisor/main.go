@@ -38,12 +38,22 @@ func main() {
 	flag.Var(&env, "env", "NAME=value")
 	vmm := flag.String("vmm", "", "command that starts the VM")
 	timeout := flag.Duration("timeout", time.Minute, "limit for the whole run")
+	model := flag.String("model", "", "URL of the model server; the key is in MODEL_KEY")
 	flag.Parse()
+	var models *gateway
+	if *model != "" {
+		g, err := newGateway(*model, os.Getenv("MODEL_KEY"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "supervisor:", err)
+			os.Exit(125)
+		}
+		models = g
+	}
 	time.AfterFunc(*timeout, func() {
 		fmt.Fprintln(os.Stderr, "supervisor: timeout")
 		os.Exit(124)
 	})
-	code, err := run(*sockets, *outDir, *vmm, allow, wire.Job{Argv: flag.Args(), Env: env, Dir: "/work", Out: copyOut}, copyIn)
+	code, err := run(*sockets, *outDir, *vmm, allow, models, wire.Job{Argv: flag.Args(), Env: env, Dir: "/work", Out: copyOut}, copyIn)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "supervisor:", err)
 		os.Exit(125)
@@ -51,7 +61,7 @@ func main() {
 	os.Exit(code)
 }
 
-func run(sockets, outDir, vmm string, allow list, job wire.Job, copyIn list) (int, error) {
+func run(sockets, outDir, vmm string, allow list, models *gateway, job wire.Job, copyIn list) (int, error) {
 	for _, path := range copyIn {
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -69,7 +79,7 @@ func run(sockets, outDir, vmm string, allow list, job wire.Job, copyIn list) (in
 		return 0, err
 	}
 	defer func() { _ = dials.Close() }()
-	go serveDials(dials, allow)
+	go serveDials(dials, allow, models)
 
 	start := time.Now()
 	cmd := exec.Command("/bin/sh", "-c", "exec "+vmm)
@@ -143,22 +153,27 @@ func keep(dir string, wanted []string, f wire.File) error {
 	return root.WriteFile(f.Path, f.Data, 0o600)
 }
 
-func serveDials(l net.Listener, allow list) {
+func serveDials(l net.Listener, allow list, models *gateway) {
 	for {
 		c, err := l.Accept()
 		if err != nil {
 			return
 		}
 		go func() {
-			defer func() { _ = c.Close() }()
-			if err := forward(c, allow); err != nil {
+			if err := forward(c, allow, models); err != nil {
 				fmt.Fprintln(os.Stderr, "[host] refused", err)
 			}
 		}()
 	}
 }
 
-func forward(c net.Conn, allow list) error {
+func forward(c net.Conn, allow list, models *gateway) error {
+	handedOver := false
+	defer func() {
+		if !handedOver {
+			_ = c.Close()
+		}
+	}()
 	// One line at most, read byte by byte, so nothing after it is lost.
 	line := make([]byte, 0, 512)
 	for b := make([]byte, 1); len(line) < 512; {
@@ -175,6 +190,14 @@ func forward(c net.Conn, allow list) error {
 		return err
 	}
 	target := net.JoinHostPort(d.Host, strconv.Itoa(int(d.Port)))
+	if models != nil && d.Host == modelHost && d.Port == 80 {
+		if _, err := c.Write([]byte{1}); err != nil {
+			return nil
+		}
+		handedOver = true
+		models.conns <- c
+		return nil
+	}
 	up, err := dial(d, target, allow)
 	if err != nil {
 		_, _ = c.Write([]byte{0})

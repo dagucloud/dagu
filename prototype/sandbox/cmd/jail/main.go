@@ -15,13 +15,19 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
 )
 
-const inside = "DAGU_JAIL_INSIDE"
+const (
+	inside = "DAGU_JAIL_INSIDE"
+	// bare starts Firecracker with no namespace and no root folder of its
+	// own, for a container, whose default seccomp filter refuses them.
+	bare = "DAGU_JAIL_BARE"
+)
 
 func main() {
 	if len(os.Args) < 3 {
@@ -34,9 +40,15 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
+	if os.Getenv(bare) != "" {
+		cmd := exec.Command(os.Args[2], "--no-api", "--config-file", filepath.Join(os.Args[1], "vm.json"))
+		cmd.Env = []string{}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+		watch(cmd)
+		return
+	}
 	cmd := exec.Command(self, os.Args[1:]...)
 	cmd.Env = []string{inside + "=1"}
-	cmd.Stderr = os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Cloneflags: unix.CLONE_NEWUSER | unix.CLONE_NEWNS | unix.CLONE_NEWPID |
 			unix.CLONE_NEWIPC | unix.CLONE_NEWUTS | unix.CLONE_NEWNET,
@@ -44,8 +56,16 @@ func main() {
 		GidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}},
 		Pdeathsig:   syscall.SIGKILL,
 	}
+	watch(cmd)
+}
+
+// watch runs the command until it ends or the supervisor does.
+func watch(cmd *exec.Cmd) {
+	// Pdeathsig follows the thread that starts the process.
+	runtime.LockOSThread()
+	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
-		fail(fmt.Errorf("new namespaces: %w", err))
+		fail(fmt.Errorf("start: %w", err))
 	}
 	go func() {
 		// The supervisor holds the other end, so the VM ends with it.
