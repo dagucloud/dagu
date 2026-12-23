@@ -145,6 +145,7 @@ func TestIdentitySetupRefusals(t *testing.T) {
 		"MissingDAG":            {"", awsSetup("--dag=nosuch"), "nosuch"},
 		"TestFile":              {"", awsSetup("--dag=daily.test.yaml"), "a test file is not a DAG"},
 		"OtherWorkspace":        {"", awsSetup("--dag=daily", "--workspace=dev"), "the DAG daily is of the workspace global"},
+		"TwoWorkspaces":         {"", awsSetup("--dag=two"), "name no single valid workspace"},
 		"OtherNamespace":        {"weather", awsSetup("--dag=../intraday/hourly", "--namespace=weather"), "belongs to namespace intraday"},
 		"LongGoogleSubject":     {"", append(google, "--dag="+longDir+"/daily"), "at most 127"},
 		"UnknownForm":           {"", awsSetup("--dag=daily", "--format=json"), "--format must be terraform, cli, or cloudformation"},
@@ -158,6 +159,7 @@ func TestIdentitySetupRefusals(t *testing.T) {
 			h.file(t, "daily.yaml")
 			h.file(t, longDir+"/daily.yaml")
 			h.file(t, "namespaces/intraday/hourly.yaml")
+			h.write(t, "two.yaml", "labels: [workspace=dev, workspace=ops]\n"+awsIdentityDAG)
 			stdout, _, err := h.setUpIdentity(t, tt.args...)
 			require.ErrorContains(t, err, tt.err)
 			assert.Empty(t, stdout)

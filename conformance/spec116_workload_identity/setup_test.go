@@ -4,6 +4,7 @@
 package spec116_workload_identity_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,14 +16,15 @@ import (
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 )
 
-// writeDAG writes a DAG with labels at rel in the server's DAG directory.
-func (s *issuerServer) writeDAG(t *testing.T, rel, labels string) {
+// writeDAG writes a DAG with labels, and with the fields that more adds, at rel
+// in the server's DAG directory.
+func (s *issuerServer) writeDAG(t *testing.T, rel, labels, more string) {
 	t.Helper()
 	home, ok := strings.CutPrefix(s.env[0], "DAGU_HOME=")
 	require.True(t, ok)
 	path := filepath.Join(home, "dags", rel)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
-	require.NoError(t, os.WriteFile(path, []byte("labels: ["+labels+"]\nsteps:\n  - run: echo ok\n"), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte("labels: ["+labels+"]\n"+more+"steps:\n  - run: echo ok\n"), 0o600))
 }
 
 // Spec 116 "Setup": the setup needs no server, pins no issuer, and names the
@@ -31,8 +33,8 @@ func TestSetup(t *testing.T) {
 	t.Parallel()
 	s, v, dir := newIssuerServer(t), newVault(t), t.TempDir()
 	s.env = append(s.env, "DAGU_IDENTITY_ISSUER="+staticIssuer)
-	s.writeDAG(t, "etl/daily.yaml", "workspace=ops")
-	s.writeDAG(t, "weekly.yml", "workspace=ops")
+	s.writeDAG(t, "etl/daily.yaml", "workspace=ops", "")
+	s.writeDAG(t, "weekly.yml", "workspace=ops", "")
 	target := []string{"vault", "--address", v.url, "--ca-cert", v.caCert, "--role", "etl", "--audience", "vault"}
 	setUp := func(args ...string) *harness.Result {
 		result := s.identity(append(append([]string{"setup"}, target...), args...)...)
@@ -63,13 +65,50 @@ func TestSetup(t *testing.T) {
 	refused.ExpectStderrContains("--dag is required")
 }
 
+// Spec 116 "Setup": a Vault that trusts the issuer and the sub of a DAG's setup
+// lets a run of that DAG read its secret, and no run of another DAG.
+func TestSetupMatchesRun(t *testing.T) {
+	t.Parallel()
+	s, v := newIssuerServer(t), newVault(t)
+	s.env = append(s.env, "DAGU_IDENTITY_ISSUER="+staticIssuer)
+	secret := fmt.Sprintf(`
+identity:
+  vault: {address: %q, role: etl, audience: vault, ca_cert: %q}
+secrets:
+  - {name: DB_PASSWORD, provider: vault, key: kv/data/db/password}
+`, v.url, v.caCert)
+	s.writeDAG(t, "etl/daily.yaml", "workspace=ops", secret)
+	s.writeDAG(t, "weekly.yml", "", secret)
+	dags := []string{"etl/daily", "weekly.yml"}
+
+	for _, trusted := range dags {
+		printed := s.identity("setup", "vault", "--address", v.url, "--ca-cert", v.caCert, "--role", "etl", "--audience", "vault", "--dag", trusted)
+		printed.ExpectExitCode(0)
+		subject := subjectIn(t, printed.Stderr())
+		v.accept(subject)
+		for _, dag := range dags {
+			result := s.runner.RunWithEnv(s.env, "start", dag)
+			tokens, _ := v.received()
+			require.Len(t, tokens, 1, result.Stderr())
+			if dag != trusted {
+				result.ExpectNonZeroExitCode()
+				continue
+			}
+			result.ExpectExitCode(0)
+			claims := claimsOf(tokens[0])
+			assert.Equal(t, subject, claims["sub"])
+			printed.ExpectStderrContains(claims["iss"].(string))
+		}
+	}
+}
+
 // Spec 116 "Setup": --connection takes the target from an identity connection
 // of the DAG's workspace, and an oidc one has no setup.
 func TestSetupConnection(t *testing.T) {
 	t.Parallel()
 	s := newIssuerServer(t)
 	s.env = append(s.env, "DAGU_IDENTITY_ISSUER="+staticIssuer)
-	s.writeDAG(t, "daily.yaml", "")
+	s.writeDAG(t, "daily.yaml", "", "")
 	s.start(t)
 	add := func(args ...string) {
 		s.runner.RunWithEnv(s.env, append([]string{"connection", "add"}, args...)...).ExpectExitCode(0)
