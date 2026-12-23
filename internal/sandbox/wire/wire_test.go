@@ -1,0 +1,167 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package wire_test
+
+import (
+	"bytes"
+	"encoding/binary"
+	"io"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+)
+
+func TestMessagesRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	fromHost := []wire.Message{
+		wire.Start{
+			Args: []string{"sh", "-c", "echo hi"}, Env: []string{"PATH=/bin"}, Dir: "/work",
+			Shares:   []wire.Share{{Name: "1", Path: "/work"}},
+			Exclude:  []string{"node_modules"},
+			Terminal: &wire.TerminalSize{Rows: 24, Cols: 80},
+		},
+		wire.Stdin("input"),
+		wire.CloseStdin{},
+		wire.Signal{Number: 15},
+		wire.Resize{Rows: 40, Cols: 120},
+		wire.Answer{},
+		wire.Answer{Err: wire.ErrUnreachable},
+		wire.Answer{Err: sandbox.ErrPrivateAddress},
+	}
+	fromInit := []wire.Message{
+		wire.Started{},
+		wire.StartFailed{Reason: `"bash" is not in the PATH of the command`},
+		wire.Stdout("out"),
+		wire.Stderr("err"),
+		wire.StdinCredit{Bytes: 4096},
+		wire.Refused{Host: "example.com", Port: 443, Reason: sandbox.ErrNotListed},
+		wire.Exit{Code: 3},
+		wire.Exit{Signal: 9},
+		wire.Dial{Host: "2001:db8::1", Port: 8443},
+	}
+	for _, tc := range []struct {
+		messages []wire.Message
+		reader   func(io.Reader) *wire.Reader
+	}{
+		{fromHost, wire.NewInitReader},
+		{fromInit, wire.NewHostReader},
+	} {
+		var stream bytes.Buffer
+		w := wire.NewWriter(&stream)
+		for _, m := range tc.messages {
+			require.NoError(t, w.Write(m), "%T", m)
+		}
+		r := tc.reader(&stream)
+		for _, want := range tc.messages {
+			got, err := r.Read()
+			require.NoError(t, err, "%T", want)
+			assert.Equal(t, want, got)
+		}
+		_, err := r.Read()
+		assert.ErrorIs(t, err, io.EOF)
+	}
+}
+
+// typeOf returns the type byte of the frame of m.
+func typeOf(t *testing.T, m wire.Message) byte {
+	t.Helper()
+	var stream bytes.Buffer
+	require.NoError(t, wire.NewWriter(&stream).Write(m))
+	return stream.Bytes()[0]
+}
+
+func frame(typ byte, payload []byte) []byte {
+	return append(binary.BigEndian.AppendUint32([]byte{typ}, uint32(len(payload))), payload...)
+}
+
+func TestHostReaderRefuses(t *testing.T) {
+	t.Parallel()
+
+	refused := typeOf(t, wire.Refused{Host: "example.com", Port: 443, Reason: sandbox.ErrDenied})
+	exit := typeOf(t, wire.Exit{})
+	for name, stream := range map[string][]byte{
+		"a message that the host sends": frame(typeOf(t, wire.Start{Args: []string{"true"}}), []byte(`{"args":["true"]}`)),
+		"an unknown type":               frame(200, nil),
+		"output over the limit":         frame(typeOf(t, wire.Stdout("x")), make([]byte, wire.MaxData+1)),
+		"a payload where none belongs":  frame(typeOf(t, wire.Started{}), []byte{1}),
+		"an unknown reason":             frame(refused, []byte{1, 187, 'a', 99}),
+		"no reason for a refusal":       frame(refused, []byte{1, 187, 'a', 1}),
+		"a host that is not printable":  frame(refused, []byte{1, 187, 'a', '\n', 3}),
+		"a signal outside Linux":        frame(exit, []byte{0, 65}),
+		"a code beside a signal":        frame(exit, []byte{1, 9}),
+		"a reason that is not UTF-8":    frame(typeOf(t, wire.StartFailed{}), []byte{0xff}),
+		"a credit over the window":      frame(typeOf(t, wire.StdinCredit{Bytes: 1}), binary.BigEndian.AppendUint32(nil, wire.StdinWindow+1)),
+	} {
+		_, err := wire.NewHostReader(bytes.NewReader(stream)).Read()
+		assert.ErrorIs(t, err, wire.ErrProtocol, name)
+	}
+
+	_, err := wire.NewHostReader(bytes.NewReader(frame(exit, []byte{0, 0})[:6])).Read()
+	assert.ErrorIs(t, err, io.ErrUnexpectedEOF, "a payload that the stream lacks")
+}
+
+func TestReaderLeavesTheRestOfTheStream(t *testing.T) {
+	t.Parallel()
+
+	// After Answer, the bytes of the connection follow in the same stream.
+	var stream bytes.Buffer
+	require.NoError(t, wire.NewWriter(&stream).Write(wire.Answer{}))
+	stream.WriteString("HTTP/1.1 200 OK")
+	_, err := wire.NewInitReader(&stream).Read()
+	require.NoError(t, err)
+	assert.Equal(t, "HTTP/1.1 200 OK", stream.String())
+}
+
+func TestStartFailedEscapes(t *testing.T) {
+	t.Parallel()
+
+	var stream bytes.Buffer
+	require.NoError(t, wire.NewWriter(&stream).Write(wire.StartFailed{Reason: "no\nsuch\x00 file \xff" + strings.Repeat("é", 1000)}))
+	m, err := wire.NewHostReader(&stream).Read()
+	require.NoError(t, err)
+	reason := m.(wire.StartFailed).Reason
+	assert.True(t, strings.HasPrefix(reason, `no\nsuch\x00 file �é`), reason)
+	assert.LessOrEqual(t, len(reason), 1<<10)
+}
+
+func TestWriterRefuses(t *testing.T) {
+	t.Parallel()
+
+	w := wire.NewWriter(io.Discard)
+	for _, m := range []wire.Message{
+		wire.Stdout(make([]byte, wire.MaxData+1)),
+		wire.Signal{Number: 0},
+		wire.Exit{Code: 256},
+		wire.Refused{Host: "example.com", Port: 443, Reason: wire.ErrUnreachable},
+		wire.Dial{Host: strings.Repeat("a", 254), Port: 443},
+		wire.Start{Args: []string{"true"}, Env: []string{strings.Repeat("x", 4<<20)}},
+	} {
+		assert.Error(t, w.Write(m), "%T", m)
+	}
+}
+
+func TestHello(t *testing.T) {
+	t.Parallel()
+
+	var stream bytes.Buffer
+	require.NoError(t, wire.WriteHello(&stream, wire.KindNetwork))
+	kind, err := wire.ReadHello(&stream)
+	require.NoError(t, err)
+	assert.Equal(t, wire.KindNetwork, kind)
+
+	require.NoError(t, wire.WriteHello(&stream, wire.KindSession))
+	other := stream.Bytes()
+	binary.BigEndian.PutUint16(other[4:], wire.Version+1)
+	_, err = wire.ReadHello(&stream)
+	assert.ErrorIs(t, err, wire.ErrVersion)
+
+	_, err = wire.ReadHello(strings.NewReader("GET / HTTP/1.1\r\n"))
+	assert.ErrorIs(t, err, wire.ErrProtocol)
+}
