@@ -25,7 +25,8 @@ import (
 
 // A hostile image or registry cannot make a pull take more than its bounds:
 // the store's size limit in downloads, uncompressed layers, and the image it
-// stores, and fixed bounds on what the pull reads into memory.
+// stores, and fixed bounds on what the pull reads into memory and on the
+// message of its error.
 func TestLimits(t *testing.T) {
 	const limit = 1 << 20
 	many := make([]entry, 400)
@@ -82,6 +83,12 @@ func TestLimits(t *testing.T) {
 			name:  "sparse file",
 			image: testImage{layers: []testLayer{{raw: sparseLayer("huge", math.MaxInt64)}}},
 			err:   fmt.Sprintf("the image takes more than %d bytes", limit),
+		},
+		{
+			// The error quotes the name, which tar allows to be about 1 MiB.
+			name:  "error",
+			image: testImage{layers: []testLayer{layerOf(file(strings.Repeat("n", 512<<10), ""))}},
+			err:   "the path is longer than 4096 bytes",
 		},
 		{
 			name:  "manifest",
@@ -150,6 +157,7 @@ func TestLimits(t *testing.T) {
 			s, dir := openStore(t, limit)
 			_, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
 			require.ErrorContains(t, err, tt.err)
+			assert.LessOrEqual(t, len(err.Error()), maxMessage)
 			assert.Zero(t, storedBytes(t, dir))
 		})
 	}

@@ -170,10 +170,32 @@ func (s *Store) Get(ctx context.Context, ref string, opts PullOptions) (Image, e
 	}
 	img, err = s.pull(ctx, named, opts)
 	if err != nil {
-		return Image{}, fmt.Errorf("pull %s: %w", named, err)
+		return Image{}, pullError{fmt.Errorf("pull %s: %w", named, err)}
 	}
 	return img, nil
 }
+
+// maxMessage bounds the message of an error of a pull. The message can quote
+// names, types, and URLs that an image or a registry chose, which can take
+// megabytes. A path of an image fits whole.
+const maxMessage = 8 << 10
+
+// pullError is an error of a pull whose message keeps its start and its end
+// within maxMessage bytes.
+type pullError struct{ err error }
+
+func (e pullError) Error() string {
+	msg := e.err.Error()
+	if len(msg) <= maxMessage {
+		return msg
+	}
+	const gap = " ... "
+	keep := (maxMessage - len(gap)) / 2
+	// A cut can split a character, whose rest is dropped.
+	return strings.ToValidUTF8(msg[:keep], "") + gap + strings.ToValidUTF8(msg[len(msg)-keep:], "")
+}
+
+func (e pullError) Unwrap() error { return e.err }
 
 // find returns the stored image of named: the image of its digest, or the
 // one that it named last.
