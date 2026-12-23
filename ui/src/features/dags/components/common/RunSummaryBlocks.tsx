@@ -10,6 +10,7 @@ import {
   humanizeIdentifier,
   runtimeConditionLabel,
   RuntimeCondition,
+  workerWait,
 } from '@/features/dag-runs/components/common/runtimeConditions';
 import { I18nProps } from '@/i18n/I18nProps';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -191,17 +192,23 @@ export function RunProgress({
 /** The message of a run that runs, waits, is queued, aborted or rejected. */
 export function RunStatusMessage({
   status,
+  conditions,
 }: {
   status: Status;
+  conditions?: RuntimeCondition[];
 }): React.JSX.Element | null {
   const config = EXECUTION_STATUS_CONFIG.find((c) => c.status === status);
   if (!config) return null;
   const Icon = config.icon;
+  const message =
+    status === Status.Waiting && workerWait({ status, conditions })
+      ? 'Waiting for a worker'
+      : config.message;
   return (
     <div className="flex items-center gap-1 text-xs text-muted-foreground">
       <Icon className={`h-3 w-3 ${config.iconClass}`} />
       <span>
-        <I18nText text={config.message} />
+        <I18nText text={message} />
       </span>
     </div>
   );

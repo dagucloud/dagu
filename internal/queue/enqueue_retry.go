@@ -91,6 +91,8 @@ type EnqueueRetryOptions struct {
 	// the run. User retries wait briefly; automatic retries defer immediately.
 	// Nil skips the check.
 	Processes RunProcesses
+	// Conditions tell from the start what the queued DAG-run waits for.
+	Conditions []ir.DAGRunCondition
 }
 
 // Settle waits until the attempt that recorded a waiting status has
@@ -356,7 +358,7 @@ func prepareRetry(
 			now := time.Now()
 			latest.Status = ir.Queued
 			latest.QueuedAt = nextRetryQueuedAt(latest.QueuedAt, now)
-			latest.Conditions = nil
+			latest.Conditions = opts.Conditions
 			if latest.Incomplete {
 				latest.Incomplete = false
 				latest.Error = ""

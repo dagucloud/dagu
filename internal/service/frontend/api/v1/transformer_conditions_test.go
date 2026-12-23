@@ -6,6 +6,7 @@ package api_test
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 
@@ -80,6 +81,25 @@ func TestToDAGRunDetailsIncludesConditions(t *testing.T) {
 	assert.Equal(t, "WorkerHeartbeatMissing", conditions[0]["reason"])
 	assert.Equal(t, "Worker state is still being checked.", conditions[0]["message"])
 	assert.Equal(t, "2026-05-19T01:02:03Z", conditions[0]["checkedAt"])
+}
+
+// The details of a run whose resume waits for a worker name its labels.
+func TestToDAGRunDetailsOfWorkerWait(t *testing.T) {
+	t.Parallel()
+	checkedAt := time.Date(2026, 5, 19, 1, 2, 3, 0, time.UTC)
+	status := ir.DAGRunStatus{
+		Name:       "waiting-dag",
+		DAGRunID:   "run-1",
+		Status:     ir.Waiting,
+		Conditions: ir.WithWorkerSelector(ir.NoMatchingWorkerConditions(checkedAt), map[string]string{"gpu": "true"}),
+	}
+
+	conditions := frontendapi.ToDAGRunDetails(status).Conditions
+	require.NotNil(t, conditions)
+	require.Len(t, *conditions, 2)
+	assert.Nil(t, (*conditions)[0].WorkerSelector)
+	assert.Equal(t, "WorkerReady", (*conditions)[1].Type)
+	assert.Equal(t, &map[string]string{"gpu": "true"}, (*conditions)[1].WorkerSelector)
 }
 
 func TestToDAGRunSummarySkipsOnlyConditionsWithInvalidCheckedAt(t *testing.T) {

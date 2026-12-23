@@ -6,6 +6,10 @@ import { useState } from 'react';
 import { components, Stream } from '@/api/v1/schema';
 import { InlineLoadError } from '@/components/PageStates';
 import { Markdown } from '@/components/ui/markdown';
+import {
+  formatWorkerSelector,
+  workerWait,
+} from '@/features/dag-runs/components/common/runtimeConditions';
 import { useClock } from '@/hooks/useClock';
 import { useI18n } from '@/i18n/I18nProvider';
 import { InlineLogViewer, useLiveStdout } from '../common/InlineLogViewer';
@@ -34,6 +38,13 @@ export function ChatTurnProgress({
   const seconds = useClock(1000, (now) =>
     Number.isNaN(started) ? 0 : Math.max(0, Math.floor((now - started) / 1000))
   );
+  const wait = running ? undefined : workerWait(dagRun);
+  const selector = formatWorkerSelector(wait?.workerSelector);
+  let state = ts('Working on the reply');
+  if (wait)
+    state = selector
+      ? ts('Message saved. Waits for a worker with {selector}', { selector })
+      : ts('Message saved. Waits for a worker');
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2.5 text-sm">
@@ -42,7 +53,7 @@ export function ChatTurnProgress({
           className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-primary motion-reduce:animate-none"
         />
         <span role="status" className="font-semibold">
-          {ts('Working on the reply')}
+          {state}
         </span>
         {seconds > 0 && (
           <span className="text-xs tabular-nums text-muted-foreground">

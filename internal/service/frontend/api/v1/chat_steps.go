@@ -14,6 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/pathresume"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 )
 
@@ -24,7 +25,7 @@ func (a *API) SendDAGRunStepMessage(ctx context.Context, request api.SendDAGRunS
 	if err != nil {
 		return nil, err
 	}
-	return api.SendDAGRunStepMessage200JSONResponse{DagRunId: request.DagRunId, StepName: request.StepName, Resumed: result.Resumed}, nil
+	return api.SendDAGRunStepMessage200JSONResponse(chatStepActionResponse(request.DagRunId, request.StepName, result)), nil
 }
 
 // SendSubDAGRunStepMessage sends a person's message to a waiting chat step
@@ -39,7 +40,7 @@ func (a *API) SendSubDAGRunStepMessage(ctx context.Context, request api.SendSubD
 	if err != nil {
 		return nil, err
 	}
-	return api.SendSubDAGRunStepMessage200JSONResponse{DagRunId: request.SubDAGRunId, StepName: request.StepName, Resumed: result.Resumed}, nil
+	return api.SendSubDAGRunStepMessage200JSONResponse(chatStepActionResponse(request.SubDAGRunId, request.StepName, result)), nil
 }
 
 // EndDAGRunStepChat ends the chat of a waiting chat step.
@@ -49,7 +50,7 @@ func (a *API) EndDAGRunStepChat(ctx context.Context, request api.EndDAGRunStepCh
 	if err != nil {
 		return nil, err
 	}
-	return api.EndDAGRunStepChat200JSONResponse{DagRunId: request.DagRunId, StepName: request.StepName, Resumed: result.Resumed}, nil
+	return api.EndDAGRunStepChat200JSONResponse(chatStepActionResponse(request.DagRunId, request.StepName, result)), nil
 }
 
 // EndSubDAGRunStepChat ends the chat of a waiting chat step of a sub
@@ -64,7 +65,13 @@ func (a *API) EndSubDAGRunStepChat(ctx context.Context, request api.EndSubDAGRun
 	if err != nil {
 		return nil, err
 	}
-	return api.EndSubDAGRunStepChat200JSONResponse{DagRunId: request.SubDAGRunId, StepName: request.StepName, Resumed: result.Resumed}, nil
+	return api.EndSubDAGRunStepChat200JSONResponse(chatStepActionResponse(request.SubDAGRunId, request.StepName, result)), nil
+}
+
+func chatStepActionResponse(dagRunID, stepName string, result chatstep.Result) api.ChatStepActionResponse {
+	return api.ChatStepActionResponse{
+		DagRunId: dagRunID, StepName: stepName, Resumed: result.Resumed, WorkerWait: toDAGRunCondition(result.WorkerWait),
+	}
 }
 
 func (a *API) sendChatMessage(ctx context.Context, target chatstep.Target, body *api.SendStepMessageRequest) (chatstep.Result, error) {
@@ -121,13 +128,16 @@ func (r apiChatResumer) ResumeSubRun(ctx context.Context, root, storageRoot ir.D
 
 // chatActionError maps an error of a chat action to its response: 404 for a
 // missing run or step, 409 for a run or step that does not wait for the
-// action, 503 for a resume that no scheduler would take, and 400 for an action
-// that the step refuses. Other errors, such as a refused permission, pass
-// through.
+// action and for a missing worker that the run cannot wait for, 503 for a
+// resume that no scheduler would take, and 400 for an action that the step
+// refuses. Other errors, such as a refused permission, pass through.
 func chatActionError(err error) error {
+	wait, waits := errors.AsType[*pathresume.WorkerWait](err)
 	switch {
 	case err == nil:
 		return nil
+	case waits:
+		return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "Nothing was saved: " + wait.Error()}
 	case errors.Is(err, chatstep.ErrRunNotFound), errors.Is(err, chatstep.ErrStepNotFound):
 		return &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: err.Error()}
 	case errors.Is(err, queue.ErrRetryStaleLatest):
