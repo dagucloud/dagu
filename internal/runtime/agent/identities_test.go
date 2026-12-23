@@ -20,7 +20,6 @@ import (
 
 // identityAdmission answers Admit with err and records what it was asked.
 type identityAdmission struct {
-	identity.Source
 	err error
 
 	mu       sync.Mutex
@@ -32,6 +31,10 @@ func (a *identityAdmission) Admit(_ context.Context, attemptID string) error {
 	defer a.mu.Unlock()
 	a.attempts = append(a.attempts, attemptID)
 	return a.err
+}
+
+func (*identityAdmission) Token(context.Context, identity.TokenRequest) (*identity.Token, error) {
+	return &identity.Token{Value: identityToken, Target: ir.IdentityTarget{Provider: ir.IdentityProviderOIDC}}, nil
 }
 
 func setupIdentities(t *testing.T) test.Helper {
@@ -85,16 +88,19 @@ steps:
 }
 
 // A run without an identity asks nothing, and neither does a workflow test
-// case, which gets no token to act as the DAG with.
+// case, which gets no token to act as the DAG with. A step of the test that
+// needs one does not run without it.
 func TestAgent_NoIdentityAdmission(t *testing.T) {
 	t.Parallel()
 
 	for name, tt := range map[string]struct {
 		identity string
 		options  agent.Options
+		want     string
 	}{
 		"NoIdentity": {},
-		"TestCase":   {"    identity: {oidc: inventory}\n", agent.Options{TestSideEffects: &agent.TestSideEffects{HasRealSteps: true}}},
+		"TestCase": {"    identity: {oidc: inventory}\n", agent.Options{TestSideEffects: &agent.TestSideEffects{HasRealSteps: true}},
+			"no signer is configured"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -102,7 +108,12 @@ func TestAgent_NoIdentityAdmission(t *testing.T) {
 			dag := th.DAG(t, "steps:\n  - run: echo started\n"+tt.identity)
 			admission := &identityAdmission{err: errors.New("refused")}
 			tt.options.IdentitySource = admission
-			dag.Agent(test.WithAgentOptions(tt.options)).RunSuccess(t)
+			dagAgent := dag.Agent(test.WithAgentOptions(tt.options))
+			if tt.want == "" {
+				dagAgent.RunSuccess(t)
+			} else {
+				require.ErrorContains(t, dagAgent.Run(dagAgent.Context), tt.want)
+			}
 			require.Empty(t, admission.attempts)
 		})
 	}

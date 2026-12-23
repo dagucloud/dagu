@@ -24,12 +24,12 @@ Implemented so far, with the switch on:
   No run sends the keys yet.
 - [CLI](#cli) and [Identity API](#identity-api).
 - [Identity Connections](#identity-connections).
-- [Files and Variables](#files-and-variables) and
-  [Step Attempts](#step-attempts). A step with an identity fails before its
-  command until runs get a signer of tokens.
 - [Testing an Identity](#testing-an-identity).
-- [Runs](#runs) and [Secrets](#secrets), for a run on the server's host. A run
-  on a worker gets no tokens yet, so a secret with an identity fails there.
+- [Runs](#runs), [Secrets](#secrets),
+  [Files and Variables](#files-and-variables), and
+  [Step Attempts](#step-attempts), for a run on the server's host. A run on a
+  worker gets no tokens yet, so a step or a secret with an identity fails
+  there.
 
 ## Scope
 
