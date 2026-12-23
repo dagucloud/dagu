@@ -3086,6 +3086,8 @@ func TestIsSelectQuery(t *testing.T) {
 		{"UPDATE users SET note = 'now RETURNING home'", sqlite, false},
 		{"DELETE FROM users -- no RETURNING here", postgres, false},
 		{"UPDATE users SET returning_at = 1", sqlite, false},
+		{"UPDATE users SET returning$flag = 1", sqlite, false},
+		{"UPDATE users SET returningé = 1", sqlite, false},
 		{"WITH cte AS (SELECT 1) SELECT * FROM cte", sqlite, true},
 		{"  WITH RECURSIVE cte AS (SELECT 1) SELECT * FROM cte", sqlite, true},
 		{"-- list numbers\nSELECT 1", sqlite, true},

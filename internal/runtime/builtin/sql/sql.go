@@ -711,7 +711,7 @@ func hasReturning(query string, syntax sqlSyntax) bool {
 			return i + 1
 		}
 		end := i + 1
-		for end < len(query) && isParamPart(query[end]) {
+		for end < len(query) && followsIdentChar(query, end+1) {
 			end++
 		}
 		if !followsIdentChar(query, i) && strings.EqualFold(query[i:end], "RETURNING") {
