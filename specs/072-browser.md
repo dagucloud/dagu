@@ -213,7 +213,7 @@ progress is written to stderr.
 `with.browser` accepts `headless` (default `true`), `executable` (otherwise
 `CHROME_PATH` or an installed Chrome), `viewport` `{width, height}`, `proxy`
 (unauthenticated), `allowed_domains`, `screenshots`, `profile`, `share`,
-and `client_certificates`.
+`share_scope`, and `client_certificates`.
 
 Each execution of a step drives a browser of its own, unless the step shares
 one (see Shared browsers). The items of a `foreach` whose body runs the step
@@ -671,6 +671,37 @@ by a new one. Each step keeps its own `allowed_domains`, `on_confirm`,
 The steps sharing a browser give the same `headless`, `executable`,
 `viewport`, `proxy`, `profile`, `client_certificates`, and `write_gate`; a
 step that gives others fails and names the step that started the browser.
+
+`browser.share_scope` says who shares the browser: `run`, the default, is
+every step of the run, and `lane` the steps of one lane of a `foreach`. A
+`foreach` step runs at most `max_concurrent` items at a time, one in each
+lane, and a lane runs its items one after another. Under `lane`, the items
+that run at the same time each have a browser, and the browser stays open
+for the lane's next item, on the page the item before left. So one number,
+`max_concurrent`, sets how many browsers work through the items:
+
+```yaml
+- id: enter
+  foreach:
+    items: ${steps.list.outputs.orders}
+    max_concurrent: 16
+    steps:
+      - id: add
+        action: browser.run
+        with:
+          url: https://orders.example.com
+          do:
+            - act: Add the order
+          browser: {share: desk, share_scope: lane}
+```
+
+Lanes are numbered within their `foreach`, so a later `foreach` of the run
+that gives the same name continues in the same browsers. In a nested
+`foreach`, a lane is one of the inner step's within one of the outer's.
+Outside a `foreach`, `lane` means the run. When `browser.max_open` is lower
+than `max_concurrent`, a `foreach` whose body gives `lane` runs only that
+many items at a time and says so. `lane` needs `share` and refuses
+`profile`, which one browser at a time can have open.
 
 The browser closes when the run ends, including a run that waits for a
 person between the steps, and with it the profile it holds. While it is

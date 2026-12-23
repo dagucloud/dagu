@@ -252,6 +252,25 @@ func TestSharedBrowserWaitsForAnAnswer(t *testing.T) {
 	assert.False(t, run.engine.closed)
 }
 
+// Under share_scope: lane, the items of a foreach that run at the same time
+// each have a browser, which the next item of the lane uses again.
+func TestSharedBrowserPerLane(t *testing.T) {
+	t.Parallel()
+
+	run, closeBrowsers := shareRun(t)
+	step := `{"url": "https://shop.example.com/orders", "browser": {"share": "shop", "share_scope": "lane"}, "do": [{"act": "Add the order"}]}`
+	for _, lane := range []string{"1", "2", "1", "2"} {
+		run.foreachLane = lane
+		require.NoError(t, run.executeStep("add", step, nil).err)
+	}
+	assert.Len(t, run.launcher.launches, 2, "each lane starts one browser")
+	assert.Len(t, run.launcher.reattaches, 2, "and uses it for its next item")
+	assert.Len(t, run.records(), 2)
+
+	require.NoError(t, closeBrowsers())
+	assert.Empty(t, run.records(), "the run's end closes both")
+}
+
 // Steps sharing a browser take turns: one waits while another uses it.
 func TestSharedBrowserTakesTurns(t *testing.T) {
 	t.Parallel()

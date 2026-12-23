@@ -17,6 +17,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/browserhost"
 	cmnconfig "github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
 )
 
@@ -70,6 +72,9 @@ type parkedBrowser struct {
 	store  *browserhost.Store
 	lease  *profileLease
 }
+
+// shareScopeRun shares a browser among all the steps of a run.
+const shareScopeRun = "run"
 
 type sharedBrowsersKey struct{}
 
@@ -267,6 +272,10 @@ func (r *run) takeShared(ctx context.Context) error {
 	name := r.cfg.Browser.Share
 	if name == "" {
 		return nil
+	}
+	if lane := runtime.GetEnv(ctx).ForeachLane; lane != "" && r.cfg.Browser.ShareScope == ir.BrowserShareScopeLane {
+		// No name a step gives holds a space, so this is none of them.
+		name += " lane " + lane
 	}
 	shared := sharedBrowsersFrom(ctx)
 	if shared == nil {
