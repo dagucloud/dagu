@@ -13,12 +13,15 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cloudconn"
 	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
 )
 
 // IdentityServer returns what the issuer and the subjects of the server's
@@ -85,7 +88,29 @@ func (s *ServerStores) identitySigner(namespaceName, dagsDir string, runs *persi
 			}
 			return attempt.ReadDAG(ctx)
 		},
+		UploadKeys: s.uploadKeysForRun,
 	}
+}
+
+// uploadKeysForRun is Uploader.UploadForRun in the process of a run, which
+// opens the audit log itself.
+func (s *ServerStores) uploadKeysForRun(ctx context.Context) {
+	var entries audit.Store
+	if s.cfg.Server.Audit.Enabled {
+		secrets := NewSecretStore(ctx, s.cfg, s.backend.Collection(persis.CollectionSecrets))
+		log, err := s.AuditStore(0, fileaudit.WithMasker(audit.NewMasker(secrets)))
+		if err != nil {
+			logger.Warn(ctx, "Failed to open the audit log", tag.Error(err))
+		} else {
+			entries = log
+		}
+	}
+	uploader, err := s.IdentityUploader(ctx, entries)
+	if err != nil {
+		logger.Warn(ctx, "Dagu Cloud was not sent the server's identity keys", tag.Error(err))
+		return
+	}
+	uploader.UploadForRun(ctx)
 }
 
 // IdentityProber returns what tests an identity with the tokens of

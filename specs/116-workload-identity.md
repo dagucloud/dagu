@@ -21,7 +21,6 @@ Implemented so far, with the switch on:
 - [Naming an Identity](#naming-an-identity).
 - [Issuer](#issuer), its [documents](#documents), and
   [Key Rotation](#key-rotation), with the upload to [Dagu Cloud](#dagu-cloud).
-  No run sends the keys yet.
 - [CLI](#cli) and [Identity API](#identity-api).
 - [Identity Connections](#identity-connections).
 - [Testing an Identity](#testing-an-identity).
@@ -338,7 +337,8 @@ its error names the connection, the setting, or the limit, when:
 - the DAG or its namespace gets no token for a character in it
 - the subject for a `gcp` identity is over 127 bytes
 
-This check mints no token and pins no issuer.
+This check mints no token and pins no issuer. After it, the run
+[sends the keys to Dagu Cloud](#dagu-cloud) when that is its issuer.
 
 A [workflow test](101-workflow-tests.md) mints no token: it would act as the
 DAG.

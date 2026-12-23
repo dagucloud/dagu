@@ -100,6 +100,19 @@ func TestIdentityTestVault(t *testing.T) {
 // Cloud itself. Without a license, what it tried is left for the server.
 func TestIdentityTestSendsKeys(t *testing.T) {
 	t.Parallel()
+	h, stores, issuer := newCloudIdentityHome(t)
+	stdout, _, err := h.runDagu(t, []*cobra.Command{Identity()}, "identity", "test", "oidc", "--audience=https://api.example")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, issuer)
+	uploader, err := stores.IdentityUploader(t.Context(), nil)
+	require.NoError(t, err)
+	assert.Equal(t, cloudconn.ErrNotConnected.Error(), uploader.Status(t.Context()).Error)
+}
+
+// newCloudIdentityHome returns a home whose server is pinned to its issuer at
+// Dagu Cloud without being connected, with its stores and the issuer.
+func newCloudIdentityHome(t *testing.T) (namespacesHome, *file.ServerStores, string) {
+	t.Helper()
 	h := newNamespacesHome(t, false)
 	content, err := os.ReadFile(h.config)
 	require.NoError(t, err)
@@ -111,13 +124,7 @@ func TestIdentityTestSendsKeys(t *testing.T) {
 	require.NoError(t, err)
 	_, err = stores.IdentityKeyStore().PinIssuer(t.Context(), issuer)
 	require.NoError(t, err)
-
-	stdout, _, err := h.runDagu(t, []*cobra.Command{Identity()}, "identity", "test", "oidc", "--audience=https://api.example")
-	require.NoError(t, err)
-	assert.Contains(t, stdout, issuer)
-	uploader, err := stores.IdentityUploader(t.Context(), nil)
-	require.NoError(t, err)
-	assert.Equal(t, cloudconn.ErrNotConnected.Error(), uploader.Status(t.Context()).Error)
+	return h, stores, issuer
 }
 
 func TestIdentityTestNamespace(t *testing.T) {
