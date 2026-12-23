@@ -87,7 +87,7 @@ type Config struct {
 	Store       Store
 	Runs        Runs
 	// HTTPClient reaches Dagu Cloud; nil means a client with a 30-second
-	// timeout.
+	// timeout that follows no redirect.
 	HTTPClient *http.Client
 	Hello      cloudrelay.Hello
 	// MaxPayloadSize bounds a body that starts a run, as for local webhook
@@ -134,7 +134,7 @@ type Service struct {
 // New creates a Service.
 func New(cfg Config) *Service {
 	if cfg.HTTPClient == nil {
-		cfg.HTTPClient = &http.Client{Timeout: requestTimeout}
+		cfg.HTTPClient = license.NewHTTPClient(requestTimeout)
 	}
 	return &Service{cfg: cfg, timing: defaultTiming}
 }

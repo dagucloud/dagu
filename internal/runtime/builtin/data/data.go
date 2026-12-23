@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/datapath"
@@ -203,7 +204,9 @@ func parseValue(cfg config, value any) (any, error) {
 	case formatJSON:
 		return parseJSON(value)
 	case formatYAML:
-		return parseYAML(value)
+		// YAML output can hold a timestamp; every other output is text.
+		keepTimestamps := strings.EqualFold(cfg.To, formatYAML) && !cfg.Raw
+		return parseYAML(value, keepTimestamps)
 	case formatCSV, formatTSV:
 		raw, ok := value.(string)
 		if !ok {
@@ -229,16 +232,56 @@ func parseJSON(value any) (any, error) {
 	return decoded, nil
 }
 
-func parseYAML(value any) (any, error) {
+func parseYAML(value any, keepTimestamps bool) (any, error) {
 	raw, ok := value.(string)
 	if !ok {
 		return value, nil
 	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
+		return nil, fmt.Errorf("data: failed to decode YAML: %w", err)
+	}
+	timestampsAsText(&doc, keepTimestamps)
 	var decoded any
-	if err := yaml.Unmarshal([]byte(raw), &decoded); err != nil {
+	if err := doc.Decode(&decoded); err != nil {
 		return nil, fmt.Errorf("data: failed to decode YAML: %w", err)
 	}
 	return normalizeYAMLValue(decoded), nil
+}
+
+// timestampsAsText makes timestamps decode to the text they are written as,
+// because a time.Time loses it. Map keys are always text; keepValues leaves
+// the other timestamps as they are.
+func timestampsAsText(node *yaml.Node, keepValues bool) {
+	for i, child := range node.Content {
+		switch {
+		case !keepValues:
+			if isTimestamp(child) {
+				child.Tag = "!!str"
+			}
+		case node.Kind == yaml.MappingNode && i%2 == 0:
+			// The key gets a node of its own, since an alias used as a value
+			// can share the node the key is written as.
+			key := child
+			if key.Kind == yaml.AliasNode {
+				key = key.Alias
+			}
+			if isTimestamp(key) {
+				node.Content[i] = &yaml.Node{
+					Kind: yaml.ScalarNode, Tag: "!!str", Value: key.Value,
+					Line: child.Line, Column: child.Column,
+				}
+			}
+		}
+		timestampsAsText(child, keepValues)
+	}
+}
+
+// isTimestamp reports a scalar that decodes as a timestamp. Text tagged
+// !!timestamp that is no timestamp keeps its tag, so decoding rejects it.
+func isTimestamp(node *yaml.Node) bool {
+	var t time.Time
+	return node.Kind == yaml.ScalarNode && node.ShortTag() == "!!timestamp" && node.Decode(&t) == nil
 }
 
 func parseDelimited(raw string, cfg config) (any, error) {

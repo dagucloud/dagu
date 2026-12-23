@@ -143,7 +143,7 @@ type Client struct {
 // New returns a client that reads the server's credentials from
 // credentials. A nil credentials means the server is never connected.
 func New(credentials func() (license.CloudCredentials, bool)) *Client {
-	return &Client{credentials: credentials, http: &http.Client{Timeout: requestTimeout}}
+	return &Client{credentials: credentials, http: license.NewHTTPClient(requestTimeout)}
 }
 
 // ForServer returns a client that reads the credentials which the server's

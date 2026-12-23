@@ -198,9 +198,9 @@ type Agent struct {
 
 	// finished is true if the dag-run is finished.
 	finished atomic.Bool
-	// statusReported is true once the coordinator accepted a status of the
-	// run's attempt.
-	statusReported atomic.Bool
+	// reportedStatus is the latest status of the run's attempt that the
+	// coordinator accepted, or nil before the first.
+	reportedStatus atomic.Pointer[ir.DAGRunStatus]
 	// stoppedByDeadline reports that the run's deadline, before any other
 	// stop, stopped the run.
 	stoppedByDeadline atomic.Bool
@@ -224,6 +224,9 @@ type Agent struct {
 	includeDownstream bool
 	// bypassPreconditions skips step precondition evaluation for retried steps.
 	bypassPreconditions bool
+
+	// callPath is how the run came about, for a child run.
+	callPath ir.CallPath
 
 	// retryPath identifies the persisted child invocation selected by a root retry.
 	retryPath dagrun.RetryPath
@@ -455,6 +458,9 @@ type Options struct {
 	// BypassPreconditions skips step precondition evaluation for the steps
 	// reset by a step retry.
 	BypassPreconditions bool
+	// CallPath is how the run came about, for a child run in the process of
+	// its caller. The path of any other run starts at itself.
+	CallPath ir.CallPath
 	// RetryPath identifies a persisted child DAG step retry.
 	RetryPath dagrun.RetryPath
 	// WorkerID is the identifier of the worker executing this DAG run.
@@ -674,6 +680,7 @@ func New(
 		stepRetry:                opts.StepRetry,
 		includeDownstream:        opts.IncludeDownstream,
 		bypassPreconditions:      opts.BypassPreconditions,
+		callPath:                 opts.CallPath,
 		retryPath:                opts.RetryPath,
 		peerConfig:               opts.PeerConfig,
 		workerID:                 opts.WorkerID,
@@ -833,8 +840,12 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		return a.abortStartup(ctx, nil)
 	}
 
+	dispatched := a.attemptID != ""
 	if err := a.chooseAttemptID(); err != nil {
 		return err
+	}
+	if !dispatched {
+		a.reportForSecrets(ctx)
 	}
 	startup, err := a.resolveStartup(logger.WithValues(startupCtx, centralLogFields...))
 	if err != nil {
@@ -1021,6 +1032,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		runtime.WithDAGLoader(dagLoader),
 		runtime.WithRunStateStore(a.runStateStore),
 		runtime.WithRootDAGRun(a.rootDAGRun),
+		runtime.WithCallPath(a.callPath),
 		runtime.WithRetryPath(a.retryPath),
 		runtime.WithIncludeDownstream(a.includeDownstream),
 		runtime.WithBypassPreconditions(a.bypassPreconditions),
@@ -1065,6 +1077,11 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	}
 	if len(a.inheritedEnvs) > 0 {
 		contextOpts = append(contextOpts, runtime.WithInheritedEnvs(a.inheritedEnvs))
+	}
+	if a.identitySource != nil && a.statusPusher != nil {
+		a.identitySource = reportedIdentities{Source: a.identitySource, report: func(ctx context.Context, step string, retry int) error {
+			return a.reportStepOnce(ctx, attempt, step, retry)
+		}}
 	}
 	if conns := a.runConnections(); conns != nil {
 		contextOpts = append(contextOpts, runtime.WithConnections(conns))
@@ -1785,7 +1802,7 @@ func (a *Agent) shouldDelayTerminalStatus(status ir.Status) bool {
 		if a.artifactFinalizer != nil && a.artifactDir != "" {
 			return true
 		}
-		if a.handlerFetchesSecret() {
+		if a.handlerFetchesSecret() || a.handlerGetsIdentity() {
 			return true
 		}
 		_, streamsSchedulerLog := a.logWriterFactory.(runtime.SchedulerLogStreamer)
@@ -1806,16 +1823,24 @@ func (a *Agent) handlerFetchesSecret() bool {
 	if !deferring {
 		return false
 	}
+	return a.anyFinalHandler(func(handler ir.Step) bool {
+		return slices.ContainsFunc(a.dag.SecretScopeOf(handler).Names, a.dag.StepFetchesSecret)
+	})
+}
+
+// handlerGetsIdentity reports whether a handler that runs after the steps gets
+// identity tokens (Spec 116), which need the lease as well.
+func (a *Agent) handlerGetsIdentity() bool {
+	return a.anyFinalHandler(func(handler ir.Step) bool { return len(a.dag.IdentitiesOf(handler)) > 0 })
+}
+
+// anyFinalHandler reports whether match holds for a handler that runs after
+// the steps.
+func (a *Agent) anyFinalHandler(match func(ir.Step) bool) bool {
 	handlers := a.dag.HandlerOn
-	for _, handler := range []*ir.Step{handlers.Success, handlers.Failure, handlers.Abort, handlers.Exit} {
-		if handler == nil {
-			continue
-		}
-		if slices.ContainsFunc(a.dag.SecretScopeOf(*handler).Names, a.dag.StepFetchesSecret) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc([]*ir.Step{handlers.Success, handlers.Failure, handlers.Abort, handlers.Exit}, func(handler *ir.Step) bool {
+		return handler != nil && match(*handler)
+	})
 }
 
 // nodeToModelNode converts a runner NodeData to an ir.Node.
@@ -2437,7 +2462,7 @@ func (a *Agent) writeStatus(ctx context.Context, attempt runstate.Attempt, statu
 			return err
 		}
 		pushed.markPushed(sent)
-		a.statusReported.Store(true)
+		a.reportedStatus.Store(&status)
 		return nil
 	}
 	return a.writeStatusLocally(ctx, attempt, status)
@@ -2483,8 +2508,24 @@ func (a *Agent) runConversations(ctx context.Context, attempt runstate.Attempt) 
 // run going, so a step that needs the coordinator to know the attempt
 // calls it first.
 func (a *Agent) reportStatusOnce(ctx context.Context, attempt runstate.Attempt) error {
-	if a.statusReported.Load() {
+	if a.reportedStatus.Load() != nil {
 		return nil
+	}
+	_, err := a.recordCurrentStatus(ctx, attempt)
+	return err
+}
+
+// reportStepOnce pushes the current status of the run unless the latest one
+// that the coordinator accepted shows step at its retry count, not ended.
+func (a *Agent) reportStepOnce(ctx context.Context, attempt runstate.Attempt, step string, retry int) error {
+	if reported := a.reportedStatus.Load(); reported != nil {
+		node, err := reported.NodeByName(step)
+		if err != nil {
+			node = &ir.Node{}
+		}
+		if node.RetryCount == retry && !node.Status.IsDone() {
+			return nil
+		}
 	}
 	_, err := a.recordCurrentStatus(ctx, attempt)
 	return err
@@ -3264,6 +3305,7 @@ func (a *Agent) dryRun(ctx context.Context) error {
 		runtime.WithDAGLoader(dagLoader),
 		runtime.WithRunStateStore(a.runStateStore),
 		runtime.WithRootDAGRun(a.rootDAGRun),
+		runtime.WithCallPath(a.callPath),
 		runtime.WithRetryPath(a.retryPath),
 		runtime.WithIncludeDownstream(a.includeDownstream),
 		runtime.WithBypassPreconditions(a.bypassPreconditions),

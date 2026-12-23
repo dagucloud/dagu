@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/agentsession"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
@@ -45,6 +46,9 @@ type NamespaceStores struct {
 	AgentSessionCleanupQueue *agentsession.CleanupQueue
 	// EventService records the events of the namespace's runs.
 	EventService *eventstore.Service
+	// IdentitySigner signs the identity tokens of the runs on workers (Spec
+	// 116). It is nil while workload identity is off.
+	IdentitySigner *identity.Signer
 	// SkillsDir is the skills directory of the namespace whose runs these are
 	// (Spec 090, "Skill files"). Every read of a skill stays inside it. Empty
 	// serves no skill.

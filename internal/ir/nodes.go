@@ -85,7 +85,7 @@ func (d *DAG) NodeStepChild(stepName string) (*DAG, error) {
 	child.WorkerSelector, child.ForceLocal = nil, false
 	child.HandlerOn = HandlerOn{}
 	// A command step names no connection, so the child declares only those of
-	// the identities of the DAG and its secrets, which stay with the child.
+	// the identities of the DAG's secrets, which stay with the child.
 	child.Connections = d.identityConnections()
 	child.MCPConnections, child.InheritedConnections = nil, nil
 	child.Preconditions = nil

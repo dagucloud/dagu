@@ -606,16 +606,17 @@ func TestIdentityOptOut(t *testing.T) {
 	}
 }
 
-// A run declares each connection that an identity names, and needs a worker
-// that serves identities whether it names a connection or a target.
+// A run declares each connection that it uses as an identity. It needs a worker
+// that can read the key wherever the key is written, also when nothing uses the
+// identity or the key only opts out.
 func TestIdentityConnections(t *testing.T) {
 	t.Parallel()
 
 	dag := loadIdentityDAG(t, "identity: [dag-aws, {oidc: a}]\nsteps:\n  - id: load\n    identity: [step-gcp, dag-aws]\n    run: ls\n"+
 		"handler_on:\n  exit:\n    identity: exit-vault\n    run: ls\n")
 	assert.Equal(t, []ir.ConnectionRef{
-		{Name: "dag-aws", Consumers: []string{connection.ConsumerIdentity}},
 		{Name: "step-gcp", Consumers: []string{connection.ConsumerIdentity}},
+		{Name: "dag-aws", Consumers: []string{connection.ConsumerIdentity}},
 		{Name: "exit-vault", Consumers: []string{connection.ConsumerIdentity}},
 	}, dag.Connections)
 
@@ -623,10 +624,16 @@ func TestIdentityConnections(t *testing.T) {
 		"identity: dag-aws\nsteps:\n  - run: ls\n",
 		"steps:\n  - identity: {oidc: a}\n    run: ls\n",
 		"steps:\n  - action: dag.run\n    with: {dag: child}\n---\nname: child\nidentity: {oidc: a}\nsteps:\n  - run: ls\n",
+		"steps:\n  - identity: false\n    run: ls\n",
+		"steps:\n  - run: ls\nhandler_on:\n  exit:\n    identity: false\n    run: ls\n",
+		"secrets:\n  - {name: A, provider: aws, key: db, options: {identity: none}}\nsteps:\n  - run: ls\n",
 	} {
 		assert.Contains(t, spec.ConnectionConsumers(loadIdentityDAG(t, yaml)), connection.ConsumerIdentity, yaml)
 	}
-	assert.Empty(t, spec.ConnectionConsumers(loadIdentityDAG(t, "steps:\n  - identity: false\n    run: ls\n")))
+	unused := loadIdentityDAG(t, "identity: [dag-aws, {oidc: a}]\nsteps:\n  - identity: false\n    run: ls\n")
+	assert.Equal(t, []string{connection.ConsumerIdentity}, spec.ConnectionConsumers(unused))
+	assert.Empty(t, unused.Connections)
+	assert.Empty(t, spec.ConnectionConsumers(loadIdentityDAG(t, "steps:\n  - run: ls\n")))
 }
 
 // While workload identity is off, the key reads as one that does not exist.
@@ -657,8 +664,6 @@ steps:
 
 	onlySecret := loadIdentityDAG(t, "secrets:\n  - {name: A, provider: aws, key: db, options: {identity: secret-aws}}\nsteps:\n  - run: ls\n")
 	assert.Contains(t, spec.ConnectionConsumers(onlySecret), connection.ConsumerIdentity)
-	ambient := loadIdentityDAG(t, "secrets:\n  - {name: A, provider: aws, key: db, options: {identity: none}}\nsteps:\n  - run: ls\n")
-	assert.Empty(t, spec.ConnectionConsumers(ambient))
 }
 
 func TestSecretIdentityErrors(t *testing.T) {
@@ -685,7 +690,7 @@ func TestSecretIdentityOff(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []secretref.Ref{{Name: "DB", Provider: "env", Key: "db", Options: map[string]string{"identity": "Any_Text"}}}, dag.Secrets)
 	assert.Empty(t, dag.Connections)
-	assert.False(t, dag.NamesIdentity())
+	assert.False(t, dag.UsesIdentity())
 }
 
 func TestIdentityOff(t *testing.T) {

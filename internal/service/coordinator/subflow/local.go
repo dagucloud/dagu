@@ -682,6 +682,7 @@ func (r *Local) newAgent(
 	}
 	opts.ScheduleTime = req.ScheduleTime
 	opts.ScheduleWindow = req.ScheduleWindow
+	opts.CallPath = req.CallPath
 	opts.RetryPath = req.RetryPath
 	opts.ExtraEnvs = append(inProcessExtraEnvs(req), toolEnvs...)
 	opts.InheritedEnvs = inheritedEnvForLocalRunner(rCtx.InheritedEnvs())
@@ -711,7 +712,9 @@ func (r *Local) newAgent(
 		opts.ConnectionChecker = r.connectionChecker(dag)
 	}
 	if r.newIdentitySource != nil {
-		opts.IdentitySource = r.newIdentitySource(identity.Run{DAG: dag, ID: req.RunID, Root: req.RootDAGRun})
+		opts.IdentitySource = r.newIdentitySource(identity.Run{
+			DAG: dag, ID: req.RunID, Root: req.RootDAGRun, Calls: req.CallPath.Calls,
+		})
 	}
 	// A child of a test case run stays in the case. Only the parent's steps
 	// can be real, so the child keeps no redirect at its configured path.
@@ -870,6 +873,15 @@ func loadInProcessDAG(
 	dag.SourceFile = req.DAG.SourceFile
 	dag.IdentityWorkspace = req.DAG.IdentityWorkspace
 	dag.IdentityFile = req.DAG.IdentityFile
+	// A DAG of the parent's file runs from a copy that writes the other DAGs
+	// anew, and the coordinator knows them by the text of the file.
+	if calls := req.CallPath.Calls; len(calls) > 0 && req.ParentDAG != nil && req.ParentDAG.LocalDAGs[calls[len(calls)-1].Name] != nil {
+		for name, local := range dag.LocalDAGs {
+			if original := req.ParentDAG.LocalDAGs[name]; original != nil {
+				local.YamlData = original.YamlData
+			}
+		}
+	}
 	if baseWorkspace := subWorkflowBaseWorkspace(req); baseWorkspace != nil ||
 		(dag.BaseConfigWorkspace != nil && *dag.BaseConfigWorkspace == "") {
 		dag.BaseConfigWorkspace = baseWorkspace

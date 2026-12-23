@@ -34,6 +34,8 @@ type dagDataStores struct {
 	periods       *store.PeriodStore
 	webhooks      *store.WebhookStore
 	pins          *store.DAGPinStore
+	// dismissedAt is the time of the last dismissal that saveRecords stored.
+	dismissedAt time.Time
 }
 
 // dagDataBackend is a backend whose collections that wrapped names are the
@@ -75,8 +77,9 @@ func newDAGDataStores(t *testing.T) *dagDataStores {
 		incidents:     incidents,
 		periods: store.NewPeriodStore(
 			backend.Collection(persis.CollectionSchedulerState), backend.Collection(persis.CollectionSchedulerProcess), nil),
-		webhooks: webhooks,
-		pins:     pins,
+		webhooks:    webhooks,
+		pins:        pins,
+		dismissedAt: time.Now().UTC(),
 	}
 }
 
@@ -106,7 +109,10 @@ func (s *dagDataStores) saveRecords(t *testing.T, name, by string) {
 	require.NoError(t, s.incidents.SavePolicySet(ctx, &incident.PolicySet{
 		ID: by, Scope: incident.PolicyScopeDAG, DAGName: name, Enabled: true, UpdatedBy: by,
 	}))
-	require.NoError(t, s.periods.Dismiss(ctx, name, schedulerstate.Dismissal{At: now, By: by}))
+	// Only a later dismissal replaces one, and the clock may not have moved
+	// since the last save.
+	s.dismissedAt = s.dismissedAt.Add(time.Second)
+	require.NoError(t, s.periods.Dismiss(ctx, name, schedulerstate.Dismissal{At: s.dismissedAt, By: by}))
 }
 
 // of returns whose data name has, by store. Each store that finds the DAG by

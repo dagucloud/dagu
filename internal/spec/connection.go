@@ -200,8 +200,8 @@ func ChatConnections(step ir.Step) []ChatModelConnection {
 
 // ConnectionConsumers returns the connection consumers that dag and its
 // local DAGs use, sorted and each once. A DAG that declares no connection
-// uses none but the consumers of its agent.run and chat steps, and that of an
-// identity, which it can also write inline.
+// uses none but the consumers of its agent.run and chat steps, and that of the
+// key identity, which stands for a worker that can read the key.
 func ConnectionConsumers(dag *ir.DAG) []string {
 	var consumers []string
 	add := func(consumer string) {
@@ -251,7 +251,7 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 		if dag.HasChatSteps() {
 			add(ConnectionConsumerChat)
 		}
-		if dag.NamesIdentity() {
+		if hasIdentityKey(dag) {
 			add(connection.ConsumerIdentity)
 		}
 		if slices.ContainsFunc(dag.Secrets, func(sec secretref.Ref) bool { return sec.Provider == secretref.ProviderConnection }) {
@@ -279,6 +279,18 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 	return consumers
 }
 
+// hasIdentityKey reports whether dag, a step, a handler, or a secret has the
+// key identity. An opt-out and an identity that nothing uses count, since a
+// worker without workload identity cannot read the key.
+func hasIdentityKey(dag *ir.DAG) bool {
+	found := len(dag.Identities) > 0 ||
+		slices.ContainsFunc(dag.Secrets, func(sec secretref.Ref) bool { return sec.Identity != "" })
+	walkSteps(dag, func(step ir.Step, _ string) {
+		found = found || step.Identities != nil
+	})
+	return found
+}
+
 // mcpServerCLIs returns the provider of each attempt of step, fallback
 // entries included, when it is an agent.run or a harness.run step.
 func mcpServerCLIs(step ir.Step) []string {
@@ -295,10 +307,9 @@ func mcpServerCLIs(step ir.Step) []string {
 // collectConnections records the connections that steps name in
 // with.connection, including foreach bodies and handlers, that
 // chat.completion steps and the attempts of harness.run steps use as model
-// connections, each with its step's consumer, that the key identity of the
-// DAG and its steps names, that secrets name in options.identity, that
-// secrets of the connection provider name in key, and that mail accounts and
-// smtp name. The connections of mcp_servers join them as
+// connections, each with its step's consumer, that steps and secrets use as
+// identities, that secrets of the connection provider name in key, and that
+// mail accounts and smtp name. The connections of mcp_servers join them as
 // declareMCPConnections states. Each connection is listed once, with the
 // consumers that name it, the servers that steps name beside it, and the
 // origins of the literal http.request URLs that receive its token. The CLIs
@@ -333,7 +344,7 @@ func (s *dagBuildState) collectConnections() {
 	}
 	addIdentities(s.result.SecretIdentities())
 	walkSteps(s.result, func(step ir.Step, path string) {
-		addIdentities(step.Identities)
+		addIdentities(s.result.IdentitiesOf(step))
 		// The llm parser has checked the names.
 		for _, use := range ChatConnections(step) {
 			indexOf(use.Name, connection.ChatCompletion.Name)
