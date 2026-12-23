@@ -50,6 +50,54 @@ func TestConvertYAMLToCSV(t *testing.T) {
 	assert.Equal(t, "name,age\nAlice,30\nBob,25\n", out.String())
 }
 
+// Unquoted YAML dates are timestamps to the parser, but the output must hold
+// the text of the input.
+func TestYAMLTimestampsKeepTheirText(t *testing.T) {
+	t.Parallel()
+
+	const input = `
+- day: 2024-01-15
+  at: 2024-01-15 10:30:00
+  2024-02-01: x
+`
+	for _, tt := range []struct {
+		name   string
+		config map[string]any
+		want   string
+	}{
+		{"JSON", map[string]any{"to": "json"}, `[
+  {
+    "2024-02-01": "x",
+    "at": "2024-01-15 10:30:00",
+    "day": "2024-01-15"
+  }
+]
+`},
+		{"CSV", map[string]any{"to": "csv"}, "2024-02-01,at,day\nx,2024-01-15 10:30:00,2024-01-15\n"},
+		{"Text", map[string]any{"to": "text"}, `[{"2024-02-01":"x","at":"2024-01-15 10:30:00","day":"2024-01-15"}]`},
+		// YAML output keeps the values as timestamps.
+		{"YAML", map[string]any{"to": "yaml"},
+			"- \"2024-02-01\": x\n  at: 2024-01-15T10:30:00Z\n  day: 2024-01-15T00:00:00Z\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			tt.config["from"] = "yaml"
+			tt.config["data"] = input
+			assert.Equal(t, tt.want, runDataConvert(t, tt.config).String())
+		})
+	}
+
+	t.Run("PickRaw", func(t *testing.T) {
+		t.Parallel()
+
+		out := runDataPick(t, map[string]any{
+			"from": "yaml", "select": ".[0].day", "raw": true, "data": input,
+		})
+		assert.Equal(t, "2024-01-15\n", out.String())
+	})
+}
+
 func TestConvertJSONToCSVWithoutHeader(t *testing.T) {
 	t.Parallel()
 

@@ -203,7 +203,9 @@ func parseValue(cfg config, value any) (any, error) {
 	case formatJSON:
 		return parseJSON(value)
 	case formatYAML:
-		return parseYAML(value)
+		// YAML output can hold a timestamp; every other output is text.
+		keepTimestamps := strings.EqualFold(cfg.To, formatYAML) && !cfg.Raw
+		return parseYAML(value, keepTimestamps)
 	case formatCSV, formatTSV:
 		raw, ok := value.(string)
 		if !ok {
@@ -229,16 +231,34 @@ func parseJSON(value any) (any, error) {
 	return decoded, nil
 }
 
-func parseYAML(value any) (any, error) {
+func parseYAML(value any, keepTimestamps bool) (any, error) {
 	raw, ok := value.(string)
 	if !ok {
 		return value, nil
 	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
+		return nil, fmt.Errorf("data: failed to decode YAML: %w", err)
+	}
+	timestampsAsText(&doc, keepTimestamps)
 	var decoded any
-	if err := yaml.Unmarshal([]byte(raw), &decoded); err != nil {
+	if err := doc.Decode(&decoded); err != nil {
 		return nil, fmt.Errorf("data: failed to decode YAML: %w", err)
 	}
 	return normalizeYAMLValue(decoded), nil
+}
+
+// timestampsAsText makes timestamps decode to the text they are written as,
+// because a time.Time loses it. Map keys are always text; keepValues leaves
+// the other timestamps as they are.
+func timestampsAsText(node *yaml.Node, keepValues bool) {
+	for i, child := range node.Content {
+		isKey := node.Kind == yaml.MappingNode && i%2 == 0
+		if child.Kind == yaml.ScalarNode && child.ShortTag() == "!!timestamp" && (isKey || !keepValues) {
+			child.Tag = "!!str"
+		}
+		timestampsAsText(child, keepValues)
+	}
 }
 
 func parseDelimited(raw string, cfg config) (any, error) {
