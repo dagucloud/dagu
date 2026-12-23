@@ -29,7 +29,7 @@ var inlineSubjectNote = api.IdentitySetupNote{
 	Code: api.IdentitySetupNoteCodeInlineSubject,
 	Message: "The sub holds only the name of this DAG, since its file is outside the DAG directory. " +
 		"Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. " +
-		"For a sub that names the file, keep the file itself in the DAG directory, not a link to it.",
+		"For a sub that names the file, keep the file or a link to it in the DAG directory.",
 }
 
 // errNoIdentityKey is why a caller who may not create the server's first key
@@ -118,7 +118,7 @@ func (a *API) identityOwnerOf(ctx context.Context, rawWorkspace, dagFile *string
 		return identityOwner{}, err
 	}
 	owner.dag = identity.DAGFile{
-		Path:       dag.SourceFile,
+		Path:       dag.SubjectFile(),
 		Name:       dag.Name,
 		DAGsDir:    a.config.Paths.DAGsDir,
 		LibraryDir: a.config.Paths.AltDAGsDir,

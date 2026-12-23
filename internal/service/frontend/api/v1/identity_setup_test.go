@@ -17,6 +17,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
@@ -290,6 +292,34 @@ func TestIdentitySetupCreatesKey(t *testing.T) {
 
 // The sub of a DAG whose file is outside the DAG directory holds only the
 // DAG's name. An inline spec can take that name, so the setup says so.
+func TestIdentitySetupOfOutsideDAG(t *testing.T) {
+	t.Parallel()
+	outside := t.TempDir()
+	writeDAG(t, outside, "report.yaml", "steps:\n  - run: \"true\"\n")
+	server := setupBuiltinAuthServerWith(t, append(namespacesOn(t, withIdentity),
+		test.WithBeforeServe(func(helper test.Helper) {
+			_, err := namespaceregistry.New(helper.Config.Paths.DataDir).RegisterMigrated(t.Context(), namespace.CreateInput{
+				Name: "legacy", MigratedFrom: "legacy", InPlaceFiles: []string{filepath.Join(outside, "report.yaml")},
+			})
+			require.NoError(t, err)
+		}))...)
+	admin := setupClient{server: server, token: getAdminToken(t, server), query: "?namespace=legacy"}
+	aws := api.IdentitySetupRequest{
+		Dag: new("report"), Provider: new(api.ConnectionProviderNameAws), Identity: &api.ConnectionIdentity{RoleArn: new(identityRoleARN)},
+	}
+
+	setup := admin.setup(t, aws)
+	assert.Contains(t, *setup.Subject, ":inline:report")
+	require.Len(t, setup.Notes, 1)
+	assert.Equal(t, api.IdentitySetupNoteCodeInlineSubject, setup.Notes[0].Code)
+	assert.Contains(t, setup.Notes[0].Message, "gets the same sub")
+
+	aws.Identity.Scope = new(api.ConnectionIdentityScopeNamespace)
+	assert.Empty(t, admin.setup(t, aws).Notes, "the sub of the namespace names no DAG")
+}
+
+// A link in the DAG directory names its DAG as a file there does, wherever it
+// leads.
 func TestIdentitySetupOfLinkedDAG(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
@@ -297,32 +327,20 @@ func TestIdentitySetupOfLinkedDAG(t *testing.T) {
 		cfg.DAGDiscovery.Symlinks = true
 	})
 	admin := setupClient{server: server, token: getAdminToken(t, server)}
-	const spec = "steps:\n  - run: \"true\"\n"
 	outside := t.TempDir()
-	writeDAG(t, outside, "report.yaml", spec)
-	writeDAG(t, server.Config.Paths.DAGsDir, "own.yaml", spec)
+	writeDAG(t, outside, "report.yaml", "steps:\n  - run: \"true\"\n")
 	if err := os.Symlink(filepath.Join(outside, "report.yaml"), filepath.Join(server.Config.Paths.DAGsDir, "linked.yaml")); err != nil {
 		t.Skipf("symlink creation is unavailable: %v", err)
 	}
-	aws := api.IdentitySetupRequest{
+	setup := admin.setup(t, api.IdentitySetupRequest{
 		Dag: new("linked"), Provider: new(api.ConnectionProviderNameAws), Identity: &api.ConnectionIdentity{RoleArn: new(identityRoleARN)},
-	}
-
-	linked := admin.setup(t, aws)
-	assert.Contains(t, *linked.Subject, ":inline:linked")
-	require.Len(t, linked.Notes, 1)
-	assert.Equal(t, api.IdentitySetupNoteCodeInlineSubject, linked.Notes[0].Code)
-	assert.Contains(t, linked.Notes[0].Message, "gets the same sub")
-
-	aws.Identity.Scope = new(api.ConnectionIdentityScopeNamespace)
-	assert.Empty(t, admin.setup(t, aws).Notes, "the sub of the namespace names no DAG")
-	aws.Dag, aws.Identity.Scope = new("own"), nil
-	assert.Empty(t, admin.setup(t, aws).Notes)
+	})
+	assert.Contains(t, *setup.Subject, ":dag:linked")
+	assert.Empty(t, setup.Notes)
 }
 
 // A file system that ignores case finds a DAG by any spelling, and only that of
-// its file is in the sub of its scheduled runs. The sub of a linked DAG holds
-// its name, which is that of the link.
+// its file, or of the link to it, is in the sub of its scheduled runs.
 func TestIdentitySetupNamesListedFile(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
@@ -343,7 +361,7 @@ func TestIdentitySetupNamesListedFile(t *testing.T) {
 	admin := setupClient{server: server, token: getAdminToken(t, server)}
 	for dag, subject := range map[string]string{
 		"nightly": ":dag:nightly", "Nightly": ":dag:nightly", "Nightly.yml": ":dag:nightly.yml",
-		"linked": ":inline:linked", "Linked": ":inline:linked", "LINKED": ":inline:linked",
+		"linked": ":dag:linked", "Linked": ":dag:linked", "LINKED": ":dag:linked",
 	} {
 		setup := admin.setup(t, api.IdentitySetupRequest{
 			Dag: &dag, Provider: new(api.ConnectionProviderNameAws), Identity: &api.ConnectionIdentity{RoleArn: new(identityRoleARN)},
