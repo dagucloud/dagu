@@ -85,23 +85,48 @@ func (store *Store) CarrySuspension(ctx context.Context, oldID, newID string) er
 	})
 }
 
-// replaceSuspension gives newID, a name that no DAG has, the suspension of
-// the DAG oldID, which is about to take it.
-func (store *Store) replaceSuspension(ctx context.Context, oldID, newID string) error {
+// withSuspensionOf runs rename, which gives the file of the DAG oldID the name
+// newID that no DAG has, after newID got the suspension of oldID. When rename
+// fails, newID gets back the flag that an earlier DAG left, or none.
+func (store *Store) withSuspensionOf(ctx context.Context, oldID, newID string, rename func() error) error {
 	if fileName(oldID) == fileName(newID) {
-		return nil
+		return rename()
 	}
-	// A deleted or renamed DAG leaves its flag.
-	leftover, err := store.IsSuspended(ctx, newID)
+	since, suspended, err := store.SuspendedSince(ctx, oldID)
 	if err != nil {
 		return err
 	}
-	if leftover {
-		if err := store.SetSuspended(ctx, newID, false); err != nil {
-			return err
-		}
+	leftSince, left, err := store.SuspendedSince(ctx, newID)
+	if err != nil {
+		return err
 	}
-	return store.CarrySuspension(ctx, oldID, newID)
+	if !suspended && !left {
+		return rename()
+	}
+	if err = store.replaceSuspension(ctx, newID, since, suspended); err == nil {
+		err = rename()
+	}
+	if err != nil {
+		// Also when the caller gave up on the rename.
+		return errors.Join(err, store.replaceSuspension(context.WithoutCancel(ctx), newID, leftSince, left))
+	}
+	return nil
+}
+
+// replaceSuspension makes the DAG id suspended since the time since, or
+// active, whatever it was.
+func (store *Store) replaceSuspension(ctx context.Context, id string, since time.Time, suspended bool) error {
+	err := store.SetSuspended(ctx, id, false)
+	if err == nil && suspended {
+		err = store.withSuspendFlagsLock(ctx, func() error {
+			defer store.invalidateIndex()
+			return writeSuspendFlag(filepath.Join(store.flagsBaseDir, fileName(id)), since)
+		})
+	}
+	if err != nil {
+		return fmt.Errorf("failed to set the suspension of DAG %s: %w", id, err)
+	}
+	return nil
 }
 
 func (store *Store) IsSuspended(_ context.Context, id string) (bool, error) {

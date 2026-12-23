@@ -1203,10 +1203,9 @@ func (store *Store) Rename(ctx context.Context, oldID, newID string) error {
 	// its new name.
 	oldName := fileutil.TrimYAMLFileExtension(filepath.Base(resolved.EntryPath))
 	newName := fileutil.TrimYAMLFileExtension(filepath.Base(newFilePath))
-	if err := store.replaceSuspension(ctx, oldName, newName); err != nil {
-		return fmt.Errorf("failed to keep the suspension of DAG %s: %w", oldID, err)
-	}
-	if err := fileutil.Rename(resolved.EntryPath, newFilePath); err != nil {
+	if err := store.withSuspensionOf(ctx, oldName, newName, func() error {
+		return fileutil.Rename(resolved.EntryPath, newFilePath)
+	}); err != nil {
 		return err
 	}
 	store.moveDAGRecord(ctx, oldID, newID)

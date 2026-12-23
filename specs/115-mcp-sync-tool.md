@@ -202,6 +202,7 @@ Structured output:
 | `firstPull` | `pull` preview before a pull completed. | `true`. |
 | `inventoriesChange` | `pull` preview that would change the node inventories. | `true`. |
 | `synced`, `deleted`, `conflicts` | `pull` apply. | Arrays of item IDs. |
+| `suspended` | `pull` apply that found a suspended DAG renamed. | The IDs of the new DAGs, which it suspended. |
 | `namespace` | While namespaces are on and the call names one. | The namespace. |
 
 Implementations may add fields. Conformance tests must not require absence of

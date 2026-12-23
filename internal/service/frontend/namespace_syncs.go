@@ -418,7 +418,7 @@ func (p *namespaceSyncs) startLocked(ns namespace.Namespace, running *namespaceS
 	}
 	opts := []gitsync.ServiceOption{
 		gitsync.WithDAGFileLocks(running.stores.DAGRepository.WithFileLocks),
-		gitsync.WithDAGSuspension(running.stores.DAGRepository.CarrySuspension),
+		gitsync.WithDAGSuspensions(running.stores.DAGRepository),
 	}
 	if inventories, err := running.stores.InventoryStore(); err == nil {
 		opts = append(opts, gitsync.WithInventories(inventories))
