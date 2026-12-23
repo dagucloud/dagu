@@ -22,6 +22,7 @@ import (
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
@@ -99,6 +100,7 @@ type Context struct {
 	Nodes                NodeSelector        // Inventory nodes for steps with nodes (RFC 012)
 	HostKeys             TrustedHostKeys     // Host keys trusted for nodes (RFC 012)
 	Connections          Connections         // Connections the DAG declares (Spec 107)
+	IdentitySource       identity.Source     // Mints the identity tokens of the run's steps (Spec 116), or nil
 	ModelGateway         ModelGateway        // Gateway of the model connections, in a local run (Spec 094)
 	MCPGateway           MCPGateway          // Gateway of the MCP servers of mcp_servers, in a local run (Spec 095)
 	Node                 *cmnvalue.BoundNode // The node a bound run reads as ${node.*} (RFC 013)
@@ -685,6 +687,14 @@ type Connections interface {
 func WithConnections(conns Connections) ContextOption {
 	return func(o *contextOptions) {
 		o.Connections = conns
+	}
+}
+
+// WithIdentitySource sets what mints the identity tokens of the run's steps.
+// Without one, a step with an identity fails.
+func WithIdentitySource(source identity.Source) ContextOption {
+	return func(o *contextOptions) {
+		o.IdentitySource = source
 	}
 }
 

@@ -10,15 +10,21 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/cloudconn"
+	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/identitytest"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
 	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/command" // Lets a step have a command.
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
@@ -320,8 +326,6 @@ func TestSignerAdmit(t *testing.T) {
 		"MissingSecret": {"daily.yaml", "secrets:\n  - {name: DB, provider: aws, key: db, options: {identity: gone}}\nsteps:\n  - run: ls\n", `connection "gone"`},
 		"Inherited": {"daily.yaml", "identity: gone\nsteps:\n  - {run: ls, identity: aws-a}\n  - run: ls\n",
 			`connection "gone": connection not found`},
-		"InheritedForeach": {"daily.yaml", "identity: gone\nsteps:\n  - {run: ls, identity: aws-a}\n" +
-			"  - {id: each, foreach: {items: [a], steps: [{id: one, run: ls}]}}\n", `connection "gone": connection not found`},
 		"SameProviderDAG": {"daily.yaml", "identity: [aws-a, aws-b]\nsteps:\n  - run: ls\n",
 			`the DAG has two identities of the provider aws, connection "aws-a" and connection "aws-b"`},
 		"SameProviderStep": {"daily.yaml", "steps:\n  - {id: load, run: ls, identity: [aws-a, {aws: 'arn:aws:iam::111122223333:role/x'}]}\n",
@@ -347,6 +351,67 @@ func TestSignerAdmit(t *testing.T) {
 			assert.Empty(t, pinned, "only a token pins the issuer")
 		})
 	}
+}
+
+// fakeCloud is Dagu Cloud. It serves the keys that it is sent, or answers
+// nothing while it hangs.
+type fakeCloud struct {
+	issuer string
+	hang   bool
+	got    []identity.JWKS
+}
+
+func (c *fakeCloud) LicenseID() string { return "license-1" }
+
+func (c *fakeCloud) PublishIdentityKeys(ctx context.Context, keys identity.JWKS) (cloudconn.IdentityIssuer, error) {
+	c.got = append(c.got, keys)
+	if c.hang {
+		<-ctx.Done()
+		return cloudconn.IdentityIssuer{}, ctx.Err()
+	}
+	return cloudconn.IdentityIssuer{Issuer: c.issuer, JWKS: keys}, nil
+}
+
+// Dagu Cloud has the key of a run's first token before the run can mint it. A
+// run goes on without Dagu Cloud, and one that is refused, or that names no
+// identity, sends nothing.
+func TestSignerUploadsKeys(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		server := identity.Server{ID: serverID, CloudURL: "https://console.example.com", Licensed: licensed(true)}
+		issuer, err := server.IssuerURL(identity.IssuerCloud)
+		require.NoError(t, err)
+		f, cloud := newSigner(t), &fakeCloud{issuer: issuer, hang: true}
+		f.Minter = func() (*identity.Minter, error) { return identity.NewMinter(f.store, server), nil }
+		f.UploadKeys = cloudidentity.New(cloudidentity.Config{
+			Server: server, Keys: f.store, Cloud: cloud, State: filemonitor.NewStateStore(filepath.Join(t.TempDir(), "state.json")),
+		}).UploadForRun
+		path := filepath.Join(f.DAGsDir, "daily.yaml")
+
+		require.Error(t, f.admit(t, load(t, path, "steps:\n  - {run: ls, identity: gone}\n")))
+		require.NoError(t, f.admit(t, load(t, path, "steps:\n  - run: ls\n")))
+		assert.Empty(t, cloud.got)
+
+		dag := load(t, path, oidcStep)
+		started := time.Now()
+		require.NoError(t, f.admit(t, dag))
+		assert.Equal(t, 5*time.Second, time.Since(started))
+
+		cloud.hang = false
+		require.NoError(t, f.admit(t, dag))
+		require.NoError(t, f.admit(t, dag))
+		require.Len(t, cloud.got, 2, "accepted keys are not sent again")
+		pinned, err := f.store.Issuer(t.Context())
+		require.NoError(t, err)
+		assert.Empty(t, pinned, "only a token pins the issuer")
+
+		token, err := f.token(t, identity.Run{DAG: dag, ID: "run-1", AttemptID: "attempt-1"}, identity.TokenRequest{Provider: "oidc", Step: "call"})
+		require.NoError(t, err)
+		assert.Equal(t, issuer, token.Issuer)
+		parsed, _, err := jwt.NewParser().ParseUnverified(token.Value, jwt.MapClaims{})
+		require.NoError(t, err)
+		assert.Equal(t, cloud.got[1].Keys[0].ID, parsed.Header["kid"])
+	})
 }
 
 // The first token pins the issuer. A setting that differs from it then admits

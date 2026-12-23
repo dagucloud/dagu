@@ -895,6 +895,10 @@ export const baseJapanese = {
   '{count} matches shown': '{count} 件の一致を表示',
   'Pulled {synced}, removed {deleted}':
     '{synced} 件を取得し、{deleted} 件を削除しました',
+  'Suspended, as renames of a suspended DAG: {names}':
+    '停止中の DAG の名前変更として停止しました: {names}',
+  'Webhooks still point to the old names of renamed DAGs: {names}. Create new ones and give senders their URLs.':
+    'Webhook は名前を変更した DAG の古い名前を指したままです: {names}。新しい Webhook を作成し、送信元に URL を伝えてください。',
   'Published {item}': '{item} を公開しました',
   'Published {count} item': '{count} 件を公開しました',
   'Published {count} items': '{count} 件を公開しました',

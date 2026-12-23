@@ -109,6 +109,9 @@ const ALL_KINDS = 'all';
 // The names a default commit message lists before it counts the rest.
 const NAMED_IN_MESSAGE = 3;
 
+// Long enough to read what is left to do.
+const ACTION_TOAST_MS = 15000;
+
 const INTERVAL_UNITS: [seconds: number, unit: string][] = [
   [86400, 'd'],
   [3600, 'h'],
@@ -508,6 +511,29 @@ export default function GitSyncPage() {
             deleted: response.data?.deleted?.length || 0,
           })
         );
+        const suspended = response.data?.suspended ?? [];
+        if (suspended.length > 0) {
+          showToast(
+            ts('Suspended, as renames of a suspended DAG: {names}', {
+              names: suspended.join(', '),
+            }),
+            { variant: 'info' }
+          );
+        }
+        const webhooks = response.data?.leftWebhooks ?? [];
+        if (webhooks.length > 0) {
+          showToast(
+            ts(
+              'Webhooks still point to the old names of renamed DAGs: {names}. Create new ones and give senders their URLs.',
+              {
+                names: webhooks
+                  .map(({ from, to }) => `${from} → ${to}`)
+                  .join(', '),
+              }
+            ),
+            { variant: 'info', duration: ACTION_TOAST_MS }
+          );
+        }
       }
     } catch (err) {
       showError(err instanceof Error ? err.message : 'Pull failed');

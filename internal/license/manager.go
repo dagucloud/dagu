@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -66,6 +67,11 @@ type Manager struct {
 	// activation is the cloud activation behind the current license, or nil
 	// when the license never checks in.
 	activation *ActivationData
+	onChange   func()
+
+	// unsaved reports whether the store lacks the current activation, which
+	// those who learn of a change read there.
+	unsaved atomic.Bool
 
 	transitionMu sync.Mutex
 
@@ -174,6 +180,25 @@ func (m *Manager) currentActivation() *ActivationData {
 	return &c
 }
 
+// OnChange makes the manager call fn after the license or the credentials with
+// which the server calls Dagu Cloud changed, or an expired license was renewed.
+// So a request that Dagu Cloud refused may succeed now. fn must neither block
+// nor call the manager.
+func (m *Manager) OnChange(fn func()) {
+	m.statusMu.Lock()
+	defer m.statusMu.Unlock()
+	m.onChange = fn
+}
+
+func (m *Manager) notifyChange() {
+	m.statusMu.RLock()
+	fn := m.onChange
+	m.statusMu.RUnlock()
+	if fn != nil {
+		fn()
+	}
+}
+
 // CloudCredentials identify this server's activation to Dagu Console.
 type CloudCredentials struct {
 	// CloudURL is the Dagu Console base URL, without a trailing slash.
@@ -237,6 +262,44 @@ func StoredCloudCredentials(store ActivationStore, pubKey ed25519.PublicKey, clo
 			Plan:            claims.Plan,
 		}, true
 	}
+}
+
+// ConnectedToCloud reports whether the server called serverID holds the
+// credentials that Dagu Cloud takes requests with, as store and cfg record
+// them. A server without a license is not connected, and neither is one with
+// an offline license, which never checks in.
+//
+// It fails when the records do not tell: when they cannot be read or verified,
+// when the configured license key is not activated yet, and when the activation
+// is for another server ID, whose requests would not count for serverID.
+func ConnectedToCloud(cfg ManagerConfig, pubKey ed25519.PublicKey, store ActivationStore, serverID string) (bool, error) {
+	found, err := Discover(cfg.LicenseDir, cfg.ConfigKey, store)
+	if err != nil {
+		return false, err
+	}
+	if !found.Source.NeedsHeartbeat() {
+		return false, nil
+	}
+	ad := found.Activation
+	if found.LicenseKey != "" {
+		if ad, err = store.Load(); err != nil {
+			return false, err
+		}
+		if ad == nil || ad.LicenseKey != found.LicenseKey {
+			return false, errors.New("the configured license key is not activated yet; start the server while it can reach Dagu Cloud")
+		}
+	}
+	if ad.HeartbeatSecret == "" {
+		return false, nil
+	}
+	if _, err := VerifyTokenLenient(pubKey, ad.Token); err != nil {
+		return false, fmt.Errorf("the license activation does not verify: %w", err)
+	}
+	if ad.ServerID != serverID {
+		return false, fmt.Errorf("the license is activated for the server ID %s, but the server's ID is %s; activate the license again",
+			ad.ServerID, serverID)
+	}
+	return true, nil
 }
 
 // Start performs discovery, optional activation, JWT verification, and starts the heartbeat loop.
@@ -460,6 +523,7 @@ func (m *Manager) installActivation(ad *ActivationData) (*LicenseClaims, error) 
 	m.setFailure("")
 
 	m.startHeartbeat(ad)
+	m.notifyChange()
 	return claims, nil
 }
 
@@ -495,7 +559,9 @@ func (m *Manager) saveActivation(ad *ActivationData) {
 	if m.store == nil {
 		return
 	}
-	if err := m.store.Save(ad); err != nil {
+	err := m.store.Save(ad)
+	m.unsaved.Store(err != nil)
+	if err != nil {
 		m.logger.Warn("Failed to persist activation data", slog.String("error", err.Error()))
 	}
 }
@@ -647,6 +713,7 @@ func (m *Manager) applyToken(ad *ActivationData, token string, checkedInAt time.
 		return nil, fmt.Errorf("refreshed token verification failed: %w", err)
 	}
 
+	changed := m.changedBy(ad, newClaims) || m.unsaved.Load()
 	m.state.Update(newClaims, token)
 	m.setFailure("")
 
@@ -656,10 +723,27 @@ func (m *Manager) applyToken(ad *ActivationData, token string, checkedInAt time.
 	updated.CheckedInAt = checkedInAt
 	m.setActivation(&updated)
 	if m.store != nil {
-		if err := m.store.Save(&updated); err != nil {
+		err := m.store.Save(&updated)
+		m.unsaved.Store(err != nil)
+		if err != nil {
 			m.logger.Warn("Failed to persist refreshed token",
 				slog.String("error", err.Error()))
 		}
 	}
+	if changed {
+		m.notifyChange()
+	}
 	return newClaims, nil
+}
+
+// changedBy reports whether claims, issued for the activation ad, are more
+// than a refresh of the current license: another license, other credentials, or
+// the renewal of an expired one.
+func (m *Manager) changedBy(ad *ActivationData, claims *LicenseClaims) bool {
+	previous, activation := m.state.Claims(), m.currentActivation()
+	if previous == nil || activation == nil {
+		return true
+	}
+	expired := previous.ExpiresAt != nil && previous.ExpiresAt.Before(time.Now())
+	return expired || previous.ID != claims.ID || activation.HeartbeatSecret != ad.HeartbeatSecret
 }

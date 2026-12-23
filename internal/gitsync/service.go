@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"os"
 	"path"
@@ -25,6 +26,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/a2apub"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/skill"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
 )
@@ -138,6 +140,29 @@ type SyncResult struct {
 	// InventoriesUpdated reports that a pull changed the node inventories
 	// to match the inventory file.
 	InventoriesUpdated bool `json:"inventoriesUpdated,omitempty"`
+
+	// Suspended lists the new DAGs that a pull suspended, since it found them
+	// renamed from a suspended DAG.
+	Suspended []string `json:"suspended,omitempty"`
+
+	// LeftWebhooks lists the webhooks that a pull left under the old names of
+	// DAGs that it found renamed.
+	LeftWebhooks []LeftWebhook `json:"leftWebhooks,omitempty"`
+}
+
+// LeftWebhook is a webhook that still points to the DAG From, which a pull takes
+// for renamed to To, since that new DAG has the content of From, which left the
+// repository. Equal content only suggests a rename, and the senders of one DAG
+// must not start another on a guess.
+type LeftWebhook struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// String says what is left to do about the webhook.
+func (w LeftWebhook) String() string {
+	oldName, newName := path.Base(w.From), path.Base(w.To)
+	return fmt.Sprintf("the webhook of %s still points to %s: create one for %s and give senders its URL", oldName, oldName, newName)
 }
 
 // SyncError represents an error during sync.
@@ -290,6 +315,9 @@ type serviceImpl struct {
 	// dagFileLocks orders the service's writes of DAG files with the DAG
 	// store's, or is nil.
 	dagFileLocks DAGFileLocks
+
+	// dagData holds what a renamed DAG keeps, or is nil.
+	dagData DAGData
 }
 
 // DAGFileLocks runs fn while holding the DAG store's write lock of each DAG
@@ -303,6 +331,330 @@ func WithDAGFileLocks(locks DAGFileLocks) ServiceOption {
 	return func(s *serviceImpl) {
 		s.dagFileLocks = locks
 	}
+}
+
+// DAGData holds what is kept for DAGs by the names of their files.
+type DAGData interface {
+	IsSuspended(ctx context.Context, name string) (bool, error)
+	// CarrySuspension suspends the DAG called newName when the one called
+	// oldName is suspended.
+	CarrySuspension(ctx context.Context, oldName, newName string) error
+	// CarryData gives the DAG called newName a copy of the settings,
+	// notifications, and the like of the one called oldName. With keep, newName
+	// keeps what it has of its own. drop takes them from oldName, with the pin
+	// and, when webhook is set, the webhook, and reports whether oldName still
+	// has a webhook.
+	CarryData(ctx context.Context, oldName, newName string, keep, webhook bool) (drop func(context.Context) (webhookLeft bool), err error)
+	// NamesInUse returns which of names a DAG has already, other than the one
+	// whose file is at the path except.
+	NamesInUse(ctx context.Context, names []string, except string) (map[string]bool, error)
+}
+
+// WithDAGData makes a DAG that the service renames, or that a pull finds
+// renamed on the remote, keep under its new name what data holds for it.
+func WithDAGData(data DAGData) ServiceOption {
+	return func(s *serviceImpl) {
+		s.dagData = data
+	}
+}
+
+// carrySuspension keeps an item suspended that is renamed from oldID to
+// newID. Only a DAG can be suspended.
+func (s *serviceImpl) carrySuspension(ctx context.Context, kind SyncItemKind, oldID, newID string) error {
+	if kind != SyncItemKindDAG || s.dagData == nil {
+		return nil
+	}
+	if err := s.dagData.CarrySuspension(ctx, path.Base(oldID), path.Base(newID)); err != nil {
+		return fmt.Errorf("failed to keep the suspension of %q as %q: %w", oldID, newID, err)
+	}
+	return nil
+}
+
+// dagRename is a DAG renamed from one ID to another, whose file was at oldPath.
+type dagRename struct {
+	from, to, oldPath string
+}
+
+// carriedDAG is a renamed DAG whose new name has a copy of what the old one has.
+type carriedDAG struct {
+	dagRename
+	drop func(context.Context) (webhookLeft bool)
+}
+
+// carryData gives the new names of the DAGs a copy of the settings,
+// notifications, and the like of the old ones, which finishRename then takes
+// from the old names. Every move and every pull carries them here, where a DAG
+// is left out when another one has its old or its new name.
+//
+// newPath is the file of a DAG that was renamed on disk before, which does not
+// count as another one. With keep, a new name keeps what it has of its own, and
+// with webhook, the webhook goes along.
+func (s *serviceImpl) carryData(ctx context.Context, state *State, renames []dagRename, newPath string, keep, webhook bool) ([]*carriedDAG, error) {
+	renames = slices.DeleteFunc(renames, func(dag dagRename) bool {
+		return path.Base(dag.from) == path.Base(dag.to)
+	})
+	if s.dagData == nil || len(renames) == 0 {
+		return nil, nil
+	}
+	newNames := make([]string, len(renames))
+	for i, dag := range renames {
+		newNames[i] = path.Base(dag.to)
+	}
+	inUse, err := s.dagData.NamesInUse(ctx, newNames, newPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to look up the new names of renamed DAGs: %w", err)
+	}
+	var carried []*carriedDAG
+	for _, dag := range renames {
+		oldName, newName := path.Base(dag.from), path.Base(dag.to)
+		if oldName != dag.from && s.sharesName(state, dag.from) {
+			warnSettingsStay(ctx, []string{dag.from}, []string{dag.to}, "another DAG has the old name")
+			continue
+		}
+		if inUse[newName] {
+			warnSettingsStay(ctx, []string{dag.from}, []string{dag.to}, "another DAG has the new name")
+			continue
+		}
+		drop, err := s.dagData.CarryData(ctx, oldName, newName, keep, webhook)
+		if err != nil {
+			return nil, fmt.Errorf("failed to keep the settings of %q as %q: %w", dag.from, dag.to, err)
+		}
+		carried = append(carried, &carriedDAG{dagRename: dag, drop: drop})
+	}
+	return carried, nil
+}
+
+func warnSettingsStay(ctx context.Context, from, to []string, reason string) {
+	logger.Warn(ctx, "The settings of a renamed DAG stay under its old name",
+		slog.Any("from", from), slog.Any("to", to), slog.String("reason", reason))
+}
+
+// finishRename takes from the old name what the new one has now, and reports
+// whether the webhook stays there. A new DAG that has its file at the old path
+// by now keeps everything.
+func (s *serviceImpl) finishRename(ctx context.Context, dag *carriedDAG) (webhookLeft bool) {
+	// The files have their new names already, also when the caller is gone.
+	ctx = context.WithoutCancel(ctx)
+	err := s.withDAGLocks(ctx, SyncItemKindDAG, func() error {
+		if _, err := os.Lstat(dag.oldPath); os.IsNotExist(err) {
+			webhookLeft = dag.drop(ctx)
+		}
+		return nil
+	}, dag.from)
+	if err != nil {
+		warnSettingsStay(ctx, []string{dag.from}, []string{dag.to}, err.Error())
+	}
+	return webhookLeft
+}
+
+// sharesName reports whether the DAG id, which is in a folder, has the file name
+// of another DAG. What is kept by the name is that of the DAG at the top.
+func (s *serviceImpl) sharesName(state *State, id string) bool {
+	name := path.Base(id)
+	for otherID, other := range state.Items {
+		if otherID != id && other.Kind == SyncItemKindDAG && other.Status != StatusMissing && path.Base(otherID) == name {
+			return true
+		}
+	}
+	// One at the top may not be in the state yet.
+	for _, extension := range []string{dagYAMLExtension, dagYMLExtension} {
+		if localPath, err := s.safeItemFilePath(name, SyncItemKindDAG, extension); err == nil && fileutil.FileExists(localPath) {
+			return true
+		}
+	}
+	return false
+}
+
+// renamedDAGs holds the IDs of DAGs with one content: those that left the
+// repository, and those that a pull brings.
+type renamedDAGs struct {
+	from, to []string
+}
+
+// dagFile is a DAG and the hash of its content.
+type dagFile struct {
+	id, hash string
+}
+
+// inAnyFolder returns the file without its folder, which is no part of the
+// name that a DAG's suspension is kept by.
+func (f dagFile) inAnyFolder() dagFile {
+	return dagFile{id: path.Base(f.id), hash: f.hash}
+}
+
+// remoteRenames returns the DAGs that the remote renamed: new DAGs with the
+// content that DAGs which left the repository were last synced with. A DAG
+// that only moved to another folder is not renamed.
+func (s *serviceImpl) remoteRenames(state *State, items []repoSyncItem, repoFileSet map[string]struct{}) ([]*renamedDAGs, error) {
+	var left []dagFile
+	for id, item := range state.Items {
+		// A DAG that an earlier pull found deleted, and one that another sync
+		// took over, did not leave with this pull.
+		if _, stays := repoFileSet[id]; stays || item.Kind != SyncItemKindDAG || item.LastSyncedHash == "" || item.RemoteDeleted || item.HandedOff {
+			continue
+		}
+		left = append(left, dagFile{id: id, hash: item.LastSyncedHash})
+	}
+	if len(left) == 0 {
+		return nil, nil
+	}
+	added, err := s.newDAGs(state, items)
+	if err != nil {
+		return nil, err
+	}
+
+	addedIDs := make(map[string]struct{}, len(added))
+	leftNames, addedNames := make(map[dagFile]struct{}), make(map[dagFile]struct{})
+	for _, dag := range left {
+		leftNames[dag.inAnyFolder()] = struct{}{}
+	}
+	for _, dag := range added {
+		addedIDs[dag.id] = struct{}{}
+		addedNames[dag.inAnyFolder()] = struct{}{}
+	}
+	byHash := make(map[string]*renamedDAGs)
+	for _, dag := range left {
+		if _, moved := addedNames[dag.inAnyFolder()]; moved {
+			continue
+		}
+		if byHash[dag.hash] == nil {
+			byHash[dag.hash] = &renamedDAGs{}
+		}
+		byHash[dag.hash].from = append(byHash[dag.hash].from, dag.id)
+	}
+	var renames []*renamedDAGs
+	for _, dag := range added {
+		renamed := byHash[dag.hash]
+		if _, moved := leftNames[dag.inAnyFolder()]; moved || renamed == nil {
+			continue
+		}
+		if topID := path.Base(dag.id); topID != dag.id {
+			// What is kept by the name is that of the DAG at the top.
+			_, topAdded := addedIDs[topID]
+			if top := state.Items[topID]; topAdded || top != nil && top.Kind == SyncItemKindDAG {
+				continue
+			}
+		}
+		if len(renamed.to) == 0 {
+			slices.Sort(renamed.from)
+			renames = append(renames, renamed)
+		}
+		renamed.to = append(renamed.to, dag.id)
+	}
+	return renames, nil
+}
+
+// newDAGs returns the DAGs of items that are not here yet.
+func (s *serviceImpl) newDAGs(state *State, items []repoSyncItem) ([]dagFile, error) {
+	var added []dagFile
+	for _, item := range items {
+		if item.kind != SyncItemKindDAG || state.Items[item.id] != nil {
+			continue
+		}
+		localPath, err := s.safeItemFilePath(item.id, item.kind, item.extension)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := os.Lstat(localPath); !os.IsNotExist(err) || s.untrackedDAGExtension(item) != "" {
+			continue
+		}
+		repoFilePath, err := s.safeRepoPathToFilePath(item.repoPath)
+		if err != nil {
+			return nil, err
+		}
+		hash, err := safeHashFileWithinBase(s.gitClient.repoPath, repoFilePath)
+		if err != nil {
+			return nil, err
+		}
+		added = append(added, dagFile{id: item.id, hash: hash})
+	}
+	return added, nil
+}
+
+// suspendRemoteRenames keeps the DAGs suspended that the remote renamed, and
+// returns their IDs. Which of several DAGs of one content became which is
+// unknown, so one that is suspended counts for all of them.
+func (s *serviceImpl) suspendRemoteRenames(ctx context.Context, renames []*renamedDAGs) ([]string, error) {
+	var suspended []string
+	for _, renamed := range renames {
+		oldID, err := s.firstSuspended(ctx, renamed.from)
+		if err != nil {
+			return nil, err
+		}
+		if oldID == "" {
+			continue
+		}
+		for _, newID := range renamed.to {
+			if err := s.carrySuspension(ctx, SyncItemKindDAG, oldID, newID); err != nil {
+				return nil, err
+			}
+			logger.Info(ctx, "Suspended a DAG that a pull found renamed from a suspended one",
+				slog.String("from", oldID), slog.String("to", newID))
+			suspended = append(suspended, newID)
+		}
+	}
+	return suspended, nil
+}
+
+// carryRemoteRenames gives the DAGs that the remote renamed the settings,
+// notifications, and the like of their old names, but not the webhook. Nothing
+// moves when it is unknown whose it is, as with several DAGs of one content.
+func (s *serviceImpl) carryRemoteRenames(ctx context.Context, state *State, items []repoSyncItem, renames []*renamedDAGs) ([]*carriedDAG, error) {
+	if len(renames) == 0 {
+		return nil, nil
+	}
+	arriving := make(map[string]int)
+	for _, item := range items {
+		if item.kind == SyncItemKindDAG {
+			arriving[path.Base(item.id)]++
+		}
+	}
+	var dags []dagRename
+	for _, renamed := range renames {
+		if len(renamed.from) != 1 || len(renamed.to) != 1 {
+			warnSettingsStay(ctx, renamed.from, renamed.to, "several DAGs have one content")
+			continue
+		}
+		oldID, newID := renamed.from[0], renamed.to[0]
+		if newName := path.Base(newID); newName != newID && arriving[newName] > 1 {
+			warnSettingsStay(ctx, renamed.from, renamed.to, "the pull brings another DAG with the new name")
+			continue
+		}
+		oldPath, err := s.safeItemFilePath(oldID, SyncItemKindDAG, s.syncItemFileExtension(oldID, state.Items[oldID]))
+		if err != nil {
+			return nil, err
+		}
+		dags = append(dags, dagRename{from: oldID, to: newID, oldPath: oldPath})
+	}
+	return s.carryData(ctx, state, dags, "", false, false)
+}
+
+// finishRemoteRenames ends the renames of the DAGs, and returns the webhooks
+// that stay under the old names. A DAG that stays as a conflict keeps its own.
+func (s *serviceImpl) finishRemoteRenames(ctx context.Context, dags []*carriedDAG) []LeftWebhook {
+	var left []LeftWebhook
+	for _, dag := range dags {
+		if s.finishRename(ctx, dag) {
+			webhook := LeftWebhook{From: dag.from, To: dag.to}
+			logger.Warn(ctx, "A pull found a DAG renamed: "+webhook.String(), slog.String("from", dag.from), slog.String("to", dag.to))
+			left = append(left, webhook)
+		}
+	}
+	return left
+}
+
+// firstSuspended returns the first of the DAGs ids that is suspended, or "".
+func (s *serviceImpl) firstSuspended(ctx context.Context, ids []string) (string, error) {
+	for _, id := range ids {
+		suspended, err := s.dagData.IsSuspended(ctx, path.Base(id))
+		if err != nil {
+			return "", fmt.Errorf("failed to read the suspension of %q: %w", id, err)
+		}
+		if suspended {
+			return id, nil
+		}
+	}
+	return "", nil
 }
 
 // locksDAGFiles reports whether the files of items of kind have write locks
@@ -518,6 +870,8 @@ func (s *serviceImpl) Pull(ctx context.Context) (*SyncResult, error) {
 	result.Synced = syncResult.synced
 	result.Deleted = syncResult.deleted
 	result.Conflicts = syncResult.conflicts
+	result.Suspended = syncResult.suspended
+	result.LeftWebhooks = syncResult.leftWebhooks
 
 	// Inventories are compared even when the repository is up to date, so
 	// a change made to them in Dagu is undone.
@@ -535,6 +889,12 @@ func (s *serviceImpl) Pull(ctx context.Context) (*SyncResult, error) {
 	if result.InventoriesUpdated {
 		result.Message += "; node inventories updated"
 	}
+	if len(result.Suspended) > 0 {
+		result.Message += "; suspended, as renames of a suspended DAG: " + strings.Join(result.Suspended, ", ")
+	}
+	for _, webhook := range result.LeftWebhooks {
+		result.Message += "; " + webhook.String()
+	}
 
 	return result, nil
 }
@@ -550,12 +910,14 @@ type repoSyncItem struct {
 }
 
 type localSyncResult struct {
-	synced    []string
-	deleted   []string
-	conflicts []string
+	synced       []string
+	deleted      []string
+	conflicts    []string
+	suspended    []string
+	leftWebhooks []LeftWebhook
 }
 
-func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResult, commitHash string) (localSyncResult, error) {
+func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResult, commitHash string) (result localSyncResult, _ error) {
 	checkedAt := time.Now()
 	var synced []string
 	var deleted []string
@@ -606,6 +968,23 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 	}
 	if err := s.forgetMovedWikiEdits(state, items, repoFileSet); err != nil {
 		return localSyncResult{}, err
+	}
+	// What the DAGs keep comes before anything is removed, so that the pull
+	// after one that fails here finds the renames again.
+	var suspended []string
+	if s.dagData != nil {
+		renames, err := s.remoteRenames(state, items, repoFileSet)
+		if err != nil {
+			return localSyncResult{}, err
+		}
+		if suspended, err = s.suspendRemoteRenames(ctx, renames); err != nil {
+			return localSyncResult{}, err
+		}
+		carried, err := s.carryRemoteRenames(ctx, state, items, renames)
+		if err != nil {
+			return localSyncResult{}, err
+		}
+		defer func() { result.leftWebhooks = s.finishRemoteRenames(ctx, carried) }()
 	}
 	deleted, deleteConflicts, err := s.syncRemoteDeletes(ctx, state, repoFileSet, tracked, pullResult.CurrentCommit)
 	if err != nil {
@@ -885,7 +1264,7 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 	state.Path = cleanRepoPath(s.cfg.Path)
 	s.updateSuccessStateWithCommit(state, commitHash)
 
-	return localSyncResult{synced: synced, deleted: deleted, conflicts: conflicts}, nil
+	return localSyncResult{synced: synced, deleted: deleted, conflicts: conflicts, suspended: suspended}, nil
 }
 
 func newItemState(item repoSyncItem, commitHash, contentHash string, now time.Time) *SyncItemState {
@@ -2702,6 +3081,21 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 	if message == "" {
 		message = fmt.Sprintf("Move %s to %s", oldID, newID)
 	}
+	var carried []*carriedDAG
+	// carry gives the DAG under its new name what it has under the old one.
+	carry := func(keep bool) error {
+		err := s.carrySuspension(ctx, oldState.Kind, oldID, newID)
+		if err == nil && oldState.Kind == SyncItemKindDAG {
+			carried, err = s.carryData(ctx, state, []dagRename{{from: oldID, to: newID, oldPath: oldLocalPath}}, newLocalPath, keep, true)
+		}
+		return err
+	}
+	if !oldFileExists {
+		// The file was renamed before this move, which records it.
+		if err := carry(true); err != nil {
+			return err
+		}
+	}
 	commitHash, err := s.gitClient.commitAndPush(ctx, message, func() error {
 		if err := safeWriteFileWithinBase(s.gitClient.repoPath, newRepoAbsPath, content, perm); err != nil {
 			return fmt.Errorf("failed to write to repo: %w", err)
@@ -2715,10 +3109,27 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 	}
 	if oldFileExists {
 		err := s.withDAGLocks(ctx, oldState.Kind, func() error {
-			return s.renameItemFile(oldID, newID, oldState.Kind, oldLocalPath, newLocalPath)
+			// The rename refuses a file made there since the check above, which
+			// then keeps its own suspension and settings.
+			if _, err := os.Lstat(newLocalPath); os.IsNotExist(err) {
+				if err := carry(false); err != nil {
+					return err
+				}
+			}
+			if err := s.renameItemFile(oldID, newID, oldState.Kind, oldLocalPath, newLocalPath); err != nil {
+				return err
+			}
+			for _, dag := range carried {
+				dag.drop(ctx)
+			}
+			return nil
 		}, oldID, newID)
 		if err != nil {
 			return fmt.Errorf("remote move committed but local rename failed; pull to reconcile: %w", err)
+		}
+	} else {
+		for _, dag := range carried {
+			s.finishRename(ctx, dag)
 		}
 	}
 

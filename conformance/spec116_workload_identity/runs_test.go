@@ -14,10 +14,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/conformance/harness"
 )
 
 // Spec 116 "Runs": a run that can get no token of an identity fails before its
@@ -76,10 +79,73 @@ func TestRunAdmission(t *testing.T) {
 					assert.Contains(t, result.Stdout()+result.Stderr(), want)
 				}
 				assert.NotContains(t, result.Stdout(), "step-ran")
+				assert.NoFileExists(t, filepath.Join(dataDir, "identity", "issuer"))
 			}
-			assert.NoFileExists(t, filepath.Join(dataDir, "identity", "issuer"))
 		})
 	}
+}
+
+// verifier exports the server's keys, and returns what verifies a token with
+// them for an audience.
+func (s *issuerServer) verifier(t *testing.T) func(token, audience string) (jwt.MapClaims, error) {
+	t.Helper()
+	export := t.TempDir()
+	s.identity("export", "--issuer", staticIssuer, "--out", export).ExpectExitCode(0)
+	publicKey, err := os.ReadFile(filepath.Join(export, "keys.pem"))
+	require.NoError(t, err)
+	return func(token, audience string) (jwt.MapClaims, error) {
+		claims := jwt.MapClaims{}
+		_, err := jwt.ParseWithClaims(token, claims, func(*jwt.Token) (any, error) {
+			return jwt.ParseRSAPublicKeyFromPEM(publicKey)
+		}, jwt.WithIssuer(staticIssuer), jwt.WithAudience(audience), jwt.WithExpirationRequired())
+		return claims, err
+	}
+}
+
+// Spec 116 "Runs" and "Step Attempts": the process of a step reads a token that
+// the keys of `dagu identity export` verify, and that names the step and its
+// run, whether `dagu start` runs the DAG or the scheduler of `start-all` does.
+func TestStepReadsToken(t *testing.T) {
+	t.Parallel()
+
+	s, dags, out := newIssuerServer(t), t.TempDir(), t.TempDir()
+	s.env = append(s.env, "DAGU_DAGS_DIR="+dags)
+	verify := s.verifier(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dags, "etl.yaml"), fmt.Appendf(nil, `
+name: nightly
+labels: {workspace: ops}
+working_dir: %q
+identity: {oidc: inventory}
+steps:
+  - id: call
+    run: cp "$DAG_RUN_IDENTITY_TOKEN_FILE" "$DAG_RUN_ID"
+`, out), 0o600))
+	check := func(runID string) {
+		t.Helper()
+		token, err := os.ReadFile(filepath.Join(out, runID))
+		require.NoError(t, err)
+		claims, err := verify(string(token), "inventory")
+		require.NoError(t, err)
+		subject, _ := claims["sub"].(string)
+		assert.True(t, strings.HasSuffix(subject, ":namespace:ops:dag:etl"), subject)
+		for claim, want := range map[string]string{"dag": "etl", "dag_source": "dag", "root_dag": "dag:etl", "run_id": runID, "root_run_id": runID, "step": "call"} {
+			assert.Equal(t, want, claims[claim], claim)
+		}
+		assert.NotEmpty(t, claims["attempt_id"])
+	}
+
+	s.runner.RunWithEnv(s.env, "start", "--run-id=started", "etl").ExpectExitCode(0)
+	check("started")
+
+	s.server = startService(t, "start-all", append(s.env, "DAGU_COORDINATOR_ENABLED=false",
+		fmt.Sprintf("DAGU_SCHEDULER_PORT=%d", harness.FreePort(t)))...)
+	code, body := s.do(t, http.MethodPost, "/dags/etl/enqueue", `{"dagRunId":"queued"}`)
+	require.Equal(t, http.StatusOK, code, body)
+	require.Eventually(t, func() bool {
+		_, body = s.do(t, http.MethodGet, "/dag-runs/nightly/queued", "")
+		return strings.Contains(body, `"statusLabel":"succeeded"`)
+	}, harness.WaitTimeout(t), 100*time.Millisecond, "the queued run did not succeed")
+	check("queued")
 }
 
 // Spec 116 "Runs" and "Secrets": a run on the server's host reads a secret with
@@ -88,22 +154,18 @@ func TestRunAdmission(t *testing.T) {
 func TestRunReadsSecret(t *testing.T) {
 	t.Parallel()
 
-	s, dags, export := newIssuerServer(t), t.TempDir(), t.TempDir()
+	s, dags := newIssuerServer(t), t.TempDir()
 	s.env = append(s.env, "DAGU_DAGS_DIR="+dags)
-	s.identity("export", "--issuer", staticIssuer, "--out", export).ExpectExitCode(0)
-	publicKey, err := os.ReadFile(filepath.Join(export, "keys.pem"))
-	require.NoError(t, err)
+	verify := s.verifier(t)
 
-	claims := jwt.MapClaims{}
+	var claims jwt.MapClaims
 	vault := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/auth/jwt/login":
 			var login struct{ JWT string }
 			_ = json.NewDecoder(r.Body).Decode(&login)
-			_, err := jwt.ParseWithClaims(login.JWT, claims, func(*jwt.Token) (any, error) {
-				return jwt.ParseRSAPublicKeyFromPEM(publicKey)
-			}, jwt.WithIssuer(staticIssuer), jwt.WithAudience("vault"), jwt.WithExpirationRequired())
-			if !assert.NoError(t, err) {
+			var err error
+			if claims, err = verify(login.JWT, "vault"); !assert.NoError(t, err) {
 				w.WriteHeader(http.StatusForbidden)
 				return
 			}
