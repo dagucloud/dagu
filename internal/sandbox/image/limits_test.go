@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -28,36 +29,49 @@ func TestLimits(t *testing.T) {
 	}
 	tests := []struct {
 		name  string
-		layer testLayer
+		image testImage
 		err   string
 	}{
 		{
 			name:  "download",
-			layer: layerOf(file("random", string(randomBytes(t, limit)))),
-			err:   "the layers have",
+			image: testImage{layers: []testLayer{layerOf(file("random", string(randomBytes(t, limit))))}},
+			err:   fmt.Sprintf("the layers have more than %d bytes", limit),
+		},
+		{
+			// The sizes add up to more than an int64 holds.
+			name: "layer sizes",
+			image: testImage{
+				layers: []testLayer{layerOf(file("a", "a")), layerOf(file("b", "b"))},
+				editManifest: func(m *ocispec.Manifest) {
+					for i := range m.Layers {
+						m.Layers[i].Size = 1 << 62
+					}
+				},
+			},
+			err: fmt.Sprintf("the layers have more than %d bytes", limit),
 		},
 		{
 			name:  "uncompressed layers",
-			layer: layerOf(file("zeros", strings.Repeat("\x00", 8*limit))),
+			image: testImage{layers: []testLayer{layerOf(file("zeros", strings.Repeat("\x00", 8*limit)))}},
 			err:   fmt.Sprintf("the uncompressed layers hold more than %d bytes", limit),
 		},
 		{
 			// Each small file takes a block of the image, but few bytes of
 			// the layer.
 			name:  "image",
-			layer: layerOf(many...),
+			image: testImage{layers: []testLayer{layerOf(many...)}},
 			err:   fmt.Sprintf("the image takes more than %d bytes", limit),
 		},
 		{
 			name:  "sparse file",
-			layer: testLayer{raw: sparseLayer("huge", math.MaxInt64)},
+			image: testImage{layers: []testLayer{{raw: sparseLayer("huge", math.MaxInt64)}}},
 			err:   fmt.Sprintf("the image takes more than %d bytes", limit),
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			reg := newTestRegistry(t)
-			reg.push("app", "1", testImage{layers: []testLayer{tt.layer}})
+			reg.push("app", "1", tt.image)
 			s, dir := openStore(t, limit)
 			_, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
 			require.ErrorContains(t, err, tt.err)

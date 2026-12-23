@@ -116,7 +116,8 @@ type refRecord struct {
 
 // Open returns the store in dir, and makes the directory if it is missing.
 // A pull downloads at most maxSize bytes, its layers hold at most maxSize
-// bytes uncompressed, and the image it stores takes at most maxSize bytes.
+// bytes uncompressed, and the file system of the image it stores takes at
+// most maxSize bytes.
 func Open(dir string, maxSize int64) (*Store, error) {
 	if maxSize <= 0 {
 		return nil, fmt.Errorf("the size limit %d is not positive", maxSize)
@@ -224,12 +225,9 @@ func (s *Store) store(ctx context.Context, reg *registry, remote *remoteImage, s
 		return img, err
 	}
 
-	var size int64
-	for _, l := range remote.layers {
-		size += l.Size
-	}
-	if size > s.maxSize {
-		return Image{}, fmt.Errorf("the layers have %d bytes, more than %d", size, s.maxSize)
+	size, err := s.downloadSize(remote.layers)
+	if err != nil {
+		return Image{}, err
 	}
 	if err := s.sweep(); err != nil {
 		return Image{}, err
@@ -269,6 +267,21 @@ func (s *Store) store(ctx context.Context, reg *registry, remote *remoteImage, s
 		return Image{}, err
 	}
 	return s.load(remote.digest)
+}
+
+// downloadSize returns the bytes of the layers, which may be at most the
+// store's limit.
+func (s *Store) downloadSize(layers []ocispec.Descriptor) (int64, error) {
+	var size int64
+	for _, l := range layers {
+		// Compared before it is added, as a sum of sizes that a manifest
+		// declares can overflow.
+		if l.Size > s.maxSize-size {
+			return 0, fmt.Errorf("the layers have more than %d bytes", s.maxSize)
+		}
+		size += l.Size
+	}
+	return size, nil
 }
 
 func download(ctx context.Context, reg *registry, d ocispec.Descriptor, path string) error {

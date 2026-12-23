@@ -167,8 +167,10 @@ type testImage struct {
 	platform *ocispec.Platform
 	env      []string
 	layers   []testLayer
-	// editConfig, when set, changes the config before it is pushed.
-	editConfig func(*ocispec.Image)
+	// editConfig and editManifest, when set, change the config and the
+	// manifest before they are pushed.
+	editConfig   func(*ocispec.Image)
+	editManifest func(*ocispec.Manifest)
 }
 
 type testLayer struct {
@@ -242,6 +244,9 @@ func (r *testRegistry) push(repo, tag string, img testImage) ocispec.Descriptor 
 		MediaType: ocispec.MediaTypeImageManifest,
 		Config:    r.addBlob(ocispec.MediaTypeImageConfig, configJSON),
 		Layers:    layers,
+	}
+	if img.editManifest != nil {
+		img.editManifest(&m)
 	}
 	body, err := json.Marshal(m)
 	require.NoError(t, err)
