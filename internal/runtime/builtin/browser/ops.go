@@ -1008,6 +1008,7 @@ func (r *run) launchOptions(ctx context.Context, recordID string) (launchOptions
 		return launchOptions{}, err
 	}
 	opts := launchOptions{
+		Shared:         r.shared != nil,
 		Executable:     r.cfg.Browser.Executable,
 		Headless:       r.cfg.headless(),
 		Viewport:       r.cfg.Browser.Viewport,

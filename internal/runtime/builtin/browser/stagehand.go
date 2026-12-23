@@ -454,16 +454,18 @@ func (l stagehandLauncher) startOnPort(ctx context.Context, opts launchOptions, 
 }
 
 func (stagehandLauncher) Reattach(ctx context.Context, handle browserHandle, opts launchOptions) (engine, error) {
-	browser, err := stagehand.ConnectLocalBrowser(ctx, stagehand.LocalBrowserConnectOptions{
-		CDPURL:      handle.CDPURL,
-		ExtensionID: handle.ExtensionID,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("reattach browser: %w", err)
-	}
-	eng, err := startEngine(ctx, browser, handle.CDPURL, opts)
-	if err != nil {
-		return nil, errors.Join(err, browser.Close(context.WithoutCancel(ctx)))
+	eng := startOnSharedConnection(ctx, handle, opts)
+	if eng == nil {
+		browser, err := stagehand.ConnectLocalBrowser(ctx, stagehand.LocalBrowserConnectOptions{
+			CDPURL:      handle.CDPURL,
+			ExtensionID: handle.ExtensionID,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("reattach browser: %w", err)
+		}
+		if eng, err = startEngine(ctx, browser, handle.CDPURL, opts); err != nil {
+			return nil, errors.Join(err, browser.Close(context.WithoutCancel(ctx)))
+		}
 	}
 	eng.handle.ExtensionID = handle.ExtensionID
 	eng.handle.ExtensionDir = handle.ExtensionDir
@@ -480,6 +482,24 @@ func (stagehandLauncher) Reattach(ctx context.Context, handle browserHandle, opt
 		return nil, errors.Join(err, eng.Close(context.WithoutCancel(ctx)))
 	}
 	return eng, nil
+}
+
+// startOnSharedConnection starts an engine on the connection kept to the
+// browser of handle. It returns nil when none is kept or the browser no
+// longer answers on it, as after its connection broke.
+func startOnSharedConnection(ctx context.Context, handle browserHandle, opts launchOptions) *stagehandEngine {
+	if !opts.Shared {
+		return nil
+	}
+	connection := sharedConnections.take(handle)
+	if connection == nil {
+		return nil
+	}
+	eng, err := startEngine(ctx, connection, handle.CDPURL, opts)
+	if err != nil {
+		return nil
+	}
+	return eng
 }
 
 // startCertProxy starts the proxy that presents opts.ClientCertificates for
@@ -622,6 +642,7 @@ func startEngine(ctx context.Context, browser *stagehand.Browser, cdpURL string,
 		endCalls:        endCalls,
 		sink:            sink,
 		handle:          browserHandle{CDPURL: cdpURL},
+		shared:          opts.Shared,
 		pageCallTimeout: pageCallTimeout,
 		settleWait:      settleTimeout,
 		botCheckWait:    botCheckWait,
@@ -694,6 +715,8 @@ type stagehandEngine struct {
 	endCalls context.CancelFunc
 	sink     *telemetrySink
 	handle   browserHandle
+	// shared keeps the connection when the engine detaches.
+	shared bool
 	// downloads saves downloads into the step's artifacts; nil when
 	// downloads are refused.
 	downloads *browserhost.DownloadWatcher
@@ -1728,7 +1751,11 @@ func (e *stagehandEngine) WaitForDownloads(ctx context.Context, grace, timeout t
 // Detach leaves the browser running. Closing the SDK browser handle would
 // terminate it and delete the unpacked extension a later reattach needs.
 func (e *stagehandEngine) Detach(ctx context.Context) error {
-	return e.release(ctx)
+	err := e.release(ctx)
+	if e.shared && err == nil {
+		sharedConnections.put(e.handle, e.browser)
+	}
+	return err
 }
 
 // Close terminates the browser, and then the proxy that presented its

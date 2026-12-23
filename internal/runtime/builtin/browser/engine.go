@@ -151,6 +151,9 @@ type launchOptions struct {
 	// DismissConfirm answers the confirm dialogs pages open with cancel in
 	// place of OK.
 	DismissConfirm bool
+	// Shared keeps the connection to the browser, once the engine detaches,
+	// for the next engine this process attaches to it.
+	Shared bool
 	// NoSandbox turns off the browser sandbox.
 	NoSandbox bool
 	Generate  generateFunc

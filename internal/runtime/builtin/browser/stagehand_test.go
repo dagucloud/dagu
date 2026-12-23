@@ -1555,6 +1555,32 @@ func TestStagehandReattachAfterProcessExit(t *testing.T) {
 	}, 10*time.Second, 200*time.Millisecond, "closing terminates the browser")
 }
 
+// The steps that share a browser use one connection to it, however many
+// they are, and the last one still closes it.
+func TestStagehandSharedStepsUseOneConnection(t *testing.T) {
+	t.Parallel()
+	chrometest.Require(t)
+
+	model := &shopModel{}
+	opts := launchOptions{Generate: model.generate, Shared: true}
+	eng := launchBrowser(t, opts)
+	handle, connection := eng.Handle(), eng.(*stagehandEngine).browser
+	for range 3 {
+		require.NoError(t, eng.Detach(t.Context()))
+		var err error
+		eng, err = stagehandLauncher{}.Reattach(t.Context(), handle, opts)
+		require.NoError(t, err)
+		assert.Same(t, connection, eng.(*stagehandEngine).browser)
+
+		require.NoError(t, eng.Goto(t.Context(), serveShop(t), time.Minute))
+		outcome, err := eng.Act(t.Context(), "Click the Submit button", nil, nil, time.Minute)
+		require.NoError(t, err)
+		assert.True(t, outcome.Success, outcome.Message)
+	}
+	require.NoError(t, eng.Close(t.Context()))
+	assert.Error(t, browserhost.Probe(t.Context(), handle.CDPURL))
+}
+
 // The runtime tries once to open its socket to the browser, and a host can
 // refuse that try, so one refusal must not fail the step. A browser that
 // keeps refusing fails the start, within a bound. Both run on one browser,
