@@ -848,6 +848,11 @@ admin to look first.
   pins the issuer besides the mount.
 - A document that uploads keys holds those the server published when Dagu
   wrote it. After a key rotation, the admin applies a new one.
+- The Terraform form for an [existing provider](#existing-providers) of Google
+  Cloud, or an existing mount of Vault, uploads no keys, and says so. After a
+  key rotation, the admin updates the keys with the script, or with the
+  document that made the provider or the mount. Until then, the cloud accepts
+  tokens of the old keys, also of a leaked one.
 
 #### CloudFormation
 
