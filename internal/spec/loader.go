@@ -1130,7 +1130,6 @@ func prepareDocumentContext(ctx buildContext, baseDef, spec *dag) (buildContext,
 		return ctx, nil, err
 	}
 	ctx.baseDAG = baseDAG
-	ctx.baseEnv = baseDef.Env
 	ctx.baseDefaults = baseDefaults
 	return ctx, baseDAG, nil
 }

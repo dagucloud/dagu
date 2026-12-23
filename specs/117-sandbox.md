@@ -49,6 +49,8 @@ field to a step that already works.
 
 - [RFC 039: Sandboxed Steps](../rfcs/039-sandboxed-steps.md) gives the design
   and its reasons.
+- [Spec 003](003-value-resolution.md) defines value references and when they
+  resolve.
 - [Spec 012](012-step-outputs.md) defines step outputs.
 - [Spec 017](017-built-in-run-context.md) defines the built-in variables.
 - [Spec 067](067-harness.md) defines `harness.run` and remote ACP agents.
@@ -106,20 +108,14 @@ steps:
 
 - A name has 1 to 63 characters: lowercase letters, digits, and `-`, and it
   starts with a letter or a digit.
-- `image` and `name` can refer to params that the DAG declares by name and to
-  the `env` of the DAG, and to nothing else. They take their values from
-  these when the run starts. A variable that a step sets, in its `env`, with
-  an output, or as an approval or push-back input, does not change them, and
-  neither does a `dotenv` file.
-- An entry of `env` that they read can also refer to `consts` and to
-  variables of the host. Neither they nor such an entry can run a command or
-  refer to a step, to another scope, such as `context`, or to a variable that
-  Dagu sets for the run or a step or whose name starts with `DAGU_`.
-- The other keys are literal.
+- `image` and `name` resolve their references when the step starts, as
+  `container.image` does (Spec 003). A name without a reference is checked
+  when the DAG loads, and a name with one when it resolves.
+- The string form and the other keys are literal.
 - `cpus` is a whole number from 1 to 2147483647.
 - A size is a whole number with `MiB` or `GiB`.
 - A document can describe a name more than once only with the same settings,
-  where a key that is left out has its default.
+  compared as written, where a key that is left out has its default.
 - A base config cannot have the field, and neither can its steps and its
   handlers. A template of `actions` or `step_types`, also one of a base
   config, can set it, as the step that it expands can.
@@ -404,9 +400,7 @@ ran since the start of the sandbox shares one.
 - a string that no object in the document describes
 - two objects of one name that differ
 - `false` on a DAG
-- `image` or `name` with a reference that
-  [The Field `sandbox`](#the-field-sandbox) does not allow, also in an entry
-  of `env` that it reads
+- a string, or a `name` without a reference, that breaks the rule of a name
 - `sandbox` on a step whose action cannot run in one, or that runs on another
   host: with `nodes`, or a `run` step of a DAG with `ssh` or `node: required`
 - `sandbox` together with `container` on one step, or on one DAG
@@ -419,6 +413,7 @@ ran since the start of the sandbox shares one.
 
 These fail the step before its command runs. The error gives the reason:
 
+- a `name` that breaks the rule of a name once its references resolve
 - the host cannot run a sandbox
 - the image cannot be pulled, or has no build for this CPU architecture
 - a limit of [Configuration](#configuration) does not allow the sandbox

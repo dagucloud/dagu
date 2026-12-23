@@ -138,37 +138,6 @@ func TestHasReferenceToNamespace(t *testing.T) {
 	}
 }
 
-func TestReferenceScopes(t *testing.T) {
-	t.Parallel()
-
-	assert.Equal(t, []string{"params", "steps", "env"}, value.ReferenceScopes(
-		"${params.image}:${steps.a.outputs.tag}-$build.stdout-${params}-${env.TAG}"))
-	assert.Empty(t, value.ReferenceScopes(`node:${TAG}-$TAG-${TAG:-22}-$ACR.io-\${steps.a.outputs.tag}`))
-}
-
-func TestPathReferenceNames(t *testing.T) {
-	t.Parallel()
-
-	assert.Equal(t, []string{"build", "ACR", "CFG", "params"}, value.PathReferenceNames(
-		"${build.stdout} $ACR.azurecr.io/x ${CFG.image} $build.exit_code ${params.cfg.image} ${params.tag}"))
-	assert.Empty(t, value.PathReferenceNames(`node:${TAG}-$TAG-${env.TAG}-\$ACR.io`))
-}
-
-func TestReferences(t *testing.T) {
-	t.Parallel()
-
-	assert.Equal(t, []string{"${params.env}", "$TAG", "${A:-b}", "$1", "${A:-${B}"},
-		value.References(`dev-${params.env}-$TAG.io-\${X}-${A:-b}$1-$@-${A:-${B}}`))
-	assert.Empty(t, value.References(`a-\${TAG}-$-b`))
-}
-
-func TestWithoutReferences(t *testing.T) {
-	t.Parallel()
-
-	assert.Equal(t, "dev---x-", value.WithoutReferences("dev-${params.env}-$TAG-x-${A:-b}$1"))
-	assert.Equal(t, `a-\${TAG}-$-b`, value.WithoutReferences(`a-\${TAG}-$-b`))
-}
-
 func TestHasReferenceToPath(t *testing.T) {
 	t.Parallel()
 

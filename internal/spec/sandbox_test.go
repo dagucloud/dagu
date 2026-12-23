@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
@@ -79,6 +78,34 @@ handler_on:
 	require.True(t, dag.HandlerOn.Exit.InheritsSandbox)
 }
 
+// image and name take references as container.image does: a step output that
+// image reads orders the step after the step that sets it, also a step that
+// names the sandbox. A name with a reference is checked once it resolves.
+func TestSandboxReferences(t *testing.T) {
+	t.Parallel()
+
+	dag := loadSandboxed(t, `
+params:
+  - env: ci
+steps:
+  - id: tag
+    run: echo v=22 >> "$DAGU_OUTPUT_FILE"
+    outputs: [{ name: v }]
+  - id: described
+    sandbox: { name: dev, image: "node:${steps.tag.outputs.v}" }
+    run: ls
+  - id: named
+    sandbox: dev
+    run: ls
+  - id: unchecked
+    sandbox: { name: "Dev_${params.env}", image: node:22 }
+    run: ls
+`)
+	require.Equal(t, []ir.InferredDependency{{Step: "tag", Field: "steps[1].sandbox.image"}}, dag.Steps[1].InferredDepends)
+	require.Equal(t, []ir.InferredDependency{{Step: "tag", Field: "steps[2].sandbox.image"}}, dag.Steps[2].InferredDepends)
+	require.Equal(t, "Dev_${params.env}", dag.Steps[3].Sandbox.Name)
+}
+
 // A template of actions or step_types sets sandbox as the step that it
 // expands would, also a template of the base config.
 func TestSandboxFromTemplate(t *testing.T) {
@@ -105,28 +132,6 @@ step_types:
 	require.False(t, dag.Steps[0].Sandboxed())
 	require.Equal(t, "python:3.13", dag.Steps[1].Sandbox.Image)
 	require.False(t, dag.Steps[1].InheritsSandbox)
-}
-
-// A load that evaluates env, as the load of a run does, checks env as the DAG
-// and its base config write it. Evaluation replaces a reference with the
-// value that it reads: here the payload of a webhook run and a variable that
-// Dagu sets for a step that starts the run.
-func TestSandboxEnvAsWritten(t *testing.T) {
-	t.Setenv(runenv.EnvKeyTraceParent, "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
-	ctx := config.WithConfig(t.Context(), &config.Config{SandboxEnabled: true})
-	const steps = `
-steps:
-  - id: a
-    sandbox: { image: "${IMG}" }
-    run: ls
-`
-	_, err := spec.LoadYAML(ctx, []byte(`env: [{ IMG: "${WEBHOOK_PAYLOAD}" }]`+steps),
-		spec.WithParams("WEBHOOK_PAYLOAD=node:22"))
-	require.ErrorContains(t, err, `"${IMG}" refers to IMG, whose value in env refers to WEBHOOK_PAYLOAD, a variable that Dagu sets or reserves`)
-
-	_, err = spec.LoadYAML(ctx, []byte(steps),
-		spec.WithBaseConfigContent([]byte(`env: [{ IMG: "node:${TRACEPARENT}" }]`)))
-	require.ErrorContains(t, err, `"${IMG}" refers to IMG, whose value in env refers to TRACEPARENT, a variable that Dagu sets or reserves`)
 }
 
 // The working directory of a sandboxed step is resolved as the run resolves

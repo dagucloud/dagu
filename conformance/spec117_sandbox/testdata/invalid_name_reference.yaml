@@ -1,7 +1,0 @@
-steps:
-  - id: tag
-    run: echo dev
-    output: NAME
-  - id: a
-    sandbox: { image: node:22, name: "${tag.stdout}" }
-    run: ls

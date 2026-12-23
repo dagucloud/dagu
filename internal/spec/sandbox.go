@@ -20,11 +20,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/spec/types"
 )
 
 // Spec 117, "The Field sandbox". The parsers read its value; resolveSandboxes
@@ -40,31 +38,10 @@ const (
 
 var defaultSandboxExclude = []string{"node_modules", ".venv"}
 
-var (
-	sandboxNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
-	// sandboxNameTextPattern matches the text of a name around its references.
-	sandboxNameTextPattern = regexp.MustCompile(`^[a-z0-9-]{0,63}$`)
-	sandboxSizePattern     = regexp.MustCompile(`^([1-9][0-9]*)(MiB|GiB)$`)
-)
+var sandboxSizePattern = regexp.MustCompile(`^([1-9][0-9]*)(MiB|GiB)$`)
 
 // sandboxFields are the keys that describe a sandbox.
 var sandboxFields = []string{"image", "name", "exclude", "network", "cpus", "memory", "disk"}
-
-// sandboxVariableExpression matches the expression of a braced reference that
-// reads a variable: NAME, env.NAME, or #NAME, followed by a path, such as
-// .key, or by a shell operator and its word, such as :-22.
-var sandboxVariableExpression = regexp.MustCompile(`^#?(?:env\.)?([A-Za-z_][A-Za-z0-9_]*)(.*)$`)
-
-// undefinedVariable says why a variable of an image or a name has no value.
-const undefinedVariable = "is neither a declared param nor in the env of the DAG"
-
-// sandboxReferenceRule ends the error of an image or a name with another
-// reference.
-const sandboxReferenceRule = "can refer only to params that the DAG declares by name and to the env of the DAG, whose values it takes when the run starts"
-
-// daguRunVariables are variables that Dagu sets for a run or a step and that
-// neither runenv.IsNonTransferableRunEnvKey nor the prefix DAGU_ covers.
-var daguRunVariables = []string{runenv.EnvKeyWebhookPayloadFile, runenv.EnvKeyTraceParent, runenv.EnvKeyTraceState}
 
 // checkSandboxEnabled returns an error for the key sandbox of the DAG or step
 // that location names when the configuration leaves sandboxes off. The key then
@@ -113,11 +90,11 @@ func buildStepSandbox(ctx stepBuildContext, s *step, result *ir.Step) error {
 }
 
 // parseSandbox reads value: the description of a sandbox, or the name of one
-// that the document describes.
+// that the document describes, which is literal.
 func parseSandbox(value any) (*ir.Sandbox, string, error) {
 	switch v := value.(type) {
 	case string:
-		if err := validateSandboxName(v); err != nil {
+		if err := sandbox.CheckName(v); err != nil {
 			return nil, "", ir.NewValidationError(sandboxKey, nil, err)
 		}
 		return nil, v, nil
@@ -153,8 +130,9 @@ func setSandboxField(result *ir.Sandbox, key string, value any) (err error) {
 	case "image":
 		result.Image, err = sandboxText(value)
 	case "name":
-		if result.Name, err = sandboxText(value); err == nil {
-			err = validateSandboxName(result.Name)
+		// A name with a reference is checked once it resolves.
+		if result.Name, err = sandboxText(value); err == nil && !cmnvalue.HasAnyReference(result.Name) {
+			err = sandbox.CheckName(result.Name)
 		}
 	case "exclude":
 		result.Exclude, err = sandboxList(value, validateSandboxExclude)
@@ -172,8 +150,8 @@ func setSandboxField(result *ir.Sandbox, key string, value any) (err error) {
 	return err
 }
 
-// sandboxText reads image or name. resolveSandboxes checks its references,
-// which need the whole DAG.
+// sandboxText reads image or name, whose references resolve when the step
+// starts.
 func sandboxText(value any) (string, error) {
 	text, ok := value.(string)
 	text = strings.TrimSpace(text)
@@ -181,17 +159,6 @@ func sandboxText(value any) (string, error) {
 		return "", errors.New("must be a text that is not empty")
 	}
 	return text, nil
-}
-
-// validateSandboxName checks a name. A name with references, whose values the
-// load does not know, is refused only when no values can make it valid.
-func validateSandboxName(name string) error {
-	text := cmnvalue.WithoutReferences(name)
-	if sandboxNamePattern.MatchString(name) ||
-		text != name && sandboxNameTextPattern.MatchString(text) && !strings.HasPrefix(name, "-") {
-		return nil
-	}
-	return fmt.Errorf("the sandbox name %q must have 1 to 63 lowercase letters, digits, and -, and start with a letter or a digit", name)
 }
 
 // sandboxList reads a list of texts, each of which must pass check. An empty
@@ -277,25 +244,10 @@ func sandboxSize(value any) (int64, error) {
 type sandboxResolver struct {
 	dag   *ir.DAG
 	named map[string]*ir.Sandbox
-	refs  sandboxReferences
 	// inheritConnection reports that a harness.run attempt without a
 	// connection takes llm.connection, as under ai.require_connections.
 	inheritConnection bool
 	errs              ir.ErrorList
-}
-
-// sandboxReferences tells what the references of an image or a name read in
-// a DAG.
-type sandboxReferences struct {
-	// steps holds the name and the ID of each step.
-	steps map[string]bool
-	// params holds the names of the params that the DAG declares by name.
-	params map[string]bool
-	// consts holds the consts of the DAG, base config included.
-	consts map[string]any
-	// env maps each variable of the env of the DAG, base config included, to
-	// the values of its entries as written.
-	env map[string][]string
 }
 
 // resolveSandboxes gives the DAG its sandbox and each step the sandbox that it
@@ -321,7 +273,6 @@ func (s *dagBuildState) resolveSandboxes() {
 	r := &sandboxResolver{
 		dag:               s.result,
 		named:             map[string]*ir.Sandbox{},
-		refs:              newSandboxReferences(s.result, slices.Concat(s.ctx.baseEnv.Entries(), s.spec.Env.Entries()), steps),
 		inheritConnection: config.GetConfig(s.ctx.ctx).AI.RequireConnections,
 	}
 	r.describe(sandboxKey, described)
@@ -408,19 +359,11 @@ func (r *sandboxResolver) fail(path string, err error) {
 	r.errs = append(r.errs, ir.NewValidationError(path, nil, err))
 }
 
-// describe checks s, the value at path, and records it when it describes a
-// named sandbox. Two descriptions of a name must have the same settings,
-// defaults included.
+// describe records s, the value at path, when it describes a named sandbox.
+// Two descriptions of a name must have the same settings, defaults included,
+// with references as written.
 func (r *sandboxResolver) describe(path string, s *ir.Sandbox) {
-	if s == nil {
-		return
-	}
-	for _, field := range []struct{ key, text string }{{"image", s.Image}, {"name", s.Name}} {
-		if refusal := r.refs.refusal(field.text); refusal != "" {
-			r.fail(path+"."+field.key, fmt.Errorf("%q %s", field.text, refusal))
-		}
-	}
-	if s.Name == "" {
+	if s == nil || s.Name == "" {
 		return
 	}
 	known, ok := r.named[s.Name]
@@ -429,150 +372,6 @@ func (r *sandboxResolver) describe(path string, s *ir.Sandbox) {
 		return
 	}
 	r.named[s.Name] = s
-}
-
-// newSandboxReferences collects what references can read in dag. env holds
-// the entries of its env as written, base config first, and steps its steps,
-// handlers, and foreach bodies.
-func newSandboxReferences(dag *ir.DAG, env []types.EnvEntry, steps []trustStep) sandboxReferences {
-	refs := sandboxReferences{
-		steps:  map[string]bool{},
-		params: map[string]bool{},
-		consts: dag.Consts,
-		env:    map[string][]string{},
-	}
-	for _, def := range dag.ParamDefs {
-		// A positional param has a declaration without a name.
-		if def.Name != "" {
-			refs.params[def.Name] = true
-		}
-	}
-	for _, entry := range env {
-		refs.env[entry.Key] = append(refs.env[entry.Key], entry.Value)
-	}
-	for _, ts := range steps {
-		refs.steps[ts.step.Name], refs.steps[ts.step.ID] = true, true
-	}
-	delete(refs.steps, "")
-	return refs
-}
-
-// refusal returns why text, an image or a name, may have no value when the
-// run starts, or "".
-func (refs sandboxReferences) refusal(text string) string {
-	if refusal := refs.textRefusal(text, false, map[string]bool{}); refusal != "" {
-		return refusal + "; it " + sandboxReferenceRule
-	}
-	return ""
-}
-
-// textRefusal returns why text may have no value when the run starts, or "".
-// text is an image or a name, or, when inEnvValue is set, a value of env that
-// one of them reads, which can also refer to consts and to variables of the
-// host, or a part of one of these. checked holds the variables of env whose
-// values are or were checked.
-func (refs sandboxReferences) textRefusal(text string, inEnvValue bool, checked map[string]bool) string {
-	if containsCommandSubstitution(text) {
-		return "runs a command"
-	}
-	if strings.Contains(cmnvalue.WithoutReferences(text), "$") {
-		return "has a $ that starts no reference"
-	}
-	for _, name := range cmnvalue.PathReferenceNames(text) {
-		if refs.steps[name] {
-			return "refers to the step " + name
-		}
-	}
-	for _, ref := range cmnvalue.References(text) {
-		if refusal := refs.referenceRefusal(ref, inEnvValue, checked); refusal != "" {
-			return refusal
-		}
-	}
-	return ""
-}
-
-// referenceRefusal returns why ref, a reference in a text that textRefusal
-// checks, may have no value when the run starts, or "".
-func (refs sandboxReferences) referenceRefusal(ref string, inEnvValue bool, checked map[string]bool) string {
-	expr, braced := strings.CutPrefix(ref, "${")
-	if !braced {
-		// $NAME, or a positional param, such as $1.
-		if name := ref[1:]; !isPositionalName(name) {
-			return refs.variableRefusal(name, inEnvValue, checked)
-		}
-		return "refers to " + ref
-	}
-	expr = strings.TrimSpace(strings.TrimSuffix(expr, "}"))
-	var scope string
-	if scopes := cmnvalue.ReferenceScopes(ref); len(scopes) == 1 {
-		scope = scopes[0]
-	}
-	switch {
-	case scope == "params" && expr != "params":
-		if name := strings.TrimPrefix(expr, "params."); !refs.params[name] {
-			return fmt.Sprintf("refers to %s, which the DAG does not declare", ref)
-		}
-		return ""
-	case scope == "params" || strings.HasPrefix(expr, "params."):
-		return fmt.Sprintf("refers to %s, which is not of the form ${params.NAME}", ref)
-	case scope == "consts" && inEnvValue:
-		if _, ok := refs.consts[strings.TrimPrefix(expr, "consts.")]; !ok {
-			return fmt.Sprintf("refers to %s, which the DAG does not declare", ref)
-		}
-		return ""
-	case scope != "" && scope != "env":
-		return "refers to " + ref
-	}
-	match := sandboxVariableExpression.FindStringSubmatch(expr)
-	if match == nil {
-		return "refers to " + ref
-	}
-	name, rest := match[1], match[2]
-	if strings.HasPrefix(rest, ".") {
-		// A path in the value of the variable name, which textRefusal has
-		// checked is not a step. In a value of env too, the variable must be
-		// one of the DAG: the load cannot tell a variable of the host from a
-		// scope, such as context in ${context.run.id.x}.
-		if _, isEnvEntry := refs.env[name]; !isEnvEntry && !refs.params[name] {
-			return fmt.Sprintf("refers to %s, a path in a variable that %s", ref, undefinedVariable)
-		}
-		return refs.variableRefusal(name, inEnvValue, checked)
-	}
-	if refusal := refs.variableRefusal(name, inEnvValue, checked); refusal != "" {
-		return refusal
-	}
-	// The word of a shell operator, such as 22 in ${TAG:-22}.
-	return refs.textRefusal(rest, inEnvValue, checked)
-}
-
-// variableRefusal returns why the variable name may have no value when the
-// run starts, or "". inEnvValue reports that a value of env refers to it,
-// where it can also be a variable of the host.
-func (refs sandboxReferences) variableRefusal(name string, inEnvValue bool, checked map[string]bool) string {
-	values, isEnvEntry := refs.env[name]
-	switch {
-	case setByDagu(name) || (isInternalRuntimeParam(name) && !refs.params[name]):
-		return fmt.Sprintf("refers to %s, a variable that Dagu sets or reserves", name)
-	case !inEnvValue && !isEnvEntry && !refs.params[name]:
-		return fmt.Sprintf("refers to %s, which %s", name, undefinedVariable)
-	case checked[name]:
-		return ""
-	}
-	checked[name] = true
-	for _, value := range values {
-		if refusal := refs.textRefusal(value, true, checked); refusal != "" {
-			return fmt.Sprintf("refers to %s, whose value in env %s", name, refusal)
-		}
-	}
-	return ""
-}
-
-// setByDagu reports whether Dagu sets the variable name for a run or a step,
-// also in place of an entry of env, or reserves it: Spec 006 reserves each
-// name that starts with DAGU_.
-func setByDagu(name string) bool {
-	return runenv.IsNonTransferableRunEnvKey(name) || strings.HasPrefix(strings.ToUpper(name), "DAGU_") ||
-		slices.ContainsFunc(daguRunVariables, func(variable string) bool { return strings.EqualFold(name, variable) })
 }
 
 func (r *sandboxResolver) lookUp(path, name string) *ir.Sandbox {

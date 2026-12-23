@@ -1595,9 +1595,9 @@
       "description": "Top-level inline JSON Schema for DAG params. This form is recognized only when `type` is `object` and `properties` is present."
     },
     "sandbox": {
-      "description": "A Linux environment on this host with its own files, processes, and network, which sees only the working directory of the step. An object describes a sandbox. A text is the name of one that an object in the same DAG describes.",
+      "description": "A Linux environment on this host with its own files, processes, and network, which sees only the working directory of the step. An object describes a sandbox. A text is the literal name of one that an object in the same DAG describes.",
       "oneOf": [
-        { "$ref": "#/definitions/sandboxName" },
+        { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" },
         {
           "type": "object",
           "additionalProperties": false,
@@ -1606,11 +1606,12 @@
             "image": {
               "type": "string",
               "minLength": 1,
-              "description": "Reference of the OCI image that holds the sandbox's files, such as node:22. Can use params and the env of the DAG."
+              "description": "Reference of the OCI image that holds the sandbox's files, such as node:22. Value references resolve when the step starts."
             },
             "name": {
-              "$ref": "#/definitions/sandboxName",
-              "description": "Name under which steps, also of other DAGs in the namespace, share the sandbox and what they install in it. Without a name, only the steps of this DAG run share it. Can use params and the env of the DAG."
+              "type": "string",
+              "pattern": "^([a-z0-9][a-z0-9-]{0,62}|.*\\$(\\{[^}]+\\}|[A-Za-z_]\\w*|[0-9]+).*)$",
+              "description": "Name under which steps, also of other DAGs in the namespace, share the sandbox and what they install in it. Without a name, only the steps of this DAG run share it. Value references resolve when the step starts, and the name must then have 1 to 63 lowercase letters, digits, and -, and start with a letter or a digit."
             },
             "exclude": {
               "type": "array",
@@ -1629,10 +1630,6 @@
           }
         }
       ]
-    },
-    "sandboxName": {
-      "type": "string",
-      "pattern": "^([a-z0-9][a-z0-9-]{0,62}|([a-z0-9][a-z0-9-]*)?\\$(\\{[^}]+\\}|[A-Za-z_]\\w*|[0-9]+)([a-z0-9-]|\\$(\\{[^}]+\\}|[A-Za-z_]\\w*|[0-9]+))*)$"
     },
     "sandboxSize": {
       "type": "string",

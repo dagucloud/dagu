@@ -1,13 +1,8 @@
 params:
   - image: node:22
   - env: ci
-consts:
-  - base: node
 env:
   - TOOLS: python:3.13
-  - ACR: "${REGISTRY:-myreg}"
-  - BASE: "${consts.base}"
-  - CFG: '{"tag": "22"}'
 working_dir: /srv/shop
 actions:
   check:
@@ -41,12 +36,6 @@ steps:
   - id: offline
     sandbox: { image: "${TOOLS}", network: [] }
     run: python check.py
-  - id: registry
-    sandbox: { image: "$ACR.azurecr.io/node:22" }
-    run: npm test
-  - id: const
-    sandbox: { image: "${BASE}:${CFG.tag}" }
-    run: npm test
   - id: push
     run: git push
   - id: check

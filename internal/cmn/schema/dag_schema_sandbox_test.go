@@ -9,23 +9,28 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A sandbox name with references is refused only when no values of them can
-// make it a valid name, as the parser refuses it.
+// The name of a sandbox object is checked as the loader checks it: a name
+// with a reference only once it resolves. The string form is literal.
 func TestDAGSchemaSandboxName(t *testing.T) {
 	t.Parallel()
 
 	resolved := mustResolveDAGSchema(t)
-	described := func(name string) string {
-		return "steps:\n  - run: ls\n    sandbox: {image: 'node:22', name: '" + name + "'}\n"
+	validate := func(sandbox string) error {
+		return resolved.Validate(mustParseYAMLDocument(t, "steps:\n  - run: ls\n    sandbox: "+sandbox+"\n"))
 	}
-	named := func(name string) string { return "steps:\n  - run: ls\n    sandbox: '" + name + "'\n" }
+	described := func(name string) string { return "{image: 'node:22', name: '" + name + "'}" }
+	named := func(name string) string { return "'" + name + "'" }
 
-	for _, name := range []string{"dev", "dev-1", "${params.env}", "web-${params.env}", "${A}-$B-x", "a$1"} {
-		require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, described(name))), name)
-		require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, named(name))), name)
+	for _, name := range []string{"dev", "dev-1"} {
+		require.NoError(t, validate(described(name)), name)
+		require.NoError(t, validate(named(name)), name)
 	}
-	for _, name := range []string{"Dev", "-dev", "Bad Name_$", "$", "dev_${params.env}", "-${params.env}", "Dev-${params.env}"} {
-		require.Error(t, resolved.Validate(mustParseYAMLDocument(t, described(name))), name)
-		require.Error(t, resolved.Validate(mustParseYAMLDocument(t, named(name))), name)
+	for _, name := range []string{"${params.env}", "Dev_${params.env}", "a$1"} {
+		require.NoError(t, validate(described(name)), name)
+		require.Error(t, validate(named(name)), name)
+	}
+	for _, name := range []string{"Dev", "-dev", "Bad Name_$", "$"} {
+		require.Error(t, validate(described(name)), name)
+		require.Error(t, validate(named(name)), name)
 	}
 }

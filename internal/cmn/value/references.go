@@ -152,34 +152,6 @@ func HasAnyReference(raw string) bool {
 	return false
 }
 
-// References returns each unescaped ${...}, $NAME, and $N reference in raw as
-// written, in order: the forms that HasAnyReference finds.
-func References(raw string) []string {
-	var refs []string
-	for _, loc := range reVarSubstitution.FindAllStringIndex(raw, -1) {
-		if !isEscapedDollar(raw, loc[0]) {
-			refs = append(refs, raw[loc[0]:loc[1]])
-		}
-	}
-	return refs
-}
-
-// WithoutReferences returns raw without its unescaped ${...}, $NAME, and $N
-// references, the forms that HasAnyReference finds.
-func WithoutReferences(raw string) string {
-	var text strings.Builder
-	last := 0
-	for _, loc := range reVarSubstitution.FindAllStringIndex(raw, -1) {
-		if isEscapedDollar(raw, loc[0]) {
-			continue
-		}
-		text.WriteString(raw[last:loc[0]])
-		last = loc[1]
-	}
-	text.WriteString(raw[last:])
-	return text.String()
-}
-
 // EnvReferenceNames returns the environment names that raw refers to with
 // ${NAME}, $NAME, ${NAME:-word}, ${#NAME} or ${env.NAME}, including those in
 // the word, in order and without duplicates. An escaped dollar is not a
@@ -228,34 +200,6 @@ func ParamReferenceNames(raw string) []string {
 		name := leadingEnvName(ref.Segments[1])
 		if name != "" && !slices.Contains(names, name) {
 			names = append(names, name)
-		}
-	}
-	return names
-}
-
-// ReferenceScopes returns the scope of each scoped reference in raw, such as
-// params in ${params.NAME} or steps in ${steps.ID.outputs.NAME}, in order and
-// without duplicates. An escaped dollar is not a reference.
-func ReferenceScopes(raw string) []string {
-	return referenceNames(raw, referenceStrict)
-}
-
-// PathReferenceNames returns the name of each ${NAME.path} or $NAME.path in
-// raw that is not a scoped reference, in order and without duplicates. Such a
-// reference reads a property of the step NAME, such as ${build.stdout}, or
-// else the variable NAME, with the path into its JSON value. An escaped
-// dollar is not a reference.
-func PathReferenceNames(raw string) []string {
-	return referenceNames(raw, referenceEval)
-}
-
-// referenceNames returns the first segment of each reference of kind in raw,
-// in order and without duplicates.
-func referenceNames(raw string, kind referenceKind) []string {
-	var names []string
-	for _, ref := range scanReferences(raw, true) {
-		if ref.Kind == kind && !slices.Contains(names, ref.Namespace) {
-			names = append(names, ref.Namespace)
 		}
 	}
 	return names
