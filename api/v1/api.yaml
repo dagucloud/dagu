@@ -5087,7 +5087,7 @@ paths:
                 failureId:
                   type: string
                   minLength: 1
-                  description: "The failed root node's current failureId, or the finished child attempt ID when child is supplied."
+                  description: "The failureId that the failed step reports."
                 child:
                   $ref: "#/components/schemas/RetryAttemptChild"
       responses:
@@ -24089,7 +24089,7 @@ components:
           description: "Number of retry attempts made for this step"
         failureId:
           type: string
-          description: "One-time identifier available while this failed command can be retried in the current local root attempt."
+          description: "Identifies a failure that the running local root run can retry once in its current attempt: a failed command of the root run, or a failed step of a finished child run whose parallel step still runs."
         doneCount:
           type: integer
           description: "Number of successful completions for repeating steps"

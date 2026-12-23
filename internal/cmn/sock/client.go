@@ -19,7 +19,10 @@ var (
 	ErrTimeout          = errors.New("unix socket timeout")
 	ErrTransport        = errors.New("unix socket transport error")
 	ErrUnexpectedStatus = errors.New("unexpected HTTP status")
-	ErrRejected         = errors.New("unix socket request rejected")
+	// ErrRejected reports that the server refused the request.
+	ErrRejected = errors.New("unix socket request rejected")
+	// ErrNotSent reports that no server took the connection.
+	ErrNotSent = errors.New("unix socket request not sent")
 )
 
 // Client is a unix socket client that can send requests
@@ -101,7 +104,11 @@ func (cl *Client) RequestContext(ctx context.Context, method, path string, data 
 
 	response, err := cl.client.Do(request)
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrTransport, wrapTimeout("send request", err))
+		transportErr := fmt.Errorf("%w: %w", ErrTransport, wrapTimeout("send request", err))
+		if op, ok := errors.AsType[*net.OpError](err); ok && op.Op == "dial" {
+			return "", fmt.Errorf("%w: %w", ErrNotSent, transportErr)
+		}
+		return "", transportErr
 	}
 	defer func() {
 		_ = response.Body.Close()

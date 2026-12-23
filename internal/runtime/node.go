@@ -1554,19 +1554,13 @@ func (n *Node) Prepare(ctx context.Context, logDir string, dagRunID string) erro
 	if err := n.Setup(ctx, logFile, startedAt); err != nil {
 		return fmt.Errorf("failed to setup node data: %w", err)
 	}
-	var start int64
-	if retrying && len(n.ContinueOn().Output) != 0 {
-		info, err := fileutil.Stat(n.GetStdout())
-		if err == nil {
-			start = info.Size()
-		} else if !os.IsNotExist(err) {
-			return fmt.Errorf("locate step retry output: %w", err)
-		}
-	}
 	if err := n.outputs.setup(outputCtx, n.NodeData()); err != nil {
 		return fmt.Errorf("failed to setup outputs: %w", err)
 	}
-	n.continueOnStart = start
+	n.continueOnStart = 0
+	if retrying {
+		n.continueOnStart, _ = n.outputs.logSizes()
+	}
 	if err := n.setupRetryPolicy(ctx); err != nil {
 		return fmt.Errorf("failed to setup retry policy: %w", err)
 	}

@@ -65,7 +65,7 @@ Tool input is a JSON object. Fields outside this table fail with
 | `reason` | string | Optional for `reject`. | Reason recorded with the rejection. |
 | `message` | string | Required for `send_message`; otherwise forbidden. | The message to a waiting chat step, or the answer to its question. |
 | `attemptId` | string | Optional for `retry`, `approve`, `reject`, `push_back`, `send_message`, and `end_chat`. | Attempt the action is based on. For `retry`, the running root attempt, which makes it a [retry in a running attempt](#retries-in-a-running-attempt). |
-| `failureId` | string | Required for `retry` with `attemptId`; otherwise forbidden. | The failure to retry: the step's `failureId`, or the `attemptId` of the child run that owns the step. |
+| `failureId` | string | Required for `retry` with `attemptId`; otherwise forbidden. | The failure to retry: the `failureId` of the step in the Spec 021 run detail. |
 | `parentStep` | string | Required for `retry` with `attemptId` and `subDAGRunId`; otherwise forbidden. | Running parallel step of the root run that called the child run. |
 | `bypassPreconditions` | boolean | Optional for `retry` with `attemptId` and `subDAGRunId`; otherwise forbidden. | Skip the preconditions of the retried step. |
 | `backfillId` | string | Required for `backfill_resume` and `backfill_cancel`. | Backfill identifier. |
@@ -168,15 +168,19 @@ running. The root run keeps its attempt.
 - The root run must run on the server's host. `attemptId` is its current
   attempt.
 - Without `subDAGRunId`, the target is a failed command of the root run that
-  the Spec 021 run detail reports with a `failureId`. The step runs again in
+  the Spec 021 run detail reports with a `failureId`. The command must have run
+  on the host of the run and exited with an error that the run does not
+  continue on, while another step runs or is about to run. A step with nodes, a
+  container, an approval gate, or a repeat policy does not qualify, and neither
+  does a step whose dependents already ran or were skipped. The step runs again in
   the same attempt. A step that its failure blocked can start once its
   dependencies are satisfied.
 - With `subDAGRunId`, the target is a failed step of a child run that ended
   `failed` or `partially_succeeded` and that the running parallel step
-  `parentStep` of the root run called directly. `failureId` is the child run's
-  `attemptId`. Only that child run gets a new attempt, within the concurrency
-  limit of the parallel step. An agent step, a human task, and a step with
-  nodes cannot be retried this way. `includeDownstream` and
+  `parentStep` of the root run, which has no repeat policy, called directly. The run detail of the child
+  reports the step's `failureId`. Only that child run gets a new attempt,
+  within the concurrency limit of the parallel step. An agent step, a human
+  task, and a step with nodes cannot be retried this way. `includeDownstream` and
   `bypassPreconditions` apply to the child run.
 - Without `subDAGRunId`, `includeDownstream=true` and `bypassPreconditions`
   fail with `invalid_tool_input`.

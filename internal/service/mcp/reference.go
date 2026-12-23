@@ -425,7 +425,7 @@ Fields:
 - reason: optional reason for reject.
 - message: required for send_message, the message or the answer to the question of the step, at most 65,536 bytes. The agent gets it as written.
 - attemptId: for retry while the root is running, the current root attemptId from dagu_read target=run. For approve, reject, push_back, send_message, and end_chat, the attemptId from the run details the action is based on. When the run has moved to another attempt, the action is refused with conflict.
-- failureId: for a running local root's failed command, its step failureId. For a failed step in a finished child, read the child with dagu_read target=run, name, dagRunId and subRunId, and use its attemptId as failureId.
+- failureId: the failureId of the failed step from dagu_read target=run. For a step in a finished child, read the child with name, dagRunId and subRunId.
 - parentStep: for retry under a running parallel step, the running parallel step in the root that owns subDAGRunId. Only direct children qualify. includeDownstream and bypassPreconditions are optional for retry under a running parallel step.
 - wait: when true, wait for the identified run to reach a terminal state or a waiting checkpoint before returning. Requires a name that identifies the run.
 - waitTimeoutSeconds: maximum seconds to wait, from 1 to 300. Defaults to 60.

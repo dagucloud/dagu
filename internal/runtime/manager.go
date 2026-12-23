@@ -4,16 +4,14 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
-	"os"
-	"path/filepath"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -677,95 +675,16 @@ func (m *Manager) stopSocketCandidates(dagRun ir.DAGRunRef, dag *ir.DAG) []strin
 	return m.dagSocketCandidates(dagRun, dag)
 }
 
-// StepRetryRequest addresses one failure of one local root attempt.
-type StepRetryRequest struct {
-	Run       ir.DAGRunRef
-	AttemptID string
-	StepName  string
-	FailureID string
-	// For a direct child, FailureID is its terminal attempt ID.
-	ParentStep          string
-	SubRunID            string
-	IncludeDownstream   bool
-	BypassPreconditions bool
-	Actor               string
-}
-
-// ErrRetryGrant reports that a step retry could not be authorized on this
-// host. The request never reached the run.
-var ErrRetryGrant = errors.New("cannot authorize step retry")
-
-// The frontend authorizes exactly one request by publishing its digest
-// under auth, not by sharing a signing secret with every store reader.
-// The nonce travels only over the socket. Reading the directory cannot
-// reproduce the request. Trust rests on the owner of the grant and its
-// directory, not on the mode of auth: a volume shared through a group, such
-// as one with a Kubernetes fsGroup, makes auth writable by that group.
-type retryGrant struct {
-	Request StepRetryRequest
-	Nonce   string
-	Expires time.Time
-}
-
-func (m *Manager) retryGrantPath(owner ir.DAGRunRef, token string) string {
-	digest := sha256.Sum256([]byte(m.SocketAddr(owner) + "\x00" + token))
-	return filepath.Join(m.dataDir, "auth", "step-retry", fmt.Sprintf("%x", digest))
-}
-
-// VerifyStepRetry checks the frontend's short-lived grant for this owner.
-// The graph consumes the authorized failure ID at most once.
-func (m *Manager) VerifyStepRetry(token string, owner ir.DAGRunRef) (StepRetryRequest, error) {
-	var grant retryGrant
-	if m.dataDir == "" || json.Unmarshal([]byte(token), &grant) != nil || grant.Request.Run != owner ||
-		grant.Nonce == "" || !m.nowFunc().Before(grant.Expires) {
-		return StepRetryRequest{}, sock.ErrRejected
-	}
-	path := m.retryGrantPath(owner, token)
-	// Check on the receiving side too: a request can arrive before the
-	// frontend has ever created the grant directory. The grant has its own
-	// check, since the directory may have been shared when it was made.
-	if fileutil.CheckPrivate(filepath.Dir(path)) != nil || fileutil.CheckOnlyOwnerWrites(path) != nil {
-		return StepRetryRequest{}, sock.ErrRejected
-	}
-	return grant.Request, nil
-}
-
-// RetryFailedStep contacts only this install's owner. A lost reply may mean
-// the retry was accepted, so never resend or fall back to a new attempt.
-// The error wraps ErrRetryGrant when nothing was sent because the host could
-// not authorize the request.
+// RetryFailedStep sends the request to the process that runs req.Run on this
+// host. An error that is not sock.ErrRejected can follow an accepted retry
+// whose reply was lost, so the caller must not send the request again.
 func (m *Manager) RetryFailedStep(ctx context.Context, req StepRetryRequest) error {
-	if m.dataDir == "" {
-		return fmt.Errorf("%w: no data directory", ErrRetryGrant)
-	}
-	body, err := json.Marshal(retryGrant{Request: req, Nonce: rand.Text(), Expires: m.nowFunc().Add(5 * time.Second)})
+	body, err := json.Marshal(req)
 	if err != nil {
 		return err
 	}
-	token := string(body)
-	path := m.retryGrantPath(req.Run, token)
-	if err := publishRetryGrant(path); err != nil {
-		return fmt.Errorf("%w: %w", ErrRetryGrant, err)
-	}
-	defer func() { _ = fileutil.Remove(path) }()
-	client := sock.NewClient(m.SocketAddr(req.Run))
-	_, err = client.RequestContext(ctx, "POST", "/retry", strings.NewReader(token))
+	_, err = sock.NewClient(m.SocketAddr(req.Run)).RequestContext(ctx, http.MethodPost, "/retry", bytes.NewReader(body))
 	return err
-}
-
-// publishRetryGrant creates the grant at path in a directory that only the
-// user can use. The mode is set again each time, since mounting the volume can
-// widen it, and then checked, since some file systems ignore it.
-func publishRetryGrant(path string) error {
-	dir := filepath.Dir(path)
-	if err := fileutil.MkdirPrivate(dir); err != nil {
-		return err
-	}
-	if err := fileutil.CheckPrivate(dir); err != nil {
-		return err
-	}
-	// An empty directory publishes the digest exclusively in one operation.
-	return os.Mkdir(path, 0700)
 }
 
 func isLocalWorkerID(workerID string) bool {

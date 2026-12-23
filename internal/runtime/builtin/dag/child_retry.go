@@ -12,80 +12,79 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 )
 
-type childRetryDecision struct {
-	call    childRetryRequest
-	attempt scheduledAttempt
-	err     error
-}
+var _ runtime.ChildStepRetrier = (*parallelExecutor)(nil)
 
 type childRetryRequest struct {
-	ctx      context.Context
-	delivery runtime.ChildStepRetry
-	reply    chan error
+	retry runtime.ChildStepRetry
+	reply chan error
 }
 
-func (e *parallelExecutor) RetryChildStep(ctx context.Context, delivery runtime.ChildStepRetry) error {
-	call := childRetryRequest{ctx, delivery, make(chan error, 1)}
+// RetryChildStep hands the retry to the loop of Run, which owns the children.
+func (e *parallelExecutor) RetryChildStep(ctx context.Context, retry runtime.ChildStepRetry) error {
+	req := childRetryRequest{retry: retry, reply: make(chan error, 1)}
 	select {
-	case e.childRetries <- call:
+	case e.childRetries <- req:
+		// The loop answers a request that it took at once.
+		return <-req.reply
 	case <-e.runDone:
-		return fmt.Errorf("step %q finished while the retry was being picked up", e.step.Name)
+		return fmt.Errorf("step %q finished", e.step.Name)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	select {
-	case err := <-call.reply:
-		return err
-	case <-e.runDone:
-		// A fast child can finish before the caller reads the queue decision.
-		select {
-		case err := <-call.reply:
-			return err
-		default:
-			return fmt.Errorf("step %q finished while the retry was being picked up", e.step.Name)
-		}
-	case <-ctx.Done():
-		// The owner can already have committed even if its reply is delayed.
-		select {
-		case err := <-call.reply:
-			return err
-		default:
-			return runtime.ErrRetryUnconfirmed
-		}
-	}
 }
 
-type busyChildren map[string]*runtime.ChildStepRetry
-
-func (e *parallelExecutor) scheduleChildRetry(ctx context.Context, call childRetryRequest, pending []scheduledAttempt, busy busyChildren) (scheduledAttempt, error) {
-	req := call.delivery
-	if e.nodes != nil || req.ParentStep != e.step.Name || e.cancelled() || ctx.Err() != nil || call.ctx.Err() != nil {
-		return scheduledAttempt{}, fmt.Errorf("step %q cannot retry a child now", e.step.Name)
-	}
-	if _, running := busy[req.SubRunID]; running {
-		return scheduledAttempt{}, fmt.Errorf("child DAG-run %s is running", req.SubRunID)
+// scheduleChildRetry returns the attempt that retries a step of a failed child
+// which neither runs nor waits to run.
+func (e *parallelExecutor) scheduleChildRetry(
+	retry runtime.ChildStepRetry, pending []scheduledAttempt, busyRuns map[string]struct{},
+) (scheduledAttempt, error) {
+	runID := retry.SubRunID
+	if _, busy := busyRuns[runID]; busy {
+		return scheduledAttempt{}, fmt.Errorf("child DAG-run %s is running", runID)
 	}
 	for _, attempt := range pending {
-		if attempt.runParams.RunID == req.SubRunID {
-			return scheduledAttempt{}, fmt.Errorf("child DAG-run %s already has an attempt pending", req.SubRunID)
+		if attempt.runParams.RunID == runID {
+			return scheduledAttempt{}, fmt.Errorf("child DAG-run %s already has an attempt pending", runID)
 		}
 	}
 	e.lock.Lock()
-	result := e.results[req.SubRunID]
-	_, missing := e.noResult[req.SubRunID]
+	result := e.results[runID]
 	e.lock.Unlock()
-	if missing || result == nil || (result.Status != ir.Failed && result.Status != ir.PartiallySucceeded) {
-		return scheduledAttempt{}, fmt.Errorf("child DAG-run %s has no matching failed attempt", req.SubRunID)
+	if result == nil || (result.Status != ir.Failed && result.Status != ir.PartiallySucceeded) {
+		return scheduledAttempt{}, fmt.Errorf("child DAG-run %s has no failed attempt", runID)
 	}
 	for _, params := range e.runParamsList {
-		if params.RunID == req.SubRunID {
+		if params.RunID == runID {
 			return scheduledAttempt{
 				runParams:  params,
-				stepName:   req.StepName,
-				retryPath:  dagrun.RetryPath{Step: req.StepName, PreserveFailures: true},
-				childRetry: &req,
+				stepName:   retry.StepName,
+				retryPath:  dagrun.RetryPath{Step: retry.StepName, LocalOnly: true},
+				childRetry: &retry,
 			}, nil
 		}
 	}
-	return scheduledAttempt{}, errTargetRunMissing(req.SubRunID, e.step.Name)
+	return scheduledAttempt{}, errTargetRunMissing(runID, e.step.Name)
+}
+
+// startsChildRetry reports whether the attempt is the one an operator asked
+// for, not an automatic retry within it.
+func (a scheduledAttempt) startsChildRetry() bool {
+	return a.childRetry != nil && a.readyAt.IsZero()
+}
+
+// runScheduled runs one attempt. A child retry that records no new attempt of
+// the child is marked, since the earlier failure is then still the result.
+func (e *parallelExecutor) runScheduled(ctx context.Context, attempt scheduledAttempt) attemptResult {
+	res := attemptResult{attempt: attempt}
+	if attempt.startsChildRetry() {
+		if err := attempt.childRetry.Confirm(ctx); err != nil {
+			res.err, res.notStarted = err, true
+			return res
+		}
+	}
+	res.result, res.err = e.runAttempt(ctx, &res.attempt)
+	if res.result == nil && attempt.startsChildRetry() {
+		res.notStarted = attempt.childRetry.Confirm(ctx) == nil
+	}
+	return res
 }

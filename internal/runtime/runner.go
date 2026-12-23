@@ -105,7 +105,7 @@ type Runner struct {
 	lastError         error
 	nodeErrors        []nodeFailure
 	retryableFailures map[string]string
-	retryRequests     chan stepRetryRequest
+	retryRequests     chan retryAdmission
 	checkAttemptStop  func(context.Context) (bool, error)
 	preconditions     []ir.ConditionResult
 	// preconditionCancel interrupts the running DAG-level precondition check.
@@ -526,9 +526,9 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			readyCh <- node
 		}
 	}
-	var requests chan stepRetryRequest
-	if r.dagRunIsRoot && !r.dry && plan.stepRetry == nil {
-		requests = make(chan stepRetryRequest)
+	var requests chan retryAdmission
+	if r.dagRunIsRoot && !r.dry {
+		requests = make(chan retryAdmission)
 		r.mu.Lock()
 		r.retryRequests = requests
 		r.mu.Unlock()
@@ -592,8 +592,17 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 		case node := <-activeReadyCh:
 			retry := queued[node]
 			delete(queued, node)
-			started, err := r.dispatchNode(ctx, plan, node, retry)
-			if !started {
+			logger.Debug(ctx, "Processing ready node", tag.Step(node.Name()))
+			// Double check status - must be NotStarted to proceed
+			if node.State().Status != ir.NodeNotStarted {
+				continue
+			}
+
+			if retry == nil {
+				// Immediately mark as running to prevent duplicate execution
+				// when multiple parents complete simultaneously
+				node.SetStatus(ir.NodeRunning)
+			} else if started, err := r.dispatchStepRetry(ctx, plan, node, retry); !started {
 				if err != nil {
 					logger.Warn(ctx, "Could not dispatch step retry", tag.Step(node.Name()), tag.Error(err))
 					r.processCompletedNode(ctx, plan, node, enqueue)
@@ -601,9 +610,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 						r.offerStepRetry(ctx, plan, node, queued)
 					}
 				}
-				if retry != nil {
-					reportProgress(ctx, progressCh, ProgressUpdate{Node: node, Restored: true})
-				}
+				reportProgress(ctx, progressCh, ProgressUpdate{Node: node, Restored: true})
 				continue
 			}
 
@@ -684,14 +691,8 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			}
 
 		case req := <-requests:
-			var node *Node
-			err := r.guardStepRetry(req.ctx, func() {
-				node = r.acceptStepRetry(ctx, plan, req, queued)
-			})
+			node := r.acceptStepRetry(ctx, plan, req, queued)
 			req.accepted <- node != nil
-			if err != nil {
-				logger.Warn(ctx, "Could not check stop before step retry", tag.Error(err))
-			}
 			if node != nil {
 				readyCh <- node
 			}
@@ -708,13 +709,6 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 		if retry != nil {
 			plan.restoreStepRetry(node)
 			reportProgress(ctx, progressCh, ProgressUpdate{Node: node, Restored: true})
-		}
-	}
-	// The last sibling may finish before the graph receives an in-flight
-	// retry or the agent polls the stop marker. Settle before choosing handlers.
-	if len(r.retryableFailures) != 0 && r.checkAttemptStop != nil && !r.isCanceled() {
-		if _, err := r.checkAttemptStop(ctx); err != nil {
-			logger.Warn(ctx, "Could not check stop at graph completion", tag.Error(err))
 		}
 	}
 	r.settleNodeErrors()
@@ -2321,8 +2315,7 @@ func (r *Runner) isPartialSuccess(ctx context.Context, p *Plan) bool {
 	// First pass: check if any failed node is NOT allowed to continue
 	// If so, this is an error, not partial success
 	for _, node := range p.Nodes() {
-		status := node.Status()
-		if status == ir.NodeFailed {
+		if node.State().Status == ir.NodeFailed {
 			if !node.ShouldContinue(ctx) {
 				// Found a failed node that was NOT allowed to continue
 				// This disqualifies the DAG from being partial success

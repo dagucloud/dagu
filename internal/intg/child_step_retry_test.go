@@ -460,6 +460,9 @@ steps:
 		data, _ := os.ReadFile(filepath.Join(dir, "count"))
 		return strings.Contains(string(data), "hold") && read(nil)["steps"].([]any)[0].(map[string]any)["failureId"] != nil
 	})
+	failureOf := func(child any) any {
+		return read(child)["steps"].([]any)[0].(map[string]any)["failureId"]
+	}
 	root := read(nil)
 	steps := root["steps"].([]any)
 	command, parent := steps[0].(map[string]any), steps[1].(map[string]any)
@@ -467,11 +470,11 @@ steps:
 	target, sibling := children[0].(map[string]any)["dagRunId"], children[1].(map[string]any)["dagRunId"]
 	child, other := read(target), read(sibling)
 	require.NotEmpty(t, command["failureId"])
-	require.NotEmpty(t, child["attemptId"])
+	require.NotEmpty(t, failureOf(target))
 	release("fixed")
 	rootArgs := map[string]any{"action": "retry", "name": name, "dagRunId": id, "stepName": command["name"], "attemptId": root["attemptId"], "failureId": command["failureId"]}
 	childArgs := maps.Clone(rootArgs)
-	childArgs["stepName"], childArgs["failureId"] = "work", child["attemptId"]
+	childArgs["stepName"], childArgs["failureId"] = "work", failureOf(target)
 	childArgs["parentStep"], childArgs["subDAGRunId"] = parent["name"], target
 	childArgs["includeDownstream"] = true
 	for _, args := range []map[string]any{rootArgs, childArgs} {
@@ -491,6 +494,7 @@ steps:
 		return read(nil)["steps"].([]any)[1].(map[string]any)["status"] == float64(ir.NodeSucceeded)
 	})
 	call("dagu_execute", childArgs, "conflict")
+	require.Nil(t, failureOf(target))
 	release("finish")
 	wait(func() bool { return read(nil)["status"] == float64(ir.Succeeded) })
 	for _, args := range []map[string]any{rootArgs, childArgs} {

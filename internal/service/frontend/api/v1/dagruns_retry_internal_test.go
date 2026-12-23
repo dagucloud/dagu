@@ -659,7 +659,6 @@ func TestAttemptRetryAudit(t *testing.T) {
 		{"rejected", http.StatusConflict, http.StatusConflict},
 		{"unconfirmed", http.StatusAccepted, http.StatusBadGateway},
 		{"refused", 0, http.StatusConflict},
-		{"unauthorizable", 0, http.StatusInternalServerError},
 	} {
 		t.Run(tc.result, func(t *testing.T) {
 			ctx := t.Context()
@@ -687,9 +686,6 @@ func TestAttemptRetryAudit(t *testing.T) {
 			wantCalls := 1
 			wantResult := tc.result
 			switch tc.result {
-			case "unauthorizable":
-				require.NoError(t, os.WriteFile(filepath.Join(cfg.Paths.DataDir, "auth"), nil, 0o600))
-				wantCalls, wantResult = 0, "rejected"
 			case "refused":
 				listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: addr, Net: "unix"})
 				require.NoError(t, err)

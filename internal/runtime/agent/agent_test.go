@@ -4,7 +4,6 @@
 package agent_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1857,12 +1856,12 @@ func TestAttemptRetryDurableStop(t *testing.T) {
 		t.Skip("uses POSIX shell gates and a symlink loop")
 	}
 	server := test.SetupServer(t)
-	for _, mode := range []string{"after-stop", "in-flight", "queued", "finish", "read-error", "dispatch-error", "lock-stop", "queued-lock-stop", "recover"} {
+	for _, mode := range []string{"after-stop", "in-flight", "queued", "read-error", "dispatch-error", "recover"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(server.Context)
 			defer cancel()
 			dir := t.TempDir()
-			queued := mode == "queued" || mode == "dispatch-error" || mode == "queued-lock-stop"
+			queued := mode == "queued" || mode == "dispatch-error"
 			limit := 2
 			if queued {
 				limit = 1 // C takes the only slot when B fails.
@@ -1956,24 +1955,6 @@ steps:
 			require.Equal(t, "B\n", count())
 			want := ir.Aborted
 			switch mode {
-			case "lock-stop", "queued-lock-stop":
-				if queued {
-					retry(http.StatusAccepted)
-				}
-				lock := filepath.Join(attempt.(interface{ Dir() string }).Dir(), ".cancel.lock")
-				// Replace the idle lock file with an unopenable path.
-				if queued {
-					require.NoError(t, os.Remove(lock))
-				}
-				require.NoError(t, os.Symlink(lock, lock))
-				if !queued {
-					retry(http.StatusConflict)
-				}
-				stop()
-				if !queued {
-					retry(http.StatusConflict)
-				}
-				touch("release")
 			case "after-stop":
 				stop()
 				retry(http.StatusConflict)
@@ -1992,10 +1973,8 @@ steps:
 				stop()
 				unblock()
 				require.ErrorIs(t, <-reply, sock.ErrRejected)
-			case "queued", "finish":
-				if queued {
-					retry(http.StatusAccepted)
-				}
+			case "queued":
+				retry(http.StatusAccepted)
 				stop()
 				touch("release")
 			case "read-error", "dispatch-error":
@@ -2010,19 +1989,12 @@ steps:
 				touch("release")
 				want = ir.Failed
 			case "recover":
-				// A status reader knows the entire request but cannot grant it.
-				// Disabling the current definition prevents the frontend from
-				// granting it even though this attempt still has an offer.
+				// Disabling the current definition refuses the retry even
+				// though this attempt still offers it.
 				source, err := os.ReadFile(dag.SourceFile)
 				require.NoError(t, err)
 				require.NoError(t, os.WriteFile(dag.SourceFile, append([]byte("disabled: true\n"), source...), 0600))
 				retry(http.StatusConflict)
-				raw, err := json.Marshal(rt.StepRetryRequest{
-					Run: ref, AttemptID: attempt.ID(), StepName: "B", FailureID: failure,
-				})
-				require.NoError(t, err)
-				_, err = client.RequestContext(ctx, http.MethodPost, "/retry", bytes.NewReader(raw))
-				require.ErrorIs(t, err, sock.ErrRejected)
 				require.Equal(t, "B\n", count())
 				require.NoError(t, os.WriteFile(dag.SourceFile, source, 0600))
 				retryAttempt("stale", failure, http.StatusConflict)

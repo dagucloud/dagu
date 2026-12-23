@@ -205,7 +205,7 @@ func executeToolInputSchema() json.RawMessage {
 			},
 			"failureId": {
 				"type": "string",
-				"description": "For retry while the root is running. Use the failed root command's failureId, or the finished child's attemptId from dagu_read target=run with subRunId. Cannot be combined with dryRun."
+				"description": "For retry while the root is running. The failureId of the failed step from dagu_read target=run, with subRunId for a step of a finished child. Cannot be combined with dryRun."
 			},
 			"parentStep": {
 				"type": "string",
