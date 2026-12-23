@@ -335,21 +335,42 @@ func decodeJSONLObject(line string) (map[string]any, error) {
 		return nil, errors.New("unexpected data after the JSON object")
 	}
 	for key, val := range obj {
-		number, ok := val.(json.Number)
-		if !ok {
-			continue
-		}
-		if integer, err := number.Int64(); err == nil {
-			obj[key] = integer
-			continue
-		}
-		float, err := number.Float64()
+		converted, err := convertJSONNumbers(val)
 		if err != nil {
 			return nil, err
 		}
-		obj[key] = float
+		obj[key] = converted
 	}
 	return obj, nil
+}
+
+// convertJSONNumbers replaces each json.Number in v, also in nested arrays and
+// objects, which are changed in place.
+func convertJSONNumbers(v any) (any, error) {
+	switch v := v.(type) {
+	case json.Number:
+		if integer, err := v.Int64(); err == nil {
+			return integer, nil
+		}
+		return v.Float64()
+	case []any:
+		for i, val := range v {
+			converted, err := convertJSONNumbers(val)
+			if err != nil {
+				return nil, err
+			}
+			v[i] = converted
+		}
+	case map[string]any:
+		for key, val := range v {
+			converted, err := convertJSONNumbers(val)
+			if err != nil {
+				return nil, err
+			}
+			v[key] = converted
+		}
+	}
+	return v, nil
 }
 
 // Close is a no-op for JSONLReader.
