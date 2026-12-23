@@ -5,6 +5,7 @@ package image
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -38,10 +39,10 @@ type layer struct {
 // EROFS image. It reads the layers twice: first to learn which files stay,
 // then to copy their content, so it writes nothing that a later layer
 // removes. The uncompressed layers, and the image, may take at most maxSize
-// bytes.
-func writeRootFS(f *os.File, layers []layer, blockSize, maxSize int64) error {
+// bytes. It stops when ctx ends.
+func writeRootFS(ctx context.Context, f *os.File, layers []layer, blockSize, maxSize int64) error {
 	t := newTree()
-	if err := readLayers(layers, maxSize, t.apply); err != nil {
+	if err := readLayers(ctx, layers, maxSize, t.apply); err != nil {
 		return err
 	}
 	img, err := layOut(t, blockSize, maxSize)
@@ -52,25 +53,25 @@ func writeRootFS(f *os.File, layers []layer, blockSize, maxSize int64) error {
 		return err
 	}
 	content := img.newContentWriter(f)
-	if err := readLayers(layers, maxSize, content.writeLayer); err != nil {
+	if err := readLayers(ctx, layers, maxSize, content.writeLayer); err != nil {
 		return err
 	}
 	return content.flush()
 }
 
 // readLayers calls fn with the uncompressed tar of each layer in order, and
-// checks each against its diff ID.
-func readLayers(layers []layer, maxSize int64, fn func(i int, r io.Reader) error) error {
+// checks each against its diff ID. The tar fails once ctx ends.
+func readLayers(ctx context.Context, layers []layer, maxSize int64, fn func(i int, r io.Reader) error) error {
 	budget := &byteBudget{left: maxSize, max: maxSize}
 	for i, l := range layers {
-		if err := l.read(budget, func(r io.Reader) error { return fn(i, r) }); err != nil {
+		if err := l.read(ctx, budget, func(r io.Reader) error { return fn(i, r) }); err != nil {
 			return fmt.Errorf("layer %d (%s): %w", i+1, l.digest, err)
 		}
 	}
 	return nil
 }
 
-func (l layer) read(budget *byteBudget, fn func(io.Reader) error) error {
+func (l layer) read(ctx context.Context, budget *byteBudget, fn func(io.Reader) error) error {
 	f, err := os.Open(l.path) //nolint:gosec // path is built from the store's own layout
 	if err != nil {
 		return err
@@ -87,7 +88,7 @@ func (l layer) read(budget *byteBudget, fn func(io.Reader) error) error {
 	defer func() { _ = r.Close() }()
 
 	verifier := l.diffID.Verifier()
-	in := io.TeeReader(budget.reader(r), verifier)
+	in := io.TeeReader(cancelReader{ctx: ctx, r: budget.reader(r)}, verifier)
 	if err := fn(in); err != nil {
 		return err
 	}
@@ -121,6 +122,21 @@ func unzstd(r io.Reader) (io.ReadCloser, error) {
 		return nil, err
 	}
 	return d.IOReadCloser(), nil
+}
+
+// cancelReader fails once ctx ends. Each tar entry and each part of a file's
+// content is a read, so a cancel stops a pass within an entry, whatever
+// work the entries of an image make.
+type cancelReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c cancelReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 // byteBudget bounds the bytes that the layers of one pass hold uncompressed.

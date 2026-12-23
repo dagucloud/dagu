@@ -93,10 +93,6 @@ func TestGet(t *testing.T) {
 	assert.Equal(t, uint64(1700000000), files["/big"].mtime)
 }
 
-func dir(name string) entry {
-	return entry{hdr: tar.Header{Typeflag: tar.TypeDir, Name: name, Mode: 0o755}}
-}
-
 func hardlink(name, target string) entry {
 	return entry{hdr: tar.Header{Typeflag: tar.TypeLink, Name: name, Linkname: target}}
 }
@@ -178,6 +174,16 @@ func TestLayers(t *testing.T) {
 				{file("d/.wh..wh..opq", ""), file("d/z", "z")},
 			},
 			want: map[string]string{"/": root, "/d": "dir 0700 7:7", "/d/z": `file 0644 0:0 "z"`},
+		},
+		{
+			// The second marker finds nothing more to remove, and keeps what
+			// the layer wrote between the two.
+			name: "opaque directory twice",
+			layers: [][]entry{
+				{file("d/x", "x"), file("d/e/y", "y")},
+				{file("d/.wh..wh..opq", ""), file("d/z", "z"), file("d/e/w", "w"), file("d/.wh..wh..opq", "")},
+			},
+			want: map[string]string{"/": root, "/d": root, "/d/z": `file 0644 0:0 "z"`, "/d/e": root, "/d/e/w": `file 0644 0:0 "w"`},
 		},
 		{
 			name: "opaque directory after its own entries",

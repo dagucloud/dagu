@@ -73,6 +73,10 @@ type node struct {
 	// layer is the last layer that wrote the node or a node below it. A
 	// whiteout hides only what earlier layers wrote.
 	layer int
+	// hidden is the last layer whose whiteout removed what earlier layers
+	// wrote below the directory. Another whiteout of that layer finds
+	// nothing more to remove there.
+	hidden int
 }
 
 // inode is a file of the tree.
@@ -259,8 +263,13 @@ func hide(dir *node, layer int) {
 	hideBelow(dir, layer)
 }
 
-// hideBelow removes what only layers before layer wrote below dir.
+// hideBelow removes what only layers before layer wrote below dir. Each
+// directory is cleared once per layer, however many whiteouts name it.
 func hideBelow(dir *node, layer int) {
+	if dir.hidden == layer {
+		return
+	}
+	dir.hidden = layer
 	for name, n := range dir.children {
 		switch {
 		case n.layer < layer:

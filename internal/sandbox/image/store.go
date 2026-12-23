@@ -251,7 +251,7 @@ func (s *Store) store(ctx context.Context, reg *registry, remote *remoteImage, s
 		}
 		layers[i] = layer{path: path, mediaType: d.MediaType, digest: d.Digest, diffID: remote.config.RootFS.DiffIDs[i]}
 	}
-	if err := s.writeImage(work, layers, remote.config.Config.Env); err != nil {
+	if err := s.writeImage(ctx, work, layers, remote.config.Config.Env); err != nil {
 		return Image{}, err
 	}
 	for _, l := range layers {
@@ -293,12 +293,12 @@ func download(ctx context.Context, reg *registry, d ocispec.Descriptor, path str
 }
 
 // writeImage writes the files and the config of an image to dir, durably.
-func (s *Store) writeImage(dir string, layers []layer, env []string) error {
+func (s *Store) writeImage(ctx context.Context, dir string, layers []layer, env []string) error {
 	f, err := os.OpenFile(filepath.Join(dir, rootFSFile), os.O_RDWR|os.O_CREATE|os.O_EXCL, fileMode) //nolint:gosec // path is built from the store's own layout
 	if err != nil {
 		return err
 	}
-	if err := errors.Join(writeRootFS(f, layers, s.blockSize, s.maxSize), fileutil.Sync(f), f.Close()); err != nil {
+	if err := errors.Join(writeRootFS(ctx, f, layers, s.blockSize, s.maxSize), fileutil.Sync(f), f.Close()); err != nil {
 		return err
 	}
 	config, err := json.Marshal(imageConfig{Env: env})

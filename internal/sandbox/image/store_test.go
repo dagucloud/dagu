@@ -7,6 +7,7 @@ package image
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -144,6 +145,49 @@ func TestGetCancelled(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, images)
 	assert.Zero(t, storedBytes(t, dir))
+}
+
+// A cancel stops a pull also while it unpacks the layers, whose work an
+// image controls, and leaves nothing behind.
+func TestCancelUnpack(t *testing.T) {
+	reg := newTestRegistry(t)
+	reg.push("app", "1", testImage{layers: []testLayer{slowLayer()}})
+	s, dir := openStore(t, 1<<30)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Get(ctx, reg.ref("app:1"), PullOptions{})
+		done <- err
+	}()
+
+	// The pull makes the file of the image once it has downloaded the
+	// layers, and the layer takes seconds to unpack.
+	require.Eventually(t, func() bool {
+		found, err := filepath.Glob(filepath.Join(dir, tmpDir, "*", rootFSFile))
+		return err == nil && len(found) > 0
+	}, 10*time.Second, time.Millisecond)
+	cancel()
+	require.ErrorIs(t, <-done, context.Canceled)
+	assert.Zero(t, storedBytes(t, dir))
+}
+
+// slowLayer returns a layer whose whiteouts each follow a chain of
+// maxLinkHops symbolic links, whose targets are as long as a link allows.
+func slowLayer() testLayer {
+	padding := strings.Repeat("./", (maxLinkLen-10)/2)
+	entries := []entry{dir("d")}
+	for i := range maxLinkHops {
+		next := fmt.Sprintf("l%d", i+1)
+		if i == maxLinkHops-1 {
+			next = "d"
+		}
+		entries = append(entries, symlink(fmt.Sprintf("l%d", i), padding+next))
+	}
+	for i := range 20000 {
+		entries = append(entries, file(fmt.Sprintf("l0/.wh.%d", i), ""))
+	}
+	return layerOf(entries...)
 }
 
 // A pull whose process is killed leaves no image, and the store removes
