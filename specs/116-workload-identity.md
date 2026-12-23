@@ -328,6 +328,7 @@ its error names the connection, the setting, or the limit, when:
 - the DAG or a step has two identities of one provider. Validation finds
   those that do not depend on a connection's record
 - no issuer applies, or `identity.issuer` differs from the pinned one
+- the server has a key set that cannot be read
 - the DAG or its namespace gets no token for a character in it
 - the subject for a `gcp` identity is over 127 bytes
 
