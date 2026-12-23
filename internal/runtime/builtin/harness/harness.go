@@ -1824,8 +1824,7 @@ func cleanupStdoutSpool(file *os.File) error {
 	return nil
 }
 
-// readSpoolTail returns the end of file for the error of the step. It reads
-// all of file, since a secret is masked only where it is whole.
+// readSpoolTail returns the end of file for the error of the step.
 func readSpoolTail(ctx context.Context, file *os.File) (string, error) {
 	if file == nil {
 		return "", nil
@@ -1835,7 +1834,7 @@ func readSpoolTail(ctx context.Context, file *os.File) (string, error) {
 		return "", err
 	}
 	tw := runtime.NewOutputTail(ctx, io.Discard)
-	if _, err := io.Copy(tw, io.NewSectionReader(file, 0, info.Size())); err != nil {
+	if err := tw.WriteEnd(file, info.Size()); err != nil {
 		return "", err
 	}
 	return strings.TrimRight(tw.Tail(), "\r\n"), nil

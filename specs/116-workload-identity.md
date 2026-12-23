@@ -843,6 +843,10 @@ fails when it needs the managed host.
   accepts it by then.
 - Dagu does not find a token that the process encodes, such as in Base64, and
   does not change the files and artifacts that the process writes.
+- The files that a CLI keeps of a
+  [conversation](114-agent-conversations.md) stay as the CLI wrote them, since
+  a changed one cannot be continued. A token that the agent saw can be in
+  them. The API never serves them.
 - The record of the step holds, for each identity, the provider, the target,
   `sub`, the `jti` of the first token, and the number of tokens. It never
   holds a token.
