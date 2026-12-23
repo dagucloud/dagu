@@ -764,13 +764,11 @@ func (g *gate) controls() http.Handler {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("POST /"+personPath, func(w http.ResponseWriter, r *http.Request) {
-		target := r.URL.Query().Get(personParam)
-		if target == "" {
-			g.person.Store(nil)
-			w.WriteHeader(http.StatusNoContent)
-			return
+		var person *string
+		if target := r.URL.Query().Get(personParam); target != "" {
+			person = &target
 		}
-		g.person.Store(&target)
+		g.person.Store(person)
 		w.WriteHeader(http.StatusNoContent)
 	})
 	return mux
