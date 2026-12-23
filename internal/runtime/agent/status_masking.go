@@ -6,7 +6,6 @@ package agent
 import (
 	"bytes"
 	"encoding/json"
-	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -130,7 +129,7 @@ func maskNodeSecrets(masker *masking.Masker, node *ir.Node) {
 	if node == nil {
 		return
 	}
-	node.Step = maskStepSecrets(masker, node.Step)
+	node.Step = ir.MaskStep(node.Step, masker.MaskString)
 	node.Error = masker.MaskString(node.Error)
 	node.StatusDetails = maskNodeStatusDetails(masker, node.StatusDetails)
 	// A node is masked on every status write, and text masked earlier no
@@ -278,94 +277,10 @@ func sameJSON(a, b json.RawMessage) bool {
 	return okLeft && okRight && reflect.DeepEqual(left, right)
 }
 
-func maskStepSecrets(masker *masking.Masker, step ir.Step) ir.Step {
-	step.Command = masker.MaskString(step.Command)
-	step.CmdWithArgs = masker.MaskString(step.CmdWithArgs)
-	step.CmdArgsSys = masker.MaskString(step.CmdArgsSys)
-	step.ShellCmdArgs = masker.MaskString(step.ShellCmdArgs)
-	step.Script = masker.MaskString(step.Script)
-	step.Args = maskStrings(masker, step.Args)
-	step.Env = maskStrings(masker, step.Env)
-	if step.HumanTask != nil {
-		humanTask := *step.HumanTask
-		humanTask.Prompt = masker.MaskString(humanTask.Prompt)
-		humanTask.Artifacts = maskStrings(masker, humanTask.Artifacts)
-		step.HumanTask = &humanTask
-	}
-
-	if len(step.Commands) > 0 {
-		commands := append([]ir.CommandEntry(nil), step.Commands...)
-		for i := range commands {
-			commands[i].Command = masker.MaskString(commands[i].Command)
-			commands[i].Args = maskStrings(masker, commands[i].Args)
-			commands[i].CmdWithArgs = masker.MaskString(commands[i].CmdWithArgs)
-		}
-		step.Commands = commands
-	}
-
-	if len(step.ExecutorConfig.Config) > 0 {
-		step.ExecutorConfig.Config = maskAnyStringMap(masker, step.ExecutorConfig.Config)
-	}
-
-	if len(step.ExecutorConfig.Metadata) > 0 {
-		step.ExecutorConfig.Metadata = maskAnyStringMap(masker, step.ExecutorConfig.Metadata)
-	}
-
-	return step
-}
-
-func maskStrings(masker *masking.Masker, values []string) []string {
-	if len(values) == 0 {
-		return values
-	}
-	masked := append([]string(nil), values...)
-	for i := range masked {
-		masked[i] = masker.MaskString(masked[i])
-	}
-	return masked
-}
-
 func maskStringPointer(masker *masking.Masker, value *string) *string {
 	if value == nil {
 		return nil
 	}
 	masked := masker.MaskString(*value)
 	return &masked
-}
-
-func maskAnyStringValues(masker *masking.Masker, value any) any {
-	switch typed := value.(type) {
-	case string:
-		return masker.MaskString(typed)
-	case []string:
-		return maskStrings(masker, typed)
-	case []any:
-		masked := append([]any(nil), typed...)
-		for i := range masked {
-			masked[i] = maskAnyStringValues(masker, masked[i])
-		}
-		return masked
-	case map[string]string:
-		masked := maps.Clone(typed)
-		for key, val := range masked {
-			masked[key] = masker.MaskString(val)
-		}
-		return masked
-	case map[string]any:
-		masked := maps.Clone(typed)
-		for key, val := range masked {
-			masked[key] = maskAnyStringValues(masker, val)
-		}
-		return masked
-	default:
-		return value
-	}
-}
-
-func maskAnyStringMap(masker *masking.Masker, values map[string]any) map[string]any {
-	masked := maps.Clone(values)
-	for key, val := range masked {
-		masked[key] = maskAnyStringValues(masker, val)
-	}
-	return masked
 }

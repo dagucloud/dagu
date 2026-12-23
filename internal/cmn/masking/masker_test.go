@@ -200,6 +200,14 @@ func TestMasker_Add(t *testing.T) {
 	assert.Equal(t, `******* ******* {"k":"*******"}`, m.MaskString(`first later"value {"k":"later\"value"}`))
 }
 
+func TestMasker_Remove(t *testing.T) {
+	t.Parallel()
+
+	m := NewValueMasker([]string{"first", "second"})
+	m.Remove("first", "unknown")
+	assert.Equal(t, "first *******", m.MaskString("first second"))
+}
+
 // Masking goroutines keep hiding the values held before Add while Add runs,
 // and the race detector checks that Add is safe beside them. Add starts
 // only once every goroutine masks, so the two overlap.
