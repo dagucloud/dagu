@@ -51,7 +51,7 @@ DAGs are YAML workflow definitions. Use dagu_change for edits:
 2. Fix validation errors if valid=false, and what warnings reports, such as a reference to a step that does not exist.
 3. Call dagu_change again with mode=apply only after the user intends to write.
 
-The first YAML document must not set name: the DAG takes the name given to dagu_change. An older DAG may set one, and dagu_change refuses its YAML until the line is gone. When that name differs from the DAG's file name, removing it renames the DAG and leaves its runs under the old name, so first rename the file to it with type=rename_dag.
+The first YAML document must not set name: the DAG takes the name given to dagu_change. An older DAG may set one, and dagu_change refuses its YAML until the line is gone. When that name differs from the DAG's file name, removing it renames the DAG and leaves its runs under the old name, so first rename the file to it with type=rename_dag. When the DAG has to keep both its file and its name, as in the merge of a git sync conflict, ask the user to save it in the web editor, which accepts the line.
 
 Keep generated DAGs explicit and small. Prefer clear step names, dependencies, and command bodies over clever shell composition. Preserve existing schedules, labels, parameters, workspace labels, and lifecycle hooks unless the user asked to change them.
 

@@ -86,6 +86,9 @@ Rules:
   `upsert_dag` changes it only with YAML that follows the rules. Removing a
   `name` that differs from the DAG's file name renames the DAG, and its runs
   stay under the old name, unless `rename_dag` first renames the file to it.
+  A DAG that has to keep both its file and its name, as in the merge of a git
+  sync conflict ([Spec 115](115-mcp-sync-tool.md)), is saved through the REST
+  API or the web editor.
 - One error of `dagu validate` is not given: a `dag.run` target that is the
   path of another namespace's DAG file ([Spec 102](102-namespaces.md)), since
   it would tell the caller which files another namespace has.
