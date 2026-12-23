@@ -98,12 +98,16 @@ type Runner struct {
 	dagRunIsRoot         bool
 	checkNodeList        bool
 
-	canceled      int32
-	failed        int32
-	timedOut      bool // the DAG timeout cut off the steps
-	mu            sync.RWMutex
-	lastError     error
-	preconditions []ir.ConditionResult
+	canceled          int32
+	failed            int32
+	timedOut          bool // the DAG timeout cut off the steps
+	mu                sync.RWMutex
+	lastError         error
+	nodeErrors        []nodeFailure
+	retryableFailures map[string]string
+	retryRequests     chan retryAdmission
+	checkAttemptStop  func(context.Context) (bool, error)
+	preconditions     []ir.ConditionResult
 	// preconditionCancel interrupts the running DAG-level precondition check.
 	preconditionCancel context.CancelFunc
 	forceCancel        context.CancelFunc
@@ -164,6 +168,7 @@ func New(cfg *Config) *Runner {
 		dagRunAutoRetryLimit: cfg.DAGRunAutoRetryLimit,
 		dagRunIsRoot:         cfg.DAGRunIsRoot,
 		checkNodeList:        cfg.CheckNodeList,
+		checkAttemptStop:     cfg.CheckAttemptStop,
 	}
 }
 
@@ -215,6 +220,8 @@ type Config struct {
 	DAGRunAutoRetryCount int
 	DAGRunAutoRetryLimit int
 	DAGRunIsRoot         bool
+	// CheckAttemptStop observes this attempt's durable stop and initiates cleanup.
+	CheckAttemptStop func(context.Context) (bool, error)
 }
 
 // Run runs the plan of steps.
@@ -338,8 +345,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	}
 
 	// A step retry can keep the failed or aborted upstream of a step it selected,
-	// which then never runs and records no failure. This waits for every step to
-	// end, since a repeating step clears the last error.
+	// which then never runs and records no failure.
 	if !r.isError() {
 		if err := upstreamBlock(plan); err != nil {
 			r.setLastError(err)
@@ -510,6 +516,29 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	// Buffer size = total nodes to avoid blocking
 	readyCh := make(chan *Node, len(nodes))
 	doneCh := make(chan *Node, len(nodes))
+	// Two parents can finish before either completion is processed. Keep
+	// one slot per node, including when a failed node re-enters the queue.
+	// A step retry keeps its declared step for reset at dispatch.
+	queued := make(map[*Node]*queuedStepRetry)
+	enqueue := func(node *Node) {
+		if _, ok := queued[node]; !ok {
+			queued[node] = nil
+			readyCh <- node
+		}
+	}
+	var requests chan retryAdmission
+	if r.dagRunIsRoot && !r.dry {
+		requests = make(chan retryAdmission)
+		r.mu.Lock()
+		r.retryRequests = requests
+		r.mu.Unlock()
+		defer func() {
+			r.mu.Lock()
+			r.retryRequests = nil
+			r.retryableFailures = nil
+			r.mu.Unlock()
+		}()
+	}
 
 	settleBlockedNodes(ctx, plan, nodes)
 
@@ -517,7 +546,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	for _, node := range nodes {
 		if node.State().Status == ir.NodeNotStarted && isReady(ctx, plan, node) {
 			logger.Debug(ctx, "Initial node ready", tag.Step(node.Name()))
-			readyCh <- node
+			enqueue(node)
 		}
 	}
 
@@ -561,15 +590,29 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 
 		select {
 		case node := <-activeReadyCh:
+			retry := queued[node]
+			delete(queued, node)
 			logger.Debug(ctx, "Processing ready node", tag.Step(node.Name()))
 			// Double check status - must be NotStarted to proceed
 			if node.State().Status != ir.NodeNotStarted {
 				continue
 			}
 
-			// Immediately mark as running to prevent duplicate execution
-			// when multiple parents complete simultaneously
-			node.SetStatus(ir.NodeRunning)
+			if retry == nil {
+				// Immediately mark as running to prevent duplicate execution
+				// when multiple parents complete simultaneously
+				node.SetStatus(ir.NodeRunning)
+			} else if started, err := r.dispatchStepRetry(ctx, plan, node, retry); !started {
+				if err != nil {
+					logger.Warn(ctx, "Could not dispatch step retry", tag.Step(node.Name()), tag.Error(err))
+					r.processCompletedNode(ctx, plan, node, enqueue)
+					if running > 0 || len(queued) > 0 {
+						r.offerStepRetry(ctx, plan, node, queued)
+					}
+				}
+				reportProgress(ctx, progressCh, ProgressUpdate{Node: node, Restored: true})
+				continue
+			}
 
 			running++
 			wg.Add(1)
@@ -642,7 +685,17 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 		case node := <-doneCh:
 			logger.Debug(ctx, "Node execution finished", tag.Step(node.Name()))
 			running--
-			r.processCompletedNode(ctx, plan, node, readyCh)
+			r.processCompletedNode(ctx, plan, node, enqueue)
+			if requests != nil && node.Status() == ir.NodeFailed && (running > 0 || len(queued) > 0) {
+				r.offerStepRetry(ctx, plan, node, queued)
+			}
+
+		case req := <-requests:
+			node := r.acceptStepRetry(ctx, plan, req, queued)
+			req.accepted <- node != nil
+			if node != nil {
+				readyCh <- node
+			}
 
 		case <-ctxDoneCh:
 			r.recordDeadline(ctx)
@@ -651,6 +704,14 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	}
 
 	wg.Wait()
+	// A socket stop can close dispatch before an accepted retry gets a slot.
+	for node, retry := range queued {
+		if retry != nil {
+			plan.restoreStepRetry(node)
+			reportProgress(ctx, progressCh, ProgressUpdate{Node: node, Restored: true})
+		}
+	}
+	r.settleNodeErrors()
 	// When the deadline and the end of the last node are ready together, the
 	// select above may take the node and end the loop without the deadline.
 	// Only a run the deadline could have stopped records it: one that
@@ -689,7 +750,7 @@ func (r *Runner) runDeadlineEnded(ctx context.Context) bool {
 func (r *Runner) recordDeadline(ctx context.Context) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.lastError == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if r.lastError == nil && len(r.nodeErrors) == 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		r.lastError = ctx.Err()
 	}
 }
@@ -736,7 +797,7 @@ func isUnsettledFailureState(state NodeState) bool {
 		(state.Unsettled || executor.IsUnsettled(state.Error))
 }
 
-func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Node, readyCh chan *Node) {
+func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Node, enqueue func(*Node)) {
 	if r.isCanceled() {
 		return
 	}
@@ -756,8 +817,11 @@ func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Nod
 						tag.Step(child.Name()),
 						tag.Parent(curr.Name()),
 					)
-					readyCh <- child
+					enqueue(child)
 				} else if child.State().Status != ir.NodeNotStarted {
+					if child.Status() == ir.NodeSkipped || child.Error() == ErrUpstreamRejected {
+						r.withdrawStepRetries(plan, child)
+					}
 					// Child was marked as Aborted/Skipped/Failed by isReady
 					// Add to queue to propagate to its children
 					queue = append(queue, child)
@@ -1132,7 +1196,30 @@ func (r *Runner) setLastError(err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	// A run-level result supersedes all earlier step failures. Later
+	// failures can still be withdrawn without losing this result.
 	r.lastError = err
+	r.nodeErrors = nil
+}
+
+type nodeFailure struct {
+	node *Node
+	err  error
+}
+
+// Called with r.mu held when a repeat or a step retry actually starts.
+func (r *Runner) forgetNodeError(node *Node) {
+	r.nodeErrors = slices.DeleteFunc(r.nodeErrors, func(f nodeFailure) bool { return f.node == node })
+}
+
+// Preserve the last recorded failure, independent of plan order.
+func (r *Runner) settleNodeErrors() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if n := len(r.nodeErrors); n > 0 {
+		r.lastError = r.nodeErrors[n-1].err
+		r.nodeErrors = nil
+	}
 }
 
 func (r *Runner) setPreconditionResults(results []ir.ConditionResult) {
@@ -1655,6 +1742,15 @@ func (r *Runner) Signal(
 	r.Stop(ctx, plan, cmdutil.TerminationFromSignal(sig), done, allowOverride)
 }
 
+// RequestStop closes admission synchronously, before asynchronous cleanup
+// signals running processes. It never waits for an executor.
+func (r *Runner) RequestStop(plan *Plan) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	plan.requestCancel()
+	r.canceled = 1
+}
+
 // Stop requests workflow steps to stop according to lifecycle intent.
 // Completion excludes lifecycle handlers, which retain their own timeouts.
 func (r *Runner) Stop(
@@ -1665,10 +1761,7 @@ func (r *Runner) Stop(
 	// Record termination before inspecting nodes so execution that has not
 	// started yet observes the request.
 	if isTermination {
-		plan.requestCancel()
-		if !r.isCanceled() {
-			r.setCanceled()
-		}
+		r.RequestStop(plan)
 		r.mu.RLock()
 		cancelCheck := r.preconditionCancel
 		r.mu.RUnlock()
@@ -1712,8 +1805,7 @@ func (r *Runner) Stop(
 
 // Cancel sends -1 signal to all nodes.
 func (r *Runner) Cancel(p *Plan) {
-	p.requestCancel()
-	r.setCanceled()
+	r.RequestStop(p)
 	for _, node := range p.Nodes() {
 		node.Cancel()
 	}
@@ -1798,7 +1890,7 @@ func (r *Runner) isTimedOut() bool {
 func (r *Runner) isError() bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return r.lastError != nil
+	return r.lastError != nil || len(r.nodeErrors) != 0
 }
 
 // HandlerNode returns the handler node with the given name.
@@ -2194,6 +2286,7 @@ func (r *Runner) resetRunState(plan *Plan) {
 	r.failed = 0
 	r.timedOut = false
 	r.lastError = nil
+	r.nodeErrors = nil
 	r.preconditions = nil
 }
 
@@ -2648,7 +2741,9 @@ func (r *Runner) finalizeFailedNode(ctx context.Context, node *Node, execErr err
 		return
 	}
 	node.MarkError(execErr)
-	r.setLastError(execErr)
+	r.mu.Lock()
+	r.nodeErrors = append(r.nodeErrors, nodeFailure{node, execErr})
+	r.mu.Unlock()
 }
 
 // shouldRepeatNode determines if a node should be repeated based on its repeat policy
@@ -2843,9 +2938,9 @@ func (r *Runner) prepareNodeForRepeat(ctx context.Context, node *Node, progressC
 	}
 
 	node.SetStatus(ir.NodeRunning) // reset status to running for the repeat
-	if r.lastError == node.Error() {
-		r.setLastError(nil) // clear last error if we are repeating
-	}
+	r.mu.Lock()
+	r.forgetNodeError(node)
+	r.mu.Unlock()
 	logRepeat(ctx, "Step will be repeated",
 		slog.Duration("interval", step.RepeatPolicy.Interval),
 	)

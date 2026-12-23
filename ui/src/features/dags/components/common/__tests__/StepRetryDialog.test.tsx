@@ -33,7 +33,12 @@ const rootRun = {
   startedAt: '',
   finishedAt: '',
   autoRetryCount: 0,
-} as DAGRunDetails;
+  nodes: [],
+  artifactsAvailable: false,
+  rootDAGRunName: 'example',
+  rootDAGRunId: 'run-1',
+  log: '',
+} satisfies DAGRunDetails;
 
 const childRun = {
   ...rootRun,
@@ -98,6 +103,114 @@ describe('StepRetryDialog', () => {
   beforeEach(() => {
     configMock.runDags = true;
     postMock.mockReset();
+  });
+
+  it('never converts a pending child confirmation into an ordinary retry', async () => {
+    const user = userEvent.setup();
+    const dialog = (active: boolean) => (
+      <ToastProvider>
+        <RemoteNodeProvider remoteNode="node-a">
+          <StepRetryDialog
+            open
+            onOpenChange={vi.fn()}
+            dagRun={{ ...childRun, attemptId: 'failed-child' }}
+            stepName="work"
+            parallelChild={
+              active
+                ? { rootAttemptId: 'root-attempt', parentStep: 'fanout' }
+                : undefined
+            }
+          />
+        </RemoteNodeProvider>
+      </ToastProvider>
+    );
+    const view = render(dialog(true));
+    const retry = screen.getByRole('button', { name: 'Retry' });
+    await user.click(screen.getByRole('radio', { name: /and all downstream/ }));
+    view.rerender(dialog(false));
+    expect(retry).toBeDisabled();
+    await user.click(retry);
+    expect(postMock).not.toHaveBeenCalled();
+  });
+
+  it('pins Retry to the failure even if the attempt changes or ends', async () => {
+    const runningRoot = {
+      ...rootRun,
+      status: Status.Running,
+      attemptId: 'a',
+    };
+    const dialog = (dagRun: DAGRunDetails, failureId?: string) => (
+      <ToastProvider>
+        <RemoteNodeProvider remoteNode="node-a">
+          <StepRetryDialog
+            open
+            onOpenChange={vi.fn()}
+            dagRun={dagRun}
+            stepName="build"
+            failureId={failureId}
+            onRetried={vi.fn()}
+          />
+        </RemoteNodeProvider>
+      </ToastProvider>
+    );
+    const { rerender } = render(dialog(runningRoot, 'one'));
+    const retry = screen.getByRole('button', { name: 'Retry' });
+    expect(screen.getByRole('radio', { name: /This step only/ })).toBeChecked();
+    expect(
+      screen.getByRole('radio', { name: /This step and all downstream steps/ })
+    ).toBeDisabled();
+    expect(
+      screen.getByRole('checkbox', { name: /Bypass step preconditions/ })
+    ).toBeDisabled();
+    expect(
+      screen.getByText(
+        'Blocked steps can start once their dependencies are satisfied.'
+      )
+    ).toBeVisible();
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'External side effects'
+    );
+    rerender(dialog({ ...runningRoot, attemptId: 'b' }, 'one'));
+    expect(retry).toBeDisabled();
+    rerender(dialog(runningRoot, 'two'));
+    expect(retry).toBeDisabled();
+    rerender(dialog({ ...runningRoot, status: Status.Failed }));
+    expect(retry).toBeDisabled();
+    expect(screen.getByRole('alert')).toHaveTextContent('no longer available');
+    expect(postMock).not.toHaveBeenCalled();
+  });
+
+  it('targets the attempt without terminal retry options', async () => {
+    const user = userEvent.setup();
+    const refresh = vi.fn();
+    postMock.mockResolvedValueOnce({});
+    render(
+      <ToastProvider>
+        <RemoteNodeProvider remoteNode="node-a">
+          <StepRetryDialog
+            open
+            onOpenChange={vi.fn()}
+            dagRun={{ ...rootRun, status: Status.Running, attemptId: 'a' }}
+            stepName="build"
+            failureId="one"
+            onRetried={refresh}
+          />
+        </RemoteNodeProvider>
+      </ToastProvider>
+    );
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(postMock).toHaveBeenCalledTimes(1);
+    expect(postMock).toHaveBeenCalledWith(
+      '/dag-runs/{name}/{dagRunId}/attempts/{attemptId}/retry',
+      {
+        params: {
+          path: { name: 'example', dagRunId: 'run-1', attemptId: 'a' },
+          query: { remoteNode: 'node-a' },
+        },
+        body: { stepName: 'build', failureId: 'one' },
+      }
+    );
+    expect(refresh).toHaveBeenCalledOnce();
   });
 
   // parity:crit-retry-downstream-hint

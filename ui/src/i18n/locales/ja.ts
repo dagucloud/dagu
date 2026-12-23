@@ -1967,6 +1967,15 @@ export const baseJapanese = {
   'Retry loading more': 'さらに読み込むのを再試行',
   'Retry queue': '再試行キュー',
   'Retry request accepted': '再試行リクエストが承認されました',
+  'Blocked steps can start once their dependencies are satisfied.':
+    '依存条件が満たされると、ブロックされたステップを開始できます。',
+  'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.':
+    '実行中は失敗したステップのみ再試行できます。前提条件は引き続き適用されます。外部への影響は取り消されません。',
+  'Retry not confirmed. Check the run before trying again.':
+    '再試行を確認できませんでした。もう一度試す前に実行を確認してください。',
+  'This retry is no longer available. Close this dialog and check the run.':
+    'この再試行は利用できなくなりました。このダイアログを閉じて実行を確認してください。',
+  'Step retry accepted': 'ステップの再試行が受け付けられました',
   'Retry scope': '再試行範囲',
   'Retry selected': '選択項目を再試行',
   'Retry step': 'ステップを再試行',
