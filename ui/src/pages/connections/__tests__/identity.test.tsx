@@ -457,18 +457,21 @@ describe('identity connection page', () => {
   });
 
   // Bare, each of these names would be a number to the server's parser, which
-  // reads the numbers of YAML 1.1 too.
-  it.each(['2026', '0b1'])('quotes %s in the YAML for steps', async (name) => {
-    mocks.routes['GET /connections/{name}'] = () =>
-      identityConnection({ name });
-    renderAt(`/connections/${name}?workspace=ops`);
-    const heading = await screen.findByRole('heading', {
-      name: 'Use it in a DAG',
-    });
-    const section = within(heading.parentElement!);
-    expect(section.getByText(`identity: "${name}"`)).toBeVisible();
-    expect(section.getByRole('button', { name: 'Copy YAML' })).toBeVisible();
-  });
+  // reads the numbers of YAML 1.1 and 1.2.
+  it.each(['2026', '0b1', '0o7'])(
+    'quotes %s in the YAML for steps',
+    async (name) => {
+      mocks.routes['GET /connections/{name}'] = () =>
+        identityConnection({ name });
+      renderAt(`/connections/${name}?workspace=ops`);
+      const heading = await screen.findByRole('heading', {
+        name: 'Use it in a DAG',
+      });
+      const section = within(heading.parentElement!);
+      expect(section.getByText(`identity: "${name}"`)).toBeVisible();
+      expect(section.getByRole('button', { name: 'Copy YAML' })).toBeVisible();
+    }
+  );
 
   it('shows why there is no setup', async () => {
     mocks.routes['GET /connections/{name}'] = () =>

@@ -52,8 +52,8 @@ export function IdentitySettings({
             <CommandBlock
               text={stringify(
                 { identity: connection.name },
-                // The server also reads the numbers of YAML 1.1, as in 0b1.
-                { version: '1.1' }
+                // Bare, a name such as 0b1 or 0o7 is a number to the server.
+                { defaultKeyType: 'PLAIN', defaultStringType: 'QUOTE_DOUBLE' }
               ).trimEnd()}
               label="Copy YAML"
             />
