@@ -574,7 +574,7 @@ func TestCheckActivation(t *testing.T) {
 			s.rotate(addNext)
 			require.NoError(s.t, s.keys.ReplaceIssuer(s.t.Context(), publicURL+"/oidc"))
 		}},
-		"Down": {wantErr: "cloud is down", change: func(s *server, u *cloudidentity.Uploader) {
+		"Down": {wantErr: "cloud is down. It can be activated one hour after Dagu Cloud gets it. Connect the server", change: func(s *server, u *cloudidentity.Uploader) {
 			s.cloud.respond(down)
 			s.rotate(addNext)
 			u.KeysChanged()
@@ -596,7 +596,7 @@ func TestCheckActivation(t *testing.T) {
 			s.cloud.license.Store("lic-2")
 			u.LicenseChanged()
 		}},
-		"UnderWay": {wantErr: "is sending it", change: func(s *server, _ *cloudidentity.Uploader) { s.rotate(addNext) }},
+		"UnderWay": {wantErr: "the server is sending it. It can be activated one hour after Dagu Cloud gets it", change: func(s *server, _ *cloudidentity.Uploader) { s.rotate(addNext) }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -613,7 +613,6 @@ func TestCheckActivation(t *testing.T) {
 				}
 				require.ErrorIs(t, err, identity.ErrRotationRefused)
 				require.ErrorContains(t, err, test.wantErr)
-				require.ErrorContains(t, err, "dagu identity issuer set")
 			})
 		})
 	}
@@ -652,21 +651,49 @@ func TestActivationWaitsAfterAcceptance(t *testing.T) {
 	})
 }
 
-// unreadablePin is a key store whose pinned issuer cannot be read.
-type unreadablePin struct{ identity.KeyStore }
-
-func (unreadablePin) Issuer(context.Context) (string, error) {
-	return "", errors.New("input/output error")
+// unreadable is a key store whose pinned issuer or keys cannot be read.
+type unreadable struct {
+	identity.KeyStore
+	pin, keys bool
 }
 
-// Whether Dagu Cloud is the issuer is then unknown, so the key must not sign.
+var errUnreadable = errors.New("input/output error")
+
+func (s unreadable) Issuer(ctx context.Context) (string, error) {
+	if s.pin {
+		return "", errUnreadable
+	}
+	return s.KeyStore.Issuer(ctx)
+}
+
+func (s unreadable) Keys(ctx context.Context) (identity.KeySet, error) {
+	if s.keys {
+		return nil, errUnreadable
+	}
+	return s.KeyStore.Keys(ctx)
+}
+
+type unreadableState struct{ cloudidentity.StateStore }
+
+func (unreadableState) Load(context.Context) ([]byte, bool, error) { return nil, false, errUnreadable }
+
+// Whether Dagu Cloud has the next key is then unknown, so it must not sign.
 func TestCheckActivationUnreadable(t *testing.T) {
 	t.Parallel()
-	s := newServer(t)
-	s.rotate(addNext)
-	cfg := s.config()
-	cfg.Keys = unreadablePin{s.keys}
-	require.ErrorContains(t, cloudidentity.New(cfg).CheckActivation(t.Context()), "input/output error")
+	for name, change := range map[string]func(*cloudidentity.Config){
+		"Pin":   func(cfg *cloudidentity.Config) { cfg.Keys = unreadable{KeyStore: cfg.Keys, pin: true} },
+		"Keys":  func(cfg *cloudidentity.Config) { cfg.Keys = unreadable{KeyStore: cfg.Keys, keys: true} },
+		"State": func(cfg *cloudidentity.Config) { cfg.State = unreadableState{cfg.State} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newServer(t)
+			s.rotate(addNext)
+			cfg := s.config()
+			change(&cfg)
+			require.ErrorIs(t, cloudidentity.New(cfg).CheckActivation(t.Context()), errUnreadable)
+		})
+	}
 }
 
 // The first token is minted by a run, and is of no use before Dagu Cloud has

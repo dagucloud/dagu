@@ -233,10 +233,11 @@ func (u *Uploader) Upload(ctx context.Context) error {
 	return err
 }
 
-// UploadForRun sends the keys before a run mints its first token, when that
-// token will name the server's issuer at Dagu Cloud. It creates the first key
-// if there is none, and pins no issuer. It returns within a few seconds, and
-// logs a failure as a warning, since the run goes on without the upload.
+// UploadForRun sends the keys before a run, or a test of an identity, mints its
+// first token, when that token will name the server's issuer at Dagu Cloud. It
+// creates the first key if there is none, and pins no issuer. It returns within
+// a few seconds, and logs a failure as a warning, since the caller goes on
+// without the upload.
 func (u *Uploader) UploadForRun(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, runTimeout)
 	defer cancel()
@@ -249,7 +250,7 @@ func (u *Uploader) UploadForRun(ctx context.Context) {
 		return
 	}
 	if _, err := u.sync(ctx, false); err != nil {
-		logger.Warn(ctx, "Dagu Cloud does not have the server's identity keys, so clouds may refuse the tokens of this run", tag.Error(err))
+		logger.Warn(ctx, "Dagu Cloud does not have the server's identity keys, so clouds may refuse its tokens", tag.Error(err))
 	}
 }
 
@@ -309,13 +310,13 @@ func (u *Uploader) CheckActivation(ctx context.Context) error {
 	}
 	allowed := last.activatableAt(u.issuer, next)
 	if allowed.IsZero() {
-		reason := "the server is sending it, so try again in a moment"
+		reason, remedy := "the server is sending it", ""
 		if status := u.Status(ctx); status.Error != "" {
 			reason = status.Error
+			remedy = " Connect the server to Dagu Cloud so that it can send the key, or choose another issuer with \"dagu identity issuer set\"."
 		}
 		return fmt.Errorf("%w: Dagu Cloud does not have the next key, so clouds that fetch the keys would refuse every token that it signs: %s. "+
-			"Connect the server to Dagu Cloud so that it can send the key, or choose another issuer with \"dagu identity issuer set\"",
-			identity.ErrRotationRefused, reason)
+			"It can be activated one hour after Dagu Cloud gets it.%s", identity.ErrRotationRefused, reason, remedy)
 	}
 	if time.Now().Before(allowed) {
 		return fmt.Errorf("%w: verifiers may not know the next key yet, since Dagu Cloud got it less than an hour ago; it can be activated from %s",
