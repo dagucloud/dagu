@@ -1,0 +1,235 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//go:build linux
+
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
+
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+)
+
+// The tests run one server in the test process, which reaps every child of
+// the process, as init does in a sandbox.
+var (
+	testServer *server
+	// streams are the session streams that the server opened, at the end of
+	// the host.
+	streams = make(chan net.Conn)
+)
+
+func TestMain(m *testing.M) {
+	// The process adopts the processes that a command leaves, as init does.
+	if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	testServer = newServer(func(wire.Kind) (net.Conn, error) {
+		initEnd, hostEnd := net.Pipe()
+		streams <- hostEnd
+		return initEnd, nil
+	})
+	go func() { _ = testServer.serve() }()
+	os.Exit(m.Run())
+}
+
+// command returns a command of the server, with the PATH of the test.
+func command(t *testing.T, ctx context.Context, name string, arg ...string) *guest.Cmd {
+	t.Helper()
+	cmd := guest.Command(ctx, <-streams, name, arg...)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+	cmd.Dir = t.TempDir()
+	return cmd
+}
+
+// firstLine returns the first line that cmd writes, and discards the rest of
+// its output.
+func firstLine(t *testing.T, cmd *guest.Cmd) func() string {
+	t.Helper()
+	r, w := io.Pipe()
+	cmd.Stdout = w
+	lines := bufio.NewReader(r)
+	return func() string {
+		line, err := lines.ReadString('\n')
+		require.NoError(t, err)
+		go func() { _, _ = io.Copy(io.Discard, r) }()
+		return strings.TrimSpace(line)
+	}
+}
+
+func pidOf(t *testing.T, text string) int {
+	t.Helper()
+	pid, err := strconv.Atoi(text)
+	require.NoError(t, err)
+	return pid
+}
+
+func requireGone(t *testing.T, pid int) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(fmt.Sprintf("/proc/%d", pid))
+		return errors.Is(err, os.ErrNotExist)
+	}, 5*time.Second, 10*time.Millisecond, "process %d still runs", pid)
+}
+
+func TestRun(t *testing.T) {
+	cmd := command(t, context.Background(), "sh", "-c", "echo out; echo err >&2; exit 3")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	var exitErr *guest.ExitError
+	require.ErrorAs(t, err, &exitErr)
+	assert.Equal(t, 3, exitErr.Code)
+	assert.Equal(t, "out\n", stdout.String())
+	assert.Equal(t, "err\n", stderr.String())
+}
+
+// TestInput sends more input than the window of input, to a command that
+// takes it slowly.
+func TestInput(t *testing.T) {
+	input := make([]byte, 4*wire.StdinWindow+5)
+	_, _ = rand.Read(input)
+	cmd := command(t, context.Background(), "sh", "-c", "sleep 0.2; cat")
+	cmd.Stdin = bytes.NewReader(input)
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	require.NoError(t, cmd.Run())
+	assert.True(t, bytes.Equal(input, stdout.Bytes()), "the output differs from the input")
+}
+
+func TestStartFails(t *testing.T) {
+	err := command(t, context.Background(), "no-such-program").Run()
+	assert.ErrorContains(t, err, `"no-such-program" is not in the PATH`)
+
+	cmd := command(t, context.Background(), "true")
+	cmd.Exclude = []string{"../outside"}
+	assert.ErrorContains(t, cmd.Run(), "not a path below the working directory")
+}
+
+// TestGroupEndsWithCommand checks that the processes that a command leaves
+// in its group end with it, and that no other command ends with it.
+func TestGroupEndsWithCommand(t *testing.T) {
+	other := command(t, context.Background(), "sleep", "1000")
+	require.NoError(t, other.Start())
+	otherDone := make(chan error, 1)
+	go func() { otherDone <- other.Wait() }()
+
+	cmd := command(t, context.Background(), "sh", "-c", "sleep 1000 & echo $!")
+	line := firstLine(t, cmd)
+	require.NoError(t, cmd.Start())
+	left := pidOf(t, line())
+	require.NoError(t, cmd.Wait())
+	requireGone(t, left)
+
+	select {
+	case err := <-otherDone:
+		t.Fatalf("the other command ended: %v", err)
+	default:
+	}
+	require.NoError(t, other.Signal(syscall.SIGTERM))
+	assert.EqualError(t, <-otherDone, "signal: SIGTERM")
+}
+
+func TestSignalReachesGroup(t *testing.T) {
+	cmd := command(t, context.Background(), "sh", "-c", "sleep 1000 & echo $!; wait")
+	line := firstLine(t, cmd)
+	require.NoError(t, cmd.Start())
+	child := pidOf(t, line())
+	require.NoError(t, cmd.Signal(syscall.SIGTERM))
+	assert.EqualError(t, cmd.Wait(), "signal: SIGTERM")
+	requireGone(t, child)
+}
+
+func TestContextKillsGroup(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := command(t, ctx, "sh", "-c", "trap '' TERM; sleep 1000 & echo $!; wait")
+	line := firstLine(t, cmd)
+	require.NoError(t, cmd.Start())
+	child := pidOf(t, line())
+	cancel()
+	assert.EqualError(t, cmd.Wait(), "signal: SIGKILL")
+	requireGone(t, child)
+}
+
+// TestLostStreamKills checks that a command ends when the host loses its
+// stream.
+func TestLostStreamKills(t *testing.T) {
+	stream := <-streams
+	w, r := wire.NewWriter(stream), wire.NewHostReader(stream)
+	require.NoError(t, w.Write(wire.Start{
+		Args: []string{"sh", "-c", "echo $$; exec sleep 1000"},
+		Env:  []string{"PATH=" + os.Getenv("PATH")},
+		Dir:  t.TempDir(),
+	}))
+	m, err := r.Read()
+	require.NoError(t, err)
+	require.Equal(t, wire.Started{}, m)
+	var output []byte
+	for !bytes.Contains(output, []byte("\n")) {
+		m, err := r.Read()
+		require.NoError(t, err)
+		if out, ok := m.(wire.Stdout); ok {
+			output = append(output, out...)
+		}
+	}
+	pid := pidOf(t, strings.TrimSpace(string(output)))
+	require.NoError(t, stream.Close())
+	requireGone(t, pid)
+}
+
+func TestTerminal(t *testing.T) {
+	cmd := command(t, context.Background(), "sh", "-c", "tty; stty size")
+	cmd.Terminal = &guest.TerminalSize{Rows: 24, Cols: 80}
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	require.NoError(t, cmd.Run())
+	assert.Contains(t, stdout.String(), "/dev/pts/")
+	assert.Contains(t, stdout.String(), "24 80")
+}
+
+// TestRefusals checks that a command hears of each refused destination once.
+func TestRefusals(t *testing.T) {
+	cmd := command(t, context.Background(), "sleep", "1000")
+	heard := make(chan guest.Refusal, 10)
+	cmd.Refused = func(r guest.Refusal) { heard <- r }
+	require.NoError(t, cmd.Start())
+	for _, r := range []wire.Refused{
+		{Host: "example.com", Port: 443, Reason: sandbox.ErrNotListed},
+		{Host: "example.com", Port: 443, Reason: sandbox.ErrNotListed},
+		{Host: "example.com", Port: 80, Reason: sandbox.ErrNotListed},
+	} {
+		testServer.listeners.refused(r)
+	}
+	require.NoError(t, cmd.Signal(syscall.SIGKILL))
+	assert.Error(t, cmd.Wait())
+	close(heard)
+	var got []guest.Refusal
+	for r := range heard {
+		got = append(got, r)
+	}
+	assert.Equal(t, []guest.Refusal{
+		{Host: "example.com", Port: 443, Reason: sandbox.ErrNotListed},
+		{Host: "example.com", Port: 80, Reason: sandbox.ErrNotListed},
+	}, got)
+}

@@ -1,0 +1,367 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//go:build linux
+
+package main
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"os"
+	"path"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+)
+
+// drainDelay is how long init waits for the output of a command after the
+// command and its group ended, for a process that left the group and holds
+// the output open.
+const drainDelay = time.Second
+
+// server runs the commands of the host.
+type server struct {
+	dial      func(wire.Kind) (net.Conn, error)
+	procs     *procs
+	shares    *shares
+	listeners *listeners
+}
+
+func newServer(dial func(wire.Kind) (net.Conn, error)) *server {
+	return &server{dial: dial, procs: newProcs(), shares: &shares{}, listeners: &listeners{set: map[*listener]struct{}{}}}
+}
+
+// serve keeps a session stream open for the next command, and runs each
+// command that arrives. It returns when it cannot open a stream.
+func (s *server) serve() error {
+	for {
+		conn, err := s.dial(wire.KindSession)
+		if err != nil {
+			return fmt.Errorf("open a session stream: %w", err)
+		}
+		r := wire.NewInitReader(conn)
+		m, err := r.Read()
+		start, ok := m.(wire.Start)
+		if !ok {
+			// The host closed the stream that waited, or broke the protocol.
+			if errors.Is(err, wire.ErrProtocol) {
+				log.Printf("session: %v", err)
+			} else if err == nil {
+				log.Printf("session: %T before Start", m)
+			}
+			_ = conn.Close()
+			continue
+		}
+		go s.run(conn, r, start)
+	}
+}
+
+// session is a command that runs for the host.
+type session struct {
+	w    *wire.Writer
+	proc *proc
+	// stdin feeds the input of the command.
+	stdin *feeder
+	// outputs are the output of the command and its error output, or its
+	// terminal.
+	outputs  []*os.File
+	terminal *os.File
+}
+
+// run runs a command until it ends, and closes conn.
+func (s *server) run(conn net.Conn, r *wire.Reader, start wire.Start) {
+	defer func() { _ = conn.Close() }()
+	w := wire.NewWriter(conn)
+	// The command hears of refusals from its start, before it can connect.
+	listener := s.listeners.add()
+	sess, err := s.start(w, start)
+	if err != nil {
+		s.listeners.remove(listener)
+		_ = w.Write(wire.StartFailed{Reason: err.Error()})
+		return
+	}
+	if err := w.Write(wire.Started{}); err != nil {
+		s.procs.signal(sess.proc, syscall.SIGKILL)
+	}
+	go sess.input(r, s.procs)
+	var output sync.WaitGroup
+	output.Go(func() { sess.pump(sess.outputs[0], func(p []byte) wire.Message { return wire.Stdout(p) }) })
+	if len(sess.outputs) > 1 {
+		output.Go(func() { sess.pump(sess.outputs[1], func(p []byte) wire.Message { return wire.Stderr(p) }) })
+	}
+	var notes sync.WaitGroup
+	notes.Go(func() {
+		for note := range listener.notes {
+			_ = w.Write(note)
+		}
+	})
+
+	status := <-sess.proc.exited
+	drained := make(chan struct{})
+	go func() {
+		output.Wait()
+		close(drained)
+	}()
+	select {
+	case <-drained:
+	case <-time.After(drainDelay):
+	}
+	for _, f := range sess.outputs {
+		_ = f.Close()
+	}
+	output.Wait()
+	sess.stdin.stop()
+	s.listeners.remove(listener)
+	notes.Wait()
+	_ = w.Write(exitOf(status))
+}
+
+// start starts the command of req, with its shares and excluded folders.
+func (s *server) start(w *wire.Writer, req wire.Start) (*session, error) {
+	for _, entry := range req.Exclude {
+		if err := checkExclude(entry); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.shares.mount(req.Shares); err != nil {
+		return nil, err
+	}
+
+	sess := &session{w: w}
+	// childFiles are the ends of the command: its input, output, and error
+	// output. Init closes them once the command has them.
+	var childFiles []*os.File
+	attr := &syscall.ProcAttr{Dir: req.Dir, Env: req.Env}
+	if req.Terminal != nil {
+		terminal, child, err := openTerminal(*req.Terminal)
+		if err != nil {
+			return nil, err
+		}
+		sess.terminal, sess.outputs = terminal, []*os.File{terminal}
+		sess.stdin = newFeeder(terminal, false, w)
+		childFiles = []*os.File{child}
+		attr.Files = []uintptr{child.Fd(), child.Fd(), child.Fd()}
+		attr.Sys = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
+	} else {
+		pipes, err := openPipes()
+		if err != nil {
+			return nil, err
+		}
+		sess.outputs = []*os.File{pipes[1].parent, pipes[2].parent}
+		sess.stdin = newFeeder(pipes[0].parent, true, w)
+		for _, p := range pipes {
+			childFiles = append(childFiles, p.child)
+			attr.Files = append(attr.Files, p.child.Fd())
+		}
+		attr.Sys = &syscall.SysProcAttr{Setpgid: true}
+	}
+	defer func() {
+		for _, f := range childFiles {
+			_ = f.Close()
+		}
+	}()
+
+	launch := func() (*proc, error) {
+		program, err := lookPath(req.Args[0], req.Env, req.Dir)
+		if err != nil {
+			return nil, err
+		}
+		p, err := s.procs.start(func() (int, error) { return syscall.ForkExec(program, req.Args, attr) }) //nolint:gosec // the command of a step.
+		if err != nil {
+			return nil, fmt.Errorf("run %s in %s: %w", program, req.Dir, err)
+		}
+		return p, nil
+	}
+	var err error
+	if len(req.Exclude) == 0 {
+		sess.proc, err = launch()
+	} else {
+		sess.proc, err = inNewMountNamespace(func() (*proc, error) {
+			if err := bindExcluded(req.Dir, req.Exclude); err != nil {
+				return nil, err
+			}
+			return launch()
+		})
+	}
+	if err != nil {
+		sess.stdin.stop()
+		for _, f := range sess.outputs {
+			_ = f.Close()
+		}
+		return nil, err
+	}
+	return sess, nil
+}
+
+// input carries what the host sends to the command, until the stream ends.
+// The end of the stream before the end of the command kills the command.
+func (sess *session) input(r *wire.Reader, procs *procs) {
+	for {
+		m, err := r.Read()
+		if err != nil {
+			// The stream ended: the host lost the command, or the command
+			// ended and init closed the stream.
+			if errors.Is(err, wire.ErrProtocol) {
+				log.Printf("session: %v", err)
+			}
+			procs.signal(sess.proc, syscall.SIGKILL)
+			return
+		}
+		switch m := m.(type) {
+		case wire.Stdin:
+			if !sess.stdin.push(m) {
+				log.Printf("session: the host sent more input than init granted")
+				procs.signal(sess.proc, syscall.SIGKILL)
+				return
+			}
+		case wire.CloseStdin:
+			if sess.terminal == nil {
+				sess.stdin.close()
+			}
+		case wire.Signal:
+			procs.signal(sess.proc, syscall.Signal(m.Number))
+		case wire.Resize:
+			if sess.terminal != nil {
+				if err := setTerminalSize(sess.terminal, wire.TerminalSize(m)); err != nil {
+					log.Printf("session: resize the terminal: %v", err)
+				}
+			}
+		default:
+			log.Printf("session: %T while the command runs", m)
+			procs.signal(sess.proc, syscall.SIGKILL)
+			return
+		}
+	}
+}
+
+// pump sends what the command writes to f, until f ends or closes.
+func (sess *session) pump(f *os.File, message func([]byte) wire.Message) {
+	buf := make([]byte, wire.MaxData)
+	for {
+		n, err := f.Read(buf)
+		if n > 0 {
+			if sess.w.Write(message(buf[:n])) != nil {
+				return
+			}
+		}
+		if err != nil {
+			// The end of the output, a terminal whose processes all closed it
+			// (EIO), or a close after drainDelay.
+			return
+		}
+	}
+}
+
+func exitOf(status syscall.WaitStatus) wire.Exit {
+	if status.Signaled() {
+		return wire.Exit{Signal: int(status.Signal())}
+	}
+	return wire.Exit{Code: status.ExitStatus()}
+}
+
+// pipe is a pipe of which the command gets one end.
+type pipe struct{ parent, child *os.File }
+
+// openPipes returns the pipes of the input, output, and error output of a
+// command.
+func openPipes() ([3]pipe, error) {
+	var pipes [3]pipe
+	for i := range pipes {
+		r, w, err := os.Pipe()
+		if err != nil {
+			for _, p := range pipes[:i] {
+				_ = p.parent.Close()
+				_ = p.child.Close()
+			}
+			return pipes, err
+		}
+		if i == 0 {
+			pipes[i] = pipe{parent: w, child: r}
+		} else {
+			pipes[i] = pipe{parent: r, child: w}
+		}
+	}
+	return pipes, nil
+}
+
+// openTerminal returns a new terminal of a size: the end of init, and the
+// end of the command.
+func openTerminal(size wire.TerminalSize) (*os.File, *os.File, error) {
+	fd, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open a terminal: %w", err)
+	}
+	// A file in non-blocking mode goes to the poller, so that Close stops a
+	// Read.
+	terminal := os.NewFile(uintptr(fd), "/dev/ptmx")
+	child, err := func() (*os.File, error) {
+		if err := unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0); err != nil {
+			return nil, err
+		}
+		n, err := unix.IoctlGetInt(fd, unix.TIOCGPTN)
+		if err != nil {
+			return nil, err
+		}
+		if err := setTerminalSize(terminal, size); err != nil {
+			return nil, err
+		}
+		name := fmt.Sprintf("/dev/pts/%d", n)
+		return os.OpenFile(name, os.O_RDWR|unix.O_NOCTTY, 0) //nolint:gosec // the terminal that the kernel named.
+	}()
+	if err != nil {
+		_ = terminal.Close()
+		return nil, nil, fmt.Errorf("open a terminal: %w", err)
+	}
+	return terminal, child, nil
+}
+
+func setTerminalSize(terminal *os.File, size wire.TerminalSize) error {
+	raw, err := terminal.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var ioctlErr error
+	err = raw.Control(func(fd uintptr) {
+		ioctlErr = unix.IoctlSetWinsize(int(fd), unix.TIOCSWINSZ, &unix.Winsize{Row: size.Rows, Col: size.Cols})
+	})
+	return errors.Join(err, ioctlErr)
+}
+
+// lookPath finds the program of a command as execvp does: a name with a
+// slash is a path, which the working directory dir completes, and a name
+// without one is looked up in the PATH of env.
+func lookPath(name string, env []string, dir string) (string, error) {
+	if strings.Contains(name, "/") {
+		return name, nil
+	}
+	list, found := "", false
+	for _, kv := range env {
+		if value, ok := strings.CutPrefix(kv, "PATH="); ok {
+			list, found = value, true
+		}
+	}
+	if !found {
+		return "", fmt.Errorf("%q has no slash, and the command has no PATH", name)
+	}
+	for d := range strings.SplitSeq(list, ":") {
+		if d == "" {
+			d = "."
+		}
+		p := path.Join(d, name)
+		if !path.IsAbs(p) {
+			p = path.Join(dir, p)
+		}
+		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+			return p, nil
+		}
+	}
+	return "", fmt.Errorf("%q is not in the PATH of the command", name)
+}

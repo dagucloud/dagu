@@ -352,6 +352,16 @@ bin:
 	@mkdir -p ${BIN_DIR}
 	@go build -tags "$(GO_BUILD_TAGS)" -ldflags="$(LDFLAGS)" -o ${BIN_DIR}/${APP_BIN_NAME} ./cmd
 
+# sandbox-init builds the init of sandboxes, a static Linux program, for each
+# CPU architecture that sandboxes run on.
+.PHONY: sandbox-init
+sandbox-init:
+	@printf '%b\n' "${COLOR_GREEN}Building the init of sandboxes...${COLOR_RESET}"
+	@mkdir -p ${BIN_DIR}
+	@for arch in amd64 arm64; do \
+		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -o ${BIN_DIR}/dagu-sandbox-init-linux-$$arch ./internal/sandbox/init || exit 1; \
+	done
+
 # bin-e2e builds the go application for browser E2E tests.
 .PHONY: bin-e2e
 bin-e2e:
