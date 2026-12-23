@@ -54,7 +54,7 @@ var sandboxReferenceScopes = []string{"params", "env"}
 
 // sandboxReferenceRule ends the error of an image or a name with another
 // reference.
-const sandboxReferenceRule = "can refer only to params and env, which have their values before the first step starts"
+const sandboxReferenceRule = "can refer only to params and the env of the DAG, which have their values before the first step starts"
 
 func sandboxEnabled(ctx buildContext) bool {
 	return ctx.ctx != nil && config.GetConfig(ctx.ctx).SandboxEnabled
@@ -282,9 +282,9 @@ func sandboxSize(value any) (int64, error) {
 type sandboxResolver struct {
 	dag   *ir.DAG
 	named map[string]*ir.Sandbox
-	// outputs are the variables that steps set with output, which have no
-	// value before the first step starts.
-	outputs []string
+	// stepVariables maps each variable that a step sets to how it sets it.
+	// Such a variable has no value before the first step starts.
+	stepVariables map[string]string
 	// inheritConnection reports that a harness.run attempt without a
 	// connection takes llm.connection, as under ai.require_connections.
 	inheritConnection bool
@@ -314,12 +314,8 @@ func (s *dagBuildState) resolveSandboxes() {
 	r := &sandboxResolver{
 		dag:               s.result,
 		named:             map[string]*ir.Sandbox{},
+		stepVariables:     stepVariables(steps),
 		inheritConnection: config.GetConfig(s.ctx.ctx).AI.RequireConnections,
-	}
-	for _, ts := range steps {
-		if ts.step.Output != "" {
-			r.outputs = append(r.outputs, ts.step.Output)
-		}
 	}
 	r.describe(sandboxKey, described)
 	for _, ts := range steps {
@@ -447,7 +443,7 @@ func (r *sandboxResolver) describe(path string, s *ir.Sandbox) {
 	if s == nil {
 		return
 	}
-	r.checkOutputReferences(path, s)
+	r.checkStepVariables(path, s)
 	if s.Name == "" {
 		return
 	}
@@ -459,14 +455,32 @@ func (r *sandboxResolver) describe(path string, s *ir.Sandbox) {
 	r.named[s.Name] = s
 }
 
-// checkOutputReferences refuses image and name of s, the value at path, when
-// they refer to a variable that a step sets with output.
-func (r *sandboxResolver) checkOutputReferences(path string, s *ir.Sandbox) {
+// stepVariables returns, for each variable that one of steps sets in its env
+// or with output, how a step sets it.
+func stepVariables(steps []trustStep) map[string]string {
+	variables := map[string]string{}
+	for _, ts := range steps {
+		for _, entry := range ts.step.Env {
+			name, _, _ := strings.Cut(entry, "=")
+			variables[name] = "in its env"
+		}
+		if ts.step.Output != "" {
+			variables[ts.step.Output] = "with output"
+		}
+	}
+	return variables
+}
+
+// checkStepVariables refuses image and name of s, the value at path, when
+// they refer to a variable that a step sets.
+func (r *sandboxResolver) checkStepVariables(path string, s *ir.Sandbox) {
 	for _, field := range []struct{ key, text string }{{"image", s.Image}, {"name", s.Name}} {
-		names := cmnvalue.EnvReferenceNames(field.text)
-		if i := slices.IndexFunc(names, func(name string) bool { return slices.Contains(r.outputs, name) }); i >= 0 {
-			r.fail(path+"."+field.key, fmt.Errorf("%q refers to %s, which a step sets with output; it %s",
-				field.text, names[i], sandboxReferenceRule))
+		for _, name := range cmnvalue.EnvReferenceNames(field.text) {
+			if how, ok := r.stepVariables[name]; ok {
+				r.fail(path+"."+field.key, fmt.Errorf("%q refers to %s, which a step sets %s; it %s",
+					field.text, name, how, sandboxReferenceRule))
+				break
+			}
 		}
 	}
 }

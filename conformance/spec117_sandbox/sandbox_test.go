@@ -27,7 +27,7 @@ func TestSandboxErrors(t *testing.T) {
 	t.Parallel()
 
 	const remote = "its provider or a fallback entry is a remote agent, which runs on another host"
-	const onlyParamsAndEnv = "can refer only to params and env"
+	const onlyParamsAndEnv = "can refer only to params and the env of the DAG"
 	for _, tc := range []struct {
 		file  string
 		parts []string
@@ -55,6 +55,13 @@ func TestSandboxErrors(t *testing.T) {
 			"steps[1].sandbox.image", `"node:${IMAGE_TAG}" refers to IMAGE_TAG, which a step sets with output`,
 			"steps[1].sandbox.name", `"dev-$IMAGE_TAG" refers to IMAGE_TAG`,
 		}},
+		// A step's env takes its values when the step starts, also from the
+		// outputs of earlier steps, so image and name cannot read it.
+		{"invalid_env_reference.yaml", []string{
+			"steps[1].sandbox.image", `"${IMG}" refers to IMG, which a step sets in its env`, onlyParamsAndEnv,
+			"steps[1].sandbox.name", `"dev-${IMG}" refers to IMG`,
+		}},
+		{"invalid_env_step_output.yaml", []string{"steps[1].sandbox.image", `"${env.IMG}" refers to IMG, which a step sets in its env`}},
 		// A dollar that starts no reference is a character of the name.
 		{"invalid_name_dollar.yaml", []string{"sandbox.name", `"Bad Name_$"`}},
 		{"invalid_string_name_dollar.yaml", []string{"field 'sandbox'", `"bad_$"`}},

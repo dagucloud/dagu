@@ -1606,11 +1606,11 @@
             "image": {
               "type": "string",
               "minLength": 1,
-              "description": "Reference of the OCI image that holds the sandbox's files, such as node:22. Can use params and env."
+              "description": "Reference of the OCI image that holds the sandbox's files, such as node:22. Can use params and the env of the DAG."
             },
             "name": {
               "$ref": "#/definitions/sandboxName",
-              "description": "Name under which steps, also of other DAGs in the namespace, share the sandbox and what they install in it. Without a name, only the steps of this DAG run share it. Can use params and env."
+              "description": "Name under which steps, also of other DAGs in the namespace, share the sandbox and what they install in it. Without a name, only the steps of this DAG run share it. Can use params and the env of the DAG."
             },
             "exclude": {
               "type": "array",

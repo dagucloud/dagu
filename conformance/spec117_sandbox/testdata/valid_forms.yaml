@@ -1,6 +1,8 @@
 params:
   - image: node:22
   - env: ci
+env:
+  - TOOLS: python:3.13
 working_dir: /srv/shop
 steps:
   - id: fix
@@ -25,7 +27,7 @@ steps:
     sandbox: { name: "lint-${params.env}", image: node:22 }
     run: npm run lint
   - id: offline
-    sandbox: { image: python:3.13, network: [] }
+    sandbox: { image: "${TOOLS}", network: [] }
     run: python check.py
   - id: push
     run: git push
