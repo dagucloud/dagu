@@ -107,9 +107,10 @@ func (s *issuerServer) startCertificateWorker(t *testing.T) {
 
 // Spec 116 "Tokens on Workers": a worker with a certificate gets tokens for
 // the runs that it was given and for the child runs that those call by a name
-// written in the DAG, each with the subject of its own DAG. It starts no DAG
-// with an identity by a computed name, and the error says what to do. A parent
-// on the server's host may compute the name.
+// written in the DAG, each with the subject of its own DAG. The process of a
+// step reads one, and an s3 step trades one. The worker starts no DAG with an
+// identity by a computed name, and the error says what to do. A parent on the
+// server's host may compute the name.
 func TestTokensOnWorkers(t *testing.T) {
 	t.Parallel()
 	vault, s, home := startVault(t), newIssuerServer(t), t.TempDir()
@@ -127,6 +128,21 @@ steps:
     run: echo "${DB_PASSWORD}"
     identity: false
 `, vault.address, vault.caCert)
+	aws, out := &fakeAWS{verify: s.verifier(t), uploads: map[string]string{}}, t.TempDir()
+	awsServer := httptest.NewServer(aws)
+	t.Cleanup(awsServer.Close)
+	using := fmt.Sprintf(`
+  - id: call
+    identity: {oidc: inventory}
+    run: cp "$DAG_RUN_IDENTITY_TOKEN_FILE" %[1]q
+  - id: upload
+    identity: {aws: arn:aws:iam::111122223333:role/backup}
+    action: s3.upload
+    with: {key: ca.pem, source: %[3]q}
+env:
+  - AWS_ENDPOINT_URL_STS: %[2]q
+s3: {endpoint: %[2]q, force_path_style: true, bucket: backups}
+`, filepath.Join(out, "token"), awsServer.URL, vault.caCert)
 	const calling = `
 worker_selector: {test: "true"}
 params: {TARGET: load}
@@ -137,7 +153,7 @@ steps:
 `
 	for name, spec := range map[string]string{
 		// The worker starts load by its call, and the server's host by this name.
-		"load": "name: load-job" + reading, "computed": calling,
+		"load": "name: load-job" + reading + using, "computed": calling,
 		"hosted":  strings.ReplaceAll(calling, `worker_selector: {test: "true"}`, ""),
 		"nightly": reading + "  - name: call\n    action: dag.run\n    with: {dag: load}\n",
 	} {
@@ -162,6 +178,20 @@ steps:
 	require.Len(t, vault.subjects, 2)
 	assert.Regexp(t, `^server:[0-9a-f-]{36}:namespace:ops:dag:nightly$`, vault.subjects[0])
 	assert.Regexp(t, `^server:[0-9a-f-]{36}:namespace:ops:dag:load$`, vault.subjects[1])
+	token, err := os.ReadFile(filepath.Join(out, "token"))
+	require.NoError(t, err)
+	called, err := aws.verify(string(token), "inventory")
+	require.NoError(t, err)
+	aws.mu.Lock()
+	for step, claims := range map[string]jwt.MapClaims{"call": called, "upload": aws.claims} {
+		for claim, want := range map[string]string{
+			"sub": vault.subjects[1], "dag": "load", "root_dag": "dag:nightly", "root_run_id": "nightly", "step": step,
+		} {
+			assert.Equal(t, want, claims[claim], claim)
+		}
+	}
+	assert.Equal(t, "role-key", aws.uploads["/backups/ca.pem"])
+	aws.mu.Unlock()
 	vault.mu.Unlock()
 
 	// The command wraps the error.
