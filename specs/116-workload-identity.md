@@ -464,8 +464,8 @@ key only when the admin uploads it.
 `issuer set`:
 
 - refuses an issuer that no token could name: `cloud` on a server that is not
-  [connected to Dagu Cloud](#dagu-cloud), `server` without a `public_url` that gives an issuer, and one that
-  `identity.issuer` contradicts
+  [connected to Dagu Cloud](#dagu-cloud), `server` without a `public_url`
+  that gives an issuer, and one that `identity.issuer` contradicts
 - names, when another issuer is pinned, both issuers and the trusts that stop
   working, and asks to confirm
 - takes effect with the next token
