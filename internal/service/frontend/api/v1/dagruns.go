@@ -523,7 +523,7 @@ func applyInlineEnqueueLabels(data []byte, labels string) ([]byte, error) {
 	}
 
 	// Normalize once so every reader below sees the same documents.
-	data = yamlutil.ClearEmptyDocumentSeparators(data)
+	data = yamlutil.ClearEmptyDocumentSeparators(yamlutil.TrimByteOrderMark(data))
 
 	existingLabels, err := extractInlineEnqueueLabelStrings(data)
 	if err != nil {
@@ -590,7 +590,7 @@ func workspaceNameFromSubmittedSpec(specContent string) string {
 		Labels         spectypes.LabelsValue `yaml:"labels"`
 		DeprecatedTags spectypes.LabelsValue `yaml:"tags"`
 	}
-	if err := yaml.NewDecoder(strings.NewReader(specContent)).Decode(&parsed); err != nil {
+	if err := yaml.NewDecoder(bytes.NewReader(yamlutil.TrimByteOrderMark([]byte(specContent)))).Decode(&parsed); err != nil {
 		return ""
 	}
 	if workspaceName := workspaceNameFromLabelsValue(parsed.Labels); workspaceName != "" {

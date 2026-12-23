@@ -1614,6 +1614,24 @@ steps:
 	requireNoDeprecatedTagsKey(t, patched)
 }
 
+func TestApplyInlineEnqueueLabels_ByteOrderMark(t *testing.T) {
+	t.Parallel()
+
+	data := []byte("\ufefflabels:\n  - env=prod\nsteps:\n  - name: s1\n    run: echo hi\n")
+
+	patched, err := applyInlineEnqueueLabels(data, "team=backend")
+	require.NoError(t, err)
+
+	assert.Equal(t, []any{"env=prod", "team=backend"}, labelsFromPatchedSpec(t, patched))
+	assert.NotContains(t, string(patched), "\ufeff")
+}
+
+func TestWorkspaceNameFromSubmittedSpec_ByteOrderMark(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "ops", workspaceNameFromSubmittedSpec("\ufefflabels:\n  - workspace=ops\nsteps:\n  - run: echo hi\n"))
+}
+
 func TestApplyInlineEnqueueLabels_InvalidYAML(t *testing.T) {
 	t.Parallel()
 
