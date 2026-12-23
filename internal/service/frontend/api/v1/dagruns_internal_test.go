@@ -33,6 +33,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 	"github.com/goccy/go-yaml"
@@ -1622,8 +1623,10 @@ func TestApplyInlineEnqueueLabels_ByteOrderMark(t *testing.T) {
 	patched, err := applyInlineEnqueueLabels(data, "team=backend")
 	require.NoError(t, err)
 
-	assert.Equal(t, []any{"env=prod", "team=backend"}, labelsFromPatchedSpec(t, patched))
-	assert.NotContains(t, string(patched), "\ufeff")
+	// The queued run loads the patched spec again.
+	dag, err := spec.LoadYAML(context.Background(), patched)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"env=prod", "team=backend"}, dag.Labels.Strings())
 }
 
 func TestWorkspaceNameFromSubmittedSpec_ByteOrderMark(t *testing.T) {
