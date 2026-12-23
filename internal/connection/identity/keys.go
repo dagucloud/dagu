@@ -102,14 +102,6 @@ func (s KeySet) Published(now time.Time) KeySet {
 	return slices.DeleteFunc(slices.Clone(s), func(k Key) bool { return !k.published(now) })
 }
 
-// DropUnpublished returns the keys that verifiers accept at now, and those of
-// held, the IDs of the keys that Dagu Cloud has. The others serve no purpose.
-func (s KeySet) DropUnpublished(now time.Time, held []string) KeySet {
-	return slices.DeleteFunc(slices.Clone(s), func(k Key) bool {
-		return !k.published(now) && !slices.Contains(held, k.ID)
-	})
-}
-
 // withdrawUnpublished returns a copy of the set in which every key that
 // verifiers do not accept at now is withdrawn.
 func (s KeySet) withdrawUnpublished(now time.Time) KeySet {

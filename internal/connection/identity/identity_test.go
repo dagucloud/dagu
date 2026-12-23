@@ -346,18 +346,13 @@ func TestRotation(t *testing.T) {
 	assert.Zero(t, rotated.NextExpiry(gone))
 	assert.Equal(t, []string{first, second}, publishedIDs(rotated, gone.Add(-time.Second)))
 	assert.Equal(t, []string{second}, publishedIDs(rotated, gone))
-	// Dagu Cloud may still have the key, so its private key goes only once Dagu
-	// Cloud has others.
+	// Dagu Cloud may still have the key, so the set keeps it to prove the next
+	// upload.
 	added, err := rotated.AddNext(gone)
 	require.NoError(t, err)
 	assert.Equal(t, []identity.KeyState{identity.KeyRetired, identity.KeyCurrent}, states(rotated), "AddNext changed its receiver")
 	assert.Equal(t, []identity.KeyState{identity.KeyWithdrawn, identity.KeyCurrent, identity.KeyNext}, states(added))
-	third := added[2].ID
-	assert.Equal(t, []string{second, third}, publishedIDs(added, gone))
-	assert.Equal(t, added, added.DropUnpublished(gone, []string{first}))
-	assert.Equal(t, added[1:], added.DropUnpublished(gone, []string{second, third}))
-	assert.Equal(t, rotated[1:], rotated.DropUnpublished(gone, []string{second}))
-	assert.Equal(t, rotated, rotated.DropUnpublished(activated, []string{second}), "a key that another process published since stays")
+	assert.Equal(t, []string{second, added[2].ID}, publishedIDs(added, gone))
 }
 
 // A set never outgrows the three keys that Dagu Cloud accepts, however often

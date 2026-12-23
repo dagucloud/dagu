@@ -432,16 +432,22 @@ func (u *Uploader) send(ctx context.Context, set identity.KeySet, keys identity.
 	return nil
 }
 
-// dropKeys deletes the keys of set that the server published before, now that
-// Dagu Cloud has the keys held instead. Those that a failure leaves do no harm,
-// and go after the next upload.
-func (u *Uploader) dropKeys(ctx context.Context, set identity.KeySet, held []string) {
-	now := time.Now()
-	if len(set.DropUnpublished(now, held)) == len(set) {
+// dropKeys deletes the keys of set that are not among those with the IDs sent,
+// now that Dagu Cloud has the latter instead. It leaves every key that is newer
+// than set: Dagu Cloud may have that one since. Keys that a failure leaves do no
+// harm, and go after the next upload.
+func (u *Uploader) dropKeys(ctx context.Context, set identity.KeySet, sent []string) {
+	var old []string
+	for _, key := range set {
+		if !slices.Contains(sent, key.ID) {
+			old = append(old, key.ID)
+		}
+	}
+	if len(old) == 0 {
 		return
 	}
-	_, err := u.cfg.Keys.UpdateKeys(ctx, func(set identity.KeySet) (identity.KeySet, error) {
-		return set.DropUnpublished(now, held), nil
+	_, err := u.cfg.Keys.UpdateKeys(ctx, func(latest identity.KeySet) (identity.KeySet, error) {
+		return slices.DeleteFunc(latest, func(key identity.Key) bool { return slices.Contains(old, key.ID) }), nil
 	})
 	if err != nil {
 		logger.Warn(ctx, "Failed to delete identity keys that are no longer needed", tag.Error(err))

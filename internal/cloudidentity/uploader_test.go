@@ -54,8 +54,9 @@ type fakeCloud struct {
 	mu      sync.Mutex
 	uploads []upload
 	answer  answerFunc
-	// before runs once, when an upload is on its way.
-	before func()
+	// before runs once, when an upload is on its way, and after runs once, when
+	// the answer to one that it took is.
+	before, after func()
 	// held are the keys that it serves.
 	held []identity.JWK
 	// allowed is the ID of a new key that may give the proof, since an owner
@@ -165,7 +166,12 @@ func (c *fakeCloud) PublishIdentityKeys(ctx context.Context, keys identity.JWKS,
 		c.held, c.allowed = keys.Keys, ""
 	}
 	c.uploads = append(c.uploads, sent)
+	after := c.after
+	c.after = nil
 	c.mu.Unlock()
+	if after != nil {
+		after()
+	}
 	if c.hang {
 		<-ctx.Done()
 		return cloudconn.IdentityIssuer{}, ctx.Err()
@@ -612,6 +618,23 @@ func TestLateUploadKeepsLeakedKeyOut(t *testing.T) {
 	for _, sent := range s.cloud.got()[1:] {
 		assert.Equal(t, s.published(), sent.keys)
 	}
+	assert.NotContains(t, s.log.String(), "level=WARN")
+}
+
+// The answer to an upload says nothing about keys that it did not hold. One of
+// them may be the only one that can prove the next upload.
+func TestLateAnswerKeepsNewerKey(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	s.runStarts()
+	s.rotate(replaceAll)
+	s.cloud.after = func() {
+		s.rotate(replaceAll)
+		s.runStarts()
+		s.rotate(replaceAll)
+	}
+	s.runStarts()
+	assert.Equal(t, s.published(), s.cloud.serves())
 	assert.NotContains(t, s.log.String(), "level=WARN")
 }
 
