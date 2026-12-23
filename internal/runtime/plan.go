@@ -813,9 +813,13 @@ func (p *Plan) NodeData() []NodeData {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	var ret []NodeData
-	for _, node := range p.nodes {
-		// Node's internal lock is handled by NodeData()
+	for i, node := range p.nodes {
 		ret = append(ret, node.NodeData())
+		if node.retryPending {
+			// Queueing and reserving a slot are in-memory scheduling
+			// decisions. Crash repair must see the last execution.
+			ret[i].State.Status = ir.NodeFailed
+		}
 	}
 	return ret
 }

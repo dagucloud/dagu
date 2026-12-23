@@ -7,18 +7,23 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/browserhost"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/computerhost"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
@@ -662,6 +667,87 @@ func (s *detachedAttemptStore) FindSubAttempt(context.Context, ir.DAGRunRef, str
 
 func (s *detachedAttemptStore) FindAttempt(context.Context, ir.DAGRunRef) (dagrun.Attempt, error) {
 	return s.attempt, nil
+}
+
+func TestAttemptRetryAudit(t *testing.T) {
+	for _, tc := range []struct {
+		result      string
+		reply, want int
+	}{
+		{"accepted", http.StatusAccepted, 0},
+		{"rejected", http.StatusConflict, http.StatusConflict},
+		{"unconfirmed", http.StatusAccepted, http.StatusBadGateway},
+		{"refused", 0, http.StatusConflict},
+	} {
+		t.Run(tc.result, func(t *testing.T) {
+			ctx := t.Context()
+			repo := testutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+			dag := &ir.DAG{Name: "retry", Steps: []ir.Step{{Name: "B"}}}
+			attempt, err := repo.CreateAttempt(ctx, dag, time.Now(), "run", persis.DAGRunCreateAttemptOptions{})
+			require.NoError(t, err)
+			status := ir.NewStatusBuilder(dag).Create("run", ir.Running, 0, time.Now(), ir.WithAttemptID(attempt.ID()))
+			require.NoError(t, attempt.Open(ctx))
+			require.NoError(t, attempt.Write(ctx, status))
+			require.NoError(t, attempt.Close(ctx))
+			cfg := &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionRunDAGs: true}}}
+			cfg.Paths.DataDir = t.TempDir()
+			mgr := runtimepkg.NewManager(repo, nil, cfg)
+			store := &restAuditStore{}
+			a := &API{dagRunMgr: mgr, dagRunRepository: repo, config: cfg, auditService: audit.New(store)}
+			client, disconnect := context.WithCancel(ctx)
+			defer disconnect()
+			addr := mgr.SocketAddr(status.DAGRun())
+			request := openapiv1.RetryAttemptRequestObject{
+				Name: "retry", DagRunId: "run", AttemptId: attempt.ID(),
+				Body: &openapiv1.RetryAttemptJSONRequestBody{StepName: "B", FailureId: "first"},
+			}
+			var calls atomic.Int32
+			wantCalls := 1
+			wantResult := tc.result
+			switch tc.result {
+			case "refused":
+				listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: addr, Net: "unix"})
+				require.NoError(t, err)
+				listener.SetUnlinkOnClose(false)
+				require.NoError(t, listener.Close())
+				t.Cleanup(func() { _ = fileutil.Remove(addr) })
+				_, err = os.Lstat(addr)
+				require.NoError(t, err)
+				wantCalls, wantResult = 0, "rejected"
+			default:
+				srv, err := sock.NewServer(addr, func(w http.ResponseWriter, r *http.Request) {
+					calls.Add(1)
+					assert.Equal(t, "/retry", r.URL.Path)
+					assert.Equal(t, http.MethodPost, r.Method)
+					disconnect()
+					if tc.result == "unconfirmed" {
+						// Truncate the owner's reply after the decision.
+						w.Header().Set("Content-Length", "100")
+					}
+					w.WriteHeader(tc.reply)
+				})
+				require.NoError(t, err)
+				listen := make(chan error, 1)
+				go func() { _ = srv.Serve(ctx, listen) }()
+				require.NoError(t, <-listen)
+				defer func() { require.NoError(t, srv.Shutdown(ctx)) }()
+			}
+			resp, err := a.RetryAttempt(client, request)
+			if tc.want == 0 {
+				require.NoError(t, err)
+				require.IsType(t, openapiv1.RetryAttempt202Response{}, resp)
+			} else {
+				var apiErr *Error
+				require.ErrorAs(t, err, &apiErr)
+				require.Equal(t, tc.want, apiErr.HTTPStatus)
+			}
+			require.EqualValues(t, wantCalls, calls.Load())
+			require.Len(t, store.entries, 1)
+			require.Equal(t, wantResult, store.entries[0].Result)
+			require.Contains(t, store.entries[0].Details, `"failure_id":"first"`)
+			require.Contains(t, store.entries[0].Details, attempt.ID())
+		})
+	}
 }
 
 func TestRetryDAGRun_DispatchesRetryToCoordinator(t *testing.T) {

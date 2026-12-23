@@ -356,11 +356,11 @@ func (b *x11Backend) keyboard() (*x11Keyboard, error) {
 			}
 			used = true
 			if _, known := keys.strokes[sym]; !known && level < 2 {
-				keys.strokes[sym] = x11Stroke{code: byte(code), shift: level == 1}
+				keys.strokes[sym] = x11Stroke{code: byte(code), shift: level == 1} //nolint:gosec // keycodes have 8 bits
 			}
 		}
 		if !used {
-			keys.unused = append(keys.unused, byte(code))
+			keys.unused = append(keys.unused, byte(code)) //nolint:gosec // keycodes have 8 bits
 		}
 	}
 	// A letter key may name its lower case alone.

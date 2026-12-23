@@ -5054,6 +5054,52 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /dag-runs/{name}/{dagRunId}/attempts/{attemptId}/retry:
+    post:
+      summary: "Retry a failed step in the current attempt"
+      description: "Retries a failed command in a running local root attempt, or a failed step of a finished direct child while its local parallel call is still running. Only the selected child starts a new attempt. Never falls back to a queued retry. Refresh run details if the response is lost."
+      operationId: "retryAttempt"
+      tags: ["dag-runs"]
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
+        - $ref: "#/components/parameters/DAGName"
+        - $ref: "#/components/parameters/DAGRunConcreteId"
+        - name: attemptId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [stepName, failureId]
+              properties:
+                stepName:
+                  type: string
+                  minLength: 1
+                failureId:
+                  type: string
+                  minLength: 1
+                  description: "The failureId that the failed step reports."
+                child:
+                  $ref: "#/components/schemas/RetryAttemptChild"
+      responses:
+        "202":
+          description: "Accepted by the running attempt. Execution follows normal scheduling."
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /dag-runs/{name}/{dagRunId}/retry:
     post:
       summary: "Retry DAG-run execution"
@@ -18305,6 +18351,21 @@ components:
         maxLength: 512
 
   schemas:
+    RetryAttemptChild:
+      type: object
+      additionalProperties: false
+      required: [parentStep, subDAGRunId]
+      properties:
+        parentStep:
+          type: string
+          minLength: 1
+        subDAGRunId:
+          $ref: "#/components/schemas/DAGRunId"
+        includeDownstream:
+          type: boolean
+        bypassPreconditions:
+          type: boolean
+
     Tags:
       type: array
       items:
@@ -24035,6 +24096,9 @@ components:
         retryCount:
           type: integer
           description: "Number of retry attempts made for this step"
+        failureId:
+          type: string
+          description: "Identifies a failure that the running local root run can retry once in its current attempt: a failed command of the root run, or a failed step of a finished child run whose parallel step still runs."
         doneCount:
           type: integer
           description: "Number of successful completions for repeating steps"

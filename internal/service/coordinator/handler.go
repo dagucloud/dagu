@@ -2251,10 +2251,9 @@ func (h *Handler) failHeldDispatch(ctx context.Context, task *dispatch.DispatchT
 }
 
 // waitAgain returns the status with which the sub DAG-run of task waits as
-// before it resumed, or nil when it did not resume, or only one worker may
-// continue it. Its caller then waits with it, the person's action stays
-// stored, and the watch that waitAgain places lets a scheduler resume both
-// later.
+// before, or nil when it did not wait, or only one worker may continue it. Its
+// callers then wait with it, the person's action stays stored, and the watch
+// that waitAgain places on the run acted on lets a scheduler resume them later.
 func (h *Handler) waitAgain(
 	ctx context.Context, task *dispatch.DispatchTask, root ir.DAGRunRef, held *ir.DAGRunStatus, now time.Time,
 ) (*ir.DAGRunStatus, error) {
@@ -2263,14 +2262,20 @@ func (h *Handler) waitAgain(
 		return nil, nil
 	}
 	watches := h.stores(ctx).DAGRunRepository.ResumeWatches()
+	acted, err := h.actedRun(ctx, task, root, held)
+	if watches == nil || acted == nil || err != nil {
+		return nil, err
+	}
 	// The action took a step out of waiting. A step that does not wait tells
 	// the scheduler that the resume is still owed.
-	acted := slices.IndexFunc(held.Nodes, func(node *ir.Node) bool { return node != nil && node.Status != ir.NodeWaiting })
-	if watches == nil || acted < 0 {
+	step := slices.IndexFunc(acted.Nodes, func(node *ir.Node) bool { return node != nil && node.Status != ir.NodeWaiting })
+	if step < 0 {
 		return nil, nil
 	}
 	if _, err := watches.Add(ctx, dagrun.ResumeWatch{
-		DAGRun: held.DAGRun(), Root: root, AttemptID: held.AttemptID, Step: held.Nodes[acted].Step.Name, Due: now.UTC(),
+		DAGRun: acted.DAGRun(), Root: root, AttemptID: acted.AttemptID, Step: acted.Nodes[step].Step.Name,
+		// Only the watch of a decision resumes the callers of a rejected run.
+		WhenReady: acted.Status == ir.Rejected, Due: now.UTC(),
 	}); err != nil {
 		return nil, err
 	}
@@ -2282,6 +2287,33 @@ func (h *Handler) waitAgain(
 	// The steps of the task also carry the messages, which no status holds.
 	waiting.Nodes, waiting.PendingStepRetries = held.Nodes, held.PendingStepRetries
 	return &waiting, nil
+}
+
+// actedRun returns the status of the run whose action task continues: held, the
+// run of task itself, or the last one on the path that task retries. It returns
+// nil when that one no longer waits for its resume, as after a stop.
+func (h *Handler) actedRun(ctx context.Context, task *dispatch.DispatchTask, root ir.DAGRunRef, held *ir.DAGRunStatus) (*ir.DAGRunStatus, error) {
+	path, err := dagrun.ParseRetryPath(task.RetryPath)
+	if err != nil || len(path.Hops) == 0 {
+		return held, err
+	}
+	attempt, err := h.stores(ctx).DAGRunRepository.FindSubAttempt(ctx, root, path.Hops[len(path.Hops)-1].RunID)
+	var status *ir.DAGRunStatus
+	if err == nil {
+		status, err = attempt.ReadStatusUncached(ctx)
+	}
+	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the run acted on: %w", err)
+	}
+	switch status.Status { //nolint:exhaustive // A run in any other status continued or ended.
+	case ir.Queued, ir.Waiting, ir.Rejected:
+		return status, nil
+	default:
+		return nil, nil
+	}
 }
 
 // dropOrphanedDispatches removes the pending tasks that have waited a lease
