@@ -501,9 +501,32 @@ serial console, is discarded.
 
 The supervisor reads what the guest sends, so it is part of the boundary, as
 the VM process is. On Linux, the Firecracker process is confined too: its own
-user, mount, PID, and network namespaces, and its seccomp filter. This needs
-no root where the host allows unprivileged user namespaces. A cloud VM works
-only if the provider offers nested virtualization.
+user, mount, PID, IPC, and network namespaces, a root folder with only its
+files, no capability, and its seccomp filter. Dagu sets this up without root.
+A cloud VM works only if the provider offers nested virtualization.
+
+A Linux host needs one or two things from an administrator, once:
+
+- The Dagu user can open `/dev/kvm`, usually as a member of the group `kvm`.
+- Where AppArmor restricts unprivileged user namespaces, as on Ubuntu 24.04, a
+  profile allows them for Dagu's launcher. A package that installs as root
+  adds the profile. After any other install, `dagu sandbox check` prints it
+  and the command that loads it.
+
+**Dagu in a container.** Dagu's image can run VMs when it gets the device and
+its group, with no privileged mode and no added capability:
+
+```sh
+docker run --device /dev/kvm --group-add "$(stat -c %g /dev/kvm)" ...
+```
+
+Docker's default profiles refuse the namespaces above. In a container that
+refuses them, Firecracker therefore runs with only its seccomp filter, inside
+Dagu's container. The guest is still a VM with its own kernel, but an attacker
+who breaks out of it lands beside Dagu, with its files. `dagu sandbox check`
+and the run record say so. Outside a container, Dagu never starts Firecracker
+without its namespaces. Docker Desktop for Mac has no `/dev/kvm`, so on a Mac
+Dagu must run outside Docker.
 
 **`isolation: container`** is for hosts that cannot run VMs. The author must
 write it. The run uses Docker or Podman, with no network, no capabilities, no
@@ -675,8 +698,10 @@ refused, and the granted DAG calls as child runs.
 
 Phases:
 
-1. Linux with KVM: one VM per run, files in and out, model access, and the
-   network allowlist, on the server's host.
+1. Linux with KVM, in Dagu's container image too: one VM per run, files in and
+   out, model access, and the network allowlist, on the server's host. The
+   entrypoint of the image must keep the groups of `--group-add`, which it
+   drops today when it changes to the `dagu` user.
 2. macOS on Apple silicon.
 3. Workers, which also gives Windows servers a sandbox.
 4. Granted DAG calls and MCP servers.
@@ -684,7 +709,22 @@ Phases:
    then they fail validation in a sandboxed DAG.
 6. `isolation: container`.
 
-Phase 1 starts with a prototype that settles the first three open questions.
+A [prototype](https://github.com/dagucloud/dagu/tree/prototype-rfc039-sandbox/prototype/sandbox)
+ran on Apple silicon and on x86-64 Ubuntu 22.04 and 24.04. It settled these
+points:
+
+- Firecracker runs confined without root, as [Isolation](#isolation) states.
+- Go code converts large images without root, fast enough to do it at the
+  first use of each digest.
+- The CLIs of Claude Code, Codex, and Gemini start on Debian and on Alpine
+  images.
+- The virtual network carries programs that have no proxy support, and refuses
+  every destination that is not listed.
+- On macOS, Codex fixed a small project in the guest through a model gateway,
+  with a local model and with the key only on the host.
+
+It did not test Dagu's own gateway, a hosted model, a run that waits,
+Kubernetes, other Linux distributions, or Linux on ARM64.
 
 ## Verification and acceptance criteria
 
@@ -718,6 +758,10 @@ Phase 1 starts with a prototype that settles the first three open questions.
   Dagu process is killed.
 - A Linux host without `/dev/kvm` fails a run with `isolation: vm` before its
   first step, and `dagu sandbox check` says why.
+- A Linux host that refuses unprivileged user namespaces, outside a container,
+  fails the run the same way.
+- Dagu's image with `/dev/kvm` and its group runs a sandboxed DAG with Docker's
+  default profiles, and the run record names the weaker confinement.
 - The example of this RFC runs with the same YAML on Linux and macOS.
 
 Conformance tests need runners with `/dev/kvm`, and Apple silicon runners for
@@ -767,14 +811,12 @@ macOS.
 
 ## Open questions
 
-1. Whether Firecracker can be confined without root on common Linux
-   distributions. Some restrict unprivileged user namespaces. The other
-   choice is Firecracker's jailer, started by a small root helper.
-2. Whether converting an image in Go, without root, is fast enough for large
-   images on Linux and macOS.
-3. Which agent CLIs run on images with musl, such as Alpine.
-4. Whether a granted DAG call can carry files from the guest, and whether a
+1. Whether a granted DAG call can carry files from the guest, and whether a
    granted DAG can wait for a person, with the guest stopped meanwhile.
-5. How the guest kernel is configured and how often it is rebuilt.
-6. How a CLI's own sign-in ([RFC 041](041-governed-agent-steps.md)) could
+2. How the guest kernel is configured and how often it is rebuilt. The kernel
+   of Kata Containers has what both hosts need. The one that Firecracker tests
+   with lacks the virtual interface.
+3. How a CLI's own sign-in ([RFC 041](041-governed-agent-steps.md)) could
    work without its token in the guest, and whether vendors' terms allow it.
+4. Whether Landlock can confine Firecracker's file access in a container that
+   refuses namespaces.

@@ -116,6 +116,19 @@ func (w *FrameLoadWatcher) Loading() bool {
 	return false
 }
 
+// BegunSince reports whether a frame of any open page began loading a
+// document at or after t, or is loading one.
+func (w *FrameLoadWatcher) BegunSince(t time.Time) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, page := range w.pages {
+		if !page.began.Before(t) || w.pageLoading(page) {
+			return true
+		}
+	}
+	return false
+}
+
 // Windows returns the open windows whose opener is open too.
 func (w *FrameLoadWatcher) Windows() []Window {
 	w.mu.Lock()

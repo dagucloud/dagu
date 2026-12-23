@@ -1490,8 +1490,7 @@ func (a *API) UpdateDAGRunStepStatus(ctx context.Context, request api.UpdateDAGR
 		if latest.Nodes[latestStepIdx].Step.HumanTask != nil {
 			return errManualStepHumanTask
 		}
-		latest.Nodes[latestStepIdx].Status = newStatus
-		latest.Status = deriveManualDAGRunStatus(latest.Nodes, latest.Status)
+		setManualStepStatus(latest, latestStepIdx, newStatus)
 		return nil
 	})
 	if err != nil {
@@ -3214,8 +3213,7 @@ func (a *API) UpdateSubDAGRunStepStatus(ctx context.Context, request api.UpdateS
 		if latest.Nodes[latestStepIdx].Step.HumanTask != nil {
 			return errManualStepHumanTask
 		}
-		latest.Nodes[latestStepIdx].Status = newStatus
-		latest.Status = deriveManualDAGRunStatus(latest.Nodes, latest.Status)
+		setManualStepStatus(latest, latestStepIdx, newStatus)
 		return nil
 	})
 	if err != nil {
@@ -3258,6 +3256,38 @@ var nodeStatusMapping = map[api.NodeStatus]ir.NodeStatus{
 	api.NodeStatusRetrying:       ir.NodeRetrying,
 }
 
+// setManualStepStatus sets the status a person gave a step, and the status and
+// the error of the run that follow from it. The error of an incomplete run names
+// its aborted steps, so it changes with them; other errors stay.
+func setManualStepStatus(status *ir.DAGRunStatus, stepIdx int, newStatus ir.NodeStatus) {
+	before := ir.IncompleteRunError(abortedSteps(status.Nodes))
+	status.Nodes[stepIdx].Status = newStatus
+	status.Status = deriveManualDAGRunStatus(status.Nodes, status.Status)
+	if !status.Incomplete {
+		return
+	}
+
+	status.Incomplete = status.Status == ir.Aborted
+	others, found := strings.CutPrefix(status.Error, before)
+	switch {
+	case !found:
+	case status.Incomplete:
+		status.Error = ir.IncompleteRunError(abortedSteps(status.Nodes)) + others
+	default:
+		status.Error = strings.TrimPrefix(others, "; ")
+	}
+}
+
+func abortedSteps(nodes []*ir.Node) []string {
+	var names []string
+	for _, node := range nodes {
+		if node != nil && node.Status == ir.NodeAborted {
+			names = append(names, node.Step.Name)
+		}
+	}
+	return names
+}
+
 func deriveManualDAGRunStatus(nodes []*ir.Node, fallback ir.Status) ir.Status {
 	if len(nodes) == 0 {
 		return fallback
@@ -3275,12 +3305,14 @@ func deriveManualDAGRunStatus(nodes []*ir.Node, fallback ir.Status) ir.Status {
 		hasPartial              bool
 		hasSuccess              bool
 		hasNotStarted           bool
+		isAgentDAG              bool
 	)
 
 	for _, node := range nodes {
 		if node == nil {
 			continue
 		}
+		isAgentDAG = isAgentDAG || node.Step.Name == ir.AgentStepName
 		switch node.Status {
 		case ir.NodeRunning:
 			hasRunning = true
@@ -3320,6 +3352,8 @@ func deriveManualDAGRunStatus(nodes []*ir.Node, fallback ir.Status) ir.Status {
 		return ir.Rejected
 	case hasFailed && hasUncontinuableFailure:
 		return ir.Failed
+	case hasContinuableFailure && hasSuccess && hasAborted && !isAgentDAG:
+		return ir.Aborted
 	case hasFailed && hasContinuableFailure && hasSuccess:
 		return ir.PartiallySucceeded
 	case hasFailed:

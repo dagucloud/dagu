@@ -693,6 +693,78 @@ func TestParallelStepRetryOfResumedDisabledChild(t *testing.T) {
 	require.Equal(t, "flaky", retries[0].StepName)
 }
 
+// A retry can leave steps of a child run aborted, and the child run is then
+// incomplete. The step that called it is aborted too: as a failure, it would
+// start an automatic retry that nobody asked for. A child run that was stopped,
+// or that failed beside it, still fails the step, and one that waits keeps the
+// step waiting.
+func TestIncompleteChildRun(t *testing.T) {
+	t.Parallel()
+
+	incomplete := ir.RunStatus{Status: ir.Aborted, Incomplete: true}
+	child := &ir.DAG{
+		Name:     "child",
+		YamlData: []byte("name: child\nsteps:\n  - name: target\n    run: echo child\n"),
+		Steps:    []ir.Step{{Name: "target"}},
+	}
+	stepRetry := dagrun.RetryPath{Hops: []dagrun.RetryHop{{Step: "run-child", RunID: "one"}}, Step: "target"}
+	resume := dagrun.RetryPath{Hops: stepRetry.Hops, Leaf: dagrun.RetryLeafResume}
+	for _, tc := range []struct {
+		name         string
+		executorType string
+		path         dagrun.RetryPath
+		ends         map[string]ir.RunStatus
+		want         ir.NodeStatus
+	}{
+		{"StepRetry", ir.ExecutorTypeDAG, stepRetry, map[string]ir.RunStatus{"one": incomplete}, ir.NodeAborted},
+		{"Stopped", ir.ExecutorTypeDAG, stepRetry, map[string]ir.RunStatus{"one": {Status: ir.Aborted}}, ir.NodeFailed},
+		{"ParallelStepRetry", ir.ExecutorTypeParallel, stepRetry, map[string]ir.RunStatus{"one": incomplete}, ir.NodeAborted},
+		{"ParallelStopped", ir.ExecutorTypeParallel, stepRetry, map[string]ir.RunStatus{"one": {Status: ir.Aborted}}, ir.NodeFailed},
+		{"ParallelFailedSibling", ir.ExecutorTypeParallel, stepRetry, map[string]ir.RunStatus{"one": incomplete, "two": {Status: ir.Failed}}, ir.NodeFailed},
+		{"ParallelWaitingSibling", ir.ExecutorTypeParallel, stepRetry, map[string]ir.RunStatus{"one": incomplete, "two": {Status: ir.Waiting}}, ir.NodeWaiting},
+		{"ParallelResumeBesideIncomplete", ir.ExecutorTypeParallel, resume, map[string]ir.RunStatus{"two": incomplete}, ir.NodeAborted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			root := ir.NewDAGRunRef("root", "root-run")
+			ctx := runtime.NewContext(
+				executor.WithSubWorkflowRunner(context.Background(), &retryRecorder{ends: tc.ends}),
+				&ir.DAG{Name: root.Name},
+				root.ID,
+				"",
+				runtime.WithRootDAGRun(root),
+				runtime.WithDAGLoader(dagsByName{child.Name: child}),
+				runtime.WithRetryPath(tc.path),
+			)
+			impl, err := executor.NewExecutor(ctx, ir.Step{
+				Name:           "run-child",
+				ExecutorConfig: ir.ExecutorConfig{Type: tc.executorType},
+				SubDAG:         &ir.SubDAG{Name: child.Name},
+			})
+			require.NoError(t, err)
+			one, two := executor.RunParams{RunID: "one", DAGName: child.Name}, executor.RunParams{RunID: "two", DAGName: child.Name}
+			if parallel, ok := impl.(executor.ParallelExecutor); ok {
+				parallel.SetParamsList([]executor.RunParams{one, two})
+			} else {
+				impl.(executor.DAGExecutor).SetParams(one)
+			}
+			runErr := impl.Run(ctx)
+
+			status, statusErr := impl.(executor.NodeStatusDeterminer).DetermineNodeStatus()
+			require.Equal(t, tc.want, status)
+			if tc.want == ir.NodeFailed {
+				require.Error(t, statusErr)
+				return
+			}
+			require.NoError(t, statusErr)
+			if tc.want == ir.NodeWaiting {
+				require.NoError(t, runErr, "an error would fail the waiting step")
+			}
+		})
+	}
+}
+
 type retryRecorder struct {
 	mu      sync.Mutex
 	runs    []executor.SubWorkflowRequest
@@ -703,6 +775,9 @@ type retryRecorder struct {
 	unsettled map[string]bool
 	// pendingStep names the step each run request leaves to its parent to retry.
 	pendingStep string
+	// ends gives the Status and Incomplete of a run by its ID. A run it does not
+	// name succeeds.
+	ends map[string]ir.RunStatus
 }
 
 func (r *retryRecorder) ShouldRun(context.Context, executor.SubWorkflowRequest) bool {
@@ -725,14 +800,21 @@ func (r *retryRecorder) Run(_ context.Context, req executor.SubWorkflowRequest) 
 		result.Status = ir.Queued
 		result.PendingStepRetries = []ir.PendingStepRetry{{StepName: r.pendingStep}}
 	}
-	return result, nil
+	return r.withEnd(result), nil
 }
 
 func (r *retryRecorder) Retry(_ context.Context, req executor.SubWorkflowRetryRequest) (*ir.RunStatus, error) {
 	r.mu.Lock()
 	r.retries = append(r.retries, req)
 	r.mu.Unlock()
-	return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Params: req.Params, Status: ir.Succeeded}, nil
+	return r.withEnd(&ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Params: req.Params, Status: ir.Succeeded}), nil
+}
+
+func (r *retryRecorder) withEnd(result *ir.RunStatus) *ir.RunStatus {
+	if end, ok := r.ends[result.DAGRunID]; ok {
+		result.Status, result.Incomplete = end.Status, end.Incomplete
+	}
+	return result
 }
 
 func (*retryRecorder) Cancel(context.Context, executor.SubWorkflowCancelRequest) error {

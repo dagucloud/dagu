@@ -2134,6 +2134,12 @@ func (a *Agent) status(ctx context.Context, withFailures bool) ir.DAGRunStatus {
 		)
 	}
 	opts = append(opts, a.slotStatusOptions(source)...)
+	if runnerStatus == ir.Aborted {
+		// No step of the run holds this error.
+		if err := a.runner.IncompleteError(ctx, a.plan); err != nil {
+			opts = append(opts, ir.WithIncomplete(err.Error()))
+		}
+	}
 
 	// Create the status object to record the current status.
 	status := ir.NewStatusBuilder(a.dag).
@@ -3534,7 +3540,6 @@ func (a *Agent) setupStepRetryPlan(nodes []*runtime.Node) (*runtime.Plan, error)
 	// DAG that contains the selected step (empty remaining retry hops).
 	includeDownstream := a.includeDownstream && len(a.retryPath.Hops) == 0
 	plan, err := runtime.CreateStepRetryPlanWithOptions(a.dag, nodes, a.stepRetry, runtime.StepRetryPlanOptions{
-		PreserveFailures:    a.retryPath.PreserveFailures,
 		IncludeDownstream:   includeDownstream,
 		BypassPreconditions: a.bypassPreconditions,
 	})

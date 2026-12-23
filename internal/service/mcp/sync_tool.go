@@ -222,6 +222,9 @@ func (svc *Service) syncToolImpl(ctx context.Context, input syncInput) (*mcpsdk.
 		if result.InventoriesUpdated {
 			output["inventoriesUpdated"] = true
 		}
+		if len(result.Suspended) > 0 {
+			output["suspended"] = result.Suspended
+		}
 		text := result.Message
 		if text == "" {
 			text = "Pull finished."

@@ -171,8 +171,10 @@ describe('StepRetryDialog', () => {
       screen.getByRole('checkbox', { name: /Bypass step preconditions/ })
     ).toBeDisabled();
     expect(
-      screen.queryByText('Downstream steps keep their current status.')
-    ).toBeNull();
+      screen.getByText(
+        'Blocked steps can start once their dependencies are satisfied.'
+      )
+    ).toBeVisible();
     expect(screen.getByRole('dialog')).toHaveTextContent(
       'External side effects'
     );
@@ -234,7 +236,9 @@ describe('StepRetryDialog', () => {
     );
     expect(within(dialog).getByText('build').tagName).toBe('B');
     expect(
-      within(dialog).getByText('Downstream steps keep their current status.')
+      within(dialog).getByText(
+        'Downstream steps keep their current status. If any of them is aborted, the run does not succeed.'
+      )
     ).toBeVisible();
     expect(
       within(dialog).getByRole('radio', { name: /This step only/ })

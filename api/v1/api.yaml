@@ -27878,6 +27878,11 @@ components:
           items:
             type: string
           description: "Sync item IDs with conflicts"
+        suspended:
+          type: array
+          items:
+            type: string
+          description: "New DAGs that a pull suspended, since it found them renamed from a suspended DAG"
         errors:
           type: array
           items:

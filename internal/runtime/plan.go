@@ -36,8 +36,7 @@ type Plan struct {
 	stepRetry     *stepRetrySelection
 	// retrySelection holds the steps a step retry selected. It is nil for every
 	// other plan, which sets out to run all of its steps.
-	retrySelection        map[int]struct{}
-	preserveRetryFailures bool
+	retrySelection map[int]struct{}
 
 	// Adjacency lists (immutable after planning; exposed for unit tests)
 	DependencyMap map[int][]int // node ID -> list of dependency node IDs (upstream)
@@ -158,8 +157,6 @@ func NewPlanFromNodes(nodes ...*Node) (*Plan, error) {
 
 // StepRetryPlanOptions configures a targeted step retry plan.
 type StepRetryPlanOptions struct {
-	// PreserveFailures counts failures that a step retry leaves in place.
-	PreserveFailures bool
 	// IncludeDownstream resets the selected step and every reachable descendant.
 	// Unrelated branches keep their existing status.
 	IncludeDownstream bool
@@ -213,7 +210,6 @@ func CreateStepRetryPlanWithOptions(dag *ir.DAG, nodes []*Node, stepName string,
 		targetNode.SetBypassPreconditions(true)
 	}
 	p.retrySelection = map[int]struct{}{targetNode.id: {}}
-	p.preserveRetryFailures = opts.PreserveFailures
 
 	if opts.IncludeDownstream {
 		p.stepRetry = &stepRetrySelection{
@@ -715,9 +711,10 @@ type PlanNodeStates struct {
 	HasNotStarted bool
 	HasRejected   bool
 	HasFailed     bool
+	HasAborted    bool
 }
 
-// NodeStates returns whether any nodes are running, waiting, not started, or rejected.
+// NodeStates returns which states the nodes are in.
 // Single pass, single lock for atomic read.
 func (p *Plan) NodeStates() PlanNodeStates {
 	p.mu.RLock()
@@ -737,7 +734,9 @@ func (p *Plan) NodeStates() PlanNodeStates {
 			states.HasRejected = true
 		case ir.NodeFailed:
 			states.HasFailed = true
-		case ir.NodeSucceeded, ir.NodeAborted, ir.NodeSkipped, ir.NodePartiallySucceeded:
+		case ir.NodeAborted:
+			states.HasAborted = true
+		case ir.NodeSucceeded, ir.NodeSkipped, ir.NodePartiallySucceeded:
 			// Terminal states
 		}
 	}

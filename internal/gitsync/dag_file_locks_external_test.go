@@ -5,8 +5,11 @@ package gitsync_test
 
 import (
 	"context"
+	"maps"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -205,4 +208,235 @@ func TestPullHoldsStoreLock(t *testing.T) {
 	assert.Equal(t, []string{"ops/etl"}, result.Synced)
 	require.NoError(t, <-saved)
 	assert.Equal(t, lockTestSaved, readPullExternalTestFile(t, filepath.Join(env.dagsDir, "ops", "etl.yaml")))
+}
+
+// testSuspensions holds the names of suspended DAGs. onCarry, when set, runs
+// before a suspension is carried to newName.
+type testSuspensions struct {
+	names   map[string]bool
+	reads   int
+	onCarry func(newName string) error
+}
+
+func (s *testSuspensions) IsSuspended(_ context.Context, name string) (bool, error) {
+	s.reads++
+	return s.names[name], nil
+}
+
+func (s *testSuspensions) CarrySuspension(_ context.Context, oldName, newName string) error {
+	if s.onCarry != nil {
+		if err := s.onCarry(newName); err != nil {
+			return err
+		}
+	}
+	if s.names[oldName] {
+		s.names[newName] = true
+	}
+	return nil
+}
+
+func (s *testSuspensions) list() []string {
+	return slices.Sorted(maps.Keys(s.names))
+}
+
+// withSuspensions returns a service on the files of e, whose DAGs named are
+// suspended, and their suspensions.
+func (e *pullExternalPushTest) withSuspensions(t *testing.T, names ...string) (gitsync.Service, *testSuspensions) {
+	t.Helper()
+	cfg, err := e.svc.GetConfig(e.ctx)
+	require.NoError(t, err)
+	suspensions := &testSuspensions{names: make(map[string]bool)}
+	for _, name := range names {
+		suspensions.names[name] = true
+	}
+	return gitsync.NewService(cfg, e.dagsDir, filepath.Join(e.dagsDir, "wiki"), e.calendarsDir, e.dataDir,
+		gitsync.WithDAGSuspensions(suspensions)), suspensions
+}
+
+// changeRemote commits the removal of the DAGs removed and the DAGs added,
+// each with the content lockTestSynced, and pushes them.
+func (e *pullExternalPushTest) changeRemote(t *testing.T, removed, added []string) {
+	t.Helper()
+	for _, id := range removed {
+		removePullExternalTestFile(t, e.seedRepo, id+".yaml", "remove "+id)
+	}
+	for _, id := range added {
+		commitPullExternalTestFile(t, e.seedRepo, e.seedPath, id+".yaml", lockTestSynced, "add "+id)
+	}
+	e.pushSeed(t)
+}
+
+// A pull of a rename keeps the DAG suspended.
+func TestPullKeepsRenamedDAGSuspended(t *testing.T) {
+	t.Parallel()
+
+	// The DAGs before the pull all have the content of the ones it adds, so
+	// their names alone tell which was renamed.
+	for _, tc := range []struct {
+		name                              string
+		before, suspended, removed, added []string
+		want                              []string
+	}{
+		{
+			name:   "Renamed",
+			before: []string{"ops/etl"}, suspended: []string{"etl"},
+			removed: []string{"ops/etl"}, added: []string{"ops/nightly"},
+			want: []string{"ops/nightly"},
+		},
+		{
+			// Which of the two became the new one is unknown.
+			name:   "OneOfSeveral",
+			before: []string{"ops/etl", "ops/load"}, suspended: []string{"load"},
+			removed: []string{"ops/etl", "ops/load"}, added: []string{"ops/east", "ops/west"},
+			want: []string{"ops/east", "ops/west"},
+		},
+		{
+			// Every YAML file is synced, also one in a folder that no DAG is
+			// read from. One with the old or the new name hides no rename.
+			name:   "OldNameInFolder",
+			before: []string{"etl", "sub/etl"}, suspended: []string{"etl"},
+			removed: []string{"etl"}, added: []string{"nightly"},
+			want: []string{"nightly"},
+		},
+		{
+			name:   "NewNameInFolder",
+			before: []string{"etl", "sub/nightly"}, suspended: []string{"etl"},
+			removed: []string{"etl"}, added: []string{"nightly"},
+			want: []string{"nightly"},
+		},
+		{
+			// The suspension of the name is that of the DAG at the top.
+			name:   "NewNameAtTop",
+			before: []string{"etl", "nightly"}, suspended: []string{"etl"},
+			removed: []string{"etl"}, added: []string{"sub/nightly"},
+		},
+		{
+			// A folder is no part of a DAG's name, which has its flag.
+			name:   "MovedToFolder",
+			before: []string{"a/gone", "a/x", "a/y"}, suspended: []string{"gone", "x"},
+			removed: []string{"a/gone", "a/x", "a/y"}, added: []string{"b/x", "b/y"},
+		},
+		{
+			name:   "MovedAndCopied",
+			before: []string{"x"}, suspended: []string{"x"},
+			removed: []string{"x"}, added: []string{"b/copy", "b/x"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			files := []pullExternalTestFile{{path: "main.yaml", content: lockTestRemote}}
+			for _, id := range tc.before {
+				files = append(files, pullExternalTestFile{path: id + ".yaml", content: lockTestSynced})
+			}
+			env := newPullExternalPushTest(t, files)
+			env.changeRemote(t, tc.removed, tc.added)
+			svc, suspensions := env.withSuspensions(t, tc.suspended...)
+
+			result, err := svc.Pull(env.ctx)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, result.Suspended)
+			want := slices.Clone(tc.suspended)
+			for _, id := range tc.want {
+				want = append(want, path.Base(id))
+				assert.Contains(t, result.Message, id)
+			}
+			slices.Sort(want)
+			assert.Equal(t, want, suspensions.list())
+			assert.LessOrEqual(t, suspensions.reads, len(tc.before))
+		})
+	}
+}
+
+// A DAG with other content than the removed one, and one that is here
+// already, were not renamed by the pull.
+func TestPullSuspendsOnlyRenamedDAGs(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "ops/etl.yaml", content: lockTestSynced}})
+	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "ops/other.yaml", lockTestRemote, "add other")
+	env.changeRemote(t, []string{"ops/etl"}, []string{"ops/here"})
+	require.NoError(t, os.WriteFile(filepath.Join(env.dagsDir, "ops", "here.yaml"), []byte(lockTestSynced), 0o600))
+	svc, suspensions := env.withSuspensions(t, "etl")
+
+	result, err := svc.Pull(env.ctx)
+
+	require.NoError(t, err)
+	assert.Empty(t, result.Suspended)
+	assert.Equal(t, []string{"etl"}, suspensions.list())
+}
+
+// A DAG that an earlier pull found deleted, and kept for its local edits, is
+// not what a later pull renames.
+func TestPullForgetsEarlierDeletion(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{
+		{path: "main.yaml", content: lockTestRemote},
+		{path: "ops/etl.yaml", content: lockTestSynced},
+	})
+	require.NoError(t, os.WriteFile(filepath.Join(env.dagsDir, "ops", "etl.yaml"), []byte(lockTestSaved), 0o600))
+	svc, suspensions := env.withSuspensions(t, "etl")
+	env.changeRemote(t, []string{"ops/etl"}, nil)
+	result, err := svc.Pull(env.ctx)
+	require.NoError(t, err)
+	require.Equal(t, []string{"ops/etl"}, result.Conflicts)
+
+	env.changeRemote(t, nil, []string{"ops/nightly"})
+	result, err = svc.Pull(env.ctx)
+
+	require.NoError(t, err)
+	assert.Empty(t, result.Suspended)
+	assert.Equal(t, []string{"etl"}, suspensions.list())
+}
+
+// The new DAG is suspended before its file appears, and a pull that fails to
+// suspend it changes nothing, so the next one finds the rename again.
+func TestPullSuspendsRenamedDAGFirst(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "ops/etl.yaml", content: lockTestSynced}})
+	env.changeRemote(t, []string{"ops/etl"}, []string{"ops/nightly"})
+	svc, suspensions := env.withSuspensions(t, "etl")
+	suspensions.onCarry = func(string) error { return assert.AnError }
+
+	_, err := svc.Pull(env.ctx)
+	require.ErrorIs(t, err, assert.AnError)
+	assert.FileExists(t, filepath.Join(env.dagsDir, "ops", "etl.yaml"))
+
+	suspensions.onCarry = func(newName string) error {
+		assert.NoFileExists(t, filepath.Join(env.dagsDir, "ops", newName+".yaml"))
+		return nil
+	}
+	_, err = svc.Pull(env.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"etl", "nightly"}, suspensions.list())
+	assert.FileExists(t, filepath.Join(env.dagsDir, "ops", "nightly.yaml"))
+}
+
+// A move keeps the DAG suspended before the file has its new name. A move that
+// records a rename made on disk does so too.
+func TestMoveKeepsDAGSuspended(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{
+		{path: "ops/etl.yaml", content: lockTestSynced},
+		{path: "ops/load.yaml", content: lockTestRemote},
+	})
+	svc, suspensions := env.withSuspensions(t, "etl", "load")
+	suspensions.onCarry = func(newName string) error {
+		if newName == "nightly" {
+			assert.NoFileExists(t, filepath.Join(env.dagsDir, "ops", "nightly.yaml"))
+		}
+		return nil
+	}
+
+	require.NoError(t, svc.Move(env.ctx, "ops/etl", "ops/nightly", "", false))
+	assert.Equal(t, lockTestSynced, readPullExternalTestFile(t, filepath.Join(env.dagsDir, "ops", "nightly.yaml")))
+
+	require.NoError(t, os.Rename(filepath.Join(env.dagsDir, "ops", "load.yaml"), filepath.Join(env.dagsDir, "ops", "import.yaml")))
+	_, err := svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	require.NoError(t, svc.Move(env.ctx, "ops/load", "ops/import", "", false))
+	assert.Equal(t, []string{"etl", "import", "load", "nightly"}, suspensions.list())
 }

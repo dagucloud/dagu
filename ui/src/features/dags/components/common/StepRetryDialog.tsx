@@ -341,7 +341,7 @@ export function StepRetryDialog({
                     text={
                       target.running
                         ? 'Blocked steps can start once their dependencies are satisfied.'
-                        : 'Downstream steps keep their current status.'
+                        : 'Downstream steps keep their current status. If any of them is aborted, the run does not succeed.'
                     }
                   />
                 </span>
