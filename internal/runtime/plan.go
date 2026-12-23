@@ -711,9 +711,10 @@ type PlanNodeStates struct {
 	HasNotStarted bool
 	HasRejected   bool
 	HasFailed     bool
+	HasAborted    bool
 }
 
-// NodeStates returns whether any nodes are running, waiting, not started, or rejected.
+// NodeStates returns which states the nodes are in.
 // Single pass, single lock for atomic read.
 func (p *Plan) NodeStates() PlanNodeStates {
 	p.mu.RLock()
@@ -733,7 +734,9 @@ func (p *Plan) NodeStates() PlanNodeStates {
 			states.HasRejected = true
 		case ir.NodeFailed:
 			states.HasFailed = true
-		case ir.NodeSucceeded, ir.NodeAborted, ir.NodeSkipped, ir.NodePartiallySucceeded:
+		case ir.NodeAborted:
+			states.HasAborted = true
+		case ir.NodeSucceeded, ir.NodeSkipped, ir.NodePartiallySucceeded:
 			// Terminal states
 		}
 	}
