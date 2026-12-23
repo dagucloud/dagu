@@ -624,6 +624,7 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 	cfg.Identity.PublicURL = strings.TrimSpace(def.PublicURL)
 	if def.License != nil {
 		cfg.Identity.CloudURL = strings.TrimSpace(def.License.CloudURL)
+		cfg.Identity.LicenseKey = def.License.Key
 	}
 	if err := l.loadSecretFiles(&def); err != nil {
 		return nil, err

@@ -26,6 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/backfill"
 	"github.com/dagucloud/dagu/v2/internal/cloudaccess"
 	"github.com/dagucloud/dagu/v2/internal/cloudconn"
+	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
 	"github.com/dagucloud/dagu/v2/internal/cloudreport"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -131,7 +132,8 @@ type API struct {
 	connectionStore      connection.Store
 	cloud                *cloudconn.Client
 	identity             *identity.Publisher // nil while workload identity is off
-	identityProber       *probe.Prober       // nil while workload identity is off
+	identityUploader     *cloudidentity.Uploader
+	identityProber       *probe.Prober // nil while workload identity is off
 	storedConnections    func() (connection.Store, error)
 	connectEngine        *connect.Engine
 	toolCatalog          *toolcatalog.Reader

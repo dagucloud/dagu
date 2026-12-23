@@ -3,6 +3,7 @@
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { identityMessages } from '@/features/identities/messages';
 import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
@@ -907,6 +908,8 @@ export const baseGerman = {
   'Pulled {synced}, removed {deleted}': '{synced} geholt, {deleted} entfernt',
   'Suspended, as renames of a suspended DAG: {names}':
     'Als Umbenennung eines angehaltenen DAG angehalten: {names}',
+  'Not suspended, since another DAG has the new name of a suspended DAG: {names}':
+    'Nicht angehalten, da ein anderer DAG den neuen Namen eines angehaltenen DAG hat: {names}',
   'Webhooks still point to the old names of renamed DAGs: {names}. Create new ones and give senders their URLs.':
     'Webhooks zeigen noch auf die alten Namen umbenannter DAGs: {names}. Erstellen Sie neue und geben Sie den Absendern deren URLs.',
   'Published {item}': '{item} veröffentlicht',
@@ -3731,6 +3734,7 @@ export const german = {
   ...workerAdminMessages.de,
   ...inventoryMessages.de,
   ...connectionMessages.de,
+  ...identityMessages.de,
   ...namespaceMessages.de,
   ...libraryMessages.de,
   ...skillMessages.de,

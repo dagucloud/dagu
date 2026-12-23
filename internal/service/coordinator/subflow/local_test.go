@@ -306,6 +306,47 @@ steps:
 	require.Equal(t, ir.Succeeded, result.Status)
 }
 
+// A child whose status another host records continues from that status, with
+// an artifact directory on this host.
+func TestLocalRunContinuesRecordedChild(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	child := th.DAG(t, `name: recorded-child
+artifacts:
+  enabled: true
+steps:
+  - name: done
+    run: exit 1
+  - name: failed
+    depends: done
+    run: echo ok
+`)
+	root := ir.NewDAGRunRef("root", uuid.Must(uuid.NewV7()).String())
+	runID := uuid.Must(uuid.NewV7()).String()
+	runner := subflow.NewLocal(th.DAGRunMgr, th.DAGRepository, subflow.WithLocalChildStatus(
+		func(_ context.Context, gotRoot ir.DAGRunRef, name, gotRunID string) (*ir.DAGRunStatus, error) {
+			require.Equal(t, root, gotRoot)
+			require.Equal(t, runID, gotRunID)
+			return &ir.DAGRunStatus{
+				Name: name, DAGRunID: runID, Root: root, Parent: root, Status: ir.Failed,
+				ArchiveDir: filepath.Join(th.Config.Paths.ArtifactDir, "of-another-host"),
+				Nodes: []*ir.Node{
+					{Step: child.Steps[0], Status: ir.NodeSucceeded},
+					{Step: child.Steps[1], Status: ir.NodeFailed},
+				},
+			}, nil
+		}))
+
+	result, err := runner.Run(th.Context, executor.SubWorkflowRequest{
+		DAG: child.DAG, RootDAGRun: root, ParentDAGRun: root, RunID: runID,
+	})
+
+	require.NoError(t, err)
+	require.Equal(t, ir.Succeeded, result.Status, "the step that succeeded does not run again")
+	require.NoDirExists(t, filepath.Join(th.Config.Paths.ArtifactDir, "of-another-host"))
+}
+
 func TestLocalRunPreservesDAGBaseConfigWithWorkspace(t *testing.T) {
 	t.Parallel()
 

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/chatstep"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -17,6 +19,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/pathresume"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	runtimeenvtransport "github.com/dagucloud/dagu/v2/internal/runtimeenv/transport"
+	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
 
 // Bounds of the wait for a root DAG-run to finalize its status before a
@@ -32,7 +35,9 @@ const (
 // DAG-run whose queue is configured, or that the rules place on a worker, is
 // queued instead, and the queue places it. A retry that must run on a worker
 // and cannot be queued is refused, which undoes the action. So is a library
-// DAG's run that would be queued: no scheduler reads the library's queues.
+// DAG's run that would be queued: no scheduler reads the library's queues. A
+// retry whose sub DAG-run needs a worker that is not up is left to the
+// scheduler.
 type localChatResumer struct {
 	ctx     *Context
 	builder *launcher.SubCmdBuilder
@@ -43,6 +48,9 @@ type localChatResumer struct {
 	libraryDAG string
 	// queued reports that the resume queued the DAG-run.
 	queued bool
+	// scheduled reports that the scheduler resumes the DAG-run once a worker
+	// is up.
+	scheduled bool
 	// pending is the admitted retry that launch runs, if any.
 	pending *pendingRetry
 }
@@ -158,6 +166,12 @@ func (r *localChatResumer) ResumeSubRun(ctx context.Context, root, storageRoot i
 				return queue.Settle(ctx, processes, attempt, status, chatSettleTimeout, chatSettlePoll)
 			},
 		}
+		if store := r.ctx.Persistence.WorkerHeartbeatStore; store != nil {
+			resumer.Workers = &queue.Workers{
+				Heartbeats: store, StaleAfter: dispatch.DefaultStaleWorkerHeartbeatThreshold,
+				OtherNamespace: r.ctx.dispatchNamespace() != (dispatch.NamespaceScope{}),
+			}
+		}
 		resumed, err := resumer.Resume(ctx, root, subDAGRunID, stepName, dagrun.RetryLeafResume, func(_ context.Context, plan *pathresume.Plan) error {
 			// The queue cannot carry a retry along a path.
 			if err := r.refuseWorker(plan.RootDAG, plan.Status); err != nil {
@@ -173,11 +187,47 @@ func (r *localChatResumer) ResumeSubRun(ctx context.Context, root, storageRoot i
 			}
 			return nil
 		})
+		if errors.Is(err, queue.ErrNoWorker) {
+			return r.leaveToScheduler(ctx, action)
+		}
 		if err != nil || resumed {
 			return err
 		}
 	}
 	return r.resumeSubRunAlone(ctx, root, storageRoot, subDAGRunID, action)
+}
+
+// outcome tells who resumes the DAG-run in place of the command, or "".
+func (r *localChatResumer) outcome() string {
+	switch {
+	case r.queued:
+		return "DAG-run queued for resume"
+	case r.scheduled:
+		return "the scheduler resumes the DAG-run once a worker is up"
+	}
+	return ""
+}
+
+// leaveToScheduler leaves the resume of action, which needs a worker that is
+// not up, to the scheduler. A scheduler that cannot be looked up may run.
+func (r *localChatResumer) leaveToScheduler(ctx context.Context, action chatstep.TakenAction) error {
+	if err := r.ctx.checkLibraryEnqueue(); err != nil {
+		return err
+	}
+	if registry := r.ctx.Persistence.ServiceRegistry; registry != nil {
+		running, known, err := serviceregistry.Running(ctx, registry, serviceregistry.ServiceNameScheduler)
+		if err != nil {
+			logger.Warn(ctx, "Failed to read scheduler instances", tag.Error(err))
+		}
+		if known && !running {
+			return queue.ErrNoScheduler
+		}
+	}
+	if err := action.Watch.HandOver(ctx); err != nil {
+		return err
+	}
+	r.scheduled = true
+	return nil
 }
 
 // placedOnWorker reports whether the rules place a retry of the DAG-run of
