@@ -110,6 +110,43 @@ func TestRetryStepFlagReexecutesOnlyThatStep(t *testing.T) {
 	dagu.ExpectFileContent("steps.out", "first\nsecond\nsecond\n")
 }
 
+// TestRetryStepKeepsOtherFailure proves a step that --step leaves failed still
+// decides how the run ends: the run fails, or is partially successful when the
+// step's continue_on covers the failure.
+func TestRetryStepKeepsOtherFailure(t *testing.T) {
+	t.Parallel()
+
+	t.Run("not covered", func(t *testing.T) {
+		t.Parallel()
+		dagu := harness.NewRunner(t)
+		env := sharedEnv(t)
+		const runID = "cli-retry-step-kept"
+
+		dagu.RunWithEnv(env, "start", "--run-id="+runID, "retry_step_kept_failure.yaml").ExpectNonZeroExitCode()
+		dagu.WriteFile("allow-flaky", "")
+		dagu.RunWithEnv(env, "retry", "--run-id="+runID, "--step=flaky", "retry_step_kept_failure").ExpectNonZeroExitCode()
+
+		status := dagu.RunWithEnv(env, "status", "--run-id="+runID, "retry_step_kept_failure")
+		require.Contains(t, status.Stdout(), "Result: Failed")
+		dagu.ExpectFileContent("kept-handlers.out", "failure bad,flaky\nfailure bad\n")
+	})
+
+	t.Run("covered", func(t *testing.T) {
+		t.Parallel()
+		dagu := harness.NewRunner(t)
+		env := sharedEnv(t)
+		const runID = "cli-retry-step-covered"
+
+		dagu.RunWithEnv(env, "start", "--run-id="+runID, "retry_step_covered_failure.yaml").ExpectNonZeroExitCode()
+		dagu.WriteFile("allow-flaky", "")
+		dagu.RunWithEnv(env, "retry", "--run-id="+runID, "--step=flaky", "retry_step_covered_failure").ExpectExitCode(0)
+
+		status := dagu.RunWithEnv(env, "status", "--run-id="+runID, "retry_step_covered_failure")
+		require.Contains(t, status.Stdout(), "Result: Partially Succeeded")
+		dagu.ExpectFileContent("covered-handlers.out", "failure bad,flaky\nsuccess\n")
+	})
+}
+
 // TestRetryReplacesStdoutArtifact proves a stdout artifact holds the output of
 // the latest attempt, not the output of every attempt of the run.
 func TestRetryReplacesStdoutArtifact(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/textenc"
 )
@@ -106,7 +107,8 @@ func NewCSVReader(r io.Reader, opts InputOptions) *CSVReader {
 	csvReader := csv.NewReader(src)
 	csvReader.Comma = opts.Delimiter
 	csvReader.LazyQuotes = true
-	csvReader.TrimLeadingSpace = true
+	// With a tab as the delimiter, trimming would also drop empty fields.
+	csvReader.TrimLeadingSpace = !unicode.IsSpace(opts.Delimiter)
 
 	nullValues := make(map[string]bool)
 	for _, v := range opts.NullValues {

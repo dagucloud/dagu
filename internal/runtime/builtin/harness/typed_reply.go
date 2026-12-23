@@ -64,6 +64,11 @@ func (e *harnessExecutor) newTypedReply(cfg providerConfig) (*typedReply, error)
 	if !e.step.HasOutputSchema() || cfg.writesJSON() {
 		return nil, nil
 	}
+	return e.stepTypedReply()
+}
+
+// stepTypedReply returns the typedReply of the output_schema of the step.
+func (e *harnessExecutor) stepTypedReply() (*typedReply, error) {
 	schema, err := jsonutil.MarshalUnescaped(e.step.OutputSchema)
 	if err != nil {
 		return nil, fmt.Errorf("harness: failed to marshal output_schema: %w", err)
@@ -106,6 +111,12 @@ func (cfg providerConfig) writesJSON() bool {
 // prompt returns task with the format of the reply after it.
 func (r *typedReply) prompt(task string) string {
 	return fmt.Sprintf(schemaPromptFormat, task, r.schema)
+}
+
+// correction returns the prompt of the correction of reply, rejected for
+// reason.
+func (r *typedReply) correction(reply string, reason error) string {
+	return fmt.Sprintf(correctionFormat, reason, r.schema, reply)
 }
 
 // check returns the JSON of reply, without a code fence or a think block
@@ -175,7 +186,7 @@ func (e *harnessExecutor) correctReply(ctx context.Context, cfg providerConfig, 
 	// The prompt can become an argument of the CLI, which any user of the host
 	// can read.
 	reply = newStepMasker(ctx, nil).MaskString(reply)
-	e.correction = fmt.Sprintf(correctionFormat, reason, e.typed.schema, reply)
+	e.correction = e.typed.correction(reply, reason)
 	defer func() { e.correction = "" }()
 	// The session of a managed server holds the finished task.
 	cfg.mode = agentcli.ManagedMode{}

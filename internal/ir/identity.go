@@ -139,6 +139,23 @@ func IdentityProviders() []IdentityProvider {
 	}
 }
 
+// NewIdentityTarget returns a target of provider whose settings are unset.
+func NewIdentityTarget(provider IdentityProvider) *IdentityTarget {
+	target := &IdentityTarget{Provider: provider}
+	switch provider {
+	case IdentityProviderAWS:
+		target.AWS = &AWSIdentity{}
+	case IdentityProviderGCP:
+		target.GCP = &GCPIdentity{}
+	case IdentityProviderAzure:
+		target.Azure = &AzureIdentity{}
+	case IdentityProviderVault:
+		target.Vault = &VaultIdentity{}
+	case IdentityProviderOIDC:
+	}
+	return target
+}
+
 // WithDefaults returns a copy of t whose empty scope, audience, and Vault
 // mount hold the provider's defaults. The scope defaults to
 // IdentityScopeDAG, and to IdentityScopeNamespace for Azure, which matches a

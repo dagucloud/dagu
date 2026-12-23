@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -275,7 +276,7 @@ func geminiCommand(in Input) (Command, error) {
 		}
 	}
 	return Command{
-		Args: []string{"--output-format", "stream-json", "--" + geminiSkipTrustFlag, "--model", in.Model},
+		Args: append(slices.Clone(in.Args), "--output-format", "stream-json", "--"+geminiSkipTrustFlag, "--model", in.Model),
 		Env: []string{
 			geminiHomeEnv + "=" + filepath.Join(in.ConfigDir, geminiAgentHome),
 			// No .env file replaces the system prompt of the CLI.
