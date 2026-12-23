@@ -560,6 +560,28 @@ func TestCheckActivation(t *testing.T) {
 	}
 }
 
+// A server that was disconnected is told to connect, and not why an upload
+// failed before.
+func TestCheckActivationNotConnected(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := newServer(t)
+		var disconnected atomic.Bool
+		s.identity.Licensed = func(context.Context) (bool, error) { return !disconnected.Load(), nil }
+		uploader, stop := s.start()
+		defer stop()
+		s.cloud.respond(func(identity.JWKS) (cloudconn.IdentityIssuer, error) {
+			return cloudconn.IdentityIssuer{}, errors.New("cloud is down")
+		})
+		s.rotate(addNext)
+		uploader.KeysChanged()
+		synctest.Wait()
+		disconnected.Store(true)
+		require.EqualError(t, uploader.CheckActivation(t.Context()),
+			identity.ErrRotationRefused.Error()+": "+identity.ErrNotConnected.Error())
+	})
+}
+
 // Verifiers can learn the next key only once Dagu Cloud has it, so the wait
 // before it may sign starts then, and not when the key was made. A later upload
 // of the same key does not start it again.

@@ -298,6 +298,10 @@ func (u *Uploader) CheckActivation(ctx context.Context) error {
 	}
 	allowed := last.activatableAt(u.issuer, next)
 	if allowed.IsZero() {
+		if _, err := u.cfg.Server.Issuer(ctx); err != nil {
+			// The failure of an earlier upload does not say what is wrong now.
+			return fmt.Errorf("%w: %w", identity.ErrRotationRefused, err)
+		}
 		reason := cmp.Or(u.Status(ctx).Error, "the server is sending it")
 		return fmt.Errorf("%w: Dagu Cloud does not have the next key, so clouds that fetch the keys would refuse every token that it signs: %s. "+
 			"It can be activated one hour after Dagu Cloud gets it", identity.ErrRotationRefused, reason)
