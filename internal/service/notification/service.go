@@ -1614,7 +1614,7 @@ func (s *Service) sendWebhook(ctx context.Context, target notificationmodel.Targ
 	if notificationmodel.IsSlackIncomingWebhookURL(target.Webhook.URL) {
 		return errors.New("slack incoming webhook URL is configured as generic webhook; use the slack provider")
 	}
-	if err := validateOutboundURL(ctx, target.Webhook.URL, target.Webhook.AllowInsecureHTTP, target.Webhook.AllowPrivateNetwork); err != nil {
+	if err := validateWebhookDestination(ctx, target.Webhook); err != nil {
 		return err
 	}
 	links := s.runLinks()
@@ -1899,11 +1899,31 @@ func validateOutboundURL(ctx context.Context, rawURL string, allowInsecureHTTP, 
 	if allowPrivateNetwork {
 		return nil
 	}
+	return validatePublicHost(ctx, host, "webhook url")
+}
+
+// validateWebhookDestination applies the webhook's network policy to its URL
+// and to the host that its Host header names, since an HTTP proxy forwards a
+// plain HTTP request to that host in place of the URL's.
+func validateWebhookDestination(ctx context.Context, webhook *notificationmodel.WebhookTarget) error {
+	if err := validateOutboundURL(ctx, webhook.URL, webhook.AllowInsecureHTTP, webhook.AllowPrivateNetwork); err != nil {
+		return err
+	}
+	host := netutil.HostHeader(webhook.Headers)
+	if host == "" || webhook.AllowPrivateNetwork {
+		return nil
+	}
+	return validatePublicHost(ctx, (&url.URL{Host: host}).Hostname(), "webhook Host header")
+}
+
+// validatePublicHost fails when host is, or resolves to, a loopback or
+// private address. subject names host in the error.
+func validatePublicHost(ctx context.Context, host, subject string) error {
 	if isPrivateHostLiteral(host) {
-		return safeErrorf("webhook url targets loopback or private network")
+		return safeErrorf("%s targets loopback or private network", subject)
 	}
 	if addr, err := netip.ParseAddr(host); err == nil {
-		return rejectPrivateAddress(addr)
+		return rejectPrivateAddress(addr, subject)
 	}
 	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 	if err != nil {
@@ -1911,7 +1931,7 @@ func validateOutboundURL(ctx context.Context, rawURL string, allowInsecureHTTP, 
 	}
 	for _, addr := range addrs {
 		if parsed, ok := netip.AddrFromSlice(addr.IP); ok {
-			if err := rejectPrivateAddress(parsed); err != nil {
+			if err := rejectPrivateAddress(parsed, subject); err != nil {
 				return err
 			}
 		}
@@ -1924,9 +1944,9 @@ func isPrivateHostLiteral(host string) bool {
 	return host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost")
 }
 
-func rejectPrivateAddress(addr netip.Addr) error {
+func rejectPrivateAddress(addr netip.Addr, subject string) error {
 	if netutil.IsPrivateAddr(addr) {
-		return safeErrorf("webhook url resolves to loopback or private network")
+		return safeErrorf("%s resolves to loopback or private network", subject)
 	}
 	return nil
 }
