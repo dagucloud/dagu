@@ -100,7 +100,7 @@ type Runner struct {
 
 	canceled      int32
 	failed        int32
-	timedOut      bool // the DAG timeout ended the run
+	timedOut      bool // the DAG timeout cut off the steps
 	mu            sync.RWMutex
 	lastError     error
 	preconditions []ir.ConditionResult
@@ -364,7 +364,9 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	if r.timeout > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) && parentCtx.Err() == nil {
 		handlerCtx = parentCtx
 		r.mu.Lock()
-		r.timedOut = true
+		// A timeout that passes once the steps have ended cut off none of them
+		// and recorded no error.
+		r.timedOut = r.lastError != nil
 		r.mu.Unlock()
 	}
 
@@ -1762,6 +1764,9 @@ func (r *Runner) Status(ctx context.Context, p *Plan) ir.Status {
 	// The work of an aborted step is not done, also when an earlier attempt left
 	// it so. In an agent DAG the agent decides whether the work is done.
 	if states.HasAborted && !p.IsAgent() {
+		if r.isTimedOut() {
+			return ir.Failed
+		}
 		return ir.Aborted
 	}
 	if partial {
@@ -1774,16 +1779,20 @@ func (r *Runner) Status(ctx context.Context, p *Plan) ir.Status {
 // a person nor a timeout stopped it, because a retry left aborted steps as they
 // were. It returns nil for any other run.
 func (r *Runner) IncompleteError(ctx context.Context, p *Plan) error {
-	r.mu.RLock()
-	timedOut := r.timedOut
-	r.mu.RUnlock()
-	if timedOut || r.isCanceled() || r.Status(ctx, p) != ir.Aborted {
+	if r.isCanceled() || r.Status(ctx, p) != ir.Aborted {
 		return nil
 	}
 	if text := ir.IncompleteRunError(p.StepNames(ir.NodeAborted)); text != "" {
 		return errors.New(text)
 	}
 	return nil
+}
+
+// isTimedOut reports whether the DAG timeout cut off the steps.
+func (r *Runner) isTimedOut() bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.timedOut
 }
 
 func (r *Runner) isError() bool {

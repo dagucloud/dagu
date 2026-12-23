@@ -498,9 +498,9 @@ These rules hold for a step of any kind.
 
 - A run that waits, or that was rejected or aborted, has that status instead.
 
-- An `aborted` step has not done its work. When such a step is left and the run would otherwise be `succeeded` or `partially_succeeded`, the run is `aborted`. A DAG-level `retry_policy` does not retry it.
+- An `aborted` step has not done its work. When such a step is left and the run would otherwise be `succeeded` or `partially_succeeded`, the run is `aborted`, or `failed` when the timeout of the DAG cut the step off. A DAG-level `retry_policy` does not retry the `aborted` run.
 
-- That run is incomplete when neither a stop nor a timeout ended it, but a retry kept the `aborted` step. Its error names the steps left `aborted`, and says that a retry of the run, or a step retry with `--downstream`, runs them. A run that its timeout ended has the timeout as its error. A CLI command that waits for the run exits with a non-zero code. A later retry that leaves no `aborted` step ends the run by the other rules.
+- That run is incomplete when neither a stop nor a timeout ended it, but a retry kept the `aborted` step. Its error names the steps left `aborted`, and says that a retry of the run, or a step retry with `--downstream`, runs them. A CLI command that waits for the run exits with a non-zero code. A later retry that leaves no `aborted` step ends the run by the other rules.
 
 - The step that called an incomplete sub DAG-run is `aborted` too, not `failed`, so the retry policies of the step and of the root DAG-run start nothing. When the step has several sub DAG-runs, one that failed still fails the step, and one that waits keeps the step waiting. A sub DAG-run that a stop or a timeout ended is not incomplete, and ends the step as it does without a retry.
 

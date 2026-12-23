@@ -5440,25 +5440,24 @@ func TestRunnerStepRetryKeepsAborted(t *testing.T) {
 	}
 }
 
-// A run that its own timeout cut off beside a failure that continue_on covers
-// keeps the timeout as its error: it is not a run that a retry left incomplete.
-func TestRunnerTimeoutIsNotIncomplete(t *testing.T) {
+// A run that its own timeout cut off fails, also when the only failed step is
+// one that continue_on covers.
+func TestRunnerTimeoutBesideCoveredFailure(t *testing.T) {
 	t.Parallel()
 
-	r := setupRunner(t, withTimeout(500*time.Millisecond), withOnSuccess(successStep("onSuccess")), withOnAbort(successStep("onAbort")))
+	r := setupRunner(t, withTimeout(500*time.Millisecond), withOnSuccess(successStep("onSuccess")),
+		withOnFailure(successStep("onFailure")), withOnAbort(successStep("onAbort")))
 	plan := r.newPlan(t,
 		successStep("ok"),
 		newStep("covered", withExecutorType(failExecutorType), withContinueOn(ir.ContinueOn{Failure: true})),
 		newStep("slow", withDepends("ok", "covered"), withExecutorType(registerFailAfterContextExecutor(t, 0))),
 	)
-	dag := &ir.DAG{Name: "test_dag", WorkingDir: t.TempDir(), Steps: plan.steps}
-	ctx := runtime.NewContext(r.Context, dag, r.cfg.DAGRunID, filepath.Join(r.cfg.LogDir, "test_dag.log"))
 
-	err := r.runner.Run(ctx, plan.Plan, nil)
-	require.NotContains(t, err.Error(), "incomplete")
-	require.NoError(t, r.runner.IncompleteError(ctx, plan.Plan))
-	require.Equal(t, ir.Aborted.String(), r.runner.Status(ctx, plan.Plan).String())
-	assert.Equal(t, ir.NodeSucceeded, r.runner.HandlerNode(ir.HandlerOnAbort).State().Status)
+	result := plan.assertRun(t, ir.Failed)
+	require.NotContains(t, result.Error.Error(), "incomplete")
+	result.assertNodeStatus(t, "slow", ir.NodeAborted)
+	assert.Equal(t, ir.NodeSucceeded, r.runner.HandlerNode(ir.HandlerOnFailure).State().Status)
+	assert.Equal(t, ir.NodeNotStarted, r.runner.HandlerNode(ir.HandlerOnAbort).State().Status)
 	assert.Equal(t, ir.NodeNotStarted, r.runner.HandlerNode(ir.HandlerOnSuccess).State().Status)
 }
 
