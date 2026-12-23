@@ -6242,7 +6242,7 @@ export interface paths {
         put?: never;
         /**
          * Test a connection
-         * @description Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection with tokens that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. A model connection reads its models instead, as POST .../models/reload does, and returns 200 with one result with an empty service, which fails, without calling the provider, while the connection's key needs a rotation; one with no models URL is refused with 400. Needs developer or above in the workspace.
+         * @description Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection with tokens that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. A model connection reads its models instead, as POST .../models/reload does, and returns 200 with one result with an empty service, which fails, without calling the provider, while the connection's key needs a rotation; one with no models URL is refused with 400. An identity connection mints a token as a run does, which needs no DAG, and trades it once with the provider, except for oidc; it returns 200 with one result with an empty service, and identity, and is refused with 409 when the server has no issuer to name, and with 403 when the caller could not write and run a DAG in the workspace, as while the server lets nobody do so. Each such test is audited. Needs developer or above in the workspace.
          */
         post: operations["testConnection"];
         delete?: never;
@@ -12740,7 +12740,7 @@ export interface components {
             agentRun: components["schemas"]["CliAgentRun"];
             /** @description The protocols that the model adapter of the CLI accepts, in the order it prefers them (Spec 093 "Choosing the Protocol"). Empty for a CLI with no adapter, which runs on its own sign-in. */
             protocols: components["schemas"]["CliProtocol"][];
-            /** @description The keys of an agent.run step that need a capability of the provider and that the CLI has (Spec 091 "Capabilities"): keys of with, and the step key output_schema. mcp_servers is among them when the CLI reaches the MCP gateway. */
+            /** @description The keys of the with of an agent.run step that need a capability of the provider and that the CLI has (Spec 091 "Capabilities"). mcp_servers is among them when the CLI reaches the MCP gateway. */
             agentRunKeys: string[];
             /** @description The built-in tools that an agent.run step of the CLI can turn on, in the order read, write, edit, search, shell (Spec 091 "Built-in tools"). Empty for a CLI that has none, or that cannot turn its own tools off. */
             builtinTools: components["schemas"]["CliBuiltinTool"][];
@@ -12895,6 +12895,22 @@ export interface components {
         };
         ConnectionTestResponse: {
             services: components["schemas"]["ConnectionProbe"][];
+            identity?: components["schemas"]["ConnectionIdentityTest"];
+        };
+        /** @description aws, gcp, azure, vault, and oidc only: the token that the test minted, and who the provider took it for. The token itself is not returned. */
+        ConnectionIdentityTest: {
+            /** @description The token's iss. */
+            issuer: string;
+            /** @description The token's sub. With scope dag, it names the test and not a DAG. */
+            subject: string;
+            /** @description The token's aud. */
+            audience: string;
+            /** @description What the provider must hold to accept the token. */
+            trust: string;
+            /** @description Who the provider took the token for, such as the ARN of the assumed role. Absent when the trade failed, and for oidc, whose token is not traded. */
+            principal?: string;
+            /** @description What a person needs to know to read the result. */
+            notes: string[];
         };
         ConnectionTool: {
             name: string;

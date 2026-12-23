@@ -973,7 +973,7 @@ function Artifacts() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="mb-2 flex min-w-0 items-center gap-3">
+      <div className="mb-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
         <Title>
           <I18nText text={'Artifacts'} />
         </Title>

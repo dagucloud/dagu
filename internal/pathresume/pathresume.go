@@ -13,11 +13,14 @@ import (
 	"fmt"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/humantask"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 )
+
+// ErrRootNotWaiting reports a root DAG-run that does not wait, or that left
+// its waiting checkpoint before the retry claimed it.
+var ErrRootNotWaiting = fmt.Errorf("root DAG-run is not waiting: %w", queue.ErrRetryStaleLatest)
 
 // Resumer admits and launches resumes along retry paths.
 type Resumer struct {
@@ -71,9 +74,9 @@ func (p *Plan) Rollback(ctx context.Context) error {
 // wait on its sub DAG-run subDAGRunID, and launches the retry with launch.
 // leaf selects whether the sub DAG-run resumes from its checkpoint or reports
 // its persisted result. stepName names any step of the sub DAG-run. It
-// returns false, with nothing changed, when the root does not wait on the sub
-// DAG-run that way, or left its waiting checkpoint before the retry claimed
-// it: the caller then resumes the sub DAG-run alone.
+// returns false, with nothing changed, when the root waits, but not on the
+// sub DAG-run: the caller then resumes the sub DAG-run alone. It fails with
+// ErrRootNotWaiting, with nothing changed, when the root does not wait.
 func (r Resumer) Resume(
 	ctx context.Context,
 	root ir.DAGRunRef,
@@ -81,15 +84,6 @@ func (r Resumer) Resume(
 	leaf dagrun.RetryLeaf,
 	launch Launch,
 ) (bool, error) {
-	resolved, subStatus, err := r.Repository.ResolveRetryPath(ctx, root, subDAGRunID, stepName)
-	if errors.Is(err, dagrun.ErrInvalidRetryPath) || errors.Is(err, dagrun.ErrRepeatingStepTarget) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("resolve sub DAG-run path: %w", err)
-	}
-	path := dagrun.RetryPath{Hops: resolved.Hops, Leaf: leaf}
-
 	rootAttempt, err := r.Repository.FindAttempt(ctx, root)
 	if err != nil {
 		return false, fmt.Errorf("find root attempt: %w", err)
@@ -103,36 +97,50 @@ func (r Resumer) Resume(
 	if err != nil {
 		return false, fmt.Errorf("wait for root DAG-run to settle: %w", err)
 	}
+	// A root that runs may list no sub DAG-runs for a moment, as when a call
+	// step starts again, so its path is resolved only once it waits.
+	if rootStatus.Status != ir.Waiting {
+		return false, ErrRootNotWaiting
+	}
+	resolved, subStatus, err := r.Repository.ResolveRetryPath(ctx, root, subDAGRunID, stepName)
+	if errors.Is(err, dagrun.ErrInvalidRetryPath) || errors.Is(err, dagrun.ErrRepeatingStepTarget) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("resolve sub DAG-run path: %w", err)
+	}
+	path := dagrun.RetryPath{Hops: resolved.Hops, Leaf: leaf}
 	waiting, err := r.waitsAlongPath(ctx, root, rootStatus, path)
 	if err != nil || !waiting {
 		return false, err
-	}
-	if humantask.ValidateRetry(rootStatus, path.RootStep()) != nil {
-		return false, nil
 	}
 	rootDAG, err := rootAttempt.ReadDAG(ctx)
 	if err != nil {
 		return false, fmt.Errorf("read root DAG: %w", err)
 	}
 
+	// Two actions can reach the root through different sub DAG-runs. The root
+	// is admitted first, so that the retry of the one that got it never reads
+	// a sub DAG-run that the other left queued for a moment.
 	plan := &Plan{RootDAG: rootDAG, Path: path}
-	if leaf == dagrun.RetryLeafResume {
-		plan.sub, err = r.admitSubRun(ctx, root, subStatus)
-		if err != nil || plan.sub == nil {
-			return false, err
-		}
-	}
 	plan.root, err = queue.PrepareRetry(ctx, r.Repository, rootDAG, rootStatus, queue.EnqueueRetryOptions{
 		Processes: r.Processes, Resume: true, TriggerActor: r.TriggerActor,
 	})
-	if err == nil && plan.root != nil {
-		plan.Status = plan.root.Status
-		// The admitted checkpoints drop the workers that ran them, which the
-		// owner rule compares, so it reads the statuses before admission.
-		var resumedSub *ir.DAGRunStatus
-		if plan.sub != nil {
-			resumedSub = subStatus
-		}
+	if errors.Is(err, queue.ErrRetryStaleLatest) || (err == nil && plan.root == nil) {
+		return false, ErrRootNotWaiting
+	}
+	if err != nil {
+		return false, err
+	}
+	plan.Status = plan.root.Status
+	// The admitted checkpoints drop the workers that ran them, which the
+	// owner rule compares, so it reads the statuses before admission.
+	var resumedSub *ir.DAGRunStatus
+	if leaf == dagrun.RetryLeafResume {
+		resumedSub = subStatus
+		plan.sub, err = r.admitSubRun(ctx, root, subStatus)
+	}
+	if err == nil && (resumedSub == nil || plan.sub != nil) {
 		plan.Owner = ir.RetryPathAgentOwnerWorkerID(rootStatus, path.RootStep(), resumedSub, "", false)
 		if err = launch(ctx, plan); err == nil {
 			return true, nil
@@ -140,10 +148,6 @@ func (r Resumer) Resume(
 	}
 	if rollbackErr := plan.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, queue.ErrRetryStaleLatest) {
 		return false, errors.Join(err, rollbackErr)
-	}
-	if err == nil || errors.Is(err, queue.ErrRetryStaleLatest) {
-		// The root left its waiting checkpoint after it was read.
-		return false, nil
 	}
 	return false, err
 }

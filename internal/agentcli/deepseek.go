@@ -307,8 +307,8 @@ func deepseekCommand(in Input) (Command, error) {
 		return Command{}, fmt.Errorf("write the patch layer of the attempt: %w", err)
 	}
 	return Command{
-		Args: slices.Concat(deepseekProfile, in.MCP.Args,
-			[]string{"--" + deepseekPatchFlag, patch, "--approval-policy", "never", "--json", "--", "-"}),
+		Args: slices.Concat(deepseekProfile, in.MCP.Args, []string{"--" + deepseekPatchFlag, patch},
+			in.Args, []string{"--approval-policy", "never", "--json", "--", "-"}),
 		Stdin: []byte(in.Prompt),
 	}, nil
 }

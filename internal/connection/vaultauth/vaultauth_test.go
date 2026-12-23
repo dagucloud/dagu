@@ -201,7 +201,7 @@ func TestLoginErrors(t *testing.T) {
 		{
 			name:  "NotVault",
 			reply: answer{http.StatusForbidden, "<html>blocked " + testJWT + "</html>"},
-			want:  `vault login to role "etl" at auth/jwt/login: 403: <html>blocked *******</html>`,
+			want:  `vault login to role "etl" at auth/jwt/login: 403: the answer is not one of Vault`,
 		},
 		{
 			name:  "NoToken",
