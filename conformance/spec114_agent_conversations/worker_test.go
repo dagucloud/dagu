@@ -8,8 +8,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -35,33 +37,8 @@ func TestSubDAGChatStepOnWorkers(t *testing.T) {
 		"completion": fmt.Sprintf("action: chat.completion\n    with: { provider: local, model: test-model, base_url: %q, prompt: Propose a plan., stream: false, chat: true }", model.url),
 	}
 
-	dagu := harness.NewRunner(t)
-	env := agentEnv(t, dagu)
-	port, coordinatorPort := harness.FreePort(t), harness.FreePort(t)
-	services := dagu.StartWithEnv(append(env, "DAGU_AUTH_MODE=none"),
-		"start-all", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port), "--dags="+dagu.ProjectPath("."),
-		"--coordinator.host=127.0.0.1", "--coordinator.advertise=127.0.0.1", fmt.Sprintf("--coordinator.port=%d", coordinatorPort),
-	)
-	t.Cleanup(services.Stop)
-	waitForAddress(t, services, fmt.Sprintf("127.0.0.1:%d", port))
-	waitForAddress(t, services, fmt.Sprintf("127.0.0.1:%d", coordinatorPort))
-	api := apiServer{base: fmt.Sprintf("http://127.0.0.1:%d/api/v1", port)}
-
-	// startWorker starts a worker with a home of its own, and returns the
-	// function that loses both.
-	startWorker := func(id string) func() {
-		home := t.TempDir()
-		worker := dagu.StartWithEnv([]string{
-			"DAGU_HOME=" + filepath.Join(home, "dagu"), "HOME=" + home, "USERPROFILE=" + home, "PATH=" + envValue(env, "PATH"),
-			"DAGU_EXPERIMENTAL_CONNECTIONS=true",
-		}, "worker", "--worker.id="+id, "--worker.health-port=0", "--worker.labels=spec114=true",
-			fmt.Sprintf("--worker.coordinators=127.0.0.1:%d", coordinatorPort))
-		t.Cleanup(worker.Stop)
-		return func() {
-			worker.Kill()
-			require.NoError(t, os.RemoveAll(home))
-		}
-	}
+	services := startWorkerServices(t)
+	dagu, env, api, startWorker := services.dagu, services.env, services.api, services.startWorker
 
 	type run struct {
 		dag   string
@@ -117,5 +94,99 @@ func TestSubDAGChatStepOnWorkers(t *testing.T) {
 	for _, r := range runs {
 		r.child.post(t, "end-chat", nil).expect(t, http.StatusOK)
 		dagu.WaitForStatus(env, r.dag, r.dag+".yaml", "Succeeded")
+	}
+}
+
+// A message to a chat step of a sub DAG-run waits while no worker is up for the
+// sub DAG-run, and its root, which runs elsewhere, does not run again: it would
+// only tell anew that it waits. Once a worker is up, the turn runs once.
+func TestSubDAGMessageWaitsForWorker(t *testing.T) {
+	model := newFakeModel(t)
+	services := startWorkerServices(t, "DAGU_COORDINATOR_WORKER_WAIT_TIMEOUT=2s", "DAGU_SCHEDULER_ZOMBIE_DETECTION_INTERVAL=1s")
+	dagu, env, api := services.dagu, services.env, services.api
+	loseWorker := services.startWorker("worker-1")
+	const dag = "spec114_no_worker"
+	dagu.WriteFile(dag+".yaml", fmt.Sprintf(`name: %[1]s
+handler_on:
+  wait:
+    run: echo waits >> %[2]q
+steps:
+  - id: call
+    action: dag.run
+    with: { dag: %[1]s_child }
+`, dag, dagu.ProjectPath("waits.txt")))
+	dagu.WriteFile(dag+"_child.yaml", fmt.Sprintf(`name: %s_child
+worker_selector: { spec114: 'true' }
+steps:
+  - id: plan
+    action: chat.completion
+    with: { provider: local, model: test-model, base_url: %q, prompt: Propose a plan., stream: false, chat: true }
+`, dag, model.url))
+	dagu.RunWithEnv(env, "enqueue", "--run-id="+dag, dag+".yaml").ExpectExitCode(0)
+	dagu.WaitForStatus(env, dag, dag+".yaml", "Waiting")
+	child := api.waitForSubRun(t, dag, dag, "waiting")
+	step := stepAPI{path: fmt.Sprintf("%s/dag-runs/%s/%s/sub-dag-runs/%s/steps/plan/", api.base, dag, dag, child)}
+
+	loseWorker()
+	time.Sleep(6 * time.Second) // The worker's last heartbeat no longer counts.
+	step.post(t, "messages", map[string]string{"message": "Ship it."}).expect(t, http.StatusOK)
+	step.post(t, "messages", map[string]string{"message": "Wait."}).expect(t, http.StatusConflict)
+	time.Sleep(5 * time.Second)
+	require.Regexp(t, `(?m)^Result: Waiting\b`, dagu.RunWithEnv(env, "status", "--run-id="+dag, dag+".yaml").Stdout())
+	dagu.ExpectTextFileContent("waits.txt", "waits\n")
+
+	services.startWorker("worker-2")
+	// The scheduler looks for a worker every 30 seconds.
+	for start := time.Now(); len(readMessages(t, step)) < 4 && time.Since(start) < 30*time.Second; {
+		time.Sleep(200 * time.Millisecond)
+	}
+	waitForMessages(t, step, 4)
+	dagu.WaitForStatus(env, dag, dag+".yaml", "Waiting")
+	require.Equal(t, user("Ship it."), readMessages(t, step)[2])
+	require.Len(t, model.received(), 2)
+	dagu.ExpectTextFileContent("waits.txt", "waits\nwaits\n")
+}
+
+// workerServices are the services of a host whose workers connect to it.
+type workerServices struct {
+	dagu        *harness.Runner
+	env         []string
+	api         apiServer
+	coordinator string
+	t           *testing.T
+}
+
+func startWorkerServices(t *testing.T, settings ...string) workerServices {
+	t.Helper()
+	dagu := harness.NewRunner(t)
+	env := agentEnv(t, dagu)
+	port, coordinatorPort := harness.FreePort(t), harness.FreePort(t)
+	services := dagu.StartWithEnv(slices.Concat(env, settings, []string{"DAGU_AUTH_MODE=none"}),
+		"start-all", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port), "--dags="+dagu.ProjectPath("."),
+		"--coordinator.host=127.0.0.1", "--coordinator.advertise=127.0.0.1", fmt.Sprintf("--coordinator.port=%d", coordinatorPort),
+	)
+	t.Cleanup(services.Stop)
+	coordinator := fmt.Sprintf("127.0.0.1:%d", coordinatorPort)
+	waitForAddress(t, services, fmt.Sprintf("127.0.0.1:%d", port))
+	waitForAddress(t, services, coordinator)
+	return workerServices{
+		dagu: dagu, env: env, api: apiServer{base: fmt.Sprintf("http://127.0.0.1:%d/api/v1", port)}, coordinator: coordinator, t: t,
+	}
+}
+
+// startWorker starts a worker with a home of its own, and returns the function
+// that loses both.
+func (s workerServices) startWorker(id string) func() {
+	s.t.Helper()
+	home := s.t.TempDir()
+	worker := s.dagu.StartWithEnv([]string{
+		"DAGU_HOME=" + filepath.Join(home, "dagu"), "HOME=" + home, "USERPROFILE=" + home, "PATH=" + envValue(s.env, "PATH"),
+		"DAGU_EXPERIMENTAL_CONNECTIONS=true",
+	}, "worker", "--worker.id="+id, "--worker.health-port=0", "--worker.labels=spec114=true", "--worker.coordinators="+s.coordinator)
+	s.t.Cleanup(worker.Stop)
+	return func() {
+		s.t.Helper()
+		worker.Kill()
+		require.NoError(s.t, os.RemoveAll(home))
 	}
 }

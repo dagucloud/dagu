@@ -21,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -219,6 +220,35 @@ func TestSettleSubRunWaitsForWorker(t *testing.T) {
 	assert.Empty(t, f.watches())
 }
 
+// While no worker is up for a sub-run on a worker of its own, its root does not
+// run again, which would only tell anew that it waits, and neither run gets a
+// new attempt. Both resume once a worker is up.
+func TestSettleSubRunBeforeItsWorker(t *testing.T) {
+	f := newResumeFixture(t)
+	heartbeats := store.NewWorkerHeartbeatStore(file.NewCollection(t.TempDir()))
+	f.watcher.workers = &queuedomain.Workers{Heartbeats: heartbeats, StaleAfter: time.Minute}
+	f.childSelector = map[string]string{"gpu": "true"}
+	f.watchSubRun(ir.Waiting, ir.Waiting, ir.NodeNotStarted, false)
+	root, child := f.status(watchedRoot, ir.DAGRunRef{}), f.status(watchedChild, watchedRoot)
+
+	for range 2 * maxResumeFailures {
+		f.settle(time.Now().Add(time.Hour))
+	}
+	require.Zero(t, f.dispatcher.callCount.Load())
+	require.Equal(t, root, f.status(watchedRoot, ir.DAGRunRef{}))
+	require.Equal(t, child, f.status(watchedChild, watchedRoot))
+	require.Len(t, f.watches(), 1)
+
+	require.NoError(t, heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "gpu-1", Labels: f.childSelector, LastHeartbeatAt: time.Now().UnixMilli(),
+	}))
+	f.settle(time.Now().Add(time.Hour))
+	f.settle(time.Now().Add(2 * time.Hour))
+	assert.EqualValues(t, 1, f.dispatcher.callCount.Load())
+	assert.Equal(t, watchedRoot.ID, f.dispatcher.LastRequest().Task.DAGRunID)
+	assert.Empty(t, f.watches())
+}
+
 // A sub-run does not resume once its root was stopped or finished. One that
 // a dead process left queued, which the stop could not end, ends too.
 func TestSettleSubRunOfEndedRoot(t *testing.T) {
@@ -304,6 +334,9 @@ type resumeFixture struct {
 	*queueFixture
 	dispatcher *mockDispatcher
 	watcher    *resumeWatcher
+	// childSelector, when set, is the worker selector of a sub-run that ran on
+	// a worker of its own.
+	childSelector map[string]string
 }
 
 func newResumeFixture(t *testing.T) *resumeFixture {
@@ -329,6 +362,9 @@ func newResumeFixture(t *testing.T) *resumeFixture {
 func (f *resumeFixture) writeRun(ref, root ir.DAGRunRef, runStatus ir.Status, nodes ...*ir.Node) *ir.DAGRunStatus {
 	f.t.Helper()
 	dag := &ir.DAG{Name: ref.Name}
+	if !root.Zero() {
+		dag.WorkerSelector = f.childSelector
+	}
 	for _, node := range nodes {
 		dag.Steps = append(dag.Steps, node.Step)
 	}
@@ -340,6 +376,9 @@ func (f *resumeFixture) writeRun(ref, root ir.DAGRunRef, runStatus ir.Status, no
 	}
 	if !root.Zero() {
 		status.Root, status.Parent = root, root
+		if f.childSelector != nil {
+			status.ClaimKey = "child-claim"
+		}
 	}
 	f.write(attempt, status)
 	return status
