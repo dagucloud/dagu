@@ -548,11 +548,10 @@ Rules:
 - A waiting run on a worker ends its process, as on the server's host, and
   releases its lease and slot. The next turn runs on whichever worker that
   runs chat steps claims the resumed run.
-- A message sent while no worker can take the run waits for one. A root
-  DAG-run waits in its queue. A resume through a sub DAG-run waits for
-  `coordinator.worker_wait_timeout`, 2 minutes by default, and then fails the
-  run. An attempt that fails or is stopped before a worker reports its status
-  keeps the message, and a retry answers it.
+- A resume through a sub DAG-run that no worker can take yet waits for one
+  for `coordinator.worker_wait_timeout`, 2 minutes by default, and then fails
+  the run. An attempt that fails or is stopped before a worker reports its
+  status keeps the message, and a retry answers it.
 
 ### The approval gate
 
