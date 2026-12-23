@@ -1151,6 +1151,15 @@ func TestToAPISyncResultIncludesDeletedItems(t *testing.T) {
 	assert.Equal(t, []string{"scripts/run.sh"}, *result.Deleted)
 }
 
+func TestToAPISyncResultNamesLeftWebhooks(t *testing.T) {
+	t.Parallel()
+
+	result := toAPISyncResult(&gitsync.SyncResult{LeftWebhooks: []gitsync.LeftWebhook{{From: "etl", To: "nightly"}}})
+
+	assert.Equal(t, &[]apigen.SyncLeftWebhook{{From: "etl", To: "nightly"}}, result.LeftWebhooks)
+	assert.Nil(t, toAPISyncResult(&gitsync.SyncResult{}).LeftWebhooks)
+}
+
 // configSyncService keeps the settings that UpdateConfig saves, and
 // returns warnings with them.
 type configSyncService struct {

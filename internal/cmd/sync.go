@@ -197,6 +197,9 @@ func runSyncPull(ctx *Context, _ []string) error {
 		if len(result.Suspended) > 0 {
 			fmt.Printf("  Suspended, as renames of a suspended DAG: %s\n", strings.Join(result.Suspended, ", "))
 		}
+		for _, webhook := range result.LeftWebhooks {
+			fmt.Printf("  Note: %s\n", webhook)
+		}
 	} else {
 		fmt.Printf("Pull completed with issues: %s\n", result.Message)
 	}
@@ -781,7 +784,7 @@ func newSyncService(ctx *Context) (gitsync.Service, error) {
 		gitsync.WithA2ADir(ctx.Config.Paths.A2ADir),
 		// The locks of DAG files are the same in every namespace's store.
 		gitsync.WithDAGFileLocks(ctx.Persistence.DAGRepository.WithFileLocks),
-		gitsync.WithDAGSuspensions(ctx.Persistence.DAGRepository),
+		gitsync.WithDAGData(ctx.Persistence.DAGRepository),
 	}
 	if syncCfg.InventoryPath != "" {
 		settings, err := file.NewNamespaceSettings(ctx.Config, ctx.serverStores, namespace.DefaultName)
