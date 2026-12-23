@@ -14,7 +14,7 @@
 //	refs/<hash>                 the digest that a reference named last
 //	locks/<algorithm>-<hex>     held while a pull or a deletion of the digest runs
 //	locks/refs                  held while a record of refs changes
-//	tmp/<algorithm>-<hex>/      the work of that pull or deletion
+//	tmp/<algorithm>-<hex>       the work of that pull or deletion
 package image
 
 import (
@@ -424,10 +424,21 @@ func (s *Store) Delete(ctx context.Context, d digest.Digest) (err error) {
 	return s.forget(ctx, d)
 }
 
-// setRef records that named names the image of digest d.
+// setRef records that named names the image of digest d. The caller holds
+// the lock of d, so the record is written at the work path of d and then
+// moved in place: refs holds only whole records, and sweep removes the
+// record of a pull that ended before the move.
 func (s *Store) setRef(ctx context.Context, named reference.Named, d digest.Digest) (err error) {
 	rec, err := json.Marshal(refRecord{Reference: named.String(), Digest: d})
 	if err != nil {
+		return err
+	}
+	work := s.path(tmpDir, d)
+	if err := os.RemoveAll(work); err != nil { //nolint:gosec // path is built from the store's own layout
+		return err
+	}
+	defer func() { err = errors.Join(err, ignoreNotExist(os.Remove(work))) }() //nolint:gosec // path is built from the store's own layout
+	if err := writeSynced(work, rec); err != nil {
 		return err
 	}
 	unlock, err := s.lockRefs(ctx)
@@ -435,7 +446,20 @@ func (s *Store) setRef(ctx context.Context, named reference.Named, d digest.Dige
 		return err
 	}
 	defer func() { err = errors.Join(err, unlock()) }()
-	return fileutil.WriteFileAtomic(s.refPath(named), rec, fileMode)
+	return fileutil.ReplaceFileDurable(work, s.refPath(named))
+}
+
+// writeSynced writes data to a new file at path, durably.
+func writeSynced(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fileMode) //nolint:gosec // path is built from the store's own layout
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = fileutil.Sync(f)
+	}
+	return errors.Join(err, f.Close())
 }
 
 // forget removes the records of the references that name d. The lock of the
