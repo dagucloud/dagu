@@ -422,8 +422,8 @@ func (s *Service) deliver(ctx context.Context, d cloudrelay.Delivery) cloudrelay
 	// after the queue fills or the admission rules change.
 	started, err := s.cfg.Store.Started(ctx, wh.ID, d.ID)
 	if err != nil {
-		// The scheduler still checks the exact run ID before enqueueing.
 		logger.Warn(ctx, "Public webhooks: could not read replay state", tag.DAG(dagName), tag.Error(err))
+		return cloudrelay.OutcomeRetry(storageRetry)
 	}
 	if started {
 		record(OutcomeStarted, d.ID, "")

@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"regexp"
 	"strconv"
 	"strings"
@@ -27,11 +28,11 @@ var (
 
 // Validate checks the same restricted language used for deliveries.
 func Validate(filter string) error {
-	_, err := compile(filter)
+	_, err := compile(context.Background(), filter)
 	return err
 }
 
-func compile(filter string) (*gojq.Code, error) {
+func compile(ctx context.Context, filter string) (*gojq.Code, error) {
 	if len(filter) > 4096 {
 		return nil, ErrTooLong
 	}
@@ -40,7 +41,7 @@ func compile(filter string) (*gojq.Code, error) {
 	}
 	q, err := gojq.Parse(filter)
 	var c compiler
-	if err != nil || !c.allowed(q) {
+	if err != nil || !c.allowed(ctx, q) {
 		return nil, ErrInvalidFilter
 	}
 	code, err := gojq.Compile(q, c.options...)
@@ -59,15 +60,15 @@ func plain(q *gojq.Query) bool {
 	return q.Meta == nil && len(q.Imports) == 0 && len(q.FuncDefs) == 0 && len(q.Patterns) == 0
 }
 
-func (c *compiler) allowed(q *gojq.Query) bool {
+func (c *compiler) allowed(ctx context.Context, q *gojq.Query) bool {
 	if !plain(q) {
 		return false
 	}
 	switch q.Op { //nolint:exhaustive // Reject every operator outside the allowlist, including future additions.
 	case gojq.OpEq, gojq.OpNe, gojq.OpGt, gojq.OpGe, gojq.OpLt, gojq.OpLe, gojq.OpAnd, gojq.OpOr:
-		return c.allowed(q.Left) && c.allowed(q.Right)
+		return c.allowed(ctx, q.Left) && c.allowed(ctx, q.Right)
 	case gojq.OpPipe:
-		return c.stringPredicate(q)
+		return c.stringPredicate(ctx, q)
 	case 0:
 		t := q.Term
 		if t == nil {
@@ -82,7 +83,7 @@ func (c *compiler) allowed(q *gojq.Query) bool {
 		case gojq.TermTypeIndex:
 			return staticField(t.Index)
 		case gojq.TermTypeQuery:
-			return c.allowed(t.Query)
+			return c.allowed(ctx, t.Query)
 		case gojq.TermTypeTrue, gojq.TermTypeFalse, gojq.TermTypeNull, gojq.TermTypeNumber:
 			return len(t.SuffixList) == 0
 		case gojq.TermTypeUnary:
@@ -122,7 +123,7 @@ func fieldName(index *gojq.Index) string {
 
 // Replace only a validated field | predicate pair. jq's native contains also
 // accepts arrays and objects, and indexing a non-object can raise an error.
-func (c *compiler) stringPredicate(q *gojq.Query) bool {
+func (c *compiler) stringPredicate(ctx context.Context, q *gojq.Query) bool {
 	left, right := q.Left.Term, q.Right.Term
 	if !plain(q.Left) || left == nil || left.Type != gojq.TermTypeIndex || !staticField(left.Index) ||
 		!plain(q.Right) || right == nil || right.Type != gojq.TermTypeFunc || len(right.SuffixList) != 0 {
@@ -136,7 +137,7 @@ func (c *compiler) stringPredicate(q *gojq.Query) bool {
 		}
 		path = append(path, fieldName(suffix.Index))
 	}
-	match := stringMatcher(right.Func)
+	match := stringMatcher(ctx, right.Func)
 	if match == nil {
 		return false
 	}
@@ -150,13 +151,33 @@ func (c *compiler) stringPredicate(q *gojq.Query) bool {
 			value = object[key]
 		}
 		text, ok := value.(string)
-		return ok && match(text)
+		if !ok {
+			return false
+		}
+		matched := match(text)
+		// Cancellation can look like end-of-input to a regexp anchored at $.
+		if ctx.Err() != nil {
+			return errEvaluation
+		}
+		return matched
 	}))
 	*q = gojq.Query{Term: &gojq.Term{Type: gojq.TermTypeFunc, Func: &gojq.Func{Name: name}}}
 	return true
 }
 
-func stringMatcher(f *gojq.Func) func(string) bool {
+type regexpReader struct {
+	ctx  context.Context
+	text *strings.Reader
+}
+
+func (r regexpReader) ReadRune() (rune, int, error) {
+	if r.ctx.Err() != nil {
+		return 0, 0, io.EOF
+	}
+	return r.text.ReadRune()
+}
+
+func stringMatcher(ctx context.Context, f *gojq.Func) func(string) bool {
 	if len(f.Args) < 1 || len(f.Args) > 2 || !literalString(f.Args[0]) {
 		return nil
 	}
@@ -176,7 +197,9 @@ func stringMatcher(f *gojq.Func) func(string) bool {
 		return func(s string) bool { return strings.HasSuffix(s, arg) }
 	case "test":
 		if re, err := regexp.Compile(arg); err == nil {
-			return re.MatchString
+			return func(s string) bool {
+				return re.MatchReader(regexpReader{ctx: ctx, text: strings.NewReader(s)})
+			}
 		}
 	}
 	return nil
@@ -209,7 +232,12 @@ func numbersWithinLimit(value any) bool {
 // Match accepts an unfiltered delivery without inspecting its body. Otherwise
 // only one boolean true admits the original request, never a transformed value.
 func Match(ctx context.Context, filter string, body []byte) (bool, error) {
-	code, err := compile(filter)
+	if filter == "" {
+		return true, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	code, err := compile(ctx, filter)
 	if err != nil {
 		return false, err
 	}
@@ -229,8 +257,6 @@ func Match(ctx context.Context, filter string, body []byte) (bool, error) {
 	if !numbersWithinLimit(input) {
 		return false, errEvaluation
 	}
-	ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-	defer cancel()
 	iter := code.RunWithContext(ctx, input)
 	value, ok := iter.Next()
 	if _, failed := value.(error); failed || ctx.Err() != nil {

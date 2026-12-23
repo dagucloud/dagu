@@ -55,6 +55,8 @@ func TestStringPredicates(t *testing.T) {
 		{command, `{"comment":"/DEPLOY staging"}`, true},
 		{command, `{"comment":"/deployment"}`, false},
 		{`.comment | test("^/deploy")`, `{"comment":"/DEPLOY"}`, false},
+		{`.comment | test("^发布 prod$"; "i")`, `{"comment":"发布 PROD"}`, true},
+		{`.comment | test("^发布 prod$"; "i")`, `{"comment":"发布 PROD!"}`, false},
 		{`.event["comment"] | startswith("发布")`, `{"event":{"comment":"发布服务"}}`, true},
 		{`.event.comment | startswith("发布")`, `{"event":{"comment":"请发布"}}`, false},
 		{`.["event"]."comment" | endswith("完成")`, `{"event":{"comment":"发布完成"}}`, true},
@@ -74,6 +76,35 @@ func TestStringPredicates(t *testing.T) {
 			require.NoError(t, err)
 			assert.False(t, got, "%s on %s", f, body)
 		}
+	}
+}
+
+// Cancel during the scan, without depending on machine speed or timers.
+type cancelDuringScan struct {
+	context.Context
+	cancel    context.CancelFunc
+	remaining int
+}
+
+func (c *cancelDuringScan) Err() error {
+	c.remaining--
+	if c.remaining == 0 {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func TestRegexpCancellation(t *testing.T) {
+	for _, pattern := range []string{`^a+$`, `a{50}b`} {
+		ctx, cancel := context.WithCancel(t.Context())
+		scan := &cancelDuringScan{Context: ctx, cancel: cancel, remaining: 32}
+		code, err := compile(scan, `.comment | test("`+pattern+`")`)
+		require.NoError(t, err)
+		// A truncated prefix would match ^a+$ even though the full text does not.
+		value, ok := code.RunWithContext(ctx, map[string]any{"comment": strings.Repeat("a", 128) + "!"}).Next()
+		cancel()
+		require.True(t, ok)
+		require.Equal(t, errEvaluation, value)
 	}
 }
 

@@ -55,8 +55,8 @@ func replayBucket(webhookID, deliveryID string) string {
 // trigger can use the same run ID but has no public delivery.
 func (s *PublicWebhookStore) Started(ctx context.Context, webhookID, deliveryID string) (bool, error) {
 	var expires map[string]int64
-	_, err := getRecord(ctx, s.col, replayBucket(webhookID, deliveryID), &expires)
-	if expires[deliveryID] > time.Now().UnixNano() {
+	_, bucketErr := getRecord(ctx, s.col, replayBucket(webhookID, deliveryID), &expires)
+	if bucketErr == nil && expires[deliveryID] > time.Now().UnixNano() {
 		return true, nil
 	}
 	// Older schedulers only recorded recent completions in the display log.
@@ -68,7 +68,8 @@ func (s *PublicWebhookStore) Started(ctx context.Context, webhookID, deliveryID 
 			}
 		}
 	}
-	return false, err
+	// A missing bucket is a miss; a failed read leaves admission undecided.
+	return false, bucketErr
 }
 
 // MarkStarted keeps the original delivery ID until the relay stops retrying.

@@ -411,8 +411,21 @@ func TestServiceDisconnectedEnqueue(t *testing.T) {
 	require.Len(t, h.runs.enqueued, 1)
 }
 
+type replayReadFailure struct {
+	persis.Collection
+	failNext atomic.Bool
+}
+
+func (c *replayReadFailure) Get(ctx context.Context, id string) (*persis.Record, error) {
+	if strings.HasPrefix(id, "started/") && c.failNext.Swap(false) {
+		return nil, persis.ErrCorrupt
+	}
+	return c.Collection.Get(ctx, id)
+}
+
 func TestServiceWebhookFilterRedelivery(t *testing.T) {
-	h := newHarness(t, 2)
+	col := &replayReadFailure{Collection: testutil.NewMemoryBackend().Collection("public_webhooks")}
+	h := newHarnessWithLog(t, 2, col)
 	dir := t.TempDir()
 	h.runs.repo = persis.NewDAGRepository(filedag.NewStore(dir, filedag.WithSkipExamples(true)), persis.DAGRepositoryOptions{})
 	path := filepath.Join(dir, "nightly.yaml")
@@ -437,7 +450,10 @@ func TestServiceWebhookFilterRedelivery(t *testing.T) {
 	h.runs.set(99, nil)
 	started()
 	h.runs.set(100, nil)
+	// The recent log can still confirm the enqueue during a bucket outage.
+	col.failNext.Store(true)
 	started()
+	require.False(t, col.failNext.Load())
 	for _, hook := range []*auth.Webhook{wh, other} {
 		_, err := h.webhooks.UpdateByDAGName(t.Context(), hook.DAGName, func(current *auth.Webhook) error {
 			current.JQFilter = "false"
@@ -465,6 +481,13 @@ func TestServiceWebhookFilterRedelivery(t *testing.T) {
 	ws = h.cloud.relay(t)
 	ws.next(t, "hooks")
 	require.NoError(t, os.WriteFile(path, []byte("name: renamed\nsteps:\n  - name: check\n    command: echo ok\n"), 0o600))
+	h.runs.set(0, nil)
+	col.failNext.Store(true)
+	ws.write(t, frame)
+	require.Equal(t, "retry", ws.next(t, "delivered")["outcome"])
+	unchanged, err := h.log.Log(t.Context(), wh.ID)
+	require.NoError(t, err)
+	require.Equal(t, log, unchanged)
 	started()
 	require.NoError(t, os.WriteFile(path, []byte("steps: ["), 0o600))
 	ws.write(t, deliveryFrame("invalid-yaml", hookOf(wh), nil, `{}`))
