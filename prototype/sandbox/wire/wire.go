@@ -60,6 +60,9 @@ type Open struct {
 	Tree    tree.Tree
 	Argv    []string
 	Env     []string
+	// Shell gives the command a terminal and copies no files.
+	Shell      bool
+	Rows, Cols uint16
 }
 
 // Want lists what the guest needs from the host's working directory.
@@ -77,5 +80,9 @@ type Out struct {
 	Copied [2]time.Duration
 }
 
-// Kept tells the guest which changes the host has now.
-type Kept struct{ Paths []string }
+// Kept tells the guest which changes the host has now. In a shell it carries
+// what the person types instead.
+type Kept struct {
+	Paths []string
+	Input []byte
+}

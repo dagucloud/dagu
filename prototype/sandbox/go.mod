@@ -4,11 +4,13 @@ go 1.27.5
 
 require (
 	github.com/Microsoft/hcsshim v0.13.0
+	github.com/creack/pty v1.1.24
 	github.com/google/go-containerregistry v0.20.7
 	github.com/mdlayher/vsock v1.4.0
 	github.com/vishvananda/netlink v1.3.1
 	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0
+	golang.org/x/term v0.49.0
 	gvisor.dev/gvisor v0.0.0-20261222125148-6e9964ffb9c5
 )
 

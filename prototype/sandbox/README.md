@@ -1,7 +1,7 @@
 # Prototype of RFC 039
 
 This code answers the open questions of
-[RFC 039](../../rfcs/039-sandboxed-dag-runs.md). It is not for main, and no
+[RFC 039](https://github.com/dagucloud/dagu/blob/main/rfcs/039-sandboxed-steps.md). It is not for main, and no
 part of it was reviewed for security.
 
 | Part | What it does |
@@ -11,7 +11,10 @@ part of it was reviewed for security.
 | `cmd/supervisor` | The only thing that the guest can talk to: job, files, network list |
 | `cmd/jail` | Starts Firecracker without root |
 | `vmm-macos` | Starts a VM with the Virtualization framework |
-| `run-macos.sh`, `run-linux.sh` | Run one command in a VM |
+| `run-macos.sh`, `run-linux.sh` | Run one command in a new VM |
+| `cmd/box` | Runs steps in named VMs that stay, and opens a shell in one |
+| `tree` | Compares and copies a working directory |
+| `box-test.sh` | Checks of named VMs and file copies |
 
 ## Results
 
@@ -25,9 +28,20 @@ Measured on an M4 Pro with macOS 27.2, and on GitHub's Ubuntu runners.
 | Agent with a model gateway | On the Mac, `codex` in the VM fixed a small project with a local `gpt-oss:20b`. The supervisor added the key, which the guest never held. The guest reached only the npm registry and the gateway. |
 | Dagu in a container | Works in Dagu's image with `--device /dev/kvm` and a user in the group of that device, even with no capability and `no-new-privileges`. |
 | Virtual network | The default `fetch` of Node.js reaches a listed host with no proxy setting. Another port, an unlisted host, an IP address, the metadata address, and a listed name that resolves to loopback are refused. A 165 MB download takes as long as on the host. |
+| Copying a working directory | With TypeScript's repository (70,000 files, 285 MB), the first copy takes 9 to 12 s. After that a step costs 0.4 to 0.9 s when nothing or one file changed. |
+| Many steps in one VM | Steps of different folders and of the same folder run at once. A tool that one installed is there after the VM stopped, and after its process was killed. |
+| Sign-in in a VM | `codex login --device-auth` and `claude auth login` reach the point where a person must act. Nobody signed in. |
 | Start | The guest is ready after about 0.2 s on both systems. |
 
 ## Findings
+
+- Comparing only the two sides loses work: a second step in the same folder
+  would undo what the first has not sent back yet. The guest keeps what both
+  sides last agreed on, and compares three states.
+- A file counts as the same when size, time, and mode are. A program that
+  changes a file and restores all three is not noticed.
+- After an upgrade, a VM that still runs has the old init. It must stop before
+  the new version can use it.
 
 - The kernel of Firecracker's own CI has no TUN device. The prototype uses the
   one of Kata Containers, which has all that is needed on both systems.

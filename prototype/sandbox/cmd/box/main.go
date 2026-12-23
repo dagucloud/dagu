@@ -1,6 +1,7 @@
 // Command box runs steps in named VMs that stay between runs.
 //
 //	box run -name dev -image <disk> -dir <folder> [options] -- <command>
+//	box shell <name> <image disk> [command]
 //	box ls
 //	box rm <name>
 //
@@ -43,6 +44,10 @@ func main() {
 			fail(err)
 		}
 		os.Exit(code)
+	case "shell":
+		if err := shell(home, os.Args[2:]); err != nil {
+			fail(err)
+		}
 	case "serve":
 		if err := serve(os.Args[2:]); err != nil {
 			fail(err)

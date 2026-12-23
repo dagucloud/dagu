@@ -7,6 +7,7 @@ import (
 	"encoding/gob"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/creack/pty"
 	"github.com/mdlayher/vsock"
 
 	"github.com/dagucloud/dagu/v2/prototype/sandbox/tree"
@@ -63,6 +65,13 @@ func serveSessions() error {
 			}
 			next <- struct{}{}
 			out := wire.Out{Exited: true}
+			if open.Shell {
+				if err := s.shell(open); err != nil {
+					out.Err = err.Error()
+				}
+				_ = s.send(out)
+				return
+			}
 			if err := s.step(open, folders.get(open.Dir)); err != nil {
 				out.Err = err.Error()
 				_ = s.send(out)
@@ -145,11 +154,7 @@ func (s *session) step(open wire.Open, d *folder) error {
 	copied[0] = time.Since(start)
 	defer func() { d.mu.Lock(); d.active--; d.mu.Unlock() }()
 
-	for _, kv := range open.Env {
-		if name, value, _ := strings.Cut(kv, "="); name == "PATH" && os.Getenv("PATH") != value {
-			_ = os.Setenv(name, value)
-		}
-	}
+	usePath(open.Env)
 	cmd := exec.Command(open.Argv[0], open.Argv[1:]...)
 	cmd.Dir, cmd.Env = open.Dir, open.Env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -182,6 +187,30 @@ func (s *session) step(open wire.Open, d *folder) error {
 	if err := s.copyOut(open, d, kept, code, copied, start); err != nil {
 		return fmt.Errorf("copy out: %w", err)
 	}
+	return nil
+}
+
+func (s *session) shell(open wire.Open) error {
+	usePath(open.Env)
+	cmd := exec.Command(open.Argv[0], open.Argv[1:]...)
+	cmd.Dir, cmd.Env = open.Dir, open.Env
+	tty, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: open.Rows, Cols: open.Cols})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tty.Close() }()
+	go func() {
+		for {
+			var k wire.Kept
+			if err := s.dec.Decode(&k); err != nil {
+				_ = cmd.Process.Kill()
+				return
+			}
+			_, _ = tty.Write(k.Input)
+		}
+	}()
+	_, _ = io.Copy(stepLog{s}, tty)
+	_ = cmd.Wait()
 	return nil
 }
 
@@ -312,4 +341,13 @@ func (s *session) copyOut(open wire.Open, d *folder, kept <-chan wire.Kept, code
 		}
 	}
 	return d.save()
+}
+
+// usePath makes the step's PATH the one that finds its command.
+func usePath(env []string) {
+	for _, kv := range env {
+		if name, value, _ := strings.Cut(kv, "="); name == "PATH" && os.Getenv("PATH") != value {
+			_ = os.Setenv(name, value)
+		}
+	}
 }
