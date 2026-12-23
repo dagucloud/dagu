@@ -578,9 +578,10 @@ issuer, with the discovery document `<issuer>/.well-known/openid-configuration`.
   - when [`GET /identity`](#identity-api) finds keys that were not sent yet
 - None of these creates the first key, or sends anything before there is one.
 - A run with an identity sends the published keys before its first step, when
-  Dagu Cloud lacks them. It creates the first key when there is none. After five
-  seconds, or a failure, the run goes on and logs a warning. For a run on a
-  worker, the coordinator sends the keys and logs the warning.
+  Dagu Cloud lacks them. It creates the first key when there is none. It tries
+  once: after five seconds, or a failure, the run goes on and logs a warning,
+  and the next run tries again. For a run on a worker, the coordinator sends the
+  keys and logs the warning.
 - A [test of an identity](#testing-an-identity) does the same before it mints.
   When the server runs the test, it then repeats a failed request, as below.
   `dagu identity test` runs in its own process and tries once. The next test
@@ -589,8 +590,8 @@ issuer, with the discovery document `<issuer>/.well-known/openid-configuration`.
   except for Google Cloud and Vault, whose setup holds the keys.
 - The request holds the license ID, the server ID, and the public keys, and is
   authenticated by the license's credentials. It never holds a private key.
-- The server repeats a failed request, with waits that grow to five minutes,
-  until Dagu Cloud accepts it. Minting never waits for it.
+- The server repeats a failed request of its own, with waits that grow to five
+  minutes, until Dagu Cloud accepts it. Minting never waits for it.
 - A refusal for the license, the server ID, or the keys is not repeated, nor
   is a request while the server is not connected. The server logs an error,
   and sends the keys again when it starts, and when they or the license
