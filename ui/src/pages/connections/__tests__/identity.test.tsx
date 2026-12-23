@@ -589,9 +589,15 @@ describe('identity connection page', () => {
       screen.getByRole('checkbox', { name: /auth method exists/ })
     );
     expect(await screen.findByText(/^This form holds no keys/)).toBeVisible();
-    // The script replaces the keys of the mount.
     await user.click(screen.getByRole('tab', { name: 'CLI' }));
-    expect(screen.getByText(/apply a new one from this/)).toBeVisible();
+    expect(screen.getByText(/check above that the provider/)).toBeVisible();
+    // The script for a new mount stops at the one that it made.
+    await user.click(
+      screen.getByRole('checkbox', { name: /auth method exists/ })
+    );
+    expect(
+      await screen.findByText(/check above that the provider/)
+    ).toBeVisible();
   });
 
   it.each([

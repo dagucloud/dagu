@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -37,6 +36,10 @@ var inlineSubjectNote = api.IdentitySetupNote{
 // gets no setup that holds it.
 var errNoIdentityKey = errors.New("this server has no signing key yet, and the setup for this provider must hold it. " +
 	"Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup")
+
+// errCannotSign stands for the reason of a server that cannot sign tokens, for
+// a caller who may not read it.
+var errCannotSign = errors.New("the server cannot sign identity tokens, so it has no setup to show. An admin finds the reason in the server's log")
 
 // GetIdentitySetup returns what the provider of an identity must trust, and
 // the documents that make it do so.
@@ -106,12 +109,16 @@ func (a *API) identityOwnerOf(ctx context.Context, rawWorkspace, dagFile *string
 	if err := ir.ValidateDAGName(*dagFile); err != nil {
 		return identityOwner{}, badConnectionRequest(err.Error())
 	}
-	dag, err := a.getDAGForSettings(ctx, *dagFile)
+	name, err := a.listedDAGName(ctx, *dagFile)
+	if err != nil {
+		return identityOwner{}, err
+	}
+	dag, err := a.getDAGForSettings(ctx, name)
 	if err != nil {
 		return identityOwner{}, err
 	}
 	owner.dag = identity.DAGFile{
-		Path:       listedPath(dag.SourceFile),
+		Path:       dag.SourceFile,
 		Name:       dag.Name,
 		DAGsDir:    a.config.Paths.DAGsDir,
 		LibraryDir: a.config.Paths.AltDAGsDir,
@@ -142,26 +149,29 @@ func (a *API) identityOwnerOf(ctx context.Context, rawWorkspace, dagFile *string
 	return owner, nil
 }
 
-// listedPath returns path with its file name as the directory lists it. A file
-// system that ignores case also finds a file by other spellings, which are not
-// in the sub of the runs that a schedule starts.
-func listedPath(path string) string {
-	if !fileutil.IsCaseInsensitiveFS(path) {
-		return path
+// listedDAGName returns name, or the file name that the directory of its DAG
+// lists when the two differ. A file system that ignores case also finds a DAG by
+// other spellings, which are not in the sub of the runs that a schedule starts.
+func (a *API) listedDAGName(ctx context.Context, name string) (string, error) {
+	path, err := a.dagRepository.Locate(ctx, name)
+	if err != nil || path == "" || !fileutil.IsCaseInsensitiveFS(path) {
+		// Loading the DAG says why there is none.
+		return name, nil
 	}
-	dir, name := filepath.Split(path)
-	// What cannot be listed keeps its spelling.
-	entries, _ := os.ReadDir(dir)
-	listed := name
+	entries, err := fileutil.ReadDir(filepath.Dir(path))
+	if err != nil {
+		return "", fmt.Errorf("list the directory of the DAG %s: %w", name, err)
+	}
+	found, listed := filepath.Base(path), name
 	for _, entry := range entries {
-		if entry.Name() == name {
-			return path
+		if entry.Name() == found {
+			return name, nil
 		}
-		if strings.EqualFold(entry.Name(), name) {
+		if strings.EqualFold(entry.Name(), found) {
 			listed = entry.Name()
 		}
 	}
-	return filepath.Join(dir, listed)
+	return listed, nil
 }
 
 // identityNamespace returns the namespace that the subject of a DAG names
@@ -228,7 +238,7 @@ func (a *API) setUpIdentity(ctx context.Context, target ir.IdentityTarget, owner
 		resp.Notes = append(resp.Notes, inlineSubjectNote)
 	}
 	if status.Err != nil {
-		return status.Err
+		return a.cannotSign(ctx, status.Err)
 	}
 	var jwks []byte
 	if setup.HoldsKeys(target.Provider) {
@@ -267,11 +277,22 @@ func (a *API) setUpIdentity(ctx context.Context, target ir.IdentityTarget, owner
 	return nil
 }
 
-// createIdentityKey creates the server's first key after the checks of a new
-// connection of workspace. It fails with errNoIdentityKey for a caller who may
-// not create one.
+// cannotSign logs cause, why the server cannot sign a token, and returns it for
+// an admin. It can name files of the server, so another caller gets
+// errCannotSign, as does everyone while an external policy, which knows no
+// admin, decides.
+func (a *API) cannotSign(ctx context.Context, cause error) error {
+	logger.Warn(ctx, "The setup of an identity cannot be made: the server cannot sign tokens", tag.Error(cause))
+	if _, external := a.externalSubject(ctx); external || a.requireAdmin(ctx) != nil {
+		return errCannotSign
+	}
+	return cause
+}
+
+// createIdentityKey creates the server's first key for a caller who may create
+// connections of workspace, and fails with errNoIdentityKey for another one.
 func (a *API) createIdentityKey(ctx context.Context, workspace *string) (identity.KeySet, error) {
-	ws, err := a.connectionOwner(ctx, workspace, auth.Role.CanManageAudit)
+	_, err := a.connectionOwner(ctx, workspace, auth.Role.CanManageAudit)
 	if err == nil {
 		err = a.requireExternalConnectionsWrite(ctx)
 	}
@@ -283,10 +304,11 @@ func (a *API) createIdentityKey(ctx context.Context, workspace *string) (identit
 	case err != nil:
 		return nil, err
 	}
-	if err := a.requireWorkspaceExists(ctx, ws); err != nil {
-		return nil, err
+	keys, err := a.identity.EnsureKeys(ctx)
+	if err != nil {
+		return nil, a.cannotSign(ctx, err)
 	}
-	return a.identity.EnsureKeys(ctx)
+	return keys, nil
 }
 
 // setIdentityClaims sets in resp what the tokens for conn, an identity

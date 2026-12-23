@@ -11293,7 +11293,7 @@ export interface components {
             issuerPinned: boolean;
             /** @description The sub of the tokens. Absent when the DAG or its namespace gets no token */
             subject?: string;
-            /** @description Why there is no document, such as no issuer, no key yet, or a sub that is too long for Google Cloud */
+            /** @description Why there is no document, such as no issuer, no key yet, or a sub that is too long for Google Cloud. Why the server cannot sign tokens shows to an admin alone. Others read that the server's log has it */
             error?: string;
             errorCode?: components["schemas"]["IdentitySetupErrorCode"];
             /** @description A Terraform configuration */
@@ -11307,13 +11307,13 @@ export interface components {
             notes: components["schemas"]["IdentitySetupNote"][];
         };
         /**
-         * @description Which error it is, for the errors that have a code. no_key: the server has no signing key yet, and the caller may not create it
+         * @description Which error it is, for the errors that have a code. no_key: the server has no signing key yet, and the caller may not create it. Later versions may add values, so a client shows the text in error for a value that it does not know
          * @enum {string}
          */
         IdentitySetupErrorCode: IdentitySetupErrorCode;
         IdentitySetupNote: {
             /**
-             * @description inline_subject: the sub holds only the name of the DAG, so a run of an inline spec of that name in the namespace gets the same one
+             * @description inline_subject: the sub holds only the name of the DAG, so a run of an inline spec of that name in the namespace gets the same one. Later versions may add values, so a client shows message for a value that it does not know
              * @enum {string}
              */
             code: IdentitySetupNoteCode;
@@ -29864,7 +29864,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description No such connection, DAG, or workspace. While workload identity is off, the body is that of a path that does not exist */
+            /** @description No such connection or DAG. While workload identity is off, the body is that of a path that does not exist */
             404: {
                 headers: {
                     [name: string]: unknown;
