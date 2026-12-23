@@ -349,6 +349,19 @@ holidays:
 		assert.Equal(t, []string{"a calendar file must be a mapping with keys such as weekdays and holidays"}, messages)
 	})
 
+	t.Run("a leading byte order mark", func(t *testing.T) {
+		t.Parallel()
+
+		cal, messages := check("draft", "\ufeffdescription: Ops\nholidays: [2027-01-01]\n")
+		assert.Empty(t, messages)
+		require.NotNil(t, cal)
+		assert.Equal(t, "Ops", cal.Description)
+		assert.False(t, cal.IsBusinessDay(civil(2027, 1, 1)))
+
+		_, messages = check("draft", "\ufeffthrough: someday\n")
+		assert.Equal(t, []string{`[1:10] field 'through': invalid date "someday": use YYYY-MM-DD`}, messages)
+	})
+
 	t.Run("the template is a valid calendar", func(t *testing.T) {
 		t.Parallel()
 

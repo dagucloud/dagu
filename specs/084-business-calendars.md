@@ -25,7 +25,8 @@ A calendar is a YAML file named `<name>.yaml` in `paths.calendars_dir`
 (environment variable `DAGU_CALENDARS_DIR`). It defaults to
 `$DAGU_HOME/calendars` when `DAGU_HOME` is set, and to
 `~/.config/dagu/calendars` otherwise.
-A name uses letters, digits, `-`, and `_`.
+A name uses letters, digits, `-`, and `_`. A UTF-8 byte order mark at the start
+of the file is ignored.
 
 ```yaml
 description: Japanese bank business days
