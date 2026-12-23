@@ -203,9 +203,9 @@ A name is not followed: a step that keeps `action: deploy` keeps its
 
 #### Workers
 
-A DAG that names an identity, inline or by connection, has the connection
-consumer `identity`. It is dispatched only to a worker that reports that
-consumer, as [Spec 107](107-connections.md#workers) states.
+A DAG that [uses](#runs) an identity, inline or by connection, has the
+connection consumer `identity`. It is dispatched only to a worker that reports
+that consumer, as [Spec 107](107-connections.md#workers) states.
 
 #### Errors
 
@@ -346,8 +346,8 @@ The subject follows the identity's scope. Each form is a prefix of the next:
 #### Runs
 
 The server mints the tokens of a run. A step gets a token only of an identity
-that [is its own](#which-steps-get-it), and a secret only of one that the DAG
-names for its secrets.
+that [is its own](#which-steps-get-it), and a secret only of one that a
+[secret uses](#secrets).
 
 The DAG's file, name, and labels are those that the run recorded when it was
 admitted:
@@ -378,6 +378,12 @@ its error names the connection, the setting, or the limit, when:
 - the server has a key set that cannot be read
 - the DAG or its namespace gets no token for a character in it
 - the subject for a `gcp` identity is over 127 bytes
+
+A DAG uses an identity that a step, a handler, or a secret of it gets,
+inherited ones included, and a run whose DAG uses none of those that it names
+starts as any other. A [secret](#secrets) that can have an identity and names
+none counts as a user of each connection of the DAG, since only the record of
+a connection tells its provider.
 
 This check mints no token and pins no issuer. After it, the run
 [sends the keys to Dagu Cloud](#dagu-cloud) when that is its issuer.
@@ -421,15 +427,15 @@ its records show that:
 - the run has no final status
 - for a step, the step gets the identity, it has not ended, and the request
   has its retry count
-- for a secret, the DAG names the identity for its secrets
+- for a secret, a secret of the DAG [uses](#runs) the identity
 
 The check of a [run](#runs) before its first secret and step holds on a worker
-too: the worker asks the coordinator about each identity that the DAG names.
+too: the worker asks the coordinator about each identity that the DAG uses.
 The answer holds the settings and no token, and needs no report of the run.
 
 - With the switch off on the coordinator, it refuses each request.
 - **Upgrade every worker, and turn the switch on there, before any DAG names an
-  identity.** A run whose DAG, or a DAG in the same file, names one goes only
+  identity.** A run whose DAG, or a DAG in the same file, uses one goes only
   to a worker that reports the consumer `identity`. A child DAG of another file
   does not count, so a worker without the feature or with the switch off can be
   given the parent and run such a child in its own process. That worker ignores
@@ -467,7 +473,7 @@ of the run that the worker was given, and finds each DAG itself:
 
 A dispatch names the DAG's file and its definition, and a worker can dispatch
 too: a child run of its run goes through its coordinator. So for a DAG that
-names an identity, the coordinator records what its own records show:
+uses an identity, the coordinator records what its own records show:
 
 - The run gets the file and the workspace of the DAG that the coordinator
   recorded for the run before, with the same definition, or that its
@@ -483,7 +489,7 @@ names an identity, the coordinator records what its own records show:
   it holds the definition, and the workspace of the definition. A file that
   was edited since the dispatch gives the run no token while namespaces are
   off. A spec without a file is `inline` in its own workspace.
-- `root_dag` of a root run whose DAG names no identity is `inline` once the
+- `root_dag` of a root run whose DAG uses no identity is `inline` once the
   DAG's file no longer holds the definition that the run recorded.
 
 ##### Trust in Workers
@@ -499,13 +505,13 @@ What a worker can reach depends on how it joined:
   its port in the same way.
 - **With a [worker certificate](108-peer-transport.md#worker-certificate), a
   worker gets tokens only for the runs that it holds**, and for the child runs
-  that those call. It starts a run of a DAG that names an identity only as
+  that those call. It starts a run of a DAG that uses an identity only as
   a child run, and only when the [calls](#calls-on-workers) that lead to it
   begin at a run that it holds, with the base config that the coordinator
   holds, and under the name that its step or its file gives. Any other start of
   such a DAG is refused before it runs, and the error gives the reason. When an
   expression gives the name, it says to write the name in the step, or to run
-  the parent on the server's host. A worker can still start any DAG that names
+  the parent on the server's host. A worker can still start any DAG that uses
   no identity, but unless calls lead to that DAG in the same way, no child run
   of it gets a token.
 - **A certificate does not limit which waiting runs a worker can claim.** It

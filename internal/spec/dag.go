@@ -1455,6 +1455,14 @@ func (s *dagBuildState) buildHandlersAndSteps(defs *defaults) {
 	}
 }
 
+// resolveIdentities settles which steps get the identity of the DAG.
+// collectConnections needs that, as it declares only the identities in use.
+func (s *dagBuildState) resolveIdentities() {
+	if !s.ctx.opts.Has(buildFlagOnlyMetadata) {
+		s.errs = append(s.errs, resolveStepIdentities(s.result)...)
+	}
+}
+
 func (s *dagBuildState) validateResult() {
 	if !s.ctx.opts.Has(buildFlagOnlyMetadata) {
 		// Base handlers can be removed or replaced when composing a concrete
@@ -1487,7 +1495,6 @@ func (s *dagBuildState) validateResult() {
 		s.errs = append(s.errs, validateNodeRequired(s.result)...)
 		s.errs = append(s.errs, validateNodeCommandSteps(s.result)...)
 		s.errs = append(s.errs, validateStepTrust(s.result, s.spec.Env)...)
-		s.errs = append(s.errs, resolveStepIdentities(s.result)...)
 		// A DAG can still replace the identity or the settings of its base
 		// config.
 		if !s.ctx.opts.Has(buildFlagBaseDefinition) {
@@ -1564,6 +1571,7 @@ func (d *dag) build(ctx buildContext) (*ir.DAG, error) {
 	state.markEnvEvaluated()
 	state.buildActionGraph()
 	state.collectCredentialRefs()
+	state.resolveIdentities()
 	state.collectConnections()
 	state.collectWarnings()
 	state.validateResult()

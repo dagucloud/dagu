@@ -20,11 +20,11 @@ func identitySourceOf(opts Options) identity.Source {
 	return opts.IdentitySource
 }
 
-// chooseAttemptID gives a run whose DAG names an identity its attempt ID
+// chooseAttemptID gives a run whose DAG uses an identity its attempt ID
 // before the attempt exists, since its tokens name the attempt and a secret
 // may need one before. Every other run gets the ID with its attempt.
 func (a *Agent) chooseAttemptID() error {
-	if a.attemptID != "" || a.identitySource == nil || !a.dag.NamesIdentity() {
+	if a.attemptID != "" || a.identitySource == nil || !a.dag.UsesIdentity() {
 		return nil
 	}
 	id, err := dagrun.NewAttemptID()
@@ -35,11 +35,11 @@ func (a *Agent) chooseAttemptID() error {
 	return nil
 }
 
-// admitIdentities checks the identities that the DAG names, before a secret
-// or a step uses one.
+// admitIdentities checks the identities that the DAG uses, before a secret or
+// a step needs one.
 func (a *Agent) admitIdentities(ctx context.Context) error {
 	admission, ok := a.identitySource.(identity.Admission)
-	if !ok || !a.dag.NamesIdentity() {
+	if !ok || !a.dag.UsesIdentity() {
 		return nil
 	}
 	return admission.Admit(ctx, a.attemptID)

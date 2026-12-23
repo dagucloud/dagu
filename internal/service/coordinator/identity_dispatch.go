@@ -50,7 +50,7 @@ var (
 
 // recordOrigin sets the files and the identity workspace that the record of the
 // run of task holds for dag, its definition. latest is the latest attempt of a
-// root run, or nil without one. Those of a DAG that names an identity are what
+// root run, or nil without one. Those of a DAG that uses an identity are what
 // the coordinator's own records hold: that of an earlier attempt of the run, or
 // for a child run that of its call. Only a root run without a record, which the
 // server starts, takes them from the task, and the file must hold the
@@ -91,7 +91,7 @@ func (h *Handler) recordOrigin(ctx context.Context, task *coordinatorv1.Task, da
 		}
 	}
 	// A run keeps its definition when it is retried after an edit. A record
-	// made while workload identity was off names no identity, and its file was
+	// made while workload identity was off has no identity, and its file was
 	// not checked.
 	known, err := recordedDAG(ctx, latest, task)
 	if err != nil {
@@ -174,7 +174,7 @@ func (h *Handler) calledByTask(ctx context.Context, task *coordinatorv1.Task) (*
 	last := path.Calls[len(path.Calls)-1]
 	fits := func(known *ir.DAG) bool {
 		// The file of a record made while workload identity was off was not
-		// checked, and its DAGs name no identity.
+		// checked, and its DAGs have no identity.
 		return holdsIdentity(known) && runsDefinition(known, last, []byte(task.Definition))
 	}
 	if h.callerCertificate(ctx) == nil {
@@ -238,7 +238,7 @@ func taskCallPath(task *coordinatorv1.Task) ir.CallPath {
 }
 
 // startDispatch returns DAGRunLease.Starter of the run that task starts, whose
-// attempt is prepared. It refuses a run of a DAG that names an identity when
+// attempt is prepared. It refuses a run of a DAG that uses an identity when
 // the caller has a worker certificate and the records do not show that a run of
 // that worker calls the DAG. For any other DAG it only notes the caller, which
 // reads nothing. Whoever holds the peer token acts as the server.
@@ -471,11 +471,11 @@ func inDAGDirectory(signer *identity.Signer, name, file string) bool {
 	return identity.DAGFile{Path: file, Name: name, DAGsDir: signer.DAGsDir, LibraryDir: signer.LibraryDir}.Ref().Source != identity.DAGSourceInline
 }
 
-// holdsIdentity reports whether dag, or a DAG defined in its file, names an
+// holdsIdentity reports whether dag, or a DAG defined in its file, uses an
 // identity.
 func holdsIdentity(dag *ir.DAG) bool {
 	found := false
-	eachLocalDAG(dag, func(current *ir.DAG) { found = found || current.NamesIdentity() })
+	eachLocalDAG(dag, func(current *ir.DAG) { found = found || current.UsesIdentity() })
 	return found
 }
 

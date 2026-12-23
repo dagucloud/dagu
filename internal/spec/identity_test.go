@@ -606,16 +606,16 @@ func TestIdentityOptOut(t *testing.T) {
 	}
 }
 
-// A run declares each connection that an identity names, and needs a worker
-// that serves identities whether it names a connection or a target.
+// A run declares each connection that it uses as an identity, and needs a
+// worker that serves identities whether it uses a connection or a target.
 func TestIdentityConnections(t *testing.T) {
 	t.Parallel()
 
 	dag := loadIdentityDAG(t, "identity: [dag-aws, {oidc: a}]\nsteps:\n  - id: load\n    identity: [step-gcp, dag-aws]\n    run: ls\n"+
 		"handler_on:\n  exit:\n    identity: exit-vault\n    run: ls\n")
 	assert.Equal(t, []ir.ConnectionRef{
-		{Name: "dag-aws", Consumers: []string{connection.ConsumerIdentity}},
 		{Name: "step-gcp", Consumers: []string{connection.ConsumerIdentity}},
+		{Name: "dag-aws", Consumers: []string{connection.ConsumerIdentity}},
 		{Name: "exit-vault", Consumers: []string{connection.ConsumerIdentity}},
 	}, dag.Connections)
 
@@ -626,7 +626,9 @@ func TestIdentityConnections(t *testing.T) {
 	} {
 		assert.Contains(t, spec.ConnectionConsumers(loadIdentityDAG(t, yaml)), connection.ConsumerIdentity, yaml)
 	}
-	assert.Empty(t, spec.ConnectionConsumers(loadIdentityDAG(t, "steps:\n  - identity: false\n    run: ls\n")))
+	unused := loadIdentityDAG(t, "identity: [dag-aws, {oidc: a}]\nsteps:\n  - identity: false\n    run: ls\n")
+	assert.Empty(t, spec.ConnectionConsumers(unused))
+	assert.Empty(t, unused.Connections)
 }
 
 // While workload identity is off, the key reads as one that does not exist.
@@ -685,7 +687,7 @@ func TestSecretIdentityOff(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []secretref.Ref{{Name: "DB", Provider: "env", Key: "db", Options: map[string]string{"identity": "Any_Text"}}}, dag.Secrets)
 	assert.Empty(t, dag.Connections)
-	assert.False(t, dag.NamesIdentity())
+	assert.False(t, dag.UsesIdentity())
 }
 
 func TestIdentityOff(t *testing.T) {
