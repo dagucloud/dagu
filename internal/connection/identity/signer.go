@@ -38,9 +38,9 @@ type Signer struct {
 	Connection func(ctx context.Context, key connection.Key) (*connection.Connection, error)
 	// ReadDAG returns the DAG that a root run recorded.
 	ReadDAG func(ctx context.Context, run ir.DAGRunRef) (*ir.DAG, error)
-	// UploadKeys, when set, sends the server's public keys to Dagu Cloud when
-	// the tokens will name the issuer there. It returns within a few seconds
-	// and logs a failure itself, since a run goes on without the upload.
+	// UploadKeys, when set, sends the server's public keys to Dagu Cloud. It
+	// returns within a few seconds and logs a failure itself, since a run goes
+	// on without the upload.
 	UploadKeys func(ctx context.Context)
 }
 
@@ -66,8 +66,8 @@ type Admission interface {
 	// Admit makes attemptID the attempt that uses the tokens, and fails when
 	// the run cannot get a token of an identity that its DAG names. The
 	// error names the connection, the setting, or the limit. Admit mints no
-	// token and pins no issuer. Once the run is admitted, it sends the
-	// server's public keys where the verifiers of its tokens fetch them.
+	// token. Once the run is admitted, it sends the server's public keys to
+	// Dagu Cloud, where the verifiers of its tokens fetch them.
 	Admit(ctx context.Context, attemptID string) error
 }
 
@@ -80,7 +80,7 @@ func (s *Signer) Source(run Run) Source {
 // Check returns the settings of the identity that req names, with every default
 // filled in, and fails as a token for req would: with ErrNotNamed, or with an
 // error that names the connection, the setting, or the limit. It mints no token
-// and pins no issuer, and needs no attempt.
+// and needs no attempt.
 func (s *Signer) Check(ctx context.Context, run Run, req TokenRequest) (ir.IdentityTarget, error) {
 	identity, err := requested(run.DAG, req)
 	if err != nil {
@@ -316,10 +316,10 @@ func (s *Signer) target(ctx context.Context, namespaceName string, identity ir.I
 	return conn.Identity.WithDefaults(), nil
 }
 
-// checkReady fails when no issuer can be in a token, or when the server has a
-// key set that cannot sign one. It creates neither.
+// checkReady fails when the server has no issuer, or a key set that cannot sign
+// a token. It creates no key set.
 func (m *Minter) checkReady(ctx context.Context) error {
-	if _, err := m.Issuer(ctx); err != nil {
+	if _, err := m.server.Issuer(ctx); err != nil {
 		return err
 	}
 	keys, err := m.store.Keys(ctx)

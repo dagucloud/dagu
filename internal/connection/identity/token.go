@@ -131,17 +131,6 @@ type claims struct {
 	Identity  string `json:"identity"`
 }
 
-// supportedClaims returns the name of each claim of a token, for the
-// discovery document.
-func supportedClaims() []string {
-	return []string{
-		"iss", "sub", "aud", "iat", "nbf", "exp", "jti",
-		"server_id", "namespace", "dag", "dag_source",
-		"run_id", "attempt_id", "root_dag", "root_run_id",
-		"step", "step_retry", "identity",
-	}
-}
-
 // Minter signs a server's tokens. It makes no network call and is safe for
 // concurrent use.
 type Minter struct {
@@ -149,31 +138,18 @@ type Minter struct {
 	server Server
 }
 
-// NewMinter returns the minter of server, whose key set and pinned issuer are
-// in store.
+// NewMinter returns the minter of server, whose key set is in store.
 func NewMinter(store KeyStore, server Server) *Minter {
 	return &Minter{store: store, server: server}
 }
 
-// Issuer returns the issuer that the next token names, and pins nothing. It
-// fails as Mint would for the issuer: with ErrNoIssuer, with
-// ErrIssuerMismatch, or with another error when the pin or the license cannot
-// be read.
-func (m *Minter) Issuer(ctx context.Context) (string, error) {
-	pinned, err := m.store.Issuer(ctx)
-	if err != nil {
-		return "", err
-	}
-	return m.server.ChooseIssuer(ctx, pinned)
-}
-
 // Mint returns a new token, good for 15 minutes. The first token of a server
-// creates its key set and pins its issuer. Mint reads the key set and the pin
-// each time, so a change by another process counts at once.
+// creates its key set. Mint reads the key set each time, so a change by another
+// process counts at once.
 //
 // Mint fails when a character of the DAG or the namespace is not allowed in a
-// subject, whatever the scope, when the key set cannot be read, and as Issuer
-// does. None of these failures pins an issuer, and no error holds a token.
+// subject, whatever the scope, when the key set cannot be read, and as
+// Server.Issuer does. No error holds a token.
 func (m *Minter) Mint(ctx context.Context, req MintRequest) (*Token, error) {
 	target := req.Target.WithDefaults()
 	if target.Audience == "" {
@@ -189,11 +165,7 @@ func (m *Minter) Mint(ctx context.Context, req MintRequest) (*Token, error) {
 		return nil, err
 	}
 
-	pinned, err := m.store.Issuer(ctx)
-	if err != nil {
-		return nil, err
-	}
-	issuer, err := m.server.ChooseIssuer(ctx, pinned)
+	issuer, err := m.server.Issuer(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -204,11 +176,6 @@ func (m *Minter) Mint(ctx context.Context, req MintRequest) (*Token, error) {
 	key, err := keys.current()
 	if err != nil {
 		return nil, err
-	}
-	if pinned == "" {
-		if issuer, err = m.pin(ctx, issuer); err != nil {
-			return nil, err
-		}
 	}
 
 	id, err := uuid.NewV7()
@@ -251,16 +218,6 @@ func (m *Minter) Mint(ctx context.Context, req MintRequest) (*Token, error) {
 		Audience: target.Audience,
 		Target:   target,
 	}, nil
-}
-
-// pin pins issuer and returns the issuer in effect, which is another one when
-// another process pinned its choice first.
-func (m *Minter) pin(ctx context.Context, issuer string) (string, error) {
-	pinned, err := m.store.PinIssuer(ctx, issuer)
-	if err != nil {
-		return "", err
-	}
-	return m.server.ChooseIssuer(ctx, pinned)
 }
 
 // sign returns the RS256 token of payload, signed by key. It signs through

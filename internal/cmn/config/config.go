@@ -1158,9 +1158,6 @@ func (c *Config) Validate() error {
 	if err := c.validateLicense(); err != nil {
 		return err
 	}
-	if err := c.validateIdentity(); err != nil {
-		return err
-	}
 	if err := c.validateProc(); err != nil {
 		return err
 	}

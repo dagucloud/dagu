@@ -21,7 +21,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/connection"
@@ -108,9 +107,8 @@ namespace too. When the DAG has several, the flags choose one.
 
 Run it where the Dagu server runs, as its user and with its DAGU_HOME. It reads
 the server's identity in the data directory, and creates one where there is
-none. The server need not run. The command pins no issuer. When Dagu Cloud is
-the issuer, it gets the server's public keys first, for a provider that reads
-them there.
+none. The server need not run, but it must be connected to Dagu Cloud, which gets
+the server's public keys first, for a provider that reads them there.
 
 The documents for Google Cloud and Vault hold the server's public keys, and the
 first one creates the key. After a key rotation, apply a new one: the script
@@ -243,7 +241,7 @@ func setUpIdentity(ctx *Context, named ir.Identity) error {
 	if _, err := io.WriteString(ctx.Command.OutOrStdout(), identitySetupText(documents, format, identityHostComment(claims.serverID, dataDir))); err != nil {
 		return fmt.Errorf("write the setup: %w", err)
 	}
-	notes = slices.Concat(notes, claims.notes(), owner.notes(target.Scope), identityExistingNotes(target.Provider, existing))
+	notes = slices.Concat(notes, owner.notes(target.Scope), identityExistingNotes(target.Provider, existing))
 	if stack := documents.CloudFormation; stack != nil && stack.QuickCreateLink != "" {
 		notes = append(notes, fmt.Sprintf("This link creates the CloudFormation stack in the account that the browser is signed in to, which must be the role's. "+
 			"An IAM OIDC provider that exists must already list the audience %s.\n%s", target.Audience, stack.QuickCreateLink))
@@ -644,14 +642,10 @@ type identityClaims struct {
 	serverID string
 	issuer   string
 	subject  string
-	// source says who publishes the keys at the issuer, as Server.IssuerSource
-	// does.
-	source string
-	pinned bool
 }
 
 // identityClaimsOf returns what the tokens for target name in the runs of
-// owner. It pins no issuer.
+// owner. It fails while the server cannot sign them.
 func identityClaimsOf(ctx *Context, owner identityOwner, target ir.IdentityTarget) (identityClaims, error) {
 	server, err := ctx.serverStores.IdentityServer()
 	if err != nil {
@@ -661,29 +655,11 @@ func identityClaimsOf(ctx *Context, owner identityOwner, target ir.IdentityTarge
 	if err != nil {
 		return identityClaims{}, err
 	}
-	pinned, err := ctx.serverStores.IdentityKeyStore().Issuer(ctx)
+	issuer, err := server.Issuer(ctx)
 	if err != nil {
 		return identityClaims{}, err
 	}
-	issuer, err := server.ChooseIssuer(ctx, pinned)
-	if err != nil {
-		return identityClaims{}, err
-	}
-	return identityClaims{serverID: server.ID, issuer: issuer, subject: subject, source: server.IssuerSource(issuer), pinned: pinned != ""}, nil
-}
-
-// notes returns what can keep a provider from accepting tokens with the claims.
-func (c identityClaims) notes() []string {
-	var notes []string
-	if !c.pinned {
-		pin := c.source
-		if pin == identity.IssuerStatic {
-			pin = c.issuer
-		}
-		notes = append(notes, fmt.Sprintf("The issuer is not pinned yet: a license or public_url can still change it before the first token, and the setup would then trust the wrong one. "+
-			"To pin it, run 'dagu identity issuer set %s'.", pin))
-	}
-	return notes
+	return identityClaims{serverID: server.ID, issuer: issuer, subject: subject}, nil
 }
 
 // identitySetupKeys returns the JSON Web Key Set for the setup of provider, or
@@ -790,12 +766,8 @@ func identityExistingNotes(provider ir.IdentityProvider, existing setup.Existing
 }
 
 func printIdentityClaims(out io.Writer, claims identityClaims, target ir.IdentityTarget, dataDir string) {
-	pin := "not pinned"
-	if claims.pinned {
-		pin = "pinned"
-	}
 	rows := []labeledValue{
-		{"Issuer", fmt.Sprintf("%s (%s, %s)", claims.issuer, issuerSourceText(new(api.IdentityIssuerSource(claims.source))), pin)},
+		{"Issuer", claims.issuer},
 		{"Subject", claims.subject},
 		{"Audience", target.Audience},
 		{"Server ID", claims.serverID},
