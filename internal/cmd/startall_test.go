@@ -150,7 +150,7 @@ func TestServersUploadIdentityKeys(t *testing.T) {
 				defer th.Cancel()
 				deadline := time.Now().Add(commandLogWaitTimeout())
 				var got api.IdentityStatus
-				for time.Now().Before(deadline) && (got.CloudUpload == nil || got.CloudUpload.Error == nil) {
+				for time.Now().Before(deadline) && (got.CloudUpload == nil || got.CloudUpload.Error == nil || len(got.Keys) == 0) {
 					time.Sleep(50 * time.Millisecond)
 					got = api.IdentityStatus{}
 					if resp, err := http.Get("http://127.0.0.1:" + port + "/api/v1/identity"); err == nil {

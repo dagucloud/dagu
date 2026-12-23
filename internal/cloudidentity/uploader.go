@@ -43,8 +43,8 @@ const (
 
 // Config is what an Uploader works with.
 type Config struct {
-	// Server gives the server's issuer at Dagu Cloud, and the issuer that
-	// its next token names.
+	// Server gives the server's issuer at Dagu Cloud, the issuer that its
+	// next token names, and whether the server is connected to Dagu Cloud.
 	Server identity.Server
 	// Keys keeps the server's key set and pinned issuer.
 	Keys  identity.KeyStore
@@ -87,7 +87,7 @@ type Status struct {
 
 // ErrNextKeyMissing reports that Dagu Cloud, which publishes the server's keys,
 // does not have the key that is to sign next.
-var ErrNextKeyMissing = errors.New("Dagu Cloud does not have the server's next key")
+var ErrNextKeyMissing = errors.New("the server's next key is not at Dagu Cloud")
 
 // Uploader uploads a server's public keys to Dagu Cloud when they change. Each
 // process of the server may have one.
@@ -106,6 +106,8 @@ type Uploader struct {
 	// failure is why Run's last upload failed, or nil. A refusal is not kept
 	// here but in the record.
 	failure error
+	// asked is what the last upload that was looked at is about.
+	asked answer
 	// askAgain makes Run send keys again that Dagu Cloud refused.
 	askAgain bool
 }
@@ -247,19 +249,23 @@ func (u *Uploader) Status(ctx context.Context) Status {
 	set, last, err := u.read(ctx)
 	question := u.question(set.JWKS(time.Now()))
 	u.mu.Lock()
-	failure := u.failure
+	failure, asked := u.failure, u.asked
 	u.mu.Unlock()
 	switch {
 	case err != nil:
 		status.Error = err.Error()
 	case last.Accepted.isTo(question):
 		status.AcknowledgedAt = last.Accepted.At
-	case failure != nil:
-		status.Error = failure.Error()
-	case last.Refused.isTo(question):
+	case failure == nil && last.Refused.isTo(question):
 		status.Error = last.Refused.Reason
 	default:
-		u.KeysChanged()
+		if failure != nil {
+			status.Error = failure.Error()
+		}
+		// Run repeats a failed upload of the same keys by itself.
+		if failure == nil || !asked.isTo(question) {
+			u.KeysChanged()
+		}
 	}
 	return status
 }
@@ -335,6 +341,9 @@ func (u *Uploader) sync(ctx context.Context, askAgain bool) (expiry time.Time, e
 			return expiry, err
 		}
 		question := u.question(keys)
+		u.mu.Lock()
+		u.asked = question
+		u.mu.Unlock()
 		if last.Accepted.isTo(question) {
 			return expiry, nil
 		}
@@ -355,7 +364,7 @@ func (u *Uploader) send(ctx context.Context, keys identity.JWKS, last record) er
 	given := u.question(keys)
 	given.At = time.Now().UTC()
 	var next record
-	served, err := u.cfg.Cloud.PublishIdentityKeys(ctx, keys)
+	served, err := u.publish(ctx, keys)
 	switch {
 	case err != nil:
 		if given.Reason = u.refusal(err); given.Reason == "" {
@@ -384,6 +393,21 @@ func (u *Uploader) send(ctx context.Context, keys identity.JWKS, last record) er
 	}
 	logger.Info(ctx, "Identity keys published through Dagu Cloud", tag.URL(u.issuer), tag.Count(len(keys.Keys)))
 	return nil
+}
+
+// publish sends keys to Dagu Cloud if the server is connected to it. The
+// credentials alone do not tell: those of an activation stay on disk under an
+// offline license, and those copied from another server would replace the keys of
+// that one.
+func (u *Uploader) publish(ctx context.Context, keys identity.JWKS) (cloudconn.IdentityIssuer, error) {
+	connected, err := u.cfg.Server.Licensed(ctx)
+	if err != nil {
+		return cloudconn.IdentityIssuer{}, err
+	}
+	if !connected {
+		return cloudconn.IdentityIssuer{}, cloudconn.ErrNotConnected
+	}
+	return u.cfg.Cloud.PublishIdentityKeys(ctx, keys)
 }
 
 // refusal returns why Dagu Cloud does not take the keys, when err is a refusal

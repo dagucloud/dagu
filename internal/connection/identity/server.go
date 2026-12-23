@@ -58,9 +58,10 @@ type Server struct {
 	// PublicURL is the setting public_url.
 	PublicURL string
 	// Licensed reports whether the server has a license with which it can
-	// send its keys to Dagu Cloud, which an offline license is not. It is
-	// called only while no issuer is pinned. An error of it fails the choice,
-	// and so does a nil Licensed, since a wrong issuer would stay pinned.
+	// send its keys to Dagu Cloud, which an offline license is not. The choice
+	// of an issuer calls it only while none is pinned. An error of it fails
+	// the choice, and so does a nil Licensed, since a wrong issuer would stay
+	// pinned.
 	Licensed func(ctx context.Context) (bool, error)
 }
 
