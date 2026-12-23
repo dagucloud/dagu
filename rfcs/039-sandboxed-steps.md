@@ -378,14 +378,40 @@ are missing. The entrypoint of the image does not change.
 
 ### Image
 
-The host pulls the image from its registry, without a container daemon. It takes
-the Linux image of the host's CPU architecture, and the step fails if the
-reference has none. Sandboxes of one digest share the unpacked image, which is
-read-only, and each keeps what it writes for itself.
+The host pulls the image from its registry, without a container daemon, over
+HTTPS. Only a registry on the loopback interface may use HTTP. It takes the
+Linux image of the host's CPU architecture, and the step fails if the reference
+has none. Sandboxes of one digest share the unpacked image, which is read-only,
+and each keeps what it writes for itself.
 
-An image is untrusted. The host checks each layer against its digest, resolves
-every path and link of a layer inside the image only, and runs no program of the
-image outside a sandbox.
+The host unpacks an image into one file in EROFS, a read-only file system of
+Linux. Writing the file needs no root, so each file of the image keeps its owner
+and mode, and links, hard links, and devices stay as they are. gVisor mounts the
+file as the root of a sandbox, with an overlay above it for what the sandbox
+writes. The VM on a Mac mounts the same file as a disk. Extended attributes,
+such as file capabilities, are not kept, because gVisor cannot read a file that
+has them in EROFS.
+
+A test with runsc release-20261223.0 pulled `postgres:17-alpine` and ran it
+without root: PostgreSQL started as the image's `postgres` user. Linux mounted
+the same file, and each file of the image had the owner, mode, and size that
+Docker gives it. gVisor keeps the overlay in a host folder only when the flag
+`--overlay2=root:dir=<folder>` names the folder and the sandbox shares a folder
+with the host. Otherwise the sandbox fails to start. An overlay in memory needs
+neither.
+
+The other ways lose owners or need more:
+
+- Unpacking into a folder without root makes every file the Dagu user's.
+- Unpacking with mapped IDs needs subordinate IDs that root sets up.
+- gVisor refuses ext4 and squashfs as its root.
+- gVisor can load a tar of the files into its overlay, behind a flag, at every
+  start.
+
+An image is untrusted. The host checks each layer and the config against its
+digest, applies the layers in memory so that no path or link of a layer leads
+out of the image, bounds what a pull downloads, unpacks, and stores, and runs
+no program of the image outside a sandbox.
 
 ### Disk space
 
@@ -628,14 +654,15 @@ Conformance tests for macOS need Apple silicon runners.
 ## Open questions
 
 1. How gVisor's save of a file system, which its authors call experimental,
-   holds up. The other way writes to the unpacked image directly. It needs no
-   save, but files cannot have several owners, so some packages do not install.
-2. How an image keeps the owners of its files when it is unpacked without root.
-3. How well Dagu can hold `memory` in gVisor without root. gVisor reports what a
+   holds up. The other way keeps what a sandbox writes in a host folder. It
+   needs no save, but files there cannot have several owners, so some packages
+   do not install.
+2. How well Dagu can hold `memory` in gVisor without root. gVisor reports what a
    sandbox uses but does not limit it, so Dagu must watch it and act.
-4. Whether Dagu can offer a narrower profile for Docker than turning two of its
-   protections off. 5. Whether a sign-in in a sandbox keeps working over time,
-   and whether vendors' terms allow it. 6. Whether `exclude` needs more
-   defaults, such as `target` or `vendor`. 7. How the guest kernel for macOS is
-   configured and how often it is rebuilt. The kernel of Kata Containers has
-   what the VM needs.
+3. Whether Dagu can offer a narrower profile for Docker than turning two of its
+   protections off.
+4. Whether a sign-in in a sandbox keeps working over time, and whether vendors'
+   terms allow it.
+5. Whether `exclude` needs more defaults, such as `target` or `vendor`.
+6. How the guest kernel for macOS is configured and how often it is rebuilt.
+   The kernel of Kata Containers has what the VM needs.

@@ -269,7 +269,12 @@ step that uses a model connection or `mcp_servers`, cannot have a sandbox.
 ### Images
 
 Dagu pulls an image without a container runtime. It takes the image for Linux on
-the host's CPU architecture. `registry_auths` of the DAG applies.
+the host's CPU architecture. `registry_auths` of the DAG applies. Dagu reaches a
+registry over HTTPS, or over HTTP when the registry is on the loopback interface,
+such as `localhost:5000`.
+
+The files of the image have in the sandbox the owners and modes that the image
+gives them. Their extended attributes are not kept.
 
 Dagu pulls an image when a sandbox is made and the host does not have the image
 that the reference named last. It checks the content against its digest. It runs no
