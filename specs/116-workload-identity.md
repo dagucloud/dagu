@@ -369,7 +369,7 @@ its records show that:
   attempt proves, or the [worker certificate](108-peer-transport.md#runs-of-a-certificate)
   that accepted it
 - the run is that of the attempt, or a child run in the attempt's process: a
-  step of the attempt's DAG, or of a DAG that it calls, spells out the name of
+  step of the attempt's DAG, or of a DAG that it calls, [calls](#calls-on-workers)
   the child DAG, and the worker reported the child run
 - the run has no final status
 - for a step, the step gets the identity, it has not ended, and the request
@@ -380,21 +380,53 @@ The check of a [run](#runs) before its first secret and step holds on a worker
 too: the worker asks the coordinator about each identity that the DAG names.
 The answer holds the settings and no token, and needs no report of the run.
 
-- With the switch off on the coordinator, it refuses each request. With the
-  switch off on a worker, the worker does not report the consumer `identity`.
+- With the switch off on the coordinator, it refuses each request.
+- **Upgrade every worker, and turn the switch on there, before any DAG names an
+  identity.** A run whose DAG, or a DAG in the same file, names one goes only
+  to a worker that reports the consumer `identity`. A child DAG of another file
+  does not count, so a worker without the feature or with the switch off can be
+  given the parent and run such a child in its own process. That worker ignores
+  the key `identity`. A Vault secret of the child is then read with the
+  `VAULT_TOKEN` of the worker.
 - A coordinator that does not know the request fails the run, and the error
   says to upgrade the coordinator.
 - When the coordinator cannot be reached, the step or the secret fails.
 - No log of the coordinator or of the worker holds a token.
 
+##### Calls on Workers
+
+The file of a child DAG decides its `sub`, and two files can hold DAGs of one
+name. So a worker says how the step calls the DAG, by the name that the step
+gives and the definition that the worker loaded, and the coordinator finds the
+file itself:
+
+- A step calls a DAG when it spells out the name. A DAG that only stands in the
+  same file, or that a step only enqueues, is not called. A step with `nodes`
+  calls its own DAG.
+- The name and the definition must fit one file. The `name` of a DAG finds
+  none, and a call that fits several files is refused.
+- The definition must be the one that the coordinator holds at the time of the
+  request. It records none of a child run in the process of its caller, so when
+  that child's file is edited, the run gets no more tokens. Start the root run
+  again.
+- A DAG that no step calls by a spelled-out name, such as an action's, gets no
+  token when it runs in the process of its caller on a worker. Neither does a
+  step with `nodes` in a child DAG of its caller's file when that file defines
+  more DAGs.
+
+##### Dispatches of Workers
+
 A dispatch names the DAG's file and its definition, and a worker can dispatch
 too: a child run of its run goes through its coordinator. So for a DAG that
 names an identity, the coordinator records what its own records show:
 
-- The run gets the file and the workspace of a DAG with the same definition
-  that the coordinator recorded or finds by name. For a child run, it also
-  reads the file that the dispatch names, if that is in the DAG directory or
-  the library.
+- The run gets the file and the workspace of the DAG that the coordinator
+  recorded for the run before, or that the call finds in its records, with the
+  same definition. When the call finds none, it also reads the file that the
+  dispatch names, if that is in the DAG directory or the library. A dispatch
+  that fits several files is refused.
+- A run of a [backfill](086-backfill.md) keeps the file of the text that the
+  backfill pinned, and so do its retries and the runs of the DAGs in that text.
 - Without such a record, a child run is `inline` and has the workspace of the
   run that calls it, as for an action's DAG. A `workspace` label in the
   dispatch or in its base config gives it no other.
@@ -402,14 +434,10 @@ names an identity, the coordinator records what its own records show:
   it holds the definition, and the workspace of the definition. A file that
   was edited since the dispatch gives the run no token while namespaces are
   off. A spec without a file is `inline` in its own workspace.
-- A DAG that no record or declared name reaches, such as an action's, gets no
-  token when it runs in the process of its caller on a worker.
-- The coordinator records no definition of a child run in the process of its
-  caller. Such a run gets the identities that the child DAG's file names at the
-  time of the request, so an edit of the file applies to a run that has
-  started.
 - `root_dag` of a root run whose DAG names no identity is `inline` once the
   DAG's file no longer holds the definition that the run recorded.
+
+##### Trust in Workers
 
 What a worker can reach depends on how it joined:
 
@@ -417,12 +445,12 @@ What a worker can reach depends on how it joined:
   coordinator can mint.** All of them hold the same credential, which is also
   that of the server and the scheduler. A worker that is taken over can start
   any DAG and be given the run. It can also start an inline spec in any
-  namespace, or with any `workspace` label, and get tokens for it. A coordinator that
-  accepts calls without the token trusts everyone who reaches its port in the
-  same way.
+  namespace, or with any `workspace` label, and get tokens for it. A
+  coordinator that accepts calls without the token trusts everyone who reaches
+  its port in the same way.
 - **With a [worker certificate](108-peer-transport.md#worker-certificate), a
-  worker gets tokens only for the runs that it was given**, and for the child
-  runs that those call. It starts a run of a DAG that names an identity only as
+  worker gets tokens only for the runs that it holds**, and for the child runs
+  that those call. It starts a run of a DAG that names an identity only as
   a child run, and only when a DAG that it runs spells out the name of the
   child DAG, with the definition and the base config that the coordinator
   holds. Any other start of such a DAG is refused before it runs, and the
@@ -430,6 +458,9 @@ What a worker can reach depends on how it joined:
   the name in the step, or to run the parent on the server's host. A worker
   can still start any DAG that names no identity, but unless a DAG that it runs
   calls that DAG in this way, no child run of it gets a token.
+- **A certificate does not limit which waiting runs a worker can claim.** It
+  binds neither the worker's ID nor its labels, so a worker that is taken over
+  can claim a run that `worker_selector` meant for others, and get its tokens.
 - A coordinator that lost the record of a run that a certificate holds gives it
   no more tokens, and so does one whose switch was off when the run started.
   Start the run again.
