@@ -1028,7 +1028,7 @@ func (store *Store) Create(ctx context.Context, name string, spec []byte) error 
 		return err
 	}
 	defer unlock()
-	if fileExists(filePath) || store.recursive && store.stemExists(name, "") {
+	if fileExists(filePath) || store.recursive && store.stemExists(name) {
 		return persis.ErrDAGAlreadyExists
 	}
 	if err := fileutil.WriteFileAtomic(filePath, spec, defaultPerm); err != nil {
@@ -1197,19 +1197,22 @@ func (store *Store) Rename(ctx context.Context, oldID, newID string) error {
 		return err
 	}
 	resolved, unlock, err := store.locateLocked(ctx, oldID, store.lockSpecsIfAvailable, func(located ResolvedFile) (string, error) {
-		newFilePath, _ := store.renameTarget(located, newID)
-		return specLockPath(newFilePath)
+		return specLockPath(store.renameTarget(located, newID))
 	})
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	newFilePath, exceptPath := store.renameTarget(resolved, newID)
-	if fileExists(newFilePath) || store.recursive && store.stemExists(newID, exceptPath) {
-		return persis.ErrDAGAlreadyExists
-	}
+	newFilePath := store.renameTarget(resolved, newID)
 	oldName := fileutil.TrimYAMLFileExtension(filepath.Base(resolved.EntryPath))
 	newName := fileutil.TrimYAMLFileExtension(filepath.Base(newFilePath))
+	inUse, err := store.NamesInUse(ctx, []string{newName}, resolved.EntryPath)
+	if err != nil {
+		return err
+	}
+	if inUse[newName] || fileExists(newFilePath) {
+		return persis.ErrDAGAlreadyExists
+	}
 	rename := func() error {
 		// The flag comes first, so that a suspended DAG is never seen active
 		// under its new name.
@@ -1231,28 +1234,27 @@ func (store *Store) Rename(ctx context.Context, oldID, newID string) error {
 }
 
 // renameTarget returns the path that a rename to newID moves the located
-// file to, and the file's path below the base directory, which a lookup of
-// newID among the store's DAGs leaves out, or "" when it is not below it.
-func (store *Store) renameTarget(located ResolvedFile, newID string) (newFilePath, exceptPath string) {
+// file to.
+func (store *Store) renameTarget(located ResolvedFile, newID string) string {
 	if store.recursive {
-		if relPath, ok := relativeToBase(store.baseDir, located.EntryPath); ok {
-			return fileutil.EnsureYAMLExtension(filepath.Join(filepath.Dir(located.EntryPath), filepath.Base(newID))), relPath
+		if _, ok := relativeToBase(store.baseDir, located.EntryPath); ok {
+			return fileutil.EnsureYAMLExtension(filepath.Join(filepath.Dir(located.EntryPath), filepath.Base(newID)))
 		}
 	}
-	return store.generateFilePath(newID), ""
+	return store.generateFilePath(newID)
 }
 
 // CarryData gives the DAG newID a copy of the data of the DAG oldID, as the
 // store's DAGData does.
-func (store *Store) CarryData(ctx context.Context, oldID, newID string, keep, webhook bool) (copied []string, drop func(context.Context) (moved, left []string), err error) {
+func (store *Store) CarryData(ctx context.Context, oldID, newID string, keep, webhook bool) (drop func(context.Context) (webhookLeft bool), err error) {
 	if store.dagData == nil {
-		return nil, func(context.Context) (moved, left []string) { return nil, nil }, nil
+		return func(context.Context) bool { return false }, nil
 	}
 	return store.dagData.Carry(ctx, oldID, newID, keep, webhook)
 }
 
 // NamesInUse implements [persis.DAGDefinitionStore].
-func (store *Store) NamesInUse(ctx context.Context, names []string) (map[string]bool, error) {
+func (store *Store) NamesInUse(ctx context.Context, names []string, except string) (map[string]bool, error) {
 	// The saved index may lack a file that was made since.
 	scan, err := Discover(store.baseDir, store.discoveryOptions(store.recursive))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -1260,7 +1262,10 @@ func (store *Store) NamesInUse(ctx context.Context, names []string) (map[string]
 	}
 	here := make(map[string]bool, len(scan.Files))
 	for _, file := range scan.Files {
-		here[fileutil.TrimYAMLFileExtension(filepath.Base(filepath.FromSlash(file.RelPath)))] = true
+		entryPath := filepath.Join(store.baseDir, filepath.FromSlash(file.RelPath))
+		if !sameEntry(entryPath, except) {
+			here[fileutil.TrimYAMLFileExtension(filepath.Base(entryPath))] = true
+		}
 	}
 	inUse := make(map[string]bool)
 	for _, name := range names {
@@ -1269,9 +1274,11 @@ func (store *Store) NamesInUse(ctx context.Context, names []string) (map[string]
 			continue
 		}
 		// A search path or the library can have the name.
-		_, err := store.locateDAG(context.WithValue(ctx, savedIndexLookupKey{}, true), name)
+		found, err := store.locateDAG(context.WithValue(ctx, savedIndexLookupKey{}, true), name)
 		switch {
-		case err == nil || errors.Is(err, persis.ErrDAGBlocked):
+		case err == nil:
+			inUse[name] = !sameEntry(found.EntryPath, except)
+		case errors.Is(err, persis.ErrDAGBlocked):
 			inUse[name] = true
 		case !errors.Is(err, os.ErrNotExist) && !errors.Is(err, persis.ErrDAGNotFound):
 			return nil, fmt.Errorf("failed to look up DAG %s: %w", name, err)
@@ -1446,7 +1453,7 @@ func externalSymlinkLookupError(nameOrPath string, confined bool) error {
 	)
 }
 
-func (store *Store) stemExists(name, exceptPath string) bool {
+func (store *Store) stemExists(name string) bool {
 	scan, err := Discover(store.baseDir, store.discoveryOptions(true))
 	if err != nil {
 		return false
@@ -1454,9 +1461,6 @@ func (store *Store) stemExists(name, exceptPath string) bool {
 	base := filepath.Base(filepath.FromSlash(name))
 	target := fileutil.TrimYAMLFileExtension(base)
 	for _, file := range scan.Files {
-		if exceptPath != "" && file.RelPath == exceptPath {
-			continue
-		}
 		fileBase := filepath.Base(filepath.FromSlash(file.RelPath))
 		if fileutil.TrimYAMLFileExtension(fileBase) == target {
 			return true

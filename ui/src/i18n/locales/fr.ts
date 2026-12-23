@@ -916,12 +916,8 @@ export const baseFrench = {
     'Éléments récupérés\u00a0: {synced}, supprimés\u00a0: {deleted}',
   'Suspended, as renames of a suspended DAG: {names}':
     'Suspendus, car renommés à partir d’un DAG suspendu\u00a0: {names}',
-  'Renamed DAGs keep what they had: {names}':
-    'Les DAG renommés conservent ce qu’ils avaient\u00a0: {names}',
   'Webhooks still point to the old names of renamed DAGs: {names}. Create new ones and give senders their URLs.':
     'Des webhooks pointent encore vers les anciens noms de DAG renommés\u00a0: {names}. Créez-en de nouveaux et donnez leurs URL aux expéditeurs.',
-  'Suspended periods': 'Périodes de suspension',
-  Pin: 'Épingle',
   'Published {item}': '{item} publié',
   'Published {count} item': '{count} élément publié',
   'Published {count} items': 'Éléments publiés\u00a0: {count}',

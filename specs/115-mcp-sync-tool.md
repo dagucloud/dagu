@@ -203,7 +203,7 @@ Structured output:
 | `inventoriesChange` | `pull` preview that would change the node inventories. | `true`. |
 | `synced`, `deleted`, `conflicts` | `pull` apply. | Arrays of item IDs. |
 | `suspended` | `pull` apply that found a suspended DAG renamed. | The IDs of the new DAGs, which it suspended. |
-| `renamed` | `pull` apply that found a DAG renamed for which something is stored under its file name. | Objects with the item IDs `from` and `to`, and what `moved` to the new name and what is `left` under the old one: `settings`, `notifications`, `incident-policy`, `periods`, `pin`, or `webhook`. An empty one is left out. A pull always leaves the webhook. |
+| `leftWebhooks` | `pull` apply that found a DAG with a webhook renamed. | Objects with the item IDs `from`, the old DAG, which the webhook still points to, and `to`, the new one. |
 | `namespace` | While namespaces are on and the call names one. | The namespace. |
 
 Implementations may add fields. Conformance tests must not require absence of

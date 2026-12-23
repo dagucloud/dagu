@@ -1151,24 +1151,13 @@ func TestToAPISyncResultIncludesDeletedItems(t *testing.T) {
 	assert.Equal(t, []string{"scripts/run.sh"}, *result.Deleted)
 }
 
-func TestToAPISyncResultNamesRenamedDAGs(t *testing.T) {
+func TestToAPISyncResultNamesLeftWebhooks(t *testing.T) {
 	t.Parallel()
 
-	result := toAPISyncResult(&gitsync.SyncResult{Renamed: []gitsync.RenamedDAG{
-		{From: "etl", To: "nightly", Moved: []string{"settings", "incident-policy"}, Left: []string{"webhook"}},
-		{From: "load", To: "import", Moved: []string{"pin"}},
-	}})
+	result := toAPISyncResult(&gitsync.SyncResult{LeftWebhooks: []gitsync.LeftWebhook{{From: "etl", To: "nightly"}}})
 
-	require.NotNil(t, result.Renamed)
-	assert.Equal(t, []apigen.SyncRenamedDAG{
-		{
-			From: "etl", To: "nightly",
-			Moved: []apigen.DAGDataKind{apigen.DAGDataKindSettings, apigen.DAGDataKindIncidentPolicy},
-			Left:  []apigen.DAGDataKind{apigen.DAGDataKindWebhook},
-		},
-		{From: "load", To: "import", Moved: []apigen.DAGDataKind{apigen.DAGDataKindPin}, Left: []apigen.DAGDataKind{}},
-	}, *result.Renamed)
-	assert.Nil(t, toAPISyncResult(&gitsync.SyncResult{}).Renamed)
+	assert.Equal(t, &[]apigen.SyncLeftWebhook{{From: "etl", To: "nightly"}}, result.LeftWebhooks)
+	assert.Nil(t, toAPISyncResult(&gitsync.SyncResult{}).LeftWebhooks)
 }
 
 // configSyncService keeps the settings that UpdateConfig saves, and

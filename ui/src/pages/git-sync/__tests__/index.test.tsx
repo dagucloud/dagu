@@ -203,20 +203,12 @@ describe('GitSyncPage', () => {
     );
   });
 
-  it('names what a pull moved to renamed DAGs, and the webhooks it left', async () => {
+  it('names the webhooks that a pull left under the old names', async () => {
     mocks.post.mockResolvedValue({
       data: {
         synced: ['nightly'],
         deleted: ['etl'],
-        renamed: [
-          {
-            from: 'etl',
-            to: 'nightly',
-            moved: ['settings', 'incident-policy'],
-            left: ['webhook'],
-          },
-          { from: 'load', to: 'import', moved: ['pin'], left: [] },
-        ],
+        leftWebhooks: [{ from: 'etl', to: 'nightly' }],
       },
     });
     renderPage();
@@ -225,13 +217,9 @@ describe('GitSyncPage', () => {
 
     await waitFor(() =>
       expect(mocks.showToast).toHaveBeenCalledWith(
-        'Renamed DAGs keep what they had: etl → nightly (Settings, Incident policy), load → import (Pin)',
-        { variant: 'info' }
+        'Webhooks still point to the old names of renamed DAGs: etl → nightly. Create new ones and give senders their URLs.',
+        expect.objectContaining({ variant: 'info' })
       )
-    );
-    expect(mocks.showToast).toHaveBeenCalledWith(
-      'Webhooks still point to the old names of renamed DAGs: etl → nightly. Create new ones and give senders their URLs.',
-      expect.objectContaining({ variant: 'info' })
     );
   });
 

@@ -256,6 +256,9 @@ dagu backfill start <DAG> (--from <time> [--to <time>] [--by <dates entry>] | --
   settings, notification settings, incident policy, webhook, pin, and own
   periods. That holds for the same renames as the suspension, except that a pull
   leaves the webhook. The log names the old and the new name, and what moved.
+  - A rename through the API to a name that another DAG has answers HTTP 409 and
+    changes nothing. That DAG can have either extension, lie in a folder that
+    DAGs are read from, in a search path, or in the library, and need not load.
   - A rename through the API that cannot move them fails, and the DAG keeps its
     old name with all of them. What a deleted DAG left under the new name is
     removed, also of the kinds that the renamed DAG does not have, and is put
@@ -268,11 +271,12 @@ dagu backfill start <DAG> (--from <time> [--to <time>] [--by <dates entry>] | --
     under the old name.
   - A pull only finds that a new DAG has the content of one that is gone, which
     can be the DAG of another customer. It leaves the webhook, with its public
-    URL, under the old name, so that no sender starts another DAG. A git sync
-    move takes the webhook along, unless the new name has one.
-  - The pull's result names each renamed DAG that had something, with what moved
-    and what stays. For a webhook that stays, it says to create one for the new
-    name. The webhook of a DAG that is gone is still listed, and can be deleted.
+    URL, under the old name, so that its senders do not start the new DAG. A
+    webhook that a deleted DAG left under the new name does start the new DAG. A
+    git sync move takes the webhook along, unless the new name has one.
+  - The pull's result names the old and the new DAG of each webhook that it left,
+    and says to create one for the new name. The webhook of a DAG that is gone is
+    still listed, and can be deleted.
   - A DAG that is saved under the old name in the meantime keeps what is there.
   - A git sync move that records a rename made on disk keeps what the new name
     has of its own; the rest stays under the old name.

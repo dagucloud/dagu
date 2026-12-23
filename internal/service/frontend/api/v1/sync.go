@@ -936,33 +936,26 @@ func toAPISyncCounts(counts gitsync.StatusCounts) api.SyncStatusCounts {
 
 func toAPISyncResult(result *gitsync.SyncResult) api.SyncResultResponse {
 	return api.SyncResultResponse{
-		Success:   result.Success,
-		Message:   ptrOf(result.Message),
-		Synced:    ptrOf(result.Synced),
-		Deleted:   ptrOf(result.Deleted),
-		Modified:  ptrOf(result.Modified),
-		Conflicts: ptrOf(result.Conflicts),
-		Suspended: ptrOf(result.Suspended),
-		Renamed:   toAPISyncRenamedDAGs(result.Renamed),
-		Errors:    toAPISyncErrors(result.Errors),
-		Timestamp: result.Timestamp,
+		Success:      result.Success,
+		Message:      ptrOf(result.Message),
+		Synced:       ptrOf(result.Synced),
+		Deleted:      ptrOf(result.Deleted),
+		Modified:     ptrOf(result.Modified),
+		Conflicts:    ptrOf(result.Conflicts),
+		Suspended:    ptrOf(result.Suspended),
+		LeftWebhooks: toAPISyncLeftWebhooks(result.LeftWebhooks),
+		Errors:       toAPISyncErrors(result.Errors),
+		Timestamp:    result.Timestamp,
 	}
 }
 
-func toAPISyncRenamedDAGs(renamed []gitsync.RenamedDAG) *[]api.SyncRenamedDAG {
-	if len(renamed) == 0 {
+func toAPISyncLeftWebhooks(webhooks []gitsync.LeftWebhook) *[]api.SyncLeftWebhook {
+	if len(webhooks) == 0 {
 		return nil
 	}
-	kinds := func(names []string) []api.DAGDataKind {
-		result := make([]api.DAGDataKind, len(names))
-		for i, name := range names {
-			result[i] = api.DAGDataKind(name)
-		}
-		return result
-	}
-	result := make([]api.SyncRenamedDAG, len(renamed))
-	for i, dag := range renamed {
-		result[i] = api.SyncRenamedDAG{From: dag.From, To: dag.To, Moved: kinds(dag.Moved), Left: kinds(dag.Left)}
+	result := make([]api.SyncLeftWebhook, len(webhooks))
+	for i, webhook := range webhooks {
+		result[i] = api.SyncLeftWebhook{From: webhook.From, To: webhook.To}
 	}
 	return &result
 }

@@ -125,11 +125,11 @@ func (d *DAGData) Rename(ctx context.Context, oldName, newName string, rename fu
 		err = rename()
 	}
 	if err == nil {
-		moved, left := d.finish(ctx, oldName, newName, copies, false)
+		moved := d.finish(ctx, oldName, newName, copies, false)
 		if webhookMoved {
 			moved = append(moved, dagDataWebhook)
 		}
-		logMoved(ctx, oldName, newName, moved, left)
+		logMoved(ctx, oldName, newName, moved)
 		return nil
 	}
 
@@ -144,20 +144,15 @@ func (d *DAGData) Rename(ctx context.Context, oldName, newName string, rename fu
 }
 
 // Carry implements [persis.DAGData].
-func (d *DAGData) Carry(ctx context.Context, oldName, newName string, keep, webhook bool) (copied []string, drop func(context.Context) (moved, left []string), err error) {
+func (d *DAGData) Carry(ctx context.Context, oldName, newName string, keep, webhook bool) (drop func(context.Context) (webhookLeft bool), err error) {
 	copies, err := d.copyRecords(ctx, oldName, newName, keep)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	for _, c := range copies {
-		if c.original != nil {
-			copied = append(copied, c.kind)
-		}
-	}
-	return copied, func(ctx context.Context) (moved, left []string) {
+	return func(ctx context.Context) bool {
 		ctx, cancel := undoContext(ctx)
 		defer cancel()
-		moved, left = d.finish(ctx, oldName, newName, copies, keep)
+		moved := d.finish(ctx, oldName, newName, copies, keep)
 		// RenameDAG reads every webhook, and most DAGs have none.
 		_, found, err := d.webhooks.idOf(ctx, oldName)
 		if found && webhook {
@@ -166,21 +161,19 @@ func (d *DAGData) Carry(ctx context.Context, oldName, newName string, keep, webh
 		if err != nil {
 			warnLeftBehind(ctx, dagDataWebhook, oldName, newName, err)
 		}
-		switch {
-		case found && webhook && err == nil:
+		webhookMoved := found && webhook && err == nil
+		if webhookMoved {
 			moved = append(moved, dagDataWebhook)
-		case found:
-			left = append(left, dagDataWebhook)
 		}
-		logMoved(ctx, oldName, newName, moved, left)
-		return moved, left
+		logMoved(ctx, oldName, newName, moved)
+		return found && !webhookMoved
 	}, nil
 }
 
-// finish takes from oldName the records that newName has now, and the pin. It
-// returns the kinds that it moved, and those that stay. The DAG has its new name
-// already, so a failure is logged and leaves the data under both names.
-func (d *DAGData) finish(ctx context.Context, oldName, newName string, copies []*recordCopy, keep bool) (moved, left []string) {
+// finish takes from oldName the records that newName has now, and the pin, and
+// returns the kinds that it moved. The DAG has its new name already, so a
+// failure is logged and leaves the data under both names.
+func (d *DAGData) finish(ctx context.Context, oldName, newName string, copies []*recordCopy, keep bool) (moved []string) {
 	ctx, cancel := undoContext(ctx)
 	defer cancel()
 	for _, c := range copies {
@@ -189,7 +182,6 @@ func (d *DAGData) finish(ctx context.Context, oldName, newName string, copies []
 		}
 		if err := c.dropOriginal(ctx); err != nil {
 			warnLeftBehind(ctx, c.kind, oldName, newName, err)
-			left = append(left, c.kind)
 			continue
 		}
 		moved = append(moved, c.kind)
@@ -198,20 +190,19 @@ func (d *DAGData) finish(ctx context.Context, oldName, newName string, copies []
 	switch {
 	case err != nil:
 		warnLeftBehind(ctx, dagDataPin, oldName, newName, err)
-		left = append(left, dagDataPin)
 	case pinned:
 		moved = append(moved, dagDataPin)
 	}
-	return moved, left
+	return moved
 }
 
-func logMoved(ctx context.Context, oldName, newName string, moved, left []string) {
-	if len(moved) == 0 && len(left) == 0 {
+func logMoved(ctx context.Context, oldName, newName string, moved []string) {
+	if len(moved) == 0 {
 		return
 	}
 	logger.Info(ctx, "Moved what a renamed DAG has to its new name",
 		slog.String("old_name", oldName), slog.String("new_name", newName),
-		slog.Any("moved", moved), slog.Any("left", left))
+		slog.Any("moved", moved))
 }
 
 // movePin moves the pin of oldName to newName, and reports whether there was

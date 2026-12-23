@@ -213,8 +213,10 @@ func TestPullHoldsStoreLock(t *testing.T) {
 // testDAGData holds the names of suspended DAGs, and by the name of each DAG
 // with settings, whose they are. onCarry and onCarryData, when set, run before
 // a suspension or settings are carried to newName, and onDrop before oldName
-// loses its settings.
+// loses its settings. The DAGs of store have their names, and other DAGs those
+// of inUse.
 type testDAGData struct {
+	store       *filedag.Store
 	names       map[string]bool
 	settings    map[string]string
 	webhooks    map[string]string
@@ -243,42 +245,43 @@ func (s *testDAGData) CarrySuspension(_ context.Context, oldName, newName string
 	return nil
 }
 
-func (s *testDAGData) CarryData(_ context.Context, oldName, newName string, keep, webhook bool) ([]string, func(context.Context) (moved, left []string), error) {
+func (s *testDAGData) CarryData(_ context.Context, oldName, newName string, keep, webhook bool) (func(context.Context) (webhookLeft bool), error) {
 	if s.onCarryData != nil {
 		if err := s.onCarryData(newName); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
-	var copied []string
-	settings, ok := s.settings[oldName]
-	if _, taken := s.settings[newName]; ok && (!taken || !keep) {
-		s.settings[newName] = settings
-		copied = []string{"settings"}
+	settings, copied := s.settings[oldName]
+	if _, taken := s.settings[newName]; taken && keep {
+		copied = false
 	}
-	return copied, func(context.Context) (moved, left []string) {
+	if copied {
+		s.settings[newName] = settings
+	}
+	return func(context.Context) bool {
 		if s.onDrop != nil {
 			s.onDrop(oldName)
 		}
-		if len(copied) > 0 {
+		if copied {
 			delete(s.settings, oldName)
 		}
-		moved = copied
-		if token, ok := s.webhooks[oldName]; ok && webhook {
+		token, ok := s.webhooks[oldName]
+		if ok && webhook {
 			delete(s.webhooks, oldName)
 			s.webhooks[newName] = token
-			moved = append(moved, "webhook")
-		} else if ok {
-			left = []string{"webhook"}
 		}
-		return moved, left
+		return ok && !webhook
 	}, nil
 }
 
-func (s *testDAGData) NamesInUse(_ context.Context, names []string) (map[string]bool, error) {
+func (s *testDAGData) NamesInUse(ctx context.Context, names []string, except string) (map[string]bool, error) {
 	s.lookups++
-	inUse := make(map[string]bool)
-	for _, name := range names {
-		inUse[name] = slices.Contains(s.inUse, name)
+	inUse, err := s.store.NamesInUse(ctx, names, except)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range s.inUse {
+		inUse[name] = true
 	}
 	return inUse, nil
 }
@@ -293,7 +296,11 @@ func (e *pullExternalPushTest) withSuspensions(t *testing.T, names ...string) (g
 	t.Helper()
 	cfg, err := e.svc.GetConfig(e.ctx)
 	require.NoError(t, err)
-	suspensions := &testDAGData{names: make(map[string]bool), settings: make(map[string]string)}
+	suspensions := &testDAGData{
+		store:    filedag.NewStore(e.dagsDir, filedag.WithSkipExamples(true), filedag.WithIndexDir(t.TempDir())),
+		names:    make(map[string]bool),
+		settings: make(map[string]string),
+	}
 	for _, name := range names {
 		suspensions.names[name] = true
 	}
@@ -639,16 +646,14 @@ func TestPullLeavesWebhookOfRenamedDAG(t *testing.T) {
 	result, err := svc.Pull(env.ctx)
 
 	require.NoError(t, err)
-	assert.Equal(t, []gitsync.RenamedDAG{{
-		From: "ops/acme", To: "ops/globex", Moved: []string{"settings"}, Left: []string{"webhook"},
-	}}, result.Renamed)
-	assert.Contains(t, result.Message, "ops/acme as ops/globex (settings)")
+	assert.Equal(t, []gitsync.LeftWebhook{{From: "ops/acme", To: "ops/globex"}}, result.LeftWebhooks)
+	assert.Equal(t, map[string]string{"globex": "acme"}, data.settings)
 	assert.Contains(t, result.Message, "the webhook of acme still points to acme: create one for globex and give senders its URL")
 	assert.Equal(t, 1, data.lookups)
 
 	result, err = svc.Pull(env.ctx)
 	require.NoError(t, err)
-	assert.Empty(t, result.Renamed)
+	assert.Empty(t, result.LeftWebhooks)
 	assert.Equal(t, 1, data.lookups, "a pull without a rename looks up nothing")
 
 	require.NoError(t, svc.Move(env.ctx, "load", "import", "", false))
@@ -725,4 +730,36 @@ func TestMoveLeavesNewDAGItsSettings(t *testing.T) {
 	require.NoError(t, svc.Move(env.ctx, "etl", "nightly", "", false))
 
 	assert.Equal(t, map[string]string{"etl": "etl", "nightly": "etl"}, data.settings)
+}
+
+// A move that records a rename made on disk moves nothing to a name that
+// another DAG has, whose runs the webhook would start.
+func TestMoveLeavesOtherDAGItsName(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, oldFile, newID, newFile string
+	}{
+		{name: "InFolder", oldFile: "etl.yaml", newID: "team/report", newFile: "team/report.yaml"},
+		{name: "OtherExtension", oldFile: "etl.yml", newID: "report", newFile: "report.yml"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := newPullExternalPushTest(t, []pullExternalTestFile{{path: tc.oldFile, content: lockTestSynced}})
+			svc, data := env.withSuspensions(t)
+			data.settings["etl"] = "etl"
+			data.webhooks = map[string]string{"etl": "token"}
+			require.NoError(t, os.WriteFile(filepath.Join(env.dagsDir, "report.yaml"), []byte(lockTestSaved), 0o600))
+			newPath := filepath.Join(env.dagsDir, filepath.FromSlash(tc.newFile))
+			require.NoError(t, os.MkdirAll(filepath.Dir(newPath), 0o750))
+			require.NoError(t, os.Rename(filepath.Join(env.dagsDir, tc.oldFile), newPath))
+			_, err := svc.GetStatus(env.ctx)
+			require.NoError(t, err)
+
+			require.NoError(t, svc.Move(env.ctx, "etl", tc.newID, "", false))
+
+			assert.Equal(t, map[string]string{"etl": "etl"}, data.settings)
+			assert.Equal(t, map[string]string{"etl": "token"}, data.webhooks)
+		})
+	}
 }

@@ -873,12 +873,8 @@ export const baseChinese = {
     '已拉取 {synced} 项，已移除 {deleted} 项',
   'Suspended, as renames of a suspended DAG: {names}':
     '已作为已暂停 DAG 的重命名而暂停：{names}',
-  'Renamed DAGs keep what they had: {names}':
-    '重命名的 DAG 保留原有数据：{names}',
   'Webhooks still point to the old names of renamed DAGs: {names}. Create new ones and give senders their URLs.':
     'Webhook 仍指向重命名前的 DAG 名称：{names}。请创建新的 Webhook，并将其 URL 告知发送方。',
-  'Suspended periods': '暂停时段',
-  Pin: '置顶',
   'Published {item}': '已发布 {item}',
   'Published {count} item': '已发布 {count} 项',
   'Published {count} items': '已发布 {count} 项',

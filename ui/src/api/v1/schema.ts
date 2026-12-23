@@ -11721,28 +11721,19 @@ export interface components {
             conflicts?: string[];
             /** @description New DAGs that a pull suspended, since it found them renamed from a suspended DAG */
             suspended?: string[];
-            /** @description DAGs that a pull found renamed and that had something stored under the names of their files */
-            renamed?: components["schemas"]["SyncRenamedDAG"][];
+            /** @description Webhooks that a pull left under the old names of DAGs that it found renamed. The new DAGs need new ones */
+            leftWebhooks?: components["schemas"]["SyncLeftWebhook"][];
             errors?: components["schemas"]["SyncError"][];
             /** Format: date-time */
             timestamp: string;
         };
-        /** @description A DAG that a pull takes for renamed, since a new DAG has the content of one that left the repository */
-        SyncRenamedDAG: {
-            /** @description Sync item ID of the DAG that left the repository */
+        /** @description A webhook that still points to the old name of a renamed DAG. A pull takes a DAG for renamed when a new one has the content of one that left the repository, which only suggests a rename */
+        SyncLeftWebhook: {
+            /** @description Sync item ID of the DAG that left the repository, which the webhook points to */
             from: string;
             /** @description Sync item ID of the new DAG */
             to: string;
-            /** @description What the new name has from the old one */
-            moved: components["schemas"]["DAGDataKind"][];
-            /** @description What stays under the old name. A pull always leaves the webhook, since equal content only suggests a rename, and the senders of one DAG must not start another */
-            left: components["schemas"]["DAGDataKind"][];
         };
-        /**
-         * @description Data that is stored for a DAG under the name of its file. periods are the times in which the DAG was suspended
-         * @enum {string}
-         */
-        DAGDataKind: DAGDataKind;
         /** @description Request to publish a sync item */
         SyncPublishRequest: {
             /** @description Commit message */
@@ -36418,14 +36409,6 @@ export enum SyncItemKind {
     calendar = "calendar",
     a2a_publishing = "a2a-publishing",
     skill = "skill"
-}
-export enum DAGDataKind {
-    settings = "settings",
-    notifications = "notifications",
-    incident_policy = "incident-policy",
-    periods = "periods",
-    pin = "pin",
-    webhook = "webhook"
 }
 export enum SyncGitHubAccountStatus {
     connected = "connected",
