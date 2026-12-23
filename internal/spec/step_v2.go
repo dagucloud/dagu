@@ -702,7 +702,7 @@ func normalizeHarnessRunAction(normalized map[string]any, with map[string]any) e
 	if raw, ok := with["skills"]; ok {
 		// An explicit empty list must survive normalization so a child
 		// handler can clear inherited skills.
-		if _, err := ir.ParseHarnessSkills(raw); err != nil {
+		if _, err := ir.ParseHarnessSkills(raw); err != nil && !ir.IsHarnessSkillsRef(raw) {
 			return ir.NewValidationError("with.skills", nil, err)
 		}
 	}

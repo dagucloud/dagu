@@ -226,7 +226,8 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 	// the inferred tool environment. Other steps keep their original PATH.
 	if len(rCtx.HarnessSkillToolEnvs) > 0 && step.ExecutorConfig.Type == "harness" &&
 		step.Container == nil && step.Nodes == nil {
-		if skills, err := ir.ParseHarnessSkills(step.ExecutorConfig.Config["skills"]); err == nil && len(skills) > 0 {
+		raw := step.ExecutorConfig.Config["skills"]
+		if skills, err := ir.ParseHarnessSkills(raw); ir.IsHarnessSkillsRef(raw) || err == nil && len(skills) > 0 {
 			scope = withInferredSkillToolEnvs(scope, rCtx.HarnessSkillToolEnvs)
 		}
 	}

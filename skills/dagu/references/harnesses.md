@@ -313,7 +313,7 @@ steps:
 
 ## Agent Skills
 
-`with.skills` installs Agent Skills into the step's working directory before each provider attempt, fallbacks included, so the agent finds them through its own skill discovery.
+`with.skills` installs Agent Skills into the step's working directory before each provider attempt, fallbacks included, so the agent finds them through its own skill discovery. `skills` may be a variable such as `skills: ${params.skills}` holding a JSON array, e.g. `[{"source":"owner/repo","name":"tdd"}]`; items must be `{source, name}` objects (skills of the skills directory need a literal list); it is validated at run time and Node.js is inferred for the DAG.
 
 ```yaml
 working_dir: /srv/repo
