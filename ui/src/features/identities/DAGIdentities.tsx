@@ -14,7 +14,6 @@ import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import { namespaceLink } from '@/lib/namespace';
 import { cn } from '@/lib/utils';
-import { workspaceNameFromLabels } from '@/lib/workspace';
 import {
   GLOBAL_WORKSPACE,
   LOCAL_NODE,
@@ -32,21 +31,21 @@ type DAGIdentity = components['schemas']['DAGIdentity'];
  * The identities that dag names, each with the steps that get it and, once
  * opened, the sub of its tokens and the setup of its provider. Nothing shows
  * for a DAG that names none, as while workload identity is off. fileName is
- * the DAG's file, which decides the sub, also for a DAG defined in another's
+ * the DAG's file and workspace that file's workspace, or empty without one.
+ * They decide the sub and the connections, also for a DAG defined in another's
  * file.
  */
 export function DAGIdentities({
   dag,
   fileName,
+  workspace,
 }: {
   dag: DAGDetails;
   fileName: string;
+  workspace: string;
 }): React.ReactElement | null {
   const { ts } = useI18n();
   if (!dag.identities?.length) return null;
-  const workspace =
-    workspaceNameFromLabels([...(dag.labels ?? []), ...(dag.tags ?? [])]) ||
-    GLOBAL_WORKSPACE;
   return (
     <section className="space-y-2" aria-label={ts('Identities')}>
       <h3 className="text-sm font-medium text-foreground">
@@ -61,7 +60,7 @@ export function DAGIdentities({
             }
             identity={identity}
             fileName={fileName}
-            workspace={workspace}
+            workspace={workspace || GLOBAL_WORKSPACE}
           />
         ))}
       </ul>

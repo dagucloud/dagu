@@ -2457,6 +2457,7 @@ function DAGSpec({
                                   <WorkflowPanel
                                     dag={preview.dag}
                                     fileName={fileName}
+                                    workspace={dagWorkspaceName}
                                   />,
                                   preview.dag
                                 )
@@ -2464,6 +2465,7 @@ function DAGSpec({
                                 <WorkflowPanel
                                   dag={preview.dag}
                                   fileName={fileName}
+                                  workspace={dagWorkspaceName}
                                 />
                               )
                             ) : undefined
@@ -2534,6 +2536,7 @@ function DAGSpec({
                             <WorkflowPanel
                               dag={preview.dag}
                               fileName={fileName}
+                              workspace={dagWorkspaceName}
                             />
                           ) : undefined
                         }
@@ -2565,6 +2568,7 @@ function DAGSpec({
                           <WorkflowPanel
                             dag={preview.dag}
                             fileName={fileName}
+                            workspace={dagWorkspaceName}
                           />
                         }
                         // The order of the parent: selector, Workflow, YAML,

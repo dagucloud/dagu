@@ -52,7 +52,6 @@ const VAULT = {
 
 const dag = {
   name: 'nightly',
-  labels: ['workspace=ops'],
   identities: [
     {
       connection: 'warehouse',
@@ -89,7 +88,7 @@ function renderDAG(value: DAG, remoteNode = 'local') {
         value={{ selectedRemoteNode: remoteNode } as never}
       >
         <MemoryRouter>
-          <DAGIdentities dag={value} fileName="nightly" />
+          <DAGIdentities dag={value} fileName="nightly" workspace="ops" />
         </MemoryRouter>
       </AppBarContext.Provider>
     </SWRConfig>
@@ -127,6 +126,7 @@ describe('DAGIdentities', () => {
     expect(vault.getByText(SETUP.trustBoundary)).toBeVisible();
     // Vault holds the keys that it verifies with.
     expect(vault.getByText(/apply them again after its keys/)).toBeVisible();
+    // The workspace is the file's: a DAG inside another's file has no label.
     expect(mocks.requests).toEqual([
       {
         params: { query: { remoteNode: 'local', workspace: 'ops' } },
@@ -153,6 +153,9 @@ describe('DAGIdentities', () => {
     mocks.setup = { ...SETUP, provider: ConnectionProviderName.azure };
     renderDAG(dag);
     await user.click(screen.getByRole('button', { name: /warehouse/ }));
+    expect(
+      screen.getByRole('link', { name: 'Open the connection' })
+    ).toHaveAttribute('href', '/connections/warehouse?workspace=ops');
     await user.click(
       await screen.findByRole('checkbox', { name: /a managed identity/ })
     );

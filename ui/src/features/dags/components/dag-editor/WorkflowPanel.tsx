@@ -39,14 +39,17 @@ export function getHandlers(dag?: DAGDetails): Step[] {
  * What the workflow is, apart from one step: its description, schedule,
  * parameters and limits, then its identities and the table of its handlers.
  * The steps are on the canvas, not here. It is the content of the Workflow
- * panel of the visual editor. fileName is the file that defines the DAG.
+ * panel of the visual editor. fileName is the file that defines the DAG, and
+ * workspace is that file's, or empty without one.
  */
 export function WorkflowPanel({
   dag,
   fileName,
+  workspace,
 }: {
   dag: DAGDetails;
   fileName: string;
+  workspace: string;
 }): ReactElement {
   const { ts } = useI18n();
   const handlers = getHandlers(dag);
@@ -60,7 +63,7 @@ export function WorkflowPanel({
       <DAGAttributes dag={dag} />
       {/* The steps of an agent DAG are the actions that it can choose. */}
       {dag.type === 'agent' && <AgentSpecOverview dag={dag} />}
-      <DAGIdentities dag={dag} fileName={fileName} />
+      <DAGIdentities dag={dag} fileName={fileName} workspace={workspace} />
       {handlers.length > 0 && (
         <section className="space-y-2" aria-label={ts('Handlers')}>
           <h3 className="text-sm font-medium text-foreground">

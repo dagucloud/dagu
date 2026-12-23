@@ -47,6 +47,7 @@ describe('WorkflowPanel', () => {
     render(
       <WorkflowPanel
         fileName="etl"
+        workspace=""
         dag={
           {
             name: 'etl',
@@ -72,6 +73,7 @@ describe('WorkflowPanel', () => {
     render(
       <WorkflowPanel
         fileName="etl"
+        workspace=""
         dag={
           { name: 'etl', steps: [{ name: 'extract' }, { name: 'load' }] } as DAG
         }
@@ -84,7 +86,13 @@ describe('WorkflowPanel', () => {
   });
 
   it('leaves out what the workflow does not have', () => {
-    render(<WorkflowPanel fileName="empty" dag={{ name: 'empty' } as DAG} />);
+    render(
+      <WorkflowPanel
+        fileName="empty"
+        workspace=""
+        dag={{ name: 'empty' } as DAG}
+      />
+    );
 
     expect(screen.getByTestId('attributes')).toBeInTheDocument();
     expect(screen.queryByRole('region')).not.toBeInTheDocument();
@@ -96,6 +104,7 @@ describe('WorkflowPanel', () => {
     render(
       <WorkflowPanel
         fileName="etl"
+        workspace=""
         dag={
           {
             name: 'ship',
@@ -117,6 +126,7 @@ describe('WorkflowPanel', () => {
     render(
       <WorkflowPanel
         fileName="etl"
+        workspace=""
         dag={
           {
             name: 'etl',
