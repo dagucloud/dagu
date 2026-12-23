@@ -372,6 +372,49 @@ func TestPullKeepsRenamedDAGSuspended(t *testing.T) {
 	}
 }
 
+// A pull that also brings a DAG at the top with the new name of a renamed one
+// gives the name to the DAG at the top. Of two in folders, neither has it.
+func TestPullRenamesToOneName(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, etl, load         string
+		wantSuspended, wantList []string
+		want                    map[string]string
+	}{
+		{
+			name: "Top", etl: "sub/nightly", load: "nightly",
+			wantList: []string{"etl"},
+			want:     map[string]string{"etl": "etl", "nightly": "load"},
+		},
+		{
+			name: "Folders", etl: "east/nightly", load: "west/nightly",
+			wantSuspended: []string{"east/nightly"}, wantList: []string{"etl", "nightly"},
+			want: map[string]string{"etl": "etl", "load": "load"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := newPullExternalPushTest(t, []pullExternalTestFile{
+				{path: "main.yaml", content: lockTestSaved},
+				{path: "etl.yaml", content: lockTestSynced},
+				{path: "load.yaml", content: lockTestRemote},
+			})
+			commitPullExternalTestFile(t, env.seedRepo, env.seedPath, tc.load+".yaml", lockTestRemote, "add "+tc.load)
+			env.changeRemote(t, []string{"etl", "load"}, []string{tc.etl})
+			svc, data := env.withSuspensions(t, "etl")
+			data.settings = map[string]string{"etl": "etl", "load": "load"}
+
+			result, err := svc.Pull(env.ctx)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantSuspended, result.Suspended)
+			assert.Equal(t, tc.wantList, data.list())
+			assert.Equal(t, tc.want, data.settings)
+		})
+	}
+}
+
 // A DAG with other content than the removed one, and one that is here
 // already, were not renamed by the pull.
 func TestPullSuspendsOnlyRenamedDAGs(t *testing.T) {

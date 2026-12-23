@@ -429,11 +429,13 @@ func (s *serviceImpl) remoteRenames(state *State, items []repoSyncItem, repoFile
 		return nil, err
 	}
 
+	addedIDs := make(map[string]struct{}, len(added))
 	leftNames, addedNames := make(map[dagFile]struct{}), make(map[dagFile]struct{})
 	for _, dag := range left {
 		leftNames[dag.inAnyFolder()] = struct{}{}
 	}
 	for _, dag := range added {
+		addedIDs[dag.id] = struct{}{}
 		addedNames[dag.inAnyFolder()] = struct{}{}
 	}
 	byHash := make(map[string]*renamedDAGs)
@@ -452,9 +454,12 @@ func (s *serviceImpl) remoteRenames(state *State, items []repoSyncItem, repoFile
 		if _, moved := leftNames[dag.inAnyFolder()]; moved || renamed == nil {
 			continue
 		}
-		if top := state.Items[path.Base(dag.id)]; top != nil && top.Kind == SyncItemKindDAG {
-			// The suspension of the name is that of the DAG at the top.
-			continue
+		if topID := path.Base(dag.id); topID != dag.id {
+			// What is kept by the name is that of the DAG at the top.
+			_, topAdded := addedIDs[topID]
+			if top := state.Items[topID]; topAdded || top != nil && top.Kind == SyncItemKindDAG {
+				continue
+			}
 		}
 		if len(renamed.to) == 0 {
 			slices.Sort(renamed.from)
@@ -521,21 +526,31 @@ func (s *serviceImpl) suspendRemoteRenames(ctx context.Context, renames []*renam
 // notifications, and the like of their old names, and returns the function
 // that ends the renames: it takes them from each old name whose DAG is gone. A
 // DAG that stays as a conflict keeps its own. Which of several DAGs of one
-// content became which is unknown, so what they have stays where it is.
-func (s *serviceImpl) carryRemoteRenames(ctx context.Context, state *State, renames []*renamedDAGs) (finish func(), err error) {
+// content became which is unknown, and so is which of several in folders has
+// the name they share, so what they have stays where it is.
+func (s *serviceImpl) carryRemoteRenames(ctx context.Context, state *State, items []repoSyncItem, renames []*renamedDAGs) (finish func(), err error) {
+	if len(renames) == 0 {
+		return func() {}, nil
+	}
+	named := make(map[string]int)
+	for _, item := range items {
+		if item.kind == SyncItemKindDAG {
+			named[path.Base(item.id)]++
+		}
+	}
 	var drops []func()
 	for _, renamed := range renames {
-		if len(renamed.from) != 1 || len(renamed.to) != 1 {
-			logger.Warn(ctx, "The settings of renamed DAGs stay under their old names, as several DAGs have one content",
+		oldID, newID := renamed.from[0], renamed.to[0]
+		if len(renamed.from) != 1 || len(renamed.to) != 1 || path.Base(newID) != newID && named[path.Base(newID)] > 1 {
+			logger.Warn(ctx, "The settings of renamed DAGs stay under their old names, as several DAGs have one content or one name",
 				slog.Any("from", renamed.from), slog.Any("to", renamed.to))
 			continue
 		}
-		oldID := renamed.from[0]
 		oldPath, err := s.safeItemFilePath(oldID, SyncItemKindDAG, s.syncItemFileExtension(oldID, state.Items[oldID]))
 		if err != nil {
 			return nil, err
 		}
-		drop, err := s.carryData(ctx, state, SyncItemKindDAG, oldID, renamed.to[0], false)
+		drop, err := s.carryData(ctx, state, SyncItemKindDAG, oldID, newID, false)
 		if err != nil {
 			return nil, err
 		}
@@ -884,7 +899,7 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 		if suspended, err = s.suspendRemoteRenames(ctx, renames); err != nil {
 			return localSyncResult{}, err
 		}
-		finishRenames, err := s.carryRemoteRenames(ctx, state, renames)
+		finishRenames, err := s.carryRemoteRenames(ctx, state, items, renames)
 		if err != nil {
 			return localSyncResult{}, err
 		}

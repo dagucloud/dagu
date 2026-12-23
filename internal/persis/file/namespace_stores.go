@@ -440,29 +440,36 @@ func (s *NamespaceStores) CheckStart(ctx context.Context, path string) error {
 		return nil
 	}
 	name := fileutil.TrimYAMLFileExtension(filepath.Base(path))
-	own, err := s.hasOwnDAG(ctx, name)
-	if err != nil {
-		return fmt.Errorf("library DAG %s cannot start in namespace %q: %w", path, s.dags.namespace, err)
-	}
-	if !own {
-		return nil
-	}
-	return fmt.Errorf("library DAG %s cannot start in namespace %q, which has a DAG named %s", path, s.dags.namespace, name)
-}
-
-// hasOwnDAG reports whether the namespace has a DAG called name that is not the
-// library's. The name then addresses that DAG, and what is kept by the name is
-// that DAG's.
-func (s *NamespaceStores) hasOwnDAG(ctx context.Context, name string) (bool, error) {
 	own, err := s.DAGRepository.GetMetadata(ctx, name)
 	switch {
 	// A blocked file of the name still shadows the library DAG.
 	case errors.Is(err, os.ErrNotExist) && !errors.Is(err, persis.ErrDAGBlocked):
+		return nil
+	case err != nil:
+		return fmt.Errorf("library DAG %s cannot start in namespace %q: read its DAG named %s in %s: %w",
+			path, s.dags.namespace, name, s.Paths.DAGsDir, err)
+	}
+	shadow, err := s.dags.owners.Of(ctx, own.Location)
+	if err != nil || shadow.Library {
+		return err
+	}
+	return fmt.Errorf("library DAG %s cannot start in namespace %q, which has a DAG named %s", path, s.dags.namespace, name)
+}
+
+// hasOwnDAG reports whether the namespace has a DAG file called name that is
+// not the library's, also one that does not load. What is kept by the name is
+// then that DAG's.
+func (s *NamespaceStores) hasOwnDAG(ctx context.Context, name string) (bool, error) {
+	path, err := s.DAGRepository.Locate(ctx, name)
+	switch {
+	case errors.Is(err, persis.ErrDAGBlocked):
+		return true, nil
+	case errors.Is(err, persis.ErrDAGNotFound):
 		return false, nil
 	case err != nil:
-		return false, fmt.Errorf("read its DAG named %s in %s: %w", name, s.Paths.DAGsDir, err)
+		return false, err
 	}
-	library, err := s.isLibraryDAG(ctx, own.Location)
+	library, err := s.isLibraryDAG(ctx, path)
 	return !library, err
 }
 

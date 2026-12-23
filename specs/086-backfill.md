@@ -272,7 +272,11 @@ dagu backfill start <DAG> (--from <time> [--to <time>] [--by <dates entry>] | --
     DAG became which is unknown. What they have stays under the old names, and
     the log names them.
   - What is stored under a name that files in several folders have is that of
-    the DAG at the top of the DAG directory.
+    the DAG at the top of the DAG directory, also when it arrives with the same
+    pull. When none is at the top, what a DAG renamed to that name has stays
+    under its old name.
+  - When something is changed under both names while the DAG is renamed, each
+    name keeps its own.
 - A DAG's latest run is its newest run that is not a backfill run, wherever
   the latest run is shown or checked: the DAG list, the DAG's details,
   `dagu status`, and the scheduler. A DAG whose only runs are backfill runs

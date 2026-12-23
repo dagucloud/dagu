@@ -214,6 +214,8 @@ type recordCopy struct {
 
 	original *persis.Record
 	data     []byte
+	// written is unset when newName had the same data before.
+	written bool
 	// replaced is what a deleted DAG had left under newName, or nil.
 	replaced *persis.Record
 }
@@ -231,9 +233,11 @@ func (c *recordCopy) copy(ctx context.Context, keep bool) (bool, error) {
 	if err != nil && !errors.Is(err, persis.ErrNotFound) && !errors.Is(err, persis.ErrCorrupt) {
 		return false, err
 	}
+	c.original, c.data = original, data
 	switch {
 	case current != nil && bytes.Equal(current.Data, data):
 		// Copied by an attempt that did not finish.
+		return true, nil
 	case keep:
 		err = c.col.Create(ctx, next)
 		if errors.Is(err, persis.ErrConflict) {
@@ -244,11 +248,8 @@ func (c *recordCopy) copy(ctx context.Context, keep bool) (bool, error) {
 		c.replaced = current
 		err = c.col.Put(ctx, next)
 	}
-	if err != nil {
-		return false, err
-	}
-	c.original, c.data = original, data
-	return true, nil
+	c.written = err == nil
+	return c.written, err
 }
 
 // read returns the record of oldName and its data under newName, or nil when
@@ -275,8 +276,9 @@ func (c *recordCopy) read(ctx context.Context) (*persis.Record, []byte, error) {
 	return original, data, nil
 }
 
-// dropOriginal removes the record of oldName, only as it was copied: one
-// changed since is copied again.
+// dropOriginal removes the record of oldName, only as it was copied. One
+// changed since is copied again, unless the copy changed too: then each name
+// keeps its own.
 func (c *recordCopy) dropOriginal(ctx context.Context) error {
 	for {
 		err := c.col.CompareAndDelete(ctx, c.original)
@@ -286,15 +288,23 @@ func (c *recordCopy) dropOriginal(ctx context.Context) error {
 		if !errors.Is(err, persis.ErrConflict) {
 			return err
 		}
-		if copied, err := c.copy(ctx, false); err != nil || !copied {
+		original, data, err := c.read(ctx)
+		if err != nil || original == nil {
 			return err
 		}
+		if err := c.col.CompareAndSwap(ctx, c.id(c.newName), c.data, data); err != nil {
+			return fmt.Errorf("update the copy: %w", err)
+		}
+		c.original, c.data = original, data
 	}
 }
 
 // undo takes the copy from newName, unless it changed since, and puts back
 // what the copy replaced.
 func (c *recordCopy) undo(ctx context.Context) error {
+	if !c.written {
+		return nil
+	}
 	var err error
 	if c.replaced != nil {
 		err = c.col.CompareAndSwap(ctx, c.replaced.ID, c.data, c.replaced.Data)

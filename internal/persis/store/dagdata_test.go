@@ -6,6 +6,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -197,6 +198,10 @@ type putError struct{ persis.Collection }
 
 func (putError) Put(context.Context, *persis.Record) error { return assert.AnError }
 
+type getError struct{ persis.Collection }
+
+func (getError) Get(context.Context, string) (*persis.Record, error) { return nil, assert.AnError }
+
 // A rename that fails at any step leaves both names with what they had.
 func TestDAGDataRenameFails(t *testing.T) {
 	t.Parallel()
@@ -308,6 +313,40 @@ func TestDAGDataRenameKeepsAWriteDuringIt(t *testing.T) {
 	want["scheduler"] = "alice"
 	assert.Equal(t, want, s.of(t, "nightly"))
 	assert.Empty(t, s.of(t, "etl"))
+}
+
+// What is written under both names stays under both.
+func TestDAGDataCarryKeepsWritesToBothNames(t *testing.T) {
+	t.Parallel()
+	s := newDAGDataStores(t)
+	s.save(t, "etl", "etl")
+	drop, err := store.NewDAGData(s.backend, true).Carry(t.Context(), "etl", "nightly", false)
+	require.NoError(t, err)
+
+	s.saveRecords(t, "etl", "alice")
+	s.saveRecords(t, "nightly", "bob")
+	drop(t.Context())
+
+	assert.Equal(t, dagRecordsOf("alice"), s.of(t, "etl"))
+	want := dagDataOf("etl")
+	maps.Copy(want, dagRecordsOf("bob"))
+	assert.Equal(t, want, s.of(t, "nightly"))
+}
+
+// A carry that fails leaves the records that an earlier one copied, which the
+// DAG with the new name has by now.
+func TestDAGDataCarryFailsAfterAnother(t *testing.T) {
+	t.Parallel()
+	s := newDAGDataStores(t)
+	s.save(t, "etl", "etl")
+	_, err := store.NewDAGData(s.backend, true).Carry(t.Context(), "etl", "nightly", false)
+	require.NoError(t, err)
+	s.backend.wrapped[persis.CollectionIncidents] = getError{s.backend.MemoryBackend.Collection(persis.CollectionIncidents)}
+
+	_, err = store.NewDAGData(s.backend, true).Carry(t.Context(), "etl", "nightly", true)
+
+	require.ErrorIs(t, err, assert.AnError)
+	assert.Equal(t, dagRecordsOf("etl"), s.of(t, "nightly"))
 }
 
 // A record that cannot be read does not stop the rename, and stays.

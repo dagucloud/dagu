@@ -249,6 +249,11 @@ func TestLibraryDAGRepositoryRename(t *testing.T) {
 	repo, err := stores.LibraryDAGRepository()
 	require.NoError(t, err)
 
+	// Neither file has to load.
+	for _, path := range []string{filepath.Join(stores.Paths.DAGsDir, sampleDAG+".yaml"), filepath.Join(cfg.Paths.AltDAGsDir, "cleanup.yaml")} {
+		require.NoError(t, os.WriteFile(path, []byte("steps: ["), 0o600))
+	}
+
 	require.NoError(t, repo.Rename(ctx, sampleDAG, "renamed"))
 	require.NoError(t, repo.Rename(ctx, "cleanup", "sweep"))
 
