@@ -315,7 +315,7 @@ func TestSignerAdmit(t *testing.T) {
 		want string
 	}{
 		"Admitted":      {"daily.yaml", "identity: [aws-a, {oidc: inventory}]\nsteps:\n  - {run: ls, identity: aws-b}\n", ""},
-		"NoIdentity":    {"da:ily.yaml", "steps:\n  - run: ls\n", ""},
+		"NoIdentity":    {"da ily.yaml", "steps:\n  - run: ls\n", ""},
 		"Missing":       {"daily.yaml", "steps:\n  - {run: ls, identity: gone}\n", `connection "gone": connection not found`},
 		"MissingSecret": {"daily.yaml", "secrets:\n  - {name: DB, provider: aws, key: db, options: {identity: gone}}\nsteps:\n  - run: ls\n", `connection "gone"`},
 		"Inherited": {"daily.yaml", "identity: gone\nsteps:\n  - {run: ls, identity: aws-a}\n  - run: ls\n",
@@ -328,7 +328,7 @@ func TestSignerAdmit(t *testing.T) {
 			`step "load" has two identities of the provider aws, connection "aws-a" and the inline aws identity`},
 		"GoogleLimit": {long, "identity: " + gcp + "\nsteps:\n  - run: ls\n", "more than the 127"},
 		"OtherLimit":  {long, "identity: aws-a\nsteps:\n  - run: ls\n", ""},
-		"Path":        {"da:ily.yaml", "identity: aws-a\nsteps:\n  - run: ls\n", `the DAG "da:ily"`},
+		"Path":        {"da ily.yaml", "identity: aws-a\nsteps:\n  - run: ls\n", `the DAG "da ily"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
