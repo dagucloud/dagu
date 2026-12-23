@@ -119,7 +119,7 @@ func Open(dir string, maxSize int64) (*Store, error) {
 		return nil, fmt.Errorf("the size limit %d is not positive", maxSize)
 	}
 	for _, sub := range []string{imagesDir, refsDir, locksDir, tmpDir} {
-		if err := os.MkdirAll(filepath.Join(dir, sub), dirMode); err != nil {
+		if err := os.MkdirAll(filepath.Join(dir, sub), dirMode); err != nil { //nolint:gosec // the caller chooses the store's directory
 			return nil, err
 		}
 	}
@@ -167,7 +167,7 @@ func (s *Store) find(named reference.Named) (Image, error) {
 			return img, err
 		}
 	}
-	data, err := os.ReadFile(s.refPath(named))
+	data, err := os.ReadFile(s.refPath(named)) //nolint:gosec // path is built from the store's own layout
 	if err != nil {
 		return Image{}, err
 	}
@@ -225,7 +225,7 @@ func (s *Store) store(ctx context.Context, reg *registry, remote *remoteImage, s
 		return Image{}, err
 	}
 	work := s.path(tmpDir, remote.digest)
-	if err := os.RemoveAll(work); err != nil {
+	if err := os.RemoveAll(work); err != nil { //nolint:gosec // path is built from the store's own layout
 		return Image{}, err
 	}
 	if err := os.Mkdir(work, dirMode); err != nil {
@@ -262,7 +262,7 @@ func (s *Store) store(ctx context.Context, reg *registry, remote *remoteImage, s
 }
 
 func download(ctx context.Context, reg *registry, d ocispec.Descriptor, path string) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fileMode)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fileMode) //nolint:gosec // path is built from the store's own layout
 	if err != nil {
 		return err
 	}
@@ -271,7 +271,7 @@ func download(ctx context.Context, reg *registry, d ocispec.Descriptor, path str
 
 // writeImage writes the files and the config of an image to dir, durably.
 func (s *Store) writeImage(dir string, layers []layer, env []string) error {
-	f, err := os.OpenFile(filepath.Join(dir, rootFSFile), os.O_RDWR|os.O_CREATE|os.O_EXCL, fileMode)
+	f, err := os.OpenFile(filepath.Join(dir, rootFSFile), os.O_RDWR|os.O_CREATE|os.O_EXCL, fileMode) //nolint:gosec // path is built from the store's own layout
 	if err != nil {
 		return err
 	}
@@ -292,7 +292,7 @@ func (s *Store) load(d digest.Digest) (Image, error) {
 		return Image{}, err
 	}
 	dir := s.path(imagesDir, d)
-	data, err := os.ReadFile(filepath.Join(dir, configFile))
+	data, err := os.ReadFile(filepath.Join(dir, configFile)) //nolint:gosec // path is built from the store's own layout
 	if err != nil {
 		return Image{}, err
 	}

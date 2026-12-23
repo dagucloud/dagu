@@ -147,7 +147,7 @@ func layOut(t *tree, blockSize, maxSize int64) (*erofsImage, error) {
 			return fmt.Errorf("the image takes more than %d bytes", maxSize)
 		}
 		if n > 0 {
-			ino.blkaddr = uint32(block)
+			ino.blkaddr = uint32(block) //nolint:gosec // block stays below maxBlocks, which fits 32 bits
 			block += n
 		}
 		return nil
@@ -203,7 +203,7 @@ func putDirBlock(b []byte, entries []dirent) int {
 	for i, e := range entries {
 		d := b[i*direntSize:]
 		binary.LittleEndian.PutUint64(d, e.inode.nid)
-		binary.LittleEndian.PutUint16(d[8:], uint16(nameOff))
+		binary.LittleEndian.PutUint16(d[8:], uint16(nameOff)) //nolint:gosec // a name starts in its block, of at most 64 KiB
 		d[10] = direntTypes[e.inode.mode&modeType]
 		d[11] = 0
 		nameOff += copy(b[nameOff:], e.name)
@@ -238,10 +238,10 @@ func (img *erofsImage) dataBlocks(ino *inode) int64 {
 func (img *erofsImage) superblock() []byte {
 	b := make([]byte, superblockSize)
 	binary.LittleEndian.PutUint32(b[0:], erofsMagic)
-	b[12] = uint8(bits.TrailingZeros64(uint64(img.blockSize)))
-	binary.LittleEndian.PutUint16(b[14:], uint16(img.inodes[0].nid))
+	b[12] = uint8(bits.TrailingZeros64(uint64(img.blockSize)))       //nolint:gosec // the block size is a positive power of two
+	binary.LittleEndian.PutUint16(b[14:], uint16(img.inodes[0].nid)) //nolint:gosec // the root is the first inode, in the first two blocks
 	binary.LittleEndian.PutUint64(b[16:], uint64(len(img.inodes)))
-	binary.LittleEndian.PutUint32(b[36:], uint32(img.blocks))
+	binary.LittleEndian.PutUint32(b[36:], uint32(img.blocks)) //nolint:gosec // layOut keeps the blocks within 32 bits
 	return b
 }
 
@@ -258,12 +258,12 @@ func (img *erofsImage) putInode(b []byte, ino *inode, n int) {
 	clear(b)
 	binary.LittleEndian.PutUint16(b[0:], format)
 	binary.LittleEndian.PutUint16(b[4:], ino.mode)
-	binary.LittleEndian.PutUint64(b[8:], uint64(ino.size))
+	binary.LittleEndian.PutUint64(b[8:], uint64(ino.size)) //nolint:gosec // a size is not negative
 	binary.LittleEndian.PutUint32(b[16:], addr)
-	binary.LittleEndian.PutUint32(b[20:], uint32(n))
+	binary.LittleEndian.PutUint32(b[20:], uint32(n)) //nolint:gosec // an image has at most maxNodes+1 inodes
 	binary.LittleEndian.PutUint32(b[24:], ino.uid)
 	binary.LittleEndian.PutUint32(b[28:], ino.gid)
-	binary.LittleEndian.PutUint64(b[32:], uint64(ino.mtime))
+	binary.LittleEndian.PutUint64(b[32:], uint64(ino.mtime)) //nolint:gosec // Linux reads the time as signed, so one before 1970 stays
 	binary.LittleEndian.PutUint32(b[40:], ino.mtimeNsec)
 	binary.LittleEndian.PutUint32(b[44:], ino.nlink)
 }
@@ -278,7 +278,7 @@ func (img *erofsImage) writeMetadata(f *os.File) error {
 	inodeBuf := make([]byte, inodeSize)
 	block := make([]byte, img.blockSize)
 	for n, ino := range img.inodes {
-		w.padTo(int64(ino.nid) << slotBits)
+		w.padTo(int64(ino.nid) << slotBits) //nolint:gosec // a nid is an offset in the image divided by 32
 		img.putInode(inodeBuf, ino, n+1)
 		w.put(inodeBuf)
 		if img.tailLen(ino) == 0 {

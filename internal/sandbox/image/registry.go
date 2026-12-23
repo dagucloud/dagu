@@ -102,25 +102,25 @@ func (r *registry) resolve(ctx context.Context, named reference.Named) (*remoteI
 	} else {
 		ref = reference.TagNameOnly(named).(reference.Tagged).Tag()
 	}
-	body, mediaType, dgst, err := r.manifest(ctx, ref, want)
+	fetched, err := r.manifest(ctx, ref, want)
 	if err != nil {
 		return nil, err
 	}
-	if mediaType == ocispec.MediaTypeImageIndex || mediaType == mediaTypeDockerManifestList {
-		desc, err := pickPlatform(body)
+	if fetched.mediaType == ocispec.MediaTypeImageIndex || fetched.mediaType == mediaTypeDockerManifestList {
+		desc, err := pickPlatform(fetched.body)
 		if err != nil {
 			return nil, err
 		}
-		if body, mediaType, dgst, err = r.manifest(ctx, desc.Digest.String(), desc); err != nil {
+		if fetched, err = r.manifest(ctx, desc.Digest.String(), desc); err != nil {
 			return nil, err
 		}
 	}
-	if mediaType != ocispec.MediaTypeImageManifest && mediaType != mediaTypeDockerManifest {
-		return nil, fmt.Errorf("the manifest type %q is not an image", mediaType)
+	if fetched.mediaType != ocispec.MediaTypeImageManifest && fetched.mediaType != mediaTypeDockerManifest {
+		return nil, fmt.Errorf("the manifest type %q is not an image", fetched.mediaType)
 	}
 
 	var m ocispec.Manifest
-	if err := json.Unmarshal(body, &m); err != nil {
+	if err := json.Unmarshal(fetched.body, &m); err != nil {
 		return nil, fmt.Errorf("read the manifest: %w", err)
 	}
 	if m.Config.MediaType != ocispec.MediaTypeImageConfig && m.Config.MediaType != mediaTypeDockerConfig {
@@ -160,7 +160,7 @@ func (r *registry) resolve(ctx context.Context, named reference.Named) (*remoteI
 			return nil, fmt.Errorf("the diff ID of layer %d: %w", i+1, err)
 		}
 	}
-	return &remoteImage{digest: dgst, layers: m.Layers, config: config}, nil
+	return &remoteImage{digest: fetched.digest, layers: m.Layers, config: config}, nil
 }
 
 // pickPlatform returns the manifest of an index for the host's platform.
@@ -192,31 +192,38 @@ func checkDescriptor(d ocispec.Descriptor) error {
 	return nil
 }
 
+// fetchedManifest is a manifest as a registry sent it.
+type fetchedManifest struct {
+	body      []byte
+	mediaType string
+	digest    digest.Digest
+}
+
 // manifest fetches the manifest that ref names. When want names a digest,
 // the manifest must match it, and its size when want has one; otherwise its
 // digest is the SHA-256 of what the registry sent.
-func (r *registry) manifest(ctx context.Context, ref string, want ocispec.Descriptor) ([]byte, string, digest.Digest, error) {
+func (r *registry) manifest(ctx context.Context, ref string, want ocispec.Descriptor) (fetchedManifest, error) {
 	resp, err := r.get(ctx, "/manifests/"+ref, strings.Join(manifestTypes, ", "))
 	if err != nil {
-		return nil, "", "", err
+		return fetchedManifest{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxManifestSize+1))
 	if err != nil {
-		return nil, "", "", fmt.Errorf("read the manifest: %w", err)
+		return fetchedManifest{}, fmt.Errorf("read the manifest: %w", err)
 	}
 	if len(body) > maxManifestSize {
-		return nil, "", "", fmt.Errorf("the manifest has more than %d bytes", maxManifestSize)
+		return fetchedManifest{}, fmt.Errorf("the manifest has more than %d bytes", maxManifestSize)
 	}
-	dgst := digest.FromBytes(body)
+	m := fetchedManifest{body: body, digest: digest.FromBytes(body)}
 	if want.Digest != "" {
 		if want.Size >= 0 && int64(len(body)) != want.Size {
-			return nil, "", "", fmt.Errorf("the manifest %s has %d bytes, not %d", want.Digest, len(body), want.Size)
+			return fetchedManifest{}, fmt.Errorf("the manifest %s has %d bytes, not %d", want.Digest, len(body), want.Size)
 		}
 		if want.Digest.Algorithm().FromBytes(body) != want.Digest {
-			return nil, "", "", fmt.Errorf("the manifest does not match its digest %s", want.Digest)
+			return fetchedManifest{}, fmt.Errorf("the manifest does not match its digest %s", want.Digest)
 		}
-		dgst = want.Digest
+		m.digest = want.Digest
 	}
 
 	// A manifest names its own type, and the registry's header tells the
@@ -225,16 +232,16 @@ func (r *registry) manifest(ctx context.Context, ref string, want ocispec.Descri
 		MediaType string `json:"mediaType"`
 	}
 	if err := json.Unmarshal(body, &probe); err != nil {
-		return nil, "", "", fmt.Errorf("read the manifest: %w", err)
+		return fetchedManifest{}, fmt.Errorf("read the manifest: %w", err)
 	}
-	mediaType := probe.MediaType
-	if mediaType == "" {
-		mediaType, _, _ = mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	m.mediaType = probe.MediaType
+	if m.mediaType == "" {
+		m.mediaType, _, _ = mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	}
-	if !slices.Contains(manifestTypes, mediaType) {
-		return nil, "", "", fmt.Errorf("the manifest type %q is not supported", mediaType)
+	if !slices.Contains(manifestTypes, m.mediaType) {
+		return fetchedManifest{}, fmt.Errorf("the manifest type %q is not supported", m.mediaType)
 	}
-	return body, mediaType, dgst, nil
+	return m, nil
 }
 
 // blob writes the blob that d describes to w, and checks its size and
@@ -286,7 +293,7 @@ func (r *registry) get(ctx context.Context, path, accept string) (*http.Response
 }
 
 func (r *registry) send(ctx context.Context, target, accept string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil) //nolint:gosec // the registry is the one that the image reference names
 	if err != nil {
 		return nil, err
 	}
@@ -296,7 +303,7 @@ func (r *registry) send(ctx context.Context, target, accept string) (*http.Respo
 	if r.auth != "" {
 		req.Header.Set("Authorization", r.auth)
 	}
-	return r.client.Do(req)
+	return r.client.Do(req) //nolint:gosec // the registry is the one that the image reference names
 }
 
 // authorize answers the challenge of a registry's WWW-Authenticate header.

@@ -361,7 +361,7 @@ func newInode(hdr *tar.Header, layer, entry int) (*inode, error) {
 		uid:       uint32(hdr.Uid),
 		gid:       uint32(hdr.Gid),
 		mtime:     hdr.ModTime.Unix(),
-		mtimeNsec: uint32(hdr.ModTime.Nanosecond()),
+		mtimeNsec: uint32(hdr.ModTime.Nanosecond()), //nolint:gosec // nanoseconds are below one billion
 		layer:     layer,
 	}
 	var err error
@@ -401,5 +401,5 @@ func encodeDev(major, minor int64) (uint32, error) {
 	if major < 0 || major > maxDevMajor || minor < 0 || minor > maxDevMinor {
 		return 0, fmt.Errorf("the device %d:%d is out of range", major, minor)
 	}
-	return uint32(minor&0xff | major<<8 | (minor&^0xff)<<12), nil
+	return uint32(minor&0xff | major<<8 | (minor&^0xff)<<12), nil //nolint:gosec // the range check above keeps it in 32 bits
 }
