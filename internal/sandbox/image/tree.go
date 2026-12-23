@@ -404,7 +404,7 @@ func (t *tree) newInode(hdr *tar.Header, layer, entry int) (*inode, error) {
 	case tar.TypeDir:
 		ino.mode |= modeDir
 	case tar.TypeSymlink:
-		if hdr.Linkname == "" || len(hdr.Linkname) > maxLinkLen || strings.IndexByte(hdr.Linkname, 0) >= 0 {
+		if hdr.Linkname == "" || len(hdr.Linkname) > maxLinkLen {
 			return nil, fmt.Errorf("the symbolic link target %q is not valid", hdr.Linkname)
 		}
 		if err := t.hold(len(hdr.Linkname)); err != nil {
