@@ -70,15 +70,15 @@ func TestComputerSecretInInstruction(t *testing.T) {
 	result.ExpectStderrNotContains("tok-12345")
 }
 
-func TestComputerUnsupportedPlatform(t *testing.T) {
+func TestComputerWithoutDisplay(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
-		t.Skip("computer steps are supported on this platform")
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux names its display with DISPLAY")
 	}
 
-	result := harness.NewRunner(t).Run("start", "unsupported.yaml")
+	result := harness.NewRunner(t).RunWithEnv([]string{"DISPLAY="}, "start", "without_display.yaml")
 	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains("desktop automation is supported on macOS and Windows only")
+	result.ExpectStderrContains("DISPLAY is not set")
 }
 
 // magenta is the color of the test window's text box, which the scripted
