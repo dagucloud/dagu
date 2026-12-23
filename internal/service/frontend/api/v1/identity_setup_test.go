@@ -163,19 +163,16 @@ func TestIdentitySetupOfConnection(t *testing.T) {
 	assert.Equal(t, new(setupIssuer), created.Issuer)
 	assert.Equal(t, &namespace, created.SubjectPrefix)
 
+	// The first setup for Google creates the server's key, which a viewer may
+	// not do. TestIdentitySetupCreatesKey covers who may.
+	admin.setup(t, api.IdentitySetupRequest{Connection: new("warehouse")})
 	viewer := admin
 	viewer.token = createAPIKeyForRole(t, server, admin.token, "viewer", api.UserRoleViewer)
 	setup := viewer.setup(t, api.IdentitySetupRequest{Connection: new("warehouse")})
 	assert.Nil(t, setup.Error)
 	assert.Equal(t, &namespace, setup.Subject)
 	assert.Contains(t, *setup.Cli, "workload-identity-pools create ")
-	// Google holds the keys itself, so they exist from now on. The issuer is
-	// pinned by the first token alone.
-	status := admin.status(t)
-	require.Len(t, status.Keys, 1)
-	assert.Contains(t, *setup.Terraform, status.Keys[0].Kid)
 	assert.False(t, setup.IssuerPinned)
-	assert.False(t, status.IssuerPinned)
 
 	setup = viewer.setup(t, api.IdentitySetupRequest{Connection: new("warehouse"), PoolExists: new(true)})
 	assert.NotContains(t, *setup.Cli, "workload-identity-pools create ")
@@ -194,6 +191,10 @@ func TestIdentitySetupOfConnection(t *testing.T) {
 
 	aws := api.IdentitySetupRequest{Provider: new(api.ConnectionProviderNameAws), Identity: &api.ConnectionIdentity{RoleArn: new(identityRoleARN)}}
 	assert.Contains(t, viewer.do(t, aws, http.StatusBadRequest).Body, "dag is required")
+	// The access to a DAG is checked by its name, which a path would get around.
+	aws.Dag = new("./of-ops")
+	viewer.do(t, aws, http.StatusBadRequest)
+	aws.Dag = nil
 	aws.Connection = new("warehouse")
 	assert.Contains(t, viewer.do(t, aws, http.StatusBadRequest).Body, "either connection")
 	viewer.do(t, api.IdentitySetupRequest{}, http.StatusBadRequest)
@@ -219,6 +220,53 @@ func TestIdentitySetupOfConnection(t *testing.T) {
 	assert.Equal(t, new("server:"+serverID+":namespace:lab"), inLab.setup(t, oidc).Subject)
 	outsider.do(t, api.IdentitySetupRequest{Provider: oidc.Provider, Identity: oidc.Identity, Dag: new("of-ops")}, http.StatusNotFound)
 	server.Client().Post("/api/v1/identity/setup", oidc).ExpectStatus(http.StatusUnauthorized).Send(t)
+}
+
+// Google holds the server's keys itself, so its setup needs one. Only a caller
+// who may create connections in the workspace that the request names creates it.
+// Anyone else reads the claims and who can.
+func TestIdentitySetupCreatesKey(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t, withIdentity)
+	admin := setupClient{server: server, token: getAdminToken(t, server)}
+	for _, name := range []string{"ops", "lab"} {
+		server.Client().Post("/api/v1/workspaces", map[string]string{"name": name}).
+			WithBearerToken(admin.token).ExpectStatus(http.StatusCreated).Send(t)
+	}
+	writeDAG(t, server.Config.Paths.DAGsDir, "of-ops.yaml", "labels: [workspace=ops]\nsteps:\n  - run: \"true\"\n")
+	request := newCreateAPIKeyRequest("lab-manager", api.UserRoleViewer)
+	request.WorkspaceAccess = &api.WorkspaceAccess{Grants: []api.WorkspaceGrant{
+		{Workspace: "ops", Role: api.UserRoleDeveloper}, {Workspace: "lab", Role: api.UserRoleManager},
+	}}
+	labManager := setupClient{server: server, token: createAPIKey(t, server, admin.token, request).Key}
+	inOps, inLab := labManager, labManager
+	inOps.query, inLab.query = "?workspace=ops", "?workspace=lab"
+
+	google := api.IdentitySetupRequest{
+		Provider: new(api.ConnectionProviderNameGcp),
+		Identity: &api.ConnectionIdentity{PoolProvider: new(identityPoolProvider), Scope: new(api.ConnectionIdentityScopeNamespace)},
+	}
+	googleOfDAG := google
+	googleOfDAG.Dag = new("of-ops")
+	for _, setup := range []api.IdentitySetup{inOps.setup(t, google), labManager.setup(t, googleOfDAG)} {
+		require.NotNil(t, setup.Error)
+		assert.Contains(t, *setup.Error, "no signing key yet")
+		assert.Contains(t, *setup.Error, "may create connections here")
+		assert.Equal(t, new(setupIssuer), setup.Issuer)
+		assert.Contains(t, *setup.Subject, ":namespace:ops")
+		assert.Nil(t, setup.Terraform)
+		assert.Nil(t, setup.Cli)
+	}
+	assert.Empty(t, admin.status(t).Keys)
+
+	created := inLab.setup(t, google)
+	assert.Nil(t, created.Error)
+	// The issuer is pinned by the first token alone.
+	status := admin.status(t)
+	require.Len(t, status.Keys, 1)
+	assert.False(t, status.IssuerPinned)
+	assert.Contains(t, *created.Terraform, status.Keys[0].Kid)
+	assert.Contains(t, *inOps.setup(t, google).Terraform, status.Keys[0].Kid)
 }
 
 // Without an issuer the claims that are known still show, and nothing is

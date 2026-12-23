@@ -4766,7 +4766,7 @@ export interface paths {
         put?: never;
         /**
          * Get the setup of a workload identity
-         * @description Returns what the provider of an identity must trust, the iss, sub, and aud of its tokens, and the documents that make it do so. Dagu applies none of them. The identity is a connection, or a provider with its settings. The sub is that of the DAG that dag names, and of the workspace or namespace otherwise. For gcp and vault, whose setup holds the server's public keys, it creates the keys when there are none. It pins no issuer. Needs viewer or above in the workspace. Not found while workload identity is off.
+         * @description Returns what the provider of an identity must trust, the iss, sub, and aud of its tokens, and the documents that make it do so. Dagu applies none of them. The identity is a connection, or a provider with its settings. The sub is that of the DAG that dag names, and of the workspace or namespace otherwise. The setup for gcp and vault holds the server's public keys. When there are none yet, a caller who may create connections in the workspace creates them, and anyone else gets the claims and an error that says so. It pins no issuer. Needs viewer or above in the workspace. Not found while workload identity is off.
          */
         post: operations["getIdentitySetup"];
         delete?: never;
@@ -11293,7 +11293,7 @@ export interface components {
             issuerPinned: boolean;
             /** @description The sub of the tokens. Absent when the DAG or its namespace gets no token */
             subject?: string;
-            /** @description Why there is no document, such as no issuer, or a sub that is too long for Google Cloud */
+            /** @description Why there is no document, such as no issuer, no key yet, or a sub that is too long for Google Cloud */
             error?: string;
             /** @description A Terraform configuration */
             terraform?: string;

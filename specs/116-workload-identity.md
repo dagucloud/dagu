@@ -911,8 +911,11 @@ above in the workspace or the namespace, as reading a connection does.
   token, the answer is 200 with `error` and the claims that are known.
 - `oidc` has no form and no `error`. Its relying party must require the
   `issuer`, the `subject`, and the audience.
-- A setup for Google Cloud or Vault creates the server's first key. No setup
-  pins the issuer.
+- A setup for Google Cloud or Vault holds the server's keys. While there are
+  none, only a caller who may create connections in the workspace or the
+  namespace creates the first one. For anyone else, the answer is 200 with the
+  claims, and `error` says that there is no key and who can create it.
+- No setup pins the issuer.
 - The details of a DAG list, in `identities`, each identity that the DAG, a
   step, a handler, or a secret names, with the names of the steps that get it
   and of the secrets read with it. A secret that gets a connection of the DAG

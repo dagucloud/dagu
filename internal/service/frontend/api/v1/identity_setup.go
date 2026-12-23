@@ -21,6 +21,11 @@ import (
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 )
 
+// errNoIdentityKey is why a caller who may not create the server's first key
+// gets no setup that holds it.
+var errNoIdentityKey = errors.New("this server has no signing key yet, and the setup for this provider must hold it. " +
+	"Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup")
+
 // GetIdentitySetup returns what the provider of an identity must trust, and
 // the documents that make it do so.
 func (a *API) GetIdentitySetup(ctx context.Context, request api.GetIdentitySetupRequestObject) (api.GetIdentitySetupResponseObject, error) {
@@ -76,6 +81,9 @@ func (a *API) identityOwnerOf(ctx context.Context, rawWorkspace, dagFile *string
 		return owner, nil
 	}
 
+	if err := ir.ValidateDAGName(*dagFile); err != nil {
+		return identityOwner{}, badConnectionRequest(err.Error())
+	}
 	dag, err := a.getDAGForSettings(ctx, *dagFile)
 	if err != nil {
 		return identityOwner{}, err
@@ -173,9 +181,11 @@ func (a *API) setUpIdentity(ctx context.Context, target ir.IdentityTarget, owner
 	}
 	var jwks []byte
 	if setup.HoldsKeys(target.Provider) {
-		keys, err := a.identity.EnsureKeys(ctx)
-		if err != nil {
-			return err
+		keys := status.Keys
+		if len(keys) == 0 {
+			if keys, err = a.createIdentityKey(ctx, owner.workspace); err != nil {
+				return err
+			}
 		}
 		if jwks, err = json.Marshal(keys.JWKS(time.Now())); err != nil {
 			return err
@@ -204,6 +214,18 @@ func (a *API) setUpIdentity(ctx context.Context, target ir.IdentityTarget, owner
 		}
 	}
 	return nil
+}
+
+// createIdentityKey creates the server's first key for a caller who may create
+// connections of workspace, and fails with errNoIdentityKey for another one.
+func (a *API) createIdentityKey(ctx context.Context, workspace *string) (identity.KeySet, error) {
+	if _, err := a.connectionOwner(ctx, workspace, auth.Role.CanManageAudit); err != nil {
+		return nil, errNoIdentityKey
+	}
+	if err := a.requireExternalConnectionsWrite(ctx); err != nil {
+		return nil, errNoIdentityKey
+	}
+	return a.identity.EnsureKeys(ctx)
 }
 
 // setIdentityClaims sets in resp what the tokens for conn, an identity

@@ -93,6 +93,13 @@ const (
 	// scopeModelChoicesWorkflow is the workflow whose model choices a
 	// request reads, named by its dag query parameter.
 	scopeModelChoicesWorkflow
+	// scopeSetupConnection is the namespace of the connection whose identity
+	// a setup names in its body. The check does not apply to a body that names
+	// a DAG and no connection.
+	scopeSetupConnection
+	// scopeSetupWorkflow is the workflow a setup names by dag in its body.
+	// The check applies only when the body names one.
+	scopeSetupWorkflow
 )
 
 // externalCheck is one action the PDP must allow on the resource of scope.
@@ -199,6 +206,16 @@ func (a *API) externalResource(ctx context.Context, r *http.Request, request any
 		if req, ok := request.(api.ListModelChoicesRequestObject); ok {
 			return externalWorkflow(ctx, req.Params.Dag, ""), true
 		}
+	case scopeSetupConnection:
+		if req, ok := request.(api.GetIdentitySetupRequestObject); ok && req.Body != nil && req.Body.Connection == nil && valueOf(req.Body.Dag) != "" {
+			return extauthz.Resource{}, false
+		}
+	case scopeSetupWorkflow:
+		req, ok := request.(api.GetIdentitySetupRequestObject)
+		if !ok || req.Body == nil || valueOf(req.Body.Dag) == "" {
+			return extauthz.Resource{}, false
+		}
+		return externalWorkflow(ctx, *req.Body.Dag, ""), true
 	}
 	// A body that names no workflow is asked on its namespace, which only a
 	// grant on every workflow of the namespace allows.
@@ -225,6 +242,21 @@ func (a *API) requireExternalLibraryWrite(ctx context.Context, name string) erro
 	}
 	resource := extauthz.LibraryWorkflowResource(fileutil.TrimYAMLFileExtension(name))
 	if err := a.checkExternal(ctx, subject, extauthz.ActionWorkflowsWrite, resource); err != nil {
+		return externalCheckError(err)
+	}
+	return nil
+}
+
+// requireExternalConnectionsWrite asks the PDP whether the caller of ctx may
+// change the connections of the namespace the request addresses. It passes a
+// request without a subject; see externalSubject.
+func (a *API) requireExternalConnectionsWrite(ctx context.Context) error {
+	subject, ok := a.externalSubject(ctx)
+	if !ok {
+		return nil
+	}
+	resource := extauthz.NamespaceResource(externalNamespaceName(ctx))
+	if err := a.checkExternal(ctx, subject, extauthz.ActionConnectionsWrite, resource); err != nil {
 		return externalCheckError(err)
 	}
 	return nil
