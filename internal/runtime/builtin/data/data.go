@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/datapath"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
@@ -242,7 +243,8 @@ func parseDelimited(raw string, cfg config) (any, error) {
 	reader := csv.NewReader(strings.NewReader(strings.TrimPrefix(raw, textenc.UTF8BOM)))
 	reader.Comma = delimiterFor(cfg)
 	reader.LazyQuotes = true
-	reader.TrimLeadingSpace = true
+	// With a tab as the delimiter, trimming would also drop empty fields.
+	reader.TrimLeadingSpace = !unicode.IsSpace(reader.Comma)
 
 	records, err := reader.ReadAll()
 	if err != nil {
