@@ -441,6 +441,9 @@ sends it the published keys.
 - A server is connected to Dagu Cloud when its license is an activation that
   checks in there. A server with an offline license, from `license.jwt`,
   `DAGU_LICENSE`, or `DAGU_LICENSE_FILE`, never is.
+- Dagu Cloud can be the issuer only for a server ID in lowercase with hyphens,
+  as Dagu creates it. For another spelling, the choice of Dagu Cloud fails and
+  pins nothing.
 - When it cannot be told, no issuer is chosen and no key is sent: the
   activation cannot be read or verified, the configured license key is not
   activated yet, or the activation is for another server ID.
@@ -457,6 +460,10 @@ sends it the published keys.
   its tokens will name the Dagu Cloud issuer and Dagu Cloud lacks the keys.
   It creates the first key when there is none, and pins no issuer. After five
   seconds, or a failure, the run goes on and logs a warning.
+- A [test of an identity](#testing-an-identity) does the same before it mints.
+  When the server runs the test, it then repeats a failed request, as below.
+  `dagu identity test` runs in its own process and tries once. The next test
+  tries again, and the server sends the keys at the next of the times above.
 - The request holds the license ID, the server ID, and the public keys, and is
   authenticated by the license's credentials. It never holds a private key.
 - The server repeats a failed request, with waits that grow to five minutes,
@@ -470,6 +477,9 @@ sends it the published keys.
 - Dagu Cloud answers what it serves. When its issuer or keys differ from the
   server's, the server treats that as a refusal, and writes the audit entry
   `identity_keys_mismatch` of category `system`.
+- After another issuer is pinned, the server sends nothing more, and Dagu Cloud
+  goes on serving the last keys it accepted, one that leaked since included.
+  The admin removes every trust in the Dagu Cloud issuer.
 
 ### Key Rotation
 

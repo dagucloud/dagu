@@ -24,8 +24,7 @@ func HasServerID(licenseDir string) bool {
 	return fileutil.FileExists(filepath.Join(licenseDir, serverIDFile))
 }
 
-// GetOrCreateServerID reads the server ID from the license directory, and
-// returns it in lowercase, the one form that Dagu Cloud accepts in an issuer.
+// GetOrCreateServerID reads the server ID from the license directory.
 // If the file does not exist, it generates a new UUID v7 and persists it.
 // Processes that create the file at once all get the ID of the first.
 func GetOrCreateServerID(licenseDir string) (string, error) {
@@ -48,11 +47,10 @@ func GetOrCreateServerID(licenseDir string) (string, error) {
 	}
 
 	id := strings.TrimSpace(string(data))
-	parsed, err := uuid.Parse(id)
-	if err != nil {
+	if _, err := uuid.Parse(id); err != nil {
 		return regenerateServerID(idPath)
 	}
-	return parsed.String(), nil
+	return id, nil
 }
 
 // createServerID writes a new server ID to idPath and returns it. It returns an

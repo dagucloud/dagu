@@ -19,6 +19,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/cloudconn"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
 )
 
 const testIssuer = "https://dagu.example.com/oidc"
@@ -96,6 +100,30 @@ func TestIdentityTestVault(t *testing.T) {
 	assert.Contains(t, stdout, `claim "sub" does not match`)
 	assert.Contains(t, stdout, "may not have it yet")
 	assert.NotContains(t, stdout+stderr, vault.token)
+}
+
+// The command mints a token in its own process, so it sends the key to Dagu
+// Cloud itself. Without a license, what it tried is left for the server.
+func TestIdentityTestSendsKeys(t *testing.T) {
+	t.Parallel()
+	h := newNamespacesHome(t, false)
+	content, err := os.ReadFile(h.config)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(h.config, append(content, "experimental_workload_identity: true\n"...), 0o600))
+	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: filepath.Join(h.home, "data")}})
+	server, err := stores.IdentityServer()
+	require.NoError(t, err)
+	issuer, err := server.IssuerURL(identity.IssuerCloud)
+	require.NoError(t, err)
+	_, err = stores.IdentityKeyStore().PinIssuer(t.Context(), issuer)
+	require.NoError(t, err)
+
+	stdout, _, err := h.runDagu(t, []*cobra.Command{Identity()}, "identity", "test", "oidc", "--audience=https://api.example")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, issuer)
+	uploader, err := stores.IdentityUploader(t.Context(), nil)
+	require.NoError(t, err)
+	assert.Equal(t, cloudconn.ErrNotConnected.Error(), uploader.Status(t.Context()).Error)
 }
 
 func TestIdentityTestNamespace(t *testing.T) {
