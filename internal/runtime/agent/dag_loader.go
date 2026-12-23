@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -53,7 +54,7 @@ func (l *fallbackDAGLoader) GetDAG(ctx context.Context, name string) (*ir.DAG, e
 
 	dag, err := l.local.GetDetails(ctx, name, persis.DAGLoadOptions{})
 	if err == nil {
-		l.nameBesideCaller(dag)
+		l.nameBesideCaller(name, dag)
 		return dag, nil
 	}
 	// Only fallback to remote for not-found errors; propagate other errors directly
@@ -84,15 +85,17 @@ func (l *fallbackDAGLoader) GetDAG(ctx context.Context, name string) (*ir.DAG, e
 	return remoteDAG, nil
 }
 
-// nameBesideCaller names dag, in its workload identities, by its path beside
-// the caller's entry in the DAG directory. The lookup also searches where the
-// links of the caller's file lead, and that place can change.
-func (l *fallbackDAGLoader) nameBesideCaller(dag *ir.DAG) {
+// nameBesideCaller names dag, which name found, in its workload identities by
+// its path beside the caller's entry in the DAG directory. The lookup also
+// searches where the links of the caller's file lead, and that place can
+// change. A DAG that is found anywhere else keeps its own entry.
+func (l *fallbackDAGLoader) nameBesideCaller(name string, dag *ir.DAG) {
 	if l.caller.IdentityFile == "" || l.caller.SourceFile == "" {
 		return
 	}
 	rel, err := filepath.Rel(filepath.Dir(l.caller.SourceFile), dag.SubjectFile())
-	if err != nil || !filepath.IsLocal(rel) {
+	if err != nil || !filepath.IsLocal(rel) ||
+		fileutil.TrimYAMLFileExtension(rel) != fileutil.TrimYAMLFileExtension(filepath.Clean(filepath.FromSlash(name))) {
 		return
 	}
 	entry := filepath.Join(filepath.Dir(l.caller.IdentityFile), rel)

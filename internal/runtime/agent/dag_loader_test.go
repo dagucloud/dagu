@@ -172,25 +172,32 @@ func TestDAGLoaderNamesChildByEntry(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(data, name), nil, 0o600))
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(mount, "other.yaml"), nil, 0o600))
-	if err := os.Symlink(filepath.Join("..data-v1", "child.yaml"), filepath.Join(mount, "child.yaml")); err != nil {
-		t.Skipf("symlink creation is unavailable: %v", err)
+	for _, name := range []string{"child.yaml", "alias.yaml"} {
+		if err := os.Symlink(filepath.Join("..data-v1", "child.yaml"), filepath.Join(mount, name)); err != nil {
+			t.Skipf("symlink creation is unavailable: %v", err)
+		}
 	}
 
 	caller := &ir.DAG{SourceFile: filepath.Join(data, "etl.yaml"), IdentityFile: filepath.Join(mount, "etl.yaml")}
+	child := ir.DAG{SourceFile: filepath.Join(data, "child.yaml")}
+	alias := ir.DAG{SourceFile: child.SourceFile, IdentityFile: filepath.Join(data, "alias.yaml")}
 	for name, tt := range map[string]struct {
 		caller *ir.DAG
+		name   string
 		found  ir.DAG
 		want   string
 	}{
-		"Beside":       {caller, ir.DAG{SourceFile: filepath.Join(data, "child.yaml")}, filepath.Join(mount, "child.yaml")},
-		"AnotherFile":  {caller, ir.DAG{SourceFile: filepath.Join(data, "other.yaml")}, ""},
-		"NoEntry":      {caller, ir.DAG{SourceFile: filepath.Join(data, "gone.yaml")}, ""},
-		"OwnEntry":     {caller, ir.DAG{SourceFile: filepath.Join(data, "child.yaml"), IdentityFile: filepath.Join(dir, "child.yaml")}, filepath.Join(dir, "child.yaml")},
-		"CallerNoLink": {&ir.DAG{SourceFile: caller.SourceFile}, ir.DAG{SourceFile: filepath.Join(data, "child.yaml")}, ""},
+		"Beside":       {caller, "./child", child, filepath.Join(mount, "child.yaml")},
+		"BesideLink":   {caller, "./alias.yaml", alias, filepath.Join(mount, "alias.yaml")},
+		"ByPath":       {caller, "team/..data-v1/alias", alias, alias.IdentityFile},
+		"AnotherFile":  {caller, "./other", ir.DAG{SourceFile: filepath.Join(data, "other.yaml")}, ""},
+		"NoEntry":      {caller, "./gone", ir.DAG{SourceFile: filepath.Join(data, "gone.yaml")}, ""},
+		"OwnEntry":     {caller, "child", ir.DAG{SourceFile: child.SourceFile, IdentityFile: filepath.Join(dir, "child.yaml")}, filepath.Join(dir, "child.yaml")},
+		"CallerNoLink": {&ir.DAG{SourceFile: caller.SourceFile}, "./child", child, ""},
 	} {
 		local := new(mockDAGLoader)
-		local.On("GetDetails", mock.Anything, "./child", mock.Anything).Return(&tt.found, nil)
-		dag, err := newDAGLoader(tt.caller, local, nil).GetDAG(t.Context(), "./child")
+		local.On("GetDetails", mock.Anything, tt.name, mock.Anything).Return(&tt.found, nil)
+		dag, err := newDAGLoader(tt.caller, local, nil).GetDAG(t.Context(), tt.name)
 		require.NoError(t, err)
 		assert.Equal(t, tt.want, dag.IdentityFile, name)
 	}
