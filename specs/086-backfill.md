@@ -246,9 +246,10 @@ dagu backfill start <DAG> (--from <time> [--to <time>] [--by <dates entry>] | --
   file is gone and a new one has the content it was last synced with. When
   several files with that content are gone, the new DAG is suspended when one
   of them was. The pull's result and the log name the DAGs that it suspended.
-  A DAG that only changes its folder keeps its own suspension, and a file that
-  an earlier pull found gone counts no more. The old name keeps its suspend
-  flag, which holds back the runs queued or retried under it.
+  A file that comes back with its name and content in another folder is no
+  rename, since a folder is no part of the name that a suspension is kept by,
+  and a file that an earlier pull found gone counts no more. The old name
+  keeps its suspend flag, which holds back the runs queued or retried under it.
 - An active DAG that is renamed through the API stays active, also under a name
   that has the flag of an earlier DAG.
 - A DAG's latest run is its newest run that is not a backfill run, wherever

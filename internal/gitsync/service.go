@@ -342,50 +342,85 @@ func (s *serviceImpl) carrySuspension(ctx context.Context, kind SyncItemKind, ol
 	return nil
 }
 
-// renamedDAGs holds the IDs of DAGs with one content: those whose file names
-// left the repository, and those that a pull brings under new file names.
+// renamedDAGs holds the IDs of DAGs with one content: those that left the
+// repository, and those that a pull brings.
 type renamedDAGs struct {
 	from, to []string
 }
 
+// dagFile is a DAG and the hash of its content.
+type dagFile struct {
+	id, hash string
+}
+
+// inAnyFolder returns the file without its folder, which is no part of the
+// name that a DAG's suspension is kept by.
+func (f dagFile) inAnyFolder() dagFile {
+	return dagFile{id: path.Base(f.id), hash: f.hash}
+}
+
 // remoteRenames returns the DAGs that the remote renamed: new DAGs with the
 // content that DAGs which left the repository were last synced with. A DAG
-// whose file name stays, in another folder, is not renamed.
-func (s *serviceImpl) remoteRenames(state *State, items []repoSyncItem) ([]*renamedDAGs, error) {
-	repoNames := make(map[string]struct{})
-	for _, item := range items {
-		if item.kind == SyncItemKindDAG {
-			repoNames[path.Base(item.id)] = struct{}{}
-		}
-	}
-	knownNames := make(map[string]struct{})
-	byHash := make(map[string]*renamedDAGs)
+// that only moved to another folder is not renamed.
+func (s *serviceImpl) remoteRenames(state *State, items []repoSyncItem, repoFileSet map[string]struct{}) ([]*renamedDAGs, error) {
+	var left []dagFile
 	for id, item := range state.Items {
-		if item.Kind != SyncItemKindDAG {
-			continue
-		}
-		name := path.Base(id)
-		knownNames[name] = struct{}{}
 		// A DAG that an earlier pull found deleted, and one that another sync
-		// took over, were not renamed by this pull.
-		if _, stays := repoNames[name]; stays || item.LastSyncedHash == "" || item.RemoteDeleted || item.HandedOff {
+		// took over, did not leave with this pull.
+		if _, stays := repoFileSet[id]; stays || item.Kind != SyncItemKindDAG || item.LastSyncedHash == "" || item.RemoteDeleted || item.HandedOff {
 			continue
 		}
-		if byHash[item.LastSyncedHash] == nil {
-			byHash[item.LastSyncedHash] = &renamedDAGs{}
-		}
-		byHash[item.LastSyncedHash].from = append(byHash[item.LastSyncedHash].from, id)
+		left = append(left, dagFile{id: id, hash: item.LastSyncedHash})
 	}
-	if len(byHash) == 0 {
+	if len(left) == 0 {
 		return nil, nil
 	}
+	added, err := s.newDAGs(state, items)
+	if err != nil {
+		return nil, err
+	}
 
-	var renames []*renamedDAGs
-	for _, item := range items {
-		if item.kind != SyncItemKindDAG {
+	leftNames, addedNames := make(map[dagFile]struct{}), make(map[dagFile]struct{})
+	for _, dag := range left {
+		leftNames[dag.inAnyFolder()] = struct{}{}
+	}
+	for _, dag := range added {
+		addedNames[dag.inAnyFolder()] = struct{}{}
+	}
+	byHash := make(map[string]*renamedDAGs)
+	for _, dag := range left {
+		if _, moved := addedNames[dag.inAnyFolder()]; moved {
 			continue
 		}
-		if _, known := knownNames[path.Base(item.id)]; known {
+		if byHash[dag.hash] == nil {
+			byHash[dag.hash] = &renamedDAGs{}
+		}
+		byHash[dag.hash].from = append(byHash[dag.hash].from, dag.id)
+	}
+	var renames []*renamedDAGs
+	for _, dag := range added {
+		renamed := byHash[dag.hash]
+		if _, moved := leftNames[dag.inAnyFolder()]; moved || renamed == nil {
+			continue
+		}
+		if top := state.Items[path.Base(dag.id)]; top != nil && top.Kind == SyncItemKindDAG {
+			// The suspension of the name is that of the DAG at the top.
+			continue
+		}
+		if len(renamed.to) == 0 {
+			slices.Sort(renamed.from)
+			renames = append(renames, renamed)
+		}
+		renamed.to = append(renamed.to, dag.id)
+	}
+	return renames, nil
+}
+
+// newDAGs returns the DAGs of items that are not here yet.
+func (s *serviceImpl) newDAGs(state *State, items []repoSyncItem) ([]dagFile, error) {
+	var added []dagFile
+	for _, item := range items {
+		if item.kind != SyncItemKindDAG || state.Items[item.id] != nil {
 			continue
 		}
 		localPath, err := s.safeItemFilePath(item.id, item.kind, item.extension)
@@ -393,7 +428,6 @@ func (s *serviceImpl) remoteRenames(state *State, items []repoSyncItem) ([]*rena
 			return nil, err
 		}
 		if _, err := os.Lstat(localPath); !os.IsNotExist(err) || s.untrackedDAGExtension(item) != "" {
-			// A DAG that is here already is not new.
 			continue
 		}
 		repoFilePath, err := s.safeRepoPathToFilePath(item.repoPath)
@@ -404,17 +438,9 @@ func (s *serviceImpl) remoteRenames(state *State, items []repoSyncItem) ([]*rena
 		if err != nil {
 			return nil, err
 		}
-		renamed := byHash[hash]
-		if renamed == nil {
-			continue
-		}
-		if len(renamed.to) == 0 {
-			slices.Sort(renamed.from)
-			renames = append(renames, renamed)
-		}
-		renamed.to = append(renamed.to, item.id)
+		added = append(added, dagFile{id: item.id, hash: hash})
 	}
-	return renames, nil
+	return added, nil
 }
 
 // suspendRemoteRenames keeps the DAGs suspended that the remote renamed, and
@@ -422,11 +448,11 @@ func (s *serviceImpl) remoteRenames(state *State, items []repoSyncItem) ([]*rena
 // unknown, so one that is suspended counts for all of them. A pull calls it
 // before it removes anything, so that the pull after one that fails here
 // finds the renames again.
-func (s *serviceImpl) suspendRemoteRenames(ctx context.Context, state *State, items []repoSyncItem) ([]string, error) {
+func (s *serviceImpl) suspendRemoteRenames(ctx context.Context, state *State, items []repoSyncItem, repoFileSet map[string]struct{}) ([]string, error) {
 	if s.dagSuspensions == nil {
 		return nil, nil
 	}
-	renames, err := s.remoteRenames(state, items)
+	renames, err := s.remoteRenames(state, items, repoFileSet)
 	if err != nil {
 		return nil, err
 	}
@@ -772,7 +798,7 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 	if err := s.forgetMovedWikiEdits(state, items, repoFileSet); err != nil {
 		return localSyncResult{}, err
 	}
-	suspended, err := s.suspendRemoteRenames(ctx, state, items)
+	suspended, err := s.suspendRemoteRenames(ctx, state, items, repoFileSet)
 	if err != nil {
 		return localSyncResult{}, err
 	}

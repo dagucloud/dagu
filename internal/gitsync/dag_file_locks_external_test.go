@@ -291,6 +291,26 @@ func TestPullKeepsRenamedDAGSuspended(t *testing.T) {
 			want: []string{"ops/east", "ops/west"},
 		},
 		{
+			// Every YAML file is synced, also one in a folder that no DAG is
+			// read from. One with the old or the new name hides no rename.
+			name:   "OldNameInFolder",
+			before: []string{"etl", "sub/etl"}, suspended: []string{"etl"},
+			removed: []string{"etl"}, added: []string{"nightly"},
+			want: []string{"nightly"},
+		},
+		{
+			name:   "NewNameInFolder",
+			before: []string{"etl", "sub/nightly"}, suspended: []string{"etl"},
+			removed: []string{"etl"}, added: []string{"nightly"},
+			want: []string{"nightly"},
+		},
+		{
+			// The suspension of the name is that of the DAG at the top.
+			name:   "NewNameAtTop",
+			before: []string{"etl", "nightly"}, suspended: []string{"etl"},
+			removed: []string{"etl"}, added: []string{"sub/nightly"},
+		},
+		{
 			// A folder is no part of a DAG's name, which has its flag.
 			name:   "MovedToFolder",
 			before: []string{"a/gone", "a/x", "a/y"}, suspended: []string{"gone", "x"},
@@ -298,8 +318,8 @@ func TestPullKeepsRenamedDAGSuspended(t *testing.T) {
 		},
 		{
 			name:   "MovedAndCopied",
-			before: []string{"a/x"}, suspended: []string{"x"},
-			removed: []string{"a/x"}, added: []string{"b/copy", "b/x"},
+			before: []string{"x"}, suspended: []string{"x"},
+			removed: []string{"x"}, added: []string{"b/copy", "b/x"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
