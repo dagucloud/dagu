@@ -1178,6 +1178,45 @@ func TestSendWithPlainAuthOnly(t *testing.T) {
 	assert.Equal(t, []string{"to@example.com"}, server.RecordedRecipients())
 }
 
+// The recording server accepts only PLAIN, so a send that picks LOGIN fails.
+func TestSendPicksAuthMechanism(t *testing.T) {
+	t.Parallel()
+
+	plain := "AUTH PLAIN " + base64.StdEncoding.EncodeToString([]byte("\x00user\x00secret"))
+	tests := []struct {
+		name       string
+		mechanisms string
+		wantAuth   string
+		wantErr    string
+	}{
+		{name: "LowercasePlain", mechanisms: "cram-md5 plain", wantAuth: plain},
+		{name: "LoginBeforePlain", mechanisms: "LOGIN PLAIN", wantAuth: "AUTH LOGIN", wantErr: "LOGIN auth failed"},
+		{name: "PlainBeforeLogin", mechanisms: "PLAIN LOGIN", wantAuth: "AUTH LOGIN", wantErr: "LOGIN auth failed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			server, err := newSMTPRecordingServer()
+			require.NoError(t, err)
+			server.authMechanisms = tt.mechanisms
+			t.Cleanup(func() { _ = server.Close() })
+			go server.Serve()
+			host, port, err := net.SplitHostPort(server.Address())
+			require.NoError(t, err)
+
+			client := New(Config{Host: host, Port: port, Username: "user", Password: "secret"})
+			err = client.Send(context.Background(), "from@example.com", []string{"to@example.com"}, "Subject", "Body", nil)
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tt.wantErr)
+			}
+			assert.Equal(t, []string{tt.wantAuth}, server.RecordedAuth())
+		})
+	}
+}
+
 type smtpRecordingServer struct {
 	listener           net.Listener
 	leafDER            []byte
