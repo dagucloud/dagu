@@ -183,7 +183,9 @@ func (e *harnessExecutor) typeReply(ctx context.Context, cfg providerConfig, std
 // correctReply runs the CLI of cfg once more to write reply, rejected for
 // reason, as JSON that matches the output_schema.
 func (e *harnessExecutor) correctReply(ctx context.Context, cfg providerConfig, reply string, reason error) (string, error) {
-	e.correction = e.typed.correction(reply, reason)
+	// The prompt can become an argument of the CLI, which any user of the host
+	// can read. The reason can quote the reply.
+	e.correction = newStepMasker(ctx, nil).MaskString(e.typed.correction(reply, reason))
 	defer func() { e.correction = "" }()
 	// The session of a managed server holds the finished task.
 	cfg.mode = agentcli.ManagedMode{}

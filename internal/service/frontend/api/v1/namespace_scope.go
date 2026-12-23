@@ -494,7 +494,6 @@ func (a *API) inOtherNamespace() bool {
 type dagWebhookStore interface {
 	GetByDAGName(ctx context.Context, dagName string) (*auth.Webhook, error)
 	DeleteByDAGName(ctx context.Context, dagName string) error
-	RenameDAG(ctx context.Context, oldName, newName string) error
 }
 
 // dagWebhooks returns the webhooks of the API's namespace, or nil when the
@@ -574,10 +573,6 @@ func (s serviceWebhooks) GetByDAGName(ctx context.Context, dagName string) (*aut
 
 func (s serviceWebhooks) DeleteByDAGName(ctx context.Context, dagName string) error {
 	return s.service.DeleteWebhook(ctx, dagName)
-}
-
-func (s serviceWebhooks) RenameDAG(ctx context.Context, oldName, newName string) error {
-	return s.service.RenameWebhook(ctx, oldName, newName)
 }
 
 // requireDeveloperInScope requires the developer role or above: in the

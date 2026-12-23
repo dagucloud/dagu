@@ -11735,9 +11735,18 @@ export interface components {
             conflicts?: string[];
             /** @description New DAGs that a pull suspended, since it found them renamed from a suspended DAG */
             suspended?: string[];
+            /** @description Webhooks that a pull left under the old names of DAGs that it found renamed. The new DAGs need new ones */
+            leftWebhooks?: components["schemas"]["SyncLeftWebhook"][];
             errors?: components["schemas"]["SyncError"][];
             /** Format: date-time */
             timestamp: string;
+        };
+        /** @description A webhook that still points to the old name of a renamed DAG. A pull takes a DAG for renamed when a new one has the content of one that left the repository, which only suggests a rename */
+        SyncLeftWebhook: {
+            /** @description Sync item ID of the DAG that left the repository, which the webhook points to */
+            from: string;
+            /** @description Sync item ID of the new DAG */
+            to: string;
         };
         /** @description Request to publish a sync item */
         SyncPublishRequest: {

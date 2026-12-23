@@ -18,11 +18,14 @@ the binary shows.
 
 Implemented so far, with the switch on:
 
-- [Naming an Identity](#naming-an-identity). A step gets no credentials yet.
+- [Naming an Identity](#naming-an-identity).
 - [Issuer](#issuer), its [documents](#documents), and
   [Key Rotation](#key-rotation), without the upload to Dagu Cloud.
 - [CLI](#cli) and [Identity API](#identity-api).
 - [Identity Connections](#identity-connections).
+- [Files and Variables](#files-and-variables) and
+  [Step Attempts](#step-attempts). A step with an identity fails before its
+  command until runs get a signer of tokens.
 - [Testing an Identity](#testing-an-identity).
 - [Secrets](#secrets). A secret with an identity fails until runs get a signer
   of tokens.
@@ -740,8 +743,9 @@ two exceptions, `AWS_CONFIG_FILE` and the endpoint variables.
 
 - `AZURE_TOKEN_CREDENTIALS` selects the credentials that Azure's default
   credential tries, and can leave out the token file.
-- `AZURE_CONFIG_DIR` is in the attempt's directory, so a login of the Azure
-  CLI ends with the attempt.
+- `AZURE_CONFIG_DIR` names a directory of the attempt that the Azure CLI
+  creates and can write to, also [in a container](#containers). A login ends
+  with the attempt.
 - The Azure CLI does not read the token file. A step logs in with
   `az login --service-principal --federated-token`.
 
@@ -763,6 +767,96 @@ two exceptions, `AWS_CONFIG_FILE` and the endpoint variables.
 - Dagu ends the Vault token with `auth/token/revoke-self`.
 - An error of the login or the revocation holds Vault's message, and never a
   token.
+
+### Step Attempts
+
+- After a step's preconditions and before its command, Dagu gets a token for
+  each identity of the step, logs in to Vault, and writes the files. A retry
+  and a repetition are new attempts, with new tokens.
+- The files are in a new directory below the system's temporary directory,
+  with mode `0700`.
+- When the attempt ends, by success, failure, timeout, or cancel, Dagu revokes
+  the Vault token and deletes the directory. When Dagu itself is killed, the
+  directory stays, with tokens that expire within 15 minutes.
+- When a token, a file, or the Vault login fails, the step fails before its
+  command. Its retry policy applies.
+- A step whose action a [workflow test](101-workflow-tests.md) mocks gets no
+  token.
+
+#### Refresh
+
+While the attempt runs, Dagu replaces each token file before its token
+expires. A process never reads part of a token.
+
+| Provider | A new token replaces one with | Interval |
+| --- | --- | --- |
+| `aws`, `gcp`, `oidc` | 5 minutes left | 10 minutes |
+| `azure` | 11 minutes left | 4 minutes |
+
+- Azure's client libraries use a token for ten minutes after they read it, so
+  an `azure` file always holds one with at least ten minutes left.
+- When Dagu cannot get a new token, the file keeps the one it has, and Dagu
+  tries again every 30 seconds. A request for a token fails after 30 seconds
+  without an answer, also before the command.
+- Dagu does not renew the Vault token. Its lifetime is that of the role, and a
+  longer step renews it itself.
+
+#### Containers
+
+A container that Dagu starts has the files at the same path, read-only.
+
+- `AZURE_CONFIG_DIR` is in the memory of the container, and can be written to.
+- The container of a DAG has the files of each step while that step runs, so
+  steps that run in it at the same time can read each other's. It has no such
+  directory when no step or handler that runs in it has an identity.
+- The files belong to the user that runs Dagu. The process in the container
+  reads them as root or with that user's ID.
+- The variables of the table are set and removed there too, whatever the
+  container or its image sets.
+
+A step fails before its command when its container cannot get the files:
+
+- The container runs on a remote Docker host, whose address is not a local
+  socket.
+- Dagu runs on Windows.
+- `container_name` names a container that already runs.
+
+#### Agents
+
+A token is not a secret of the run, so
+[Spec 103](103-step-secrets.md) does not remove it from the environment of
+an `agent.run` step. The managed host of OpenCode has one environment for
+every step, so a step with an identity uses the OpenCode CLI instead, and
+fails when it needs the managed host.
+
+#### Logs and records
+
+- Each token, the Vault token included, is masked in the step's logs, its
+  outputs, its error, its recorded fields, and what Dagu logs about it. So is
+  the signature of a token alone, which is its secret part.
+- Text is masked before a limit cuts it, such as the end of the output that
+  the error of a step quotes.
+- A tool call of an `agent.run` step whose arguments hold a token is refused,
+  as [Spec 091](091-agent-node.md) refuses one with a secret, since a child
+  run records its params.
+- A token is masked until twice its lifetime after Dagu got it. No verifier
+  accepts it by then.
+- Dagu does not find a token that the process encodes, such as in Base64, and
+  does not change the files and artifacts that the process writes.
+- The files that a CLI keeps of a
+  [conversation](114-agent-conversations.md) stay as the CLI wrote them, since
+  a changed one cannot be continued. A token that the agent saw can be in
+  them. The API never serves them.
+- The record of the step holds, for each identity, the provider, the target,
+  `sub`, the `jti` of the first token, and the number of tokens. It never
+  holds a token.
+- When the process of a step fails, the step's log ends with one line for each
+  identity. It names the target, `iss`, `sub`, and `aud`, and says what the
+  target must hold to accept the token. Dagu does not know why the process
+  failed, so the line does not say that the target refused. A canceled step
+  has no such line.
+- When the Vault login fails, the line is there too, and the error of the step
+  has Vault's message.
 
 ### Setup Documents
 
