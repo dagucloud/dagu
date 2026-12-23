@@ -315,6 +315,21 @@ type WorkerHeartbeatStore interface {
 	DeleteStale(ctx context.Context, before time.Time) (int, error)
 }
 
+// RunTrace is why a run on a worker exists. It is zero while workload identity
+// is off.
+type RunTrace struct {
+	// Traced is set when the server started the run, or when the coordinator's
+	// records showed that a run of the worker which started it calls its DAG.
+	Traced bool `json:"traced,omitempty"`
+	// CertificateID is the worker certificate that started a run whose DAG
+	// names no identity. Nothing was checked then: Parent, CallName, and
+	// NodeStep are what the worker said, for a check once a child run needs it.
+	CertificateID string       `json:"certificateId,omitempty"`
+	Parent        ir.DAGRunRef `json:"parent,omitzero"`
+	CallName      string       `json:"callName,omitempty"`
+	NodeStep      string       `json:"nodeStep,omitempty"`
+}
+
 // DAGRunLease is the shared liveness record for an accepted worker claim.
 type DAGRunLease struct {
 	AttemptKey            string              `json:"attemptKey"`
@@ -331,11 +346,9 @@ type DAGRunLease struct {
 	// or empty for a worker on the peer token or a lease that a
 	// coordinator predating it wrote.
 	CertificateID string `json:"certificateId,omitempty"`
-	// Traced is set when the coordinator's records show why the run exists:
-	// the server started it, or a worker did whose own run has such a lease
-	// and calls its DAG. A worker certificate gets identity tokens only for
-	// such a run (Spec 116). It is never set while workload identity is off.
-	Traced bool `json:"traced,omitempty"`
+	// Trace is why the run exists. A worker certificate gets identity tokens
+	// only for a run that is traced (Spec 116).
+	Trace RunTrace `json:"trace,omitzero"`
 	// StopRequested is set once a removal with stop asked the attempt to
 	// stop.
 	StopRequested   bool  `json:"stopRequested,omitempty"`

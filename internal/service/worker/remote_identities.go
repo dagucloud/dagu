@@ -6,6 +6,7 @@ package worker
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -42,7 +43,10 @@ type remoteIdentities struct {
 	// of a child DAG in its process.
 	dag      *ir.DAG
 	dagRunID string
-	now      func() time.Time
+	// call is how a step of the attempt's process called dag, or nil for the
+	// attempt's own run.
+	call *identity.Call
+	now  func() time.Time
 }
 
 var _ identity.Admission = (*remoteIdentities)(nil)
@@ -111,13 +115,18 @@ func (s *remoteIdentities) Token(ctx context.Context, req identity.TokenRequest)
 // the identity. An answer to a check holds no token.
 func (s *remoteIdentities) ask(ctx context.Context, req identity.TokenRequest, checkOnly bool) (*coordinatorv1.MintIdentityTokenResponse, ir.IdentityTarget, error) {
 	name := cmp.Or(req.Connection, req.Provider)
-	resp, err := s.client.MintIdentityToken(ctx, s.owner, &coordinatorv1.MintIdentityTokenRequest{
+	mint := &coordinatorv1.MintIdentityTokenRequest{
 		WorkerId: s.run.WorkerID, AttemptKey: s.run.AttemptKey, AttemptId: s.run.AttemptID, ClaimToken: s.claimToken,
 		DagName: s.dag.Name, DagRunId: s.dagRunID,
 		Connection: req.Connection, Provider: req.Provider,
 		StepName: req.Step, StepRetry: int32(req.StepRetry), //nolint:gosec // A retry count is small.
 		CheckOnly: checkOnly,
-	})
+	}
+	if s.call != nil {
+		definition := sha256.Sum256(s.call.Definition)
+		mint.CallName, mint.DefinitionSha256 = s.call.Name, definition[:]
+	}
+	resp, err := s.client.MintIdentityToken(ctx, s.owner, mint)
 	if err != nil {
 		return nil, ir.IdentityTarget{}, identityTokenError(name, err)
 	}

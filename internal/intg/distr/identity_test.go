@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"strings"
 	"sync"
 	"testing"
 
@@ -31,8 +32,9 @@ import (
 type identityVault struct {
 	address, caCert string
 
-	mu     sync.Mutex
-	tokens []string
+	mu sync.Mutex
+	// tokens and roles are those of the logins.
+	tokens, roles []string
 }
 
 func newIdentityVault(t *testing.T, secret string) *identityVault {
@@ -42,11 +44,12 @@ func newIdentityVault(t *testing.T, secret string) *identityVault {
 		switch r.URL.Path {
 		case "/v1/auth/jwt/login":
 			var login struct {
-				JWT string `json:"jwt"`
+				JWT  string `json:"jwt"`
+				Role string `json:"role"`
 			}
 			assert.NoError(t, json.NewDecoder(r.Body).Decode(&login))
 			v.mu.Lock()
-			v.tokens = append(v.tokens, login.JWT)
+			v.tokens, v.roles = append(v.tokens, login.JWT), append(v.roles, login.Role)
 			v.mu.Unlock()
 			_, _ = io.WriteString(w, `{"auth": {"client_token": "vault-session"}}`)
 		case "/v1/auth/token/revoke-self":
@@ -135,4 +138,94 @@ steps:
 		}))
 	}
 	require.Positive(t, files)
+}
+
+// A child run on a worker logs in as its own file, whatever name another DAG
+// that the parent calls has (Spec 116, "Tokens on Workers").
+func TestIdentity_ChildFileOnWorker(t *testing.T) {
+	t.Parallel()
+	const noop = "\nsteps:\n  - name: noop\n    run: \"true\"\n    identity: false\n"
+	const read = "\nsteps:\n  - name: read\n    run: \"true\"\n    identity: false\n"
+	call := func(names ...string) string {
+		yaml := "\nworker_selector: {test: \"true\"}\ntype: graph\nsteps:\n"
+		for i, name := range names {
+			yaml += fmt.Sprintf("  - name: s%d\n    action: dag.run\n    with: {dag: %s}\n", i, name)
+			if i > 0 {
+				yaml += fmt.Sprintf("    depends: s%d\n", i-1)
+			}
+		}
+		return yaml
+	}
+	role := func(path string) string { return strings.ReplaceAll(path, "/", "-") }
+	type file struct{ path, name, steps string }
+	for _, test := range []struct {
+		name      string
+		sharedDir bool
+		parent    string
+		files     []file
+		// want are the files that the logins name.
+		want []string
+	}{
+		{
+			name: "SameStem", sharedDir: true, parent: call("team-a/deploy", "team-b/deploy"),
+			files: []file{{"team-a/deploy", "", read}, {"team-b/deploy", "", noop}},
+			want:  []string{"team-a/deploy", "team-b/deploy"},
+		},
+		{
+			// The parent names prod too, and does not run it.
+			name: "NameOfAnotherFile",
+			parent: "\nworker_selector: {test: \"true\"}\nsteps:\n" +
+				"  - {name: a, action: dag.run, with: {dag: prod}, preconditions: [{condition: a, expected: b}], continue_on: {skipped: true}}\n" +
+				"  - {name: b, action: dag.run, with: {dag: deploy}}\n",
+			files: []file{{"prod", "deploy", noop}, {"deploy", "", read}},
+			want:  []string{"deploy"},
+		},
+		{
+			name: "NameDiffersFromFile", sharedDir: true, parent: call("report"),
+			files: []file{{"report", "nightly-report", read}},
+			want:  []string{"report"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			vault := newIdentityVault(t, "pw")
+			options := []fixtureOption{withLogPersistence(), withConfigMutator(func(c *config.Config) {
+				c.WorkloadIdentityEnabled = true
+				c.Identity.PublicURL = "https://dagu.example.com"
+			})}
+			if !test.sharedDir {
+				options = append(options, withIsolatedWorker())
+			}
+			f := newTestFixture(t, test.parent, options...)
+			for _, dag := range test.files {
+				definition := fmt.Sprintf(`
+identity:
+  vault: {address: %q, role: %q, audience: vault, ca_cert: %q}
+secrets:
+  - {name: PW, provider: vault, key: kv/data/db/password}
+`, vault.address, role(dag.path), vault.caCert) + dag.steps
+				if dag.name != "" {
+					definition = "name: " + dag.name + definition
+				}
+				path := filepath.Join(f.coord.Config.Paths.DAGsDir, filepath.FromSlash(dag.path)+".yaml")
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+				require.NoError(t, os.WriteFile(path, []byte(definition), 0o600))
+			}
+
+			_, err := f.dispatchDirect(executor.WithSourceFile(f.dagWrapper.SourceFile))
+			require.NoError(t, err)
+			status := f.waitForStatusIn([]ir.Status{ir.Succeeded, ir.Failed}, executionStatusTimeout())
+			require.Equal(t, ir.Succeeded, status.Status, status.Error)
+			vault.mu.Lock()
+			defer vault.mu.Unlock()
+			require.Len(t, vault.tokens, len(test.want))
+			for i, want := range test.want {
+				claims := jwt.MapClaims{}
+				_, _, err := jwt.NewParser().ParseUnverified(vault.tokens[i], claims)
+				require.NoError(t, err)
+				assert.Equal(t, want, claims["dag"])
+				assert.Equal(t, role(want), vault.roles[i])
+			}
+		})
+	}
 }

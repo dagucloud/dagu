@@ -116,6 +116,13 @@ func WithBoundNode(node, nodeStep string) TaskOption {
 	}
 }
 
+// WithCallName sets the name that the calling step gives for the DAG.
+func WithCallName(name string) TaskOption {
+	return func(task *dispatch.DispatchTask) {
+		task.CallName = name
+	}
+}
+
 // WithStep sets the step name for retry operations.
 func WithStep(step string) TaskOption {
 	return func(task *dispatch.DispatchTask) {

@@ -1121,7 +1121,7 @@ func (h *remoteTaskHandler) identitySource(current identity.Run, owner servicere
 		return nil
 	}
 	return &remoteIdentities{
-		client: client, owner: owner, run: run, claimToken: claimToken, dag: current.DAG, dagRunID: current.ID, now: time.Now,
+		client: client, owner: owner, run: run, claimToken: claimToken, dag: current.DAG, dagRunID: current.ID, call: current.Call, now: time.Now,
 	}
 }
 

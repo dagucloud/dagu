@@ -454,6 +454,9 @@ func (r *Runner) taskOptions(
 	if len(req.TargetNodes) > 0 {
 		options = append(options, executor.WithTargetNodes(req.TargetNodes))
 	}
+	if req.CallName != "" {
+		options = append(options, executor.WithCallName(req.CallName))
+	}
 	if req.ParallelItem != "" {
 		options = append(options, executor.WithParallelItem(req.ParallelItem))
 	}

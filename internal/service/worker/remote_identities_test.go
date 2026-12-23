@@ -5,6 +5,7 @@ package worker
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"sync"
@@ -76,6 +77,14 @@ func TestRemoteIdentitiesToken(t *testing.T) {
 		Value: "signed", Lifetime: 880 * time.Second, ID: "jti-1", Issuer: "https://dagu.example.com/oidc",
 		Subject: "server:a:dag:backup", Audience: "sts.amazonaws.com", Target: backupTarget,
 	}, token)
+
+	// A child run tells how its step called the DAG.
+	source.call = &identity.Call{Name: "etl/backup", Definition: []byte("steps: []\n")}
+	_, err = source.Token(t.Context(), identity.TokenRequest{Connection: "backup-s3", Step: "upload", StepRetry: 2})
+	require.NoError(t, err)
+	sum := sha256.Sum256([]byte("steps: []\n"))
+	want.CallName, want.DefinitionSha256 = "etl/backup", sum[:]
+	assert.True(t, proto.Equal(want, got), got)
 }
 
 // Each failure names the identity, and a coordinator that predates identities

@@ -93,6 +93,9 @@ type DispatchTask struct {
 	// NodeStep names the command step with nodes of Definition that the run
 	// runs alone, or is empty.
 	NodeStep string
+	// CallName is the name that the calling step of the parent run gives for
+	// the DAG, or empty for a run that no step called by a name.
+	CallName string `json:",omitempty"`
 
 	// HoldUntil is set when the task was accepted with no healthy worker
 	// matching it. Until then the task waits for one to register; after it
@@ -108,9 +111,8 @@ type DispatchTask struct {
 	// ConnectionConsumers are the connection consumers the run's DAG uses,
 	// so only a worker that runs each of them may claim the task.
 	ConnectionConsumers []string `json:",omitempty"`
-	// Traced is DAGRunLease.Traced of the lease that a claim of the task
-	// gets.
-	Traced bool `json:",omitempty"`
+	// Trace is DAGRunLease.Trace of the lease that a claim of the task gets.
+	Trace RunTrace `json:",omitzero"`
 
 	ExternalStepRetry   bool
 	IncludeDownstream   bool

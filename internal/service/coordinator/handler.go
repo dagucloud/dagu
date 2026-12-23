@@ -154,6 +154,8 @@ type preparedDispatchAttempt struct {
 	// admitted is set when an earlier dispatch of the attempt reached the
 	// queue or a worker, so this one has nothing to add.
 	admitted bool
+	// holdsIdentity is set when the dispatched definition names an identity.
+	holdsIdentity bool
 }
 
 // handoffFailedPrefix starts the error of an attempt whose dispatch the
@@ -906,7 +908,7 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 		)
 		return &coordinatorv1.DispatchResponse{}, nil
 	}
-	traced, err := h.traceDispatch(ctx, req.Task, prepared)
+	trace, err := h.traceDispatch(ctx, req.Task, prepared)
 	if err != nil {
 		h.markPreparedAttemptDispatchFailed(ctx, req.Task, prepared, err)
 		h.releaseAdmissionToken(ctx, admissionToken)
@@ -926,7 +928,7 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 		h.releaseAdmissionToken(ctx, admissionToken)
 		return nil, status.Error(codes.Internal, "failed to encode task: "+err.Error())
 	}
-	dispatchTask.Traced = traced
+	dispatchTask.Trace = trace
 	if shortfall != nil {
 		// The run is queued before the task is stored, so a worker that
 		// registers in between cannot have its first status overwritten.
@@ -1289,13 +1291,15 @@ func (h *Handler) createAttemptForTask(ctx context.Context, task *coordinatorv1.
 			tag.AttemptID(task.AttemptId),
 			tag.AttemptKey(task.AttemptKey),
 		)
-		return &preparedDispatchAttempt{attempt: existingAttempt}, nil
+		return &preparedDispatchAttempt{attempt: existingAttempt, holdsIdentity: holdsIdentity(dag)}, nil
 	}
 
 	// Create new attempt (either first attempt or retry)
 	isRetry := task.Operation == coordinatorv1.Operation_OPERATION_RETRY || findErr == nil
 	opts := persis.DAGRunCreateAttemptOptions{Retry: isRetry, AttemptID: task.AttemptId, UniqueAttemptID: true}
-	h.recordOrigin(ctx, task, dag)
+	if err := h.recordOrigin(ctx, task, dag); err != nil {
+		return nil, err
+	}
 
 	attempt, err := h.stores(ctx).DAGRunRepository.CreateAttempt(ctx, dag, time.Now(), task.DagRunId, opts)
 	if errors.Is(err, dagrun.ErrAttemptIDExists) {
@@ -1339,7 +1343,7 @@ func (h *Handler) createAttemptForTask(ctx context.Context, task *coordinatorv1.
 		tag.AttemptKey(task.AttemptKey),
 	)
 
-	return &preparedDispatchAttempt{attempt: attempt, newlyCreated: true}, nil
+	return &preparedDispatchAttempt{attempt: attempt, newlyCreated: true, holdsIdentity: holdsIdentity(dag)}, nil
 }
 
 // cacheOpenAttempt keeps attempt open for the run's status writes and closes
@@ -1417,7 +1421,9 @@ func (h *Handler) createSubAttemptForTask(ctx context.Context, task *coordinator
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse DAG definition: %w", err)
 	}
-	h.recordOrigin(ctx, task, dag)
+	if err := h.recordOrigin(ctx, task, dag); err != nil {
+		return nil, err
+	}
 	applyTaskWorkerSelector(dag, task)
 	if task.BaseConfigWorkspace != nil || (dag.BaseConfigWorkspace != nil && *dag.BaseConfigWorkspace == "") {
 		dag.BaseConfigWorkspace = task.BaseConfigWorkspace
@@ -1461,7 +1467,7 @@ func (h *Handler) createSubAttemptForTask(ctx context.Context, task *coordinator
 		tag.AttemptKey(task.AttemptKey),
 	)
 
-	return &preparedDispatchAttempt{attempt: attempt, newlyCreated: true}, nil
+	return &preparedDispatchAttempt{attempt: attempt, newlyCreated: true, holdsIdentity: holdsIdentity(dag)}, nil
 }
 
 // repeatedDispatchAttempt resolves a dispatch that names an attempt an
@@ -1509,7 +1515,7 @@ func (h *Handler) repeatedDispatchAttempt(
 		tag.RunID(task.DagRunId),
 		tag.AttemptKey(task.AttemptKey),
 	)
-	return &preparedDispatchAttempt{attempt: attempt, newlyCreated: true}, nil
+	return &preparedDispatchAttempt{attempt: attempt, newlyCreated: true, holdsIdentity: holdsIdentity(dag)}, nil
 }
 
 // repeatedSubDispatchAttempt resolves a sub-DAG dispatch whose attempt ID an
@@ -1956,7 +1962,7 @@ func prepareAttemptErrorCode(err error) codes.Code {
 		return codes.FailedPrecondition
 	}
 	if errors.Is(err, errDispatchConflict) || errors.Is(err, errDispatchSuperseded) ||
-		errors.Is(err, errUntracedIdentity) {
+		errors.Is(err, errUntracedIdentity) || errors.Is(err, errAmbiguousCall) {
 		return codes.FailedPrecondition
 	}
 	return codes.Internal
@@ -2687,7 +2693,7 @@ func (h *Handler) AckTaskClaim(ctx context.Context, req *coordinatorv1.AckTaskCl
 		}
 		return nil, status.Error(codes.Internal, "failed to mark task claim: "+err.Error())
 	}
-	if err := h.attemptOwnership().recordTaskClaim(ctx, task, workerID, certificateID, claimed.Task.Traced); err != nil {
+	if err := h.attemptOwnership().recordTaskClaim(ctx, task, workerID, certificateID, claimed.Task.Trace); err != nil {
 		if errors.Is(err, dispatch.ErrDAGRunLeaseConflict) {
 			return &coordinatorv1.AckTaskClaimResponse{Accepted: false, Error: "attempt claim conflicts with the active lease"}, nil
 		}

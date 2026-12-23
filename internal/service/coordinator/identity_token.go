@@ -64,7 +64,7 @@ func (cli *clientImpl) MintIdentityToken(ctx context.Context, owner serviceregis
 type identityRun struct {
 	identity.Run
 	// status is the latest status of the run, which is not final. It is nil
-	// only for a check before the first status of a child run.
+	// for a check of a child run.
 	status *ir.DAGRunStatus
 }
 
@@ -155,13 +155,15 @@ func (h *Handler) identityRun(ctx context.Context, req *coordinatorv1.MintIdenti
 	if err != nil {
 		return ctx, nil, err
 	}
-	if lease.CertificateID != "" && !lease.Traced {
-		return ctx, nil, status.Errorf(codes.PermissionDenied, "%s: a worker started the DAG-run %s, and the coordinator's records do not show that a run it was given calls the DAG",
-			identityTokenDenied, lease.DAGRun.ID)
-	}
 	ctx, err = h.inNamespace(ctx, lease.Namespace)
 	if err != nil {
 		return ctx, nil, err
+	}
+	if lease.CertificateID != "" {
+		if err := h.checkTrace(ctx, lease, nil); err != nil {
+			return ctx, nil, status.Errorf(codes.PermissionDenied, "%s: a worker started the DAG-run %s, and the coordinator's records do not show that a run it was given calls the DAG: %v",
+				identityTokenDenied, lease.DAGRun.ID, err)
+		}
 	}
 	attempt, err := h.authorizedAttempt(ctx, lease, identityTokenDenied)
 	if err != nil {
@@ -194,9 +196,13 @@ func (h *Handler) identityRun(ctx context.Context, req *coordinatorv1.MintIdenti
 // before the run reports a status of its own, so it needs none.
 func (h *Handler) asChildRun(ctx context.Context, run *identityRun, lease *dispatch.DAGRunLease, req *coordinatorv1.MintIdentityTokenRequest) error {
 	dagName, runID := req.GetDagName(), req.GetDagRunId()
-	dag := h.calledDAG(ctx, run.DAG, dagName)
-	if dag == nil {
-		return status.Errorf(codes.PermissionDenied, "%s: %v", identityTokenDenied, undeclaredChild(run.DAG.Name, dagName))
+	call := dagCall{name: req.GetCallName()}
+	if copy(call.definition[:], req.GetDefinitionSha256()) != len(call.definition) {
+		return status.Errorf(codes.InvalidArgument, "%s: the SHA-256 of the definition of the DAG %q is required", identityTokenDenied, dagName)
+	}
+	dag, err := h.calledDAG(ctx, run.DAG, call)
+	if err != nil {
+		return status.Errorf(codes.PermissionDenied, "%s: the DAG-run %s of the DAG %q: %v", identityTokenDenied, runID, dagName, err)
 	}
 	root := run.Root
 	if root.Zero() {

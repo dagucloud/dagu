@@ -437,11 +437,11 @@ func (o *attemptOwnership) recordTaskClaim(
 	task *coordinatorv1.Task,
 	workerID string,
 	certificateID string,
-	traced bool,
+	trace dispatch.RunTrace,
 ) error {
 	now := o.now()
 	lease := o.leaseFromTask(task, workerID, now)
-	lease.CertificateID, lease.Traced = certificateID, traced
+	lease.CertificateID, lease.Trace = certificateID, trace
 	if err := o.leaseStore.Upsert(ctx, lease); err != nil {
 		return err
 	}

@@ -950,6 +950,7 @@ type Task struct {
 	xxx_hidden_ParentSecrets              []string               `protobuf:"bytes,55,rep,name=parent_secrets,json=parentSecrets,proto3"`
 	xxx_hidden_AgentRun                   bool                   `protobuf:"varint,56,opt,name=agent_run,json=agentRun,proto3"`
 	xxx_hidden_McpGateway                 bool                   `protobuf:"varint,57,opt,name=mcp_gateway,json=mcpGateway,proto3"`
+	xxx_hidden_CallName                   string                 `protobuf:"bytes,58,opt,name=call_name,json=callName,proto3"`
 	XXX_raceDetectHookData                protoimpl.RaceDetectHookData
 	XXX_presence                          [2]uint32
 	unknownFields                         protoimpl.UnknownFields
@@ -1369,6 +1370,13 @@ func (x *Task) GetMcpGateway() bool {
 	return false
 }
 
+func (x *Task) GetCallName() string {
+	if x != nil {
+		return x.xxx_hidden_CallName
+	}
+	return ""
+}
+
 func (x *Task) SetOperation(v Operation) {
 	x.xxx_hidden_Operation = v
 }
@@ -1519,7 +1527,7 @@ func (x *Task) SetIncludeDownstream(v bool) {
 
 func (x *Task) SetBaseConfigWorkspace(v string) {
 	x.xxx_hidden_BaseConfigWorkspace = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[1]), 37, 55)
+	protoimpl.X.SetPresent(&(x.XXX_presence[1]), 37, 56)
 }
 
 func (x *Task) SetBypassPreconditions(v bool) {
@@ -1588,6 +1596,10 @@ func (x *Task) SetAgentRun(v bool) {
 
 func (x *Task) SetMcpGateway(v bool) {
 	x.xxx_hidden_McpGateway = v
+}
+
+func (x *Task) SetCallName(v string) {
+	x.xxx_hidden_CallName = v
 }
 
 func (x *Task) HasPreviousStatus() bool {
@@ -1732,6 +1744,9 @@ type Task_builder struct {
 	// (Spec 095) on each task that it hands to a worker. A worker fails the
 	// steps with mcp_servers of a task without it when they start.
 	McpGateway bool
+	// Name of the DAG as the calling step of the parent run spells it. Empty
+	// for a run that no step called by a name.
+	CallName string
 }
 
 func (b0 Task_builder) Build() *Task {
@@ -1776,7 +1791,7 @@ func (b0 Task_builder) Build() *Task {
 	x.xxx_hidden_TargetWorkerId = b.TargetWorkerId
 	x.xxx_hidden_IncludeDownstream = b.IncludeDownstream
 	if b.BaseConfigWorkspace != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[1]), 37, 55)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[1]), 37, 56)
 		x.xxx_hidden_BaseConfigWorkspace = b.BaseConfigWorkspace
 	}
 	x.xxx_hidden_BypassPreconditions = b.BypassPreconditions
@@ -1796,6 +1811,7 @@ func (b0 Task_builder) Build() *Task {
 	x.xxx_hidden_ParentSecrets = b.ParentSecrets
 	x.xxx_hidden_AgentRun = b.AgentRun
 	x.xxx_hidden_McpGateway = b.McpGateway
+	x.xxx_hidden_CallName = b.CallName
 	return m0
 }
 
@@ -8822,20 +8838,22 @@ func (b0 ConnectionBinding_builder) Build() *ConnectionBinding {
 // and what uses it. It selects among the coordinator's records and gives no
 // claim.
 type MintIdentityTokenRequest struct {
-	state                 protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_WorkerId   string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3"`
-	xxx_hidden_AttemptKey string                 `protobuf:"bytes,2,opt,name=attempt_key,json=attemptKey,proto3"`
-	xxx_hidden_AttemptId  string                 `protobuf:"bytes,3,opt,name=attempt_id,json=attemptId,proto3"`
-	xxx_hidden_ClaimToken string                 `protobuf:"bytes,4,opt,name=claim_token,json=claimToken,proto3"`
-	xxx_hidden_DagName    string                 `protobuf:"bytes,5,opt,name=dag_name,json=dagName,proto3"`
-	xxx_hidden_DagRunId   string                 `protobuf:"bytes,6,opt,name=dag_run_id,json=dagRunId,proto3"`
-	xxx_hidden_Connection string                 `protobuf:"bytes,7,opt,name=connection,proto3"`
-	xxx_hidden_Provider   string                 `protobuf:"bytes,8,opt,name=provider,proto3"`
-	xxx_hidden_StepName   string                 `protobuf:"bytes,9,opt,name=step_name,json=stepName,proto3"`
-	xxx_hidden_StepRetry  int32                  `protobuf:"varint,10,opt,name=step_retry,json=stepRetry,proto3"`
-	xxx_hidden_CheckOnly  bool                   `protobuf:"varint,11,opt,name=check_only,json=checkOnly,proto3"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	state                       protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_WorkerId         string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3"`
+	xxx_hidden_AttemptKey       string                 `protobuf:"bytes,2,opt,name=attempt_key,json=attemptKey,proto3"`
+	xxx_hidden_AttemptId        string                 `protobuf:"bytes,3,opt,name=attempt_id,json=attemptId,proto3"`
+	xxx_hidden_ClaimToken       string                 `protobuf:"bytes,4,opt,name=claim_token,json=claimToken,proto3"`
+	xxx_hidden_DagName          string                 `protobuf:"bytes,5,opt,name=dag_name,json=dagName,proto3"`
+	xxx_hidden_DagRunId         string                 `protobuf:"bytes,6,opt,name=dag_run_id,json=dagRunId,proto3"`
+	xxx_hidden_Connection       string                 `protobuf:"bytes,7,opt,name=connection,proto3"`
+	xxx_hidden_Provider         string                 `protobuf:"bytes,8,opt,name=provider,proto3"`
+	xxx_hidden_StepName         string                 `protobuf:"bytes,9,opt,name=step_name,json=stepName,proto3"`
+	xxx_hidden_StepRetry        int32                  `protobuf:"varint,10,opt,name=step_retry,json=stepRetry,proto3"`
+	xxx_hidden_CheckOnly        bool                   `protobuf:"varint,11,opt,name=check_only,json=checkOnly,proto3"`
+	xxx_hidden_CallName         string                 `protobuf:"bytes,12,opt,name=call_name,json=callName,proto3"`
+	xxx_hidden_DefinitionSha256 []byte                 `protobuf:"bytes,13,opt,name=definition_sha256,json=definitionSha256,proto3"`
+	unknownFields               protoimpl.UnknownFields
+	sizeCache                   protoimpl.SizeCache
 }
 
 func (x *MintIdentityTokenRequest) Reset() {
@@ -8940,6 +8958,20 @@ func (x *MintIdentityTokenRequest) GetCheckOnly() bool {
 	return false
 }
 
+func (x *MintIdentityTokenRequest) GetCallName() string {
+	if x != nil {
+		return x.xxx_hidden_CallName
+	}
+	return ""
+}
+
+func (x *MintIdentityTokenRequest) GetDefinitionSha256() []byte {
+	if x != nil {
+		return x.xxx_hidden_DefinitionSha256
+	}
+	return nil
+}
+
 func (x *MintIdentityTokenRequest) SetWorkerId(v string) {
 	x.xxx_hidden_WorkerId = v
 }
@@ -8984,6 +9016,17 @@ func (x *MintIdentityTokenRequest) SetCheckOnly(v bool) {
 	x.xxx_hidden_CheckOnly = v
 }
 
+func (x *MintIdentityTokenRequest) SetCallName(v string) {
+	x.xxx_hidden_CallName = v
+}
+
+func (x *MintIdentityTokenRequest) SetDefinitionSha256(v []byte) {
+	if v == nil {
+		v = []byte{}
+	}
+	x.xxx_hidden_DefinitionSha256 = v
+}
+
 type MintIdentityTokenRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -9005,6 +9048,12 @@ type MintIdentityTokenRequest_builder struct {
 	// minted. The run may not have started, so neither its status nor
 	// step_retry counts.
 	CheckOnly bool
+	// For a run of a child DAG in the process of the attempt: the name of the
+	// DAG as the calling step spells it, or empty when a step with nodes runs
+	// its own DAG, and the SHA-256 of the definition that the worker loaded.
+	// The two find the DAG's file among the coordinator's records.
+	CallName         string
+	DefinitionSha256 []byte
 }
 
 func (b0 MintIdentityTokenRequest_builder) Build() *MintIdentityTokenRequest {
@@ -9022,6 +9071,8 @@ func (b0 MintIdentityTokenRequest_builder) Build() *MintIdentityTokenRequest {
 	x.xxx_hidden_StepName = b.StepName
 	x.xxx_hidden_StepRetry = b.StepRetry
 	x.xxx_hidden_CheckOnly = b.CheckOnly
+	x.xxx_hidden_CallName = b.CallName
+	x.xxx_hidden_DefinitionSha256 = b.DefinitionSha256
 	return m0
 }
 
@@ -15439,7 +15490,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x0fDispatchRequest\x12(\n" +
 	"\x04task\x18\x01 \x01(\v2\x14.coordinator.v1.TaskR\x04task\x12>\n" +
 	"\x1badmission_reservation_token\x18\x02 \x01(\tR\x19admissionReservationToken\"\x12\n" +
-	"\x10DispatchResponse\"\xfc\x12\n" +
+	"\x10DispatchResponse\"\x99\x13\n" +
 	"\x04Task\x127\n" +
 	"\toperation\x18\x06 \x01(\x0e2\x19.coordinator.v1.OperationR\toperation\x12)\n" +
 	"\x11root_dag_run_name\x18\x01 \x01(\tR\x0erootDagRunName\x12%\n" +
@@ -15511,7 +15562,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x0eparent_secrets\x187 \x03(\tR\rparentSecrets\x12\x1b\n" +
 	"\tagent_run\x188 \x01(\bR\bagentRun\x12\x1f\n" +
 	"\vmcp_gateway\x189 \x01(\bR\n" +
-	"mcpGateway\x1aA\n" +
+	"mcpGateway\x12\x1b\n" +
+	"\tcall_name\x18: \x01(\tR\bcallName\x1aA\n" +
 	"\x13WorkerSelectorEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x18\n" +
@@ -15912,7 +15964,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\aaccount\x18\x06 \x01(\tR\aaccount\x12'\n" +
 	"\x0fmodel_protocols\x18\a \x03(\tR\x0emodelProtocols\x12\x14\n" +
 	"\x05grant\x18\b \x01(\tR\x05grant\x12:\n" +
-	"\bidentity\x18\t \x01(\v2\x1e.coordinator.v1.IdentityTargetR\bidentity\"\xe8\x02\n" +
+	"\bidentity\x18\t \x01(\v2\x1e.coordinator.v1.IdentityTargetR\bidentity\"\xb2\x03\n" +
 	"\x18MintIdentityTokenRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1f\n" +
 	"\vattempt_key\x18\x02 \x01(\tR\n" +
@@ -15933,7 +15985,9 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"step_retry\x18\n" +
 	" \x01(\x05R\tstepRetry\x12\x1d\n" +
 	"\n" +
-	"check_only\x18\v \x01(\bR\tcheckOnly\"\xe1\x01\n" +
+	"check_only\x18\v \x01(\bR\tcheckOnly\x12\x1b\n" +
+	"\tcall_name\x18\f \x01(\tR\bcallName\x12+\n" +
+	"\x11definition_sha256\x18\r \x01(\fR\x10definitionSha256\"\xe1\x01\n" +
 	"\x19MintIdentityTokenResponse\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12)\n" +
 	"\x10lifetime_seconds\x18\x02 \x01(\x03R\x0flifetimeSeconds\x12\x19\n" +

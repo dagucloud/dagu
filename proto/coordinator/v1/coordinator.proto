@@ -316,6 +316,9 @@ message Task {
   // (Spec 095) on each task that it hands to a worker. A worker fails the
   // steps with mcp_servers of a task without it when they start.
   bool mcp_gateway = 57;
+  // Name of the DAG as the calling step of the parent run spells it. Empty
+  // for a run that no step called by a name.
+  string call_name = 58;
 }
 
 // NamespaceScope addresses the runs of one namespace: those of its own DAGs, or
@@ -919,6 +922,12 @@ message MintIdentityTokenRequest {
   // minted. The run may not have started, so neither its status nor
   // step_retry counts.
   bool check_only = 11;
+  // For a run of a child DAG in the process of the attempt: the name of the
+  // DAG as the calling step spells it, or empty when a step with nodes runs
+  // its own DAG, and the SHA-256 of the definition that the worker loaded.
+  // The two find the DAG's file among the coordinator's records.
+  string call_name = 12;
+  bytes definition_sha256 = 13;
 }
 
 message MintIdentityTokenResponse {

@@ -692,7 +692,11 @@ func (r *Local) newAgent(
 		opts.ConnectionChecker = r.connectionChecker(dag)
 	}
 	if r.newIdentitySource != nil {
-		opts.IdentitySource = r.newIdentitySource(identity.Run{DAG: dag, ID: req.RunID, Root: req.RootDAGRun})
+		opts.IdentitySource = r.newIdentitySource(identity.Run{
+			DAG: dag, ID: req.RunID, Root: req.RootDAGRun,
+			// The run may load a copy with the other DAGs of its file.
+			Call: &identity.Call{Name: req.CallName, Definition: req.DAG.YamlData},
+		})
 	}
 	// A child of a test case run stays in the case. Only the parent's steps
 	// can be real, so the child keeps no redirect at its configured path.
