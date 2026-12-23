@@ -11,7 +11,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -33,6 +35,9 @@ type Resumer struct {
 	Settle func(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) (*ir.DAGRunStatus, error)
 	// TriggerActor, when set, is the actor recorded on the resumed root.
 	TriggerActor *string
+	// Workers, when set, tells which workers are up. A sub DAG-run that runs
+	// on a worker of its own then resumes only when one can take it.
+	Workers *queue.Workers
 }
 
 // Plan is an admitted resume of a root DAG-run along a retry path.
@@ -70,13 +75,49 @@ func (p *Plan) Rollback(ctx context.Context) error {
 	return p.sub.Rollback(ctx)
 }
 
+// AwaitRoot returns the status of the DAG-run root, last read as rootStatus,
+// once it no longer runs. A root starts to wait a moment after its sub DAG-run
+// of subStatus does, so it gets timeout from then, and is read every poll. A
+// root that still runs after that, as with another step, is returned as it is.
+func AwaitRoot(
+	ctx context.Context,
+	repository *persis.DAGRunRepository,
+	root ir.DAGRunRef,
+	rootStatus, subStatus *ir.DAGRunStatus,
+	timeout, poll time.Duration,
+) (*ir.DAGRunStatus, error) {
+	finishedAt, err := stringutil.ParseTime(subStatus.FinishedAt)
+	if err != nil {
+		return rootStatus, nil
+	}
+	deadline := finishedAt.Add(timeout)
+	for rootStatus.Status == ir.Running && time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(poll):
+		}
+		attempt, err := repository.FindAttempt(ctx, root)
+		if err != nil {
+			return nil, err
+		}
+		if rootStatus, err = attempt.ReadStatus(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return rootStatus, nil
+}
+
 // Resume continues the waiting root DAG-run root through the call steps that
 // wait on its sub DAG-run subDAGRunID, and launches the retry with launch.
 // leaf selects whether the sub DAG-run resumes from its checkpoint or reports
 // its persisted result. stepName names any step of the sub DAG-run. It
 // returns false, with nothing changed, when the root waits, but not on the
 // sub DAG-run: the caller then resumes the sub DAG-run alone. It fails with
-// ErrRootNotWaiting, with nothing changed, when the root does not wait.
+// ErrRootNotWaiting, with nothing changed, when the root does not wait, and
+// with queue.ErrNoWorker, with nothing changed, when no worker can take a sub
+// DAG-run that resumes on a worker of its own: the root would only run to wait
+// again.
 func (r Resumer) Resume(
 	ctx context.Context,
 	root ir.DAGRunRef,
@@ -110,8 +151,14 @@ func (r Resumer) Resume(
 		return false, fmt.Errorf("resolve sub DAG-run path: %w", err)
 	}
 	path := dagrun.RetryPath{Hops: resolved.Hops, Leaf: leaf}
-	waiting, err := r.waitsAlongPath(ctx, root, rootStatus, path)
-	if err != nil || !waiting {
+	resumed, err := r.waitingCallers(ctx, root, rootStatus, path)
+	if err != nil || len(resumed) == 0 {
+		return false, err
+	}
+	if leaf == dagrun.RetryLeafResume {
+		resumed = append(resumed, subStatus)
+	}
+	if err := r.checkWorkers(ctx, root, resumed); err != nil {
 		return false, err
 	}
 	rootDAG, err := rootAttempt.ReadDAG(ctx)
@@ -169,28 +216,67 @@ func (r Resumer) admitSubRun(ctx context.Context, root ir.DAGRunRef, status *ir.
 	})
 }
 
-// waitsAlongPath reports whether every run on path above its last child run
-// waits, each through the call step that path names.
-func (r Resumer) waitsAlongPath(ctx context.Context, root ir.DAGRunRef, rootStatus *ir.DAGRunStatus, path dagrun.RetryPath) (bool, error) {
-	parent := rootStatus
+// checkWorkers returns queue.ErrNoWorker when no worker can take one of the sub
+// DAG-runs in path, the resumed DAG-runs from the root down, that runs on a
+// worker of its own. Only one worker can continue a sub DAG-run with agent
+// sessions, and its resume fails without that worker.
+func (r Resumer) checkWorkers(ctx context.Context, root ir.DAGRunRef, path []*ir.DAGRunStatus) error {
+	if r.Workers == nil {
+		return nil
+	}
+	var dags []*ir.DAG
+	for i := 1; i < len(path); i++ {
+		run := path[i]
+		if !dispatchedAlone(run, path[i-1]) || ir.RetryAgentOwnerWorkerID(run, "", false) != "" {
+			continue
+		}
+		attempt, err := r.Repository.FindSubAttempt(ctx, root, run.DAGRunID)
+		if err != nil {
+			return fmt.Errorf("find sub DAG-run %s: %w", run.DAGRunID, err)
+		}
+		// The snapshot holds the selector with which the caller's step last
+		// sent the sub DAG-run to a worker.
+		dag, err := attempt.ReadDAG(ctx)
+		if err != nil {
+			return fmt.Errorf("read the DAG of sub DAG-run %s: %w", run.DAGRunID, err)
+		}
+		dags = append(dags, dag)
+	}
+	return r.Workers.Check(ctx, dags...)
+}
+
+// dispatchedAlone reports whether run, called by caller, runs on a worker of
+// its own. A sub DAG-run in its caller's process reports under the claim of
+// its caller, and one on this host under none.
+func dispatchedAlone(run, caller *ir.DAGRunStatus) bool {
+	return run.ClaimKey != "" && run.ClaimKey != caller.ClaimKey
+}
+
+// waitingCallers returns the statuses of the root and of every sub DAG-run on
+// path above its last one, when each waits through the call step that path
+// names. Otherwise it returns none.
+func (r Resumer) waitingCallers(ctx context.Context, root ir.DAGRunRef, rootStatus *ir.DAGRunStatus, path dagrun.RetryPath) ([]*ir.DAGRunStatus, error) {
+	caller := rootStatus
+	var callers []*ir.DAGRunStatus
 	for i, hop := range path.Hops {
-		if parent == nil || parent.Status != ir.Waiting {
-			return false, nil
+		if caller == nil || caller.Status != ir.Waiting {
+			return nil, nil
 		}
-		node, err := parent.NodeByName(hop.Step)
+		node, err := caller.NodeByName(hop.Step)
 		if err != nil || node.Status != ir.NodeWaiting {
-			return false, nil
+			return nil, nil
 		}
+		callers = append(callers, caller)
 		if i == len(path.Hops)-1 {
 			break
 		}
 		attempt, err := r.Repository.FindSubAttempt(ctx, root, hop.RunID)
 		if err != nil {
-			return false, fmt.Errorf("find sub DAG-run %s: %w", hop.RunID, err)
+			return nil, fmt.Errorf("find sub DAG-run %s: %w", hop.RunID, err)
 		}
-		if parent, err = attempt.ReadStatus(ctx); err != nil {
-			return false, fmt.Errorf("read sub DAG-run %s: %w", hop.RunID, err)
+		if caller, err = attempt.ReadStatus(ctx); err != nil {
+			return nil, fmt.Errorf("read sub DAG-run %s: %w", hop.RunID, err)
 		}
 	}
-	return true, nil
+	return callers, nil
 }

@@ -17,11 +17,10 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/humantask"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/pathresume"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 )
@@ -61,9 +60,6 @@ const (
 	// errRootBusy refuses an action on a sub DAG-run while the root DAG-run
 	// runs another step.
 	errRootBusy conflictError = "Another step of this run is still working. Try again when it finishes."
-	// errDispatched refuses an action on a sub DAG-run that a worker took as a
-	// task of its own: its root DAG-run follows it and never waits.
-	errDispatched conflictError = "A chat in a sub DAG-run on a worker cannot go on, because its root DAG-run does not wait for it."
 )
 
 // Service acts on the chat steps of the DAG-runs in DAGRunRepository.
@@ -354,43 +350,16 @@ func (s *Service) loadWaitingRun(ctx context.Context, target Target) (*ir.DAGRun
 	if storageRoot != target.Root {
 		return status, storageRoot, nil
 	}
-	if rootStatus, err = s.waitRootParked(ctx, target.Root, rootStatus, status); err != nil {
+	if rootStatus, err = pathresume.AwaitRoot(ctx, s.DAGRunRepository, target.Root, rootStatus, status, s.settleTimeout(), s.pollInterval()); err != nil {
 		return nil, ir.DAGRunRef{}, fmt.Errorf("error waiting for root DAG-run to settle: %w", err)
 	}
 	if rootStatus.Status == ir.Running || rootStatus.Status == ir.Queued {
-		if dispatch.IsDispatched(status) {
-			return nil, ir.DAGRunRef{}, errDispatched
-		}
 		return nil, ir.DAGRunRef{}, errRootBusy
 	}
 	if rootStatus.Status != ir.Waiting {
 		return nil, ir.DAGRunRef{}, fmt.Errorf("%w: root DAG-run is not waiting (status: %s)", ErrConflict, rootStatus.Status)
 	}
 	return status, storageRoot, nil
-}
-
-// waitRootParked returns the status of the root DAG-run once it waits. The
-// root runs the turns of its sub DAG-runs and starts to wait a moment after
-// the one of subStatus does, so it gets the settle timeout from then. A root
-// that is still busy after that, as with another sub DAG-run, is returned as
-// it is.
-func (s *Service) waitRootParked(ctx context.Context, root ir.DAGRunRef, rootStatus, subStatus *ir.DAGRunStatus) (*ir.DAGRunStatus, error) {
-	finishedAt, err := stringutil.ParseTime(subStatus.FinishedAt)
-	if err != nil {
-		return rootStatus, nil
-	}
-	deadline := finishedAt.Add(s.settleTimeout())
-	for rootStatus.Status == ir.Running && time.Now().Before(deadline) {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(s.pollInterval()):
-		}
-		if rootStatus, err = s.readStatus(ctx, root); err != nil {
-			return nil, err
-		}
-	}
-	return rootStatus, nil
 }
 
 // findAttempt finds the latest attempt of the DAG-run of target and the

@@ -118,6 +118,7 @@ func (p *StatusPusher) PushAcknowledged(ctx context.Context, status ir.DAGRunSta
 		OwnerCoordinatorId: p.owner.ID,
 		SourceFile:         p.sourceFile,
 		Labels:             p.labels,
+		ContinuesSubRuns:   true,
 	}
 
 	var resp *coordinatorv1.ReportStatusResponse

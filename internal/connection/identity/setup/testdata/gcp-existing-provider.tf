@@ -7,6 +7,11 @@
 #
 # Add the setup of another sub as a file of its own. Removing a block from
 # this file destroys what it made.
+#
+# This document holds no keys, since the provider exists. After a key rotation,
+# update the keys of the provider: with a new script of this setup, or with a
+# new one of the document that made the provider. Until then, the provider
+# trusts the old keys, also a leaked one.
 
 data "google_iam_workload_identity_pool_provider" "dagu_namespace_plant_f24ae2a5" {
   project                            = "123456789"

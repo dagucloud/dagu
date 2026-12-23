@@ -3,6 +3,7 @@
 
 import type { JSONSchema } from '@/lib/schema-utils';
 import { ConnectionProviderName, type components } from '@/api/v1/schema';
+import { isIdentityProvider } from '@/features/identities/settings';
 
 type Connection = components['schemas']['Connection'];
 export type ConnectionToolServer =
@@ -116,15 +117,6 @@ export function connectionFieldUse(
   return MODEL_MARKERS.some((key) => properties[key]) ? 'model' : 'token';
 }
 
-// The providers of identity connections, which hold no token.
-const IDENTITY_PROVIDERS: ReadonlySet<ConnectionProviderName> = new Set([
-  ConnectionProviderName.aws,
-  ConnectionProviderName.gcp,
-  ConnectionProviderName.azure,
-  ConnectionProviderName.vault,
-  ConnectionProviderName.oidc,
-]);
-
 /**
  * Whether a field of use can name a connection of provider, as the server
  * admits it. A model connection holds a model key, which only model steps
@@ -136,7 +128,7 @@ export function connectionFits(
   use: ConnectionUse,
   provider: ConnectionProviderName
 ): boolean {
-  if (IDENTITY_PROVIDERS.has(provider)) {
+  if (isIdentityProvider(provider)) {
     return false;
   }
   switch (use) {

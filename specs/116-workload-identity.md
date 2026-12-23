@@ -9,8 +9,8 @@ The behavior is behind the undocumented switch
 key `identity` is an unknown field of a DAG and of a step, the REST API
 refuses [identity connections](#identity-connections), `dagu identity` and
 the identity providers of `dagu connection add` answer as commands that do
-not exist, and the paths of [Serving](#serving) and the
-[Identity API](#identity-api) are not found.
+not exist, and the paths of [Serving](#serving), the
+[Identity API](#identity-api), and the [Setup API](#setup-api) are not found.
 
 Behavior lands in parts, tracked in #5443. Each part that implements a
 section of this spec updates this status and adds conformance tests for what
@@ -29,6 +29,8 @@ Implemented so far, with the switch on:
   [Step Attempts](#step-attempts), for a run on the server's host. A run on a
   worker gets no tokens yet, so a step or a secret with an identity fails
   there.
+- [Setup Documents](#setup-documents), by the [Setup API](#setup-api) and the
+  web UI. No template is published yet, so there is no quick-create link.
 
 ## Scope
 
@@ -646,6 +648,9 @@ accepts this server's tokens, and with which settings. It holds no secret.
 - `GET /connection-providers` lists, in `identityFields`, the settings of each
   provider, which of them are required, and their defaults. A default that
   depends on another setting holds that setting's name in angle brackets.
+- A response also has `issuer`, the `iss` of the connection's tokens, and
+  `subjectPrefix`, their `sub` with the scope `namespace`. `issuer` is absent
+  when there is none, and both are while the switch is off.
 - The roles are those of Spec 107. Creating or changing an identity connection
   needs manager or above.
 
@@ -1053,7 +1058,15 @@ admin to look first.
 - Vault: a mount serves one server, since it has one list of keys. The role
   pins the issuer besides the mount.
 - A document that uploads keys holds those the server published when Dagu
-  wrote it. After a key rotation, the admin applies a new one.
+  wrote it. After a key rotation, the admin applies a new one. A script is then
+  one for an [existing provider](#existing-providers), also where a script made
+  the provider or the mount, and it says so: the other script stops where one
+  exists.
+- The Terraform form for an [existing provider](#existing-providers) of Google
+  Cloud, or an existing mount of Vault, uploads no keys, and says so. After a
+  key rotation, the admin updates the keys with the script, or with the
+  document that made the provider or the mount. Until then, the cloud accepts
+  tokens of the old keys, also of a leaked one.
 
 #### CloudFormation
 
@@ -1083,6 +1096,60 @@ forms.
   in the partition `aws`, and to the AWS CLI's region in the others.
 - The OIDC provider outlives the stack that made it, since roles of other
   stacks may use it.
+
+#### Setup API
+
+`POST /identity/setup` returns the setup of one identity. It needs viewer or
+above in the workspace or the namespace, as reading a connection does.
+
+| Request field | Value |
+| --- | --- |
+| `connection` | The name of an identity connection |
+| `provider`, `identity` | Instead of `connection`: a provider and its settings, as `POST /connections` takes them |
+| `dag` | The file name of the DAG that the provider must trust, without a directory. Required for the scope `dag` |
+| `providerExists` | Whether the cloud already trusts this server: its OIDC provider, or the mount of Vault, [exists](#existing-providers) |
+| `poolExists` | Whether the pool of Google Cloud exists |
+| `managedIdentity` | The `resourceGroup` and `name` of the managed identity of Azure that the client ID belongs to. Absent, it belongs to an application |
+
+- With `dag`, the `sub` and the connection are those of that DAG's runs.
+  Without it, they are of the namespace that the request addresses, or, while
+  namespaces are off, of the query parameter `workspace`.
+- A `workspace` other than the DAG's, or any while namespaces are on, answers
+  400. A DAG or a connection that does not exist, or that the caller may not
+  see, answers 404.
+- On a file system that ignores case, the `sub` has the name of the DAG's
+  file or link as its directory lists it, however `dag` spells it.
+
+| Response field | Value |
+| --- | --- |
+| `provider`, `identity` | The target, with every default filled in |
+| `issuer`, `issuerSource`, `issuerPinned` | As in the [Identity API](#identity-api) |
+| `subject` | The `sub` |
+| `terraform`, `cli`, `cloudFormation` | The forms. `cloudFormation` also has the `account` of the role |
+| `error`, `errorCode` | Why there is no form. The code is `no_key` when there is no key yet and the caller may not create it, and absent for the other reasons |
+| `trustBoundary` | The trust boundary, as a sentence |
+| `notes` | What to know of this `sub` before a provider trusts it, each with a `code` and a `message` |
+
+- Without an issuer, for a refused [value](#values), or for a DAG that gets no
+  token, the answer is 200 with `error` and the claims that are known.
+- Why the server cannot sign a token, such as a key file that it cannot read,
+  is logged, and shows in `error` to an admin alone. Others, and everyone while
+  an external policy decides, read there that the server's log has it.
+- Later versions may add codes. A client shows the text for one that it does
+  not know.
+- `oidc` has no form and no `error`. Its relying party must require the
+  `issuer`, the `subject`, and the audience.
+- A setup for Google Cloud or Vault holds the server's keys. While there are
+  none, only a caller who may create connections in the workspace or the
+  namespace creates the first one. For anyone else, the answer is 200 with the
+  claims, and `error` says that there is no key and who can create it.
+- No setup pins the issuer.
+- For a `sub` with the source `inline`, the note `inline_subject` says that a
+  run of an inline spec of the same name in the namespace gets the same `sub`.
+- The details of a DAG list, in `identities`, each identity that the DAG, a
+  step, a handler, or a secret names, with the names of the steps that get it
+  and of the secrets read with it. A secret that gets a connection of the DAG
+  by its provider is not named there.
 
 #### Values
 

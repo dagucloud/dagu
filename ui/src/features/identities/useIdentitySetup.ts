@@ -1,0 +1,46 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import useSWR from 'swr';
+import type { components } from '@/api/v1/schema';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
+import { useClient } from '@/hooks/api';
+import { useI18n } from '@/i18n/I18nProvider';
+
+export type IdentitySetupRequest =
+  components['schemas']['IdentitySetupRequest'];
+export type IdentitySetupResponse = components['schemas']['IdentitySetup'];
+
+/**
+ * The setup that body asks for, or nothing while body is null. A changed body
+ * drops the last answer at once, so no document of other settings stays on
+ * the page to copy.
+ */
+export function useIdentitySetup(
+  body: IdentitySetupRequest | null,
+  query: { remoteNode: string; workspace?: string }
+): {
+  setup: IdentitySetupResponse | undefined;
+  error: Error | undefined;
+  retry: () => void;
+} {
+  const client = useClient();
+  const namespace = useRequestNamespace();
+  const { ts } = useI18n();
+  const { data, error, mutate } = useSWR<IdentitySetupResponse, Error>(
+    body && ['POST /identity/setup', namespace, query, body],
+    async () => {
+      const { data: setup, error: apiError } = await client.POST(
+        '/identity/setup',
+        { params: { query }, body: body! }
+      );
+      if (apiError || !setup) {
+        throw new Error(apiError?.message || ts('Could not get the setup.'));
+      }
+      return setup;
+    },
+    // The page shows the error in place, so it raises no notice.
+    { shouldRetryOnError: false, onError: () => undefined }
+  );
+  return { setup: data, error, retry: () => void mutate() };
+}

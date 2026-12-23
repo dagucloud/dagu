@@ -597,6 +597,28 @@ func (c cliCall) flag(t *testing.T, name string) string {
 	return ""
 }
 
+// stubBin holds the CLI stubs of the scripts. They are written before any
+// test runs: a stub written while a parallel test starts a process can stay
+// open for writing in that process, and running the stub then fails with
+// "text file busy".
+var stubBin string
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "identity-setup-stubs")
+	if err != nil {
+		panic(err)
+	}
+	for _, name := range []string{"aws", "gcloud", "az", "vault"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(cliStub), 0o700); err != nil {
+			panic(err)
+		}
+	}
+	stubBin = dir
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
+}
+
 const cliStub = `#!/bin/sh
 case "$*" in
 "sts get-caller-identity "*) echo "$STUB_ACCOUNT"; exit ;;
@@ -649,13 +671,10 @@ func execScript(t *testing.T, script string, env ...string) ([]cliCall, error) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the scripts are for a POSIX shell")
 	}
-	bin, callsDir, workDir := t.TempDir(), t.TempDir(), t.TempDir()
-	for _, name := range []string{"aws", "gcloud", "az", "vault"} {
-		require.NoError(t, os.WriteFile(filepath.Join(bin, name), []byte(cliStub), 0o700))
-	}
+	callsDir, workDir := t.TempDir(), t.TempDir()
 	cmd := exec.CommandContext(t.Context(), "sh", "-c", script)
 	cmd.Dir = workDir
-	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "STUB_CALLS="+callsDir,
+	cmd.Env = append(os.Environ(), "PATH="+stubBin+string(os.PathListSeparator)+os.Getenv("PATH"), "STUB_CALLS="+callsDir,
 		"STUB_ACCOUNT=111122223333", "STUB_CLIENT_ID="+clientID, "STUB_ISSUER="+ownIssuer,
 		"STUB_AUDIENCES="+gcpAudience, "STUB_READ_ERROR=No value found at auth/jwt/role/dagu",
 		"VAULT_ADDR="+vaultAddress, "VAULT_NAMESPACE=of-the-admin", "VAULT_AGENT_ADDR=http://127.0.0.1:8100", "VAULT_FORMAT=json")

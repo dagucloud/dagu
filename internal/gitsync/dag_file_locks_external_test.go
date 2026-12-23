@@ -330,7 +330,7 @@ func TestPullKeepsRenamedDAGSuspended(t *testing.T) {
 	for _, tc := range []struct {
 		name                              string
 		before, suspended, removed, added []string
-		want                              []string
+		want, wantNot                     []string
 	}{
 		{
 			name:   "Renamed",
@@ -364,6 +364,7 @@ func TestPullKeepsRenamedDAGSuspended(t *testing.T) {
 			name:   "NewNameAtTop",
 			before: []string{"etl", "nightly"}, suspended: []string{"etl"},
 			removed: []string{"etl"}, added: []string{"sub/nightly"},
+			wantNot: []string{"sub/nightly"},
 		},
 		{
 			// A folder is no part of a DAG's name, which has its flag.
@@ -391,6 +392,7 @@ func TestPullKeepsRenamedDAGSuspended(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, result.Suspended)
+			assert.Equal(t, tc.wantNot, result.NotSuspended)
 			want := slices.Clone(tc.suspended)
 			for _, id := range tc.want {
 				want = append(want, path.Base(id))
@@ -409,18 +411,15 @@ func TestPullRenamesToOneName(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
-		name, etl, load         string
-		wantSuspended, wantList []string
-		want                    map[string]string
+		name, etl, load string
+		want            map[string]string
 	}{
 		{
 			name: "Top", etl: "sub/nightly", load: "nightly",
-			wantList: []string{"etl"},
-			want:     map[string]string{"etl": "etl", "nightly": "load"},
+			want: map[string]string{"etl": "etl", "nightly": "load"},
 		},
 		{
 			name: "Folders", etl: "east/nightly", load: "west/nightly",
-			wantSuspended: []string{"east/nightly"}, wantList: []string{"etl", "nightly"},
 			want: map[string]string{"etl": "etl", "load": "load"},
 		},
 	} {
@@ -439,8 +438,9 @@ func TestPullRenamesToOneName(t *testing.T) {
 			result, err := svc.Pull(env.ctx)
 
 			require.NoError(t, err)
-			assert.Equal(t, tc.wantSuspended, result.Suspended)
-			assert.Equal(t, tc.wantList, data.list())
+			assert.Empty(t, result.Suspended)
+			assert.Equal(t, []string{tc.etl}, result.NotSuspended)
+			assert.Equal(t, []string{"etl"}, data.list())
 			assert.Equal(t, tc.want, data.settings)
 		})
 	}
@@ -529,13 +529,13 @@ func TestMoveKeepsDAGSuspended(t *testing.T) {
 		return nil
 	}
 
-	require.NoError(t, svc.Move(env.ctx, "ops/etl", "ops/nightly", "", false))
+	require.NoError(t, moveError(svc.Move(env.ctx, "ops/etl", "ops/nightly", "", false)))
 	assert.Equal(t, lockTestSynced, readPullExternalTestFile(t, filepath.Join(env.dagsDir, "ops", "nightly.yaml")))
 
 	require.NoError(t, os.Rename(filepath.Join(env.dagsDir, "ops", "load.yaml"), filepath.Join(env.dagsDir, "ops", "import.yaml")))
 	_, err := svc.GetStatus(env.ctx)
 	require.NoError(t, err)
-	require.NoError(t, svc.Move(env.ctx, "ops/load", "ops/import", "", false))
+	require.NoError(t, moveError(svc.Move(env.ctx, "ops/load", "ops/import", "", false)))
 	assert.Equal(t, []string{"etl", "import", "load", "nightly"}, suspensions.list())
 }
 
@@ -656,7 +656,7 @@ func TestPullLeavesWebhookOfRenamedDAG(t *testing.T) {
 	assert.Empty(t, result.LeftWebhooks)
 	assert.Equal(t, 1, data.lookups, "a pull without a rename looks up nothing")
 
-	require.NoError(t, svc.Move(env.ctx, "load", "import", "", false))
+	require.NoError(t, moveError(svc.Move(env.ctx, "load", "import", "", false)))
 	assert.Equal(t, map[string]string{"acme": "token-1", "import": "token-2"}, data.webhooks)
 }
 
@@ -702,12 +702,12 @@ func TestMoveKeepsSettings(t *testing.T) {
 	svc, data := env.withSuspensions(t)
 	data.settings = map[string]string{"etl": "etl", "nightly": "deleted", "load": "load", "report": "report", "weekly": "weekly"}
 
-	require.NoError(t, svc.Move(env.ctx, "etl", "nightly", "", false))
+	require.NoError(t, moveError(svc.Move(env.ctx, "etl", "nightly", "", false)))
 	for oldName, newName := range map[string]string{"load": "import", "report": "weekly"} {
 		require.NoError(t, os.Rename(filepath.Join(env.dagsDir, oldName+".yaml"), filepath.Join(env.dagsDir, newName+".yaml")))
 		_, err := svc.GetStatus(env.ctx)
 		require.NoError(t, err)
-		require.NoError(t, svc.Move(env.ctx, oldName, newName, "", false))
+		require.NoError(t, moveError(svc.Move(env.ctx, oldName, newName, "", false)))
 	}
 
 	assert.Equal(t, map[string]string{"nightly": "etl", "import": "load", "report": "report", "weekly": "weekly"}, data.settings)
@@ -727,7 +727,7 @@ func TestMoveLeavesNewDAGItsSettings(t *testing.T) {
 	require.NoError(t, err)
 	data.onCarryData = func(string) error { return os.WriteFile(oldPath, []byte(lockTestSaved), 0o600) }
 
-	require.NoError(t, svc.Move(env.ctx, "etl", "nightly", "", false))
+	require.NoError(t, moveError(svc.Move(env.ctx, "etl", "nightly", "", false)))
 
 	assert.Equal(t, map[string]string{"etl": "etl", "nightly": "etl"}, data.settings)
 }
@@ -756,10 +756,49 @@ func TestMoveLeavesOtherDAGItsName(t *testing.T) {
 			_, err := svc.GetStatus(env.ctx)
 			require.NoError(t, err)
 
-			require.NoError(t, svc.Move(env.ctx, "etl", tc.newID, "", false))
+			require.NoError(t, moveError(svc.Move(env.ctx, "etl", tc.newID, "", false)))
 
 			assert.Equal(t, map[string]string{"etl": "etl"}, data.settings)
 			assert.Equal(t, map[string]string{"etl": "token"}, data.webhooks)
+		})
+	}
+}
+
+// A suspended DAG that git sync renames to the name of another DAG does not
+// suspend that one, since the two have one suspend flag.
+func TestRenameLeavesOtherDAGActive(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"Move", "MoveOnDisk", "Pull"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := newPullExternalPushTest(t, []pullExternalTestFile{
+				{path: "main.yaml", content: lockTestRemote},
+				{path: "etl.yaml", content: lockTestSynced},
+			})
+			svc, data := env.withSuspensions(t, "etl")
+			require.NoError(t, os.WriteFile(filepath.Join(env.dagsDir, "report.yaml"), []byte(lockTestSaved), 0o600))
+
+			var result *gitsync.SyncResult
+			var err error
+			if name == "Pull" {
+				env.changeRemote(t, []string{"etl"}, []string{"team/report"})
+				result, err = svc.Pull(env.ctx)
+			} else {
+				if name == "MoveOnDisk" {
+					require.NoError(t, os.MkdirAll(filepath.Join(env.dagsDir, "team"), 0o750))
+					require.NoError(t, os.Rename(filepath.Join(env.dagsDir, "etl.yaml"), filepath.Join(env.dagsDir, "team", "report.yaml")))
+					_, err := svc.GetStatus(env.ctx)
+					require.NoError(t, err)
+				}
+				result, err = svc.Move(env.ctx, "etl", "team/report", "", false)
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"etl"}, data.list())
+			assert.Equal(t, []string{"team/report"}, result.NotSuspended)
+			assert.Contains(t, result.Message, "not suspended, since another DAG has the new name of a suspended DAG: team/report")
+			assert.Equal(t, 1, data.lookups)
 		})
 	}
 }

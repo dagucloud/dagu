@@ -4755,6 +4755,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/identity/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get the setup of a workload identity
+         * @description Returns what the provider of an identity must trust, the iss, sub, and aud of its tokens, and the documents that make it do so. Dagu applies none of them. The identity is a connection, or a provider with its settings. The sub is that of the DAG that dag names, and of the workspace or namespace otherwise. The setup for gcp and vault holds the server's public keys. When there are none yet, a caller who may create connections in the workspace creates them, and anyone else gets the claims and an error that says so. It pins no issuer. Needs viewer or above in the workspace. Not found while workload identity is off.
+         */
+        post: operations["getIdentitySetup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/wiki": {
         parameters: {
             query?: never;
@@ -8651,6 +8671,20 @@ export interface components {
          * @enum {integer}
          */
         NodeStatus: NodeStatus;
+        UpdateStepStatusRequest: {
+            status: components["schemas"]["NodeStatus"];
+            /** @description Outputs to record as published by the step when it is marked
+             *     successful (status 4), by name: its output variable, a declared
+             *     output, or, when the step declares none, any name read as
+             *     ${steps.<id>.outputs.<name>}. Each replaces the stored output of
+             *     the same name; other outputs are kept. A retry passes them to the
+             *     steps that read them. They are stored as given, so they must not
+             *     contain secrets.
+             *      */
+            outputs?: {
+                [key: string]: string;
+            };
+        };
         /**
          * @description Human-readable status description for the node
          * @enum {string}
@@ -8804,6 +8838,8 @@ export interface components {
             type?: components["schemas"]["DAGType"];
             /** @description Goals an agent DAG must satisfy. Present only for type agent. */
             tasks?: components["schemas"]["AgentTask"][];
+            /** @description The workload identities that the DAG, its steps, and its handlers name. Absent when they name none. */
+            identities?: components["schemas"]["DAGIdentity"][];
             /**
              * Format: date-time
              * @description Scheduler-aware next planned run time. Pending overdue one-offs remain visible until consumed.
@@ -11246,6 +11282,93 @@ export interface components {
          * @enum {string}
          */
         IdentityKeyState: IdentityKeyState;
+        /** @description The identity to set up: connection, or provider and identity */
+        IdentitySetupRequest: {
+            /** @description The name of an identity connection of the DAG's workspace, or without dag, of the workspace given */
+            connection?: string;
+            provider?: components["schemas"]["ConnectionProviderName"];
+            identity?: components["schemas"]["ConnectionIdentity"];
+            /** @description The file name of the DAG whose tokens the provider must trust. Required when the identity's scope is dag */
+            dag?: string;
+            /**
+             * @description Whether an earlier setup made the cloud trust the server's issuer, so that its IAM OIDC provider, pool provider, or Vault mount exists. Azure has none
+             * @default false
+             */
+            providerExists: boolean;
+            /**
+             * @description gcp only: whether the workload identity pool exists
+             * @default false
+             */
+            poolExists: boolean;
+            managedIdentity?: components["schemas"]["IdentityManagedIdentity"];
+        };
+        /** @description azure only: the user-assigned managed identity that the client ID belongs to. Absent, it belongs to an application */
+        IdentityManagedIdentity: {
+            resourceGroup: string;
+            name: string;
+        };
+        /** @description What the provider of an identity must trust, and the documents that make it do so. The documents are alternatives, and an admin applies one of them. An oidc identity has none: its relying party must pin the issuer, the subject, and the audience */
+        IdentitySetup: {
+            provider: components["schemas"]["ConnectionProviderName"];
+            identity: components["schemas"]["ConnectionIdentity"];
+            /** @description The iss of the tokens. Absent when the settings give none */
+            issuer?: string;
+            issuerSource?: components["schemas"]["IdentityIssuerSource"];
+            /** @description Whether the issuer is pinned. While it is not, a license or public_url may still change it */
+            issuerPinned: boolean;
+            /** @description The sub of the tokens. Absent when the DAG or its namespace gets no token */
+            subject?: string;
+            /** @description Why there is no document, such as no issuer, no key yet, or a sub that is too long for Google Cloud. Why the server cannot sign tokens shows to an admin alone. Others read that the server's log has it */
+            error?: string;
+            errorCode?: components["schemas"]["IdentitySetupErrorCode"];
+            /** @description A Terraform configuration */
+            terraform?: string;
+            /** @description A shell script that calls the provider's own CLI */
+            cli?: string;
+            cloudFormation?: components["schemas"]["IdentityCloudFormation"];
+            /** @description What a trust on a subject is worth while steps run on the server's host */
+            trustBoundary: string;
+            /** @description What to know of this subject before a provider trusts it */
+            notes: components["schemas"]["IdentitySetupNote"][];
+        };
+        /**
+         * @description Which error it is, for the errors that have a code. no_key: the server has no signing key yet, and the caller may not create it. Later versions may add values, so a client shows the text in error for a value that it does not know
+         * @enum {string}
+         */
+        IdentitySetupErrorCode: IdentitySetupErrorCode;
+        IdentitySetupNote: {
+            /**
+             * @description inline_subject: the sub holds only the name of the DAG, so a run of an inline spec of that name in the namespace gets the same one. Later versions may add values, so a client shows message for a value that it does not know
+             * @enum {string}
+             */
+            code: IdentitySetupNoteCode;
+            message: string;
+        };
+        /** @description aws only: the setup as a CloudFormation stack */
+        IdentityCloudFormation: {
+            template: string;
+            /** @description The file name that the script reads the template from */
+            templateFile: string;
+            /** @description A shell script that creates the stack */
+            cli: string;
+            /** @description The ID of the AWS account of the role */
+            account: string;
+            /** @description Opens the AWS console with the stack filled in. The link creates it in the account that the browser is signed in to, which must be account, and an OIDC provider that exists must already list the audience. Absent when no template is published for the role's partition */
+            quickCreateLink?: string;
+        };
+        /** @description An identity that a DAG names: a connection, or a provider with its settings */
+        DAGIdentity: {
+            /** @description The name of an identity connection */
+            connection?: string;
+            provider?: components["schemas"]["ConnectionProviderName"];
+            identity?: components["schemas"]["ConnectionIdentity"];
+            /** @description Whether the DAG itself names the identity, rather than only steps or secrets of it */
+            ofDag: boolean;
+            /** @description The names of the steps and handlers that get the identity */
+            steps: string[];
+            /** @description The names of the secrets that are read with the identity. A secret that gets a connection of the DAG by its provider is not among them */
+            secrets: string[];
+        };
         /** @description Request body for changing password */
         ChangePasswordRequest: {
             /** @description Current password for verification */
@@ -11732,6 +11855,8 @@ export interface components {
             conflicts?: string[];
             /** @description New DAGs that a pull suspended, since it found them renamed from a suspended DAG */
             suspended?: string[];
+            /** @description New DAGs that a pull found renamed from a suspended DAG and that are not suspended, since another DAG has the name and would be suspended too */
+            notSuspended?: string[];
             /** @description Webhooks that a pull left under the old names of DAGs that it found renamed. The new DAGs need new ones */
             leftWebhooks?: components["schemas"]["SyncLeftWebhook"][];
             errors?: components["schemas"]["SyncError"][];
@@ -12280,6 +12405,10 @@ export interface components {
              */
             grant?: ConnectionGrant;
             identity?: components["schemas"]["ConnectionIdentity"];
+            /** @description identity connection only: the iss of its tokens. Absent when the server has no issuer, and while workload identity is off. */
+            issuer?: string;
+            /** @description identity connection only: the sub of its tokens for the scope namespace. With the scope dag, the sub also names the DAG: POST /identity/setup returns it whole. Absent while workload identity is off. */
+            subjectPrefix?: string;
             /** @description static mcp only: the host of the MCP server's URL, with its port when not 443. The rest of the URL can hold a secret, so no response shows it. */
             host?: string;
             /** @description static mcp only: whether the connection holds a token. No response holds the token or a value derived from it. */
@@ -20718,9 +20847,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    status: components["schemas"]["NodeStatus"];
-                };
+                "application/json": components["schemas"]["UpdateStepStatusRequest"];
             };
         };
         responses: {
@@ -22396,9 +22523,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    status: components["schemas"]["NodeStatus"];
-                };
+                "application/json": components["schemas"]["UpdateStepStatusRequest"];
             };
         };
         responses: {
@@ -29724,6 +29849,75 @@ export interface operations {
             };
         };
     };
+    getIdentitySetup: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the namespace, apart from the namespace's own DAGs and their runs. Read only while namespaces are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while namespaces are off. */
+                library?: components["parameters"]["LibrarySelector"];
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While namespaces are on, the connection belongs to the namespace the request addresses and takes no workspace: give global or omit it. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdentitySetupRequest"];
+            };
+        };
+        responses: {
+            /** @description The setup, or in error why there is none */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentitySetup"];
+                };
+            };
+            /** @description The request names no identity or two, a setting is missing or malformed, dag is missing for the scope dag, or the DAG is of another workspace than the one given */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such connection or DAG. While workload identity is off, the body is that of a path that does not exist */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     listWikiPages: {
         parameters: {
             query?: {
@@ -36357,6 +36551,12 @@ export enum IdentityKeyState {
     next = "next",
     current = "current",
     retired = "retired"
+}
+export enum IdentitySetupErrorCode {
+    no_key = "no_key"
+}
+export enum IdentitySetupNoteCode {
+    inline_subject = "inline_subject"
 }
 export enum APIKeyAllowedSurfaces {
     rest_api = "rest_api",

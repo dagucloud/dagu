@@ -7,6 +7,12 @@
 #
 # This document holds the keys that the server publishes now. After a key
 # rotation, use a new one.
+{{- else}}
+#
+# This document holds no keys, since the provider exists. After a key rotation,
+# update the keys of the provider: with a new script of this setup, or with a
+# new one of the document that made the provider. Until then, the provider
+# trusts the old keys, also a leaked one.
 {{- end}}
 {{- if .ProviderExists}}
 
