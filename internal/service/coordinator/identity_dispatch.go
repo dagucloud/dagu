@@ -41,9 +41,9 @@ var (
 	errChangedDefinition = errors.New("its definition is not the one that the coordinator holds; if its file changed, start the root run again")
 	errNoCalls           = errors.New("the worker did not say which calls lead to it: a worker starts only child runs, and one of an earlier version must be upgraded")
 	errTooManyCalls      = fmt.Errorf("more than %d calls lead to it", maxCalls)
-	// errRecordUnread is a failed read of a record, which shows nothing about
-	// a run. The caller can try again.
-	errRecordUnread = errors.New("the coordinator could not read its records")
+	// errRecordUnread is a failed read of a record or a DAG file, which shows
+	// nothing about a run. The caller can try again.
+	errRecordUnread = errors.New("the coordinator could not read a record or a DAG file")
 )
 
 // recordOrigin sets the files and the identity workspace that the record of the
@@ -103,10 +103,15 @@ func (h *Handler) recordOrigin(ctx context.Context, task *coordinatorv1.Task, da
 			return untraced(err)
 		}
 	}
-	switch {
-	case known != nil:
+	if known != nil {
 		dag.SourceFile, dag.IdentityFile, dag.IdentityWorkspace = known.SourceFile, known.IdentityFile, known.IdentityWorkspace
-	case task.SourceFile == "" || fileHolds(task.SourceFile, []byte(task.Definition)):
+		return nil
+	}
+	holds, err := fileHolds(task.SourceFile, []byte(task.Definition))
+	switch {
+	case err != nil:
+		return err
+	case holds || task.SourceFile == "":
 		dag.IdentityWorkspace = defined
 	default:
 		dag.SourceFile = ""
@@ -465,15 +470,25 @@ func holdsIdentity(dag *ir.DAG) bool {
 }
 
 // fileHolds reports whether file is a regular file that holds definition alone.
-func fileHolds(file string, definition []byte) bool {
+// It fails for a file that exists and cannot be read.
+func fileHolds(file string, definition []byte) (bool, error) {
 	if file == "" || len(definition) == 0 {
-		return false
+		return false, nil
 	}
+	info, err := fileutil.Stat(file)
 	// A dispatch can name any path, such as that of a device.
-	info, err := os.Stat(file)
-	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(definition)) {
-		return false
+	if err == nil && (!info.Mode().IsRegular() || info.Size() != int64(len(definition))) {
+		return false, nil
 	}
-	data, err := fileutil.ReadFile(file)
-	return err == nil && bytes.Equal(data, definition)
+	var data []byte
+	if err == nil {
+		data, err = fileutil.ReadFile(file)
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, unread(err)
+	}
+	return bytes.Equal(data, definition), nil
 }

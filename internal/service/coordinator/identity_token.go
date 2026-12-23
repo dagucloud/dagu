@@ -80,8 +80,10 @@ func (h *Handler) identitySigner(ctx context.Context) *identity.Signer {
 		dag, err := configured.ReadDAG(ctx, run)
 		// recordOrigin checked the file of a DAG that names an identity. Any
 		// other DAG counts as inline unless its file still holds it.
-		if err != nil || holdsIdentity(dag) || !inDAGDirectory(configured, dag.Name, dag.SourceFile) ||
-			fileHolds(dag.SourceFile, dag.YamlData) {
+		if err != nil || holdsIdentity(dag) || !inDAGDirectory(configured, dag.Name, dag.SourceFile) {
+			return dag, err
+		}
+		if holds, err := fileHolds(dag.SourceFile, dag.YamlData); err != nil || holds {
 			return dag, err
 		}
 		dag = dag.Clone()
@@ -139,6 +141,9 @@ func (h *Handler) MintIdentityToken(ctx context.Context, req *coordinatorv1.Mint
 func identityRPCError(err error) error {
 	if errors.Is(err, identity.ErrNotNamed) {
 		return status.Errorf(codes.PermissionDenied, "%s: %v", identityTokenDenied, err)
+	}
+	if errors.Is(err, errRecordUnread) {
+		return status.Error(codes.Unavailable, err.Error())
 	}
 	return connectionRPCError(err, codes.FailedPrecondition)
 }

@@ -9,8 +9,10 @@ import (
 	"crypto/x509/pkix"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -769,7 +771,7 @@ func (s *runLookups) FindAttempt(ctx context.Context, ref ir.DAGRunRef) (dagrun.
 	return s.DAGRunStore.FindAttempt(ctx, ref)
 }
 
-var errSlowDisk = errors.New("the disk did not answer")
+var errSlowDisk = &fs.PathError{Op: "read", Path: "record", Err: errors.New("the disk did not answer")}
 
 // slowDisk fails the reads of the coordinator that a test turns off.
 type slowDisk struct{ rootRuns, childRuns, recordedDAGs, files bool }
@@ -938,6 +940,70 @@ func TestMintIdentityTokenReadFails(t *testing.T) {
 		assert.Equal(t, codes.Unavailable, status.Code(err), name)
 		assert.ErrorContains(t, err, errSlowDisk.Error(), name)
 	}
+}
+
+// A source file that cannot be read is not one that holds another text. The run
+// gets no record, so it keeps its file once that reads again.
+func TestIdentitySourceFileUnread(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a file that the test cannot read")
+	}
+
+	t.Run("Dispatch", func(t *testing.T) {
+		t.Parallel()
+		f := newIdentityFixture(t)
+		task := f.backupTask()
+		require.NoError(t, os.Chmod(task.SourceFile, 0))
+		err := f.dispatch(t, f.ctx, proto.CloneOf(task))
+		assert.Equal(t, codes.Internal, status.Code(err))
+		assert.ErrorContains(t, err, fs.ErrPermission.Error())
+
+		require.NoError(t, os.Chmod(task.SourceFile, 0o600))
+		run := f.start(t, proto.CloneOf(task))
+		check := func(run *identityAttempt) {
+			t.Helper()
+			resp, err := run.mint(&coordinatorv1.MintIdentityTokenRequest{Provider: "aws", StepName: "upload"})
+			require.NoError(t, err)
+			assert.Equal(t, "server:"+identityServerID+":namespace:ops:dag:etl/backup", resp.GetSubject())
+		}
+		check(run)
+		run.report(t, ir.Failed)
+		task.Operation = coordinatorv1.Operation_OPERATION_RETRY
+		check(f.start(t, task))
+	})
+	// The file of a root run without an identity is read for the tokens of its
+	// child runs alone.
+	t.Run("Token", func(t *testing.T) {
+		t.Parallel()
+		f := newIdentityFixture(t).withCertificate(t)
+		task := f.nightlyTask()
+		require.NoError(t, os.Chmod(task.SourceFile, 0))
+		run := f.start(t, task)
+		root := ir.DAGRunRef{Name: "nightly", ID: "run-1"}
+		run.reportRun(t, ir.DAGRunStatus{
+			Name: "restore", DAGRunID: "child-1", AttemptID: "child-attempt", Root: root, Parent: root,
+			ClaimKey: run.task.AttemptKey, Status: ir.Running, Nodes: []*ir.Node{node("download", ir.NodeRunning, 0)},
+		})
+		request := called(restoreRequest(), callOf("restore", restoreYAML))
+		request.DagRunId, request.DagName = "child-1", "restore"
+		_, err := run.mint(request)
+		assert.Equal(t, codes.Unavailable, status.Code(err))
+		assert.ErrorContains(t, err, fs.ErrPermission.Error())
+
+		require.NoError(t, os.Chmod(task.SourceFile, 0o600))
+		resp, err := run.mint(request)
+		require.NoError(t, err)
+		assert.Equal(t, "dag:nightly", claimsOf(t, resp.GetToken())["root_dag"])
+	})
+	t.Run("Off", func(t *testing.T) {
+		t.Parallel()
+		f := newIdentityFixture(t)
+		f.h.defaults.IdentitySigner = nil
+		task := f.backupTask()
+		require.NoError(t, os.Chmod(task.SourceFile, 0))
+		f.start(t, task)
+	})
 }
 
 // The file of a run is found without another lookup of the run.
