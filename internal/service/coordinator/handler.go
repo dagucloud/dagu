@@ -1543,6 +1543,10 @@ func (h *Handler) resetRolledBackAttempt(ctx context.Context, task *coordinatorv
 	if task.ParentDagRunId != "" {
 		root = ir.DAGRunRef{Name: task.RootDagRunName, ID: task.RootDagRunId}
 	}
+	retried, err := retriedStatus(task)
+	if err != nil {
+		return false, err
+	}
 	latest, swapped, err := h.stores(ctx).DAGRunRepository.CompareAndSwapLatestAttemptStatus(
 		ctx,
 		ir.DAGRunRef{Name: dagName, ID: task.DagRunId},
@@ -1555,6 +1559,7 @@ func (h *Handler) resetRolledBackAttempt(ctx context.Context, task *coordinatorv
 			runStatus.Status = ir.NotStarted
 			runStatus.Error = ""
 			runStatus.FinishedAt = ""
+			runStatus.Nodes = retried.Nodes
 			return nil
 		},
 		persis.DAGRunCompareAndSwapOptions{RootDAGRun: root},
@@ -1993,9 +1998,7 @@ func (h *Handler) markPreparedAttemptDispatchFailed(ctx context.Context, task *c
 		return
 	}
 
-	runStatus.Status = ir.Failed
-	runStatus.FinishedAt = stringutil.FormatTime(time.Now())
-	runStatus.Error = fmt.Sprintf("%s: %v", handoffFailedPrefix, dispatchErr)
+	failUnfinishedRun(runStatus, fmt.Sprintf("%s: %v", handoffFailedPrefix, dispatchErr), time.Now())
 	if err := prepared.attempt.Write(storeCtx, *runStatus); err != nil {
 		logger.Warn(ctx, "Failed to mark prepared attempt as failed after dispatch handoff failure",
 			tag.RunID(task.DagRunId),
@@ -2171,14 +2174,13 @@ func (h *Handler) failHeldDispatch(ctx context.Context, task *dispatch.DispatchT
 		return
 	case runStatus != nil && (runStatus.Status == ir.Queued || runStatus.Status == ir.NotStarted) && runStatus.WorkerID == "" &&
 		(task.AttemptID == "" || runStatus.AttemptID == task.AttemptID):
+		reason := task.ExpiredReason
+		if reason == "" {
+			reason = h.heldDispatchError(ctx, task)
+		}
 		// runStatus may be the cached status other readers share.
 		failed := *runStatus
-		failed.Status = ir.Failed
-		failed.FinishedAt = stringutil.FormatTime(now)
-		failed.Error = task.ExpiredReason
-		if failed.Error == "" {
-			failed.Error = h.heldDispatchError(ctx, task)
-		}
+		failUnfinishedRun(&failed, reason, now)
 		if writeErr := h.writeHeldAttemptStatus(storeCtx, task.DAGRunID, attempt, failed); writeErr != nil {
 			logger.Warn(ctx, "Failed to fail the run of a held dispatch past its wait",
 				tag.RunID(task.DAGRunID), tag.Error(writeErr))
@@ -4320,7 +4322,13 @@ func (h *Handler) GetDAGRunStatus(ctx context.Context, req *coordinatorv1.GetDAG
 		return nil, status.Error(codes.Internal, "failed to find DAG run status: "+err.Error())
 	}
 
-	runStatus, err := attempt.ReadStatus(ctx)
+	readStatus := attempt.ReadStatus
+	if req.WithChatMessages {
+		// The messages go into the steps, which readers of a cached status
+		// share.
+		readStatus = attempt.ReadStatusUncached
+	}
+	runStatus, err := readStatus(ctx)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "failed to read DAG run status: "+err.Error())
 	}
@@ -5027,6 +5035,31 @@ func (h *Handler) resolveAttemptIDForStatus(ctx context.Context, status *ir.DAGR
 	return attempt.ID(), nil
 }
 
+// failUnfinishedRun ends runStatus as failed for reason. Its unfinished steps
+// fail with it, so a retry runs them again, and the others keep their results.
+// It replaces the steps that it changes, since other readers may share them.
+func failUnfinishedRun(runStatus *ir.DAGRunStatus, reason string, now time.Time) {
+	finishedAt := stringutil.FormatTime(now)
+	runStatus.Status = ir.Failed
+	runStatus.FinishedAt = finishedAt
+	runStatus.Error = reason
+	runStatus.Nodes = slices.Clone(runStatus.Nodes)
+	for i, node := range runStatus.Nodes {
+		if node == nil {
+			continue
+		}
+		switch node.Status {
+		case ir.NodeRunning, ir.NodeNotStarted, ir.NodeRetrying, ir.NodeWaiting:
+			failed := *node
+			failed.Status = ir.NodeFailed
+			failed.FinishedAt = finishedAt
+			failed.Error = reason
+			runStatus.Nodes[i] = &failed
+		case ir.NodeFailed, ir.NodeAborted, ir.NodeSucceeded, ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeRejected:
+		}
+	}
+}
+
 func (h *Handler) failCurrentRemoteAttempt(
 	ctx context.Context,
 	dagRun ir.DAGRunRef,
@@ -5051,24 +5084,7 @@ func (h *Handler) failCurrentRemoteAttempt(
 	h.closeCachedAttemptForRun(ctx, storeCtx, dagRun.ID, attemptID)
 
 	mutate := func(status *ir.DAGRunStatus) error {
-		finishedAt := time.Now()
-		finishedAtStr := stringutil.FormatTime(finishedAt)
-		status.Status = ir.Failed
-		status.FinishedAt = finishedAtStr
-		status.Error = reason
-		for i, node := range status.Nodes {
-			if node == nil {
-				continue
-			}
-			switch node.Status {
-			case ir.NodeRunning, ir.NodeNotStarted, ir.NodeRetrying, ir.NodeWaiting:
-				status.Nodes[i].Status = ir.NodeFailed
-				status.Nodes[i].FinishedAt = finishedAtStr
-				status.Nodes[i].Error = reason
-			case ir.NodeFailed, ir.NodeAborted, ir.NodeSucceeded, ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeRejected:
-				// Keep terminal node results intact when the run is failed due to lease loss.
-			}
-		}
+		failUnfinishedRun(status, reason, time.Now())
 		return nil
 	}
 
@@ -5209,18 +5225,7 @@ func (h *Handler) markRunFailed(ctx context.Context, dagName, dagRunID, reason s
 		return
 	}
 
-	finishedAt := stringutil.FormatTime(time.Now())
-	dagRunStatus.Status = ir.Failed
-	dagRunStatus.FinishedAt = finishedAt
-	dagRunStatus.Error = reason
-
-	for i, node := range dagRunStatus.Nodes {
-		if node.Status == ir.NodeRunning || node.Status == ir.NodeNotStarted || node.Status == ir.NodeWaiting || node.Status == ir.NodeRetrying {
-			dagRunStatus.Nodes[i].Status = ir.NodeFailed
-			dagRunStatus.Nodes[i].FinishedAt = finishedAt
-			dagRunStatus.Nodes[i].Error = reason
-		}
-	}
+	failUnfinishedRun(dagRunStatus, reason, time.Now())
 
 	if needsOpen {
 		if err := attempt.Open(storeCtx); err != nil {

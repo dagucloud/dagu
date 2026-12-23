@@ -800,6 +800,55 @@ func TestDispatchToOfflineWorkerNodeRefused(t *testing.T) {
 	require.NoError(t, err, "accepted once the worker is online")
 }
 
+// A resume that never reaches a worker fails with the steps it was to go on
+// with, so that a retry runs them again. The completed steps keep their results.
+func TestUndeliveredResumeFailsUnfinishedSteps(t *testing.T) {
+	t.Parallel()
+
+	previous, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{Name: "routed", DAGRunID: "run-resumed", Nodes: []*ir.Node{
+		{Step: ir.Step{Name: "build"}, Status: ir.NodeSucceeded},
+		{Step: ir.Step{Name: "call"}, Status: ir.NodeWaiting},
+	}})
+	require.NoError(t, err)
+	resume := func() *coordinatorv1.DispatchRequest {
+		task := cpuTask("run-resumed")
+		task.Operation = coordinatorv1.Operation_OPERATION_RETRY
+		task.PreviousStatus = previous
+		return &coordinatorv1.DispatchRequest{Task: task}
+	}
+	assertFailed := func(t *testing.T, runStatus *ir.DAGRunStatus) {
+		t.Helper()
+		assert.Equal(t, ir.Failed, runStatus.Status)
+		require.Len(t, runStatus.Nodes, 2)
+		assert.Equal(t, ir.NodeSucceeded, runStatus.Nodes[0].Status)
+		assert.Equal(t, ir.NodeFailed, runStatus.Nodes[1].Status)
+	}
+
+	t.Run("NoWorkerInTime", func(t *testing.T) {
+		f := newHoldFixture(t, time.Minute)
+		_, err := f.h.Dispatch(t.Context(), resume())
+		require.NoError(t, err)
+		require.Equal(t, ir.NodeWaiting, f.status(t, "run-resumed").Nodes[1].Status)
+
+		f.h.expireHeldDispatches(t.Context(), time.Now().Add(2*time.Minute))
+		assertFailed(t, f.status(t, "run-resumed"))
+	})
+
+	t.Run("HandoffFails", func(t *testing.T) {
+		f := newHoldFixture(t, 0)
+		f.heartbeat(t, "worker-cpu", map[string]string{"type": "cpu"})
+		h := NewHandler(HandlerConfig{
+			DAGRunRepository:     f.runs.repository,
+			DispatchTaskStore:    &failingDispatchTaskStore{enqueueErr: errors.New("disk full")},
+			WorkerHeartbeatStore: f.heartbeats,
+		})
+		t.Cleanup(func() { h.Close(context.Background()) })
+		_, err := h.Dispatch(t.Context(), resume())
+		require.Error(t, err)
+		assertFailed(t, f.status(t, "run-resumed"))
+	})
+}
+
 // Cancelling a held run aborts it and drops the task.
 func TestRequestCancelAbortsHeldDispatch(t *testing.T) {
 	t.Parallel()

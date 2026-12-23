@@ -24,6 +24,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -7491,7 +7492,8 @@ func TestSubDAGRunInWorkerProcessWaits(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	runStore := filedagrun.NewStore(filepath.Join(t.TempDir(), "dag-runs"))
+	runStore := filedagrun.NewStore(filepath.Join(t.TempDir(), "dag-runs"),
+		filedagrun.WithHistoryFileCache(fileutil.NewCache[*ir.DAGRunStatus]("dag_run_status", 16, time.Hour)))
 	repo := persis.NewDAGRunRepository(runStore, nil, persis.DAGRunRepositoryOptions{})
 	h := NewHandler(HandlerConfig{DAGRunRepository: repo})
 	t.Cleanup(func() { h.Close(context.Background()) })
@@ -7518,7 +7520,8 @@ func TestSubDAGRunInWorkerProcessWaits(t *testing.T) {
 	report(ir.Running, &ir.Node{Step: step, Status: ir.NodeRunning})
 	report(ir.Waiting, &ir.Node{Step: step, Status: ir.NodeWaiting, ChatMessages: messages})
 
-	for _, withMessages := range []bool{false, true} {
+	// The second read shows that the first one left the cached status alone.
+	for _, withMessages := range []bool{true, false} {
 		resp, err := h.GetDAGRunStatus(ctx, &coordinatorv1.GetDAGRunStatusRequest{
 			DagName: "child-dag", DagRunId: "child-run", RootDagRunName: rootRef.Name, RootDagRunId: rootRef.ID,
 			WithChatMessages: withMessages,
