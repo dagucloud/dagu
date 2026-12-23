@@ -351,7 +351,13 @@ func TestIdentitySetupCloudFormationRuns(t *testing.T) {
 	require.NoError(t, err)
 
 	// An interactive zsh, where macOS users paste, runs a comment as a command.
-	for name, shell := range map[string][]string{"sh": {"sh"}, "InteractiveZsh": {"zsh", "-f", "-i"}} {
+	// So does a bash that is told to, for hosts without zsh. Without its line
+	// editor, zsh reads the script and not the terminal of the test.
+	for name, shell := range map[string][]string{
+		"sh":              {"sh"},
+		"InteractiveZsh":  {"zsh", "-f", "-i", "+o", "zle"},
+		"InteractiveBash": {"bash", "--norc", "--noprofile", "+O", "interactive_comments", "-i"},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			if _, err := exec.LookPath(shell[0]); err != nil {
@@ -364,7 +370,8 @@ func TestIdentitySetupCloudFormationRuns(t *testing.T) {
 			run := func() ([]byte, error) {
 				command := exec.Command(shell[0], shell[1:]...) //nolint:gosec // The shells above.
 				command.Dir, command.Stdin = work, strings.NewReader(script)
-				command.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+				// An interactive shell writes its history to HOME.
+				command.Env = append(os.Environ(), "HOME="+t.TempDir(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 				return command.CombinedOutput()
 			}
 			output, err := run()

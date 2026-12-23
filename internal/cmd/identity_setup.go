@@ -730,7 +730,7 @@ func identitySetupText(documents *setup.Setup, format, head string) string {
 		{identityFormCLI, "CLI", documents.CLI},
 	}
 	if stack := documents.CloudFormation; stack != nil {
-		forms = append(forms, form{identityFormCloudFormation, "CloudFormation", stack.Script})
+		forms = append(forms, form{identityFormCloudFormation, "CloudFormation", stack.CLI})
 	}
 	var sections []string
 	for _, form := range forms {

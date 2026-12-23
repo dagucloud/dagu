@@ -642,7 +642,7 @@ func failingScript(t *testing.T, script string, env ...string) []cliCall {
 }
 
 // execScript runs script in an empty directory, checks that it left no file
-// there, and returns the calls that change the cloud, in order. env can change
+// there but a CloudFormation template, and returns the calls that change the cloud, in order. env can change
 // the STUB variables, which are what the stand-ins say of the cloud's state.
 func execScript(t *testing.T, script string, env ...string) ([]cliCall, error) {
 	t.Helper()
@@ -665,7 +665,9 @@ func execScript(t *testing.T, script string, env ...string) ([]cliCall, error) {
 
 	left, err := os.ReadDir(workDir)
 	require.NoError(t, err)
-	assert.Empty(t, left)
+	for _, entry := range left {
+		assert.Equal(t, setup.TemplateFile, entry.Name())
+	}
 
 	entries, err := os.ReadDir(callsDir)
 	require.NoError(t, err)

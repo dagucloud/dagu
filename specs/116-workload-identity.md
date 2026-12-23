@@ -949,8 +949,6 @@ flags of [`dagu connection add`](#connection-commands).
   signing key, even when it then fails.
 - A document that uploads keys needs one, so the command creates the first key
   for Google Cloud and Vault. It creates none for the others.
-- The form `cloudformation` is one script, which saves the template and then
-  creates the stack. It creates none when it cannot save the template.
 - The documents go to standard output. Standard error gets the `iss`, `sub`,
   and `aud`, the server ID, the data directory, the address of a Vault, the
   quick-create link when there is one, and what can make the trust fail or reach
@@ -1016,10 +1014,10 @@ forms.
   `Subject`, `Audience`, `RoleName`, `RolePath`, and `CreateOIDCProvider`,
   which is `false` when the account already has the OIDC provider. The
   parameters refuse a value that the policy would read as syntax.
-- A script creates a stack from the template, saved as
-  `dagu-identity-aws.yaml` in the working directory, and waits until the stack
-  is complete. It never updates a stack: when the role's stack exists, the
-  script fails, and the role keeps its trust.
+- A script saves the template as `dagu-identity-aws.yaml` in the working
+  directory, creates a stack from it, and waits until the stack is complete. It
+  creates no stack when it cannot save the template. It never updates a stack:
+  when the role's stack exists, the script fails, and the role keeps its trust.
 - A failed creation leaves a stack in `ROLLBACK_COMPLETE`, which has no role
   but keeps its name. The script tells the admin to delete that stack before
   running it again.
