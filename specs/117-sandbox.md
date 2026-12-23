@@ -44,7 +44,6 @@ field to a step that already works.
 - [Spec 017](017-built-in-run-context.md) defines the built-in variables.
 - [Spec 067](067-harness.md) defines `harness.run`.
 - [Spec 102](102-namespaces.md) defines namespaces.
-- [Spec 105](105-egress-proxy.md) defines host patterns.
 
 ## Terms
 
@@ -222,10 +221,14 @@ Without `network`, a command can open TCP connections to every public address.
 Private addresses are refused.
 
 With `network`, it can open connections only to what the list names. An entry is a
-host pattern of Spec 105 or an IP address, with an optional port. The port is 443
-when none is written. An entry that names a host or an address exactly can lead to a
-private address. A wildcard entry leads to public addresses only. An empty list
-refuses every connection.
+host name, a wildcard, or an IP address, with an optional port. The port is 443 when
+none is written. A wildcard, such as `*.github.io`, matches every name below
+`github.io`, and not `github.io` itself. An IPv6 address with a port is in brackets,
+such as `[2001:db8::1]:443`. A name can be in Unicode or in its IDNA form.
+
+An entry that names a host or an address exactly can lead to a private address. A
+wildcard entry leads to public addresses only. An empty list refuses every
+connection.
 
 These are refused in every case, also when an entry or a name leads to them:
 
