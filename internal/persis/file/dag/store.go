@@ -1199,7 +1199,13 @@ func (store *Store) Rename(ctx context.Context, oldID, newID string) error {
 	if fileExists(newFilePath) || store.recursive && store.stemExists(newID, exceptPath) {
 		return persis.ErrDAGAlreadyExists
 	}
-	if err := fileutil.Rename(resolved.EntryPath, newFilePath); err != nil {
+	// The flag comes first, so that a suspended DAG is never seen active under
+	// its new name.
+	oldName := fileutil.TrimYAMLFileExtension(filepath.Base(resolved.EntryPath))
+	newName := fileutil.TrimYAMLFileExtension(filepath.Base(newFilePath))
+	if err := store.withSuspensionOf(ctx, oldName, newName, func() error {
+		return fileutil.Rename(resolved.EntryPath, newFilePath)
+	}); err != nil {
 		return err
 	}
 	store.moveDAGRecord(ctx, oldID, newID)

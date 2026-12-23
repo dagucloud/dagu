@@ -350,6 +350,84 @@ func TestDAGRepositorySkipsNestedRoots(t *testing.T) {
 	}
 }
 
+// A renamed DAG is suspended since the same time, or active, as it was under
+// its old name, whatever flag an earlier DAG left under the new one.
+func TestRenameKeepsSuspension(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	homeDir := t.TempDir()
+	dataDir := filepath.Join(homeDir, "data")
+	flagsDir := filepath.Join(dataDir, "suspend")
+	legacyDir := filepath.Join(homeDir, "suspend")
+	require.NoError(t, os.MkdirAll(legacyDir, 0o750))
+	repo, err := persisfile.NewDAGRepository(
+		suspendFlagsTestConfig(homeDir, dataDir, flagsDir, legacyDir),
+		persisfile.WithDAGSkipExamples(true),
+	)
+	require.NoError(t, err)
+	since := func(id string) (time.Time, bool) {
+		t.Helper()
+		from, suspended, err := repo.SuspendedSince(ctx, id)
+		require.NoError(t, err)
+		return from, suspended
+	}
+
+	require.NoError(t, repo.Create(ctx, "report", []byte("steps: []\n")))
+	require.NoError(t, repo.SetSuspended(ctx, "report", true))
+	began, _ := since("report")
+	require.NoError(t, os.WriteFile(filepath.Join(legacyDir, "nightly.suspend"), nil, 0o600))
+
+	require.NoError(t, repo.Rename(ctx, "report.yaml", "nightly.yaml"))
+	got, suspended := since("nightly")
+	assert.True(t, suspended)
+	assert.True(t, began.Equal(got), "%s is not %s", got, began)
+	// Runs queued or retried under the old name stay held.
+	_, suspended = since("report")
+	assert.True(t, suspended)
+
+	require.NoError(t, repo.SetSuspended(ctx, "nightly", false))
+	require.NoError(t, repo.Rename(ctx, "nightly", "report"))
+	_, suspended = since("report")
+	assert.False(t, suspended, "an active DAG takes no flag left under its new name")
+}
+
+// A rename that fails leaves the suspensions of both names as they were.
+func TestFailedRenameKeepsSuspensions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permissions do not prevent a rename on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	t.Parallel()
+	ctx := context.Background()
+	homeDir := t.TempDir()
+	dataDir := filepath.Join(homeDir, "data")
+	cfg := suspendFlagsTestConfig(homeDir, dataDir, filepath.Join(dataDir, "suspend"), "")
+	repo, err := persisfile.NewDAGRepository(cfg, persisfile.WithDAGSkipExamples(true))
+	require.NoError(t, err)
+	for _, name := range []string{"report", "active"} {
+		require.NoError(t, repo.Create(ctx, name, []byte("steps: []\n")))
+	}
+	require.NoError(t, repo.SetSuspended(ctx, "report", true))
+	require.NoError(t, repo.SetSuspended(ctx, "leftover", true))
+	leftSince, _, err := repo.SuspendedSince(ctx, "leftover")
+	require.NoError(t, err)
+	require.NoError(t, os.Chmod(cfg.Paths.DAGsDir, 0o555))
+	t.Cleanup(func() { _ = os.Chmod(cfg.Paths.DAGsDir, 0o750) })
+
+	require.Error(t, repo.Rename(ctx, "report", "nightly"))
+	_, suspended, err := repo.SuspendedSince(ctx, "nightly")
+	require.NoError(t, err)
+	assert.False(t, suspended)
+
+	require.Error(t, repo.Rename(ctx, "active", "leftover"))
+	since, suspended, err := repo.SuspendedSince(ctx, "leftover")
+	require.NoError(t, err)
+	assert.True(t, suspended)
+	assert.True(t, leftSince.Equal(since), "%s is not %s", since, leftSince)
+}
+
 func suspendFlagsTestConfig(homeDir, dataDir, flagsDir, legacyDir string) *config.Config {
 	cfg := &config.Config{}
 	cfg.Paths.DAGsDir = filepath.Join(homeDir, "dags")

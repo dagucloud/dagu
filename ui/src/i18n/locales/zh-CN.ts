@@ -871,6 +871,8 @@ export const baseChinese = {
   '{count} matches shown': '显示 {count} 处匹配',
   'Pulled {synced}, removed {deleted}':
     '已拉取 {synced} 项，已移除 {deleted} 项',
+  'Suspended, as renames of a suspended DAG: {names}':
+    '已作为已暂停 DAG 的重命名而暂停：{names}',
   'Published {item}': '已发布 {item}',
   'Published {count} item': '已发布 {count} 项',
   'Published {count} items': '已发布 {count} 项',

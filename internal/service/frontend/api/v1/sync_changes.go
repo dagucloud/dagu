@@ -236,6 +236,7 @@ func (a *API) pullSync(ctx context.Context) (*gitsync.SyncResult, error) {
 		"deleted":   result.Deleted,
 		"modified":  result.Modified,
 		"conflicts": result.Conflicts,
+		"suspended": result.Suspended,
 	})
 	return result, nil
 }

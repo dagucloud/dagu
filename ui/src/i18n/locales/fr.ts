@@ -914,6 +914,8 @@ export const baseFrench = {
   '{count} matches shown': 'Correspondances affichées\u00a0: {count}',
   'Pulled {synced}, removed {deleted}':
     'Éléments récupérés\u00a0: {synced}, supprimés\u00a0: {deleted}',
+  'Suspended, as renames of a suspended DAG: {names}':
+    'Suspendus, car renommés à partir d’un DAG suspendu\u00a0: {names}',
   'Published {item}': '{item} publié',
   'Published {count} item': '{count} élément publié',
   'Published {count} items': 'Éléments publiés\u00a0: {count}',
