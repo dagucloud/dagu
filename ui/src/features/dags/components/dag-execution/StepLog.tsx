@@ -574,7 +574,7 @@ function StepLogContent({
   const hasMore = logData?.hasMore || false;
   const isEstimate = logData?.isEstimate || false;
   const effectiveTotalLines =
-    totalLines - lines.length <= 1 ? lines.length : totalLines;
+    !hasMore && totalLines - lines.length <= 1 ? lines.length : totalLines;
 
   const totalPages = calculateTotalPages(effectiveTotalLines, pageSize);
 

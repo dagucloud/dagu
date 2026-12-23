@@ -29735,7 +29735,7 @@ components:
             $ref: "#/components/schemas/CliProtocol"
         agentRunKeys:
           type: array
-          description: "The keys of an agent.run step that need a capability of the provider and that the CLI has (Spec 091 \"Capabilities\"): keys of with, and the step key output_schema. mcp_servers is among them when the CLI reaches the MCP gateway."
+          description: "The keys of the with of an agent.run step that need a capability of the provider and that the CLI has (Spec 091 \"Capabilities\"). mcp_servers is among them when the CLI reaches the MCP gateway."
           items:
             type: string
         builtinTools:

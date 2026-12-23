@@ -409,7 +409,8 @@ when `public_url` holds the same base path.
   published for 20 minutes, since another process may have replaced a leaked
   key. After that, and when there is no last answer, the answer is 503. The
   server logs the failure at most once a minute.
-- A verifier may cache them for five minutes.
+- A verifier may cache them for five minutes. It may not cache the answer
+  that a document is not found.
 
 #### Dagu Cloud
 
