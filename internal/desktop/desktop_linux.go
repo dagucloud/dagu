@@ -347,8 +347,8 @@ func (b *x11Backend) keyboard() (*x11Keyboard, error) {
 	}
 	perKey := int(reply.KeysymsPerKeycode)
 	keys := &x11Keyboard{strokes: map[xproto.Keysym]x11Stroke{}, perKey: reply.KeysymsPerKeycode}
-	for code := first; code <= last; code++ {
-		syms := reply.Keysyms[(code-first)*perKey : (code-first+1)*perKey]
+	for key := b.setup.MinKeycode; ; key++ {
+		syms := reply.Keysyms[(int(key)-first)*perKey : (int(key)-first+1)*perKey]
 		used := false
 		for level, sym := range syms {
 			if sym == 0 {
@@ -356,11 +356,14 @@ func (b *x11Backend) keyboard() (*x11Keyboard, error) {
 			}
 			used = true
 			if _, known := keys.strokes[sym]; !known && level < 2 {
-				keys.strokes[sym] = x11Stroke{code: byte(code), shift: level == 1}
+				keys.strokes[sym] = x11Stroke{code: byte(key), shift: level == 1}
 			}
 		}
 		if !used {
-			keys.unused = append(keys.unused, byte(code))
+			keys.unused = append(keys.unused, byte(key))
+		}
+		if int(key) == last {
+			break
 		}
 	}
 	// A letter key may name its lower case alone.
