@@ -1,6 +1,6 @@
 # RFC 043: Workload Identity
 
-- **Status:** Accepted
+- **Status:** Implemented
 - **Date:** 2026-12-22
 - **Builds on:** [RFC 025](025-connections.md) (connections), Spec 103
   (step secrets), Spec 107 (connections), and Spec 102 (namespaces)
@@ -141,8 +141,8 @@ Not promised:
   never replaces it: a new key breaks every verifier that holds the old
   one.
 - The server ID is the one in `<data_dir>/license/server_id`
-  (`internal/license/serverid.go`), a UUID that exists with or without
-  Dagu Cloud.
+  (`internal/license/serverid.go`), a UUID that a license or an identity
+  creates when it first needs one.
 
 ### Tokens
 
@@ -697,10 +697,8 @@ of a DAG without one keeps its ambient credentials.
 Everything ships in one release: the key set, minting, all five providers,
 inline and DAG-level identities, `s3.*` and the secret providers, the
 worker RPC, `dagu identity`, setup generation, and the Dagu Cloud issuer.
-Until that release, the undocumented switch
-`experimental_workload_identity`, off by default, hides every surface on
-`main`, and the release removes it. Dagu Cloud's endpoints deploy before the
-release, so the issuer works from its first day.
+Dagu Cloud's endpoints deploy before the release, so the issuer works from its
+first day.
 
 The behavior goes into a new spec, which Spec 107 links for identity
 connections.

@@ -4724,7 +4724,7 @@ export interface paths {
         };
         /**
          * Get the server's workload identity
-         * @description Returns the issuer that the server's identity tokens name, the server ID that every subject holds, and the published keys, never a private one. It changes nothing. Admin only.
+         * @description Returns the issuer that the server's identity tokens name, the server ID that every subject holds, and the published keys, never a private one. It changes no key. Admin only.
          */
         get: operations["getIdentity"];
         put?: never;
