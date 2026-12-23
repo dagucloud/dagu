@@ -165,10 +165,13 @@ func (b *Bearer) keep(token string, expiresIn time.Duration) {
 }
 
 func (b *Bearer) RoundTrip(req *http.Request) (*http.Response, error) {
+	if !b.conn.BindsURL(req.URL) {
+		return nil, fmt.Errorf("refused to send connection %q's token to %s://%s, which is not HTTPS on a bound host", b.conn.Name, req.URL.Scheme, req.URL.Host)
+	}
 	// A Host that differs from the URL's would route the token to another
 	// virtual host behind the bound address.
-	if !b.conn.BindsURL(req.URL) || (req.Host != "" && !strings.EqualFold(req.Host, req.URL.Host)) {
-		return nil, fmt.Errorf("refused to send connection %q's token to %s://%s, which is not HTTPS on a bound host", b.conn.Name, req.URL.Scheme, req.URL.Host)
+	if req.Host != "" && !strings.EqualFold(req.Host, req.URL.Host) {
+		return nil, fmt.Errorf("refused to send connection %q's token with Host %q, which differs from the URL's host %s", b.conn.Name, req.Host, req.URL.Host)
 	}
 	token, err := b.Token(req.Context())
 	if err != nil {

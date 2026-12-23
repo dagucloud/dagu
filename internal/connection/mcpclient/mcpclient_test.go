@@ -115,7 +115,7 @@ func TestBearerRefusesMismatchedHost(t *testing.T) {
 		_ = resp.Body.Close()
 	}
 
-	require.ErrorContains(t, err, "refused to send connection")
+	require.ErrorContains(t, err, `with Host "evil.example.com"`)
 	assert.False(t, reached.Load())
 }
 
