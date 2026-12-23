@@ -151,10 +151,12 @@ func TestResumeOfAnEditedDAG(t *testing.T) {
 
 	edited, err := spec.LoadYAML(f.ctx, []byte("name: etl\nschedule: \"0 2 * * *\"\nsteps:\n  - run: echo edited\n"))
 	require.NoError(t, err)
+	edited.SourceFile = "/dags/moved/etl.yaml"
 	var stopped []string
 	resumed, err := f.service.Resume(f.ctx, backfill.ResumeRequest{ID: record.ID, DAG: edited, Schedule: f.sched}, f.control(&stopped))
 	require.NoError(t, err)
 	assert.True(t, resumed.Plan.DefinitionChanged)
+	assert.Equal(t, "/dags/moved/etl.yaml", resumed.Record.SourceFile, "the file of the current definition")
 	planJSON, err := json.Marshal(resumed.Plan)
 	require.NoError(t, err)
 	assert.Contains(t, string(planJSON), `"definitionChanged":true`)

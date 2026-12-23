@@ -96,12 +96,17 @@ func ResolveRuntimeParams(ctx context.Context, dag *ir.DAG, params any, opts Res
 		return nil, err
 	}
 	resolved.SourceFile = dag.SourceFile
+	resolved.IdentityFile = dag.IdentityFile
 	// Runtime params do not change whether the DAG takes new runs. A local
 	// DAG reloaded from a copy of its own document would otherwise take a
 	// disabling base config as its own.
 	resolved.Disabled = dag.Disabled
 	if dag.BaseConfigWorkspace != nil {
 		resolved.BaseConfigWorkspace = dag.BaseConfigWorkspace
+	}
+	// Only the DAG's own file tells its workspace, not a copy of its text.
+	if dag.Location == "" || dag.Location != dag.SourceFile {
+		resolved.IdentityWorkspace = dag.IdentityWorkspace
 	}
 	return resolved, nil
 }

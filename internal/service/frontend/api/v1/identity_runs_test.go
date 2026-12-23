@@ -1,0 +1,118 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package api_test
+
+import (
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/test"
+)
+
+// A spec in a request never gets the subject of the DAG file whose name it
+// takes, whether it is started, tried as a draft of the file, run in part, or
+// an edit of a run of the file.
+func TestIdentityOfRequestedSpec(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t, test.WithConfigMutator(withIdentity))
+	const (
+		name     = "deploy-prod"
+		spec     = "steps:\n  - {id: call, run: echo ok, identity: {oidc: inventory}}\n  - {id: rest, run: echo ok}\n"
+		override = "name: " + name + "\n" + spec
+	)
+	server.CreateDAGFile(t, server.Config.Paths.DAGsDir, name, []byte(spec))
+	signer := file.NewServerStores(server.Config).IdentitySigner(server.DAGRunRepository)
+	subject := func(runID string) string {
+		waitForStoredDAGRunStatus(t, server, name, runID, 20*time.Second, func(status *ir.DAGRunStatus) bool {
+			return status.Status == ir.Succeeded
+		})
+		attempt, dag := test.WaitForAttemptSnapshotWithDAG(t, server, name, runID)
+		token, err := signer.Source(identity.Run{DAG: dag, ID: runID, AttemptID: attempt.ID()}).
+			Token(t.Context(), identity.TokenRequest{Provider: "oidc", Step: "call"})
+		require.NoError(t, err)
+		_, sub, _ := strings.Cut(token.Subject, ":namespace:")
+		return sub
+	}
+	start := func(runID string, body api.ExecuteDAGRunFromSpecJSONRequestBody) string {
+		body.DagRunId = &runID
+		server.Client().Post("/api/v1/dag-runs", body).ExpectStatus(http.StatusOK).Send(t)
+		return subject(runID)
+	}
+
+	server.Client().Post("/api/v1/dags/"+name+"/start", api.ExecuteDAGJSONRequestBody{DagRunId: new("file")}).
+		ExpectStatus(http.StatusOK).Send(t)
+	assert.Equal(t, "default:dag:deploy-prod", subject("file"))
+
+	const inline = "default:inline:deploy-prod"
+	assert.Equal(t, inline, start("spec", api.ExecuteDAGRunFromSpecJSONRequestBody{Spec: override}))
+	assert.Equal(t, inline, start("named", api.ExecuteDAGRunFromSpecJSONRequestBody{Spec: spec, Name: new(name)}))
+	assert.Equal(t, inline, start("workdir", api.ExecuteDAGRunFromSpecJSONRequestBody{
+		Spec: "working_dir: " + filepath.ToSlash(server.Config.Paths.DAGsDir) + "\n" + override}))
+	assert.Equal(t, inline, start("draft", api.ExecuteDAGRunFromSpecJSONRequestBody{Spec: spec, Name: new(name), DraftOf: new(name)}))
+	assert.Equal(t, inline, start("part", api.ExecuteDAGRunFromSpecJSONRequestBody{Spec: spec, Name: new(name), Steps: &[]string{"call"}}))
+
+	server.Client().Post("/api/v1/dag-runs/"+name+"/file/edit-retry", api.EditRetryDAGRunJSONRequestBody{
+		Spec: spec, DagName: new(name), DagRunId: new("edit"), SkipSteps: &[]string{},
+	}).ExpectStatus(http.StatusOK).Send(t)
+	assert.Equal(t, inline, subject("edit"))
+}
+
+// A run that is made from the record of another keeps the workspace of the file
+// that the record is of, which the text in the record does not tell.
+func TestIdentityOfRescheduledRun(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t, test.WithConfigMutator(withIdentity))
+	server.CreateDAGFile(t, server.Config.Paths.DAGsDir, "daily", []byte(`
+labels: {workspace: ops}
+steps:
+  - {id: queue, action: dag.enqueue, with: {dag: child}}
+---
+name: child
+steps:
+  - {id: call, run: echo ok, identity: {oidc: inventory}}
+`))
+	server.Client().Post("/api/v1/dags/daily/start", api.ExecuteDAGJSONRequestBody{DagRunId: new("run-1")}).
+		ExpectStatus(http.StatusOK).Send(t)
+	var queued string
+	waitForStoredDAGRunStatus(t, server, "daily", "run-1", 20*time.Second, func(status *ir.DAGRunStatus) bool {
+		if status.Status != ir.Succeeded || len(status.Nodes[0].SubRuns) != 1 {
+			return false
+		}
+		queued = status.Nodes[0].SubRuns[0].DAGRunID
+		return true
+	})
+
+	reschedule := func(runID, newRunID string) *ir.DAG {
+		server.Client().Post("/api/v1/dag-runs/child/"+runID+"/reschedule", api.RescheduleDAGRunJSONRequestBody{DagRunId: &newRunID}).
+			ExpectStatus(http.StatusOK).Send(t)
+		attempt, dag := test.WaitForAttemptSnapshotWithDAG(t, server, "child", newRunID)
+		token, err := file.NewServerStores(server.Config).IdentitySigner(server.DAGRunRepository).
+			Source(identity.Run{DAG: dag, ID: newRunID, AttemptID: attempt.ID()}).
+			Token(t.Context(), identity.TokenRequest{Provider: "oidc", Step: "call"})
+		require.NoError(t, err)
+		assert.Contains(t, token.Subject, ":namespace:ops:dag:daily", newRunID)
+		return dag
+	}
+	dag := reschedule(queued, "run-2")
+
+	// A backfilled run names its file for its identities alone.
+	dag.SourceFile, dag.IdentityFile = "", dag.SourceFile
+	attempt, err := server.DAGRunRepository.CreateAttempt(t.Context(), dag, time.Now(), "run-3", persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(t.Context()))
+	require.NoError(t, attempt.Write(t.Context(), ir.DAGRunStatus{Name: "child", DAGRunID: "run-3", AttemptID: attempt.ID(), Status: ir.Succeeded}))
+	require.NoError(t, attempt.Close(t.Context()))
+	reschedule("run-3", "run-4")
+}

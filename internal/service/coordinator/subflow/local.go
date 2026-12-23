@@ -16,6 +16,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/intake"
@@ -51,6 +52,7 @@ type Local struct {
 	secretStore              secretpkg.Store
 	secretResolver           func(*ir.DAG) providers.ReferenceResolver
 	connectionChecker        func(*ir.DAG) rtagent.ConnectionChecker
+	newIdentitySource        func(identity.Run) identity.Source
 	nodes                    func(*ir.DAG) (runtime.NodeSelector, runtime.TrustedHostKeys)
 	profileStore             profilepkg.Store
 	profileResolver          func(*ir.DAG) profilepkg.RuntimeResolver
@@ -169,6 +171,14 @@ func WithLocalSecretResolver(factory func(*ir.DAG) providers.ReferenceResolver) 
 func WithLocalConnectionChecker(factory func(*ir.DAG) rtagent.ConnectionChecker) LocalOption {
 	return func(r *Local) {
 		r.connectionChecker = factory
+	}
+}
+
+// WithLocalNewIdentitySource sets what makes the source of each child run's
+// identity tokens. Without it, a child step that uses an identity fails.
+func WithLocalNewIdentitySource(factory func(identity.Run) identity.Source) LocalOption {
+	return func(r *Local) {
+		r.newIdentitySource = factory
 	}
 }
 
@@ -700,6 +710,9 @@ func (r *Local) newAgent(
 	if r.connectionChecker != nil {
 		opts.ConnectionChecker = r.connectionChecker(dag)
 	}
+	if r.newIdentitySource != nil {
+		opts.IdentitySource = r.newIdentitySource(identity.Run{DAG: dag, ID: req.RunID, Root: req.RootDAGRun})
+	}
 	// A child of a test case run stays in the case. Only the parent's steps
 	// can be real, so the child keeps no redirect at its configured path.
 	opts.SecretValues = rCtx.SecretValues
@@ -855,6 +868,8 @@ func loadInProcessDAG(
 		dag.WorkingDir = req.DAG.WorkingDir
 	}
 	dag.SourceFile = req.DAG.SourceFile
+	dag.IdentityWorkspace = req.DAG.IdentityWorkspace
+	dag.IdentityFile = req.DAG.IdentityFile
 	if baseWorkspace := subWorkflowBaseWorkspace(req); baseWorkspace != nil ||
 		(dag.BaseConfigWorkspace != nil && *dag.BaseConfigWorkspace == "") {
 		dag.BaseConfigWorkspace = baseWorkspace

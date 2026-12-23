@@ -127,10 +127,12 @@ type DAGFile struct {
 // both, or whose name does not end in .yaml or .yml, counts as an inline spec,
 // so no trust policy on a file's path matches it.
 //
-// Dagu records a file that it finds by name with its symbolic links resolved,
-// and a file given by its path as that path. So each directory counts both as
-// written and with its links resolved. Links of the file itself are not
-// followed: by now they may lead to another file than the one whose code runs.
+// The dagu command records a file as it is written in its directory, and every
+// other start records it with its symbolic links resolved. So each directory
+// counts both ways. Links of the file itself are not followed: by now they may
+// lead to another file than the one whose code runs. So a file behind a link
+// can have two paths, and a directory that is a link to another place now holds
+// no file that was recorded with its links resolved.
 //
 // Two files never get the same path, since each could otherwise use what a
 // trust policy allows the other. So only .yaml is left out: etl/daily is

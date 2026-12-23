@@ -28,9 +28,15 @@ type server struct{ api string }
 // environment, and waits until it is healthy.
 func startServer(t *testing.T, env ...string) server {
 	t.Helper()
+	return startService(t, "server", env...)
+}
+
+// startService is startServer for another command that serves the API.
+func startService(t *testing.T, command string, env ...string) server {
+	t.Helper()
 	port := harness.FreePort(t)
 	env = append([]string{"DAGU_HOME=" + t.TempDir(), "DAGU_AUTH_MODE=none"}, env...)
-	process := harness.NewRunner(t).StartWithEnv(env, "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
+	process := harness.NewRunner(t).StartWithEnv(env, command, "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
 	t.Cleanup(process.Stop)
 	s := server{api: fmt.Sprintf("http://127.0.0.1:%d/api/v1", port)}
 	require.Eventually(t, func() bool {

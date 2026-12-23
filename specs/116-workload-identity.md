@@ -19,18 +19,16 @@ the binary shows.
 Implemented so far, with the switch on:
 
 - [Naming an Identity](#naming-an-identity).
-- [S3 Actions](#s3-actions).
 - [Issuer](#issuer), its [documents](#documents), and
   [Key Rotation](#key-rotation), with the upload to [Dagu Cloud](#dagu-cloud).
-  No run sends the keys yet.
 - [CLI](#cli) and [Identity API](#identity-api).
 - [Identity Connections](#identity-connections).
-- [Files and Variables](#files-and-variables) and
-  [Step Attempts](#step-attempts). A step with an identity, an `s3` step
-  included, fails before its command until runs get a signer of tokens.
 - [Testing an Identity](#testing-an-identity).
-- [Secrets](#secrets). A secret with an identity fails until runs get a signer
-  of tokens.
+- [Runs](#runs), [Secrets](#secrets), [S3 Actions](#s3-actions),
+  [Files and Variables](#files-and-variables), and
+  [Step Attempts](#step-attempts), for a run on the server's host. A run on a
+  worker gets no tokens yet, so a step or a secret with an identity fails
+  there.
 - [Setup Documents](#setup-documents), by the [Setup API](#setup-api) and the
   web UI. No template is published yet, so there is no quick-create link.
 
@@ -323,7 +321,7 @@ The subject follows the identity's scope. Each form is a prefix of the next:
 | `dag` | `server:<server-id>:namespace:<namespace>:<source>:<path>` |
 
 - `<namespace>` is the run's namespace. While namespaces are off, it is the
-  DAG's workspace, or `default` for a DAG without one.
+  workspace of the DAG's file, or `default` for a file without one.
 - `<source>` and `<path>` say where the DAG's code comes from:
 
 | `<source>` | `<path>` | When |
@@ -344,6 +342,63 @@ The subject follows the identity's scope. Each form is a prefix of the next:
   token, whatever the scope. So no part of a subject holds `:` or a wildcard
   of a trust policy.
 - Google Cloud accepts a subject of at most 127 bytes.
+
+#### Runs
+
+The server mints the tokens of a run. A step gets a token only of an identity
+that [is its own](#which-steps-get-it), and a secret only of one that the DAG
+names for its secrets.
+
+The DAG's file, name, and labels are those that the run recorded when it was
+admitted:
+
+- A retry keeps the subject after the file moved or changed its name. A run
+  that starts later gets the new path. Links are an
+  [exception](#files-behind-links).
+- `working_dir` and the DAG's name change no path. A spec in a request, an
+  edited retry, and a draft are `inline`, whatever file has their name.
+- A child run takes the file of its own DAG. `root_dag` names the file of the
+  DAG that the root run recorded.
+- A backfilled run takes the file that the backfill's definition was read from.
+  A backfill that an earlier version recorded names no file, so its runs are
+  `inline`.
+- While namespaces are off, the workspace of a file is that of the first DAG
+  in it, and every DAG in the file has it. An action's DAG has the workspace
+  of the DAG that runs it. A run whose `workspace` label names another one,
+  whether its own DAG or its start gave the label, gets no token.
+
+A run with an identity fails before it reads a secret or starts a step, and
+its error names the connection, the setting, or the limit, when:
+
+- a name is not an identity connection of the run's namespace, or connections
+  are off
+- the DAG or a step has two identities of one provider. Validation finds
+  those that do not depend on a connection's record
+- no issuer applies, or `identity.issuer` differs from the pinned one
+- the server has a key set that cannot be read
+- the DAG or its namespace gets no token for a character in it
+- the subject for a `gcp` identity is over 127 bytes
+
+This check mints no token and pins no issuer. After it, the run
+[sends the keys to Dagu Cloud](#dagu-cloud) when that is its issuer.
+
+A [workflow test](101-workflow-tests.md) mints no token: it would act as the
+DAG.
+
+##### Files Behind Links
+
+The DAG directory and the library may themselves be links. `dagu start` and
+`dagu enqueue` record a DAG's file as it is written in the directory. A start
+from the API, a schedule, or a parent DAG records it with every link resolved.
+So the subject has two limits:
+
+- A file behind a link below the directory can have two subjects. In a mounted
+  Kubernetes ConfigMap, `etl.yaml` is `dag:etl` for `dagu start etl`. For the
+  other starts it has the path that the link leads to, which changes with each
+  update of the mount.
+- The directory may be a link that is then pointed elsewhere, as git-sync does.
+  A retry of a run that was recorded with its links resolved, and such a run
+  that was still queued, are then `inline`.
 
 ### Issuer
 

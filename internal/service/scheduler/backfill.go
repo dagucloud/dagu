@@ -206,6 +206,9 @@ func (s *Scheduler) backfillTarget(ctx context.Context, record *backfill.Record)
 	if err != nil {
 		return backfill.Target{}, fmt.Errorf("load the pinned definition: %w", err)
 	}
+	if s.config.WorkloadIdentityEnabled {
+		dag.IdentityFile = record.SourceFile
+	}
 	return backfill.Target{
 		DAG: dag,
 		Schedule: backfill.SlotSchedule{
