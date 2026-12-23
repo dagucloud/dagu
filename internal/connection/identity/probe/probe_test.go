@@ -196,7 +196,6 @@ func TestTestAccepted(t *testing.T) {
 			assert.Equal(t, tt.principal, result.Principal)
 			assert.Equal(t, tt.host, result.Host)
 			assert.Equal(t, []string{issuer, tt.subject, tt.audience}, []string{result.Issuer, result.Subject, result.Audience})
-			assert.Contains(t, result.Trust, tt.subject)
 			assert.Equal(t, tt.requests, fake.requests)
 			if len(tt.requests) > 0 {
 				assert.Equal(t, tt.subject, fake.claims["sub"])
@@ -205,12 +204,19 @@ func TestTestAccepted(t *testing.T) {
 				assert.Equal(t, "test:target", fake.claims["root_dag"])
 			}
 
-			// A sub of scope dag names no DAG, which a reader must know.
+			// A sub of scope dag names no DAG, which a reader must know. A trust
+			// that holds it refuses every DAG, so the needed one names a DAG.
 			notes := strings.Join(result.Notes, "\n")
 			if strings.Contains(tt.subject, ":test:") {
-				assert.Contains(t, notes, namespaceSubject+":dag:<path>")
+				for _, text := range []string{notes, result.Trust} {
+					assert.Contains(t, text, namespaceSubject+":dag:<path>")
+					assert.Contains(t, text, "library:<path>")
+				}
+				assert.NotContains(t, result.Trust, ":test:")
 			} else {
 				assert.NotContains(t, notes, ":dag:")
+				assert.Contains(t, result.Trust, tt.subject)
+				assert.NotContains(t, result.Trust, "<path>")
 			}
 			// Only the relying party of an oidc token can say more.
 			assert.Equal(t, tt.requests == nil, strings.Contains(notes, "relying party"))
@@ -298,7 +304,7 @@ func TestTestRefused(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, result.Principal)
 			assert.Contains(t, result.Failure, "AssumeRoleWithWebIdentity: AccessDenied: Not authorized")
-			assert.Contains(t, result.Trust, "server:"+serverID+":namespace:default:test:aws")
+			assert.Contains(t, result.Trust, "server:"+serverID+":namespace:default:dag:<path>")
 			assert.Equal(t, tt.noted, strings.Contains(strings.Join(result.Notes, "\n"), newKey))
 			assert.NotContains(t, fmt.Sprintf("%+v", *result), fake.token)
 		})

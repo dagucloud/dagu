@@ -21,7 +21,11 @@ import { whenEnabled } from '@/hooks/queryUtils';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useI18n } from '@/i18n/I18nProvider';
 import { workspaceTargetQueryForWorkspace } from '@/lib/workspace';
-import { CopyableValue, GLOBAL_WORKSPACE } from '@/pages/connections/shared';
+import {
+  CopyableValue,
+  GLOBAL_WORKSPACE,
+  PROVIDER_LABELS,
+} from '@/pages/connections/shared';
 import {
   ISSUER_SOURCE_TEXTS,
   SETUP_ERROR_TEXTS,
@@ -98,19 +102,23 @@ const HOLDS_KEYS: ReadonlySet<ConnectionProviderName> = new Set([
  * What the provider of an identity must trust, the claims of its tokens, and
  * the documents that make it do so, each to copy. It asks for what the server
  * cannot know: what the provider already holds, and, for an identity that
- * trusts one DAG, which one.
+ * trusts one DAG, which one, unless dag names it.
  */
 export function IdentitySetup({
   identity,
   provider,
   scope,
+  dag,
   workspace,
   remoteNode,
 }: {
   /** The identity: a connection, or a provider with its settings. */
   identity: Pick<IdentitySetupRequest, 'connection' | 'provider' | 'identity'>;
-  provider: ConnectionProviderName;
-  scope: ConnectionIdentityScope;
+  /** The identity's provider, or undefined while the page does not know it. */
+  provider?: ConnectionProviderName;
+  scope?: ConnectionIdentityScope;
+  /** The file name of the DAG whose tokens the setup is for. */
+  dag?: string;
   /** The workspace whose connections the identity is of. */
   workspace: string;
   remoteNode: string;
@@ -121,8 +129,8 @@ export function IdentitySetup({
   const [existing, setExisting] = useState<Existing>({});
   // Kept here, so the next answer shows in the form that was picked.
   const [form, setForm] = useState<Form>('terraform');
-  const picksDAG = scope === ConnectionIdentityScope.dag;
-  const file = picksDAG ? pickedDAG : '';
+  const picksDAG = !dag && scope === ConnectionIdentityScope.dag;
+  const file = dag ?? (picksDAG ? pickedDAG : '');
 
   const managed = existing.managedIdentity && {
     resourceGroup: existing.managedIdentity.resourceGroup.trim(),
@@ -149,22 +157,40 @@ export function IdentitySetup({
       ...(namespacesEnabled ? {} : { workspace }),
     }
   );
+  // A connection that a DAG names tells its provider only in the answer. The
+  // questions stay while another answer is on its way.
+  const [answered, setAnswered] = useState<ConnectionProviderName>();
+  if (setup && setup.provider !== answered) setAnswered(setup.provider);
+  const asked = provider ?? answered;
 
   return (
     <div className="space-y-3 text-sm">
       {picksDAG && (
         <DAGPicker
-          hint={scopeHint(provider, scope)}
+          hint={scopeHint(provider, ConnectionIdentityScope.dag)}
           onPick={setPickedDAG}
           workspace={workspace}
           remoteNode={remoteNode}
         />
       )}
-      <ExistingQuestions
-        provider={provider}
-        existing={existing}
-        onExisting={setExisting}
-      />
+      {!provider && answered && (
+        <p>
+          <span className="text-muted-foreground">{ts('Provider')}</span>{' '}
+          <span>{PROVIDER_LABELS[answered]}</span>
+        </p>
+      )}
+      {dag && setup?.identity.scope && (
+        <p className="text-xs text-muted-foreground">
+          {ts(scopeHint(setup.provider, setup.identity.scope))}
+        </p>
+      )}
+      {asked && (
+        <ExistingQuestions
+          provider={asked}
+          existing={existing}
+          onExisting={setExisting}
+        />
+      )}
       <Notice>{ts(TRUST_BOUNDARY_TEXT)}</Notice>
       {error ? (
         <InlineLoadError error={error} onRetry={retry} />

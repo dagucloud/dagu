@@ -332,6 +332,7 @@ func TestIdentitySetupNamesListedFile(t *testing.T) {
 	dagsDir, outside := server.Config.Paths.DAGsDir, t.TempDir()
 	const spec = "steps:\n  - run: \"true\"\n"
 	writeDAG(t, dagsDir, "nightly.yaml", spec)
+	writeDAG(t, dagsDir, "nightly.yml", spec)
 	writeDAG(t, outside, "report.yaml", spec)
 	if !fileutil.IsCaseInsensitiveFS(filepath.Join(dagsDir, "nightly.yaml")) {
 		t.Skip("the file system tells names apart by case")
@@ -341,7 +342,7 @@ func TestIdentitySetupNamesListedFile(t *testing.T) {
 	}
 	admin := setupClient{server: server, token: getAdminToken(t, server)}
 	for dag, subject := range map[string]string{
-		"nightly": ":dag:nightly", "Nightly": ":dag:nightly",
+		"nightly": ":dag:nightly", "Nightly": ":dag:nightly", "Nightly.yml": ":dag:nightly.yml",
 		"linked": ":inline:linked", "Linked": ":inline:linked", "LINKED": ":inline:linked",
 	} {
 		setup := admin.setup(t, api.IdentitySetupRequest{

@@ -368,6 +368,111 @@ describe('identity connection page', () => {
     ).toBeVisible();
   });
 
+  // The first token of a server pins its issuer, so the page asks again.
+  it('shows the token that a test minted and what the provider said', async () => {
+    const user = userEvent.setup();
+    mocks.routes['GET /connections/{name}'] = () =>
+      identityConnection({
+        identity: { roleArn: ROLE, scope: ConnectionIdentityScope.namespace },
+      });
+    let pinned = false;
+    mocks.routes['POST /identity/setup'] = ({ body }) => ({
+      ...awsSetup(body as SetupRequest),
+      issuerPinned: pinned,
+    });
+    const test = {
+      issuer: ISSUER,
+      subject: `${NAMESPACE}:tested`,
+      audience: 'sts.amazonaws.com',
+      trust: 'The trust policy must accept the provider.',
+      notes: ['This sub names the test.'],
+    };
+    mocks.routes['POST /connections/{name}/test'] = () => {
+      pinned = true;
+      return {
+        services: [{ service: '', ok: false, error: 'AccessDenied' }],
+        identity: test,
+      };
+    };
+    renderAt('/connections/warehouse?workspace=ops');
+    expect(await screen.findByText(/The issuer is not pinned/)).toBeVisible();
+    const results = async () => {
+      await user.click(screen.getByRole('button', { name: 'Test' }));
+      const heading = await screen.findByRole('heading', {
+        name: 'Test results',
+      });
+      return within(heading.parentElement!);
+    };
+    let result = await results();
+    expect(result.getByText('AWS')).toBeVisible();
+    expect(result.getByText('AccessDenied')).toBeVisible();
+    expect(result.getByText(test.subject)).toBeVisible();
+    expect(result.getByText(test.trust)).toBeVisible();
+    expect(result.getByText(test.notes[0]!)).toBeVisible();
+    expect(result.queryByText('MCP server')).toBeNull();
+    // A trust of the namespace also covers the test.
+    expect(result.queryByText(/^If the provider refused/)).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByText(/The issuer is not pinned/)).toBeNull()
+    );
+
+    mocks.routes['POST /connections/{name}/test'] = () => ({
+      services: [{ service: '', ok: true }],
+      identity: { ...test, principal: 'arn:aws:sts::111122223333:etl' },
+    });
+    result = await results();
+    expect(
+      await result.findByText('Accepted as arn:aws:sts::111122223333:etl')
+    ).toBeVisible();
+
+    // The token of an oidc identity goes to no provider.
+    mocks.routes['POST /connections/{name}/test'] = () => ({
+      services: [{ service: '', ok: true }],
+      identity: test,
+    });
+    result = await results();
+    expect(await result.findByText(/no provider checked it/)).toBeVisible();
+  });
+
+  it('says that a trust of one DAG refuses the test', async () => {
+    const user = userEvent.setup();
+    const note = 'A DAG has another sub.';
+    mocks.routes['POST /connections/{name}/test'] = () => ({
+      services: [{ service: '', ok: false, error: 'AccessDenied' }],
+      identity: {
+        issuer: ISSUER,
+        subject: `${NAMESPACE}:test:warehouse`,
+        audience: 'sts.amazonaws.com',
+        trust: 'The trust policy must accept the provider.',
+        notes: [note],
+      },
+    });
+    renderAt('/connections/warehouse?workspace=ops');
+    await user.click(await screen.findByRole('button', { name: 'Test' }));
+    expect(await screen.findByText('AccessDenied')).toBeVisible();
+    expect(screen.getByText('The test failed.')).toBeVisible();
+    // The answer does not tell a refusal from a provider that is down.
+    expect(screen.getByText(/^If the provider refused the/)).toBeVisible();
+    expect(screen.getByText(note)).toBeVisible();
+  });
+
+  // Bare, each of these names would be a number to the server's parser, which
+  // reads the numbers of YAML 1.1 and 1.2.
+  it.each(['2026', '0b1', '0o7'])(
+    'quotes %s in the YAML for steps',
+    async (name) => {
+      mocks.routes['GET /connections/{name}'] = () =>
+        identityConnection({ name });
+      renderAt(`/connections/${name}?workspace=ops`);
+      const heading = await screen.findByRole('heading', {
+        name: 'Use it in a DAG',
+      });
+      const section = within(heading.parentElement!);
+      expect(section.getByText(`identity: "${name}"`)).toBeVisible();
+      expect(section.getByRole('button', { name: 'Copy YAML' })).toBeVisible();
+    }
+  );
+
   it('shows why there is no setup', async () => {
     mocks.routes['GET /connections/{name}'] = () =>
       identityConnection({
