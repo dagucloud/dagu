@@ -225,6 +225,9 @@ type Agent struct {
 	// bypassPreconditions skips step precondition evaluation for retried steps.
 	bypassPreconditions bool
 
+	// callPath is how the run came about, for a child run.
+	callPath ir.CallPath
+
 	// retryPath identifies the persisted child invocation selected by a root retry.
 	retryPath dagrun.RetryPath
 
@@ -455,6 +458,9 @@ type Options struct {
 	// BypassPreconditions skips step precondition evaluation for the steps
 	// reset by a step retry.
 	BypassPreconditions bool
+	// CallPath is how the run came about, for a child run in the process of
+	// its caller. The path of any other run starts at itself.
+	CallPath ir.CallPath
 	// RetryPath identifies a persisted child DAG step retry.
 	RetryPath dagrun.RetryPath
 	// WorkerID is the identifier of the worker executing this DAG run.
@@ -674,6 +680,7 @@ func New(
 		stepRetry:                opts.StepRetry,
 		includeDownstream:        opts.IncludeDownstream,
 		bypassPreconditions:      opts.BypassPreconditions,
+		callPath:                 opts.CallPath,
 		retryPath:                opts.RetryPath,
 		peerConfig:               opts.PeerConfig,
 		workerID:                 opts.WorkerID,
@@ -1025,6 +1032,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		runtime.WithDAGLoader(dagLoader),
 		runtime.WithRunStateStore(a.runStateStore),
 		runtime.WithRootDAGRun(a.rootDAGRun),
+		runtime.WithCallPath(a.callPath),
 		runtime.WithRetryPath(a.retryPath),
 		runtime.WithIncludeDownstream(a.includeDownstream),
 		runtime.WithBypassPreconditions(a.bypassPreconditions),
@@ -3267,6 +3275,7 @@ func (a *Agent) dryRun(ctx context.Context) error {
 		runtime.WithDAGLoader(dagLoader),
 		runtime.WithRunStateStore(a.runStateStore),
 		runtime.WithRootDAGRun(a.rootDAGRun),
+		runtime.WithCallPath(a.callPath),
 		runtime.WithRetryPath(a.retryPath),
 		runtime.WithIncludeDownstream(a.includeDownstream),
 		runtime.WithBypassPreconditions(a.bypassPreconditions),

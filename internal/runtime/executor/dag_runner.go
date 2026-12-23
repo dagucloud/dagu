@@ -161,6 +161,13 @@ func newSubDAGExecutor(ctx context.Context, rCtx runctx.Context, dag *ir.DAG, te
 	}
 }
 
+func (e *SubDAGExecutor) call() ir.DAGCall {
+	if e.nodeStep != "" {
+		return ir.DAGCall{NodeStep: e.nodeStep}
+	}
+	return ir.NewDAGCall(e.callName, e.DAG)
+}
+
 func (e *SubDAGExecutor) SetExternalStepRetry(enabled bool) {
 	e.externalStepRetry = enabled
 }
@@ -366,7 +373,7 @@ func (e *SubDAGExecutor) subWorkflowRequest(ctx context.Context, runParams RunPa
 		Node:              runParams.Node,
 		TargetWorkerID:    runParams.TargetWorkerID,
 		NodeStep:          e.nodeStep,
-		CallName:          e.callName,
+		CallPath:          rCtx.CallPath.Extend(parent.ID, e.call()),
 		TargetNodes:       rCtx.TargetNodes,
 		ConfirmRecord:     runParams.ConfirmRecord,
 	}

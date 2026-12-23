@@ -908,7 +908,7 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 		)
 		return &coordinatorv1.DispatchResponse{}, nil
 	}
-	trace, err := h.traceDispatch(ctx, req.Task, prepared)
+	starter, err := h.startDispatch(ctx, req.Task, prepared)
 	if err != nil {
 		h.markPreparedAttemptDispatchFailed(ctx, req.Task, prepared, err)
 		h.releaseAdmissionToken(ctx, admissionToken)
@@ -928,7 +928,7 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 		h.releaseAdmissionToken(ctx, admissionToken)
 		return nil, status.Error(codes.Internal, "failed to encode task: "+err.Error())
 	}
-	dispatchTask.Trace = trace
+	dispatchTask.Starter = starter
 	if shortfall != nil {
 		// The run is queued before the task is stored, so a worker that
 		// registers in between cannot have its first status overwritten.
@@ -1297,7 +1297,7 @@ func (h *Handler) createAttemptForTask(ctx context.Context, task *coordinatorv1.
 	// Create new attempt (either first attempt or retry)
 	isRetry := task.Operation == coordinatorv1.Operation_OPERATION_RETRY || findErr == nil
 	opts := persis.DAGRunCreateAttemptOptions{Retry: isRetry, AttemptID: task.AttemptId, UniqueAttemptID: true}
-	if err := h.recordOrigin(ctx, task, dag); err != nil {
+	if err := h.recordOrigin(ctx, task, dag, existingAttempt); err != nil {
 		return nil, err
 	}
 
@@ -1421,7 +1421,7 @@ func (h *Handler) createSubAttemptForTask(ctx context.Context, task *coordinator
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse DAG definition: %w", err)
 	}
-	if err := h.recordOrigin(ctx, task, dag); err != nil {
+	if err := h.recordOrigin(ctx, task, dag, nil); err != nil {
 		return nil, err
 	}
 	applyTaskWorkerSelector(dag, task)
@@ -1962,7 +1962,7 @@ func prepareAttemptErrorCode(err error) codes.Code {
 		return codes.FailedPrecondition
 	}
 	if errors.Is(err, errDispatchConflict) || errors.Is(err, errDispatchSuperseded) ||
-		errors.Is(err, errUntracedIdentity) || errors.Is(err, errAmbiguousCall) {
+		errors.Is(err, errUntracedIdentity) {
 		return codes.FailedPrecondition
 	}
 	return codes.Internal
@@ -2693,7 +2693,7 @@ func (h *Handler) AckTaskClaim(ctx context.Context, req *coordinatorv1.AckTaskCl
 		}
 		return nil, status.Error(codes.Internal, "failed to mark task claim: "+err.Error())
 	}
-	if err := h.attemptOwnership().recordTaskClaim(ctx, task, workerID, certificateID, claimed.Task.Trace); err != nil {
+	if err := h.attemptOwnership().recordTaskClaim(ctx, task, workerID, certificateID, claimed.Task.Starter); err != nil {
 		if errors.Is(err, dispatch.ErrDAGRunLeaseConflict) {
 			return &coordinatorv1.AckTaskClaimResponse{Accepted: false, Error: "attempt claim conflicts with the active lease"}, nil
 		}

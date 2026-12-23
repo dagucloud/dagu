@@ -5,7 +5,6 @@ package worker
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"slices"
 	"sync"
@@ -78,12 +77,11 @@ func TestRemoteIdentitiesToken(t *testing.T) {
 		Subject: "server:a:dag:backup", Audience: "sts.amazonaws.com", Target: backupTarget,
 	}, token)
 
-	// A child run tells how its step called the DAG.
-	source.call = &identity.Call{Name: "etl/backup", Definition: []byte("steps: []\n")}
+	// A child run tells which calls lead to it.
+	source.calls = []ir.DAGCall{{Name: "etl/backup", Digest: "ab12"}, {NodeStep: "restart"}}
 	_, err = source.Token(t.Context(), identity.TokenRequest{Connection: "backup-s3", Step: "upload", StepRetry: 2})
 	require.NoError(t, err)
-	sum := sha256.Sum256([]byte("steps: []\n"))
-	want.CallName, want.DefinitionSha256 = "etl/backup", sum[:]
+	want.Calls = []*coordinatorv1.DAGCall{{Name: "etl/backup", DefinitionSha256: "ab12"}, {NodeStep: "restart"}}
 	assert.True(t, proto.Equal(want, got), got)
 }
 

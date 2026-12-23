@@ -62,6 +62,8 @@ var (
 	WithDAGLoader = runctx.WithDAGLoader
 	// WithRootDAGRun sets the root DAG run reference for sub-DAG execution.
 	WithRootDAGRun = runctx.WithRootDAGRun
+	// WithCallPath sets how a child run came about.
+	WithCallPath = runctx.WithCallPath
 	// WithRetryPath sets a targeted child DAG retry path.
 	WithRetryPath = runctx.WithRetryPath
 	// WithIncludeDownstream records that a targeted step retry should also

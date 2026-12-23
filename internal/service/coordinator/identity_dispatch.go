@@ -7,21 +7,19 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
 	"reflect"
 	"slices"
-	"strings"
-
-	"google.golang.org/grpc/status"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
@@ -31,53 +29,39 @@ import (
 // dispatch says about the DAG counts only as far as the coordinator's records
 // show it.
 
+// maxCalls bounds the calls that one request makes the coordinator follow.
+const maxCalls = 100
+
 var (
-	// errUntracedIdentity refuses a dispatch that traceDispatch cannot trace.
+	// errUntracedIdentity refuses a dispatch whose calls the records do not show.
 	errUntracedIdentity = errors.New("a worker may not start this run, which uses an identity")
-	// errAmbiguousCall refuses a call that does not tell which DAG file it is
-	// for, since the file decides the subject.
-	errAmbiguousCall = errors.New("more than one DAG file fits the call")
+	// errChangedDefinition refuses a run of another definition than the records
+	// have for its call.
+	errChangedDefinition = errors.New("its definition is not the one that the coordinator holds; if its file changed, start the root run again")
+	errNoCalls           = errors.New("the worker did not say which calls lead to it: a worker starts only child runs, and one of an earlier version must be upgraded")
+	errTooManyCalls      = fmt.Errorf("more than %d calls lead to it", maxCalls)
 )
 
-// dagCall is how a step called a child DAG, as a worker tells it.
-type dagCall struct {
-	// name is the name that the step gives for the DAG. It is empty for a step
-	// with nodes, whose child runs run the step's own DAG.
-	name string
-	// definition is the SHA-256 of the DAG's definition.
-	definition [sha256.Size]byte
-}
-
-// callOfTask returns the call that task runs. A worker of an earlier version
-// gives no name, and the DAG's own name is then the best that is known.
-func callOfTask(task *coordinatorv1.Task) dagCall {
-	call := dagCall{definition: sha256.Sum256([]byte(task.Definition))}
-	if task.NodeStep == "" {
-		call.name = cmp.Or(task.CallName, task.Target)
-	}
-	return call
-}
-
 // recordOrigin sets the files and the identity workspace that the record of the
-// run of task holds for dag, its definition. Those of a DAG that names an
-// identity are what the coordinator's own record of the definition holds.
-// Without one, only a root run, which the server starts, takes them from the
-// task, and the file must hold the definition alone: any other text can be a
-// part of a file that has another workspace. A child run then counts as inline
-// and gets the workspace of the run that calls it. It fails when the call fits
-// more than one file.
-func (h *Handler) recordOrigin(ctx context.Context, task *coordinatorv1.Task, dag *ir.DAG) error {
+// run of task holds for dag, its definition. latest is the latest attempt of a
+// root run, or nil without one. Those of a DAG that names an identity are what
+// the coordinator's own records hold: that of an earlier attempt of the run, or
+// for a child run that of its call. Only a root run without a record, which the
+// server starts, takes them from the task, and the file must hold the
+// definition alone: any other text can be a part of a file that has another
+// workspace. It fails when the records do not show the call of a child run.
+func (h *Handler) recordOrigin(ctx context.Context, task *coordinatorv1.Task, dag *ir.DAG, latest dagrun.Attempt) error {
 	defined := dag.IdentityWorkspace
 	dag.SourceFile, dag.IdentityWorkspace = task.SourceFile, nil
-	signer := h.identitySigner(ctx)
-	if signer == nil {
+	if h.identitySigner(ctx) == nil {
 		return nil
 	}
+	child := task.ParentDagRunId != ""
 	if !holdsIdentity(dag) {
 		// A retry of a run whose task names no file, such as that of a
 		// backfill, stays the same root to the child runs that have one.
-		if task.SourceFile == "" && task.ParentDagRunId == "" {
-			if earlier := h.earlierDAG(ctx, task, dag.Name); earlier != nil {
+		if task.SourceFile == "" && !child {
+			if earlier := recordedDAG(ctx, latest, task); earlier != nil {
 				dag.IdentityFile = earlier.IdentityFile
 			}
 		}
@@ -90,335 +74,280 @@ func (h *Handler) recordOrigin(ctx context.Context, task *coordinatorv1.Task, da
 			dag.Labels = append(dag.Labels, label)
 		}
 	}
-	known, err := h.recordedDAG(ctx, signer, task, dag.Name)
-	if err != nil {
-		return err
+	if child {
+		latest, _ = h.latestAttempt(ctx, task, dag.Name)
 	}
-	if known != nil {
-		dag.SourceFile, dag.IdentityFile, dag.IdentityWorkspace = known.SourceFile, known.IdentityFile, known.IdentityWorkspace
-		return nil
+	// A run keeps its definition when it is retried after an edit. A record
+	// made while workload identity was off names no identity, and its file was
+	// not checked.
+	known := recordedDAG(ctx, latest, task)
+	if known != nil && !holdsIdentity(known) {
+		known = nil
 	}
-	dag.SourceFile = ""
-	switch {
-	case task.ParentDagRunId != "":
-		if caller := h.recordedParent(ctx, task); caller != nil {
-			dag.IdentityWorkspace = caller.IdentityWorkspace
+	if known == nil && child {
+		var err error
+		if known, err = h.calledByTask(ctx, task); err != nil {
+			return fmt.Errorf("%w: %w", errUntracedIdentity, err)
 		}
-	case task.SourceFile == "":
+	}
+	switch {
+	case known != nil:
+		dag.SourceFile, dag.IdentityFile, dag.IdentityWorkspace = known.SourceFile, known.IdentityFile, known.IdentityWorkspace
+	case task.SourceFile == "" || fileHolds(task.SourceFile, []byte(task.Definition)):
 		dag.IdentityWorkspace = defined
-	case fileHolds(task.SourceFile, []byte(task.Definition)):
-		dag.SourceFile, dag.IdentityWorkspace = task.SourceFile, defined
+	default:
+		dag.SourceFile = ""
 	}
 	return nil
 }
 
-// recordedParent returns the DAG that the latest attempt of the parent run of
-// task recorded, or nil without a record of it. The record of a run in the
-// process of a worker holds no definition.
-func (h *Handler) recordedParent(ctx context.Context, task *coordinatorv1.Task) *ir.DAG {
-	attempt, _, err := h.resolveLatestAttempt(ctx, task.ParentDagRunName, task.ParentDagRunId, taskRoot(task))
-	if err != nil {
+// recordedDAG returns the DAG that latest recorded, or nil when that has another
+// definition than task.
+func recordedDAG(ctx context.Context, latest dagrun.Attempt, task *coordinatorv1.Task) *ir.DAG {
+	if latest == nil {
 		return nil
 	}
-	dag, err := attempt.ReadDAG(ctx)
-	if err != nil {
-		return nil
-	}
-	return dag
-}
-
-// earlierDAG returns the DAG called dagName that an earlier attempt of the run
-// of task recorded, or nil when it had another definition.
-func (h *Handler) earlierDAG(ctx context.Context, task *coordinatorv1.Task, dagName string) *ir.DAG {
-	attempt, err := h.latestAttempt(ctx, task, dagName)
-	if err != nil {
-		return nil
-	}
-	dag, err := attempt.ReadDAG(ctx)
+	dag, err := latest.ReadDAG(ctx)
 	if err != nil || dag == nil || !bytes.Equal(dag.YamlData, []byte(task.Definition)) {
 		return nil
 	}
 	return dag
 }
 
-// recordedDAG returns the DAG of the run of task as the coordinator recorded
-// it, or reads it from the namespace's DAGs: that of an earlier attempt of the
-// run, or for a child run the one that its call finds. It returns nil when none
-// has the definition of task, and fails when several files do.
-func (h *Handler) recordedDAG(ctx context.Context, signer *identity.Signer, task *coordinatorv1.Task, dagName string) (*ir.DAG, error) {
-	holds := func(known *ir.DAG) bool {
-		// A record made while workload identity was off names no identity, and
-		// its file was not checked.
-		return known != nil && holdsIdentity(known) && bytes.Equal(known.YamlData, []byte(task.Definition))
+// calledByTask returns the DAG that the call of task, a child run, finds. For a
+// caller on a worker, the records must show every call that leads to the run.
+// A caller on the server's host may compute the name. A DAG that its call does
+// not find, such as that of an action, then counts as inline and has the
+// workspace of the caller.
+func (h *Handler) calledByTask(ctx context.Context, task *coordinatorv1.Task) (*ir.DAG, error) {
+	path, root := taskCallPath(task), taskRoot(task)
+	if len(path.Calls) == 0 {
+		return nil, errNoCalls
 	}
-	// A run keeps its definition when it is retried after an edit.
-	if known := h.earlierDAG(ctx, task, dagName); holds(known) {
-		return known, nil
+	last := path.Calls[len(path.Calls)-1]
+	fits := func(known *ir.DAG) bool {
+		// The file of a record made while workload identity was off was not
+		// checked, and its DAGs name no identity.
+		return holdsIdentity(known) && runsDefinition(known, last, []byte(task.Definition))
 	}
-	if task.ParentDagRunId == "" {
-		return nil, nil
-	}
-
-	call := callOfTask(task)
-	var fits []*ir.DAG
-	add := func(known *ir.DAG) {
-		if holds(known) && !slices.ContainsFunc(fits, func(other *ir.DAG) bool { return sameFile(known, other) }) {
-			fits = append(fits, known)
-		}
-	}
-	if parent := h.recordedParent(ctx, task); parent != nil && len(parent.YamlData) > 0 {
-		// The record names the caller, so the call finds what it found there.
-		known := parent
-		if call.name != "" {
-			known, _ = h.resolveCall(ctx, parent, call.name)
-		}
-		if holds(known) {
-			return known, nil
-		}
-	} else if root, err := h.stores(ctx).DAGRunRepository.FindAttempt(ctx, taskRoot(task)); err == nil {
-		if caller, err := root.ReadDAG(ctx); err == nil && caller != nil {
-			known, err := h.calledDAG(ctx, caller, call)
-			if errors.Is(err, errAmbiguousCall) {
-				return nil, err
-			}
-			if err == nil && holds(known) {
+	if h.callerCertificate(ctx) == nil {
+		caller, callerStatus, err := h.recordedRun(ctx, task.ParentDagRunId, root)
+		// A worker may not have reported the run yet, which then names none.
+		if err == nil && callerStatus.WorkerID != "" && !dispatch.IsRemoteWorkerID(callerStatus.WorkerID) {
+			if known, err := h.resolveCall(ctx, caller, last); err == nil && fits(known) {
 				return known, nil
 			}
-			// An expression can give the name.
-			if call.name != "" {
-				known, _ = h.resolveCall(ctx, caller, call.name)
-				add(known)
-			}
+			return &ir.DAG{IdentityWorkspace: caller.IdentityWorkspace}, nil
 		}
 	}
-	// A worker can write files outside of the DAG directories, such as logs.
-	if inDAGDirectory(signer, dagName, task.SourceFile) && fileHolds(task.SourceFile, []byte(task.Definition)) {
-		add(h.repositoryDAG(ctx, task.SourceFile))
+	held, _, err := h.recordedRun(ctx, path.From, root)
+	if err != nil {
+		return nil, unknownCaller(path.From, root)
 	}
-	switch len(fits) {
-	case 0:
-		return nil, nil
-	case 1:
-		return fits[0], nil
-	default:
-		return nil, ambiguousCall(call.name, fits)
+	known, err := h.followCalls(ctx, held, path.Calls)
+	if err != nil {
+		return nil, err
 	}
+	if !fits(known) {
+		return nil, errChangedDefinition
+	}
+	return known, nil
+}
+
+// recordedRun returns the DAG and the status that the latest attempt of a run
+// below root recorded. The DAG of a run in the process of a worker holds no
+// definition.
+func (h *Handler) recordedRun(ctx context.Context, runID string, root ir.DAGRunRef) (*ir.DAG, *ir.DAGRunStatus, error) {
+	attempt, runStatus, err := h.resolveLatestAttempt(ctx, root.Name, runID, root)
+	if err != nil {
+		return nil, nil, err
+	}
+	dag, err := attempt.ReadDAG(ctx)
+	if err == nil && (dag == nil || runStatus == nil) {
+		err = dagrun.ErrNoStatusData
+	}
+	return dag, runStatus, err
 }
 
 func taskRoot(task *coordinatorv1.Task) ir.DAGRunRef {
 	return ir.DAGRunRef{Name: task.RootDagRunName, ID: task.RootDagRunId}
 }
 
-// traceDispatch returns DAGRunLease.Trace of the run that task starts, whose
+// taskCallPath returns how the run of task came about. What the run does counts
+// for its last call.
+func taskCallPath(task *coordinatorv1.Task) ir.CallPath {
+	path := ir.CallPath{From: task.CalledFrom, Calls: convert.ProtoToDAGCalls(task.Calls)}
+	if last := len(path.Calls) - 1; last >= 0 {
+		path.Calls[last].NodeStep = task.NodeStep
+	}
+	return path
+}
+
+// startDispatch returns DAGRunLease.Starter of the run that task starts, whose
 // attempt is prepared. It refuses a run of a DAG that names an identity when
 // the caller has a worker certificate and the records do not show that a run of
 // that worker calls the DAG. For any other DAG it only notes the caller, which
 // reads nothing. Whoever holds the peer token acts as the server.
-func (h *Handler) traceDispatch(ctx context.Context, task *coordinatorv1.Task, prepared *preparedDispatchAttempt) (dispatch.RunTrace, error) {
+func (h *Handler) startDispatch(ctx context.Context, task *coordinatorv1.Task, prepared *preparedDispatchAttempt) (*dispatch.RunStarter, error) {
 	if h.identitySigner(ctx) == nil {
-		return dispatch.RunTrace{}, nil
+		return nil, nil
 	}
 	if h.callerCertificate(ctx) == nil {
-		return dispatch.RunTrace{Traced: true}, nil
+		return &dispatch.RunStarter{}, nil
 	}
-	if prepared == nil {
-		return dispatch.RunTrace{}, nil
-	}
-	note := dispatch.RunTrace{
-		CertificateID: h.callerCertificateID(ctx),
-		Parent:        ir.DAGRunRef{Name: task.ParentDagRunName, ID: task.ParentDagRunId},
-		CallName:      callOfTask(task).name,
-		NodeStep:      task.NodeStep,
-	}
-	if !prepared.holdsIdentity {
-		return note, nil
+	starter := &dispatch.RunStarter{CertificateID: h.callerCertificateID(ctx), CallPath: taskCallPath(task)}
+	if prepared == nil || !prepared.holdsIdentity {
+		return starter, nil
 	}
 	dag, err := prepared.attempt.ReadDAG(ctx)
 	if err != nil {
-		return dispatch.RunTrace{}, fmt.Errorf("failed to read the DAG of the prepared attempt: %w", err)
+		return nil, fmt.Errorf("failed to read the DAG of the prepared attempt: %w", err)
 	}
-	if err := h.checkCaller(ctx, note, taskRoot(task), dag, nil); err != nil {
-		return dispatch.RunTrace{}, fmt.Errorf("%w: %w", errUntracedIdentity, err)
+	if err := h.checkStarter(ctx, starter, taskRoot(task), dag); err != nil {
+		return nil, fmt.Errorf("%w: %w", errUntracedIdentity, err)
 	}
-	return dispatch.RunTrace{Traced: true}, nil
+	return &dispatch.RunStarter{}, nil
 }
 
-// checkTrace reports why the records do not show why the run of lease exists.
-// checked holds the attempt keys of the leases that led to this one.
-func (h *Handler) checkTrace(ctx context.Context, lease *dispatch.DAGRunLease, checked []string) error {
-	if lease.Trace.Traced {
-		return nil
-	}
-	if lease.Trace.CertificateID == "" || slices.Contains(checked, lease.AttemptKey) {
-		return fmt.Errorf("the records do not show who started the DAG-run %s", lease.DAGRun.ID)
-	}
-	attempt, err := h.authorizedAttempt(ctx, lease, "a newer attempt replaced the worker's")
-	if err != nil {
-		return errors.New(status.Convert(err).Message())
-	}
-	dag, err := h.authorizedDAG(ctx, attempt, "", "")
-	if err != nil {
-		return errors.New(status.Convert(err).Message())
-	}
-	return h.checkCaller(ctx, lease.Trace, lease.Root, dag, append(checked, lease.AttemptKey))
-}
-
-// checkCaller reports why the records do not show that a run which the worker
-// of note holds, below root, calls dag as note says.
-func (h *Handler) checkCaller(ctx context.Context, note dispatch.RunTrace, root ir.DAGRunRef, dag *ir.DAG, checked []string) error {
-	if note.Parent.ID == "" {
-		return errors.New("a worker starts only child runs")
-	}
-	leases, err := h.parentLeases(ctx, note.Parent, root)
-	if err != nil {
-		return err
-	}
-	call := dagCall{definition: sha256.Sum256(dag.YamlData)}
-	if note.NodeStep == "" {
-		call.name = note.CallName
-	}
-	untraced := fmt.Errorf("the worker was given no run of the root run %s", root.ID)
-	for _, lease := range leases {
-		if lease.CertificateID != note.CertificateID || lease.Namespace != scopeOf(ctx) ||
-			lease.Root != root || !lease.IsFresh(h.clock().UTC(), h.staleLeaseThreshold) {
-			continue
+// checkStarter reports why the records do not show that a run which the worker
+// of starter holds, below root, calls dag, the DAG of the run that starter
+// started. The same must hold for that run, up to one that the server started.
+func (h *Handler) checkStarter(ctx context.Context, starter *dispatch.RunStarter, root ir.DAGRunRef, dag *ir.DAG) error {
+	checked := make(map[string]struct{})
+	for followed := 0; ; {
+		if starter == nil {
+			return errors.New("the records do not show who started it")
 		}
-		if untraced = h.checkTrace(ctx, &lease, checked); untraced != nil {
-			continue
-		}
-		if untraced = h.checkCalls(ctx, &lease, call, dag); untraced == nil {
+		if starter.CertificateID == "" {
 			return nil
 		}
+		calls := starter.CallPath.Calls
+		if len(calls) == 0 {
+			return errNoCalls
+		}
+		if followed += len(calls); followed > maxCalls {
+			return errTooManyCalls
+		}
+		lease, caller, err := h.heldCaller(ctx, starter, root)
+		if err != nil {
+			return err
+		}
+		if _, ok := checked[lease.AttemptKey]; ok {
+			return unknownCaller(starter.CallPath.From, root)
+		}
+		checked[lease.AttemptKey] = struct{}{}
+		known, err := h.followCalls(ctx, caller, calls)
+		if err != nil {
+			return err
+		}
+		if !runsDefinition(known, calls[len(calls)-1], dag.YamlData) {
+			return errChangedDefinition
+		}
+		if holdsIdentity(dag) && identityFile(known) != identityFile(dag) {
+			return errors.New("an earlier attempt of the run ran a DAG of another file")
+		}
+		if !sameBaseConfig(dag, caller) && !sameBaseConfig(dag, known) {
+			return errors.New("its base config is not the one that the coordinator holds")
+		}
+		starter, dag = lease.Starter, caller
 	}
-	return untraced
 }
 
-// parentLeases returns the leases that can be of the attempt whose process
-// started a child run of parent. The status of the parent run names the lease.
-// A child run that has just started in the process may have none yet, so any
-// lease can be the one.
-func (h *Handler) parentLeases(ctx context.Context, parent, root ir.DAGRunRef) ([]dispatch.DAGRunLease, error) {
-	_, parentStatus, err := h.resolveLatestAttempt(ctx, parent.Name, parent.ID, root)
+// heldCaller returns the live lease and the DAG of the run below root that the
+// path of starter begins at. The worker of starter must hold it.
+func (h *Handler) heldCaller(ctx context.Context, starter *dispatch.RunStarter, root ir.DAGRunRef) (*dispatch.DAGRunLease, *ir.DAG, error) {
+	from := starter.CallPath.From
+	unknown := unknownCaller(from, root)
+	attempt, runStatus, err := h.resolveLatestAttempt(ctx, root.Name, from, root)
 	if err != nil || h.dagRunLeaseStore == nil {
-		return h.listLeases(ctx)
+		return nil, nil, unknown
 	}
-	lease, err := h.dagRunLeaseStore.Get(ctx, parentStatus.EffectiveClaimKey())
+	lease, err := h.dagRunLeaseStore.Get(ctx, runStatus.EffectiveClaimKey())
 	if errors.Is(err, dispatch.ErrDAGRunLeaseNotFound) {
-		return nil, nil
+		return nil, nil, unknown
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return []dispatch.DAGRunLease{*lease}, nil
+	// The status of a run in the process of another names the lease of that one.
+	if lease.CertificateID != starter.CertificateID || lease.Namespace != scopeOf(ctx) || lease.Root != root ||
+		lease.DAGRun.ID != from || lease.AttemptID != attempt.ID() || !lease.IsFresh(h.clock().UTC(), h.staleLeaseThreshold) {
+		return nil, nil, unknown
+	}
+	dag, err := attempt.ReadDAG(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return lease, dag, nil
 }
 
-// checkCalls reports how dag, which a run recorded, differs from what call
-// finds from the DAG of the attempt of lease.
-func (h *Handler) checkCalls(ctx context.Context, lease *dispatch.DAGRunLease, call dagCall, dag *ir.DAG) error {
-	attempt, err := h.authorizedAttempt(ctx, lease, "a newer attempt replaced the worker's")
-	if err != nil {
-		return errors.New(status.Convert(err).Message())
+// followCalls returns the DAG that calls lead to from dag, the recorded DAG of a
+// run on a worker. Each call must be spelled out in the DAG that the one before
+// it found, and finds a DAG from there alone.
+func (h *Handler) followCalls(ctx context.Context, dag *ir.DAG, calls []ir.DAGCall) (*ir.DAG, error) {
+	if len(calls) == 0 {
+		return nil, errNoCalls
 	}
-	parent, err := h.authorizedDAG(ctx, attempt, "", "")
-	if err != nil {
-		return errors.New(status.Convert(err).Message())
+	if len(calls) > maxCalls {
+		return nil, errTooManyCalls
 	}
-	known, err := h.calledDAG(ctx, parent, call)
-	if err != nil {
-		return err
+	for _, call := range calls {
+		if call.NodeStep == "" && !spellsOut(dag, call.Name) {
+			return nil, undeclaredChild(dag.Name, call.Name)
+		}
+		found, err := h.resolveCall(ctx, dag, call)
+		if err != nil {
+			return nil, err
+		}
+		if call.NodeStep == "" && ir.NewDAGCall(call.Name, found) != call {
+			return nil, errChangedDefinition
+		}
+		dag = found
 	}
-	if holdsIdentity(dag) && !sameFile(known, dag) {
-		return ambiguousCall(call.name, []*ir.DAG{known, dag})
-	}
-	if !sameBaseConfig(dag, parent) && !sameBaseConfig(dag, known) {
-		return errors.New("its base config is not the one that the coordinator holds")
-	}
-	return nil
+	return dag, nil
 }
 
-// calledDAG returns the DAG that call finds: one that a step of parent runs by
-// a name that it spells out, or that a DAG so called runs in the same way. A
-// step with nodes runs its own DAG. The run of a dag.enqueue step is not a
-// child run, and the coordinator starts it from its own record. It fails
-// without such a step, also for a DAG that only stands in the file of parent,
-// and when the DAGs of several files fit.
-func (h *Handler) calledDAG(ctx context.Context, parent *ir.DAG, call dagCall) (*ir.DAG, error) {
-	type visit struct{ path, text, name string }
-	visited := make(map[visit]struct{})
-	var fits []*ir.DAG
-	spelled := false
-	consider := func(dag *ir.DAG) {
-		spelled = true
-		if sha256.Sum256(dag.YamlData) == call.definition &&
-			!slices.ContainsFunc(fits, func(other *ir.DAG) bool { return sameFile(dag, other) }) {
-			fits = append(fits, dag)
+// unknownCaller refuses calls that begin at a run which the worker does not hold.
+func unknownCaller(runID string, root ir.DAGRunRef) error {
+	return fmt.Errorf("the worker was given no DAG-run %s of the root run %s", runID, root.ID)
+}
+
+// spellsOut reports whether a step of dag runs the DAG called name by that name.
+// The run of a dag.enqueue step is not a child run, and the coordinator starts
+// it from its own record.
+func spellsOut(dag *ir.DAG, name string) bool {
+	found := false
+	eachOwnStep(dag, func(step *ir.Step) {
+		found = found || name != "" && step.SubDAG != nil && step.SubDAG.Name == name &&
+			step.ExecutorConfig.Type != ir.ExecutorTypeDAGEnqueue
+	})
+	return found
+}
+
+// resolveCall returns the DAG that call finds from a run of dag: a DAG of the
+// same file first, then one of the namespace's DAGs. A step with nodes finds
+// its own DAG.
+func (h *Handler) resolveCall(ctx context.Context, dag *ir.DAG, call ir.DAGCall) (*ir.DAG, error) {
+	if call.NodeStep != "" {
+		return dag.NodeStepChild(call.NodeStep)
+	}
+	if local, ok := dag.LocalDAG(call.Name); ok {
+		return local, nil
+	}
+	if dags := h.stores(ctx).DAGRepository; dags != nil && call.Name != "" {
+		if found, err := dags.GetDetails(ctx, call.Name, persis.DAGLoadOptions{}); err == nil {
+			return found, nil
 		}
 	}
-	// file is the DAG whose file holds dag.
-	var walk func(file, dag *ir.DAG)
-	walk = func(file, dag *ir.DAG) {
-		eachOwnStep(dag, func(step *ir.Step) {
-			switch {
-			case step.SubDAG == nil:
-				if step.Nodes != nil && call.name == "" {
-					consider(dag)
-				}
-				return
-			case step.ExecutorConfig.Type == ir.ExecutorTypeDAGEnqueue:
-				return
-			}
-			next := visit{path: identityFile(file), text: string(file.YamlData), name: step.SubDAG.Name}
-			if _, ok := visited[next]; ok {
-				return
-			}
-			visited[next] = struct{}{}
-			child, childFile := h.resolveCall(ctx, file, next.name)
-			if child == nil {
-				return
-			}
-			if next.name == call.name {
-				consider(child)
-			}
-			walk(childFile, child)
-		})
-	}
-	walk(parent, parent)
-	switch {
-	case !spelled:
-		return nil, undeclaredChild(parent.Name, call.name)
-	case len(fits) == 0:
-		return nil, errChangedDefinition
-	case len(fits) > 1:
-		return nil, ambiguousCall(call.name, fits)
-	}
-	return fits[0], nil
+	return nil, fmt.Errorf("the coordinator finds no DAG %q", call.Name)
 }
 
-// errChangedDefinition refuses a run of another definition than the records
-// have for its call.
-var errChangedDefinition = errors.New("its definition is not the one that the coordinator holds; if its file changed, start the root run again")
-
-// resolveCall returns the DAG that a step in the file of the DAG file finds by
-// name, and the DAG whose file holds that one. Both are nil without one.
-func (h *Handler) resolveCall(ctx context.Context, file *ir.DAG, name string) (dag, dagFile *ir.DAG) {
-	if local, ok := file.LocalDAG(name); ok {
-		return local, file
-	}
-	found := h.repositoryDAG(ctx, name)
-	return found, found
-}
-
-// repositoryDAG returns the DAG that id finds among the namespace's DAGs, or
-// nil without one.
-func (h *Handler) repositoryDAG(ctx context.Context, id string) *ir.DAG {
-	if h.stores(ctx).DAGRepository == nil {
-		return nil
-	}
-	dag, err := h.stores(ctx).DAGRepository.GetDetails(ctx, id, persis.DAGLoadOptions{})
-	if err != nil {
-		return nil
-	}
-	return dag
+// runsDefinition reports whether definition is that of dag, which call found.
+// The caller of a step with nodes may run from a copy that holds the other DAGs
+// of its file after its own, and the child run of that step uses none of them.
+func runsDefinition(dag *ir.DAG, call ir.DAGCall, definition []byte) bool {
+	rest, ok := bytes.CutPrefix(definition, dag.YamlData)
+	return ok && len(dag.YamlData) > 0 && (len(rest) == 0 || call.NodeStep != "" && bytes.HasPrefix(rest, []byte("---\n")))
 }
 
 // identityFile returns the file that names dag in a subject.
@@ -426,25 +355,11 @@ func identityFile(dag *ir.DAG) string {
 	return cmp.Or(dag.IdentityFile, dag.SourceFile)
 }
 
-// sameFile reports whether a and b are the same DAG of the same file.
-func sameFile(a, b *ir.DAG) bool {
-	return identityFile(a) == identityFile(b) && a.Name == b.Name
-}
-
-// ambiguousCall says which files the call of name fits.
-func ambiguousCall(name string, fits []*ir.DAG) error {
-	files := make([]string, 0, len(fits))
-	for _, dag := range fits {
-		files = append(files, cmp.Or(identityFile(dag), "an inline spec"))
-	}
-	return fmt.Errorf("%w of %q: %s; call each by a name of its own", errAmbiguousCall, name, strings.Join(files, ", "))
-}
-
 // undeclaredChild says what a call of a child DAG needs for the coordinator to
 // see it in the definition of parent.
 func undeclaredChild(parent, child string) error {
 	if child == "" {
-		return fmt.Errorf("the DAG %q has no step that runs the child DAG by a name or on nodes", parent)
+		return fmt.Errorf("the DAG %q runs the child DAG by no name, as an action does", parent)
 	}
 	return fmt.Errorf("the DAG %q does not spell out the name %q of the child DAG, as when an expression gives it: write the name in the step, or run the parent on the server's host",
 		parent, child)

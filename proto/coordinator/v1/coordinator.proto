@@ -316,9 +316,22 @@ message Task {
   // (Spec 095) on each task that it hands to a worker. A worker fails the
   // steps with mcp_servers of a task without it when they start.
   bool mcp_gateway = 57;
-  // Name of the DAG as the calling step of the parent run spells it. Empty
-  // for a run that no step called by a name.
-  string call_name = 58;
+  // The calls that lead to the run from the run called_from, which the process
+  // that dispatches the task was started for. Empty for a root run.
+  repeated DAGCall calls = 58;
+  string called_from = 59;
+}
+
+// DAGCall is how a step of a run starts a child run.
+message DAGCall {
+  // Name that the step gives for the DAG, once evaluated. Empty when no name
+  // found the DAG.
+  string name = 1;
+  // The step when it is a command step with nodes, whose child runs that step
+  // of the caller's own DAG.
+  string node_step = 2;
+  // Hexadecimal SHA-256 of the definition that name found.
+  string definition_sha256 = 3;
 }
 
 // NamespaceScope addresses the runs of one namespace: those of its own DAGs, or
@@ -922,12 +935,9 @@ message MintIdentityTokenRequest {
   // minted. The run may not have started, so neither its status nor
   // step_retry counts.
   bool check_only = 11;
-  // For a run of a child DAG in the process of the attempt: the name of the
-  // DAG as the calling step spells it, or empty when a step with nodes runs
-  // its own DAG, and the SHA-256 of the definition that the worker loaded.
-  // The two find the DAG's file among the coordinator's records.
-  string call_name = 12;
-  bytes definition_sha256 = 13;
+  // The calls that lead from the attempt's run to dag_run_id, for a child run
+  // in the process of the attempt.
+  repeated DAGCall calls = 12;
 }
 
 message MintIdentityTokenResponse {

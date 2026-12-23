@@ -53,18 +53,9 @@ type Run struct {
 	// Root is the root run. It is the run itself or zero unless the run is a
 	// child run.
 	Root ir.DAGRunRef
-	// Call is what started the run in the process of its parent run, or nil
-	// for any other run.
-	Call *Call
-}
-
-// Call is how a step called a child DAG.
-type Call struct {
-	// Name is the name that the step gives for the DAG, or empty when it gives
-	// none, as a command step with nodes.
-	Name string
-	// Definition is the definition of the DAG that the name found.
-	Definition []byte
+	// Calls lead to a child run in the process of a run from that run. They
+	// are empty for any other run.
+	Calls []ir.DAGCall
 }
 
 // Admission is a Source that checks the identities of its run before the

@@ -315,19 +315,13 @@ type WorkerHeartbeatStore interface {
 	DeleteStale(ctx context.Context, before time.Time) (int, error)
 }
 
-// RunTrace is why a run on a worker exists. It is zero while workload identity
-// is off.
-type RunTrace struct {
-	// Traced is set when the server started the run, or when the coordinator's
-	// records showed that a run of the worker which started it calls its DAG.
-	Traced bool `json:"traced,omitempty"`
-	// CertificateID is the worker certificate that started a run whose DAG
-	// names no identity. Nothing was checked then: Parent, CallName, and
-	// NodeStep are what the worker said, for a check once a child run needs it.
-	CertificateID string       `json:"certificateId,omitempty"`
-	Parent        ir.DAGRunRef `json:"parent,omitzero"`
-	CallName      string       `json:"callName,omitempty"`
-	NodeStep      string       `json:"nodeStep,omitempty"`
+// RunStarter is who started a run on a worker. The zero value is the server.
+type RunStarter struct {
+	// CertificateID is the worker certificate that dispatched the run, unless
+	// the coordinator's records showed that a run of that worker calls its DAG.
+	CertificateID string `json:"certificateId,omitempty"`
+	// CallPath is how the worker says that the run came about.
+	CallPath ir.CallPath `json:"callPath,omitzero"`
 }
 
 // DAGRunLease is the shared liveness record for an accepted worker claim.
@@ -346,9 +340,9 @@ type DAGRunLease struct {
 	// or empty for a worker on the peer token or a lease that a
 	// coordinator predating it wrote.
 	CertificateID string `json:"certificateId,omitempty"`
-	// Trace is why the run exists. A worker certificate gets identity tokens
-	// only for a run that is traced (Spec 116).
-	Trace RunTrace `json:"trace,omitzero"`
+	// Starter is who started the run. It is nil while workload identity is
+	// off, and a worker certificate then gets no identity token (Spec 116).
+	Starter *RunStarter `json:"starter,omitempty"`
 	// StopRequested is set once a removal with stop asked the attempt to
 	// stop.
 	StopRequested   bool  `json:"stopRequested,omitempty"`

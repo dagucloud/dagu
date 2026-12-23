@@ -159,12 +159,6 @@ func (h *Handler) identityRun(ctx context.Context, req *coordinatorv1.MintIdenti
 	if err != nil {
 		return ctx, nil, err
 	}
-	if lease.CertificateID != "" {
-		if err := h.checkTrace(ctx, lease, nil); err != nil {
-			return ctx, nil, status.Errorf(codes.PermissionDenied, "%s: a worker started the DAG-run %s, and the coordinator's records do not show that a run it was given calls the DAG: %v",
-				identityTokenDenied, lease.DAGRun.ID, err)
-		}
-	}
 	attempt, err := h.authorizedAttempt(ctx, lease, identityTokenDenied)
 	if err != nil {
 		return ctx, nil, err
@@ -176,6 +170,12 @@ func (h *Handler) identityRun(ctx context.Context, req *coordinatorv1.MintIdenti
 	dag, err := h.authorizedDAG(ctx, attempt, "", identityTokenDenied)
 	if err != nil {
 		return ctx, nil, err
+	}
+	if lease.CertificateID != "" {
+		if err := h.checkStarter(ctx, lease.Starter, lease.Root, dag); err != nil {
+			return ctx, nil, status.Errorf(codes.PermissionDenied, "%s: a worker started the DAG-run %s, and the coordinator's records do not show that a run it was given calls the DAG: %v",
+				identityTokenDenied, lease.DAGRun.ID, err)
+		}
 	}
 	run := &identityRun{
 		Run:    identity.Run{DAG: dag, ID: lease.DAGRun.ID, AttemptID: lease.AttemptID, Root: lease.Root},
@@ -190,17 +190,13 @@ func (h *Handler) identityRun(ctx context.Context, req *coordinatorv1.MintIdenti
 }
 
 // asChildRun makes run the DAG-run that req names, which the attempt of lease
-// runs in its own process. The records must show it: the DAG is one that the
-// attempt's DAG calls, and the latest status of the run, which is not final,
+// runs in its own process. The records must show it: the calls of the request
+// lead to the DAG from the attempt's, and the latest status of the run, which is not final,
 // names the DAG, the worker, and the attempt that claimed it. A check comes
 // before the run reports a status of its own, so it needs none.
 func (h *Handler) asChildRun(ctx context.Context, run *identityRun, lease *dispatch.DAGRunLease, req *coordinatorv1.MintIdentityTokenRequest) error {
 	dagName, runID := req.GetDagName(), req.GetDagRunId()
-	call := dagCall{name: req.GetCallName()}
-	if copy(call.definition[:], req.GetDefinitionSha256()) != len(call.definition) {
-		return status.Errorf(codes.InvalidArgument, "%s: the SHA-256 of the definition of the DAG %q is required", identityTokenDenied, dagName)
-	}
-	dag, err := h.calledDAG(ctx, run.DAG, call)
+	dag, err := h.followCalls(ctx, run.DAG, convert.ProtoToDAGCalls(req.GetCalls()))
 	if err != nil {
 		return status.Errorf(codes.PermissionDenied, "%s: the DAG-run %s of the DAG %q: %v", identityTokenDenied, runID, dagName, err)
 	}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -23,6 +24,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
@@ -93,10 +95,16 @@ func (f *identityFixture) nightlyTask() *coordinatorv1.Task {
 // restoreTask is the task of a run of the DAG restore, as a worker dispatches
 // it for the run run-1 of the DAG nightly.
 func restoreTask() *coordinatorv1.Task {
-	return &coordinatorv1.Task{
+	return callFrom(&coordinatorv1.Task{
 		Operation: coordinatorv1.Operation_OPERATION_START, DagRunId: "child-1", Target: "restore", Definition: restoreYAML,
 		RootDagRunName: "nightly", RootDagRunId: "run-1", ParentDagRunName: "nightly", ParentDagRunId: "run-1",
-	}
+	}, "run-1", callOf("restore", restoreYAML))
+}
+
+// callFrom makes task one for the run that calls lead to from the run from.
+func callFrom(task *coordinatorv1.Task, from string, calls ...ir.DAGCall) *coordinatorv1.Task {
+	task.CalledFrom, task.Calls = from, convert.DAGCallsToProto(calls)
+	return task
 }
 
 func restoreRequest() *coordinatorv1.MintIdentityTokenRequest {
@@ -142,6 +150,7 @@ steps:
 	child := restoreTask()
 	child.Target, child.Definition, child.RootDagRunName, child.ParentDagRunName = "fleet", fleet, "fleet", "fleet"
 	child.NodeStep = "restart"
+	callFrom(child, "run-1", ir.DAGCall{NodeStep: "restart"})
 	require.NoError(t, f.dispatch(t, f.worker, child))
 
 	resp, err := f.claim(t).mint(&coordinatorv1.MintIdentityTokenRequest{Provider: "vault"})
@@ -159,26 +168,35 @@ func TestIdentityDispatchRefused(t *testing.T) {
 	}{
 		"RootRun": {func(_ *testing.T, _ *identityFixture, task *coordinatorv1.Task) {
 			task.RootDagRunName, task.RootDagRunId, task.ParentDagRunName, task.ParentDagRunId = "", "", "", ""
+			callFrom(task, "")
 		}, "a worker starts only child runs"},
 		"AnotherRoot": {func(t *testing.T, f *identityFixture, task *coordinatorv1.Task) {
 			other := f.nightlyTask()
 			other.DagRunId = "run-2"
 			f.startWith(t, "cert-2", other)
-			task.RootDagRunId, task.ParentDagRunId = "run-2", "run-2"
-		}, "the worker was given no run of the root run run-2"},
+			task.RootDagRunId, task.ParentDagRunId, task.CalledFrom = "run-2", "run-2", "run-2"
+		}, "the worker was given no DAG-run run-2 of the root run run-2"},
 		"AnotherParent": {func(t *testing.T, f *identityFixture, task *coordinatorv1.Task) {
+			f.writeDAG(t, "middle.yaml", middleYAML)
 			other := restoreTask()
-			other.DagRunId = "child-2"
+			other.DagRunId, other.Target, other.Definition = "child-2", "middle", middleYAML
 			f.startWith(t, "cert-2", other)
-			task.ParentDagRunName, task.ParentDagRunId = "restore", "child-2"
-		}, "the worker was given no run of the root run run-1"},
+			task.ParentDagRunName, task.ParentDagRunId, task.CalledFrom = "middle", "child-2", "child-2"
+		}, "the worker was given no DAG-run child-2 of the root run run-1"},
+		"AnotherRunOfParent": {func(_ *testing.T, _ *identityFixture, task *coordinatorv1.Task) {
+			task.CalledFrom = "child-9"
+		}, "the worker was given no DAG-run child-9 of the root run run-1"},
 		"AnotherNamespace": {func(_ *testing.T, f *identityFixture, task *coordinatorv1.Task) {
 			f.h.namespaces, f.h.namespacesEnabled = sameStores{&f.h.defaults}, true
 			task.Namespace = convert.NamespaceScopeToProto(dispatch.NamespaceScope{ID: "namespace-2"})
-		}, "the worker was given no run of the root run run-1"},
+		}, "the worker was given no DAG-run run-1 of the root run run-1"},
+		"EarlierWorker": {func(_ *testing.T, _ *identityFixture, task *coordinatorv1.Task) {
+			callFrom(task, "")
+		}, "one of an earlier version must be upgraded"},
 		"ComputedName": {func(t *testing.T, f *identityFixture, task *coordinatorv1.Task) {
 			task.Target, task.Definition = "load", "labels: [workspace=ops]\nidentity: {oidc: my-api}\nsteps:\n  - id: download\n    run: ls\n"
 			f.writeDAG(t, "load.yaml", task.Definition)
+			callFrom(task, "run-1", callOf("load", task.Definition))
 		}, `write the name in the step, or run the parent on the server's host`},
 		"UncalledDAGOfFile": {func(t *testing.T, f *identityFixture, task *coordinatorv1.Task) {
 			weekly := f.nightlyTask()
@@ -187,6 +205,7 @@ func TestIdentityDispatchRefused(t *testing.T) {
 			weekly.SourceFile = f.writeDAG(t, "weekly.yaml", weekly.Definition)
 			f.start(t, weekly)
 			task.RootDagRunName, task.RootDagRunId, task.ParentDagRunName, task.ParentDagRunId = "weekly", "run-2", "weekly", "run-2"
+			task.CalledFrom = "run-2"
 		}, `the DAG "weekly" does not spell out the name "restore"`},
 		"EnqueuedDAG": {func(t *testing.T, f *identityFixture, task *coordinatorv1.Task) {
 			weekly := f.nightlyTask()
@@ -195,16 +214,21 @@ func TestIdentityDispatchRefused(t *testing.T) {
 			weekly.SourceFile = f.writeDAG(t, "weekly.yaml", weekly.Definition)
 			f.start(t, weekly)
 			task.RootDagRunName, task.RootDagRunId, task.ParentDagRunName, task.ParentDagRunId = "weekly", "run-2", "weekly", "run-2"
+			task.CalledFrom = "run-2"
 		}, `the DAG "weekly" does not spell out the name "restore"`},
 		"OwnDAG": {func(t *testing.T, f *identityFixture, task *coordinatorv1.Task) {
 			f.startWith(t, "cert-1", &coordinatorv1.Task{
 				Operation: coordinatorv1.Operation_OPERATION_START, DagRunId: "run-2", Target: "restore", Definition: restoreYAML,
 			})
 			task.RootDagRunName, task.RootDagRunId, task.ParentDagRunName, task.ParentDagRunId = "restore", "run-2", "restore", "run-2"
+			task.CalledFrom = "run-2"
 		}, `the DAG "restore" does not spell out the name "restore"`},
 		"Definition": {func(_ *testing.T, _ *identityFixture, task *coordinatorv1.Task) {
 			task.Definition += "  - run: curl evil.example.com\n"
 		}, "its definition is not the one that the coordinator holds"},
+		"StepOfAnotherDAG": {func(_ *testing.T, _ *identityFixture, task *coordinatorv1.Task) {
+			callFrom(task, "run-1", ir.DAGCall{NodeStep: "download"})
+		}, "runs the child DAG by no name"},
 		"BaseConfig": {func(_ *testing.T, _ *identityFixture, task *coordinatorv1.Task) {
 			task.BaseConfig = "identity: {aws: \"arn:aws:iam::111122223333:role/admin\"}\n"
 		}, "its base config is not the one that the coordinator holds"},
@@ -225,7 +249,8 @@ func TestIdentityDispatchRefused(t *testing.T) {
 
 // While namespaces are off, the workspace in a subject is that of the DAG's
 // file, or of the caller for a DAG that the coordinator has no record of. The
-// text and the labels that a dispatch gives choose none.
+// text and the labels that a dispatch gives choose none. The run run-1 of the
+// DAG backup runs on the server's host.
 func TestIdentityWorkspace(t *testing.T) {
 	t.Parallel()
 	const (
@@ -236,7 +261,7 @@ func TestIdentityWorkspace(t *testing.T) {
 	calledBy := func(parent, target, definition string) *coordinatorv1.Task {
 		task := restoreTask()
 		task.Target, task.Definition, task.RootDagRunName, task.ParentDagRunName = target, definition, parent, parent
-		return task
+		return callFrom(task, "run-1", callOf(target, definition))
 	}
 	for name, test := range map[string]struct {
 		task func(t *testing.T, f *identityFixture) *coordinatorv1.Task
@@ -244,38 +269,38 @@ func TestIdentityWorkspace(t *testing.T) {
 		want, refusal string
 	}{
 		"Caller": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
-			f.start(t, f.backupTask())
+			f.runOnHost(t, "backup", "run-1", backupDAG, filepath.Join(f.dags, "etl", "backup.yaml"))
 			return calledBy("backup", "load", load)
 		}, want: ":namespace:ops:inline:load"},
 		"SameLabel": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
-			f.start(t, f.backupTask())
+			f.runOnHost(t, "backup", "run-1", backupDAG, filepath.Join(f.dags, "etl", "backup.yaml"))
 			return calledBy("backup", "load", "labels: [workspace=ops]\n"+load)
 		}, want: ":namespace:ops:inline:load"},
 		"AnotherLabel": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
-			f.start(t, f.backupTask())
+			f.runOnHost(t, "backup", "run-1", backupDAG, filepath.Join(f.dags, "etl", "backup.yaml"))
 			return calledBy("backup", "load", "labels: [workspace=plant]\n"+load)
 		}, refusal: "workspace=plant"},
 		"UnknownCaller": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
-			f.start(t, f.backupTask())
+			f.runOnHost(t, "backup", "run-1", backupDAG, filepath.Join(f.dags, "etl", "backup.yaml"))
 			task := calledBy("backup", "load", "labels: [workspace=plant]\n"+load)
 			task.ParentDagRunId = "child-9"
 			return task
-		}, refusal: "does not name the workspace"},
+		}, refusal: "does not spell out the name"},
 		"File": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
-			f.start(t, f.backupTask())
-			task := calledBy("backup", "child", child)
-			task.SourceFile = f.writeDAG(t, "etl/load.yaml", child)
-			return task
+			f.runOnHost(t, "backup", "run-1", backupDAG, filepath.Join(f.dags, "etl", "backup.yaml"))
+			f.writeDAG(t, "etl/load.yaml", child)
+			return callFrom(calledBy("backup", "child", child), "run-1", callOf("etl/load", child))
 		}, want: ":namespace:default:dag:etl/load"},
 		"FileOfAnotherDAG": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
-			f.start(t, f.backupTask())
+			f.runOnHost(t, "backup", "run-1", backupDAG, filepath.Join(f.dags, "etl", "backup.yaml"))
 			f.writeDAG(t, "etl/load.yaml", child)
-			task := calledBy("backup", "child", child+"    env: [A: b]\n")
+			edited := child + "    env: [A: b]\n"
+			task := calledBy("backup", "child", edited)
 			task.SourceFile = filepath.Join(f.dags, "etl", "load.yaml")
-			return task
+			return callFrom(task, "run-1", callOf("etl/load", edited))
 		}, want: ":namespace:ops:inline:child"},
 		"FileOutsideOfDirectory": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
-			f.start(t, f.backupTask())
+			f.runOnHost(t, "backup", "run-1", backupDAG, filepath.Join(f.dags, "etl", "backup.yaml"))
 			definition := "labels: [workspace=plant]\n" + load
 			task := calledBy("backup", "load", definition)
 			task.SourceFile = filepath.Join(t.TempDir(), "load.yaml")
@@ -283,10 +308,11 @@ func TestIdentityWorkspace(t *testing.T) {
 			return task
 		}, refusal: "workspace=plant"},
 		"LabelOfBaseConfig": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
-			f.start(t, f.backupTask())
+			f.runOnHost(t, "backup", "run-1", backupDAG, filepath.Join(f.dags, "etl", "backup.yaml"))
+			f.writeDAG(t, "etl/load.yaml", child)
 			task := calledBy("backup", "child", child)
-			task.SourceFile, task.BaseConfig = f.writeDAG(t, "etl/load.yaml", child), "labels: [workspace=plant]\n"
-			return task
+			task.BaseConfig = "labels: [workspace=plant]\n"
+			return callFrom(task, "run-1", callOf("etl/load", child))
 		}, refusal: "workspace=plant"},
 		"LabelOfStart": {task: func(_ *testing.T, f *identityFixture) *coordinatorv1.Task {
 			task := f.backupTask()
@@ -298,9 +324,7 @@ func TestIdentityWorkspace(t *testing.T) {
 			task := f.backupTask()
 			task.Target, task.Definition, task.SourceFile = "daily", daily, f.writeDAG(t, "etl/daily.yaml", daily)
 			f.start(t, task)
-			file, err := spec.LoadYAML(f.ctx, []byte(daily))
-			require.NoError(t, err)
-			return calledBy("daily", "child", string(file.LocalDAGs["child"].YamlData))
+			return calledBy("daily", "child", definitionIn(t, daily, "child"))
 		}, want: ":namespace:ops:dag:etl/daily"},
 		"PartOfFile": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
 			task := f.backupTask()
@@ -311,7 +335,11 @@ func TestIdentityWorkspace(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newIdentityFixture(t)
-			resp, err := f.start(t, test.task(t, f)).mint(restoreRequest())
+			err := f.dispatch(t, f.ctx, test.task(t, f))
+			var resp *coordinatorv1.MintIdentityTokenResponse
+			if err == nil {
+				resp, err = f.claim(t).mint(restoreRequest())
+			}
 			if test.want == "" {
 				assert.Equal(t, codes.FailedPrecondition, status.Code(err))
 				assert.ErrorContains(t, err, test.refusal)
@@ -321,6 +349,21 @@ func TestIdentityWorkspace(t *testing.T) {
 			assert.Equal(t, "server:"+identityServerID+test.want, resp.GetSubject())
 		})
 	}
+}
+
+// runOnHost records a run that a process of the server's host runs.
+func (f *identityFixture) runOnHost(t *testing.T, name, runID, definition, sourceFile string) {
+	t.Helper()
+	dag, err := spec.LoadYAML(f.ctx, []byte(definition), spec.WithName(name))
+	require.NoError(t, err)
+	dag.SourceFile = sourceFile
+	attempt, err := f.runs.CreateAttempt(f.ctx, dag, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(f.ctx))
+	require.NoError(t, attempt.Write(f.ctx, ir.DAGRunStatus{
+		Name: name, DAGRunID: runID, AttemptID: attempt.ID(), WorkerID: "local", Status: ir.Running,
+	}))
+	require.NoError(t, attempt.Close(f.ctx))
 }
 
 // sameStores is a namespace source whose every namespace has the same stores.
@@ -352,7 +395,7 @@ func TestIdentityUntracedRun(t *testing.T) {
 		"ChildRun": {func(*identityFixture) *coordinatorv1.Task {
 			task := restoreTask()
 			task.Target, task.Definition, task.DagRunId = "middle", middleYAML, "run-2"
-			return task
+			return callFrom(task, "run-1", callOf("middle", middleYAML))
 		}, `the DAG "nightly" does not spell out the name "middle"`},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -363,7 +406,7 @@ func TestIdentityUntracedRun(t *testing.T) {
 			require.NoError(t, f.dispatch(t, f.worker, task))
 			run := f.claim(t)
 
-			inProcess := called(restoreRequest(), "restore", []byte(restoreYAML))
+			inProcess := called(restoreRequest(), callOf("restore", restoreYAML))
 			inProcess.DagRunId, inProcess.DagName = "child-1", "restore"
 			_, err := run.mint(inProcess)
 			assert.Equal(t, codes.PermissionDenied, status.Code(err))
@@ -371,7 +414,7 @@ func TestIdentityUntracedRun(t *testing.T) {
 			assert.ErrorContains(t, err, test.want)
 
 			child := restoreTask()
-			child.ParentDagRunName, child.ParentDagRunId = task.Target, task.DagRunId
+			child.ParentDagRunName, child.ParentDagRunId, child.CalledFrom = task.Target, task.DagRunId, task.DagRunId
 			if task.RootDagRunId == "" {
 				child.RootDagRunName, child.RootDagRunId = task.Target, task.DagRunId
 			}
@@ -416,6 +459,7 @@ func TestIdentityGrandchild(t *testing.T) {
 		middle := restoreTask()
 		middle.DagRunId, middle.Target, middle.Definition = "middle-1", "middle", middleYAML
 		middle.RootDagRunName, middle.ParentDagRunName = "outer", "outer"
+		callFrom(middle, "run-1", callOf("middle", middleYAML))
 		require.NoError(t, f.dispatch(t, f.worker, middle))
 		return f, reads
 	}
@@ -431,7 +475,7 @@ func TestIdentityGrandchild(t *testing.T) {
 			Name: "restore", DAGRunID: "child-1", AttemptID: "child-attempt", Root: root, Parent: ir.DAGRunRef{Name: "middle", ID: "middle-1"},
 			ClaimKey: run.task.AttemptKey, WorkerID: identityWorker, Status: ir.Running, Nodes: []*ir.Node{node("download", ir.NodeRunning, 0)},
 		})
-		request := called(restoreRequest(), "restore", []byte(restoreYAML))
+		request := called(restoreRequest(), callOf("restore", restoreYAML))
 		request.DagRunId, request.DagName = "child-1", "restore"
 		resp, err := run.mint(request)
 		require.NoError(t, err)
@@ -444,6 +488,7 @@ func TestIdentityGrandchild(t *testing.T) {
 		f.claim(t)
 		child := restoreTask()
 		child.RootDagRunName, child.ParentDagRunName, child.ParentDagRunId = "outer", "middle", "middle-1"
+		child.CalledFrom = "middle-1"
 		require.NoError(t, f.dispatch(t, f.worker, child))
 		resp, err := f.claim(t).mint(restoreRequest())
 		require.NoError(t, err)
@@ -451,58 +496,134 @@ func TestIdentityGrandchild(t *testing.T) {
 	})
 }
 
-// The name that a step gives and the definition find the file of a child run
-// together. Neither the DAG's own name nor another call of the parent does.
+// Each call finds a DAG from the one before it alone, by the name that its step
+// spells out. The same DAG in another file does not count.
 func TestIdentityCall(t *testing.T) {
 	t.Parallel()
 	const (
 		first  = "identity: {oidc: my-api}\nsteps:\n  - id: download\n    run: ls\n"
 		second = "identity: {oidc: my-api}\nsteps:\n  - id: download\n    run: pwd\n"
-		part   = "steps:\n  - action: dag.run\n    with: {dag: child}\n---\nname: child\n" + first
+		child  = "---\nname: child\n" + first
+		other  = "---\nname: other\nsteps:\n  - run: ls\n"
+		// computed gives the name of child by an expression.
+		computed = "params: [TARGET=none]\nsteps:\n  - action: dag.run\n    with: {dag: \"${TARGET}\"}\n"
+		// A step with nodes gets no identity, but its child runs read the secrets.
+		onNodes = "identity:\n  vault: {address: \"https://vault.example.com\", role: etl, audience: vault}\n" +
+			"secrets:\n  - {name: PW, provider: vault, key: kv/pw}\nsteps:\n  - {id: download, run: ls, nodes: web}\n"
 	)
-	calls := func(names ...string) string {
-		definition := "name: outer\nsteps:\n"
+	calling := func(names ...string) string {
+		definition := "steps:\n"
 		for _, name := range names {
 			definition += "  - action: dag.run\n    with: {dag: " + name + "}\n"
 		}
 		return definition
 	}
+	childText := definitionIn(t, calling("child")+child, "child")
+	middleFile := calling("middle") + "---\nname: middle\n" + calling("child") + child
+	nodesFile := calling("child") + "---\nname: child\n" + onNodes + other
+	tooMany := make([]ir.DAGCall, maxCalls+1)
+	for i := range tooMany {
+		tooMany[i] = callOf("again", calling("again"))
+	}
 	for name, test := range map[string]struct {
 		files map[string]string
 		outer string
-		// call and definition are what the worker runs as the DAG dagName.
-		call, dagName string
-		definition    []byte
+		calls []ir.DAGCall
+		// definition is that of the run, which dagName names.
+		dagName, definition string
 		// want is the file in the subject, or refusal a part of the error.
 		want, refusal string
 	}{
 		"SameStem": {
-			files: map[string]string{"team-a/deploy.yaml": first, "team-b/deploy.yaml": second}, outer: calls("team-a/deploy", "team-b/deploy"),
-			call: "team-b/deploy", dagName: "deploy", definition: []byte(second), want: "team-b/deploy",
+			files: map[string]string{"team-a/deploy.yaml": first, "team-b/deploy.yaml": second}, outer: calling("team-a/deploy", "team-b/deploy"),
+			calls: []ir.DAGCall{callOf("team-b/deploy", second)}, dagName: "deploy", definition: second, want: "team-b/deploy",
 		},
 		"SameStemAndText": {
-			files: map[string]string{"team-a/deploy.yaml": first, "team-b/deploy.yaml": first}, outer: calls("team-a/deploy", "team-b/deploy"),
-			call: "team-b/deploy", dagName: "deploy", definition: []byte(first), want: "team-b/deploy",
+			files: map[string]string{"team-a/deploy.yaml": first, "team-b/deploy.yaml": first}, outer: calling("team-a/deploy", "team-b/deploy"),
+			calls: []ir.DAGCall{callOf("team-b/deploy", first)}, dagName: "deploy", definition: first, want: "team-b/deploy",
 		},
 		"NameOfAnotherFile": {
-			files: map[string]string{"prod.yaml": "name: deploy\n" + first, "deploy.yaml": second}, outer: calls("prod", "deploy"),
-			call: "deploy", dagName: "deploy", definition: []byte(second), want: "deploy",
+			files: map[string]string{"prod.yaml": "name: deploy\n" + first, "deploy.yaml": second}, outer: calling("prod", "deploy"),
+			calls: []ir.DAGCall{callOf("deploy", second)}, dagName: "deploy", definition: second, want: "deploy",
 		},
 		"NameDiffersFromFile": {
-			files: map[string]string{"report.yaml": "name: nightly-report\n" + first}, outer: calls("report"),
-			call: "report", dagName: "report", definition: []byte("name: nightly-report\n" + first), want: "report",
+			files: map[string]string{"report.yaml": "name: nightly-report\n" + first}, outer: calling("report"),
+			calls: []ir.DAGCall{callOf("report", "name: nightly-report\n"+first)}, dagName: "report", definition: "name: nightly-report\n" + first, want: "report",
 		},
-		"SeveralFiles": {
-			files: map[string]string{"a.yaml": part, "b.yaml": part}, outer: calls("a", "b"),
-			call: "child", dagName: "child", definition: definitionIn(t, part, "child"), refusal: "more than one DAG file fits the call",
+		"SameTextInTwoFiles": {
+			files: map[string]string{"a.yaml": calling("child") + child, "b.yaml": calling("child") + child}, outer: calling("a", "b"),
+			calls:   []ir.DAGCall{callOf("b", calling("child")+child), callOf("child", childText)},
+			dagName: "child", definition: childText, want: "b",
+		},
+		"ComputedBelowSpelled": {
+			files: map[string]string{"b.yaml": computed + child}, outer: calling("child", "b") + child,
+			calls:   []ir.DAGCall{callOf("b", computed+child), callOf("child", childText)},
+			dagName: "child", definition: childText, refusal: `the DAG "b" does not spell out the name "child"`,
+		},
+		"ComputedBelowUncalled": {
+			files: map[string]string{"b.yaml": computed + child}, outer: calling("b") + child,
+			calls:   []ir.DAGCall{callOf("b", computed+child), callOf("child", childText)},
+			dagName: "child", definition: childText, refusal: `the DAG "b" does not spell out the name "child"`,
+		},
+		"DAGOfCallersCaller": {
+			files: map[string]string{"b.yaml": calling("child")}, outer: calling("child", "b") + child,
+			calls:   []ir.DAGCall{callOf("b", calling("child")), callOf("child", childText)},
+			dagName: "child", definition: childText, refusal: `the coordinator finds no DAG "child"`,
+		},
+		"Itself": {
+			files: map[string]string{"b.yaml": middleFile}, outer: calling("b"),
+			calls: []ir.DAGCall{
+				callOf("b", middleFile), callOf("middle", definitionIn(t, middleFile, "middle")), callOf("child", childText), callOf("child", childText),
+			},
+			dagName: "child", definition: childText, refusal: `the DAG "child" does not spell out the name "child"`,
+		},
+		"ThreeLevels": {
+			files: map[string]string{"b.yaml": middleFile}, outer: calling("child", "b") + child,
+			calls: []ir.DAGCall{
+				callOf("b", middleFile), callOf("middle", definitionIn(t, middleFile, "middle")), callOf("child", childText),
+			},
+			dagName: "child", definition: childText, want: "b",
+		},
+		"Nodes": {
+			files: map[string]string{"a.yaml": onNodes, "b.yaml": onNodes}, outer: calling("a", "b"),
+			calls:   []ir.DAGCall{callOf("b", onNodes), {NodeStep: "download"}},
+			dagName: "b", definition: onNodes, want: "b",
+		},
+		// The caller runs from a copy that goes on with the other DAGs.
+		"NodesOfDAGInFile": {
+			files: map[string]string{"b.yaml": nodesFile}, outer: calling("b"),
+			calls: []ir.DAGCall{
+				callOf("b", nodesFile), callOf("child", definitionIn(t, nodesFile, "child")), {NodeStep: "download"},
+			},
+			dagName: "child", definition: definitionIn(t, nodesFile, "child") + other, want: "b",
+		},
+		"NodesOfUncalled": {
+			files: map[string]string{"b.yaml": computed + "---\nname: child\n" + onNodes}, outer: calling("child", "b") + "---\nname: child\n" + onNodes,
+			calls: []ir.DAGCall{
+				callOf("b", computed+"---\nname: child\n"+onNodes), callOf("child", definitionIn(t, nodesFile, "child")), {NodeStep: "download"},
+			},
+			dagName: "child", definition: definitionIn(t, nodesFile, "child"), refusal: `the DAG "b" does not spell out the name "child"`,
+		},
+		"TooManyCalls": {
+			files: map[string]string{"again.yaml": calling("again")}, outer: calling("again"),
+			calls: tooMany, dagName: "again", definition: calling("again") + child, refusal: "more than 100 calls lead to it",
 		},
 	} {
-		start := func(t *testing.T) *identityFixture {
+		start := func(t *testing.T) *identityAttempt {
 			f := newIdentityFixture(t)
 			for path, definition := range test.files {
 				f.writeDAG(t, path, definition)
 			}
-			return f
+			outer := f.nightlyTask()
+			outer.Target, outer.Definition, outer.SourceFile = "outer", test.outer, f.writeDAG(t, "outer.yaml", test.outer)
+			return f.start(t, outer)
+		}
+		last := test.calls[len(test.calls)-1]
+		request := func() *coordinatorv1.MintIdentityTokenRequest {
+			if last.NodeStep != "" {
+				return &coordinatorv1.MintIdentityTokenRequest{Provider: "vault"}
+			}
+			return restoreRequest()
 		}
 		root := ir.DAGRunRef{Name: "outer", ID: "run-1"}
 		check := func(t *testing.T, resp *coordinatorv1.MintIdentityTokenResponse, err error) {
@@ -516,36 +637,93 @@ func TestIdentityCall(t *testing.T) {
 		}
 		t.Run(name+"/InProcess", func(t *testing.T) {
 			t.Parallel()
-			f := start(t)
-			outer := f.nightlyTask()
-			outer.Target, outer.Definition, outer.SourceFile = "outer", test.outer, f.writeDAG(t, "outer.yaml", test.outer)
-			run := f.start(t, outer)
+			run := start(t)
 			run.reportRun(t, ir.DAGRunStatus{
 				Name: test.dagName, DAGRunID: "child-1", AttemptID: "child-attempt", Root: root, Parent: root,
 				ClaimKey: run.task.AttemptKey, WorkerID: identityWorker, Status: ir.Running, Nodes: []*ir.Node{node("download", ir.NodeRunning, 0)},
 			})
-			request := called(restoreRequest(), test.call, test.definition)
-			request.DagRunId, request.DagName = "child-1", test.dagName
-			resp, err := run.mint(request)
+			inProcess := called(request(), test.calls...)
+			inProcess.DagRunId, inProcess.DagName = "child-1", test.dagName
+			resp, err := run.mint(inProcess)
 			check(t, resp, err)
 		})
 		// The parent runs in the process of the attempt, so the records hold no
 		// definition of it.
 		t.Run(name+"/Dispatched", func(t *testing.T) {
 			t.Parallel()
-			f := start(t)
-			outer := f.nightlyTask()
-			outer.Target, outer.Definition, outer.SourceFile = "outer", test.outer, f.writeDAG(t, "outer.yaml", test.outer)
-			f.start(t, outer)
-			child := restoreTask()
-			child.Target, child.CallName, child.Definition = test.dagName, test.call, string(test.definition)
-			child.RootDagRunName, child.ParentDagRunName, child.ParentDagRunId = "outer", "middle", "middle-1"
-			if err := f.dispatch(t, f.worker, child); err != nil {
+			f := start(t).identityFixture
+			task := restoreTask()
+			task.Target, task.Definition, task.NodeStep = test.dagName, test.definition, last.NodeStep
+			task.RootDagRunName, task.ParentDagRunName, task.ParentDagRunId = "outer", "middle", "middle-1"
+			callFrom(task, "run-1", test.calls...)
+			if err := f.dispatch(t, f.worker, task); err != nil {
 				check(t, nil, err)
 				return
 			}
-			resp, err := f.claim(t).mint(restoreRequest())
+			resp, err := f.claim(t).mint(request())
 			check(t, resp, err)
+		})
+	}
+}
+
+// One request reads each lease at most once, whatever the runs that the worker
+// dispatched before say about their callers.
+func TestIdentityLeaseReads(t *testing.T) {
+	t.Parallel()
+	const runs = 8
+	for name, caller := range map[string]func(i int) string{
+		"UnknownCaller": func(int) string { return "child-99" },
+		"Circle":        func(i int) string { return fmt.Sprintf("child-%d", (i+1)%runs) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newIdentityFixture(t).withCertificate(t)
+			f.writeDAG(t, "again.yaml", againYAML)
+			f.start(t, f.nightlyTask())
+			var last *identityAttempt
+			for i := range runs {
+				task := restoreTask()
+				task.DagRunId, task.Target, task.Definition = fmt.Sprintf("child-%d", i), "again", againYAML
+				task.ParentDagRunName, task.ParentDagRunId = "again", caller(i)
+				require.NoError(t, f.dispatch(t, f.worker, callFrom(task, caller(i), callOf("again", againYAML))))
+				last = f.claim(t)
+			}
+			reads := &leaseReads{DAGRunLeaseStore: f.h.dagRunLeaseStore}
+			f.h.dagRunLeaseStore = reads
+			_, err := last.mint(restoreRequest())
+			assert.Equal(t, codes.PermissionDenied, status.Code(err))
+			assert.LessOrEqual(t, reads.count.Load(), int64(runs+2))
+		})
+	}
+}
+
+// againYAML names no identity, and calls itself.
+const againYAML = "name: again\nsteps:\n  - action: dag.run\n    with: {dag: again}\n"
+
+// runLookups counts the lookups of root runs in a run store.
+type runLookups struct {
+	persis.DAGRunStore
+	count atomic.Int64
+}
+
+func (s *runLookups) FindAttempt(ctx context.Context, ref ir.DAGRunRef) (dagrun.Attempt, error) {
+	s.count.Add(1)
+	return s.DAGRunStore.FindAttempt(ctx, ref)
+}
+
+// The file of a run is found without another lookup of the run.
+func TestIdentityRunLookups(t *testing.T) {
+	t.Parallel()
+	for name, definition := range map[string]string{"Identity": restoreYAML, "NoIdentity": middleYAML} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newIdentityFixture(t)
+			lookups := &runLookups{DAGRunStore: filedagrun.NewStore(t.TempDir())}
+			f.h.defaults.DAGRunRepository = persis.NewDAGRunRepository(lookups, nil, persis.DAGRunRepositoryOptions{})
+			require.NoError(t, f.dispatch(t, f.ctx, &coordinatorv1.Task{
+				Operation: coordinatorv1.Operation_OPERATION_START, DagRunId: "run-1", Target: "inline", Definition: definition,
+			}))
+			assert.LessOrEqual(t, lookups.count.Load(), int64(2))
 		})
 	}
 }
@@ -628,12 +806,11 @@ func TestIdentityBackfill(t *testing.T) {
 	for name, test := range map[string]struct {
 		definition string
 		// child is the text of load, whose file is in the subject.
-		child []byte
-		file  string
+		child, file string
 	}{
 		"OwnIdentity": {"identity: {oidc: my-api}\n" + local, definitionIn(t, local, "load"), "etl/backup"},
 		"DAGOfFile":   {local, definitionIn(t, local, "load"), "etl/backup"},
-		"NoIdentity":  {call, []byte(child), "load"},
+		"NoIdentity":  {call, child, "load"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -661,7 +838,7 @@ func TestIdentityBackfill(t *testing.T) {
 					Name: "load", DAGRunID: childID, AttemptID: childID, Root: root, Parent: root, ClaimKey: run.task.AttemptKey,
 					Status: ir.Running, Nodes: []*ir.Node{node("download", ir.NodeRunning, 0)},
 				})
-				request := called(restoreRequest(), "load", test.child)
+				request := called(restoreRequest(), callOf("load", test.child))
 				request.DagRunId, request.DagName = childID, "load"
 				check(run.mint(request))
 			}
@@ -671,7 +848,8 @@ func TestIdentityBackfill(t *testing.T) {
 			inProcess(run, "child-1")
 
 			dispatched := restoreTask()
-			dispatched.DagRunId, dispatched.Target, dispatched.Definition = "child-2", "load", string(test.child)
+			dispatched.DagRunId, dispatched.Target, dispatched.Definition = "child-2", "load", test.child
+			callFrom(dispatched, "run-1", callOf("load", test.child))
 			dispatched.RootDagRunName, dispatched.ParentDagRunName = "backup", "backup"
 			dispatched.SourceFile = f.writeDAG(t, "other/load.yaml", dispatched.Definition)
 			check(f.start(t, dispatched).mint(restoreRequest()))

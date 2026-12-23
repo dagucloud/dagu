@@ -440,6 +440,7 @@ func (r *Runner) taskOptions(
 	options := []executor.TaskOption{
 		executor.WithRootDagRun(req.RootDAGRun),
 		executor.WithParentDagRun(req.ParentDAGRun),
+		executor.WithCallPath(req.CallPath),
 		executor.WithWorkerSelector(cloneMap(req.WorkerSelector)),
 		executor.WithSkills(childSkills(req)),
 	}
@@ -453,9 +454,6 @@ func (r *Runner) taskOptions(
 	// with nodes of its own child runs.
 	if len(req.TargetNodes) > 0 {
 		options = append(options, executor.WithTargetNodes(req.TargetNodes))
-	}
-	if req.CallName != "" {
-		options = append(options, executor.WithCallName(req.CallName))
 	}
 	if req.ParallelItem != "" {
 		options = append(options, executor.WithParallelItem(req.ParallelItem))

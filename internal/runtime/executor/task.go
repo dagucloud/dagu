@@ -116,10 +116,10 @@ func WithBoundNode(node, nodeStep string) TaskOption {
 	}
 }
 
-// WithCallName sets the name that the calling step gives for the DAG.
-func WithCallName(name string) TaskOption {
+// WithCallPath sets how the run comes about, for a child run.
+func WithCallPath(path ir.CallPath) TaskOption {
 	return func(task *dispatch.DispatchTask) {
-		task.CallName = name
+		task.CallPath = path
 	}
 }
 

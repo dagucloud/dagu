@@ -87,10 +87,8 @@ type SubWorkflowRequest struct {
 	// for a command step with nodes. DAG then holds the parent's definition,
 	// which the runner narrows to that step (ir.DAG.NodeStepChild).
 	NodeStep string
-	// CallName is the name that the calling step gives for DAG, once its
-	// expressions are evaluated. It is empty when no name found DAG, as for a
-	// command step with nodes or an action.
-	CallName string
+	// CallPath is how the child run comes about.
+	CallPath ir.CallPath
 	// TargetNodes is the parent's node list, which narrows the child's steps
 	// with nodes too (RFC 013 §Narrowing a run).
 	TargetNodes []string

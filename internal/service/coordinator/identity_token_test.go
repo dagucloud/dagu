@@ -6,7 +6,6 @@ package coordinator
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"os"
@@ -253,23 +252,26 @@ func node(step string, nodeStatus ir.NodeStatus, retries int) *ir.Node {
 	return &ir.Node{Step: ir.Step{Name: step}, Status: nodeStatus, RetryCount: retries}
 }
 
-// called makes req one for a run that a step of the attempt's process started,
-// by calling the DAG with definition name.
-func called(req *coordinatorv1.MintIdentityTokenRequest, name string, definition []byte) *coordinatorv1.MintIdentityTokenRequest {
-	sum := sha256.Sum256(definition)
-	req.CallName, req.DefinitionSha256 = name, sum[:]
+// called makes req one for the run that calls lead to in the attempt's process.
+func called(req *coordinatorv1.MintIdentityTokenRequest, calls ...ir.DAGCall) *coordinatorv1.MintIdentityTokenRequest {
+	req.Calls = convert.DAGCallsToProto(calls)
 	return req
+}
+
+// callOf is a step's call of the DAG with definition by name.
+func callOf(name, definition string) ir.DAGCall {
+	return ir.NewDAGCall(name, &ir.DAG{YamlData: []byte(definition)})
 }
 
 // definitionIn returns the definition of the DAG called name in the text of a
 // DAG file.
-func definitionIn(t *testing.T, file, name string) []byte {
+func definitionIn(t *testing.T, file, name string) string {
 	t.Helper()
 	ctx := config.WithConfig(t.Context(), &config.Config{WorkloadIdentityEnabled: true})
 	dag, err := spec.LoadYAML(ctx, []byte(file))
 	require.NoError(t, err)
 	require.Contains(t, dag.LocalDAGs, name)
-	return dag.LocalDAGs[name].YamlData
+	return string(dag.LocalDAGs[name].YamlData)
 }
 
 // mint sends req as the worker's request for the attempt.
@@ -396,7 +398,7 @@ func TestMintIdentityTokenRefused(t *testing.T) {
 			other := run.start(t, task)
 			other.report(t, ir.Running, node("upload", ir.NodeRunning, 1))
 			req.DagRunId, req.DagName = "run-2", "backup"
-			called(req, "backup", []byte(backupDAG))
+			called(req, callOf("backup", backupDAG))
 		}, `does not spell out the name "backup"`},
 		"AnotherDAG": {func(_ *testing.T, _ *identityAttempt, req *coordinatorv1.MintIdentityTokenRequest) {
 			req.DagName = "restore"
@@ -456,7 +458,7 @@ func TestMintIdentityTokenChildRun(t *testing.T) {
 	request := func() *coordinatorv1.MintIdentityTokenRequest {
 		return called(&coordinatorv1.MintIdentityTokenRequest{
 			Provider: "oidc", StepName: "download", DagName: "restore", DagRunId: "child-1",
-		}, "restore", definitionIn(t, backupDAG, "restore"))
+		}, callOf("restore", definitionIn(t, backupDAG, "restore")))
 	}
 
 	_, err := run.mint(request())
@@ -481,13 +483,13 @@ func TestMintIdentityTokenChildRun(t *testing.T) {
 	assert.Equal(t, "run-1", claims["root_run_id"])
 
 	// No step of the DAG calls the DAG itself, so its child run gets no token.
-	other := called(request(), "backup", []byte(backupDAG))
+	other := called(request(), callOf("backup", backupDAG))
 	other.DagName, other.Provider, other.StepName = "backup", "aws", "upload"
 	_, err = run.mint(other)
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
 	assert.ErrorContains(t, err, `the DAG "backup" does not spell out the name "backup" of the child DAG`)
 
-	_, err = run.mint(called(request(), "restore", []byte(restoreYAML)))
+	_, err = run.mint(called(request(), callOf("restore", restoreYAML)))
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
 	assert.ErrorContains(t, err, "its definition is not the one that the coordinator holds")
 
@@ -511,14 +513,14 @@ func TestMintIdentityTokenChildOfAnotherWorker(t *testing.T) {
 	f := newIdentityFixture(t)
 	run := f.start(t, f.backupTask())
 	run.report(t, ir.Running, node("child", ir.NodeRunning, 0))
-	_, restore, _ := strings.Cut(backupDAG, "---\n")
-	child := f.start(t, &coordinatorv1.Task{
+	restore := definitionIn(t, backupDAG, "restore")
+	child := f.start(t, callFrom(&coordinatorv1.Task{
 		Operation: coordinatorv1.Operation_OPERATION_START, DagRunId: "child-1", Target: "restore", Definition: restore,
 		RootDagRunName: "backup", RootDagRunId: "run-1", ParentDagRunName: "backup", ParentDagRunId: "run-1",
-	})
+	}, "run-1", callOf("restore", restore)))
 	request := called(&coordinatorv1.MintIdentityTokenRequest{
 		Provider: "oidc", StepName: "download", DagName: "restore", DagRunId: "child-1",
-	}, "restore", definitionIn(t, backupDAG, "restore"))
+	}, callOf("restore", restore))
 	_, err := child.mint(request)
 	require.NoError(t, err)
 	_, err = run.mint(request)
@@ -533,10 +535,10 @@ func TestIdentityDAGFile(t *testing.T) {
 	t.Parallel()
 	const child = "steps:\n  - id: load\n    identity: {oidc: my-api}\n    run: ls\n"
 	backupChild := func(target, definition string) *coordinatorv1.Task {
-		return &coordinatorv1.Task{
+		return callFrom(&coordinatorv1.Task{
 			Operation: coordinatorv1.Operation_OPERATION_START, DagRunId: "child-1", Target: target, Definition: definition,
 			RootDagRunName: "backup", RootDagRunId: "run-1", ParentDagRunName: "backup", ParentDagRunId: "run-1",
-		}
+		}, "run-1", callOf(target, definition))
 	}
 	for name, test := range map[string]struct {
 		task func(t *testing.T, f *identityFixture) *coordinatorv1.Task
@@ -568,12 +570,12 @@ func TestIdentityDAGFile(t *testing.T) {
 		}, "dag:etl/backup"},
 		"ChildFromCoordinator": {func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
 			f.writeDAG(t, "load.yaml", child)
-			f.start(t, f.backupTask())
+			f.runOnHost(t, "backup", "run-1", backupDAG, filepath.Join(f.dags, "etl", "backup.yaml"))
 			return backupChild("load", child)
 		}, "dag:load"},
-		"ChildDefinedByWorker": {func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
+		"ChildOfAnotherDefinition": {func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
 			f.writeDAG(t, "load.yaml", child)
-			f.start(t, f.backupTask())
+			f.runOnHost(t, "backup", "run-1", backupDAG, filepath.Join(f.dags, "etl", "backup.yaml"))
 			task := backupChild("load", child+"    env: [A: b]\nlabels: [workspace=ops]\n")
 			task.SourceFile = filepath.Join(f.dags, "load.yaml")
 			return task
@@ -603,7 +605,7 @@ func TestIdentityDAGFile(t *testing.T) {
 // claim root_dag names its file only while that holds the DAG.
 func TestIdentityRootDAG(t *testing.T) {
 	t.Parallel()
-	const parent = "steps:\n  - id: call\n    action: dag.run\n    with: {dag: backup}\n"
+	const parent = "steps:\n  - id: call\n    action: dag.run\n    with: {dag: etl/backup}\n"
 	for want, held := range map[string]string{
 		"dag:nightly": parent, "inline:nightly": "steps:\n  - run: ls\n",
 	} {
@@ -615,6 +617,7 @@ func TestIdentityRootDAG(t *testing.T) {
 		require.Equal(t, "root-1", root.task.DagRunId)
 		task := f.backupTask()
 		task.RootDagRunName, task.RootDagRunId, task.ParentDagRunName, task.ParentDagRunId = "nightly", "root-1", "nightly", "root-1"
+		callFrom(task, "root-1", callOf("etl/backup", backupDAG))
 		resp, err := f.start(t, task).mint(&coordinatorv1.MintIdentityTokenRequest{Provider: "aws", StepName: "upload"})
 		require.NoError(t, err)
 		claims := claimsOf(t, resp.GetToken())
@@ -685,7 +688,7 @@ func TestMintIdentityTokenCheck(t *testing.T) {
 		"Step": {Provider: "oidc", StepName: "vault"},
 		"Child": called(&coordinatorv1.MintIdentityTokenRequest{
 			Provider: "oidc", StepName: "download", DagName: "restore", DagRunId: "child-1",
-		}, "restore", definitionIn(t, backupDAG, "restore")),
+		}, callOf("restore", definitionIn(t, backupDAG, "restore"))),
 	} {
 		req.CheckOnly = true
 		resp, err := run.mint(req)

@@ -229,3 +229,89 @@ secrets:
 		})
 	}
 }
+
+// A run on a worker gets the subject of the file whose step called it, or no
+// token, never the subject of another file with the same local DAG.
+func TestIdentity_CallerOnWorker(t *testing.T) {
+	t.Parallel()
+	const (
+		skipped  = ", preconditions: [{condition: a, expected: b}], continue_on: {skipped: true}"
+		selector = ", worker_selector: {test: \"true\"}"
+		params   = "params: [TARGET=none]\n"
+		computed = params + "steps:\n  - {name: b, action: dag.run, with: {dag: \"${TARGET}\"}%s}\n"
+		spelled  = "steps:\n  - {name: b, action: dag.run, with: {dag: b}%s}\n"
+		root     = "worker_selector: {test: \"true\"}\nsteps:\n%s  - {name: y, action: dag.run, with: {dag: y, params: \"TARGET=b\"}}\n"
+		callsB   = "  - {name: b, action: dag.run, with: {dag: b}" + skipped + "}\n"
+	)
+	for _, test := range []struct {
+		name    string
+		root, y string
+		// want is the file in the subject of b, or empty for no token.
+		want string
+		// crlf gives y the line ends of Windows.
+		crlf bool
+	}{
+		{name: "Computed", root: fmt.Sprintf(root, callsB), y: fmt.Sprintf(computed, "")},
+		{name: "ComputedDispatched", root: fmt.Sprintf(root, ""), y: fmt.Sprintf(computed, selector)},
+		{name: "Spelled", root: fmt.Sprintf(root, callsB), y: params + fmt.Sprintf(spelled, ""), want: "y"},
+		{name: "SpelledDispatched", root: fmt.Sprintf(root, callsB), y: params + fmt.Sprintf(spelled, selector), want: "y"},
+		{
+			// The worker reads b from a copy of a copy of the file, and each
+			// copy writes a multi-line command anew.
+			name: "ThreeLevels", root: fmt.Sprintf(root, callsB), want: "y",
+			y: params + "steps:\n  - {name: a, action: dag.run, with: {dag: a}}\n---\nname: a\n" + fmt.Sprintf(spelled, ""),
+		},
+		{
+			name: "ThreeLevelsCRLF", root: fmt.Sprintf(root, callsB), want: "y", crlf: true,
+			y: params + "steps:\n  - {name: a, action: dag.run, with: {dag: a}}\n---\nname: a\n" + fmt.Sprintf(spelled, ""),
+		},
+		{
+			name: "ThreeLevelsDispatched", root: fmt.Sprintf(root, callsB), want: "y",
+			y: params + "steps:\n  - {name: a, action: dag.run, with: {dag: a}}\n---\nname: a\n" + fmt.Sprintf(spelled, selector),
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			vault := newIdentityVault(t, "pw")
+			b := fmt.Sprintf(`---
+name: b
+identity:
+  vault: {address: %q, role: b, audience: vault, ca_cert: %q}
+secrets:
+  - {name: PW, provider: vault, key: kv/data/db/password}
+steps:
+  - identity: false
+    run: |
+      echo one
+      echo two
+    env: [A: b]
+`, vault.address, vault.caCert)
+			f := newTestFixture(t, test.root+b, withLogPersistence(), withIsolatedWorker(), withConfigMutator(func(c *config.Config) {
+				c.WorkloadIdentityEnabled = true
+				c.Identity.PublicURL = "https://dagu.example.com"
+			}))
+			y := test.y + b
+			if test.crlf {
+				y = strings.ReplaceAll(y, "\n", "\r\n")
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(f.coord.Config.Paths.DAGsDir, "y.yaml"), []byte(y), 0o600))
+
+			_, err := f.dispatchDirect(executor.WithSourceFile(f.dagWrapper.SourceFile))
+			require.NoError(t, err)
+			status := f.waitForStatusIn([]ir.Status{ir.Succeeded, ir.Failed}, executionStatusTimeout())
+			vault.mu.Lock()
+			defer vault.mu.Unlock()
+			if test.want == "" {
+				assert.Equal(t, ir.Failed, status.Status)
+				assert.Empty(t, vault.tokens)
+				return
+			}
+			require.Equal(t, ir.Succeeded, status.Status, status.Error)
+			require.Len(t, vault.tokens, 1)
+			claims := jwt.MapClaims{}
+			_, _, err = jwt.NewParser().ParseUnverified(vault.tokens[0], claims)
+			require.NoError(t, err)
+			assert.Equal(t, test.want, claims["dag"])
+		})
+	}
+}
