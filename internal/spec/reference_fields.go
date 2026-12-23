@@ -92,6 +92,7 @@ func (w *referenceFieldWalker) walkDAG(dag *ir.DAG) {
 	w.add(root.withPathValue("queue", dag.Queue).withField(cmnvalue.WorkflowField("queue")))
 	w.walkConditions("preconditions", dag.Preconditions, root)
 	w.walkContainer("container", dag.Container, root)
+	w.walkSandbox(sandboxKey, dag.Sandbox, root)
 	w.walkSSH("ssh", dag.SSH, root)
 
 	for i := range dag.Steps {
@@ -170,6 +171,7 @@ func (w *referenceFieldWalker) walkStep(path string, step ir.Step) {
 	}
 	w.walkStructuredOutput(path+".output", step.StructuredOutput, base)
 	w.walkContainer(path+".container", step.Container, base)
+	w.walkSandbox(path+"."+sandboxKey, step.Sandbox, base)
 	w.walkLLM(path+".llm", step.LLM, base)
 	w.walkMessages(path+".messages", step.Messages, base)
 	w.walkAgentRun(path, step.AgentRun, base)
@@ -474,6 +476,15 @@ func (w *referenceFieldWalker) walkContainer(path string, container *ir.Containe
 		fieldPath := fmt.Sprintf("%s.shell[%d]", path, i)
 		w.add(base.withPathValue(fieldPath, value).withField(cmnvalue.ShellCommandField(fieldPath, cmnvalue.CommandContext{Target: cmnvalue.CommandTargetDocker, ShellConfigured: true})))
 	}
+}
+
+// walkSandbox emits the keys of a sandbox that can hold references.
+func (w *referenceFieldWalker) walkSandbox(path string, sandbox *ir.Sandbox, base ReferenceField) {
+	if sandbox == nil {
+		return
+	}
+	w.add(base.withPathValue(path+".image", sandbox.Image).withField(cmnvalue.WorkflowField(path + ".image")))
+	w.add(base.withPathValue(path+".name", sandbox.Name).withField(cmnvalue.WorkflowField(path + ".name")))
 }
 
 // walkSSH emits the DAG-level SSH fields that resolve with the steps[].with

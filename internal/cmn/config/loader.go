@@ -618,6 +618,7 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 	cfg.NamespacesEnabled = l.v.GetBool(namespacesSwitchKey)
 	cfg.ConnectionsEnabled = l.v.GetBool(connectionsSwitchKey)
 	cfg.WorkloadIdentityEnabled = l.v.GetBool(workloadIdentitySwitchKey)
+	cfg.SandboxEnabled = l.v.GetBool(sandboxSwitchKey)
 	if def.License != nil {
 		cfg.Identity.CloudURL = strings.TrimSpace(def.License.CloudURL)
 		cfg.Identity.LicenseKey = def.License.Key

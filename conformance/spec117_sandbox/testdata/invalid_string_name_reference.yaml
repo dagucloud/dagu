@@ -1,0 +1,6 @@
+params:
+  - env: ci
+steps:
+  - id: a
+    sandbox: "dev-${params.env}"
+    run: ls

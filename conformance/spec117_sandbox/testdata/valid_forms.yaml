@@ -1,0 +1,42 @@
+params:
+  - image: node:22
+  - env: ci
+env:
+  - TOOLS: python:3.13
+working_dir: /srv/shop
+actions:
+  check:
+    input_schema: { type: object }
+    template: { run: npm run check, sandbox: dev }
+steps:
+  - id: fix
+    sandbox: { name: dev, image: "${params.image}" }
+    action: harness.run
+    with:
+      provider: codex
+      prompt: Fix the failing tests.
+  - id: test
+    sandbox: dev
+    run: npm test
+  - id: again
+    sandbox: { name: dev, image: "${params.image}", cpus: 2 }
+    run: npm test
+  - id: build
+    sandbox:
+      image: python:3.13
+      exclude: [target, packages/web/node_modules]
+      network: [pypi.org, "*.pythonhosted.org", "10.1.2.3:8080"]
+      cpus: 4
+      memory: 512MiB
+      disk: 2GiB
+    run: python build.py
+  - id: lint
+    sandbox: { name: "lint-${params.env}", image: node:22 }
+    run: npm run lint
+  - id: offline
+    sandbox: { image: "${TOOLS}", network: [] }
+    run: python check.py
+  - id: push
+    run: git push
+  - id: check
+    action: check

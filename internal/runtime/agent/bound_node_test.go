@@ -16,6 +16,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
@@ -67,10 +68,10 @@ func startNode(t *testing.T, name string, labels ...string) (inventory.ResolvedN
 }
 
 // runBound runs yaml bound to node web01 of nodes.
-func runBound(t *testing.T, nodes nodeInventory, yaml string, resolver *countingSecretResolver) (*test.Agent, *test.DAG) {
+func runBound(t *testing.T, nodes nodeInventory, yaml string, resolver *countingSecretResolver, opts ...test.HelperOption) (*test.Agent, *test.DAG) {
 	t.Helper()
 
-	th := test.Setup(t)
+	th := test.Setup(t, opts...)
 	dag := th.DAG(t, yaml)
 	return dag.Agent(test.WithAgentOptions(agent.Options{
 		BoundNode:               "web01",
@@ -258,6 +259,38 @@ func TestAgent_BoundRunFailsBeforeAnyStep(t *testing.T) {
 			require.Zero(t, server.AuthAttempts(), "no credential reaches the node")
 		})
 	}
+}
+
+// The commands of a bound run run on its node, outside the sandbox of the
+// DAG. A command step with a sandbox of its own fails the run before any step
+// starts, so that it does not run on the node instead (Spec 117).
+func TestAgent_BoundRunSandbox(t *testing.T) {
+	t.Parallel()
+
+	sandboxes := test.WithConfigMutator(func(cfg *config.Config) { cfg.SandboxEnabled = true })
+	t.Run("OfDAG", func(t *testing.T) {
+		t.Parallel()
+
+		node, server := startNode(t, "web01")
+		resolver := newCountingSecretResolver(map[string]string{passwordRef: nodePassword})
+		dagAgent, _ := runBound(t, nodeInventory{node},
+			"sandbox: { image: 'node:22' }\nsteps:\n  - id: restart\n    run: echo restarted\n", resolver, sandboxes)
+		dagAgent.RunSuccess(t)
+		require.Len(t, server.Commands(), 1)
+	})
+	t.Run("OfStep", func(t *testing.T) {
+		t.Parallel()
+
+		node, server := startNode(t, "web01")
+		resolver := newCountingSecretResolver(map[string]string{passwordRef: nodePassword})
+		dagAgent, _ := runBound(t, nodeInventory{node},
+			"steps:\n  - id: drain\n    action: noop\n  - id: restart\n    sandbox: { image: 'node:22' }\n    run: echo restarted\n", resolver, sandboxes)
+		dagAgent.RunCheckErr(t, `step "restart" cannot run in a sandbox: the run is bound to node "web01", where its command runs`)
+		for _, n := range dagAgent.Status(context.Background()).Nodes {
+			require.Equal(t, ir.NodeNotStarted, n.Status, "step %q ran", n.Step.Name)
+		}
+		require.Zero(t, server.AuthAttempts(), "no credential reaches the node")
+	})
 }
 
 // A node whose host key is neither pinned nor trusted fails the step that

@@ -5,6 +5,7 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -47,8 +48,15 @@ type Stopper interface {
 // ExecutorFactory is a function type that creates an Executor based on the step configuration.
 type ExecutorFactory func(ctx context.Context, step ir.Step) (Executor, error)
 
+// ErrNoSandbox refuses a sandboxed step (Spec 117): this version of Dagu
+// cannot start a sandbox, and the step never runs on the host instead.
+var ErrNoSandbox = errors.New("this version of Dagu cannot start a sandbox")
+
 // NewExecutor creates a new Executor based on the step's executor type.
 func NewExecutor(ctx context.Context, step ir.Step) (Executor, error) {
+	if step.Sandboxed() {
+		return nil, fmt.Errorf("step %q: %w", step.Name, ErrNoSandbox)
+	}
 	executorRegistryMu.RLock()
 	factory, ok := executorRegistry[step.ExecutorConfig.Type]
 	executorRegistryMu.RUnlock()

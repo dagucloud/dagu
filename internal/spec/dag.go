@@ -213,6 +213,10 @@ type dag struct {
 	// Identity names the workload identities that the steps of the DAG get
 	// (Spec 116).
 	Identity any `yaml:"identity,omitempty"`
+	// Sandbox is the sandbox of the steps that can run in one (Spec 117).
+	Sandbox any `yaml:"sandbox,omitempty"`
+	// sandboxSet reports that the DAG has the key sandbox, null included.
+	sandboxSet bool
 	// identitySet reports that the DAG has the key identity, null included.
 	identitySet bool
 	// Tools contains DAG-level CLI tool dependencies.
@@ -1131,6 +1135,7 @@ func (s *dagBuildState) collectWarnings() {
 	s.result.BuildWarnings = append(s.result.BuildWarnings, s.datesWarnings...)
 	if !s.ctx.opts.Has(buildFlagOnlyMetadata) {
 		s.result.BuildWarnings = append(s.result.BuildWarnings, harnessWorkingDirWarnings(s.result)...)
+		s.result.BuildWarnings = append(s.result.BuildWarnings, sandboxWarnings(s.ctx, s.result)...)
 		effective := s.effectiveDAG()
 		s.result.BuildWarnings = append(s.result.BuildWarnings, repeatPolicyWarnings(effective)...)
 		s.result.BuildWarnings = append(s.result.BuildWarnings, executorConfigWarnings(effective)...)
@@ -1572,6 +1577,7 @@ func (d *dag) build(ctx buildContext) (*ir.DAG, error) {
 	state.buildActionGraph()
 	state.collectCredentialRefs()
 	state.resolveIdentities()
+	state.resolveSandboxes()
 	state.collectConnections()
 	state.collectWarnings()
 	state.validateResult()

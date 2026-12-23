@@ -2,7 +2,7 @@
 
 ## Status
 
-Not implemented.
+Partially implemented.
 
 The behavior lands in parts behind the undocumented switch
 `experimental_sandbox`, off by default. With the switch off, `sandbox` is an
@@ -10,6 +10,15 @@ unknown field of a DAG and of a step, and `dagu sandbox` answers as a command
 that does not exist. Each part updates this status and adds conformance tests
 for what the binary shows. The switch goes away when every section below is
 implemented.
+
+Implemented so far, with the switch on:
+
+- [The Field `sandbox`](#the-field-sandbox),
+  [Which Steps Run in a Sandbox](#which-steps-run-in-a-sandbox), and what
+  `dagu validate` refuses. A sandboxed step fails before its command, on every
+  host, and nothing resolves `image` and `name` yet. `dagu dry` reports each
+  one that the dry run reaches, which leaves out the handlers of failure,
+  abort, and wait.
 
 ## Scope
 
@@ -40,9 +49,14 @@ field to a step that already works.
 
 - [RFC 039: Sandboxed Steps](../rfcs/039-sandboxed-steps.md) gives the design
   and its reasons.
+- [Spec 003](003-value-resolution.md) defines value references and when they
+  resolve.
 - [Spec 012](012-step-outputs.md) defines step outputs.
 - [Spec 017](017-built-in-run-context.md) defines the built-in variables.
-- [Spec 067](067-harness.md) defines `harness.run`.
+- [Spec 067](067-harness.md) defines `harness.run` and remote ACP agents.
+- [Spec 089](089-node-targeting.md) defines nodes and runs bound to a node.
+- [Spec 093](093-model-connections.md) defines model connections and
+  `ai.require_connections`.
 - [Spec 102](102-namespaces.md) defines namespaces.
 
 ## Terms
@@ -94,21 +108,41 @@ steps:
 
 - A name has 1 to 63 characters: lowercase letters, digits, and `-`, and it
   starts with a letter or a digit.
-- `image` and `name` can use params and `env`. They must have their values before
-  the first step starts. The other keys are literal.
-- A size is a number with `MiB` or `GiB`.
-- A document can describe a name more than once only with the same keys and
-  values.
-- A document that a DAG inherits from, such as a base config, cannot have the
-  field.
+- `image` and `name` resolve their references as `container.image` does
+  (Spec 003): those of a step when the step starts, and those of the DAG
+  before the sandbox of the DAG is used. A name without a reference is checked
+  when the DAG loads, and a name with one when it resolves.
+- The string form and the other keys are literal.
+- `cpus` is a whole number from 1 to 2147483647.
+- A size is a whole number with `MiB` or `GiB`.
+- A document can describe a name more than once only with the same settings,
+  compared as written, where a key that is left out has its default.
+- A base config cannot have the field, and neither can its steps and its
+  handlers. A template of `actions` or `step_types`, also one of a base
+  config, can set it, as the step that it expands can.
 
 ### Which Steps Run in a Sandbox
 
-`sandbox` on a step is valid for a step with `run` and for `harness.run`.
+`sandbox` on a step is valid for a step with `run` and for `harness.run`, when
+the step runs on the host that runs the DAG.
 
-`sandbox` on a DAG is the default of these steps, lifecycle handlers included. It
-does not apply to other actions, which run as without it. A step's own `sandbox`
-replaces it whole.
+`sandbox` on a DAG is the default of these steps, lifecycle handlers and the
+steps of `foreach` included. A step's own `sandbox` replaces it whole. These
+steps run as without it:
+
+- other actions
+- a step with `nodes`
+- a `run` step of a DAG with `ssh`, or with `node: required`
+- a `harness.run` step whose provider and `fallback` entries are all remote
+  agents
+
+An `agent.run` step, a step with a `container`, and a `harness.run` step that
+[Agents](#agents) excludes cannot run in the sandbox of the DAG. They are errors
+unless the step sets `sandbox: false`, so that none runs on the host unnoticed.
+
+The `run` steps of a run that is bound to an SSH node run on the node, outside
+the sandbox of the DAG. A `run` step with a `sandbox` of its own fails such a run
+before its first step.
 
 These run on the host in every case: preconditions, `repeat_policy` conditions,
 command substitution, and `params[].eval`. A child DAG run does not take the
@@ -122,8 +156,8 @@ step on the host. The exit code of the step is the exit code of its command.
 - With a name, a step uses the sandbox of that name in the run's namespace on the
   host. Steps of every DAG and run of the namespace that use the name share it.
 - Without a name, it uses a sandbox of its DAG run. Steps of the run whose objects
-  are equal share it. Dagu deletes it when the run ends, also when the run fails.
-  A retry of the run starts with a new one.
+  are equal once `image` resolves share it. Dagu deletes it when the run ends,
+  also when the run fails. A retry of the run starts with a new one.
 
 Steps that share a sandbox can run at the same time. They see each other's
 processes and files.
@@ -181,8 +215,9 @@ Steps with different working directories can use one sandbox at the same time. A
 step that starts does not disturb the open files of another. Each working directory
 that a step used stays visible until the sandbox stops.
 
-`dagu validate` warns when the working directory is the home folder of the user, is
-the root folder, or holds the data directory of Dagu.
+`dagu validate` warns when the working directory of a sandboxed step is the home
+folder of the user, is the root folder, or holds the data directory of Dagu. It
+warns once for each such folder.
 
 #### Excluded Folders
 
@@ -263,8 +298,13 @@ with [`dagu sandbox shell`](#commands), and the sign-in is kept as other files a
 
 Dagu sets `IS_SANDBOX=1`, by which a CLI can learn that it may work as root.
 
-`fallback` entries run in the same sandbox. A `chat` or `conversation` step, and a
-step that uses a model connection or `mcp_servers`, cannot have a sandbox.
+`fallback` entries run in the same sandbox. These steps cannot have a sandbox:
+
+- a step whose provider or a `fallback` entry is a remote ACP agent, which runs
+  on another host
+- a step with `chat`, `ask_user`, `conversation`, or `mcp_servers`
+- a step that uses a model connection: its own, or under
+  `ai.require_connections` the one of the DAG
 
 ### Images
 
@@ -366,17 +406,20 @@ ran since the start of the sandbox shares one.
 - a string that no object in the document describes
 - two objects of one name that differ
 - `false` on a DAG
-- `sandbox` on a step whose action cannot run in one
+- a string, or a `name` without a reference, that breaks the rule of a name
+- `sandbox` on a step whose action cannot run in one, or that runs on another
+  host: with `nodes`, or a `run` step of a DAG with `ssh` or `node: required`
 - `sandbox` together with `container` on one step, or on one DAG
 - a step with `sandbox` in a DAG with `container`, and a step with `container` in a
   DAG with `sandbox`, unless the step sets `sandbox: false`
 - an entry of `exclude` that is absolute or has `..`
-- an entry of `network` that is not a host, an address, or a pattern, or has a port
-  out of range
+- an entry of `network` that is not a literal host name, wildcard, or address, or
+  has a port out of range
 - `sandbox` on `agent.run`, and on a step that [Agents](#agents) excludes
 
 These fail the step before its command runs. The error gives the reason:
 
+- a `name` that breaks the rule of a name once its references resolve
 - the host cannot run a sandbox
 - the image cannot be pulled, or has no build for this CPU architecture
 - a limit of [Configuration](#configuration) does not allow the sandbox

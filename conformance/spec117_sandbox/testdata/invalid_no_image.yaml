@@ -1,0 +1,4 @@
+steps:
+  - id: a
+    sandbox: { name: dev }
+    run: ls
