@@ -510,7 +510,8 @@ func (u *Uploader) prove(ctx context.Context, set identity.KeySet, keys identity
 			}
 		}
 		return cloudconn.IdentityIssuer{}, fmt.Errorf("%w, so clouds refuse its tokens. Restore the data directory that has the keys, "+
-			"or have an owner of the Dagu Cloud workspace allow the new key %s at %s. %s", err, current, refused.ConnectURL, sentAgain)
+			"or have an owner of the Dagu Cloud workspace allow the new key %s at %s. If that key may have leaked, as after a restore "+
+			"of an old backup, first replace it with 'dagu identity rotate --activate --now'. %s", err, current, refused.ConnectURL, sentAgain)
 	}
 	if err != nil {
 		return cloudconn.IdentityIssuer{}, err

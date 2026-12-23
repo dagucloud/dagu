@@ -652,6 +652,17 @@ func TestRestoredDataDirectory(t *testing.T) {
 			assert.Zero(t, status.AcknowledgedAt)
 			assert.Contains(t, status.Error, allowPage)
 			require.ErrorIs(t, uploader.CheckActivation(t.Context()), identity.ErrRotationRefused)
+
+			// The restored key may be the one that leaked, so the message says how
+			// to replace it, and then names the fresh key.
+			restored := s.published()[0]
+			require.Contains(t, status.Error, "allow the new key "+restored)
+			assert.Contains(t, status.Error, "'dagu identity rotate --activate --now'")
+			s.rotate(replaceAll)
+			uploader.KeysChanged()
+			synctest.Wait()
+			assert.Contains(t, uploader.Status(t.Context()).Error, "allow the new key "+s.published()[0])
+			assert.NotContains(t, uploader.Status(t.Context()).Error, restored)
 		})
 	})
 }

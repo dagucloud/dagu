@@ -649,8 +649,9 @@ has for the ID signed.
   a new data directory and the same server ID. Its keys are not published, so
   clouds that fetch them refuse its tokens. The error names the server's
   `current` key and the page of Dagu Cloud where an owner of the workspace
-  allows that key once. This is a failure and not a refusal, so the server
-  repeats the request, and each run with an identity tries again.
+  allows that key once. It also says how to replace that key first, since one
+  from an old backup may have leaked. This is a failure and not a refusal, so
+  the server repeats the request, and each run with an identity tries again.
 - **A clock that is wrong** by more than five minutes spoils the proof. Dagu
   Cloud answers 409 with the code `clock_skew`. This too is a failure and not a
   refusal, so the keys are sent once the clock is right.
