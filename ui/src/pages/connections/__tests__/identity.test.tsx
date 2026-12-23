@@ -415,6 +415,36 @@ describe('identity connection page', () => {
     expect(await result.findByText(/no provider checked it/)).toBeVisible();
   });
 
+  // The setup of a provider that holds the keys needs the first one, which a
+  // developer creates only by a test.
+  it('asks for the setup again after a test', async () => {
+    const user = userEvent.setup();
+    mocks.routes['GET /connections/{name}'] = () =>
+      identityConnection({
+        identity: { roleArn: ROLE, scope: ConnectionIdentityScope.namespace },
+      });
+    let hasKey = false;
+    mocks.routes['POST /identity/setup'] = ({ body }) =>
+      hasKey
+        ? awsSetup(body as SetupRequest)
+        : {
+            ...awsSetup(body as SetupRequest),
+            terraform: undefined,
+            cli: undefined,
+            error: 'no key',
+            errorCode: IdentitySetupErrorCode.no_key,
+          };
+    mocks.routes['POST /connections/{name}/test'] = () => {
+      hasKey = true;
+      return { services: [{ service: '', ok: false, error: 'AccessDenied' }] };
+    };
+    renderAt('/connections/warehouse?workspace=ops');
+    expect(await screen.findByText(/has no signing key yet/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Test' }));
+    expect(await screen.findByText(/^terraform for/)).toBeVisible();
+    expect(screen.queryByText(/has no signing key yet/)).toBeNull();
+  });
+
   it('says that a trust of one DAG refuses the test', async () => {
     const user = userEvent.setup();
     const note = 'A DAG has another sub.';

@@ -1,7 +1,8 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import useSWR from 'swr';
+import { useCallback } from 'react';
+import useSWR, { useSWRConfig } from 'swr';
 import type { components } from '@/api/v1/schema';
 import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useClient } from '@/hooks/api';
@@ -11,6 +12,8 @@ import { LOCAL_NODE } from '@/pages/connections/shared';
 export type IdentitySetupRequest =
   components['schemas']['IdentitySetupRequest'];
 export type IdentitySetupResponse = components['schemas']['IdentitySetup'];
+
+const SETUP_KEY = 'POST /identity/setup';
 
 /**
  * The setup that body asks for, or nothing while body is null. A changed body
@@ -29,7 +32,7 @@ export function useIdentitySetup(
   const namespace = useRequestNamespace();
   const { ts } = useI18n();
   const { data, error, mutate } = useSWR<IdentitySetupResponse, Error>(
-    body && ['POST /identity/setup', namespace, query, body],
+    body && [SETUP_KEY, namespace, query, body],
     async () => {
       const {
         data: setup,
@@ -55,4 +58,12 @@ export function useIdentitySetup(
     { shouldRetryOnError: false, onError: () => undefined }
   );
   return { setup: data, error, retry: () => void mutate() };
+}
+
+/** Asks again for each setup that a page shows, as after the first key. */
+export function useRefreshIdentitySetups(): () => void {
+  const { mutate } = useSWRConfig();
+  return useCallback(() => {
+    void mutate((key) => Array.isArray(key) && key[0] === SETUP_KEY);
+  }, [mutate]);
 }
