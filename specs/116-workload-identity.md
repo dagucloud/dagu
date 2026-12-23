@@ -693,8 +693,8 @@ Rules:
   namespace, on a server whose `write_dags` and `run_dags` permissions are on
   and whose DAGs git sync does not keep read-only. It answers 403 otherwise.
 - The audit log records each test of a connection that minted a token: the
-  connection, its provider, the host that the token goes to, the `sub`, and
-  the outcome.
+  connection, its provider, the host that the token goes to, the `sub`, the
+  `aud`, and the outcome.
 - The test sends the token to the `address` or the `authorityHost` of the
   connection, which only a manager or above sets. No request names a target
   of its own.
