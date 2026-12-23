@@ -683,6 +683,7 @@ steps:
 | Dagu Cloud unreachable from the server | Uploads retry. Minting is unaffected |
 | Dagu Cloud unreachable from the provider | The provider may refuse new tokens until it can fetch the keys |
 | Server removed from its workspace | Dagu Cloud answers `404`, and AWS and Azure refuse every new token |
+| The server's clock is wrong during a rotation | Dagu Cloud does not take the proof and goes on serving the old keys. The server says so and retries, so it publishes the new ones once the clock is right |
 | The server has none of the keys that Dagu Cloud has for it | Dagu Cloud goes on serving those, so AWS and Azure refuse every new token. The error names the page where an owner allows the new key |
 | No worker reports `identity` | The run waits or fails, saying the workers must be upgraded |
 
@@ -700,8 +701,8 @@ steps:
 - **Bytes.** A token is about 800 bytes. Node status grows by about 200
   bytes per step that uses an identity: 20 MB a day at 100,000 such steps.
   Nothing grows with stored runs or DAGs.
-- **Dagu Cloud.** No call per token. One upload at start when keys changed,
-  and one per rotation. An upload that replaces keys takes two requests.
+- **Dagu Cloud.** No call per token. One upload at start, once the server has
+  a key, and one per rotation. An upload that replaces keys takes two requests.
 - **Idle cost.** None. No ticker, watcher, or scan. No index change and no
   migration.
 

@@ -584,8 +584,8 @@ time, as a JSON Web Key Set (RFC 7517). Each key has `kty`, `use: "sig"`,
 issuer, with the discovery document `<issuer>/.well-known/openid-configuration`.
 
 - The server sends the published keys:
-  - when it starts, unless Dagu Cloud last accepted the same keys for the same
-    license
+  - once when it starts, also when Dagu Cloud accepted the same keys before: a
+    restored data directory may hold older keys than Dagu Cloud has
   - after a [rotation](#key-rotation) through the server
   - when a `retired` key leaves the published keys, or at the next start when
     the server did not run then
@@ -649,8 +649,15 @@ has for the ID signed.
   a new data directory and the same server ID. Its keys are not published, so
   clouds that fetch them refuse its tokens. The error names the server's
   `current` key and the page of Dagu Cloud where an owner of the workspace
-  allows that key once. The server repeats the request as after a failure, so
-  it needs no restart afterwards.
+  allows that key once. This is a failure and not a refusal, so the server
+  repeats the request, and each run with an identity tries again.
+- **A clock that is wrong** by more than five minutes spoils the proof. Dagu
+  Cloud answers 409 with the code `clock_skew`. This too is a failure and not a
+  refusal, so the keys are sent once the clock is right.
+- A restored data directory shares a key with Dagu Cloud unless every key was
+  replaced since the backup. So after a rotation, the server's start publishes
+  the restored keys. After a leak, it does not bring the leaked key back: the
+  server has then lost its keys.
 - A server whose data directory is not kept, but whose server ID is, loses its
   keys with every new directory.
 
