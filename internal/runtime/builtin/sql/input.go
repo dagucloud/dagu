@@ -334,12 +334,8 @@ func decodeJSONLObject(line string) (map[string]any, error) {
 	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
 		return nil, errors.New("unexpected data after the JSON object")
 	}
-	for key, val := range obj {
-		converted, err := convertJSONNumbers(val)
-		if err != nil {
-			return nil, err
-		}
-		obj[key] = converted
+	if _, err := convertJSONNumbers(obj); err != nil {
+		return nil, err
 	}
 	return obj, nil
 }
