@@ -61,6 +61,9 @@ const (
 	// CodeKeyProofRequired: Dagu Cloud has other keys for this server than the
 	// ones sent, and replaces them only with a proof signed by one of them.
 	CodeKeyProofRequired = "key_proof_required"
+	// CodeClockSkew: that proof has expired or is not valid yet, since the clock
+	// of this server is wrong.
+	CodeClockSkew = "clock_skew"
 )
 
 // ErrNotConnected means this server is not connected to Dagu Cloud.

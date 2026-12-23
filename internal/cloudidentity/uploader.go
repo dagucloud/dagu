@@ -41,6 +41,9 @@ const (
 	auditUser   = "system"
 )
 
+// sentAgain ends an error that a person resolves outside Dagu.
+const sentAgain = "The server then sends its keys again by itself, at the latest for the next run with an identity"
+
 // Config is what an Uploader works with.
 type Config struct {
 	// Server gives the server's issuer, and whether the server is connected to
@@ -89,8 +92,8 @@ type Status struct {
 // Uploader uploads a server's public keys to Dagu Cloud when they change. Each
 // process of the server may have one.
 //
-// Keys that Dagu Cloud refuses in a way that asking again does not clear, or
-// serves differently, are sent again only when Run starts and after
+// Keys that Dagu Cloud took, refused in a way that asking again does not clear,
+// or serves differently, are sent again only when Run starts and after
 // LicenseChanged.
 type Uploader struct {
 	cfg Config
@@ -104,7 +107,7 @@ type Uploader struct {
 	failure error
 	// asked is what the last upload that was looked at is about.
 	asked answer
-	// askAgain makes Run send keys again that Dagu Cloud refused.
+	// askAgain makes Run send keys again that Dagu Cloud answered.
 	askAgain bool
 }
 
@@ -170,7 +173,7 @@ func (u *Uploader) KeysChanged() {
 	}
 }
 
-// LicenseChanged makes Run send the keys also when Dagu Cloud refused them
+// LicenseChanged makes Run send the keys whatever Dagu Cloud answered to them
 // before. Call it after the server got another license or other credentials. It
 // does not wait for the upload.
 func (u *Uploader) LicenseChanged() {
@@ -180,11 +183,13 @@ func (u *Uploader) LicenseChanged() {
 	u.KeysChanged()
 }
 
-// Run uploads the keys that the server publishes until ctx is done: at once
-// unless Dagu Cloud has acknowledged them, after KeysChanged and
-// LicenseChanged, and when a retired key leaves them. A failed upload is
-// repeated with growing waits. Run creates no key: it uploads nothing before the
-// server's first one.
+// Run uploads the keys that the server publishes until ctx is done: at once,
+// after KeysChanged and LicenseChanged, and when a retired key leaves them. A
+// failed upload is repeated with growing waits. Run creates no key: it uploads
+// nothing before the server's first one.
+//
+// The first upload does not depend on what Dagu Cloud answered before, since a
+// restored data directory holds an older answer.
 func (u *Uploader) Run(ctx context.Context) {
 	backoff := minBackoff
 	askAgain := true
@@ -332,10 +337,10 @@ func (u *Uploader) read(ctx context.Context) (identity.KeySet, record, error) {
 	return set, last, err
 }
 
-// sync uploads the keys unless Dagu Cloud acknowledged them, and returns when
-// they next change by themselves, or the zero time. Keys that it refused are
-// sent again only with askAgain. There is nothing to upload while the server has
-// no key or no issuer.
+// sync uploads the keys unless Dagu Cloud answered to them already, or in any
+// case with askAgain. It returns when they next change by themselves, or the
+// zero time. There is nothing to upload while the server has no key or no
+// issuer.
 func (u *Uploader) sync(ctx context.Context, askAgain bool) (expiry time.Time, err error) {
 	if u.issuer == "" {
 		return time.Time{}, nil
@@ -359,7 +364,7 @@ func (u *Uploader) sync(ctx context.Context, askAgain bool) (expiry time.Time, e
 		u.mu.Lock()
 		u.asked = question
 		u.mu.Unlock()
-		if last.Accepted.isTo(question) {
+		if last.Accepted.isTo(question) && !askAgain {
 			return expiry, nil
 		}
 		if last.Refused.isTo(question) && !askAgain {
@@ -377,6 +382,7 @@ func (u *Uploader) sync(ctx context.Context, askAgain bool) (expiry time.Time, e
 		// Another process may have changed the keys and sent them in the
 		// meantime. These ones may have arrived last, and may hold a key that
 		// leaked, so the keys are compared again.
+		askAgain = false
 	}
 }
 
@@ -389,10 +395,25 @@ func (u *Uploader) changed(ctx context.Context, sent []string, now time.Time) bo
 
 // send uploads keys, which set publishes, and saves Dagu Cloud's answer, given
 // what it answered last.
+//
+// Dagu Cloud replaces keys that it has only with a proof from one of them, and
+// says which those are. The record cannot say it, since an upload may have
+// arrived although its answer did not.
 func (u *Uploader) send(ctx context.Context, set identity.KeySet, keys identity.JWKS, last record) error {
 	given := u.question(keys)
+	served, err := u.publish(ctx, keys)
+	if refused, ok := errors.AsType[*cloudconn.RefusalError](err); ok && refused.Code == cloudconn.CodeKeyProofRequired {
+		if last.Accepted.isTo(given) {
+			// Dagu Cloud has other keys than the record says, as after a
+			// restore of the data directory. So a next key is new to it too.
+			last = record{}
+			if err := u.save(ctx, last); err != nil {
+				return err
+			}
+		}
+		served, err = u.prove(ctx, set, keys, refused)
+	}
 	var next record
-	served, err := u.publish(ctx, set, keys)
 	given.At = time.Now().UTC()
 	switch {
 	case err != nil:
@@ -417,18 +438,25 @@ func (u *Uploader) send(ctx context.Context, set identity.KeySet, keys identity.
 		}
 	}
 
-	data, err := json.Marshal(next)
-	if err == nil {
-		err = u.cfg.State.Save(ctx, data)
-	}
-	if err != nil {
-		return fmt.Errorf("save Dagu Cloud's answer to the identity keys: %w", err)
+	if err := u.save(ctx, next); err != nil {
+		return err
 	}
 	if given.Reason != "" {
 		return &refusalError{given.Reason}
 	}
 	logger.Info(ctx, "Identity keys published through Dagu Cloud", tag.URL(u.issuer), tag.Count(len(keys.Keys)))
 	u.dropKeys(ctx, set, given.KeyIDs)
+	return nil
+}
+
+func (u *Uploader) save(ctx context.Context, answered record) error {
+	data, err := json.Marshal(answered)
+	if err == nil {
+		err = u.cfg.State.Save(ctx, data)
+	}
+	if err != nil {
+		return fmt.Errorf("save Dagu Cloud's answer to the identity keys: %w", err)
+	}
 	return nil
 }
 
@@ -454,15 +482,11 @@ func (u *Uploader) dropKeys(ctx context.Context, set identity.KeySet, sent []str
 	}
 }
 
-// publish sends keys, which set publishes, to Dagu Cloud if the server is
-// connected to it. The credentials alone do not tell: those of an activation
-// stay on disk under an offline license, and those copied from another server
-// are for the keys of that one.
-//
-// Dagu Cloud replaces keys that it has only with a proof from one of them, and
-// says which those are. The record cannot say it, since an upload may have
-// arrived although its answer did not.
-func (u *Uploader) publish(ctx context.Context, set identity.KeySet, keys identity.JWKS) (cloudconn.IdentityIssuer, error) {
+// publish sends keys to Dagu Cloud if the server is connected to it. The
+// credentials alone do not tell: those of an activation stay on disk under an
+// offline license, and those copied from another server are for the keys of that
+// one.
+func (u *Uploader) publish(ctx context.Context, keys identity.JWKS) (cloudconn.IdentityIssuer, error) {
 	connected, err := u.cfg.Server.Licensed(ctx)
 	if err != nil {
 		return cloudconn.IdentityIssuer{}, err
@@ -470,32 +494,33 @@ func (u *Uploader) publish(ctx context.Context, set identity.KeySet, keys identi
 	if !connected {
 		return cloudconn.IdentityIssuer{}, cloudconn.ErrNotConnected
 	}
-	served, err := u.cfg.Cloud.PublishIdentityKeys(ctx, keys, "")
-	refused, ok := errors.AsType[*cloudconn.RefusalError](err)
-	if !ok || refused.Code != cloudconn.CodeKeyProofRequired {
-		return served, err
-	}
+	return u.cfg.Cloud.PublishIdentityKeys(ctx, keys, "")
+}
+
+// prove sends keys, which set publishes, with the proof that refused asks for.
+// Its errors for lost keys and a wrong clock say what a person does. Sending the
+// keys again clears both then, so neither is a refusal that is kept.
+func (u *Uploader) prove(ctx context.Context, set identity.KeySet, keys identity.JWKS, refused *cloudconn.RefusalError) (cloudconn.IdentityIssuer, error) {
 	proof, err := set.ProveUpload(u.cfg.Server, refused.KeyIDs, keys, time.Now())
 	if errors.Is(err, identity.ErrKeysLost) {
-		return cloudconn.IdentityIssuer{}, lostKeysError(err, set, refused.ConnectURL)
+		var current string
+		for _, key := range set {
+			if key.State == identity.KeyCurrent {
+				current = key.ID
+			}
+		}
+		return cloudconn.IdentityIssuer{}, fmt.Errorf("%w, so clouds refuse its tokens. Restore the data directory that has the keys, "+
+			"or have an owner of the Dagu Cloud workspace allow the new key %s at %s. %s", err, current, refused.ConnectURL, sentAgain)
 	}
 	if err != nil {
 		return cloudconn.IdentityIssuer{}, err
 	}
-	return u.cfg.Cloud.PublishIdentityKeys(ctx, keys, proof)
-}
-
-// lostKeysError says what a person does about err, an identity.ErrKeysLost of
-// set. Run repeats the upload, so it needs no restart afterwards.
-func lostKeysError(err error, set identity.KeySet, allowURL string) error {
-	var current string
-	for _, key := range set {
-		if key.State == identity.KeyCurrent {
-			current = key.ID
-		}
+	served, err := u.cfg.Cloud.PublishIdentityKeys(ctx, keys, proof)
+	if again, ok := errors.AsType[*cloudconn.RefusalError](err); ok && again.Code == cloudconn.CodeClockSkew {
+		return cloudconn.IdentityIssuer{}, errors.New("the clock of this server is wrong, so Dagu Cloud does not take its new keys. " +
+			"Set the clock. " + sentAgain)
 	}
-	return fmt.Errorf("%w, so clouds refuse its tokens. Restore the data directory that has the keys, or have an owner of the "+
-		"Dagu Cloud workspace allow the new key %s at %s. The server sends its keys again within five minutes", err, current, allowURL)
+	return served, err
 }
 
 // refusal returns why Dagu Cloud does not take the keys, when err is a refusal
@@ -558,7 +583,7 @@ func (u *Uploader) report(ctx context.Context, err error) (refused bool) {
 	if refused {
 		logger.Error(ctx, "Identity keys are not published through Dagu Cloud", tag.Error(err))
 	} else if err != nil && (last == nil || last.Error() != err.Error()) {
-		logger.Warn(ctx, "Identity keys are not published through Dagu Cloud yet; trying again", tag.Error(err))
+		logger.Warn(ctx, "Failed to send the identity keys to Dagu Cloud; trying again", tag.Error(err))
 	}
 	return refused
 }

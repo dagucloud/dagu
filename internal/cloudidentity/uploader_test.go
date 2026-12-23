@@ -62,6 +62,8 @@ type fakeCloud struct {
 	// allowed is the ID of a new key that may give the proof, since an owner
 	// allowed it.
 	allowed string
+	// behind is how far its clock is behind the server's.
+	behind time.Duration
 }
 
 // allowPage is where an owner allows a server's new key.
@@ -107,6 +109,13 @@ func (c *fakeCloud) allow(keyID string) {
 	c.allowed = keyID
 }
 
+// setBehind sets how far its clock is behind the server's.
+func (c *fakeCloud) setBehind(behind time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.behind = behind
+}
+
 // checkProof refuses, as Dagu Cloud does, to replace the keys it serves with
 // keys unless one of them signed proof for exactly those.
 func (c *fakeCloud) checkProof(keys identity.JWKS, proof string) error {
@@ -137,9 +146,13 @@ func (c *fakeCloud) checkProof(keys identity.JWKS, proof string) error {
 		modulus, err := base64.RawURLEncoding.DecodeString(provers[i].Modulus)
 		return &rsa.PublicKey{N: new(big.Int).SetBytes(modulus), E: 65537}, err
 	}, jwt.WithValidMethods([]string{"RS256"}), jwt.WithIssuer(serverID), jwt.WithSubject(serverID),
-		jwt.WithAudience(issuer+"/keys"), jwt.WithIssuedAt(), jwt.WithExpirationRequired())
+		jwt.WithAudience(issuer+"/keys"), jwt.WithIssuedAt(), jwt.WithExpirationRequired(), jwt.WithLeeway(5*time.Minute),
+		jwt.WithTimeFunc(func() time.Time { return time.Now().Add(-c.behind) }))
 	if errors.Is(err, required) {
 		return required
+	}
+	if errors.Is(err, jwt.ErrTokenExpired) || errors.Is(err, jwt.ErrTokenUsedBeforeIssued) {
+		return &cloudconn.RefusalError{Status: http.StatusConflict, Code: cloudconn.CodeClockSkew, Message: "the proof has expired"}
 	}
 	if err != nil || !slices.Equal(claims.Keys, sent) {
 		return &cloudconn.RefusalError{Status: http.StatusBadRequest, Code: "invalid_request", Message: fmt.Sprint("invalid proof: ", err)}
@@ -301,8 +314,8 @@ func (s *server) published() []string {
 	return idsOf(set.JWKS(time.Now()).Keys)
 }
 
-// A start uploads the keys only when they are not those that Dagu Cloud last
-// acknowledged for the license.
+// A start uploads the keys once, also when Dagu Cloud acknowledged them before:
+// the record of that may be older than what Dagu Cloud has.
 func TestUploadAtStart(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -316,20 +329,23 @@ func TestUploadAtStart(t *testing.T) {
 		stop()
 
 		_, stop = s.start()
+		time.Sleep(24 * time.Hour)
 		stop()
-		assert.Len(t, s.cloud.got(), 1, "the keys are unchanged")
+		assert.Len(t, s.cloud.got(), 2, "a start")
+		s.runStarts()
+		assert.Len(t, s.cloud.got(), 2, "a run sends acknowledged keys never again")
 
 		keys := s.rotate(addNext)
 		uploader, stop = s.start()
-		require.Len(t, s.cloud.got(), 2)
-		assert.Equal(t, keys, s.cloud.got()[1].keys)
+		require.Len(t, s.cloud.got(), 3)
+		assert.Equal(t, keys, s.cloud.got()[2].keys)
 		assert.False(t, uploader.Status(t.Context()).AcknowledgedAt.IsZero())
 		stop()
 
 		s.cloud.license.Store("lic-2")
 		_, stop = s.start()
 		stop()
-		assert.Len(t, s.cloud.got(), 3, "another license may be another workspace's")
+		assert.Len(t, s.cloud.got(), 4, "another license may be another workspace's")
 		assert.Empty(t, s.audit.entries)
 	})
 }
@@ -359,13 +375,16 @@ func TestStatusFindsNewKeys(t *testing.T) {
 }
 
 // Dagu Cloud drops a retired key 20 minutes after it retired, also when the
-// server restarts in between, and nothing else is sent.
+// server restarts in between, and nothing else is sent but the keys of a start.
 func TestRetiredKeyLeaves(t *testing.T) {
 	t.Parallel()
-	for name, restart := range map[string]struct{ after, down time.Duration }{
-		"Running":        {},
-		"RestartsBefore": {after: 5 * time.Minute, down: time.Minute},
-		"DownMeanwhile":  {after: 5 * time.Minute, down: time.Hour},
+	for name, restart := range map[string]struct {
+		after, down time.Duration
+		uploads     int
+	}{
+		"Running":        {uploads: 3},
+		"RestartsBefore": {after: 5 * time.Minute, down: time.Minute, uploads: 4},
+		"DownMeanwhile":  {after: 5 * time.Minute, down: time.Hour, uploads: 3},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -390,9 +409,9 @@ func TestRetiredKeyLeaves(t *testing.T) {
 				}
 				time.Sleep(24 * time.Hour)
 				synctest.Wait()
-				require.Len(t, s.cloud.got(), 3)
+				require.Len(t, s.cloud.got(), restart.uploads)
 				assert.Equal(t, upload{at: retired, keys: keys}, s.cloud.got()[1])
-				assert.Equal(t, upload{at: want, keys: keys[1:]}, s.cloud.got()[2])
+				assert.Equal(t, upload{at: want, keys: keys[1:]}, s.cloud.got()[restart.uploads-1])
 				assert.Equal(t, want.UTC(), uploader.Status(t.Context()).AcknowledgedAt)
 			})
 		})
@@ -579,26 +598,96 @@ func TestLostKeys(t *testing.T) {
 	})
 }
 
-// A backup from before a rotation shares a key with what Dagu Cloud has.
-func TestRestoredBackup(t *testing.T) {
+// A restored data directory brings back older keys, and a record that Dagu
+// Cloud has them.
+func TestRestoredDataDirectory(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		s := newServer(t)
+	// restore rotates the keys after a backup and starts the server with it.
+	restore := func(t *testing.T, changes ...func(identity.KeySet) (identity.KeySet, error)) (s *server, uploader *cloudidentity.Uploader) {
+		s = newServer(t)
 		s.rotate(addNext)
-		backup, err := s.keys.Keys(t.Context())
-		require.NoError(t, err)
-		s.rotate(activateNext)
 		_, stop := s.start()
+		time.Sleep(time.Hour)
+		stop()
+		keys, err := s.keys.Keys(t.Context())
+		require.NoError(t, err)
+		record, _, err := s.state.Load(t.Context())
+		require.NoError(t, err)
+
+		s.rotate(changes...)
+		_, stop = s.start()
 		time.Sleep(time.Hour)
 		stop()
 		require.Len(t, s.cloud.serves(), 1)
 
-		s.rotate(func(identity.KeySet) (identity.KeySet, error) { return backup, nil })
-		uploader, stop := s.start()
-		defer stop()
-		assert.Equal(t, s.published(), s.cloud.serves())
-		assert.Empty(t, uploader.Status(t.Context()).Error)
+		s.rotate(func(identity.KeySet) (identity.KeySet, error) { return keys, nil })
+		require.NoError(t, s.state.Save(t.Context(), record))
+		uploader, stop = s.start()
+		t.Cleanup(stop)
+		return s, uploader
+	}
+
+	// The next key of the backup is the one that Dagu Cloud has.
+	t.Run("AfterRotation", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			s, uploader := restore(t, activateNext)
+			assert.Equal(t, s.published(), s.cloud.serves())
+			status := uploader.Status(t.Context())
+			assert.Equal(t, time.Now().UTC(), status.AcknowledgedAt)
+			assert.Equal(t, time.Now().UTC().Add(time.Hour), status.NextActivatableAt, "the time of the backup's record does not count")
+		})
 	})
+
+	// The backup may hold the key that leaked.
+	t.Run("AfterLeak", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			s, uploader := restore(t, replaceAll)
+			served := s.cloud.serves()
+			time.Sleep(24 * time.Hour)
+			assert.Equal(t, served, s.cloud.serves())
+			assert.NotContains(t, s.published(), served[0])
+			status := uploader.Status(t.Context())
+			assert.Zero(t, status.AcknowledgedAt)
+			assert.Contains(t, status.Error, allowPage)
+			require.ErrorIs(t, uploader.CheckActivation(t.Context()), identity.ErrRotationRefused)
+		})
+	})
+}
+
+// A wrong clock spoils every proof. The keys are sent once it is right, so a
+// leaked key does not stay published.
+func TestWrongClock(t *testing.T) {
+	t.Parallel()
+	for name, behind := range map[string]time.Duration{"Ahead": time.Hour, "Behind": -time.Hour} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				s := newServer(t)
+				uploader, stop := s.start()
+				defer stop()
+				leaked := s.cloud.serves()
+				s.cloud.setBehind(behind)
+				s.rotate(replaceAll)
+				uploader.KeysChanged()
+				time.Sleep(24 * time.Hour)
+				synctest.Wait()
+				require.Equal(t, leaked, s.cloud.serves())
+				status := uploader.Status(t.Context())
+				assert.Zero(t, status.AcknowledgedAt)
+				assert.Contains(t, status.Error, "clock")
+
+				s.cloud.setBehind(0)
+				time.Sleep(5 * time.Minute)
+				synctest.Wait()
+				assert.Equal(t, s.published(), s.cloud.serves())
+				assert.Empty(t, uploader.Status(t.Context()).Error)
+				stop()
+				assert.Equal(t, 1, bytes.Count(s.log.Bytes(), []byte("level=WARN")))
+			})
+		})
+	}
 }
 
 // An upload that was on its way when the keys were replaced for a leak has no
