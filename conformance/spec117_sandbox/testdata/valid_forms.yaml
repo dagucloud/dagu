@@ -18,6 +18,9 @@ steps:
   - id: test
     sandbox: dev
     run: npm test
+  - id: again
+    sandbox: { name: dev, image: "${params.image}", cpus: 2 }
+    run: npm test
   - id: build
     sandbox:
       image: python:3.13

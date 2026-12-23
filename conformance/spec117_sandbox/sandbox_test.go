@@ -50,6 +50,8 @@ func TestSandboxErrors(t *testing.T) {
 		{"invalid_memory.yaml", []string{"sandbox.memory", "MiB or GiB"}},
 		{"invalid_cpus.yaml", []string{"sandbox.cpus", "must be at least 1, got 0"}},
 		{"invalid_cpus_text.yaml", []string{"sandbox.cpus", `must be a whole number, got "2" of type string`}},
+		{"invalid_cpus_large.yaml", []string{"sandbox.cpus", "2147483648 is too large"}},
+		{"invalid_disk_large.yaml", []string{"sandbox.disk", "4294967297GiB is too large"}},
 		{"invalid_dag_false.yaml", []string{"sandbox", "false is valid only on a step"}},
 		{"invalid_output_reference.yaml", []string{
 			"steps[1].sandbox.image", `"node:${IMAGE_TAG}" refers to IMAGE_TAG, which a step sets with output`,

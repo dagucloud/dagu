@@ -16,7 +16,8 @@ Implemented so far, with the switch on:
 - [The Field `sandbox`](#the-field-sandbox),
   [Which Steps Run in a Sandbox](#which-steps-run-in-a-sandbox), and what
   `dagu validate` refuses. A sandboxed step fails before its command, on every
-  host, and `dagu dry` reports it.
+  host. `dagu dry` reports each one that the dry run reaches, which leaves out
+  the handlers of failure, abort, and wait.
 
 ## Scope
 
