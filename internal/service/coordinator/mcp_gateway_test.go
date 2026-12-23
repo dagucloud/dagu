@@ -488,6 +488,25 @@ func TestMCPGatewayRunningStep(t *testing.T) {
 	assert.Nil(t, r.list(t, r.step("fin"), "docs", "").GetError())
 
 	r.writeStatus(t, ir.NodeRunning, map[string]ir.NodeStatus{"ask": ir.NodeNotStarted}, nil)
+	r.requireListedOnceReported(t)
+}
+
+// The steps in the status of a retry that no worker reported yet are those of
+// the retried run, so a step that failed there can still start.
+func TestMCPGatewayUnreportedRetry(t *testing.T) {
+	t.Parallel()
+	r := newMCPRun(t, mcpRunOptions{})
+	require.NoError(t, r.attempt.Write(context.Background(), ir.DAGRunStatus{
+		Name: r.dag.Name, DAGRunID: "run-1", AttemptID: r.attempt.ID(), AttemptKey: r.caller.AttemptKey,
+		Status: ir.NotStarted, Nodes: []*ir.Node{{Step: r.dag.Steps[0], Status: ir.NodeFailed}},
+	}))
+	r.requireListedOnceReported(t)
+}
+
+// requireListedOnceReported requires that a listing of the step ask waits
+// until the worker reports that the step runs.
+func (r *mcpRun) requireListedOnceReported(t *testing.T) {
+	t.Helper()
 	listed := make(chan *coordinatorv1.ListMCPToolsResponse, 1)
 	go func() {
 		resp, _ := r.handler.ListMCPTools(context.Background(), &coordinatorv1.ListMCPToolsRequest{Caller: r.caller, Connection: "docs"})

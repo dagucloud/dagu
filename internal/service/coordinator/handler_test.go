@@ -1436,6 +1436,7 @@ func TestHandler_Poll(t *testing.T) {
 		steps := []*ir.Node{
 			{Step: ir.Step{Name: "build"}, Status: ir.NodeSucceeded},
 			{Step: ir.Step{Name: "plan", Chat: true}, Chat: &ir.NodeChat{Message: &ir.ChatMessage{Content: "Ship it."}}},
+			{Step: ir.Step{Name: "deploy", RetryPolicy: ir.RetryPolicy{Limit: 3}}, Status: ir.NodeRetrying},
 		}
 		previous, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{TargetNodes: []string{"web01"}, NodeList: record, Nodes: steps})
 		require.NoError(t, err)
@@ -1452,9 +1453,16 @@ func TestHandler_Poll(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, []string{"web01"}, status.TargetNodes)
 		require.Equal(t, record, status.NodeList)
-		require.Len(t, status.Nodes, 2)
+		require.Len(t, status.Nodes, 3)
 		require.Equal(t, ir.NodeSucceeded, status.Nodes[0].Status)
 		require.Equal(t, "Ship it.", status.Nodes[1].Chat.Message.Content)
+		// The caller of the run would otherwise retry the step once more
+		// while this attempt waits for a worker.
+		wire, err := convert.DAGRunStatusToProto(status)
+		require.NoError(t, err)
+		reported, err := convert.ProtoToDAGRunStatus(wire)
+		require.NoError(t, err)
+		require.Empty(t, ir.PendingStepRetriesFromStatus(reported))
 	})
 
 	t.Run("WriteInitialStatusRecordsModelUsage", func(t *testing.T) {
@@ -4851,6 +4859,28 @@ func TestHandler_ReportStatus(t *testing.T) {
 		assert.Equal(t, "operator", persisted.Nodes[0].ApprovedBy)
 		assert.Equal(t, "user-1", persisted.Nodes[0].ApprovedByID)
 		assert.Equal(t, map[string]string{"environment": "production"}, persisted.Nodes[0].ApprovalInputs)
+	})
+
+	t.Run("AcceptsWaitingStatusOfRetryThatDropsActionOfRetriedRun", func(t *testing.T) {
+		t.Parallel()
+
+		store := newMockDAGRunStore()
+		h := NewHandler(HandlerConfig{DAGRunRepository: store.repository})
+		ref := ir.NewDAGRunRef("test-dag", "run-123")
+		step := ir.Step{Name: "review", Approval: &ir.ApprovalConfig{}}
+		reported := ir.DAGRunStatus{Name: ref.Name, DAGRunID: ref.ID, AttemptID: "attempt-2", AttemptKey: "attempt-key-2"}
+		dispatched := reported
+		dispatched.Status = ir.NotStarted
+		dispatched.Nodes = []*ir.Node{{Step: step, Status: ir.NodeFailed, ApprovedAt: time.Now().UTC().Format(time.RFC3339)}}
+		store.addAttempt(ref, &dispatched)
+		reported.Status = ir.Waiting
+		reported.Nodes = []*ir.Node{{Step: step, Status: ir.NodeWaiting}}
+		incoming, convErr := convert.DAGRunStatusToProto(&reported)
+		require.NoError(t, convErr)
+
+		resp, err := h.ReportStatus(t.Context(), &coordinatorv1.ReportStatusRequest{Status: incoming})
+		require.NoError(t, err)
+		require.True(t, resp.Accepted, resp.Error)
 	})
 
 	t.Run("RejectsWaitingStatusThatRegressesPushBack", func(t *testing.T) {

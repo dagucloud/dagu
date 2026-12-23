@@ -1559,7 +1559,7 @@ func (h *Handler) resetRolledBackAttempt(ctx context.Context, task *coordinatorv
 			runStatus.Status = ir.NotStarted
 			runStatus.Error = ""
 			runStatus.FinishedAt = ""
-			runStatus.Nodes = retried.Nodes
+			carryRetriedSteps(runStatus, retried)
 			return nil
 		},
 		persis.DAGRunCompareAndSwapOptions{RootDAGRun: root},
@@ -1769,18 +1769,32 @@ func (h *Handler) writeInitialStatus(ctx context.Context, attempt dagrun.Attempt
 		DefinitionID:     task.DefinitionId,
 		ProfileName:      task.ProfileName,
 		TargetNodes:      task.TargetNodes,
-		// An attempt that is lost or stopped before its agent writes a status
-		// keeps what the run did, and the message that a chat step answers.
-		Nodes: retried.Nodes,
 		// Only a run bound to a worker node names its node in the task.
 		BoundWorker: task.BoundNode,
 		// Every step's model usage is recorded from the start.
 		ModelUsageRecorded: true,
 	}
+	carryRetriedSteps(&initialStatus, retried)
 	if len(task.TargetNodes) > 0 {
 		initialStatus.NodeList = retried.NodeList
 	}
 	return attempt.Write(ctx, initialStatus)
+}
+
+// carryRetriedSteps gives runStatus, the status of an attempt that no worker
+// started, the steps of the run that it retries. An attempt that is lost or
+// stopped before its agent writes a status so keeps what the run did, and the
+// message that a chat step answers. A step retry that was pending then is what
+// this attempt runs, so none is pending in it.
+func carryRetriedSteps(runStatus, retried *ir.DAGRunStatus) {
+	runStatus.Nodes = retried.Nodes
+	runStatus.PendingStepRetries = []ir.PendingStepRetry{}
+}
+
+// reportedByWorker reports whether a worker reported runStatus. The steps of
+// an attempt that none did are those of the run that it retries.
+func reportedByWorker(runStatus *ir.DAGRunStatus) bool {
+	return runStatus.Status != ir.NotStarted && runStatus.Status != ir.Queued
 }
 
 // retriedStatus returns the status of the run that task retries, which is
@@ -3630,6 +3644,11 @@ func sameTimestamp(a, b string) bool {
 func preservesCompletedManualActions(current, incoming *ir.DAGRunStatus) bool {
 	if current == nil || incoming == nil {
 		return false
+	}
+	// The steps of an attempt that has not started are those of the run that it
+	// retries, whose actions the retry may drop.
+	if current.Status == ir.NotStarted {
+		return true
 	}
 	incomingNodes := make(map[string]*ir.Node, len(incoming.Nodes))
 	for _, node := range incoming.Nodes {
