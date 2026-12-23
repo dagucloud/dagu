@@ -21,6 +21,11 @@ import (
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 )
 
+// inlineSubjectNote warns of a sub that names a DAG by its name alone.
+const inlineSubjectNote = "The sub holds only the name of this DAG, since its file is outside the DAG directory. " +
+	"Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. " +
+	"For a sub that names the file, keep the file itself in the DAG directory, not a link to it."
+
 // errNoIdentityKey is why a caller who may not create the server's first key
 // gets no setup that holds it.
 var errNoIdentityKey = errors.New("this server has no signing key yet, and the setup for this provider must hold it. " +
@@ -49,6 +54,7 @@ func (a *API) GetIdentitySetup(ctx context.Context, request api.GetIdentitySetup
 		Provider:      api.ConnectionProviderName(target.Provider),
 		Identity:      *toConnectionIdentity(target),
 		TrustBoundary: setup.TrustBoundary,
+		Notes:         []string{},
 	}
 	if err := a.setUpIdentity(ctx, *target, owner, body, &resp); err != nil {
 		resp.Error = new(err.Error())
@@ -176,6 +182,9 @@ func (a *API) setUpIdentity(ctx context.Context, target ir.IdentityTarget, owner
 		return err
 	}
 	resp.Subject = &subject
+	if target.Scope == ir.IdentityScopeDAG && owner.dag.Source == identity.DAGSourceInline {
+		resp.Notes = append(resp.Notes, inlineSubjectNote)
+	}
 	if status.Err != nil {
 		return status.Err
 	}

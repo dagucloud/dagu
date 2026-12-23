@@ -11302,6 +11302,8 @@ export interface components {
             cloudFormation?: components["schemas"]["IdentityCloudFormation"];
             /** @description What a trust on a subject is worth while steps run on the server's host */
             trustBoundary: string;
+            /** @description What to know of this subject before a provider trusts it, such as that a run of an inline spec can get the same one */
+            notes: string[];
         };
         /** @description aws only: the setup as a CloudFormation stack */
         IdentityCloudFormation: {

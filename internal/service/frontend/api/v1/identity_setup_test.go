@@ -171,6 +171,7 @@ func TestIdentitySetupOfConnection(t *testing.T) {
 	setup := viewer.setup(t, api.IdentitySetupRequest{Connection: new("warehouse")})
 	assert.Nil(t, setup.Error)
 	assert.Equal(t, &namespace, setup.Subject)
+	assert.Empty(t, setup.Notes)
 	assert.Contains(t, *setup.Cli, "workload-identity-pools create ")
 	assert.False(t, setup.IssuerPinned)
 
@@ -267,6 +268,37 @@ func TestIdentitySetupCreatesKey(t *testing.T) {
 	assert.False(t, status.IssuerPinned)
 	assert.Contains(t, *created.Terraform, status.Keys[0].Kid)
 	assert.Contains(t, *inOps.setup(t, google).Terraform, status.Keys[0].Kid)
+}
+
+// The sub of a DAG whose file is outside the DAG directory holds only the
+// DAG's name. An inline spec can take that name, so the setup says so.
+func TestIdentitySetupOfLinkedDAG(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
+		withIdentity(cfg)
+		cfg.DAGDiscovery.Symlinks = true
+	})
+	admin := setupClient{server: server, token: getAdminToken(t, server)}
+	const spec = "steps:\n  - run: \"true\"\n"
+	outside := t.TempDir()
+	writeDAG(t, outside, "report.yaml", spec)
+	writeDAG(t, server.Config.Paths.DAGsDir, "own.yaml", spec)
+	if err := os.Symlink(filepath.Join(outside, "report.yaml"), filepath.Join(server.Config.Paths.DAGsDir, "linked.yaml")); err != nil {
+		t.Skipf("symlink creation is unavailable: %v", err)
+	}
+	aws := api.IdentitySetupRequest{
+		Dag: new("linked"), Provider: new(api.ConnectionProviderNameAws), Identity: &api.ConnectionIdentity{RoleArn: new(identityRoleARN)},
+	}
+
+	linked := admin.setup(t, aws)
+	assert.Contains(t, *linked.Subject, ":inline:linked")
+	require.Len(t, linked.Notes, 1)
+	assert.Contains(t, linked.Notes[0], "gets the same sub")
+
+	aws.Identity.Scope = new(api.ConnectionIdentityScopeNamespace)
+	assert.Empty(t, admin.setup(t, aws).Notes, "the sub of the namespace names no DAG")
+	aws.Dag, aws.Identity.Scope = new("own"), nil
+	assert.Empty(t, admin.setup(t, aws).Notes)
 }
 
 // Without an issuer the claims that are known still show, and nothing is

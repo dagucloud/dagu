@@ -906,6 +906,7 @@ above in the workspace or the namespace, as reading a connection does.
 | `terraform`, `cli`, `cloudFormation` | The forms. `cloudFormation` also has the `account` of the role |
 | `error` | Why there is no form |
 | `trustBoundary` | The trust boundary, as a sentence |
+| `notes` | What to know of this `sub` before a provider trusts it |
 
 - Without an issuer, for a refused [value](#values), or for a DAG that gets no
   token, the answer is 200 with `error` and the claims that are known.
@@ -916,6 +917,8 @@ above in the workspace or the namespace, as reading a connection does.
   namespace creates the first one. For anyone else, the answer is 200 with the
   claims, and `error` says that there is no key and who can create it.
 - No setup pins the issuer.
+- For a `sub` with the source `inline`, `notes` says that a run of an inline
+  spec of the same name in the namespace gets the same `sub`.
 - The details of a DAG list, in `identities`, each identity that the DAG, a
   step, a handler, or a secret names, with the names of the steps that get it
   and of the secrets read with it. A secret that gets a connection of the DAG

@@ -27054,6 +27054,7 @@ components:
         - identity
         - issuerPinned
         - trustBoundary
+        - notes
       properties:
         provider:
           $ref: "#/components/schemas/ConnectionProviderName"
@@ -27084,6 +27085,11 @@ components:
         trustBoundary:
           type: string
           description: "What a trust on a subject is worth while steps run on the server's host"
+        notes:
+          type: array
+          description: "What to know of this subject before a provider trusts it, such as that a run of an inline spec can get the same one"
+          items:
+            type: string
 
     IdentityCloudFormation:
       type: object
