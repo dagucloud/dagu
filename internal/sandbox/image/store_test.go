@@ -1,0 +1,188 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//go:build linux || darwin
+
+package image
+
+import (
+	"context"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/opencontainers/go-digest"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// An image that the store has is used without the registry, also after its
+// tag moves, until the image is deleted.
+func TestGetStored(t *testing.T) {
+	reg := newTestRegistry(t)
+	first := reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("v", "1"))}})
+	s, dir := openStore(t, 1<<30)
+	get(t, s, reg.ref("app:1"))
+	requests := reg.count("/")
+
+	second := reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("v", "2"))}})
+	reopened, err := Open(dir, 1<<30)
+	require.NoError(t, err)
+	assert.Equal(t, first.Digest, get(t, reopened, reg.ref("app:1")).Digest)
+	assert.Equal(t, first.Digest, get(t, reopened, reg.ref("app@"+first.Digest.String())).Digest)
+	assert.Equal(t, requests, reg.count("/"), "no request reaches the registry")
+
+	require.NoError(t, s.Delete(context.Background(), first.Digest))
+	assert.Equal(t, second.Digest, get(t, s, reg.ref("app:1")).Digest)
+}
+
+func TestList(t *testing.T) {
+	reg := newTestRegistry(t)
+	a := reg.push("a", "1", testImage{env: []string{"A=1"}, layers: []testLayer{layerOf(file("a", "a"))}})
+	b := reg.push("b", "1", testImage{layers: []testLayer{layerOf(file("b", "b"))}})
+	s, _ := openStore(t, 1<<30)
+	images, err := s.List()
+	require.NoError(t, err)
+	assert.Empty(t, images)
+
+	imgA, imgB := get(t, s, reg.ref("a:1")), get(t, s, reg.ref("b:1"))
+	images, err = s.List()
+	require.NoError(t, err)
+	want := []Image{imgA, imgB}
+	if b.Digest < a.Digest {
+		want = []Image{imgB, imgA}
+	}
+	assert.Equal(t, want, images)
+}
+
+// Deleting an image frees its space and forgets the references that named
+// it, so that they pull again.
+func TestDelete(t *testing.T) {
+	reg := newTestRegistry(t)
+	a := reg.push("a", "1", testImage{layers: []testLayer{layerOf(file("a", strings.Repeat("a", 10000)))}})
+	reg.push("b", "1", testImage{layers: []testLayer{layerOf(file("b", "b"))}})
+	s, dir := openStore(t, 1<<30)
+	get(t, s, reg.ref("a:1"))
+	get(t, s, reg.ref("a@"+a.Digest.String()))
+	imgB := get(t, s, reg.ref("b:1"))
+
+	require.NoError(t, s.Delete(context.Background(), a.Digest))
+	images, err := s.List()
+	require.NoError(t, err)
+	assert.Equal(t, []Image{imgB}, images)
+	assert.Equal(t, imgB.Size, storedBytes(t, filepath.Join(dir, imagesDir))+storedBytes(t, filepath.Join(dir, tmpDir)))
+
+	require.NoError(t, s.Delete(context.Background(), a.Digest), "deleting a missing image does nothing")
+	manifests := reg.count("/manifests/")
+	assert.Equal(t, a.Digest, get(t, s, reg.ref("a:1")).Digest)
+	assert.Greater(t, reg.count("/manifests/"), manifests, "the reference pulls again")
+}
+
+// Two stores on one directory, as two processes would have, download an
+// image once when they pull it at the same time.
+func TestGetConcurrent(t *testing.T) {
+	reg := newTestRegistry(t)
+	desc := reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("f", "content"))}})
+	layer := reg.layers(desc)[0].Digest.String()
+	reg.setIntercept(func(_ http.ResponseWriter, r *http.Request) bool {
+		if strings.HasSuffix(r.URL.Path, layer) {
+			// Hold the download until the other pull has resolved the
+			// image and waits for it.
+			assert.Eventually(t, func() bool { return reg.count("/manifests/") >= 2 }, 10*time.Second, 10*time.Millisecond)
+		}
+		return false
+	})
+	_, dir := openStore(t, 1<<30)
+
+	var wg sync.WaitGroup
+	images := make([]Image, 2)
+	for i := range images {
+		s, err := Open(dir, 1<<30)
+		require.NoError(t, err)
+		wg.Go(func() {
+			img, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
+			assert.NoError(t, err)
+			images[i] = img
+		})
+	}
+	wg.Wait()
+
+	assert.Equal(t, images[0], images[1])
+	assert.Equal(t, desc.Digest, images[0].Digest)
+	assert.Equal(t, 1, reg.count(layer), "one download of the layer")
+}
+
+// A cancelled pull stores nothing and leaves nothing behind.
+func TestGetCancelled(t *testing.T) {
+	reg := newTestRegistry(t)
+	desc := reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("f", string(randomBytes(t, 100000))))}})
+	ctx, cancel := context.WithCancel(context.Background())
+	reg.setIntercept(stallLayer(reg.layers(desc)[0].Digest, cancel))
+	s, dir := openStore(t, 1<<30)
+
+	_, err := s.Get(ctx, reg.ref("app:1"), PullOptions{})
+	require.ErrorIs(t, err, context.Canceled)
+	images, err := s.List()
+	require.NoError(t, err)
+	assert.Empty(t, images)
+	assert.Zero(t, storedBytes(t, dir))
+}
+
+// A pull whose process is killed leaves no image, and the store removes
+// what it left behind.
+func TestGetKilled(t *testing.T) {
+	if args := os.Getenv("DAGU_TEST_IMAGE_PULL"); args != "" {
+		dir, ref, _ := strings.Cut(args, " ")
+		s, err := Open(dir, 1<<30)
+		require.NoError(t, err)
+		_, err = s.Get(context.Background(), ref, PullOptions{})
+		t.Fatalf("the pull ended: %v", err)
+	}
+
+	reg := newTestRegistry(t)
+	desc := reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("f", string(randomBytes(t, 100000))))}})
+	reg.setIntercept(stallLayer(reg.layers(desc)[0].Digest, func() {}))
+	s, dir := openStore(t, 1<<30)
+
+	cmd := exec.Command(os.Args[0], "-test.run=^TestGetKilled$")
+	cmd.Env = append(os.Environ(), "DAGU_TEST_IMAGE_PULL="+dir+" "+reg.ref("app:1"))
+	var out strings.Builder
+	cmd.Stdout, cmd.Stderr = &out, &out
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log(out.String())
+		}
+	})
+	require.NoError(t, cmd.Start())
+	require.Eventually(t, func() bool { return storedBytes(t, dir) > 0 }, 5*time.Second, 10*time.Millisecond, "the pull writes part of the layer")
+	require.NoError(t, cmd.Process.Kill())
+	_ = cmd.Wait()
+
+	images, err := s.List()
+	require.NoError(t, err)
+	assert.Empty(t, images)
+	assert.Zero(t, storedBytes(t, dir))
+
+	reg.setIntercept(nil)
+	assert.Equal(t, desc.Digest, get(t, s, reg.ref("app:1")).Digest)
+}
+
+// stallLayer returns an intercept that sends part of the blob d, calls
+// stalled, and sends nothing more until the client goes away.
+func stallLayer(d digest.Digest, stalled func()) func(http.ResponseWriter, *http.Request) bool {
+	return func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.HasSuffix(r.URL.Path, d.String()) {
+			return false
+		}
+		_, _ = w.Write(make([]byte, 1000))
+		w.(http.Flusher).Flush()
+		stalled()
+		<-r.Context().Done()
+		return true
+	}
+}
