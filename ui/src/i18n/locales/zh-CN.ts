@@ -3,6 +3,7 @@
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { identityMessages } from '@/features/identities/messages';
 import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
@@ -873,6 +874,8 @@ export const baseChinese = {
     '已拉取 {synced} 项，已移除 {deleted} 项',
   'Suspended, as renames of a suspended DAG: {names}':
     '已作为已暂停 DAG 的重命名而暂停：{names}',
+  'Not suspended, since another DAG has the new name of a suspended DAG: {names}':
+    '未暂停，因为另一个 DAG 已使用被暂停 DAG 的新名称：{names}',
   'Webhooks still point to the old names of renamed DAGs: {names}. Create new ones and give senders their URLs.':
     'Webhook 仍指向重命名前的 DAG 名称：{names}。请创建新的 Webhook，并将其 URL 告知发送方。',
   'Published {item}': '已发布 {item}',
@@ -3576,6 +3579,7 @@ export const chinese = {
   ...workerAdminMessages['zh-CN'],
   ...inventoryMessages['zh-CN'],
   ...connectionMessages['zh-CN'],
+  ...identityMessages['zh-CN'],
   ...namespaceMessages['zh-CN'],
   ...libraryMessages['zh-CN'],
   ...skillMessages['zh-CN'],

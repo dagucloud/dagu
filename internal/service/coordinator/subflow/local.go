@@ -60,6 +60,7 @@ type Local struct {
 	statusPusher             runtime.StatusPusher
 	logWriterFactory         runctx.LogWriterFactory
 	artifactFinalizer        runtime.ArtifactFinalizer
+	childStatus              func(ctx context.Context, root ir.DAGRunRef, name, runID string) (*ir.DAGRunStatus, error)
 	subWorkflowRunnerFactory rtagent.SubWorkflowRunnerFactory
 	remoteDAGLoader          rtagent.RemoteDAGLoader
 	workerID                 string
@@ -119,6 +120,15 @@ func WithLocalStateStore(store dagrun.StateStore) LocalOption {
 func WithLocalStateStoreFor(pick func(ctx context.Context, path string) (dagrun.StateStore, error)) LocalOption {
 	return func(r *Local) {
 		r.stateStoreFor = pick
+	}
+}
+
+// WithLocalChildStatus sets how the runner reads the status that a child
+// workflow continues from, for a process whose stores do not record it. read
+// returns dagrun.ErrDAGRunIDNotFound for a child that has not run.
+func WithLocalChildStatus(read func(ctx context.Context, root ir.DAGRunRef, name, runID string) (*ir.DAGRunStatus, error)) LocalOption {
+	return func(r *Local) {
+		r.childStatus = read
 	}
 }
 
@@ -543,6 +553,15 @@ func (r *Local) existingChildStatus(
 	ctx context.Context,
 	req executor.SubWorkflowRequest,
 ) (*ir.DAGRunStatus, error) {
+	if r.childStatus != nil {
+		status, err := r.childStatus(ctx, req.RootDAGRun, req.DAG.Name, req.RunID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read child workflow status: %w", err)
+		}
+		// The recorded directory is on the host that keeps the artifacts.
+		status.ArchiveDir = ""
+		return status, nil
+	}
 	if req.RootDAGRun.ID != "" && req.RunID != "" {
 		status, err := r.dagRunMgr.FindSubDAGRunStatus(ctx, req.RootDAGRun, req.RunID)
 		if err == nil {

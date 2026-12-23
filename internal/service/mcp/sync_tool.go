@@ -225,6 +225,9 @@ func (svc *Service) syncToolImpl(ctx context.Context, input syncInput) (*mcpsdk.
 		if len(result.Suspended) > 0 {
 			output["suspended"] = result.Suspended
 		}
+		if len(result.NotSuspended) > 0 {
+			output["notSuspended"] = result.NotSuspended
+		}
 		if len(result.LeftWebhooks) > 0 {
 			output["leftWebhooks"] = result.LeftWebhooks
 		}

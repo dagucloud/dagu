@@ -190,6 +190,54 @@ steps:
 		"user:\nReview the plan.\n\nassistant:\n"+reply(2)+"\n\n")
 }
 
+// A sub DAG-run on a worker that waits for a message leaves its root waiting,
+// so no process follows it. The next turn runs on another worker after the
+// worker of the first turn is gone, and the root takes the outcome of the sub
+// DAG-run.
+func TestSubDAGChatStep_NextTurnOnAnotherWorker(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	bin := buildFakeClaude(t)
+	configDir := t.TempDir()
+	f := newTestFixture(t, `
+worker_selector: local
+steps:
+  - id: call
+    action: dag.run
+    with:
+      dag: chat-child
+`, withLabels(chatWorkerLabels), withCoordinatorEnabled())
+	defer f.cleanup()
+	f.coord.CreateDAGFile(t, f.coord.Config.Paths.DAGsDir, "chat-child", fmt.Appendf(nil, `
+name: chat-child
+worker_selector:
+  type: chat-worker
+env:
+  - PATH=%s%c${PATH}
+  - CLAUDE_CONFIG_DIR=%s
+steps:
+  - id: plan
+    action: harness.run
+    with: { provider: claude, prompt: Propose a plan., chat: true }
+`, filepath.ToSlash(bin), os.PathListSeparator, filepath.ToSlash(configDir)))
+
+	require.NoError(t, f.enqueue())
+	f.waitForQueued()
+	f.startScheduler(30 * time.Second)
+	waiting := f.waitForStatus(ir.Waiting, 20*time.Second)
+	require.Len(t, waiting.Nodes[0].SubRuns, 1)
+	subRun := "--sub-run-id=" + waiting.Nodes[0].SubRuns[0].DAGRunID
+	f.stopWorker1()
+	f.setupWorker("worker-2", chatWorkerLabels, "")
+
+	f.runChatCommand("send", waiting.DAGRunID, subRun, "Ship it.")
+	assert.Contains(t, f.runChatCommand("show", waiting.DAGRunID, subRun), `"result":"reply 2"`)
+	f.waitForStatus(ir.Waiting, 20*time.Second)
+	assertNoConversationFiles(t, configDir)
+	f.runChatCommand("end", waiting.DAGRunID, subRun)
+	f.waitForStatus(ir.Succeeded, 20*time.Second)
+}
+
 // firstChatTurn runs the run of the fixture until its chat step waits
 // after its first turn on worker-1, and stops worker-1.
 func (f *testFixture) firstChatTurn() ir.DAGRunStatus {
@@ -200,10 +248,15 @@ func (f *testFixture) firstChatTurn() ir.DAGRunStatus {
 
 	waiting := f.waitForStatus(ir.Waiting, 20*time.Second)
 	require.Equal(f.t, "worker-1", waiting.WorkerID)
+	f.stopWorker1()
+	return waiting
+}
+
+func (f *testFixture) stopWorker1() {
+	f.t.Helper()
 	stopCtx, cancel := context.WithTimeout(f.coord.Context, distrTestTimeout(5*time.Second))
 	defer cancel()
 	require.NoError(f.t, f.workers[0].Stop(stopCtx))
-	return waiting
 }
 
 // nextChatTurnOnWorker2 sends message to the waiting chat step with dagu

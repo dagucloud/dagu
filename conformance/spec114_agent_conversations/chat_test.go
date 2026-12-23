@@ -425,16 +425,23 @@ func startServer(t *testing.T, dagu *harness.Runner, env []string) apiServer {
 	address := fmt.Sprintf("127.0.0.1:%d", port)
 	server := dagu.StartWithEnv(append(env, "DAGU_HOST=127.0.0.1", fmt.Sprintf("DAGU_PORT=%d", port)), "server")
 	t.Cleanup(server.Stop)
+	waitForAddress(t, server, address)
+	return apiServer{base: "http://" + address + "/api/v1"}
+}
+
+// waitForAddress waits until process listens on address.
+func waitForAddress(t *testing.T, process *harness.Process, address string) {
+	t.Helper()
 	deadline := time.Now().Add(harness.WaitTimeout(t))
 	for {
 		select {
-		case <-server.Done():
-			t.Fatalf("server exited during startup: %s", server.FailureOutput())
+		case <-process.Done():
+			t.Fatalf("server exited during startup: %s", process.FailureOutput())
 		default:
 		}
 		if conn, err := net.DialTimeout("tcp", address, 100*time.Millisecond); err == nil {
 			require.NoError(t, conn.Close())
-			return apiServer{base: "http://" + address + "/api/v1"}
+			return
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("server did not listen on %s", address)

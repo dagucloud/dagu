@@ -367,8 +367,9 @@ func (a *Agent) newRunConnections() runtime.Connections {
 // that each model step uses a model connection, an attempt that takes
 // llm.connection one that its CLI can use. Then it checks the effort level
 // of each attempt on a model connection against the protocol of its CLI
-// there. It returns the failures together. A workflow test case reads no
-// connection record, as it reads no secret through a provider.
+// there, and that no s3 step has AWS credentials of its own beside the
+// identity of a connection. It returns the failures together. A workflow test
+// case reads no connection record, as it reads no secret through a provider.
 func (a *Agent) checkConnections(ctx context.Context) error {
 	if a.testSideEffects != nil {
 		return nil
@@ -423,8 +424,9 @@ func (a *Agent) checkConnections(ctx context.Context) error {
 		return nil
 	}
 	// The protocol, and with it the effort levels of a CLI, comes from the
-	// record of the connection, which the load does not read.
-	return errors.Join(spec.ProtocolEffortErrors(a.dag, required, func(use agentcli.ModelConnection) (connection.Protocol, error) {
+	// record of the connection, which the load does not read. So does the
+	// provider of an identity.
+	errs = spec.ProtocolEffortErrors(a.dag, required, func(use agentcli.ModelConnection) (connection.Protocol, error) {
 		lookup := conns.Connection
 		if src, ok := conns.(inheritedConnectionSource); ok && use.Inherited {
 			lookup = src.InheritedConnection
@@ -434,7 +436,15 @@ func (a *Agent) checkConnections(ctx context.Context) error {
 			return "", err
 		}
 		return conn.ProtocolFor(spec.RefConsumer(use.Provider))
+	})
+	errs = append(errs, spec.S3IdentityConnectionErrors(a.dag, func(name string) (connection.Provider, error) {
+		conn, err := conns.Connection(ctx, name)
+		if err != nil {
+			return "", err
+		}
+		return conn.Provider, nil
 	})...)
+	return errors.Join(errs...)
 }
 
 // inheritedConnectionSource answers the binding of the DAG's llm.connection

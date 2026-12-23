@@ -4,6 +4,7 @@
 package s3
 
 import (
+	"cmp"
 	"context"
 	"strings"
 
@@ -13,10 +14,20 @@ import (
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
-// createClient creates an S3 client based on the configuration.
-func createClient(_ context.Context, cfg *Config) (*awss3.Client, error) {
+// defaultRegion is the region of a client for which nothing sets one.
+const defaultRegion = "us-east-1"
+
+// createClient creates an S3 client based on the configuration. With an
+// identity, its credentials are those of the identity's role alone.
+func createClient(_ context.Context, cfg *Config, identity *webIdentity) (*awss3.Client, error) {
+	region := cmp.Or(cfg.Region, defaultRegion)
 	var credentialProvider aws.CredentialsProvider
+	var cacheOptions []func(*aws.CredentialsCacheOptions)
 	switch {
+	case identity != nil:
+		region = cmp.Or(cfg.Region, identity.region, defaultRegion)
+		credentialProvider = identity.credentials(region)
+		cacheOptions = append(cacheOptions, func(o *aws.CredentialsCacheOptions) { o.ExpiryWindow = roleExpiryWindow })
 	case cfg.AccessKeyID != "" && cfg.SecretAccessKey != "":
 		credentialProvider = credentials.NewStaticCredentialsProvider(
 			cfg.AccessKeyID,
@@ -27,13 +38,9 @@ func createClient(_ context.Context, cfg *Config) (*awss3.Client, error) {
 		credentialProvider = configCredentialsProvider{profile: cfg.Profile}
 	}
 
-	region := cfg.Region
-	if region == "" {
-		region = "us-east-1"
-	}
 	awsCfg := aws.Config{
 		Region:      region,
-		Credentials: aws.NewCredentialsCache(credentialProvider),
+		Credentials: aws.NewCredentialsCache(credentialProvider, cacheOptions...),
 	}
 
 	return awss3.NewFromConfig(awsCfg, func(options *awss3.Options) {

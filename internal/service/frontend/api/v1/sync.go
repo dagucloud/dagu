@@ -29,7 +29,7 @@ type SyncService interface {
 	Delete(ctx context.Context, itemID, message string, force bool) error
 	DeleteBatch(ctx context.Context, itemIDs []string, message string, force bool) ([]string, error)
 	DeleteAllMissing(ctx context.Context, message string) ([]string, error)
-	Move(ctx context.Context, oldID, newID, message string, force bool) error
+	Move(ctx context.Context, oldID, newID, message string, force bool) (*gitsync.SyncResult, error)
 	GetStatus(ctx context.Context) (*gitsync.OverallStatus, error)
 	GetSyncItemStatus(ctx context.Context, itemID string) (*gitsync.SyncItemState, error)
 	GetSyncItemDiff(ctx context.Context, itemID string) (*gitsync.SyncItemDiff, error)
@@ -756,7 +756,8 @@ func (a *API) MoveSyncItem(ctx context.Context, req api.MoveSyncItemRequestObjec
 		force = *req.Body.Force
 	}
 
-	if err := a.syncService.Move(ctx, req.ItemId, req.Body.NewItemId, message, force); err != nil {
+	result, err := a.syncService.Move(ctx, req.ItemId, req.Body.NewItemId, message, force)
+	if err != nil {
 		if errors.Is(err, gitsync.ErrPathPullPending) {
 			return api.MoveSyncItem409JSONResponse{ItemId: req.ItemId, Message: err.Error()}, nil
 		}
@@ -804,7 +805,7 @@ func (a *API) MoveSyncItem(ctx context.Context, req api.MoveSyncItemRequestObjec
 	})
 
 	return api.MoveSyncItem200JSONResponse{
-		Message: fmt.Sprintf("Moved %s to %s", req.ItemId, req.Body.NewItemId),
+		Message: result.Message,
 	}, nil
 }
 
@@ -943,6 +944,7 @@ func toAPISyncResult(result *gitsync.SyncResult) api.SyncResultResponse {
 		Modified:     ptrOf(result.Modified),
 		Conflicts:    ptrOf(result.Conflicts),
 		Suspended:    ptrOf(result.Suspended),
+		NotSuspended: ptrOf(result.NotSuspended),
 		LeftWebhooks: toAPISyncLeftWebhooks(result.LeftWebhooks),
 		Errors:       toAPISyncErrors(result.Errors),
 		Timestamp:    result.Timestamp,

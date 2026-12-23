@@ -121,8 +121,9 @@ func (r apiChatResumer) ResumeSubRun(ctx context.Context, root, storageRoot ir.D
 
 // chatActionError maps an error of a chat action to its response: 404 for a
 // missing run or step, 409 for a run or step that does not wait for the
-// action, and 400 for an action that the step refuses. Other errors, such
-// as a refused permission, pass through.
+// action, 503 for a resume that no scheduler would take, and 400 for an action
+// that the step refuses. Other errors, such as a refused permission, pass
+// through.
 func chatActionError(err error) error {
 	switch {
 	case err == nil:
@@ -131,6 +132,9 @@ func chatActionError(err error) error {
 		return &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: err.Error()}
 	case errors.Is(err, queue.ErrRetryStaleLatest):
 		return staleManualResumeError()
+	case errors.Is(err, queue.ErrNoScheduler):
+		return &Error{HTTPStatus: http.StatusServiceUnavailable, Code: api.ErrorCodeInternalError,
+			Message: "Nothing was saved: no scheduler is running to resume the DAG-run. Start one and try again."}
 	case errors.Is(err, chatstep.ErrConflict), errors.Is(err, dagrun.ErrChatNotWaiting):
 		return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: err.Error()}
 	case errors.Is(err, dagrun.ErrNotChatStep), errors.Is(err, dagrun.ErrInvalidChatMessage):

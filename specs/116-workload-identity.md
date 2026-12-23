@@ -9,8 +9,8 @@ The behavior is behind the undocumented switch
 key `identity` is an unknown field of a DAG and of a step, the REST API
 refuses [identity connections](#identity-connections), `dagu identity` and
 the identity providers of `dagu connection add` answer as commands that do
-not exist, and the paths of [Serving](#serving) and the
-[Identity API](#identity-api) are not found.
+not exist, and the paths of [Serving](#serving), the
+[Identity API](#identity-api), and the [Setup API](#setup-api) are not found.
 
 Behavior lands in parts, tracked in #5443. Each part that implements a
 section of this spec updates this status and adds conformance tests for what
@@ -19,6 +19,7 @@ the binary shows.
 Implemented so far, with the switch on:
 
 - [Naming an Identity](#naming-an-identity).
+- [S3 Actions](#s3-actions).
 - [Issuer](#issuer), its [documents](#documents), and
   [Key Rotation](#key-rotation), with the upload to [Dagu Cloud](#dagu-cloud).
 - [CLI](#cli) and [Identity API](#identity-api).
@@ -29,13 +30,16 @@ Implemented so far, with the switch on:
   [Step Attempts](#step-attempts), for a run on the server's host. A run on a
   worker gets no tokens yet, so a step or a secret with an identity fails
   there.
-- [Setup Documents](#setup-documents), by `dagu identity setup`.
+- [Setup Documents](#setup-documents), by `dagu identity setup`, the
+  [Setup API](#setup-api), and the web UI. No template is published yet, so
+  there is no quick-create link.
 
 ## Scope
 
 This spec defines:
 
 - how a DAG names an identity, and which of its steps get it
+- how `s3.*` steps use an `aws` identity
 - the server's signing keys, their storage, and their rotation
 - the claims of an identity token, and its subject
 - the issuer, how it is chosen, and how it is pinned
@@ -65,6 +69,7 @@ or keys. The cloud's own CLIs and SDKs work in the step without code for Dagu.
 
 - [RFC 043: Workload Identity](../rfcs/043-workload-identity.md) gives the
   design and its reasons.
+- [Spec 056](056-s3.md) defines the S3 actions.
 - [Spec 069](069-secrets-providers.md) defines secrets and their providers.
 - [Spec 102](102-namespaces.md) defines namespaces and the library.
 - [Spec 107](107-connections.md) defines connections, their names, their
@@ -217,6 +222,44 @@ consumer, as [Spec 107](107-connections.md#workers) states.
 - `identity` in `defaults`, with the advice to set it on the DAG
 - an identity on a step that does not take it. The error names the step and
   the reason.
+
+### S3 Actions
+
+An `s3.*` step with an `aws` identity, its own or the DAG's, works with the
+credentials of the identity's role, and no others.
+
+- Dagu trades the identity's token for them at AWS STS, under the session name
+  of the step. It trades again, with the token of that time, before they
+  expire.
+- The token and the role are those that Dagu gave the step, whatever the `env`
+  of the DAG or the step sets. A step that got none fails before any request.
+- The AWS credentials of the Dagu process do not apply: its variables, its
+  files in `~/.aws`, and a role of its own.
+- The bucket's region is the `region` of the step, or else of the `s3` block,
+  or else `AWS_REGION` of the step's environment, which the identity's
+  `region` [sets](#files-and-variables), or else `us-east-1`. An `AWS_REGION`
+  of the Dagu process does not count.
+- The token goes to STS in the region of that `AWS_REGION`, or else in the
+  bucket's. `AWS_ENDPOINT_URL_STS`, or else `AWS_ENDPOINT_URL`, in the step's
+  environment names another endpoint, as it does for
+  [a step's process](#aws).
+
+An `s3.*` step cannot have both an `aws` identity and one of `access_key_id`,
+`secret_access_key`, `session_token`, and `profile`:
+
+- The setting counts whether the step's `with` or the `s3` block of the DAG
+  has it, and whichever layer, base config or DAG, sets it or the identity.
+- `dagu validate` rejects a step with an inline identity. For an identity
+  connection, whose provider only its record tells, the run fails before its
+  first step. The error names the step and the settings.
+- An empty string in `with` drops the setting of the `s3` block for that step.
+- A step without the identity, such as one with `identity: false`, keeps the
+  settings.
+
+An `s3.*` step of a `foreach` body [gets no identity](#which-steps-get-it),
+also when the DAG has an `aws` identity. It works with the settings of its
+`with` and of the `s3` block, or else with the AWS credentials of the Dagu
+process.
 
 ### Signing Key
 
@@ -648,6 +691,9 @@ accepts this server's tokens, and with which settings. It holds no secret.
 - `GET /connection-providers` lists, in `identityFields`, the settings of each
   provider, which of them are required, and their defaults. A default that
   depends on another setting holds that setting's name in angle brackets.
+- A response also has `issuer`, the `iss` of the connection's tokens, and
+  `subjectPrefix`, their `sub` with the scope `namespace`. `issuer` is absent
+  when there is none, and both are while the switch is off.
 - The roles are those of Spec 107. Creating or changing an identity connection
   needs manager or above.
 
@@ -699,7 +745,10 @@ The result holds:
 
 - the token's `iss`, `sub`, and `aud`
 - what the provider must hold to accept them, in the provider's own terms. For
-  `aws`, it is the condition of the role's trust policy
+  `aws`, it is the condition of the role's trust policy. For scope `dag`, it
+  holds the `sub` of a DAG with `<path>` in place of the path, since a trust
+  that holds the `sub` of the test refuses every DAG. It also names the form of
+  a library DAG, and says that the setup for the DAG gives the exact `sub`
 - who the provider took the token for, or the error of the trade, with the
   provider's message
 - for scope `dag`, that the `sub` names the test. A trust of one DAG refuses
@@ -1149,6 +1198,60 @@ forms.
   in the partition `aws`, and to the AWS CLI's region in the others.
 - The OIDC provider outlives the stack that made it, since roles of other
   stacks may use it.
+
+#### Setup API
+
+`POST /identity/setup` returns the setup of one identity. It needs viewer or
+above in the workspace or the namespace, as reading a connection does.
+
+| Request field | Value |
+| --- | --- |
+| `connection` | The name of an identity connection |
+| `provider`, `identity` | Instead of `connection`: a provider and its settings, as `POST /connections` takes them |
+| `dag` | The file name of the DAG that the provider must trust, without a directory. Required for the scope `dag` |
+| `providerExists` | Whether the cloud already trusts this server: its OIDC provider, or the mount of Vault, [exists](#existing-providers) |
+| `poolExists` | Whether the pool of Google Cloud exists |
+| `managedIdentity` | The `resourceGroup` and `name` of the managed identity of Azure that the client ID belongs to. Absent, it belongs to an application |
+
+- With `dag`, the `sub` and the connection are those of that DAG's runs.
+  Without it, they are of the namespace that the request addresses, or, while
+  namespaces are off, of the query parameter `workspace`.
+- A `workspace` other than the DAG's, or any while namespaces are on, answers
+  400. A DAG or a connection that does not exist, or that the caller may not
+  see, answers 404.
+- On a file system that ignores case, the `sub` has the name of the DAG's
+  file or link as its directory lists it, however `dag` spells it.
+
+| Response field | Value |
+| --- | --- |
+| `provider`, `identity` | The target, with every default filled in |
+| `issuer`, `issuerSource`, `issuerPinned` | As in the [Identity API](#identity-api) |
+| `subject` | The `sub` |
+| `terraform`, `cli`, `cloudFormation` | The forms. `cloudFormation` also has the `account` of the role |
+| `error`, `errorCode` | Why there is no form. The code is `no_key` when there is no key yet and the caller may not create it, and absent for the other reasons |
+| `trustBoundary` | The trust boundary, as a sentence |
+| `notes` | What to know of this `sub` before a provider trusts it, each with a `code` and a `message` |
+
+- Without an issuer, for a refused [value](#values), or for a DAG that gets no
+  token, the answer is 200 with `error` and the claims that are known.
+- Why the server cannot sign a token, such as a key file that it cannot read,
+  is logged, and shows in `error` to an admin alone. Others, and everyone while
+  an external policy decides, read there that the server's log has it.
+- Later versions may add codes. A client shows the text for one that it does
+  not know.
+- `oidc` has no form and no `error`. Its relying party must require the
+  `issuer`, the `subject`, and the audience.
+- A setup for Google Cloud or Vault holds the server's keys. While there are
+  none, only a caller who may create connections in the workspace or the
+  namespace creates the first one. For anyone else, the answer is 200 with the
+  claims, and `error` says that there is no key and who can create it.
+- No setup pins the issuer.
+- For a `sub` with the source `inline`, the note `inline_subject` says that a
+  run of an inline spec of the same name in the namespace gets the same `sub`.
+- The details of a DAG list, in `identities`, each identity that the DAG, a
+  step, a handler, or a secret names, with the names of the steps that get it
+  and of the secrets read with it. A secret that gets a connection of the DAG
+  by its provider is not named there.
 
 #### Values
 
