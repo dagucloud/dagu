@@ -545,13 +545,27 @@ Rules:
 - A sub DAG-run in the process of its caller on a worker reads the status
   that it continues from, with those messages, from the coordinator. It does
   so once each time an attempt that retries or resumes its caller runs it.
+  The coordinator gives the messages only to the worker of an attempt of the
+  same root DAG-run, with the claim token or certificate that a turn needs.
+- A worker of a release that cannot continue such a sub DAG-run would start
+  it again from its first step. The coordinator refuses its report that the
+  sub DAG-run waits, and its reports on one that waited, so the run fails
+  there and no turn runs twice.
 - A waiting run on a worker ends its process, as on the server's host, and
   releases its lease and slot. The next turn runs on whichever worker that
   runs chat steps claims the resumed run.
-- A resume through a sub DAG-run that no worker can take yet waits for one
-  for `coordinator.worker_wait_timeout`, 2 minutes by default, and then fails
-  the run. An attempt that fails or is stopped before a worker reports its
-  status keeps the message, and a retry answers it.
+- A root DAG-run that resumes through a sub DAG-run while no worker can take
+  the root is refused, and both keep waiting. A message, the end of a chat,
+  and an answer to a coding agent are undone; an approval stays stored.
+- A sub DAG-run that resumes while no worker can take it is `queued` for
+  `coordinator.worker_wait_timeout`, 2 minutes by default, as at its first
+  start. It then waits again, and so does its root, with the action stored
+  and the other waiting steps unchanged. The scheduler resumes both again
+  through a [resume watch](#interrupted-resume), until a worker takes the sub
+  DAG-run or the root is stopped. A sub DAG-run that only the worker of its
+  agent session can continue fails instead.
+- An attempt that fails or is stopped before a worker reports its status
+  keeps the message, and a retry answers it.
 
 ### The approval gate
 
@@ -656,6 +670,8 @@ Rules:
   error and removes the watch. A person can then continue the run with
   `dagu retry`, and a sub DAG-run with `dagu retry --sub-run-id --step`,
   which names the step to run. A resume under way is not started again.
+- A resume that finds no worker for the run is no failure: the scheduler tries
+  again every 30 seconds, however long that lasts.
 - The run's status alone decides, so an action resumes its run at most once,
   and a stale watch resumes nothing.
 - An approval whose resume fails stays stored, and its watch stays with it.
