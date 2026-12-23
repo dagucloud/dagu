@@ -3,42 +3,13 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@/hooks/api';
-import { usePageVisible } from '@/hooks/usePageVisible';
-import { isLiveRunStatus } from '@/lib/status-utils';
 import { useDAGRunSSE } from '@/hooks/useDAGRunSSE';
 import { sseFallbackOptions } from '@/hooks/useSSECacheSync';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import type { RunOverlayResult } from '../contracts';
 import type { AgentRunInfo } from '../canvas/types';
 import { buildAgentRunInfo } from './agentRun';
-import { getSubRunQueryContext } from '@/features/dags/components/visualization/timelineItems';
-import type { ApiDAGRunDetails } from '../contracts';
-import { buildRunOverlay, runningParallelCall } from './runOverlay';
-
-// Child status changes do not update the parent stream. Share TimelineChart's
-// SWR key and cadence even when the dock shows a different tab.
-export function useCanvasOverlay(details?: ApiDAGRunDetails) {
-  const remoteNode = useRemoteNode();
-  const visible = usePageVisible();
-  const target =
-    isLiveRunStatus(details?.status) && details?.nodes?.some(runningParallelCall)
-      ? getSubRunQueryContext(details)
-      : null;
-  const { data } = useQuery(
-    '/dag-runs/{name}/{dagRunId}/sub-dag-runs',
-    target
-      ? {
-          params: {
-            path: { name: target.rootDagName, dagRunId: target.rootDagRunId },
-            query: { remoteNode, parentSubDAGRunId: target.parentSubDAGRunId },
-          },
-        }
-      : null,
-    { refreshInterval: visible && target ? 3000 : 0 }
-  );
-  const children = target ? data?.subRuns : undefined;
-  return useMemo(() => buildRunOverlay(details, children), [details, children]);
-}
+import { buildRunOverlay } from './runOverlay';
 
 /** The overlay of a run, with the agent facts of an agent DAG run. */
 export interface RunOverlayWithAgent extends RunOverlayResult {
@@ -104,7 +75,7 @@ export function useRunOverlay({
     live.dagRunId === sseRunId &&
     !sse.shouldUseFallback;
   const details = useLive ? live : queried;
-  const overlay = useCanvasOverlay(details);
+  const overlay = useMemo(() => buildRunOverlay(details), [details]);
   const agent = useMemo(() => buildAgentRunInfo(details), [details]);
 
   if (!enabled) return NO_RUN;

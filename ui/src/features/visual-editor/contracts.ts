@@ -293,8 +293,6 @@ export interface StepRunState {
    * the run skipped without carrying outputs.
    */
   reuseFailed?: { runId: string };
-  /** Distinct failed children of the current running parallel call. */
-  failedChildCount?: number;
   /** The node runs of a step with nodes, by status. */
   nodeRuns?: components['schemas']['NodeRunCounts'];
 }

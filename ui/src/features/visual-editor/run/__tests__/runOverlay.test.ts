@@ -69,46 +69,6 @@ function details(fields: Partial<DAGRunDetails>): DAGRunDetails {
 }
 
 describe('buildRunOverlay', () => {
-  it('tracks only failed children of the current running parallel call', () => {
-    const call = node('fanout', {
-      step: { name: 'fanout', parallel: { maxConcurrent: 3 } } as Node['step'],
-      status: NodeStatus.Running,
-      subRuns: [{ dagRunId: 'a' }, { dagRunId: 'a' }, { dagRunId: 'b' }],
-      subRunsRepeated: [{ dagRunId: 'past' }],
-    });
-    const ordinary = node('plain', {
-      status: NodeStatus.Running,
-      subRuns: call.subRuns,
-    });
-    const run = details({ nodes: [call, ordinary] });
-    const overlay = (a: Status, b: Status) =>
-      buildRunOverlay(run, [
-        { dagRunId: 'a', status: a },
-        { dagRunId: 'b', status: b },
-        { dagRunId: 'b', status: b },
-        { dagRunId: 'past', status: Status.Failed },
-      ]);
-    expect(
-      overlay(Status.Failed, Status.Running).fanout?.failedChildCount
-    ).toBe(1);
-    expect(overlay(Status.Failed, Status.Failed).fanout?.failedChildCount).toBe(
-      2
-    );
-    expect(
-      overlay(Status.Success, Status.Failed).fanout?.failedChildCount
-    ).toBe(1);
-    expect(
-      overlay(Status.Success, Status.Success).fanout?.failedChildCount
-    ).toBeUndefined();
-    expect(
-      overlay(Status.Failed, Status.Success).plain?.failedChildCount
-    ).toBeUndefined();
-    call.status = NodeStatus.Failed;
-    expect(
-      overlay(Status.Failed, Status.Success).fanout?.failedChildCount
-    ).toBeUndefined();
-  });
-
   it('maps nodes by server step name', () => {
     expect(buildRunOverlay(details({ nodes: sampleNodes }))).toEqual(
       overlaySample

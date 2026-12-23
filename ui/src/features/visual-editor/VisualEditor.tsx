@@ -132,7 +132,7 @@ import {
   useRunOverlay,
 } from './run';
 import { buildAgentRunInfo } from './run/agentRun';
-import { useCanvasOverlay } from './run/useRunOverlay';
+import { buildRunOverlay } from './run/runOverlay';
 import { upstreamStepNames } from './run/upstreamSteps';
 import { AddStepPanel } from './AddStepPanel';
 import {
@@ -532,8 +532,11 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
   const hosted = runSource !== undefined;
   const ownRun = useRunOverlay({ dagName, runId: hosted ? null : runId });
   const hostDetails = runSource?.details;
-  const hostOverlay = useCanvasOverlay(hostDetails ?? undefined);
-  const overlay = hosted ? hostOverlay : ownRun.overlay;
+  const hostOverlay = useMemo(
+    () => (hosted ? buildRunOverlay(hostDetails ?? undefined) : null),
+    [hosted, hostDetails]
+  );
+  const overlay = hostOverlay ?? ownRun.overlay;
   const isAgentDag = model.dagType === 'agent';
   const hostAgentRun = useMemo(
     () => (hosted ? buildAgentRunInfo(hostDetails, isAgentDag) : null),

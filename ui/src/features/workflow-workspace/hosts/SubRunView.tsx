@@ -47,7 +47,7 @@ import { useOpenSubRun } from '@/features/dags/components/common/SubRunStackModa
 import ExecutionLog from '@/features/dags/components/dag-execution/ExecutionLog';
 import StepLog from '@/features/dags/components/dag-execution/StepLog';
 import { runViewFacts } from '@/features/dags/lib/runViewTabs';
-import { useCanvasOverlay } from '@/features/visual-editor/run/useRunOverlay';
+import { buildRunOverlay } from '@/features/visual-editor/run/runOverlay';
 import { useI18n } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import type { ApiNode } from '../contracts';
@@ -116,7 +116,7 @@ export function SubRunView({
   onChanged?(): void;
 }): ReactElement {
   const dag = useMemo(() => dagOfRun(run), [run]);
-  const overlay = useCanvasOverlay(run);
+  const overlay = useMemo(() => buildRunOverlay(run), [run]);
   // A run that waits for a person opens on the step that waits.
   const [picked, setPicked] = useState<string | null>(
     () =>

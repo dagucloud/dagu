@@ -122,7 +122,7 @@ vi.mock('@/contexts/SchemaContext', () => ({
 // The real hook, watched for its arguments.
 vi.mock('../run/useRunOverlay', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../run/useRunOverlay')>();
-  return { ...actual, useRunOverlay: vi.fn(actual.useRunOverlay) };
+  return { useRunOverlay: vi.fn(actual.useRunOverlay) };
 });
 vi.mock('../run/useFollowedRun', () => ({
   useFollowedRun: () => ({ details: null, active: true, error: null }),

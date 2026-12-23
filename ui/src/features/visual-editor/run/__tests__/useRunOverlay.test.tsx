@@ -11,7 +11,7 @@ import {
   StatusLabel,
 } from '@/api/v1/schema';
 import { overlaySample } from '../../testing/fixtures';
-import { useCanvasOverlay, useRunOverlay } from '../useRunOverlay';
+import { useRunOverlay } from '../useRunOverlay';
 
 type DAGRunDetails = components['schemas']['DAGRunDetails'];
 
@@ -65,37 +65,6 @@ describe('useRunOverlay', () => {
     useQueryMock.mockReturnValue({ data: undefined, isLoading: false });
     useSSEMock.mockReset();
     useSSEMock.mockReturnValue(idleSSE);
-  });
-
-  it('follows child failures without the timeline until the call ends', () => {
-    const run = details('r1', NodeStatus.Running);
-    run.status = Status.Running;
-    const node = run.nodes[0]!;
-    node.step.parallel = {};
-    node.subRuns = [{ dagRunId: 'child' }];
-    const { result, rerender } = renderHook(
-      (current) => useCanvasOverlay(current),
-      {
-        initialProps: run,
-      }
-    );
-    expect(useQueryMock.mock.lastCall?.[2].refreshInterval).toBe(3000);
-    expect(result.current.fetch?.failedChildCount).toBeUndefined();
-
-    const update = (status: Status) => {
-      useQueryMock.mockReturnValue({
-        data: { subRuns: [{ dagRunId: 'child', status }] },
-      });
-      rerender(run);
-    };
-    update(Status.Failed);
-    expect(result.current.fetch?.failedChildCount).toBe(1);
-    update(Status.Success);
-    expect(result.current.fetch?.failedChildCount).toBeUndefined();
-
-    rerender({ ...run, nodes: [{ ...node, status: NodeStatus.Success }] });
-    expect(useQueryMock.mock.lastCall?.[1]).toBeNull();
-    expect(useQueryMock.mock.lastCall?.[2].refreshInterval).toBe(0);
   });
 
   it('makes no request without a run', () => {
