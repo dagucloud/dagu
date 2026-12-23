@@ -136,7 +136,8 @@ steps:
     with: {dag: "${TARGET}"}
 `
 	for name, spec := range map[string]string{
-		"load": reading, "computed": calling,
+		// The worker starts load by its call, and the server's host by this name.
+		"load": "name: load-job" + reading, "computed": calling,
 		"hosted":  strings.ReplaceAll(calling, `worker_selector: {test: "true"}`, ""),
 		"nightly": reading + "  - name: call\n    action: dag.run\n    with: {dag: load}\n",
 	} {

@@ -455,11 +455,12 @@ What a worker can reach depends on how it joined:
   that those call. It starts a run of a DAG that names an identity only as
   a child run, and only when the [calls](#calls-on-workers) that lead to it
   begin at a run that it holds, with the base config that the coordinator
-  holds. Any other start of such a DAG is refused before it runs, and the
-  error gives the reason. When an expression gives the name, it says to write
-  the name in the step, or to run the parent on the server's host. A worker
-  can still start any DAG that names no identity, but unless calls lead to that
-  DAG in the same way, no child run of it gets a token.
+  holds, and under the name that its step or its file gives. Any other start of
+  such a DAG is refused before it runs, and the error gives the reason. When an
+  expression gives the name, it says to write the name in the step, or to run
+  the parent on the server's host. A worker can still start any DAG that names
+  no identity, but unless calls lead to that DAG in the same way, no child run
+  of it gets a token.
 - **A certificate does not limit which waiting runs a worker can claim.** It
   binds neither the worker's ID nor its labels, so a worker that is taken over
   can claim a run that `worker_selector` meant for others, and get its tokens.

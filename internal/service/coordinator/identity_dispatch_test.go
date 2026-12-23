@@ -247,6 +247,61 @@ func TestIdentityDispatchRefused(t *testing.T) {
 	}
 }
 
+// The subject of a DAG without a file ends in its name, so a certificate worker
+// starts a run only under a name that its call gives: that in the step, which
+// "dagu worker" uses, or that of the called DAG, which a worker with DAG files
+// of its own uses.
+func TestIdentityDispatchName(t *testing.T) {
+	t.Parallel()
+	const (
+		vault = "identity:\n  vault: {address: \"https://vault.example.com\", role: etl, audience: vault}\n" +
+			"secrets:\n  - {name: PW, provider: vault, key: kv/pw}\nsteps:\n  - {id: restart, run: ls, nodes: web}\n"
+		report = "name: nightly-report\n" + vault
+		hold   = "name: hold\n" + vault + "  - action: dag.run\n    with: {dag: child}\n  - action: dag.run\n    with: {dag: report}\n" +
+			"---\nname: child\n" + vault
+	)
+	child := definitionIn(t, hold, "child")
+	onNodes := ir.DAGCall{NodeStep: "restart"}
+	for name, test := range map[string]struct {
+		calls      []ir.DAGCall
+		definition string
+		// names are those that the run may have, each with the end of its
+		// subject.
+		names map[string]string
+	}{
+		"DAGOfFile":   {[]ir.DAGCall{callOf("child", child)}, child, map[string]string{"child": "inline:child"}},
+		"File":        {[]ir.DAGCall{callOf("report", report)}, report, map[string]string{"report": "dag:report", "nightly-report": "dag:report"}},
+		"Nodes":       {[]ir.DAGCall{onNodes}, hold, map[string]string{"hold": "inline:hold"}},
+		"NodesOfFile": {[]ir.DAGCall{callOf("report", report), onNodes}, report, map[string]string{"report": "dag:report", "nightly-report": "dag:report"}},
+	} {
+		dispatch := func(t *testing.T, target string) (*identityFixture, error) {
+			f := newIdentityFixture(t).withCertificate(t)
+			f.writeDAG(t, "report.yaml", report)
+			f.start(t, &coordinatorv1.Task{Operation: coordinatorv1.Operation_OPERATION_START, DagRunId: "run-1", Target: "hold", Definition: hold})
+			task := restoreTask()
+			task.Target, task.Definition, task.NodeStep = target, test.definition, test.calls[len(test.calls)-1].NodeStep
+			task.RootDagRunName, task.ParentDagRunName = "hold", "hold"
+			return f, f.dispatch(t, f.worker, callFrom(task, "run-1", test.calls...))
+		}
+		for target, want := range test.names {
+			t.Run(name+"/"+target, func(t *testing.T) {
+				t.Parallel()
+				f, err := dispatch(t, target)
+				require.NoError(t, err)
+				resp, err := f.claim(t).mint(&coordinatorv1.MintIdentityTokenRequest{Provider: "vault"})
+				require.NoError(t, err)
+				assert.Equal(t, "server:"+identityServerID+":namespace:default:"+want, resp.GetSubject())
+			})
+		}
+		t.Run(name+"/Chosen", func(t *testing.T) {
+			t.Parallel()
+			_, err := dispatch(t, "chosen-by-worker")
+			assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+			assert.ErrorContains(t, err, `its call does not give it the name "chosen-by-worker"`)
+		})
+	}
+}
+
 // While namespaces are off, the workspace in a subject is that of the DAG's
 // file, or of the caller for a DAG that the coordinator has no record of. The
 // text and the labels that a dispatch gives choose none. The run run-1 of the

@@ -244,6 +244,9 @@ func (h *Handler) checkStarter(ctx context.Context, starter *dispatch.RunStarter
 		if !runsDefinition(known, calls[len(calls)-1], dag.YamlData) {
 			return errChangedDefinition
 		}
+		if !givesName(calls, known, dag.Name) {
+			return fmt.Errorf("its call does not give it the name %q", dag.Name)
+		}
 		if holdsIdentity(dag) && identityFile(known) != identityFile(dag) {
 			return errors.New("an earlier attempt of the run ran a DAG of another file")
 		}
@@ -352,6 +355,16 @@ func (h *Handler) resolveCall(ctx context.Context, dag *ir.DAG, call ir.DAGCall)
 func runsDefinition(dag *ir.DAG, call ir.DAGCall, definition []byte) bool {
 	rest, ok := bytes.CutPrefix(definition, dag.YamlData)
 	return ok && len(dag.YamlData) > 0 && (len(rest) == 0 || call.NodeStep != "" && bytes.HasPrefix(rest, []byte("---\n")))
+}
+
+// givesName reports whether the run that calls lead to, of the DAG known, can
+// have name: that in its call, or that of known, which a worker with DAG files
+// of its own uses. The child run of a step with nodes has the name of its caller.
+func givesName(calls []ir.DAGCall, known *ir.DAG, name string) bool {
+	if last := len(calls) - 1; calls[last].NodeStep != "" {
+		calls = calls[:last]
+	}
+	return name == known.Name || len(calls) > 0 && name == calls[len(calls)-1].Name
 }
 
 // identityFile returns the file that names dag in a subject.
