@@ -19,13 +19,12 @@ the binary shows.
 Implemented so far, with the switch on:
 
 - [Naming an Identity](#naming-an-identity).
-- [S3 Actions](#s3-actions).
 - [Issuer](#issuer), its [documents](#documents), and
   [Key Rotation](#key-rotation), with the upload to [Dagu Cloud](#dagu-cloud).
 - [CLI](#cli) and [Identity API](#identity-api).
 - [Identity Connections](#identity-connections).
 - [Testing an Identity](#testing-an-identity).
-- [Runs](#runs), [Secrets](#secrets),
+- [Runs](#runs), [Secrets](#secrets), [S3 Actions](#s3-actions),
   [Files and Variables](#files-and-variables), and
   [Step Attempts](#step-attempts), for a run on the server's host. A run on a
   worker gets no tokens yet, so a step or a secret with an identity fails
