@@ -69,6 +69,16 @@ self.addEventListener('message', e => e.waitUntil((async () => {
   e.source.postMessage(opened + ' ' + write);
 })()));`
 
+// runServiceWorker registers siteServiceWorker, waits until it controls the
+// page, and returns what it answers once it opened its socket and sent its
+// write.
+const runServiceWorker = `(async () => {
+  await navigator.serviceWorker.register('/sw.js');
+  await navigator.serviceWorker.ready;
+  if (!navigator.serviceWorker.controller) await new Promise(res => navigator.serviceWorker.addEventListener('controllerchange', res, {once: true}));
+  return await new Promise(res => { navigator.serviceWorker.addEventListener('message', e => res(e.data), {once: true}); navigator.serviceWorker.controller.postMessage('go'); });
+})()`
+
 func startSite(t *testing.T) *site {
 	t.Helper()
 	s, stop := serveSite(t)
@@ -656,12 +666,7 @@ func holdsOtherPagesWritesWhileAPersonHoldsOne(t *testing.T, g *sharedGate) {
 	require.NoError(t, writegate.SetPerson(t.Context(), tn.controls, p.target))
 	assert.Equal(t, "ok 200", p.eval(`post('/w/held')`))
 	assert.Contains(t, other.eval(`post('/w/other')`), "error", "a write another page makes is not the person's")
-	reply := p.eval(`(async () => {
-  await navigator.serviceWorker.register('/sw.js');
-  await navigator.serviceWorker.ready;
-  if (!navigator.serviceWorker.controller) await new Promise(res => navigator.serviceWorker.addEventListener('controllerchange', res, {once: true}));
-  return await new Promise(res => { navigator.serviceWorker.addEventListener('message', e => res(e.data), {once: true}); navigator.serviceWorker.controller.postMessage('go'); });
-})()`)
+	reply := p.eval(runServiceWorker)
 	assert.Contains(t, reply, "error", "a service worker's write is not the person's: %s", reply)
 	require.NoError(t, writegate.SetPerson(t.Context(), tn.controls, ""))
 	assert.Contains(t, p.eval(`post('/w/after')`), "error")
@@ -690,12 +695,7 @@ func refusesSockets(t *testing.T, g *sharedGate) {
 
 	// A service worker opens its socket past the extension's rule, so the
 	// gate reports it.
-	reply := p.eval(`(async () => {
-  await navigator.serviceWorker.register('/sw.js');
-  await navigator.serviceWorker.ready;
-  if (!navigator.serviceWorker.controller) await new Promise(res => navigator.serviceWorker.addEventListener('controllerchange', res, {once: true}));
-  return await new Promise(res => { navigator.serviceWorker.addEventListener('message', e => res(e.data), {once: true}); navigator.serviceWorker.controller.postMessage('go'); });
-})()`)
+	reply := p.eval(runServiceWorker)
 	assert.Contains(t, reply, "error", "the service worker's write is blocked: %s", reply)
 	assert.Empty(t, s.written())
 	require.Eventually(t, func() bool {
