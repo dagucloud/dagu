@@ -2063,13 +2063,15 @@ func connectionShortfall(workers []dispatch.WorkerHeartbeatRecord, selector map[
 // holdsDispatch reports whether a task with no healthy matching worker is
 // kept for one to register rather than refused. The scheduler's re-dispatch
 // of a queued run is always refused: the queue already holds that run and
-// reads the refusal to keep it queued.
+// reads the refusal to keep it queued. A sub DAG-run that resumes, and a root
+// that resumes through one, go on from a queued status too but are in no
+// queue, so they are kept.
 func (h *Handler) holdsDispatch(task *coordinatorv1.Task) bool {
 	if h.workerWaitTimeout <= 0 {
 		return false
 	}
 	queued, err := queueDispatchStatusForTask(task)
-	return err == nil && queued == nil
+	return err == nil && (queued == nil || task.ParentDagRunId != "" || task.RetryPath != "")
 }
 
 // markPreparedAttemptHeld records that the run is waiting for a worker: the

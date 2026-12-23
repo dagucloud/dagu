@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -798,6 +799,59 @@ func TestDispatchToOfflineWorkerNodeRefused(t *testing.T) {
 	f.heartbeat(t, "tokyo-gw", nil)
 	_, err = f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
 	require.NoError(t, err, "accepted once the worker is online")
+}
+
+// A sub DAG-run that resumes, and a root that resumes through one, go on from a
+// queued status but are in no queue, so their dispatch is held for a worker.
+func TestResumeThroughSubDAGRunWaitsForWorker(t *testing.T) {
+	t.Parallel()
+
+	rootRef := ir.NewDAGRunRef("routed", "root-run")
+	resume := func(t *testing.T, checkpoint *ir.DAGRunStatus) *coordinatorv1.Task {
+		t.Helper()
+		previous, err := convert.DAGRunStatusToProto(checkpoint)
+		require.NoError(t, err)
+		task := cpuTask(checkpoint.DAGRunID)
+		task.Operation = coordinatorv1.Operation_OPERATION_RETRY
+		task.PreviousStatus = previous
+		task.RootDagRunName, task.RootDagRunId = rootRef.Name, rootRef.ID
+		return task
+	}
+	assertHeld := func(t *testing.T, attempt dagrun.Attempt, err error) {
+		t.Helper()
+		require.NoError(t, err)
+		runStatus, err := attempt.ReadStatus(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, ir.Queued, runStatus.Status)
+		assert.NotEmpty(t, runStatus.Conditions)
+	}
+
+	t.Run("SubDAGRun", func(t *testing.T) {
+		f := newHoldFixture(t, time.Minute)
+		checkpoint := &ir.DAGRunStatus{Name: "routed", DAGRunID: "child-run", AttemptID: "first", Status: ir.Queued}
+		f.runs.addAttempt(rootRef, &ir.DAGRunStatus{Name: rootRef.Name, DAGRunID: rootRef.ID, Status: ir.Running})
+		f.runs.addSubAttempt(rootRef, "child-run", checkpoint)
+		task := resume(t, checkpoint)
+		task.ParentDagRunName, task.ParentDagRunId = rootRef.Name, rootRef.ID
+
+		_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+		require.NoError(t, err)
+		attempt, err := f.runs.repository.FindSubAttempt(t.Context(), rootRef, "child-run")
+		assertHeld(t, attempt, err)
+	})
+
+	t.Run("Root", func(t *testing.T) {
+		f := newHoldFixture(t, time.Minute)
+		checkpoint := &ir.DAGRunStatus{Name: rootRef.Name, DAGRunID: rootRef.ID, AttemptID: "first", Status: ir.Queued}
+		f.runs.addAttempt(rootRef, checkpoint)
+		task := resume(t, checkpoint)
+		task.RetryPath = `{"hops":[{"step":"call","runId":"child-run"}],"leaf":"resume"}`
+
+		_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+		require.NoError(t, err)
+		attempt, err := f.runs.repository.FindAttempt(t.Context(), rootRef)
+		assertHeld(t, attempt, err)
+	})
 }
 
 // A resume that never reaches a worker fails with the steps it was to go on
