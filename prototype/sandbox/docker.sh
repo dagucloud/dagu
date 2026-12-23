@@ -4,6 +4,7 @@
 repo=$(cd "$(dirname "$0")" && pwd)
 image=ghcr.io/dagucloud/dagu:latest
 kvm=$(stat -c %g /dev/kvm)
+chmod a+r "$BUILD/initrd" # the user of the container is another one
 logs=$(mktemp -d)
 
 try() { # <name> <launcher: jail or bare> <docker options>
