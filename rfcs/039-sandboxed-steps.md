@@ -209,6 +209,9 @@ at the next use.
 | Stopped | It is idle | Disk |
 | Deleted | It was not used for `keep_unused`, space is short, or a person deletes it | Nothing |
 
+After an upgrade of Dagu, a running VM ends when its steps have, and starts
+again with the new version.
+
 A stop keeps the disk, not the processes. Starting it again takes under a
 second in the [prototype](#prototype). When a step ends, Dagu ends its
 processes as on the host. A process that detached itself lives until the VM
@@ -218,12 +221,17 @@ stops.
 
 The working directory has the same path in the VM as on the host.
 
-1. Before the step, Dagu copies in what differs from the VM's copy: new,
-   changed, and deleted files.
-2. After the step, whether it succeeded or not, Dagu copies back what the
-   step's VM changed.
+1. Before the step, Dagu copies in what changed on the host: new, changed, and
+   deleted files.
+2. After the step, whether it succeeded or not, Dagu copies back what changed
+   in the VM.
 
-Only differences travel, so a second step on a large repository is fast.
+Dagu remembers what both sides last agreed on, and copies only what differs
+from it. So a second step on a large repository is fast, and a step that starts
+does not undo the work of another that still runs in the same directory. When
+no step runs and both sides differ, the host wins.
+
+A file counts as unchanged when its size, its time, and its mode are the same.
 Retries, artifacts, and later steps see the files on the host, as today.
 
 - **Excluded paths** stay as they are on each side. The defaults hold programs
@@ -543,11 +551,15 @@ ran one command in a new VM, on Apple silicon and on x86-64 Ubuntu 22.04 and
 - On macOS, Codex fixed a small project in the VM through a model gateway, with
   a local model and with the key only on the host.
 
-It did not test these parts, which phase 1 must settle first:
+- Copying only differences costs a step well under a second in a repository of
+  70,000 files, on macOS and on Linux. The first copy takes seconds.
+- Steps of several directories, and of the same one, run in one VM at once. What
+  a step installs is there after the VM stopped or was killed.
+- Codex and Claude Code can start their own sign-in in a VM, with a code that a
+  person enters in a browser or pastes.
 
-- copying the differences of a large working directory in both directions
-- many commands in one VM, and a disk that several runs use one after another
-- a CLI's own sign-in inside a VM
+It did not test a completed sign-in, slow or network disks, or images whose
+user is not root.
 
 ## Verification and acceptance criteria
 
@@ -569,6 +581,7 @@ It did not test these parts, which phase 1 must settle first:
 - With `network`, an unlisted host and another port of a listed one are
   refused.
 - Many failing runs do not grow the disk use of the host's sandboxes.
+- A step that starts in the directory of a running one does not undo its work.
 - With `max_disk` reached, a new image removes unused ones and no VM in use.
 - After `kill -9` of the sandbox process, its VM is gone and the next step
   works.
@@ -614,10 +627,10 @@ macOS.
 
 ## Open questions
 
-1. How the differences of a working directory are found fast enough with many
-   files, and on a slow disk.
-2. Which CLIs can sign in inside a VM, where a browser on the host cannot reach
-   the CLI, and whether vendors' terms allow it.
+1. How long the comparison of a working directory takes on a slow or a network
+   disk.
+2. Whether a sign-in in a VM keeps working over time, and whether vendors' terms
+   allow it.
 3. Whether agent CLIs that refuse to skip permissions as root need another user
    in images whose user is root.
 4. Whether `exclude` needs more defaults, such as `target` or `vendor`.
