@@ -123,7 +123,7 @@ type fakeCloudIssuer struct {
 
 func (*fakeCloudIssuer) LicenseID() string { return "lic-1" }
 
-func (c *fakeCloudIssuer) PublishIdentityKeys(_ context.Context, keys identity.JWKS) (cloudconn.IdentityIssuer, error) {
+func (c *fakeCloudIssuer) PublishIdentityKeys(_ context.Context, keys identity.JWKS, _ string) (cloudconn.IdentityIssuer, error) {
 	if c.down.Load() {
 		return cloudconn.IdentityIssuer{}, errors.New("cloud is down")
 	}

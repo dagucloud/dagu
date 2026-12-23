@@ -236,6 +236,19 @@ The issuer is in every trust policy. It is always at Dagu Cloud:
   keys (`jwt_validation_pubkeys`), and then never fetch.
 - **One issuer per server, never per workspace.** A shared issuer would let
   a compromised server A mint a token that claims to be server B.
+- **Keys replace keys only with a proof.** The servers of a workspace can share
+  one license key, so whoever has it can activate with the ID of another server
+  and upload keys for it. Dagu Cloud therefore replaces the keys of a server ID
+  only when one of the keys that it has for the ID signed the upload: a JWT that
+  names the server and the thumbprints of the new keys, valid for five minutes.
+  Dagu Cloud says which keys it has, and the server picks one of them, so a
+  rotation needs nobody even after uploads that failed.
+- **The first upload is trusted.** No key exists that could prove it.
+- **Lost keys need an owner.** A server that has none of the keys, such as one
+  with a new data directory and the same ID, is refused. An owner of the
+  workspace allows its new key, by its ID, on the server's page in the Dagu
+  Cloud console. That holds for one upload within an hour, and the audit log
+  records it.
 - A coordinator signs with the key set, server ID, and license of its data
   directory, as it must already share that directory to serve connections.
 
@@ -251,8 +264,9 @@ The issuer is in every trust policy. It is always at Dagu Cloud:
    A later failed upload does not matter, since Dagu Cloud goes on serving the
    keys that it accepted.
 4. A retired key leaves the published set 20 minutes after it retired, the
-   longest token lifetime plus five minutes of skew. Reading the set
-   applies this, so no timer runs; the next write deletes its private key.
+   longest token lifetime plus five minutes of skew. Reading the set applies
+   this. The private key is deleted once Dagu Cloud accepted keys without it,
+   since it may be the one that proves the upload.
 
 `rotate` acts through the server (`POST /identity/rotate`, admins only),
 so the Dagu Cloud upload follows at once. Rotation is never automatic: a
@@ -260,8 +274,10 @@ verifier with uploaded keys learns of a key only when the admin uploads
 it.
 
 For a leaked key, `dagu identity rotate --activate --now` adds and
-activates a key and deletes every other one, without the 20 minutes of a
+activates a key and withdraws every other one, without the 20 minutes of a
 retired key: a setup applied in that time would keep the leaked key trusted.
+A withdrawn key signs no token. It only proves the upload that replaces it, and
+is deleted after that.
 Tokens that the old keys signed stop verifying. The admin then applies the new
 setup to each verifier that holds uploaded keys;
 Dagu Cloud drops the old keys on the upload that the rotation sends.
@@ -667,6 +683,8 @@ steps:
 | Dagu Cloud unreachable from the server | Uploads retry. Minting is unaffected |
 | Dagu Cloud unreachable from the provider | The provider may refuse new tokens until it can fetch the keys |
 | Server removed from its workspace | Dagu Cloud answers `404`, and AWS and Azure refuse every new token |
+| The server's clock is wrong during a rotation | Dagu Cloud does not take the proof and goes on serving the old keys. The server says so and retries, so it publishes the new ones once the clock is right |
+| The server has none of the keys that Dagu Cloud has for it | Dagu Cloud goes on serving those, so AWS and Azure refuse every new token. The error names the page where an owner allows the new key |
 | No worker reports `identity` | The run waits or fails, saying the workers must be upgraded |
 
 ## Performance
@@ -683,8 +701,8 @@ steps:
 - **Bytes.** A token is about 800 bytes. Node status grows by about 200
   bytes per step that uses an identity: 20 MB a day at 100,000 such steps.
   Nothing grows with stored runs or DAGs.
-- **Dagu Cloud.** No call per token. One upload at start when keys changed,
-  and one per rotation.
+- **Dagu Cloud.** No call per token. One upload at start, once the server has
+  a key, and one per rotation. An upload that replaces keys takes two requests.
 - **Idle cost.** None. No ticker, watcher, or scan. No index change and no
   migration.
 
@@ -756,6 +774,12 @@ connections.
   sign, but a compromised Dagu Cloud could publish a key of its own for the
   server's issuer. The upload check detects a changed set. Google Cloud and
   Vault hold the keys themselves, which keeps Dagu Cloud out.
+- **The workspace's license key does not let its holder sign as a server.**
+  Replacing a server's keys takes one of its private keys, or an owner of the
+  workspace. Two things remain. Whoever has the license key can activate with a
+  server's ID and so cut that server off from Dagu Cloud until it activates
+  again, though its published keys stay. And they can upload keys first for an
+  ID that has none yet; the real server is then refused, and says so.
 
 ### Keys and tokens
 
@@ -808,6 +832,9 @@ connections.
 15. A server that is not connected to Dagu Cloud refuses a run with an
     identity before its first step, and says how to connect it.
 16. A denied `aws` step's log ends with its `iss`, `sub`, and `aud`.
+17. Someone with the workspace's license key who activates with a server's ID
+    cannot replace its published keys. The server itself rotates its keys
+    without help, also after uploads that failed.
 
 ## Alternatives considered
 

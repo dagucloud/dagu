@@ -346,11 +346,13 @@ func TestRotation(t *testing.T) {
 	assert.Zero(t, rotated.NextExpiry(gone))
 	assert.Equal(t, []string{first, second}, publishedIDs(rotated, gone.Add(-time.Second)))
 	assert.Equal(t, []string{second}, publishedIDs(rotated, gone))
-	// The next change of the set forgets the private key.
-	pruned, err := rotated.AddNext(gone)
+	// Dagu Cloud may still have the key, so the set keeps it to prove the next
+	// upload.
+	added, err := rotated.AddNext(gone)
 	require.NoError(t, err)
-	assert.Equal(t, []identity.KeyState{identity.KeyCurrent, identity.KeyNext}, states(pruned))
-	assert.Equal(t, second, pruned[0].ID)
+	assert.Equal(t, []identity.KeyState{identity.KeyRetired, identity.KeyCurrent}, states(rotated), "AddNext changed its receiver")
+	assert.Equal(t, []identity.KeyState{identity.KeyWithdrawn, identity.KeyCurrent, identity.KeyNext}, states(added))
+	assert.Equal(t, []string{second, added[2].ID}, publishedIDs(added, gone))
 }
 
 // A set never outgrows the three keys that Dagu Cloud accepts, however often
@@ -374,7 +376,9 @@ func TestRotationKeepsThreeKeys(t *testing.T) {
 
 	set, err = set.AddNext(now)
 	require.NoError(t, err)
-	assert.Equal(t, []identity.KeyState{identity.KeyRetired, identity.KeyCurrent, identity.KeyNext}, states(set))
+	assert.Equal(t, []identity.KeyState{identity.KeyWithdrawn, identity.KeyRetired, identity.KeyCurrent, identity.KeyNext}, states(set))
+	assert.Equal(t, first, set[0].ID)
+	assert.Len(t, publishedIDs(set, now), 3)
 	assert.NotContains(t, publishedIDs(set, now), first)
 }
 
@@ -397,10 +401,49 @@ func TestReplaceCurrent(t *testing.T) {
 	old := publishedIDs(set, now)
 	require.Len(t, old, 3)
 
+	replaced, err := set.ReplaceCurrent(now)
+	require.NoError(t, err)
+	assert.Equal(t, old, publishedIDs(set, now), "ReplaceCurrent changed its receiver")
+	published := publishedIDs(replaced, now)
+	require.Len(t, published, 1)
+	assert.NotContains(t, old, published[0])
+	assert.Equal(t, []identity.KeyState{identity.KeyWithdrawn, identity.KeyWithdrawn, identity.KeyWithdrawn, identity.KeyCurrent}, states(replaced))
+	assert.Zero(t, replaced.NextExpiry(now))
+}
+
+// A proof is for one upload of one server. No cloud takes it for a token: it
+// has another type, an issuer that is no URL, and an audience of its own.
+func TestProveUpload(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	set, err := identity.NewKeySet(now)
+	require.NoError(t, err)
+	held := []string{"unknown", set[0].ID}
 	set, err = set.ReplaceCurrent(now)
 	require.NoError(t, err)
-	assert.Equal(t, []identity.KeyState{identity.KeyCurrent}, states(set))
-	assert.NotContains(t, old, set[0].ID)
+	set, err = set.AddNext(now)
+	require.NoError(t, err)
+	server := connectedServer()
+	issuer, err := server.IssuerURL()
+	require.NoError(t, err)
+
+	proof, err := set.ProveUpload(server, held, set.JWKS(now), now)
+	require.NoError(t, err)
+	claims := jwt.MapClaims{}
+	parsed, err := jwt.ParseWithClaims(proof, claims, func(*jwt.Token) (any, error) { return set[0].Public, nil },
+		jwt.WithValidMethods([]string{"RS256"}))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"alg": "RS256", "typ": "dagu-identity-keys+jwt", "kid": set[0].ID}, parsed.Header)
+	assert.Equal(t, jwt.MapClaims{
+		"iss": server.ID, "sub": server.ID, "aud": issuer + "/keys", "iat": float64(now.Unix()), "exp": float64(now.Add(5 * time.Minute).Unix()),
+		"keys": []any{set[1].ID, set[2].ID},
+	}, claims)
+
+	_, err = set.ProveUpload(server, []string{"unknown"}, set.JWKS(now), now)
+	require.ErrorIs(t, err, identity.ErrKeysLost)
+	server.CloudURL = "http://console.example.com"
+	_, err = set.ProveUpload(server, held, set.JWKS(now), now)
+	require.ErrorIs(t, err, identity.ErrNoIssuer)
 }
 
 // A token stays valid through a rotation, and the next one names the new key.
