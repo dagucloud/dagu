@@ -3,6 +3,7 @@
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { workerScreenMessages } from '@/features/workers/screens/messages';
 import { identityMessages } from '@/features/identities/messages';
 import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
@@ -3724,6 +3725,7 @@ export const japanese = {
   ...workspaceMessages.ja,
   ...backfillMessages.ja,
   ...addWorkerMessages.ja,
+  ...workerScreenMessages.ja,
   ...mcpClientMessages.ja,
   ...nodeTestMessages.ja,
   ...workerNodeMessages.ja,

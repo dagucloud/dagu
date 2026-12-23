@@ -75,6 +75,8 @@ type heartbeatInfo struct {
 	environment         coordinatorv1.HostEnvironment
 	// namespaces is the heartbeat's namespaces flag.
 	namespaces bool
+	// sharesScreen is the heartbeat's shares_screen flag.
+	sharesScreen bool
 
 	host string
 	// certificateID is the worker certificate the heartbeat arrived with,
@@ -220,6 +222,7 @@ type Handler struct {
 	waitingPollers map[string]*workerInfo    // pollerID -> worker info
 	heartbeats     map[string]*heartbeatInfo // workerID -> heartbeat info
 	owner          dispatch.CoordinatorEndpoint
+	screens        *screenHub
 
 	dispatchWakeMu          sync.Mutex
 	dispatchWakeCh          chan struct{}
@@ -479,6 +482,7 @@ func NewHandler(cfg HandlerConfig) *Handler {
 		dispatchPollMaxWait:       defaultDispatchPollMaxWait,
 		openAttempts:              make(map[string]dagrun.Attempt),
 		owner:                     cfg.Owner,
+		screens:                   newScreenHub(),
 		namespaces:                cfg.Namespaces,
 		workspaceBundleDir:        cfg.WorkspaceBundleDir,
 		workspaceBundleStore:      bundleStore,
@@ -2532,6 +2536,7 @@ func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersReq
 				Environment:     hb.environment,
 
 				DefaultNamespaceOnly: h.servesNamespaces() && !hb.namespaces,
+				SharesScreen:         hb.sharesScreen,
 			}
 			if !h.addCertificate(workerInfo, hb.certificateID, hb.inviteID) {
 				continue
@@ -2569,6 +2574,7 @@ func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersReq
 			Environment:     convert.HostEnvironmentToProto(hb.Environment),
 
 			DefaultNamespaceOnly: h.servesNamespaces() && !hb.Namespaces,
+			SharesScreen:         hb.SharesScreen,
 		}
 		if !h.addCertificate(workerInfo, hb.CertificateID, hb.InviteID) {
 			continue
@@ -2657,6 +2663,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 		connection:          connection,
 		environment:         req.Environment,
 		namespaces:          req.Namespaces,
+		sharesScreen:        req.SharesScreen,
 
 		host: req.Host,
 	}
@@ -2698,6 +2705,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 			CertificateID:       info.certificateID,
 			InviteID:            info.inviteID,
 			Namespaces:          req.Namespaces,
+			SharesScreen:        req.SharesScreen,
 		}); err != nil {
 			if pass != nil {
 				// The pass this heartbeat reserved did not happen, so the
@@ -2725,6 +2733,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 	return &coordinatorv1.HeartbeatResponse{
 		CancelledRuns: cancelledRuns,
 		Namespaces:    h.servesNamespaces(),
+		ScreenWatch:   h.screenWatch(req),
 	}, nil
 }
 

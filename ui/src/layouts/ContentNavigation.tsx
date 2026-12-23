@@ -50,6 +50,7 @@ const STATIC_ROUTE_LABELS: Record<string, TranslationKey> = {
   '/dag-runs': 'navigation.executions',
   '/artifacts': 'navigation.artifacts',
   '/system-status': 'navigation.systemStatus',
+  '/screens': 'navigation.screens',
   '/users': 'navigation.users',
   '/namespaces': 'navigation.namespaces',
   '/administration': 'navigation.administration',
@@ -310,7 +311,9 @@ export function getBreadcrumbItems(
   }
 
   if (
-    ['system-status', 'event-logs', 'audit-logs'].includes(segments[0] ?? '')
+    ['system-status', 'screens', 'event-logs', 'audit-logs'].includes(
+      segments[0] ?? ''
+    )
   ) {
     items.push({ label: t('navigation.monitor'), to: '/system-status' });
     items.push({

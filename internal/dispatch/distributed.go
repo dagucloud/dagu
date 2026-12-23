@@ -200,6 +200,8 @@ type WorkerHeartbeatRecord struct {
 	// The keys of namespaces in these records keep their old name, project,
 	// so releases on either side of the rename read each other's records.
 	Namespaces bool `json:"projects,omitempty"`
+	// SharesScreen is set for a worker that sends its screen when asked to.
+	SharesScreen bool `json:"sharesScreen,omitempty"`
 	// Connection is how the heartbeat reached the coordinator; empty when
 	// a coordinator that predates it wrote the record.
 	Connection WorkerConnection `json:"connection,omitempty"`

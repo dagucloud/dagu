@@ -1317,6 +1317,37 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /workers/screens:
+    post:
+      summary: "Watch the screens of workers"
+      description: |
+        Streams the screens of workers with `worker.share_screen` on until the client closes the response. Developer, manager, or admin only; admin only when namespaces are on. Not forwarded to a remote node.
+
+        The body is a sequence of frames: a 4-byte big-endian length, that many bytes of JSON, and `imageBytes` bytes of JPEG. The JSON holds `workerId`, the screen's `width` and `height`, the pointer's position as `pointerX` and `pointerY`, all in the screen's own pixels, and `imageBytes`, which is 0 when only the pointer moved. A slow reader gets the latest state of each screen rather than every frame.
+      operationId: "watchWorkerScreens"
+      tags:
+        - "system"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WatchWorkerScreensRequest"
+      responses:
+        "200":
+          description: "The frames"
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /workers/invites:
     get:
       summary: "List worker invites"
@@ -26012,6 +26043,9 @@ components:
           description: "True when namespaces are on and the worker runs a Dagu version without namespaces, or has namespaces off: it gets only runs of the default namespace's own DAGs. Absent otherwise."
         environment:
           $ref: "#/components/schemas/HostEnvironment"
+        sharesScreen:
+          type: boolean
+          description: "True for a worker with `worker.share_screen` on, whose screen `POST /workers/screens` streams. Absent otherwise."
       required:
         - id
         - labels
@@ -26021,6 +26055,23 @@ components:
         - lastHeartbeatAt
         - healthStatus
         - versionDrift
+
+    WatchWorkerScreensRequest:
+      type: object
+      properties:
+        workerIds:
+          type: array
+          items:
+            type: string
+          minItems: 1
+        width:
+          type: integer
+          minimum: 1
+          maximum: 7680
+          description: "Width to scale the pictures down to, in pixels. A smaller screen is not enlarged."
+      required:
+        - workerIds
+        - width
 
     WorkerConnection:
       type: string
