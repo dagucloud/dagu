@@ -623,6 +623,57 @@ func TestQueueProcessorWaitsForFreshWorkerBeforeDispatch(t *testing.T) {
 	require.Zero(t, dispatcher.callCount.Load())
 }
 
+// A run that waits for a worker does not go to one that stopped a moment ago,
+// which would keep its slot taken until another worker comes. A worker whose
+// heartbeats another clock records ends the wait once it sends one, and so does
+// the stopped worker when it returns.
+func TestQueueProcessorKeepsWaitingForStoppedWorker(t *testing.T) {
+	t.Parallel()
+
+	const checkedAgo = 15 * time.Second
+	for name, tc := range map[string]struct {
+		heartbeatAgo time.Duration
+		want         int32
+	}{
+		"Stopped":      {heartbeatAgo: 20 * time.Second},
+		"Beating":      {heartbeatAgo: time.Second, want: 1},
+		"BeatingSince": {heartbeatAgo: 10 * time.Second, want: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			dispatcher := &queueConditionDispatcher{}
+			heartbeatStore := store.NewWorkerHeartbeatStore(
+				file.NewCollection(filepath.Join(t.TempDir(), "worker-heartbeats")),
+			)
+			f := newQueueConditionFixtureWithDispatcher(
+				t, config.ExecutionModeDistributed, nil, dispatcher,
+				scheduler.WithWorkerHeartbeatStore(heartbeatStore),
+				scheduler.WithQueueFallbackIntervalForTest(20*time.Millisecond),
+			)
+			f.enqueueRun("waiting-run", ir.NoAvailableWorkerConditions(time.Now().Add(-checkedAgo)))
+			beat := func(ago time.Duration) {
+				require.NoError(t, heartbeatStore.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
+					WorkerID: "worker-1", LastHeartbeatAt: time.Now().Add(-ago).UTC().UnixMilli(),
+				}))
+			}
+			beat(tc.heartbeatAgo)
+
+			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+
+			require.Equal(t, tc.want, dispatcher.callCount.Load())
+			require.Equal(t, tc.want == 0, f.readStatus("waiting-run").WorkerWait() != nil)
+			if tc.want == 0 {
+				beat(0)
+				require.Eventually(t, func() bool {
+					f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+					return dispatcher.callCount.Load() == 1
+				}, 10*time.Second, 10*time.Millisecond)
+			}
+		})
+	}
+}
+
 func TestQueueProcessorUsesConfiguredWorkerHeartbeatFreshness(t *testing.T) {
 	t.Parallel()
 

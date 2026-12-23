@@ -6812,6 +6812,8 @@ export interface components {
             stepName: string;
             /** @description Whether resume execution was accepted, directly or through a queue */
             resumed: boolean;
+            /** @description Set when the action is stored and no worker can take the DAG-run yet: the WorkerReady condition under which it waits. It resumes once a worker can. */
+            workerWait?: components["schemas"]["DAGRunCondition"];
         };
         /** @description A single chat message in an LLM session */
         ChatMessage: {
@@ -9173,6 +9175,10 @@ export interface components {
              * @description RFC 3339 timestamp when the condition was observed
              */
             checkedAt: string;
+            /** @description Labels of the worker that the DAG-run waits for, on a WorkerReady condition of a DAG-run that selects its worker */
+            workerSelector?: {
+                [key: string]: string;
+            };
         };
         /** @description Operating system process executing a DAG-run on the host that served this response. Present only while the DAG-run is running on that host; absent for queued, waiting and finished DAG-runs, and for DAG-runs executed by a remote worker, because in those cases there is no local process to look at. The process may have exited since the status was recorded, so treat pid as valid only when the live process with that pid reports startedAtMs as its creation time. */
         DAGRunProcess: {
@@ -9319,7 +9325,7 @@ export interface components {
             backfillId?: string;
             /** @description True when the DAG-run cannot be retried once it is terminal. Later attempts keep it. */
             retryDisabled?: boolean;
-            /** @description Type-keyed current-state runtime conditions for the DAG-run. This list reports the latest condition for each type, not a history of queued reasons. */
+            /** @description Type-keyed current-state runtime conditions for a queued DAG-run, or for a waiting one whose resume finds no worker. This list reports the latest condition for each type, not a history of queued reasons. */
             conditions?: components["schemas"]["DAGRunCondition"][];
             /** @description List of labels for categorizing and filtering DAG runs */
             labels?: string[];

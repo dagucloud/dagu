@@ -24,7 +24,7 @@ func (a *API) SendDAGRunStepMessage(ctx context.Context, request api.SendDAGRunS
 	if err != nil {
 		return nil, err
 	}
-	return api.SendDAGRunStepMessage200JSONResponse{DagRunId: request.DagRunId, StepName: request.StepName, Resumed: result.Resumed}, nil
+	return api.SendDAGRunStepMessage200JSONResponse(chatStepActionResponse(request.DagRunId, request.StepName, result)), nil
 }
 
 // SendSubDAGRunStepMessage sends a person's message to a waiting chat step
@@ -39,7 +39,7 @@ func (a *API) SendSubDAGRunStepMessage(ctx context.Context, request api.SendSubD
 	if err != nil {
 		return nil, err
 	}
-	return api.SendSubDAGRunStepMessage200JSONResponse{DagRunId: request.SubDAGRunId, StepName: request.StepName, Resumed: result.Resumed}, nil
+	return api.SendSubDAGRunStepMessage200JSONResponse(chatStepActionResponse(request.SubDAGRunId, request.StepName, result)), nil
 }
 
 // EndDAGRunStepChat ends the chat of a waiting chat step.
@@ -49,7 +49,7 @@ func (a *API) EndDAGRunStepChat(ctx context.Context, request api.EndDAGRunStepCh
 	if err != nil {
 		return nil, err
 	}
-	return api.EndDAGRunStepChat200JSONResponse{DagRunId: request.DagRunId, StepName: request.StepName, Resumed: result.Resumed}, nil
+	return api.EndDAGRunStepChat200JSONResponse(chatStepActionResponse(request.DagRunId, request.StepName, result)), nil
 }
 
 // EndSubDAGRunStepChat ends the chat of a waiting chat step of a sub
@@ -64,7 +64,13 @@ func (a *API) EndSubDAGRunStepChat(ctx context.Context, request api.EndSubDAGRun
 	if err != nil {
 		return nil, err
 	}
-	return api.EndSubDAGRunStepChat200JSONResponse{DagRunId: request.SubDAGRunId, StepName: request.StepName, Resumed: result.Resumed}, nil
+	return api.EndSubDAGRunStepChat200JSONResponse(chatStepActionResponse(request.SubDAGRunId, request.StepName, result)), nil
+}
+
+func chatStepActionResponse(dagRunID, stepName string, result chatstep.Result) api.ChatStepActionResponse {
+	return api.ChatStepActionResponse{
+		DagRunId: dagRunID, StepName: stepName, Resumed: result.Resumed, WorkerWait: toDAGRunCondition(result.WorkerWait),
+	}
 }
 
 func (a *API) sendChatMessage(ctx context.Context, target chatstep.Target, body *api.SendStepMessageRequest) (chatstep.Result, error) {

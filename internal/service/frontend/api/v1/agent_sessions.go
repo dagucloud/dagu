@@ -24,7 +24,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/pathresume"
-	"github.com/dagucloud/dagu/v2/internal/queue"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 )
@@ -387,8 +386,11 @@ func (a *API) markAgentSessionUnavailable(ctx context.Context, ref ir.DAGRunRef,
 }
 
 func isAgentOwnerDispatchUnavailable(err error) bool {
+	if _, waits := errors.AsType[*pathresume.WorkerWait](err); waits {
+		return true
+	}
 	code := grpcstatus.Code(err)
-	return code == codes.FailedPrecondition || code == codes.Unavailable || errors.Is(err, queue.ErrNoWorker)
+	return code == codes.FailedPrecondition || code == codes.Unavailable
 }
 
 func (a *API) respondAgentInteraction(ctx context.Context, root ir.DAGRunRef, subDAGRunID, stepName, interactionID string, body *api.AgentInteractionResponseRequest) (api.AgentInteractionResponse, error) {
