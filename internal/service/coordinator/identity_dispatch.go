@@ -332,6 +332,7 @@ func (h *Handler) resolveCall(ctx context.Context, dag *ir.DAG, call ir.DAGCall)
 		return dag.NodeStepChild(call.NodeStep)
 	}
 	if local, ok := dag.LocalDAG(call.Name); ok {
+		local.LocalDAGs = dag.OtherLocalDAGs(call.Name)
 		return local, nil
 	}
 	if dags := h.stores(ctx).DAGRepository; dags != nil && call.Name != "" {
