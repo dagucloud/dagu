@@ -118,7 +118,7 @@ func changeToolInputSchema() json.RawMessage {
 			},
 			"jqFilter": {
 				"type": "string",
-				"description": "Required for set_webhook_filter. Restricted jq predicate on the JSON body of an existing webhook. Send an empty string to clear it."
+				"description": "Required for set_webhook_filter. Restricted jq on the full JSON body (4096 bytes max for the filter). A static field can pipe to one of contains, startswith, endswith or test with literal strings. test uses Go regexp with optional flag i. Missing and non-string inputs do not match string predicates. Send an empty string to clear."
 			},
 			"profile": {
 				"type": "string",

@@ -3517,8 +3517,12 @@ export interface paths {
          * Replace the webhook filter
          * @description Requires developer access. The filter sees the entire JSON request body
          *     before payload unwrapping. Only a single boolean true starts a run.
-         *     Use static field access, scalar literals, comparisons, parentheses,
-         *     and/or. Blank text clears the filter. Maximum 4096 UTF-8 bytes.
+         *     Use restricted jq syntax: static fields, scalar literals, comparisons,
+         *     parentheses, and/or. A static field may pipe to one string predicate:
+         *     contains, startswith, endswith or test. Arguments must be literal strings.
+         *     test uses Go regexp with optional flag "i". Missing, null and non-string
+         *     inputs make the predicate false. Group pipelines with parentheses when
+         *     combining conditions. Blank text clears the filter. Maximum 4096 UTF-8 bytes.
          *
          */
         put: operations["configureDAGWebhookFilter"];
@@ -7515,6 +7519,7 @@ export interface components {
         WebhookFilterRequest: {
             /** @description If provided, update only this webhook ID. Omit to update by DAG name. */
             expectedWebhookId?: string;
+            /** @description Restricted jq predicate, including static field paths piped to contains, startswith, endswith or test. Blank clears the filter. */
             jqFilter: string;
         };
         /** @description Webhook configuration details (token not included) */

@@ -21,6 +21,13 @@ func TestRestrictedSyntax(t *testing.T) {
 		`.x as $x | true`, `if .x then true else false end`, `try .x`, `reduce .[] as $x (0; .)`,
 		`.x = 1`, `1 + 2`, `-.x`, `-1[env]`, `"x" * 1000000`, `[true]`, `{x:true}`, `@json`,
 		`"\(.x)"`, `."\(.x)"`, `.x."\(env)"`, `.["\(.x)"]`, `.[def f: .; "x"]`,
+		`contains("x")`, `. | contains("x")`, `"x" | contains("x")`, `.x | ascii_downcase`,
+		`.x | contains(.y)`, `.x | contains("x";"i")`, `.x | startswith(1)`, `.x | endswith(null)`,
+		`.x | test("[")`, `.x | test("(?=x)")`, `.x | test("x";"g")`, `.x | test("x";"")`,
+		`.x | test("x";.flags)`, `.x | test("x";"i";"x")`, `.x | test("\(env)")`,
+		`.x | contains("x") | not`, `.x | contains("x")?`, `.x[] | contains("x")`,
+		`.x | contains("x")[0]`, `.x[.key] | test("x")`, `.x | test(def f: .; "x")`,
+		`.x | test("x" | env)`, `(.x | test("x")) or _predicate0`, `.x | contains("x".y)`,
 	} {
 		assert.ErrorIs(t, Validate(filter), ErrInvalidFilter, filter)
 		matched, err := Match(t.Context(), filter, []byte(`{}`))
@@ -32,6 +39,42 @@ func TestRestrictedSyntax(t *testing.T) {
 	assert.ErrorIs(t, Validate(limit+" "), ErrTooLong)
 	_, err := Match(t.Context(), limit+" ", nil)
 	assert.ErrorIs(t, err, ErrTooLong)
+}
+
+func TestStringPredicates(t *testing.T) {
+	const contains = `.comment | contains("/deploy")`
+	const command = `.comment | test("^/deploy(\\s|$)"; "i")`
+	for _, tc := range []struct {
+		filter, body string
+		want         bool
+	}{
+		{contains, `{"comment":"please /deploy"}`, true},
+		{contains, `{"comment":"/deployment"}`, true},
+		{contains, `{"comment":"/DEPLOY"}`, false},
+		{command, `{"comment":"/deploy"}`, true},
+		{command, `{"comment":"/DEPLOY staging"}`, true},
+		{command, `{"comment":"/deployment"}`, false},
+		{`.comment | test("^/deploy")`, `{"comment":"/DEPLOY"}`, false},
+		{`.event["comment"] | startswith("发布")`, `{"event":{"comment":"发布服务"}}`, true},
+		{`.event.comment | startswith("发布")`, `{"event":{"comment":"请发布"}}`, false},
+		{`.["event"]."comment" | endswith("完成")`, `{"event":{"comment":"发布完成"}}`, true},
+		{`.comment | endswith("完成")`, `{"comment":"已完成。"}`, false},
+		{`(.event.comment | contains("x")) or .ok`, `{"event":1,"ok":true}`, true},
+		{`(.comment | startswith("/")) and (.comment | endswith("prod"))`, `{"comment":"/deploy prod"}`, true},
+		{`(.comment | startswith("/")) and (.comment | endswith("prod"))`, `{"comment":"/deploy dev"}`, false},
+	} {
+		require.NoError(t, Validate(tc.filter))
+		got, err := Match(t.Context(), tc.filter, []byte(tc.body))
+		require.NoError(t, err, tc.filter)
+		assert.Equal(t, tc.want, got, "%s on %s", tc.filter, tc.body)
+	}
+	for _, f := range []string{`contains("")`, `startswith("")`, `endswith("")`, `test(".*")`} {
+		for _, body := range []string{`{}`, `{"event":false}`, `{"event":{"comment":null}}`, `{"event":{"comment":[]}}`, `{"event":{"comment":1}}`} {
+			got, err := Match(t.Context(), `.event.comment | `+f, []byte(body))
+			require.NoError(t, err)
+			assert.False(t, got, "%s on %s", f, body)
+		}
+	}
 }
 
 func TestInvalidUTF8(t *testing.T) {

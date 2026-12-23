@@ -359,7 +359,7 @@ Fields:
 - spec: complete DAG YAML. Required for upsert_dag.
 - newName: destination DAG name. Required for rename_dag.
 - profile: selectable runtime profile name. Required for set_dag_profile and forbidden for clear_dag_profile.
-- jqFilter: required for set_webhook_filter. Use a restricted subset of jq syntax: static fields, scalar literals, comparisons, parentheses, and/or. Maximum 4 KiB. Send an empty string to clear.
+- jqFilter: required for set_webhook_filter. Use a restricted subset of jq syntax: static fields, scalar literals, comparisons, parentheses, and/or. A static field may pipe to one string predicate: contains, startswith, endswith or test. Use literal strings only. test uses Go regexp with optional flag "i". Missing, null and non-string inputs make the predicate false. Parenthesize each pipeline when combining conditions. Maximum 4 KiB. Send an empty string to clear.
 - workspace: default or a named workspace. Required for Wiki changes; all is not allowed.
 - path: Wiki page or directory path without .md. Required for Wiki changes. For upsert_skill_file and delete_skill_file, the path of a file of the skill, such as references/guide.md; required.
 - content: full Markdown content. Required for upsert_wiki_page; empty content is allowed. For upsert_skill, the whole SKILL.md with its front matter; for upsert_skill_file, the whole text of the file. Both require it.

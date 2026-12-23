@@ -817,15 +817,6 @@ JSON or text format logging (`DAGU_LOG_FORMAT`). Logs are stored per-run with se
 - Per-DAG webhook endpoints with token authentication
 - Delivery requires the event store, notification store, and writable notification state store
 
-Before enabling webhook filters, upgrade **all API servers and schedulers**
-that share the webhook store. Older versions ignore filters and can erase a
-saved rule when updating the webhook's last-used time during a delivery.
-Saving a filter does not check the versions of other nodes. Before rolling
-back, save a copy of your rules and pause both direct and public deliveries,
-including relay retries. Keep deliveries paused until all API servers and
-schedulers are upgraded again and you have checked each webhook and restored
-any missing rules.
-
 SMTP inherited from global or workspace `base.yaml` is omitted from new run
 snapshots (`dag.json`). Retries, restarts, and queued runs use the current base
 SMTP configuration. Removing it disables email notifications unless the original
@@ -839,6 +830,67 @@ backups are not rewritten. Upgrade processes that read run snapshots (CLI, API,
 and scheduler) together so retries can reload base SMTP.
 
 Scoped notification routing is broken in v2.11.0-v2.11.2. Use v2.11.3 or later.
+
+### Webhook filters
+
+Open the DAG's **Webhook** tab, enter a rule in **Filter**, and choose
+**Save filter**. The server validates the rule before replacing the current
+one. An invalid edit leaves the saved rule active. **Clear filter** or saving
+blank text removes the rule. The filter belongs to this webhook, not the DAG
+YAML.
+
+Dagu evaluates a restricted subset of jq against the entire authenticated JSON
+request body, before unwrapping `payload`. Only a single boolean `true` passes
+the original request on to run admission. A miss returns HTTP 204 for direct
+deliveries or **Skipped** for public deliveries, without creating or queuing
+a run. A blank filter accepts all otherwise eligible deliveries.
+
+For a body such as `{"comment":"/deploy staging"}`, use this rule to find
+`/deploy` anywhere in the comment, including inside `/deployment`:
+
+```jq
+.comment | contains("/deploy")
+```
+
+To accept `/deploy` or `/DEPLOY staging` at the start of the comment but
+reject `/deployment`, require whitespace or the end of the string:
+
+```jq
+.comment | test("^/deploy(\\s|$)"; "i")
+```
+
+The jq string uses `\\s` for the regular expression `\s`. In a JSON request
+to `PUT /api/v1/dags/{fileName}/webhook/filter`, escape the quotes and
+backslashes again:
+
+```json
+{"jqFilter":".comment | test(\"^/deploy(\\\\s|$)\"; \"i\")"}
+```
+
+- Use static field paths, scalar literals, comparisons, parentheses, `and`
+  and `or`. Group each pipeline when combining conditions, for example
+  `(.event.comment | startswith("/")) and (.event.comment | endswith("prod"))`.
+- A static field can pipe to one of `contains`, `startswith`, `endswith` or
+  `test`. Arguments must be literal strings. The first three match case
+  sensitively. `test` uses Go regular expressions and accepts only `"i"` as
+  an optional second argument for case-insensitive matching.
+- Missing paths, `null` and non-string inputs make that predicate `false`.
+  Other functions, arbitrary pipes, interpolation and iteration are rejected.
+- Filters are limited to 4 KiB of UTF-8. With a filter enabled, send one JSON
+  value. Numbers longer than 512 bytes or evaluation errors reject the
+  delivery without starting a run.
+- With MCP, use `dagu_read` with `target: "webhook_filter"` and `dagu_change`
+  with `type: "set_webhook_filter"`, the DAG `name` and `jqFilter`. Changes
+  default to preview; use `mode: "apply"` to save and `jqFilter: ""` to clear.
+
+Before enabling webhook filters, upgrade **all API servers and schedulers**
+that share the webhook store. Older versions ignore filters and can erase a
+saved rule when updating the webhook's last-used time during a delivery.
+Saving a filter does not check the versions of other nodes. Before rolling
+back, save a copy of your rules and pause both direct and public deliveries,
+including relay retries. Keep deliveries paused until all API servers and
+schedulers are upgraded again and you have checked each webhook and restored
+any missing rules.
 
 ## Artifacts
 

@@ -331,6 +331,30 @@ func TestWebhookFilterUnavailableHistory(t *testing.T) {
 	assert.EqualValues(t, 1, history.reads.Load())
 }
 
+func TestWebhookCommentFilter(t *testing.T) {
+	server := setupNamespaceWebhookServer(t)
+	admin := getWebhookAdminToken(t, server.Server)
+	server.writeDAG(t, namespace.DefaultName, "hook")
+	token := server.createWebhook(t, namespace.DefaultName, "hook")
+	const base = "/api/v1/dags/hook/webhook"
+	const command = `.comment | test("^/deploy(\\s|$)"; "i")`
+	server.Client().Put(base+"/filter", map[string]string{"jqFilter": command}).
+		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	for _, bad := range []string{`.comment | test("[")`, `.comment | test("x"; "g")`, `.comment | contains(.input)`} {
+		server.Client().Put(base+"/filter", map[string]string{"jqFilter": bad}).
+			WithBearerToken(admin).ExpectStatus(http.StatusBadRequest).Send(t)
+	}
+	var details api.WebhookDetails
+	server.Client().Get(base).WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &details)
+	require.Equal(t, command, details.JqFilter)
+	for _, path := range []string{"/api/v1/webhooks/hook", "/api/v1/webhooks/default/hook"} {
+		server.Client().Post(path, map[string]string{"comment": "/deployment"}).
+			WithBearerToken(token).ExpectStatus(http.StatusNoContent).Send(t)
+		server.Client().Post(path, map[string]string{"comment": "/DEPLOY staging"}).
+			WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	}
+}
+
 func TestWebhookFilter(t *testing.T) {
 	server := setupNamespaceWebhookServer(t, namespace.CreateInput{Name: "weather"})
 	admin := getWebhookAdminToken(t, server.Server)

@@ -179,7 +179,8 @@ func TestMCPWebhookFilter(t *testing.T) {
 	require.Equal(t, false, out["applied"])
 	check("")
 	change["mode"] = "apply"
-	for _, filter := range []string{".ok", ".event.active"} {
+	const command = `.comment | test("^/deploy(\\s|$)"; "i")`
+	for _, filter := range []string{".ok", ".event.active", command} {
 		change["jqFilter"] = filter
 		out, failed = callMCP(t, session, "dagu_change", change)
 		require.False(t, failed, out)
@@ -188,13 +189,13 @@ func TestMCPWebhookFilter(t *testing.T) {
 	delete(change, "jqFilter")
 	_, failed = callMCP(t, session, "dagu_change", change)
 	require.True(t, failed)
-	for _, invalid := range []any{nil, "env", "true, false"} {
+	for _, invalid := range []any{nil, "env", "true, false", `.comment | test("[")`, `.comment | contains(.text)`} {
 		change["jqFilter"] = invalid
 		out, failed = callMCP(t, session, "dagu_change", change)
 		require.True(t, failed)
 		require.Equal(t, "invalid_tool_input", out["code"])
 	}
-	check(".event.active")
+	check(command)
 	change["jqFilter"] = ""
 	out, failed = callMCP(t, session, "dagu_change", change)
 	require.False(t, failed, out)

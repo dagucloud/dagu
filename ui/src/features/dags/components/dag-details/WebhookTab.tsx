@@ -177,7 +177,7 @@ function WebhookFilter({
         <p id="webhook-filter-help" className="text-xs text-muted-foreground">
           <I18nText
             text={
-              'Use a restricted subset of jq syntax to filter the JSON request body. Only a single true starts a run. Leave blank to accept all events. Use static fields, scalar literals, comparisons, parentheses, and/or. No functions or pipes. Maximum 4 KiB.'
+              'Use a restricted subset of jq syntax to filter the JSON request body. Only a single true starts a run. Leave blank to accept all events. Combine static fields and scalar comparisons with parentheses, and, or. Pipe a field to contains, startswith, endswith or test with literal strings. For test, use Go regexp with optional flag "i". Missing or non-string values do not match string predicates. Maximum 4 KiB.'
             }
           />
         </p>

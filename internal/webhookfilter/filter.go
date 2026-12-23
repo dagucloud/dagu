@@ -9,6 +9,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -18,7 +20,7 @@ import (
 
 var (
 	ErrInvalidJSON   = errors.New("webhook filter requires a single JSON body")
-	ErrInvalidFilter = errors.New("invalid webhook filter: use only static fields, scalar literals, comparisons, parentheses, and/or")
+	ErrInvalidFilter = errors.New(`invalid webhook filter: use static fields, scalar comparisons, parentheses, and/or, or a field piped to contains, startswith, endswith or test with literal strings (Go regexp, optional "i")`)
 	ErrTooLong       = errors.New("webhook filter exceeds 4096 bytes")
 	errEvaluation    = errors.New("webhook filter evaluation failed")
 )
@@ -37,24 +39,35 @@ func compile(filter string) (*gojq.Code, error) {
 		return nil, nil
 	}
 	q, err := gojq.Parse(filter)
-	if err != nil || !allowed(q) {
+	var c compiler
+	if err != nil || !c.allowed(q) {
 		return nil, ErrInvalidFilter
 	}
-	code, err := gojq.Compile(q)
+	code, err := gojq.Compile(q, c.options...)
 	if err != nil {
 		return nil, ErrInvalidFilter
 	}
 	return code, nil
 }
 
+type compiler struct {
+	options []gojq.CompilerOption
+}
+
 // A query can carry definitions even when its final term is a literal.
-func allowed(q *gojq.Query) bool {
-	if q.Meta != nil || len(q.Imports) != 0 || len(q.FuncDefs) != 0 || len(q.Patterns) != 0 {
+func plain(q *gojq.Query) bool {
+	return q.Meta == nil && len(q.Imports) == 0 && len(q.FuncDefs) == 0 && len(q.Patterns) == 0
+}
+
+func (c *compiler) allowed(q *gojq.Query) bool {
+	if !plain(q) {
 		return false
 	}
 	switch q.Op { //nolint:exhaustive // Reject every operator outside the allowlist, including future additions.
 	case gojq.OpEq, gojq.OpNe, gojq.OpGt, gojq.OpGe, gojq.OpLt, gojq.OpLe, gojq.OpAnd, gojq.OpOr:
-		return allowed(q.Left) && allowed(q.Right)
+		return c.allowed(q.Left) && c.allowed(q.Right)
+	case gojq.OpPipe:
+		return c.stringPredicate(q)
 	case 0:
 		t := q.Term
 		if t == nil {
@@ -69,7 +82,7 @@ func allowed(q *gojq.Query) bool {
 		case gojq.TermTypeIndex:
 			return staticField(t.Index)
 		case gojq.TermTypeQuery:
-			return allowed(t.Query)
+			return c.allowed(t.Query)
 		case gojq.TermTypeTrue, gojq.TermTypeFalse, gojq.TermTypeNull, gojq.TermTypeNumber:
 			return len(t.SuffixList) == 0
 		case gojq.TermTypeUnary:
@@ -87,9 +100,86 @@ func staticField(index *gojq.Index) bool {
 	}
 	if index.Start != nil {
 		// Bracket notation accepts a literal key, never a computed query.
-		return index.Start.Term != nil && index.Start.Term.Type == gojq.TermTypeString && allowed(index.Start)
+		return literalString(index.Start)
 	}
 	return index.Name != "" || (index.Str != nil && index.Str.Queries == nil)
+}
+
+func literalString(q *gojq.Query) bool {
+	t := q.Term
+	return plain(q) && t != nil && t.Type == gojq.TermTypeString && len(t.SuffixList) == 0 && t.Str.Queries == nil
+}
+
+func fieldName(index *gojq.Index) string {
+	if index.Start != nil {
+		return index.Start.Term.Str.Str
+	}
+	if index.Str != nil {
+		return index.Str.Str
+	}
+	return index.Name
+}
+
+// Replace only a validated field | predicate pair. jq's native contains also
+// accepts arrays and objects, and indexing a non-object can raise an error.
+func (c *compiler) stringPredicate(q *gojq.Query) bool {
+	left, right := q.Left.Term, q.Right.Term
+	if !plain(q.Left) || left == nil || left.Type != gojq.TermTypeIndex || !staticField(left.Index) ||
+		!plain(q.Right) || right == nil || right.Type != gojq.TermTypeFunc || len(right.SuffixList) != 0 {
+		return false
+	}
+	path := make([]string, 1, 1+len(left.SuffixList))
+	path[0] = fieldName(left.Index)
+	for _, suffix := range left.SuffixList {
+		if !staticField(suffix.Index) {
+			return false
+		}
+		path = append(path, fieldName(suffix.Index))
+	}
+	match := stringMatcher(right.Func)
+	if match == nil {
+		return false
+	}
+	name := "_predicate" + strconv.Itoa(len(c.options))
+	c.options = append(c.options, gojq.WithFunction(name, 0, 0, func(value any, _ []any) any {
+		for _, key := range path {
+			object, ok := value.(map[string]any)
+			if !ok {
+				return false
+			}
+			value = object[key]
+		}
+		text, ok := value.(string)
+		return ok && match(text)
+	}))
+	*q = gojq.Query{Term: &gojq.Term{Type: gojq.TermTypeFunc, Func: &gojq.Func{Name: name}}}
+	return true
+}
+
+func stringMatcher(f *gojq.Func) func(string) bool {
+	if len(f.Args) < 1 || len(f.Args) > 2 || !literalString(f.Args[0]) {
+		return nil
+	}
+	arg := f.Args[0].Term.Str.Str
+	if len(f.Args) == 2 {
+		if f.Name != "test" || !literalString(f.Args[1]) || f.Args[1].Term.Str.Str != "i" {
+			return nil
+		}
+		arg = "(?i)" + arg
+	}
+	switch f.Name {
+	case "contains":
+		return func(s string) bool { return strings.Contains(s, arg) }
+	case "startswith":
+		return func(s string) bool { return strings.HasPrefix(s, arg) }
+	case "endswith":
+		return func(s string) bool { return strings.HasSuffix(s, arg) }
+	case "test":
+		if re, err := regexp.Compile(arg); err == nil {
+			return re.MatchString
+		}
+	}
+	return nil
 }
 
 // gojq normalizes numbers throughout the input before it can observe a
