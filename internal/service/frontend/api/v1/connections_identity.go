@@ -163,6 +163,11 @@ func (a *API) testIdentityConnection(ctx context.Context, conn *connection.Conne
 		a.identityUploader.UploadForRun(ctx)
 	}
 	result, err := a.identityProber.Test(ctx, probe.Request{Target: *conn.Identity, Name: conn.Name, Namespace: namespace})
+	if a.identityUploader != nil {
+		// The test may have pinned Dagu Cloud. Keys that it still lacks are
+		// then sent until it has them.
+		a.identityUploader.KeysChanged()
+	}
 	switch {
 	case errors.Is(err, identity.ErrNoIssuer), errors.Is(err, identity.ErrIssuerMismatch):
 		return nil, &Error{Code: api.ErrorCodeConflict, Message: err.Error(), HTTPStatus: http.StatusConflict}

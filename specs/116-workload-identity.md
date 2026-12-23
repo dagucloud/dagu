@@ -402,8 +402,11 @@ sends it the published keys.
 - A run with an identity sends the published keys before its first step, when
   its tokens will name the Dagu Cloud issuer and Dagu Cloud lacks the keys.
   It creates the first key when there is none, and pins no issuer. After five
-  seconds, or a failure, the run goes on and logs a warning. So does a
-  [test of an identity](#testing-an-identity).
+  seconds, or a failure, the run goes on and logs a warning.
+- A [test of an identity](#testing-an-identity) does the same before it mints.
+  When the server runs the test, it then repeats a failed request, as below.
+  `dagu identity test` runs in its own process and tries once. The next test
+  tries again, and the server sends the keys at the next of the times above.
 - The request holds the license ID, the server ID, and the public keys, and is
   authenticated by the license's credentials. It never holds a private key.
 - The server repeats a failed request, with waits that grow to five minutes,

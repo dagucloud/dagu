@@ -11,7 +11,9 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -427,36 +429,84 @@ func TestTestIdentityConnection(t *testing.T) {
 	assert.Contains(t, entries[1]["reason"], "AccessDenied: Not authorized")
 }
 
-// A test can mint the server's first token, whose key Dagu Cloud must have
-// before the provider asks for it. A test after an outage sends it again.
-func TestTestIdentityConnectionSendsKeys(t *testing.T) {
-	t.Parallel()
-	keys := &identitytest.KeyStore{}
+// lookedAt is a key store that closes looked once the pinned issuer was read.
+type lookedAt struct {
+	identity.KeyStore
+	once   sync.Once
+	looked chan struct{}
+}
+
+func (s *lookedAt) Issuer(ctx context.Context) (string, error) {
+	defer s.once.Do(func() { close(s.looked) })
+	return s.KeyStore.Issuer(ctx)
+}
+
+// newCloudTestFixture is newProbedFixture for a server whose first token pins
+// its issuer at cloud, where AWS finds the keys that cloud was sent.
+func newCloudTestFixture(t *testing.T) (*connectionsFixture, *fakeCloudIssuer, *cloudidentity.Uploader, *lookedAt) {
+	t.Helper()
+	keys := &lookedAt{KeyStore: &identitytest.KeyStore{}, looked: make(chan struct{})}
 	server := identity.Server{ID: identityServerID, Licensed: func(context.Context) (bool, error) { return true, nil }}
 	issuer, err := server.IssuerURL(identity.IssuerCloud)
 	require.NoError(t, err)
 	cloud := &fakeCloudIssuer{issuer: issuer, served: make(chan identity.JWKS, 2)}
 	sts := httptest.NewServer(&fakeSTS{finds: func() bool { return len(cloud.served) > 0 }})
 	t.Cleanup(sts.Close)
-	f := newIdentityFixture(t,
-		apiv1.WithIdentityProber(&probe.Prober{
-			Keys: keys, Server: server, Clouds: exchange.Client{Endpoints: exchange.Endpoints{AWSSTS: sts.URL}},
-		}),
-		apiv1.WithCloudIdentity(cloudidentity.New(cloudidentity.Config{
-			Server: server, Keys: keys, Cloud: cloud, State: monitor.NewStateStore(filepath.Join(t.TempDir(), "state.json")),
-		})))
+	uploader := cloudidentity.New(cloudidentity.Config{
+		Server: server, Keys: keys, Cloud: cloud, State: monitor.NewStateStore(filepath.Join(t.TempDir(), "state.json")),
+	})
+	f := newIdentityFixture(t, apiv1.WithCloudIdentity(uploader), apiv1.WithIdentityProber(&probe.Prober{
+		Keys: keys, Server: server, Clouds: exchange.Client{Endpoints: exchange.Endpoints{AWSSTS: sts.URL}},
+	}))
 	f.cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: true, config.PermissionRunDAGs: true}
 	_, err = f.createIn(opsManager(), &apigen.CreateConnectionRequest{
 		Name: "target", Provider: new(apigen.CreateConnectionRequestProviderAws), Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN)},
 	})
 	require.NoError(t, err)
+	return f, cloud, uploader, keys
+}
 
+// A test can mint the server's first token, whose key Dagu Cloud must have
+// before the provider asks for it. A test after an outage sends it again.
+func TestTestIdentityConnectionSendsKeys(t *testing.T) {
+	t.Parallel()
+	f, cloud, _, _ := newCloudTestFixture(t)
 	for _, up := range []bool{false, true} {
 		cloud.down.Store(!up)
 		tested, err := f.test(opsManager(), "ops")
 		require.NoError(t, err)
-		assert.Equal(t, issuer, tested.Identity.Issuer)
+		assert.Equal(t, cloud.issuer, tested.Identity.Issuer)
 		assert.Equal(t, up, tested.Services[0].Ok)
+	}
+}
+
+// The server that runs a test sends the keys itself once Dagu Cloud is back,
+// although it was not pinned to Dagu Cloud before the test.
+func TestTestIdentityConnectionRepeatsUpload(t *testing.T) {
+	t.Parallel()
+	f, cloud, uploader, keys := newCloudTestFixture(t)
+	cloud.down.Store(true)
+	ctx, cancel := context.WithCancel(t.Context())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		uploader.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-stopped
+	})
+	<-keys.looked
+
+	tested, err := f.test(opsManager(), "ops")
+	require.NoError(t, err)
+	require.False(t, tested.Services[0].Ok)
+	cloud.down.Store(false)
+	select {
+	case served := <-cloud.served:
+		assert.Len(t, served.Keys, 1)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the server did not send the keys again")
 	}
 }
 
