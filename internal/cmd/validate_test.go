@@ -111,6 +111,20 @@ steps:
 		assert.Equal(t, "WARN   "+dagFile+`: Step "1": command is deprecated. Use run.`+"\n", validStderr(t, th, dagFile))
 	})
 
+	t.Run("LegacySyntaxOfLocalDAGWarnsOnce", func(t *testing.T) {
+		dagFile := th.CreateDAGFile(t, "legacy_syntax_local.yaml", `
+steps:
+  - run: echo ok
+---
+name: child
+steps:
+  - id: fetch
+    command: echo legacy
+`)
+
+		assert.Equal(t, "WARN   "+dagFile+`: Step "fetch" of DAG "child": command is deprecated. Use run.`+"\n", validStderr(t, th, dagFile))
+	})
+
 	t.Run("ValueReferenceNotices", func(t *testing.T) {
 		dagFile := th.CreateDAGFile(t, "value_resolution_notice.yaml", `
 consts:
