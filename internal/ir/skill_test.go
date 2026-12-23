@@ -69,7 +69,7 @@ func TestParseHarnessSkillsJSON(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Empty(t, skills)
 
-	for _, bad := range []string{`nope`, `["local"]`, `{"a":1}`, `[{"source":"x","name":"tdd"}]`, `["a","a"]`} {
+	for _, bad := range []string{`nope`, `null`, `["local"]`, `{"a":1}`, `[{"source":"x","name":"tdd"}]`, `["a","a"]`} {
 		_, err = ParseHarnessSkills(bad)
 		assert.Error(t, err, bad)
 	}

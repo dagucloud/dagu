@@ -56,7 +56,7 @@ func ParseHarnessSkills(raw any) ([]HarnessSkill, error) {
 	var list []any
 	fromText := false
 	if text, ok := raw.(string); ok {
-		if err := json.Unmarshal([]byte(text), &list); err != nil {
+		if err := json.Unmarshal([]byte(text), &list); err != nil || list == nil {
 			return nil, fmt.Errorf("skills must be an array, or a JSON-encoded array or ${...} reference, of skill names and objects")
 		}
 		fromText = true

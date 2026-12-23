@@ -509,8 +509,9 @@ binary, unlike a remote action's schema. It checks:
 - A `harnesses:` entry's `prompt_flag` set when `prompt_mode` is not
   `flag`, or unset when it is: `prompt_flag is only valid when prompt_mode
   is flag` / `prompt_flag is required when prompt_mode is flag`.
-- `with.skills` not an array, or a JSON-encoded array when it resolves from a
-  variable, of `{source, name}` objects, with an invalid
+- `with.skills` not an array of skill names and `{source, name}` objects
+  (`dagu validate`), or, for a variable reference, not a JSON-encoded array of
+  `{source, name}` objects once the step runs, with an invalid
   source (an abbreviated commit included) or name, or with a duplicate name:
   for example `skills[0].source must be GitHub owner/repo, optionally
   followed by @<tag> or @<full commit SHA>`.
