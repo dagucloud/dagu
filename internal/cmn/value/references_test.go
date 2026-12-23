@@ -146,6 +146,13 @@ func TestReferenceScopes(t *testing.T) {
 	assert.Empty(t, value.ReferenceScopes(`node:${TAG}-$TAG-${TAG:-22}-\${steps.a.outputs.tag}`))
 }
 
+func TestWithoutReferences(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "dev---x-", value.WithoutReferences("dev-${params.env}-$TAG-x-${A:-b}$1"))
+	assert.Equal(t, `a-\${TAG}-$-b`, value.WithoutReferences(`a-\${TAG}-$-b`))
+}
+
 func TestHasReferenceToPath(t *testing.T) {
 	t.Parallel()
 

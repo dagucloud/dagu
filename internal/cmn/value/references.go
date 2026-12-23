@@ -152,6 +152,22 @@ func HasAnyReference(raw string) bool {
 	return false
 }
 
+// WithoutReferences returns raw without its unescaped ${...}, $NAME, and $N
+// references, the forms that HasAnyReference finds.
+func WithoutReferences(raw string) string {
+	var text strings.Builder
+	last := 0
+	for _, loc := range reVarSubstitution.FindAllStringIndex(raw, -1) {
+		if isEscapedDollar(raw, loc[0]) {
+			continue
+		}
+		text.WriteString(raw[last:loc[0]])
+		last = loc[1]
+	}
+	text.WriteString(raw[last:])
+	return text.String()
+}
+
 // EnvReferenceNames returns the environment names that raw refers to with
 // ${NAME}, $NAME, ${NAME:-word}, ${#NAME} or ${env.NAME}, including those in
 // the word, in order and without duplicates. An escaped dollar is not a
