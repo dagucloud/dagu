@@ -414,7 +414,7 @@ func (s *Store) sweep() error {
 			// Its process still runs.
 			continue
 		}
-		if err := errors.Join(os.RemoveAll(filepath.Join(s.dir, tmpDir, e.Name())), unlock()); err != nil {
+		if err := errors.Join(os.RemoveAll(filepath.Join(s.dir, tmpDir, e.Name())), unlock()); err != nil { //nolint:gosec // path is built from the store's own layout
 			return err
 		}
 	}
