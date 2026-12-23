@@ -27819,6 +27819,11 @@ components:
           items:
             type: string
           description: "New DAGs that a pull suspended, since it found them renamed from a suspended DAG"
+        renamed:
+          type: array
+          items:
+            $ref: "#/components/schemas/SyncRenamedDAG"
+          description: "DAGs that a pull found renamed and that had something stored under the names of their files"
         errors:
           type: array
           items:
@@ -27829,6 +27834,37 @@ components:
       required:
         - success
         - timestamp
+
+    SyncRenamedDAG:
+      type: object
+      description: "A DAG that a pull takes for renamed, since a new DAG has the content of one that left the repository"
+      properties:
+        from:
+          type: string
+          description: "Sync item ID of the DAG that left the repository"
+        to:
+          type: string
+          description: "Sync item ID of the new DAG"
+        moved:
+          type: array
+          items:
+            $ref: "#/components/schemas/DAGDataKind"
+          description: "What the new name has from the old one"
+        left:
+          type: array
+          items:
+            $ref: "#/components/schemas/DAGDataKind"
+          description: "What stays under the old name. A pull always leaves the webhook, since equal content only suggests a rename, and the senders of one DAG must not start another"
+      required:
+        - from
+        - to
+        - moved
+        - left
+
+    DAGDataKind:
+      type: string
+      enum: ["settings", "notifications", "incident-policy", "periods", "pin", "webhook"]
+      description: "Data that is stored for a DAG under the name of its file. periods are the times in which the DAG was suspended"
 
     SyncPublishRequest:
       type: object

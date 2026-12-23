@@ -1244,11 +1244,40 @@ func (store *Store) renameTarget(located ResolvedFile, newID string) (newFilePat
 
 // CarryData gives the DAG newID a copy of the data of the DAG oldID, as the
 // store's DAGData does.
-func (store *Store) CarryData(ctx context.Context, oldID, newID string, keep bool) (func(context.Context), error) {
+func (store *Store) CarryData(ctx context.Context, oldID, newID string, keep, webhook bool) (copied []string, drop func(context.Context) (moved, left []string), err error) {
 	if store.dagData == nil {
-		return func(context.Context) {}, nil
+		return nil, func(context.Context) (moved, left []string) { return nil, nil }, nil
 	}
-	return store.dagData.Carry(ctx, oldID, newID, keep)
+	return store.dagData.Carry(ctx, oldID, newID, keep, webhook)
+}
+
+// NamesInUse implements [persis.DAGDefinitionStore].
+func (store *Store) NamesInUse(ctx context.Context, names []string) (map[string]bool, error) {
+	// The saved index may lack a file that was made since.
+	scan, err := Discover(store.baseDir, store.discoveryOptions(store.recursive))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("failed to discover DAGs: %w", err)
+	}
+	here := make(map[string]bool, len(scan.Files))
+	for _, file := range scan.Files {
+		here[fileutil.TrimYAMLFileExtension(filepath.Base(filepath.FromSlash(file.RelPath)))] = true
+	}
+	inUse := make(map[string]bool)
+	for _, name := range names {
+		if here[name] {
+			inUse[name] = true
+			continue
+		}
+		// A search path or the library can have the name.
+		_, err := store.locateDAG(context.WithValue(ctx, savedIndexLookupKey{}, true), name)
+		switch {
+		case err == nil || errors.Is(err, persis.ErrDAGBlocked):
+			inUse[name] = true
+		case !errors.Is(err, os.ErrNotExist) && !errors.Is(err, persis.ErrDAGNotFound):
+			return nil, fmt.Errorf("failed to look up DAG %s: %w", name, err)
+		}
+	}
+	return inUse, nil
 }
 
 // removeDAGRecord removes a deleted DAG's record. A failure is logged and

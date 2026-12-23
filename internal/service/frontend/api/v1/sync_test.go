@@ -1151,6 +1151,26 @@ func TestToAPISyncResultIncludesDeletedItems(t *testing.T) {
 	assert.Equal(t, []string{"scripts/run.sh"}, *result.Deleted)
 }
 
+func TestToAPISyncResultNamesRenamedDAGs(t *testing.T) {
+	t.Parallel()
+
+	result := toAPISyncResult(&gitsync.SyncResult{Renamed: []gitsync.RenamedDAG{
+		{From: "etl", To: "nightly", Moved: []string{"settings", "incident-policy"}, Left: []string{"webhook"}},
+		{From: "load", To: "import", Moved: []string{"pin"}},
+	}})
+
+	require.NotNil(t, result.Renamed)
+	assert.Equal(t, []apigen.SyncRenamedDAG{
+		{
+			From: "etl", To: "nightly",
+			Moved: []apigen.DAGDataKind{apigen.DAGDataKindSettings, apigen.DAGDataKindIncidentPolicy},
+			Left:  []apigen.DAGDataKind{apigen.DAGDataKindWebhook},
+		},
+		{From: "load", To: "import", Moved: []apigen.DAGDataKind{apigen.DAGDataKindPin}, Left: []apigen.DAGDataKind{}},
+	}, *result.Renamed)
+	assert.Nil(t, toAPISyncResult(&gitsync.SyncResult{}).Renamed)
+}
+
 // configSyncService keeps the settings that UpdateConfig saves, and
 // returns warnings with them.
 type configSyncService struct {

@@ -943,9 +943,28 @@ func toAPISyncResult(result *gitsync.SyncResult) api.SyncResultResponse {
 		Modified:  ptrOf(result.Modified),
 		Conflicts: ptrOf(result.Conflicts),
 		Suspended: ptrOf(result.Suspended),
+		Renamed:   toAPISyncRenamedDAGs(result.Renamed),
 		Errors:    toAPISyncErrors(result.Errors),
 		Timestamp: result.Timestamp,
 	}
+}
+
+func toAPISyncRenamedDAGs(renamed []gitsync.RenamedDAG) *[]api.SyncRenamedDAG {
+	if len(renamed) == 0 {
+		return nil
+	}
+	kinds := func(names []string) []api.DAGDataKind {
+		result := make([]api.DAGDataKind, len(names))
+		for i, name := range names {
+			result[i] = api.DAGDataKind(name)
+		}
+		return result
+	}
+	result := make([]api.SyncRenamedDAG, len(renamed))
+	for i, dag := range renamed {
+		result[i] = api.SyncRenamedDAG{From: dag.From, To: dag.To, Moved: kinds(dag.Moved), Left: kinds(dag.Left)}
+	}
+	return &result
 }
 
 func toAPISyncErrors(errors []gitsync.SyncError) *[]api.SyncError {

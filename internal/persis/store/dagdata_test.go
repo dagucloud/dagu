@@ -183,14 +183,43 @@ func TestDAGDataRename(t *testing.T) {
 	assert.Empty(t, s.of(t, "etl"))
 }
 
-// A rename of a DAG that has nothing leaves what the new name has.
-func TestDAGDataRenameWithoutData(t *testing.T) {
+// A renamed DAG gets nothing that a deleted DAG left under the new name, also of
+// what it did not have itself. A rename that fails puts it back.
+func TestDAGDataRenameClearsLeftovers(t *testing.T) {
 	t.Parallel()
 	s := newDAGDataStores(t)
+	now := time.Now().UTC()
+	require.NoError(t, s.settings.Upsert(t.Context(), &dagsettings.Settings{DAGName: "etl", Profile: "etl", CreatedAt: now, UpdatedAt: now}))
 	s.saveRecords(t, "nightly", "deleted")
+	require.NoError(t, s.pins.Pin(t.Context(), "nightly"))
+	leftovers := s.of(t, "nightly")
+	data := store.NewDAGData(s.backend, true)
 
-	require.NoError(t, store.NewDAGData(s.backend, true).Rename(t.Context(), "etl", "nightly", func() error { return nil }))
-	assert.Equal(t, dagRecordsOf("deleted"), s.of(t, "nightly"))
+	require.ErrorIs(t, data.Rename(t.Context(), "etl", "nightly", func() error { return assert.AnError }), assert.AnError)
+	assert.Equal(t, leftovers, s.of(t, "nightly"))
+
+	require.NoError(t, data.Rename(t.Context(), "etl", "nightly", func() error {
+		assert.Equal(t, "etl", s.of(t, "nightly")["settings"])
+		assert.NotContains(t, s.of(t, "nightly"), "incidents", "a run that starts now must not page")
+		return nil
+	}))
+	assert.Equal(t, map[string]string{"settings": "etl"}, s.of(t, "nightly"))
+}
+
+// Without webhook, the webhook stays under the old name, and drop says so.
+func TestDAGDataCarryLeavesWebhook(t *testing.T) {
+	t.Parallel()
+	s := newDAGDataStores(t)
+	s.save(t, "etl", "etl")
+
+	_, drop, err := store.NewDAGData(s.backend, true).Carry(t.Context(), "etl", "nightly", false, false)
+	require.NoError(t, err)
+	moved, left := drop(t.Context())
+
+	assert.Equal(t, map[string]string{"webhook": "etl"}, s.of(t, "etl"))
+	assert.NotContains(t, s.of(t, "nightly"), "webhook")
+	assert.NotContains(t, moved, "webhook")
+	assert.Equal(t, []string{"webhook"}, left)
 }
 
 // putError is a collection whose writes of new records fail.
@@ -267,16 +296,19 @@ func TestDAGDataCarry(t *testing.T) {
 	s.save(t, "etl", "etl")
 	data := store.NewDAGData(s.backend, true)
 
-	_, err := data.Carry(t.Context(), "etl", "nightly", false)
+	_, _, err := data.Carry(t.Context(), "etl", "nightly", false, true)
 	require.NoError(t, err)
 	assert.Equal(t, dagDataOf("etl"), s.of(t, "etl"))
 	assert.Equal(t, dagRecordsOf("etl"), s.of(t, "nightly"))
 
-	drop, err := data.Carry(t.Context(), "etl", "nightly", false)
+	copied, drop, err := data.Carry(t.Context(), "etl", "nightly", false, true)
 	require.NoError(t, err)
-	drop(t.Context())
+	moved, left := drop(t.Context())
 	assert.Empty(t, s.of(t, "etl"))
 	assert.Equal(t, dagDataOf("etl"), s.of(t, "nightly"))
+	assert.Equal(t, []string{"settings", "notifications", "incident-policy", "periods"}, copied)
+	assert.Equal(t, append(copied, "pin", "webhook"), moved)
+	assert.Empty(t, left)
 }
 
 // With keep, a DAG that has the new name keeps its own, and the old name keeps
@@ -288,7 +320,7 @@ func TestDAGDataCarryKeeps(t *testing.T) {
 	s.save(t, "nightly", "nightly")
 	require.NoError(t, s.notifications.DeleteByDAGName(t.Context(), "nightly"))
 
-	drop, err := store.NewDAGData(s.backend, true).Carry(t.Context(), "etl", "nightly", true)
+	_, drop, err := store.NewDAGData(s.backend, true).Carry(t.Context(), "etl", "nightly", true, true)
 	require.NoError(t, err)
 	drop(t.Context())
 
@@ -320,7 +352,7 @@ func TestDAGDataCarryKeepsWritesToBothNames(t *testing.T) {
 	t.Parallel()
 	s := newDAGDataStores(t)
 	s.save(t, "etl", "etl")
-	drop, err := store.NewDAGData(s.backend, true).Carry(t.Context(), "etl", "nightly", false)
+	_, drop, err := store.NewDAGData(s.backend, true).Carry(t.Context(), "etl", "nightly", false, true)
 	require.NoError(t, err)
 
 	s.saveRecords(t, "etl", "alice")
@@ -339,11 +371,11 @@ func TestDAGDataCarryFailsAfterAnother(t *testing.T) {
 	t.Parallel()
 	s := newDAGDataStores(t)
 	s.save(t, "etl", "etl")
-	_, err := store.NewDAGData(s.backend, true).Carry(t.Context(), "etl", "nightly", false)
+	_, _, err := store.NewDAGData(s.backend, true).Carry(t.Context(), "etl", "nightly", false, true)
 	require.NoError(t, err)
 	s.backend.wrapped[persis.CollectionIncidents] = getError{s.backend.MemoryBackend.Collection(persis.CollectionIncidents)}
 
-	_, err = store.NewDAGData(s.backend, true).Carry(t.Context(), "etl", "nightly", true)
+	_, _, err = store.NewDAGData(s.backend, true).Carry(t.Context(), "etl", "nightly", true, true)
 
 	require.ErrorIs(t, err, assert.AnError)
 	assert.Equal(t, dagRecordsOf("etl"), s.of(t, "nightly"))

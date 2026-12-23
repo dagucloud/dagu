@@ -217,7 +217,10 @@ func TestPullHoldsStoreLock(t *testing.T) {
 type testDAGData struct {
 	names       map[string]bool
 	settings    map[string]string
+	webhooks    map[string]string
+	inUse       []string
 	reads       int
+	lookups     int
 	onCarry     func(newName string) error
 	onCarryData func(newName string) error
 	onDrop      func(oldName string)
@@ -240,23 +243,44 @@ func (s *testDAGData) CarrySuspension(_ context.Context, oldName, newName string
 	return nil
 }
 
-func (s *testDAGData) CarryData(_ context.Context, oldName, newName string, keep bool) (func(context.Context), error) {
+func (s *testDAGData) CarryData(_ context.Context, oldName, newName string, keep, webhook bool) ([]string, func(context.Context) (moved, left []string), error) {
 	if s.onCarryData != nil {
 		if err := s.onCarryData(newName); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
+	var copied []string
 	settings, ok := s.settings[oldName]
-	if _, taken := s.settings[newName]; !ok || taken && keep {
-		return func(context.Context) {}, nil
+	if _, taken := s.settings[newName]; ok && (!taken || !keep) {
+		s.settings[newName] = settings
+		copied = []string{"settings"}
 	}
-	s.settings[newName] = settings
-	return func(context.Context) {
+	return copied, func(context.Context) (moved, left []string) {
 		if s.onDrop != nil {
 			s.onDrop(oldName)
 		}
-		delete(s.settings, oldName)
+		if len(copied) > 0 {
+			delete(s.settings, oldName)
+		}
+		moved = copied
+		if token, ok := s.webhooks[oldName]; ok && webhook {
+			delete(s.webhooks, oldName)
+			s.webhooks[newName] = token
+			moved = append(moved, "webhook")
+		} else if ok {
+			left = []string{"webhook"}
+		}
+		return moved, left
 	}, nil
+}
+
+func (s *testDAGData) NamesInUse(_ context.Context, names []string) (map[string]bool, error) {
+	s.lookups++
+	inUse := make(map[string]bool)
+	for _, name := range names {
+		inUse[name] = slices.Contains(s.inUse, name)
+	}
+	return inUse, nil
 }
 
 func (s *testDAGData) list() []string {
@@ -515,6 +539,7 @@ func TestPullKeepsSettingsOfRenamedDAG(t *testing.T) {
 	for _, tc := range []struct {
 		name                   string
 		before, removed, added []string
+		inUse                  []string
 		edited                 string
 		settings, want         map[string]string
 	}{
@@ -553,10 +578,18 @@ func TestPullKeepsSettingsOfRenamedDAG(t *testing.T) {
 			want:     map[string]string{"etl": "etl"},
 		},
 		{
-			name:   "NewNameInFolder",
-			before: []string{"etl", "sub/nightly"}, removed: []string{"etl"}, added: []string{"nightly"},
+			// Another DAG, which may not be published, has the new name.
+			name:   "NewNameInUse",
+			before: []string{"etl"}, removed: []string{"etl"}, added: []string{"nightly"}, inUse: []string{"nightly"},
 			settings: map[string]string{"etl": "etl", "nightly": "nightly"},
 			want:     map[string]string{"etl": "etl", "nightly": "nightly"},
+		},
+		{
+			// A file in a folder that no DAG is read from has no settings.
+			name:   "NewNameInFolder",
+			before: []string{"etl", "sub/nightly"}, removed: []string{"etl"}, added: []string{"nightly"},
+			settings: map[string]string{"etl": "etl", "nightly": "deleted"},
+			want:     map[string]string{"nightly": "etl"},
 		},
 		{
 			// A folder is no part of the name that settings are kept by.
@@ -578,7 +611,7 @@ func TestPullKeepsSettingsOfRenamedDAG(t *testing.T) {
 				require.NoError(t, os.WriteFile(filepath.Join(env.dagsDir, tc.edited+".yaml"), []byte(lockTestSaved), 0o600))
 			}
 			svc, data := env.withSuspensions(t)
-			data.settings = tc.settings
+			data.settings, data.inUse = tc.settings, tc.inUse
 
 			_, err := svc.Pull(env.ctx)
 
@@ -586,6 +619,40 @@ func TestPullKeepsSettingsOfRenamedDAG(t *testing.T) {
 			assert.Equal(t, tc.want, data.settings)
 		})
 	}
+}
+
+// Files of equal content can be those of two customers, so a pull leaves the
+// webhook, whose senders would start the new DAG, and says what to do. A move
+// knows of the rename and takes the webhook along.
+func TestPullLeavesWebhookOfRenamedDAG(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{
+		{path: "ops/acme.yaml", content: lockTestSynced},
+		{path: "load.yaml", content: lockTestRemote},
+	})
+	env.changeRemote(t, []string{"ops/acme"}, []string{"ops/globex"})
+	svc, data := env.withSuspensions(t)
+	data.settings["acme"] = "acme"
+	data.webhooks = map[string]string{"acme": "token-1", "load": "token-2"}
+
+	result, err := svc.Pull(env.ctx)
+
+	require.NoError(t, err)
+	assert.Equal(t, []gitsync.RenamedDAG{{
+		From: "ops/acme", To: "ops/globex", Moved: []string{"settings"}, Left: []string{"webhook"},
+	}}, result.Renamed)
+	assert.Contains(t, result.Message, "ops/acme as ops/globex (settings)")
+	assert.Contains(t, result.Message, "the webhook of acme still points to acme: create one for globex and give senders its URL")
+	assert.Equal(t, 1, data.lookups)
+
+	result, err = svc.Pull(env.ctx)
+	require.NoError(t, err)
+	assert.Empty(t, result.Renamed)
+	assert.Equal(t, 1, data.lookups, "a pull without a rename looks up nothing")
+
+	require.NoError(t, svc.Move(env.ctx, "load", "import", "", false))
+	assert.Equal(t, map[string]string{"acme": "token-1", "import": "token-2"}, data.webhooks)
 }
 
 // The new DAG has its settings before its file appears, and the old name has

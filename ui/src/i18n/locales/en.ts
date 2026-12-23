@@ -887,6 +887,12 @@ export const baseEnglish = {
   'Pulled {synced}, removed {deleted}': 'Pulled {synced}, removed {deleted}',
   'Suspended, as renames of a suspended DAG: {names}':
     'Suspended, as renames of a suspended DAG: {names}',
+  'Renamed DAGs keep what they had: {names}':
+    'Renamed DAGs keep what they had: {names}',
+  'Webhooks still point to the old names of renamed DAGs: {names}. Create new ones and give senders their URLs.':
+    'Webhooks still point to the old names of renamed DAGs: {names}. Create new ones and give senders their URLs.',
+  'Suspended periods': 'Suspended periods',
+  Pin: 'Pin',
   'Published {item}': 'Published {item}',
   'Published {count} item': 'Published {count} item',
   'Published {count} items': 'Published {count} items',

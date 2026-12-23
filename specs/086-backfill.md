@@ -254,17 +254,25 @@ dagu backfill start <DAG> (--from <time> [--to <time>] [--by <dates entry>] | --
   that has the flag of an earlier DAG.
 - A renamed DAG keeps what is stored for it under its file name: its DAG
   settings, notification settings, incident policy, webhook, pin, and own
-  periods. That holds for the same renames as the suspension.
+  periods. That holds for the same renames as the suspension, except that a pull
+  leaves the webhook. The log names the old and the new name, and what moved.
   - A rename through the API that cannot move them fails, and the DAG keeps its
-    old name with all of them. What a deleted DAG left under the new name gives
-    way to what the DAG has. A webhook left there does not, since its callers
+    old name with all of them. What a deleted DAG left under the new name is
+    removed, also of the kinds that the renamed DAG does not have, and is put
+    back when the rename fails. A webhook left there is not, since its callers
     would start the renamed DAG: the rename answers HTTP 409.
   - Git sync copies them before the file has its new name, and removes them
     from the old name once that file is gone. A pull that cannot copy them
-    fails before it changes a file, and the next one tries again. A webhook
-    left under the new name stays, the DAG's own stays under the old name, and
-    the log says so. When Dagu stops after the files changed, the webhook and
-    the pin can stay under the old name.
+    fails before it changes a file, and the next one tries again. When Dagu
+    stops after the files changed, the pin, and the webhook of a move, can stay
+    under the old name.
+  - A pull only finds that a new DAG has the content of one that is gone, which
+    can be the DAG of another customer. It leaves the webhook, with its public
+    URL, under the old name, so that no sender starts another DAG. A git sync
+    move takes the webhook along, unless the new name has one.
+  - The pull's result names each renamed DAG that had something, with what moved
+    and what stays. For a webhook that stays, it says to create one for the new
+    name. The webhook of a DAG that is gone is still listed, and can be deleted.
   - A DAG that is saved under the old name in the meantime keeps what is there.
   - A git sync move that records a rename made on disk keeps what the new name
     has of its own; the rest stays under the old name.
@@ -273,12 +281,18 @@ dagu backfill start <DAG> (--from <time> [--to <time>] [--by <dates entry>] | --
   - When a pull finds several gone or several new files with one content, which
     DAG became which is unknown. What they have stays under the old names, and
     the log names them.
+  - Git sync moves nothing to a name that another DAG has, which may be one that
+    is not published, one that does not load, or one of the library. What each
+    of them has stays, and the log says so.
   - What is stored under a name that files in several folders have is that of
     the DAG at the top of the DAG directory, also when it arrives with the same
     pull. When none is at the top, what a DAG renamed to that name has stays
     under its old name.
   - When something is changed under both names while the DAG is renamed, each
     name keeps its own.
+  - A run that is queued or runs while its DAG is renamed reports under the old
+    name. Its alerts may miss the DAG's own notification settings and incident
+    policy, and then follow the workspace's or the global ones.
 - A DAG's latest run is its newest run that is not a backfill run, wherever
   the latest run is shown or checked: the DAG list, the DAG's details,
   `dagu status`, and the scheduler. A DAG whose only runs are backfill runs

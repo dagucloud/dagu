@@ -197,6 +197,9 @@ func runSyncPull(ctx *Context, _ []string) error {
 		if len(result.Suspended) > 0 {
 			fmt.Printf("  Suspended, as renames of a suspended DAG: %s\n", strings.Join(result.Suspended, ", "))
 		}
+		for _, note := range gitsync.RenameNotes(result.Renamed) {
+			fmt.Printf("  Note: %s\n", note)
+		}
 	} else {
 		fmt.Printf("Pull completed with issues: %s\n", result.Message)
 	}

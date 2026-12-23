@@ -268,6 +268,32 @@ func TestLibraryDAGRepositoryRename(t *testing.T) {
 	}
 }
 
+// A name is in use when a DAG file has it that a lookup reads: also a new one,
+// one that does not load, and the library's. One in a folder counts only where
+// folders are read.
+func TestNamesInUse(t *testing.T) {
+	ctx := context.Background()
+	for _, recursive := range []bool{false, true} {
+		cfg, _ := libraryConfig(t, true)
+		cfg.DAGDiscovery.Recursive = recursive
+		stores := openNamespace(t, cfg, persisfile.NewServerStores(cfg), "weather")
+		writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, "top.yaml"))
+		_, _, err := stores.DAGRepository.List(ctx, persis.DAGListOptions{})
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(stores.Paths.DAGsDir, "broken.yaml"), []byte("steps: ["), 0o600))
+		writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, "team", "report.yaml"))
+
+		inUse, err := stores.DAGRepository.NamesInUse(ctx, []string{"top", "broken", "report", sampleDAG, "free"})
+
+		require.NoError(t, err)
+		want := map[string]bool{"top": true, "broken": true, sampleDAG: true}
+		if recursive {
+			want["report"] = true
+		}
+		assert.Equal(t, want, inUse, "recursive: %t", recursive)
+	}
+}
+
 // With dag_discovery.symlinks on, the library store lists and finds a DAG
 // whose file links within the library, and follows no link out of it: the
 // listing reports that link instead.

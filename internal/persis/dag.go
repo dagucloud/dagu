@@ -118,7 +118,10 @@ type DAGDefinitionStore interface {
 	// oldID is suspended, and resumes none. Rename does so itself.
 	CarrySuspension(ctx context.Context, oldID, newID string) error
 	// CarryData is Carry of the store's DAGData. Rename moves the data itself.
-	CarryData(ctx context.Context, oldID, newID string, keep bool) (drop func(context.Context), err error)
+	CarryData(ctx context.Context, oldID, newID string, keep, webhook bool) (copied []string, drop func(context.Context) (moved, left []string), err error)
+	// NamesInUse returns which of names a lookup finds a DAG by, or a DAG file
+	// has that does not load. It reads the DAG directory, once for all names.
+	NamesInUse(ctx context.Context, names []string) (map[string]bool, error)
 	// SuspendedSince reports when the suspension of a DAG began, or false
 	// when the DAG is not suspended. Suspending a suspended DAG keeps it.
 	SuspendedSince(ctx context.Context, id string) (time.Time, bool, error)
@@ -130,15 +133,19 @@ type DAGDefinitionStore interface {
 type DAGData interface {
 	// Rename calls rename, which renames the DAG's file, and moves the data.
 	// When either fails, both stay under oldName. What a deleted DAG left
-	// under newName gives way, except its webhook: then nothing is renamed,
+	// under newName is removed, except its webhook: then nothing is renamed,
 	// and the error wraps auth.ErrWebhookAlreadyExists.
 	Rename(ctx context.Context, oldName, newName string, rename func() error) error
 	// Carry gives newName a copy of the data, for a caller that renames the
-	// file itself. Once the file has its new name, drop takes the data from
-	// oldName, with the webhook and the pin, which Carry does not copy.
-	// Without drop, both names have the data. A webhook that newName has
-	// stays, and with keep, so does the rest that it has of its own.
-	Carry(ctx context.Context, oldName, newName string, keep bool) (drop func(context.Context), err error)
+	// file itself, and returns the kinds of data it copied. It removes what a
+	// deleted DAG left under newName. With keep, newName keeps what it has of
+	// its own instead.
+	//
+	// Once the file has its new name, drop takes the data from oldName, with
+	// the pin and, when webhook is set, the webhook, neither of which Carry
+	// copies. It returns the kinds that newName has from oldName, and those
+	// that stay under oldName. A webhook that newName has stays.
+	Carry(ctx context.Context, oldName, newName string, keep, webhook bool) (copied []string, drop func(context.Context) (moved, left []string), err error)
 }
 
 // DAGLoadOptions controls how a DAG specification is built.

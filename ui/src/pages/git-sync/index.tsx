@@ -3,6 +3,7 @@
 
 import {
   components,
+  DAGDataKind,
   SyncConfigResponseSource,
   SyncStatus,
   SyncSummary,
@@ -108,6 +109,18 @@ type SyncConfigResponse = components['schemas']['SyncConfigResponse'];
 const ALL_KINDS = 'all';
 // The names a default commit message lists before it counts the rest.
 const NAMED_IN_MESSAGE = 3;
+
+// Long enough to read what is left to do.
+const ACTION_TOAST_MS = 15000;
+
+const DAG_DATA_LABELS: Record<DAGDataKind, string> = {
+  [DAGDataKind.settings]: 'Settings',
+  [DAGDataKind.notifications]: 'Notifications',
+  [DAGDataKind.incident_policy]: 'Incident policy',
+  [DAGDataKind.periods]: 'Suspended periods',
+  [DAGDataKind.pin]: 'Pin',
+  [DAGDataKind.webhook]: 'Webhook',
+};
 
 const INTERVAL_UNITS: [seconds: number, unit: string][] = [
   [86400, 'd'],
@@ -515,6 +528,37 @@ export default function GitSyncPage() {
               names: suspended.join(', '),
             }),
             { variant: 'info' }
+          );
+        }
+        const renamed = response.data?.renamed ?? [];
+        const kept = renamed.filter(({ moved }) => moved.length > 0);
+        if (kept.length > 0) {
+          showToast(
+            ts('Renamed DAGs keep what they had: {names}', {
+              names: kept
+                .map(({ from, to, moved }) => {
+                  const kinds = moved.map((kind) => ts(DAG_DATA_LABELS[kind]));
+                  return `${from} → ${to} (${kinds.join(', ')})`;
+                })
+                .join(', '),
+            }),
+            { variant: 'info' }
+          );
+        }
+        const webhooks = renamed.filter(({ left }) =>
+          left.includes(DAGDataKind.webhook)
+        );
+        if (webhooks.length > 0) {
+          showToast(
+            ts(
+              'Webhooks still point to the old names of renamed DAGs: {names}. Create new ones and give senders their URLs.',
+              {
+                names: webhooks
+                  .map(({ from, to }) => `${from} → ${to}`)
+                  .join(', '),
+              }
+            ),
+            { variant: 'info', duration: ACTION_TOAST_MS }
           );
         }
       }

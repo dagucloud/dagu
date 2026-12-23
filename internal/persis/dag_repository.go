@@ -220,9 +220,15 @@ func (r *DAGRepository) CarrySuspension(ctx context.Context, oldID, newID string
 }
 
 // CarryData gives the DAG newID a copy of what is kept for the DAG oldID, for
-// a caller that renames the file itself, as [DAGData] describes.
-func (r *DAGRepository) CarryData(ctx context.Context, oldID, newID string, keep bool) (drop func(context.Context), err error) {
-	return r.store.CarryData(ctx, oldID, newID, keep)
+// a caller that renames the file itself. See [DAGData].
+func (r *DAGRepository) CarryData(ctx context.Context, oldID, newID string, keep, webhook bool) (copied []string, drop func(context.Context) (moved, left []string), err error) {
+	return r.store.CarryData(ctx, oldID, newID, keep, webhook)
+}
+
+// NamesInUse returns which of names a DAG has already, also one that does not
+// load. It reads the DAG directory, once for all names.
+func (r *DAGRepository) NamesInUse(ctx context.Context, names []string) (map[string]bool, error) {
+	return r.store.NamesInUse(ctx, names)
 }
 
 // SuspendedSince reports when the suspension of a DAG began, or false when
