@@ -180,8 +180,8 @@ func (a *API) testIdentityConnection(ctx context.Context, conn *connection.Conne
 }
 
 // auditIdentityTest records where a test of conn sent a token, which sub and
-// aud the token had, and the outcome. The entry holds no token, and is written also
-// when the client left.
+// aud the token had, and the outcome. The entry holds no token, and is written
+// also when the client left.
 func (a *API) auditIdentityTest(ctx context.Context, conn *connection.Connection, result *probe.Result) {
 	details := connectionAuditKey(conn)
 	details["provider"] = string(conn.Provider)

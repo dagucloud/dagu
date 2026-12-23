@@ -1240,15 +1240,15 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	}
 
 	prompt := extractPrompt(step)
-	projectSkills := workDirSkills(step, configs[0])
-	if len(skills) > 0 || len(projectSkills) > 0 {
-		for i := range configs {
-			if err := configureSkillProvider(&configs[i], len(skills) > 0); err != nil {
-				return nil, err
-			}
-			if err := validateSkillWorkingDirectory(configs[i], env.WorkingDir); err != nil {
-				return nil, err
-			}
+	for i := range configs {
+		if len(skills) == 0 && len(workDirSkills(step, configs[i])) == 0 {
+			continue
+		}
+		if err := configureSkillProvider(&configs[i], len(skills) > 0); err != nil {
+			return nil, err
+		}
+		if err := validateSkillWorkingDirectory(configs[i], env.WorkingDir); err != nil {
+			return nil, err
 		}
 	}
 	if err := checkMCPServers(step, env.DAG, configs, prompt); err != nil {
@@ -1261,7 +1261,7 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		step:          step,
 		configs:       configs,
 		skills:        skills,
-		projectSkills: projectSkills,
+		projectSkills: workDirSkills(step, configs[0]),
 		prompt:        prompt,
 		script:        step.Script,
 		workDir:       env.WorkingDir,
@@ -1275,10 +1275,10 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	return e, nil
 }
 
-// workDirSkills returns the skills of the skills directory that each attempt
-// of step gets in the working directory: those of a harness.run step, and
-// those of an agent.run step whose provider, that of cfg, takes them there
-// (Spec 091 "Skills").
+// workDirSkills returns the skills of the skills directory that an attempt
+// of step with cfg gets in the working directory: those of a harness.run
+// step, and those of an agent.run step whose provider, that of cfg, takes
+// them there (Spec 091 "Skills").
 func workDirSkills(step ir.Step, cfg providerConfig) []ir.SkillEntry {
 	run := step.AgentRun
 	if run == nil {
@@ -1611,7 +1611,7 @@ func validateHarnessStep(step ir.Step) error {
 
 func validatePromptCommand(step ir.Step) error {
 	if len(step.HarnessPromptFiles) > 0 {
-		if len(step.Commands) > 0 || step.AgentRun != nil {
+		if len(step.Commands) > 0 || step.AgentRun != nil && step.AgentRun.Prompt != "" {
 			return ir.NewValidationError("with.prompt_files", nil, fmt.Errorf("with.prompt and with.prompt_files are mutually exclusive"))
 		}
 		return nil

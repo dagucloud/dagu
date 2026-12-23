@@ -98,6 +98,41 @@ func TestAskUserEnd(t *testing.T) {
 	require.Len(t, model.received(), 1)
 }
 
+// The answer that ends an ask_user step of a sub DAG-run ends the sub DAG-run,
+// and the parent that waited on it goes on.
+func TestSubDAGAskUser(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	model := newFakeModel(t)
+	dagu.WriteFile(subFile, fmt.Sprintf(`name: %s
+working_dir: .
+steps:
+  - id: call
+    action: dag.run
+    with:
+      dag: %s
+  - id: done
+    depends: [call]
+    run: printf 'done\n'
+    stdout: done.txt
+---
+%s`, subDAG, askDAG, askWorkflow("", askCompletion(model.url))))
+	env := sharedEnv(t)
+	api := startServer(t, dagu, env)
+	const runID = "spec114-sub-ask"
+
+	dagu.RunWithEnv(env, "start", "--run-id="+runID, subFile).ExpectExitCode(0)
+	dagu.WaitForStatus(env, runID, subFile, "Waiting")
+	child := api.waitForSubRun(t, subDAG, runID, "waiting")
+	step := stepAPI{path: fmt.Sprintf("%s/dag-runs/%s/%s/sub-dag-runs/%s/steps/plan/", api.base, subDAG, runID, child)}
+
+	step.post(t, "messages", map[string]string{"message": "Postgres."}).expect(t, http.StatusOK)
+	dagu.WaitForStatus(env, runID, subFile, "Succeeded")
+	dagu.ExpectTextFileContent("after.txt", "reply 2\n")
+	dagu.ExpectTextFileContent("done.txt", "done\n")
+}
+
 // The approval gate of an ask_user step opens when a turn asks nothing.
 // A message sent while the gate waits runs one more turn. A push-back runs a
 // turn with the step's prompt and the feedback in the same messages. The gate
