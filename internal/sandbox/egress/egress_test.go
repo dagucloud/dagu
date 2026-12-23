@@ -1,0 +1,264 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package egress
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"net/netip"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+)
+
+// tcpPair returns the two ends of a TCP connection, which can close one half.
+func tcpPair(t *testing.T) (net.Conn, net.Conn) {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { _ = l.Close() }()
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		c, _ := l.Accept()
+		accepted <- c
+	}()
+	dialed, err := net.Dial("tcp", l.Addr().String())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = dialed.Close() })
+	other := <-accepted
+	require.NotNil(t, other)
+	t.Cleanup(func() { _ = other.Close() })
+	return dialed, other
+}
+
+// fakeNet records what a server looks up and dials. Its dial returns one end
+// of a connection whose other end is remote.
+type fakeNet struct {
+	mu      sync.Mutex
+	names   map[string][]netip.Addr
+	refuse  map[netip.AddrPort]bool
+	looked  []string
+	dialed  []netip.AddrPort
+	remotes chan net.Conn
+}
+
+func newServer(t *testing.T, network sandbox.Network, names map[string][]netip.Addr) (*Server, *fakeNet) {
+	t.Helper()
+	f := &fakeNet{names: names, refuse: map[netip.AddrPort]bool{}, remotes: make(chan net.Conn, 1)}
+	s := New(network)
+	s.lookup = func(_ context.Context, host string) ([]netip.Addr, error) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.looked = append(f.looked, host)
+		addrs, ok := f.names[host]
+		if !ok {
+			return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+		}
+		return addrs, nil
+	}
+	s.dial = func(_ context.Context, addr netip.AddrPort) (net.Conn, error) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.dialed = append(f.dialed, addr)
+		if f.refuse[addr] {
+			return nil, errors.New("connection refused")
+		}
+		local, remote := tcpPair(t)
+		f.remotes <- remote
+		return local, nil
+	}
+	s.hostAddrs = func() ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("192.0.2.10")}, nil
+	}
+	return s, f
+}
+
+// request sends Dial on a new stream to s and returns init's end of the
+// stream, the answer, and the result of Serve.
+func request(t *testing.T, s *Server, host string, port int) (net.Conn, wire.Answer, <-chan error) {
+	t.Helper()
+	guest, hostEnd := tcpPair(t)
+	served := make(chan error, 1)
+	go func() { served <- s.Serve(context.Background(), hostEnd) }()
+	require.NoError(t, wire.NewWriter(guest).Write(wire.Dial{Host: host, Port: port}))
+	m, err := wire.NewInitReader(guest).Read()
+	require.NoError(t, err)
+	return guest, m.(wire.Answer), served
+}
+
+func TestServeRefusesBeforeLookup(t *testing.T) {
+	t.Parallel()
+
+	network := sandbox.Network{Allow: destinations(t, "api.example.com")}
+	for host, want := range map[string]error{
+		"other.example.com": sandbox.ErrNotListed,
+		"my_host.example":   sandbox.ErrInvalidHost,
+	} {
+		s, f := newServer(t, network, nil)
+		_, answer, served := request(t, s, host, 443)
+		require.ErrorIs(t, answer.Err, want, host)
+		require.NoError(t, <-served)
+		assert.Empty(t, f.looked, "a refused name is not looked up")
+	}
+}
+
+func TestServeDialsOnlyCheckedAddresses(t *testing.T) {
+	t.Parallel()
+
+	s, f := newServer(t, sandbox.Network{Open: true}, map[string][]netip.Addr{
+		"example.com": {
+			netip.MustParseAddr("127.0.0.1"),
+			netip.MustParseAddr("192.0.2.10"), // this host
+			netip.MustParseAddr("10.0.0.1"),
+			netip.MustParseAddr("2606:4700::1"),
+			netip.MustParseAddr("::ffff:1.1.1.1"),
+		},
+	})
+	f.refuse[netip.MustParseAddrPort("[2606:4700::1]:443")] = true
+	guest, answer, served := request(t, s, "EXAMPLE.com", 443)
+	require.NoError(t, answer.Err)
+	assert.Equal(t, []string{"example.com"}, f.looked, "the name that matched is the name that is looked up")
+	assert.Equal(t, []netip.AddrPort{
+		netip.MustParseAddrPort("[2606:4700::1]:443"),
+		netip.MustParseAddrPort("1.1.1.1:443"),
+	}, f.dialed)
+
+	// The bytes of the connection pass both ways, and each side can close
+	// its writing half and still read.
+	remote := <-f.remotes
+	_, err := guest.Write([]byte("request"))
+	require.NoError(t, err)
+	require.NoError(t, guest.(*net.TCPConn).CloseWrite())
+	got, err := io.ReadAll(remote)
+	require.NoError(t, err)
+	assert.Equal(t, "request", string(got))
+	_, err = remote.Write([]byte("response"))
+	require.NoError(t, err)
+	require.NoError(t, remote.Close())
+	got, err = io.ReadAll(guest)
+	require.NoError(t, err)
+	assert.Equal(t, "response", string(got))
+	require.NoError(t, <-served)
+}
+
+func TestServeAnswers(t *testing.T) {
+	t.Parallel()
+
+	names := map[string][]netip.Addr{
+		"private.example": {netip.MustParseAddr("10.0.0.1"), netip.MustParseAddr("192.168.0.1")},
+		"down.example":    {netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("127.0.0.1")},
+	}
+	for _, tc := range []struct {
+		host string
+		want error
+	}{
+		{"private.example", sandbox.ErrPrivateAddress},
+		{"missing.example", sandbox.ErrNoAddress},
+		{"down.example", wire.ErrUnreachable},
+		{"169.254.169.254", sandbox.ErrHostAddress},
+	} {
+		s, f := newServer(t, sandbox.Network{Open: true}, names)
+		f.refuse[netip.MustParseAddrPort("1.1.1.1:443")] = true
+		_, answer, served := request(t, s, tc.host, 443)
+		require.ErrorIs(t, answer.Err, tc.want, tc.host)
+		require.NoError(t, <-served)
+	}
+}
+
+// TestServeSharesTheTime checks that an address that drops packets leaves
+// time to dial the next one.
+func TestServeSharesTheTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dropping := netip.MustParseAddr("1.1.1.1")
+		s, _ := newServer(t, sandbox.Network{Open: true}, map[string][]netip.Addr{
+			"example.com": {dropping, netip.MustParseAddr("8.8.8.8")},
+		})
+		s.dial = func(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
+			if addr.Addr() == dropping {
+				<-ctx.Done()
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			local, remote := net.Pipe()
+			t.Cleanup(func() { _ = remote.Close() })
+			return local, nil
+		}
+		guest, hostEnd := net.Pipe()
+		go func() { _ = s.Serve(context.Background(), hostEnd) }()
+		require.NoError(t, wire.NewWriter(guest).Write(wire.Dial{Host: "example.com", Port: 443}))
+		m, err := wire.NewInitReader(guest).Read()
+		require.NoError(t, err)
+		assert.NoError(t, m.(wire.Answer).Err)
+		require.NoError(t, guest.Close())
+	})
+}
+
+// TestServeEndsWithContext checks that a done context ends a stream that
+// waits for its destination.
+func TestServeEndsWithContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, _ := newServer(t, sandbox.Network{Open: true}, nil)
+		ctx, cancel := context.WithCancel(context.Background())
+		guest, hostEnd := net.Pipe()
+		served := make(chan error, 1)
+		go func() { served <- s.Serve(ctx, hostEnd) }()
+		synctest.Wait()
+		start := time.Now()
+		cancel()
+		<-served
+		assert.Zero(t, time.Since(start))
+		_, err := guest.Read(make([]byte, 1))
+		assert.ErrorIs(t, err, io.EOF, "the server closes the stream")
+	})
+}
+
+func TestServeLimitsConnections(t *testing.T) {
+	t.Parallel()
+
+	s, _ := newServer(t, sandbox.Network{Open: true}, nil)
+	for range maxConns {
+		s.slots <- struct{}{}
+	}
+	guest, hostEnd := tcpPair(t)
+	served := make(chan error, 1)
+	go func() { served <- s.Serve(context.Background(), hostEnd) }()
+	m, err := wire.NewInitReader(guest).Read()
+	require.NoError(t, err)
+	assert.ErrorIs(t, m.(wire.Answer).Err, wire.ErrUnreachable)
+	assert.Error(t, <-served)
+}
+
+func TestServeRefusesAnotherMessage(t *testing.T) {
+	t.Parallel()
+
+	s, _ := newServer(t, sandbox.Network{Open: true}, nil)
+	guest, hostEnd := tcpPair(t)
+	served := make(chan error, 1)
+	go func() { served <- s.Serve(context.Background(), hostEnd) }()
+	require.NoError(t, wire.NewWriter(guest).Write(wire.Exit{}))
+	assert.ErrorIs(t, <-served, wire.ErrProtocol)
+	_, err := guest.Read(make([]byte, 1))
+	assert.ErrorIs(t, err, io.EOF, "the server closes the stream")
+}
+
+func destinations(t *testing.T, texts ...string) []sandbox.Destination {
+	t.Helper()
+	list := make([]sandbox.Destination, 0, len(texts))
+	for _, text := range texts {
+		d, err := sandbox.ParseDestination(text, sandbox.DefaultPort)
+		require.NoError(t, err)
+		list = append(list, d)
+	}
+	return list
+}
