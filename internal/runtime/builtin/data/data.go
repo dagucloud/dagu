@@ -242,6 +242,7 @@ func parseYAML(value any, keepTimestamps bool) (any, error) {
 		return nil, fmt.Errorf("data: failed to decode YAML: %w", err)
 	}
 	timestampsAsText(&doc, keepTimestamps)
+	markBigInts(&doc)
 	var decoded any
 	if err := doc.Decode(&decoded); err != nil {
 		return nil, fmt.Errorf("data: failed to decode YAML: %w", err)
@@ -282,6 +283,51 @@ func timestampsAsText(node *yaml.Node, keepValues bool) {
 func isTimestamp(node *yaml.Node) bool {
 	var t time.Time
 	return node.Kind == yaml.ScalarNode && node.ShortTag() == "!!timestamp" && node.Decode(&t) == nil
+}
+
+// bigIntMark starts the text that stands for an integer above 64 bits while
+// YAML decodes. normalizeYAMLValue turns that text into a json.Number.
+const bigIntMark = "\x00dagu:int:"
+
+// markBigInts makes integers that do not fit in 64 bits decode to their marked
+// digits, because YAML would round them to a float64. Map keys are always text
+// and need no mark.
+func markBigInts(node *yaml.Node) {
+	for i, child := range node.Content {
+		// An alias shares the node of its anchor, which can be a map key.
+		scalar := child
+		if scalar.Kind == yaml.AliasNode {
+			scalar = scalar.Alias
+		}
+		digits, ok := strings.CutPrefix(scalar.Value, bigIntMark)
+		if !ok {
+			digits, ok = bigIntDigits(scalar)
+		}
+		switch {
+		case !ok:
+		case node.Kind == yaml.MappingNode && i%2 == 0:
+			node.Content[i] = &yaml.Node{
+				Kind: yaml.ScalarNode, Tag: "!!str", Value: digits,
+				Line: child.Line, Column: child.Column,
+			}
+		default:
+			scalar.Tag, scalar.Value = "!!str", bigIntMark+digits
+		}
+		markBigInts(child)
+	}
+}
+
+// bigIntDigits returns the decimal digits of a scalar written as an integer
+// that YAML decodes as a float64. A number tagged !!float is no integer.
+func bigIntDigits(node *yaml.Node) (string, bool) {
+	if node.Kind != yaml.ScalarNode || node.Style&yaml.TaggedStyle != 0 || node.ShortTag() != "!!float" {
+		return "", false
+	}
+	n, ok := new(big.Int).SetString(strings.ReplaceAll(node.Value, "_", ""), 10)
+	if !ok {
+		return "", false
+	}
+	return n.String(), true
 }
 
 func parseDelimited(raw string, cfg config) (any, error) {
@@ -635,6 +681,11 @@ func normalizeYAMLValue(value any) any {
 			result[i] = normalizeYAMLValue(val)
 		}
 		return result
+	case string:
+		if digits, ok := strings.CutPrefix(typed, bigIntMark); ok {
+			return json.Number(digits)
+		}
+		return typed
 	default:
 		return typed
 	}
