@@ -105,7 +105,11 @@ the server's identity in the data directory, and creates one where there is
 none. The server need not run. The command pins no issuer.
 
 The documents for Google Cloud and Vault hold the server's public keys, and the
-first one creates the key. After a key rotation, print and apply them again.
+first one creates the key. After a key rotation, apply a new one: the script
+with --provider-exists, which for Google Cloud implies --pool-exists, or the
+Terraform configuration with the flags that it had when it made the provider.
+Without --provider-exists, a script stops where the provider exists. With it, a
+Terraform configuration holds no keys.
 
 The documents go to stdout. What the tokens name, and what to know before
 applying a document, goes to stderr.`,
