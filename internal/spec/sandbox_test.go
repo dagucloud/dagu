@@ -5,6 +5,7 @@ package spec_test
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -14,17 +15,21 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
+// sandboxDataDir is the data directory of Dagu while the tests load a DAG.
+var sandboxDataDir = filepath.Join(os.TempDir(), "sandbox-test", "data")
+
 func loadSandboxed(t *testing.T, yaml string) *ir.DAG {
 	t.Helper()
-	ctx := config.WithConfig(t.Context(), &config.Config{SandboxEnabled: true})
-	dag, err := spec.LoadYAML(ctx, []byte(yaml))
+	cfg := &config.Config{SandboxEnabled: true}
+	cfg.Paths.DataDir = sandboxDataDir
+	dag, err := spec.LoadYAML(config.WithConfig(t.Context(), cfg), []byte(yaml))
 	require.NoError(t, err)
 	return dag
 }
 
-// Each step holds the whole description of its sandbox, wherever the DAG
-// describes it. The DAG's own is for commands, also in handlers and foreach
-// bodies.
+// The DAG holds its sandbox, which a command step without the key runs in,
+// also in a handler and a foreach body. A step that names a sandbox holds its
+// whole description, wherever the DAG describes it.
 func TestSandboxOfSteps(t *testing.T) {
 	t.Parallel()
 
@@ -55,28 +60,72 @@ handler_on:
   exit:
     run: ls
 `)
-	dev := &ir.Sandbox{
+	require.Equal(t, &ir.Sandbox{
 		Name: "dev", Image: "node:22", Exclude: []string{"node_modules", ".venv"},
 		CPUs: 2, Memory: 4 << 30, Disk: 20 << 30,
-	}
+	}, dag.Sandbox)
 	tools := &ir.Sandbox{
 		Name: "tools", Image: "python:3.13", Exclude: []string{"target"}, Network: []string{},
 		CPUs: 4, Memory: 512 << 20, Disk: 1 << 30,
 	}
-	want := map[string]*ir.Sandbox{"command": dev, "named": tools, "described": tools}
+	own := map[string]*ir.Sandbox{"named": tools, "described": tools}
+	inherits := map[string]bool{"command": true}
 	for _, step := range dag.Steps {
-		require.Equal(t, want[step.ID], step.Sandbox, step.ID)
+		require.Equal(t, own[step.ID], step.Sandbox, step.ID)
+		require.Equal(t, inherits[step.ID], step.InheritsSandbox, step.ID)
 	}
-	require.Equal(t, dev, dag.Steps[len(dag.Steps)-1].Foreach.Steps[0].Sandbox)
-	require.Equal(t, dev, dag.HandlerOn.Exit.Sandbox)
+	require.True(t, dag.Steps[len(dag.Steps)-1].Foreach.Steps[0].InheritsSandbox)
+	require.True(t, dag.HandlerOn.Exit.InheritsSandbox)
 }
 
+// The working directory of a sandboxed step is resolved as the run resolves
+// it before the warning compares it.
 func TestSandboxWarnsAboutBroadWorkingDir(t *testing.T) {
 	t.Parallel()
 
 	home, err := os.UserHomeDir()
 	require.NoError(t, err)
-	const steps = "\nsteps:\n  - id: a\n    sandbox: { image: 'node:22' }\n    run: ls\n"
-	require.Contains(t, loadSandboxed(t, "working_dir: '"+home+"'"+steps).BuildWarnings[0], "the home folder")
-	require.Empty(t, loadSandboxed(t, "working_dir: '"+t.TempDir()+"'"+steps).BuildWarnings)
+	for _, tc := range []struct {
+		name, dagDir, stepDir, warning string
+	}{
+		{"root", "/", ".", "is the root folder"},
+		{"home", home, "./", "is the home folder"},
+		{"home variable", "$HOME", "", "is the home folder"},
+		{"data dir", filepath.Dir(sandboxDataDir), "", "holds the data directory of Dagu"},
+		{"project", "/srv/shop", "./web", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			dag := loadSandboxed(t, sandboxedSteps(tc.dagDir, tc.stepDir))
+			if tc.warning == "" {
+				require.Empty(t, dag.BuildWarnings)
+				return
+			}
+			require.Len(t, dag.BuildWarnings, 1)
+			require.Contains(t, dag.BuildWarnings[0], tc.warning)
+		})
+	}
+}
+
+// A relative working directory of a step is below the working directory of
+// the DAG, not of the process that loads it.
+func TestSandboxWarningIgnoresCurrentDir(t *testing.T) {
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+	t.Chdir(home)
+	require.Empty(t, loadSandboxed(t, sandboxedSteps("/srv/shop", ".")).BuildWarnings)
+}
+
+// sandboxedSteps returns a DAG with two sandboxed steps in stepDir, below
+// dagDir.
+func sandboxedSteps(dagDir, stepDir string) string {
+	yaml := "working_dir: '" + dagDir + "'\nsandbox: { image: 'node:22' }\nsteps:\n"
+	for _, id := range []string{"a", "b"} {
+		yaml += "  - id: " + id + "\n    run: ls\n"
+		if stepDir != "" {
+			yaml += "    working_dir: '" + stepDir + "'\n"
+		}
+	}
+	return yaml
 }

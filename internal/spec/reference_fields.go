@@ -92,6 +92,7 @@ func (w *referenceFieldWalker) walkDAG(dag *ir.DAG) {
 	w.add(root.withPathValue("queue", dag.Queue).withField(cmnvalue.WorkflowField("queue")))
 	w.walkConditions("preconditions", dag.Preconditions, root)
 	w.walkContainer("container", dag.Container, root)
+	w.walkSandbox(sandboxKey, dag.Sandbox, root)
 	w.walkSSH("ssh", dag.SSH, root)
 
 	for i := range dag.Steps {
@@ -477,16 +478,17 @@ func (w *referenceFieldWalker) walkContainer(path string, container *ir.Containe
 	}
 }
 
-// walkSSH emits the DAG-level SSH fields that resolve with the steps[].with
-// rules. Shell arguments come from the ssh.shell value.
+// walkSandbox emits the keys of a sandbox that can hold references.
 func (w *referenceFieldWalker) walkSandbox(path string, sandbox *ir.Sandbox, base ReferenceField) {
 	if sandbox == nil {
 		return
 	}
-	w.add(base.withPathValue(path+".image", sandbox.Image).withField(cmnvalue.ContainerField(path + ".image")))
-	w.add(base.withPathValue(path+".name", sandbox.Name).withField(cmnvalue.ContainerField(path + ".name")))
+	w.add(base.withPathValue(path+".image", sandbox.Image).withField(cmnvalue.WorkflowField(path + ".image")))
+	w.add(base.withPathValue(path+".name", sandbox.Name).withField(cmnvalue.WorkflowField(path + ".name")))
 }
 
+// walkSSH emits the DAG-level SSH fields that resolve with the steps[].with
+// rules. Shell arguments come from the ssh.shell value.
 func (w *referenceFieldWalker) walkSSH(path string, cfg *ir.SSHConfig, base ReferenceField) {
 	if cfg == nil {
 		return

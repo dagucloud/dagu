@@ -137,6 +137,12 @@ func (a *Agent) lookupBoundNode(ctx context.Context) (*nodeBinding, error) {
 	case node.Disabled:
 		return nil, fmt.Errorf("node %q is disabled", node.Name)
 	}
+	if node.Kind == inventory.NodeKindSSH {
+		steps := allSteps(a.dag)
+		if i := slices.IndexFunc(steps, func(step ir.Step) bool { return isCommandStep(step) && step.Sandbox != nil }); i >= 0 {
+			return nil, fmt.Errorf("step %q cannot run in a sandbox: the run is bound to node %q, where its command runs", steps[i].Name, node.Name)
+		}
+	}
 	binding := &nodeBinding{
 		node:     *node,
 		connects: node.Kind == inventory.NodeKindSSH && slices.ContainsFunc(allSteps(a.dag), reachesNode),
@@ -273,7 +279,8 @@ func isCommandStep(step ir.Step) bool {
 }
 
 // onNode returns a copy of dag whose command steps run over SSH, as
-// DAG-level ssh makes them. dag is left unchanged.
+// DAG-level ssh makes them, and so outside the sandbox of the DAG (Spec 117).
+// dag is left unchanged.
 func onNode(dag *ir.DAG) *ir.DAG {
 	bound := dag.Clone()
 	bound.Steps = routeSteps(dag.Steps)
@@ -302,6 +309,7 @@ func routeSteps(steps []ir.Step) []ir.Step {
 func routeStep(step ir.Step) ir.Step {
 	if isCommandStep(step) {
 		step.ExecutorConfig.Type = "ssh"
+		step.InheritsSandbox = false
 	}
 	if step.Foreach != nil {
 		foreach := *step.Foreach

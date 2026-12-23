@@ -4,11 +4,12 @@
 package spec
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -19,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
@@ -44,13 +46,9 @@ var (
 // sandboxFields are the keys that describe a sandbox.
 var sandboxFields = []string{"image", "name", "exclude", "network", "cpus", "memory", "disk"}
 
-// A step holds the value of its key in Step.Sandbox until resolveSandboxes
-// runs: a sandbox without an image names one that the DAG describes, and the
-// empty sandbox stands for false.
-
-func refersToSandbox(s *ir.Sandbox) bool { return s.Image == "" && s.Name != "" }
-
-func optsOutOfSandbox(s *ir.Sandbox) bool { return s.Image == "" && s.Name == "" }
+// sandboxReferenceScopes are the scopes that image and name can refer to,
+// which have their values before the first step starts.
+var sandboxReferenceScopes = []string{"params", "env"}
 
 // checkSandboxEnabled returns an error for the key sandbox of the DAG or step
 // that location names when the configuration leaves sandboxes off. The key then
@@ -62,19 +60,21 @@ func checkSandboxEnabled(ctx buildContext, location string) error {
 	return &ir.ValidationError{Field: sandboxKey, Err: fmt.Errorf("%s: unknown field %q", location, sandboxKey), Located: true}
 }
 
-// buildSandbox reads the key sandbox of the DAG, or returns nil without it.
-func buildSandbox(ctx buildContext, d *dag) (*ir.Sandbox, error) {
+// buildSandbox reads the key sandbox of the DAG: the description of a sandbox,
+// or the name of one that the document describes. Both are empty without the
+// key.
+func buildSandbox(ctx buildContext, d *dag) (*ir.Sandbox, string, error) {
 	if !d.sandboxSet {
-		return nil, nil
+		return nil, "", nil
 	}
 	if err := checkSandboxEnabled(ctx, dagLocation("")); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if ctx.opts.Has(buildFlagBaseDefinition) {
-		return nil, baseSandboxError(sandboxKey)
+		return nil, "", baseSandboxError(sandboxKey)
 	}
 	if d.Sandbox == false {
-		return nil, ir.NewValidationError(sandboxKey, nil,
+		return nil, "", ir.NewValidationError(sandboxKey, nil,
 			errors.New("false is valid only on a step, which it runs on the host"))
 	}
 	return parseSandbox(d.Sandbox)
@@ -82,22 +82,20 @@ func buildSandbox(ctx buildContext, d *dag) (*ir.Sandbox, error) {
 
 // buildStepSandbox reads the key sandbox of the step.
 func buildStepSandbox(ctx stepBuildContext, s *step, result *ir.Step) error {
-	if !s.sandboxSet {
+	// A handler under a key in another letter case has no raw map, so only
+	// the decoded value tells that it has the key.
+	if s.Sandbox == nil && !s.sandboxSet {
 		return nil
 	}
-	location := "Step"
-	if name := cmp.Or(s.ID, s.Name); name != "" {
-		location = fmt.Sprintf("Step %q", name)
-	}
-	if err := checkSandboxEnabled(ctx.buildContext, location); err != nil {
+	if err := checkSandboxEnabled(ctx.buildContext, ctx.location); err != nil {
 		return err
 	}
 	if s.Sandbox == false {
-		result.Sandbox = &ir.Sandbox{}
+		result.SandboxOff = true
 		return nil
 	}
-	parsed, err := parseSandbox(s.Sandbox)
-	result.Sandbox = parsed
+	described, name, err := parseSandbox(s.Sandbox)
+	result.Sandbox, result.SandboxRef = described, name
 	return err
 }
 
@@ -106,18 +104,20 @@ func baseSandboxError(path string) error {
 		errors.New("a base config cannot have a sandbox; set it in the DAG that needs it"))
 }
 
-// parseSandbox reads value: the description of a sandbox, or the name of one.
-func parseSandbox(value any) (*ir.Sandbox, error) {
+// parseSandbox reads value: the description of a sandbox, or the name of one
+// that the document describes.
+func parseSandbox(value any) (*ir.Sandbox, string, error) {
 	switch v := value.(type) {
 	case string:
 		if err := validateSandboxName(v); err != nil {
-			return nil, ir.NewValidationError(sandboxKey, nil, err)
+			return nil, "", ir.NewValidationError(sandboxKey, nil, err)
 		}
-		return &ir.Sandbox{Name: v}, nil
+		return nil, v, nil
 	case map[string]any:
-		return parseSandboxObject(v)
+		described, err := parseSandboxObject(v)
+		return described, "", err
 	default:
-		return nil, ir.NewValidationError(sandboxKey, nil,
+		return nil, "", ir.NewValidationError(sandboxKey, nil,
 			fmt.Errorf("must be an object with an image, or the name of a sandbox, got %T", value))
 	}
 }
@@ -151,10 +151,7 @@ func setSandboxField(result *ir.Sandbox, key string, value any) (err error) {
 	case "exclude":
 		result.Exclude, err = sandboxList(value, validateSandboxExclude)
 	case "network":
-		result.Network, err = sandboxList(value, func(entry string) error {
-			_, err := sandbox.ParseDestination(entry)
-			return err
-		})
+		result.Network, err = sandboxList(value, validateSandboxNetwork)
 	case "cpus":
 		result.CPUs, err = sandboxCPUs(value)
 	case "memory":
@@ -167,12 +164,20 @@ func setSandboxField(result *ir.Sandbox, key string, value any) (err error) {
 	return err
 }
 
+// sandboxText reads image or name: a text that refers to nothing but params
+// and env.
 func sandboxText(value any) (string, error) {
 	text, ok := value.(string)
-	if !ok || strings.TrimSpace(text) == "" {
+	text = strings.TrimSpace(text)
+	if !ok || text == "" {
 		return "", errors.New("must be a text that is not empty")
 	}
-	return strings.TrimSpace(text), nil
+	if containsCommandSubstitution(text) || slices.ContainsFunc(cmnvalue.ReferenceScopes(text), func(scope string) bool {
+		return !slices.Contains(sandboxReferenceScopes, scope)
+	}) {
+		return "", fmt.Errorf("%q can refer only to params and env, which have their values before the first step starts", text)
+	}
+	return text, nil
 }
 
 // validateSandboxName checks a name. One with a reference is checked when the
@@ -205,24 +210,46 @@ func sandboxList(value any, check func(string) error) ([]string, error) {
 	return list, nil
 }
 
+// validateSandboxExclude checks an entry of exclude, a path of the sandbox,
+// which is a Linux system on every host.
 func validateSandboxExclude(entry string) error {
-	if strings.TrimSpace(entry) == "" || strings.Contains(entry, "$") || strings.Contains(entry, "\\") ||
-		strings.HasPrefix(entry, "/") || slices.Contains(strings.Split(entry, "/"), "..") || filepath.ToSlash(filepath.Clean(entry)) == "." {
-		return errors.New("must be a literal path below the working directory, without ..")
+	if strings.TrimSpace(entry) == "" || strings.ContainsAny(entry, `$\`) || path.IsAbs(entry) ||
+		slices.Contains(strings.Split(entry, "/"), "..") || path.Clean(entry) == "." {
+		return errors.New("must be a literal relative path below the working directory, without a .. element")
 	}
 	return nil
 }
 
+func validateSandboxNetwork(entry string) error {
+	if strings.Contains(entry, "$") {
+		return errors.New("must be literal; network takes no reference")
+	}
+	_, err := sandbox.ParseDestination(entry)
+	return err
+}
+
+// sandboxCPUs reads cpus: a whole number of at least 1 that fits an int on
+// every platform.
 func sandboxCPUs(value any) (int, error) {
 	number := reflect.ValueOf(value)
+	var cpus int64
 	switch {
-	case number.CanInt() && number.Int() >= 1 && number.Int() <= 1<<16:
-		return int(number.Int()), nil
-	case number.CanUint() && number.Uint() >= 1 && number.Uint() <= 1<<16:
-		return int(number.Uint()), nil //nolint:gosec // The range is checked.
+	case number.CanInt():
+		cpus = number.Int()
+	case number.CanUint():
+		// A number over the range of int64 stays too large.
+		cpus = int64(min(number.Uint(), math.MaxInt64)) //nolint:gosec // min bounds it.
 	default:
-		return 0, fmt.Errorf("must be a whole number of at least 1, got %v", value)
+		// The type tells "2" and 2.0 from the number 2.
+		return 0, fmt.Errorf("must be a whole number, got %#v of type %T", value, value)
 	}
+	switch {
+	case cpus < 1:
+		return 0, fmt.Errorf("must be at least 1, got %d", cpus)
+	case cpus > math.MaxInt32:
+		return 0, fmt.Errorf("%v is too large", value)
+	}
+	return int(cpus), nil
 }
 
 func sandboxSize(value any) (int64, error) {
@@ -244,54 +271,99 @@ func sandboxSize(value any) (int64, error) {
 
 // sandboxResolver settles the sandbox of each step of a DAG.
 type sandboxResolver struct {
-	dag      *ir.DAG
-	fallback *ir.Sandbox
-	named    map[string]*ir.Sandbox
-	errs     ir.ErrorList
+	dag   *ir.DAG
+	named map[string]*ir.Sandbox
+	// inheritConnection reports that a harness.run attempt without a
+	// connection takes llm.connection, as under ai.require_connections.
+	inheritConnection bool
+	errs              ir.ErrorList
 }
 
-// resolveSandboxes gives each step the whole description of the sandbox that it
-// runs in, and leaves none on a step that runs on the host.
+// resolveSandboxes gives the DAG its sandbox and each step the sandbox that it
+// names, and marks the steps that run in the sandbox of the DAG.
 func (s *dagBuildState) resolveSandboxes() {
-	fallback, err := buildSandbox(s.ctx, s.spec)
+	if s.ctx.opts.Has(buildFlagOnlyMetadata) {
+		return
+	}
+	described, name, err := buildSandbox(s.ctx, s.spec)
 	if err != nil {
 		s.errs = append(s.errs, err)
 		return
 	}
-	r := &sandboxResolver{dag: s.result, fallback: fallback, named: map[string]*ir.Sandbox{}}
+	hasDAGSandbox := described != nil || name != ""
+	if !hasDAGSandbox && !anyStepHasSandboxKey(s.result) {
+		return
+	}
+	steps := sandboxSteps(s.result)
 	if s.ctx.opts.Has(buildFlagBaseDefinition) {
-		walkSteps(s.result, func(step ir.Step, path string) {
-			if step.Sandbox != nil {
-				r.errs = append(r.errs, baseSandboxError(path+"."+sandboxKey))
+		for _, ts := range steps {
+			if hasSandboxKey(ts.step) {
+				s.errs = append(s.errs, baseSandboxError(ts.path+"."+sandboxKey))
 			}
-		})
-		s.errs = append(s.errs, r.errs...)
+		}
 		return
 	}
-	used := fallback != nil
-	r.describe(sandboxKey, fallback)
-	walkSteps(s.result, func(step ir.Step, path string) {
-		used = used || step.Sandbox != nil
-		r.describe(path+"."+sandboxKey, step.Sandbox)
-	})
-	if !used {
-		return
+	r := &sandboxResolver{
+		dag:               s.result,
+		named:             map[string]*ir.Sandbox{},
+		inheritConnection: config.GetConfig(s.ctx.ctx).AI.RequireConnections,
 	}
-	if fallback != nil {
+	r.describe(sandboxKey, described)
+	for _, ts := range steps {
+		r.describe(ts.path+"."+sandboxKey, ts.step.Sandbox)
+	}
+	if hasDAGSandbox {
 		if s.result.Container != nil {
 			r.fail(sandboxKey, errors.New("a DAG cannot have both sandbox and container"))
 		}
-		if refersToSandbox(fallback) {
-			r.fallback = r.lookUp(sandboxKey, fallback.Name)
+		if name != "" {
+			described = r.lookUp(sandboxKey, name)
 		}
+		s.result.Sandbox = described
 	}
-	// The steps of a DAG that writes none are those of its base config, which
-	// other DAGs share.
-	s.result.Steps = slices.Clone(s.result.Steps)
-	for _, ts := range trustSteps(s.result) {
-		r.resolve(ts.path, ts.step)
+	for _, ts := range steps {
+		r.resolve(ts.path+"."+sandboxKey, ts.step)
 	}
 	s.errs = append(s.errs, r.errs...)
+}
+
+// hasSandboxKey reports whether the step was written with the key sandbox.
+func hasSandboxKey(step *ir.Step) bool {
+	return step.Sandbox != nil || step.SandboxRef != "" || step.SandboxOff
+}
+
+func anyStepHasSandboxKey(dag *ir.DAG) bool {
+	found := false
+	walkSteps(dag, func(step ir.Step, _ string) {
+		found = found || hasSandboxKey(&step)
+	})
+	return found
+}
+
+// sandboxSteps returns each step and handler of dag, and each step of a
+// foreach body at any depth, with the path of its spec field. It gives dag its
+// own copy of the steps and of each foreach body first: a DAG that writes no
+// steps shares them with its base config.
+func sandboxSteps(dag *ir.DAG) []trustStep {
+	var steps []trustStep
+	var add func(path string, step *ir.Step)
+	add = func(path string, step *ir.Step) {
+		steps = append(steps, trustStep{path: path, step: step})
+		if step.Foreach == nil {
+			return
+		}
+		foreach := *step.Foreach
+		foreach.Steps = slices.Clone(foreach.Steps)
+		step.Foreach = &foreach
+		for i := range foreach.Steps {
+			add(fmt.Sprintf("%s.foreach.steps[%d]", path, i), &foreach.Steps[i])
+		}
+	}
+	dag.Steps = slices.Clone(dag.Steps)
+	for _, ts := range trustSteps(dag) {
+		add(ts.path, ts.step)
+	}
+	return steps
 }
 
 func (r *sandboxResolver) fail(path string, err error) {
@@ -299,8 +371,9 @@ func (r *sandboxResolver) fail(path string, err error) {
 }
 
 // describe records s, the value at path, when it describes a named sandbox.
+// Two descriptions of a name must have the same settings, defaults included.
 func (r *sandboxResolver) describe(path string, s *ir.Sandbox) {
-	if s == nil || s.Image == "" || s.Name == "" {
+	if s == nil || s.Name == "" {
 		return
 	}
 	known, ok := r.named[s.Name]
@@ -319,47 +392,31 @@ func (r *sandboxResolver) lookUp(path, name string) *ir.Sandbox {
 	return described
 }
 
+// resolve settles the sandbox of the step at path. A step that would run in
+// the sandbox of the DAG but cannot is an error, so that it does not run on
+// the host unnoticed.
 func (r *sandboxResolver) resolve(path string, step *ir.Step) {
-	if step.Foreach != nil {
-		// The body can be shared with the base config too.
-		foreach := *step.Foreach
-		foreach.Steps = slices.Clone(foreach.Steps)
-		for i := range foreach.Steps {
-			r.resolve(fmt.Sprintf("%s.foreach.steps[%d]", path, i), &foreach.Steps[i])
-		}
-		step.Foreach = &foreach
-	}
-
-	own := step.Sandbox
-	step.Sandbox = nil
-	path += "." + sandboxKey
-	if own != nil && optsOutOfSandbox(own) {
+	own := step.Sandbox != nil || step.SandboxRef != ""
+	if step.SandboxOff || !own && (r.dag.Sandbox == nil || !defaultSandboxApplies(r.dag, step)) {
 		return
 	}
-	if own == nil && (r.fallback == nil || !defaultSandboxApplies(r.dag, step)) {
-		return
-	}
-	if refusal := sandboxRefusal(r.dag, step); refusal != "" {
-		if own == nil {
-			refusal += "; set sandbox: false on the step to run it on the host"
+	if refusal := r.refusal(step); refusal != "" {
+		if !own {
+			refusal += "; set sandbox: false on the step to run it without the sandbox of the DAG"
 		}
 		r.fail(path, fmt.Errorf("step %q cannot run in a sandbox: %s", step.Name, refusal))
 		return
 	}
 	switch {
-	case own == nil:
-		step.Sandbox = r.fallback
-	case refersToSandbox(own):
-		step.Sandbox = r.lookUp(path, own.Name)
-	default:
-		step.Sandbox = own
+	case step.SandboxRef != "":
+		step.Sandbox = r.lookUp(path, step.SandboxRef)
+	case !own:
+		step.InheritsSandbox = true
 	}
 }
 
 // defaultSandboxApplies reports whether the sandbox of the DAG is meant for the
-// step. It is for commands and agents that would run on this host. A step that
-// it is meant for but that cannot run in one is an error, so that it does not
-// run on the host unnoticed.
+// step: one that runs a command or an agent on the host that runs the DAG.
 func defaultSandboxApplies(dag *ir.DAG, step *ir.Step) bool {
 	switch {
 	case step.Nodes != nil, step.HumanTask != nil:
@@ -373,78 +430,121 @@ func defaultSandboxApplies(dag *ir.DAG, step *ir.Step) bool {
 	}
 }
 
-// sandboxRefusal returns why the step cannot run in a sandbox, or "" when it
-// can.
-func sandboxRefusal(dag *ir.DAG, step *ir.Step) string {
+// refusal returns why the step cannot run in a sandbox, or "" when it can.
+func (r *sandboxResolver) refusal(step *ir.Step) string {
+	dag := r.dag
 	harness := step.ExecutorConfig.Type == "harness"
 	switch {
-	case step.Container != nil || dag.Container != nil:
+	case step.Container != nil:
 		return "it has a container"
+	case dag.Container != nil:
+		return "it runs in the container of the DAG"
 	case step.Nodes != nil:
 		return "a step with nodes runs on other hosts"
 	case step.AgentRun != nil:
 		return "agent.run does not support it yet"
-	case step.HumanTask != nil || !harness && !isShellStep(step):
-		return "only run and harness.run steps can"
-	case dag.NodeRequired && !harness:
+	case step.ExecutorConfig.Type == "ssh":
+		return "it runs its command over SSH on another host"
+	case !harness && !isShellStep(step):
+		return fmt.Sprintf("only run and harness.run steps can, not action %q", step.ExecutorConfig.Type)
+	case !harness && dag.NodeRequired:
 		return "it runs on the node that the run is bound to"
 	case !harness:
 		return ""
-	case harnessRunsRemotely(step.ExecutorConfig.Config, dag.Harnesses):
-		return "its agent runs on another host"
+	case harnessReachesRemoteAgent(step.ExecutorConfig.Config, dag.Harnesses):
+		return "its provider or a fallback entry is a remote agent, which runs on another host"
 	case step.Chat || step.AskUser || step.Conversation != "":
 		return "chat, ask_user, and conversation do not support it yet"
 	case len(step.HarnessMCPServers) > 0:
 		return "mcp_servers does not support it yet"
-	case len(agentcli.ModelConnections(*step, dag.Harnesses, dag.LLM, false)) > 0:
+	case len(agentcli.ModelConnections(*step, dag.Harnesses, dag.LLM, r.inheritConnection)) > 0:
 		return "a model connection does not support it yet"
 	default:
 		return ""
 	}
 }
 
-// sandboxWarnings reports the sandboxed steps whose working directory would
-// share more of the host than authors expect.
+// harnessReachesRemoteAgent reports whether a provider attempt of a harness
+// step connects to a remote ACP agent.
+func harnessReachesRemoteAgent(config map[string]any, defs ir.HarnessDefinitions) bool {
+	return slices.ContainsFunc(ir.HarnessAttempts(config), func(attempt map[string]any) bool {
+		def := defs[harnessProviderName(attempt)]
+		return def != nil && def.IsRemote()
+	})
+}
+
+// sandboxWarnings reports, once each, the working directories of sandboxed
+// steps that share more of the host than authors expect.
 func sandboxWarnings(ctx buildContext, dag *ir.DAG) []string {
 	var warnings []string
-	walkSteps(dag, func(step ir.Step, path string) {
-		if step.Sandbox == nil {
+	var seen []string
+	walkSteps(dag, func(step ir.Step, _ string) {
+		if !step.Sandboxed() {
 			return
 		}
-		dir := cmp.Or(step.Dir, dag.WorkingDir)
+		dir := sandboxWorkingDir(ctx, dag, step)
+		if dir == "" || slices.Contains(seen, dir) {
+			return
+		}
+		seen = append(seen, dir)
 		if what := broadWorkingDir(ctx, dir); what != "" {
 			warnings = append(warnings, fmt.Sprintf(
-				"DAG %q: the sandboxed step %q shares its working directory, which %s; set working_dir to the folder of the project",
-				dag.Name, path, what))
+				"DAG %q: the sandbox shares the working directory %s with the host, and it %s; set working_dir to the folder of the project",
+				dag.Name, dir, what))
 		}
 	})
 	return warnings
 }
 
-// broadWorkingDir says what is broad about dir, or returns "". A path with a
-// reference is not known yet.
+// sandboxWorkingDir returns the working directory of a step as the run
+// resolves it, or "" when the load cannot know it: when a reference in it has
+// no value yet, or when the run chooses it, as for a DAG without working_dir.
+func sandboxWorkingDir(ctx buildContext, dag *ir.DAG, step ir.Step) string {
+	dir := knownPath(ctx, step.Dir)
+	if dir == "" && step.Dir != "" {
+		return ""
+	}
+	if filepath.IsAbs(dir) {
+		return filepath.Clean(dir)
+	}
+	base := knownPath(ctx, dag.WorkingDir)
+	if !filepath.IsAbs(base) {
+		return ""
+	}
+	return filepath.Join(base, dir)
+}
+
+// knownPath returns path with the variables of the environment and a leading ~
+// expanded, or "" when it refers to a value that the load does not have.
+func knownPath(ctx buildContext, path string) string {
+	path = buildParamEvalScope(ctx).ExpandPath(path)
+	if strings.Contains(path, "$") {
+		return ""
+	}
+	if strings.HasPrefix(path, "~") {
+		resolved, err := fileutil.ResolvePath(path)
+		if err != nil {
+			return ""
+		}
+		return resolved
+	}
+	return path
+}
+
+// broadWorkingDir says what is broad about dir, an absolute and clean path, or
+// returns "".
 func broadWorkingDir(ctx buildContext, dir string) string {
-	if dir == "" || strings.Contains(dir, "$") {
-		return ""
-	}
-	resolved, err := fileutil.ResolvePath(dir)
-	if err != nil || !filepath.IsAbs(resolved) {
-		return ""
-	}
-	if resolved == filepath.Dir(resolved) {
+	if dir == filepath.Dir(dir) {
 		return "is the root folder"
 	}
-	if home, err := os.UserHomeDir(); err == nil && resolved == filepath.Clean(home) {
+	if home, err := os.UserHomeDir(); err == nil && dir == filepath.Clean(home) {
 		return "is the home folder"
-	}
-	if ctx.ctx == nil {
-		return ""
 	}
 	data := config.GetConfig(ctx.ctx).Paths.DataDir
 	if data == "" {
 		return ""
 	}
-	if rel, err := filepath.Rel(resolved, data); err == nil && filepath.IsLocal(rel) {
+	if rel, err := filepath.Rel(dir, data); err == nil && filepath.IsLocal(rel) {
 		return "holds the data directory of Dagu"
 	}
 	return ""

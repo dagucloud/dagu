@@ -22,3 +22,8 @@ type Sandbox struct {
 	// Disk is the space for what the sandbox writes to its own files, in bytes.
 	Disk int64 `json:"disk,omitempty"`
 }
+
+// Sandboxed reports whether the step runs in a sandbox, its own or the DAG's.
+func (s Step) Sandboxed() bool {
+	return s.Sandbox != nil || s.InheritsSandbox
+}

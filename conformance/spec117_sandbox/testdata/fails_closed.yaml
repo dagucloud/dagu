@@ -1,5 +1,14 @@
-name: fails_closed
+type: graph
 sandbox: { image: node:22 }
 steps:
   - id: write
-    run: touch "$TRACE"
+    run: touch "$TRACE/write"
+  - id: each
+    foreach:
+      items: [a]
+      steps:
+        - id: body
+          run: touch "$TRACE/body"
+handler_on:
+  exit:
+    run: touch "$TRACE/exit"

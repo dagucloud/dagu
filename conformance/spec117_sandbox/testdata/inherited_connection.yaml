@@ -1,0 +1,6 @@
+llm: { connection: anthropic-main, model: claude-sonnet-4-6 }
+sandbox: { image: node:22 }
+steps:
+  - id: a
+    action: harness.run
+    with: { provider: claude, prompt: Fix it. }

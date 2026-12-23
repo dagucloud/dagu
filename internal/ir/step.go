@@ -140,9 +140,15 @@ type Step struct {
 	// If set, the step runs in its own container instead of the DAG-level container.
 	// This uses the same configuration format as the DAG-level container field.
 	Container *Container `json:"container,omitempty"`
-	// Sandbox is the sandbox that the step runs in, the DAG's default included,
-	// or nil for a step that runs on the host (Spec 117).
+	// Sandbox is the sandbox that the step names itself (Spec 117), or nil.
 	Sandbox *Sandbox `json:"sandbox,omitempty"`
+	// InheritsSandbox is true when the step runs in DAG.Sandbox.
+	InheritsSandbox bool `json:"inheritsSandbox,omitempty"`
+	// SandboxRef is the name that the step was written with as its sandbox,
+	// before the build gives Sandbox the description of that name.
+	SandboxRef string `json:"-"`
+	// SandboxOff indicates the step was written with sandbox: false.
+	SandboxOff bool `json:"-"`
 	// LLM contains the configuration for LLM-based executors.
 	// Used with explicit type: chat.
 	LLM *LLMConfig `json:"llm,omitempty"`

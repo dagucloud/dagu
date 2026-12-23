@@ -387,7 +387,7 @@
     },
     "sandbox": {
       "$ref": "#/definitions/sandbox",
-      "description": "Sandbox of every run and harness.run step, lifecycle handlers included. A step's own sandbox replaces it, and sandbox: false on a step runs it on the host. Not valid in a base config."
+      "description": "Sandbox of every run and harness.run step that runs on this host, lifecycle handlers included. A run step of a DAG with ssh or node: required, a step with nodes, and a harness.run step whose provider and fallback entries are all remote agents run without it. A step's own sandbox replaces it, and sandbox: false on a step runs it on the host. Not valid in a base config."
     },
     "tools": {
       "anyOf": [
@@ -1610,20 +1610,20 @@
             },
             "name": {
               "$ref": "#/definitions/sandboxName",
-              "description": "Name under which steps, also of other DAGs in the namespace, share the sandbox and what they install in it. Without a name, only the steps of this DAG run share it."
+              "description": "Name under which steps, also of other DAGs in the namespace, share the sandbox and what they install in it. Without a name, only the steps of this DAG run share it. Can use params and env."
             },
             "exclude": {
               "type": "array",
               "items": { "type": "string", "minLength": 1 },
               "default": ["node_modules", ".venv"],
-              "description": "Folders, relative to the working directory, that are not shared with the host. The sandbox keeps its own at that path."
+              "description": "Folders, relative to the working directory and without .., that are not shared with the host. The sandbox keeps its own at that path."
             },
             "network": {
               "type": "array",
               "items": { "type": "string", "minLength": 1 },
               "description": "The only destinations that the sandbox reaches: a host name, a wildcard such as *.github.io, or an IP address, with an optional port, 443 by default. Without this key, every public address. An empty list means none."
             },
-            "cpus": { "type": "integer", "minimum": 1, "default": 2, "description": "CPUs that the sandbox can use." },
+            "cpus": { "type": "integer", "minimum": 1, "maximum": 2147483647, "default": 2, "description": "CPUs that the sandbox can use." },
             "memory": { "$ref": "#/definitions/sandboxSize", "default": "4GiB", "description": "Memory that the sandbox can use." },
             "disk": { "$ref": "#/definitions/sandboxSize", "default": "20GiB", "description": "Space for what the sandbox writes to its own files." }
           }
@@ -2702,7 +2702,7 @@
             { "const": false },
             { "$ref": "#/definitions/sandbox" }
           ],
-          "description": "Sandbox that the command of this step runs in, in place of the one of the DAG, or false to run it on the host. Only run and harness.run steps can have one, without container, nodes, chat, ask_user, conversation, mcp_servers, or a model connection."
+          "description": "Sandbox that the command of this step runs in, in place of the one of the DAG, or false to run it on the host. Only run and harness.run steps that run on this host can have one: not with container, nodes, a remote agent, chat, ask_user, conversation, mcp_servers, or a model connection, and not a run step of a DAG with ssh or node: required."
         },
         "env": {
           "oneOf": [

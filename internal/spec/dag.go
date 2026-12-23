@@ -1460,13 +1460,11 @@ func (s *dagBuildState) buildHandlersAndSteps(defs *defaults) {
 	}
 }
 
-// resolveIdentities settles which steps get the identity and the sandbox of the
-// DAG.
+// resolveIdentities settles which steps get the identity of the DAG.
 // collectConnections needs that, as it declares only the identities in use.
 func (s *dagBuildState) resolveIdentities() {
 	if !s.ctx.opts.Has(buildFlagOnlyMetadata) {
 		s.errs = append(s.errs, resolveStepIdentities(s.result)...)
-		s.resolveSandboxes()
 	}
 }
 
@@ -1579,6 +1577,7 @@ func (d *dag) build(ctx buildContext) (*ir.DAG, error) {
 	state.buildActionGraph()
 	state.collectCredentialRefs()
 	state.resolveIdentities()
+	state.resolveSandboxes()
 	state.collectConnections()
 	state.collectWarnings()
 	state.validateResult()

@@ -19,6 +19,7 @@ import (
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
 )
 
@@ -136,7 +137,11 @@ func splitDryRunField(message string) (string, string) {
 // on this host now, without running the step: the executable-access failures
 // of a local command step, and whatever check the step's executor registers,
 // such as a workbook that does not exist. Every problem found is reported.
+// A sandboxed step is refused alone: its command does not run on this host.
 func checkDryRunStep(ctx context.Context, step ir.Step) error {
+	if step.Sandboxed() {
+		return fmt.Errorf("field 'sandbox': %w", executor.ErrNoSandbox)
+	}
 	caps := registry.ExecutorCapabilitiesFor(step.ExecutorConfig.Type)
 	return errors.Join(dryRunHook(ctx, step, caps), checkDryRunCommands(ctx, step, caps))
 }

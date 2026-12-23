@@ -1,0 +1,7 @@
+steps:
+  - id: tag
+    run: echo node:22
+    output: IMAGE
+  - id: a
+    sandbox: { image: "${steps.tag.outputs.IMAGE}" }
+    run: ls
