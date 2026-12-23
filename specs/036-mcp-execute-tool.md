@@ -153,6 +153,9 @@ Rules:
   Lifecycle handlers follow the outcome of the retry.
   A build DAG's downstream preview requires runtime path resolution and is
   refused with `invalid_tool_input` when `includeDownstream=true`.
+- A step retry without `includeDownstream` leaves the later steps as they are.
+  When any of them has not run, the run ends `aborted`, as
+  [Spec 013](013-step-run.md) §Failed Steps And Run Status states.
 
 ### Backfill actions
 

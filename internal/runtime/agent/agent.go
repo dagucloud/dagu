@@ -2116,6 +2116,12 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 		)
 	}
 	opts = append(opts, a.slotStatusOptions(source)...)
+	if runnerStatus == ir.Aborted {
+		// No step of the run holds this error.
+		if err := a.runner.IncompleteError(ctx, a.plan); err != nil {
+			opts = append(opts, ir.WithError(err.Error()))
+		}
+	}
 
 	// Create the status object to record the current status.
 	status := ir.NewStatusBuilder(a.dag).

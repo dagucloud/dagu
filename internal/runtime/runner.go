@@ -491,6 +491,9 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 		tag.Error(r.lastError),
 	)
 
+	if err := r.IncompleteError(ctx, plan); err != nil {
+		return err
+	}
 	return r.lastError
 }
 
@@ -1747,16 +1750,46 @@ func (r *Runner) Status(ctx context.Context, p *Plan) ir.Status {
 		return *r.forcedStatus
 	}
 
-	if r.isPartialSuccess(ctx, p) {
-		return ir.PartiallySucceeded
-	}
-
+	partial := r.isPartialSuccess(ctx, p)
 	// A step that an earlier attempt left failed set no error in this one.
-	if r.isError() || states.HasFailed {
+	if !partial && (r.isError() || states.HasFailed) {
 		return ir.Failed
 	}
-
+	// The work of an aborted step is not done, also when an earlier attempt left
+	// it so. In an agent DAG the agent decides whether the work is done.
+	if states.HasAborted && !p.IsAgent() {
+		return ir.Aborted
+	}
+	if partial {
+		return ir.PartiallySucceeded
+	}
 	return ir.Succeeded
+}
+
+// IncompleteError returns the error of a run that ends aborted although nobody
+// stopped it, because a retry left aborted steps as they were. It names those
+// steps and how to run them. It returns nil for any other run.
+func (r *Runner) IncompleteError(ctx context.Context, p *Plan) error {
+	if r.isCanceled() || r.Status(ctx, p) != ir.Aborted {
+		return nil
+	}
+	left := "not run"
+	var names []string
+	for _, node := range p.Nodes() {
+		state := node.State()
+		if state.Status != ir.NodeAborted {
+			continue
+		}
+		names = append(names, node.Name())
+		if !state.StartedAt.IsZero() {
+			left = "not finished"
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	return fmt.Errorf("the run is incomplete, steps %s: %s; retry the run to run them, "+
+		"or retry a step with --downstream to run the steps after it too", left, strings.Join(names, ", "))
 }
 
 func (r *Runner) isError() bool {

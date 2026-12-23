@@ -484,7 +484,7 @@ An ephemeral run can be the `outputsFromRunId` source of another request while i
 
 ### Failed Steps And Run Status
 
-These rules hold for a failed step of any kind.
+These rules hold for a step of any kind.
 
 - A run that ends with a failed step is never `succeeded`.
 
@@ -498,7 +498,15 @@ These rules hold for a failed step of any kind.
 
 - A run that waits, or that was rejected or aborted, has that status instead.
 
-- The status selects the handler: `handler_on.failure` runs for `failed`, and `handler_on.success` for `succeeded` and `partially_succeeded`.
+- A kept step that is `aborted` has not done its work. When such a step is left and the run would otherwise be `succeeded` or `partially_succeeded`, the run is `aborted`. A DAG-level `retry_policy` does not retry it.
+
+- The error of that run names the steps that have not run or not finished, and says that a retry of the run runs them and that `--downstream` makes a step retry run the later steps too. The CLI command exits with a non-zero code. A later retry that leaves no `aborted` step ends the run by the other rules.
+
+- A step retry in a sub DAG-run that ends `aborted` for this reason leaves the step that called it `aborted` too, not `failed`, unless another child run of that step failed. The retry policies of the step and of the root DAG-run therefore start nothing.
+
+- The run of an agent DAG does not follow the rule for `aborted` steps. Its agent decides whether the work is done (Spec 032).
+
+- The status selects the handler: `handler_on.failure` runs for `failed`, `handler_on.success` for `succeeded` and `partially_succeeded`, and `handler_on.abort` for `aborted`.
 
 - While a DAG-level `retry_policy` will still retry a failed root DAG-run, `handler_on.failure` waits. It runs once no automatic retry follows: after the last attempt fails, or when a failure is unsettled (Spec 074).
 
