@@ -152,7 +152,7 @@ func tradeVault(ctx context.Context, target *ir.VaultIdentity, token string, res
 	}
 	loginCtx, cancel := context.WithTimeout(ctx, vaultLoginTimeout)
 	defer cancel()
-	session, err := vaultauth.Login(loginCtx, vaultauth.Target{
+	session, err := vaultauth.LoginOnce(loginCtx, vaultauth.Target{
 		Address: target.Address, Mount: target.Mount, Role: target.Role, Namespace: target.Namespace, CACert: target.CACert,
 	}, token)
 	if err != nil {

@@ -111,7 +111,9 @@ describe('StepRetryDialog', () => {
     );
     expect(within(dialog).getByText('build').tagName).toBe('B');
     expect(
-      within(dialog).getByText('Downstream steps keep their current status.')
+      within(dialog).getByText(
+        'Downstream steps keep their current status. If any of them is aborted, the run does not succeed.'
+      )
     ).toBeVisible();
     expect(
       within(dialog).getByRole('radio', { name: /This step only/ })

@@ -132,6 +132,7 @@ func NewNamespaceStores(
 		paths:     paths,
 		calendars: server.Calendars,
 		records:   backend.Collection(persis.CollectionSchedulerState),
+		data:      store.NewDAGData(backend, true),
 		library:   cfg.Paths.AltDAGsDir,
 		// Creating a namespace makes its DAG directory, and only the default
 		// namespace's gets example DAGs. A directory gone later marks the
@@ -408,8 +409,9 @@ func (s *NamespaceStores) LibraryDAGRepository() (*persis.DAGRepository, error) 
 	src.loadDir = namespace.dags.paths.DAGsDir
 	src.library, src.namespace, src.owners = "", "", nil
 	src.confined = true
-	// Renames and deletes of library DAGs move no scheduler record.
+	// A library DAG has no scheduler record.
 	src.records = nil
+	src.data = libraryDAGData{DAGData: store.NewDAGData(namespace.backend, false), namespace: namespace}
 	return newDAGRepository(s.cfg, src,
 		WithDAGSkipExamples(true),
 		WithDAGSkipDirectoryCreation(true),
@@ -452,6 +454,43 @@ func (s *NamespaceStores) CheckStart(ctx context.Context, path string) error {
 		return err
 	}
 	return fmt.Errorf("library DAG %s cannot start in namespace %q, which has a DAG named %s", path, s.dags.namespace, name)
+}
+
+// hasOwnDAG reports whether the namespace has a DAG file called name that is
+// not the library's, also one that does not load. What is kept by the name is
+// then that DAG's.
+func (s *NamespaceStores) hasOwnDAG(ctx context.Context, name string) (bool, error) {
+	path, err := s.DAGRepository.Locate(ctx, name)
+	switch {
+	case errors.Is(err, persis.ErrDAGBlocked):
+		return true, nil
+	case errors.Is(err, persis.ErrDAGNotFound):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	library, err := s.isLibraryDAG(ctx, path)
+	return !library, err
+}
+
+// libraryDAGData moves the data that a namespace keeps for a library DAG. The
+// data of a name that the namespace has a DAG of its own for stays.
+type libraryDAGData struct {
+	persis.DAGData
+	namespace *NamespaceStores
+}
+
+func (d libraryDAGData) Rename(ctx context.Context, oldName, newName string, rename func() error) error {
+	for _, name := range []string{oldName, newName} {
+		own, err := d.namespace.hasOwnDAG(ctx, name)
+		if err != nil {
+			return fmt.Errorf("find the DAG that the data of %s is kept for: %w", name, err)
+		}
+		if own {
+			return rename()
+		}
+	}
+	return d.DAGData.Rename(ctx, oldName, newName, rename)
 }
 
 // NewNamespaceSettings returns the settings of the namespace called name, for a

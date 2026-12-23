@@ -143,6 +143,9 @@ type NodeState struct {
 	ModelUsage *ir.StepModelUsage
 	// Connection is the connection the step's latest attempt used.
 	Connection *ir.NodeConnection
+	// Identities are the workload identities of the step's latest attempt
+	// that got a token.
+	Identities []ir.NodeIdentity
 	// ConnectionCause names the connections that caused the failure of the
 	// sub-DAG runs of the step's latest attempt.
 	ConnectionCause []string
@@ -1082,6 +1085,13 @@ func (d *Data) SetConnection(conn *ir.NodeConnection) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.inner.State.Connection = conn.Clone()
+}
+
+// setIdentities records the workload identities that the step's attempt uses.
+func (d *Data) setIdentities(identities []ir.NodeIdentity) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inner.State.Identities = slices.Clone(identities)
 }
 
 // SetConnectionCause records the connections that caused the failure of

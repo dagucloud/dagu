@@ -1,0 +1,18 @@
+type: graph
+working_dir: .
+handler_on:
+  success:
+    run: printf 'success\n' >> chain-handlers.out
+  failure:
+    run: printf 'failure\n' >> chain-handlers.out
+  abort:
+    run: printf 'abort\n' >> chain-handlers.out
+steps:
+  - id: a
+    run: printf 'a\n' >> chain-steps.out
+  - id: b
+    run: test -f allow-b && printf 'b\n' >> chain-steps.out
+    depends: a
+  - id: c
+    run: printf 'c\n' >> chain-steps.out
+    depends: b

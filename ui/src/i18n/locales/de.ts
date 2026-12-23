@@ -688,8 +688,8 @@ export const baseGerman = {
   Download: 'Herunterladen',
   'Download full log': 'Ganzes Protokoll herunterladen',
   'Could not request download': 'Der Download konnte nicht angefordert werden',
-  'Downstream steps keep their current status.':
-    'Nachfolgende Schritte behalten ihren Status.',
+  'Downstream steps keep their current status. If any of them is aborted, the run does not succeed.':
+    'Nachfolgende Schritte behalten ihren Status. Ist einer davon abgebrochen, endet der Lauf nicht erfolgreich.',
   'Due now': 'Jetzt fällig',
   Duration: 'Dauer',
   'Duration:': 'Dauer:',
@@ -905,6 +905,10 @@ export const baseGerman = {
   '{count} match shown': '{count} Treffer angezeigt',
   '{count} matches shown': '{count} Treffer angezeigt',
   'Pulled {synced}, removed {deleted}': '{synced} geholt, {deleted} entfernt',
+  'Suspended, as renames of a suspended DAG: {names}':
+    'Als Umbenennung eines angehaltenen DAG angehalten: {names}',
+  'Webhooks still point to the old names of renamed DAGs: {names}. Create new ones and give senders their URLs.':
+    'Webhooks zeigen noch auf die alten Namen umbenannter DAGs: {names}. Erstellen Sie neue und geben Sie den Absendern deren URLs.',
   'Published {item}': '{item} veröffentlicht',
   'Published {count} item': '{count} Eintrag veröffentlicht',
   'Published {count} items': '{count} Einträge veröffentlicht',

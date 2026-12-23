@@ -72,6 +72,21 @@ func TestGetOrCreateServerID(t *testing.T) {
 		assert.Equal(t, known, id)
 	})
 
+	// Dagu Cloud knows the server by the ID as it is written. Another spelling
+	// is another server, which needs an activation of its own.
+	t.Run("returns the ID as it is written", func(t *testing.T) {
+		t.Parallel()
+
+		for _, known := range []string{"01900000-ABCD-7000-8000-000000000042", "01900000abcd70008000000000000042"} {
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "server_id"), []byte(known), 0600))
+
+			id, err := GetOrCreateServerID(dir)
+			require.NoError(t, err)
+			assert.Equal(t, known, id)
+		}
+	})
+
 	t.Run("regenerates when server_id file contains non-UUID data", func(t *testing.T) {
 		t.Parallel()
 

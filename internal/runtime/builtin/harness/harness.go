@@ -28,7 +28,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
@@ -55,8 +54,6 @@ var _ executor.RepeatCheckAware = (*harnessExecutor)(nil)
 var _ executor.SecretMaskerAware = (*harnessExecutor)(nil)
 var _ executor.ChatTurnAware = (*harnessExecutor)(nil)
 var _ executor.QuestionAsker = (*harnessExecutor)(nil)
-
-const failedStdoutTailLimit = 1024
 
 type providerConfig struct {
 	name string
@@ -510,7 +507,15 @@ func (e *harnessExecutor) runOnce(ctx context.Context, cfg providerConfig) (*os.
 		modelusage.FromContext(ctx).MarkNotReported(cfg.name)
 		return e.runACP(ctx, cfg, agentcli.FoldScript(e.effectivePrompt(), e.turnScript()))
 	}
-	if cfg.mode.Managed && e.step.Container == nil && !hasRootContainer {
+	managed := cfg.mode.Managed && e.step.Container == nil && !hasRootContainer
+	if managed && runtime.GetEnv(ctx).Identity != nil {
+		// The managed host runs every session with its own environment.
+		if cfg.mode.Required {
+			e.exitCode = 1
+			return nil, errors.New("harness: managed OpenCode cannot use the identity of a step")
+		}
+		_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using legacy OpenCode CLI because the step has an identity")
+	} else if managed {
 		host, available, err := opencodehost.ConfigFromContext(ctx)
 		if err != nil && cfg.mode.Required {
 			return nil, fmt.Errorf("harness: managed OpenCode is unavailable: %w", err)
@@ -617,8 +622,7 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 		return nil, context.Canceled
 	}
 
-	env := runtime.GetEnv(ctx)
-	tw := executor.NewTailWriterWithEncoding(stderr, 0, env.LogEncodingCharset)
+	tw := runtime.NewOutputTail(ctx, stderr)
 	e.stderrTail = tw
 	args, stdin, err := cfg.buildInvocation(e.effectivePrompt(), e.turnScript())
 	if err != nil {
@@ -670,7 +674,7 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 		return nil, err
 	}
 
-	out, err := e.startAndWaitLocked(ctx, cmd, stdout, tw, env.LogEncodingCharset, turn)
+	out, err := e.startAndWaitLocked(ctx, cmd, stdout, tw, turn)
 	// The CLI has exited, so the relay settles the reason that the gateway
 	// gave the latest request, and the relay or the receiver the usage of
 	// every model request, whatever the outcome of the attempt.
@@ -686,7 +690,7 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 		missed = gateway.missed()
 	}
 	if turn != nil {
-		masker := masking.NewValueMasker(runSecrets(ctx))
+		masker := newStepMasker(ctx, runSecrets(ctx))
 		if keepErr := turn.keep(ctx, err == nil && missed == nil, e.turnReply(turn.reply), masker.MaskString); keepErr != nil {
 			e.exitCode = 1
 			_ = cleanupStdoutSpool(out)
@@ -843,7 +847,7 @@ func (e *harnessExecutor) runContainerOnce(ctx context.Context, cfg providerConf
 	}
 
 	env := runtime.GetEnv(ctx)
-	tw := executor.NewTailWriterWithEncoding(e.stderrWriter(), 0, env.LogEncodingCharset)
+	tw := runtime.NewOutputTail(ctx, e.stderrWriter())
 	e.stderrTail = tw
 
 	args, stdin, err := cfg.buildInvocation(e.effectivePrompt(), e.turnScript())
@@ -900,6 +904,8 @@ func (e *harnessExecutor) runContainerOnce(ctx context.Context, cfg providerConf
 		!dockerexec.ApplyResourceLimitsToConfig(dcfg, env.DAG.Resources.Limits) {
 		logger.Warn(ctx, "Resource limits requested but cannot be applied to the harness container")
 	}
+
+	dcfg.Identity = env.Identity
 
 	stdout, err := newStdoutSpool()
 	if err != nil {
@@ -976,7 +982,7 @@ func (e *harnessExecutor) runContainerOnce(ctx context.Context, cfg providerConf
 		if exitCode == 0 {
 			e.exitCode = exitCodeFromError(runErr)
 		}
-		stdoutTail, tailErr := readSpoolTail(stdout, failedStdoutTailLimit, env.LogEncodingCharset)
+		stdoutTail, tailErr := readSpoolTail(ctx, stdout)
 		_ = cleanupStdoutSpool(stdout)
 		if tailErr != nil {
 			return nil, fmt.Errorf("harness: failed to read stdout tail: %w", tailErr)
@@ -1013,7 +1019,7 @@ func (e *harnessExecutor) runSharedContainerOnce(ctx context.Context, cfg provid
 	}
 
 	env := runtime.GetEnv(ctx)
-	tw := executor.NewTailWriterWithEncoding(e.stderrWriter(), 0, env.LogEncodingCharset)
+	tw := runtime.NewOutputTail(ctx, e.stderrWriter())
 	e.stderrTail = tw
 
 	args, stdin, err := cfg.buildInvocation(e.effectivePrompt(), e.turnScript())
@@ -1048,9 +1054,11 @@ func (e *harnessExecutor) runSharedContainerOnce(ctx context.Context, cfg provid
 		cancel()
 	}()
 
+	defer cli.RemoveIdentityConfig(ctx, env.Identity)
 	runCmd := append([]string{cfg.binaryName()}, args...)
 	exitCode, runErr := cli.Exec(runCtx, runCmd, stdin, stdout, tw, dockerexec.ExecOptions{
 		Env:               sharedContainerHarnessEnv(env.UserEnvsMap()),
+		Identity:          env.Identity,
 		Direct:            true,
 		TerminateOnCancel: true,
 	})
@@ -1061,7 +1069,7 @@ func (e *harnessExecutor) runSharedContainerOnce(ctx context.Context, cfg provid
 		} else if exitCode == 0 {
 			e.exitCode = exitCodeFromError(runErr)
 		}
-		stdoutTail, tailErr := readSpoolTail(stdout, failedStdoutTailLimit, env.LogEncodingCharset)
+		stdoutTail, tailErr := readSpoolTail(ctx, stdout)
 		_ = cleanupStdoutSpool(stdout)
 		if tailErr != nil {
 			return nil, fmt.Errorf("harness: failed to read stdout tail: %w", tailErr)
@@ -1109,7 +1117,7 @@ func sharedContainerHarnessEnv(userEnv map[string]string) []string {
 	return envs
 }
 
-func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, cmd *exec.Cmd, stdout *os.File, tw *executor.TailWriter, logEncoding string, turn *chatTurn) (*os.File, error) {
+func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, cmd *exec.Cmd, stdout *os.File, tw *executor.TailWriter, turn *chatTurn) (*os.File, error) {
 	process, err := cmdutil.StartManagedProcess(cmd)
 	if err != nil {
 		e.exitCode = exitCodeFromError(err)
@@ -1155,7 +1163,7 @@ func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, cmd *exec.Cmd,
 		}
 		if err != nil {
 			e.exitCode = exitCodeFromError(err)
-			stdoutTail, tailErr := readSpoolTail(stdout, failedStdoutTailLimit, logEncoding)
+			stdoutTail, tailErr := readSpoolTail(ctx, stdout)
 			_ = cleanupStdoutSpool(stdout)
 			if tailErr != nil {
 				return nil, fmt.Errorf("harness: failed to read stdout tail: %w", tailErr)
@@ -1816,30 +1824,20 @@ func cleanupStdoutSpool(file *os.File) error {
 	return nil
 }
 
-func readSpoolTail(file *os.File, max int, encoding string) (string, error) {
-	if file == nil || max <= 0 {
+// readSpoolTail returns the end of file for the error of the step.
+func readSpoolTail(ctx context.Context, file *os.File) (string, error) {
+	if file == nil {
 		return "", nil
 	}
-
 	info, err := file.Stat()
 	if err != nil {
 		return "", err
 	}
-	if info.Size() == 0 {
-		return "", nil
-	}
-
-	start := int64(0)
-	if info.Size() > int64(max) {
-		start = info.Size() - int64(max)
-	}
-
-	buf := make([]byte, info.Size()-start)
-	if _, err := file.ReadAt(buf, start); err != nil && !errors.Is(err, io.EOF) {
+	tw := runtime.NewOutputTail(ctx, io.Discard)
+	if err := tw.WriteEnd(file, info.Size()); err != nil {
 		return "", err
 	}
-
-	return strings.TrimRight(fileutil.DecodeString(encoding, buf), "\r\n"), nil
+	return strings.TrimRight(tw.Tail(), "\r\n"), nil
 }
 
 func formatProcessFailure(err error, stderrTail, stdoutTail string) error {
