@@ -6,6 +6,8 @@ package agent
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -133,7 +135,7 @@ func TestDAGLoaderFallbacks(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
-			loader := newDAGLoader(tt.dagLoader, tt.remoteLoader)
+			loader := newDAGLoader(&ir.DAG{}, tt.dagLoader, tt.remoteLoader)
 
 			dag, err := loader.GetDAG(ctx, "test-dag")
 
@@ -153,5 +155,43 @@ func TestDAGLoaderFallbacks(t *testing.T) {
 				loader.AssertExpectations(t)
 			}
 		})
+	}
+}
+
+// A child DAG that is found where the links of its caller's file lead is named
+// beside the caller's entry, if that is the same file.
+func TestDAGLoaderNamesChildByEntry(t *testing.T) {
+	t.Parallel()
+
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	mount := filepath.Join(dir, "team")
+	data := filepath.Join(mount, "..data-v1")
+	require.NoError(t, os.MkdirAll(data, 0o750))
+	for _, name := range []string{"child.yaml", "other.yaml"} {
+		require.NoError(t, os.WriteFile(filepath.Join(data, name), nil, 0o600))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(mount, "other.yaml"), nil, 0o600))
+	if err := os.Symlink(filepath.Join("..data-v1", "child.yaml"), filepath.Join(mount, "child.yaml")); err != nil {
+		t.Skipf("symlink creation is unavailable: %v", err)
+	}
+
+	caller := &ir.DAG{SourceFile: filepath.Join(data, "etl.yaml"), IdentityFile: filepath.Join(mount, "etl.yaml")}
+	for name, tt := range map[string]struct {
+		caller *ir.DAG
+		found  ir.DAG
+		want   string
+	}{
+		"Beside":       {caller, ir.DAG{SourceFile: filepath.Join(data, "child.yaml")}, filepath.Join(mount, "child.yaml")},
+		"AnotherFile":  {caller, ir.DAG{SourceFile: filepath.Join(data, "other.yaml")}, ""},
+		"NoEntry":      {caller, ir.DAG{SourceFile: filepath.Join(data, "gone.yaml")}, ""},
+		"OwnEntry":     {caller, ir.DAG{SourceFile: filepath.Join(data, "child.yaml"), IdentityFile: filepath.Join(dir, "child.yaml")}, filepath.Join(dir, "child.yaml")},
+		"CallerNoLink": {&ir.DAG{SourceFile: caller.SourceFile}, ir.DAG{SourceFile: filepath.Join(data, "child.yaml")}, ""},
+	} {
+		local := new(mockDAGLoader)
+		local.On("GetDetails", mock.Anything, "./child", mock.Anything).Return(&tt.found, nil)
+		dag, err := newDAGLoader(tt.caller, local, nil).GetDAG(t.Context(), "./child")
+		require.NoError(t, err)
+		assert.Equal(t, tt.want, dag.IdentityFile, name)
 	}
 }

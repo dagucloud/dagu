@@ -1004,7 +1004,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	}
 
 	// Create a new environment for the dag-run.
-	dagLoader := newDAGLoader(a.dagLoader, a.remoteDAGLoader)
+	dagLoader := newDAGLoader(a.dag, a.dagLoader, a.remoteDAGLoader)
 
 	subWorkflowRunner, err := a.createSubWorkflowRunner(initializationCtx)
 	if err != nil {
@@ -3259,7 +3259,7 @@ func (a *Agent) dryRun(ctx context.Context) error {
 		}
 	}()
 
-	dagLoader := newDAGLoader(a.dagLoader, a.remoteDAGLoader)
+	dagLoader := newDAGLoader(a.dag, a.dagLoader, a.remoteDAGLoader)
 	contextOpts := []runtime.ContextOption{
 		runtime.WithDAGLoader(dagLoader),
 		runtime.WithRunStateStore(a.runStateStore),

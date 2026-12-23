@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
@@ -18,6 +19,8 @@ import (
 var _ runtime.DAGLoader = &fallbackDAGLoader{}
 
 type fallbackDAGLoader struct {
+	// caller is the DAG whose steps name the DAGs to load.
+	caller *ir.DAG
 	local  dagDetailsLoader
 	remote RemoteDAGLoader
 }
@@ -26,8 +29,8 @@ type dagDetailsLoader interface {
 	GetDetails(context.Context, string, persis.DAGLoadOptions) (*ir.DAG, error)
 }
 
-func newDAGLoader(local dagDetailsLoader, remote RemoteDAGLoader) *fallbackDAGLoader {
-	return &fallbackDAGLoader{local: local, remote: remote}
+func newDAGLoader(caller *ir.DAG, local dagDetailsLoader, remote RemoteDAGLoader) *fallbackDAGLoader {
+	return &fallbackDAGLoader{caller: caller, local: local, remote: remote}
 }
 
 func (l *fallbackDAGLoader) GetDAG(ctx context.Context, name string) (*ir.DAG, error) {
@@ -50,6 +53,7 @@ func (l *fallbackDAGLoader) GetDAG(ctx context.Context, name string) (*ir.DAG, e
 
 	dag, err := l.local.GetDetails(ctx, name, persis.DAGLoadOptions{})
 	if err == nil {
+		l.nameBesideCaller(dag)
 		return dag, nil
 	}
 	// Only fallback to remote for not-found errors; propagate other errors directly
@@ -78,4 +82,21 @@ func (l *fallbackDAGLoader) GetDAG(ctx context.Context, name string) (*ir.DAG, e
 		tag.SubDAG(name),
 	)
 	return remoteDAG, nil
+}
+
+// nameBesideCaller names dag, in its workload identities, by its path beside
+// the caller's entry in the DAG directory. The lookup also searches where the
+// links of the caller's file lead, and that place can change.
+func (l *fallbackDAGLoader) nameBesideCaller(dag *ir.DAG) {
+	if l.caller.IdentityFile == "" || l.caller.SourceFile == "" {
+		return
+	}
+	rel, err := filepath.Rel(filepath.Dir(l.caller.SourceFile), dag.SubjectFile())
+	if err != nil || !filepath.IsLocal(rel) {
+		return
+	}
+	entry := filepath.Join(filepath.Dir(l.caller.IdentityFile), rel)
+	if target, err := filepath.EvalSymlinks(entry); err == nil && target == dag.SourceFile {
+		dag.IdentityFile = entry
+	}
 }
