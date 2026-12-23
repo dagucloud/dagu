@@ -86,7 +86,7 @@ func (o *attemptOwnership) statusDecision(
 	// later attempt of the caller, which holds another claim, runs it again.
 	laterClaim := claimKey != latest.EffectiveClaimKey()
 	if !opts.ContinuesSubRuns && isSubDAGStatus(incoming) && claimKey != incoming.AttemptKey &&
-		(incoming.Status == ir.Waiting || laterClaim && (latest.Status == ir.Waiting || latest.Status == ir.Queued)) {
+		(incoming.Status == ir.Waiting || latest.Status == ir.Waiting || latest.Status == ir.Queued) {
 		return false, remoteAttemptRejectedSubRun
 	}
 	if !latest.Status.IsTerminal() {

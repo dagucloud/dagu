@@ -85,7 +85,8 @@ func TestAttemptOwnershipStatusDecision(t *testing.T) {
 	}{
 		{"ended", child("root-attempt-1", ir.Failed), child("root-attempt-2", ir.Running), remoteAttemptRejectedTerminal},
 		{"waits", child("root-attempt-1", ir.Waiting), child("root-attempt-2", ir.Running), remoteAttemptRejectedSubRun},
-		{"resumes", child("root-attempt-1", ir.Queued), child("root-attempt-2", ir.Running), remoteAttemptRejectedSubRun},
+		{"resumes", child("root-attempt-1", ir.Queued), child("root-attempt-1", ir.Running), remoteAttemptRejectedSubRun},
+		{"resumes in a retry", child("root-attempt-1", ir.Queued), child("root-attempt-2", ir.Running), remoteAttemptRejectedSubRun},
 		{"starts to wait", child("root-attempt-1", ir.Running), child("root-attempt-1", ir.Waiting), remoteAttemptRejectedSubRun},
 		{"runs", child("root-attempt-1", ir.Running), child("root-attempt-1", ir.Running), ""},
 	} {
