@@ -124,6 +124,94 @@ day: &day 2024-02-01
 	})
 }
 
+// Integers that do not fit in 64 bits, such as 21-digit account ids, keep
+// every digit, like those read from JSON.
+func TestYAMLKeepsIntegersAbove64Bits(t *testing.T) {
+	t.Parallel()
+
+	const input = `
+- id: 108204268033311374519
+  neg: -108_204_268_033_311_374_519
+  108204268033311374519: x
+  max: 18446744073709551615
+  f: !!float 108204268033311374519
+  s: "108204268033311374519"
+`
+	for to, want := range map[string]string{
+		"json": `[
+  {
+    "108204268033311374519": "x",
+    "f": 108204268033311380000,
+    "id": 108204268033311374519,
+    "max": 18446744073709551615,
+    "neg": -108204268033311374519,
+    "s": "108204268033311374519"
+  }
+]
+`,
+		"yaml": `- "108204268033311374519": x
+  f: 1.0820426803331138e+20
+  id: 108204268033311374519
+  max: 18446744073709551615
+  neg: -108204268033311374519
+  s: "108204268033311374519"
+`,
+		"csv": "108204268033311374519,f,id,max,neg,s\n" +
+			"x,108204268033311380000,108204268033311374519,18446744073709551615,-108204268033311374519,108204268033311374519\n",
+	} {
+		t.Run(to, func(t *testing.T) {
+			t.Parallel()
+			out := runDataConvert(t, map[string]any{"from": "yaml", "to": to, "data": input})
+			assert.Equal(t, want, out.String())
+		})
+	}
+
+	t.Run("PickRaw", func(t *testing.T) {
+		t.Parallel()
+
+		out := runDataPick(t, map[string]any{
+			"from": "yaml", "select": ".[0].id", "raw": true, "data": input,
+		})
+		assert.Equal(t, "108204268033311374519\n", out.String())
+	})
+
+	t.Run("TextStaysText", func(t *testing.T) {
+		t.Parallel()
+
+		out := runDataConvert(t, map[string]any{"from": "yaml", "to": "text", "data": `
+id: 108204268033311374519
+"\0dagu:int:1": "\0dagu:int:123"
+`})
+		assert.Equal(t, `{"\u0000dagu:int:1":"\u0000dagu:int:123","id":108204268033311374519}`, out.String())
+	})
+
+	// An alias shares the node of its anchor, as a key or as a value.
+	t.Run("Aliases", func(t *testing.T) {
+		t.Parallel()
+
+		out := runDataConvert(t, map[string]any{"from": "yaml", "to": "json", "data": `
+base: &base {id: &id 108204268033311374519}
+copy: {<<: *base}
+*id : x
+? &key 208204268033311374519
+: y
+value: *key
+`})
+		assert.Equal(t, `{
+  "108204268033311374519": "x",
+  "208204268033311374519": "y",
+  "base": {
+    "id": 108204268033311374519
+  },
+  "copy": {
+    "id": 108204268033311374519
+  },
+  "value": 208204268033311374519
+}
+`, out.String())
+	})
+}
+
 func TestConvertJSONToCSVWithoutHeader(t *testing.T) {
 	t.Parallel()
 

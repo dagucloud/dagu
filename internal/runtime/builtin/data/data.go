@@ -6,6 +6,7 @@ package data
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -242,11 +243,14 @@ func parseYAML(value any, keepTimestamps bool) (any, error) {
 		return nil, fmt.Errorf("data: failed to decode YAML: %w", err)
 	}
 	timestampsAsText(&doc, keepTimestamps)
+	// Random, so that no text of the input can start with it.
+	bigIntMark := rand.Text()
+	markBigInts(&doc, bigIntMark)
 	var decoded any
 	if err := doc.Decode(&decoded); err != nil {
 		return nil, fmt.Errorf("data: failed to decode YAML: %w", err)
 	}
-	return normalizeYAMLValue(decoded), nil
+	return normalizeYAMLValue(decoded, bigIntMark), nil
 }
 
 // timestampsAsText makes timestamps decode to the text they are written as,
@@ -282,6 +286,48 @@ func timestampsAsText(node *yaml.Node, keepValues bool) {
 func isTimestamp(node *yaml.Node) bool {
 	var t time.Time
 	return node.Kind == yaml.ScalarNode && node.ShortTag() == "!!timestamp" && node.Decode(&t) == nil
+}
+
+// markBigInts makes integers that do not fit in 64 bits decode to text, mark
+// followed by the digits, because YAML would round them to a float64.
+// normalizeYAMLValue turns that text into a json.Number. Map keys are always
+// text and need no mark.
+func markBigInts(node *yaml.Node, mark string) {
+	for i, child := range node.Content {
+		// An alias shares the node of its anchor, which can be a map key.
+		scalar := child
+		if scalar.Kind == yaml.AliasNode {
+			scalar = scalar.Alias
+		}
+		digits, ok := strings.CutPrefix(scalar.Value, mark)
+		if !ok {
+			digits, ok = bigIntDigits(scalar)
+		}
+		switch {
+		case !ok:
+		case node.Kind == yaml.MappingNode && i%2 == 0:
+			node.Content[i] = &yaml.Node{
+				Kind: yaml.ScalarNode, Tag: "!!str", Value: digits,
+				Line: child.Line, Column: child.Column,
+			}
+		default:
+			scalar.Tag, scalar.Value = "!!str", mark+digits
+		}
+		markBigInts(child, mark)
+	}
+}
+
+// bigIntDigits returns the decimal digits of a scalar written as an integer
+// that YAML decodes as a float64. A number tagged !!float is no integer.
+func bigIntDigits(node *yaml.Node) (string, bool) {
+	if node.Kind != yaml.ScalarNode || node.Style&yaml.TaggedStyle != 0 || node.ShortTag() != "!!float" {
+		return "", false
+	}
+	n, ok := new(big.Int).SetString(strings.ReplaceAll(node.Value, "_", ""), 10)
+	if !ok {
+		return "", false
+	}
+	return n.String(), true
 }
 
 func parseDelimited(raw string, cfg config) (any, error) {
@@ -615,26 +661,31 @@ func writeRawValue(w io.Writer, value any) error {
 	}
 }
 
-func normalizeYAMLValue(value any) any {
+func normalizeYAMLValue(value any, bigIntMark string) any {
 	switch typed := value.(type) {
 	case map[string]any:
 		result := make(map[string]any, len(typed))
 		for key, val := range typed {
-			result[key] = normalizeYAMLValue(val)
+			result[key] = normalizeYAMLValue(val, bigIntMark)
 		}
 		return result
 	case map[any]any:
 		result := make(map[string]any, len(typed))
 		for key, val := range typed {
-			result[fmt.Sprint(key)] = normalizeYAMLValue(val)
+			result[fmt.Sprint(key)] = normalizeYAMLValue(val, bigIntMark)
 		}
 		return result
 	case []any:
 		result := make([]any, len(typed))
 		for i, val := range typed {
-			result[i] = normalizeYAMLValue(val)
+			result[i] = normalizeYAMLValue(val, bigIntMark)
 		}
 		return result
+	case string:
+		if digits, ok := strings.CutPrefix(typed, bigIntMark); ok {
+			return json.Number(digits)
+		}
+		return typed
 	default:
 		return typed
 	}
