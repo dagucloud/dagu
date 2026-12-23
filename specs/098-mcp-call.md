@@ -51,7 +51,7 @@ stored and does not send `tools/call` again.
 | `connection` | no | A connection of [Spec 107](107-connections.md), by name. The name is a literal. |
 | `server` | no | The connection's service to call, such as `gmail`. A literal. Requires `connection`, and is not allowed with an `mcp` connection, which calls its one MCP server. |
 | `arguments` | no | JSON object passed as the tool arguments. Dagu references resolve as in other `with` values. |
-| `headers` | no | Map of request headers. Use `${SECRET}` references for credentials. With `connection`, `Authorization` is not allowed. |
+| `headers` | no | Map of request headers. Use `${SECRET}` references for credentials. With `connection`, `Authorization` and `Host` are not allowed. |
 | `include_raw` | no | When true, adds the full MCP result as `raw`, masked like the rest of the output. |
 | `save_binary` | no | When true, saves binary content as run artifacts instead of writing it as base64. See [Binary content](#binary-content). |
 

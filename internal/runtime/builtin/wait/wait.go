@@ -19,6 +19,7 @@ import (
 	"time"
 
 	cmnconfig "github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/netutil"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -317,15 +318,7 @@ func (e *executorImpl) waitHTTP(ctx context.Context) error {
 		if err != nil {
 			return false, err
 		}
-		for key, value := range e.cfg.Headers {
-			// Host is not an ordinary header: net/http sends req.Host and
-			// ignores a Host entry in req.Header.
-			if strings.EqualFold(key, "Host") {
-				req.Host = value
-				continue
-			}
-			req.Header.Set(key, value)
-		}
+		netutil.SetRequestHeaders(req, e.cfg.Headers)
 
 		resp, err := client.Do(req)
 		if err != nil {
