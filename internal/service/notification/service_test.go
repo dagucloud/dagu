@@ -20,6 +20,7 @@ import (
 	"net/http/httptest"
 	"net/mail"
 	"net/textproto"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -240,9 +241,11 @@ func TestService_SendTestWebhookIncludesPayloadHeadersAndSignature(t *testing.T)
 	var receivedBody []byte
 	var receivedSignature string
 	var receivedHeader string
+	var receivedHost string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		receivedSignature = r.Header.Get("X-Dagu-Signature")
 		receivedHeader = r.Header.Get("X-Test")
+		receivedHost = r.Host
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
 			t.Errorf("read request body: %v", err)
@@ -265,7 +268,7 @@ func TestService_SendTestWebhookIncludesPayloadHeadersAndSignature(t *testing.T)
 			Enabled: true,
 			Webhook: &notificationmodel.WebhookTarget{
 				URL:                 server.URL,
-				Headers:             map[string]string{"X-Test": "yes"},
+				Headers:             map[string]string{"X-Test": "yes", "Host": "hooks.example.internal"},
 				HMACSecret:          "secret",
 				AllowInsecureHTTP:   true,
 				AllowPrivateNetwork: true,
@@ -282,12 +285,82 @@ func TestService_SendTestWebhookIncludesPayloadHeadersAndSignature(t *testing.T)
 	require.Len(t, results, 1)
 	assert.True(t, results[0].Delivered)
 	assert.Equal(t, "yes", receivedHeader)
+	assert.Equal(t, "hooks.example.internal", receivedHost)
 
 	mac := hmac.New(sha256.New, []byte("secret"))
 	_, _ = mac.Write(receivedBody)
 	assert.Equal(t, "sha256="+hex.EncodeToString(mac.Sum(nil)), receivedSignature)
 	assert.Contains(t, string(receivedBody), `"dagName":"daily-report"`)
 	assert.Contains(t, string(receivedBody), `"dagRunId":"notification-test"`)
+}
+
+// An HTTP proxy forwards a plain HTTP webhook to the host its Host header
+// names, so without allowPrivateNetwork a private one is refused unsent. The
+// proxy tunnels HTTPS to the URL's host, so there the Host header is allowed.
+func TestService_SendTestWebhookAppliesNetworkPolicyToHostHeader(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		url  string
+		host string
+		// proxied is the host that the proxy is asked to reach, or empty when
+		// the webhook is refused unsent.
+		proxied string
+	}{
+		{name: "PrivateOverHTTP", url: "http://203.0.113.10/hook", host: "127.0.0.1:8080"},
+		{name: "PublicOverHTTP", url: "http://203.0.113.10/hook", host: "198.51.100.7", proxied: "198.51.100.7"},
+		{name: "PrivateOverHTTPS", url: "https://203.0.113.10/hook", host: "127.0.0.1:8080", proxied: "203.0.113.10:443"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var forwardedTo string
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				forwardedTo = r.Host
+				w.WriteHeader(http.StatusAccepted)
+			}))
+			defer proxy.Close()
+			proxyURL, err := url.Parse(proxy.URL)
+			require.NoError(t, err)
+			transport := &http.Transport{Proxy: http.ProxyURL(proxyURL)}
+			defer transport.CloseIdleConnections()
+
+			settings := mustNormalizeSettings(t, &notificationmodel.Settings{
+				DAGName: "daily-report",
+				Enabled: true,
+				Events:  []eventstore.EventType{eventstore.TypeDAGRunFailed},
+				Targets: []notificationmodel.Target{{
+					ID:      "webhook-1",
+					Type:    notificationmodel.ProviderWebhook,
+					Enabled: true,
+					Webhook: &notificationmodel.WebhookTarget{
+						URL:               tt.url,
+						Headers:           map[string]string{"Host": tt.host},
+						AllowInsecureHTTP: true,
+					},
+				}},
+			})
+			// The proxy opens no tunnel, so an HTTPS delivery fails after the
+			// proxy is asked to reach the URL's host; a retry would add nothing.
+			svc := New(newMemoryStore(settings), nil,
+				WithHTTPClient(&http.Client{Transport: transport}),
+				WithDeliveryRetry(DeliveryRetryConfig{MaxAttempts: 1}),
+			)
+			results, err := svc.SendTest(context.Background(), "daily-report", "webhook-1", eventstore.TypeDAGRunFailed)
+			require.NoError(t, err)
+			require.Len(t, results, 1)
+
+			if tt.proxied == "" {
+				assert.False(t, results[0].Delivered)
+				assert.Contains(t, results[0].Error, "webhook Host header resolves to loopback or private network")
+				assert.Empty(t, forwardedTo)
+				return
+			}
+			assert.Equal(t, tt.proxied, forwardedTo)
+		})
+	}
 }
 
 func TestService_DeliversLifecycleEvent(t *testing.T) {

@@ -33,6 +33,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 	"github.com/goccy/go-yaml"
@@ -1612,6 +1613,26 @@ steps:
 	assert.Contains(t, labels, "team=backend")
 	assert.Contains(t, string(patched), "name: main")
 	requireNoDeprecatedTagsKey(t, patched)
+}
+
+func TestApplyInlineEnqueueLabels_ByteOrderMark(t *testing.T) {
+	t.Parallel()
+
+	data := []byte("\ufefflabels:\n  - env=prod\nsteps:\n  - name: s1\n    run: echo hi\n")
+
+	patched, err := applyInlineEnqueueLabels(data, "team=backend")
+	require.NoError(t, err)
+
+	// The queued run loads the patched spec again.
+	dag, err := spec.LoadYAML(context.Background(), patched)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"env=prod", "team=backend"}, dag.Labels.Strings())
+}
+
+func TestWorkspaceNameFromSubmittedSpec_ByteOrderMark(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "ops", workspaceNameFromSubmittedSpec("\ufefflabels:\n  - workspace=ops\nsteps:\n  - run: echo hi\n"))
 }
 
 func TestApplyInlineEnqueueLabels_InvalidYAML(t *testing.T) {

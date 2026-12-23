@@ -52,16 +52,7 @@ func parseJSONValue(ctx context.Context, varName, jsonStr string) (any, bool) {
 // DecodeJSON decodes data as one JSON value of any type, with the numbers of
 // DecodeJSONObject.
 func DecodeJSON(data []byte) (any, error) {
-	if err := json.Unmarshal(data, new(any)); err != nil {
-		return nil, err
-	}
-	var value any
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	if err := decoder.Decode(&value); err != nil {
-		return nil, err
-	}
-	return NormalizeJSONNumbers(value), nil
+	return decodeJSONAs[any](data)
 }
 
 // DecodeJSONObject decodes data as one JSON object, accepting the same input
@@ -69,19 +60,33 @@ func DecodeJSON(data []byte) (any, error) {
 // cannot hold exactly, which stays a json.Number with every digit. JSON null
 // gives a nil map.
 func DecodeJSONObject(data []byte) (map[string]any, error) {
+	return decodeJSONAs[map[string]any](data)
+}
+
+// DecodeJSONArray decodes data as one JSON array, with the numbers of
+// DecodeJSONObject. JSON null gives a nil slice.
+func DecodeJSONArray(data []byte) ([]any, error) {
+	return decodeJSONAs[[]any](data)
+}
+
+// decodeJSONAs decodes data as one JSON value of type T, with the numbers of
+// DecodeJSONObject.
+func decodeJSONAs[T any](data []byte) (T, error) {
+	var zero T
 	// json.Unmarshal checks the syntax and the float64 range of each number,
 	// and reports a failure in its usual form.
-	if err := json.Unmarshal(data, new(map[string]any)); err != nil {
-		return nil, err
+	if err := json.Unmarshal(data, new(T)); err != nil {
+		return zero, err
 	}
-	var object map[string]any
+	var value T
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
-	if err := decoder.Decode(&object); err != nil {
-		return nil, err
+	if err := decoder.Decode(&value); err != nil {
+		return zero, err
 	}
-	NormalizeJSONNumbers(object)
-	return object, nil
+	// A JSON null fails the assertion and gives the zero T.
+	normalized, _ := NormalizeJSONNumbers(value).(T)
+	return normalized, nil
 }
 
 // maxExactInt is the largest magnitude a float64 represents without rounding.
@@ -93,14 +98,14 @@ const maxExactInt = 1 << 53
 func NormalizeJSONNumbers(v any) any {
 	switch v := v.(type) {
 	case json.Number:
-		if strings.ContainsAny(v.String(), ".eE") {
-			if f, err := v.Float64(); err == nil {
-				return f
+		if !strings.ContainsAny(v.String(), ".eE") {
+			if i, err := v.Int64(); err != nil || i > maxExactInt || i < -maxExactInt {
+				return v
 			}
-			return v
 		}
-		if i, err := v.Int64(); err == nil && i <= maxExactInt && i >= -maxExactInt {
-			return float64(i)
+		// Parsing the literal, not converting the integer, keeps the sign of -0.
+		if f, err := v.Float64(); err == nil {
+			return f
 		}
 		return v
 	case map[string]any:

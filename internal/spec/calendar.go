@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/yamlutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/goccy/go-yaml"
 )
@@ -449,7 +450,7 @@ type calendarParser struct {
 // document.
 func parseCalendar(name string, data []byte) (calendarFile, []error) {
 	var document any
-	if err := yaml.UnmarshalWithOptions(data, &document, yaml.UseOrderedMap()); err != nil {
+	if err := yaml.UnmarshalWithOptions(yamlutil.TrimByteOrderMark(data), &document, yaml.UseOrderedMap()); err != nil {
 		return calendarFile{}, []error{err}
 	}
 	keys, ok := document.(yaml.MapSlice)

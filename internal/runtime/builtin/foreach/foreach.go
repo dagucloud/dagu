@@ -325,8 +325,8 @@ func resolveItems(ctx context.Context, cfg *ir.ForeachConfig) ([]any, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to resolve foreach.items: %w", err)
 		}
-		var items []any
-		if err := json.Unmarshal([]byte(resolved), &items); err != nil {
+		items, err := cmnvalue.DecodeJSONArray([]byte(resolved))
+		if err != nil {
 			return nil, fmt.Errorf("foreach.items string must resolve to a JSON array: %w", err)
 		}
 		return items, nil
@@ -348,8 +348,8 @@ func normalizeJSONItems(items []any) ([]any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("foreach.items must contain JSON-compatible values: %w", err)
 	}
-	var normalized []any
-	if err := json.Unmarshal(data, &normalized); err != nil {
+	normalized, err := cmnvalue.DecodeJSONArray(data)
+	if err != nil {
 		return nil, fmt.Errorf("foreach.items must contain JSON-compatible values: %w", err)
 	}
 	return normalized, nil

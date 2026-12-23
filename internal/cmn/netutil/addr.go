@@ -1,7 +1,8 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package netutil holds helpers for network errors and addresses.
+// Package netutil holds helpers for network errors, addresses, and HTTP
+// request headers.
 package netutil
 
 import (

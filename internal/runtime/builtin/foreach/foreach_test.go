@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -489,4 +490,132 @@ func TestExpandItemsWithoutSecrets(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	assert.Equal(t, "git-value", items[0].value, "a DAG without step scope keeps Spec 069")
+}
+
+// Integers past 2^53 must keep every digit. Two nearby ids round to one
+// float64, so a key taken from the id is reported as a duplicate and both
+// bodies would otherwise see the rounded value. A retry reads the DAG back
+// from JSON and must expand the same items.
+func TestExpandItemsKeepsIntegersPastFloat64(t *testing.T) {
+	t.Parallel()
+
+	const (
+		first  = "1234567890123456789"
+		second = "1234567890123456788"
+	)
+	left, err := strconv.ParseFloat(first, 64)
+	require.NoError(t, err)
+	right, err := strconv.ParseFloat(second, 64)
+	require.NoError(t, err)
+	require.Equal(t, left, right, "the two ids must collapse to one float64")
+	n1, err := strconv.ParseInt(first, 10, 64)
+	require.NoError(t, err)
+	n2, err := strconv.ParseInt(second, 10, 64)
+	require.NoError(t, err)
+
+	ids := []string{first, second}
+	tests := []struct {
+		name  string
+		cfg   ir.ForeachConfig
+		field string // the field of an object item that holds the id; empty for a scalar item
+	}{
+		{
+			name:  "json objects",
+			field: "id",
+			cfg: ir.ForeachConfig{
+				As:        "row",
+				ItemsExpr: `[{"id":` + first + `},{"id":` + second + `}]`,
+				Key:       "${foreach.row.id}",
+			},
+		},
+		{
+			name: "json scalars",
+			cfg: ir.ForeachConfig{
+				As:        "item",
+				ItemsExpr: `[` + first + `,` + second + `]`,
+				Key:       "${foreach.item}",
+			},
+		},
+		{
+			name:  "literal objects",
+			field: "id",
+			cfg: ir.ForeachConfig{
+				As:    "row",
+				Items: []any{map[string]any{"id": n1}, map[string]any{"id": n2}},
+				Key:   "${foreach.row.id}",
+			},
+		},
+		{
+			name: "literal scalars",
+			cfg: ir.ForeachConfig{
+				As:    "item",
+				Items: []any{n1, n2},
+				Key:   "${foreach.item}",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		for _, stored := range []bool{false, true} {
+			name := tt.name
+			if stored {
+				name = "stored " + name
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				cfg := tt.cfg
+				dag := &ir.DAG{Name: "each", Steps: []ir.Step{{Name: "each", Foreach: &cfg}}}
+				if stored {
+					data, err := json.Marshal(dag)
+					require.NoError(t, err)
+					dag = &ir.DAG{}
+					require.NoError(t, json.Unmarshal(data, dag))
+				}
+				step := dag.Steps[0]
+				ctx := runtime.NewContext(context.Background(), dag, "run-1", "")
+				ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+
+				items, err := (&foreachExecutor{step: step}).expandItems(ctx)
+				require.NoError(t, err)
+				require.Len(t, items, 2)
+				assert.Equal(t, ids, []string{items[0].key, items[1].key})
+
+				for i, item := range items {
+					want := any(json.Number(ids[i]))
+					label := ids[i]
+					if tt.field != "" {
+						want = map[string]any{tt.field: want}
+						label = `{"` + tt.field + `":` + ids[i] + `}`
+					}
+					assert.Equal(t, want, item.value)
+					assert.Equal(t, label, foreachItemLabel(item, false))
+
+					// The key expression is the reference a body uses to read the id.
+					itemCtx, err := contextWithItemScope(ctx, step.Name, cfg.As, item.index, item.key, item.value)
+					require.NoError(t, err)
+					got, err := resolveStringValue(itemCtx, cfg.Key, "body")
+					require.NoError(t, err)
+					assert.Equal(t, ids[i], got)
+				}
+			})
+		}
+	}
+}
+
+// A number a float64 holds stays a float64, and -0 stays apart from 0, so the
+// keys taken from such items stay distinct.
+func TestExpandItemsKeepsFloat64Numbers(t *testing.T) {
+	t.Parallel()
+
+	step := ir.Step{Name: "each", Foreach: &ir.ForeachConfig{
+		As: "item", ItemsExpr: `[7,-0,0]`, Key: "${foreach.item}",
+	}}
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "each"}, "run-1", "")
+	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+	items, err := (&foreachExecutor{step: step}).expandItems(ctx)
+	require.NoError(t, err)
+	require.Len(t, items, 3)
+	assert.Equal(t, []string{"7", "-0", "0"}, []string{items[0].key, items[1].key, items[2].key})
+	assert.Equal(t, float64(7), items[0].value)
+	assert.Equal(t, "7", foreachItemLabel(items[0], false))
 }

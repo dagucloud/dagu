@@ -721,6 +721,53 @@ func TestSQLiteExecutor_OutputFormats(t *testing.T) {
 	}
 }
 
+// A timestamp must keep the fraction the database stored. A whole second has none.
+func TestSQLiteExecutor_KeepsFractionalSeconds(t *testing.T) {
+	t.Parallel()
+
+	const script = `
+CREATE TABLE events (created_at TIMESTAMP);
+INSERT INTO events VALUES ('2024-01-15 10:30:00.123456'), ('2024-01-15 10:30:01');
+SELECT created_at FROM events ORDER BY rowid;
+`
+	for format, want := range map[string]string{
+		"jsonl": `{"created_at":"2024-01-15T10:30:00.123456Z"}
+{"created_at":"2024-01-15T10:30:01Z"}
+`,
+		"json": `[
+  {
+    "created_at": "2024-01-15T10:30:00.123456Z"
+  },
+  {
+    "created_at": "2024-01-15T10:30:01Z"
+  }
+]
+`,
+		"csv": "2024-01-15T10:30:00.123456Z\n2024-01-15T10:30:01Z\n",
+	} {
+		t.Run(format, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			exec, err := newSQLiteExecutor(t, ctx, ir.Step{
+				Name: "step",
+				ExecutorConfig: ir.ExecutorConfig{Type: "sqlite", Config: map[string]any{
+					"dsn":           filepath.Join(t.TempDir(), "test.db"),
+					"output_format": format,
+				}},
+				Script: script,
+			})
+			require.NoError(t, err)
+			var stdout bytes.Buffer
+			exec.SetStdout(&stdout)
+			exec.SetStderr(io.Discard)
+			require.NoError(t, exec.Run(ctx))
+
+			assert.Equal(t, want, stdout.String())
+		})
+	}
+}
+
 func TestSQLiteExecutor_MaxRows(t *testing.T) {
 	t.Parallel()
 
@@ -2365,7 +2412,7 @@ func TestResultWriter_JSONTypes(t *testing.T) {
 	require.NoError(t, err)
 
 	// Test all type branches in convertValue
-	testTime := time.Date(2024, 1, 15, 10, 30, 0, 0, time.UTC)
+	testTime := time.Date(2024, 1, 15, 10, 30, 0, 123456000, time.UTC)
 	err = writer.WriteRow([]any{
 		[]byte("byte data"),
 		testTime,
@@ -2394,7 +2441,8 @@ func TestResultWriter_JSONTypes(t *testing.T) {
 
 	output := buf.String()
 	assert.Contains(t, output, `"bytes":"byte data"`)
-	assert.Contains(t, output, `"time":"2024-01-15T10:30:00Z"`)
+	assert.Contains(t, output, `"time":"2024-01-15T10:30:00.123456Z"`)
+	assert.Contains(t, output, `"null_time":"2024-01-15T10:30:00.123456Z"`)
 	assert.Contains(t, output, `"null_str":"valid string"`)
 	assert.Contains(t, output, `"null_int":42`)
 	assert.Contains(t, output, `"null_float":3.14`)
@@ -2411,7 +2459,7 @@ func TestResultWriter_CSVTypes(t *testing.T) {
 	err := writer.WriteHeader([]string{"int", "int64", "float", "bool", "time", "bytes", "str"})
 	require.NoError(t, err)
 
-	testTime := time.Date(2024, 1, 15, 10, 30, 0, 0, time.UTC)
+	testTime := time.Date(2024, 1, 15, 10, 30, 0, 123456000, time.UTC)
 	err = writer.WriteRow([]any{
 		int(42),
 		int64(123456),
@@ -2444,6 +2492,8 @@ func TestResultWriter_CSVTypes(t *testing.T) {
 	assert.Contains(t, output, "3.14159")
 	assert.Contains(t, output, "true")
 	assert.Contains(t, output, "NULL")
+	assert.Contains(t, output, "true,2024-01-15T10:30:00.123456Z,bytes")
+	assert.Contains(t, output, "false,2024-01-15T10:30:00.123456Z,null str")
 }
 
 func TestResultWriter_JSONWriter(t *testing.T) {

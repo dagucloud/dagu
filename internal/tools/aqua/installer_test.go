@@ -13,6 +13,7 @@ import (
 
 	aquaconfig "github.com/aquaproj/aqua/v2/pkg/config/aqua"
 	aquaregistryconfig "github.com/aquaproj/aqua/v2/pkg/config/registry"
+	aquainstallpackage "github.com/aquaproj/aqua/v2/pkg/installpackage"
 	aquaruntime "github.com/aquaproj/aqua/v2/pkg/runtime"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/tools"
@@ -306,4 +307,16 @@ func TestReadyManifestRequiresOriginalNpxEntrypoint(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	require.Equal(t, target, got.Commands["npx"].TargetPath)
+}
+
+func TestAquaProxyReadyWithGlobCharactersInRootDir(t *testing.T) {
+	t.Parallel()
+
+	rootDir := filepath.Join(t.TempDir(), "data[1]")
+	proxyDir := filepath.Join(rootDir, "internal", "pkgs", "github_release", "github.com",
+		"aquaproj", "aqua-proxy", aquainstallpackage.ProxyVersion, "asset")
+	require.NoError(t, os.MkdirAll(proxyDir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(proxyDir, "aqua-proxy.exe"), nil, 0o600))
+
+	assert.True(t, aquaProxyReady(rootDir, &aquaruntime.Runtime{GOOS: "windows", GOARCH: "amd64"}))
 }

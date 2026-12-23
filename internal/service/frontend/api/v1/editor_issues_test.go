@@ -477,6 +477,12 @@ func TestRawDoc(t *testing.T) {
 		require.Len(t, raw.steps, 1)
 		assert.Equal(t, "a", raw.steps[0].name)
 	})
+	t.Run("leading byte order mark", func(t *testing.T) {
+		raw := parseRawDoc([]byte("\ufeffsteps:\n  - name: a\n    command: x\n"))
+		require.NotNil(t, raw)
+		require.Len(t, raw.steps, 1)
+		assert.Equal(t, "a", raw.steps[0].name)
+	})
 	t.Run("no usable document", func(t *testing.T) {
 		assert.Nil(t, parseRawDoc(nil))
 		assert.Nil(t, parseRawDoc([]byte("steps: [\n")))
