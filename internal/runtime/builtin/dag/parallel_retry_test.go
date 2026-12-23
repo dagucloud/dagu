@@ -5,6 +5,9 @@ package dag_test
 
 import (
 	"context"
+	"slices"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -65,7 +68,7 @@ func TestParallelRetryDuringAutomaticRetry(t *testing.T) {
 		f.children.results <- ir.RunStatus{Status: ir.Succeeded}
 		synctest.Wait()
 		f.requireStarted(t, f.target, f.sibling, f.target)
-		require.False(t, f.children.request.IncludeDownstream)
+		require.False(t, f.children.snapshot().request.IncludeDownstream)
 		f.children.results <- ir.RunStatus{Status: ir.Succeeded}
 		require.NoError(t, <-f.done)
 	})
@@ -111,7 +114,7 @@ func TestParallelRetryStaleAtDispatch(t *testing.T) {
 		f.failTarget(t)
 		require.NoError(t, f.retry(originalAttempt))
 
-		f.children.attempt = "replacement"
+		f.children.setAttempt("replacement")
 		f.children.results <- ir.RunStatus{Status: ir.Succeeded}
 
 		require.Error(t, <-f.done)
@@ -143,7 +146,7 @@ func TestParallelRetryRefusedAtDispatch(t *testing.T) {
 		f.requireStarted(t, f.target, f.sibling, f.sibling)
 		f.children.results <- ir.RunStatus{Status: ir.Succeeded}
 		require.Error(t, <-f.done)
-		require.Equal(t, 1, f.children.peak)
+		require.Equal(t, 1, f.children.snapshot().peak)
 	})
 }
 
@@ -155,12 +158,12 @@ func TestParallelRetryNotStarted(t *testing.T) {
 		f.failTarget(t)
 		f.backOffSibling()
 
-		f.children.refuse = true
+		f.children.refuse.Store(true)
 		require.NoError(t, f.retry(originalAttempt))
 		synctest.Wait()
 		f.requireStarted(t, f.target, f.sibling)
 
-		f.children.refuse = false
+		f.children.refuse.Store(false)
 		require.NoError(t, f.retry(originalAttempt))
 		synctest.Wait()
 		f.requireStarted(t, f.target, f.sibling, f.target)
@@ -232,7 +235,7 @@ func startFanout(t *testing.T) *runningFanout {
 		children: &heldChildren{results: make(chan ir.RunStatus), loseResult: make(chan struct{})},
 		done:     make(chan error, 1),
 	}
-	f.isCurrent = func(failureID string) bool { return failureID == f.children.attempt }
+	f.isCurrent = func(failureID string) bool { return failureID == f.children.snapshot().attempt }
 	cfg := &runtime.Config{
 		LogDir:   dir,
 		DAGRunID: "root-run",
@@ -291,7 +294,7 @@ func (f *runningFanout) status() ir.Status { return f.runner.Status(f.ctx, f.pla
 
 func (f *runningFanout) requireStarted(t *testing.T, runs ...string) {
 	t.Helper()
-	require.Equal(t, runs, f.children.started)
+	require.Equal(t, runs, f.children.snapshot().started)
 }
 
 // requireRetryRuns expects the retried target to run in the slot that the
@@ -300,10 +303,10 @@ func (f *runningFanout) requireRetryRuns(t *testing.T) {
 	t.Helper()
 	synctest.Wait()
 	f.requireStarted(t, f.target, f.sibling, f.target)
-	require.Equal(t, 1, f.children.peak)
-	require.Equal(t, retriedStep, f.children.request.StepName)
-	require.True(t, f.children.request.IncludeDownstream)
-	require.True(t, f.children.request.BypassPreconditions)
+	require.Equal(t, 1, f.children.snapshot().peak)
+	require.Equal(t, retriedStep, f.children.snapshot().request.StepName)
+	require.True(t, f.children.snapshot().request.IncludeDownstream)
+	require.True(t, f.children.snapshot().request.BypassPreconditions)
 	require.Error(t, f.retry(originalAttempt))
 
 	f.children.results <- ir.RunStatus{Status: ir.Succeeded, AttemptID: "new"}
@@ -314,28 +317,54 @@ func (f *runningFanout) requireRetryRuns(t *testing.T) {
 // heldChildren runs child runs that end when a test sends their result.
 type heldChildren struct {
 	retryRecorder
-	results      chan ir.RunStatus
-	loseResult   chan struct{}
+	results    chan ir.RunStatus
+	loseResult chan struct{}
+	// refuse makes a retry fail before it creates an attempt.
+	refuse atomic.Bool
+
+	stateMu sync.Mutex
+	state   childrenState
+}
+
+type childrenState struct {
 	started      []string
 	active, peak int
 	request      executor.SubWorkflowRetryRequest
-	// attempt is the latest attempt that ended.
+	// attempt is the latest attempt of the target.
 	attempt string
-	// refuse makes a retry fail before it creates an attempt.
-	refuse bool
+}
+
+func (r *heldChildren) snapshot() childrenState {
+	r.stateMu.Lock()
+	defer r.stateMu.Unlock()
+	state := r.state
+	state.started = slices.Clone(state.started)
+	return state
+}
+
+func (r *heldChildren) update(change func(*childrenState)) {
+	r.stateMu.Lock()
+	defer r.stateMu.Unlock()
+	change(&r.state)
+}
+
+func (r *heldChildren) setAttempt(id string) {
+	r.update(func(s *childrenState) { s.attempt = id })
 }
 
 func (r *heldChildren) Run(ctx context.Context, req executor.SubWorkflowRequest) (*ir.RunStatus, error) {
-	r.started = append(r.started, req.RunID)
-	r.active++
-	r.peak = max(r.peak, r.active)
-	defer func() { r.active-- }()
+	r.update(func(s *childrenState) {
+		s.started = append(s.started, req.RunID)
+		s.active++
+		s.peak = max(s.peak, s.active)
+	})
+	defer r.update(func(s *childrenState) { s.active-- })
 	select {
 	case <-r.loseResult:
 		return nil, syscall.EIO
 	case result := <-r.results:
 		if result.AttemptID != "" {
-			r.attempt = result.AttemptID
+			r.setAttempt(result.AttemptID)
 		}
 		result.DAGRunID = req.RunID
 		return &result, nil
@@ -345,12 +374,14 @@ func (r *heldChildren) Run(ctx context.Context, req executor.SubWorkflowRequest)
 }
 
 func (r *heldChildren) Retry(ctx context.Context, req executor.SubWorkflowRetryRequest) (*ir.RunStatus, error) {
-	if r.refuse {
+	if r.refuse.Load() {
 		return nil, syscall.EIO
 	}
-	r.request = req
-	if req.RetryPath.LocalOnly { // An operator asked for it.
-		r.attempt = "new"
-	}
+	r.update(func(s *childrenState) {
+		s.request = req
+		if req.RetryPath.LocalOnly { // An operator asked for it.
+			s.attempt = "new"
+		}
+	})
 	return r.Run(ctx, req.SubWorkflowRequest)
 }
