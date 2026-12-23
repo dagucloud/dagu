@@ -596,8 +596,9 @@ records `sub` on `AssumeRoleWithWebIdentity`, and the session name
 ### 2. Factory servers sending data to BigQuery
 
 Each factory runs its own server on the plant network, unreachable from
-the internet, and the organization blocks service-account keys. Google Cloud
-holds each server's keys and never fetches them.
+the internet, and the organization blocks service-account keys. A server needs
+outbound HTTPS access to Dagu Cloud, to connect and to send its public keys, and
+to Google Cloud. Google Cloud holds each server's keys and never fetches them.
 
 ```yaml
 # plant/ship-readings.yaml, the same file on every server
