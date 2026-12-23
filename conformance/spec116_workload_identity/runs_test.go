@@ -4,12 +4,18 @@
 package spec116_workload_identity_test
 
 import (
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -74,4 +80,61 @@ func TestRunAdmission(t *testing.T) {
 			assert.NoFileExists(t, filepath.Join(dataDir, "identity", "issuer"))
 		})
 	}
+}
+
+// Spec 116 "Runs" and "Secrets": a run on the server's host reads a secret with
+// a token that the keys of `dagu identity export` verify, and that names the
+// run's own DAG and no step.
+func TestRunReadsSecret(t *testing.T) {
+	t.Parallel()
+
+	s, dags, export := newIssuerServer(t), t.TempDir(), t.TempDir()
+	s.env = append(s.env, "DAGU_DAGS_DIR="+dags)
+	s.identity("export", "--issuer", staticIssuer, "--out", export).ExpectExitCode(0)
+	publicKey, err := os.ReadFile(filepath.Join(export, "keys.pem"))
+	require.NoError(t, err)
+
+	claims := jwt.MapClaims{}
+	vault := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/auth/jwt/login":
+			var login struct{ JWT string }
+			_ = json.NewDecoder(r.Body).Decode(&login)
+			_, err := jwt.ParseWithClaims(login.JWT, claims, func(*jwt.Token) (any, error) {
+				return jwt.ParseRSAPublicKeyFromPEM(publicKey)
+			}, jwt.WithIssuer(staticIssuer), jwt.WithAudience("vault"), jwt.WithExpirationRequired())
+			if !assert.NoError(t, err) {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			_, _ = io.WriteString(w, `{"auth": {"client_token": "session"}}`)
+		case "/v1/auth/token/revoke-self":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			_, _ = io.WriteString(w, `{"data": {"data": {"password": "db-password"}}}`)
+		}
+	}))
+	t.Cleanup(vault.Close)
+	caCert := filepath.Join(t.TempDir(), "ca.pem")
+	require.NoError(t, os.WriteFile(caCert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: vault.Certificate().Raw}), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dags, "etl.yaml"), fmt.Appendf(nil, `
+name: nightly
+labels: {workspace: ops}
+identity:
+  vault: {address: %q, role: etl, audience: vault, ca_cert: %q}
+secrets:
+  - {name: DB_PASSWORD, provider: vault, key: kv/data/db/password}
+steps:
+  - identity: false
+    run: echo "password ${DB_PASSWORD}"
+`, vault.URL, caCert), 0o600))
+
+	result := s.runner.RunWithEnv(s.env, "start", "--run-id=run-1", "etl")
+	result.ExpectExitCode(0)
+	assert.Contains(t, result.Stdout(), "password *******")
+	subject, _ := claims["sub"].(string)
+	assert.True(t, strings.HasSuffix(subject, ":namespace:ops:dag:etl"), subject)
+	assert.Equal(t, "dag:etl", claims["root_dag"])
+	assert.Equal(t, "run-1", claims["run_id"])
+	assert.Empty(t, claims["step"])
 }

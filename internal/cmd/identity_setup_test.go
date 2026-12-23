@@ -351,6 +351,7 @@ func TestIdentitySetupCloudKeys(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, stderr, missing+". Google Cloud does not read them there")
 
+	server.Licensed = func(context.Context) (bool, error) { return true, nil }
 	require.NoError(t, cloudidentity.New(cloudidentity.Config{
 		Server: server, Keys: keys, Cloud: takingCloud{issuer},
 		State: filemonitor.NewStateStore(filepath.Join(ctx.Config.Paths.DataDir, "cloud", "identity-keys-state.json")),

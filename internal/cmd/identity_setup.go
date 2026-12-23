@@ -223,7 +223,7 @@ func identityOwnerOf(ctx *Context, signer *identity.Signer) (identityOwner, erro
 		return identityOwner{}, err
 	}
 	owner := identityOwner{file: dag.SourceFile, typed: typed}
-	if owner.namespace, owner.dag, err = signer.DAGClaims(ctx, dag); err != nil {
+	if owner.namespace, owner.dag, err = signer.DAGClaims(dag); err != nil {
 		return identityOwner{}, fmt.Errorf("the DAG %s: %w", arg, err)
 	}
 	if ctx.Command.Flags().Changed(identityWorkspaceFlag.name) && owner.namespace != namespaceName {
@@ -234,7 +234,7 @@ func identityOwnerOf(ctx *Context, signer *identity.Signer) (identityOwner, erro
 	if followed.SourceFile, err = filepath.EvalSymlinks(dag.SourceFile); err != nil {
 		return identityOwner{}, err
 	}
-	_, owner.served, err = signer.DAGClaims(ctx, &followed)
+	_, owner.served, err = signer.DAGClaims(&followed)
 	return owner, err
 }
 
@@ -255,7 +255,7 @@ func identityDAG(ctx *Context, signer *identity.Signer, arg string) (*ir.DAG, id
 	if err := ctx.namespaceStores.CheckStart(ctx, dag.SourceFile); err != nil {
 		return nil, identity.DAGRef{}, err
 	}
-	_, ref, err := signer.DAGClaims(ctx, dag)
+	_, ref, err := signer.DAGClaims(dag)
 	if err != nil {
 		return nil, identity.DAGRef{}, fmt.Errorf("the DAG %s: %w", arg, err)
 	}

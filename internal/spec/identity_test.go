@@ -343,13 +343,24 @@ handler_on:
 	}
 }
 
-// A DAG without an identity stores nothing about it.
+// A DAG without an identity stores only its workspace, which an action that it
+// runs takes. With the switch off it stores nothing.
 func TestIdentityAbsent(t *testing.T) {
 	t.Parallel()
 
-	data, err := json.Marshal(loadIdentityDAG(t, "steps:\n  - run: ls\n"))
+	const yaml = "steps:\n  - run: ls\n"
+	on := loadIdentityDAG(t, yaml)
+	require.NotNil(t, on.IdentityWorkspace)
+	assert.Empty(t, *on.IdentityWorkspace)
+	on.IdentityWorkspace = nil
+	off, err := spec.LoadYAML(t.Context(), []byte(yaml))
 	require.NoError(t, err)
-	assert.NotContains(t, string(data), "dentit")
+
+	for name, dag := range map[string]*ir.DAG{"On": on, "Off": off} {
+		data, err := json.Marshal(dag)
+		require.NoError(t, err)
+		assert.NotContains(t, string(data), "dentit", name)
+	}
 }
 
 // A DAG takes the identity of its base config unless it has its own.
