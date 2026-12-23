@@ -491,7 +491,7 @@ func (d *DAG) UnmarshalJSON(data []byte) error {
 // LocalDAG returns a copy of the DAG named name that is defined in d's file. Its
 // SourceFile is d's when d has one: d may run from a copy of its file, and its
 // local DAGs were then loaded from that copy. Its IdentityWorkspace and
-// IdentityFile are d's.
+// IdentityFile are d's, and its LocalDAGs are the other ones of the file.
 func (d *DAG) LocalDAG(name string) (*DAG, bool) {
 	if d == nil {
 		return nil, false
@@ -504,6 +504,8 @@ func (d *DAG) LocalDAG(name string) (*DAG, bool) {
 	local.SourceFile = cmp.Or(d.SourceFile, local.SourceFile)
 	local.IdentityWorkspace = d.IdentityWorkspace
 	local.IdentityFile = d.IdentityFile
+	local.LocalDAGs = maps.Clone(d.LocalDAGs)
+	delete(local.LocalDAGs, name)
 	return local, true
 }
 

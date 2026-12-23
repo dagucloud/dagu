@@ -855,6 +855,13 @@ func loadInProcessDAG(
 	dag.SourceFile = req.DAG.SourceFile
 	dag.IdentityWorkspace = req.DAG.IdentityWorkspace
 	dag.IdentityFile = req.DAG.IdentityFile
+	// A copy of a file writes its local DAGs anew, and the coordinator knows
+	// them by the text of the file.
+	for name, local := range dag.LocalDAGs {
+		if original := req.DAG.LocalDAGs[name]; original != nil {
+			local.YamlData = original.YamlData
+		}
+	}
 	if baseWorkspace := subWorkflowBaseWorkspace(req); baseWorkspace != nil ||
 		(dag.BaseConfigWorkspace != nil && *dag.BaseConfigWorkspace == "") {
 		dag.BaseConfigWorkspace = baseWorkspace
