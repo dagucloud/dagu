@@ -116,6 +116,13 @@ func WithBoundNode(node, nodeStep string) TaskOption {
 	}
 }
 
+// WithCallPath sets how the run comes about, for a child run.
+func WithCallPath(path ir.CallPath) TaskOption {
+	return func(task *dispatch.DispatchTask) {
+		task.CallPath = path
+	}
+}
+
 // WithStep sets the step name for retry operations.
 func WithStep(step string) TaskOption {
 	return func(task *dispatch.DispatchTask) {

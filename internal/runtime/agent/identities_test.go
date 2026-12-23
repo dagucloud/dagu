@@ -118,3 +118,58 @@ func TestAgent_NoIdentityAdmission(t *testing.T) {
 		})
 	}
 }
+
+// statusRecorder is the coordinator's record of a run on a worker.
+type statusRecorder struct {
+	mu     sync.Mutex
+	status ir.DAGRunStatus
+}
+
+func (r *statusRecorder) Push(_ context.Context, status ir.DAGRunStatus) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.status = status
+	return nil
+}
+
+// secretSource refuses each token, and keeps the status that the coordinator
+// held when it was asked.
+type secretSource struct {
+	*statusRecorder
+	held ir.DAGRunStatus
+}
+
+func (s *secretSource) Token(_ context.Context, _ identity.TokenRequest) (*identity.Token, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.held = s.status
+	return nil, errors.New("refused")
+}
+
+// A child run in the process of its parent tells the coordinator of itself
+// before a secret asks for a token. The secrets of the parent, which its
+// params may hold, are not in that status.
+func TestAgent_ReportsRunBeforeSecretToken(t *testing.T) {
+	t.Parallel()
+
+	th := setupIdentities(t)
+	dag := th.DAG(t, `
+params: [PASSWORD=from-parent]
+identity:
+  vault: {address: "https://vault.example.com", role: etl, audience: vault}
+secrets:
+  - {name: TOKEN, provider: vault, key: kv/data/token}
+steps:
+  - run: echo started
+`)
+	source := &secretSource{statusRecorder: &statusRecorder{}}
+	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{IdentitySource: source, StatusPusher: source}))
+	require.ErrorContains(t, dagAgent.Run(dagAgent.Context), "refused")
+
+	require.Equal(t, ir.NotStarted, source.held.Status)
+	require.NotEmpty(t, source.held.AttemptID)
+	require.Equal(t, dag.Name, source.held.Name)
+	require.Empty(t, source.held.Params)
+	require.Equal(t, ir.Failed, source.status.Status)
+	require.Equal(t, source.held.AttemptID, source.status.AttemptID)
+}

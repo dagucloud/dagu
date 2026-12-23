@@ -24,13 +24,13 @@ Implemented so far, with the switch on:
 - [CLI](#cli) and [Identity API](#identity-api).
 - [Identity Connections](#identity-connections).
 - [Testing an Identity](#testing-an-identity).
-- [Runs](#runs), [Secrets](#secrets), [S3 Actions](#s3-actions),
+- [Runs](#runs), [Tokens on Workers](#tokens-on-workers),
+  [Secrets](#secrets), [S3 Actions](#s3-actions),
   [Files and Variables](#files-and-variables), and
-  [Step Attempts](#step-attempts), for a run on the server's host. A run on a
-  worker gets no tokens yet, so a step or a secret with an identity fails
-  there.
-- [Setup Documents](#setup-documents), by the [Setup API](#setup-api) and the
-  web UI. No template is published yet, so there is no quick-create link.
+  [Step Attempts](#step-attempts).
+- [Setup Documents](#setup-documents), by `dagu identity setup`, the
+  [Setup API](#setup-api), and the web UI. No template is published yet, so
+  there is no quick-create link.
 
 ## Scope
 
@@ -203,9 +203,9 @@ A name is not followed: a step that keeps `action: deploy` keeps its
 
 #### Workers
 
-A DAG that names an identity, inline or by connection, has the connection
-consumer `identity`. It is dispatched only to a worker that reports that
-consumer, as [Spec 107](107-connections.md#workers) states.
+A DAG that [uses](#runs) an identity, inline or by connection, has the
+connection consumer `identity`. It is dispatched only to a worker that reports
+that consumer, as [Spec 107](107-connections.md#workers) states.
 
 #### Errors
 
@@ -346,8 +346,8 @@ The subject follows the identity's scope. Each form is a prefix of the next:
 #### Runs
 
 The server mints the tokens of a run. A step gets a token only of an identity
-that [is its own](#which-steps-get-it), and a secret only of one that the DAG
-names for its secrets.
+that [is its own](#which-steps-get-it), and a secret only of one that a
+[secret uses](#secrets).
 
 The DAG's file, name, and labels are those that the run recorded when it was
 admitted:
@@ -378,6 +378,12 @@ its error names the connection, the setting, or the limit, when:
 - the DAG or its namespace gets no token for a character in it
 - the subject for a `gcp` identity is over 127 bytes
 
+A DAG uses an identity that a step, a handler, or a secret of it gets,
+inherited ones included, and a run whose DAG uses none of those that it names
+starts as any other. A [secret](#secrets) that can have an identity and names
+none counts as a user of each connection of the DAG, since only the record of
+a connection tells its provider.
+
 This check mints no token and pins no issuer. After it, the run
 [sends the keys to Dagu Cloud](#dagu-cloud) when that is its issuer.
 
@@ -399,6 +405,125 @@ links on it lead to. In a mounted Kubernetes ConfigMap, `etl.yaml` is `dag:etl`.
 - A file that `dagu start` or `dagu enqueue` is given by another path has that
   path. The file that a link in the directory leads to, given by its own path,
   is another DAG than the link, or `inline` when it is outside the directory.
+
+#### Tokens on Workers
+
+A worker holds no key and signs nothing. It asks its coordinator for each
+token, with the request `MintIdentityToken`. The coordinator signs the token
+with the keys, the server ID, and the pinned issuer of its data directory, and
+answers it with its lifetime in seconds and the identity's settings. It calls
+no cloud.
+
+A request says which run, step, retry, and identity it is for. Nothing in it
+becomes a claim: the coordinator refuses it, with `PermissionDenied`, unless
+its records show that:
+
+- the attempt was dispatched to the worker, which the claim token of the
+  attempt proves, or the [worker certificate](108-peer-transport.md#runs-of-a-certificate)
+  that accepted it
+- the run is that of the attempt, or a child run in the attempt's process: each
+  [call](#calls-on-workers) that leads to it is one of the DAG before it, and the
+  worker reported the child run
+- the run has no final status
+- for a step, the step gets the identity, it has not ended, and the request
+  has its retry count
+- for a secret, a secret of the DAG [uses](#runs) the identity
+
+The check of a [run](#runs) before its first secret and step holds on a worker
+too: the worker asks the coordinator about each identity that the DAG uses.
+The answer holds the settings and no token, and needs no report of the run.
+
+- With the switch off on the coordinator, it refuses each request.
+- **Upgrade every worker, and turn the switch on there, before any DAG names an
+  identity.** A run whose DAG, or a DAG in the same file, uses one goes only
+  to a worker that reports the consumer `identity`. A child DAG of another file
+  does not count, so a worker without the feature or with the switch off can be
+  given the parent and run such a child in its own process. That worker ignores
+  the key `identity`. A Vault secret of the child is then read with the
+  `VAULT_TOKEN` of the worker.
+- A coordinator that does not know the request fails the run, and the error
+  says to upgrade the coordinator.
+- When the coordinator cannot be reached, the step or the secret fails.
+- No log of the coordinator or of the worker holds a token.
+
+##### Calls on Workers
+
+The file of a child DAG decides its `sub`, and two files can hold DAGs of one
+name. So a worker tells the calls that lead to a child run, from the run that it
+was given down: for each call, the name that the step gives and the SHA-256 of
+the definition that the worker loaded. The coordinator starts at its own record
+of the run that the worker was given, and finds each DAG itself:
+
+- A step of the DAG reached so far must spell out the name. A DAG that only
+  stands in the same file, or that a step only enqueues, is not called. A step
+  with `nodes` calls its own DAG.
+- The name finds a DAG as the step does: one in the file of the DAG reached so
+  far, or else a DAG file. A DAG of the same name and text in another file does
+  not count, not even in that of a run further up.
+- The definition must be the one that the coordinator holds at the time of the
+  request. It records none of a child run in the process of its caller, so when
+  that child's file is edited, the run gets no more tokens. Start the root run
+  again.
+- A run below a DAG that no step calls by a spelled-out name, such as one that
+  an expression names, an action's, or a tool's of an agent step, gets no
+  token. Neither does that DAG.
+- At most 100 calls can lead to a run.
+
+##### Dispatches of Workers
+
+A dispatch names the DAG's file and its definition, and a worker can dispatch
+too: a child run of its run goes through its coordinator. So for a DAG that
+uses an identity, the coordinator records what its own records show:
+
+- The run gets the file and the workspace of the DAG that the coordinator
+  recorded for the run before, with the same definition, or that its
+  [calls](#calls-on-workers) find. When its caller runs on a worker and the
+  calls find none, the dispatch is refused.
+- A run of a [backfill](086-backfill.md) keeps the file of the text that the
+  backfill pinned, and so do its retries and the runs of the DAGs in that text.
+- A caller on the server's host may compute the name. When that name does not
+  find the definition, the child run is `inline` and has the workspace of its
+  caller, as for an action's DAG. A `workspace` label in the dispatch or in its
+  base config gives it no other.
+- Without such a record, a root run gets the file that the dispatch names, if
+  it holds the definition, and the workspace of the definition. A file that
+  was edited since the dispatch gives the run no token while namespaces are
+  off. A spec without a file is `inline` in its own workspace.
+- `root_dag` of a root run whose DAG uses no identity is `inline` once the
+  DAG's file no longer holds the definition that the run recorded.
+
+##### Trust in Workers
+
+What a worker can reach depends on how it joined:
+
+- **With the peer token, every worker is trusted with every identity that its
+  coordinator can mint.** All of them hold the same credential, which is also
+  that of the server and the scheduler. A worker that is taken over can start
+  any DAG and be given the run. It can also start an inline spec in any
+  namespace, or with any `workspace` label, and get tokens for it. A
+  coordinator that accepts calls without the token trusts everyone who reaches
+  its port in the same way.
+- **With a [worker certificate](108-peer-transport.md#worker-certificate), a
+  worker gets tokens only for the runs that it holds**, and for the child runs
+  that those call. It starts a run of a DAG that uses an identity only as
+  a child run, and only when the [calls](#calls-on-workers) that lead to it
+  begin at a run that it holds, with the base config that the coordinator
+  holds, and under the name that its step or its file gives. Any other start of
+  such a DAG is refused before it runs, and the error gives the reason. When an
+  expression gives the name, it says to write the name in the step, or to run
+  the parent on the server's host. A worker can still start any DAG that uses
+  no identity, but unless calls lead to that DAG in the same way, no child run
+  of it gets a token.
+- **A certificate does not limit which waiting runs a worker can claim.** It
+  binds neither the worker's ID nor its labels, so a worker that is taken over
+  can claim a run that `worker_selector` meant for others, and get its tokens.
+- A coordinator that lost the record of a run that a certificate holds gives it
+  no more tokens, and so does one whose switch was off when the run started.
+  Start the run again.
+- In a run that it was given, a worker decides what the steps do. It also says
+  which step runs, at which retry, which child runs start, and with which
+  parameters. So `step`, `step_retry`, and the `run_id` of a child run are
+  what the worker reported.
 
 ### Issuer
 
@@ -503,11 +628,14 @@ sends it the published keys.
 - A run with an identity sends the published keys before its first step, when
   its tokens will name the Dagu Cloud issuer and Dagu Cloud lacks the keys.
   It creates the first key when there is none, and pins no issuer. After five
-  seconds, or a failure, the run goes on and logs a warning.
+  seconds, or a failure, the run goes on and logs a warning. For a run on a
+  worker, the coordinator sends the keys and logs the warning.
 - A [test of an identity](#testing-an-identity) does the same before it mints.
   When the server runs the test, it then repeats a failed request, as below.
   `dagu identity test` runs in its own process and tries once. The next test
   tries again, and the server sends the keys at the next of the times above.
+- [`dagu identity setup`](#setup-command) does as `dagu identity test`, except
+  for Google Cloud and Vault, whose setup holds the keys.
 - The request holds the license ID, the server ID, and the public keys, and is
   authenticated by the license's credentials. It never holds a private key.
 - The server repeats a failed request, with waits that grow to five minutes,
@@ -562,13 +690,14 @@ key only when the admin uploads it.
 | `dagu identity show` | Shows the state that [`GET /identity`](#identity-api) returns |
 | `dagu identity export [--issuer <url>] --out <dir>` | Writes the public documents |
 | `dagu identity issuer set <cloud\|server\|url>` | Changes the pinned issuer |
+| `dagu identity setup <provider> <settings>`, or `--connection <name>` | [Prints](#setup-command) what makes a target trust the server's tokens |
 | `dagu identity test <provider> <settings>` | [Tests](#testing-an-identity) a target that the flags describe |
 | `dagu identity rotate [--activate [--now]]` | [Rotates](#key-rotation) the keys |
 
 - No command prints a token or a private key.
 - `show` and `rotate` call the server of the CLI context, which must run.
-  `export`, `issuer set`, and `test` work on the data directory, without a
-  server.
+  `export`, `issuer set`, `setup`, and `test` work on the data directory,
+  without a server.
 
 `export`:
 
@@ -670,8 +799,8 @@ accepts this server's tokens, and with which settings. It holds no secret.
   connection.
 - `with.connection`, mail, the `connection` secret provider, `mcp_servers`, and
   model steps refuse an identity connection.
-- No request returns a token for one. A worker that asks the coordinator for
-  its token is refused.
+- No request for the token of a connection returns one for it. A worker asks
+  for the tokens of a run as [Tokens on Workers](#tokens-on-workers) states.
 - A run on a worker may use one whatever host its settings name: the host that
   runs the step reaches the target.
 
@@ -1056,6 +1185,64 @@ alternatives. Dagu applies none, and writes them without a network call.
 | Azure | A federated credential on the application or the managed identity | The keys at the issuer |
 | Vault | A JWT auth mount and a role in it | The server's keys, uploaded |
 
+#### Setup Command
+
+`dagu identity setup` prints the documents. Its target is an identity
+connection with `--connection`, or `aws`, `gcp`, `azure`, or `vault` with the
+flags of [`dagu connection add`](#connection-commands).
+
+| Flag | Meaning |
+| --- | --- |
+| `--dag` | The DAG to trust, by name or by path, as `dagu start` takes it. The scope `dag` requires it, which is the default of every provider but Azure |
+| `--namespace`, or `--workspace` while namespaces are off | The namespace to trust. A DAG names its own workspace, and another `--workspace` is refused |
+| `--format` | `terraform`, `cli`, or, for AWS, `cloudformation`, to print that form alone. Every form is printed without it |
+| `--provider-exists`, `--pool-exists` | That the provider's [registration](#existing-providers), or the Google Cloud pool, exists |
+| `--managed-identity` with `--resource-group` | The Azure managed identity that the client ID belongs to. Without them, it belongs to an application |
+
+- The issuer is the pinned one, or the one that the next token would pin. The
+  command pins nothing, and says when no issuer is pinned.
+- The `sub` is that of the tokens in the DAG's runs. It names the file as its
+  directory lists it, on a file system that ignores case too, and also when
+  `--dag` reaches that directory by another path. A run that is started with
+  another spelling or path can have another `sub`, and the command says so.
+- A file [behind a link](#files-behind-links) can have two subjects. The command
+  then refuses the DAG for the scope `dag`.
+- With a provider's own flags, `--dag` also gives the settings whose flags are
+  omitted: `--scope`, `--audience`, and, for Vault, `--mount` and
+  `--vault-namespace`. They come from the DAG's identity for the same role, pool
+  provider, client ID, or Vault role that has the value of each of these flags
+  given, and of `--service-account`. An empty `--vault-namespace` is the root
+  namespace. `--region`, `--gcp-project`, `--authority-host`, and `--ca-cert`
+  are not compared, and never come from the DAG.
+  - When several identities match, the command refuses to choose, and lists the
+    flags of each. When one matches, the command warns of the others, which the
+    setup gives no access.
+  - When none matches, the command uses the flags and the general defaults, and
+    warns that no identity of the DAG matches.
+  - The Google Cloud service account never comes from the DAG. The warning names
+    the one that the DAG has.
+  - An AWS or Vault role holds one trust, so the identities that share one need
+    the same scope and audience, or a role each. An Azure client ID takes one
+    audience for each `sub`, so its identities of one scope need the same
+    audience, or a client ID each.
+- The setup is for the server whose data directory the command reads, so it
+  runs where that server does. Each document starts with a comment that names
+  the server ID and that directory, in which `_` replaces a character that a
+  shell reads. The command warns when it created the server ID or the first
+  signing key, even when it then fails.
+- A document that uploads keys needs one, so the command creates the first key
+  for Google Cloud and Vault. The other providers read the keys at the issuer.
+  When that is Dagu Cloud, the command [sends the keys](#dagu-cloud) there
+  before it prints the setup, and creates the first one when there is none.
+- The documents go to standard output. Standard error gets the `iss`, `sub`,
+  and `aud`, the server ID, the data directory, the address of a Vault, the
+  quick-create link when there is one, and what can make the trust fail or reach
+  further than expected: an issuer that is not pinned, keys that Dagu Cloud did
+  not get, a `sub` that other DAGs share, and a scope or an audience
+  that the DAG must set too.
+- An `oidc` connection has no setup. The command prints its `iss`, `sub`, and
+  `aud`, which the relying party must pin, and fails.
+
 #### Existing Providers
 
 A cloud registers an issuer once. When it already trusts the server, the setup
@@ -1120,10 +1307,10 @@ forms.
   `Subject`, `Audience`, `RoleName`, `RolePath`, and `CreateOIDCProvider`,
   which is `false` when the account already has the OIDC provider. The
   parameters refuse a value that the policy would read as syntax.
-- A script creates a stack from the template, saved as
-  `dagu-identity-aws.yaml` in the working directory, and waits until the stack
-  is complete. It never updates a stack: when the role's stack exists, the
-  script fails, and the role keeps its trust.
+- A script saves the template as `dagu-identity-aws.yaml` in the working
+  directory, creates a stack from it, and waits until the stack is complete. It
+  creates no stack when it cannot save the template. It never updates a stack:
+  when the role's stack exists, the script fails, and the role keeps its trust.
 - A failed creation leaves a stack in `ROLLBACK_COMPLETE`, which has no role
   but keeps its name. The script tells the admin to delete that stack before
   running it again.

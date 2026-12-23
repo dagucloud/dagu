@@ -57,6 +57,9 @@ type Run struct {
 	// Root is the root run. It is the run itself or zero unless the run is a
 	// child run.
 	Root ir.DAGRunRef
+	// Calls lead to a child run in the process of a run from that run. They
+	// are empty for any other run.
+	Calls []ir.DAGCall
 }
 
 // Admission is a Source that checks the identities of its run before the
@@ -64,7 +67,8 @@ type Run struct {
 type Admission interface {
 	Source
 	// Admit makes attemptID the attempt that uses the tokens, and fails when
-	// the run cannot get a token of an identity that its DAG names. The
+	// the run cannot get a token of an identity that a step, a handler, or a
+	// secret of its DAG uses. A run that uses none is admitted as it is. The
 	// error names the connection, the setting, or the limit. Admit mints no
 	// token and pins no issuer. Once the run is admitted, it sends the
 	// server's public keys where the verifiers of its tokens fetch them.
@@ -163,7 +167,8 @@ func (s *signerSource) Admit(ctx context.Context, attemptID string) error {
 	s.run.AttemptID = attemptID
 	s.mu.Unlock()
 
-	if !s.run.DAG.NamesIdentity() {
+	used := s.run.DAG.UsedIdentities()
+	if len(used) == 0 {
 		return nil
 	}
 	minter, records, err := s.prepare(ctx)
@@ -172,12 +177,12 @@ func (s *signerSource) Admit(ctx context.Context, attemptID string) error {
 	}
 	providers := make(map[string]ir.IdentityProvider)
 	var errs []error
-	for _, identity := range named(s.run.DAG) {
-		target, err := s.check(ctx, minter, records, identity)
+	for _, use := range used {
+		target, err := s.check(ctx, minter, records, use.Identity)
 		if err != nil {
 			errs = append(errs, err)
 		}
-		providers[identity.Connection] = target.Provider
+		providers[use.Identity.Connection] = target.Provider
 	}
 	if err := errors.Join(errs...); err != nil {
 		return err
@@ -236,11 +241,11 @@ func (s *signerSource) readRecords(ctx context.Context) (runRecords, error) {
 	if s.records != nil {
 		return *s.records, nil
 	}
-	namespaceName, err := s.signer.namespaceOf(s.run.DAG)
+	namespaceName, dagRef, err := s.signer.DAGClaims(s.run.DAG)
 	if err != nil {
 		return runRecords{}, err
 	}
-	records := runRecords{namespace: namespaceName, dag: s.signer.dagRef(s.run.DAG), rootRunID: s.run.ID}
+	records := runRecords{namespace: namespaceName, dag: dagRef, rootRunID: s.run.ID}
 	records.rootDAG = records.dag
 	if root := s.run.Root; !root.Zero() && root.ID != s.run.ID {
 		dag, err := s.signer.ReadDAG(ctx, root)
@@ -251,6 +256,18 @@ func (s *signerSource) readRecords(ctx context.Context) (runRecords, error) {
 	}
 	s.records = &records
 	return records, nil
+}
+
+// DAGClaims returns what the tokens of the runs of dag say about it: its
+// namespace, which is empty for the default one while namespaces are off, and
+// the DAG as a subject names it. Server.Subject tells whether a token can name
+// them.
+func (s *Signer) DAGClaims(dag *ir.DAG) (namespaceName string, ref DAGRef, err error) {
+	namespaceName, err = s.namespaceOf(dag)
+	if err != nil {
+		return "", DAGRef{}, err
+	}
+	return namespaceName, s.dagRef(dag), nil
 }
 
 // namespaceOf returns the namespace of a run of dag, or, while namespaces are
@@ -335,10 +352,15 @@ func (m *Minter) checkSubject(target ir.IdentityTarget, records runRecords) erro
 }
 
 // CheckProviders fails when dag, or a step or a handler of it, names two
-// identities of one provider: only one of them could be in the provider's
-// variables. providerOf returns the provider of an identity connection.
+// identities of one provider that are in use: only one of them could be in the
+// provider's variables. providerOf returns the provider of an identity
+// connection in use.
 func CheckProviders(dag *ir.DAG, providerOf func(connection string) (ir.IdentityProvider, error)) error {
-	errs := []error{checkProviders("the DAG", dag.Identities, providerOf)}
+	used := dag.UsedIdentities()
+	own := slices.DeleteFunc(slices.Clone(dag.Identities), func(identity ir.Identity) bool {
+		return !slices.ContainsFunc(used, func(use ir.UsedIdentity) bool { return use.Identity == identity })
+	})
+	errs := []error{checkProviders("the DAG", own, providerOf)}
 	for _, step := range dag.IdentitySteps() {
 		errs = append(errs, checkProviders(fmt.Sprintf("step %q", step.Name), step.Identities, providerOf))
 	}
@@ -366,8 +388,8 @@ func checkProviders(owner string, identities []ir.Identity, providerOf func(stri
 	return nil
 }
 
-// requested returns the identity that req names, if the DAG names it for the
-// step of req, or for a secret when req has no step.
+// requested returns the identity that req names, if the step of req uses it, or
+// a secret when req has no step.
 func requested(dag *ir.DAG, req TokenRequest) (ir.Identity, error) {
 	user, identities := "a secret", dag.SecretIdentities()
 	if req.Step != "" {
@@ -388,19 +410,6 @@ func requested(dag *ir.DAG, req TokenRequest) (ir.Identity, error) {
 		return ir.Identity{}, fmt.Errorf("%w: %q for %s", ErrNotNamed, cmp.Or(req.Connection, req.Provider), user)
 	}
 	return identities[i], nil
-}
-
-// named returns each identity that dag names, each connection once.
-func named(dag *ir.DAG) []ir.Identity {
-	identities := dag.SecretIdentities()
-	for _, step := range dag.IdentitySteps() {
-		for _, identity := range step.Identities {
-			if !slices.Contains(identities, identity) {
-				identities = append(identities, identity)
-			}
-		}
-	}
-	return identities
 }
 
 // describe names identity in an error.

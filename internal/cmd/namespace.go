@@ -310,19 +310,32 @@ func (c *Context) checkDAGFile(args []string) error {
 	if err != nil || spec.IsTestFile(path) || !fileutil.FileExists(path) {
 		return nil
 	}
-	owner, err := c.namespaceOf(path)
-	if err != nil {
+	if err := c.checkDAGOwner(args[0], path); err != nil {
 		return err
-	}
-	if owner != "" && !strings.EqualFold(owner, c.namespace.Name) {
-		return fmt.Errorf("%s belongs to namespace %s, not to namespace %s that this command addresses; run it with --namespace %s",
-			args[0], owner, c.namespace.Name, owner)
 	}
 	// A start from a past run runs the definition saved with that run.
 	if fromRun, _ := c.Command.Flags().GetString(fromRunIDFlag.name); fromRun != "" || !loadsDAGFile(name) {
 		return nil
 	}
 	return c.refuseBlocked(path)
+}
+
+// checkDAGOwner refuses the DAG file at path, which the command was given as
+// arg, when it lies in the DAG directory of a namespace other than the
+// addressed one. It refuses nothing while namespaces are off.
+func (c *Context) checkDAGOwner(arg, path string) error {
+	if !c.Config.NamespacesEnabled {
+		return nil
+	}
+	owner, err := c.namespaceOf(path)
+	if err != nil {
+		return err
+	}
+	if owner != "" && !strings.EqualFold(owner, c.namespace.Name) {
+		return fmt.Errorf("%s belongs to namespace %s, not to namespace %s that this command addresses; run it with --namespace %s",
+			arg, owner, c.namespace.Name, owner)
+	}
+	return nil
 }
 
 // refuseBlocked refuses the DAG file that target names, a path or a DAG

@@ -96,6 +96,11 @@ service CoordinatorService {
   // coordinator's connection store.
   rpc ResolveConnectionToken (ResolveConnectionTokenRequest) returns (ResolveConnectionTokenResponse);
 
+  // MintIdentityToken answers a new token of an identity that the DAG of a
+  // run on a worker names (Spec 116), with the identity's settings. Every
+  // claim comes from the coordinator's records of the run.
+  rpc MintIdentityToken (MintIdentityTokenRequest) returns (MintIdentityTokenResponse);
+
   // RelayModelRequest carries one HTTP request that a step on a worker
   // sends to a model connection, and its answer (Spec 094). The coordinator
   // adds the connection's key. No message carries a key.
@@ -311,6 +316,22 @@ message Task {
   // (Spec 095) on each task that it hands to a worker. A worker fails the
   // steps with mcp_servers of a task without it when they start.
   bool mcp_gateway = 57;
+  // The calls that lead to the run from the run called_from, which the process
+  // that dispatches the task was started for. Empty for a root run.
+  repeated DAGCall calls = 58;
+  string called_from = 59;
+}
+
+// DAGCall is how a step of a run starts a child run.
+message DAGCall {
+  // Name that the step gives for the DAG, once evaluated. Empty when no name
+  // found the DAG.
+  string name = 1;
+  // The step when it is a command step with nodes, whose child runs that step
+  // of the caller's own DAG.
+  string node_step = 2;
+  // Hexadecimal SHA-256 of the definition that name found.
+  string definition_sha256 = 3;
 }
 
 // NamespaceScope addresses the runs of one namespace: those of its own DAGs, or
@@ -899,6 +920,82 @@ message ConnectionBinding {
   string account = 6;              // Account the connection acts as; empty before its first connect and in a check-only answer
   repeated string model_protocols = 7; // Protocols a model connection serves; empty for other providers
   string grant = 8;                    // Grant of a connection that the DAG names only in mcp_servers; empty otherwise
+  IdentityTarget identity = 9;         // Settings of an identity connection; unset for other providers
+}
+
+// MintIdentityTokenRequest names an identity of a run that the worker holds,
+// and what uses it. It selects among the coordinator's records and gives no
+// claim.
+message MintIdentityTokenRequest {
+  string worker_id = 1;   // Worker currently owning the dispatched attempt
+  string attempt_key = 2; // Active distributed attempt lease key
+  string attempt_id = 3;  // Attempt ID created by the coordinator
+  // Task.claim_token of the attempt, which only the worker the attempt was
+  // dispatched to received. A worker on the peer token must send it.
+  string claim_token = 4;
+  string dag_name = 5; // DAG of the run that asks; empty selects the attempt's DAG
+  // ID of the run that asks: the attempt's run, or a run of a child DAG in the
+  // process of the attempt. Empty selects the attempt's run.
+  string dag_run_id = 6;
+  string connection = 7; // Name of an identity connection; empty for an inline identity
+  string provider = 8;   // Provider of an inline identity; ignored with connection
+  string step_name = 9;  // Step that gets the token; empty for a secret
+  int32 step_retry = 10; // Retry count of the step
+  // When true, answer the target alone, once a token for the request could be
+  // minted. The run may not have started, so neither its status nor
+  // step_retry counts.
+  bool check_only = 11;
+  // The calls that lead from the attempt's run to dag_run_id, for a child run
+  // in the process of the attempt.
+  repeated DAGCall calls = 12;
+}
+
+message MintIdentityTokenResponse {
+  string token = 1; // Empty in a check-only answer, as is all but target
+  int64 lifetime_seconds = 2; // Lifetime left, rounded down
+  string token_id = 3;        // The token's jti
+  string issuer = 4;
+  string subject = 5;
+  IdentityTarget target = 6;  // Settings of the identity, with every default filled in
+}
+
+// IdentityTarget is what a workload identity reaches. It holds no secret.
+message IdentityTarget {
+  string provider = 1;
+  string scope = 2;
+  string audience = 3;
+  // The settings of the provider. The provider oidc has none.
+  oneof settings {
+    AWSIdentity aws = 4;
+    GCPIdentity gcp = 5;
+    AzureIdentity azure = 6;
+    VaultIdentity vault = 7;
+  }
+}
+
+message AWSIdentity {
+  string role_arn = 1;
+  string region = 2;
+}
+
+message GCPIdentity {
+  string pool_provider = 1;
+  string service_account = 2;
+  string project = 3;
+}
+
+message AzureIdentity {
+  string tenant_id = 1;
+  string client_id = 2;
+  string authority_host = 3;
+}
+
+message VaultIdentity {
+  string address = 1;
+  string role = 2;
+  string mount = 3;
+  string namespace = 4;
+  string ca_cert = 5;
 }
 
 message RelayClientMessage {

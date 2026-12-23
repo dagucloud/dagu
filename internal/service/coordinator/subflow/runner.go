@@ -445,6 +445,7 @@ func (r *Runner) taskOptions(
 	options := []executor.TaskOption{
 		executor.WithRootDagRun(req.RootDAGRun),
 		executor.WithParentDagRun(req.ParentDAGRun),
+		executor.WithCallPath(req.CallPath),
 		executor.WithWorkerSelector(cloneMap(req.WorkerSelector)),
 		executor.WithSkills(childSkills(req)),
 	}

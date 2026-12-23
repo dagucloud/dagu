@@ -42,6 +42,8 @@ func TestIdentityCommandOff(t *testing.T) {
 		{"identity", "export", "--out", t.TempDir()},
 		{"identity", "issuer", "set", "server", "--yes"},
 		{"identity", "rotate", "--now"},
+		{"identity", "setup", "--connection", "prod"},
+		{"identity", "setup", "aws", "--role-arn", testRoleARN, "--scope", "server"},
 		{"identity", "test"},
 		{"identity", "test", "oidc", "--audience", "https://api.example"},
 	} {

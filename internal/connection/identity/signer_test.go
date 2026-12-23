@@ -263,6 +263,7 @@ func TestSignerRequests(t *testing.T) {
 identity: [dag-aws, {oidc: inventory}]
 secrets:
   - {name: DB, provider: aws, key: db, options: {identity: secret-aws}}
+  - {name: KEY, provider: vault, key: kv/key}
 steps:
   - {id: inherits, run: ls}
   - {id: replaces, run: ls, identity: step-aws}
@@ -287,6 +288,7 @@ handler_on:
 		{identity.TokenRequest{Step: "missing", Connection: "dag-aws"}, false},
 		{identity.TokenRequest{Connection: "dag-aws"}, true},
 		{identity.TokenRequest{Connection: "secret-aws"}, true},
+		{identity.TokenRequest{Provider: "oidc"}, false},
 		{identity.TokenRequest{Connection: "step-aws"}, false},
 		{identity.TokenRequest{Connection: "other-aws"}, false},
 		{identity.TokenRequest{}, false},
@@ -325,6 +327,14 @@ func TestSignerAdmit(t *testing.T) {
 		"Missing":       {"daily.yaml", "steps:\n  - {run: ls, identity: gone}\n", `connection "gone": connection not found`},
 		"MissingSecret": {"daily.yaml", "secrets:\n  - {name: DB, provider: aws, key: db, options: {identity: gone}}\nsteps:\n  - run: ls\n", `connection "gone"`},
 		"Inherited": {"daily.yaml", "identity: gone\nsteps:\n  - {run: ls, identity: aws-a}\n  - run: ls\n",
+			`connection "gone": connection not found`},
+		// Nothing uses the DAG's identities, so none of them is checked.
+		"Unused": {"da ily.yaml", "identity: [gone, gone-too, {oidc: inventory}]\nsecrets:\n  - {name: DB, provider: aws, key: db, options: {identity: none}}\n" +
+			"  - {name: HOME_DIR, provider: env, key: HOME}\nsteps:\n  - {run: ls, identity: false}\n", ""},
+		"UnusedBesideUsed": {"daily.yaml", "identity: [gone, gone-too]\nsteps:\n  - {run: ls, identity: aws-a}\n", ""},
+		"HandlerInherits": {"daily.yaml", "identity: gone\nsteps:\n  - {run: ls, identity: false}\nhandler_on:\n  exit: {run: ls}\n",
+			`connection "gone": connection not found`},
+		"SecretInherits": {"daily.yaml", "identity: gone\nsecrets:\n  - {name: DB, provider: aws, key: db}\nsteps:\n  - {run: ls, identity: false}\n",
 			`connection "gone": connection not found`},
 		"SameProviderDAG": {"daily.yaml", "identity: [aws-a, aws-b]\nsteps:\n  - run: ls\n",
 			`the DAG has two identities of the provider aws, connection "aws-a" and connection "aws-b"`},
@@ -373,7 +383,7 @@ func (c *fakeCloud) PublishIdentityKeys(ctx context.Context, keys identity.JWKS)
 }
 
 // Dagu Cloud has the key of a run's first token before the run can mint it. A
-// run goes on without Dagu Cloud, and one that is refused, or that names no
+// run goes on without Dagu Cloud, and one that is refused, or that uses no
 // identity, sends nothing.
 func TestSignerUploadsKeys(t *testing.T) {
 	t.Parallel()
@@ -390,6 +400,7 @@ func TestSignerUploadsKeys(t *testing.T) {
 
 		require.Error(t, f.admit(t, load(t, path, "steps:\n  - {run: ls, identity: gone}\n")))
 		require.NoError(t, f.admit(t, load(t, path, "steps:\n  - run: ls\n")))
+		require.NoError(t, f.admit(t, load(t, path, "identity: {oidc: inventory}\nsteps:\n  - {run: ls, identity: false}\n")))
 		assert.Empty(t, cloud.got)
 
 		dag := load(t, path, oidcStep)

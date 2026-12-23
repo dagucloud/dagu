@@ -158,6 +158,9 @@ func openCoordinatorStores(ctx context.Context, cfg *config.Config, name string,
 		// A library DAG reads the skills of the namespace that runs it.
 		SkillsDir: filepath.Join(namespace.Paths.DAGsDir, spec.SkillsDirName),
 	}
+	if cfg.WorkloadIdentityEnabled {
+		stores.IdentitySigner = runs.IdentitySigner()
+	}
 	complete := stores.SecretStore != nil && stores.ProfileStore != nil &&
 		(stores.EventService != nil || !cfg.EventStore.Enabled)
 	if inventories, err := namespace.CachedInventoryStore(); err != nil {
