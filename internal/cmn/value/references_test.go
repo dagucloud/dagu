@@ -138,6 +138,14 @@ func TestHasReferenceToNamespace(t *testing.T) {
 	}
 }
 
+func TestReferenceScopes(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, []string{"params", "steps", "build", "env"}, value.ReferenceScopes(
+		"${params.image}:${steps.a.outputs.tag}-$build.stdout-${params}-${env.TAG}"))
+	assert.Empty(t, value.ReferenceScopes(`node:${TAG}-$TAG-${TAG:-22}-\${steps.a.outputs.tag}`))
+}
+
 func TestHasReferenceToPath(t *testing.T) {
 	t.Parallel()
 

@@ -205,6 +205,20 @@ func ParamReferenceNames(raw string) []string {
 	return names
 }
 
+// ReferenceScopes returns the scope of each scoped reference in raw, in order
+// and without duplicates: the namespace of ${params.NAME} or ${steps.ID...},
+// or the step of a short form such as ${build.stdout}. ${NAME} and $NAME read
+// the environment and have no scope. An escaped dollar is not a reference.
+func ReferenceScopes(raw string) []string {
+	var scopes []string
+	for _, ref := range scanReferences(raw, true) {
+		if (ref.Kind == referenceStrict || ref.Kind == referenceEval) && !slices.Contains(scopes, ref.Namespace) {
+			scopes = append(scopes, ref.Namespace)
+		}
+	}
+	return scopes
+}
+
 // addBracedEnvNames adds the names that the expression of a braced reference
 // refers to: its leading name, and the names in its word, such as B in
 // ${A:-$B}. The expression stops at the first closing brace, so a nested
