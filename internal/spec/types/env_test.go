@@ -74,6 +74,15 @@ RATIO: 0.5
 			wantEntries:    map[string]string{"PORT": "8080", "ENABLED": "true", "RATIO": "0.5"},
 		},
 		{
+			name: "NumbersInDecimalForm",
+			input: `
+- RATE: 0.00001
+- BUDGET: 2500000.5
+`,
+			wantEntryCount: 2,
+			wantEntries:    map[string]string{"RATE": "0.00001", "BUDGET": "2500000.5"},
+		},
+		{
 			name: "ValueWithEqualsSign",
 			input: `
 - CONNECTION_STRING=host=localhost;port=5432

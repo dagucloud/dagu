@@ -51,7 +51,7 @@ const (
 	beginPath   = "begin"
 	endPath     = "end"
 	afterParam  = "after"
-	personParam = "on"
+	personParam = "target"
 )
 
 // maxLease bounds how long an operation's allowance lasts, so writes an
@@ -206,8 +206,10 @@ type gate struct {
 	rules     *rules
 	ledger    *ledger
 	bodyLimit int
-	person    atomic.Bool
-	nextID    atomic.Int64
+	// person names the page target a person holds, whose writes the gate
+	// sends; nil while no person holds the browser.
+	person atomic.Pointer[string]
+	nextID atomic.Int64
 
 	mu      sync.Mutex
 	waiters map[int64]chan reply
@@ -453,6 +455,7 @@ func (g *gate) read() {
 type pausedRequest struct {
 	RequestID           string `json:"requestId"`
 	NetworkID           string `json:"networkId"`
+	FrameID             string `json:"frameId"`
 	ResourceType        string `json:"resourceType"`
 	ResponseStatusCode  int    `json:"responseStatusCode"`
 	ResponseErrorReason string `json:"responseErrorReason"`
@@ -469,6 +472,14 @@ type pausedRequest struct {
 type header struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
+}
+
+// personHolds reports whether a request from frame is one a person made: a
+// request counts as theirs only when it comes from the page they hold, whose
+// target ID is the ID of its main frame.
+func (g *gate) personHolds(frame string) bool {
+	person := g.person.Load()
+	return person != nil && frame != "" && frame == *person
 }
 
 // paused decides a paused request at once. The browser target sees the
@@ -504,7 +515,7 @@ func (g *gate) paused(sessionID string, params json.RawMessage) {
 			req.ContentType = value
 		}
 	}
-	class, write := g.rules.classify(req, g.person.Load())
+	class, write := g.rules.classify(req, g.personHolds(p.FrameID))
 	if !write {
 		g.send(sessionID, "Fetch.continueRequest", map[string]any{"requestId": p.RequestID})
 		return
@@ -723,7 +734,7 @@ func (g *gate) socket(sessionID string, params json.RawMessage) {
 }
 
 // controls serves the control paths: the events after a sequence number,
-// and whether a person holds the browser.
+// and the page a person holds.
 func (g *gate) controls() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /"+eventsPath, func(w http.ResponseWriter, r *http.Request) {
@@ -753,12 +764,11 @@ func (g *gate) controls() http.Handler {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("POST /"+personPath, func(w http.ResponseWriter, r *http.Request) {
-		on, err := strconv.ParseBool(r.URL.Query().Get(personParam))
-		if err != nil {
-			http.Error(w, "on must be true or false", http.StatusBadRequest)
-			return
+		var person *string
+		if target := r.URL.Query().Get(personParam); target != "" {
+			person = &target
 		}
-		g.person.Store(on)
+		g.person.Store(person)
 		w.WriteHeader(http.StatusNoContent)
 	})
 	return mux

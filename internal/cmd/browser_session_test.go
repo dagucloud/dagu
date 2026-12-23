@@ -69,7 +69,7 @@ func TestBrowserSessionCommands(t *testing.T) {
 			{"export", "ab2cd3ef4g", "--dag", "orders", "--step", "fetch"},
 			{"close", "ab2cd3ef4g"},
 			{"close", "ab2cd3ef4g", "--keep"},
-			{"gate", "--person", "ab2cd3ef4g"},
+			{"gate", "--person", "6B4E2A9C7D1F", "ab2cd3ef4g"},
 		} {
 			out, err := runSessionCommand(th, `{"goto": "https://example.com"}`, args...)
 			require.Error(t, err, args)
