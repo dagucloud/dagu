@@ -16,19 +16,22 @@ import (
 
 func TestRequiredTrust(t *testing.T) {
 	t.Parallel()
-	const pool = "projects/123/locations/global/workloadIdentityPools/dagu"
-	issuer, subject := publicURL+"/oidc", "server:"+serverID+":namespace:ops"
+	const (
+		pool      = "projects/123/locations/global/workloadIdentityPools/dagu"
+		iamIssuer = "console.dagu.sh/oidc/servers/" + serverID
+	)
+	subject := "server:" + serverID + ":namespace:ops"
 	direct := &ir.GCPIdentity{PoolProvider: pool + "/providers/osaka"}
 	impersonating := &ir.GCPIdentity{PoolProvider: direct.PoolProvider, ServiceAccount: "loader@example-plant.iam.gserviceaccount.com"}
-	minter := identity.NewMinter(&identitytest.KeyStore{}, identity.Server{ID: serverID, PublicURL: publicURL, Licensed: licensed(false)})
+	minter := identity.NewMinter(&identitytest.KeyStore{}, connectedServer())
 
 	for name, tt := range map[string]struct {
 		target ir.IdentityTarget
 		want   []string
 	}{
 		"AWS": {awsTarget(), []string{
-			"role/etl", "the IAM OIDC provider dagu.example.com/base/oidc",
-			`{"StringEquals":{"dagu.example.com/base/oidc:aud":"sts.amazonaws.com","dagu.example.com/base/oidc:sub":"` + subject + `"}}`,
+			"role/etl", "the IAM OIDC provider " + iamIssuer,
+			`{"StringEquals":{"` + iamIssuer + `:aud":"sts.amazonaws.com","` + iamIssuer + `:sub":"` + subject + `"}}`,
 		}},
 		"GCP": {ir.IdentityTarget{Provider: ir.IdentityProviderGCP, GCP: direct}, []string{
 			issuer, "https://iam.googleapis.com/" + direct.PoolProvider, "an IAM policy must give a role",

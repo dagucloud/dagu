@@ -51,11 +51,10 @@ func newSigner(t *testing.T) *signerFixture {
 	t.Helper()
 	root := t.TempDir()
 	f := &signerFixture{store: &identitytest.KeyStore{}, connections: map[connection.Key]ir.IdentityTarget{}, runs: map[string]*ir.DAG{}}
-	server := identity.Server{ID: serverID, PublicURL: publicURL, Licensed: licensed(false)}
 	f.Signer = identity.Signer{
 		DAGsDir:    filepath.Join(root, "dags"),
 		LibraryDir: filepath.Join(root, "library"),
-		Minter:     func() (*identity.Minter, error) { return identity.NewMinter(f.store, server), nil },
+		Minter:     func() (*identity.Minter, error) { return identity.NewMinter(f.store, connectedServer()), nil },
 		Connection: func(_ context.Context, key connection.Key) (*connection.Connection, error) {
 			if target, ok := f.connections[key]; ok {
 				return &connection.Connection{Workspace: key.Workspace, Name: key.Name, Identity: &target}, nil
@@ -346,9 +345,6 @@ func TestSignerAdmit(t *testing.T) {
 			} else {
 				require.ErrorContains(t, err, tt.want)
 			}
-			pinned, err := f.store.Issuer(t.Context())
-			require.NoError(t, err)
-			assert.Empty(t, pinned, "only a token pins the issuer")
 		})
 	}
 }
@@ -378,13 +374,9 @@ func (c *fakeCloud) PublishIdentityKeys(ctx context.Context, keys identity.JWKS)
 func TestSignerUploadsKeys(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		server := identity.Server{ID: serverID, CloudURL: "https://console.example.com", Licensed: licensed(true)}
-		issuer, err := server.IssuerURL(identity.IssuerCloud)
-		require.NoError(t, err)
 		f, cloud := newSigner(t), &fakeCloud{issuer: issuer, hang: true}
-		f.Minter = func() (*identity.Minter, error) { return identity.NewMinter(f.store, server), nil }
 		f.UploadKeys = cloudidentity.New(cloudidentity.Config{
-			Server: server, Keys: f.store, Cloud: cloud, State: filemonitor.NewStateStore(filepath.Join(t.TempDir(), "state.json")),
+			Server: connectedServer(), Keys: f.store, Cloud: cloud, State: filemonitor.NewStateStore(filepath.Join(t.TempDir(), "state.json")),
 		}).UploadForRun
 		path := filepath.Join(f.DAGsDir, "daily.yaml")
 
@@ -401,40 +393,29 @@ func TestSignerUploadsKeys(t *testing.T) {
 		require.NoError(t, f.admit(t, dag))
 		require.NoError(t, f.admit(t, dag))
 		require.Len(t, cloud.got, 2, "accepted keys are not sent again")
-		pinned, err := f.store.Issuer(t.Context())
-		require.NoError(t, err)
-		assert.Empty(t, pinned, "only a token pins the issuer")
 
 		token, err := f.token(t, identity.Run{DAG: dag, ID: "run-1", AttemptID: "attempt-1"}, identity.TokenRequest{Provider: "oidc", Step: "call"})
 		require.NoError(t, err)
-		assert.Equal(t, issuer, token.Issuer)
 		parsed, _, err := jwt.NewParser().ParseUnverified(token.Value, jwt.MapClaims{})
 		require.NoError(t, err)
 		assert.Equal(t, cloud.got[1].Keys[0].ID, parsed.Header["kid"])
 	})
 }
 
-// The first token pins the issuer. A setting that differs from it then admits
-// no run.
-func TestSignerIssuer(t *testing.T) {
+// A server that is not connected to Dagu Cloud admits no run with an identity,
+// and creates no key. Another run needs no connection.
+func TestSignerNotConnected(t *testing.T) {
 	t.Parallel()
 
 	f := newSigner(t)
-	dag := load(t, filepath.Join(f.DAGsDir, "daily.yaml"), oidcStep)
-	require.NoError(t, f.admit(t, dag))
-	f.subject(t, dag)
-	pinned, err := f.store.Issuer(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, serverIssuer, pinned)
-
 	f.Minter = func() (*identity.Minter, error) {
-		return identity.NewMinter(f.store, identity.Server{ID: serverID, IssuerSetting: staticIssuer, Licensed: licensed(false)}), nil
+		return identity.NewMinter(f.store, identity.Server{ID: serverID, Licensed: licensed(false)}), nil
 	}
-	require.ErrorIs(t, f.admit(t, dag), identity.ErrIssuerMismatch)
-	f.Minter = func() (*identity.Minter, error) {
-		return identity.NewMinter(&identitytest.KeyStore{}, identity.Server{ID: serverID, Licensed: licensed(false)}), nil
-	}
-	require.ErrorIs(t, f.admit(t, dag), identity.ErrNoIssuer)
+	path := filepath.Join(f.DAGsDir, "daily.yaml")
+	require.ErrorIs(t, f.admit(t, load(t, path, oidcStep)), identity.ErrNotConnected)
+	_, err := f.store.Keys(t.Context())
+	require.ErrorIs(t, err, identity.ErrNoKeySet)
+	require.NoError(t, f.admit(t, load(t, path, "steps:\n  - run: ls\n")))
 }
 
 // lostKeys is a key store whose key set cannot be read.
@@ -450,7 +431,7 @@ func TestSignerKeys(t *testing.T) {
 
 	f := newSigner(t)
 	f.Minter = func() (*identity.Minter, error) {
-		return identity.NewMinter(lostKeys{f.store}, identity.Server{ID: serverID, PublicURL: publicURL, Licensed: licensed(false)}), nil
+		return identity.NewMinter(lostKeys{f.store}, connectedServer()), nil
 	}
 	dag := load(t, filepath.Join(f.DAGsDir, "daily.yaml"), oidcStep)
 	require.ErrorContains(t, f.admit(t, dag), "cannot decrypt the key set")

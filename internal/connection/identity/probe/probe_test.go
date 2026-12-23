@@ -31,7 +31,7 @@ import (
 
 const (
 	serverID     = "01900000-0000-7000-8000-000000000042"
-	issuer       = "https://dagu.example.com/oidc"
+	issuer       = "https://console.dagu.sh/oidc/servers/" + serverID
 	newKey       = "may not have it yet"
 	roleARN      = "arn:aws:iam::111122223333:role/dagu-backup"
 	sessionARN   = "arn:aws:sts::111122223333:assumed-role/dagu-backup/dagu-identity-test"
@@ -148,7 +148,7 @@ func newProber(t *testing.T, fake *provider, age time.Duration) probe.Prober {
 	t.Cleanup(server.Close)
 	return probe.Prober{
 		Keys:   fake.keys,
-		Server: identity.Server{ID: serverID, IssuerSetting: issuer},
+		Server: identity.Server{ID: serverID, Licensed: func(context.Context) (bool, error) { return true, nil }},
 		Clouds: exchange.Client{Endpoints: exchange.Endpoints{AWSSTS: server.URL, GoogleSTS: server.URL, Entra: server.URL}},
 	}
 }
@@ -422,10 +422,10 @@ func TestTestLongGoogleSubject(t *testing.T) {
 	assert.Empty(t, fake.requests)
 }
 
-func TestTestWithoutIssuer(t *testing.T) {
+func TestTestNotConnected(t *testing.T) {
 	t.Parallel()
 	prober := newProber(t, &provider{}, 0)
-	prober.Server.IssuerSetting = identity.IssuerServer
+	prober.Server.Licensed = func(context.Context) (bool, error) { return false, nil }
 	_, err := prober.Test(t.Context(), probe.Request{Target: awsTarget(), Name: "aws"})
-	require.ErrorIs(t, err, identity.ErrNoIssuer)
+	require.ErrorIs(t, err, identity.ErrNotConnected)
 }
