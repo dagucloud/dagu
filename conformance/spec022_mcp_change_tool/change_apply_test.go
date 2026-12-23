@@ -4,8 +4,10 @@
 package spec022_mcp_change_tool_test
 
 import (
+	"path/filepath"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/conformance/mcptest"
 	"github.com/stretchr/testify/require"
 )
 
@@ -81,6 +83,57 @@ func TestChangeApplyInvalidDoesNotOverwriteExistingDAG(t *testing.T) {
 
 	require.Equal(t, initialSpec, requireReadDAGSpec(t, fixture.session, dagName))
 	requireNoDAGRuns(t, fixture.session, dagName)
+}
+
+// An upsert refuses the files that break a rule of Spec 002 "Documents" with
+// the errors dagu validate gives, also the ones that load.
+func TestChangeRefusesDocumentsThatValidateRejects(t *testing.T) {
+	t.Parallel()
+	fixture := newChangeFixture(t)
+	dagName := "mcp_change_document_rules"
+	initialSpec := fixtureSpec(t, "valid_initial.yaml")
+	fixture.server.CreateDAG(t, dagName, initialSpec)
+
+	for file, want := range map[string]string{
+		"entrypoint_name_forbidden.yaml":   "entrypoint document must not define name",
+		"missing_steps.yaml":               "entrypoint document must define steps",
+		"empty_steps.yaml":                 "entrypoint document steps must be a non-empty sequence",
+		"steps_mapping_forbidden.yaml":     "entrypoint document steps must be a non-empty sequence",
+		"empty_document.yaml":              "document 2 must not be empty",
+		"empty_document_between.yaml":      "document 2 must not be empty",
+		"later_document_without_name.yaml": "document 2 must define name",
+		"duplicate_document_names.yaml":    `DAG document name "child" must be unique`,
+	} {
+		spec := fixtureSpec(t, filepath.Join("..", "..", "spec002_schema", "testdata", file))
+		for _, mode := range []string{"preview", "apply"} {
+			result := callChange(t, fixture.session, changeArguments(mode, "upsert_dag", dagName, spec))
+			output := requireChangeSuccess(t, result, "DAG spec is not valid; no changes were applied.", changeDAGSpecURI(dagName))
+			require.False(t, requireBool(t, output, "valid"), file)
+			require.False(t, requireBool(t, output, "applied"), file)
+			require.Equal(t, []any{want}, requireArray(t, output, "errors"), file)
+		}
+	}
+	require.Equal(t, initialSpec, requireReadDAGSpec(t, fixture.session, dagName))
+}
+
+// A DAG that names itself was written before Spec 002 forbade it. It runs,
+// and the REST API, which the web editor saves through, still accepts it.
+func TestChangeRefusesNameThatRESTAccepts(t *testing.T) {
+	t.Parallel()
+	fixture := newChangeFixture(t)
+	dagName := "mcp_change_named"
+	unnamedSpec := fixtureSpec(t, "valid_initial.yaml")
+	namedSpec := "name: legacy\n" + unnamedSpec
+	fixture.server.CreateDAG(t, dagName, namedSpec)
+	fixture.server.UpdateDAG(t, dagName, "# edited\n"+namedSpec)
+
+	result := callChange(t, fixture.session, changeArguments("apply", "upsert_dag", dagName, namedSpec))
+	output := mcptest.StructuredMap(t, result)
+	require.False(t, requireBool(t, output, "applied"))
+	require.Equal(t, "# edited\n"+namedSpec, requireReadDAGSpec(t, fixture.session, dagName))
+
+	result = callChange(t, fixture.session, changeArguments("apply", "upsert_dag", dagName, unnamedSpec))
+	require.True(t, requireBool(t, mcptest.StructuredMap(t, result), "applied"))
 }
 
 func TestChangeApplyAffectsOnlyNamedDAG(t *testing.T) {

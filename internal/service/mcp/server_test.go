@@ -406,8 +406,7 @@ func TestProfileScopedScheduleWarning(t *testing.T) {
 	result := callTool(t, ctx, session, toolChange, changeInput{
 		Type: changeTypeUpsertDAG,
 		Name: "scheduled-dag",
-		Spec: `name: scheduled-dag
-schedule:
+		Spec: `schedule:
   stop:
     - expression: "15 * * * *"
       profile: zeta
@@ -430,7 +429,7 @@ steps:
 	result = callTool(t, ctx, session, toolChange, changeInput{
 		Type: changeTypeUpsertDAG,
 		Name: "scheduled-dag",
-		Spec: "name: scheduled-dag\nschedule: [\"0 * * * *\"]\nsteps:\n  - run: echo ok\n",
+		Spec: "schedule: [\"0 * * * *\"]\nsteps:\n  - run: echo ok\n",
 	})
 	require.False(t, result.IsError)
 	require.NotContains(t, structuredMap(t, result), "warnings")

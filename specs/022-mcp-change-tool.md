@@ -75,7 +75,20 @@ Rules:
 
 Rules:
 
-- Validation uses Dagu's DAG validation rules.
+- Validation gives the errors of `dagu validate`
+  ([Spec 002](002-yaml-schema.md)) for the same YAML on the server's
+  configuration, also those that the REST API and the web editor do not
+  refuse: an entrypoint document that defines `name`, an empty document,
+  `steps` that are missing or no sequence, and, with
+  `ai.require_connections`, a model step with no model connection
+  ([Spec 093](093-model-connections.md)).
+- An existing DAG that breaks such a rule keeps loading and running, and
+  `upsert_dag` changes it only with YAML that follows the rules. Removing a
+  `name` that differs from the DAG's file name renames the DAG, and its runs
+  stay under the old name, unless `rename_dag` first renames the file to it.
+- One error of `dagu validate` is not given: a `dag.run` target that is the
+  path of another namespace's DAG file ([Spec 102](102-namespaces.md)), since
+  it would tell the caller which files another namespace has.
 - A validation failure is not a tool-level error.
 - When validation fails, the tool returns a successful MCP tool result with
   `valid=false`, `applied=false`, and validation errors in the structured
@@ -224,7 +237,7 @@ reported once.
 | --- | --- |
 | `deprecated_syntax` | Deprecated syntax, as `dagu validate` reports it ([Spec 002](002-yaml-schema.md)). |
 | The reason of the notice, such as `unknown_step_id` | A value reference of the defect class ([Spec 003](003-value-resolution.md)). A runtime-only reference is not a warning. |
-| `warning` | Another warning that loading the DAG gives. |
+| `warning` | Another warning that loading the DAG gives, or a schedule on a library DAG ([Spec 102](102-namespaces.md)). |
 | `host`, `connection` | A problem that depends on the server, such as a command its host lacks or a connection that does not exist. |
 | `profile_scoped_schedule_requires_default` | Schedules that run only under a matching default profile. `profiles` is the sorted array of their profile names. |
 

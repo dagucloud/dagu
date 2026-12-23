@@ -169,13 +169,44 @@ func (a *API) ValidateDAGSpec(ctx context.Context, request api.ValidateDAGSpecRe
 	if request.Body.Name != nil {
 		name = *request.Body.Name
 	}
-	response, _, err := a.ValidateDAGSpecData(ctx, name, request.Body.Spec)
+	response, _, err := a.validateDAGSpecData(ctx, name, request.Body.Spec)
 	return response, err
 }
 
-// ValidateDAGSpecData validates a DAG spec and returns its canonical form. Only
-// a caller who may write DAGs in the spec's workspace has a spec validated.
+// ValidateDAGSpecData validates the spec of the DAG called name as dagu
+// validate does, and returns its canonical form. It refuses some specs that
+// the REST API and the web editor save: a DAG written before a rule of Spec
+// 002 "Documents" still runs, so it stays editable there. Only a caller who may
+// write DAGs in the spec's workspace has a spec validated.
 func (a *API) ValidateDAGSpecData(ctx context.Context, name, source string) (*api.ValidateDAGSpec200JSONResponse, *ir.DAG, error) {
+	response, dag, err := a.validateDAGSpecData(ctx, name, source)
+	if err != nil {
+		return nil, nil, err
+	}
+	errs := spec.ValidateDocuments([]byte(source))
+	if len(errs) == 0 && response.Valid {
+		errs = a.missingModelConnections(dag)
+	}
+	if len(errs) > 0 {
+		response.Valid = false
+		response.Errors = errs.ToStringList()
+		response.Issues = buildValidationIssues(errs, nil, nil)
+		return response, dag, nil
+	}
+	if dag != nil && len(dag.Schedule) > 0 && a.isLibraryDAG(ctx, name) {
+		response.Warnings = append(response.Warnings, spec.LibraryScheduleWarning)
+		response.Issues = append(response.Issues, api.ValidationIssue{
+			Severity: api.ValidationIssueSeverityWarning,
+			Source:   api.ValidationIssueSourceWarning,
+			Message:  spec.LibraryScheduleWarning,
+		})
+	}
+	return response, dag, nil
+}
+
+// validateDAGSpecData is ValidateDAGSpecData with the rules that a save
+// through the REST API enforces.
+func (a *API) validateDAGSpecData(ctx context.Context, name, source string) (*api.ValidateDAGSpec200JSONResponse, *ir.DAG, error) {
 	// Loading a spec reads the files and the environment it names, as a DAG
 	// author does.
 	if err := a.requireWorkspaceWrite(ctx, workspaceNameFromSubmittedSpec(source)); err != nil {

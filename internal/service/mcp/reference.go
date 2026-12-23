@@ -51,6 +51,8 @@ DAGs are YAML workflow definitions. Use dagu_change for edits:
 2. Fix validation errors if valid=false, and what warnings reports, such as a reference to a step that does not exist.
 3. Call dagu_change again with mode=apply only after the user intends to write.
 
+The first YAML document must not set name: the DAG takes the name given to dagu_change. An older DAG may set one, and dagu_change refuses its YAML until the line is gone. When that name differs from the DAG's file name, removing it renames the DAG and leaves its runs under the old name, so first rename the file to it with type=rename_dag.
+
 Keep generated DAGs explicit and small. Prefer clear step names, dependencies, and command bodies over clever shell composition. Preserve existing schedules, labels, parameters, workspace labels, and lifecycle hooks unless the user asked to change them.
 
 Actions:
@@ -363,7 +365,7 @@ Fields:
 
 Mode behavior:
 
-- preview validates the requested operation and reads the required current state without writing.
+- preview validates the requested operation and reads the required current state without writing. upsert_dag gives the errors of dagu validate, so it refuses some YAML that the web editor saves, such as a name in the first document.
 - apply repeats validation and performs the requested operation through Dagu's API; Wiki operations remain workspace-aware.
 - set_dag_profile and clear_dag_profile change server-side DAG settings, not YAML. The scheduler reads the change on its next minute tick.
 - rename_dag changes the stored DAG identifier without rewriting the YAML name or historical runs.

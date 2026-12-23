@@ -241,15 +241,20 @@ Color:
 
 Rules:
 
-- The entrypoint document must not define `name`. `dagu validate` rejects one.
-  Commands that run a DAG accept it and use it as the DAG name, so DAGs
-  written before this rule keep running.
+- The entrypoint document must not define `name`. Commands that run a DAG
+  accept it and use it as the DAG name.
 - Every later document must define `name`.
 - Later document names identify local sub-DAGs inside the same YAML file.
 - Later documents are not executed by `dagu start` unless an execution spec references them as sub-DAGs.
 - DAG document names must be unique inside one YAML file.
 - Every document must contain `steps`.
 - `steps` must be a non-empty sequence.
+- `dagu validate` and the MCP tool `dagu_change`
+  ([Spec 022](022-mcp-change-tool.md)) reject a file that breaks one of these
+  rules. Loading accepts an entrypoint document that defines `name`, an empty
+  document, and `steps` that are missing, empty, or a mapping, so DAGs written
+  before these rules keep running. The REST API and the web editor save what
+  loads, so such a DAG stays editable there.
 
 ## Root fields
 

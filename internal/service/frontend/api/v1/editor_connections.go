@@ -147,18 +147,24 @@ func protocolEffortIssues(dag *ir.DAG, inherit bool, byName map[string]*connecti
 	return issues
 }
 
-// requiredConnectionIssues returns a warning for each model step of dag that
-// ai.require_connections refuses at admission (Spec 093 "Policy"). Each
-// names its step and key.
+// requiredConnectionIssues returns a warning for each error of
+// missingModelConnections.
 func (a *API) requiredConnectionIssues(dag *ir.DAG) []api.ValidationIssue {
-	if dag == nil || a.config == nil || !a.config.AI.RequireConnections {
-		return nil
-	}
 	var issues []api.ValidationIssue
-	for _, err := range spec.MissingModelConnections(dag) {
+	for _, err := range a.missingModelConnections(dag) {
 		issues = append(issues, connectionIssue(nil, err.Error()))
 	}
 	return issues
+}
+
+// missingModelConnections returns an error for each model step of dag that
+// ai.require_connections refuses at admission (Spec 093 "Policy"). Each
+// names its step and key.
+func (a *API) missingModelConnections(dag *ir.DAG) []error {
+	if dag == nil || a.config == nil || !a.config.AI.RequireConnections {
+		return nil
+	}
+	return spec.MissingModelConnections(dag)
 }
 
 // dagConnectionOwner returns the owner of the connections that a run of dag
