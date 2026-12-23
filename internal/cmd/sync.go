@@ -757,7 +757,13 @@ func syncConnectionTokens(ctx *Context) (gitsync.TokenSource, error) {
 }
 
 // newSyncService creates a new GitSync service from the context configuration.
+// It serves the default namespace only, and refuses a command that addresses
+// another one.
 func newSyncService(ctx *Context) (gitsync.Service, error) {
+	if ctx.Config.NamespacesEnabled && !strings.EqualFold(ctx.namespace.Name, namespace.DefaultName) {
+		return nil, fmt.Errorf("dagu sync works on the default namespace only, and this command addresses %q: use that namespace's Git sync page, or pass --%s %s",
+			ctx.namespace.Name, namespaceFlag.name, namespace.DefaultName)
+	}
 	syncCfg, err := gitSyncSettings(ctx)
 	if err != nil {
 		return nil, err
@@ -774,8 +780,6 @@ func newSyncService(ctx *Context) (gitsync.Service, error) {
 		gitsync.WithDAGFileLocks(ctx.Persistence.DAGRepository.WithFileLocks),
 	}
 	if syncCfg.InventoryPath != "" {
-		// git_sync belongs to the default namespace, whatever namespace the
-		// command addresses.
 		settings, err := file.NewNamespaceSettings(ctx.Config, ctx.serverStores, namespace.DefaultName)
 		if err != nil {
 			return nil, err
