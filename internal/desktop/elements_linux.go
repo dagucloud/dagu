@@ -252,6 +252,9 @@ type atspiWindow struct {
 	// oneByOne is set for an application read one element at a time.
 	oneByOne bool
 	gtk      bool
+	// browser is set for an application that shows web pages, whose
+	// controls keep the names their pages give them.
+	browser bool
 }
 
 // window is the window the reader reads, as the X server describes it.
@@ -296,6 +299,7 @@ func (e *atspiElements) top(ctx context.Context) (*atspiWindow, error) {
 	toolkit := e.text(ctx, app, atspi+"Application.ToolkitName")
 	version := e.text(ctx, app, atspi+"Application.Version")
 	top.gtk = strings.EqualFold(toolkit, "gtk")
+	top.browser = strings.EqualFold(toolkit, "chromium") || strings.EqualFold(toolkit, "gecko")
 	// Qt 5 applications have crashed when asked several things at once.
 	top.oneByOne = strings.EqualFold(toolkit, "qt") && strings.HasPrefix(version, "5.")
 	// GTK 4 cannot tell where on the screen it is and says 0, 0, so its
@@ -520,6 +524,10 @@ func (r *atspiReader) readField(ctx context.Context, n *atspiNode, role uint32) 
 	v := &n.value
 	v.Label = r.label(ctx, n.ref)
 	if v.Role == RoleComboBox {
+		if r.top.browser {
+			v.Value = r.selected(ctx, n.ref)
+			return
+		}
 		v.Name, v.Value = v.Label, v.Name
 		return
 	}
@@ -535,6 +543,22 @@ func (r *atspiReader) readField(ctx context.Context, n *atspiNode, role uint32) 
 	if length > 0 && r.call(ctx, n.ref, atspiText+".GetText", int32(0), int32(length)).Store(&text) == nil { //nolint:gosec // the length is bounded
 		v.Value = text
 	}
+}
+
+// selected is the name of the option chosen in an element, or in the list
+// it opens.
+func (r *atspiReader) selected(ctx context.Context, ref atspiRef) string {
+	lists, _ := r.children(ctx, ref)
+	for _, list := range append([]atspiRef{ref}, lists...) {
+		var option atspiRef
+		if r.call(ctx, list, atspi+"Selection.GetSelectedChild", int32(0)).Store(&option) != nil {
+			continue
+		}
+		if name := r.text(ctx, option, atspiAccessible+".Name"); name != "" {
+			return name
+		}
+	}
+	return ""
 }
 
 func (r *atspiReader) label(ctx context.Context, ref atspiRef) string {
@@ -649,8 +673,7 @@ func (n *atspiNode) at(tree *atspiTree) Element {
 	return el
 }
 
-// locate finds an element again by its path, and by its name when the
-// path's names no longer hold.
+// locate finds an element again by its path.
 func (e *atspiElements) locate(ctx context.Context, target Element) (*atspiTree, *atspiNode, error) {
 	tree, err := e.tree(ctx, findLimit)
 	if err != nil {

@@ -97,6 +97,9 @@ its value, so a recording still fits when the content changes. Elements are read
 one by one, up to 16 side by side. Qt 5 has crashed under that and is read
 serially. What does not show is not descended into.
 
+Chromium decides when it starts whether to show elements, so accessibility is
+turned on before a step launches an application.
+
 ### Displays
 
 The lock that gives one step the desktop is per display on Linux. Steps inherit

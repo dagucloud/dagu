@@ -44,6 +44,10 @@ func Open() (*Driver, error) {
 			_ = composite.RedirectSubwindowsChecked(d.conn, d.root, composite.RedirectAutomatic).Check()
 		}
 	}
+	// Applications such as Chromium look only when they start whether to
+	// show their elements, so that is on before a step launches one. A host
+	// that shows none works from the screen, and a read says why.
+	_, _ = openA11yBus()
 	return New(&x11Backend{x11Display: d}), nil
 }
 
