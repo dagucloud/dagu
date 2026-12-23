@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Button } from '@/components/ui/button';
+import { useSimpleToast } from '@/components/ui/simple-toast';
 import { WikiPageMarkdownPreview } from '@/components/ui/wiki-page-markdown-preview';
 import { useClient } from '@/hooks/api';
+import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { downloadBlob } from '@/lib/download';
+import { getQueryErrorMessage } from '@/lib/queryErrors';
 import { cn } from '@/lib/utils';
 import {
   AlertCircle,
@@ -12,7 +15,7 @@ import {
   ClipboardCopy,
   Download,
 } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { components } from '../../../../api/v1/schema';
 import { fetchArtifactDownload as fetchArtifact } from './artifactDownload';
 import { HtmlArtifactPreview } from './HtmlArtifactPreview';
@@ -48,6 +51,10 @@ export function ArtifactFilePreview({
   onReturnToFiles,
 }: Props) {
   const { ts } = useI18n();
+  const { showToast } = useSimpleToast();
+  const { copied, copy, reset: resetCopied } = useCopyFeedback();
+  // Advanced when another artifact is shown.
+  const artifactRef = useRef(0);
   const client = useClient();
   const isSubDAGRun = !!subDAGRunId;
 
@@ -61,7 +68,6 @@ export function ArtifactFilePreview({
   const [htmlViewMode, setHTMLViewMode] = useState<'preview' | 'raw'>(
     'preview'
   );
-  const [copiedContent, setCopiedContent] = useState(false);
 
   const selectedName = path?.split('/').pop() || '';
   const isMarkdownPreview = preview?.kind === 'markdown';
@@ -113,6 +119,16 @@ export function ArtifactFilePreview({
       selectedPath,
       signal
     );
+
+  // A copy belongs to one artifact: another one shows no feedback for it, and
+  // a copy that is still being read is dropped.
+  useEffect(
+    () => () => {
+      artifactRef.current += 1;
+      resetCopied();
+    },
+    [dagRunId, dagRunName, path, remoteNode, resetCopied, subDAGRunId]
+  );
 
   useEffect(() => {
     if (!path) {
@@ -214,14 +230,20 @@ export function ArtifactFilePreview({
       return;
     }
 
-    const request = await fetchArtifactDownload(path);
-    const fileName =
-      request.response.headers
-        .get('Content-Disposition')
-        ?.match(/filename="(.+)"/)?.[1] ||
-      selectedName ||
-      'artifact';
-    await downloadBlob(request.data, fileName);
+    try {
+      const request = await fetchArtifactDownload(path);
+      const fileName =
+        request.response.headers
+          .get('Content-Disposition')
+          ?.match(/filename="(.+)"/)?.[1] ||
+        selectedName ||
+        'artifact';
+      await downloadBlob(request.data, fileName);
+    } catch (error) {
+      showToast(getQueryErrorMessage(error, ts('Could not request download')), {
+        variant: 'error',
+      });
+    }
   };
 
   const handleCopyContent = async () => {
@@ -229,25 +251,23 @@ export function ArtifactFilePreview({
       return;
     }
 
+    const artifact = artifactRef.current;
     let text = preview.content ?? '';
     if (preview.truncated || preview.tooLarge || preview.content == null) {
-      const request = await fetchArtifactDownload(path);
-      text = await request.data.text();
+      try {
+        const request = await fetchArtifactDownload(path);
+        text = await request.data.text();
+      } catch {
+        if (artifact === artifactRef.current) {
+          showToast(ts('Copy failed'), { variant: 'error' });
+        }
+        return;
+      }
+      if (artifact !== artifactRef.current) {
+        return;
+      }
     }
-
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      const textArea = document.createElement('textarea');
-      textArea.value = text;
-      document.body.appendChild(textArea);
-      textArea.select();
-      document.execCommand('copy');
-      document.body.removeChild(textArea);
-    }
-
-    setCopiedContent(true);
-    window.setTimeout(() => setCopiedContent(false), 2000);
+    await copy(text);
   };
 
   return (
@@ -289,19 +309,12 @@ export function ArtifactFilePreview({
             <I18nProps>
               <button
                 type="button"
-                onClick={() => {
-                  void handleCopyContent().catch((error: unknown) => {
-                    setPreviewError(
-                      error instanceof Error
-                        ? error.message
-                        : 'Failed to copy artifact contents'
-                    );
-                  });
-                }}
-                className="flex items-center gap-1 rounded-md px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                onClick={() => void handleCopyContent()}
+                disabled={previewLoading || preview?.size === 0}
+                className="flex items-center gap-1 rounded-md px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
                 title="Copy content"
               >
-                {copiedContent ? (
+                {copied ? (
                   <Check className="h-3 w-3 text-green-500" />
                 ) : (
                   <ClipboardCopy className="h-3 w-3" />
@@ -356,13 +369,7 @@ export function ArtifactFilePreview({
             variant="outline"
             size="sm"
             disabled={!path}
-            onClick={() => {
-              void handleDownload().catch((error: unknown) => {
-                setPreviewError(
-                  error instanceof Error ? error.message : 'Download failed'
-                );
-              });
-            }}
+            onClick={() => void handleDownload()}
           >
             <Download className="h-4 w-4" />
             <I18nText text={'Download'} />
