@@ -26,8 +26,8 @@ func WithWorkloadIdentity(publisher *identity.Publisher) APIOption {
 }
 
 // WithCloudIdentity sets what sends the server's identity keys to Dagu Cloud.
-// Without it, or with nil, a rotation sends none, and the API does not tell how
-// they stand there.
+// Without it, or with nil, the API sends none, and does not tell how they stand
+// there.
 func WithCloudIdentity(uploader *cloudidentity.Uploader) APIOption {
 	return func(a *API) {
 		a.identityUploader = uploader

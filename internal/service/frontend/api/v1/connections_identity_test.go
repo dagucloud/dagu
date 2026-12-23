@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -17,12 +18,14 @@ import (
 
 	apigen "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/exchange"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/identitytest"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 )
 
@@ -49,6 +52,9 @@ func newIdentityFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFixtu
 type fakeSTS struct {
 	refuse bool
 	token  string
+	// finds reports whether AWS finds the key of a token at its issuer. Nil
+	// always does.
+	finds func() bool
 }
 
 func (f *fakeSTS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -57,7 +63,7 @@ func (f *fakeSTS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.token = r.FormValue("WebIdentityToken")
-	if f.refuse {
+	if f.refuse || f.finds != nil && !f.finds() {
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = io.WriteString(w, "<R><Error><Code>AccessDenied</Code><Message>Not authorized: "+f.token+"</Message></Error></R>")
 		return
@@ -419,6 +425,39 @@ func TestTestIdentityConnection(t *testing.T) {
 	assert.NotContains(t, entries[0], "reason")
 	assert.Equal(t, false, entries[1]["ok"])
 	assert.Contains(t, entries[1]["reason"], "AccessDenied: Not authorized")
+}
+
+// A test can mint the server's first token, whose key Dagu Cloud must have
+// before the provider asks for it. A test after an outage sends it again.
+func TestTestIdentityConnectionSendsKeys(t *testing.T) {
+	t.Parallel()
+	keys := &identitytest.KeyStore{}
+	server := identity.Server{ID: identityServerID, Licensed: func(context.Context) (bool, error) { return true, nil }}
+	issuer, err := server.IssuerURL(identity.IssuerCloud)
+	require.NoError(t, err)
+	cloud := &fakeCloudIssuer{issuer: issuer, served: make(chan identity.JWKS, 2)}
+	sts := httptest.NewServer(&fakeSTS{finds: func() bool { return len(cloud.served) > 0 }})
+	t.Cleanup(sts.Close)
+	f := newIdentityFixture(t,
+		apiv1.WithIdentityProber(&probe.Prober{
+			Keys: keys, Server: server, Clouds: exchange.Client{Endpoints: exchange.Endpoints{AWSSTS: sts.URL}},
+		}),
+		apiv1.WithCloudIdentity(cloudidentity.New(cloudidentity.Config{
+			Server: server, Keys: keys, Cloud: cloud, State: monitor.NewStateStore(filepath.Join(t.TempDir(), "state.json")),
+		})))
+	f.cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: true, config.PermissionRunDAGs: true}
+	_, err = f.createIn(opsManager(), &apigen.CreateConnectionRequest{
+		Name: "target", Provider: new(apigen.CreateConnectionRequestProviderAws), Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN)},
+	})
+	require.NoError(t, err)
+
+	for _, up := range []bool{false, true} {
+		cloud.down.Store(!up)
+		tested, err := f.test(opsManager(), "ops")
+		require.NoError(t, err)
+		assert.Equal(t, issuer, tested.Identity.Issuer)
+		assert.Equal(t, up, tested.Services[0].Ok)
+	}
 }
 
 // The DAGs without a workspace use the global connections, and their tokens

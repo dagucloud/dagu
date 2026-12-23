@@ -48,10 +48,9 @@ func startIdentityUploader(ctx *Context, uploader *cloudidentity.Uploader) (stop
 	}
 }
 
-// uploadIdentityKeys sends the server's identity keys to Dagu Cloud when that is
-// the pinned issuer, and prints how it went. The change that the command made
-// stands either way.
-func uploadIdentityKeys(ctx *Context) {
+// newCommandIdentityUploader is newIdentityUploader for a command, which opens
+// the audit log itself.
+func newCommandIdentityUploader(ctx *Context) (*cloudidentity.Uploader, error) {
 	var entries audit.Store
 	if ctx.Config.Server.Audit.Enabled {
 		store, err := ctx.serverStores.AuditStore(0, fileaudit.WithMasker(audit.NewMasker(ctx.settings.SecretStore(ctx))))
@@ -61,7 +60,14 @@ func uploadIdentityKeys(ctx *Context) {
 			entries = store
 		}
 	}
-	uploader, err := newIdentityUploader(ctx, entries)
+	return newIdentityUploader(ctx, entries)
+}
+
+// uploadIdentityKeys sends the server's identity keys to Dagu Cloud when that is
+// the pinned issuer, and prints how it went. The change that the command made
+// stands either way.
+func uploadIdentityKeys(ctx *Context) {
+	uploader, err := newCommandIdentityUploader(ctx)
 	if err != nil {
 		logger.Error(ctx, "Dagu Cloud was not sent the server's keys", tag.Error(err))
 		return
