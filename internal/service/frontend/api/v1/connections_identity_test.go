@@ -443,19 +443,21 @@ func (s *lookedAt) Issuer(ctx context.Context) (string, error) {
 
 // newCloudTestFixture is newProbedFixture for a server whose first token pins
 // its issuer at cloud, where AWS finds the keys that cloud was sent.
-func newCloudTestFixture(t *testing.T) (*connectionsFixture, *fakeCloudIssuer, *cloudidentity.Uploader, *lookedAt) {
+// runUploader runs the server's uploader until the test ends, and returns once
+// it found no pinned issuer.
+func newCloudTestFixture(t *testing.T) (f *connectionsFixture, cloud *fakeCloudIssuer, runUploader func()) {
 	t.Helper()
 	keys := &lookedAt{KeyStore: &identitytest.KeyStore{}, looked: make(chan struct{})}
 	server := identity.Server{ID: identityServerID, Licensed: func(context.Context) (bool, error) { return true, nil }}
 	issuer, err := server.IssuerURL(identity.IssuerCloud)
 	require.NoError(t, err)
-	cloud := &fakeCloudIssuer{issuer: issuer, served: make(chan identity.JWKS, 2)}
+	cloud = &fakeCloudIssuer{issuer: issuer, served: make(chan identity.JWKS, 2)}
 	sts := httptest.NewServer(&fakeSTS{finds: func() bool { return len(cloud.served) > 0 }})
 	t.Cleanup(sts.Close)
 	uploader := cloudidentity.New(cloudidentity.Config{
 		Server: server, Keys: keys, Cloud: cloud, State: monitor.NewStateStore(filepath.Join(t.TempDir(), "state.json")),
 	})
-	f := newIdentityFixture(t, apiv1.WithCloudIdentity(uploader), apiv1.WithIdentityProber(&probe.Prober{
+	f = newIdentityFixture(t, apiv1.WithCloudIdentity(uploader), apiv1.WithIdentityProber(&probe.Prober{
 		Keys: keys, Server: server, Clouds: exchange.Client{Endpoints: exchange.Endpoints{AWSSTS: sts.URL}},
 	}))
 	f.cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: true, config.PermissionRunDAGs: true}
@@ -463,14 +465,26 @@ func newCloudTestFixture(t *testing.T) (*connectionsFixture, *fakeCloudIssuer, *
 		Name: "target", Provider: new(apigen.CreateConnectionRequestProviderAws), Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN)},
 	})
 	require.NoError(t, err)
-	return f, cloud, uploader, keys
+	return f, cloud, func() {
+		ctx, cancel := context.WithCancel(t.Context())
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			uploader.Run(ctx)
+		}()
+		t.Cleanup(func() {
+			cancel()
+			<-stopped
+		})
+		<-keys.looked
+	}
 }
 
 // A test can mint the server's first token, whose key Dagu Cloud must have
 // before the provider asks for it. A test after an outage sends it again.
 func TestTestIdentityConnectionSendsKeys(t *testing.T) {
 	t.Parallel()
-	f, cloud, _, _ := newCloudTestFixture(t)
+	f, cloud, _ := newCloudTestFixture(t)
 	for _, up := range []bool{false, true} {
 		cloud.down.Store(!up)
 		tested, err := f.test(opsManager(), "ops")
@@ -484,19 +498,9 @@ func TestTestIdentityConnectionSendsKeys(t *testing.T) {
 // although it was not pinned to Dagu Cloud before the test.
 func TestTestIdentityConnectionRepeatsUpload(t *testing.T) {
 	t.Parallel()
-	f, cloud, uploader, keys := newCloudTestFixture(t)
+	f, cloud, runUploader := newCloudTestFixture(t)
 	cloud.down.Store(true)
-	ctx, cancel := context.WithCancel(t.Context())
-	stopped := make(chan struct{})
-	go func() {
-		defer close(stopped)
-		uploader.Run(ctx)
-	}()
-	t.Cleanup(func() {
-		cancel()
-		<-stopped
-	})
-	<-keys.looked
+	runUploader()
 
 	tested, err := f.test(opsManager(), "ops")
 	require.NoError(t, err)
