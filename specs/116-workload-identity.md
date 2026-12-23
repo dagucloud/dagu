@@ -582,7 +582,10 @@ The result holds:
 
 - the token's `iss`, `sub`, and `aud`
 - what the provider must hold to accept them, in the provider's own terms. For
-  `aws`, it is the condition of the role's trust policy
+  `aws`, it is the condition of the role's trust policy. For scope `dag`, it
+  holds the `sub` of a DAG with `<path>` in place of the path, since a trust
+  that holds the `sub` of the test refuses every DAG. It says that the setup for
+  that DAG gives the exact one
 - who the provider took the token for, or the error of the trade, with the
   provider's message
 - for scope `dag`, that the `sub` names the test. A trust of one DAG refuses

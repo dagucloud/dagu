@@ -27,6 +27,10 @@ const (
 	vaultLoginTimeout = 30 * time.Second
 	// vaultRevokeTimeout bounds the revocation that follows.
 	vaultRevokeTimeout = 10 * time.Second
+
+	// pathPlaceholder stands for the path of a DAG. No DAG has it as its path,
+	// since a sub holds no angle bracket.
+	pathPlaceholder = "<path>"
 )
 
 // Prober tests identities with the tokens of one server.
@@ -52,7 +56,8 @@ type Result struct {
 	Issuer   string
 	Subject  string
 	Audience string
-	// Trust says what the provider must hold to accept the token.
+	// Trust says what the provider must hold to accept the token. For
+	// ir.IdentityScopeDAG, it says so of a DAG's token, not of the test's.
 	Trust string
 	// Host is the host that the trade sends the token to. It is empty when the
 	// token goes nowhere, as for ir.IdentityProviderOIDC.
@@ -93,10 +98,15 @@ func (p Prober) Test(ctx context.Context, req Request) (*Result, error) {
 		Trust:    token.RequiredTrust(),
 	}
 	if token.Target.Scope == ir.IdentityScopeDAG {
-		prefix := strings.TrimSuffix(token.Subject, dag.String())
+		// A trust that holds the sub of the test refuses every DAG.
+		ofDAG := *token
+		ofDAG.Subject = strings.TrimSuffix(token.Subject, dag.String()) +
+			identity.DAGRef{Source: identity.DAGSourceFile, Path: pathPlaceholder}.String()
+		result.Trust = fmt.Sprintf("%s Here, %s stands for the path of the DAG. The setup for that DAG gives its exact sub.",
+			ofDAG.RequiredTrust(), pathPlaceholder)
 		result.Notes = append(result.Notes, fmt.Sprintf(
-			"This sub names the test. A DAG has the sub %s%s:<path> instead, so a trust of one DAG refuses the test, "+
-				"and a test that passes does not show that a DAG would.", prefix, identity.DAGSourceFile))
+			"This sub names the test. A DAG has the sub %s instead, so a trust of one DAG refuses the test, "+
+				"and a test that passes does not show that a DAG would.", ofDAG.Subject))
 	}
 	if token.Target.Provider == ir.IdentityProviderOIDC {
 		result.Notes = append(result.Notes,

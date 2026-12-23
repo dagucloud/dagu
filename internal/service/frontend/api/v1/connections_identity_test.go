@@ -388,7 +388,8 @@ func TestTestIdentityConnection(t *testing.T) {
 	assert.Equal(t, subject+":test:target", accepted.Identity.Subject)
 	assert.Equal(t, "sts.amazonaws.com", accepted.Identity.Audience)
 	assert.Equal(t, new(identitySessionARN), accepted.Identity.Principal)
-	assert.Contains(t, accepted.Identity.Trust, subject+":test:target")
+	assert.Contains(t, accepted.Identity.Trust, subject+":dag:<path>")
+	assert.NotContains(t, accepted.Identity.Trust, ":test:")
 	assert.Contains(t, strings.Join(accepted.Identity.Notes, " "), subject+":dag:<path>")
 	require.NotEmpty(t, sts.token)
 	for _, secret := range []string{sts.token, "secret-key"} {
