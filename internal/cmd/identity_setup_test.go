@@ -29,10 +29,9 @@ import (
 )
 
 const (
-	testPoolProvider   = "projects/123456789/locations/global/workloadIdentityPools/dagu/providers/osaka"
-	testServiceAccount = "etl@example.iam.gserviceaccount.com"
-	testTenantID       = "11111111-2222-4333-8444-555555555555"
-	testClientID       = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+	testPoolProvider = "projects/123456789/locations/global/workloadIdentityPools/dagu/providers/osaka"
+	testTenantID     = "11111111-2222-4333-8444-555555555555"
+	testClientID     = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 
 	// awsIdentityDAG is a DAG whose step call has the identity of awsSetup.
 	awsIdentityDAG = "steps:\n  - id: call\n    identity: {aws: " + testRoleARN + "}\n    run: echo ok\n"
@@ -150,9 +149,6 @@ func TestIdentitySetupRefusals(t *testing.T) {
 		"MissingDAG":            {"", awsSetup("--dag=nosuch"), "nosuch"},
 		"TestFile":              {"", awsSetup("--dag=daily.test.yaml"), "a test file is not a DAG"},
 		"OtherWorkspace":        {"", awsSetup("--dag=daily", "--workspace=dev"), "the DAG daily is of the workspace global"},
-		"TwoScopesOfRole":       {"", awsSetup("--dag=scopes"), "with the scopes dag and namespace, but the role trusts one sub and one audience, so these identities need the same scope and audience, or a role each"},
-		"TwoAudiencesOfRole":    {"", []string{"vault", "--address=https://vault.example.com", "--role=etl", "--dag=scopes"}, "with the audiences one and two, but the role trusts one sub"},
-		"TwoScopesOfPool":       {"", append(google, "--dag=scopes"), "with the scopes dag and namespace: choose one with --scope, and set up each"},
 		"TwoWorkspaces":         {"", awsSetup("--dag=two"), "name no single valid workspace"},
 		"OtherNamespace":        {"weather", awsSetup("--dag=../intraday/hourly", "--namespace=weather"), "belongs to namespace intraday"},
 		"LongGoogleSubject":     {"", append(google, "--dag="+longDir+"/daily"), "at most 127"},
@@ -167,12 +163,6 @@ func TestIdentitySetupRefusals(t *testing.T) {
 			h.file(t, "daily.yaml")
 			h.file(t, longDir+"/daily.yaml")
 			h.file(t, "namespaces/intraday/hourly.yaml")
-			h.write(t, "scopes.yaml", awsIdentityDAG+
-				"  - {run: ls, identity: {aws: {role_arn: '"+testRoleARN+"', scope: namespace}}}\n"+
-				"  - {run: ls, identity: {gcp: {pool_provider: '"+testPoolProvider+"'}}}\n"+
-				"  - {run: ls, identity: {gcp: {pool_provider: '"+testPoolProvider+"', scope: namespace}}}\n"+
-				"  - {run: ls, identity: {vault: {address: 'https://vault.example.com', role: etl, audience: one}}}\n"+
-				"  - {run: ls, identity: {vault: {address: 'https://vault.example.com', role: etl, audience: two}}}\n")
 			h.write(t, "two.yaml", "labels: [workspace=dev, workspace=ops]\n"+awsIdentityDAG)
 			stdout, _, err := h.setUpIdentity(t, tt.args...)
 			require.ErrorContains(t, err, tt.err)
@@ -253,48 +243,98 @@ func TestIdentitySetupOtherPathToDirectory(t *testing.T) {
 	require.ErrorContains(t, err, "belongs to namespace weather")
 }
 
-// A flag wins over the setting of the DAG, whose tokens the setup then does not
-// fit. An identity of another role says nothing about this one.
-func TestIdentitySetupOverridesDAG(t *testing.T) {
+// The setup is for one identity of the DAG: the only one that has the value of
+// each flag. What the flags leave out comes from it.
+func TestIdentitySetupChoosesIdentity(t *testing.T) {
 	t.Parallel()
-	h := newIdentityHome(t, false)
-	h.write(t, "daily.yaml", "identity: {aws: {role_arn: '"+testRoleARN+"', scope: namespace, audience: dagu}}\nsteps:\n  - run: ls\n")
-	h.write(t, "other.yaml", "identity: {aws: {role_arn: '"+testRoleARN+"-other', scope: namespace}}\nsteps:\n  - run: ls\n")
-	h.write(t, "vault.yaml", "identity: {vault: {address: 'https://vault.example.com', role: etl, audience: internal}}\nsteps:\n  - run: ls\n")
+	role := func(settings string) string { return "aws: {role_arn: '" + testRoleARN + "'" + settings + "}" }
+	pool := func(settings string) string {
+		return "gcp: {pool_provider: '" + testPoolProvider + "'" + settings + "}"
+	}
+	login := func(settings string) string {
+		return "vault: {address: 'https://vault.example.com', role: etl" + settings + "}"
+	}
+	google := func(args ...string) []string {
+		return append([]string{"gcp", "--pool-provider", testPoolProvider}, args...)
+	}
+	vault := func(args ...string) []string {
+		return append([]string{"vault", "--address=https://vault.example.com/", "--role=etl"}, args...)
+	}
+	const (
+		inDAG       = `Subject: .*:dag:daily\n`
+		inNamespace = `Subject: .*:namespace:default\n`
+		others      = "WARNING: The DAG has other identities for this target, which this setup gives no access:"
+		none        = "WARNING: No identity of the DAG matches this setup."
+		several     = "the DAG has several identities for this target: choose one by its flags"
+		roleEach    = "need the same scope and audience, or a role each"
+	)
+	twoRoles := []string{role(", audience: one"), role(", audience: two, scope: namespace")}
+	twoAccounts := []string{pool(", service_account: a@x.iam.gserviceaccount.com"), pool(", service_account: b@x.iam.gserviceaccount.com, scope: namespace")}
+	twoLogins := []string{login(", audience: internal, mount: jwt"), login(", audience: vault, mount: ci, vault_namespace: team, scope: namespace")}
+	inTeam := []string{"auth/ci/role/etl", "VAULT_NAMESPACE=team", inNamespace, `Audience: +vault\n`}
+	atRoot := []string{"auth/jwt/role/etl", "unset VAULT_NAMESPACE", inDAG, `Audience: +internal\n`}
+	rootLogin, teamLogin := "\n  --mount=jwt --vault-namespace='' --audience=internal --scope=dag", "\n  --mount=ci --vault-namespace=team --audience=vault --scope=namespace"
 
-	_, stderr, err := h.setUpIdentity(t, awsSetup("--dag=daily", "--scope=dag", "--audience=dagu")...)
-	require.NoError(t, err)
-	assert.Regexp(t, `Subject: .*:dag:daily\n`, stderr)
-	assert.Contains(t, stderr, "WARNING: --scope is dag, but the identity in the DAG has the scope namespace")
-	assert.NotContains(t, stderr, "--audience is")
+	for name, tt := range map[string]struct {
+		identities []string // Of the DAG.
+		args       []string
+		want       []string // Patterns in the output.
+		warning    []string // Its parts, or none.
+		err        []string // Its parts, for a refusal.
+	}{
+		"Only":           {[]string{role(", scope: namespace, audience: dagu")}, awsSetup(), []string{inNamespace, `Audience: +dagu\n`}, nil, nil},
+		"SameTwice":      {[]string{role(", scope: namespace"), role(", scope: namespace, region: eu-west-1")}, awsSetup(), []string{inNamespace}, nil, nil},
+		"NoneOfScope":    {[]string{role(", scope: namespace, audience: dagu")}, awsSetup("--scope=dag"), []string{inDAG, `Audience: +sts.amazonaws.com\n`}, []string{none, "\n  --audience=dagu --scope=namespace"}, nil},
+		"OtherRole":      {[]string{"aws: {role_arn: '" + testRoleARN + "-other', scope: namespace}"}, awsSetup(), []string{inDAG}, []string{none}, nil},
+		"TwoOfRole":      {twoRoles, awsSetup(), nil, nil, []string{several, "\n  --audience=one --scope=dag\n  --audience=two --scope=namespace\n", roleEach}},
+		"OneOfRole":      {twoRoles, awsSetup("--scope=dag"), []string{inDAG, `Audience: +one\n`}, []string{others, "\n  --audience=two --scope=namespace", roleEach}, nil},
+		"OtherCaseAzure": {[]string{"azure: {tenant_id: " + testTenantID + ", client_id: " + strings.ToUpper(testClientID) + ", scope: dag}"}, []string{"azure", "--tenant-id", testTenantID, "--client-id", testClientID}, []string{inDAG}, nil, nil},
 
-	// The role takes the tokens of one scope alone.
-	h.write(t, "both.yaml", "steps:\n"+
-		"  - {run: ls, identity: {aws: {role_arn: '"+testRoleARN+"', audience: one}}}\n"+
-		"  - {run: ls, identity: {aws: {role_arn: '"+testRoleARN+"', audience: two, scope: namespace}}}\n")
-	_, stderr, err = h.setUpIdentity(t, awsSetup("--dag=both", "--scope=dag")...)
-	require.NoError(t, err)
-	assert.Regexp(t, `Audience: +one\n`, stderr)
-	assert.Contains(t, stderr, "WARNING: The DAG also names this target with the scope namespace, but the role trusts one sub and one audience, so")
+		// The account that the DAG acts as is the admin's to name.
+		"AccountOfDAG": {twoAccounts[1:], google(), []string{inDAG}, []string{none, "\n  --service-account='b@x.iam.gserviceaccount.com' --scope=namespace"}, nil},
+		"Account":      {twoAccounts[1:], google("--service-account=b@x.iam.gserviceaccount.com"), []string{inNamespace}, nil, nil},
+		"OtherAccount": {twoAccounts, google("--service-account=a@x.iam.gserviceaccount.com"), []string{inDAG}, []string{others, "\n  --service-account='b@x.iam.gserviceaccount.com' --scope=namespace"}, nil},
+		"NoAccount":    {[]string{pool(", scope: namespace"), twoAccounts[0]}, google(), []string{inNamespace}, []string{others, "\n  --service-account='a@x.iam.gserviceaccount.com' --scope=dag"}, nil},
+		"TwoOfPool":    {[]string{pool(""), pool(", scope: namespace")}, google(), nil, nil, []string{several, "\n  --scope=dag\n  --scope=namespace\n"}},
 
-	_, stderr, err = h.setUpIdentity(t, awsSetup("--dag=other")...)
-	require.NoError(t, err)
-	assert.Regexp(t, `Subject: .*:dag:other\n`, stderr)
-
-	// Google Cloud gives a service account's access only through that account.
-	h.write(t, "google.yaml", "identity: {gcp: {pool_provider: '"+testPoolProvider+"', service_account: "+testServiceAccount+", scope: namespace}}\nsteps:\n  - run: ls\n")
-	google := []string{"gcp", "--pool-provider", testPoolProvider, "--dag=google"}
-	_, stderr, err = h.setUpIdentity(t, google...)
-	require.NoError(t, err)
-	assert.Contains(t, stderr, "WARNING: The identity in the DAG acts as the service account "+testServiceAccount+", which this setup gives no access. Pass --service-account "+testServiceAccount+".")
-	_, stderr, err = h.setUpIdentity(t, append(google, "--service-account", testServiceAccount)...)
-	require.NoError(t, err)
-	assert.Regexp(t, `Subject: .*:namespace:default\n`, stderr)
-	assert.NotContains(t, stderr, "acts as")
-
-	_, stderr, err = h.setUpIdentity(t, "vault", "--address=https://vault.example.com/", "--role=etl", "--dag=vault")
-	require.NoError(t, err)
-	assert.Regexp(t, `Audience: +internal\n`, stderr)
+		"Login":           {twoLogins[1:], vault(), inTeam, nil, nil},
+		"LoginSpelled":    {twoLogins[1:], vault("--mount=ci", "--vault-namespace=team/"), inTeam, nil, nil},
+		"TwoLogins":       {twoLogins, vault(), nil, nil, []string{several, rootLogin, teamLogin, roleEach}},
+		"LoginByMount":    {twoLogins, vault("--mount=ci"), inTeam, []string{others, rootLogin}, nil},
+		"LoginByAudience": {twoLogins, vault("--audience=vault"), inTeam, []string{others, rootLogin}, nil},
+		"LoginByScope":    {twoLogins, vault("--scope=namespace"), inTeam, []string{others, rootLogin}, nil},
+		"LoginAtRoot":     {twoLogins, vault("--vault-namespace="), atRoot, []string{others, teamLogin}, nil},
+		"LoginByMixture":  {twoLogins, vault("--mount=ci", "--audience=internal"), []string{"auth/ci/role/etl", "unset VAULT_NAMESPACE", inDAG}, []string{none, rootLogin, teamLogin}, nil},
+		"NoAudience":      {twoLogins, vault("--mount=x"), nil, nil, []string{"--audience is required", none, rootLogin, teamLogin}},
+		"NoLoginAtMount":  {twoLogins, vault("--mount=x", "--audience=internal"), []string{"auth/x/role/etl", "unset VAULT_NAMESPACE", inDAG}, []string{none, rootLogin, teamLogin}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newIdentityHome(t, false)
+			steps := "steps:\n"
+			for _, identity := range tt.identities {
+				steps += "  - {run: ls, identity: {" + identity + "}}\n"
+			}
+			h.write(t, "daily.yaml", steps)
+			stdout, stderr, err := h.setUpIdentity(t, append(tt.args, "--dag=daily", "--format=cli")...)
+			if tt.err != nil {
+				for _, part := range tt.err {
+					require.ErrorContains(t, err, part)
+				}
+				assert.Empty(t, stdout)
+				return
+			}
+			require.NoError(t, err)
+			for _, pattern := range tt.want {
+				assert.Regexp(t, pattern, stdout+stderr)
+			}
+			for _, part := range tt.warning {
+				assert.Contains(t, stderr, part)
+			}
+			// Another one is about the server ID, which is new.
+			assert.Equal(t, min(len(tt.warning), 1)+1, strings.Count(stderr, "WARNING"), stderr)
+		})
+	}
 }
 
 // The setup is for the identity in the data directory of this host. Each
@@ -335,7 +375,7 @@ func TestIdentitySetupNamesHost(t *testing.T) {
 	assert.Contains(t, stderr, "WARNING: This command just created the server's first signing key")
 	_, stderr, err = h.setUpIdentity(t, google...)
 	require.NoError(t, err)
-	assert.NotContains(t, stderr, "WARNING")
+	assert.NotContains(t, stderr, "This command just created")
 }
 
 // Another spelling of a namespace's directory does not hide whose DAG it is.
@@ -358,51 +398,6 @@ func TestIdentitySetupMissingSkill(t *testing.T) {
 	_, stderr, err := h.setUpIdentity(t, awsSetup("--dag=daily")...)
 	require.NoError(t, err)
 	assert.Regexp(t, `Subject: .*:dag:daily\n`, stderr)
-}
-
-// Where a DAG logs in to Vault decides which role its tokens reach, so an
-// omitted flag takes the DAG's setting.
-func TestIdentitySetupVaultLoginOfDAG(t *testing.T) {
-	t.Parallel()
-	const login = "vault: {address: 'https://vault.example.com', role: etl, audience: internal"
-	for name, tt := range map[string]struct {
-		logins []string // More settings of each identity in the DAG.
-		args   []string
-		script []string // Lines of the script for the Vault CLI.
-		note   string
-		err    string
-	}{
-		"Omitted":        {[]string{"mount: ci, vault_namespace: team"}, nil, []string{"auth/ci/role/etl", "VAULT_NAMESPACE=team"}, "", ""},
-		"Same":           {[]string{"mount: ci, vault_namespace: team"}, []string{"--mount=ci", "--vault-namespace=team/"}, []string{"auth/ci/role/etl", "VAULT_NAMESPACE=team"}, "", ""},
-		"OtherMount":     {[]string{"mount: ci"}, []string{"--mount=jwt"}, []string{"auth/jwt/role/etl"}, "WARNING: --mount is jwt, but the identity in the DAG has the mount ci.", ""},
-		"OtherNamespace": {[]string{"vault_namespace: team"}, []string{"--vault-namespace=ops"}, []string{"VAULT_NAMESPACE=ops"}, "WARNING: --vault-namespace is ops, but the identity in the DAG has the vault_namespace team.", ""},
-		"NoNamespace":    {[]string{"mount: ci"}, []string{"--vault-namespace=ops"}, []string{"auth/ci/role/etl", "VAULT_NAMESPACE=ops"}, "WARNING: --vault-namespace is ops, but the identity in the DAG has the vault_namespace (none).", ""},
-		"TwoMounts":      {[]string{"mount: ci", "mount: jwt"}, nil, nil, "", "with the mounts ci and jwt: choose one with --mount, and set up each"},
-		"OneOfTwoMounts": {[]string{"mount: ci, scope: namespace", "mount: jwt"}, []string{"--mount=ci"}, []string{"auth/ci/role/etl", ":namespace:default\""}, "The DAG also names this target with the mount jwt, which needs a setup of its own.", ""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			h := newIdentityHome(t, false)
-			steps := "steps:\n"
-			for _, settings := range tt.logins {
-				steps += "  - {run: ls, identity: {" + login + ", " + settings + "}}}\n"
-			}
-			h.write(t, "daily.yaml", steps)
-			stdout, stderr, err := h.setUpIdentity(t, append([]string{"vault", "--address=https://vault.example.com", "--role=etl", "--dag=daily", "--format=cli"}, tt.args...)...)
-			if tt.err != "" {
-				require.ErrorContains(t, err, tt.err)
-				return
-			}
-			require.NoError(t, err)
-			for _, line := range tt.script {
-				assert.Contains(t, stdout, line)
-			}
-			if tt.note == "" {
-				assert.NotContains(t, stderr, "but the identity in the DAG")
-			}
-			assert.Contains(t, stderr, tt.note)
-		})
-	}
 }
 
 func TestIdentitySetupForms(t *testing.T) {

@@ -19,8 +19,10 @@ import (
 	"unicode"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
@@ -160,12 +162,20 @@ func setUpIdentity(ctx *Context, named ir.Identity) error {
 	if err != nil {
 		return err
 	}
-	var settingsNotes []string
+	var notes []string
 	if named.Target != nil {
-		if settingsNotes, err = owner.completeTarget(named.Target); err == nil {
-			err = validateIdentityTarget(named.Target)
-		}
+		note, err := owner.completeTarget(named.Target, ctx.Command.Flags())
 		if err != nil {
+			return withUsageLine(ctx.Command, err)
+		}
+		if note != "" {
+			notes = append(notes, note)
+		}
+		if err := validateIdentityTarget(named.Target); err != nil {
+			if owner.file != "" && note != "" {
+				// The DAG did not give what is missing.
+				err = fmt.Errorf("%w\n%s", err, note)
+			}
 			return withUsageLine(ctx.Command, err)
 		}
 	}
@@ -207,7 +217,7 @@ func setUpIdentity(ctx *Context, named ir.Identity) error {
 	if _, err := io.WriteString(ctx.Command.OutOrStdout(), identitySetupText(documents, format, identityHostComment(claims.serverID, dataDir))); err != nil {
 		return fmt.Errorf("write the setup: %w", err)
 	}
-	notes := slices.Concat(settingsNotes, claims.notes(target.Provider), owner.notes(target.Scope), identityExistingNotes(target.Provider, existing))
+	notes = slices.Concat(notes, claims.notes(target.Provider), owner.notes(target.Scope), identityExistingNotes(target.Provider, existing))
 	if stack := documents.CloudFormation; stack != nil && stack.QuickCreateLink != "" {
 		notes = append(notes, fmt.Sprintf("This link creates the CloudFormation stack in the account that the browser is signed in to, which must be the role's. "+
 			"An IAM OIDC provider that exists must already list the audience %s.\n%s", target.Audience, stack.QuickCreateLink))
@@ -452,90 +462,107 @@ func errNoIdentityDAG(named ir.Identity) error {
 	return errors.New(problem + ", or --scope namespace for every DAG of the namespace")
 }
 
-// identityChoice is a setting that a setup takes from the DAG when its flag is
-// omitted.
-type identityChoice struct {
-	key string
-	of  func(*ir.IdentityTarget) *string
-	// oneTrust reports that what holds the trust takes one value alone.
-	oneTrust bool
+// identityChoices returns the settings by which a setup for provider chooses
+// among the DAG's identities for one role, pool provider, or client ID.
+func identityChoices(provider ir.IdentityProvider) []identitySetting {
+	keys := []string{identityAccountSetting, "mount", identityVaultNamespaceSetting, "audience"}
+	choices := slices.DeleteFunc(identitySettingsOf(provider), func(s identitySetting) bool { return !slices.Contains(keys, s.key) })
+	return append(choices, identitySetting{
+		key:    identityScopeSetting,
+		target: func(t *ir.IdentityTarget) *string { return (*string)(&t.Scope) },
+	})
 }
 
-// identityChoices returns the choices of a setup for provider. The value of
-// each one narrows down the identities that the next one is taken from.
-func identityChoices(provider ir.IdentityProvider) []identityChoice {
-	var choices []identityChoice
-	if provider == ir.IdentityProviderVault {
-		// These two say which role the DAG logs in with.
-		choices = append(choices,
-			identityChoice{key: "vault_namespace", of: func(t *ir.IdentityTarget) *string { return &t.Vault.Namespace }},
-			identityChoice{key: "mount", of: func(t *ir.IdentityTarget) *string { return &t.Vault.Mount }})
-	}
-	// A role of AWS or Vault holds the trust of one setup. Another setup for
-	// the role fails, or takes the role from the first.
-	isRole := provider == ir.IdentityProviderAWS || provider == ir.IdentityProviderVault
-	return append(choices,
-		identityChoice{identityScopeSetting, func(t *ir.IdentityTarget) *string { return (*string)(&t.Scope) }, isRole},
-		identityChoice{"audience", func(t *ir.IdentityTarget) *string { return &t.Audience }, isRole})
-}
-
-// completeTarget gives target the settings of identityChoices that it lacks,
-// from the DAG's identities for the same trust. It returns the notes on what an
-// identity in the DAG must say for its tokens to match.
-func (o identityOwner) completeTarget(target *ir.IdentityTarget) ([]string, error) {
+// completeTarget gives target the settings of identityChoices that no flag
+// gives, from the DAG's identity that matches every flag given. It refuses to
+// choose among several, and leaves target as it is when none matches. The note
+// says which identities of the DAG the setup does not hold for.
+func (o identityOwner) completeTarget(target *ir.IdentityTarget, flags *pflag.FlagSet) (string, error) {
 	*target = trimVaultNamespace(*target)
-	var same []ir.IdentityTarget
-	for _, own := range o.targets {
-		if slices.Equal(identityTrustOf(own), identityTrustOf(*target)) {
-			same = append(same, trimVaultNamespace(own))
+	if o.file == "" {
+		return identitySettingsNote(target.WithDefaults()), nil
+	}
+	choices := identityChoices(target.Provider)
+	valuesOf := func(target ir.IdentityTarget) []string {
+		var values []string
+		for _, choice := range choices {
+			values = append(values, *choice.target(&target))
+		}
+		return values
+	}
+	var own [][]string
+	for _, one := range o.targets {
+		if slices.Equal(identityTrustOf(one), identityTrustOf(*target)) {
+			own = append(own, valuesOf(trimVaultNamespace(one)))
 		}
 	}
-	if len(same) == 0 {
-		return append(identitySettingsNote(target.WithDefaults()), o.serviceAccountNotes(*target)...), nil
-	}
-	var notes []string
-	for _, choice := range identityChoices(target.Provider) {
-		own := make([]string, len(same))
-		for i := range same {
-			own[i] = *choice.of(&same[i])
-		}
-		given := choice.of(target)
-		value, note, err := choice.choose(*given, own)
-		if err != nil {
-			return nil, err
-		}
-		if note != "" {
-			notes = append(notes, note)
-		}
-		*given = value
-		if slices.Contains(own, value) {
-			same = slices.DeleteFunc(same, func(own ir.IdentityTarget) bool { return *choice.of(&own) != value })
+	slices.SortFunc(own, slices.Compare)
+	own = slices.CompactFunc(own, slices.Equal)
+
+	given := map[int]string{} // By the index in choices.
+	for i, value := range valuesOf(*target) {
+		switch key := choices[i].key; {
+		case value != "",
+			// No flag means no account: the DAG does not say who gets access.
+			key == identityAccountSetting,
+			// An empty flag means the root namespace.
+			key == identityVaultNamespaceSetting && flags.Changed(identityFlagName(key)):
+			given[i] = value
 		}
 	}
-	return notes, nil
+	matching := slices.DeleteFunc(slices.Clone(own), func(values []string) bool {
+		for i, value := range given {
+			if values[i] != value {
+				return true
+			}
+		}
+		return false
+	})
+
+	remedy := "Each needs a setup of its own."
+	switch target.Provider {
+	case ir.IdentityProviderAWS:
+		remedy = "The role trusts one sub and one audience, so these identities need the same scope and audience, or a role each."
+	case ir.IdentityProviderVault:
+		remedy += " Those of one mount and Vault namespace share a role, which trusts one sub and one audience, so they need the same scope and audience, or a role each."
+	case ir.IdentityProviderGCP, ir.IdentityProviderAzure, ir.IdentityProviderOIDC:
+	}
+	switch len(matching) {
+	case 0:
+		const none = "WARNING: No identity of the DAG matches this setup."
+		filled := target.WithDefaults()
+		if len(own) == 0 {
+			return strings.TrimSpace(none + " " + identitySettingsNote(filled)), nil
+		}
+		return none + " Those for this target have these flags:" + identityFlagLines(choices, own, append(own, valuesOf(filled))), nil
+	case 1:
+		for i, choice := range choices {
+			*choice.target(target) = matching[0][i]
+		}
+		others := slices.DeleteFunc(slices.Clone(own), func(values []string) bool { return slices.Equal(values, matching[0]) })
+		if len(others) == 0 {
+			return "", nil
+		}
+		return fmt.Sprintf("WARNING: The DAG has other identities for this target, which this setup gives no access:%s\n%s",
+			identityFlagLines(choices, others, own), remedy), nil
+	}
+	return "", fmt.Errorf("the DAG has several identities for this target: choose one by its flags%s\n%s",
+		identityFlagLines(choices, matching, own), remedy)
 }
 
-// serviceAccountNotes warns when the DAG's identities for the pool provider of
-// target act as other service accounts. Google Cloud lets a token act as one
-// only by the access that the setup gives on that account.
-func (o identityOwner) serviceAccountNotes(target ir.IdentityTarget) []string {
-	if target.Provider != ir.IdentityProviderGCP {
-		return nil
-	}
-	var notes []string
-	for _, own := range o.targets {
-		if own.Provider != target.Provider || own.GCP.PoolProvider != target.GCP.PoolProvider {
-			continue
-		}
-		note := fmt.Sprintf("WARNING: The identity in the DAG acts as the service account %[1]s, which this setup gives no access. Pass --service-account %[1]s.", own.GCP.ServiceAccount)
-		if own.GCP.ServiceAccount == "" {
-			note = "WARNING: The identity in the DAG acts as no service account, and this setup gives access to one alone. Omit --service-account."
-		}
-		if !slices.Contains(notes, note) {
-			notes = append(notes, note)
+// identityFlagLines returns a line for each of identities, the values of
+// choices, with the flags whose values are not the same in all.
+func identityFlagLines(choices []identitySetting, identities, all [][]string) string {
+	var lines strings.Builder
+	for _, values := range identities {
+		lines.WriteString("\n ")
+		for i, choice := range choices {
+			if slices.ContainsFunc(all, func(other []string) bool { return other[i] != all[0][i] }) {
+				lines.WriteString(" --" + identityFlagName(choice.key) + "=" + cmdutil.ShellQuote(values[i]))
+			}
 		}
 	}
-	return notes
+	return lines.String()
 }
 
 // trimVaultNamespace returns target with its Vault namespace in one spelling:
@@ -549,41 +576,6 @@ func trimVaultNamespace(target ir.IdentityTarget) ir.IdentityTarget {
 	return target
 }
 
-// choose returns the value of the setting for the setup: given, the value of its
-// flag, or else the one that the DAG's identities have. The note names the
-// identities whose tokens do not match given.
-func (c identityChoice) choose(given string, own []string) (value, note string, err error) {
-	const oneTrust = "but the role trusts one sub and one audience, so these identities need the same scope and audience, or a role each"
-
-	flag := identityFlagName(c.key)
-	own = slices.Compact(slices.Sorted(slices.Values(own)))
-	var others []string
-	for _, value := range own {
-		if value != given {
-			others = append(others, cmp.Or(value, "(none)"))
-		}
-	}
-	names := strings.Join(others, " and ")
-	switch {
-	case len(others) == 0:
-		return given, "", nil
-	case given == "" && len(others) == len(own):
-		if len(own) == 1 {
-			return own[0], "", nil
-		}
-		if c.oneTrust {
-			return "", "", fmt.Errorf("the DAG names this target with the %ss %s, %s", c.key, names, oneTrust)
-		}
-		return "", "", fmt.Errorf("the DAG names this target with the %ss %s: choose one with --%s, and set up each", c.key, names, flag)
-	case len(others) == len(own):
-		return given, fmt.Sprintf("WARNING: --%s is %s, but the identity in the DAG has the %s %s. The provider refuses its tokens until the two are the same.",
-			flag, given, c.key, names), nil
-	case c.oneTrust:
-		return given, fmt.Sprintf("WARNING: The DAG also names this target with the %s %s, %s.", c.key, names, oneTrust), nil
-	}
-	return given, fmt.Sprintf("The DAG also names this target with the %s %s, which needs a setup of its own.", c.key, names), nil
-}
-
 // identityTrustOf returns the settings of target that say what at the provider
 // holds the trust, such as the IAM role, without those of identityChoices.
 func identityTrustOf(target ir.IdentityTarget) []string {
@@ -592,7 +584,7 @@ func identityTrustOf(target ir.IdentityTarget) []string {
 	case ir.IdentityProviderAWS:
 		return append(trust, target.AWS.RoleARN)
 	case ir.IdentityProviderGCP:
-		return append(trust, target.GCP.PoolProvider, target.GCP.ServiceAccount)
+		return append(trust, target.GCP.PoolProvider)
 	case ir.IdentityProviderAzure:
 		return append(trust, strings.ToLower(target.Azure.TenantID), strings.ToLower(target.Azure.ClientID))
 	case ir.IdentityProviderVault:
@@ -713,8 +705,8 @@ func identitySetupKeys(ctx *Context, provider ir.IdentityProvider) ([]byte, erro
 }
 
 // identitySettingsNote names the settings without which the tokens of a DAG
-// that names target have another sub or audience.
-func identitySettingsNote(target ir.IdentityTarget) []string {
+// that names target have another sub or audience, or returns "".
+func identitySettingsNote(target ir.IdentityTarget) string {
 	defaults := target
 	defaults.Scope, defaults.Audience = "", ""
 	defaults = defaults.WithDefaults()
@@ -727,9 +719,9 @@ func identitySettingsNote(target ir.IdentityTarget) []string {
 		settings = append(settings, "audience: "+target.Audience)
 	}
 	if len(settings) == 0 {
-		return nil
+		return ""
 	}
-	return []string{fmt.Sprintf("The identity in the DAG must set %s, or its tokens do not match the setup.", strings.Join(settings, " and "))}
+	return fmt.Sprintf("The identity in the DAG must set %s, or its tokens do not match the setup.", strings.Join(settings, " and "))
 }
 
 // identityFormat returns the form that --format names, or "" for all that

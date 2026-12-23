@@ -938,15 +938,20 @@ flags of [`dagu connection add`](#connection-commands).
   another spelling or path can have another `sub`, and the command says so.
 - A file [behind a link](#files-behind-links) can have two subjects. The command
   then refuses the DAG for the scope `dag`.
-- With a provider's own flags, `--dag` also gives the defaults of `--scope` and
-  `--audience`: those of the DAG's identities for the same role, service
-  account, client ID, or Vault role. For Vault, it gives those of `--mount` and
-  `--vault-namespace` too. The command warns when a flag differs from them, and
-  refuses to choose when they differ from one another. An AWS or Vault role
-  holds one trust, so there the identities need the same scope and audience, or
-  a role each.
-- The command warns when the DAG's identity for the Google Cloud pool provider
-  acts as another service account than `--service-account` names.
+- With a provider's own flags, `--dag` also gives the settings whose flags are
+  omitted: `--scope`, `--audience`, and, for Vault, `--mount` and
+  `--vault-namespace`. They come from the DAG's identity for the same role, pool
+  provider, client ID, or Vault role that has the value of every flag given. An
+  empty `--vault-namespace` is the root namespace.
+  - When several identities match, the command refuses to choose, and lists the
+    flags of each. When one matches, the command warns of the others, which the
+    setup gives no access.
+  - When none matches, the command uses the flags and the general defaults, and
+    warns that no identity of the DAG matches.
+  - The Google Cloud service account never comes from the DAG. The warning names
+    the one that the DAG has.
+  - An AWS or Vault role holds one trust, so the identities that share one need
+    the same scope and audience, or a role each.
 - The setup is for the server whose data directory the command reads, so it
   runs where that server does. Each document starts with a comment that names
   the server ID and that directory, in which `_` replaces a character that a
