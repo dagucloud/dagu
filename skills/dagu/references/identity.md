@@ -99,12 +99,12 @@ Review the script and run it, then give the role the permissions that the DAG ne
 
 | Error | What to do |
 | --- | --- |
-| `the server is not connected to Dagu Cloud` | Connect the server: the web UI's License page, or `dagu license activate <key>`. An offline license does not connect it |
+| `this server cannot sign identity tokens: it is not connected to Dagu Cloud` | Connect the server: **Plan & features** in the web UI, or `dagu license activate <key>`. An offline license does not connect it |
 | The provider refuses the token | Compare `iss`, `sub`, and `aud` in the last lines of the step's log with the trust. Run `dagu identity setup` again for the DAG |
 | The provider refuses a new key | The provider may have cached the keys. Try again after some minutes, up to one hour |
 | `this server does not have the keys that Dagu Cloud has for it` | Restore the data directory that has the keys, or have an owner of the Dagu Cloud workspace allow the new key on the page that the message names |
 | `the clock of this server is wrong` | Set the clock. The server then sends its keys by itself |
 | `unknown field "identity"` | This Dagu is too old. Upgrade the server and every worker before a DAG names an identity |
-| No worker takes the run | Upgrade the workers: a run with `identity` goes only to a worker that can read the key |
+| `the DAG uses an identity, so the matching workers must support it: upgrade older ones` | Upgrade the workers: a run with `identity` goes only to a worker that knows the key. A run from a queue does not fail. It stays `queued` until such a worker is up |
 
 On a server that runs steps on its own host, whoever writes DAGs can read the signing key, so a condition on one DAG binds them only when every run goes to workers on other hosts.
