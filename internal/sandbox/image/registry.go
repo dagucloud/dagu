@@ -41,6 +41,10 @@ const (
 	maxErrorSize    = 4 << 10
 )
 
+// maxRedirects is how many redirects a request follows, as many as Go's
+// client follows by default.
+const maxRedirects = 10
+
 // dockerHub is the host of Docker Hub's registry, which references name
 // docker.io.
 const dockerHub = "registry-1.docker.io"
@@ -63,14 +67,17 @@ type remoteImage struct {
 // registry reads the repository of a reference from its registry.
 type registry struct {
 	client *http.Client
-	base   string // the scheme and the host of the registry
+	scheme string
+	host   string
 	repo   string
 	login  Login
 	// auth is the Authorization header that the registry asked for.
 	auth string
 }
 
-func newRegistry(named reference.Named, login Login) *registry {
+// newRegistry returns the registry of named, which it reaches through
+// transport.
+func newRegistry(named reference.Named, login Login, transport http.RoundTripper) *registry {
 	host := reference.Domain(named)
 	if host == "docker.io" {
 		host = dockerHub
@@ -80,11 +87,20 @@ func newRegistry(named reference.Named, login Login) *registry {
 		scheme, plainHost = "http", host
 	}
 	return &registry{
-		client: &http.Client{Transport: httpsOnly{next: http.DefaultTransport, plainHost: plainHost}},
-		base:   scheme + "://" + host,
+		client: &http.Client{
+			Transport:     httpsOnly{next: transport, plainHost: plainHost},
+			CheckRedirect: checkRedirect,
+		},
+		scheme: scheme,
+		host:   host,
 		repo:   reference.Path(named),
 		login:  login,
 	}
+}
+
+// endpoint returns the URL of a path on the registry.
+func (r *registry) endpoint(path string) string {
+	return r.scheme + "://" + r.host + path
 }
 
 // hostPlatform is the platform of the images that sandboxes run.
@@ -268,14 +284,16 @@ func (r *registry) blob(ctx context.Context, d ocispec.Descriptor, w io.Writer) 
 
 // get sends a GET for a path of the repository. When the registry asks for
 // authentication, get authenticates and sends the request once more, which
-// also renews a token that expired during a long pull.
+// also renews a token that expired during a long pull. A server that the
+// registry redirects to gets no answer to its challenge, as the login is
+// not for it.
 func (r *registry) get(ctx context.Context, path, accept string) (*http.Response, error) {
-	target := r.base + "/v2/" + r.repo + path
+	target := r.endpoint("/v2/" + r.repo + path)
 	resp, err := r.send(ctx, target, accept)
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode == http.StatusUnauthorized {
+	if resp.StatusCode == http.StatusUnauthorized && sameOrigin(resp.Request.URL, &url.URL{Scheme: r.scheme, Host: r.host}) {
 		challenge := resp.Header.Get("WWW-Authenticate")
 		discard(resp)
 		if err := r.authorize(ctx, challenge); err != nil {
@@ -303,7 +321,22 @@ func (r *registry) send(ctx context.Context, target, accept string) (*http.Respo
 	if r.auth != "" {
 		req.Header.Set("Authorization", r.auth)
 	}
-	return r.client.Do(req) //nolint:gosec // the registry is the one that the image reference names
+	return r.do(req)
+}
+
+// do sends req. Its error names the URL that failed by location, as a URL
+// that a registry redirects to can hold a credential in its query.
+func (r *registry) do(req *http.Request) (*http.Response, error) {
+	resp, err := r.client.Do(req) //nolint:gosec // the registry is the one that the image reference names
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		return resp, err
+	}
+	failed, parseErr := url.Parse(urlErr.URL)
+	if parseErr != nil {
+		return nil, fmt.Errorf("GET: %w", urlErr.Err)
+	}
+	return nil, fmt.Errorf("GET %s: %w", location(failed), urlErr.Err)
 }
 
 // authorize answers the challenge of a registry's WWW-Authenticate header.
@@ -347,7 +380,7 @@ func (r *registry) token(ctx context.Context, realm, service string) (string, er
 	if r.login != (Login{}) {
 		req.SetBasicAuth(r.login.Username, r.login.Password)
 	}
-	resp, err := r.client.Do(req)
+	resp, err := r.do(req)
 	if err != nil {
 		return "", err
 	}
@@ -429,8 +462,27 @@ func discard(resp *http.Response) {
 	_ = resp.Body.Close()
 }
 
+// checkRedirect follows a redirect, without the Authorization header when it
+// leads to another origin than the first request. Go's client keeps the
+// header for another port of the host and for a subdomain, which another
+// party can serve.
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxRedirects {
+		return fmt.Errorf("stopped after %d redirects", maxRedirects)
+	}
+	if !sameOrigin(req.URL, via[0].URL) {
+		req.Header.Del("Authorization")
+	}
+	return nil
+}
+
+// sameOrigin reports whether a and b have the same scheme, host, and port.
+func sameOrigin(a, b *url.URL) bool {
+	return a.Scheme == b.Scheme && strings.EqualFold(a.Host, b.Host)
+}
+
 // httpsOnly refuses requests that are not HTTPS, but for those to a registry
-// on the loopback interface, which may serve plain HTTP.
+// on the loopback interface, plainHost, which may serve plain HTTP.
 type httpsOnly struct {
 	next      http.RoundTripper
 	plainHost string
@@ -442,7 +494,7 @@ func (t httpsOnly) RoundTrip(req *http.Request) (*http.Response, error) {
 		if req.Body != nil {
 			_ = req.Body.Close()
 		}
-		return nil, fmt.Errorf("refusing %s: registries are reached over HTTPS", location(req.URL))
+		return nil, errors.New("registries are reached over HTTPS")
 	}
 	return t.next.RoundTrip(req)
 }

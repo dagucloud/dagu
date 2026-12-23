@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -61,6 +62,8 @@ type Store struct {
 	dir       string
 	maxSize   int64
 	blockSize int64
+	// transport reaches registries.
+	transport http.RoundTripper
 }
 
 // Image is an image in a store.
@@ -127,7 +130,7 @@ func Open(dir string, maxSize int64) (*Store, error) {
 			return nil, err
 		}
 	}
-	return &Store{dir: dir, maxSize: maxSize, blockSize: blockSize()}, nil
+	return &Store{dir: dir, maxSize: maxSize, blockSize: blockSize(), transport: http.DefaultTransport}, nil
 }
 
 // blockSize returns the block size of the images. gVisor reads an image
@@ -183,7 +186,7 @@ func (s *Store) find(named reference.Named) (Image, error) {
 }
 
 func (s *Store) pull(ctx context.Context, named reference.Named, opts PullOptions) (Image, error) {
-	reg := newRegistry(named, opts.Login)
+	reg := newRegistry(named, opts.Login, s.transport)
 	remote, err := reg.resolve(ctx, named)
 	if err != nil {
 		return Image{}, err

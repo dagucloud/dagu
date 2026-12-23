@@ -9,8 +9,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/opencontainers/go-digest"
@@ -87,8 +89,73 @@ func tokenGuard(login Login) func(*testRegistry) func(http.ResponseWriter, *http
 	}
 }
 
+// The login goes only to the registry and the token service that it names.
+// A server that the registry redirects to gets no credential, also on
+// another port of the registry's host, and its challenge is not answered.
+func TestLoginOrigin(t *testing.T) {
+	login := Login{Username: "user", Password: "secret"}
+	tests := []struct {
+		name string
+		// path is where on the other server the registry redirects a
+		// layer to.
+		path string
+		err  string
+	}{
+		{name: "redirect", path: "/blob"},
+		{name: "challenge", path: "/challenge", err: "401 Unauthorized"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reg := newTestRegistry(t)
+			desc := reg.push("private/app", "1", testImage{layers: []testLayer{layerOf(file("f", "f"))}})
+			layer := reg.layers(desc)[0].Digest
+			var mu sync.Mutex
+			var leaked []string
+			other := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if auth := r.Header.Get("Authorization"); auth != "" {
+					mu.Lock()
+					leaked = append(leaked, r.URL.Path+": "+auth)
+					mu.Unlock()
+				}
+				if r.URL.Path == "/blob" {
+					_, _ = w.Write(reg.blob(layer))
+					return
+				}
+				w.Header().Set("WWW-Authenticate", `Bearer realm="https://`+r.Host+`/token"`)
+				w.WriteHeader(http.StatusUnauthorized)
+			}))
+			t.Cleanup(other.Close)
+			reg.setIntercept(func(w http.ResponseWriter, r *http.Request) bool {
+				if user, pass, ok := r.BasicAuth(); !ok || (Login{user, pass}) != login {
+					w.Header().Set("WWW-Authenticate", `Basic realm="registry"`)
+					w.WriteHeader(http.StatusUnauthorized)
+					return true
+				}
+				if strings.HasSuffix(r.URL.Path, layer.String()) {
+					http.Redirect(w, r, other.URL+tt.path, http.StatusTemporaryRedirect)
+					return true
+				}
+				return false
+			})
+			s, _ := openStore(t, 1<<30)
+			s.transport = other.Client().Transport
+
+			_, err := s.Get(context.Background(), reg.ref("private/app:1"), PullOptions{Login: login})
+			if tt.err == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tt.err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			assert.Empty(t, leaked)
+		})
+	}
+}
+
 // A pull reaches a registry only over HTTPS, but for one on the loopback
-// interface, also when the registry sends it elsewhere.
+// interface, also when the registry sends it elsewhere. An error names a
+// URL without its user and query, which can hold a credential.
 func TestHTTPSOnly(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -106,7 +173,7 @@ func TestHTTPSOnly(t *testing.T) {
 				if !strings.Contains(r.URL.Path, "/blobs/") {
 					return false
 				}
-				http.Redirect(w, r, "http://cdn.example.com"+r.URL.Path, http.StatusTemporaryRedirect)
+				http.Redirect(w, r, "http://alice:hunter2@cdn.example.com"+r.URL.Path+"?X-Amz-Signature=SECRET", http.StatusTemporaryRedirect)
 				return true
 			}
 		}},
@@ -119,6 +186,9 @@ func TestHTTPSOnly(t *testing.T) {
 			s, _ := openStore(t, 1<<30)
 			_, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
 			require.ErrorContains(t, err, "registries are reached over HTTPS")
+			for _, secret := range []string{"alice", "hunter2", "SECRET"} {
+				assert.NotContains(t, err.Error(), secret)
+			}
 		})
 	}
 }
