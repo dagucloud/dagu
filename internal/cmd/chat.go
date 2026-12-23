@@ -139,8 +139,8 @@ func runChatSend(ctx *Context, args []string, deps chatDeps) error {
 		return err
 	}
 	out := ctx.Command.OutOrStdout()
-	if resumer.queued {
-		_, err := fmt.Fprintf(out, "Sent the message to step %s; DAG-run queued for resume.\n", target.Step)
+	if outcome := resumer.outcome(); outcome != "" {
+		_, err := fmt.Fprintf(out, "Sent the message to step %s; %s.\n", target.Step, outcome)
 		return err
 	}
 	conversation, err := service.Conversation(ctx, target)
@@ -181,12 +181,13 @@ func runChatEnd(ctx *Context, args []string, deps chatDeps) error {
 		_, err = fmt.Fprintln(out, chatState(target.Step, conversation))
 		return errors.Join(runErr, err)
 	}
-	outcome := "DAG-run remains waiting"
+	outcome := resumer.outcome()
 	switch {
-	case resumer.queued:
-		outcome = "DAG-run queued for resume"
+	case outcome != "":
 	case result.Resumed:
 		outcome = "DAG-run resumed"
+	default:
+		outcome = "DAG-run remains waiting"
 	}
 	_, err = fmt.Fprintf(out, "Ended the chat of step %s; %s.\n", target.Step, outcome)
 	return err

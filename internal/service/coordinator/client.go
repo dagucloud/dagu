@@ -1731,9 +1731,24 @@ func (cli *clientImpl) GetDAGRunStatus(ctx context.Context, dagName, dagRunID st
 	return cli.getDAGRunStatus(ctx, dispatch.NamespaceScope{}, nil, dagName, dagRunID, rootRef)
 }
 
+func (cli *clientImpl) GetRetryStatus(ctx context.Context, run WorkerAttempt, claimToken, dagName, dagRunID string, root ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
+	return cli.readDAGRunStatus(ctx, run.Namespace, &coordinatorv1.GetDAGRunStatusRequest{
+		DagName:          dagName,
+		DagRunId:         dagRunID,
+		Caller:           &coordinatorv1.CallerAttempt{WorkerId: run.WorkerID, AttemptKey: run.AttemptKey, AttemptId: run.AttemptID, ClaimToken: claimToken},
+		WithChatMessages: true,
+	}, &root)
+}
+
 // getDAGRunStatus retrieves the status of a DAG run of the runs scope
 // addresses, for the attempt caller names.
 func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.NamespaceScope, caller *coordinatorv1.CallerAttempt, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
+	return cli.readDAGRunStatus(ctx, scope, &coordinatorv1.GetDAGRunStatusRequest{DagName: dagName, DagRunId: dagRunID, Caller: caller}, rootRef)
+}
+
+// readDAGRunStatus sends req for a DAG run of the runs scope addresses, a sub
+// DAG run of rootRef when one is given.
+func (cli *clientImpl) readDAGRunStatus(ctx context.Context, scope dispatch.NamespaceScope, req *coordinatorv1.GetDAGRunStatusRequest, rootRef *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
 	members, err := cli.getCoordinatorMembers(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", dispatch.ErrCoordinatorUnavailable, err)
@@ -1742,12 +1757,7 @@ func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.Names
 		return nil, err
 	}
 
-	req := &coordinatorv1.GetDAGRunStatusRequest{
-		DagName:   dagName,
-		DagRunId:  dagRunID,
-		Namespace: convert.NamespaceScopeToProto(scope),
-		Caller:    caller,
-	}
+	req.Namespace = convert.NamespaceScopeToProto(scope)
 
 	// Include root reference for sub-DAG queries
 	if rootRef != nil {

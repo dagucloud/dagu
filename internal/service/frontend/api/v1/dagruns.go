@@ -41,6 +41,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/pathresume"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -4824,7 +4825,8 @@ func (a *API) resumeSubDAGRun(ctx context.Context, rootRef, mutationRef ir.DAGRu
 // that wait on subDAGRunID, so every ancestor takes the sub-run's outcome. leaf
 // selects whether the sub-run resumes from its checkpoint or reports its
 // persisted result. stepName names any step of the sub-run. It reports what
-// pathresume.Resumer.Resume does.
+// pathresume.Resumer.Resume does, and leaves a resume that no worker can take
+// yet to the scheduler.
 func (a *API) resumeSubDAGRunAncestors(
 	ctx context.Context,
 	rootRef ir.DAGRunRef,
@@ -4842,9 +4844,37 @@ func (a *API) resumeSubDAGRunAncestors(
 	if actor := triggerActorFromContext(ctx); actor != "" {
 		resumer.TriggerActor = &actor
 	}
-	return resumer.Resume(ctx, rootRef, subDAGRunID, stepName, leaf, func(ctx context.Context, plan *pathresume.Plan) error {
+	if a.workerHeartbeatStore != nil {
+		name := a.dagRunMgr.Namespace()
+		resumer.Workers = &queue.Workers{
+			Heartbeats: a.workerHeartbeatStore, StaleAfter: dispatch.DefaultStaleWorkerHeartbeatThreshold,
+			OtherNamespace: name != "" && name != namespace.DefaultName,
+		}
+	}
+	resumed, err := resumer.Resume(ctx, rootRef, subDAGRunID, stepName, leaf, func(ctx context.Context, plan *pathresume.Plan) error {
 		return a.resumeManagedAttempt(ctx, plan.RootDAG, plan.Status, rootRef.ID, plan, plan.Path, plan.Owner)
 	})
+	if errors.Is(err, queue.ErrNoWorker) {
+		if err := a.leaveToScheduler(ctx, err); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	return resumed, err
+}
+
+// leaveToScheduler leaves the resume of the action behind ctx, which failed
+// with err for a missing worker, to the scheduler. The action stays stored and
+// every run waits until a worker is up. A scheduler that cannot be looked up
+// may run.
+func (a *API) leaveToScheduler(ctx context.Context, err error) error {
+	if running, known := a.schedulerRunning(ctx); known && !running {
+		return queue.ErrNoScheduler
+	}
+	if handOverErr := takenAction(ctx).Watch.HandOver(ctx); handOverErr != nil {
+		return errors.Join(handOverErr, err)
+	}
+	return nil
 }
 
 // retryAdmission is an accepted checkpoint that a launched retry claims, and
@@ -4924,7 +4954,7 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 	if err != nil {
 		return fmt.Errorf("prepare DAG retry env: %w", err)
 	}
-	action, _ := ctx.Value(takenActionKey{}).(chatstep.TakenAction)
+	action := takenAction(ctx)
 	opts := launcher.RetryOptions{
 		DAGRunID: runID, Step: step, RetryPath: path,
 		TriggerActor: status.TriggerActor, QueueDispatch: admission != nil,
@@ -4967,6 +4997,12 @@ type takenActionKey struct{}
 
 func withTakenAction(ctx context.Context, action chatstep.TakenAction) context.Context {
 	return context.WithValue(ctx, takenActionKey{}, action)
+}
+
+// takenAction returns the stored action behind ctx, or a zero one.
+func takenAction(ctx context.Context) chatstep.TakenAction {
+	action, _ := ctx.Value(takenActionKey{}).(chatstep.TakenAction)
+	return action
 }
 
 // resumeWatches returns the store of resume watches, or nil for a library

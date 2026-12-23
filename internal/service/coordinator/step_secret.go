@@ -74,6 +74,9 @@ func stepFinalStatus(dag *ir.DAG, runStatus *ir.DAGRunStatus, stepName string) (
 	if runStatus.Name != "" && runStatus.Name != dag.Name {
 		return 0, false
 	}
+	if !reportedByWorker(runStatus) {
+		return 0, false
+	}
 	// The agent of an agent DAG can run an action, a step of dag.Steps, again
 	// while the attempt runs, and the request comes before the worker reports
 	// the new run, so the last status of an action is not final. A handler

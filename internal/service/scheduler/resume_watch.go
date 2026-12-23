@@ -15,6 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/humantask"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
@@ -50,6 +51,8 @@ type resumeWatcher struct {
 	processes  runProcesses
 	queueStore queuedomain.QueueStore
 	executor   *DAGExecutor
+	// workers tells which workers are up.
+	workers *queuedomain.Workers
 	// closed reports that the scheduler admits no more runs.
 	closed func() bool
 
@@ -81,6 +84,12 @@ func (s *Scheduler) startResumeWatcher(ctx context.Context) {
 		queueStore: s.queueStore,
 		executor:   s.queueProcessor.dagExecutor,
 		closed:     s.admissionClosed,
+	}
+	if store := s.queueProcessor.workerHeartbeatStore; store != nil {
+		w.workers = &queuedomain.Workers{
+			Heartbeats: store, StaleAfter: s.queueProcessor.workerStaleAfter,
+			OtherNamespace: s.queueProcessor.dispatchScope != (dispatch.NamespaceScope{}),
+		}
 	}
 	ticker := time.NewTicker(resumeWatchInterval)
 	defer ticker.Stop()
@@ -144,6 +153,10 @@ func (w *resumeWatcher) settleSafely(ctx context.Context, watch dagrun.ResumeWat
 		// count as a failure.
 		state.next = time.Now().Add(missingExecutableDelay)
 		logger.Error(ctx, "A resumed DAG run waits because the Dagu executable does not exist; restart the scheduler", tag.Error(err))
+	case isWorkerMissing(err), errors.Is(err, queuedomain.ErrNoWorker):
+		// Nor does a missing worker, which may be started on demand: the next
+		// pass looks again.
+		logger.Info(ctx, "A resumed DAG run waits for a worker", tag.Error(err))
 	default:
 		state.failures++
 		if state.failures < maxResumeFailures {
@@ -311,6 +324,7 @@ func (w *resumeWatcher) resumeAlongPath(ctx context.Context, watch dagrun.Resume
 		Settle: func(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) (*ir.DAGRunStatus, error) {
 			return queuedomain.Settle(ctx, w.processes, attempt, status, resumeSettleTimeout, resumeSettlePoll)
 		},
+		Workers: w.workers,
 	}
 	return resumer.Resume(ctx, watch.Root, status.DAGRunID, watch.Step, leaf, func(ctx context.Context, plan *pathresume.Plan) error {
 		return w.launch(ctx, plan.RootDAG, plan.Status, plan, manualResume{path: plan.Path, owner: plan.Owner})

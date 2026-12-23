@@ -1864,6 +1864,13 @@ func queuedDispatchCondition(err error) []queuedConditionDef {
 	return workerDispatchUnavailableConditionDefs
 }
 
+// isWorkerMissing reports the coordinator's refusal of a run that no worker
+// can take now.
+func isWorkerMissing(err error) bool {
+	return isNoNamespaceWorker(err) || isNoConnectionWorker(err) || isNoAgentRunWorker(err) || isNoChatWorker(err) ||
+		isNoMatchingWorker(err) || isNoAvailableWorker(err)
+}
+
 func isNoMatchingWorker(err error) bool {
 	st, ok := status.FromError(err)
 	if ok && st.Code() == codes.FailedPrecondition && strings.Contains(st.Message(), "no workers match the required selector") {
