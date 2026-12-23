@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"reflect"
 	"slices"
@@ -332,7 +333,9 @@ func (h *Handler) resolveCall(ctx context.Context, dag *ir.DAG, call ir.DAGCall)
 		return dag.NodeStepChild(call.NodeStep)
 	}
 	if local, ok := dag.LocalDAG(call.Name); ok {
-		local.LocalDAGs = dag.OtherLocalDAGs(call.Name)
+		// It can call the other DAGs of the file.
+		local.LocalDAGs = maps.Clone(dag.LocalDAGs)
+		delete(local.LocalDAGs, call.Name)
 		return local, nil
 	}
 	if dags := h.stores(ctx).DAGRepository; dags != nil && call.Name != "" {

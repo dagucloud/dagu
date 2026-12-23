@@ -507,14 +507,6 @@ func (d *DAG) LocalDAG(name string) (*DAG, bool) {
 	return local, true
 }
 
-// OtherLocalDAGs returns the DAGs defined in d's file but the one named name,
-// which a run of that one can call.
-func (d *DAG) OtherLocalDAGs(name string) map[string]*DAG {
-	others := maps.Clone(d.LocalDAGs)
-	delete(others, name)
-	return others
-}
-
 // ChildFile returns the file that child, a DAG that d calls, was written in.
 // A DAG defined in d's file runs from a temporary copy, so its file is d's.
 // A nil d calls only DAGs of other files.

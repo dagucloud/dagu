@@ -85,10 +85,11 @@ func NewSubDAGExecutor(ctx context.Context, childName string) (*SubDAGExecutor, 
 	// First, check if it's a local DAG in the parent
 	if dag, ok := rCtx.DAG.LocalDAG(childName); ok {
 		// Collect extra docs from other local DAGs
-		dag.LocalDAGs = rCtx.DAG.OtherLocalDAGs(childName)
 		var extraDocs [][]byte
-		for _, otherDAG := range dag.LocalDAGs {
-			extraDocs = append(extraDocs, otherDAG.YamlData)
+		for _, otherDAG := range rCtx.DAG.LocalDAGs {
+			if otherDAG.Name != childName {
+				extraDocs = append(extraDocs, otherDAG.YamlData)
+			}
 		}
 
 		// Create a temporary file for the local DAG
