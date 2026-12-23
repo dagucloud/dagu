@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -117,6 +118,59 @@ steps:
 	require.NoError(t, attempt.Write(t.Context(), ir.DAGRunStatus{Name: "child", DAGRunID: "run-3", AttemptID: attempt.ID(), Status: ir.Succeeded}))
 	require.NoError(t, attempt.Close(t.Context()))
 	reschedule("run-3", "run-4")
+}
+
+// A run that is made again from the current file of a DAG behind a link runs
+// the file that the link leads to now. The file that it led to before, which
+// others may edit since, never gets the subject of the DAG.
+func TestIdentityOfMovedLink(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
+		withIdentity(cfg)
+		cfg.DAGDiscovery.Symlinks = true
+	}))
+	outside := t.TempDir()
+	write := func(owner string) string {
+		path := filepath.Join(outside, owner, "job.yaml")
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte("name: linked\nsteps:\n  - {id: call, run: echo "+owner+", identity: {oidc: inventory}}\n"), 0o600))
+		return path
+	}
+	entry := filepath.Join(server.Config.Paths.DAGsDir, "linked.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(entry), 0o750))
+	if err := os.Symlink(write("alice"), entry); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	server.Client().Post("/api/v1/dags/linked/start", api.ExecuteDAGJSONRequestBody{DagRunId: new("started")}).
+		ExpectStatus(http.StatusOK).Send(t)
+	waitForStoredDAGRunStatus(t, server, "linked", "started", 20*time.Second, func(status *ir.DAGRunStatus) bool {
+		return status.Status == ir.Succeeded
+	})
+
+	signer := file.NewServerStores(server.Config).IdentitySigner(server.DAGRunRepository)
+	reschedule := func(runID string) (command, sub string) {
+		t.Helper()
+		server.Client().Post("/api/v1/dag-runs/linked/started/reschedule", api.RescheduleDAGRunJSONRequestBody{
+			DagRunId: &runID, UseCurrentDagFile: new(true),
+		}).ExpectStatus(http.StatusOK).Send(t)
+		attempt, dag := test.WaitForAttemptSnapshotWithDAG(t, server, "linked", runID)
+		token, err := signer.Source(identity.Run{DAG: dag, ID: runID, AttemptID: attempt.ID()}).
+			Token(t.Context(), identity.TokenRequest{Provider: "oidc", Step: "call"})
+		require.NoError(t, err)
+		_, sub, _ = strings.Cut(token.Subject, ":namespace:default:")
+		return dag.Steps[0].Commands[0].CmdWithArgs, sub
+	}
+
+	require.NoError(t, os.Remove(entry))
+	require.NoError(t, os.Symlink(write("ops"), entry))
+	command, sub := reschedule("moved")
+	assert.Equal(t, "echo ops", command)
+	assert.Equal(t, "dag:linked", sub)
+
+	require.NoError(t, os.Remove(entry))
+	command, sub = reschedule("removed")
+	assert.Equal(t, "echo alice", command)
+	assert.Equal(t, "inline:linked", sub)
 }
 
 // A DAG file behind links has the subject of its entry in the DAG directory,

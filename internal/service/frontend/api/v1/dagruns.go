@@ -6093,7 +6093,19 @@ func clampInt(value, minVal, maxVal int) int {
 	return max(minVal, min(value, maxVal))
 }
 
+// loadCurrentRescheduleDAG loads the current definition of the DAG of a run
+// that was loaded from sourceFile. entryFile is the path of that file in its
+// DAG directory when links lead from there to sourceFile. The current file is
+// then the one that they lead to now, if the DAG store still finds it.
 func (a *API) loadCurrentRescheduleDAG(ctx context.Context, sourceFile, entryFile, nameOverride string) (*ir.DAG, error) {
+	if entryFile != "" && a.config.WorkloadIdentityEnabled {
+		current, err := a.dagRepository.GetDetails(ctx, entryFile, persis.DAGLoadOptions{AllowBuildErrors: true})
+		if err == nil {
+			sourceFile = current.SourceFile
+		} else {
+			entryFile = ""
+		}
+	}
 	if sourceFile == "" || !fileExists(sourceFile) {
 		return nil, &Error{
 			HTTPStatus: http.StatusBadRequest,

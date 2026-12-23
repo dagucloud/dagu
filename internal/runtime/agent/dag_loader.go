@@ -15,6 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
 var _ runtime.DAGLoader = &fallbackDAGLoader{}
@@ -99,7 +100,7 @@ func (l *fallbackDAGLoader) nameBesideCaller(name string, dag *ir.DAG) {
 		return
 	}
 	entry := filepath.Join(filepath.Dir(l.caller.IdentityFile), rel)
-	if target, err := filepath.EvalSymlinks(entry); err == nil && target == dag.SourceFile {
+	if spec.EntryLeadsTo(entry, dag.SourceFile) {
 		dag.IdentityFile = entry
 	}
 }

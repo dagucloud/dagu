@@ -616,6 +616,11 @@ func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool, extraOpts 
 			return nil, "", fmt.Errorf("failed to get source file override: %w", err)
 		}
 		dag.SourceFile = sourceFile
+		// The loaded file is a copy of a text of the source file, which had
+		// the entry when it was read.
+		if dag.Location != sourceFile {
+			dag.IdentityFile = entryFile
+		}
 	}
 
 	return dag, params, nil

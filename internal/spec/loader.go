@@ -281,7 +281,8 @@ func WithSourceFile(sourceFile string) LoadOption {
 
 // WithEntryFile sets the path that the loaded file has in its DAG directory,
 // for a file that is loaded from where its symbolic links lead. It names the
-// DAG in its workload identities, and changes nothing else.
+// DAG in its workload identities while the links lead to the loaded file, and
+// changes nothing else.
 func WithEntryFile(entryFile string) LoadOption {
 	return func(o *buildOpts) {
 		o.EntryFile = entryFile
