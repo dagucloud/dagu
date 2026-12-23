@@ -695,8 +695,8 @@ export const baseFrench = {
   Download: 'Télécharger',
   'Download full log': 'Télécharger le journal complet',
   'Could not request download': 'Impossible de demander le téléchargement',
-  'Downstream steps keep their current status.':
-    'Les étapes en aval conservent leur statut actuel.',
+  'Downstream steps keep their current status. If any of them is aborted, the run does not succeed.':
+    'Les étapes en aval conservent leur statut actuel. Si l’une d’elles est interrompue, l’exécution ne réussit pas.',
   'Due now': 'Prévu maintenant',
   Duration: 'Durée',
   'Duration:': 'Durée\u00a0:',
