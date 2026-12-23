@@ -405,6 +405,15 @@ func TestDigests(t *testing.T) {
 			err: "unsupported digest algorithm",
 		},
 		{
+			name: "platform size",
+			tamper: func(reg *testRegistry, image ocispec.Descriptor) {
+				image.Size++
+				reg.pushIndex("app", "multi", image)
+			},
+			ref: func(ocispec.Descriptor) string { return "app:multi" },
+			err: "bytes, not",
+		},
+		{
 			name: "pinned manifest",
 			tamper: func(reg *testRegistry, image ocispec.Descriptor) {
 				reg.serveManifest("app", image.Digest, append(reg.manifestBody(image), ' '))
