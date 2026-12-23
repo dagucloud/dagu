@@ -548,8 +548,8 @@ func TestChildRetryInput(t *testing.T) {
 		{`"action":"retry","subDAGRunId":"leaf"`, executeFieldStepName},
 		{`"action":"retry","subDAGRunId":"invalid/child","stepName":"build"`, executeFieldSubDAGRunID},
 		{`"action":"retry","dryRun":true`, executeFieldStepName},
-		{`"action":"retry","attemptId":null`, executeFieldAttemptID},
-		{`"action":"retry","attemptId":""`, executeFieldAttemptID},
+		{`"action":"retry","attemptId":"a","failureId":null,"stepName":"build"`, executeFieldFailureID},
+		{`"action":"stop","failureId":"failed"`, executeFieldAction},
 		{`"action":"retry","failureId":"failed"`, executeFieldAttemptID},
 		{`"action":"retry","attemptId":"a","failureId":"f","stepName":"build","dryRun":true`, executeFieldDryRun},
 		{`"action":"retry","attemptId":"a","failureId":"f","stepName":"build","subDAGRunId":"child"`, executeFieldParentStep},
@@ -562,6 +562,16 @@ func TestChildRetryInput(t *testing.T) {
 		_, err := parseExecuteToolInput(json.RawMessage(`{"name":"example","dagRunId":"root",`+tt.args+`}`), false)
 		require.NotNil(t, err, tt.args)
 		require.Equal(t, tt.field, err.Field, tt.args)
+	}
+
+	// Null and empty fields are absent, whatever the action.
+	for _, args := range []string{
+		`"action":"retry","attemptId":null,"failureId":"","parentStep":null,"bypassPreconditions":null`,
+		`"action":"approve","stepName":"gate","attemptId":null`,
+		`"action":"stop","attemptId":""`,
+	} {
+		_, err := parseExecuteToolInput(json.RawMessage(`{"name":"example","dagRunId":"root",`+args+`}`), false)
+		require.Nil(t, err, args)
 	}
 }
 
