@@ -396,9 +396,17 @@ The subject holds the path at which the directory lists the DAG, whatever the
 links on it lead to. In a mounted Kubernetes ConfigMap, `etl.yaml` is `dag:etl`.
 
 - It is the same for a run that the command line, the API, a schedule, a parent
-  DAG, or a backfill starts, on the server's host or on a worker.
+  DAG, or a backfill starts, on the server's host or on a worker. The exception
+  is a child run that is sent to a worker, and whose DAG a parent in a
+  subdirectory names by a path from there, such as `./load`: the coordinator
+  does not find that file, so the run is `inline`, or
+  [refused](#dispatches-of-workers) when its parent runs on a worker too. Name
+  the DAG without a path there.
 - It stays when a link is pointed elsewhere, as an update of a ConfigMap or
   git-sync does, also for a retry and for a run that was still queued.
+- Only the text that a run recorded keeps it. A run that is rescheduled with the
+  current DAG file runs the file that the link leads to now. A file that the
+  link led to before is named by its own path when it is read again.
 - A link in the directory to a file outside of it names its DAG as a file
   there does. Two links to one file are two DAGs.
 - The DAG directory and the library may themselves be links.
