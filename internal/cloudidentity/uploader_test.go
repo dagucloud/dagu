@@ -659,9 +659,9 @@ func TestServerIDUnreadable(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		s := newServer(t)
-		readable := false
+		var readable atomic.Bool
 		s.identity.ID = func() (string, error) {
-			if !readable {
+			if !readable.Load() {
 				return "", errUnreadable
 			}
 			return serverID, nil
@@ -671,7 +671,7 @@ func TestServerIDUnreadable(t *testing.T) {
 		assert.Empty(t, s.cloud.got())
 		assert.Contains(t, s.log.String(), errUnreadable.Error())
 
-		readable = true
+		readable.Store(true)
 		time.Sleep(time.Minute)
 		synctest.Wait()
 		assert.Len(t, s.cloud.got(), 1)
