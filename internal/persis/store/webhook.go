@@ -30,8 +30,8 @@ const webhookMissRebuildInterval = time.Second
 // DAG-name lookups use an in-memory index (byDAGName) built from the
 // collection on startup, refreshed by every complete listing and every
 // create, and rebuilt when a lookup misses, at most once per
-// webhookMissRebuildInterval, since another process sharing the collection
-// may have written since; this process's writes keep it in sync under mu.
+// webhookMissRebuildInterval, since another store sharing the collection
+// may have written since; this store's writes keep it in sync under mu.
 //
 // One webhook per DAG holds across processes through claims: a record per
 // DAG name, created atomically, that names the webhook holding the name.
@@ -93,14 +93,23 @@ func (s *WebhookStore) loadIndexLocked(ctx context.Context) error {
 	return nil
 }
 
-// idOf returns the ID of dagName's webhook, rebuilding the index when it has
-// none, since another process sharing the collection may have created one.
+// idOf returns the ID of dagName's webhook. Another store sharing the
+// collection may have created it, or renamed the DAG of the one the index
+// has, so the index gives way to the name's claim, and is rebuilt when there
+// is neither.
 func (s *WebhookStore) idOf(ctx context.Context, dagName string) (string, bool, error) {
 	s.mu.RLock()
 	id, ok := s.byDAGName[dagName]
 	s.mu.RUnlock()
 	if ok {
-		return id, true, nil
+		if current, err := s.names(ctx, id, dagName); err != nil || current {
+			return id, current, err
+		}
+		s.reindex(dagName, "")
+	}
+	if claimed := s.claimedBy(ctx, dagName); claimed != "" {
+		s.reindex(dagName, claimed)
+		return claimed, true, nil
 	}
 	if err := s.rebuildAfterMiss(ctx); err != nil {
 		return "", false, fmt.Errorf("webhook store: rebuild index: %w", err)
@@ -109,6 +118,35 @@ func (s *WebhookStore) idOf(ctx context.Context, dagName string) (string, bool, 
 	defer s.mu.RUnlock()
 	id, ok = s.byDAGName[dagName]
 	return id, ok, nil
+}
+
+// claimedBy returns the ID of the webhook that claims dagName, or "". A claim
+// left over from a crash names a webhook that is gone or another DAG's.
+func (s *WebhookStore) claimedBy(ctx context.Context, dagName string) string {
+	rec, err := s.claims.Get(ctx, dagName)
+	if err != nil {
+		return ""
+	}
+	var held webhookClaim
+	if err := persis.Decode(rec, &held); err != nil {
+		return ""
+	}
+	if live, err := s.names(ctx, held.WebhookID, dagName); err != nil || !live {
+		return ""
+	}
+	return held.WebhookID
+}
+
+// reindex points the index's entry for dagName at webhook id, or removes it
+// when id is empty.
+func (s *WebhookStore) reindex(dagName, id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id == "" {
+		delete(s.byDAGName, dagName)
+		return
+	}
+	s.byDAGName[dagName] = id
 }
 
 // rebuildAfterMiss rebuilds the index unless a miss rebuilt it within
@@ -184,8 +222,9 @@ func (s *WebhookStore) Create(ctx context.Context, webhook *auth.Webhook) error 
 // the wait for a record lock left by a crashed process to be recovered.
 const webhookUndoTimeout = time.Minute
 
-// undoContext is for undoing half of a create or rename. It outlives ctx,
-// since a write the caller gave up on must still be undone.
+// undoContext is for undoing half of a create or rename, or for finishing a
+// rename that can no longer be undone. It outlives ctx, since the caller's
+// giving up must not leave the write halfway.
 func undoContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), webhookUndoTimeout)
 }

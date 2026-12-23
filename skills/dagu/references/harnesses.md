@@ -401,7 +401,6 @@ Container rules:
 ## Pattern 1: Checkout a Repository and Run a Harness
 
 ```yaml
-name: review-repository
 type: graph
 
 params:

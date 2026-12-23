@@ -448,7 +448,18 @@ func TestRunnerRunReturnsFailedChildError(t *testing.T) {
 		wantSteps      ir.StepProgress
 		wantFailedStep string
 		wantUnsettled  bool
+		wantIncomplete bool
 	}{
+		{
+			name:           "incomplete",
+			status:         ir.DAGRunStatus{Status: ir.Aborted, Incomplete: true, Error: "steps left"},
+			wantErr:        "steps left",
+			wantIncomplete: true,
+		},
+		{
+			name:   "stopped",
+			status: ir.DAGRunStatus{Status: ir.Aborted},
+		},
 		{
 			name: "last failed step",
 			status: ir.DAGRunStatus{Status: ir.Failed, Nodes: []*ir.Node{
@@ -507,6 +518,7 @@ func TestRunnerRunReturnsFailedChildError(t *testing.T) {
 			assert.Equal(t, &tt.wantSteps, result.Steps)
 			assert.Equal(t, tt.wantFailedStep, result.FailedStep)
 			assert.Equal(t, tt.wantUnsettled, result.Unsettled)
+			assert.Equal(t, tt.wantIncomplete, result.Incomplete)
 			assert.Equal(t, tt.status.StartedAt, result.StartedAt)
 			assert.Equal(t, tt.status.FinishedAt, result.FinishedAt)
 			if tt.wantErr == "" {

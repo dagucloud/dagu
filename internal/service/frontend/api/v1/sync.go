@@ -936,15 +936,28 @@ func toAPISyncCounts(counts gitsync.StatusCounts) api.SyncStatusCounts {
 
 func toAPISyncResult(result *gitsync.SyncResult) api.SyncResultResponse {
 	return api.SyncResultResponse{
-		Success:   result.Success,
-		Message:   ptrOf(result.Message),
-		Synced:    ptrOf(result.Synced),
-		Deleted:   ptrOf(result.Deleted),
-		Modified:  ptrOf(result.Modified),
-		Conflicts: ptrOf(result.Conflicts),
-		Errors:    toAPISyncErrors(result.Errors),
-		Timestamp: result.Timestamp,
+		Success:      result.Success,
+		Message:      ptrOf(result.Message),
+		Synced:       ptrOf(result.Synced),
+		Deleted:      ptrOf(result.Deleted),
+		Modified:     ptrOf(result.Modified),
+		Conflicts:    ptrOf(result.Conflicts),
+		Suspended:    ptrOf(result.Suspended),
+		LeftWebhooks: toAPISyncLeftWebhooks(result.LeftWebhooks),
+		Errors:       toAPISyncErrors(result.Errors),
+		Timestamp:    result.Timestamp,
 	}
+}
+
+func toAPISyncLeftWebhooks(webhooks []gitsync.LeftWebhook) *[]api.SyncLeftWebhook {
+	if len(webhooks) == 0 {
+		return nil
+	}
+	result := make([]api.SyncLeftWebhook, len(webhooks))
+	for i, webhook := range webhooks {
+		result[i] = api.SyncLeftWebhook{From: webhook.From, To: webhook.To}
+	}
+	return &result
 }
 
 func toAPISyncErrors(errors []gitsync.SyncError) *[]api.SyncError {

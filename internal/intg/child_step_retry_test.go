@@ -177,6 +177,73 @@ steps:
 	require.Equal(t, siblingAttempt, retriedSiblingAttempt, "sibling child DAG run was re-executed instead of reused")
 }
 
+// A step retry inside a child run can leave later steps of that run aborted. The
+// calling step is then aborted, unless its own timeout stopped the child run:
+// that is a failure, as for any child run.
+func TestChildStepRetryLeavesLaterSteps(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	for _, tc := range []struct {
+		name     string
+		work     string
+		want     ir.Status
+		wantCall ir.NodeStatus
+		wantErr  string
+	}{
+		{"Incomplete", "exit 0", ir.Aborted, ir.NodeAborted, "steps not completed: call"},
+		{"CallTimesOut", test.ForOS("sleep 30", "Start-Sleep 30"), ir.Failed, ir.NodeFailed, "step timed out"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parallelUnlessWindows(t)
+
+			th := test.Setup(t)
+			marker := test.ShellPath(filepath.Join(t.TempDir(), "retry-marker"))
+			work := test.ForOS(
+				fmt.Sprintf("if [ ! -f %s ]; then exit 1; fi\n%s", test.PosixQuote(marker), tc.work),
+				fmt.Sprintf("if (-not (Test-Path %s)) { exit 1 }\n%s", test.PowerShellQuote(marker), tc.work),
+			)
+			dag := th.DAG(t, fmt.Sprintf(`steps:
+  - name: call
+    action: dag.run
+    with:
+      dag: child_later_steps
+    timeout_sec: 5
+---
+name: child_later_steps
+type: graph
+steps:
+  - name: work
+    run: |
+%s
+    with:
+      shell: %s
+  - name: later
+    run: "exit 0"
+    depends: [work]
+`, indentCommandBlock(work, 6), test.ForOS("sh", "powershell")))
+
+			first := dag.Agent()
+			first.RunError(t)
+			firstStatus := first.Status(th.Context)
+			rootRef := ir.NewDAGRunRef(dag.Name, firstStatus.DAGRunID)
+			path, _, err := th.DAGRunRepository.ResolveRetryPath(th.Context, rootRef, firstStatus.Nodes[0].SubRuns[0].DAGRunID, "work")
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(marker, []byte("ready"), 0o600))
+
+			retry := dag.Agent(test.WithAgentOptions(agent.Options{
+				RetryTarget: &firstStatus,
+				StepRetry:   path.RootStep(),
+				RetryPath:   path,
+			}))
+			require.ErrorContains(t, retry.Run(th.Context), tc.wantErr)
+			status := retry.Status(th.Context)
+			require.Equal(t, tc.want.String(), status.Status.String())
+			require.Equal(t, tc.wantCall.String(), status.Nodes[0].Status.String())
+			require.Equal(t, tc.want == ir.Aborted, status.Incomplete)
+		})
+	}
+}
+
 // readChildRun returns the status and latest attempt ID of a child DAG run.
 func readChildRun(t *testing.T, th test.Helper, root ir.DAGRunRef, runID string) (ir.Status, string) {
 	t.Helper()

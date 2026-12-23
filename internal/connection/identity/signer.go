@@ -38,6 +38,10 @@ type Signer struct {
 	Connection func(ctx context.Context, key connection.Key) (*connection.Connection, error)
 	// ReadDAG returns the DAG that a root run recorded.
 	ReadDAG func(ctx context.Context, run ir.DAGRunRef) (*ir.DAG, error)
+	// UploadKeys, when set, sends the server's public keys to Dagu Cloud when
+	// the tokens will name the issuer there. It returns within a few seconds
+	// and logs a failure itself, since a run goes on without the upload.
+	UploadKeys func(ctx context.Context)
 }
 
 // Run is a run that a source mints tokens for.
@@ -62,7 +66,8 @@ type Admission interface {
 	// Admit makes attemptID the attempt that uses the tokens, and fails when
 	// the run cannot get a token of an identity that its DAG names. The
 	// error names the connection, the setting, or the limit. Admit mints no
-	// token and pins no issuer.
+	// token and pins no issuer. Once the run is admitted, it sends the
+	// server's public keys where the verifiers of its tokens fetch them.
 	Admit(ctx context.Context, attemptID string) error
 }
 
@@ -177,9 +182,13 @@ func (s *signerSource) Admit(ctx context.Context, attemptID string) error {
 	if err := errors.Join(errs...); err != nil {
 		return err
 	}
-	return CheckProviders(s.run.DAG, func(name string) (ir.IdentityProvider, error) {
+	err = CheckProviders(s.run.DAG, func(name string) (ir.IdentityProvider, error) {
 		return providers[name], nil
 	})
+	if err == nil && s.signer.UploadKeys != nil {
+		s.signer.UploadKeys(ctx)
+	}
+	return err
 }
 
 // prepare returns the minter and the records of the run, and fails when the

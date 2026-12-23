@@ -82,6 +82,8 @@ type DAGDefinitionStore interface {
 	// error that wraps ErrConflict. The check and the write are atomic for every
 	// process that shares the store.
 	UpdateIfMatch(ctx context.Context, id, expectedSHA256 string, source []byte) error
+	// Rename fails with ErrDAGAlreadyExists when another DAG has the new name,
+	// as NamesInUse finds it.
 	Rename(ctx context.Context, oldID, newID string) error
 	// WithFileLocks runs fn while holding the write lock of each DAG file at
 	// paths, which a file that does not exist yet has too. Every write of the
@@ -114,9 +116,38 @@ type DAGDefinitionStore interface {
 	MigrateSuspensionState(ctx context.Context) error
 	SetSuspended(ctx context.Context, id string, suspended bool) error
 	IsSuspended(ctx context.Context, id string) (bool, error)
+	// CarrySuspension suspends the DAG newID since the same time when the DAG
+	// oldID is suspended, and resumes none. Rename does so itself.
+	CarrySuspension(ctx context.Context, oldID, newID string) error
+	// CarryData is Carry of the store's DAGData. Rename moves the data itself.
+	CarryData(ctx context.Context, oldID, newID string, keep, webhook bool) (drop func(context.Context) (webhookLeft bool), err error)
+	// NamesInUse returns which of names a lookup finds a DAG by, or a DAG file
+	// has that does not load. The file at the path except does not count. It
+	// reads the DAG directory, once for all names.
+	NamesInUse(ctx context.Context, names []string, except string) (map[string]bool, error)
 	// SuspendedSince reports when the suspension of a DAG began, or false
 	// when the DAG is not suspended. Suspending a suspended DAG keeps it.
 	SuspendedSince(ctx context.Context, id string) (time.Time, bool, error)
+}
+
+// DAGData moves what is kept for a DAG under the name of its file, such as its
+// settings, notifications, and webhook, when the DAG is renamed. The
+// suspension is not part of it.
+type DAGData interface {
+	// Rename calls rename, which renames the DAG's file, and moves the data.
+	// When either fails, both stay under oldName. What a deleted DAG left
+	// under newName is removed, except its webhook: then nothing is renamed,
+	// and the error wraps auth.ErrWebhookAlreadyExists.
+	Rename(ctx context.Context, oldName, newName string, rename func() error) error
+	// Carry gives newName a copy of the data, for a caller that renames the
+	// file itself. It removes what a deleted DAG left under newName. With
+	// keep, newName keeps what it has of its own instead.
+	//
+	// Once the file has its new name, drop takes the data from oldName, with
+	// the pin and, when webhook is set, the webhook, neither of which Carry
+	// copies. It reports whether oldName still has a webhook, as when newName
+	// has one too.
+	Carry(ctx context.Context, oldName, newName string, keep, webhook bool) (drop func(context.Context) (webhookLeft bool), err error)
 }
 
 // DAGLoadOptions controls how a DAG specification is built.

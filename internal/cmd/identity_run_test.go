@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/cloudconn"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -221,4 +222,17 @@ func TestIdentityAdmission(t *testing.T) {
 			assert.Empty(t, pinned)
 		})
 	}
+}
+
+// A run can mint the server's first token, so it sends the key to Dagu Cloud,
+// and goes on when that fails.
+func TestIdentityRunSendsKeys(t *testing.T) {
+	t.Parallel()
+	h, stores, _ := newCloudIdentityHome(t)
+	h.write(t, "daily.yaml", identityStep)
+	_, _, err := h.runDagu(t, []*cobra.Command{Start()}, "start", "daily")
+	require.NoError(t, err)
+	uploader, err := stores.IdentityUploader(t.Context(), nil)
+	require.NoError(t, err)
+	assert.Equal(t, cloudconn.ErrNotConnected.Error(), uploader.Status(t.Context()).Error)
 }

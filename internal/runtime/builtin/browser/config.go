@@ -105,6 +105,10 @@ type browserOptions struct {
 	// Share names a browser the steps of a run that give the same name
 	// use one after another, each starting on the page the one before left.
 	Share string `json:"share,omitempty"`
+	// ShareScope is who shares it: the steps of the run (the default), or
+	// those of one lane of a foreach step, so that items running at the same
+	// time each have a browser and items running in turn share it.
+	ShareScope string `json:"share_scope,omitempty"`
 	// ClientCertificates are presented to the hosts they name, before
 	// those configured for the host.
 	ClientCertificates []cmnconfig.BrowserClientCertificate `json:"client_certificates,omitempty"`
@@ -487,6 +491,18 @@ func (c config) validate() error {
 	if share := c.Browser.Share; share != "" && !agentstep.FileNamePattern.MatchString(share) {
 		return fmt.Errorf("browser: share %q must match %s", share, agentstep.FileNamePattern)
 	}
+	switch c.Browser.ShareScope {
+	case "", shareScopeRun:
+	case ir.BrowserShareScopeLane:
+		if c.Browser.Share == "" {
+			return errors.New("browser: share_scope needs share, the name of the browser")
+		}
+		if c.Browser.Profile != "" {
+			return errors.New("browser: share_scope: lane opens several browsers, and a profile is open in one at a time; drop profile and sign in within the foreach body")
+		}
+	default:
+		return fmt.Errorf("browser: share_scope %q must be %s or %s", c.Browser.ShareScope, shareScopeRun, ir.BrowserShareScopeLane)
+	}
 	if _, err := writegate.ParseMode(c.Browser.WriteGate); err != nil {
 		return fmt.Errorf("browser: write_gate: %w", err)
 	}
@@ -782,6 +798,7 @@ var configSchema = &jsonschema.Schema{
 				"on_confirm":      {Type: "string", Enum: []any{onConfirmAccept, onConfirmDismiss, onConfirmFail}},
 				"profile":         agentstep.NonEmptyString(),
 				"share":           agentstep.NonEmptyString(),
+				"share_scope":     {Type: "string", Enum: []any{shareScopeRun, ir.BrowserShareScopeLane}},
 				"write_gate":      {Type: "string", Enum: []any{writegate.ModeOff, writegate.ModeRecord, writegate.ModeAsk, writegate.ModeRehearse}},
 				"client_certificates": {
 					Type: "array",

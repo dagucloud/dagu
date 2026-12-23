@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/connection/vaultauth"
 )
 
@@ -44,6 +45,10 @@ type Attempt struct {
 	// Dir is the attempt's own directory, an absolute path. Each provider uses
 	// different names in it, so the identities of a step can share it.
 	Dir string
+	// ConfigDir is the absolute path of a directory that a tool of the attempt
+	// may create to keep its login. The tool must be able to write there, also
+	// when Dir is read-only.
+	ConfigDir string
 	// TokenFile is the absolute path of the file with the identity's token.
 	TokenFile string
 }
@@ -208,15 +213,16 @@ type AzureTarget struct {
 
 // Azure returns the setup of an azure identity. The Azure client libraries
 // trade the token themselves. The Azure CLI needs its own login, which it keeps
-// in the attempt's directory.
+// in the attempt's config directory.
 func Azure(attempt Attempt, target AzureTarget) Setup {
 	setup := Setup{
 		Env: map[string]string{
 			"AZURE_FEDERATED_TOKEN_FILE": attempt.TokenFile,
 			"AZURE_CLIENT_ID":            target.ClientID,
 			"AZURE_TENANT_ID":            target.TenantID,
-			// The Azure CLI creates the directory.
-			"AZURE_CONFIG_DIR": filepath.Join(attempt.Dir, "azure"),
+			// The Azure CLI creates the directory, and fails to start when it
+			// cannot write there.
+			"AZURE_CONFIG_DIR": attempt.ConfigDir,
 		},
 		Unset: []string{
 			"AZURE_CLIENT_SECRET", "AZURE_CLIENT_CERTIFICATE_PATH",
@@ -264,5 +270,5 @@ func Vault(target vaultauth.Target, token string) Setup {
 // OIDC returns the setup of an oidc identity, whose token the step's own code
 // reads.
 func OIDC(attempt Attempt) Setup {
-	return Setup{Env: map[string]string{"DAG_RUN_IDENTITY_TOKEN_FILE": attempt.TokenFile}}
+	return Setup{Env: map[string]string{runenv.EnvKeyDAGRunIdentityTokenFile: attempt.TokenFile}}
 }

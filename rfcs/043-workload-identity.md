@@ -91,7 +91,8 @@ prints the cloud side, ready to apply.
   Dagu's API stays a non-goal, as in [RFC 036](036-service-accounts.md).
 - **Steps that run elsewhere.** `ssh` steps, `kubernetes.run`, remote
   nodes, and containers on a remote Docker host run their command where
-  Dagu writes no file. They refuse `identity`.
+  Dagu writes no file. They refuse `identity`. So do containers on a Windows
+  host, which cannot have the files at the same path.
 
 ## Guarantees
 
@@ -349,13 +350,15 @@ is checked at admission.
 
 All files are in a new directory for the step attempt, mode `0o700`, under
 the system temporary directory, never the log directory. A container gets
-it mounted read-only at the same path.
+it mounted read-only at the same path, except for `AZURE_CONFIG_DIR`, which
+is in the container's memory: the Azure CLI does not start when it cannot
+write there.
 
 | Provider | Variables | Removed |
 | --- | --- | --- |
 | `aws` | `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_ROLE_ARN`, `AWS_ROLE_SESSION_NAME`, `AWS_REGION` when set; `AWS_SHARED_CREDENTIALS_FILE` points to an empty file | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_PROFILE` |
 | `gcp` | `GOOGLE_APPLICATION_CREDENTIALS` and `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`, to an external account file; `GOOGLE_CLOUD_PROJECT` and `CLOUDSDK_CORE_PROJECT` from `project` | None |
-| `azure` | `AZURE_FEDERATED_TOKEN_FILE`, `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_AUTHORITY_HOST` when set, `AZURE_CONFIG_DIR` in the attempt's directory | `AZURE_CLIENT_SECRET`, `AZURE_CLIENT_CERTIFICATE_PATH`, `AZURE_USERNAME`, `AZURE_PASSWORD` |
+| `azure` | `AZURE_FEDERATED_TOKEN_FILE`, `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_AUTHORITY_HOST` when set, `AZURE_CONFIG_DIR`, a directory of the attempt | `AZURE_CLIENT_SECRET`, `AZURE_CLIENT_CERTIFICATE_PATH`, `AZURE_USERNAME`, `AZURE_PASSWORD` |
 | `vault` | `VAULT_ADDR`, `VAULT_TOKEN`, `VAULT_NAMESPACE` and `VAULT_CACERT` when set | None |
 | `oidc` | `DAG_RUN_IDENTITY_TOKEN_FILE` | None |
 
@@ -388,8 +391,12 @@ it mounted read-only at the same path.
   before the command. A retry mints a new one.
 - The file is replaced by an atomic rename when the token has less than
   five minutes left, so every 10 minutes. Readers never see a partial file.
+  An `azure` file is replaced with 11 minutes left, so every 4 minutes:
+  Azure's client libraries use a token for 10 minutes after they read it, so
+  the file must never hold one with less left.
 - Each token, and each Vault token, is added to the step's masker while the
-  step runs, as RFC 025 masks a refreshed access token.
+  step runs, as RFC 025 masks a refreshed access token. The masker drops it
+  after twice its lifetime, when no verifier accepts it.
 - When the attempt ends, by success, failure, timeout, or cancel, Dagu
   deletes the directory. A file that a crash leaves holds a token that
   expires within 15 minutes.
@@ -667,7 +674,7 @@ steps:
 - **Per secret.** One signature and one trade with the provider, which the
   ambient credentials would also make.
 - **While a step runs.** One signature and one file write every 10
-  minutes. It stops when the attempt ends.
+  minutes, or every 4 for `azure`. It stops when the attempt ends.
 - **At the expected load.** At one identity run per second, about one
   signature per second on the signing process.
 - **Bytes.** A token is about 800 bytes. Node status grows by about 200
@@ -769,7 +776,7 @@ connections.
    records. A request for a step that neither names nor inherits the
    identity, or for a finished attempt, fails with `PermissionDenied`.
 6. A step that runs for 40 minutes keeps working. Its file is replaced
-   about every 10 minutes.
+   about every 10 minutes, or every 4 for `azure`.
 7. After the step ends, by success, failure, or cancel, its directory is
    gone.
 8. No token appears in run status, outputs, events, audit entries, or API

@@ -46,14 +46,13 @@ handler_on:
 func TestDeprecatedSyntaxWarningsStringStepShorthand(t *testing.T) {
 	t.Parallel()
 
-	warnings := DeprecatedSyntaxWarnings([]byte(`
-steps:
-  - echo shorthand
-`))
-
-	require.Equal(t, []string{
+	const data = "steps:\n  - echo shorthand\n"
+	want := []string{
 		"Step \"1\": the string shorthand is deprecated. Use run.",
-	}, warnings)
+	}
+
+	require.Equal(t, want, DeprecatedSyntaxWarnings([]byte(data)))
+	require.Equal(t, want, DeprecatedSyntaxWarnings([]byte("\xef\xbb\xbf"+data)), "byte order mark")
 }
 
 // The list form of tools is deprecated: the warning says so for a with block

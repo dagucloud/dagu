@@ -204,6 +204,10 @@ const (
 // An extract schema may not list a property of that name.
 const BrowserOutputDownloads = "downloads"
 
+// BrowserShareScopeLane is the browser.share_scope under which every lane of
+// a foreach step keeps a shared browser of its own.
+const BrowserShareScopeLane = "lane"
+
 // StepOutputEntry defines one structured object-form output entry.
 type StepOutputEntry struct {
 	// HasValue distinguishes literal/null values from source-based outputs.

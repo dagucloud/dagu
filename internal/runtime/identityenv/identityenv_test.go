@@ -232,13 +232,13 @@ func TestGCPWithSDK(t *testing.T) {
 func TestAzure(t *testing.T) {
 	t.Parallel()
 
-	attempt := identityenv.Attempt{Dir: "/attempt", TokenFile: "/attempt/token"}
+	attempt := identityenv.Attempt{Dir: "/attempt", ConfigDir: "/config", TokenFile: "/attempt/token"}
 	want := identityenv.Setup{
 		Env: map[string]string{
 			"AZURE_FEDERATED_TOKEN_FILE": "/attempt/token",
 			"AZURE_CLIENT_ID":            "client",
 			"AZURE_TENANT_ID":            "tenant",
-			"AZURE_CONFIG_DIR":           filepath.Join("/attempt", "azure"),
+			"AZURE_CONFIG_DIR":           "/config",
 		},
 		Unset: []string{
 			"AZURE_CLIENT_SECRET", "AZURE_CLIENT_CERTIFICATE_PATH", "AZURE_USERNAME", "AZURE_PASSWORD",
