@@ -59,6 +59,11 @@ type Key struct {
 	Signer crypto.Signer
 }
 
+// publishedUntil returns when a retired key leaves the published keys.
+func (k Key) publishedUntil() time.Time {
+	return k.RetiredAt.Add(retiredKeyLifetime)
+}
+
 // NewKey returns the key that signer signs with, without a state. It fails
 // when that is not a 2048-bit RSA key.
 func NewKey(signer crypto.Signer) (Key, error) {
@@ -86,8 +91,20 @@ func NewKeySet(now time.Time) (KeySet, error) {
 // that retired 20 minutes ago or earlier.
 func (s KeySet) Published(now time.Time) KeySet {
 	return slices.DeleteFunc(slices.Clone(s), func(k Key) bool {
-		return k.State == KeyRetired && !now.Before(k.RetiredAt.Add(retiredKeyLifetime))
+		return k.State == KeyRetired && !now.Before(k.publishedUntil())
 	})
+}
+
+// NextExpiry returns when the next retired key leaves the keys published at
+// now. It is zero when no key will, unless the set is rotated.
+func (s KeySet) NextExpiry(now time.Time) time.Time {
+	var next time.Time
+	for _, key := range s.Published(now) {
+		if key.State == KeyRetired && (next.IsZero() || key.publishedUntil().Before(next)) {
+			next = key.publishedUntil()
+		}
+	}
+	return next
 }
 
 // AddNext returns the published keys and a new next key. It fails with

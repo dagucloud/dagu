@@ -256,7 +256,12 @@ The issuer is in every trust policy, so Dagu picks it once and pins it.
 2. The admin uploads the new JWKS or PEM file to each verifier that holds
    uploaded keys.
 3. `dagu identity rotate --activate` makes the `next` key `current`. The
-   old key becomes `retired`.
+   old key becomes `retired`. This is refused until the `next` key was
+   published for one hour, since verifiers cache the keys. While Dagu Cloud is
+   the issuer, the hour starts when it accepts the key: AWS and Azure would
+   refuse every token signed before. Until then, the old key goes on signing.
+   A later failed upload does not matter, since Dagu Cloud goes on serving the
+   keys that it accepted.
 4. A retired key leaves the published set 20 minutes after it retired, the
    longest token lifetime plus five minutes of skew. Reading the set
    applies this, so no timer runs; the next write deletes its private key.

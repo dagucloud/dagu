@@ -26,6 +26,9 @@ type IdentityConfig struct {
 	// signs none.
 	PublicURL string
 	CloudURL  string
+	// LicenseKey is license.key. Every service has it for the same reason: a
+	// server whose key is not activated yet cannot choose its issuer.
+	LicenseKey string
 }
 
 // validateIdentity validates the workload identity configuration. Its errors
