@@ -412,6 +412,7 @@ func TestTestIdentityConnection(t *testing.T) {
 		assert.Equal(t, "aws", details["provider"])
 		assert.Equal(t, "sts.us-east-1.amazonaws.com", details["host"])
 		assert.Equal(t, subject+":test:target", details["subject"])
+		assert.Equal(t, "sts.amazonaws.com", details["audience"])
 		assert.NotContains(t, mustJSON(t, details), sts.token)
 	}
 	assert.Equal(t, true, entries[0]["ok"])
