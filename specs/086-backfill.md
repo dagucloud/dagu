@@ -241,6 +241,11 @@ dagu backfill start <DAG> (--from <time> [--to <time>] [--by <dates entry>] | --
     before that one.
   A DAG's own periods follow it when Dagu renames it and are removed when Dagu
   deletes it.
+- A renamed DAG stays suspended, since the same time, or active. That holds
+  for a rename through the API and for a git sync move. It also holds for a
+  git sync pull in which one DAG file is gone and a new one has the content
+  it was last synced with. The old name keeps its suspend flag, which holds
+  back the runs queued or retried under it.
 - A DAG's latest run is its newest run that is not a backfill run, wherever
   the latest run is shown or checked: the DAG list, the DAG's details,
   `dagu status`, and the scheduler. A DAG whose only runs are backfill runs

@@ -285,6 +285,9 @@ type serviceImpl struct {
 	// dagFileLocks orders the service's writes of DAG files with the DAG
 	// store's, or is nil.
 	dagFileLocks DAGFileLocks
+
+	// carryDAGSuspension keeps the suspension of a renamed DAG, or is nil.
+	carryDAGSuspension DAGSuspensionCarrier
 }
 
 // DAGFileLocks runs fn while holding the DAG store's write lock of each DAG
@@ -298,6 +301,43 @@ func WithDAGFileLocks(locks DAGFileLocks) ServiceOption {
 	return func(s *serviceImpl) {
 		s.dagFileLocks = locks
 	}
+}
+
+// DAGSuspensionCarrier gives the DAG called newName, whose file does not
+// exist yet, the suspension of the DAG called oldName.
+type DAGSuspensionCarrier func(ctx context.Context, oldName, newName string) error
+
+// WithDAGSuspension makes a DAG that the service renames, or that a pull finds
+// renamed on the remote, stay suspended under its new name.
+func WithDAGSuspension(carry DAGSuspensionCarrier) ServiceOption {
+	return func(s *serviceImpl) {
+		s.carryDAGSuspension = carry
+	}
+}
+
+// carrySuspension keeps the suspension of an item renamed from oldID to newID
+// before its file appears under newID. Only a DAG has one.
+func (s *serviceImpl) carrySuspension(ctx context.Context, kind SyncItemKind, oldID, newID string) error {
+	if kind != SyncItemKindDAG || s.carryDAGSuspension == nil {
+		return nil
+	}
+	if err := s.carryDAGSuspension(ctx, path.Base(oldID), path.Base(newID)); err != nil {
+		return fmt.Errorf("failed to carry the suspension of %q to %q: %w", oldID, newID, err)
+	}
+	return nil
+}
+
+// removedDAGs returns the ID of each synced DAG that the repository no longer
+// has, by the hash of its content. A new DAG with that content is that DAG
+// renamed.
+func removedDAGs(state *State, repoFileSet map[string]struct{}) map[string]string {
+	removed := make(map[string]string)
+	for id, item := range state.Items {
+		if _, exists := repoFileSet[id]; !exists && item.Kind == SyncItemKindDAG && item.LastSyncedHash != "" {
+			removed[item.LastSyncedHash] = id
+		}
+	}
+	return removed
 }
 
 // locksDAGFiles reports whether the files of items of kind have write locks
@@ -602,6 +642,7 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 	if err := s.forgetMovedWikiEdits(state, items, repoFileSet); err != nil {
 		return localSyncResult{}, err
 	}
+	removed := removedDAGs(state, repoFileSet)
 	deleted, deleteConflicts, err := s.syncRemoteDeletes(ctx, state, repoFileSet, tracked, pullResult.CurrentCommit)
 	if err != nil {
 		return localSyncResult{}, err
@@ -736,6 +777,11 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 					}
 				}
 
+				if oldID, renamed := removed[repoHash]; renamed {
+					if err := s.carrySuspension(ctx, item.kind, oldID, item.id); err != nil {
+						return false, err
+					}
+				}
 				if err := s.copyRepoItemFile(item.id, item.kind, repoFilePath, localPath, remoteExecutable); err != nil {
 					return false, fmt.Errorf("failed to write synced item %q: %w", item.id, err)
 				}
@@ -2710,6 +2756,9 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 	}
 	if oldFileExists {
 		err := s.withDAGLocks(ctx, oldState.Kind, func() error {
+			if err := s.carrySuspension(ctx, oldState.Kind, oldID, newID); err != nil {
+				return err
+			}
 			return s.renameItemFile(oldID, newID, oldState.Kind, oldLocalPath, newLocalPath)
 		}, oldID, newID)
 		if err != nil {

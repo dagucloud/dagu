@@ -1232,6 +1232,7 @@ func initSyncService(ctx context.Context, cfg *config.Config, syncCfg *gitsync.C
 	opts := []gitsync.ServiceOption{
 		gitsync.WithA2ADir(cfg.Paths.A2ADir),
 		gitsync.WithDAGFileLocks(dags.WithFileLocks),
+		gitsync.WithDAGSuspension(dags.CarrySuspension),
 	}
 	if inventories != nil {
 		opts = append(opts, gitsync.WithInventories(inventories))
