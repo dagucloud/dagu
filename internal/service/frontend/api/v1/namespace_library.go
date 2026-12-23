@@ -209,6 +209,16 @@ func (a *API) inLibraryDir(path string) bool {
 	return owner != "" && owner == paths.AltDAGsDir
 }
 
+// isLibraryDAG reports whether the stored DAG called name is a library DAG
+// while namespaces are on.
+func (a *API) isLibraryDAG(ctx context.Context, name string) bool {
+	if !a.NamespacesEnabled() {
+		return false
+	}
+	path, err := a.dagRepository.Locate(ctx, name)
+	return err == nil && path != "" && a.inLibraryDir(path)
+}
+
 // requireLibraryWrite requires an admin to change, rename, or delete dag,
 // called name, when its file is in the library while namespaces are on, and
 // the external policy to allow the change when the external authorization

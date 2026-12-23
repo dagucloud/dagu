@@ -116,7 +116,8 @@ Implemented so far:
   CLI's own sign-in, of a custom harness, or of a provider that is a
   reference, fail admission with `connection_required` at the start of a
   run, in steps, foreach bodies, handlers, and local DAGs. The editor
-  warns on each, and `dagu validate` rejects each. A run uses the
+  warns on each, and `dagu validate` and the MCP tool `dagu_change`
+  ([Spec 022](022-mcp-change-tool.md)) reject each. A run uses the
   configuration of the process that runs it, a worker's on a worker.
   Under the policy of the process that runs the step, step 2 of the CLI
   order of [Keys](#keys) applies: an attempt of a CLI with an adapter that
