@@ -238,8 +238,7 @@ func validateSandboxNetwork(entry string) error {
 	if strings.Contains(entry, "$") {
 		return errors.New("must be literal; network takes no reference")
 	}
-	_, err := sandbox.ParseDestination(entry)
-	return err
+	return sandbox.CheckDestination(entry)
 }
 
 // sandboxCPUs reads cpus: a whole number of at least 1 that fits an int on

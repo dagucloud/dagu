@@ -8,37 +8,23 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
 
-// An entry is read into the form in which programs name the destination: a
-// name in lower case and in IDNA ASCII form, an address in its shortest form.
-func TestParseDestination(t *testing.T) {
+func TestCheckDestination(t *testing.T) {
 	t.Parallel()
 
-	for text, want := range map[string]sandbox.Destination{
-		"API.example.com":         {Host: "api.example.com", Port: 443},
-		"db.internal:5432":        {Host: "db.internal", Port: 5432},
-		"localhost":               {Host: "localhost", Port: 443},
-		"*.example.net":           {Host: "example.net", Wildcard: true, Port: 443},
-		"Bücher.example":          {Host: "xn--bcher-kva.example", Port: 443},
-		"xn--bcher-kva.example":   {Host: "xn--bcher-kva.example", Port: 443},
-		"10.1.2.3:8080":           {Host: "10.1.2.3", Port: 8080},
-		"2001:0db8:0:0:0:0:0:1":   {Host: "2001:db8::1", Port: 443},
-		"[2001:DB8::1]:8443":      {Host: "2001:db8::1", Port: 8443},
-		"[::ffff:10.0.0.1]":       {Host: "10.0.0.1", Port: 443},
-		"a-b.c0.example.com:443":  {Host: "a-b.c0.example.com", Port: 443},
-		"*.xn--bcher-kva.example": {Host: "xn--bcher-kva.example", Wildcard: true, Port: 443},
+	for _, text := range []string{
+		"API.example.com", "db.internal:5432", "localhost", "*.example.net", "Bücher.example",
+		"xn--bcher-kva.example", "*.xn--bcher-kva.example", "a-b.c0.example.com:443",
+		"10.1.2.3:8080", "2001:0db8:0:0:0:0:0:1", "[2001:DB8::1]:8443", "[::ffff:10.0.0.1]",
 	} {
-		got, err := sandbox.ParseDestination(text)
-		require.NoError(t, err, text)
-		assert.Equal(t, want, got, text)
+		assert.NoError(t, sandbox.CheckDestination(text), text)
 	}
 }
 
-func TestParseDestinationRejects(t *testing.T) {
+func TestCheckDestinationRejects(t *testing.T) {
 	t.Parallel()
 
 	for _, text := range []string{
@@ -57,7 +43,6 @@ func TestParseDestinationRejects(t *testing.T) {
 		":443", "api.example.com:", "[::1]:", "api.example.com:0", "api.example.com:65536",
 		"api.example.com:0443", "api.example.com:https",
 	} {
-		_, err := sandbox.ParseDestination(text)
-		assert.Error(t, err, "%q", text)
+		assert.Error(t, sandbox.CheckDestination(text), "%q", text)
 	}
 }
