@@ -62,7 +62,12 @@ type workspaceInstall struct {
 
 func newWorkspaceInstall(t *testing.T) *workspaceInstall {
 	t.Helper()
-	in := &workspaceInstall{root: t.TempDir()}
+	return newWorkspaceInstallAt(t, t.TempDir())
+}
+
+func newWorkspaceInstallAt(t *testing.T, root string) *workspaceInstall {
+	t.Helper()
+	in := &workspaceInstall{root: root}
 	in.cfg = v2Install(in.root)
 	ctx := context.Background()
 
@@ -182,6 +187,16 @@ func TestRunMakesWorkspacesNamespaces(t *testing.T) {
 
 	in.requireMigrated(t)
 	assert.FileExists(t, filepath.Join(in.cfg.Paths.DAGsDir, "invoices.yaml"), "migration moves no DAG file")
+}
+
+// An install under a path with glob metacharacters moves all its state.
+func TestRunMakesWorkspacesNamespacesUnderGlobCharacters(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstallAt(t, filepath.Join(t.TempDir(), "data[1]"))
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+
+	in.requireMigrated(t)
 }
 
 // A data directory that an earlier release migrated, moving every DAG's

@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -848,8 +849,7 @@ func aquaProxyReady(rootDir string, rt *aquaruntime.Runtime) bool {
 	if !rt.IsWindows() {
 		return fileExists(filepath.Join(rootDir, "aqua-proxy"))
 	}
-	matches, err := filepath.Glob(filepath.Join(
-		rootDir,
+	matches, err := fileutil.GlobIn(rootDir, path.Join(
 		"internal",
 		"pkgs",
 		"github_release",
