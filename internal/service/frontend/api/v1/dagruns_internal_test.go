@@ -335,8 +335,9 @@ func TestSetManualStepStatusOfIncompleteRun(t *testing.T) {
 
 	const other = "failed to upload artifacts: denied"
 	status := &ir.DAGRunStatus{
-		Status: ir.Aborted,
-		Error:  ir.IncompleteRunError([]string{"c", "d"}) + "; " + other,
+		Status:     ir.Aborted,
+		Incomplete: true,
+		Error:      ir.IncompleteRunError([]string{"c", "d"}) + "; " + other,
 		Nodes: []*ir.Node{
 			{Step: ir.Step{Name: "a", ContinueOn: ir.ContinueOn{Failure: true}}, Status: ir.NodeFailed},
 			{Step: ir.Step{Name: "b"}, Status: ir.NodeSucceeded},
@@ -351,6 +352,7 @@ func TestSetManualStepStatusOfIncompleteRun(t *testing.T) {
 	setManualStepStatus(status, 3, ir.NodeSucceeded)
 	assert.Equal(t, ir.PartiallySucceeded, status.Status)
 	assert.Equal(t, other, status.Error)
+	assert.False(t, status.Incomplete)
 }
 
 // The agent of an agent DAG decides whether the work is done, so an action left

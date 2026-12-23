@@ -5348,7 +5348,7 @@ func TestRunnerStepRetryKeepsAborted(t *testing.T) {
 			steps:   chain,
 			states:  map[string]runtime.NodeState{"a": succeeded, "b": failed, "c": aborted, "d": aborted},
 			want:    ir.Aborted,
-			wantErr: "steps not completed: c, d; retry the run to run them, or retry a step with --downstream",
+			wantErr: "steps not completed: c, d; to run them, retry the run, or retry a step together with its downstream steps (--downstream)",
 		},
 		{
 			name:       "Downstream",
@@ -5438,6 +5438,28 @@ func TestRunnerStepRetryKeepsAborted(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A run that its own timeout cut off beside a failure that continue_on covers
+// keeps the timeout as its error: it is not a run that a retry left incomplete.
+func TestRunnerTimeoutIsNotIncomplete(t *testing.T) {
+	t.Parallel()
+
+	r := setupRunner(t, withTimeout(500*time.Millisecond), withOnSuccess(successStep("onSuccess")), withOnAbort(successStep("onAbort")))
+	plan := r.newPlan(t,
+		successStep("ok"),
+		newStep("covered", withExecutorType(failExecutorType), withContinueOn(ir.ContinueOn{Failure: true})),
+		newStep("slow", withDepends("ok", "covered"), withExecutorType(registerFailAfterContextExecutor(t, 0))),
+	)
+	dag := &ir.DAG{Name: "test_dag", WorkingDir: t.TempDir(), Steps: plan.steps}
+	ctx := runtime.NewContext(r.Context, dag, r.cfg.DAGRunID, filepath.Join(r.cfg.LogDir, "test_dag.log"))
+
+	err := r.runner.Run(ctx, plan.Plan, nil)
+	require.NotContains(t, err.Error(), "incomplete")
+	require.NoError(t, r.runner.IncompleteError(ctx, plan.Plan))
+	require.Equal(t, ir.Aborted.String(), r.runner.Status(ctx, plan.Plan).String())
+	assert.Equal(t, ir.NodeSucceeded, r.runner.HandlerNode(ir.HandlerOnAbort).State().Status)
+	assert.Equal(t, ir.NodeNotStarted, r.runner.HandlerNode(ir.HandlerOnSuccess).State().Status)
 }
 
 // A repeating step that recovers clears its own failure, not that of a step

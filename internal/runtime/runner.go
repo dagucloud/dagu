@@ -100,6 +100,7 @@ type Runner struct {
 
 	canceled      int32
 	failed        int32
+	timedOut      bool // the DAG timeout ended the run
 	mu            sync.RWMutex
 	lastError     error
 	preconditions []ir.ConditionResult
@@ -362,6 +363,9 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	handlerCtx := ctx
 	if r.timeout > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) && parentCtx.Err() == nil {
 		handlerCtx = parentCtx
+		r.mu.Lock()
+		r.timedOut = true
+		r.mu.Unlock()
 	}
 
 	var eventHandlers []ir.HandlerType
@@ -1766,11 +1770,14 @@ func (r *Runner) Status(ctx context.Context, p *Plan) ir.Status {
 	return ir.Succeeded
 }
 
-// IncompleteError returns the error of a run that ends aborted although nobody
-// stopped it, because a retry left aborted steps as they were. It returns nil
-// for any other run.
+// IncompleteError returns the error of a run that ends aborted although neither
+// a person nor a timeout stopped it, because a retry left aborted steps as they
+// were. It returns nil for any other run.
 func (r *Runner) IncompleteError(ctx context.Context, p *Plan) error {
-	if r.isCanceled() || r.Status(ctx, p) != ir.Aborted {
+	r.mu.RLock()
+	timedOut := r.timedOut
+	r.mu.RUnlock()
+	if timedOut || r.isCanceled() || r.Status(ctx, p) != ir.Aborted {
 		return nil
 	}
 	if text := ir.IncompleteRunError(p.StepNames(ir.NodeAborted)); text != "" {
@@ -2176,6 +2183,7 @@ func (r *Runner) resetRunState(plan *Plan) {
 		r.forcedStop = false
 	}
 	r.failed = 0
+	r.timedOut = false
 	r.lastError = nil
 	r.preconditions = nil
 }

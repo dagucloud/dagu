@@ -3256,20 +3256,23 @@ var nodeStatusMapping = map[api.NodeStatus]ir.NodeStatus{
 
 // setManualStepStatus sets the status a person gave a step, and the status and
 // the error of the run that follow from it. The error of an incomplete run names
-// the steps left aborted, so it changes with them; other errors stay.
+// its aborted steps, so it changes with them; other errors stay.
 func setManualStepStatus(status *ir.DAGRunStatus, stepIdx int, newStatus ir.NodeStatus) {
 	before := ir.IncompleteRunError(abortedSteps(status.Nodes))
 	status.Nodes[stepIdx].Status = newStatus
 	status.Status = deriveManualDAGRunStatus(status.Nodes, status.Status)
-
-	rest, incomplete := strings.CutPrefix(status.Error, before)
-	if before == "" || !incomplete {
+	if !status.Incomplete {
 		return
 	}
-	if status.Status == ir.Aborted {
-		status.Error = ir.IncompleteRunError(abortedSteps(status.Nodes)) + rest
-	} else {
-		status.Error = strings.TrimPrefix(rest, "; ")
+
+	status.Incomplete = status.Status == ir.Aborted
+	others, found := strings.CutPrefix(status.Error, before)
+	switch {
+	case !found:
+	case status.Incomplete:
+		status.Error = ir.IncompleteRunError(abortedSteps(status.Nodes)) + others
+	default:
+		status.Error = strings.TrimPrefix(others, "; ")
 	}
 }
 

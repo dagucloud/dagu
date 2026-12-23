@@ -498,11 +498,11 @@ These rules hold for a step of any kind.
 
 - A run that waits, or that was rejected or aborted, has that status instead.
 
-- A kept step that is `aborted` has not done its work. When such a step is left and the run would otherwise be `succeeded` or `partially_succeeded`, the run is `aborted`. A DAG-level `retry_policy` does not retry it.
+- An `aborted` step has not done its work. When such a step is left and the run would otherwise be `succeeded` or `partially_succeeded`, the run is `aborted`. A DAG-level `retry_policy` does not retry it.
 
-- The error of that run names the steps left `aborted`, and says that a retry of the run runs them and that `--downstream` makes a step retry run the later steps too. A CLI command that waits for the run exits with a non-zero code. A later retry that leaves no `aborted` step ends the run by the other rules.
+- That run is incomplete when neither a stop nor a timeout ended it, but a retry kept the `aborted` step. Its error names the steps left `aborted`, and says that a retry of the run, or a step retry with `--downstream`, runs them. A run that its timeout ended has the timeout as its error. A CLI command that waits for the run exits with a non-zero code. A later retry that leaves no `aborted` step ends the run by the other rules.
 
-- A step retry in a sub DAG-run that ends `aborted` for this reason leaves the step that called it `aborted` too, not `failed`, unless another child run of that step failed. The retry policies of the step and of the root DAG-run therefore start nothing.
+- The step that called an incomplete sub DAG-run is `aborted` too, not `failed`, so the retry policies of the step and of the root DAG-run start nothing. When the step has several sub DAG-runs, one that failed still fails the step, and one that waits keeps the step waiting. A sub DAG-run that a stop or a timeout ended is not incomplete, and ends the step as it does without a retry.
 
 - The run of an agent DAG does not follow the rule for `aborted` steps. Its agent decides whether the work is done (Spec 032).
 

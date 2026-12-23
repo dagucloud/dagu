@@ -2119,7 +2119,7 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 	if runnerStatus == ir.Aborted {
 		// No step of the run holds this error.
 		if err := a.runner.IncompleteError(ctx, a.plan); err != nil {
-			opts = append(opts, ir.WithError(err.Error()))
+			opts = append(opts, ir.WithIncomplete(err.Error()))
 		}
 	}
 
