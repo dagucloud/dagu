@@ -39,7 +39,8 @@ func Retry() *cobra.Command {
 Flags:
   --run-id string (required) Unique identifier of the DAG-run to retry.
   --step string (optional) Retry only the specified step.
-  --downstream (optional) Also retry reachable descendants of --step.
+  --downstream (optional) Also retry reachable descendants of --step. Without
+      it, a run with later steps left aborted does not succeed.
   --bypass-preconditions (optional) Skip step precondition evaluation for retried steps.
   --sub-run-id string (optional) Retry the step in this persisted child DAG-run.
 

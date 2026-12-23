@@ -121,6 +121,15 @@ func WithError(err string) StatusOption {
 	}
 }
 
+// WithIncomplete marks an aborted run as incomplete, with the error that names
+// the steps left.
+func WithIncomplete(err string) StatusOption {
+	return func(status *DAGRunStatus) {
+		status.Incomplete = true
+		status.Error = err
+	}
+}
+
 // WithPreconditions initializes DAG-level precondition results.
 func WithPreconditions(conditions []*Condition) StatusOption {
 	return func(status *DAGRunStatus) {

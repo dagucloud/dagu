@@ -51,6 +51,8 @@ DAGs are YAML workflow definitions. Use dagu_change for edits:
 2. Fix validation errors if valid=false, and what warnings reports, such as a reference to a step that does not exist.
 3. Call dagu_change again with mode=apply only after the user intends to write.
 
+The first YAML document must not set name: the DAG takes the name given to dagu_change. An older DAG may set one. Keep that line when it differs from the DAG's file name: the DAG's run history, DAG-scoped state, and default queue are kept under that name, and an edit without the line leaves them behind. dagu_change warns in both cases, and does not accept the line again once an edit dropped it; the web editor does. Any other rule for YAML documents that a stored DAG breaks already gives a warning, not an error.
+
 Keep generated DAGs explicit and small. Prefer clear step names, dependencies, and command bodies over clever shell composition. Preserve existing schedules, labels, parameters, workspace labels, and lifecycle hooks unless the user asked to change them.
 
 Actions:
@@ -363,7 +365,7 @@ Fields:
 
 Mode behavior:
 
-- preview validates the requested operation and reads the required current state without writing.
+- preview validates the requested operation and reads the required current state without writing. upsert_dag gives the errors of dagu validate, so it refuses some YAML that the web editor saves, such as a new name in the first document.
 - apply repeats validation and performs the requested operation through Dagu's API; Wiki operations remain workspace-aware.
 - set_dag_profile and clear_dag_profile change server-side DAG settings, not YAML. The scheduler reads the change on its next minute tick.
 - rename_dag changes the stored DAG identifier without rewriting the YAML name or historical runs.
@@ -416,7 +418,7 @@ Fields:
 - labels: labels for start and enqueue, each key=value or key-only. For add_worker, worker labels put into the commands, each key or key=value as a worker accepts at start: a key holds only letters, digits, -, _, and ., a value only those and /, each key once, and not os or arch. A refusal names a label by its position.
 - targetNodes: for start and enqueue, the nodes the run is narrowed to. Its steps with nodes, and those of its child runs, run only on listed nodes; a step none of whose nodes is listed is skipped without blocking later steps, and a run whose list leaves every such step without a node fails. A node: required DAG needs exactly one node and runs bound to it, on that worker for a worker node. Each name must be a node, inventory or worker.
 - stepName: optional step name for retry. Required for approve, reject, push_back, send_message, and end_chat: the waiting step to act on.
-- includeDownstream: when true, retry the selected step and every reachable descendant in the run that owns that step. Requires stepName.
+- includeDownstream: when true, retry the selected step and every reachable descendant in the run that owns that step. Requires stepName. Without it, a run with later steps left aborted does not succeed.
 - subDAGRunId: for retry, approve, reject, push_back, send_message, and end_chat, the child DAG run of dagRunId that owns stepName. For retry, it may be nested at any depth and requires stepName. Keep name and dagRunId set to the root run.
 - dryRun: for retry with stepName, preview the impact without starting a retry. Omit wait. Also used for backfill and backfill_resume.
 - inputs: object for approve and push_back. An approval gate takes string values for the names its input list declares; a human task takes its form values on approve and its push-back feedback on push_back.
