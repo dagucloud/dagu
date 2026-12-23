@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
@@ -76,6 +77,28 @@ handler_on:
 	}
 	require.True(t, dag.Steps[len(dag.Steps)-1].Foreach.Steps[0].InheritsSandbox)
 	require.True(t, dag.HandlerOn.Exit.InheritsSandbox)
+}
+
+// A load that evaluates env, as the load of a run does, checks env as the DAG
+// and its base config write it. Evaluation replaces a reference with the
+// value that it reads: here the payload of a webhook run and a variable that
+// Dagu sets for a step that starts the run.
+func TestSandboxEnvAsWritten(t *testing.T) {
+	t.Setenv(runenv.EnvKeyTraceParent, "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+	ctx := config.WithConfig(t.Context(), &config.Config{SandboxEnabled: true})
+	const steps = `
+steps:
+  - id: a
+    sandbox: { image: "${IMG}" }
+    run: ls
+`
+	_, err := spec.LoadYAML(ctx, []byte(`env: [{ IMG: "${WEBHOOK_PAYLOAD}" }]`+steps),
+		spec.WithParams("WEBHOOK_PAYLOAD=node:22"))
+	require.ErrorContains(t, err, `"${IMG}" refers to IMG, whose value in env refers to WEBHOOK_PAYLOAD, a variable that Dagu sets or reserves`)
+
+	_, err = spec.LoadYAML(ctx, []byte(steps),
+		spec.WithBaseConfigContent([]byte(`env: [{ IMG: "node:${TRACEPARENT}" }]`)))
+	require.ErrorContains(t, err, `"${IMG}" refers to IMG, whose value in env refers to TRACEPARENT, a variable that Dagu sets or reserves`)
 }
 
 // The working directory of a sandboxed step is resolved as the run resolves

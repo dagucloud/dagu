@@ -24,6 +24,7 @@ import (
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v2/internal/spec/types"
 )
 
 // Spec 117, "The Field sandbox". The parsers read its value; resolveSandboxes
@@ -303,7 +304,7 @@ type sandboxReferences struct {
 	// consts holds the consts of the DAG, base config included.
 	consts map[string]any
 	// env maps each variable of the env of the DAG, base config included, to
-	// the values of its entries.
+	// the values of its entries as written.
 	env map[string][]string
 }
 
@@ -330,7 +331,7 @@ func (s *dagBuildState) resolveSandboxes() {
 	r := &sandboxResolver{
 		dag:               s.result,
 		named:             map[string]*ir.Sandbox{},
-		refs:              newSandboxReferences(s.result, steps),
+		refs:              newSandboxReferences(s.result, slices.Concat(s.ctx.baseEnv.Entries(), s.spec.Env.Entries()), steps),
 		inheritConnection: config.GetConfig(s.ctx.ctx).AI.RequireConnections,
 	}
 	r.describe(sandboxKey, described)
@@ -481,9 +482,10 @@ func (r *sandboxResolver) describe(path string, s *ir.Sandbox) {
 	r.named[s.Name] = s
 }
 
-// newSandboxReferences collects what references can read in dag. steps holds
-// its steps, handlers, and foreach bodies.
-func newSandboxReferences(dag *ir.DAG, steps []trustStep) sandboxReferences {
+// newSandboxReferences collects what references can read in dag. env holds
+// the entries of its env as written, base config first, and steps its steps,
+// handlers, and foreach bodies.
+func newSandboxReferences(dag *ir.DAG, env []types.EnvEntry, steps []trustStep) sandboxReferences {
 	refs := sandboxReferences{
 		steps:  map[string]bool{},
 		params: map[string]bool{},
@@ -496,9 +498,8 @@ func newSandboxReferences(dag *ir.DAG, steps []trustStep) sandboxReferences {
 			refs.params[def.Name] = true
 		}
 	}
-	for _, entry := range dag.Env {
-		name, value, _ := strings.Cut(entry, "=")
-		refs.env[name] = append(refs.env[name], value)
+	for _, entry := range env {
+		refs.env[entry.Key] = append(refs.env[entry.Key], entry.Value)
 	}
 	for _, ts := range steps {
 		refs.steps[ts.step.Name], refs.steps[ts.step.ID] = true, true
