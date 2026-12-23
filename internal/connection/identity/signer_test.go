@@ -136,9 +136,12 @@ func TestSignerLinks(t *testing.T) {
 	require.NoError(t, err)
 	repo := filepath.Join(root, "repo")
 	require.NoError(t, os.MkdirAll(repo, 0o750))
-	require.NoError(t, os.Symlink(repo, f.DAGsDir))
 	link := filepath.Join(root, "link")
-	require.NoError(t, os.Symlink(repo, link))
+	for _, name := range []string{f.DAGsDir, link} {
+		if err := os.Symlink(repo, name); err != nil {
+			t.Skipf("no symbolic links here: %v", err)
+		}
+	}
 
 	assert.Equal(t, "namespace:default:dag:deploy-prod", f.subject(t, load(t, filepath.Join(repo, "deploy-prod.yaml"), oidcStep)))
 	assert.Equal(t, "namespace:default:dag:deploy-prod", f.subject(t, load(t, filepath.Join(f.DAGsDir, "deploy-prod.yaml"), oidcStep)))
@@ -190,6 +193,7 @@ func TestSignerRunLabel(t *testing.T) {
 		dag.Labels = append(dag.Labels, payments...)
 		refused(dag, "workspace")
 	}
+	refused(load(t, path, "labels: [workspace=ops, workspace=payments]\n"+oidcStep), "no single valid workspace")
 	dag := load(t, path, oidcStep)
 	dag.IdentityWorkspace = nil
 	refused(dag, "start a new run")

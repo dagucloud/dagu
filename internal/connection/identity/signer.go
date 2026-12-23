@@ -251,20 +251,17 @@ func (s *Signer) namespaceOf(dag *ir.DAG) (string, error) {
 	if s.Namespace != "" {
 		return s.Namespace, nil
 	}
+	label, state := workspace.WorkspaceLabelFromLabels(dag.Labels)
+	if state == workspace.WorkspaceLabelInvalid {
+		return "", errors.New("the DAG's workspace labels name no single valid workspace")
+	}
 	if dag.IdentityWorkspace == nil {
 		return "", errors.New("the run's record does not name the workspace of its DAG's file: start a new run")
 	}
 	owner := *dag.IdentityWorkspace
-	label, state := workspace.WorkspaceLabelFromLabels(dag.Labels)
-	switch state {
-	case workspace.WorkspaceLabelInvalid:
-		return "", errors.New("the DAG's workspace labels name no single valid workspace")
-	case workspace.WorkspaceLabelValid:
-		if label != owner {
-			return "", fmt.Errorf("the run has the label workspace=%s, but its identities are those of %s",
-				label, describeWorkspace(owner))
-		}
-	case workspace.WorkspaceLabelMissing:
+	if state == workspace.WorkspaceLabelValid && label != owner {
+		return "", fmt.Errorf("the run has the label workspace=%s, but its identities are those of %s",
+			label, describeWorkspace(owner))
 	}
 	return owner, nil
 }
