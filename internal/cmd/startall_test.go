@@ -125,8 +125,8 @@ func TestStartAllCommand(t *testing.T) {
 	})
 }
 
-// Every command that serves the API sends the identity keys to Dagu Cloud. A
-// server that is pinned to Dagu Cloud without being connected says so.
+// Every command that serves the API sends the identity keys to Dagu Cloud, and
+// says while it cannot.
 func TestServersUploadIdentityKeys(t *testing.T) {
 	t.Parallel()
 	for name, command := range map[string]*cobra.Command{"server": cmd.Server(), "start-all": cmd.StartAll()} {
@@ -135,13 +135,9 @@ func TestServersUploadIdentityKeys(t *testing.T) {
 			th := test.SetupCommand(t, test.WithConfigMutator(func(cfg *config.Config) {
 				cfg.WorkloadIdentityEnabled = true
 				cfg.Server.Auth.Mode = config.AuthModeNone
+				test.ConnectToCloud(t, cfg)
 			}))
-			stores := file.NewServerStores(th.Config)
-			server, err := stores.IdentityServer()
-			require.NoError(t, err)
-			issuer, err := server.IssuerURL(identity.IssuerCloud)
-			require.NoError(t, err)
-			_, err = stores.IdentityKeyStore().PinIssuer(t.Context(), issuer)
+			_, err := identity.EnsureKeys(t.Context(), file.NewServerStores(th.Config).IdentityKeyStore(), time.Now())
 			require.NoError(t, err)
 
 			port := findPort(t)
@@ -150,7 +146,7 @@ func TestServersUploadIdentityKeys(t *testing.T) {
 				defer th.Cancel()
 				deadline := time.Now().Add(commandLogWaitTimeout())
 				var got api.IdentityStatus
-				for time.Now().Before(deadline) && (got.CloudUpload == nil || got.CloudUpload.Error == nil || len(got.Keys) == 0) {
+				for time.Now().Before(deadline) && (got.CloudUpload == nil || got.CloudUpload.Error == nil) {
 					time.Sleep(50 * time.Millisecond)
 					got = api.IdentityStatus{}
 					if resp, err := http.Get("http://127.0.0.1:" + port + "/api/v1/identity"); err == nil {
@@ -165,8 +161,7 @@ func TestServersUploadIdentityKeys(t *testing.T) {
 			got := <-status
 			require.NotNil(t, got.CloudUpload)
 			require.NotNil(t, got.CloudUpload.Error)
-			assert.Contains(t, *got.CloudUpload.Error, "not connected to Dagu Cloud")
-			assert.Len(t, got.Keys, 1, "the uploader makes the first key")
+			assert.Contains(t, *got.CloudUpload.Error, "reaching Dagu Cloud")
 		})
 	}
 }

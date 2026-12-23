@@ -5,10 +5,7 @@ package cmd
 
 import (
 	"bytes"
-	"context"
-	"errors"
 	"os"
-	"path/filepath"
 	"regexp"
 	"testing"
 	"time"
@@ -18,11 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cloudconn"
-	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity/identitytest"
-	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
 )
 
 // While workload identity is off, dagu identity answers as a command that does
@@ -39,8 +31,6 @@ func TestIdentityCommandOff(t *testing.T) {
 	for _, args := range [][]string{
 		{"identity"},
 		{"identity", "show"},
-		{"identity", "export", "--out", t.TempDir()},
-		{"identity", "issuer", "set", "server", "--yes"},
 		{"identity", "rotate", "--now"},
 		{"identity", "setup", "--connection", "prod"},
 		{"identity", "setup", "aws", "--role-arn", testRoleARN, "--scope", "server"},
@@ -51,7 +41,7 @@ func TestIdentityCommandOff(t *testing.T) {
 		require.EqualError(t, err, unknownErr.Error(), args)
 		assert.Equal(t, unknown, stderr, args)
 	}
-	for _, args := range [][]string{{"identity", "--help"}, {"identity", "issuer", "set", "--help"}} {
+	for _, args := range [][]string{{"identity", "--help"}, {"identity", "rotate", "--help"}} {
 		exitCode = 0
 		stdout, stderr, _ := h.runDagu(t, []*cobra.Command{Version(), Identity()}, args...)
 		assert.Equal(t, 1, exitCode, args)
@@ -105,8 +95,7 @@ func TestIdentityShowWithoutKeys(t *testing.T) {
 	assert.NotContains(t, unreadable, "none yet")
 }
 
-// dagu identity show says whether Dagu Cloud has the keys, and only when Dagu
-// Cloud is the issuer.
+// dagu identity show says whether Dagu Cloud has the keys, once there are any.
 func TestPrintIdentityCloudUpload(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, time.December, 22, 9, 30, 0, 0, time.Local)
@@ -138,18 +127,6 @@ func printContext(t *testing.T) (ctx *Context, stdout, stderr *bytes.Buffer) {
 	return &Context{Context: t.Context(), Command: command}, stdout, stderr
 }
 
-// echoCloud is Dagu Cloud that serves what it is sent, or fails with err.
-type echoCloud struct {
-	issuer string
-	err    error
-}
-
-func (echoCloud) LicenseID() string { return "lic-1" }
-
-func (c echoCloud) PublishIdentityKeys(_ context.Context, keys identity.JWKS) (cloudconn.IdentityIssuer, error) {
-	return cloudconn.IdentityIssuer{Issuer: c.issuer, JWKS: keys}, c.err
-}
-
 // dagu identity rotate says from when the new key can sign, which nobody knows
 // until Dagu Cloud has it.
 func TestPrintRotation(t *testing.T) {
@@ -169,41 +146,6 @@ func TestPrintRotation(t *testing.T) {
 				{Kid: "new", State: api.IdentityKeyStateNext, ActivatableAt: test.activatableAt},
 			}}, false, false))
 			assert.Contains(t, stdout.String(), test.want)
-		})
-	}
-}
-
-// dagu identity issuer set cloud says whether Dagu Cloud took the keys. For
-// another issuer it says nothing of Dagu Cloud.
-func TestPrintIdentityUpload(t *testing.T) {
-	t.Parallel()
-	server := identity.Server{
-		ID: "01900000-0000-7000-8000-000000000042", CloudURL: "https://console.example.com",
-		Licensed: func(context.Context) (bool, error) { return true, nil },
-	}
-	cloudIssuer, err := server.IssuerURL(identity.IssuerCloud)
-	require.NoError(t, err)
-	for name, test := range map[string]struct {
-		issuer         string
-		err            error
-		stdout, stderr string
-	}{
-		"Accepted":    {issuer: cloudIssuer, stdout: "Dagu Cloud has the server's keys.\n"},
-		"Failed":      {issuer: cloudIssuer, err: errors.New("cloud is down"), stderr: "Dagu Cloud does not have the server's keys, so clouds refuse its tokens: cloud is down\nThe server sends the keys when it starts.\n"},
-		"OtherIssuer": {issuer: "https://keys.example.com"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			keys := &identitytest.KeyStore{}
-			_, err := keys.PinIssuer(t.Context(), test.issuer)
-			require.NoError(t, err)
-			ctx, stdout, stderr := printContext(t)
-			printIdentityUpload(ctx, cloudidentity.New(cloudidentity.Config{
-				Server: server, Keys: keys, Cloud: echoCloud{issuer: cloudIssuer, err: test.err},
-				State: filemonitor.NewStateStore(filepath.Join(t.TempDir(), "state.json")),
-			}))
-			assert.Equal(t, test.stdout, stdout.String())
-			assert.Equal(t, test.stderr, stderr.String())
 		})
 	}
 }

@@ -545,6 +545,10 @@ func writeHelperConfigFile(t *testing.T, cfg *config.Config, configPath string) 
 		// A subprocess must accept identities as its parent does.
 		configData["experimental_workload_identity"] = true
 	}
+	if cfg.Identity.CloudURL != "" {
+		// No process that a test starts reaches the real Dagu Cloud.
+		configData["license"] = map[string]any{"cloud_url": cfg.Identity.CloudURL}
+	}
 
 	paths := map[string]any{
 		"dags_dir":             cfg.Paths.DAGsDir,
