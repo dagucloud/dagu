@@ -212,47 +212,97 @@ func overflow(part string, status int, bound int64) func(http.ResponseWriter, *h
 }
 
 // The tree of an image's layers holds at most maxNodes files, and at most
-// maxNameBytes of their names and link targets. Each case starts the tree
-// near a bound, which a real layer reaches only with a million entries.
+// maxNameBytes of their names and link targets. A file that a layer writes
+// again counts once, and what a layer replaces or removes no longer counts.
+// Each case starts the tree near a bound, which real layers reach only with
+// a million entries.
 func TestTreeLimits(t *testing.T) {
+	files := fmt.Sprintf("the image has more than %d files", maxNodes)
+	names := fmt.Sprintf("take more than %d bytes", maxNameBytes)
 	tests := []struct {
-		name  string
-		start func(*tree)
-		layer testLayer
-		err   string
+		name   string
+		start  func(*tree)
+		layers []testLayer
+		err    string // empty when the layers fit
 	}{
 		{
-			name:  "files",
-			start: func(tr *tree) { tr.made = maxNodes },
-			layer: layerOf(file("one-more", "")),
-			err:   fmt.Sprintf("the image has more than %d files", maxNodes),
+			name:   "files",
+			start:  func(tr *tree) { tr.nodes = maxNodes },
+			layers: []testLayer{layerOf(file("one-more", ""))},
+			err:    files,
 		},
 		{
-			name:  "names",
-			start: func(tr *tree) { tr.held = maxNameBytes - 1 },
-			layer: layerOf(file("ab", "")),
-			err:   fmt.Sprintf("take more than %d bytes", maxNameBytes),
+			// As a layer of chown -R or chmod -R does.
+			name:   "file written again",
+			start:  func(tr *tree) { tr.nodes = maxNodes - 1 },
+			layers: []testLayer{layerOf(file("f", "")), layerOf(file("f", ""))},
 		},
 		{
-			name:  "link targets",
-			start: func(tr *tree) { tr.held = maxNameBytes - 2 },
-			layer: layerOf(symlink("l", "abc")),
-			err:   fmt.Sprintf("take more than %d bytes", maxNameBytes),
+			name:   "replaced directory",
+			start:  func(tr *tree) { tr.nodes = maxNodes - 2 },
+			layers: []testLayer{layerOf(file("d/f", "")), layerOf(file("d", ""), file("e", ""))},
+		},
+		{
+			name:   "removed directory",
+			start:  func(tr *tree) { tr.nodes = maxNodes - 2 },
+			layers: []testLayer{layerOf(file("d/f", "")), layerOf(file(".wh.d", ""), file("e/f", ""))},
+		},
+		{
+			name:   "opaque directory",
+			start:  func(tr *tree) { tr.nodes = maxNodes - 2 },
+			layers: []testLayer{layerOf(file("d/f", "")), layerOf(file("d/"+opaqueWhiteout, ""), file("d/g", ""))},
+		},
+		{
+			// A removal frees only the files that it removes.
+			name:  "removed directory and one more",
+			start: func(tr *tree) { tr.nodes = maxNodes - 2 },
+			layers: []testLayer{
+				layerOf(file("d/f", "")),
+				layerOf(file(".wh.d", ""), file("e/f", ""), file("g", "")),
+			},
+			err: files,
+		},
+		{
+			name:   "names",
+			start:  func(tr *tree) { tr.held = maxNameBytes - 1 },
+			layers: []testLayer{layerOf(file("ab", ""))},
+			err:    names,
+		},
+		{
+			name:   "link targets",
+			start:  func(tr *tree) { tr.held = maxNameBytes - 2 },
+			layers: []testLayer{layerOf(symlink("l", "abc"))},
+			err:    names,
+		},
+		{
+			name:   "link written again",
+			start:  func(tr *tree) { tr.held = maxNameBytes - int64(len("l")+len("abc")) },
+			layers: []testLayer{layerOf(symlink("l", "abc")), layerOf(symlink("l", "abc"))},
 		},
 		{
 			// The directory that the link's target names, which the path
 			// through the link implies, takes more than the bytes left.
-			name:  "implied directories",
-			start: func(tr *tree) { tr.held = maxNameBytes - int64(len("l")+len("ddddd")+3) },
-			layer: layerOf(symlink("l", "ddddd"), file("l/f", "")),
-			err:   fmt.Sprintf("take more than %d bytes", maxNameBytes),
+			name:   "implied directories",
+			start:  func(tr *tree) { tr.held = maxNameBytes - int64(len("l")+len("ddddd")+3) },
+			layers: []testLayer{layerOf(symlink("l", "ddddd"), file("l/f", ""))},
+			err:    names,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tr := newTree()
 			tt.start(tr)
-			require.ErrorContains(t, tr.apply(0, bytes.NewReader(tt.layer.tar(t))), tt.err)
+			var err error
+			for i, l := range tt.layers {
+				if err = tr.apply(i, bytes.NewReader(l.tar(t))); err != nil {
+					break
+				}
+			}
+			if tt.err == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tt.err)
+			}
 		})
 	}
 }

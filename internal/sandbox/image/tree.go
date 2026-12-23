@@ -59,10 +59,10 @@ var (
 // name or links, touches a file of the host.
 type tree struct {
 	root *node
-	// made counts the nodes that the layers made, and held the bytes of
-	// their names and link targets.
-	made int
-	held int64
+	// nodes counts the nodes below the root, and held the bytes of their
+	// names and link targets.
+	nodes int
+	held  int64
 }
 
 // node is a name in the tree. Hard links are nodes that share an inode.
@@ -146,7 +146,7 @@ func (t *tree) add(layer, entry int, hdr *tar.Header) error {
 		if hdr.Typeflag != tar.TypeDir {
 			return errors.New("the root of the image must be a directory")
 		}
-		ino, err := t.newInode(hdr, layer, entry)
+		ino, err := newInode(hdr, layer, entry)
 		if err != nil {
 			return err
 		}
@@ -172,7 +172,7 @@ func (t *tree) add(layer, entry int, hdr *tar.Header) error {
 		}
 		added = &node{inode: target.inode, layer: layer}
 	case tar.TypeDir:
-		ino, err := t.newInode(hdr, layer, entry)
+		ino, err := newInode(hdr, layer, entry)
 		if err != nil {
 			return err
 		}
@@ -183,18 +183,16 @@ func (t *tree) add(layer, entry int, hdr *tar.Header) error {
 		}
 		added = &node{inode: ino, children: map[string]*node{}, layer: layer}
 	default:
-		ino, err := t.newInode(hdr, layer, entry)
+		ino, err := newInode(hdr, layer, entry)
 		if err != nil {
 			return err
 		}
 		added = &node{inode: ino, layer: layer}
 	}
 	if added != nil {
-		key, err := t.grow(name)
-		if err != nil {
+		if err := t.put(dir, name, added); err != nil {
 			return err
 		}
-		dir.children[key] = added
 	}
 	for _, n := range path {
 		n.layer = layer
@@ -202,25 +200,39 @@ func (t *tree) add(layer, entry int, hdr *tar.Header) error {
 	return nil
 }
 
-// grow counts a node that the layers make under name, and returns the name
-// for the tree to keep: a copy, so that the tree does not keep the whole PAX
-// header that the name may come from.
-func (t *tree) grow(name string) (string, error) {
-	if t.made++; t.made > maxNodes {
-		return "", fmt.Errorf("the image has more than %d files", maxNodes)
+// put places n in dir under name, in place of what name names there, and
+// counts it against the bounds of the tree. The tree keeps a copy of name,
+// so that it does not keep the whole PAX header that the name may come from.
+func (t *tree) put(dir *node, name string, n *node) error {
+	if dir.children[name] != nil {
+		t.remove(dir, name)
 	}
-	if err := t.hold(len(name)); err != nil {
-		return "", err
+	t.nodes++
+	t.held += int64(len(name) + len(n.inode.target))
+	if t.nodes > maxNodes {
+		return fmt.Errorf("the image has more than %d files", maxNodes)
 	}
-	return strings.Clone(name), nil
-}
-
-// hold counts n bytes of names and link targets that the tree keeps.
-func (t *tree) hold(n int) error {
-	if t.held += int64(n); t.held > maxNameBytes {
+	if t.held > maxNameBytes {
 		return fmt.Errorf("the names and link targets of the image take more than %d bytes", maxNameBytes)
 	}
+	dir.children[strings.Clone(name)] = n
 	return nil
+}
+
+// remove takes what name names in dir, with all below it, out of the tree.
+func (t *tree) remove(dir *node, name string) {
+	t.uncount(name, dir.children[name])
+	delete(dir.children, name)
+}
+
+// uncount takes n, which name names, and the nodes below it out of the
+// counts of the tree.
+func (t *tree) uncount(name string, n *node) {
+	t.nodes--
+	t.held -= int64(len(name) + len(n.inode.target))
+	for child, c := range n.children {
+		t.uncount(child, c)
+	}
 }
 
 // whiteout applies a whiteout entry of the directory that parents lead to.
@@ -237,7 +249,7 @@ func (t *tree) whiteout(parents []string, name string, layer int) error {
 	}
 	dir := path[len(path)-1]
 	if name == opaqueWhiteout {
-		hideBelow(dir, layer)
+		t.hideBelow(dir, layer)
 		return nil
 	}
 	hidden := strings.TrimPrefix(name, whiteoutPrefix)
@@ -247,25 +259,25 @@ func (t *tree) whiteout(parents []string, name string, layer int) error {
 	switch n := dir.children[hidden]; {
 	case n == nil:
 	case n.layer < layer:
-		delete(dir.children, hidden)
+		t.remove(dir, hidden)
 	case n.isDir():
-		hide(n, layer)
+		t.hide(n, layer)
 	}
 	return nil
 }
 
 // hide removes a directory that layers before layer wrote, but for what
 // layer wrote below it, which stays in a directory that it implies.
-func hide(dir *node, layer int) {
+func (t *tree) hide(dir *node, layer int) {
 	if dir.inode.layer < layer {
 		dir.inode = newDir(layer).inode
 	}
-	hideBelow(dir, layer)
+	t.hideBelow(dir, layer)
 }
 
 // hideBelow removes what only layers before layer wrote below dir. Each
 // directory is cleared once per layer, however many whiteouts name it.
-func hideBelow(dir *node, layer int) {
+func (t *tree) hideBelow(dir *node, layer int) {
 	if dir.hidden == layer {
 		return
 	}
@@ -273,9 +285,9 @@ func hideBelow(dir *node, layer int) {
 	for name, n := range dir.children {
 		switch {
 		case n.layer < layer:
-			delete(dir.children, name)
+			t.remove(dir, name)
 		case n.isDir():
-			hide(n, layer)
+			t.hide(n, layer)
 		}
 	}
 }
@@ -334,12 +346,10 @@ func (t *tree) walk(names []string, layer int) ([]*node, error) {
 			if len(name) > maxNameLen {
 				return nil, fmt.Errorf("a name is longer than %d bytes", maxNameLen)
 			}
-			key, err := t.grow(name)
-			if err != nil {
+			n = newDir(layer)
+			if err := t.put(dir, name, n); err != nil {
 				return nil, err
 			}
-			n = newDir(layer)
-			dir.children[key] = n
 		}
 		switch {
 		case n.isDir():
@@ -383,7 +393,7 @@ func splitPath(p string) ([]string, error) {
 // newInode returns the file that a tar header describes. The content of a
 // regular file stays in the layer, at the entry'th entry of the layer'th
 // layer.
-func (t *tree) newInode(hdr *tar.Header, layer, entry int) (*inode, error) {
+func newInode(hdr *tar.Header, layer, entry int) (*inode, error) {
 	if hdr.Uid < 0 || int64(hdr.Uid) > math.MaxUint32 || hdr.Gid < 0 || int64(hdr.Gid) > math.MaxUint32 {
 		return nil, fmt.Errorf("the owner %d:%d is out of range", hdr.Uid, hdr.Gid)
 	}
@@ -406,9 +416,6 @@ func (t *tree) newInode(hdr *tar.Header, layer, entry int) (*inode, error) {
 	case tar.TypeSymlink:
 		if hdr.Linkname == "" || len(hdr.Linkname) > maxLinkLen {
 			return nil, fmt.Errorf("the symbolic link target %q is not valid", hdr.Linkname)
-		}
-		if err := t.hold(len(hdr.Linkname)); err != nil {
-			return nil, err
 		}
 		ino.mode |= modeLink
 		// A copy, so that the inode does not keep the whole PAX header
