@@ -425,7 +425,7 @@ func parseWindowInstant(value string) time.Time {
 
 // DAGCallsToProto converts the calls that lead to a child run.
 func DAGCallsToProto(calls []ir.DAGCall) []*coordinatorv1.DAGCall {
-	converted := make([]*coordinatorv1.DAGCall, 0, len(calls))
+	var converted []*coordinatorv1.DAGCall
 	for _, call := range calls {
 		converted = append(converted, &coordinatorv1.DAGCall{Name: call.Name, NodeStep: call.NodeStep, DefinitionSha256: call.Digest})
 	}
@@ -434,7 +434,7 @@ func DAGCallsToProto(calls []ir.DAGCall) []*coordinatorv1.DAGCall {
 
 // ProtoToDAGCalls converts the calls that lead to a child run.
 func ProtoToDAGCalls(calls []*coordinatorv1.DAGCall) []ir.DAGCall {
-	converted := make([]ir.DAGCall, 0, len(calls))
+	var converted []ir.DAGCall
 	for _, call := range calls {
 		converted = append(converted, ir.DAGCall{Name: call.GetName(), NodeStep: call.GetNodeStep(), Digest: call.GetDefinitionSha256()})
 	}
