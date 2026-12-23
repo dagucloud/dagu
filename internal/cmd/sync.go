@@ -668,10 +668,7 @@ func runSyncMove(ctx *Context, args []string) error {
 		return fmt.Errorf("failed to move: %w", err)
 	}
 
-	fmt.Println("Sync item moved successfully")
-	if len(result.NotSuspended) > 0 {
-		fmt.Printf("  %s\n", result.Message)
-	}
+	fmt.Println(result.Message)
 	return nil
 }
 

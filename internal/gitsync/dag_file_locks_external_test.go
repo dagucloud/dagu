@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 )
 
@@ -213,14 +214,14 @@ func TestPullHoldsStoreLock(t *testing.T) {
 // testDAGData holds the names of suspended DAGs, and by the name of each DAG
 // with settings, whose they are. onCarry and onCarryData, when set, run before
 // a suspension or settings are carried to newName, and onDrop before oldName
-// loses its settings. The DAGs of store have their names, and other DAGs those
-// of inUse.
+// loses its settings. The DAGs that store finds have their names, also those in
+// searchPath.
 type testDAGData struct {
 	store       *filedag.Store
 	names       map[string]bool
 	settings    map[string]string
 	webhooks    map[string]string
-	inUse       []string
+	searchPath  string
 	reads       int
 	lookups     int
 	onCarry     func(newName string) error
@@ -274,16 +275,15 @@ func (s *testDAGData) CarryData(_ context.Context, oldName, newName string, keep
 	}, nil
 }
 
-func (s *testDAGData) NamesInUse(ctx context.Context, names []string, except string) (map[string]bool, error) {
+func (s *testDAGData) NamesInUse(ctx context.Context, ids []string, except string) (map[string]persis.DAGNameUse, error) {
 	s.lookups++
-	inUse, err := s.store.NamesInUse(ctx, names, except)
-	if err != nil {
-		return nil, err
-	}
-	for _, name := range s.inUse {
-		inUse[name] = true
-	}
-	return inUse, nil
+	return s.store.NamesInUse(ctx, ids, except)
+}
+
+// addToSearchPath makes a DAG called name that is not in the DAG directory.
+func (s *testDAGData) addToSearchPath(t *testing.T, name string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(s.searchPath, name+".yaml"), []byte(lockTestSaved), 0o600))
 }
 
 func (s *testDAGData) list() []string {
@@ -296,10 +296,13 @@ func (e *pullExternalPushTest) withSuspensions(t *testing.T, names ...string) (g
 	t.Helper()
 	cfg, err := e.svc.GetConfig(e.ctx)
 	require.NoError(t, err)
+	searchPath := t.TempDir()
 	suspensions := &testDAGData{
-		store:    filedag.NewStore(e.dagsDir, filedag.WithSkipExamples(true), filedag.WithIndexDir(t.TempDir())),
-		names:    make(map[string]bool),
-		settings: make(map[string]string),
+		store: filedag.NewStore(e.dagsDir, filedag.WithSkipExamples(true), filedag.WithIndexDir(t.TempDir()),
+			filedag.WithSearchPaths([]string{searchPath})),
+		searchPath: searchPath,
+		names:      make(map[string]bool),
+		settings:   make(map[string]string),
 	}
 	for _, name := range names {
 		suspensions.names[name] = true
@@ -546,7 +549,7 @@ func TestPullKeepsSettingsOfRenamedDAG(t *testing.T) {
 	for _, tc := range []struct {
 		name                   string
 		before, removed, added []string
-		inUse                  []string
+		other                  string
 		edited                 string
 		settings, want         map[string]string
 	}{
@@ -587,7 +590,7 @@ func TestPullKeepsSettingsOfRenamedDAG(t *testing.T) {
 		{
 			// Another DAG, which may not be published, has the new name.
 			name:   "NewNameInUse",
-			before: []string{"etl"}, removed: []string{"etl"}, added: []string{"nightly"}, inUse: []string{"nightly"},
+			before: []string{"etl"}, removed: []string{"etl"}, added: []string{"nightly"}, other: "nightly",
 			settings: map[string]string{"etl": "etl", "nightly": "nightly"},
 			want:     map[string]string{"etl": "etl", "nightly": "nightly"},
 		},
@@ -618,7 +621,10 @@ func TestPullKeepsSettingsOfRenamedDAG(t *testing.T) {
 				require.NoError(t, os.WriteFile(filepath.Join(env.dagsDir, tc.edited+".yaml"), []byte(lockTestSaved), 0o600))
 			}
 			svc, data := env.withSuspensions(t)
-			data.settings, data.inUse = tc.settings, tc.inUse
+			data.settings = tc.settings
+			if tc.other != "" {
+				data.addToSearchPath(t, tc.other)
+			}
 
 			_, err := svc.Pull(env.ctx)
 
@@ -799,6 +805,53 @@ func TestRenameLeavesOtherDAGActive(t *testing.T) {
 			assert.Equal(t, []string{"team/report"}, result.NotSuspended)
 			assert.Contains(t, result.Message, "not suspended, since another DAG has the new name of a suspended DAG: team/report")
 			assert.Equal(t, 1, data.lookups)
+		})
+	}
+}
+
+// A suspended DAG that git sync renames to the name of a DAG in a search path
+// stays suspended. Its file hides that DAG, so the suspend flag is its own. In a
+// folder that no DAG is read from, it hides nothing.
+func TestRenameOverHiddenDAGStaysSuspended(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, newID string
+		pull        bool
+		want        []string
+	}{
+		{name: "Move", newID: "report", want: []string{"etl", "report"}},
+		{name: "Pull", newID: "report", pull: true, want: []string{"etl", "report"}},
+		{name: "MoveToFolder", newID: "team/report", want: []string{"etl"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := newPullExternalPushTest(t, []pullExternalTestFile{
+				{path: "main.yaml", content: lockTestRemote},
+				{path: "etl.yaml", content: lockTestSynced},
+			})
+			svc, data := env.withSuspensions(t, "etl")
+			data.settings["etl"] = "etl"
+			data.addToSearchPath(t, "report")
+
+			var result *gitsync.SyncResult
+			var err error
+			if tc.pull {
+				env.changeRemote(t, []string{"etl"}, []string{tc.newID})
+				result, err = svc.Pull(env.ctx)
+			} else {
+				result, err = svc.Move(env.ctx, "etl", tc.newID, "", false)
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, data.list())
+			assert.Equal(t, map[string]string{"etl": "etl"}, data.settings)
+			if len(tc.want) == 1 {
+				assert.Equal(t, []string{tc.newID}, result.NotSuspended)
+				return
+			}
+			assert.Empty(t, result.NotSuspended)
+			assert.Contains(t, result.Message, "queued runs and retries")
 		})
 	}
 }

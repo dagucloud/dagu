@@ -27,6 +27,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/a2apub"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/skill"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
 )
@@ -170,8 +171,12 @@ func (w LeftWebhook) String() string {
 	return fmt.Sprintf("the webhook of %s still points to %s: create one for %s and give senders its URL", oldName, oldName, newName)
 }
 
-// noteNotSuspended adds the DAGs of NotSuspended to the message.
-func (r *SyncResult) noteNotSuspended() {
+// noteSuspensions adds to the message what the suspend flags of renamed DAGs do
+// that nobody would expect. Those of hiding hide other DAGs.
+func (r *SyncResult) noteSuspensions(hiding []string) {
+	if len(hiding) > 0 {
+		r.Message += "; the suspend flag also holds back queued runs and retries of the hidden DAG of that name: " + strings.Join(hiding, ", ")
+	}
 	if len(r.NotSuspended) > 0 {
 		r.Message += "; not suspended, since another DAG has the new name of a suspended DAG: " + strings.Join(r.NotSuspended, ", ")
 	}
@@ -357,9 +362,9 @@ type DAGData interface {
 	// and, when webhook is set, the webhook, and reports whether oldName still
 	// has a webhook.
 	CarryData(ctx context.Context, oldName, newName string, keep, webhook bool) (drop func(context.Context) (webhookLeft bool), err error)
-	// NamesInUse returns which of names a DAG has already, other than the one
-	// whose file is at the path except.
-	NamesInUse(ctx context.Context, names []string, except string) (map[string]bool, error)
+	// NamesInUse returns how DAGs other than the one whose file is at the path
+	// except use the file name of each of ids.
+	NamesInUse(ctx context.Context, ids []string, except string) (map[string]persis.DAGNameUse, error)
 }
 
 // WithDAGData makes a DAG that the service renames, or that a pull finds
@@ -394,8 +399,9 @@ type carryOptions struct {
 type carriedRenames struct {
 	dags []*carriedDAG
 	// suspended and notSuspended hold the new IDs of suspended DAGs, the
-	// latter of those whose names other DAGs have.
-	suspended, notSuspended []string
+	// latter of those whose names other DAGs keep. hiding holds the suspended
+	// ones that hide another DAG.
+	suspended, notSuspended, hiding []string
 }
 
 // carriedDAG is a renamed DAG whose new name has a copy of what the old one
@@ -415,13 +421,11 @@ func (s *serviceImpl) carryRenames(ctx context.Context, state *State, renames []
 	if s.dagData == nil || len(renames) == 0 {
 		return result, nil
 	}
-	var newNames []string
+	var newIDs []string
 	for _, renamed := range renames {
-		for _, newID := range renamed.to {
-			newNames = append(newNames, path.Base(newID))
-		}
+		newIDs = append(newIDs, renamed.to...)
 	}
-	inUse, err := s.dagData.NamesInUse(ctx, newNames, opts.newPath)
+	uses, err := s.dagData.NamesInUse(ctx, newIDs, opts.newPath)
 	if err != nil {
 		return result, fmt.Errorf("failed to look up the new names of renamed DAGs: %w", err)
 	}
@@ -433,20 +437,22 @@ func (s *serviceImpl) carryRenames(ctx context.Context, state *State, renames []
 	}
 	// What is kept by a name that several files have is that of the DAG at the
 	// top.
-	taken := func(newID string) bool {
-		name := path.Base(newID)
-		return inUse[name] || name != newID && arriving[name] > 1
+	useOf := func(newID string) persis.DAGNameUse {
+		if name := path.Base(newID); name != newID && arriving[name] > 1 {
+			return persis.DAGNameTaken
+		}
+		return uses[newID]
 	}
 
 	for _, renamed := range renames {
-		if err := s.carrySuspension(ctx, renamed, taken, &result); err != nil {
+		if err := s.carrySuspension(ctx, renamed, useOf, &result); err != nil {
 			return result, err
 		}
 		if len(renamed.from) != 1 || len(renamed.to) != 1 {
 			warnSettingsStay(ctx, renamed.from, renamed.to, "several DAGs have one content")
 			continue
 		}
-		dag, err := s.carryData(ctx, state, renamed.from[0], renamed.to[0], taken, opts)
+		dag, err := s.carryData(ctx, state, renamed.from[0], renamed.to[0], useOf, opts)
 		if err != nil {
 			return result, err
 		}
@@ -459,20 +465,27 @@ func (s *serviceImpl) carryRenames(ctx context.Context, state *State, renames []
 
 // carrySuspension keeps the renamed DAGs suspended. Which of several became
 // which is unknown, so one that is suspended counts for all of them. A DAG
-// whose new name another one has shares its suspend flag, which stays as it is.
-func (s *serviceImpl) carrySuspension(ctx context.Context, renamed *renamedDAGs, taken func(newID string) bool, result *carriedRenames) error {
+// whose new name another one keeps shares its suspend flag, which stays as it
+// is. One that hides another DAG has the flag to itself, but for the runs of the
+// other that are queued or retried.
+func (s *serviceImpl) carrySuspension(ctx context.Context, renamed *renamedDAGs, useOf func(newID string) persis.DAGNameUse, result *carriedRenames) error {
 	oldID, err := s.firstSuspended(ctx, renamed.from)
 	if err != nil || oldID == "" {
 		return err
 	}
 	for _, newID := range renamed.to {
-		if !taken(newID) {
+		if use := useOf(newID); use != persis.DAGNameTaken {
 			if err := s.dagData.CarrySuspension(ctx, path.Base(oldID), path.Base(newID)); err != nil {
 				return fmt.Errorf("failed to keep the suspension of %q as %q: %w", oldID, newID, err)
 			}
 			logger.Info(ctx, "Suspended a DAG renamed from a suspended one",
 				slog.String("from", oldID), slog.String("to", newID))
 			result.suspended = append(result.suspended, newID)
+			if use == persis.DAGNameHiding {
+				logger.Warn(ctx, "The suspend flag of a renamed DAG also holds back queued runs and retries of the DAG that it hides",
+					slog.String("from", oldID), slog.String("to", newID))
+				result.hiding = append(result.hiding, newID)
+			}
 			continue
 		}
 		suspended, err := s.firstSuspended(ctx, []string{newID})
@@ -490,13 +503,13 @@ func (s *serviceImpl) carrySuspension(ctx context.Context, renamed *renamedDAGs,
 
 // carryData gives the DAG newID a copy of what oldID has. It returns nil when
 // that stays under the old name, since another DAG has either name.
-func (s *serviceImpl) carryData(ctx context.Context, state *State, oldID, newID string, taken func(newID string) bool, opts carryOptions) (*carriedDAG, error) {
+func (s *serviceImpl) carryData(ctx context.Context, state *State, oldID, newID string, useOf func(newID string) persis.DAGNameUse, opts carryOptions) (*carriedDAG, error) {
 	oldName, newName := path.Base(oldID), path.Base(newID)
 	if oldName != oldID && s.sharesName(state, oldID) {
 		warnSettingsStay(ctx, []string{oldID}, []string{newID}, "another DAG has the old name")
 		return nil, nil
 	}
-	if taken(newID) {
+	if useOf(newID) != persis.DAGNameFree {
 		warnSettingsStay(ctx, []string{oldID}, []string{newID}, "another DAG has the new name")
 		return nil, nil
 	}
@@ -907,7 +920,7 @@ func (s *serviceImpl) Pull(ctx context.Context) (*SyncResult, error) {
 	if len(result.Suspended) > 0 {
 		result.Message += "; suspended, as renames of a suspended DAG: " + strings.Join(result.Suspended, ", ")
 	}
-	result.noteNotSuspended()
+	result.noteSuspensions(syncResult.hiding)
 	for _, webhook := range result.LeftWebhooks {
 		result.Message += "; " + webhook.String()
 	}
@@ -931,6 +944,7 @@ type localSyncResult struct {
 	conflicts    []string
 	suspended    []string
 	notSuspended []string
+	hiding       []string
 	leftWebhooks []LeftWebhook
 }
 
@@ -1279,7 +1293,7 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 
 	return localSyncResult{
 		synced: synced, deleted: deleted, conflicts: conflicts,
-		suspended: carried.suspended, notSuspended: carried.notSuspended,
+		suspended: carried.suspended, notSuspended: carried.notSuspended, hiding: carried.hiding,
 	}, nil
 }
 
@@ -3167,7 +3181,7 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 		Timestamp:    time.Now(),
 		NotSuspended: carried.notSuspended,
 	}
-	result.noteNotSuspended()
+	result.noteSuspensions(carried.hiding)
 	return result, nil
 }
 
