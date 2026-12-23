@@ -1903,14 +1903,19 @@ func validateOutboundURL(ctx context.Context, rawURL string, allowInsecureHTTP, 
 }
 
 // validateWebhookDestination applies the webhook's network policy to its URL
-// and to the host that its Host header names, since an HTTP proxy forwards a
-// plain HTTP request to that host in place of the URL's.
+// and, over plain HTTP, to the host that its Host header names. An HTTP proxy
+// forwards a plain HTTP request to that host in place of the URL's, but it
+// tunnels HTTPS to the URL's host.
 func validateWebhookDestination(ctx context.Context, webhook *notificationmodel.WebhookTarget) error {
 	if err := validateOutboundURL(ctx, webhook.URL, webhook.AllowInsecureHTTP, webhook.AllowPrivateNetwork); err != nil {
 		return err
 	}
+	target, err := url.Parse(webhook.URL)
+	if err != nil {
+		return err
+	}
 	host := netutil.HostHeader(webhook.Headers)
-	if host == "" || webhook.AllowPrivateNetwork {
+	if host == "" || target.Scheme != "http" || webhook.AllowPrivateNetwork {
 		return nil
 	}
 	return validatePublicHost(ctx, (&url.URL{Host: host}).Hostname(), "webhook Host header")
