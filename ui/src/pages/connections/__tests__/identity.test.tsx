@@ -200,7 +200,7 @@ beforeEach(() => {
     }),
     'GET /connections': () => ({ connections: [] }),
     'GET /connections/{name}': () => identityConnection(),
-    'GET /dags': () => ({ dags: [{ fileName: 'etl/daily' }] }),
+    'GET /dags': () => ({ dags: [{ fileName: 'daily' }] }),
     'POST /identity/setup': ({ body }) => awsSetup(body as SetupRequest),
   };
   mocks.bodies = {};
@@ -255,10 +255,10 @@ describe('identity connection page', () => {
     expect(setupBodies()).toEqual([]);
 
     await user.click(screen.getByLabelText('DAG to trust'));
-    await user.click(await screen.findByText('etl/daily'));
-    expect(await screen.findByText(`${NAMESPACE}:dag:etl/daily`)).toBeVisible();
+    await user.click(await screen.findByText('daily'));
+    expect(await screen.findByText(`${NAMESPACE}:dag:daily`)).toBeVisible();
     expect(setupBodies()).toEqual([
-      { connection: 'warehouse', dag: 'etl/daily' },
+      { connection: 'warehouse', dag: 'daily' },
     ]);
     expect(screen.getByText(/can mint a token with any sub/)).toBeVisible();
     expect(screen.getByText(/The issuer is not pinned yet/)).toBeVisible();
