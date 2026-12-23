@@ -106,12 +106,16 @@ steps:
 
 - A name has 1 to 63 characters: lowercase letters, digits, and `-`, and it
   starts with a letter or a digit.
-- `image` and `name` can use declared params and the `env` of the DAG, and no
-  other reference, so that they have their values before the first step
-  starts. They cannot use a variable that a step sets, in its `env`, with
-  `output`, or as an approval input, or that Dagu sets for the run or a step,
-  also not through an entry of `env` that refers to one. A `dotenv` file does
-  not change them. The other keys are literal.
+- `image` and `name` can refer to params that the DAG declares by name and to
+  the `env` of the DAG, and to nothing else. They take their values from
+  these when the run starts. A variable that a step sets, in its `env`, with
+  an output, or as an approval or push-back input, does not change them, and
+  neither does a `dotenv` file.
+- An entry of `env` that they read can also refer to `consts` and to
+  variables of the host. Neither they nor such an entry can run a command or
+  refer to a step, to another scope, such as `context`, or to a variable that
+  Dagu sets for the run or a step or whose name starts with `DAGU_`.
+- The other keys are literal.
 - `cpus` is a whole number from 1 to 2147483647.
 - A size is a whole number with `MiB` or `GiB`.
 - A document can describe a name more than once only with the same settings,
@@ -401,9 +405,9 @@ ran since the start of the sandbox shares one.
 - a string that no object in the document describes
 - two objects of one name that differ
 - `false` on a DAG
-- `image` or `name` with a reference to anything but declared params and the
-  `env` of the DAG, or to a variable that a step or Dagu sets, also through an
-  entry of `env`
+- `image` or `name` with a reference that
+  [The Field `sandbox`](#the-field-sandbox) does not allow, also in an entry
+  of `env` that it reads
 - `sandbox` on a step whose action cannot run in one, or that runs on another
   host: with `nodes`, or a `run` step of a DAG with `ssh` or `node: required`
 - `sandbox` together with `container` on one step, or on one DAG

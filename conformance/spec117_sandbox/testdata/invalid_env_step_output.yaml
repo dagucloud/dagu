@@ -1,9 +1,0 @@
-steps:
-  - id: tag
-    run: echo v=22 >> "$DAGU_OUTPUT_FILE"
-    outputs: [{ name: v }]
-  - id: a
-    depends: tag
-    env: [{ IMG: "node:${steps.tag.outputs.v}" }]
-    sandbox: { image: "${env.IMG}" }
-    run: ls

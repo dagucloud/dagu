@@ -5,5 +5,5 @@ steps:
   - id: a
     depends: tag
     env: [{ IMG: "node:${IMAGE_TAG}" }]
-    sandbox: { image: "${IMG}", name: "dev-${IMG}" }
+    sandbox: { image: "${IMG}", name: "dev-${env.IMG}" }
     run: ls

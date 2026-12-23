@@ -1,0 +1,13 @@
+params:
+  - one
+  - CFG: '{"image": "node:22"}'
+steps:
+  - id: a
+    sandbox: { image: "node:${params.nope}", name: "dev-$1" }
+    run: ls
+  - id: b
+    sandbox: { image: "node:${9}", name: "dev-${params.CFG.image}" }
+    run: ls
+  - id: c
+    sandbox: { image: "node:$@", name: "dev-${params}" }
+    run: ls

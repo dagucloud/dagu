@@ -154,6 +154,14 @@ func TestPathReferenceNames(t *testing.T) {
 	assert.Empty(t, value.PathReferenceNames(`node:${TAG}-$TAG-${env.TAG}-\$ACR.io`))
 }
 
+func TestReferences(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, []string{"${params.env}", "$TAG", "${A:-b}", "$1", "${A:-${B}"},
+		value.References(`dev-${params.env}-$TAG.io-\${X}-${A:-b}$1-$@-${A:-${B}}`))
+	assert.Empty(t, value.References(`a-\${TAG}-$-b`))
+}
+
 func TestWithoutReferences(t *testing.T) {
 	t.Parallel()
 

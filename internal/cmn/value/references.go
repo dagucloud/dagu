@@ -152,6 +152,18 @@ func HasAnyReference(raw string) bool {
 	return false
 }
 
+// References returns each unescaped ${...}, $NAME, and $N reference in raw as
+// written, in order: the forms that HasAnyReference finds.
+func References(raw string) []string {
+	var refs []string
+	for _, loc := range reVarSubstitution.FindAllStringIndex(raw, -1) {
+		if !isEscapedDollar(raw, loc[0]) {
+			refs = append(refs, raw[loc[0]:loc[1]])
+		}
+	}
+	return refs
+}
+
 // WithoutReferences returns raw without its unescaped ${...}, $NAME, and $N
 // references, the forms that HasAnyReference finds.
 func WithoutReferences(raw string) string {

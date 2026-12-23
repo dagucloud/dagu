@@ -27,7 +27,9 @@ func TestSandboxErrors(t *testing.T) {
 	t.Parallel()
 
 	const remote = "its provider or a fallback entry is a remote agent, which runs on another host"
-	const onlyParamsAndEnv = "can refer only to params and the env of the DAG"
+	const onlyParamsAndEnv = "can refer only to params that the DAG declares by name and to the env of the DAG"
+	const undefined = "is neither a declared param nor in the env of the DAG"
+	const daguVariable = "a variable that Dagu sets or reserves"
 	for _, tc := range []struct {
 		file  string
 		parts []string
@@ -53,35 +55,53 @@ func TestSandboxErrors(t *testing.T) {
 		{"invalid_cpus_large.yaml", []string{"sandbox.cpus", "2147483648 is too large"}},
 		{"invalid_disk_large.yaml", []string{"sandbox.disk", "4294967297GiB is too large"}},
 		{"invalid_dag_false.yaml", []string{"sandbox", "false is valid only on a step"}},
+		// image and name take their values when the run starts, which a
+		// variable that a step sets does not have.
 		{"invalid_output_reference.yaml", []string{
-			"steps[1].sandbox.image", `"node:${IMAGE_TAG}" refers to IMAGE_TAG, which a step sets with output`,
+			"steps[1].sandbox.image", `"node:${IMAGE_TAG}" refers to IMAGE_TAG, which ` + undefined, onlyParamsAndEnv,
 			"steps[1].sandbox.name", `"dev-$IMAGE_TAG" refers to IMAGE_TAG`,
 		}},
-		// A step's env takes its values when the step starts, also from the
-		// outputs of earlier steps, so image and name cannot read it.
 		{"invalid_env_reference.yaml", []string{
-			"steps[1].sandbox.image", `"${IMG}" refers to IMG, which a step sets in its env`, onlyParamsAndEnv,
-			"steps[1].sandbox.name", `"dev-${IMG}" refers to IMG`,
+			"steps[1].sandbox.image", `"${IMG}" refers to IMG, which ` + undefined,
+			"steps[1].sandbox.name", `"dev-${env.IMG}" refers to IMG`,
 		}},
-		{"invalid_env_step_output.yaml", []string{"steps[1].sandbox.image", `"${env.IMG}" refers to IMG, which a step sets in its env`}},
-		// In a step, an entry of the env of the DAG takes the value of a
-		// variable that it refers to when the step starts.
-		{"invalid_env_chain.yaml", []string{
-			"steps[1].sandbox.image", `"${IMG}" refers to IMG, whose value in env refers to IMAGE_TAG, which a step sets with output`,
-			"steps[1].sandbox.name", `"dev-${IMG}" refers to IMG, whose value in env refers to IMAGE_TAG`,
-		}},
-		// A push-back gives the step the text of the reviewer in TAG.
-		{"invalid_approval_input.yaml", []string{"steps[0].sandbox.image", `"node:${TAG}" refers to TAG, which a step sets as an approval input`}},
 		// A dotenv file in the working directory, which the sandbox can
 		// write, could give such a name its value.
 		{"invalid_undefined_reference.yaml", []string{
-			"steps[0].sandbox.image", `"${NOT_DEFINED}" refers to NOT_DEFINED, which is neither a declared param nor in the env of the DAG`, onlyParamsAndEnv,
+			"steps[0].sandbox.image", `"${NOT_DEFINED}" refers to NOT_DEFINED, which ` + undefined, onlyParamsAndEnv,
+		}},
+		// A positional param has no name, and a params reference other than
+		// ${params.NAME} reads no declared param.
+		{"invalid_param_references.yaml", []string{
+			"steps[0].sandbox.image", `"node:${params.nope}" refers to ${params.nope}, which the DAG does not declare`,
+			"steps[0].sandbox.name", `"dev-$1" refers to $1;`,
+			"steps[1].sandbox.image", `"node:${9}" refers to ${9};`,
+			"steps[1].sandbox.name", `"dev-${params.CFG.image}" refers to ${params.CFG.image}, which is not of the form ${params.NAME}`,
+			"steps[2].sandbox.image", `"node:$@" has a $ that starts no reference`,
+			"steps[2].sandbox.name", `"dev-${params}" refers to ${params}, which is not of the form ${params.NAME}`,
+		}},
+		// An entry of env that image or name reads follows the same rules.
+		{"invalid_env_scopes.yaml", []string{
+			"steps[1].sandbox.image", `"node:${RID}" refers to RID, whose value in env refers to ${context.run.id};`,
+			"steps[1].sandbox.name", `"dev-${OUT}" refers to OUT, whose value in env refers to ${steps.tag.outputs.v};`,
+			"steps[2].sandbox.image", `"node:${UND}" refers to UND, whose value in env refers to ${params.nope}, which the DAG does not declare`,
+			"steps[2].sandbox.name", `"dev-${STD}" refers to STD, whose value in env refers to the step tag`,
+			"steps[3].sandbox.image", `"node:${CMD}" refers to CMD, whose value in env runs a command`,
+			"steps[3].sandbox.name", `"dev-${CON}" refers to CON, whose value in env refers to ${consts.nope}, which the DAG does not declare`,
+			// A variable of the host can hold no path that the load can tell
+			// from a scope.
+			"steps[4].sandbox.image", `"node:${JSN}" refers to JSN, whose value in env refers to ${HOSTCFG.tag}, a path in a variable that ` + undefined,
 		}},
 		// Dagu replaces an entry of env named PWD with the working directory
-		// of the step.
+		// of the step, and a webhook run gets WEBHOOK_PAYLOAD from its
+		// trigger.
 		{"invalid_run_variable.yaml", []string{
-			"steps[0].sandbox.image", `"${PWD}" refers to PWD, which Dagu sets for each run or step`,
-			"steps[0].sandbox.name", `"dev-${STEP}" refers to STEP, whose value in env refers to DAG_RUN_STEP_NAME, which Dagu sets for each run or step`,
+			"steps[0].sandbox.image", `"${PWD}" refers to PWD, ` + daguVariable,
+			"steps[0].sandbox.name", `"dev-${STEP}" refers to STEP, whose value in env refers to DAG_RUN_STEP_NAME, ` + daguVariable,
+			"steps[1].sandbox.image", `"node:${PAYLOAD}" refers to PAYLOAD, whose value in env refers to WEBHOOK_PAYLOAD_FILE, ` + daguVariable,
+			"steps[1].sandbox.name", `"dev-${DAGU_NAMESPACE}" refers to DAGU_NAMESPACE, ` + daguVariable,
+			"steps[2].sandbox.image", `"node:${WEBHOOK_PAYLOAD}" refers to WEBHOOK_PAYLOAD, ` + daguVariable,
+			"steps[2].sandbox.name", `"dev-${DAGU_PROJECT}" refers to DAGU_PROJECT, ` + daguVariable,
 		}},
 		// A dollar that starts no reference is a character of the name.
 		{"invalid_name_dollar.yaml", []string{"sandbox.name", `"Bad Name_$"`}},
@@ -126,7 +146,8 @@ func TestSandboxErrors(t *testing.T) {
 // other than run and harness.run, human.task included, a harness.run step
 // whose agents all run on another host, a step with nodes, and a run step of
 // a DAG with ssh or node: required. An image can read a variable of env as
-// $NAME followed by a dot, as a registry host does.
+// $NAME followed by a dot, as a registry host does, and a path in its value.
+// An entry of env that it reads can refer to consts and to the host.
 func TestSandboxForms(t *testing.T) {
 	t.Parallel()
 
