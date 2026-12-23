@@ -91,6 +91,8 @@ type Attempt struct {
 	isClosing atomic.Bool                       // Flag to prevent writes during Close/Compact
 	// appended counts the records written since the file was opened or compacted.
 	appended int
+	// finished is whether the last record written is of a finished run.
+	finished bool
 	dag      *ir.DAG // DAG associated with the status file
 
 	// artifactRoot is the configured global artifact directory, where this
@@ -310,24 +312,16 @@ func (att *Attempt) Write(ctx context.Context, status ir.DAGRunStatus) error {
 	if att.writer == nil {
 		return fmt.Errorf("status file not open: %w", ErrStatusFileNotOpen)
 	}
-	if !att.writer.IsOpen() {
-		if err := att.writer.Open(); err != nil {
-			return fmt.Errorf("%w: reopen status file: %w", ErrWriteFailed, err)
-		}
-	}
-	if err := att.writer.prepareAppend(); err != nil {
-		return fmt.Errorf("%w: reopen status file: %w", ErrWriteFailed, err)
-	}
 
 	ir.NormalizeDAGRunConditions(&status)
 
 	stored := storedPaths(att.paths, status)
-	if writeErr := att.writer.Write(ctx, stored); writeErr != nil {
-		return fmt.Errorf("%w: %w", ErrWriteFailed, writeErr)
+	att.finished = stored.Status.IsTerminal()
+	if !att.finished || !att.replaceLocked(ctx, &stored) {
+		if err := att.appendLocked(ctx, &stored); err != nil {
+			return err
+		}
 	}
-
-	att.appended++
-	att.compactIfLargeLocked(ctx, &stored)
 
 	// Invalidate cache after successful write
 	if att.cache != nil {
@@ -352,6 +346,41 @@ func (att *Attempt) Write(ctx context.Context, status ir.DAGRunStatus) error {
 	return nil
 }
 
+// replaceLocked writes the record of a finished run by replacing the status
+// file with a file that holds only this record, and reports whether it did.
+// Others may change the run as soon as they can read that it finished, so the
+// attempt must not write again: a later compaction could put this record back
+// over their change.
+// Must be called with the write lock held.
+func (att *Attempt) replaceLocked(ctx context.Context, record *ir.DAGRunStatus) bool {
+	replaced, err := att.compactStatusLocked(ctx, record)
+	if err != nil {
+		logger.Warn(ctx, "Failed to compact status file", tag.Error(err))
+	}
+	return replaced
+}
+
+// appendLocked adds the record to the status file.
+// Must be called with the write lock held.
+func (att *Attempt) appendLocked(ctx context.Context, record *ir.DAGRunStatus) error {
+	if !att.writer.IsOpen() {
+		if err := att.writer.Open(); err != nil {
+			return fmt.Errorf("%w: reopen status file: %w", ErrWriteFailed, err)
+		}
+	}
+	if err := att.writer.prepareAppend(); err != nil {
+		return fmt.Errorf("%w: reopen status file: %w", ErrWriteFailed, err)
+	}
+	if err := att.writer.Write(ctx, *record); err != nil {
+		return fmt.Errorf("%w: %w", ErrWriteFailed, err)
+	}
+	att.appended++
+	if !att.finished {
+		att.compactIfLargeLocked(ctx, record)
+	}
+	return nil
+}
+
 // compactIfLargeLocked replaces the status file with a file that holds only
 // the given record, the last one written, when the file is larger than
 // statusFileMaxSize. A run that repeats a step without end appends records for
@@ -366,7 +395,7 @@ func (att *Attempt) compactIfLargeLocked(ctx context.Context, last *ir.DAGRunSta
 	if err != nil || info.Size() <= att.maxSize {
 		return
 	}
-	if err := att.compactStatusLocked(ctx, last); err != nil {
+	if _, err := att.compactStatusLocked(ctx, last); err != nil {
 		logger.Warn(ctx, "Failed to compact status file", tag.Error(err))
 	}
 }
@@ -405,6 +434,7 @@ func (att *Attempt) updateArtifactIndex(status ir.DAGRunStatus) error {
 }
 
 // Close properly closes the status file, performs compaction, and invalidates the cache.
+// It does not compact the file of a finished run, which others may have changed since.
 // It's safe to call Close multiple times. The context can be used to cancel the operation.
 func (att *Attempt) Close(ctx context.Context) error {
 	// Set the closing flag to prevent new writes
@@ -427,11 +457,13 @@ func (att *Attempt) Close(ctx context.Context) error {
 		return fmt.Errorf("failed to close writer: %w", closeErr)
 	}
 
-	// Attempt to compact the file
-	if compactErr := att.compactLocked(ctx); compactErr != nil {
-		logger.Warn(ctx, "Failed to compact file during close",
-			tag.Error(compactErr))
-		// Continue with close even if compaction fails
+	if !att.finished {
+		// Attempt to compact the file
+		if compactErr := att.compactLocked(ctx); compactErr != nil {
+			logger.Warn(ctx, "Failed to compact file during close",
+				tag.Error(compactErr))
+			// Continue with close even if compaction fails
+		}
 	}
 
 	// Invalidate the cache
@@ -457,18 +489,20 @@ func (att *Attempt) Compact(ctx context.Context) error {
 
 // compactLocked performs actual compaction with the lock already held
 func (att *Attempt) compactLocked(ctx context.Context) error {
-	return att.compactStatusLocked(ctx, nil)
+	_, err := att.compactStatusLocked(ctx, nil)
+	return err
 }
 
 // compactStatusLocked replaces the file with one record. The record is last
 // when it is not nil; otherwise it is the last valid record that the file holds.
-func (att *Attempt) compactStatusLocked(ctx context.Context, last *ir.DAGRunStatus) (retErr error) {
+// It reports whether it replaced the file, which can also come with an error.
+func (att *Attempt) compactStatusLocked(ctx context.Context, last *ir.DAGRunStatus) (replaced bool, retErr error) {
 	reopenWriter := att.writer
 	if reopenWriter != nil {
 		att.writer = nil
 		if err := reopenWriter.close(); err != nil {
 			att.writer = reopenWriter
-			return fmt.Errorf("failed to close writer before compaction: %w", err)
+			return false, fmt.Errorf("failed to close writer before compaction: %w", err)
 		}
 		defer func() {
 			// The writer stays set even when it cannot open, so that the next
@@ -490,27 +524,27 @@ func (att *Attempt) compactStatusLocked(ctx context.Context, last *ir.DAGRunStat
 		var err error
 		status, shouldCompact, err = att.statusForCompactionLocked(ctx)
 		if err == io.EOF {
-			return nil // Empty file, nothing to compact
+			return false, nil // Empty file, nothing to compact
 		}
 		if err != nil {
-			return fmt.Errorf("%w: %s: %v", ErrCompactFailed, att.file, err)
+			return false, fmt.Errorf("%w: %s: %v", ErrCompactFailed, att.file, err)
 		}
 	}
 	if !shouldCompact {
-		return nil
+		return false, nil
 	}
 
 	// Create a temporary file in the same directory
 	dir := filepath.Dir(att.file)
 	tempFile, err := os.CreateTemp(dir, compactTempPattern)
 	if err != nil {
-		return fmt.Errorf("failed to create temp file: %w", err)
+		return false, fmt.Errorf("failed to create temp file: %w", err)
 	}
 	tempFilePath := tempFile.Name()
 
 	// Close the temp file so we can use our writer
 	if err := tempFile.Close(); err != nil {
-		return fmt.Errorf("failed to close temp file: %w", err)
+		return false, fmt.Errorf("failed to close temp file: %w", err)
 	}
 
 	// Ensure temp file is cleaned up on error
@@ -527,21 +561,21 @@ func (att *Attempt) compactStatusLocked(ctx context.Context, last *ir.DAGRunStat
 	writer := NewWriter(tempFilePath)
 
 	if err := writer.Open(); err != nil {
-		return fmt.Errorf("failed to open temp file writer: %w", err)
+		return false, fmt.Errorf("failed to open temp file writer: %w", err)
 	}
 
 	if err := writer.Write(ctx, *status); err != nil {
 		_ = writer.close() // Best effort close
-		return fmt.Errorf("failed to write compacted data: %w", err)
+		return false, fmt.Errorf("failed to write compacted data: %w", err)
 	}
 
 	if err := writer.close(); err != nil {
-		return fmt.Errorf("failed to close temp file writer: %w", err)
+		return false, fmt.Errorf("failed to close temp file writer: %w", err)
 	}
 
 	// Use atomic rename for safer file replacement
 	if err := safeRename(tempFilePath, att.file); err != nil {
-		return fmt.Errorf("failed to replace original file: %w", err)
+		return false, fmt.Errorf("failed to replace original file: %w", err)
 	}
 
 	// Invalidate the cache after successful compaction
@@ -554,9 +588,9 @@ func (att *Attempt) compactStatusLocked(ctx context.Context, last *ir.DAGRunStat
 	// A running attempt keeps appending to the new file, whose directory
 	// entry must therefore survive a crash.
 	if err := fileutil.SyncDir(filepath.Dir(att.file)); err != nil {
-		return fmt.Errorf("failed to sync status directory: %w", err)
+		return true, fmt.Errorf("failed to sync status directory: %w", err)
 	}
-	return nil
+	return true, nil
 }
 
 // statusForCompactionLocked reads the current file and reports whether a

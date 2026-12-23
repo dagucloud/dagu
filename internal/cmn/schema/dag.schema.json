@@ -6198,6 +6198,12 @@
       "description": "A harness attempt whose provider is a reference takes no connection. The other checks of connection, effort, and options depend on whether the provider is a built-in CLI, which a harnesses entry of the same name replaces, so dagu validate makes them."
     },
     "harnessSkills": {
+      "oneOf": [
+        { "type": "string", "description": "A variable reference, such as ${params.skills}, that resolves at run time to a JSON-encoded array of the same items." },
+        { "$ref": "#/definitions/harnessSkillList" }
+      ]
+    },
+    "harnessSkillList": {
       "type": "array",
       "items": {
         "oneOf": [

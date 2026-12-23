@@ -352,7 +352,28 @@ explicit empty list clears skills that a handler would otherwise inherit. A
 handler that a DAG writes with its own list replaces the inherited list,
 names included.
 
-Within a DAG, a skill name has one source: a skill of the skills directory and
+`with.skills` may instead be a variable reference such as
+`skills: ${params.skills}` whose value is a JSON-encoded array of the same
+items, so one reusable DAG can take its skills from its caller. The value is
+validated when the step runs, before the provider is invoked, and `[]` means
+no skills. Its items must be `{source, name}` objects; a skill of the skills
+directory is named only in a literal list, and a name string in a variable's
+value is refused. At load, such a step is assumed to need skills from GitHub: Dagu
+infers Node.js for the DAG and applies the host-local check; the duplicate
+and one-source-per-name checks run against the resolved value of the step
+only.
+
+A variable value moves the choice of GitHub skill sources to whoever supplies
+the parameter, so a DAG that forwards an untrusted parameter into
+`with.skills` lets that caller choose which skill content the agent loads.
+Forward only trusted parameters. Concurrent runs, and steps of one DAG
+that share a working directory, naming one skill from different sources are
+not detected, as for literal sources of different DAGs, and a
+publication interrupted before its ownership record is written needs a manual
+cleanup of the skill directory.
+
+Within a DAG, a skill name has one source, checked at load for literal lists
+only: a skill of the skills directory and
 a skill from GitHub, or two different GitHub sources, cannot share a name.
 
 `dagu validate` reads each named skill of the skills directory as `chat.completion`
@@ -498,7 +519,9 @@ binary, unlike a remote action's schema. It checks:
 - A `harnesses:` entry's `prompt_flag` set when `prompt_mode` is not
   `flag`, or unset when it is: `prompt_flag is only valid when prompt_mode
   is flag` / `prompt_flag is required when prompt_mode is flag`.
-- `with.skills` not an array of `{source, name}` objects, with an invalid
+- `with.skills` not an array of skill names and `{source, name}` objects
+  (`dagu validate`), or, for a variable reference, not a JSON-encoded array of
+  `{source, name}` objects once the step runs, with an invalid
   source (an abbreviated commit included) or name, or with a duplicate name:
   for example `skills[0].source must be GitHub owner/repo, optionally
   followed by @<tag> or @<full commit SHA>`.
