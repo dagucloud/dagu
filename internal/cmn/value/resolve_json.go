@@ -84,6 +84,22 @@ func DecodeJSONObject(data []byte) (map[string]any, error) {
 	return object, nil
 }
 
+// DecodeJSONArray decodes data as one JSON array, with the numbers of
+// DecodeJSONObject. JSON null gives a nil slice.
+func DecodeJSONArray(data []byte) ([]any, error) {
+	if err := json.Unmarshal(data, new([]any)); err != nil {
+		return nil, err
+	}
+	var array []any
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&array); err != nil {
+		return nil, err
+	}
+	NormalizeJSONNumbers(array)
+	return array, nil
+}
+
 // maxExactInt is the largest magnitude a float64 represents without rounding.
 const maxExactInt = 1 << 53
 
