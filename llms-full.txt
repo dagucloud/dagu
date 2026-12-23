@@ -2553,10 +2553,6 @@ A DAG with `restart_policy: always` or `unless-stopped` is refused: the schedule
 
 ### dagu retry
 
-While another branch is still running, use **Retry** on a failed local command to run it again in the same root attempt. Fix the external cause first: earlier side effects remain. Only steps blocked by the failure can resume, after their dependencies are satisfied. A step whose result was already used is unavailable. This action requires the local runner, ends with the attempt, and never falls back to `dagu retry`.
-
-For the same action over REST, `POST /dag-runs/{name}/{dagRunId}/attempts/{attemptId}/retry` with the step's `stepName` and current `failureId` in the JSON body. The identifier is valid for one failure only. If the request is not confirmed, refresh the run before trying again.
-
 Retry a previous DAG run using the same run ID.
 
 ```sh
@@ -2568,6 +2564,8 @@ dagu retry <dag> --run-id/-r <id> [--step <name>] [--downstream] [--bypass-preco
 A retry goes where `dagu start` would place the run, so a retry of a run with a worker selector goes to the coordinator. A retry that resumes an agent session goes to the worker that holds it. A DAG that uses a global queue enqueues the retry instead, and the scheduler places it.
 
 A retried step with `nodes` runs again only on the nodes that did not succeed, keeping the nodes it last recorded, or matching its selector again when it has no readable records; see `nodes:` in the step types reference.
+
+`dagu retry` needs a finished run. While other steps still run, **Retry step** in the UI retries a failed command in the same attempt, or a failed step of a finished child run whose parallel step is still running. The run must be on the server's host. Fix the cause first: earlier side effects remain. Only steps that the failure blocked can start after it. Over REST, send `POST /dag-runs/{name}/{dagRunId}/attempts/{attemptId}/retry` with `stepName` and the step's `failureId`; for a child run, `failureId` is the child's attempt ID, and `child` has `parentStep` and `subDAGRunId`. A `202` means accepted, not succeeded. When the reply is lost, read the run before trying again.
 
 ### dagu human-task complete
 
