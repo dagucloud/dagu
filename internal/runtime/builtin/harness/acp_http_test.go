@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -33,6 +34,18 @@ type acpHTTPPeer struct {
 	cancelled <-chan struct{}
 	deleted   *atomic.Int32
 	closed    <-chan string
+	// hosts holds the distinct Host values of the requests received.
+	hosts *sync.Map
+}
+
+// receivedHosts returns the distinct Host values of the requests received.
+func (p acpHTTPPeer) receivedHosts() []string {
+	var hosts []string
+	p.hosts.Range(func(host, _ any) bool {
+		hosts = append(hosts, host.(string))
+		return true
+	})
+	return hosts
 }
 
 // acpHTTPCloseCapability advertises session/close in the "close" mode.
@@ -50,13 +63,12 @@ func newACPHTTPPeer(t *testing.T, mode string) acpHTTPPeer {
 	promptIDs := make(chan any, 1)
 	prompted, cancelled, closed := make(chan struct{}, 1), make(chan struct{}, 1), make(chan string, 10)
 	deleted := new(atomic.Int32)
+	hosts := new(sync.Map)
 	configLog := ""
 	result := func(id, value any) any { return map[string]any{"jsonrpc": "2.0", "id": id, "result": value} }
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "Bearer test-token", r.Header.Get("Authorization"))
-		if mode == "echo" {
-			assert.Equal(t, "acp.example.internal", r.Host)
-		}
+		hosts.Store(r.Host, struct{}{})
 		if mode == "unauthorized" {
 			http.Error(w, "secret diagnostic", http.StatusUnauthorized)
 			return
@@ -187,7 +199,7 @@ func newACPHTTPPeer(t *testing.T, mode string) acpHTTPPeer {
 		}
 	}))
 	t.Cleanup(server.Close)
-	return acpHTTPPeer{server: server, prompted: prompted, cancelled: cancelled, deleted: deleted, closed: closed}
+	return acpHTTPPeer{server: server, prompted: prompted, cancelled: cancelled, deleted: deleted, closed: closed, hosts: hosts}
 }
 
 // TestACPHTTP checks real POST/SSE/DELETE exchanges, cookies, and permission callbacks.
@@ -236,6 +248,7 @@ func TestACPHTTP(t *testing.T) {
 			require.EqualValues(t, 1, peer.deleted.Load())
 			if mode == "echo" {
 				require.Equal(t, "http:hello", out.String())
+				assert.Equal(t, []string{"acp.example.internal"}, peer.receivedHosts())
 			}
 		})
 	}
