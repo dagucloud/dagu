@@ -5074,7 +5074,7 @@ func TestAttemptRetryDispatchFailure(t *testing.T) {
 				case "timeout":
 					cfg.Timeout = time.Second
 				}
-				cfg.CheckAttemptStop = func(ctx context.Context) (bool, error) {
+				cfg.CheckAttemptStop = func(context.Context) (bool, error) {
 					if !atDispatch() {
 						return false, nil
 					}
