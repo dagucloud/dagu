@@ -1,0 +1,27 @@
+params:
+  - image: node:22
+working_dir: /srv/shop
+steps:
+  - id: fix
+    sandbox: { name: dev, image: "${params.image}" }
+    action: harness.run
+    with:
+      provider: codex
+      prompt: Fix the failing tests.
+  - id: test
+    sandbox: dev
+    run: npm test
+  - id: build
+    sandbox:
+      image: python:3.13
+      exclude: [target, packages/web/node_modules]
+      network: [pypi.org, "*.pythonhosted.org", "10.1.2.3:8080"]
+      cpus: 4
+      memory: 512MiB
+      disk: 2GiB
+    run: python build.py
+  - id: offline
+    sandbox: { image: python:3.13, network: [] }
+    run: python check.py
+  - id: push
+    run: git push

@@ -385,6 +385,10 @@
       "$ref": "#/definitions/identity",
       "description": "Workload identities of the steps whose process Dagu starts: run, container.run, docker.run, and s3 actions. A step's own identity replaces it, identity: false on a step opts out, and harness.run and agent.run never inherit it. Replaces the identity of the base config."
     },
+    "sandbox": {
+      "$ref": "#/definitions/sandbox",
+      "description": "Sandbox of every run and harness.run step, lifecycle handlers included. A step's own sandbox replaces it, and sandbox: false on a step runs it on the host. Not valid in a base config."
+    },
     "tools": {
       "anyOf": [
         {
@@ -1590,6 +1594,50 @@
       "additionalProperties": true,
       "description": "Top-level inline JSON Schema for DAG params. This form is recognized only when `type` is `object` and `properties` is present."
     },
+    "sandbox": {
+      "description": "A Linux environment on this host with its own files, processes, and network, which sees only the working directory of the step. An object describes a sandbox. A text is the name of one that an object in the same DAG describes.",
+      "oneOf": [
+        { "$ref": "#/definitions/sandboxName" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["image"],
+          "properties": {
+            "image": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Reference of the OCI image that holds the sandbox's files, such as node:22. Can use params and env."
+            },
+            "name": {
+              "$ref": "#/definitions/sandboxName",
+              "description": "Name under which steps, also of other DAGs in the namespace, share the sandbox and what they install in it. Without a name, only the steps of this DAG run share it."
+            },
+            "exclude": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 },
+              "default": ["node_modules", ".venv"],
+              "description": "Folders, relative to the working directory, that are not shared with the host. The sandbox keeps its own at that path."
+            },
+            "network": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 },
+              "description": "The only destinations that the sandbox reaches: a host name, a wildcard such as *.github.io, or an IP address, with an optional port, 443 by default. Without this key, every public address. An empty list means none."
+            },
+            "cpus": { "type": "integer", "minimum": 1, "default": 2, "description": "CPUs that the sandbox can use." },
+            "memory": { "$ref": "#/definitions/sandboxSize", "default": "4GiB", "description": "Memory that the sandbox can use." },
+            "disk": { "$ref": "#/definitions/sandboxSize", "default": "20GiB", "description": "Space for what the sandbox writes to its own files." }
+          }
+        }
+      ]
+    },
+    "sandboxName": {
+      "type": "string",
+      "pattern": "^([a-z0-9][a-z0-9-]{0,62}|.*\\$.*)$"
+    },
+    "sandboxSize": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*(MiB|GiB)$"
+    },
     "identity": {
       "oneOf": [
         { "$ref": "#/definitions/connectionName" },
@@ -2649,6 +2697,13 @@
           ],
           "description": "Workload identities whose credentials the process of this step gets, in place of those of the DAG, or false for none. Only a step whose process Dagu starts can name one: run, container.run, docker.run, harness.run, agent.run, and s3 actions, but not with nodes. Not valid in defaults or on a step of foreach.steps."
         },
+        "sandbox": {
+          "oneOf": [
+            { "const": false },
+            { "$ref": "#/definitions/sandbox" }
+          ],
+          "description": "Sandbox that the command of this step runs in, in place of the one of the DAG, or false to run it on the host. Only run and harness.run steps can have one, without container, nodes, chat, ask_user, conversation, mcp_servers, or a model connection."
+        },
         "env": {
           "oneOf": [
             {
@@ -2918,6 +2973,7 @@
                 { "required": ["parallel"] },
                 { "required": ["repeat_policy"] },
                 { "required": ["retry_policy"] },
+                { "required": ["sandbox"] },
                 { "required": ["signal_on_stop"] },
                 { "required": ["stderr"] },
                 { "required": ["stdin"] },

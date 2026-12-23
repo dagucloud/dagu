@@ -1,0 +1,6 @@
+sandbox: { image: node:22 }
+steps:
+  - id: a
+    description: Runs on the host without a word otherwise.
+    action: agent.run
+    with: { provider: claude, prompt: Review. }

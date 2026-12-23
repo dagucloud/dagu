@@ -173,6 +173,10 @@ type step struct {
 	parsedOutputCached bool
 	outputsSet         bool
 	inputsSet          bool
+	// Sandbox is the sandbox of the step, or false for none (Spec 117).
+	Sandbox any `yaml:"sandbox,omitempty"`
+	// sandboxSet reports that the step has the key sandbox, null included.
+	sandboxSet bool
 	// identitySet reports that the step has the key identity, null included.
 	identitySet bool
 	// stepDefaults holds the defaults applied to the step, or nil.
@@ -566,6 +570,7 @@ type stepActionStage []stepActionBuilder
 
 var stepExecutionTargetStage = stepActionStage{
 	{"container", buildStepContainer, false},
+	{sandboxKey, buildStepSandbox, false},
 	{"parallel", buildStepParallel, false},
 	{"foreach", nil, false},
 	{"subDAG", buildStepSubDAG, false},

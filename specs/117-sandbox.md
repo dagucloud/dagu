@@ -2,7 +2,7 @@
 
 ## Status
 
-Not implemented.
+Partially implemented.
 
 The behavior lands in parts behind the undocumented switch
 `experimental_sandbox`, off by default. With the switch off, `sandbox` is an
@@ -10,6 +10,13 @@ unknown field of a DAG and of a step, and `dagu sandbox` answers as a command
 that does not exist. Each part updates this status and adds conformance tests
 for what the binary shows. The switch goes away when every section below is
 implemented.
+
+Implemented so far, with the switch on:
+
+- [The Field `sandbox`](#the-field-sandbox),
+  [Which Steps Run in a Sandbox](#which-steps-run-in-a-sandbox), and what
+  `dagu validate` refuses. A sandboxed step fails before its command, on every
+  host.
 
 ## Scope
 
@@ -96,11 +103,10 @@ steps:
   starts with a letter or a digit.
 - `image` and `name` can use params and `env`. They must have their values before
   the first step starts. The other keys are literal.
-- A size is a number with `MiB` or `GiB`.
+- A size is a whole number with `MiB` or `GiB`.
 - A document can describe a name more than once only with the same keys and
   values.
-- A document that a DAG inherits from, such as a base config, cannot have the
-  field.
+- A base config cannot have the field, and neither can its steps and handlers.
 
 ### Which Steps Run in a Sandbox
 
@@ -109,6 +115,11 @@ steps:
 `sandbox` on a DAG is the default of these steps, lifecycle handlers included. It
 does not apply to other actions, which run as without it. A step's own `sandbox`
 replaces it whole.
+
+An `agent.run` step, a step with a `container`, and a `harness.run` step that
+[Agents](#agents) excludes cannot run in the sandbox of the DAG. They are errors
+unless the step sets `sandbox: false`, so that none runs on the host unnoticed.
+Steps that run on another host, such as those with `nodes`, keep running there.
 
 These run on the host in every case: preconditions, `repeat_policy` conditions,
 command substitution, and `params[].eval`. A child DAG run does not take the
@@ -263,8 +274,9 @@ with [`dagu sandbox shell`](#commands), and the sign-in is kept as other files a
 
 Dagu sets `IS_SANDBOX=1`, by which a CLI can learn that it may work as root.
 
-`fallback` entries run in the same sandbox. A `chat` or `conversation` step, and a
-step that uses a model connection or `mcp_servers`, cannot have a sandbox.
+`fallback` entries run in the same sandbox. A step with `chat`,
+`ask_user`, or `conversation`, and a step that uses a model connection or
+`mcp_servers`, cannot have a sandbox.
 
 ### Images
 

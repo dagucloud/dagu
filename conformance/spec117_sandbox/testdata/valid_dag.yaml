@@ -1,0 +1,23 @@
+sandbox: { name: dev, image: node:22 }
+steps:
+  - id: test
+    run: npm test
+  - id: each
+    foreach:
+      items: [a, b]
+      steps:
+        - id: one
+          run: npm test
+  - id: fetch
+    action: http.request
+    with: { method: GET, url: https://example.com }
+  - id: push
+    sandbox: false
+    run: git push
+  - id: review
+    sandbox: false
+    action: agent.run
+    with: { provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: Review. }
+handler_on:
+  exit:
+    run: echo done

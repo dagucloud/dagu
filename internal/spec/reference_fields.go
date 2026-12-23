@@ -170,6 +170,7 @@ func (w *referenceFieldWalker) walkStep(path string, step ir.Step) {
 	}
 	w.walkStructuredOutput(path+".output", step.StructuredOutput, base)
 	w.walkContainer(path+".container", step.Container, base)
+	w.walkSandbox(path+"."+sandboxKey, step.Sandbox, base)
 	w.walkLLM(path+".llm", step.LLM, base)
 	w.walkMessages(path+".messages", step.Messages, base)
 	w.walkAgentRun(path, step.AgentRun, base)
@@ -478,6 +479,14 @@ func (w *referenceFieldWalker) walkContainer(path string, container *ir.Containe
 
 // walkSSH emits the DAG-level SSH fields that resolve with the steps[].with
 // rules. Shell arguments come from the ssh.shell value.
+func (w *referenceFieldWalker) walkSandbox(path string, sandbox *ir.Sandbox, base ReferenceField) {
+	if sandbox == nil {
+		return
+	}
+	w.add(base.withPathValue(path+".image", sandbox.Image).withField(cmnvalue.ContainerField(path + ".image")))
+	w.add(base.withPathValue(path+".name", sandbox.Name).withField(cmnvalue.ContainerField(path + ".name")))
+}
+
 func (w *referenceFieldWalker) walkSSH(path string, cfg *ir.SSHConfig, base ReferenceField) {
 	if cfg == nil {
 		return

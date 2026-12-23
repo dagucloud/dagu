@@ -1,0 +1,5 @@
+name: fails_closed
+sandbox: { image: node:22 }
+steps:
+  - id: write
+    run: touch "$TRACE"

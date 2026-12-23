@@ -49,6 +49,10 @@ type ExecutorFactory func(ctx context.Context, step ir.Step) (Executor, error)
 
 // NewExecutor creates a new Executor based on the step's executor type.
 func NewExecutor(ctx context.Context, step ir.Step) (Executor, error) {
+	if step.Sandbox != nil {
+		// A sandboxed step never falls back to the host.
+		return nil, fmt.Errorf("step %q cannot run in a sandbox: this version of Dagu cannot start one", step.Name)
+	}
 	executorRegistryMu.RLock()
 	factory, ok := executorRegistry[step.ExecutorConfig.Type]
 	executorRegistryMu.RUnlock()

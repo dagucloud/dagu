@@ -1,0 +1,5 @@
+steps:
+  - id: a
+    sandbox: { image: node:22 }
+    container: { image: node:22 }
+    run: ls
