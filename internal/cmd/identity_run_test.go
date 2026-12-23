@@ -5,10 +5,14 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -181,7 +185,7 @@ func TestIdentityOfNamespace(t *testing.T) {
 }
 
 // A run that can get no token of an identity fails before its first step, and
-// says what to change. It pins no issuer.
+// says what to change.
 func TestIdentityAdmission(t *testing.T) {
 	t.Parallel()
 	for name, tt := range map[string]struct {
@@ -189,23 +193,20 @@ func TestIdentityAdmission(t *testing.T) {
 		args           []string
 		want           string
 	}{
-		"NoIssuer":       {"", identityStep, nil, "no identity issuer"},
+		"NotConnected":   {"", identityStep, nil, identity.ErrNotConnected.Error()},
 		"ConnectionsOff": {"experimental_connections: false\n", "identity: warehouse\nsteps:\n  - run: echo ok\n", nil, "connections are not enabled"},
 		"Missing":        {"experimental_connections: true\n", "identity: warehouse\nsteps:\n  - run: echo ok\n", nil, `connection "warehouse": connection not found`},
 		"Workspace":      {"", identityStep, []string{"--labels=workspace=payments"}, "workspace"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			settings := "experimental_workload_identity: true\n" + tt.settings
-			if name != "NoIssuer" {
-				settings += "identity: {issuer: '" + testIssuer + "'}\n"
+			h := newIdentityHome(t, false)
+			if name == "NotConnected" {
+				require.NoError(t, os.RemoveAll(filepath.Join(h.home, "data", "license")))
 			}
-			h := newNamespacesHome(t, false)
-			config, err := os.ReadFile(h.config)
-			require.NoError(t, err)
-			require.NoError(t, os.WriteFile(h.config, append(config, settings...), 0o600))
+			h.configure(t, tt.settings)
 			h.write(t, "daily.yaml", tt.yaml)
-			_, _, err = h.runDagu(t, []*cobra.Command{Start()}, append([]string{"start", "--run-id=run-1", "daily"}, tt.args...)...)
+			_, _, err := h.runDagu(t, []*cobra.Command{Start()}, append([]string{"start", "--run-id=run-1", "daily"}, tt.args...)...)
 			require.ErrorContains(t, err, tt.want)
 
 			ctx, err := NewContext(h.command(t, "start", ""), nil)
@@ -217,22 +218,72 @@ func TestIdentityAdmission(t *testing.T) {
 			assert.Equal(t, ir.Failed, status.Status)
 			assert.Contains(t, status.Error, tt.want)
 			assert.Equal(t, ir.NodeNotStarted, status.Nodes[0].Status)
-			pinned, err := ctx.serverStores.IdentityKeyStore().Issuer(context.Background())
-			require.NoError(t, err)
-			assert.Empty(t, pinned)
 		})
 	}
 }
 
-// A run can mint the server's first token, so it sends the key to Dagu Cloud,
-// and goes on when that fails.
-func TestIdentityRunSendsKeys(t *testing.T) {
-	t.Parallel()
-	h, stores, _ := newCloudIdentityHome(t)
-	h.write(t, "daily.yaml", identityStep)
-	_, _, err := h.runDagu(t, []*cobra.Command{Start()}, "start", "daily")
-	require.NoError(t, err)
-	uploader, err := stores.IdentityUploader(t.Context(), nil)
-	require.NoError(t, err)
-	assert.Equal(t, cloudconn.ErrNotConnected.Error(), uploader.Status(t.Context()).Error)
+// identityCloud is Dagu Cloud where commands publish their server's keys. It
+// counts the requests of each server.
+type identityCloud struct {
+	mu   sync.Mutex
+	sent map[string]int
+}
+
+func (c *identityCloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ServerID string        `json:"server_id"`
+		JWKS     identity.JWKS `json:"jwks"`
+	}
+	if r.URL.Path != "/api/v1/servers/identity/keys" || json.NewDecoder(r.Body).Decode(&body) != nil || len(body.JWKS.Keys) != 1 {
+		http.NotFound(w, r)
+		return
+	}
+	c.mu.Lock()
+	c.sent[body.ServerID]++
+	c.mu.Unlock()
+	_ = json.NewEncoder(w).Encode(cloudconn.IdentityIssuer{
+		Issuer: "https://" + r.Host + "/oidc/servers/" + body.ServerID, JWKS: body.JWKS,
+	})
+}
+
+// A run, a test, and a setup whose provider reads the keys at the issuer each
+// send the server's first key to Dagu Cloud, and no command sends it again. The
+// test replaces the default transport, so it does not run in parallel.
+func TestIdentityKeysReachDaguCloud(t *testing.T) {
+	cloud := &identityCloud{sent: map[string]int{}}
+	server := httptest.NewTLSServer(cloud)
+	defer server.Close()
+	transport := http.DefaultTransport
+	// It leads example.com to the server.
+	http.DefaultTransport = server.Client().Transport
+	defer func() { http.DefaultTransport = transport }()
+
+	for name, tt := range map[string]struct {
+		args []string
+		sent int
+	}{
+		"Run":         {[]string{"start", "daily"}, 1},
+		"Test":        {[]string{"identity", "test", "oidc", "--audience=https://api.example"}, 1},
+		"SetupAWS":    {append([]string{"identity", "setup"}, awsSetup("--dag=daily")...), 1},
+		"SetupGoogle": {[]string{"identity", "setup", "gcp", "--pool-provider", testPoolProvider, "--dag=daily"}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newConnectedHome(t, false, "https://example.com")
+			h.write(t, "daily.yaml", identityStep)
+			for range 2 {
+				_, stderr, err := h.runDagu(t, []*cobra.Command{Start(), Identity()}, tt.args...)
+				require.NoError(t, err, stderr)
+			}
+			ctx, err := NewContext(h.command(t, "start", ""), nil)
+			require.NoError(t, err)
+			identityServer, err := ctx.serverStores.IdentityServer()
+			require.NoError(t, err)
+			assert.Equal(t, tt.sent, cloud.sent[identityServer.ID])
+
+			// The server finds what the command was answered.
+			uploader, err := ctx.serverStores.IdentityUploader(ctx, nil)
+			require.NoError(t, err)
+			assert.Equal(t, tt.sent == 1, !uploader.Status(ctx).AcknowledgedAt.IsZero())
+		})
+	}
 }

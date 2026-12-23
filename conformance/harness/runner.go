@@ -6,6 +6,7 @@ package harness
 import (
 	"bytes"
 	"context"
+	"debug/buildinfo"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -714,6 +716,25 @@ func commandTimeout(t *testing.T) time.Duration {
 func Binary(t *testing.T) string {
 	t.Helper()
 	return daguBinary(t)
+}
+
+// testHooksTag is the build tag of the hooks that some tests need in the
+// binary, such as where it finds the Desktop folder. Releases never set it.
+const testHooksTag = "dagu_desktop_test"
+
+// RequireTestHooks fails unless binary has the hooks for tests, as `make
+// conformance` and CI build it.
+func RequireTestHooks(binary string) error {
+	info, err := buildinfo.ReadFile(binary)
+	if err != nil {
+		return fmt.Errorf("reading the build of DAGU_BIN: %w", err)
+	}
+	for _, setting := range info.Settings {
+		if setting.Key == "-tags" && slices.Contains(strings.Split(setting.Value, ","), testHooksTag) {
+			return nil
+		}
+	}
+	return errors.New("DAGU_BIN was built without -tags " + testHooksTag + ", so it lacks the hooks that this test needs")
 }
 
 func (r *Runner) binaryPath() string {

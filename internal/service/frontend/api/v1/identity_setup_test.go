@@ -4,6 +4,7 @@
 package api_test
 
 import (
+	"context"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,16 +15,18 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/identitytest"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
+	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
-const (
-	setupIssuer = "https://dagu.example.com/ops/oidc"
-	setupVault  = "https://vault.example.com:8200"
-)
+const setupVault = "https://vault.example.com:8200"
 
 // setupClient sends requests about identities with one login.
 type setupClient struct {
@@ -71,7 +74,7 @@ func writeDAG(t *testing.T, dir, file, content string) {
 // setup trusts the sub of that DAG's file.
 func TestIdentitySetupOfDAG(t *testing.T) {
 	t.Parallel()
-	server := setupBuiltinAuthServer(t, withIdentity)
+	server := setupBuiltinAuthServer(t, withIdentity(t))
 	admin := setupClient{server: server, token: getAdminToken(t, server)}
 	writeDAG(t, server.Config.Paths.DAGsDir, "nightly.yaml", `
 name: backup
@@ -116,9 +119,9 @@ handler_on:
 	serverID := admin.status(t).ServerId
 	namespace := "server:" + serverID + ":namespace:ops"
 	aws := admin.setup(t, api.IdentitySetupRequest{Dag: new("nightly"), Provider: identities[0].Provider, Identity: identities[0].Identity})
-	assert.Nil(t, aws.Error)
+	require.Nil(t, aws.Error, valueOf(aws.Error))
 	assert.Equal(t, new(namespace+":dag:nightly"), aws.Subject)
-	assert.Equal(t, new(setupIssuer), aws.Issuer)
+	assert.Equal(t, new(cloudIssuer(serverID)), aws.Issuer)
 	assert.Equal(t, new("sts.amazonaws.com"), aws.Identity.Audience)
 	assert.Equal(t, setup.TrustBoundary, aws.TrustBoundary)
 	for _, document := range []string{*aws.Terraform, *aws.Cli, aws.CloudFormation.Cli} {
@@ -126,8 +129,6 @@ handler_on:
 	}
 	assert.Equal(t, "111122223333", aws.CloudFormation.Account)
 	assert.Contains(t, aws.CloudFormation.Template, "AWSTemplateFormatVersion")
-	// AWS reads the keys at the issuer, so its setup creates none.
-	assert.Empty(t, admin.status(t).Keys)
 
 	vault := admin.setup(t, api.IdentitySetupRequest{Dag: new("nightly"), Provider: identities[1].Provider, Identity: identities[1].Identity})
 	assert.Contains(t, *vault.Cli, "BEGIN PUBLIC KEY")
@@ -152,7 +153,7 @@ handler_on:
 
 func TestIdentitySetupOfConnection(t *testing.T) {
 	t.Parallel()
-	server := setupBuiltinAuthServer(t, withIdentity)
+	server := setupBuiltinAuthServer(t, withIdentity(t))
 	admin := setupClient{server: server, token: getAdminToken(t, server)}
 	writeDAG(t, server.Config.Paths.DAGsDir, "of-ops.yaml", "labels: [workspace=ops]\nsteps:\n  - run: \"true\"\n")
 
@@ -162,7 +163,7 @@ func TestIdentitySetupOfConnection(t *testing.T) {
 		Identity: &api.ConnectionIdentity{PoolProvider: new(identityPoolProvider), Scope: new(api.ConnectionIdentityScopeNamespace)},
 	})
 	namespace := "server:" + serverID + ":namespace:default"
-	assert.Equal(t, new(setupIssuer), created.Issuer)
+	assert.Equal(t, new(cloudIssuer(serverID)), created.Issuer)
 	assert.Equal(t, &namespace, created.SubjectPrefix)
 
 	// The first setup for Google creates the server's key, which a viewer may
@@ -175,7 +176,6 @@ func TestIdentitySetupOfConnection(t *testing.T) {
 	assert.Equal(t, &namespace, setup.Subject)
 	assert.Empty(t, setup.Notes)
 	assert.Contains(t, *setup.Cli, "workload-identity-pools create ")
-	assert.False(t, setup.IssuerPinned)
 
 	setup = viewer.setup(t, api.IdentitySetupRequest{Connection: new("warehouse"), PoolExists: new(true)})
 	assert.NotContains(t, *setup.Cli, "workload-identity-pools create ")
@@ -232,7 +232,7 @@ func TestIdentitySetupOfConnection(t *testing.T) {
 // Anyone else reads the claims and who can.
 func TestIdentitySetupCreatesKey(t *testing.T) {
 	t.Parallel()
-	server := setupBuiltinAuthServer(t, withIdentity)
+	server := setupBuiltinAuthServer(t, withIdentity(t))
 	admin := setupClient{server: server, token: getAdminToken(t, server)}
 	for _, name := range []string{"ops", "lab"} {
 		server.Client().Post("/api/v1/workspaces", map[string]string{"name": name}).
@@ -248,6 +248,7 @@ func TestIdentitySetupCreatesKey(t *testing.T) {
 	inOps, inLab := labManager, labManager
 	inOps.query, inLab.query = "?workspace=ops", "?workspace=lab"
 
+	serverID := admin.status(t).ServerId
 	google := api.IdentitySetupRequest{
 		Provider: new(api.ConnectionProviderNameGcp),
 		Identity: &api.ConnectionIdentity{PoolProvider: new(identityPoolProvider), Scope: new(api.ConnectionIdentityScopeNamespace)},
@@ -270,7 +271,7 @@ func TestIdentitySetupCreatesKey(t *testing.T) {
 		assert.Equal(t, new(api.IdentitySetupErrorCodeNoKey), setup.ErrorCode)
 		assert.Contains(t, *setup.Error, "no signing key yet")
 		assert.Contains(t, *setup.Error, "may create connections here")
-		assert.Equal(t, new(setupIssuer), setup.Issuer)
+		assert.Equal(t, new(cloudIssuer(serverID)), setup.Issuer)
 		assert.Contains(t, *setup.Subject, ":namespace:"+tc.namespace)
 		assert.Nil(t, setup.Terraform)
 		assert.Nil(t, setup.Cli)
@@ -280,12 +281,44 @@ func TestIdentitySetupCreatesKey(t *testing.T) {
 	created := inLab.setup(t, google)
 	assert.Nil(t, created.Error)
 	assert.Nil(t, created.ErrorCode)
-	// The issuer is pinned by the first token alone.
 	status := admin.status(t)
 	require.Len(t, status.Keys, 1)
-	assert.False(t, status.IssuerPinned)
 	assert.Contains(t, *created.Terraform, status.Keys[0].Kid)
 	assert.Contains(t, *inOps.setup(t, google).Terraform, status.Keys[0].Kid)
+}
+
+// AWS reads the keys at the issuer, so the first setup for it sends them there
+// before it answers. A caller who may not create the first key gets the
+// documents too, which hold none.
+func TestIdentitySetupSendsKeys(t *testing.T) {
+	t.Parallel()
+	cloud := &fakeCloudIssuer{issuer: identityIssuer, served: make(chan identity.JWKS, 1)}
+	keys, server := &identitytest.KeyStore{}, connectedServer()
+	f := newIdentityFixture(t,
+		apiv1.WithWorkloadIdentity(identity.NewPublisher(identity.NewMinter(keys, server))),
+		apiv1.WithCloudIdentity(cloudidentity.New(cloudidentity.Config{
+			Server: server, Keys: keys, Cloud: cloud, State: monitor.NewStateStore(filepath.Join(t.TempDir(), "state.json")),
+		})))
+	setup := func(ctx context.Context) api.GetIdentitySetup200JSONResponse {
+		resp, err := f.api.GetIdentitySetup(ctx, api.GetIdentitySetupRequestObject{
+			Params: api.GetIdentitySetupParams{Workspace: new("ops")},
+			Body: &api.IdentitySetupRequest{
+				Provider: new(api.ConnectionProviderNameAws),
+				Identity: &api.ConnectionIdentity{RoleArn: new(identityRoleARN), Scope: new(api.ConnectionIdentityScopeNamespace)},
+			},
+		})
+		require.NoError(t, err)
+		return resp.(api.GetIdentitySetup200JSONResponse)
+	}
+
+	assert.Contains(t, *setup(viewerIn("ops")).Cli, identityIssuer)
+	_, err := keys.Keys(t.Context())
+	require.ErrorIs(t, err, identity.ErrNoKeySet)
+	assert.Empty(t, cloud.served)
+
+	assert.Contains(t, *setup(opsManager()).Cli, identityIssuer)
+	require.Len(t, cloud.served, 1)
+	assert.Len(t, (<-cloud.served).Keys, 1)
 }
 
 // The sub of a DAG whose file is outside the DAG directory holds only the
@@ -293,7 +326,7 @@ func TestIdentitySetupCreatesKey(t *testing.T) {
 func TestIdentitySetupOfLinkedDAG(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
-		withIdentity(cfg)
+		withIdentity(t)(cfg)
 		cfg.DAGDiscovery.Symlinks = true
 	})
 	admin := setupClient{server: server, token: getAdminToken(t, server)}
@@ -326,7 +359,7 @@ func TestIdentitySetupOfLinkedDAG(t *testing.T) {
 func TestIdentitySetupNamesListedFile(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
-		withIdentity(cfg)
+		withIdentity(t)(cfg)
 		cfg.DAGDiscovery.Symlinks = true
 	})
 	dagsDir, outside := server.Config.Paths.DAGsDir, t.TempDir()
@@ -356,7 +389,7 @@ func TestIdentitySetupNamesListedFile(t *testing.T) {
 // has no record gets the same setup before the key exists as after.
 func TestIdentitySetupWithoutWorkspaceRecord(t *testing.T) {
 	t.Parallel()
-	server := setupBuiltinAuthServer(t, withIdentity)
+	server := setupBuiltinAuthServer(t, withIdentity(t))
 	admin := setupClient{server: server, token: getAdminToken(t, server)}
 	writeDAG(t, server.Config.Paths.DAGsDir, "of-data.yaml", "labels: [workspace=data]\nsteps:\n  - run: \"true\"\n")
 	setup := admin.setup(t, api.IdentitySetupRequest{
@@ -389,7 +422,7 @@ func TestIdentitySetupHidesPaths(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			server := setupBuiltinAuthServerWith(t, test.WithConfigMutator(withIdentity), test.WithCaptureLoggingOutput())
+			server := setupBuiltinAuthServerWith(t, test.WithConfigMutator(withIdentity(t)), test.WithCaptureLoggingOutput())
 			admin := setupClient{server: server, token: getAdminToken(t, server)}
 			dir := filepath.Join(server.Config.Paths.DataDir, "identity")
 			require.NoError(t, os.MkdirAll(dir, 0o700))
@@ -416,26 +449,30 @@ func TestIdentitySetupHidesPaths(t *testing.T) {
 	}
 }
 
-// Without an issuer the claims that are known still show, and nothing is
-// stored.
-func TestIdentitySetupWithoutIssuer(t *testing.T) {
+// On a server that is not connected to Dagu Cloud, the claims still show, and
+// every caller reads how to connect it. No key is stored.
+func TestIdentitySetupNotConnected(t *testing.T) {
 	t.Parallel()
 	// A target in the request needs no connections, which are off here.
 	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
 		cfg.WorkloadIdentityEnabled, cfg.ConnectionsEnabled = true, false
+		cfg.Identity.CloudURL = test.CloudURL
 	})
 	admin := setupClient{server: server, token: getAdminToken(t, server)}
 	admin.do(t, api.IdentitySetupRequest{Connection: new("warehouse")}, http.StatusServiceUnavailable)
-	setup := admin.setup(t, api.IdentitySetupRequest{
+	viewer := admin
+	viewer.token = createAPIKeyForRole(t, server, admin.token, "viewer", api.UserRoleViewer)
+	setup := viewer.setup(t, api.IdentitySetupRequest{
 		Provider: new(api.ConnectionProviderNameAws),
 		Identity: &api.ConnectionIdentity{RoleArn: new(identityRoleARN), Scope: new(api.ConnectionIdentityScopeNamespace)},
 	})
-	require.NotNil(t, setup.Error)
-	assert.Contains(t, *setup.Error, "dagu identity export --issuer")
+	assert.Equal(t, new(identity.ErrNotConnected.Error()), setup.Error)
+	assert.Equal(t, new(api.IdentitySetupErrorCodeNotConnected), setup.ErrorCode)
 	assert.NotNil(t, setup.Subject)
-	assert.Nil(t, setup.Issuer)
+	status := admin.status(t)
+	assert.Equal(t, new(cloudIssuer(status.ServerId)), setup.Issuer)
 	assert.Nil(t, setup.Cli)
-	assert.Empty(t, admin.status(t).Keys)
+	assert.Empty(t, status.Keys)
 }
 
 // While namespaces are on, the namespace that the request addresses is in the
@@ -443,7 +480,7 @@ func TestIdentitySetupWithoutIssuer(t *testing.T) {
 func TestIdentitySetupInNamespace(t *testing.T) {
 	t.Parallel()
 	server := setupNamespacesAuthServerWith(t, func(cfg *config.Config) {
-		withIdentity(cfg)
+		withIdentity(t)(cfg)
 		cfg.DAGDiscovery.Recursive = true
 	}, "weather")
 	weather := setupClient{server: server, token: getAdminToken(t, server), query: "?namespace=weather"}

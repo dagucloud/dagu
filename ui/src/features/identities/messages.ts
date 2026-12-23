@@ -28,16 +28,10 @@ export const identityMessages = defineMessages({
       'The client ID belongs to a managed identity, not to an app registration',
     'Resource group': 'Resource group',
     'Name of the managed identity': 'Name of the managed identity',
-    'Dagu Cloud publishes the keys of this server.':
-      'Dagu Cloud publishes the keys of this server.',
-    'This server publishes its keys at its public URL, which AWS and Azure must reach.':
-      'This server publishes its keys at its public URL, which AWS and Azure must reach.',
-    'An admin publishes the keys: dagu identity export writes the files to put there.':
-      'An admin publishes the keys: dagu identity export writes the files to put there.',
-    'The issuer is not pinned yet. Until the first token, a license or public_url can still change it, and a setup made now would then trust the wrong issuer.':
-      'The issuer is not pinned yet. Until the first token, a license or public_url can still change it, and a setup made now would then trust the wrong issuer.',
     'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
       'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.',
+    'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
+      'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
       'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.',
     'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.':
@@ -167,16 +161,10 @@ export const identityMessages = defineMessages({
       '客户端 ID 属于托管标识，而不是应用注册',
     'Resource group': '资源组',
     'Name of the managed identity': '托管标识的名称',
-    'Dagu Cloud publishes the keys of this server.':
-      '由 Dagu Cloud 发布此服务器的密钥。',
-    'This server publishes its keys at its public URL, which AWS and Azure must reach.':
-      '此服务器在其公开 URL 上发布密钥，AWS 和 Azure 必须能访问该 URL。',
-    'An admin publishes the keys: dagu identity export writes the files to put there.':
-      '由管理员发布密钥：dagu identity export 会写出要放在那里的文件。',
-    'The issuer is not pinned yet. Until the first token, a license or public_url can still change it, and a setup made now would then trust the wrong issuer.':
-      '签发者尚未固定。在签发第一个令牌之前，许可证或 public_url 仍可能改变它，现在所做的设置届时会信任错误的签发者。',
     'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
       '只要步骤在 Dagu 服务器的主机上运行，DAG 作者就能签发带任意 sub 的令牌。只有当所有运行都交给 worker 时，针对单个 DAG 或单个命名空间的条件才能约束他们。',
+    'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
+      '此服务器未连接到 Dagu Cloud，而 Dagu Cloud 负责向校验令牌的云发布它的密钥。请在“套餐与功能”页面连接。免费许可证即可；离线许可证不会让服务器连接。',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
       '此服务器还没有签名密钥，而此提供方的设置内容必须包含它。可以在此创建连接的人（例如管理者或管理员）打开此设置内容即可创建密钥。',
     'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.':
@@ -305,16 +293,10 @@ export const identityMessages = defineMessages({
       'クライアント ID はアプリの登録ではなくマネージド ID のもの',
     'Resource group': 'リソースグループ',
     'Name of the managed identity': 'マネージド ID の名前',
-    'Dagu Cloud publishes the keys of this server.':
-      'Dagu Cloud がこのサーバーの鍵を公開します。',
-    'This server publishes its keys at its public URL, which AWS and Azure must reach.':
-      'このサーバーは公開 URL で鍵を公開します。AWS と Azure からその URL に届く必要があります。',
-    'An admin publishes the keys: dagu identity export writes the files to put there.':
-      '鍵は管理者が公開します。dagu identity export が、そこに置くファイルを書き出します。',
-    'The issuer is not pinned yet. Until the first token, a license or public_url can still change it, and a setup made now would then trust the wrong issuer.':
-      '発行者はまだ固定されていません。最初のトークンまでは、ライセンスや public_url によって変わることがあり、その場合、今のセットアップは誤った発行者を信頼することになります。',
     'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
       'ステップが Dagu サーバーのホストで動く間は、DAG の作成者は任意の sub のトークンを発行できます。一つの DAG や名前空間に対する条件が作成者を制限するのは、すべての実行がワーカーに送られる場合だけです。',
+    'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
+      'このサーバーは Dagu Cloud に接続されていません。トークンを検証するクラウドには、Dagu Cloud がこのサーバーの公開鍵を公開します。「プランと機能」ページで接続してください。無料のライセンスで十分です。オフラインライセンスでは接続されません。',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
       'このサーバーにはまだ署名鍵がなく、このプロバイダーのセットアップには署名鍵が必要です。ここで接続を作成できる人（マネージャーや管理者など）がこのセットアップを開くと、鍵が作成されます。',
     'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.':
@@ -443,16 +425,10 @@ export const identityMessages = defineMessages({
       'Die Client-ID gehört zu einer verwalteten Identität, nicht zu einer App-Registrierung',
     'Resource group': 'Ressourcengruppe',
     'Name of the managed identity': 'Name der verwalteten Identität',
-    'Dagu Cloud publishes the keys of this server.':
-      'Dagu Cloud veröffentlicht die Schlüssel dieses Servers.',
-    'This server publishes its keys at its public URL, which AWS and Azure must reach.':
-      'Dieser Server veröffentlicht seine Schlüssel unter seiner öffentlichen URL, die AWS und Azure erreichen müssen.',
-    'An admin publishes the keys: dagu identity export writes the files to put there.':
-      'Ein Admin veröffentlicht die Schlüssel: dagu identity export schreibt die Dateien, die dort liegen müssen.',
-    'The issuer is not pinned yet. Until the first token, a license or public_url can still change it, and a setup made now would then trust the wrong issuer.':
-      'Der Aussteller ist noch nicht festgelegt. Bis zum ersten Token können eine Lizenz oder public_url ihn noch ändern, und eine jetzige Einrichtung würde dann dem falschen Aussteller vertrauen.',
     'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
       'Solange Schritte auf dem Host des Dagu-Servers laufen, können DAG-Autoren ein Token mit beliebigem sub ausstellen. Eine Bedingung auf einen DAG oder einen Namespace bindet sie nur, wenn jeder Lauf an Worker geht.',
+    'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
+      'Dieser Server ist nicht mit Dagu Cloud verbunden. Dagu Cloud veröffentlicht seine Schlüssel für die Clouds, die die Tokens prüfen. Verbinden Sie ihn auf der Seite „Tarif & Funktionen“. Eine kostenlose Lizenz reicht aus; eine Offline-Lizenz verbindet einen Server nicht.',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
       'Dieser Server hat noch keinen Signaturschlüssel, und die Einrichtung für diesen Anbieter muss ihn enthalten. Wer hier Verbindungen erstellen darf, etwa ein Manager oder Admin, erstellt den Schlüssel, indem er diese Einrichtung öffnet.',
     'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.':
@@ -584,16 +560,10 @@ export const identityMessages = defineMessages({
       'L’ID client appartient à une identité managée, et non à une inscription d’application',
     'Resource group': 'Groupe de ressources',
     'Name of the managed identity': 'Nom de l’identité managée',
-    'Dagu Cloud publishes the keys of this server.':
-      'Dagu Cloud publie les clés de ce serveur.',
-    'This server publishes its keys at its public URL, which AWS and Azure must reach.':
-      'Ce serveur publie ses clés à son URL publique, qu’AWS et Azure doivent pouvoir joindre.',
-    'An admin publishes the keys: dagu identity export writes the files to put there.':
-      'Un administrateur publie les clés\u00a0: dagu identity export écrit les fichiers à y placer.',
-    'The issuer is not pinned yet. Until the first token, a license or public_url can still change it, and a setup made now would then trust the wrong issuer.':
-      'L’émetteur n’est pas encore fixé. Jusqu’au premier jeton, une licence ou public_url peut encore le changer, et une configuration faite maintenant ferait alors confiance au mauvais émetteur.',
     'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
       'Tant que des étapes s’exécutent sur l’hôte du serveur Dagu, les auteurs de DAG peuvent émettre un jeton avec n’importe quel sub. Une condition sur un DAG ou un espace de noms ne les contraint que si toutes les exécutions vont à des workers.',
+    'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
+      'Ce serveur n’est pas connecté à Dagu Cloud, qui publie ses clés pour les clouds qui vérifient les jetons. Connectez-le sur la page «\u00a0Offre et fonctionnalités\u00a0». Une licence gratuite suffit\u00a0; une licence hors ligne ne connecte pas un serveur.',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
       'Ce serveur n’a pas encore de clé de signature, et la configuration de ce fournisseur doit la contenir. Une personne qui peut créer des connexions ici, comme un gestionnaire ou un administrateur, crée la clé en ouvrant cette configuration.',
     'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.':

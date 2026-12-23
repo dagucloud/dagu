@@ -43,10 +43,10 @@ const (
 
 // Config is what an Uploader works with.
 type Config struct {
-	// Server gives the server's issuer at Dagu Cloud, the issuer that its
-	// next token names, and whether the server is connected to Dagu Cloud.
+	// Server gives the server's issuer, and whether the server is connected to
+	// Dagu Cloud.
 	Server identity.Server
-	// Keys keeps the server's key set and pinned issuer.
+	// Keys keeps the server's key set.
 	Keys  identity.KeyStore
 	Cloud Cloud
 	// State keeps what Dagu Cloud last answered.
@@ -71,12 +71,9 @@ type StateStore interface {
 	Save(ctx context.Context, data []byte) error
 }
 
-// Status is how the server's keys stand at Dagu Cloud.
+// Status is how the server's keys stand at Dagu Cloud. It is zero while the
+// server has no key or no issuer.
 type Status struct {
-	// Hosted reports whether the server is pinned to its issuer at Dagu
-	// Cloud. The other fields are zero when it is not, or when the pinned
-	// issuer cannot be read.
-	Hosted bool
 	// AcknowledgedAt is when Dagu Cloud took the keys that the server
 	// publishes now. It is zero while it has not.
 	AcknowledgedAt time.Time
@@ -93,12 +90,11 @@ type Status struct {
 // process of the server may have one.
 //
 // Keys that Dagu Cloud refuses in a way that asking again does not clear, or
-// serves differently, are sent again only by Upload, when Run starts, and after
+// serves differently, are sent again only when Run starts and after
 // LicenseChanged.
 type Uploader struct {
 	cfg Config
-	// issuer is the server's issuer at Dagu Cloud, or "" when it can have
-	// none.
+	// issuer is the server's issuer, or "" when it has none.
 	issuer string
 	wake   chan struct{}
 
@@ -159,14 +155,14 @@ func (e *refusalError) Error() string { return e.reason }
 
 // New returns an Uploader. It sends nothing by itself.
 func New(cfg Config) *Uploader {
-	// A server without an issuer there, as for a cloud_url without HTTPS, has
-	// nothing to upload.
-	issuer, _ := cfg.Server.IssuerURL(identity.IssuerCloud)
+	// A server without an issuer, as for a cloud_url without HTTPS, has nothing
+	// to upload.
+	issuer, _ := cfg.Server.IssuerURL()
 	return &Uploader{cfg: cfg, issuer: issuer, wake: make(chan struct{}, 1)}
 }
 
-// KeysChanged makes Run look at the keys and the pinned issuer again. Call it
-// after one of them changed. It does not wait for the upload.
+// KeysChanged makes Run look at the keys again. Call it after they changed. It
+// does not wait for the upload.
 func (u *Uploader) KeysChanged() {
 	select {
 	case u.wake <- struct{}{}:
@@ -187,13 +183,13 @@ func (u *Uploader) LicenseChanged() {
 // Run uploads the keys that the server publishes until ctx is done: at once
 // unless Dagu Cloud has acknowledged them, after KeysChanged and
 // LicenseChanged, and when a retired key leaves them. A failed upload is
-// repeated with growing waits. While the server is pinned to another issuer or
-// to none, Run uploads nothing.
+// repeated with growing waits. Run creates no key: it uploads nothing before the
+// server's first one.
 func (u *Uploader) Run(ctx context.Context) {
 	backoff := minBackoff
 	askAgain := true
 	for {
-		expiry, err := u.syncPinned(ctx, askAgain)
+		expiry, err := u.sync(ctx, askAgain)
 		if ctx.Err() != nil {
 			return
 		}
@@ -225,31 +221,23 @@ func (u *Uploader) Run(ctx context.Context) {
 	}
 }
 
-// Upload sends the keys once, unless Dagu Cloud has them or the server is not
-// pinned to its issuer there. It is for a command, which does not run long
-// enough for Run.
-func (u *Uploader) Upload(ctx context.Context) error {
-	_, err := u.syncPinned(ctx, true)
-	return err
-}
-
-// UploadForRun sends the keys before a run, or a test of an identity, mints its
-// first token, when that token will name the server's issuer at Dagu Cloud. It
-// creates the first key if there is none, and pins no issuer. It returns within
-// a few seconds, and logs a failure as a warning, since the caller goes on
-// without the upload.
+// UploadForRun sends the keys before a run, or a test or a setup of an identity,
+// needs them at the server's issuer. It creates the first key if there is none.
+// It returns within a few seconds, and logs a failure as a warning, since the
+// caller goes on without the upload. While the server cannot sign a token, it
+// does nothing.
 func (u *Uploader) UploadForRun(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, runTimeout)
 	defer cancel()
-	pinned, err := u.cfg.Keys.Issuer(ctx)
-	if err == nil && u.issuer != "" {
-		pinned, err = u.cfg.Server.ChooseIssuer(ctx, pinned)
-	}
-	if err != nil || !u.hosts(pinned) {
-		// Minting fails for the same reason as the choice, and reports it.
+	if _, err := u.cfg.Server.Issuer(ctx); err != nil {
+		// Minting fails for the same reason, and reports it.
 		return
 	}
-	if _, err := u.sync(ctx, false); err != nil {
+	_, err := identity.EnsureKeys(ctx, u.cfg.Keys, time.Now())
+	if err == nil {
+		_, err = u.sync(ctx, false)
+	}
+	if err != nil {
 		logger.Warn(ctx, "Dagu Cloud does not have the server's identity keys, so clouds may refuse its tokens", tag.Error(err))
 	}
 }
@@ -258,12 +246,14 @@ func (u *Uploader) UploadForRun(ctx context.Context) {
 // that were not sent yet, as after another process of the server changed them,
 // Run uploads them.
 func (u *Uploader) Status(ctx context.Context) Status {
-	pinned, err := u.cfg.Keys.Issuer(ctx)
-	if err != nil || !u.hosts(pinned) {
+	if u.issuer == "" {
 		return Status{}
 	}
-	status := Status{Hosted: true}
 	set, last, err := u.read(ctx)
+	if err == nil && len(set) == 0 {
+		return Status{}
+	}
+	var status Status
 	if next, ok := nextKey(set); ok {
 		status.NextActivatableAt = last.activatableAt(u.issuer, next)
 	}
@@ -291,14 +281,12 @@ func (u *Uploader) Status(ctx context.Context) Status {
 }
 
 // CheckActivation fails with identity.ErrRotationRefused when the server's next
-// key must not sign yet, because Dagu Cloud publishes the server's keys and does
-// not have that one, or not for long enough: clouds would refuse every token
-// that it signs. It fails with another error when it cannot tell. Without a next
-// key, it does not fail.
+// key must not sign yet, because Dagu Cloud does not have it, or not for long
+// enough: clouds would refuse every token that it signs. It fails with another
+// error when it cannot tell. Without a next key, it does not fail.
 func (u *Uploader) CheckActivation(ctx context.Context) error {
-	pinned, err := u.cfg.Keys.Issuer(ctx)
-	if err != nil || !u.hosts(pinned) {
-		return err
+	if _, err := u.cfg.Server.IssuerURL(); err != nil {
+		return fmt.Errorf("%w: %w", identity.ErrRotationRefused, err)
 	}
 	set, last, err := u.read(ctx)
 	if err != nil {
@@ -310,13 +298,13 @@ func (u *Uploader) CheckActivation(ctx context.Context) error {
 	}
 	allowed := last.activatableAt(u.issuer, next)
 	if allowed.IsZero() {
-		reason, remedy := "the server is sending it", ""
-		if status := u.Status(ctx); status.Error != "" {
-			reason = status.Error
-			remedy = " Connect the server to Dagu Cloud so that it can send the key, or choose another issuer with \"dagu identity issuer set\"."
+		if _, err := u.cfg.Server.Issuer(ctx); err != nil {
+			// The failure of an earlier upload does not say what is wrong now.
+			return fmt.Errorf("%w: %w", identity.ErrRotationRefused, err)
 		}
+		reason := cmp.Or(u.Status(ctx).Error, "the server is sending it")
 		return fmt.Errorf("%w: Dagu Cloud does not have the next key, so clouds that fetch the keys would refuse every token that it signs: %s. "+
-			"It can be activated one hour after Dagu Cloud gets it.%s", identity.ErrRotationRefused, reason, remedy)
+			"It can be activated one hour after Dagu Cloud gets it", identity.ErrRotationRefused, reason)
 	}
 	if time.Now().Before(allowed) {
 		return fmt.Errorf("%w: verifiers may not know the next key yet, since Dagu Cloud got it less than an hour ago; it can be activated from %s",
@@ -344,30 +332,20 @@ func (u *Uploader) read(ctx context.Context) (identity.KeySet, record, error) {
 	return set, last, err
 }
 
-// hosts reports whether issuer is the server's at Dagu Cloud.
-func (u *Uploader) hosts(issuer string) bool {
-	return u.issuer != "" && issuer == u.issuer
-}
-
-// syncPinned is sync while the server is pinned to its issuer at Dagu Cloud,
-// and does nothing otherwise.
-func (u *Uploader) syncPinned(ctx context.Context, askAgain bool) (expiry time.Time, err error) {
-	pinned, err := u.cfg.Keys.Issuer(ctx)
-	if err != nil || !u.hosts(pinned) {
-		return time.Time{}, err
-	}
-	return u.sync(ctx, askAgain)
-}
-
 // sync uploads the keys unless Dagu Cloud acknowledged them, and returns when
 // they next change by themselves, or the zero time. Keys that it refused are
-// sent again only with askAgain.
+// sent again only with askAgain. There is nothing to upload while the server has
+// no key or no issuer.
 func (u *Uploader) sync(ctx context.Context, askAgain bool) (expiry time.Time, err error) {
+	if u.issuer == "" {
+		return time.Time{}, nil
+	}
 	for {
-		// An admin can pin Dagu Cloud before the first token makes a key. The
-		// key is then published before a cloud asks for it.
 		now := time.Now()
-		set, err := identity.EnsureKeys(ctx, u.cfg.Keys, now)
+		set, err := u.cfg.Keys.Keys(ctx)
+		if errors.Is(err, identity.ErrNoKeySet) {
+			return time.Time{}, nil
+		}
 		if err != nil {
 			return time.Time{}, err
 		}
@@ -466,8 +444,7 @@ func (u *Uploader) refusal(err error) string {
 		return ""
 	case refused.Code == cloudconn.CodeIssuerElsewhere:
 		return fmt.Sprintf("the identity issuer %s belongs to another Dagu Cloud workspace, "+
-			"so clouds that trust it refuse this server's tokens; connect the server to that workspace again and restart it, "+
-			"or choose another issuer with \"dagu identity issuer set\"", u.issuer)
+			"so clouds that trust it refuse this server's tokens; connect the server to that workspace again and restart it", u.issuer)
 	case refused.Status == http.StatusUnauthorized:
 		return fmt.Sprintf("%v; renew the server's license or connect the server to Dagu Cloud again, and restart it", refused)
 	case refused.Status == http.StatusBadRequest:

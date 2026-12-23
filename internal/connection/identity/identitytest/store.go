@@ -15,9 +15,8 @@ import (
 // KeyStore is an identity.KeyStore in memory. The zero value is empty and
 // ready to use.
 type KeyStore struct {
-	mu     sync.Mutex
-	keys   identity.KeySet
-	issuer string
+	mu   sync.Mutex
+	keys identity.KeySet
 }
 
 var _ identity.KeyStore = (*KeyStore)(nil)
@@ -52,31 +51,6 @@ func (s *KeyStore) UpdateKeys(_ context.Context, fn func(identity.KeySet) (ident
 	}
 	s.keys = slices.Clone(set)
 	return s.stored()
-}
-
-// Issuer implements identity.KeyStore.
-func (s *KeyStore) Issuer(context.Context) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.issuer, nil
-}
-
-// PinIssuer implements identity.KeyStore.
-func (s *KeyStore) PinIssuer(_ context.Context, issuer string) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.issuer == "" {
-		s.issuer = issuer
-	}
-	return s.issuer, nil
-}
-
-// ReplaceIssuer implements identity.KeyStore.
-func (s *KeyStore) ReplaceIssuer(_ context.Context, issuer string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.issuer = issuer
-	return nil
 }
 
 func (s *KeyStore) stored() (identity.KeySet, error) {

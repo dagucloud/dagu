@@ -113,10 +113,10 @@ func (s *issuerServer) startCertificateWorker(t *testing.T) {
 // server's host may compute the name.
 func TestTokensOnWorkers(t *testing.T) {
 	t.Parallel()
-	vault, s, home := startVault(t), newIssuerServer(t), t.TempDir()
-	s.env = append(s.env, "DAGU_HOME="+home, "DAGU_IDENTITY_ISSUER="+staticIssuer, "DAGU_EXPERIMENTAL_NAMESPACES=true")
+	vault, s := startVault(t), newIssuerServer(t)
+	s.env = append(s.env, "DAGU_EXPERIMENTAL_NAMESPACES=true")
 	s.runner.RunWithEnv(s.env, "namespace", "create", "ops").ExpectExitCode(0)
-	dir := filepath.Join(home, "namespaces", "ops")
+	dir := filepath.Join(s.home, "namespaces", "ops")
 	reading := fmt.Sprintf(`
 worker_selector: {test: "true"}
 identity:

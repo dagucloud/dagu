@@ -6,7 +6,6 @@ package file
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -179,11 +178,11 @@ func initStores(
 	}
 
 	if cfg.WorkloadIdentityEnabled {
-		publisher, err := newIdentityPublisher(ctx, server)
+		minter, err := server.IdentityMinter()
 		if err != nil {
 			return fmt.Errorf("failed to initialize workload identity: %w", err)
 		}
-		stores.Identity = publisher
+		stores.Identity = identity.NewPublisher(minter)
 		if stores.IdentityProber, err = server.IdentityProber(); err != nil {
 			return fmt.Errorf("failed to initialize workload identity: %w", err)
 		}
@@ -223,20 +222,6 @@ func initStores(
 	}
 
 	return nil
-}
-
-// newIdentityPublisher returns the publisher of the server's identity keys. It
-// logs a configured issuer that contradicts the pinned one, since every step
-// with an identity then fails.
-func newIdentityPublisher(ctx context.Context, server *persisfile.ServerStores) (*identity.Publisher, error) {
-	minter, err := server.IdentityMinter()
-	if err != nil {
-		return nil, err
-	}
-	if _, err := minter.Issuer(ctx); errors.Is(err, identity.ErrIssuerMismatch) {
-		logger.Error(ctx, "Steps with an identity cannot run", tag.Error(err))
-	}
-	return identity.NewPublisher(minter), nil
 }
 
 func newWikiStore(cfg *config.Config) (*filewiki.Store, error) {
