@@ -144,9 +144,9 @@ const watchExpression = `(() => {
 var quietExpression = fmt.Sprintf(`(() => { const s = window.__daguSettle; return s ? s.pending <= 0 && Date.now() - s.changed >= %d : null; })()`, settleQuiet.Milliseconds())
 
 // idleExpression tells for how many milliseconds the document has not
-// changed, or null when a request began since watch or the document was never
-// watched.
-const idleExpression = `(() => { const s = window.__daguSettle; return s && s.pending <= 0 && s.requests === 0 ? Date.now() - s.changed : null; })()`
+// changed, or null when a request began since watch, the document was never
+// watched, or it holds frames, whose changes are not seen.
+const idleExpression = `(() => { const s = window.__daguSettle; return s && s.pending <= 0 && s.requests === 0 && !document.querySelector('iframe, frame') ? Date.now() - s.changed : null; })()`
 
 // downloadsBegunExpression reports whether the browser has begun a download
 // for every click on a download link the page did not cancel, given %[2]d,
@@ -988,8 +988,14 @@ func (e *stagehandEngine) Replay(ctx context.Context, recorded recordedAction, v
 		}
 		return false, nil
 	}
-	if result.Data.Success && !(recorded.Still && e.idle(ctx) != nil) {
-		e.settle(ctx, limit)
+	if result.Data.Success {
+		still := false
+		if recorded.Still {
+			_, still = e.idle(ctx)
+		}
+		if !still {
+			e.settle(ctx, limit)
+		}
 	}
 	return result.Data.Success, nil
 }
@@ -1011,33 +1017,36 @@ func (e *stagehandEngine) watch(ctx context.Context) {
 // page after it returned: it sent no request, loaded no document, and left
 // the document as it was at returned.
 func (e *stagehandEngine) stillSince(ctx context.Context, returned time.Time) bool {
-	elapsed := time.Since(returned)
-	idle := e.idle(ctx)
-	return idle != nil && *idle >= elapsed
+	changed, idle := e.idle(ctx)
+	return idle && !changed.After(returned)
 }
 
-// idle returns how long the document has not changed, or nil when the action
-// watched last sent a request or began a load, or that cannot be told. Behind
-// a write gate it always returns nil, since the gate attributes the writes
-// that follow an action to it.
-func (e *stagehandEngine) idle(ctx context.Context) *time.Duration {
+// idle reports whether the action watched last sent no request and began no
+// load, and a time the document has not changed since. It reports false when
+// that cannot be told, as on a page with frames, whose documents are not
+// watched, and behind a write gate, which attributes the writes that follow
+// an action to it.
+func (e *stagehandEngine) idle(ctx context.Context) (changed time.Time, idle bool) {
 	if e.handle.WriteGate != nil || e.loads == nil {
-		return nil
+		return time.Time{}, false
 	}
+	ctx, cancel := waitContext(ctx, time.Now().Add(e.settleWait))
+	defer cancel()
 	answer, err := e.evaluate(ctx, idleExpression)
 	if err != nil {
-		return nil
+		return time.Time{}, false
 	}
+	// The page answered before now, so it changed no later than this.
+	answered := time.Now()
 	var ms *int64
 	if json.Unmarshal(answer, &ms) != nil || ms == nil {
-		return nil
+		return time.Time{}, false
 	}
 	// The loads the browser reported before the answer are taken in first.
 	if e.loads.Sync(ctx) != nil || e.loads.BegunSince(e.acted) || len(e.heldWindows()) > 0 {
-		return nil
+		return time.Time{}, false
 	}
-	idle := time.Duration(*ms) * time.Millisecond
-	return &idle
+	return answered.Add(-time.Duration(*ms) * time.Millisecond), true
 }
 
 // settle waits for what an action started to finish before the next

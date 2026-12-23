@@ -841,16 +841,15 @@ func (r *run) replayStartsNoDownload() bool {
 	return r.lastAct != nil && r.lastAct.replayed && r.lastAct.rec.NoDownload
 }
 
-// noteDownloads keeps, with the recording of the act that ran last, whether
-// a download began after it.
+// noteDownloads keeps, with the recording the act that ran last made, that
+// no download began after it. A replayed recording stays as it is, since
+// another run may have replaced it meanwhile.
 func (r *run) noteDownloads() {
-	if r.lastAct == nil {
+	if r.lastAct == nil || r.lastAct.replayed || len(r.downloads) > r.lastActDownloads {
 		return
 	}
-	if none := len(r.downloads) == r.lastActDownloads; r.lastAct.rec.NoDownload != none {
-		r.lastAct.rec.NoDownload = none
-		r.recorder.stage(r.lastAct.key, r.lastAct.rec)
-	}
+	r.lastAct.rec.NoDownload = true
+	r.recorder.stage(r.lastAct.key, r.lastAct.rec)
 }
 
 // publishDownloads adds the files the step saved to its outputs. A step

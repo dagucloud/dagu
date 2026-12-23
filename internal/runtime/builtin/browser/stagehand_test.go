@@ -1786,6 +1786,7 @@ func TestStagehandReplaysStillActsAtOnce(t *testing.T) {
 		"Change":      {script: "this.textContent = 'Done'", still: true},
 		"LaterChange": {script: "setTimeout(() => document.body.append('Done'), 200)"},
 		"Request":     {script: "fetch('/slow')"},
+		"Frame":       {script: "document.body.append(document.createElement('iframe'))"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

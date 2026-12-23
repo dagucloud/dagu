@@ -502,8 +502,7 @@ the page still shows a document an `act` ran on and the document has gone
 500 ms with no request in flight and no change. The request of a clicked
 link with a `download` attribute is in flight until its download begins. A
 step whose last `act` or `goto` is an `act` replayed from its recording skips
-the wait when the step that recorded it, or a later replay, waited and no
-download began. A
+the wait when the step that recorded it waited and no download began. A
 script that starts a download on a later timer can miss this window. A
 download may run for the longest timeout of the acts and gotos run so far. A
 canceled download, or one still running at that timeout, fails the step.
@@ -577,7 +576,7 @@ replay fails, the step asks the model again, or fails under `never` (see How
 much AI decides).
 A recording also keeps whether the page did nothing after the act: no
 request, no document loaded, and no change to the document once the act
-returned. Its replay goes on without waiting for the page to settle, unless
+returned. A page with frames is never kept as one. Its replay goes on without waiting for the page to settle, unless
 the page sends a request or loads a document this time. Behind a write gate
 every replay waits.
 An `act`'s recording replays only on a run its actions fit. A variable the
