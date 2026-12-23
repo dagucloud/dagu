@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -19,10 +20,10 @@ import (
 
 // goneWorkerGrace is how long a worker node must have been silent, and its
 // run's task must have waited, before the coordinator fails a bound run for
-// it, and how long a resumed sub DAG-run stays pending with no worker left for
-// it. It is the wait for a matching worker, so a replacement that registers
-// within it still takes the run; without that wait it is the stale heartbeat
-// threshold.
+// it, and how long the resume of a sub DAG-run must have been pending before
+// it ends when no worker is left for it. It is the wait for a matching worker,
+// so a replacement that registers within it still takes the run; without that
+// wait it is the stale heartbeat threshold.
 func (h *Handler) goneWorkerGrace() time.Duration {
 	if h.workerWaitTimeout > 0 {
 		return h.workerWaitTimeout
@@ -53,8 +54,9 @@ func (h *Handler) expireGoneWorkerDispatches(ctx context.Context, now time.Time)
 		logger.Warn(ctx, "Failed to list the pending dispatches that wait for one worker or resume a sub DAG-run", tag.Error(err))
 		return
 	}
+	workers := h.healthyWorkersOnce(ctx)
 	for _, task := range tasks {
-		reason, gone, err := h.taskWorkerGone(ctx, task, now, grace)
+		reason, gone, err := h.taskWorkerGone(ctx, task, workers, now, grace)
 		if err != nil {
 			logger.Warn(ctx, "Failed to tell whether the worker of a pending dispatch is gone",
 				tag.WorkerID(task.BoundNode), tag.RunID(task.DAGRunID), tag.Error(err))
@@ -76,19 +78,30 @@ func (h *Handler) expireGoneWorkerDispatches(ctx context.Context, now time.Time)
 			tag.WorkerID(task.BoundNode), tag.RunID(task.DAGRunID), tag.AttemptKey(task.AttemptKey),
 			slog.String("reason", reason))
 		task.ExpiredReason = reason
-		h.failHeldDispatch(ctx, task, now)
+		h.failHeldDispatch(ctx, task, workers, now)
 	}
+}
+
+// healthyWorkers returns the workers that are up.
+type healthyWorkers func() ([]dispatch.WorkerHeartbeatRecord, error)
+
+// healthyWorkersOnce returns the workers that are up when they are first asked
+// for, so that a pass over many tasks lists them at most once.
+func (h *Handler) healthyWorkersOnce(ctx context.Context) healthyWorkers {
+	return sync.OnceValues(func() ([]dispatch.WorkerHeartbeatRecord, error) {
+		return h.listHealthyWorkers(ctx)
+	})
 }
 
 // taskWorkerGone reports whether the worker that a pending task waits for is
 // gone, and the run error that says why.
-func (h *Handler) taskWorkerGone(ctx context.Context, task *dispatch.DispatchTask, now time.Time, grace time.Duration) (string, bool, error) {
+func (h *Handler) taskWorkerGone(ctx context.Context, task *dispatch.DispatchTask, workers healthyWorkers, now time.Time, grace time.Duration) (string, bool, error) {
 	if task.BoundNode == "" {
-		workers, err := h.listHealthyWorkers(ctx)
-		if err != nil || pendingShortfall(workers, task) == nil {
+		records, err := workers()
+		if err != nil || pendingShortfall(records, task) == nil {
 			return "", false, err
 		}
-		return h.heldDispatchError(ctx, task), true, nil
+		return h.heldDispatchError(task, workers), true, nil
 	}
 	record, lastSeen, err := h.lastHeartbeat(ctx, task.BoundNode)
 	if err != nil {

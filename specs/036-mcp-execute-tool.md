@@ -327,7 +327,9 @@ Structured output rules:
   the output has `workerWait`, its `WorkerReady` condition with `reason`,
   `message`, `checkedAt`, and the labels of the worker as `workerSelector`, and
   the text of the result names them. With `wait`, the call goes on waiting for
-  the run, and such a run is not at a waiting checkpoint.
+  the run. Such a run is at a waiting checkpoint only when a step of it waits
+  for a person. A step that calls a sub-DAG run does not count for that, as it
+  may wait for the worker too.
 - When only the sub-DAG run that `subDAGRunId` identifies waits for a worker,
   as one that a repeating step calls does, `workerWait` and the text tell its
   wait. The call still follows the run, and ends at its waiting checkpoint.

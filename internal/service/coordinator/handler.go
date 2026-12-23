@@ -2161,8 +2161,9 @@ func (h *Handler) expireHeldDispatches(ctx context.Context, now time.Time) {
 		logger.Warn(ctx, "Failed to list held dispatches past their wait", tag.Error(err))
 		return
 	}
+	workers := h.healthyWorkersOnce(ctx)
 	for _, task := range expired {
-		h.failHeldDispatch(ctx, task, now)
+		h.failHeldDispatch(ctx, task, workers, now)
 	}
 }
 
@@ -2172,7 +2173,7 @@ func (h *Handler) expireHeldDispatches(ctx context.Context, now time.Time) {
 // all, or no longer exists only loses the stale task. A run that cannot be read
 // keeps its task, so the next pass tries again instead of leaving the run
 // queued with nothing behind it.
-func (h *Handler) failHeldDispatch(ctx context.Context, task *dispatch.DispatchTask, now time.Time) {
+func (h *Handler) failHeldDispatch(ctx context.Context, task *dispatch.DispatchTask, workers healthyWorkers, now time.Time) {
 	if task == nil {
 		return
 	}
@@ -2199,7 +2200,7 @@ func (h *Handler) failHeldDispatch(ctx context.Context, task *dispatch.DispatchT
 		(task.AttemptID == "" || runStatus.AttemptID == task.AttemptID):
 		reason := task.ExpiredReason
 		if reason == "" {
-			reason = h.heldDispatchError(ctx, task)
+			reason = h.heldDispatchError(task, workers)
 		}
 		ended, watchErr := h.waitAgain(storeCtx, task, rootRef, runStatus, now)
 		if watchErr != nil {
@@ -2392,13 +2393,12 @@ func (h *Handler) writeHeldAttemptStatus(ctx context.Context, dagRunID string, a
 // lack only chat steps that of Spec 114. A run outside the default
 // namespace's own DAGs whose matching workers all lack namespaces is told so.
 // None names a worker, since the run's readers need not see the worker list.
-func (h *Handler) heldDispatchError(ctx context.Context, task *dispatch.DispatchTask) string {
+func (h *Handler) heldDispatchError(task *dispatch.DispatchTask, workers healthyWorkers) string {
 	if task.Namespace != (dispatch.NamespaceScope{}) ||
 		slices.ContainsFunc(task.ConnectionConsumers, spec.IsAgentRunConsumer) ||
 		slices.Contains(task.ConnectionConsumers, spec.ConnectionConsumerChat) {
-		workers, err := h.listHealthyWorkers(ctx)
-		if err == nil {
-			switch shortfall := pendingShortfall(workers, task); {
+		if records, err := workers(); err == nil {
+			switch shortfall := pendingShortfall(records, task); {
 			case errors.Is(shortfall, errNoAgentRunWorkers):
 				return errNoAgentRunWorkers.Error()
 			case errors.Is(shortfall, errNoChatWorkers):

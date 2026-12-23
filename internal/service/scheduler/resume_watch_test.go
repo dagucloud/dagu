@@ -225,12 +225,14 @@ func TestSettleSubRunWaitsForWorker(t *testing.T) {
 // While no worker is up for a sub-run, both runs wait and tell so, and a pass
 // looks up no run. They resume once a worker is up that takes the root, or the
 // sub-run when it runs on a worker of its own. A sub-run of a repeating step
-// resumes without its root, which then tells nothing.
+// resumes without its root, which then tells nothing. A rejected sub-run has
+// ended, and only its root waits.
 func TestParkedSubRunResumesOnWorker(t *testing.T) {
 	for name, place := range map[string]func(*resumeFixture){
 		"Root":             func(*resumeFixture) {},
 		"SubRun":           func(f *resumeFixture) { f.dispatchedAlone = true },
 		"SubRunOfRepeated": func(f *resumeFixture) { f.repeats = true },
+		"RejectedSubRun":   func(f *resumeFixture) { f.rejected = true },
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newResumeFixture(t)
@@ -272,6 +274,29 @@ func testParkedSubRunResumes(t *testing.T, f *resumeFixture) {
 	status := f.status(resumed, root)
 	assert.Equal(t, ir.Queued, status.Status)
 	assert.Nil(t, status.WorkerWait())
+}
+
+// The signal that a resume waits for a worker follows its parking, so that the
+// watcher which it wakes finds the resume.
+func TestParkedSubRunSignals(t *testing.T) {
+	f := newResumeFixture(t)
+	f.parkSubRun()
+	<-f.watcher.changed
+
+	f.watcher.mu.Lock()
+	for _, state := range f.watcher.states {
+		f.watcher.start(f.ctx, state.parked.watch, state)
+	}
+	select {
+	case <-f.watcher.changed:
+		t.Error("signalled before the resume was parked")
+	case <-time.After(200 * time.Millisecond):
+	}
+	f.watcher.mu.Unlock()
+	f.watcher.settling.Wait()
+
+	assert.True(t, f.watcher.waitsForWorker())
+	assert.Len(t, f.watcher.changed, 1)
 }
 
 // The runs of a resume that needs two workers name the one that is missing now.
@@ -414,6 +439,8 @@ type resumeFixture struct {
 	rootSelector    map[string]string
 	// repeats makes the step that calls the sub-runs a repeating one.
 	repeats bool
+	// rejected makes the action on the sub-run a rejection, which ended it.
+	rejected bool
 }
 
 func newResumeFixture(t *testing.T) *resumeFixture {
@@ -521,7 +548,11 @@ func (f *resumeFixture) parkSubRun() *lookupStore {
 	f.watcher.changed = make(chan struct{}, 1)
 	f.heartbeat("cpu-1", map[string]string{"gpu": "false"})
 	f.selector = map[string]string{"gpu": "true"}
-	f.watchSubRun(ir.Waiting, ir.Waiting, ir.NodeNotStarted, false)
+	if f.rejected {
+		f.watchSubRun(ir.Waiting, ir.Rejected, ir.NodeRejected, true)
+	} else {
+		f.watchSubRun(ir.Waiting, ir.Waiting, ir.NodeNotStarted, false)
+	}
 
 	f.settle(time.Now())
 
@@ -532,6 +563,10 @@ func (f *resumeFixture) parkSubRun() *lookupStore {
 	}
 	for ref, root := range map[ir.DAGRunRef]ir.DAGRunRef{watchedRoot: {}, watchedChild: watchedRoot} {
 		status := f.status(ref, root)
+		if f.rejected && !root.Zero() {
+			require.Equal(f.t, ir.Rejected, status.Status)
+			continue
+		}
 		require.Equal(f.t, ir.Waiting, status.Status)
 		if f.repeats && root.Zero() {
 			require.Nil(f.t, status.WorkerWait())

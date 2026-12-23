@@ -88,17 +88,18 @@ type parkedResume struct {
 	needs []queuedomain.WorkerNeed
 	// missing is the worker that the runs tell.
 	missing queuedomain.NoWorkerError
-	// root and sub are the attempts whose runs wait.
+	// root and sub are the attempts whose runs wait. sub is nil for a rejected
+	// sub-run, which has ended.
 	root, sub dagrun.Attempt
 	// rootTells is set when the root is part of the resume, and so tells the
 	// wait too.
 	rootTells bool
 }
 
-// waits reports whether both runs still wait and tell that they wait for a
+// waits reports whether the runs still wait and tell that they wait for a
 // worker. A run that was stopped, deleted, or resumed otherwise does not.
 func (p *parkedResume) waits(ctx context.Context) bool {
-	return stillWaits(ctx, p.sub, true) && stillWaits(ctx, p.root, p.rootTells)
+	return (p.sub == nil || stillWaits(ctx, p.sub, true)) && stillWaits(ctx, p.root, p.rootTells)
 }
 
 func stillWaits(ctx context.Context, attempt dagrun.Attempt, tells bool) bool {
@@ -262,6 +263,12 @@ func (w *resumeWatcher) settleSafely(ctx context.Context, watch dagrun.ResumeWat
 	}
 	w.mu.Unlock()
 
+	if parked != nil {
+		select {
+		case w.changed <- struct{}{}:
+		default:
+		}
+	}
 	if !settled {
 		return
 	}
@@ -287,13 +294,12 @@ func (w *resumeWatcher) park(ctx context.Context, watch dagrun.ResumeWatch, err 
 		return nil
 	}
 	root, rootStatus, rootErr := w.read(ctx, ir.DAGRunRef{}, watch.Root)
-	sub, _, subErr := w.read(ctx, watch.Root, watch.DAGRun)
+	sub, subStatus, subErr := w.read(ctx, watch.Root, watch.DAGRun)
 	if rootErr != nil || subErr != nil || root == nil || sub == nil {
 		return nil
 	}
-	select {
-	case w.changed <- struct{}{}:
-	default:
+	if subStatus.Status == ir.Rejected {
+		sub = nil
 	}
 	return &parkedResume{
 		watch: watch, needs: wait.Needs, missing: *wait.Missing,

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -895,6 +896,50 @@ func TestHeldSubRunResumeWaitsAgain(t *testing.T) {
 		f.h.expireHeldDispatches(t.Context(), time.Now().Add(2*time.Minute))
 		assert.Equal(t, ir.Failed, read(t, f).Status)
 	})
+}
+
+// A pass over the pending resumes of sub DAG-runs lists the heartbeats once,
+// however many there are.
+func TestGoneWorkerPassListsHeartbeatsOnce(t *testing.T) {
+	t.Parallel()
+	f := newHoldFixture(t, holdWait)
+	labels := map[string]string{"type": "cpu"}
+	f.heartbeat(t, "worker-cpu", labels)
+	rootRef := ir.NewDAGRunRef("routed", "root-run")
+	children := []string{"child-1", "child-2"}
+	for _, id := range children {
+		f.dispatchResume(t, rootRef, &ir.DAGRunStatus{
+			Name: "routed", DAGRunID: id, AttemptID: "attempt-" + id, Root: rootRef, Parent: rootRef, Status: ir.Queued, Resume: true,
+			Nodes: []*ir.Node{{Step: ir.Step{Name: "plan"}, Status: ir.NodeNotStarted}},
+		}, "")
+	}
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "worker-cpu", Labels: labels, LastHeartbeatAt: time.Now().Add(-time.Hour).UnixMilli(),
+	}))
+	heartbeats := &countingHeartbeatStore{WorkerHeartbeatStore: f.heartbeats}
+	f.h.workerHeartbeatStore = heartbeats
+
+	f.h.expireGoneWorkerDispatches(t.Context(), time.Now().Add(2*holdWait))
+
+	for _, id := range children {
+		attempt, err := f.runs.repository.FindSubAttempt(t.Context(), rootRef, id)
+		require.NoError(t, err)
+		runStatus, err := attempt.ReadStatus(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, ir.Waiting, runStatus.Status)
+	}
+	assert.EqualValues(t, 1, heartbeats.lists.Load())
+}
+
+// countingHeartbeatStore counts the listings of heartbeats.
+type countingHeartbeatStore struct {
+	dispatch.WorkerHeartbeatStore
+	lists atomic.Int32
+}
+
+func (s *countingHeartbeatStore) List(ctx context.Context) ([]dispatch.WorkerHeartbeatRecord, error) {
+	s.lists.Add(1)
+	return s.WorkerHeartbeatStore.List(ctx)
 }
 
 // dispatchResume dispatches the resume of the sub DAG-run of checkpoint, whose

@@ -342,8 +342,9 @@ func TestSendMessageWait(t *testing.T) {
 	}}, steps[1]["chat"])
 }
 
-// A run whose message waits for a worker is not at a checkpoint: the wait goes
-// on, and both answers name the worker.
+// A run whose message waits for a worker is at a checkpoint only when a step of
+// it waits for a person: the wait goes on otherwise. Each answer names the
+// worker. A step that calls a sub DAG-run may wait for the worker itself.
 func TestSendMessageWaitsForWorker(t *testing.T) {
 	t.Parallel()
 
@@ -354,27 +355,46 @@ func TestSendMessageWaitsForWorker(t *testing.T) {
 	status, err := attempt.ReadStatus(ctx)
 	require.NoError(t, err)
 	status.Conditions = ir.WithWorkerSelector(ir.NoMatchingWorkerConditions(time.Now()), map[string]string{"gpu": "true"})
-	require.NoError(t, attempt.Open(ctx))
-	require.NoError(t, attempt.Write(ctx, *status))
-	require.NoError(t, attempt.Close(ctx))
+	plan, fix := status.Nodes[0], status.Nodes[1]
+	plan.Status = ir.NodeNotStarted
+	write := func() {
+		require.NoError(t, attempt.Open(ctx))
+		require.NoError(t, attempt.Write(ctx, *status))
+		require.NoError(t, attempt.Close(ctx))
+	}
+	noWait := func(output map[string]any) string {
+		return fixture.svc.recordRunStatus(ctx, runAddress{name: decisionDAGName, dagRunID: decisionDAGRunID}, output)
+	}
+	wait := func(output map[string]any) string {
+		return fixture.svc.waitForRun(ctx, executeInput{
+			Action: executeActionSendMessage, Name: decisionDAGName, StepName: "plan", WaitTimeoutSeconds: 1,
+		}, decisionDAGRunID, output)
+	}
 
-	for name, act := range map[string]func(output map[string]any) string{
-		"NoWait": func(output map[string]any) string {
-			return fixture.svc.recordRunStatus(ctx, runAddress{name: decisionDAGName, dagRunID: decisionDAGRunID}, output)
-		},
-		"Wait": func(output map[string]any) string {
-			return fixture.svc.waitForRun(ctx, executeInput{
-				Action: executeActionSendMessage, Name: decisionDAGName, StepName: "plan", WaitTimeoutSeconds: 1,
-			}, decisionDAGRunID, output)
-		},
+	for _, tc := range []struct {
+		name       string
+		act        func(output map[string]any) string
+		other      ir.NodeStatus
+		calls      []ir.SubDAGRun
+		checkpoint bool
+	}{
+		{name: "NoWait", act: noWait, other: ir.NodeWaiting},
+		{name: "Wait", act: wait, other: ir.NodeSucceeded},
+		{name: "WaitWithCallStep", act: wait, other: ir.NodeWaiting, calls: []ir.SubDAGRun{{DAGRunID: chatSubDAGRunID, DAGName: "child"}}},
+		{name: "WaitWithPersonsStep", act: wait, other: ir.NodeWaiting, checkpoint: true},
 	} {
+		fix.Status, fix.SubRuns = tc.other, tc.calls
+		write()
 		output := map[string]any{}
-		require.Contains(t, act(output), "waits for a worker with {gpu: true}", name)
-		require.EqualValues(t, ir.Waiting, output["status"], name)
-		wait, ok := output["workerWait"].(daguapi.DAGRunCondition)
-		require.True(t, ok, name)
-		require.Equal(t, &map[string]string{"gpu": "true"}, wait.WorkerSelector, name)
-		require.NotContains(t, output, "run", name)
+		text := tc.act(output)
+		require.Contains(t, text, "waits for a worker with {gpu: true}", tc.name)
+		require.EqualValues(t, ir.Waiting, output["status"], tc.name)
+		workerWait, ok := output["workerWait"].(daguapi.DAGRunCondition)
+		require.True(t, ok, tc.name)
+		require.Equal(t, &map[string]string{"gpu": "true"}, workerWait.WorkerSelector, tc.name)
+		require.Equal(t, tc.checkpoint, strings.Contains(text, "waiting for manual action"), tc.name)
+		_, details := output["run"]
+		require.Equal(t, tc.checkpoint, details, tc.name)
 	}
 }
 
