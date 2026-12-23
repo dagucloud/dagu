@@ -1090,8 +1090,9 @@ func TestAgent_Run(t *testing.T) {
 		dagAgent.RunSuccess(t)
 		dag.AssertDAGRunCount(t, 1)
 
-		// Backdate the first run's files so retention with HistRetentionDays=0
-		// does not race with coarse Windows file mtime / clock resolution.
+		// Retention keeps a run whose status file mtime is not before the
+		// cutoff. With runs milliseconds apart, coarse Windows timestamps can
+		// put the first run's mtime at the cutoff, so age it by an hour.
 		past := time.Now().Add(-time.Hour)
 		err := filepath.WalkDir(th.Config.Paths.DAGRunsDir, func(path string, d os.DirEntry, walkErr error) error {
 			if walkErr != nil {
@@ -1103,12 +1104,6 @@ func TestAgent_Run(t *testing.T) {
 			return nil
 		})
 		require.NoError(t, err)
-
-		// Ensure wall clock is strictly past the second-precision run directory timestamp.
-		secondMark := time.Now().UTC().Truncate(time.Second)
-		for !time.Now().UTC().After(secondMark) {
-			time.Sleep(time.Millisecond)
-		}
 
 		// Set the retention days to 0 (delete all history files except the latest one)
 		dag.HistRetentionDays = 0
