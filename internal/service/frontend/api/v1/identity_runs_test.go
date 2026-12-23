@@ -23,10 +23,11 @@ import (
 
 // A spec in a request never gets the subject of the DAG file whose name it
 // takes, whether it is started, tried as a draft of the file, run in part, or
-// an edit of a run of the file.
+// an edit of a run of the file. The subject follows from what the run recorded.
+// The runs fail, since their process does not trust the license of the test.
 func TestIdentityOfRequestedSpec(t *testing.T) {
 	t.Parallel()
-	server := test.SetupServer(t, test.WithConfigMutator(withIdentity))
+	server := test.SetupServer(t, test.WithConfigMutator(withIdentity(t)))
 	const (
 		name     = "deploy-prod"
 		spec     = "steps:\n  - {id: call, run: echo ok, identity: {oidc: inventory}}\n  - {id: rest, run: echo ok}\n"
@@ -36,7 +37,7 @@ func TestIdentityOfRequestedSpec(t *testing.T) {
 	signer := file.NewServerStores(server.Config).IdentitySigner(server.DAGRunRepository)
 	subject := func(runID string) string {
 		waitForStoredDAGRunStatus(t, server, name, runID, 20*time.Second, func(status *ir.DAGRunStatus) bool {
-			return status.Status == ir.Succeeded
+			return status.Status == ir.Failed
 		})
 		attempt, dag := test.WaitForAttemptSnapshotWithDAG(t, server, name, runID)
 		token, err := signer.Source(identity.Run{DAG: dag, ID: runID, AttemptID: attempt.ID()}).
@@ -73,7 +74,7 @@ func TestIdentityOfRequestedSpec(t *testing.T) {
 // that the record is of, which the text in the record does not tell.
 func TestIdentityOfRescheduledRun(t *testing.T) {
 	t.Parallel()
-	server := test.SetupServer(t, test.WithConfigMutator(withIdentity))
+	server := test.SetupServer(t, test.WithConfigMutator(withIdentity(t)))
 	server.CreateDAGFile(t, server.Config.Paths.DAGsDir, "daily", []byte(`
 labels: {workspace: ops}
 steps:

@@ -36,7 +36,7 @@ const (
 	identityPoolProvider = "projects/123456789/locations/global/workloadIdentityPools/dagu/providers/osaka"
 	identityClientID     = "11111111-2222-3333-4444-555555555555"
 	identityServerID     = "01900000-0000-7000-8000-000000000042"
-	identityIssuer       = "https://dagu.example.com/oidc"
+	identityIssuer       = "https://console.dagu.sh/oidc/servers/" + identityServerID
 	identitySessionARN   = "arn:aws:sts::111122223333:assumed-role/dagu-backup/test"
 )
 
@@ -75,20 +75,25 @@ func (f *fakeSTS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"</Credentials></AssumeRoleWithWebIdentityResult></R>")
 }
 
-// newProbedFixture is newIdentityFixture whose tests of a connection trade with
-// sts, as the server that setting, an identity.issuer, configures.
-func newProbedFixture(t *testing.T, sts *fakeSTS, setting string) (*connectionsFixture, *probe.Prober) {
+// connectedServer is a server that is connected to Dagu Cloud, whose tokens name
+// identityIssuer.
+func connectedServer() identity.Server {
+	return identity.Server{ID: identityServerID, Licensed: func(context.Context) (bool, error) { return true, nil }}
+}
+
+// newProbedFixture is newIdentityFixture for server, whose tests of a connection
+// trade with sts.
+func newProbedFixture(t *testing.T, sts *fakeSTS, server identity.Server) *connectionsFixture {
 	t.Helper()
-	server := httptest.NewServer(sts)
-	t.Cleanup(server.Close)
-	prober := &probe.Prober{
+	aws := httptest.NewServer(sts)
+	t.Cleanup(aws.Close)
+	f := newIdentityFixture(t, apiv1.WithIdentityProber(&probe.Prober{
 		Keys:   &identitytest.KeyStore{},
-		Server: identity.Server{ID: identityServerID, IssuerSetting: setting},
-		Clouds: exchange.Client{Endpoints: exchange.Endpoints{AWSSTS: server.URL}},
-	}
-	f := newIdentityFixture(t, apiv1.WithIdentityProber(prober))
+		Server: server,
+		Clouds: exchange.Client{Endpoints: exchange.Endpoints{AWSSTS: aws.URL}},
+	}))
 	f.cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: true, config.PermissionRunDAGs: true}
-	return f, prober
+	return f
 }
 
 // test tests the connection target in the workspace ws.
@@ -375,7 +380,7 @@ func TestIdentityProvidersSwitchedOff(t *testing.T) {
 func TestTestIdentityConnection(t *testing.T) {
 	t.Parallel()
 	sts := &fakeSTS{}
-	f, _ := newProbedFixture(t, sts, identityIssuer)
+	f := newProbedFixture(t, sts, connectedServer())
 	body := &apigen.CreateConnectionRequest{
 		Name: "target", Provider: new(apigen.CreateConnectionRequestProviderAws), Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN)},
 	}
@@ -430,29 +435,26 @@ func TestTestIdentityConnection(t *testing.T) {
 	assert.Contains(t, entries[1]["reason"], "AccessDenied: Not authorized")
 }
 
-// lookedAt is a key store that closes looked once the pinned issuer was read.
+// lookedAt is a key store that closes looked once its keys were read.
 type lookedAt struct {
 	identity.KeyStore
 	once   sync.Once
 	looked chan struct{}
 }
 
-func (s *lookedAt) Issuer(ctx context.Context) (string, error) {
+func (s *lookedAt) Keys(ctx context.Context) (identity.KeySet, error) {
 	defer s.once.Do(func() { close(s.looked) })
-	return s.KeyStore.Issuer(ctx)
+	return s.KeyStore.Keys(ctx)
 }
 
-// newCloudTestFixture is newProbedFixture for a server whose first token pins
-// its issuer at cloud, where AWS finds the keys that cloud was sent.
-// runUploader runs the server's uploader until the test ends, and returns once
-// it found no pinned issuer.
+// newCloudTestFixture is newProbedFixture for a server without a key, where AWS
+// finds the keys that cloud was sent. runUploader runs the server's uploader
+// until the test ends, and returns once it found no key.
 func newCloudTestFixture(t *testing.T) (f *connectionsFixture, cloud *fakeCloudIssuer, runUploader func()) {
 	t.Helper()
 	keys := &lookedAt{KeyStore: &identitytest.KeyStore{}, looked: make(chan struct{})}
-	server := identity.Server{ID: identityServerID, Licensed: func(context.Context) (bool, error) { return true, nil }}
-	issuer, err := server.IssuerURL(identity.IssuerCloud)
-	require.NoError(t, err)
-	cloud = &fakeCloudIssuer{issuer: issuer, served: make(chan identity.JWKS, 2)}
+	server := connectedServer()
+	cloud = &fakeCloudIssuer{issuer: identityIssuer, served: make(chan identity.JWKS, 2)}
 	sts := httptest.NewServer(&fakeSTS{finds: func() bool { return len(cloud.served) > 0 }})
 	t.Cleanup(sts.Close)
 	uploader := cloudidentity.New(cloudidentity.Config{
@@ -462,7 +464,7 @@ func newCloudTestFixture(t *testing.T) (f *connectionsFixture, cloud *fakeCloudI
 		Keys: keys, Server: server, Clouds: exchange.Client{Endpoints: exchange.Endpoints{AWSSTS: sts.URL}},
 	}))
 	f.cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: true, config.PermissionRunDAGs: true}
-	_, err = f.createIn(opsManager(), &apigen.CreateConnectionRequest{
+	_, err := f.createIn(opsManager(), &apigen.CreateConnectionRequest{
 		Name: "target", Provider: new(apigen.CreateConnectionRequestProviderAws), Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN)},
 	})
 	require.NoError(t, err)
@@ -496,7 +498,7 @@ func TestTestIdentityConnectionSendsKeys(t *testing.T) {
 }
 
 // The server that runs a test sends the keys itself once Dagu Cloud is back,
-// although it was not pinned to Dagu Cloud before the test.
+// although it had none before the test.
 func TestTestIdentityConnectionRepeatsUpload(t *testing.T) {
 	t.Parallel()
 	f, cloud, runUploader := newCloudTestFixture(t)
@@ -519,7 +521,7 @@ func TestTestIdentityConnectionRepeatsUpload(t *testing.T) {
 // name the default namespace.
 func TestTestGlobalIdentityConnection(t *testing.T) {
 	t.Parallel()
-	f, _ := newProbedFixture(t, &fakeSTS{}, identityIssuer)
+	f := newProbedFixture(t, &fakeSTS{}, connectedServer())
 	resp, err := f.api.CreateConnection(f.admin(), apigen.CreateConnectionRequestObject{
 		Params: apigen.CreateConnectionParams{Workspace: new("global")},
 		Body: &apigen.CreateConnectionRequest{
@@ -540,20 +542,16 @@ func TestTestGlobalIdentityConnection(t *testing.T) {
 func TestTestIdentityConnectionRefused(t *testing.T) {
 	t.Parallel()
 	sts := &fakeSTS{}
-	f, prober := newProbedFixture(t, sts, identity.IssuerServer)
+	server := connectedServer()
+	server.Licensed = func(context.Context) (bool, error) { return false, nil }
+	f := newProbedFixture(t, sts, server)
 	_, err := f.createIn(opsManager(), &apigen.CreateConnectionRequest{
 		Name: "target", Provider: new(apigen.CreateConnectionRequestProviderAws), Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN)},
 	})
 	require.NoError(t, err)
 	_, err = f.test(opsManager(), "ops")
 	requireStatus(t, http.StatusConflict, err)
-	assert.ErrorContains(t, err, "public_url")
-
-	_, err = prober.Keys.PinIssuer(t.Context(), identityIssuer)
-	require.NoError(t, err)
-	_, err = f.test(opsManager(), "ops")
-	requireStatus(t, http.StatusConflict, err)
-	assert.ErrorContains(t, err, "public_url is not set, and the server is pinned to "+identityIssuer)
+	assert.ErrorContains(t, err, identity.ErrNotConnected.Error())
 
 	f.cfg.WorkloadIdentityEnabled = false
 	_, err = f.test(opsManager(), "ops")
@@ -575,7 +573,7 @@ func TestTestIdentityConnectionNeedsDAGRights(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			sts := &fakeSTS{}
-			f, _ := newProbedFixture(t, sts, identityIssuer)
+			f := newProbedFixture(t, sts, connectedServer())
 			_, err := f.createIn(opsManager(), &apigen.CreateConnectionRequest{
 				Name: "target", Provider: new(apigen.CreateConnectionRequestProviderAws), Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN)},
 			})

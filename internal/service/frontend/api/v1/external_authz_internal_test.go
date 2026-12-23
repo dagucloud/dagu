@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -670,8 +671,8 @@ func TestExternalIdentityKey(t *testing.T) {
 	env := newExternalTestEnv(t, "alice connections.write namespace:default")
 	keys := &identitytest.KeyStore{}
 	env.api.identity = identity.NewPublisher(identity.NewMinter(keys, identity.Server{
-		ID: "0f9ad1c1-5c8e-4e0b-9d3c-7a1c2b3d4e5f", IssuerSetting: identity.IssuerServer, PublicURL: "https://dagu.example.com",
-		Licensed: func(context.Context) (bool, error) { return false, nil },
+		ID:       "0f9ad1c1-5c8e-4e0b-9d3c-7a1c2b3d4e5f",
+		Licensed: func(context.Context) (bool, error) { return true, nil },
 	}))
 	request := generatedapi.GetIdentitySetupRequestObject{Body: &generatedapi.IdentitySetupRequest{
 		Provider: new(generatedapi.ConnectionProviderNameVault),
@@ -700,9 +701,10 @@ func TestExternalIdentityKey(t *testing.T) {
 	// The policy knows no admin, so nobody reads why the server cannot sign.
 	publisher := env.api.identity
 	env.api.identity = identity.NewPublisher(identity.NewMinter(keys, identity.Server{
-		ID: "0f9ad1c1-5c8e-4e0b-9d3c-7a1c2b3d4e5f", IssuerSetting: identity.IssuerServer,
+		ID:       "0f9ad1c1-5c8e-4e0b-9d3c-7a1c2b3d4e5f",
+		Licensed: func(context.Context) (bool, error) { return false, errors.New("read license.json") },
 	}))
-	require.NotContains(t, *setup("alice").Error, "public_url")
+	require.NotContains(t, *setup("alice").Error, "license.json")
 	env.api.identity = publisher
 
 	refused := setup("bob")

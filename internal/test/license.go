@@ -14,8 +14,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 )
 
-// CloudURL is the Dagu Cloud of ConnectToCloud. Nothing answers there.
-const CloudURL = "https://127.0.0.1:1"
+// CloudURL is the Dagu Cloud of ConnectToCloud, where nothing answers. It has no
+// port, since AWS accepts none in an issuer.
+const CloudURL = "https://127.0.0.1"
 
 // activateTestLicense signs licenses that this process trusts. A Dagu
 // executable that a test starts does not.
