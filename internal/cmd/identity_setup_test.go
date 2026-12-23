@@ -25,6 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
 )
 
@@ -334,6 +335,20 @@ func TestIdentitySetupChoosesIdentity(t *testing.T) {
 			// Another one is about the server ID, which is new.
 			assert.Equal(t, min(len(tt.warning), 1)+1, strings.Count(stderr, "WARNING"), stderr)
 		})
+	}
+}
+
+// The help of each provider says which flags --dag makes needless.
+func TestIdentitySetupHelp(t *testing.T) {
+	t.Parallel()
+	for _, provider := range ir.IdentityProviders() {
+		if provider == ir.IdentityProviderOIDC {
+			continue
+		}
+		cmd := identitySetupProviderCommand(provider)
+		assert.Contains(t, cmd.Long, "With --dag, omitted settings come from the DAG's identity", provider)
+		assert.Equal(t, provider == ir.IdentityProviderVault, strings.Contains(cmd.Long, "the mount, and the Vault namespace"), provider)
+		assert.NotContains(t, cmd.Flags().Lookup("audience").Usage, "(required)", provider)
 	}
 }
 

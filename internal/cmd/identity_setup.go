@@ -99,9 +99,12 @@ The target is an identity connection, or a provider with the settings that the
 DAG gives it. --dag names the DAG to trust, as 'dagu start' does. The scope dag
 needs it, and is the default of every provider but azure. To trust more than one
 DAG, pass --scope namespace, for the namespace, or, while namespaces are off,
-the DAGs of --workspace, or --scope server. With --dag, the scope and the
-audience that the DAG gives the target are the defaults, and for Vault the mount
-and the Vault namespace too.
+the DAGs of --workspace, or --scope server.
+
+With --dag, the scope and the audience come from the DAG's identity for the
+target where their flags are omitted, and for Vault the mount and the Vault
+namespace too. When the DAG has several, the flags choose one.
+--vault-namespace= is the root namespace.
 
 Run it where the Dagu server runs, as its user and with its DAGU_HOME. It reads
 the server's identity in the data directory, and creates one where there is
@@ -140,9 +143,21 @@ applying a document, goes to stderr.`,
 func identitySetupProviderCommand(provider ir.IdentityProvider) *cobra.Command {
 	flags := slices.Concat(identityTargetFlags(provider),
 		[]commandLineFlag{identityDAGFlag, identityWorkspaceFlag, identityFormatFlag}, identityExistingFlags[provider])
+	for i := range flags {
+		if flags[i].name == "audience" {
+			flags[i].usage = strings.Replace(flags[i].usage, "(required)", "(required unless the DAG gives it)", 1)
+		}
+	}
+	short := "Print what makes " + identityProviderTitles[provider] + " trust the server's tokens"
+	settings := "the scope and the audience"
+	if provider == ir.IdentityProviderVault {
+		settings = "the scope, the audience, the mount, and the Vault namespace"
+	}
 	return newIdentityCommand(&cobra.Command{
 		Use:   string(provider),
-		Short: "Print what makes " + identityProviderTitles[provider] + " trust the server's tokens",
+		Short: short,
+		Long: short + ".\n\nWith --dag, omitted settings come from the DAG's identity for the target:\n" +
+			settings + ". The defaults below\nare for a DAG without such an identity.",
 	}, flags, cobra.NoArgs, func(ctx *Context, _ []string) error {
 		target, err := identityTargetOf(ctx, provider)
 		if err != nil {
