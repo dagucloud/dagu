@@ -1,0 +1,5 @@
+env: [{ PWD: /srv/shop }, { STEP: "x-${DAG_RUN_STEP_NAME}" }]
+steps:
+  - id: a
+    sandbox: { image: "${PWD}", name: "dev-${STEP}" }
+    run: ls

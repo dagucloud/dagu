@@ -20,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
@@ -171,17 +172,15 @@ func setSandboxField(result *ir.Sandbox, key string, value any) (err error) {
 	return err
 }
 
-// sandboxText reads image or name: a text that refers to nothing but params
-// and env.
+// sandboxText reads image or name: a text that runs no command.
+// resolveSandboxes checks its references, which need the whole DAG.
 func sandboxText(value any) (string, error) {
 	text, ok := value.(string)
 	text = strings.TrimSpace(text)
 	if !ok || text == "" {
 		return "", errors.New("must be a text that is not empty")
 	}
-	if containsCommandSubstitution(text) || slices.ContainsFunc(cmnvalue.ReferenceScopes(text), func(scope string) bool {
-		return !slices.Contains(sandboxReferenceScopes, scope)
-	}) {
+	if containsCommandSubstitution(text) {
 		return "", fmt.Errorf("%q %s", text, sandboxReferenceRule)
 	}
 	return text, nil
@@ -282,13 +281,25 @@ func sandboxSize(value any) (int64, error) {
 type sandboxResolver struct {
 	dag   *ir.DAG
 	named map[string]*ir.Sandbox
-	// stepVariables maps each variable that a step sets to how it sets it.
-	// Such a variable has no value before the first step starts.
-	stepVariables map[string]string
+	refs  sandboxReferences
 	// inheritConnection reports that a harness.run attempt without a
 	// connection takes llm.connection, as under ai.require_connections.
 	inheritConnection bool
 	errs              ir.ErrorList
+}
+
+// sandboxReferences tells what the references of an image or a name read in
+// a DAG.
+type sandboxReferences struct {
+	// steps holds the name and the ID of each step.
+	steps map[string]bool
+	// params holds the names of the declared params.
+	params map[string]bool
+	// env maps each variable of the env of the DAG, base config included, to
+	// the values of its entries.
+	env map[string][]string
+	// stepVariables maps each variable that a step sets to how it sets it.
+	stepVariables map[string]string
 }
 
 // resolveSandboxes gives the DAG its sandbox and each step the sandbox that it
@@ -314,7 +325,7 @@ func (s *dagBuildState) resolveSandboxes() {
 	r := &sandboxResolver{
 		dag:               s.result,
 		named:             map[string]*ir.Sandbox{},
-		stepVariables:     stepVariables(steps),
+		refs:              newSandboxReferences(s.result, steps),
 		inheritConnection: config.GetConfig(s.ctx.ctx).AI.RequireConnections,
 	}
 	r.describe(sandboxKey, described)
@@ -449,7 +460,11 @@ func (r *sandboxResolver) describe(path string, s *ir.Sandbox) {
 	if s == nil {
 		return
 	}
-	r.checkStepVariables(path, s)
+	for _, field := range []struct{ key, text string }{{"image", s.Image}, {"name", s.Name}} {
+		if refusal := r.refs.refusal(field.text); refusal != "" {
+			r.fail(path+"."+field.key, fmt.Errorf("%q %s", field.text, refusal))
+		}
+	}
 	if s.Name == "" {
 		return
 	}
@@ -461,34 +476,106 @@ func (r *sandboxResolver) describe(path string, s *ir.Sandbox) {
 	r.named[s.Name] = s
 }
 
-// stepVariables returns, for each variable that one of steps sets in its env
-// or with output, how a step sets it.
-func stepVariables(steps []trustStep) map[string]string {
-	variables := map[string]string{}
+// newSandboxReferences collects what references can read in dag. steps holds
+// its steps, handlers, and foreach bodies.
+func newSandboxReferences(dag *ir.DAG, steps []trustStep) sandboxReferences {
+	refs := sandboxReferences{
+		steps:         map[string]bool{},
+		params:        map[string]bool{},
+		env:           map[string][]string{},
+		stepVariables: map[string]string{},
+	}
+	for _, def := range dag.ParamDefs {
+		refs.params[def.Name] = true
+	}
+	for _, entry := range dag.Env {
+		name, value, _ := strings.Cut(entry, "=")
+		refs.env[name] = append(refs.env[name], value)
+	}
 	for _, ts := range steps {
+		refs.steps[ts.step.Name], refs.steps[ts.step.ID] = true, true
 		for _, entry := range ts.step.Env {
 			name, _, _ := strings.Cut(entry, "=")
-			variables[name] = "in its env"
+			refs.stepVariables[name] = "in its env"
 		}
 		if ts.step.Output != "" {
-			variables[ts.step.Output] = "with output"
+			refs.stepVariables[ts.step.Output] = "with output"
 		}
-	}
-	return variables
-}
-
-// checkStepVariables refuses image and name of s, the value at path, when
-// they refer to a variable that a step sets.
-func (r *sandboxResolver) checkStepVariables(path string, s *ir.Sandbox) {
-	for _, field := range []struct{ key, text string }{{"image", s.Image}, {"name", s.Name}} {
-		for _, name := range cmnvalue.EnvReferenceNames(field.text) {
-			if how, ok := r.stepVariables[name]; ok {
-				r.fail(path+"."+field.key, fmt.Errorf("%q refers to %s, which a step sets %s; it %s",
-					field.text, name, how, sandboxReferenceRule))
-				break
+		if ts.step.Approval != nil {
+			for _, input := range ts.step.Approval.Input {
+				refs.stepVariables[input] = "as an approval input"
 			}
 		}
 	}
+	delete(refs.steps, "")
+	return refs
+}
+
+// refusal returns why text, an image or a name, may have no value before the
+// first step starts, or "". text can refer to declared params and to
+// variables of the env of the DAG, but not to a variable that a step or Dagu
+// sets during the run, also not through a value of env.
+func (refs sandboxReferences) refusal(text string) string {
+	if slices.ContainsFunc(cmnvalue.ReferenceScopes(text), func(scope string) bool {
+		return !slices.Contains(sandboxReferenceScopes, scope)
+	}) {
+		return sandboxReferenceRule
+	}
+	paths := cmnvalue.PathReferenceNames(text)
+	for _, name := range paths {
+		if refs.steps[name] {
+			return fmt.Sprintf("refers to the step %s; it %s", name, sandboxReferenceRule)
+		}
+	}
+	// With no step of that name, ${NAME.path} and $NAME.path read NAME.
+	checked := map[string]bool{}
+	for _, name := range slices.Concat(paths, cmnvalue.EnvReferenceNames(text)) {
+		if refusal := refs.variableRefusal([]string{name}, checked); refusal != "" {
+			return refusal + "; it " + sandboxReferenceRule
+		}
+	}
+	return ""
+}
+
+// variableRefusal returns why the last variable of chain may have no value
+// before the first step starts, or "". Each variable of chain after the
+// first is one that the value of the one before it refers to in env. checked
+// holds the variables whose values were checked before, which it skips.
+func (refs sandboxReferences) variableRefusal(chain []string, checked map[string]bool) string {
+	name := chain[len(chain)-1]
+	refersTo := "refers to " + strings.Join(chain, ", whose value in env refers to ")
+	if how, ok := refs.stepVariables[name]; ok {
+		return fmt.Sprintf("%s, which a step sets %s", refersTo, how)
+	}
+	if setByDagu(name) {
+		return refersTo + ", which Dagu sets for each run or step"
+	}
+	values, inEnv := refs.env[name]
+	// Spec 117 counts a variable of the host's environment that a value of
+	// env takes as one of the DAG, and the load cannot tell it from a
+	// variable that no one defines.
+	if len(chain) == 1 && !inEnv && !refs.params[name] {
+		return refersTo + ", which is neither a declared param nor in the env of the DAG"
+	}
+	checked[name] = true
+	for _, value := range values {
+		for _, next := range cmnvalue.EnvReferenceNames(value) {
+			if checked[next] {
+				continue
+			}
+			if refusal := refs.variableRefusal(append(slices.Clone(chain), next), checked); refusal != "" {
+				return refusal
+			}
+		}
+	}
+	return ""
+}
+
+// setByDagu reports whether Dagu sets the variable name for a run or a step,
+// also in place of an entry of env.
+func setByDagu(name string) bool {
+	return runenv.IsNonTransferableRunEnvKey(name) ||
+		name == runenv.EnvKeyTraceParent || name == runenv.EnvKeyTraceState
 }
 
 func (r *sandboxResolver) lookUp(path, name string) *ir.Sandbox {

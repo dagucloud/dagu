@@ -1,0 +1,6 @@
+env: [{ TAG: "22" }]
+steps:
+  - id: a
+    approval: { input: [TAG] }
+    sandbox: { image: "node:${TAG}" }
+    run: ls

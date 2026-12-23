@@ -16,8 +16,9 @@ Implemented so far, with the switch on:
 - [The Field `sandbox`](#the-field-sandbox),
   [Which Steps Run in a Sandbox](#which-steps-run-in-a-sandbox), and what
   `dagu validate` refuses. A sandboxed step fails before its command, on every
-  host. `dagu dry` reports each one that the dry run reaches, which leaves out
-  the handlers of failure, abort, and wait.
+  host, and nothing resolves `image` and `name` yet. `dagu dry` reports each
+  one that the dry run reaches, which leaves out the handlers of failure,
+  abort, and wait.
 
 ## Scope
 
@@ -105,10 +106,12 @@ steps:
 
 - A name has 1 to 63 characters: lowercase letters, digits, and `-`, and it
   starts with a letter or a digit.
-- `image` and `name` can use params and the `env` of the DAG, and no other
-  reference, so that they have their values before the first step starts. They
-  cannot use a variable that a step sets, in its `env` or with `output`. The
-  other keys are literal.
+- `image` and `name` can use declared params and the `env` of the DAG, and no
+  other reference, so that they have their values before the first step
+  starts. They cannot use a variable that a step sets, in its `env`, with
+  `output`, or as an approval input, or that Dagu sets for the run or a step,
+  also not through an entry of `env` that refers to one. A `dotenv` file does
+  not change them. The other keys are literal.
 - `cpus` is a whole number from 1 to 2147483647.
 - A size is a whole number with `MiB` or `GiB`.
 - A document can describe a name more than once only with the same settings,
@@ -398,8 +401,9 @@ ran since the start of the sandbox shares one.
 - a string that no object in the document describes
 - two objects of one name that differ
 - `false` on a DAG
-- `image` or `name` with a reference to anything but params and the `env` of
-  the DAG, or to a variable that a step sets in its `env` or with `output`
+- `image` or `name` with a reference to anything but declared params and the
+  `env` of the DAG, or to a variable that a step or Dagu sets, also through an
+  entry of `env`
 - `sandbox` on a step whose action cannot run in one, or that runs on another
   host: with `nodes`, or a `run` step of a DAG with `ssh` or `node: required`
 - `sandbox` together with `container` on one step, or on one DAG

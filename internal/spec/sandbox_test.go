@@ -78,6 +78,27 @@ handler_on:
 	require.True(t, dag.HandlerOn.Exit.InheritsSandbox)
 }
 
+// A load that evaluates env, as the load of a run does, checks the values of
+// env after their evaluation, in which a variable that a step sets has no
+// value yet.
+func TestSandboxImageFromEvaluatedEnv(t *testing.T) {
+	t.Parallel()
+
+	cfg := &config.Config{SandboxEnabled: true}
+	_, err := spec.LoadYAML(config.WithConfig(t.Context(), cfg), []byte(`
+env: [{ IMG: "node:${IMAGE_TAG}" }]
+steps:
+  - id: tag
+    run: echo 22
+    output: IMAGE_TAG
+  - id: a
+    depends: tag
+    sandbox: { image: "${IMG}" }
+    run: ls
+`))
+	require.ErrorContains(t, err, `"${IMG}" refers to IMG, whose value in env refers to IMAGE_TAG, which a step sets with output`)
+}
+
 // The working directory of a sandboxed step is resolved as the run resolves
 // it before the warning compares it.
 func TestSandboxWarnsAboutBroadWorkingDir(t *testing.T) {

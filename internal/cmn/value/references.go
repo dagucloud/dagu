@@ -221,18 +221,32 @@ func ParamReferenceNames(raw string) []string {
 	return names
 }
 
-// ReferenceScopes returns the scope of each scoped reference in raw, in order
-// and without duplicates: the namespace of ${params.NAME} or ${steps.ID...},
-// or the step of a short form such as ${build.stdout}. ${NAME} and $NAME read
-// the environment and have no scope. An escaped dollar is not a reference.
+// ReferenceScopes returns the scope of each scoped reference in raw, such as
+// params in ${params.NAME} or steps in ${steps.ID.outputs.NAME}, in order and
+// without duplicates. An escaped dollar is not a reference.
 func ReferenceScopes(raw string) []string {
-	var scopes []string
+	return referenceNames(raw, referenceStrict)
+}
+
+// PathReferenceNames returns the name of each ${NAME.path} or $NAME.path in
+// raw that is not a scoped reference, in order and without duplicates. Such a
+// reference reads a property of the step NAME, such as ${build.stdout}, or
+// else the variable NAME, with the path into its JSON value. An escaped
+// dollar is not a reference.
+func PathReferenceNames(raw string) []string {
+	return referenceNames(raw, referenceEval)
+}
+
+// referenceNames returns the first segment of each reference of kind in raw,
+// in order and without duplicates.
+func referenceNames(raw string, kind referenceKind) []string {
+	var names []string
 	for _, ref := range scanReferences(raw, true) {
-		if (ref.Kind == referenceStrict || ref.Kind == referenceEval) && !slices.Contains(scopes, ref.Namespace) {
-			scopes = append(scopes, ref.Namespace)
+		if ref.Kind == kind && !slices.Contains(names, ref.Namespace) {
+			names = append(names, ref.Namespace)
 		}
 	}
-	return scopes
+	return names
 }
 
 // addBracedEnvNames adds the names that the expression of a braced reference

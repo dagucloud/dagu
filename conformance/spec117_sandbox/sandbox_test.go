@@ -38,7 +38,7 @@ func TestSandboxErrors(t *testing.T) {
 		{"invalid_unknown_key.yaml", []string{"sandbox.img", "unknown key"}},
 		{"invalid_name.yaml", []string{"sandbox.name", `"Dev_1"`}},
 		{"invalid_image_reference.yaml", []string{"sandbox.image", `"${steps.tag.outputs.IMAGE}"`, onlyParamsAndEnv}},
-		{"invalid_name_reference.yaml", []string{"sandbox.name", `"${tag.stdout}"`, onlyParamsAndEnv}},
+		{"invalid_name_reference.yaml", []string{"sandbox.name", `"${tag.stdout}" refers to the step tag`, onlyParamsAndEnv}},
 		{"invalid_undescribed.yaml", []string{"steps[0].sandbox", `no sandbox "dev" is described`}},
 		{"invalid_described_twice.yaml", []string{`the sandbox "dev" is described two times`}},
 		{"invalid_exclude.yaml", []string{"sandbox.exclude", `"../other"`}},
@@ -64,6 +64,25 @@ func TestSandboxErrors(t *testing.T) {
 			"steps[1].sandbox.name", `"dev-${IMG}" refers to IMG`,
 		}},
 		{"invalid_env_step_output.yaml", []string{"steps[1].sandbox.image", `"${env.IMG}" refers to IMG, which a step sets in its env`}},
+		// In a step, an entry of the env of the DAG takes the value of a
+		// variable that it refers to when the step starts.
+		{"invalid_env_chain.yaml", []string{
+			"steps[1].sandbox.image", `"${IMG}" refers to IMG, whose value in env refers to IMAGE_TAG, which a step sets with output`,
+			"steps[1].sandbox.name", `"dev-${IMG}" refers to IMG, whose value in env refers to IMAGE_TAG`,
+		}},
+		// A push-back gives the step the text of the reviewer in TAG.
+		{"invalid_approval_input.yaml", []string{"steps[0].sandbox.image", `"node:${TAG}" refers to TAG, which a step sets as an approval input`}},
+		// A dotenv file in the working directory, which the sandbox can
+		// write, could give such a name its value.
+		{"invalid_undefined_reference.yaml", []string{
+			"steps[0].sandbox.image", `"${NOT_DEFINED}" refers to NOT_DEFINED, which is neither a declared param nor in the env of the DAG`, onlyParamsAndEnv,
+		}},
+		// Dagu replaces an entry of env named PWD with the working directory
+		// of the step.
+		{"invalid_run_variable.yaml", []string{
+			"steps[0].sandbox.image", `"${PWD}" refers to PWD, which Dagu sets for each run or step`,
+			"steps[0].sandbox.name", `"dev-${STEP}" refers to STEP, whose value in env refers to DAG_RUN_STEP_NAME, which Dagu sets for each run or step`,
+		}},
 		// A dollar that starts no reference is a character of the name.
 		{"invalid_name_dollar.yaml", []string{"sandbox.name", `"Bad Name_$"`}},
 		{"invalid_string_name_dollar.yaml", []string{"field 'sandbox'", `"bad_$"`}},
@@ -106,7 +125,8 @@ func TestSandboxErrors(t *testing.T) {
 // The sandbox of the DAG skips the steps it is not meant for: an action
 // other than run and harness.run, human.task included, a harness.run step
 // whose agents all run on another host, a step with nodes, and a run step of
-// a DAG with ssh or node: required.
+// a DAG with ssh or node: required. An image can read a variable of env as
+// $NAME followed by a dot, as a registry host does.
 func TestSandboxForms(t *testing.T) {
 	t.Parallel()
 

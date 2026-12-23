@@ -1,0 +1,4 @@
+steps:
+  - id: a
+    sandbox: { image: "${NOT_DEFINED}" }
+    run: ls
