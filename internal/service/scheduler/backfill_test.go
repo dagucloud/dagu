@@ -98,7 +98,10 @@ steps:
 	const serverID = "0190f0f0-0000-7000-8000-000000000001"
 	keys := &identitytest.KeyStore{}
 	signer := &identity.Signer{DAGsDir: dagsDir, Minter: func() (*identity.Minter, error) {
-		return identity.NewMinter(keys, identity.Server{ID: serverID, IssuerSetting: "https://keys.example.com"}), nil
+		return identity.NewMinter(keys, identity.Server{
+			ID: serverID, CloudURL: "https://console.example.com",
+			Licensed: func(context.Context) (bool, error) { return true, nil },
+		}), nil
 	}}
 	subject := func(dag *ir.DAG) string {
 		t.Helper()

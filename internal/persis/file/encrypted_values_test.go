@@ -64,13 +64,9 @@ func TestHoldsEncryptedValues(t *testing.T) {
 
 	t.Run("IdentityKeys", func(t *testing.T) {
 		cfg := namespaceStoresConfig(t, false)
-		store := persisfile.NewServerStores(cfg).IdentityKeyStore()
-		// The issuer is not encrypted.
-		_, err := store.PinIssuer(ctx, "https://dagu.example.com/oidc")
-		require.NoError(t, err)
 		assertEncryptedValues(t, cfg, false)
 
-		_, err = identity.EnsureKeys(ctx, store, time.Now())
+		_, err := identity.EnsureKeys(ctx, persisfile.NewServerStores(cfg).IdentityKeyStore(), time.Now())
 		require.NoError(t, err)
 		assertEncryptedValues(t, cfg, true)
 	})

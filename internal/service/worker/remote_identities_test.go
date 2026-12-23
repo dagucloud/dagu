@@ -60,7 +60,7 @@ func TestRemoteIdentitiesToken(t *testing.T) {
 		got = req
 		clock.Advance(20 * time.Second)
 		return &coordinatorv1.MintIdentityTokenResponse{
-			Token: "signed", LifetimeSeconds: 900, TokenId: "jti-1", Issuer: "https://dagu.example.com/oidc", Subject: "server:a:dag:backup",
+			Token: "signed", LifetimeSeconds: 900, TokenId: "jti-1", Issuer: "https://console.example.com/oidc/servers/a", Subject: "server:a:dag:backup",
 			Target: convert.IdentityTargetToProto(backupTarget),
 		}, nil
 	}))
@@ -74,7 +74,7 @@ func TestRemoteIdentitiesToken(t *testing.T) {
 	}
 	assert.True(t, proto.Equal(want, got), got)
 	assert.Equal(t, &identity.Token{
-		Value: "signed", Lifetime: 880 * time.Second, ID: "jti-1", Issuer: "https://dagu.example.com/oidc",
+		Value: "signed", Lifetime: 880 * time.Second, ID: "jti-1", Issuer: "https://console.example.com/oidc/servers/a",
 		Subject: "server:a:dag:backup", Audience: "sts.amazonaws.com", Target: backupTarget,
 	}, token)
 
@@ -124,7 +124,7 @@ func TestRemoteIdentitiesAdmit(t *testing.T) {
 	}{
 		"Admitted":   {step: []ir.Identity{backup, inline}},
 		"TwoOfAWS":   {step: []ir.Identity{backup, {Connection: "archive-s3"}}, want: `step "upload" has two identities of the provider aws`},
-		"Refused":    {step: []ir.Identity{inline}, err: status.Error(codes.FailedPrecondition, "the server has no identity issuer"), want: `identity "backup-s3": the server has no identity issuer`},
+		"Refused":    {step: []ir.Identity{inline}, err: status.Error(codes.FailedPrecondition, "this server cannot sign identity tokens"), want: `identity "backup-s3": this server cannot sign identity tokens`},
 		"OldVersion": {step: []ir.Identity{inline}, err: status.Error(codes.Unimplemented, "unknown method"), want: errIdentityCoordinatorUpgrade.Error()},
 	} {
 		var asked []string

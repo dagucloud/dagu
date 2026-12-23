@@ -1464,7 +1464,6 @@ scheduler:
 		Cache:              CacheModeNormal,
 		Sources:            cfg.Sources, // TestLoadSources covers it
 		ConnectionsEnabled: true,
-		Identity:           IdentityConfig{PublicURL: "https://dagu.example.com/workflows/"},
 	}
 
 	assert.Equal(t, expected, cfg)
@@ -1612,44 +1611,24 @@ func TestLoad_WorkloadIdentitySwitch(t *testing.T) {
 	})
 }
 
-func TestLoad_IdentityIssuer(t *testing.T) {
-	assert.Empty(t, loadFromYAML(t, "# empty").Identity.Issuer)
-	for _, issuer := range []string{"cloud", "server", "https://keys", "https://keys.example.com/", "https://example-keys.s3.amazonaws.com/dagu/osaka"} {
-		assert.Equal(t, issuer, loadFromYAML(t, "identity:\n  issuer: "+issuer+"\n").Identity.Issuer)
-	}
-	for _, issuer := range []string{
-		"Cloud", "http://keys.example.com", "keys.example.com", "https://",
-		"https://keys.example.com?a=b", "'https://keys.example.com#a'", "https://user@keys.example.com", "https://keys.example.com/%zz",
-	} {
-		assert.ErrorContains(t, loadWithErrorFromYAML(t, "identity:\n  issuer: "+issuer+"\n"), "identity.issuer must be", issuer)
-	}
-
-	t.Run("Environment", func(t *testing.T) {
-		cfg := loadWithEnv(t, "identity:\n  issuer: server\n", map[string]string{"DAGU_IDENTITY_ISSUER": "cloud"})
-		assert.Equal(t, "cloud", cfg.Identity.Issuer)
-	})
-}
-
 // Every process of a server signs with one issuer, so each reads the settings
 // that give it.
 func TestLoad_IssuerSettingsForEveryService(t *testing.T) {
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	require.NoError(t, os.WriteFile(configFile, []byte(`
-public_url: https://dagu.example.com/ops
 license:
   key: DAGU-KEY
   cloud_url: https://console.example.com
 `), 0600))
 	for service := range serviceRequirements {
 		cfg := testLoad(t, WithConfigFile(configFile), WithService(service))
-		assert.Equal(t, "https://dagu.example.com/ops", cfg.Identity.PublicURL, "service %v", service)
 		assert.Equal(t, "https://console.example.com", cfg.Identity.CloudURL, "service %v", service)
 		assert.Equal(t, "DAGU-KEY", cfg.Identity.LicenseKey, "service %v", service)
 	}
 }
 
 // A service that serves no link and holds no license starts with URLs that it
-// does not use, also when no issuer can follow from them.
+// does not use, also when no issuer can follow from one.
 func TestLoad_UnusedIssuerURLs(t *testing.T) {
 	for content, services := range map[string][]Service{
 		"public_url: dagu.example.com\n":                      {ServiceWorker, ServiceCoordinator, ServiceAgent},
