@@ -195,9 +195,11 @@ func (s Server) IssuerURL(value string) (string, error) {
 	case IssuerCloud:
 		// Dagu Cloud publishes no keys for another spelling of the ID.
 		if id, err := uuid.Parse(s.ID); err != nil || id.String() != s.ID {
-			return "", fmt.Errorf("the server ID %q must be a UUID in lowercase with hyphens for Dagu Cloud to be the issuer; "+
-				"write it that way in license/server_id of the data directory and activate the license again, "+
-				"or set identity.issuer to another issuer", s.ID)
+			remedy := "write it that way in license/server_id of the data directory and activate the license again"
+			if s.validateID() == nil {
+				remedy += ", or set identity.issuer to another issuer"
+			}
+			return "", fmt.Errorf("the server ID %q must be a UUID in lowercase with hyphens for Dagu Cloud to be the issuer; %s", s.ID, remedy)
 		}
 		return cleanIssuer("license.cloud_url", license.NewCloudClient(s.CloudURL).BaseURL()+cloudIssuerPath+s.ID)
 	case IssuerServer:
