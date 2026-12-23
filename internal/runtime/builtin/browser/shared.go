@@ -310,6 +310,7 @@ func (r *run) joinShared(ctx context.Context, generation int) (bool, error) {
 		AllowedDomains: r.cfg.Browser.AllowedDomains,
 		DismissConfirm: r.cfg.dismissesConfirm(),
 		Generate:       r.bridge.generate,
+		Shared:         true,
 	}
 	eng, err := r.exec.launcher.Reattach(ctx, recordedHandle(parked.record), opts)
 	if err != nil {
