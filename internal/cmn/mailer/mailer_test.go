@@ -1156,10 +1156,33 @@ func TestSendWithRecipientsAddsCcHeaderAndOmitsBccHeader(t *testing.T) {
 	}, server.RecordedRecipients())
 }
 
+// smtp.Client ends the session after a refused AUTH LOGIN, so a server that
+// offers only PLAIN must get PLAIN at the first attempt.
+func TestSendWithPlainAuthOnly(t *testing.T) {
+	t.Parallel()
+
+	server, err := newSMTPRecordingServer()
+	require.NoError(t, err)
+	server.authMechanisms = "CRAM-MD5 PLAIN"
+	t.Cleanup(func() { _ = server.Close() })
+	go server.Serve()
+	host, port, err := net.SplitHostPort(server.Address())
+	require.NoError(t, err)
+
+	client := New(Config{Host: host, Port: port, Username: "user", Password: "secret"})
+	err = client.Send(context.Background(), "from@example.com", []string{"to@example.com"}, "Subject", "Body", nil)
+	require.NoError(t, err)
+
+	credentials := base64.StdEncoding.EncodeToString([]byte("\x00user\x00secret"))
+	assert.Equal(t, []string{"AUTH PLAIN " + credentials}, server.RecordedAuth())
+	assert.Equal(t, []string{"to@example.com"}, server.RecordedRecipients())
+}
+
 type smtpRecordingServer struct {
 	listener           net.Listener
 	leafDER            []byte
 	advertiseSTARTTLS  bool
+	authMechanisms     string      // when set, advertised with AUTH; only PLAIN is accepted
 	upgradeTLS         *tls.Config // when set, STARTTLS really upgrades the connection
 	mailFromResponse   string
 	rcptToResponse     string
@@ -1169,6 +1192,7 @@ type smtpRecordingServer struct {
 	recordedDataBodies []string
 	recordedMailFrom   []string
 	recordedRecipients []string
+	recordedAuth       []string
 }
 
 func newSMTPRecordingServer() (*smtpRecordingServer, error) {
@@ -1216,6 +1240,12 @@ func (s *smtpRecordingServer) RecordedRecipients() []string {
 	return append([]string(nil), s.recordedRecipients...)
 }
 
+func (s *smtpRecordingServer) RecordedAuth() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.recordedAuth...)
+}
+
 func smtpPathAddress(line, command string) string {
 	address := strings.TrimSpace(strings.TrimPrefix(line, command))
 	address = strings.Trim(address, "<>")
@@ -1255,7 +1285,19 @@ func (s *smtpRecordingServer) handleConnection(conn net.Conn) {
 			if s.advertiseSTARTTLS {
 				_, _ = writer.WriteString("250-STARTTLS\r\n")
 			}
+			if s.authMechanisms != "" {
+				_, _ = writer.WriteString("250-AUTH " + s.authMechanisms + "\r\n")
+			}
 			_, _ = writer.WriteString("250 OK\r\n")
+		case s.authMechanisms != "" && strings.HasPrefix(line, "AUTH "):
+			s.mu.Lock()
+			s.recordedAuth = append(s.recordedAuth, strings.TrimSpace(line))
+			s.mu.Unlock()
+			if strings.HasPrefix(line, "AUTH PLAIN ") {
+				_, _ = writer.WriteString("235 Authentication succeeded\r\n")
+			} else {
+				_, _ = writer.WriteString("504 Unrecognized authentication type\r\n")
+			}
 		case strings.HasPrefix(line, "STARTTLS"):
 			s.mu.Lock()
 			s.startTLSCount++
