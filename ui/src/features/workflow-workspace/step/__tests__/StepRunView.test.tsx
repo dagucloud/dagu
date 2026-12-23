@@ -716,10 +716,11 @@ describe('StepRunView facts', () => {
       facts({ step: 'build' })
     );
 
-    expect(screen.getByRole('button', { name: 'Retry step' })).toHaveAttribute(
-      'title',
-      'Retry unavailable while the DAG run is running.'
-    );
+    const retry = screen.getByRole('button', { name: 'Retry step' });
+    expect(retry).toBeDisabled();
+    expect(
+      screen.getByTitle('Retry unavailable while the DAG run is running.')
+    ).toContainElement(retry);
     expect(
       screen.queryByRole('button', { name: 'Change status' })
     ).not.toBeInTheDocument();
