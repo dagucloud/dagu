@@ -215,6 +215,36 @@ func TestRunningPull(t *testing.T) {
 	assert.Empty(t, images, "the deletion follows the pull")
 }
 
+// One holder at a time holds a lock, also while each holder removes the lock
+// file as it lets go, and others open the file that it removes.
+func TestLockExclusive(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lock")
+	var holders, overlaps atomic.Int32
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for held := 0; held < 100; {
+				unlock, ok, err := tryLock(path)
+				if !assert.NoError(t, err) {
+					return
+				}
+				if !ok {
+					continue
+				}
+				held++
+				if holders.Add(1) > 1 {
+					overlaps.Add(1)
+				}
+				time.Sleep(50 * time.Microsecond)
+				holders.Add(-1)
+				assert.NoError(t, unlock())
+			}
+		})
+	}
+	wg.Wait()
+	assert.Zero(t, overlaps.Load(), "times that two held the lock")
+}
+
 // A cancelled pull stores nothing and leaves nothing behind.
 func TestGetCancelled(t *testing.T) {
 	reg := newTestRegistry(t)
