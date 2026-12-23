@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -107,6 +108,35 @@ func TestRefusal(t *testing.T) {
 
 	_, err = New(nil).List(t.Context())
 	assert.ErrorIs(t, err, ErrNotConnected)
+}
+
+// A redirect fails the request, since following it would send the license's
+// credentials to wherever it leads.
+func TestFollowsNoRedirect(t *testing.T) {
+	t.Parallel()
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		t.Errorf("credentials sent elsewhere: Authorization %q, body %s", r.Header.Get("Authorization"), body)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(elsewhere.Close)
+	server := httptest.NewServer(http.RedirectHandler(elsewhere.URL, http.StatusPermanentRedirect))
+	t.Cleanup(server.Close)
+
+	for name, ask := range map[string]func() error{
+		"Account": func() error {
+			_, err := newTestClient(server.URL).List(t.Context())
+			return err
+		},
+		"License": func() error {
+			_, err := license.NewCloudClient(server.URL).Heartbeat(t.Context(), license.HeartbeatRequest{HeartbeatSecret: "secret"})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.ErrorContains(t, ask(), http.StatusText(http.StatusPermanentRedirect))
+		})
+	}
 }
 
 // The repositories are listed page by page with a token that only lists
