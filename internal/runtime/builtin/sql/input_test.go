@@ -341,19 +341,46 @@ func TestJSONLReader_BasicRead(t *testing.T) {
 	row1, err := reader.ReadRow()
 	require.NoError(t, err)
 	assert.Equal(t, "Alice", row1[0])
-	assert.Equal(t, float64(30), row1[1]) // JSON numbers are float64
+	assert.Equal(t, int64(30), row1[1]) // JSON integers are int64
 	assert.Equal(t, "NYC", row1[2])
 
 	// Read second row
 	row2, err := reader.ReadRow()
 	require.NoError(t, err)
 	assert.Equal(t, "Bob", row2[0])
-	assert.Equal(t, float64(25), row2[1])
+	assert.Equal(t, int64(25), row2[1])
 	assert.Equal(t, "LA", row2[2])
 
 	// EOF
 	_, err = reader.ReadRow()
 	assert.Equal(t, io.EOF, err)
+}
+
+func TestJSONLReader_Numbers(t *testing.T) {
+	t.Parallel()
+
+	reader := NewJSONLReader(strings.NewReader(
+		`{"big":1e3,"huge":12345678901234567890,"list":[1,1.0],"obj":{"id":1234567890123456789}}`), InputOptions{})
+	_, err := reader.ReadHeader()
+	require.NoError(t, err)
+	row, err := reader.ReadRow()
+	require.NoError(t, err)
+	assert.Equal(t, []any{
+		float64(1000),
+		float64(12345678901234567890),
+		[]any{int64(1), float64(1)},
+		map[string]any{"id": int64(1234567890123456789)},
+	}, row)
+}
+
+func TestJSONLReader_RejectsBadLines(t *testing.T) {
+	t.Parallel()
+
+	for _, line := range []string{`{"a":1} {"a":2}`, `{"a":1}]`, `{"a":1e999}`, `{"a":[1e999]}`} {
+		reader := NewJSONLReader(strings.NewReader(line), InputOptions{Columns: []string{"a"}})
+		_, err := reader.ReadRow()
+		assert.Error(t, err, line)
+	}
 }
 
 func TestJSONLReader_NullValues(t *testing.T) {
@@ -479,7 +506,7 @@ func TestJSONLReader_AutoDetectColumns(t *testing.T) {
 		}
 	}
 	assert.Equal(t, "Alice", nameVal)
-	assert.Equal(t, float64(30), ageVal)
+	assert.Equal(t, int64(30), ageVal)
 
 	// Second row
 	row2, err := reader.ReadRow()
@@ -493,7 +520,7 @@ func TestJSONLReader_AutoDetectColumns(t *testing.T) {
 		}
 	}
 	assert.Equal(t, "Bob", nameVal)
-	assert.Equal(t, float64(25), ageVal)
+	assert.Equal(t, int64(25), ageVal)
 
 	// EOF
 	_, err = reader.ReadRow()

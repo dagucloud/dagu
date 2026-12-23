@@ -246,8 +246,8 @@ func (r *JSONLReader) ReadHeader() ([]string, error) {
 		return nil, fmt.Errorf("empty first line in JSONL")
 	}
 
-	var obj map[string]any
-	if err := json.Unmarshal([]byte(line), &obj); err != nil {
+	obj, err := decodeJSONLObject(line)
+	if err != nil {
 		return nil, fmt.Errorf("failed to parse JSONL header line: %w", err)
 	}
 
@@ -296,8 +296,8 @@ func (r *JSONLReader) ReadRow() ([]any, error) {
 		// Skip empty lines and continue loop
 	}
 
-	var obj map[string]any
-	if err := json.Unmarshal([]byte(line), &obj); err != nil {
+	obj, err := decodeJSONLObject(line)
+	if err != nil {
 		return nil, fmt.Errorf("failed to parse JSONL row: %w", err)
 	}
 
@@ -319,6 +319,54 @@ func (r *JSONLReader) ReadRow() ([]any, error) {
 	}
 
 	return row, nil
+}
+
+// decodeJSONLObject decodes one line as a JSON object. An integer becomes an
+// int64, so the database receives every digit and no decimal point. Other
+// numbers, and integers outside the int64 range, become a float64.
+func decodeJSONLObject(line string) (map[string]any, error) {
+	decoder := json.NewDecoder(strings.NewReader(line))
+	decoder.UseNumber()
+	var obj map[string]any
+	if err := decoder.Decode(&obj); err != nil {
+		return nil, err
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("unexpected data after the JSON object")
+	}
+	if _, err := convertJSONNumbers(obj); err != nil {
+		return nil, err
+	}
+	return obj, nil
+}
+
+// convertJSONNumbers replaces each json.Number in v, also in nested arrays and
+// objects, which are changed in place.
+func convertJSONNumbers(v any) (any, error) {
+	switch v := v.(type) {
+	case json.Number:
+		if integer, err := v.Int64(); err == nil {
+			return integer, nil
+		}
+		return v.Float64()
+	case []any:
+		for i, val := range v {
+			converted, err := convertJSONNumbers(val)
+			if err != nil {
+				return nil, err
+			}
+			v[i] = converted
+		}
+	case map[string]any:
+		for key, val := range v {
+			converted, err := convertJSONNumbers(val)
+			if err != nil {
+				return nil, err
+			}
+			v[key] = converted
+		}
+	}
+	return v, nil
 }
 
 // Close is a no-op for JSONLReader.
