@@ -122,10 +122,15 @@ func expand(path, workDir string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := os.Lstat(resolved); err == nil || !strings.ContainsAny(path, "*?[") {
+	dir, pattern, isPattern := splitPattern(path)
+	if _, err := os.Lstat(resolved); err == nil || !isPattern {
 		return []string{resolved}, nil
 	}
-	matches, err := glob(path, workDir)
+	base, err := abs(dir, workDir)
+	if err != nil {
+		return nil, err
+	}
+	matches, err := fileutil.GlobIn(base, pattern)
 	if err != nil {
 		return nil, fmt.Errorf("files pattern %s: %w", path, err)
 	}
@@ -136,19 +141,30 @@ func expand(path, workDir string) ([]string, error) {
 	return matches, nil
 }
 
-// glob matches the pattern in path. Its leading directories without glob
-// characters, and workDir, are taken literally.
-func glob(pattern, workDir string) ([]string, error) {
-	dir, rest := "", filepath.ToSlash(pattern)
-	meta := strings.IndexAny(rest, `*?[\`)
-	if slash := strings.LastIndexByte(rest[:meta], '/'); slash >= 0 {
-		dir, rest = rest[:slash+1], rest[slash+1:]
+// splitPattern splits a glob pattern into the directory to match in, taken
+// literally, and the slash-separated pattern to match there. The directory
+// is everything before the element with the first glob character, plus the
+// parent elements the rest climbs once cleaned. It reports false if pattern
+// holds no glob character after its volume name.
+func splitPattern(pattern string) (dir, rest string, ok bool) {
+	vol := filepath.VolumeName(pattern)
+	rest = filepath.ToSlash(pattern[len(vol):])
+	if !strings.ContainsAny(rest, "*?[") {
+		return "", "", false
 	}
-	base, err := abs(filepath.FromSlash(dir), workDir)
-	if err != nil {
-		return nil, err
+	// A backslash escapes the character after it, so it starts the pattern too.
+	i := strings.LastIndexByte(rest[:strings.IndexAny(rest, `*?[\`)], '/') + 1
+	dir, rest = rest[:i], path.Clean(rest[i:])
+	// Parent elements stay only at the start of a clean pattern. They move to
+	// dir, as a pattern of fileutil.GlobIn cannot climb out of its directory.
+	for {
+		elem, tail, _ := strings.Cut(rest, "/")
+		if elem != ".." {
+			break
+		}
+		dir, rest = dir+"../", tail
 	}
-	return fileutil.GlobIn(base, path.Clean(rest))
+	return vol + filepath.FromSlash(dir), rest, true
 }
 
 // abs makes path absolute: a leading ~ is the home directory, and a

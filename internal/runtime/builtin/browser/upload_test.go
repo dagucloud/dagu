@@ -221,6 +221,7 @@ func TestResolveUploadFiles(t *testing.T) {
 		{name: "absolute", entries: []string{receipt}, want: []string{receipt}},
 		{name: "glob, sorted", entries: []string{"invoices/*.pdf"}, want: []string{a, b}},
 		{name: "glob above the working directory", entries: []string{"../shared/*.pdf"}, want: []string{shared}},
+		{name: "glob with parent elements after a wildcard", entries: []string{"invoices/*/../../*.png"}, want: []string{receipt}},
 		{name: "one per line", entries: []string{receipt + "\n\n" + notes + "\n"}, want: []string{receipt, notes}},
 		{name: "JSON list of paths", entries: []string{`["receipt.png","invoices/b.pdf"]`}, want: []string{receipt, b}},
 		{name: "JSON list of attachments", entries: []string{string(attachments)}, want: []string{a, receipt}},
@@ -276,7 +277,8 @@ func TestResolveUploadFilesRefuses(t *testing.T) {
 }
 
 func TestResolveUploadFilesFromHome(t *testing.T) {
-	home := t.TempDir()
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	paths := writeFiles(t, home, "Downloads/invoice.pdf")
@@ -286,6 +288,13 @@ func TestResolveUploadFilesFromHome(t *testing.T) {
 	require.Len(t, files, 1)
 	assert.Equal(t, paths[0], files[0].Path)
 	assert.Equal(t, int64(len("Downloads/invoice.pdf")), files[0].Size)
+
+	// Parent elements after a wildcard climb from the home directory.
+	shared := writeFiles(t, root, "shared/report.pdf")
+	files, err = resolveUploadFiles([]string{"~/*/../../shared/*.pdf"}, t.TempDir())
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	assert.Equal(t, shared[0], files[0].Path)
 }
 
 func TestUploadMIMEType(t *testing.T) {
