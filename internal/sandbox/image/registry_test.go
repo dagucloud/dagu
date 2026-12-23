@@ -8,6 +8,7 @@ package image
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -205,6 +206,45 @@ func TestHTTPSOnly(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A registry that is not on the loopback interface is reached only over
+// HTTPS: one that serves plain HTTP gets no request, and a redirect to plain
+// HTTP on the registry's own host is refused.
+func TestRemoteHTTPS(t *testing.T) {
+	t.Run("plain registry", func(t *testing.T) {
+		reg := newTestRegistry(t)
+		require.ErrorIs(t, getRemote(t, reg), http.ErrSchemeMismatch)
+		assert.Zero(t, reg.count("/"), "requests in plain HTTP")
+	})
+	t.Run("redirect", func(t *testing.T) {
+		reg := newTLSRegistry(t)
+		reg.setIntercept(func(w http.ResponseWriter, r *http.Request) bool {
+			if !strings.Contains(r.URL.Path, "/blobs/") {
+				return false
+			}
+			http.Redirect(w, r, "http://"+r.Host+r.URL.Path, http.StatusTemporaryRedirect)
+			return true
+		})
+		require.ErrorContains(t, getRemote(t, reg), "registries are reached over HTTPS")
+	})
+}
+
+// getRemote pulls an image from reg by the host example.com, which is not on
+// the loopback interface, and which the certificate of a TLS registry names.
+func getRemote(t *testing.T, reg *testRegistry) error {
+	t.Helper()
+	reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("f", "f"))}})
+	transport := reg.server.Client().Transport.(*http.Transport).Clone()
+	addr := reg.server.Listener.Addr().String()
+	transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, network, addr)
+	}
+	s, _ := openStore(t, 1<<30)
+	s.transport = transport
+	_, err := s.Get(context.Background(), "example.com/app:1", PullOptions{})
+	return err
 }
 
 func TestIsLoopback(t *testing.T) {
