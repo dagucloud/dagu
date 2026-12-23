@@ -67,8 +67,8 @@ type Store struct {
 type Image struct {
 	// Digest is the digest of the image's manifest for the host's platform.
 	Digest digest.Digest
-	// RootFS is the EROFS file that holds the image's files, to mount
-	// read-only.
+	// RootFS is the absolute path of the EROFS file that holds the image's
+	// files, to mount read-only.
 	RootFS string
 	// Env holds the image's environment variables, as NAME=value.
 	Env []string
@@ -118,8 +118,12 @@ func Open(dir string, maxSize int64) (*Store, error) {
 	if maxSize <= 0 {
 		return nil, fmt.Errorf("the size limit %d is not positive", maxSize)
 	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
 	for _, sub := range []string{imagesDir, refsDir, locksDir, tmpDir} {
-		if err := os.MkdirAll(filepath.Join(dir, sub), dirMode); err != nil { //nolint:gosec // the caller chooses the store's directory
+		if err := os.MkdirAll(filepath.Join(dir, sub), dirMode); err != nil {
 			return nil, err
 		}
 	}

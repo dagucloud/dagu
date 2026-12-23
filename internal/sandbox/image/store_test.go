@@ -60,6 +60,19 @@ func TestList(t *testing.T) {
 	assert.Equal(t, want, images)
 }
 
+// The file of an image has an absolute path, which runsc needs, also in a
+// store opened by a relative path.
+func TestRelativeDir(t *testing.T) {
+	reg := newTestRegistry(t)
+	reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("f", "f"))}})
+	t.Chdir(t.TempDir())
+	s, err := Open("store", 1<<30)
+	require.NoError(t, err)
+	img := get(t, s, reg.ref("app:1"))
+	assert.True(t, filepath.IsAbs(img.RootFS), img.RootFS)
+	assert.FileExists(t, img.RootFS)
+}
+
 // Deleting an image frees its space and forgets the references that named
 // it, so that they pull again.
 func TestDelete(t *testing.T) {
