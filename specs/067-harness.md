@@ -363,6 +363,14 @@ infers Node.js for the DAG and applies the host-local check; the duplicate
 and one-source-per-name checks run against the resolved value of the step
 only.
 
+A variable value moves the choice of GitHub skill sources to whoever supplies
+the parameter, so a DAG that forwards an untrusted parameter into
+`with.skills` lets that caller choose which skill content the agent loads.
+Forward only trusted parameters. Concurrent runs that share a working
+directory and name one skill from different sources are not detected, and a
+publication interrupted before its ownership record is written needs a manual
+cleanup of the skill directory.
+
 Within a DAG, a skill name has one source: a skill of the skills directory and
 a skill from GitHub, or two different GitHub sources, cannot share a name.
 
