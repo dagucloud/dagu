@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"testing"
 
 	goredis "github.com/redis/go-redis/v9"
@@ -74,9 +75,7 @@ func TestRedisPipelineNilReply(t *testing.T) {
 						{"command": "INCR", "key": "list"},
 					},
 				}
-				for key, value := range mode.config {
-					config[key] = value
-				}
+				maps.Copy(config, mode.config)
 				cfg, err := ParseConfig(context.Background(), config)
 				require.NoError(t, err)
 
