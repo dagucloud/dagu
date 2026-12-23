@@ -263,7 +263,9 @@ dagu backfill start <DAG> (--from <time> [--to <time>] [--by <dates entry>] | --
     from the old name once that file is gone. A pull that cannot copy them
     fails before it changes a file, and the next one tries again. A webhook
     left under the new name stays, the DAG's own stays under the old name, and
-    the log says so.
+    the log says so. When Dagu stops after the files changed, the webhook and
+    the pin can stay under the old name.
+  - A DAG that is saved under the old name in the meantime keeps what is there.
   - A git sync move that records a rename made on disk keeps what the new name
     has of its own; the rest stays under the old name.
   - When a pull keeps the old DAG for its local edits, that DAG keeps its

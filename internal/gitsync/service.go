@@ -27,6 +27,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/a2apub"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/skill"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
 )
@@ -370,6 +371,22 @@ func (s *serviceImpl) carryData(ctx context.Context, state *State, kind SyncItem
 	return drop, nil
 }
 
+// finishRename calls drop, which takes what a renamed DAG had from oldID. A new
+// DAG that has its file at oldPath by now keeps it.
+func (s *serviceImpl) finishRename(ctx context.Context, kind SyncItemKind, oldID, oldPath string, drop func(context.Context)) {
+	// The files have their new names already, also when the caller is gone.
+	ctx = context.WithoutCancel(ctx)
+	err := s.withDAGLocks(ctx, kind, func() error {
+		if _, err := os.Lstat(oldPath); os.IsNotExist(err) {
+			drop(ctx)
+		}
+		return nil
+	}, oldID)
+	if err != nil {
+		logger.Warn(ctx, "The settings of a renamed DAG stay under its old name too", slog.String("from", oldID), tag.Error(err))
+	}
+}
+
 // sharesName reports whether a DAG in another folder has the file name of the
 // DAG id.
 func (s *serviceImpl) sharesName(state *State, id string) bool {
@@ -554,11 +571,7 @@ func (s *serviceImpl) carryRemoteRenames(ctx context.Context, state *State, item
 		if err != nil {
 			return nil, err
 		}
-		drops = append(drops, func() {
-			if _, err := os.Lstat(oldPath); os.IsNotExist(err) {
-				drop(ctx)
-			}
-		})
+		drops = append(drops, func() { s.finishRename(ctx, SyncItemKindDAG, oldID, oldPath, drop) })
 	}
 	return func() {
 		for _, drop := range drops {
@@ -3034,13 +3047,18 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 					return err
 				}
 			}
-			return s.renameItemFile(oldID, newID, oldState.Kind, oldLocalPath, newLocalPath)
+			if err := s.renameItemFile(oldID, newID, oldState.Kind, oldLocalPath, newLocalPath); err != nil {
+				return err
+			}
+			dropData(ctx)
+			return nil
 		}, oldID, newID)
 		if err != nil {
 			return fmt.Errorf("remote move committed but local rename failed; pull to reconcile: %w", err)
 		}
+	} else {
+		s.finishRename(ctx, oldState.Kind, oldID, oldLocalPath, dropData)
 	}
-	dropData(ctx)
 
 	contentHash := ComputeContentHash(content)
 	newItemState := s.newSyncedItemState(oldState.Kind, fileExtension, commitHash, contentHash, executable)

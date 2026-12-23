@@ -640,3 +640,22 @@ func TestMoveKeepsSettings(t *testing.T) {
 
 	assert.Equal(t, map[string]string{"nightly": "etl", "import": "load", "report": "report", "weekly": "weekly"}, data.settings)
 }
+
+// A DAG saved under the old name while a move records a rename made on disk
+// keeps what is under that name by then.
+func TestMoveLeavesNewDAGItsSettings(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "etl.yaml", content: lockTestSynced}})
+	svc, data := env.withSuspensions(t)
+	data.settings["etl"] = "etl"
+	oldPath := filepath.Join(env.dagsDir, "etl.yaml")
+	require.NoError(t, os.Rename(oldPath, filepath.Join(env.dagsDir, "nightly.yaml")))
+	_, err := svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	data.onCarryData = func(string) error { return os.WriteFile(oldPath, []byte(lockTestSaved), 0o600) }
+
+	require.NoError(t, svc.Move(env.ctx, "etl", "nightly", "", false))
+
+	assert.Equal(t, map[string]string{"etl": "etl", "nightly": "etl"}, data.settings)
+}
