@@ -4746,7 +4746,7 @@ export interface paths {
         put?: never;
         /**
          * Rotate the server's identity keys
-         * @description Without activate, adds a next key, which is published at once and does not sign yet. With activate, the next key signs from now on, once it was published for one hour, and the key it replaces stays published for 20 minutes. With activate and now, for a key that leaked, one new key replaces every key at once, and tokens already signed stop verifying. Admin only, and audited. Not found while workload identity is off.
+         * @description Without activate, adds a next key, which is published at once and does not sign yet. With activate, the next key signs from now on, once it was published for one hour, at Dagu Cloud when that is the issuer, and the key it replaces stays published for 20 minutes. With activate and now, for a key that leaked, one new key replaces every key at once, and tokens already signed stop verifying. Admin only, and audited. Not found while workload identity is off.
          */
         post: operations["rotateIdentityKeys"];
         delete?: never;
@@ -11221,10 +11221,21 @@ export interface components {
             issuerPinned: boolean;
             /** @description The published keys, oldest first. Empty before the first token */
             keys: components["schemas"]["IdentityKey"][];
+            cloudUpload?: components["schemas"]["IdentityCloudUpload"];
             /** @description Why the server signs no token now, such as no issuer, an identity.issuer that differs from the pinned one, or keys that cannot be read */
             error?: string;
             /** @description What a trust policy on a subject is worth while steps run on the server's host */
             trustBoundary: string;
+        };
+        /** @description How the published keys stand at Dagu Cloud. Absent unless the server is pinned to its issuer there. With neither property, the upload is under way */
+        IdentityCloudUpload: {
+            /**
+             * Format: date-time
+             * @description When Dagu Cloud accepted the keys that the server publishes now. Absent until it has, and verifiers may refuse the server's tokens until then
+             */
+            acknowledgedAt?: string;
+            /** @description Why the last upload failed, or why the keys cannot be read. Absent once Dagu Cloud accepted the keys */
+            error?: string;
         };
         /**
          * @description Who publishes the keys at the issuer: cloud is Dagu Cloud, server is the server itself at public_url, and static is the admin, who copies the exported documents there
@@ -11243,7 +11254,7 @@ export interface components {
             createdAt: string;
             /**
              * Format: date-time
-             * @description From when a next key can be activated. Absent for other keys
+             * @description From when a next key can be activated. Absent for other keys, and while Dagu Cloud, the issuer, does not have the key
              */
             activatableAt?: string;
             /**
@@ -11828,9 +11839,20 @@ export interface components {
             modified?: string[];
             /** @description Sync item IDs with conflicts */
             conflicts?: string[];
+            /** @description New DAGs that a pull suspended, since it found them renamed from a suspended DAG */
+            suspended?: string[];
+            /** @description Webhooks that a pull left under the old names of DAGs that it found renamed. The new DAGs need new ones */
+            leftWebhooks?: components["schemas"]["SyncLeftWebhook"][];
             errors?: components["schemas"]["SyncError"][];
             /** Format: date-time */
             timestamp: string;
+        };
+        /** @description A webhook that still points to the old name of a renamed DAG. A pull takes a DAG for renamed when a new one has the content of one that left the repository, which only suggests a rename */
+        SyncLeftWebhook: {
+            /** @description Sync item ID of the DAG that left the repository, which the webhook points to */
+            from: string;
+            /** @description Sync item ID of the new DAG */
+            to: string;
         };
         /** @description Request to publish a sync item */
         SyncPublishRequest: {
@@ -29795,7 +29817,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The keys do not allow the change: there is no key yet, a next key exists already, or it is missing or was published for less than one hour */
+            /** @description The keys do not allow the change: there is no key yet, a next key exists already, or it is missing, was published for less than one hour, or has not reached Dagu Cloud, the issuer */
             409: {
                 headers: {
                     [name: string]: unknown;

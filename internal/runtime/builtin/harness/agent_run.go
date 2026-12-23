@@ -465,7 +465,7 @@ func (a *agentHarness) prepare(ctx context.Context, cfg providerConfig, text att
 	if at.bridge != nil {
 		secrets = append(secrets, at.bridge.Secret())
 	}
-	at.masker = masking.NewValueMasker(secrets)
+	at.masker = newStepMasker(ctx, secrets)
 	// The system text lists the skills that the bridge serves, as the system
 	// message of Spec 090 does.
 	if skillSet := scope.registry.SkillSet(); skillSet != nil {
@@ -927,6 +927,14 @@ func runSecrets(ctx context.Context) []string {
 	return values
 }
 
+// newStepMasker returns a masker of secrets and of the tokens of the step's
+// identities. Unlike a secret of the run, such a token reaches the CLI.
+func newStepMasker(ctx context.Context, secrets []string) *masking.Masker {
+	masker := masking.NewValueMasker(secrets)
+	runtime.GetEnv(ctx).Identity.MaskTokens(masker)
+	return masker
+}
+
 // requiredEnv names the variables that the CLI needs to run. One that holds
 // a secret stays, and the start of the CLI then fails (Spec 103).
 var requiredEnv = map[string]bool{
@@ -998,7 +1006,7 @@ func (a *agentHarness) runCLI(ctx context.Context, at *agentAttempt) (exitCode i
 		a.mu.Unlock()
 		return 0, nil, context.Canceled
 	}
-	tw := executor.NewTailWriterWithEncoding(at.stepLog, 0, runtime.GetEnv(ctx).LogEncodingCharset)
+	tw := runtime.NewOutputTail(ctx, at.stepLog)
 	a.stderrTail = tw
 	cmd, err := a.invocationCommand(ctx, at.cfg, at.command.Args, at.command.Stdin, at.spool, tw)
 	if err != nil {

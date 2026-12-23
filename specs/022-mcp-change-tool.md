@@ -75,7 +75,28 @@ Rules:
 
 Rules:
 
-- Validation uses Dagu's DAG validation rules.
+- Validation gives the errors of `dagu validate`
+  ([Spec 002](002-yaml-schema.md)) for the same YAML on the server's
+  configuration, also those that the REST API and the web editor do not
+  refuse: an entrypoint document that defines `name`, an empty document,
+  `steps` that are missing or no sequence, and, with
+  `ai.require_connections`, a model step with no model connection
+  ([Spec 093](093-model-connections.md)).
+- A stored DAG that breaks a rule of
+  [Spec 002](002-yaml-schema.md) "Documents" may be running, so an edit that
+  leaves the breach in place is valid and gets a warning. A breach that the
+  stored DAG does not have is an error.
+- The `name` of an entrypoint document is such a breach when the edit keeps
+  its value. A `name` on a new DAG, a `name` added to a stored DAG, and a
+  changed value are errors. When the stored file is not valid YAML, its `name`
+  is unknown, and any `name` gets the warning.
+- An edit that drops a stored `name` that differs from the DAG's file name is
+  valid and gets a warning: it changes the DAG's name, and the run history,
+  the DAG-scoped state ([Spec 068](068-state.md)), and the default queue stay
+  under the old one.
+- One error of `dagu validate` is not given: a `dag.run` target that is the
+  path of another namespace's DAG file ([Spec 102](102-namespaces.md)), since
+  it would tell the caller which files another namespace has.
 - A validation failure is not a tool-level error.
 - When validation fails, the tool returns a successful MCP tool result with
   `valid=false`, `applied=false`, and validation errors in the structured
@@ -224,7 +245,7 @@ reported once.
 | --- | --- |
 | `deprecated_syntax` | Deprecated syntax, as `dagu validate` reports it ([Spec 002](002-yaml-schema.md)). |
 | The reason of the notice, such as `unknown_step_id` | A value reference of the defect class ([Spec 003](003-value-resolution.md)). A runtime-only reference is not a warning. |
-| `warning` | Another warning that loading the DAG gives. |
+| `warning` | Another warning that loading the DAG gives, a schedule on a library DAG ([Spec 102](102-namespaces.md)), a breach that the stored DAG has already, or a dropped `name`, as [Change Type](#change-type) states. |
 | `host`, `connection` | A problem that depends on the server, such as a command its host lacks or a connection that does not exist. |
 | `profile_scoped_schedule_requires_default` | Schedules that run only under a matching default profile. `profiles` is the sorted array of their profile names. |
 

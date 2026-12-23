@@ -28,7 +28,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/skill"
 	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
 )
@@ -589,8 +588,7 @@ func (e *harnessExecutor) runSkillCommand(ctx context.Context, cmd *exec.Cmd, st
 		e.mu.Unlock()
 		return context.Canceled
 	}
-	encoding := runtime.GetEnv(ctx).LogEncodingCharset
-	tw := executor.NewTailWriterWithEncoding(e.stderrWriter(), 0, encoding)
+	tw := runtime.NewOutputTail(ctx, e.stderrWriter())
 	e.stderrTail = tw
 	cmd.Stdout = tw
 	if stdout != nil {
@@ -602,7 +600,7 @@ func (e *harnessExecutor) runSkillCommand(ctx context.Context, cmd *exec.Cmd, st
 		e.mu.Unlock()
 		return err
 	}
-	output, err := e.startAndWaitLocked(ctx, cmd, spool, tw, encoding, nil)
+	output, err := e.startAndWaitLocked(ctx, cmd, spool, tw, nil)
 	e.mu.Lock()
 	e.process = nil
 	stopped := e.stopRequested

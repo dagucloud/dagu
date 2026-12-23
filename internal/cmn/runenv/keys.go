@@ -34,6 +34,10 @@ const (
 	// current execution of a repeating step.
 	EnvKeyDAGRunStepRepeatIndex = "DAG_RUN_STEP_REPEAT_INDEX"
 
+	// EnvKeyDAGRunIdentityTokenFile holds the path to the token of the step's
+	// oidc identity.
+	EnvKeyDAGRunIdentityTokenFile = "DAG_RUN_IDENTITY_TOKEN_FILE" //nolint:gosec // The name of a variable, not a credential.
+
 	// EnvKeyDAGUOutputFile holds the file path used for declared step outputs.
 	EnvKeyDAGUOutputFile = "DAGU_OUTPUT_FILE"
 
@@ -137,6 +141,7 @@ var reservedRunEnvNames = []string{
 	EnvKeyDAGRunStepStdoutFile,
 	EnvKeyDAGRunStepStderrFile,
 	EnvKeyDAGRunStepRepeatIndex,
+	EnvKeyDAGRunIdentityTokenFile,
 	EnvKeyDAGRunStatus,
 	EnvKeyDAGWikiDir,
 	EnvKeyDAGDocsDir,

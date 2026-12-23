@@ -325,6 +325,9 @@ type DAGRunStatus struct {
 	A2AContextID string `json:"a2aContextId,omitempty"`
 	// A2AContextKey identifies the authenticated A2A context. Later attempts keep it.
 	A2AContextKey string `json:"a2aContextKey,omitempty"`
+	// Incomplete marks an aborted run that nothing stopped: a retry left steps
+	// aborted. Error then starts with IncompleteRunError of those steps.
+	Incomplete bool `json:"incomplete,omitempty"`
 	// RetryDisabled refuses any retry of the run once it is terminal.
 	// Later attempts keep it.
 	RetryDisabled  bool   `json:"retryDisabled,omitempty"`
@@ -588,6 +591,16 @@ func (st *DAGRunStatus) ErrorText() string {
 		text = strings.Join(stepErrors, "\n")
 	}
 	return stringutil.StripANSI(text)
+}
+
+// IncompleteRunError returns the error of an incomplete run, given the names of
+// its aborted steps. It is empty when there are none.
+func IncompleteRunError(steps []string) string {
+	if len(steps) == 0 {
+		return ""
+	}
+	return "the run is incomplete, steps not completed: " + strings.Join(steps, ", ") +
+		"; to run them, retry the run, or retry a step together with its downstream steps (--downstream)"
 }
 
 // ConnectionCause returns the connections that caused a failed run: the

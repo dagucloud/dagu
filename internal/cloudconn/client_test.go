@@ -4,6 +4,7 @@
 package cloudconn
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/license"
 )
 
@@ -42,6 +44,48 @@ func TestToken(t *testing.T) {
 		"license_id": "lic-1", "server_id": "srv-1", "provider": "github", "account_id": "42",
 		"resource": "acme/dags", "scopes": []any{"contents:read"}, "min_ttl": float64(300),
 	}, got)
+}
+
+// Dagu Cloud gets the public members of each key and never a private one, and
+// answers what it serves.
+func TestPublishIdentityKeys(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	set, err := identity.NewKeySet(now)
+	require.NoError(t, err)
+	set, err = set.AddNext(now)
+	require.NoError(t, err)
+
+	var got struct {
+		LicenseID string `json:"license_id"`
+		ServerID  string `json:"server_id"`
+		JWKS      struct {
+			Keys []map[string]string `json:"keys"`
+		} `json:"jwks"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPost, r.Method)
+		assert.Equal(t, "/api/v1/servers/identity/keys", r.URL.Path)
+		assert.Equal(t, "Bearer secret", r.Header.Get("Authorization"))
+		body := json.NewDecoder(r.Body)
+		body.DisallowUnknownFields()
+		require.NoError(t, body.Decode(&got))
+		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"issuer": "https://console.example/oidc/servers/srv-1", "jwks": got.JWKS}))
+	}))
+	t.Cleanup(server.Close)
+
+	served, err := newTestClient(server.URL).PublishIdentityKeys(t.Context(), set.JWKS(now))
+	require.NoError(t, err)
+	assert.Equal(t, IdentityIssuer{Issuer: "https://console.example/oidc/servers/srv-1", JWKS: set.JWKS(now)}, served)
+	assert.Equal(t, "lic-1", got.LicenseID)
+	assert.Equal(t, "srv-1", got.ServerID)
+	require.Len(t, got.JWKS.Keys, 2)
+	for i, key := range got.JWKS.Keys {
+		assert.Equal(t, map[string]string{
+			"kty": "RSA", "use": "sig", "alg": "RS256", "e": "AQAB", "kid": set[i].ID,
+			"n": base64.RawURLEncoding.EncodeToString(set[i].Public.N.Bytes()),
+		}, key)
+	}
 }
 
 // A refusal keeps Dagu Cloud's code, message, and the page that fixes it,

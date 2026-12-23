@@ -1555,6 +1555,32 @@ func TestStagehandReattachAfterProcessExit(t *testing.T) {
 	}, 10*time.Second, 200*time.Millisecond, "closing terminates the browser")
 }
 
+// The steps that share a browser use one connection to it, however many
+// they are, and the last one still closes it.
+func TestStagehandSharedStepsUseOneConnection(t *testing.T) {
+	t.Parallel()
+	chrometest.Require(t)
+
+	model := &shopModel{}
+	opts := launchOptions{Generate: model.generate, Shared: true}
+	eng := launchBrowser(t, opts)
+	handle, connection := eng.Handle(), eng.(*stagehandEngine).browser
+	for range 3 {
+		require.NoError(t, eng.Detach(t.Context()))
+		var err error
+		eng, err = stagehandLauncher{}.Reattach(t.Context(), handle, opts)
+		require.NoError(t, err)
+		assert.Same(t, connection, eng.(*stagehandEngine).browser)
+
+		require.NoError(t, eng.Goto(t.Context(), serveShop(t), time.Minute))
+		outcome, err := eng.Act(t.Context(), "Click the Submit button", nil, nil, time.Minute)
+		require.NoError(t, err)
+		assert.True(t, outcome.Success, outcome.Message)
+	}
+	require.NoError(t, eng.Close(t.Context()))
+	assert.Error(t, browserhost.Probe(t.Context(), handle.CDPURL))
+}
+
 // The runtime tries once to open its socket to the browser, and a host can
 // refuse that try, so one refusal must not fail the step. A browser that
 // keeps refusing fails the start, within a bound. Both run on one browser,
@@ -1769,6 +1795,83 @@ func TestStagehandWaitsForDownloads(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(downloads, "report.csv"))
 	require.NoError(t, err)
 	assert.Equal(t, reportBody, string(data))
+}
+
+// An act after which the page does nothing is recorded as one, and its
+// replay goes on at once. A page that sends a request or changes later is
+// waited for, on the act and on its replay.
+func TestStagehandReplaysStillActsAtOnce(t *testing.T) {
+	t.Parallel()
+	chrometest.Require(t)
+
+	for name, tc := range map[string]struct {
+		script string
+		still  bool
+	}{
+		"Nothing":     {script: "", still: true},
+		"Change":      {script: "this.textContent = 'Done'", still: true},
+		"LaterChange": {script: "setTimeout(() => document.body.append('Done'), 200)"},
+		"Request":     {script: "fetch('/slow')"},
+		"Frame":       {script: "document.body.append(document.createElement('iframe'))"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			mux := http.NewServeMux()
+			mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/html")
+				_, _ = fmt.Fprintf(w, `<!doctype html><html><body><button aria-label="Download report" onclick="%s">Go</button></body></html>`, tc.script)
+			})
+			mux.HandleFunc("/slow", func(http.ResponseWriter, *http.Request) { time.Sleep(100 * time.Millisecond) })
+			server := httptest.NewServer(mux)
+			t.Cleanup(server.Close)
+
+			eng := borrowBrowser(t, borrowOptions{Generate: func(_ context.Context, req generateRequest) (generateResponse, error) {
+				text := ""
+				for _, message := range req.Messages {
+					text += message.Text
+				}
+				match := regexp.MustCompile(`\[(\d+-\d+)\] button`).FindStringSubmatch(text)
+				if match == nil {
+					return generateResponse{}, fmt.Errorf("button not found in prompt:\n%s", text)
+				}
+				return generateResponse{JSON: json.RawMessage(fmt.Sprintf(`{"action":{"elementId":%q,"description":"button","method":"click","arguments":[]},"twoStep":false}`, match[1]))}, nil
+			}})
+			require.NoError(t, eng.Goto(t.Context(), server.URL, time.Minute))
+			outcome, err := eng.Act(t.Context(), "Click the button", nil, nil, time.Minute)
+			require.NoError(t, err)
+			require.Len(t, outcome.Actions, 1)
+			assert.Equal(t, tc.still, outcome.Actions[0].Still)
+
+			began := time.Now()
+			replayed, err := eng.Replay(t.Context(), outcome.Actions[0], nil, time.Minute)
+			require.NoError(t, err)
+			assert.True(t, replayed)
+			if !tc.still {
+				assert.GreaterOrEqual(t, time.Since(began), settleQuiet)
+			}
+		})
+	}
+
+	// A page that does more than when the act was recorded is waited for.
+	t.Run("NoLongerStill", func(t *testing.T) {
+		t.Parallel()
+		mux := http.NewServeMux()
+		mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = io.WriteString(w, `<!doctype html><html><body><button onclick="fetch('/slow')">Go</button></body></html>`)
+		})
+		mux.HandleFunc("/slow", func(http.ResponseWriter, *http.Request) { time.Sleep(100 * time.Millisecond) })
+		server := httptest.NewServer(mux)
+		t.Cleanup(server.Close)
+
+		eng := borrowBrowser(t, borrowOptions{})
+		require.NoError(t, eng.Goto(t.Context(), server.URL, time.Minute))
+		began := time.Now()
+		replayed, err := eng.Replay(t.Context(), recordedAction{Selector: "xpath=/html/body/button[1]", Method: "click", Still: true}, nil, time.Minute)
+		require.NoError(t, err)
+		assert.True(t, replayed)
+		assert.GreaterOrEqual(t, time.Since(began), settleQuiet)
+	})
 }
 
 // A file behind a download link that the site is slow to answer is saved:
