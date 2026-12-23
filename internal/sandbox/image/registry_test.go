@@ -360,6 +360,11 @@ func TestDigests(t *testing.T) {
 			err:          "is not an image's",
 		},
 		{
+			name:         "config digest",
+			editManifest: func(m *ocispec.Manifest) { m.Config.Digest = unsupportedDigest },
+			err:          "the config: unsupported digest algorithm",
+		},
+		{
 			name:         "layer digest",
 			editManifest: func(m *ocispec.Manifest) { m.Layers[0].Digest = unsupportedDigest },
 			err:          "layer 1: unsupported digest algorithm",
