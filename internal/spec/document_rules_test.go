@@ -49,3 +49,45 @@ func TestValidateDocuments(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateDocumentsEdit(t *testing.T) {
+	t.Parallel()
+
+	const (
+		steps   = "steps:\n  - run: echo ok\n"
+		refused = "entrypoint document must not define name"
+		kept    = refused + `, but keep the line in this DAG: without it the DAG is called "etl", and its run history, DAG-scoped state, and default queue stay under "legacy"`
+		renamed = `this edit changes the name of the DAG from "legacy" to "etl": its run history, DAG-scoped state, and default queue stay under "legacy"`
+	)
+	for _, tc := range []struct {
+		name     string
+		stored   string
+		data     string
+		errs     []string
+		warnings []string
+	}{
+		{name: "KeptName", stored: "name: legacy\n" + steps, data: "name: 'legacy '\n" + steps, warnings: []string{kept}},
+		{name: "KeptFileName", stored: "name: etl\n" + steps, data: "name: etl\n" + steps, warnings: []string{refused + "; it is the file name, so the line can be removed"}},
+		{name: "ChangedName", stored: "name: legacy\n" + steps, data: "name: other\n" + steps, errs: []string{refused}},
+		{name: "AddedName", stored: steps, data: "name: etl\n" + steps, errs: []string{refused}},
+		{name: "DroppedName", stored: "\xef\xbb\xbfname: legacy\n" + steps, data: steps, warnings: []string{renamed}},
+		{name: "DroppedFileName", stored: "name: etl\n" + steps, data: steps},
+		// The name that a broken file had cannot be read, so the edit that
+		// repairs it is not told to drop the name.
+		{name: "NameOfBrokenFile", stored: "name: legacy\nsteps: [\n", data: "name: legacy\n" + steps, warnings: []string{kept}},
+		{
+			name:     "OldAndNewBreach",
+			stored:   "steps: {}\n",
+			data:     "steps: {}\n---\nname: child\n",
+			errs:     []string{"document 2 must define steps"},
+			warnings: []string{"entrypoint document steps must be a non-empty sequence; the stored DAG breaks this rule already, so the edit is not refused"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			errs, warnings := spec.ValidateDocumentsEdit([]byte(tc.stored), []byte(tc.data), "etl")
+			assert.ElementsMatch(t, tc.errs, errs.ToStringList())
+			assert.Equal(t, tc.warnings, warnings)
+		})
+	}
+}

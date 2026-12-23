@@ -249,12 +249,13 @@ Rules:
 - DAG document names must be unique inside one YAML file.
 - Every document must contain `steps`.
 - `steps` must be a non-empty sequence.
-- `dagu validate` and the MCP tool `dagu_change`
-  ([Spec 022](022-mcp-change-tool.md)) reject a file that breaks one of these
-  rules. Loading accepts an entrypoint document that defines `name`, an empty
-  document, and `steps` that are missing, empty, or a mapping, so DAGs written
-  before these rules keep running. The REST API and the web editor save what
-  loads, so such a DAG stays editable there.
+- `dagu validate` rejects a file that breaks one of these rules. Loading
+  accepts an entrypoint document that defines `name`, an empty document, and
+  `steps` that are missing, empty, or a mapping, so DAGs written before these
+  rules keep running.
+- The REST API and the web editor save what loads. The MCP tool `dagu_change`
+  rejects what `dagu validate` rejects, except a rule that the stored DAG
+  breaks already ([Spec 022](022-mcp-change-tool.md)).
 
 ## Root fields
 

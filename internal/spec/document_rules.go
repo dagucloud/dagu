@@ -18,6 +18,8 @@ import (
 // schedule, which no namespace runs.
 const LibraryScheduleWarning = "library DAGs are not scheduled, so the schedule of this DAG never starts a run"
 
+var errEntrypointName = errors.New("entrypoint document must not define name")
+
 // ValidateDocuments checks the rules for the documents of a DAG file (Spec
 // 002 "Documents"). A load does not enforce them, so that a file written
 // before them still runs: a file that loads can break one. Data that is not
@@ -37,6 +39,71 @@ func ValidateDocuments(data []byte) ir.ErrorList {
 		errs = append(errs, validateDocument(i, doc, names)...)
 	}
 	return errs
+}
+
+// ValidateDocumentsEdit is ValidateDocuments for data that replaces stored in
+// the DAG file called fileName. A rule that stored breaks too is a warning,
+// not an error, since the stored file may be running. So is a change of the
+// DAG's name by an edit that drops the name of the entrypoint document.
+func ValidateDocumentsEdit(stored, data []byte, fileName string) (ir.ErrorList, []string) {
+	broken := map[string]struct{}{}
+	for _, err := range ValidateDocuments(stored) {
+		broken[err.Error()] = struct{}{}
+	}
+	oldName, oldKnown := entrypointName(stored, fileName)
+	newName, newKnown := entrypointName(data, fileName)
+
+	var errs ir.ErrorList
+	var warnings []string
+	named := false
+	for _, err := range ValidateDocuments(data) {
+		_, tolerated := broken[err.Error()]
+		warning := err.Error() + "; the stored DAG breaks this rule already, so the edit is not refused"
+		if errors.Is(err, errEntrypointName) {
+			named = true
+			// Whether a file that cannot be read had the name is unknown.
+			tolerated = !oldKnown || tolerated && oldName == newName
+			warning = keptNameWarning(newName, fileName)
+		}
+		if tolerated {
+			warnings = append(warnings, warning)
+		} else {
+			errs = append(errs, err)
+		}
+	}
+	if !named && oldKnown && newKnown && oldName != newName {
+		warnings = append(warnings, fmt.Sprintf("this edit changes the name of the DAG from %q to %q: %s",
+			oldName, newName, leftBehind(oldName)))
+	}
+	return errs, warnings
+}
+
+func keptNameWarning(name, fileName string) string {
+	if name == fileName {
+		return errEntrypointName.Error() + "; it is the file name, so the line can be removed"
+	}
+	return fmt.Sprintf("%s, but keep the line in this DAG: without it the DAG is called %q, and %s",
+		errEntrypointName, fileName, leftBehind(name))
+}
+
+// leftBehind says what a DAG called name loses with that name.
+func leftBehind(name string) string {
+	return fmt.Sprintf("its run history, DAG-scoped state, and default queue stay under %q", name)
+}
+
+// entrypointName returns the name that a DAG file called fileName gives its
+// DAG, or false when data does not decode.
+func entrypointName(data []byte, fileName string) (string, bool) {
+	docs, err := Documents(data)
+	if err != nil {
+		return "", false
+	}
+	if len(docs) > 0 && docs[0]["name"] != nil {
+		if name := strings.TrimSpace(fmt.Sprint(docs[0]["name"])); name != "" {
+			return name, true
+		}
+	}
+	return fileName, true
 }
 
 // validateDocument returns the errors of the document at index. names holds
@@ -71,7 +138,7 @@ func validateDocumentName(index int, label string, fields map[string]ast.Node, n
 	node, defined := fields["name"]
 	if index == 0 {
 		if defined {
-			return fmt.Errorf("%s must not define name", label)
+			return errEntrypointName
 		}
 		return nil
 	}
