@@ -63,6 +63,8 @@ func DispatchTaskToProto(task *dispatch.DispatchTask) (*coordinatorv1.Task, erro
 		TargetWorkerId:             task.TargetWorkerID,
 		BoundNode:                  task.BoundNode,
 		NodeStep:                   task.NodeStep,
+		Calls:                      DAGCallsToProto(task.CallPath.Calls),
+		CalledFrom:                 task.CallPath.From,
 		NeedsConnectionTokens:      task.NeedsConnectionTokens,
 		ConnectionConsumers:        append([]string(nil), task.ConnectionConsumers...),
 		ExternalStepRetry:          task.ExternalStepRetry,
@@ -134,6 +136,7 @@ func ProtoToDispatchTask(task *coordinatorv1.Task) (*dispatch.DispatchTask, erro
 		TargetWorkerID:             task.TargetWorkerId,
 		BoundNode:                  task.BoundNode,
 		NodeStep:                   task.NodeStep,
+		CallPath:                   ir.CallPath{From: task.CalledFrom, Calls: ProtoToDAGCalls(task.Calls)},
 		NeedsConnectionTokens:      task.NeedsConnectionTokens,
 		ConnectionConsumers:        append([]string(nil), task.ConnectionConsumers...),
 		ExternalStepRetry:          task.ExternalStepRetry,
@@ -418,4 +421,22 @@ func parseWindowInstant(value string) time.Time {
 		return time.Time{}
 	}
 	return t.UTC()
+}
+
+// DAGCallsToProto converts the calls that lead to a child run.
+func DAGCallsToProto(calls []ir.DAGCall) []*coordinatorv1.DAGCall {
+	var converted []*coordinatorv1.DAGCall
+	for _, call := range calls {
+		converted = append(converted, &coordinatorv1.DAGCall{Name: call.Name, NodeStep: call.NodeStep, DefinitionSha256: call.Digest})
+	}
+	return converted
+}
+
+// ProtoToDAGCalls converts the calls that lead to a child run.
+func ProtoToDAGCalls(calls []*coordinatorv1.DAGCall) []ir.DAGCall {
+	var converted []ir.DAGCall
+	for _, call := range calls {
+		converted = append(converted, ir.DAGCall{Name: call.GetName(), NodeStep: call.GetNodeStep(), Digest: call.GetDefinitionSha256()})
+	}
+	return converted
 }

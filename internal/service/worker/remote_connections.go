@@ -28,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/oauthrefresh"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	rtagent "github.com/dagucloud/dagu/v2/internal/runtime/agent"
@@ -159,7 +160,10 @@ func (c *remoteConnections) InheritedConnection(ctx context.Context, name string
 	if err != nil {
 		return nil, err
 	}
-	conn := bindingConnection(name, resp.GetBinding())
+	conn, err := bindingConnection(name, resp.GetBinding())
+	if err != nil {
+		return nil, err
+	}
 	if conn.Provider.HoldsModelKey() && conn.Model == nil {
 		return nil, fmt.Errorf("connection %q: %w", name, errNoModelRelay)
 	}
@@ -627,8 +631,12 @@ func (c *remoteConnections) call(ctx context.Context, req *coordinatorv1.Resolve
 		return nil, err
 	}
 	if binding := resp.GetBinding(); binding != nil {
+		conn, err := bindingConnection(req.GetConnection(), binding)
+		if err != nil {
+			return nil, err
+		}
 		c.mu.Lock()
-		c.bindings[req.GetConnection()] = bindingConnection(req.GetConnection(), binding)
+		c.bindings[req.GetConnection()] = conn
 		// A check-only answer carries no account, so it keeps a known one.
 		if account := binding.GetAccount(); account != "" {
 			c.accounts[req.GetConnection()] = account
@@ -651,8 +659,9 @@ func (c *remoteConnections) send(ctx context.Context, req *coordinatorv1.Resolve
 
 // bindingConnection returns the connection named name that binding
 // describes. Its workspace is left empty: the coordinator resolves the name
-// in the run's workspace.
-func bindingConnection(name string, binding *coordinatorv1.ConnectionBinding) *connection.Connection {
+// in the run's workspace. It fails for the settings of an identity that this
+// build does not know.
+func bindingConnection(name string, binding *coordinatorv1.ConnectionBinding) (*connection.Connection, error) {
 	conn := &connection.Connection{
 		Name:             name,
 		Provider:         connection.Provider(binding.GetProvider()),
@@ -671,7 +680,14 @@ func bindingConnection(name string, binding *coordinatorv1.ConnectionBinding) *c
 			conn.Model.Protocols[connection.Protocol(protocol)] = connection.ModelProtocol{}
 		}
 	}
-	return conn
+	if binding.GetIdentity() != nil {
+		target, err := convert.ProtoToIdentityTarget(binding.GetIdentity())
+		if err != nil {
+			return nil, fmt.Errorf("connection %q: the coordinator answered settings that this worker cannot use: %w", name, err)
+		}
+		conn.Identity = &target
+	}
+	return conn, nil
 }
 
 // connectionTokenError restores the kind of a coordinator's error, so a
@@ -703,10 +719,16 @@ func connectionTokenError(name string, err error) error {
 // namingConnection returns message, prefixed with the connection's name
 // unless it names the connection already.
 func namingConnection(name, message string) string {
+	return naming("connection", name, message)
+}
+
+// naming returns message, prefixed with the name of the kind of thing it is
+// about unless it has the name already.
+func naming(kind, name, message string) string {
 	if strings.Contains(message, strconv.Quote(name)) {
 		return message
 	}
-	return fmt.Sprintf("connection %q: %s", name, message)
+	return fmt.Sprintf("%s %q: %s", kind, name, message)
 }
 
 // remoteConnectionError is a coordinator's error message with the kind it
