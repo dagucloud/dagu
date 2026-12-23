@@ -63,6 +63,11 @@ type Record struct {
 	DAGName  string `json:"dagName"`
 	DAGRunID string `json:"dagRunId"`
 	StepName string `json:"stepName"`
+	// RootDAGName and RootDAGRunID name the root of the DAG run, under which
+	// a sub DAG-run is stored. A root run may name itself, and a record of an
+	// earlier release names none.
+	RootDAGName  string `json:"rootDagName,omitempty"`
+	RootDAGRunID string `json:"rootDagRunId,omitempty"`
 	// Namespace names the DAG run's namespace while namespaces are on, so a sweep
 	// reads the run's status from that namespace's runs. Its key keeps the
 	// name that earlier releases stored.

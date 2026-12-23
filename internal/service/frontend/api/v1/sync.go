@@ -203,6 +203,10 @@ func (a *API) SyncPublishAll(ctx context.Context, req api.SyncPublishAllRequestO
 		if err != nil {
 			return nil, internalError(err)
 		}
+		if status.Items == nil && status.LastError != nil {
+			// The status was not read, so there may be items to publish.
+			return nil, internalError(errors.New(*status.LastError))
+		}
 		itemIDs = collectPublishableItemIDs(status)
 	} else {
 		itemIDs = append(itemIDs, (*req.Body.ItemIds)...)

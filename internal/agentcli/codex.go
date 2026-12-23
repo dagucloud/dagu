@@ -327,7 +327,7 @@ func codexCommand(in Input) (Command, error) {
 		return Command{}, fmt.Errorf("write the config profile of codex: %w", err)
 	}
 
-	args := []string{"exec", "--json"}
+	args := slices.Concat([]string{"exec"}, in.Args, []string{"--json"})
 	if in.Turn == nil {
 		args = append(args, "--ephemeral")
 	}

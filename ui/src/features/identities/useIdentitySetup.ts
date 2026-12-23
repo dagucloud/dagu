@@ -7,6 +7,7 @@ import type { components } from '@/api/v1/schema';
 import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useClient } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
+import { LOCAL_NODE } from '@/pages/connections/shared';
 
 export type IdentitySetupRequest =
   components['schemas']['IdentitySetupRequest'];
@@ -33,10 +34,21 @@ export function useIdentitySetup(
   const { data, error, mutate } = useSWR<IdentitySetupResponse, Error>(
     body && [SETUP_KEY, namespace, query, body],
     async () => {
-      const { data: setup, error: apiError } = await client.POST(
-        '/identity/setup',
-        { params: { query }, body: body! }
-      );
+      const {
+        data: setup,
+        error: apiError,
+        response,
+      } = await client.POST('/identity/setup', {
+        params: { query },
+        body: body!,
+      });
+      if (response.status === 403 && query.remoteNode !== LOCAL_NODE) {
+        throw new Error(
+          ts(
+            'Dagu shows the setup of an identity on a remote node only to admins. Open this page on that server instead.'
+          )
+        );
+      }
       if (apiError || !setup) {
         throw new Error(apiError?.message || ts('Could not get the setup.'));
       }

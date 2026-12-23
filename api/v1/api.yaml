@@ -13013,7 +13013,7 @@ paths:
   /identity/setup:
     post:
       summary: "Get the setup of a workload identity"
-      description: "Returns what the provider of an identity must trust, the iss, sub, and aud of its tokens, and the documents that make it do so. Dagu applies none of them. The identity is a connection, or a provider with its settings. The sub is that of the DAG that dag names, and of the workspace or namespace otherwise. For gcp and vault, whose setup holds the server's public keys, it creates the keys when there are none. It pins no issuer. Needs viewer or above in the workspace. Not found while workload identity is off."
+      description: "Returns what the provider of an identity must trust, the iss, sub, and aud of its tokens, and the documents that make it do so. Dagu applies none of them. The identity is a connection, or a provider with its settings. The sub is that of the DAG that dag names, and of the workspace or namespace otherwise. The setup for gcp and vault holds the server's public keys. When there are none yet, a caller who may create connections in the workspace creates them, and anyone else gets the claims and an error that says so. It pins no issuer. Needs viewer or above in the workspace. Not found while workload identity is off."
       operationId: "getIdentitySetup"
       tags:
         - "system"
@@ -27054,6 +27054,7 @@ components:
         - identity
         - issuerPinned
         - trustBoundary
+        - notes
       properties:
         provider:
           $ref: "#/components/schemas/ConnectionProviderName"
@@ -27072,7 +27073,7 @@ components:
           description: "The sub of the tokens. Absent when the DAG or its namespace gets no token"
         error:
           type: string
-          description: "Why there is no document, such as no issuer, or a sub that is too long for Google Cloud"
+          description: "Why there is no document, such as no issuer, no key yet, or a sub that is too long for Google Cloud"
         terraform:
           type: string
           description: "A Terraform configuration"
@@ -27084,6 +27085,11 @@ components:
         trustBoundary:
           type: string
           description: "What a trust on a subject is worth while steps run on the server's host"
+        notes:
+          type: array
+          description: "What to know of this subject before a provider trusts it, such as that a run of an inline spec can get the same one"
+          items:
+            type: string
 
     IdentityCloudFormation:
       type: object
@@ -29912,7 +29918,7 @@ components:
             $ref: "#/components/schemas/CliProtocol"
         agentRunKeys:
           type: array
-          description: "The keys of an agent.run step that need a capability of the provider and that the CLI has (Spec 091 \"Capabilities\"): keys of with, and the step key output_schema. mcp_servers is among them when the CLI reaches the MCP gateway."
+          description: "The keys of the with of an agent.run step that need a capability of the provider and that the CLI has (Spec 091 \"Capabilities\"). mcp_servers is among them when the CLI reaches the MCP gateway."
           items:
             type: string
         builtinTools:

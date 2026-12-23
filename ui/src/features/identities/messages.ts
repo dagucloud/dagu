@@ -42,6 +42,12 @@ export const identityMessages = defineMessages({
       'The issuer is not pinned yet. Until the first token, a license or public_url can still change it, and a setup made now would then trust the wrong issuer.',
     'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
       'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.',
+    'this server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup':
+      'this server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup',
+    'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.':
+      'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.',
+    'Dagu shows the setup of an identity on a remote node only to admins. Open this page on that server instead.':
+      'Dagu shows the setup of an identity on a remote node only to admins. Open this page on that server instead.',
     'Configure the service that takes the tokens to accept only this issuer, subject, and audience.':
       'Configure the service that takes the tokens to accept only this issuer, subject, and audience.',
     'Apply one of these with your own credentials. Dagu applies none, and they grant no permission beyond the trust.':
@@ -160,6 +166,12 @@ export const identityMessages = defineMessages({
       '签发者尚未固定。在签发第一个令牌之前，许可证或 public_url 仍可能改变它，现在所做的设置届时会信任错误的签发者。',
     'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
       '只要步骤在 Dagu 服务器的主机上运行，DAG 作者就能签发带任意 sub 的令牌。只有当所有运行都交给 worker 时，针对单个 DAG 或单个命名空间的条件才能约束他们。',
+    'this server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup':
+      '此服务器还没有签名密钥，而此提供方的设置内容必须包含它。可以在此创建连接的人（例如经理或管理员）打开此设置内容即可创建密钥',
+    'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.':
+      'sub 只包含此 DAG 的名称，因为它的文件在 DAG 目录之外。任何可以在此命名空间中运行内联规范的人都可以给它取相同的名称，其运行会获得相同的 sub。要让 sub 指明文件，请把文件本身而不是指向它的链接放在 DAG 目录中。',
+    'Dagu shows the setup of an identity on a remote node only to admins. Open this page on that server instead.':
+      'Dagu 只向管理员显示远程节点上身份的设置内容。请改为在那台服务器上打开此页面。',
     'Configure the service that takes the tokens to accept only this issuer, subject, and audience.':
       '请将接收令牌的服务配置为只接受此签发者、主体和受众。',
     'Apply one of these with your own credentials. Dagu applies none, and they grant no permission beyond the trust.':
@@ -277,6 +289,12 @@ export const identityMessages = defineMessages({
       '発行者はまだ固定されていません。最初のトークンまでは、ライセンスや public_url によって変わることがあり、その場合、今のセットアップは誤った発行者を信頼することになります。',
     'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
       'ステップが Dagu サーバーのホストで動く間は、DAG の作成者は任意の sub のトークンを発行できます。一つの DAG や名前空間に対する条件が作成者を制限するのは、すべての実行がワーカーに送られる場合だけです。',
+    'this server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup':
+      'このサーバーにはまだ署名鍵がなく、このプロバイダーのセットアップには署名鍵が必要です。ここで接続を作成できる人（マネージャーや管理者など）がこのセットアップを開くと、鍵が作成されます',
+    'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.':
+      'この DAG のファイルは DAG ディレクトリの外にあるため、sub には DAG の名前しか入りません。この名前空間でインライン仕様を実行できる人は誰でも同じ名前を付けられ、その実行は同じ sub を受け取ります。sub でファイルを特定するには、リンクではなくファイルそのものを DAG ディレクトリに置いてください。',
+    'Dagu shows the setup of an identity on a remote node only to admins. Open this page on that server instead.':
+      'リモートノードにあるアイデンティティのセットアップは管理者にのみ表示されます。代わりに、そのサーバーでこのページを開いてください。',
     'Configure the service that takes the tokens to accept only this issuer, subject, and audience.':
       'トークンを受け取るサービスを、この発行者、サブジェクト、オーディエンスだけを受け入れるように設定してください。',
     'Apply one of these with your own credentials. Dagu applies none, and they grant no permission beyond the trust.':
@@ -394,6 +412,12 @@ export const identityMessages = defineMessages({
       'Der Aussteller ist noch nicht festgelegt. Bis zum ersten Token können eine Lizenz oder public_url ihn noch ändern, und eine jetzige Einrichtung würde dann dem falschen Aussteller vertrauen.',
     'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
       'Solange Schritte auf dem Host des Dagu-Servers laufen, können DAG-Autoren ein Token mit beliebigem sub ausstellen. Eine Bedingung auf einen DAG oder einen Namespace bindet sie nur, wenn jeder Lauf an Worker geht.',
+    'this server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup':
+      'Dieser Server hat noch keinen Signaturschlüssel, und die Einrichtung für diesen Anbieter muss ihn enthalten. Wer hier Verbindungen erstellen darf, etwa ein Manager oder Admin, erstellt den Schlüssel, indem er diese Einrichtung öffnet',
+    'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.':
+      'Der sub enthält nur den Namen dieses DAGs, da seine Datei außerhalb des DAG-Verzeichnisses liegt. Wer in diesem Namespace eine Inline-Spezifikation ausführen darf, kann ihr denselben Namen geben, und ihre Ausführung erhält denselben sub. Damit der sub die Datei nennt, legen Sie die Datei selbst im DAG-Verzeichnis ab, nicht einen Link darauf.',
+    'Dagu shows the setup of an identity on a remote node only to admins. Open this page on that server instead.':
+      'Dagu zeigt die Einrichtung einer Identität auf einem entfernten Knoten nur Admins. Öffnen Sie diese Seite stattdessen auf jenem Server.',
     'Configure the service that takes the tokens to accept only this issuer, subject, and audience.':
       'Konfigurieren Sie den Dienst, der die Tokens annimmt, so, dass er nur diesen Aussteller, dieses Subjekt und diese Zielgruppe akzeptiert.',
     'Apply one of these with your own credentials. Dagu applies none, and they grant no permission beyond the trust.':
@@ -514,6 +538,12 @@ export const identityMessages = defineMessages({
       'L’émetteur n’est pas encore fixé. Jusqu’au premier jeton, une licence ou public_url peut encore le changer, et une configuration faite maintenant ferait alors confiance au mauvais émetteur.',
     'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
       'Tant que des étapes s’exécutent sur l’hôte du serveur Dagu, les auteurs de DAG peuvent émettre un jeton avec n’importe quel sub. Une condition sur un DAG ou un espace de noms ne les contraint que si toutes les exécutions vont à des workers.',
+    'this server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup':
+      'Ce serveur n’a pas encore de clé de signature, et la configuration de ce fournisseur doit la contenir. Une personne qui peut créer des connexions ici, comme un gestionnaire ou un administrateur, crée la clé en ouvrant cette configuration',
+    'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.':
+      'Le sub ne contient que le nom de ce DAG, car son fichier est hors du répertoire des DAG. Toute personne qui peut exécuter une spécification en ligne dans cet espace de noms peut lui donner le même nom, et son exécution reçoit le même sub. Pour un sub qui désigne le fichier, gardez le fichier lui-même dans le répertoire des DAG, et non un lien vers lui.',
+    'Dagu shows the setup of an identity on a remote node only to admins. Open this page on that server instead.':
+      'Dagu ne montre la configuration d’une identité sur un nœud distant qu’aux administrateurs. Ouvrez plutôt cette page sur ce serveur.',
     'Configure the service that takes the tokens to accept only this issuer, subject, and audience.':
       'Configurez le service qui reçoit les jetons pour n’accepter que cet émetteur, ce sujet et cette audience.',
     'Apply one of these with your own credentials. Dagu applies none, and they grant no permission beyond the trust.':

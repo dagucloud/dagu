@@ -303,6 +303,7 @@ func TestTestNewKeyNote(t *testing.T) {
 		"VaultFailure":     {vault, reply(http.StatusNotImplemented, `{"errors":["not supported"]}`), false},
 		"NotGoogle":        {gcp, reply(http.StatusForbidden, "<html>blocked</html>"), false},
 		"NotVault":         {vault, reply(http.StatusForbidden, "<html>blocked</html>"), false},
+		"JSONNotOfVault":   {vault, reply(http.StatusForbidden, `{"message":"Forbidden"}`), false},
 		"UnknownPartition": {unknownPartition, nil, false},
 		"MissingCACert":    {missingCA, nil, false},
 		// Google accepted the token before it refused the service account.

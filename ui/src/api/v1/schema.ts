@@ -4766,7 +4766,7 @@ export interface paths {
         put?: never;
         /**
          * Get the setup of a workload identity
-         * @description Returns what the provider of an identity must trust, the iss, sub, and aud of its tokens, and the documents that make it do so. Dagu applies none of them. The identity is a connection, or a provider with its settings. The sub is that of the DAG that dag names, and of the workspace or namespace otherwise. For gcp and vault, whose setup holds the server's public keys, it creates the keys when there are none. It pins no issuer. Needs viewer or above in the workspace. Not found while workload identity is off.
+         * @description Returns what the provider of an identity must trust, the iss, sub, and aud of its tokens, and the documents that make it do so. Dagu applies none of them. The identity is a connection, or a provider with its settings. The sub is that of the DAG that dag names, and of the workspace or namespace otherwise. The setup for gcp and vault holds the server's public keys. When there are none yet, a caller who may create connections in the workspace creates them, and anyone else gets the claims and an error that says so. It pins no issuer. Needs viewer or above in the workspace. Not found while workload identity is off.
          */
         post: operations["getIdentitySetup"];
         delete?: never;
@@ -11293,7 +11293,7 @@ export interface components {
             issuerPinned: boolean;
             /** @description The sub of the tokens. Absent when the DAG or its namespace gets no token */
             subject?: string;
-            /** @description Why there is no document, such as no issuer, or a sub that is too long for Google Cloud */
+            /** @description Why there is no document, such as no issuer, no key yet, or a sub that is too long for Google Cloud */
             error?: string;
             /** @description A Terraform configuration */
             terraform?: string;
@@ -11302,6 +11302,8 @@ export interface components {
             cloudFormation?: components["schemas"]["IdentityCloudFormation"];
             /** @description What a trust on a subject is worth while steps run on the server's host */
             trustBoundary: string;
+            /** @description What to know of this subject before a provider trusts it, such as that a run of an inline spec can get the same one */
+            notes: string[];
         };
         /** @description aws only: the setup as a CloudFormation stack */
         IdentityCloudFormation: {
@@ -12740,7 +12742,7 @@ export interface components {
             agentRun: components["schemas"]["CliAgentRun"];
             /** @description The protocols that the model adapter of the CLI accepts, in the order it prefers them (Spec 093 "Choosing the Protocol"). Empty for a CLI with no adapter, which runs on its own sign-in. */
             protocols: components["schemas"]["CliProtocol"][];
-            /** @description The keys of an agent.run step that need a capability of the provider and that the CLI has (Spec 091 "Capabilities"): keys of with, and the step key output_schema. mcp_servers is among them when the CLI reaches the MCP gateway. */
+            /** @description The keys of the with of an agent.run step that need a capability of the provider and that the CLI has (Spec 091 "Capabilities"). mcp_servers is among them when the CLI reaches the MCP gateway. */
             agentRunKeys: string[];
             /** @description The built-in tools that an agent.run step of the CLI can turn on, in the order read, write, edit, search, shell (Spec 091 "Built-in tools"). Empty for a CLI that has none, or that cannot turn its own tools off. */
             builtinTools: components["schemas"]["CliBuiltinTool"][];

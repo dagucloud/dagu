@@ -21,13 +21,16 @@ type Setup = components['schemas']['IdentitySetup'];
 const mocks = vi.hoisted(() => ({
   requests: [] as { params: unknown; body: unknown }[],
   setup: {} as unknown,
+  status: 200,
 }));
 
 vi.mock('@/hooks/api', () => ({
   useClient: () => ({
     POST: async (_path: string, init: { params: unknown; body: unknown }) => {
       mocks.requests.push(init);
-      return { data: mocks.setup };
+      return mocks.status === 200
+        ? { data: mocks.setup, response: { status: 200 } }
+        : { error: {}, response: { status: mocks.status } };
     },
   }),
   useQuery: () => ({}),
@@ -76,14 +79,17 @@ const SETUP: Setup = {
   terraform: 'the configuration',
   cli: 'the script',
   trustBoundary: 'DAG authors can mint a token with any sub.',
+  notes: [],
 };
 
-function renderDAG(value: DAG) {
+function renderDAG(value: DAG, remoteNode = 'local') {
   return render(
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-      <AppBarContext.Provider value={{ selectedRemoteNode: 'local' } as never}>
+      <AppBarContext.Provider
+        value={{ selectedRemoteNode: remoteNode } as never}
+      >
         <MemoryRouter>
-          <DAGIdentities dag={value} fileName="etl/nightly" />
+          <DAGIdentities dag={value} fileName="nightly" />
         </MemoryRouter>
       </AppBarContext.Provider>
     </SWRConfig>
@@ -93,6 +99,7 @@ function renderDAG(value: DAG) {
 beforeEach(() => {
   mocks.requests = [];
   mocks.setup = SETUP;
+  mocks.status = 200;
 });
 
 describe('DAGIdentities', () => {
@@ -123,9 +130,20 @@ describe('DAGIdentities', () => {
     expect(mocks.requests).toEqual([
       {
         params: { query: { remoteNode: 'local', workspace: 'ops' } },
-        body: { provider: 'vault', identity: VAULT, dag: 'etl/nightly' },
+        body: { provider: 'vault', identity: VAULT, dag: 'nightly' },
       },
     ]);
+  });
+
+  // Dagu refuses the setup of a remote node to everyone but an admin.
+  it('says where to open the setup of a DAG on a remote node', async () => {
+    const user = userEvent.setup();
+    mocks.status = 403;
+    renderDAG(dag, 'plant');
+    await user.click(screen.getByRole('button', { name: /load/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Open this page on that server instead.'
+    );
   });
 
   // A connection tells its provider only in the answer. A managed identity
@@ -146,10 +164,10 @@ describe('DAGIdentities', () => {
     );
     expect(await screen.findByText('the configuration')).toBeVisible();
     expect(mocks.requests.map((request) => request.body)).toEqual([
-      { connection: 'warehouse', dag: 'etl/nightly' },
+      { connection: 'warehouse', dag: 'nightly' },
       {
         connection: 'warehouse',
-        dag: 'etl/nightly',
+        dag: 'nightly',
         managedIdentity: { resourceGroup: 'plant', name: 'loader' },
       },
     ]);

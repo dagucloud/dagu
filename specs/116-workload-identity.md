@@ -372,7 +372,8 @@ when `public_url` holds the same base path.
   published for 20 minutes, since another process may have replaced a leaked
   key. After that, and when there is no last answer, the answer is 503. The
   server logs the failure at most once a minute.
-- A verifier may cache them for five minutes.
+- A verifier may cache them for five minutes. It may not cache the answer
+  that a document is not found.
 
 ### Key Rotation
 
@@ -605,8 +606,8 @@ Rules:
   namespace, on a server whose `write_dags` and `run_dags` permissions are on
   and whose DAGs git sync does not keep read-only. It answers 403 otherwise.
 - The audit log records each test of a connection that minted a token: the
-  connection, its provider, the host that the token goes to, the `sub`, and
-  the outcome.
+  connection, its provider, the host that the token goes to, the `sub`, the
+  `aud`, and the outcome.
 - The test sends the token to the `address` or the `authorityHost` of the
   connection, which only a manager or above sets. No request names a target
   of its own.
@@ -905,13 +906,19 @@ above in the workspace or the namespace, as reading a connection does.
 | `terraform`, `cli`, `cloudFormation` | The forms. `cloudFormation` also has the `account` of the role |
 | `error` | Why there is no form |
 | `trustBoundary` | The trust boundary, as a sentence |
+| `notes` | What to know of this `sub` before a provider trusts it |
 
 - Without an issuer, for a refused [value](#values), or for a DAG that gets no
   token, the answer is 200 with `error` and the claims that are known.
 - `oidc` has no form and no `error`. Its relying party must require the
   `issuer`, the `subject`, and the audience.
-- A setup for Google Cloud or Vault creates the server's first key. No setup
-  pins the issuer.
+- A setup for Google Cloud or Vault holds the server's keys. While there are
+  none, only a caller who may create connections in the workspace or the
+  namespace creates the first one. For anyone else, the answer is 200 with the
+  claims, and `error` says that there is no key and who can create it.
+- No setup pins the issuer.
+- For a `sub` with the source `inline`, `notes` says that a run of an inline
+  spec of the same name in the namespace gets the same `sub`.
 - The details of a DAG list, in `identities`, each identity that the DAG, a
   step, a handler, or a secret names, with the names of the steps that get it
   and of the secrets read with it. A secret that gets a connection of the DAG
