@@ -328,10 +328,11 @@ func TestUploadAtStart(t *testing.T) {
 		time.Sleep(24 * time.Hour)
 		stop()
 
-		_, stop = s.start()
+		uploader, stop = s.start()
 		time.Sleep(24 * time.Hour)
 		stop()
 		assert.Len(t, s.cloud.got(), 2, "a start")
+		assert.Equal(t, started, uploader.Status(t.Context()).AcknowledgedAt, "Dagu Cloud has had the keys since then")
 		s.runStarts()
 		assert.Len(t, s.cloud.got(), 2, "a run sends acknowledged keys never again")
 

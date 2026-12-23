@@ -429,6 +429,10 @@ func (u *Uploader) send(ctx context.Context, set identity.KeySet, keys identity.
 			served.Issuer, keyIDs(served.JWKS), given.Issuer, given.KeyIDs)
 		next = record{Refused: given}
 	default:
+		if last.Accepted.isTo(given) {
+			// Dagu Cloud only confirmed what it had.
+			given.At = last.Accepted.At
+		}
 		next = record{Accepted: given, Since: make(map[string]time.Time, len(given.KeyIDs))}
 		for _, id := range given.KeyIDs {
 			next.Since[id] = given.At
