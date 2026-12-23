@@ -1,0 +1,45 @@
+# Dagu with workers that operate Linux desktop applications, each on a virtual
+# display of its own. Put the application in the worker's image first:
+#
+#   FROM ghcr.io/dagucloud/dagu:desktop
+#   RUN apt-get update && apt-get install -y my-app
+#
+# Then, from this directory, start as many desktops as the host has room for:
+#
+#   DAGU_DESKTOP_IMAGE=my-desktop docker compose up -d --scale desktop=8
+#
+# and open http://localhost:8080 to create the first admin account. A DAG with
+# `worker_selector: {desktop: "true"}` runs on one of them, one run at a time.
+services:
+  dagu:
+    image: ${DAGU_IMAGE:-ghcr.io/dagucloud/dagu:latest}
+    # Local only: the first visitor creates the admin account.
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      - DAGU_AUTH_MODE=builtin
+      - DAGU_COORDINATOR_HOST=0.0.0.0
+      - DAGU_COORDINATOR_ADVERTISE=dagu
+      # The port stays inside this Compose network. Workers on other hosts
+      # need TLS; see deploy/docker/compose.prod.yaml.
+      - DAGU_PEER_INSECURE=true
+    volumes:
+      - dagu-data:/var/lib/dagu
+
+  desktop:
+    image: ${DAGU_DESKTOP_IMAGE:-ghcr.io/dagucloud/dagu:desktop}
+    environment:
+      - DAGU_WORKER_COORDINATORS=dagu:50055
+      - DAGU_PEER_INSECURE=true
+      # Let the run in progress finish on stop, rather than leave a form half
+      # filled in. The grace period adds worker.shutdown_timeout (60s).
+      - DAGU_SIGNAL_DRAIN_TIMEOUT=5m
+      # - DAGU_DESKTOP_SIZE=1920x1080
+    stop_grace_period: 375s
+    depends_on:
+      - dagu
+    # Chromium and Electron applications need more than Docker's default 64 MB.
+    shm_size: 512mb
+
+volumes:
+  dagu-data:

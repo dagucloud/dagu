@@ -526,6 +526,16 @@ func (d *DAG) ChildFile(child *DAG) string {
 	return cmp.Or(child.SourceFile, child.Location)
 }
 
+// ChildDirs returns the directories, besides the DAG directory, where the DAGs
+// that d calls are looked up: that of d's own file. A DAG of no file has none.
+func (d *DAG) ChildDirs() []string {
+	file := cmp.Or(d.SourceFile, d.Location)
+	if file == "" {
+		return nil
+	}
+	return []string{filepath.Dir(file)}
+}
+
 // HasLabel checks if the DAG has a label matching the given filter.
 // Supports both simple labels ("production") and key-value filters ("env=prod").
 func (d *DAG) HasLabel(label string) bool {

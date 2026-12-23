@@ -163,7 +163,7 @@ func (a *API) previewStepRetry(
 					Message:    fmt.Sprintf("cannot verify the child invocation for step %s in DAG run %s", run.step.Name, run.status.DAGRunID),
 				}
 			}
-			if err := a.verifyRetryChildDefinition(ctx, run.dag, name, child.dag, runs[0].dag.Location, distributed); err != nil {
+			if err := a.verifyRetryChildDefinition(ctx, run.dag, name, child.dag, runs[0].dag.ChildDirs(), distributed); err != nil {
 				return nil, err
 			}
 			impact.ReusedSubDAGRunIDs = reused
@@ -181,7 +181,7 @@ func (a *API) previewStepRetry(
 // verifyRetryChildDefinition checks the same inline-first selection used by
 // the child executor. External definitions on another worker cannot be
 // verified by this server.
-func (a *API) verifyRetryChildDefinition(ctx context.Context, parent *ir.DAG, name string, saved *ir.DAG, rootLocation string, distributed bool) error {
+func (a *API) verifyRetryChildDefinition(ctx context.Context, parent *ir.DAG, name string, saved *ir.DAG, rootDirs []string, distributed bool) error {
 	conflict := func(reason string) error {
 		return &Error{
 			HTTPStatus: http.StatusConflict,
@@ -198,7 +198,7 @@ func (a *API) verifyRetryChildDefinition(ctx context.Context, parent *ir.DAG, na
 		if distributed {
 			return conflict("the worker resolves this external child definition")
 		}
-		if a.dagRepository == nil || !filepath.IsAbs(rootLocation) || inLibraryScope(ctx) {
+		if a.dagRepository == nil || len(rootDirs) == 0 || inLibraryScope(ctx) {
 			return conflict("the local child lookup cannot be verified")
 		}
 		if a.config.DAGDiscovery.Recursive {
@@ -218,13 +218,15 @@ func (a *API) verifyRetryChildDefinition(ctx context.Context, parent *ir.DAG, na
 		if !fileutil.IsYAMLFile(name) {
 			candidates = []string{name + ".yaml", name + ".yml"}
 		}
-		for _, file := range candidates {
-			candidate := filepath.Join(filepath.Dir(rootLocation), file)
-			if candidate == current.SourceFile {
-				continue
-			}
-			if _, err := fileutil.Stat(candidate); !errors.Is(err, os.ErrNotExist) && !sameDAGFile(candidate, current.SourceFile) {
-				return conflict("the root directory has another possible child definition")
+		for _, dir := range rootDirs {
+			for _, file := range candidates {
+				candidate := filepath.Join(dir, file)
+				if candidate == current.SourceFile {
+					continue
+				}
+				if _, err := fileutil.Stat(candidate); !errors.Is(err, os.ErrNotExist) && !sameDAGFile(candidate, current.SourceFile) {
+					return conflict("the root directory has another possible child definition")
+				}
 			}
 		}
 	} else if !bytes.Equal(current.YamlData, saved.YamlData) {

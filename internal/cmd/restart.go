@@ -263,7 +263,7 @@ func executeDAGWithRunID(
 	}
 
 	dr, err := ctx.dagRepository(dagRepositoryConfig{
-		SearchPaths: []string{filepath.Dir(dag.Location)},
+		SearchPaths: dag.ChildDirs(),
 	})
 	if err != nil {
 		return fmt.Errorf("failed to initialize DAG store: %w", err)
