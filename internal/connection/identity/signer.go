@@ -236,11 +236,11 @@ func (s *signerSource) readRecords(ctx context.Context) (runRecords, error) {
 	if s.records != nil {
 		return *s.records, nil
 	}
-	namespaceName, err := s.signer.namespaceOf(s.run.DAG)
+	namespaceName, dagRef, err := s.signer.DAGClaims(s.run.DAG)
 	if err != nil {
 		return runRecords{}, err
 	}
-	records := runRecords{namespace: namespaceName, dag: s.signer.dagRef(s.run.DAG), rootRunID: s.run.ID}
+	records := runRecords{namespace: namespaceName, dag: dagRef, rootRunID: s.run.ID}
 	records.rootDAG = records.dag
 	if root := s.run.Root; !root.Zero() && root.ID != s.run.ID {
 		dag, err := s.signer.ReadDAG(ctx, root)
@@ -251,6 +251,18 @@ func (s *signerSource) readRecords(ctx context.Context) (runRecords, error) {
 	}
 	s.records = &records
 	return records, nil
+}
+
+// DAGClaims returns what the tokens of the runs of dag say about it: its
+// namespace, which is empty for the default one while namespaces are off, and
+// the DAG as a subject names it. Server.Subject tells whether a token can name
+// them.
+func (s *Signer) DAGClaims(dag *ir.DAG) (namespaceName string, ref DAGRef, err error) {
+	namespaceName, err = s.namespaceOf(dag)
+	if err != nil {
+		return "", DAGRef{}, err
+	}
+	return namespaceName, s.dagRef(dag), nil
 }
 
 // namespaceOf returns the namespace of a run of dag, or, while namespaces are

@@ -47,6 +47,7 @@ type awsData struct {
 	Partition    string
 	Region       string
 	TemplateURL  string
+	Template     string
 	TemplateFile string
 	StackName    string
 	Parameters   []stackParameter
@@ -133,6 +134,7 @@ func newAWSData(trust Trust, target AWSTarget) (*awsData, error) {
 		Partition:    partition,
 		Region:       region,
 		TemplateURL:  target.TemplateURL,
+		Template:     stackTemplate,
 		TemplateFile: TemplateFile,
 		StackName:    stackName(name),
 	}

@@ -32,12 +32,18 @@ const testIssuer = "https://dagu.example.com/oidc"
 func newIdentityHome(t *testing.T, namespaces bool) namespacesHome {
 	t.Helper()
 	h := newNamespacesHome(t, namespaces)
+	h.configure(t, "experimental_workload_identity: true\nidentity:\n  issuer: "+testIssuer+"\n")
+	return h
+}
+
+// configure adds text to the home's configuration file.
+func (h namespacesHome) configure(t *testing.T, text string) {
+	t.Helper()
 	f, err := os.OpenFile(h.config, os.O_APPEND|os.O_WRONLY, 0o600)
 	require.NoError(t, err)
-	_, err = f.WriteString("experimental_workload_identity: true\nidentity:\n  issuer: " + testIssuer + "\n")
+	_, err = f.WriteString(text)
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
-	return h
 }
 
 // fakeVault is a Vault whose JWT auth method accepts every token, or refuses

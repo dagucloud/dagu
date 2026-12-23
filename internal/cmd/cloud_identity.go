@@ -63,6 +63,18 @@ func newCommandIdentityUploader(ctx *Context) (*cloudidentity.Uploader, error) {
 	return newIdentityUploader(ctx, entries)
 }
 
+// uploadIdentityKeysForRun is Uploader.UploadForRun for a command.
+func uploadIdentityKeysForRun(ctx *Context) error {
+	uploader, err := newCommandIdentityUploader(ctx)
+	if err != nil {
+		return err
+	}
+	if uploader != nil {
+		uploader.UploadForRun(ctx)
+	}
+	return nil
+}
+
 // uploadIdentityKeys sends the server's identity keys to Dagu Cloud when that is
 // the pinned issuer, and prints how it went. The change that the command made
 // stands either way.

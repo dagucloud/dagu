@@ -12,7 +12,7 @@ import (
 )
 
 // TemplateFile is the file name that the CLI of a [CloudFormation] setup
-// reads the template from.
+// saves the template as.
 const TemplateFile = "dagu-identity-aws.yaml"
 
 // CloudFormation is the AWS setup as a CloudFormation stack.
@@ -20,9 +20,10 @@ type CloudFormation struct {
 	// Template is the stack's template. It is the same for every server and
 	// role, which its parameters name.
 	Template string
-	// CLI is a POSIX shell script that creates a stack from Template, saved
-	// as TemplateFile in the working directory, with this trust's
-	// parameters. It fails when the role's stack exists.
+	// CLI is a POSIX shell script that saves Template as TemplateFile in the
+	// working directory, and creates a stack from it with this trust's
+	// parameters. It creates none when it cannot save the template, and
+	// fails when the role's stack exists.
 	CLI string
 	// Account is the ID of the role's AWS account.
 	Account string
