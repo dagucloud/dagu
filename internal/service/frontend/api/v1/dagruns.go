@@ -5038,7 +5038,7 @@ func withTakenAction(ctx context.Context, action chatstep.TakenAction) context.C
 	return context.WithValue(ctx, takenActionKey{}, action)
 }
 
-// takenAction returns the action that ctx carries, or the zero action.
+// takenAction returns the stored action behind ctx, or a zero one.
 func takenAction(ctx context.Context) chatstep.TakenAction {
 	action, _ := ctx.Value(takenActionKey{}).(chatstep.TakenAction)
 	return action

@@ -540,7 +540,8 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 				output["completed"] = terminal
 				output["run"] = details
 				if waiting {
-					return "Dagu execute action completed. The run is waiting for manual action; its waiting steps and their prompts are in the run details."
+					return "Dagu execute action completed. The run is waiting for manual action; its waiting steps and their prompts are in the run details." +
+						svc.recordSubRunWait(ctx, input, dagRunID, output)
 				}
 				return "Dagu execute action completed. The run finished with status " + string(run.StatusLabel) + "."
 			}

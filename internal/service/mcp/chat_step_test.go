@@ -395,13 +395,17 @@ func TestSubRunApprovalWaitsForWorker(t *testing.T) {
 	require.NoError(t, attempt.Write(ctx, *status))
 	require.NoError(t, attempt.Close(ctx))
 
-	output := map[string]any{}
-	text := fixture.svc.recordActionStatus(ctx, executeInput{
-		Action: executeActionApprove, Name: decisionDAGName, SubDAGRunID: chatSubDAGRunID, StepName: "plan",
-	}, decisionDAGRunID, output)
-
-	require.Contains(t, text, "waits for a worker with {gpu: true}")
-	require.Contains(t, output, "workerWait")
+	input := executeInput{
+		Action: executeActionApprove, Name: decisionDAGName, SubDAGRunID: chatSubDAGRunID, StepName: "plan", WaitTimeoutSeconds: 1,
+	}
+	for name, record := range map[string]func(context.Context, executeInput, string, map[string]any) string{
+		"NoWait": fixture.svc.recordActionStatus,
+		"Wait":   fixture.svc.waitForRun,
+	} {
+		output := map[string]any{}
+		require.Contains(t, record(ctx, input, decisionDAGRunID, output), "The sub DAG-run waits for a worker with {gpu: true}", name)
+		require.Contains(t, output, "workerWait", name)
+	}
 }
 
 func TestSendMessageRequiresExecuteRole(t *testing.T) {

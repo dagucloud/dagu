@@ -323,12 +323,14 @@ Structured output rules:
 - Without `wait`, that output has the `status` and `statusLabel` of the run
   that `name` and `dagRunId` identify, observed after the action when that run
   could be read.
-- When that run, or the sub-DAG run that `subDAGRunId` identifies,
-  [waits for a worker](114-agent-conversations.md#chat-steps-on-workers), the
-  output has `workerWait`, its `WorkerReady` condition with `reason`,
+- When that run [waits for a worker](114-agent-conversations.md#chat-steps-on-workers),
+  the output has `workerWait`, its `WorkerReady` condition with `reason`,
   `message`, `checkedAt`, and the labels of the worker as `workerSelector`, and
   the text of the result names them. With `wait`, the call goes on waiting for
   the run, and such a run is not at a waiting checkpoint.
+- When only the sub-DAG run that `subDAGRunId` identifies waits for a worker,
+  as one that a repeating step calls does, `workerWait` and the text tell its
+  wait. The call still follows the run, and ends at its waiting checkpoint.
 - For `send_message` and `end_chat` with `subDAGRunId`, `subRunUri` is the
   canonical URI of the sub-DAG run, `status`, `statusLabel`, and `workerWait`
   are those of that run, and the guidance in `subscribe` and after a wait that
