@@ -238,6 +238,8 @@ func TestRemoteNodeAuthorization(t *testing.T) {
 		{name: "admin creates an API key", method: http.MethodPost, path: "/api/v1/api-keys", user: admin, wantCall: true},
 		{name: "unknown endpoints need an admin", method: http.MethodGet, path: "/api/v1/not-an-endpoint", user: developer},
 		{name: "scoped user cannot read", method: http.MethodGet, path: "/api/v1/dags", user: scoped},
+		{name: "developer configures webhook filter", method: http.MethodPut, path: "/api/v1/dags/deploy/webhook/filter", user: developer, wantCall: true},
+		{name: "viewer cannot configure webhook filter", method: http.MethodPut, path: "/api/v1/dags/deploy/webhook/filter", user: viewer, permissions: writeAndRun},
 		{name: "webhooks are never forwarded", method: http.MethodPost, path: "/api/v1/webhooks/deploy", user: admin},
 		{name: "namespace webhooks are never forwarded", method: http.MethodPost, path: "/api/v1/webhooks/ops/deploy", user: admin},
 		{name: "password changes are never forwarded", method: http.MethodPost, path: "/api/v1/auth/change-password", user: admin},

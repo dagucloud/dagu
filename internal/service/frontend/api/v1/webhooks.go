@@ -818,7 +818,7 @@ func (a *API) triggerWebhook(
 		}
 	}
 
-	profileName, err := a.webhookRunProfile(ctx, target, authz, request.FileName, dagWorkspaceName(dag), requestedProfile)
+	profileName, err := webhookSelectedProfile(authz, requestedProfile)
 	if err != nil {
 		return nil, err
 	}
@@ -859,6 +859,15 @@ func (a *API) triggerWebhook(
 	}
 	if !matched {
 		return api.TriggerWebhook204Response{}, nil
+	}
+
+	if profileName == "" {
+		profileName, err = a.defaultRunProfileNameIn(ctx, target.DAGSettingsStore, target.ProfileStore, request.FileName, dagWorkspaceName(dag))
+	} else {
+		profileName, err = a.ensureRunnableProfileIn(ctx, target.ProfileStore, profileName, false)
+	}
+	if err != nil {
+		return nil, err
 	}
 
 	params, apiErr := buildWebhookRequestRuntimeParams(ctx, dag, request.Body, maxPayloadSize)
@@ -929,14 +938,7 @@ func invalidWebhookProfileHeader() *Error {
 	}
 }
 
-func (a *API) webhookRunProfile(
-	ctx context.Context,
-	target *WebhookNamespace,
-	authz *authservice.WebhookAuthorization,
-	dagName string,
-	workspaceName string,
-	requestedProfile string,
-) (string, error) {
+func webhookSelectedProfile(authz *authservice.WebhookAuthorization, requestedProfile string) (string, error) {
 	if token := authz.ProfileToken; token != nil {
 		if requestedProfile != "" && requestedProfile != token.Profile {
 			return "", &Error{
@@ -945,19 +947,16 @@ func (a *API) webhookRunProfile(
 				Message:    "runtime profile selection is not allowed for this webhook token",
 			}
 		}
-		return a.ensureRunnableProfileIn(ctx, target.ProfileStore, token.Profile, false)
+		return token.Profile, nil
 	}
-	if requestedProfile == "" {
-		return a.defaultRunProfileNameIn(ctx, target.DAGSettingsStore, target.ProfileStore, dagName, workspaceName)
-	}
-	if !slices.Contains(authz.Webhook.AllowedProfiles, requestedProfile) {
+	if requestedProfile != "" && !slices.Contains(authz.Webhook.AllowedProfiles, requestedProfile) {
 		return "", &Error{
 			HTTPStatus: http.StatusForbidden,
 			Code:       api.ErrorCodeForbidden,
 			Message:    "runtime profile selection is not allowed for this webhook",
 		}
 	}
-	return a.ensureRunnableProfileIn(ctx, target.ProfileStore, requestedProfile, false)
+	return requestedProfile, nil
 }
 
 func webhookProfileTokenID(authz *authservice.WebhookAuthorization) string {

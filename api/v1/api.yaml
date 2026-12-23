@@ -20034,8 +20034,9 @@ components:
           allOf:
             - $ref: "#/components/schemas/DAGRunId"
             - description: |
-                Optional idempotency key. If provided and a DAG run with this ID already exists,
-                the endpoint returns 409 Conflict. If not provided, a new UUID is generated.
+                Optional idempotency key scoped to the namespace and runtime DAG name.
+                An exact ID match in that scope returns 409 Conflict, even if the filter
+                has changed. If omitted, a new UUID is generated only for a matching delivery.
         payload:
           type: object
           additionalProperties: true

@@ -227,15 +227,16 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"EditRetryDAGRun":              remoteNodeAccessWriteAndRun,
 	"PreviewEditRetryDAGRun":       remoteNodeAccessWriteAndRun,
 
-	// System status and workspace changes, open to developers and above.
-	"GetCoordinatorStatus": remoteNodeAccessDeveloper,
-	"GetResourceHistory":   remoteNodeAccessDeveloper,
-	"GetSchedulerStatus":   remoteNodeAccessDeveloper,
-	"GetTunnelStatus":      remoteNodeAccessDeveloper,
-	"GetWorkers":           remoteNodeAccessDeveloper,
-	"CreateWorkspace":      remoteNodeAccessDeveloper,
-	"DeleteWorkspace":      remoteNodeAccessDeveloper,
-	"UpdateWorkspace":      remoteNodeAccessDeveloper,
+	// System status, workspace changes and webhook filters, open to developers and above.
+	"ConfigureDAGWebhookFilter": remoteNodeAccessDeveloper,
+	"GetCoordinatorStatus":      remoteNodeAccessDeveloper,
+	"GetResourceHistory":        remoteNodeAccessDeveloper,
+	"GetSchedulerStatus":        remoteNodeAccessDeveloper,
+	"GetTunnelStatus":           remoteNodeAccessDeveloper,
+	"GetWorkers":                remoteNodeAccessDeveloper,
+	"CreateWorkspace":           remoteNodeAccessDeveloper,
+	"DeleteWorkspace":           remoteNodeAccessDeveloper,
+	"UpdateWorkspace":           remoteNodeAccessDeveloper,
 
 	// Audit and event logs, open to managers and above.
 	"ListAuditLogs": remoteNodeAccessManager,

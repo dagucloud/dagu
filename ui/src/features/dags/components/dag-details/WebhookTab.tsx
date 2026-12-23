@@ -194,8 +194,8 @@ function WebhookFilter({
             borderColor:
               result && result !== expired
                 ? result.error
-                  ? 'var(--color-red-500)'
-                  : 'var(--color-green-500)'
+                  ? 'var(--color-destructive)'
+                  : 'var(--color-success)'
                 : undefined,
           }}
           rows={3}
@@ -252,7 +252,18 @@ function WebhookFilter({
   );
 }
 
-function WebhookTab({
+function WebhookTab(props: WebhookTabProps) {
+  const remoteNode = useRemoteNode();
+  const namespace = useRequestNamespace();
+  return (
+    <WebhookEditor
+      key={JSON.stringify([remoteNode, namespace, props.fileName])}
+      {...props}
+    />
+  );
+}
+
+function WebhookEditor({
   fileName,
   dagName = fileName,
   onSecretVisibleChange,

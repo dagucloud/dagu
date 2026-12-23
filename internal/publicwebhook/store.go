@@ -87,6 +87,8 @@ type Store interface {
 	// Started includes public deliveries still eligible for redelivery
 	// after they have left the visible log. The delivery ID is the run ID.
 	Started(ctx context.Context, webhookID, deliveryID string) (bool, error)
+	// MarkStarted persists a successful enqueue independently of the display log.
+	MarkStarted(ctx context.Context, webhookID string, d Delivery) error
 	// AddDelivery puts d first in a webhook's log, replacing an entry for the
 	// same delivery, and keeps the latest LogSize.
 	AddDelivery(ctx context.Context, webhookID string, d Delivery) error

@@ -130,6 +130,9 @@ type Service struct {
 	mu sync.Mutex
 	// status is the relay's status as last stored.
 	status Status
+
+	// A disconnected relay can reconnect while the previous enqueue finishes.
+	inFlight sync.Map // [webhook ID, delivery ID] -> chan struct{}
 }
 
 // New creates a Service.
@@ -397,11 +400,30 @@ func (s *Service) deliver(ctx context.Context, d cloudrelay.Delivery) cloudrelay
 			return cloudrelay.OutcomeIgnored
 		}
 	}
+	key := [2]string{wh.ID, d.ID}
+	done := make(chan struct{})
+	for {
+		previous, loaded := s.inFlight.LoadOrStore(key, done)
+		if !loaded {
+			break
+		}
+		select {
+		case <-previous.(chan struct{}):
+		case <-ctx.Done():
+			return cloudrelay.OutcomeRetry(storageRetry)
+		}
+	}
+	defer func() {
+		s.inFlight.Delete(key)
+		close(done)
+	}()
+
 	// A lost acknowledgement can bring back an authenticated delivery
 	// after the queue fills or the admission rules change.
 	started, err := s.cfg.Store.Started(ctx, wh.ID, d.ID)
 	if err != nil {
-		return cloudrelay.OutcomeRetry(storageRetry)
+		// The scheduler still checks the exact run ID before enqueueing.
+		logger.Warn(ctx, "Public webhooks: could not read replay state", tag.DAG(dagName), tag.Error(err))
 	}
 	if started {
 		record(OutcomeStarted, d.ID, "")
@@ -477,6 +499,12 @@ func (s *Service) deliver(ctx context.Context, d cloudrelay.Delivery) cloudrelay
 	case err != nil:
 		record(OutcomeWaiting, "", err.Error())
 		return cloudrelay.OutcomeRetry(storageRetry)
+	}
+	logged.Outcome, logged.RunID = OutcomeStarted, d.ID
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storageRetry)
+	defer cancel()
+	if err := s.cfg.Store.MarkStarted(writeCtx, wh.ID, logged); err != nil {
+		logger.Warn(ctx, "Public webhooks: could not store replay state", tag.DAG(dagName), tag.Error(err))
 	}
 	record(OutcomeStarted, d.ID, "")
 	return cloudrelay.OutcomeStarted

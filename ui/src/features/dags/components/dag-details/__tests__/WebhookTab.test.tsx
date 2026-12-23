@@ -237,7 +237,7 @@ describe('WebhookTab', () => {
       act(() => vi.advanceTimersByTime(550));
       await retry();
       act(() => vi.advanceTimersByTime(550));
-      expect(field.style.borderColor).toBe('var(--color-red-500)');
+      expect(field.style.borderColor).toBe('var(--color-destructive)');
       act(() => vi.advanceTimersByTime(500));
       expect(field.style.borderColor).toBe('');
       expect(screen.getByRole('alert')).toBeVisible();
@@ -263,7 +263,7 @@ describe('WebhookTab', () => {
     expect(field).toHaveAccessibleDescription(
       /restricted subset.*Invalid filter/
     );
-    expect(field.style.borderColor).toBe('var(--color-red-500)');
+    expect(field.style.borderColor).toBe('var(--color-destructive)');
     expect(clientPost).not.toHaveBeenCalled();
 
     const jqFilter = '.kind == "push"\nand .main';
@@ -278,7 +278,7 @@ describe('WebhookTab', () => {
     expect(field).toHaveValue(jqFilter);
     expect(save).toBeDisabled();
     expect(screen.getByRole('status')).toHaveTextContent('Filter saved');
-    expect(field.style.borderColor).toBe('var(--color-green-500)');
+    expect(field.style.borderColor).toBe('var(--color-success)');
     expect(clientPut).toHaveBeenLastCalledWith(
       '/dags/{fileName}/webhook/filter',
       {
@@ -727,6 +727,25 @@ describe('WebhookTab', () => {
     await waitFor(() => expect(field).toHaveValue(''));
     expect(mode).toHaveTextContent('HMAC only');
     expect(enforcement).toBeDisabled();
+  });
+
+  it('ignores a save from an earlier visit to the same webhook', async () => {
+    const { rerender } = render(<WebhookTab fileName="deploy" />);
+    const finishFirst = await delayFilterSave();
+    fetchMock.mockResolvedValueOnce(
+      json({ ...webhook, id: 'other', jqFilter: '.other' })
+    );
+    rerender(<WebhookTab fileName="other" />);
+    expect(await screen.findByLabelText('Filter')).toHaveValue('.other');
+    rerender(<WebhookTab fileName="deploy" />);
+    const field = await screen.findByLabelText('Filter');
+    clientPut.mockResolvedValueOnce({ data: { ...webhook, jqFilter: '.new' } });
+    fireEvent.change(field, { target: { value: '.new' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save filter' }));
+    await screen.findByRole('status');
+    await finishFirst();
+    expect(field).toHaveValue('.new');
+    expect(screen.getByRole('button', { name: 'Clear filter' })).toBeEnabled();
   });
 
   it('discards drafts when switching webhooks', async () => {

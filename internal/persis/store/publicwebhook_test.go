@@ -37,14 +37,16 @@ func TestPublicWebhookLog(t *testing.T) {
 	assert.Empty(t, log.Deliveries)
 
 	for i := range publicwebhook.LogSize + 2 {
-		require.NoError(t, s.AddDelivery(ctx, "wh-1", publicwebhook.Delivery{ID: fmt.Sprintf("d-%d", i), Outcome: publicwebhook.OutcomeStarted}))
+		require.NoError(t, s.AddDelivery(ctx, "wh-1", publicwebhook.Delivery{ID: fmt.Sprintf("d-%d", i), Outcome: publicwebhook.OutcomeWaiting}))
 	}
-	require.NoError(t, s.AddDelivery(ctx, "wh-1", publicwebhook.Delivery{ID: "d-15", Outcome: publicwebhook.OutcomeWaiting}))
+	started := publicwebhook.Delivery{ID: "d-15", Outcome: publicwebhook.OutcomeStarted, RunID: "d-15"}
+	require.NoError(t, s.AddDelivery(ctx, "wh-1", started))
+	require.NoError(t, s.AddDelivery(ctx, "wh-1", publicwebhook.Delivery{ID: "d-15", Outcome: publicwebhook.OutcomeSkipped}))
 
 	log, err = s.Log(ctx, "wh-1")
 	require.NoError(t, err)
 	require.Len(t, log.Deliveries, publicwebhook.LogSize)
-	assert.Equal(t, publicwebhook.Delivery{ID: "d-15", Outcome: publicwebhook.OutcomeWaiting}, log.Deliveries[0])
+	assert.Equal(t, started, log.Deliveries[0])
 	assert.Equal(t, "d-21", log.Deliveries[1].ID)
 	ids := make([]string, len(log.Deliveries))
 	for i, d := range log.Deliveries {

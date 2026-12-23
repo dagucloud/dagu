@@ -225,6 +225,27 @@ func TestWebhookFilterReplacement(t *testing.T) {
 	require.Empty(t, read().JqFilter)
 }
 
+func TestWebhookFilterDisabledProfile(t *testing.T) {
+	server := setupNamespaceWebhookServer(t)
+	admin := getWebhookAdminToken(t, server.Server)
+	server.writeDAG(t, namespace.DefaultName, "hook")
+	token := server.createWebhook(t, namespace.DefaultName, "hook")
+	server.Client().Post("/api/v1/profiles", api.CreateRuntimeProfileJSONRequestBody{Name: "prod"}).
+		WithBearerToken(admin).ExpectStatus(http.StatusCreated).Send(t)
+	server.Client().Put("/api/v1/dags/hook/settings", api.UpdateDAGSettingsJSONRequestBody{Profile: new(api.RuntimeProfileName("prod"))}).
+		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	server.Client().Patch("/api/v1/profiles/prod", api.UpdateRuntimeProfileJSONRequestBody{Status: new(api.RuntimeProfileStatusDisabled)}).
+		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	server.Client().Put("/api/v1/dags/hook/webhook/filter", map[string]string{"jqFilter": ".ok"}).
+		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	for _, path := range []string{"/api/v1/webhooks/hook", "/api/v1/webhooks/default/hook"} {
+		server.Client().Post(path, map[string]bool{"ok": false}).WithBearerToken(token).
+			WithHeader("X-Dagu-Profile", "forbidden").ExpectStatus(http.StatusForbidden).Send(t)
+		server.Client().Post(path, map[string]bool{"ok": false}).WithBearerToken(token).ExpectStatus(http.StatusNoContent).Send(t)
+		server.Client().Post(path, map[string]bool{"ok": true}).WithBearerToken(token).ExpectStatus(http.StatusBadRequest).Send(t)
+	}
+}
+
 func TestWebhookFilterRetry(t *testing.T) {
 	server := setupNamespaceWebhookServer(t, namespace.CreateInput{Name: "weather"})
 	admin := getWebhookAdminToken(t, server.Server)
@@ -253,6 +274,7 @@ func TestWebhookFilterRetry(t *testing.T) {
 	seed(namespace.DefaultName, "hook", "yesterday", now.Add(-48*time.Hour))
 	seed(namespace.DefaultName, "other", "other-dag", now)
 	seed("weather", "hook", "other-namespace", now)
+	seed(namespace.DefaultName, "other", "abc-123", now)
 	post("hook", "abc-123", http.StatusOK)
 	server.Client().Put("/api/v1/dags/hook/webhook/filter", map[string]string{"jqFilter": "false"}).
 		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)

@@ -4,6 +4,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -43,7 +44,7 @@ func (s *PublicWebhookStore) Log(ctx context.Context, webhookID string) (publicw
 	return log, err
 }
 
-// The webhook UUID identifies its namespace on the relay. Spread evicted
+// The webhook UUID identifies its namespace on the relay. Spread started
 // IDs across small records so a miss reads one bucket, not a week of IDs.
 // The checksum only selects the bucket; membership uses the complete ID.
 func replayBucket(webhookID, deliveryID string) string {
@@ -53,23 +54,25 @@ func replayBucket(webhookID, deliveryID string) string {
 // Started reports whether this public delivery started a run. A direct
 // trigger can use the same run ID but has no public delivery.
 func (s *PublicWebhookStore) Started(ctx context.Context, webhookID, deliveryID string) (bool, error) {
-	log, err := s.Log(ctx, webhookID)
-	if err != nil {
-		return false, err
+	var expires map[string]int64
+	_, err := getRecord(ctx, s.col, replayBucket(webhookID, deliveryID), &expires)
+	if expires[deliveryID] > time.Now().UnixNano() {
+		return true, nil
 	}
-	for _, d := range log.Deliveries {
-		if d.ID == deliveryID && d.Outcome == publicwebhook.OutcomeStarted {
-			return true, nil
+	// Older schedulers only recorded recent completions in the display log.
+	// An unreadable log must not block a new delivery.
+	if log, logErr := s.Log(ctx, webhookID); logErr == nil {
+		for _, d := range log.Deliveries {
+			if d.ID == deliveryID && d.Outcome == publicwebhook.OutcomeStarted {
+				return true, nil
+			}
 		}
 	}
-	var expires map[string]int64
-	_, err = getRecord(ctx, s.col, replayBucket(webhookID, deliveryID), &expires)
-	return expires[deliveryID] > time.Now().UnixNano(), err
+	return false, err
 }
 
-// Keep the ID before evicting the entry. Repeating this on a log CAS
-// conflict is harmless: retries never extend the original expiry.
-func (s *PublicWebhookStore) remember(ctx context.Context, webhookID string, d publicwebhook.Delivery) error {
+// MarkStarted keeps the original delivery ID until the relay stops retrying.
+func (s *PublicWebhookStore) MarkStarted(ctx context.Context, webhookID string, d publicwebhook.Delivery) error {
 	until := d.Received.Add(replayWindow).UnixNano()
 	now := time.Now().UnixNano()
 	if d.Outcome != publicwebhook.OutcomeStarted || until <= now {
@@ -89,9 +92,15 @@ func (s *PublicWebhookStore) remember(ctx context.Context, webhookID string, d p
 // same delivery, and keeps the latest LogSize.
 func (s *PublicWebhookStore) AddDelivery(ctx context.Context, webhookID string, d publicwebhook.Delivery) error {
 	return updateRecord(ctx, s.col, publicWebhookLogPrefix+webhookID, func(log *publicwebhook.Log) error {
+		for _, previous := range log.Deliveries {
+			if previous.ID == d.ID && previous.Outcome == publicwebhook.OutcomeStarted && d.Outcome != publicwebhook.OutcomeStarted {
+				return nil
+			}
+		}
 		earlier := slices.DeleteFunc(log.Deliveries, func(e publicwebhook.Delivery) bool { return e.ID == d.ID })
 		if len(earlier) == publicwebhook.LogSize {
-			if err := s.remember(ctx, webhookID, earlier[len(earlier)-1]); err != nil {
+			// Preserve completions written by an older scheduler or during a bucket outage.
+			if err := s.MarkStarted(ctx, webhookID, earlier[len(earlier)-1]); err != nil {
 				return err
 			}
 			earlier = earlier[:len(earlier)-1]
@@ -191,6 +200,9 @@ func updateRecord[T any](ctx context.Context, col persis.Collection, id string, 
 		if rec == nil {
 			now := time.Now().UTC()
 			return col.Create(ctx, &persis.Record{ID: id, Data: data, CreatedAt: now, UpdatedAt: now})
+		}
+		if bytes.Equal(rec.Data, data) {
+			return nil
 		}
 		err = col.CompareAndSwap(ctx, id, rec.Data, data)
 		if errors.Is(err, persis.ErrNotFound) {

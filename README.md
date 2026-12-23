@@ -820,8 +820,11 @@ JSON or text format logging (`DAGU_LOG_FORMAT`). Logs are stored per-run with se
 Before enabling webhook filters, upgrade **all API servers and schedulers**
 that share the webhook store. Older versions ignore filters and can erase a
 saved rule when updating the webhook's last-used time during a delivery.
-Save a copy of your rules before rolling back. After upgrading again, check
-each webhook and restore any missing rules before resuming deliveries.
+Saving a filter does not check the versions of other nodes. Before rolling
+back, save a copy of your rules and pause both direct and public deliveries,
+including relay retries. Keep deliveries paused until all API servers and
+schedulers are upgraded again and you have checked each webhook and restored
+any missing rules.
 
 SMTP inherited from global or workspace `base.yaml` is omitted from new run
 snapshots (`dag.json`). Retries, restarts, and queued runs use the current base

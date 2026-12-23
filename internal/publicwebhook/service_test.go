@@ -252,6 +252,11 @@ const testMaxPayloadSize = 1024
 
 func newHarness(t *testing.T, maxHooks int) *harness {
 	t.Helper()
+	return newHarnessWithLog(t, maxHooks, testutil.NewMemoryBackend().Collection("public_webhooks"))
+}
+
+func newHarnessWithLog(t *testing.T, maxHooks int, log persis.Collection) *harness {
+	t.Helper()
 	enc, err := crypto.NewEncryptor("test-key")
 	require.NoError(t, err)
 	backend := testutil.NewMemoryBackend()
@@ -262,7 +267,7 @@ func newHarness(t *testing.T, maxHooks int) *harness {
 		cloud:    newFakeCloud(t, maxHooks),
 		col:      col,
 		webhooks: webhooks,
-		log:      store.NewPublicWebhookStore(testutil.NewMemoryBackend().Collection("public_webhooks")),
+		log:      store.NewPublicWebhookStore(log),
 		runs:     &fakeRuns{},
 	}
 	h.svc = publicwebhook.New(publicwebhook.Config{
@@ -332,6 +337,78 @@ func deliveryFrame(id, hook string, header map[string]string, body string) map[s
 		"t": "delivery", "id": id, "hook": hook, "received": time.Now().UTC().Format(time.RFC3339Nano),
 		"headers": header, "body": body,
 	}
+}
+
+type brokenDeliveryLog struct {
+	persis.Collection
+	writing chan struct{}
+	resume  chan struct{}
+	failed  chan struct{}
+}
+
+func (c *brokenDeliveryLog) Get(ctx context.Context, id string) (*persis.Record, error) {
+	if strings.HasPrefix(id, "log/") {
+		return nil, persis.ErrCorrupt
+	}
+	return c.Collection.Get(ctx, id)
+}
+
+func (c *brokenDeliveryLog) Create(ctx context.Context, rec *persis.Record) error {
+	if strings.HasPrefix(rec.ID, "started/") {
+		close(c.writing)
+		select {
+		case <-c.resume:
+		case <-ctx.Done():
+			close(c.failed)
+			return ctx.Err()
+		}
+	}
+	return c.Collection.Create(ctx, rec)
+}
+
+func TestServiceDisconnectedEnqueue(t *testing.T) {
+	log := &brokenDeliveryLog{
+		Collection: testutil.NewMemoryBackend().Collection("public_webhooks"),
+		writing:    make(chan struct{}), resume: make(chan struct{}), failed: make(chan struct{}),
+	}
+	h := newHarnessWithLog(t, 1, log)
+	wh := h.addWebhook(t, "job", &auth.WebhookPublic{Token: "one", CreatedAt: time.Now()})
+	h.run(t)
+	ws := h.cloud.relay(t)
+	ws.next(t, "hooks")
+	frame := deliveryFrame("original", hookOf(wh), nil, `{}`)
+	ws.write(t, frame)
+	select {
+	case <-log.writing:
+	case <-time.After(5 * time.Second):
+		t.Fatal("unreadable display log blocked first enqueue")
+	}
+	require.NoError(t, ws.ws.CloseNow())
+	_, err := h.webhooks.UpdateByDAGName(t.Context(), wh.DAGName, func(current *auth.Webhook) error {
+		current.JQFilter = "false"
+		return nil
+	})
+	require.NoError(t, err)
+	ws = h.cloud.relay(t)
+	ws.next(t, "hooks")
+	ws.write(t, frame)
+	close(log.resume)
+	require.Equal(t, "started", ws.next(t, "delivered")["outcome"])
+	select {
+	case <-log.failed:
+		t.Fatal("disconnect canceled the completion write")
+	default:
+	}
+	reopened := store.NewPublicWebhookStore(log.Collection)
+	started, err := reopened.Started(t.Context(), wh.ID, "original")
+	require.NoError(t, err)
+	require.True(t, started)
+	visible, err := reopened.Log(t.Context(), wh.ID)
+	require.NoError(t, err)
+	require.Empty(t, visible.Deliveries)
+	h.runs.mu.Lock()
+	defer h.runs.mu.Unlock()
+	require.Len(t, h.runs.enqueued, 1)
 }
 
 func TestServiceWebhookFilterRedelivery(t *testing.T) {
