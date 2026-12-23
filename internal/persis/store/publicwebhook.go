@@ -126,12 +126,12 @@ func (s *PublicWebhookStore) DeleteLog(ctx context.Context, webhookID string) er
 	if err := s.col.Delete(ctx, publicWebhookLogPrefix+webhookID); err != nil {
 		return err
 	}
-	page, err := s.col.List(ctx, persis.ListQuery{Prefix: "started/" + webhookID + "/", Limit: replayBuckets})
+	ids, err := recordIDs(ctx, s.col, "started/"+webhookID+"/")
 	if err != nil {
 		return err
 	}
-	for _, rec := range page.Records {
-		if err := s.col.Delete(ctx, rec.ID); err != nil {
+	for _, id := range ids {
+		if err := s.col.Delete(ctx, id); err != nil {
 			return err
 		}
 	}

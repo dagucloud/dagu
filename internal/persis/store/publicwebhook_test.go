@@ -6,6 +6,8 @@ package store_test
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +15,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
@@ -88,6 +92,34 @@ func TestPublicWebhookReplay(t *testing.T) {
 	check("two", "recent", false)
 	require.NoError(t, s.DeleteLog(ctx, "one"))
 	check("one", "recent", false)
+}
+
+func TestPublicWebhookDeleteCorruptBucket(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	col := file.NewCollection(dir)
+	s := store.NewPublicWebhookStore(col)
+	for _, hook := range []string{"one", "one-more"} {
+		require.NoError(t, s.AddDelivery(ctx, hook, publicwebhook.Delivery{
+			ID: "started", Received: time.Now(), Outcome: publicwebhook.OutcomeStarted, RunID: "started",
+		}))
+		for i := range publicwebhook.LogSize {
+			require.NoError(t, s.AddDelivery(ctx, hook, publicwebhook.Delivery{ID: fmt.Sprint(i)}))
+		}
+	}
+	buckets, err := col.RecordIDs(ctx, "started/one/")
+	require.NoError(t, err)
+	require.Len(t, buckets, 1)
+	path := filepath.Join(dir, buckets[0]+".json")
+	require.NoError(t, os.WriteFile(path, []byte("{"), 0o600))
+	_, err = col.Get(ctx, buckets[0])
+	require.ErrorIs(t, err, persis.ErrCorrupt)
+
+	require.NoError(t, s.DeleteLog(ctx, "one"))
+	assert.NoFileExists(t, path)
+	started, err := s.Started(ctx, "one-more", "started")
+	require.NoError(t, err)
+	assert.True(t, started)
 }
 
 func TestPublicWebhookMissed(t *testing.T) {

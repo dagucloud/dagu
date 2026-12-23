@@ -355,6 +355,11 @@ func TestServiceWebhookFilterRedelivery(t *testing.T) {
 		require.Equal(t, publicwebhook.OutcomeStarted, logged.Outcome)
 		require.Equal(t, "original", logged.RunID)
 	}
+	// The first run fills the queue. A lost ACK must not turn its
+	// redelivery into a waiting entry, even before the filter changes.
+	h.runs.set(99, nil)
+	started()
+	h.runs.set(100, nil)
 	started()
 	for _, hook := range []*auth.Webhook{wh, other} {
 		_, err := h.webhooks.UpdateByDAGName(t.Context(), hook.DAGName, func(current *auth.Webhook) error {

@@ -397,6 +397,16 @@ func (s *Service) deliver(ctx context.Context, d cloudrelay.Delivery) cloudrelay
 			return cloudrelay.OutcomeIgnored
 		}
 	}
+	// A lost acknowledgement can bring back an authenticated delivery
+	// after the queue fills or the admission rules change.
+	started, err := s.cfg.Store.Started(ctx, wh.ID, d.ID)
+	if err != nil {
+		return cloudrelay.OutcomeRetry(storageRetry)
+	}
+	if started {
+		record(OutcomeStarted, d.ID, "")
+		return cloudrelay.OutcomeStarted
+	}
 	switch {
 	case webhooksig.IsGitHubPing(d.Header):
 		record(OutcomeSkipped, "", "GitHub's ping starts no run.")
@@ -421,16 +431,6 @@ func (s *Service) deliver(ctx context.Context, d cloudrelay.Delivery) cloudrelay
 		matched, err = webhookfilter.Match(ctx, wh.JQFilter, d.Body)
 	}
 	if !matched {
-		// The relay may have lost our acknowledgement before a filter edit.
-		// Matching deliveries already go through idempotent enqueue below.
-		started, lookupErr := s.cfg.Store.Started(ctx, wh.ID, d.ID)
-		if lookupErr != nil {
-			return cloudrelay.OutcomeRetry(storageRetry)
-		}
-		if started {
-			record(OutcomeStarted, d.ID, "")
-			return cloudrelay.OutcomeStarted
-		}
 		if err != nil {
 			record(OutcomeFailed, "", "Webhook filter evaluation failed.")
 			return cloudrelay.OutcomeFailed
