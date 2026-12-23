@@ -195,7 +195,7 @@ func TestLoadManifestAcceptsDAG(t *testing.T) {
 
 	// Some Windows editors start a UTF-8 file with a byte order mark.
 	path := filepath.Join(dir, manifestFileName)
-	data, err := os.ReadFile(path)
+	data, err := fileutil.ReadFile(path)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, append([]byte("\ufeff"), data...), 0o600))
 
