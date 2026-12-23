@@ -351,8 +351,10 @@ that [is its own](#which-steps-get-it), and a secret only of one that a
 The DAG's file, name, and labels are those that the run recorded when it was
 admitted:
 
-- A retry keeps the subject after the file moved or changed its name. A run
-  that starts later gets the new path.
+- A retry keeps the subject after the file moved or changed its name. It runs
+  the recorded text, but a file that the text reads by a relative path, such as
+  a script or one of `prompt_files`, is read as it is now. A run that starts
+  later gets the new path.
 - `working_dir` and the DAG's name change no path. A spec in a request, an
   edited retry, and a draft are `inline`, whatever file has their name.
 - A child run takes the file of its own DAG. `root_dag` names the file of the
@@ -405,8 +407,10 @@ links on it lead to. In a mounted Kubernetes ConfigMap, `etl.yaml` is `dag:etl`.
 - It stays when a link is pointed elsewhere, as an update of a ConfigMap or
   git-sync does, also for a retry and for a run that was still queued.
 - Only the text that a run recorded keeps it. A run that is rescheduled with the
-  current DAG file runs the file that the link leads to now. A file that the
-  link led to before is named by its own path when it is read again.
+  current DAG file runs the file that the link leads to now. When the link is
+  gone, or leads out of the directory and such links are not followed, as with
+  `dag_discovery.symlinks` off, it runs the recorded file instead, and that
+  file's own path names the DAG.
 - A link in the directory to a file outside of it names its DAG as a file
   there does. Two links to one file are two DAGs.
 - The DAG directory and the library may themselves be links.
