@@ -721,6 +721,53 @@ func TestSQLiteExecutor_OutputFormats(t *testing.T) {
 	}
 }
 
+// A timestamp must keep the fraction the database stored. A whole second has none.
+func TestSQLiteExecutor_KeepsFractionalSeconds(t *testing.T) {
+	t.Parallel()
+
+	const script = `
+CREATE TABLE events (created_at TIMESTAMP);
+INSERT INTO events VALUES ('2024-01-15 10:30:00.123456'), ('2024-01-15 10:30:01');
+SELECT created_at FROM events ORDER BY rowid;
+`
+	for format, want := range map[string]string{
+		"jsonl": `{"created_at":"2024-01-15T10:30:00.123456Z"}
+{"created_at":"2024-01-15T10:30:01Z"}
+`,
+		"json": `[
+  {
+    "created_at": "2024-01-15T10:30:00.123456Z"
+  },
+  {
+    "created_at": "2024-01-15T10:30:01Z"
+  }
+]
+`,
+		"csv": "2024-01-15T10:30:00.123456Z\n2024-01-15T10:30:01Z\n",
+	} {
+		t.Run(format, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			exec, err := newSQLiteExecutor(t, ctx, ir.Step{
+				Name: "step",
+				ExecutorConfig: ir.ExecutorConfig{Type: "sqlite", Config: map[string]any{
+					"dsn":           filepath.Join(t.TempDir(), "test.db"),
+					"output_format": format,
+				}},
+				Script: script,
+			})
+			require.NoError(t, err)
+			var stdout bytes.Buffer
+			exec.SetStdout(&stdout)
+			exec.SetStderr(io.Discard)
+			require.NoError(t, exec.Run(ctx))
+
+			assert.Equal(t, want, stdout.String())
+		})
+	}
+}
+
 func TestSQLiteExecutor_MaxRows(t *testing.T) {
 	t.Parallel()
 
@@ -1237,53 +1284,6 @@ func TestSQLiteExecutor_ImportJSONLKeepsIntegers(t *testing.T) {
 	got := run("SELECT id, code, score FROM users ORDER BY rowid;", map[string]any{"output_format": "csv"})
 
 	assert.Equal(t, "1234567890123456789,12345,1.5\n1234567890123456788,67890,2\n", got)
-}
-
-// A timestamp must keep the fraction the database stored. A whole second has none.
-func TestSQLiteExecutor_KeepsFractionalSeconds(t *testing.T) {
-	t.Parallel()
-
-	const script = `
-CREATE TABLE events (created_at TIMESTAMP);
-INSERT INTO events VALUES ('2024-01-15 10:30:00.123456'), ('2024-01-15 10:30:01');
-SELECT created_at FROM events ORDER BY rowid;
-`
-	for format, want := range map[string]string{
-		"jsonl": `{"created_at":"2024-01-15T10:30:00.123456Z"}
-{"created_at":"2024-01-15T10:30:01Z"}
-`,
-		"json": `[
-  {
-    "created_at": "2024-01-15T10:30:00.123456Z"
-  },
-  {
-    "created_at": "2024-01-15T10:30:01Z"
-  }
-]
-`,
-		"csv": "2024-01-15T10:30:00.123456Z\n2024-01-15T10:30:01Z\n",
-	} {
-		t.Run(format, func(t *testing.T) {
-			t.Parallel()
-
-			ctx := context.Background()
-			exec, err := newSQLiteExecutor(t, ctx, ir.Step{
-				Name: "step",
-				ExecutorConfig: ir.ExecutorConfig{Type: "sqlite", Config: map[string]any{
-					"dsn":           filepath.Join(t.TempDir(), "test.db"),
-					"output_format": format,
-				}},
-				Script: script,
-			})
-			require.NoError(t, err)
-			var stdout bytes.Buffer
-			exec.SetStdout(&stdout)
-			exec.SetStderr(io.Discard)
-			require.NoError(t, exec.Run(ctx))
-
-			assert.Equal(t, want, stdout.String())
-		})
-	}
 }
 
 func TestSQLiteExecutor_ImportWithTransaction(t *testing.T) {
