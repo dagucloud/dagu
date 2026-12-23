@@ -27,6 +27,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/backfill"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
@@ -169,13 +170,69 @@ func (a *API) ValidateDAGSpec(ctx context.Context, request api.ValidateDAGSpecRe
 	if request.Body.Name != nil {
 		name = *request.Body.Name
 	}
-	response, _, err := a.ValidateDAGSpecData(ctx, name, request.Body.Spec)
+	response, _, err := a.validateDAGSpecData(ctx, name, request.Body.Spec)
 	return response, err
 }
 
-// ValidateDAGSpecData validates a DAG spec and returns its canonical form. Only
-// a caller who may write DAGs in the spec's workspace has a spec validated.
+// ValidateDAGSpecData validates the spec of the DAG called name as dagu
+// validate does, and returns its canonical form. It refuses some specs that
+// the REST API and the web editor save. A rule of Spec 002 "Documents" that
+// the stored DAG breaks already gives a warning, as that DAG may be running.
+// Only a caller who may write DAGs in the spec's workspace has a spec
+// validated.
 func (a *API) ValidateDAGSpecData(ctx context.Context, name, source string) (*api.ValidateDAGSpec200JSONResponse, *ir.DAG, error) {
+	response, dag, err := a.validateDAGSpecData(ctx, name, source)
+	if err != nil {
+		return nil, nil, err
+	}
+	errs, warnings, err := a.validateDocuments(ctx, name, source)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(errs) == 0 && response.Valid {
+		errs = a.missingModelConnections(dag)
+	}
+	if len(errs) > 0 {
+		response.Valid = false
+		response.Errors = errs.ToStringList()
+		response.Issues = buildValidationIssues(errs, nil, nil)
+		return response, dag, nil
+	}
+	if dag != nil && len(dag.Schedule) > 0 && a.isLibraryDAG(ctx, name) {
+		warnings = append(warnings, spec.LibraryScheduleWarning)
+	}
+	for _, warning := range warnings {
+		response.Warnings = append(response.Warnings, warning)
+		response.Issues = append(response.Issues, api.ValidationIssue{
+			Severity: api.ValidationIssueSeverityWarning,
+			Source:   api.ValidationIssueSourceWarning,
+			Message:  warning,
+		})
+	}
+	return response, dag, nil
+}
+
+// validateDocuments checks the documents of source, the next spec of the DAG
+// called name. A stored DAG that the caller may not see counts as none.
+func (a *API) validateDocuments(ctx context.Context, name, source string) (ir.ErrorList, []string, error) {
+	response, err := a.GetDAGSpec(ctx, api.GetDAGSpecRequestObject{FileName: name})
+	if apiErr, ok := errors.AsType[*Error](err); errors.Is(err, persis.ErrDAGNotFound) || ok && apiErr.Code == api.ErrorCodeNotFound {
+		return spec.ValidateDocuments([]byte(source)), nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	stored, ok := response.(*api.GetDAGSpec200JSONResponse)
+	if !ok {
+		return nil, nil, fmt.Errorf("unexpected get DAG spec response %T", response)
+	}
+	errs, warnings := spec.ValidateDocumentsEdit([]byte(stored.Spec), []byte(source), fileutil.TrimYAMLFileExtension(name))
+	return errs, warnings, nil
+}
+
+// validateDAGSpecData is ValidateDAGSpecData with the rules that a save
+// through the REST API enforces.
+func (a *API) validateDAGSpecData(ctx context.Context, name, source string) (*api.ValidateDAGSpec200JSONResponse, *ir.DAG, error) {
 	// Loading a spec reads the files and the environment it names, as a DAG
 	// author does.
 	if err := a.requireWorkspaceWrite(ctx, workspaceNameFromSubmittedSpec(source)); err != nil {
@@ -608,18 +665,16 @@ func (a *API) RenameDAG(ctx context.Context, request api.RenameDAGRequestObject)
 		}
 	}
 
-	webhookMoved, err := a.moveWebhookForRename(ctx, request.FileName, request.Body.NewFileName)
-	if err != nil {
-		return nil, err
-	}
 	if err := a.dagRepository.Rename(ctx, request.FileName, request.Body.NewFileName); err != nil {
-		if webhookMoved {
-			a.restoreWebhookAfterFailedRename(ctx, request.FileName, request.Body.NewFileName)
+		if errors.Is(err, auth.ErrWebhookAlreadyExists) {
+			return nil, &Error{
+				HTTPStatus: http.StatusConflict,
+				Code:       api.ErrorCodeAlreadyExists,
+				Message:    fmt.Sprintf("a webhook for DAG %s already exists; delete it before renaming", request.Body.NewFileName),
+			}
 		}
 		return nil, fmt.Errorf("failed to move DAG: %w", err)
 	}
-	a.migrateDAGSettingsAfterRename(ctx, request.FileName, request.Body.NewFileName)
-	a.migrateDAGPinAfterRename(ctx, request.FileName, request.Body.NewFileName)
 
 	a.logAudit(ctx, audit.CategoryDAG, "dag_rename", map[string]any{
 		"old_name": request.FileName,

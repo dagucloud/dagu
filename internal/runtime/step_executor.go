@@ -93,6 +93,25 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		return recordPreRunAbort(ctx, node, err, stepTimeout, attemptStarted)
 	}
 
+	node.beginExecution()
+	stepEnv := GetEnv(ctx)
+	stepEnv.logMasker = node.outputs.logMasker()
+	ctx = WithEnv(ctx, stepEnv)
+
+	// The step's fields and its executor use the credentials, so the step gets
+	// them first. The close runs last, once the process has ended.
+	node.setIdentities(nil)
+	ctx, identities, err := startIdentities(ctx, node, e.override)
+	defer func() { identities.close(ctx, retErr) }()
+	if err != nil {
+		if abortErr := preRunAbortErr(ctx, node); abortErr != nil {
+			return recordPreRunAbort(ctx, node, abortErr, stepTimeout, attemptStarted)
+		}
+		err = wrapStepSetupError(err)
+		node.SetError(err)
+		return err
+	}
+
 	// Registered before setupExecutor, which creates the output file, so
 	// that a panic while it builds the executor still removes the file.
 	defer func() {

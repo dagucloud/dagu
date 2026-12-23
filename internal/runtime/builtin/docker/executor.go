@@ -184,7 +184,7 @@ func (e *docker) Run(ctx context.Context) error {
 	// Wrap stderr with a tail writer to capture recent output for inclusion in
 	// error messages. Use encoding from DAGContext to properly decode non-UTF-8 output.
 	env := runtime.GetEnv(ctx)
-	tw := executor.NewTailWriterWithEncoding(e.stderr, 0, env.LogEncodingCharset)
+	tw := runtime.NewOutputTail(ctx, e.stderr)
 	e.stderr = tw
 
 	// Only use DAG-level container client if this step does NOT have its own container config.
@@ -240,6 +240,8 @@ func (e *docker) Run(ctx context.Context) error {
 // runInExistingContainer executes commands in an existing container from context.
 func (e *docker) runInExistingContainer(ctx context.Context, cli *Client, tw *executor.TailWriter) error {
 	execOpts := nativeExecOptions()
+	execOpts.Identity = runtime.GetEnv(ctx).Identity
+	defer cli.RemoveIdentityConfig(ctx, execOpts.Identity)
 
 	// If no commands, run with empty command (use image default)
 	if len(e.step.Commands) == 0 {
@@ -461,6 +463,7 @@ func newDocker(ctx context.Context, step ir.Step) (executor.Executor, error) {
 
 	if cfg != nil {
 		env := runtime.GetEnv(ctx)
+		cfg.Identity = env.Identity
 		if env.DAG != nil && env.DAG.Resources.HasLimits() &&
 			!ApplyResourceLimitsToConfig(cfg, env.DAG.Resources.Limits) {
 			logger.Warn(ctx, "Resource limits requested but cannot be applied to an existing container")
