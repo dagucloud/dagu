@@ -895,6 +895,8 @@ export const baseJapanese = {
   '{count} matches shown': '{count} 件の一致を表示',
   'Pulled {synced}, removed {deleted}':
     '{synced} 件を取得し、{deleted} 件を削除しました',
+  'Suspended, as renames of a suspended DAG: {names}':
+    '停止中の DAG の名前変更として停止しました: {names}',
   'Published {item}': '{item} を公開しました',
   'Published {count} item': '{count} 件を公開しました',
   'Published {count} items': '{count} 件を公開しました',

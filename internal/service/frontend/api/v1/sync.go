@@ -942,6 +942,7 @@ func toAPISyncResult(result *gitsync.SyncResult) api.SyncResultResponse {
 		Deleted:   ptrOf(result.Deleted),
 		Modified:  ptrOf(result.Modified),
 		Conflicts: ptrOf(result.Conflicts),
+		Suspended: ptrOf(result.Suspended),
 		Errors:    toAPISyncErrors(result.Errors),
 		Timestamp: result.Timestamp,
 	}

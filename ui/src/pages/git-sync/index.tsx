@@ -508,6 +508,15 @@ export default function GitSyncPage() {
             deleted: response.data?.deleted?.length || 0,
           })
         );
+        const suspended = response.data?.suspended ?? [];
+        if (suspended.length > 0) {
+          showToast(
+            ts('Suspended, as renames of a suspended DAG: {names}', {
+              names: suspended.join(', '),
+            }),
+            { variant: 'info' }
+          );
+        }
       }
     } catch (err) {
       showError(err instanceof Error ? err.message : 'Pull failed');

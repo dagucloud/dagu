@@ -905,6 +905,8 @@ export const baseGerman = {
   '{count} match shown': '{count} Treffer angezeigt',
   '{count} matches shown': '{count} Treffer angezeigt',
   'Pulled {synced}, removed {deleted}': '{synced} geholt, {deleted} entfernt',
+  'Suspended, as renames of a suspended DAG: {names}':
+    'Als Umbenennung eines angehaltenen DAG angehalten: {names}',
   'Published {item}': '{item} veröffentlicht',
   'Published {count} item': '{count} Eintrag veröffentlicht',
   'Published {count} items': '{count} Einträge veröffentlicht',
