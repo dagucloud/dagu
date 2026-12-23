@@ -75,11 +75,9 @@ if ProcessInfo.processInfo.environment["VMM_CONSOLE"] != nil {
     console.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading: nil, fileHandleForWriting: .standardError)
     config.serialPorts = [console]
 }
-if let path = ProcessInfo.processInfo.environment["VMM_SHARE"] {
-    let share = VZVirtioFileSystemDeviceConfiguration(tag: "work")
-    share.share = VZSingleDirectoryShare(directory: VZSharedDirectory(url: URL(fileURLWithPath: path), readOnly: false))
-    config.directorySharingDevices = [share]
-}
+let folders = VZVirtioFileSystemDeviceConfiguration(tag: "work")
+folders.share = VZMultipleDirectoryShare(directories: [:])
+config.directorySharingDevices = [folders]
 do {
     config.storageDevices = try args[5...].enumerated().map { index, path in
         VZVirtioBlockDeviceConfiguration(attachment: try VZDiskImageStorageDeviceAttachment(
@@ -99,7 +97,17 @@ vm.start { result in
     for port in [UInt32(1024), 1025, 1026] { device.setSocketListener(listener, forPort: port) }
 }
 Thread.detachNewThread {
-    while !FileHandle.standardInput.availableData.isEmpty {}
+    // Each line "<name> <folder>" shares one more folder while the VM runs.
+    var shared: [String: VZSharedDirectory] = [:]
+    while let line = readLine() {
+        let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
+        guard parts.count == 2 else { continue }
+        shared[parts[0]] = VZSharedDirectory(url: URL(fileURLWithPath: parts[1]), readOnly: false)
+        let all = shared
+        DispatchQueue.main.async {
+            (vm.directorySharingDevices.first as? VZVirtioFileSystemDevice)?.share = VZMultipleDirectoryShare(directories: all)
+        }
+    }
     exit(0)
 }
 dispatchMain()

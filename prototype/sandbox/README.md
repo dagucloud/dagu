@@ -14,6 +14,7 @@ part of it was reviewed for security.
 | `run-macos.sh`, `run-linux.sh` | Run one command in a new VM |
 | `cmd/box` | Runs steps in named VMs that stay, and opens a shell in one |
 | `tree` | Compares and copies a working directory |
+| `cmd/box/gvisor.go`, `gvisor-test.sh` | The same named sandboxes on gVisor, with a shared folder |
 | `box-test.sh` | Checks of named VMs and file copies |
 
 ## Results
@@ -31,6 +32,10 @@ Measured on an M4 Pro with macOS 27.2, and on GitHub's Ubuntu runners.
 | Copying a working directory | With TypeScript's repository (70,000 files, 285 MB), the first copy takes 9 to 12 s. After that a step costs 0.4 to 0.9 s when nothing or one file changed. |
 | Many steps in one VM | Steps of different folders and of the same folder run at once. A tool that one installed is there after the VM stopped, and after its process was killed. |
 | Sign-in in a VM | `codex login --device-auth` and `claude auth login` reach the point where a person must act. Nobody signed in. |
+| gVisor instead of Firecracker | Works without root and without KVM on Ubuntu 22.04 with no setup, and on 24.04 with an AppArmor profile. The same init and virtual network run in it. In Docker it needs `seccomp=unconfined`, and `apparmor=unconfined` on a host with AppArmor. It works in Docker Desktop on a Mac. |
+| A shared folder instead of copies | Works in gVisor and in the Mac VM. A folder can be added while the sandbox runs, without breaking files that are open. |
+| Speed of gVisor | Next to a plain container: `npm ci` 1.6 to 1.9 times as long, a small test run 1.5 times, `git status` in 70,000 files 0.6 s instead of 0.04 s. |
+| Speed of the shared folder on the Mac | Next to the VM's own disk: `npm ci` with its own `node_modules` about the same, `git status` in 70,000 files 0.8 s instead of 0.06 s. |
 | Start | The guest is ready after about 0.2 s on both systems. |
 
 ## Findings
@@ -58,6 +63,16 @@ Measured on an M4 Pro with macOS 27.2, and on GitHub's Ubuntu runners.
   so does `DOCKER_GID` with the group of `/dev/kvm`.
 - Docker Desktop on the Mac has no `/dev/kvm`.
 - Firecracker on x86-64 ends on a reset, not on power off.
+
+- gVisor keeps writes to the root in an overlay that ends with the sandbox.
+  Without the overlay they stay, but a file cannot have another owner, so
+  PostgreSQL does not install. `runsc fscheckpoint` saves the overlay with its
+  owners, about 1 s for 1.1 GB, and `run --fs-restore-image-path` brings it
+  back. The container must have the same name.
+- `claude` refuses `--dangerously-skip-permissions` as root, unless
+  `IS_SANDBOX=1` is set.
+- The first `git status` after the other side ran one reads every file again,
+  because the index holds data of the other file system.
 
 ## Not tested
 

@@ -57,6 +57,10 @@ func gvisorCommand(sockets, image, box string) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Not below sockets, which the sandbox sees.
+	if err := os.RemoveAll(filepath.Join(box, "state")); err != nil {
+		return nil, err
+	}
 	bundle := filepath.Join(box, "bundle")
 	if err := os.MkdirAll(bundle, 0o700); err != nil {
 		return nil, err
@@ -64,7 +68,7 @@ func gvisorCommand(sockets, image, box string) (*exec.Cmd, error) {
 	if err := os.WriteFile(filepath.Join(bundle, "config.json"), data, 0o600); err != nil {
 		return nil, err
 	}
-	args := append(strings.Fields(os.Getenv("GVISOR_FLAGS")), "--root", filepath.Join(sockets, "state"), "--rootless", "--ignore-cgroups",
+	args := append(strings.Fields(os.Getenv("GVISOR_FLAGS")), "--root", filepath.Join(box, "state"), "--rootless", "--ignore-cgroups",
 		"--network=none", "--host-uds=open", "run", "--bundle", bundle, "box")
 	return exec.Command(os.Getenv("GVISOR"), args...), nil
 }

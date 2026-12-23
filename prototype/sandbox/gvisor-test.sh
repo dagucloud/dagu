@@ -10,7 +10,8 @@ start=$(date +%s%N); is "kernel" "$(b -- sh -c 'uname -r')" 4.19.0-gvisor
 if [ $bad = 1 ]; then cat "$BOX_HOME/dev/log"; exit 1; fi
 echo "      first start $(( ($(date +%s%N)-start)/1000000 )) ms"
 is "shared folder" "$(b -- sh -c 'cat a; echo vm > b') $(cat "$T/w/b") $(stat -c %u "$T/w/b")" "host vm $(id -u)"
-is "a host file" "$(b -- sh -c "cat $T/err /proc/1/root$T/err $BUILD/box" 2>/dev/null | wc -c)" 0
+echo hidden > "$T/secret"
+is "a host file" "$(b -- sh -c "cat $T/secret /proc/1/root$T/secret; ls /.dagu" 2>&1 | grep -cE '^hidden|state')" 0
 code() { b -- curl -s -m 8 -o /dev/null -w '%{http_code}' "$1"; }
 is "network" "$(code https://registry.npmjs.org/) $(code http://169.254.169.254/) $(code http://10.0.0.1/) $(code http://localtest.me:8080/)" "200 000 000 000"
 b -- sh -c 'touch /run-a; sleep 2; ls /run-b' > "$T/1" & sleep 1; b -- sh -c 'touch /run-b; ls /run-a' > "$T/2"; wait
