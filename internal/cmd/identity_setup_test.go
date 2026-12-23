@@ -206,7 +206,13 @@ func TestIdentitySetupIgnoredCase(t *testing.T) {
 	_, stderr, err = h.setUpIdentity(t, awsSetup("--dag", shouted)...)
 	require.NoError(t, err)
 	assert.Regexp(t, `Subject: .*:dag:etl/daily\n`, stderr)
-	assert.Contains(t, stderr, "has the sub of inline:Daily")
+	// Only Windows compares paths without their case, so only there is the file
+	// of such a run one of the DAG directory.
+	typed := "inline:Daily"
+	if runtime.GOOS == "windows" {
+		typed = "dag:ETL/Daily"
+	}
+	assert.Contains(t, stderr, "has the sub of "+typed)
 
 	_, stderr, err = h.setUpIdentity(t, awsSetup("--dag=etl/daily")...)
 	require.NoError(t, err)

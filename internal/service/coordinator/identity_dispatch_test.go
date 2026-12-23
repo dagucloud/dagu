@@ -799,7 +799,11 @@ func (s *runLookups) FindAttempt(ctx context.Context, ref ir.DAGRunRef) (dagrun.
 var errSlowDisk = &fs.PathError{Op: "read", Path: "record", Err: errors.New("the disk did not answer")}
 
 // slowDisk fails the reads of the coordinator that a test turns off.
-type slowDisk struct{ rootRuns, childRuns, recordedDAGs, files bool }
+type slowDisk struct {
+	rootRuns, childRuns, recordedDAGs, files bool
+	// noRootRuns makes every root run one without a record.
+	noRootRuns bool
+}
 
 // withSlowDisk puts the runs and the DAG files of f on the returned disk.
 func (f *identityFixture) withSlowDisk(t *testing.T) *slowDisk {
@@ -826,6 +830,9 @@ func (s slowRuns) FindSubAttempt(ctx context.Context, root ir.DAGRunRef, childRu
 func (s slowRuns) FindAttempt(ctx context.Context, ref ir.DAGRunRef) (dagrun.Attempt, error) {
 	if s.disk.rootRuns {
 		return nil, errSlowDisk
+	}
+	if s.disk.noRootRuns {
+		return nil, dagrun.ErrDAGRunIDNotFound
 	}
 	return s.attempt(s.DAGRunStore.FindAttempt(ctx, ref))
 }
@@ -989,10 +996,10 @@ func TestMintIdentityTokenRootUnread(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "dag:nightly", claimsOf(t, resp.GetToken())["root_dag"])
 
-	require.NoError(t, f.runs.RemoveDAGRun(f.ctx, ir.DAGRunRef{Name: "nightly", ID: "run-1"}, persis.DAGRunRemoveOptions{}))
+	disk.noRootRuns = true
 	_, err = run.mint(restoreRequest())
-	assert.NotEqual(t, codes.Unavailable, status.Code(err))
-	assert.Error(t, err)
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+	assert.ErrorContains(t, err, dagrun.ErrDAGRunIDNotFound.Error())
 }
 
 // A source file that cannot be read is not one that holds another text. The run

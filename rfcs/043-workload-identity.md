@@ -342,11 +342,12 @@ to it, and its value is masked.
 its Docker host, `harness.run`, `agent.run`, and `s3.*`. A step of a
 `foreach` body neither names nor inherits one (open question 5).
 
-Building a DAG adds each connection name to `ir.DAG.Connections` with the
-consumer `identity`. Admission checks each connection in the run's
-namespace, each target's settings, the issuer, and, for `gcp`, the length
-of `sub`. The build reads no record, so the provider of a named connection
-is checked at admission.
+Building a DAG adds each connection that a step, a handler, or a secret
+uses as an identity to `ir.DAG.Connections` with the consumer `identity`.
+Admission checks each of them in the run's namespace, the settings of each
+target in use, the issuer, and, for `gcp`, the length of `sub`. A run that
+uses no identity is not checked. The build reads no record, so the provider
+of a connection is checked at admission.
 
 ### What a step gets
 
@@ -445,14 +446,15 @@ new RPC, `MintIdentityToken`.
   worker's clock irrelevant.
 - The worker writes the files, logs in to Vault, and refreshes through the
   same RPC. The coordinator never calls a cloud.
-- A worker reports the consumer `identity`. A DAG that names an identity
-  is dispatched only to a worker that reports it, as Spec 107 rules. A
-  parent without one goes to any worker, which may run a child with one in
-  its own process. So upgrade every worker before any DAG names an
+- A worker reports the consumer `identity`. A DAG with the key `identity`
+  is dispatched only to a worker that reports it, as Spec 107 rules, also
+  when nothing uses the identity: any other worker cannot read the key. A
+  parent without the key goes to any worker, which may run a child with it
+  in its own process. So upgrade every worker before any DAG names an
   identity.
 - **Dispatches** count as requests, since a worker starts the child runs
   of its runs through the coordinator. The coordinator takes the file and
-  the workspace of a DAG that names an identity from its own records, and
+  the workspace of a DAG that uses an identity from its own records, and
   refuses such a DAG from a worker certificate unless a run of that worker
   calls it. See [Trust boundary](#trust-boundary).
 - **Calls.** Two files can hold DAGs of one name. So for a child run the

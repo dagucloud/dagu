@@ -606,8 +606,9 @@ func TestIdentityOptOut(t *testing.T) {
 	}
 }
 
-// A run declares each connection that it uses as an identity, and needs a
-// worker that serves identities whether it uses a connection or a target.
+// A run declares each connection that it uses as an identity. It needs a worker
+// that can read the key wherever the key is written, also when nothing uses the
+// identity or the key only opts out.
 func TestIdentityConnections(t *testing.T) {
 	t.Parallel()
 
@@ -623,12 +624,16 @@ func TestIdentityConnections(t *testing.T) {
 		"identity: dag-aws\nsteps:\n  - run: ls\n",
 		"steps:\n  - identity: {oidc: a}\n    run: ls\n",
 		"steps:\n  - action: dag.run\n    with: {dag: child}\n---\nname: child\nidentity: {oidc: a}\nsteps:\n  - run: ls\n",
+		"steps:\n  - identity: false\n    run: ls\n",
+		"steps:\n  - run: ls\nhandler_on:\n  exit:\n    identity: false\n    run: ls\n",
+		"secrets:\n  - {name: A, provider: aws, key: db, options: {identity: none}}\nsteps:\n  - run: ls\n",
 	} {
 		assert.Contains(t, spec.ConnectionConsumers(loadIdentityDAG(t, yaml)), connection.ConsumerIdentity, yaml)
 	}
 	unused := loadIdentityDAG(t, "identity: [dag-aws, {oidc: a}]\nsteps:\n  - identity: false\n    run: ls\n")
-	assert.Empty(t, spec.ConnectionConsumers(unused))
+	assert.Equal(t, []string{connection.ConsumerIdentity}, spec.ConnectionConsumers(unused))
 	assert.Empty(t, unused.Connections)
+	assert.Empty(t, spec.ConnectionConsumers(loadIdentityDAG(t, "steps:\n  - run: ls\n")))
 }
 
 // While workload identity is off, the key reads as one that does not exist.
@@ -659,8 +664,6 @@ steps:
 
 	onlySecret := loadIdentityDAG(t, "secrets:\n  - {name: A, provider: aws, key: db, options: {identity: secret-aws}}\nsteps:\n  - run: ls\n")
 	assert.Contains(t, spec.ConnectionConsumers(onlySecret), connection.ConsumerIdentity)
-	ambient := loadIdentityDAG(t, "secrets:\n  - {name: A, provider: aws, key: db, options: {identity: none}}\nsteps:\n  - run: ls\n")
-	assert.Empty(t, spec.ConnectionConsumers(ambient))
 }
 
 func TestSecretIdentityErrors(t *testing.T) {
