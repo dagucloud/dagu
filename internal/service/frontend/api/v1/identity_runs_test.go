@@ -5,6 +5,7 @@ package api_test
 
 import (
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
@@ -115,4 +117,86 @@ steps:
 	require.NoError(t, attempt.Write(t.Context(), ir.DAGRunStatus{Name: "child", DAGRunID: "run-3", AttemptID: attempt.ID(), Status: ir.Succeeded}))
 	require.NoError(t, attempt.Close(t.Context()))
 	reschedule("run-3", "run-4")
+}
+
+// A DAG file behind links has the subject of its entry in the DAG directory,
+// however its run starts, and keeps it when the links lead elsewhere.
+func TestIdentityOfLinkedFile(t *testing.T) {
+	t.Parallel()
+	// A mounted Kubernetes ConfigMap, in a DAG directory that is itself a link,
+	// as git-sync makes it.
+	const call = "steps:\n  - {id: call, run: echo ok, identity: {oidc: inventory}}\n"
+	root := t.TempDir()
+	dags := filepath.Join(root, "dags")
+	link := func(target, path string) {
+		if err := os.Symlink(target, path); err != nil {
+			t.Skipf("no symbolic links here: %v", err)
+		}
+	}
+	for _, version := range []string{"v1", "v2"} {
+		mount := filepath.Join(root, version)
+		require.NoError(t, os.MkdirAll(filepath.Join(mount, "..data-"+version), 0o750))
+		link("..data-"+version, filepath.Join(mount, "..data"))
+		for name, spec := range map[string]string{
+			"etl.yaml":   call + "  - {id: child, action: dag.run, with: {dag: child}}\n",
+			"child.yaml": call,
+		} {
+			require.NoError(t, os.WriteFile(filepath.Join(mount, "..data", name), []byte(spec), 0o600))
+			link(filepath.Join("..data", name), filepath.Join(mount, name))
+		}
+	}
+	link("v1", dags)
+	server := test.SetupServer(t, test.WithConfigMutator(withIdentity), test.WithDAGsDir(dags))
+
+	signer := file.NewServerStores(server.Config).IdentitySigner(server.DAGRunRepository)
+	subject := func(attempt dagrun.Attempt, root ir.DAGRunRef, runID string) string {
+		t.Helper()
+		dag, err := attempt.ReadDAG(t.Context())
+		require.NoError(t, err)
+		token, err := signer.Source(identity.Run{DAG: dag, ID: runID, AttemptID: attempt.ID(), Root: root}).
+			Token(t.Context(), identity.TokenRequest{Provider: "oidc", Step: "call"})
+		require.NoError(t, err)
+		_, sub, _ := strings.Cut(token.Subject, ":namespace:default:")
+		return sub
+	}
+	check := func(runID string) {
+		t.Helper()
+		attempt, _ := test.WaitForAttemptSnapshotWithDAG(t, server, "etl", runID)
+		assert.Equal(t, "dag:etl", subject(attempt, ir.NewDAGRunRef("etl", runID), runID), runID)
+	}
+	reschedule := func(runID string, currentFile bool) {
+		t.Helper()
+		server.Client().Post("/api/v1/dag-runs/etl/started/reschedule", api.RescheduleDAGRunJSONRequestBody{
+			DagRunId: &runID, UseCurrentDagFile: &currentFile,
+		}).ExpectStatus(http.StatusOK).Send(t)
+		check(runID)
+	}
+
+	server.Client().Post("/api/v1/dags/etl/start", api.ExecuteDAGJSONRequestBody{DagRunId: new("started")}).
+		ExpectStatus(http.StatusOK).Send(t)
+	status := waitForStoredDAGRunStatus(t, server, "etl", "started", 20*time.Second, func(status *ir.DAGRunStatus) bool {
+		return status.Status == ir.Succeeded
+	})
+	started, childID := ir.NewDAGRunRef("etl", "started"), status.Nodes[1].SubRuns[0].DAGRunID
+	child, err := server.DAGRunRepository.FindSubAttempt(t.Context(), started, childID)
+	require.NoError(t, err)
+	server.Client().Post("/api/v1/dags/etl/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{DagRunId: new("queued")}).
+		ExpectStatus(http.StatusOK).Send(t)
+
+	for _, target := range []string{"v1", "v2"} {
+		require.NoError(t, os.Remove(dags))
+		link(target, dags)
+		check("started")
+		check("queued")
+		assert.Equal(t, "dag:child", subject(child, started, childID), target)
+		reschedule("stored-"+target, false)
+		reschedule("current-"+target, true)
+	}
+
+	// The text of an edited retry is of no file.
+	server.Client().Post("/api/v1/dag-runs/etl/started/edit-retry", api.EditRetryDAGRunJSONRequestBody{
+		Spec: call, DagName: new("etl"), DagRunId: new("edited"), SkipSteps: &[]string{},
+	}).ExpectStatus(http.StatusOK).Send(t)
+	edited, _ := test.WaitForAttemptSnapshotWithDAG(t, server, "etl", "edited")
+	assert.Equal(t, "inline:etl", subject(edited, ir.NewDAGRunRef("etl", "edited"), "edited"))
 }

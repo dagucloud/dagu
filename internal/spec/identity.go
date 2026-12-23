@@ -482,3 +482,14 @@ func setIdentityWorkspace(ctx buildContext, dags []*ir.DAG) {
 		dag.IdentityWorkspace = &name
 	}
 }
+
+// setIdentityFile gives each DAG of the file at filePath the entry of the file
+// in its DAG directory, unless that is filePath.
+func setIdentityFile(ctx buildContext, dags []*ir.DAG, filePath string) {
+	if !identityEnabled(ctx) || ctx.opts.EntryFile == filePath {
+		return
+	}
+	for _, dag := range dags {
+		dag.IdentityFile = ctx.opts.EntryFile
+	}
+}

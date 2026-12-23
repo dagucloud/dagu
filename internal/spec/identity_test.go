@@ -363,6 +363,33 @@ func TestIdentityAbsent(t *testing.T) {
 	}
 }
 
+// A file that is loaded from where its links lead keeps the path that names it,
+// in every DAG that it defines. Nothing is stored when that is the file itself,
+// or with the switch off.
+func TestIdentityEntryFile(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	path, entry := filepath.Join(dir, "..data-v1", "etl.yaml"), filepath.Join(dir, "etl.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+	require.NoError(t, os.WriteFile(path, []byte("steps:\n  - run: ls\n---\nname: child\nsteps:\n  - run: ls\n"), 0o600))
+	for name, tt := range map[string]struct {
+		ctx         context.Context
+		entry, want string
+	}{
+		"Linked":  {identityContext(t), entry, entry},
+		"Same":    {identityContext(t), path, ""},
+		"Unknown": {identityContext(t), "", ""},
+		"Off":     {t.Context(), entry, ""},
+	} {
+		dag, err := spec.Load(tt.ctx, path, spec.WithEntryFile(tt.entry))
+		require.NoError(t, err)
+		assert.Equal(t, tt.want, dag.IdentityFile, name)
+		assert.Equal(t, tt.want, dag.LocalDAGs["child"].IdentityFile, name)
+		assert.Equal(t, path, dag.SourceFile, name)
+	}
+}
+
 // A DAG takes the identity of its base config unless it has its own.
 func TestIdentityBaseConfig(t *testing.T) {
 	t.Parallel()

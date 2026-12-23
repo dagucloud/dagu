@@ -145,6 +145,27 @@ func TestSubCmdBuilderPropagatesDefinitionID(t *testing.T) {
 	}
 }
 
+// The command of a DAG that is loaded from where the links of its file lead
+// gets the path that names it. A DAG without one adds nothing.
+func TestSubCmdBuilderEntryFile(t *testing.T) {
+	t.Parallel()
+
+	builder := launcher.NewSubCmdBuilder(&config.Config{Paths: config.PathsConfig{Executable: "/path/to/dagu"}})
+	commands := func(dag *ir.DAG) [][]string {
+		return [][]string{
+			builder.Start(dag, launcher.StartOptions{}).Args,
+			builder.Enqueue(dag, launcher.EnqueueOptions{}).Args,
+		}
+	}
+	for _, args := range commands(&ir.DAG{Location: "/dags/..data-v1/etl.yaml", IdentityFile: "/dags/etl.yaml"}) {
+		assert.Contains(t, args, "--entry-file=/dags/etl.yaml")
+		assert.Equal(t, "/dags/..data-v1/etl.yaml", args[len(args)-1])
+	}
+	for _, args := range commands(&ir.DAG{Location: "/dags/etl.yaml"}) {
+		assert.NotContains(t, strings.Join(args, " "), "--entry-file")
+	}
+}
+
 func TestRunRetryWithBuiltExecutable(t *testing.T) {
 	th := test.Setup(t, test.WithBuiltExecutable())
 

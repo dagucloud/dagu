@@ -4228,7 +4228,7 @@ func (a *API) rescheduleDAGRun(ctx context.Context, dagName, dagRunID string, op
 		return rescheduleDAGRunResult{}, fmt.Errorf("failed to read DAG snapshot: DAG data is nil")
 	}
 	snapshot := dag
-	storedSourceFile := dag.SourceFile
+	storedSourceFile, storedEntryFile := dag.SourceFile, dag.IdentityFile
 
 	snapshotDAG, preservedSnapshotParams, err := a.restoreDAGRunSnapshot(ctx, dag, status)
 	if err != nil {
@@ -4278,7 +4278,7 @@ func (a *API) rescheduleDAGRun(ctx context.Context, dagName, dagRunID string, op
 	// the snapshot carries the selector the run was routed with.
 	var rescheduleSelector map[string]string
 	if opts.useCurrentDAGFile {
-		dag, err = a.loadCurrentRescheduleDAG(ctx, storedSourceFile, runName)
+		dag, err = a.loadCurrentRescheduleDAG(ctx, storedSourceFile, storedEntryFile, runName)
 		if err != nil {
 			return rescheduleDAGRunResult{}, err
 		}
@@ -6093,7 +6093,7 @@ func clampInt(value, minVal, maxVal int) int {
 	return max(minVal, min(value, maxVal))
 }
 
-func (a *API) loadCurrentRescheduleDAG(ctx context.Context, sourceFile, nameOverride string) (*ir.DAG, error) {
+func (a *API) loadCurrentRescheduleDAG(ctx context.Context, sourceFile, entryFile, nameOverride string) (*ir.DAG, error) {
 	if sourceFile == "" || !fileExists(sourceFile) {
 		return nil, &Error{
 			HTTPStatus: http.StatusBadRequest,
@@ -6108,6 +6108,7 @@ func (a *API) loadCurrentRescheduleDAG(ctx context.Context, sourceFile, nameOver
 		spec.WithBaseConfigFallback(a.baseConfigFallback...),
 		spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),
 		spec.WithDAGsDir(a.config.Paths.DAGsDir),
+		spec.WithEntryFile(entryFile),
 	}
 	if nameOverride != "" {
 		loadOpts = append(loadOpts, spec.WithName(nameOverride))
