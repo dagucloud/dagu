@@ -1521,8 +1521,6 @@ func TestManagerStopAttemptLeavesOtherAttempt(t *testing.T) {
 func TestAttemptRetryGrant(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Paths.DataDir = t.TempDir()
-	// Windows CI's shared TEMP grants write access to the Users group.
-	require.NoError(t, fileutil.RestrictToOwner(cfg.Paths.DataDir))
 	now := time.Now()
 	mgr := runtime.NewManager(nil, nil, cfg, runtime.WithManagerClock(func() time.Time { return now }))
 	req := runtime.StepRetryRequest{Run: ir.NewDAGRunRef("test", "run"), AttemptID: "attempt", StepName: "B", FailureID: "one"}
@@ -1565,8 +1563,6 @@ func TestAttemptRetryGrant(t *testing.T) {
 	require.NoError(t, os.Mkdir(filepath.Join(dir, entries[0].Name()), 0700))
 	_, err = mgr.VerifyStepRetry(token, req.Run)
 	require.ErrorIs(t, err, sock.ErrRejected)
-	require.ErrorIs(t, mgr.RetryFailedStep(t.Context(), req), sock.ErrRejected)
-	require.Empty(t, sent)
 	require.NoError(t, fileutil.RemoveAll(dir))
 	require.NoError(t, fileutil.Rename(saved, dir))
 	// Valid JSON with the same fields but no matching frontend grant.
@@ -1584,11 +1580,10 @@ func TestAttemptRetryGrant(t *testing.T) {
 	_, err = mgr.VerifyStepRetry(token, req.Run)
 	require.ErrorIs(t, err, sock.ErrRejected)
 
-	// Access to the socket and data directory alone cannot stand in for
-	// permission to publish a grant under the frontend's auth directory.
+	// Nothing is sent when the grant cannot be published.
 	require.NoError(t, fileutil.Remove(dir))
-	require.NoError(t, os.WriteFile(filepath.Join(cfg.Paths.DataDir, "auth", "step-retry"), nil, 0600))
-	require.ErrorIs(t, mgr.RetryFailedStep(t.Context(), req), sock.ErrRejected)
+	require.NoError(t, os.WriteFile(dir, nil, 0600))
+	require.ErrorIs(t, mgr.RetryFailedStep(t.Context(), req), runtime.ErrRetryGrant)
 	require.Empty(t, sent)
 }
 

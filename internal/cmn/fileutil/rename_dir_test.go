@@ -13,25 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPublishPrivateDir(t *testing.T) {
-	root := t.TempDir()
-	dir := filepath.Join(root, "grants")
-	previous := restrictToOwner
-	t.Cleanup(func() { restrictToOwner = previous })
-	restrictToOwner = func(string) error { return os.ErrPermission }
-	require.ErrorIs(t, publishPrivateDir(t.Context(), dir), os.ErrPermission)
-	require.NoDirExists(t, dir)
-	entries, err := ReadDir(root)
-	require.NoError(t, err)
-	require.Empty(t, entries)
-
-	restrictToOwner = previous
-	require.NoError(t, publishPrivateDir(t.Context(), dir))
-	require.NoError(t, CheckPrivate(dir))
-	require.Error(t, publishPrivateDir(t.Context(), dir))
-	require.NoError(t, EnsurePrivateDir(t.Context(), dir))
-}
-
 func TestRenameDirNoReplace(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

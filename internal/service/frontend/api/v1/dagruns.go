@@ -3458,6 +3458,10 @@ func (a *API) RetryAttempt(ctx context.Context, request api.RetryAttemptRequestO
 	// Once sent, observe the owner even if the browser disconnects. The
 	// socket bounds this single request independently of the HTTP client.
 	if err := a.dagRunMgr.RetryFailedStep(context.WithoutCancel(ctx), req); err != nil {
+		if errors.Is(err, runtime.ErrRetryGrant) {
+			logger.Error(ctx, "Failed to authorize step retry", tag.DAG(ref.Name), tag.RunID(ref.ID), tag.Error(err))
+			return nil, &Error{HTTPStatus: http.StatusInternalServerError, Code: api.ErrorCodeInternalError, Message: "Dagu could not authorize the retry, so nothing was retried. See the server log for the cause."}
+		}
 		// A stale socket can refuse the connection before the owner sees
 		// the request. A broken connection after dialing is ambiguous.
 		op, isNetworkError := errors.AsType[*net.OpError](err)

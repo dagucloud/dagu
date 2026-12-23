@@ -649,6 +649,7 @@ func TestAttemptRetryAudit(t *testing.T) {
 		{"rejected", http.StatusConflict, http.StatusConflict},
 		{"unconfirmed", http.StatusAccepted, http.StatusBadGateway},
 		{"refused", 0, http.StatusConflict},
+		{"unauthorizable", 0, http.StatusInternalServerError},
 	} {
 		t.Run(tc.result, func(t *testing.T) {
 			ctx := t.Context()
@@ -662,7 +663,6 @@ func TestAttemptRetryAudit(t *testing.T) {
 			require.NoError(t, attempt.Close(ctx))
 			cfg := &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionRunDAGs: true}}}
 			cfg.Paths.DataDir = t.TempDir()
-			require.NoError(t, fileutil.RestrictToOwner(cfg.Paths.DataDir))
 			mgr := runtimepkg.NewManager(repo, nil, cfg)
 			store := &restAuditStore{}
 			a := &API{dagRunMgr: mgr, dagRunRepository: repo, config: cfg, auditService: audit.New(store)}
@@ -676,7 +676,11 @@ func TestAttemptRetryAudit(t *testing.T) {
 			var calls atomic.Int32
 			wantCalls := 1
 			wantResult := tc.result
-			if tc.result == "refused" {
+			switch tc.result {
+			case "unauthorizable":
+				require.NoError(t, os.WriteFile(filepath.Join(cfg.Paths.DataDir, "auth"), nil, 0o600))
+				wantCalls, wantResult = 0, "rejected"
+			case "refused":
 				listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: addr, Net: "unix"})
 				require.NoError(t, err)
 				listener.SetUnlinkOnClose(false)
@@ -685,7 +689,7 @@ func TestAttemptRetryAudit(t *testing.T) {
 				_, err = os.Lstat(addr)
 				require.NoError(t, err)
 				wantCalls, wantResult = 0, "rejected"
-			} else {
+			default:
 				srv, err := sock.NewServer(addr, func(w http.ResponseWriter, r *http.Request) {
 					calls.Add(1)
 					assert.Equal(t, "/retry", r.URL.Path)

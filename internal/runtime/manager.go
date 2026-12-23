@@ -691,10 +691,16 @@ type StepRetryRequest struct {
 	Actor               string
 }
 
+// ErrRetryGrant reports that a step retry could not be authorized on this
+// host. The request never reached the run.
+var ErrRetryGrant = errors.New("cannot authorize step retry")
+
 // The frontend authorizes exactly one request by publishing its digest
 // under auth, not by sharing a signing secret with every store reader.
 // The nonce travels only over the socket. Reading the directory cannot
-// reproduce the request. As with auth/token_secret, writers are trusted.
+// reproduce the request. Trust rests on the owner of the grant and its
+// directory, not on the mode of auth: a volume shared through a group, such
+// as one with a Kubernetes fsGroup, makes auth writable by that group.
 type retryGrant struct {
 	Request StepRetryRequest
 	Nonce   string
@@ -716,10 +722,9 @@ func (m *Manager) VerifyStepRetry(token string, owner ir.DAGRunRef) (StepRetryRe
 	}
 	path := m.retryGrantPath(owner, token)
 	// Check on the receiving side too: a request can arrive before the
-	// frontend has ever created the grant directory.
-	dir := filepath.Dir(path)
-	if fileutil.CheckOnlyOwnerWrites(filepath.Dir(dir)) != nil || fileutil.CheckPrivate(dir) != nil ||
-		fileutil.CheckOnlyOwnerWrites(path) != nil {
+	// frontend has ever created the grant directory. The grant has its own
+	// check, since the directory may have been shared when it was made.
+	if fileutil.CheckPrivate(filepath.Dir(path)) != nil || fileutil.CheckOnlyOwnerWrites(path) != nil {
 		return StepRetryRequest{}, sock.ErrRejected
 	}
 	return grant.Request, nil
@@ -727,9 +732,11 @@ func (m *Manager) VerifyStepRetry(token string, owner ir.DAGRunRef) (StepRetryRe
 
 // RetryFailedStep contacts only this install's owner. A lost reply may mean
 // the retry was accepted, so never resend or fall back to a new attempt.
+// The error wraps ErrRetryGrant when nothing was sent because the host could
+// not authorize the request.
 func (m *Manager) RetryFailedStep(ctx context.Context, req StepRetryRequest) error {
 	if m.dataDir == "" {
-		return sock.ErrRejected
+		return fmt.Errorf("%w: no data directory", ErrRetryGrant)
 	}
 	body, err := json.Marshal(retryGrant{Request: req, Nonce: rand.Text(), Expires: m.nowFunc().Add(5 * time.Second)})
 	if err != nil {
@@ -737,26 +744,28 @@ func (m *Manager) RetryFailedStep(ctx context.Context, req StepRetryRequest) err
 	}
 	token := string(body)
 	path := m.retryGrantPath(req.Run, token)
-	dir := filepath.Dir(path)
-	auth := filepath.Dir(dir)
-	if err := fileutil.CheckOnlyOwnerWrites(auth); errors.Is(err, os.ErrNotExist) {
-		if err := fileutil.EnsurePrivateDir(ctx, auth); err != nil {
-			return fmt.Errorf("%w: create auth directory: %w", sock.ErrRejected, err)
-		}
-	} else if err != nil {
-		return fmt.Errorf("%w: unsafe auth directory: %w", sock.ErrRejected, err)
-	}
-	if err := fileutil.EnsurePrivateDir(ctx, dir); err != nil {
-		return fmt.Errorf("%w: unsafe retry grant directory: %w", sock.ErrRejected, err)
-	}
-	// An empty directory publishes the digest exclusively in one operation.
-	if err := os.Mkdir(path, 0700); err != nil {
-		return fmt.Errorf("%w: publish retry grant: %w", sock.ErrRejected, err)
+	if err := publishRetryGrant(path); err != nil {
+		return fmt.Errorf("%w: %w", ErrRetryGrant, err)
 	}
 	defer func() { _ = fileutil.Remove(path) }()
 	client := sock.NewClient(m.SocketAddr(req.Run))
 	_, err = client.RequestContext(ctx, "POST", "/retry", strings.NewReader(token))
 	return err
+}
+
+// publishRetryGrant creates the grant at path in a directory that only the
+// user can use. The mode is set again each time, since mounting the volume can
+// widen it, and then checked, since some file systems ignore it.
+func publishRetryGrant(path string) error {
+	dir := filepath.Dir(path)
+	if err := fileutil.MkdirPrivate(dir); err != nil {
+		return err
+	}
+	if err := fileutil.CheckPrivate(dir); err != nil {
+		return err
+	}
+	// An empty directory publishes the digest exclusively in one operation.
+	return os.Mkdir(path, 0700)
 }
 
 func isLocalWorkerID(workerID string) bool {

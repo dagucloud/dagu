@@ -4,12 +4,8 @@
 package fileutil
 
 import (
-	"context"
 	"errors"
 	"io/fs"
-	"os"
-	"path/filepath"
-	"runtime"
 )
 
 // privateDirMode is the mode of a directory only its owner may use.
@@ -27,41 +23,6 @@ func MkdirPrivate(dir string) error {
 		return err
 	}
 	return RestrictToOwner(dir)
-}
-
-// EnsurePrivateDir creates a private child of a trusted directory. An
-// existing directory is checked, never replaced or given new permissions.
-func EnsurePrivateDir(ctx context.Context, dir string) error {
-	if err := CheckPrivate(dir); !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	var err error
-	if runtime.GOOS == "windows" {
-		err = publishPrivateDir(ctx, dir)
-	} else if err = os.Mkdir(dir, privateDirMode); err == nil {
-		// The umask can remove owner write access as well.
-		if err := RestrictToOwner(dir); err != nil {
-			return err
-		}
-	}
-	if err != nil && !errors.Is(err, fs.ErrExist) {
-		return err
-	}
-	return CheckPrivate(dir)
-}
-
-// A crash before the Windows DACL is protected must not leave an inherited
-// DACL at the final name. A competing creator may publish first.
-func publishPrivateDir(ctx context.Context, dir string) error {
-	tmp, err := os.MkdirTemp(filepath.Dir(dir), ".private-*")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = Remove(tmp) }()
-	if err := RestrictToOwner(tmp); err != nil {
-		return err
-	}
-	return RenameDirNoReplace(ctx, tmp, dir)
 }
 
 // RestrictToOwner makes the existing directory dir usable by its owner only,

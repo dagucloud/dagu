@@ -9,9 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"syscall"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -21,19 +19,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestAttemptRetryUmask(t *testing.T) {
-	// umask is process-wide. Only change it in a dedicated test process.
-	if os.Getenv("DAGU_TEST_RETRY_UMASK") == "" {
-		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestAttemptRetryUmask$")
-		cmd.Env = append(os.Environ(), "DAGU_TEST_RETRY_UMASK=1")
-		out, err := cmd.CombinedOutput()
-		require.NoError(t, err, "%s", out)
-		return
-	}
+// Mounting a volume with a Kubernetes fsGroup makes every directory in it
+// writable by the group, the grant directory of an earlier pod included.
+func TestAttemptRetryGroupVolume(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Paths.DataDir = t.TempDir()
 	mgr := runtime.NewManager(nil, nil, cfg)
 	req := runtime.StepRetryRequest{Run: ir.NewDAGRunRef("test", "run"), AttemptID: "attempt", StepName: "B", FailureID: "one"}
+	auth := filepath.Join(cfg.Paths.DataDir, "auth")
+	grants := filepath.Join(auth, "step-retry")
+	require.NoError(t, os.MkdirAll(grants, 0o700))
+	for _, dir := range []string{grants, auth} {
+		require.NoError(t, os.Chmod(dir, 0o770|os.ModeSetgid))
+	}
 	stop := startSocketServer(t, t.Context(), mgr.SocketAddr(req.Run), func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		got, verifyErr := mgr.VerifyStepRetry(string(body), req.Run)
@@ -44,16 +42,10 @@ func TestAttemptRetryUmask(t *testing.T) {
 		w.WriteHeader(http.StatusAccepted)
 	})
 	defer stop()
-	old := syscall.Umask(0o277)
-	defer syscall.Umask(old)
+
 	require.NoError(t, mgr.RetryFailedStep(t.Context(), req))
-	dir := filepath.Join(cfg.Paths.DataDir, "auth", "step-retry")
-	info, err := os.Stat(dir)
+	require.NoError(t, fileutil.CheckPrivate(grants))
+	info, err := os.Stat(auth)
 	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o700), info.Mode().Perm())
-	require.NoError(t, os.Chmod(dir, 0o500))
-	require.NoError(t, fileutil.EnsurePrivateDir(t.Context(), dir))
-	info, err = os.Stat(dir)
-	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o500), info.Mode().Perm())
+	require.Equal(t, os.FileMode(0o770), info.Mode().Perm())
 }
