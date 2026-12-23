@@ -618,10 +618,6 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 	cfg.NamespacesEnabled = l.v.GetBool(namespacesSwitchKey)
 	cfg.ConnectionsEnabled = l.v.GetBool(connectionsSwitchKey)
 	cfg.WorkloadIdentityEnabled = l.v.GetBool(workloadIdentitySwitchKey)
-	if def.Identity != nil {
-		cfg.Identity.Issuer = strings.TrimSpace(def.Identity.Issuer)
-	}
-	cfg.Identity.PublicURL = strings.TrimSpace(def.PublicURL)
 	if def.License != nil {
 		cfg.Identity.CloudURL = strings.TrimSpace(def.License.CloudURL)
 		cfg.Identity.LicenseKey = def.License.Key
@@ -1984,6 +1980,7 @@ func (l *ConfigLoader) loadWorkerConfig(cfg *Config, def Definition) {
 		cfg.Worker.ID = def.Worker.ID
 		cfg.Worker.MaxActiveRuns = def.Worker.MaxActiveRuns
 		cfg.Worker.HealthPort = def.Worker.HealthPort
+		cfg.Worker.ShareScreen = def.Worker.ShareScreen
 
 		if def.Worker.Labels != nil {
 			cfg.Worker.Labels = ParseWorkerLabels(def.Worker.Labels)
@@ -3127,6 +3124,7 @@ var envBindings = []envBinding{
 	{key: "worker.coordinators", env: "WORKER_COORDINATORS"},
 	{key: "worker.health_port", env: "WORKER_HEALTH_PORT"},
 	{key: "worker.shutdown_timeout", env: "WORKER_SHUTDOWN_TIMEOUT"},
+	{key: "worker.share_screen", env: "WORKER_SHARE_SCREEN"},
 	{key: "worker.invite", env: "WORKER_INVITE", secret: true},
 
 	// Peer
@@ -3168,9 +3166,6 @@ var envBindings = []envBinding{
 	{key: "license.key", env: "LICENSE_KEY", secret: true},
 	{key: "license.cloud_url", env: "LICENSE_CLOUD_URL"},
 	{key: "license.server_name", env: "LICENSE_SERVER_NAME"},
-
-	// Workload identity
-	{key: "identity.issuer", env: "IDENTITY_ISSUER"},
 
 	// Dagu Console
 	{key: "cloud.report", env: "CLOUD_REPORT"},

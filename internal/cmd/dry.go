@@ -83,7 +83,7 @@ func runDry(ctx *Context, args []string) error {
 	ctx.LogToFile(logFile)
 
 	dagRepository, err := ctx.dagRepository(dagRepositoryConfig{
-		SearchPaths: []string{filepath.Dir(dag.Location)},
+		SearchPaths: dag.ChildDirs(),
 	})
 	if err != nil {
 		return err

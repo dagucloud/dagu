@@ -114,7 +114,7 @@ func TestStoreLocksSerialize(t *testing.T) {
 func TestStoreProgressAndEnd(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	store := filebackfill.New(t.TempDir())
+	store := filebackfill.New(filepath.Join(t.TempDir(), "data[1]"))
 	now := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	require.NoError(t, store.Create(ctx, record("aaaaaaaa", "etl", now)))
 	require.ErrorIs(t, store.Append(ctx, "missing1", backfill.Progress{}), backfill.ErrNotFound)

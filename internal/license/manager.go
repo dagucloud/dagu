@@ -296,7 +296,8 @@ func ConnectedToCloud(cfg ManagerConfig, pubKey ed25519.PublicKey, store Activat
 		return false, fmt.Errorf("the license activation does not verify: %w", err)
 	}
 	if ad.ServerID != serverID {
-		return false, fmt.Errorf("the license is activated for the server ID %s, but the server's ID is %s; activate the license again",
+		return false, fmt.Errorf("the license is activated for the server ID %s, but the server's ID is %s; activate the license again. "+
+			"The server's identity issuer holds its ID, so after a change of the ID, the trust in each cloud has to be set up again",
 			ad.ServerID, serverID)
 	}
 	return true, nil

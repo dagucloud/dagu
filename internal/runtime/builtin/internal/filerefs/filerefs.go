@@ -8,9 +8,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
 // Paths returns the files the entries name, in order and each once. An
@@ -119,10 +122,15 @@ func expand(path, workDir string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := os.Lstat(resolved); err == nil || !strings.ContainsAny(path, "*?[") {
+	dir, pattern, isPattern := splitPattern(path)
+	if _, err := os.Lstat(resolved); err == nil || !isPattern {
 		return []string{resolved}, nil
 	}
-	matches, err := filepath.Glob(resolved)
+	base, err := abs(dir, workDir)
+	if err != nil {
+		return nil, err
+	}
+	matches, err := fileutil.GlobIn(base, pattern)
 	if err != nil {
 		return nil, fmt.Errorf("files pattern %s: %w", path, err)
 	}
@@ -131,6 +139,34 @@ func expand(path, workDir string) ([]string, error) {
 	}
 	slices.Sort(matches)
 	return matches, nil
+}
+
+// splitPattern splits a glob pattern into the directory to match in, taken
+// literally, and the slash-separated pattern to match there. The directory
+// is everything before the element with the first glob character, plus the
+// parent elements the rest climbs once cleaned. It reports false if pattern
+// holds no glob character after its volume name.
+func splitPattern(pattern string) (dir, rest string, ok bool) {
+	vol := filepath.VolumeName(pattern)
+	rest = filepath.ToSlash(pattern[len(vol):])
+	if !strings.ContainsAny(rest, "*?[") {
+		return "", "", false
+	}
+	// The pattern starts at the element with the first special character. A
+	// backslash escapes the character after it, so it counts as one too.
+	special := strings.IndexAny(rest, `*?[\`)
+	start := strings.LastIndexByte(rest[:special], '/') + 1
+	dir, rest = rest[:start], path.Clean(rest[start:])
+	// Parent elements stay only at the start of a clean pattern. They move to
+	// dir, as a pattern of fileutil.GlobIn cannot climb out of its directory.
+	for {
+		elem, tail, _ := strings.Cut(rest, "/")
+		if elem != ".." {
+			break
+		}
+		dir, rest = dir+"../", tail
+	}
+	return vol + filepath.FromSlash(dir), rest, true
 }
 
 // abs makes path absolute: a leading ~ is the home directory, and a

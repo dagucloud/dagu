@@ -86,8 +86,8 @@ func (store *Store) locateInNamespace(ctx context.Context, target string) (Resol
 		// A DAG file found in a directory that belongs to no namespace, as
 		// that of a caller outside every namespace, runs in the namespace as
 		// its caller does. A caller's directory is absolute; a relative
-		// one, as the "." of a queued run that has no file, is the
-		// process's working directory, which no caller chose.
+		// one would be below the process's working directory, which no
+		// caller chose.
 		if owner.Namespace == "" && filepath.IsAbs(dir) {
 			dirOwner, err := scope.owners.OfIn(ctx, scope.name, dir)
 			if err != nil {

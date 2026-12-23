@@ -247,7 +247,6 @@ This spec does not define:
 - MCP servers. See Spec 095 and RFC 026.
 - the other keys of `chat.completion` (Spec 059), `harness.run`
   (Spec 067), and `agent.run` (Spec 091).
-- the egress proxy and its key injection. See Spec 105.
 
 ## Goal
 

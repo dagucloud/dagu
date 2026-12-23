@@ -25,6 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
 // identityVault is a Vault server that takes every identity token and keeps
@@ -64,6 +65,15 @@ func newIdentityVault(t *testing.T, secret string) *identityVault {
 	return v
 }
 
+// withIdentity turns workload identity on, on servers that are connected to
+// Dagu Cloud.
+func withIdentity(t *testing.T) fixtureOption {
+	return withConfigMutator(func(c *config.Config) {
+		c.WorkloadIdentityEnabled = true
+		test.ConnectToCloud(t, c)
+	})
+}
+
 // A run on a worker reads its secret with an identity whose token the
 // coordinator signs, and so does a child DAG in the same process. Each token
 // names the DAG that uses it and the root run, and no file of the server or
@@ -91,10 +101,7 @@ steps:
   - name: child
     action: dag.run
     with: {dag: identity-child}
-`, withLogPersistence(), withIsolatedWorker(), withConfigMutator(func(c *config.Config) {
-		c.WorkloadIdentityEnabled = true
-		c.Identity.PublicURL = "https://dagu.example.com"
-	}))
+`, withLogPersistence(), withIsolatedWorker(), withIdentity(t))
 	f.coord.CreateDAGFile(t, f.coord.Config.Paths.DAGsDir, "identity-child", []byte(reading+`
 steps:
   - name: read
@@ -102,7 +109,7 @@ steps:
     identity: false
 `))
 
-	_, err := f.dispatchDirect(executor.WithSourceFile(f.dagWrapper.SourceFile))
+	_, err := f.dispatchDirect(executor.WithSourceFile(f.dagWrapper.SourceFile, ""))
 	require.NoError(t, err)
 	status := f.waitForStatusIn([]ir.Status{ir.Succeeded, ir.Failed}, executionStatusTimeout())
 	require.Equal(t, ir.Succeeded, status.Status, status.Error)
@@ -115,7 +122,7 @@ steps:
 		claims := jwt.MapClaims{}
 		_, _, err := jwt.NewParser().ParseUnverified(vault.tokens[i], claims)
 		require.NoError(t, err)
-		assert.Equal(t, "https://dagu.example.com/oidc", claims["iss"])
+		assert.Equal(t, fmt.Sprintf("%s/oidc/servers/%s", test.CloudURL, claims["server_id"]), claims["iss"])
 		assert.Equal(t, fmt.Sprintf("server:%s:namespace:default:dag:%s", claims["server_id"], want.dag), claims["sub"])
 		assert.Equal(t, want.runID, claims["run_id"])
 		assert.Equal(t, status.DAGRunID, claims["root_run_id"])
@@ -189,10 +196,7 @@ func TestIdentity_ChildFileOnWorker(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			vault := newIdentityVault(t, "pw")
-			options := []fixtureOption{withLogPersistence(), withConfigMutator(func(c *config.Config) {
-				c.WorkloadIdentityEnabled = true
-				c.Identity.PublicURL = "https://dagu.example.com"
-			})}
+			options := []fixtureOption{withLogPersistence(), withIdentity(t)}
 			if !test.sharedDir {
 				options = append(options, withIsolatedWorker())
 			}
@@ -212,7 +216,7 @@ secrets:
 				require.NoError(t, os.WriteFile(path, []byte(definition), 0o600))
 			}
 
-			_, err := f.dispatchDirect(executor.WithSourceFile(f.dagWrapper.SourceFile))
+			_, err := f.dispatchDirect(executor.WithSourceFile(f.dagWrapper.SourceFile, ""))
 			require.NoError(t, err)
 			status := f.waitForStatusIn([]ir.Status{ir.Succeeded, ir.Failed}, executionStatusTimeout())
 			require.Equal(t, ir.Succeeded, status.Status, status.Error)
@@ -286,17 +290,14 @@ steps:
       echo two
     env: [A: b]
 `, vault.address, vault.caCert)
-			f := newTestFixture(t, test.root+b, withLogPersistence(), withIsolatedWorker(), withConfigMutator(func(c *config.Config) {
-				c.WorkloadIdentityEnabled = true
-				c.Identity.PublicURL = "https://dagu.example.com"
-			}))
+			f := newTestFixture(t, test.root+b, withLogPersistence(), withIsolatedWorker(), withIdentity(t))
 			y := test.y + b
 			if test.crlf {
 				y = strings.ReplaceAll(y, "\n", "\r\n")
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(f.coord.Config.Paths.DAGsDir, "y.yaml"), []byte(y), 0o600))
 
-			_, err := f.dispatchDirect(executor.WithSourceFile(f.dagWrapper.SourceFile))
+			_, err := f.dispatchDirect(executor.WithSourceFile(f.dagWrapper.SourceFile, ""))
 			require.NoError(t, err)
 			status := f.waitForStatusIn([]ir.Status{ir.Succeeded, ir.Failed}, executionStatusTimeout())
 			vault.mu.Lock()

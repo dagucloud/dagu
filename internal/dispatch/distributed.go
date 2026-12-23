@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
@@ -143,8 +144,9 @@ type DispatchTaskStore interface {
 	// before cutoff. They stay claimable; the coordinator removes, with
 	// DeletePending, the ones whose runs no longer await them.
 	ListStalePending(ctx context.Context, cutoff time.Time) ([]*DispatchTask, error)
-	// ListBoundPending returns the pending tasks bound to a worker node,
-	// held ones aside, enqueued before cutoff.
+	// ListBoundPending returns the pending tasks bound to a worker node, and
+	// those that resume a sub DAG-run, held ones aside, enqueued before
+	// cutoff.
 	ListBoundPending(ctx context.Context, cutoff time.Time) ([]*DispatchTask, error)
 	// ExpirePending ends the wait of the pending task of an attempt, enqueued
 	// before cutoff, at now: the task becomes unclaimable and ListExpiredHeld
@@ -160,6 +162,20 @@ type DispatchTaskStore interface {
 	// its next read sees the tasks other coordinators claimed or finished
 	// since the store last reconciled its cache.
 	NotifyLeaseRelease()
+}
+
+// ResumesSubRun reports whether the task continues a waiting sub DAG-run that
+// any matching worker may take: one that resumes, or one that waits on the way
+// to the sub DAG-run that a person acted on.
+func (t *DispatchTask) ResumesSubRun() bool {
+	if t.ParentDAGRunID == "" || t.TargetWorkerID != "" || t.PreviousStatus == nil {
+		return false
+	}
+	if t.PreviousStatus.Status == ir.Queued && t.PreviousStatus.Resume {
+		return true
+	}
+	path, err := dagrun.ParseRetryPath(t.RetryPath)
+	return err == nil && path.ContinuesRuns() && t.PreviousStatus.Status == ir.Waiting
 }
 
 // WorkerHeartbeatRecord is the shared presence record for a worker.
@@ -184,6 +200,8 @@ type WorkerHeartbeatRecord struct {
 	// The keys of namespaces in these records keep their old name, project,
 	// so releases on either side of the rename read each other's records.
 	Namespaces bool `json:"projects,omitempty"`
+	// SharesScreen is set for a worker that sends its screen when asked to.
+	SharesScreen bool `json:"sharesScreen,omitempty"`
 	// Connection is how the heartbeat reached the coordinator; empty when
 	// a coordinator that predates it wrote the record.
 	Connection WorkerConnection `json:"connection,omitempty"`

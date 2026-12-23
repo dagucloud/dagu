@@ -298,9 +298,6 @@
     },
     "cloud": {
       "$ref": "#/definitions/CloudDef"
-    },
-    "identity": {
-      "$ref": "#/definitions/IdentityDef"
     }
   },
   "definitions": {
@@ -1682,6 +1679,10 @@
           "type": "string",
           "description": "How long a worker stopping on SIGINT or SIGTERM drains running DAG runs before it cancels them. Default: '60s'. Set to '0' to wait without a bound. Set the supervisor's stop timeout at least 15s above this value (systemd TimeoutStopSec defaults to 90s, docker stop to 10s, Kubernetes terminationGracePeriodSeconds to 30s)."
         },
+        "share_screen": {
+          "type": "boolean",
+          "description": "Lets developers, managers, and admins watch this worker's screen in the web UI, including whatever a step shows on it. Admins only when namespaces are on. The desktop image turns it on. Default: false."
+        },
         "labels": {
           "oneOf": [
             {
@@ -2238,18 +2239,6 @@
           "type": "string",
           "minLength": 1,
           "description": "Name that identifies this server in Dagu Console. Default: the hostname."
-        }
-      }
-    },
-    "IdentityDef": {
-      "type": "object",
-      "description": "Workload identities of runs, the key identity of DAGs and steps.",
-      "additionalProperties": false,
-      "properties": {
-        "issuer": {
-          "type": "string",
-          "pattern": "^(cloud|server|https://[^/?#@\\s]+(/[^?#\\s]*)?)?$",
-          "description": "Issuer of the tokens that runs show to cloud providers, which every trust policy names: cloud (Dagu Cloud, which needs a license), server (this server at public_url), or the HTTPS URL that publishes the server's exported keys. Default: cloud with a license, else server with public_url."
         }
       }
     },

@@ -554,22 +554,35 @@ Rules:
 - A waiting run on a worker ends its process, as on the server's host, and
   releases its lease and slot. The next turn runs on whichever worker that
   runs chat steps claims the resumed run.
-- A root DAG-run that resumes through a sub DAG-run while a worker is up for
-  the sub DAG-run, but none for the root, is refused, and both keep waiting. A message, the end of a chat,
-  and an answer to a coding agent are undone; an approval stays stored.
-- A sub DAG-run on a worker of its own resumes only when a worker is up that
-  matches the selector with which its caller last started it, and that can run
-  its steps. Until then its root does not run: every run stays `waiting` in
-  its attempt, with the action stored, and no `handler_on.wait`, mail, or
-  notification repeats. The scheduler resumes them once such a worker is up,
-  through a [resume watch](#interrupted-resume). Without a running scheduler
-  the action is refused and undone, and an approval stays stored.
-- A worker is up while it sends heartbeats. One that stopped no longer counts
-  after 5 seconds.
-- When the last such worker stops after that check, the resumed sub DAG-run is
-  `queued` for `coordinator.worker_wait_timeout`, 2 minutes by default, as at
-  its first start. It then waits again, and so does its root, with the action
-  stored and the other waiting steps unchanged, until a worker is up. A sub
+- An action on a run that needs a worker is stored also while no such worker
+  is up. The run then waits for one: it takes no run slot, starts no process,
+  and repeats no `handler_on.wait`, mail, or notification. Its `WorkerReady`
+  condition names the labels of the worker, and the answer to the action has
+  the same condition as `workerWait`. A stop ends the wait, and the action
+  resumes nothing.
+  - A root DAG-run that resumes on its own waits as `queued`, in its queue.
+  - A root DAG-run that resumes through a sub DAG-run waits as `waiting`, and
+    so does each run in between and the sub DAG-run, all in their attempts,
+    until a worker is up for the root and for each sub DAG-run on the way that
+    runs on a worker of its own. That one needs a worker that matches the
+    selector with which its caller last started it, and that can run its
+    steps. The scheduler resumes them, through a
+    [resume watch](#interrupted-resume), within seconds after such a worker
+    starts. A sub DAG-run that resumes alone waits in the same way, alone.
+- Without a running scheduler an action that has to wait for a worker is
+  refused and undone, and an approval stays stored. The same holds for a run
+  that no scheduler resumes: the run of a library DAG, a run that has ended,
+  and a sub DAG-run whose root has ended.
+- A worker is up while it sends heartbeats and is not being removed. One that
+  stopped no longer counts after 5 seconds.
+- When the last such worker stops after that check, a resumed sub DAG-run on a
+  worker of its own waits for one for `coordinator.worker_wait_timeout`,
+  2 minutes by default, while its root runs, as at its first start. It then
+  waits again, and so does each run that calls it, with the action stored and
+  the other waiting steps unchanged, until a worker is up. The same holds for a
+  sub DAG-run between the root and the one that the person acted on. A root
+  DAG-run that was dispatched to that worker stays `queued` for the next one
+  and keeps its run slot, as any DAG-run dispatched from a queue does. A sub
   DAG-run that only the worker of its agent session can continue fails instead.
 - An attempt that fails or is stopped before a worker reports its status
   keeps the message, and a retry answers it.
@@ -609,7 +622,8 @@ A step of a sub DAG-run has the same endpoints under
 
 The body of a message is `{"message": "<text>"}`. A successful `POST`
 answers `200` with `dagRunId`, `stepName`, and `resumed`, whether the run
-resumed.
+resumed. While the run [waits for a worker](#chat-steps-on-workers), the
+answer also has `workerWait`, the run's `WorkerReady` condition.
 
 Rules:
 
@@ -681,8 +695,10 @@ Rules:
   error and removes the watch. A person can then continue the run with
   `dagu retry`, and a sub DAG-run with `dagu retry --sub-run-id --step`,
   which names the step to run. A resume under way is not started again.
-- A resume that finds no worker for the run is no failure: the scheduler tries
-  again every 30 seconds, however long that lasts.
+- A resume that finds no worker for the run is no failure: the watch stays,
+  however long that lasts. While such a watch exists, the scheduler reads the
+  heartbeats of the workers every 3 seconds, and resumes the run once a worker
+  is up for it.
 - The run's status alone decides, so an action resumes its run at most once,
   and a stale watch resumes nothing.
 - An approval whose resume fails stays stored, and its watch stays with it.
@@ -716,7 +732,8 @@ Rules:
   its text: for an `agent.run` or `harness.run` chat step, the prompt and
   the reply of each kept turn. It then prints the state of the step:
   `Step <step> waits for a message.`, `The chat of step <step> has ended.`,
-  or `Step <step> is <status>.`
+  or `Step <step> is <status>.` When the run waits for a worker, a line after
+  it says so and names the labels of the worker.
 - `send` and `end` accept and refuse what the `POST` endpoints accept and
   refuse, with the same reasons, and write the same audit entries when
   audit logging is enabled, as the local OS user. The entry is written when
@@ -725,12 +742,15 @@ Rules:
   until the run waits again or finishes. `send` then prints the reply of the
   turn it ran and the state of the step. A root DAG-run whose queue is
   configured, or that runs on a worker, is queued for resume instead, and
-  the command says so. A resume that must run on a worker and cannot be
-  queued, such as a root that resumes through the step that calls a sub
-  DAG-run, is refused and leaves the step as it was.
-- While no worker is up for a sub DAG-run that runs on a worker of its own,
-  the scheduler resumes the run once one is, also a root on a worker, and the
-  command says so. The command is refused when no scheduler runs.
+  the command says so.
+- The scheduler resumes a run that `send` and `end` cannot: one that waits for
+  a worker, and a root DAG-run or a sub DAG-run on a worker that the queue
+  cannot resume, as a root that resumes through the step that calls a sub
+  DAG-run. The command says so, and which worker the run waits for.
+- A resume that is left to the scheduler, in the queue or not, is refused and
+  leaves the step as it was when no scheduler runs. So is one that only one
+  worker can run, such as the worker of an agent session or of the node that
+  the run is bound to, unless it is queued.
 - The run of a library DAG is named by the path of its file, and its
   resume runs in the library's stores. A resume of it that would be queued
   is refused and leaves the step as it was, as `dagu retry` refuses it: no

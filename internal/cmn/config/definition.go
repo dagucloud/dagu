@@ -107,7 +107,6 @@ type Definition struct {
 	Tunnel     *TunnelDef     `mapstructure:"tunnel"`
 	License    *LicenseDef    `mapstructure:"license"`
 	Cloud      *CloudDef      `mapstructure:"cloud"`
-	Identity   *IdentityDef   `mapstructure:"identity"`
 	// Conversations configures the agent conversations of chat steps.
 	Conversations *ConversationsDef `mapstructure:"conversations"`
 }
@@ -507,6 +506,8 @@ type WorkerDef struct {
 	// ShutdownTimeout is a duration string such as "60s". Default: 60s; 0
 	// waits without a bound.
 	ShutdownTimeout string `mapstructure:"shutdown_timeout"`
+	// ShareScreen lets the worker's screen be watched. Default: false.
+	ShareScreen bool `mapstructure:"share_screen"`
 	// Labels accepts either a string "key=value,key2=value2,..." or map[string]string.
 	// When string, parsed as comma-separated key=value pairs.
 	Labels any `mapstructure:"labels"`
@@ -709,11 +710,6 @@ type LicenseDef struct {
 	Key        string `mapstructure:"key"`
 	CloudURL   string `mapstructure:"cloud_url"`
 	ServerName string `mapstructure:"server_name"`
-}
-
-// IdentityDef configures the workload identities of runs.
-type IdentityDef struct {
-	Issuer string `mapstructure:"issuer"` // cloud, server, or an HTTPS URL; unset picks one
 }
 
 // CloudDef configures what a licensed server shares with Dagu Console.

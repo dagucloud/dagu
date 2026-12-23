@@ -19,21 +19,29 @@ import (
 	"github.com/stretchr/testify/require"
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cloudconn"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
-const testIssuer = "https://dagu.example.com/oidc"
-
-// newIdentityHome is newNamespacesHome with workload identity on and the issuer
-// testIssuer.
+// newIdentityHome is newNamespacesHome with workload identity on, whose server
+// is connected to test.CloudURL.
 func newIdentityHome(t *testing.T, namespaces bool) namespacesHome {
 	t.Helper()
+	return newConnectedHome(t, namespaces, test.CloudURL)
+}
+
+func newConnectedHome(t *testing.T, namespaces bool, cloudURL string) namespacesHome {
+	t.Helper()
 	h := newNamespacesHome(t, namespaces)
-	h.configure(t, "experimental_workload_identity: true\nidentity:\n  issuer: "+testIssuer+"\n")
+	h.configure(t, identityConfig(cloudURL))
+	test.ConnectToCloud(t, &config.Config{Paths: config.PathsConfig{DataDir: filepath.Join(h.home, "data")}})
 	return h
+}
+
+// identityConfig returns the lines of a configuration file that turn workload
+// identity on, with the Dagu Cloud at cloudURL.
+func identityConfig(cloudURL string) string {
+	return "experimental_workload_identity: true\nlicense: {cloud_url: '" + cloudURL + "'}\n"
 }
 
 // configure adds text to the home's configuration file.
@@ -79,14 +87,14 @@ func TestIdentityTestVault(t *testing.T) {
 	caCert := filepath.Join(t.TempDir(), "ca.pem")
 	require.NoError(t, os.WriteFile(caCert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0o600))
 	h := newIdentityHome(t, false)
-	test := func() (string, string, error) {
+	testVault := func() (string, string, error) {
 		return h.runDagu(t, []*cobra.Command{Identity()}, "identity", "test", "vault",
 			"--address", server.URL, "--role", "etl", "--audience", "vault", "--ca-cert", caCert, "--workspace", "ops")
 	}
 
-	stdout, _, err := test()
+	stdout, _, err := testVault()
 	require.NoError(t, err)
-	assert.Regexp(t, `Issuer: +`+testIssuer+`\nSubject: +server:[0-9a-f-]+:namespace:ops:test:vault\nAudience: +vault\nAccepted as: +the role etl with the policies default, etl\n`, stdout)
+	assert.Regexp(t, `Issuer: +`+test.CloudURL+`/oidc/servers/[0-9a-f-]+\nSubject: +server:[0-9a-f-]+:namespace:ops:test:vault\nAudience: +vault\nAccepted as: +the role etl with the policies default, etl\n`, stdout)
 	assert.Contains(t, stdout, "vault among its bound_audiences")
 	assert.Equal(t, []string{"/v1/auth/jwt/login", "/v1/auth/token/revoke-self"}, vault.requests)
 	require.NotEmpty(t, vault.token)
@@ -95,42 +103,11 @@ func TestIdentityTestVault(t *testing.T) {
 
 	// The key is new, so Vault may not have it yet.
 	vault.refuse = true
-	stdout, stderr, err := test()
+	stdout, stderr, err := testVault()
 	require.EqualError(t, err, "the test of vault failed")
 	assert.Contains(t, stdout, `claim "sub" does not match`)
 	assert.Contains(t, stdout, "may not have it yet")
 	assert.NotContains(t, stdout+stderr, vault.token)
-}
-
-// The command mints a token in its own process, so it sends the key to Dagu
-// Cloud itself. Without a license, what it tried is left for the server.
-func TestIdentityTestSendsKeys(t *testing.T) {
-	t.Parallel()
-	h, stores, issuer := newCloudIdentityHome(t)
-	stdout, _, err := h.runDagu(t, []*cobra.Command{Identity()}, "identity", "test", "oidc", "--audience=https://api.example")
-	require.NoError(t, err)
-	assert.Contains(t, stdout, issuer)
-	uploader, err := stores.IdentityUploader(t.Context(), nil)
-	require.NoError(t, err)
-	assert.Equal(t, cloudconn.ErrNotConnected.Error(), uploader.Status(t.Context()).Error)
-}
-
-// newCloudIdentityHome returns a home whose server is pinned to its issuer at
-// Dagu Cloud without being connected, with its stores and the issuer.
-func newCloudIdentityHome(t *testing.T) (namespacesHome, *file.ServerStores, string) {
-	t.Helper()
-	h := newNamespacesHome(t, false)
-	content, err := os.ReadFile(h.config)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(h.config, append(content, "experimental_workload_identity: true\n"...), 0o600))
-	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: filepath.Join(h.home, "data")}})
-	server, err := stores.IdentityServer()
-	require.NoError(t, err)
-	issuer, err := server.IssuerURL(identity.IssuerCloud)
-	require.NoError(t, err)
-	_, err = stores.IdentityKeyStore().PinIssuer(t.Context(), issuer)
-	require.NoError(t, err)
-	return h, stores, issuer
 }
 
 func TestIdentityTestNamespace(t *testing.T) {
@@ -175,13 +152,13 @@ func TestConnectionTestIdentity(t *testing.T) {
 	tested := api.ConnectionTestResponse{
 		Services: []api.ConnectionProbe{{Ok: true}},
 		Identity: &api.ConnectionIdentityTest{
-			Issuer: testIssuer, Subject: "server:1:namespace:ops:test:aws-prod", Audience: "sts.amazonaws.com",
+			Issuer: "https://console.example.com/oidc/servers/1", Subject: "server:1:namespace:ops:test:aws-prod", Audience: "sts.amazonaws.com",
 			Trust: "The trust policy must accept it.", Principal: new("arn:aws:sts::111122223333:assumed-role/dagu-backup/test"), Notes: []string{"This sub names the test."},
 		},
 	}
 	var out strings.Builder
 	require.NoError(t, printIdentityTest(&out, "connection aws-prod", identityTestResult(&tested)))
-	assert.Equal(t, `Issuer:       https://dagu.example.com/oidc
+	assert.Equal(t, `Issuer:       https://console.example.com/oidc/servers/1
 Subject:      server:1:namespace:ops:test:aws-prod
 Audience:     sts.amazonaws.com
 Accepted as:  arn:aws:sts::111122223333:assumed-role/dagu-backup/test

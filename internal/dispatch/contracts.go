@@ -76,8 +76,10 @@ type DispatchTask struct {
 	ScheduleWindow ir.ScheduleWindow
 	// Dates are the run's dates, or nil when the run resolves them as it
 	// starts.
-	Dates         []ir.DateValue
-	SourceFile    string
+	Dates      []ir.DateValue
+	SourceFile string
+	// IdentityFile is DAG.IdentityFile of the DAG of SourceFile.
+	IdentityFile  string `json:",omitempty"`
 	SourceWorkDir string
 	// Skills are the skills that the steps of Definition list, as the run
 	// received them when it was admitted. The worker and the coordinator

@@ -63,6 +63,7 @@ func TestPublishIdentityKeys(t *testing.T) {
 		JWKS      struct {
 			Keys []map[string]string `json:"keys"`
 		} `json:"jwks"`
+		Proof string `json:"proof"`
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodPost, r.Method)
@@ -75,8 +76,9 @@ func TestPublishIdentityKeys(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	served, err := newTestClient(server.URL).PublishIdentityKeys(t.Context(), set.JWKS(now))
+	served, err := newTestClient(server.URL).PublishIdentityKeys(t.Context(), set.JWKS(now), "signed")
 	require.NoError(t, err)
+	assert.Equal(t, "signed", got.Proof)
 	assert.Equal(t, IdentityIssuer{Issuer: "https://console.example/oidc/servers/srv-1", JWKS: set.JWKS(now)}, served)
 	assert.Equal(t, "lic-1", got.LicenseID)
 	assert.Equal(t, "srv-1", got.ServerID)
@@ -108,6 +110,20 @@ func TestRefusal(t *testing.T) {
 
 	_, err = New(nil).List(t.Context())
 	assert.ErrorIs(t, err, ErrNotConnected)
+}
+
+// Dagu Cloud names the keys that can sign the proof it asks for.
+func TestKeyProofRequired(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"code":"key_proof_required","message":"a proof is required","connect_url":"https://console.dagu.sh/servers/act-1/settings","key_ids":["kid-1","kid-2"]}`))
+	}))
+	t.Cleanup(server.Close)
+
+	_, err := newTestClient(server.URL).PublishIdentityKeys(t.Context(), identity.JWKS{}, "")
+	require.Equal(t, &RefusalError{Status: http.StatusConflict, Code: CodeKeyProofRequired, Message: "a proof is required",
+		ConnectURL: "https://console.dagu.sh/servers/act-1/settings", KeyIDs: []string{"kid-1", "kid-2"}}, err)
 }
 
 // A redirect fails the request, since following it would send the license's

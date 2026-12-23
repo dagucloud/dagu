@@ -184,6 +184,24 @@ func TestDispatchTaskStore_ListBoundPending(t *testing.T) {
 	assert.Equal(t, "old", bound[0].DAGRunID)
 }
 
+// The list has the tasks that another coordinator enqueued since the last one.
+func TestDispatchTaskStore_ListBoundPendingOfOthers(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	col := testutil.NewMemoryBackend().Collection("dispatch_tasks")
+	s, other := store.NewDispatchTaskStore(col), store.NewDispatchTaskStore(col)
+	bound, err := s.ListBoundPending(ctx, time.Now())
+	require.NoError(t, err)
+	require.Empty(t, bound)
+
+	require.NoError(t, other.Enqueue(ctx, boundTask("other")))
+	store.MarkDispatchIndexReconcileDueForTest(t, s)
+
+	bound, err = s.ListBoundPending(ctx, time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	require.Len(t, bound, 1)
+}
+
 // An expired pending task is no longer claimable, is listed with its reason,
 // and stays until deleted; expiring it again changes nothing.
 func TestDispatchTaskStore_ExpirePending(t *testing.T) {

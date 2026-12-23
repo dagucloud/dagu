@@ -3,6 +3,7 @@
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { workerScreenMessages } from '@/features/workers/screens/messages';
 import { identityMessages } from '@/features/identities/messages';
 import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
@@ -586,6 +587,7 @@ export const baseFrench = {
   'DAGRun is queued for execution': 'L’exécution est en file d’attente',
   'Execution was aborted': 'L’exécution a été interrompue',
   'Waiting for manual action': 'En attente d’une action manuelle',
+  'Waiting for a worker': 'En attente d’un worker',
   'Execution was rejected': 'L’exécution a été rejetée',
   Workflow: 'Workflow',
   DAGs: 'DAG',
@@ -1999,6 +2001,15 @@ export const baseFrench = {
   'Retry loading more': 'Réessayer de charger la suite',
   'Retry queue': 'Réessayer la mise en file d’attente',
   'Retry request accepted': 'Demande de nouvelle tentative acceptée',
+  'Blocked steps can start once their dependencies are satisfied.':
+    'Les étapes bloquées peuvent démarrer dès que leurs dépendances sont satisfaites.',
+  'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.':
+    'Pendant l’exécution, seule l’étape en échec peut être relancée. Les préconditions restent applicables. Les effets externes ne sont pas annulés.',
+  'Retry not confirmed. Check the run before trying again.':
+    'Nouvelle tentative non confirmée. Vérifiez l’exécution avant de réessayer.',
+  'This retry is no longer available. Close this dialog and check the run.':
+    'Cette nouvelle tentative n’est plus disponible. Fermez cette boîte de dialogue et vérifiez l’exécution.',
+  'Step retry accepted': 'Nouvelle tentative de l’étape acceptée',
   'Retry scope': 'Portée de la nouvelle tentative',
   'Retry selected': 'Réessayer la sélection',
   'Retry step': 'Réessayer l’étape',
@@ -3369,6 +3380,10 @@ export const baseFrench = {
   'Answer the question': 'Répondre à la question',
   'Or ask for a change': 'Ou demander une modification',
   'Working on the reply': 'Réponse en cours',
+  'Message saved. Waits for a worker':
+    'Message enregistré. En attente d’un worker',
+  'Message saved. Waits for a worker with {selector}':
+    'Message enregistré. En attente d’un worker avec {selector}',
   'Step prompt': 'Prompt de l’étape',
   'System prompt': 'Prompt système',
   'Tool result': 'Résultat de l’outil',
@@ -3785,6 +3800,7 @@ export const french = {
   ...workspaceMessages.fr,
   ...backfillMessages.fr,
   ...addWorkerMessages.fr,
+  ...workerScreenMessages.fr,
   ...mcpClientMessages.fr,
   ...nodeTestMessages.fr,
   ...workerNodeMessages.fr,

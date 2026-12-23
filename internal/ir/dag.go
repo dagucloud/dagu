@@ -271,9 +271,10 @@ type DAG struct {
 	// token. It is set only while workload identity is on.
 	IdentityWorkspace *string `json:"identityWorkspace,omitempty"`
 	// IdentityFile is the file that names the DAG in the subject of its
-	// workload identities when SourceFile does not hold it, as for a run of
-	// the text that a backfill pinned. It changes nothing else of a run, and
-	// is set only while workload identity is on.
+	// workload identities when SourceFile does not hold it: the path in the
+	// DAG directory of a file that was loaded from where its links lead, or
+	// the file of the text that a backfill pinned. It changes nothing else of
+	// a run, and is set only while workload identity is on.
 	IdentityFile string `json:"identityFile,omitempty"`
 	// Container contains the container definition for the DAG.
 	Container *Container `json:"container,omitempty"`
@@ -507,6 +508,12 @@ func (d *DAG) LocalDAG(name string) (*DAG, bool) {
 	return local, true
 }
 
+// SubjectFile returns the file that names the DAG in the subject of its
+// workload identities, or "" for a DAG of no file.
+func (d *DAG) SubjectFile() string {
+	return cmp.Or(d.IdentityFile, d.SourceFile)
+}
+
 // ChildFile returns the file that child, a DAG that d calls, was written in.
 // A DAG defined in d's file runs from a temporary copy, so its file is d's.
 // A nil d calls only DAGs of other files.
@@ -517,6 +524,16 @@ func (d *DAG) ChildFile(child *DAG) string {
 		}
 	}
 	return cmp.Or(child.SourceFile, child.Location)
+}
+
+// ChildDirs returns the directories, besides the DAG directory, where the DAGs
+// that d calls are looked up: that of d's own file. A DAG of no file has none.
+func (d *DAG) ChildDirs() []string {
+	file := cmp.Or(d.SourceFile, d.Location)
+	if file == "" {
+		return nil
+	}
+	return []string{filepath.Dir(file)}
 }
 
 // HasLabel checks if the DAG has a label matching the given filter.

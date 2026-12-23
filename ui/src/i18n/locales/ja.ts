@@ -3,6 +3,7 @@
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { workerScreenMessages } from '@/features/workers/screens/messages';
 import { identityMessages } from '@/features/identities/messages';
 import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
@@ -578,6 +579,7 @@ export const baseJapanese = {
     'DAG 実行は実行待ちのキューに登録されています',
   'Execution was aborted': '実行は中止されました',
   'Waiting for manual action': '手動操作を待っています',
+  'Waiting for a worker': 'ワーカーを待っています',
   'Execution was rejected': '実行は却下されました',
   Workflow: 'ワークフロー',
   DAGs: 'DAG',
@@ -1966,6 +1968,15 @@ export const baseJapanese = {
   'Retry loading more': 'さらに読み込むのを再試行',
   'Retry queue': '再試行キュー',
   'Retry request accepted': '再試行リクエストが承認されました',
+  'Blocked steps can start once their dependencies are satisfied.':
+    '依存条件が満たされると、ブロックされたステップを開始できます。',
+  'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.':
+    '実行中は失敗したステップのみ再試行できます。前提条件は引き続き適用されます。外部への影響は取り消されません。',
+  'Retry not confirmed. Check the run before trying again.':
+    '再試行を確認できませんでした。もう一度試す前に実行を確認してください。',
+  'This retry is no longer available. Close this dialog and check the run.':
+    'この再試行は利用できなくなりました。このダイアログを閉じて実行を確認してください。',
+  'Step retry accepted': 'ステップの再試行が受け付けられました',
   'Retry scope': '再試行範囲',
   'Retry selected': '選択項目を再試行',
   'Retry step': 'ステップを再試行',
@@ -3309,6 +3320,9 @@ export const baseJapanese = {
   'Answer the question': '質問に回答',
   'Or ask for a change': 'または変更を依頼',
   'Working on the reply': '返信を作成中',
+  'Message saved. Waits for a worker': 'メッセージを保存しました。ワーカーを待っています',
+  'Message saved. Waits for a worker with {selector}':
+    'メッセージを保存しました。{selector} のワーカーを待っています',
   'Step prompt': 'ステップのプロンプト',
   'System prompt': 'システムプロンプト',
   'Tool result': 'ツールの結果',
@@ -3711,6 +3725,7 @@ export const japanese = {
   ...workspaceMessages.ja,
   ...backfillMessages.ja,
   ...addWorkerMessages.ja,
+  ...workerScreenMessages.ja,
   ...mcpClientMessages.ja,
   ...nodeTestMessages.ja,
   ...workerNodeMessages.ja,

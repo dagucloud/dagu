@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -3441,4 +3442,26 @@ func TestHasLegacyOnlyFlags(t *testing.T) {
 	pending, err = HasLegacyOnlyFlags(flagsDir, legacyDir)
 	require.NoError(t, err)
 	assert.False(t, pending, "every legacy flag has its copy")
+}
+
+// The metadata that a scheduled run starts from names the DAG by its entry in
+// the DAG directory, and loads the file that the links lead to.
+func TestMetadataEntryFile(t *testing.T) {
+	t.Parallel()
+
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	target, entry := filepath.Join(dir, "..data-v1", "etl.yaml"), filepath.Join(dir, "etl.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o750))
+	require.NoError(t, os.WriteFile(target, []byte("steps:\n  - run: ls\n"), 0o600))
+	if err := os.Symlink(filepath.Join("..data-v1", "etl.yaml"), entry); err != nil {
+		t.Skipf("symlink creation is unavailable: %v", err)
+	}
+	ctx := config.WithConfig(t.Context(), &config.Config{WorkloadIdentityEnabled: true})
+	for _, id := range []string{"etl", "./etl.yaml", entry} {
+		dag, err := newRepository(dir, WithSkipExamples(true)).GetMetadata(ctx, id)
+		require.NoError(t, err)
+		assert.Equal(t, entry, dag.IdentityFile, id)
+		assert.Equal(t, target, dag.SourceFile, id)
+	}
 }

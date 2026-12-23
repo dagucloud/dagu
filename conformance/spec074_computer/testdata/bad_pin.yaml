@@ -9,5 +9,5 @@ steps:
         - act:
             instruction: Save
             recorded:
-              linux:
+              freebsd:
                 - key: enter

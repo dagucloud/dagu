@@ -11,6 +11,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
@@ -75,6 +76,17 @@ func TestRunnerShouldRun(t *testing.T) {
 			req: runtimeexec.SubWorkflowRequest{
 				DAG:   &ir.DAG{Name: "child"},
 				RunID: "child-1",
+			},
+			want: false,
+		},
+		{
+			name:   "retry under a running parent stays local",
+			runner: subflow.New(dispatcher, config.ExecutionModeDistributed),
+			req: runtimeexec.SubWorkflowRequest{
+				DAG:        validReq.DAG,
+				RootDAGRun: validReq.RootDAGRun,
+				RunID:      validReq.RunID,
+				RetryPath:  dagrun.RetryPath{LocalOnly: true, Step: "work"},
 			},
 			want: false,
 		},

@@ -434,6 +434,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workers/screens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Watch the screens of workers
+         * @description Streams the screens of workers with `worker.share_screen` on until the client closes the response. Developer, manager, or admin only; admin only when namespaces are on. Not forwarded to a remote node.
+         *
+         *     The body is a sequence of frames: a 4-byte big-endian length, that many bytes of JSON, and `imageBytes` bytes of JPEG. The JSON holds `workerId`, the screen's `width` and `height`, the pointer's position as `pointerX` and `pointerY`, all in the screen's own pixels, and `imageBytes`, which is 0 when only the pointer moved. A slow reader gets the latest state of each screen rather than every frame.
+         *
+         */
+        post: operations["watchWorkerScreens"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workers/invites": {
         parameters: {
             query?: never;
@@ -1754,6 +1777,26 @@ export interface paths {
         get: operations["getDAGRunOutputs"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dag-runs/{name}/{dagRunId}/attempts/{attemptId}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry a failed step in the current attempt
+         * @description Retries a failed command in a running local root attempt, or a failed step of a finished direct child while its local parallel call is still running. Only the selected child starts a new attempt. Never falls back to a queued retry. Refresh run details if the response is lost.
+         */
+        post: operations["retryAttempt"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4724,7 +4767,7 @@ export interface paths {
         };
         /**
          * Get the server's workload identity
-         * @description Returns the issuer that the server's identity tokens name and who publishes its keys there, the server ID that every subject holds, and the published keys, never a private one. It changes nothing. Admin only. Not found while workload identity is off.
+         * @description Returns the issuer that the server's identity tokens name, the server ID that every subject holds, and the published keys, never a private one. It changes nothing. Admin only. Not found while workload identity is off.
          */
         get: operations["getIdentity"];
         put?: never;
@@ -4746,7 +4789,7 @@ export interface paths {
         put?: never;
         /**
          * Rotate the server's identity keys
-         * @description Without activate, adds a next key, which is published at once and does not sign yet. With activate, the next key signs from now on, once it was published for one hour, at Dagu Cloud when that is the issuer, and the key it replaces stays published for 20 minutes. With activate and now, for a key that leaked, one new key replaces every key at once, and tokens already signed stop verifying. Admin only, and audited. Not found while workload identity is off.
+         * @description Without activate, adds a next key, which is published at once and does not sign yet. With activate, the next key signs from now on, once Dagu Cloud has published it for one hour, and the key it replaces stays published for 20 minutes. With activate and now, for a key that leaked, one new key replaces every key at once, and tokens already signed stop verifying. Admin only, and audited. Not found while workload identity is off.
          */
         post: operations["rotateIdentityKeys"];
         delete?: never;
@@ -4766,7 +4809,7 @@ export interface paths {
         put?: never;
         /**
          * Get the setup of a workload identity
-         * @description Returns what the provider of an identity must trust, the iss, sub, and aud of its tokens, and the documents that make it do so. Dagu applies none of them. The identity is a connection, or a provider with its settings. The sub is that of the DAG that dag names, and of the workspace or namespace otherwise. The setup for gcp and vault holds the server's public keys. When there are none yet, a caller who may create connections in the workspace creates them, and anyone else gets the claims and an error that says so. It pins no issuer. Needs viewer or above in the workspace. Not found while workload identity is off.
+         * @description Returns what the provider of an identity must trust, the iss, sub, and aud of its tokens, and the documents that make it do so. Dagu applies none of them. The identity is a connection, or a provider with its settings. The sub is that of the DAG that dag names, and of the workspace or namespace otherwise. The setup for gcp and vault holds the server's public keys. When there are none yet, a caller who may create connections in the workspace creates them, and anyone else gets the claims and an error that says so. Needs viewer or above in the workspace. Not found while workload identity is off.
          */
         post: operations["getIdentitySetup"];
         delete?: never;
@@ -6242,7 +6285,7 @@ export interface paths {
         put?: never;
         /**
          * Test a connection
-         * @description Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection with tokens that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. A model connection reads its models instead, as POST .../models/reload does, and returns 200 with one result with an empty service, which fails, without calling the provider, while the connection's key needs a rotation; one with no models URL is refused with 400. An identity connection mints a token as a run does, which needs no DAG, and trades it once with the provider, except for oidc; it returns 200 with one result with an empty service, and identity, and is refused with 409 when the server has no issuer to name, and with 403 when the caller could not write and run a DAG in the workspace, as while the server lets nobody do so. Each such test is audited. Needs developer or above in the workspace.
+         * @description Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection with tokens that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. A model connection reads its models instead, as POST .../models/reload does, and returns 200 with one result with an empty service, which fails, without calling the provider, while the connection's key needs a rotation; one with no models URL is refused with 400. An identity connection mints a token as a run does, which needs no DAG, and trades it once with the provider, except for oidc; it returns 200 with one result with an empty service, and identity, and is refused with 409 while the server is not connected to Dagu Cloud, and with 403 when the caller could not write and run a DAG in the workspace, as while the server lets nobody do so. Each such test is audited. Needs developer or above in the workspace.
          */
         post: operations["testConnection"];
         delete?: never;
@@ -6578,6 +6621,12 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        RetryAttemptChild: {
+            parentStep: string;
+            subDAGRunId: components["schemas"]["DAGRunId"];
+            includeDownstream?: boolean;
+            bypassPreconditions?: boolean;
+        };
         /**
          * @deprecated
          * @description Deprecated alias for Labels. Additional labels to apply to the DAG-run (format: key=value or key-only). Merged with labels defined in the DAG spec. Mutually exclusive with `labels`; the server returns HTTP 400 if both are set.
@@ -6812,6 +6861,8 @@ export interface components {
             stepName: string;
             /** @description Whether resume execution was accepted, directly or through a queue */
             resumed: boolean;
+            /** @description Set when the action is stored and no worker can take the DAG-run yet: the WorkerReady condition under which it waits. It resumes once a worker can. */
+            workerWait?: components["schemas"]["DAGRunCondition"];
         };
         /** @description A single chat message in an LLM session */
         ChatMessage: {
@@ -9173,6 +9224,10 @@ export interface components {
              * @description RFC 3339 timestamp when the condition was observed
              */
             checkedAt: string;
+            /** @description Labels of the worker that the DAG-run waits for, on a WorkerReady condition of a DAG-run that selects its worker */
+            workerSelector?: {
+                [key: string]: string;
+            };
         };
         /** @description Operating system process executing a DAG-run on the host that served this response. Present only while the DAG-run is running on that host; absent for queued, waiting and finished DAG-runs, and for DAG-runs executed by a remote worker, because in those cases there is no local process to look at. The process may have exited since the status was recorded, so treat pid as valid only when the live process with that pid reports startedAtMs as its creation time. */
         DAGRunProcess: {
@@ -9319,7 +9374,7 @@ export interface components {
             backfillId?: string;
             /** @description True when the DAG-run cannot be retried once it is terminal. Later attempts keep it. */
             retryDisabled?: boolean;
-            /** @description Type-keyed current-state runtime conditions for the DAG-run. This list reports the latest condition for each type, not a history of queued reasons. */
+            /** @description Type-keyed current-state runtime conditions for a queued DAG-run, or for a waiting one whose resume finds no worker. This list reports the latest condition for each type, not a history of queued reasons. */
             conditions?: components["schemas"]["DAGRunCondition"][];
             /** @description List of labels for categorizing and filtering DAG runs */
             labels?: string[];
@@ -9638,6 +9693,8 @@ export interface components {
             statusLabel: components["schemas"]["NodeStatusLabel"];
             /** @description Number of retry attempts made for this step */
             retryCount: number;
+            /** @description Identifies a failure that the running local root run can retry once in its current attempt: a failed command of the root run, or a failed step of a finished child run whose parallel step still runs. */
+            failureId?: string;
             /** @description Number of successful completions for repeating steps */
             doneCount: number;
             /** @description True for a continuous step: a step that repeats without a limit. Its executions are recorded as samples (see the samples, events and availability endpoints). */
@@ -10636,6 +10693,13 @@ export interface components {
             /** @description True when namespaces are on and the worker runs a Dagu version without namespaces, or has namespaces off: it gets only runs of the default namespace's own DAGs. Absent otherwise. */
             defaultNamespaceOnly?: boolean;
             environment?: components["schemas"]["HostEnvironment"];
+            /** @description True for a worker with `worker.share_screen` on, whose screen `POST /workers/screens` streams. Absent otherwise. */
+            sharesScreen?: boolean;
+        };
+        WatchWorkerScreensRequest: {
+            workerIds: string[];
+            /** @description Width to scale the pictures down to, in pixels. A smaller screen is not enlarged. */
+            width: number;
         };
         /**
          * @description How the worker's last heartbeat reached the coordinator. Absent when the coordinator does not report it, as one of an earlier release.
@@ -11228,20 +11292,17 @@ export interface components {
         IdentityStatus: {
             /** @description The server's ID, a UUID that every subject starts with */
             serverId: string;
-            /** @description The issuer that the server's tokens name, or that the first one will pin. Absent when the settings give none */
+            /** @description The issuer that the server's tokens name, its URL at Dagu Cloud. Absent when the server ID or license.cloud_url gives none */
             issuer?: string;
-            issuerSource?: components["schemas"]["IdentityIssuerSource"];
-            /** @description Whether the issuer is pinned. While it is not, a license or public_url may still change it */
-            issuerPinned: boolean;
             /** @description The published keys, oldest first. Empty before the first token */
             keys: components["schemas"]["IdentityKey"][];
             cloudUpload?: components["schemas"]["IdentityCloudUpload"];
-            /** @description Why the server signs no token now, such as no issuer, an identity.issuer that differs from the pinned one, or keys that cannot be read */
+            /** @description Why the server signs no token now, such as no connection to Dagu Cloud, or keys that cannot be read */
             error?: string;
             /** @description What a trust policy on a subject is worth while steps run on the server's host */
             trustBoundary: string;
         };
-        /** @description How the published keys stand at Dagu Cloud. Absent unless the server is pinned to its issuer there. With neither property, the upload is under way */
+        /** @description How the published keys stand at Dagu Cloud. Absent before the first key, and while the server signs no token. With neither property, the upload is under way */
         IdentityCloudUpload: {
             /**
              * Format: date-time
@@ -11251,11 +11312,6 @@ export interface components {
             /** @description Why the last upload failed, or why the keys cannot be read. Absent once Dagu Cloud accepted the keys */
             error?: string;
         };
-        /**
-         * @description Who publishes the keys at the issuer: cloud is Dagu Cloud, server is the server itself at public_url, and static is the admin, who copies the exported documents there
-         * @enum {string}
-         */
-        IdentityIssuerSource: IdentityIssuerSource;
         /** @description A public key of the server */
         IdentityKey: {
             /** @description The key's ID, its JWK thumbprint */
@@ -11268,7 +11324,7 @@ export interface components {
             createdAt: string;
             /**
              * Format: date-time
-             * @description From when a next key can be activated. Absent for other keys, and while Dagu Cloud, the issuer, does not have the key
+             * @description From when a next key can be activated. Absent for other keys, and while Dagu Cloud does not have the key
              */
             activatableAt?: string;
             /**
@@ -11311,14 +11367,11 @@ export interface components {
         IdentitySetup: {
             provider: components["schemas"]["ConnectionProviderName"];
             identity: components["schemas"]["ConnectionIdentity"];
-            /** @description The iss of the tokens. Absent when the settings give none */
+            /** @description The iss of the tokens, the server's URL at Dagu Cloud. Absent when the server ID or license.cloud_url gives none */
             issuer?: string;
-            issuerSource?: components["schemas"]["IdentityIssuerSource"];
-            /** @description Whether the issuer is pinned. While it is not, a license or public_url may still change it */
-            issuerPinned: boolean;
             /** @description The sub of the tokens. Absent when the DAG or its namespace gets no token */
             subject?: string;
-            /** @description Why there is no document, such as no issuer, no key yet, or a sub that is too long for Google Cloud. Why the server cannot sign tokens shows to an admin alone. Others read that the server's log has it */
+            /** @description Why there is no document, such as no connection to Dagu Cloud, no key yet, or a sub that is too long for Google Cloud. Another reason why the server cannot sign tokens shows to an admin alone. Others read that the server's log has it */
             error?: string;
             errorCode?: components["schemas"]["IdentitySetupErrorCode"];
             /** @description A Terraform configuration */
@@ -11332,7 +11385,7 @@ export interface components {
             notes: components["schemas"]["IdentitySetupNote"][];
         };
         /**
-         * @description Which error it is, for the errors that have a code. no_key: the server has no signing key yet, and the caller may not create it. Later versions may add values, so a client shows the text in error for a value that it does not know
+         * @description Which error it is, for the errors that have a code. no_key: the server has no signing key yet, and the caller may not create it. not_connected: the server is not connected to Dagu Cloud. Later versions may add values, so a client shows the text in error for a value that it does not know
          * @enum {string}
          */
         IdentitySetupErrorCode: IdentitySetupErrorCode;
@@ -12405,7 +12458,7 @@ export interface components {
              */
             grant?: ConnectionGrant;
             identity?: components["schemas"]["ConnectionIdentity"];
-            /** @description identity connection only: the iss of its tokens. Absent when the server has no issuer, and while workload identity is off. */
+            /** @description identity connection only: the iss of its tokens. Absent when the server ID or license.cloud_url gives none, and while workload identity is off. */
             issuer?: string;
             /** @description identity connection only: the sub of its tokens for the scope namespace. With the scope dag, the sub also names the DAG: POST /identity/setup returns it whole. Absent while workload identity is off. */
             subjectPrefix?: string;
@@ -15446,6 +15499,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkersListResponse"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    watchWorkerScreens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WatchWorkerScreensRequest"];
+            };
+        };
+        responses: {
+            /** @description The frames */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
                 };
             };
             /** @description Generic error response */
@@ -19552,6 +19638,55 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Error"];
                 };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    retryAttempt: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the namespace, apart from the namespace's own DAGs and their runs. Read only while namespaces are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while namespaces are off. */
+                library?: components["parameters"]["LibrarySelector"];
+            };
+            header?: never;
+            path: {
+                /** @description name of the DAG */
+                name: components["parameters"]["DAGName"];
+                /** @description ID of the DAG-run; must not be the special 'latest' alias */
+                dagRunId: components["parameters"]["DAGRunConcreteId"];
+                attemptId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    stepName: string;
+                    /** @description The failureId that the failed step reports. */
+                    failureId: string;
+                    child?: components["schemas"]["RetryAttemptChild"];
+                };
+            };
+        };
+        responses: {
+            /** @description Accepted by the running attempt. Execution follows normal scheduling. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Generic error response */
             default: {
@@ -29829,7 +29964,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The keys do not allow the change: there is no key yet, a next key exists already, or it is missing, was published for less than one hour, or has not reached Dagu Cloud, the issuer */
+            /** @description The keys do not allow the change: there is no key yet, a next key exists already, or it is missing, was published for less than one hour, or has not reached Dagu Cloud */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -36542,18 +36677,14 @@ export enum LicenseRemoteAccessLevel {
     operator = "operator",
     developer = "developer"
 }
-export enum IdentityIssuerSource {
-    cloud = "cloud",
-    server = "server",
-    static = "static"
-}
 export enum IdentityKeyState {
     next = "next",
     current = "current",
     retired = "retired"
 }
 export enum IdentitySetupErrorCode {
-    no_key = "no_key"
+    no_key = "no_key",
+    not_connected = "not_connected"
 }
 export enum IdentitySetupNoteCode {
     inline_subject = "inline_subject"

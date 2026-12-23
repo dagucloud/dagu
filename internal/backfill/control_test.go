@@ -151,7 +151,7 @@ func TestResumeOfAnEditedDAG(t *testing.T) {
 
 	edited, err := spec.LoadYAML(f.ctx, []byte("name: etl\nschedule: \"0 2 * * *\"\nsteps:\n  - run: echo edited\n"))
 	require.NoError(t, err)
-	edited.SourceFile = "/dags/moved/etl.yaml"
+	edited.SourceFile, edited.IdentityFile = "/dags/moved/..data-v2/etl.yaml", "/dags/moved/etl.yaml"
 	var stopped []string
 	resumed, err := f.service.Resume(f.ctx, backfill.ResumeRequest{ID: record.ID, DAG: edited, Schedule: f.sched}, f.control(&stopped))
 	require.NoError(t, err)

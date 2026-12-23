@@ -43,7 +43,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/signalctx"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
@@ -176,7 +175,6 @@ type Server struct {
 	builtinOIDCCfg       *auth.BuiltinOIDCConfig
 	trustedProxyCfg      *auth.TrustedProxyLoginConfig
 	connectEngine        *connect.Engine
-	identity             *identity.Publisher // nil while workload identity is off
 	connectEvents        *ConnectEvents
 	oauthCallbacks       *callbackListeners
 	publicURL            func() string // The configured or tunnel URL, or empty
@@ -936,7 +934,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		builtinOIDCCfg:       builtinOIDCCfg,
 		trustedProxyCfg:      trustedProxyCfg,
 		connectEngine:        stores.Connect,
-		identity:             stores.Identity,
 		connectEvents:        stores.ConnectEvents,
 		authService:          authSvc,
 		socketUser:           socketUser,
@@ -1710,8 +1707,6 @@ func (srv *Server) setupRoutes(ctx context.Context, r *chi.Mux) error {
 	srv.setupTrustedProxyRoute(r, basePath)
 	// Connecting runs through the API, which a headless server keeps.
 	srv.setupOAuthCallbackRoute(r, basePath)
-	// Verifiers read the keys of a headless server too.
-	srv.setupIdentityRoutes(r, basePath)
 	if srv.config.Server.Headless {
 		logger.Info(ctx, "Headless mode enabled: UI is disabled, but API remains active")
 		return nil
@@ -1900,20 +1895,6 @@ func (srv *Server) setupOAuthCallbackRoute(r *chi.Mux, basePath string) {
 	if srv.publicURL != nil {
 		r.Get(pathutil.BuildPublicEndpointPath(basePath, connect.ClientMetadataPath), clientMetadataHandler(srv.publicURL))
 	}
-}
-
-// setupIdentityRoutes serves the public documents of the server's identity,
-// which verifiers fetch without a Dagu login. While workload identity is off,
-// their paths are not found, where the web UI would answer with its page.
-func (srv *Server) setupIdentityRoutes(r *chi.Mux, basePath string) {
-	discovery, jwks := http.HandlerFunc(identityDocumentNotFound), http.HandlerFunc(identityDocumentNotFound)
-	if srv.identity != nil {
-		discovery = identityDocumentHandler(srv.identity.Discovery)
-		jwks = identityDocumentHandler(srv.identity.JWKS)
-	}
-	issuerPath := pathutil.BuildPublicEndpointPath(basePath, identity.ServerIssuerPath)
-	r.Get(issuerPath+identity.DiscoveryPath, discovery)
-	r.Get(issuerPath+identity.JWKSPath, jwks)
 }
 
 func (srv *Server) setupOIDCRoutes(r *chi.Mux, basePath string) {

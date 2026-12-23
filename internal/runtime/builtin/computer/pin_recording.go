@@ -23,7 +23,7 @@ type PinnedOperation struct {
 	Op int `json:"op"`
 	// Kind is act or extract.
 	Kind string `json:"kind"`
-	// System is the system the recording was made on, windows or macos.
+	// System is the system the recording was made on, windows, macos, or linux.
 	System string `json:"system,omitempty"`
 	// SavedAt is when the run that made the recording ran; it is zero for a
 	// recording that does not say.

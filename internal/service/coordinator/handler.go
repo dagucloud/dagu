@@ -75,6 +75,8 @@ type heartbeatInfo struct {
 	environment         coordinatorv1.HostEnvironment
 	// namespaces is the heartbeat's namespaces flag.
 	namespaces bool
+	// sharesScreen is the heartbeat's shares_screen flag.
+	sharesScreen bool
 
 	host string
 	// certificateID is the worker certificate the heartbeat arrived with,
@@ -220,6 +222,7 @@ type Handler struct {
 	waitingPollers map[string]*workerInfo    // pollerID -> worker info
 	heartbeats     map[string]*heartbeatInfo // workerID -> heartbeat info
 	owner          dispatch.CoordinatorEndpoint
+	screens        *screenHub
 
 	dispatchWakeMu          sync.Mutex
 	dispatchWakeCh          chan struct{}
@@ -479,6 +482,7 @@ func NewHandler(cfg HandlerConfig) *Handler {
 		dispatchPollMaxWait:       defaultDispatchPollMaxWait,
 		openAttempts:              make(map[string]dagrun.Attempt),
 		owner:                     cfg.Owner,
+		screens:                   newScreenHub(),
 		namespaces:                cfg.Namespaces,
 		workspaceBundleDir:        cfg.WorkspaceBundleDir,
 		workspaceBundleStore:      bundleStore,
@@ -2152,7 +2156,7 @@ func (h *Handler) markPreparedAttemptHeld(ctx context.Context, task *coordinator
 	default:
 		conditions = ir.NoMatchingWorkerConditions(now)
 	}
-	runStatus.Conditions = ir.MergeDAGRunConditions(runStatus.Conditions, conditions...)
+	runStatus.Conditions = ir.MergeDAGRunConditions(runStatus.Conditions, ir.WithWorkerSelector(conditions, task.WorkerSelector)...)
 	if err := prepared.attempt.Write(ctx, *runStatus); err != nil {
 		return fmt.Errorf("write queued status: %w", err)
 	}
@@ -2177,8 +2181,9 @@ func (h *Handler) expireHeldDispatches(ctx context.Context, now time.Time) {
 		logger.Warn(ctx, "Failed to list held dispatches past their wait", tag.Error(err))
 		return
 	}
+	workers := h.healthyWorkersOnce(ctx)
 	for _, task := range expired {
-		h.failHeldDispatch(ctx, task, now)
+		h.failHeldDispatch(ctx, task, workers, now)
 	}
 }
 
@@ -2188,7 +2193,7 @@ func (h *Handler) expireHeldDispatches(ctx context.Context, now time.Time) {
 // all, or no longer exists only loses the stale task. A run that cannot be read
 // keeps its task, so the next pass tries again instead of leaving the run
 // queued with nothing behind it.
-func (h *Handler) failHeldDispatch(ctx context.Context, task *dispatch.DispatchTask, now time.Time) {
+func (h *Handler) failHeldDispatch(ctx context.Context, task *dispatch.DispatchTask, workers healthyWorkers, now time.Time) {
 	if task == nil {
 		return
 	}
@@ -2215,7 +2220,7 @@ func (h *Handler) failHeldDispatch(ctx context.Context, task *dispatch.DispatchT
 		(task.AttemptID == "" || runStatus.AttemptID == task.AttemptID):
 		reason := task.ExpiredReason
 		if reason == "" {
-			reason = h.heldDispatchError(ctx, task)
+			reason = h.heldDispatchError(task, workers)
 		}
 		ended, watchErr := h.waitAgain(storeCtx, task, rootRef, runStatus, now)
 		if watchErr != nil {
@@ -2250,27 +2255,31 @@ func (h *Handler) failHeldDispatch(ctx context.Context, task *dispatch.DispatchT
 }
 
 // waitAgain returns the status with which the sub DAG-run of task waits as
-// before it resumed, or nil when it did not resume, or only one worker may
-// continue it. Its caller then waits with it, the person's action stays
-// stored, and the watch that waitAgain places lets a scheduler resume both
-// later.
+// before, or nil when it did not wait, or only one worker may continue it. Its
+// callers then wait with it, the person's action stays stored, and the watch
+// that waitAgain places on the run acted on lets a scheduler resume them later.
 func (h *Handler) waitAgain(
 	ctx context.Context, task *dispatch.DispatchTask, root ir.DAGRunRef, held *ir.DAGRunStatus, now time.Time,
 ) (*ir.DAGRunStatus, error) {
 	checkpoint := task.PreviousStatus
-	if task.ParentDAGRunID == "" || task.TargetWorkerID != "" ||
-		checkpoint == nil || checkpoint.Status != ir.Queued || !checkpoint.Resume {
+	if !task.ResumesSubRun() {
 		return nil, nil
 	}
 	watches := h.stores(ctx).DAGRunRepository.ResumeWatches()
+	acted, err := h.actedRun(ctx, task, root, held)
+	if watches == nil || acted == nil || err != nil {
+		return nil, err
+	}
 	// The action took a step out of waiting. A step that does not wait tells
 	// the scheduler that the resume is still owed.
-	acted := slices.IndexFunc(held.Nodes, func(node *ir.Node) bool { return node != nil && node.Status != ir.NodeWaiting })
-	if watches == nil || acted < 0 {
+	step := slices.IndexFunc(acted.Nodes, func(node *ir.Node) bool { return node != nil && node.Status != ir.NodeWaiting })
+	if step < 0 {
 		return nil, nil
 	}
 	if _, err := watches.Add(ctx, dagrun.ResumeWatch{
-		DAGRun: held.DAGRun(), Root: root, AttemptID: held.AttemptID, Step: held.Nodes[acted].Step.Name, Due: now.UTC(),
+		DAGRun: acted.DAGRun(), Root: root, AttemptID: acted.AttemptID, Step: acted.Nodes[step].Step.Name,
+		// Only the watch of a decision resumes the callers of a rejected run.
+		WhenReady: acted.Status == ir.Rejected, Due: now.UTC(),
 	}); err != nil {
 		return nil, err
 	}
@@ -2282,6 +2291,33 @@ func (h *Handler) waitAgain(
 	// The steps of the task also carry the messages, which no status holds.
 	waiting.Nodes, waiting.PendingStepRetries = held.Nodes, held.PendingStepRetries
 	return &waiting, nil
+}
+
+// actedRun returns the status of the run whose action task continues: held, the
+// run of task itself, or the last one on the path that task retries. It returns
+// nil when that one no longer waits for its resume, as after a stop.
+func (h *Handler) actedRun(ctx context.Context, task *dispatch.DispatchTask, root ir.DAGRunRef, held *ir.DAGRunStatus) (*ir.DAGRunStatus, error) {
+	path, err := dagrun.ParseRetryPath(task.RetryPath)
+	if err != nil || len(path.Hops) == 0 {
+		return held, err
+	}
+	attempt, err := h.stores(ctx).DAGRunRepository.FindSubAttempt(ctx, root, path.Hops[len(path.Hops)-1].RunID)
+	var status *ir.DAGRunStatus
+	if err == nil {
+		status, err = attempt.ReadStatusUncached(ctx)
+	}
+	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the run acted on: %w", err)
+	}
+	switch status.Status { //nolint:exhaustive // A run in any other status continued or ended.
+	case ir.Queued, ir.Waiting, ir.Rejected:
+		return status, nil
+	default:
+		return nil, nil
+	}
 }
 
 // dropOrphanedDispatches removes the pending tasks that have waited a lease
@@ -2409,15 +2445,12 @@ func (h *Handler) writeHeldAttemptStatus(ctx context.Context, dagRunID string, a
 // lack only chat steps that of Spec 114. A run outside the default
 // namespace's own DAGs whose matching workers all lack namespaces is told so.
 // None names a worker, since the run's readers need not see the worker list.
-func (h *Handler) heldDispatchError(ctx context.Context, task *dispatch.DispatchTask) string {
+func (h *Handler) heldDispatchError(task *dispatch.DispatchTask, workers healthyWorkers) string {
 	if task.Namespace != (dispatch.NamespaceScope{}) ||
 		slices.ContainsFunc(task.ConnectionConsumers, spec.IsAgentRunConsumer) ||
 		slices.Contains(task.ConnectionConsumers, spec.ConnectionConsumerChat) {
-		workers, err := h.listHealthyWorkers(ctx)
-		current := &coordinatorv1.Task{WorkerSelector: task.WorkerSelector, TargetWorkerId: task.TargetWorkerID, Namespace: convert.NamespaceScopeToProto(task.Namespace)}
-		needs := func() taskNeeds { return taskNeeds{connectionConsumers: task.ConnectionConsumers} }
-		if err == nil {
-			switch shortfall := workerShortfall(workers, current, needs); {
+		if records, err := workers(); err == nil {
+			switch shortfall := pendingShortfall(records, task); {
 			case errors.Is(shortfall, errNoAgentRunWorkers):
 				return errNoAgentRunWorkers.Error()
 			case errors.Is(shortfall, errNoChatWorkers):
@@ -2429,6 +2462,15 @@ func (h *Handler) heldDispatchError(ctx context.Context, task *dispatch.Dispatch
 		}
 	}
 	return heldDispatchFailure(task, h.workerWaitTimeout)
+}
+
+// pendingShortfall tells why none of workers can take a pending task, or
+// returns nil when one can.
+func pendingShortfall(workers []dispatch.WorkerHeartbeatRecord, task *dispatch.DispatchTask) error {
+	current := &coordinatorv1.Task{WorkerSelector: task.WorkerSelector, TargetWorkerId: task.TargetWorkerID, Namespace: convert.NamespaceScopeToProto(task.Namespace)}
+	return workerShortfall(workers, current, func() taskNeeds {
+		return taskNeeds{connectionConsumers: task.ConnectionConsumers}
+	})
 }
 
 // heldDispatchFailure is the run error for a held dispatch no worker took.
@@ -2494,6 +2536,7 @@ func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersReq
 				Environment:     hb.environment,
 
 				DefaultNamespaceOnly: h.servesNamespaces() && !hb.namespaces,
+				SharesScreen:         hb.sharesScreen,
 			}
 			if !h.addCertificate(workerInfo, hb.certificateID, hb.inviteID) {
 				continue
@@ -2531,6 +2574,7 @@ func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersReq
 			Environment:     convert.HostEnvironmentToProto(hb.Environment),
 
 			DefaultNamespaceOnly: h.servesNamespaces() && !hb.Namespaces,
+			SharesScreen:         hb.SharesScreen,
 		}
 		if !h.addCertificate(workerInfo, hb.CertificateID, hb.InviteID) {
 			continue
@@ -2619,6 +2663,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 		connection:          connection,
 		environment:         req.Environment,
 		namespaces:          req.Namespaces,
+		sharesScreen:        req.SharesScreen,
 
 		host: req.Host,
 	}
@@ -2660,6 +2705,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 			CertificateID:       info.certificateID,
 			InviteID:            info.inviteID,
 			Namespaces:          req.Namespaces,
+			SharesScreen:        req.SharesScreen,
 		}); err != nil {
 			if pass != nil {
 				// The pass this heartbeat reserved did not happen, so the
@@ -2687,6 +2733,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 	return &coordinatorv1.HeartbeatResponse{
 		CancelledRuns: cancelledRuns,
 		Namespaces:    h.servesNamespaces(),
+		ScreenWatch:   h.screenWatch(req),
 	}, nil
 }
 
@@ -3209,7 +3256,7 @@ func (h *Handler) listHealthyWorkers(ctx context.Context) ([]dispatch.WorkerHear
 		}
 		// A worker in removal takes no new task, so it cannot take a
 		// dispatch either.
-		if _, removed := h.removals.get(record.CertificateID); record.CertificateID != "" && removed {
+		if removal, ok := h.removals.get(record.CertificateID); ok && !removal.State.TakesTasks() {
 			continue
 		}
 		healthy = append(healthy, withLegacyConsumers(record))
@@ -4563,8 +4610,9 @@ func (h *Handler) detectAndCleanupZombies(ctx context.Context) {
 	// restarts or owner coordinator loss.
 	h.detectStaleLeases(ctx)
 
-	// Pass 3: pending dispatches bound to a worker that is gone become
-	// expired holds, which the next step fails.
+	// Pass 3: pending dispatches bound to a worker that is gone, and those
+	// that resume a sub DAG-run with no worker left for it, become expired
+	// holds, which the next step ends.
 	h.expireGoneWorkerDispatches(ctx, time.Now().UTC())
 
 	// Pass 4: held dispatches whose wait for a matching worker has passed.

@@ -153,7 +153,7 @@ func (s *Store) List(_ context.Context, dagName string) ([]*backfill.Record, err
 
 // Open reads the records that have an open marker and have not ended.
 func (s *Store) Open(_ context.Context) ([]*backfill.Record, error) {
-	matches, err := filepath.Glob(filepath.Join(s.dir, "*"+openSuffix))
+	matches, err := fileutil.GlobIn(s.dir, "*"+openSuffix)
 	if err != nil {
 		return nil, fmt.Errorf("backfill store: list open backfills: %w", err)
 	}

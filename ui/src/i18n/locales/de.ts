@@ -3,6 +3,7 @@
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { workerScreenMessages } from '@/features/workers/screens/messages';
 import { identityMessages } from '@/features/identities/messages';
 import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
@@ -583,6 +584,7 @@ export const baseGerman = {
   'DAGRun is queued for execution': 'Lauf wartet auf Ausführung',
   'Execution was aborted': 'Ausführung wurde abgebrochen',
   'Waiting for manual action': 'Wartet auf manuelle Aktion',
+  'Waiting for a worker': 'Wartet auf einen Worker',
   'Execution was rejected': 'Ausführung wurde abgelehnt',
   Workflow: 'Ablauf',
   DAGs: 'DAGs',
@@ -1974,6 +1976,15 @@ export const baseGerman = {
   'Retry loading more': 'Mehr laden erneut versuchen',
   'Retry queue': 'Warteschlange erneut versuchen',
   'Retry request accepted': 'Wiederholungsanfrage angenommen',
+  'Blocked steps can start once their dependencies are satisfied.':
+    'Blockierte Schritte können starten, sobald ihre Abhängigkeiten erfüllt sind.',
+  'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.':
+    'Während des Laufs kann nur der fehlgeschlagene Schritt wiederholt werden. Vorbedingungen gelten weiterhin. Externe Auswirkungen werden nicht rückgängig gemacht.',
+  'Retry not confirmed. Check the run before trying again.':
+    'Wiederholung nicht bestätigt. Prüfen Sie den Lauf, bevor Sie es erneut versuchen.',
+  'This retry is no longer available. Close this dialog and check the run.':
+    'Diese Wiederholung ist nicht mehr verfügbar. Schließen Sie diesen Dialog und prüfen Sie den Lauf.',
+  'Step retry accepted': 'Wiederholung des Schritts angenommen',
   'Retry scope': 'Umfang der Wiederholung',
   'Retry selected': 'Gewählte wiederholen',
   'Retry step': 'Schritt wiederholen',
@@ -3319,6 +3330,10 @@ export const baseGerman = {
   'Answer the question': 'Frage beantworten',
   'Or ask for a change': 'Oder eine Änderung anfordern',
   'Working on the reply': 'Antwort wird erstellt',
+  'Message saved. Waits for a worker':
+    'Nachricht gespeichert. Wartet auf einen Worker',
+  'Message saved. Waits for a worker with {selector}':
+    'Nachricht gespeichert. Wartet auf einen Worker mit {selector}',
   'Step prompt': 'Prompt des Schritts',
   'System prompt': 'System-Prompt',
   'Tool result': 'Tool-Ergebnis',
@@ -3728,6 +3743,7 @@ export const german = {
   ...workspaceMessages.de,
   ...backfillMessages.de,
   ...addWorkerMessages.de,
+  ...workerScreenMessages.de,
   ...mcpClientMessages.de,
   ...nodeTestMessages.de,
   ...workerNodeMessages.de,

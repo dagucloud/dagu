@@ -24,7 +24,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/pathresume"
-	"github.com/dagucloud/dagu/v2/internal/queue"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 )
@@ -387,8 +386,11 @@ func (a *API) markAgentSessionUnavailable(ctx context.Context, ref ir.DAGRunRef,
 }
 
 func isAgentOwnerDispatchUnavailable(err error) bool {
+	if _, waits := errors.AsType[*pathresume.WorkerWait](err); waits {
+		return true
+	}
 	code := grpcstatus.Code(err)
-	return code == codes.FailedPrecondition || code == codes.Unavailable || errors.Is(err, queue.ErrNoWorker)
+	return code == codes.FailedPrecondition || code == codes.Unavailable
 }
 
 func (a *API) respondAgentInteraction(ctx context.Context, root ir.DAGRunRef, subDAGRunID, stepName, interactionID string, body *api.AgentInteractionResponseRequest) (api.AgentInteractionResponse, error) {
@@ -466,6 +468,12 @@ func (a *API) restartAgentSession(ctx context.Context, root ir.DAGRunRef, subDAG
 	if err != nil {
 		return api.AgentSessionRestartResponse{}, err
 	}
+	var watch *dagrun.WatchedResume
+	if status.Status == ir.Waiting {
+		// The scheduler resumes only a run that waits.
+		ctx, watch = a.watchManualResume(ctx, mutationRef, status, stepName, false)
+		defer watch.Done(ctx)
+	}
 	updated, swapped, err := a.compareAndSwapManualStatus(ctx, mutationRef, status, func(latest *ir.DAGRunStatus) error {
 		node, err := agentSessionNode(latest, stepName)
 		if err != nil {
@@ -493,7 +501,9 @@ func (a *API) restartAgentSession(ctx context.Context, root ir.DAGRunRef, subDAG
 		err = a.resumeAgentSubDAGRun(ctx, root, mutationRef, applied, stepName)
 	}
 	if err != nil {
-		_ = a.rollbackPushBack(ctx, mutationRef, applied, original)
+		if rollbackErr := a.rollbackPushBack(ctx, mutationRef, applied, original); rollbackErr != nil {
+			watch.Keep()
+		}
 		if isAgentOwnerDispatchUnavailable(err) {
 			return api.AgentSessionRestartResponse{}, &agentSessionActionError{conflict: true, message: fmt.Sprintf("No eligible worker is available to start a clean %s session", agentProviderLabel(node.AgentSession.Provider))}
 		}
@@ -523,6 +533,8 @@ func (a *API) resumeAgentSubDAGRun(ctx context.Context, rootRef, mutationRef ir.
 			return fmt.Errorf("read root DAG-run status: %w", err)
 		}
 		if root.Status.IsTerminal() {
+			// The scheduler resumes no sub-run of such a root, so this one
+			// is not left to it when no worker is up.
 			return a.resumeSubDAGRunAlone(ctx, rootRef, status.DAGRunID)
 		}
 	}

@@ -65,8 +65,9 @@ func TestSessionReportsWrites(t *testing.T) {
 	assert.Empty(t, result.Writes, "a write is reported once")
 }
 
-// A person holding the browser is told to the gate, which then sends what
-// they do; a session without a gate has nothing to tell.
+// A person holding a page is told to the gate with the page target, which
+// then sends what that page does; a session without a gate has nothing to
+// tell.
 func TestSessionGateTellsWhoHoldsTheBrowser(t *testing.T) {
 	t.Parallel()
 
@@ -83,7 +84,7 @@ func TestSessionGateTellsWhoHoldsTheBrowser(t *testing.T) {
 	ts.engine.handle.WriteGate = &writegate.Handle{URL: gate.URL + "/token", PID: runningGate().PID}
 	opened := ts.open(SessionOptions{URL: "https://books.example.com/", Headless: true, WriteGate: writegate.ModeRehearse})
 
-	result, err := ts.sessions.Gate(ts.context(), GateRequest{ID: opened.ID, Person: true})
+	result, err := ts.sessions.Gate(ts.context(), GateRequest{ID: opened.ID, Person: "PAGE1"})
 	require.NoError(t, err)
 	assert.True(t, result.Person)
 	assert.Equal(t, writegate.ModeRehearse, result.WriteGate)
@@ -91,12 +92,12 @@ func TestSessionGateTellsWhoHoldsTheBrowser(t *testing.T) {
 	_, err = ts.sessions.Gate(ts.context(), GateRequest{ID: opened.ID})
 	require.NoError(t, err)
 	mu.Lock()
-	assert.Equal(t, []string{"POST /token/person?on=true", "POST /token/person?on=false"}, told)
+	assert.Equal(t, []string{"POST /token/person?target=PAGE1", "POST /token/person?target="}, told)
 	mu.Unlock()
 
 	ungated := newTestSessions(t, pageModel(nil))
 	plain := ungated.open(SessionOptions{URL: "https://books.example.com/", Headless: true})
-	_, err = ungated.sessions.Gate(ungated.context(), GateRequest{ID: plain.ID, Person: true})
+	_, err = ungated.sessions.Gate(ungated.context(), GateRequest{ID: plain.ID, Person: "PAGE1"})
 	assert.Equal(t, CodeInvalidInput, sessionCode(err))
 }
 

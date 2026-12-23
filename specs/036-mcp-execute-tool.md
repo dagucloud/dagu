@@ -64,7 +64,10 @@ Tool input is a JSON object. Fields outside this table fail with
 | `inputs` | object | Optional for `approve` and `push_back`. | Values for the waiting step. |
 | `reason` | string | Optional for `reject`. | Reason recorded with the rejection. |
 | `message` | string | Required for `send_message`; otherwise forbidden. | The message to a waiting chat step, or the answer to its question. |
-| `attemptId` | string | Optional for `approve`, `reject`, `push_back`, `send_message`, and `end_chat`. | Attempt the action is based on. |
+| `attemptId` | string | Optional for `retry`, `approve`, `reject`, `push_back`, `send_message`, and `end_chat`. | Attempt the action is based on. For `retry`, the running root attempt, which makes it a [retry in a running attempt](#retries-in-a-running-attempt). |
+| `failureId` | string | Required for `retry` with `attemptId`; otherwise forbidden. | The failure to retry: the `failureId` of the step in the Spec 021 run detail. |
+| `parentStep` | string | Required for `retry` with `attemptId` and `subDAGRunId`; otherwise forbidden. | Running parallel step of the root run that called the child run. |
+| `bypassPreconditions` | boolean | Optional for `retry` with `attemptId` and `subDAGRunId`; otherwise forbidden. | Skip the preconditions of the retried step. |
 | `backfillId` | string | Required for `backfill_resume` and `backfill_cancel`. | Backfill identifier. |
 | `from`, `to`, `by`, `slots`, `rerun` | string, string, string, array of strings, string | Optional for `backfill`. | The slots to backfill, as for `dagu backfill start` ([Spec 086](086-backfill.md)). |
 | `maxConcurrency`, `onFailure` | integer, string | Optional for `backfill` and `backfill_resume`. | Runs of the backfill at once, and `stop` or `continue` after a slot fails. |
@@ -89,10 +92,10 @@ Rules:
   valid only for `start` and `enqueue`; `labels` is valid only for `start`,
   `enqueue`, and `add_worker`; `scheduleTime` is valid only with
   `targetType=dag`; `queue` is valid only for `enqueue`; `includeDownstream` is
-  valid only for `retry`; `stepName` and `subDAGRunId` are valid only for
-  `retry`, `approve`, `reject`, `push_back`, `send_message`, and `end_chat`;
-  `attemptId` is valid only for `approve`, `reject`, `push_back`,
-  `send_message`, and `end_chat`; `message` is valid only for `send_message`;
+  valid only for `retry`, and so are `failureId`, `parentStep`, and
+  `bypassPreconditions`; `stepName`, `subDAGRunId`, and `attemptId` are valid
+  only for `retry`, `approve`, `reject`, `push_back`, `send_message`, and
+  `end_chat`; `message` is valid only for `send_message`;
   `inputs` is valid only for `approve` and `push_back`; and `reason` is valid only for `reject`.
 - The backfill actions take only `action`, `name`, and their own fields above;
   `backfill` also takes `params` and `profile`. Any other field fails with
@@ -156,6 +159,39 @@ Rules:
 - A step retry without `includeDownstream` leaves the later steps as they are.
   When any of them is `aborted`, the run does not succeed, as
   [Spec 013](013-step-run.md) §Failed Steps And Run Status states.
+
+### Retries in a running attempt
+
+`retry` with `attemptId` retries one failure while the root run is still
+running. The root run keeps its attempt.
+
+- The root run must run on the server's host. `attemptId` is its current
+  attempt.
+- Without `subDAGRunId`, the target is a failed command of the root run that
+  the Spec 021 run detail reports with a `failureId`. The command must have run
+  on the host of the run and exited with an error that the run does not
+  continue on, while another step runs or is about to run. A step with nodes, a
+  container, an approval gate, or a repeat policy does not qualify, and neither
+  does a step whose dependents already ran or were skipped. The step runs again in
+  the same attempt. A step that its failure blocked can start once its
+  dependencies are satisfied.
+- With `subDAGRunId`, the target is a failed step of a child run that ended
+  `failed` or `partially_succeeded` and that the running parallel step
+  `parentStep` of the root run, which has no repeat policy, called directly. The run detail of the child
+  reports the step's `failureId`. Only that child run gets a new attempt,
+  within the concurrency limit of the parallel step. An agent step, a human
+  task, and a step with nodes cannot be retried this way. `includeDownstream` and
+  `bypassPreconditions` apply to the child run.
+- Without `subDAGRunId`, `includeDownstream=true` and `bypassPreconditions`
+  fail with `invalid_tool_input`.
+- Each failure can be retried once. A retry that fails is a new failure.
+- A request that names another attempt or failure, a failure already retried,
+  or a run or parallel step that is no longer running fails with `conflict`
+  and retries nothing. It never becomes a retry of the finished run.
+- `dryRun=true` fails with `invalid_tool_input`.
+- Success means that the run accepted the retry, not that the step ran or
+  succeeded. When the call cannot tell whether the run accepted it, it fails
+  with `resource_unavailable`; read the run before trying again.
 
 ### Backfill actions
 
@@ -316,6 +352,7 @@ Structured output rules:
   forward), `pendingSteps` (still unstarted and eligible when dependencies
   allow), and `reusedSubDAGRunIds` (siblings reused at this level's targeted
   parallel invocation).
+- A retry in a running attempt also returns `accepted: true` and `attemptId`.
 - `start` and `enqueue` output has `warnings`, an array of strings, when the
   request drew any, such as a `scheduleTime` that is not a fire time.
 - Step decision and chat step output also has `stepName`, and `subDAGRunId`
@@ -323,10 +360,20 @@ Structured output rules:
 - Without `wait`, that output has the `status` and `statusLabel` of the run
   that `name` and `dagRunId` identify, observed after the action when that run
   could be read.
+- When that run [waits for a worker](114-agent-conversations.md#chat-steps-on-workers),
+  the output has `workerWait`, its `WorkerReady` condition with `reason`,
+  `message`, `checkedAt`, and the labels of the worker as `workerSelector`, and
+  the text of the result names them. With `wait`, the call goes on waiting for
+  the run. Such a run is at a waiting checkpoint only when a step of it waits
+  for a person. A step that calls a sub-DAG run does not count for that, as it
+  may wait for the worker too.
+- When only the sub-DAG run that `subDAGRunId` identifies waits for a worker,
+  as one that a repeating step calls does, `workerWait` and the text tell its
+  wait. The call still follows the run, and ends at its waiting checkpoint.
 - For `send_message` and `end_chat` with `subDAGRunId`, `subRunUri` is the
-  canonical URI of the sub-DAG run, `status` and `statusLabel` are those of
-  that run, and the guidance in `subscribe` and after a wait that did not
-  reach its result names `subRunUri`.
+  canonical URI of the sub-DAG run, `status`, `statusLabel`, and `workerWait`
+  are those of that run, and the guidance in `subscribe` and after a wait that
+  did not reach its result names `subRunUri`.
 - With `wait`, output has `completed` boolean plus the last observed `status`
   and `statusLabel` when at least one poll succeeded.
 - With `wait`, a completed run's output has `run` holding the Spec 021 run
@@ -437,6 +484,19 @@ Preview a step retry in one nested child run, including its downstream steps:
 ```
 
 Omit `dryRun` to submit the same targeted retry.
+
+Retry a failed command while other steps of the run are still running:
+
+```json
+{
+  "action": "retry",
+  "name": "nightly-report",
+  "dagRunId": "20260701T010000Z",
+  "stepName": "load",
+  "attemptId": "att-1",
+  "failureId": "0b6f4c1e-6f0e-4b43-9c39-7f3f1c0c2a55"
+}
+```
 
 Stop a run:
 

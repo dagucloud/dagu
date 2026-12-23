@@ -138,7 +138,7 @@ func New(dispatcher dispatch.Dispatcher, defaultMode config.ExecutionMode, opts 
 
 // ShouldRun reports whether req should use the distributed child workflow path.
 func (r *Runner) ShouldRun(_ context.Context, req executor.SubWorkflowRequest) bool {
-	if r == nil || r.dispatcher == nil || req.DAG == nil {
+	if r == nil || r.dispatcher == nil || req.DAG == nil || req.RetryPath.LocalOnly {
 		return false
 	}
 	if req.RunID == "" || req.RootDAGRun.Zero() {
@@ -470,7 +470,7 @@ func (r *Runner) taskOptions(
 		options = append(options, executor.WithBaseConfig(string(baseConfig), subWorkflowBaseWorkspace(req)))
 	}
 	if req.DAG.SourceFile != "" {
-		options = append(options, executor.WithSourceFile(req.DAG.SourceFile))
+		options = append(options, executor.WithSourceFile(req.DAG.SourceFile, req.DAG.IdentityFile))
 	}
 	if req.ExternalStepRetry {
 		options = append(options, executor.WithExternalStepRetry(true))

@@ -258,19 +258,24 @@ function StepPanelActions({
   const { ts } = useI18n();
   const handler = run.handlers.some((h) => h.node.step.name === step);
   const retry = !handler && gates.canRetry(step);
+  const retryReason =
+    handler || retry ? undefined : gates.retryDisabledReason?.(step);
   const setStatus = !handler && gates.canSetStatus(step);
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border px-2 py-1.5">
-      {retry && (
-        <Button
-          type="button"
-          variant="outline"
-          size="xs"
-          onClick={() => onStepCommand({ kind: 'retryStep', step })}
-        >
-          <RotateCcw aria-hidden="true" />
-          {ts('Retry step')}
-        </Button>
+      {(retry || retryReason) && (
+        <span className="inline-flex" title={retryReason && ts(retryReason)}>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            disabled={!retry}
+            onClick={() => onStepCommand({ kind: 'retryStep', step })}
+          >
+            <RotateCcw aria-hidden="true" />
+            {ts('Retry step')}
+          </Button>
+        </span>
       )}
       {setStatus && (
         <Button

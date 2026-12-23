@@ -62,6 +62,8 @@ const (
 	CoordinatorService_CallMCPTool_FullMethodName                 = "/coordinator.v1.CoordinatorService/CallMCPTool"
 	CoordinatorService_FetchConversation_FullMethodName           = "/coordinator.v1.CoordinatorService/FetchConversation"
 	CoordinatorService_KeepConversationTurn_FullMethodName        = "/coordinator.v1.CoordinatorService/KeepConversationTurn"
+	CoordinatorService_SendScreen_FullMethodName                  = "/coordinator.v1.CoordinatorService/SendScreen"
+	CoordinatorService_WatchScreens_FullMethodName                = "/coordinator.v1.CoordinatorService/WatchScreens"
 )
 
 // CoordinatorServiceClient is the client API for CoordinatorService service.
@@ -192,6 +194,12 @@ type CoordinatorServiceClient interface {
 	// root DAG-run of the caller's attempt, with the bytes that the turn
 	// wrote and its record, or releases the turn and keeps nothing.
 	KeepConversationTurn(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[KeepConversationTurnChunk, KeepConversationTurnResponse], error)
+	// SendScreen carries a worker's screen while someone watches it. The
+	// coordinator ends the call when the watchers leave or want another width.
+	SendScreen(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ScreenFrame, SendScreenResponse], error)
+	// WatchScreens streams the screens of workers that share theirs, for the
+	// server. A slow reader gets the latest of each screen, not every frame.
+	WatchScreens(ctx context.Context, in *WatchScreensRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ScreenFrame], error)
 }
 
 type coordinatorServiceClient struct {
@@ -644,6 +652,38 @@ func (c *coordinatorServiceClient) KeepConversationTurn(ctx context.Context, opt
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type CoordinatorService_KeepConversationTurnClient = grpc.ClientStreamingClient[KeepConversationTurnChunk, KeepConversationTurnResponse]
 
+func (c *coordinatorServiceClient) SendScreen(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ScreenFrame, SendScreenResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[8], CoordinatorService_SendScreen_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ScreenFrame, SendScreenResponse]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_SendScreenClient = grpc.ClientStreamingClient[ScreenFrame, SendScreenResponse]
+
+func (c *coordinatorServiceClient) WatchScreens(ctx context.Context, in *WatchScreensRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ScreenFrame], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[9], CoordinatorService_WatchScreens_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchScreensRequest, ScreenFrame]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_WatchScreensClient = grpc.ServerStreamingClient[ScreenFrame]
+
 // CoordinatorServiceServer is the server API for CoordinatorService service.
 // All implementations must embed UnimplementedCoordinatorServiceServer
 // for forward compatibility.
@@ -772,6 +812,12 @@ type CoordinatorServiceServer interface {
 	// root DAG-run of the caller's attempt, with the bytes that the turn
 	// wrote and its record, or releases the turn and keeps nothing.
 	KeepConversationTurn(grpc.ClientStreamingServer[KeepConversationTurnChunk, KeepConversationTurnResponse]) error
+	// SendScreen carries a worker's screen while someone watches it. The
+	// coordinator ends the call when the watchers leave or want another width.
+	SendScreen(grpc.ClientStreamingServer[ScreenFrame, SendScreenResponse]) error
+	// WatchScreens streams the screens of workers that share theirs, for the
+	// server. A slow reader gets the latest of each screen, not every frame.
+	WatchScreens(*WatchScreensRequest, grpc.ServerStreamingServer[ScreenFrame]) error
 	mustEmbedUnimplementedCoordinatorServiceServer()
 }
 
@@ -901,6 +947,12 @@ func (UnimplementedCoordinatorServiceServer) FetchConversation(*FetchConversatio
 }
 func (UnimplementedCoordinatorServiceServer) KeepConversationTurn(grpc.ClientStreamingServer[KeepConversationTurnChunk, KeepConversationTurnResponse]) error {
 	return status.Errorf(codes.Unimplemented, "method KeepConversationTurn not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) SendScreen(grpc.ClientStreamingServer[ScreenFrame, SendScreenResponse]) error {
+	return status.Errorf(codes.Unimplemented, "method SendScreen not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) WatchScreens(*WatchScreensRequest, grpc.ServerStreamingServer[ScreenFrame]) error {
+	return status.Errorf(codes.Unimplemented, "method WatchScreens not implemented")
 }
 func (UnimplementedCoordinatorServiceServer) mustEmbedUnimplementedCoordinatorServiceServer() {}
 func (UnimplementedCoordinatorServiceServer) testEmbeddedByValue()                            {}
@@ -1567,6 +1619,24 @@ func _CoordinatorService_KeepConversationTurn_Handler(srv interface{}, stream gr
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type CoordinatorService_KeepConversationTurnServer = grpc.ClientStreamingServer[KeepConversationTurnChunk, KeepConversationTurnResponse]
 
+func _CoordinatorService_SendScreen_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(CoordinatorServiceServer).SendScreen(&grpc.GenericServerStream[ScreenFrame, SendScreenResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_SendScreenServer = grpc.ClientStreamingServer[ScreenFrame, SendScreenResponse]
+
+func _CoordinatorService_WatchScreens_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchScreensRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(CoordinatorServiceServer).WatchScreens(m, &grpc.GenericServerStream[WatchScreensRequest, ScreenFrame]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_WatchScreensServer = grpc.ServerStreamingServer[ScreenFrame]
+
 // CoordinatorService_ServiceDesc is the grpc.ServiceDesc for CoordinatorService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1744,6 +1814,16 @@ var CoordinatorService_ServiceDesc = grpc.ServiceDesc{
 			StreamName:    "KeepConversationTurn",
 			Handler:       _CoordinatorService_KeepConversationTurn_Handler,
 			ClientStreams: true,
+		},
+		{
+			StreamName:    "SendScreen",
+			Handler:       _CoordinatorService_SendScreen_Handler,
+			ClientStreams: true,
+		},
+		{
+			StreamName:    "WatchScreens",
+			Handler:       _CoordinatorService_WatchScreens_Handler,
+			ServerStreams: true,
 		},
 	},
 	Metadata: "proto/coordinator/v1/coordinator.proto",

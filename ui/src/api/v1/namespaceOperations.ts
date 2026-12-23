@@ -70,6 +70,7 @@ const operations = [
   'GET /dag-runs/{name}/{dagRunId}/artifacts',
   'GET /dag-runs/{name}/{dagRunId}/artifacts/download',
   'GET /dag-runs/{name}/{dagRunId}/artifacts/preview',
+  'POST /dag-runs/{name}/{dagRunId}/attempts/{attemptId}/retry',
   'GET /dag-runs/{name}/{dagRunId}/dequeue',
   'POST /dag-runs/{name}/{dagRunId}/edit-retry',
   'POST /dag-runs/{name}/{dagRunId}/edit-retry/preview',

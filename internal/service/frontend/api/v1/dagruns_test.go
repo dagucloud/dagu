@@ -2649,6 +2649,39 @@ steps:
 	require.Equal(t, "alice", status.TriggerActor)
 }
 
+func TestAttemptRetryAfterCompletion(t *testing.T) {
+	server := test.SetupServer(t)
+	dag := server.DAG(t, `
+name: retry_attempt
+steps:
+  - name: main
+    run: echo hi
+`)
+	for _, run := range []string{"finished", "no-socket", "disabled", "wrong-attempt"} {
+		state := ir.Running
+		if run == "finished" {
+			state = ir.Failed
+		}
+		ref := seedLatestDAGRunStatus(t, server, dag.DAG, run, state, seedDAGRunStatusOptions{retryDisabled: run == "disabled"})
+		attempt, err := server.DAGRunRepository.FindAttempt(server.Context, ref)
+		require.NoError(t, err)
+		id := attempt.ID()
+		if run == "wrong-attempt" {
+			id = "stale"
+		}
+		server.Client().Post("/api/v1/dag-runs/retry_attempt/"+run+"/attempts/"+id+"/retry", api.RetryAttemptJSONRequestBody{
+			StepName: "main", FailureId: "stale",
+		}).ExpectStatus(http.StatusConflict).Send(t)
+		after, err := server.DAGRunRepository.FindAttempt(server.Context, ref)
+		require.NoError(t, err)
+		require.Equal(t, attempt.ID(), after.ID())
+	}
+	server.Config.Server.Permissions[config.PermissionRunDAGs] = false
+	server.Client().Post("/api/v1/dag-runs/retry_attempt/no-socket/attempts/attempt/retry", api.RetryAttemptJSONRequestBody{
+		StepName: "main", FailureId: "stale",
+	}).ExpectStatus(http.StatusForbidden).Send(t)
+}
+
 func TestRetryDAGRunRefusesRetryDisabledRun(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t)

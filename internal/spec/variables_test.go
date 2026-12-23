@@ -48,6 +48,11 @@ func TestParseKeyValue(t *testing.T) {
 			expected: []pair{{key: "RATIO", val: "3.14"}},
 		},
 		{
+			name:     "FloatValueInDecimalForm",
+			input:    map[string]any{"RATE": 0.00001},
+			expected: []pair{{key: "RATE", val: "0.00001"}},
+		},
+		{
 			name:  "MultipleValues",
 			input: map[string]any{"A": "1", "B": "2"},
 			expected: []pair{

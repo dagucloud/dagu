@@ -3,6 +3,7 @@
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { workerScreenMessages } from '@/features/workers/screens/messages';
 import { identityMessages } from '@/features/identities/messages';
 import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
@@ -568,6 +569,7 @@ export const baseEnglish = {
   'DAGRun is queued for execution': 'DAGRun is queued for execution',
   'Execution was aborted': 'Execution was aborted',
   'Waiting for manual action': 'Waiting for manual action',
+  'Waiting for a worker': 'Waiting for a worker',
   'Execution was rejected': 'Execution was rejected',
   Workflow: 'Workflow',
   DAGs: 'DAGs',
@@ -1945,6 +1947,15 @@ export const baseEnglish = {
   'Retry loading more': 'Retry loading more',
   'Retry queue': 'Retry queue',
   'Retry request accepted': 'Retry request accepted',
+  'Blocked steps can start once their dependencies are satisfied.':
+    'Blocked steps can start once their dependencies are satisfied.',
+  'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.':
+    'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.',
+  'Retry not confirmed. Check the run before trying again.':
+    'Retry not confirmed. Check the run before trying again.',
+  'This retry is no longer available. Close this dialog and check the run.':
+    'This retry is no longer available. Close this dialog and check the run.',
+  'Step retry accepted': 'Step retry accepted',
   'Retry scope': 'Retry scope',
   'Retry selected': 'Retry selected',
   'Retry step': 'Retry step',
@@ -3276,6 +3287,9 @@ export const baseEnglish = {
   'Answer the question': 'Answer the question',
   'Or ask for a change': 'Or ask for a change',
   'Working on the reply': 'Working on the reply',
+  'Message saved. Waits for a worker': 'Message saved. Waits for a worker',
+  'Message saved. Waits for a worker with {selector}':
+    'Message saved. Waits for a worker with {selector}',
   'Step prompt': 'Step prompt',
   'System prompt': 'System prompt',
   'Tool result': 'Tool result',
@@ -3678,6 +3692,7 @@ export const english = {
   ...workspaceMessages.en,
   ...backfillMessages.en,
   ...addWorkerMessages.en,
+  ...workerScreenMessages.en,
   ...mcpClientMessages.en,
   ...nodeTestMessages.en,
   ...workerNodeMessages.en,

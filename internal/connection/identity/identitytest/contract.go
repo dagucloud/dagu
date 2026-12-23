@@ -16,11 +16,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 )
 
-// concurrentStores is how many handles race to create a key set or a pin.
+// concurrentStores is how many handles race to change a key set.
 const concurrentStores = 4
 
 // RunKeyStoreContract checks what every identity.KeyStore promises. newServer
-// returns, for a server without keys and pin, a function that opens another
+// returns, for a server without keys, a function that opens another
 // handle to its store, as another process of the server does.
 func RunKeyStoreContract(t *testing.T, newServer func(t *testing.T) (open func() identity.KeyStore)) {
 	t.Helper()
@@ -57,6 +57,15 @@ func RunKeyStoreContract(t *testing.T, newServer func(t *testing.T) (open func()
 		stored, err := open().Keys(ctx)
 		require.NoError(t, err)
 		assertSameKeys(t, updated, stored)
+
+		replaced, err := open().UpdateKeys(ctx, func(set identity.KeySet) (identity.KeySet, error) {
+			return set.ReplaceCurrent(now.Add(time.Hour))
+		})
+		require.NoError(t, err)
+		require.Len(t, replaced, 3)
+		stored, err = open().Keys(ctx)
+		require.NoError(t, err)
+		assertSameKeys(t, replaced, stored)
 	})
 
 	t.Run("UpdateRefused", func(t *testing.T) {
@@ -117,35 +126,6 @@ func RunKeyStoreContract(t *testing.T, newServer func(t *testing.T) (open func()
 		for _, set := range sets {
 			assertSameKeys(t, stored, set)
 		}
-	})
-
-	t.Run("Issuer", func(t *testing.T) {
-		t.Parallel()
-		ctx, open := t.Context(), newServer(t)
-		issuer, err := open().Issuer(ctx)
-		require.NoError(t, err)
-		require.Empty(t, issuer)
-
-		candidates := make(chan string, concurrentStores)
-		for _, name := range []string{"a", "b", "c", "d"} {
-			candidates <- "https://" + name + ".example.com/oidc"
-		}
-		pins := race(func() string {
-			pinned, err := open().PinIssuer(ctx, <-candidates)
-			assert.NoError(t, err)
-			return pinned
-		})
-		issuer, err = open().Issuer(ctx)
-		require.NoError(t, err)
-		require.NotEmpty(t, issuer)
-		for _, pinned := range pins {
-			assert.Equal(t, issuer, pinned)
-		}
-
-		require.NoError(t, open().ReplaceIssuer(ctx, "https://other.example.com"))
-		issuer, err = open().PinIssuer(ctx, "https://late.example.com")
-		require.NoError(t, err)
-		assert.Equal(t, "https://other.example.com", issuer)
 	})
 }
 

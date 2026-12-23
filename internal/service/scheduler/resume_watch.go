@@ -51,10 +51,15 @@ type resumeWatcher struct {
 	processes  runProcesses
 	queueStore queuedomain.QueueStore
 	executor   *DAGExecutor
-	// workers tells which workers are up.
+	// workers tells the workers that are up. Nil starts every resume, which a
+	// coordinator then refuses for a missing worker.
 	workers *queuedomain.Workers
 	// closed reports that the scheduler admits no more runs.
 	closed func() bool
+	// changed hears of a watch that starts to wait for a worker.
+	changed chan struct{}
+	// seen holds the workers of the last read by checkWorkers.
+	seen []dispatch.WorkerHeartbeatRecord
 
 	mu sync.Mutex
 	// states holds what this process knows of the watches it settles, by ID.
@@ -70,8 +75,36 @@ type resumeWatchState struct {
 	// host lasts until the retry exits.
 	active   bool
 	failures int
-	// next is when a watch that failed to settle is due again.
+	// next is when a watch that is not settled yet is due again.
 	next time.Time
+	// parked is set while the resume waits for a worker that is not up.
+	parked *parkedResume
+}
+
+// parkedResume is a resume that waits for a worker. Until one is up, only the
+// workers and the statuses of the two runs are read, not the runs' history.
+type parkedResume struct {
+	watch dagrun.ResumeWatch
+	needs []queuedomain.WorkerNeed
+	// missing is the worker that the runs tell.
+	missing queuedomain.NoWorkerError
+	// root and sub are the attempts whose runs wait. sub is nil for a rejected
+	// sub-run, which has ended.
+	root, sub dagrun.Attempt
+	// rootTells is set when the root is part of the resume, and so tells the
+	// wait too.
+	rootTells bool
+}
+
+// waits reports whether the runs still wait and tell that they wait for a
+// worker. A run that was stopped, deleted, or resumed otherwise does not.
+func (p *parkedResume) waits(ctx context.Context) bool {
+	return (p.sub == nil || stillWaits(ctx, p.sub, true)) && stillWaits(ctx, p.root, p.rootTells)
+}
+
+func stillWaits(ctx context.Context, attempt dagrun.Attempt, tells bool) bool {
+	status, err := attempt.ReadStatus(ctx)
+	return err == nil && status != nil && status.Status == ir.Waiting && (!tells || status.WorkerWait() != nil)
 }
 
 func (s *Scheduler) startResumeWatcher(ctx context.Context) {
@@ -84,19 +117,30 @@ func (s *Scheduler) startResumeWatcher(ctx context.Context) {
 		queueStore: s.queueStore,
 		executor:   s.queueProcessor.dagExecutor,
 		closed:     s.admissionClosed,
+		changed:    make(chan struct{}, 1),
 	}
 	if store := s.queueProcessor.workerHeartbeatStore; store != nil {
 		w.workers = &queuedomain.Workers{
-			Heartbeats: store, StaleAfter: s.queueProcessor.workerStaleAfter,
+			Heartbeats: store, Certificates: s.workerCertificates,
 			OtherNamespace: s.queueProcessor.dispatchScope != (dispatch.NamespaceScope{}),
 		}
 	}
 	ticker := time.NewTicker(resumeWatchInterval)
 	defer ticker.Stop()
+	w.pass(ctx, time.Now())
 	for {
-		w.pass(ctx, time.Now())
+		// No signal tells that a worker registers, so a wait for one reads the
+		// heartbeats as often as a parked queue scan does.
+		var workersDue <-chan time.Time
+		if w.waitsForWorker() {
+			workersDue = time.After(queueProcessMinInterval)
+		}
 		select {
 		case <-ticker.C:
+			w.pass(ctx, time.Now())
+		case <-workersDue:
+			w.checkWorkers(ctx)
+		case <-w.changed:
 		case <-s.quit:
 			return
 		case <-ctx.Done():
@@ -127,10 +171,56 @@ func (w *resumeWatcher) pass(ctx context.Context, now time.Time) {
 		if state.active || now.Before(state.next) {
 			continue
 		}
-		state.active = true
-		w.settling.Go(func() { w.settleSafely(ctx, watch, state) })
+		if state.parked != nil && state.parked.waits(ctx) {
+			continue
+		}
+		w.start(ctx, watch, state)
 	}
 	w.states = states
+}
+
+// start settles watch in the background. The caller holds the lock.
+func (w *resumeWatcher) start(ctx context.Context, watch dagrun.ResumeWatch, state *resumeWatchState) {
+	state.active, state.parked = true, nil
+	w.settling.Go(func() { w.settleSafely(ctx, watch, state) })
+}
+
+// waitsForWorker reports whether a resume waits for a worker that is not up.
+func (w *resumeWatcher) waitsForWorker() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, state := range w.states {
+		if state.parked != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// checkWorkers reads the workers once, and starts to settle each watch whose
+// workers are up now, or that misses another worker than its runs tell.
+func (w *resumeWatcher) checkWorkers(ctx context.Context) {
+	if w.closed() {
+		return
+	}
+	records, err := w.workers.Heartbeats.List(ctx)
+	if err != nil {
+		logger.Error(ctx, "Failed to list worker heartbeats", tag.Error(err))
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	previous := w.seen
+	w.seen = records
+	for _, state := range w.states {
+		if state.parked == nil {
+			continue
+		}
+		err := w.workers.Missing(ctx, records, previous, state.parked.needs...)
+		if missing, ok := errors.AsType[*queuedomain.NoWorkerError](err); !ok || !missing.Same(state.parked.missing) {
+			w.start(ctx, state.parked.watch, state)
+		}
+	}
 }
 
 func (w *resumeWatcher) settleSafely(ctx context.Context, watch dagrun.ResumeWatch, state *resumeWatchState) {
@@ -144,6 +234,8 @@ func (w *resumeWatcher) settleSafely(ctx context.Context, watch dagrun.ResumeWat
 		return w.settle(ctx, watch)
 	}()
 
+	parked := w.park(ctx, watch, err)
+
 	w.mu.Lock()
 	state.active = false
 	switch {
@@ -153,9 +245,10 @@ func (w *resumeWatcher) settleSafely(ctx context.Context, watch dagrun.ResumeWat
 		// count as a failure.
 		state.next = time.Now().Add(missingExecutableDelay)
 		logger.Error(ctx, "A resumed DAG run waits because the Dagu executable does not exist; restart the scheduler", tag.Error(err))
-	case isWorkerMissing(err), errors.Is(err, queuedomain.ErrNoWorker):
+	case parked != nil || queuedomain.RefusedShortfall(err) != queuedomain.NoShortfall:
 		// Nor does a missing worker, which may be started on demand: the next
 		// pass looks again.
+		state.parked = parked
 		logger.Info(ctx, "A resumed DAG run waits for a worker", tag.Error(err))
 	default:
 		state.failures++
@@ -170,11 +263,47 @@ func (w *resumeWatcher) settleSafely(ctx context.Context, watch dagrun.ResumeWat
 	}
 	w.mu.Unlock()
 
+	if parked != nil {
+		select {
+		case w.changed <- struct{}{}:
+		default:
+		}
+	}
 	if !settled {
 		return
 	}
 	if err := w.repository.ResumeWatches().Remove(context.WithoutCancel(ctx), watch.ID); err != nil {
 		logger.Error(ctx, "Failed to remove a resume watch", tag.Error(err))
+	}
+}
+
+// park records on the runs of watch that they wait for a worker when err, the
+// error of their resume, tells so. It returns the resume to park, or nil when
+// err does not tell the worker to wait for: a coordinator that refuses a
+// resume although a worker is up is asked again.
+func (w *resumeWatcher) park(ctx context.Context, watch dagrun.ResumeWatch, err error) *parkedResume {
+	wait, ok := errors.AsType[*pathresume.WorkerWait](err)
+	if !ok {
+		return nil
+	}
+	if err := wait.Record(ctx, w.repository); err != nil {
+		logger.Warn(ctx, "Failed to record that a resumed DAG run waits for a worker", tag.Error(err))
+		return nil
+	}
+	if len(wait.Needs) == 0 {
+		return nil
+	}
+	root, rootStatus, rootErr := w.read(ctx, ir.DAGRunRef{}, watch.Root)
+	sub, subStatus, subErr := w.read(ctx, watch.Root, watch.DAGRun)
+	if rootErr != nil || subErr != nil || root == nil || sub == nil {
+		return nil
+	}
+	if subStatus.Status == ir.Rejected {
+		sub = nil
+	}
+	return &parkedResume{
+		watch: watch, needs: wait.Needs, missing: *wait.Missing,
+		root: root, sub: sub, rootTells: rootStatus.WorkerWait() != nil,
 	}
 }
 
@@ -307,34 +436,36 @@ func (w *resumeWatcher) settleSubRun(ctx context.Context, watch dagrun.ResumeWat
 	if err != nil {
 		return false, fmt.Errorf("read the DAG: %w", err)
 	}
-	admission, err := queuedomain.PrepareRetry(ctx, w.repository, dag, status, queuedomain.EnqueueRetryOptions{
-		Processes: w.processes, Resume: true, RootDAGRun: watch.Root,
+	launched := false
+	err = w.resumer().ResumeAlone(ctx, watch.Root, dag, status, func(ctx context.Context, admission *queuedomain.RetryAdmission) error {
+		launched = true
+		return w.launch(ctx, dag, admission.Status, admission, manualResume{root: watch.Root})
 	})
-	if err != nil || admission == nil {
-		return false, ignoreStale(err)
-	}
-	err = w.launch(ctx, dag, admission.Status, admission, manualResume{root: watch.Root})
-	return err == nil, err
+	return err == nil && launched, ignoreStale(err)
 }
 
-func (w *resumeWatcher) resumeAlongPath(ctx context.Context, watch dagrun.ResumeWatch, status *ir.DAGRunStatus, leaf dagrun.RetryLeaf) (bool, error) {
-	resumer := pathresume.Resumer{
+func (w *resumeWatcher) resumer() pathresume.Resumer {
+	return pathresume.Resumer{
 		Repository: w.repository,
 		Processes:  w.processes,
 		Settle: func(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) (*ir.DAGRunStatus, error) {
 			return queuedomain.Settle(ctx, w.processes, attempt, status, resumeSettleTimeout, resumeSettlePoll)
 		},
-		Workers: w.workers,
+		Workers:   w.workers,
+		AnyWorker: w.executor.goesToAnyWorker,
 	}
-	return resumer.Resume(ctx, watch.Root, status.DAGRunID, watch.Step, leaf, func(ctx context.Context, plan *pathresume.Plan) error {
+}
+
+func (w *resumeWatcher) resumeAlongPath(ctx context.Context, watch dagrun.ResumeWatch, status *ir.DAGRunStatus, leaf dagrun.RetryLeaf) (bool, error) {
+	return w.resumer().Resume(ctx, watch.Root, status.DAGRunID, watch.Step, leaf, func(ctx context.Context, plan *pathresume.Plan) error {
 		return w.launch(ctx, plan.RootDAG, plan.Status, plan, manualResume{path: plan.Path, owner: plan.Owner})
 	})
 }
 
 // launch continues the admitted checkpoint status. No queue item carries a
 // sub-run or a retry path, so it starts the retry itself: it returns once the
-// coordinator took the run or the retry on this host exited. It restores the
-// checkpoint, and fails, when no retry claimed it.
+// coordinator took the run or the retry on this host exited. It fails when no
+// retry claimed the checkpoint, which the resumer then restores.
 func (w *resumeWatcher) launch(
 	ctx context.Context,
 	dag *ir.DAG,
@@ -342,11 +473,10 @@ func (w *resumeWatcher) launch(
 	admission interface{ Rollback(context.Context) error },
 	resume manualResume,
 ) error {
-	distributed := w.executor.distributedRun(ctx, dag, status)
-	err := w.executor.executeResume(ctx, dag, status, resume)
-	if distributed && err == nil {
-		return nil
+	if w.executor.distributedRun(ctx, dag, status) {
+		return w.executor.executeResume(ctx, dag, status, resume)
 	}
+	err := w.executor.executeResume(ctx, dag, status, resume)
 	rollbackErr := admission.Rollback(context.WithoutCancel(ctx))
 	switch {
 	case errors.Is(rollbackErr, queuedomain.ErrRetryStaleLatest):

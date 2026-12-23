@@ -20,10 +20,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cloudconn"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
 const (
@@ -46,7 +47,7 @@ func (h namespacesHome) setUpIdentity(t *testing.T, args ...string) (stdout, std
 }
 
 // The setup names the issuer and the sub that the tokens of the DAG's runs
-// carry, wherever the DAG's file lies, and pins no issuer.
+// carry, wherever the DAG's file lies.
 func TestIdentitySetupMatchesToken(t *testing.T) {
 	t.Parallel()
 	for name, tt := range map[string]struct {
@@ -80,8 +81,6 @@ func TestIdentitySetupMatchesToken(t *testing.T) {
 			}
 			stdout, stderr, err := h.setUpIdentity(t, args...)
 			require.NoError(t, err)
-			assert.NoFileExists(t, filepath.Join(h.home, "data", "identity", "issuer"))
-			assert.Contains(t, stderr, "The issuer is not pinned yet")
 
 			ctx, err := NewContext(h.command(t, "start", tt.namespace), nil)
 			require.NoError(t, err)
@@ -91,7 +90,7 @@ func TestIdentitySetupMatchesToken(t *testing.T) {
 			token, err := ctx.namespaceStores.IdentitySigner().Source(run).Token(ctx, identity.TokenRequest{Provider: "aws", Step: "call"})
 			require.NoError(t, err)
 			require.True(t, strings.HasSuffix(token.Subject, tt.subject), token.Subject)
-			assert.Regexp(t, `Issuer: +`+token.Issuer+` \(`, stderr)
+			assert.Regexp(t, `Issuer: +`+token.Issuer+`\n`, stderr)
 			assert.Regexp(t, `Subject: +`+token.Subject+`\n`, stderr)
 			assert.Regexp(t, `Audience: +`+token.Audience+`\n`, stderr)
 			// Once in each form.
@@ -169,8 +168,7 @@ func TestIdentitySetupRefusals(t *testing.T) {
 	}
 }
 
-// The server follows the link of a DAG's file and 'dagu start <path>' does not,
-// so the two give the DAG two subs, and no setup for one DAG holds for both.
+// Every run of a DAG behind a link has the sub of the link.
 func TestIdentitySetupLinkedFile(t *testing.T) {
 	t.Parallel()
 	h := newIdentityHome(t, false)
@@ -178,14 +176,9 @@ func TestIdentitySetupLinkedFile(t *testing.T) {
 	if err := os.Symlink(h.file(t, "releases/7/daily.yaml"), link); err != nil {
 		t.Skipf("no symbolic links here: %v", err)
 	}
-	stdout, _, err := h.setUpIdentity(t, awsSetup("--dag=daily")...)
-	require.ErrorContains(t, err, "is behind a symbolic link")
-	require.ErrorContains(t, err, "dag:daily for 'dagu start', and dag:releases/7/daily for a run that the server starts, if it finds the file")
-	assert.Empty(t, stdout)
-
-	_, stderr, err := h.setUpIdentity(t, awsSetup("--dag=daily", "--scope=namespace")...)
+	_, stderr, err := h.setUpIdentity(t, awsSetup("--dag=daily")...)
 	require.NoError(t, err)
-	assert.Regexp(t, `Subject: +server:[0-9a-f-]{36}:namespace:default\n`, stderr)
+	assert.Regexp(t, `Subject: .*:namespace:default:dag:daily\n`, stderr)
 }
 
 // A scheduled run names the DAG as its directory lists the file, however the
@@ -206,19 +199,25 @@ func TestIdentitySetupIgnoredCase(t *testing.T) {
 	_, stderr, err = h.setUpIdentity(t, awsSetup("--dag", shouted)...)
 	require.NoError(t, err)
 	assert.Regexp(t, `Subject: .*:dag:etl/daily\n`, stderr)
-	assert.Contains(t, stderr, "has the sub of inline:Daily")
+	// Only Windows compares paths without their case, so only there is the file
+	// of such a run one of the DAG directory.
+	typed := "inline:Daily"
+	if runtime.GOOS == "windows" {
+		typed = "dag:ETL/Daily"
+	}
+	assert.Contains(t, stderr, "has the sub of "+typed)
 
 	_, stderr, err = h.setUpIdentity(t, awsSetup("--dag=etl/daily")...)
 	require.NoError(t, err)
 	assert.NotContains(t, stderr, "started as")
 
-	// The sub of a run that follows a link out of the directory holds the name
-	// of the DAG.
+	// A link is listed as a file is, wherever it leads.
 	if err := os.Symlink(h.file(t, "../releases/7.yaml"), filepath.Join(h.dags, "linked.yaml")); err != nil {
 		t.Skipf("no symbolic links here: %v", err)
 	}
-	_, _, err = h.setUpIdentity(t, awsSetup("--dag=Linked")...)
-	require.ErrorContains(t, err, "it is dag:linked for 'dagu start', and inline:linked for a run that the server starts")
+	_, stderr, err = h.setUpIdentity(t, awsSetup("--dag=Linked")...)
+	require.NoError(t, err)
+	assert.Regexp(t, `Subject: .*:dag:linked\n`, stderr)
 }
 
 // A path that reaches the DAG directory by another name still names a DAG of
@@ -336,7 +335,7 @@ func TestIdentitySetupChoosesIdentity(t *testing.T) {
 			for _, part := range tt.warning {
 				assert.Contains(t, stderr, part)
 			}
-			// Another one is about the server ID, which is new.
+			// Another one is about the server's first key, which is new.
 			assert.Equal(t, min(len(tt.warning), 1)+1, strings.Count(stderr, "WARNING"), stderr)
 		})
 	}
@@ -391,21 +390,18 @@ func TestIdentitySetupNamesHost(t *testing.T) {
 	content, err := os.ReadFile(h.config)
 	require.NoError(t, err)
 	settings := "paths:\n  data_dir: " + strconv.Quote(data) + "\n" + strings.TrimPrefix(string(content), "paths:\n") +
-		"experimental_workload_identity: true\n"
-	google := []string{"gcp", "--pool-provider", testPoolProvider, "--dag=daily"}
+		identityConfig(test.CloudURL)
 
-	// The next command finds what a failed one created.
 	require.NoError(t, os.WriteFile(h.config, []byte(settings), 0o600))
 	_, stderr, err := h.setUpIdentity(t, awsSetup("--dag=daily")...)
-	require.ErrorIs(t, err, identity.ErrNoIssuer)
-	assert.Contains(t, stderr, "WARNING: This command just created the server ID")
-	require.NoError(t, os.RemoveAll(data))
-
-	require.NoError(t, os.WriteFile(h.config, []byte(settings+"identity: {issuer: '"+testIssuer+"'}\n"), 0o600))
-	stdout, stderr, err := h.setUpIdentity(t, awsSetup("--dag=daily")...)
-	require.NoError(t, err)
+	require.ErrorIs(t, err, identity.ErrNotConnected)
 	assert.Contains(t, stderr, "WARNING: This command just created the server ID in "+data)
 	assert.Contains(t, stderr, "as its user and with its DAGU_HOME")
+
+	test.ConnectToCloud(t, &config.Config{Paths: config.PathsConfig{DataDir: data}})
+	stdout, stderr, err := h.setUpIdentity(t, awsSetup("--dag=daily")...)
+	require.NoError(t, err)
+	assert.Contains(t, stderr, "WARNING: This command just created the server's first signing key")
 	assert.Regexp(t, `Data directory: +`+regexp.QuoteMeta(data)+`\n`, stderr)
 	id := regexp.MustCompile(`server:([0-9a-f-]{36})`).FindStringSubmatch(stderr)[1]
 	assert.Regexp(t, `Server ID: +`+id+`\n`, stderr)
@@ -413,10 +409,7 @@ func TestIdentitySetupNamesHost(t *testing.T) {
 	directory := filepath.ToSlash(h.home) + "/it_s __touch x_"
 	assert.Equal(t, 3, strings.Count(stdout, "# Dagu server ID: "+id+"\n# Data directory: "+directory+"\n#\n"), stdout)
 
-	_, stderr, err = h.setUpIdentity(t, google...)
-	require.NoError(t, err)
-	assert.Contains(t, stderr, "WARNING: This command just created the server's first signing key")
-	_, stderr, err = h.setUpIdentity(t, google...)
+	_, stderr, err = h.setUpIdentity(t, awsSetup("--dag=daily")...)
 	require.NoError(t, err)
 	assert.NotContains(t, stderr, "This command just created")
 }
@@ -544,19 +537,15 @@ func TestIdentitySetupWriteError(t *testing.T) {
 }
 
 // The setup of Google Cloud and Vault holds the server's public keys, and no
-// private one. That of the others creates no key.
+// private one. That of the others holds none.
 func TestIdentitySetupKeys(t *testing.T) {
 	t.Parallel()
 	h := newIdentityHome(t, false)
 	h.file(t, "daily.yaml")
-	keys := filepath.Join(h.home, "data", "identity", "keys.json")
-	_, _, err := h.setUpIdentity(t, awsSetup("--dag=daily")...)
+	aws, _, err := h.setUpIdentity(t, awsSetup("--dag=daily")...)
 	require.NoError(t, err)
-	assert.NoFileExists(t, keys)
-
 	google, stderr, err := h.setUpIdentity(t, "gcp", "--pool-provider", testPoolProvider, "--dag=daily", "--pool-exists")
 	require.NoError(t, err)
-	assert.FileExists(t, keys)
 	assert.NotContains(t, google, `resource "google_iam_workload_identity_pool" `)
 	assert.Contains(t, stderr, "pass --provider-exists")
 	vault, stderr, err := h.setUpIdentity(t, "vault", "--address=https://vault.example.com", "--role=etl", "--audience=vault", "--dag=daily")
@@ -570,34 +559,7 @@ func TestIdentitySetupKeys(t *testing.T) {
 	jwks := set.JWKS(time.Now())
 	require.Len(t, jwks.Keys, 1)
 	assert.Contains(t, google, jwks.Keys[0].Modulus)
+	assert.NotContains(t, aws, jwks.Keys[0].Modulus)
 	assert.Contains(t, vault, "BEGIN PUBLIC KEY")
 	assert.NotContains(t, google+vault, "PRIVATE")
-}
-
-// A provider that reads the keys at Dagu Cloud needs them there first. The
-// setup for another holds them itself. Without a license, what the command
-// tried is left for the server.
-func TestIdentitySetupSendsKeys(t *testing.T) {
-	t.Parallel()
-	for name, tt := range map[string]struct {
-		args []string
-		err  string
-	}{
-		"AWS": {awsSetup(), cloudconn.ErrNotConnected.Error()},
-		"GCP": {[]string{"gcp", "--pool-provider", testPoolProvider}, ""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			h, stores, issuer := newCloudIdentityHome(t)
-			h.file(t, "daily.yaml")
-			stdout, stderr, err := h.setUpIdentity(t, append(tt.args, "--dag=daily")...)
-			require.NoError(t, err)
-			assert.NotEmpty(t, stdout)
-			assert.Contains(t, stderr, issuer+" (published by Dagu Cloud, pinned)")
-			assert.Contains(t, stderr, "This command just created the server's first signing key")
-			uploader, err := stores.IdentityUploader(t.Context(), nil)
-			require.NoError(t, err)
-			assert.Equal(t, tt.err, uploader.Status(t.Context()).Error)
-		})
-	}
 }

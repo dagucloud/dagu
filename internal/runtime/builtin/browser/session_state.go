@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/yamlutil"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
@@ -167,7 +168,7 @@ func (v *SessionVariable) UnmarshalJSON(data []byte) error {
 //	 "variables": {"password": {"env": "PORTAL_PASSWORD"}}}
 func ParseSessionInput(data []byte) (json.RawMessage, map[string]SessionVariable, error) {
 	var input map[string]any
-	if err := yaml.Unmarshal(data, &input); err != nil {
+	if err := yaml.Unmarshal(yamlutil.TrimByteOrderMark(data), &input); err != nil {
 		return nil, nil, &SessionError{Code: CodeInvalidInput, Message: fmt.Sprintf("read the operation: %v", err)}
 	}
 	if len(input) == 0 {

@@ -60,8 +60,8 @@ type identityRun struct {
 func newIdentityRun(own, named ir.IdentityTarget) *identityRun {
 	return &identityRun{
 		minter: identity.NewMinter(&identitytest.KeyStore{}, identity.Server{
-			ID: "4b7c1f0e-8a52-4f9b-9d3e-2c6a1e5d7f80", PublicURL: "https://dagu.example.com",
-			Licensed: func(context.Context) (bool, error) { return false, nil },
+			ID: "4b7c1f0e-8a52-4f9b-9d3e-2c6a1e5d7f80", CloudURL: "https://console.example.com",
+			Licensed: func(context.Context) (bool, error) { return true, nil },
 		}),
 		own: own, named: named,
 	}

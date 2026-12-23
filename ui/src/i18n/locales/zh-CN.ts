@@ -3,6 +3,7 @@
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { workerScreenMessages } from '@/features/workers/screens/messages';
 import { identityMessages } from '@/features/identities/messages';
 import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
@@ -561,6 +562,7 @@ export const baseChinese = {
   'DAGRun is queued for execution': 'DAG 运行已加入执行队列',
   'Execution was aborted': '执行已中止',
   'Waiting for manual action': '等待手动操作',
+  'Waiting for a worker': '正在等待 Worker',
   'Execution was rejected': '执行已被拒绝',
   Workflow: '工作流',
   DAGs: 'DAG 列表',
@@ -1897,6 +1899,15 @@ export const baseChinese = {
   'Retry loading more': '重试加载更多',
   'Retry queue': '重试队列',
   'Retry request accepted': '已接受重试请求',
+  'Blocked steps can start once their dependencies are satisfied.':
+    '依赖满足后，被阻断的步骤可以继续执行。',
+  'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.':
+    '运行中仅可重试失败的步骤，仍需检查前置条件。已产生的外部影响不会回滚。',
+  'Retry not confirmed. Check the run before trying again.':
+    '重试未确认。请先检查运行，再重试。',
+  'This retry is no longer available. Close this dialog and check the run.':
+    '此重试已不可用。请关闭此对话框并检查运行。',
+  'Step retry accepted': '已接受步骤重试',
   'Retry scope': '重试范围',
   'Retry selected': '重试所选',
   'Retry step': '重试步骤',
@@ -3188,6 +3199,9 @@ export const baseChinese = {
   'Answer the question': '回答问题',
   'Or ask for a change': '或要求修改',
   'Working on the reply': '正在生成回复',
+  'Message saved. Waits for a worker': '消息已保存。正在等待 Worker',
+  'Message saved. Waits for a worker with {selector}':
+    '消息已保存。正在等待带有 {selector} 的 Worker',
   'Step prompt': '步骤提示词',
   'System prompt': '系统提示词',
   'Tool result': '工具结果',
@@ -3573,6 +3587,7 @@ export const chinese = {
   ...workspaceMessages['zh-CN'],
   ...backfillMessages['zh-CN'],
   ...addWorkerMessages['zh-CN'],
+  ...workerScreenMessages['zh-CN'],
   ...mcpClientMessages['zh-CN'],
   ...nodeTestMessages['zh-CN'],
   ...workerNodeMessages['zh-CN'],

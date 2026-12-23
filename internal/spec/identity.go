@@ -4,10 +4,12 @@
 package spec
 
 import (
+	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -481,4 +483,39 @@ func setIdentityWorkspace(ctx buildContext, dags []*ir.DAG) {
 	for _, dag := range dags {
 		dag.IdentityWorkspace = &name
 	}
+}
+
+// setIdentityFile gives each DAG of the file at filePath, which was just read,
+// the entry of the file in its DAG directory, unless that is filePath.
+func setIdentityFile(ctx buildContext, dags []*ir.DAG, filePath string) {
+	entryFile := ctx.opts.EntryFile
+	if !identityEnabled(ctx) || entryFile == filePath || !EntryLeadsTo(entryFile, filePath) {
+		return
+	}
+	for _, dag := range dags {
+		dag.IdentityFile = entryFile
+	}
+}
+
+// KeepIdentityFile gives dag, which was loaded again from the definition of
+// known, the IdentityFile of known. A text that was read again from the DAG's
+// file and is another one gets it only while the entry leads to the file.
+func KeepIdentityFile(dag, known *ir.DAG) {
+	readAgain := dag.Location != "" && dag.Location == known.SourceFile
+	if !readAgain || bytes.Equal(dag.YamlData, known.YamlData) || EntryLeadsTo(known.IdentityFile, known.SourceFile) {
+		dag.IdentityFile = known.IdentityFile
+	}
+}
+
+// EntryLeadsTo reports whether the links of entryFile, a path in a DAG
+// directory, lead to file, a path without links. A path that was recorded, or
+// was found before file was read, names file in a workload identity only while
+// they do. A link can be pointed elsewhere, and whoever may edit the file that
+// it led to before would else get the identity of the DAG.
+func EntryLeadsTo(entryFile, file string) bool {
+	if entryFile == "" {
+		return false
+	}
+	target, err := filepath.EvalSymlinks(entryFile)
+	return err == nil && target == file
 }

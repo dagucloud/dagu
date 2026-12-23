@@ -45,28 +45,31 @@ const (
 	executeErrorResourceUnavailable = "resource_unavailable"
 	executeErrorInternal            = "internal_error"
 
-	executeFieldAction             = "action"
-	executeFieldTargetType         = "targetType"
-	executeFieldName               = "name"
-	executeFieldSpec               = "spec"
-	executeFieldDAGRunID           = "dagRunId"
-	executeFieldParams             = "params"
-	executeFieldQueue              = "queue"
-	executeFieldSingleton          = "singleton"
-	executeFieldNoReuse            = "noReuse"
-	executeFieldScheduleTime       = "scheduleTime"
-	executeFieldProfile            = "profile"
-	executeFieldLabels             = "labels"
-	executeFieldTargetNodes        = "targetNodes"
-	executeFieldStepName           = "stepName"
-	executeFieldIncludeDownstream  = "includeDownstream"
-	executeFieldWait               = "wait"
-	executeFieldWaitTimeoutSeconds = "waitTimeoutSeconds"
-	executeFieldSubDAGRunID        = "subDAGRunId"
-	executeFieldInputs             = "inputs"
-	executeFieldReason             = "reason"
-	executeFieldMessage            = "message"
-	executeFieldAttemptID          = "attemptId"
+	executeFieldAction              = "action"
+	executeFieldTargetType          = "targetType"
+	executeFieldName                = "name"
+	executeFieldSpec                = "spec"
+	executeFieldDAGRunID            = "dagRunId"
+	executeFieldParams              = "params"
+	executeFieldQueue               = "queue"
+	executeFieldSingleton           = "singleton"
+	executeFieldNoReuse             = "noReuse"
+	executeFieldScheduleTime        = "scheduleTime"
+	executeFieldProfile             = "profile"
+	executeFieldLabels              = "labels"
+	executeFieldTargetNodes         = "targetNodes"
+	executeFieldStepName            = "stepName"
+	executeFieldIncludeDownstream   = "includeDownstream"
+	executeFieldWait                = "wait"
+	executeFieldWaitTimeoutSeconds  = "waitTimeoutSeconds"
+	executeFieldSubDAGRunID         = "subDAGRunId"
+	executeFieldInputs              = "inputs"
+	executeFieldReason              = "reason"
+	executeFieldMessage             = "message"
+	executeFieldAttemptID           = "attemptId"
+	executeFieldFailureID           = "failureId"
+	executeFieldParentStep          = "parentStep"
+	executeFieldBypassPreconditions = "bypassPreconditions"
 
 	executeWaitDefaultTimeoutSeconds = 60
 	executeWaitMaxTimeoutSeconds     = 300
@@ -97,8 +100,11 @@ type executeInput struct {
 	Inputs json.RawMessage
 	Reason string
 	// Message is the message of send_message as written.
-	Message   string
-	AttemptID string
+	Message             string
+	AttemptID           string
+	FailureID           string
+	ParentStep          string
+	BypassPreconditions bool
 	// Backfill holds the fields of the backfill actions.
 	Backfill backfillInput
 	// AddWorker holds the fields of the add_worker action.
@@ -195,7 +201,19 @@ func executeToolInputSchema() json.RawMessage {
 			},
 			"attemptId": {
 				"type": "string",
-				"description": "For approve, reject, push_back, send_message, and end_chat: the attemptId from the dagu_read run details the action is based on. The action is refused with conflict when the run has moved to another attempt since that read."
+				"description": "For retry while the root is running, the running local root attemptId from dagu_read, paired with failureId and stepName. For approve, reject, push_back, send_message, and end_chat, use the attemptId from the run details. A stale attempt is refused with conflict."
+			},
+			"failureId": {
+				"type": "string",
+				"description": "For retry while the root is running. The failureId of the failed step from dagu_read target=run, with subRunId for a step of a finished child. Cannot be combined with dryRun."
+			},
+			"parentStep": {
+				"type": "string",
+				"description": "For retry of a child step under a running root, the running parallel step directly in the root. Requires subDAGRunId."
+			},
+			"bypassPreconditions": {
+				"type": "boolean",
+				"description": "For retry under a running parallel step. Skip the target step's preconditions."
 			},
 			"wait": {
 				"type": "boolean",
@@ -386,6 +404,9 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 			if err == nil {
 				dagRunID = retryPlan[0].DAGRunID
 			}
+		} else if input.AttemptID != "" {
+			dagRunID = input.DAGRunID
+			_, err = svc.apiIn(ctx).RetryAttempt(ctx, retryAttemptRequest(input))
 		} else {
 			dagRunID, err = svc.retryDAGRun(ctx, input)
 		}
@@ -439,6 +460,11 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 	if waitingStep {
 		message = waitingStepMessage(input)
 	}
+	if input.Action == executeActionRetry && input.AttemptID != "" {
+		output["accepted"] = true
+		output["attemptId"] = input.AttemptID
+		message = "Retry accepted. Read the run to check the execution outcome."
+	}
 	if input.Name != "" && dagRunID != "" {
 		run := input.ref().scopeURI(runURI(input.Name, dagRunID))
 		logs := input.ref().scopeURI(runLogsURI(input.Name, dagRunID))
@@ -473,7 +499,7 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 				output["subscribe"] = "Follow the child run with dagu_watch or dagu_read and the subRunUri: the root run keeps waiting through the turns of its chat and sends no update for them."
 			}
 			if waitingStep {
-				svc.recordRunStatus(ctx, followed, output)
+				message += svc.recordActionStatus(ctx, input, dagRunID, output)
 			}
 		}
 	}
@@ -510,6 +536,7 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 	}
 
 	output["completed"] = false
+	var workerText string
 	for waitCtx.Err() == nil {
 		result, err := svc.apiIn(ctx).GetDAGRunDetailsWithOutputsData(waitCtx, addr.name, addr.dagRunID, addr.subRunID)
 		if waitCtx.Err() != nil {
@@ -521,15 +548,14 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 				output["waitError"] = detailsErr.Error()
 				return "Dagu execute action completed, but waiting for the run failed. Poll the " + uriField + " resource for completion."
 			}
-			output["status"] = run.Status
-			output["statusLabel"] = run.StatusLabel
+			workerText = recordRun(run, output)
 
 			// A run at a waiting checkpoint makes no further progress until an
 			// operator resolves its waiting steps. A resumed attempt can report
 			// waiting for another step before its own steps start, and is at a
 			// checkpoint only once it has finished.
 			terminal := isTerminalStatus(int(run.Status))
-			waiting := ir.Status(run.Status).IsWaiting() && isSetTimestamp(run.FinishedAt) && hasWaitingStep(run)
+			waiting := ir.Status(run.Status).IsWaiting() && isSetTimestamp(run.FinishedAt) && hasWaitingStep(run, workerText != "")
 			if terminal || waiting {
 				details, normalizeErr := svc.runDetails(waitCtx, result, addr, messagedStep)
 				if normalizeErr != nil {
@@ -539,7 +565,10 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 				output["completed"] = terminal
 				output["run"] = details
 				if waiting {
-					return "Dagu execute action completed. The run is waiting for manual action; its waiting steps and their prompts are in the run details."
+					if workerText == "" {
+						workerText = svc.recordSubRunWait(ctx, input, dagRunID, output)
+					}
+					return "Dagu execute action completed. The run is waiting for manual action; its waiting steps and their prompts are in the run details." + workerText
 				}
 				return "Dagu execute action completed. The run finished with status " + string(run.StatusLabel) + "."
 			}
@@ -558,20 +587,20 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 		return "Dagu execute action completed, but waiting was interrupted. Poll the " + uriField + " resource for completion."
 	}
 	return "Dagu execute action completed. The run did not reach a terminal state within " +
-		strconv.Itoa(timeoutSeconds) + "s; poll the " + uriField + " resource for completion."
+		strconv.Itoa(timeoutSeconds) + "s; poll the " + uriField + " resource for completion." + workerText
 }
 
 // hasWaitingStep reports whether a run is parked on a step that needs manual
 // action. A run keeps the waiting status for a moment after its last human task
 // is answered, until the retry that resumes it is queued, and over that window
-// no step is waiting and the run resumes without an operator.
-func hasWaitingStep(run daguapi.DAGRunDetails) bool {
-	for _, node := range run.Nodes {
-		if node.Status == daguapi.NodeStatusWaiting {
-			return true
-		}
-	}
-	return false
+// no step is waiting and the run resumes without an operator. In a run that
+// waits for a worker, a waiting step that calls a sub DAG-run does not count: it
+// may wait for that worker too.
+func hasWaitingStep(run daguapi.DAGRunDetails, forWorker bool) bool {
+	return slices.ContainsFunc(run.Nodes, func(node daguapi.Node) bool {
+		calls := node.SubRuns != nil && len(*node.SubRuns) > 0
+		return node.Status == daguapi.NodeStatusWaiting && (!forWorker || !calls)
+	})
 }
 
 // isTransientWaitError reports whether a run-details poll error can resolve on
@@ -681,6 +710,12 @@ func parseExecuteToolInput(raw json.RawMessage, namespaces bool) (executeInput, 
 			input.Message, parseErr = executeStringField(field, value)
 		case executeFieldAttemptID:
 			input.AttemptID, parseErr = executeStringField(field, value)
+		case executeFieldFailureID:
+			input.FailureID, parseErr = executeStringField(field, value)
+		case executeFieldParentStep:
+			input.ParentStep, parseErr = executeStringField(field, value)
+		case executeFieldBypassPreconditions:
+			input.BypassPreconditions, parseErr = executeBoolField(field, value)
 		case fieldNamespace:
 			if !namespaces {
 				parseErr = unknownFieldError(field)
@@ -753,6 +788,29 @@ func executeParamsField(value json.RawMessage) (string, *executeToolError) {
 		return "", executeInputError("Field params could not be encoded as JSON.", executeFieldParams)
 	}
 	return string(encoded), nil
+}
+
+// validateAttemptRetry checks a request that has any attempt retry field. An
+// incomplete one fails: it must never launch an ordinary retry if the run has
+// since finished.
+func validateAttemptRetry(input *executeInput, provided map[string]bool) *executeToolError {
+	switch {
+	case input.Action != executeActionRetry:
+		return executeInputError("Attempt retry fields require action=retry.", executeFieldAction)
+	case input.AttemptID == "":
+		return executeInputError("Retry on a running attempt requires the root attemptId.", executeFieldAttemptID)
+	case input.FailureID == "":
+		return executeInputError("Retry on a running attempt requires failureId.", executeFieldFailureID)
+	case input.StepName == "":
+		return executeInputError("Retry on a running attempt requires stepName.", executeFieldStepName)
+	case input.DryRun:
+		return executeInputError("Retry on a running attempt does not support dryRun.", executeFieldDryRun)
+	case input.SubDAGRunID != "" && input.ParentStep == "":
+		return executeInputError("Retry under a running parent requires parentStep.", executeFieldParentStep)
+	case input.SubDAGRunID == "" && (input.ParentStep != "" || input.IncludeDownstream || provided[executeFieldBypassPreconditions]):
+		return executeInputError("Child retry options require subDAGRunId.", executeFieldSubDAGRunID)
+	}
+	return nil
 }
 
 func validateExecuteInput(input *executeInput, provided map[string]bool) *executeToolError {
@@ -874,8 +932,8 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 		switch {
 		case input.SubDAGRunID != "" && input.Action != executeActionRetry:
 			return executeInputError("The subDAGRunId field is only valid for retry, approve, reject, push_back, send_message, and end_chat.", executeFieldSubDAGRunID)
-		case input.AttemptID != "":
-			return executeInputError("The attemptId field is only valid for approve, reject, push_back, send_message, and end_chat.", executeFieldAttemptID)
+		case input.AttemptID != "" && input.Action != executeActionRetry:
+			return executeInputError("The attemptId field is only valid for retry, approve, reject, push_back, send_message, and end_chat.", executeFieldAttemptID)
 		}
 	}
 	if provided[executeFieldInputs] && input.Action != executeActionApprove && input.Action != executeActionPushBack {
@@ -889,6 +947,12 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 	}
 	if !launchAction && input.DAGRunID == "" {
 		return executeInputError("The dagRunId field is required.", executeFieldDAGRunID)
+	}
+	if input.FailureID != "" || input.ParentStep != "" || provided[executeFieldBypassPreconditions] ||
+		(input.Action == executeActionRetry && input.AttemptID != "") {
+		if err := validateAttemptRetry(input, provided); err != nil {
+			return err
+		}
 	}
 	if waitingStep && input.StepName == "" {
 		return executeInputError("The stepName field is required for "+input.Action+".", executeFieldStepName)

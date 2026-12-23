@@ -72,7 +72,8 @@ func chatSendCommand() *cobra.Command {
 		Short: "Send a message to a waiting chat step and run its next turn",
 		Long: `Send a message to a waiting chat step. The DAG-run resumes in the
 foreground, and the command prints the reply once the step waits again.
-A DAG-run whose queue is configured is queued for resume instead.`,
+A DAG-run whose queue is configured, or that runs on a worker, is left to
+the scheduler instead.`,
 		Args: cobra.ExactArgs(2),
 	}, chatFlags, func(ctx *Context, args []string) error {
 		return runChatSend(ctx, args, defaultChatDeps())
@@ -85,8 +86,8 @@ func chatEndCommand() *cobra.Command {
 		Short: "End the chat of a waiting chat step",
 		Long: `End the chat of a waiting chat step. The step succeeds with the
 outputs of its last turn, or waits for its approval gate. A DAG-run that
-can go on resumes in the foreground, or is queued when its queue is
-configured.`,
+can go on resumes in the foreground, or is left to the scheduler when its
+queue is configured or it runs on a worker.`,
 		Args: cobra.ExactArgs(1),
 	}, chatFlags, func(ctx *Context, args []string) error {
 		return runChatEnd(ctx, args, defaultChatDeps())
@@ -121,8 +122,10 @@ func runChatShow(ctx *Context, args []string) error {
 			return err
 		}
 	}
-	_, err = fmt.Fprintln(out, chatState(target.Step, conversation))
-	return err
+	if _, err := fmt.Fprintln(out, chatState(target.Step, conversation)); err != nil {
+		return err
+	}
+	return printWorkerWait(out, conversation.WorkerWait)
 }
 
 func runChatSend(ctx *Context, args []string, deps chatDeps) error {
@@ -131,7 +134,8 @@ func runChatSend(ctx *Context, args []string, deps chatDeps) error {
 		return err
 	}
 	service, resumer := newLocalChatService(ctx, args[0], deps)
-	if _, err := service.Send(ctx, target, args[1], chatSubject(deps)); err != nil {
+	result, err := service.Send(ctx, target, args[1], chatSubject(deps))
+	if err != nil {
 		return err
 	}
 	runErr, err := resumer.launch(ctx)
@@ -140,8 +144,10 @@ func runChatSend(ctx *Context, args []string, deps chatDeps) error {
 	}
 	out := ctx.Command.OutOrStdout()
 	if outcome := resumer.outcome(); outcome != "" {
-		_, err := fmt.Fprintf(out, "Sent the message to step %s; %s.\n", target.Step, outcome)
-		return err
+		if _, err := fmt.Fprintf(out, "Sent the message to step %s; %s.\n", target.Step, outcome); err != nil {
+			return err
+		}
+		return printWorkerWait(out, result.WorkerWait)
 	}
 	conversation, err := service.Conversation(ctx, target)
 	if err != nil {
@@ -154,7 +160,9 @@ func runChatSend(ctx *Context, args []string, deps chatDeps) error {
 			return errors.Join(runErr, err)
 		}
 	}
-	_, err = fmt.Fprintln(out, chatState(target.Step, conversation))
+	if _, err = fmt.Fprintln(out, chatState(target.Step, conversation)); err == nil {
+		err = printWorkerWait(out, conversation.WorkerWait)
+	}
 	return errors.Join(runErr, err)
 }
 
@@ -189,8 +197,10 @@ func runChatEnd(ctx *Context, args []string, deps chatDeps) error {
 	default:
 		outcome = "DAG-run remains waiting"
 	}
-	_, err = fmt.Fprintf(out, "Ended the chat of step %s; %s.\n", target.Step, outcome)
-	return err
+	if _, err := fmt.Fprintf(out, "Ended the chat of step %s; %s.\n", target.Step, outcome); err != nil {
+		return err
+	}
+	return printWorkerWait(out, result.WorkerWait)
 }
 
 func readChatTarget(ctx *Context, args []string) (chatstep.Target, error) {
@@ -281,6 +291,19 @@ func printChatMessage(out io.Writer, message ir.LLMMessage) error {
 		return nil
 	}
 	_, err := fmt.Fprintf(out, "%s:\n%s\n\n", message.Role, strings.TrimRight(message.Content, "\n"))
+	return err
+}
+
+// printWorkerWait prints which worker a DAG-run waits for, if any.
+func printWorkerWait(out io.Writer, wait *ir.DAGRunCondition) error {
+	if wait == nil {
+		return nil
+	}
+	worker := "a worker"
+	if len(wait.WorkerSelector) > 0 {
+		worker += " with " + ir.FormatWorkerSelector(wait.WorkerSelector)
+	}
+	_, err := fmt.Fprintf(out, "The DAG-run waits for %s. %s\n", worker, wait.Message)
 	return err
 }
 

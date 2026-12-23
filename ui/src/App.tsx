@@ -155,6 +155,7 @@ const BackfillPage = React.lazy(() => import('./pages/backfills/backfill'));
 const Search = React.lazy(() => import('./pages/search'));
 const SettingsPage = React.lazy(() => import('./pages/settings'));
 const SystemStatus = React.lazy(() => import('./pages/system-status'));
+const WorkerScreens = React.lazy(() => import('./pages/worker-screens'));
 const TerminalPage = React.lazy(() => import('./pages/terminal'));
 const UsersPage = React.lazy(() => import('./pages/users'));
 const WebhooksPage = React.lazy(() => import('./pages/webhooks'));
@@ -1318,6 +1319,14 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                             element={
                                               <DeveloperElement>
                                                 <SystemStatus />
+                                              </DeveloperElement>
+                                            }
+                                          />
+                                          <Route
+                                            path="/screens"
+                                            element={
+                                              <DeveloperElement>
+                                                <WorkerScreens />
                                               </DeveloperElement>
                                             }
                                           />

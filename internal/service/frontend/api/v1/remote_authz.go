@@ -158,6 +158,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"RescheduleDAGRun":                     remoteNodeAccessExecute,
 	"ResumeDAGRun":                         remoteNodeAccessExecute,
 	"RetryDAGRun":                          remoteNodeAccessExecute,
+	"RetryAttempt":                         remoteNodeAccessExecute,
 	"RespondDAGRunStepAgentInteraction":    remoteNodeAccessExecute,
 	"RestartDAGRunStepAgentSession":        remoteNodeAccessExecute,
 	"ApproveDAGRunStep":                    remoteNodeAccessExecute,
@@ -245,6 +246,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"CreateWorkerInvite": remoteNodeAccessDenied,
 	"DeleteWorkerInvite": remoteNodeAccessDenied,
 	"RemoveWorker":       remoteNodeAccessDenied,
+	"WatchWorkerScreens": remoteNodeAccessDenied,
 
 	// Endpoints that act on the stored credential itself or authenticate by
 	// other means.

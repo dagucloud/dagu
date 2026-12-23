@@ -86,7 +86,7 @@ func TestValidateStep(t *testing.T) {
 		{name: "bad input", with: `{"input": "mouse", "do": [{"act": "x"}]}`, llm: model, want: "input"},
 		{name: "bad input on act", with: `{"do": [{"act": {"instruction": "x", "input": "keys"}}]}`, llm: model, want: "input"},
 		{name: "pinned act", with: `{"do": [{"act": {"instruction": "x", "recorded": {"windows": [{"click": {"role": "button", "name": "Save"}}, {"key": "ctrl+s"}]}}}]}`, llm: model},
-		{name: "pin bad system", with: `{"do": [{"act": {"instruction": "x", "recorded": {"linux": [{"key": "enter"}]}}}]}`, llm: model, want: "linux"},
+		{name: "pin bad system", with: `{"do": [{"act": {"instruction": "x", "recorded": {"plan9": [{"key": "enter"}]}}}]}`, llm: model, want: "plan9"},
 		{name: "pin two actions", with: `{"do": [{"act": {"instruction": "x", "recorded": {"windows": [{"key": "enter", "wait": "1s"}]}}}]}`, llm: model, want: "oneOf"},
 		{name: "pinned key with focus", with: `{"do": [{"act": {"instruction": "x", "recorded": {"windows": [{"key": "enter", "focus": {"role": "text_field", "id": "amt"}}]}}}]}`, llm: model},
 		{name: "pin focus without key", with: `{"do": [{"act": {"instruction": "x", "recorded": {"windows": [{"click": {"role": "button", "name": "Save"}, "focus": {"role": "text_field", "id": "amt"}}]}}}]}`, llm: model, want: "focus applies to a key step only"},

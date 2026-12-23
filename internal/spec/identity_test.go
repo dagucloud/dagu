@@ -363,6 +363,82 @@ func TestIdentityAbsent(t *testing.T) {
 	}
 }
 
+// A file that is loaded from where its links lead keeps the path that names it,
+// in every DAG that it defines. Nothing is stored when that is the file itself,
+// or with the switch off.
+func TestIdentityEntryFile(t *testing.T) {
+	t.Parallel()
+
+	path, entry := linkedDAGFile(t, "steps:\n  - run: ls\n---\nname: child\nsteps:\n  - run: ls\n")
+	moved, elsewhere := linkedDAGFile(t, "steps: []\n")
+	require.NotEqual(t, path, moved)
+	for name, tt := range map[string]struct {
+		ctx         context.Context
+		entry, want string
+	}{
+		"Linked":    {identityContext(t), entry, entry},
+		"Elsewhere": {identityContext(t), elsewhere, ""},
+		"Same":      {identityContext(t), path, ""},
+		"Unknown":   {identityContext(t), "", ""},
+		"Off":       {t.Context(), entry, ""},
+	} {
+		dag, err := spec.Load(tt.ctx, path, spec.WithEntryFile(tt.entry))
+		require.NoError(t, err)
+		assert.Equal(t, tt.want, dag.IdentityFile, name)
+		assert.Equal(t, tt.want, dag.LocalDAGs["child"].IdentityFile, name)
+		assert.Equal(t, path, dag.SourceFile, name)
+	}
+}
+
+// A DAG that is loaded again keeps its entry while its text is the same, and
+// for another text only while the entry still leads to the file.
+func TestIdentityFileReloaded(t *testing.T) {
+	t.Parallel()
+
+	for name, tt := range map[string]struct {
+		edited, moved bool
+		want          bool
+	}{
+		"Unchanged":      {want: true},
+		"Edited":         {edited: true, want: true},
+		"Moved":          {moved: true, want: true},
+		"MovedAndEdited": {edited: true, moved: true},
+	} {
+		path, entry := linkedDAGFile(t, "steps:\n  - run: ls\n")
+		dag, err := spec.Load(identityContext(t), path, spec.WithEntryFile(entry))
+		require.NoError(t, err)
+		if tt.moved {
+			require.NoError(t, os.Remove(entry))
+			require.NoError(t, os.WriteFile(entry, []byte("steps:\n  - run: pwd\n"), 0o600))
+		}
+		if tt.edited {
+			require.NoError(t, os.WriteFile(path, []byte("steps:\n  - run: whoami\n"), 0o600))
+		}
+		resolved, err := spec.ResolveRuntimeParams(identityContext(t), dag, "", spec.ResolveRuntimeParamsOptions{})
+		require.NoError(t, err)
+		want := ""
+		if tt.want {
+			want = entry
+		}
+		assert.Equal(t, want, resolved.IdentityFile, name)
+	}
+}
+
+// linkedDAGFile writes yaml to a file and returns its path, and that of a link
+// to it, as a mounted Kubernetes ConfigMap has them.
+func linkedDAGFile(t *testing.T, yaml string) (path, entry string) {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	path, entry = filepath.Join(dir, "..data-v1", "etl.yaml"), filepath.Join(dir, "etl.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+	require.NoError(t, os.WriteFile(path, []byte(yaml), 0o600))
+	if err := os.Symlink(filepath.Join("..data-v1", "etl.yaml"), entry); err != nil {
+		t.Skipf("symlink creation is unavailable: %v", err)
+	}
+	return path, entry
+}
+
 // A DAG takes the identity of its base config unless it has its own.
 func TestIdentityBaseConfig(t *testing.T) {
 	t.Parallel()
@@ -606,8 +682,9 @@ func TestIdentityOptOut(t *testing.T) {
 	}
 }
 
-// A run declares each connection that it uses as an identity, and needs a
-// worker that serves identities whether it uses a connection or a target.
+// A run declares each connection that it uses as an identity. It needs a worker
+// that can read the key wherever the key is written, also when nothing uses the
+// identity or the key only opts out.
 func TestIdentityConnections(t *testing.T) {
 	t.Parallel()
 
@@ -623,12 +700,16 @@ func TestIdentityConnections(t *testing.T) {
 		"identity: dag-aws\nsteps:\n  - run: ls\n",
 		"steps:\n  - identity: {oidc: a}\n    run: ls\n",
 		"steps:\n  - action: dag.run\n    with: {dag: child}\n---\nname: child\nidentity: {oidc: a}\nsteps:\n  - run: ls\n",
+		"steps:\n  - identity: false\n    run: ls\n",
+		"steps:\n  - run: ls\nhandler_on:\n  exit:\n    identity: false\n    run: ls\n",
+		"secrets:\n  - {name: A, provider: aws, key: db, options: {identity: none}}\nsteps:\n  - run: ls\n",
 	} {
 		assert.Contains(t, spec.ConnectionConsumers(loadIdentityDAG(t, yaml)), connection.ConsumerIdentity, yaml)
 	}
 	unused := loadIdentityDAG(t, "identity: [dag-aws, {oidc: a}]\nsteps:\n  - identity: false\n    run: ls\n")
-	assert.Empty(t, spec.ConnectionConsumers(unused))
+	assert.Equal(t, []string{connection.ConsumerIdentity}, spec.ConnectionConsumers(unused))
 	assert.Empty(t, unused.Connections)
+	assert.Empty(t, spec.ConnectionConsumers(loadIdentityDAG(t, "steps:\n  - run: ls\n")))
 }
 
 // While workload identity is off, the key reads as one that does not exist.
@@ -659,8 +740,6 @@ steps:
 
 	onlySecret := loadIdentityDAG(t, "secrets:\n  - {name: A, provider: aws, key: db, options: {identity: secret-aws}}\nsteps:\n  - run: ls\n")
 	assert.Contains(t, spec.ConnectionConsumers(onlySecret), connection.ConsumerIdentity)
-	ambient := loadIdentityDAG(t, "secrets:\n  - {name: A, provider: aws, key: db, options: {identity: none}}\nsteps:\n  - run: ls\n")
-	assert.Empty(t, spec.ConnectionConsumers(ambient))
 }
 
 func TestSecretIdentityErrors(t *testing.T) {

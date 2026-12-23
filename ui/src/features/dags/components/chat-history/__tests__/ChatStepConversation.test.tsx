@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ChatMessageRole,
   components,
+  DAGRunConditionStatus,
   NodeStatus,
   NodeStatusLabel,
   Status,
@@ -309,6 +310,31 @@ describe('ChatStepConversation', () => {
       'Working on the reply'
     );
     expect(screen.getByText('reply', { selector: 'strong' })).toBeVisible();
+  });
+
+  it('says that a saved message waits for a worker', () => {
+    renderConversation(
+      chatRun(
+        chatNode(NodeStatus.Waiting, { chat: { messagePending: true } }),
+        {
+          conditions: [
+            {
+              type: 'WorkerReady',
+              status: DAGRunConditionStatus.False,
+              reason: 'NoMatchingWorker',
+              message: 'No worker carries the labels.',
+              checkedAt: '2026-12-20T00:01:00Z',
+              workerSelector: { gpu: 'true' },
+            },
+          ],
+        }
+      )
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Message saved. Waits for a worker with gpu=true'
+    );
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
   });
 
   it.each<[string, Node, Partial<Details>]>([

@@ -5,6 +5,7 @@ package queue_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -14,14 +15,19 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
-// Only a worker that still sends heartbeats and can run the DAG counts,
-// however the clock of the coordinator that records them differs.
+// Only a worker that still sends heartbeats, can run the DAG, and is not in
+// removal counts, however the clock of the coordinator that records the
+// heartbeats differs.
 func TestWorkersCheck(t *testing.T) {
 	t.Parallel()
+	const certificateID = "certificate-1"
 	gpu := map[string]string{"gpu": "true"}
 	chat := []string{spec.ConnectionConsumerChat}
 	for _, tc := range []struct {
@@ -30,12 +36,14 @@ func TestWorkersCheck(t *testing.T) {
 		skew           time.Duration
 		stoppedFor     time.Duration
 		otherNamespace bool
+		inRemoval      bool
 		up             bool
 	}{
 		{name: "Up", record: dispatch.WorkerHeartbeatRecord{Labels: gpu, ConnectionConsumers: chat}, up: true},
-		{name: "CoordinatorClockBehind", record: dispatch.WorkerHeartbeatRecord{Labels: gpu, ConnectionConsumers: chat}, skew: -20 * time.Second, up: true},
-		{name: "CoordinatorClockAhead", record: dispatch.WorkerHeartbeatRecord{Labels: gpu, ConnectionConsumers: chat}, skew: 20 * time.Second, up: true},
+		{name: "CoordinatorClockBehind", record: dispatch.WorkerHeartbeatRecord{Labels: gpu, ConnectionConsumers: chat}, skew: -time.Hour, up: true},
+		{name: "CoordinatorClockAhead", record: dispatch.WorkerHeartbeatRecord{Labels: gpu, ConnectionConsumers: chat}, skew: time.Hour, up: true},
 		{name: "Stopped", record: dispatch.WorkerHeartbeatRecord{Labels: gpu, ConnectionConsumers: chat}, stoppedFor: 10 * time.Second},
+		{name: "InRemoval", record: dispatch.WorkerHeartbeatRecord{Labels: gpu, ConnectionConsumers: chat}, inRemoval: true},
 		{name: "OtherLabels", record: dispatch.WorkerHeartbeatRecord{ConnectionConsumers: chat}},
 		{name: "NoChatSteps", record: dispatch.WorkerHeartbeatRecord{Labels: gpu}},
 		{name: "NoNamespaces", record: dispatch.WorkerHeartbeatRecord{Labels: gpu, ConnectionConsumers: chat}, otherNamespace: true},
@@ -51,22 +59,69 @@ func TestWorkersCheck(t *testing.T) {
 						last = start.Add(-tc.stoppedFor)
 					}
 					record := tc.record
-					record.WorkerID, record.LastHeartbeatAt = "worker-1", last.Add(tc.skew).UnixMilli()
+					record.WorkerID, record.CertificateID = "worker-1", certificateID
+					record.LastHeartbeatAt = last.Add(tc.skew).UnixMilli()
 					return record
 				})
-				workers := &queue.Workers{Heartbeats: heartbeats, StaleAfter: 30 * time.Second, OtherNamespace: tc.otherNamespace}
+				certificates, err := store.NewWorkerCertificateStore(file.NewCollection(t.TempDir()))
+				require.NoError(t, err)
+				require.NoError(t, certificates.Create(t.Context(), persis.WorkerCertificate{ID: certificateID, State: persis.WorkerCertificateActive}))
+				if tc.inRemoval {
+					_, err := certificates.MarkRemoving(t.Context(), certificateID, "worker-1", time.Now, false)
+					require.NoError(t, err)
+				}
+				workers := &queue.Workers{Heartbeats: heartbeats, Certificates: certificates, OtherNamespace: tc.otherNamespace}
 				dag := &ir.DAG{Name: "child", WorkerSelector: gpu, Steps: []ir.Step{{Name: "plan", Chat: true}}}
 
-				err := workers.Check(t.Context(), dag)
+				err = workers.Check(t.Context(), workers.Need(dag))
 
 				if tc.up {
 					require.NoError(t, err)
 				} else {
-					require.ErrorIs(t, err, queue.ErrNoWorker)
+					_, missing := errors.AsType[*queue.NoWorkerError](err)
+					require.True(t, missing, "%v", err)
 				}
 				assert.Less(t, time.Since(start), 10*time.Second)
 			})
 		})
+	}
+}
+
+// A run of another namespace whose matching workers all lack namespaces waits
+// under a condition that says so and what to upgrade, rather than one that
+// says no worker matches.
+func TestNamespaceRunNeedsNamespaceWorker(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now()
+	dag := &ir.DAG{Name: "forecast", WorkerSelector: map[string]string{"gpu": "true"}}
+	older := dispatch.WorkerHeartbeatRecord{
+		WorkerID: "gpu-1", Labels: map[string]string{"gpu": "true"}, LastHeartbeatAt: now.UnixMilli(),
+	}
+	shortfall := func(otherNamespace bool) queue.WorkerShortfall {
+		return queue.NewWorkerNeed(dag, "", otherNamespace).Shortfall([]dispatch.WorkerHeartbeatRecord{older}, now, time.Minute)
+	}
+
+	assert.Equal(t, queue.NoNamespaceWorker, shortfall(true))
+	conditions := queue.NoNamespaceWorker.Conditions(dag.WorkerSelector, now)
+	assert.Contains(t, conditions[0].Message, "Upgrade the matching workers and turn namespaces on")
+	assert.Equal(t, queue.NoShortfall, shortfall(false), "a default-namespace run takes the older worker")
+
+	older.Namespaces = true
+	assert.Equal(t, queue.NoShortfall, shortfall(true))
+}
+
+// A coordinator of either release refuses another namespace's run that no
+// matching worker can take, and the run waits under the condition that says
+// so.
+func TestRefusedShortfallOfNamespaceRefusal(t *testing.T) {
+	t.Parallel()
+
+	for _, refusal := range []string{
+		"no workers match the required selector: the run belongs to another namespace than the default one, and no matching worker has namespaces on",
+		"no workers match the required selector: the run belongs to another project than the default one, and no matching worker has projects on",
+	} {
+		assert.Equal(t, queue.NoNamespaceWorker, queue.RefusedShortfall(errors.New(refusal)), refusal)
 	}
 }
 

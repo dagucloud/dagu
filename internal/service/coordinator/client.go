@@ -74,6 +74,14 @@ type Client interface {
 	// ReportStatusTo sends a status update to a specific owner coordinator.
 	ReportStatusTo(ctx context.Context, owner serviceregistry.HostInfo, req *coordinatorv1.ReportStatusRequest) (*coordinatorv1.ReportStatusResponse, error)
 
+	// SendScreenTo opens a stream of the worker's screen to the coordinator
+	// that asked for it.
+	SendScreenTo(ctx context.Context, watch *coordinatorv1.ScreenWatch) (coordinatorv1.CoordinatorService_SendScreenClient, error)
+
+	// WatchScreens calls show with the screens of workers, one call at a
+	// time, until ctx ends or no coordinator is left to send them.
+	WatchScreens(ctx context.Context, req *coordinatorv1.WatchScreensRequest, show func(*coordinatorv1.ScreenFrame) error) error
+
 	// StreamLogs returns a log streaming client for sending logs to the coordinator
 	StreamLogs(ctx context.Context) (coordinatorv1.CoordinatorService_StreamLogsClient, error)
 

@@ -51,8 +51,11 @@ func checkChatAction(node *ir.Node, ready bool) error {
 	}
 	if !ready {
 		state := node.Status.String()
-		if node.Chat.Ended() {
+		switch {
+		case node.Chat.Ended():
 			state = "chat ended"
+		case node.Chat.PendingMessage() != nil:
+			state = "the last message has no reply yet"
 		}
 		return fmt.Errorf("%w: step %s (%s)", ErrChatNotWaiting, node.Step.Name, state)
 	}

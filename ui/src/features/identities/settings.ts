@@ -4,7 +4,6 @@
 import {
   ConnectionIdentityScope,
   ConnectionProviderName,
-  IdentityIssuerSource,
   IdentitySetupErrorCode,
   IdentitySetupNoteCode,
   type components,
@@ -166,6 +165,8 @@ export const TRUST_BOUNDARY_TEXT =
 
 /** Why there is no setup, as keys of the static messages. */
 export const SETUP_ERROR_TEXTS: Record<IdentitySetupErrorCode, string> = {
+  [IdentitySetupErrorCode.not_connected]:
+    'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.',
   [IdentitySetupErrorCode.no_key]:
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.',
 };
@@ -174,15 +175,6 @@ export const SETUP_ERROR_TEXTS: Record<IdentitySetupErrorCode, string> = {
 export const SETUP_NOTE_TEXTS: Record<IdentitySetupNoteCode, string> = {
   [IdentitySetupNoteCode.inline_subject]:
     'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.',
-};
-
-/** Who publishes the server's keys, as keys of the static messages. */
-export const ISSUER_SOURCE_TEXTS: Record<IdentityIssuerSource, string> = {
-  [IdentityIssuerSource.cloud]: 'Dagu Cloud publishes the keys of this server.',
-  [IdentityIssuerSource.server]:
-    'This server publishes its keys at its public URL, which AWS and Azure must reach.',
-  [IdentityIssuerSource.static]:
-    'An admin publishes the keys: dagu identity export writes the files to put there.',
 };
 
 /** The scope of the tokens for target, which a provider's default completes. */

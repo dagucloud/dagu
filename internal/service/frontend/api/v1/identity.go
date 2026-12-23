@@ -17,8 +17,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
 )
 
-// WithWorkloadIdentity sets what publishes and rotates the server's identity
-// keys. Without it, the API answers no identity endpoint.
+// WithWorkloadIdentity sets what shows and rotates the server's identity keys.
+// Without it, the API answers no identity endpoint.
 func WithWorkloadIdentity(publisher *identity.Publisher) APIOption {
 	return func(a *API) {
 		a.identity = publisher
@@ -118,19 +118,20 @@ func (a *API) RotateIdentityKeys(ctx context.Context, request api.RotateIdentity
 }
 
 // identityStatus returns current for the API, with the state of the keys at
-// Dagu Cloud when that is the issuer.
+// Dagu Cloud.
 func (a *API) identityStatus(ctx context.Context, current identity.Status) api.IdentityStatus {
 	status := toIdentityStatus(current)
 	if a.identityUploader == nil {
 		return status
 	}
 	upload := a.identityUploader.Status(ctx)
-	if !upload.Hosted {
-		return status
-	}
-	status.CloudUpload = &api.IdentityCloudUpload{Error: ptrOf(upload.Error)}
-	if !upload.AcknowledgedAt.IsZero() {
-		status.CloudUpload.AcknowledgedAt = &upload.AcknowledgedAt
+	// The error of a server that signs no token says why its keys are not there
+	// either.
+	if current.Err == nil && len(current.Keys) > 0 {
+		status.CloudUpload = &api.IdentityCloudUpload{Error: ptrOf(upload.Error)}
+		if !upload.AcknowledgedAt.IsZero() {
+			status.CloudUpload.AcknowledgedAt = &upload.AcknowledgedAt
+		}
 	}
 	for i, key := range status.Keys {
 		if key.State == api.IdentityKeyStateNext {
@@ -144,8 +145,6 @@ func toIdentityStatus(status identity.Status) api.IdentityStatus {
 	resp := api.IdentityStatus{
 		ServerId:      status.ServerID,
 		Issuer:        ptrOf(status.Issuer),
-		IssuerSource:  ptrOf(api.IdentityIssuerSource(status.IssuerSource)),
-		IssuerPinned:  status.IssuerPinned,
 		Keys:          make([]api.IdentityKey, len(status.Keys)),
 		TrustBoundary: setup.TrustBoundary,
 	}
@@ -158,12 +157,8 @@ func toIdentityStatus(status identity.Status) api.IdentityStatus {
 			State:     api.IdentityKeyState(key.State),
 			CreatedAt: key.CreatedAt,
 		}
-		switch key.State {
-		case identity.KeyNext:
-			resp.Keys[i].ActivatableAt = new(key.CreatedAt.Add(identity.ActivationDelay))
-		case identity.KeyRetired:
+		if key.State == identity.KeyRetired {
 			resp.Keys[i].RetiredAt = &key.RetiredAt
-		case identity.KeyCurrent:
 		}
 	}
 	return resp

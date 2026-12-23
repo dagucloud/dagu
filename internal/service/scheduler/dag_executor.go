@@ -324,7 +324,7 @@ func (e *DAGExecutor) executeDAG(
 			taskOpts = append(taskOpts, executor.WithRootDagRun(resume.root), executor.WithParentDagRun(previousStatus.Parent))
 		}
 		if dag.SourceFile != "" {
-			taskOpts = append(taskOpts, executor.WithSourceFile(dag.SourceFile))
+			taskOpts = append(taskOpts, executor.WithSourceFile(dag.SourceFile, dag.IdentityFile))
 		}
 		if scheduleTime != "" {
 			taskOpts = append(taskOpts, executor.WithScheduleTime(scheduleTime))
@@ -474,6 +474,16 @@ func (e *DAGExecutor) distributedRun(ctx context.Context, dag *ir.DAG, status *i
 	}
 	worker, err := e.boundWorker(ctx, dag, status)
 	return worker != "" || err != nil
+}
+
+// goesToAnyWorker reports whether a retried run goes to whichever worker dag
+// selects, and so neither runs on this host nor is bound to a worker node.
+func (e *DAGExecutor) goesToAnyWorker(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus) (bool, error) {
+	if !e.shouldUseDistributedExecution(dag) {
+		return false, nil
+	}
+	worker, err := e.boundWorker(ctx, dag, status)
+	return worker == "", err
 }
 
 // dispatchToCoordinator dispatches a task to the coordinator for distributed execution.

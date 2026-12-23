@@ -770,7 +770,7 @@ func childResolver(ctx *Context, parent *ir.DAG) func(name string) (*ir.DAG, err
 		if local, ok := parent.LocalDAGs[name]; ok {
 			return spec.LoadYAML(ctx, local.YamlData, append(opts, spec.WithName(name))...)
 		}
-		repository, err := ctx.dagRepository(dagRepositoryConfig{SearchPaths: []string{filepath.Dir(parent.Location)}})
+		repository, err := ctx.dagRepository(dagRepositoryConfig{SearchPaths: parent.ChildDirs()})
 		if err != nil {
 			return nil, err
 		}

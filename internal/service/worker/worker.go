@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/desktop"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
@@ -48,6 +49,9 @@ type Worker struct {
 	host string
 	// machine samples that machine for heartbeats; nil sends no sample.
 	machine Machine
+	// screen sends the worker's screen to those who watch it; nil keeps it
+	// private.
+	screen *screenSharer
 
 	// For tracking poller states and heartbeats
 	pollersMu    sync.Mutex
@@ -212,6 +216,9 @@ func NewWorker(
 		openCodeHost:   opencodehost.New(context.Background(), openCodeConfig),
 	}
 	w.healthServer.SetReadyFunc(w.ready.Load)
+	if cfg != nil && cfg.Worker.ShareScreen {
+		w.screen = &screenSharer{workerID: workerID, open: desktop.OpenViewer, send: coordinatorClient.SendScreenTo}
+	}
 	w.removal, w.cancelRemoval = context.WithCancel(context.Background())
 	if membership != nil {
 		w.removalExit = membership.removed
@@ -1105,6 +1112,7 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 		ConnectionConsumers: connectionConsumers(w.identitiesEnabled()),
 		Environment:         coordinator.ProcessEnvironment(),
 		Namespaces:          w.namespacesEnabled(),
+		SharesScreen:        w.screen != nil,
 	}
 
 	resp, err := w.coordinatorCli.Heartbeat(ctx, req)
@@ -1115,6 +1123,9 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 	// Process cancellation directives from the coordinator
 	if resp != nil && len(resp.CancelledRuns) > 0 {
 		w.processCancellations(ctx, resp.CancelledRuns, cancelByCoordinator)
+	}
+	if resp != nil && w.screen != nil {
+		w.screen.answer(ctx, resp.ScreenWatch)
 	}
 
 	return nil

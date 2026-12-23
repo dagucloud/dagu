@@ -181,7 +181,7 @@ func (c *Context) calledDAGFiles(parent foundFile, dag *ir.DAG) ([]foundFile, []
 	if len(calls) == 0 {
 		return nil, nil
 	}
-	repository, err := c.dagRepository(dagRepositoryConfig{SearchPaths: []string{filepath.Dir(dag.Location)}})
+	repository, err := c.dagRepository(dagRepositoryConfig{SearchPaths: dag.ChildDirs()})
 	if err != nil {
 		return nil, []error{err}
 	}
@@ -195,7 +195,7 @@ func (c *Context) calledDAGFiles(parent foundFile, dag *ir.DAG) ([]foundFile, []
 		child, err := repository.GetDetails(c, call.dag, persis.DAGLoadOptions{AllowBuildErrors: true})
 		switch {
 		case errors.Is(err, persis.ErrDAGNotFound):
-			if elsewhere := c.childElsewhere(call, filepath.Dir(dag.Location), err); elsewhere != nil {
+			if elsewhere := c.childElsewhere(call, dag, err); elsewhere != nil {
 				errs = append(errs, elsewhere)
 			}
 		case err != nil:
@@ -217,15 +217,14 @@ func (c *Context) childrenElsewhere(dag *ir.DAG) []error {
 	if !c.Config.NamespacesEnabled || len(calls) == 0 {
 		return nil
 	}
-	dir := filepath.Dir(dag.Location)
-	repository, err := c.dagRepository(dagRepositoryConfig{SearchPaths: []string{dir}})
+	repository, err := c.dagRepository(dagRepositoryConfig{SearchPaths: dag.ChildDirs()})
 	if err != nil {
 		return []error{err}
 	}
 	var errs []error
 	for _, call := range calls {
 		_, err := repository.GetDetails(c, call.dag, persis.DAGLoadOptions{AllowBuildErrors: true})
-		if elsewhere := c.childElsewhere(call, dir, err); elsewhere != nil {
+		if elsewhere := c.childElsewhere(call, dag, err); elsewhere != nil {
 			errs = append(errs, elsewhere)
 		}
 	}
@@ -233,20 +232,22 @@ func (c *Context) childrenElsewhere(dag *ir.DAG) []error {
 }
 
 // childElsewhere returns the error a run fails with when its step calls,
-// from the caller's directory callerDir, a child DAG by the path of
-// another namespace's file, which the namespace's lookup refused with
-// lookupErr. It returns nil for any other child, as a name, which the
-// namespace may yet have, or a file that exists nowhere yet.
-func (c *Context) childElsewhere(call childDAGCall, callerDir string, lookupErr error) error {
+// in the DAG caller, a child DAG by the path of another namespace's file,
+// which the namespace's lookup refused with lookupErr. It returns nil for
+// any other child, as a name, which the namespace may yet have, or a file
+// that exists nowhere yet.
+func (c *Context) childElsewhere(call childDAGCall, caller *ir.DAG, lookupErr error) error {
 	if !c.Config.NamespacesEnabled || !errors.Is(lookupErr, persis.ErrDAGNotFound) ||
 		!strings.ContainsAny(call.dag, `/\`) {
 		return nil
 	}
 	// A relative path is looked up from the caller's directory, then from
 	// its namespace's DAG directory, as the run looks it up.
-	file := dagFileIn(call.dag, callerDir)
-	if file == "" {
-		file = dagFileIn(call.dag, c.namespacePaths().DAGsDir)
+	var file string
+	for _, dir := range append(caller.ChildDirs(), c.namespacePaths().DAGsDir) {
+		if file = dagFileIn(call.dag, dir); file != "" {
+			break
+		}
 	}
 	if file == "" {
 		return nil

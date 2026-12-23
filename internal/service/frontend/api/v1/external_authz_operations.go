@@ -204,6 +204,7 @@ var externalOperations = map[string][]externalCheck{
 	"CancelBackfill": {{extauthz.ActionRunsStop, scopeNamespace}},
 
 	"RetryDAGRun":           {{extauthz.ActionRunsRetry, scopeRun}},
+	"RetryAttempt":          {{extauthz.ActionRunsRetry, scopeRun}},
 	"ResumeDAGRun":          {{extauthz.ActionRunsRetry, scopeRun}},
 	"ResumeHumanTaskDAGRun": {{extauthz.ActionRunsRetry, scopeRun}},
 
@@ -528,6 +529,7 @@ var externalOperations = map[string][]externalCheck{
 	"GetWorkers":             {{extauthz.ActionWorkersRead, scopeServer}},
 	"ListWorkerInvites":      {{extauthz.ActionWorkersRead, scopeServer}},
 	"GetWorkerJoinReadiness": {{extauthz.ActionWorkersRead, scopeServer}},
+	"WatchWorkerScreens":     {{extauthz.ActionWorkersRead, scopeServer}},
 
 	"CreateWorkerInvite": {{extauthz.ActionWorkersWrite, scopeServer}},
 	"DeleteWorkerInvite": {{extauthz.ActionWorkersWrite, scopeServer}},

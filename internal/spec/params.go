@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
@@ -157,20 +158,7 @@ func parseMapParams(ctx buildContext, input []any) ([]paramPair, error) {
 			sort.Strings(keys)
 
 			for _, name := range keys {
-				value := m[name]
-				var valueStr string
-
-				switch v := value.(type) {
-				case string:
-					valueStr = v
-
-				default:
-					valueStr = fmt.Sprintf("%v", v)
-
-				}
-
-				paramPair := paramPair{name, valueStr}
-				params = append(params, paramPair)
+				params = append(params, paramPair{name, cmnvalue.FormatScalar(m[name])})
 			}
 
 		default:

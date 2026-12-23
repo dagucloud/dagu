@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
@@ -35,9 +36,12 @@ type Resumer struct {
 	Settle func(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) (*ir.DAGRunStatus, error)
 	// TriggerActor, when set, is the actor recorded on the resumed root.
 	TriggerActor *string
-	// Workers, when set, tells which workers are up. A sub DAG-run that runs
-	// on a worker of its own then resumes only when one can take it.
+	// Workers, when set, tells the workers that are up. A resume that needs a
+	// worker which is not up fails with a WorkerWait.
 	Workers *queue.Workers
+	// AnyWorker reports whether the caller launches the retry of a DAG-run on
+	// whichever worker its DAG selects. Nil means that it never does.
+	AnyWorker func(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus) (bool, error)
 }
 
 // Plan is an admitted resume of a root DAG-run along a retry path.
@@ -115,9 +119,8 @@ func AwaitRoot(
 // returns false, with nothing changed, when the root waits, but not on the
 // sub DAG-run: the caller then resumes the sub DAG-run alone. It fails with
 // ErrRootNotWaiting, with nothing changed, when the root does not wait, and
-// with queue.ErrNoWorker, with nothing changed, when no worker can take a sub
-// DAG-run that resumes on a worker of its own: the root would only run to wait
-// again.
+// with a WorkerWait, with nothing changed, when no worker can take the root or
+// a sub DAG-run on the path that runs on a worker of its own.
 func (r Resumer) Resume(
 	ctx context.Context,
 	root ir.DAGRunRef,
@@ -151,25 +154,36 @@ func (r Resumer) Resume(
 		return false, fmt.Errorf("resolve sub DAG-run path: %w", err)
 	}
 	path := dagrun.RetryPath{Hops: resolved.Hops, Leaf: leaf}
-	resumed, err := r.waitingCallers(ctx, root, rootStatus, path)
-	if err != nil || len(resumed) == 0 {
-		return false, err
-	}
-	if leaf == dagrun.RetryLeafResume {
-		resumed = append(resumed, subStatus)
-	}
-	if err := r.checkWorkers(ctx, root, resumed); err != nil {
+	callers, err := r.waitingCallers(ctx, root, rootStatus, path)
+	if err != nil || len(callers) == 0 {
 		return false, err
 	}
 	rootDAG, err := rootAttempt.ReadDAG(ctx)
 	if err != nil {
 		return false, fmt.Errorf("read root DAG: %w", err)
 	}
+	// Admission drops the workers that ran the runs, which the owner rule
+	// compares, so the rule reads the statuses before it.
+	resumed := callers
+	var resumedSub *ir.DAGRunStatus
+	if leaf == dagrun.RetryLeafResume {
+		resumedSub = subStatus
+		resumed = append(slices.Clone(callers), subStatus)
+	}
+	owner := ir.RetryPathAgentOwnerWorkerID(rootStatus, path.RootStep(), resumedSub, "", false)
+	wait := &WorkerWait{root: root, runs: append(slices.Clone(callers), subStatus)}
+	anyWorker, err := r.goesToAnyWorker(ctx, rootDAG, rootStatus, owner)
+	if err != nil {
+		return false, err
+	}
+	if err := r.checkWorkers(ctx, wait, rootDAG, anyWorker, resumed); err != nil {
+		return false, err
+	}
 
 	// Two actions can reach the root through different sub DAG-runs. The root
 	// is admitted first, so that the retry of the one that got it never reads
 	// a sub DAG-run that the other left queued for a moment.
-	plan := &Plan{RootDAG: rootDAG, Path: path}
+	plan := &Plan{RootDAG: rootDAG, Path: path, Owner: owner}
 	plan.root, err = queue.PrepareRetry(ctx, r.Repository, rootDAG, rootStatus, queue.EnqueueRetryOptions{
 		Processes: r.Processes, Resume: true, TriggerActor: r.TriggerActor,
 	})
@@ -180,23 +194,50 @@ func (r Resumer) Resume(
 		return false, err
 	}
 	plan.Status = plan.root.Status
-	// The admitted checkpoints drop the workers that ran them, which the
-	// owner rule compares, so it reads the statuses before admission.
-	var resumedSub *ir.DAGRunStatus
-	if leaf == dagrun.RetryLeafResume {
-		resumedSub = subStatus
+	if resumedSub != nil {
 		plan.sub, err = r.admitSubRun(ctx, root, subStatus)
 	}
 	if err == nil && (resumedSub == nil || plan.sub != nil) {
-		plan.Owner = ir.RetryPathAgentOwnerWorkerID(rootStatus, path.RootStep(), resumedSub, "", false)
 		if err = launch(ctx, plan); err == nil {
 			return true, nil
 		}
 	}
-	if rollbackErr := plan.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, queue.ErrRetryStaleLatest) {
-		return false, errors.Join(err, rollbackErr)
+	return false, wait.rolledBack(err, plan.Rollback(ctx), rootDAG, anyWorker)
+}
+
+// ResumeAlone resumes the DAG-run of dag and status without the DAG-runs that
+// called it, and launches the retry of its admitted checkpoint with launch.
+// root is the DAG-run whose storage holds it, or the zero reference for a root
+// DAG-run. A DAG-run that is queued already is left as it is. ResumeAlone
+// fails with a WorkerWait, with nothing changed, when no worker can take the
+// DAG-run.
+func (r Resumer) ResumeAlone(
+	ctx context.Context,
+	root ir.DAGRunRef,
+	dag *ir.DAG,
+	status *ir.DAGRunStatus,
+	launch func(ctx context.Context, admission *queue.RetryAdmission) error,
+) error {
+	wait := &WorkerWait{root: root, runs: []*ir.DAGRunStatus{status}}
+	anyWorker, err := r.goesToAnyWorker(ctx, dag, status, ir.RetryAgentOwnerWorkerID(status, "", false))
+	if err != nil {
+		return err
 	}
-	return false, err
+	if err := r.checkWorkers(ctx, wait, dag, anyWorker, nil); err != nil {
+		return err
+	}
+	options := queue.EnqueueRetryOptions{Processes: r.Processes, Resume: true, RootDAGRun: root}
+	if root.Zero() {
+		options.TriggerActor = r.TriggerActor
+	}
+	admission, err := queue.PrepareRetry(ctx, r.Repository, dag, status, options)
+	if err != nil || admission == nil {
+		return err
+	}
+	if err = launch(ctx, admission); err == nil {
+		return nil
+	}
+	return wait.rolledBack(err, admission.Rollback(ctx), dag, anyWorker)
 }
 
 // admitSubRun admits status as a resume checkpoint, so the sub DAG-run keeps
@@ -214,42 +255,6 @@ func (r Resumer) admitSubRun(ctx context.Context, root ir.DAGRunRef, status *ir.
 	return queue.PrepareRetry(ctx, r.Repository, dag, status, queue.EnqueueRetryOptions{
 		Processes: r.Processes, Resume: true, RootDAGRun: root,
 	})
-}
-
-// checkWorkers returns queue.ErrNoWorker when no worker can take one of the sub
-// DAG-runs in path, the resumed DAG-runs from the root down, that runs on a
-// worker of its own. Only one worker can continue a sub DAG-run with agent
-// sessions, and its resume fails without that worker.
-func (r Resumer) checkWorkers(ctx context.Context, root ir.DAGRunRef, path []*ir.DAGRunStatus) error {
-	if r.Workers == nil {
-		return nil
-	}
-	var dags []*ir.DAG
-	for i := 1; i < len(path); i++ {
-		run := path[i]
-		if !dispatchedAlone(run, path[i-1]) || ir.RetryAgentOwnerWorkerID(run, "", false) != "" {
-			continue
-		}
-		attempt, err := r.Repository.FindSubAttempt(ctx, root, run.DAGRunID)
-		if err != nil {
-			return fmt.Errorf("find sub DAG-run %s: %w", run.DAGRunID, err)
-		}
-		// The snapshot holds the selector with which the caller's step last
-		// sent the sub DAG-run to a worker.
-		dag, err := attempt.ReadDAG(ctx)
-		if err != nil {
-			return fmt.Errorf("read the DAG of sub DAG-run %s: %w", run.DAGRunID, err)
-		}
-		dags = append(dags, dag)
-	}
-	return r.Workers.Check(ctx, dags...)
-}
-
-// dispatchedAlone reports whether run, called by caller, runs on a worker of
-// its own. A sub DAG-run in its caller's process reports under the claim of
-// its caller, and one on this host under none.
-func dispatchedAlone(run, caller *ir.DAGRunStatus) bool {
-	return run.ClaimKey != "" && run.ClaimKey != caller.ClaimKey
 }
 
 // waitingCallers returns the statuses of the root and of every sub DAG-run on
