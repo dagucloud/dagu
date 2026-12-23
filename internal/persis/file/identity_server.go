@@ -14,6 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
 	"github.com/dagucloud/dagu/v2/internal/license"
 )
 
@@ -43,6 +44,16 @@ func (s *ServerStores) IdentityMinter() (*identity.Minter, error) {
 		return nil, err
 	}
 	return identity.NewMinter(s.IdentityKeyStore(), server), nil
+}
+
+// IdentityProber returns what tests an identity with the tokens of
+// IdentityMinter.
+func (s *ServerStores) IdentityProber() (*probe.Prober, error) {
+	server, err := s.IdentityServer()
+	if err != nil {
+		return nil, err
+	}
+	return &probe.Prober{Keys: s.IdentityKeyStore(), Server: server}, nil
 }
 
 // IdentityUploader returns what sends the server's identity keys to Dagu Cloud.
