@@ -6,7 +6,7 @@ import userEvent from '@/test/userEvent';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { components } from '@/api/v1/schema';
-import { NodeStatus, Status, StatusLabel } from '@/api/v1/schema';
+import { Status, StatusLabel } from '@/api/v1/schema';
 import { ToastProvider } from '@/components/ui/simple-toast';
 import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
 import { DAGContext } from '../../../contexts/DAGContext';
@@ -138,14 +138,6 @@ describe('StepRetryDialog', () => {
       ...rootRun,
       status: Status.Running,
       attemptId: 'a',
-      nodes: [
-        { step: { name: 'ship', inferredDepends: ['test', 'lint'] } },
-        { step: { name: 'test', depends: ['build'] } },
-        { step: { name: 'lint', depends: ['build'] } },
-        { step: { name: 'build' }, status: NodeStatus.Failed },
-        { step: { name: 'watch' }, status: NodeStatus.Running },
-        { step: { name: 'unrelated', depends: ['watch'] } },
-      ] as DAGRunDetails['nodes'],
     };
     const dialog = (dagRun: DAGRunDetails, failureId?: string) => (
       <ToastProvider>
@@ -178,12 +170,8 @@ describe('StepRetryDialog', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent(
       'External side effects'
     );
-    expect(screen.getByText('test, lint, ship')).toBeVisible();
-    expect(screen.getByText('watch')).toBeVisible();
-    expect(screen.queryByText(/unrelated/)).toBeNull();
     rerender(dialog({ ...runningRoot, attemptId: 'b' }, 'one'));
     expect(retry).toBeDisabled();
-    expect(screen.queryByText('test, lint, ship')).toBeNull();
     rerender(dialog(runningRoot, 'two'));
     expect(retry).toBeDisabled();
     rerender(dialog({ ...runningRoot, status: Status.Failed }));
@@ -248,26 +236,6 @@ describe('StepRetryDialog', () => {
         name: /This step and all downstream steps/,
       })
     ).not.toBeChecked();
-  });
-
-  it('updates the downstream preview when the completed run scope changes', async () => {
-    const { user } = renderDialog({
-      dagRun: {
-        ...rootRun,
-        nodes: [
-          { step: { name: 'publish', depends: ['build'] } },
-        ] as DAGRunDetails['nodes'],
-      },
-    });
-    const dialog = await openDialog(user);
-    expect(dialog).toHaveTextContent('Keep unchangedpublish');
-    await user.click(
-      within(dialog).getByRole('radio', {
-        name: /This step and all downstream steps/,
-      })
-    );
-    expect(dialog).toHaveTextContent('Retry downstreampublish');
-    expect(within(dialog).getByRole('checkbox')).toBeEnabled();
   });
 
   // D27: the server retries with the stored definition of the run.

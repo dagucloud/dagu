@@ -1,12 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { components, NodeStatus, Status } from '@/api/v1/schema';
-import {
-  type AcceptedChildRetry,
-  FollowChildRetryContext,
-  RootDAGRunContext,
-} from '../../contexts/RootDAGRunContext';
+import { components } from '@/api/v1/schema';
 import { usePageVisible } from '@/hooks/usePageVisible';
 import { Button } from '@/components/ui/button';
 import { useIsRaisedLayer } from '@/components/ui/dialog';
@@ -131,19 +126,7 @@ export function SubRunStackModal({
     components['schemas']['DAGRunDetails'] | null
   >(null);
 
-  const { data: root } = React.useContext(RootDAGRunContext);
   const visible = usePageVisible();
-  const [retry, setRetry] = React.useState<AcceptedChildRetry>();
-  const active =
-    retry &&
-    root?.attemptId === retry.rootAttemptId &&
-    root.status === Status.Running &&
-    root.nodes.some(
-      (node) =>
-        node.step.name === retry.parentStep &&
-        node.status === NodeStatus.Running
-    );
-
   const { data, refresh, isValidating } = useBoundedDAGRunDetails({
     target: top
       ? {
@@ -157,25 +140,7 @@ export function SubRunStackModal({
       : null,
     enabled: !!top,
     pollIntervalMs: top && visible ? 2000 : 0,
-    followAttemptId:
-      active && retry?.runId === top?.dagRunId ? retry?.attemptId : undefined,
   });
-
-  React.useEffect(() => {
-    if (!retry) return;
-    if (
-      retry.runId !== top?.dagRunId ||
-      (data?.dagRunId === retry.runId &&
-        data.attemptId &&
-        data.attemptId !== retry.attemptId)
-    ) {
-      setRetry(undefined);
-    } else if (!active && visible) {
-      // Settlement can beat the first poll that would see the new attempt.
-      setRetry(undefined);
-      void refresh();
-    }
-  }, [active, data, refresh, retry, top?.dagRunId, visible]);
 
   const fresh = data?.dagRunId === top?.dagRunId ? data : null;
   React.useEffect(() => {
@@ -392,26 +357,24 @@ export function SubRunStackModal({
         </div>
 
         <div className="min-h-0 flex-1 overflow-auto p-4">
-          <FollowChildRetryContext.Provider value={setRetry}>
-            <SubRunOpenProvider value={push}>
-              <React.Suspense fallback={<LoadingIndicator />}>
-                {shown && top && renderRun ? (
-                  renderRun(shown, top, refresh)
-                ) : shown ? (
-                  <DAGRunDetailsContent
-                    name={top.name}
-                    dagRunId={top.dagRunId}
-                    dagRun={shown}
-                    refreshFn={refresh}
-                    fillHeight
-                    initialStepName={top.step}
-                  />
-                ) : (
-                  <LoadingIndicator />
-                )}
-              </React.Suspense>
-            </SubRunOpenProvider>
-          </FollowChildRetryContext.Provider>
+          <SubRunOpenProvider value={push}>
+            <React.Suspense fallback={<LoadingIndicator />}>
+              {shown && top && renderRun ? (
+                renderRun(shown, top, refresh)
+              ) : shown ? (
+                <DAGRunDetailsContent
+                  name={top.name}
+                  dagRunId={top.dagRunId}
+                  dagRun={shown}
+                  refreshFn={refresh}
+                  fillHeight
+                  initialStepName={top.step}
+                />
+              ) : (
+                <LoadingIndicator />
+              )}
+            </React.Suspense>
+          </SubRunOpenProvider>
         </div>
       </div>
     </>

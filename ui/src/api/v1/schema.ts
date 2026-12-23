@@ -9664,7 +9664,7 @@ export interface components {
             statusLabel: components["schemas"]["NodeStatusLabel"];
             /** @description Number of retry attempts made for this step */
             retryCount: number;
-            /** @description One-time identifier available while this failed command can be retried in the current local root attempt. */
+            /** @description Identifies a failure that the running local root run can retry once in its current attempt: a failed command of the root run, or a failed step of a finished child run whose parallel step still runs. */
             failureId?: string;
             /** @description Number of successful completions for repeating steps */
             doneCount: number;
@@ -19616,7 +19616,7 @@ export interface operations {
             content: {
                 "application/json": {
                     stepName: string;
-                    /** @description The failed root node's current failureId, or the finished child attempt ID when child is supplied. */
+                    /** @description The failureId that the failed step reports. */
                     failureId: string;
                     child?: components["schemas"]["RetryAttemptChild"];
                 };

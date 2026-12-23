@@ -72,7 +72,6 @@ import { StepOutputRows } from './StepOutputRows';
 import { StepSubRuns } from './StepSubRuns';
 import {
   allSubRunsOf,
-  type StepRunActions,
   useStepRunActions,
   useStepSubRunsOpener,
 } from './useStepRunActions';
@@ -673,82 +672,15 @@ function TimingFacts({ node }: { node: ApiNode }) {
 }
 
 /** Every run fact of one step, for the OUTPUT column of the step view. It never mounts a step log. */
-export function StepFacts(props: StepFactsProps) {
-  const { onRunChanged, ...facts } = props;
-  const actions = useStepRunActions(
-    facts.target.subRun
-      ? { holder: facts.holder, onChanged: onRunChanged }
-      : undefined
-  );
-  return <StepFactsContent {...facts} actions={actions} />;
-}
-
-/** The retry and status actions of one step. Nothing when it has neither. */
-export function StepRunButtons({
-  node,
-  actions,
-  className,
-}: {
-  node: ApiNode;
-  actions: StepRunActions;
-  className?: string;
-}) {
-  const { ts } = useI18n();
-  const gates = actions.can(node.step.name);
-  if (!gates.retry && !gates.setStatus) return null;
-  // A retry of a step with nodes runs only the nodes that did not succeed.
-  const failedNodes = node.nodeRuns ? nodesToRetry(node.nodeRuns) : 0;
-  return (
-    <div className={cn('flex flex-wrap gap-2', className)}>
-      {gates.retry && (
-        // A disabled button shows no title of its own.
-        <span className="inline-flex" title={gates.reason && ts(gates.reason)}>
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            disabled={gates.retryDisabled}
-            onClick={() => actions.retryStep(node.step.name)}
-          >
-            <RotateCcw aria-hidden="true" />
-            {failedNodes > 0
-              ? ts('Retry failed nodes ({count})', { count: failedNodes })
-              : ts('Retry step')}
-          </Button>
-        </span>
-      )}
-      {gates.setStatus && (
-        <Button
-          type="button"
-          variant="outline"
-          size="xs"
-          onClick={() => actions.setStatus(node.step.name)}
-        >
-          <CircleDot aria-hidden="true" />
-          {ts('Change status')}
-        </Button>
-      )}
-    </div>
-  );
-}
-
-/**
- * StepFacts for a host that holds the actions of the step. With
- * externalActions, the host also shows their buttons and dialogs.
- */
-export function StepFactsContent({
+export function StepFacts({
   target,
   holder,
   node,
   onOpenLogs,
+  onRunChanged,
   onOpenNodes,
   variant = 'full',
-  actions,
-  externalActions = false,
-}: Omit<StepFactsProps, 'onRunChanged'> & {
-  actions: StepRunActions;
-  externalActions?: boolean;
-}) {
+}: StepFactsProps) {
   const { ts } = useI18n();
   const { fileName } = useWorkspaceData('StepFacts');
   const dock = useDockCommands();
@@ -756,6 +688,9 @@ export function StepFactsContent({
     onOpenNodes ??
     (target.subRun ? undefined : () => dock.setTab('nodes', { user: true }));
   const remoteNode = useRemoteNode();
+  const actions = useStepRunActions(
+    target.subRun ? { holder, onChanged: onRunChanged } : undefined
+  );
 
   if (!holder) {
     return (
@@ -773,6 +708,8 @@ export function StepFactsContent({
   }
 
   const gates = actions.can(node.step.name);
+  // A retry of a step with nodes runs only the nodes that did not succeed.
+  const failedNodes = node.nodeRuns ? nodesToRetry(node.nodeRuns) : 0;
   const logHref = (stream: 'stdout' | 'stderr') =>
     stepLogPageURL({
       fileName,
@@ -795,6 +732,9 @@ export function StepFactsContent({
   };
   const full = variant === 'full';
   const canSetStatus = gates.setStatus;
+  // Run step is the 'Execute step' button of the node view header: one run
+  // action there, none here.
+  const hasActions = full && (gates.retry || gates.setStatus);
 
   return (
     <div className="space-y-3 text-sm" data-testid="ww-step-facts">
@@ -858,8 +798,40 @@ export function StepFactsContent({
         </div>
       )}
 
-      {full && !externalActions && (
-        <StepRunButtons node={node} actions={actions} />
+      {hasActions && (
+        <div className="flex flex-wrap gap-2">
+          {gates.retry && (
+            // A disabled button shows no title of its own.
+            <span
+              className="inline-flex"
+              title={gates.reason && ts(gates.reason)}
+            >
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={gates.retryDisabled}
+                onClick={() => actions.retryStep(node.step.name)}
+              >
+                <RotateCcw aria-hidden="true" />
+                {failedNodes > 0
+                  ? ts('Retry failed nodes ({count})', { count: failedNodes })
+                  : ts('Retry step')}
+              </Button>
+            </span>
+          )}
+          {gates.setStatus && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => actions.setStatus(node.step.name)}
+            >
+              <CircleDot aria-hidden="true" />
+              {ts('Change status')}
+            </Button>
+          )}
+        </div>
       )}
 
       {full && (
@@ -907,7 +879,7 @@ export function StepFactsContent({
         />
       )}
 
-      {!externalActions && actions.dialogs}
+      {actions.dialogs}
     </div>
   );
 }

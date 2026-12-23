@@ -61,6 +61,35 @@ export function canChangeStepStatus(
 
 type Run = components['schemas']['DAGRunDetails'];
 
+/**
+ * Finds the running parallel call of the root run that can retry a step of its
+ * finished child run. The server tells with failureId which steps qualify.
+ */
+function runningParallelCall(
+  child: Partial<Run>,
+  node: Node,
+  root?: Run | null
+): StepRetryGate['parallelChild'] {
+  if (
+    !node.failureId ||
+    !root?.attemptId ||
+    root.dagRunId !== child.rootDAGRunId
+  ) {
+    return undefined;
+  }
+  const call = root.nodes.find(
+    (n) =>
+      n.status === NodeStatus.Running &&
+      n.subRuns?.some((subRun) => subRun.dagRunId === child.dagRunId)
+  );
+  return call && { rootAttemptId: root.attemptId, parentStep: call.step.name };
+}
+
+/**
+ * Tells whether a surface offers 'Retry step' for a step, and whether it can
+ * start now. While the root run runs, only a failure that it can retry in its
+ * running attempt can.
+ */
 export function canRetryStep(
   run: (Partial<Run> & Pick<Run, 'status'>) | null,
   node: Node,
@@ -104,42 +133,8 @@ export function canRetryStep(
     };
   }
   if (p.rootRunning) {
-    const root = p.root;
-    if (
-      root?.attemptId &&
-      !root.retryDisabled &&
-      (!root.workerId || root.workerId === 'local') &&
-      root.dagRunId === run.parentDAGRunId &&
-      root.dagRunId === run.rootDAGRunId &&
-      root.name === run.rootDAGRunName &&
-      run.attemptId &&
-      run.finishedAt &&
-      (!run.workerId || run.workerId === 'local') &&
-      (run.status === Status.Failed || run.status === Status.PartialSuccess) &&
-      node.status === NodeStatus.Failed &&
-      node.step.executorConfig?.type !== 'agent' &&
-      node.step.executorConfig?.type !== 'nodes' &&
-      !node.nodeRuns
-    ) {
-      const parent = root.nodes.find(
-        (n) =>
-          n.status === NodeStatus.Running &&
-          n.step.parallel &&
-          n.step.call &&
-          !n.step.repeatPolicy &&
-          n.subRuns?.some((child) => child.dagRunId === run.dagRunId)
-      );
-      if (parent) {
-        return {
-          ok: true,
-          disabled: false,
-          parallelChild: {
-            rootAttemptId: root.attemptId,
-            parentStep: parent.step.name,
-          },
-        };
-      }
-    }
+    const parallelChild = runningParallelCall(run, node, p.root);
+    if (parallelChild) return { ok: true, disabled: false, parallelChild };
     return {
       ok: true,
       disabled: true,
@@ -147,7 +142,7 @@ export function canRetryStep(
     };
   }
   if (run.status === Status.Running) {
-    if (run.attemptId && node.status === NodeStatus.Failed && node.failureId) {
+    if (run.attemptId && node.failureId) {
       return { ok: true, disabled: false };
     }
     return {

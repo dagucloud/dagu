@@ -38,22 +38,8 @@ vi.mock('@/features/dags/components/dag-execution/StepLog', () => ({
 }));
 // The facts and the actions of a step have their own tests: here they show
 // what the view gives them.
-const retryStep = vi.hoisted(() => vi.fn());
-vi.mock('../../step/useStepRunActions', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  useStepRunActions: () => ({
-    can: () => ({
-      retry: true,
-      setStatus: true,
-      subRuns: false,
-      runStep: false,
-    }),
-    retryStep,
-  }),
-}));
-vi.mock('../../step/StepFacts', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  StepFactsContent: ({
+vi.mock('../../step/StepFacts', () => ({
+  StepFacts: ({
     target,
     holder,
     onOpenLogs,
@@ -224,18 +210,6 @@ describe('SubRunView', () => {
     );
 
     expect(await screen.findByTestId('step-log')).toHaveTextContent('cleanup');
-  });
-
-  it('keeps the run actions above both tabs without changing the selected step', async () => {
-    renderView();
-    fireEvent.click(await screen.findByRole('button', { name: 'extract' }));
-    const retry = screen.getByRole('button', { name: 'Retry step' });
-    expect(screen.getByTestId('step-log')).toBeVisible();
-    fireEvent.click(retry);
-    expect(retryStep).toHaveBeenCalledWith('extract');
-    fireEvent.click(screen.getByRole('tab', { name: 'Details' }));
-    expect(screen.getByRole('button', { name: 'Retry step' })).toBe(retry);
-    expect(screen.getByRole('button', { name: 'Change status' })).toBeVisible();
   });
 
   it('shows the log of a picked step, and closes it', async () => {

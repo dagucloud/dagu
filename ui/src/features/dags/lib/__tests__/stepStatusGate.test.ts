@@ -136,61 +136,54 @@ describe('canRetryStep', () => {
     }
   });
 
-  it('excludes agents and node targets from a running parallel invocation', () => {
+  it('retries a failed child step only through its running parallel call', () => {
     const run = {
       dagRunId: 'child',
       attemptId: 'old',
       status: Status.Failed,
-      finishedAt: '2026-01-01',
-      rootDAGRunName: 'root',
       rootDAGRunId: 'run',
-      parentDAGRunId: 'run',
     };
-    const root = {
-      name: 'root',
-      dagRunId: 'run',
-      attemptId: 'a',
-      status: Status.Running,
-      nodes: [
-        {
-          status: NodeStatus.Running,
-          step: { name: 'fan', call: 'child', parallel: {} },
-          subRuns: [{ dagRunId: 'child' }],
-        },
-      ],
-    } as components['schemas']['DAGRunDetails'];
-    const p = { runDags: true, rootRunning: true, root };
-    const failed = node(NodeStatus.Failed);
-    expect(canRetryStep(run, failed, p).disabled).toBe(false);
-    for (const type of ['agent', 'nodes']) {
-      failed.step.executorConfig = { type };
-      expect(canRetryStep(run, failed, p).disabled).toBe(true);
-    }
-    const targeted = node(NodeStatus.Failed);
-    targeted.nodeRuns = {
-      total: 1,
-      failed: 1,
-      running: 0,
-      notStarted: 0,
-      waiting: 0,
-      succeeded: 0,
-      aborted: 0,
-      disabled: 0,
-      removed: 0,
-    };
-    expect(canRetryStep(run, targeted, p).disabled).toBe(true);
+    const root = (status: NodeStatus) =>
+      ({
+        dagRunId: 'run',
+        attemptId: 'a',
+        status: Status.Running,
+        nodes: [
+          {
+            status,
+            step: { name: 'fan', call: 'child', parallel: {} },
+            subRuns: [{ dagRunId: 'child' }],
+          },
+        ],
+      }) as components['schemas']['DAGRunDetails'];
+    const p = { runDags: true, rootRunning: true };
+    const failed = { ...node(NodeStatus.Failed), failureId: 'old' };
+    expect(
+      canRetryStep(run, failed, { ...p, root: root(NodeStatus.Running) })
+    ).toEqual({
+      ok: true,
+      disabled: false,
+      parallelChild: { rootAttemptId: 'a', parentStep: 'fan' },
+    });
+    expect(
+      canRetryStep(run, failed, { ...p, root: root(NodeStatus.Failed) })
+        .disabled
+    ).toBe(true);
+    expect(
+      canRetryStep(run, node(NodeStatus.Failed), {
+        ...p,
+        root: root(NodeStatus.Running),
+      }).disabled
+    ).toBe(true);
   });
 
-  it('requires a failed step, an attempt and a current offer for a running root', () => {
+  it('requires an attempt and a current offer for a running root', () => {
     const run = { status: Status.Running, attemptId: 'first' };
     const failed = { ...node(NodeStatus.Failed), failureId: 'one' };
     const p = { runDags: true, rootRunning: false };
     expect(canRetryStep(run, failed, p).disabled).toBe(false);
     expect(
       canRetryStep(run, { ...failed, failureId: undefined }, p).disabled
-    ).toBe(true);
-    expect(
-      canRetryStep(run, { ...failed, status: NodeStatus.Success }, p).disabled
     ).toBe(true);
     expect(
       canRetryStep(run, failed, { ...p, rootRunning: true }).disabled

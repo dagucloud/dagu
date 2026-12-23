@@ -56,7 +56,7 @@ import { WorkspaceDataContext } from '../data/context';
 import { hasNodeRuns, nodesByStep } from '../data/runFacts';
 import { RunTimelineWithOpener } from '../dock/tabs/runTabBodies';
 import { NodeRunsPanel } from '../nodes/NodeRunsPanel';
-import { StepFactsContent, StepRunButtons } from '../step/StepFacts';
+import { StepFacts } from '../step/StepFacts';
 import {
   LogPageLink,
   runLogPageURL,
@@ -65,11 +65,7 @@ import {
 import { StepManualActions } from '../step/StepManualActions';
 import type { StepRunTarget } from '../step/StepRunView';
 import { StepSubRunStrip } from '../step/StepSubRunStrip';
-import {
-  allSubRunsOf,
-  useStepRunActions,
-  useStepSubRunsOpener,
-} from '../step/useStepRunActions';
+import { allSubRunsOf, useStepSubRunsOpener } from '../step/useStepRunActions';
 import { Z } from '../zLayers';
 
 const DetailsCanvas = lazy(
@@ -403,9 +399,9 @@ function SubRunActivity({
 type PaneTab = 'details' | 'log';
 
 /**
- * One step of the run, over the right of the graph: its retry and status
- * actions above the tabs, its facts and approval in Details, its output in
- * Log. A step that waits for a person opens on Details, any other on Log.
+ * One step of the run, over the right of the graph: its facts and actions
+ * (retry, status, approval) in Details, its output in Log. A step that waits
+ * for a person opens on Details, any other on Log.
  */
 function RunStepPane({
   run,
@@ -429,7 +425,6 @@ function RunStepPane({
   const fileName = usePageFile(run);
   const remoteNode = useRemoteNode();
   const idPrefix = useId();
-  const actions = useStepRunActions({ holder: run, onChanged });
   const [tab, setTab] = useState<PaneTab>(
     node.status === NodeStatus.Waiting ? 'details' : 'log'
   );
@@ -467,12 +462,6 @@ function RunStepPane({
         </div>
         <IconButton icon={X} size="sm" label={ts('Close')} onClick={onClose} />
       </header>
-      <StepRunButtons
-        node={node}
-        actions={actions}
-        className="shrink-0 border-b border-border px-3 py-1.5"
-      />
-      {actions.dialogs}
       <TabStrip
         label={ts('Step')}
         idPrefix={idPrefix}
@@ -491,13 +480,12 @@ function RunStepPane({
       >
         {tab === 'details' ? (
           <div className="space-y-3 p-3">
-            <StepFactsContent
-              externalActions
-              actions={actions}
+            <StepFacts
               target={target}
               holder={run}
               node={node}
               onOpenLogs={openLogs}
+              onRunChanged={onChanged}
               onOpenNodes={onOpenNodes}
             />
             <StepManualActions

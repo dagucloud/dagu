@@ -172,43 +172,41 @@ describe('useBoundedDAGRunDetails', () => {
     expect(fetchDAGRunDetailsMock).toHaveBeenCalledTimes(2);
   });
 
-  it('follows a queued child retry without SSE until the replacement finishes', async () => {
-    const previous = {
+  it('polls an ended child without SSE while its failure can be retried', async () => {
+    const failed = {
       dagRunId: 'child',
       attemptId: 'old',
       status: Status.Failed,
+      nodes: [{ failureId: 'old' }],
     };
-    const next = { ...previous, attemptId: 'new', status: Status.Success };
-    fetchDAGRunDetailsMock.mockResolvedValue(previous);
-    const { result, rerender } = renderHook(
-      (followAttemptId?: string) =>
-        useBoundedDAGRunDetails({
-          target: createTarget({
-            parentName: 'root',
-            parentDAGRunId: 'root-id',
-            subDAGRunId: 'child',
-          }),
-          pollIntervalMs: 2000,
-          followAttemptId,
+    const retried = {
+      dagRunId: 'child',
+      attemptId: 'new',
+      status: Status.Success,
+      nodes: [{}],
+    };
+    fetchDAGRunDetailsMock.mockResolvedValue(failed);
+    const { result } = renderHook(() =>
+      useBoundedDAGRunDetails({
+        target: createTarget({
+          parentName: 'root',
+          parentDAGRunId: 'root-id',
+          subDAGRunId: 'child',
         }),
-      { initialProps: undefined as string | undefined }
+        pollIntervalMs: 2000,
+      })
     );
-    await act(async () => {
-      await Promise.resolve();
-    });
-    rerender('old');
-    await act(async () => {
-      await result.current.refresh();
-    });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(4000);
-    });
-    expect(result.current.data).toEqual(previous);
-    fetchDAGRunDetailsMock.mockResolvedValue(next);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2000);
     });
-    expect(result.current.data).toEqual(next);
+    expect(result.current.data).toEqual(failed);
+
+    fetchDAGRunDetailsMock.mockResolvedValue(retried);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(result.current.data).toEqual(retried);
+
     const count = fetchDAGRunDetailsMock.mock.calls.length;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(6000);

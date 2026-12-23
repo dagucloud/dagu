@@ -1999,9 +1999,6 @@ export const baseFrench = {
   'Retry loading more': 'Réessayer de charger la suite',
   'Retry queue': 'Réessayer la mise en file d’attente',
   'Retry request accepted': 'Demande de nouvelle tentative acceptée',
-  'Steps that keep running': 'Étapes qui poursuivent leur exécution',
-  'Keep unchanged': 'Conserver en l’état',
-  'Retry downstream': 'Relancer les étapes en aval',
   'Blocked steps can start once their dependencies are satisfied.':
     'Les étapes bloquées peuvent démarrer dès que leurs dépendances sont satisfaites.',
   'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.':
@@ -2011,7 +2008,6 @@ export const baseFrench = {
   'This retry is no longer available. Close this dialog and check the run.':
     'Cette nouvelle tentative n’est plus disponible. Fermez cette boîte de dialogue et vérifiez l’exécution.',
   'Step retry accepted': 'Nouvelle tentative de l’étape acceptée',
-  'Recheck dependencies': 'Revérifier les dépendances',
   'Retry scope': 'Portée de la nouvelle tentative',
   'Retry selected': 'Réessayer la sélection',
   'Retry step': 'Réessayer l’étape',

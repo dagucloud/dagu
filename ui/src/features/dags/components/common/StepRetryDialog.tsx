@@ -19,9 +19,8 @@ import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { I18nText } from '@/i18n/I18nText';
 import { Play, X } from 'lucide-react';
 import { useContext, useRef, useState } from 'react';
-import { components, NodeStatus, Status } from '../../../../api/v1/schema';
+import { components, Status } from '../../../../api/v1/schema';
 import { DAGContext } from '../../contexts/DAGContext';
-import { FollowChildRetryContext } from '../../contexts/RootDAGRunContext';
 import type { StepRetryGate } from '../../lib/stepStatusGate';
 
 type Props = {
@@ -38,69 +37,8 @@ type Props = {
   onRetried?: () => void;
 };
 
-// The running attempt owns the graph, including edges inferred from outputs.
-// The owner still checks eligibility when the operator confirms.
-function RetryImpact({
-  nodes,
-  stepName,
-  runningAttempt,
-  includeDownstream,
-}: {
-  nodes: Props['dagRun']['nodes'];
-  stepName: string;
-  runningAttempt: boolean;
-  includeDownstream: boolean;
-}) {
-  const children = new Map<string, string[]>();
-  const running: string[] = [];
-  for (const { step, status } of nodes) {
-    if (runningAttempt && status === NodeStatus.Running)
-      running.push(step.name);
-    for (const parent of [
-      ...(step.depends ?? []),
-      ...(step.inferredDepends ?? []),
-    ]) {
-      const list = children.get(parent);
-      if (list) list.push(step.name);
-      else children.set(parent, [step.name]);
-    }
-  }
-  const recheck = new Set([stepName]);
-  for (const parent of recheck) {
-    for (const child of children.get(parent) ?? []) recheck.add(child);
-  }
-  recheck.delete(stepName);
-
-  if (!recheck.size && !running.length) return null;
-  return (
-    <dl className="max-h-[25vh] space-y-2 overflow-y-auto break-words rounded-md bg-muted p-3">
-      {recheck.size > 0 && (
-        <div>
-          <dt className="text-xs text-muted-foreground">
-            <I18nText
-              text={
-                runningAttempt
-                  ? 'Recheck dependencies'
-                  : includeDownstream
-                    ? 'Retry downstream'
-                    : 'Keep unchanged'
-              }
-            />
-          </dt>
-          <dd className="font-mono">{[...recheck].join(', ')}</dd>
-        </div>
-      )}
-      {running.length > 0 && (
-        <div>
-          <dt className="text-xs text-muted-foreground">
-            <I18nText text="Steps that keep running" />
-          </dt>
-          <dd className="font-mono">{running.join(', ')}</dd>
-        </div>
-      )}
-    </dl>
-  );
-}
+const RETRY_UNAVAILABLE =
+  'This retry is no longer available. Close this dialog and check the run.';
 
 /**
  * Asks to retry one step, with the retry scope and the precondition bypass.
@@ -119,7 +57,6 @@ export function StepRetryDialog({
   const client = useClient();
   const config = useConfig();
   const dagContext = useContext(DAGContext);
-  const followChildRetry = useContext(FollowChildRetryContext);
   const remoteNode = useRemoteNode();
   const { showToast } = useSimpleToast();
   const { ts } = useI18n();
@@ -137,24 +74,19 @@ export function StepRetryDialog({
     running: dagRun.status === Status.Running,
     rootName: dagRun.rootDAGRunName,
     rootId: dagRun.rootDAGRunId,
-    parallelChild,
-    failureId: parallelChild ? dagRun.attemptId : failureId,
+    rootAttemptId: parallelChild?.rootAttemptId,
+    parentStep: parallelChild?.parentStep,
+    failureId,
   };
   // Refreshing the run must never retarget an open confirmation.
   const [target, setTarget] = useState(current);
   const stale =
-    target.name !== current.name ||
-    target.id !== current.id ||
-    target.attemptId !== current.attemptId ||
-    target.stepName !== stepName ||
-    target.remoteNode !== remoteNode ||
-    target.running !== current.running ||
-    target.rootName !== current.rootName ||
-    target.rootId !== current.rootId ||
-    target.parallelChild?.rootAttemptId !== parallelChild?.rootAttemptId ||
-    target.parallelChild?.parentStep !== parallelChild?.parentStep ||
-    target.failureId !== current.failureId ||
-    (target.running && (!target.failureId || !target.attemptId || disabled));
+    (Object.keys(current) as (keyof typeof current)[]).some(
+      (key) => target[key] !== current[key]
+    ) ||
+    (target.running && disabled);
+  // A retry in the running attempt, not a retry of an ended run.
+  const inRunningAttempt = target.running || !!target.parentStep;
 
   // Adjusted during render so a reopened dialog never shows the old options.
   const [prevOpen, setPrevOpen] = useState(open);
@@ -173,6 +105,41 @@ export function StepRetryDialog({
     !!dagRun.rootDAGRunName &&
     dagRun.rootDAGRunId !== dagRun.dagRunId;
 
+  /** Returns the message of a retry that was not accepted. */
+  const retryInRunningAttempt = async (): Promise<string | undefined> => {
+    const child = target.parentStep && {
+      parentStep: target.parentStep,
+      subDAGRunId: target.id,
+      includeDownstream,
+      bypassPreconditions,
+    };
+    const attemptId = child ? target.rootAttemptId : target.attemptId;
+    if (!attemptId || !target.failureId) return ts(RETRY_UNAVAILABLE);
+    const { error } = await client.POST(
+      '/dag-runs/{name}/{dagRunId}/attempts/{attemptId}/retry',
+      {
+        params: {
+          path: {
+            name: child ? target.rootName : target.name,
+            dagRunId: child ? target.rootId : target.id,
+            attemptId,
+          },
+          query: { remoteNode },
+        },
+        body: {
+          stepName: target.stepName,
+          failureId: target.failureId,
+          ...(child && { child }),
+        },
+      }
+    );
+    if (!error) return undefined;
+    return (
+      error.message ||
+      ts('Retry not confirmed. Check the run before trying again.')
+    );
+  };
+
   const handleRetry = async () => {
     if (!config.permissions.runDags || pending.current || stale || disabled)
       return;
@@ -181,57 +148,11 @@ export function StepRetryDialog({
     setLoading(true);
     setError(null);
     try {
-      if (target.running || target.parallelChild) {
-        const child = target.parallelChild;
-        const name = child ? target.rootName : target.name;
-        const dagRunId = child ? target.rootId : target.id;
-        const attemptId = child ? child.rootAttemptId : target.attemptId;
-        if (
-          !name ||
-          !dagRunId ||
-          !attemptId ||
-          !target.failureId ||
-          isSubDAGRun !== !!child
-        )
-          return;
-        const { error } = await client.POST(
-          '/dag-runs/{name}/{dagRunId}/attempts/{attemptId}/retry',
-          {
-            params: {
-              path: {
-                name,
-                dagRunId,
-                attemptId,
-              },
-              query: { remoteNode },
-            },
-            body: {
-              stepName: target.stepName,
-              failureId: target.failureId,
-              ...(child && {
-                child: {
-                  parentStep: child.parentStep,
-                  subDAGRunId: target.id,
-                  includeDownstream,
-                  bypassPreconditions,
-                },
-              }),
-            },
-          }
-        );
-        if (error) {
-          setError(
-            error.message ||
-              ts('Retry not confirmed. Check the run before trying again.')
-          );
+      if (inRunningAttempt) {
+        const refused = await retryInRunningAttempt();
+        if (refused) {
+          setError(refused);
         } else {
-          if (child) {
-            followChildRetry?.({
-              ...child,
-              runId: target.id,
-              attemptId: target.failureId,
-            });
-          }
           onOpenChange(false);
           showToast(ts('Step retry accepted'));
         }
@@ -279,7 +200,7 @@ export function StepRetryDialog({
     } finally {
       pending.current = false;
       setLoading(false);
-      if (target.running || target.parallelChild) {
+      if (inRunningAttempt) {
         if (onRetried) onRetried();
         else dagContext.refresh();
       }
@@ -315,11 +236,7 @@ export function StepRetryDialog({
           </p>
           {stale && (
             <p role="alert">
-              <I18nText
-                text={
-                  'This retry is no longer available. Close this dialog and check the run.'
-                }
-              />
+              <I18nText text={RETRY_UNAVAILABLE} />
             </p>
           )}
           <fieldset className="space-y-1.5">
@@ -393,14 +310,6 @@ export function StepRetryDialog({
               </span>
             </span>
           </label>
-          {open && !stale && (
-            <RetryImpact
-              nodes={dagRun.nodes}
-              stepName={target.stepName}
-              runningAttempt={target.running}
-              includeDownstream={includeDownstream}
-            />
-          )}
           {target.running && (
             <p className="text-xs text-muted-foreground">
               <I18nText text="Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back." />

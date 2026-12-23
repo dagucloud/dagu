@@ -1897,9 +1897,6 @@ export const baseChinese = {
   'Retry loading more': '重试加载更多',
   'Retry queue': '重试队列',
   'Retry request accepted': '已接受重试请求',
-  'Steps that keep running': '继续运行的步骤',
-  'Keep unchanged': '保持不变',
-  'Retry downstream': '重试下游步骤',
   'Blocked steps can start once their dependencies are satisfied.':
     '依赖满足后，被阻断的步骤可以继续执行。',
   'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.':
@@ -1909,7 +1906,6 @@ export const baseChinese = {
   'This retry is no longer available. Close this dialog and check the run.':
     '此重试已不可用。请关闭此对话框并检查运行。',
   'Step retry accepted': '已接受步骤重试',
-  'Recheck dependencies': '重新检查依赖',
   'Retry scope': '重试范围',
   'Retry selected': '重试所选',
   'Retry step': '重试步骤',
