@@ -36,7 +36,6 @@ func TestDataRoot(t *testing.T) {
 
 			assert.Equal(t, "test-dag", dr.prefix, "prefix should be set correctly")
 			assert.Equal(t, filepath.Join(baseDir, "test-dag", "dag-runs"), dr.dagRunsDir, "path should be set correctly")
-			assert.Equal(t, "*/*/*/"+DAGRunDirPrefix+"*", dr.globPattern, "globPattern should be set correctly")
 		})
 
 		t.Run("WithYAMLExtension", func(t *testing.T) {

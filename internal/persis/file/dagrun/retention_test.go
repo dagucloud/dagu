@@ -71,8 +71,7 @@ func (f *retentionFixture) write(attempt *Attempt, dag *ir.DAG, runID string, st
 // runIDs returns the IDs of the runs that the DAG still holds, oldest first.
 func (f *retentionFixture) runIDs(dagName string) []string {
 	f.t.Helper()
-	root := f.store.dataRoot(dagName)
-	paths, err := fileutil.GlobIn(root.dagRunsDir, root.globPattern)
+	paths, err := fileutil.GlobIn(f.store.dataRoot(dagName).dagRunsDir, dagRunDirsPattern)
 	require.NoError(f.t, err)
 	ids := make([]string, 0, len(paths))
 	for _, path := range paths {
