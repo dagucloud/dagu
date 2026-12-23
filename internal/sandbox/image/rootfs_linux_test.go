@@ -255,11 +255,29 @@ func TestLayers(t *testing.T) {
 		{name: "symbolic link loop", layers: [][]entry{{symlink("a", "b"), symlink("b", "a"), file("a/x", "x")}}, err: "too many levels of symbolic links"},
 		{name: "file as a parent", layers: [][]entry{{file("f", "f"), file("f/x", "x")}}, err: "not a directory"},
 		{name: "long name", layers: [][]entry{{file(strings.Repeat("n", 256), "")}}, err: "longer than 255 bytes"},
+		{name: "long path", layers: [][]entry{{file(strings.Repeat("d/", 2048)+"f", "")}}, err: "the path is longer than 4096 bytes"},
 		{name: "empty link target", layers: [][]entry{{symlink("l", "")}}, err: "is not valid"},
+		{name: "long link target", layers: [][]entry{{symlink("l", strings.Repeat("t", 4096))}}, err: "is not valid"},
 		{
-			name:   "device out of range",
+			name:   "long name in a link target",
+			layers: [][]entry{{symlink("l", strings.Repeat("n", 256)), file("l/x", "x")}},
+			err:    "longer than 255 bytes",
+		},
+		{name: "root that is not a directory", layers: [][]entry{{file(".", "")}}, err: "the root of the image must be a directory"},
+		{
+			name:   "owner out of range",
+			layers: [][]entry{{owned(file("f", ""), 0o644, 1<<32, 0)}},
+			err:    "the owner 4294967296:0 is out of range",
+		},
+		{
+			name:   "device major out of range",
 			layers: [][]entry{{{hdr: tar.Header{Typeflag: tar.TypeChar, Name: "c", Devmajor: 4096}}}},
-			err:    "out of range",
+			err:    "the device 4096:0 is out of range",
+		},
+		{
+			name:   "device minor out of range",
+			layers: [][]entry{{{hdr: tar.Header{Typeflag: tar.TypeChar, Name: "c", Devminor: 1 << 20}}}},
+			err:    "the device 0:1048576 is out of range",
 		},
 		{name: "unknown type", layers: [][]entry{{{hdr: tar.Header{Typeflag: 'Z', Name: "z"}}}}, err: "is not supported"},
 	}
@@ -341,13 +359,16 @@ func readImage(t *testing.T, path string) map[string]testFile {
 		if !ino.IsDir() {
 			return
 		}
+		dots := 0
 		require.NoError(t, ino.IterDirents(func(name string, typ uint8, child uint64) error {
 			switch name {
 			case ".":
 				require.Equal(t, nid, child, "%s/.", path)
+				dots++
 				return nil
 			case "..":
 				require.Equal(t, parent, child, "%s/..", path)
+				dots++
 				return nil
 			}
 			_, c := read(child)
@@ -355,6 +376,7 @@ func readImage(t *testing.T, path string) map[string]testFile {
 			walk(strings.TrimSuffix(path, "/")+"/"+name, child, nid)
 			return nil
 		}))
+		require.Equal(t, 2, dots, "%s has the entries . and ..", path)
 	}
 	walk("/", img.RootNid(), img.RootNid())
 	return files

@@ -240,11 +240,14 @@ func TestPlatform(t *testing.T) {
 	require.ErrorContains(t, err, "the image is for windows/")
 }
 
-// A pull stores nothing that does not match the digests that name it.
+// A pull stores nothing that does not match the descriptors that name it,
+// by digest and size.
 func TestDigests(t *testing.T) {
 	tests := []struct {
 		name string
-		// tamper changes what the registry sends for a pushed image.
+		// editManifest, when set, changes the manifest before the push.
+		editManifest func(*ocispec.Manifest)
+		// tamper, when set, changes what the registry sends for the image.
 		tamper func(reg *testRegistry, image ocispec.Descriptor)
 		ref    func(image ocispec.Descriptor) string
 		err    string
@@ -276,6 +279,11 @@ func TestDigests(t *testing.T) {
 			err: "does not match its digest",
 		},
 		{
+			name:         "negative size",
+			editManifest: func(m *ocispec.Manifest) { m.Layers[0].Size = -1 },
+			err:          "the size -1 is negative",
+		},
+		{
 			name: "pinned manifest",
 			tamper: func(reg *testRegistry, image ocispec.Descriptor) {
 				reg.serveManifest("app", image.Digest, append(reg.manifestBody(image), ' '))
@@ -287,8 +295,10 @@ func TestDigests(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			reg := newTestRegistry(t)
-			image := reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("f", "f"))}})
-			tt.tamper(reg, image)
+			image := reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("f", "f"))}, editManifest: tt.editManifest})
+			if tt.tamper != nil {
+				tt.tamper(reg, image)
+			}
 			ref := "app:1"
 			if tt.ref != nil {
 				ref = tt.ref(image)

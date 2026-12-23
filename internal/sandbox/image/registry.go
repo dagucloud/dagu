@@ -408,11 +408,18 @@ func (r *registry) token(ctx context.Context, realm, service string) (string, er
 	if resp.StatusCode != http.StatusOK {
 		return "", statusError(resp)
 	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxTokenSize+1))
+	if err != nil {
+		return "", fmt.Errorf("read the token: %w", err)
+	}
+	if len(data) > maxTokenSize {
+		return "", fmt.Errorf("the token service sent more than %d bytes", maxTokenSize)
+	}
 	var body struct {
 		Token       string `json:"token"`
 		AccessToken string `json:"access_token"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxTokenSize)).Decode(&body); err != nil {
+	if err := json.Unmarshal(data, &body); err != nil {
 		return "", fmt.Errorf("read the token: %w", err)
 	}
 	token := cmp.Or(body.Token, body.AccessToken)

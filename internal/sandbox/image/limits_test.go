@@ -9,8 +9,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
 	"runtime"
 	"strings"
 	"testing"
@@ -20,18 +22,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A hostile image cannot make a pull take more than the store's size limit,
-// in downloads, uncompressed layers, or the image it stores.
+// A hostile image or registry cannot make a pull take more than its bounds:
+// the store's size limit in downloads, uncompressed layers, and the image it
+// stores, and fixed bounds on what the pull reads into memory.
 func TestLimits(t *testing.T) {
 	const limit = 1 << 20
 	many := make([]entry, 400)
 	for i := range many {
 		many[i] = file(fmt.Sprintf("f%d", i), "x")
 	}
+	small := testImage{layers: []testLayer{layerOf(file("f", "f"))}}
 	tests := []struct {
 		name  string
 		image testImage
-		err   string
+		// intercept, when set, answers requests instead of the registry.
+		intercept func(reg *testRegistry) func(http.ResponseWriter, *http.Request) bool
+		err       string
 	}{
 		{
 			name:  "download",
@@ -57,6 +63,14 @@ func TestLimits(t *testing.T) {
 			err:   fmt.Sprintf("the uncompressed layers hold more than %d bytes", limit),
 		},
 		{
+			name: "zstd window",
+			image: testImage{layers: []testLayer{
+				// A window of 256 MiB, twice maxZstdWindow.
+				{mediaType: ocispec.MediaTypeImageLayerZstd, entries: []entry{file("f", "f")}, zstdWindowLog: 28},
+			}},
+			err: "window size exceeded",
+		},
+		{
 			// Each small file takes a block of the image, but few bytes of
 			// the layer.
 			name:  "image",
@@ -68,11 +82,53 @@ func TestLimits(t *testing.T) {
 			image: testImage{layers: []testLayer{{raw: sparseLayer("huge", math.MaxInt64)}}},
 			err:   fmt.Sprintf("the image takes more than %d bytes", limit),
 		},
+		{
+			name:  "manifest",
+			image: small,
+			intercept: func(*testRegistry) func(http.ResponseWriter, *http.Request) bool {
+				return func(w http.ResponseWriter, r *http.Request) bool {
+					if !strings.Contains(r.URL.Path, "/manifests/") {
+						return false
+					}
+					w.Header().Set("Content-Type", ocispec.MediaTypeImageManifest)
+					_, _ = w.Write(bytes.Repeat([]byte(" "), maxManifestSize+1))
+					return true
+				}
+			},
+			err: fmt.Sprintf("the manifest has more than %d bytes", maxManifestSize),
+		},
+		{
+			name: "config",
+			image: testImage{
+				layers:       small.layers,
+				editManifest: func(m *ocispec.Manifest) { m.Config.Size = maxConfigSize + 1 },
+			},
+			err: fmt.Sprintf("the config has %d bytes, more than %d", maxConfigSize+1, maxConfigSize),
+		},
+		{
+			name:  "token",
+			image: small,
+			intercept: func(reg *testRegistry) func(http.ResponseWriter, *http.Request) bool {
+				return func(w http.ResponseWriter, r *http.Request) bool {
+					if r.URL.Path == "/token" {
+						_ = json.NewEncoder(w).Encode(map[string]string{"token": strings.Repeat("t", maxTokenSize)})
+						return true
+					}
+					w.Header().Set("WWW-Authenticate", `Bearer realm="`+reg.server.URL+`/token"`)
+					w.WriteHeader(http.StatusUnauthorized)
+					return true
+				}
+			},
+			err: fmt.Sprintf("the token service sent more than %d bytes", maxTokenSize),
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			reg := newTestRegistry(t)
 			reg.push("app", "1", tt.image)
+			if tt.intercept != nil {
+				reg.setIntercept(tt.intercept(reg))
+			}
 			s, dir := openStore(t, limit)
 			_, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
 			require.ErrorContains(t, err, tt.err)

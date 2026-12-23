@@ -178,6 +178,9 @@ type testLayer struct {
 	entries   []entry
 	// raw, when set, is the tar of the layer instead of entries.
 	raw []byte
+	// zstdWindowLog, when set, makes a zstd layer declare a window of
+	// 1<<zstdWindowLog bytes.
+	zstdWindowLog int
 }
 
 // entry is an entry of a layer: a header, and the content of a regular
@@ -240,7 +243,7 @@ func (r *testRegistry) push(repo, tag string, img testImage) ocispec.Descriptor 
 	for _, l := range img.layers {
 		raw := l.tar(t)
 		config.RootFS.DiffIDs = append(config.RootFS.DiffIDs, digest.FromBytes(raw))
-		layers = append(layers, r.addBlob(compress(t, l.mediaType, raw)))
+		layers = append(layers, r.addBlob(compress(t, l, raw)))
 	}
 	if img.editConfig != nil {
 		img.editConfig(&config)
@@ -322,11 +325,11 @@ func (r *testRegistry) pushIndex(repo, tag string, manifests ...ocispec.Descript
 	return r.addManifest(repo, tag, ocispec.MediaTypeImageIndex, index)
 }
 
-// compress returns a layer as a blob of mediaType, gzip by default, with
-// the media type.
-func compress(t *testing.T, mediaType string, raw []byte) (string, []byte) {
+// compress returns the tar raw of l as a blob of l's media type, gzip by
+// default, with the media type.
+func compress(t *testing.T, l testLayer, raw []byte) (string, []byte) {
 	var buf bytes.Buffer
-	switch mediaType {
+	switch l.mediaType {
 	case "", ocispec.MediaTypeImageLayerGzip:
 		w := gzip.NewWriter(&buf)
 		_, err := w.Write(raw)
@@ -334,15 +337,28 @@ func compress(t *testing.T, mediaType string, raw []byte) (string, []byte) {
 		require.NoError(t, w.Close())
 		return ocispec.MediaTypeImageLayerGzip, buf.Bytes()
 	case ocispec.MediaTypeImageLayerZstd:
+		if l.zstdWindowLog != 0 {
+			return l.mediaType, zstdFrame(t, l.zstdWindowLog, raw)
+		}
 		w, err := zstd.NewWriter(&buf)
 		require.NoError(t, err)
 		_, err = w.Write(raw)
 		require.NoError(t, err)
 		require.NoError(t, w.Close())
-		return mediaType, buf.Bytes()
+		return l.mediaType, buf.Bytes()
 	default:
-		return mediaType, raw
+		return l.mediaType, raw
 	}
+}
+
+// zstdFrame returns raw as a zstd frame of one uncompressed block, which
+// declares a window of 1<<windowLog bytes. An encoder shrinks the window of
+// a frame to its content.
+func zstdFrame(t *testing.T, windowLog int, raw []byte) []byte {
+	require.Less(t, len(raw), 1<<17, "a block holds at most 128 KiB")
+	block := len(raw)<<3 | 1 // the size, and the flag of the last block
+	frame := []byte{0x28, 0xb5, 0x2f, 0xfd, 0, byte(windowLog-10) << 3, byte(block), byte(block >> 8), byte(block >> 16)}
+	return append(frame, raw...)
 }
 
 // openStore opens a store in a new directory.
