@@ -233,6 +233,32 @@ func TestHTTPSOnly(t *testing.T) {
 	}
 }
 
+// An error status names the URL that failed without its user and query, in
+// which a signed URL that a registry redirects to holds a credential.
+func TestSignedURL(t *testing.T) {
+	reg := newTestRegistry(t)
+	reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("f", "f"))}})
+	reg.setIntercept(func(w http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case r.URL.Query().Has("X-Amz-Signature"):
+			http.Error(w, "expired", http.StatusForbidden)
+		case strings.Contains(r.URL.Path, "/blobs/"):
+			http.Redirect(w, r, "http://alice:hunter2@"+r.Host+"/signed"+r.URL.Path+"?X-Amz-Signature=SECRET", http.StatusTemporaryRedirect)
+		default:
+			return false
+		}
+		return true
+	})
+	s, _ := openStore(t, 1<<30)
+
+	_, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
+	require.ErrorContains(t, err, "/signed/v2/app/blobs/")
+	require.ErrorContains(t, err, "403 Forbidden")
+	for _, secret := range []string{"alice", "hunter2", "SECRET"} {
+		assert.NotContains(t, err.Error(), secret)
+	}
+}
+
 // A registry that is not on the loopback interface is reached only over
 // HTTPS: one that serves plain HTTP gets no request, and a redirect to plain
 // HTTP on the registry's own host is refused.
