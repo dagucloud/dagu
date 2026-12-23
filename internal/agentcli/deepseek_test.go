@@ -122,6 +122,21 @@ func TestDeepseekCommand(t *testing.T) {
 		string(files["mcp.yml"]))
 }
 
+// The args of an agent.run step come after the options of the launcher of
+// dsh, which stops reading them at the first option it does not know.
+func TestDeepseekStepArgs(t *testing.T) {
+	t.Parallel()
+	files := memFiles{}
+	delivery, err := deepseekDeliver(nil, files)
+	require.NoError(t, err)
+	command, err := deepseekCommand(Input{Files: files, Prompt: "review", MCP: delivery, Args: []string{"--verbose"}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		"--profile", "headless", "--patch", "/read-only/dagu.yml",
+		"--verbose", "--approval-policy", "never", "--json", "--", "-",
+	}, command.Args)
+}
+
 // harness.run passes --patch before every other option of dsh, which
 // stops reading --patch at the first option it does not know.
 func TestDeepseekHarnessRun(t *testing.T) {

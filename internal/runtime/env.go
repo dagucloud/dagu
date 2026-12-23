@@ -57,6 +57,12 @@ type Env struct {
 	// ForeachItem identifies, within the DAG run, the foreach item whose
 	// body the step runs in, nested items included; empty outside a body.
 	ForeachItem string
+	// ForeachLane tells the item apart from the items that run beside it:
+	// a foreach step runs at most max_concurrent items at a time, each in a
+	// lane, and a lane runs its items one after another. It names the step
+	// and the lane, after those of the enclosing loops, and is empty outside
+	// a body.
+	ForeachLane string
 	// ForeachParentEntries holds the values a foreach body step reads from
 	// its foreach step: that step's env and the output variables visible to
 	// it. They are kept apart from the DAG context scope because a child run
@@ -205,11 +211,12 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 	// and adds step-specific environment variables
 	scope := rCtx.EnvScope
 	var foreach cmnvalue.Values
-	var foreachItem string
+	var foreachItem, foreachLane string
 	var foreachParentEntries []cmnvalue.EnvEntry
 	if inherited, ok := LookupEnv(ctx); ok {
 		foreach = inherited.Foreach
 		foreachItem = inherited.ForeachItem
+		foreachLane = inherited.ForeachLane
 		foreachParentEntries = inherited.ForeachParentEntries
 	}
 	if scope == nil {
@@ -233,6 +240,7 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 		StepMap:              make(map[string]cmnvalue.StepInfo, len(steps)),
 		Foreach:              foreach,
 		ForeachItem:          foreachItem,
+		ForeachLane:          foreachLane,
 		ForeachParentEntries: foreachParentEntries,
 		WorkingDir:           workingDir,
 		reportedRefs:         make(map[string]struct{}),

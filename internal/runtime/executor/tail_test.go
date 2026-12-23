@@ -5,6 +5,8 @@ package executor
 
 import (
 	"bytes"
+	"io"
+	"strings"
 	"testing"
 	"unicode/utf8"
 
@@ -83,6 +85,41 @@ func TestTailWriter_MasksBeforeCut(t *testing.T) {
 	}
 	assert.Equal(t, "token ******* denied", tw.Tail())
 	assert.Equal(t, "token 0123456789abcdefghijklmnopqrstuvwxyz denied", out.String())
+}
+
+// readRecorder records the lowest offset that is read.
+type readRecorder struct {
+	io.ReaderAt
+	lowest int64
+}
+
+func (r *readRecorder) ReadAt(p []byte, off int64) (int, error) {
+	r.lowest = min(r.lowest, off)
+	return r.ReaderAt.ReadAt(p, off)
+}
+
+// A file is read whole only when something in it can be masked.
+func TestTailWriter_WriteEnd(t *testing.T) {
+	t.Parallel()
+	const secret = "0123456789abcdefghijklmnopqrstuvwxyz"
+	text := strings.Repeat("a line of the log\n", 100) + "token " + secret + " denied"
+	for name, tc := range map[string]struct {
+		masker *masking.Masker
+		lowest int64
+		tail   string
+	}{
+		"Masked":   {masker: masking.NewValueMasker([]string{secret}), tail: "token ******* denied"},
+		"Unmasked": {lowest: int64(len(text)) - 20, tail: "nopqrstuvwxyz denied"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			file := &readRecorder{ReaderAt: strings.NewReader(text), lowest: int64(len(text))}
+			tw := NewTailWriterWithEncoding(io.Discard, 20, "", tc.masker)
+			assert.NoError(t, tw.WriteEnd(file, int64(len(text))))
+			assert.Equal(t, tc.tail, tw.Tail())
+			assert.Equal(t, tc.lowest, file.lowest)
+		})
+	}
 }
 
 func TestTailWriter_DecodesConfiguredEncoding(t *testing.T) {

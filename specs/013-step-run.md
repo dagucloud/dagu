@@ -21,6 +21,8 @@ command-form `run` entry.
 It also defines selected-step runs: a start request that runs only some steps,
 with explicit input values and, optionally, no trace in the history.
 
+It also defines how failed steps decide the status of the DAG-run.
+
 This spec does not define:
 
 - The `action: exec` direct argv execution contract.
@@ -479,6 +481,34 @@ An ephemeral run can be the `outputsFromRunId` source of another request while i
 - A step must not reach a terminal state while its command or script process is still running.
 
 - Outputs from an aborted or timed-out command or script attempt must not be published.
+
+### Failed Steps And Run Status
+
+These rules hold for a step of any kind.
+
+- A run that ends with a failed step is never `succeeded`.
+
+- The run is `partially_succeeded` when `continue_on` covers each failed step and at least one step succeeded. Otherwise the run is `failed`.
+
+- A failed step that `continue_on.mark_success` turns into `succeeded` does not count as failed. Some failures, such as a timeout, are never turned: the step stays `failed`, and when it is the only failed step, the run is `failed`.
+
+- A resume or a retry can run some steps and keep the others, as `dagu retry --step` does, and as an action on a sub DAG-run does in its root. A kept step that failed counts as if it had failed in the new attempt. It is not run again.
+
+- Whether `continue_on` covers a failure is decided when the step fails and is stored with the step. A kept step does not decide it again, so its dependents and the run status do not depend on its log.
+
+- A run that waits, or that was rejected or aborted, has that status instead.
+
+- An `aborted` step has not done its work. When such a step is left and the run would otherwise be `succeeded` or `partially_succeeded`, the run is `aborted`, or `failed` when the timeout of the DAG cut the step off. A DAG-level `retry_policy` does not retry the `aborted` run.
+
+- That run is incomplete when neither a stop nor a timeout ended it, but a retry kept the `aborted` step. Its error names the steps left `aborted`, and says that a retry of the run, or a step retry with `--downstream`, runs them. A CLI command that waits for the run exits with a non-zero code. A later retry that leaves no `aborted` step ends the run by the other rules.
+
+- The step that called an incomplete sub DAG-run is `aborted` too, not `failed`, so the retry policies of the step and of the root DAG-run start nothing. When the step has several sub DAG-runs, one that failed still fails the step, and one that waits keeps the step waiting. A sub DAG-run that a stop or a timeout ended is not incomplete, and ends the step as it does without a retry.
+
+- The run of an agent DAG does not follow the rule for `aborted` steps. Its agent decides whether the work is done (Spec 032).
+
+- The status selects the handler: `handler_on.failure` runs for `failed`, `handler_on.success` for `succeeded` and `partially_succeeded`, and `handler_on.abort` for `aborted`.
+
+- While a DAG-level `retry_policy` will still retry a failed root DAG-run, `handler_on.failure` waits. It runs once no automatic retry follows: after the last attempt fails, or when a failure is unsettled (Spec 074).
 
 ### Validation Errors
 

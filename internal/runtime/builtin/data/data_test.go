@@ -106,6 +106,50 @@ func TestConvertJSONLargeNumberToCSV(t *testing.T) {
 	assert.Equal(t, "id,ratio\n12345678,0.5\n", out.String())
 }
 
+func TestJSONKeepsLargeIntegers(t *testing.T) {
+	t.Parallel()
+
+	const input = `[{"big":123456789012345678901234567890,"id":1234567890123456789,"n":1.5}]`
+
+	picked := runDataPick(t, map[string]any{
+		"from": "json", "select": ".[0].id", "raw": true, "data": input,
+	})
+	assert.Equal(t, "1234567890123456789\n", picked.String())
+
+	computed := runDataPick(t, map[string]any{
+		"from": "json", "to": "yaml", "select": ".[0].big + 1", "data": input,
+	})
+	assert.Equal(t, "123456789012345678901234567891\n", computed.String())
+
+	for to, want := range map[string]string{
+		"json": "[\n  {\n    \"big\": 123456789012345678901234567890,\n    \"id\": 1234567890123456789,\n    \"n\": 1.5\n  }\n]\n",
+		"yaml": "- big: 123456789012345678901234567890\n  id: 1234567890123456789\n  \"n\": 1.5\n",
+		"csv":  "big,id,n\n123456789012345678901234567890,1234567890123456789,1.5\n",
+		"text": `[{"big":123456789012345678901234567890,"id":1234567890123456789,"n":1.5}]`,
+	} {
+		t.Run(to, func(t *testing.T) {
+			t.Parallel()
+			out := runDataConvert(t, map[string]any{"from": "json", "to": to, "data": input})
+			assert.Equal(t, want, out.String())
+		})
+	}
+}
+
+func TestConvertTSVKeepsEmptyCells(t *testing.T) {
+	t.Parallel()
+
+	out := runDataConvert(t, map[string]any{
+		"from": "tsv",
+		"to":   "json",
+		"data": "id\temail\tcity\n1\t\tOslo\n\tbob@example.com\tBern\n",
+	})
+
+	assert.JSONEq(t, `[
+		{"id":"1","email":"","city":"Oslo"},
+		{"id":"","email":"bob@example.com","city":"Bern"}
+	]`, out.String())
+}
+
 func TestPickCSVRowAsJSON(t *testing.T) {
 	t.Parallel()
 

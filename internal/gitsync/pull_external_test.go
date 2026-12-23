@@ -1730,6 +1730,83 @@ func assertPullExternalCloneAt(t *testing.T, dataDir string, want plumbing.Hash)
 	assert.True(t, status.IsClean(), status.String())
 }
 
+func TestPullReturnsErrorWhenStateCannotBeRead(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	remotePath := filepath.Join(root, "remote")
+	remoteRepo := initPullExternalTestRepo(t, remotePath)
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "initial.yaml", "steps: []\n", "initial")
+
+	dataDir := filepath.Join(root, "data")
+	clonePullExternalTestRepo(ctx, t, dataDir, remotePath)
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "gitsync", "state.json"), []byte("{"), 0600))
+
+	dagsDir := filepath.Join(root, "dags")
+	svc := gitsync.NewService(&gitsync.Config{
+		Enabled:    true,
+		Repository: remotePath,
+		Branch:     "main",
+	}, dagsDir, filepath.Join(dagsDir, "docs"), "", dataDir)
+
+	result, err := svc.Pull(ctx)
+
+	require.Error(t, err)
+	require.NotNil(t, result)
+	assert.False(t, result.Success)
+	assert.Contains(t, err.Error(), "failed to parse state file")
+}
+
+func TestStatusKeepsPullErrorWhenStateCouldNotBeRead(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	remotePath := filepath.Join(root, "remote")
+	remoteRepo := initPullExternalTestRepo(t, remotePath)
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "initial.yaml", "steps: []\n", "initial")
+
+	dataDir := filepath.Join(root, "data")
+	clonePullExternalTestRepo(ctx, t, dataDir, remotePath)
+	statePath := filepath.Join(dataDir, "gitsync", "state.json")
+
+	dagsDir := filepath.Join(root, "dags")
+	cfg := &gitsync.Config{Enabled: true, Repository: remotePath, Branch: "main"}
+	svc := gitsync.NewService(cfg, dagsDir, filepath.Join(dagsDir, "docs"), "", dataDir)
+
+	_, err := svc.Pull(ctx)
+	require.NoError(t, err)
+	before, err := svc.GetStatus(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "success", before.LastSyncStatus)
+	good, err := os.ReadFile(statePath)
+	require.NoError(t, err)
+
+	// A fresh service has no cached state, so the broken file is read.
+	svc = gitsync.NewService(cfg, dagsDir, filepath.Join(dagsDir, "docs"), "", dataDir)
+	require.NoError(t, os.WriteFile(statePath, []byte("{"), 0600))
+	_, err = svc.Pull(ctx)
+	require.Error(t, err)
+
+	// Once the file is readable again, the status still reports the failure.
+	require.NoError(t, os.WriteFile(statePath, good, 0600))
+	status, err := svc.GetStatus(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, gitsync.SummaryError, status.Summary)
+	assert.Equal(t, "error", status.LastSyncStatus)
+	require.NotNil(t, status.LastError)
+	assert.Contains(t, *status.LastError, "failed to parse state file")
+
+	// A successful pull clears it.
+	_, err = svc.Pull(ctx)
+	require.NoError(t, err)
+	status, err = svc.GetStatus(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "success", status.LastSyncStatus)
+	assert.Nil(t, status.LastError)
+}
+
 func initPullExternalTestRepo(t *testing.T, repoPath string) *git.Repository {
 	t.Helper()
 

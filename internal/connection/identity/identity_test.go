@@ -237,15 +237,23 @@ func TestChooseIssuer(t *testing.T) {
 		err    error
 		errMsg string
 	}{
-		"License":             {server: identity.Server{Licensed: licensed(true), PublicURL: publicURL}, want: cloudIssuer},
-		"PublicURL":           {server: identity.Server{Licensed: licensed(false), PublicURL: publicURL}, want: serverIssuer},
-		"Nothing":             {server: identity.Server{Licensed: licensed(false)}, err: identity.ErrNoIssuer, errMsg: "dagu identity export --issuer"},
-		"Pinned":              {server: identity.Server{Licensed: licensed(true)}, pinned: staticIssuer, want: staticIssuer},
-		"ConfiguredCloud":     {server: identity.Server{IssuerSetting: "cloud", Licensed: licensed(true)}, want: cloudIssuer},
-		"ConfiguredServer":    {server: identity.Server{IssuerSetting: "server", Licensed: licensed(true), PublicURL: publicURL}, want: serverIssuer},
-		"ConfiguredURL":       {server: identity.Server{IssuerSetting: staticIssuer + "/", Licensed: licensed(true)}, want: staticIssuer},
-		"ConfiguredAsPinned":  {server: identity.Server{IssuerSetting: "cloud"}, pinned: cloudIssuer, want: cloudIssuer},
-		"ConfiguredElse":      {server: identity.Server{IssuerSetting: staticIssuer}, pinned: serverIssuer, err: identity.ErrIssuerMismatch, errMsg: serverIssuer},
+		"License":            {server: identity.Server{Licensed: licensed(true), PublicURL: publicURL}, want: cloudIssuer},
+		"PublicURL":          {server: identity.Server{Licensed: licensed(false), PublicURL: publicURL}, want: serverIssuer},
+		"Nothing":            {server: identity.Server{Licensed: licensed(false)}, err: identity.ErrNoIssuer, errMsg: "dagu identity export --issuer"},
+		"Pinned":             {server: identity.Server{Licensed: licensed(true)}, pinned: staticIssuer, want: staticIssuer},
+		"ConfiguredCloud":    {server: identity.Server{IssuerSetting: "cloud", Licensed: licensed(true)}, want: cloudIssuer},
+		"ConfiguredServer":   {server: identity.Server{IssuerSetting: "server", Licensed: licensed(true), PublicURL: publicURL}, want: serverIssuer},
+		"ConfiguredURL":      {server: identity.Server{IssuerSetting: staticIssuer + "/", Licensed: licensed(true)}, want: staticIssuer},
+		"ConfiguredAsPinned": {server: identity.Server{IssuerSetting: "cloud"}, pinned: cloudIssuer, want: cloudIssuer},
+		"ConfiguredElse":     {server: identity.Server{IssuerSetting: staticIssuer}, pinned: serverIssuer, err: identity.ErrIssuerMismatch, errMsg: serverIssuer},
+		"PinnedServerWithoutURL": {
+			server: identity.Server{IssuerSetting: "server"}, pinned: staticIssuer,
+			err: identity.ErrIssuerMismatch, errMsg: "public_url is not set, and the server is pinned to " + staticIssuer,
+		},
+		"PinnedServerWithoutTLS": {
+			server: identity.Server{IssuerSetting: "server", PublicURL: "http://dagu.example.com"}, pinned: staticIssuer,
+			err: identity.ErrIssuerMismatch, errMsg: "public_url must be an HTTPS URL",
+		},
 		"CloudWithoutLicense": {server: identity.Server{IssuerSetting: "cloud", Licensed: licensed(false)}, err: identity.ErrNoIssuer, errMsg: "has no license"},
 		"ServerWithoutURL":    {server: identity.Server{IssuerSetting: "server"}, err: identity.ErrNoIssuer, errMsg: "public_url is not set"},
 		// Clouds refuse an issuer without HTTPS, and every token shows its

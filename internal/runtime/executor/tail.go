@@ -26,6 +26,7 @@ type TailWriter struct {
 	// masked fills buf. The text is masked before max cuts it, since part of
 	// a secret is not recognized as one.
 	masked   *masking.MaskingWriter
+	masks    bool // whether masked has something to mask
 	buf      rollingBuffer
 	encoding string // character encoding for decoding (e.g., "utf-8", "shift_jis", "euc-jp")
 }
@@ -69,7 +70,20 @@ func NewTailWriterWithEncoding(out io.Writer, max int, encoding string, masker *
 	tw := NewTailWriter(out, max)
 	tw.encoding = encoding
 	tw.masked = masking.NewLogMaskingWriter(&tw.buf, masker)
+	tw.masks = masker != nil
 	return tw
+}
+
+// WriteEnd writes the end of the size bytes of r, as much as the tail holds.
+// It writes all of r when the tail is masked, since only a whole secret is
+// recognized.
+func (t *TailWriter) WriteEnd(r io.ReaderAt, size int64) error {
+	var start int64
+	if !t.masks {
+		start = max(0, size-int64(t.buf.max))
+	}
+	_, err := io.Copy(t, io.NewSectionReader(r, start, size-start))
+	return err
 }
 
 func (t *TailWriter) Write(p []byte) (int, error) {

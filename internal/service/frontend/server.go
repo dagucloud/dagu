@@ -817,7 +817,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		apiOpts = append(apiOpts, apiv1.WithSecretStore(stores.Secret))
 	}
 	if stores.Identity != nil {
-		apiOpts = append(apiOpts, apiv1.WithWorkloadIdentity(stores.Identity))
+		apiOpts = append(apiOpts, apiv1.WithWorkloadIdentity(stores.Identity), apiv1.WithIdentityProber(stores.IdentityProber))
 	}
 	if stores.Connections != nil && stores.Connect != nil {
 		apiOpts = append(apiOpts,
@@ -1232,6 +1232,7 @@ func initSyncService(ctx context.Context, cfg *config.Config, syncCfg *gitsync.C
 	opts := []gitsync.ServiceOption{
 		gitsync.WithA2ADir(cfg.Paths.A2ADir),
 		gitsync.WithDAGFileLocks(dags.WithFileLocks),
+		gitsync.WithDAGData(dags),
 	}
 	if inventories != nil {
 		opts = append(opts, gitsync.WithInventories(inventories))

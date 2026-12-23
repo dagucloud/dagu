@@ -403,6 +403,52 @@ func TestSyncPublishAll_Validation(t *testing.T) {
 		assert.Equal(t, []string{"alpha", "zeta"}, gotIDs)
 	})
 
+	t.Run("missing item IDs with no publishable items", func(t *testing.T) {
+		t.Parallel()
+
+		for _, tc := range []struct {
+			name    string
+			status  *gitsync.OverallStatus
+			code    int
+			message string
+		}{
+			{
+				name: "status not read",
+				status: &gitsync.OverallStatus{
+					Summary:   gitsync.SummaryError,
+					LastError: ptrOf("cannot read wiki directory"),
+				},
+				code:    http.StatusInternalServerError,
+				message: "cannot read wiki directory",
+			},
+			{
+				name: "status read with a saved error",
+				status: &gitsync.OverallStatus{
+					Summary:   gitsync.SummaryError,
+					LastError: ptrOf("last pull failed"),
+					Items:     map[string]*gitsync.SyncItemState{},
+				},
+				code:    http.StatusBadRequest,
+				message: "No modified or untracked",
+			},
+		} {
+			a := newSyncAPIForTest(&mockSyncService{
+				getStatusFn: func(context.Context) (*gitsync.OverallStatus, error) {
+					return tc.status, nil
+				},
+			})
+
+			_, err := a.SyncPublishAll(context.Background(), apigen.SyncPublishAllRequestObject{
+				Body: &apigen.SyncPublishAllRequest{},
+			})
+
+			var apiErr *Error
+			require.ErrorAs(t, err, &apiErr, tc.name)
+			assert.Equal(t, tc.code, apiErr.HTTPStatus, tc.name)
+			assert.Contains(t, apiErr.Message, tc.message, tc.name)
+		}
+	})
+
 	t.Run("maps validation error from service to 400", func(t *testing.T) {
 		t.Parallel()
 
@@ -1103,6 +1149,15 @@ func TestToAPISyncResultIncludesDeletedItems(t *testing.T) {
 
 	require.NotNil(t, result.Deleted)
 	assert.Equal(t, []string{"scripts/run.sh"}, *result.Deleted)
+}
+
+func TestToAPISyncResultNamesLeftWebhooks(t *testing.T) {
+	t.Parallel()
+
+	result := toAPISyncResult(&gitsync.SyncResult{LeftWebhooks: []gitsync.LeftWebhook{{From: "etl", To: "nightly"}}})
+
+	assert.Equal(t, &[]apigen.SyncLeftWebhook{{From: "etl", To: "nightly"}}, result.LeftWebhooks)
+	assert.Nil(t, toAPISyncResult(&gitsync.SyncResult{}).LeftWebhooks)
 }
 
 // configSyncService keeps the settings that UpdateConfig saves, and

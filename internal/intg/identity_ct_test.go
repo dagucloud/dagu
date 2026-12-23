@@ -25,6 +25,35 @@ func (s containerIdentity) Token(context.Context, identity.TokenRequest) (*ident
 	return &identity.Token{Value: "header.payload.signature", Lifetime: 15 * time.Minute, Target: s.target}, nil
 }
 
+// Spec 116, "Containers": the container of a DAG has no files of an identity
+// when only a step outside of it has one. Such a mount can fail, as when Dagu
+// itself runs in a container.
+func TestIdentityNotInDAGContainer(t *testing.T) {
+	requireDockerDaemon(t)
+	requireLinuxContainerRuntime(t)
+	t.Setenv("TMPDIR", t.TempDir())
+	th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) { cfg.WorkloadIdentityEnabled = true }))
+
+	dag := th.DAG(t, `
+container:
+  image: alpine:3
+steps:
+  - id: shared
+    run: sh -c 'grep dagu-identity /proc/mounts || echo none'
+    output: SHARED
+  - id: own
+    container: {image: "alpine:3"}
+    identity:
+      azure: {tenant_id: contoso.example.com, client_id: 11111111-2222-3333-4444-555555555555}
+    run: sh -c 'grep -q dagu-identity /proc/mounts && echo mounted'
+    output: OWN
+`)
+	source := containerIdentity{target: *dag.Steps[1].Identities[0].Target}
+	dag.Agent(test.WithAgentOptions(agent.Options{IdentitySource: source})).RunSuccess(t)
+
+	dag.AssertOutputs(t, map[string]any{"SHARED": "none", "OWN": "mounted"})
+}
+
 // Spec 116, "Files and Variables": a container that Dagu starts reads the
 // token but cannot change it, and the Azure CLI has a directory for its login.
 // Neither outlives the step on the host or in the container of the DAG.

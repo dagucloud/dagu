@@ -94,7 +94,7 @@ func runSyncStatus(ctx *Context, _ []string) error {
 	}
 
 	// Print overall status
-	fmt.Printf("Repository:  %s\n", status.Repository)
+	fmt.Printf("Repository:  %s\n", gitsync.DisplayURL(status.Repository))
 	fmt.Printf("Branch:      %s\n", status.Branch)
 	fmt.Printf("Status:      %s\n", status.Summary)
 
@@ -194,6 +194,12 @@ func runSyncPull(ctx *Context, _ []string) error {
 		if result.InventoriesUpdated {
 			fmt.Println("  Node inventories updated")
 		}
+		if len(result.Suspended) > 0 {
+			fmt.Printf("  Suspended, as renames of a suspended DAG: %s\n", strings.Join(result.Suspended, ", "))
+		}
+		for _, webhook := range result.LeftWebhooks {
+			fmt.Printf("  Note: %s\n", webhook)
+		}
 	} else {
 		fmt.Printf("Pull completed with issues: %s\n", result.Message)
 	}
@@ -253,12 +259,12 @@ func runSyncPublish(ctx *Context, args []string) error {
 
 	if publishAll {
 		fmt.Println("Publishing all modified sync items...")
-		status, statusErr := syncSvc.GetStatus(ctx)
-		if statusErr != nil {
-			return fmt.Errorf("failed to get sync status: %w", statusErr)
+		items, itemsErr := syncStatusItems(ctx, syncSvc)
+		if itemsErr != nil {
+			return itemsErr
 		}
 		var itemIDs []string
-		for id, itemState := range status.Items {
+		for id, itemState := range items {
 			if itemState.Status == gitsync.StatusModified || itemState.Status == gitsync.StatusUntracked {
 				itemIDs = append(itemIDs, id)
 			}
@@ -433,12 +439,12 @@ func runSyncCleanup(ctx *Context, _ []string) error {
 
 	if dryRun {
 		// Get status to show what would be cleaned up
-		status, err := syncSvc.GetStatus(ctx)
+		items, err := syncStatusItems(ctx, syncSvc)
 		if err != nil {
-			return fmt.Errorf("failed to get sync status: %w", err)
+			return err
 		}
 
-		missing := settledMissingItems(status.Items)
+		missing := settledMissingItems(items)
 		if len(missing) == 0 {
 			fmt.Println("No missing sync items to clean up")
 			return nil
@@ -521,11 +527,11 @@ func runSyncDelete(ctx *Context, args []string) error {
 		}
 
 		if dryRun {
-			status, err := syncSvc.GetStatus(ctx)
+			items, err := syncStatusItems(ctx, syncSvc)
 			if err != nil {
-				return fmt.Errorf("failed to get sync status: %w", err)
+				return err
 			}
-			missing := settledMissingItems(status.Items)
+			missing := settledMissingItems(items)
 			if len(missing) == 0 {
 				fmt.Println("No missing sync items to delete")
 				return nil
@@ -627,11 +633,11 @@ func runSyncMove(ctx *Context, args []string) error {
 	skipConfirm, _ := ctx.Command.Flags().GetBool("yes")
 
 	if dryRun {
-		status, err := syncSvc.GetStatus(ctx)
+		items, err := syncStatusItems(ctx, syncSvc)
 		if err != nil {
-			return fmt.Errorf("failed to get sync status: %w", err)
+			return err
 		}
-		oldState, exists := status.Items[oldID]
+		oldState, exists := items[oldID]
 		if !exists {
 			return fmt.Errorf("sync item not found: %s", oldID)
 		}
@@ -757,7 +763,13 @@ func syncConnectionTokens(ctx *Context) (gitsync.TokenSource, error) {
 }
 
 // newSyncService creates a new GitSync service from the context configuration.
+// It serves the default namespace only, and refuses a command that addresses
+// another one.
 func newSyncService(ctx *Context) (gitsync.Service, error) {
+	if ctx.Config.NamespacesEnabled && !strings.EqualFold(ctx.namespace.Name, namespace.DefaultName) {
+		return nil, fmt.Errorf("dagu sync works on the default namespace only, and this command addresses %q: use that namespace's Git sync page, or pass --%s %s",
+			ctx.namespace.Name, namespaceFlag.name, namespace.DefaultName)
+	}
 	syncCfg, err := gitSyncSettings(ctx)
 	if err != nil {
 		return nil, err
@@ -772,10 +784,9 @@ func newSyncService(ctx *Context) (gitsync.Service, error) {
 		gitsync.WithA2ADir(ctx.Config.Paths.A2ADir),
 		// The locks of DAG files are the same in every namespace's store.
 		gitsync.WithDAGFileLocks(ctx.Persistence.DAGRepository.WithFileLocks),
+		gitsync.WithDAGData(ctx.Persistence.DAGRepository),
 	}
 	if syncCfg.InventoryPath != "" {
-		// git_sync belongs to the default namespace, whatever namespace the
-		// command addresses.
 		settings, err := file.NewNamespaceSettings(ctx.Config, ctx.serverStores, namespace.DefaultName)
 		if err != nil {
 			return nil, err
@@ -801,6 +812,21 @@ func newSyncService(ctx *Context) (gitsync.Service, error) {
 		opts = append(opts, gitsync.WithExcludedPaths(func(*gitsync.Config) ([]string, error) { return excluded, nil }))
 	}
 	return gitsync.NewService(syncCfg, ctx.Config.Paths.DAGsDir, ctx.Config.Paths.WikiDir, ctx.Config.Paths.CalendarsDir, ctx.Config.Paths.DataDir, opts...), nil
+}
+
+// syncStatusItems returns the items of the sync status. A status that could not
+// be read has nil items and its cause in LastError; one that was read has
+// non-nil items, even with none tracked, and its LastError may be that of an
+// earlier sync.
+func syncStatusItems(ctx *Context, syncSvc gitsync.Service) (map[string]*gitsync.SyncItemState, error) {
+	status, err := syncSvc.GetStatus(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get sync status: %w", err)
+	}
+	if status.Items == nil && status.LastError != nil {
+		return nil, fmt.Errorf("failed to get sync status: %s", *status.LastError)
+	}
+	return status.Items, nil
 }
 
 // inSyncConflict reports whether itemState is a conflict, also one whose

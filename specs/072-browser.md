@@ -213,7 +213,7 @@ progress is written to stderr.
 `with.browser` accepts `headless` (default `true`), `executable` (otherwise
 `CHROME_PATH` or an installed Chrome), `viewport` `{width, height}`, `proxy`
 (unauthenticated), `allowed_domains`, `screenshots`, `profile`, `share`,
-and `client_certificates`.
+`share_scope`, and `client_certificates`.
 
 Each execution of a step drives a browser of its own, unless the step shares
 one (see Shared browsers). The items of a `foreach` whose body runs the step
@@ -501,6 +501,8 @@ allows up to three seconds for a download to begin. That wait ends early when
 the page still shows a document an `act` ran on and the document has gone
 500 ms with no request in flight and no change. The request of a clicked
 link with a `download` attribute is in flight until its download begins. A
+step whose last `act` or `goto` is an `act` replayed from its recording skips
+the wait when the step that recorded it waited and no download began. A
 script that starts a download on a later timer can miss this window. A
 download may run for the longest timeout of the acts and gotos run so far. A
 canceled download, or one still running at that timeout, fails the step.
@@ -572,6 +574,11 @@ own recording, one of those or one made before record IDs were ignored,
 replays on it before the recording the record's page shares. When a
 replay fails, the step asks the model again, or fails under `never` (see How
 much AI decides).
+A recording also keeps whether the page did nothing after the act: no
+request, no document loaded, and no change to the document once the act
+returned. A page with frames is never kept as one. Its replay goes on without waiting for the page to settle, unless
+the page sends a request or loads a document this time. Behind a write gate
+every replay waits.
 An `act`'s recording replays only on a run its actions fit. A variable the
 instruction names that no recorded action uses, in its arguments, its
 element's name, or the row text that tells its element apart, such as a
@@ -665,6 +672,38 @@ The steps sharing a browser give the same `headless`, `executable`,
 `viewport`, `proxy`, `profile`, `client_certificates`, and `write_gate`; a
 step that gives others fails and names the step that started the browser.
 
+`browser.share_scope` says who shares the browser: `run`, the default, is
+every step of the run, and `lane` the steps of one lane of a `foreach`. A
+`foreach` step runs at most `max_concurrent` items at a time, one in each
+lane, and a lane runs its items one after another. Under `lane`, the items
+that run at the same time each have a browser, and the browser stays open
+for the lane's next item, on the page the item before left. So one number,
+`max_concurrent`, sets how many browsers work through the items:
+
+```yaml
+- id: enter
+  foreach:
+    items: ${steps.list.outputs.orders}
+    max_concurrent: 16
+    steps:
+      - id: add
+        action: browser.run
+        with:
+          url: https://orders.example.com
+          do:
+            - act: Add the order
+          browser: {share: desk, share_scope: lane}
+```
+
+The lanes of two `foreach` steps never share a browser, and a lane's browser
+closes when its `foreach` ends. In a nested `foreach`, a lane is one of the
+inner step's within one of the outer's. Outside a `foreach`, `lane` means the
+run. When `browser.max_open` is lower than `max_concurrent`, a `foreach`
+whose body gives `lane`, itself or in a nested `foreach`, runs only that many
+items at a time and says so; nested loops divide the limit among the lanes
+of the outer one. `lane` needs `share` and refuses
+`profile`, which one browser at a time can have open.
+
 The browser closes when the run ends, including a run that waits for a
 person between the steps, and with it the profile it holds. While it is
 open it keeps its profile, so a step of the same run that names the profile
@@ -684,8 +723,20 @@ browser open, and ends the step execution. Answering the question from the Web
 UI or REST API resumes the step in the same browser, on the host that holds it,
 at the operation after the `ask`. The answer is available to later `act`
 instructions as `%<as>%`. Rejecting the question fails the step. The browser
-stays open for `ask.timeout` (default one hour); an answer after that fails the
-step. The pending question carries that deadline as `expiresAt`.
+stays open for `ask.timeout` (default one hour); an answer after that fails a
+step on a worker. The pending question carries that deadline as `expiresAt`.
+
+A step in a sub DAG-run, at any depth, is answered in the same way, and the
+runs that wait on the sub DAG-run resume with it (Spec 114). Each run has its
+own browser and question, so an answer reaches only the run it names, also
+when parallel sub DAG-runs run the same step.
+
+An answer for a browser on the server's own host that is gone, also after
+`ask.timeout`, is refused with `409` and leaves the step waiting. Restarting
+the session runs the step from its first operation.
+
+Stopping a run that waits closes its browsers and those of the sub DAG-runs it
+waits on, on the server's own host, within about a minute.
 
 Answers are stored in the run's history like other human input.
 

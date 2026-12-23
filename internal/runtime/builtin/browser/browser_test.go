@@ -70,6 +70,7 @@ type testRun struct {
 	noAsk bool
 	// foreachItem is the foreach item whose body runs the step, if any.
 	foreachItem string
+	foreachLane string
 }
 
 func newTestRun(t *testing.T, answer func(*llmpkg.ChatRequest) (string, error)) *testRun {
@@ -153,13 +154,15 @@ func (r *testRun) context() context.Context {
 	})
 	return runtime.WithEnv(ctx, runtime.Env{
 		Context: runtime.Context{
-			DAG:       &ir.DAG{Name: "orders"},
-			DAGRunID:  "run-1",
-			WorkerID:  "worker-a",
-			Namespace: "ops",
+			DAG:        &ir.DAG{Name: "orders"},
+			DAGRunID:   "run-1",
+			RootDAGRun: ir.NewDAGRunRef("month-end", "root-1"),
+			WorkerID:   "worker-a",
+			Namespace:  "ops",
 		},
 		Scope:       scope,
 		ForeachItem: r.foreachItem,
+		ForeachLane: r.foreachLane,
 	})
 }
 
@@ -1527,6 +1530,8 @@ func TestAskWaitsAndResumesSameBrowser(t *testing.T) {
 	require.Len(t, records, 1)
 	assert.Equal(t, browserhost.StateDetached, records[0].State)
 	assert.Equal(t, "ops", records[0].Namespace, "the reaper reads the run in its namespace")
+	assert.Equal(t, "month-end", records[0].RootDAGName, "the reaper finds a child run under its root")
+	assert.Equal(t, "root-1", records[0].RootDAGRunID)
 	expiresAt, err := time.Parse(time.RFC3339Nano, interaction.ExpiresAt)
 	require.NoError(t, err)
 	assert.True(t, expiresAt.Equal(records[0].Deadline), "expiresAt %s, deadline %s", expiresAt, records[0].Deadline)
@@ -2232,6 +2237,33 @@ func TestDownloadWaitTimeouts(t *testing.T) {
 		{"extract": {"instruction": "The title", "schema": {"type": "object", "properties": {"title": {"type": "string"}}}}}
 	]}`, nil).err)
 	assert.Empty(t, extractOnly.engine.downloadWaits)
+}
+
+// A step that replays its last act waits for a download to begin only when
+// one began after the act before.
+func TestReplayWaitsOnlyForRecordedDownloads(t *testing.T) {
+	t.Parallel()
+
+	const step = `{"url": "https://shop.example.com", "do": [{"act": "Click Export"}]}`
+	for name, tc := range map[string]struct {
+		downloads []string
+		want      time.Duration
+	}{
+		"NoDownload": {want: 0},
+		"Download":   {downloads: []string{"report.csv"}, want: downloadGrace},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run := newTestRun(t, pageModel(nil))
+			var graces []time.Duration
+			for range 2 {
+				run.engine.lateDownloads = tc.downloads
+				require.NoError(t, run.execute(step, nil).err)
+				graces = append(graces, run.engine.downloadGraces[len(run.engine.downloadGraces)-1])
+			}
+			assert.Equal(t, []time.Duration{downloadGrace, tc.want}, graces)
+		})
+	}
 }
 
 // A fixed when with a within window keeps reading a page that is still

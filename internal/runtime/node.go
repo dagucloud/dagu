@@ -54,9 +54,6 @@ type Node struct {
 	done         atomic.Bool
 	retryPolicy  RetryPolicy
 	cmdEvaluated atomic.Bool
-	// continueOnDecision caches ShouldContinue's answer for the current attempt,
-	// because matching continue_on.output reads the step's log. Guarded by mu.
-	continueOnDecision *bool
 	// bypassPreconditions skips step precondition evaluation for this node.
 	// Step-retry plans set it when the retry asks to bypass preconditions.
 	bypassPreconditions bool
@@ -193,8 +190,12 @@ func (n *Node) ShouldContinue(ctx context.Context) bool {
 
 	}
 
-	if n.continueOnDecision != nil {
-		return *n.continueOnDecision
+	if len(continueOn.ExitCode) == 0 && len(continueOn.Output) == 0 {
+		return false
+	}
+
+	if matched := n.State().ContinueOnMatched; matched != nil {
+		return *matched
 	}
 
 	if n.MatchExitCode(continueOn.ExitCode) {
@@ -255,13 +256,6 @@ func (n *Node) failOnError(cmd executor.Executor, exitCode int) error {
 		return fmt.Errorf("%w: output matched fail_on.output", errFailOn)
 	}
 	return nil
-}
-
-// cacheContinueOnDecision records decision for the current attempt and returns
-// it. The caller holds mu.
-func (n *Node) cacheContinueOnDecision(decision bool) bool {
-	n.continueOnDecision = &decision
-	return decision
 }
 
 func (n *Node) Execute(ctx context.Context, onSetup ...func()) error {
@@ -984,14 +978,12 @@ func (n *Node) beginExecution() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
-	// A new attempt decides again.
-	n.continueOnDecision = nil
 	// Its command has not run yet, so a forced stop stops it. Until it has
 	// one, a stop ends its context, not the command of the last attempt.
 	n.cmdReturned = false
 	n.cmd = nil
 
-	// Reset the state
+	// Reset the state. A new attempt also decides again on continue_on.
 	n.ResetError()
 	n.clearOutputValue()
 	n.clearOutputsValue()
@@ -1336,10 +1328,21 @@ func resolveStepCommandArgs(ctx context.Context, step ir.Step) (ir.Step, error) 
 			return ir.Step{}, err
 		}
 		field := cmnvalue.ShellCommandField("with.prompt_files", registry.CommandResolution(ctx, step))
+		if step.AgentRun != nil {
+			field = cmnvalue.WorkflowField("with.prompt_files")
+		}
 		if err := validateHarnessPromptDependencies(ctx, GetEnv(ctx), field, prompt); err != nil {
 			return ir.Step{}, err
 		}
-		step.Commands = []ir.CommandEntry{{CmdWithArgs: prompt}}
+		if step.AgentRun != nil {
+			// The prompt of an agent.run step is a template that its
+			// executor resolves, with no command substitution.
+			run := *step.AgentRun
+			run.Prompt = prompt
+			step.AgentRun = &run
+		} else {
+			step.Commands = []ir.CommandEntry{{CmdWithArgs: prompt}}
+		}
 		step.HarnessPromptFiles = nil
 	}
 	// Explicit jq arguments keep filter source literal; config values resolve separately.

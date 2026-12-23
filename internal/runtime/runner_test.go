@@ -24,6 +24,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 
@@ -34,6 +35,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/chat"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/stepmock"
+	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/google/uuid"
@@ -5225,6 +5227,258 @@ func TestRunner_DAGRunStatusHandlerEnv(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, "status=succeeded", strings.TrimSpace(string(handlerOutput)))
+}
+
+// Approving a gate of a child run resumes the run at the step that called the
+// child and keeps every other step. A step that an earlier attempt left failed
+// still decides how the run ends, as if one attempt had run both.
+func TestRunnerKeptFailure(t *testing.T) {
+	t.Parallel()
+
+	bad := func(opts ...stepOption) ir.Step {
+		script := withScript(test.ForOS("echo tolerable\nexit 3", "Write-Output tolerable\nexit 3"))
+		return newStep("bad", append([]stepOption{script}, opts...)...)
+	}
+	timesOut := func(t *testing.T, continueOn ir.ContinueOn) ir.Step {
+		return newStep("bad",
+			withExecutorType(registerFailAfterContextExecutor(t, 0)),
+			withStepTimeout(50*time.Millisecond),
+			withContinueOn(continueOn))
+	}
+	// resume parks a run at gate beside step, then resumes it at gate alone, with
+	// the state that a stored status keeps and without the log of step.
+	resume := func(t *testing.T, step ir.Step, want ir.Status, downstream ...ir.Step) runResult {
+		t.Helper()
+		r := setupRunner(t, withOnSuccess(successStep("onSuccess")), withOnFailure(successStep("onFailure")))
+		first := r.newPlan(t, append([]ir.Step{step, waitStep("gate")}, downstream...)...)
+		dag := &ir.DAG{Name: "test_dag", WorkingDir: first.workDir}
+		ctx := runtime.NewContext(first.Context, dag, r.cfg.DAGRunID, filepath.Join(r.cfg.LogDir, "test_dag.log"))
+		_ = r.runner.Run(ctx, first.Plan, nil)
+		require.Equal(t, ir.Waiting, r.runner.Status(ctx, first.Plan))
+
+		var saved ir.DAGRunStatus
+		transform.WithNodes(first.NodeData())(&saved)
+		data, err := json.Marshal(saved)
+		require.NoError(t, err)
+		var restored ir.DAGRunStatus
+		require.NoError(t, json.Unmarshal(data, &restored))
+		require.NoError(t, fileutil.Remove(restored.Nodes[0].Stdout))
+
+		dag.Steps = append([]ir.Step{step, successStep("gate")}, downstream...)
+		nodes, err := transform.RetryNodes(dag, restored.Nodes)
+		require.NoError(t, err)
+		plan, err := runtime.CreateStepRetryPlanWithOptions(dag, nodes, "gate", runtime.StepRetryPlanOptions{IncludeDownstream: true})
+		require.NoError(t, err)
+
+		r.runner = runtime.New(r.cfg)
+		result := planHelper{testHelper: r, Plan: plan, workDir: first.workDir}.assertRun(t, want)
+		result.assertNodeStatus(t, "gate", ir.NodeSucceeded)
+		if want == ir.Failed {
+			require.ErrorContains(t, result.Error, `step "bad" failed`)
+			result.assertNodeStatus(t, "onFailure", ir.NodeSucceeded)
+			result.assertNodeStatus(t, "onSuccess", ir.NodeNotStarted)
+		} else {
+			result.assertNodeStatus(t, "onSuccess", ir.NodeSucceeded)
+			result.assertNodeStatus(t, "onFailure", ir.NodeNotStarted)
+		}
+		return result
+	}
+
+	cases := []struct {
+		name       string
+		continueOn ir.ContinueOn
+		want       ir.Status
+	}{
+		{name: "NotCovered", want: ir.Failed},
+		{name: "Failure", continueOn: ir.ContinueOn{Failure: true}, want: ir.PartiallySucceeded},
+		{name: "ExitCode", continueOn: ir.ContinueOn{ExitCode: []int{3}}, want: ir.PartiallySucceeded},
+		// The exit code of a kept step is not stored and reads as 0.
+		{name: "OtherExitCode", continueOn: ir.ContinueOn{ExitCode: []int{0, 4}}, want: ir.Failed},
+		{name: "Output", continueOn: ir.ContinueOn{Output: []string{"tolerable"}}, want: ir.PartiallySucceeded},
+		{name: "OtherOutput", continueOn: ir.ContinueOn{Output: []string{"fine"}}, want: ir.Failed},
+		{name: "MarkSuccess", continueOn: ir.ContinueOn{Failure: true, MarkSuccess: true}, want: ir.Succeeded},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			resume(t, bad(withContinueOn(tc.continueOn)), tc.want)
+		})
+	}
+
+	t.Run("TimeoutExitCode", func(t *testing.T) {
+		t.Parallel()
+		resume(t, timesOut(t, ir.ContinueOn{ExitCode: []int{124}}), ir.PartiallySucceeded)
+	})
+
+	// A timeout is never marked successful, so the step stays failed.
+	t.Run("TimeoutMarkSuccess", func(t *testing.T) {
+		t.Parallel()
+		resume(t, timesOut(t, ir.ContinueOn{Failure: true, MarkSuccess: true}), ir.Failed)
+	})
+
+	t.Run("JoinRunsAfterCoveredExitCode", func(t *testing.T) {
+		t.Parallel()
+		result := resume(t, bad(withContinueOn(ir.ContinueOn{ExitCode: []int{3}})), ir.PartiallySucceeded,
+			successStep("join", "bad", "gate"))
+		result.assertNodeStatus(t, "join", ir.NodeSucceeded)
+	})
+}
+
+// A step retry can keep steps that never ran. The run is then not a success,
+// although the retried step succeeded.
+func TestRunnerStepRetryKeepsAborted(t *testing.T) {
+	t.Parallel()
+
+	succeeded := runtime.NodeState{Status: ir.NodeSucceeded}
+	failed := runtime.NodeState{Status: ir.NodeFailed}
+	aborted := runtime.NodeState{Status: ir.NodeAborted}
+	stopped := runtime.NodeState{Status: ir.NodeAborted, StartedAt: time.Now()}
+	chain := []ir.Step{successStep("a"), successStep("b", "a"), successStep("c", "b"), successStep("d", "c")}
+
+	cases := []struct {
+		name       string
+		steps      []ir.Step
+		states     map[string]runtime.NodeState
+		downstream bool
+		want       ir.Status
+		wantErr    string
+	}{
+		{
+			name:    "LaterSteps",
+			steps:   chain,
+			states:  map[string]runtime.NodeState{"a": succeeded, "b": failed, "c": aborted, "d": aborted},
+			want:    ir.Aborted,
+			wantErr: "steps not completed: c, d; to run them, retry the run, or retry a step together with its downstream steps (--downstream)",
+		},
+		{
+			name:       "Downstream",
+			steps:      chain,
+			states:     map[string]runtime.NodeState{"a": succeeded, "b": failed, "c": aborted, "d": aborted},
+			downstream: true,
+			want:       ir.Succeeded,
+		},
+		{
+			name:    "StoppedBranch",
+			steps:   []ir.Step{successStep("b"), successStep("other")},
+			states:  map[string]runtime.NodeState{"b": stopped, "other": stopped},
+			want:    ir.Aborted,
+			wantErr: "steps not completed: other",
+		},
+		{
+			// A stop leaves the later steps unstarted, so they run now.
+			name:   "StoppedChain",
+			steps:  chain,
+			states: map[string]runtime.NodeState{"a": succeeded, "b": stopped},
+			want:   ir.Succeeded,
+		},
+		{
+			name: "CoveredFailure",
+			steps: []ir.Step{
+				newStep("bad", withExecutorType(failExecutorType), withContinueOn(ir.ContinueOn{Failure: true})),
+				successStep("b"),
+				successStep("c", "b"),
+			},
+			states:  map[string]runtime.NodeState{"bad": failed, "b": failed, "c": aborted},
+			want:    ir.Aborted,
+			wantErr: "steps not completed: c",
+		},
+		{
+			name:    "OtherFailure",
+			steps:   []ir.Step{failStep("bad"), successStep("b"), successStep("c", "b")},
+			states:  map[string]runtime.NodeState{"bad": failed, "b": failed, "c": aborted},
+			want:    ir.Failed,
+			wantErr: `step "bad" failed`,
+		},
+		{
+			name:    "RetriedStepFails",
+			steps:   []ir.Step{failStep("b"), successStep("c", "b")},
+			states:  map[string]runtime.NodeState{"b": failed, "c": aborted},
+			want:    ir.Failed,
+			wantErr: "exit status 1",
+		},
+		{
+			name:   "Skipped",
+			steps:  chain,
+			states: map[string]runtime.NodeState{"a": succeeded, "b": failed, "c": {Status: ir.NodeSkipped}, "d": {Status: ir.NodeSkipped}},
+			want:   ir.Succeeded,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			r := setupRunner(t, withOnSuccess(successStep("onSuccess")),
+				withOnFailure(successStep("onFailure")), withOnAbort(successStep("onAbort")))
+			nodes := make([]*runtime.Node, 0, len(tc.steps))
+			for _, step := range tc.steps {
+				nodes = append(nodes, runtime.NodeWithData(runtime.NodeData{Step: step, State: tc.states[step.Name]}))
+			}
+			dag := &ir.DAG{Name: "test_dag", WorkingDir: t.TempDir(), Steps: tc.steps}
+			plan, err := runtime.CreateStepRetryPlanWithOptions(dag, nodes, "b", runtime.StepRetryPlanOptions{IncludeDownstream: tc.downstream})
+			require.NoError(t, err)
+			ctx := runtime.NewContext(r.Context, dag, r.cfg.DAGRunID, filepath.Join(r.cfg.LogDir, "test_dag.log"))
+
+			err = r.runner.Run(ctx, plan, nil)
+			require.Equal(t, tc.want.String(), r.runner.Status(ctx, plan).String())
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.wantErr)
+			}
+			for handler, status := range map[ir.HandlerType]ir.Status{
+				ir.HandlerOnSuccess: ir.Succeeded,
+				ir.HandlerOnFailure: ir.Failed,
+				ir.HandlerOnAbort:   ir.Aborted,
+			} {
+				want := ir.NodeNotStarted
+				if status == tc.want {
+					want = ir.NodeSucceeded
+				}
+				assert.Equal(t, want, r.runner.HandlerNode(handler).State().Status, handler)
+			}
+		})
+	}
+}
+
+// A run that its own timeout cut off fails, also when the only failed step is
+// one that continue_on covers.
+func TestRunnerTimeoutBesideCoveredFailure(t *testing.T) {
+	t.Parallel()
+
+	r := setupRunner(t, withTimeout(500*time.Millisecond), withOnSuccess(successStep("onSuccess")),
+		withOnFailure(successStep("onFailure")), withOnAbort(successStep("onAbort")))
+	plan := r.newPlan(t,
+		successStep("ok"),
+		newStep("covered", withExecutorType(failExecutorType), withContinueOn(ir.ContinueOn{Failure: true})),
+		newStep("slow", withDepends("ok", "covered"), withExecutorType(registerFailAfterContextExecutor(t, 0))),
+	)
+
+	result := plan.assertRun(t, ir.Failed)
+	require.NotContains(t, result.Error.Error(), "incomplete")
+	result.assertNodeStatus(t, "slow", ir.NodeAborted)
+	assert.Equal(t, ir.NodeSucceeded, r.runner.HandlerNode(ir.HandlerOnFailure).State().Status)
+	assert.Equal(t, ir.NodeNotStarted, r.runner.HandlerNode(ir.HandlerOnAbort).State().Status)
+	assert.Equal(t, ir.NodeNotStarted, r.runner.HandlerNode(ir.HandlerOnSuccess).State().Status)
+}
+
+// A repeating step that recovers clears its own failure, not that of a step
+// that failed before it.
+func TestRunnerRepeatKeepsOtherFailure(t *testing.T) {
+	t.Parallel()
+
+	r := setupRunner(t)
+	marker := filepath.Join(t.TempDir(), "marker")
+	loop := newStep("loop",
+		withScript(test.ForOS(
+			"test -f "+test.PosixQuote(marker)+" && exit 0\nsleep 0.3\ntouch "+test.PosixQuote(marker)+"\nexit 1",
+			"if (Test-Path "+test.PowerShellQuote(marker)+") { exit 0 }\nNew-Item -ItemType File -Path "+test.PowerShellQuote(marker)+" | Out-Null\nexit 1",
+		)),
+		func(step *ir.Step) {
+			step.RepeatPolicy = ir.RepeatPolicy{RepeatMode: ir.RepeatModeUntil, ExitCode: []int{0}, Limit: 3, Interval: time.Millisecond}
+		})
+	result := r.newPlan(t, failStep("bad"), loop).assertRun(t, ir.Failed)
+	result.assertNodeStatus(t, "bad", ir.NodeFailed)
+	result.assertNodeStatus(t, "loop", ir.NodeSucceeded)
 }
 
 func TestRunnerPartialSuccess(t *testing.T) {

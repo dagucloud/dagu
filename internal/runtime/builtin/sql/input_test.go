@@ -568,6 +568,24 @@ func TestJSONLReader_HeaderReadOnce(t *testing.T) {
 	assert.Equal(t, []string{"name"}, header2)
 }
 
+func TestCSVReader_TSVEmptyFields(t *testing.T) {
+	t.Parallel()
+
+	reader := NewCSVReader(strings.NewReader("id\temail\tcity\n1\t\tOslo\n\tbob@example.com\tBern\n"), InputOptions{
+		HasHeader:  true,
+		Delimiter:  '\t',
+		NullValues: []string{""},
+	})
+
+	row, err := reader.ReadRow()
+	require.NoError(t, err)
+	assert.Equal(t, []any{"1", nil, "Oslo"}, row)
+
+	row, err = reader.ReadRow()
+	require.NoError(t, err)
+	assert.Equal(t, []any{nil, "bob@example.com", "Bern"}, row)
+}
+
 func TestCSVReader_LeadingWhitespace(t *testing.T) {
 	t.Parallel()
 	input := "name, age\nAlice, 30\n"

@@ -12,10 +12,12 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 
+	cmnconfig "github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
@@ -26,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/browser"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 )
@@ -370,23 +373,44 @@ func (e *foreachExecutor) runItems(ctx context.Context, items []expandedItem) ([
 		maxConcurrent = ir.DefaultMaxConcurrent
 	}
 
+	if keepsBrowserPerLane(e.step.Foreach.Steps) {
+		if limit := laneBrowserLimit(ctx); limit > 0 {
+			if limit < maxConcurrent {
+				_, _ = fmt.Fprintf(e.stderr, "running %d items at a time instead of %d, since browser.max_open limits the open browsers\n", limit, maxConcurrent)
+				maxConcurrent = limit
+			}
+			// The loops within the body divide what the limit leaves a lane.
+			ctx = context.WithValue(ctx, laneBrowserLimitKey{}, limit/min(maxConcurrent, len(items)))
+		}
+		defer func() {
+			if err := browser.CloseLanes(ctx, lanePrefix(ctx, e.step.Name)); err != nil {
+				_, _ = fmt.Fprintf(e.stderr, "warning: close the lanes' browsers: %s\n", err)
+			}
+		}()
+	}
+
 	var wg sync.WaitGroup
-	sem := make(chan struct{}, maxConcurrent)
+	// lanes holds the lanes no item runs in.
+	lanes := make(chan int, maxConcurrent)
+	for lane := range min(maxConcurrent, len(items)) {
+		lanes <- lane
+	}
 	var dispatchErr error
 dispatch:
 	for _, item := range items {
+		var lane int
 		select {
 		case <-ctx.Done():
 			dispatchErr = ctx.Err()
 			break dispatch
-		case sem <- struct{}{}:
+		case lane = <-lanes:
 		}
 
 		wg.Add(1)
 		go func(item expandedItem) {
 			defer wg.Done()
-			defer func() { <-sem }()
-			results[item.index] = e.runItem(ctx, item)
+			defer func() { lanes <- lane }()
+			results[item.index] = e.runItem(contextWithLane(ctx, e.step.Name, lane), item)
 		}(item)
 	}
 	wg.Wait()
@@ -396,6 +420,43 @@ dispatch:
 		dispatchErr = ctx.Err()
 	}
 	return results, dispatchErr
+}
+
+// contextWithLane returns ctx for the items the foreach step named stepName
+// runs in lane, within the lane ctx already runs in.
+func contextWithLane(ctx context.Context, stepName string, lane int) context.Context {
+	env := runtime.GetEnv(ctx)
+	env.ForeachLane = fmt.Sprintf("%s%d]", lanePrefix(ctx, stepName), lane+1)
+	return runtime.WithEnv(ctx, env)
+}
+
+// lanePrefix is what the names of the lanes of the foreach step named
+// stepName start with, and those of no other step.
+func lanePrefix(ctx context.Context, stepName string) string {
+	return fmt.Sprintf("%s%q[", runtime.GetEnv(ctx).ForeachLane, stepName)
+}
+
+type laneBrowserLimitKey struct{}
+
+// laneBrowserLimit is how many browsers the lanes of a foreach step may keep
+// open together, or 0 when nothing limits them.
+func laneBrowserLimit(ctx context.Context) int {
+	if limit, ok := ctx.Value(laneBrowserLimitKey{}).(int); ok {
+		return limit
+	}
+	return cmnconfig.GetConfig(ctx).Browser.MaxOpen
+}
+
+// keepsBrowserPerLane reports whether one of steps, those of a nested
+// foreach included, keeps a browser open for each lane.
+func keepsBrowserPerLane(steps []ir.Step) bool {
+	return slices.ContainsFunc(steps, func(step ir.Step) bool {
+		if step.Foreach != nil {
+			return keepsBrowserPerLane(step.Foreach.Steps)
+		}
+		settings, _ := step.ExecutorConfig.Config["browser"].(map[string]any)
+		return settings["share_scope"] == ir.BrowserShareScopeLane
+	})
 }
 
 func (e *foreachExecutor) runItem(ctx context.Context, item expandedItem) itemResult {

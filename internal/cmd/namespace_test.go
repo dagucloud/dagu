@@ -29,6 +29,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -714,6 +717,48 @@ func (h namespacesHome) runDagu(t *testing.T, commands []*cobra.Command, args ..
 	root.SetArgs(append(args, "--dagu-home="+h.home, "--config="+h.config))
 	err = root.ExecuteContext(context.Background())
 	return out.String(), errOut.String(), err
+}
+
+// The sync commands only know the default namespace's git sync, so one that
+// addresses another namespace fails before it reads or writes a DAG file.
+func TestNamespaceSync(t *testing.T) {
+	t.Parallel()
+	h := newNamespacesHome(t, true)
+	remote := t.TempDir()
+	repo, err := git.PlainInitWithOptions(remote, &git.PlainInitOptions{
+		InitOptions: git.InitOptions{DefaultBranch: plumbing.NewBranchReferenceName("main")},
+	})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(remote, "daily.yaml"), []byte("steps:\n  - run: echo ok\n"), 0o600))
+	worktree, err := repo.Worktree()
+	require.NoError(t, err)
+	_, err = worktree.Add("daily.yaml")
+	require.NoError(t, err)
+	_, err = worktree.Commit("add daily", &git.CommitOptions{Author: &object.Signature{Name: "test", Email: "test@example.com"}})
+	require.NoError(t, err)
+	content, err := os.ReadFile(h.config)
+	require.NoError(t, err)
+	content = append(content, "git_sync:\n  enabled: true\n  branch: main\n  repository: "+strconv.Quote(remote)+"\n  auth:\n    type: token\n    token: unused\n"...)
+	require.NoError(t, os.WriteFile(h.config, content, 0o600))
+
+	for _, args := range [][]string{
+		{"status"},
+		{"pull"},
+		{"publish", "--all"},
+		{"discard", "daily", "--yes"},
+		{"forget", "daily", "--yes"},
+		{"cleanup", "--yes"},
+		{"delete", "daily", "--yes"},
+		{"mv", "daily", "nightly", "--yes"},
+	} {
+		_, _, err := h.runDagu(t, []*cobra.Command{Sync()}, append(append([]string{"sync"}, args...), "--namespace=weather")...)
+		assert.ErrorContains(t, err, `works on the default namespace only, and this command addresses "weather"`, args[0])
+	}
+	assert.NoFileExists(t, filepath.Join(h.dags, "daily.yaml"))
+
+	_, _, err = h.runDagu(t, []*cobra.Command{Sync()}, "sync", "pull", "--namespace=default")
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(h.dags, "daily.yaml"))
 }
 
 // TestNamespaceCommandOff proves the dark rule for dagu namespace: with namespaces

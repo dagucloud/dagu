@@ -213,6 +213,13 @@ func unsettledFailure(err error, results ...*ir.RunStatus) error {
 	return err
 }
 
+// isIncomplete reports whether a retry left steps of the child run aborted,
+// although nothing failed or stopped it. The step is then aborted too: as a
+// failure, it would start an automatic retry of the step or of the root.
+func isIncomplete(result *ir.RunStatus) bool {
+	return result != nil && result.Incomplete
+}
+
 // ConnectionCause implements executor.ConnectionCauseProvider.
 func (e *dagExecutor) ConnectionCause() []string {
 	e.lock.Lock()
@@ -228,6 +235,9 @@ func (e *dagExecutor) DetermineNodeStatus() (ir.NodeStatus, error) {
 
 	// Check if the status is partial success or success
 	// For error cases, we return an error with the status
+	if isIncomplete(e.result) {
+		return ir.NodeAborted, nil
+	}
 	switch e.result.Status {
 	case ir.Succeeded:
 		return ir.NodeSucceeded, nil
