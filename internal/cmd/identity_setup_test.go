@@ -252,12 +252,16 @@ func TestIdentitySetupChoosesIdentity(t *testing.T) {
 	pool := func(settings string) string {
 		return "gcp: {pool_provider: '" + testPoolProvider + "'" + settings + "}"
 	}
+	client := func(settings string) string {
+		return "azure: {tenant_id: " + testTenantID + ", client_id: " + strings.ToUpper(testClientID) + settings + "}"
+	}
 	login := func(settings string) string {
 		return "vault: {address: 'https://vault.example.com', role: etl" + settings + "}"
 	}
 	google := func(args ...string) []string {
 		return append([]string{"gcp", "--pool-provider", testPoolProvider}, args...)
 	}
+	azure := func() []string { return []string{"azure", "--tenant-id", testTenantID, "--client-id", testClientID} }
 	vault := func(args ...string) []string {
 		return append([]string{"vault", "--address=https://vault.example.com/", "--role=etl"}, args...)
 	}
@@ -289,7 +293,8 @@ func TestIdentitySetupChoosesIdentity(t *testing.T) {
 		"OtherRole":      {[]string{"aws: {role_arn: '" + testRoleARN + "-other', scope: namespace}"}, awsSetup(), []string{inDAG}, []string{none}, nil},
 		"TwoOfRole":      {twoRoles, awsSetup(), nil, nil, []string{several, "\n  --audience=one --scope=dag\n  --audience=two --scope=namespace\n", roleEach}},
 		"OneOfRole":      {twoRoles, awsSetup("--scope=dag"), []string{inDAG, `Audience: +one\n`}, []string{others, "\n  --audience=two --scope=namespace", roleEach}, nil},
-		"OtherCaseAzure": {[]string{"azure: {tenant_id: " + testTenantID + ", client_id: " + strings.ToUpper(testClientID) + ", scope: dag}"}, []string{"azure", "--tenant-id", testTenantID, "--client-id", testClientID}, []string{inDAG}, nil, nil},
+		"TwoOfClient":    {[]string{client(", audience: one"), client(", audience: two")}, azure(), nil, nil, []string{several, "\n  --audience=one\n  --audience=two\n", "--audience=two\nEach scope needs a setup of its own. A client ID takes one audience for each sub, so identities of one scope need the same audience, or a client ID each."}},
+		"OtherCaseAzure": {[]string{client(", scope: dag")}, azure(), []string{inDAG}, nil, nil},
 
 		// The account that the DAG acts as is the admin's to name.
 		"AccountOfDAG": {twoAccounts[1:], google(), []string{inDAG}, []string{none, "\n  --service-account='b@x.iam.gserviceaccount.com' --scope=namespace"}, nil},
@@ -307,6 +312,8 @@ func TestIdentitySetupChoosesIdentity(t *testing.T) {
 		"LoginAtRoot":     {twoLogins, vault("--vault-namespace="), atRoot, []string{others, teamLogin}, nil},
 		"LoginByMixture":  {twoLogins, vault("--mount=ci", "--audience=internal"), []string{"auth/ci/role/etl", "unset VAULT_NAMESPACE", inDAG}, []string{none, rootLogin, teamLogin}, nil},
 		"NoAudience":      {twoLogins, vault("--mount=x"), nil, nil, []string{"--audience is required", none, rootLogin, teamLogin}},
+		"TwoAtMount":      {[]string{login(", audience: one"), login(", audience: two")}, vault("--mount=jwt"), nil, nil, []string{several, "\n  --audience=one\n  --audience=two\n", roleEach}},
+		"NoLoginInTeam":   {twoLogins[:1], vault("--vault-namespace=ops", "--audience=internal"), []string{"auth/jwt/role/etl", "VAULT_NAMESPACE=ops", inDAG}, []string{none, "\n  --vault-namespace=''\n"}, nil},
 		"NoLoginAtMount":  {twoLogins, vault("--mount=x", "--audience=internal"), []string{"auth/x/role/etl", "unset VAULT_NAMESPACE", inDAG}, []string{none, rootLogin, teamLogin}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -334,6 +341,30 @@ func TestIdentitySetupChoosesIdentity(t *testing.T) {
 			}
 			// Another one is about the server ID, which is new.
 			assert.Equal(t, min(len(tt.warning), 1)+1, strings.Count(stderr, "WARNING"), stderr)
+		})
+	}
+}
+
+// The DAG gives nothing that a wrong or a missing flag needs but the audience,
+// so the error says nothing of the DAG.
+func TestIdentitySetupInvalidFlag(t *testing.T) {
+	t.Parallel()
+	vault := []string{"vault", "--address=https://vault.example.com", "--role=etl", "--scope=bogus"}
+	for name, tt := range map[string]struct {
+		args []string
+		err  string
+	}{
+		"Scope":           {awsSetup("--scope=bogus"), `--scope "bogus" must be`},
+		"ScopeNoAudience": {vault, "--audience is required"},
+		"NoRole":          {[]string{"aws", "--scope=namespace"}, "--role-arn is required"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newIdentityHome(t, false)
+			h.write(t, "daily.yaml", "steps: [{run: ls}]\n")
+			_, _, err := h.setUpIdentity(t, append(tt.args, "--dag=daily")...)
+			require.ErrorContains(t, err, tt.err)
+			assert.NotContains(t, err.Error(), "WARNING")
 		})
 	}
 }

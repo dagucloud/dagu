@@ -941,8 +941,10 @@ flags of [`dagu connection add`](#connection-commands).
 - With a provider's own flags, `--dag` also gives the settings whose flags are
   omitted: `--scope`, `--audience`, and, for Vault, `--mount` and
   `--vault-namespace`. They come from the DAG's identity for the same role, pool
-  provider, client ID, or Vault role that has the value of every flag given. An
-  empty `--vault-namespace` is the root namespace.
+  provider, client ID, or Vault role that has the value of each of these flags
+  given, and of `--service-account`. An empty `--vault-namespace` is the root
+  namespace. `--region`, `--gcp-project`, `--authority-host`, and `--ca-cert`
+  are not compared, and never come from the DAG.
   - When several identities match, the command refuses to choose, and lists the
     flags of each. When one matches, the command warns of the others, which the
     setup gives no access.
@@ -951,7 +953,9 @@ flags of [`dagu connection add`](#connection-commands).
   - The Google Cloud service account never comes from the DAG. The warning names
     the one that the DAG has.
   - An AWS or Vault role holds one trust, so the identities that share one need
-    the same scope and audience, or a role each.
+    the same scope and audience, or a role each. An Azure client ID takes one
+    audience for each `sub`, so its identities of one scope need the same
+    audience, or a client ID each.
 - The setup is for the server whose data directory the command reads, so it
   runs where that server does. Each document starts with a comment that names
   the server ID and that directory, in which `_` replaces a character that a

@@ -187,8 +187,11 @@ func setUpIdentity(ctx *Context, named ir.Identity) error {
 			notes = append(notes, note)
 		}
 		if err := validateIdentityTarget(named.Target); err != nil {
-			if owner.file != "" && note != "" {
-				// The DAG did not give what is missing.
+			// The note helps where only the audience is missing: of what is
+			// required, that alone can come from the DAG.
+			given := *named.Target
+			given.Audience = cmp.Or(given.Audience, "any")
+			if owner.file != "" && given.Validate() == nil {
 				err = fmt.Errorf("%w\n%s", err, note)
 			}
 			return withUsageLine(ctx.Command, err)
@@ -539,8 +542,11 @@ func (o identityOwner) completeTarget(target *ir.IdentityTarget, flags *pflag.Fl
 	case ir.IdentityProviderAWS:
 		remedy = "The role trusts one sub and one audience, so these identities need the same scope and audience, or a role each."
 	case ir.IdentityProviderVault:
-		remedy += " Those of one mount and Vault namespace share a role, which trusts one sub and one audience, so they need the same scope and audience, or a role each."
-	case ir.IdentityProviderGCP, ir.IdentityProviderAzure, ir.IdentityProviderOIDC:
+		remedy = "Each role needs a setup of its own. Identities of one mount and Vault namespace share a role, which trusts one sub and one audience, so they need the same scope and audience, or a role each."
+	case ir.IdentityProviderAzure:
+		// Issuer and subject are unique among the credentials of a client.
+		remedy = "Each scope needs a setup of its own. A client ID takes one audience for each sub, so identities of one scope need the same audience, or a client ID each."
+	case ir.IdentityProviderGCP, ir.IdentityProviderOIDC:
 	}
 	switch len(matching) {
 	case 0:
