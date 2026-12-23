@@ -12,10 +12,12 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 
+	cmnconfig "github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
@@ -370,23 +372,33 @@ func (e *foreachExecutor) runItems(ctx context.Context, items []expandedItem) ([
 		maxConcurrent = ir.DefaultMaxConcurrent
 	}
 
+	if open := cmnconfig.GetConfig(ctx).Browser.MaxOpen; open > 0 && open < maxConcurrent && keepsBrowserPerLane(e.step.Foreach.Steps) {
+		_, _ = fmt.Fprintf(e.stderr, "running %d items at a time instead of %d: browser.max_open allows %d open browsers\n", open, maxConcurrent, open)
+		maxConcurrent = open
+	}
+
 	var wg sync.WaitGroup
-	sem := make(chan struct{}, maxConcurrent)
+	// lanes holds the lanes no item runs in.
+	lanes := make(chan int, maxConcurrent)
+	for lane := range min(maxConcurrent, len(items)) {
+		lanes <- lane
+	}
 	var dispatchErr error
 dispatch:
 	for _, item := range items {
+		var lane int
 		select {
 		case <-ctx.Done():
 			dispatchErr = ctx.Err()
 			break dispatch
-		case sem <- struct{}{}:
+		case lane = <-lanes:
 		}
 
 		wg.Add(1)
 		go func(item expandedItem) {
 			defer wg.Done()
-			defer func() { <-sem }()
-			results[item.index] = e.runItem(ctx, item)
+			defer func() { lanes <- lane }()
+			results[item.index] = e.runItem(contextWithLane(ctx, lane), item)
 		}(item)
 	}
 	wg.Wait()
@@ -396,6 +408,26 @@ dispatch:
 		dispatchErr = ctx.Err()
 	}
 	return results, dispatchErr
+}
+
+// contextWithLane returns ctx for the items that run in lane, within the
+// lane ctx already runs in.
+func contextWithLane(ctx context.Context, lane int) context.Context {
+	env := runtime.GetEnv(ctx)
+	if env.ForeachLane != "" {
+		env.ForeachLane += "."
+	}
+	env.ForeachLane += strconv.Itoa(lane + 1)
+	return runtime.WithEnv(ctx, env)
+}
+
+// keepsBrowserPerLane reports whether one of steps keeps a browser open for
+// each lane until the run ends.
+func keepsBrowserPerLane(steps []ir.Step) bool {
+	return slices.ContainsFunc(steps, func(step ir.Step) bool {
+		browser, _ := step.ExecutorConfig.Config["browser"].(map[string]any)
+		return browser["share_scope"] == ir.BrowserShareScopeLane
+	})
 }
 
 func (e *foreachExecutor) runItem(ctx context.Context, item expandedItem) itemResult {
