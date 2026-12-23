@@ -914,7 +914,7 @@ flags of [`dagu connection add`](#connection-commands).
 
 | Flag | Meaning |
 | --- | --- |
-| `--dag` | The DAG to trust, by name or by path, as `dagu start` takes it. The scope `dag` requires it |
+| `--dag` | The DAG to trust, by name or by path, as `dagu start` takes it. The scope `dag` requires it, which is the default of every provider but Azure |
 | `--namespace`, or `--workspace` while namespaces are off | The namespace to trust. A DAG names its own workspace, and another `--workspace` is refused |
 | `--format` | `terraform`, `cli`, or, for AWS, `cloudformation`, to print that form alone. Every form is printed without it |
 | `--provider-exists`, `--pool-exists` | That the provider's [registration](#existing-providers), or the Google Cloud pool, exists |
@@ -923,12 +923,20 @@ flags of [`dagu connection add`](#connection-commands).
 - The issuer is the pinned one, or the one that the next token would pin. The
   command pins nothing, and says when no issuer is pinned.
 - The `sub` is that of the tokens in the DAG's runs. It names the file as its
-  directory lists it, on a file system that ignores case too. A run that is
-  started under another spelling has that one in its `sub`, and the command
-  says so.
-- A run that the server starts follows a symbolic link of the DAG's file, and
-  `dagu start <path>` does not. When the two give the DAG two subjects, the
-  command refuses it for the scope `dag`.
+  directory lists it, on a file system that ignores case too, and also when
+  `--dag` reaches that directory by another path. A run that is started with
+  another spelling or path can have another `sub`, and the command says so.
+- A file [behind a link](#files-behind-links) can have two subjects. The command
+  then refuses the DAG for the scope `dag`.
+- With a provider's own flags, `--dag` also gives the defaults of `--scope` and
+  `--audience`: those of the DAG's identities for the same role, service
+  account, client ID, or Vault role. The command warns when a flag differs from
+  them, and refuses to choose when they differ from one another.
+- The setup is for the server whose data directory the command reads, so it
+  runs where that server does. Each document starts with a comment that names
+  the server ID and that directory, in which `_` replaces a character that a
+  shell reads. The command warns when it created the server ID or the first
+  signing key, even when it then fails.
 - A document that uploads keys needs one, so the command creates the first key
   for Google Cloud and Vault. It creates none for the others.
 - The form `cloudformation` is one script, which saves the template and then

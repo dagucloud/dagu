@@ -64,6 +64,8 @@ func TestIdentitySetupMatchesToken(t *testing.T) {
 		"Workspace":        {"", "daily.yaml", "labels: [workspace=ops]\n" + awsIdentityDAG, "daily", ":namespace:ops:dag:daily"},
 		"Library":          {"", "library/shared.yaml", awsIdentityDAG, "", ":namespace:default:library:shared"},
 		"Inline":           {"", "../elsewhere/daily.yaml", awsIdentityDAG, "", ":namespace:default:inline:daily"},
+		"OwnScope":         {"", "daily.yaml", "identity: {aws: {role_arn: '" + testRoleARN + "', scope: namespace}}\nsteps:\n  - {id: call, run: ls}\n", "daily", ":namespace:default"},
+		"OwnAudience":      {"", "daily.yaml", "steps:\n  - {id: call, run: ls, identity: {aws: {role_arn: '" + testRoleARN + "', audience: dagu}}}\n", "daily", ":namespace:default:dag:daily"},
 		"Namespace":        {"weather", "namespaces/weather/etl/daily.yaml", awsIdentityDAG, "etl/daily", ":namespace:weather:dag:etl/daily"},
 		"NamespaceLibrary": {"weather", "library/shared.yaml", awsIdentityDAG, "", ":namespace:weather:library:shared"},
 	} {
@@ -147,6 +149,7 @@ func TestIdentitySetupRefusals(t *testing.T) {
 		"MissingDAG":            {"", awsSetup("--dag=nosuch"), "nosuch"},
 		"TestFile":              {"", awsSetup("--dag=daily.test.yaml"), "a test file is not a DAG"},
 		"OtherWorkspace":        {"", awsSetup("--dag=daily", "--workspace=dev"), "the DAG daily is of the workspace global"},
+		"TwoScopes":             {"", awsSetup("--dag=scopes"), "with the scopes dag and namespace: choose one with --scope"},
 		"TwoWorkspaces":         {"", awsSetup("--dag=two"), "name no single valid workspace"},
 		"OtherNamespace":        {"weather", awsSetup("--dag=../intraday/hourly", "--namespace=weather"), "belongs to namespace intraday"},
 		"LongGoogleSubject":     {"", append(google, "--dag="+longDir+"/daily"), "at most 127"},
@@ -161,6 +164,7 @@ func TestIdentitySetupRefusals(t *testing.T) {
 			h.file(t, "daily.yaml")
 			h.file(t, longDir+"/daily.yaml")
 			h.file(t, "namespaces/intraday/hourly.yaml")
+			h.write(t, "scopes.yaml", awsIdentityDAG+"  - {run: ls, identity: {aws: {role_arn: '"+testRoleARN+"', scope: namespace}}}\n")
 			h.write(t, "two.yaml", "labels: [workspace=dev, workspace=ops]\n"+awsIdentityDAG)
 			stdout, _, err := h.setUpIdentity(t, tt.args...)
 			require.ErrorContains(t, err, tt.err)
@@ -231,6 +235,39 @@ func TestIdentitySetupOtherPathToDirectory(t *testing.T) {
 
 	_, _, err = h.setUpIdentity(t, awsSetup("--dag", path, "--namespace=intraday")...)
 	require.ErrorContains(t, err, "belongs to namespace weather")
+}
+
+// A flag wins over the setting of the DAG, whose tokens the setup then does not
+// fit. An identity of another role says nothing about this one.
+func TestIdentitySetupOverridesDAG(t *testing.T) {
+	t.Parallel()
+	h := newIdentityHome(t, false)
+	h.write(t, "daily.yaml", "identity: {aws: {role_arn: '"+testRoleARN+"', scope: namespace, audience: dagu}}\nsteps:\n  - run: ls\n")
+	h.write(t, "other.yaml", "identity: {aws: {role_arn: '"+testRoleARN+"-other', scope: namespace}}\nsteps:\n  - run: ls\n")
+	h.write(t, "vault.yaml", "identity: {vault: {address: 'https://vault.example.com', role: etl, audience: internal}}\nsteps:\n  - run: ls\n")
+
+	_, stderr, err := h.setUpIdentity(t, awsSetup("--dag=daily", "--scope=dag", "--audience=dagu")...)
+	require.NoError(t, err)
+	assert.Regexp(t, `Subject: .*:dag:daily\n`, stderr)
+	assert.Contains(t, stderr, "WARNING: --scope is dag, but the identity in the DAG has the scope namespace")
+	assert.NotContains(t, stderr, "--audience is")
+
+	// Each scope of a target needs its own setup.
+	h.write(t, "both.yaml", "steps:\n"+
+		"  - {run: ls, identity: {aws: {role_arn: '"+testRoleARN+"', audience: one}}}\n"+
+		"  - {run: ls, identity: {aws: {role_arn: '"+testRoleARN+"', audience: two, scope: namespace}}}\n")
+	_, stderr, err = h.setUpIdentity(t, awsSetup("--dag=both", "--scope=dag")...)
+	require.NoError(t, err)
+	assert.Regexp(t, `Audience: +one\n`, stderr)
+	assert.Contains(t, stderr, "The DAG also names this target with the scope namespace")
+
+	_, stderr, err = h.setUpIdentity(t, awsSetup("--dag=other")...)
+	require.NoError(t, err)
+	assert.Regexp(t, `Subject: .*:dag:other\n`, stderr)
+
+	_, stderr, err = h.setUpIdentity(t, "vault", "--address=https://vault.example.com/", "--role=etl", "--dag=vault")
+	require.NoError(t, err)
+	assert.Regexp(t, `Audience: +internal\n`, stderr)
 }
 
 // The setup is for the identity in the data directory of this host. Each

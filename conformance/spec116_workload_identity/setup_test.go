@@ -62,11 +62,12 @@ func TestSetup(t *testing.T) {
 
 	refused := s.identity(append([]string{"setup"}, target...)...)
 	refused.ExpectNonZeroExitCode()
-	refused.ExpectStderrContains("--dag is required")
+	refused.ExpectStderrContains("add --dag <name>, or --scope namespace")
 }
 
 // Spec 116 "Setup": a Vault that trusts the issuer and the sub of a DAG's setup
-// lets a run of that DAG read its secret, and no run of another DAG.
+// lets a run of that DAG read its secret, and no run of another DAG. The setup
+// takes the audience from the DAG.
 func TestSetupMatchesRun(t *testing.T) {
 	t.Parallel()
 	s, v := newIssuerServer(t), newVault(t)
@@ -82,7 +83,7 @@ secrets:
 	dags := []string{"etl/daily", "weekly.yml"}
 
 	for _, trusted := range dags {
-		printed := s.identity("setup", "vault", "--address", v.url, "--ca-cert", v.caCert, "--role", "etl", "--audience", "vault", "--dag", trusted)
+		printed := s.identity("setup", "vault", "--address", v.url, "--ca-cert", v.caCert, "--role", "etl", "--dag", trusted)
 		printed.ExpectExitCode(0)
 		subject := subjectIn(t, printed.Stderr())
 		v.accept(subject)

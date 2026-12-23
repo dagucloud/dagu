@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -89,10 +90,16 @@ creates a CloudFormation stack. They are alternatives; apply one. They grant no
 permission beyond the trust.
 
 The target is an identity connection, or a provider with the settings that the
-DAG gives it. --dag names the DAG as 'dagu start' does. Without it, the setup is
-for the namespace, or, while namespaces are off, for the DAGs of --workspace.
+DAG gives it. --dag names the DAG to trust, as 'dagu start' does. The scope dag
+needs it, and is the default of every provider but azure. To trust more than one
+DAG, pass --scope namespace, for the namespace, or, while namespaces are off,
+the DAGs of --workspace, or --scope server. With --dag, the scope and the
+audience that the DAG gives the target are the defaults.
 
-It reads the data directory, so the server need not run, and pins no issuer.
+Run it where the Dagu server runs, as its user and with its DAGU_HOME. It reads
+the server's identity in the data directory, and creates one where there is
+none. The server need not run. The command pins no issuer.
+
 The documents for Google Cloud and Vault hold the server's public keys, and the
 first one creates the key. After a key rotation, print and apply them again.
 
@@ -130,21 +137,28 @@ func identitySetupProviderCommand(provider ir.IdentityProvider) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if err := validateIdentityTarget(target); err != nil {
-			return withUsageLine(ctx.Command, err)
-		}
 		return setUpIdentity(ctx, ir.Identity{Target: target})
 	})
 }
 
 // setUpIdentity prints the setup of the provider of named for the DAG or the
-// namespace that the command's flags name.
+// namespace that the command's flags name. The target of named may lack
+// settings.
 func setUpIdentity(ctx *Context, named ir.Identity) error {
 	defer warnOfNewIdentity(ctx, identityPartsOf(ctx))
 	signer := ctx.namespaceStores.IdentitySigner()
 	owner, err := identityOwnerOf(ctx, signer)
 	if err != nil {
 		return err
+	}
+	var settingsNotes []string
+	if named.Target != nil {
+		if settingsNotes, err = owner.completeTarget(named.Target); err == nil {
+			err = validateIdentityTarget(named.Target)
+		}
+		if err != nil {
+			return withUsageLine(ctx.Command, err)
+		}
 	}
 	target, err := signer.Target(ctx, owner.namespace, named)
 	if err != nil {
@@ -184,12 +198,7 @@ func setUpIdentity(ctx *Context, named ir.Identity) error {
 	if _, err := io.WriteString(ctx.Command.OutOrStdout(), identitySetupText(documents, format, identityHostComment(claims.serverID, dataDir))); err != nil {
 		return fmt.Errorf("write the setup: %w", err)
 	}
-	notes := claims.notes(target.Provider)
-	notes = append(notes, owner.notes(target.Scope)...)
-	if named.Target != nil {
-		notes = append(notes, identitySettingsNote(target)...)
-	}
-	notes = append(notes, identityExistingNotes(target.Provider, existing)...)
+	notes := slices.Concat(settingsNotes, claims.notes(target.Provider), owner.notes(target.Scope), identityExistingNotes(target.Provider, existing))
 	if stack := documents.CloudFormation; stack != nil && stack.QuickCreateLink != "" {
 		notes = append(notes, fmt.Sprintf("This link creates the CloudFormation stack in the account that the browser is signed in to, which must be the role's. "+
 			"An IAM OIDC provider that exists must already list the audience %s.\n%s", target.Audience, stack.QuickCreateLink))
@@ -238,6 +247,9 @@ type identityOwner struct {
 	// file. typed names it in a run that is given arg, the value of --dag.
 	dag, served, typed identity.DAGRef
 	arg                string
+	// targets are the targets of the identities that the DAGs in the file
+	// name.
+	targets []ir.IdentityTarget
 }
 
 // identityOwnerOf returns the DAG that --dag names, or else the namespace or
@@ -270,8 +282,30 @@ func identityOwnerOf(ctx *Context, signer *identity.Signer) (identityOwner, erro
 	if followed.SourceFile, err = filepath.EvalSymlinks(dag.SourceFile); err != nil {
 		return identityOwner{}, err
 	}
-	_, owner.served, err = signer.DAGClaims(&followed)
-	return owner, err
+	if _, owner.served, err = signer.DAGClaims(&followed); err != nil {
+		return identityOwner{}, err
+	}
+	owner.targets = identityTargetsIn(ctx, signer, owner.namespace, dag)
+	return owner, nil
+}
+
+// identityTargetsIn returns the targets of the identities that dag and the DAGs
+// in its file name.
+func identityTargetsIn(ctx *Context, signer *identity.Signer, namespaceName string, dag *ir.DAG) []ir.IdentityTarget {
+	var targets []ir.IdentityTarget
+	for _, defined := range append(slices.Collect(maps.Values(dag.LocalDAGs)), dag) {
+		named := defined.SecretIdentities()
+		for _, step := range defined.IdentitySteps() {
+			named = append(named, defined.IdentitiesOf(step)...)
+		}
+		for _, one := range named {
+			// No run gets a token for a connection that cannot be read.
+			if target, err := signer.Target(ctx, namespaceName, one); err == nil {
+				targets = append(targets, target)
+			}
+		}
+	}
+	return targets
 }
 
 // identityDAG returns the DAG that arg names, as 'dagu start' finds it, and
@@ -281,7 +315,7 @@ func identityDAG(ctx *Context, signer *identity.Signer, arg string) (*ir.DAG, id
 	if spec.IsTestFile(arg) {
 		return nil, identity.DAGRef{}, fmt.Errorf("%s: %w", arg, spec.ErrTestFile)
 	}
-	dag, err := ctx.loadDAGArg(arg, spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
+	dag, err := ctx.loadDAGArg(arg, spec.WithoutEval(), spec.SkipSchemaValidation())
 	if err != nil {
 		return nil, identity.DAGRef{}, err
 	}
@@ -377,6 +411,80 @@ func errNoIdentityDAG(named ir.Identity) error {
 		return errors.New(problem)
 	}
 	return errors.New(problem + ", or --scope namespace for every DAG of the namespace")
+}
+
+// completeTarget gives target the scope and the audience that it lacks, from
+// the DAG's identities for the same trust. It returns the notes on what an
+// identity in the DAG must say for its tokens to match.
+func (o identityOwner) completeTarget(target *ir.IdentityTarget) ([]string, error) {
+	var same []ir.IdentityTarget
+	for _, own := range o.targets {
+		if slices.Equal(identityTrustOf(own), identityTrustOf(*target)) {
+			same = append(same, own)
+		}
+	}
+	if len(same) == 0 {
+		return identitySettingsNote(target.WithDefaults()), nil
+	}
+	scopes := make([]string, len(same))
+	for i, own := range same {
+		scopes[i] = string(own.Scope)
+	}
+	scope, notes, err := chooseIdentitySetting(identityScopeSetting, string(target.Scope), scopes)
+	if err != nil {
+		return nil, err
+	}
+	target.Scope = ir.IdentityScope(scope)
+	var audiences []string
+	for _, own := range same {
+		if own.Scope == target.Scope || !slices.Contains(scopes, scope) {
+			audiences = append(audiences, own.Audience)
+		}
+	}
+	audience, more, err := chooseIdentitySetting("audience", target.Audience, audiences)
+	target.Audience = audience
+	return append(notes, more...), err
+}
+
+// chooseIdentitySetting returns the value of setting for the setup: given, the value
+// of its flag, or else the one that the DAG's identities have. The notes name
+// the identities whose tokens do not match given.
+func chooseIdentitySetting(setting, given string, own []string) (string, []string, error) {
+	own = slices.Compact(slices.Sorted(slices.Values(own)))
+	others := slices.DeleteFunc(slices.Clone(own), func(value string) bool { return value == given })
+	names := strings.Join(others, " and ")
+	switch {
+	case given == "" && len(own) > 1:
+		return "", nil, fmt.Errorf("the DAG names this target with the %ss %s: choose one with --%s, and set up each", setting, names, setting)
+	case given == "":
+		return own[0], nil, nil
+	case len(others) == len(own):
+		return given, []string{fmt.Sprintf("WARNING: --%s is %s, but the identity in the DAG has the %s %s. The provider refuses its tokens until the two are the same.",
+			setting, given, setting, names)}, nil
+	case len(others) > 0:
+		return given, []string{fmt.Sprintf("The DAG also names this target with the %s %s, which needs a setup of its own.", setting, names)}, nil
+	}
+	return given, nil, nil
+}
+
+// identityTrustOf returns the settings of target that say what at the provider
+// holds the trust, such as the IAM role. Identities that differ in another
+// setting alone need one setup.
+func identityTrustOf(target ir.IdentityTarget) []string {
+	target = target.WithDefaults()
+	trust := []string{string(target.Provider)}
+	switch target.Provider {
+	case ir.IdentityProviderAWS:
+		return append(trust, target.AWS.RoleARN)
+	case ir.IdentityProviderGCP:
+		return append(trust, target.GCP.PoolProvider, target.GCP.ServiceAccount)
+	case ir.IdentityProviderAzure:
+		return append(trust, strings.ToLower(target.Azure.TenantID), strings.ToLower(target.Azure.ClientID))
+	case ir.IdentityProviderVault:
+		return append(trust, strings.TrimRight(target.Vault.Address, "/"), target.Vault.Namespace, target.Vault.Mount, target.Vault.Role)
+	case ir.IdentityProviderOIDC:
+	}
+	return trust
 }
 
 // notes returns what an admin must know of the DAGs that share the owner's sub
