@@ -11,6 +11,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -1588,6 +1590,52 @@ func TestSQLiteExecutor_ImportSkipRows(t *testing.T) {
 	assert.NotContains(t, output, "Alice")
 	assert.Contains(t, output, "Bob")
 	assert.Contains(t, output, "Charlie")
+}
+
+// A full batch of a file with many columns holds more values than SQLite
+// accepts in one statement (32766), so it takes several statements.
+func TestSQLiteExecutor_ImportManyColumns(t *testing.T) {
+	t.Parallel()
+
+	const columnCount, rowCount = 40, 1000
+
+	columns := make([]string, columnCount)
+	for i := range columns {
+		columns[i] = fmt.Sprintf("c%d", i)
+	}
+	var csvContent strings.Builder
+	csvContent.WriteString(strings.Join(columns, ",") + "\n")
+	for row := range rowCount {
+		csvContent.WriteString(strconv.Itoa(row) + strings.Repeat(",x", columnCount-1) + "\n")
+	}
+
+	tmpDir := t.TempDir()
+	csvPath := filepath.Join(tmpDir, "data.csv")
+	require.NoError(t, os.WriteFile(csvPath, []byte(csvContent.String()), 0o600))
+	dbPath := filepath.Join(tmpDir, "test.db")
+
+	run := func(script string, importCfg map[string]any) string {
+		config := map[string]any{"dsn": dbPath}
+		if importCfg != nil {
+			config["import"] = importCfg
+		}
+		exec, err := newSQLiteExecutor(t, context.Background(), ir.Step{
+			Name:           "step",
+			ExecutorConfig: ir.ExecutorConfig{Type: "sqlite", Config: config},
+			Script:         script,
+		})
+		require.NoError(t, err)
+		var stdout bytes.Buffer
+		exec.SetStdout(&stdout)
+		exec.SetStderr(&bytes.Buffer{})
+		require.NoError(t, exec.Run(context.Background()))
+		return stdout.String()
+	}
+
+	run("CREATE TABLE wide ("+strings.Join(columns, ", ")+");", nil)
+	run("", map[string]any{"input_file": csvPath, "table": "wide"})
+	assert.JSONEq(t, `{"n":1000,"last":999}`,
+		run("SELECT COUNT(DISTINCT c0) AS n, MAX(CAST(c0 AS INTEGER)) AS last FROM wide WHERE c39 = 'x';", nil))
 }
 
 func TestNewResultWriter(t *testing.T) {
