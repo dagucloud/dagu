@@ -11,6 +11,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"math"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -80,11 +81,79 @@ func TestLimits(t *testing.T) {
 	}
 }
 
-func TestTooManyFiles(t *testing.T) {
+// The tree of an image's layers holds at most maxNodes files, and at most
+// maxNameBytes of their names and link targets. Each case starts the tree
+// near a bound, which a real layer reaches only with a million entries.
+func TestTreeLimits(t *testing.T) {
+	tests := []struct {
+		name  string
+		start func(*tree)
+		layer testLayer
+		err   string
+	}{
+		{
+			name:  "files",
+			start: func(tr *tree) { tr.made = maxNodes },
+			layer: layerOf(file("one-more", "")),
+			err:   fmt.Sprintf("the image has more than %d files", maxNodes),
+		},
+		{
+			name:  "names",
+			start: func(tr *tree) { tr.held = maxNameBytes - 1 },
+			layer: layerOf(file("ab", "")),
+			err:   fmt.Sprintf("take more than %d bytes", maxNameBytes),
+		},
+		{
+			name:  "link targets",
+			start: func(tr *tree) { tr.held = maxNameBytes - 2 },
+			layer: layerOf(symlink("l", "abc")),
+			err:   fmt.Sprintf("take more than %d bytes", maxNameBytes),
+		},
+		{
+			// The directory that the link's target names, which the path
+			// through the link implies, takes more than the bytes left.
+			name:  "implied directories",
+			start: func(tr *tree) { tr.held = maxNameBytes - int64(len("l")+len("ddddd")+3) },
+			layer: layerOf(symlink("l", "ddddd"), file("l/f", "")),
+			err:   fmt.Sprintf("take more than %d bytes", maxNameBytes),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tr := newTree()
+			tt.start(tr)
+			require.ErrorContains(t, tr.apply(0, bytes.NewReader(tt.layer.tar(t))), tt.err)
+		})
+	}
+}
+
+// The tree keeps only the bytes of a name or a link target, not the whole
+// PAX header that holds it.
+func TestPAXNames(t *testing.T) {
+	const entries, comment = 40, 512 << 10
+	long := strings.Repeat("n", 200) // too long for a USTAR header
+	var layer []entry
+	for i := range entries {
+		e := symlink(fmt.Sprintf("%s%d", long, i), long)
+		e.hdr.PAXRecords = map[string]string{"comment": strings.Repeat("c", comment)}
+		layer = append(layer, e)
+	}
+	raw := layerOf(layer...).tar(t)
 	tr := newTree()
-	tr.made = maxNodes
-	layer := layerOf(file("one-more", "")).tar(t)
-	require.ErrorContains(t, tr.apply(0, bytes.NewReader(layer)), fmt.Sprintf("more than %d files", maxNodes))
+	before := heapAlloc()
+	require.NoError(t, tr.apply(0, bytes.NewReader(raw)))
+	kept := heapAlloc() - before
+	runtime.KeepAlive(raw)
+	runtime.KeepAlive(tr)
+	assert.Less(t, kept, int64(entries*comment/4))
+}
+
+// heapAlloc returns the bytes of the heap's live objects.
+func heapAlloc() int64 {
+	runtime.GC()
+	var stats runtime.MemStats
+	runtime.ReadMemStats(&stats)
+	return int64(stats.HeapAlloc)
 }
 
 func randomBytes(t *testing.T, n int) []byte {

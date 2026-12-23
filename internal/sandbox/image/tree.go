@@ -35,9 +35,13 @@ const (
 	maxDevMinor = 1<<20 - 1
 )
 
-// maxNodes bounds the files that the layers of one image can make, so that
-// the tree of a hostile image cannot exhaust memory.
-const maxNodes = 1 << 20
+// Bounds of the tree that the layers of one image make in memory, which keep
+// the memory that a hostile image takes in check: the files, and the bytes of
+// their names and symbolic link targets.
+const (
+	maxNodes     = 1 << 20
+	maxNameBytes = 64 << 20
+)
 
 // Names that mark what a layer removes from the layers below it.
 const (
@@ -55,8 +59,10 @@ var (
 // name or links, touches a file of the host.
 type tree struct {
 	root *node
-	// made counts the nodes that the layers made.
+	// made counts the nodes that the layers made, and held the bytes of
+	// their names and link targets.
 	made int
+	held int64
 }
 
 // node is a name in the tree. Hard links are nodes that share an inode.
@@ -136,7 +142,7 @@ func (t *tree) add(layer, entry int, hdr *tar.Header) error {
 		if hdr.Typeflag != tar.TypeDir {
 			return errors.New("the root of the image must be a directory")
 		}
-		ino, err := newInode(hdr, layer, entry)
+		ino, err := t.newInode(hdr, layer, entry)
 		if err != nil {
 			return err
 		}
@@ -162,7 +168,7 @@ func (t *tree) add(layer, entry int, hdr *tar.Header) error {
 		}
 		added = &node{inode: target.inode, layer: layer}
 	case tar.TypeDir:
-		ino, err := newInode(hdr, layer, entry)
+		ino, err := t.newInode(hdr, layer, entry)
 		if err != nil {
 			return err
 		}
@@ -173,17 +179,18 @@ func (t *tree) add(layer, entry int, hdr *tar.Header) error {
 		}
 		added = &node{inode: ino, children: map[string]*node{}, layer: layer}
 	default:
-		ino, err := newInode(hdr, layer, entry)
+		ino, err := t.newInode(hdr, layer, entry)
 		if err != nil {
 			return err
 		}
 		added = &node{inode: ino, layer: layer}
 	}
 	if added != nil {
-		if err := t.count(); err != nil {
+		key, err := t.grow(name)
+		if err != nil {
 			return err
 		}
-		dir.children[name] = added
+		dir.children[key] = added
 	}
 	for _, n := range path {
 		n.layer = layer
@@ -191,9 +198,23 @@ func (t *tree) add(layer, entry int, hdr *tar.Header) error {
 	return nil
 }
 
-func (t *tree) count() error {
+// grow counts a node that the layers make under name, and returns the name
+// for the tree to keep: a copy, so that the tree does not keep the whole PAX
+// header that the name may come from.
+func (t *tree) grow(name string) (string, error) {
 	if t.made++; t.made > maxNodes {
-		return fmt.Errorf("the image has more than %d files", maxNodes)
+		return "", fmt.Errorf("the image has more than %d files", maxNodes)
+	}
+	if err := t.hold(len(name)); err != nil {
+		return "", err
+	}
+	return strings.Clone(name), nil
+}
+
+// hold counts n bytes of names and link targets that the tree keeps.
+func (t *tree) hold(n int) error {
+	if t.held += int64(n); t.held > maxNameBytes {
+		return fmt.Errorf("the names and link targets of the image take more than %d bytes", maxNameBytes)
 	}
 	return nil
 }
@@ -304,11 +325,12 @@ func (t *tree) walk(names []string, layer int) ([]*node, error) {
 			if len(name) > maxNameLen {
 				return nil, fmt.Errorf("a name is longer than %d bytes", maxNameLen)
 			}
-			if err := t.count(); err != nil {
+			key, err := t.grow(name)
+			if err != nil {
 				return nil, err
 			}
 			n = newDir(layer)
-			dir.children[name] = n
+			dir.children[key] = n
 		}
 		switch {
 		case n.isDir():
@@ -352,7 +374,7 @@ func splitPath(p string) ([]string, error) {
 // newInode returns the file that a tar header describes. The content of a
 // regular file stays in the layer, at the entry'th entry of the layer'th
 // layer.
-func newInode(hdr *tar.Header, layer, entry int) (*inode, error) {
+func (t *tree) newInode(hdr *tar.Header, layer, entry int) (*inode, error) {
 	if hdr.Uid < 0 || int64(hdr.Uid) > math.MaxUint32 || hdr.Gid < 0 || int64(hdr.Gid) > math.MaxUint32 {
 		return nil, fmt.Errorf("the owner %d:%d is out of range", hdr.Uid, hdr.Gid)
 	}
@@ -376,8 +398,13 @@ func newInode(hdr *tar.Header, layer, entry int) (*inode, error) {
 		if hdr.Linkname == "" || len(hdr.Linkname) > maxLinkLen || strings.IndexByte(hdr.Linkname, 0) >= 0 {
 			return nil, fmt.Errorf("the symbolic link target %q is not valid", hdr.Linkname)
 		}
+		if err := t.hold(len(hdr.Linkname)); err != nil {
+			return nil, err
+		}
 		ino.mode |= modeLink
-		ino.target = hdr.Linkname
+		// A copy, so that the inode does not keep the whole PAX header
+		// that the target may come from.
+		ino.target = strings.Clone(hdr.Linkname)
 		ino.size = int64(len(hdr.Linkname))
 	case tar.TypeChar:
 		ino.mode |= modeChar
