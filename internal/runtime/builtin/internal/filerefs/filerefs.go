@@ -152,9 +152,11 @@ func splitPattern(pattern string) (dir, rest string, ok bool) {
 	if !strings.ContainsAny(rest, "*?[") {
 		return "", "", false
 	}
-	// A backslash escapes the character after it, so it starts the pattern too.
-	i := strings.LastIndexByte(rest[:strings.IndexAny(rest, `*?[\`)], '/') + 1
-	dir, rest = rest[:i], path.Clean(rest[i:])
+	// The pattern starts at the element with the first special character. A
+	// backslash escapes the character after it, so it counts as one too.
+	special := strings.IndexAny(rest, `*?[\`)
+	start := strings.LastIndexByte(rest[:special], '/') + 1
+	dir, rest = rest[:start], path.Clean(rest[start:])
 	// Parent elements stay only at the start of a clean pattern. They move to
 	// dir, as a pattern of fileutil.GlobIn cannot climb out of its directory.
 	for {
