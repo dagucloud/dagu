@@ -125,6 +125,7 @@ const (
 	remoteAttemptRejectedSuperseded    = "stale attempt: superseded by newer attempt"
 	remoteAttemptRejectedTerminal      = "stale attempt: run already terminal"
 	remoteAttemptRejectedManualAction  = "stale attempt: completed manual action changed"
+	remoteAttemptRejectedSubRun        = "the worker cannot continue a sub DAG-run in its process: upgrade the worker"
 )
 
 var (
@@ -1562,6 +1563,10 @@ func (h *Handler) resetRolledBackAttempt(ctx context.Context, task *coordinatorv
 	if task.ParentDagRunId != "" {
 		root = ir.DAGRunRef{Name: task.RootDagRunName, ID: task.RootDagRunId}
 	}
+	retried, err := retriedStatus(task)
+	if err != nil {
+		return false, err
+	}
 	latest, swapped, err := h.stores(ctx).DAGRunRepository.CompareAndSwapLatestAttemptStatus(
 		ctx,
 		ir.DAGRunRef{Name: dagName, ID: task.DagRunId},
@@ -1574,6 +1579,7 @@ func (h *Handler) resetRolledBackAttempt(ctx context.Context, task *coordinatorv
 			runStatus.Status = ir.NotStarted
 			runStatus.Error = ""
 			runStatus.FinishedAt = ""
+			carryRetriedSteps(runStatus, retried)
 			return nil
 		},
 		persis.DAGRunCompareAndSwapOptions{RootDAGRun: root},
@@ -1761,7 +1767,7 @@ func (h *Handler) dispatchOutstanding(ctx context.Context, attemptKey string, fr
 // writeInitialStatus writes an initial NotStarted status to the attempt.
 // This ensures the status file is not empty when read before the worker reports its first status.
 func (h *Handler) writeInitialStatus(ctx context.Context, attempt dagrun.Attempt, task *coordinatorv1.Task, dagName string, root ir.DAGRunRef, labels []string) error {
-	nodeList, err := retriedNodeList(task)
+	retried, err := retriedStatus(task)
 	if err != nil {
 		return err
 	}
@@ -1783,30 +1789,48 @@ func (h *Handler) writeInitialStatus(ctx context.Context, attempt dagrun.Attempt
 		DefinitionID:     task.DefinitionId,
 		ProfileName:      task.ProfileName,
 		TargetNodes:      task.TargetNodes,
-		NodeList:         nodeList,
 		// Only a run bound to a worker node names its node in the task.
 		BoundWorker: task.BoundNode,
 		// Every step's model usage is recorded from the start.
 		ModelUsageRecorded: true,
 	}
+	carryRetriedSteps(&initialStatus, retried)
+	if len(task.TargetNodes) > 0 {
+		initialStatus.NodeList = retried.NodeList
+	}
 	return attempt.Write(ctx, initialStatus)
 }
 
-// retriedNodeList returns the record of the node list that a retry of a
-// narrowed run continues, so an attempt lost before its agent writes a
-// status keeps it.
-func retriedNodeList(task *coordinatorv1.Task) (*ir.NodeListRecord, error) {
-	if len(task.TargetNodes) == 0 || task.Operation != coordinatorv1.Operation_OPERATION_RETRY || task.PreviousStatus == nil {
-		return nil, nil
+// carryRetriedSteps gives runStatus, the status of an attempt that no worker
+// started, the steps of the run that it retries. An attempt that is lost or
+// stopped before its agent writes a status so keeps what the run did, and the
+// message that a chat step answers. A step retry that was pending then is what
+// this attempt runs, so none is pending in it.
+func carryRetriedSteps(runStatus, retried *ir.DAGRunStatus) {
+	runStatus.Nodes = retried.Nodes
+	runStatus.PendingStepRetries = []ir.PendingStepRetry{}
+}
+
+// reportedByWorker reports whether a worker reported runStatus. The steps of
+// an attempt that none did are those of the run that it retries.
+func reportedByWorker(runStatus *ir.DAGRunStatus) bool {
+	return runStatus.Status != ir.NotStarted && runStatus.Status != ir.Queued
+}
+
+// retriedStatus returns the status of the run that task retries, which is
+// empty when task starts a run.
+func retriedStatus(task *coordinatorv1.Task) (*ir.DAGRunStatus, error) {
+	if task.Operation != coordinatorv1.Operation_OPERATION_RETRY || task.PreviousStatus == nil {
+		return &ir.DAGRunStatus{}, nil
 	}
 	previous, err := convert.ProtoToDAGRunStatus(task.PreviousStatus)
 	if err != nil {
 		return nil, fmt.Errorf("decode previous task status: %w", err)
 	}
 	if previous == nil {
-		return nil, nil
+		return &ir.DAGRunStatus{}, nil
 	}
-	return previous.NodeList, nil
+	return previous, nil
 }
 
 // applyTaskWorkerSelector records the selector the task was dispatched with in
@@ -2009,9 +2033,7 @@ func (h *Handler) markPreparedAttemptDispatchFailed(ctx context.Context, task *c
 		return
 	}
 
-	runStatus.Status = ir.Failed
-	runStatus.FinishedAt = stringutil.FormatTime(time.Now())
-	runStatus.Error = fmt.Sprintf("%s: %v", handoffFailedPrefix, dispatchErr)
+	failUnfinishedRun(runStatus, fmt.Sprintf("%s: %v", handoffFailedPrefix, dispatchErr), time.Now())
 	if err := prepared.attempt.Write(storeCtx, *runStatus); err != nil {
 		logger.Warn(ctx, "Failed to mark prepared attempt as failed after dispatch handoff failure",
 			tag.RunID(task.DagRunId),
@@ -2076,13 +2098,16 @@ func connectionShortfall(workers []dispatch.WorkerHeartbeatRecord, selector map[
 // holdsDispatch reports whether a task with no healthy matching worker is
 // kept for one to register rather than refused. The scheduler's re-dispatch
 // of a queued run is always refused: the queue already holds that run and
-// reads the refusal to keep it queued.
+// reads the refusal to keep it queued. The process that resumes a root gets
+// the refusal too, and restores the runs it admitted. A sub DAG-run that
+// resumes goes on from a queued status as well, but its caller only follows
+// it, so it is kept.
 func (h *Handler) holdsDispatch(task *coordinatorv1.Task) bool {
 	if h.workerWaitTimeout <= 0 {
 		return false
 	}
 	queued, err := queueDispatchStatusForTask(task)
-	return err == nil && queued == nil
+	return err == nil && (queued == nil || task.ParentDagRunId != "")
 }
 
 // markPreparedAttemptHeld records that the run is waiting for a worker: the
@@ -2158,7 +2183,8 @@ func (h *Handler) expireHeldDispatches(ctx context.Context, now time.Time) {
 }
 
 // failHeldDispatch fails the run of one held task that no worker claimed in
-// time, then drops the task. A run that is no longer waiting, was claimed after
+// time, then drops the task. A sub DAG-run that resumed waits again instead
+// (see waitAgain). A run that is no longer waiting, was claimed after
 // all, or no longer exists only loses the stale task. A run that cannot be read
 // keeps its task, so the next pass tries again instead of leaving the run
 // queued with nothing behind it.
@@ -2187,23 +2213,32 @@ func (h *Handler) failHeldDispatch(ctx context.Context, task *dispatch.DispatchT
 		return
 	case runStatus != nil && (runStatus.Status == ir.Queued || runStatus.Status == ir.NotStarted) && runStatus.WorkerID == "" &&
 		(task.AttemptID == "" || runStatus.AttemptID == task.AttemptID):
-		// runStatus may be the cached status other readers share.
-		failed := *runStatus
-		failed.Status = ir.Failed
-		failed.FinishedAt = stringutil.FormatTime(now)
-		failed.Error = task.ExpiredReason
-		if failed.Error == "" {
-			failed.Error = h.heldDispatchError(ctx, task)
+		reason := task.ExpiredReason
+		if reason == "" {
+			reason = h.heldDispatchError(ctx, task)
 		}
-		if writeErr := h.writeHeldAttemptStatus(storeCtx, task.DAGRunID, attempt, failed); writeErr != nil {
-			logger.Warn(ctx, "Failed to fail the run of a held dispatch past its wait",
+		ended, watchErr := h.waitAgain(storeCtx, task, rootRef, runStatus, now)
+		if watchErr != nil {
+			logger.Warn(ctx, "Failed to watch a resume that no worker took",
+				tag.RunID(task.DAGRunID), tag.Error(watchErr))
+			return
+		}
+		if ended == nil {
+			// runStatus may be the cached status other readers share.
+			failed := *runStatus
+			ended = &failed
+			failUnfinishedRun(ended, reason, now)
+		}
+		if writeErr := h.writeHeldAttemptStatus(storeCtx, task.DAGRunID, attempt, *ended); writeErr != nil {
+			logger.Warn(ctx, "Failed to end the run of a held dispatch past its wait",
 				tag.RunID(task.DAGRunID), tag.Error(writeErr))
 			return
 		}
-		h.finalizeAdmissionForStatus(storeCtx, &failed, attempt.ID())
-		logger.Warn(ctx, "No worker took a held dispatch within its wait; the run failed",
+		h.finalizeAdmissionForStatus(storeCtx, ended, attempt.ID())
+		logger.Warn(ctx, "No worker took a held dispatch within its wait",
 			tag.RunID(task.DAGRunID),
 			tag.AttemptKey(task.AttemptKey),
+			tag.Status(ended.Status.String()),
 			slog.Any("worker-selector", task.WorkerSelector),
 			slog.Duration("wait", h.workerWaitTimeout),
 		)
@@ -2212,6 +2247,41 @@ func (h *Handler) failHeldDispatch(ctx context.Context, task *dispatch.DispatchT
 		logger.Warn(ctx, "Failed to drop a held dispatch past its wait",
 			tag.RunID(task.DAGRunID), tag.AttemptKey(task.AttemptKey), tag.Error(err))
 	}
+}
+
+// waitAgain returns the status with which the sub DAG-run of task waits as
+// before it resumed, or nil when it did not resume, or only one worker may
+// continue it. Its caller then waits with it, the person's action stays
+// stored, and the watch that waitAgain places lets a scheduler resume both
+// later.
+func (h *Handler) waitAgain(
+	ctx context.Context, task *dispatch.DispatchTask, root ir.DAGRunRef, held *ir.DAGRunStatus, now time.Time,
+) (*ir.DAGRunStatus, error) {
+	checkpoint := task.PreviousStatus
+	if task.ParentDAGRunID == "" || task.TargetWorkerID != "" ||
+		checkpoint == nil || checkpoint.Status != ir.Queued || !checkpoint.Resume {
+		return nil, nil
+	}
+	watches := h.stores(ctx).DAGRunRepository.ResumeWatches()
+	// The action took a step out of waiting. A step that does not wait tells
+	// the scheduler that the resume is still owed.
+	acted := slices.IndexFunc(held.Nodes, func(node *ir.Node) bool { return node != nil && node.Status != ir.NodeWaiting })
+	if watches == nil || acted < 0 {
+		return nil, nil
+	}
+	if _, err := watches.Add(ctx, dagrun.ResumeWatch{
+		DAGRun: held.DAGRun(), Root: root, AttemptID: held.AttemptID, Step: held.Nodes[acted].Step.Name, Due: now.UTC(),
+	}); err != nil {
+		return nil, err
+	}
+	waiting := *checkpoint
+	waiting.Status, waiting.Resume, waiting.QueuedAt = ir.Waiting, false, ""
+	waiting.AttemptID, waiting.AttemptKey = held.AttemptID, held.AttemptKey
+	waiting.FinishedAt = stringutil.FormatTime(now)
+	waiting.Conditions = held.Conditions
+	// The steps of the task also carry the messages, which no status holds.
+	waiting.Nodes, waiting.PendingStepRetries = held.Nodes, held.PendingStepRetries
+	return &waiting, nil
 }
 
 // dropOrphanedDispatches removes the pending tasks that have waited a lease
@@ -3499,6 +3569,7 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	accepted, rejectReason := ownership.statusDecision(ctx, latestStatus, dagRunStatus, statusDecisionOptions{
 		CancellationRequested: h.sameAttemptCancellationRequested(ctx, latestAttempt, latestStatus, dagRunStatus),
 		ClaimKey:              dagRunStatus.EffectiveClaimKey(),
+		ContinuesSubRuns:      req.GetContinuesSubRuns(),
 	})
 	if !accepted {
 		logRejectedRemoteStatusUpdate(ctx, req.WorkerId, dagRunStatus, latestStatus, rejectReason)
@@ -3553,7 +3624,9 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 		persisted, swapped, err := h.stores(ctx).DAGRunRepository.CompareAndSwapLatestAttemptStatus(
 			ctx,
 			dagRunStatus.DAGRun(),
-			latestAttempt.ID(),
+			// A sub DAG-run in the process of its caller on a worker reports
+			// an attempt ID of its own, which the stored status holds.
+			latestStatus.AttemptID,
 			latestStatus.Status,
 			func(current *ir.DAGRunStatus) error {
 				if !preservesCompletedManualActions(current, dagRunStatus) {
@@ -3640,6 +3713,11 @@ func sameTimestamp(a, b string) bool {
 func preservesCompletedManualActions(current, incoming *ir.DAGRunStatus) bool {
 	if current == nil || incoming == nil {
 		return false
+	}
+	// The steps of an attempt that has not started are those of the run that it
+	// retries, whose actions the retry may drop.
+	if current.Status == ir.NotStarted {
+		return true
 	}
 	incomingNodes := make(map[string]*ir.Node, len(incoming.Nodes))
 	for _, node := range incoming.Nodes {
@@ -4079,10 +4157,8 @@ func writeChatStepMessages(ctx context.Context, attempt dagrun.Attempt, chatStep
 	return nil
 }
 
-// withChatStepMessages puts in the status of the run that task retries the
-// messages of each of its chat and ask_user steps from the run's messages
-// store, which attempt reads. A worker keeps no messages between turns, and
-// a status record leaves them out, so the next turn gets them this way.
+// withChatStepMessages puts the messages of the run's chat and ask_user steps
+// in the status of the run that task retries.
 func withChatStepMessages(ctx context.Context, attempt dagrun.Attempt, task *coordinatorv1.Task) error {
 	if attempt == nil || task.Operation != coordinatorv1.Operation_OPERATION_RETRY || task.PreviousStatus == nil ||
 		!slices.Contains(task.ConnectionConsumers, spec.ConnectionConsumerChat) {
@@ -4092,16 +4168,28 @@ func withChatStepMessages(ctx context.Context, attempt dagrun.Attempt, task *coo
 	if err != nil || previous == nil {
 		return err
 	}
-	for _, node := range previous.Nodes {
+	if err := readChatStepMessages(ctx, attempt, previous); err != nil {
+		return err
+	}
+	task.PreviousStatus, err = convert.DAGRunStatusToProto(previous)
+	return err
+}
+
+// readChatStepMessages puts in runStatus the messages of each of its chat and
+// ask_user steps from the run's messages store, which attempt reads. A worker
+// keeps no messages between turns, and a status record leaves them out, so
+// the next turn gets them this way.
+func readChatStepMessages(ctx context.Context, attempt dagrun.Attempt, runStatus *ir.DAGRunStatus) error {
+	for _, node := range runStatus.Nodes {
 		if node == nil || !node.Step.TalksWithPerson() {
 			continue
 		}
+		var err error
 		if node.ChatMessages, err = attempt.ReadStepMessages(ctx, node.Step.Name); err != nil {
 			return fmt.Errorf("read the messages of chat step %q: %w", node.Step.Name, err)
 		}
 	}
-	task.PreviousStatus, err = convert.DAGRunStatusToProto(previous)
-	return err
+	return nil
 }
 
 func (h *Handler) getOrOpenRootLocked(ctx context.Context, dagName, dagRunID string) (dagrun.Attempt, error) {
@@ -4287,10 +4375,14 @@ func (h *Handler) GetDAGRunStatus(ctx context.Context, req *coordinatorv1.GetDAG
 	// A call on the peer token that names no attempt reads any run, as the
 	// scheduler's and the CLI's do; a worker's call follows the rule of its
 	// other reads.
-	if req.GetCaller() != nil || h.callerCertificate(ctx) != nil {
-		if err := h.authorizeCaller(ctx, req.GetCaller()); err != nil {
-			return nil, err
-		}
+	switch {
+	case req.GetWithChatMessages():
+		err = h.authorizeChatMessages(ctx, req)
+	case req.GetCaller() != nil || h.callerCertificate(ctx) != nil:
+		err = h.authorizeCaller(ctx, req.GetCaller())
+	}
+	if err != nil {
+		return nil, err
 	}
 	if h.stores(ctx).DAGRunRepository == nil {
 		return nil, status.Error(codes.FailedPrecondition, "DAG run status query not configured: dagRunRepository is nil")
@@ -4324,9 +4416,20 @@ func (h *Handler) GetDAGRunStatus(ctx context.Context, req *coordinatorv1.GetDAG
 		return nil, status.Error(codes.Internal, "failed to find DAG run status: "+err.Error())
 	}
 
-	runStatus, err := attempt.ReadStatus(ctx)
+	readStatus := attempt.ReadStatus
+	if req.WithChatMessages {
+		// The messages go into the steps, which readers of a cached status
+		// share.
+		readStatus = attempt.ReadStatusUncached
+	}
+	runStatus, err := readStatus(ctx)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "failed to read DAG run status: "+err.Error())
+	}
+	if req.WithChatMessages {
+		if err := readChatStepMessages(ctx, attempt, runStatus); err != nil {
+			return nil, status.Error(codes.Internal, err.Error())
+		}
 	}
 
 	protoStatus, convErr := convert.DAGRunStatusToProto(runStatus)
@@ -5026,6 +5129,31 @@ func (h *Handler) resolveAttemptIDForStatus(ctx context.Context, status *ir.DAGR
 	return attempt.ID(), nil
 }
 
+// failUnfinishedRun ends runStatus as failed for reason. Its unfinished steps
+// fail with it, so a retry runs them again, and the others keep their results.
+// It replaces the steps that it changes, since other readers may share them.
+func failUnfinishedRun(runStatus *ir.DAGRunStatus, reason string, now time.Time) {
+	finishedAt := stringutil.FormatTime(now)
+	runStatus.Status = ir.Failed
+	runStatus.FinishedAt = finishedAt
+	runStatus.Error = reason
+	runStatus.Nodes = slices.Clone(runStatus.Nodes)
+	for i, node := range runStatus.Nodes {
+		if node == nil {
+			continue
+		}
+		switch node.Status {
+		case ir.NodeRunning, ir.NodeNotStarted, ir.NodeRetrying, ir.NodeWaiting:
+			failed := *node
+			failed.Status = ir.NodeFailed
+			failed.FinishedAt = finishedAt
+			failed.Error = reason
+			runStatus.Nodes[i] = &failed
+		case ir.NodeFailed, ir.NodeAborted, ir.NodeSucceeded, ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeRejected:
+		}
+	}
+}
+
 func (h *Handler) failCurrentRemoteAttempt(
 	ctx context.Context,
 	dagRun ir.DAGRunRef,
@@ -5050,24 +5178,7 @@ func (h *Handler) failCurrentRemoteAttempt(
 	h.closeCachedAttemptForRun(ctx, storeCtx, dagRun.ID, attemptID)
 
 	mutate := func(status *ir.DAGRunStatus) error {
-		finishedAt := time.Now()
-		finishedAtStr := stringutil.FormatTime(finishedAt)
-		status.Status = ir.Failed
-		status.FinishedAt = finishedAtStr
-		status.Error = reason
-		for i, node := range status.Nodes {
-			if node == nil {
-				continue
-			}
-			switch node.Status {
-			case ir.NodeRunning, ir.NodeNotStarted, ir.NodeRetrying, ir.NodeWaiting:
-				status.Nodes[i].Status = ir.NodeFailed
-				status.Nodes[i].FinishedAt = finishedAtStr
-				status.Nodes[i].Error = reason
-			case ir.NodeFailed, ir.NodeAborted, ir.NodeSucceeded, ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeRejected:
-				// Keep terminal node results intact when the run is failed due to lease loss.
-			}
-		}
+		failUnfinishedRun(status, reason, time.Now())
 		return nil
 	}
 
@@ -5208,18 +5319,7 @@ func (h *Handler) markRunFailed(ctx context.Context, dagName, dagRunID, reason s
 		return
 	}
 
-	finishedAt := stringutil.FormatTime(time.Now())
-	dagRunStatus.Status = ir.Failed
-	dagRunStatus.FinishedAt = finishedAt
-	dagRunStatus.Error = reason
-
-	for i, node := range dagRunStatus.Nodes {
-		if node.Status == ir.NodeRunning || node.Status == ir.NodeNotStarted || node.Status == ir.NodeWaiting || node.Status == ir.NodeRetrying {
-			dagRunStatus.Nodes[i].Status = ir.NodeFailed
-			dagRunStatus.Nodes[i].FinishedAt = finishedAt
-			dagRunStatus.Nodes[i].Error = reason
-		}
-	}
+	failUnfinishedRun(dagRunStatus, reason, time.Now())
 
 	if needsOpen {
 		if err := attempt.Open(storeCtx); err != nil {
@@ -5384,9 +5484,10 @@ func finalizeNotStartedCancellation(ctx context.Context, attempt dagrun.Attempt)
 		return nil
 	}
 
-	finishedAt := stringutil.FormatTime(time.Now().UTC())
-	status.Status = ir.Aborted
-	status.FinishedAt = finishedAt
+	// A resumed run holds the steps that wait, such as the one that calls the
+	// sub DAG-run it was to continue. They end as in the stop of a waiting
+	// run, so that a retry runs them again.
+	dagrun.AbortWaiting(status, stringutil.FormatTime(time.Now().UTC()))
 	status.Error = notStartedCancellationReason
 	status.WorkerID = ""
 	status.PID = 0

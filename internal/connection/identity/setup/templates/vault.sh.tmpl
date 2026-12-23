@@ -1,4 +1,6 @@
-{{notes .LocalSteps "VAULT_ADDR must already name the Vault of the role. The CLI sends your token there, so set it only to a Vault that you know." "The role trusts one sub of one Dagu server. A new role gets no policy but the default one. Add token_policies separately." "The auth mount serves this server alone: its configuration is replaced." "This document holds the keys that the server publishes now. After a key rotation, use a new one."}}
+{{- $rotated := "use a new one."}}
+{{- if not .ProviderExists}}{{$rotated = "make a new one for an auth mount that exists, since this one stops where there is one."}}{{end -}}
+{{notes .LocalSteps "VAULT_ADDR must already name the Vault of the role. The CLI sends your token there, so set it only to a Vault that you know." "The role trusts one sub of one Dagu server. A new role gets no policy but the default one. Add token_policies separately." "The auth mount serves this server alone: its configuration is replaced." (print "This document holds the keys that the server publishes now. After a key rotation, " $rotated)}}
 {{- if .ProviderExists}}
 #
 # A role that already trusts this sub keeps its claims and its policies.

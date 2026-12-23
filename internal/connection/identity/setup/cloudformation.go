@@ -24,6 +24,8 @@ type CloudFormation struct {
 	// as TemplateFile in the working directory, with this trust's
 	// parameters. It fails when the role's stack exists.
 	CLI string
+	// Account is the ID of the role's AWS account.
+	Account string
 	// QuickCreateLink opens the AWS console with the published template and
 	// this trust's parameters filled in. It is empty without a published
 	// template, and outside the partition aws, whose S3 objects the other
@@ -88,6 +90,7 @@ func newCloudFormation(data *awsData) (*CloudFormation, error) {
 	return &CloudFormation{
 		Template:        stackTemplate,
 		CLI:             cli,
+		Account:         data.Account,
 		QuickCreateLink: quickCreateLink(data),
 	}, nil
 }

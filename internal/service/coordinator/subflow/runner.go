@@ -368,6 +368,11 @@ func (r *Runner) buildRetryTask(
 	bypassPreconditions bool,
 ) (*dispatch.DispatchTask, error) {
 	extra := []executor.TaskOption{executor.WithPreviousStatus(previousStatus)}
+	// The agent sessions that the retry resumes live on the worker that
+	// started them.
+	if owner := ir.RetryAgentOwnerWorkerID(previousStatus, stepName, includeDownstream); owner != "" && req.TargetWorkerID == "" {
+		extra = append(extra, executor.WithTargetWorkerID(owner))
+	}
 	if stepName != "" {
 		extra = append(extra, executor.WithStep(stepName))
 	}
@@ -604,6 +609,14 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 
 			if len(result.PendingStepRetries) > 0 {
 				logger.Info(waitCtx, "Distributed child workflow returned pending step retry")
+				return result, nil
+			}
+
+			// A child that waits for a person may wait for days, so the
+			// parent waits as well, with no process to follow it. The action
+			// that ends the wait resumes the parent, which continues the child.
+			if result.Status == ir.Waiting {
+				logger.Info(waitCtx, "Distributed child workflow waits for a person", tag.SubDAG(result.Name))
 				return result, nil
 			}
 

@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -798,6 +799,161 @@ func TestDispatchToOfflineWorkerNodeRefused(t *testing.T) {
 	f.heartbeat(t, "tokyo-gw", nil)
 	_, err = f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
 	require.NoError(t, err, "accepted once the worker is online")
+}
+
+// A sub DAG-run that resumes goes on from a queued status but is in no queue,
+// so its dispatch is held for a worker. When none comes in time it waits
+// again, with its caller, and a scheduler resumes both later. Its other waiting
+// steps and the person's action stay as they are.
+func TestHeldSubRunResumeWaitsAgain(t *testing.T) {
+	t.Parallel()
+
+	rootRef := ir.NewDAGRunRef("routed", "root-run")
+	checkpoint := &ir.DAGRunStatus{
+		Name: "routed", DAGRunID: "child-run", AttemptID: "first", Status: ir.Queued, Resume: true,
+		Root: rootRef, Parent: rootRef, Params: "TOPIC=plans",
+		Nodes: []*ir.Node{
+			{Step: ir.Step{Name: "gate"}, Status: ir.NodeWaiting},
+			{Step: ir.Step{Name: "plan"}, Status: ir.NodeNotStarted},
+		},
+	}
+	hold := func(t *testing.T, targetWorker string) *holdFixture {
+		t.Helper()
+		f := newHoldFixture(t, time.Minute)
+		f.runs.addAttempt(rootRef, &ir.DAGRunStatus{Name: rootRef.Name, DAGRunID: rootRef.ID, Status: ir.Running})
+		f.runs.addSubAttempt(rootRef, checkpoint.DAGRunID, checkpoint)
+		task := resumeTask(t, checkpoint)
+		task.RootDagRunName, task.RootDagRunId = rootRef.Name, rootRef.ID
+		task.ParentDagRunName, task.ParentDagRunId = rootRef.Name, rootRef.ID
+		task.TargetWorkerId = targetWorker
+		_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+		require.NoError(t, err)
+		return f
+	}
+	read := func(t *testing.T, f *holdFixture) *ir.DAGRunStatus {
+		t.Helper()
+		attempt, err := f.runs.repository.FindSubAttempt(t.Context(), rootRef, checkpoint.DAGRunID)
+		require.NoError(t, err)
+		runStatus, err := attempt.ReadStatus(t.Context())
+		require.NoError(t, err)
+		return runStatus
+	}
+
+	t.Run("AnyWorker", func(t *testing.T) {
+		f := hold(t, "")
+		held := read(t, f)
+		assert.Equal(t, ir.Queued, held.Status)
+		assert.NotEmpty(t, held.Conditions)
+
+		now := time.Now().Add(2 * time.Minute)
+		f.h.expireHeldDispatches(t.Context(), now)
+
+		waiting := read(t, f)
+		assert.Equal(t, ir.Waiting, waiting.Status)
+		assert.False(t, waiting.Resume)
+		assert.Equal(t, held.AttemptID, waiting.AttemptID)
+		assert.Equal(t, held.AttemptKey, waiting.AttemptKey)
+		assert.Equal(t, rootRef, waiting.Parent)
+		assert.Equal(t, checkpoint.Params, waiting.Params)
+		require.Len(t, waiting.Nodes, 2)
+		assert.Equal(t, ir.NodeWaiting, waiting.Nodes[0].Status)
+		assert.Equal(t, ir.NodeNotStarted, waiting.Nodes[1].Status)
+		watches, err := f.runs.repository.ResumeWatches().List(t.Context())
+		require.NoError(t, err)
+		require.Len(t, watches, 1)
+		assert.Equal(t, dagrun.ResumeWatch{
+			ID: watches[0].ID, DAGRun: waiting.DAGRun(), Root: rootRef, AttemptID: waiting.AttemptID, Step: "plan", Due: watches[0].Due,
+		}, watches[0])
+		assert.False(t, watches[0].Due.After(now))
+
+		f.heartbeat(t, "worker-cpu", map[string]string{"type": "cpu"})
+		f.pollNone(t, "worker-cpu", map[string]string{"type": "cpu"})
+	})
+
+	// The session that the resume continues may be gone with its worker.
+	t.Run("OneWorker", func(t *testing.T) {
+		f := hold(t, "worker-cpu")
+		f.h.expireHeldDispatches(t.Context(), time.Now().Add(2*time.Minute))
+		assert.Equal(t, ir.Failed, read(t, f).Status)
+	})
+}
+
+// A root that resumes through a sub DAG-run with no worker for it is refused,
+// so that the process that resumes it restores both runs.
+func TestRootResumeWithoutWorkerRefused(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, time.Minute)
+	rootRef := ir.NewDAGRunRef("routed", "root-run")
+	checkpoint := &ir.DAGRunStatus{Name: rootRef.Name, DAGRunID: rootRef.ID, AttemptID: "first", Status: ir.Queued, Resume: true}
+	f.runs.addAttempt(rootRef, checkpoint)
+	task := resumeTask(t, checkpoint)
+	task.RetryPath = `{"hops":[{"step":"call","runId":"child-run"}],"leaf":"resume"}`
+
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+
+	require.Equal(t, codes.FailedPrecondition, status.Code(err), "%v", err)
+	assert.Equal(t, checkpoint, f.status(t, rootRef.ID))
+}
+
+// resumeTask returns the task that continues checkpoint.
+func resumeTask(t *testing.T, checkpoint *ir.DAGRunStatus) *coordinatorv1.Task {
+	t.Helper()
+	previous, err := convert.DAGRunStatusToProto(checkpoint)
+	require.NoError(t, err)
+	task := cpuTask(checkpoint.DAGRunID)
+	task.Operation = coordinatorv1.Operation_OPERATION_RETRY
+	task.PreviousStatus = previous
+	return task
+}
+
+// A resume that never reaches a worker fails with the steps it was to go on
+// with, so that a retry runs them again. The completed steps keep their results.
+func TestUndeliveredResumeFailsUnfinishedSteps(t *testing.T) {
+	t.Parallel()
+
+	previous, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{Name: "routed", DAGRunID: "run-resumed", Nodes: []*ir.Node{
+		{Step: ir.Step{Name: "build"}, Status: ir.NodeSucceeded},
+		{Step: ir.Step{Name: "call"}, Status: ir.NodeWaiting},
+	}})
+	require.NoError(t, err)
+	resume := func() *coordinatorv1.DispatchRequest {
+		task := cpuTask("run-resumed")
+		task.Operation = coordinatorv1.Operation_OPERATION_RETRY
+		task.PreviousStatus = previous
+		return &coordinatorv1.DispatchRequest{Task: task}
+	}
+	assertFailed := func(t *testing.T, runStatus *ir.DAGRunStatus) {
+		t.Helper()
+		assert.Equal(t, ir.Failed, runStatus.Status)
+		require.Len(t, runStatus.Nodes, 2)
+		assert.Equal(t, ir.NodeSucceeded, runStatus.Nodes[0].Status)
+		assert.Equal(t, ir.NodeFailed, runStatus.Nodes[1].Status)
+	}
+
+	t.Run("NoWorkerInTime", func(t *testing.T) {
+		f := newHoldFixture(t, time.Minute)
+		_, err := f.h.Dispatch(t.Context(), resume())
+		require.NoError(t, err)
+		require.Equal(t, ir.NodeWaiting, f.status(t, "run-resumed").Nodes[1].Status)
+
+		f.h.expireHeldDispatches(t.Context(), time.Now().Add(2*time.Minute))
+		assertFailed(t, f.status(t, "run-resumed"))
+	})
+
+	t.Run("HandoffFails", func(t *testing.T) {
+		f := newHoldFixture(t, 0)
+		f.heartbeat(t, "worker-cpu", map[string]string{"type": "cpu"})
+		h := NewHandler(HandlerConfig{
+			DAGRunRepository:     f.runs.repository,
+			DispatchTaskStore:    &failingDispatchTaskStore{enqueueErr: errors.New("disk full")},
+			WorkerHeartbeatStore: f.heartbeats,
+		})
+		t.Cleanup(func() { h.Close(context.Background()) })
+		_, err := h.Dispatch(t.Context(), resume())
+		require.Error(t, err)
+		assertFailed(t, f.status(t, "run-resumed"))
+	})
 }
 
 // Cancelling a held run aborts it and drops the task.

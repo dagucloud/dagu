@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -102,36 +103,94 @@ func (s *issuerServer) verifier(t *testing.T) func(token, audience string) (jwt.
 	}
 }
 
-// Spec 116 "Runs" and "Step Attempts": the process of a step reads a token that
-// the keys of `dagu identity export` verify, and that names the step and its
-// run, whether `dagu start` runs the DAG or the scheduler of `start-all` does.
-func TestStepReadsToken(t *testing.T) {
+// fakeAWS is AWS STS and an S3 bucket. It gives the credentials role-key for a
+// token that verify accepts.
+type fakeAWS struct {
+	verify func(token, audience string) (jwt.MapClaims, error)
+
+	mu sync.Mutex
+	// claims are those of the last token.
+	claims jwt.MapClaims
+	// uploads holds the access key that signed each upload, by its path.
+	uploads map[string]string
+}
+
+func (f *fakeAWS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if r.Method == http.MethodPut {
+		_, credential, _ := strings.Cut(r.Header.Get("Authorization"), "Credential=")
+		f.uploads[r.URL.Path], _, _ = strings.Cut(credential, "/")
+		w.Header().Set("ETag", `"etag"`)
+		return
+	}
+	claims, err := f.verify(r.FormValue("WebIdentityToken"), "sts.amazonaws.com")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	f.claims = claims
+	w.Header().Set("Content-Type", "text/xml")
+	_, _ = io.WriteString(w, `<AssumeRoleWithWebIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">
+  <AssumeRoleWithWebIdentityResult><Credentials>
+    <AccessKeyId>role-key</AccessKeyId><SecretAccessKey>role-secret</SecretAccessKey>
+    <SessionToken>role-session</SessionToken><Expiration>2100-01-01T00:00:00Z</Expiration>
+  </Credentials></AssumeRoleWithWebIdentityResult>
+</AssumeRoleWithWebIdentityResponse>`)
+}
+
+// Spec 116 "Runs", "Step Attempts", and "S3 Actions": the process of a step
+// reads a token, and an s3 step trades one, that the keys of `dagu identity
+// export` verify. Each names the step and its run, whether `dagu start` runs the
+// DAG or the scheduler of `start-all` does.
+func TestStepsUseTokens(t *testing.T) {
 	t.Parallel()
 
 	s, dags, out := newIssuerServer(t), t.TempDir(), t.TempDir()
 	s.env = append(s.env, "DAGU_DAGS_DIR="+dags)
-	verify := s.verifier(t)
+	aws := &fakeAWS{verify: s.verifier(t), uploads: map[string]string{}}
+	awsServer := httptest.NewServer(aws)
+	t.Cleanup(awsServer.Close)
+	require.NoError(t, os.WriteFile(filepath.Join(out, "app.dump"), []byte("dump"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dags, "etl.yaml"), fmt.Appendf(nil, `
 name: nightly
 labels: {workspace: ops}
-working_dir: %q
-identity: {oidc: inventory}
+working_dir: %[1]q
+env:
+  - AWS_ENDPOINT_URL_STS: %[2]q
+s3: {endpoint: %[2]q, force_path_style: true, bucket: backups}
 steps:
   - id: call
+    identity: {oidc: inventory}
     run: cp "$DAG_RUN_IDENTITY_TOKEN_FILE" "$DAG_RUN_ID"
-`, out), 0o600))
+  - id: upload
+    identity: {aws: arn:aws:iam::111122223333:role/backup}
+    action: s3.upload
+    with: {key: "${DAG_RUN_ID}", source: app.dump}
+`, out, awsServer.URL), 0o600))
+
+	checkClaims := func(claims jwt.MapClaims, runID, step string) {
+		t.Helper()
+		subject, _ := claims["sub"].(string)
+		assert.True(t, strings.HasSuffix(subject, ":namespace:ops:dag:etl"), subject)
+		for claim, want := range map[string]string{
+			"dag": "etl", "dag_source": "dag", "root_dag": "dag:etl", "run_id": runID, "root_run_id": runID, "step": step,
+		} {
+			assert.Equal(t, want, claims[claim], claim)
+		}
+		assert.NotEmpty(t, claims["attempt_id"])
+	}
 	check := func(runID string) {
 		t.Helper()
 		token, err := os.ReadFile(filepath.Join(out, runID))
 		require.NoError(t, err)
-		claims, err := verify(string(token), "inventory")
+		claims, err := aws.verify(string(token), "inventory")
 		require.NoError(t, err)
-		subject, _ := claims["sub"].(string)
-		assert.True(t, strings.HasSuffix(subject, ":namespace:ops:dag:etl"), subject)
-		for claim, want := range map[string]string{"dag": "etl", "dag_source": "dag", "root_dag": "dag:etl", "run_id": runID, "root_run_id": runID, "step": "call"} {
-			assert.Equal(t, want, claims[claim], claim)
-		}
-		assert.NotEmpty(t, claims["attempt_id"])
+		checkClaims(claims, runID, "call")
+		aws.mu.Lock()
+		defer aws.mu.Unlock()
+		checkClaims(aws.claims, runID, "upload")
+		assert.Equal(t, "role-key", aws.uploads["/backups/"+runID])
 	}
 
 	s.runner.RunWithEnv(s.env, "start", "--run-id=started", "etl").ExpectExitCode(0)

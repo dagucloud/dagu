@@ -197,6 +197,9 @@ func runSyncPull(ctx *Context, _ []string) error {
 		if len(result.Suspended) > 0 {
 			fmt.Printf("  Suspended, as renames of a suspended DAG: %s\n", strings.Join(result.Suspended, ", "))
 		}
+		if len(result.NotSuspended) > 0 {
+			fmt.Printf("  Not suspended, since another DAG has the new name of a suspended DAG: %s\n", strings.Join(result.NotSuspended, ", "))
+		}
 		for _, webhook := range result.LeftWebhooks {
 			fmt.Printf("  Note: %s\n", webhook)
 		}
@@ -660,11 +663,15 @@ func runSyncMove(ctx *Context, args []string) error {
 		return nil
 	}
 
-	if err := syncSvc.Move(ctx, oldID, newID, message, force); err != nil {
+	result, err := syncSvc.Move(ctx, oldID, newID, message, force)
+	if err != nil {
 		return fmt.Errorf("failed to move: %w", err)
 	}
 
 	fmt.Println("Sync item moved successfully")
+	if len(result.NotSuspended) > 0 {
+		fmt.Printf("  %s\n", result.Message)
+	}
 	return nil
 }
 

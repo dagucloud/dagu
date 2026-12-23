@@ -349,6 +349,8 @@ message CallerAttempt {
   string worker_id = 1;
   string attempt_key = 2;
   string attempt_id = 3;
+  // Sent only to read chat messages, as in ConversationCaller.
+  string claim_token = 4;
 }
 
 enum Operation {
@@ -568,6 +570,10 @@ message ReportStatusRequest {
   string source_file = 4;
   string labels = 5;
   NamespaceScope namespace = 6;
+  // The worker continues a sub DAG run of its own process, one that waits or
+  // ended, from the status that the coordinator holds. A worker that sends
+  // false starts it again from its first step.
+  bool continues_sub_runs = 7;
 }
 
 // Response message for reporting DAG run status.
@@ -706,6 +712,10 @@ message GetDAGRunStatusRequest {
   NamespaceScope namespace = 5;
   // The attempt the call acts for; unset on a call that acts for none.
   CallerAttempt caller = 6;
+  // Whether the status holds the messages of its chat and ask_user steps, as
+  // the status that a retry sends to a worker does. The caller must hold an
+  // attempt of the same root DAG run, by the rule of ConversationCaller.
+  bool with_chat_messages = 7;
 }
 
 // Response message for getting DAG run status.

@@ -304,6 +304,7 @@ var externalOperations = map[string][]externalCheck{
 	"ListConnectionTools":        {{extauthz.ActionConnectionsRead, scopeNamespace}},
 	"GetConnectionModels":        {{extauthz.ActionConnectionsRead, scopeNamespace}},
 	"ListModelChoices":           {{extauthz.ActionConnectionsRead, scopeNamespace}, {extauthz.ActionWorkflowsWrite, scopeModelChoicesWorkflow}},
+	"GetIdentitySetup":           {{extauthz.ActionConnectionsRead, scopeSetupConnection}, {extauthz.ActionWorkflowsRead, scopeSetupWorkflow}},
 	"ListOAuthApps":              {{extauthz.ActionConnectionsRead, scopeNamespace}},
 	"GetOAuthApp":                {{extauthz.ActionConnectionsRead, scopeNamespace}},
 

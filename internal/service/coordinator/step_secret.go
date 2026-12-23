@@ -74,6 +74,9 @@ func attemptStepFinalStatus(dag *ir.DAG, attemptStatus *ir.DAGRunStatus, stepNam
 	if attemptStatus.Name != "" && attemptStatus.Name != dag.Name {
 		return 0, false
 	}
+	if !reportedByWorker(attemptStatus) {
+		return 0, false
+	}
 	return stepFinalStatus(dag, attemptStatus, stepName)
 }
 
