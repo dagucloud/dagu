@@ -11321,7 +11321,7 @@ export interface components {
             notes: components["schemas"]["IdentitySetupNote"][];
         };
         /**
-         * @description Which error it is, for the errors that have a code. no_key: the server has no signing key yet, and the caller may not create it. Later versions may add values, so a client shows the text in error for a value that it does not know
+         * @description Which error it is, for the errors that have a code. no_key: the server has no signing key yet, and the caller may not create it. not_connected: the server is not connected to Dagu Cloud. Later versions may add values, so a client shows the text in error for a value that it does not know
          * @enum {string}
          */
         IdentitySetupErrorCode: IdentitySetupErrorCode;
@@ -36537,7 +36537,8 @@ export enum IdentityKeyState {
     retired = "retired"
 }
 export enum IdentitySetupErrorCode {
-    no_key = "no_key"
+    no_key = "no_key",
+    not_connected = "not_connected"
 }
 export enum IdentitySetupNoteCode {
     inline_subject = "inline_subject"

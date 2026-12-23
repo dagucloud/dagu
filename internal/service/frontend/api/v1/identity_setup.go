@@ -71,8 +71,11 @@ func (a *API) GetIdentitySetup(ctx context.Context, request api.GetIdentitySetup
 			return nil, refused
 		}
 		resp.Error = new(err.Error())
-		if errors.Is(err, errNoIdentityKey) {
+		switch {
+		case errors.Is(err, errNoIdentityKey):
 			resp.ErrorCode = new(api.IdentitySetupErrorCodeNoKey)
+		case errors.Is(err, identity.ErrNotConnected):
+			resp.ErrorCode = new(api.IdentitySetupErrorCodeNotConnected)
 		}
 	}
 	return resp, nil

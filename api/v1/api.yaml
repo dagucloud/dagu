@@ -27102,8 +27102,8 @@ components:
 
     IdentitySetupErrorCode:
       type: string
-      enum: ["no_key"]
-      description: "Which error it is, for the errors that have a code. no_key: the server has no signing key yet, and the caller may not create it. Later versions may add values, so a client shows the text in error for a value that it does not know"
+      enum: ["no_key", "not_connected"]
+      description: "Which error it is, for the errors that have a code. no_key: the server has no signing key yet, and the caller may not create it. not_connected: the server is not connected to Dagu Cloud. Later versions may add values, so a client shows the text in error for a value that it does not know"
 
     IdentitySetupNote:
       type: object

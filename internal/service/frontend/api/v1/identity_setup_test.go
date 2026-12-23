@@ -467,6 +467,7 @@ func TestIdentitySetupNotConnected(t *testing.T) {
 		Identity: &api.ConnectionIdentity{RoleArn: new(identityRoleARN), Scope: new(api.ConnectionIdentityScopeNamespace)},
 	})
 	assert.Equal(t, new(identity.ErrNotConnected.Error()), setup.Error)
+	assert.Equal(t, new(api.IdentitySetupErrorCodeNotConnected), setup.ErrorCode)
 	assert.NotNil(t, setup.Subject)
 	status := admin.status(t)
 	assert.Equal(t, new(cloudIssuer(status.ServerId)), setup.Issuer)

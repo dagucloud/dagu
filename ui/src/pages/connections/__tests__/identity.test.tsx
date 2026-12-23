@@ -576,6 +576,18 @@ describe('identity connection page', () => {
     expect(screen.getByText('A note of a newer server.')).toBeVisible();
   });
 
+  it('says that the server is not connected to Dagu Cloud', async () => {
+    mocks.routes['POST /identity/setup'] = ({ body }) => ({
+      ...awsSetup(body as SetupRequest),
+      error: 'not connected',
+      errorCode: IdentitySetupErrorCode.not_connected,
+    });
+    renderSetup(ConnectionProviderName.aws, ConnectionIdentityScope.namespace);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /^This server is not connected to Dagu Cloud/
+    );
+  });
+
   it('shows a refusal in place, with the trust boundary', async () => {
     const onError = vi.fn();
     mocks.routes['POST /identity/setup'] = () => FORBIDDEN;

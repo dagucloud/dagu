@@ -1275,7 +1275,7 @@ above in the workspace or the namespace, as reading a connection does.
 | `issuer` | As in the [Identity API](#identity-api) |
 | `subject` | The `sub` |
 | `terraform`, `cli`, `cloudFormation` | The forms. `cloudFormation` also has the `account` of the role |
-| `error`, `errorCode` | Why there is no form. The code is `no_key` when there is no key yet and the caller may not create it, and absent for the other reasons |
+| `error`, `errorCode` | Why there is no form. The code is `not_connected` while the server is not connected to Dagu Cloud, `no_key` when there is no key yet and the caller may not create it, and absent for the other reasons |
 | `trustBoundary` | The trust boundary, as a sentence |
 | `notes` | What to know of this `sub` before a provider trusts it, each with a `code` and a `message` |
 
