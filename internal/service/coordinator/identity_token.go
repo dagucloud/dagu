@@ -78,10 +78,16 @@ func (h *Handler) identitySigner(ctx context.Context) *identity.Signer {
 	signer := *configured
 	signer.ReadDAG = func(ctx context.Context, run ir.DAGRunRef) (*ir.DAG, error) {
 		dag, err := configured.ReadDAG(ctx, run)
+		if err != nil {
+			if !isNoRecord(err) {
+				err = unread(err)
+			}
+			return nil, err
+		}
 		// recordOrigin checked the file of a DAG that names an identity. Any
 		// other DAG counts as inline unless its file still holds it.
-		if err != nil || holdsIdentity(dag) || !inDAGDirectory(configured, dag.Name, dag.SourceFile) {
-			return dag, err
+		if holdsIdentity(dag) || !inDAGDirectory(configured, dag.Name, dag.SourceFile) {
+			return dag, nil
 		}
 		if holds, err := fileHolds(dag.SourceFile, dag.YamlData); err != nil || holds {
 			return dag, err

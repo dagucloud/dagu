@@ -942,6 +942,34 @@ func TestMintIdentityTokenReadFails(t *testing.T) {
 	}
 }
 
+// So is one whose root run cannot be read. A root run without a record is not.
+func TestMintIdentityTokenRootUnread(t *testing.T) {
+	t.Parallel()
+	f := newIdentityFixture(t)
+	disk := f.withSlowDisk(t)
+	f.writeDAG(t, "restore.yaml", restoreYAML)
+	f.runOnHost(t, "nightly", "run-1", nightlyYAML, f.writeDAG(t, "nightly.yaml", nightlyYAML))
+	run := f.start(t, restoreTask())
+
+	disk.rootRuns = true
+	for _, checkOnly := range []bool{false, true} {
+		request := restoreRequest()
+		request.CheckOnly = checkOnly
+		_, err := run.mint(request)
+		assert.Equal(t, codes.Unavailable, status.Code(err))
+		assert.ErrorContains(t, err, errSlowDisk.Error())
+	}
+	*disk = slowDisk{}
+	resp, err := run.mint(restoreRequest())
+	require.NoError(t, err)
+	assert.Equal(t, "dag:nightly", claimsOf(t, resp.GetToken())["root_dag"])
+
+	require.NoError(t, f.runs.RemoveDAGRun(f.ctx, ir.DAGRunRef{Name: "nightly", ID: "run-1"}, persis.DAGRunRemoveOptions{}))
+	_, err = run.mint(restoreRequest())
+	assert.NotEqual(t, codes.Unavailable, status.Code(err))
+	assert.Error(t, err)
+}
+
 // A source file that cannot be read is not one that holds another text. The run
 // gets no record, so it keeps its file once that reads again.
 func TestIdentitySourceFileUnread(t *testing.T) {
