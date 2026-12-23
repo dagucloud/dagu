@@ -214,8 +214,11 @@ func browserSessionGateCommand() *cobra.Command {
 		Long: `Tell the session's write gate that a person holds the browser, with --person
 naming the page target they hold, or hands it back, with --guard. While a
 person holds a page, the gate sends the writes that page makes and still
-reports each with the next command; writes other pages and workers make stay
-held.
+reports each with the next command; writes its frames, other pages and
+service workers make stay held.
+
+The page target is the id the session's cdp_url lists for the page under
+/json/list.
 
 Examples:
   dagu browser session gate --person 6B4E2A9C7D1F ab2cd3ef4g

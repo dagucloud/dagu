@@ -1035,8 +1035,8 @@ type GateRequest struct {
 type GateResult struct {
 	ID        string `json:"id"`
 	WriteGate string `json:"write_gate"`
-	// Person reports that the gate sends the browser's writes, which a
-	// person makes.
+	// Person reports that a person holds a page, whose writes the gate
+	// sends.
 	Person       bool      `json:"person"`
 	IdleDeadline time.Time `json:"idle_deadline"`
 }
