@@ -5,9 +5,12 @@ package value
 
 import (
 	"context"
+	"encoding/json"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestResolveJSONPath_Errors(t *testing.T) {
@@ -163,4 +166,45 @@ func TestResolveJSONLiterals(t *testing.T) {
 	got, ok = resolveJSONPath(t.Context(), "value", raw, ".note")
 	assert.True(t, ok)
 	assert.Equal(t, "a < b & c > d", got)
+}
+
+// Numbers decode to float64, except an integer a float64 cannot hold exactly,
+// which keeps every digit as a json.Number. The input json.Unmarshal rejects
+// is rejected.
+func TestDecodeJSONArray(t *testing.T) {
+	t.Parallel()
+
+	t.Run("numbers", func(t *testing.T) {
+		t.Parallel()
+		got, err := DecodeJSONArray([]byte(`[7, 1.5, 1e3, 9007199254740992, 9007199254740993, -9007199254740993, 18446744073709551616, {"id": 9007199254740993}]`))
+		require.NoError(t, err)
+		assert.Equal(t, []any{
+			float64(7), 1.5, float64(1000), float64(1 << 53),
+			json.Number("9007199254740993"), json.Number("-9007199254740993"), json.Number("18446744073709551616"),
+			map[string]any{"id": json.Number("9007199254740993")},
+		}, got)
+	})
+
+	t.Run("negative zero keeps its sign", func(t *testing.T) {
+		t.Parallel()
+		got, err := DecodeJSONArray([]byte(`[-0]`))
+		require.NoError(t, err)
+		require.Equal(t, []any{float64(0)}, got)
+		assert.True(t, math.Signbit(got[0].(float64)))
+	})
+
+	t.Run("null", func(t *testing.T) {
+		t.Parallel()
+		got, err := DecodeJSONArray([]byte(`null`))
+		require.NoError(t, err)
+		assert.Nil(t, got)
+	})
+
+	t.Run("invalid", func(t *testing.T) {
+		t.Parallel()
+		for _, input := range []string{`[1] true`, `{"a": 1}`, `[1e400]`, `[`} {
+			_, err := DecodeJSONArray([]byte(input))
+			assert.Error(t, err, input)
+		}
+	})
 }
