@@ -139,9 +139,11 @@ func (d *SQLiteDriver) QuoteIdentifier(name string) string {
 	return sqlexec.QuoteIdentifier(name)
 }
 
-// MaxParams returns SQLite's default SQLITE_MAX_VARIABLE_NUMBER.
+// MaxParams returns the default SQLITE_MAX_VARIABLE_NUMBER of SQLite before
+// 3.32. Later versions allow 32766, but the time to bind a statement grows
+// with the square of its parameters.
 func (d *SQLiteDriver) MaxParams() int {
-	return 32766
+	return 999
 }
 
 // BuildInsertQuery generates a multi-row INSERT statement for SQLite.
