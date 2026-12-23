@@ -192,6 +192,17 @@ func TestLoadManifestAcceptsDAG(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "source-action", m.Name)
 	assert.Equal(t, "workflow.yaml", m.DAG)
+
+	// Some Windows editors start a UTF-8 file with a byte order mark.
+	path := filepath.Join(dir, manifestFileName)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, append([]byte("\ufeff"), data...), 0o600))
+
+	marked, err := loadManifest(dir)
+
+	require.NoError(t, err)
+	assert.Equal(t, m, marked)
 }
 
 func TestLoadManifestRejectsMissingDAG(t *testing.T) {
