@@ -15,7 +15,7 @@ import {
   ClipboardCopy,
   Download,
 } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { components } from '../../../../api/v1/schema';
 import { fetchArtifactDownload as fetchArtifact } from './artifactDownload';
 import { HtmlArtifactPreview } from './HtmlArtifactPreview';
@@ -52,7 +52,9 @@ export function ArtifactFilePreview({
 }: Props) {
   const { ts } = useI18n();
   const { showToast } = useSimpleToast();
-  const { copied, copy } = useCopyFeedback();
+  const { copied, copy, reset: resetCopied } = useCopyFeedback();
+  // Advanced when another artifact is shown.
+  const artifactRef = useRef(0);
   const client = useClient();
   const isSubDAGRun = !!subDAGRunId;
 
@@ -117,6 +119,16 @@ export function ArtifactFilePreview({
       selectedPath,
       signal
     );
+
+  // A copy belongs to one artifact: another one shows no feedback for it, and
+  // a copy that is still being read is dropped.
+  useEffect(
+    () => () => {
+      artifactRef.current += 1;
+      resetCopied();
+    },
+    [dagRunId, dagRunName, path, remoteNode, resetCopied, subDAGRunId]
+  );
 
   useEffect(() => {
     if (!path) {
@@ -239,13 +251,19 @@ export function ArtifactFilePreview({
       return;
     }
 
+    const artifact = artifactRef.current;
     let text = preview.content ?? '';
     if (preview.truncated || preview.tooLarge || preview.content == null) {
       try {
         const request = await fetchArtifactDownload(path);
         text = await request.data.text();
       } catch {
-        showToast(ts('Copy failed'), { variant: 'error' });
+        if (artifact === artifactRef.current) {
+          showToast(ts('Copy failed'), { variant: 'error' });
+        }
+        return;
+      }
+      if (artifact !== artifactRef.current) {
         return;
       }
     }
@@ -292,7 +310,7 @@ export function ArtifactFilePreview({
               <button
                 type="button"
                 onClick={() => void handleCopyContent()}
-                disabled={preview?.size === 0}
+                disabled={previewLoading || preview?.size === 0}
                 className="flex items-center gap-1 rounded-md px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
                 title="Copy content"
               >

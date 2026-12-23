@@ -1,7 +1,13 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import userEvent from '@/test/userEvent';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -512,5 +518,47 @@ describe('ArtifactsTab', () => {
       'artifact is gone'
     );
     expect(screen.getByText('contents of out/a.txt')).toBeInTheDocument();
+  });
+
+  it('shows no check mark on another artifact after a copy', async () => {
+    mockNavigationArtifacts();
+    renderArtifactsTab();
+    await screen.findByText('contents of out/a.txt');
+    const copy = screen.getByRole('button', { name: 'Copy' });
+    fireEvent.click(copy);
+    await waitFor(() =>
+      expect(copy.querySelector('.lucide-check')).not.toBeNull()
+    );
+
+    fireEvent.click(screen.getByRole('treeitem', { name: 'b.txt' }));
+
+    // The preview still holds the contents of the first file here.
+    expect(copy).toBeDisabled();
+    await screen.findByText('contents of out/b.txt');
+    expect(copy).toBeEnabled();
+    expect(copy.querySelector('.lucide-check')).toBeNull();
+  });
+
+  it('drops a copy still being read when another artifact is selected', async () => {
+    let finishRead: (text: string) => void = () => {};
+    const text = () =>
+      new Promise<string>((resolve) => {
+        finishRead = resolve;
+      });
+    mockNavigationArtifacts({
+      preview: { truncated: true },
+      download: { data: { text } },
+    });
+    renderArtifactsTab();
+    await screen.findByText('contents of out/a.txt');
+    const copy = screen.getByRole('button', { name: 'Copy' });
+    fireEvent.click(copy);
+    fireEvent.click(screen.getByRole('treeitem', { name: 'b.txt' }));
+    await screen.findByText('contents of out/b.txt');
+
+    await act(async () => finishRead('all of out/a.txt'));
+
+    expect(clipboardWriteTextMock).not.toHaveBeenCalled();
+    expect(copy.querySelector('.lucide-check')).toBeNull();
   });
 });
