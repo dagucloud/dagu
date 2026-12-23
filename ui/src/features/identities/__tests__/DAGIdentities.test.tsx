@@ -160,6 +160,7 @@ describe('DAGIdentities', () => {
     await user.click(
       await screen.findByRole('checkbox', { name: /a managed identity/ })
     );
+    expect(screen.getByText('Microsoft Entra ID')).toBeVisible();
     await user.type(screen.getByLabelText('Resource group'), 'plant');
     expect(screen.queryByText('the configuration')).toBeNull();
     await user.type(

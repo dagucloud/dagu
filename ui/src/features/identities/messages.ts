@@ -82,8 +82,8 @@ export const identityMessages = defineMessages({
     'Use it in a DAG': 'Use it in a DAG',
     'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.':
       'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.',
-    'The token of this test names the test, not a DAG. A provider that trusts one DAG refuses it, even when that trust is right. Run the DAG to check its trust.':
-      'The token of this test names the test, not a DAG. A provider that trusts one DAG refuses it, even when that trust is right. Run the DAG to check its trust.',
+    'If the provider refused the token, the trust can still be right. The token names this test, not a DAG, and a provider that trusts one DAG refuses it. Run the DAG to check its trust.':
+      'If the provider refused the token, the trust can still be right. The token names this test, not a DAG, and a provider that trusts one DAG refuses it. Run the DAG to check its trust.',
     'Needed trust': 'Needed trust',
     'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.':
       'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.',
@@ -220,8 +220,8 @@ export const identityMessages = defineMessages({
     'Use it in a DAG': '在 DAG 中使用',
     'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.':
       '将其添加到提供方信任的 DAG，或该 DAG 的某个步骤中。步骤随后会获得短期凭据。',
-    'The token of this test names the test, not a DAG. A provider that trusts one DAG refuses it, even when that trust is right. Run the DAG to check its trust.':
-      '此测试的令牌指明的是测试，而不是 DAG。只信任单个 DAG 的提供方会拒绝它，即使该信任配置正确。请运行该 DAG 来检查其信任关系。',
+    'If the provider refused the token, the trust can still be right. The token names this test, not a DAG, and a provider that trusts one DAG refuses it. Run the DAG to check its trust.':
+      '如果提供方拒绝了该令牌，信任配置仍可能是正确的。该令牌指明的是此测试，而不是 DAG，只信任单个 DAG 的提供方会拒绝它。请运行该 DAG 来检查其信任关系。',
     'Needed trust': '所需的信任',
     'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.':
       '步骤会获得此目标的短期凭据，不存储任何机密。添加后，连接的页面会说明如何让提供方信任此服务器。',
@@ -358,8 +358,8 @@ export const identityMessages = defineMessages({
     'Use it in a DAG': 'DAG で使う',
     'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.':
       'プロバイダーが信頼する DAG、またはそのステップの一つに追加してください。ステップは短期間の認証情報を受け取ります。',
-    'The token of this test names the test, not a DAG. A provider that trusts one DAG refuses it, even when that trust is right. Run the DAG to check its trust.':
-      'このテストのトークンが示すのはテストであり、DAG ではありません。一つの DAG だけを信頼するプロバイダーは、その信頼が正しくてもこれを拒否します。信頼を確認するには DAG を実行してください。',
+    'If the provider refused the token, the trust can still be right. The token names this test, not a DAG, and a provider that trusts one DAG refuses it. Run the DAG to check its trust.':
+      'プロバイダーがトークンを拒否した場合でも、信頼の設定は正しい可能性があります。このトークンが示すのはテストであり、DAG ではないため、一つの DAG だけを信頼するプロバイダーはこれを拒否します。信頼を確認するには DAG を実行してください。',
     'Needed trust': '必要な信頼',
     'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.':
       'ステップはこの対象の短期間の認証情報を受け取り、シークレットは保存されません。追加すると、このサーバーをプロバイダーに信頼させる方法が接続のページに表示されます。',
@@ -496,8 +496,8 @@ export const identityMessages = defineMessages({
     'Use it in a DAG': 'In einem DAG verwenden',
     'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.':
       'Fügen Sie dies einem DAG hinzu, dem der Anbieter vertraut, oder einem seiner Schritte. Die Schritte erhalten dann kurzlebige Zugangsdaten.',
-    'The token of this test names the test, not a DAG. A provider that trusts one DAG refuses it, even when that trust is right. Run the DAG to check its trust.':
-      'Das Token dieses Tests nennt den Test, keinen DAG. Ein Anbieter, der einem DAG vertraut, lehnt es ab, auch wenn dieses Vertrauen stimmt. Führen Sie den DAG aus, um sein Vertrauen zu prüfen.',
+    'If the provider refused the token, the trust can still be right. The token names this test, not a DAG, and a provider that trusts one DAG refuses it. Run the DAG to check its trust.':
+      'Falls der Anbieter das Token abgelehnt hat, kann das Vertrauen trotzdem stimmen. Das Token nennt diesen Test, keinen DAG, und ein Anbieter, der nur einem DAG vertraut, lehnt es ab. Führen Sie den DAG aus, um das Vertrauen in ihn zu prüfen.',
     'Needed trust': 'Nötiges Vertrauen',
     'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.':
       'Schritte erhalten kurzlebige Zugangsdaten für dieses Ziel, und kein Geheimnis wird gespeichert. Nach dem Hinzufügen zeigt die Seite der Verbindung, wie der Anbieter diesem Server vertraut.',
@@ -637,8 +637,8 @@ export const identityMessages = defineMessages({
     'Use it in a DAG': 'L’utiliser dans un DAG',
     'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.':
       'Ajoutez ceci à un DAG auquel le fournisseur fait confiance, ou à l’une de ses étapes. Les étapes reçoivent alors des identifiants de courte durée.',
-    'The token of this test names the test, not a DAG. A provider that trusts one DAG refuses it, even when that trust is right. Run the DAG to check its trust.':
-      'Le jeton de ce test désigne le test, et non un DAG. Un fournisseur qui fait confiance à un seul DAG le refuse, même quand cette confiance est correcte. Exécutez le DAG pour vérifier sa confiance.',
+    'If the provider refused the token, the trust can still be right. The token names this test, not a DAG, and a provider that trusts one DAG refuses it. Run the DAG to check its trust.':
+      'Si le fournisseur a refusé le jeton, la confiance peut quand même être correcte. Le jeton désigne ce test, et non un DAG, et un fournisseur qui fait confiance à un seul DAG le refuse. Exécutez le DAG pour vérifier sa confiance.',
     'Needed trust': 'Confiance requise',
     'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.':
       'Les étapes reçoivent des identifiants de courte durée pour cette cible, et aucun secret n’est conservé. Une fois la connexion ajoutée, sa page montre comment amener le fournisseur à faire confiance à ce serveur.',

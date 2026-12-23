@@ -17,7 +17,7 @@ type IdentityTest = components['schemas']['ConnectionIdentityTest'];
 /**
  * The test of an identity connection: what the provider answered to the
  * token that the server minted, the claims of that token, and what the
- * provider must hold to accept it. scope is that of the connection.
+ * provider must hold. scope is that of the connection.
  */
 export function IdentityTestResult({
   provider,
@@ -48,6 +48,12 @@ export function IdentityTestResult({
         )}
         <span className="min-w-0">
           <span className="font-medium">{PROVIDER_LABELS[provider]}</span>
+          {!probe.ok && (
+            <>
+              {' · '}
+              <span>{ts('The test failed.')}</span>
+            </>
+          )}
           <span className="block whitespace-normal break-words text-muted-foreground">
             {!probe.ok
               ? probe.error
@@ -62,7 +68,7 @@ export function IdentityTestResult({
       {!probe.ok && scope === ConnectionIdentityScope.dag && (
         <p className="rounded-md bg-warning/10 p-2 text-xs">
           {ts(
-            'The token of this test names the test, not a DAG. A provider that trusts one DAG refuses it, even when that trust is right. Run the DAG to check its trust.'
+            'If the provider refused the token, the trust can still be right. The token names this test, not a DAG, and a provider that trusts one DAG refuses it. Run the DAG to check its trust.'
           )}
         </p>
       )}

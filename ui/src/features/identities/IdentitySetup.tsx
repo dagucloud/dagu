@@ -21,7 +21,11 @@ import { whenEnabled } from '@/hooks/queryUtils';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useI18n } from '@/i18n/I18nProvider';
 import { workspaceTargetQueryForWorkspace } from '@/lib/workspace';
-import { CopyableValue, GLOBAL_WORKSPACE } from '@/pages/connections/shared';
+import {
+  CopyableValue,
+  GLOBAL_WORKSPACE,
+  PROVIDER_LABELS,
+} from '@/pages/connections/shared';
 import {
   ISSUER_SOURCE_TEXTS,
   SETUP_ERROR_TEXTS,
@@ -168,6 +172,12 @@ export function IdentitySetup({
           workspace={workspace}
           remoteNode={remoteNode}
         />
+      )}
+      {!provider && answered && (
+        <p>
+          <span className="text-muted-foreground">{ts('Provider')}</span>{' '}
+          <span>{PROVIDER_LABELS[answered]}</span>
+        </p>
       )}
       {dag && setup?.identity.scope && (
         <p className="text-xs text-muted-foreground">

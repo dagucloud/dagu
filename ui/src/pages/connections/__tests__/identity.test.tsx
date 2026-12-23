@@ -411,7 +411,7 @@ describe('identity connection page', () => {
     expect(result.getByText(test.notes[0]!)).toBeVisible();
     expect(result.queryByText('MCP server')).toBeNull();
     // A trust of the namespace also covers the test.
-    expect(result.queryByText(/^The token of this test names/)).toBeNull();
+    expect(result.queryByText(/^If the provider refused/)).toBeNull();
     await waitFor(() =>
       expect(screen.queryByText(/The issuer is not pinned/)).toBeNull()
     );
@@ -450,20 +450,23 @@ describe('identity connection page', () => {
     renderAt('/connections/warehouse?workspace=ops');
     await user.click(await screen.findByRole('button', { name: 'Test' }));
     expect(await screen.findByText('AccessDenied')).toBeVisible();
-    expect(screen.getByText(/^The token of this test names the/)).toBeVisible();
+    expect(screen.getByText('The test failed.')).toBeVisible();
+    // The answer does not tell a refusal from a provider that is down.
+    expect(screen.getByText(/^If the provider refused the/)).toBeVisible();
     expect(screen.getByText(note)).toBeVisible();
   });
 
-  it('shows the YAML that gives the identity to steps', async () => {
+  // Bare, each of these names would be a number to the server's parser, which
+  // reads the numbers of YAML 1.1 too.
+  it.each(['2026', '0b1'])('quotes %s in the YAML for steps', async (name) => {
     mocks.routes['GET /connections/{name}'] = () =>
-      identityConnection({ name: '2026' });
-    renderAt('/connections/2026?workspace=ops');
+      identityConnection({ name });
+    renderAt(`/connections/${name}?workspace=ops`);
     const heading = await screen.findByRole('heading', {
       name: 'Use it in a DAG',
     });
     const section = within(heading.parentElement!);
-    // Bare, this name would be a number.
-    expect(section.getByText('identity: "2026"')).toBeVisible();
+    expect(section.getByText(`identity: "${name}"`)).toBeVisible();
     expect(section.getByRole('button', { name: 'Copy YAML' })).toBeVisible();
   });
 

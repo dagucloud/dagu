@@ -50,7 +50,11 @@ export function IdentitySettings({
               )}
             </p>
             <CommandBlock
-              text={stringify({ identity: connection.name }).trimEnd()}
+              text={stringify(
+                { identity: connection.name },
+                // The server also reads the numbers of YAML 1.1, as in 0b1.
+                { version: '1.1' }
+              ).trimEnd()}
               label="Copy YAML"
             />
           </section>
