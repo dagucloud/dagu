@@ -253,12 +253,12 @@ func runSyncPublish(ctx *Context, args []string) error {
 
 	if publishAll {
 		fmt.Println("Publishing all modified sync items...")
-		status, statusErr := syncSvc.GetStatus(ctx)
-		if statusErr != nil {
-			return fmt.Errorf("failed to get sync status: %w", statusErr)
+		items, itemsErr := syncStatusItems(ctx, syncSvc)
+		if itemsErr != nil {
+			return itemsErr
 		}
 		var itemIDs []string
-		for id, itemState := range status.Items {
+		for id, itemState := range items {
 			if itemState.Status == gitsync.StatusModified || itemState.Status == gitsync.StatusUntracked {
 				itemIDs = append(itemIDs, id)
 			}
@@ -433,12 +433,12 @@ func runSyncCleanup(ctx *Context, _ []string) error {
 
 	if dryRun {
 		// Get status to show what would be cleaned up
-		status, err := syncSvc.GetStatus(ctx)
+		items, err := syncStatusItems(ctx, syncSvc)
 		if err != nil {
-			return fmt.Errorf("failed to get sync status: %w", err)
+			return err
 		}
 
-		missing := settledMissingItems(status.Items)
+		missing := settledMissingItems(items)
 		if len(missing) == 0 {
 			fmt.Println("No missing sync items to clean up")
 			return nil
@@ -521,11 +521,11 @@ func runSyncDelete(ctx *Context, args []string) error {
 		}
 
 		if dryRun {
-			status, err := syncSvc.GetStatus(ctx)
+			items, err := syncStatusItems(ctx, syncSvc)
 			if err != nil {
-				return fmt.Errorf("failed to get sync status: %w", err)
+				return err
 			}
-			missing := settledMissingItems(status.Items)
+			missing := settledMissingItems(items)
 			if len(missing) == 0 {
 				fmt.Println("No missing sync items to delete")
 				return nil
@@ -627,11 +627,11 @@ func runSyncMove(ctx *Context, args []string) error {
 	skipConfirm, _ := ctx.Command.Flags().GetBool("yes")
 
 	if dryRun {
-		status, err := syncSvc.GetStatus(ctx)
+		items, err := syncStatusItems(ctx, syncSvc)
 		if err != nil {
-			return fmt.Errorf("failed to get sync status: %w", err)
+			return err
 		}
-		oldState, exists := status.Items[oldID]
+		oldState, exists := items[oldID]
 		if !exists {
 			return fmt.Errorf("sync item not found: %s", oldID)
 		}
@@ -801,6 +801,21 @@ func newSyncService(ctx *Context) (gitsync.Service, error) {
 		opts = append(opts, gitsync.WithExcludedPaths(func(*gitsync.Config) ([]string, error) { return excluded, nil }))
 	}
 	return gitsync.NewService(syncCfg, ctx.Config.Paths.DAGsDir, ctx.Config.Paths.WikiDir, ctx.Config.Paths.CalendarsDir, ctx.Config.Paths.DataDir, opts...), nil
+}
+
+// syncStatusItems returns the items of the sync status. A status that could not
+// be read has nil items and its cause in LastError; one that was read has
+// non-nil items, even with none tracked, and its LastError may be that of an
+// earlier sync.
+func syncStatusItems(ctx *Context, syncSvc gitsync.Service) (map[string]*gitsync.SyncItemState, error) {
+	status, err := syncSvc.GetStatus(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get sync status: %w", err)
+	}
+	if status.Items == nil && status.LastError != nil {
+		return nil, fmt.Errorf("failed to get sync status: %s", *status.LastError)
+	}
+	return status.Items, nil
 }
 
 // inSyncConflict reports whether itemState is a conflict, also one whose
