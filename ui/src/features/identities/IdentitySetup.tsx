@@ -27,7 +27,6 @@ import {
   PROVIDER_LABELS,
 } from '@/pages/connections/shared';
 import {
-  ISSUER_SOURCE_TEXTS,
   SETUP_ERROR_TEXTS,
   SETUP_NOTE_TEXTS,
   TRUST_BOUNDARY_TEXT,
@@ -444,18 +443,6 @@ function SetupResult({
           />
         )}
       </div>
-      {setup.issuerSource && (
-        <p className="text-xs text-muted-foreground">
-          {ts(ISSUER_SOURCE_TEXTS[setup.issuerSource] ?? setup.issuerSource)}
-        </p>
-      )}
-      {setup.issuer && !setup.issuerPinned && (
-        <Notice>
-          {ts(
-            'The issuer is not pinned yet. Until the first token, a license or public_url can still change it, and a setup made now would then trust the wrong issuer.'
-          )}
-        </Notice>
-      )}
       {setup.notes.map((note) => (
         <Notice key={note.code}>
           {SETUP_NOTE_TEXTS[note.code]

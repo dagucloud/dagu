@@ -23,7 +23,6 @@ import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
 import { isIdentityProvider, scopeOf } from '@/features/identities/settings';
-import { useRefreshIdentitySetups } from '@/features/identities/useIdentitySetup';
 import { isNotFoundQueryError } from '@/lib/queryErrors';
 import {
   KeyRound,
@@ -185,7 +184,6 @@ function ConnectionView({
   const [fetching, setFetching] = useState(false);
   const [probes, setProbes] = useState<ConnectionProbe[] | null>(null);
   const [identityTest, setIdentityTest] = useState<IdentityTest | null>(null);
-  const refreshSetups = useRefreshIdentitySetups();
   const [actionError, setActionError] = useState<string | null>(null);
   // Advances on each confirmed reconnect, which may sign in another account,
   // so the tools panel lists that account's tools.
@@ -283,11 +281,6 @@ function ConnectionView({
       if (isStatic) {
         setReconnects((count) => count + 1);
         onChanged();
-      }
-      // The first token of a server pins its issuer.
-      if (isIdentity) {
-        onChanged();
-        refreshSetups();
       }
     }
   }

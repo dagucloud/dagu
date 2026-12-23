@@ -72,8 +72,7 @@ const dag = {
 const SETUP: Setup = {
   provider: ConnectionProviderName.vault,
   identity: VAULT,
-  issuer: 'https://dagu.example.com/oidc',
-  issuerPinned: true,
+  issuer: 'https://console.example.com/oidc/servers/0198',
   subject: 'server:0198:namespace:ops:dag:nightly',
   terraform: 'the configuration',
   cli: 'the script',

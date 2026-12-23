@@ -12,7 +12,6 @@ import {
   ConnectionIdentityScope,
   ConnectionProviderName,
   ConnectionStatus,
-  IdentityIssuerSource,
   IdentitySetupErrorCode,
   IdentitySetupNoteCode,
   UserRole,
@@ -30,7 +29,7 @@ type Setup = components['schemas']['IdentitySetup'];
 type Handler = (init: { params?: unknown; body?: unknown }) => unknown;
 
 const ROLE = 'arn:aws:iam::111122223333:role/dagu-etl';
-const ISSUER = 'https://dagu.example.com/oidc';
+const ISSUER = 'https://console.example.com/oidc/servers/0198';
 const NAMESPACE = 'server:0198:namespace:ops';
 
 /** What a handler returns to refuse the caller. */
@@ -127,8 +126,6 @@ function awsSetup(body: SetupRequest): Setup {
       audience: 'sts.amazonaws.com',
     },
     issuer: ISSUER,
-    issuerSource: IdentityIssuerSource.server,
-    issuerPinned: false,
     subject: `${NAMESPACE}:dag:${body.dag}`,
     terraform: `terraform for ${asked}`,
     cli: `script for ${asked}`,
@@ -330,7 +327,6 @@ describe('identity connection page', () => {
     expect(screen.getByText(ISSUER)).toBeVisible();
     expect(setupBodies()).toEqual([{ connection: 'warehouse', dag: 'daily' }]);
     expect(screen.getByText(/can mint a token with any sub/)).toBeVisible();
-    expect(screen.getByText(/The issuer is not pinned yet/)).toBeVisible();
     expect(screen.getByText(/^terraform for/)).toBeVisible();
 
     // No document of the old answer stays to copy.
@@ -366,18 +362,12 @@ describe('identity connection page', () => {
     ).toBeVisible();
   });
 
-  // The first token of a server pins its issuer, so the page asks again.
   it('shows the token that a test minted and what the provider said', async () => {
     const user = userEvent.setup();
     mocks.routes['GET /connections/{name}'] = () =>
       identityConnection({
         identity: { roleArn: ROLE, scope: ConnectionIdentityScope.namespace },
       });
-    let pinned = false;
-    mocks.routes['POST /identity/setup'] = ({ body }) => ({
-      ...awsSetup(body as SetupRequest),
-      issuerPinned: pinned,
-    });
     const test = {
       issuer: ISSUER,
       subject: `${NAMESPACE}:tested`,
@@ -385,17 +375,13 @@ describe('identity connection page', () => {
       trust: 'The trust policy must accept the provider.',
       notes: ['This sub names the test.'],
     };
-    mocks.routes['POST /connections/{name}/test'] = () => {
-      pinned = true;
-      return {
-        services: [{ service: '', ok: false, error: 'AccessDenied' }],
-        identity: test,
-      };
-    };
+    mocks.routes['POST /connections/{name}/test'] = () => ({
+      services: [{ service: '', ok: false, error: 'AccessDenied' }],
+      identity: test,
+    });
     renderAt('/connections/warehouse?workspace=ops');
-    expect(await screen.findByText(/The issuer is not pinned/)).toBeVisible();
     const results = async () => {
-      await user.click(screen.getByRole('button', { name: 'Test' }));
+      await user.click(await screen.findByRole('button', { name: 'Test' }));
       const heading = await screen.findByRole('heading', {
         name: 'Test results',
       });
@@ -410,9 +396,6 @@ describe('identity connection page', () => {
     expect(result.queryByText('MCP server')).toBeNull();
     // A trust of the namespace also covers the test.
     expect(result.queryByText(/^If the provider refused/)).toBeNull();
-    await waitFor(() =>
-      expect(screen.queryByText(/The issuer is not pinned/)).toBeNull()
-    );
 
     mocks.routes['POST /connections/{name}/test'] = () => ({
       services: [{ service: '', ok: true }],
