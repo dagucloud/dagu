@@ -311,6 +311,28 @@ func TestIdentitySetupNamesHost(t *testing.T) {
 	assert.NotContains(t, stderr, "WARNING")
 }
 
+// Another spelling of a namespace's directory does not hide whose DAG it is.
+func TestIdentitySetupOtherNamespaceIgnoredCase(t *testing.T) {
+	t.Parallel()
+	h := newIdentityHome(t, true)
+	if !fileutil.IsCaseInsensitiveFS(h.file(t, "namespaces/intraday/hourly.yaml")) {
+		t.Skip("the file system tells intraday from INTRADAY")
+	}
+	stdout, _, err := h.setUpIdentity(t, awsSetup("--namespace=weather", "--dag", filepath.Join(h.dags, "Namespaces", "INTRADAY", "hourly.yaml"))...)
+	require.ErrorContains(t, err, "belongs to namespace intraday")
+	assert.Empty(t, stdout)
+}
+
+// The setup runs no step, so it needs nothing that only a step reads.
+func TestIdentitySetupMissingSkill(t *testing.T) {
+	t.Parallel()
+	h := newIdentityHome(t, false)
+	h.write(t, "daily.yaml", "steps:\n  - {id: call, action: agent.run, with: {provider: claude, connection: work, model: any, prompt: hello, skills: [gone]}}\n")
+	_, stderr, err := h.setUpIdentity(t, awsSetup("--dag=daily")...)
+	require.NoError(t, err)
+	assert.Regexp(t, `Subject: .*:dag:daily\n`, stderr)
+}
+
 func TestIdentitySetupForms(t *testing.T) {
 	t.Parallel()
 	h := newIdentityHome(t, false)

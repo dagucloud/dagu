@@ -333,7 +333,7 @@ func identityDAG(ctx *Context, signer *identity.Signer, arg string) (*ir.DAG, id
 	if spec.IsTestFile(arg) {
 		return nil, identity.DAGRef{}, fmt.Errorf("%s: %w", arg, spec.ErrTestFile)
 	}
-	dag, err := ctx.loadDAGArg(arg, spec.WithoutEval(), spec.SkipSchemaValidation())
+	dag, err := ctx.loadDAGArg(arg, spec.WithoutEval(), spec.SkipSchemaValidation(), spec.SkipSkillRead())
 	if err != nil {
 		return nil, identity.DAGRef{}, err
 	}
@@ -341,8 +341,10 @@ func identityDAG(ctx *Context, signer *identity.Signer, arg string) (*ir.DAG, id
 	if err != nil {
 		return nil, identity.DAGRef{}, fmt.Errorf("the DAG %s: %w", arg, err)
 	}
-	for _, dir := range []string{signer.DAGsDir, signer.LibraryDir, ctx.Config.Paths.DAGsDir} {
-		if path, ok := pathThrough(dir, dag.SourceFile); ok {
+	// The checks below, and the sub, compare names.
+	paths := ctx.Config.Paths
+	for _, dir := range []string{signer.DAGsDir, signer.LibraryDir, paths.NamespacesDir, paths.DAGsDir} {
+		if path, ok := listedPath(dir, dag.SourceFile); ok {
 			dag.SourceFile = path
 			break
 		}
@@ -353,57 +355,49 @@ func identityDAG(ctx *Context, signer *identity.Signer, arg string) (*ir.DAG, id
 	if err := ctx.namespaceStores.CheckStart(ctx, dag.SourceFile); err != nil {
 		return nil, identity.DAGRef{}, err
 	}
-	_, ref, err := signer.DAGClaims(dag)
-	if err != nil {
-		return nil, identity.DAGRef{}, fmt.Errorf("the DAG %s: %w", arg, err)
-	}
-	if ref.Source != identity.DAGSourceInline {
-		dag.SourceFile = listedPath(dag.SourceFile, strings.Count(ref.Path, "/")+1)
-	}
 	return dag, typed, nil
 }
 
-// pathThrough returns path as a path that starts with dir, when one of its
-// directories is dir by another name: another spelling on a file system that
-// ignores case, or a link.
-func pathThrough(dir, path string) (string, bool) {
+// listedPath returns path as one below dir, with each name as its directory
+// lists it. It reports false when no directory of path is dir. A file system
+// that ignores case also finds a file by other spellings, and a link leads to
+// dir by another path. A run that starts by schedule has none of those in its
+// sub.
+func listedPath(dir, path string) (string, bool) {
 	root, err := os.Stat(dir)
 	if err != nil {
 		return "", false
 	}
-	rest, parent := filepath.Base(path), filepath.Dir(path)
-	for {
-		if info, err := os.Stat(parent); err == nil && os.SameFile(root, info) {
-			return filepath.Join(dir, rest), true
-		}
-		above := filepath.Dir(parent)
-		if above == parent {
+	var names []string // From the file up.
+	for found := false; !found; {
+		parent := filepath.Dir(path)
+		if parent == path {
 			return "", false
 		}
-		rest, parent = filepath.Join(filepath.Base(parent), rest), above
+		names, path = append(names, filepath.Base(path)), parent
+		info, err := os.Stat(path)
+		found = err == nil && os.SameFile(root, info)
 	}
+	for _, name := range slices.Backward(names) {
+		dir = filepath.Join(dir, listedName(dir, name))
+	}
+	return dir, true
 }
 
-// listedPath returns path with its last n elements as their directories list
-// them. A file system that ignores case also finds the file by other
-// spellings, and a run that starts by schedule has none of those in its sub.
-func listedPath(path string, n int) string {
-	if n == 0 {
-		return path
-	}
-	dir, name := listedPath(filepath.Dir(path), n-1), filepath.Base(path)
-	// What cannot be listed keeps its spelling.
+// listedName returns the entry of dir that name finds, as dir lists it. What
+// cannot be listed keeps its spelling.
+func listedName(dir, name string) string {
 	entries, _ := os.ReadDir(dir)
 	listed := name
 	for _, entry := range entries {
 		if entry.Name() == name {
-			return filepath.Join(dir, name)
+			return name
 		}
 		if strings.EqualFold(entry.Name(), name) {
 			listed = entry.Name()
 		}
 	}
-	return filepath.Join(dir, listed)
+	return listed
 }
 
 // subject returns the sub of the owner's tokens of scope.
