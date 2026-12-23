@@ -309,7 +309,11 @@ func (s *Store) writeImage(ctx context.Context, dir string, layers []layer, env 
 	if err != nil {
 		return err
 	}
-	if err := errors.Join(writeRootFS(ctx, f, layers, s.blockSize, s.maxSize), fileutil.Sync(f), f.Close()); err != nil {
+	err = writeRootFS(ctx, f, layers, s.blockSize, s.maxSize)
+	if err == nil {
+		err = fileutil.Sync(f)
+	}
+	if err := errors.Join(err, f.Close()); err != nil {
 		return err
 	}
 	config, err := json.Marshal(imageConfig{Env: env})
