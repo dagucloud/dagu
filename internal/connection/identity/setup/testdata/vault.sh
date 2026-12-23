@@ -7,7 +7,8 @@
 # The auth mount serves this server alone: its configuration is replaced.
 #
 # This document holds the keys that the server publishes now. After a key
-# rotation, use a new one.
+# rotation, make a new one for an auth mount that exists, since this one stops
+# where there is one.
 #
 # While steps run on the host of the Dagu server, DAG authors can mint a token
 # with any sub. A condition on one DAG or one namespace binds them only when
