@@ -134,8 +134,13 @@ type run struct {
 	opKey     string
 	opPage    string
 	opActions []recordedAction
-	allowing  bool
-	stepKey   string
+	// lastAct is the recording of the act that ran last, nil when it has
+	// none or a goto ran since, and lastActDownloads the downloads saved
+	// before it.
+	lastAct          *keptRecording
+	lastActDownloads int
+	allowing         bool
+	stepKey          string
 	// commitDecisions are the answers, by operation, a person gave before
 	// a commit operation in ask mode: once, session, or skip.
 	commitDecisions map[int]string
@@ -315,6 +320,9 @@ func (r *run) execute(ctx context.Context) error {
 		}
 		ran = i
 		r.beginWrites(ctx, i, op)
+		if op.Act != nil || op.Goto != "" {
+			r.lastAct, r.lastActDownloads = nil, len(r.downloads)
+		}
 		result, err := r.runOperation(ctx, i, op)
 		r.opActions = result.Actions
 		if err == nil {
@@ -327,6 +335,9 @@ func (r *run) execute(ctx context.Context) error {
 			return r.fail(ctx, i, op.kind(), err)
 		}
 		r.reportRefusal(ctx, i)
+		if op.Act != nil {
+			r.lastAct = result.Kept
+		}
 		if op.Act != nil || op.Goto != "" {
 			r.downloadWindow = max(r.downloadWindow, op.timeout())
 		}
@@ -799,13 +810,14 @@ func (r *run) reportRefusal(ctx context.Context, index int) *refusal {
 // finished ones. index is the operation that ran last. Downloads get the
 // longest timeout of the acts and gotos that could have started them.
 // Before the step ends or pauses, it also allows a download that an act or
-// goto just triggered a moment to begin.
+// goto just triggered a moment to begin, unless a replayed act ran last and
+// the step that recorded it saw none begin.
 func (r *run) settleDownloads(ctx context.Context, index int, final bool) error {
 	if r.downloadWindow == 0 {
 		return nil
 	}
 	grace := time.Duration(0)
-	if final {
+	if final && !r.replayStartsNoDownload() {
 		grace = downloadGrace
 	}
 	names, err := r.eng.WaitForDownloads(ctx, grace, r.downloadWindow)
@@ -817,7 +829,28 @@ func (r *run) settleDownloads(ctx context.Context, index int, final bool) error 
 			Detail: rel, Files: []string{rel},
 		})
 	}
+	if final && err == nil {
+		r.noteDownloads()
+	}
 	return err
+}
+
+// replayStartsNoDownload reports whether the act that ran last was replayed
+// from a recording known to start no download.
+func (r *run) replayStartsNoDownload() bool {
+	return r.lastAct != nil && r.lastAct.replayed && r.lastAct.rec.NoDownload
+}
+
+// noteDownloads keeps, with the recording of the act that ran last, whether
+// a download began after it.
+func (r *run) noteDownloads() {
+	if r.lastAct == nil {
+		return
+	}
+	if none := len(r.downloads) == r.lastActDownloads; r.lastAct.rec.NoDownload != none {
+		r.lastAct.rec.NoDownload = none
+		r.recorder.stage(r.lastAct.key, r.lastAct.rec)
+	}
 }
 
 // publishDownloads adds the files the step saved to its outputs. A step

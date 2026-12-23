@@ -276,6 +276,10 @@ type recordedAction struct {
 	// tree showed it before the action ran, so a replay acts only on that
 	// element. It is nil when the element was not identified.
 	Target *recordedTarget `json:"target,omitempty"`
+	// Still is set when the page did nothing after the act: no request, no
+	// load, and no change to its document. A replay that sees no request or
+	// load either goes on without waiting for the page to settle.
+	Still bool `json:"still,omitempty"`
 }
 
 // recordedTarget identifies the element an action acted on.

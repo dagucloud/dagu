@@ -104,10 +104,11 @@ const (
 // save a file, is listened to itself, since its events reach no other node.
 const watchExpression = `(() => {
   const watched = window.__daguSettle;
+  if (watched) watched.requests = 0;
   if (watched && watched.engine === %[1]q) return true;
   const downloads = {engine: %[1]q, begun: %[2]d, clicks: new Set()};
   if (watched) return Object.assign(watched, downloads), true;
-  const s = window.__daguSettle = {pending: 0, changed: Date.now(), ...downloads};
+  const s = window.__daguSettle = {pending: 0, requests: 0, changed: Date.now(), ...downloads};
   const clicked = (event) => {
     if (event.composedPath().some((node) => node.href && node.hasAttribute?.('download'))) s.clicks.add(event);
   };
@@ -119,7 +120,7 @@ const watchExpression = `(() => {
       return call.apply(this, args);
     };
   }
-  const start = () => { s.pending++; s.changed = Date.now(); };
+  const start = () => { s.pending++; s.requests++; s.changed = Date.now(); };
   const done = () => { s.pending--; s.changed = Date.now(); };
   const fetch = window.fetch;
   if (fetch) window.fetch = function (...args) { start(); return fetch.apply(window, args).finally(done); };
@@ -141,6 +142,11 @@ const watchExpression = `(() => {
 // request in flight or a change to its document, or null when the document
 // was never watched, as one an action navigated to is not.
 var quietExpression = fmt.Sprintf(`(() => { const s = window.__daguSettle; return s ? s.pending <= 0 && Date.now() - s.changed >= %d : null; })()`, settleQuiet.Milliseconds())
+
+// idleExpression tells for how many milliseconds the document has not
+// changed, or null when a request began since watch or the document was never
+// watched.
+const idleExpression = `(() => { const s = window.__daguSettle; return s && s.pending <= 0 && s.requests === 0 ? Date.now() - s.changed : null; })()`
 
 // downloadsBegunExpression reports whether the browser has begun a download
 // for every click on a download link the page did not cancel, given %[2]d,
@@ -881,8 +887,10 @@ func (e *stagehandEngine) Act(ctx context.Context, instruction string, variables
 	if err != nil {
 		return actOutcome{}, err
 	}
+	returned, still := time.Now(), false
 	if result.Data.Success {
 		e.settle(ctx, limit)
+		still = e.stillSince(ctx, returned)
 	}
 	outcome := actOutcome{Message: result.Data.Message, Success: result.Data.Success}
 	for _, action := range result.Data.Actions {
@@ -890,6 +898,7 @@ func (e *stagehandEngine) Act(ctx context.Context, instruction string, variables
 			Selector:    action.Selector,
 			Description: action.Description,
 			Arguments:   action.Arguments,
+			Still:       still,
 		}
 		if action.Method != nil {
 			recorded.Method = *action.Method
@@ -979,7 +988,7 @@ func (e *stagehandEngine) Replay(ctx context.Context, recorded recordedAction, v
 		}
 		return false, nil
 	}
-	if result.Data.Success {
+	if result.Data.Success && !(recorded.Still && e.idle(ctx) != nil) {
 		e.settle(ctx, limit)
 	}
 	return result.Data.Success, nil
@@ -996,6 +1005,39 @@ func (e *stagehandEngine) watch(ctx context.Context) {
 		}
 		return page.Evaluate(ctx, fmt.Sprintf(watchExpression, e.id, e.downloadsBegun()))
 	})
+}
+
+// stillSince reports whether the action watched last changed nothing on the
+// page after it returned: it sent no request, loaded no document, and left
+// the document as it was at returned.
+func (e *stagehandEngine) stillSince(ctx context.Context, returned time.Time) bool {
+	elapsed := time.Since(returned)
+	idle := e.idle(ctx)
+	return idle != nil && *idle >= elapsed
+}
+
+// idle returns how long the document has not changed, or nil when the action
+// watched last sent a request or began a load, or that cannot be told. Behind
+// a write gate it always returns nil, since the gate attributes the writes
+// that follow an action to it.
+func (e *stagehandEngine) idle(ctx context.Context) *time.Duration {
+	if e.handle.WriteGate != nil || e.loads == nil {
+		return nil
+	}
+	answer, err := e.evaluate(ctx, idleExpression)
+	if err != nil {
+		return nil
+	}
+	var ms *int64
+	if json.Unmarshal(answer, &ms) != nil || ms == nil {
+		return nil
+	}
+	// The loads the browser reported before the answer are taken in first.
+	if e.loads.Sync(ctx) != nil || e.loads.BegunSince(e.acted) || len(e.heldWindows()) > 0 {
+		return nil
+	}
+	idle := time.Duration(*ms) * time.Millisecond
+	return &idle
 }
 
 // settle waits for what an action started to finish before the next
