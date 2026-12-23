@@ -85,7 +85,7 @@ func (a *API) RotateIdentityKeys(ctx context.Context, request api.RotateIdentity
 	}
 	if step == identity.ActivateNextKey && a.identityUploader != nil {
 		err := a.identityUploader.CheckActivation(ctx)
-		if errors.Is(err, cloudidentity.ErrNextKeyMissing) {
+		if errors.Is(err, identity.ErrRotationRefused) {
 			return nil, &Error{Code: api.ErrorCodeConflict, Message: err.Error(), HTTPStatus: http.StatusConflict}
 		}
 		if err != nil {
@@ -131,6 +131,11 @@ func (a *API) identityStatus(ctx context.Context, current identity.Status) api.I
 	status.CloudUpload = &api.IdentityCloudUpload{Error: ptrOf(upload.Error)}
 	if !upload.AcknowledgedAt.IsZero() {
 		status.CloudUpload.AcknowledgedAt = &upload.AcknowledgedAt
+	}
+	for i, key := range status.Keys {
+		if key.State == api.IdentityKeyStateNext {
+			status.Keys[i].ActivatableAt = ptrOf(upload.NextActivatableAt)
+		}
 	}
 	return status
 }

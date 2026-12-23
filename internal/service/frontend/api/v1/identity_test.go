@@ -211,7 +211,8 @@ func TestIdentityRotateReachesDaguCloud(t *testing.T) {
 	status := waitForUpload(func(upload api.IdentityCloudUpload) bool { return upload.Error != nil })
 	assert.Equal(t, "cloud is down", *status.CloudUpload.Error)
 	assert.Nil(t, status.CloudUpload.AcknowledgedAt)
-	assert.Contains(t, rotate(true, http.StatusConflict).Body, "the server's next key is not at Dagu Cloud")
+	assert.Nil(t, status.Keys[1].ActivatableAt)
+	assert.Contains(t, rotate(true, http.StatusConflict).Body, "Dagu Cloud does not have the next key")
 
 	cloud.down.Store(false)
 	served := (<-cloud.served).Keys
@@ -220,6 +221,7 @@ func TestIdentityRotateReachesDaguCloud(t *testing.T) {
 	assert.Nil(t, status.CloudUpload.Error)
 	assert.Equal(t, new(api.IdentityIssuerSourceCloud), status.IssuerSource)
 	assert.Equal(t, served[1].ID, status.Keys[1].Kid)
+	assert.Equal(t, new(status.CloudUpload.AcknowledgedAt.Add(time.Hour)), status.Keys[1].ActivatableAt)
 	assert.Contains(t, rotate(true, http.StatusConflict).Body, "it can be activated from")
 }
 

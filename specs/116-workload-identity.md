@@ -425,11 +425,12 @@ key only when the admin uploads it.
   becomes `retired`. It is refused when the set has no `next` key, or when
   that key has been published for less than one hour, since a verifier that
   caches the keys may not know it yet. While the server is pinned to its Dagu
-  Cloud issuer, it is also refused when the keys that Dagu Cloud last accepted
-  for that issuer lack the `next` key, or when that cannot be told: verifiers
-  would refuse every token that the key signs. The refusal says why Dagu Cloud
-  lacks the key, and that the admin can connect the server or choose another
-  issuer.
+  Cloud issuer, the hour starts when Dagu Cloud first accepted the key. It is
+  then also refused when the keys that Dagu Cloud last accepted for that issuer
+  lack the `next` key, or when that cannot be told: verifiers would refuse
+  every token that the key signs. The refusal says why Dagu Cloud lacks the
+  key, and that the admin can connect the server or choose another issuer. The
+  `current` key goes on signing.
 - **Replace at once,** for a key that leaked. A new key becomes `current`,
   and every other key leaves the set, since whoever read one key could read
   them all. None of them is published again, so the tokens they signed stop
@@ -505,7 +506,7 @@ Both endpoints need the admin role, and return the same state:
 | `issuer` | The pinned issuer, or the one that the next token would pin. Absent when there is none |
 | `issuerSource` | Who publishes the keys at the issuer: `cloud`, `server`, or `static` for the admin |
 | `issuerPinned` | Whether the issuer is pinned |
-| `keys` | The published keys, each with `kid`, `state`, and `createdAt`. A `next` key has `activatableAt`, and a `retired` one `retiredAt` |
+| `keys` | The published keys, each with `kid`, `state`, and `createdAt`. A `next` key has `activatableAt`, except while the issuer is Dagu Cloud and lacks the key, and a `retired` one has `retiredAt` |
 | `cloudUpload` | How the published keys stand at [Dagu Cloud](#dagu-cloud): `acknowledgedAt`, when it accepted them, or `error`, why the last upload failed. With neither, the upload is under way. Absent unless the server is pinned to its Dagu Cloud issuer |
 | `error` | Why the server signs no token now, such as an `identity.issuer` that differs from the pinned issuer |
 | `trustBoundary` | The trust boundary, as a sentence |

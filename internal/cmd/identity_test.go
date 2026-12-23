@@ -148,6 +148,29 @@ func (c echoCloud) PublishIdentityKeys(_ context.Context, keys identity.JWKS) (c
 	return cloudconn.IdentityIssuer{Issuer: c.issuer, JWKS: keys}, c.err
 }
 
+// dagu identity rotate says from when the new key can sign, which nobody knows
+// until Dagu Cloud has it.
+func TestPrintRotation(t *testing.T) {
+	t.Parallel()
+	from := time.Date(2026, 12, 23, 12, 0, 0, 0, time.Local)
+	for name, test := range map[string]struct {
+		activatableAt *time.Time
+		want          string
+	}{
+		"Published":       {&from, "From " + from.Format(connectionTimeLayout) + " on, 'dagu identity rotate --activate' makes it sign."},
+		"NotAtCloudSoFar": {nil, "One hour after Dagu Cloud got it, 'dagu identity rotate --activate' makes it sign."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, stdout, _ := printContext(t)
+			require.NoError(t, printRotation(ctx, &api.IdentityStatus{Keys: []api.IdentityKey{
+				{Kid: "new", State: api.IdentityKeyStateNext, ActivatableAt: test.activatableAt},
+			}}, false, false))
+			assert.Contains(t, stdout.String(), test.want)
+		})
+	}
+}
+
 // dagu identity issuer set cloud says whether Dagu Cloud took the keys. For
 // another issuer it says nothing of Dagu Cloud.
 func TestPrintIdentityUpload(t *testing.T) {

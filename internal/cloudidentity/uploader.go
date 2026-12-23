@@ -83,11 +83,11 @@ type Status struct {
 	// Error says why Dagu Cloud does not have the keys, or why they cannot be
 	// read. It is empty once Dagu Cloud has them, and before the first answer.
 	Error string
+	// NextActivatableAt is from when the server's next key can sign, since
+	// verifiers know it by then. It is zero without a next key, and while Dagu
+	// Cloud lacks that key.
+	NextActivatableAt time.Time
 }
-
-// ErrNextKeyMissing reports that Dagu Cloud, which publishes the server's keys,
-// does not have the key that is to sign next.
-var ErrNextKeyMissing = errors.New("the server's next key is not at Dagu Cloud")
 
 // Uploader uploads a server's public keys to Dagu Cloud when they change. Each
 // process of the server may have one.
@@ -118,6 +118,8 @@ type record struct {
 	// these keys after it refused others. It is zero when Dagu Cloud was
 	// found to serve something else since.
 	Accepted answer `json:"accepted,omitzero"`
+	// Since is when Dagu Cloud first took each key of Accepted.
+	Since map[string]time.Time `json:"since,omitempty"`
 	// Refused is the last upload that it refused since, in a way that asking
 	// again does not clear.
 	Refused answer `json:"refused,omitzero"`
@@ -133,6 +135,20 @@ type answer struct {
 	At        time.Time `json:"at"`
 	// Reason is why Dagu Cloud refused the keys.
 	Reason string `json:"reason,omitempty"`
+}
+
+// activatableAt returns from when key can sign for issuer: once Dagu Cloud has
+// served it for as long as a verifier may go on using the keys it read before.
+// It returns the zero time while Dagu Cloud lacks key.
+func (r record) activatableAt(issuer string, key identity.Key) time.Time {
+	since := r.Since[key.ID]
+	if r.Accepted.Issuer != issuer || since.IsZero() {
+		return time.Time{}
+	}
+	if key.CreatedAt.After(since) {
+		since = key.CreatedAt
+	}
+	return since.Add(identity.ActivationDelay)
 }
 
 // refusalError is why Dagu Cloud does not have the keys, when sending them
@@ -247,6 +263,9 @@ func (u *Uploader) Status(ctx context.Context) Status {
 	}
 	status := Status{Hosted: true}
 	set, last, err := u.read(ctx)
+	if next, ok := nextKey(set); ok {
+		status.NextActivatableAt = last.activatableAt(u.issuer, next)
+	}
 	question := u.question(set.JWKS(time.Now()))
 	u.mu.Lock()
 	failure, asked := u.failure, u.asked
@@ -270,10 +289,11 @@ func (u *Uploader) Status(ctx context.Context) Status {
 	return status
 }
 
-// CheckActivation fails with ErrNextKeyMissing when the server's next key must
-// not sign yet, because Dagu Cloud publishes the server's keys and does not
-// have that one: clouds would refuse every token that it signs. It fails with
-// another error when it cannot tell. Without a next key, it does not fail.
+// CheckActivation fails with identity.ErrRotationRefused when the server's next
+// key must not sign yet, because Dagu Cloud publishes the server's keys and does
+// not have that one, or not for long enough: clouds would refuse every token
+// that it signs. It fails with another error when it cannot tell. Without a next
+// key, it does not fail.
 func (u *Uploader) CheckActivation(ctx context.Context) error {
 	pinned, err := u.cfg.Keys.Issuer(ctx)
 	if err != nil || !u.hosts(pinned) {
@@ -283,17 +303,33 @@ func (u *Uploader) CheckActivation(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	next := slices.IndexFunc(set, func(key identity.Key) bool { return key.State == identity.KeyNext })
-	if next < 0 || last.Accepted.Issuer == u.issuer && slices.Contains(last.Accepted.KeyIDs, set[next].ID) {
+	next, ok := nextKey(set)
+	if !ok {
 		return nil
 	}
-	reason := "the server is sending it, so try again in a moment"
-	if status := u.Status(ctx); status.Error != "" {
-		reason = status.Error
+	allowed := last.activatableAt(u.issuer, next)
+	if allowed.IsZero() {
+		reason := "the server is sending it, so try again in a moment"
+		if status := u.Status(ctx); status.Error != "" {
+			reason = status.Error
+		}
+		return fmt.Errorf("%w: Dagu Cloud does not have the next key, so clouds that fetch the keys would refuse every token that it signs: %s. "+
+			"Connect the server to Dagu Cloud so that it can send the key, or choose another issuer with \"dagu identity issuer set\"",
+			identity.ErrRotationRefused, reason)
 	}
-	return fmt.Errorf("%w, so clouds that fetch the keys would refuse every token that it signs: %s. "+
-		"Connect the server to Dagu Cloud so that it can send the key, or choose another issuer with \"dagu identity issuer set\"",
-		ErrNextKeyMissing, reason)
+	if time.Now().Before(allowed) {
+		return fmt.Errorf("%w: verifiers may not know the next key yet, since Dagu Cloud got it less than an hour ago; it can be activated from %s",
+			identity.ErrRotationRefused, allowed.UTC().Format(time.RFC3339))
+	}
+	return nil
+}
+
+func nextKey(set identity.KeySet) (key identity.Key, ok bool) {
+	i := slices.IndexFunc(set, func(key identity.Key) bool { return key.State == identity.KeyNext })
+	if i < 0 {
+		return identity.Key{}, false
+	}
+	return set[i], true
 }
 
 // read returns the server's keys, or none before its first, and what Dagu Cloud
@@ -362,15 +398,16 @@ func (u *Uploader) sync(ctx context.Context, askAgain bool) (expiry time.Time, e
 // send uploads keys and saves Dagu Cloud's answer, given what it answered last.
 func (u *Uploader) send(ctx context.Context, keys identity.JWKS, last record) error {
 	given := u.question(keys)
-	given.At = time.Now().UTC()
 	var next record
 	served, err := u.publish(ctx, keys)
+	given.At = time.Now().UTC()
 	switch {
 	case err != nil:
 		if given.Reason = u.refusal(err); given.Reason == "" {
 			return err
 		}
-		next = record{Accepted: last.Accepted, Refused: given}
+		next = last
+		next.Refused = given
 	case served.Issuer != u.issuer || !sameKeys(served.JWKS, keys):
 		u.auditMismatch(ctx, given, served)
 		given.Reason = fmt.Sprintf("Dagu Cloud does not serve what this server sent: "+
@@ -378,7 +415,13 @@ func (u *Uploader) send(ctx context.Context, keys identity.JWKS, last record) er
 			served.Issuer, keyIDs(served.JWKS), given.Issuer, given.KeyIDs)
 		next = record{Refused: given}
 	default:
-		next = record{Accepted: given}
+		next = record{Accepted: given, Since: make(map[string]time.Time, len(given.KeyIDs))}
+		for _, id := range given.KeyIDs {
+			next.Since[id] = given.At
+			if since, had := last.Since[id]; had && last.Accepted.Issuer == given.Issuer {
+				next.Since[id] = since
+			}
+		}
 	}
 
 	data, err := json.Marshal(next)

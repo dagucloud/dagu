@@ -411,7 +411,8 @@ func identityRotateCommand() *cobra.Command {
 is published at once and does not sign yet. With --activate, that key signs from
 now on, and the key it replaces stays published for 20 minutes. --activate is
 refused until the next key was published for one hour, so that verifiers that
-cache the keys know it.
+cache the keys know it. When Dagu Cloud is the issuer, the hour starts once it
+has the key.
 
 For a key that leaked, --activate --now replaces every key with a new one at
 once. Tokens already signed stop verifying, and a running step that uses one
@@ -459,8 +460,11 @@ func printRotation(ctx *Context, status *api.IdentityStatus, activate, now bool)
 		_, _ = fmt.Fprintf(out, "The key %s signs from now on.\n", keys[api.IdentityKeyStateCurrent].Kid)
 	} else {
 		next := keys[api.IdentityKeyStateNext]
-		_, _ = fmt.Fprintf(out, "Added the key %s, which does not sign yet. From %s on, 'dagu identity rotate --activate' makes it sign.\n",
-			next.Kid, valueOrEmpty(next.ActivatableAt).Local().Format(connectionTimeLayout))
+		from := "One hour after Dagu Cloud got it"
+		if next.ActivatableAt != nil {
+			from = "From " + next.ActivatableAt.Local().Format(connectionTimeLayout) + " on"
+		}
+		_, _ = fmt.Fprintf(out, "Added the key %s, which does not sign yet. %s, 'dagu identity rotate --activate' makes it sign.\n", next.Kid, from)
 	}
 	if activate && !now {
 		return nil
