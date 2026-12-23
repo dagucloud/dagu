@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -295,6 +296,23 @@ func TestResolveUploadFilesFromHome(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, files, 1)
 	assert.Equal(t, shared[0], files[0].Path)
+}
+
+// A backslash in a pattern escapes the character after it, as filepath.Match
+// reads it, in the elements before the first wildcard too.
+func TestResolveUploadFilesBackslashEscapes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a backslash separates path elements on Windows")
+	}
+	t.Parallel()
+
+	dir := t.TempDir()
+	paths := writeFiles(t, dir, `back\slash/a.pdf`)
+
+	files, err := resolveUploadFiles([]string{`back\\slash/*.pdf`}, dir)
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	assert.Equal(t, paths[0], files[0].Path)
 }
 
 func TestUploadMIMEType(t *testing.T) {
