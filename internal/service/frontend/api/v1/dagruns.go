@@ -590,7 +590,8 @@ func workspaceNameFromSubmittedSpec(specContent string) string {
 		Labels         spectypes.LabelsValue `yaml:"labels"`
 		DeprecatedTags spectypes.LabelsValue `yaml:"tags"`
 	}
-	if err := yaml.NewDecoder(bytes.NewReader(yamlutil.TrimByteOrderMark([]byte(specContent)))).Decode(&parsed); err != nil {
+	data := yamlutil.TrimByteOrderMark([]byte(specContent))
+	if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&parsed); err != nil {
 		return ""
 	}
 	if workspaceName := workspaceNameFromLabelsValue(parsed.Labels); workspaceName != "" {
