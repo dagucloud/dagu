@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -195,6 +196,44 @@ type DAGRunCondition struct {
 	Reason    string `json:"reason"`
 	Message   string `json:"message"`
 	CheckedAt string `json:"checkedAt"`
+	// WorkerSelector is set on a WorkerReady condition: the labels of the
+	// worker that the DAG-run waits for.
+	WorkerSelector map[string]string `json:"workerSelector,omitempty"`
+}
+
+// WithWorkerSelector returns conditions with selector set on the WorkerReady
+// one.
+func WithWorkerSelector(conditions []DAGRunCondition, selector map[string]string) []DAGRunCondition {
+	conditions = slices.Clone(conditions)
+	for i := range conditions {
+		if conditions[i].Type == DAGRunConditionWorkerReady {
+			conditions[i].WorkerSelector = selector
+		}
+	}
+	return conditions
+}
+
+// SameDAGRunConditions reports whether a and b tell the same, whenever each
+// was checked.
+func SameDAGRunConditions(a, b []DAGRunCondition) bool {
+	return slices.EqualFunc(a, b, func(x, y DAGRunCondition) bool {
+		return x.Type == y.Type && x.Status == y.Status && x.Reason == y.Reason && x.Message == y.Message &&
+			maps.Equal(x.WorkerSelector, y.WorkerSelector)
+	})
+}
+
+// WorkerWait returns the condition that tells why no worker can take the
+// DAG-run of st, or nil when the DAG-run does not wait for a worker.
+func (st *DAGRunStatus) WorkerWait() *DAGRunCondition {
+	if !holdsConditions(st.Status) {
+		return nil
+	}
+	for i := range st.Conditions {
+		if st.Conditions[i].Type == DAGRunConditionWorkerReady && st.Conditions[i].Status == DAGRunConditionStatusFalse {
+			return &st.Conditions[i]
+		}
+	}
+	return nil
 }
 
 // NewDAGRunCondition creates a runtime condition for a DAG-run.
@@ -483,12 +522,20 @@ func (s DAGRunStatus) EffectiveClaimKey() string {
 	return s.AttemptKey
 }
 
-// NormalizeDAGRunConditions clears runtime conditions from non-queued statuses.
+// holdsConditions reports whether a DAG-run of status can wait for something
+// that its conditions tell: a queued one, and a waiting one whose resume
+// finds no worker.
+func holdsConditions(status Status) bool {
+	return status == Queued || status == Waiting
+}
+
+// NormalizeDAGRunConditions clears the runtime conditions of a DAG-run that
+// neither is queued nor waits.
 func NormalizeDAGRunConditions(status *DAGRunStatus) {
 	if status == nil {
 		return
 	}
-	if status.Status == Queued {
+	if holdsConditions(status.Status) {
 		if len(status.Conditions) > 0 {
 			status.Conditions = MergeDAGRunConditions(nil, status.Conditions...)
 		}

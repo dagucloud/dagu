@@ -473,7 +473,7 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 				output["subscribe"] = "Follow the child run with dagu_watch or dagu_read and the subRunUri: the root run keeps waiting through the turns of its chat and sends no update for them."
 			}
 			if waitingStep {
-				svc.recordRunStatus(ctx, followed, output)
+				message += svc.recordActionStatus(ctx, input, dagRunID, output)
 			}
 		}
 	}
@@ -510,6 +510,7 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 	}
 
 	output["completed"] = false
+	var workerText string
 	for waitCtx.Err() == nil {
 		result, err := svc.apiIn(ctx).GetDAGRunDetailsWithOutputsData(waitCtx, addr.name, addr.dagRunID, addr.subRunID)
 		if waitCtx.Err() != nil {
@@ -521,15 +522,14 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 				output["waitError"] = detailsErr.Error()
 				return "Dagu execute action completed, but waiting for the run failed. Poll the " + uriField + " resource for completion."
 			}
-			output["status"] = run.Status
-			output["statusLabel"] = run.StatusLabel
+			workerText = recordRun(run, output)
 
 			// A run at a waiting checkpoint makes no further progress until an
 			// operator resolves its waiting steps. A resumed attempt can report
 			// waiting for another step before its own steps start, and is at a
 			// checkpoint only once it has finished.
 			terminal := isTerminalStatus(int(run.Status))
-			waiting := ir.Status(run.Status).IsWaiting() && isSetTimestamp(run.FinishedAt) && hasWaitingStep(run)
+			waiting := ir.Status(run.Status).IsWaiting() && isSetTimestamp(run.FinishedAt) && hasWaitingStep(run, workerText != "")
 			if terminal || waiting {
 				details, normalizeErr := svc.runDetails(waitCtx, result, addr, messagedStep)
 				if normalizeErr != nil {
@@ -539,7 +539,10 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 				output["completed"] = terminal
 				output["run"] = details
 				if waiting {
-					return "Dagu execute action completed. The run is waiting for manual action; its waiting steps and their prompts are in the run details."
+					if workerText == "" {
+						workerText = svc.recordSubRunWait(ctx, input, dagRunID, output)
+					}
+					return "Dagu execute action completed. The run is waiting for manual action; its waiting steps and their prompts are in the run details." + workerText
 				}
 				return "Dagu execute action completed. The run finished with status " + string(run.StatusLabel) + "."
 			}
@@ -558,20 +561,20 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 		return "Dagu execute action completed, but waiting was interrupted. Poll the " + uriField + " resource for completion."
 	}
 	return "Dagu execute action completed. The run did not reach a terminal state within " +
-		strconv.Itoa(timeoutSeconds) + "s; poll the " + uriField + " resource for completion."
+		strconv.Itoa(timeoutSeconds) + "s; poll the " + uriField + " resource for completion." + workerText
 }
 
 // hasWaitingStep reports whether a run is parked on a step that needs manual
 // action. A run keeps the waiting status for a moment after its last human task
 // is answered, until the retry that resumes it is queued, and over that window
-// no step is waiting and the run resumes without an operator.
-func hasWaitingStep(run daguapi.DAGRunDetails) bool {
-	for _, node := range run.Nodes {
-		if node.Status == daguapi.NodeStatusWaiting {
-			return true
-		}
-	}
-	return false
+// no step is waiting and the run resumes without an operator. In a run that
+// waits for a worker, a waiting step that calls a sub DAG-run does not count: it
+// may wait for that worker too.
+func hasWaitingStep(run daguapi.DAGRunDetails, forWorker bool) bool {
+	return slices.ContainsFunc(run.Nodes, func(node daguapi.Node) bool {
+		calls := node.SubRuns != nil && len(*node.SubRuns) > 0
+		return node.Status == daguapi.NodeStatusWaiting && (!forWorker || !calls)
+	})
 }
 
 // isTransientWaitError reports whether a run-details poll error can resolve on

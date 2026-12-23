@@ -220,6 +220,24 @@ describe('RunSummaryBlocks', () => {
     }
   );
 
+  it('tells a run that waits for a worker from one that waits for a person', () => {
+    const condition = {
+      type: 'WorkerReady',
+      status: DAGRunConditionStatus.False,
+      reason: 'NoMatchingWorker',
+      message: 'No worker carries the labels.',
+      checkedAt: '2026-05-19T01:00:00Z',
+      workerSelector: { gpu: 'true' },
+    };
+    render(<RunStatusMessage status={Status.Waiting} />);
+    expect(screen.getByText('Waiting for manual action')).toBeInTheDocument();
+    cleanup();
+    render(
+      <RunStatusMessage status={Status.Waiting} conditions={[condition]} />
+    );
+    expect(screen.getByText('Waiting for a worker')).toBeInTheDocument();
+  });
+
   it('shows the error, the unmet conditions and the preconditions', () => {
     render(
       <Blocks

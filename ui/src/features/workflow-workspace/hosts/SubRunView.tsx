@@ -146,7 +146,7 @@ export function SubRunView({
           <StatusChip status={run.status} size="sm">
             {run.statusLabel}
           </StatusChip>
-          <RunStatusMessage status={run.status} />
+          <RunStatusMessage status={run.status} conditions={run.conditions} />
           <SubRunLink run={run} />
         </div>
         <RunMetaLine dagRun={run} />

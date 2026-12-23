@@ -4730,7 +4730,8 @@ func applyRejection(ctx context.Context, node *ir.Node, status *ir.DAGRunStatus,
 }
 
 // resumeWaitingDAGRun accepts a manual resume only while its attempt and status
-// still match the accepted action.
+// still match the accepted action. A run that no worker can take is queued, and
+// takes no slot until one can.
 func (a *API) resumeWaitingDAGRun(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus) error {
 	ctx, cancel := context.WithTimeout(a.withEventContext(context.WithoutCancel(ctx)), manualResumeTimeout)
 	defer cancel()
@@ -4750,24 +4751,102 @@ func (a *API) resumeWaitingDAGRun(ctx context.Context, ref ir.DAGRunRef, status 
 	if actor := triggerActorFromContext(ctx); actor != "" {
 		opts.TriggerActor = &actor
 	}
+	resumer := a.pathResumer(ctx)
 	if a.config.FindQueueConfig(group) != nil || (queue.ResumeAdmissionPending(status) && a.queueStore != nil) {
+		// Without a scheduler, no one answers a queued message. An action that
+		// cannot be undone stays queued until one runs.
+		if takenAction(ctx).Undo != nil {
+			if err := a.requireScheduler(ctx); err != nil {
+				return err
+			}
+		}
+		opts.Conditions = resumer.QueuedConditions(ctx, dag, status)
 		_, err := queue.EnqueueRetry(ctx, a.dagRunRepository, a.queueStore, dag, status, opts)
 		return err
 	}
-	admission, err := queue.PrepareRetry(ctx, a.dagRunRepository, dag, status, opts)
-	if err != nil || admission == nil {
+	err = resumer.ResumeAlone(ctx, ir.DAGRunRef{}, dag, status, func(ctx context.Context, admission *queue.RetryAdmission) error {
+		return a.resumeManagedAttempt(ctx, dag, admission.Status, ref.ID, admission, dagrun.RetryPath{}, "")
+	})
+	wait, ok := errors.AsType[*pathresume.WorkerWait](err)
+	if !ok || inLibraryScope(ctx) {
+		// No scheduler reads the queues of library DAGs.
 		return err
 	}
-	if err := a.resumeManagedAttempt(ctx, dag, admission.Status, ref.ID, admission, dagrun.RetryPath{}, ""); err != nil {
-		if rollbackErr := admission.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, queue.ErrRetryStaleLatest) {
-			return errors.Join(err, rollbackErr)
-		}
+	if err := a.requireScheduler(ctx); err != nil {
 		return err
+	}
+	opts.Conditions = wait.Conditions(time.Now())
+	_, err = queue.EnqueueRetry(ctx, a.dagRunRepository, a.queueStore, dag, status, opts)
+	return err
+}
+
+// pathResumer returns the resumer of the waiting runs that a person acts on.
+func (a *API) pathResumer(ctx context.Context) pathresume.Resumer {
+	resumer := pathresume.Resumer{
+		Repository: a.dagRunRepository,
+		Processes:  a.procRepository,
+		Settle:     a.waitForManualStepMutationReady,
+		AnyWorker:  a.goesToAnyWorker,
+	}
+	if actor := triggerActorFromContext(ctx); actor != "" {
+		resumer.TriggerActor = &actor
+	}
+	if a.workerHeartbeatStore != nil {
+		name := a.dagRunMgr.Namespace()
+		resumer.Workers = &queue.Workers{
+			Heartbeats: a.workerHeartbeatStore, Certificates: a.workerCertificates,
+			OtherNamespace: name != "" && name != namespace.DefaultName,
+		}
+	}
+	return resumer
+}
+
+// goesToAnyWorker reports whether a retry of the run of dag and status goes to
+// whichever worker dag selects, and so neither runs on this host nor is bound
+// to a worker node.
+func (a *API) goesToAnyWorker(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus) (bool, error) {
+	if !dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) {
+		return false, nil
+	}
+	if !status.Parent.Zero() {
+		return true, nil
+	}
+	worker, err := a.boundWorker(ctx, dag, status.TargetNodes, status.BoundWorker, false)
+	return worker == "", err
+}
+
+// awaitWorker leaves a resume that failed with err since no worker can take it
+// to the scheduler, which continues it once one can. Every run of the resume
+// waits until then. Any other err is returned.
+func (a *API) awaitWorker(ctx context.Context, err error) error {
+	wait, ok := errors.AsType[*pathresume.WorkerWait](err)
+	if !ok {
+		return err
+	}
+	if err := a.requireScheduler(ctx); err != nil {
+		return err
+	}
+	if handOverErr := takenAction(ctx).Watch.HandOver(ctx); handOverErr != nil {
+		return errors.Join(handOverErr, err)
+	}
+	// The scheduler records the wait too when it looks at the resume.
+	if err := wait.Record(ctx, a.dagRunRepository); err != nil {
+		logger.Warn(ctx, "Failed to record that a resumed run waits for a worker", tag.Error(err))
 	}
 	return nil
 }
 
-// resumeSubDAGRunAlone resumes a sub-run without the runs that called it.
+// requireScheduler returns queue.ErrNoScheduler when no scheduler runs, so
+// that no run is left to one. A scheduler that cannot be looked up may run.
+func (a *API) requireScheduler(ctx context.Context) error {
+	if running, known := a.schedulerRunning(ctx); known && !running {
+		return queue.ErrNoScheduler
+	}
+	return nil
+}
+
+// resumeSubDAGRunAlone resumes a sub-run without the runs that called it. It
+// fails with a pathresume.WorkerWait when no worker can take the sub-run.
 func (a *API) resumeSubDAGRunAlone(ctx context.Context, rootRef ir.DAGRunRef, subDAGRunID string) error {
 	attempt, storageRoot, err := a.getReferencedAttemptWithRoot(ctx, rootRef, subDAGRunID, "")
 	if err != nil {
@@ -4791,21 +4870,9 @@ func (a *API) resumeSubDAGRunAlone(ctx context.Context, rootRef ir.DAGRunRef, su
 		return fmt.Errorf("sub DAG-run is not waiting for resume (status: %s)", status.Status)
 	}
 
-	admission, err := queue.PrepareRetry(ctx, a.dagRunRepository, dag, status, queue.EnqueueRetryOptions{
-		Processes:  a.procRepository,
-		Resume:     true,
-		RootDAGRun: storageRoot,
+	return a.pathResumer(ctx).ResumeAlone(ctx, storageRoot, dag, status, func(ctx context.Context, admission *queue.RetryAdmission) error {
+		return a.resumeManagedAttempt(ctx, dag, admission.Status, subDAGRunID, admission, dagrun.RetryPath{}, "")
 	})
-	if err != nil || admission == nil {
-		return err
-	}
-	if err := a.resumeManagedAttempt(ctx, dag, admission.Status, subDAGRunID, admission, dagrun.RetryPath{}, ""); err != nil {
-		if rollbackErr := admission.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, queue.ErrRetryStaleLatest) {
-			return errors.Join(err, rollbackErr)
-		}
-		return err
-	}
-	return nil
 }
 
 // resumeSubDAGRun resumes a sub-run after a manual action. Ancestors that wait
@@ -4820,7 +4887,7 @@ func (a *API) resumeSubDAGRun(ctx context.Context, rootRef, mutationRef ir.DAGRu
 			return err
 		}
 	}
-	return a.resumeSubDAGRunAlone(ctx, rootRef, subDAGRunID)
+	return a.awaitWorker(ctx, a.resumeSubDAGRunAlone(ctx, rootRef, subDAGRunID))
 }
 
 // resumeSubDAGRunAncestors continues a waiting root run through the call steps
@@ -4828,7 +4895,7 @@ func (a *API) resumeSubDAGRun(ctx context.Context, rootRef, mutationRef ir.DAGRu
 // selects whether the sub-run resumes from its checkpoint or reports its
 // persisted result. stepName names any step of the sub-run. It reports what
 // pathresume.Resumer.Resume does, and leaves a resume that no worker can take
-// yet to the scheduler.
+// to the scheduler.
 func (a *API) resumeSubDAGRunAncestors(
 	ctx context.Context,
 	rootRef ir.DAGRunRef,
@@ -4838,45 +4905,15 @@ func (a *API) resumeSubDAGRunAncestors(
 	ctx, cancel := context.WithTimeout(a.withEventContext(context.WithoutCancel(ctx)), manualResumeTimeout)
 	defer cancel()
 
-	resumer := pathresume.Resumer{
-		Repository: a.dagRunRepository,
-		Processes:  a.procRepository,
-		Settle:     a.waitForManualStepMutationReady,
-	}
-	if actor := triggerActorFromContext(ctx); actor != "" {
-		resumer.TriggerActor = &actor
-	}
-	if a.workerHeartbeatStore != nil {
-		name := a.dagRunMgr.Namespace()
-		resumer.Workers = &queue.Workers{
-			Heartbeats: a.workerHeartbeatStore, StaleAfter: dispatch.DefaultStaleWorkerHeartbeatThreshold,
-			OtherNamespace: name != "" && name != namespace.DefaultName,
-		}
-	}
-	resumed, err := resumer.Resume(ctx, rootRef, subDAGRunID, stepName, leaf, func(ctx context.Context, plan *pathresume.Plan) error {
+	resumed, err := a.pathResumer(ctx).Resume(ctx, rootRef, subDAGRunID, stepName, leaf, func(ctx context.Context, plan *pathresume.Plan) error {
 		return a.resumeManagedAttempt(ctx, plan.RootDAG, plan.Status, rootRef.ID, plan, plan.Path, plan.Owner)
 	})
-	if errors.Is(err, queue.ErrNoWorker) {
-		if err := a.leaveToScheduler(ctx, err); err != nil {
-			return false, err
-		}
-		return true, nil
+	if err != nil {
+		// A resume that is left to the scheduler counts as accepted.
+		err = a.awaitWorker(ctx, err)
+		return err == nil, err
 	}
-	return resumed, err
-}
-
-// leaveToScheduler leaves the resume of the action behind ctx, which failed
-// with err for a missing worker, to the scheduler. The action stays stored and
-// every run waits until a worker is up. A scheduler that cannot be looked up
-// may run.
-func (a *API) leaveToScheduler(ctx context.Context, err error) error {
-	if running, known := a.schedulerRunning(ctx); known && !running {
-		return queue.ErrNoScheduler
-	}
-	if handOverErr := takenAction(ctx).Watch.HandOver(ctx); handOverErr != nil {
-		return errors.Join(handOverErr, err)
-	}
-	return nil
+	return resumed, nil
 }
 
 // retryAdmission is an accepted checkpoint that a launched retry claims, and

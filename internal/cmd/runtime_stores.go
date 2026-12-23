@@ -15,6 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/profile"
@@ -218,6 +219,17 @@ func (c *Context) hostKeyStore() (*store.HostKeyStore, error) {
 // workerNodeStore opens the worker nodes of this installation.
 func (c *Context) workerNodeStore() (*store.WorkerNodeStore, error) {
 	return c.serverStores.WorkerNodeStore()
+}
+
+// workerCertificateStore returns the records of worker certificates, or nil
+// when the backend cannot hold them.
+func (c *Context) workerCertificateStore() persis.WorkerCertificateStore {
+	certificates, err := c.serverStores.WorkerCertificateStore()
+	if err != nil {
+		logger.Warn(c, "Worker certificates are unavailable", tag.Error(err))
+		return nil
+	}
+	return certificates
 }
 
 // runtimeWorkerNodeStore returns the worker nodes for runs, or nil when the
