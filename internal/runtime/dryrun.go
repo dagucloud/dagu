@@ -138,12 +138,30 @@ func splitDryRunField(message string) (string, string) {
 // of a local command step, and whatever check the step's executor registers,
 // such as a workbook that does not exist. Every problem found is reported.
 // A sandboxed step is refused alone: its command does not run on this host.
+// A foreach step reports each sandboxed step of its body, which fails it.
 func checkDryRunStep(ctx context.Context, step ir.Step) error {
 	if step.Sandboxed() {
 		return fmt.Errorf("field 'sandbox': %w", executor.ErrNoSandbox)
 	}
 	caps := registry.ExecutorCapabilitiesFor(step.ExecutorConfig.Type)
-	return errors.Join(dryRunHook(ctx, step, caps), checkDryRunCommands(ctx, step, caps))
+	return errors.Join(dryRunHook(ctx, step, caps), checkDryRunCommands(ctx, step, caps), checkDryRunBody(step))
+}
+
+// checkDryRunBody refuses, by name, each sandboxed step of the foreach body of
+// step, at any depth.
+func checkDryRunBody(step ir.Step) error {
+	if step.Foreach == nil {
+		return nil
+	}
+	var errs []error
+	for _, body := range step.Foreach.Steps {
+		if body.Sandboxed() {
+			errs = append(errs, fmt.Errorf("field 'sandbox': step %q: %w", body.Name, executor.ErrNoSandbox))
+			continue
+		}
+		errs = append(errs, checkDryRunBody(body))
+	}
+	return errors.Join(errs...)
 }
 
 // dryRunHook runs the executor's own dry-run check, when it registers one,

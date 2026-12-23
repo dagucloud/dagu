@@ -154,7 +154,8 @@ func TestSandboxFailsClosed(t *testing.T) {
 	require.Empty(t, entries)
 }
 
-// dagu dry reports a sandboxed step as one that cannot run on this host.
+// dagu dry reports a sandboxed step as one that cannot run on this host. A
+// foreach step reports a sandboxed step of its body, which fails it.
 func TestSandboxDryRun(t *testing.T) {
 	t.Parallel()
 
@@ -164,8 +165,11 @@ func TestSandboxDryRun(t *testing.T) {
 		Checks []struct{ Step, Field, Message string }
 	}
 	require.NoError(t, json.Unmarshal([]byte(result.Stdout()), &report))
-	require.Contains(t, report.Checks, struct{ Step, Field, Message string }{"write", "sandbox", refusal})
-	require.Contains(t, report.Checks, struct{ Step, Field, Message string }{"onExit", "sandbox", refusal})
+	require.Equal(t, []struct{ Step, Field, Message string }{
+		{"write", "sandbox", refusal},
+		{"each", "sandbox", `step "body": ` + refusal},
+		{"onExit", "sandbox", refusal},
+	}, report.Checks)
 }
 
 // The switch hides the key.
