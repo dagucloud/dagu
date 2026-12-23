@@ -5,8 +5,8 @@ import React from 'react';
 import { useI18n } from '@/i18n/I18nProvider';
 import {
   type IdentityTarget,
-  SCOPE_TEXTS,
   SETTING_NAMES,
+  scopeLabel,
   settingText,
 } from './settings';
 
@@ -29,7 +29,7 @@ export function IdentitySettingsList({
             </dt>
             <dd className="min-w-0 break-all">
               {name === 'scope' && identity.scope
-                ? ts(SCOPE_TEXTS[identity.scope]?.label ?? identity.scope)
+                ? ts(scopeLabel(identity.scope))
                 : value}
             </dd>
           </React.Fragment>

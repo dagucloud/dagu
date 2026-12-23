@@ -54,7 +54,8 @@ export function useIdentitySetup(
       }
       return setup;
     },
-    { shouldRetryOnError: false }
+    // The page shows the error in place, so it raises no notice.
+    { shouldRetryOnError: false, onError: () => undefined }
   );
   return { setup: data, error, retry: () => void mutate() };
 }

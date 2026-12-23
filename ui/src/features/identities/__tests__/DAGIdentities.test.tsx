@@ -123,9 +123,9 @@ describe('DAGIdentities', () => {
     await user.click(vault.getByRole('button', { name: /load/ }));
     expect(await vault.findByText(SETUP.subject!)).toBeVisible();
     expect(vault.getByText(VAULT.address)).toBeVisible();
-    expect(vault.getByText(SETUP.trustBoundary)).toBeVisible();
+    expect(vault.getByText(/can mint a token with any sub/)).toBeVisible();
     // Vault holds the keys that it verifies with.
-    expect(vault.getByText(/apply them again after its keys/)).toBeVisible();
+    expect(vault.getByText(/apply a new one from this page/)).toBeVisible();
     // The workspace is the file's: a DAG inside another's file has no label.
     expect(mocks.requests).toEqual([
       {

@@ -11295,6 +11295,7 @@ export interface components {
             subject?: string;
             /** @description Why there is no document, such as no issuer, no key yet, or a sub that is too long for Google Cloud */
             error?: string;
+            errorCode?: components["schemas"]["IdentitySetupErrorCode"];
             /** @description A Terraform configuration */
             terraform?: string;
             /** @description A shell script that calls the provider's own CLI */
@@ -11302,8 +11303,21 @@ export interface components {
             cloudFormation?: components["schemas"]["IdentityCloudFormation"];
             /** @description What a trust on a subject is worth while steps run on the server's host */
             trustBoundary: string;
-            /** @description What to know of this subject before a provider trusts it, such as that a run of an inline spec can get the same one */
-            notes: string[];
+            /** @description What to know of this subject before a provider trusts it */
+            notes: components["schemas"]["IdentitySetupNote"][];
+        };
+        /**
+         * @description Which error it is, for the errors that have a code. no_key: the server has no signing key yet, and the caller may not create it
+         * @enum {string}
+         */
+        IdentitySetupErrorCode: IdentitySetupErrorCode;
+        IdentitySetupNote: {
+            /**
+             * @description inline_subject: the sub holds only the name of the DAG, so a run of an inline spec of that name in the namespace gets the same one
+             * @enum {string}
+             */
+            code: IdentitySetupNoteCode;
+            message: string;
         };
         /** @description aws only: the setup as a CloudFormation stack */
         IdentityCloudFormation: {
@@ -29850,7 +29864,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description No such connection or DAG. While workload identity is off, the body is that of a path that does not exist */
+            /** @description No such connection, DAG, or workspace. While workload identity is off, the body is that of a path that does not exist */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -36503,6 +36517,12 @@ export enum IdentityKeyState {
     next = "next",
     current = "current",
     retired = "retired"
+}
+export enum IdentitySetupErrorCode {
+    no_key = "no_key"
+}
+export enum IdentitySetupNoteCode {
+    inline_subject = "inline_subject"
 }
 export enum APIKeyAllowedSurfaces {
     rest_api = "rest_api",

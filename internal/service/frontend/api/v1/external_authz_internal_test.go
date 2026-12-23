@@ -673,23 +673,35 @@ func TestExternalIdentityKey(t *testing.T) {
 		ID: "0f9ad1c1-5c8e-4e0b-9d3c-7a1c2b3d4e5f", IssuerSetting: identity.IssuerServer, PublicURL: "https://dagu.example.com",
 		Licensed: func(context.Context) (bool, error) { return false, nil },
 	}))
+	request := generatedapi.GetIdentitySetupRequestObject{Body: &generatedapi.IdentitySetupRequest{
+		Provider: new(generatedapi.ConnectionProviderNameVault),
+		Identity: &generatedapi.ConnectionIdentity{
+			Address: new("https://vault.example.com"), Role: new("etl"), Audience: new("vault"),
+			Scope: new(generatedapi.ConnectionIdentityScopeNamespace),
+		},
+	}}
 	setup := func(sub string) generatedapi.GetIdentitySetup200JSONResponse {
-		resp, err := env.api.GetIdentitySetup(asSubject(sub), generatedapi.GetIdentitySetupRequestObject{Body: &generatedapi.IdentitySetupRequest{
-			Provider: new(generatedapi.ConnectionProviderNameVault),
-			Identity: &generatedapi.ConnectionIdentity{
-				Address: new("https://vault.example.com"), Role: new("etl"), Audience: new("vault"),
-				Scope: new(generatedapi.ConnectionIdentityScopeNamespace),
-			},
-		}})
+		resp, err := env.api.GetIdentitySetup(asSubject(sub), request)
 		require.NoError(t, err)
 		return resp.(generatedapi.GetIdentitySetup200JSONResponse)
 	}
 
+	// Without a decision nobody was refused, so the request fails.
+	setDown := func(down bool) {
+		env.pdp.mu.Lock()
+		defer env.pdp.mu.Unlock()
+		env.pdp.down = down
+	}
+	setDown(true)
+	_, err := env.api.GetIdentitySetup(asSubject("alice"), request)
+	require.Equal(t, errExternalUnavailable, err)
+	setDown(false)
+
 	refused := setup("bob")
-	require.NotNil(t, refused.Error)
+	require.Equal(t, new(generatedapi.IdentitySetupErrorCodeNoKey), refused.ErrorCode)
 	require.NotNil(t, refused.Subject)
 	require.Nil(t, refused.Cli)
-	_, err := keys.Keys(t.Context())
+	_, err = keys.Keys(t.Context())
 	require.ErrorIs(t, err, identity.ErrNoKeySet)
 
 	require.NotNil(t, setup("alice").Cli)

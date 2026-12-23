@@ -848,6 +848,11 @@ admin to look first.
   pins the issuer besides the mount.
 - A document that uploads keys holds those the server published when Dagu
   wrote it. After a key rotation, the admin applies a new one.
+- The Terraform form for an [existing provider](#existing-providers) of Google
+  Cloud, or an existing mount of Vault, uploads no keys, and says so. After a
+  key rotation, the admin updates the keys with the script, or with the
+  document that made the provider or the mount. Until then, the cloud accepts
+  tokens of the old keys, also of a leaked one.
 
 #### CloudFormation
 
@@ -887,7 +892,7 @@ above in the workspace or the namespace, as reading a connection does.
 | --- | --- |
 | `connection` | The name of an identity connection |
 | `provider`, `identity` | Instead of `connection`: a provider and its settings, as `POST /connections` takes them |
-| `dag` | The file name of the DAG that the provider must trust. Required for the scope `dag` |
+| `dag` | The file name of the DAG that the provider must trust, without a directory. Required for the scope `dag` |
 | `providerExists` | Whether the cloud already trusts this server: its OIDC provider, or the mount of Vault, [exists](#existing-providers) |
 | `poolExists` | Whether the pool of Google Cloud exists |
 | `managedIdentity` | The `resourceGroup` and `name` of the managed identity of Azure that the client ID belongs to. Absent, it belongs to an application |
@@ -895,8 +900,11 @@ above in the workspace or the namespace, as reading a connection does.
 - With `dag`, the `sub` and the connection are those of that DAG's runs.
   Without it, they are of the namespace that the request addresses, or, while
   namespaces are off, of the query parameter `workspace`.
-- A `workspace` other than the DAG's answers 400, and a DAG or a connection
-  that does not exist, or that the caller may not see, answers 404.
+- A `workspace` other than the DAG's, or any while namespaces are on, answers
+  400. A DAG or a connection that does not exist, or that the caller may not
+  see, answers 404.
+- On a file system that ignores case, the `sub` has the name of the DAG's
+  file, however `dag` spells it.
 
 | Response field | Value |
 | --- | --- |
@@ -904,21 +912,23 @@ above in the workspace or the namespace, as reading a connection does.
 | `issuer`, `issuerSource`, `issuerPinned` | As in the [Identity API](#identity-api) |
 | `subject` | The `sub` |
 | `terraform`, `cli`, `cloudFormation` | The forms. `cloudFormation` also has the `account` of the role |
-| `error` | Why there is no form |
+| `error`, `errorCode` | Why there is no form. The code is `no_key` when there is no key yet and the caller may not create it, and absent for the other reasons |
 | `trustBoundary` | The trust boundary, as a sentence |
-| `notes` | What to know of this `sub` before a provider trusts it |
+| `notes` | What to know of this `sub` before a provider trusts it, each with a `code` and a `message` |
 
 - Without an issuer, for a refused [value](#values), or for a DAG that gets no
   token, the answer is 200 with `error` and the claims that are known.
 - `oidc` has no form and no `error`. Its relying party must require the
   `issuer`, the `subject`, and the audience.
 - A setup for Google Cloud or Vault holds the server's keys. While there are
-  none, only a caller who may create connections in the workspace or the
-  namespace creates the first one. For anyone else, the answer is 200 with the
-  claims, and `error` says that there is no key and who can create it.
+  none, a caller who may create connections in the workspace or the namespace
+  creates the first one, after the checks of a new connection there: a
+  workspace that does not exist answers 404. For anyone else, the answer is
+  200 with the claims, and `error` says that there is no key and who can
+  create it.
 - No setup pins the issuer.
-- For a `sub` with the source `inline`, `notes` says that a run of an inline
-  spec of the same name in the namespace gets the same `sub`.
+- For a `sub` with the source `inline`, the note `inline_subject` says that a
+  run of an inline spec of the same name in the namespace gets the same `sub`.
 - The details of a DAG list, in `identities`, each identity that the DAG, a
   step, a handler, or a secret names, with the names of the steps that get it
   and of the secrets read with it. A secret that gets a connection of the DAG

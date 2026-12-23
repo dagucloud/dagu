@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { ExternalLink, Loader2 } from 'lucide-react';
-import React, { useId, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import {
   ConnectionIdentityScope,
   ConnectionProviderName,
@@ -17,11 +17,18 @@ import { Label } from '@/components/ui/label';
 import { TabStrip, tabStripTabId } from '@/components/ui/tab-strip';
 import { useNamespaces } from '@/contexts/NamespaceContext';
 import { useQuery } from '@/hooks/api';
+import { whenEnabled } from '@/hooks/queryUtils';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useI18n } from '@/i18n/I18nProvider';
 import { workspaceTargetQueryForWorkspace } from '@/lib/workspace';
 import { CopyableValue, GLOBAL_WORKSPACE } from '@/pages/connections/shared';
-import { ISSUER_SOURCE_TEXTS } from './settings';
+import {
+  ISSUER_SOURCE_TEXTS,
+  SETUP_ERROR_TEXTS,
+  SETUP_NOTE_TEXTS,
+  TRUST_BOUNDARY_TEXT,
+  scopeHint,
+} from './settings';
 import {
   type IdentitySetupRequest,
   type IdentitySetupResponse,
@@ -119,16 +126,20 @@ export function IdentitySetup({
   // Kept here, so the next answer shows in the form that was picked.
   const [form, setForm] = useState<Form>('terraform');
   const picksDAG = !dag && scope === ConnectionIdentityScope.dag;
-  const file = dag ?? (picksDAG ? pickedDAG.trim() : '');
+  const file = dag ?? (picksDAG ? pickedDAG : '');
 
+  const managed = existing.managedIdentity && {
+    resourceGroup: existing.managedIdentity.resourceGroup.trim(),
+    name: existing.managedIdentity.name.trim(),
+  };
   // Half a managed identity names none, so it waits for the other half.
-  const managed = existing.managedIdentity;
   const ready =
     (!picksDAG || file !== '') &&
     (!managed || (managed.name !== '' && managed.resourceGroup !== ''));
   const body = JSON.stringify({
     ...identity,
     ...existing,
+    ...(managed ? { managedIdentity: managed } : {}),
     ...(file ? { dag: file } : {}),
   });
   const settled = useDebouncedValue(body, TYPING_MS);
@@ -152,8 +163,8 @@ export function IdentitySetup({
     <div className="space-y-3 text-sm">
       {picksDAG && (
         <DAGPicker
-          value={pickedDAG}
-          onValue={setPickedDAG}
+          hint={scopeHint(provider, ConnectionIdentityScope.dag)}
+          onPick={setPickedDAG}
           workspace={workspace}
           remoteNode={remoteNode}
         />
@@ -165,10 +176,16 @@ export function IdentitySetup({
           onExisting={setExisting}
         />
       )}
+      <Notice>{ts(TRUST_BOUNDARY_TEXT)}</Notice>
       {error ? (
         <InlineLoadError error={error} onRetry={retry} />
       ) : setup ? (
-        <SetupResult setup={setup} form={form} onForm={setForm} />
+        <SetupResult
+          setup={setup}
+          providerExists={existing.providerExists === true}
+          form={form}
+          onForm={setForm}
+        />
       ) : (
         ready && (
           <p
@@ -184,28 +201,38 @@ export function IdentitySetup({
   );
 }
 
-/** Asks which DAG a provider must trust, by the name of its file. */
+/**
+ * Asks which DAG a provider must trust, by the name of its file. It picks a
+ * name that the lists hold, or that Enter confirms, and an empty one while
+ * neither is so, so half a name is never picked.
+ */
 function DAGPicker({
-  value,
-  onValue,
+  hint,
+  onPick,
   workspace,
   remoteNode,
 }: {
-  value: string;
-  onValue: (value: string) => void;
+  /** What the pick decides, as a key of the static messages. */
+  hint: string;
+  onPick: (dag: string) => void;
   workspace: string;
   remoteNode: string;
 }): React.ReactElement {
   const { ts } = useI18n();
   const { enabled: namespacesEnabled } = useNamespaces();
   const id = useId();
-  const name = useDebouncedValue(value.trim(), TYPING_MS);
-  const { data } = useQuery('/dags', {
+  const [text, setText] = useState('');
+  const typed = text.trim();
+  const name = useDebouncedValue(typed, TYPING_MS);
+  const query = {
+    remoteNode,
+    perPage: DAG_SUGGESTIONS,
+    ...(name ? { name } : {}),
+  };
+  const { data: own } = useQuery('/dags', {
     params: {
       query: {
-        remoteNode,
-        perPage: DAG_SUGGESTIONS,
-        ...(name ? { name } : {}),
+        ...query,
         ...(namespacesEnabled
           ? {}
           : workspaceTargetQueryForWorkspace(
@@ -214,20 +241,41 @@ function DAGPicker({
       },
     },
   });
+  // The DAGs of a namespace also run those of the library, which a server
+  // without one answers with an error.
+  const { data: library } = useQuery(
+    '/dags',
+    whenEnabled(namespacesEnabled, {
+      params: { query: { ...query, library: 'true' } },
+    }),
+    { shouldRetryOnError: false, onError: () => undefined }
+  );
+  const names = [...(own?.dags ?? []), ...(library?.dags ?? [])].map(
+    (item) => item.fileName
+  );
+  const listed = names.includes(typed);
+
+  useEffect(() => {
+    if (listed) onPick(typed);
+  }, [listed, typed, onPick]);
+
   return (
     <div className="space-y-1">
       <Label htmlFor={id}>{ts('DAG to trust')}</Label>
       <AutocompleteInput
         id={id}
-        value={value}
-        onValueChange={onValue}
-        suggestions={(data?.dags ?? []).map((item) => item.fileName)}
+        value={text}
+        onValueChange={(value) => {
+          setText(value);
+          if (value.trim() !== typed) onPick('');
+        }}
+        onEnterPress={() => onPick(typed)}
+        suggestions={names}
         className="h-8"
       />
       <p className="text-xs text-muted-foreground">
-        {ts(
-          'The identity trusts one DAG at a time, by the path of its file. Pick the file of the DAG.'
-        )}
+        {ts('Pick a DAG from the list, or type its file name and press Enter.')}{' '}
+        {ts(hint)}
       </p>
     </div>
   );
@@ -336,12 +384,20 @@ function Question({
   );
 }
 
+/** What an admin must know before trusting an identity. */
+function Notice({ children }: { children: string }): React.ReactElement {
+  return <p className="rounded-md bg-warning/10 p-2 text-xs">{children}</p>;
+}
+
 function SetupResult({
   setup,
+  providerExists,
   form,
   onForm,
 }: {
   setup: IdentitySetupResponse;
+  /** Whether the setup is for a provider that already trusts the server. */
+  providerExists: boolean;
   form: Form;
   onForm: (form: Form) => void;
 }): React.ReactElement {
@@ -354,7 +410,9 @@ function SetupResult({
           role="alert"
           className="whitespace-normal break-words rounded-md bg-destructive/10 p-2 text-destructive"
         >
-          {ts(setup.error)}
+          {setup.errorCode && SETUP_ERROR_TEXTS[setup.errorCode]
+            ? ts(SETUP_ERROR_TEXTS[setup.errorCode])
+            : setup.error}
         </p>
       )}
       <div className="space-y-2">
@@ -377,19 +435,26 @@ function SetupResult({
         </p>
       )}
       {setup.issuer && !setup.issuerPinned && (
-        <p className="rounded-md bg-warning/10 p-2 text-xs">
+        <Notice>
           {ts(
             'The issuer is not pinned yet. Until the first token, a license or public_url can still change it, and a setup made now would then trust the wrong issuer.'
           )}
-        </p>
+        </Notice>
       )}
-      {[...setup.notes, setup.trustBoundary].map((note) => (
-        <p key={note} className="rounded-md bg-warning/10 p-2 text-xs">
-          {ts(note)}
-        </p>
+      {setup.notes.map((note) => (
+        <Notice key={note.code}>
+          {SETUP_NOTE_TEXTS[note.code]
+            ? ts(SETUP_NOTE_TEXTS[note.code])
+            : note.message}
+        </Notice>
       ))}
       {hasDocuments ? (
-        <SetupDocuments setup={setup} form={form} onForm={onForm} />
+        <SetupDocuments
+          setup={setup}
+          providerExists={providerExists}
+          form={form}
+          onForm={onForm}
+        />
       ) : (
         !setup.error && (
           <p>
@@ -406,10 +471,12 @@ function SetupResult({
 /** The documents of a setup, of which an admin applies one. */
 function SetupDocuments({
   setup,
+  providerExists,
   form,
   onForm,
 }: {
   setup: IdentitySetupResponse;
+  providerExists: boolean;
   form: Form;
   onForm: (form: Form) => void;
 }): React.ReactElement {
@@ -425,16 +492,9 @@ function SetupDocuments({
     <div className="space-y-2">
       <p className="text-xs text-muted-foreground">
         {ts(
-          'Apply one of these with your own credentials. Dagu applies none, and they grant no permission beyond the trust.'
-        )}
-        {HOLDS_KEYS.has(setup.provider) && (
-          <>
-            {' '}
-            {ts(
-              'They hold this server’s public keys, so apply them again after its keys change.'
-            )}
-          </>
-        )}
+          'Apply one of these with your own credentials. Dagu applies none of them.'
+        )}{' '}
+        {ts(grantText(setup))}
       </p>
       <TabStrip
         label={ts('Forms of the setup')}
@@ -464,9 +524,28 @@ function SetupDocuments({
             label="Copy the setup"
           />
         )}
+        {HOLDS_KEYS.has(setup.provider) && (
+          <p className="text-xs text-muted-foreground">
+            {ts(
+              providerExists && form === 'terraform'
+                ? 'This form holds no keys, since the provider or the auth mount exists. After this server’s keys change, update them there with a new CLI form, or with a new one of the document that made it. Until then, the old keys stay trusted, also a leaked one.'
+                : 'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.'
+            )}
+          </p>
+        )}
       </div>
     </div>
   );
+}
+
+/** What the documents of setup grant, as a key of the static messages. */
+function grantText({ provider, identity }: IdentitySetupResponse): string {
+  if (provider !== ConnectionProviderName.gcp || identity.serviceAccount) {
+    return 'They grant no permission beyond the trust.';
+  }
+  return identity.project
+    ? 'They also give the trusted DAGs a role on the project. You name the role: in DAGU_ROLE for the CLI, or in the variable that ends in _role for Terraform.'
+    : 'They also give the trusted DAGs a role on a project. You name both: in DAGU_PROJECT and DAGU_ROLE for the CLI, or in the variables that end in _project and _role for Terraform.';
 }
 
 function CloudFormationSetup({
@@ -510,8 +589,10 @@ function CloudFormationSetup({
           { file: stack.templateFile, account: stack.account }
         )}
       </p>
-      <CommandBlock text={stack.cli} label="Copy the script" />
+      <h3 className="text-xs font-medium">{ts('Template')}</h3>
       <CommandBlock text={stack.template} label="Copy the template" />
+      <h3 className="text-xs font-medium">{ts('Script')}</h3>
+      <CommandBlock text={stack.cli} label="Copy the script" />
     </>
   );
 }

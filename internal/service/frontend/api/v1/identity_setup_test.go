@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
@@ -193,8 +195,10 @@ func TestIdentitySetupOfConnection(t *testing.T) {
 	aws := api.IdentitySetupRequest{Provider: new(api.ConnectionProviderNameAws), Identity: &api.ConnectionIdentity{RoleArn: new(identityRoleARN)}}
 	assert.Contains(t, viewer.do(t, aws, http.StatusBadRequest).Body, "dag is required")
 	// The access to a DAG is checked by its name, which a path would get around.
-	aws.Dag = new("./of-ops")
-	viewer.do(t, aws, http.StatusBadRequest)
+	for _, dag := range []string{"./of-ops", ""} {
+		aws.Dag = &dag
+		viewer.do(t, aws, http.StatusBadRequest)
+	}
 	aws.Dag = nil
 	aws.Connection = new("warehouse")
 	assert.Contains(t, viewer.do(t, aws, http.StatusBadRequest).Body, "either connection")
@@ -235,6 +239,7 @@ func TestIdentitySetupCreatesKey(t *testing.T) {
 			WithBearerToken(admin.token).ExpectStatus(http.StatusCreated).Send(t)
 	}
 	writeDAG(t, server.Config.Paths.DAGsDir, "of-ops.yaml", "labels: [workspace=ops]\nsteps:\n  - run: \"true\"\n")
+	writeDAG(t, server.Config.Paths.DAGsDir, "of-none.yaml", "steps:\n  - run: \"true\"\n")
 	request := newCreateAPIKeyRequest("lab-manager", api.UserRoleViewer)
 	request.WorkspaceAccess = &api.WorkspaceAccess{Grants: []api.WorkspaceGrant{
 		{Workspace: "ops", Role: api.UserRoleDeveloper}, {Workspace: "lab", Role: api.UserRoleManager},
@@ -249,19 +254,36 @@ func TestIdentitySetupCreatesKey(t *testing.T) {
 	}
 	googleOfDAG := google
 	googleOfDAG.Dag = new("of-ops")
-	for _, setup := range []api.IdentitySetup{inOps.setup(t, google), labManager.setup(t, googleOfDAG)} {
+	// The key has no role at all for the connections of no workspace.
+	googleOfPlainDAG := google
+	googleOfPlainDAG.Dag = new("of-none")
+	for _, tc := range []struct {
+		namespace string
+		setup     api.IdentitySetup
+	}{
+		{"ops", inOps.setup(t, google)},
+		{"ops", labManager.setup(t, googleOfDAG)},
+		{"default", labManager.setup(t, googleOfPlainDAG)},
+	} {
+		setup := tc.setup
 		require.NotNil(t, setup.Error)
+		assert.Equal(t, new(api.IdentitySetupErrorCodeNoKey), setup.ErrorCode)
 		assert.Contains(t, *setup.Error, "no signing key yet")
 		assert.Contains(t, *setup.Error, "may create connections here")
 		assert.Equal(t, new(setupIssuer), setup.Issuer)
-		assert.Contains(t, *setup.Subject, ":namespace:ops")
+		assert.Contains(t, *setup.Subject, ":namespace:"+tc.namespace)
 		assert.Nil(t, setup.Terraform)
 		assert.Nil(t, setup.Cli)
 	}
+	// A workspace must exist, as for a new connection.
+	missing := admin
+	missing.query = "?workspace=missing"
+	assert.Contains(t, missing.do(t, google, http.StatusNotFound).Body, "Workspace")
 	assert.Empty(t, admin.status(t).Keys)
 
 	created := inLab.setup(t, google)
 	assert.Nil(t, created.Error)
+	assert.Nil(t, created.ErrorCode)
 	// The issuer is pinned by the first token alone.
 	status := admin.status(t)
 	require.Len(t, status.Keys, 1)
@@ -293,12 +315,32 @@ func TestIdentitySetupOfLinkedDAG(t *testing.T) {
 	linked := admin.setup(t, aws)
 	assert.Contains(t, *linked.Subject, ":inline:linked")
 	require.Len(t, linked.Notes, 1)
-	assert.Contains(t, linked.Notes[0], "gets the same sub")
+	assert.Equal(t, api.IdentitySetupNoteCodeInlineSubject, linked.Notes[0].Code)
+	assert.Contains(t, linked.Notes[0].Message, "gets the same sub")
 
 	aws.Identity.Scope = new(api.ConnectionIdentityScopeNamespace)
 	assert.Empty(t, admin.setup(t, aws).Notes, "the sub of the namespace names no DAG")
 	aws.Dag, aws.Identity.Scope = new("own"), nil
 	assert.Empty(t, admin.setup(t, aws).Notes)
+}
+
+// A file system that ignores case finds a DAG by any spelling, and only that of
+// its file is in the sub of its scheduled runs.
+func TestIdentitySetupNamesListedFile(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t, withIdentity)
+	dagsDir := server.Config.Paths.DAGsDir
+	writeDAG(t, dagsDir, "nightly.yaml", "steps:\n  - run: \"true\"\n")
+	if !fileutil.IsCaseInsensitiveFS(filepath.Join(dagsDir, "nightly.yaml")) {
+		t.Skip("the file system tells names apart by case")
+	}
+	admin := setupClient{server: server, token: getAdminToken(t, server)}
+	for _, dag := range []string{"nightly", "Nightly"} {
+		setup := admin.setup(t, api.IdentitySetupRequest{
+			Dag: &dag, Provider: new(api.ConnectionProviderNameAws), Identity: &api.ConnectionIdentity{RoleArn: new(identityRoleARN)},
+		})
+		assert.True(t, strings.HasSuffix(*setup.Subject, ":dag:nightly"), *setup.Subject)
+	}
 }
 
 // Without an issuer the claims that are known still show, and nothing is
@@ -340,6 +382,15 @@ func TestIdentitySetupInNamespace(t *testing.T) {
 	assert.Equal(t, &namespace, created.SubjectPrefix)
 	setup := weather.setup(t, api.IdentitySetupRequest{Connection: new("loader"), Dag: new("readings")})
 	assert.Equal(t, new(namespace+":dag:etl/readings"), setup.Subject)
+
+	// A namespace has no workspaces, also where the request names no connection.
+	inWorkspace := weather
+	inWorkspace.query += "&workspace=lab"
+	vault := api.IdentitySetupRequest{
+		Dag: new("readings"), Provider: new(api.ConnectionProviderNameVault),
+		Identity: &api.ConnectionIdentity{Address: new(setupVault), Role: new("etl"), Audience: new("vault")},
+	}
+	assert.Contains(t, inWorkspace.do(t, vault, http.StatusBadRequest).Body, "takes no workspace")
 
 	other := weather
 	other.query = "?namespace=default"
