@@ -80,18 +80,25 @@ const localAgentSessionShutdownTimeout = 10 * time.Second
 // webPortInUseHint explains a web UI listen failure caused by a taken port.
 const webPortInUseHint = "another Dagu may be running; stop it, or choose a free port with --port or DAGU_PORT"
 
+// newServer returns the server of every command that serves the web UI and the
+// API. It also starts what keeps Dagu Cloud's copy of the server's identity
+// keys current, until ctx is done or stopUpload returns.
 func newServer(
 	ctx *Context,
 	rs *resource.Service,
 	stores frontend.Stores,
 	namespaces *persisfile.NamespaceStoreCache,
 	opts ...frontend.ServerOption,
-) (*frontend.Server, error) {
+) (server *frontend.Server, stopUpload func(), err error) {
 	coordinatorClient, err := ctx.NewCoordinatorClient()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return frontend.NewServer(frontend.ServerConfig{
+	uploader, err := newIdentityUploader(ctx, stores.Audit)
+	if err != nil {
+		return nil, nil, err
+	}
+	server, err = frontend.NewServer(frontend.ServerConfig{
 		Context:              ctx.Context,
 		Config:               ctx.Config,
 		DAGRepository:        ctx.Persistence.DAGRepository,
@@ -114,7 +121,11 @@ func newServer(
 		ResourceService:      rs,
 		Stores:               stores,
 		NamespaceStores:      namespaces,
-	}, opts...)
+	}, append(opts, frontend.WithAPIOption(apiv1.WithCloudIdentity(uploader)))...)
+	if err != nil {
+		return nil, nil, err
+	}
+	return server, startIdentityUploader(ctx, uploader), nil
 }
 
 // servedNamespaces returns the server options that let webhook requests
@@ -297,10 +308,11 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 
 	// Initialize server (includes auth setup). Use serviceCtx so auth providers can
 	// respond to termination signals during potentially slow network operations.
-	server, err = newServer(serviceCtx, resourceService, stores, namespaces, serverOpts...)
+	server, stopUpload, err := newServer(serviceCtx, resourceService, stores, namespaces, serverOpts...)
 	if err != nil {
 		return fmt.Errorf("failed to initialize server: %w", err)
 	}
+	defer stopUpload()
 
 	// Start resource monitoring now that server initialization is complete.
 	if err := resourceService.Start(serviceCtx); err != nil {

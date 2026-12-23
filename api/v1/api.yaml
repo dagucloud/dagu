@@ -6011,12 +6011,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              properties:
-                status:
-                  $ref: "#/components/schemas/NodeStatus"
-              required:
-                - status
+              $ref: "#/components/schemas/UpdateStepStatusRequest"
       responses:
         "200":
           description: "A successful response"
@@ -7279,12 +7274,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              properties:
-                status:
-                  $ref: "#/components/schemas/NodeStatus"
-              required:
-                - status
+              $ref: "#/components/schemas/UpdateStepStatusRequest"
       responses:
         "200":
           description: "A successful response"
@@ -12955,7 +12945,7 @@ paths:
   /identity/rotate:
     post:
       summary: "Rotate the server's identity keys"
-      description: "Without activate, adds a next key, which is published at once and does not sign yet. With activate, the next key signs from now on, once it was published for one hour, and the key it replaces stays published for 20 minutes. With activate and now, for a key that leaked, one new key replaces every key at once, and tokens already signed stop verifying. Admin only, and audited. Not found while workload identity is off."
+      description: "Without activate, adds a next key, which is published at once and does not sign yet. With activate, the next key signs from now on, once it was published for one hour, at Dagu Cloud when that is the issuer, and the key it replaces stays published for 20 minutes. With activate and now, for a key that leaked, one new key replaces every key at once, and tokens already signed stop verifying. Admin only, and audited. Not found while workload identity is off."
       operationId: "rotateIdentityKeys"
       tags:
         - "system"
@@ -12998,7 +12988,7 @@ paths:
         "404":
           description: "Workload identity is off. The body is that of a path that does not exist"
         "409":
-          description: "The keys do not allow the change: there is no key yet, a next key exists already, or it is missing or was published for less than one hour"
+          description: "The keys do not allow the change: there is no key yet, a next key exists already, or it is missing, was published for less than one hour, or has not reached Dagu Cloud, the issuer"
           content:
             application/json:
               schema:
@@ -22202,6 +22192,26 @@ components:
         8: "Rejected"
         9: "Retrying"
 
+    UpdateStepStatusRequest:
+      type: object
+      properties:
+        status:
+          $ref: "#/components/schemas/NodeStatus"
+        outputs:
+          type: object
+          description: |
+            Outputs to record as published by the step when it is marked
+            successful (status 4), by name: its output variable, a declared
+            output, or, when the step declares none, any name read as
+            ${steps.<id>.outputs.<name>}. Each replaces the stored output of
+            the same name; other outputs are kept. A retry passes them to the
+            steps that read them. They are stored as given, so they must not
+            contain secrets.
+          additionalProperties:
+            type: string
+      required:
+        - status
+
     NodeStatusLabel:
       type: string
       description: "Human-readable status description for the node"
@@ -26905,6 +26915,8 @@ components:
           description: "The published keys, oldest first. Empty before the first token"
           items:
             $ref: "#/components/schemas/IdentityKey"
+        cloudUpload:
+          $ref: "#/components/schemas/IdentityCloudUpload"
         error:
           type: string
           description: "Why the server signs no token now, such as no issuer, an identity.issuer that differs from the pinned one, or keys that cannot be read"
@@ -26916,6 +26928,18 @@ components:
         - issuerPinned
         - keys
         - trustBoundary
+
+    IdentityCloudUpload:
+      type: object
+      description: "How the published keys stand at Dagu Cloud. Absent unless the server is pinned to its issuer there. With neither property, the upload is under way"
+      properties:
+        acknowledgedAt:
+          type: string
+          format: date-time
+          description: "When Dagu Cloud accepted the keys that the server publishes now. Absent until it has, and verifiers may refuse the server's tokens until then"
+        error:
+          type: string
+          description: "Why the last upload failed, or why the keys cannot be read. Absent once Dagu Cloud accepted the keys"
 
     IdentityIssuerSource:
       type: string
@@ -26938,7 +26962,7 @@ components:
         activatableAt:
           type: string
           format: date-time
-          description: "From when a next key can be activated. Absent for other keys"
+          description: "From when a next key can be activated. Absent for other keys, and while Dagu Cloud, the issuer, does not have the key"
         retiredAt:
           type: string
           format: date-time
@@ -27819,6 +27843,11 @@ components:
           items:
             type: string
           description: "New DAGs that a pull suspended, since it found them renamed from a suspended DAG"
+        leftWebhooks:
+          type: array
+          items:
+            $ref: "#/components/schemas/SyncLeftWebhook"
+          description: "Webhooks that a pull left under the old names of DAGs that it found renamed. The new DAGs need new ones"
         errors:
           type: array
           items:
@@ -27829,6 +27858,20 @@ components:
       required:
         - success
         - timestamp
+
+    SyncLeftWebhook:
+      type: object
+      description: "A webhook that still points to the old name of a renamed DAG. A pull takes a DAG for renamed when a new one has the content of one that left the repository, which only suggests a rename"
+      properties:
+        from:
+          type: string
+          description: "Sync item ID of the DAG that left the repository, which the webhook points to"
+        to:
+          type: string
+          description: "Sync item ID of the new DAG"
+      required:
+        - from
+        - to
 
     SyncPublishRequest:
       type: object

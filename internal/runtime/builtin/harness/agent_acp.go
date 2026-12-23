@@ -9,7 +9,6 @@ import (
 	"maps"
 
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
-	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
@@ -50,7 +49,7 @@ func (a *agentHarness) runACPAgent(ctx context.Context, cfg providerConfig, text
 		}
 		return ended
 	}
-	masker := masking.NewValueMasker(runSecrets(ctx))
+	masker := newStepMasker(ctx, runSecrets(ctx))
 	if typed := a.typedReply(cfg, text.args); typed != nil {
 		// The correction starts a new session, which reaches no MCP server.
 		correction := withACPArgs(cfg, text.args)

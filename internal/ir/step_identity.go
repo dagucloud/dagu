@@ -46,6 +46,22 @@ func (d *DAG) IdentitiesOf(step Step) []Identity {
 	return step.Identities
 }
 
+// IdentitySteps returns the steps for which IdentitiesOf is not empty: those
+// that name an identity, and those that inherit the ones of the DAG. It covers
+// the steps of the DAG, its handlers, and the bodies of its foreach steps, but
+// no child DAG. A step with identity: false is not among them, nor is one
+// without the key that does not inherit, such as a harness.run or agent.run
+// step.
+func (d *DAG) IdentitySteps() []Step {
+	var steps []Step
+	d.walkSteps(func(step *Step) {
+		if len(d.IdentitiesOf(*step)) > 0 {
+			steps = append(steps, *step)
+		}
+	})
+	return steps
+}
+
 // SecretIdentities returns the identities that the DAG's secrets can be read
 // with: those of the DAG, and the connections that the secrets name, each
 // once.

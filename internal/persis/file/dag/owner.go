@@ -277,6 +277,12 @@ func resolveExisting(path string) (string, error) {
 	}
 }
 
+// sameEntry reports whether the paths a and b are one entry of a directory,
+// which may not exist.
+func sameEntry(a, b string) bool {
+	return filepath.Base(a) == filepath.Base(b) && sameFile(filepath.Dir(a), filepath.Dir(b))
+}
+
 func sameFile(a, b string) bool {
 	ai, err := os.Stat(a)
 	if err != nil {

@@ -338,10 +338,11 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 	runNamespaceStores(serviceCtx, namespaces)
 
 	// Use serviceCtx so auth initialization can respond to termination signals
-	server, err = newServer(serviceCtx, resourceService, stores, namespaces, serverOpts...)
+	server, stopUpload, err := newServer(serviceCtx, resourceService, stores, namespaces, serverOpts...)
 	if err != nil {
 		return fmt.Errorf("failed to initialize server: %w", err)
 	}
+	defer stopUpload()
 
 	// Initialize coordinator if enabled
 	var coord *coordinator.Service

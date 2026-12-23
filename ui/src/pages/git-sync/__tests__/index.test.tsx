@@ -203,6 +203,26 @@ describe('GitSyncPage', () => {
     );
   });
 
+  it('names the webhooks that a pull left under the old names', async () => {
+    mocks.post.mockResolvedValue({
+      data: {
+        synced: ['nightly'],
+        deleted: ['etl'],
+        leftWebhooks: [{ from: 'etl', to: 'nightly' }],
+      },
+    });
+    renderPage();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Pull' }));
+
+    await waitFor(() =>
+      expect(mocks.showToast).toHaveBeenCalledWith(
+        'Webhooks still point to the old names of renamed DAGs: etl → nightly. Create new ones and give senders their URLs.',
+        expect.objectContaining({ variant: 'info' })
+      )
+    );
+  });
+
   it('lists calendars under their own filter', () => {
     renderPage('?type=calendar');
 

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package cloudconn asks Dagu Cloud for the accounts it holds for this
-// server's workspace, and for their tokens (RFC 034, RFC 037).
+// server's workspace, and for their tokens (RFC 034, RFC 037), and gives it the
+// public keys of this server's identity tokens (RFC 043).
 package cloudconn
 
 import (
@@ -19,12 +20,14 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/license"
 )
 
 const (
 	listPath  = "/api/v1/servers/connections/list"
 	tokenPath = "/api/v1/servers/connections/token" //nolint:gosec // a URL path, not a credential
+	keysPath  = "/api/v1/servers/identity/keys"
 	// githubPagePath is Dagu Console's page that links GitHub accounts, and
 	// githubInstallPath the address that starts linking one.
 	githubPagePath    = "/settings/github"
@@ -52,6 +55,9 @@ const (
 	CodeScopeNotGranted = "scope_not_granted"
 	// CodeNeedsPlan: the workspace has neither a plan nor a trial.
 	CodeNeedsPlan = "needs_plan"
+	// CodeIssuerElsewhere: another workspace published keys for this server's
+	// ID first, so its identity issuer is that workspace's.
+	CodeIssuerElsewhere = "issuer_elsewhere"
 )
 
 // ErrNotConnected means this server is not connected to Dagu Cloud.
@@ -95,6 +101,12 @@ type Token struct {
 	Scopes      []string `json:"scopes"`
 	Account     string   `json:"account"`
 	AccountID   string   `json:"account_id"`
+}
+
+// IdentityIssuer is what Dagu Cloud serves for a server's identity tokens.
+type IdentityIssuer struct {
+	Issuer string        `json:"issuer"`
+	JWKS   identity.JWKS `json:"jwks"`
 }
 
 // RefusalError is Dagu Cloud's refusal of a request.
@@ -149,6 +161,13 @@ func ForServer(store license.ActivationStore, cloudURL string) (*Client, error) 
 func (c *Client) Connected() bool {
 	_, ok := c.creds()
 	return ok
+}
+
+// LicenseID returns the ID of the license that the server is connected to Dagu
+// Cloud with, or "" while it is not connected.
+func (c *Client) LicenseID() string {
+	creds, _ := c.creds()
+	return creds.LicenseID
 }
 
 // GitHubPage returns the URL of Dagu Console's page that links GitHub
@@ -214,6 +233,16 @@ func (c *Client) Token(ctx context.Context, req TokenRequest) (Token, error) {
 		return Token{}, errors.New("the access token from Dagu Cloud is empty")
 	}
 	return token, nil
+}
+
+// PublishIdentityKeys replaces the public keys that Dagu Cloud serves for this
+// server's identity tokens with keys, and returns what it serves from then on.
+func (c *Client) PublishIdentityKeys(ctx context.Context, keys identity.JWKS) (IdentityIssuer, error) {
+	var served IdentityIssuer
+	if err := c.post(ctx, keysPath, map[string]any{"jwks": keys}, &served); err != nil {
+		return IdentityIssuer{}, err
+	}
+	return served, nil
 }
 
 func (c *Client) creds() (license.CloudCredentials, bool) {

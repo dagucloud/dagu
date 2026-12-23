@@ -1067,6 +1067,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 			contextOpts = append(contextOpts, runtime.WithModelGateway(gateway))
 		}
 	}
+	contextOpts = append(contextOpts, runtime.WithIdentitySource(a.identitySource))
 	// A step with an empty mcp_servers needs the gateway too, in a run that
 	// declares no connection.
 	if gateway := a.newMCPGateway(); gateway != nil {
@@ -1397,6 +1398,23 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		}
 		// Exec mode uses an existing container and does not create a new one.
 		isExecMode := expandedContainer.IsExecMode()
+		// The files of the steps' identities are mounted when the container is
+		// created, and removed after it stops.
+		var identityDir *runtime.IdentityDir
+		if !isExecMode && runtime.DAGContainerNeedsIdentity(a.dag) && ctCli.CanMountIdentity() {
+			if identityDir, err = runtime.NewIdentityDir(); err != nil {
+				ctCli.Close(ctx)
+				initErr = err
+				return initErr
+			}
+			defer func() {
+				if err := identityDir.Remove(); err != nil {
+					logger.Error(ctx, "Failed to remove the identity directory of the run", tag.Error(err))
+				}
+			}()
+			ctCfg.Identity = &runtime.StepIdentity{Dir: identityDir}
+		}
+		ctx = runtime.WithIdentityDir(ctx, identityDir)
 		defer func() {
 			// Only stop containers created for this DAG run.
 			if !isExecMode {

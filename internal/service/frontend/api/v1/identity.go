@@ -11,6 +11,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
@@ -21,6 +22,15 @@ import (
 func WithWorkloadIdentity(publisher *identity.Publisher) APIOption {
 	return func(a *API) {
 		a.identity = publisher
+	}
+}
+
+// WithCloudIdentity sets what sends the server's identity keys to Dagu Cloud.
+// Without it, or with nil, the API sends none, and does not tell how they stand
+// there.
+func WithCloudIdentity(uploader *cloudidentity.Uploader) APIOption {
+	return func(a *API) {
+		a.identityUploader = uploader
 	}
 }
 
@@ -52,7 +62,7 @@ func (a *API) GetIdentity(ctx context.Context, _ api.GetIdentityRequestObject) (
 	if err := a.requireAdmin(ctx); err != nil {
 		return nil, err
 	}
-	return api.GetIdentity200JSONResponse(toIdentityStatus(a.identity.Status(ctx))), nil
+	return api.GetIdentity200JSONResponse(a.identityStatus(ctx, a.identity.Status(ctx))), nil
 }
 
 // RotateIdentityKeys adds a next key, activates it, or replaces every key.
@@ -73,24 +83,61 @@ func (a *API) RotateIdentityKeys(ctx context.Context, request api.RotateIdentity
 	case now:
 		return nil, &Error{Code: api.ErrorCodeBadRequest, Message: "now needs activate", HTTPStatus: http.StatusBadRequest}
 	}
+	if step == identity.ActivateNextKey && a.identityUploader != nil {
+		err := a.identityUploader.CheckActivation(ctx)
+		if errors.Is(err, identity.ErrRotationRefused) {
+			return nil, &Error{Code: api.ErrorCodeConflict, Message: err.Error(), HTTPStatus: http.StatusConflict}
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
 	keys, err := a.identity.Rotate(ctx, step)
-	switch {
-	case errors.Is(err, identity.ErrNoKeySet), errors.Is(err, identity.ErrRotationRefused):
+	if errors.Is(err, identity.ErrNoKeySet) || errors.Is(err, identity.ErrRotationRefused) {
 		return nil, &Error{Code: api.ErrorCodeConflict, Message: err.Error(), HTTPStatus: http.StatusConflict}
-	case err != nil:
+	}
+	if a.identityUploader != nil {
+		// A rotation that failed may have stored its keys all the same, and
+		// Dagu Cloud must not go on serving a key that leaked.
+		a.identityUploader.KeysChanged()
+	}
+	if err != nil {
 		return nil, err
 	}
 
 	// Another rotation may have followed this one already.
 	current := a.identity.Status(ctx)
 	current.Keys = keys
-	status := toIdentityStatus(current)
+	status := a.identityStatus(ctx, current)
 	a.logAudit(ctx, audit.CategorySystem, "identity_rotate", map[string]any{
 		"activate": activate,
 		"now":      now,
 		"keys":     status.Keys,
 	})
 	return api.RotateIdentityKeys200JSONResponse(status), nil
+}
+
+// identityStatus returns current for the API, with the state of the keys at
+// Dagu Cloud when that is the issuer.
+func (a *API) identityStatus(ctx context.Context, current identity.Status) api.IdentityStatus {
+	status := toIdentityStatus(current)
+	if a.identityUploader == nil {
+		return status
+	}
+	upload := a.identityUploader.Status(ctx)
+	if !upload.Hosted {
+		return status
+	}
+	status.CloudUpload = &api.IdentityCloudUpload{Error: ptrOf(upload.Error)}
+	if !upload.AcknowledgedAt.IsZero() {
+		status.CloudUpload.AcknowledgedAt = &upload.AcknowledgedAt
+	}
+	for i, key := range status.Keys {
+		if key.State == api.IdentityKeyStateNext {
+			status.Keys[i].ActivatableAt = ptrOf(upload.NextActivatableAt)
+		}
+	}
+	return status
 }
 
 func toIdentityStatus(status identity.Status) api.IdentityStatus {
