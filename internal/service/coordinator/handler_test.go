@@ -29,6 +29,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/chat"
@@ -194,7 +195,9 @@ func newMockDAGRunStore() *mockDAGRunStore {
 		attempts:    make(map[string]*mockAttempt),
 		subAttempts: make(map[string]*mockAttempt),
 	}
-	backend.repository = persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{})
+	backend.repository = persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{
+		ResumeWatches: store.NewResumeWatchStore(persistestutil.NewMemoryBackend().Collection("resume-watches")),
+	})
 	return backend
 }
 

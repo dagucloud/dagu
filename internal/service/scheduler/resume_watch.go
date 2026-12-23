@@ -144,6 +144,10 @@ func (w *resumeWatcher) settleSafely(ctx context.Context, watch dagrun.ResumeWat
 		// count as a failure.
 		state.next = time.Now().Add(missingExecutableDelay)
 		logger.Error(ctx, "A resumed DAG run waits because the Dagu executable does not exist; restart the scheduler", tag.Error(err))
+	case isWorkerMissing(err):
+		// Nor does a missing worker, which may be started on demand.
+		state.next = time.Now().Add(resumeRetryDelay)
+		logger.Info(ctx, "A resumed DAG run waits for a worker", tag.Error(err))
 	default:
 		state.failures++
 		if state.failures < maxResumeFailures {

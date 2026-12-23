@@ -23,6 +23,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 var (
@@ -192,6 +194,29 @@ func TestSettleSubRunResume(t *testing.T) {
 			assert.Empty(t, f.watches())
 		})
 	}
+}
+
+// A run that no worker can take is tried until one can, however long that
+// lasts. Both runs wait in between, so a stop still ends them.
+func TestSettleSubRunWaitsForWorker(t *testing.T) {
+	f := newResumeFixture(t)
+	f.dispatcher.errFunc = func(int32) error {
+		return fmt.Errorf("dispatch: %w", status.Error(codes.FailedPrecondition, "no workers match the required selector"))
+	}
+	f.watchSubRun(ir.Waiting, ir.Waiting, ir.NodeNotStarted, false)
+
+	for i := range 2 * maxResumeFailures {
+		f.settle(time.Now().Add(time.Hour))
+		require.EqualValues(t, i+1, f.dispatcher.callCount.Load())
+		require.Equal(t, ir.Waiting, f.status(watchedRoot, ir.DAGRunRef{}).Status)
+		require.Equal(t, ir.Waiting, f.status(watchedChild, watchedRoot).Status)
+	}
+	require.Len(t, f.watches(), 1)
+
+	f.dispatcher.errFunc = nil
+	f.settle(time.Now().Add(time.Hour))
+	assert.Equal(t, ir.Queued, f.status(watchedRoot, ir.DAGRunRef{}).Status)
+	assert.Empty(t, f.watches())
 }
 
 // A sub-run does not resume once its root was stopped or finished. One that

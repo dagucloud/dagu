@@ -2078,15 +2078,16 @@ func connectionShortfall(workers []dispatch.WorkerHeartbeatRecord, selector map[
 // holdsDispatch reports whether a task with no healthy matching worker is
 // kept for one to register rather than refused. The scheduler's re-dispatch
 // of a queued run is always refused: the queue already holds that run and
-// reads the refusal to keep it queued. A sub DAG-run that resumes, and a root
-// that resumes through one, go on from a queued status too but are in no
-// queue, so they are kept.
+// reads the refusal to keep it queued. The process that resumes a root gets
+// the refusal too, and restores the runs it admitted. A sub DAG-run that
+// resumes goes on from a queued status as well, but its caller only follows
+// it, so it is kept.
 func (h *Handler) holdsDispatch(task *coordinatorv1.Task) bool {
 	if h.workerWaitTimeout <= 0 {
 		return false
 	}
 	queued, err := queueDispatchStatusForTask(task)
-	return err == nil && (queued == nil || task.ParentDagRunId != "" || task.RetryPath != "")
+	return err == nil && (queued == nil || task.ParentDagRunId != "")
 }
 
 // markPreparedAttemptHeld records that the run is waiting for a worker: the
@@ -2162,7 +2163,8 @@ func (h *Handler) expireHeldDispatches(ctx context.Context, now time.Time) {
 }
 
 // failHeldDispatch fails the run of one held task that no worker claimed in
-// time, then drops the task. A run that is no longer waiting, was claimed after
+// time, then drops the task. A sub DAG-run that resumed waits again instead
+// (see waitAgain). A run that is no longer waiting, was claimed after
 // all, or no longer exists only loses the stale task. A run that cannot be read
 // keeps its task, so the next pass tries again instead of leaving the run
 // queued with nothing behind it.
@@ -2195,18 +2197,28 @@ func (h *Handler) failHeldDispatch(ctx context.Context, task *dispatch.DispatchT
 		if reason == "" {
 			reason = h.heldDispatchError(ctx, task)
 		}
-		// runStatus may be the cached status other readers share.
-		failed := *runStatus
-		failUnfinishedRun(&failed, reason, now)
-		if writeErr := h.writeHeldAttemptStatus(storeCtx, task.DAGRunID, attempt, failed); writeErr != nil {
-			logger.Warn(ctx, "Failed to fail the run of a held dispatch past its wait",
+		ended, watchErr := h.waitAgain(storeCtx, task, rootRef, runStatus, now)
+		if watchErr != nil {
+			logger.Warn(ctx, "Failed to watch a resume that no worker took",
+				tag.RunID(task.DAGRunID), tag.Error(watchErr))
+			return
+		}
+		if ended == nil {
+			// runStatus may be the cached status other readers share.
+			failed := *runStatus
+			ended = &failed
+			failUnfinishedRun(ended, reason, now)
+		}
+		if writeErr := h.writeHeldAttemptStatus(storeCtx, task.DAGRunID, attempt, *ended); writeErr != nil {
+			logger.Warn(ctx, "Failed to end the run of a held dispatch past its wait",
 				tag.RunID(task.DAGRunID), tag.Error(writeErr))
 			return
 		}
-		h.finalizeAdmissionForStatus(storeCtx, &failed, attempt.ID())
-		logger.Warn(ctx, "No worker took a held dispatch within its wait; the run failed",
+		h.finalizeAdmissionForStatus(storeCtx, ended, attempt.ID())
+		logger.Warn(ctx, "No worker took a held dispatch within its wait",
 			tag.RunID(task.DAGRunID),
 			tag.AttemptKey(task.AttemptKey),
+			tag.Status(ended.Status.String()),
 			slog.Any("worker-selector", task.WorkerSelector),
 			slog.Duration("wait", h.workerWaitTimeout),
 		)
@@ -2215,6 +2227,41 @@ func (h *Handler) failHeldDispatch(ctx context.Context, task *dispatch.DispatchT
 		logger.Warn(ctx, "Failed to drop a held dispatch past its wait",
 			tag.RunID(task.DAGRunID), tag.AttemptKey(task.AttemptKey), tag.Error(err))
 	}
+}
+
+// waitAgain returns the status with which the sub DAG-run of task waits as
+// before it resumed, or nil when it did not resume, or only one worker may
+// continue it. Its caller then waits with it, the person's action stays
+// stored, and the watch that waitAgain places lets a scheduler resume both
+// later.
+func (h *Handler) waitAgain(
+	ctx context.Context, task *dispatch.DispatchTask, root ir.DAGRunRef, held *ir.DAGRunStatus, now time.Time,
+) (*ir.DAGRunStatus, error) {
+	checkpoint := task.PreviousStatus
+	if task.ParentDAGRunID == "" || task.TargetWorkerID != "" ||
+		checkpoint == nil || checkpoint.Status != ir.Queued || !checkpoint.Resume {
+		return nil, nil
+	}
+	watches := h.stores(ctx).DAGRunRepository.ResumeWatches()
+	// The action took a step out of waiting. A step that does not wait tells
+	// the scheduler that the resume is still owed.
+	acted := slices.IndexFunc(held.Nodes, func(node *ir.Node) bool { return node != nil && node.Status != ir.NodeWaiting })
+	if watches == nil || acted < 0 {
+		return nil, nil
+	}
+	if _, err := watches.Add(ctx, dagrun.ResumeWatch{
+		DAGRun: held.DAGRun(), Root: root, AttemptID: held.AttemptID, Step: held.Nodes[acted].Step.Name, Due: now.UTC(),
+	}); err != nil {
+		return nil, err
+	}
+	waiting := *checkpoint
+	waiting.Status, waiting.Resume, waiting.QueuedAt = ir.Waiting, false, ""
+	waiting.AttemptID, waiting.AttemptKey = held.AttemptID, held.AttemptKey
+	waiting.FinishedAt = stringutil.FormatTime(now)
+	waiting.Conditions = held.Conditions
+	// The steps of the task also carry the messages, which no status holds.
+	waiting.Nodes, waiting.PendingStepRetries = held.Nodes, held.PendingStepRetries
+	return &waiting, nil
 }
 
 // dropOrphanedDispatches removes the pending tasks that have waited a lease
