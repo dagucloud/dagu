@@ -69,19 +69,40 @@ func TestAttemptOwnershipStatusDecision(t *testing.T) {
 		assert.Equal(t, remoteAttemptRejectedLeaseInactive, reason)
 	})
 
-	t.Run("accepts a sub DAG-run that a later claim runs again", func(t *testing.T) {
-		t.Parallel()
+	// A sub DAG-run in the process of its caller keeps its attempt ID when a
+	// retry of the caller runs it again. Only a worker that continues it then
+	// may let it wait, or run it again.
+	child := func(claimKey string, status ir.Status) *ir.DAGRunStatus {
+		return &ir.DAGRunStatus{
+			Root: ir.NewDAGRunRef("root", "root-run"), Name: "child", DAGRunID: "child-1",
+			AttemptID: "child-1", AttemptKey: "child-key", ClaimKey: claimKey, Status: status,
+		}
+	}
+	for _, tc := range []struct {
+		name             string
+		latest, incoming *ir.DAGRunStatus
+		rejection        string
+	}{
+		{"ended", child("root-attempt-1", ir.Failed), child("root-attempt-2", ir.Running), remoteAttemptRejectedTerminal},
+		{"waits", child("root-attempt-1", ir.Waiting), child("root-attempt-2", ir.Running), remoteAttemptRejectedSubRun},
+		{"resumes", child("root-attempt-1", ir.Queued), child("root-attempt-2", ir.Running), remoteAttemptRejectedSubRun},
+		{"starts to wait", child("root-attempt-1", ir.Running), child("root-attempt-1", ir.Waiting), remoteAttemptRejectedSubRun},
+		{"runs", child("root-attempt-1", ir.Running), child("root-attempt-1", ir.Running), ""},
+	} {
+		t.Run("sub DAG-run of the caller's process that "+tc.name, func(t *testing.T) {
+			t.Parallel()
 
-		ownership := newAttemptOwnership(attemptOwnershipConfig{})
-		accepted, reason := ownership.statusDecision(ctx,
-			&ir.DAGRunStatus{AttemptID: "child-1", AttemptKey: "child-key", ClaimKey: "root-attempt-1", Status: ir.Failed},
-			&ir.DAGRunStatus{AttemptID: "child-1", AttemptKey: "child-key", ClaimKey: "root-attempt-2", Status: ir.Running},
-			statusDecisionOptions{ClaimKey: "root-attempt-2"},
-		)
+			ownership := newAttemptOwnership(attemptOwnershipConfig{})
+			opts := statusDecisionOptions{ClaimKey: tc.incoming.ClaimKey}
+			accepted, reason := ownership.statusDecision(ctx, tc.latest, tc.incoming, opts)
+			assert.Equal(t, tc.rejection == "", accepted)
+			assert.Equal(t, tc.rejection, reason, "a worker that starts the run again from its first step")
 
-		assert.True(t, accepted)
-		assert.Empty(t, reason)
-	})
+			opts.ContinuesSubRuns = true
+			accepted, reason = ownership.statusDecision(ctx, tc.latest, tc.incoming, opts)
+			assert.True(t, accepted, reason)
+		})
+	}
 
 	t.Run("accepts duplicate terminal status", func(t *testing.T) {
 		t.Parallel()

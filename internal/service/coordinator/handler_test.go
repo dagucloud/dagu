@@ -39,6 +39,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 func coordinatorTestTimeout(timeout time.Duration) time.Duration {
@@ -7525,7 +7526,8 @@ func TestSubDAGRunInWorkerProcessWaits(t *testing.T) {
 	runStore := filedagrun.NewStore(filepath.Join(t.TempDir(), "dag-runs"),
 		filedagrun.WithHistoryFileCache(fileutil.NewCache[*ir.DAGRunStatus]("dag_run_status", 16, time.Hour)))
 	repo := persis.NewDAGRunRepository(runStore, nil, persis.DAGRunRepositoryOptions{})
-	h := NewHandler(HandlerConfig{DAGRunRepository: repo})
+	leases := newTestDAGRunLeaseStore(filepath.Join(t.TempDir(), "distributed"))
+	h := NewHandler(HandlerConfig{DAGRunRepository: repo, DAGRunLeaseStore: leases, StaleLeaseThreshold: time.Minute})
 	t.Cleanup(func() { h.Close(context.Background()) })
 	rootRef := ir.NewDAGRunRef("root-dag", "root-run")
 	root, err := repo.CreateAttempt(ctx, &ir.DAG{Name: rootRef.Name}, time.Now(), rootRef.ID, persis.DAGRunCreateAttemptOptions{})
@@ -7533,16 +7535,29 @@ func TestSubDAGRunInWorkerProcessWaits(t *testing.T) {
 	require.NoError(t, root.Open(ctx))
 	require.NoError(t, root.Write(ctx, ir.DAGRunStatus{Name: rootRef.Name, DAGRunID: rootRef.ID, AttemptID: root.ID(), Status: ir.Running}))
 	require.NoError(t, root.Close(ctx))
+	lease := func(root ir.DAGRunRef, attemptID string) *coordinatorv1.CallerAttempt {
+		t.Helper()
+		caller := &coordinatorv1.CallerAttempt{
+			WorkerId: "worker-1", AttemptId: attemptID, ClaimToken: "token-" + attemptID,
+			AttemptKey: ir.GenerateAttemptKey(root.Name, root.ID, root.Name, root.ID, attemptID),
+		}
+		require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
+			AttemptKey: caller.AttemptKey, AttemptID: attemptID, DAGRun: root, Root: root,
+			WorkerID: caller.WorkerId, ClaimToken: caller.ClaimToken, LastHeartbeatAt: time.Now().UnixMilli(),
+		}))
+		return caller
+	}
+	caller := lease(rootRef, root.ID())
 
 	messages := []ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "Propose a plan."}, {Role: ir.LLMRoleAssistant, Content: "Plan A."}}
 	report := func(runStatus ir.Status, node *ir.Node) {
 		t.Helper()
 		reported, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{
 			Name: "child-dag", DAGRunID: "child-run", Root: rootRef, Parent: rootRef,
-			AttemptID: "child-run", WorkerID: "worker-1", Status: runStatus, Nodes: []*ir.Node{node},
+			AttemptID: "child-run", ClaimKey: caller.AttemptKey, WorkerID: "worker-1", Status: runStatus, Nodes: []*ir.Node{node},
 		})
 		require.NoError(t, err)
-		resp, err := h.ReportStatus(ctx, &coordinatorv1.ReportStatusRequest{Status: reported, WorkerId: "worker-1"})
+		resp, err := h.ReportStatus(ctx, &coordinatorv1.ReportStatusRequest{Status: reported, WorkerId: "worker-1", ContinuesSubRuns: true})
 		require.NoError(t, err)
 		require.True(t, resp.Accepted, resp.Error)
 	}
@@ -7550,21 +7565,37 @@ func TestSubDAGRunInWorkerProcessWaits(t *testing.T) {
 	report(ir.Running, &ir.Node{Step: step, Status: ir.NodeRunning})
 	report(ir.Waiting, &ir.Node{Step: step, Status: ir.NodeWaiting, ChatMessages: messages})
 
-	// The second read shows that the first one left the cached status alone.
-	for _, withMessages := range []bool{true, false} {
+	read := func(caller *coordinatorv1.CallerAttempt, withMessages bool) (*ir.DAGRunStatus, error) {
 		resp, err := h.GetDAGRunStatus(ctx, &coordinatorv1.GetDAGRunStatusRequest{
 			DagName: "child-dag", DagRunId: "child-run", RootDagRunName: rootRef.Name, RootDagRunId: rootRef.ID,
-			WithChatMessages: withMessages,
+			Caller: caller, WithChatMessages: withMessages,
 		})
-		require.NoError(t, err)
-		saved, err := convert.ProtoToDAGRunStatus(resp.Status)
-		require.NoError(t, err)
-		assert.Equal(t, ir.Waiting, saved.Status)
-		if withMessages {
-			assert.Equal(t, messages, saved.Nodes[0].ChatMessages)
-		} else {
-			assert.Empty(t, saved.Nodes[0].ChatMessages)
+		if err != nil {
+			return nil, err
 		}
+		return convert.ProtoToDAGRunStatus(resp.Status)
+	}
+	saved, err := read(caller, true)
+	require.NoError(t, err)
+	assert.Equal(t, ir.Waiting, saved.Status)
+	assert.Equal(t, messages, saved.Nodes[0].ChatMessages)
+	// The first read left the cached status alone.
+	saved, err = read(nil, false)
+	require.NoError(t, err)
+	assert.Equal(t, ir.Waiting, saved.Status)
+	assert.Empty(t, saved.Nodes[0].ChatMessages)
+
+	// What the status of a DAG-run tells about its attempt is no proof.
+	withoutToken := proto.Clone(caller).(*coordinatorv1.CallerAttempt)
+	withoutToken.ClaimToken = ""
+	for name, caller := range map[string]*coordinatorv1.CallerAttempt{
+		"no caller":        nil,
+		"no claim token":   withoutToken,
+		"another DAG-run":  lease(ir.NewDAGRunRef("other-dag", "other-run"), "other-attempt"),
+		"no fresh attempt": {WorkerId: "worker-1", AttemptId: "gone", AttemptKey: "gone", ClaimToken: "gone"},
+	} {
+		_, err := read(caller, true)
+		assert.Equal(t, codes.PermissionDenied, status.Code(err), "%s: %v", name, err)
 	}
 }
 

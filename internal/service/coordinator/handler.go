@@ -124,6 +124,7 @@ const (
 	remoteAttemptRejectedSuperseded    = "stale attempt: superseded by newer attempt"
 	remoteAttemptRejectedTerminal      = "stale attempt: run already terminal"
 	remoteAttemptRejectedManualAction  = "stale attempt: completed manual action changed"
+	remoteAttemptRejectedSubRun        = "the worker cannot continue a sub DAG-run in its process: upgrade the worker"
 )
 
 var (
@@ -3501,6 +3502,7 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	accepted, rejectReason := ownership.statusDecision(ctx, latestStatus, dagRunStatus, statusDecisionOptions{
 		CancellationRequested: h.sameAttemptCancellationRequested(ctx, latestAttempt, latestStatus, dagRunStatus),
 		ClaimKey:              dagRunStatus.EffectiveClaimKey(),
+		ContinuesSubRuns:      req.GetContinuesSubRuns(),
 	})
 	if !accepted {
 		logRejectedRemoteStatusUpdate(ctx, req.WorkerId, dagRunStatus, latestStatus, rejectReason)
@@ -4306,10 +4308,14 @@ func (h *Handler) GetDAGRunStatus(ctx context.Context, req *coordinatorv1.GetDAG
 	// A call on the peer token that names no attempt reads any run, as the
 	// scheduler's and the CLI's do; a worker's call follows the rule of its
 	// other reads.
-	if req.GetCaller() != nil || h.callerCertificate(ctx) != nil {
-		if err := h.authorizeCaller(ctx, req.GetCaller()); err != nil {
-			return nil, err
-		}
+	switch {
+	case req.GetWithChatMessages():
+		err = h.authorizeChatMessages(ctx, req)
+	case req.GetCaller() != nil || h.callerCertificate(ctx) != nil:
+		err = h.authorizeCaller(ctx, req.GetCaller())
+	}
+	if err != nil {
+		return nil, err
 	}
 	if h.stores(ctx).DAGRunRepository == nil {
 		return nil, status.Error(codes.FailedPrecondition, "DAG run status query not configured: dagRunRepository is nil")

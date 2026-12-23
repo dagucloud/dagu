@@ -1881,6 +1881,7 @@ type CallerAttempt struct {
 	xxx_hidden_WorkerId   string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3"`
 	xxx_hidden_AttemptKey string                 `protobuf:"bytes,2,opt,name=attempt_key,json=attemptKey,proto3"`
 	xxx_hidden_AttemptId  string                 `protobuf:"bytes,3,opt,name=attempt_id,json=attemptId,proto3"`
+	xxx_hidden_ClaimToken string                 `protobuf:"bytes,4,opt,name=claim_token,json=claimToken,proto3"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -1931,6 +1932,13 @@ func (x *CallerAttempt) GetAttemptId() string {
 	return ""
 }
 
+func (x *CallerAttempt) GetClaimToken() string {
+	if x != nil {
+		return x.xxx_hidden_ClaimToken
+	}
+	return ""
+}
+
 func (x *CallerAttempt) SetWorkerId(v string) {
 	x.xxx_hidden_WorkerId = v
 }
@@ -1943,12 +1951,18 @@ func (x *CallerAttempt) SetAttemptId(v string) {
 	x.xxx_hidden_AttemptId = v
 }
 
+func (x *CallerAttempt) SetClaimToken(v string) {
+	x.xxx_hidden_ClaimToken = v
+}
+
 type CallerAttempt_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	WorkerId   string
 	AttemptKey string
 	AttemptId  string
+	// Sent only to read chat messages, as in ConversationCaller.
+	ClaimToken string
 }
 
 func (b0 CallerAttempt_builder) Build() *CallerAttempt {
@@ -1958,6 +1972,7 @@ func (b0 CallerAttempt_builder) Build() *CallerAttempt {
 	x.xxx_hidden_WorkerId = b.WorkerId
 	x.xxx_hidden_AttemptKey = b.AttemptKey
 	x.xxx_hidden_AttemptId = b.AttemptId
+	x.xxx_hidden_ClaimToken = b.ClaimToken
 	return m0
 }
 
@@ -4355,6 +4370,7 @@ type ReportStatusRequest struct {
 	xxx_hidden_SourceFile         string                 `protobuf:"bytes,4,opt,name=source_file,json=sourceFile,proto3"`
 	xxx_hidden_Labels             string                 `protobuf:"bytes,5,opt,name=labels,proto3"`
 	xxx_hidden_Namespace          *NamespaceScope        `protobuf:"bytes,6,opt,name=namespace,proto3"`
+	xxx_hidden_ContinuesSubRuns   bool                   `protobuf:"varint,7,opt,name=continues_sub_runs,json=continuesSubRuns,proto3"`
 	unknownFields                 protoimpl.UnknownFields
 	sizeCache                     protoimpl.SizeCache
 }
@@ -4426,6 +4442,13 @@ func (x *ReportStatusRequest) GetNamespace() *NamespaceScope {
 	return nil
 }
 
+func (x *ReportStatusRequest) GetContinuesSubRuns() bool {
+	if x != nil {
+		return x.xxx_hidden_ContinuesSubRuns
+	}
+	return false
+}
+
 func (x *ReportStatusRequest) SetWorkerId(v string) {
 	x.xxx_hidden_WorkerId = v
 }
@@ -4448,6 +4471,10 @@ func (x *ReportStatusRequest) SetLabels(v string) {
 
 func (x *ReportStatusRequest) SetNamespace(v *NamespaceScope) {
 	x.xxx_hidden_Namespace = v
+}
+
+func (x *ReportStatusRequest) SetContinuesSubRuns(v bool) {
+	x.xxx_hidden_ContinuesSubRuns = v
 }
 
 func (x *ReportStatusRequest) HasStatus() bool {
@@ -4481,6 +4508,10 @@ type ReportStatusRequest_builder struct {
 	SourceFile         string
 	Labels             string
 	Namespace          *NamespaceScope
+	// The worker continues a sub DAG run of its own process, one that waits or
+	// ended, from the status that the coordinator holds. A worker that sends
+	// false starts it again from its first step.
+	ContinuesSubRuns bool
 }
 
 func (b0 ReportStatusRequest_builder) Build() *ReportStatusRequest {
@@ -4493,6 +4524,7 @@ func (b0 ReportStatusRequest_builder) Build() *ReportStatusRequest {
 	x.xxx_hidden_SourceFile = b.SourceFile
 	x.xxx_hidden_Labels = b.Labels
 	x.xxx_hidden_Namespace = b.Namespace
+	x.xxx_hidden_ContinuesSubRuns = b.ContinuesSubRuns
 	return m0
 }
 
@@ -5974,7 +6006,8 @@ type GetDAGRunStatusRequest_builder struct {
 	// The attempt the call acts for; unset on a call that acts for none.
 	Caller *CallerAttempt
 	// Whether the status holds the messages of its chat and ask_user steps, as
-	// the status that a retry sends to a worker does.
+	// the status that a retry sends to a worker does. The caller must hold an
+	// attempt of the same root DAG run, by the rule of ConversationCaller.
 	WithChatMessages bool
 }
 
@@ -14506,13 +14539,15 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x16_base_config_workspaceJ\x04\b6\x107R\rneeds_sandbox\"M\n" +
 	"\x0eNamespaceScope\x12!\n" +
 	"\fnamespace_id\x18\x01 \x01(\tR\vnamespaceId\x12\x18\n" +
-	"\alibrary\x18\x02 \x01(\bR\alibrary\"l\n" +
+	"\alibrary\x18\x02 \x01(\bR\alibrary\"\x8d\x01\n" +
 	"\rCallerAttempt\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1f\n" +
 	"\vattempt_key\x18\x02 \x01(\tR\n" +
 	"attemptKey\x12\x1d\n" +
 	"\n" +
-	"attempt_id\x18\x03 \x01(\tR\tattemptId\"\x13\n" +
+	"attempt_id\x18\x03 \x01(\tR\tattemptId\x12\x1f\n" +
+	"\vclaim_token\x18\x04 \x01(\tR\n" +
+	"claimToken\"\x13\n" +
 	"\x11GetWorkersRequest\"j\n" +
 	"\x12GetWorkersResponse\x124\n" +
 	"\aworkers\x18\x01 \x03(\v2\x1a.coordinator.v1.WorkerInfoR\aworkers\x12\x1e\n" +
@@ -14657,7 +14692,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x11parent_dag_run_id\x18\a \x01(\tR\x0eparentDagRunId\x12\x1f\n" +
 	"\vattempt_key\x18\b \x01(\tR\n" +
 	"attemptKey\x12<\n" +
-	"\tnamespace\x18\t \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\"\x96\x02\n" +
+	"\tnamespace\x18\t \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\"\xc4\x02\n" +
 	"\x13ReportStatusRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x129\n" +
 	"\x06status\x18\x02 \x01(\v2!.coordinator.v1.DAGRunStatusProtoR\x06status\x120\n" +
@@ -14665,7 +14700,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\vsource_file\x18\x04 \x01(\tR\n" +
 	"sourceFile\x12\x16\n" +
 	"\x06labels\x18\x05 \x01(\tR\x06labels\x12<\n" +
-	"\tnamespace\x18\x06 \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\"r\n" +
+	"\tnamespace\x18\x06 \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\x12,\n" +
+	"\x12continues_sub_runs\x18\a \x01(\bR\x10continuesSubRuns\"r\n" +
 	"\x14ReportStatusResponse\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x12(\n" +

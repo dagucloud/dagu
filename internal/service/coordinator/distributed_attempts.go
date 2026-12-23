@@ -78,20 +78,25 @@ func (o *attemptOwnership) statusDecision(
 	if !sameAttemptStatus(latest, incoming) {
 		return false, remoteAttemptRejectedSuperseded
 	}
-	if !latest.Status.IsTerminal() {
-		return true, ""
-	}
 	claimKey := opts.ClaimKey
 	if claimKey == "" {
 		claimKey = latest.EffectiveClaimKey()
+	}
+	// A sub DAG-run in the process of its caller keeps its attempt ID when a
+	// later attempt of the caller, which holds another claim, runs it again.
+	laterClaim := claimKey != latest.EffectiveClaimKey()
+	if !opts.ContinuesSubRuns && isSubDAGStatus(incoming) && claimKey != incoming.AttemptKey &&
+		(incoming.Status == ir.Waiting || laterClaim && (latest.Status == ir.Waiting || latest.Status == ir.Queued)) {
+		return false, remoteAttemptRejectedSubRun
+	}
+	if !latest.Status.IsTerminal() {
+		return true, ""
 	}
 	leaseInactive := o.leaseInactive(ctx, claimKey)
 	if leaseInactive && (incoming.Status.IsActive() || incoming.Status == ir.NotStarted) {
 		return false, remoteAttemptRejectedLeaseInactive
 	}
-	// A sub DAG-run in the process of its caller keeps its attempt ID when a
-	// later attempt of the caller, which holds another claim, runs it again.
-	if !leaseInactive && claimKey != latest.EffectiveClaimKey() {
+	if !leaseInactive && laterClaim && opts.ContinuesSubRuns {
 		return true, ""
 	}
 	if latest.Status == incoming.Status {
@@ -200,6 +205,10 @@ func (h *Handler) pinLeaseProfile(ctx context.Context, lease *dispatch.DAGRunLea
 type statusDecisionOptions struct {
 	CancellationRequested bool
 	ClaimKey              string
+	// ContinuesSubRuns reports that the worker continues a sub DAG-run in the
+	// process of its caller. The report of a worker that would start it again
+	// from its first step is refused, so that no step with an effect repeats.
+	ContinuesSubRuns bool
 }
 
 func (o *attemptOwnership) leaseInactive(ctx context.Context, attemptKey string) bool {
