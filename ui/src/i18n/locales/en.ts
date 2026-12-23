@@ -673,8 +673,8 @@ export const baseEnglish = {
   Download: 'Download',
   'Download full log': 'Download full log',
   'Could not request download': 'Could not request download',
-  'Downstream steps keep their current status.':
-    'Downstream steps keep their current status.',
+  'Downstream steps keep their current status. If any of them is aborted, the run does not succeed.':
+    'Downstream steps keep their current status. If any of them is aborted, the run does not succeed.',
   'Due now': 'Due now',
   Duration: 'Duration',
   'Duration:': 'Duration:',

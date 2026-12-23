@@ -89,6 +89,24 @@ func TestRetryResumeFlag(t *testing.T) {
 	assert.True(t, backend.status.Resume)
 }
 
+// A queued retry is not incomplete, so a run that a person then dequeues is not
+// either. A rolled back admission restores the mark.
+func TestRetryClearsIncomplete(t *testing.T) {
+	status := &ir.DAGRunStatus{Name: "manual", DAGRunID: "run", AttemptID: "attempt", Status: ir.Aborted, Incomplete: true, Error: "steps left"}
+	backend := &stubDAGRunStore{status: cloneDAGRunStatus(status)}
+	repository := persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{})
+
+	admission, err := queue.PrepareRetry(t.Context(), repository, nil, status, queue.EnqueueRetryOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, admission)
+	assert.False(t, backend.status.Incomplete)
+	assert.Empty(t, backend.status.Error)
+
+	require.NoError(t, admission.Rollback(t.Context()))
+	assert.True(t, backend.status.Incomplete)
+	assert.Equal(t, "steps left", backend.status.Error)
+}
+
 func TestRetryDisabled(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

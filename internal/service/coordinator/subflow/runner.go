@@ -729,6 +729,7 @@ func statusToRunStatus(status *ir.DAGRunStatus, runID string) *ir.RunStatus {
 		OutputValues:       outputValuesFromNodes(nodes),
 		Status:             status.Status,
 		PreconditionNotMet: preconditionNotMet(status),
+		Incomplete:         status.Status == ir.Aborted && status.Incomplete,
 		PendingStepRetries: ir.PendingStepRetriesFromStatus(status),
 		ModelUsage:         status.ModelUsageTotal(),
 		ConnectionCause:    status.ConnectionCause(),
@@ -762,8 +763,12 @@ func stepProgress(status *ir.DAGRunStatus) *ir.StepProgress {
 
 // childFailure returns the error of a failed child run: the error of the step
 // that failed last, which is what a child run in the parent's process returns,
-// so the parent step gets the same exit code either way.
+// so the parent step gets the same exit code either way. An incomplete child run
+// returns its own error for the same reason.
 func childFailure(status *ir.DAGRunStatus, runID string) error {
+	if status.Status == ir.Aborted && status.Incomplete {
+		return errors.New(status.Error)
+	}
 	if status.Status != ir.Failed {
 		return nil
 	}
