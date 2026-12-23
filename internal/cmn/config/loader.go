@@ -1979,6 +1979,7 @@ func (l *ConfigLoader) loadWorkerConfig(cfg *Config, def Definition) {
 		cfg.Worker.ID = def.Worker.ID
 		cfg.Worker.MaxActiveRuns = def.Worker.MaxActiveRuns
 		cfg.Worker.HealthPort = def.Worker.HealthPort
+		cfg.Worker.ShareScreen = def.Worker.ShareScreen
 
 		if def.Worker.Labels != nil {
 			cfg.Worker.Labels = ParseWorkerLabels(def.Worker.Labels)
@@ -3122,6 +3123,7 @@ var envBindings = []envBinding{
 	{key: "worker.coordinators", env: "WORKER_COORDINATORS"},
 	{key: "worker.health_port", env: "WORKER_HEALTH_PORT"},
 	{key: "worker.shutdown_timeout", env: "WORKER_SHUTDOWN_TIMEOUT"},
+	{key: "worker.share_screen", env: "WORKER_SHARE_SCREEN"},
 	{key: "worker.invite", env: "WORKER_INVITE", secret: true},
 
 	// Peer

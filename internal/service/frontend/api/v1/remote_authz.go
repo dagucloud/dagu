@@ -246,6 +246,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"CreateWorkerInvite": remoteNodeAccessDenied,
 	"DeleteWorkerInvite": remoteNodeAccessDenied,
 	"RemoveWorker":       remoteNodeAccessDenied,
+	"WatchWorkerScreens": remoteNodeAccessDenied,
 
 	// Endpoints that act on the stored credential itself or authenticate by
 	// other means.

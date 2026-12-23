@@ -205,9 +205,9 @@ func isStepLogDownload(r *http.Request, apiBasePath string) bool {
 }
 
 // streamsResponse matches requests whose response streams with no total
-// time limit: downloads and node event streams.
+// time limit: downloads, node event streams, and the screens of workers.
 func streamsResponse(r *http.Request, apiBasePath string) bool {
-	return isDownload(r, apiBasePath) || isNodeEventStream(r, apiBasePath)
+	return isDownload(r, apiBasePath) || isNodeEventStream(r, apiBasePath) || isScreenStream(r, apiBasePath)
 }
 
 // isDownload matches the downloads whose size has no small bound: log

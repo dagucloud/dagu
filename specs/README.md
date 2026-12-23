@@ -101,7 +101,6 @@ It must not be treated as product behavior until implementation catches up.
 | [101: Workflow Tests](101-workflow-tests.md) | Implemented |
 | [102: Namespaces](102-namespaces.md) | Not implemented |
 | [103: Step Secrets](103-step-secrets.md) | Partially implemented |
-| [105: Egress Proxy](105-egress-proxy.md) | Partially implemented |
 | [106: DAG Outputs](106-dag-outputs.md) | Implemented |
 | [107: Connections](107-connections.md) | Partially implemented |
 | [108: Peer Transport and Worker Invites](108-peer-transport.md) | Partially implemented |

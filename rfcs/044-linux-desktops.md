@@ -106,6 +106,30 @@ The lock that gives one step the desktop is per display on Linux. Steps inherit
 `DISPLAY`, `XAUTHORITY`, `XDG_RUNTIME_DIR`, and `DBUS_SESSION_BUS_ADDRESS`, so
 the applications they start open on the display of their worker.
 
+### Watching
+
+A worker with `worker.share_screen` on shows its display on the Screens page.
+It is off by default, since a worker on a person's computer would show that
+person's desktop, and on in the desktop image.
+
+```
+ worker ──SendScreen──▶ coordinator ──WatchScreens──▶ server ──▶ page
+    ▲                       │
+    └──── Heartbeat ◀── width wanted
+```
+
+- A worker captures nothing until someone watches: the answer to its heartbeat
+  asks for the screen, and the coordinator ends the stream with the last
+  watcher.
+- The page streams the screens in view, over one connection, at the width they
+  show at. Its cost follows from the size of the page, not from the number of
+  workers.
+- A picture is sent when the screen changed, at most five times a second. The
+  pointer is sent as a position, up to twenty times a second, and the page
+  draws it.
+- The coordinator keeps the latest picture of each watched screen in memory,
+  and stores none. A slow watcher skips pictures and holds up nobody.
+
 ## Alternatives
 
 - **One Dagu process that owns a pool of displays.** Workers already have

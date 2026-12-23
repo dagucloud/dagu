@@ -1008,6 +1008,9 @@ type Worker struct {
 	// ShutdownTimeout bounds how long a stopping worker drains running DAG
 	// runs before it cancels them. Default: 60s; 0 waits without a bound.
 	ShutdownTimeout time.Duration
+	// ShareScreen lets developers and admins watch the worker's screen.
+	// Default: false.
+	ShareScreen bool
 	// Invite is worker.invite, which lets the worker enroll for a worker
 	// certificate. It is a secret.
 	Invite       string

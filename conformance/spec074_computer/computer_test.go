@@ -48,7 +48,7 @@ func TestComputerValidation(t *testing.T) {
 		{"unknown_variable.yaml", "act references %password%"},
 		{"unknown_input.yaml", "mouse does not equal any of: [screen direct]"},
 		{"extract_never_object.yaml", "has no field that reads from an element"},
-		{"bad_pin.yaml", "linux"},
+		{"bad_pin.yaml", "freebsd"},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()

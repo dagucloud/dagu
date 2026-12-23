@@ -434,6 +434,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workers/screens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Watch the screens of workers
+         * @description Streams the screens of workers with `worker.share_screen` on until the client closes the response. Developer, manager, or admin only; admin only when namespaces are on. Not forwarded to a remote node.
+         *
+         *     The body is a sequence of frames: a 4-byte big-endian length, that many bytes of JSON, and `imageBytes` bytes of JPEG. The JSON holds `workerId`, the screen's `width` and `height`, the pointer's position as `pointerX` and `pointerY`, all in the screen's own pixels, and `imageBytes`, which is 0 when only the pointer moved. A slow reader gets the latest state of each screen rather than every frame.
+         *
+         */
+        post: operations["watchWorkerScreens"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workers/invites": {
         parameters: {
             query?: never;
@@ -10670,6 +10693,13 @@ export interface components {
             /** @description True when namespaces are on and the worker runs a Dagu version without namespaces, or has namespaces off: it gets only runs of the default namespace's own DAGs. Absent otherwise. */
             defaultNamespaceOnly?: boolean;
             environment?: components["schemas"]["HostEnvironment"];
+            /** @description True for a worker with `worker.share_screen` on, whose screen `POST /workers/screens` streams. Absent otherwise. */
+            sharesScreen?: boolean;
+        };
+        WatchWorkerScreensRequest: {
+            workerIds: string[];
+            /** @description Width to scale the pictures down to, in pixels. A smaller screen is not enlarged. */
+            width: number;
         };
         /**
          * @description How the worker's last heartbeat reached the coordinator. Absent when the coordinator does not report it, as one of an earlier release.
@@ -15467,6 +15497,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkersListResponse"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    watchWorkerScreens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WatchWorkerScreensRequest"];
+            };
+        };
+        responses: {
+            /** @description The frames */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
                 };
             };
             /** @description Generic error response */

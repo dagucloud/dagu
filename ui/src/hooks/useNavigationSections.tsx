@@ -20,6 +20,7 @@ import {
   Layers,
   Library,
   Monitor,
+  MonitorPlay,
   Network,
   Package,
   Plug,
@@ -177,6 +178,11 @@ export function useNavigationSections(): {
           to: '/system-status',
           text: t('navigation.systemStatus'),
           icon: <Activity size={16} />,
+        },
+        canAccessSystemStatus && {
+          to: '/screens',
+          text: t('navigation.screens'),
+          icon: <MonitorPlay size={16} />,
         },
         canViewEventLogs &&
           withSubpages(

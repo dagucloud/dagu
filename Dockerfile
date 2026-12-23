@@ -168,6 +168,7 @@ COPY deploy/docker/desktop/dagu-desktop.sh /usr/local/bin/dagu-desktop
 # A display takes one computer step at a time, so a worker takes one run.
 ENV DAGU_WORKER_LABELS=desktop=true
 ENV DAGU_WORKER_MAX_ACTIVE_RUNS=1
+ENV DAGU_WORKER_SHARE_SCREEN=true
 ENTRYPOINT ["/usr/local/bin/tini", "-g", "--", "/entrypoint.sh", "dagu-desktop"]
 CMD ["dagu", "worker"]
 
