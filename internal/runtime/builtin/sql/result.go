@@ -240,7 +240,7 @@ func convertValue(val any, _ string) any {
 	case []byte:
 		return string(v)
 	case time.Time:
-		return v.Format(time.RFC3339)
+		return v.Format(time.RFC3339Nano)
 	case sql.NullString:
 		if v.Valid {
 			return v.String
@@ -263,7 +263,7 @@ func convertValue(val any, _ string) any {
 		return nil
 	case sql.NullTime:
 		if v.Valid {
-			return v.Time.Format(time.RFC3339)
+			return v.Time.Format(time.RFC3339Nano)
 		}
 		return nil
 	default:
@@ -291,7 +291,7 @@ func valueToString(val any, nullString string) string {
 	case bool:
 		return strconv.FormatBool(v)
 	case time.Time:
-		return v.Format(time.RFC3339)
+		return v.Format(time.RFC3339Nano)
 	case sql.NullString:
 		if v.Valid {
 			return v.String
@@ -314,7 +314,7 @@ func valueToString(val any, nullString string) string {
 		return nullString
 	case sql.NullTime:
 		if v.Valid {
-			return v.Time.Format(time.RFC3339)
+			return v.Time.Format(time.RFC3339Nano)
 		}
 		return nullString
 	default:

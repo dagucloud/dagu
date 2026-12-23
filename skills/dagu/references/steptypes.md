@@ -954,6 +954,8 @@ steps:
 
 `with` fields include `dsn`, `query`, `params`, `timeout`, `transaction`, `isolation_level`, `output_format`, `headers`, `null_string`, `max_rows`, `streaming`, `output_file`, and `import`.
 
+Timestamps in results are RFC 3339, with fractional seconds only when they are not zero: `2024-01-15T10:30:00.123456Z`, `2024-01-15T10:30:01Z`. Their length varies, so compare them as times, not as text.
+
 ## clickhouse.query
 
 Run SQL on ClickHouse over its HTTP interface. No ClickHouse client library is needed.
