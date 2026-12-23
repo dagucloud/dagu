@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"strings"
 )
@@ -70,6 +71,9 @@ type node struct {
 	inode *inode
 	// children is the content of a directory, and nil for other files.
 	children map[string]*node
+	// peak is the most entries that children has held, whose memory a Go
+	// map keeps when entries leave it.
+	peak int
 	// layer is the last layer that wrote the node or a node below it. A
 	// whiteout hides only what earlier layers wrote.
 	layer int
@@ -216,6 +220,7 @@ func (t *tree) put(dir *node, name string, n *node) error {
 		return fmt.Errorf("the names and link targets of the image take more than %d bytes", maxNameBytes)
 	}
 	dir.children[strings.Clone(name)] = n
+	dir.peak = max(dir.peak, len(dir.children))
 	return nil
 }
 
@@ -260,6 +265,7 @@ func (t *tree) whiteout(parents []string, name string, layer int) error {
 	case n == nil:
 	case n.layer < layer:
 		t.remove(dir, hidden)
+		dir.shrink()
 	case n.isDir():
 		t.hide(n, layer)
 	}
@@ -290,6 +296,20 @@ func (t *tree) hideBelow(dir *node, layer int) {
 			t.hide(n, layer)
 		}
 	}
+	dir.shrink()
+}
+
+// shrink moves the entries of a directory to a new map once removals leave
+// it with fewer than half of its peak, so that its memory follows the files
+// that the tree counts. A move copies fewer entries than removals took out
+// since the last move.
+func (n *node) shrink() {
+	if len(n.children) >= n.peak/2 {
+		return
+	}
+	children := make(map[string]*node, len(n.children))
+	maps.Copy(children, n.children)
+	n.children, n.peak = children, len(children)
 }
 
 // linkTarget returns the file that a hard link names.

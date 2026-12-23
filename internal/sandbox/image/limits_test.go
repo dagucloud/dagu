@@ -328,6 +328,58 @@ func TestPAXNames(t *testing.T) {
 	assert.Less(t, kept, int64(entries*comment/4))
 }
 
+// The memory of the tree follows the files that it holds, not the files that
+// its layers ever wrote. Each layer fills a directory and removes the files
+// of the directory that the layer before it filled, so the tree holds as
+// many files after the last layer as after the first.
+func TestTreeMemory(t *testing.T) {
+	const files, layers = 1 << 13, 8
+	tests := []struct {
+		name string
+		// remove returns the entries that remove the files of dir.
+		remove func(dir string) []entry
+	}{
+		{
+			name:   "opaque",
+			remove: func(dir string) []entry { return []entry{file(dir+"/"+opaqueWhiteout, "")} },
+		},
+		{
+			name: "whiteouts",
+			remove: func(dir string) []entry {
+				var entries []entry
+				for i := range files {
+					entries = append(entries, file(fmt.Sprintf("%s/%sf%d", dir, whiteoutPrefix, i), ""))
+				}
+				return entries
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tr := newTree()
+			apply := func(layer int) {
+				var entries []entry
+				if layer > 0 {
+					entries = tt.remove(fmt.Sprintf("d%d", layer-1))
+				}
+				for i := range files {
+					entries = append(entries, file(fmt.Sprintf("d%d/f%d", layer, i), ""))
+				}
+				require.NoError(t, tr.apply(layer, bytes.NewReader(layerOf(entries...).tar(t))))
+			}
+			before := heapAlloc()
+			apply(0)
+			first := heapAlloc() - before
+			for layer := 1; layer < layers; layer++ {
+				apply(layer)
+			}
+			last := heapAlloc() - before
+			runtime.KeepAlive(tr)
+			assert.Less(t, last, first*3/2)
+		})
+	}
+}
+
 // heapAlloc returns the bytes of the heap's live objects.
 func heapAlloc() int64 {
 	runtime.GC()
