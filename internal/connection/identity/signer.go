@@ -57,6 +57,9 @@ type Run struct {
 	// Root is the root run. It is the run itself or zero unless the run is a
 	// child run.
 	Root ir.DAGRunRef
+	// Calls lead to a child run in the process of a run from that run. They
+	// are empty for any other run.
+	Calls []ir.DAGCall
 }
 
 // Admission is a Source that checks the identities of its run before the

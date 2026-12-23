@@ -24,11 +24,10 @@ Implemented so far, with the switch on:
 - [CLI](#cli) and [Identity API](#identity-api).
 - [Identity Connections](#identity-connections).
 - [Testing an Identity](#testing-an-identity).
-- [Runs](#runs), [Secrets](#secrets), [S3 Actions](#s3-actions),
+- [Runs](#runs), [Tokens on Workers](#tokens-on-workers),
+  [Secrets](#secrets), [S3 Actions](#s3-actions),
   [Files and Variables](#files-and-variables), and
-  [Step Attempts](#step-attempts), for a run on the server's host. A run on a
-  worker gets no tokens yet, so a step or a secret with an identity fails
-  there.
+  [Step Attempts](#step-attempts).
 - [Setup Documents](#setup-documents), by `dagu identity setup`, the
   [Setup API](#setup-api), and the web UI. No template is published yet, so
   there is no quick-create link.
@@ -401,6 +400,125 @@ So the subject has two limits:
   A retry of a run that was recorded with its links resolved, and such a run
   that was still queued, are then `inline`.
 
+#### Tokens on Workers
+
+A worker holds no key and signs nothing. It asks its coordinator for each
+token, with the request `MintIdentityToken`. The coordinator signs the token
+with the keys, the server ID, and the pinned issuer of its data directory, and
+answers it with its lifetime in seconds and the identity's settings. It calls
+no cloud.
+
+A request says which run, step, retry, and identity it is for. Nothing in it
+becomes a claim: the coordinator refuses it, with `PermissionDenied`, unless
+its records show that:
+
+- the attempt was dispatched to the worker, which the claim token of the
+  attempt proves, or the [worker certificate](108-peer-transport.md#runs-of-a-certificate)
+  that accepted it
+- the run is that of the attempt, or a child run in the attempt's process: each
+  [call](#calls-on-workers) that leads to it is one of the DAG before it, and the
+  worker reported the child run
+- the run has no final status
+- for a step, the step gets the identity, it has not ended, and the request
+  has its retry count
+- for a secret, the DAG names the identity for its secrets
+
+The check of a [run](#runs) before its first secret and step holds on a worker
+too: the worker asks the coordinator about each identity that the DAG names.
+The answer holds the settings and no token, and needs no report of the run.
+
+- With the switch off on the coordinator, it refuses each request.
+- **Upgrade every worker, and turn the switch on there, before any DAG names an
+  identity.** A run whose DAG, or a DAG in the same file, names one goes only
+  to a worker that reports the consumer `identity`. A child DAG of another file
+  does not count, so a worker without the feature or with the switch off can be
+  given the parent and run such a child in its own process. That worker ignores
+  the key `identity`. A Vault secret of the child is then read with the
+  `VAULT_TOKEN` of the worker.
+- A coordinator that does not know the request fails the run, and the error
+  says to upgrade the coordinator.
+- When the coordinator cannot be reached, the step or the secret fails.
+- No log of the coordinator or of the worker holds a token.
+
+##### Calls on Workers
+
+The file of a child DAG decides its `sub`, and two files can hold DAGs of one
+name. So a worker tells the calls that lead to a child run, from the run that it
+was given down: for each call, the name that the step gives and the SHA-256 of
+the definition that the worker loaded. The coordinator starts at its own record
+of the run that the worker was given, and finds each DAG itself:
+
+- A step of the DAG reached so far must spell out the name. A DAG that only
+  stands in the same file, or that a step only enqueues, is not called. A step
+  with `nodes` calls its own DAG.
+- The name finds a DAG as the step does: one in the file of the DAG reached so
+  far, or else a DAG file. A DAG of the same name and text in another file does
+  not count, not even in that of a run further up.
+- The definition must be the one that the coordinator holds at the time of the
+  request. It records none of a child run in the process of its caller, so when
+  that child's file is edited, the run gets no more tokens. Start the root run
+  again.
+- A run below a DAG that no step calls by a spelled-out name, such as one that
+  an expression names, an action's, or a tool's of an agent step, gets no
+  token. Neither does that DAG.
+- At most 100 calls can lead to a run.
+
+##### Dispatches of Workers
+
+A dispatch names the DAG's file and its definition, and a worker can dispatch
+too: a child run of its run goes through its coordinator. So for a DAG that
+names an identity, the coordinator records what its own records show:
+
+- The run gets the file and the workspace of the DAG that the coordinator
+  recorded for the run before, with the same definition, or that its
+  [calls](#calls-on-workers) find. When its caller runs on a worker and the
+  calls find none, the dispatch is refused.
+- A run of a [backfill](086-backfill.md) keeps the file of the text that the
+  backfill pinned, and so do its retries and the runs of the DAGs in that text.
+- A caller on the server's host may compute the name. When that name does not
+  find the definition, the child run is `inline` and has the workspace of its
+  caller, as for an action's DAG. A `workspace` label in the dispatch or in its
+  base config gives it no other.
+- Without such a record, a root run gets the file that the dispatch names, if
+  it holds the definition, and the workspace of the definition. A file that
+  was edited since the dispatch gives the run no token while namespaces are
+  off. A spec without a file is `inline` in its own workspace.
+- `root_dag` of a root run whose DAG names no identity is `inline` once the
+  DAG's file no longer holds the definition that the run recorded.
+
+##### Trust in Workers
+
+What a worker can reach depends on how it joined:
+
+- **With the peer token, every worker is trusted with every identity that its
+  coordinator can mint.** All of them hold the same credential, which is also
+  that of the server and the scheduler. A worker that is taken over can start
+  any DAG and be given the run. It can also start an inline spec in any
+  namespace, or with any `workspace` label, and get tokens for it. A
+  coordinator that accepts calls without the token trusts everyone who reaches
+  its port in the same way.
+- **With a [worker certificate](108-peer-transport.md#worker-certificate), a
+  worker gets tokens only for the runs that it holds**, and for the child runs
+  that those call. It starts a run of a DAG that names an identity only as
+  a child run, and only when the [calls](#calls-on-workers) that lead to it
+  begin at a run that it holds, with the base config that the coordinator
+  holds, and under the name that its step or its file gives. Any other start of
+  such a DAG is refused before it runs, and the error gives the reason. When an
+  expression gives the name, it says to write the name in the step, or to run
+  the parent on the server's host. A worker can still start any DAG that names
+  no identity, but unless calls lead to that DAG in the same way, no child run
+  of it gets a token.
+- **A certificate does not limit which waiting runs a worker can claim.** It
+  binds neither the worker's ID nor its labels, so a worker that is taken over
+  can claim a run that `worker_selector` meant for others, and get its tokens.
+- A coordinator that lost the record of a run that a certificate holds gives it
+  no more tokens, and so does one whose switch was off when the run started.
+  Start the run again.
+- In a run that it was given, a worker decides what the steps do. It also says
+  which step runs, at which retry, which child runs start, and with which
+  parameters. So `step`, `step_retry`, and the `run_id` of a child run are
+  what the worker reported.
+
 ### Issuer
 
 A server has one issuer, which every trust policy names.
@@ -504,7 +622,8 @@ sends it the published keys.
 - A run with an identity sends the published keys before its first step, when
   its tokens will name the Dagu Cloud issuer and Dagu Cloud lacks the keys.
   It creates the first key when there is none, and pins no issuer. After five
-  seconds, or a failure, the run goes on and logs a warning.
+  seconds, or a failure, the run goes on and logs a warning. For a run on a
+  worker, the coordinator sends the keys and logs the warning.
 - A [test of an identity](#testing-an-identity) does the same before it mints.
   When the server runs the test, it then repeats a failed request, as below.
   `dagu identity test` runs in its own process and tries once. The next test
@@ -674,8 +793,8 @@ accepts this server's tokens, and with which settings. It holds no secret.
   connection.
 - `with.connection`, mail, the `connection` secret provider, `mcp_servers`, and
   model steps refuse an identity connection.
-- No request returns a token for one. A worker that asks the coordinator for
-  its token is refused.
+- No request for the token of a connection returns one for it. A worker asks
+  for the tokens of a run as [Tokens on Workers](#tokens-on-workers) states.
 - A run on a worker may use one whatever host its settings name: the host that
   runs the step reaches the target.
 

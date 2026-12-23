@@ -37,6 +37,7 @@ const runtimeProfileOrigin = "runtime_profile"
 type Context struct {
 	DAGRunID            string
 	RootDAGRun          ir.DAGRunRef
+	CallPath            ir.CallPath
 	RetryPath           dagrun.RetryPath
 	IncludeDownstream   bool
 	BypassPreconditions bool
@@ -332,6 +333,13 @@ func WithDAGLoader(loader DAGLoader) ContextOption {
 func WithRootDAGRun(ref ir.DAGRunRef) ContextOption {
 	return func(o *contextOptions) {
 		o.RootDAGRun = ref
+	}
+}
+
+// WithCallPath sets how the run came about, for a child run.
+func WithCallPath(path ir.CallPath) ContextOption {
+	return func(o *contextOptions) {
+		o.CallPath = path
 	}
 }
 

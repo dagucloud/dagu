@@ -66,6 +66,9 @@ type SubDAGExecutor struct {
 
 	// nodeStep names the parent's command step the child runs alone.
 	nodeStep string
+
+	// callName is the name that the DAG was looked up by, or empty.
+	callName string
 }
 
 // WorkspaceSeed contains workspace contents shared across a DAG-run hierarchy.
@@ -97,6 +100,7 @@ func NewSubDAGExecutor(ctx context.Context, childName string) (*SubDAGExecutor, 
 		dag.Location = tempFile
 
 		executor := newSubDAGExecutor(ctx, rCtx, dag, tempFile)
+		executor.callName = childName
 		if seed, ok := workspaceSeedFromContext(ctx); ok {
 			executor.SetWorkspaceSeed(seed)
 		}
@@ -115,7 +119,9 @@ func NewSubDAGExecutor(ctx context.Context, childName string) (*SubDAGExecutor, 
 		return nil, fmt.Errorf("sub-DAG %q resolved to nil (hint: parent DAG may have been dispatched to a worker without local DAG cache — consider setting worker_selector: local on the parent DAG): %w", childName, persis.ErrDAGNotFound)
 	}
 
-	return newSubDAGExecutor(ctx, rCtx, dag, ""), nil
+	executor := newSubDAGExecutor(ctx, rCtx, dag, "")
+	executor.callName = childName
+	return executor, nil
 }
 
 // NewSubDAGExecutorForDAG creates a SubDAGExecutor for an already-loaded DAG.
@@ -153,6 +159,13 @@ func newSubDAGExecutor(ctx context.Context, rCtx runctx.Context, dag *ir.DAG, te
 		dagCtx:            rCtx,
 		killed:            make(chan struct{}),
 	}
+}
+
+func (e *SubDAGExecutor) call() ir.DAGCall {
+	if e.nodeStep != "" {
+		return ir.DAGCall{NodeStep: e.nodeStep}
+	}
+	return ir.NewDAGCall(e.callName, e.DAG)
 }
 
 func (e *SubDAGExecutor) SetExternalStepRetry(enabled bool) {
@@ -360,6 +373,7 @@ func (e *SubDAGExecutor) subWorkflowRequest(ctx context.Context, runParams RunPa
 		Node:              runParams.Node,
 		TargetWorkerID:    runParams.TargetWorkerID,
 		NodeStep:          e.nodeStep,
+		CallPath:          rCtx.CallPath.Extend(parent.ID, e.call()),
 		TargetNodes:       rCtx.TargetNodes,
 		ConfirmRecord:     runParams.ConfirmRecord,
 	}
