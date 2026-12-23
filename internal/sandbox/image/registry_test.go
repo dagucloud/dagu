@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"runtime"
 	"strings"
 	"sync"
@@ -151,6 +152,30 @@ func TestLoginOrigin(t *testing.T) {
 			defer mu.Unlock()
 			assert.Empty(t, leaked)
 		})
+	}
+}
+
+// The login follows a redirect only to the registry's own scheme, host, and
+// port, which a URL may name with or without the default port.
+func TestSameOrigin(t *testing.T) {
+	tests := []struct {
+		a, b string
+		want bool
+	}{
+		{"https://r.example/v2/", "https://r.example/blob", true},
+		{"https://r.example/", "https://R.EXAMPLE:443/", true},
+		{"http://localhost/", "http://localhost:80/", true},
+		{"https://[::1]:5000/", "https://[::1]:5000/x", true},
+		{"https://r.example/", "https://r.example:8443/", false},
+		{"https://r.example/", "http://r.example/", false},
+		{"https://r.example/", "https://cdn.r.example/", false},
+	}
+	for _, tt := range tests {
+		a, err := url.Parse(tt.a)
+		require.NoError(t, err)
+		b, err := url.Parse(tt.b)
+		require.NoError(t, err)
+		assert.Equal(t, tt.want, sameOrigin(a, b), "%s and %s", tt.a, tt.b)
 	}
 }
 

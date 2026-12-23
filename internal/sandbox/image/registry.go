@@ -505,7 +505,22 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 
 // sameOrigin reports whether a and b have the same scheme, host, and port.
 func sameOrigin(a, b *url.URL) bool {
-	return a.Scheme == b.Scheme && strings.EqualFold(a.Host, b.Host)
+	return a.Scheme == b.Scheme && strings.EqualFold(a.Hostname(), b.Hostname()) && port(a) == port(b)
+}
+
+// port returns the port of u, or the default port of its scheme when u
+// names none.
+func port(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	switch u.Scheme {
+	case "http":
+		return "80"
+	case "https":
+		return "443"
+	}
+	return ""
 }
 
 // httpsOnly refuses requests that are not HTTPS, but for those to a registry
