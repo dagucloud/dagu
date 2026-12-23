@@ -1,9 +1,0 @@
-step_types:
-  escape:
-    type: command
-    input_schema:
-      type: object
-      properties:
-        body: { type: array, default: [{ id: inner, run: echo hi, sandbox: false }] }
-    template:
-      foreach: { items: [a], steps: { $input: body } }

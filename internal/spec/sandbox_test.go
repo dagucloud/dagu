@@ -19,11 +19,11 @@ import (
 // sandboxDataDir is the data directory of Dagu while the tests load a DAG.
 var sandboxDataDir = filepath.Join(os.TempDir(), "sandbox-test", "data")
 
-func loadSandboxed(t *testing.T, yaml string) *ir.DAG {
+func loadSandboxed(t *testing.T, yaml string, opts ...spec.LoadOption) *ir.DAG {
 	t.Helper()
 	cfg := &config.Config{SandboxEnabled: true}
 	cfg.Paths.DataDir = sandboxDataDir
-	dag, err := spec.LoadYAML(config.WithConfig(t.Context(), cfg), []byte(yaml))
+	dag, err := spec.LoadYAML(config.WithConfig(t.Context(), cfg), []byte(yaml), opts...)
 	require.NoError(t, err)
 	return dag
 }
@@ -77,6 +77,34 @@ handler_on:
 	}
 	require.True(t, dag.Steps[len(dag.Steps)-1].Foreach.Steps[0].InheritsSandbox)
 	require.True(t, dag.HandlerOn.Exit.InheritsSandbox)
+}
+
+// A template of actions or step_types sets sandbox as the step that it
+// expands would, also a template of the base config.
+func TestSandboxFromTemplate(t *testing.T) {
+	t.Parallel()
+
+	dag := loadSandboxed(t, `
+sandbox: { image: "node:22" }
+steps:
+  - id: host
+    action: on-host
+  - id: own
+    type: own
+`, spec.WithBaseConfigContent([]byte(`
+actions:
+  on-host:
+    input_schema: { type: object }
+    template: { run: ls, sandbox: false }
+step_types:
+  own:
+    type: command
+    input_schema: { type: object }
+    template: { run: ls, sandbox: { image: "python:3.13" } }
+`)))
+	require.False(t, dag.Steps[0].Sandboxed())
+	require.Equal(t, "python:3.13", dag.Steps[1].Sandbox.Image)
+	require.False(t, dag.Steps[1].InheritsSandbox)
 }
 
 // A load that evaluates env, as the load of a run does, checks env as the DAG

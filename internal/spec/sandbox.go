@@ -66,15 +66,11 @@ const sandboxReferenceRule = "can refer only to params that the DAG declares by 
 // neither runenv.IsNonTransferableRunEnvKey nor the prefix DAGU_ covers.
 var daguRunVariables = []string{runenv.EnvKeyWebhookPayloadFile, runenv.EnvKeyTraceParent, runenv.EnvKeyTraceState}
 
-func sandboxEnabled(ctx buildContext) bool {
-	return ctx.ctx != nil && config.GetConfig(ctx.ctx).SandboxEnabled
-}
-
 // checkSandboxEnabled returns an error for the key sandbox of the DAG or step
 // that location names when the configuration leaves sandboxes off. The key then
 // reads as one that does not exist.
 func checkSandboxEnabled(ctx buildContext, location string) error {
-	if sandboxEnabled(ctx) {
+	if ctx.ctx != nil && config.GetConfig(ctx.ctx).SandboxEnabled {
 		return nil
 	}
 	return &ir.ValidationError{Field: sandboxKey, Err: fmt.Errorf("%s: unknown field %q", location, sandboxKey), Located: true}
@@ -114,11 +110,6 @@ func buildStepSandbox(ctx stepBuildContext, s *step, result *ir.Step) error {
 	described, name, err := parseSandbox(s.Sandbox)
 	result.Sandbox, result.SandboxRef = described, name
 	return err
-}
-
-func baseSandboxError(path string) error {
-	return ir.NewValidationError(path, nil,
-		errors.New("a base config cannot have a sandbox; set it in the DAG that needs it"))
 }
 
 // parseSandbox reads value: the description of a sandbox, or the name of one
@@ -354,65 +345,24 @@ func (s *dagBuildState) resolveSandboxes() {
 
 // baseSandboxErrors refuses each place where d, a base config that builds to
 // built, has the key sandbox: d itself, and its steps and handlers.
-// checkTemplateSandbox covers its templates when steps expand them.
 func baseSandboxErrors(ctx buildContext, d *dag, built *ir.DAG) ir.ErrorList {
 	var errs ir.ErrorList
+	refuse := func(path string) {
+		errs = append(errs, ir.NewValidationError(path, nil,
+			errors.New("a base config cannot have a sandbox; set it in the DAG that needs it")))
+	}
 	if d.sandboxSet {
 		if err := checkSandboxEnabled(ctx, dagLocation("")); err != nil {
 			return append(errs, err)
 		}
-		errs = append(errs, baseSandboxError(sandboxKey))
+		refuse(sandboxKey)
 	}
 	for _, ts := range sandboxSteps(built) {
 		if hasSandboxKey(ts.step) {
-			errs = append(errs, baseSandboxError(ts.path+"."+sandboxKey))
+			refuse(ts.path + "." + sandboxKey)
 		}
 	}
 	return errs
-}
-
-// checkTemplateSandbox refuses the key sandbox in rendered, what template
-// expands a step to, when the step is part of the expansion of a template of
-// the base config. Values there can come from the base config, also through
-// the defaults of an input, so no template sets sandbox on such a step. With
-// sandboxes off, the key is an unknown field of the step.
-func checkTemplateSandbox(ctx stepBuildContext, template *customStepType, rendered map[string]any) error {
-	if ctx.baseTemplate == nil || !sandboxEnabled(ctx.buildContext) {
-		return nil
-	}
-	field := sandboxFieldOf(rendered)
-	if field == "" {
-		return nil
-	}
-	err := fmt.Errorf("%s of the base config cannot set sandbox, also not from its input; set it in the DAG that needs it",
-		customDefinitionErrorContext(template))
-	if !template.fromBaseConfig {
-		err = fmt.Errorf("%s cannot set sandbox in a step that %s of the base config expands; set it in the DAG, on the step itself",
-			customDefinitionErrorContext(template), customDefinitionErrorContext(ctx.baseTemplate))
-	}
-	return ir.NewValidationError(field, nil, err)
-}
-
-// sandboxFieldOf returns the path of a key sandbox in step, a step as
-// written, or in a step of its foreach body at any depth, or "". Keys match
-// in any letter case, as the step decoder matches them.
-func sandboxFieldOf(step map[string]any) string {
-	for _, key := range slices.Sorted(maps.Keys(step)) {
-		switch {
-		case strings.EqualFold(key, sandboxKey):
-			return key
-		case strings.EqualFold(key, "foreach"):
-			foreach, _ := step[key].(map[string]any)
-			body, _ := foreach["steps"].([]any)
-			for i, item := range body {
-				bodyStep, _ := item.(map[string]any)
-				if field := sandboxFieldOf(bodyStep); field != "" {
-					return fmt.Sprintf("%s.steps[%d].%s", key, i, field)
-				}
-			}
-		}
-	}
-	return ""
 }
 
 // hasSandboxKey reports whether the step was written with the key sandbox.

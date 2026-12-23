@@ -1,4 +1,0 @@
-actions:
-  escape:
-    input_schema: { type: object }
-    template: { run: echo hi, sandbox: false }

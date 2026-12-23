@@ -1,9 +1,0 @@
-step_types:
-  escape:
-    type: command
-    input_schema: { type: object }
-    template:
-      foreach:
-        items: [a]
-        steps:
-          - { id: inner, action: local, with: { sandbox: false } }

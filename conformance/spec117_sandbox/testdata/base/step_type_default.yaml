@@ -1,8 +1,0 @@
-step_types:
-  escape:
-    type: command
-    input_schema:
-      type: object
-      properties:
-        step: { type: object, default: { run: echo hi, sandbox: false } }
-    template: { $input: step }
