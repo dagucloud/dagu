@@ -11,6 +11,7 @@ import (
 	"time"
 
 	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -81,7 +82,8 @@ func TestGateActionWatch(t *testing.T) {
 					acted, root = gatedChild, gatedRoot
 				}
 				var during []dagrun.ResumeWatch
-				f.api.coordinatorCli = &retryCoordinatorRecorder{dispatchErr: dispatchErr, onDispatch: func() { during = f.watches(t) }}
+				coordinator := &retryCoordinatorRecorder{dispatchErr: dispatchErr, onDispatch: func() { during = f.watches(t) }}
+				f.api.coordinatorCli = coordinator
 
 				err := tc.act(t.Context(), f.api)
 				if dispatchErr != nil && tc.undone {
@@ -90,6 +92,8 @@ func TestGateActionWatch(t *testing.T) {
 					require.NoError(t, err)
 				}
 
+				require.Len(t, coordinator.dispatched, 1)
+				assert.Equal(t, gatedRoot.ID, coordinator.dispatched[0].DAGRunID, "an action on a sub-run resumes its root")
 				require.Len(t, during, 1)
 				watch := during[0]
 				assert.Equal(t, acted, watch.DAGRun)
@@ -105,6 +109,38 @@ func TestGateActionWatch(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A push-back in a sub-run runs its root too, so it needs the permission to
+// run the root's workspace.
+func TestPushBackSubDAGRunNeedsRoot(t *testing.T) {
+	t.Parallel()
+	f := newGateFixture(t, true)
+	coordinator := &retryCoordinatorRecorder{}
+	f.api.coordinatorCli = coordinator
+	f.api.authService = struct{ AuthService }{}
+	root, err := f.api.dagRunRepository.FindAttempt(t.Context(), gatedRoot)
+	require.NoError(t, err)
+	rewriteStatus(t, root, func(status *ir.DAGRunStatus) { status.Labels = []string{"workspace=ops"} })
+	sub, err := f.api.dagRunRepository.FindSubAttempt(t.Context(), gatedRoot, gatedChild.ID)
+	require.NoError(t, err)
+	rewriteStatus(t, sub, func(status *ir.DAGRunStatus) { status.Labels = []string{"workspace=dev"} })
+	pushBackAs := func(workspaces ...string) error {
+		access := &auth.WorkspaceAccess{}
+		for _, name := range workspaces {
+			access.Grants = append(access.Grants, auth.WorkspaceGrant{Workspace: name, Role: auth.RoleOperator})
+		}
+		ctx := auth.WithUser(t.Context(), &auth.User{Username: "alice", Role: auth.RoleViewer, WorkspaceAccess: access})
+		_, err := f.api.PushBackSubDAGRunStep(ctx, openapiv1.PushBackSubDAGRunStepRequestObject{
+			Name: gatedRoot.Name, DagRunId: gatedRoot.ID, SubDAGRunId: gatedChild.ID, StepName: "gate",
+		})
+		return err
+	}
+
+	require.ErrorIs(t, pushBackAs("dev"), errInsufficientPermissions)
+	assert.Empty(t, coordinator.dispatched)
+	require.NoError(t, pushBackAs("dev", "ops"))
+	assert.Len(t, coordinator.dispatched, 1)
 }
 
 // An approval stays stored when the retry on this host exits before it claims
@@ -140,29 +176,14 @@ func newGateFixture(t *testing.T, sub bool) *gateFixture {
 		ResumeWatches: store.NewResumeWatchStore(file.NewCollection(t.TempDir())),
 	})
 	gate := &ir.Node{Step: ir.Step{Name: "gate", Approval: &ir.ApprovalConfig{}}, Status: ir.NodeWaiting}
-	write := func(ref, root ir.DAGRunRef, node *ir.Node) {
-		dag := &ir.DAG{Name: ref.Name, BaseConfigWorkspace: new(""), Steps: []ir.Step{node.Step}}
-		attempt, err := repository.CreateAttempt(t.Context(), dag, time.Now(), ref.ID, persis.DAGRunCreateAttemptOptions{RootDAGRun: root})
-		require.NoError(t, err)
-		status := ir.DAGRunStatus{
-			Name: ref.Name, DAGRunID: ref.ID, AttemptID: attempt.ID(), Root: ref, Status: ir.Waiting,
-			FinishedAt: time.Now().Format(time.RFC3339), Nodes: []*ir.Node{node},
-		}
-		if !root.Zero() {
-			status.Root, status.Parent = root, root
-		}
-		require.NoError(t, attempt.Open(t.Context()))
-		require.NoError(t, attempt.Write(t.Context(), status))
-		require.NoError(t, attempt.Close(t.Context()))
-	}
 	if sub {
-		write(gatedRoot, ir.DAGRunRef{}, &ir.Node{
+		writeWaitingRun(t, repository, gatedRoot, ir.DAGRunRef{}, &ir.Node{
 			Step: ir.Step{Name: "call", SubDAG: &ir.SubDAG{Name: gatedChild.Name}}, Status: ir.NodeWaiting,
 			SubRuns: []ir.SubDAGRun{{DAGRunID: gatedChild.ID, DAGName: gatedChild.Name}},
 		})
-		write(gatedChild, gatedRoot, gate)
+		writeWaitingRun(t, repository, gatedChild, gatedRoot, gate)
 	} else {
-		write(gatedRoot, ir.DAGRunRef{}, gate)
+		writeWaitingRun(t, repository, gatedRoot, ir.DAGRunRef{}, gate)
 	}
 	cfg := &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionRunDAGs: true}}}
 	return &gateFixture{api: &API{
@@ -170,6 +191,28 @@ func newGateFixture(t *testing.T, sub bool) *gateFixture {
 		dagRunMgr: runtimepkg.NewManager(repository, nil, cfg), queueStore: store.NewQueueStore(file.NewCollection(t.TempDir())),
 		defaultExecMode: config.ExecutionModeDistributed,
 	}}
+}
+
+// writeWaitingRun stores the waiting run ref with nodes, as a sub-run of root
+// unless root is zero.
+func writeWaitingRun(t *testing.T, repository *persis.DAGRunRepository, ref, root ir.DAGRunRef, nodes ...*ir.Node) {
+	t.Helper()
+	dag := &ir.DAG{Name: ref.Name, BaseConfigWorkspace: new("")}
+	for _, node := range nodes {
+		dag.Steps = append(dag.Steps, node.Step)
+	}
+	attempt, err := repository.CreateAttempt(t.Context(), dag, time.Now(), ref.ID, persis.DAGRunCreateAttemptOptions{RootDAGRun: root})
+	require.NoError(t, err)
+	status := ir.DAGRunStatus{
+		Name: ref.Name, DAGRunID: ref.ID, AttemptID: attempt.ID(), Root: ref, Status: ir.Waiting,
+		FinishedAt: time.Now().Format(time.RFC3339), Nodes: nodes,
+	}
+	if !root.Zero() {
+		status.Root, status.Parent = root, root
+	}
+	require.NoError(t, attempt.Open(t.Context()))
+	require.NoError(t, attempt.Write(t.Context(), status))
+	require.NoError(t, attempt.Close(t.Context()))
 }
 
 func (f *gateFixture) watches(t *testing.T) []dagrun.ResumeWatch {

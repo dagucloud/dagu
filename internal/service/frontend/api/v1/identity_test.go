@@ -242,7 +242,7 @@ func TestIdentityDocuments(t *testing.T) {
 	assert.Equal(t, "https://dagu.example.com/ops/oidc", discovery["issuer"])
 	assert.Equal(t, "https://dagu.example.com/ops/oidc/jwks.json", discovery["jwks_uri"])
 
-	client.Get("/ops/oidc/jwks.json").ExpectStatus(http.StatusNotFound).Send(t)
+	assertNotFoundUncached(t, client, "/ops/oidc/jwks.json")
 	createIdentityKeys(t, server)
 	require.Eventually(t, func() bool {
 		return client.Get("/ops/oidc/jwks.json").Send(t).Response.StatusCode() == http.StatusOK
@@ -257,14 +257,22 @@ func TestIdentityDocuments(t *testing.T) {
 	}
 }
 
+// assertNotFoundUncached checks that no cache keeps the answer that a document
+// does not exist. A proxy that kept it would hide the first key.
+func assertNotFoundUncached(t *testing.T, client *test.APIClient, path string) {
+	t.Helper()
+	missing := client.Get(path).ExpectStatus(http.StatusNotFound).Send(t)
+	assert.Equal(t, "no-store", missing.Response.Header().Get("Cache-Control"), path)
+}
+
 func TestIdentityOff(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.Identity.PublicURL = "https://dagu.example.com"
 	}))
 	client := server.Client()
-	client.Get("/oidc/.well-known/openid-configuration").ExpectStatus(http.StatusNotFound).Send(t)
-	client.Get("/oidc/jwks.json").ExpectStatus(http.StatusNotFound).Send(t)
+	assertNotFoundUncached(t, client, "/oidc/.well-known/openid-configuration")
+	assertNotFoundUncached(t, client, "/oidc/jwks.json")
 	client.Get("/api/v1/identity").ExpectStatus(http.StatusNotFound).Send(t)
 	client.Post("/api/v1/identity/rotate", map[string]bool{}).ExpectStatus(http.StatusNotFound).Send(t)
 }

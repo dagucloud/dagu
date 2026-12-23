@@ -12654,7 +12654,7 @@ export interface components {
             agentRun: components["schemas"]["CliAgentRun"];
             /** @description The protocols that the model adapter of the CLI accepts, in the order it prefers them (Spec 093 "Choosing the Protocol"). Empty for a CLI with no adapter, which runs on its own sign-in. */
             protocols: components["schemas"]["CliProtocol"][];
-            /** @description The keys of an agent.run step that need a capability of the provider and that the CLI has (Spec 091 "Capabilities"): keys of with, and the step key output_schema. mcp_servers is among them when the CLI reaches the MCP gateway. */
+            /** @description The keys of the with of an agent.run step that need a capability of the provider and that the CLI has (Spec 091 "Capabilities"). mcp_servers is among them when the CLI reaches the MCP gateway. */
             agentRunKeys: string[];
             /** @description The built-in tools that an agent.run step of the CLI can turn on, in the order read, write, edit, search, shell (Spec 091 "Built-in tools"). Empty for a CLI that has none, or that cannot turn its own tools off. */
             builtinTools: components["schemas"]["CliBuiltinTool"][];

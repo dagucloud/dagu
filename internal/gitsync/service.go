@@ -580,7 +580,10 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 		items = append(items, item)
 	}
 
-	state, _ := s.stateManager.GetState()
+	state, err := s.stateManager.GetState()
+	if err != nil {
+		return localSyncResult{}, err
+	}
 	s.ensureSyncItemFileExtensions(state)
 
 	// Reconcile: detect missing/reappeared files before processing
@@ -3535,7 +3538,10 @@ func (s *serviceImpl) runAutoSync(ctx context.Context, stop <-chan struct{}, int
 // Helper methods
 
 func (s *serviceImpl) updateLastSyncError(err error) {
-	state, _ := s.stateManager.GetState()
+	state, stateErr := s.stateManager.GetState()
+	if stateErr != nil {
+		return
+	}
 	state.LastError = new(err.Error())
 	state.LastSyncStatus = "error"
 	_ = s.stateManager.Save(state)

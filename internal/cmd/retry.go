@@ -208,8 +208,11 @@ func runRetry(ctx *Context, args []string) error {
 		if len(retryPath.Hops) > 0 {
 			stepName = retryPath.RootStep()
 		}
-		if err := humantask.ValidateRetry(status, stepName); err != nil {
-			return err
+		// A resume along a path leaves the human tasks of the run waiting.
+		if !retryPath.ContinuesRuns() {
+			if err := humantask.ValidateRetry(status, stepName); err != nil {
+				return err
+			}
 		}
 	}
 
