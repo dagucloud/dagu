@@ -19,7 +19,7 @@ type Config struct {
 	WorkspaceBundleDir string
 
 	// TLS configuration
-	Insecure      bool   // h2c, unless InsecureUnset and a TLS source select built-in TLS
+	Insecure      bool   // h2c, unless InsecureUnset and a TLS source or the TLS files select TLS
 	CertFile      string // Client certificate
 	KeyFile       string // Client key
 	CAFile        string // CA certificate
