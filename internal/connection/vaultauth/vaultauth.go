@@ -199,7 +199,8 @@ func serverError(err error, status int, token string) error {
 		if response.RawError {
 			message = notVaultMessage
 		} else {
-			refused = status/100 == 4 && status != http.StatusTooManyRequests
+			// The JSON of a gateway has no errors of Vault.
+			refused = len(response.Errors) > 0 && status/100 == 4 && status != http.StatusTooManyRequests
 		}
 		if message == "" {
 			message = http.StatusText(status)
