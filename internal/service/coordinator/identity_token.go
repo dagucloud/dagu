@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -84,7 +83,7 @@ func (h *Handler) identitySigner(ctx context.Context) *identity.Signer {
 			}
 			return nil, err
 		}
-		// recordOrigin checked the file of a DAG that names an identity. Any
+		// recordOrigin checked the file of a DAG that uses an identity. Any
 		// other DAG counts as inline unless its file still holds it.
 		if holdsIdentity(dag) || !inDAGDirectory(configured, dag.Name, dag.SourceFile) {
 			return dag, nil
@@ -100,7 +99,7 @@ func (h *Handler) identitySigner(ctx context.Context) *identity.Signer {
 }
 
 // MintIdentityToken answers a new token of an identity that the DAG of a run
-// on the calling worker names for a step or for its secrets.
+// on the calling worker has for a step or for its secrets.
 func (h *Handler) MintIdentityToken(ctx context.Context, req *coordinatorv1.MintIdentityTokenRequest) (*coordinatorv1.MintIdentityTokenResponse, error) {
 	if h.identitySigner(ctx) == nil {
 		return nil, errIdentityOff
@@ -152,14 +151,11 @@ func (h *Handler) MintIdentityToken(ctx context.Context, req *coordinatorv1.Mint
 // before a run of dag. The run is admitted with that check alone, so that it
 // waits for Dagu Cloud once.
 func isFirstCheck(dag *ir.DAG, wanted identity.TokenRequest) bool {
-	step, identities := "", dag.SecretIdentities()
-	if steps := dag.IdentitySteps(); len(identities) == 0 && len(steps) > 0 {
-		step, identities = steps[0].Name, steps[0].Identities
-	}
-	if len(identities) == 0 || wanted.Step != step || wanted.Connection != identities[0].Connection {
+	used := dag.UsedIdentities()
+	if len(used) == 0 || wanted.Step != used[0].Step || wanted.Connection != used[0].Identity.Connection {
 		return false
 	}
-	target := identities[0].Target
+	target := used[0].Identity.Target
 	return target == nil || wanted.Provider == string(target.Provider)
 }
 
@@ -292,9 +288,9 @@ func (h *Handler) checkIdentity(ctx context.Context, dag *ir.DAG, name string) e
 		return errIdentityOff
 	}
 	wanted := identity.TokenRequest{Connection: name}
-	for _, step := range dag.IdentitySteps() {
-		if slices.ContainsFunc(step.Identities, func(named ir.Identity) bool { return named.Connection == name }) {
-			wanted.Step = step.Name
+	for _, use := range dag.UsedIdentities() {
+		if use.Identity.Connection == name {
+			wanted.Step = use.Step
 			break
 		}
 	}

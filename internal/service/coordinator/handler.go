@@ -155,7 +155,7 @@ type preparedDispatchAttempt struct {
 	// admitted is set when an earlier dispatch of the attempt reached the
 	// queue or a worker, so this one has nothing to add.
 	admitted bool
-	// holdsIdentity is set when the dispatched definition names an identity.
+	// holdsIdentity is set when the dispatched definition uses an identity.
 	holdsIdentity bool
 }
 

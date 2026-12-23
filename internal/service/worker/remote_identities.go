@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -49,42 +48,25 @@ type remoteIdentities struct {
 
 var _ identity.Admission = (*remoteIdentities)(nil)
 
-// Admit checks each identity that the DAG names on the coordinator, whose
+// Admit checks each identity that the DAG uses on the coordinator, whose
 // records also name the attempt. The coordinator sends the server's keys to
-// Dagu Cloud with the first check, that of the first secret identity or else of
-// the first step's.
+// Dagu Cloud with the first check.
 func (s *remoteIdentities) Admit(ctx context.Context, _ string) error {
 	providers := make(map[string]ir.IdentityProvider)
-	var checked []ir.Identity
 	var errs []error
-	check := func(step string, identities []ir.Identity) error {
-		for _, named := range identities {
-			if slices.Contains(checked, named) {
-				continue
-			}
-			checked = append(checked, named)
-			req := identity.TokenRequest{Connection: named.Connection, Step: step}
-			if named.Target != nil {
-				req.Provider = string(named.Target.Provider)
-			}
-			_, target, err := s.ask(ctx, req, true)
-			if errors.Is(err, errIdentityCoordinatorUpgrade) {
-				return err
-			}
-			if err != nil {
-				errs = append(errs, err)
-			}
-			providers[named.Connection] = target.Provider
+	for _, use := range s.dag.UsedIdentities() {
+		req := identity.TokenRequest{Connection: use.Identity.Connection, Step: use.Step}
+		if use.Identity.Target != nil {
+			req.Provider = string(use.Identity.Target.Provider)
 		}
-		return nil
-	}
-	if err := check("", s.dag.SecretIdentities()); err != nil {
-		return err
-	}
-	for _, step := range s.dag.IdentitySteps() {
-		if err := check(step.Name, step.Identities); err != nil {
+		_, target, err := s.ask(ctx, req, true)
+		if errors.Is(err, errIdentityCoordinatorUpgrade) {
 			return err
 		}
+		if err != nil {
+			errs = append(errs, err)
+		}
+		providers[req.Connection] = target.Provider
 	}
 	if err := errors.Join(errs...); err != nil {
 		return err

@@ -352,11 +352,12 @@ func TestMintIdentityTokenSecret(t *testing.T) {
 	assert.Equal(t, float64(0), claims["step_retry"])
 	assert.Equal(t, "jwt", resp.GetTarget().GetVault().GetMount())
 
-	_, err = run.mint(&coordinatorv1.MintIdentityTokenRequest{Provider: "aws"})
-	require.NoError(t, err)
-	_, err = run.mint(&coordinatorv1.MintIdentityTokenRequest{Provider: "oidc"})
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
-	assert.ErrorContains(t, err, `the DAG does not name this identity: "oidc" for a secret`)
+	// The DAG's own identity is for a secret of its provider.
+	for _, provider := range []string{"aws", "oidc"} {
+		_, err = run.mint(&coordinatorv1.MintIdentityTokenRequest{Provider: provider})
+		assert.Equal(t, codes.PermissionDenied, status.Code(err))
+		assert.ErrorContains(t, err, `the DAG does not name this identity: "`+provider+`" for a secret`)
+	}
 }
 
 // Criterion 5 of RFC 043: a worker gets no token for what it is not running,
@@ -713,7 +714,7 @@ func TestMintIdentityTokenCheck(t *testing.T) {
 	f := newIdentityFixture(t)
 	run := f.start(t, f.backupTask())
 	for name, req := range map[string]*coordinatorv1.MintIdentityTokenRequest{
-		"DAG":  {Provider: "aws"},
+		"DAG":  {Provider: "aws", StepName: "upload"},
 		"Step": {Provider: "oidc", StepName: "vault"},
 		"Child": called(&coordinatorv1.MintIdentityTokenRequest{
 			Provider: "oidc", StepName: "download", DagName: "restore", DagRunId: "child-1",
@@ -763,7 +764,7 @@ func TestMintIdentityTokenUploadsKeys(t *testing.T) {
 		checks []*coordinatorv1.MintIdentityTokenRequest
 	}{
 		"DAG": {backupDAG, []*coordinatorv1.MintIdentityTokenRequest{
-			{Provider: "aws"}, {Connection: "vault-ops"}, {Provider: "oidc", StepName: "vault"},
+			{Connection: "vault-ops"}, {Provider: "aws", StepName: "upload"}, {Provider: "oidc", StepName: "vault"},
 		}},
 		"Secret": {ops + "secrets:\n  - {name: PW, provider: vault, key: kv/pw, options: {identity: vault-ops}}\n" +
 			"steps:\n  - {id: a, run: ls, identity: {oidc: my-api}}\n", []*coordinatorv1.MintIdentityTokenRequest{

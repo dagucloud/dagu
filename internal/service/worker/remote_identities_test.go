@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
+	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
@@ -111,8 +112,8 @@ func TestRemoteIdentitiesError(t *testing.T) {
 	}
 }
 
-// Before the first step the worker checks each identity of the DAG once, for
-// what uses it. The answers tell which connections have one provider.
+// Before the first step the worker checks each identity that the DAG uses once,
+// for what uses it. The answers tell which connections have one provider.
 func TestRemoteIdentitiesAdmit(t *testing.T) {
 	t.Parallel()
 	backup, inline := ir.Identity{Connection: "backup-s3"}, ir.Identity{Target: &ir.IdentityTarget{Provider: ir.IdentityProviderOIDC, Audience: "a"}}
@@ -139,7 +140,11 @@ func TestRemoteIdentitiesAdmit(t *testing.T) {
 			}
 			return &coordinatorv1.MintIdentityTokenResponse{Target: convert.IdentityTargetToProto(target)}, nil
 		}))
-		source.dag = &ir.DAG{Name: "backup", Identities: []ir.Identity{backup}, Steps: []ir.Step{{Name: "upload", Identities: test.step}, {Name: "check"}}}
+		unused := ir.Identity{Target: &ir.IdentityTarget{Provider: ir.IdentityProviderVault}}
+		source.dag = &ir.DAG{
+			Name: "backup", Identities: []ir.Identity{backup, unused}, Secrets: []secretref.Ref{{Name: "DB_PASSWORD", Provider: "aws"}},
+			Steps: []ir.Step{{Name: "upload", Identities: test.step}, {Name: "check"}},
+		}
 		err := source.Admit(t.Context(), "attempt-1")
 		if test.want != "" {
 			assert.ErrorContains(t, err, test.want, name)

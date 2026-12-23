@@ -337,13 +337,9 @@ func identityOwnerOf(ctx *Context, signer *identity.Signer) (identityOwner, erro
 func identityTargetsIn(ctx *Context, signer *identity.Signer, namespaceName string, dag *ir.DAG) []ir.IdentityTarget {
 	var targets []ir.IdentityTarget
 	for _, defined := range append(slices.Collect(maps.Values(dag.LocalDAGs)), dag) {
-		named := defined.SecretIdentities()
-		for _, step := range defined.IdentitySteps() {
-			named = append(named, defined.IdentitiesOf(step)...)
-		}
-		for _, one := range named {
+		for _, use := range defined.IdentityUses() {
 			// No run gets a token for a connection that cannot be read.
-			if target, err := resolveIdentity(ctx, signer, namespaceName, one); err == nil {
+			if target, err := resolveIdentity(ctx, signer, namespaceName, use.Identity); err == nil {
 				targets = append(targets, target)
 			}
 		}

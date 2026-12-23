@@ -485,6 +485,31 @@ func TestIdentityUntracedRun(t *testing.T) {
 	}
 }
 
+// Nothing has to show who calls a DAG whose identity nothing uses, and its run
+// gets no token of that identity.
+func TestIdentityUnused(t *testing.T) {
+	t.Parallel()
+	for name, certificate := range map[string]bool{"PeerToken": false, "Certificate": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newIdentityFixture(t)
+			if certificate {
+				f.withCertificate(t)
+			}
+			require.NoError(t, f.dispatch(t, f.worker, &coordinatorv1.Task{
+				Operation: coordinatorv1.Operation_OPERATION_START, DagRunId: "run-1", Target: "list",
+				Definition: "identity: {oidc: my-api}\nsteps:\n  - {id: list, run: ls, identity: false}\n",
+				SourceFile: filepath.Join(f.dags, "etl", "backup.yaml"),
+			}))
+			run := f.claim(t)
+			for _, step := range []string{"", "list"} {
+				_, err := run.mint(&coordinatorv1.MintIdentityTokenRequest{Provider: "oidc", StepName: step})
+				assert.Equal(t, codes.PermissionDenied, status.Code(err))
+			}
+		})
+	}
+}
+
 // leaseReads counts the reads of a lease store.
 type leaseReads struct {
 	dispatch.DAGRunLeaseStore
