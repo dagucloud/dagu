@@ -366,12 +366,14 @@ only.
 A variable value moves the choice of GitHub skill sources to whoever supplies
 the parameter, so a DAG that forwards an untrusted parameter into
 `with.skills` lets that caller choose which skill content the agent loads.
-Forward only trusted parameters. Concurrent runs that share a working
-directory and name one skill from different sources are not detected, and a
+Forward only trusted parameters. Concurrent runs, and steps of one DAG
+that share a working directory, naming one skill from different sources are
+not detected when a variable supplies a source, and a
 publication interrupted before its ownership record is written needs a manual
 cleanup of the skill directory.
 
-Within a DAG, a skill name has one source: a skill of the skills directory and
+Within a DAG, a skill name has one source, checked at load for literal lists
+only: a skill of the skills directory and
 a skill from GitHub, or two different GitHub sources, cannot share a name.
 
 `dagu validate` reads each named skill of the skills directory as `chat.completion`
