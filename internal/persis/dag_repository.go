@@ -213,6 +213,12 @@ func (r *DAGRepository) IsSuspended(ctx context.Context, id string) (bool, error
 	return r.store.IsSuspended(ctx, id)
 }
 
+// CarrySuspension gives the DAG newID, whose file does not exist yet, the
+// suspension of the DAG oldID, for a caller that renames the file itself.
+func (r *DAGRepository) CarrySuspension(ctx context.Context, oldID, newID string) error {
+	return r.store.CarrySuspension(ctx, oldID, newID)
+}
+
 // SuspendedSince reports when the suspension of a DAG began, or false when
 // the DAG is not suspended.
 func (r *DAGRepository) SuspendedSince(ctx context.Context, id string) (time.Time, bool, error) {

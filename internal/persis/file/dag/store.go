@@ -1199,6 +1199,9 @@ func (store *Store) Rename(ctx context.Context, oldID, newID string) error {
 	if fileExists(newFilePath) || store.recursive && store.stemExists(newID, exceptPath) {
 		return persis.ErrDAGAlreadyExists
 	}
+	if err := store.CarrySuspension(ctx, oldID, newID); err != nil {
+		return fmt.Errorf("failed to carry the suspension of DAG %s: %w", oldID, err)
+	}
 	if err := fileutil.Rename(resolved.EntryPath, newFilePath); err != nil {
 		return err
 	}
