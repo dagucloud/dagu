@@ -1679,6 +1679,10 @@
           "type": "string",
           "description": "How long a worker stopping on SIGINT or SIGTERM drains running DAG runs before it cancels them. Default: '60s'. Set to '0' to wait without a bound. Set the supervisor's stop timeout at least 15s above this value (systemd TimeoutStopSec defaults to 90s, docker stop to 10s, Kubernetes terminationGracePeriodSeconds to 30s)."
         },
+        "share_screen": {
+          "type": "boolean",
+          "description": "Lets developers, managers, and admins watch this worker's screen in the web UI, including whatever a step shows on it. Admins only when namespaces are on. The desktop image turns it on. Default: false."
+        },
         "labels": {
           "oneOf": [
             {

@@ -3,6 +3,7 @@
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { workerScreenMessages } from '@/features/workers/screens/messages';
 import { identityMessages } from '@/features/identities/messages';
 import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
@@ -3691,6 +3692,7 @@ export const english = {
   ...workspaceMessages.en,
   ...backfillMessages.en,
   ...addWorkerMessages.en,
+  ...workerScreenMessages.en,
   ...mcpClientMessages.en,
   ...nodeTestMessages.en,
   ...workerNodeMessages.en,

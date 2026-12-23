@@ -164,6 +164,14 @@ service CoordinatorService {
   // root DAG-run of the caller's attempt, with the bytes that the turn
   // wrote and its record, or releases the turn and keeps nothing.
   rpc KeepConversationTurn (stream KeepConversationTurnChunk) returns (KeepConversationTurnResponse);
+
+  // SendScreen carries a worker's screen while someone watches it. The
+  // coordinator ends the call when the watchers leave or want another width.
+  rpc SendScreen (stream ScreenFrame) returns (SendScreenResponse);
+
+  // WatchScreens streams the screens of workers that share theirs, for the
+  // server. A slow reader gets the latest of each screen, not every frame.
+  rpc WatchScreens (WatchScreensRequest) returns (stream ScreenFrame);
 }
 
 // Request message for polling a task.
@@ -411,6 +419,7 @@ message WorkerInfo {
   // heartbeat did not say it has, so it gets only tasks of the default
   // namespace's own DAGs.
   bool default_namespace_only = 17;
+  bool shares_screen = 18; // As HeartbeatRequest.shares_screen
 }
 
 // How a worker's heartbeat reaches the coordinator.
@@ -449,6 +458,7 @@ message HeartbeatRequest {
   bool namespaces = 10; // As PollRequest.namespaces
   reserved 11;
   reserved "sandbox_mode";
+  bool shares_screen = 12; // The worker sends its screen when asked to
 }
 
 // A reading of the resources of the machine a worker runs on, or of its
@@ -488,6 +498,36 @@ message HeartbeatResponse {
   // Workers check this on each heartbeat and cancel matching running tasks.
   repeated CancelledRun cancelled_runs = 1;
   bool namespaces = 2; // As PollResponse.namespaces
+  ScreenWatch screen_watch = 3; // Set while someone watches the worker's screen
+}
+
+// ScreenWatch asks a worker for its screen.
+message ScreenWatch {
+  int32 width = 1; // Pixels the widest watcher shows; the screen is not enlarged to it
+  // The coordinator to send it to.
+  string owner_coordinator_id = 2;
+  string owner_coordinator_host = 3;
+  int32 owner_coordinator_port = 4;
+}
+
+// ScreenFrame is what changed on a worker's screen.
+message ScreenFrame {
+  string worker_id = 1;
+  bytes image = 2; // JPEG; empty when only the pointer moved
+  // The size of the screen, and the pointer's place on it, in its own pixels.
+  int32 width = 3;
+  int32 height = 4;
+  int32 pointer_x = 5;
+  int32 pointer_y = 6;
+}
+
+message SendScreenResponse {
+  int32 width = 1; // The width now wanted; 0 when nobody watches
+}
+
+message WatchScreensRequest {
+  repeated string worker_ids = 1;
+  int32 width = 2; // As ScreenWatch.width
 }
 
 message AckTaskClaimRequest {

@@ -506,6 +506,8 @@ type WorkerDef struct {
 	// ShutdownTimeout is a duration string such as "60s". Default: 60s; 0
 	// waits without a bound.
 	ShutdownTimeout string `mapstructure:"shutdown_timeout"`
+	// ShareScreen lets the worker's screen be watched. Default: false.
+	ShareScreen bool `mapstructure:"share_screen"`
 	// Labels accepts either a string "key=value,key2=value2,..." or map[string]string.
 	// When string, parsed as comma-separated key=value pairs.
 	Labels any `mapstructure:"labels"`

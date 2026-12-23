@@ -3873,3 +3873,11 @@ func TestNamespaceDirReadsLegacyDir(t *testing.T) {
 	require.NoError(t, os.Mkdir(filepath.Join(root, "@project-weather-id"), 0o750))
 	assert.Equal(t, filepath.Join(root, "@project-weather-id", "@library"), handler.namespaceDir(root))
 }
+
+func (*mockRemoteCoordinatorClient) SendScreenTo(context.Context, *coordinatorv1.ScreenWatch) (coordinatorv1.CoordinatorService_SendScreenClient, error) {
+	return nil, nil
+}
+
+func (*mockRemoteCoordinatorClient) WatchScreens(context.Context, *coordinatorv1.WatchScreensRequest, func(*coordinatorv1.ScreenFrame) error) error {
+	return nil
+}
