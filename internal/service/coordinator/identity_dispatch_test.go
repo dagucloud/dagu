@@ -614,3 +614,71 @@ func TestIdentityReportedStatus(t *testing.T) {
 		assert.Equal(t, claimsOf(t, first.GetToken()), claimsOf(t, resp.GetToken()), name)
 	}
 }
+
+// A backfill queues its runs with the text that it pinned, and records the file
+// of that text for the subject alone. A run on a worker keeps that file, and so
+// do its retries and child runs, whatever file the worker names.
+func TestIdentityBackfill(t *testing.T) {
+	t.Parallel()
+	const (
+		child = "name: load\nsteps:\n  - id: download\n    identity: {oidc: my-api}\n    run: ls\n"
+		call  = "steps:\n  - id: call\n    action: dag.run\n    with: {dag: load}\n"
+		local = call + "---\n" + child
+	)
+	for name, test := range map[string]struct {
+		definition string
+		// child is the text of load, whose file is in the subject.
+		child []byte
+		file  string
+	}{
+		"OwnIdentity": {"identity: {oidc: my-api}\n" + local, definitionIn(t, local, "load"), "etl/backup"},
+		"DAGOfFile":   {local, definitionIn(t, local, "load"), "etl/backup"},
+		"NoIdentity":  {call, []byte(child), "load"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newIdentityFixture(t)
+			f.writeDAG(t, "load.yaml", child)
+			dag, err := spec.LoadYAML(f.ctx, []byte(test.definition), spec.WithName("backup"))
+			require.NoError(t, err)
+			dag.IdentityFile = f.writeDAG(t, "etl/backup.yaml", "steps:\n  - run: echo edited\n")
+			queued, err := f.runs.CreateAttempt(f.ctx, dag, time.Now(), "run-1", persis.DAGRunCreateAttemptOptions{})
+			require.NoError(t, err)
+			require.NoError(t, queued.Open(f.ctx))
+			require.NoError(t, queued.Write(f.ctx, ir.DAGRunStatus{Name: "backup", DAGRunID: "run-1", AttemptID: queued.ID(), Status: ir.Queued}))
+			require.NoError(t, queued.Close(f.ctx))
+
+			root := ir.DAGRunRef{Name: "backup", ID: "run-1"}
+			check := func(resp *coordinatorv1.MintIdentityTokenResponse, err error) {
+				t.Helper()
+				require.NoError(t, err)
+				assert.Equal(t, "server:"+identityServerID+":namespace:default:dag:"+test.file, resp.GetSubject())
+				assert.Equal(t, "dag:etl/backup", claimsOf(t, resp.GetToken())["root_dag"])
+			}
+			inProcess := func(run *identityAttempt, childID string) {
+				t.Helper()
+				run.reportRun(t, ir.DAGRunStatus{
+					Name: "load", DAGRunID: childID, AttemptID: childID, Root: root, Parent: root, ClaimKey: run.task.AttemptKey,
+					Status: ir.Running, Nodes: []*ir.Node{node("download", ir.NodeRunning, 0)},
+				})
+				request := called(restoreRequest(), "load", test.child)
+				request.DagRunId, request.DagName = childID, "load"
+				check(run.mint(request))
+			}
+
+			task := &coordinatorv1.Task{Operation: coordinatorv1.Operation_OPERATION_START, DagRunId: "run-1", Target: "backup", Definition: test.definition}
+			run := f.start(t, task)
+			inProcess(run, "child-1")
+
+			dispatched := restoreTask()
+			dispatched.DagRunId, dispatched.Target, dispatched.Definition = "child-2", "load", string(test.child)
+			dispatched.RootDagRunName, dispatched.ParentDagRunName = "backup", "backup"
+			dispatched.SourceFile = f.writeDAG(t, "other/load.yaml", dispatched.Definition)
+			check(f.start(t, dispatched).mint(restoreRequest()))
+
+			run.report(t, ir.Failed)
+			retry := &coordinatorv1.Task{Operation: coordinatorv1.Operation_OPERATION_RETRY, DagRunId: "run-1", Target: "backup", Definition: test.definition}
+			inProcess(f.start(t, retry), "child-3")
+		})
+	}
+}

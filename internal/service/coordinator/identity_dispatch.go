@@ -58,7 +58,7 @@ func callOfTask(task *coordinatorv1.Task) dagCall {
 	return call
 }
 
-// recordOrigin sets the file and the identity workspace that the record of the
+// recordOrigin sets the files and the identity workspace that the record of the
 // run of task holds for dag, its definition. Those of a DAG that names an
 // identity are what the coordinator's own record of the definition holds.
 // Without one, only a root run, which the server starts, takes them from the
@@ -70,7 +70,17 @@ func (h *Handler) recordOrigin(ctx context.Context, task *coordinatorv1.Task, da
 	defined := dag.IdentityWorkspace
 	dag.SourceFile, dag.IdentityWorkspace = task.SourceFile, nil
 	signer := h.identitySigner(ctx)
-	if signer == nil || !holdsIdentity(dag) {
+	if signer == nil {
+		return nil
+	}
+	if !holdsIdentity(dag) {
+		// A retry of a run whose task names no file, such as that of a
+		// backfill, stays the same root to the child runs that have one.
+		if task.SourceFile == "" && task.ParentDagRunId == "" {
+			if earlier := h.earlierDAG(ctx, task, dag.Name); earlier != nil {
+				dag.IdentityFile = earlier.IdentityFile
+			}
+		}
 		return nil
 	}
 	// A run gets no token when a label given at its start names another
@@ -85,7 +95,7 @@ func (h *Handler) recordOrigin(ctx context.Context, task *coordinatorv1.Task, da
 		return err
 	}
 	if known != nil {
-		dag.SourceFile, dag.IdentityWorkspace = known.SourceFile, known.IdentityWorkspace
+		dag.SourceFile, dag.IdentityFile, dag.IdentityWorkspace = known.SourceFile, known.IdentityFile, known.IdentityWorkspace
 		return nil
 	}
 	dag.SourceFile = ""
@@ -117,6 +127,20 @@ func (h *Handler) recordedParent(ctx context.Context, task *coordinatorv1.Task) 
 	return dag
 }
 
+// earlierDAG returns the DAG called dagName that an earlier attempt of the run
+// of task recorded, or nil when it had another definition.
+func (h *Handler) earlierDAG(ctx context.Context, task *coordinatorv1.Task, dagName string) *ir.DAG {
+	attempt, err := h.latestAttempt(ctx, task, dagName)
+	if err != nil {
+		return nil
+	}
+	dag, err := attempt.ReadDAG(ctx)
+	if err != nil || dag == nil || !bytes.Equal(dag.YamlData, []byte(task.Definition)) {
+		return nil
+	}
+	return dag
+}
+
 // recordedDAG returns the DAG of the run of task as the coordinator recorded
 // it, or reads it from the namespace's DAGs: that of an earlier attempt of the
 // run, or for a child run the one that its call finds. It returns nil when none
@@ -128,10 +152,8 @@ func (h *Handler) recordedDAG(ctx context.Context, signer *identity.Signer, task
 		return known != nil && holdsIdentity(known) && bytes.Equal(known.YamlData, []byte(task.Definition))
 	}
 	// A run keeps its definition when it is retried after an edit.
-	if earlier, err := h.latestAttempt(ctx, task, dagName); err == nil {
-		if known, err := earlier.ReadDAG(ctx); err == nil && holds(known) {
-			return known, nil
-		}
+	if known := h.earlierDAG(ctx, task, dagName); holds(known) {
+		return known, nil
 	}
 	if task.ParentDagRunId == "" {
 		return nil, nil
@@ -345,7 +367,7 @@ func (h *Handler) calledDAG(ctx context.Context, parent *ir.DAG, call dagCall) (
 			case step.ExecutorConfig.Type == ir.ExecutorTypeDAGEnqueue:
 				return
 			}
-			next := visit{path: file.SourceFile, text: string(file.YamlData), name: step.SubDAG.Name}
+			next := visit{path: identityFile(file), text: string(file.YamlData), name: step.SubDAG.Name}
 			if _, ok := visited[next]; ok {
 				return
 			}
@@ -399,16 +421,21 @@ func (h *Handler) repositoryDAG(ctx context.Context, id string) *ir.DAG {
 	return dag
 }
 
+// identityFile returns the file that names dag in a subject.
+func identityFile(dag *ir.DAG) string {
+	return cmp.Or(dag.IdentityFile, dag.SourceFile)
+}
+
 // sameFile reports whether a and b are the same DAG of the same file.
 func sameFile(a, b *ir.DAG) bool {
-	return a.SourceFile == b.SourceFile && a.Name == b.Name
+	return identityFile(a) == identityFile(b) && a.Name == b.Name
 }
 
 // ambiguousCall says which files the call of name fits.
 func ambiguousCall(name string, fits []*ir.DAG) error {
 	files := make([]string, 0, len(fits))
 	for _, dag := range fits {
-		files = append(files, cmp.Or(dag.SourceFile, "an inline spec"))
+		files = append(files, cmp.Or(identityFile(dag), "an inline spec"))
 	}
 	return fmt.Errorf("%w of %q: %s; call each by a name of its own", errAmbiguousCall, name, strings.Join(files, ", "))
 }
