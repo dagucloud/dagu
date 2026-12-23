@@ -206,6 +206,7 @@ func TestDispatchHoldsUntilMatchingWorker(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, ir.DAGRunConditionStatusFalse, workerReady.Status)
 	assert.Equal(t, ir.DAGRunReasonNoMatchingWorker, workerReady.Reason)
+	assert.Equal(t, map[string]string{"type": "cpu"}, workerReady.WorkerSelector)
 
 	// The worker that does not match is not handed it.
 	f.pollNone(t, "worker-gpu", map[string]string{"type": "gpu"})
@@ -820,14 +821,7 @@ func TestHeldSubRunResumeWaitsAgain(t *testing.T) {
 	hold := func(t *testing.T, targetWorker string) *holdFixture {
 		t.Helper()
 		f := newHoldFixture(t, time.Minute)
-		f.runs.addAttempt(rootRef, &ir.DAGRunStatus{Name: rootRef.Name, DAGRunID: rootRef.ID, Status: ir.Running})
-		f.runs.addSubAttempt(rootRef, checkpoint.DAGRunID, checkpoint)
-		task := resumeTask(t, checkpoint)
-		task.RootDagRunName, task.RootDagRunId = rootRef.Name, rootRef.ID
-		task.ParentDagRunName, task.ParentDagRunId = rootRef.Name, rootRef.ID
-		task.TargetWorkerId = targetWorker
-		_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
-		require.NoError(t, err)
+		f.dispatchResume(t, rootRef, checkpoint, targetWorker)
 		return f
 	}
 	read := func(t *testing.T, f *holdFixture) *ir.DAGRunStatus {
@@ -870,12 +864,51 @@ func TestHeldSubRunResumeWaitsAgain(t *testing.T) {
 		f.pollNone(t, "worker-cpu", map[string]string{"type": "cpu"})
 	})
 
+	// A worker that stops right after the dispatch leaves the task pending
+	// without a deadline. One that is only busy keeps the task.
+	t.Run("WorkerStops", func(t *testing.T) {
+		labels := map[string]string{"type": "cpu"}
+		f := newHoldFixture(t, holdWait)
+		f.heartbeat(t, "worker-cpu", labels)
+		f.dispatchResume(t, rootRef, checkpoint, "")
+		later := time.Now().Add(2 * holdWait)
+
+		f.h.expireGoneWorkerDispatches(t.Context(), later)
+		assert.Equal(t, ir.NotStarted, read(t, f).Status)
+
+		require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+			WorkerID: "worker-cpu", Labels: labels, LastHeartbeatAt: time.Now().Add(-time.Hour).UnixMilli(),
+		}))
+		f.h.expireGoneWorkerDispatches(t.Context(), later)
+		assert.Equal(t, ir.Waiting, read(t, f).Status)
+		watches, err := f.runs.repository.ResumeWatches().List(t.Context())
+		require.NoError(t, err)
+		require.Len(t, watches, 1)
+
+		f.heartbeat(t, "worker-cpu", labels)
+		f.pollNone(t, "worker-cpu", labels)
+	})
+
 	// The session that the resume continues may be gone with its worker.
 	t.Run("OneWorker", func(t *testing.T) {
 		f := hold(t, "worker-cpu")
 		f.h.expireHeldDispatches(t.Context(), time.Now().Add(2*time.Minute))
 		assert.Equal(t, ir.Failed, read(t, f).Status)
 	})
+}
+
+// dispatchResume dispatches the resume of the sub DAG-run of checkpoint, whose
+// root runs.
+func (f *holdFixture) dispatchResume(t *testing.T, root ir.DAGRunRef, checkpoint *ir.DAGRunStatus, targetWorker string) {
+	t.Helper()
+	f.runs.addAttempt(root, &ir.DAGRunStatus{Name: root.Name, DAGRunID: root.ID, Status: ir.Running})
+	f.runs.addSubAttempt(root, checkpoint.DAGRunID, checkpoint)
+	task := resumeTask(t, checkpoint)
+	task.RootDagRunName, task.RootDagRunId = root.Name, root.ID
+	task.ParentDagRunName, task.ParentDagRunId = root.Name, root.ID
+	task.TargetWorkerId = targetWorker
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+	require.NoError(t, err)
 }
 
 // A root that resumes through a sub DAG-run with no worker for it is refused,

@@ -98,7 +98,9 @@ type dispatchTaskIndexEntry struct {
 	claimToken     string
 	targetWorkerID string
 	// boundNode is the task's BoundNode.
-	boundNode      string
+	boundNode string
+	// resumesSubRun is the task's ResumesSubRun.
+	resumesSubRun  bool
 	workerSelector map[string]string
 	hasTask        bool
 	enqueuedAt     int64
@@ -382,6 +384,7 @@ func (idx *dispatchTaskIndex) entryFromRecord(rec *persis.Record, payload dispat
 		entry.namespace = payload.Task.Namespace
 		entry.targetWorkerID = payload.Task.TargetWorkerID
 		entry.boundNode = payload.Task.BoundNode
+		entry.resumesSubRun = payload.Task.ResumesSubRun()
 		entry.workerSelector = maps.Clone(payload.Task.WorkerSelector)
 		entry.needsConnectionTokens = payload.Task.NeedsConnectionTokens
 		entry.connectionConsumers = payload.Task.ConnectionConsumers
@@ -1172,9 +1175,9 @@ func (s *DispatchTaskStore) ListStalePending(ctx context.Context, cutoff time.Ti
 	return stale, nil
 }
 
-// ListBoundPending returns the pending tasks bound to a worker node, held ones
-// aside, enqueued before cutoff. The index selects them, so a pass reads one
-// record per bound task and none while no run is bound.
+// ListBoundPending returns the pending tasks bound to a worker node, and those
+// that resume a sub DAG-run, held ones aside, enqueued before cutoff. The index
+// selects them, so a pass reads one record per such task and none without any.
 func (s *DispatchTaskStore) ListBoundPending(ctx context.Context, cutoff time.Time) ([]*dispatch.DispatchTask, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1185,7 +1188,7 @@ func (s *DispatchTaskStore) ListBoundPending(ctx context.Context, cutoff time.Ti
 	var bound []*dispatch.DispatchTask
 	for _, id := range append([]string(nil), s.index.pendingIDs...) {
 		entry, ok := s.index.pending[id]
-		if !ok || !entry.hasTask || entry.boundNode == "" || entry.holdUntil != 0 ||
+		if !ok || !entry.hasTask || entry.boundNode == "" && !entry.resumesSubRun || entry.holdUntil != 0 ||
 			!dispatchRecordTimestamp(entry.enqueuedAt, entry.createdAt).Before(cutoff) {
 			continue
 		}
@@ -1201,7 +1204,7 @@ func (s *DispatchTaskStore) ListBoundPending(ctx context.Context, cutoff time.Ti
 		if err != nil {
 			return nil, err
 		}
-		if payload.Task == nil || payload.Task.BoundNode == "" || !payload.Task.HoldUntil.IsZero() ||
+		if payload.Task == nil || payload.Task.BoundNode == "" && !payload.Task.ResumesSubRun() || !payload.Task.HoldUntil.IsZero() ||
 			!dispatchRecordTimestamp(payload.EnqueuedAt, rec.CreatedAt).Before(cutoff) {
 			s.index.addPending(rec, payload)
 			continue
