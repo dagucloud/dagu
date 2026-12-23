@@ -4,6 +4,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"os/exec"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/computerhost"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
@@ -18,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/queue"
+	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
@@ -136,6 +139,79 @@ func TestChatMessageWaitsForWorker(t *testing.T) {
 	}
 }
 
+// No scheduler reads the queues of library DAGs, so a message to one that would
+// wait for a worker is refused.
+func TestLibraryChatMessageNeedsWorker(t *testing.T) {
+	t.Parallel()
+	for _, run := range []string{"run", "child"} {
+		f := newWorkerChatFixture(t, true, false)
+		f.ctx = context.WithValue(f.ctx, libraryScopeKey{}, true)
+
+		_, err := f.send(t, run, "Take plan B.")
+
+		require.Equal(t, http.StatusConflict, httpStatus(t, err), run)
+		require.Empty(t, f.queued(t), run)
+		status := f.status(t, run)
+		require.Equal(t, ir.Waiting, status.Status, run)
+		node, err := status.NodeByName("plan")
+		require.NoError(t, err)
+		require.Nil(t, node.Chat.PendingMessage(), run)
+	}
+}
+
+// The restart of an agent session in a sub-run waits for a worker as a message
+// does. The scheduler resumes only a sub-run that waits under a root that waits,
+// so a restart in any other one is refused instead of lost.
+func TestAgentRestartWaitsForWorker(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		root, run ir.Status
+		waits     bool
+	}{
+		{name: "Waiting", root: ir.Waiting, run: ir.Waiting, waits: true},
+		{name: "Failed", root: ir.Waiting, run: ir.Failed},
+		{name: "RootEnded", root: ir.Aborted, run: ir.Waiting},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newWorkerChatFixture(t, true, false)
+			repository := f.api.dagRunRepository
+			f.api.dagRunMgr = runtimepkg.NewManager(repository, nil, f.api.config)
+			root, err := repository.FindAttempt(t.Context(), workerChatRoot)
+			require.NoError(t, err)
+			rewriteStatus(t, root, func(status *ir.DAGRunStatus) { status.Status = tc.root })
+			child, err := repository.FindSubAttempt(t.Context(), workerChatRoot, workerChatChild.ID)
+			require.NoError(t, err)
+			rewriteStatus(t, child, func(status *ir.DAGRunStatus) {
+				status.Status = tc.run
+				if tc.run == ir.Failed {
+					status.Nodes[0].Status = ir.NodeFailed
+				}
+				status.Nodes[0].AgentSession = &ir.AgentSession{Provider: computerhost.AgentProvider, Generation: 1, State: ir.AgentSessionWaiting}
+			})
+
+			_, err = f.api.restartAgentSession(t.Context(), workerChatRoot, workerChatChild.ID, "plan")
+
+			require.Empty(t, f.coordinator.dispatched)
+			watches, listErr := repository.ResumeWatches().List(t.Context())
+			require.NoError(t, listErr)
+			status := f.status(t, workerChatChild.ID)
+			if tc.waits {
+				require.NoError(t, err)
+				require.Len(t, watches, 1)
+				require.NotNil(t, status.WorkerWait())
+				require.Equal(t, ir.NodeNotStarted, status.Nodes[0].Status)
+				require.EqualValues(t, 2, status.Nodes[0].AgentSession.Generation)
+				return
+			}
+			require.Equal(t, agentSessionActionConflict, classifyAgentSessionAction(err))
+			require.Empty(t, watches)
+			require.EqualValues(t, 1, status.Nodes[0].AgentSession.Generation)
+		})
+	}
+}
+
 // Without a scheduler no one would answer a message that waits for a worker,
 // so it is refused and the step still waits for one.
 func TestChatMessageNeedsScheduler(t *testing.T) {
@@ -169,6 +245,7 @@ var noWorkerRefusal = grpcstatus.Error(codes.FailedPrecondition, "no workers mat
 // the chat step of its sub-run "child", which a repeating step may call. Both
 // need a gpu worker.
 type workerChatFixture struct {
+	ctx         context.Context
 	api         *API
 	coordinator *retryCoordinatorRecorder
 	heartbeats  dispatch.WorkerHeartbeatStore
@@ -218,6 +295,7 @@ func newWorkerChatFixture(t *testing.T, scheduler, repeats bool) *workerChatFixt
 		members = append(members, serviceregistry.HostInfo{Status: serviceregistry.ServiceStatusActive})
 	}
 	f := &workerChatFixture{
+		ctx:         t.Context(),
 		coordinator: &retryCoordinatorRecorder{},
 		heartbeats:  store.NewWorkerHeartbeatStore(file.NewCollection(t.TempDir())),
 		queue:       store.NewQueueStore(file.NewCollection(t.TempDir())),
@@ -243,7 +321,7 @@ func (f *workerChatFixture) send(t *testing.T, run, message string) (openapiv1.C
 	t.Helper()
 	body := &openapiv1.SendStepMessageRequest{Message: message}
 	if run == workerChatRoot.ID {
-		response, err := f.api.SendDAGRunStepMessage(t.Context(), openapiv1.SendDAGRunStepMessageRequestObject{
+		response, err := f.api.SendDAGRunStepMessage(f.ctx, openapiv1.SendDAGRunStepMessageRequestObject{
 			Name: workerChatRoot.Name, DagRunId: run, StepName: "plan", Body: body,
 		})
 		if err != nil {
@@ -251,7 +329,7 @@ func (f *workerChatFixture) send(t *testing.T, run, message string) (openapiv1.C
 		}
 		return openapiv1.ChatStepActionResponse(response.(openapiv1.SendDAGRunStepMessage200JSONResponse)), nil
 	}
-	response, err := f.api.SendSubDAGRunStepMessage(t.Context(), openapiv1.SendSubDAGRunStepMessageRequestObject{
+	response, err := f.api.SendSubDAGRunStepMessage(f.ctx, openapiv1.SendSubDAGRunStepMessageRequestObject{
 		Name: workerChatRoot.Name, DagRunId: workerChatRoot.ID, SubDAGRunId: run, StepName: "plan", Body: body,
 	})
 	if err != nil {

@@ -570,7 +570,9 @@ Rules:
     [resume watch](#interrupted-resume), within seconds after such a worker
     starts. A sub DAG-run that resumes alone waits in the same way, alone.
 - Without a running scheduler an action that has to wait for a worker is
-  refused and undone, and an approval stays stored.
+  refused and undone, and an approval stays stored. The same holds for a run
+  that no scheduler resumes: the run of a library DAG, a run that has ended,
+  and a sub DAG-run whose root has ended.
 - A worker is up while it sends heartbeats and is not being removed. One that
   stopped no longer counts after 5 seconds.
 - When the last such worker stops after that check, a resumed sub DAG-run on a

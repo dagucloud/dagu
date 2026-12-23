@@ -14,6 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/pathresume"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 )
 
@@ -127,13 +128,16 @@ func (r apiChatResumer) ResumeSubRun(ctx context.Context, root, storageRoot ir.D
 
 // chatActionError maps an error of a chat action to its response: 404 for a
 // missing run or step, 409 for a run or step that does not wait for the
-// action, 503 for a resume that no scheduler would take, and 400 for an action
-// that the step refuses. Other errors, such as a refused permission, pass
-// through.
+// action and for a missing worker that the run cannot wait for, 503 for a
+// resume that no scheduler would take, and 400 for an action that the step
+// refuses. Other errors, such as a refused permission, pass through.
 func chatActionError(err error) error {
+	wait, waits := errors.AsType[*pathresume.WorkerWait](err)
 	switch {
 	case err == nil:
 		return nil
+	case waits:
+		return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "Nothing was saved: " + wait.Error()}
 	case errors.Is(err, chatstep.ErrRunNotFound), errors.Is(err, chatstep.ErrStepNotFound):
 		return &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: err.Error()}
 	case errors.Is(err, queue.ErrRetryStaleLatest):

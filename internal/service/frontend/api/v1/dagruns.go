@@ -4768,7 +4768,8 @@ func (a *API) resumeWaitingDAGRun(ctx context.Context, ref ir.DAGRunRef, status 
 		return a.resumeManagedAttempt(ctx, dag, admission.Status, ref.ID, admission, dagrun.RetryPath{}, "")
 	})
 	wait, ok := errors.AsType[*pathresume.WorkerWait](err)
-	if !ok {
+	if !ok || inLibraryScope(ctx) {
+		// No scheduler reads the queues of library DAGs.
 		return err
 	}
 	if err := a.requireScheduler(ctx); err != nil {
@@ -4844,7 +4845,8 @@ func (a *API) requireScheduler(ctx context.Context) error {
 	return nil
 }
 
-// resumeSubDAGRunAlone resumes a sub-run without the runs that called it.
+// resumeSubDAGRunAlone resumes a sub-run without the runs that called it. It
+// fails with a pathresume.WorkerWait when no worker can take the sub-run.
 func (a *API) resumeSubDAGRunAlone(ctx context.Context, rootRef ir.DAGRunRef, subDAGRunID string) error {
 	attempt, storageRoot, err := a.getReferencedAttemptWithRoot(ctx, rootRef, subDAGRunID, "")
 	if err != nil {
@@ -4868,10 +4870,9 @@ func (a *API) resumeSubDAGRunAlone(ctx context.Context, rootRef ir.DAGRunRef, su
 		return fmt.Errorf("sub DAG-run is not waiting for resume (status: %s)", status.Status)
 	}
 
-	err = a.pathResumer(ctx).ResumeAlone(ctx, storageRoot, dag, status, func(ctx context.Context, admission *queue.RetryAdmission) error {
+	return a.pathResumer(ctx).ResumeAlone(ctx, storageRoot, dag, status, func(ctx context.Context, admission *queue.RetryAdmission) error {
 		return a.resumeManagedAttempt(ctx, dag, admission.Status, subDAGRunID, admission, dagrun.RetryPath{}, "")
 	})
-	return a.awaitWorker(ctx, err)
 }
 
 // resumeSubDAGRun resumes a sub-run after a manual action. Ancestors that wait
@@ -4886,7 +4887,7 @@ func (a *API) resumeSubDAGRun(ctx context.Context, rootRef, mutationRef ir.DAGRu
 			return err
 		}
 	}
-	return a.resumeSubDAGRunAlone(ctx, rootRef, subDAGRunID)
+	return a.awaitWorker(ctx, a.resumeSubDAGRunAlone(ctx, rootRef, subDAGRunID))
 }
 
 // resumeSubDAGRunAncestors continues a waiting root run through the call steps
