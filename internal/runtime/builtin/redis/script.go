@@ -34,7 +34,7 @@ func (e *ScriptExecutor) Execute(ctx context.Context) (any, error) {
 	// If SHA is provided directly, try EVALSHA first
 	sha := e.cfg.ScriptSHA
 	if sha != "" {
-		result, err := e.client.EvalSha(ctx, sha, keys, args...).Result()
+		result, err := nilToNull(e.client.EvalSha(ctx, sha, keys, args...).Result())
 		if err != nil {
 			// Check if it's a NOSCRIPT error
 			if isNoScriptError(err) {
@@ -44,7 +44,7 @@ func (e *ScriptExecutor) Execute(ctx context.Context) (any, error) {
 					return nil, fmt.Errorf("NOSCRIPT error and no script content available for fallback: %w", err)
 				}
 				// Fall back to EVAL
-				result, err = e.client.Eval(ctx, script, keys, args...).Result()
+				result, err = nilToNull(e.client.Eval(ctx, script, keys, args...).Result())
 				if err != nil {
 					return nil, fmt.Errorf("script execution failed: %w", err)
 				}
@@ -64,12 +64,12 @@ func (e *ScriptExecutor) Execute(ctx context.Context) (any, error) {
 	sha = calculateSHA1(script)
 
 	// Try EVALSHA first for better performance (script may be cached)
-	result, err := e.client.EvalSha(ctx, sha, keys, args...).Result()
+	result, err := nilToNull(e.client.EvalSha(ctx, sha, keys, args...).Result())
 	if err != nil {
 		// Check if it's a NOSCRIPT error
 		if isNoScriptError(err) {
 			// Fall back to EVAL
-			result, err = e.client.Eval(ctx, script, keys, args...).Result()
+			result, err = nilToNull(e.client.Eval(ctx, script, keys, args...).Result())
 			if err != nil {
 				return nil, fmt.Errorf("script execution failed: %w", err)
 			}
