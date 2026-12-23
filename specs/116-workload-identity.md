@@ -509,6 +509,8 @@ sends it the published keys.
   When the server runs the test, it then repeats a failed request, as below.
   `dagu identity test` runs in its own process and tries once. The next test
   tries again, and the server sends the keys at the next of the times above.
+- [`dagu identity setup`](#setup-command) does as `dagu identity test`, except
+  for Google Cloud and Vault, whose setup holds the keys.
 - The request holds the license ID, the server ID, and the public keys, and is
   authenticated by the license's credentials. It never holds a private key.
 - The server repeats a failed request, with waits that grow to five minutes,
@@ -1104,12 +1106,14 @@ flags of [`dagu connection add`](#connection-commands).
   shell reads. The command warns when it created the server ID or the first
   signing key, even when it then fails.
 - A document that uploads keys needs one, so the command creates the first key
-  for Google Cloud and Vault. It creates none for the others.
+  for Google Cloud and Vault. The other providers read the keys at the issuer.
+  When that is Dagu Cloud, the command [sends the keys](#dagu-cloud) there
+  before it prints the setup, and creates the first one when there is none.
 - The documents go to standard output. Standard error gets the `iss`, `sub`,
   and `aud`, the server ID, the data directory, the address of a Vault, the
   quick-create link when there is one, and what can make the trust fail or reach
-  further than expected: an issuer that is not pinned, keys that Dagu Cloud has
-  not acknowledged, a `sub` that other DAGs share, and a scope or an audience
+  further than expected: an issuer that is not pinned, keys that Dagu Cloud did
+  not get, a `sub` that other DAGs share, and a scope or an audience
   that the DAG must set too.
 - An `oidc` connection has no setup. The command prints its `iss`, `sub`, and
   `aud`, which the relying party must pin, and fails.

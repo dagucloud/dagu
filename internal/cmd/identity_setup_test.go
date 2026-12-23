@@ -4,7 +4,6 @@
 package cmd
 
 import (
-	"context"
 	"errors"
 	"io"
 	"os"
@@ -22,11 +21,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cloudconn"
-	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
 )
 
 const (
@@ -577,48 +574,30 @@ func TestIdentitySetupKeys(t *testing.T) {
 	assert.NotContains(t, google+vault, "PRIVATE")
 }
 
-// takingCloud is a Dagu Cloud that serves the keys it is sent.
-type takingCloud struct{ issuer string }
-
-func (takingCloud) LicenseID() string { return "" }
-
-func (c takingCloud) PublishIdentityKeys(_ context.Context, keys identity.JWKS) (cloudconn.IdentityIssuer, error) {
-	return cloudconn.IdentityIssuer{Issuer: c.issuer, JWKS: keys}, nil
-}
-
-// Until Dagu Cloud acknowledged the keys, a provider that reads them there
-// refuses the server's tokens.
-func TestIdentitySetupCloudKeys(t *testing.T) {
+// A provider that reads the keys at Dagu Cloud needs them there first. The
+// setup for another holds them itself. Without a license, what the command
+// tried is left for the server.
+func TestIdentitySetupSendsKeys(t *testing.T) {
 	t.Parallel()
-	h := newNamespacesHome(t, false)
-	h.configure(t, "experimental_workload_identity: true\n")
-	h.file(t, "daily.yaml")
-	ctx, err := NewContext(h.command(t, "start", ""), nil)
-	require.NoError(t, err)
-	server, err := ctx.serverStores.IdentityServer()
-	require.NoError(t, err)
-	issuer, err := server.IssuerURL(identity.IssuerCloud)
-	require.NoError(t, err)
-	keys := ctx.serverStores.IdentityKeyStore()
-	_, err = keys.PinIssuer(ctx, issuer)
-	require.NoError(t, err)
-
-	const missing = "Dagu Cloud has not acknowledged the server's keys yet"
-	_, stderr, err := h.setUpIdentity(t, awsSetup("--dag=daily")...)
-	require.NoError(t, err)
-	assert.Contains(t, stderr, issuer+" (published by Dagu Cloud, pinned)")
-	assert.Contains(t, stderr, missing+". AWS refuses the server's tokens until it has.")
-	assert.NotContains(t, stderr, "not pinned")
-	_, stderr, err = h.setUpIdentity(t, "gcp", "--pool-provider", testPoolProvider, "--dag=daily")
-	require.NoError(t, err)
-	assert.Contains(t, stderr, missing+". Google Cloud does not read them there")
-
-	server.Licensed = func(context.Context) (bool, error) { return true, nil }
-	require.NoError(t, cloudidentity.New(cloudidentity.Config{
-		Server: server, Keys: keys, Cloud: takingCloud{issuer},
-		State: filemonitor.NewStateStore(filepath.Join(ctx.Config.Paths.DataDir, "cloud", "identity-keys-state.json")),
-	}).Upload(ctx))
-	_, stderr, err = h.setUpIdentity(t, awsSetup("--dag=daily")...)
-	require.NoError(t, err)
-	assert.NotContains(t, stderr, missing)
+	for name, tt := range map[string]struct {
+		args []string
+		err  string
+	}{
+		"AWS": {awsSetup(), cloudconn.ErrNotConnected.Error()},
+		"GCP": {[]string{"gcp", "--pool-provider", testPoolProvider}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, stores, issuer := newCloudIdentityHome(t)
+			h.file(t, "daily.yaml")
+			stdout, stderr, err := h.setUpIdentity(t, append(tt.args, "--dag=daily")...)
+			require.NoError(t, err)
+			assert.NotEmpty(t, stdout)
+			assert.Contains(t, stderr, issuer+" (published by Dagu Cloud, pinned)")
+			assert.Contains(t, stderr, "This command just created the server's first signing key")
+			uploader, err := stores.IdentityUploader(t.Context(), nil)
+			require.NoError(t, err)
+			assert.Equal(t, tt.err, uploader.Status(t.Context()).Error)
+		})
+	}
 }

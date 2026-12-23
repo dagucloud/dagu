@@ -108,7 +108,9 @@ namespace too. When the DAG has several, the flags choose one.
 
 Run it where the Dagu server runs, as its user and with its DAGU_HOME. It reads
 the server's identity in the data directory, and creates one where there is
-none. The server need not run. The command pins no issuer.
+none. The server need not run. The command pins no issuer. When Dagu Cloud is
+the issuer, it gets the server's public keys first, for a provider that reads
+them there.
 
 The documents for Google Cloud and Vault hold the server's public keys, and the
 first one creates the key. After a key rotation, apply a new one: the script
@@ -224,6 +226,12 @@ func setUpIdentity(ctx *Context, named ir.Identity) error {
 	if err != nil && !errors.Is(err, setup.ErrNoSetup) {
 		return err
 	}
+	if !setup.HoldsKeys(target.Provider) {
+		// The provider reads the keys at the issuer.
+		if err := uploadIdentityKeysForRun(ctx); err != nil {
+			return err
+		}
+	}
 
 	stderr := ctx.Command.ErrOrStderr()
 	dataDir := ctx.Config.Paths.DataDir
@@ -235,7 +243,7 @@ func setUpIdentity(ctx *Context, named ir.Identity) error {
 	if _, err := io.WriteString(ctx.Command.OutOrStdout(), identitySetupText(documents, format, identityHostComment(claims.serverID, dataDir))); err != nil {
 		return fmt.Errorf("write the setup: %w", err)
 	}
-	notes = slices.Concat(notes, claims.notes(target.Provider), owner.notes(target.Scope), identityExistingNotes(target.Provider, existing))
+	notes = slices.Concat(notes, claims.notes(), owner.notes(target.Scope), identityExistingNotes(target.Provider, existing))
 	if stack := documents.CloudFormation; stack != nil && stack.QuickCreateLink != "" {
 		notes = append(notes, fmt.Sprintf("This link creates the CloudFormation stack in the account that the browser is signed in to, which must be the role's. "+
 			"An IAM OIDC provider that exists must already list the audience %s.\n%s", target.Audience, stack.QuickCreateLink))
@@ -640,10 +648,6 @@ type identityClaims struct {
 	// does.
 	source string
 	pinned bool
-	// cloudHasKeys reports whether Dagu Cloud acknowledged the keys that the
-	// server publishes now, and cloudError why the last upload failed.
-	cloudHasKeys bool
-	cloudError   string
 }
 
 // identityClaimsOf returns what the tokens for target name in the runs of
@@ -665,21 +669,11 @@ func identityClaimsOf(ctx *Context, owner identityOwner, target ir.IdentityTarge
 	if err != nil {
 		return identityClaims{}, err
 	}
-	claims := identityClaims{serverID: server.ID, issuer: issuer, subject: subject, source: server.IssuerSource(issuer), pinned: pinned != ""}
-	if claims.source == identity.IssuerCloud {
-		// Status uploads nothing, so it has no audit entry to record.
-		uploader, err := ctx.serverStores.IdentityUploader(ctx, nil)
-		if err != nil {
-			return identityClaims{}, err
-		}
-		status := uploader.Status(ctx)
-		claims.cloudHasKeys, claims.cloudError = !status.AcknowledgedAt.IsZero(), status.Error
-	}
-	return claims, nil
+	return identityClaims{serverID: server.ID, issuer: issuer, subject: subject, source: server.IssuerSource(issuer), pinned: pinned != ""}, nil
 }
 
-// notes returns what can keep provider from accepting tokens with the claims.
-func (c identityClaims) notes(provider ir.IdentityProvider) []string {
+// notes returns what can keep a provider from accepting tokens with the claims.
+func (c identityClaims) notes() []string {
 	var notes []string
 	if !c.pinned {
 		pin := c.source
@@ -689,32 +683,13 @@ func (c identityClaims) notes(provider ir.IdentityProvider) []string {
 		notes = append(notes, fmt.Sprintf("The issuer is not pinned yet: a license or public_url can still change it before the first token, and the setup would then trust the wrong one. "+
 			"To pin it, run 'dagu identity issuer set %s'.", pin))
 	}
-	if c.source == identity.IssuerCloud && !c.cloudHasKeys {
-		note := "Dagu Cloud has not acknowledged the server's keys yet"
-		if c.cloudError != "" {
-			note += ": " + c.cloudError
-		}
-		if identitySetupHoldsKeys(provider) {
-			note += fmt.Sprintf(". %s does not read them there, since the setup holds them.", identityProviderTitles[provider])
-		} else {
-			note += fmt.Sprintf(". %s refuses the server's tokens until it has. 'dagu identity show' tells when it has.", identityProviderTitles[provider])
-		}
-		notes = append(notes, note)
-	}
 	return notes
-}
-
-// identitySetupHoldsKeys reports whether the setup of provider holds the
-// server's public keys, rather than leaving the provider to read them at the
-// issuer.
-func identitySetupHoldsKeys(provider ir.IdentityProvider) bool {
-	return provider == ir.IdentityProviderGCP || provider == ir.IdentityProviderVault
 }
 
 // identitySetupKeys returns the JSON Web Key Set for the setup of provider, or
 // nil when that holds no keys. It creates the server's first key.
 func identitySetupKeys(ctx *Context, provider ir.IdentityProvider) ([]byte, error) {
-	if !identitySetupHoldsKeys(provider) {
+	if !setup.HoldsKeys(provider) {
 		return nil, nil
 	}
 	now := time.Now()
