@@ -21,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/webhookfilter"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
@@ -1379,6 +1380,23 @@ func (s *Service) ToggleWebhook(ctx context.Context, dagName string, enabled boo
 
 	return s.updateWebhook(ctx, dagName, func(webhook *auth.Webhook) error {
 		webhook.Enabled = enabled
+		return nil
+	})
+}
+
+// ConfigureWebhookFilter replaces the predicate on this webhook's request body.
+func (s *Service) ConfigureWebhookFilter(ctx context.Context, dagName, filter string) (*auth.Webhook, error) {
+	if s.webhookStore == nil {
+		return nil, ErrWebhookNotConfigured
+	}
+	if err := webhookfilter.Validate(filter); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(filter) == "" {
+		filter = ""
+	}
+	return s.updateWebhook(ctx, dagName, func(webhook *auth.Webhook) error {
+		webhook.JQFilter = filter
 		return nil
 	})
 }

@@ -10,6 +10,7 @@
 import {
   AlertTriangle,
   Check,
+  CircleCheck,
   Copy,
   Loader2,
   Plus,
@@ -43,6 +44,8 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import { Textarea } from '@/components/ui/textarea';
+import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
 import { useIsAdmin } from '../../../../contexts/AuthContext';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '../../../../contexts/ConfigContext';
@@ -125,6 +128,129 @@ function toHMACAuthMode(mode: WebhookAuthMode): WebhookHMACAuthMode {
   }
 }
 
+function WebhookFilter({
+  saved,
+  draft,
+  setDraft,
+  onSave,
+}: {
+  saved: string;
+  draft: string | undefined;
+  setDraft: (value: string) => void;
+  onSave: (filter: string) => Promise<string | undefined>;
+}) {
+  const [saving, setSaving] = useState<'save' | 'clear'>();
+  const [result, setResult] = useState<{ error?: string }>();
+  const [flashing, setFlashing] = useState(false);
+  const value = draft ?? saved;
+
+  useEffect(() => {
+    if (!result) return;
+    const timer = window.setTimeout(() => setFlashing(false), 900);
+    return () => window.clearTimeout(timer);
+  }, [result]);
+
+  async function submit(action: 'save' | 'clear') {
+    setSaving(action);
+    setResult(undefined);
+    try {
+      const error = await onSave(action === 'clear' ? '' : value);
+      setResult({ error });
+    } catch {
+      setResult({ error: 'Could not reach the server to save the filter' });
+    } finally {
+      setFlashing(true);
+      setSaving(undefined);
+    }
+  }
+
+  return (
+    <Card className="gap-0 py-0">
+      <CardHeader className="pb-0 px-4 pt-3">
+        <CardTitle className="text-sm">
+          <label htmlFor="webhook-filter">
+            <I18nText text={'Filter'} />
+          </label>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="px-4 pb-3 pt-2 space-y-2">
+        <p id="webhook-filter-help" className="text-xs text-muted-foreground">
+          <I18nText
+            text={
+              'Use a restricted subset of jq syntax to filter the JSON request body. Only a single true starts a run. Leave blank to accept all events. Use static fields, scalar literals, comparisons, parentheses, and/or. No functions or pipes. Maximum 4 KiB.'
+            }
+          />
+        </p>
+        <Textarea
+          id="webhook-filter"
+          aria-describedby="webhook-filter-help"
+          aria-invalid={!!result?.error}
+          className="resize-y overflow-auto font-mono text-xs transition-none aria-invalid:border-input aria-invalid:ring-0 aria-invalid:focus-visible:border-ring aria-invalid:focus-visible:ring-2 aria-invalid:focus-visible:ring-ring/20"
+          style={{
+            borderColor:
+              flashing && result
+                ? result.error
+                  ? 'var(--color-red-500)'
+                  : 'var(--color-green-500)'
+                : undefined,
+          }}
+          rows={3}
+          spellCheck={false}
+          disabled={!!saving}
+          value={value}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            setResult(undefined);
+          }}
+        />
+        {result?.error ? (
+          <div
+            role="alert"
+            className="whitespace-pre-wrap break-words rounded-md bg-destructive/10 p-3 text-sm text-destructive"
+          >
+            {result.error}
+          </div>
+        ) : (
+          result && (
+            <p
+              role="status"
+              className="flex items-center gap-2 text-xs text-success"
+            >
+              <CircleCheck className="h-4 w-4" aria-hidden />
+              <I18nText text={saved ? 'Filter saved' : 'Filter cleared'} />
+            </p>
+          )
+        )}
+        <div className="flex gap-2">
+          <Button
+            size="sm"
+            disabled={!!saving || value === saved}
+            aria-busy={saving === 'save'}
+            onClick={() => submit('save')}
+          >
+            {saving === 'save' && (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+            )}
+            <I18nText text={'Save filter'} />
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!!saving || (!saved && !value)}
+            aria-busy={saving === 'clear'}
+            onClick={() => submit('clear')}
+          >
+            {saving === 'clear' && (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+            )}
+            <I18nText text={'Clear filter'} />
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 function WebhookTab({
   fileName,
   dagName = fileName,
@@ -140,6 +266,16 @@ function WebhookTab({
 
   // State
   const [webhook, setWebhook] = useState<WebhookDetails | null>(null);
+  // Showing a one-time secret unmounts the cards, but not their drafts.
+  const [filterDraft, setFilterDraft] = useState<{ value: string }>();
+  const filterSaves = useRef({ submitted: 0, succeeded: 0 });
+  useHoldUnsavedEdits(
+    filterDraft !== undefined && filterDraft.value !== (webhook?.jqFilter ?? '')
+  );
+  useEffect(() => {
+    filterSaves.current = { submitted: 0, succeeded: 0 };
+    setFilterDraft(undefined);
+  }, [webhook?.id]);
   const [secretReveal, setSecretReveal] = useState<{
     kind: 'token' | 'hmac' | 'sender';
     value: string;
@@ -255,18 +391,46 @@ function WebhookTab({
     fetchWebhook();
   }, [fetchWebhook]);
 
+  const savedAuthMode = webhook?.authMode ?? WebhookAuthModeValue.token_only;
+  const savedEnforcement =
+    webhook?.hmac.enforcementMode ?? WebhookHMACEnforcementModeValue.strict;
   useEffect(() => {
-    if (!webhook) {
-      setDraftAuthMode(WebhookAuthModeValue.token_only);
-      setDraftEnforcementMode(WebhookHMACEnforcementModeValue.strict);
-      return;
-    }
+    setDraftAuthMode(savedAuthMode);
+    setDraftEnforcementMode(savedEnforcement);
+  }, [webhook?.id, savedAuthMode, savedEnforcement]);
 
-    setDraftAuthMode(webhook.authMode);
-    setDraftEnforcementMode(
-      webhook.hmac.enforcementMode || WebhookHMACEnforcementModeValue.strict
+  // The card can remount during a save when a one-time secret is shown.
+  const saveFilter = async (jqFilter: string) => {
+    const saves = filterSaves.current;
+    const submission = ++saves.submitted;
+    const { data, error, response } = await client.PUT(
+      '/dags/{fileName}/webhook/filter',
+      {
+        params: {
+          path: { fileName },
+          query: { remoteNode: getRemoteNodeParam() },
+        },
+        body: { jqFilter },
+      }
     );
-  }, [webhook]);
+    // A newer failed PUT does not supersede a successful write.
+    if (saves !== filterSaves.current || submission < saves.succeeded) return;
+    if (!data) {
+      return response.status === 400 && error?.message
+        ? error.message
+        : 'Failed to save webhook filter';
+    }
+    if (data.id !== webhook?.id) return;
+    saves.succeeded = submission;
+    setWebhook((current) =>
+      current?.id === data.id
+        ? { ...current, jqFilter: data.jqFilter }
+        : current
+    );
+    setFilterDraft((current) =>
+      current === filterDraft ? undefined : current
+    );
+  };
 
   // Create webhook
   const handleCreate = async () => {
@@ -791,6 +955,14 @@ function WebhookTab({
           </div>
         </CardContent>
       </Card>
+
+      <WebhookFilter
+        key={webhook.id}
+        saved={webhook.jqFilter ?? ''}
+        draft={filterDraft?.value}
+        setDraft={(value) => setFilterDraft({ value })}
+        onSave={saveFilter}
+      />
 
       <WebhookPublicURLCard
         fileName={fileName}

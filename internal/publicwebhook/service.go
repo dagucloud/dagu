@@ -22,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/webhookfilter"
 	"github.com/dagucloud/dagu/v2/internal/webhooksig"
 )
 
@@ -405,6 +406,19 @@ func (s *Service) deliver(ctx context.Context, d cloudrelay.Delivery) cloudrelay
 	if limit := s.cfg.MaxPayloadSize; limit > 0 && len(d.Body) > limit {
 		record(OutcomeFailed, "", fmt.Sprintf("The body is larger than the %d bytes webhooks.max_payload_size allows.", limit))
 		return cloudrelay.OutcomeFailed
+	}
+	if d.InvalidBodyUTF8 && strings.TrimSpace(wh.JQFilter) != "" {
+		record(OutcomeFailed, "", "Webhook filter requires a valid UTF-8 body.")
+		return cloudrelay.OutcomeFailed
+	}
+	matched, err := webhookfilter.Match(ctx, wh.JQFilter, d.Body)
+	if err != nil {
+		record(OutcomeFailed, "", "Webhook filter evaluation failed.")
+		return cloudrelay.OutcomeFailed
+	}
+	if !matched {
+		record(OutcomeSkipped, "", "The webhook filter did not match.")
+		return cloudrelay.OutcomeIgnored
 	}
 	dag, err := s.cfg.Runs.DAG(ctx, wh)
 	switch {

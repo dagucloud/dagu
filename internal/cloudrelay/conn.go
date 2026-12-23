@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
@@ -156,6 +157,8 @@ type Delivery struct {
 	Received time.Time
 	Header   http.Header
 	Body     []byte
+	// InvalidBodyUTF8 preserves encoding errors lost when decoding the frame's JSON string.
+	InvalidBodyUTF8 bool
 }
 
 // Outcome is what became of a delivery. The relay forgets a delivery on any
@@ -605,5 +608,8 @@ func deliver(ctx context.Context, take func(context.Context, Delivery) Outcome, 
 	for name, value := range f.Headers {
 		header.Set(name, value)
 	}
-	return take(ctx, Delivery{ID: f.ID, Hook: f.Hook, Received: received, Header: header, Body: []byte(body)})
+	return take(ctx, Delivery{
+		ID: f.ID, Hook: f.Hook, Received: received, Header: header, Body: []byte(body),
+		InvalidBodyUTF8: !utf8.Valid(f.Body),
+	})
 }

@@ -180,6 +180,7 @@ const operations = [
   'POST /dags/{fileName}/webhook/hmac/disable',
   'POST /dags/{fileName}/webhook/hmac/enable',
   'POST /dags/{fileName}/webhook/hmac/regenerate',
+  'PUT /dags/{fileName}/webhook/filter',
   'PUT /dags/{fileName}/webhook/profile-selection',
   'POST /dags/{fileName}/webhook/profile-tokens',
   'DELETE /dags/{fileName}/webhook/profile-tokens/{tokenId}',

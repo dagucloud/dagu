@@ -8085,6 +8085,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WebhookResponse"
+        "204":
+          description: "Webhook filter did not match. No run was created."
+        "422":
+          description: "Webhook filter evaluation failed. No run was created."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: "Invalid request body"
           content:
@@ -8181,6 +8189,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WebhookResponse"
+        "204":
+          description: "Webhook filter did not match. No run was created."
+        "422":
+          description: "Webhook filter evaluation failed. No run was created."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: "Invalid request body"
           content:
@@ -9309,6 +9325,53 @@ paths:
                 $ref: "#/components/schemas/WebhookCreateResponse"
         "404":
           description: "No webhook configured for this DAG"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /dags/{fileName}/webhook/filter:
+    put:
+      summary: "Replace the webhook filter"
+      description: |
+        Requires developer access. The filter sees the entire JSON request body
+        before payload unwrapping. Only a single boolean true starts a run.
+        Use static field access, scalar literals, comparisons, parentheses,
+        and/or. Blank text clears the filter. Maximum 4096 UTF-8 bytes.
+      operationId: "configureDAGWebhookFilter"
+      tags:
+        - "webhooks"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
+        - $ref: "#/components/parameters/DAGFileName"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookFilterRequest"
+      responses:
+        "200":
+          description: "Webhook filter updated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookDetails"
+        "400":
+          description: "Missing, oversized or unsupported filter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Webhook not found"
           content:
             application/json:
               schema:
@@ -20029,6 +20092,14 @@ components:
           format: date-time
           description: "When the HMAC secret was last generated"
 
+    WebhookFilterRequest:
+      type: object
+      required: [jqFilter]
+      properties:
+        jqFilter:
+          type: string
+          x-go-type: "*string"
+
     WebhookDetails:
       type: object
       description: "Webhook configuration details (token not included)"
@@ -20053,6 +20124,10 @@ components:
         tokenPrefix:
           type: string
           description: "First 8 characters of the token for identification"
+        jqFilter:
+          type: string
+          x-go-type-skip-optional-pointer: true
+          description: "Optional restricted jq predicate on the raw JSON request body."
         enabled:
           type: boolean
           description: "Whether the webhook is active"

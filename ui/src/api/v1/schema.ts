@@ -3505,6 +3505,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dags/{fileName}/webhook/filter": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace the webhook filter
+         * @description Requires developer access. The filter sees the entire JSON request body
+         *     before payload unwrapping. Only a single boolean true starts a run.
+         *     Use static field access, scalar literals, comparisons, parentheses,
+         *     and/or. Blank text clears the filter. Maximum 4096 UTF-8 bytes.
+         *
+         */
+        put: operations["configureDAGWebhookFilter"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dags/{fileName}/webhook/profile-selection": {
         parameters: {
             query?: never;
@@ -7488,6 +7512,9 @@ export interface components {
              */
             updatedAt?: string;
         };
+        WebhookFilterRequest: {
+            jqFilter: string;
+        };
         /** @description Webhook configuration details (token not included) */
         WebhookDetails: {
             /**
@@ -7499,6 +7526,8 @@ export interface components {
             dagName: string;
             /** @description First 8 characters of the token for identification */
             tokenPrefix: string;
+            /** @description Optional restricted jq predicate on the raw JSON request body. */
+            jqFilter?: string;
             /** @description Whether the webhook is active */
             enabled: boolean;
             authMode: components["schemas"]["WebhookAuthMode"];
@@ -23538,6 +23567,13 @@ export interface operations {
                     "application/json": components["schemas"]["WebhookResponse"];
                 };
             };
+            /** @description Webhook filter did not match. No run was created. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Invalid request body */
             400: {
                 headers: {
@@ -23576,6 +23612,15 @@ export interface operations {
             };
             /** @description Conflict - DAG run with the specified dagRunId already exists */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Webhook filter evaluation failed. No run was created. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -23636,6 +23681,13 @@ export interface operations {
                     "application/json": components["schemas"]["WebhookResponse"];
                 };
             };
+            /** @description Webhook filter did not match. No run was created. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Invalid request body */
             400: {
                 headers: {
@@ -23674,6 +23726,15 @@ export interface operations {
             };
             /** @description Conflict - DAG run with the specified dagRunId already exists */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Webhook filter evaluation failed. No run was created. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -25158,6 +25219,65 @@ export interface operations {
                 };
             };
             /** @description No webhook configured for this DAG */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    configureDAGWebhookFilter: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+            };
+            header?: never;
+            path: {
+                /** @description the name of the DAG file */
+                fileName: components["parameters"]["DAGFileName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookFilterRequest"];
+            };
+        };
+        responses: {
+            /** @description Webhook filter updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookDetails"];
+                };
+            };
+            /** @description Missing, oversized or unsupported filter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Webhook not found */
             404: {
                 headers: {
                     [name: string]: unknown;

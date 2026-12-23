@@ -283,7 +283,7 @@ func changeAuditMetadata(input changeInput) toolAuditMetadata {
 	case changeTypeRenameDAG:
 		attributes["dag_name"] = input.Name
 		attributes["new_dag_name"] = input.NewName
-	case changeTypeDeleteDAG:
+	case changeTypeDeleteDAG, changeTypeSetWebhookFilter:
 		attributes["dag_name"] = input.Name
 	case changeTypeSetDAGProfile, changeTypeClearDAGProfile:
 		attributes["dag_name"] = input.Name

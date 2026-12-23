@@ -54,6 +54,7 @@ func TestWebhook_StorageRoundtrip(t *testing.T) {
 		TokenHash:   "hash",
 		TokenPrefix: "dagu_wh_",
 		Enabled:     false,
+		JQFilter:    ".event.ok",
 		CreatedAt:   now,
 		UpdatedAt:   now,
 		CreatedBy:   "creator",
@@ -68,6 +69,7 @@ func TestWebhook_StorageRoundtrip(t *testing.T) {
 	assert.Equal(t, original.TokenHash, recovered.TokenHash)
 	assert.Equal(t, original.TokenPrefix, recovered.TokenPrefix)
 	assert.Equal(t, original.Enabled, recovered.Enabled)
+	assert.Equal(t, original.JQFilter, recovered.JQFilter)
 	assert.Equal(t, original.CreatedBy, recovered.CreatedBy)
 	assert.Equal(t, *original.LastUsedAt, *recovered.LastUsedAt)
 }

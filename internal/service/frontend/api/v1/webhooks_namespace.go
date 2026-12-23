@@ -97,6 +97,10 @@ func (a *API) TriggerNamespaceWebhook(ctx context.Context, request api.TriggerNa
 	switch resp := resp.(type) {
 	case api.TriggerWebhook200JSONResponse:
 		return api.TriggerNamespaceWebhook200JSONResponse(resp), err
+	case api.TriggerWebhook204Response:
+		return api.TriggerNamespaceWebhook204Response{}, err
+	case api.TriggerWebhook422JSONResponse:
+		return api.TriggerNamespaceWebhook422JSONResponse(resp), err
 	case api.TriggerWebhook409JSONResponse:
 		return api.TriggerNamespaceWebhook409JSONResponse(resp), err
 	case nil:

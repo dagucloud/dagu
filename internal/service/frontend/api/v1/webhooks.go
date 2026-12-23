@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	profilepkg "github.com/dagucloud/dagu/v2/internal/profile"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
+	"github.com/dagucloud/dagu/v2/internal/webhookfilter"
 	"github.com/google/uuid"
 	openapitypes "github.com/oapi-codegen/runtime/types"
 )
@@ -259,6 +260,30 @@ func (a *API) ToggleDAGWebhook(ctx context.Context, request api.ToggleDAGWebhook
 	})
 
 	return api.ToggleDAGWebhook200JSONResponse(toWebhookDetails(webhook)), nil
+}
+
+// ConfigureDAGWebhookFilter updates only this webhook's delivery predicate.
+func (a *API) ConfigureDAGWebhookFilter(ctx context.Context, request api.ConfigureDAGWebhookFilterRequestObject) (api.ConfigureDAGWebhookFilterResponseObject, error) {
+	hooks, err := a.webhookManagement(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if request.Body == nil || request.Body.JqFilter == nil {
+		return api.ConfigureDAGWebhookFilter400JSONResponse{Code: api.ErrorCodeBadRequest, Message: "jqFilter is required"}, nil
+	}
+	wh, err := hooks.ConfigureWebhookFilter(ctx, request.FileName, *request.Body.JqFilter)
+	switch {
+	case errors.Is(err, webhookfilter.ErrInvalidFilter), errors.Is(err, webhookfilter.ErrTooLong):
+		return api.ConfigureDAGWebhookFilter400JSONResponse{Code: api.ErrorCodeBadRequest, Message: err.Error()}, nil
+	case errors.Is(err, auth.ErrWebhookNotFound):
+		return api.ConfigureDAGWebhookFilter404JSONResponse{Code: api.ErrorCodeNotFound, Message: "webhook not found"}, nil
+	case err != nil:
+		return nil, err
+	}
+	a.logAudit(ctx, audit.CategoryWebhook, "webhook_filter_configure", map[string]any{
+		"dag_name": request.FileName, "webhook_id": wh.ID, "filter_enabled": wh.JQFilter != "",
+	})
+	return api.ConfigureDAGWebhookFilter200JSONResponse(toWebhookDetails(wh)), nil
 }
 
 // ConfigureDAGWebhookProfileSelection replaces the profiles webhook callers may select.
@@ -795,6 +820,17 @@ func (a *API) triggerWebhook(
 		return nil, err
 	}
 
+	matched, err := webhookfilter.Match(ctx, authz.Webhook.JQFilter, rawBody)
+	if errors.Is(err, webhookfilter.ErrInvalidJSON) {
+		return nil, &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeBadRequest, Message: webhookfilter.ErrInvalidJSON.Error()}
+	}
+	if err != nil {
+		return api.TriggerWebhook422JSONResponse{Code: api.ErrorCodeBadRequest, Message: "webhook filter evaluation failed"}, nil
+	}
+	if !matched {
+		return api.TriggerWebhook204Response{}, nil
+	}
+
 	params, apiErr := buildWebhookRequestRuntimeParams(ctx, dag, request.Body, maxPayloadSize)
 	if apiErr != nil {
 		return nil, apiErr
@@ -1014,6 +1050,7 @@ func toWebhookDetails(wh *auth.Webhook) api.WebhookDetails {
 		DagName:     wh.DAGName,
 		TokenPrefix: wh.TokenPrefix,
 		Enabled:     wh.Enabled,
+		JqFilter:    wh.JQFilter,
 		AuthMode:    api.WebhookAuthMode(wh.EffectiveAuthMode()),
 		Hmac:        toWebhookHMACDetails(wh),
 		ProfileSelection: api.WebhookProfileSelectionDetails{
