@@ -131,7 +131,7 @@ func (s *signerSource) mint(ctx context.Context, identity ir.Identity, req Token
 	if err != nil {
 		return nil, err
 	}
-	target, err := s.signer.Target(ctx, records.namespace, identity)
+	target, err := s.signer.target(ctx, records.namespace, identity)
 	if err != nil {
 		return nil, err
 	}
@@ -203,7 +203,7 @@ func (s *signerSource) prepare(ctx context.Context) (*Minter, runRecords, error)
 // no token of it, or one that its provider refuses for the length of its
 // subject.
 func (s *signerSource) check(ctx context.Context, minter *Minter, records runRecords, identity ir.Identity) (ir.IdentityTarget, error) {
-	target, err := s.signer.Target(ctx, records.namespace, identity)
+	target, err := s.signer.target(ctx, records.namespace, identity)
 	if err == nil {
 		err = minter.checkSubject(target, records)
 	}
@@ -291,10 +291,9 @@ func (s *Signer) dagRef(dag *ir.DAG) DAGRef {
 	return DAGFile{Path: cmp.Or(dag.IdentityFile, dag.SourceFile), Name: dag.Name, DAGsDir: s.DAGsDir, LibraryDir: s.LibraryDir}.Ref()
 }
 
-// Target returns the settings of identity, with every default filled in, for
-// the DAGs of namespaceName: those of the namespace's connection when identity
-// names one. The name is as DAGClaims returns it.
-func (s *Signer) Target(ctx context.Context, namespaceName string, identity ir.Identity) (ir.IdentityTarget, error) {
+// target returns the settings of identity, which are those of its connection
+// in the namespace when it names one.
+func (s *Signer) target(ctx context.Context, namespaceName string, identity ir.Identity) (ir.IdentityTarget, error) {
 	if identity.Target != nil {
 		return identity.Target.WithDefaults(), nil
 	}

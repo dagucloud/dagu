@@ -20,11 +20,13 @@ import (
 	"github.com/spf13/cobra"
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
@@ -160,7 +162,7 @@ func setUpIdentity(ctx *Context, named ir.Identity) error {
 			return withUsageLine(ctx.Command, err)
 		}
 	}
-	target, err := signer.Target(ctx, owner.namespace, named)
+	target, err := resolveIdentity(ctx, signer, owner.namespace, named)
 	if err != nil {
 		return fmt.Errorf("connection %q: %w", named.Connection, err)
 	}
@@ -300,12 +302,28 @@ func identityTargetsIn(ctx *Context, signer *identity.Signer, namespaceName stri
 		}
 		for _, one := range named {
 			// No run gets a token for a connection that cannot be read.
-			if target, err := signer.Target(ctx, namespaceName, one); err == nil {
+			if target, err := resolveIdentity(ctx, signer, namespaceName, one); err == nil {
 				targets = append(targets, target)
 			}
 		}
 	}
 	return targets
+}
+
+// resolveIdentity returns the settings of named, with every default filled in:
+// those of the connection of namespaceName when named names one.
+func resolveIdentity(ctx *Context, signer *identity.Signer, namespaceName string, named ir.Identity) (ir.IdentityTarget, error) {
+	target := named.Target
+	if target == nil {
+		conn, err := signer.Connection(ctx, connection.Key{Workspace: secret.NormalizeWorkspace(namespaceName), Name: named.Connection})
+		if err != nil {
+			return ir.IdentityTarget{}, err
+		}
+		if target = conn.Identity; target == nil {
+			return ir.IdentityTarget{}, connection.ErrNotIdentityConnection
+		}
+	}
+	return target.WithDefaults(), nil
 }
 
 // identityDAG returns the DAG that arg names, as 'dagu start' finds it, and
