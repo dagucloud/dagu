@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -21,6 +22,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/license"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
@@ -137,6 +140,7 @@ func identitySetupProviderCommand(provider ir.IdentityProvider) *cobra.Command {
 // setUpIdentity prints the setup of the provider of named for the DAG or the
 // namespace that the command's flags name.
 func setUpIdentity(ctx *Context, named ir.Identity) error {
+	defer warnOfNewIdentity(ctx, identityPartsOf(ctx))
 	signer := ctx.namespaceStores.IdentitySigner()
 	owner, err := identityOwnerOf(ctx, signer)
 	if err != nil {
@@ -168,12 +172,13 @@ func setUpIdentity(ctx *Context, named ir.Identity) error {
 	}
 
 	stderr := ctx.Command.ErrOrStderr()
-	printIdentityClaims(stderr, claims, target)
+	dataDir := ctx.Config.Paths.DataDir
+	printIdentityClaims(stderr, claims, target, dataDir)
 	if err != nil {
 		// The relying party pins what was just printed.
 		return err
 	}
-	if _, err := io.WriteString(ctx.Command.OutOrStdout(), identitySetupText(documents, format)); err != nil {
+	if _, err := io.WriteString(ctx.Command.OutOrStdout(), identitySetupText(documents, format, identityHostComment(claims.serverID, dataDir))); err != nil {
 		return fmt.Errorf("write the setup: %w", err)
 	}
 	notes := claims.notes(target.Provider)
@@ -190,6 +195,33 @@ func setUpIdentity(ctx *Context, named ir.Identity) error {
 		_, _ = fmt.Fprintf(stderr, "\n%s\n", note)
 	}
 	return nil
+}
+
+// identityParts tells which parts of the server's identity the data directory
+// holds.
+type identityParts struct{ serverID, key bool }
+
+func identityPartsOf(ctx *Context) identityParts {
+	_, err := ctx.serverStores.IdentityKeyStore().Keys(ctx)
+	return identityParts{serverID: license.HasServerID(persisfile.LicenseDir(ctx.Config)), key: !errors.Is(err, identity.ErrNoKeySet)}
+}
+
+// warnOfNewIdentity warns when the command created a part that before lacks. No
+// server has used that part, and the command may run on another host than the
+// server.
+func warnOfNewIdentity(ctx *Context, before identityParts) {
+	created := ""
+	switch now := identityPartsOf(ctx); {
+	case now.serverID && !before.serverID:
+		created = "server ID"
+	case now.key && !before.key:
+		created = "server's first signing key"
+	default:
+		return
+	}
+	_, _ = fmt.Fprintf(ctx.Command.ErrOrStderr(), "\nWARNING: This command just created the %s in %s, so no Dagu server has used this identity yet. "+
+		"If the server keeps its data in another directory or on another host, no token of its runs matches the setup. "+
+		"Run this command where the Dagu server runs, as its user and with its DAGU_HOME.\n", created, ctx.Config.Paths.DataDir)
 }
 
 // identityOwner is whose tokens a setup is for.
@@ -325,8 +357,9 @@ func (o identityOwner) notes(scope ir.IdentityScope) []string {
 
 // identityClaims is what the tokens of an identity name.
 type identityClaims struct {
-	issuer  string
-	subject string
+	serverID string
+	issuer   string
+	subject  string
 	// source says who publishes the keys at the issuer, as Server.IssuerSource
 	// does.
 	source string
@@ -356,7 +389,7 @@ func identityClaimsOf(ctx *Context, owner identityOwner, target ir.IdentityTarge
 	if err != nil {
 		return identityClaims{}, err
 	}
-	claims := identityClaims{issuer: issuer, subject: subject, source: server.IssuerSource(issuer), pinned: pinned != ""}
+	claims := identityClaims{serverID: server.ID, issuer: issuer, subject: subject, source: server.IssuerSource(issuer), pinned: pinned != ""}
 	if claims.source == identity.IssuerCloud {
 		// Status uploads nothing, so it has no audit entry to record.
 		uploader, err := ctx.serverStores.IdentityUploader(ctx, nil)
@@ -505,7 +538,7 @@ func identityExistingNotes(provider ir.IdentityProvider, existing setup.Existing
 	return nil
 }
 
-func printIdentityClaims(out io.Writer, claims identityClaims, target ir.IdentityTarget) {
+func printIdentityClaims(out io.Writer, claims identityClaims, target ir.IdentityTarget, dataDir string) {
 	pin := "not pinned"
 	if claims.pinned {
 		pin = "pinned"
@@ -514,6 +547,8 @@ func printIdentityClaims(out io.Writer, claims identityClaims, target ir.Identit
 		{"Issuer", fmt.Sprintf("%s (%s, %s)", claims.issuer, issuerSourceText(new(api.IdentityIssuerSource(claims.source))), pin)},
 		{"Subject", claims.subject},
 		{"Audience", target.Audience},
+		{"Server ID", claims.serverID},
+		{"Data directory", dataDir},
 	}
 	if target.Vault != nil {
 		// The Vault CLI sends the admin's token to VAULT_ADDR, so the admin
@@ -524,9 +559,23 @@ func printIdentityClaims(out io.Writer, claims identityClaims, target ir.Identit
 	_, _ = fmt.Fprintln(out)
 }
 
+// identityHostComment returns the head comment of a document, which says whose
+// identity the setup is for.
+func identityHostComment(serverID, dataDir string) string {
+	// An interactive zsh runs a pasted comment as a command, so the comment
+	// holds no character that a shell reads.
+	plain := strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune(" .,:/_-", r) {
+			return r
+		}
+		return '_'
+	}, filepath.ToSlash(dataDir))
+	return fmt.Sprintf("# Dagu server ID: %s\n# Data directory: %s\n#\n", serverID, plain)
+}
+
 // identitySetupText returns the form of documents that format names, or every
-// form under its own heading.
-func identitySetupText(documents *setup.Setup, format string) string {
+// form under its own heading. Each form starts with head.
+func identitySetupText(documents *setup.Setup, format, head string) string {
 	type form struct{ format, title, text string }
 	forms := []form{
 		{identityFormTerraform, "Terraform", documents.Terraform},
@@ -537,7 +586,7 @@ func identitySetupText(documents *setup.Setup, format string) string {
 	}
 	var sections []string
 	for _, form := range forms {
-		text := strings.TrimSuffix(form.text, "\n") + "\n"
+		text := head + strings.TrimSuffix(form.text, "\n") + "\n"
 		if format == form.format {
 			return text
 		}

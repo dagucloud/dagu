@@ -934,10 +934,11 @@ flags of [`dagu connection add`](#connection-commands).
 - The form `cloudformation` is one script, which saves the template and then
   creates the stack. It creates none when it cannot save the template.
 - The documents go to standard output. Standard error gets the `iss`, `sub`,
-  and `aud`, the address of a Vault, the quick-create link when there is one,
-  and what can make the trust fail or reach further than expected: an issuer
-  that is not pinned, keys that Dagu Cloud has not acknowledged, a `sub` that
-  other DAGs share, and a scope or an audience that the DAG must set too.
+  and `aud`, the server ID, the data directory, the address of a Vault, the
+  quick-create link when there is one, and what can make the trust fail or reach
+  further than expected: an issuer that is not pinned, keys that Dagu Cloud has
+  not acknowledged, a `sub` that other DAGs share, and a scope or an audience
+  that the DAG must set too.
 - An `oidc` connection has no setup. The command prints its `iss`, `sub`, and
   `aud`, which the relying party must pin, and fails.
 

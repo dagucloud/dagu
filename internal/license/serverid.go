@@ -16,6 +16,14 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
+const serverIDFile = "server_id"
+
+// HasServerID reports whether the license directory has a server ID, so that
+// GetOrCreateServerID creates none.
+func HasServerID(licenseDir string) bool {
+	return fileutil.FileExists(filepath.Join(licenseDir, serverIDFile))
+}
+
 // GetOrCreateServerID reads the server ID from the license directory, and
 // returns it in lowercase, the one form that Dagu Cloud accepts in an issuer.
 // If the file does not exist, it generates a new UUID v7 and persists it.
@@ -25,7 +33,7 @@ func GetOrCreateServerID(licenseDir string) (string, error) {
 		return "", fmt.Errorf("failed to create license directory: %w", err)
 	}
 
-	idPath := filepath.Join(licenseDir, "server_id")
+	idPath := filepath.Join(licenseDir, serverIDFile)
 	data, err := fileutil.ReadFile(idPath)
 	if errors.Is(err, fs.ErrNotExist) {
 		var id string

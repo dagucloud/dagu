@@ -10,7 +10,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -203,6 +205,47 @@ func TestIdentitySetupIgnoredCase(t *testing.T) {
 	_, stderr, err = h.setUpIdentity(t, awsSetup("--dag=etl/daily")...)
 	require.NoError(t, err)
 	assert.NotContains(t, stderr, "started as")
+}
+
+// The setup is for the identity in the data directory of this host. Each
+// document says which one that is, and a new one calls for a warning, since no
+// server has used it.
+func TestIdentitySetupNamesHost(t *testing.T) {
+	t.Parallel()
+	h := newNamespacesHome(t, false)
+	h.file(t, "daily.yaml")
+	data := filepath.Join(h.home, "it's $(touch x)")
+	content, err := os.ReadFile(h.config)
+	require.NoError(t, err)
+	settings := "paths:\n  data_dir: " + strconv.Quote(data) + "\n" + strings.TrimPrefix(string(content), "paths:\n") +
+		"experimental_workload_identity: true\n"
+	google := []string{"gcp", "--pool-provider", testPoolProvider, "--dag=daily"}
+
+	// The next command finds what a failed one created.
+	require.NoError(t, os.WriteFile(h.config, []byte(settings), 0o600))
+	_, stderr, err := h.setUpIdentity(t, awsSetup("--dag=daily")...)
+	require.ErrorIs(t, err, identity.ErrNoIssuer)
+	assert.Contains(t, stderr, "WARNING: This command just created the server ID")
+	require.NoError(t, os.RemoveAll(data))
+
+	require.NoError(t, os.WriteFile(h.config, []byte(settings+"identity: {issuer: '"+testIssuer+"'}\n"), 0o600))
+	stdout, stderr, err := h.setUpIdentity(t, awsSetup("--dag=daily")...)
+	require.NoError(t, err)
+	assert.Contains(t, stderr, "WARNING: This command just created the server ID in "+data)
+	assert.Contains(t, stderr, "as its user and with its DAGU_HOME")
+	assert.Regexp(t, `Data directory: +`+regexp.QuoteMeta(data)+`\n`, stderr)
+	id := regexp.MustCompile(`server:([0-9a-f-]{36})`).FindStringSubmatch(stderr)[1]
+	assert.Regexp(t, `Server ID: +`+id+`\n`, stderr)
+	// A shell reads the comments of a script that is pasted into zsh.
+	directory := filepath.ToSlash(h.home) + "/it_s __touch x_"
+	assert.Equal(t, 3, strings.Count(stdout, "# Dagu server ID: "+id+"\n# Data directory: "+directory+"\n#\n"), stdout)
+
+	_, stderr, err = h.setUpIdentity(t, google...)
+	require.NoError(t, err)
+	assert.Contains(t, stderr, "WARNING: This command just created the server's first signing key")
+	_, stderr, err = h.setUpIdentity(t, google...)
+	require.NoError(t, err)
+	assert.NotContains(t, stderr, "WARNING")
 }
 
 func TestIdentitySetupForms(t *testing.T) {
