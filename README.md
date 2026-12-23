@@ -817,6 +817,12 @@ JSON or text format logging (`DAGU_LOG_FORMAT`). Logs are stored per-run with se
 - Per-DAG webhook endpoints with token authentication
 - Delivery requires the event store, notification store, and writable notification state store
 
+Before enabling webhook filters, upgrade **all API servers and schedulers**
+that share the webhook store. Older versions ignore filters and can erase a
+saved rule when updating the webhook's last-used time during a delivery.
+Save a copy of your rules before rolling back. After upgrading again, check
+each webhook and restore any missing rules before resuming deliveries.
+
 SMTP inherited from global or workspace `base.yaml` is omitted from new run
 snapshots (`dag.json`). Retries, restarts, and queued runs use the current base
 SMTP configuration. Removing it disables email notifications unless the original

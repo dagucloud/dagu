@@ -260,6 +260,9 @@ describe('WebhookTab', () => {
       'Invalid filter'
     );
     expect(field).toHaveValue('map(.)');
+    expect(field).toHaveAccessibleDescription(
+      /restricted subset.*Invalid filter/
+    );
     expect(field.style.borderColor).toBe('var(--color-red-500)');
     expect(clientPost).not.toHaveBeenCalled();
 
@@ -267,6 +270,8 @@ describe('WebhookTab', () => {
     clientPut.mockResolvedValueOnce({ data: { ...webhook, jqFilter } });
     fireEvent.change(field, { target: { value: jqFilter } });
     expect(screen.queryByRole('alert')).toBeNull();
+    expect(field).toHaveAccessibleDescription(/restricted subset/);
+    expect(field).not.toHaveAccessibleDescription(/Invalid filter/);
     expect(field.style.borderColor).toBe('');
     fireEvent.click(save);
     await screen.findByRole('status');
@@ -418,9 +423,7 @@ describe('WebhookTab', () => {
     expect(clear).toBeDisabled();
   });
 
-  it('ignores a save for a deleted webhook after recreation', async () => {
-    renderTab();
-    const finish = await delayFilterSave();
+  async function replaceWebhook() {
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
     fireEvent.click(
       within(await screen.findByRole('dialog')).getByRole('button', {
@@ -444,6 +447,40 @@ describe('WebhookTab', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Done' }));
     const field = await screen.findByLabelText('Filter');
     expect(field).toHaveValue('');
+    return field;
+  }
+
+  it('isolates a replacement save from a late save and rotation', async () => {
+    renderTab();
+    const finishOld = await delayFilterSave();
+    const field = await replaceWebhook();
+    const rotated = { ...webhook, id: 'replacement', tokenPrefix: 'rotated' };
+    const rotation = deferred();
+    fetchMock.mockReturnValueOnce(rotation.promise);
+    fireEvent.click(screen.getByRole('button', { name: 'Regenerate token' }));
+    fireEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', {
+        name: 'Regenerate',
+      })
+    );
+    const saved = { ...rotated, jqFilter: '.replacement' };
+    fireEvent.change(field, { target: { value: saved.jqFilter } });
+    clientPut.mockResolvedValueOnce({ data: saved });
+    fireEvent.click(screen.getByRole('button', { name: 'Save filter' }));
+    await screen.findByRole('status');
+    await finishOld();
+    clientGet.mockResolvedValueOnce({ data: saved });
+    rotation.resolve(await json({ webhook: rotated, token: 'new-token' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Done' }));
+    expect(screen.getByLabelText('Filter')).toHaveValue(saved.jqFilter);
+    expect(screen.getByRole('button', { name: 'Clear filter' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Save filter' })).toBeDisabled();
+  });
+
+  it('ignores a save for a deleted webhook after recreation', async () => {
+    renderTab();
+    const finish = await delayFilterSave();
+    const field = await replaceWebhook();
     fireEvent.change(field, { target: { value: '.replacement' } });
     const save = screen.getByRole('button', { name: 'Save filter' });
     expect(save).toBeEnabled();

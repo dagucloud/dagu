@@ -822,23 +822,7 @@ func (a *API) triggerWebhook(
 		return nil, err
 	}
 
-	matched, err := webhookfilter.Match(ctx, authz.Webhook.JQFilter, rawBody)
-	if errors.Is(err, webhookfilter.ErrInvalidJSON) {
-		return nil, &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeBadRequest, Message: webhookfilter.ErrInvalidJSON.Error()}
-	}
-	if err != nil {
-		return api.TriggerWebhook422JSONResponse{Code: api.ErrorCodeBadRequest, Message: "webhook filter evaluation failed"}, nil
-	}
-	if !matched {
-		return api.TriggerWebhook204Response{}, nil
-	}
-
-	params, apiErr := buildWebhookRequestRuntimeParams(ctx, dag, request.Body, maxPayloadSize)
-	if apiErr != nil {
-		return nil, apiErr
-	}
-
-	// Determine the dag-run ID (use provided one for idempotency, or generate new)
+	// A retry must still find its run after a filter change.
 	var dagRunID string
 	if request.Body != nil && request.Body.DagRunId != nil && *request.Body.DagRunId != "" {
 		dagRunID = *request.Body.DagRunId
@@ -865,8 +849,25 @@ func (a *API) triggerWebhook(
 				Message: fmt.Sprintf("dag-run with ID %s already exists", dagRunID),
 			}, nil
 		}
-		// If no results, proceed with creating.
-	} else {
+	}
+
+	matched, err := webhookfilter.Match(ctx, authz.Webhook.JQFilter, rawBody)
+	if errors.Is(err, webhookfilter.ErrInvalidJSON) {
+		return nil, &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeBadRequest, Message: webhookfilter.ErrInvalidJSON.Error()}
+	}
+	if err != nil {
+		return api.TriggerWebhook422JSONResponse{Code: api.ErrorCodeBadRequest, Message: "webhook filter evaluation failed"}, nil
+	}
+	if !matched {
+		return api.TriggerWebhook204Response{}, nil
+	}
+
+	params, apiErr := buildWebhookRequestRuntimeParams(ctx, dag, request.Body, maxPayloadSize)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+
+	if dagRunID == "" {
 		dagRunID = uuid.Must(uuid.NewV7()).String()
 	}
 

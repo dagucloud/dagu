@@ -92,6 +92,30 @@ func staticField(index *gojq.Index) bool {
 	return index.Name != "" || (index.Str != nil && index.Str.Queries == nil)
 }
 
+// gojq normalizes numbers throughout the input before it can observe a
+// cancelled context. Bound each conversion, including numbers in unused fields.
+const maxNumberBytes = 512
+
+func numbersWithinLimit(value any) bool {
+	switch v := value.(type) {
+	case json.Number:
+		return len(v) <= maxNumberBytes
+	case []any:
+		for _, item := range v {
+			if !numbersWithinLimit(item) {
+				return false
+			}
+		}
+	case map[string]any:
+		for _, item := range v {
+			if !numbersWithinLimit(item) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // Match accepts an unfiltered delivery without inspecting its body. Otherwise
 // only one boolean true admits the original request, never a transformed value.
 func Match(ctx context.Context, filter string, body []byte) (bool, error) {
@@ -111,6 +135,9 @@ func Match(ctx context.Context, filter string, body []byte) (bool, error) {
 	dec.UseNumber()
 	if dec.Decode(&input) != nil || len(bytes.Trim(body[dec.InputOffset():], " \t\r\n")) != 0 {
 		return false, ErrInvalidJSON
+	}
+	if !numbersWithinLimit(input) {
+		return false, errEvaluation
 	}
 	ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer cancel()

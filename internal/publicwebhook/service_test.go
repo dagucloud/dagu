@@ -203,6 +203,17 @@ func (r *fakeRuns) DAG(_ context.Context, wh *auth.Webhook) (*ir.DAG, error) {
 	return &ir.DAG{Name: wh.DAGName, Disabled: wh.DAGName == "disabled", Webhook: &ir.WebhookConfig{ForwardHeaders: []string{"x-github-event"}}}, nil
 }
 
+func (r *fakeRuns) Started(_ context.Context, wh *auth.Webhook, runID string) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, run := range r.enqueued {
+		if run.dagName == wh.DAGName && run.runID == runID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (r *fakeRuns) Queued(context.Context, *auth.Webhook, *ir.DAG) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -324,6 +335,51 @@ func deliveryFrame(id, hook string, header map[string]string, body string) map[s
 	}
 }
 
+func TestServiceWebhookFilterRedelivery(t *testing.T) {
+	h := newHarness(t, 2)
+	wh := h.addWebhook(t, "nightly", &auth.WebhookPublic{Token: "one", CreatedAt: time.Now()})
+	other := h.addWebhook(t, "other", &auth.WebhookPublic{Token: "two", CreatedAt: time.Now()})
+	h.run(t)
+	ws := h.cloud.relay(t)
+	ws.next(t, "hooks")
+	frame := deliveryFrame("original", hookOf(wh), nil, `{}`)
+	started := func() {
+		t.Helper()
+		ws.write(t, frame)
+		require.Equal(t, "started", ws.next(t, "delivered")["outcome"])
+		logged := h.delivery(t, wh.ID)
+		require.Equal(t, publicwebhook.OutcomeStarted, logged.Outcome)
+		require.Equal(t, "original", logged.RunID)
+	}
+	started()
+	for _, hook := range []*auth.Webhook{wh, other} {
+		_, err := h.webhooks.UpdateByDAGName(t.Context(), hook.DAGName, func(current *auth.Webhook) error {
+			current.JQFilter = "false"
+			return nil
+		})
+		require.NoError(t, err)
+	}
+	started()
+	ws.write(t, deliveryFrame("original", hookOf(other), nil, `{}`))
+	require.Equal(t, "ignored", ws.next(t, "delivered")["outcome"])
+	assert.Empty(t, h.delivery(t, other.ID).RunID)
+	for i := range publicwebhook.LogSize {
+		ws.write(t, deliveryFrame(fmt.Sprintf("new-%d", i), hookOf(wh), nil, `{}`))
+		require.Equal(t, "ignored", ws.next(t, "delivered")["outcome"])
+	}
+	log, err := h.log.Log(t.Context(), wh.ID)
+	require.NoError(t, err)
+	require.Len(t, log.Deliveries, publicwebhook.LogSize)
+	for _, d := range log.Deliveries {
+		assert.Equal(t, publicwebhook.OutcomeSkipped, d.Outcome)
+		assert.Empty(t, d.RunID)
+	}
+	started()
+	h.runs.mu.Lock()
+	defer h.runs.mu.Unlock()
+	require.Len(t, h.runs.enqueued, 1)
+}
+
 func TestServiceWebhookFilter(t *testing.T) {
 	h := newHarness(t, 1)
 	wh := h.addWebhook(t, "nightly", &auth.WebhookPublic{Token: "token-1", CreatedAt: time.Now()})
@@ -355,6 +411,7 @@ func TestServiceWebhookFilter(t *testing.T) {
 	deliver("mr", `{"object_kind":"merge_request","ref":"refs/heads/main"}`, "ignored", publicwebhook.OutcomeSkipped)
 	deliver("missing", `{}`, "ignored", publicwebhook.OutcomeSkipped)
 	deliver("invalid", `private-value`, "failed", publicwebhook.OutcomeFailed)
+	deliver("number", `{"nested":[`+strings.Repeat("9", 513)+`]}`, "failed", publicwebhook.OutcomeFailed)
 	// Inject the byte after marshaling so the relay fixture cannot repair it.
 	frame, err := json.Marshal(deliveryFrame("utf8", hookOf(wh), map[string]string{},
 		`{"object_kind":"push","ref":"refs/heads/main","other":"bad-byte"}`))

@@ -44,6 +44,26 @@ func TestInvalidUTF8(t *testing.T) {
 	assert.True(t, matched)
 }
 
+func TestNumberLimit(t *testing.T) {
+	n := strings.Repeat("9", maxNumberBytes)
+	body := []byte(`{"id":` + n + `}`)
+	matched, err := Match(t.Context(), ".id == "+n, body)
+	require.NoError(t, err)
+	assert.True(t, matched)
+	matched, err = Match(t.Context(), ".id == "+n[:len(n)-1]+"8", body)
+	require.NoError(t, err)
+	assert.False(t, matched)
+
+	for _, raw := range []string{n + "0", `{"unused":[{"n":-` + n + `}]}`, `[0.` + n + `]`, `{"n":1e` + n + `}`} {
+		matched, err := Match(t.Context(), "true", []byte(raw))
+		assert.ErrorIs(t, err, errEvaluation)
+		assert.False(t, matched)
+		matched, err = Match(t.Context(), "", []byte(raw))
+		require.NoError(t, err)
+		assert.True(t, matched)
+	}
+}
+
 func TestMatch(t *testing.T) {
 	body := []byte(`{"event":{"ok":true,"n":-2,"key-x":"abc"},"id":9007199254740993}`)
 	for _, filter := range []string{

@@ -59,6 +59,8 @@ type Webhooks interface {
 type Runs interface {
 	// DAG loads the DAG wh starts.
 	DAG(ctx context.Context, wh *auth.Webhook) (*ir.DAG, error)
+	// Started reports whether this delivery already started a run for wh.
+	Started(ctx context.Context, wh *auth.Webhook, runID string) (bool, error)
 	// Queued counts the runs waiting on the queue of wh's DAG, or, when each
 	// run of the DAG resolves its own queue, the DAG's runs on any queue.
 	Queued(ctx context.Context, wh *auth.Webhook, dag *ir.DAG) (int, error)
@@ -407,16 +409,34 @@ func (s *Service) deliver(ctx context.Context, d cloudrelay.Delivery) cloudrelay
 		record(OutcomeFailed, "", fmt.Sprintf("The body is larger than the %d bytes webhooks.max_payload_size allows.", limit))
 		return cloudrelay.OutcomeFailed
 	}
+	var matched bool
 	if d.InvalidBodyUTF8 && strings.TrimSpace(wh.JQFilter) != "" {
-		record(OutcomeFailed, "", "Webhook filter requires a valid UTF-8 body.")
-		return cloudrelay.OutcomeFailed
-	}
-	matched, err := webhookfilter.Match(ctx, wh.JQFilter, d.Body)
-	if err != nil {
-		record(OutcomeFailed, "", "Webhook filter evaluation failed.")
-		return cloudrelay.OutcomeFailed
+		err = webhookfilter.ErrInvalidJSON
+	} else {
+		matched, err = webhookfilter.Match(ctx, wh.JQFilter, d.Body)
 	}
 	if !matched {
+		// The relay may have lost our acknowledgement before a filter edit.
+		// Matching deliveries already go through idempotent enqueue below.
+		if log, err := s.cfg.Store.Log(ctx, wh.ID); err == nil {
+			for _, prior := range log.Deliveries {
+				if prior.ID == d.ID && prior.Outcome == OutcomeStarted {
+					return cloudrelay.OutcomeStarted
+				}
+			}
+		}
+		started, lookupErr := s.cfg.Runs.Started(ctx, wh, d.ID)
+		if lookupErr != nil {
+			return cloudrelay.OutcomeRetry(storageRetry)
+		}
+		if started {
+			record(OutcomeStarted, d.ID, "")
+			return cloudrelay.OutcomeStarted
+		}
+		if err != nil {
+			record(OutcomeFailed, "", "Webhook filter evaluation failed.")
+			return cloudrelay.OutcomeFailed
+		}
 		record(OutcomeSkipped, "", "The webhook filter did not match.")
 		return cloudrelay.OutcomeIgnored
 	}

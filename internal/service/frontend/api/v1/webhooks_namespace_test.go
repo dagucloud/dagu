@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -222,6 +223,38 @@ func TestWebhookFilterReplacement(t *testing.T) {
 	require.Empty(t, read().JqFilter)
 }
 
+func TestWebhookFilterRetry(t *testing.T) {
+	server := setupNamespaceWebhookServer(t)
+	admin := getWebhookAdminToken(t, server.Server)
+	server.writeDAG(t, namespace.DefaultName, "hook")
+	token := server.createWebhook(t, namespace.DefaultName, "hook")
+	post := func(path, id string, status int) {
+		t.Helper()
+		server.Client().Post("/api/v1/webhooks/"+path, api.WebhookRequest{DagRunId: &id}).
+			WithBearerToken(token).ExpectStatus(status).Send(t)
+	}
+	post("hook", "original", http.StatusOK)
+	server.Client().Put("/api/v1/dags/hook/webhook/filter", map[string]string{"jqFilter": "false"}).
+		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	for _, path := range []string{"hook", "default/hook"} {
+		server.Client().Post("/api/v1/webhooks/"+path, api.WebhookRequest{DagRunId: new("original")}).
+			WithBearerToken("dagu_wh_wrong").ExpectStatus(http.StatusUnauthorized).Send(t)
+		post(path, "original", http.StatusConflict)
+		post(path, "../bad", http.StatusBadRequest)
+		post(path, "new", http.StatusNoContent)
+	}
+	stores, err := persisfile.NewNamespaceStores(t.Context(), server.Config, server.stores,
+		namespace.Namespace{Name: namespace.DefaultName}, persisfile.NamespaceStoreOptions{})
+	require.NoError(t, err)
+	queued, err := stores.QueueStore.Len(t.Context(), "hook")
+	require.NoError(t, err)
+	assert.Equal(t, 1, queued)
+	runs, err := stores.DAGRunRepository.ListStatuses(t.Context(), persis.DAGRunListOptions{ExactName: "hook"})
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	assert.Equal(t, "original", runs[0].DAGRunID)
+}
+
 func TestWebhookFilter(t *testing.T) {
 	server := setupNamespaceWebhookServer(t, namespace.CreateInput{Name: "weather"})
 	admin := getWebhookAdminToken(t, server.Server)
@@ -256,6 +289,9 @@ func TestWebhookFilter(t *testing.T) {
 		bad := server.Client().Post("/api/v1/webhooks/"+path, raw).
 			WithBearerToken(token).ExpectStatus(http.StatusBadRequest).Send(t)
 		assert.NotContains(t, string(bad.Response.Body()), "dagRunId")
+		oversized := json.RawMessage(`{"nested":[` + strings.Repeat("9", 513) + `]}`)
+		server.Client().Post("/api/v1/webhooks/"+path, oversized).
+			WithBearerToken(token).ExpectStatus(http.StatusUnprocessableEntity).Send(t)
 		for _, event := range []map[string]any{
 			{"object_kind": "push", "ref": "refs/heads/feature"},
 			{"object_kind": "tag_push", "ref": "refs/tags/main"},

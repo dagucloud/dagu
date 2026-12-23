@@ -20,7 +20,14 @@ import {
   Webhook,
   WebhookOff,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  createRef,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useSWRConfig } from 'swr';
 import {
   components,
@@ -176,7 +183,11 @@ function WebhookFilter({
         </p>
         <Textarea
           id="webhook-filter"
-          aria-describedby="webhook-filter-help"
+          aria-describedby={
+            result?.error
+              ? 'webhook-filter-help webhook-filter-error'
+              : 'webhook-filter-help'
+          }
           aria-invalid={!!result?.error}
           className="resize-y overflow-auto font-mono text-xs transition-none aria-invalid:border-input aria-invalid:ring-0 aria-invalid:focus-visible:border-ring aria-invalid:focus-visible:ring-2 aria-invalid:focus-visible:ring-ring/20"
           style={{
@@ -194,6 +205,7 @@ function WebhookFilter({
         />
         {result?.error ? (
           <div
+            id="webhook-filter-error"
             role="alert"
             className="whitespace-pre-wrap break-words rounded-md bg-destructive/10 p-3 text-sm text-destructive"
           >
@@ -386,7 +398,11 @@ function WebhookTab({
 
   // Settings snapshots include changes from other clients. Only a conflicting
   // local PUT during this request makes the snapshot's filter ambiguous.
-  const lastFilterSave = useRef<WebhookDetails | null>(null);
+  // Late responses from a deleted webhook retain only its own save ref.
+  const lastFilterSave = useMemo(
+    () => createRef<WebhookDetails>(),
+    [webhook?.id]
+  );
   const saveAtStart = lastFilterSave.current;
   const updateSettings = (data: WebhookDetails) => {
     const saved = lastFilterSave.current;

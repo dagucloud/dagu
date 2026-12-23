@@ -81,6 +81,36 @@ func TestWebhookRunsQueuedInQueuesFromParams(t *testing.T) {
 	assert.Equal(t, 2, queued)
 }
 
+func TestPublicWebhookReplayNamespace(t *testing.T) {
+	f := newIdleUnitsFixture(t, 0)
+	first, second := f.create(t, "first"), f.create(t, "second")
+	a := &auth.Webhook{ID: "a", DAGName: "job"}
+	b := &auth.Webhook{ID: "b", DAGName: "job"}
+	f.process.webhooks = &fakeWebhooks{}
+	f.webhooks = map[string]publicwebhook.Webhooks{
+		first.Name:  &fakeWebhooks{list: []*auth.Webhook{a}},
+		second.Name: &fakeWebhooks{list: []*auth.Webhook{b}},
+	}
+	f.writeDAGFile(t, first, "job", "name: runtime-name\nsteps:\n  - run: echo ok\n")
+	f.writeDAGFile(t, second, "job", "name: runtime-name\nsteps:\n  - run: echo ok\n")
+	f.startUnits(t)
+	f.registry.show(f.defaults, first, second)
+	f.requireRunning(t, first.ID)
+	f.requireRunning(t, second.ID)
+	every := newNamespaceWebhooks(f.process)
+	_, err := every.ListComplete(t.Context())
+	require.NoError(t, err)
+	dag, err := every.DAG(t.Context(), a)
+	require.NoError(t, err)
+	require.NoError(t, every.Enqueue(t.Context(), a, dag, "shared-id", ""))
+	started, err := every.Started(t.Context(), a, "shared-id")
+	require.NoError(t, err)
+	assert.True(t, started)
+	started, err = every.Started(t.Context(), b, "shared-id")
+	require.NoError(t, err)
+	assert.False(t, started)
+}
+
 // The relay the scheduler holds takes the public webhooks of every namespace
 // it schedules, once the units that start with it have started, and a
 // delivery to a namespace's webhook queues the run in that namespace. A
@@ -137,8 +167,18 @@ func TestPublicWebhooksOfEveryNamespace(t *testing.T) {
 	dag, err := every.DAG(context.Background(), forecast)
 	require.NoError(t, err)
 	require.NoError(t, every.Enqueue(context.Background(), forecast, dag, "delivery-1", ""))
+	started, err := every.Started(t.Context(), forecast, "delivery-1")
+	require.NoError(t, err)
+	assert.True(t, started)
+	started, err = every.Started(t.Context(), forecast, "delivery-2")
+	require.NoError(t, err)
+	assert.False(t, started)
 	unit, ok := f.units.snapshot()[weather.ID]
 	require.True(t, ok)
+	replacement := &auth.Webhook{DAGName: forecast.DAGName, CreatedAt: time.Now().Add(time.Second)}
+	started, err = unit.scheduler.webhookRuns().Started(t.Context(), replacement, "delivery-1")
+	require.NoError(t, err)
+	assert.False(t, started)
 	queued, err := unit.stores.QueueStore.Len(context.Background(), dag.ProcGroup())
 	require.NoError(t, err)
 	assert.Equal(t, 1, queued, "the run waits in the namespace's queue")
