@@ -2,8 +2,8 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-23
-- **Builds on:** Spec 067 (`harness.run`), Spec 091 (`agent.run`), Spec 094
-  (model gateway), and Spec 105 (egress proxy)
+- **Builds on:** Spec 067 (`harness.run`), Spec 091 (`agent.run`), and Spec 094
+  (model gateway)
 - **Affected areas:** `spec` and `ir` (the key `sandbox`), `runtime` (steps in
   a sandbox), `sandbox` (new: sandbox processes, the gVisor and macOS drivers,
   init, images), `service/worker` and `service/coordinator` (routing),
@@ -298,7 +298,7 @@ are refused.
 
 With `network`, it reaches only what the list names. The default port is
 443, and another port must be written. A listed name can resolve to a private
-address. The rules for exact and wildcard entries are those of Spec 105. An
+address. A wildcard, such as `*.github.io`, leads to public addresses only. An
 empty list allows nothing.
 
 ```yaml

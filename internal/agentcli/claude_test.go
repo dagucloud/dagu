@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The environment of the deployment can carry a model route of the egress
+// The environment of the deployment can carry a model route of a
 // proxy, a credential, and variables that pick the model, effort, or what the
 // CLI loads. The step replaces or drops them (Spec 094, "Client settings";
 // Spec 093, "Adapters") and keeps the operator's telemetry settings.

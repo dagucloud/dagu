@@ -149,7 +149,6 @@ This spec does not define:
 - the connection consumers that place a run on a worker. See [Spec
   094](094-ai-gateway.md#version-check).
 - the step key `secrets`. See [Spec 103](103-step-secrets.md).
-- the egress proxy. See [Spec 105](105-egress-proxy.md).
 - a model API. A step that calls a model API uses `chat.completion`. See [Spec
   059](059-chat-completion.md).
 - `harness.run`, which runs a CLI with its own flags and gives its stdout. See [Spec
@@ -2818,8 +2817,7 @@ older release states none: a coordinator that supports the contract never sends 
 worker.
 
 A step sends its model requests through the relay to the gateway in the coordinator ([Spec
-094](094-ai-gateway.md#where-the-gateway-runs)), not through the egress proxy. The worker never
-holds the key. A step of a CLI with an adapter always uses a model connection, and a step of a
+094](094-ai-gateway.md#where-the-gateway-runs)). The worker never holds the key. A step of a CLI with an adapter always uses a model connection, and a step of a
 provider with no adapter runs on the CLI's own sign-in on the worker ([Model](#model)).
 
 When a task returns, the worker tries to remove the work directory and the staging directories that
