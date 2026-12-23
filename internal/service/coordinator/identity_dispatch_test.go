@@ -1006,6 +1006,32 @@ func TestIdentitySourceFileUnread(t *testing.T) {
 	})
 }
 
+// A called file that does not load refuses the run with the cause, and no
+// repeat of the request can help.
+func TestIdentityCalledFileInvalid(t *testing.T) {
+	t.Parallel()
+	const want = `the file of a called DAG cannot be loaded: failed to load DAG restore: `
+	f := newIdentityFixture(t).withCertificate(t)
+	run := f.start(t, f.nightlyTask())
+	f.runOnHost(t, "nightly", "run-2", nightlyYAML, filepath.Join(f.dags, "nightly.yaml"))
+	f.writeDAG(t, "restore.yaml", "steps: [\n")
+
+	ofHost := restoreTask()
+	ofHost.RootDagRunId, ofHost.ParentDagRunId, ofHost.CalledFrom = "run-2", "run-2", "run-2"
+	for name, err := range map[string]error{
+		"CallerOnWorker": f.dispatch(t, f.worker, restoreTask()),
+		"CallerOnHost":   f.dispatch(t, f.ctx, ofHost),
+	} {
+		assert.Equal(t, codes.FailedPrecondition, status.Code(err), name)
+		assert.ErrorContains(t, err, want, name)
+	}
+	request := called(restoreRequest(), callOf("restore", restoreYAML))
+	request.DagRunId, request.DagName = "child-1", "restore"
+	_, err := run.mint(request)
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	assert.ErrorContains(t, err, want)
+}
+
 // The file of a run is found without another lookup of the run.
 func TestIdentityRunLookups(t *testing.T) {
 	t.Parallel()

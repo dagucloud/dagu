@@ -44,6 +44,8 @@ var (
 	// errRecordUnread is a failed read of a record or a DAG file, which shows
 	// nothing about a run. The caller can try again.
 	errRecordUnread = errors.New("the coordinator could not read a record or a DAG file")
+	// errCalledFileInvalid refuses a run until its DAG file is fixed.
+	errCalledFileInvalid = errors.New("the file of a called DAG cannot be loaded")
 )
 
 // recordOrigin sets the files and the identity workspace that the record of the
@@ -145,10 +147,15 @@ func unread(err error) error {
 	return fmt.Errorf("%w: %w", errRecordUnread, err)
 }
 
-// untraced refuses a dispatch for err, unless err says that a record could not
-// be read.
+// notFollowed reports whether err says that a call could not be followed, and
+// not where it leads.
+func notFollowed(err error) bool {
+	return errors.Is(err, errRecordUnread) || errors.Is(err, errCalledFileInvalid)
+}
+
+// untraced refuses a dispatch for err, unless a call could not be followed.
 func untraced(err error) error {
-	if errors.Is(err, errRecordUnread) {
+	if notFollowed(err) {
 		return err
 	}
 	return fmt.Errorf("%w: %w", errUntracedIdentity, err)
@@ -178,7 +185,7 @@ func (h *Handler) calledByTask(ctx context.Context, task *coordinatorv1.Task) (*
 		// A worker may not have reported the run yet, which then names none.
 		if err == nil && callerStatus.WorkerID != "" && !dispatch.IsRemoteWorkerID(callerStatus.WorkerID) {
 			known, err := h.resolveCall(ctx, caller, last)
-			if errors.Is(err, errRecordUnread) {
+			if notFollowed(err) {
 				return nil, err
 			}
 			if err == nil && fits(known) {
@@ -405,6 +412,9 @@ func (h *Handler) resolveCall(ctx context.Context, dag *ir.DAG, call ir.DAGCall)
 			return found, nil
 		}
 		if !errors.Is(err, persis.ErrDAGNotFound) {
+			if ctx.Err() == nil && !spec.IsSourceUnavailable(err) {
+				return nil, fmt.Errorf("%w: %w", errCalledFileInvalid, err)
+			}
 			return nil, unread(err)
 		}
 	}

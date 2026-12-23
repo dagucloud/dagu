@@ -1962,7 +1962,7 @@ func prepareAttemptErrorCode(err error) codes.Code {
 		return codes.FailedPrecondition
 	}
 	if errors.Is(err, errDispatchConflict) || errors.Is(err, errDispatchSuperseded) ||
-		errors.Is(err, errUntracedIdentity) {
+		errors.Is(err, errUntracedIdentity) || errors.Is(err, errCalledFileInvalid) {
 		return codes.FailedPrecondition
 	}
 	return codes.Internal
