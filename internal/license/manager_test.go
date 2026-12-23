@@ -1890,8 +1890,8 @@ func TestStoredCloudCredentials(t *testing.T) {
 	assert.Equal(t, defaultCloudURL, got.CloudURL)
 }
 
-// Whether a server is connected decides an issuer that stays pinned, so
-// records that do not tell are an error, not a no.
+// A server that is not connected signs no identity token, and the admin is told
+// to connect it, so records that do not tell are an error, not a no.
 func TestConnectedToCloud(t *testing.T) {
 	t.Setenv("DAGU_LICENSE", "")
 	t.Setenv("DAGU_LICENSE_KEY", "")

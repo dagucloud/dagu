@@ -192,7 +192,7 @@ steps:
 `, marker))
 	require.NoError(t, err, "RunYAML()")
 	_, err = run.Wait(ctx)
-	require.ErrorContains(t, err, "no identity issuer", "Wait()")
+	require.ErrorContains(t, err, "not connected to Dagu Cloud", "Wait()")
 	require.NoFileExists(t, marker)
 }
 

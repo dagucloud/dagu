@@ -13,8 +13,8 @@ import (
 )
 
 // ActivationDelay is how long a next key is published before it may be
-// activated. A verifier that caches the server's documents has read the key by
-// then, so it accepts the first token that the key signs.
+// activated. A verifier that caches the server's keys has read the key by then,
+// so it accepts the first token that the key signs.
 const ActivationDelay = time.Hour
 
 // RotationStep is a change of the server's keys that an admin asks for.
