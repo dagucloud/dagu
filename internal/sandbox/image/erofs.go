@@ -12,7 +12,6 @@ import (
 	"io"
 	"math"
 	"math/bits"
-	"os"
 	"slices"
 	"strings"
 )
@@ -271,7 +270,7 @@ func (img *erofsImage) putInode(b []byte, ino *inode, n int) {
 // writeMetadata writes all of the image to f but the content of regular
 // files: the superblock, the inodes, the entries of directories, and the
 // targets of symbolic links.
-func (img *erofsImage) writeMetadata(f *os.File) error {
+func (img *erofsImage) writeMetadata(f io.WriterAt) error {
 	w := newBlockWriter(f, 0)
 	w.padTo(superblockOffset)
 	w.put(img.superblock())
@@ -324,9 +323,8 @@ type contentWriter struct {
 	next int
 }
 
-func (img *erofsImage) newContentWriter(f *os.File) *contentWriter {
-	start := img.filesStart * img.blockSize
-	return &contentWriter{img: img, w: newBlockWriter(io.NewOffsetWriter(f, start), start)}
+func (img *erofsImage) newContentWriter(f io.WriterAt) *contentWriter {
+	return &contentWriter{img: img, w: newBlockWriter(f, img.filesStart*img.blockSize)}
 }
 
 // writeLayer writes the content of the files that r, the tar of the
@@ -363,8 +361,8 @@ type blockWriter struct {
 	err error
 }
 
-func newBlockWriter(w io.Writer, off int64) *blockWriter {
-	return &blockWriter{w: bufio.NewWriterSize(w, bufferSize), off: off}
+func newBlockWriter(f io.WriterAt, off int64) *blockWriter {
+	return &blockWriter{w: bufio.NewWriterSize(io.NewOffsetWriter(f, off), bufferSize), off: off}
 }
 
 func (w *blockWriter) put(p []byte) {

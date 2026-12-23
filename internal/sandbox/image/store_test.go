@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/opencontainers/go-digest"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -173,6 +174,42 @@ func TestCancelUnpack(t *testing.T) {
 	cancel()
 	require.ErrorIs(t, <-done, context.Canceled)
 	assert.Zero(t, storedBytes(t, dir))
+}
+
+// A cancel stops the copy of a sparse file, whose holes tar fills with
+// zeros without a read of the layer: nothing more of the image is written.
+func TestCancelSparse(t *testing.T) {
+	raw := sparseLayer("huge", 1<<30)
+	path := filepath.Join(t.TempDir(), "layer")
+	require.NoError(t, os.WriteFile(path, raw, 0o600))
+	l := layer{path: path, mediaType: ocispec.MediaTypeImageLayer, digest: digest.FromBytes(raw), diffID: digest.FromBytes(raw)}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f := &cancelFile{cancelAt: 8 << 20, cancel: cancel}
+
+	require.ErrorIs(t, writeRootFS(ctx, f, []layer{l}, 4096, 2<<30), context.Canceled)
+	assert.Zero(t, f.late, "bytes written after the cancel")
+}
+
+// cancelFile is an image file that drops what is written to it. It cancels
+// the pull once cancelAt bytes are written, and counts the bytes written
+// after that.
+type cancelFile struct {
+	cancelAt int64
+	cancel   func()
+	written  int64
+	late     int64
+}
+
+func (f *cancelFile) WriteAt(p []byte, _ int64) (int, error) {
+	if f.written >= f.cancelAt {
+		f.late += int64(len(p))
+	}
+	f.written += int64(len(p))
+	if f.written >= f.cancelAt {
+		f.cancel()
+	}
+	return len(p), nil
 }
 
 // slowLayer returns a layer whose whiteouts each follow a chain of

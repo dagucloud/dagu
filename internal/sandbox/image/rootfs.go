@@ -40,7 +40,7 @@ type layer struct {
 // then to copy their content, so it writes nothing that a later layer
 // removes. The uncompressed layers, and the image, may take at most maxSize
 // bytes. It stops when ctx ends.
-func writeRootFS(ctx context.Context, f *os.File, layers []layer, blockSize, maxSize int64) error {
+func writeRootFS(ctx context.Context, f io.WriterAt, layers []layer, blockSize, maxSize int64) error {
 	t := newTree()
 	if err := readLayers(ctx, layers, maxSize, t.apply); err != nil {
 		return err
@@ -49,10 +49,11 @@ func writeRootFS(ctx context.Context, f *os.File, layers []layer, blockSize, max
 	if err != nil {
 		return err
 	}
-	if err := img.writeMetadata(f); err != nil {
+	out := cancelWriter{ctx: ctx, w: f}
+	if err := img.writeMetadata(out); err != nil {
 		return err
 	}
-	content := img.newContentWriter(f)
+	content := img.newContentWriter(out)
 	if err := readLayers(ctx, layers, maxSize, content.writeLayer); err != nil {
 		return err
 	}
@@ -124,9 +125,10 @@ func unzstd(r io.Reader) (io.ReadCloser, error) {
 	return d.IOReadCloser(), nil
 }
 
-// cancelReader fails once ctx ends. Each tar entry and each part of a file's
-// content is a read, so a cancel stops a pass within an entry, whatever
-// work the entries of an image make.
+// cancelReader fails once ctx ends. A pass reads each tar header and the
+// stored content of each entry through it, so a cancel stops the pass
+// within an entry, whatever work the entries of an image make, but for the
+// zeros of a sparse file's holes, which cancelWriter stops.
 type cancelReader struct {
 	ctx context.Context
 	r   io.Reader
@@ -137,6 +139,21 @@ func (c cancelReader) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	return c.r.Read(p)
+}
+
+// cancelWriter fails once ctx ends. The image is written through it, so a
+// cancel also stops the copy of a sparse file's holes, whose zeros tar makes
+// without a read of the layer.
+type cancelWriter struct {
+	ctx context.Context
+	w   io.WriterAt
+}
+
+func (c cancelWriter) WriteAt(p []byte, off int64) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.w.WriteAt(p, off)
 }
 
 // byteBudget bounds the bytes that the layers of one pass hold uncompressed.
