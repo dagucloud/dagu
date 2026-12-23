@@ -3,6 +3,7 @@
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { identityMessages } from '@/features/identities/messages';
 import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
@@ -3733,6 +3734,7 @@ export const german = {
   ...workerAdminMessages.de,
   ...inventoryMessages.de,
   ...connectionMessages.de,
+  ...identityMessages.de,
   ...namespaceMessages.de,
   ...libraryMessages.de,
   ...skillMessages.de,

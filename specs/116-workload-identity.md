@@ -30,8 +30,8 @@ Implemented so far, with the switch on:
 - [Testing an Identity](#testing-an-identity).
 - [Secrets](#secrets). A secret with an identity fails until runs get a signer
   of tokens.
-- [Setup Documents](#setup-documents), by the [Setup API](#setup-api). No
-  template is published yet, so there is no quick-create link.
+- [Setup Documents](#setup-documents), by the [Setup API](#setup-api) and the
+  web UI. No template is published yet, so there is no quick-create link.
 
 ## Scope
 
@@ -1002,7 +1002,15 @@ admin to look first.
 - Vault: a mount serves one server, since it has one list of keys. The role
   pins the issuer besides the mount.
 - A document that uploads keys holds those the server published when Dagu
-  wrote it. After a key rotation, the admin applies a new one.
+  wrote it. After a key rotation, the admin applies a new one. A script is then
+  one for an [existing provider](#existing-providers), also where a script made
+  the provider or the mount, and it says so: the other script stops where one
+  exists.
+- The Terraform form for an [existing provider](#existing-providers) of Google
+  Cloud, or an existing mount of Vault, uploads no keys, and says so. After a
+  key rotation, the admin updates the keys with the script, or with the
+  document that made the provider or the mount. Until then, the cloud accepts
+  tokens of the old keys, also of a leaked one.
 
 #### CloudFormation
 
