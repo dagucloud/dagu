@@ -1,7 +1,11 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import type { ConnectionProviderName, components } from '@/api/v1/schema';
+import {
+  ConnectionIdentityScope,
+  type ConnectionProviderName,
+  type components,
+} from '@/api/v1/schema';
 import { useI18n } from '@/i18n/I18nProvider';
 import { CheckCircle2, Info, XCircle } from 'lucide-react';
 import React from 'react';
@@ -13,14 +17,16 @@ type IdentityTest = components['schemas']['ConnectionIdentityTest'];
 /**
  * The test of an identity connection: what the provider answered to the
  * token that the server minted, the claims of that token, and what the
- * provider must hold to accept it.
+ * provider must hold to accept it. scope is that of the connection.
  */
 export function IdentityTestResult({
   provider,
+  scope,
   probe,
   test,
 }: {
   provider: ConnectionProviderName;
+  scope: ConnectionIdentityScope;
   probe: ConnectionProbe;
   test: IdentityTest;
 }): React.ReactElement {
@@ -53,6 +59,13 @@ export function IdentityTestResult({
           </span>
         </span>
       </div>
+      {!probe.ok && scope === ConnectionIdentityScope.dag && (
+        <p className="rounded-md bg-warning/10 p-2 text-xs">
+          {ts(
+            'The token of this test names the test, not a DAG. A provider that trusts one DAG refuses it, even when that trust is right. Run the DAG to check its trust.'
+          )}
+        </p>
+      )}
       <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-[max-content_1fr]">
         {claims.map(([label, value]) => (
           <React.Fragment key={label}>

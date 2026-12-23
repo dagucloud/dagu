@@ -77,6 +77,11 @@ export const identityMessages = defineMessages({
     'Accepted as {principal}': 'Accepted as {principal}',
     'The token was minted, and no provider checked it.':
       'The token was minted, and no provider checked it.',
+    'Use it in a DAG': 'Use it in a DAG',
+    'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.':
+      'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.',
+    'The token of this test names the test, not a DAG. A provider that trusts one DAG refuses it, even when that trust is right. Run the DAG to check its trust.':
+      'The token of this test names the test, not a DAG. A provider that trusts one DAG refuses it, even when that trust is right. Run the DAG to check its trust.',
     'Needed trust': 'Needed trust',
     'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.':
       'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.',
@@ -208,6 +213,11 @@ export const identityMessages = defineMessages({
     'Accepted as {principal}': '被接受为 {principal}',
     'The token was minted, and no provider checked it.':
       '令牌已签发，但没有提供方检查过它。',
+    'Use it in a DAG': '在 DAG 中使用',
+    'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.':
+      '将其添加到提供方信任的 DAG，或该 DAG 的某个步骤中。步骤随后会获得短期凭据。',
+    'The token of this test names the test, not a DAG. A provider that trusts one DAG refuses it, even when that trust is right. Run the DAG to check its trust.':
+      '此测试的令牌指明的是测试，而不是 DAG。只信任单个 DAG 的提供方会拒绝它，即使该信任配置正确。请运行该 DAG 来检查其信任关系。',
     'Needed trust': '所需的信任',
     'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.':
       '步骤会获得此目标的短期凭据，不存储任何机密。添加后，连接的页面会说明如何让提供方信任此服务器。',
@@ -339,6 +349,11 @@ export const identityMessages = defineMessages({
     'Accepted as {principal}': '{principal} として受け入れられました',
     'The token was minted, and no provider checked it.':
       'トークンは発行されましたが、プロバイダーによる確認は行われていません。',
+    'Use it in a DAG': 'DAG で使う',
+    'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.':
+      'プロバイダーが信頼する DAG、またはそのステップの一つに追加してください。ステップは短期間の認証情報を受け取ります。',
+    'The token of this test names the test, not a DAG. A provider that trusts one DAG refuses it, even when that trust is right. Run the DAG to check its trust.':
+      'このテストのトークンが示すのはテストであり、DAG ではありません。一つの DAG だけを信頼するプロバイダーは、その信頼が正しくてもこれを拒否します。信頼を確認するには DAG を実行してください。',
     'Needed trust': '必要な信頼',
     'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.':
       'ステップはこの対象の短期間の認証情報を受け取り、シークレットは保存されません。追加すると、このサーバーをプロバイダーに信頼させる方法が接続のページに表示されます。',
@@ -470,6 +485,11 @@ export const identityMessages = defineMessages({
     'Accepted as {principal}': 'Akzeptiert als {principal}',
     'The token was minted, and no provider checked it.':
       'Das Token wurde ausgestellt, und kein Anbieter hat es geprüft.',
+    'Use it in a DAG': 'In einem DAG verwenden',
+    'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.':
+      'Fügen Sie dies einem DAG hinzu, dem der Anbieter vertraut, oder einem seiner Schritte. Die Schritte erhalten dann kurzlebige Zugangsdaten.',
+    'The token of this test names the test, not a DAG. A provider that trusts one DAG refuses it, even when that trust is right. Run the DAG to check its trust.':
+      'Das Token dieses Tests nennt den Test, keinen DAG. Ein Anbieter, der einem DAG vertraut, lehnt es ab, auch wenn dieses Vertrauen stimmt. Führen Sie den DAG aus, um sein Vertrauen zu prüfen.',
     'Needed trust': 'Nötiges Vertrauen',
     'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.':
       'Schritte erhalten kurzlebige Zugangsdaten für dieses Ziel, und kein Geheimnis wird gespeichert. Nach dem Hinzufügen zeigt die Seite der Verbindung, wie der Anbieter diesem Server vertraut.',
@@ -604,6 +624,11 @@ export const identityMessages = defineMessages({
     'Accepted as {principal}': 'Accepté en tant que {principal}',
     'The token was minted, and no provider checked it.':
       'Le jeton a été émis, et aucun fournisseur ne l’a vérifié.',
+    'Use it in a DAG': 'L’utiliser dans un DAG',
+    'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.':
+      'Ajoutez ceci à un DAG auquel le fournisseur fait confiance, ou à l’une de ses étapes. Les étapes reçoivent alors des identifiants de courte durée.',
+    'The token of this test names the test, not a DAG. A provider that trusts one DAG refuses it, even when that trust is right. Run the DAG to check its trust.':
+      'Le jeton de ce test désigne le test, et non un DAG. Un fournisseur qui fait confiance à un seul DAG le refuse, même quand cette confiance est correcte. Exécutez le DAG pour vérifier sa confiance.',
     'Needed trust': 'Confiance requise',
     'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.':
       'Les étapes reçoivent des identifiants de courte durée pour cette cible, et aucun secret n’est conservé. Une fois la connexion ajoutée, sa page montre comment amener le fournisseur à faire confiance à ce serveur.',

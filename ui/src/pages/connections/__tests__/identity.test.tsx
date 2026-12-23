@@ -410,6 +410,8 @@ describe('identity connection page', () => {
     expect(result.getByText(test.trust)).toBeVisible();
     expect(result.getByText(test.notes[0]!)).toBeVisible();
     expect(result.queryByText('MCP server')).toBeNull();
+    // A trust of the namespace also covers the test.
+    expect(result.queryByText(/^The token of this test names/)).toBeNull();
     await waitFor(() =>
       expect(screen.queryByText(/The issuer is not pinned/)).toBeNull()
     );
@@ -430,6 +432,39 @@ describe('identity connection page', () => {
     });
     result = await results();
     expect(await result.findByText(/no provider checked it/)).toBeVisible();
+  });
+
+  it('says that a trust of one DAG refuses the test', async () => {
+    const user = userEvent.setup();
+    const note = 'A DAG has another sub.';
+    mocks.routes['POST /connections/{name}/test'] = () => ({
+      services: [{ service: '', ok: false, error: 'AccessDenied' }],
+      identity: {
+        issuer: ISSUER,
+        subject: `${NAMESPACE}:test:warehouse`,
+        audience: 'sts.amazonaws.com',
+        trust: 'The trust policy must accept the provider.',
+        notes: [note],
+      },
+    });
+    renderAt('/connections/warehouse?workspace=ops');
+    await user.click(await screen.findByRole('button', { name: 'Test' }));
+    expect(await screen.findByText('AccessDenied')).toBeVisible();
+    expect(screen.getByText(/^The token of this test names the/)).toBeVisible();
+    expect(screen.getByText(note)).toBeVisible();
+  });
+
+  it('shows the YAML that gives the identity to steps', async () => {
+    mocks.routes['GET /connections/{name}'] = () =>
+      identityConnection({ name: '2026' });
+    renderAt('/connections/2026?workspace=ops');
+    const heading = await screen.findByRole('heading', {
+      name: 'Use it in a DAG',
+    });
+    const section = within(heading.parentElement!);
+    // Bare, this name would be a number.
+    expect(section.getByText('identity: "2026"')).toBeVisible();
+    expect(section.getByRole('button', { name: 'Copy YAML' })).toBeVisible();
   });
 
   it('shows why there is no setup', async () => {

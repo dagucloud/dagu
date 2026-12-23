@@ -22,7 +22,7 @@ import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
-import { isIdentityProvider } from '@/features/identities/settings';
+import { isIdentityProvider, scopeOf } from '@/features/identities/settings';
 import { useRefreshIdentitySetups } from '@/features/identities/useIdentitySetup';
 import { isNotFoundQueryError } from '@/lib/queryErrors';
 import {
@@ -420,6 +420,7 @@ function ConnectionView({
           {identityTest && probes[0] ? (
             <IdentityTestResult
               provider={connection.provider}
+              scope={scopeOf(connection.provider, connection.identity ?? {})}
               probe={probes[0]}
               test={identityTest}
             />

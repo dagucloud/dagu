@@ -169,6 +169,11 @@ export function IdentitySetup({
           remoteNode={remoteNode}
         />
       )}
+      {dag && setup?.identity.scope && (
+        <p className="text-xs text-muted-foreground">
+          {ts(scopeHint(setup.provider, setup.identity.scope))}
+        </p>
+      )}
       {asked && (
         <ExistingQuestions
           provider={asked}
