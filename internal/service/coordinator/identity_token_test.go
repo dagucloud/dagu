@@ -506,6 +506,31 @@ func TestMintIdentityTokenChildRun(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// A step of a child run that ended gets no token, also when the file of the
+// child has another name than the one that it is called and reported by.
+func TestMintIdentityTokenChildStepEnded(t *testing.T) {
+	t.Parallel()
+	f := newIdentityFixture(t).withCertificate(t)
+	definition := strings.Replace(restoreYAML, "name: restore", "name: restore-job", 1)
+	f.writeDAG(t, "restore.yaml", definition)
+	run := f.start(t, f.nightlyTask())
+	root := ir.DAGRunRef{Name: "nightly", ID: "run-1"}
+	mint := func(download ir.NodeStatus) error {
+		run.reportRun(t, ir.DAGRunStatus{
+			Name: "restore", DAGRunID: "child-1", AttemptID: "child-attempt", Root: root, Parent: root,
+			ClaimKey: run.task.AttemptKey, Status: ir.Running, Nodes: []*ir.Node{node("download", download, 0)},
+		})
+		request := called(restoreRequest(), callOf("restore", definition))
+		request.DagRunId, request.DagName = "child-1", "restore"
+		_, err := run.mint(request)
+		return err
+	}
+	require.NoError(t, mint(ir.NodeRunning))
+	err := mint(ir.NodeSucceeded)
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	assert.ErrorContains(t, err, `the step "download" has the final status succeeded`)
+}
+
 // A child run that another worker claimed is out of reach, though both run
 // under one root.
 func TestMintIdentityTokenChildOfAnotherWorker(t *testing.T) {

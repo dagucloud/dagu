@@ -234,8 +234,8 @@ func (r *identityRun) checkStep(wanted identity.TokenRequest) error {
 	if _, ok := r.DAG.SecretStep(wanted.Step); !ok {
 		return nil
 	}
-	if err := relayStepLive(r.DAG, r.status, wanted.Step, identityTokenDenied); err != nil {
-		return err
+	if final, ended := stepFinalStatus(r.DAG, r.status, wanted.Step); ended {
+		return status.Errorf(codes.PermissionDenied, "%s: the step %q has the final status %s", identityTokenDenied, wanted.Step, final)
 	}
 	retry := 0
 	if node := statusNode(r.status, wanted.Step); node != nil {
