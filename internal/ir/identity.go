@@ -4,6 +4,7 @@
 package ir
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/url"
@@ -178,15 +179,15 @@ func (t IdentityTarget) WithDefaults() IdentityTarget {
 	return t
 }
 
-// Name returns the setting that tells a person which target t is: the role,
-// the pool provider, the application, the Vault role with its auth method, or
-// the audience.
+// Name returns the setting that tells a person which target t is: the role, the
+// service account or else the pool provider, the application, the Vault role
+// with its auth method, or the audience.
 func (t IdentityTarget) Name() string {
 	switch {
 	case t.AWS != nil:
 		return t.AWS.RoleARN
 	case t.GCP != nil:
-		return t.GCP.PoolProvider
+		return cmp.Or(t.GCP.ServiceAccount, t.GCP.PoolProvider)
 	case t.Azure != nil:
 		return t.Azure.TenantID + "/" + t.Azure.ClientID
 	case t.Vault != nil:

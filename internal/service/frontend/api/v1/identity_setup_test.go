@@ -142,7 +142,7 @@ handler_on:
 	setupOf := func(name string) api.IdentitySetup {
 		return admin.setup(t, api.IdentityRequest{Dag: new("nightly"), Identity: &name})
 	}
-	aws := setupOf("aws")
+	aws := setupOf(identities[0].Name)
 	require.Nil(t, aws.Error, valueOf(aws.Error))
 	assert.Equal(t, new(namespace+":dag:nightly"), aws.Subject)
 	assert.Equal(t, new(cloudIssuer(serverID)), aws.Issuer)
@@ -151,7 +151,6 @@ handler_on:
 	for _, document := range []string{*aws.Terraform, *aws.Cli} {
 		assert.Contains(t, document, *aws.Subject)
 	}
-	assert.Equal(t, aws, setupOf(identities[0].Name))
 	assert.Contains(t, *setupOf(identities[1].Name).Cli, "BEGIN PUBLIC KEY")
 
 	// The scope of Azure is the namespace, whatever the DAG.
@@ -166,12 +165,20 @@ func TestIdentitySetupPicksIdentity(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthServer(t, withIdentity(t))
 	admin := setupClient{server: server, token: getAdminToken(t, server)}
-	const otherRole = "arn:aws:iam::111122223333:role/other"
+	const (
+		otherRole     = "arn:aws:iam::111122223333:role/other"
+		connectedRole = "arn:aws:iam::111122223333:role/connected"
+		pool          = "projects/1/locations/global/workloadIdentityPools/dagu/providers/osaka"
+		loader        = "loader@example.iam.gserviceaccount.com"
+		reader        = "reader@example.iam.gserviceaccount.com"
+	)
 	step := func(role string) string { return "  - run: \"true\"\n    identity: {aws: " + role + "}\n" }
 	for file, content := range map[string]string{
-		"none.yaml":    plainDAG,
-		"one.yaml":     awsDAG,
-		"steps.yaml":   "steps:\n" + step(identityRoleARN) + step(otherRole),
+		"none.yaml":  plainDAG,
+		"one.yaml":   awsDAG,
+		"steps.yaml": "steps:\n" + step(identityRoleARN) + step(otherRole),
+		"google.yaml": "steps:\n  - run: \"true\"\n    identity: {gcp: {pool_provider: " + pool + ", service_account: " + loader + "}}\n" +
+			"  - run: \"true\"\n    identity: {gcp: {pool_provider: " + pool + ", service_account: " + reader + "}}\n",
 		"local.yaml":   "steps:\n  - action: dag.run\n    with: {dag: child}\n---\nname: child\nsteps:\n" + step(otherRole),
 		"invalid.yaml": "identity: {aws: not-an-arn}\n" + plainDAG,
 	} {
@@ -179,6 +186,12 @@ func TestIdentitySetupPicksIdentity(t *testing.T) {
 	}
 
 	assert.Equal(t, new(identityRoleARN), admin.setup(t, of("one")).Identity.RoleArn)
+	assert.Contains(t, admin.do(t, api.IdentityRequest{Dag: new("one"), Identity: new("aws")}, http.StatusNotFound).Body, "Leave the name out")
+	// A provider is no name: a connection of the DAG's target may have it.
+	admin.connect(t, api.CreateConnectionRequest{
+		Name: "aws", Provider: new(api.CreateConnectionRequestProviderAws), Identity: &api.ConnectionIdentity{RoleArn: new(connectedRole)},
+	})
+	assert.Equal(t, new(connectedRole), admin.setup(t, api.IdentityRequest{Dag: new("one"), Identity: new("aws")}).Identity.RoleArn)
 	// The tokens of a DAG in the file have the sub of the file.
 	local := admin.setup(t, of("local"))
 	assert.Equal(t, new(otherRole), local.Identity.RoleArn)
@@ -186,11 +199,9 @@ func TestIdentitySetupPicksIdentity(t *testing.T) {
 
 	inSteps := func(name string) api.IdentityRequest { return api.IdentityRequest{Dag: new("steps"), Identity: &name} }
 	assert.Equal(t, new(otherRole), admin.setup(t, inSteps(otherRole)).Identity.RoleArn)
-	for _, body := range []api.IdentityRequest{of("steps"), inSteps("aws")} {
-		message := admin.do(t, body, http.StatusBadRequest).Body
-		assert.Contains(t, message, "aws ("+identityRoleARN+"), aws ("+otherRole+")")
-		assert.Contains(t, message, "--identity")
-	}
+	assert.Contains(t, admin.do(t, of("steps"), http.StatusBadRequest).Body, "--identity in the CLI: "+identityRoleARN+", "+otherRole)
+	// Service accounts share the pool provider of their server.
+	assert.Equal(t, new(reader), admin.setup(t, api.IdentityRequest{Dag: new("google"), Identity: new(reader)}).Identity.ServiceAccount)
 	assert.Contains(t, admin.do(t, inSteps("warehouse"), http.StatusNotFound).Body, "dagu connection add")
 	assert.Contains(t, admin.do(t, of("none"), http.StatusBadRequest).Body, "Add one to its YAML")
 	assert.Contains(t, admin.do(t, of("invalid"), http.StatusBadRequest).Body, "role_arn")

@@ -706,7 +706,7 @@ key only when the admin uploads it.
 | Argument | Meaning |
 | --- | --- |
 | `<dag>` | The DAG, by the name of its file. For the `name` in a DAG's definition, the error gives the file, and for a path the command to run instead |
-| `--identity` | Which of the DAG's identities, when it has several: the name of a connection, the provider of a target, or the target, such as the ARN of a role |
+| `--identity` | Which of the DAG's identities, when it has several: the name of a connection, or the target, such as the ARN of a role. The error for a DAG with several lists them |
 | `--library` | The DAG is one of the library |
 | `--namespace`, or `--workspace` while namespaces are off | As for `dagu connection` |
 
@@ -891,6 +891,10 @@ Rules:
   could write and run the DAG: developer or above in its workspace or namespace,
   on a server whose `write_dags` and `run_dags` permissions are on and whose DAGs
   git sync does not keep read-only. It answers 403 otherwise.
+- An external policy is asked for `connections.write` in the namespace, and for
+  `workflows.write` and `runs.start` of the DAG, or in the namespace when the
+  request names no DAG. The right to run a DAG does not suffice: who also writes
+  a connection could have the DAG's token sent to a host of their own.
 - A request that names a remote node is refused.
 - The audit log records each test that minted a token, as `identity_test` of the
   category `system`: the identity's name, its provider, the host that the token

@@ -101,12 +101,12 @@ func TestIdentitySetupCommand(t *testing.T) {
 	s.fake.body(t, "POST /identity/setup", &body)
 	assert.Equal(t, api.IdentityRequest{Dag: new("etl")}, body)
 
-	stdout, stderr, err = s.run(t, "setup", "etl", "--identity=aws", "--library", "--workspace=ops", "--format=terraform")
+	stdout, stderr, err = s.run(t, "setup", "etl", "--identity=warehouse", "--library", "--workspace=ops", "--format=terraform")
 	require.NoError(t, err)
 	assert.Equal(t, "resource {}\n", stdout)
-	assert.Contains(t, stderr, "'dagu identity test etl --identity aws --library --workspace ops'")
+	assert.Contains(t, stderr, "'dagu identity test etl --identity warehouse --library --workspace ops'")
 	s.fake.body(t, "POST /identity/setup", &body)
-	assert.Equal(t, api.IdentityRequest{Dag: new("etl"), Identity: new("aws")}, body)
+	assert.Equal(t, api.IdentityRequest{Dag: new("etl"), Identity: new("warehouse")}, body)
 	assert.Equal(t, "POST /identity/setup?library=true&workspace=ops", s.fake.sent()[1])
 
 	// Without a document, the relying party states its trust in its own way.
@@ -150,8 +150,8 @@ Accepted as:  arn:aws:sts::111122223333:assumed-role/dagu-backup/test
 	tested.Ok, tested.Principal, tested.Error = false, nil, new("AccessDenied: \x1b[31mNot authorized")
 	tested.Notes = []string{"The key is new."}
 	s.fake.set("POST /identity/test", tested)
-	stdout, _, err = s.run(t, "test", "etl", "--identity=aws")
-	require.ErrorContains(t, err, "run 'dagu identity setup etl --identity aws'")
+	stdout, _, err = s.run(t, "test", "etl", "--identity=warehouse")
+	require.ErrorContains(t, err, "run 'dagu identity setup etl --identity warehouse'")
 	assert.Regexp(t, `Failed: +AccessDenied: \[31mNot authorized\n\nThe trust policy must accept it\.\n\nThe key is new\.\n$`, stdout)
 }
 

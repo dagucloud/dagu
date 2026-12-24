@@ -11362,7 +11362,7 @@ export interface components {
         IdentityRequest: {
             /** @description The file name of the DAG whose tokens the provider must trust. Required when the identity's scope is dag */
             dag?: string;
-            /** @description Which identity of the DAG, by the name in its identities or by its provider. Required when the DAG has several. A name that the DAG lacks, and any name without dag, is that of an identity connection of the workspace */
+            /** @description Which identity of the DAG, by the name in its identities. Required when the DAG has several. A name that the DAG lacks, and any name without dag, is that of an identity connection of the workspace */
             identity?: string;
         };
         /** @description What the provider of an identity must trust, and the documents that make it do so. The documents are alternatives, and an admin applies one of them. An oidc identity has none: its relying party must pin the issuer, the subject, and the audience */

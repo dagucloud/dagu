@@ -89,11 +89,9 @@ func TestSetupNames(t *testing.T) {
 		s.runner.RunWithEnv(s.env, "connection", "add", "oidc", name, "--audience=https://api.example", "--scope="+scope).ExpectExitCode(0)
 	}
 
-	for _, name := range []string{"aws", role} {
-		setup := s.identity("setup", "daily", "--identity", name, "--format", "terraform")
-		setup.ExpectExitCode(0)
-		expectStdout(t, setup, "aws_iam_role", subjectIn(t, setup.Stderr()), `"dagu-backup"`)
-	}
+	setup := s.identity("setup", "daily", "--identity", role, "--format", "terraform")
+	setup.ExpectExitCode(0)
+	expectStdout(t, setup, "aws_iam_role", subjectIn(t, setup.Stderr()), `"dagu-backup"`)
 	// Only the relying party of an oidc identity knows how it pins the claims.
 	inventory := s.identity("setup", "daily", "--identity", "inventory")
 	inventory.ExpectExitCode(0)
@@ -109,7 +107,7 @@ func TestSetupNames(t *testing.T) {
 	s.runner.RunWithEnv(elsewhere, "identity", "test", "daily", "--identity=inventory", "--context=plant").ExpectExitCode(0)
 
 	for want, args := range map[string][]string{
-		"aws (" + role + "), inventory":                  {"daily"},
+		role + ", inventory":                             {"daily"},
 		"names no identity":                              {"plain"},
 		"There is no DAG nightly":                        {"nightly"},
 		"dagu identity setup <dag> --identity inventory": {"--identity", "inventory"},

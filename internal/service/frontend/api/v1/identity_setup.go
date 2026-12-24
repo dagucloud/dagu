@@ -241,16 +241,10 @@ func (a *API) identityOwnerOf(ctx context.Context, rawWorkspace *string, file st
 // connection, which a provider may trust before the DAG names it.
 func pickIdentity(file string, dag *ir.DAG, name string) (ir.Identity, error) {
 	var found []ir.Identity
-	var labels []string
+	var names []string
 	for _, id := range identitiesIn(dag) {
-		label := id.Connection
-		names := []string{"", identityName(id)}
-		if id.Target != nil {
-			names = append(names, string(id.Target.Provider))
-			label = fmt.Sprintf("%s (%s)", id.Target.Provider, id.Target.Name())
-		}
-		if slices.Contains(names, name) {
-			found, labels = append(found, id), append(labels, label)
+		if held := identityName(id); name == "" || name == held {
+			found, names = append(found, id), append(names, held)
 		}
 	}
 	switch {
@@ -258,7 +252,7 @@ func pickIdentity(file string, dag *ir.DAG, name string) (ir.Identity, error) {
 		return found[0], nil
 	case len(found) > 1:
 		return ir.Identity{}, badConnectionRequest(fmt.Sprintf(
-			"The DAG %s has several identities. Choose one with identity, or --identity in the CLI: %s", file, strings.Join(labels, ", ")))
+			"The DAG %s has several identities. Choose one with identity, or --identity in the CLI: %s", file, strings.Join(names, ", ")))
 	case name != "":
 		return ir.Identity{Connection: name}, nil
 	}
@@ -303,7 +297,8 @@ func (a *API) identityConnection(ctx context.Context, workspace *string, name, d
 	if errors.Is(err, errConnectionNotFound) {
 		message := fmt.Sprintf("There is no connection %s. 'dagu connection add' adds one", name)
 		if dagFile != "" {
-			message = fmt.Sprintf("The DAG %s holds no identity %s, and there is no connection of that name. 'dagu connection add' adds one", dagFile, name)
+			message = fmt.Sprintf("The DAG %s holds no identity %s, and there is no connection of that name. "+
+				"Leave the name out for what the DAG holds, or add a connection with 'dagu connection add'", dagFile, name)
 		}
 		return nil, &Error{Code: api.ErrorCodeNotFound, Message: message, HTTPStatus: http.StatusNotFound}
 	}
