@@ -56,8 +56,7 @@ type limit struct {
 	Text  string
 }
 
-// machine is a running sandbox. Its methods can be called at the same
-// time, except Save and Stop, which run one at a time.
+// machine is a running sandbox. Its methods can be called at the same time.
 type machine interface {
 	// Accept returns the next stream that init opened to the host. It fails
 	// once the sandbox ends. When it cannot give init the stream, the
@@ -70,11 +69,13 @@ type machine interface {
 	// The sandbox may pause until Save returns.
 	Save(ctx context.Context) error
 	// Stop saves, and ends the sandbox also when the save fails. It returns
-	// the error of the save.
+	// the error of the save. Save and Stop of a sandbox that ended succeed
+	// only if it ended with a save.
 	Stop(ctx context.Context) error
 	// Kill ends the sandbox without a save, and returns once it ended.
 	Kill()
-	// Done is closed when the sandbox ended, and Err then tells why.
+	// Done is closed when the sandbox ended, and Err then tells why. Err is
+	// nil when the sandbox ended with a save of its files.
 	Done() <-chan struct{}
 	Err() error
 	// Restored tells whether the sandbox started with the kept files of its

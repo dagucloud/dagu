@@ -469,14 +469,24 @@ func (o *owner) run(l *lease, note func(string)) error {
 	return nil
 }
 
-// machineEnded forgets m once it ended.
+// machineEnded forgets m once it ended by itself, unless the owner stopped
+// or killed it already.
 func (o *owner) machineEnded(m machine) {
 	if o.machine != m {
 		return
 	}
-	if err := m.Err(); err != nil {
-		o.log.Print(err)
+	o.forget()
+	err := m.Err()
+	if err == nil {
+		// A save ended it, as at the memory limit.
+		o.saveDone(nil)
+		return
 	}
+	o.log.Print(err)
+}
+
+// forget drops the sandbox, which ended.
+func (o *owner) forget() {
 	o.machine, o.streams = nil, nil
 }
 
@@ -489,16 +499,17 @@ func (o *owner) stop() {
 	ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
 	defer cancel()
 	err := o.machine.Stop(ctx)
-	o.machineEnded(o.machine)
+	o.forget()
 	o.saveDone(err)
 }
 
-// kill ends the sandbox without a save if it runs.
+// kill ends the sandbox without a save if it runs, for what deletes its
+// files.
 func (o *owner) kill() {
 	o.awaitSave()
 	if o.machine != nil {
 		o.machine.Kill()
-		o.machineEnded(o.machine)
+		o.forget()
 	}
 }
 

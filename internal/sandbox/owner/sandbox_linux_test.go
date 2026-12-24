@@ -453,7 +453,8 @@ func TestRunSandbox(t *testing.T) {
 
 // TestMemoryLimit checks that a process that takes the sandbox over its
 // memory is killed, that the error of its command names the limit, and
-// that the sandbox ends when the memory stays over it.
+// that the sandbox ends when the memory stays over it, with its files
+// saved but those in memory.
 func TestMemoryLimit(t *testing.T) {
 	requireHost(t)
 	req := named("memory")
@@ -468,7 +469,9 @@ func TestMemoryLimit(t *testing.T) {
 	assert.Contains(t, exit.Error(), "killed its largest process")
 	assert.Equal(t, "alive", mustSh(t, sb, "echo alive"))
 
-	// Files in memory are no process to kill.
+	// Files in memory are no process to kill. No save ran since the step
+	// wrote /root/file.
+	mustSh(t, sb, "echo kept > /root/file")
 	_, err = sh(t, sb, "mkdir /mnt/fill && mount -t tmpfs -o size=1g tmpfs /mnt/fill && "+
 		"dd if=/dev/zero of=/mnt/fill/x bs=1M count=300 2>/dev/null; sleep 60")
 	require.Error(t, err)
@@ -479,9 +482,10 @@ func TestMemoryLimit(t *testing.T) {
 	// the owner saw the end. A command just before fails as one in a
 	// sandbox that ends does.
 	eventually(t, 10*time.Second, func() bool {
-		out, err := sh(t, sb, "test -e /mnt/fill || echo empty")
+		out, err := sh(t, sb, "test -e /mnt/fill/x || echo empty")
 		return err == nil && out == "empty\n"
 	}, "the next command started the sandbox again, without the files in memory")
+	assert.Equal(t, "kept", mustSh(t, sb, "cat /root/file"))
 }
 
 // TestDiskLimit checks that a write past the disk of the sandbox fails as
