@@ -65,7 +65,7 @@ steps:
 - Variables: those of the image, then the step's `env`, `dotenv`, `secrets`, and params, the built-in variables, and `IS_SANDBOX=1`. No other variable of the Dagu process, and no program of `tools`. Install tools in the image or in a named sandbox.
 - It runs as root of the sandbox, in the shell that the step chooses or `/bin/sh`, which the image must have.
 - Network: without `network`, TCP to every public address; private addresses are refused. An entry is a host name, `*.example.com`, or an IP address, with port 443 unless one is written. `"*"` is every public address. `host.internal:5432` is port 5432 of the host's loopback, such as a local database: `network: ["*", "host.internal:5432"]`.
-- `harness.run` runs the CLI of its provider in the sandbox, never the host's. Dagu downloads Claude Code, Codex, and goose when the image lacks them. The CLI finds its API key in the step's variables. Or a person signs it in once in a named sandbox with `dagu sandbox shell NAME`, which finds the CLI of the image, or the build that a step on the host made Dagu download, so run a step of the provider first. Without `network`, the agent can send what it reads to any public address.
+- `harness.run` runs the CLI of its provider in the sandbox, never the host's. Dagu downloads Claude Code, Codex, and goose when the sandbox lacks them. The CLI finds its API key in the step's variables. Or a person signs it in once in a named sandbox with `dagu sandbox shell NAME -- CLI`, such as `dagu sandbox shell dev -- claude`, which downloads the CLI as a step does, also before a step used the sandbox. Without `network`, the agent can send what it reads to any public address.
 
 ## Keep The Host Safe
 
