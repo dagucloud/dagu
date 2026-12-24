@@ -220,7 +220,11 @@ function stepHasNoOutput(run: RunTabProps['run'], step: string): boolean {
   );
 }
 
-/** The run-level list would include the outputs of other steps. */
+/**
+ * The Output tab of a step of a sub-run. The API has no route for the
+ * outputs of one step of a sub-run, and the list of the run holds the
+ * outputs of other steps.
+ */
 export function SubRunStepOutputs() {
   const { ts } = useI18n();
   return (
@@ -229,6 +233,8 @@ export function SubRunStepOutputs() {
     </PanelMessage>
   );
 }
+
+/** The outputs of one step that ran. Only a root run has the route. */
 function StepOutputsBody({
   details,
   step,

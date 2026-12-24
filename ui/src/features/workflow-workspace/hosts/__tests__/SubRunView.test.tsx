@@ -424,7 +424,11 @@ describe('SubRunView', () => {
       await screen.findByRole('button', { name: 'call-grandchild' })
     );
     fireEvent.click(screen.getByRole('tab', { name: 'Log' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Open sub-run' }));
+    const strip = screen.getByTestId('ww-step-sub-runs');
+    expect(strip).toHaveTextContent('This step ran grandchild as a sub-run.');
+    fireEvent.click(
+      within(strip).getByRole('button', { name: 'Open sub-run' })
+    );
 
     expect(push).toHaveBeenCalledWith({
       name: 'grandchild',
