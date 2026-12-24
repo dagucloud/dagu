@@ -67,7 +67,8 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache-name: go-lint
 
-      # A static test binary also runs in the containers below.
+      # A static test binary also runs in the containers below, as the user
+      # that owns it and the programs.
       - name: Build the tests
         env:
           CGO_ENABLED: "0"
@@ -91,6 +92,7 @@ jobs:
         run: >-
           docker run --rm --volume "${PWD}/.local/bin:/w:ro"
           --env DAGU_SANDBOX_TEST_UNFIT=docker-seccomp,docker-apparmor
+          --user "$(id -u)"
           gcr.io/distroless/static-debian12:nonroot
           /w/sandbox-owner.test -test.run '^TestHostCheck$' -test.v
 
@@ -115,5 +117,6 @@ jobs:
           docker run --rm --init --volume "${PWD}/.local/bin:/w:ro"
           --security-opt seccomp=unconfined --security-opt apparmor=unconfined
           --env DAGU_SANDBOX_TEST=1
+          --user "$(id -u)"
           gcr.io/distroless/static-debian12:nonroot
           /w/sandbox-owner.test -test.run '^TestKeptFiles$' -test.v

@@ -54,7 +54,7 @@
 // On a Mac, in Docker:
 //
 //	GOOS=linux make sandbox-test
-//	docker run --rm --init --security-opt seccomp=unconfined --user 1000 \
+//	docker run --rm --init --security-opt seccomp=unconfined --user "$(id -u)" \
 //	    --volume "$PWD/.local/bin:/w:ro" --env DAGU_SANDBOX_TEST=1 \
-//	    debian:bookworm-slim /w/sandbox-owner.test -test.v
+//	    gcr.io/distroless/static-debian12 /w/sandbox-owner.test -test.v
 package owner
