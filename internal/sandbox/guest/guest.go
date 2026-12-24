@@ -191,11 +191,18 @@ func Command(ctx context.Context, conn io.ReadWriteCloser, name string, arg ...s
 // command that does not start leaves nothing in the sandbox, and closes the
 // stream.
 func (c *Cmd) Start() error {
+	return c.StartContext(context.Background())
+}
+
+// StartContext is Start, but ctx too ends the start, as the context of the
+// command does, while the command does not run yet; StartContext then
+// returns context.Cause(ctx). Once the command runs, ctx does not affect it.
+func (c *Cmd) StartContext(ctx context.Context) error {
 	if c.started {
 		return errors.New("the command was started already")
 	}
 	c.started = true
-	if err := c.start(); err != nil {
+	if err := c.start(ctx); err != nil {
 		_ = c.conn.Close()
 		return err
 	}
@@ -213,17 +220,22 @@ func (c *Cmd) Start() error {
 	return nil
 }
 
-// start sends the command and reads whether it started. A ctx that is done
-// already starts nothing, as in os/exec. A ctx that ends later closes the
-// stream, after which init ends what it started.
-func (c *Cmd) start() error {
+// start sends the command and reads whether it started. A context of the
+// command or of the start that is done already starts nothing, as in
+// os/exec. One that ends later closes the stream, after which init ends
+// what it started.
+func (c *Cmd) start(ctx context.Context) error {
 	if len(c.Args) == 0 || !path.IsAbs(c.Dir) {
 		return errors.New("a command in a sandbox needs arguments and an absolute working directory")
 	}
 	if c.ctx.Err() != nil {
 		return context.Cause(c.ctx)
 	}
-	stop := context.AfterFunc(c.ctx, func() { _ = c.conn.Close() })
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	end := func() { _ = c.conn.Close() }
+	stopCommand, stopStart := context.AfterFunc(c.ctx, end), context.AfterFunc(ctx, end)
 	err := c.messages.Write(wire.Start{
 		Args: c.Args, Env: c.Env, Dir: c.Dir, Shares: c.Shares, Exclude: c.Exclude, Terminal: c.Terminal,
 	})
@@ -231,8 +243,12 @@ func (c *Cmd) start() error {
 	if err == nil {
 		m, err = wire.NewClientReader(c.conn).Read()
 	}
-	if !stop() {
+	commandEnded, startEnded := !stopCommand(), !stopStart()
+	switch {
+	case commandEnded:
 		return context.Cause(c.ctx)
+	case startEnded:
+		return context.Cause(ctx)
 	}
 	switch m := m.(type) {
 	case wire.Started:

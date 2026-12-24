@@ -7,15 +7,23 @@ package command
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/stepprocess"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/guest/guesttest"
 )
 
 // A program of a sandbox, as of an earlier step, can replace the stdin file
@@ -54,6 +62,60 @@ func TestSandboxedStepLinks(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, file.Close())
 	require.NoError(t, host.makeDir())
+}
+
+// Neither a stop nor a kill of a sandboxed step waits for a start of its
+// command that init never answers. A kill or a timeout ends the step and
+// the stream, so that init ends what it started, also after a stop.
+func TestSandboxedStartUnanswered(t *testing.T) {
+	stop := func(e *commandExecutor) error { return e.Stop(cmdutil.TerminationFromSignal(syscall.SIGTERM)) }
+	kill := func(e *commandExecutor) error { return e.Kill(syscall.SIGKILL) }
+	for name, ends := range map[string][]func(*commandExecutor) error{
+		"stop and kill": {stop, kill},
+		"kill":          {kill},
+		"timeout":       nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := setupTestContext(t, nil, ir.Step{})
+			if ends == nil {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 200*time.Millisecond)
+				defer cancel()
+			}
+			cmd, init := guesttest.Unanswered(t, ctx)
+			e := &commandExecutor{config: &commandConfig{}, stderrTail: executor.NewTailWriter(io.Discard, 0)}
+			ran := make(chan error, 1)
+			go func() {
+				ran <- e.startAndWait(ctx, func() (stepprocess.Process, error) { return stepprocess.StartSandboxed(ctx, cmd), nil })
+			}()
+			select {
+			case <-init.Started:
+			case err := <-ran:
+				t.Fatalf("the step ended before init read the start: %v", err)
+			}
+			for _, end := range ends {
+				ended := make(chan error, 1)
+				go func() { ended <- end(e) }()
+				select {
+				case err := <-ended:
+					require.NoError(t, err)
+				case <-time.After(5 * time.Second):
+					t.Fatal("the stop waited for the start")
+				}
+			}
+			err := <-ran
+			<-init.Closed
+			if ends == nil {
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				return
+			}
+			// Unlike a stop before the start, the kill may have ended a
+			// command that the sandbox started, so the step does not exit
+			// with 0.
+			require.Error(t, err)
+			assert.Equal(t, 1, e.ExitCode())
+		})
+	}
 }
 
 // tempDir returns a new folder with no symbolic link in its path, as /tmp

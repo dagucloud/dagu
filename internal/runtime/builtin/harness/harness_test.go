@@ -31,6 +31,8 @@ import (
 	dockerexec "github.com/dagucloud/dagu/v2/internal/runtime/builtin/docker"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
+	"github.com/dagucloud/dagu/v2/internal/runtime/stepprocess"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/guest/guesttest"
 	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -2862,6 +2864,61 @@ func TestSettleDiscardedSessionWaitsForSubagent(t *testing.T) {
 		require.ErrorContains(t, err, "may still be running")
 		assert.NotContains(t, host.requestLog(), "POST /session/session-child/abort")
 	})
+}
+
+// Neither a stop nor a kill of a sandboxed step waits for a start of its
+// CLI that init never answers. A kill or a timeout ends the step and the
+// stream, so that init ends what it started, also after a stop.
+func TestSandboxedStartUnanswered(t *testing.T) {
+	stop := func(e *harnessExecutor) error { return e.Stop(cmdutil.TerminationFromSignal(syscall.SIGTERM)) }
+	kill := func(e *harnessExecutor) error { return e.Kill(syscall.SIGKILL) }
+	for name, ends := range map[string][]func(*harnessExecutor) error{
+		"stop and kill": {stop, kill},
+		"kill":          {kill},
+		"timeout":       nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := newHarnessTestContext(t, nil, ir.Step{Name: "agent"})
+			if ends == nil {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 200*time.Millisecond)
+				defer cancel()
+			}
+			cmd, init := guesttest.Unanswered(t, ctx)
+			stdout, err := newStdoutSpool()
+			require.NoError(t, err)
+			e := &harnessExecutor{}
+			ran := make(chan error, 1)
+			go func() {
+				e.mu.Lock()
+				start := func() (stepprocess.Process, error) { return stepprocess.StartSandboxed(ctx, cmd), nil }
+				_, err := e.startAndWaitLocked(ctx, start, stdout, runtime.NewOutputTail(ctx, io.Discard), nil)
+				ran <- err
+			}()
+			select {
+			case <-init.Started:
+			case err := <-ran:
+				t.Fatalf("the step ended before init read the start: %v", err)
+			}
+			for _, end := range ends {
+				ended := make(chan error, 1)
+				go func() { ended <- end(e) }()
+				select {
+				case err := <-ended:
+					require.NoError(t, err)
+				case <-time.After(5 * time.Second):
+					t.Fatal("the stop waited for the start")
+				}
+			}
+			err = <-ran
+			<-init.Closed
+			if ends == nil {
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				return
+			}
+			require.Error(t, err)
+		})
+	}
 }
 
 // A sandboxed step fails before it starts when a provider resolves at run
