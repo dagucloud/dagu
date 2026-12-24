@@ -867,6 +867,19 @@ steps:
   });
 });
 
+/** The number of objects of a schema, each shared one once. */
+function countObjects(schema: JSONSchema): number {
+  const seen = new Set<object>();
+  const pending: unknown[] = [schema];
+  while (pending.length > 0) {
+    const node = pending.pop();
+    if (typeof node !== 'object' || node === null || seen.has(node)) continue;
+    seen.add(node);
+    pending.push(...Object.values(node));
+  }
+  return seen.size;
+}
+
 // The dereferenced base shares one object for each use of a definition. A
 // build keeps that sharing for speed: its result must be the one of a build
 // on a copy that shares nothing, and the base must stay as it was.
@@ -912,6 +925,13 @@ describe.skipIf(realSchema === null)(
         );
       }
     );
+
+    // A walk that forgets the shared objects copies them at every use, which
+    // makes the schema many times bigger.
+    it('adds few objects to those of the base, with custom actions', () => {
+      const built = buildAugmentedDAGSchema(base, [greet], [notify]);
+      expect(countObjects(built)).toBeLessThan(countObjects(base) * 1.5);
+    });
 
     it('leaves the base schema as it was', () => {
       // A copy with its shared objects and no built schemas: each call builds.

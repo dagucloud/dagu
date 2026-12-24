@@ -154,8 +154,8 @@ function DAGEditor({
   // schema right only in the form that the registration builds.
   const { schema: dagSchema } = useSchema();
   const effectiveSchema = schema ?? dagSchema;
-  // The fingerprint serialises the whole schema: build it when an input
-  // changes, not at each render.
+  // The fingerprint reads the whole schema: build it when an input changes,
+  // not at each render.
   const nextSchemaRegistration = useMemo(
     () =>
       buildSchemaRegistration(
