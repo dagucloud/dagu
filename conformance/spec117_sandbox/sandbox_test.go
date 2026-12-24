@@ -182,13 +182,13 @@ func TestSandboxFailsClosed(t *testing.T) {
 }
 
 // unfitHost is part of the error of a step on a host that cannot start a
-// sandbox: on Linux it tells how to build dagu with the programs of
-// sandboxes, and elsewhere that sandboxes run only on Linux.
+// sandbox: on Windows that none runs there, and elsewhere how to build dagu
+// with the programs of sandboxes.
 func unfitHost() string {
-	if goruntime.GOOS == "linux" {
-		return "make sandbox"
+	if goruntime.GOOS == "windows" {
+		return "sandboxes do not run on windows"
 	}
-	return "sandboxes do not run on " + goruntime.GOOS + " yet"
+	return "make sandbox"
 }
 
 // dagu dry reports a sandboxed step of an action that does not run in a
