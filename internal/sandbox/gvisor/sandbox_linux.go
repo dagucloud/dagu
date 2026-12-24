@@ -144,9 +144,10 @@ func Start(ctx context.Context, cfg Config) (*Sandbox, error) {
 	}
 	save, discarded := lastSave(p)
 	s, err := start(ctx, cfg, p, save)
-	if err != nil && save != "" {
-		// Runsc reads more of a save than its manifest covers. If the image
-		// alone starts, the save is at fault.
+	if err != nil && save != "" && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+		// Runsc reads more of a save than its manifest covers. If runsc
+		// failed, and the image alone starts, the save is at fault. A slow
+		// restore is no such proof.
 		fresh, freshErr := start(ctx, cfg, p, "")
 		if freshErr != nil {
 			return nil, err
