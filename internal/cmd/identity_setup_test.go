@@ -145,6 +145,15 @@ Accepted as:  arn:aws:sts::111122223333:assumed-role/dagu-backup/test
 	s.fake.body(t, "POST /identity/test", &body)
 	assert.Equal(t, api.IdentityRequest{Dag: new("etl")}, body)
 
+	// Without a principal, a pass doesn't look like access.
+	open := tested
+	open.Principal, open.Notes = nil, []string{"It does not look at roles."}
+	s.fake.set("POST /identity/test", open)
+	stdout, _, err = s.run(t, "test", "etl")
+	require.NoError(t, err)
+	assert.NotContains(t, stdout, "Accepted")
+	assert.Regexp(t, `Not tested: +whether a run gets access\n\nThe trust policy must accept it\.\n\nIt does not look at roles\.\n$`, stdout)
+
 	// A refusal comes with the provider's words, whose control characters are
 	// dropped, the trust that is needed, and the command that prints it.
 	tested.Ok, tested.Principal, tested.Error = false, nil, new("AccessDenied: \x1b[31mNot authorized")

@@ -7,6 +7,7 @@
 package probe
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/exchange"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
@@ -60,7 +62,8 @@ type Result struct {
 	// token goes nowhere, as for ir.IdentityProviderOIDC.
 	Host string
 	// Principal is who the provider took the token for. It is empty when the
-	// trade failed, and for ir.IdentityProviderOIDC, which has none.
+	// trade failed, and when it cannot tell whether a run gets access: for
+	// ir.IdentityProviderOIDC, and for Google Cloud without a service account.
 	Principal string
 	// Failure says why the trade failed, in the provider's words when it
 	// answered. It is empty when the provider accepted the token.
@@ -124,6 +127,9 @@ func (p Prober) trade(ctx context.Context, token *identity.Token, result *Result
 		target := exchange.GCPTarget{PoolProvider: settings.GCP.PoolProvider, ServiceAccount: settings.GCP.ServiceAccount}
 		result.Host = target.Host()
 		result.Principal, err = p.Clouds.GCP(ctx, target, token.Value)
+		if err == nil && target.ServiceAccount == "" {
+			result.Notes = append(result.Notes, directAccessNotes(settings.GCP, token.Subject)...)
+		}
 	case ir.IdentityProviderAzure:
 		target := exchange.AzureTarget{
 			TenantID: settings.Azure.TenantID, ClientID: settings.Azure.ClientID, AuthorityHost: settings.Azure.AuthorityHost,
@@ -136,6 +142,25 @@ func (p Prober) trade(ctx context.Context, token *identity.Token, result *Result
 		// Only the relying party knows how it takes a token.
 	}
 	return err
+}
+
+// directAccessNotes says what a trade without a service account leaves open,
+// which roles subject has, and how an admin lists them. Google tells a caller
+// only whether it has a permission that it names on a resource that it names,
+// and the target holds neither.
+func directAccessNotes(target *ir.GCPIdentity, subject string) []string {
+	pool, _, _ := strings.Cut(target.PoolProvider, "/providers/")
+	command := cmdutil.ShellQuoteArgs([]string{
+		"gcloud", "projects", "get-iam-policy", cmp.Or(target.Project, "PROJECT_ID"), "--flatten=bindings[].members",
+		fmt.Sprintf(`--filter=bindings.members="principal://iam.googleapis.com/%s/subject/%s"`, pool, subject),
+		"--format=value(bindings.role)",
+	})
+	return []string{
+		"Google's token service accepted the token. It does not look at roles, so this test cannot tell whether a run may do anything on Google Cloud.",
+		"An admin of the project can list the roles that it gives to this sub with the command below. It leaves out roles " +
+			"on a folder, the organization, or a single resource such as a bucket, and roles of a principalSet that holds the sub.",
+		command,
+	}
 }
 
 // tradeVault is trade for Vault, whose token it revokes at once.

@@ -900,21 +900,34 @@ The trade depends on the provider:
 | Provider | Trade | Accepted as |
 | --- | --- | --- |
 | `aws` | `AssumeRoleWithWebIdentity` at the STS endpoint of `region`, or, without one, of `us-east-1`, `cn-north-1`, or `us-gov-west-1` by the role's partition. Then `GetCallerIdentity` with the credentials | The ARN of the assumed role |
-| `gcp` | An exchange at Google's token service. With `serviceAccount`, also an access token of that account | The service account, or the pool provider without one |
+| `gcp` | An exchange at Google's token service. With `serviceAccount`, also an access token of that account | The service account, or none without one |
 | `azure` | A client credentials request, for Microsoft Graph of that cloud, at the tenant's token endpoint under `authorityHost` | The client ID |
 | `vault` | A login, as in [Vault](#vault). The Vault token is revoked at once | The role and its policies |
 | `oidc` | None. Only the relying party can say whether it accepts the token | None |
+
+A test shows whom the provider takes a run for. It does not show what that
+identity may do, such as the policies of an AWS role.
+
+For Google Cloud without a service account, a test shows less. The pool's
+principal gets its access from a role, and Google's token service answers alike
+with and without one. Google tells a caller only whether it has a permission that
+it names on a resource that it names, and an identity holds neither. The test
+passes when the token is accepted. The answer then has no `principal`, and its
+notes say that the test cannot tell whether a run may do anything. They have the
+`gcloud` command that lists the roles that a project gives to the `sub`, and say
+which roles it does not list. The command names `project`, or `PROJECT_ID`
+without one.
 
 The answer is 200, also for a trade that fails:
 
 | Response field | Value |
 | --- | --- |
-| `ok` | Whether the provider accepted the token |
+| `ok` | Whether the provider accepted the token. True for `oidc`, whose token goes nowhere |
 | `error` | Why the trade failed, with the provider's message |
 | `issuer`, `subject`, `audience` | The token's `iss`, `sub`, and `aud` |
-| `principal` | Who the provider took the token for |
+| `principal` | Who the provider took the token for. Absent when the trade failed, for `oidc`, and for Google Cloud without a service account |
 | `trust` | What the provider must hold to accept the token, in the provider's own terms. For `aws`, it is the condition of the role's trust policy |
-| `notes` | What a person needs to read the result, each a sentence or more |
+| `notes` | What a person needs to read the result, each a sentence or more, or a command alone |
 
 - The notes say that the provider may not have the key yet and to try again
   later, when AWS or Azure, which read the keys at the issuer, refuses the token
@@ -924,6 +937,9 @@ The answer is 200, also for a trade that fails:
 - `dagu identity test` prints the claims and the principal, or the error and the
   trust. It fails when the trade fails, and the error names the
   `dagu identity setup` command that prints the trust.
+- Without an error and a principal, the command and the web UI say that the test
+  cannot tell whether a run gets access, and show the trust. They do not say
+  `Accepted`.
 
 Rules:
 

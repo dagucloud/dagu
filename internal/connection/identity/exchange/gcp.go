@@ -38,8 +38,8 @@ func (GCPTarget) Host() string { return hostOf(googleSTSEndpoint) }
 
 // GCP trades token at Google's Security Token Service and, for a target
 // with a service account, trades the result for a token of that account. It
-// returns the service account, or else the pool provider, since the
-// service's answer names no principal.
+// returns the service account. Without one it returns "", since the service
+// answers alike whether or not the pool's principal has a role.
 func (c Client) GCP(ctx context.Context, target GCPTarget, token string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, tradeTimeout)
 	defer cancel()
@@ -62,7 +62,7 @@ func (c Client) GCP(ctx context.Context, target GCPTarget, token string) (string
 		return "", err
 	}
 	if target.ServiceAccount == "" {
-		return target.PoolProvider, nil
+		return "", nil
 	}
 	secrets.Add(federated)
 	if err := c.impersonate(ctx, target.ServiceAccount, federated, secrets); err != nil {

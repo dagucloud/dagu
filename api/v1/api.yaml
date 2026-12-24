@@ -27287,7 +27287,7 @@ components:
       properties:
         ok:
           type: boolean
-          description: "Whether the trade succeeded. True for oidc, whose token is not traded"
+          description: "Whether the trade succeeded. True for oidc, whose token is not traded. It says nothing about what the identity may do. Without a principal, the test cannot tell whether a run gets access"
         error:
           type: string
           description: "Why the trade failed, in the provider's words when it answered"
@@ -27302,7 +27302,7 @@ components:
           description: "The token's aud"
         principal:
           type: string
-          description: "Who the provider took the token for, such as the ARN of the assumed role. Absent when the trade failed, and for oidc"
+          description: "Who the provider took the token for, such as the ARN of the assumed role. Absent when the trade failed, for oidc, and for Google Cloud without a service account"
         trust:
           type: string
           description: "What the provider must hold to accept the token"
