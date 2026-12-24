@@ -647,7 +647,7 @@ export interface paths {
         put?: never;
         /**
          * Preview the carried steps of a selected-steps run
-         * @description Plans a run of selected steps as /dags/{fileName}/start would, without starting it, and returns each skipped step that would carry outputs from a run, with what changed for it since that run. The start refuses a changed step unless allowChangedSteps names it. The preview resolves the parameters as the start does and needs the same permission. A parameter that the run computes when it starts counts as changed. It takes no outputs, reuseFrom, or labels, and reserves no run ID.
+         * @description Plans a run of selected steps as /dags/{fileName}/start would, without starting it, and returns each skipped step that would carry outputs from a run, with what changed for it since that run. The start refuses a changed step unless allowChangedSteps names it. The preview resolves the parameters as the start does and needs the same permission. A parameter with eval has the value that the named runs computed for it, and counts as changed when it can take none. It takes no outputs, reuseFrom, or labels, and reserves no run ID.
          */
         post: operations["previewExecuteDAG"];
         delete?: never;
@@ -1466,7 +1466,7 @@ export interface paths {
         put?: never;
         /**
          * Preview the carried steps of a selected-steps run from inline spec
-         * @description Plans a run of selected steps of a submitted DAG specification as POST /dag-runs would, without starting it, and returns each skipped step that would carry outputs from a run, with what changed for it since that run. The preview resolves the parameters as the start does and needs the same permission. A parameter that the run computes when it starts counts as changed. It takes no outputs, reuseFrom, or labels, and reserves no run ID.
+         * @description Plans a run of selected steps of a submitted DAG specification as POST /dag-runs would, without starting it, and returns each skipped step that would carry outputs from a run, with what changed for it since that run. The preview resolves the parameters as the start does and needs the same permission. A parameter with eval has the value that the named runs computed for it, and counts as changed when it can take none. It takes no outputs, reuseFrom, or labels, and reserves no run ID.
          */
         post: operations["previewExecuteDAGRunFromSpec"];
         delete?: never;
