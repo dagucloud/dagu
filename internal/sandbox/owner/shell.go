@@ -4,6 +4,7 @@
 package owner
 
 import (
+	"cmp"
 	"context"
 	"io"
 	"slices"
@@ -20,6 +21,9 @@ const SandboxVariable = "IS_SANDBOX"
 const (
 	// shellDir is where a shell starts (Spec 117, "Commands").
 	shellDir = "/root"
+	// defaultPath is the PATH of a container whose image sets none, as
+	// Docker gives it.
+	defaultPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 	// shellScript runs the login shell of root that /etc/passwd of the
 	// sandbox names, as ssh does, or else /bin/sh. It starts no login
 	// shell, whose profile would replace the PATH of the image.
@@ -77,23 +81,28 @@ func (s *Sandbox) Shell(ctx context.Context, tools, vars []string, args ...strin
 	if err != nil {
 		return nil, err
 	}
-	cmd.Env = s.Env()
+	cmd.Env = shellEnv(s.Env(), tools, vars)
+	cmd.Dir = shellDir
+	return cmd, nil
+}
+
+// shellEnv returns the variables of a shell: those of the image in env,
+// then IS_SANDBOX=1, with tools a PATH that ends with them, and vars, each
+// of which replaces one of its name.
+func shellEnv(env, tools, vars []string) []string {
 	set := []string{SandboxVariable + "=1"}
 	if len(tools) > 0 {
-		path := strings.Join(tools, ":")
-		if image := pathOf(cmd.Env); image != "" {
-			path = image + ":" + path
-		}
-		set = append(set, "PATH="+path)
+		// Tools replace the PATH that a shell of an image without one
+		// would search by default, so that default comes first.
+		set = append(set, "PATH="+cmp.Or(pathOf(env), defaultPath)+":"+strings.Join(tools, ":"))
 	}
 	for _, v := range append(set, vars...) {
 		name, _, _ := strings.Cut(v, "=")
 		// A program takes the first entry of a name.
-		cmd.Env = slices.DeleteFunc(cmd.Env, func(e string) bool { return strings.HasPrefix(e, name+"=") })
-		cmd.Env = append(cmd.Env, v)
+		env = slices.DeleteFunc(env, func(e string) bool { return strings.HasPrefix(e, name+"=") })
+		env = append(env, v)
 	}
-	cmd.Dir = shellDir
-	return cmd, nil
+	return env
 }
 
 // pathOf returns the PATH of env, or "" when env has none.
