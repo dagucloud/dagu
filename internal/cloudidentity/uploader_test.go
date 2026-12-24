@@ -658,7 +658,7 @@ func TestRestoredDataDirectory(t *testing.T) {
 			// to replace it, and then names the fresh key.
 			restored := s.published()[0]
 			require.Contains(t, status.Error, "allow the new key "+restored)
-			assert.Contains(t, status.Error, "'dagu identity rotate --activate --now'")
+			assert.Contains(t, status.Error, "'dagu identity rotate replace'")
 			s.rotate(replaceAll)
 			uploader.KeysChanged()
 			synctest.Wait()

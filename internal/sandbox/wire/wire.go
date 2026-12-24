@@ -5,11 +5,12 @@
 // of a sandbox.
 //
 // The host opens no stream: init opens them. The protocol needs only a
-// stream of bytes: gVisor gives a Unix socket, and the VM on a Mac gives
-// vsock. Every program in the sandbox runs as root and can open a stream as
-// init does, so the host trusts a stream no more than the sandbox: a session
-// stream that a program opened receives the next command of any step that
-// uses the sandbox, and reports its outcome.
+// stream of bytes: in gVisor, init asks the host for a Unix socket on the
+// one at HostFD, and the VM on a Mac gives vsock. Every program in the
+// sandbox runs as root and can open a stream as init does, so the host
+// trusts a stream no more than the sandbox: a session stream that a program
+// opened receives the next command of any step that uses the sandbox, and
+// reports its outcome.
 //
 // A stream starts with a hello, which names its kind and the version of the
 // protocol, and the host closes a stream whose version is not its own. A
@@ -22,6 +23,10 @@
 //	Resize
 //	                              <-      Stdout, Stderr, StdinCredit, Refused
 //	                              <-      Exit, and the end
+//
+// On the host, the owner of the sandbox relays each session between init and
+// the client of the command, which may be another process, and adds Limit to
+// what the client receives.
 //
 // The host sends no more Stdin than init has granted: StdinWindow at the
 // start, and the bytes of each StdinCredit after.
@@ -49,14 +54,28 @@ import (
 // versions do not talk.
 const Version = 1
 
-// Paths in the sandbox that the host provides before init starts.
+// What the host provides in the sandbox before init starts.
 const (
-	// HostSocket is the Unix socket at which init opens streams to the host
-	// in gVisor.
-	HostSocket = "/.dagu/host/init.sock"
+	// HostFD is the descriptor of init, in gVisor, of a Unix socket of
+	// messages on which init asks the host for streams: each message that
+	// init sends asks for one, and the host answers each with a message
+	// that carries the end of init of a new stream.
+	HostFD = 3
 	// ShareRoot is the folder in which each folder or file that the host
 	// shares with the sandbox appears under the name of its Share.
 	ShareRoot = "/.dagu/shares"
+)
+
+// Ports of vsock of the host, at which init reaches the host in the VM on a
+// Mac instead of at HostFD.
+const (
+	// HostPort is the port at which init opens the streams of package wire.
+	HostPort = 1024
+	// ConsolePort is the port of the console of init: a stream that init
+	// opens once, before any program of the sandbox runs, and to which it
+	// writes its log. When the host closes it, init ends every process,
+	// writes what the VM's disk holds, and powers the VM off.
+	ConsolePort = 1025
 )
 
 // Limits of a payload.
@@ -173,6 +192,12 @@ type Reader struct {
 // NewHostReader returns a reader of the messages that init sends.
 func NewHostReader(r io.Reader) *Reader {
 	return &Reader{r: r, types: fromInit}
+}
+
+// NewClientReader returns a reader of the messages that the client of a
+// command receives from the owner of the sandbox.
+func NewClientReader(r io.Reader) *Reader {
+	return &Reader{r: r, types: fromOwner}
 }
 
 // NewInitReader returns a reader of the messages that the host sends.

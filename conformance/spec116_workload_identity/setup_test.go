@@ -14,8 +14,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/dagucloud/dagu/v2/conformance/harness"
 )
 
 // writeDAG writes a DAG with labels, and with the fields that more adds, at rel
@@ -27,104 +25,93 @@ func (s *issuerServer) writeDAG(t *testing.T, rel, labels, more string) {
 	require.NoError(t, os.WriteFile(path, []byte("labels: ["+labels+"]\n"+more+"steps:\n  - run: echo ok\n"), 0o600))
 }
 
-// Spec 116 "Setup": the setup needs no running server, and names the issuer and
-// the sub that Vault then gets in a token.
-func TestSetup(t *testing.T) {
+// Spec 116 "Setup Command" and "Testing an Identity": what the setup of a DAG
+// names is what its test sends and what its runs get, so a Vault that trusts it
+// accepts these, and no other DAG.
+func TestSetupThenTest(t *testing.T) {
 	t.Parallel()
 	s, v := newIssuerServer(t), newVault(t)
-	s.writeDAG(t, "etl/daily.yaml", "workspace=ops", "")
-	s.writeDAG(t, "weekly.yml", "workspace=ops", "")
-	target := []string{"vault", "--address", v.url, "--ca-cert", v.caCert, "--role", "etl", "--audience", "vault"}
-	setUp := func(args ...string) *harness.Result {
-		result := s.identity(append(append([]string{"setup"}, target...), args...)...)
-		result.ExpectExitCode(0)
-		return result
-	}
-
-	daily := setUp("--dag", "etl/daily")
-	daily.ExpectStderrContains(s.issuer, v.url)
-	assert.True(t, strings.HasSuffix(subjectIn(t, daily.Stderr()), ":namespace:ops:dag:etl/daily"), daily.Stderr())
-	expectStdout(t, daily, "==> Terraform", "==> CLI", subjectIn(t, daily.Stderr()), s.issuer, "BEGIN PUBLIC KEY",
-		"one trust domain")
-	assert.NotContains(t, daily.Stdout(), "PRIVATE")
-	weekly := setUp("--dag", "weekly.yml", "--format", "cli")
-	assert.True(t, strings.HasSuffix(subjectIn(t, weekly.Stderr()), ":namespace:ops:dag:weekly.yml"), weekly.Stderr())
-	assert.NotContains(t, weekly.Stdout(), "==>")
-
-	namespace := setUp("--scope", "namespace", "--workspace", "ops")
-	v.accept(subjectIn(t, namespace.Stderr()))
-	s.identity(append(append([]string{"test"}, target...), "--scope", "namespace", "--workspace", "ops")...).ExpectExitCode(0)
-	tokens, _ := v.received()
-	require.Len(t, tokens, 1)
-	assert.Equal(t, s.issuer, claimsOf(tokens[0])["iss"])
-
-	refused := s.identity(append([]string{"setup"}, target...)...)
-	refused.ExpectNonZeroExitCode()
-	refused.ExpectStderrContains("add --dag <name>, or --scope namespace")
-}
-
-// Spec 116 "Setup": a Vault that trusts the issuer and the sub of a DAG's setup
-// lets a run of that DAG read its secret, and no run of another DAG. The setup
-// takes the audience from the DAG.
-func TestSetupMatchesRun(t *testing.T) {
-	t.Parallel()
-	s, v := newIssuerServer(t), newVault(t)
-	secret := fmt.Sprintf(`
+	uses := fmt.Sprintf(`
 identity:
   vault: {address: %q, role: etl, audience: vault, ca_cert: %q}
 secrets:
   - {name: DB_PASSWORD, provider: vault, key: kv/data/db/password}
 `, v.url, v.caCert)
-	s.writeDAG(t, "etl/daily.yaml", "workspace=ops", secret)
-	s.writeDAG(t, "weekly.yml", "", secret)
-	dags := []string{"etl/daily", "weekly.yml"}
+	s.writeDAG(t, "daily.yaml", "workspace=ops", uses)
+	s.writeDAG(t, "weekly.yml", "", uses)
+	s.start(t)
 
-	for _, trusted := range dags {
-		printed := s.identity("setup", "vault", "--address", v.url, "--ca-cert", v.caCert, "--role", "etl", "--dag", trusted)
-		printed.ExpectExitCode(0)
-		subject := subjectIn(t, printed.Stderr())
-		v.accept(subject)
-		for _, dag := range dags {
-			result := s.runner.RunWithEnv(s.env, "start", dag)
-			tokens, _ := v.received()
-			require.NotEmpty(t, tokens, result.Stderr())
-			if dag != trusted {
-				result.ExpectNonZeroExitCode()
-				continue
-			}
-			result.ExpectExitCode(0)
-			// The secret and the step each log in with a token.
-			for _, token := range tokens {
-				claims := claimsOf(token)
-				assert.Equal(t, subject, claims["sub"])
-				printed.ExpectStderrContains(claims["iss"].(string))
-			}
-		}
+	setup := s.identity("setup", "daily")
+	setup.ExpectExitCode(0)
+	setup.ExpectStderrContains(s.issuer, v.url, "dagu identity test daily")
+	subject := subjectIn(t, setup.Stderr())
+	assert.True(t, strings.HasSuffix(subject, ":namespace:ops:dag:daily"), subject)
+	expectStdout(t, setup, "vault write", subject, s.issuer, "BEGIN PUBLIC KEY", "DAG authors can mint a token")
+	assert.NotContains(t, setup.Stdout(), "PRIVATE")
+
+	refused := s.identity("test", "daily")
+	refused.ExpectNonZeroExitCode()
+	refused.ExpectStderrContains("dagu identity setup daily")
+	expectStdout(t, refused, "sub claim does not match bound subject", subject)
+	tokens, requests := v.received()
+	expectNoSecret(t, refused, tokens)
+	assert.Equal(t, []string{"/v1/auth/jwt/login"}, requests)
+
+	v.accept(subject)
+	accepted := s.identity("test", "daily")
+	accepted.ExpectExitCode(0)
+	assert.Equal(t, subject, subjectIn(t, accepted.Stdout()))
+	expectStdout(t, accepted, "the role etl with the policies default, etl")
+	tokens, requests = v.received()
+	expectNoSecret(t, accepted, tokens)
+	assert.Equal(t, []string{"/v1/auth/jwt/login", "/v1/auth/token/revoke-self"}, requests)
+
+	s.runner.RunWithEnv(s.env, "start", "daily").ExpectExitCode(0)
+	tokens, _ = v.received()
+	// The secret and the step each log in with a token.
+	for _, token := range tokens {
+		assert.Equal(t, subject, claimsOf(token)["sub"])
 	}
+	s.identity("test", "weekly").ExpectNonZeroExitCode()
+	s.runner.RunWithEnv(s.env, "start", "weekly").ExpectNonZeroExitCode()
 }
 
-// Spec 116 "Setup": --connection takes the target from an identity connection
-// of the DAG's workspace, and an oidc one has no setup.
-func TestSetupConnection(t *testing.T) {
+// Spec 116 "CLI": a DAG with several identities needs the name of one, and a
+// connection whose scope is no DAG needs no DAG.
+func TestSetupNames(t *testing.T) {
 	t.Parallel()
 	s := newIssuerServer(t)
-	s.writeDAG(t, "daily.yaml", "", "")
+	const role = "arn:aws:iam::111122223333:role/dagu-backup"
+	s.writeDAG(t, "daily.yaml", "", "identity: [{aws: \""+role+"\"}, inventory]\n")
+	s.writeDAG(t, "plain.yaml", "", "")
 	s.start(t)
-	add := func(args ...string) {
-		s.runner.RunWithEnv(s.env, append([]string{"connection", "add"}, args...)...).ExpectExitCode(0)
+	for name, scope := range map[string]string{"inventory": "dag", "partner": "namespace"} {
+		s.runner.RunWithEnv(s.env, "connection", "add", "oidc", name, "--audience=https://api.example", "--scope="+scope).ExpectExitCode(0)
 	}
-	add("aws", "backup-s3", "--role-arn", "arn:aws:iam::111122223333:role/dagu-backup")
-	add("oidc", "inventory", "--audience", "https://api.example")
 
-	stack := s.identity("setup", "--connection", "backup-s3", "--dag", "daily", "--format", "cloudformation")
-	stack.ExpectExitCode(0)
-	expectStdout(t, stack, "AWSTemplateFormatVersion", "aws cloudformation create-stack", subjectIn(t, stack.Stderr()), `"dagu-backup"`)
-	assert.True(t, strings.HasSuffix(subjectIn(t, stack.Stderr()), ":namespace:default:dag:daily"), stack.Stderr())
+	setup := s.identity("setup", "daily", "--identity", role, "--format", "terraform")
+	setup.ExpectExitCode(0)
+	expectStdout(t, setup, "aws_iam_role", subjectIn(t, setup.Stderr()), `"dagu-backup"`)
+	// Only the relying party of an oidc identity knows how it pins the claims.
+	inventory := s.identity("setup", "daily", "--identity", "inventory")
+	inventory.ExpectExitCode(0)
+	inventory.ExpectStderrContains("https://api.example", ":dag:daily")
+	assert.Empty(t, inventory.Stdout())
+	partner := s.identity("test", "--identity", "partner")
+	partner.ExpectExitCode(0)
+	assert.True(t, strings.HasSuffix(subjectIn(t, partner.Stdout()), ":namespace:default"), partner.Stdout())
+
+	// The commands follow the CLI context.
+	elsewhere := []string{"DAGU_HOME=" + t.TempDir()}
+	s.runner.RunWithEnv(elsewhere, "context", "add", "plant", "--server="+s.api, "--api-key=dagu_unused").ExpectExitCode(0)
+	s.runner.RunWithEnv(elsewhere, "identity", "test", "daily", "--identity=inventory", "--context=plant").ExpectExitCode(0)
 
 	for want, args := range map[string][]string{
-		"has no setup":             {"--connection", "inventory", "--dag", "daily"},
-		"connection not found":     {"--connection", "backup-s3", "--workspace", "dev"},
-		"--pool-exists is not for": {"--connection", "backup-s3", "--dag", "daily", "--pool-exists"},
+		role + " or inventory":                           {"daily"},
+		"names no identity":                              {"plain"},
+		"There is no DAG nightly":                        {"nightly"},
+		"dagu identity setup <dag> --identity inventory": {"--identity", "inventory"},
+		"'dagu identity setup daily.yaml'":               {"./dags/daily.yaml"},
 	} {
 		refused := s.identity(append([]string{"setup"}, args...)...)
 		refused.ExpectNonZeroExitCode()
@@ -134,16 +121,12 @@ func TestSetupConnection(t *testing.T) {
 
 // identitySetup is what the setup API answers.
 type identitySetup struct {
-	Identity       map[string]string `json:"identity"`
-	Issuer         string            `json:"issuer"`
-	Subject        string            `json:"subject"`
-	Terraform      string            `json:"terraform"`
-	CLI            string            `json:"cli"`
-	CloudFormation *struct {
-		CLI     string `json:"cli"`
-		Account string `json:"account"`
-	} `json:"cloudFormation"`
-	Error string `json:"error"`
+	Identity  map[string]string `json:"identity"`
+	Issuer    string            `json:"issuer"`
+	Subject   string            `json:"subject"`
+	Terraform string            `json:"terraform"`
+	CLI       string            `json:"cli"`
+	Error     string            `json:"error"`
 }
 
 func (s server) setup(t *testing.T, body string) identitySetup {
@@ -170,29 +153,26 @@ func TestSetupAPI(t *testing.T) {
 	status, answer := s.do(t, http.MethodPost, "/connections",
 		`{"name": "partner", "provider": "oidc", "services": [], "identity": {"audience": "https://api.example.com", "scope": "namespace"}}`)
 	require.Equal(t, http.StatusCreated, status, answer)
-	setup := s.setup(t, `{"connection": "partner"}`)
+	setup := s.setup(t, `{"identity": "partner"}`)
 	assert.Empty(t, setup.Error)
 	assert.Empty(t, setup.CLI)
 
-	status, answer = s.do(t, http.MethodPost, "/connections/partner/test", "")
+	status, answer = s.do(t, http.MethodPost, "/identity/test", `{"identity": "partner"}`)
 	require.Equal(t, http.StatusOK, status, answer)
-	var tested struct {
-		Identity struct{ Issuer, Subject, Audience string } `json:"identity"`
-	}
+	var tested struct{ Issuer, Subject, Audience string }
 	require.NoError(t, json.Unmarshal([]byte(answer), &tested))
-	assert.Equal(t, tested.Identity.Issuer, setup.Issuer)
-	assert.Equal(t, tested.Identity.Subject, setup.Subject)
-	assert.Equal(t, tested.Identity.Audience, setup.Identity["audience"])
+	assert.Equal(t, tested.Issuer, setup.Issuer)
+	assert.Equal(t, tested.Subject, setup.Subject)
+	assert.Equal(t, tested.Audience, setup.Identity["audience"])
 
 	status, answer = s.do(t, http.MethodGet, "/dags/nightly", "")
 	require.Equal(t, http.StatusOK, status, answer)
 	var details struct {
 		DAG struct {
 			Identities []struct {
-				Provider string          `json:"provider"`
-				Identity json.RawMessage `json:"identity"`
-				Steps    []string        `json:"steps"`
-				Secrets  []string        `json:"secrets"`
+				Name    string   `json:"name"`
+				Steps   []string `json:"steps"`
+				Secrets []string `json:"secrets"`
 			} `json:"identities"`
 		} `json:"dag"`
 	}
@@ -201,13 +181,14 @@ func TestSetupAPI(t *testing.T) {
 	named := details.DAG.Identities[0]
 	assert.Equal(t, []string{"load"}, named.Steps)
 	assert.Equal(t, []string{"DB_PASSWORD"}, named.Secrets)
-	aws := s.setup(t, `{"dag": "nightly", "provider": "`+named.Provider+`", "identity": `+string(named.Identity)+`}`)
+	aws := s.setup(t, `{"dag": "nightly", "identity": "`+named.Name+`"}`)
 	assert.Equal(t, setup.Subject+":dag:nightly", aws.Subject)
-	require.NotNil(t, aws.CloudFormation)
-	assert.Equal(t, "111122223333", aws.CloudFormation.Account)
-	for form, document := range map[string]string{"terraform": aws.Terraform, "cli": aws.CLI, "cloudFormation": aws.CloudFormation.CLI} {
+	for form, document := range map[string]string{"terraform": aws.Terraform, "cli": aws.CLI} {
 		for _, pinned := range []string{strings.TrimPrefix(s.issuer, "https://"), aws.Subject, "sts.amazonaws.com"} {
 			assert.Contains(t, document, pinned, form)
 		}
 	}
+
+	status, _ = startServer(t).do(t, http.MethodPost, "/identity/setup", `{"identity": "partner"}`)
+	assert.Equal(t, http.StatusNotFound, status, "with the switch off")
 }

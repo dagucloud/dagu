@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +22,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
 )
 
 // Spec 116 "Runs": a run that can get no token of an identity fails before its
@@ -91,18 +93,17 @@ func TestRunAdmission(t *testing.T) {
 }
 
 // verifier returns what verifies a token for an audience with the server's
-// public key, as the setup for Vault gives it.
+// public key, which it creates.
 func (s *issuerServer) verifier(t *testing.T) func(token, audience string) (jwt.MapClaims, error) {
 	t.Helper()
-	setup := s.identity("setup", "vault", "--address=https://vault.example.com", "--role=etl", "--audience=vault", "--scope=server", "--format=cli")
-	setup.ExpectExitCode(0)
-	var publicKey string
-	literal := regexp.MustCompile(`"-----BEGIN PUBLIC KEY-----[^"]*"`).FindString(setup.Stdout())
-	require.NoError(t, json.Unmarshal([]byte(literal), &publicKey), setup.Stdout())
+	cfg := &config.Config{Paths: config.PathsConfig{DataDir: filepath.Join(s.home, "data")}}
+	keys, err := identity.EnsureKeys(t.Context(), file.NewServerStores(cfg).IdentityKeyStore(), time.Now())
+	require.NoError(t, err)
+	require.Len(t, keys, 1)
 	return func(token, audience string) (jwt.MapClaims, error) {
 		claims := jwt.MapClaims{}
 		_, err := jwt.ParseWithClaims(token, claims, func(*jwt.Token) (any, error) {
-			return jwt.ParseRSAPublicKeyFromPEM([]byte(publicKey))
+			return keys[0].Public, nil
 		}, jwt.WithIssuer(s.issuer), jwt.WithAudience(audience), jwt.WithExpirationRequired())
 		return claims, err
 	}
@@ -179,7 +180,7 @@ steps:
 		subject, _ := claims["sub"].(string)
 		assert.True(t, strings.HasSuffix(subject, ":namespace:ops:dag:etl"), subject)
 		for claim, want := range map[string]string{
-			"dag": "etl", "dag_source": "dag", "root_dag": "dag:etl", "run_id": runID, "root_run_id": runID, "step": step,
+			"dag": "dag:etl", "root_dag": "dag:etl", "run_id": runID, "root_run_id": runID, "step": step,
 		} {
 			assert.Equal(t, want, claims[claim], claim)
 		}
@@ -207,7 +208,13 @@ steps:
 	require.Equal(t, http.StatusOK, code, body)
 	require.Eventually(t, func() bool {
 		_, body = s.do(t, http.MethodGet, "/dag-runs/nightly/queued", "")
-		return strings.Contains(body, `"statusLabel":"succeeded"`)
+		// Each step has a status label too, and the steps run side by side.
+		var run struct {
+			Details struct {
+				StatusLabel string `json:"statusLabel"`
+			} `json:"dagRunDetails"`
+		}
+		return json.Unmarshal([]byte(body), &run) == nil && run.Details.StatusLabel == "succeeded"
 	}, harness.WaitTimeout(t), 100*time.Millisecond, "the queued run did not succeed")
 	check("queued")
 }

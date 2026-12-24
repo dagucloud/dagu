@@ -355,7 +355,11 @@ func (h *Handler) authorizedDAG(ctx context.Context, attempt dagrun.Attempt, dag
 		return dag, nil
 	}
 	// Follow only declared DAG edges so repository contents do not grant access.
-	child := h.reachableDAG(ctx, dag, dagName, map[string]struct{}{dag.Name: {}})
+	var byCall *ir.DAG
+	child := h.reachableDAG(ctx, dag, dagName, map[string]struct{}{dag.Name: {}}, &byCall)
+	if child == nil {
+		child = byCall
+	}
 	if child != nil {
 		if localDAGByName(dag, dagName) == child {
 			// The snapshot alone records the file that holds them both.
@@ -382,7 +386,11 @@ func localDAGByName(dag *ir.DAG, name string) *ir.DAG {
 	return nil
 }
 
-func (h *Handler) reachableDAG(ctx context.Context, dag *ir.DAG, name string, visited map[string]struct{}) *ir.DAG {
+// reachableDAG returns the DAG called name among dag and the DAGs that declared
+// edges reach from it, or nil. byCall gets the first child file that a step
+// calls by the text name, which is the name of its run on a worker without the
+// file. It counts only when no DAG has the name.
+func (h *Handler) reachableDAG(ctx context.Context, dag *ir.DAG, name string, visited map[string]struct{}, byCall **ir.DAG) *ir.DAG {
 	if dag == nil {
 		return nil
 	}
@@ -406,7 +414,10 @@ func (h *Handler) reachableDAG(ctx context.Context, dag *ir.DAG, name string, vi
 		if err != nil {
 			continue
 		}
-		if found := h.reachableDAG(ctx, child, name, visited); found != nil {
+		if childName == name && *byCall == nil {
+			*byCall = child
+		}
+		if found := h.reachableDAG(ctx, child, name, visited, byCall); found != nil {
 			return found
 		}
 	}

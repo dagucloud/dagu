@@ -326,6 +326,11 @@ func TestResolveConnectionTokenIdentity(t *testing.T) {
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
 	assert.ErrorContains(t, err, `connection "backup-s3": an identity connection serves only identity`)
 	assert.Nil(t, resp)
+
+	resp, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "backup-s3", DagName: "identities", CheckOnly: true})
+	require.NoError(t, err)
+	assert.Equal(t, "aws", resp.GetBinding().GetProvider())
+	assert.Empty(t, resp.GetAccessToken())
 }
 
 // A connection that only CLI steps naming no connection declare, which take

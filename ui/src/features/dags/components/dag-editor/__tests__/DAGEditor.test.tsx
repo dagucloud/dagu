@@ -32,7 +32,13 @@ vi.mock('@monaco-editor/react', async () => {
   };
 });
 vi.mock('monaco-editor', () => ({
-  editor: { setTheme: vi.fn(), getModel: () => null },
+  editor: {
+    setTheme: vi.fn(),
+    getModel: () => null,
+    registerCommand: () => ({ dispose: vi.fn() }),
+  },
+  KeyMod: {},
+  KeyCode: {},
   Uri: { parse: (uri: string) => uri },
   Emitter: class {
     event = vi.fn();
@@ -119,7 +125,6 @@ describe('DAGEditor skeleton', () => {
       getDomNode: () => null,
       getModel: () => null,
       onKeyDown: vi.fn(),
-      addCommand: vi.fn(() => 'cmd-1'),
     };
   });
   afterEach(() => {
@@ -145,5 +150,30 @@ describe('DAGEditor skeleton', () => {
       <DAGEditor value={'steps:\n  - id: ab'} readOnly stepLenses={lenses} />
     );
     expect(steps).not.toHaveBeenCalled();
+  });
+});
+
+describe('DAGEditor actions', () => {
+  afterEach(() => {
+    mountedEditor.current = null;
+  });
+
+  // Monaco keeps an action after its editor: one that stays keeps the page of
+  // the editor in memory.
+  it('removes its actions when Monaco disposes the editor', async () => {
+    const dispose = vi.fn();
+    const disposed: Array<() => void> = [];
+    mountedEditor.current = {
+      getDomNode: () => null,
+      getModel: () => null,
+      onKeyDown: vi.fn(),
+      addAction: () => ({ dispose }),
+      onDidDispose: (listener: () => void) => disposed.push(listener),
+    };
+    render(<DAGEditor value="" />);
+    await waitFor(() => expect(disposed.length).toBeGreaterThan(0));
+    expect(dispose).not.toHaveBeenCalled();
+    disposed.forEach((listener) => listener());
+    expect(dispose).toHaveBeenCalledTimes(1);
   });
 });

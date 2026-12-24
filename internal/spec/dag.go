@@ -596,6 +596,7 @@ var metadataParamsEnvStage = transformStage{
 	dagField("param_schema", buildParamSchema, func(out *ir.DAG, v json.RawMessage) { out.ParamSchema = v }),
 	dagField("params_json", buildParamsJSON, func(out *ir.DAG, v string) { out.ParamsJSON = v }),
 	dagField("deferred_params", buildDeferredParams, func(out *ir.DAG, v []string) { out.DeferredParams = v }),
+	dagField("evaluated_params", buildEvaluatedParams, func(out *ir.DAG, v []string) { out.EvaluatedParams = v }),
 	dagField("accepted_params", buildAcceptedParams, func(out *ir.DAG, v []string) { out.AcceptedParams = v }),
 	dagField("env", buildEnvs, func(out *ir.DAG, v []string) { out.Env = v }),
 }
@@ -992,9 +993,13 @@ func (s *dagBuildState) newPlacementResolver() (cmnvalue.Resolver, context.Conte
 }
 
 func (s *dagBuildState) resolveWorkerSelector() {
-	if s.ctx.opts.Has(buildFlagNoEval) ||
-		s.ctx.opts.Has(buildFlagDeferWorkerSelector) ||
-		len(s.result.WorkerSelector) == 0 {
+	if len(s.result.WorkerSelector) == 0 {
+		return
+	}
+	if s.ctx.opts.Has(buildFlagNoEval) || s.ctx.opts.Has(buildFlagDeferWorkerSelector) {
+		for k, v := range s.result.WorkerSelector {
+			s.result.Unplaced = s.result.Unplaced || cmnvalue.HasAnyReference(k) || cmnvalue.HasAnyReference(v)
+		}
 		return
 	}
 
@@ -1010,6 +1015,10 @@ func (s *dagBuildState) resolveWorkerSelector() {
 		resolvedVal, err := resolver.String(evalCtx, v, field)
 		if err != nil {
 			s.errs = append(s.errs, ir.NewValidationError("worker_selector", v, err))
+			return
+		}
+		if s.placementWaitsForCall(k, v, resolvedKey, resolvedVal) {
+			s.result.Unplaced = true
 			return
 		}
 		key := strings.TrimSpace(resolvedKey)
@@ -1028,6 +1037,16 @@ func (s *dagBuildState) resolveWorkerSelector() {
 	s.result.WorkerSelector = resolved
 }
 
+// placementWaitsForCall reports whether a queue or worker selector, given as
+// written and as resolved, reads a param that waits for its eval. In a DAG after
+// the first of a file, the field then stays as written: the call that runs the
+// DAG resolves it.
+func (s *dagBuildState) placementWaitsForCall(texts ...string) bool {
+	return s.ctx.index > 0 && slices.ContainsFunc(texts, func(text string) bool {
+		return readsParams(text, s.result.DeferredParams)
+	})
+}
+
 // resolveQueue sets the queue the run is admitted to. An explicit override
 // replaces the field, a literal name stays as written, and a name that reads
 // values resolves like the worker selector unless the load defers it.
@@ -1042,6 +1061,7 @@ func (s *dagBuildState) resolveQueue() {
 		return
 	}
 	if s.ctx.opts.Has(buildFlagDeferQueue) {
+		s.result.Unplaced = true
 		return
 	}
 	// A name no run can pass leaves every run's queue unresolved, so the
@@ -1051,6 +1071,7 @@ func (s *dagBuildState) resolveQueue() {
 		return
 	}
 	if s.ctx.opts.Has(buildFlagNoEval) {
+		s.result.Unplaced = true
 		return
 	}
 
@@ -1058,6 +1079,10 @@ func (s *dagBuildState) resolveQueue() {
 	resolved, err := resolver.String(evalCtx, raw, cmnvalue.WorkflowField("queue"))
 	if err != nil {
 		s.errs = append(s.errs, ir.NewValidationError("queue", raw, err))
+		return
+	}
+	if s.placementWaitsForCall(raw, resolved) {
+		s.result.Unplaced = true
 		return
 	}
 	resolved = strings.TrimSpace(resolved)
@@ -1500,9 +1525,10 @@ func (s *dagBuildState) validateResult() {
 		s.errs = append(s.errs, validateNodeRequired(s.result)...)
 		s.errs = append(s.errs, validateNodeCommandSteps(s.result)...)
 		s.errs = append(s.errs, validateStepTrust(s.result, s.spec.Env)...)
-		// A DAG can still replace the identity or the settings of its base
-		// config.
+		// A DAG can still replace the identity, the steps, or the settings of
+		// its base config.
 		if !s.ctx.opts.Has(buildFlagBaseDefinition) {
+			s.errs = append(s.errs, validateForeachIdentities(s.result)...)
 			s.errs = append(s.errs, validateS3Identities(s.result)...)
 		}
 		s.errs = append(s.errs, validateToolInputSecrets(s.result)...)
@@ -1534,6 +1560,13 @@ func (s *dagBuildState) capturePresolvedBuildEnv() {
 	if len(s.ctx.envScope.buildEnv) > 0 {
 		s.result.PresolvedBuildEnv = maps.Clone(s.ctx.envScope.buildEnv)
 	}
+}
+
+func (s *dagBuildState) keepGivenParams() {
+	if params := s.ctx.opts.Parameters; params != "" {
+		s.result.GivenParams = append(s.result.GivenParams, params)
+	}
+	s.result.GivenParams = append(s.result.GivenParams, s.ctx.opts.ParametersList...)
 }
 
 func (s *dagBuildState) markEnvEvaluated() {
@@ -1573,6 +1606,7 @@ func (d *dag) build(ctx buildContext) (*ir.DAG, error) {
 	state.validateDates()
 	state.resolveWorkerSelector()
 	state.resolveQueue()
+	state.keepGivenParams()
 	state.markEnvEvaluated()
 	state.buildActionGraph()
 	state.collectCredentialRefs()
@@ -1599,6 +1633,7 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 		return nil, err
 	}
 	inheritSSHAuth(effective, base, current)
+	effective.Unplaced = false // The load of current resolves what it inherits.
 	effective.Params = mergeInheritedParams(base.Params, current.Params)
 	effective.AcceptedParams = current.AcceptedParams
 	applyHistoryRetentionOverride(effective, currentSpec.HistRetentionDays != nil, currentSpec.HistRetentionRuns != nil)
@@ -2621,6 +2656,8 @@ type paramsResult struct {
 	ParamsJSON    string // JSON representation of resolved params (original payload when provided as JSON)
 	// DeferredParams names the params whose eval waits for the run.
 	DeferredParams []string
+	// EvaluatedParams names the params whose eval ran.
+	EvaluatedParams []string
 	// AcceptedParams holds the value of ir.DAG.AcceptedParams.
 	AcceptedParams []string
 }
@@ -2636,6 +2673,12 @@ func buildParams(ctx buildContext, d *dag) ([]string, error) {
 		ctx.envScope.params = paramValuesFromResult(result)
 		ctx.envScope.paramsJSON = result.ParamsJSON
 		ctx.envScope.acceptedParams = result.AcceptedParams
+		ctx.envScope.deferredParams = result.DeferredParams
+		for _, def := range result.ParamDefs {
+			if def.Eval != "" {
+				ctx.envScope.evalParams = append(ctx.envScope.evalParams, def.Name)
+			}
+		}
 		if len(result.Params) > 0 {
 			paramVars := make(map[string]string, len(result.Params))
 			for _, p := range result.Params {
@@ -2712,6 +2755,14 @@ func buildDeferredParams(ctx buildContext, d *dag) ([]string, error) {
 		return nil, err
 	}
 	return result.DeferredParams, nil
+}
+
+func buildEvaluatedParams(ctx buildContext, d *dag) ([]string, error) {
+	result, err := parseParamsInternal(ctx, d)
+	if err != nil {
+		return nil, err
+	}
+	return result.EvaluatedParams, nil
 }
 
 func buildAcceptedParams(ctx buildContext, d *dag) ([]string, error) {

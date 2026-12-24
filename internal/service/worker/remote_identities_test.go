@@ -22,7 +22,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
@@ -33,6 +32,21 @@ type identityCoordinator func(*coordinatorv1.MintIdentityTokenRequest) (*coordin
 
 func (c identityCoordinator) MintIdentityToken(_ context.Context, _ serviceregistry.HostInfo, req *coordinatorv1.MintIdentityTokenRequest) (*coordinatorv1.MintIdentityTokenResponse, error) {
 	return c(req)
+}
+
+func (c identityCoordinator) AdmitIdentities(context.Context, serviceregistry.HostInfo, *coordinatorv1.AdmitIdentitiesRequest) error {
+	return errors.New("not expected")
+}
+
+// admissionCoordinator answers AdmitIdentities with itself, and nothing else.
+type admissionCoordinator func(*coordinatorv1.AdmitIdentitiesRequest) error
+
+func (c admissionCoordinator) AdmitIdentities(_ context.Context, _ serviceregistry.HostInfo, req *coordinatorv1.AdmitIdentitiesRequest) error {
+	return c(req)
+}
+
+func (c admissionCoordinator) MintIdentityToken(context.Context, serviceregistry.HostInfo, *coordinatorv1.MintIdentityTokenRequest) (*coordinatorv1.MintIdentityTokenResponse, error) {
+	return nil, errors.New("not expected")
 }
 
 func newTestIdentities(client coordinator.IdentityTokenClient) (*remoteIdentities, *testClock) {
@@ -111,46 +125,36 @@ func TestRemoteIdentitiesError(t *testing.T) {
 	}
 }
 
-// Before the first step the worker checks each identity that the DAG uses once,
-// for what uses it. The answers tell which connections have one provider.
+// The admission of a run is one request, whose answer the worker passes on.
 func TestRemoteIdentitiesAdmit(t *testing.T) {
 	t.Parallel()
-	backup, inline := ir.Identity{Connection: "backup-s3"}, ir.Identity{Target: &ir.IdentityTarget{Provider: ir.IdentityProviderOIDC, Audience: "a"}}
 	for name, test := range map[string]struct {
-		step []ir.Identity
-		err  error
-		want string
+		answer error
+		want   string
 	}{
-		"Admitted":   {step: []ir.Identity{backup, inline}},
-		"TwoOfAWS":   {step: []ir.Identity{backup, {Connection: "archive-s3"}}, want: `step "upload" has two identities of the provider aws`},
-		"Refused":    {step: []ir.Identity{inline}, err: status.Error(codes.FailedPrecondition, "this server cannot sign identity tokens"), want: `identity "backup-s3": this server cannot sign identity tokens`},
-		"OldVersion": {step: []ir.Identity{inline}, err: status.Error(codes.Unimplemented, "unknown method"), want: errIdentityCoordinatorUpgrade.Error()},
+		"Admitted": {},
+		"Refused": {status.Error(codes.NotFound, "connection \"backup-s3\": connection not found\nconnection \"lake\": connection not found"),
+			"connection \"backup-s3\": connection not found\nconnection \"lake\": connection not found"},
+		"OldVersion": {status.Error(codes.Unimplemented, "unknown method"), errIdentityCoordinatorUpgrade.Error()},
+		"NoAnswer":   {errors.New("the coordinator is gone"), "the coordinator is gone"},
 	} {
-		var asked []string
-		source, _ := newTestIdentities(identityCoordinator(func(req *coordinatorv1.MintIdentityTokenRequest) (*coordinatorv1.MintIdentityTokenResponse, error) {
-			assert.True(t, req.GetCheckOnly(), name)
-			asked = append(asked, req.GetStepName()+":"+req.GetConnection()+req.GetProvider())
-			if test.err != nil {
-				return nil, test.err
-			}
-			target := backupTarget
-			if req.GetProvider() != "" {
-				target = *inline.Target
-			}
-			return &coordinatorv1.MintIdentityTokenResponse{Target: convert.IdentityTargetToProto(target)}, nil
+		var got []*coordinatorv1.AdmitIdentitiesRequest
+		source, _ := newTestIdentities(admissionCoordinator(func(req *coordinatorv1.AdmitIdentitiesRequest) error {
+			got = append(got, req)
+			return test.answer
 		}))
-		unused := ir.Identity{Target: &ir.IdentityTarget{Provider: ir.IdentityProviderVault}}
-		source.dag = &ir.DAG{
-			Name: "backup", Identities: []ir.Identity{backup, unused}, Secrets: []secretref.Ref{{Name: "DB_PASSWORD", Provider: "aws"}},
-			Steps: []ir.Step{{Name: "upload", Identities: test.step}, {Name: "check"}},
-		}
+		source.calls = []ir.DAGCall{{Name: "etl/backup", Digest: "ab12"}}
 		err := source.Admit(t.Context(), "attempt-1")
-		if test.want != "" {
-			assert.ErrorContains(t, err, test.want, name)
-			continue
+		if test.want == "" {
+			require.NoError(t, err, name)
+		} else {
+			require.EqualError(t, err, test.want, name)
 		}
-		require.NoError(t, err, name)
-		assert.Equal(t, []string{":backup-s3", "upload:oidc"}, asked)
+		require.Len(t, got, 1, name)
+		assert.True(t, proto.Equal(&coordinatorv1.AdmitIdentitiesRequest{
+			WorkerId: "worker-1", AttemptKey: "key-1", AttemptId: "attempt-1", ClaimToken: "claim-1",
+			DagName: "backup", DagRunId: "run-1", Calls: []*coordinatorv1.DAGCall{{Name: "etl/backup", DefinitionSha256: "ab12"}},
+		}, got[0]), name)
 	}
 }
 

@@ -1,36 +1,34 @@
-{{tfNotes "The role trusts one sub of one Dagu server. It gets no permission. Attach its policies separately." "AWS fetches the keys from the issuer, which must answer on the internet."}}
-
-data "aws_caller_identity" {{hcl .TerraformName}} {
-  lifecycle {
+{{define "account" -}}
+lifecycle {
     postcondition {
-      condition     = self.account_id == {{hcl .Account}}
+      condition     = self.account_id == {{hcl .}}
       error_message = "The AWS provider uses another account than that of the role."
     }
   }
+{{- end -}}
+{{tfNotes "The role trusts one sub of one Dagu server. It gets no permission. Attach its policies separately." "AWS fetches the keys from the issuer, which must answer on the internet."}}
+
+# Once per server: IAM accepts the tokens of this Dagu server.
+
+data "aws_caller_identity" {{hcl .ServerName}} {
+  {{template "account" .Account}}
 }
-{{- if .ProviderExists}}
 
-data "aws_iam_openid_connect_provider" {{hcl .TerraformName}} {
-  url = {{hcl .Issuer}}
-
-  lifecycle {
-    postcondition {
-      condition     = contains(self.client_id_list, {{hcl .Audience}})
-      error_message = "The OIDC provider does not list the audience of this trust as a client ID."
-    }
-  }
-}
-{{- else}}
-
-resource "aws_iam_openid_connect_provider" {{hcl .TerraformName}} {
+resource "aws_iam_openid_connect_provider" {{hcl .ServerName}} {
   url            = {{hcl .Issuer}}
   client_id_list = [{{hcl .Audience}}]
 
-  depends_on = [data.aws_caller_identity.{{.TerraformName}}]
+  depends_on = [data.aws_caller_identity.{{.ServerName}}]
 }
-{{- end}}
 
-resource "aws_iam_role" {{hcl .TerraformName}} {
+# Per {{.Per}}: the role trusts its sub. To let another DAG use this role, add the
+# sub of that DAG to the list.
+
+data "aws_caller_identity" {{hcl .RoleBlock}} {
+  {{template "account" .Account}}
+}
+
+resource "aws_iam_role" {{hcl .RoleBlock}} {
   name = {{hcl .RoleName}}
   path = {{hcl .RolePath}}
 
@@ -39,17 +37,23 @@ resource "aws_iam_role" {{hcl .TerraformName}} {
     Statement = [{
       Effect = "Allow"
       Principal = {
-        Federated = {{if .ProviderExists}}data.{{end}}aws_iam_openid_connect_provider.{{.TerraformName}}.arn
+        Federated = {{hcl .ProviderARN}}
       }
       Action = "sts:AssumeRoleWithWebIdentity"
       Condition = {
         StringEquals = {
-          {{hcl (print .ProviderID ":aud")}} = {{hcl .Audience}}
-          {{hcl (print .ProviderID ":sub")}} = {{hcl .Subject}}
+          {{hcl .AudienceKey}} = {{hcl .Audience}}
+          {{hcl .SubjectKey}} = [
+            {{hcl .Subject}},
+          ]
         }
       }
     }]
   })
 
-  depends_on = [data.aws_caller_identity.{{.TerraformName}}]
+  depends_on = [
+    data.aws_caller_identity.{{.RoleBlock}},
+    # Remove this line when another configuration holds the part per server.
+    aws_iam_openid_connect_provider.{{.ServerName}},
+  ]
 }

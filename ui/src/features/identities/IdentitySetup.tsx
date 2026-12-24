@@ -3,18 +3,22 @@
 
 import { Loader2 } from 'lucide-react';
 import React, { useEffect, useId, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   ConnectionIdentityScope,
   ConnectionProviderName,
-  type components,
+  IdentitySetupErrorCode,
 } from '@/api/v1/schema';
 import { InlineLoadError } from '@/components/PageStates';
 import { CommandBlock } from '@/components/SetupSteps';
 import { AutocompleteInput } from '@/components/ui/autocomplete-input';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { TabStrip, tabStripTabId } from '@/components/ui/tab-strip';
+import {
+  useCanExecuteForWorkspace,
+  useCanWriteForWorkspace,
+  useIsAdmin,
+} from '@/contexts/AuthContext';
 import { useNamespaces } from '@/contexts/NamespaceContext';
 import { useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
@@ -24,84 +28,39 @@ import { workspaceTargetQueryForWorkspace } from '@/lib/workspace';
 import {
   CopyableValue,
   GLOBAL_WORKSPACE,
+  LOCAL_NODE,
   PROVIDER_LABELS,
 } from '@/pages/connections/shared';
+import { IdentityTester } from './IdentityTester';
+import { SETUP_ERROR_TEXTS, TRUST_BOUNDARY_TEXT, scopeHint } from './settings';
 import {
-  SETUP_ERROR_TEXTS,
-  SETUP_NOTE_TEXTS,
-  TRUST_BOUNDARY_TEXT,
-  scopeHint,
-} from './settings';
-import {
-  type IdentitySetupRequest,
+  type IdentityQuery,
+  type IdentityRequest,
   type IdentitySetupResponse,
   useIdentitySetup,
 } from './useIdentitySetup';
 
-type CloudFormation = components['schemas']['IdentityCloudFormation'];
-
-/** What a person types settles for this long before a setup is asked for. */
+/** What a person types settles for this long before the DAGs are listed. */
 const TYPING_MS = 400;
 
 const DAG_SUGGESTIONS = 20;
 
-type Form = 'terraform' | 'cli' | 'cloudformation';
+type Form = 'cli' | 'terraform' | 'keys';
 
 const FORM_LABELS: Record<Form, string> = {
-  terraform: 'Terraform',
   cli: 'CLI',
-  cloudformation: 'CloudFormation',
+  terraform: 'Terraform',
+  keys: 'Keys only',
 };
 
-/** What a provider holds before the setup, which only the admin knows. */
-type Existing = Partial<
-  Pick<
-    IdentitySetupRequest,
-    'providerExists' | 'poolExists' | 'managedIdentity'
-  >
->;
-
-/** The questions about what exists, as keys of the static messages. */
-const EXISTING_QUESTIONS: Partial<
-  Record<
-    ConnectionProviderName,
-    { field: 'providerExists' | 'poolExists'; label: string }[]
-  >
-> = {
-  [ConnectionProviderName.aws]: [
-    {
-      field: 'providerExists',
-      label:
-        'The AWS account already has an IAM OIDC provider for this issuer, as from an earlier setup',
-    },
-  ],
-  [ConnectionProviderName.gcp]: [
-    { field: 'poolExists', label: 'The workload identity pool exists' },
-    {
-      field: 'providerExists',
-      label: 'The pool’s provider exists, as from an earlier setup',
-    },
-  ],
-  [ConnectionProviderName.vault]: [
-    {
-      field: 'providerExists',
-      label:
-        'The JWT auth method exists at this mount, as from an earlier setup',
-    },
-  ],
-};
-
-/** The providers whose setup holds the server's public keys. */
-const HOLDS_KEYS: ReadonlySet<ConnectionProviderName> = new Set([
-  ConnectionProviderName.gcp,
-  ConnectionProviderName.vault,
-]);
+/** A DAG by the name of its file, in the library or not. */
+type DAGFile = { name: string; library: boolean };
 
 /**
- * What the provider of an identity must trust, the claims of its tokens, and
- * the documents that make it do so, each to copy. It asks for what the server
- * cannot know: what the provider already holds, and, for an identity that
- * trusts one DAG, which one, unless dag names it.
+ * What the provider of an identity must trust, the claims of its tokens, the
+ * documents that make it do so, each to copy, and a test of the result. For an
+ * identity that a provider trusts per DAG it asks which one, unless dag names
+ * it.
  */
 export function IdentitySetup({
   identity,
@@ -111,8 +70,8 @@ export function IdentitySetup({
   workspace,
   remoteNode,
 }: {
-  /** The identity: a connection, or a provider with its settings. */
-  identity: Pick<IdentitySetupRequest, 'connection' | 'provider' | 'identity'>;
+  /** The name of the identity: a connection's, or that among the DAG's. */
+  identity: string;
   /** The identity's provider, or undefined while the page does not know it. */
   provider?: ConnectionProviderName;
   scope?: ConnectionIdentityScope;
@@ -124,82 +83,69 @@ export function IdentitySetup({
 }): React.ReactElement {
   const { ts } = useI18n();
   const { enabled: namespacesEnabled } = useNamespaces();
-  const [pickedDAG, setPickedDAG] = useState('');
-  const [existing, setExisting] = useState<Existing>({});
+  const [picked, setPicked] = useState<DAGFile | null>(null);
   // Kept here, so the next answer shows in the form that was picked.
-  const [form, setForm] = useState<Form>('terraform');
+  const [form, setForm] = useState<Form>('cli');
   const picksDAG = !dag && scope === ConnectionIdentityScope.dag;
-  const file = dag ?? (picksDAG ? pickedDAG : '');
+  const file = dag ?? picked?.name;
+  const ready = !picksDAG || !!file;
 
-  const managed = existing.managedIdentity && {
-    resourceGroup: existing.managedIdentity.resourceGroup.trim(),
-    name: existing.managedIdentity.name.trim(),
+  const request: IdentityRequest = { identity, ...(file ? { dag: file } : {}) };
+  const query: IdentityQuery = {
+    remoteNode,
+    // While namespaces are on, the page's namespace owns its connections.
+    ...(namespacesEnabled ? {} : { workspace }),
+    ...(picked?.library ? { library: 'true' } : {}),
   };
-  // Half a managed identity names none, so it waits for the other half.
-  const ready =
-    (!picksDAG || file !== '') &&
-    (!managed || (managed.name !== '' && managed.resourceGroup !== ''));
-  const body = JSON.stringify({
-    ...identity,
-    ...existing,
-    ...(managed ? { managedIdentity: managed } : {}),
-    ...(file ? { dag: file } : {}),
-  });
-  const settled = useDebouncedValue(body, TYPING_MS);
   const { setup, error, retry } = useIdentitySetup(
-    ready && settled === body
-      ? (JSON.parse(body) as IdentitySetupRequest)
-      : null,
-    {
-      remoteNode,
-      // While namespaces are on, the page's namespace owns its connections.
-      ...(namespacesEnabled ? {} : { workspace }),
-    }
+    ready ? request : null,
+    query
   );
-  // A connection that a DAG names tells its provider only in the answer. The
-  // questions stay while another answer is on its way.
-  const [answered, setAnswered] = useState<ConnectionProviderName>();
-  if (setup && setup.provider !== answered) setAnswered(setup.provider);
-  const asked = provider ?? answered;
+  const owner = workspace === GLOBAL_WORKSPACE ? '' : workspace;
+  const canWrite = useCanWriteForWorkspace(owner);
+  const canRun = useCanExecuteForWorkspace(owner);
+  const isAdmin = useIsAdmin();
+  // The server tests only identities of its own, and a library DAG's as one
+  // that changes it, which only an admin does.
+  const canTest =
+    canWrite &&
+    canRun &&
+    remoteNode === LOCAL_NODE &&
+    (!picked?.library || isAdmin);
 
   return (
     <div className="space-y-3 text-sm">
       {picksDAG && (
         <DAGPicker
-          hint={scopeHint(provider, ConnectionIdentityScope.dag)}
-          onPick={setPickedDAG}
+          onPick={setPicked}
           workspace={workspace}
           remoteNode={remoteNode}
         />
       )}
-      {!provider && answered && (
+      {!provider && setup && (
         <p>
           <span className="text-muted-foreground">{ts('Provider')}</span>{' '}
-          <span>{PROVIDER_LABELS[answered]}</span>
+          <span>{PROVIDER_LABELS[setup.provider]}</span>
         </p>
       )}
       {dag && setup?.identity.scope && (
         <p className="text-xs text-muted-foreground">
-          {ts(scopeHint(setup.provider, setup.identity.scope))}
+          {ts(scopeHint(setup.identity.scope))}
         </p>
-      )}
-      {asked && (
-        <ExistingQuestions
-          provider={asked}
-          existing={existing}
-          onExisting={setExisting}
-        />
       )}
       <Notice>{ts(TRUST_BOUNDARY_TEXT)}</Notice>
       {error ? (
         <InlineLoadError error={error} onRetry={retry} />
       ) : setup ? (
-        <SetupResult
-          setup={setup}
-          providerExists={existing.providerExists === true}
-          form={form}
-          onForm={setForm}
-        />
+        <SetupResult setup={setup} form={form} onForm={setForm}>
+          {canTest && !notConnected(setup) && (
+            <IdentityTester
+              key={JSON.stringify([request, query])}
+              request={request}
+              query={query}
+            />
+          )}
+        </SetupResult>
       ) : (
         ready && (
           <p
@@ -217,18 +163,15 @@ export function IdentitySetup({
 
 /**
  * Asks which DAG a provider must trust, by the name of its file. It picks a
- * name that the lists hold, or that Enter confirms, and an empty one while
- * neither is so, so half a name is never picked.
+ * name that the lists hold, or that Enter confirms, and null while neither is
+ * so, so half a name is never picked.
  */
 function DAGPicker({
-  hint,
   onPick,
   workspace,
   remoteNode,
 }: {
-  /** What the pick decides, as a key of the static messages. */
-  hint: string;
-  onPick: (dag: string) => void;
+  onPick: (dag: DAGFile | null) => void;
   workspace: string;
   remoteNode: string;
 }): React.ReactElement {
@@ -257,21 +200,21 @@ function DAGPicker({
   });
   // The DAGs of a namespace also run those of the library, which a server
   // without one answers with an error.
-  const { data: library } = useQuery(
+  const { data: shared } = useQuery(
     '/dags',
     whenEnabled(namespacesEnabled, {
       params: { query: { ...query, library: 'true' } },
     }),
     { shouldRetryOnError: false, onError: () => undefined }
   );
-  const names = [...(own?.dags ?? []), ...(library?.dags ?? [])].map(
-    (item) => item.fileName
-  );
-  const listed = names.includes(typed);
+  const names = (own?.dags ?? []).map((item) => item.fileName);
+  const libraryNames = (shared?.dags ?? []).map((item) => item.fileName);
+  const library = !names.includes(typed) && libraryNames.includes(typed);
+  const listed = library || names.includes(typed);
 
   useEffect(() => {
-    if (listed) onPick(typed);
-  }, [listed, typed, onPick]);
+    if (listed) onPick({ name: typed, library });
+  }, [listed, typed, library, onPick]);
 
   return (
     <div className="space-y-1">
@@ -281,119 +224,16 @@ function DAGPicker({
         value={text}
         onValueChange={(value) => {
           setText(value);
-          if (value.trim() !== typed) onPick('');
+          if (value.trim() !== typed) onPick(null);
         }}
-        onEnterPress={() => onPick(typed)}
-        suggestions={names}
+        onEnterPress={() => onPick(typed ? { name: typed, library } : null)}
+        suggestions={[...names, ...libraryNames]}
         className="h-8"
       />
       <p className="text-xs text-muted-foreground">
         {ts('Pick a DAG from the list, or type its file name and press Enter.')}{' '}
-        {ts(hint)}
+        {ts(scopeHint(ConnectionIdentityScope.dag))}
       </p>
-    </div>
-  );
-}
-
-function ExistingQuestions({
-  provider,
-  existing,
-  onExisting,
-}: {
-  provider: ConnectionProviderName;
-  existing: Existing;
-  onExisting: (existing: Existing) => void;
-}): React.ReactElement | null {
-  const { ts } = useI18n();
-  const id = useId();
-  const managed = existing.managedIdentity;
-  if (provider === ConnectionProviderName.azure) {
-    return (
-      <div className="space-y-2">
-        <Question
-          id={`${id}-managed`}
-          label={ts(
-            'The client ID belongs to a managed identity, not to an app registration'
-          )}
-          checked={!!managed}
-          onChecked={(checked) =>
-            onExisting(
-              checked
-                ? { managedIdentity: { resourceGroup: '', name: '' } }
-                : {}
-            )
-          }
-        />
-        {managed && (
-          <div className="grid gap-2 sm:grid-cols-2">
-            {(
-              [
-                ['resourceGroup', ts('Resource group')],
-                ['name', ts('Name of the managed identity')],
-              ] as const
-            ).map(([field, label]) => (
-              <div key={field} className="space-y-1">
-                <Label htmlFor={`${id}-${field}`}>{label}</Label>
-                <Input
-                  id={`${id}-${field}`}
-                  value={managed[field]}
-                  onChange={(event) =>
-                    onExisting({
-                      managedIdentity: {
-                        ...managed,
-                        [field]: event.target.value,
-                      },
-                    })
-                  }
-                  autoComplete="off"
-                  className="h-8"
-                />
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    );
-  }
-  const questions = EXISTING_QUESTIONS[provider];
-  if (!questions) return null;
-  return (
-    <div className="space-y-2">
-      {questions.map(({ field, label }) => (
-        <Question
-          key={field}
-          id={`${id}-${field}`}
-          label={ts(label)}
-          checked={existing[field] === true}
-          onChecked={(checked) => onExisting({ ...existing, [field]: checked })}
-        />
-      ))}
-    </div>
-  );
-}
-
-function Question({
-  id,
-  label,
-  checked,
-  onChecked,
-}: {
-  id: string;
-  label: string;
-  checked: boolean;
-  onChecked: (checked: boolean) => void;
-}): React.ReactElement {
-  return (
-    <div className="flex items-start gap-2">
-      <Checkbox
-        id={id}
-        className="mt-0.5"
-        checked={checked}
-        onCheckedChange={(state) => onChecked(state === true)}
-      />
-      <Label htmlFor={id} className="font-normal">
-        {label}
-      </Label>
     </div>
   );
 }
@@ -403,20 +243,42 @@ function Notice({ children }: { children: string }): React.ReactElement {
   return <p className="rounded-md bg-warning/10 p-2 text-xs">{children}</p>;
 }
 
+/** Whether no token can be signed until an admin connects the server. */
+function notConnected(setup: IdentitySetupResponse): boolean {
+  return setup.errorCode === IdentitySetupErrorCode.not_connected;
+}
+
 function SetupResult({
   setup,
-  providerExists,
   form,
   onForm,
+  children: tester,
 }: {
   setup: IdentitySetupResponse;
-  /** Whether the setup is for a provider that already trusts the server. */
-  providerExists: boolean;
   form: Form;
   onForm: (form: Form) => void;
+  /** Tests the identity, for who may. */
+  children: React.ReactNode;
 }): React.ReactElement {
   const { ts } = useI18n();
+  const isAdmin = useIsAdmin();
   const hasDocuments = !!setup.terraform && !!setup.cli;
+  const claims = (
+    <div className="space-y-2">
+      {setup.issuer && (
+        <CopyableValue label={ts('Issuer (iss)')} value={setup.issuer} />
+      )}
+      {setup.subject && (
+        <CopyableValue label={ts('Subject (sub)')} value={setup.subject} />
+      )}
+      {setup.identity.audience && (
+        <CopyableValue
+          label={ts('Audience (aud)')}
+          value={setup.identity.audience}
+        />
+      )}
+    </div>
+  );
   return (
     <div className="space-y-3">
       {setup.error && (
@@ -427,36 +289,27 @@ function SetupResult({
           {setup.errorCode && SETUP_ERROR_TEXTS[setup.errorCode]
             ? ts(SETUP_ERROR_TEXTS[setup.errorCode])
             : setup.error}
+          {notConnected(setup) && isAdmin && (
+            <Link to="/settings" className="mt-1 block underline">
+              {ts('Plan & features')}
+            </Link>
+          )}
         </p>
       )}
-      <div className="space-y-2">
-        {setup.issuer && (
-          <CopyableValue label={ts('Issuer (iss)')} value={setup.issuer} />
-        )}
-        {setup.subject && (
-          <CopyableValue label={ts('Subject (sub)')} value={setup.subject} />
-        )}
-        {setup.identity.audience && (
-          <CopyableValue
-            label={ts('Audience (aud)')}
-            value={setup.identity.audience}
-          />
-        )}
-      </div>
       {setup.notes.map((note) => (
-        <Notice key={note.code}>
-          {SETUP_NOTE_TEXTS[note.code]
-            ? ts(SETUP_NOTE_TEXTS[note.code])
-            : note.message}
-        </Notice>
+        <Notice key={note.code}>{note.message}</Notice>
       ))}
+      {!setup.error && (
+        <h4 className="text-sm font-medium">
+          {tester && '1. '}
+          {ts('Apply the trust')}
+        </h4>
+      )}
+      {/* The documents hold the claims, so only a person who types them into
+          another service needs them first. */}
+      {!hasDocuments && claims}
       {hasDocuments ? (
-        <SetupDocuments
-          setup={setup}
-          providerExists={providerExists}
-          form={form}
-          onForm={onForm}
-        />
+        <SetupDocuments setup={setup} form={form} onForm={onForm} />
       ) : (
         !setup.error && (
           <p>
@@ -466,6 +319,14 @@ function SetupResult({
           </p>
         )
       )}
+      {tester && !setup.error && (
+        <h4 className="text-sm font-medium">
+          {'2. '}
+          {ts('Test')}
+        </h4>
+      )}
+      {tester}
+      {hasDocuments && claims}
     </div>
   );
 }
@@ -473,23 +334,15 @@ function SetupResult({
 /** The documents of a setup, of which an admin applies one. */
 function SetupDocuments({
   setup,
-  providerExists,
   form,
   onForm,
 }: {
   setup: IdentitySetupResponse;
-  providerExists: boolean;
   form: Form;
   onForm: (form: Form) => void;
 }): React.ReactElement {
   const { ts } = useI18n();
   const id = useId();
-  const { cloudFormation } = setup;
-  const forms: Form[] = [
-    'terraform',
-    'cli',
-    ...(cloudFormation ? (['cloudformation'] as const) : []),
-  ];
   return (
     <div className="space-y-2">
       <p className="text-xs text-muted-foreground">
@@ -500,11 +353,13 @@ function SetupDocuments({
       </p>
       <TabStrip
         label={ts('Forms of the setup')}
-        tabs={forms.map((name) => ({
-          id: name,
-          label: FORM_LABELS[name],
-          controls: `${id}-panel`,
-        }))}
+        tabs={(Object.keys(FORM_LABELS) as Form[])
+          .filter((name) => setup[name])
+          .map((name) => ({
+            id: name,
+            label: ts(FORM_LABELS[name]),
+            controls: `${id}-panel`,
+          }))}
         value={form}
         onChange={(name) => onForm(name as Form)}
         idPrefix={id}
@@ -515,35 +370,23 @@ function SetupDocuments({
         aria-labelledby={tabStripTabId(id, form)}
         className="space-y-2"
       >
-        {form === 'cloudformation' && cloudFormation ? (
-          <CloudFormationSetup stack={cloudFormation} />
-        ) : (
-          <CommandBlock
-            text={(form === 'cli' ? setup.cli : setup.terraform) ?? ''}
-            label="Copy the setup"
-          />
-        )}
-        {HOLDS_KEYS.has(setup.provider) && (
+        <CommandBlock
+          text={setup[form] ?? ''}
+          label="Copy the setup"
+          keepLines
+        />
+        {setup.keys && (
           <p className="text-xs text-muted-foreground">
-            {ts(rotationText(form, providerExists))}
+            {ts(
+              form === 'keys'
+                ? 'This script replaces this server’s public keys at the provider and changes nothing else. Run it after a key rotation. If a key leaked, an admin first runs “dagu identity rotate replace”. The provider trusts the leaked key until this script has run.'
+                : 'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.'
+            )}
           </p>
         )}
       </div>
     </div>
   );
-}
-
-/**
- * How new keys reach a provider that holds them, as a key of the static
- * messages. A script for a provider that does not exist stops where one does.
- */
-function rotationText(form: Form, providerExists: boolean): string {
-  if (form === 'cli') {
-    return 'This form holds this server’s public keys. After they change, check above that the provider or the auth mount exists, then run the new script. Until then, the old keys stay trusted, also a leaked one.';
-  }
-  return providerExists
-    ? 'This form holds no keys, since the provider or the auth mount exists. After this server’s keys change, update them there with a new CLI form, or with a new one of the document that made it. Until then, the old keys stay trusted, also a leaked one.'
-    : 'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.';
 }
 
 /** What the documents of setup grant, as a key of the static messages. */
@@ -554,26 +397,4 @@ function grantText({ provider, identity }: IdentitySetupResponse): string {
   return identity.project
     ? 'They also give the trusted DAGs a role on the project. You name the role: in DAGU_ROLE for the CLI, or in the variable that ends in _role for Terraform.'
     : 'They also give the trusted DAGs a role on a project. You name both: in DAGU_PROJECT and DAGU_ROLE for the CLI, or in the variables that end in _project and _role for Terraform.';
-}
-
-function CloudFormationSetup({
-  stack,
-}: {
-  stack: CloudFormation;
-}): React.ReactElement {
-  const { ts } = useI18n();
-  return (
-    <>
-      <p className="text-xs text-muted-foreground">
-        {ts(
-          'The script saves the template as {file} in the working directory and creates the stack from it. Run it signed in to AWS account {account}.',
-          { file: stack.templateFile, account: stack.account }
-        )}
-      </p>
-      <h3 className="text-xs font-medium">{ts('Template')}</h3>
-      <CommandBlock text={stack.template} label="Copy the template" />
-      <h3 className="text-xs font-medium">{ts('Script')}</h3>
-      <CommandBlock text={stack.cli} label="Copy the script" />
-    </>
-  );
 }

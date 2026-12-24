@@ -888,10 +888,10 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 }
 
 // syncOperations wait for work that can pass the server's write deadline:
-// ExecuteDAGSync, and the reads of a model catalog, which
-// ai.models_timeout_sec may let run up to 300 seconds.
+// ExecuteDAGSync, the reads of a model catalog, which ai.models_timeout_sec may
+// let run up to 300 seconds, and the login of an identity's test.
 // TODO: Remove ExecuteDAGSync with the deprecated API.
-var syncOperations = []string{"ExecuteDAGSync", "ReloadConnectionModels", "TestConnection"}
+var syncOperations = []string{"ExecuteDAGSync", "ReloadConnectionModels", "TestConnection", "TestIdentity"}
 
 // resetSyncWriteDeadline lifts the write deadline of each operation of
 // syncOperations while its handler runs, since over HTTP/2 a passed deadline

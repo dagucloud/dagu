@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -74,7 +75,8 @@ func (s *issuerServer) start(t *testing.T) {
 
 // Spec 116 "Key Rotation": the server publishes a next key at once, activates it
 // only after Dagu Cloud had it for an hour, and replaces every key at once only
-// when told twice.
+// when told twice. Then it says how to send the new key to the providers that
+// trust the old ones.
 func TestRotate(t *testing.T) {
 	t.Parallel()
 	s := newIssuerServer(t)
@@ -94,25 +96,77 @@ func TestRotate(t *testing.T) {
 	first := published()
 	require.Len(t, first, 1)
 
-	s.identity("rotate").ExpectExitCode(0)
+	s.identity("rotate", "add").ExpectExitCode(0)
 	both := published()
 	require.Len(t, both, 2)
 	assert.Equal(t, first[0], both[0])
 	shown := s.identity("show")
 	shown.ExpectExitCode(0)
-	expectStdout(t, shown, s.issuer, both[0], both[1], "current", "next", "one trust domain")
+	expectStdout(t, shown, s.issuer, both[0], both[1], "current", "next", "DAG authors can mint a token with any sub")
 
-	early := s.identity("rotate", "--activate")
+	early := s.identity("rotate", "activate")
 	early.ExpectNonZeroExitCode()
 	early.ExpectStderrContains("Dagu Cloud does not have the next key")
 
-	unconfirmed := s.identity("rotate", "--activate", "--now")
+	unconfirmed := s.identity("rotate", "replace")
 	unconfirmed.ExpectNonZeroExitCode()
-	assert.Contains(t, unconfirmed.Stdout(), "Tokens already signed stop verifying")
+	assert.Contains(t, unconfirmed.Stdout(), "Google Cloud and Vault trust the old keys, also a leaked one, until you send them the new key")
 	assert.Equal(t, both, published())
 
-	s.identity("rotate", "--activate", "--now", "--yes").ExpectExitCode(0)
+	done := s.identity("rotate", "replace", "--yes")
+	done.ExpectExitCode(0)
+	expectStdout(t, done, "dagu identity setup <dag> --format keys", "Dagu Cloud does not have the keys")
 	replaced := published()
 	require.Len(t, replaced, 1)
 	assert.NotContains(t, both, replaced[0])
+}
+
+// Spec 116 "Keys Alone": after a key leaked, the command that the rotation names
+// sends Google Cloud and Vault the new key alone, and nothing of the DAG.
+func TestReplacedKeyLeavesSetup(t *testing.T) {
+	t.Parallel()
+	s := newIssuerServer(t)
+	s.verifier(t) // It creates the first key.
+	const (
+		role  = "arn:aws:iam::111122223333:role/etl"
+		pool  = "projects/1/locations/global/workloadIdentityPools/dagu/providers/osaka"
+		vault = "https://vault.example.com/jwt/etl"
+	)
+	s.writeDAG(t, "daily.yaml", "", `
+identity:
+  - aws: `+role+`
+  - gcp: `+pool+`
+  - vault: {address: https://vault.example.com, role: etl, audience: vault}
+`)
+	s.start(t)
+	keyIn := map[string]*regexp.Regexp{
+		pool:  regexp.MustCompile(`"kid": "([^"]+)"`),
+		vault: regexp.MustCompile(`BEGIN PUBLIC KEY-----([^-]+)-----END`),
+	}
+	keys := func(name string) []string {
+		setup := s.identity("setup", "daily", "--identity", name, "--format", "keys")
+		setup.ExpectExitCode(0)
+		for _, ofDAG := range []string{"DAGU_ROLE", "add-iam-policy-binding", "/role/", subjectIn(t, setup.Stderr())} {
+			assert.NotContains(t, setup.Stdout(), ofDAG, name)
+		}
+		var found []string
+		for _, match := range keyIn[name].FindAllStringSubmatch(setup.Stdout(), -1) {
+			found = append(found, match[1])
+		}
+		return found
+	}
+
+	s.identity("rotate", "add").ExpectExitCode(0)
+	old := map[string][]string{pool: keys(pool), vault: keys(vault)}
+	s.identity("rotate", "replace", "--yes").ExpectExitCode(0)
+	for name, before := range old {
+		require.Len(t, before, 2, name)
+		after := keys(name)
+		require.Len(t, after, 1, name)
+		assert.NotContains(t, before, after[0], name)
+	}
+	noKeys := s.identity("setup", "daily", "--identity", role, "--format", "keys")
+	noKeys.ExpectNonZeroExitCode()
+	noKeys.ExpectStderrContains("aws holds no keys")
+	assert.Empty(t, noKeys.Stdout())
 }

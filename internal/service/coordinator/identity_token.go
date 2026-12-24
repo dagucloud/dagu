@@ -31,21 +31,31 @@ const identityTokenDenied = "identity token denied"
 var errNoIdentitySigner = status.Error(codes.Unavailable, "identity signer is not configured")
 
 // IdentityTokenClient asks a coordinator for the identity tokens of a run on a
-// worker.
+// worker. Each method sends req to owner, or to any coordinator when owner is
+// empty. An error from the coordinator keeps its gRPC status.
 type IdentityTokenClient interface {
-	// MintIdentityToken sends req to owner, or to any coordinator when owner
-	// is empty. An error from the coordinator keeps its gRPC status.
+	// AdmitIdentities fails when the run cannot get a token of an identity that
+	// its DAG uses. It comes before the run's first secret and step.
+	AdmitIdentities(ctx context.Context, owner serviceregistry.HostInfo, req *coordinatorv1.AdmitIdentitiesRequest) error
+	// MintIdentityToken returns a new token and the settings of its identity.
 	MintIdentityToken(ctx context.Context, owner serviceregistry.HostInfo, req *coordinatorv1.MintIdentityTokenRequest) (*coordinatorv1.MintIdentityTokenResponse, error)
 }
 
 var _ IdentityTokenClient = (*clientImpl)(nil)
+
+func (cli *clientImpl) AdmitIdentities(ctx context.Context, owner serviceregistry.HostInfo, req *coordinatorv1.AdmitIdentitiesRequest) error {
+	return cli.callOwnerOrAny(ctx, owner, "identity admission", func(ctx context.Context, _ serviceregistry.HostInfo, client *client) error {
+		_, err := client.client.AdmitIdentities(ctx, req)
+		return err
+	})
+}
 
 func (cli *clientImpl) MintIdentityToken(ctx context.Context, owner serviceregistry.HostInfo, req *coordinatorv1.MintIdentityTokenRequest) (*coordinatorv1.MintIdentityTokenResponse, error) {
 	var resp *coordinatorv1.MintIdentityTokenResponse
 	err := cli.callOwnerOrAny(ctx, owner, "identity token", func(ctx context.Context, member serviceregistry.HostInfo, client *client) error {
 		var err error
 		resp, err = client.client.MintIdentityToken(ctx, req)
-		if err == nil && !req.GetCheckOnly() && resp.GetToken() == "" {
+		if err == nil && resp.GetToken() == "" {
 			return fmt.Errorf("coordinator %s returned an empty identity token response", member.ID)
 		}
 		return err
@@ -56,20 +66,36 @@ func (cli *clientImpl) MintIdentityToken(ctx context.Context, owner serviceregis
 	return resp, nil
 }
 
+// identityRunRequest is what both requests of a worker say about the run that
+// they are for.
+type identityRunRequest interface {
+	GetWorkerId() string
+	GetAttemptKey() string
+	GetAttemptId() string
+	GetClaimToken() string
+	GetDagName() string
+	GetDagRunId() string
+	GetCalls() []*coordinatorv1.DAGCall
+}
+
 // identityRun is a run on a worker as the coordinator's records hold it.
 type identityRun struct {
 	identity.Run
+	// signer signs the tokens of the run's namespace.
+	signer *identity.Signer
+	// lease is that of the attempt whose process has the run.
+	lease *dispatch.DAGRunLease
 	// status is the latest status of the run, which is not final. It is nil
-	// for a check of a child run.
+	// for a child run in the process of the attempt until readChildStatus.
 	status *ir.DAGRunStatus
 }
 
 // identitySigner returns the signer of the identity tokens of the runs that ctx
-// addresses.
-func (h *Handler) identitySigner(ctx context.Context) (*identity.Signer, error) {
+// addresses, or nil without one.
+func (h *Handler) identitySigner(ctx context.Context) *identity.Signer {
 	configured := h.stores(ctx).IdentitySigner
 	if configured == nil {
-		return nil, errNoIdentitySigner
+		return nil
 	}
 	signer := *configured
 	signer.ReadDAG = func(ctx context.Context, run ir.DAGRunRef) (*ir.DAG, error) {
@@ -94,7 +120,20 @@ func (h *Handler) identitySigner(ctx context.Context) (*identity.Signer, error) 
 		dag.SourceFile, dag.IdentityFile = "", ""
 		return dag, nil
 	}
-	return &signer, nil
+	return &signer
+}
+
+// AdmitIdentities checks each identity that the DAG of a run on the calling
+// worker uses. A run that it admits has the server's keys sent to Dagu Cloud.
+func (h *Handler) AdmitIdentities(ctx context.Context, req *coordinatorv1.AdmitIdentitiesRequest) (*coordinatorv1.AdmitIdentitiesResponse, error) {
+	ctx, run, err := h.identityRun(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if err := run.signer.Admit(ctx, run.Run); err != nil {
+		return nil, identityRPCError(err)
+	}
+	return &coordinatorv1.AdmitIdentitiesResponse{}, nil
 }
 
 // MintIdentityToken answers a new token of an identity that the DAG of a run
@@ -107,29 +146,16 @@ func (h *Handler) MintIdentityToken(ctx context.Context, req *coordinatorv1.Mint
 	if err != nil {
 		return nil, err
 	}
-	signer, err := h.identitySigner(ctx)
-	if err != nil {
+	if err := h.readChildStatus(ctx, run, req.GetDagName()); err != nil {
 		return nil, err
 	}
 	wanted := identity.TokenRequest{
 		Connection: req.GetConnection(), Provider: req.GetProvider(), Step: req.GetStepName(), StepRetry: int(req.GetStepRetry()),
 	}
-	if req.GetCheckOnly() {
-		target, err := signer.Check(ctx, run.Run, wanted)
-		if err != nil {
-			return nil, identityRPCError(err)
-		}
-		if admission, ok := signer.Source(run.Run).(identity.Admission); ok && isFirstCheck(run.DAG, wanted) {
-			// Admit sends the server's keys to Dagu Cloud. What it refuses is the
-			// answer to the check of that identity.
-			_ = admission.Admit(ctx, run.AttemptID)
-		}
-		return &coordinatorv1.MintIdentityTokenResponse{Target: convert.IdentityTargetToProto(target)}, nil
-	}
 	if err := run.checkStep(wanted); err != nil {
 		return nil, err
 	}
-	token, err := signer.Source(run.Run).Token(ctx, wanted)
+	token, err := run.signer.Source(run.Run).Token(ctx, wanted)
 	if err != nil {
 		return nil, identityRPCError(err)
 	}
@@ -141,18 +167,6 @@ func (h *Handler) MintIdentityToken(ctx context.Context, req *coordinatorv1.Mint
 		Subject:         token.Subject,
 		Target:          convert.IdentityTargetToProto(token.Target),
 	}, nil
-}
-
-// isFirstCheck reports whether wanted is the first identity that a worker checks
-// before a run of dag. The run is admitted with that check alone, so that it
-// waits for Dagu Cloud once.
-func isFirstCheck(dag *ir.DAG, wanted identity.TokenRequest) bool {
-	used := dag.UsedIdentities()
-	if len(used) == 0 || wanted.Step != used[0].Step || wanted.Connection != used[0].Identity.Connection {
-		return false
-	}
-	target := used[0].Identity.Target
-	return target == nil || wanted.Provider == string(target.Provider)
 }
 
 // identityRPCError is the answer to a request that the signer failed.
@@ -171,7 +185,7 @@ func identityRPCError(err error) error {
 // dispatched to the caller and have no final status. The run is the one of
 // that attempt, or the run of a child DAG that the attempt runs in its own
 // process.
-func (h *Handler) identityRun(ctx context.Context, req *coordinatorv1.MintIdentityTokenRequest) (context.Context, *identityRun, error) {
+func (h *Handler) identityRun(ctx context.Context, req identityRunRequest) (context.Context, *identityRun, error) {
 	lease, err := h.dispatchLease(ctx, relayIdentity{
 		workerID: req.GetWorkerId(), attemptKey: req.GetAttemptKey(), attemptID: req.GetAttemptId(), claimToken: req.GetClaimToken(),
 	}, identityTokenDenied)
@@ -181,6 +195,10 @@ func (h *Handler) identityRun(ctx context.Context, req *coordinatorv1.MintIdenti
 	ctx, err = h.inNamespace(ctx, lease.Namespace)
 	if err != nil {
 		return ctx, nil, err
+	}
+	signer := h.identitySigner(ctx)
+	if signer == nil {
+		return ctx, nil, errNoIdentitySigner
 	}
 	attempt, err := h.authorizedAttempt(ctx, lease, identityTokenDenied)
 	if err != nil {
@@ -205,43 +223,47 @@ func (h *Handler) identityRun(ctx context.Context, req *coordinatorv1.MintIdenti
 	}
 	run := &identityRun{
 		Run:    identity.Run{DAG: dag, ID: lease.DAGRun.ID, AttemptID: lease.AttemptID, Root: lease.Root},
-		status: runStatus,
+		signer: signer, lease: lease, status: runStatus,
 	}
 	if id := req.GetDagRunId(); id != "" && id != run.ID {
-		err = h.asChildRun(ctx, run, lease, req)
+		err = h.asChildRun(ctx, run, req)
 	} else if name := req.GetDagName(); name != "" && name != dag.Name {
 		err = status.Errorf(codes.PermissionDenied, "%s: the DAG-run %s runs the DAG %q, not %q", identityTokenDenied, run.ID, dag.Name, name)
 	}
 	return ctx, run, err
 }
 
-// asChildRun makes run the DAG-run that req names, which the attempt of lease
-// runs in its own process. The records must show it: the calls of the request
-// lead to the DAG from the attempt's, and the latest status of the run, which is not final,
-// names the DAG, the worker, and the attempt that claimed it. A check comes
-// before the run reports a status of its own, so it needs none.
-func (h *Handler) asChildRun(ctx context.Context, run *identityRun, lease *dispatch.DAGRunLease, req *coordinatorv1.MintIdentityTokenRequest) error {
-	dagName, runID := req.GetDagName(), req.GetDagRunId()
+// asChildRun makes run the DAG-run that req names, which the attempt runs in
+// its own process: the calls of the request lead to its DAG from the attempt's.
+// The run may have reported no status yet.
+func (h *Handler) asChildRun(ctx context.Context, run *identityRun, req identityRunRequest) error {
 	dag, err := h.followCalls(ctx, run.DAG, convert.ProtoToDAGCalls(req.GetCalls()))
 	if errors.Is(err, errRecordUnread) {
 		return status.Error(codes.Unavailable, err.Error())
 	}
 	if err != nil {
-		return status.Errorf(codes.PermissionDenied, "%s: the DAG-run %s of the DAG %q: %v", identityTokenDenied, runID, dagName, err)
+		return status.Errorf(codes.PermissionDenied, "%s: the DAG-run %s of the DAG %q: %v", identityTokenDenied, req.GetDagRunId(), req.GetDagName(), err)
 	}
 	root := run.Root
 	if root.Zero() {
-		root = lease.DAGRun
+		root = run.lease.DAGRun
 	}
-	run.Run = identity.Run{DAG: dag, ID: runID, Root: root}
-	run.status = nil
-	if req.GetCheckOnly() {
+	run.Run, run.status = identity.Run{DAG: dag, ID: req.GetDagRunId(), Root: root}, nil
+	return nil
+}
+
+// readChildStatus reads the attempt and the status of a child run in the
+// process of the attempt, which a token needs. The latest status of the run,
+// which is not final, must name the DAG dagName, the worker, and the attempt
+// that claimed it.
+func (h *Handler) readChildStatus(ctx context.Context, run *identityRun, dagName string) error {
+	if run.status != nil {
 		return nil
 	}
-	child, err := h.stores(ctx).DAGRunRepository.FindSubAttempt(ctx, root, runID)
+	child, err := h.stores(ctx).DAGRunRepository.FindSubAttempt(ctx, run.Root, run.ID)
 	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
 		return status.Errorf(codes.PermissionDenied, "%s: the coordinator holds no status of the DAG-run %s of the DAG %q",
-			identityTokenDenied, runID, dagName)
+			identityTokenDenied, run.ID, dagName)
 	}
 	if err != nil {
 		return status.Error(codes.Unavailable, err.Error())
@@ -250,8 +272,8 @@ func (h *Handler) asChildRun(ctx context.Context, run *identityRun, lease *dispa
 	if err != nil {
 		return err
 	}
-	if childStatus.Name != dagName || !lease.MatchesClaim(childStatus.EffectiveClaimKey(), childStatus.WorkerID) {
-		return status.Errorf(codes.PermissionDenied, "%s: the attempt does not run the DAG-run %s of the DAG %q", identityTokenDenied, runID, dagName)
+	if childStatus.Name != dagName || !run.lease.MatchesClaim(childStatus.EffectiveClaimKey(), childStatus.WorkerID) {
+		return status.Errorf(codes.PermissionDenied, "%s: the attempt does not run the DAG-run %s of the DAG %q", identityTokenDenied, run.ID, dagName)
 	}
 	run.AttemptID, run.status = childStatus.AttemptID, childStatus
 	return nil
@@ -272,26 +294,6 @@ func (r *identityRun) checkStep(wanted identity.TokenRequest) error {
 	}
 	if retry != wanted.StepRetry {
 		return status.Errorf(codes.PermissionDenied, "%s: the step %q is at retry %d, not %d", identityTokenDenied, wanted.Step, retry, wanted.StepRetry)
-	}
-	return nil
-}
-
-// checkIdentity reports why no run of dag could get a token of the identity
-// connection called name, which dag declares.
-func (h *Handler) checkIdentity(ctx context.Context, dag *ir.DAG, name string) error {
-	signer, err := h.identitySigner(ctx)
-	if err != nil {
-		return err
-	}
-	wanted := identity.TokenRequest{Connection: name}
-	for _, use := range dag.UsedIdentities() {
-		if use.Identity.Connection == name {
-			wanted.Step = use.Step
-			break
-		}
-	}
-	if _, err := signer.Check(ctx, identity.Run{DAG: dag}, wanted); err != nil {
-		return connectionRPCError(err, codes.InvalidArgument)
 	}
 	return nil
 }

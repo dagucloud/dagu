@@ -33,8 +33,8 @@ A DAG or a step names its target inline, `identity: {aws:
 arn:aws:iam::111122223333:role/dagu-backup}`, or through a reusable
 connection. Dagu writes the token to a file and sets the variables that the
 clouds' own CLIs and SDKs read. `s3.*` and the `aws`, `gcp`, `azure`, and
-`vault` secret providers use the same identity. `dagu identity setup`
-prints the cloud side, ready to apply.
+`vault` secret providers use the same identity. `dagu identity setup <dag>`
+prints the cloud side, ready to apply, and `dagu identity test <dag>` checks it.
 
 ```text
  server or coordinator (data dir)          step process            cloud
@@ -99,8 +99,8 @@ prints the cloud side, ready to apply.
 
 Promised:
 
-- Dagu sends the private signing key nowhere: not to a worker, not to Dagu
-  Cloud, and not to a step. This keeps no DAG author from it (see below).
+- The private signing key never leaves the data directory. Workers, Dagu
+  Cloud, and steps on workers never receive it.
 - A token is minted only for a step or a secret of a run whose DAG names
   the identity, inline or through a connection of the run's namespace.
 - `sub` is derived from the run's records, never from a value the step or
@@ -113,13 +113,9 @@ Promised:
 
 Not promised:
 
-- **Separation between DAG authors on one server.** A server and its
-  workers are one trust domain, and any DAG author can get the signing key,
-  also when every run goes to workers. Moving runs to workers does not
-  separate authors: a worker's labels are not bound to its certificate, and
-  a step runs as the worker's user and can read the worker's credential, so
-  an author can claim another DAG's run and get its token. Separate teams
-  need separate servers. See [Trust boundary](#trust-boundary).
+- **Protection from the server's admin, or from DAG authors on a server
+  that runs steps locally.** Both can read the key. See
+  [Trust boundary](#trust-boundary).
 - **Protection from a compromised worker that joined with the peer
   token.** It can get any token that its coordinator can mint.
 - **Short life of the cloud's credentials.** The cloud decides how long
@@ -158,10 +154,10 @@ Not promised:
 | `iat`, `nbf` | Now, and 60 seconds before it, for verifiers whose clock runs behind |
 | `exp` | 15 minutes after `iat` |
 | `jti` | A new UUID v7 per token |
-| `server_id`, `namespace`, `dag` | Always set, whatever the scope |
-| `dag_source` | `dag`, `library`, `inline`, or `test` |
+| `server_id`, `namespace` | Always set, whatever the scope |
+| `dag` | The DAG as `<source>:<path>`, such as `dag:etl/daily`. Always set, whatever the scope |
 | `run_id`, `attempt_id` | The run and its attempt |
-| `root_dag`, `root_run_id` | The root run, which differs for a child run |
+| `root_dag`, `root_run_id` | The root run, which differs for a child run. `root_dag` has the form of `dag` |
 | `step`, `step_retry` | The step's name and retry count; empty for a secret |
 | `identity` | The connection's name, or the provider of an inline identity |
 
@@ -182,9 +178,8 @@ the identity. The three forms are prefixes of one another:
   (`etl/daily`), while a `.yml` file keeps its extension, since both files
   can run; `library` and the file's path in the library; `inline`
   and the DAG's name, for an inline spec (`executeDAGRunFromSpec`), a
-  draft, or a file outside both directories; `test` and the identity's
-  name, for `dagu identity test`. A DAG defined inside another file takes
-  that file's path.
+  draft, or a file outside both directories. A DAG defined inside another
+  file takes that file's path.
 - **Labeled segments** read in a trust policy, as GitHub's
   `repo:<owner>/<repo>:ref:<ref>` does. **No segment holds `:`**: server
   IDs are UUIDs, namespace names hold `[A-Za-z0-9_-]`, and a DAG path with
@@ -197,16 +192,12 @@ the identity. The three forms are prefixes of one another:
   under its `sub`. A policy on `dag:deploy-prod` never matches an inline
   run named `deploy-prod` or a library DAG.
 
-**Choosing a scope.** The scope sets how much of the server a token's
-`sub` names, so it decides how many DAGs one trust serves and which role a
-DAG's own tokens can name. It is not an isolation boundary between authors:
-a server and its workers are one trust domain (see
-[Trust boundary](#trust-boundary)), so a narrow scope bounds mistakes and
-keeps attribution, not another author who can edit DAGs or run a step on a
-worker. `namespace` and `server` let one trust serve many DAGs, at the
-cost of letting each of them name the role. The `dag` and `namespace`
-claims stay in the token, so Google's attribute mapping and the AWS session
-name still name the DAG.
+**Choosing a scope.** A namespace role covers every DAG of the namespace
+(Spec 102), so `dag` protects against another DAG's code, not against a
+person who can edit DAGs there. `namespace` and `server` let one trust
+serve many DAGs, at the cost of letting each of them assume the role. The
+`dag` and `namespace` claims stay in the token, so Google's attribute
+mapping and the AWS session name still name the DAG.
 
 **Azure defaults to `namespace`.** Microsoft Entra ID matches `sub`
 exactly, with no wildcard, and one app or managed identity holds at most
@@ -262,10 +253,11 @@ The issuer is in every trust policy. It is always at Dagu Cloud:
 
 ### Key rotation
 
-1. `dagu identity rotate` adds a `next` key. It is published at once: Dagu
+1. `dagu identity rotate add` adds a `next` key. It is published at once: Dagu
    Cloud receives it, and `dagu identity setup` includes it.
-2. The admin applies the new setup to each verifier that holds uploaded keys.
-3. `dagu identity rotate --activate` makes the `next` key `current`. The
+2. The admin sends the keys to each verifier that holds uploaded ones, with the
+   script that `dagu identity setup <dag> --format keys` prints for one DAG there.
+3. `dagu identity rotate activate` makes the `next` key `current`. The
    old key becomes `retired`. This is refused until Dagu Cloud has had the
    `next` key for one hour, since verifiers cache the keys: AWS and Azure would
    refuse every token signed before. Until then, the old key goes on signing.
@@ -281,14 +273,18 @@ so the Dagu Cloud upload follows at once. Rotation is never automatic: a
 verifier with uploaded keys learns of a key only when the admin uploads
 it.
 
-For a leaked key, `dagu identity rotate --activate --now` adds and
+For a leaked key, `dagu identity rotate replace` adds and
 activates a key and withdraws every other one, without the 20 minutes of a
 retired key: a setup applied in that time would keep the leaked key trusted.
 A withdrawn key signs no token. It only proves the upload that replaces it, and
 is deleted after that.
-Tokens that the old keys signed stop verifying. The admin then applies the new
-setup to each verifier that holds uploaded keys;
-Dagu Cloud drops the old keys on the upload that the rotation sends.
+This alone does not make a provider refuse the tokens of the leaked key. Google
+Cloud and Vault trust it until the admin sends them the new one, so `rotate
+replace` prints the command for that, as in step 2. Its script is only the part
+per server: the whole setup could stop at a role before it sent the key, or grant
+something. Dagu Cloud drops the old keys on the upload that the rotation sends,
+but AWS, Azure, and the services of `oidc` identities trust them until their copy
+expires, for which AWS and Azure document no time.
 
 ### Naming an identity
 
@@ -350,7 +346,11 @@ to it, and its value is masked.
 
 **Where it works.** Command and script steps, containers Dagu starts on
 its Docker host, `harness.run`, `agent.run`, and `s3.*`. A step of a
-`foreach` body neither names nor inherits one (open question 5).
+`foreach` body neither names nor inherits one (open question 5): bodies share
+step names, and a coordinator has no record of a body step that it could check
+a token request against. So that no body acts as another principal unnoticed, a
+DAG with an identity and such a step is refused. The body calls a DAG with an
+identity instead, or the `foreach` step has `identity: false`.
 
 Building a DAG adds each connection that a step, a handler, or a secret
 uses as an identity to `ir.DAG.Connections` with the consumer `identity`.
@@ -438,8 +438,9 @@ write there.
 
 ### Workers
 
-A worker has no data directory and no key. It asks its coordinator with a
-new RPC, `MintIdentityToken`.
+A worker has no data directory and no key. It asks its coordinator with two
+new RPCs: `AdmitIdentities` checks every identity of a run before its first
+secret and step, and `MintIdentityToken` returns one token.
 
 - **Authorization** is that of `ResolveConnectionToken`: the attempt was
   dispatched to this worker, proven by its claim token or worker
@@ -478,41 +479,42 @@ new RPC, `MintIdentityToken`.
 ### Setup generation
 
 ```sh
-dagu identity setup aws --role-arn arn:aws:iam::111122223333:role/dagu-backup \
-  --namespace ops --dag nightly-backup
-dagu identity setup gcp --pool-provider projects/123456789/locations/global/workloadIdentityPools/dagu/providers/osaka \
-  --namespace plant --scope namespace
-dagu identity setup --connection backup-s3 --dag ops/nightly-backup --format cloudformation
+dagu identity setup nightly-backup --namespace ops | sh
+dagu identity test nightly-backup --namespace ops
 ```
 
-`dagu identity setup aws|gcp|azure|vault` takes the target as the settings
-of [Naming an identity](#naming-an-identity), the namespace, and a DAG path
-or a scope, and prints the cloud side with the issuer,
-`sub`, and audience filled in:
+The DAG holds the target, the scope, and the audience, so nobody types them
+again. `--identity` picks one when the DAG has several. `setup` prints a script
+for the provider's own CLI, or Terraform with `--format terraform`, with the
+issuer, `sub`, and audience filled in:
 
-| Provider | Terraform | Native form |
+| Provider | Once per server | Per DAG |
 | --- | --- | --- |
-| `aws` | IAM OIDC provider and a role with the trust policy | `aws iam create-open-id-connect-provider` and `create-role`; a CloudFormation template and a script that creates the stack |
-| `gcp` | Pool, OIDC provider with the current JWKS, and the principal's binding | `gcloud iam workload-identity-pools ... create-oidc --jwk-json-path` |
-| `azure` | Federated identity credential on the app or managed identity | `az ad app federated-credential create` or `az identity federated-credential create` |
-| `vault` | JWT auth backend with the PEM keys, and a role with `bound_subject`, `bound_audiences`, and `user_claim` | `vault write auth/<mount>/config` and `auth/<mount>/role/<role>` |
+| `aws` | IAM OIDC provider | The `sub` in the server's statement of the role's trust policy |
+| `gcp` | Pool, and an OIDC provider with the current JWKS | The principal's binding |
+| `azure` | Nothing | Federated identity credential on the app or managed identity |
+| `vault` | JWT auth mount with the PEM keys | The `sub` in the `bound_claims` of a role |
 
 - The output grants no cloud permission beyond the trust: the author adds
   the role's permissions.
-- After a rotation, the output holds the new keys for Google and Vault, except
-  a Terraform configuration for a provider or a mount that exists.
-- The Connections page and the identity panel of a DAG show the same
-  output with copy buttons, from `POST /identity/setup`.
+- **Safe to run again.** The script looks up what exists. A second DAG adds its
+  `sub` to the role's trust, and replaces neither the trust nor a permission.
+  It stops at an issuer or a role that belongs to something else. So nobody
+  has to say what exists.
+- After a rotation, `--format keys` prints a script for Google and Vault that
+  replaces the keys there and changes nothing else.
+- `POST /identity/setup` is the one implementation. The CLI, the Connections
+  page, and the identity panel of a DAG show what it returns.
 
 ### Explaining denials
 
-- `dagu identity test aws|gcp|azure|vault|oidc` with a target, or `dagu
-  connection test <name>`, mints a token with `dag_source: test`, prints
-  its `iss`, `sub`, and `aud`, and the condition a trust policy needs for
-  them. Except for `oidc`, it then trades the token: STS
-  `GetCallerIdentity` after `AssumeRoleWithWebIdentity`, Google's STS
-  exchange, a client credentials exchange at Entra ID, or a Vault login,
-  and prints the provider's answer.
+- `dagu identity test <dag>` mints the token that a run of the DAG gets, and
+  trades it: STS `GetCallerIdentity` after `AssumeRoleWithWebIdentity`,
+  Google's STS exchange, a client credentials exchange at Entra ID, or a Vault
+  login. It prints the token's `iss`, `sub`, and `aud`, and the provider's
+  answer, and after a refusal the trust that is needed and the setup command.
+  The token itself is never shown. A test needs the right to write and to run
+  the DAG, since it does what a run could do.
 - **A failed step.** Dagu cannot see the error that the AWS SDK raises
   inside the step's process. When a step with an identity fails, Dagu
   appends one line to its log per identity: the target, `iss`, `sub`, and
@@ -556,20 +558,20 @@ GET /oidc/servers/<server-id>/jwks.json
 | Command | Purpose |
 | --- | --- |
 | `dagu identity show` | Issuer, server ID, keys with `kid`, state, and age, the Dagu Cloud upload state, and the trust boundary |
-| `dagu identity rotate [--activate] [--now]` | [Key rotation](#key-rotation) |
-| `dagu identity setup ...` | [Setup generation](#setup-generation) |
-| `dagu identity test ...` | [Explaining denials](#explaining-denials) |
+| `dagu identity rotate <add\|activate\|replace>` | [Key rotation](#key-rotation) |
+| `dagu identity setup <dag>` | [Setup generation](#setup-generation) |
+| `dagu identity test <dag>` | [Explaining denials](#explaining-denials) |
 | `dagu connection add aws\|gcp\|azure\|vault\|oidc <name>` | Adds an identity connection, with `--namespace` |
 
-The REST API gains `GET /identity`, `POST /identity/rotate`, and `POST
-/identity/setup`, and the connections API accepts the new providers. Only
-admins rotate.
+The REST API gains `GET /identity`, `POST /identity/rotate`, `POST
+/identity/setup`, and `POST /identity/test`, and the connections API accepts the
+new providers. Only admins rotate.
 
-**The trust boundary is shown where trusts are made.** The Connections
-page, the output of `dagu identity setup`, and `dagu identity show` state
-that the server and its workers are one trust domain: whoever can write a
-DAG on the server can get a token for any of its DAGs, also when every run
-goes to workers, and that separating teams takes separate servers.
+**The trust boundary is shown where trusts are made.** While any step runs
+on the server's host, the Connections page, the output of `dagu identity
+setup`, and `dagu identity show` state that DAG authors can mint any
+`sub`, and that per-DAG and per-namespace conditions bind them only when
+every run goes to workers.
 
 ## Examples
 
@@ -590,9 +592,9 @@ steps:
     with: {bucket: example-backups, key: "app/${DAG_RUN_ID}.dump", source: /backup/app.dump}
 ```
 
-`dagu identity setup aws --role-arn <arn> --namespace ops --dag
-nightly-backup` prints the IAM OIDC provider and this trust policy, in
-Terraform, CLI, and CloudFormation forms:
+`dagu identity setup nightly-backup --namespace ops` prints a script that
+creates the IAM OIDC provider and a role with this trust policy, or adds the
+statement to that of a role that exists:
 
 ```json
 {
@@ -628,9 +630,8 @@ steps:
     run: bq load --source_format=CSV plant.readings ./out/readings.csv
 ```
 
-On each server, `dagu identity setup gcp --pool-provider <name> --namespace
-plant --dag ship-readings` prints the provider with the
-server's JWKS inline and the binding of its principal,
+On each server, `dagu identity setup ship-readings --namespace plant` prints the
+provider with the server's JWKS inline and the binding of its principal,
 `principal://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/dagu/subject/server:<server-id>:namespace:plant:dag:ship-readings`,
 to `roles/bigquery.dataEditor`. A principal per server keeps one plant
 from writing as another.
@@ -657,12 +658,9 @@ steps:
 - The agent names only the read-only role. A token that leaks from it
   expires within 15 minutes; the credentials traded for it last the
   role's session duration, so the role's permissions bound a leak.
-- Whoever has `developer` in `release` can change this file and so use its
-  identity. A namespace does not contain this, and neither does moving runs
-  to workers: the server and its workers are one trust domain (see
-  [Trust boundary](#trust-boundary)). Release DAGs that must be isolated
-  from other authors belong on a separate Dagu server, on a host and OS
-  user of their own.
+- Whoever has `developer` in `release` can change this file, so keep
+  release DAGs in a namespace of their own. On a server that runs steps
+  locally, any DAG author can read the signing key.
 
 ## Amendments
 
@@ -746,14 +744,10 @@ connections.
   server can mint a token for any audience.
 - **The admin can mint anything.** An admin can change any DAG, and anyone
   with the data directory and the encryption key can sign any `sub`.
-- **So can local steps, and so can anyone who runs a step on a worker.**
-  Steps that run locally run as Dagu's OS user and can read the key, as RFC
-  025 states for tokens. Moving every run to workers does not bind DAG
-  authors: a worker's labels are not bound to its certificate, and a step
-  runs as the worker's user and can read the worker's credential, so it can
-  claim another DAG's run and get its token. A server and its workers are
-  therefore one trust domain, and separate teams need separate servers. The
-  UI and the setup output say so (see [CLI, API, and UI](#cli-api-and-ui)).
+- **So can local steps.** Steps that run locally run as Dagu's OS user and
+  can read the key, as RFC 025 states for tokens. Only when every run goes
+  to workers do `sub` conditions bind DAG authors. The UI and the setup
+  output say so (see [CLI, API, and UI](#cli-api-and-ui)).
 - **With the peer token, every worker is trusted with every identity that
   its coordinator can mint.** All workers and the server share that
   credential, so a compromised worker can start any DAG, be given the run,
@@ -822,7 +816,7 @@ connections.
    gone.
 8. No token appears in run status, outputs, events, audit entries, or API
    responses, and a step that prints its token logs a masked value.
-9. Rotation with `--activate` keeps every verifier working when the new key
+9. `dagu identity rotate activate` keeps every verifier working when the new key
    was uploaded first. A retired key leaves the JWKS after 20 minutes.
 10. An undecryptable key set fails the step and leaves the files as they
     were.
@@ -830,9 +824,10 @@ connections.
     does not have.
 12. An `azure` step reads a blob with Azure's client library, with no client
     secret on the host.
-13. Applying `dagu identity setup`'s Terraform, CLI, or CloudFormation
-    output for each provider makes criteria 1, 2, 3, and 12 pass without
-    hand edits.
+13. Applying `dagu identity setup`'s script or Terraform for each provider
+    makes criteria 1, 2, 3, and 12 pass without hand edits. Applying the
+    script twice changes nothing, and a second DAG leaves the first one's
+    trust in place.
 14. A DAG-level `aws` identity serves a `run` step, `s3.upload`, and an
     `aws` secret, and not an `agent.run` step that names none.
 15. A server that is not connected to Dagu Cloud refuses a run with an
@@ -869,10 +864,6 @@ connections.
   every provider, and AWS and Azure did not depend on Dagu Cloud. They
   also brought a choice, a pin, and ways for a trust to break that every
   user would have to learn. Either can be added later.
-- **A link that opens the AWS console with the stack filled in.**
-  CloudFormation takes a template from a link only when the template is in
-  S3, so the Dagu project would have to publish each version of it in a
-  public bucket. The script creates the same stack, and checks the account.
 - **The DAG name in `sub`, and automatic rotation.** See [Tokens](#tokens)
   and [Key rotation](#key-rotation).
 
@@ -882,7 +873,7 @@ connections.
    local steps cannot read the private key. That would make `sub`
    conditions hold in local mode.
 2. **Activation delay.** How long Dagu Cloud should publish a `next` key
-   before `--activate` is allowed, given verifiers' JWKS caches. One hour is
+   before `rotate activate` is allowed, given verifiers' JWKS caches. One hour is
    the proposal.
 3. **AWS session tags.** Adding `https://aws.amazon.com/tags` with the
    namespace, DAG, and run, so IAM policies and CloudTrail see them as

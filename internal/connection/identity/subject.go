@@ -76,16 +76,14 @@ const (
 	// DAGSourceInline is an inline spec, a draft, or a file outside both
 	// directories.
 	DAGSourceInline DAGSource = "inline"
-	// DAGSourceTest is no DAG but a test of an identity.
-	DAGSourceTest DAGSource = "test"
 )
 
 // DAGRef names a DAG by where its code comes from. The zero value names none.
 type DAGRef struct {
 	Source DAGSource
 	// Path is the file's path in its directory, as DAGFile.Ref writes it,
-	// for DAGSourceFile and DAGSourceLibrary, the DAG's name for
-	// DAGSourceInline, and the identity's name for DAGSourceTest.
+	// for DAGSourceFile and DAGSourceLibrary, and the DAG's name for
+	// DAGSourceInline.
 	Path string
 }
 
@@ -100,7 +98,7 @@ func (r DAGRef) String() string {
 
 func (r DAGRef) validate() error {
 	switch r.Source {
-	case DAGSourceFile, DAGSourceLibrary, DAGSourceInline, DAGSourceTest:
+	case DAGSourceFile, DAGSourceLibrary, DAGSourceInline:
 	default:
 		return fmt.Errorf("unknown DAG source %q of an identity token", r.Source)
 	}

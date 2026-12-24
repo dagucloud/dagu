@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -65,8 +64,6 @@ const (
 	// NoConnectionWorker means that no matching worker runs the connection
 	// consumers.
 	NoConnectionWorker
-	// NoIdentityWorker means that no matching worker supports the key identity.
-	NoIdentityWorker
 	// NoAgentRunWorker means that no matching worker runs agent.run.
 	NoAgentRunWorker
 	// NoChatWorker means that no matching worker runs chat steps.
@@ -100,18 +97,14 @@ func (n WorkerNeed) Ends(wait *ir.DAGRunCondition, records []dispatch.WorkerHear
 // find returns the first worker of records that up reports to be up and that
 // can take the DAG-run, or why there is none.
 func (n WorkerNeed) find(records []dispatch.WorkerHeartbeatRecord, up func(dispatch.WorkerHeartbeatRecord) bool) (dispatch.WorkerHeartbeatRecord, WorkerShortfall) {
-	// The consumers other than chat steps, those other than agent.run, and those
-	// other than identity tell a worker that lacks only one of them from one
-	// that lacks more.
+	// The consumers other than chat steps, and those other than agent.run,
+	// tell a worker that lacks only one of them from one that lacks more.
 	withoutChat := slices.DeleteFunc(slices.Clone(n.Consumers), func(consumer string) bool {
 		return consumer == spec.ConnectionConsumerChat
 	})
 	others := slices.DeleteFunc(slices.Clone(n.Consumers), spec.IsAgentRunConsumer)
-	withoutIdentity := slices.DeleteFunc(slices.Clone(n.Consumers), func(consumer string) bool {
-		return consumer == connection.ConsumerIdentity
-	})
 	healthyWorkers := 0
-	tooOld, withoutChatSteps, withoutAgentRun, withoutIdentities, withoutNamespaces := false, false, false, false, false
+	tooOld, withoutChatSteps, withoutAgentRun, withoutNamespaces := false, false, false, false
 	for _, record := range records {
 		if !up(record) {
 			continue
@@ -129,8 +122,6 @@ func (n WorkerNeed) find(records []dispatch.WorkerHeartbeatRecord, up func(dispa
 				withoutChatSteps = true
 			case dispatch.RunsConnectionConsumers(record.ConnectionConsumers, others):
 				withoutAgentRun = true
-			case dispatch.RunsConnectionConsumers(record.ConnectionConsumers, withoutIdentity):
-				withoutIdentities = true
 			default:
 				tooOld = true
 			}
@@ -150,8 +141,6 @@ func (n WorkerNeed) find(records []dispatch.WorkerHeartbeatRecord, up func(dispa
 		shortfall = NoChatWorker
 	case withoutAgentRun:
 		shortfall = NoAgentRunWorker
-	case withoutIdentities:
-		shortfall = NoIdentityWorker
 	case tooOld:
 		shortfall = NoConnectionWorker
 	case healthyWorkers == 0 && len(n.Selector) == 0 && n.WorkerID == "":
@@ -174,8 +163,6 @@ func RefusedShortfall(err error) WorkerShortfall {
 		return NoNamespaceWorker
 	case strings.Contains(message, "the dag declares connections, which no matching worker supports"):
 		return NoConnectionWorker
-	case strings.Contains(message, "the dag uses an identity, which no matching worker supports"):
-		return NoIdentityWorker
 	case strings.Contains(message, "no worker runs agent.run"):
 		return NoAgentRunWorker
 	case strings.Contains(message, "no worker runs chat steps"):
@@ -201,8 +188,6 @@ func (s WorkerShortfall) Conditions(selector map[string]string, checkedAt time.T
 		conditions = ir.NoMatchingWorkerConditions(checkedAt)
 	case NoConnectionWorker:
 		conditions = ir.NoConnectionWorkerConditions(checkedAt)
-	case NoIdentityWorker:
-		conditions = ir.NoIdentityWorkerConditions(checkedAt)
 	case NoAgentRunWorker:
 		conditions = ir.NoAgentRunWorkerConditions(checkedAt)
 	case NoChatWorker:

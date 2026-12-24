@@ -12,6 +12,7 @@ import (
 	"text/template"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
 // commentWidth is the column at which comment wraps.
@@ -21,8 +22,8 @@ const commentWidth = 78
 var templateFiles embed.FS
 
 // keepTerraformFile is a note of every Terraform document.
-const keepTerraformFile = "Add the setup of another sub as a file of its own. " +
-	"Removing a block from this file destroys what it made."
+const keepTerraformFile = "Terraform needs the part that is per server in one place only. " +
+	"Leave it out of the setup of another DAG. Removing a block from a file destroys what it made."
 
 // templates returns the documents' templates. A template writes each value
 // through hcl or sh, since text/template itself escapes nothing, and each
@@ -40,17 +41,20 @@ var templates = sync.OnceValue(func() *template.Template {
 	}).ParseFS(templateFiles, "templates/*.tmpl"))
 })
 
-// renderSetup renders the templates of the provider in both forms.
-func renderSetup(provider string, data any) (*Setup, error) {
-	terraform, err := render(provider+".tf.tmpl", data)
-	if err != nil {
-		return nil, err
+// renderSetup renders the templates of the provider.
+func renderSetup(provider ir.IdentityProvider, data any) (*Setup, error) {
+	var setup Setup
+	documents := map[string]*string{".tf.tmpl": &setup.Terraform, ".sh.tmpl": &setup.CLI}
+	if HoldsKeys(provider) {
+		documents["-keys.sh.tmpl"] = &setup.Keys
 	}
-	cli, err := render(provider+".sh.tmpl", data)
-	if err != nil {
-		return nil, err
+	for name, document := range documents {
+		var err error
+		if *document, err = render(string(provider)+name, data); err != nil {
+			return nil, err
+		}
 	}
-	return &Setup{Terraform: terraform, CLI: cli}, nil
+	return &setup, nil
 }
 
 func render(name string, data any) (string, error) {
@@ -61,8 +65,8 @@ func render(name string, data any) (string, error) {
 	return out.String(), nil
 }
 
-// notes returns the head comment of a document: each text as a paragraph,
-// followed by TrustBoundary, which every document carries.
+// notes returns the head comment of a document: each text as a paragraph, and
+// TrustBoundary.
 func notes(texts ...string) string {
 	texts = append(texts, TrustBoundary)
 	paragraphs := make([]string, len(texts))

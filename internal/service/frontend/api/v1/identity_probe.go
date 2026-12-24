@@ -1,0 +1,82 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
+)
+
+// TestIdentity trades a token with the provider of an identity, as a run of its
+// DAG does, and returns what the provider answered.
+func (a *API) TestIdentity(ctx context.Context, request api.TestIdentityRequestObject) (api.TestIdentityResponseObject, error) {
+	// The provider gets a token that is as good as a run's, so only who may both
+	// write and run the DAG may have it sent. Every role that writes also runs.
+	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
+		return nil, err
+	}
+	id, err := a.namedIdentity(ctx, request.Params.Workspace, request.Body)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.requireDAGWriteForWorkspace(ctx, id.namespace); err != nil {
+		return nil, err
+	}
+	if err := a.requireLibraryWrite(ctx, valueOf(request.Body.Dag), id.definition); err != nil {
+		return nil, err
+	}
+	// Without a server ID, the test itself says why no token can be signed.
+	if _, err := a.identitySubject(id); err != nil && !errors.Is(err, identity.ErrNoIssuer) {
+		return nil, badConnectionRequest(err.Error())
+	}
+	if a.identityUploader != nil {
+		// The test can mint the server's first token.
+		a.identityUploader.UploadForRun(ctx)
+	}
+	result, err := a.identityProber.Test(ctx, probe.Request{Target: id.target, Name: id.name, Namespace: id.namespace, DAG: id.dag})
+	if a.identityUploader != nil {
+		// The test may have created the first key. Dagu Cloud is sent the keys
+		// until it has them.
+		a.identityUploader.KeysChanged()
+	}
+	if err != nil {
+		return nil, &Error{Code: api.ErrorCodeConflict, Message: a.cannotSign(ctx, err).Error(), HTTPStatus: http.StatusConflict}
+	}
+	a.auditIdentityTest(ctx, id, result)
+	return api.TestIdentity200JSONResponse{
+		Ok:        result.Failure == "",
+		Error:     ptrOf(result.Failure),
+		Issuer:    result.Issuer,
+		Subject:   result.Subject,
+		Audience:  result.Audience,
+		Principal: ptrOf(result.Principal),
+		Trust:     result.Trust,
+		Notes:     nonNil(result.Notes),
+	}, nil
+}
+
+// auditIdentityTest records where a test of id sent a token, which sub and aud
+// the token had, and the outcome. The entry holds no token, and is written also
+// when the client left.
+func (a *API) auditIdentityTest(ctx context.Context, id namedIdentity, result *probe.Result) {
+	details := map[string]any{
+		"identity": id.name,
+		"provider": string(id.target.Provider),
+		"host":     result.Host,
+		"subject":  result.Subject,
+		"audience": result.Audience,
+		"ok":       result.Failure == "",
+	}
+	if result.Failure != "" {
+		details["reason"] = result.Failure
+	}
+	a.logAudit(context.WithoutCancel(ctx), audit.CategorySystem, "identity_test", details)
+}

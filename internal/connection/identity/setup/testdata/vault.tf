@@ -8,17 +8,19 @@
 # or later. Otherwise this setup can land below a namespace, where the DAG
 # does not log in.
 #
-# Add the setup of another sub as a file of its own. Removing a block from
-# this file destroys what it made.
+# Terraform needs the part that is per server in one place only. Leave it out
+# of the setup of another DAG. Removing a block from a file destroys what it
+# made.
 #
-# The Dagu server and its workers are one trust domain: whoever can write DAGs
-# on this server can get a token for any of its DAGs, also when every run goes
-# to workers. To separate teams, use separate Dagu servers.
-#
-# This document holds the keys that the server publishes now. After a key
-# rotation, use a new one.
+# While steps run on the host of the Dagu server, DAG authors can mint a token
+# with any sub. A condition on one DAG or one namespace binds them only when
+# every run goes to workers.
 
-resource "vault_jwt_auth_backend" "dagu_nightly_backup_c4941be9" {
+# Once per server: the auth mount accepts the tokens of this Dagu server. It
+# holds the keys that the server publishes now. After a key rotation, replace
+# this part with that of a new document.
+
+resource "vault_jwt_auth_backend" "dagu_server_c82337af" {
   namespace          = "admin/plant"
   path               = "dagu/osaka"
   type               = "jwt"
@@ -30,15 +32,27 @@ resource "vault_jwt_auth_backend" "dagu_nightly_backup_c4941be9" {
   ]
 }
 
+# Per DAG: the role trusts its sub. To let another DAG use this role, add the
+# sub of that DAG to the list.
+#
+# Check first that the mount has no role of this name. Terraform takes over a
+# role that exists: the role keeps its policies, and trusts this sub instead of
+# its own.
+
 resource "vault_jwt_auth_backend_role" "dagu_nightly_backup_c4941be9" {
   namespace       = "admin/plant"
-  backend         = vault_jwt_auth_backend.dagu_nightly_backup_c4941be9.path
+  backend         = "dagu/osaka"
   role_name       = "nightly-backup"
   role_type       = "jwt"
+  user_claim      = "sub"
   bound_audiences = ["vault"]
-  bound_subject   = "server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:namespace:ops:dag:etl/nightly-backup"
   bound_claims = {
     iss = "https://dagu.osaka.example.com:8443/oidc"
+    sub = join(",", [
+      "server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:namespace:ops:dag:etl/nightly-backup",
+    ])
   }
-  user_claim = "sub"
+
+  # Remove this line when another configuration holds the part per server.
+  depends_on = [vault_jwt_auth_backend.dagu_server_c82337af]
 }

@@ -81,21 +81,9 @@ func (s *Signer) Source(run Run) Source {
 	return &signerSource{signer: s, run: run}
 }
 
-// Check returns the settings of the identity that req names, with every default
-// filled in, and fails as a token for req would: with ErrNotNamed, or with an
-// error that names the connection, the setting, or the limit. It mints no token
-// and needs no attempt.
-func (s *Signer) Check(ctx context.Context, run Run, req TokenRequest) (ir.IdentityTarget, error) {
-	identity, err := requested(run.DAG, req)
-	if err != nil {
-		return ir.IdentityTarget{}, err
-	}
-	source := &signerSource{signer: s, run: run}
-	minter, records, err := source.prepare(ctx)
-	if err != nil {
-		return ir.IdentityTarget{}, err
-	}
-	return source.check(ctx, minter, records, identity)
+// Admit checks the identities of run, as the Admission of its Source does.
+func (s *Signer) Admit(ctx context.Context, run Run) error {
+	return (&signerSource{signer: s, run: run}).Admit(ctx, run.AttemptID)
 }
 
 // signerSource mints the tokens of one run with its signer.
@@ -167,57 +155,34 @@ func (s *signerSource) Admit(ctx context.Context, attemptID string) error {
 	if len(used) == 0 {
 		return nil
 	}
-	minter, records, err := s.prepare(ctx)
+	records, err := s.readRecords(ctx)
 	if err != nil {
+		return err
+	}
+	minter := s.signer.Minter()
+	if err := minter.checkReady(ctx); err != nil {
 		return err
 	}
 	providers := make(map[string]ir.IdentityProvider)
 	var errs []error
-	for _, use := range used {
-		target, err := s.check(ctx, minter, records, use.Identity)
-		if err != nil {
-			errs = append(errs, err)
+	for _, identity := range used {
+		target, err := s.signer.target(ctx, records.namespace, identity)
+		if err == nil {
+			err = minter.checkSubject(target, records)
 		}
-		providers[use.Identity.Connection] = target.Provider
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", describe(identity), err))
+		}
+		providers[identity.Connection] = target.Provider
 	}
 	if err := errors.Join(errs...); err != nil {
 		return err
 	}
-	err = CheckProviders(s.run.DAG, func(name string) (ir.IdentityProvider, error) {
-		return providers[name], nil
-	})
+	err = checkProviders(s.run.DAG, providers)
 	if err == nil && s.signer.UploadKeys != nil {
 		s.signer.UploadKeys(ctx)
 	}
 	return err
-}
-
-// prepare returns the minter and the records of the run, and fails when the
-// minter could sign no token.
-func (s *signerSource) prepare(ctx context.Context) (*Minter, runRecords, error) {
-	records, err := s.readRecords(ctx)
-	if err != nil {
-		return nil, runRecords{}, err
-	}
-	minter := s.signer.Minter()
-	if err := minter.checkReady(ctx); err != nil {
-		return nil, runRecords{}, err
-	}
-	return minter, records, nil
-}
-
-// check returns the settings of identity, and fails when minter gives the run
-// no token of it, or one that its provider refuses for the length of its
-// subject.
-func (s *signerSource) check(ctx context.Context, minter *Minter, records runRecords, identity ir.Identity) (ir.IdentityTarget, error) {
-	target, err := s.signer.target(ctx, records.namespace, identity)
-	if err == nil {
-		err = minter.checkSubject(target, records)
-	}
-	if err != nil {
-		return ir.IdentityTarget{}, fmt.Errorf("%s: %w", describe(identity), err)
-	}
-	return target, nil
 }
 
 func (s *signerSource) attemptID() string {
@@ -344,33 +309,28 @@ func (m *Minter) checkSubject(target ir.IdentityTarget, records runRecords) erro
 	return CheckGoogleSubject(subject)
 }
 
-// CheckProviders fails when dag, or a step or a handler of it, names two
+// checkProviders fails when dag, or a step or a handler of it, names two
 // identities of one provider that are in use: only one of them could be in the
-// provider's variables. providerOf returns the provider of an identity
-// connection in use.
-func CheckProviders(dag *ir.DAG, providerOf func(connection string) (ir.IdentityProvider, error)) error {
+// provider's variables. providers has the provider of each identity connection
+// in use.
+func checkProviders(dag *ir.DAG, providers map[string]ir.IdentityProvider) error {
 	used := dag.UsedIdentities()
 	own := slices.DeleteFunc(slices.Clone(dag.Identities), func(identity ir.Identity) bool {
-		return !slices.ContainsFunc(used, func(use ir.UsedIdentity) bool { return use.Identity == identity })
+		return !slices.Contains(used, identity)
 	})
-	errs := []error{checkProviders("the DAG", own, providerOf)}
+	errs := []error{checkOnePerProvider("the DAG", own, providers)}
 	for _, step := range dag.IdentitySteps() {
-		errs = append(errs, checkProviders(fmt.Sprintf("step %q", step.Name), step.Identities, providerOf))
+		errs = append(errs, checkOnePerProvider(fmt.Sprintf("step %q", step.Name), step.Identities, providers))
 	}
 	return errors.Join(errs...)
 }
 
-func checkProviders(owner string, identities []ir.Identity, providerOf func(string) (ir.IdentityProvider, error)) error {
+func checkOnePerProvider(owner string, identities []ir.Identity, providers map[string]ir.IdentityProvider) error {
 	seen := make(map[ir.IdentityProvider]ir.Identity, len(identities))
 	for _, identity := range identities {
-		var provider ir.IdentityProvider
+		provider := providers[identity.Connection]
 		if identity.Target != nil {
 			provider = identity.Target.Provider
-		} else {
-			var err error
-			if provider, err = providerOf(identity.Connection); err != nil {
-				return fmt.Errorf("%s: %w", describe(identity), err)
-			}
 		}
 		if other, ok := seen[provider]; ok {
 			return fmt.Errorf("%s has two identities of the provider %s, %s and %s: it takes at most one per provider",

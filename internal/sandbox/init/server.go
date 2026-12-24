@@ -105,7 +105,7 @@ func (s *server) run(conn net.Conn, r *wire.Reader, start wire.Start) {
 		_ = w.Write(wire.StartFailed{Reason: err.Error()})
 		return
 	}
-	if err := w.Write(wire.Started{}); err != nil {
+	if err := w.Write(wire.Started{Pid: sess.proc.pid}); err != nil {
 		s.procs.signal(sess.proc, syscall.SIGKILL)
 	}
 	go sess.input(r, s.procs)

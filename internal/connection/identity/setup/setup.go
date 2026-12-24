@@ -5,9 +5,11 @@
 // that an admin applies so that AWS, Google Cloud, Azure, or Vault accepts
 // the tokens of a Dagu server.
 //
-// Every trust names the token's issuer, sub, and audience exactly. No
-// document names a permission of the cloud: the admin adds those. The
-// package makes no network call.
+// A document has two parts. The one that is needed once per server makes the
+// cloud accept the server's issuer, and the one per DAG adds a sub to the trust
+// of the DAG's role or account. Every trust names the token's issuer, sub, and
+// audience exactly. No document names a permission of the cloud: the admin adds
+// those. The package makes no network call.
 package setup
 
 import (
@@ -18,14 +20,13 @@ import (
 	"strings"
 )
 
-// TrustBoundary states how far a trust on a sub reaches: a server and its
-// workers are one trust domain, so a sub does not separate DAG authors on the
-// same server. The reasons are in Spec 116 and RFC 043.
-const TrustBoundary = "The Dagu server and its workers are one trust domain: whoever can write DAGs on this server can get a token " +
-	"for any of its DAGs, also when every run goes to workers. To separate teams, use separate Dagu servers."
+// TrustBoundary states what a trust on a sub is worth while steps run where
+// the server's signing key is.
+const TrustBoundary = "While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. " +
+	"A condition on one DAG or one namespace binds them only when every run goes to workers."
 
-// Trust is what the cloud checks on a token.
-type Trust struct {
+// trust is what the cloud checks on a token.
+type trust struct {
 	// Issuer is the token's iss, the server's issuer.
 	Issuer string
 	// Subject is the token's sub: server:<id>, optionally followed by
@@ -34,25 +35,22 @@ type Trust struct {
 	Subject string
 	// Audience is the token's aud.
 	Audience string
-	// ProviderExists states that an earlier setup made the cloud trust
-	// Issuer: that the IAM OIDC provider, the pool provider, or the Vault
-	// mount exists. The documents then add Subject to it. The CLI form also
-	// brings its keys and audience up to date, and fails when it trusts
-	// another issuer. Azure has no such object and ignores it.
-	ProviderExists bool
 }
 
-// Setup is the cloud side of one trust in each form the provider has. The
-// forms are alternatives, and an admin applies one of them.
+// Setup is the cloud side of one trust. Terraform and CLI are alternatives, and
+// an admin applies one of them.
 type Setup struct {
 	// Terraform is a Terraform configuration. It configures no Terraform
 	// provider.
 	Terraform string
 	// CLI is a POSIX shell script that calls the cloud's own CLI and stops
-	// at the first failure.
+	// at the first failure. It changes only what is missing, so it can run
+	// again, and it adds the sub to a role that exists.
 	CLI string
-	// CloudFormation is set for AWS only.
-	CloudFormation *CloudFormation
+	// Keys is the part of CLI that is needed once per server, as a script of
+	// its own. It replaces the keys that the provider holds, and needs and
+	// changes nothing of a DAG. It is empty for a provider that holds none.
+	Keys string
 }
 
 var (
@@ -66,14 +64,14 @@ var (
 	// subjectPattern captures the subject's server part.
 	subjectPattern = regexp.MustCompile(
 		`^(server:[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})` +
-			`(?::namespace:[A-Za-z0-9_-]+(?::(?:dag|library|inline|test):[A-Za-z0-9_./-]+)?)?$`)
+			`(?::namespace:[A-Za-z0-9_-]+(?::(?:dag|library|inline):[A-Za-z0-9_./-]+)?)?$`)
 	// audiencePattern leaves out the characters that a CLI reads as the
 	// syntax of a list or a map, such as a comma, and those that start a
 	// variable in an IAM policy.
 	audiencePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._~:/@+-]*$`)
 )
 
-func (t Trust) validate() error {
+func (t trust) validate() error {
 	return checkSettings(
 		setting{"issuer", t.Issuer, httpsURLPattern, "an https URL without user, query, fragment, and trailing slash"},
 		setting{"sub", t.Subject, subjectPattern, "server:<id>, optionally with :namespace:<name> and :<source>:<path>"},
@@ -84,13 +82,23 @@ func (t Trust) validate() error {
 
 // serverSubject returns the server:<id> that every subject of the server
 // starts with.
-func (t Trust) serverSubject() string {
+func (t trust) serverSubject() string {
 	return subjectPattern.FindStringSubmatch(t.Subject)[1]
+}
+
+// Per returns whose sub the subject is: that of a DAG, a namespace, or the
+// server.
+func (t trust) Per() string {
+	scope := strings.Split(t.scope(), ":")
+	if len(scope) > 2 {
+		return "DAG"
+	}
+	return scope[0]
 }
 
 // scope returns what follows the server in the subject, or "server" for a
 // subject that names the server alone.
-func (t Trust) scope() string {
+func (t trust) scope() string {
 	scope := strings.TrimPrefix(strings.TrimPrefix(t.Subject, t.serverSubject()), ":")
 	if scope == "" {
 		return "server"

@@ -136,79 +136,25 @@ func expectNoSecret(t *testing.T, result *harness.Result, tokens []string) {
 	}
 }
 
-// Spec 116 "Testing an Identity": dagu identity test needs no server and no
-// DAG. A refusal names the sub that the trust must hold, and once the trust
-// holds it, the login is accepted and its Vault token revoked.
-func TestIdentityTest(t *testing.T) {
-	t.Parallel()
-	s, v := newIssuerServer(t), newVault(t)
-	args := []string{"test", "vault", "--address", v.url, "--ca-cert", v.caCert, "--role", "etl", "--audience", "vault"}
-
-	refused := s.identity(args...)
-	refused.ExpectNonZeroExitCode()
-	expectStdout(t, refused, "sub claim does not match bound subject", "bound_subject", "A new key can take up to an hour to be accepted")
-	tokens, requests := v.received()
-	expectNoSecret(t, refused, tokens)
-	assert.Equal(t, []string{"/v1/auth/jwt/login"}, requests)
-	claims := claimsOf(tokens[0])
-	assert.Equal(t, []any{s.issuer, "vault", "test", "vault"}, []any{claims["iss"], claims["aud"], claims["dag_source"], claims["identity"]})
-
-	v.accept(subjectIn(t, refused.Stdout()))
-	accepted := s.identity(args...)
-	accepted.ExpectExitCode(0)
-	expectStdout(t, accepted, s.issuer, "the role etl with the policies default, etl")
-	tokens, requests = v.received()
-	expectNoSecret(t, accepted, tokens)
-	assert.Equal(t, []string{"/v1/auth/jwt/login", "/v1/auth/token/revoke-self"}, requests)
-
-	oidc := s.identity("test", "oidc", "--audience", "https://api.example", "--scope", "server")
-	oidc.ExpectExitCode(0)
-	expectStdout(t, oidc, "https://api.example", "only the relying party")
-	invalid := s.identity("test", "vault", "--address", "http://vault.example", "--role", "etl", "--audience", "vault")
-	invalid.ExpectNonZeroExitCode()
-	invalid.ExpectStderrContains("--address must be an absolute https URL")
-}
-
-// Spec 116 "Connection Commands" and "Testing an Identity": the CLI adds and
-// shows an identity connection, and the server tests it.
+// Spec 116 "Connection Commands": the CLI adds and shows an identity connection,
+// and names the commands that set it up and test it.
 func TestConnectionCommands(t *testing.T) {
 	t.Parallel()
-	s, v := newIssuerServer(t), newVault(t)
+	s := newIssuerServer(t)
 	s.start(t)
 	connection := func(args ...string) *harness.Result {
 		return s.runner.RunWithEnv(s.env, append([]string{"connection"}, args...)...)
 	}
 
-	connection("add", "vault", "warehouse", "--address", v.url, "--ca-cert", v.caCert, "--role", "etl", "--audience", "vault").ExpectExitCode(0)
-	expectStdout(t, connection("show", "warehouse"), v.url, "etl")
+	added := connection("add", "vault", "warehouse", "--address", "https://vault.example.com", "--role", "etl", "--audience", "vault")
+	added.ExpectExitCode(0)
+	expectStdout(t, added, "identity: warehouse", "dagu identity setup <dag>")
+	expectStdout(t, connection("show", "warehouse"), "https://vault.example.com", "etl")
 
-	refused := connection("test", "warehouse")
-	refused.ExpectNonZeroExitCode()
-	expectStdout(t, refused, ":test:warehouse", "sub claim does not match bound subject")
-	tokens, _ := v.received()
-	expectNoSecret(t, refused, tokens)
-	v.accept(subjectIn(t, refused.Stdout()))
-	code, body := s.do(t, http.MethodPost, "/connections/warehouse/test", "")
-	require.Equal(t, http.StatusOK, code, body)
-	var tested struct {
-		Services []struct{ Ok bool }
-		Identity struct{ Issuer, Subject, Audience, Principal string }
-	}
-	require.NoError(t, json.Unmarshal([]byte(body), &tested))
-	require.Len(t, tested.Services, 1)
-	assert.True(t, tested.Services[0].Ok)
-	assert.Equal(t, s.issuer, tested.Identity.Issuer)
-	assert.Equal(t, "the role etl with the policies default, etl", tested.Identity.Principal)
-	tokens, requests := v.received()
-	require.Len(t, tokens, 1)
-	assert.NotContains(t, body, tokens[0])
-	assert.NotContains(t, body, vaultToken)
-	assert.Equal(t, []string{"/v1/auth/jwt/login", "/v1/auth/token/revoke-self"}, requests)
-
-	for _, refusal := range [][]string{{"reconnect", "warehouse"}, {"rotate", "warehouse"}} {
-		result := connection(refusal...)
+	for _, command := range []string{"test", "reconnect", "rotate"} {
+		result := connection(command, "warehouse")
 		result.ExpectNonZeroExitCode()
-		result.ExpectStderrContains("dagu connection test warehouse")
+		result.ExpectStderrContains("dagu identity test <dag> --identity warehouse")
 	}
 	removed := connection("remove", "warehouse", "--yes")
 	removed.ExpectExitCode(0)

@@ -105,7 +105,7 @@ steps:
 				require.NoError(t, err)
 				assert.Equal(t, ir.NodeNotStarted, status.Nodes[0].Status)
 				assert.Contains(t, status.Error, "403: invalid subject in *******")
-				assert.Contains(t, status.Error, "bound_subject server:1:namespace:default:dag:etl")
+				assert.Contains(t, status.Error, "the sub server:1:namespace:default:dag:etl")
 			} else {
 				a.RunSuccess(t)
 				assert.Contains(t, dag.ReadOutputs(t)["response"], "password *******")

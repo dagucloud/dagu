@@ -7,25 +7,9 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-)
 
-// GCPTarget is the workload identity pool provider that a DAG goes through,
-// and what it reaches there.
-type GCPTarget struct {
-	// PoolProvider is the provider's full name, which holds the project's
-	// number.
-	PoolProvider string
-	// ServiceAccount is the email of the service account that the DAG
-	// impersonates. Without it, the DAG's principal holds a role itself,
-	// and the setup asks the admin for the role.
-	ServiceAccount string
-	// Project is the ID of the project on which the principal gets that
-	// role. Without it, the setup asks the admin for the project too.
-	Project string
-	// PoolExists states that the pool exists, such as when another server
-	// has a provider in it.
-	PoolExists bool
-}
+	"github.com/dagucloud/dagu/v2/internal/ir"
+)
 
 // maxGoogleSubjectBytes is Google's limit of google.subject. A longer sub
 // passes the setup and fails every token exchange.
@@ -45,9 +29,8 @@ var (
 )
 
 type gcpData struct {
-	Trust
-	GCPTarget
-	TerraformName string
+	trust
+	ir.GCPIdentity
 	ProjectNumber string
 	Pool          string
 	PoolID        string
@@ -59,26 +42,23 @@ type gcpData struct {
 	// server could sign for a principal of another server in the pool.
 	Condition string
 	JWKS      jwkSet
+	// ServerName names the Terraform blocks that a server needs once in the
+	// pool, and TerraformName those of one subject.
+	ServerName    string
+	TerraformName string
 }
 
-// GCP returns the setup of a pool provider for the trust's issuer, and of
-// the binding of the subject's principal. jwks is the JSON Web Key Set that
-// the server publishes, which Google verifies tokens with.
-func GCP(trust Trust, target GCPTarget, jwks []byte) (*Setup, error) {
-	data, err := newGCPData(trust, target, jwks)
-	if err != nil {
+// gcp returns the setup of a pool provider for the trust's issuer, and of the
+// binding of the subject's principal to the target's service account, or to a
+// role that the setup asks the admin for. jwks is the JSON Web Key Set that the
+// server publishes, which Google verifies tokens with.
+func gcp(t trust, target ir.GCPIdentity, jwks []byte) (*Setup, error) {
+	if err := t.validate(); err != nil {
 		return nil, err
 	}
-	return renderSetup("gcp", data)
-}
-
-func newGCPData(trust Trust, target GCPTarget, jwks []byte) (*gcpData, error) {
-	if err := trust.validate(); err != nil {
-		return nil, err
-	}
-	if n := len(trust.Subject); n > maxGoogleSubjectBytes {
+	if n := len(t.Subject); n > maxGoogleSubjectBytes {
 		return nil, fmt.Errorf("sub %q has %d bytes, and Google Cloud accepts at most %d",
-			trust.Subject, n, maxGoogleSubjectBytes)
+			t.Subject, n, maxGoogleSubjectBytes)
 	}
 	provider := poolProviderPattern.FindStringSubmatch(target.PoolProvider)
 	if provider == nil {
@@ -103,18 +83,19 @@ func newGCPData(trust Trust, target GCPTarget, jwks []byte) (*gcpData, error) {
 
 	number, poolID, providerID := provider[1], provider[2], provider[3]
 	pool := fmt.Sprintf("projects/%s/locations/global/workloadIdentityPools/%s", number, poolID)
-	return &gcpData{
-		Trust:     trust,
-		GCPTarget: target,
-		TerraformName: terraformName(trust.scope(),
-			target.PoolProvider, target.ServiceAccount, target.Project, trust.Subject),
+	return renderSetup("gcp", &gcpData{
+		trust:         t,
+		GCPIdentity:   target,
 		ProjectNumber: number,
 		Pool:          pool,
 		PoolID:        poolID,
 		ProviderID:    providerID,
-		Principal:     "principal://iam.googleapis.com/" + pool + "/subject/" + trust.Subject,
+		Principal:     "principal://iam.googleapis.com/" + pool + "/subject/" + t.Subject,
 		Condition: fmt.Sprintf(`assertion.sub == "%[1]s" || assertion.sub.startsWith("%[1]s:")`,
-			trust.serverSubject()),
-		JWKS: keys,
-	}, nil
+			t.serverSubject()),
+		JWKS:       keys,
+		ServerName: terraformName("server", target.PoolProvider),
+		TerraformName: terraformName(t.scope(),
+			target.PoolProvider, target.ServiceAccount, target.Project, t.Subject),
+	})
 }

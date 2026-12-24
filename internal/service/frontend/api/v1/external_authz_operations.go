@@ -91,9 +91,8 @@ var externalOperations = map[string][]externalCheck{
 	"ListDAGSlots":        {{extauthz.ActionWorkflowsRead, scopeWorkflow}},
 	"PreviewDAGSlot":      {{extauthz.ActionWorkflowsRead, scopeWorkflow}},
 
-	"ValidateDAGSpec": {{extauthz.ActionWorkflowsRead, scopeValidatedWorkflow}},
-
-	"CreateNewDAG": {{extauthz.ActionWorkflowsWrite, scopeNewWorkflow}},
+	"CreateNewDAG":    {{extauthz.ActionWorkflowsWrite, scopeNewWorkflow}},
+	"ValidateDAGSpec": {{extauthz.ActionWorkflowsWrite, scopeValidatedWorkflow}},
 
 	"RenameDAG": {
 		{extauthz.ActionWorkflowsWrite, scopeWorkflow},
@@ -305,7 +304,7 @@ var externalOperations = map[string][]externalCheck{
 	"ListConnectionTools":        {{extauthz.ActionConnectionsRead, scopeNamespace}},
 	"GetConnectionModels":        {{extauthz.ActionConnectionsRead, scopeNamespace}},
 	"ListModelChoices":           {{extauthz.ActionConnectionsRead, scopeNamespace}, {extauthz.ActionWorkflowsWrite, scopeModelChoicesWorkflow}},
-	"GetIdentitySetup":           {{extauthz.ActionConnectionsRead, scopeSetupConnection}, {extauthz.ActionWorkflowsRead, scopeSetupWorkflow}},
+	"GetIdentitySetup":           {{extauthz.ActionConnectionsRead, scopeNamespace}, {extauthz.ActionWorkflowsRead, scopeIdentityWorkflow}},
 	"ListOAuthApps":              {{extauthz.ActionConnectionsRead, scopeNamespace}},
 	"GetOAuthApp":                {{extauthz.ActionConnectionsRead, scopeNamespace}},
 
@@ -314,6 +313,7 @@ var externalOperations = map[string][]externalCheck{
 	"DeleteConnection":                {{extauthz.ActionConnectionsWrite, scopeNamespace}},
 	"ImportConnection":                {{extauthz.ActionConnectionsWrite, scopeNamespace}},
 	"TestConnection":                  {{extauthz.ActionConnectionsWrite, scopeNamespace}},
+	"TestIdentity":                    {{extauthz.ActionConnectionsWrite, scopeNamespace}, {extauthz.ActionWorkflowsWrite, scopeIdentityWorkflow}, {extauthz.ActionRunsStart, scopeIdentityWorkflow}},
 	"ReloadConnectionModels":          {{extauthz.ActionConnectionsWrite, scopeNamespace}},
 	"FetchConnectionToken":            {{extauthz.ActionConnectionsWrite, scopeNamespace}},
 	"StartConnectionAuthorization":    {{extauthz.ActionConnectionsWrite, scopeNamespace}},

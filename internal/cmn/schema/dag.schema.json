@@ -2692,7 +2692,7 @@
             { "const": false },
             { "$ref": "#/definitions/identity" }
           ],
-          "description": "Workload identities whose credentials the process of this step gets, in place of those of the DAG, or false for none. Only a step whose process Dagu starts can name one: run, container.run, docker.run, harness.run, agent.run, and s3 actions, but not with nodes. Not valid in defaults or on a step of foreach.steps."
+          "description": "Workload identities whose credentials the process of this step gets, in place of those of the DAG, or false for none. Only a step whose process Dagu starts can name one: run, container.run, docker.run, harness.run, agent.run, and s3 actions, but not with nodes. Not valid in defaults or on a step of foreach.steps. In a DAG with an identity, a foreach step whose body has such a step needs false, since the body gets no identity."
         },
         "sandbox": {
           "oneOf": [

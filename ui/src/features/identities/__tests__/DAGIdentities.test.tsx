@@ -18,18 +18,24 @@ import { DAGIdentities } from '../DAGIdentities';
 type DAG = components['schemas']['DAGDetails'];
 type Setup = components['schemas']['IdentitySetup'];
 
+type Call = { path: string; params: unknown; body: unknown };
+
 const mocks = vi.hoisted(() => ({
-  requests: [] as { params: unknown; body: unknown }[],
+  requests: [] as Call[],
   setup: {} as unknown,
+  test: {} as unknown,
   status: 200,
 }));
 
 vi.mock('@/hooks/api', () => ({
   useClient: () => ({
-    POST: async (_path: string, init: { params: unknown; body: unknown }) => {
-      mocks.requests.push(init);
+    POST: async (path: string, { params, body }: Omit<Call, 'path'>) => {
+      mocks.requests.push({ path, params, body });
       return mocks.status === 200
-        ? { data: mocks.setup, response: { status: 200 } }
+        ? {
+            data: path === '/identity/test' ? mocks.test : mocks.setup,
+            response: { status: 200 },
+          }
         : { error: {}, response: { status: mocks.status } };
     },
   }),
@@ -38,6 +44,8 @@ vi.mock('@/hooks/api', () => ({
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ user: null }),
   useIsAdmin: () => false,
+  useCanWriteForWorkspace: () => true,
+  useCanExecuteForWorkspace: () => true,
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ authMode: 'none' }),
@@ -54,12 +62,14 @@ const dag = {
   name: 'nightly',
   identities: [
     {
+      name: 'warehouse',
       connection: 'warehouse',
       ofDag: true,
       steps: ['extract', 'onFailure'],
       secrets: ['DB_PASSWORD'],
     },
     {
+      name: 'https://vault.example.com:8200/etl',
       provider: ConnectionProviderName.vault,
       identity: VAULT,
       ofDag: false,
@@ -76,7 +86,8 @@ const SETUP: Setup = {
   subject: 'server:0198:namespace:ops:dag:nightly',
   terraform: 'the configuration',
   cli: 'the script',
-  trustBoundary: 'The Dagu server and its workers are one trust domain.',
+  keys: 'the script of the keys',
+  trustBoundary: 'DAG authors can mint a token with any sub.',
   notes: [],
 };
 
@@ -122,17 +133,37 @@ describe('DAGIdentities', () => {
     await user.click(vault.getByRole('button', { name: /load/ }));
     expect(await vault.findByText(SETUP.subject!)).toBeVisible();
     expect(vault.getByText(VAULT.address)).toBeVisible();
-    expect(vault.getByText(/one trust domain/)).toBeVisible();
-    expect(vault.getByText(/^The role trusts one DAG/)).toBeVisible();
+    expect(vault.getByText(/can mint a token with any sub/)).toBeVisible();
+    expect(vault.getByText(/^The provider trusts each DAG/)).toBeVisible();
     // Vault holds the keys that it verifies with.
     expect(vault.getByText(/apply a new one from this page/)).toBeVisible();
     // The workspace is the file's: a DAG inside another's file has no label.
-    expect(mocks.requests).toEqual([
-      {
-        params: { query: { remoteNode: 'local', workspace: 'ops' } },
-        body: { provider: 'vault', identity: VAULT, dag: 'nightly' },
-      },
-    ]);
+    const request = {
+      params: { query: { remoteNode: 'local', workspace: 'ops' } },
+      body: { identity: dag.identities![1]!.name, dag: 'nightly' },
+    };
+    expect(mocks.requests).toEqual([{ path: '/identity/setup', ...request }]);
+
+    // The test is one of the same DAG.
+    mocks.requests = [];
+    mocks.test = { ok: true, principal: 'etl with policies db', notes: [] };
+    await user.click(vault.getByRole('button', { name: 'Test' }));
+    expect(
+      await vault.findByText('Accepted as etl with policies db')
+    ).toBeVisible();
+    expect(mocks.requests).toContainEqual({
+      path: '/identity/test',
+      ...request,
+    });
+  });
+
+  // No server lets another one test its identities.
+  it('offers no test of a DAG on a remote node', async () => {
+    const user = userEvent.setup();
+    renderDAG(dag, 'plant');
+    await user.click(screen.getByRole('button', { name: /load/ }));
+    expect(await screen.findByText(SETUP.subject!)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Test' })).toBeNull();
   });
 
   // Dagu refuses the setup of a remote node to everyone but an admin.
@@ -146,9 +177,7 @@ describe('DAGIdentities', () => {
     );
   });
 
-  // A connection tells its provider only in the answer. A managed identity
-  // needs its resource group and its name, so half of it asks for nothing.
-  it('asks what the client ID of an Azure connection belongs to', async () => {
+  it('tells the provider of a connection once the answer does', async () => {
     const user = userEvent.setup();
     mocks.setup = { ...SETUP, provider: ConnectionProviderName.azure };
     renderDAG(dag);
@@ -156,24 +185,9 @@ describe('DAGIdentities', () => {
     expect(
       screen.getByRole('link', { name: 'Open the connection' })
     ).toHaveAttribute('href', '/connections/warehouse?workspace=ops');
-    await user.click(
-      await screen.findByRole('checkbox', { name: /a managed identity/ })
-    );
-    expect(screen.getByText('Microsoft Entra ID')).toBeVisible();
-    await user.type(screen.getByLabelText('Resource group'), 'plant');
-    expect(screen.queryByText('the configuration')).toBeNull();
-    await user.type(
-      screen.getByLabelText('Name of the managed identity'),
-      'loader'
-    );
-    expect(await screen.findByText('the configuration')).toBeVisible();
+    expect(await screen.findByText('Microsoft Entra ID')).toBeVisible();
     expect(mocks.requests.map((request) => request.body)).toEqual([
-      { connection: 'warehouse', dag: 'nightly' },
-      {
-        connection: 'warehouse',
-        dag: 'nightly',
-        managedIdentity: { resourceGroup: 'plant', name: 'loader' },
-      },
+      { identity: 'warehouse', dag: 'nightly' },
     ]);
   });
 });

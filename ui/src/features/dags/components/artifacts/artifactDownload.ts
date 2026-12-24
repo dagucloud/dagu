@@ -13,7 +13,20 @@ export type ArtifactRunRef = {
   remoteNode: string;
 };
 
-/** Downloads one run artifact as a blob, throwing when the request fails. */
+/** Builds the download route of one run artifact, to save it as a file. */
+export function artifactDownloadPath(
+  apiURL: string,
+  run: ArtifactRunRef
+): string {
+  const segments = ['dag-runs', run.dagRunName, run.dagRunId];
+  if (run.subDAGRunId) {
+    segments.push('sub-dag-runs', run.subDAGRunId);
+  }
+  segments.push('artifacts', 'download');
+  return `${apiURL}/${segments.map(encodeURIComponent).join('/')}`;
+}
+
+/** Reads one run artifact into memory as a blob, throwing when the request fails. */
 export async function fetchArtifactDownload(
   client: Client,
   run: ArtifactRunRef,

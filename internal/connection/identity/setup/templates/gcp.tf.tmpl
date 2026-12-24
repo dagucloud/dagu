@@ -3,51 +3,19 @@
 #
 # The DAG gets every role that the service account has.
 {{- end}}
-{{- if not .ProviderExists}}
-#
-# This document holds the keys that the server publishes now. After a key
-# rotation, use a new one.
-{{- else}}
-#
-# This document holds no keys, since the provider exists. After a key rotation,
-# update the keys of the provider: with a new script of this setup, or with a
-# new one of the document that made the provider. Until then, the provider
-# trusts the old keys, also a leaked one.
-{{- end}}
-{{- if .ProviderExists}}
 
-data "google_iam_workload_identity_pool_provider" {{hcl .TerraformName}} {
-  project                            = {{hcl .ProjectNumber}}
-  workload_identity_pool_id          = {{hcl .PoolID}}
-  workload_identity_pool_provider_id = {{hcl .ProviderID}}
+# Once per server: the pool provider accepts the tokens of this Dagu server. It
+# holds the keys that the server publishes now. After a key rotation, replace
+# this part with that of a new document.
 
-  lifecycle {
-    postcondition {
-      condition     = self.oidc[0].issuer_uri == {{hcl .Issuer}}
-      error_message = "The provider trusts another issuer."
-    }
-    postcondition {
-      condition     = contains(self.oidc[0].allowed_audiences, {{hcl .Audience}})
-      error_message = "The provider does not allow the audience of this trust."
-    }
-    postcondition {
-      condition     = self.attribute_condition == {{hcl .Condition}} && self.attribute_mapping["google.subject"] == "assertion.sub"
-      error_message = "The provider has another attribute condition or mapping than Dagu's setup, and may accept the sub from another server."
-    }
-  }
-}
-{{- else}}
-{{- if not .PoolExists}}
-
-resource "google_iam_workload_identity_pool" {{hcl .TerraformName}} {
+resource "google_iam_workload_identity_pool" {{hcl .ServerName}} {
   project                   = {{hcl .ProjectNumber}}
   workload_identity_pool_id = {{hcl .PoolID}}
 }
-{{- end}}
 
-resource "google_iam_workload_identity_pool_provider" {{hcl .TerraformName}} {
+resource "google_iam_workload_identity_pool_provider" {{hcl .ServerName}} {
   project                            = {{hcl .ProjectNumber}}
-  workload_identity_pool_id          = {{if .PoolExists}}{{hcl .PoolID}}{{else}}google_iam_workload_identity_pool.{{.TerraformName}}.workload_identity_pool_id{{end}}
+  workload_identity_pool_id          = {{hcl .PoolID}}
   workload_identity_pool_provider_id = {{hcl .ProviderID}}
   attribute_condition                = {{hcl .Condition}}
   attribute_mapping = {
@@ -59,8 +27,12 @@ resource "google_iam_workload_identity_pool_provider" {{hcl .TerraformName}} {
     allowed_audiences = [{{hcl .Audience}}]
     jwks_json         = {{hcl (json .JWKS)}}
   }
+
+  # For a pool that exists, remove this line and the block of the pool.
+  depends_on = [google_iam_workload_identity_pool.{{.ServerName}}]
 }
-{{- end}}
+
+# Per {{.Per}}: its sub gets the access.
 {{- if .ServiceAccount}}
 
 data "google_service_account" {{hcl .TerraformName}} {
@@ -91,5 +63,6 @@ resource "google_project_iam_member" {{hcl .TerraformName}} {
   member  = {{hcl .Principal}}
 {{- end}}
 
-  depends_on = [{{if .ProviderExists}}data.{{end}}google_iam_workload_identity_pool_provider.{{.TerraformName}}]
+  # Remove this line when another configuration holds the part per server.
+  depends_on = [google_iam_workload_identity_pool_provider.{{.ServerName}}]
 }

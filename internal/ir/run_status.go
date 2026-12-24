@@ -114,19 +114,6 @@ func NoConnectionWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 	}
 }
 
-// NoIdentityWorkerConditions are the conditions a run of a DAG that uses an
-// identity waits under when its matching workers run every other consumer of the
-// DAG but not the key identity, as a worker of an older release does. The
-// scheduler's queue and the coordinator write the same pair.
-func NoIdentityWorkerConditions(checkedAt time.Time) []DAGRunCondition {
-	return []DAGRunCondition{
-		NewDAGRunCondition(DAGRunConditionRunnable, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
-			NoIdentityWorkerRunnableMessage, checkedAt),
-		NewDAGRunCondition(DAGRunConditionWorkerReady, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
-			NoIdentityWorkerReadyMessage, checkedAt),
-	}
-}
-
 // NoNamespaceWorkerConditions are the conditions a run of a namespace other
 // than the default one waits under when every matching worker runs a Dagu
 // version without namespaces, or has namespaces off. The scheduler's queue and
@@ -189,12 +176,6 @@ const (
 const (
 	NoConnectionWorkerRunnableMessage = "The DAG-run cannot start because it declares connections, which no healthy matching worker supports. Upgrade the matching workers."
 	NoConnectionWorkerReadyMessage    = "No healthy matching worker supports connections. Upgrade the matching workers."
-)
-
-// Messages of NoIdentityWorkerConditions.
-const (
-	NoIdentityWorkerRunnableMessage = "The DAG-run cannot start because its DAG uses an identity, which no healthy matching worker supports. Upgrade the matching workers."
-	NoIdentityWorkerReadyMessage    = "No healthy matching worker supports identities. Upgrade the matching workers."
 )
 
 // NoAvailableWorkerConditions are the conditions a run waits under when no

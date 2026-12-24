@@ -76,8 +76,7 @@ func TestMint(t *testing.T) {
 			"jti":         token.ID,
 			"server_id":   serverID,
 			"namespace":   "ops",
-			"dag":         "etl/daily",
-			"dag_source":  "dag",
+			"dag":         "dag:etl/daily",
 			"run_id":      "run-1",
 			"attempt_id":  "attempt-1",
 			"root_dag":    "library:nightly",
@@ -112,7 +111,7 @@ func TestMintWithoutStep(t *testing.T) {
 	require.NoError(t, err)
 	payload := verify(t, keys, token.Value)
 	assert.Equal(t, "default", payload["namespace"])
-	assert.Equal(t, "etl/daily", payload["dag"])
+	assert.Equal(t, "dag:etl/daily", payload["dag"])
 	assert.Equal(t, "", payload["step"])
 	assert.Equal(t, float64(0), payload["step_retry"])
 }

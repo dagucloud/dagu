@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -223,11 +223,8 @@ func TestIdentityAdmission(t *testing.T) {
 }
 
 // identityCloud is Dagu Cloud where commands publish their server's keys. It
-// counts the requests of each server.
-type identityCloud struct {
-	mu   sync.Mutex
-	sent map[string]int
-}
+// counts the requests.
+type identityCloud struct{ sent atomic.Int32 }
 
 func (c *identityCloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var body struct {
@@ -238,19 +235,16 @@ func (c *identityCloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	c.mu.Lock()
-	c.sent[body.ServerID]++
-	c.mu.Unlock()
+	c.sent.Add(1)
 	_ = json.NewEncoder(w).Encode(cloudconn.IdentityIssuer{
 		Issuer: "https://" + r.Host + "/oidc/servers/" + body.ServerID, JWKS: body.JWKS,
 	})
 }
 
-// A run, a test, and a setup whose provider reads the keys at the issuer each
-// send the server's first key to Dagu Cloud, and no command sends it again. The
-// test replaces the default transport, so it does not run in parallel.
+// A run sends the server's first key to Dagu Cloud, and no run sends it again.
+// The test replaces the default transport, so it does not run in parallel.
 func TestIdentityKeysReachDaguCloud(t *testing.T) {
-	cloud := &identityCloud{sent: map[string]int{}}
+	cloud := &identityCloud{}
 	server := httptest.NewTLSServer(cloud)
 	defer server.Close()
 	transport := http.DefaultTransport
@@ -258,32 +252,18 @@ func TestIdentityKeysReachDaguCloud(t *testing.T) {
 	http.DefaultTransport = server.Client().Transport
 	defer func() { http.DefaultTransport = transport }()
 
-	for name, tt := range map[string]struct {
-		args []string
-		sent int
-	}{
-		"Run":         {[]string{"start", "daily"}, 1},
-		"Test":        {[]string{"identity", "test", "oidc", "--audience=https://api.example"}, 1},
-		"SetupAWS":    {append([]string{"identity", "setup"}, awsSetup("--dag=daily")...), 1},
-		"SetupGoogle": {[]string{"identity", "setup", "gcp", "--pool-provider", testPoolProvider, "--dag=daily"}, 0},
-	} {
-		t.Run(name, func(t *testing.T) {
-			h := newConnectedHome(t, false, "https://example.com")
-			h.write(t, "daily.yaml", identityStep)
-			for range 2 {
-				_, stderr, err := h.runDagu(t, []*cobra.Command{Start(), Identity()}, tt.args...)
-				require.NoError(t, err, stderr)
-			}
-			ctx, err := NewContext(h.command(t, "start", ""), nil)
-			require.NoError(t, err)
-			serverID, err := ctx.serverStores.IdentityServer().ID()
-			require.NoError(t, err)
-			assert.Equal(t, tt.sent, cloud.sent[serverID])
-
-			// The server finds what the command was answered.
-			uploader, err := ctx.serverStores.IdentityUploader(ctx, nil)
-			require.NoError(t, err)
-			assert.Equal(t, tt.sent == 1, !uploader.Status(ctx).AcknowledgedAt.IsZero())
-		})
+	h := newConnectedHome(t, false, "https://example.com")
+	h.write(t, "daily.yaml", identityStep)
+	for range 2 {
+		_, stderr, err := h.runDagu(t, []*cobra.Command{Start()}, "start", "daily")
+		require.NoError(t, err, stderr)
 	}
+	assert.Equal(t, int32(1), cloud.sent.Load())
+
+	// The server finds what the command was answered.
+	ctx, err := NewContext(h.command(t, "start", ""), nil)
+	require.NoError(t, err)
+	uploader, err := ctx.serverStores.IdentityUploader(ctx, nil)
+	require.NoError(t, err)
+	assert.False(t, uploader.Status(ctx).AcknowledgedAt.IsZero())
 }

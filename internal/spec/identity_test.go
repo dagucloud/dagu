@@ -161,13 +161,13 @@ func TestIdentityValueErrors(t *testing.T) {
 		{"unknown provider", "{awss: x}", `field 'identity': unknown provider "awss"; the providers are aws, gcp, azure, vault and oidc`},
 		{"connection name", "Backup_S3", `the connection name "Backup_S3" must be up to 63 lowercase letters`},
 		{"connection reference", "'${CONN}'", `the connection name "${CONN}" must be a literal name, not a reference`},
-		{"unknown setting", "{aws: {role: x}}", `field 'identity.aws': unknown setting "role"; the settings are role_arn, region, scope and audience`},
+		{"unknown setting", "{aws: {role: x}}", `field 'identity.aws': unknown setting "role"; the settings are role_arn, region, audience and scope`},
 		{"missing setting", "{aws: {region: us-east-1}}", "field 'identity.aws': role_arn is required"},
 		{"malformed setting", "{aws: etl}", `field 'identity.aws': role_arn "etl" must be the ARN of an IAM role`},
 		{"setting of another type", "{gcp: {pool_provider: " + testPoolProvider + ", project: 7}}", "field 'identity.gcp': project must be a string"},
 		{"setting reference", "{aws: 'arn:aws:iam::111122223333:role/${ROLE}'}", "field 'identity.aws': role_arn must be a literal value, not a reference"},
 		{"scope", "{oidc: {audience: a, scope: step}}", `field 'identity.oidc': scope "step" must be dag, namespace, or server`},
-		{"azure has no short form", "{azure: contoso.example}", "field 'identity.azure': the target must be a map of the settings tenant_id, client_id, authority_host, scope and audience"},
+		{"azure has no short form", "{azure: contoso.example}", "field 'identity.azure': the target must be a map of the settings tenant_id, client_id, authority_host, audience and scope"},
 		{"vault needs an audience", "{vault: {address: 'https://vault.example.com', role: etl}}", "field 'identity.vault': audience is required"},
 		{"null target", "{aws: null}", "field 'identity.aws': the target must be a map"},
 		{"provider in two entries", "[{aws: '" + testRoleARN + "'}, {aws: '" + testRoleARN + "'}]", "field 'identity[1]': the provider aws occurs two times"},
@@ -204,9 +204,13 @@ func TestIdentityPlacement(t *testing.T) {
 		{"defaults", "defaults:\n  identity: backup-s3\nsteps:\n  - run: echo\n",
 			`field 'defaults.identity': the key "identity" is not valid in defaults; set it on the DAG`},
 		{"foreach body", "steps:\n  - id: each\n    foreach:\n      items: [a]\n      steps:\n        - id: one\n          identity: false\n          run: echo\n",
-			`the key "identity" is not valid in a step of foreach.steps`},
+			`the key "identity" is not valid in a step of foreach.steps; move the work to a DAG that has the key identity, and call that DAG with action: dag.run, or, for no identity, set identity: false on the foreach step`},
 		{"foreach", "steps:\n  - id: each\n" + named + "    foreach:\n      items: [a]\n      steps:\n        - id: one\n          run: echo\n",
 			`field 'steps[0].identity': step "each" ` + onlySteps},
+		{"DAG with a foreach", "identity: backup-s3\nsteps:\n  - id: each\n    foreach:\n      items: [a]\n      steps:\n        - {id: get, action: http.request, with: {method: GET, url: 'https://example.com'}}\n        - {id: load, run: ls}\n" +
+			"        - id: nested\n          foreach: {items: [b], steps: [{id: list, action: s3.list}]}\n",
+			`field 'steps[0].identity': the identity of the DAG does not reach "load" and "list" in foreach.steps of step "each": ` +
+				`move the work to a DAG that has the key identity, and call that DAG with action: dag.run, or set identity: false on step "each"`},
 		{"http", "steps:\n  - id: get\n" + named + "    action: http.request\n    with: {method: GET, url: 'https://example.com'}\n",
 			`step "get" ` + onlySteps},
 		{"ssh", "steps:\n  - id: remote\n" + named + "    action: ssh.run\n    with: {user: a, host: example.com, command: ls}\n",
@@ -296,7 +300,14 @@ steps:
   - id: nodes
     nodes: web
     run: ls
+  - id: calls
+    foreach:
+      items: [a]
+      steps:
+        - action: dag.run
+          with: {dag: child}
   - id: each
+    identity: false
     foreach:
       items: [a]
       steps:
@@ -440,6 +451,18 @@ func TestIdentityBaseConfig(t *testing.T) {
 
 	dag = load("ssh: {user: a, host: example.com}\nsteps:\n  - run: ls\n")
 	assert.Empty(t, namesOf(dag, dag.Steps[0]))
+}
+
+// A foreach step of a base config is refused only for a DAG that keeps the step
+// and the identity.
+func TestIdentityBaseForeach(t *testing.T) {
+	t.Parallel()
+	base := spec.WithBaseConfig(writeBaseConfig(t, "identity: base-aws\nsteps:\n  - id: each\n    foreach:\n      items: [a]\n      steps:\n        - {id: load, run: ./load.sh}\n"))
+	dag := loadIdentityDAG(t, "steps:\n  - run: ./own.sh\n", base)
+	assert.Equal(t, []string{"base-aws"}, namesOf(dag, dag.Steps[0]))
+
+	_, err := spec.LoadYAML(t.Context(), []byte("name: daily\n"), base)
+	require.ErrorContains(t, err, `the identity of the DAG does not reach "load" in foreach.steps of step "each"`)
 }
 
 // The identity of a handler stays with the command it was written for,

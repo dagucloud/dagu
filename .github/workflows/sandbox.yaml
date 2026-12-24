@@ -1,0 +1,122 @@
+name: Sandbox
+
+# Runs real gVisor sandboxes with the tests of internal/sandbox/owner, on
+# Ubuntu, whose AppArmor restricts unprivileged user namespaces. The host
+# check names that restriction first, and the fix that it gives lets the
+# sandboxes run. In Docker with its default options, the check names those.
+on:
+  pull_request:
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - ready_for_review
+      - converted_to_draft # cancels the run in progress
+    paths:
+      - internal/sandbox/**
+      - internal/ir/sandbox.go
+      - internal/cmn/fileutil/**
+      - internal/cmn/signal/**
+      - go.mod
+      - go.sum
+      - Makefile
+      - .github/actions/setup-go-cache/**
+      - .github/workflows/sandbox.yaml
+  push:
+    branches:
+      - main
+    paths:
+      - internal/sandbox/**
+      - internal/ir/sandbox.go
+      - internal/cmn/fileutil/**
+      - internal/cmn/signal/**
+      - go.mod
+      - go.sum
+      - Makefile
+      - .github/actions/setup-go-cache/**
+      - .github/workflows/sandbox.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  GO_VERSION: "1.27.5"
+
+jobs:
+  sandbox:
+    name: Run real sandboxes
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out code
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      # The lint job builds the packages without the race detector, as this
+      # job does.
+      - name: Set up Go
+        uses: ./.github/actions/setup-go-cache
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-name: go-lint
+
+      # A static test binary also runs in the containers below, as the user
+      # that owns it and the programs.
+      - name: Build the tests
+        env:
+          CGO_ENABLED: "0"
+        run: make sandbox-test
+
+      - name: Check the host
+        env:
+          DAGU_SANDBOX_TEST_UNFIT: apparmor
+          DAGU_SANDBOX_TEST_FIX: ${{ runner.temp }}/fix-host.sh
+        run: .local/bin/sandbox-owner.test -test.run '^TestHostCheck$' -test.v
+
+      - name: Apply the fix of the host check
+        run: bash "${RUNNER_TEMP}/fix-host.sh"
+
+      - name: Run sandboxes
+        env:
+          DAGU_SANDBOX_TEST: "1"
+        run: .local/bin/sandbox-owner.test -test.v
+
+      - name: Check Docker with its default options
+        run: >-
+          docker run --rm --volume "${PWD}/.local/bin:/w:ro"
+          --env DAGU_SANDBOX_TEST_UNFIT=docker-seccomp,docker-apparmor
+          --user "$(id -u)"
+          gcr.io/distroless/static-debian12:nonroot
+          /w/sandbox-owner.test -test.run '^TestHostCheck$' -test.v
+
+      # With the options that the check named, the restriction of AppArmor
+      # on the host remains.
+      - name: Check Docker with the options
+        run: >-
+          docker run --rm --volume "${PWD}/.local/bin:/w:ro"
+          --volume "${RUNNER_TEMP}:/fix"
+          --security-opt seccomp=unconfined --security-opt apparmor=unconfined
+          --env DAGU_SANDBOX_TEST_UNFIT=docker-host
+          --env DAGU_SANDBOX_TEST_FIX=/fix/fix-docker.sh
+          --user "$(id -u)"
+          gcr.io/distroless/static-debian12:nonroot
+          /w/sandbox-owner.test -test.run '^TestHostCheck$' -test.v
+
+      - name: Apply the fix of the Docker check
+        run: bash "${RUNNER_TEMP}/fix-docker.sh"
+
+      - name: Run a sandbox in Docker
+        run: >-
+          docker run --rm --init --volume "${PWD}/.local/bin:/w:ro"
+          --security-opt seccomp=unconfined --security-opt apparmor=unconfined
+          --env DAGU_SANDBOX_TEST=1
+          --user "$(id -u)"
+          gcr.io/distroless/static-debian12:nonroot
+          /w/sandbox-owner.test -test.run '^TestKeptFiles$' -test.v

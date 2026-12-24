@@ -171,11 +171,6 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 			return nil, connectionRPCError(err, codes.InvalidArgument)
 		}
 	}
-	if conn.Identity != nil {
-		if err := h.checkIdentity(ctx, dag, conn.Name); err != nil {
-			return nil, err
-		}
-	}
 	resp := &coordinatorv1.ResolveConnectionTokenResponse{Binding: connectionBinding(conn)}
 	if req.GetCheckOnly() {
 		return resp, nil

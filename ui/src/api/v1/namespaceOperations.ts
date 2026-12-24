@@ -192,6 +192,7 @@ const operations = [
   'POST /dags/{fileName}/webhook/regenerate',
   'POST /dags/{fileName}/webhook/toggle',
   'POST /identity/setup',
+  'POST /identity/test',
   'GET /incident-policies',
   'GET /incident-policies/global',
   'PUT /incident-policies/global',

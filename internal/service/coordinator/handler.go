@@ -136,7 +136,6 @@ var (
 	errNoAvailableWorkers           = errors.New("no available workers")
 	errNoMatchingWorkers            = errors.New("no workers match the required selector")
 	errNoConnectionWorkers          = fmt.Errorf("%w: the DAG declares connections, which no matching worker supports; upgrade the matching workers", errNoMatchingWorkers)
-	errNoIdentityWorkers            = fmt.Errorf("%w: the DAG uses an identity, which no matching worker supports; upgrade the matching workers", errNoMatchingWorkers)
 	errNoNamespaceWorkers           = fmt.Errorf("%w: the run belongs to another namespace than the default one, and no matching worker has namespaces on", errNoMatchingWorkers)
 	errNoAgentRunWorkers            = noMatchError("no worker runs agent.run: upgrade the matching workers")
 	errNoChatWorkers                = noMatchError("no worker runs chat steps: upgrade the matching workers")
@@ -382,8 +381,8 @@ type HandlerConfig struct {
 	// CallMCPTool refuse each request with gateway_unavailable.
 	MCPGateway runctx.MCPGateway
 	// IdentitySigner signs the identity tokens of the default namespace's runs
-	// on workers (Spec 116). Optional - when nil, MintIdentityToken refuses
-	// every request, and ResolveConnectionToken every identity connection.
+	// on workers (Spec 116). Optional - when nil, AdmitIdentities and
+	// MintIdentityToken refuse every request.
 	IdentitySigner *identity.Signer
 	// SkillsDir is the skills directory of the default namespace, from which
 	// FetchSkillFiles serves the skills of its steps on workers. Optional -
@@ -786,6 +785,11 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 	if req.Task.AttemptId != "" && !dispatchAttemptIDPattern.MatchString(req.Task.AttemptId) {
 		return nil, status.Error(codes.InvalidArgument, "invalid task.AttemptId")
 	}
+	if req.Task.PreviousStatus != nil {
+		if _, err := convert.ProtoToDAGRunStatus(req.Task.PreviousStatus); err != nil {
+			return nil, status.Error(codes.InvalidArgument, "invalid previous status of the task: "+err.Error())
+		}
+	}
 	if err := h.ensureWorkspaceBundle(ctx, req.Task); err != nil {
 		return nil, err
 	}
@@ -887,7 +891,7 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 		}
 	}
 	if shortfall != nil && req.Task.BoundNode != "" {
-		if errors.Is(shortfall, errNoConnectionWorkers) || errors.Is(shortfall, errNoIdentityWorkers) || errors.Is(shortfall, errNoAgentRunWorkers) ||
+		if errors.Is(shortfall, errNoConnectionWorkers) || errors.Is(shortfall, errNoAgentRunWorkers) ||
 			errors.Is(shortfall, errNoChatWorkers) || errors.Is(shortfall, errNoNamespaceWorkers) {
 			return nil, status.Errorf(codes.FailedPrecondition, "worker node %q: %v", req.Task.BoundNode, shortfall)
 		}
@@ -1097,7 +1101,7 @@ func taskDefinitionLoadOptionsWithParams(task *coordinatorv1.Task) ([]spec.LoadO
 		if err != nil {
 			return nil, fmt.Errorf("decode previous task status: %w", err)
 		}
-		if previousStatus != nil && len(previousStatus.ParamsList) > 0 {
+		if len(previousStatus.ParamsList) > 0 {
 			loadOpts = append(loadOpts, spec.WithParams(spec.QuoteRuntimeParams(previousStatus.ParamsList, nil)))
 		}
 	}
@@ -1177,7 +1181,7 @@ func queueDispatchStatusForTask(task *coordinatorv1.Task) (*ir.DAGRunStatus, err
 	if err != nil {
 		return nil, fmt.Errorf("failed to decode previous task status: %w", err)
 	}
-	if status == nil || status.Status != ir.Queued {
+	if status.Status != ir.Queued {
 		return nil, nil
 	}
 	return status, nil
@@ -1832,18 +1836,19 @@ func retriedStatus(task *coordinatorv1.Task) (*ir.DAGRunStatus, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decode previous task status: %w", err)
 	}
-	if previous == nil {
-		return &ir.DAGRunStatus{}, nil
-	}
 	return previous, nil
 }
 
 // applyTaskWorkerSelector records the selector the task was dispatched with in
 // the attempt's DAG snapshot, so a retry, a reschedule, or a queued re-dispatch
-// routes the way the run was routed, not the way its YAML would.
+// routes the way the run was routed, not the way its YAML would. No worker
+// matches a selector that the caller left unresolved, so the run is not recorded.
 func applyTaskWorkerSelector(dag *ir.DAG, task *coordinatorv1.Task) {
 	if len(task.WorkerSelector) == 0 {
 		return
+	}
+	for key, value := range task.WorkerSelector {
+		dag.Unplaced = dag.Unplaced || strings.Contains(key+value, "${")
 	}
 	dag.WorkerSelector = maps.Clone(task.WorkerSelector)
 	dag.ForceLocal = false
@@ -2059,8 +2064,8 @@ func (h *Handler) markPreparedAttemptDispatchFailed(ctx context.Context, task *c
 // none carries the task's selector or target, errNoConnectionWorkers when
 // none of those runs every connection consumer that needs reports the task
 // uses, errNoAgentRunWorkers when agent.run is the only consumer they lack,
-// errNoChatWorkers when chat steps are, errNoIdentityWorkers when the key
-// identity is, errNoNamespaceWorkers when none of those runs another namespace's task
+// errNoChatWorkers when chat steps are,
+// errNoNamespaceWorkers when none of those runs another namespace's task
 // and the task is one, nil when one can take it. needs is called only once
 // the first two pass, so a dispatch they refuse loads no definition.
 func workerShortfall(healthyWorkers []dispatch.WorkerHeartbeatRecord, task *coordinatorv1.Task, needs func() taskNeeds) error {
@@ -2083,8 +2088,7 @@ func workerShortfall(healthyWorkers []dispatch.WorkerHeartbeatRecord, task *coor
 // connectionShortfall tells why no worker of workers that carries selector
 // and targetWorkerID runs each of consumers: errNoChatWorkers when one runs
 // each of them but chat steps, errNoAgentRunWorkers when one runs each of
-// them but agent.run, errNoIdentityWorkers when one runs each of them but
-// identity, errNoConnectionWorkers otherwise.
+// them but agent.run, errNoConnectionWorkers otherwise.
 func connectionShortfall(workers []dispatch.WorkerHeartbeatRecord, selector map[string]string, targetWorkerID string, consumers []string) error {
 	withoutChat := slices.DeleteFunc(slices.Clone(consumers), func(consumer string) bool {
 		return consumer == spec.ConnectionConsumerChat
@@ -2097,12 +2101,6 @@ func connectionShortfall(workers []dispatch.WorkerHeartbeatRecord, selector map[
 	})
 	if len(others) < len(consumers) && anyWorkerMatches(workers, selector, targetWorkerID, taskNeeds{connectionConsumers: others}) {
 		return errNoAgentRunWorkers
-	}
-	withoutIdentity := slices.DeleteFunc(slices.Clone(consumers), func(consumer string) bool {
-		return consumer == connection.ConsumerIdentity
-	})
-	if len(withoutIdentity) < len(consumers) && anyWorkerMatches(workers, selector, targetWorkerID, taskNeeds{connectionConsumers: withoutIdentity}) {
-		return errNoIdentityWorkers
 	}
 	return errNoConnectionWorkers
 }
@@ -2155,8 +2153,6 @@ func (h *Handler) markPreparedAttemptHeld(ctx context.Context, task *coordinator
 		conditions = ir.NoNamespaceWorkerConditions(now)
 	case errors.Is(shortfall, errNoConnectionWorkers):
 		conditions = ir.NoConnectionWorkerConditions(now)
-	case errors.Is(shortfall, errNoIdentityWorkers):
-		conditions = ir.NoIdentityWorkerConditions(now)
 	case errors.Is(shortfall, errNoAgentRunWorkers):
 		conditions = ir.NoAgentRunWorkerConditions(now)
 	case errors.Is(shortfall, errNoChatWorkers):
@@ -2494,11 +2490,7 @@ func heldDispatchFailure(task *dispatch.DispatchTask, wait time.Duration) string
 	default:
 		reason = fmt.Sprintf("no worker became available within %s", wait)
 	}
-	switch {
-	case slices.Contains(task.ConnectionConsumers, connection.ConsumerIdentity):
-		// Every worker that supports identities supports connections.
-		reason += "; the DAG uses an identity, so the matching workers must support it: upgrade older ones"
-	case task.NeedsConnectionTokens:
+	if task.NeedsConnectionTokens {
 		reason += "; the DAG declares connections, so the matching workers must support them: upgrade older ones"
 	}
 	return reason
@@ -4226,7 +4218,7 @@ func withChatStepMessages(ctx context.Context, attempt dagrun.Attempt, task *coo
 		return nil
 	}
 	previous, err := convert.ProtoToDAGRunStatus(task.PreviousStatus)
-	if err != nil || previous == nil {
+	if err != nil {
 		return err
 	}
 	if err := readChatStepMessages(ctx, attempt, previous); err != nil {

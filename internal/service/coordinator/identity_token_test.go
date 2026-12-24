@@ -75,8 +75,8 @@ steps:
 `
 )
 
-// identityFixture is a coordinator of a server with workload identity on. The
-// DAG backup is the file etl/backup.yaml of its DAG directory.
+// identityFixture is a coordinator that signs identity tokens. The DAG
+// backup is the file etl/backup.yaml of its DAG directory.
 type identityFixture struct {
 	h     *Handler
 	ctx   context.Context
@@ -291,6 +291,23 @@ func (a *identityAttempt) mint(req *coordinatorv1.MintIdentityTokenRequest) (*co
 	return a.h.MintIdentityToken(a.worker, req)
 }
 
+// admit sends req as the worker's request before the first step of a run.
+func (a *identityAttempt) admit(req *coordinatorv1.AdmitIdentitiesRequest) error {
+	req.WorkerId, req.AttemptKey, req.AttemptId = identityWorker, a.task.AttemptKey, a.task.AttemptId
+	req.ClaimToken = a.task.ClaimToken
+	_, err := a.h.AdmitIdentities(a.worker, req)
+	return err
+}
+
+// connectVaultOps creates the connection of the secret of backupDAG.
+func (f *identityFixture) connectVaultOps(t *testing.T) {
+	t.Helper()
+	f.connect(t, "vault-ops", ir.IdentityTarget{
+		Provider: ir.IdentityProviderVault, Audience: "vault", Scope: ir.IdentityScopeNamespace,
+		Vault: &ir.VaultIdentity{Address: "https://vault.example.com", Role: "dagu"},
+	})
+}
+
 // claimsOf returns the claims of token but those that time and chance decide.
 func claimsOf(t *testing.T, token string) map[string]any {
 	t.Helper()
@@ -320,7 +337,7 @@ func TestMintIdentityToken(t *testing.T) {
 	subject := "server:" + identityServerID + ":namespace:ops:dag:etl/backup"
 	assert.Equal(t, map[string]any{
 		"iss": identityIssuer, "sub": subject, "aud": "sts.amazonaws.com",
-		"server_id": identityServerID, "namespace": "ops", "dag": "etl/backup", "dag_source": "dag",
+		"server_id": identityServerID, "namespace": "ops", "dag": "dag:etl/backup",
 		"run_id": "run-1", "attempt_id": run.task.AttemptId, "root_dag": "dag:etl/backup", "root_run_id": "run-1",
 		"step": "upload", "step_retry": float64(2), "identity": "aws",
 	}, claimsOf(t, resp.GetToken()))
@@ -343,10 +360,7 @@ func TestMintIdentityToken(t *testing.T) {
 func TestMintIdentityTokenSecret(t *testing.T) {
 	t.Parallel()
 	f := newIdentityFixture(t)
-	f.connect(t, "vault-ops", ir.IdentityTarget{
-		Provider: ir.IdentityProviderVault, Audience: "vault", Scope: ir.IdentityScopeNamespace,
-		Vault: &ir.VaultIdentity{Address: "https://vault.example.com", Role: "dagu"},
-	})
+	f.connectVaultOps(t)
 	run := f.start(t, f.backupTask())
 
 	resp, err := run.mint(&coordinatorv1.MintIdentityTokenRequest{Connection: "vault-ops"})
@@ -455,6 +469,10 @@ func TestMintIdentityTokenCaller(t *testing.T) {
 		resp, err := f.h.MintIdentityToken(f.ctx, req)
 		assert.Equal(t, codes.PermissionDenied, status.Code(err), name)
 		assert.Nil(t, resp, name)
+		_, err = f.h.AdmitIdentities(f.ctx, &coordinatorv1.AdmitIdentitiesRequest{
+			WorkerId: req.WorkerId, AttemptKey: req.AttemptKey, AttemptId: req.AttemptId, ClaimToken: req.ClaimToken,
+		})
+		assert.Equal(t, codes.PermissionDenied, status.Code(err), name)
 	}
 }
 
@@ -510,11 +528,8 @@ func TestMintIdentityTokenChildRun(t *testing.T) {
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
 	assert.ErrorContains(t, err, "the attempt has the final status succeeded")
 
-	// A new attempt of the child run checks its identities before it reports.
-	check := request()
-	check.CheckOnly = true
-	_, err = run.mint(check)
-	require.NoError(t, err)
+	// A new attempt of the child run is admitted before it reports.
+	require.NoError(t, run.admit(&coordinatorv1.AdmitIdentitiesRequest{DagName: "restore", DagRunId: "child-1", Calls: request().Calls}))
 }
 
 // A step of a child run that ended gets no token, also when the file of the
@@ -647,7 +662,7 @@ func TestIdentityDAGFile(t *testing.T) {
 			}
 			require.NoError(t, err)
 			claims := claimsOf(t, resp.GetToken())
-			assert.Equal(t, test.want, claims["dag_source"].(string)+":"+claims["dag"].(string))
+			assert.Equal(t, test.want, claims["dag"])
 		})
 	}
 }
@@ -684,25 +699,55 @@ func TestIdentityRootDAG(t *testing.T) {
 		claims := claimsOf(t, resp.GetToken())
 		assert.Equal(t, test.want, claims["root_dag"])
 		assert.Equal(t, "root-1", claims["root_run_id"])
-		assert.Equal(t, "etl/backup", claims["dag"])
+		assert.Equal(t, "dag:etl/backup", claims["dag"])
 	}
 }
 
-// A check of an identity connection answers its settings, once a token for it
-// could be minted.
+// A check of an identity connection answers its settings.
 func TestCheckIdentityConnection(t *testing.T) {
 	t.Parallel()
 	const google = "projects/123/locations/global/workloadIdentityPools/dagu/providers/osaka"
 	definition := "labels: [workspace=ops]\nidentity: lake\nsteps:\n  - run: ls\n"
+	f := newIdentityFixture(t)
+	f.connect(t, "lake", ir.IdentityTarget{Provider: ir.IdentityProviderGCP, GCP: &ir.GCPIdentity{PoolProvider: google}})
+	run := f.start(t, &coordinatorv1.Task{
+		Operation: coordinatorv1.Operation_OPERATION_START, DagRunId: "run-1", Target: "load", Definition: definition,
+		SourceFile: f.writeDAG(t, "etl/load.yaml", definition),
+	})
+	resp, err := f.h.ResolveConnectionToken(f.ctx, &coordinatorv1.ResolveConnectionTokenRequest{
+		WorkerId: identityWorker, AttemptKey: run.task.AttemptKey, AttemptId: run.task.AttemptId, ClaimToken: run.task.ClaimToken,
+		Connection: "lake", CheckOnly: true,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "gcp", resp.GetBinding().GetProvider())
+	target, err := convert.ProtoToIdentityTarget(resp.GetBinding().GetIdentity())
+	require.NoError(t, err)
+	assert.Equal(t, ir.IdentityTarget{
+		Provider: ir.IdentityProviderGCP, Scope: ir.IdentityScopeDAG,
+		Audience: "https://iam.googleapis.com/" + google, GCP: &ir.GCPIdentity{PoolProvider: google},
+	}, target)
+}
+
+// A run is admitted before its first step, so also before the first status of a
+// child run. A refusal names the identity and the reason.
+func TestAdmitIdentities(t *testing.T) {
+	t.Parallel()
+	restore := convert.DAGCallsToProto([]ir.DAGCall{callOf("restore", definitionIn(t, backupDAG, "restore"))})
 	for name, test := range map[string]struct {
-		folder       string
+		request      *coordinatorv1.AdmitIdentitiesRequest
 		disconnected bool
-		want         string
+		// connected is whether the connection that the DAG names exists.
+		connected bool
+		code      codes.Code
+		want      string
 	}{
-		"Answered":       {"etl", false, ""},
-		"NotConnected":   {"etl", true, "not connected to Dagu Cloud"},
-		"LongDAGPath":    {strings.Repeat("etl", 30), false, "more than the 127 that Google Cloud accepts"},
-		"NonASCIIFolder": {"日次", false, `connection "lake": the DAG "日次/load" gets no identity token`},
+		"Run":          {request: &coordinatorv1.AdmitIdentitiesRequest{}, connected: true},
+		"ChildRun":     {request: &coordinatorv1.AdmitIdentitiesRequest{DagName: "restore", DagRunId: "child-1", Calls: restore}},
+		"NoConnection": {request: &coordinatorv1.AdmitIdentitiesRequest{}, code: codes.NotFound, want: `connection "vault-ops": connection not found`},
+		"NotConnected": {request: &coordinatorv1.AdmitIdentitiesRequest{}, connected: true, disconnected: true,
+			code: codes.FailedPrecondition, want: "not connected to Dagu Cloud"},
+		"NoCall": {request: &coordinatorv1.AdmitIdentitiesRequest{DagName: "restore", DagRunId: "child-1"},
+			code: codes.PermissionDenied, want: `the DAG-run child-1 of the DAG "restore"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -710,53 +755,18 @@ func TestCheckIdentityConnection(t *testing.T) {
 			f.h.defaults.IdentitySigner.Minter = func() *identity.Minter {
 				return identity.NewMinter(f.keys, identityServer(!test.disconnected))
 			}
-			f.connect(t, "lake", ir.IdentityTarget{Provider: ir.IdentityProviderGCP, GCP: &ir.GCPIdentity{PoolProvider: google}})
-			run := f.start(t, &coordinatorv1.Task{
-				Operation: coordinatorv1.Operation_OPERATION_START, DagRunId: "run-1", Target: "load", Definition: definition,
-				SourceFile: f.writeDAG(t, test.folder+"/load.yaml", definition),
-			})
-			resp, err := f.h.ResolveConnectionToken(f.ctx, &coordinatorv1.ResolveConnectionTokenRequest{
-				WorkerId: identityWorker, AttemptKey: run.task.AttemptKey, AttemptId: run.task.AttemptId, ClaimToken: run.task.ClaimToken,
-				Connection: "lake", CheckOnly: true,
-			})
-			if test.want != "" {
-				assert.Equal(t, codes.InvalidArgument, status.Code(err))
-				assert.ErrorContains(t, err, test.want)
+			if test.connected {
+				f.connectVaultOps(t)
+			}
+			err := f.start(t, f.backupTask()).admit(test.request)
+			if test.want == "" {
+				require.NoError(t, err)
 				return
 			}
-			require.NoError(t, err)
-			assert.Equal(t, "gcp", resp.GetBinding().GetProvider())
-			target, err := convert.ProtoToIdentityTarget(resp.GetBinding().GetIdentity())
-			require.NoError(t, err)
-			assert.Equal(t, ir.IdentityTarget{
-				Provider: ir.IdentityProviderGCP, Scope: ir.IdentityScopeDAG,
-				Audience: "https://iam.googleapis.com/" + google, GCP: &ir.GCPIdentity{PoolProvider: google},
-			}, target)
+			assert.Equal(t, test.code, status.Code(err))
+			assert.ErrorContains(t, err, test.want)
 		})
 	}
-}
-
-// A check answers the settings alone. It comes before the first step, so also
-// before the first status of a child run. It refuses what the DAG does not name.
-func TestMintIdentityTokenCheck(t *testing.T) {
-	t.Parallel()
-	f := newIdentityFixture(t)
-	run := f.start(t, f.backupTask())
-	for name, req := range map[string]*coordinatorv1.MintIdentityTokenRequest{
-		"DAG":  {Provider: "aws", StepName: "upload"},
-		"Step": {Provider: "oidc", StepName: "vault"},
-		"Child": called(&coordinatorv1.MintIdentityTokenRequest{
-			Provider: "oidc", StepName: "download", DagName: "restore", DagRunId: "child-1",
-		}, callOf("restore", definitionIn(t, backupDAG, "restore"))),
-	} {
-		req.CheckOnly = true
-		resp, err := run.mint(req)
-		require.NoError(t, err, name)
-		assert.Equal(t, req.GetProvider(), resp.GetTarget().GetProvider(), name)
-		assert.Empty(t, resp.GetToken(), name)
-	}
-	_, err := run.mint(&coordinatorv1.MintIdentityTokenRequest{Provider: "aws", StepName: "notify", CheckOnly: true})
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
 }
 
 // fakeCloud is Dagu Cloud. It serves the keys that it is sent under issuer, or
@@ -777,65 +787,30 @@ func (c *fakeCloud) PublishIdentityKeys(ctx context.Context, keys identity.JWKS,
 	return cloudconn.IdentityIssuer{Issuer: c.issuer, JWKS: keys}, c.err
 }
 
-// A worker checks each identity of a run before the first step. The first check
-// sends the server's keys to Dagu Cloud, so a run waits for that once, for a
-// bounded time, and goes on when it fails. A run that any check refuses sends
+// The admission of a run sends the server's keys to Dagu Cloud. The run waits for
+// that for a bounded time, and goes on when it fails. A run that is refused sends
 // nothing.
-func TestMintIdentityTokenUploadsKeys(t *testing.T) {
+func TestAdmitIdentitiesUploadsKeys(t *testing.T) {
 	t.Parallel()
-	const ops = "labels: [workspace=ops]\n"
-	for name, test := range map[string]struct {
-		definition string
-		// checks are those of a worker, in its order.
-		checks []*coordinatorv1.MintIdentityTokenRequest
-	}{
-		"DAG": {backupDAG, []*coordinatorv1.MintIdentityTokenRequest{
-			{Connection: "vault-ops"}, {Provider: "aws", StepName: "upload"}, {Provider: "oidc", StepName: "vault"},
-		}},
-		"Secret": {ops + "secrets:\n  - {name: PW, provider: vault, key: kv/pw, options: {identity: vault-ops}}\n" +
-			"steps:\n  - {id: a, run: ls, identity: {oidc: my-api}}\n", []*coordinatorv1.MintIdentityTokenRequest{
-			{Connection: "vault-ops"}, {Provider: "oidc", StepName: "a"},
-		}},
-		"Steps": {ops + "steps:\n  - {id: a, run: ls}\n  - {id: b, run: ls, identity: vault-ops}\n  - {id: c, run: ls, identity: {oidc: my-api}}\n",
-			[]*coordinatorv1.MintIdentityTokenRequest{
-				{Connection: "vault-ops", StepName: "b"}, {Provider: "oidc", StepName: "c"},
-			}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			f := newIdentityFixture(t)
-			cloud := &fakeCloud{issuer: identityIssuer, err: errors.New("no route to Dagu Cloud")}
-			f.h.defaults.IdentitySigner.UploadKeys = cloudidentity.New(cloudidentity.Config{
-				Server: identityServer(true), Keys: f.keys, Cloud: cloud, State: filemonitor.NewStateStore(filepath.Join(t.TempDir(), "state.json")),
-			}).UploadForRun
-			task := f.backupTask()
-			task.Definition, task.SourceFile = test.definition, f.writeDAG(t, "etl/backup.yaml", test.definition)
-			run := f.start(t, task)
-			admit := func() error {
-				var errs []error
-				for _, check := range test.checks {
-					check.CheckOnly = true
-					_, err := run.mint(check)
-					errs = append(errs, err)
-				}
-				return errors.Join(errs...)
-			}
+	f := newIdentityFixture(t)
+	cloud := &fakeCloud{issuer: identityIssuer, err: errors.New("no route to Dagu Cloud")}
+	f.h.defaults.IdentitySigner.UploadKeys = cloudidentity.New(cloudidentity.Config{
+		Server: identityServer(true), Keys: f.keys, Cloud: cloud, State: filemonitor.NewStateStore(filepath.Join(t.TempDir(), "state.json")),
+	}).UploadForRun
+	run := f.start(t, f.backupTask())
+	admit := func() error { return run.admit(&coordinatorv1.AdmitIdentitiesRequest{}) }
 
-			require.ErrorContains(t, admit(), "vault-ops")
-			assert.Empty(t, cloud.got)
+	require.ErrorContains(t, admit(), "vault-ops")
+	assert.Empty(t, cloud.got)
 
-			f.connect(t, "vault-ops", ir.IdentityTarget{
-				Provider: ir.IdentityProviderVault, Audience: "vault", Vault: &ir.VaultIdentity{Address: "https://vault.example.com", Role: "dagu"},
-			})
-			require.NoError(t, admit())
-			assert.Len(t, cloud.got, 1)
-			assert.True(t, cloud.bounded)
-			assert.Contains(t, f.logs.String(), "no route to Dagu Cloud")
+	f.connectVaultOps(t)
+	require.NoError(t, admit())
+	assert.Len(t, cloud.got, 1)
+	assert.True(t, cloud.bounded)
+	assert.Contains(t, f.logs.String(), "no route to Dagu Cloud")
 
-			cloud.err = nil
-			require.NoError(t, admit())
-			require.NoError(t, admit())
-			assert.Len(t, cloud.got, 2, "accepted keys are not sent again")
-		})
-	}
+	cloud.err = nil
+	require.NoError(t, admit())
+	require.NoError(t, admit())
+	assert.Len(t, cloud.got, 2, "accepted keys are not sent again")
 }

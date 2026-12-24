@@ -91,7 +91,7 @@ func TestConnectionAddIdentity(t *testing.T) {
 				Services: []api.ConnectionServiceRequest{}, Identity: &tt.want,
 			}, body)
 			assert.Contains(t, out.String(), "Added identity connection target.")
-			assert.Contains(t, out.String(), "dagu connection test target --workspace ops")
+			assert.Contains(t, out.String(), "dagu identity setup <dag> --workspace ops")
 			for i := 1; i < len(tt.args); i += 2 {
 				assert.Contains(t, out.String(), tt.args[i])
 			}
@@ -179,7 +179,7 @@ func TestConnectionChangeIdentity(t *testing.T) {
 	} {
 		err := change(t.Context())
 		require.ErrorContains(t, err, "is an identity connection, which has no account and no key", name)
-		require.ErrorContains(t, err, "dagu connection test aws-prod --workspace ops", name)
+		require.ErrorContains(t, err, "dagu identity test <dag> --identity aws-prod --workspace ops", name)
 	}
 	assert.NotContains(t, strings.Join(fake.sent(), "\n"), "/oauth-apps")
 
