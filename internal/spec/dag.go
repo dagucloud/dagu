@@ -1635,6 +1635,9 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 	}
 	inheritSSHAuth(effective, base, current)
 	effective.Unplaced = false // The load of current resolves what it inherits.
+	// The shell of current, chosen or default, replaces that of base, and the
+	// merge keeps a true of base over a false of current.
+	effective.ShellDefaulted = current.ShellDefaulted
 	effective.Params = mergeInheritedParams(base.Params, current.Params)
 	effective.AcceptedParams = current.AcceptedParams
 	applyHistoryRetentionOverride(effective, currentSpec.HistRetentionDays != nil, currentSpec.HistRetentionRuns != nil)
