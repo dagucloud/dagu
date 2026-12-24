@@ -14,8 +14,7 @@ Partially implemented. Implemented: the unset default of `peer.insecure`,
 and `peer.ca_key_file`, [`dagu peer init`](#dagu-peer-init), the
 [Coordinator Line](#coordinator-line), the
 [Coordinator Certificate](#coordinator-certificate),
-[One Port](#one-port), [Credentials](#credentials),
-[Require TLS](#require-tls), the
+[One Port](#one-port), [Require TLS](#require-tls), the
 [h2c Reasons](#h2c-reasons), the `connection`, `plaintextReason`,
 `certificateId`, `inviteId`, and `removing` of the
 [Workers List](#workers-list), `connection` and `plaintext_reason` in its
@@ -81,7 +80,9 @@ This spec does not define:
 
 - the meaning of `peer.cert_file`, `peer.key_file`, `peer.client_ca_file`,
   and `peer.skip_tls_verify`, which stays as it is
-- the peer token itself, which stays as it is
+- the peer token itself and `coordinator.require_token`, which stay as they
+  are, except that an unrevoked worker certificate and a client certificate
+  that `peer.client_ca_file` verified count as the peer token
 - Web UI and API HTTPS, and the HTTP health endpoints
 - reaching a coordinator behind NAT
 - the default listen address of the coordinator
@@ -120,9 +121,6 @@ A client is a peer process when it calls a coordinator.
 
 The peer token is `peer.token`, or the token the coordinator generates in
 its data directory.
-
-A credential is what a call proves its caller with, as
-[Credentials](#credentials) lists.
 
 h2c is HTTP/2 over plaintext TCP.
 
@@ -486,56 +484,29 @@ dagu peer init --out <dir>
 - TLS requests a client certificate and accepts a connection without one. A
   client certificate that does not chain to the peer CA fails the
   handshake.
+- `coordinator.require_token: true` limits who may call the coordinator to
+  callers with the peer token or a certificate that counts as it. The default
+  is `false`.
+- The peer token rules, including `coordinator.require_token`, apply alike
+  to calls over TLS and h2c.
+- A call over TLS with an unrevoked worker certificate counts as a call with
+  the peer token, including under `coordinator.require_token`, except for
+  the calls that [Coordinator Calls](#coordinator-calls) restrict. On a
+  coordinator with own certificates, so does a call with a client certificate
+  that `peer.client_ca_file` verified, until the certificate expires.
+- On a coordinator with a peer CA, the refusal of any other call for its peer
+  token names the command that lets a worker join. The command has the address
+  that the caller dialed, an IPv6 address in double quotes, or `<host:port>`
+  when a worker on another host cannot dial that address, such as a loopback
+  one:
+
+  ```text
+  the coordinator requires a peer token: set peer.token. A worker can join with an invite instead: run 'dagu worker invite --address 192.168.1.20:50055' on the coordinator's host
+  ```
+
 - A coordinator with own certificates serves TLS only, and checks client
   certificates against `peer.client_ca_file` when it is set. It serves no
   h2c, no built-in TLS, and no invite or enrollment calls.
-
-### Credentials
-
-A call proves a credential when it carries one of these:
-
-- the peer token
-- a worker certificate that is neither revoked nor expired
-- on a coordinator with own certificates, a client certificate that
-  `peer.client_ca_file` verified
-
-The rules are the same over TLS and h2c:
-
-- One credential is enough. A call that proves a certificate passes whatever
-  token it carries.
-- With `coordinator.require_token: true`, a call without a credential fails
-  with `Unauthenticated`.
-- With `false`, the default, such a call passes, unless it carries a token and
-  the coordinator's `peer.token` is set to another one. A generated token
-  refuses no other token, since coordinators that share no data directory
-  generate different ones.
-- The calls of [Coordinator Calls](#coordinator-calls) take only the peer
-  token. `Enroll` and the gRPC health service need no credential.
-- A worker gets an [identity token](116-workload-identity.md#tokens-on-workers)
-  only with a credential, whatever `coordinator.require_token` says.
-- The refusal says how to get a credential. With a peer CA, it names the
-  address the caller dialed, in double quotes for IPv6, or `<host:port>` when
-  `--address` of [`dagu worker invite`](#dagu-worker-invite) would not take
-  its form:
-
-  ```text
-  the coordinator requires a credential, and this call has none. For a worker, run 'dagu worker invite --address 192.168.1.20:50055' on the coordinator's host, and start the worker with the command it prints. For any other process, set peer.token to the coordinator's peer token
-  ```
-
-  Without a peer CA, there are no invites:
-
-  ```text
-  the coordinator requires a credential, and this call has none. Set peer.token to the coordinator's peer token, or set peer.client_ca_file on the coordinator and peer.cert_file and peer.key_file on this process
-  ```
-
-  With another token, each starts with `the peer token does not match the
-  coordinator's peer token` instead. No refusal says where the coordinator
-  keeps its token.
-- The coordinator logs a warning, with the caller's address, the method, and
-  what to do, for a call it refuses for its credential, `Coordinator refused a
-  call`, and for one it lets pass without, `Coordinator accepted a call without
-  a credential`. It logs each at most once per 10 minutes and remote host, and
-  at most 64 such lines in 10 minutes.
 
 ### Require TLS
 
@@ -1276,9 +1247,7 @@ dagu worker invite --address <host:port> [--reusable] [--expires <duration>]
   prints the change to make for each such coordinator to standard error,
   creates no invite, and exits with code 1. For `loopbackOnly`, the change
   follows `hostSource`, and without `builtinTLS`, it follows
-  `builtinTLSReason`, as the dialog's step 1 does. For a loopback
-  `--address`, a coordinator with built-in TLS is ready also when it is
-  `loopbackOnly`.
+  `builtinTLSReason`, as the dialog's step 1 does.
 - A failed call prints the coordinator's refusal, except that a refusal for
   the peer token says to set the same `peer.token` on the calling host. A
   coordinator that fails to generate, store, or delete the invite gets that
@@ -1287,15 +1256,14 @@ dagu worker invite --address <host:port> [--reusable] [--expires <duration>]
 - `--address` loses surrounding spaces, as in the Add worker dialog. It
   must be valid UTF-8, hold no invite, and be one `host:port` without a
   comma, which would split the printed `--worker.coordinators`. It takes
-  the addresses the Add worker dialog takes, and also a loopback address or
-  `localhost`, for a worker on the coordinator's own host that does not share
-  its data directory. The port is a decimal number
+  the addresses the Add worker dialog takes. The port is a decimal number
   from 1 to 65535 without a sign or leading zero. The host is a hostname of
   dot-separated labels of 1 to 63 letters, digits, hyphens, and
   underscores, neither starting nor ending with a hyphen, at most 253
-  characters, with no trailing dot, other than a container ID; an IPv4
-  address in dotted decimal; or an IPv6 address in brackets without a zone.
-  An IP address is not unspecified, link-local, multicast, or broadcast.
+  characters, with no trailing dot, other than `localhost` or a container
+  ID; an IPv4 address in dotted decimal; or an IPv6 address in brackets
+  without a zone. An IP address is not unspecified, loopback, link-local,
+  multicast, or broadcast.
 - When the output cannot be written, it tries to delete the invite it
   created and exits with code 1. It says, naming the invite by its ID only,
   that the invite was deleted, or that the delete failed and the invite
@@ -1303,8 +1271,7 @@ dagu worker invite --address <host:port> [--reusable] [--expires <duration>]
 - It logs no peer transport line, for the start or for any coordinator,
   even at the debug level.
 - On success it prints the invite kind and expiry, the invite, and the
-  command to run on the worker host, or for a loopback `--address`, on the
-  coordinator's host, and exits with code 0. The command
+  command to run on the worker host, and exits with code 0. The command
   quotes an address that a POSIX shell would change, such as an IPv6
   address in brackets:
 
@@ -1453,6 +1420,9 @@ and prints the message:
 
 ### Bring Your Own Certificates
 
+- Every certificate that `peer.client_ca_file` verifies counts as the peer
+  token, as [One Port](#one-port) states, so use a CA that signs for Dagu
+  only.
 - A coordinator with own certificates exits with code 1 at start when the
   key does not match the certificate, naming both files.
 - It warns at start when the certificate does not name the address it
@@ -1931,7 +1901,6 @@ handshake error that caused the fallback.
 | An acceptance of a task by a worker whose certificate is `removing` | Not accepted. Refused before its lease is written, the task returns to the queue when its claim expires; refused after, it ends through the stale-lease check. A retry of an acceptance that holds its lease goes on, as [Removal](#removal) states. When the certificate is `revoked`: `Unauthenticated`, with the message above |
 | A removal of a worker ID that no heartbeat or certificate names | `NotFound` |
 | A call over h2c with `coordinator.require_tls: true` | `Unauthenticated`, with the message of [Require TLS](#require-tls) |
-| Any other call without a credential, with `coordinator.require_token: true` | `Unauthenticated`, with the message of [Credentials](#credentials) |
 | An invite, removal, or join readiness call without the peer token | `Unauthenticated` |
 | An invite, removal, or join readiness call with a worker certificate | `PermissionDenied` |
 | An invite call or `Enroll` on a coordinator without a peer CA | `FailedPrecondition`, with the message of [Coordinator Calls](#coordinator-calls) |

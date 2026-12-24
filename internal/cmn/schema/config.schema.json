@@ -1488,7 +1488,7 @@
         },
         "require_token": {
           "type": "boolean",
-          "description": "Refuse calls without a credential: the peer token, a worker certificate from an invite, or a client certificate that peer.client_ca_file verified. When false, such calls are accepted with a warning. Default: false."
+          "description": "Reject calls that carry neither the peer token, a worker certificate from an invite, nor a client certificate that peer.client_ca_file verified. Default: false."
         },
         "require_tls": {
           "type": "boolean",

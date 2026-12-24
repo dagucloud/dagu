@@ -507,10 +507,10 @@ func coordinatorConnections(ctx *Context) (connection.Store, broker.Source, *aig
 	return nil, nil, nil
 }
 
-// coordinatorPeerAuth returns the credential check of coordinator calls, with
-// the configured peer.token or the token generated in the data directory. When
-// the generated token cannot be prepared and no credential is required, the
-// coordinator still starts and accepts calls with a warning.
+// coordinatorPeerAuth checks the peer token on coordinator calls: the
+// configured peer.token, or the token generated in the data directory. When the
+// generated token cannot be prepared and no token is required, the coordinator
+// still starts, without a token.
 func coordinatorPeerAuth(ctx *Context, cfg *config.Config) (*coordinator.PeerTokenAuth, error) {
 	require := cfg.Coordinator.RequireToken
 	if token := cfg.Core.Peer.Token; token != "" {

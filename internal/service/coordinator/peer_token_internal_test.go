@@ -4,16 +4,12 @@
 package coordinator
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"fmt"
-	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -25,7 +21,6 @@ import (
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
@@ -99,7 +94,7 @@ func TestPeerTokenAuth(t *testing.T) {
 			if test.method != "" {
 				callMethod = test.method
 			}
-			_, err := test.auth.authorize(callContext(t, test.client), callMethod)
+			err := test.auth.authorize(callContext(t, test.client), callMethod)
 			if test.wantDenied {
 				assert.Equal(t, codes.Unauthenticated, status.Code(err))
 			} else {
@@ -153,8 +148,24 @@ func TestReadPeerTokenRejectsNonPrintable(t *testing.T) {
 	require.Error(t, err)
 }
 
-// A client certificate is a credential when the peer CA signed it, or on a
-// coordinator without a peer CA, when peer.client_ca_file verified it.
+// A coordinator that does not require the token warns of a token from another
+// coordinator, which shows a wrong setup, and not of a call without one.
+func TestPeerTokenAuthWarnsOfOtherToken(t *testing.T) {
+	t.Parallel()
+
+	auth := NewPeerTokenAuth("token", false, false)
+	lines := captureClientLogs(t, func(ctx context.Context) {
+		assert.NoError(t, auth.authorize(ctx, coordinatorv1.CoordinatorService_Poll_FullMethodName))
+		withOther := metadata.NewIncomingContext(ctx, metadata.Pairs(peerTokenMetadataKey, "other"))
+		assert.NoError(t, auth.authorize(withOther, coordinatorv1.CoordinatorService_Poll_FullMethodName))
+	})
+	require.Len(t, lines, 1)
+	assert.Equal(t, "Coordinator accepted a call with another coordinator's peer token", lines[0].Msg)
+}
+
+// A client certificate counts as the peer token when the peer CA signed it, or
+// on a coordinator without a peer CA, when peer.client_ca_file verified it.
+// The latter ends with the certificate, also on an open connection.
 // Administration calls take neither.
 func TestPeerTokenAuthClientCertificate(t *testing.T) {
 	t.Parallel()
@@ -164,28 +175,29 @@ func TestPeerTokenAuthClientCertificate(t *testing.T) {
 	require.NoError(t, err)
 	otherCA, err := LoadOrCreatePeerCA(filepath.Join(dir, "other", "ca.pem"))
 	require.NoError(t, err)
-	leaf := &x509.Certificate{Subject: pkix.Name{CommonName: "certificate-id"}, NotAfter: time.Now().Add(time.Hour)}
-	ctx := workerCertificateContext(leaf, peerCA)
+	valid, expired := time.Now().Add(time.Hour), time.Now().Add(-time.Second)
 
 	for _, tc := range []struct {
 		name               string
 		peerCA             *PeerCA
+		notAfter           time.Time
 		want               codes.Code
 		wantAdministration codes.Code
 	}{
-		{name: "peer CA", peerCA: peerCA, want: codes.OK, wantAdministration: codes.PermissionDenied},
-		{name: "another peer CA", peerCA: otherCA, want: codes.Unauthenticated, wantAdministration: codes.Unauthenticated},
-		{name: "own certificates", want: codes.OK, wantAdministration: codes.Unauthenticated},
+		{name: "peer CA", peerCA: peerCA, notAfter: valid, want: codes.OK, wantAdministration: codes.PermissionDenied},
+		{name: "another peer CA", peerCA: otherCA, notAfter: valid, want: codes.Unauthenticated, wantAdministration: codes.Unauthenticated},
+		{name: "own certificates", notAfter: valid, want: codes.OK, wantAdministration: codes.Unauthenticated},
+		{name: "own certificates, expired", notAfter: expired, want: codes.Unauthenticated, wantAdministration: codes.Unauthenticated},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			leaf := &x509.Certificate{Subject: pkix.Name{CommonName: "certificate-id"}, NotAfter: tc.notAfter}
+			ctx := workerCertificateContext(leaf, peerCA)
 			auth := NewPeerTokenAuth("token", true, true)
 			h := NewHandler(HandlerConfig{PeerCA: tc.peerCA})
 			h.removals.load(nil)
 			auth.AcceptWorkerCertificates(h)
-			_, err := auth.authorize(ctx, coordinatorv1.CoordinatorService_Poll_FullMethodName)
-			assert.Equal(t, tc.want, status.Code(err))
-			_, err = auth.authorize(ctx, coordinatorv1.CoordinatorService_CreateInvite_FullMethodName)
-			assert.Equal(t, tc.wantAdministration, status.Code(err))
+			assert.Equal(t, tc.want, status.Code(auth.authorize(ctx, coordinatorv1.CoordinatorService_Poll_FullMethodName)))
+			assert.Equal(t, tc.wantAdministration, status.Code(auth.authorize(ctx, coordinatorv1.CoordinatorService_CreateInvite_FullMethodName)))
 		})
 	}
 }
@@ -208,52 +220,13 @@ func TestPeerTokenAuthExpiredWorkerCertificate(t *testing.T) {
 	auth.AcceptWorkerCertificates(h)
 
 	expired := workerCertificateContext(&x509.Certificate{Subject: pkix.Name{CommonName: "expired"}, NotAfter: expiry}, peerCA)
-	_, err = auth.authorize(expired, poll)
+	err = auth.authorize(expired, poll)
 	assert.Equal(t, codes.Unauthenticated, status.Code(err))
 	assert.Equal(t, "the worker certificate expired: enroll the worker again", status.Convert(err).Message())
-	_, err = auth.authorize(expired, coordinatorv1.CoordinatorService_Enroll_FullMethodName)
-	assert.NoError(t, err)
+	assert.NoError(t, auth.authorize(expired, coordinatorv1.CoordinatorService_Enroll_FullMethodName))
 
 	legacy := workerCertificateContext(&x509.Certificate{Subject: pkix.Name{CommonName: "legacy"}, NotAfter: peerCANoExpiry}, peerCA)
-	_, err = auth.authorize(legacy, poll)
-	assert.NoError(t, err)
-}
-
-// A coordinator says which host calls without a credential and what to run,
-// once per host, however often the host calls.
-func TestPeerTokenAuthLogsUncredentialed(t *testing.T) {
-	t.Parallel()
-
-	logs := &bytes.Buffer{}
-	call := func(auth *PeerTokenAuth, addr string) {
-		tcp, err := net.ResolveTCPAddr("tcp", addr)
-		require.NoError(t, err)
-		ctx := logger.WithLogger(t.Context(), logger.NewLogger(logger.WithQuiet(), logger.WithWriter(logs)))
-		_, _ = auth.authorize(peer.NewContext(ctx, &peer.Peer{Addr: tcp}), coordinatorv1.CoordinatorService_Heartbeat_FullMethodName)
-	}
-
-	closed := NewPeerTokenAuth("token", false, true)
-	call(closed, "192.0.2.1:4001")
-	call(closed, "192.0.2.1:4002")
-	call(closed, "192.0.2.2:4001")
-	assert.Equal(t, 2, strings.Count(logs.String(), "Coordinator refused a call"))
-	assert.Contains(t, logs.String(), `"peer":"192.0.2.1:4001"`)
-	assert.Contains(t, logs.String(), `"peer":"192.0.2.2:4001"`)
-	assert.Contains(t, logs.String(), "Set peer.token to the coordinator's peer token")
-
-	logs.Reset()
-	open := NewPeerTokenAuth("token", false, false)
-	call(open, "192.0.2.1:4001")
-	call(open, "192.0.2.1:4002")
-	assert.Equal(t, 1, strings.Count(logs.String(), "Coordinator accepted a call without a credential"))
-	assert.Contains(t, logs.String(), "coordinator.require_token: true")
-
-	// Many hosts do not fill the log.
-	logs.Reset()
-	for i := range 2 * maxUncredentialedLogs {
-		call(closed, fmt.Sprintf("198.51.100.%d:4001", i))
-	}
-	assert.LessOrEqual(t, strings.Count(logs.String(), "Coordinator refused a call"), maxUncredentialedLogs)
+	assert.NoError(t, auth.authorize(legacy, poll))
 }
 
 // workerCertificateContext is the context of a call over TLS whose client

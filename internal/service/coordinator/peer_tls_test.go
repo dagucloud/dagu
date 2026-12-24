@@ -307,6 +307,48 @@ func TestPeerTransportClientCertificate(t *testing.T) {
 	}
 }
 
+// With coordinator.require_token, a client certificate that
+// peer.client_ca_file verified passes without the peer token, whatever token
+// comes with it. One that the coordinator did not verify, or that allows no
+// client authentication, does not (Spec 108 §One Port).
+func TestPeerTransportOwnClientCertificate(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	serverCert, serverKey := peercert.Write(t, dir, peercert.Options{
+		Name: "server", IPAddresses: loopback, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	})
+	clientCert, clientKey := peercert.Write(t, dir, peercert.Options{Name: "client"})
+	verifiedBy := func(clientCA string) grpc.ServerOption {
+		return mutualTLSCreds(t, serverCert, serverKey, clientCA, tls.RequireAndVerifyClientCert, tls.VersionTLS13)
+	}
+
+	for _, tc := range []struct {
+		name              string
+		server            grpc.ServerOption
+		certFile, keyFile string
+		token             string
+		want              bool
+	}{
+		{name: "Verified", server: verifiedBy(clientCert), certFile: clientCert, keyFile: clientKey, want: true},
+		{name: "VerifiedOtherToken", server: verifiedBy(clientCert), certFile: clientCert, keyFile: clientKey, token: "other", want: true},
+		{name: "NotVerified", server: tlsCreds(t, serverCert, serverKey), certFile: clientCert, keyFile: clientKey},
+		{name: "ServerCertificate", server: verifiedBy(serverCert), certFile: serverCert, keyFile: serverKey},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			auth := coordinator.NewPeerTokenAuth(peerTLSToken, true, true)
+			addr := startCheckServer(t, tc.server, grpc.ChainUnaryInterceptor(auth.UnaryInterceptor()))
+			config := coordinator.DefaultConfig()
+			config.Insecure = false
+			config.CAFile, config.CertFile, config.KeyFile, config.Token = serverCert, tc.certFile, tc.keyFile, tc.token
+
+			result := coordinator.Check(t.Context(), config, checkMember(t, addr))
+			assert.Equal(t, tc.want, result.Passed(), "%+v", result)
+		})
+	}
+}
+
 // A connection that sends no byte, or only the first byte of a TLS record,
 // holds no other connection, and the server closes it at its connection
 // timeout.
