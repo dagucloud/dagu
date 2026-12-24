@@ -463,10 +463,15 @@ func TestStoreFullScanFindsUnmarkedRun(t *testing.T) {
 	attempt, _ := writeRetryCandidateStatus(t, ctx, older, retryCandidateDAG(), now, "failed-run", ir.Failed)
 	require.NoError(t, attempt.Close(ctx))
 
+	// A walk of the run history rebuilds a missing candidate folder.
+	candidateDir := filepath.Join(root, "dag-runs", "retry-dag", "dag-runs", "2026", "06", "08", ".dagrun.retry-candidates")
+	require.NoError(t, os.RemoveAll(candidateDir))
 	repository, _ := newMarkedRepository(root)
 	from := persis.NewUTC(now.Add(-time.Hour))
 	assert.Empty(t, listedRunIDs(t)(repository.ListMarkedRetryCandidates(ctx, from)))
+	assert.NoDirExists(t, candidateDir)
 	assert.Equal(t, []string{"failed-run"}, listedRunIDs(t)(repository.ListRetryCandidates(ctx, from)))
+	assert.DirExists(t, candidateDir)
 }
 
 // A scan removes the marker of a run that is gone or older than the retry
