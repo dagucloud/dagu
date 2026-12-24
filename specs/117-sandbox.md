@@ -276,7 +276,9 @@ through one, and the run fails, as for a missing file. A folder that a person
 moved on the host since Dagu shared it can count as one that Dagu never shared.
 So can a folder of a volume that was mounted again since, as after a reboot, if
 the path to it is another one now, or if another volume was mounted in its place
-meanwhile.
+meanwhile. A link that something on the host copied to a folder that Dagu never
+shared counts as one of the host, and each data directory of Dagu has its own list
+of shared folders.
 
 A shared path cannot be the root folder, or `/proc`, `/sys`, `/dev`, or `/.dagu`,
 or lie in one of them, nor lead through symbolic links to the root folder of the

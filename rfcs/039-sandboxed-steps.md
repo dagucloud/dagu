@@ -573,7 +573,10 @@ its place.
   and `.git` too. Commit or push what must not be lost.
 - **What the host does with the results.** An agent can write a script, a
   `Makefile`, or a git hook in the working directory. A host step that runs it
-  runs it with the host's rights. Run such steps in the sandbox too.
+  runs it with the host's rights. Run such steps in the sandbox too. The same
+  holds for `.env`: Dagu loads it from the working directory when a run starts,
+  so an agent that writes it sets variables, such as `PATH`, for the host steps
+  of the next run.
 - **What the working directory holds.** The agent can read `.env` there, and
   can send it to the Internet. Keep secrets outside the directory, or use
   `network` to limit where it can go.
@@ -585,6 +588,10 @@ its place.
   list, and a link that a sandbox made in it is then followed. The same holds
   for a folder on a disk that is mounted again at another path, or that another
   disk replaced for a time.
+- **A copy of a link.** A link that a sandbox made is an ordinary link once
+  something on the host copies it, as `cp -a` or `git clone` does, to a folder
+  that Dagu did not share. Dagu follows it there. The list of shared folders is
+  also that of one data directory: a Dagu with another one does not know it.
 - **Flaws in the sandbox.** A bug in gVisor, in the VM software, or in the CPU
   can break the boundary.
 
