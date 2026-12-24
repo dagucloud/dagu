@@ -466,6 +466,9 @@ func newScheduler(
 	// Resolve IsSuspended once at construction time.
 	eventCh := er.Events()
 	isSuspended := newSuspensionChecker(pauseStore, dagRepository.IsSuspended)
+	suspensionSnapshot := newSuspensionSnapshot(pauseStore, func(ctx context.Context) (IsSuspendedFunc, error) {
+		return dagRepository.SuspensionSnapshot(ctx)
+	})
 	isDisabled := newDisabledChecker(sc.dagLoadOptions())
 	processor := NewQueueProcessor(
 		queueStore,
@@ -562,6 +565,7 @@ func newScheduler(
 			}
 			return 0
 		},
+		SuspensionSnapshot: suspensionSnapshot,
 	})
 
 	// The restart decision follows from the latest run, whatever its day. A

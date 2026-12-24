@@ -90,6 +90,63 @@ func TestStore(t *testing.T) {
 	require.True(t, suspended)
 }
 
+// A suspension snapshot answers as IsSuspended does when it is taken, for a
+// flag in either folder, one whose name differs only in case, and entries
+// that are not regular files. It keeps that answer after the flags change.
+func TestSuspensionSnapshot(t *testing.T) {
+	root := t.TempDir()
+	legacyDir := filepath.Join(root, "legacy")
+	flagsDir := filepath.Join(root, "flags")
+	require.NoError(t, os.MkdirAll(legacyDir, 0o750))
+	require.NoError(t, os.MkdirAll(flagsDir, 0o750))
+	store := NewStore(root, WithFlagsBaseDir(flagsDir), WithLegacyFlagsBaseDir(legacyDir), WithSkipExamples(true))
+	ctx := context.Background()
+
+	write := func(dir, name string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0o600))
+	}
+	write(flagsDir, "primary.suspend")
+	write(legacyDir, "legacy.suspend")
+	// Found by os.Stat for "mixed" and "caf\u00e9" only where names ignore
+	// case and Unicode form.
+	write(flagsDir, "Mixed.suspend")
+	write(flagsDir, "cafe\u0301.suspend")
+	require.NoError(t, os.Mkdir(filepath.Join(flagsDir, "folder.suspend"), 0o750))
+	names := []string{"primary", "legacy", "Mixed", "mixed", "caf\u00e9", "folder", "none"}
+	// os.Stat finds no dangling link, and fails on a loop in the legacy
+	// folder before it reads the primary one.
+	write(flagsDir, "loop.suspend")
+	links := map[string][2]string{
+		"dangling": {filepath.Join(root, "missing"), filepath.Join(flagsDir, "dangling.suspend")},
+		"loop":     {filepath.Join(legacyDir, "loop.suspend"), filepath.Join(legacyDir, "loop.suspend")},
+	}
+	for name, link := range links {
+		if err := os.Symlink(link[0], link[1]); err != nil {
+			t.Logf("symlink creation is unavailable: %v", err)
+			continue
+		}
+		names = append(names, name)
+	}
+
+	snapshot, err := store.SuspensionSnapshot(ctx)
+	require.NoError(t, err)
+	for _, name := range names {
+		want, wantErr := store.IsSuspended(ctx, name)
+		got, gotErr := snapshot(ctx, name)
+		assert.Equal(t, wantErr != nil, gotErr != nil, "%s: error %v, want %v", name, gotErr, wantErr)
+		assert.Equal(t, want, got, name)
+	}
+
+	// IsSuspended now fails on the flags folder.
+	require.NoError(t, os.RemoveAll(flagsDir))
+	write(root, "flags")
+	for name, want := range map[string]bool{"primary": true, "legacy": true, "none": false} {
+		got, err := snapshot(ctx, name)
+		require.NoError(t, err, name)
+		assert.Equal(t, want, got, "%s keeps its suspension at the read", name)
+	}
+}
+
 func TestStoreReturnsSuspendFlagReadErrors(t *testing.T) {
 	baseDir := t.TempDir()
 	flagsPath := filepath.Join(baseDir, "flags")
