@@ -890,7 +890,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		logger.Warn(ctx, warning)
 	}
 
-	configVars := runtimeConfigVars(a.dag.Env, profileValues, secretEnvs)
+	configScope := runtimeConfigScope(cmnvalue.GetEnvScope(ctx), a.dag.Env, profileValues, secretEnvs)
 
 	// Extract trace context from environment variables if present
 	// This must be done BEFORE initializing the tracer so sub DAGs
@@ -901,7 +901,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 
 	// Initialize OpenTelemetry tracer. A test run exports no trace.
 	if a.testSideEffects == nil {
-		tracer, err := telemetry.NewTracer(ctx, a.dag, configVars)
+		tracer, err := telemetry.NewTracer(ctx, a.dag, configScope)
 		if err != nil {
 			logger.Warn(ctx, "Failed to initialize OpenTelemetry tracer", tag.Error(err))
 			// Continue without tracing
@@ -1892,15 +1892,16 @@ func envSliceToMap(envSlices ...[]string) map[string]string {
 	return result
 }
 
-func runtimeConfigVars(dagEnv []string, profileValues resolvedProfileValues, secretEnvs []string) map[string]string {
-	return envSliceToMap(
-		profileValues.defaultEnvs,
-		profileValues.defaultSecrets,
-		dagEnv,
-		profileValues.selectedEnvs,
-		profileValues.selectedSecrets,
-		secretEnvs,
-	)
+// runtimeConfigScope adds to base the values that a run has before its context,
+// in run environment precedence. Each entry keeps whether it is a secret.
+func runtimeConfigScope(base *cmnvalue.EnvScope, dagEnv []string, profileValues resolvedProfileValues, secretEnvs []string) *cmnvalue.EnvScope {
+	return base.
+		WithEntries(envSliceToMap(profileValues.defaultEnvs), cmnvalue.EnvSourceDAGEnv).
+		WithEntries(envSliceToMap(profileValues.defaultSecrets), cmnvalue.EnvSourceSecret).
+		WithEntries(envSliceToMap(dagEnv), cmnvalue.EnvSourceDAGEnv).
+		WithEntries(envSliceToMap(profileValues.selectedEnvs), cmnvalue.EnvSourceDAGEnv).
+		WithEntries(envSliceToMap(profileValues.selectedSecrets), cmnvalue.EnvSourceSecret).
+		WithEntries(envSliceToMap(secretEnvs), cmnvalue.EnvSourceSecret)
 }
 
 // errorString returns the error message or empty string if err is nil.
@@ -3173,11 +3174,7 @@ func credentialMasks(values map[string]string) map[string]string {
 // buildEnvScopeForSecrets creates the EnvScope secrets resolve against: DAG
 // env vars and runtime profile entries, in run environment precedence.
 func (a *Agent) buildEnvScopeForSecrets(profileValues resolvedProfileValues) *cmnvalue.EnvScope {
-	envScope := cmnvalue.NewEnvScope(nil, true)
-	if envs := runtimeConfigVars(a.dag.Env, profileValues, nil); len(envs) > 0 {
-		envScope = envScope.WithEntries(envs, cmnvalue.EnvSourceDAGEnv)
-	}
-	return envScope
+	return runtimeConfigScope(cmnvalue.NewEnvScope(nil, true), a.dag.Env, profileValues, nil)
 }
 
 // buildSecretBaseDirs returns base directories for file-based secret resolution.
