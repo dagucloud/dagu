@@ -655,10 +655,10 @@ steps:
 - Both roles trust `server:<server-id>:namespace:release:dag:deploy-prod`.
   An inline run named `deploy-prod`, a library DAG, or a DAG in another
   namespace gets another `sub`, and STS refuses it.
-- The agent names only the read-only role. It runs inside the server's trust
-  domain, so it can reach the other role too. A token that leaks from it expires
-  within 15 minutes; the credentials traded for it last the role's session
-  duration, so the role's permissions bound a leak.
+- The agent names only the read-only role. Its token has the same `sub` as the
+  deploy step's, so it can assume the other role too. A token that leaks from it
+  expires within 15 minutes; the credentials traded for it last the role's
+  session duration, so the role's permissions bound a leak.
 - Whoever has `developer` in `release` can change this file. The other DAG
   authors of the server are in the same [trust domain](#trust-boundary), so
   release DAGs that must be kept from them belong on a server of their own.
