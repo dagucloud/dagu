@@ -1130,6 +1130,29 @@ func TestAgent_Run(t *testing.T) {
 		require.NoError(t, err)
 		dag.AssertLatestStatus(t, ir.Waiting)
 	})
+	// Sandboxes do not run on workers yet, so a worker fails such a run
+	// before its first step.
+	t.Run("SandboxedStepRejectedOnRemoteWorker", func(t *testing.T) {
+		t.Parallel()
+		th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) { cfg.SandboxEnabled = true }))
+		dag := th.DAG(t, `type: chain
+steps:
+  - id: host
+    run: echo host
+  - id: boxed
+    sandbox: { image: alpine }
+    run: echo boxed
+`)
+		dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{WorkerID: "worker-1"}))
+
+		err := dagAgent.Run(th.Context)
+		require.ErrorContains(t, err, "a worker does not run a DAG run with a sandboxed step yet")
+		status := dagAgent.Status(th.Context)
+		require.Equal(t, ir.Failed, status.Status)
+		for _, node := range status.Nodes {
+			require.Equal(t, ir.NodeNotStarted, node.Status, node.Step.Name)
+		}
+	})
 	t.Run("HumanTaskRejectedInSubDAG", func(t *testing.T) {
 		t.Parallel()
 		th := test.Setup(t)

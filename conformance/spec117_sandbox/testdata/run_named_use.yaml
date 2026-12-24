@@ -1,0 +1,5 @@
+working_dir: .
+sandbox: { name: conformance-tool, image: mirror.gcr.io/library/alpine:3.22 }
+steps:
+  - id: use
+    run: cat /opt/tool

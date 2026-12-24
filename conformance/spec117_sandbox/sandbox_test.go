@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -16,8 +17,9 @@ import (
 
 const (
 	switchOn = "DAGU_EXPERIMENTAL_SANDBOX=true"
-	// refusal is how a host that cannot start a sandbox refuses a step.
-	refusal = "this version of Dagu cannot start a sandbox"
+	// notYet is how Dagu refuses a sandboxed step of an action that does
+	// not run in a sandbox yet.
+	notYet = "only steps with run can run in a sandbox in this version of Dagu"
 	// inheritHint ends the refusal of a step that would run in the sandbox
 	// of the DAG.
 	inheritHint = "set sandbox: false on the step to run it without the sandbox of the DAG"
@@ -143,11 +145,14 @@ func TestSandboxInBaseConfig(t *testing.T) {
 }
 
 // A host that cannot start a sandbox refuses each sandboxed step, a step of a
-// foreach body and a handler included, and runs none of their commands.
+// foreach body and a handler included, and runs none of their commands. On
+// Linux, a dagu without the programs of sandboxes beside it is such a host.
+// harness.run steps do not run in a sandbox yet, on any host.
 func TestSandboxFailsClosed(t *testing.T) {
 	t.Parallel()
 
 	dagu := harness.NewRunner(t)
+	dagu = dagu.WithBinary(harness.CopyBinary(t, t.TempDir()))
 	trace := t.TempDir()
 	env := []string{switchOn, "TRACE=" + trace, "DAGU_ENV_PASSTHROUGH=TRACE",
 		"DAGU_HOME=" + filepath.Join(t.TempDir(), "dagu")}
@@ -164,18 +169,31 @@ func TestSandboxFailsClosed(t *testing.T) {
 		require.Equal(t, "failed", step.Status, step.Name)
 		errs[step.Name] = step.Error
 	}
-	require.Len(t, errs, 3)
-	require.Contains(t, errs["write"], `step "write": `+refusal)
-	require.Contains(t, errs["each"], `step "body": `+refusal)
-	require.Contains(t, errs["onExit"], `step "onExit": `+refusal)
+	require.Len(t, errs, 4)
+	unfit := unfitHost()
+	require.Contains(t, errs["write"], unfit)
+	require.Contains(t, errs["each"], unfit)
+	require.Contains(t, errs["onExit"], unfit)
+	require.Contains(t, errs["agent"], `step "agent": `+notYet)
 
 	entries, err := os.ReadDir(trace)
 	require.NoError(t, err)
 	require.Empty(t, entries)
 }
 
-// dagu dry reports a sandboxed step as one that cannot run on this host. A
-// foreach step reports a sandboxed step of its body, which fails it.
+// unfitHost is part of the error of a step on a host that cannot start a
+// sandbox: on Linux it tells how to build dagu with the programs of
+// sandboxes, and elsewhere that sandboxes run only on Linux.
+func unfitHost() string {
+	if goruntime.GOOS == "linux" {
+		return "make sandbox"
+	}
+	return "sandboxes do not run on " + goruntime.GOOS + " yet"
+}
+
+// dagu dry reports a sandboxed step of an action that does not run in a
+// sandbox yet. It does not look up the commands of sandboxed run steps on
+// this host.
 func TestSandboxDryRun(t *testing.T) {
 	t.Parallel()
 
@@ -186,9 +204,7 @@ func TestSandboxDryRun(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(result.Stdout()), &report))
 	require.Equal(t, []struct{ Step, Field, Message string }{
-		{"write", "sandbox", refusal},
-		{"each", "sandbox", `step "body": ` + refusal},
-		{"onExit", "sandbox", refusal},
+		{"agent", "sandbox", notYet},
 	}, report.Checks)
 }
 
