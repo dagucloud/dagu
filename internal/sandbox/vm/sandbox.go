@@ -126,6 +126,16 @@ type Sandbox struct {
 func Start(ctx context.Context, cfg Config) (*Sandbox, error) {
 	ctx, cancel := context.WithTimeout(ctx, startTimeout)
 	defer cancel()
+	// The helper reaches the checked programs by their inodes, so a start
+	// while an upgrade replaces them fails instead of running those of
+	// another release. They stay open until init runs, which keeps their
+	// inodes from naming other files until then. They are checked before
+	// the disk, which a start that they fail leaves as it was.
+	programs, err := cfg.Programs.open()
+	if err != nil {
+		return nil, err
+	}
+	defer closeFiles(programs)
 	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -133,7 +143,7 @@ func Start(ctx context.Context, cfg Config) (*Sandbox, error) {
 	if err != nil {
 		return nil, err
 	}
-	s, err := start(ctx, cfg, d)
+	s, err := start(ctx, cfg, d, programs)
 	switch {
 	case err == nil:
 		return s, nil
@@ -146,8 +156,8 @@ func Start(ctx context.Context, cfg Config) (*Sandbox, error) {
 	}
 }
 
-// start starts the VM with the disk d.
-func start(ctx context.Context, cfg Config, d disk) (*Sandbox, error) {
+// start starts the VM with the disk d and the opened programs.
+func start(ctx context.Context, cfg Config, d disk, programs []*os.File) (*Sandbox, error) {
 	// The links of the files that a sandbox that ended at once shared,
 	// which no VM reaches once the disk is free.
 	if err := sandbox.RemoveAll(filepath.Join(cfg.Dir, filesDir)); err != nil {
@@ -171,16 +181,6 @@ func start(ctx context.Context, cfg Config, d disk) (*Sandbox, error) {
 		done:   make(chan struct{}),
 		shared: map[fileID]string{},
 	}
-	// The helper reaches the programs that were checked by their inodes,
-	// so a start while an upgrade replaces them fails instead of running
-	// those of another release. They stay open until init runs, which
-	// keeps their inodes from naming other files until then.
-	programs, err := cfg.Programs.open()
-	if err != nil {
-		_ = host.Close()
-		return nil, err
-	}
-	defer closeFiles(programs)
 	if err := s.launch(programs); err != nil {
 		_ = host.Close()
 		return nil, fmt.Errorf("start the helper of the VM: %w", err)
