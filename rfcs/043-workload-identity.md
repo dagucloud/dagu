@@ -434,8 +434,9 @@ write there.
 
 ### Workers
 
-A worker has no data directory and no key. It asks its coordinator with a
-new RPC, `MintIdentityToken`.
+A worker has no data directory and no key. It asks its coordinator with two
+new RPCs: `AdmitIdentities` checks every identity of a run before its first
+secret and step, and `MintIdentityToken` returns one token.
 
 - **Authorization** is that of `ResolveConnectionToken`: the attempt was
   dispatched to this worker, proven by its claim token or worker

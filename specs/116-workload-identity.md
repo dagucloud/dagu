@@ -466,10 +466,13 @@ its records show that:
 - for a secret, a secret of the DAG [uses](#runs) the identity
 
 The check of a [run](#runs) before its first secret and step holds on a worker
-too: the worker asks the coordinator about each identity that the DAG uses.
-The answer holds the settings and no token, and needs no report of the run.
+too. A worker whose run uses an identity asks for it once, with the request
+`AdmitIdentities`. The coordinator checks every identity that the DAG uses by
+its own records, with the same errors as on the server, and then
+[sends the keys to Dagu Cloud](#dagu-cloud). The request needs no report of the
+run, and its answer holds nothing.
 
-- With the switch off on the coordinator, it refuses each request.
+- With the switch off on the coordinator, it refuses both requests.
 - **Upgrade every worker, and turn the switch on there, before any DAG names an
   identity.** A run whose DAG, or a DAG in the same file, has the key
   `identity` goes only to a worker that reports the consumer `identity`, also

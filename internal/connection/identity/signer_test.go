@@ -292,14 +292,10 @@ handler_on:
 		{identity.TokenRequest{Connection: "other-aws"}, false},
 		{identity.TokenRequest{}, false},
 	} {
-		target, checkErr := f.Check(t.Context(), run, tt.req)
-		token, err := f.token(t, run, tt.req)
+		_, err := f.token(t, run, tt.req)
 		if tt.want {
-			require.NoError(t, checkErr, "%+v", tt.req)
 			require.NoError(t, err, "%+v", tt.req)
-			assert.Equal(t, target, token.Target)
 		} else {
-			require.ErrorIs(t, checkErr, identity.ErrNotNamed, "%+v", tt.req)
 			require.ErrorIs(t, err, identity.ErrNotNamed, "%+v", tt.req)
 		}
 	}

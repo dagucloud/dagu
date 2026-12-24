@@ -984,10 +984,8 @@ func TestMintIdentityTokenRootUnread(t *testing.T) {
 	run := f.start(t, restoreTask())
 
 	disk.rootRuns = true
-	for _, checkOnly := range []bool{false, true} {
-		request := restoreRequest()
-		request.CheckOnly = checkOnly
-		_, err := run.mint(request)
+	_, mintErr := run.mint(restoreRequest())
+	for _, err := range []error{mintErr, run.admit(&coordinatorv1.AdmitIdentitiesRequest{})} {
 		assert.Equal(t, codes.Unavailable, status.Code(err))
 		assert.ErrorContains(t, err, errSlowDisk.Error())
 	}
