@@ -488,7 +488,7 @@ until the next cleanup.
 sandbox:
   max_running: 4        # sandboxes at once on this host
   max_memory: 8GiB      # for one sandbox
-  max_disk: 60GiB       # images and sandboxes together
+  max_disk: 60GiB       # images, builds of CLIs, and sandboxes together
   keep_unused: 336h
   deny_network: ["*.internal"]
 ```

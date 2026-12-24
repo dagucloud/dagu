@@ -497,8 +497,8 @@ sandboxed.
 | --- | --- | --- |
 | `sandbox.max_running` | `4` | Sandboxes that run at once |
 | `sandbox.max_memory` | `8GiB` | Largest `memory` of a sandbox |
-| `sandbox.max_disk` | `60GiB` | Space for all images and sandboxes together |
-| `sandbox.keep_unused` | `336h` | How long an unused sandbox or image is kept |
+| `sandbox.max_disk` | `60GiB` | Space for all images, builds of CLIs, and sandboxes together |
+| `sandbox.keep_unused` | `336h` | How long an unused sandbox, image, or build of a CLI is kept |
 | `sandbox.deny_network` | None | Destinations that no sandbox reaches, as entries of `network`. An entry without a port means every port |
 
 When `max_running` sandboxes run and a step needs another, Dagu stops the one that
