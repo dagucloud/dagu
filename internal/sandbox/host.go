@@ -42,20 +42,32 @@ func (e *HostError) Error() string {
 // VerifyFile checks that the file at path has the SHA-256 digest want, in
 // hex.
 func VerifyFile(path, want string) error {
+	f, err := OpenVerified(path, want)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+// OpenVerified opens the file at path for reading, and checks that it has
+// the SHA-256 digest want, in hex. The file that it returns is the one that
+// it checked, also once another file replaced it at path.
+func OpenVerified(path, want string) (*os.File, error) {
 	f, err := os.Open(path) //nolint:gosec // a program that runs sandboxes
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("%s is missing", path)
+			return nil, fmt.Errorf("%s is missing", path)
 		}
-		return err
+		return nil, err
 	}
-	defer func() { _ = f.Close() }()
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
-		return fmt.Errorf("read %s: %w", path, err)
+		_ = f.Close()
+		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != want {
-		return fmt.Errorf("%s has the digest %s instead of %s", path, got, want)
+		_ = f.Close()
+		return nil, fmt.Errorf("%s has the digest %s instead of %s", path, got, want)
 	}
-	return nil
+	return f, nil
 }

@@ -84,13 +84,11 @@ func (vmKind) build() (string, error) {
 	return self.build, nil
 }
 
-// start verifies the programs at each start, since an upgrade can replace
-// them while an owner of the release before runs. The VM reports its limits
-// with the commands that reach them, so it never calls cfg.OnLimit.
+// start starts a VM, which checks the programs at each start, since an
+// upgrade can replace them while an owner of the release before runs. The
+// VM reports its limits with the commands that reach them, so it never
+// calls cfg.OnLimit.
 func (k vmKind) start(ctx context.Context, cfg machineConfig) (machine, error) {
-	if err := k.programs.Verify(); err != nil {
-		return nil, err
-	}
 	return vm.Start(ctx, vm.Config{
 		Programs: k.programs,
 		Dir:      cfg.Dir,

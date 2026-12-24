@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -57,29 +58,48 @@ func (p Programs) Initrd() string { return filepath.Join(p.Dir, initrdFile) }
 // Verify checks that each program is in the folder and is the one of this
 // release. It reads every program.
 func (p Programs) Verify() error {
+	files, err := p.open()
+	closeFiles(files)
+	return err
+}
+
+// open opens the helper, the guest kernel, and the initial RAM disk, in
+// that order, and checks that each is the one of this release.
+func (p Programs) open() ([]*os.File, error) {
 	if helperSHA256 == "" || initrdSHA256 == "" {
-		return errors.New("this build of dagu does not pin the digests of the helper and the RAM disk of sandbox VMs; build it with make sandbox")
+		return nil, errors.New("this build of dagu does not pin the digests of the helper and the RAM disk of sandbox VMs; build it with make sandbox")
 	}
 	kernel, err := kernelDigest()
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var files []*os.File
 	var errs []error
 	for _, f := range []struct{ path, digest string }{
 		{p.Helper(), helperSHA256},
 		{p.Kernel(), kernel},
 		{p.Initrd(), initrdSHA256},
 	} {
-		if err := sandbox.VerifyFile(f.path, f.digest); err != nil {
+		file, err := sandbox.OpenVerified(f.path, f.digest)
+		if err != nil {
 			errs = append(errs, err)
+			continue
 		}
+		files = append(files, file)
 	}
 	if len(errs) > 0 {
-		return fmt.Errorf("dagu runs sandboxes only with the programs of its own release, in %s: %s. "+
+		closeFiles(files)
+		return nil, fmt.Errorf("dagu runs sandboxes only with the programs of its own release, in %s: %s. "+
 			"A dagu binary that was installed alone lacks them; make sandbox builds them beside a dagu built from source",
 			p.Dir, strings.ReplaceAll(errors.Join(errs...).Error(), "\n", "; "))
 	}
-	return nil
+	return files, nil
+}
+
+func closeFiles(files []*os.File) {
+	for _, f := range files {
+		_ = f.Close()
+	}
 }
 
 // kernelDigest returns the digest of the guest kernel in kernelSums.

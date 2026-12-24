@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
@@ -87,24 +88,58 @@ func (p Programs) Init() string { return filepath.Join(p.Dir, initFile) }
 // Verify checks that each program is in the folder and is the one of this
 // release, for the CPU architecture of this host. It reads every program.
 func (p Programs) Verify() error {
-	files, err := GVisorFiles(runtime.GOARCH)
+	programs, err := p.open()
+	closePrograms(programs)
+	return err
+}
+
+// program is a program of the folder, opened and checked.
+type program struct {
+	// path is its path in the folder, with slashes.
+	path string
+	file *os.File
+}
+
+// open opens each program, and checks that it is the one of this release.
+func (p Programs) open() ([]program, error) {
+	files, err := pinned()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if initSHA256 == "" {
-		return errors.New("this build of dagu does not pin the digest of a sandbox init; build it with make sandbox")
-	}
-	files = append(files, File{Path: initFile, SHA256: initSHA256})
+	programs := make([]program, 0, len(files))
 	var errs []error
 	for _, f := range files {
-		if err := sandbox.VerifyFile(filepath.Join(p.Dir, filepath.FromSlash(f.Path)), f.SHA256); err != nil {
+		file, err := sandbox.OpenVerified(filepath.Join(p.Dir, filepath.FromSlash(f.Path)), f.SHA256)
+		if err != nil {
 			errs = append(errs, err)
+			continue
 		}
+		programs = append(programs, program{path: f.Path, file: file})
 	}
 	if len(errs) > 0 {
-		return &ProgramsError{Dir: p.Dir, Err: errors.Join(errs...)}
+		closePrograms(programs)
+		return nil, &ProgramsError{Dir: p.Dir, Err: errors.Join(errs...)}
 	}
-	return nil
+	return programs, nil
+}
+
+func closePrograms(programs []program) {
+	for _, p := range programs {
+		_ = p.file.Close()
+	}
+}
+
+// pinned returns the programs that this build pins for the CPU
+// architecture of this host.
+func pinned() ([]File, error) {
+	files, err := GVisorFiles(runtime.GOARCH)
+	if err != nil {
+		return nil, err
+	}
+	if initSHA256 == "" {
+		return nil, errors.New("this build of dagu does not pin the digest of a sandbox init; build it with make sandbox")
+	}
+	return append(slices.Clone(files), File{Path: initFile, SHA256: initSHA256}), nil
 }
 
 // ProgramsError is the error of a folder of programs that lacks a program,

@@ -20,6 +20,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
 
@@ -51,6 +53,7 @@ const (
 
 // Config describes a sandbox to start.
 type Config struct {
+	// Programs are the programs of the VM, which Start checks.
 	Programs Programs
 	// Dir is the folder of the sandbox. It keeps the disk of the sandbox,
 	// which keeps what the sandbox writes to its files, from one start to
@@ -133,7 +136,17 @@ func Start(ctx context.Context, cfg Config) (*Sandbox, error) {
 		done:   make(chan struct{}),
 		shared: map[fileID]string{},
 	}
-	if err := s.launch(); err != nil {
+	// The helper reaches the programs that were checked by their inodes,
+	// so a start while an upgrade replaces them fails instead of running
+	// those of another release. They stay open until init runs, which
+	// keeps their inodes from naming other files until then.
+	programs, err := cfg.Programs.open()
+	if err != nil {
+		_ = host.Close()
+		return nil, err
+	}
+	defer closeFiles(programs)
+	if err := s.launch(programs); err != nil {
 		_ = host.Close()
 		return nil, fmt.Errorf("start the helper of the VM: %w", err)
 	}
@@ -154,12 +167,20 @@ func Start(ctx context.Context, cfg Config) (*Sandbox, error) {
 // launch starts the helper, which runs the VM until its standard input
 // closes, as when this process ends. The helper reaches the sockets of the
 // sandbox by their names in its working folder, since their paths may be
-// too long for a socket.
-func (s *Sandbox) launch() error {
-	p := s.cfg.Programs
-	cmd := exec.Command(p.Helper(), //nolint:gosec // the helper of this release, verified
-		"--kernel", p.Kernel(),
-		"--initrd", p.Initrd(),
+// too long for a socket. The programs are the opened helper, kernel, and
+// RAM disk, which it reaches by their inodes.
+func (s *Sandbox) launch(programs []*os.File) error {
+	var paths []string
+	for _, f := range programs {
+		path, err := inodePath(f)
+		if err != nil {
+			return err
+		}
+		paths = append(paths, path)
+	}
+	cmd := exec.Command(paths[0], //nolint:gosec // the helper of this release, verified
+		"--kernel", paths[1],
+		"--initrd", paths[2],
 		"--root", s.cfg.RootFS,
 		"--disk", s.disk.path,
 		"--cpus", strconv.Itoa(min(s.cfg.CPUs, runtime.NumCPU())),
@@ -351,4 +372,20 @@ func (s *Sandbox) Done() <-chan struct{} { return s.done }
 func (s *Sandbox) Err() error {
 	<-s.done
 	return s.err
+}
+
+// inodePath returns the path that names the opened file f by its inode,
+// /.vol/<device>/<inode>. It reaches no file once another one replaced f
+// at its path.
+func inodePath(f *os.File) (string, error) {
+	var st unix.Stat_t
+	if err := unix.Fstat(int(f.Fd()), &st); err != nil {
+		return "", fmt.Errorf("stat %s: %w", f.Name(), err)
+	}
+	path := fmt.Sprintf("/.vol/%d/%d", st.Dev, st.Ino)
+	var at unix.Stat_t
+	if err := unix.Stat(path, &at); err != nil || at.Dev != st.Dev || at.Ino != st.Ino {
+		return "", fmt.Errorf("the volume of %s does not reach its files by their inodes, as APFS does", f.Name())
+	}
+	return path, nil
 }

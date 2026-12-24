@@ -23,6 +23,9 @@ const selfExe = "/proc/self/exe"
 // gvisorKind runs gVisor sandboxes.
 type gvisorKind struct {
 	programs gvisor.Programs
+	// pinned is true once the owner pinned the programs. Only the loop of
+	// the owner starts sandboxes, so it needs no lock.
+	pinned bool
 }
 
 func newKind() (kind, error) {
@@ -30,10 +33,10 @@ func newKind() (kind, error) {
 	if err != nil {
 		return nil, err
 	}
-	return gvisorKind{programs: programs}, nil
+	return &gvisorKind{programs: programs}, nil
 }
 
-func (k gvisorKind) check() error {
+func (k *gvisorKind) check() error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -41,21 +44,25 @@ func (k gvisorKind) check() error {
 	return gvisor.Check(k.programs, exe)
 }
 
-func (gvisorKind) ownerCmd() *exec.Cmd {
+func (*gvisorKind) ownerCmd() *exec.Cmd {
 	cmd := exec.Command(selfExe, OwnerCommand)
 	cmd.SysProcAttr = gvisor.OwnerAttr()
 	return cmd
 }
 
-func (gvisorKind) build() (string, error) {
+func (*gvisorKind) build() (string, error) {
 	return goBuildID(selfExe)
 }
 
-// start verifies the programs at each start, since an upgrade can replace
-// them while an owner of the release before runs.
-func (k gvisorKind) start(ctx context.Context, cfg machineConfig) (machine, error) {
-	if err := k.programs.Verify(); err != nil {
-		return nil, err
+// start pins the programs at the first start, since an upgrade can replace
+// them while the owner runs: its sandboxes keep the programs of its
+// release, and a start that finds those of another fails.
+func (k *gvisorKind) start(ctx context.Context, cfg machineConfig) (machine, error) {
+	if !k.pinned {
+		if err := k.programs.Pin(); err != nil {
+			return nil, err
+		}
+		k.pinned = true
 	}
 	return gvisor.Start(ctx, gvisor.Config{
 		Programs: k.programs,
