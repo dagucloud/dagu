@@ -313,7 +313,7 @@ func openAt(dir int, walked, name string) (int, unix.Stat_t, error) {
 // wasRemoved reports whether fd, opened at p, shows a folder or file that was
 // removed. The kernel then shows the path of fd with " (deleted)" after it,
 // if it knows of the removal. gVisor does not know when the host removed a
-// file that the gofer serves.
+// folder or file that the gofer serves.
 func wasRemoved(fd int, p string) (bool, error) {
 	link, err := os.Readlink(fdPath(fd))
 	if err != nil {

@@ -31,7 +31,11 @@
 //	err := cmd.Run()
 //
 // Before Start, the owner makes each share appear in wire.ShareRoot under
-// its name, and keeps it there until the sandbox stops.
+// its name, and keeps it there until the sandbox stops. Cmd.Shares must not
+// list a share whose folder or file the host removed after the owner made
+// it appear. Where the gofer of gVisor serves wire.ShareRoot, init cannot
+// see that removal, and mounts the removed one over the live share at its
+// path, so that what a command writes there never reaches the host.
 package guest
 
 import (
@@ -107,7 +111,8 @@ type Cmd struct {
 	Shares []Share
 	// Exclude are folders of Dir, as relative paths, at which the command
 	// sees a folder that the sandbox keeps for Dir, instead of the shared
-	// one (Spec 117, "Excluded Folders").
+	// one (Spec 117, "Excluded Folders"). Each must be a folder before
+	// Start, which fails otherwise.
 	Exclude []string
 	// Terminal, if set, gives the command a terminal of this size, which is
 	// its standard input, output, and error. Stdout then gets all output.
