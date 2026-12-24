@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
@@ -35,7 +36,8 @@ type SandboxHost interface {
 	// wraps ErrSandboxInUse or ErrSandboxNotFound when it cannot.
 	Delete(ctx context.Context, namespace, name string) error
 	// Check returns nil when the host can run a sandbox, a
-	// *sandbox.HostError that says what it lacks, or why it cannot tell.
+	// *sandbox.HostError that says what it lacks, or another error when
+	// the check failed.
 	Check(ctx context.Context) error
 }
 
@@ -128,10 +130,18 @@ func (a *API) ListSandboxes(ctx context.Context, _ api.ListSandboxesRequestObjec
 		return nil, err
 	}
 	list := make([]api.Sandbox, 0, len(infos))
+	// While namespaces are on, the caller sees every run of a namespace
+	// that it sees.
 	for _, info := range infos {
-		if visible == nil || visible[strings.ToLower(info.Namespace)] {
-			list = append(list, toSandbox(info))
+		switch {
+		case visible == nil:
+			if info.Uses, err = a.visibleSandboxUses(ctx, info.Uses); err != nil {
+				return nil, err
+			}
+		case !visible[strings.ToLower(info.Namespace)]:
+			continue
 		}
+		list = append(list, toSandbox(info))
 	}
 	slices.SortFunc(list, func(x, y api.Sandbox) int {
 		return cmp.Or(cmp.Compare(x.Namespace, y.Namespace), cmp.Compare(x.Name, y.Name))
@@ -157,6 +167,30 @@ func (a *API) sandboxNamespaces(ctx context.Context) (map[string]bool, error) {
 	visible := make(map[string]bool, len(access))
 	for _, p := range access {
 		visible[strings.ToLower(p.Namespace.Name)] = true
+	}
+	return visible, nil
+}
+
+// visibleSandboxUses returns the uses whose runs the caller can see while
+// namespaces are off: those in the workspaces of its access. It reads the
+// run of a use only for a caller limited to some workspaces.
+func (a *API) visibleSandboxUses(ctx context.Context, uses []SandboxUse) ([]SandboxUse, error) {
+	if len(uses) == 0 || a.workspaceFilterForContext(ctx) == nil {
+		return uses, nil
+	}
+	visible := make([]SandboxUse, 0, len(uses))
+	for _, use := range uses {
+		workspaceName, err := a.workspaceNameForDAGRun(ctx, use.Run)
+		switch {
+		case errors.Is(err, dagrun.ErrDAGRunIDNotFound):
+			// The run ended and was removed since the sandbox listed it.
+			continue
+		case err != nil:
+			return nil, fmt.Errorf("find the workspace of the run %s: %w", use.Run, err)
+		}
+		if a.canAccessWorkspace(ctx, workspaceName) {
+			visible = append(visible, use)
+		}
 	}
 	return visible, nil
 }
@@ -189,10 +223,18 @@ func toSandbox(info SandboxInfo) api.Sandbox {
 	return s
 }
 
-// CheckSandboxHost says what the host lacks to run a sandbox.
+// CheckSandboxHost says what the host lacks to run a sandbox, to a caller
+// who can see the DAGs of a namespace.
 func (a *API) CheckSandboxHost(ctx context.Context, _ api.CheckSandboxHostRequestObject) (api.CheckSandboxHostResponseObject, error) {
+	visible, err := a.sandboxNamespaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if a.NamespacesEnabled() && len(visible) == 0 {
+		return nil, errInsufficientPermissions
+	}
 	missing := []api.SandboxHostNeed{}
-	err := a.sandboxes.Check(ctx)
+	err = a.sandboxes.Check(ctx)
 	var hostErr *sandbox.HostError
 	switch {
 	case err == nil:
@@ -205,9 +247,11 @@ func (a *API) CheckSandboxHost(ctx context.Context, _ api.CheckSandboxHostReques
 			missing = append(missing, n)
 		}
 	default:
-		// Another error, such as that of a system on which sandboxes do not
-		// run, names no command that fixes it.
-		missing = append(missing, api.SandboxHostNeed{What: err.Error()})
+		return nil, &Error{
+			HTTPStatus: http.StatusInternalServerError,
+			Code:       api.ErrorCodeInternalError,
+			Message:    "Dagu could not check the host: " + err.Error(),
+		}
 	}
 	return api.CheckSandboxHost200JSONResponse{Missing: missing}, nil
 }

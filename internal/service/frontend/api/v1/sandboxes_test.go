@@ -5,6 +5,7 @@ package api_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,8 +16,10 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	localapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
@@ -121,7 +124,8 @@ func TestSandboxes_Off(t *testing.T) {
 // The list shows each sandbox, by name, the host check says what is missing
 // and how to add it, a viewer may only look, an operator may stop, and only
 // an admin may delete. A sandbox in use or missing refuses either, and no
-// one stops a sandbox while the server does not let DAGs run.
+// one stops a sandbox while the server does not let DAGs run. The audit log
+// records each stop and deletion.
 func TestSandboxes_Actions(t *testing.T) {
 	t.Parallel()
 	lastUsed := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
@@ -134,7 +138,10 @@ func TestSandboxes_Actions(t *testing.T) {
 		localapi.SandboxInfo{Namespace: "default", Name: "busy", Image: "alpine", Digest: "sha256:def"},
 	)
 	server := setupBuiltinAuthServerWith(t,
-		test.WithConfigMutator(sandboxesOn),
+		test.WithConfigMutator(func(cfg *config.Config) {
+			sandboxesOn(cfg)
+			cfg.Server.Audit.Enabled = true
+		}),
 		test.WithServerOptions(frontend.WithSandboxHost(host)))
 	admin := getAdminToken(t, server)
 	viewer := createAPIKeyForRole(t, server, admin, "viewer", api.UserRoleViewer)
@@ -165,11 +172,94 @@ func TestSandboxes_Actions(t *testing.T) {
 	server.Client().Post("/api/v1/sandboxes/dev/stop", nil).WithBearerToken(admin).ExpectStatus(http.StatusForbidden).Send(t)
 
 	assert.Equal(t, []string{"stop default/dev", "delete default/dev"}, host.done())
+
+	var logs api.AuditLogsResponse
+	server.Client().Get("/api/v1/audit?category=sandbox").WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &logs)
+	var audited []string
+	for _, entry := range logs.Entries {
+		var details struct {
+			Sandbox string `json:"sandbox"`
+		}
+		require.NotNil(t, entry.Details)
+		require.NoError(t, json.Unmarshal([]byte(*entry.Details), &details))
+		audited = append(audited, entry.Action+" "+details.Sandbox)
+	}
+	assert.ElementsMatch(t, []string{"sandbox_stop dev", "sandbox_delete dev"}, audited)
+}
+
+// The host check fails, rather than lists a need, when it cannot tell what
+// the host lacks.
+func TestSandboxes_CheckFails(t *testing.T) {
+	t.Parallel()
+	host := &failingCheckHost{fakeSandboxHost: newFakeSandboxHost()}
+	server := setupBuiltinAuthServerWith(t,
+		test.WithConfigMutator(sandboxesOn),
+		test.WithServerOptions(frontend.WithSandboxHost(host)))
+
+	resp := server.Client().Get("/api/v1/sandboxes/check").WithBearerToken(getAdminToken(t, server)).
+		ExpectStatus(http.StatusInternalServerError).Send(t)
+	assert.Contains(t, resp.Body, "probe: input/output error")
+}
+
+// failingCheckHost is a host whose check cannot run.
+type failingCheckHost struct{ *fakeSandboxHost }
+
+func (failingCheckHost) Check(context.Context) error {
+	return errors.New("probe: input/output error")
+}
+
+// While namespaces are off, a caller whose access covers some workspaces
+// sees only the steps of the runs of those workspaces, and of runs in none,
+// among those that use a sandbox.
+func TestSandboxes_Workspaces(t *testing.T) {
+	t.Parallel()
+	helper := test.Setup(t)
+	ctx := context.Background()
+	run := func(id string, labels ...string) ir.DAGRunRef {
+		dag := &ir.DAG{Name: "etl-" + id}
+		attempt, err := helper.DAGRunRepository.CreateAttempt(ctx, dag, time.Now(), id, persis.DAGRunCreateAttemptOptions{})
+		require.NoError(t, err)
+		require.NoError(t, attempt.Open(ctx))
+		require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{
+			Name: dag.Name, DAGRunID: id, AttemptID: attempt.ID(), Status: ir.Running, Labels: labels,
+		}))
+		require.NoError(t, attempt.Close(ctx))
+		return ir.DAGRunRef{Name: dag.Name, ID: id}
+	}
+	var uses []localapi.SandboxUse
+	for _, ref := range []ir.DAGRunRef{
+		run("a", "workspace=teama"),
+		run("b", "workspace=teamb"),
+		run("c"),
+		{Name: "etl-gone", ID: "gone"}, // a run removed since the host listed it
+	} {
+		uses = append(uses, localapi.SandboxUse{DAG: ref.Name, Run: ref, Step: "build"})
+	}
+	host := newFakeSandboxHost(localapi.SandboxInfo{Namespace: "default", Name: "dev", Uses: uses})
+	apiImpl := newDAGPinAPIWithStore(helper, nil, localapi.WithSandboxHost(host), localapi.WithAuthService(stubAuthService{}))
+	runsOf := func(user *auth.User) []string {
+		resp, err := apiImpl.ListSandboxes(auth.WithUser(ctx, user), api.ListSandboxesRequestObject{})
+		require.NoError(t, err)
+		list := resp.(api.ListSandboxes200JSONResponse).Sandboxes
+		require.Len(t, list, 1)
+		var ids []string
+		for _, use := range list[0].Uses {
+			ids = append(ids, use.DagRunId)
+		}
+		return ids
+	}
+
+	teamA := &auth.User{Role: auth.RoleViewer, WorkspaceAccess: &auth.WorkspaceAccess{
+		Grants: []auth.WorkspaceGrant{{Workspace: "teama", Role: auth.RoleViewer}},
+	}}
+	assert.Equal(t, []string{"a", "c"}, runsOf(teamA))
+	assert.Equal(t, []string{"a", "b", "c", "gone"}, runsOf(&auth.User{Role: auth.RoleViewer, WorkspaceAccess: auth.AllWorkspaceAccess()}))
 }
 
 // While namespaces are on, the list shows the sandboxes of the namespaces
-// whose DAGs the caller can see, by namespace and name, and a stop needs the
-// right to run the DAGs of the namespace that it names.
+// whose DAGs the caller can see, by namespace and name, the host check
+// needs one such namespace, and a stop needs the right to run the DAGs of
+// the namespace that it names.
 func TestSandboxes_Namespaces(t *testing.T) {
 	t.Parallel()
 	host := newFakeSandboxHost(
@@ -192,6 +282,15 @@ func TestSandboxes_Namespaces(t *testing.T) {
 	}
 	assert.Equal(t, []string{"default/dev", "infra/build", "payments/dev"}, names(listedSandboxes(t, server, admin)))
 	assert.Equal(t, []string{"payments/dev"}, names(listedSandboxes(t, server, viewer)))
+	// Access to a workspace alone reaches no namespace.
+	server.Client().Post("/api/v1/workspaces", api.CreateWorkspaceRequest{Name: "ops"}).
+		WithBearerToken(admin).ExpectStatus(http.StatusCreated).Send(t)
+	nobodyRequest := newCreateAPIKeyRequest("ops-only", api.UserRoleViewer)
+	nobodyRequest.WorkspaceAccess = &api.WorkspaceAccess{Grants: []api.WorkspaceGrant{{Workspace: "ops", Role: api.UserRoleViewer}}}
+	nobody := createAPIKey(t, server, admin, nobodyRequest).Key
+	assert.Empty(t, listedSandboxes(t, server, nobody))
+	server.Client().Get("/api/v1/sandboxes/check").WithBearerToken(nobody).ExpectStatus(http.StatusForbidden).Send(t)
+	server.Client().Get("/api/v1/sandboxes/check").WithBearerToken(viewer).ExpectStatus(http.StatusOK).Send(t)
 
 	server.Client().Post("/api/v1/sandboxes/dev/stop?namespace=payments", nil).WithBearerToken(viewer).ExpectStatus(http.StatusForbidden).Send(t)
 	server.Client().Post("/api/v1/sandboxes/build/stop?namespace=infra", nil).WithBearerToken(operator).ExpectStatus(http.StatusNotFound).Send(t)
