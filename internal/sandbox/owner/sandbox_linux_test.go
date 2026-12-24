@@ -4,9 +4,11 @@
 package owner_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -17,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/gvisor"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
 
@@ -159,6 +162,57 @@ func TestKillRunsc(t *testing.T) {
 	assert.Equal(t, "saved", mustSh(t, sb, "cat /root/file"))
 	assert.Contains(t, log.String(),
 		"The sandbox has the files that it kept, which may lack changes that steps made to them: the sandbox ended")
+}
+
+// TestUpgradedPrograms checks that the owner of a sandbox keeps the
+// programs of its release while an upgrade replaces them beside dagu: it
+// starts the sandbox again with them after a kill of runsc, and saves it
+// with them. The owner of a later start refuses the new programs.
+func TestUpgradedPrograms(t *testing.T) {
+	requireHost(t)
+	dir := namedDir("upgraded")
+	req := named("upgraded")
+	sb := open(t, req)
+	mustSh(t, sb, "echo started")
+	upgradePrograms(t)
+
+	runsc := processes(filepath.Join(dir, "sandbox"), " run --bundle ")
+	require.Len(t, runsc, 1)
+	kill9(t, runsc[0])
+	eventually(t, 10*time.Second, func() bool { return len(sandboxProcesses(dir)) == 0 },
+		"no process of the sandbox is left")
+	mustSh(t, sb, "echo kept > /root/file")
+	closeAndSave(t, sb, dir)
+	eventually(t, testIdle+time.Minute, func() bool { return len(owners(dir)) == 0 },
+		"the owner of an idle sandbox ended")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	_, err := owner.Open(ctx, host, req)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "has the digest")
+}
+
+// upgradePrograms replaces each program beside the test binary with a file
+// of another release, by a rename, as an upgrade does, until the test ends.
+func upgradePrograms(t *testing.T) {
+	t.Helper()
+	programs, err := gvisor.FindPrograms()
+	require.NoError(t, err)
+	files, err := gvisor.GVisorFiles(runtime.GOARCH)
+	require.NoError(t, err)
+	paths := []string{programs.Init()}
+	for _, f := range files {
+		paths = append(paths, filepath.Join(programs.Dir, filepath.FromSlash(f.Path)))
+	}
+	for _, path := range paths {
+		kept := path + ".kept"
+		require.NoError(t, os.Link(path, kept))
+		t.Cleanup(func() { assert.NoError(t, os.Rename(kept, path)) })
+		next := path + ".next"
+		require.NoError(t, os.WriteFile(next, []byte("another release"), 0o700)) //nolint:gosec // a program of the test
+		require.NoError(t, os.Rename(next, path))
+	}
 }
 
 // TestDamagedSave checks that a sandbox whose kept files are not as Dagu
