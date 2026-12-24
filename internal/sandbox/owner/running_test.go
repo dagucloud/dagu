@@ -351,7 +351,7 @@ func (m *fakeMachine) Accept() (net.Conn, error) {
 	return nil, errors.New("the sandbox ended")
 }
 
-func (m *fakeMachine) Share(string, *os.File) (wire.Share, error) {
+func (m *fakeMachine) Share(string, *os.File, bool) (wire.Share, error) {
 	return wire.Share{}, errors.New("no shares")
 }
 

@@ -199,6 +199,8 @@ func raiseDescriptorLimit() throws {
 struct ShareRequest: Decodable {
     let name: String
     let path: String
+    /// readOnly keeps the guest from changing the folder.
+    let readOnly: Bool
 }
 
 /// Reply is a line of standard output, the answer to a request.
@@ -287,7 +289,7 @@ final class Machine: NSObject, VZVirtualMachineDelegate, VZVirtioSocketListenerD
         do {
             try share(JSONDecoder().decode(ShareRequest.self, from: Data(line.utf8)))
         } catch is DecodingError {
-            reply = Reply(error: "the request is not a JSON object with a name and a path")
+            reply = Reply(error: "the request is not a JSON object with a name, a path, and readOnly")
         } catch {
             reply = Reply(error: describe(error))
         }
@@ -311,7 +313,7 @@ final class Machine: NSObject, VZVirtualMachineDelegate, VZVirtioSocketListenerD
         guard let device = vm.directorySharingDevices.first as? VZVirtioFileSystemDevice else {
             fail("the VM has no file system device")
         }
-        shared[request.name] = VZSharedDirectory(url: folder, readOnly: false)
+        shared[request.name] = VZSharedDirectory(url: folder, readOnly: request.readOnly)
         // A folder can go while the list is set, which then needs setting
         // again without it.
         repeat {

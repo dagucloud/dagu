@@ -122,7 +122,11 @@ func (s *Sandbox) Command(ctx context.Context, extra []string, args []string) (*
 	if err := makeExcluded(s.folders, s.dir, s.exclude); err != nil {
 		return nil, err
 	}
-	cmd, err := s.box.Command(ctx, slices.Concat(s.shares, extra), args[0], args[1:]...)
+	shares := make([]owner.Share, 0, len(s.shares)+len(extra))
+	for _, path := range slices.Concat(s.shares, extra) {
+		shares = append(shares, owner.Share{Path: path})
+	}
+	cmd, err := s.box.Command(ctx, shares, args[0], args[1:]...)
 	if err != nil {
 		return nil, err
 	}

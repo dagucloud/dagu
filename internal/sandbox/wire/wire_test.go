@@ -44,6 +44,10 @@ func TestMessagesRoundTrip(t *testing.T) {
 		wire.Answer{Err: wire.ErrUnreachable},
 		wire.Answer{Err: sandbox.ErrPrivateAddress},
 		wire.Answer{Err: sandbox.ErrThisHost},
+		wire.LookUp{
+			Names: []string{"claude", "/lib/ld-musl-x86_64.so.1"}, Env: []string{"PATH=/bin"}, Dir: "/w",
+			Shares: []wire.Share{{Name: "a", Path: "/w"}}, Exclude: []string{"node_modules"},
+		},
 	}
 	// relayed are the messages of init that the owner relays to the client.
 	relayed := []wire.Message{
@@ -56,6 +60,7 @@ func TestMessagesRoundTrip(t *testing.T) {
 		wire.Exit{Code: 3},
 		wire.Exit{Signal: 9},
 		wire.Dial{Host: "2001:db8::1", Port: 8443},
+		wire.Found{Paths: []string{"/usr/local/bin/claude", ""}},
 	}
 	fromInit := slices.Concat(relayed, []wire.Message{
 		wire.OutOfMemory{Killed: 2},
@@ -104,6 +109,7 @@ func TestHostReaderRefuses(t *testing.T) {
 
 	refused := typeOf(t, wire.Refused{Host: "example.com", Port: 443, Reason: sandbox.ErrDenied})
 	exit := typeOf(t, wire.Exit{})
+	found := typeOf(t, wire.Found{Paths: []string{""}})
 	for name, stream := range map[string][]byte{
 		"a message that the host sends":       frame(typeOf(t, wire.Start{Args: []string{"true"}}), nil),
 		"an unknown type":                     frame(200, nil),
@@ -119,6 +125,8 @@ func TestHostReaderRefuses(t *testing.T) {
 		"a credit over the window":            frame(typeOf(t, wire.StdinCredit{Bytes: 1}), binary.BigEndian.AppendUint32(nil, wire.StdinWindow+1)),
 		"memory that killed nothing":          frame(typeOf(t, wire.OutOfMemory{Killed: 1}), make([]byte, 4)),
 		"a message of the control stream":     frame(typeOf(t, wire.Stopped{}), nil),
+		"no path found":                       frame(found, make([]byte, 4)),
+		"a relative path found":               frame(found, slices.Concat(binary.BigEndian.AppendUint32(nil, 1), binary.BigEndian.AppendUint32(nil, 3), []byte("bin"))),
 	} {
 		_, err := wire.NewHostReader(bytes.NewReader(stream)).Read()
 		assert.ErrorIs(t, err, wire.ErrProtocol, name)

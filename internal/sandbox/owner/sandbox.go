@@ -255,26 +255,49 @@ func (s *Sandbox) Image() (string, digest.Digest) {
 	return s.image, s.digest
 }
 
+// Share is a folder or a file of the host that a command sees at its
+// absolute path, as it is on the host.
+type Share struct {
+	Path string `json:"path"`
+	// ReadOnly keeps the programs of the sandbox from changing it.
+	ReadOnly bool `json:"readOnly,omitempty"`
+}
+
 // Command returns a command of the sandbox that runs name with arg, and
-// sees the folders and files of the host at shares, absolute paths, as they
-// are on the host. The caller sets the other fields of the command before
-// it starts it.
-func (s *Sandbox) Command(ctx context.Context, shares []string, name string, arg ...string) (*guest.Cmd, error) {
+// sees the folders and files of the host of shares. The caller sets the
+// other fields of the command before it starts it.
+func (s *Sandbox) Command(ctx context.Context, shares []Share, name string, arg ...string) (*guest.Cmd, error) {
+	conn, list, err := s.session(ctx, shares)
+	if err != nil {
+		return nil, err
+	}
+	ctx, end := context.WithCancelCause(ctx)
+	s.mu.Lock()
+	s.ends = append(s.ends, end)
+	s.mu.Unlock()
+	cmd := guest.Command(ctx, conn, name, arg...)
+	cmd.Shares = list
+	return cmd, nil
+}
+
+// session opens a session of the sandbox with shares, and returns its
+// stream and the shares of its command.
+func (s *Sandbox) session(ctx context.Context, shares []Share) (net.Conn, []guest.Share, error) {
 	conn, err := dial(s.dir)
 	if err != nil {
-		return nil, fmt.Errorf("reach the owner of the sandbox: %w", err)
+		return nil, nil, fmt.Errorf("reach the owner of the sandbox: %w", err)
 	}
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	if err := writeFrame(conn, request{Session: &sessionRequest{Lease: s.id, Shares: shares}}); err != nil {
 		_ = conn.Close()
-		return nil, ctxErr(ctx, fmt.Errorf("reach the owner of the sandbox: %w", err))
+		return nil, nil, ctxErr(ctx, fmt.Errorf("reach the owner of the sandbox: %w", err))
 	}
 	for {
 		var rep reply
 		if err := readFrame(conn, &rep); err != nil {
 			_ = conn.Close()
-			return nil, ctxErr(ctx, fmt.Errorf("%w: the owner of the sandbox did not answer: %w", guest.ErrEnded, err))
+			return nil, nil, ctxErr(ctx, fmt.Errorf("%w: the owner of the sandbox did not answer: %w", guest.ErrEnded, err))
 		}
 		switch {
 		case rep.Note != "":
@@ -282,18 +305,12 @@ func (s *Sandbox) Command(ctx context.Context, shares []string, name string, arg
 		case rep.Shares != nil:
 			if !stop() {
 				_ = conn.Close()
-				return nil, ctx.Err()
+				return nil, nil, ctx.Err()
 			}
-			ctx, end := context.WithCancelCause(ctx)
-			s.mu.Lock()
-			s.ends = append(s.ends, end)
-			s.mu.Unlock()
-			cmd := guest.Command(ctx, conn, name, arg...)
-			cmd.Shares = *rep.Shares
-			return cmd, nil
+			return conn, *rep.Shares, nil
 		default:
 			_ = conn.Close()
-			return nil, errors.New(rep.Error)
+			return nil, nil, errors.New(rep.Error)
 		}
 	}
 }

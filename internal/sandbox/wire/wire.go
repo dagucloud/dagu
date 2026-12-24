@@ -123,6 +123,8 @@ const (
 	// maxStart bounds Start, and lies above the 2 MiB that Linux allows for
 	// the arguments and environment of a program.
 	maxStart = 4 << 20
+	// maxFound bounds Found: a few paths of at most 4 KiB, as Linux allows.
+	maxFound = 64 << 10
 	// maxText bounds the reason of StartFailed.
 	maxText = 1 << 10
 	// maxHost is the length of the longest host name.

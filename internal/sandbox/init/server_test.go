@@ -15,6 +15,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -131,6 +132,24 @@ func TestStartFails(t *testing.T) {
 	cmd := command(t, context.Background(), "true")
 	cmd.Exclude = []string{"../outside"}
 	assert.ErrorContains(t, cmd.Run(), "not a path below the working directory")
+}
+
+// TestLookUp checks that init finds a name in the PATH, and a path, absolute
+// or relative to the folder, only when it leads to an executable regular
+// file.
+func TestLookUp(t *testing.T) {
+	dir := t.TempDir()
+	for name, mode := range map[string]os.FileMode{"tool": 0o755, "data": 0o644} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, mode))
+	}
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "folder"), 0o755))
+	cmd := command(t, context.Background(), "tool")
+	cmd.Env, cmd.Dir = []string{"PATH=/no-such-folder:" + dir}, dir
+
+	paths, err := cmd.LookUp("tool", "missing", filepath.Join(dir, "tool"), "data", "./tool", filepath.Join(dir, "folder"))
+	require.NoError(t, err)
+	tool := filepath.Join(dir, "tool")
+	assert.Equal(t, []string{tool, "", tool, "", tool, ""}, paths)
 }
 
 // TestGroupEndsWithCommand checks that the processes that a command leaves

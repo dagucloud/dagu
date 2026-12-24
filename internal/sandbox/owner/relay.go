@@ -82,8 +82,8 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 		return
 	}
 	shares := make([]wire.Share, 0, len(req.Shares))
-	for _, path := range req.Shares {
-		share, err := o.share(path)
+	for _, s := range req.Shares {
+		share, err := o.share(s)
 		if err != nil {
 			fail(err)
 			return
@@ -109,17 +109,17 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 // share shares the folder or file at path with the sandbox. It opens the
 // path under the rule of sandbox.Folders, which the list of the host gets
 // a folder into first, and the sandbox shares what was opened.
-func (o *owner) share(path string) (wire.Share, error) {
+func (o *owner) share(s Share) (wire.Share, error) {
 	// A path that init would refuse lists nothing.
-	if err := wire.CheckSharePath(path); err != nil {
-		return wire.Share{}, fmt.Errorf("share %q: %w", path, err)
+	if err := wire.CheckSharePath(s.Path); err != nil {
+		return wire.Share{}, fmt.Errorf("share %q: %w", s.Path, err)
 	}
-	file, err := sandbox.NewFolders(o.cfg.Host).Share(path)
+	file, err := sandbox.NewFolders(o.cfg.Host).Share(s.Path)
 	if err != nil {
 		return wire.Share{}, err
 	}
 	defer func() { _ = file.Close() }()
-	return o.machine.Share(path, file)
+	return o.machine.Share(s.Path, file, s.ReadOnly)
 }
 
 // relay carries the session s between the client and an idle session
@@ -213,7 +213,7 @@ func (o *owner) relay(s *session, m machine, streams <-chan net.Conn, saving, at
 		switch msg := msg.(type) {
 		case wire.Started:
 			o.started(s, msg.Pid)
-		case wire.StartFailed, wire.Exit:
+		case wire.StartFailed, wire.Exit, wire.Found:
 			return
 		}
 	}

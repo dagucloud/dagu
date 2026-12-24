@@ -246,6 +246,48 @@ func (c *Cmd) start() error {
 	}
 }
 
+// LookUp returns, instead of starting the command, where it would find each
+// program of names: by the PATH of Env for a name without a slash, as for
+// Args[0], and at its path otherwise, relative to Dir, with the shares and
+// the excluded folders of the command. It returns the absolute path of
+// each, in order, or "" for a program that the sandbox lacks. The command
+// does not start, and the stream closes.
+func (c *Cmd) LookUp(names ...string) ([]string, error) {
+	if c.started {
+		return nil, errors.New("the command was started already")
+	}
+	c.started = true
+	defer func() { _ = c.conn.Close() }()
+	if len(names) == 0 || !path.IsAbs(c.Dir) {
+		return nil, errors.New("a look-up in a sandbox needs names and an absolute working directory")
+	}
+	if c.ctx.Err() != nil {
+		return nil, context.Cause(c.ctx)
+	}
+	stop := context.AfterFunc(c.ctx, func() { _ = c.conn.Close() })
+	err := c.messages.Write(wire.LookUp{Names: names, Env: c.Env, Dir: c.Dir, Shares: c.Shares, Exclude: c.Exclude})
+	var m wire.Message
+	if err == nil {
+		m, err = wire.NewClientReader(c.conn).Read()
+	}
+	if !stop() {
+		return nil, context.Cause(c.ctx)
+	}
+	switch m := m.(type) {
+	case wire.Found:
+		if len(m.Paths) != len(names) {
+			return nil, fmt.Errorf("%w: %d paths for %d names", wire.ErrProtocol, len(m.Paths), len(names))
+		}
+		return m.Paths, nil
+	case wire.StartFailed:
+		return nil, fmt.Errorf("the sandbox did not look up the programs: %s", m.Reason)
+	case nil:
+		return nil, c.streamError(err)
+	default:
+		return nil, fmt.Errorf("%w: %T instead of Found", wire.ErrProtocol, m)
+	}
+}
+
 // Wait waits for the command to end, and returns nil, an *ExitError, or why
 // the outcome of the command is unknown. It closes the stream.
 func (c *Cmd) Wait() error {
