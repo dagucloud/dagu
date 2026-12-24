@@ -71,6 +71,9 @@ func command(t *testing.T, ctx context.Context, name string, arg ...string) *gue
 func firstLine(t *testing.T, cmd *guest.Cmd) func() string {
 	t.Helper()
 	r, w := io.Pipe()
+	// Closing the reader ends the copy below, and fails the writes of a
+	// command that a failed test left running instead of blocking them.
+	t.Cleanup(func() { _ = r.Close() })
 	cmd.Stdout = w
 	lines := bufio.NewReader(r)
 	return func() string {
