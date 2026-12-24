@@ -19,7 +19,9 @@ const initPath = "/.dagu/init"
 
 // capabilities are those of init, and of the commands that it starts: the
 // ones that a container runtime gives root by default, and what init needs
-// to mount shares and to make its network interface.
+// to mount shares and to make its network interface. Without
+// CAP_SYS_PTRACE, no command traces init, which is not dumpable, or takes
+// its descriptors.
 var capabilities = []string{
 	"CAP_AUDIT_WRITE", "CAP_CHOWN", "CAP_DAC_OVERRIDE", "CAP_FOWNER", "CAP_FSETID", "CAP_KILL",
 	"CAP_MKNOD", "CAP_NET_ADMIN", "CAP_NET_BIND_SERVICE", "CAP_NET_RAW", "CAP_SETFCAP",
