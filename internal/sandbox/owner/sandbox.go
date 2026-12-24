@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
@@ -41,9 +42,15 @@ type Host struct {
 	Dir string
 	// DenyNetwork holds the entries of sandbox.deny_network.
 	DenyNetwork []string
-	// MaxDisk is sandbox.max_disk, in bytes. An image that takes more is
-	// refused.
+	// MaxRunning is sandbox.max_running: the most sandboxes that run at
+	// once on the host.
+	MaxRunning int
+	// MaxDisk is sandbox.max_disk, in bytes: the space of the images and
+	// sandboxes of the host together.
 	MaxDisk int64
+	// KeepUnused is sandbox.keep_unused: how long a named sandbox that no
+	// step used, or an image that no sandbox used, is kept.
+	KeepUnused time.Duration
 }
 
 // Request asks for the sandbox of a step.
@@ -98,7 +105,8 @@ func Open(ctx context.Context, host Host, req Request) (*Sandbox, error) {
 		return nil, fmt.Errorf("identify the build of dagu: %w", err)
 	}
 	cfg.Build = build
-	ask := request{Lease: &leaseRequest{Build: build, Settings: set, Login: req.Login, MaxDisk: host.MaxDisk}}
+	cfg.Limits = limits{MaxRunning: host.MaxRunning, MaxDisk: host.MaxDisk, KeepUnused: host.KeepUnused}
+	ask := request{Lease: &leaseRequest{Build: build, Settings: set, Login: req.Login, Limits: cfg.Limits}}
 	// A wait for an owner of another build is no attempt: that owner ends
 	// once the sandbox is idle.
 	for attempts := 0; attempts < maxAttempts; {
@@ -286,8 +294,8 @@ func settingsOf(sb ir.Sandbox, host Host) (settings, error) {
 		return settings{}, errors.New("the sandbox has no image")
 	case sb.CPUs < 1 || sb.Memory < 1 || sb.Disk < 1:
 		return settings{}, fmt.Errorf("the sandbox needs CPUs, memory, and disk, got %d, %d, and %d", sb.CPUs, sb.Memory, sb.Disk)
-	case host.Dir == "" || host.MaxDisk < 1:
-		return settings{}, errors.New("the host has no folder or no disk space for sandboxes")
+	case host.Dir == "" || host.MaxRunning < 1 || host.MaxDisk < 1 || host.KeepUnused <= 0:
+		return settings{}, errors.New("the host has no folder, no limits, or no disk space for sandboxes")
 	}
 	if _, err := networkOf(sb.Network, host.DenyNetwork); err != nil {
 		return settings{}, err
@@ -353,10 +361,7 @@ func boxOf(ctx context.Context, host Host, req Request) (string, ownerConfig, er
 // spawn starts the owner of the sandbox in dir unless another process
 // started one, and returns once it takes connections.
 func spawn(ctx context.Context, k kind, dir string, cfg ownerConfig) error {
-	if err := os.MkdirAll(dir, dirMode); err != nil {
-		return err
-	}
-	unlock, err := lockWait(ctx, newLock(filepath.Join(dir, startLockFile)))
+	unlock, err := lockStart(ctx, dir)
 	if err != nil {
 		return err
 	}
@@ -409,6 +414,40 @@ func spawn(ctx context.Context, k kind, dir string, cfg ownerConfig) error {
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+}
+
+// lockStart takes the lock of the start of an owner in dir, and makes dir
+// if it is missing. A deletion of the idle sandbox moves its folder away
+// while it holds the lock, so a lock whose file moved is taken anew.
+func lockStart(ctx context.Context, dir string) (unlock func(), err error) {
+	path := filepath.Join(dir, startLockFile)
+	for {
+		if err := os.MkdirAll(dir, dirMode); err != nil {
+			return nil, err
+		}
+		lock := newLock(path)
+		unlock, err := lockWait(ctx, lock)
+		if errors.Is(err, fs.ErrNotExist) {
+			// The folder moved since MkdirAll.
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		held, err := lock.Stat()
+		if err != nil {
+			unlock()
+			return nil, err
+		}
+		current, err := os.Stat(path)
+		if err == nil && os.SameFile(held, current) {
+			return unlock, nil
+		}
+		unlock()
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
 	}
 }
 

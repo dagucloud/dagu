@@ -75,7 +75,13 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 		}()
 		return
 	}
-	// The sandbox may have ended since the lease began.
+	// The sandbox may have ended since the lease began, and then needs a
+	// place to start again.
+	if !o.placed() {
+		o.slotSessions = append(o.slotSessions, slotSession{conn: conn, req: req})
+		o.tellSlotWait()
+		return
+	}
 	if err := o.run(l, func(text string) { _ = writeFrame(conn, reply{Note: text}) }); err != nil {
 		fail(err)
 		return

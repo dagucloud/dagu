@@ -88,7 +88,7 @@ func TestMain(m *testing.M) {
 	if dir, err = filepath.EvalSymlinks(dir); err != nil {
 		panic(err)
 	}
-	host = owner.Host{Dir: dir, MaxDisk: 1 << 30}
+	host = owner.Host{Dir: dir, MaxRunning: 4, MaxDisk: 1 << 30, KeepUnused: time.Hour}
 	code := m.Run()
 	// Owners end once their sandboxes are idle.
 	if err := awaitNoOwner(dir, 2*time.Minute); err != nil {

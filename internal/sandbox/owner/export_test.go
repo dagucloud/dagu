@@ -26,7 +26,7 @@ func LeaseAsBuild(dir, build string, sb ir.Sandbox) (bool, error) {
 		return false, err
 	}
 	defer func() { _ = conn.Close() }()
-	set, err := settingsOf(sb, Host{Dir: dir, MaxDisk: 1})
+	set, err := settingsOf(sb, Host{Dir: dir, MaxRunning: 1, MaxDisk: 1, KeepUnused: time.Hour})
 	if err != nil {
 		return false, err
 	}

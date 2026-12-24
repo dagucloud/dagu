@@ -34,6 +34,15 @@ import (
 //	runs/<run>/                 the sandboxes of a DAG run
 //	    run.lock                held shared by the process of the run
 //	    <settings>/             a sandbox of the run
+//	running.lock                held while running/ and waiting/ change
+//	running/<key>               a place among sandbox.max_running, held by
+//	                            the owner of the sandbox whose folder it holds
+//	waiting/<turn>              held by an owner that waits for a place
+//	disk.lock                   held while Dagu deletes for age or for space,
+//	                            and from the check of the image of a new
+//	                            sandbox until its record names that image
+//	trash/<name>                a sandbox that is being deleted
+//	shared/, shared.lock        the list of sandbox.Folders
 //
 // The folder of a sandbox:
 //
@@ -44,6 +53,10 @@ import (
 //	settings.json  the settings and the image digest of its files
 //	unsaved        why the kept files may lack changes of steps, until a
 //	               save keeps them all
+//	used           its time of change is when a step last used the sandbox
+//	size           the bytes that the folder took when it was last measured
+//	kept           a person opened a shell in the sandbox; Dagu never
+//	               deletes it by itself
 //	sandbox/       the files of the sandbox, which its kind keeps
 const (
 	imagesDir     = "images"
@@ -57,7 +70,16 @@ const (
 	logFile       = "owner.log"
 	settingsFile  = "settings.json"
 	unsavedFile   = "unsaved"
+	usedFile      = "used"
+	sizeFile      = "size"
+	keptFile      = "kept"
 	sandboxDir    = "sandbox"
+
+	runningLockFile = "running.lock"
+	runningDir      = "running"
+	waitingDir      = "waiting"
+	diskLockFile    = "disk.lock"
+	trashDir        = "trash"
 
 	dirMode  = 0o700
 	fileMode = 0o600

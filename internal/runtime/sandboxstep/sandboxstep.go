@@ -210,6 +210,8 @@ func stepSandbox(ctx context.Context, step ir.Step) (ir.Sandbox, error) {
 func hostOf(cfg *config.Config) owner.Host {
 	return owner.Host{
 		Dir:         sandbox.HostDir(cfg.Paths.HostDataDir()),
+		MaxRunning:  cfg.Sandbox.MaxRunning,
+		KeepUnused:  cfg.Sandbox.KeepUnused,
 		DenyNetwork: cfg.Sandbox.DenyNetwork,
 		MaxDisk:     cfg.Sandbox.MaxDisk,
 	}

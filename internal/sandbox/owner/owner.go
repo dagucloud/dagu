@@ -67,6 +67,9 @@ type ownerConfig struct {
 	// Build is the build of dagu of the process that starts the owner,
 	// which the owner must run.
 	Build string `json:"build"`
+	// Limits are those of the process that starts the owner, until a lease
+	// brings others.
+	Limits limits `json:"limits"`
 }
 
 // record is what settings.json holds: how the files of the sandbox were
@@ -90,7 +93,24 @@ type owner struct {
 
 	events chan func()
 	ended  chan struct{}
+	// cleaned is closed once the cleanup at the start ended.
+	cleaned chan struct{}
 
+	// limits are those of the latest lease.
+	limits limits
+	// slot is the place of the sandbox among those that run on the host,
+	// which the owner holds while the sandbox runs, or while a step uses or
+	// waits for it. taking is the wait for one, if any, and slotWait tells
+	// the steps why they wait, once the wait knows. slotSessions are the
+	// commands that wait for it.
+	slot         *held
+	taking       *taking
+	slotWait     string
+	slotSessions []slotSession
+
+	// images is the image store, which the owner reads and deletes from;
+	// a pull opens it with the limits of its lease.
+	images  *image.Store
 	record  *record
 	img     image.Image
 	machine machine
@@ -157,18 +177,16 @@ type lease struct {
 	ctx context.Context
 	// id is set once the lease is granted.
 	id string
-	// told is true once the client heard why it waits.
-	told bool
+	// told is true once the client heard why it waits, and slotTold once
+	// it heard why it waits for a place.
+	told, slotTold bool
 }
 
 // Serve runs the owner of a sandbox: the hidden mode OwnerCommand of dagu.
 // It reads its configuration from stdin, prints a line to stdout and closes
 // it once it takes connections, and returns when the sandbox stopped.
 func Serve(stdin io.Reader, stdout io.WriteCloser) error {
-	o, err := newOwner(stdin)
-	if err == nil {
-		err = o.open()
-	}
+	o, err := startOwner(stdin)
 	if err != nil {
 		_, _ = fmt.Fprintln(stdout, strings.ReplaceAll(err.Error(), "\n", "; "))
 		_ = stdout.Close()
@@ -181,7 +199,9 @@ func Serve(stdin io.Reader, stdout io.WriteCloser) error {
 	return o.serve()
 }
 
-func newOwner(stdin io.Reader) (*owner, error) {
+// startOwner reads the configuration of the owner from stdin, and opens
+// the owner.
+func startOwner(stdin io.Reader) (*owner, error) {
 	var cfg ownerConfig
 	if err := json.NewDecoder(stdin).Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("read the configuration of the owner: %w", err)
@@ -190,6 +210,23 @@ func newOwner(stdin io.Reader) (*owner, error) {
 	if err != nil {
 		return nil, err
 	}
+	o, err := newOwner(cfg, k)
+	if err != nil {
+		return nil, err
+	}
+	if err := o.open(); err != nil {
+		return nil, err
+	}
+	// The log starts anew once the owner that ended last let it go.
+	if info, err := os.Stderr.Stat(); err == nil && info.Mode().IsRegular() {
+		if err := os.Stderr.Truncate(0); err != nil {
+			o.log.Printf("start the log anew: %v", err)
+		}
+	}
+	return o, nil
+}
+
+func newOwner(cfg ownerConfig, k kind) (*owner, error) {
 	build, err := k.build()
 	if err != nil {
 		return nil, err
@@ -198,6 +235,10 @@ func newOwner(stdin io.Reader) (*owner, error) {
 		// Its steps would wait for it to retire, and start it again.
 		return nil, fmt.Errorf("the owner runs the build %s of dagu, and the process that started it runs %s: the executable of dagu changed since that process started", build, cfg.Build)
 	}
+	images, err := image.Open(cfg.Images, cfg.Limits.MaxDisk)
+	if err != nil {
+		return nil, err
+	}
 	o := &owner{
 		cfg:      cfg,
 		kind:     k,
@@ -205,6 +246,9 @@ func newOwner(stdin io.Reader) (*owner, error) {
 		log:      log.New(os.Stderr, "", log.LstdFlags),
 		events:   make(chan func()),
 		ended:    make(chan struct{}),
+		cleaned:  make(chan struct{}),
+		limits:   cfg.Limits,
+		images:   images,
 		leases:   map[string]*lease{},
 		sessions: map[*session]struct{}{},
 	}
@@ -229,11 +273,6 @@ func (o *owner) open() error {
 	if err := o.lock.Lock(); err != nil {
 		return err
 	}
-	if info, err := os.Stderr.Stat(); err == nil && info.Mode().IsRegular() {
-		if err := os.Stderr.Truncate(0); err != nil {
-			o.log.Printf("start the log anew: %v", err)
-		}
-	}
 	listener, err := sandbox.ListenUnix(o.cfg.Dir, socketFile)
 	if err != nil {
 		return fmt.Errorf("listen for steps: %w", err)
@@ -242,13 +281,23 @@ func (o *owner) open() error {
 	return nil
 }
 
-// serve runs the loop until the owner ends.
+// serve runs the loop until the owner ends. The space of the host is
+// cleaned up as the owner starts, while steps already use the sandbox, and
+// as it ends.
 func (o *owner) serve() error {
 	term := make(chan os.Signal, 1)
 	signal.Notify(term, syscall.SIGTERM)
 	if o.cfg.RunLock != "" {
 		go o.awaitRunEnd()
 	}
+	go func() {
+		defer close(o.cleaned)
+		o.cleanup(o.cfg.Limits)
+	}()
+	defer func() {
+		<-o.cleaned
+		o.cleanup(o.limits)
+	}()
 	go func() {
 		for {
 			conn, err := o.listener.Accept()
@@ -284,11 +333,14 @@ func (o *owner) serve() error {
 	}
 }
 
-// do runs event in the loop, unless the owner ended.
-func (o *owner) do(event func()) {
+// do runs event in the loop, and reports false if the owner ended
+// instead.
+func (o *owner) do(event func()) bool {
 	select {
 	case o.events <- event:
+		return true
 	case <-o.ended:
+		return false
 	}
 }
 
@@ -304,7 +356,13 @@ func (o *owner) handle(conn net.Conn) {
 	case req.Lease != nil:
 		o.serveLease(conn, req.Lease)
 	case req.Session != nil:
-		o.do(func() { o.startSession(conn, req.Session) })
+		if !o.do(func() { o.startSession(conn, req.Session) }) {
+			_ = conn.Close()
+		}
+	case req.Stop != nil:
+		if !o.do(func() { o.stopIdle(conn) }) {
+			_ = conn.Close()
+		}
 	default:
 		_ = conn.Close()
 	}
@@ -315,7 +373,12 @@ func (o *owner) handle(conn net.Conn) {
 func (o *owner) serveLease(conn net.Conn, req *leaseRequest) {
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &lease{conn: conn, req: req, ctx: ctx}
-	o.do(func() { o.enqueue(l) })
+	if !o.do(func() { o.enqueue(l) }) {
+		// The client asks again, and starts an owner.
+		cancel()
+		_ = conn.Close()
+		return
+	}
 	_, _ = io.Copy(io.Discard, conn)
 	cancel()
 	o.do(func() { o.release(l) })
@@ -330,6 +393,7 @@ func (o *owner) enqueue(l *lease) {
 		_ = l.conn.Close()
 		return
 	}
+	o.limits = l.req.Limits
 	o.queue = append(o.queue, l)
 	o.advance()
 }
@@ -337,7 +401,8 @@ func (o *owner) enqueue(l *lease) {
 // advance grants the leases in the queue in their order. A lease with
 // other settings than the sandbox waits until the sandbox is idle, and
 // those after it wait too. While the sandbox ends at its memory limit,
-// every lease waits until it ended.
+// every lease waits until it ended, and while it waits for a place among
+// those that run on the host, until it has one.
 func (o *owner) advance() {
 	if o.ending() {
 		return
@@ -361,12 +426,17 @@ func (o *owner) advance() {
 				continue
 			}
 		}
+		if !o.placed() {
+			o.tellSlotWait()
+			return
+		}
 		if err := o.run(l, func(text string) { o.note(l, text) }); err != nil {
 			o.refuse(l, err)
 			continue
 		}
 		l.id = rand.Text()
 		o.leases[l.id] = l
+		o.markUsed()
 		o.changing()
 		o.reply(l, reply{Ready: &ready{Lease: l.id, Env: o.img.Env}})
 		o.queue = o.queue[1:]
@@ -386,36 +456,89 @@ func (o *owner) change(l *lease) error {
 		o.note(l, "Dagu restarts the sandbox with the settings of this step, and keeps its files.")
 		return nil
 	}
-	images, err := image.Open(o.cfg.Images, l.req.MaxDisk)
+	images, err := image.Open(o.cfg.Images, l.req.Limits.MaxDisk)
 	if err != nil {
 		return err
 	}
-	img, err := images.Get(l.ctx, want.Image, image.PullOptions{
-		Login: l.req.Login,
-		OnPull: func(p image.Pull) {
-			o.note(l, fmt.Sprintf("Dagu pulls %s (%s, %s).", p.Reference, p.Digest, formatBytes(p.Size)))
-		},
+	disk := space{host: o.cfg.Host, images: images, limits: l.req.Limits}
+	// Before an image is added, the space in use goes below max_disk. The
+	// files of this sandbox count no more: they go once the image is there.
+	err = disk.locked(l.ctx, func() error {
+		u, err := disk.usage(o.cfg.Dir)
+		if err == nil {
+			err = disk.fit(l.ctx, u, "")
+		}
+		return err
 	})
 	if err != nil {
-		return fmt.Errorf("get the image %s: %w", want.Image, err)
+		return err
 	}
+	// A cleanup can delete a stored image for its age between Get and the
+	// lock, but not one that Get just pulled, unless for space.
+	for attempt := 0; ; attempt++ {
+		img, err := images.Get(l.ctx, want.Image, image.PullOptions{
+			Login: l.req.Login,
+			OnPull: func(p image.Pull) {
+				o.note(l, fmt.Sprintf("Dagu pulls %s (%s, %s).", p.Reference, p.Digest, formatBytes(p.Size)))
+			},
+		})
+		if err != nil {
+			return fmt.Errorf("get the image %s: %w", want.Image, err)
+		}
+		err = disk.locked(l.ctx, func() error {
+			if err := images.Touch(img.Digest); err != nil {
+				return err
+			}
+			if err := o.discard(l); err != nil {
+				return err
+			}
+			u, err := disk.usage("")
+			if err == nil {
+				err = disk.fit(l.ctx, u, img.Digest)
+			}
+			if err == nil {
+				return o.makeFrom(l, img)
+			}
+			if u != nil && u.needs[img.Digest] == 0 {
+				// No sandbox needs the image that does not fit.
+				err = errors.Join(err, images.Delete(l.ctx, img.Digest))
+			}
+			return err
+		})
+		if errors.Is(err, fs.ErrNotExist) && attempt == 0 {
+			continue
+		}
+		return err
+	}
+}
+
+// discard deletes the files of the sandbox and its record, for a sandbox
+// of another image.
+func (o *owner) discard(l *lease) error {
 	o.kill()
 	if o.record != nil {
 		o.note(l, fmt.Sprintf("The sandbox had the image %s. Dagu deletes it and makes it anew.", o.record.Settings.Image))
 	}
 	// The record of what the kept files lack goes first, with the files
 	// that it is about, so that it never tells of files that are gone.
-	for _, name := range []string{unsavedFile, sandboxDir} {
+	// The record of the image goes last, so that its image stays needed
+	// while files of it remain.
+	for _, name := range []string{unsavedFile, sandboxDir, sizeFile, settingsFile} {
 		if err := sandbox.RemoveAll(filepath.Join(o.cfg.Dir, name)); err != nil {
 			return err
 		}
 	}
-	o.unsaved = false
-	if err := o.writeRecord(record{Settings: want, Digest: img.Digest}); err != nil {
+	o.unsaved, o.record = false, nil
+	return nil
+}
+
+// makeFrom records that the image img makes the files of the sandbox.
+func (o *owner) makeFrom(l *lease, img image.Image) error {
+	if err := o.writeRecord(record{Settings: l.req.Settings, Digest: img.Digest}); err != nil {
 		return err
 	}
 	o.img = img
-	o.note(l, fmt.Sprintf("Dagu makes the sandbox from %s (%s).", want.Image, img.Digest))
+	o.note(l, fmt.Sprintf("Dagu makes the sandbox from %s (%s).", l.req.Settings.Image, img.Digest))
 	return nil
 }
 
@@ -431,24 +554,30 @@ func (o *owner) writeRecord(r record) error {
 	return nil
 }
 
-// run starts the sandbox for the lease l unless it runs, and tells note
-// what the log of a step needs to know.
+// running reports whether the sandbox runs. One that ended is forgotten:
+// the event that tells so waits behind this one.
+func (o *owner) running() bool {
+	if o.machine == nil {
+		return false
+	}
+	select {
+	case <-o.machine.Done():
+		o.machineEnded(o.machine)
+		return false
+	default:
+		return true
+	}
+}
+
+// run starts the sandbox for the lease l unless it runs, once the owner
+// holds a place for it, and tells note what the log of a step needs to
+// know.
 func (o *owner) run(l *lease, note func(string)) error {
-	if o.machine != nil {
-		select {
-		case <-o.machine.Done():
-			// It ended, and the event that tells so waits behind this one.
-			o.machineEnded(o.machine)
-		default:
-			return nil
-		}
+	if o.running() {
+		return nil
 	}
 	if o.img.Digest != o.record.Digest {
-		images, err := image.Open(o.cfg.Images, l.req.MaxDisk)
-		if err != nil {
-			return err
-		}
-		img, err := images.Image(o.record.Digest)
+		img, err := o.images.Image(o.record.Digest)
 		if err != nil {
 			return fmt.Errorf("the image of the sandbox, %s: %w", o.record.Settings.Image, err)
 		}
@@ -536,6 +665,7 @@ func (o *owner) machineEnded(m machine) {
 	// A save that runs tells first what it kept.
 	o.awaitSave()
 	o.forget()
+	o.measure()
 	err := m.Err()
 	if err == nil {
 		// A save ended it, which kept every change.
@@ -563,6 +693,7 @@ func (o *owner) stop() {
 	defer cancel()
 	err := o.machine.Stop(ctx)
 	o.forget()
+	o.measure()
 	o.saved(err)
 }
 
@@ -606,6 +737,7 @@ func (o *owner) startSave() {
 func (o *owner) saveEnded() {
 	s := o.saving
 	o.saving = nil
+	o.measure()
 	if s.err == nil && s.leased {
 		// The kept files are those of the save, which may lack what the
 		// steps that began during it changed.
@@ -680,6 +812,13 @@ func (o *owner) release(l *lease) {
 		return
 	}
 	delete(o.leases, l.id)
+	o.markUsed()
+	o.slotSessions = slices.DeleteFunc(o.slotSessions, func(s slotSession) bool {
+		if s.req.Lease == l.id {
+			_ = s.conn.Close()
+		}
+		return s.req.Lease == l.id
+	})
 	o.mu.Lock()
 	for s := range o.sessions {
 		if s.lease == l.id {
@@ -700,7 +839,8 @@ func (o *owner) release(l *lease) {
 // meanwhile gets the sandbox at once. The end of the sandbox at its memory
 // limit delays both too, as it saves the sandbox already.
 func (o *owner) settle() {
-	if len(o.leases) > 0 || len(o.queue) > 0 {
+	o.settleSlot()
+	if o.inUse() {
 		if o.idle != nil {
 			o.idle.end()
 			o.idle = nil
@@ -761,7 +901,26 @@ func (o *owner) end(err error) {
 	for _, l := range o.queue {
 		_ = l.conn.Close()
 	}
+	o.dropSlot()
 	close(o.ended)
+}
+
+// cleanup deletes what the limits of the host allow no longer, and sweeps
+// the list of the folders that sandboxes shared.
+func (o *owner) cleanup(lim limits) {
+	disk := space{host: o.cfg.Host, images: o.images, limits: lim}
+	err := disk.locked(context.Background(), func() error { return disk.cleanup(context.Background()) })
+	var full *diskFullError
+	if errors.As(err, &full) {
+		o.log.Print(err)
+		err = nil
+	}
+	if err != nil {
+		o.log.Printf("clean up the space of the host: %v", err)
+	}
+	if _, err := sandbox.NewFolders(o.cfg.Host).Sweep(); err != nil {
+		o.log.Printf("sweep the list of shared folders: %v", err)
+	}
 }
 
 // awaitRunEnd waits until the DAG run that owns the sandbox ended, and then
@@ -790,9 +949,13 @@ func (o *owner) awaitRunEnd() {
 }
 
 func formatBytes(n int64) string {
-	const mib = 1 << 20
-	if n < mib {
+	const mib, gib = 1 << 20, 1 << 30
+	switch {
+	case n < mib:
 		return fmt.Sprintf("%d bytes", n)
+	case n < gib:
+		return fmt.Sprintf("%.1f MiB", float64(n)/mib)
+	default:
+		return fmt.Sprintf("%.1f GiB", float64(n)/gib)
 	}
-	return fmt.Sprintf("%.1f MiB", float64(n)/mib)
 }
