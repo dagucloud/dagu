@@ -1,15 +1,12 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//go:build darwin
-
 package vm
 
 import (
 	_ "embed"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -42,14 +39,10 @@ type Programs struct {
 	Dir string
 }
 
-// FindPrograms returns the folder of programs beside the executable of this
-// process.
-func FindPrograms() (Programs, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return Programs{}, fmt.Errorf("find the executable of this process: %w", err)
-	}
-	return Programs{Dir: filepath.Join(filepath.Dir(exe), sandbox.ProgramsDir)}, nil
+// ProgramsBeside returns the folder of programs beside the executable at
+// exe.
+func ProgramsBeside(exe string) Programs {
+	return Programs{Dir: filepath.Join(filepath.Dir(exe), sandbox.ProgramsDir)}
 }
 
 // Helper returns the path of the helper.
