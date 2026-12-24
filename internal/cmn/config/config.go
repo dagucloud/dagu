@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -998,9 +997,8 @@ type Coordinator struct {
 	// is held for one to register before the run fails. Default: 2m; 0 refuses
 	// such a dispatch at once.
 	WorkerWaitTimeout time.Duration
-	// RequireToken refuses calls without a credential: the peer token, a
-	// worker certificate, or a client certificate that Peer.ClientCaFile
-	// verified. When false, such calls are accepted with a warning.
+	// RequireToken rejects calls that carry neither the peer token, a worker
+	// certificate, nor a client certificate that Peer.ClientCaFile verified.
 	RequireToken bool
 	// RequireTLS refuses calls over h2c on a coordinator with a peer CA.
 	RequireTLS bool
@@ -1107,11 +1105,6 @@ type Peer struct {
 	// coordinator addresses on which built-in TLS failed, so later processes
 	// on the host use h2c there without another failed handshake.
 	FallbackFile string
-}
-
-// PeerTokenFile returns the Peer.TokenFile of the processes on dataDir.
-func PeerTokenFile(dataDir string) string {
-	return filepath.Join(dataDir, "coordinator", "peer-token")
 }
 
 // Validate performs basic validation on the configuration to ensure required fields are set

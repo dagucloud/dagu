@@ -2528,7 +2528,7 @@ func (l *ConfigLoader) finalizePaths(cfg *Config) error {
 	if cfg.Paths.ToolsDir == "" {
 		cfg.Paths.ToolsDir = filepath.Join(cfg.Paths.DataDir, "tools")
 	}
-	cfg.Core.Peer.TokenFile = PeerTokenFile(cfg.Paths.DataDir)
+	cfg.Core.Peer.TokenFile = filepath.Join(cfg.Paths.DataDir, "coordinator", "peer-token")
 	cfg.Core.Peer.GeneratedCAFile = filepath.Join(cfg.Paths.DataDir, "coordinator", "peer-ca.pem")
 	cfg.Core.Peer.PublishedCAFile = filepath.Join(cfg.Paths.DataDir, "coordinator", "peer-ca.crt")
 	cfg.Core.Peer.FallbackFile = filepath.Join(cfg.Paths.DataDir, "coordinator", "peer-h2c.json")
