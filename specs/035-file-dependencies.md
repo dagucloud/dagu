@@ -61,7 +61,7 @@ A DAG can use declared files from its working directory with the same isolated w
 
 - A local run that goes on after an approval, a push-back, a human task, or a reply to a waiting chat or agent step keeps its work directory as it is and takes no snapshot, so a file that changed at the source after a person reviewed the run does not reach it.
 - A local run that is retried while a step still waits for a person keeps its work directory in the same way.
-- When the files that such a run waited with are not in its run work directory, the run does not take the current ones instead: it fails to go on before any step starts. It then still waits, unless a queue dispatched it or it went on with its parent.
+- When the directory that such a run waited in is gone, or is not its run work directory, the run does not take the current files instead: it fails to go on before any step starts. It then still waits, unless a queue dispatched it or it went on with its parent. A directory that the steps emptied stays empty.
 - Inline child DAGs that such a run starts, or that wait themselves, get the declared files as they are in the parent's work directory.
 
 ### Child DAGs
@@ -78,7 +78,7 @@ A DAG can use declared files from its working directory with the same isolated w
 | Invalid or unsafe path | workspace preparation fails with the dependency path and reason |
 | Declaration with no match | workspace preparation fails naming the unmatched declaration |
 | Unsupported filesystem entry | workspace preparation fails naming the entry type and path |
-| Files of a waiting run not in its run work directory | a local run fails before step execution, naming the directory |
+| Directory that a run waited in gone, or not its run work directory | a local run fails before step execution, naming the directory |
 | Bundle limit exceeded | workspace preparation fails naming the exceeded limit |
 | Named child changed after remote resolution | dispatch fails and instructs the caller to reload and retry |
 | Authoritative named-child source unavailable | dispatch fails before worker execution |

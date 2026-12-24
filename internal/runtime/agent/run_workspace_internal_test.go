@@ -86,5 +86,5 @@ func TestResumeAfterWaitElsewhere(t *testing.T) {
 		retryTarget: &ir.DAGRunStatus{Status: ir.Queued, Resume: true, WorkingDir: waited},
 	}
 	_, err := a.prepareWorkDir(t.Context(), workDirAttempt{dir: own})
-	require.ErrorContains(t, err, "the files that the run waited with are not in its work directory")
+	require.ErrorContains(t, err, "the files that the run waited with in "+waited+" are gone")
 }

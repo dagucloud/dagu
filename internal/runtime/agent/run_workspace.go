@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -31,17 +32,28 @@ func (a *Agent) keepsFiles() bool {
 		})
 }
 
-// checkKeptFiles returns an error unless the run waited in its work directory
-// and has files there. The source is no replacement for them, since it may
+// checkKeptFiles returns an error when the run waited with files that are not
+// in its work directory. waited is the directory that the run waited in, or nil
+// when that is gone. The source is no replacement for the files, since it may
 // have changed after a person reviewed the run.
-func (a *Agent) checkKeptFiles() error {
-	waited, waitedErr := os.Stat(a.retryTarget.WorkingDir)
-	own, ownErr := os.Stat(a.workDir)
-	files, readErr := os.ReadDir(a.workDir)
-	if errors.Join(waitedErr, ownErr, readErr) == nil && os.SameFile(waited, own) && len(files) > 0 {
+func (a *Agent) checkKeptFiles(waited os.FileInfo) error {
+	own, err := os.Stat(a.workDir)
+	if err != nil {
+		return fmt.Errorf("read DAG-run work directory: %w", err)
+	}
+	if waited != nil && os.SameFile(waited, own) {
 		return nil
 	}
-	return fmt.Errorf("the files that the run waited with are not in its work directory %s: start a new run", a.workDir)
+	dir := a.retryTarget.WorkingDir
+	// A child DAG without a declaration may have had the files of its parent,
+	// in its work directory or in a temporary one.
+	if !runtimeexec.HasDAGFileDependencies(a.dag) && filepath.Clean(dir) != filepath.Clean(a.workDir) &&
+		!strings.HasPrefix(filepath.Base(filepath.Dir(dir)), "dagu-workspace-") {
+		return nil
+	}
+	// An empty directory left here would pass the next time.
+	_ = os.Remove(a.workDir)
+	return fmt.Errorf("the files that the run waited with in %s are gone: start a new run", dir)
 }
 
 // overlayWorkspace writes the files of seed into dir and keeps the other files
