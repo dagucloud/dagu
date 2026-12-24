@@ -113,8 +113,13 @@ Promised:
 
 Not promised:
 
-- **Protection from the server's admin, or from DAG authors on a server
-  that runs steps locally.** Both can read the key. See
+- **Separation between DAG authors on one server.** A server and its
+  workers are one trust domain. On a server that runs steps locally, the
+  admin and any DAG author can read the signing key. Moving runs to workers
+  does not separate authors: a worker's labels are not bound to its
+  certificate, and a step runs as the worker's user and can read the
+  worker's credential, so an author can claim another DAG's run and get its
+  token. Separate teams need separate servers. See
   [Trust boundary](#trust-boundary).
 - **Protection from a compromised worker that joined with the peer
   token.** It can get any token that its coordinator can mint.
@@ -557,11 +562,11 @@ The REST API gains `GET /identity`, `POST /identity/rotate`, and `POST
 /identity/setup`, and the connections API accepts the new providers. Only
 admins rotate.
 
-**The trust boundary is shown where trusts are made.** While any step runs
-on the server's host, the Connections page, the output of `dagu identity
-setup`, and `dagu identity show` state that DAG authors can mint any
-`sub`, and that per-DAG and per-namespace conditions bind them only when
-every run goes to workers.
+**The trust boundary is shown where trusts are made.** The Connections
+page, the output of `dagu identity setup`, and `dagu identity show` state
+that the server and its workers are one trust domain: whoever can write a
+DAG on the server can get a token for any of its DAGs, also when every run
+goes to workers, and that separating teams takes separate servers.
 
 ## Examples
 
@@ -735,10 +740,14 @@ connections.
   server can mint a token for any audience.
 - **The admin can mint anything.** An admin can change any DAG, and anyone
   with the data directory and the encryption key can sign any `sub`.
-- **So can local steps.** Steps that run locally run as Dagu's OS user and
-  can read the key, as RFC 025 states for tokens. Only when every run goes
-  to workers do `sub` conditions bind DAG authors. The UI and the setup
-  output say so (see [CLI, API, and UI](#cli-api-and-ui)).
+- **So can local steps, and so can anyone who runs a step on a worker.**
+  Steps that run locally run as Dagu's OS user and can read the key, as RFC
+  025 states for tokens. Moving every run to workers does not bind DAG
+  authors: a worker's labels are not bound to its certificate, and a step
+  runs as the worker's user and can read the worker's credential, so it can
+  claim another DAG's run and get its token. A server and its workers are
+  therefore one trust domain, and separate teams need separate servers. The
+  UI and the setup output say so (see [CLI, API, and UI](#cli-api-and-ui)).
 - **With the peer token, every worker is trusted with every identity that
   its coordinator can mint.** All workers and the server share that
   credential, so a compromised worker can start any DAG, be given the run,

@@ -76,7 +76,7 @@ const SETUP: Setup = {
   subject: 'server:0198:namespace:ops:dag:nightly',
   terraform: 'the configuration',
   cli: 'the script',
-  trustBoundary: 'DAG authors can mint a token with any sub.',
+  trustBoundary: 'The Dagu server and its workers are one trust domain.',
   notes: [],
 };
 

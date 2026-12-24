@@ -18,10 +18,11 @@ import (
 	"strings"
 )
 
-// TrustBoundary states what a trust on a sub is worth while steps run where
-// the server's signing key is.
-const TrustBoundary = "While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. " +
-	"A condition on one DAG or one namespace binds them only when every run goes to workers."
+// TrustBoundary states how far a trust on a sub reaches: a server and its
+// workers are one trust domain, so a sub does not separate DAG authors on the
+// same server. The reasons are in Spec 116 and RFC 043.
+const TrustBoundary = "The Dagu server and its workers are one trust domain: whoever can write DAGs on this server can get a token " +
+	"for any of its DAGs, also when every run goes to workers. To separate teams, use separate Dagu servers."
 
 // Trust is what the cloud checks on a token.
 type Trust struct {
@@ -39,8 +40,9 @@ type Trust struct {
 	// brings its keys and audience up to date, and fails when it trusts
 	// another issuer. Azure has no such object and ignores it.
 	ProviderExists bool
-	// LocalSteps states that steps run on the server's host, which adds
-	// TrustBoundary to each document.
+	// LocalSteps states that steps run on the server's host. It adds a note
+	// that the host also holds the signing key, which TrustBoundary already
+	// implies, so a document carries TrustBoundary in either case.
 	LocalSteps bool
 }
 

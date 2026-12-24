@@ -5,9 +5,9 @@
 #
 # Sign in to the tenant 11111111-2222-4333-8444-555555555555 first.
 #
-# While steps run on the host of the Dagu server, DAG authors can mint a token
-# with any sub. A condition on one DAG or one namespace binds them only when
-# every run goes to workers.
+# The Dagu server and its workers are one trust domain: whoever can write DAGs
+# on this server can get a token for any of its DAGs, also when every run goes
+# to workers. To separate teams, use separate Dagu servers.
 az ad app federated-credential create \
   --id=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee \
   --parameters='{

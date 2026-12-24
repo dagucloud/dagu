@@ -28,8 +28,8 @@ export const identityMessages = defineMessages({
       'The client ID belongs to a managed identity, not to an app registration',
     'Resource group': 'Resource group',
     'Name of the managed identity': 'Name of the managed identity',
-    'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
-      'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.',
+    'The Dagu server and its workers are one trust domain: whoever can write DAGs on this server can get a token for any of its DAGs, also when every run goes to workers. To separate teams, use separate Dagu servers.':
+      'The Dagu server and its workers are one trust domain: whoever can write DAGs on this server can get a token for any of its DAGs, also when every run goes to workers. To separate teams, use separate Dagu servers.',
     'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
       'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
@@ -155,8 +155,8 @@ export const identityMessages = defineMessages({
       '客户端 ID 属于托管标识，而不是应用注册',
     'Resource group': '资源组',
     'Name of the managed identity': '托管标识的名称',
-    'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
-      '只要步骤在 Dagu 服务器的主机上运行，DAG 作者就能签发带任意 sub 的令牌。只有当所有运行都交给 worker 时，针对单个 DAG 或单个命名空间的条件才能约束他们。',
+    'The Dagu server and its workers are one trust domain: whoever can write DAGs on this server can get a token for any of its DAGs, also when every run goes to workers. To separate teams, use separate Dagu servers.':
+      'Dagu 服务器与其 worker 同属一个信任域：能在此服务器上编写 DAG 的人，都能获取其任意 DAG 的令牌，即使所有运行都交给 worker 也是如此。要隔离不同团队，请使用各自独立的 Dagu 服务器。',
     'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
       '此服务器未连接到 Dagu Cloud，而 Dagu Cloud 负责向校验令牌的云发布它的密钥。请在“套餐与功能”页面连接。免费许可证即可；离线许可证不会让服务器连接。',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
@@ -282,8 +282,8 @@ export const identityMessages = defineMessages({
       'クライアント ID はアプリの登録ではなくマネージド ID のもの',
     'Resource group': 'リソースグループ',
     'Name of the managed identity': 'マネージド ID の名前',
-    'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
-      'ステップが Dagu サーバーのホストで動く間は、DAG の作成者は任意の sub のトークンを発行できます。一つの DAG や名前空間に対する条件が作成者を制限するのは、すべての実行がワーカーに送られる場合だけです。',
+    'The Dagu server and its workers are one trust domain: whoever can write DAGs on this server can get a token for any of its DAGs, also when every run goes to workers. To separate teams, use separate Dagu servers.':
+      'Dagu サーバーとそのワーカーは一つの信頼境界です。このサーバーで DAG を書ける人は、すべての実行をワーカーに送っている場合でも、そのサーバーのどの DAG のトークンでも取得できます。チームを分けるには、別々の Dagu サーバーを使ってください。',
     'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
       'このサーバーは Dagu Cloud に接続されていません。トークンを検証するクラウドには、Dagu Cloud がこのサーバーの公開鍵を公開します。「プランと機能」ページで接続してください。無料のライセンスで十分です。オフラインライセンスでは接続されません。',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
@@ -409,8 +409,8 @@ export const identityMessages = defineMessages({
       'Die Client-ID gehört zu einer verwalteten Identität, nicht zu einer App-Registrierung',
     'Resource group': 'Ressourcengruppe',
     'Name of the managed identity': 'Name der verwalteten Identität',
-    'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
-      'Solange Schritte auf dem Host des Dagu-Servers laufen, können DAG-Autoren ein Token mit beliebigem sub ausstellen. Eine Bedingung auf einen DAG oder einen Namespace bindet sie nur, wenn jeder Lauf an Worker geht.',
+    'The Dagu server and its workers are one trust domain: whoever can write DAGs on this server can get a token for any of its DAGs, also when every run goes to workers. To separate teams, use separate Dagu servers.':
+      'Der Dagu-Server und seine Worker bilden eine Vertrauensdomäne: Wer auf diesem Server DAGs schreiben kann, kann ein Token für jeden seiner DAGs erhalten, auch wenn jeder Lauf an Worker geht. Um Teams zu trennen, verwenden Sie getrennte Dagu-Server.',
     'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
       'Dieser Server ist nicht mit Dagu Cloud verbunden. Dagu Cloud veröffentlicht seine Schlüssel für die Clouds, die die Tokens prüfen. Verbinden Sie ihn auf der Seite „Tarif & Funktionen“. Eine kostenlose Lizenz reicht aus; eine Offline-Lizenz verbindet einen Server nicht.',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
@@ -539,8 +539,8 @@ export const identityMessages = defineMessages({
       'L’ID client appartient à une identité managée, et non à une inscription d’application',
     'Resource group': 'Groupe de ressources',
     'Name of the managed identity': 'Nom de l’identité managée',
-    'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
-      'Tant que des étapes s’exécutent sur l’hôte du serveur Dagu, les auteurs de DAG peuvent émettre un jeton avec n’importe quel sub. Une condition sur un DAG ou un espace de noms ne les contraint que si toutes les exécutions vont à des workers.',
+    'The Dagu server and its workers are one trust domain: whoever can write DAGs on this server can get a token for any of its DAGs, also when every run goes to workers. To separate teams, use separate Dagu servers.':
+      'Le serveur Dagu et ses workers forment un même domaine de confiance\u00a0: quiconque peut écrire des DAG sur ce serveur peut obtenir un jeton pour n’importe lequel de ses DAG, même lorsque toutes les exécutions vont à des workers. Pour séparer des équipes, utilisez des serveurs Dagu distincts.',
     'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
       'Ce serveur n’est pas connecté à Dagu Cloud, qui publie ses clés pour les clouds qui vérifient les jetons. Connectez-le sur la page «\u00a0Offre et fonctionnalités\u00a0». Une licence gratuite suffit\u00a0; une licence hors ligne ne connecte pas un serveur.',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':

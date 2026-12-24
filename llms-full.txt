@@ -3512,7 +3512,7 @@ Review the script and run it, then give the role the permissions that the DAG ne
 | `unknown field "identity"` | This Dagu is too old. Upgrade the server and every worker before a DAG names an identity |
 | `the DAG uses an identity, so the matching workers must support it: upgrade older ones` | Upgrade the workers: a run with `identity` goes only to a worker that knows the key. A run from a queue does not fail. It stays `queued` until such a worker is up |
 
-On a server that runs steps on its own host, whoever writes DAGs can read the signing key, so a condition on one DAG binds them only when every run goes to workers on other hosts.
+A Dagu server and its workers are one trust domain. Whoever can write a DAG on the server — through the UI, the API, git sync, an inline spec, or shell access to the server or a worker — can get a token for any of the server's DAGs. Moving every run to workers does not change this: a worker's labels are not bound to its certificate, and a step can read the worker's credential. To separate teams, use separate Dagu servers.
 
 ---
 

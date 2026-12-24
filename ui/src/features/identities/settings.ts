@@ -157,11 +157,12 @@ export function scopeHint(
 }
 
 /**
- * Whom a trust really covers, as a key of the static messages. It holds for
- * every setup while the server runs steps on its own host.
+ * Whom a trust really covers, as a key of the static messages. A server and
+ * its workers are one trust domain, so a trust on a sub does not separate the
+ * DAG authors on one server.
  */
 export const TRUST_BOUNDARY_TEXT =
-  'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.';
+  'The Dagu server and its workers are one trust domain: whoever can write DAGs on this server can get a token for any of its DAGs, also when every run goes to workers. To separate teams, use separate Dagu servers.';
 
 /** Why there is no setup, as keys of the static messages. */
 export const SETUP_ERROR_TEXTS: Record<IdentitySetupErrorCode, string> = {

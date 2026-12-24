@@ -135,7 +135,7 @@ function awsSetup(body: SetupRequest): Setup {
       cli: 'the stack script',
       account: '111122223333',
     },
-    trustBoundary: 'DAG authors can mint a token with any sub.',
+    trustBoundary: 'The Dagu server and its workers are one trust domain.',
     notes: [],
   };
 }

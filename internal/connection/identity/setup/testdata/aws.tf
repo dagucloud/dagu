@@ -6,9 +6,9 @@
 # Add the setup of another sub as a file of its own. Removing a block from
 # this file destroys what it made.
 #
-# While steps run on the host of the Dagu server, DAG authors can mint a token
-# with any sub. A condition on one DAG or one namespace binds them only when
-# every run goes to workers.
+# The Dagu server and its workers are one trust domain: whoever can write DAGs
+# on this server can get a token for any of its DAGs, also when every run goes
+# to workers. To separate teams, use separate Dagu servers.
 
 data "aws_caller_identity" "dagu_dagu_backup_2d5c1d16" {
   lifecycle {

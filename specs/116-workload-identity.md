@@ -716,10 +716,12 @@ Both endpoints need the admin role, and return the same state:
 - A rotation that the key set does not allow answers 409, as does one before
   the first key exists or while the server ID cannot be read. It then changes
   no key. `now` without `activate` answers 400.
-- The trust boundary: while steps run on the server's host, DAG authors can
-  mint a token with any `sub`. A condition on one DAG or one namespace binds
-  them only when every run goes to workers. It is always present, since a DAG
-  can choose the server's host for its steps.
+- The trust boundary: a Dagu server and its workers are one trust domain.
+  Whoever can write a DAG on the server can obtain a token for any of its
+  DAGs, also when every run goes to workers. Moving runs to workers does not
+  separate authors, because a worker's labels are not bound to its
+  certificate (§Trust in Workers) and a step runs as the worker's user and
+  can read the worker's credential. The sentence is always present.
 
 ### Identity Connections
 
@@ -1129,11 +1131,11 @@ alternatives. Dagu applies none, and writes them without a network call.
   principal without a service account, the admin passes the role to the
   document when applying it, as the variable whose name ends in `_role` in
   Terraform and `DAGU_ROLE` in the script.
-- While steps run on the server's host, each form carries this sentence:
+- Each form carries this sentence:
 
-  > While steps run on the host of the Dagu server, DAG authors can mint a
-  > token with any sub. A condition on one DAG or one namespace binds them
-  > only when every run goes to workers.
+  > The Dagu server and its workers are one trust domain: whoever can write
+  > DAGs on this server can get a token for any of its DAGs, also when every
+  > run goes to workers. To separate teams, use separate Dagu servers.
 
 - A script stops at its first failure.
 - The names of the Terraform blocks follow what the setup creates, so the
