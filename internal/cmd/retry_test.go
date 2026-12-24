@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -832,4 +833,64 @@ func writeStatus(t *testing.T, ctx context.Context, attempt dagrun.Attempt, stat
 	require.NoError(t, attempt.Open(ctx))
 	require.NoError(t, attempt.Write(ctx, status))
 	require.NoError(t, attempt.Close(ctx))
+}
+
+// A retry that cannot take its process record runs nothing, so the run keeps
+// its steps, apart from those that the retry was to run again.
+func TestRetryCommand_KeepsRunWithoutProcessRecord(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder that the test cannot write")
+	}
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name string
+		args []string
+		want []ir.NodeStatus
+	}{
+		{name: "Run", want: []ir.NodeStatus{ir.NodeSucceeded, ir.NodeFailed, ir.NodeAborted}},
+		{name: "Step", args: []string{"--step=first"}, want: []ir.NodeStatus{ir.NodeNotStarted, ir.NodeFailed, ir.NodeAborted}},
+		{name: "Downstream", args: []string{"--step=first", "--downstream"}, want: []ir.NodeStatus{ir.NodeNotStarted, ir.NodeNotStarted, ir.NodeNotStarted}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := test.SetupCommand(t)
+			dag := th.DAG(t, `type: graph
+steps:
+  - id: first
+    run: exit 0
+  - id: second
+    depends: first
+    run: exit 1
+  - id: third
+    depends: second
+    run: exit 0
+`)
+			require.Error(t, th.RunCommandWithError(t, cmd.Start(), test.CmdTest{Args: []string{"start", "--run-id=run-1", dag.Location}}))
+			before, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+			require.NoError(t, err)
+
+			processes := filepath.Join(th.Config.Paths.ProcDir, dag.ProcGroup(), dag.Name)
+			require.NoError(t, os.MkdirAll(processes, 0o750))
+			require.NoError(t, os.Chmod(processes, 0o500))
+			t.Cleanup(func() { _ = os.Chmod(processes, 0o750) })
+			args := slices.Concat([]string{"retry", "--run-id=run-1"}, tt.args, []string{dag.Name})
+			err = th.RunCommandWithError(t, cmd.Retry(), test.CmdTest{Args: args})
+			require.ErrorContains(t, err, "failed to acquire process handle")
+
+			status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+			require.NoError(t, err)
+			require.NotEqual(t, before.AttemptID, status.AttemptID)
+			require.Equal(t, ir.Failed, status.Status)
+			require.Contains(t, status.Error, "permission denied")
+			require.Equal(t, ir.TriggerTypeRetry, status.TriggerType)
+			require.Equal(t, before.Log, status.Log)
+			var got []ir.NodeStatus
+			for _, node := range status.Nodes {
+				got = append(got, node.Status)
+			}
+			require.Equal(t, tt.want, got)
+		})
+	}
 }

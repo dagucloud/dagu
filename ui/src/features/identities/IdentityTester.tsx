@@ -99,12 +99,12 @@ function TestResult({ test }: { test: IdentityTest }): React.ReactElement {
           'text-success',
           ts('Accepted as {principal}', { principal: test.principal }),
         ] as const)
-      : // Only the relying party of an oidc identity can say whether it
-        // accepts the token.
+      : // For an oidc identity, and for Google Cloud without a service
+        // account. The notes say what the test left open.
         ([
           Info,
           'text-muted-foreground',
-          ts('The token was minted, and no provider checked it.'),
+          ts('The test cannot tell whether a run gets access.'),
         ] as const);
   return (
     <div role="status" className="space-y-2">

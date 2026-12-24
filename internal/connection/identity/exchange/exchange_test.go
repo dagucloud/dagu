@@ -172,7 +172,7 @@ func TestGCP(t *testing.T) {
 	client, fake := newFake(t, federated)
 	identity, err := client.GCP(t.Context(), exchange.GCPTarget{PoolProvider: poolProvider}, identityToken)
 	require.NoError(t, err)
-	assert.Equal(t, poolProvider, identity)
+	assert.Empty(t, identity)
 
 	require.Len(t, fake.requests, 1)
 	assert.Equal(t, "https://sts.googleapis.com/v1/token", fake.requests[0].url)
