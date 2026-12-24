@@ -4,9 +4,7 @@
 package command
 
 import (
-	"context"
 	"fmt"
-	"os/exec"
 	"slices"
 	"strings"
 
@@ -22,7 +20,7 @@ func (s *nixShell) Match(name string) bool {
 	return name == "nix-shell"
 }
 
-func (s *nixShell) Build(ctx context.Context, b *shellCommandBuilder) (*exec.Cmd, error) {
+func (s *nixShell) Build(b *shellCommandBuilder) ([]string, error) {
 	cmd := b.Shell[0]
 	args := cloneArgs(b.Shell[1:])
 	scriptForm := b.Script != ""
@@ -56,14 +54,14 @@ func (s *nixShell) Build(ctx context.Context, b *shellCommandBuilder) (*exec.Cmd
 		cmdParts = append(cmdParts, b.Script)
 		cmdStr := nixShellCommandString(cmdParts, !b.UserSpecifiedShell)
 
-		return exec.CommandContext(ctx, cmd, append(args, cmdStr)...), nil // nolint: gosec
+		return argv(cmd, append(args, cmdStr)...), nil
 	}
 
 	// When running just a script file with nix-shell (no explicit command)
 	// e.g., nix-shell --run "set -e; ./script.sh"
 	if b.Script != "" {
 		scriptCmd := nixShellCommandString([]string{b.Script}, !b.UserSpecifiedShell)
-		return exec.CommandContext(ctx, cmd, append(args, scriptCmd)...), nil // nolint: gosec
+		return argv(cmd, append(args, scriptCmd)...), nil
 	}
 
 	// For shell command args, prepend "set -e;" for errexit
@@ -76,7 +74,7 @@ func (s *nixShell) Build(ctx context.Context, b *shellCommandBuilder) (*exec.Cmd
 		args = append(args, shellCmdArgs)
 	}
 
-	return exec.CommandContext(ctx, cmd, args...), nil // nolint: gosec
+	return argv(cmd, args...), nil
 }
 
 func indexOfNixRun(args []string) int {

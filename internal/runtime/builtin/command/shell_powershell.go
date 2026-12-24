@@ -4,9 +4,7 @@
 package command
 
 import (
-	"context"
 	"fmt"
-	"os/exec"
 	"strings"
 )
 
@@ -84,7 +82,7 @@ func (s *powerShell) Match(name string) bool {
 	}
 }
 
-func (s *powerShell) Build(ctx context.Context, b *shellCommandBuilder) (*exec.Cmd, error) {
+func (s *powerShell) Build(b *shellCommandBuilder) ([]string, error) {
 	cmd := b.Shell[0]
 
 	// When running a command directly with a script, don't include PowerShell arguments
@@ -92,7 +90,7 @@ func (s *powerShell) Build(ctx context.Context, b *shellCommandBuilder) (*exec.C
 	if b.Command != "" && b.Script != "" {
 		args := cloneArgs(b.Args)
 		args = append(args, b.Script)
-		return exec.CommandContext(ctx, b.Command, args...), nil // nolint: gosec
+		return argv(b.Command, args...), nil
 	}
 
 	// When running just a script file with PowerShell (no explicit command)
@@ -104,7 +102,7 @@ func (s *powerShell) Build(ctx context.Context, b *shellCommandBuilder) (*exec.C
 		if err != nil {
 			return nil, err
 		}
-		return exec.CommandContext(ctx, cmd, args...), nil // nolint: gosec
+		return argv(cmd, args...), nil
 	}
 
 	// Running a command string via PowerShell
@@ -121,7 +119,7 @@ func (s *powerShell) Build(ctx context.Context, b *shellCommandBuilder) (*exec.C
 
 	args = append(args, powerShellInlineCommand(b.ShellCommandArgs))
 
-	return exec.CommandContext(ctx, cmd, args...), nil // nolint: gosec
+	return argv(cmd, args...), nil
 }
 
 func validatePowerShellCommandCarrier(args []string) error {
