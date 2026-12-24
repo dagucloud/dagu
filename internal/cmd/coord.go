@@ -513,7 +513,7 @@ func coordinatorConnections(ctx *Context) (connection.Store, broker.Source, *aig
 // coordinatorPeerAuth checks the peer token on coordinator calls: the
 // configured peer.token, or the token generated in the data directory. When the
 // generated token cannot be prepared and no token is required, the coordinator
-// still starts and accepts calls with a warning, as it did before peer tokens.
+// still starts, without a token.
 func coordinatorPeerAuth(ctx *Context, cfg *config.Config) (*coordinator.PeerTokenAuth, error) {
 	require := cfg.Coordinator.RequireToken
 	if token := cfg.Core.Peer.Token; token != "" {
