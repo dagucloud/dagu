@@ -232,8 +232,9 @@ func loadFile(
 		result.Warnings = append(result.Warnings, fmt.Sprintf("failed to load .env file %q: %v", resolvedPath, err))
 		return nil
 	}
-	for key, value := range vars {
-		result.Env = append(result.Env, key+"="+value)
+	// The entries resolve one by one, so a fixed order gives every run the same values.
+	for _, key := range slices.Sorted(maps.Keys(vars)) {
+		result.Env = append(result.Env, key+"="+vars[key])
 	}
 	return nil
 }
