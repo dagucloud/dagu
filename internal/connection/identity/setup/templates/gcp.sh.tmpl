@@ -30,6 +30,8 @@ if exists gcloud iam workload-identity-pools providers describe "$provider"; the
   *",$audience,"*) ;;
   *) audiences="$audiences,$audience" ;;
   esac
+  echo "Replacing all keys of $provider with those that this Dagu server publishes now." >&2
+  echo "Adding the audience $audience to it, if it lacks it." >&2
   gcloud iam workload-identity-pools providers update-oidc "$provider" \
     --allowed-audiences="$audiences" \
     --jwk-json-path="$keys"
@@ -47,15 +49,20 @@ else
 fi
 echo 'Once per server: the pool provider accepts the tokens of this Dagu server.' >&2
 
+member={{sh .Principal}}
 {{- if .ServiceAccount}}
+account={{sh .ServiceAccount}}
+echo "Adding to the members of roles/iam.workloadIdentityUser on $account: $member" >&2
 gcloud iam service-accounts add-iam-policy-binding \
-  {{sh (print "projects/-/serviceAccounts/" .ServiceAccount)}} \
+  "projects/-/serviceAccounts/$account" \
   --role=roles/iam.workloadIdentityUser \
 {{- else}}
-gcloud projects add-iam-policy-binding {{if .Project}}{{sh .Project}}{{else}}"$DAGU_PROJECT"{{end}} \
+project={{if .Project}}{{sh .Project}}{{else}}$DAGU_PROJECT{{end}}
+echo "Adding to the members of $DAGU_ROLE on the project $project: $member" >&2
+gcloud projects add-iam-policy-binding "$project" \
   --role="$DAGU_ROLE" \
 {{- end}}
-  --member={{sh .Principal}} \
+  --member="$member" \
   --condition=None
 echo 'Per {{.Per}}: its sub has the access.' >&2
 )

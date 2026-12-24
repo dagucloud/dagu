@@ -52,6 +52,7 @@ if ! exists gcloud iam workload-identity-pools providers describe "$provider"; t
   exit 1
 fi
 check_issuer
+echo "Replacing all keys of $provider with those that this Dagu server publishes now." >&2
 gcloud iam workload-identity-pools providers update-oidc "$provider" --jwk-json-path="$keys"
 echo "The pool provider trusts only the keys that this Dagu server publishes now." >&2
 )

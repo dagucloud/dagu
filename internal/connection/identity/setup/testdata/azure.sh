@@ -14,6 +14,7 @@ echo 'Once per server: nothing. Azure trusts each sub by itself.' >&2
 
 client_id=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
 name=dagu-namespace-plant-334a2ecd
+sub='server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:namespace:plant'
 if ! managed_identity=$(az ad sp show --id="$client_id" --output=tsv \
   --query="alternativeNames[?starts_with(@, '/subscriptions/')] | [0]"); then
   echo "An application signs in through its service principal. If it has none, run 'az ad sp create --id=$client_id' first." >&2
@@ -22,13 +23,14 @@ fi
 if [ -n "$managed_identity" ]; then
   subscription=${managed_identity#/subscriptions/}
   group=${subscription#*/*/}
+  echo "Adding the credential $name to the managed identity ${managed_identity##*/}: $sub" >&2
   az identity federated-credential create \
     --name="$name" \
     --identity-name="${managed_identity##*/}" \
     --resource-group="${group%%/*}" \
     --subscription="${subscription%%/*}" \
     --issuer='https://console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34' \
-    --subject='server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:namespace:plant' \
+    --subject="$sub" \
     --audiences='api://AzureADTokenExchange'
   echo 'Per namespace: the managed identity trusts its sub.' >&2
   exit
@@ -44,9 +46,11 @@ credential='{
 found=$(az ad app federated-credential list --id="$client_id" --output=tsv \
   --query="[?name=='$name'].name")
 if [ -n "$found" ]; then
+  echo "Updating the credential $name of the application $client_id: $sub" >&2
   az ad app federated-credential update --id="$client_id" \
     --federated-credential-id="$name" --parameters="$credential"
 else
+  echo "Adding the credential $name to the application $client_id: $sub" >&2
   az ad app federated-credential create --id="$client_id" --parameters="$credential"
 fi
 echo 'Per namespace: the application trusts its sub.' >&2
