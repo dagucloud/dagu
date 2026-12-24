@@ -2712,3 +2712,21 @@ func TestMultiCommandExecutor(t *testing.T) {
 		assert.Equal(t, 42, exitCoder.ExitCode())
 	})
 }
+
+// A step that cannot open its sandbox fails with exit code 1, so that a
+// retry_policy with exit_code matches it.
+func TestSandboxOpenFailureExitCode(t *testing.T) {
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "sandboxed"}, "run-1", "")
+	for _, commands := range [][]ir.CommandEntry{
+		{{Command: "true"}},
+		{{Command: "true"}, {Command: "true"}},
+	} {
+		step := ir.Step{Name: "build", InheritsSandbox: true, Commands: commands}
+		ctx := runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+		cmd, err := NewCommand(ctx, step)
+		require.NoError(t, err)
+
+		require.ErrorContains(t, cmd.Run(ctx), "experimental_sandbox")
+		require.Equal(t, 1, cmd.(executor.ExitCoder).ExitCode(), "%d commands", len(commands))
+	}
+}
