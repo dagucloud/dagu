@@ -1337,12 +1337,14 @@ func TestSubDAG_FieldsReadChildValues(t *testing.T) {
 	const (
 		ref  = "${CHILD_ENV}_${CHILD_PARAM}_${SHARED_ENV}_${STEP_ENV}"
 		want = "env_param_child_step"
-		// The parent has a secret of the second name too.
-		password     = "${CHILD_SECRET}_${SHARED_SECRET}"
-		wantPassword = "child-only_child-shared"
+		// The parent has a secret of the second name too, and the calling step
+		// a value of the third.
+		password     = "${CHILD_SECRET}_${SHARED_SECRET}_${OWN_PASSWORD}"
+		wantPassword = "child-only_child-shared_child$word"
 	)
 	t.Setenv("CHILD_KEY", "child-only")
 	t.Setenv("CHILD_SHARED_KEY", "child-shared")
+	t.Setenv("CHILD_DOLLAR_KEY", "child$word")
 	t.Setenv("PARENT_SHARED_KEY", "parent-shared")
 	login := harness.SSHServerOptions{User: want, Password: wantPassword}
 	sshChild, sshCaller := harness.StartSSHServer(t, login), harness.StartSSHServer(t, login)
@@ -1565,6 +1567,7 @@ steps:
       - NESTED: step
       - NESTED_SECRET: step
       - INHERITED: step
+      - OWN_PASSWORD: step
     action: dag.run
     with:
       dag: child
@@ -1594,9 +1597,11 @@ env:
   - NESTED: "${CHILD_ENV}-x"
   - NESTED_SECRET: "${CHILD_SECRET}-x"
   - INHERITED: "${PARENT_ENV}"
+  - OWN_PASSWORD: "${DOLLAR_SECRET}"
 secrets:
   - {name: CHILD_SECRET, provider: env, key: CHILD_KEY}
   - {name: SHARED_SECRET, provider: env, key: CHILD_SHARED_KEY}
+  - {name: DOLLAR_SECRET, provider: env, key: CHILD_DOLLAR_KEY}
 `+tt.child)
 			require.Equal(t, tt.want, tt.got(runChild(t, th, dag)))
 		})

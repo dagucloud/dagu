@@ -3218,6 +3218,9 @@ func withDeclaredValues(ctx context.Context, secretEnvs []string) context.Contex
 	callerValues := runtime.ValueResolver(ctx)
 	childValues := runtime.ValueResolver(runtime.WithEnv(ctx, runtime.Env{Context: rCtx, Scope: rCtx.EnvScope}))
 
+	secrets := stringutil.KeyValuesToMap(secretEnvs)
+	secretNames := slices.Collect(maps.Keys(secrets))
+
 	// resolve returns the value of a name that the child declares as text. It
 	// reports false when a reference is left in it and the caller has a value.
 	resolve := func(name, text string) (string, bool) {
@@ -3225,6 +3228,13 @@ func withDeclaredValues(ctx context.Context, secretEnvs []string) context.Contex
 		field := cmnvalue.WorkflowObjectField(name)
 		if value, err := childValues.String(ctx, ref, field); err == nil && !cmnvalue.HasAnyReference(value) {
 			return value, true
+		}
+		// The caller's value never stands in for a secret of the child, which
+		// can itself hold a "$". Only a text that reads its own name, such as
+		// PW: ${PW:-${SECRET}}, asks for the caller's value.
+		if cmnvalue.HasReferenceToName(text, secretNames...) &&
+			!cmnvalue.HasReferenceToName(text, strings.TrimPrefix(name, "params.")) {
+			return text, true
 		}
 		value, err := callerValues.String(ctx, ref, field)
 		return text, err != nil || value == ref
@@ -3265,7 +3275,7 @@ func withDeclaredValues(ctx context.Context, secretEnvs []string) context.Contex
 	env.DAG = &merged
 	env.Scope = env.Scope.WithEnvEntries(declared).Without(func(entry cmnvalue.EnvEntry) bool {
 		return slices.ContainsFunc(child.Secrets, func(ref secretref.Ref) bool { return ref.Name == entry.Key })
-	}).WithEntries(stringutil.KeyValuesToMap(secretEnvs), cmnvalue.EnvSourceSecret)
+	}).WithEntries(secrets, cmnvalue.EnvSourceSecret)
 	return runtime.WithEnv(ctx, env)
 }
 
