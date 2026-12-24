@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
-	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,31 +15,17 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/docker"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
-
-// A sandbox that asks for more memory than the host allows fails the step,
-// and the error names both sizes.
-func TestOpenRefusesMemory(t *testing.T) {
-	ctx := config.WithConfig(context.Background(), &config.Config{
-		SandboxEnabled: true,
-		Sandbox:        config.SandboxConfig{MaxMemory: 2 << 30},
-	})
-	step := ir.Step{Name: "build", Sandbox: &ir.Sandbox{Image: "alpine", CPUs: 1, Memory: 4 << 30, Disk: 1 << 30}}
-	ctx = runtime.NewContext(ctx, &ir.DAG{Name: "memory"}, "run-1", "")
-	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
-
-	_, err := Open(ctx, io.Discard)
-	require.EqualError(t, err, "the sandbox asks for 4GiB of memory, over the 2GiB of sandbox.max_memory of this host")
-}
 
 // A sandbox of a run without an image is the sandbox of a run with the
 // default image, and a named one keeps none, so that it is used as it is. An
@@ -89,7 +74,8 @@ func TestStepVariables(t *testing.T) {
 }
 
 // The shared paths come from Dagu. A step, or a .env file that a sandbox
-// writes, can set the variables that name them, but not what is shared.
+// writes, can set the variables that name them, but not what is shared. The
+// files of the attempt's identities are read-only.
 func TestSharesOf(t *testing.T) {
 	identity, err := runtime.NewIdentityDir()
 	require.NoError(t, err)
@@ -108,8 +94,9 @@ func TestSharesOf(t *testing.T) {
 		Identity:   &runtime.StepIdentity{Dir: identity, AttemptDir: attempt, ConfigDir: filepath.Join(identity.ConfigPath(), "step-1")},
 	}
 
-	assert.ElementsMatch(t, []string{
-		"/data/artifacts/run-1", "/data/work/run-1", "/repo", outputDir, attempt, identity.ConfigPath(),
+	assert.ElementsMatch(t, []owner.Share{
+		{Path: "/data/artifacts/run-1"}, {Path: "/data/work/run-1"}, {Path: "/repo"}, {Path: outputDir},
+		{Path: attempt, ReadOnly: true}, {Path: identity.ConfigPath()},
 	}, sharesOf(env))
 }
 
@@ -154,8 +141,17 @@ func TestLogin(t *testing.T) {
 	})
 }
 
-// The log names each refused destination once, and at most maxRefusals of
-// them.
+// The command by which a person signs a CLI in runs the CLI in the named
+// sandbox, with the namespace of a sandbox outside the default one. A
+// sandbox of a run, which ends with the run, has none.
+func TestSignInCommand(t *testing.T) {
+	assert.Equal(t, "dagu sandbox shell dev -- claude", (&Sandbox{namespace: owner.Namespace{Name: namespace.DefaultName}, name: "dev"}).SignInCommand("claude"))
+	assert.Equal(t, "dagu sandbox shell --namespace ops dev -- codex", (&Sandbox{namespace: owner.Namespace{Name: "ops"}, name: "dev"}).SignInCommand("codex"))
+	assert.Empty(t, (&Sandbox{namespace: owner.Namespace{Name: namespace.DefaultName}}).SignInCommand("claude"))
+}
+
+// The log names each refused destination once, and at most
+// runtime.MaxSandboxRefusals of them.
 func TestLogRefusal(t *testing.T) {
 	var log bytes.Buffer
 	s := &Sandbox{log: &log, refused: map[string]bool{}}
@@ -166,8 +162,23 @@ func TestLogRefusal(t *testing.T) {
 	assert.Equal(t, "The sandbox refused a connection to 169.254.169.254:80: "+sandbox.ErrHostAddress.Error()+"\n"+
 		"The sandbox refused a connection to [2001:db8::1]:443: "+sandbox.ErrNotListed.Error()+"\n", log.String())
 
-	for port := range maxRefusals {
+	for port := range runtime.MaxSandboxRefusals {
 		s.logRefusal(guest.Refusal{Host: "10.0.0.1", Port: port + 1, Reason: sandbox.ErrPrivateAddress})
 	}
-	assert.Equal(t, maxRefusals, strings.Count(log.String(), "\n"))
+	assert.Equal(t, runtime.MaxSandboxRefusals, strings.Count(log.String(), "\n"))
+}
+
+// The DNS of the sandbox gives a refused host name in lower case, so a secret
+// of the run with upper case letters is masked in it whatever its case.
+func TestLogRefusalMasksSecrets(t *testing.T) {
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "masked"}, "run-1", "",
+		runtime.WithSecrets([]string{"DB_HOST=MyDb-Prod"}))
+	var log bytes.Buffer
+	s := &Sandbox{log: &log, run: runtime.GetDAGContext(ctx), refused: map[string]bool{}}
+
+	s.logRefusal(guest.Refusal{Host: "mydb-prod.database.example.com", Port: 1433, Reason: sandbox.ErrNotListed})
+	s.logRefusal(guest.Refusal{Host: "MYDB-PROD.database.example.com", Port: 1433, Reason: sandbox.ErrNotListed})
+
+	assert.Equal(t, "The sandbox refused a connection to *******.database.example.com:1433: "+
+		sandbox.ErrNotListed.Error()+"\n", log.String())
 }

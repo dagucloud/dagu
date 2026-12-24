@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//go:build !linux
+//go:build !linux && !darwin
 
 package sandboxstep
 
@@ -18,9 +18,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 )
 
-// A sandboxed step fails before its command off Linux, also on macOS, where
-// a sandbox starts but the files of the step would follow the symbolic links
-// that its programs put in a shared folder.
+// A sandboxed step fails before its command on a system that runs no
+// sandbox.
 func TestOpenRefusesHost(t *testing.T) {
 	ctx := config.WithConfig(context.Background(), &config.Config{
 		SandboxEnabled: true,
@@ -31,5 +30,5 @@ func TestOpenRefusesHost(t *testing.T) {
 	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
 
 	_, err := Open(ctx, io.Discard)
-	require.EqualError(t, err, "sandboxes do not run on "+goruntime.GOOS+" yet; they run on Linux")
+	require.EqualError(t, err, "sandboxes do not run on "+goruntime.GOOS+"; they run on Linux and on macOS")
 }

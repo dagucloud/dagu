@@ -14,7 +14,6 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmd"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	filebackfill "github.com/dagucloud/dagu/v2/internal/persis/file/backfill"
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
@@ -22,9 +21,7 @@ import (
 // A backfill of a DAG behind links records the DAG's entry in the DAG
 // directory, and keeps it when the command line resumes it.
 func TestBackfillOfLinkedDAG(t *testing.T) {
-	server := test.SetupServer(t, test.WithCaptureLoggingOutput(), test.WithConfigMutator(func(cfg *config.Config) {
-		cfg.WorkloadIdentityEnabled = true
-	}))
+	server := test.SetupServer(t, test.WithCaptureLoggingOutput())
 	dags := server.Config.Paths.DAGsDir
 	entry := filepath.Join(dags, "etl.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Join(dags, "..data-v1"), 0o750))

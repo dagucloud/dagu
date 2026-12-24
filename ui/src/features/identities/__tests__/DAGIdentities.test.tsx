@@ -79,8 +79,7 @@ const dag = {
   ],
 } as DAG;
 
-const TRUST_BOUNDARY =
-  /can get a token for any of its DAGs.*use separate Dagu servers/;
+const TRUST_BOUNDARY = /can use this identity.*use separate servers/;
 
 const SETUP: Setup = {
   provider: ConnectionProviderName.vault,
@@ -137,9 +136,8 @@ describe('DAGIdentities', () => {
     expect(await vault.findByText(SETUP.subject!)).toBeVisible();
     expect(vault.getByText(VAULT.address)).toBeVisible();
     expect(vault.getByText(TRUST_BOUNDARY)).toBeVisible();
-    expect(vault.getByText(/^The provider trusts each DAG/)).toBeVisible();
     // Vault holds the keys that it verifies with.
-    expect(vault.getByText(/apply a new one from this page/)).toBeVisible();
+    expect(vault.getByText(/After a key rotation, run/)).toBeVisible();
     // The workspace is the file's: a DAG inside another's file has no label.
     const request = {
       params: { query: { remoteNode: 'local', workspace: 'ops' } },

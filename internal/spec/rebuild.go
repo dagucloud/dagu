@@ -37,17 +37,28 @@ func RebuildFromYAML(ctx context.Context, dag *ir.DAG, paramsOverride ...[]strin
 
 // EvaluateDeferredParams rebuilds dag with the run's dates and context, so
 // the params that dag.DeferredParams names get their values, and returns
-// dag. A DAG without deferred params is returned unchanged.
+// dag. The params whose eval the load of dag ran keep their values, and dag
+// keeps its working directory. A DAG without deferred params is returned
+// unchanged.
 func EvaluateDeferredParams(ctx context.Context, dag *ir.DAG, dates []ir.DateValue, runContext cmnvalue.BuiltinContext) (*ir.DAG, error) {
 	if len(dag.DeferredParams) == 0 {
 		return dag, nil
 	}
-	return reloadFromYAML(ctx, dag, dag.GivenParams, WithRunValues(dates, runContext))
+	// The YAML alone tells neither the directory of the DAG's file nor the
+	// caller's default working directory.
+	explicit := dag.WorkingDirExplicit
+	evaluated, err := reloadFromYAML(ctx, dag, StartParams(dag),
+		WithRunValues(dates, runContext), WithDefaultWorkingDir(dag.WorkingDir))
+	if err != nil {
+		return nil, err
+	}
+	evaluated.WorkingDirExplicit = explicit
+	return evaluated, nil
 }
 
-// reloadFromYAML reloads dag from its YamlData with params, reusing the
-// captured env.
-func reloadFromYAML(ctx context.Context, dag *ir.DAG, params []string, extra ...LoadOption) (*ir.DAG, error) {
+// reloadFromYAML reloads dag from its YamlData with params, a text or a list as
+// WithParams takes, reusing the captured env.
+func reloadFromYAML(ctx context.Context, dag *ir.DAG, params any, extra ...LoadOption) (*ir.DAG, error) {
 	if len(dag.YamlData) == 0 {
 		return dag, nil
 	}

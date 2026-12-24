@@ -24,17 +24,15 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v2/internal/runtime/stepprocess"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
 
 var errNoCommandSpecified = fmt.Errorf("no command specified")
 
 // workingDirMode is the mode of a working directory that a step creates.
 const workingDirMode = 0o750
-
-// errStoppedBeforeStart reports a step stopped before its command started.
-var errStoppedBeforeStart = errors.New("step stopped before its command started")
 
 var _ executor.Executor = (*commandExecutor)(nil)
 var _ executor.Stopper = (*commandExecutor)(nil)
@@ -43,7 +41,7 @@ var _ executor.ExitCoder = (*commandExecutor)(nil)
 type commandExecutor struct {
 	mu         sync.Mutex
 	config     *commandConfig
-	process    process
+	process    stepprocess.Process
 	scriptFile string
 	exitCode   int
 	// stoppedBeforeStart records a termination requested before the process
@@ -54,7 +52,7 @@ type commandExecutor struct {
 	// sandbox is the sandbox of a sandboxed step. A command of several
 	// gets it from the step, and Run opens it otherwise.
 	sandbox *sandboxstep.Sandbox
-	opener  sandboxOpener
+	opener  stepprocess.Gate
 }
 
 // ExitCode implements ExitCoder.
@@ -107,15 +105,15 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 	}
 
 	if e.config.Sandboxed && e.sandbox == nil {
-		box, err := e.opener.open(ctx, log)
+		box, err := e.opener.Open(ctx, log)
 		if err != nil {
 			// The step failed, although no command ran.
-			if !errors.Is(err, errStoppedBeforeStart) {
+			if !errors.Is(err, stepprocess.ErrStoppedBeforeStart) {
 				e.exitCode = 1
 			}
 			return err
 		}
-		defer closeSandbox(ctx, box)
+		defer stepprocess.Close(ctx, box)
 		e.sandbox = box
 	}
 
@@ -123,13 +121,18 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to create command: %w", err)
 	}
+	return e.startAndWait(ctx, start)
+}
 
-	// The setup above runs unlocked, so a stop during it lands here and the
-	// command does not start; a later stop reaches the started process.
+// startAndWait starts the process of the command with start, and waits for
+// it to end.
+func (e *commandExecutor) startAndWait(ctx context.Context, start func() (stepprocess.Process, error)) error {
+	// The setup of Run runs unlocked, so a stop during it lands here and the
+	// command does not start; a later stop reaches the process.
 	e.mu.Lock()
 	if e.stoppedBeforeStart {
 		e.mu.Unlock()
-		return errStoppedBeforeStart
+		return stepprocess.ErrStoppedBeforeStart
 	}
 	process, err := start()
 	if err != nil {
@@ -176,7 +179,7 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 
 // prepare returns a function that starts the command: in the sandbox of the
 // step if it has one, and on the host otherwise.
-func (e *commandExecutor) prepare(ctx context.Context) (func() (process, error), error) {
+func (e *commandExecutor) prepare(ctx context.Context) (func() (stepprocess.Process, error), error) {
 	if e.sandbox != nil {
 		return e.prepareInSandbox(ctx)
 	}
@@ -184,19 +187,19 @@ func (e *commandExecutor) prepare(ctx context.Context) (func() (process, error),
 	if err != nil {
 		return nil, err
 	}
-	return func() (process, error) { return startHostProcess(ctx, cmd) }, nil
+	return func() (stepprocess.Process, error) { return stepprocess.StartHost(ctx, cmd) }, nil
 }
 
 // prepareInSandbox returns a function that starts the command in the sandbox
 // of the step, which also sees the folder of its script.
-func (e *commandExecutor) prepareInSandbox(ctx context.Context) (func() (process, error), error) {
+func (e *commandExecutor) prepareInSandbox(ctx context.Context) (func() (stepprocess.Process, error), error) {
 	args, err := e.config.commandLine(ctx, e.scriptFile)
 	if err != nil {
 		return nil, err
 	}
-	var extra []string
+	var extra []owner.Share
 	if e.scriptFile != "" {
-		extra = append(extra, filepath.Dir(e.scriptFile))
+		extra = append(extra, owner.Share{Path: filepath.Dir(e.scriptFile)})
 	}
 	cmd, err := e.sandbox.Command(ctx, extra, args)
 	if err != nil {
@@ -205,12 +208,7 @@ func (e *commandExecutor) prepareInSandbox(ctx context.Context) (func() (process
 	cmd.Stdin = e.config.Stdin
 	cmd.Stdout = e.config.Stdout
 	cmd.Stderr = e.config.Stderr
-	return func() (process, error) {
-		if err := cmd.Start(); err != nil {
-			return nil, err
-		}
-		return sandboxProcess{cmd: cmd}, nil
-	}, nil
+	return func() (stepprocess.Process, error) { return stepprocess.StartSandboxed(ctx, cmd), nil }, nil
 }
 
 func (e *commandExecutor) SetStdout(out io.Writer) {
@@ -238,7 +236,7 @@ func (e *commandExecutor) stop(req cmdutil.StopRequest) error {
 		// delivered; only a termination is kept, as a reason not to start.
 		if req.Intent.IsTermination() {
 			e.stoppedBeforeStart = true
-			e.opener.stop()
+			e.opener.Stop()
 		}
 		return nil
 	}
@@ -299,22 +297,21 @@ type commandConfig struct {
 	Sandboxed bool
 }
 
-// makeDir makes the working directory of the command. A program of a
-// sandbox can put a symbolic link in a shared folder, so the path of a
-// sandboxed step cannot pass through one (Spec 117, "Files").
+// makeDir makes the working directory of the command. The path of a
+// sandboxed step follows the rule of runtime.SandboxFolders.
 func (cfg *commandConfig) makeDir() error {
 	if cfg.Sandboxed {
-		return sandbox.MkdirAll(cfg.Dir, workingDirMode)
+		return runtime.SandboxFolders(cfg.Ctx).MkdirAll(cfg.Dir, workingDirMode)
 	}
 	return os.MkdirAll(cfg.Dir, workingDirMode)
 }
 
 // openStdin opens the file at path for the standard input of the command.
-// As for makeDir, the path of a sandboxed step cannot pass through a
-// symbolic link.
+// As for makeDir, the path of a sandboxed step follows the rule of
+// runtime.SandboxFolders.
 func (cfg *commandConfig) openStdin(path string) (*os.File, error) {
 	if cfg.Sandboxed {
-		return sandbox.OpenFile(path, os.O_RDONLY, 0)
+		return runtime.SandboxFolders(cfg.Ctx).OpenFile(path, os.O_RDONLY, 0)
 	}
 	return os.Open(path) // #nosec G304 -- the path comes from the workflow.
 }

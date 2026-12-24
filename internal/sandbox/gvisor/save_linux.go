@@ -283,28 +283,32 @@ func checkSave(dir string) (damage, err error) {
 	return nil, nil
 }
 
-// removeSaves removes each save but the last one, and the last one too if
-// all is set.
-func removeSaves(p paths, all bool) error {
-	var keep string
-	if !all {
-		target, err := os.Readlink(p.saved)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
+// removeSaves removes the saves that no start reads again: each one but
+// the last, and the last one too if it was discarded. The sandbox runs
+// without them, so what it cannot remove only goes to log, and a discarded
+// save that stays is discarded again by the next start.
+func removeSaves(p paths, discarded bool, log io.Writer) {
+	if discarded {
+		if err := os.Remove(p.saved); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			_, _ = fmt.Fprintf(log, "remove the link to the discarded save: %v\n", err)
 		}
-		keep = filepath.Base(target)
-	} else if err := os.Remove(p.saved); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+	}
+	target, err := os.Readlink(p.saved)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		_, _ = fmt.Fprintf(log, "read the link to the last save: %v\n", err)
+		return
 	}
 	entries, err := os.ReadDir(p.saves)
 	if err != nil {
-		return err
+		_, _ = fmt.Fprintf(log, "read the folder of saves: %v\n", err)
+		return
 	}
-	var errs []error
 	for _, e := range entries {
-		if e.Name() != keep {
-			errs = append(errs, os.RemoveAll(filepath.Join(p.saves, e.Name())))
+		if e.Name() == filepath.Base(target) {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(p.saves, e.Name())); err != nil {
+			_, _ = fmt.Fprintf(log, "remove an old save: %v\n", err)
 		}
 	}
-	return errors.Join(errs...)
 }

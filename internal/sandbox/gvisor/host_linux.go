@@ -35,15 +35,16 @@ func OwnerAttr() *syscall.SysProcAttr {
 
 // Check returns a *sandbox.HostError that lists what this host lacks to
 // start a sandbox with the programs p, run by the executable exe, or nil.
-// It runs runsc only once it verified the programs.
-func Check(p Programs, exe string) error {
+// fix says how to get the programs when they fail. It runs runsc only once
+// it verified the programs.
+func Check(p Programs, exe, fix string) error {
 	if _, err := GVisorFiles(runtime.GOARCH); err != nil {
 		return &sandbox.HostError{Missing: []sandbox.Need{{What: err.Error(), Fix: "Run the sandboxed steps on a host with amd64 or arm64."}}}
 	}
 	var missing []sandbox.Need
 	verifyErr := p.Verify()
 	if verifyErr != nil {
-		missing = append(missing, sandbox.Need{What: verifyErr.Error(), Fix: "Install the programs beside dagu, or build them with: make sandbox"})
+		missing = append(missing, sandbox.Need{What: verifyErr.Error(), Fix: fix})
 	}
 	missing = append(missing, checkSettings(p, exe)...)
 	if verifyErr == nil {

@@ -39,6 +39,7 @@ var sourceFiles = []string{
 	filepath.Join("references", "context.md"),
 	filepath.Join("references", "build.md"),
 	filepath.Join("references", "file-dependencies.md"),
+	filepath.Join("references", "identity.md"),
 	filepath.Join("references", "harnesses.md"),
 	filepath.Join("references", "server-operations.md"),
 	filepath.Join("references", "coming-from-rundeck.md"),

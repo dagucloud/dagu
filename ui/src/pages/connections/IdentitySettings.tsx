@@ -13,7 +13,7 @@ import { type Connection, LOCAL_NODE } from './shared';
 /**
  * The target of an identity connection, the setup that makes its provider
  * trust this server, and the YAML that gives the identity to steps. The server
- * leaves the sub out while workload identity is off, and then only the target
+ * leaves the sub out when it has no usable server ID, and then only the target
  * shows.
  */
 export function IdentitySettings({
@@ -44,11 +44,7 @@ export function IdentitySettings({
           </section>
           <section className="card-obsidian space-y-3 p-3 text-sm">
             <h2 className="text-sm font-semibold">{ts('Use it in a DAG')}</h2>
-            <p>
-              {ts(
-                'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.'
-              )}
-            </p>
+            <p>{ts('Add this to a trusted DAG or one of its steps.')}</p>
             <CommandBlock
               text={stringify(
                 { identity: connection.name },

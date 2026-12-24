@@ -34,11 +34,11 @@
 //	err := cmd.Run()
 //
 // Before Start, the owner makes each share appear in wire.ShareRoot under
-// its name, and keeps it there until the sandbox stops. Cmd.Shares must not
+// its name, and keeps it there until the command ended. Cmd.Shares must not
 // list a share whose folder or file the host removed after the owner made
 // it appear. Where the gofer of gVisor serves wire.ShareRoot, init cannot
-// see that removal, and mounts the removed one over the live share at its
-// path, so that what a command writes there never reaches the host.
+// see that removal, and mounts the removed one at its path, so that what a
+// command writes there never reaches the host.
 package guest
 
 import (
@@ -82,6 +82,13 @@ type Refusal struct {
 	Reason error
 }
 
+// Limit is a limit that the sandbox reached while a command ran.
+type Limit struct {
+	Kind wire.LimitKind
+	// Text says which limit, and what Dagu did.
+	Text string
+}
+
 // ExitError is the error of a command that exited with a code other than
 // zero, or that a signal killed. Its message has the form of the message of
 // exec.ExitError, followed by Limit.
@@ -89,8 +96,9 @@ type ExitError struct {
 	// Code is the exit code, or -1 when a signal killed the command.
 	Code int
 	// Signal is the name of the signal that killed the command, such as
-	// SIGKILL, or empty.
-	Signal string
+	// SIGKILL, or empty, and SignalNumber its number in Linux.
+	Signal       string
+	SignalNumber int
 	// Limit says at which limit of the sandbox Dagu killed a process of the
 	// command, or is empty.
 	Limit string
@@ -117,7 +125,7 @@ type Cmd struct {
 	// Dir is the absolute path of the working directory in the sandbox.
 	Dir string
 	// Shares are the folders and files that the command needs at their host
-	// paths. They stay in the sandbox until it stops.
+	// paths. The command and its processes alone see them, until it ends.
 	Shares []Share
 	// Exclude are folders of Dir, as relative paths, at which the command
 	// sees a folder that the sandbox keeps for Dir, instead of the shared
@@ -139,10 +147,9 @@ type Cmd struct {
 	// refused to a program in the sandbox while the command ran, for up to
 	// 100 destinations. Its calls come in order with the output.
 	Refused func(Refusal)
-	// Limited, if set, is called with what Dagu did each time the sandbox
-	// reached a limit while the command ran. Its calls come in order with
-	// the output.
-	Limited func(text string)
+	// Limited, if set, is called each time the sandbox reached a limit
+	// while the command ran. Its calls come in order with the output.
+	Limited func(Limit)
 
 	ctx      context.Context
 	conn     io.ReadWriteCloser
@@ -184,11 +191,18 @@ func Command(ctx context.Context, conn io.ReadWriteCloser, name string, arg ...s
 // command that does not start leaves nothing in the sandbox, and closes the
 // stream.
 func (c *Cmd) Start() error {
+	return c.StartContext(context.Background())
+}
+
+// StartContext is Start, but ctx too ends the start, as the context of the
+// command does, while the command does not run yet; StartContext then
+// returns context.Cause(ctx). Once the command runs, ctx does not affect it.
+func (c *Cmd) StartContext(ctx context.Context) error {
 	if c.started {
 		return errors.New("the command was started already")
 	}
 	c.started = true
-	if err := c.start(); err != nil {
+	if err := c.start(ctx); err != nil {
 		_ = c.conn.Close()
 		return err
 	}
@@ -206,17 +220,22 @@ func (c *Cmd) Start() error {
 	return nil
 }
 
-// start sends the command and reads whether it started. A ctx that is done
-// already starts nothing, as in os/exec. A ctx that ends later closes the
-// stream, after which init ends what it started.
-func (c *Cmd) start() error {
+// start sends the command and reads whether it started. A context of the
+// command or of the start that is done already starts nothing, as in
+// os/exec. One that ends later closes the stream, after which init ends
+// what it started.
+func (c *Cmd) start(ctx context.Context) error {
 	if len(c.Args) == 0 || !path.IsAbs(c.Dir) {
 		return errors.New("a command in a sandbox needs arguments and an absolute working directory")
 	}
 	if c.ctx.Err() != nil {
 		return context.Cause(c.ctx)
 	}
-	stop := context.AfterFunc(c.ctx, func() { _ = c.conn.Close() })
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	end := func() { _ = c.conn.Close() }
+	stopCommand, stopStart := context.AfterFunc(c.ctx, end), context.AfterFunc(ctx, end)
 	err := c.messages.Write(wire.Start{
 		Args: c.Args, Env: c.Env, Dir: c.Dir, Shares: c.Shares, Exclude: c.Exclude, Terminal: c.Terminal,
 	})
@@ -224,8 +243,12 @@ func (c *Cmd) start() error {
 	if err == nil {
 		m, err = wire.NewClientReader(c.conn).Read()
 	}
-	if !stop() {
+	commandEnded, startEnded := !stopCommand(), !stopStart()
+	switch {
+	case commandEnded:
 		return context.Cause(c.ctx)
+	case startEnded:
+		return context.Cause(ctx)
 	}
 	switch m := m.(type) {
 	case wire.Started:
@@ -236,6 +259,48 @@ func (c *Cmd) start() error {
 		return c.streamError(err)
 	default:
 		return fmt.Errorf("%w: %T before the command started", wire.ErrProtocol, m)
+	}
+}
+
+// LookUp returns, instead of starting the command, where it would find each
+// program of names: by the PATH of Env for a name without a slash, as for
+// Args[0], and at its path otherwise, relative to Dir, with the shares and
+// the excluded folders of the command. It returns the absolute path of
+// each, in order, or "" for a program that the sandbox lacks. The command
+// does not start, and the stream closes.
+func (c *Cmd) LookUp(names ...string) ([]string, error) {
+	if c.started {
+		return nil, errors.New("the command was started already")
+	}
+	c.started = true
+	defer func() { _ = c.conn.Close() }()
+	if len(names) == 0 || !path.IsAbs(c.Dir) {
+		return nil, errors.New("a look-up in a sandbox needs names and an absolute working directory")
+	}
+	if c.ctx.Err() != nil {
+		return nil, context.Cause(c.ctx)
+	}
+	stop := context.AfterFunc(c.ctx, func() { _ = c.conn.Close() })
+	err := c.messages.Write(wire.LookUp{Names: names, Env: c.Env, Dir: c.Dir, Shares: c.Shares, Exclude: c.Exclude})
+	var m wire.Message
+	if err == nil {
+		m, err = wire.NewClientReader(c.conn).Read()
+	}
+	if !stop() {
+		return nil, context.Cause(c.ctx)
+	}
+	switch m := m.(type) {
+	case wire.Found:
+		if len(m.Paths) != len(names) {
+			return nil, fmt.Errorf("%w: %d paths for %d names", wire.ErrProtocol, len(m.Paths), len(names))
+		}
+		return m.Paths, nil
+	case wire.StartFailed:
+		return nil, fmt.Errorf("the sandbox did not look up the programs: %s", m.Reason)
+	case nil:
+		return nil, c.streamError(err)
+	default:
+		return nil, fmt.Errorf("%w: %T instead of Found", wire.ErrProtocol, m)
 	}
 }
 
@@ -343,7 +408,7 @@ func (c *Cmd) receive() {
 				c.limit = m.Text
 			}
 			if c.Limited != nil {
-				c.Limited(m.Text)
+				c.Limited(Limit{Kind: m.Kind, Text: m.Text})
 			}
 		case wire.Exit:
 			c.result = exitError(m, c.limit)
@@ -425,7 +490,7 @@ func (c *Cmd) streamError(err error) error {
 func exitError(m wire.Exit, limit string) error {
 	switch {
 	case m.Signal != 0:
-		return &ExitError{Code: -1, Signal: linuxSignalName(m.Signal), Limit: limit}
+		return &ExitError{Code: -1, Signal: linuxSignalName(m.Signal), SignalNumber: m.Signal, Limit: limit}
 	case m.Code != 0:
 		return &ExitError{Code: m.Code, Limit: limit}
 	}

@@ -157,6 +157,7 @@ func maskNodeSecrets(masker *masking.Masker, node *ir.Node) {
 	node.StepOutputsValue = stepOutputsValue
 	node.MaskedOutputs = maskedRecord(masked)
 	node.AgentSession = ir.MaskAgentSession(node.AgentSession, masker.MaskString)
+	node.Sandbox = ir.MaskNodeSandbox(node.Sandbox, masker.MaskString)
 }
 
 // maskStepOutputs masks the outputs a step published. Human-task outputs are

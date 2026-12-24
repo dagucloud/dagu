@@ -86,6 +86,20 @@ func (p Programs) Runsc() string { return filepath.Join(p.Dir, runscFile) }
 // Init returns the path of init.
 func (p Programs) Init() string { return filepath.Join(p.Dir, initFile) }
 
+// Paths returns the paths of the programs that Verify reads, or the error
+// of Verify when this build pins no programs for this host.
+func (p Programs) Paths() ([]string, error) {
+	files, err := Files()
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, 0, len(files))
+	for _, f := range files {
+		paths = append(paths, p.path(f))
+	}
+	return paths, nil
+}
+
 // Verify checks that each program is in the folder and is the one of this
 // release, for the CPU architecture of this host. It reads every program.
 func (p Programs) Verify() error {
@@ -95,12 +109,9 @@ func (p Programs) Verify() error {
 	}
 	var errs []error
 	for _, f := range files {
-		file, err := sandbox.OpenVerified(p.path(f), f.SHA256)
-		if err != nil {
+		if err := sandbox.VerifyFile(p.path(f), f.SHA256); err != nil {
 			errs = append(errs, err)
-			continue
 		}
-		_ = file.Close()
 	}
 	if len(errs) > 0 {
 		return &ProgramsError{Dir: p.Dir, Err: errors.Join(errs...)}
@@ -108,7 +119,9 @@ func (p Programs) Verify() error {
 	return nil
 }
 
-// CopyTo copies each program into the folder dir.
+// CopyTo copies each program into the folder dir, and checks that each is
+// the one of this release as it reads it. The copies are on the disk once
+// it returns.
 func (p Programs) CopyTo(dir string) error {
 	files, err := Files()
 	if err != nil {
@@ -116,7 +129,7 @@ func (p Programs) CopyTo(dir string) error {
 	}
 	to := Programs{Dir: dir}
 	for _, f := range files {
-		if err := copyFile(p.path(f), to.path(f)); err != nil {
+		if err := copyProgram(p.path(f), to.path(f), f.SHA256); err != nil {
 			return err
 		}
 	}
@@ -128,9 +141,10 @@ func (p Programs) path(f File) string {
 	return filepath.Join(p.Dir, filepath.FromSlash(f.Path))
 }
 
-// copyFile copies the program at src to dst, which must not exist.
-func copyFile(src, dst string) error {
-	in, err := os.Open(src) //nolint:gosec // a program that runs sandboxes
+// copyProgram copies the program at src to dst, which must not exist, and
+// checks that what it copied has the SHA-256 digest want.
+func copyProgram(src, dst, want string) error {
+	in, err := sandbox.OpenProgram(src)
 	if err != nil {
 		return err
 	}
@@ -142,12 +156,15 @@ func copyFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(out, in)
+	err = sandbox.CheckDigest(io.TeeReader(in, out), src, want)
+	if err == nil {
+		err = out.Sync()
+	}
 	return errors.Join(err, out.Close())
 }
 
-// Files returns the programs that this build pins for the CPU architecture
-// of this host.
+// Files returns the programs, with the digests that this build pins for
+// the CPU architecture of this host.
 func Files() ([]File, error) {
 	files, err := GVisorFiles(runtime.GOARCH)
 	if err != nil {
@@ -167,8 +184,7 @@ type ProgramsError struct {
 }
 
 func (e *ProgramsError) Error() string {
-	return fmt.Sprintf("dagu runs sandboxes only with the programs of its own release, gVisor %s and init, in %s: %s. "+
-		"A dagu binary that was installed alone lacks them; make sandbox builds them beside a dagu built from source",
+	return fmt.Sprintf("dagu runs sandboxes only with the programs of its own release, gVisor %s and init, in %s: %s",
 		Version, e.Dir, strings.ReplaceAll(e.Err.Error(), "\n", "; "))
 }
 

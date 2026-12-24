@@ -61,6 +61,14 @@ export function namespacesOf<T>(data: { namespaces?: T[] } | undefined): T[] {
   );
 }
 
+/**
+ * The namespace of a run or task of the API. A remote node of a release with
+ * projects names it project.
+ */
+export function namespaceOf(item: { namespace?: string }): string | undefined {
+  return item.namespace ?? (item as { project?: string }).project;
+}
+
 /** The namespaces a selector offers: those not being deleted. */
 export function selectableNamespaces(namespaces: Namespace[]): Namespace[] {
   return namespaces.filter((namespace) => namespace.state !== 'deleting');

@@ -26,8 +26,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 )
 
 // TestLinkedExecutable checks that a Dagu that runs through a symbolic link
@@ -41,6 +43,69 @@ func TestLinkedExecutable(t *testing.T) {
 	require.NoError(t, os.Symlink(exe, link))
 	out, err := exec.Command(link, checkMode).CombinedOutput()
 	assert.NoError(t, err, string(out))
+}
+
+// TestProgramsOfOtherRelease checks that a step of a dagu without the
+// programs of its release beside it, or with those of another one, fails
+// with what dagu sandbox check reports, before Dagu makes a folder for the
+// sandbox or pulls its image.
+func TestProgramsOfOtherRelease(t *testing.T) {
+	requireHost(t)
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	exe, err = filepath.EvalSymlinks(exe)
+	require.NoError(t, err)
+	tests := []struct {
+		name string
+		// programs fills the folder of programs dir.
+		programs func(t *testing.T, dir string)
+	}{
+		{name: "Missing", programs: func(*testing.T, string) {}},
+		{
+			// Each program file of this release has other bytes.
+			name: "OtherRelease",
+			programs: func(t *testing.T, dir string) {
+				ours := filepath.Join(filepath.Dir(exe), sandbox.ProgramsDir)
+				entries, err := os.ReadDir(ours)
+				require.NoError(t, err)
+				require.NoError(t, os.Mkdir(dir, 0o700))
+				for _, e := range entries {
+					path := filepath.Join(dir, e.Name())
+					if e.IsDir() {
+						require.NoError(t, os.Symlink(filepath.Join(ours, e.Name()), path))
+					} else {
+						require.NoError(t, os.WriteFile(path, []byte("another release"), 0o700))
+					}
+				}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bin := t.TempDir()
+			dagu := filepath.Join(bin, "dagu")
+			data, err := os.ReadFile(exe)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(dagu, data, 0o700))
+			tt.programs(t, filepath.Join(bin, sandbox.ProgramsDir))
+
+			h := host
+			h.Dir = t.TempDir()
+			req := named("programs")
+			req.Log = nil
+			config, err := json.Marshal(client{Host: h, Request: req, Script: "true"})
+			require.NoError(t, err)
+			cmd := exec.Command(dagu, clientMode)
+			cmd.Stdin = bytes.NewReader(config)
+			out, err := cmd.CombinedOutput()
+			require.Error(t, err)
+			assert.Contains(t, string(out), "this host cannot start a sandbox:\n- dagu runs sandboxes only with the programs of its own release")
+			assert.Contains(t, string(out), "Install the programs beside dagu, or build them with: make sandbox")
+			made, err := os.ReadDir(h.Dir)
+			require.NoError(t, err)
+			assert.Empty(t, made, "nothing is in the folder of sandboxes")
+		})
+	}
 }
 
 // TestOwnerOfOtherBuild checks that an owner does not serve the process that
@@ -106,8 +171,62 @@ func TestShare(t *testing.T) {
 	assert.Equal(t, uint32(os.Getuid()), info.Sys().(*syscall.Stat_t).Uid)
 }
 
-// TestShareTarget checks that what a program puts in the folder of shares
-// neither stops later shares nor points one at a file of the host.
+// TestReadOnlyShare checks that a program of the sandbox can read and run
+// the files of a read-only share, and can change none of them, while it
+// changes a writable share of the same command.
+func TestReadOnlyShare(t *testing.T) {
+	requireHost(t)
+	tools := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(tools, "tool"), []byte("#!/bin/sh\necho tool ran\n"), 0o755))
+	dir := t.TempDir()
+	sb := open(t, named("read-only-share"))
+	defer func() { _ = sb.Close() }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	script := tools + "/tool > ran; echo changed > " + tools + "/tool; touch " + tools + "/added; true"
+	cmd, err := sb.Command(ctx, []owner.Share{{Path: dir}, {Path: tools, ReadOnly: true}}, "/bin/sh", "-c", script)
+	require.NoError(t, err)
+	var out bytes.Buffer
+	cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = sb.Env(), dir, &out, &out
+	require.NoError(t, cmd.Run(), out.String())
+
+	assert.Contains(t, out.String(), readOnlyRefusal)
+	ran, err := os.ReadFile(filepath.Join(dir, "ran"))
+	require.NoError(t, err)
+	assert.Equal(t, "tool ran\n", string(ran))
+	tool, err := os.ReadFile(filepath.Join(tools, "tool"))
+	require.NoError(t, err)
+	assert.Equal(t, "#!/bin/sh\necho tool ran\n", string(tool))
+	assert.NoFileExists(t, filepath.Join(tools, "added"))
+}
+
+// TestLookUp checks that a look-up finds a program of the image by its name
+// and by its path, and one of a share of the command in its PATH, but no
+// other program of the host.
+func TestLookUp(t *testing.T) {
+	requireHost(t)
+	tools := t.TempDir()
+	shared := filepath.Join(tools, "shared-tool")
+	require.NoError(t, os.WriteFile(shared, nil, 0o755))
+	other := filepath.Join(t.TempDir(), "other-tool")
+	require.NoError(t, os.WriteFile(other, nil, 0o755))
+	sb := open(t, named("look-up"))
+	defer func() { _ = sb.Close() }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cmd, err := sb.Command(ctx, writable([]string{tools}), "sh")
+	require.NoError(t, err)
+	cmd.Env, cmd.Dir = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin:" + tools}, "/"
+	paths, err := cmd.LookUp("sh", "/bin/sh", "no-such-tool", "shared-tool", other)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/bin/sh", "/bin/sh", "", shared, ""}, paths)
+}
+
+// TestShareTarget checks that a program cannot put anything in the folder
+// of shares, and that what it puts where a command with shares finds that
+// folder neither stops later shares nor points one at a file of the host.
 func TestShareTarget(t *testing.T) {
 	requireHost(t)
 	victim := filepath.Join(t.TempDir(), "victim")
@@ -118,7 +237,11 @@ func TestShareTarget(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, []byte("file"), 0o600))
 	sb := open(t, named("share-target"))
 	defer func() { _ = sb.Close() }()
-	plantShares(t, sb, victim)
+	plant := "mkdir /.dagu/shares/1 && ln -s " + victim + " /.dagu/shares/2"
+	out, err := sh(t, sb, plant)
+	require.Error(t, err)
+	assert.Contains(t, out, "Read-only file system")
+	mustSh(t, sb, plant, t.TempDir())
 	assert.Equal(t, "folder file", mustSh(t, sb, "cat in "+file+" && echo changed > "+file, dir, file))
 	data, err := os.ReadFile(file)
 	require.NoError(t, err)
@@ -128,13 +251,59 @@ func TestShareTarget(t *testing.T) {
 	assert.Equal(t, "intact", string(data))
 }
 
+// TestShareAfterRemoval checks that a sandbox gets a later share once the
+// host removed a folder that it shared before, as Dagu removes the work
+// folder of a run that ended.
+func TestShareAfterRemoval(t *testing.T) {
+	requireHost(t)
+	gone, later := filepath.Join(t.TempDir(), "gone"), t.TempDir()
+	require.NoError(t, os.Mkdir(gone, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(later, "in"), []byte("later"), 0o600))
+	sb := open(t, named("share-after-removal"))
+	defer func() { _ = sb.Close() }()
+	mustSh(t, sb, "true", gone)
+	require.NoError(t, os.Remove(gone))
+	assert.Equal(t, "later", mustSh(t, sb, "cat in", later))
+}
+
+// TestShareRemade checks that a sandbox that runs gets a share of a folder
+// that the host removed and made again at the same path, as Dagu downloads
+// a build of an agent CLI again once it deleted the build for space.
+func TestShareRemade(t *testing.T) {
+	requireHost(t)
+	dir := filepath.Join(t.TempDir(), "remade")
+	sb := open(t, named("share-remade"))
+	defer func() { _ = sb.Close() }()
+	runTool := func(text string) {
+		t.Helper()
+		require.NoError(t, os.Mkdir(dir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "tool"), []byte("#!/bin/sh\necho "+text+"\n"), 0o755))
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		cmd, err := sb.Command(ctx, []owner.Share{{Path: dir, ReadOnly: true}}, dir+"/tool")
+		require.NoError(t, err)
+		var out bytes.Buffer
+		cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = sb.Env(), "/", &out, &out
+		require.NoError(t, cmd.Run(), out.String())
+		assert.Equal(t, text+"\n", out.String())
+	}
+	runTool("first")
+	require.NoError(t, os.RemoveAll(dir))
+	// The VM of a Mac trusts what it knows of a shared folder for up to a
+	// second. Past that, the sandbox finds the old folder gone.
+	time.Sleep(2 * time.Second)
+	runTool("remade")
+}
+
 // TestShareLink checks that no path is shared through a symbolic link: a
 // program in one sandbox can make a link in a shared folder, which must not
 // lead a later share, of another sandbox, out to another folder of the
 // host.
 func TestShareLink(t *testing.T) {
 	requireHost(t)
-	repo := t.TempDir()
+	// The error names the link by the path that the host's links lead to.
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
 	require.NoError(t, os.Mkdir(filepath.Join(repo, "web"), 0o700))
 	outside := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(outside, "secret"), []byte("secret"), 0o600))
@@ -200,10 +369,9 @@ func TestOneOwner(t *testing.T) {
 	assert.Equal(t, owned, owners(namedDir("one")), "the owner outlived the steps that started it")
 }
 
-// TestSettings checks that a step with another image gets a new sandbox,
-// one with other limits gets the sandbox restarted with its files, and
-// that a step that waits for the sandbox to be idle gets it before later
-// steps with the current settings.
+// TestSettings checks that a step with other limits gets the sandbox
+// restarted with its files, and that a step that waits for the sandbox to
+// be idle gets it before later steps with the current settings.
 func TestSettings(t *testing.T) {
 	requireHost(t)
 	var log syncBuffer
@@ -240,17 +408,8 @@ func TestSettings(t *testing.T) {
 	}
 	require.NoError(t, sb.Close())
 	sb = (<-later).get(t)
-	assert.Equal(t, "1", mustSh(t, sb, "nproc"))
-	require.NoError(t, sb.Close())
-
-	log.Reset()
-	other := two
-	other.Sandbox.Image = busybox
-	sb = open(t, other)
 	defer func() { _ = sb.Close() }()
-	assert.Contains(t, log.String(), "had the image "+alpine)
-	assert.Contains(t, log.String(), "makes the sandbox from "+busybox+" (sha256:")
-	assert.Equal(t, "new", mustSh(t, sb, "test -e /root/file || echo new"))
+	assert.Equal(t, "1", mustSh(t, sb, "nproc"))
 }
 
 // TestNetwork checks that a sandbox reaches the Internet but what the host
@@ -351,7 +510,7 @@ func TestNewBuild(t *testing.T) {
 	mustSh(t, sb, "echo kept > /root/file")
 	require.NoError(t, sb.Close())
 
-	retired, err := owner.LeaseAsBuild(namedDir("build"), "another-build", req.Sandbox)
+	retired, err := owner.LeaseAsBuild(host, namedDir("build"), "another-build", req.Sandbox)
 	require.NoError(t, err)
 	assert.True(t, retired)
 	eventually(t, testIdle-time.Second, func() bool { return len(owners(namedDir("build"))) == 0 },
@@ -447,8 +606,9 @@ func TestRunSandbox(t *testing.T) {
 
 // TestMemoryLimit checks that a process that takes the sandbox over its
 // memory is killed, that the error of its command names the limit, and
-// that the sandbox ends when the memory stays over it, with its files
-// saved but those in memory. The next command waits for the end.
+// that the sandbox ends when files in memory, which no kill frees, keep it
+// over the limit, with its files saved but those in memory. The next
+// command waits for the end.
 func TestMemoryLimit(t *testing.T) {
 	requireHost(t)
 	req := named("memory")
@@ -468,32 +628,42 @@ func TestMemoryLimit(t *testing.T) {
 	}
 	assert.Equal(t, "alive", mustSh(t, sb, "echo alive"))
 
-	// Files in memory are no process to kill, so the sandbox ends. It saves
-	// first what no save holds yet: /root/file, and a large file, which
-	// makes the save at the limit of gVisor last.
+	// The sandbox saves first what no save holds yet: /root/file, and a
+	// large file, which makes the save at the limit of gVisor last.
 	mustSh(t, sb, "head -c 1048576000 /dev/urandom > /root/big && echo kept > /root/file")
-	err = fillMemory(t, sb, 1, 300)
-	require.Error(t, err)
+	out, err = fillMemory(t, sb, 1, 300)
+	require.Error(t, err, out)
 	for _, text := range memoryEnd {
 		assert.Contains(t, err.Error(), text)
 	}
 	awaitLimitEnd(t, dir)
 	// The next command waits for the end, and starts the sandbox again
-	// without the files in memory.
-	assert.Equal(t, "kept 1048576000 empty",
-		mustSh(t, sb, "echo $(cat /root/file) $(stat -c %s /root/big) $(test -e /mnt/fill/1 || echo empty)"))
+	// without the shared memory.
+	assert.Equal(t, "kept 1048576000 "+noSharedMemory,
+		mustSh(t, sb, "echo $(cat /root/file) $(stat -c %s /root/big) "+sharedMemory))
 	assert.NotContains(t, log.String(), "may lack changes")
 }
 
-// fillMemory runs a command in sb whose writers each write mib MiB to a
-// file in /mnt/fill, a file system in memory, at once, and then sleeps. It
-// returns the error of the command.
-func fillMemory(t *testing.T, sb *owner.Sandbox, writers, mib int) error {
+const (
+	// shmMode runs the build of the tests for Linux as a program in a
+	// sandbox that writes as many MiB of shared memory of System V as its
+	// argument names. The memory outlasts the program, and no kill frees
+	// it: only a program that removes it, or the end of the sandbox.
+	shmMode = "sandbox-test-shm"
+	// sharedMemory tells, in a script, how many segments of shared memory
+	// of System V the sandbox has: noSharedMemory for none.
+	sharedMemory   = "$(ipcs -m -u | grep 'segments allocated')"
+	noSharedMemory = "segments allocated 0"
+)
+
+// fillMemory runs a command in sb whose writers each write mib MiB of
+// shared memory of System V at once, and then sleeps. It returns the output
+// and the error of the command.
+func fillMemory(t *testing.T, sb *owner.Sandbox, writers, mib int) (string, error) {
 	t.Helper()
-	_, err := sh(t, sb, fmt.Sprintf("mkdir -p /mnt/fill && mount -t tmpfs -o size=1g tmpfs /mnt/fill && "+
-		"for i in $(seq %d); do dd if=/dev/zero of=/mnt/fill/$i bs=1M count=%d 2>/dev/null & done; wait; sleep 60",
-		writers, mib))
-	return err
+	program := guestTests(t)
+	return sh(t, sb, fmt.Sprintf("for i in $(seq %d); do %s %s %d & done; wait; sleep 60", writers, program, shmMode, mib),
+		t.TempDir(), program)
 }
 
 // TestDiskLimit checks that a write past the disk of the sandbox fails as
@@ -514,13 +684,14 @@ func TestDiskLimit(t *testing.T) {
 		cmd, err := sb.Command(context.Background(), nil, "/bin/sh", "-c", script)
 		require.NoError(t, err)
 		var out bytes.Buffer
-		var limits []string
+		var limits []guest.Limit
 		cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = sb.Env(), "/", &out, &out
-		cmd.Limited = func(text string) { limits = append(limits, text) }
+		cmd.Limited = func(l guest.Limit) { limits = append(limits, l) }
 		require.Error(t, cmd.Run(), script)
 		assert.Contains(t, out.String(), "No space left on device", script)
 		require.Len(t, limits, 1, script)
-		assert.Contains(t, limits[0], "of its disk of 64MiB", script)
+		assert.Equal(t, wire.LimitDisk, limits[0].Kind, script)
+		assert.Contains(t, limits[0].Text, "of its disk of 64MiB", script)
 	}
 }
 
@@ -570,6 +741,31 @@ func TestUnstartedCommand(t *testing.T) {
 	_, err := sb.Command(context.Background(), nil, "/bin/true")
 	require.NoError(t, err)
 	assert.Equal(t, "next", mustSh(t, sb, "echo next"))
+}
+
+// TestQuickCommands runs many commands that end at once, some while the
+// client still sends them the end of their input. Each one reports how it
+// ended.
+func TestQuickCommands(t *testing.T) {
+	requireHost(t)
+	sb := open(t, named("quick"))
+	defer func() { _ = sb.Close() }()
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for i := range 150 {
+				cmd, err := sb.Command(context.Background(), nil, "/bin/true")
+				if err == nil {
+					cmd.Dir = "/"
+					err = cmd.Run()
+				}
+				if !assert.NoError(t, err, "command %d", i) {
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
 }
 
 // TestCloseEndsCommands checks that the end of the use of a sandbox by a
@@ -624,7 +820,7 @@ func openAsync(req owner.Request) <-chan opened {
 // outcome of the command once it ends.
 func startSh(t *testing.T, sb *owner.Sandbox, script string, shares ...string) <-chan error {
 	t.Helper()
-	cmd, err := sb.Command(context.Background(), shares, "/bin/sh", "-c", script)
+	cmd, err := sb.Command(context.Background(), writable(shares), "/bin/sh", "-c", script)
 	require.NoError(t, err)
 	started := make(chan struct{})
 	var once sync.Once

@@ -45,8 +45,9 @@ var (
 )
 
 func identitySetupCommand() *cobra.Command {
-	return newIdentityCommand(&cobra.Command{
+	return NewCommand(&cobra.Command{
 		Use:   "setup <dag>",
+		Args:  cobra.MaximumNArgs(1),
 		Short: "Print what makes a provider trust a DAG",
 		Long: `Print a script that makes AWS, Google Cloud, Azure, or Vault trust the tokens of a
 DAG. The provider, the role, the scope, and the audience are those of the
@@ -68,7 +69,7 @@ provider or the auth mount of the DAG. It changes no role and no grant.
 
 Without a DAG, --identity names an identity connection whose scope is namespace
 or server. The command asks the server, which must be running.`,
-	}, append(identityRequestFlags, identityFormatFlag), cobra.MaximumNArgs(1), func(ctx *Context, args []string) error {
+	}, append(identityRequestFlags, identityFormatFlag), func(ctx *Context, args []string) error {
 		format, err := ctx.StringParam(identityFormatFlag.name)
 		if err != nil {
 			return err
@@ -184,8 +185,9 @@ func (c *identityCall) printSetup(ctx *Context, setup *api.IdentitySetup, format
 }
 
 func identityTestCommand() *cobra.Command {
-	return newIdentityCommand(&cobra.Command{
+	return NewCommand(&cobra.Command{
 		Use:   "test <dag>",
+		Args:  cobra.MaximumNArgs(1),
 		Short: "Test that a provider trusts a DAG",
 		Long: `Send the provider the token that a run of the DAG gets, and print what it answers.
 The DAG does not run. The command fails when the provider refuses the token.
@@ -200,7 +202,7 @@ the right to write and to run the DAG.
 
 Without a DAG, --identity names an identity connection whose scope is namespace
 or server.`,
-	}, identityRequestFlags, cobra.MaximumNArgs(1), func(ctx *Context, args []string) error {
+	}, identityRequestFlags, func(ctx *Context, args []string) error {
 		call, err := newIdentityCall(ctx, args)
 		if err != nil {
 			return err

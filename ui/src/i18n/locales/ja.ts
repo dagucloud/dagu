@@ -10,6 +10,7 @@ import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
+import { sandboxMessages } from '@/pages/sandboxes/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -3073,8 +3074,8 @@ export const baseJapanese = {
   'Run status': '実行状況',
   'Error messages': 'エラーメッセージ',
   'Dagu sends no telemetry.': 'Dagu はテレメトリを送信しません。',
-  'Get an email when a workflow fails or this server goes down. Free for one server.':
-    'ワークフローが失敗したときや、このサーバーが停止したときにメールで通知します。1 台まで無料です。',
+  'Get an email when a workflow fails or this server goes down. Free for up to 3 servers.':
+    'ワークフローが失敗したときや、このサーバーが停止したときにメールで通知します。3 台まで無料です。',
   'Remote MCP through Dagu Cloud': 'Dagu Cloud 経由のリモート MCP',
   'Remote MCP': 'リモート MCP',
   'Remote MCP role': 'リモート MCP のロール',
@@ -3106,8 +3107,8 @@ export const baseJapanese = {
   "Dagu Cloud emails alerts to the workspace's owners and admins.":
     'Dagu Cloud がワークスペースのオーナーと管理者にアラートをメールで送ります。',
   'Dagu Cloud alerts': 'Dagu Cloud のアラート',
-  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.':
-    'このサーバーを外部から監視し、停止したときやワークフローが失敗したときに通知します。1 台まで無料です。',
+  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for up to 3 servers.':
+    'このサーバーを外部から監視し、停止したときやワークフローが失敗したときに通知します。3 台まで無料です。',
   'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
     'このサーバーは Dagu Cloud に何も報告していないため、Dagu Cloud はアラートを送りません。',
   'Alerts when this server goes down. Report run status to also get failed workflows.':
@@ -3387,7 +3388,7 @@ export const baseJapanese = {
   'Dagu Cloud': 'Dagu Cloud',
   'Notification channel': '通知チャネル',
   'Local MCP': 'ローカル MCP',
-  'Free for one server': '1 台まで無料',
+  'Free for up to 3 servers': '3 台まで無料',
   'Paid plan or trial': '有料プランまたはトライアル',
   'Watches this server from outside: alerts when it goes down or a workflow fails.':
     'このサーバーを外部から監視し、停止したときやワークフローが失敗したときに通知します。',
@@ -3736,6 +3737,7 @@ export const japanese = {
   ...namespaceMessages.ja,
   ...libraryMessages.ja,
   ...skillMessages.ja,
+  ...sandboxMessages.ja,
   ...gitSyncMessages.ja,
   ...baseJapanese,
 } as const satisfies Record<StaticMessage, string>;

@@ -149,6 +149,7 @@ const LibraryPage = React.lazy(() => import('./pages/library'));
 const LibraryDAGPage = React.lazy(() => import('./pages/library/dag'));
 const SkillsPage = React.lazy(() => import('./pages/skills'));
 const SkillPage = React.lazy(() => import('./pages/skills/skill'));
+const SandboxesPage = React.lazy(() => import('./pages/sandboxes'));
 const Queues = React.lazy(() => import('./pages/queues'));
 const QueueDetailsPage = React.lazy(() => import('./pages/queues/queue'));
 const BackfillPage = React.lazy(() => import('./pages/backfills/backfill'));
@@ -447,6 +448,26 @@ function NotificationChannelsElement({
   return (
     <ProtectedRoute
       requiredRole={enabled ? UserRole.admin : UserRole.developer}
+    >
+      {children}
+    </ProtectedRoute>
+  );
+}
+
+/**
+ * Guards the worker screens page. It shows this server's workers, whose
+ * screens show the runs of every namespace, so while this server serves
+ * namespaces only admins open it.
+ */
+function WorkerScreensElement({
+  children,
+}: {
+  children: React.ReactElement;
+}): React.ReactElement {
+  const { namespacesEnabled } = useConfig();
+  return (
+    <ProtectedRoute
+      requiredRole={namespacesEnabled ? UserRole.admin : UserRole.developer}
     >
       {children}
     </ProtectedRoute>
@@ -1302,6 +1323,12 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                             path="/skills"
                                             element={<SkillsPage />}
                                           />
+                                          {config.sandboxEnabled && (
+                                            <Route
+                                              path="/sandboxes"
+                                              element={<SandboxesPage />}
+                                            />
+                                          )}
                                           <Route
                                             path="/skills/:name"
                                             element={<SkillPage />}
@@ -1325,9 +1352,9 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           <Route
                                             path="/screens"
                                             element={
-                                              <DeveloperElement>
+                                              <WorkerScreensElement>
                                                 <WorkerScreens />
-                                              </DeveloperElement>
+                                              </WorkerScreensElement>
                                             }
                                           />
                                           <Route

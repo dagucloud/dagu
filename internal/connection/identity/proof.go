@@ -42,6 +42,10 @@ func (s KeySet) ProveUpload(server Server, heldIDs []string, upload JWKS, now ti
 	if err != nil {
 		return "", err
 	}
+	serverID, err := server.openID()
+	if err != nil {
+		return "", err
+	}
 	i := slices.IndexFunc(s, func(key Key) bool { return slices.Contains(heldIDs, key.ID) })
 	if i < 0 {
 		return "", ErrKeysLost
@@ -52,8 +56,8 @@ func (s KeySet) ProveUpload(server Server, heldIDs []string, upload JWKS, now ti
 	}
 	return sign(s[i], proofType, proofClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    server.ID,
-			Subject:   server.ID,
+			Issuer:    serverID,
+			Subject:   serverID,
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(proofLifetime)),
 		},

@@ -20,7 +20,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -118,11 +117,12 @@ type Sandbox struct {
 	publishing sync.Mutex
 
 	mu       sync.Mutex
-	shared   map[fileID]string
+	shared   map[shareKey]*share
 	stopping bool
 	// failure is why Dagu ended the sandbox, if it ended it for a failure.
 	failure error
-	// ended is set once runsc ended, after which no watch starts.
+	// ended is set once runsc ended, after which no watch starts, and the
+	// shares end with the folder of the run.
 	ended bool
 	// stopWatch ends the watch, and disk is the file whose blocks are what
 	// the sandbox wrote to its files, while the watch runs.
@@ -190,10 +190,7 @@ func Start(ctx context.Context, cfg Config) (*Sandbox, error) {
 		return nil, err
 	}
 	s.restored, s.discarded = save != "", discarded
-	if err := removeSaves(p, discarded != nil); err != nil {
-		s.Kill()
-		return nil, err
-	}
+	removeSaves(p, discarded != nil, cfg.Log)
 	return s, nil
 }
 
@@ -215,7 +212,7 @@ func start(ctx context.Context, cfg Config, p paths, save string) (*Sandbox, err
 		host:   host,
 		output: sandbox.NewTail(outputTail),
 		done:   make(chan struct{}),
-		shared: map[fileID]string{},
+		shared: map[shareKey]*share{},
 	}
 	args := []string{"run", "--bundle", p.bundle, fmt.Sprintf("--pass-fd=%d:%d", passedFD, wire.HostFD)}
 	if save != "" {
@@ -534,71 +531,76 @@ func (s *Sandbox) fail(err error) {
 	}
 }
 
-// Share makes the folder or file of the host at path appear in
-// wire.ShareRoot, until the sandbox stops, and returns its name there. A
-// path that shows the same file again gets the same share. A path at which
-// init mounts no share is refused, as is one that passes through a
-// symbolic link: a program in a sandbox can make links in a shared folder,
-// and one of them must not lead a later share out to another folder of the
-// host.
-func (s *Sandbox) Share(path string) (wire.Share, error) {
+// shareKey names a share: the file that it shows, and whether it is
+// read-only.
+type shareKey struct {
+	file     fileID
+	readOnly bool
+}
+
+// share is a folder or file of the host in the folder of shares.
+type share struct {
+	name   string
+	folder bool
+	// uses counts the callers of Share that have not released it.
+	uses int
+}
+
+// Share makes the folder or file of the host that file holds appear in
+// wire.ShareRoot, until release is called or the sandbox stops, and returns
+// its name there, for the sandbox to see at path. File is opened with
+// O_PATH, under the rule of sandbox.Folders, and the bind goes from it,
+// whatever path names it now. A file that is shared again while it is
+// shared gets the same share, which lasts until each of its callers
+// released it. A path at which init mounts no share is refused. A
+// read-only share is a read-only mount of the host, which shows no mount
+// below it, so that the host refuses each write of the sandbox. Release is
+// called once.
+func (s *Sandbox) Share(path string, file *os.File, readOnly bool) (wire.Share, func(), error) {
 	if err := wire.CheckSharePath(path); err != nil {
-		return wire.Share{}, fmt.Errorf("share %q: %w", path, err)
+		return wire.Share{}, nil, fmt.Errorf("share %q: %w", path, err)
 	}
-	fd, err := openNoLinks(path)
-	if err != nil {
-		return wire.Share{}, fmt.Errorf("share %s: %w", path, err)
-	}
-	defer func() { _ = unix.Close(fd) }()
+	fd := int(file.Fd())
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
-		return wire.Share{}, fmt.Errorf("share %s: %w", path, err)
+		return wire.Share{}, nil, fmt.Errorf("share %s: %w", path, err)
 	}
 	kind := st.Mode & unix.S_IFMT
 	if kind != unix.S_IFDIR && kind != unix.S_IFREG {
-		return wire.Share{}, fmt.Errorf("share %s: neither a folder nor a file", path)
+		return wire.Share{}, nil, fmt.Errorf("share %s: neither a folder nor a file", path)
 	}
-	id := fileID{dev: st.Dev, ino: st.Ino}
+	key := shareKey{file: fileID{dev: st.Dev, ino: st.Ino}, readOnly: readOnly}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if name, ok := s.shared[id]; ok {
-		return wire.Share{Name: name, Path: path}, nil
+	sh, ok := s.shared[key]
+	if !ok {
+		name, err := bindShare(s.paths.shares, fd, kind == unix.S_IFDIR, readOnly)
+		if err != nil {
+			return wire.Share{}, nil, fmt.Errorf("share %s: %w", path, err)
+		}
+		sh = &share{name: name, folder: kind == unix.S_IFDIR}
+		s.shared[key] = sh
 	}
-	name, err := bindShare(s.paths.shares, fd, kind == unix.S_IFDIR)
-	if err != nil {
-		return wire.Share{}, fmt.Errorf("share %s: %w", path, err)
-	}
-	s.shared[id] = name
-	return wire.Share{Name: name, Path: path}, nil
+	sh.uses++
+	return wire.Share{Name: sh.name, Path: path}, func() { s.release(key, sh) }, nil
 }
 
-// openNoLinks opens path with O_PATH, one component at a time, and fails
-// at a component that is a symbolic link.
-func openNoLinks(path string) (int, error) {
-	fd, err := unix.Open("/", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return -1, err
+// release ends a use of the share sh of key, and the share with its last
+// use, unless the sandbox ended, which ended its shares.
+func (s *Sandbox) release(key shareKey, sh *share) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sh.uses--; sh.uses > 0 {
+		return
 	}
-	walked := "/"
-	for name := range strings.SplitSeq(strings.TrimPrefix(path, "/"), "/") {
-		next, err := unix.Openat(fd, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		_ = unix.Close(fd)
-		if err != nil {
-			return -1, err
-		}
-		fd, walked = next, filepath.Join(walked, name)
-		var st unix.Stat_t
-		if err := unix.Fstat(fd, &st); err != nil {
-			_ = unix.Close(fd)
-			return -1, err
-		}
-		if st.Mode&unix.S_IFMT == unix.S_IFLNK {
-			_ = unix.Close(fd)
-			return -1, fmt.Errorf("%s is a symbolic link, and a shared path cannot pass through one", walked)
-		}
+	delete(s.shared, key)
+	if s.ended {
+		return
 	}
-	return fd, nil
+	if err := unbindShare(s.paths.shares, sh.name, sh.folder); err != nil {
+		_, _ = fmt.Fprintf(s.cfg.Log, "end the share %s: %v\n", sh.name, err)
+	}
 }
 
 // bindShare binds the file of fd, a folder if folder is set, at a new name
@@ -606,8 +608,8 @@ func openNoLinks(path string) (int, error) {
 // dir too: the name is one that it cannot guess and make first, the target
 // is made without following a link, and the bind goes from the file that
 // was checked to the target that was made, through their descriptors, even
-// if a path changed since.
-func bindShare(dir string, fd int, folder bool) (string, error) {
+// if a path changed since. A read-only bind takes no mount below the file.
+func bindShare(dir string, fd int, folder, readOnly bool) (string, error) {
 	dirFD, err := unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return "", err
@@ -618,7 +620,11 @@ func bindShare(dir string, fd int, folder bool) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("make %s in the folder of shares: %w", name, err)
 	}
-	err = unix.Mount(fdPath(fd), fdPath(target), "", unix.MS_BIND|unix.MS_REC, "")
+	if readOnly {
+		err = bindReadOnly(fd, target)
+	} else {
+		err = unix.Mount(fdPath(fd), fdPath(target), "", unix.MS_BIND|unix.MS_REC, "")
+	}
 	_ = unix.Close(target)
 	if err != nil {
 		var flags int
@@ -628,6 +634,50 @@ func bindShare(dir string, fd int, folder bool) (string, error) {
 		return "", errors.Join(err, unix.Unlinkat(dirFD, name, flags))
 	}
 	return name, nil
+}
+
+// bindReadOnly binds the file of fd, without the mounts below it, at the
+// file of target, read-only. The bind is read-only before it is attached:
+// the folder of shares hands each mount on to the gofer as a copy, which a
+// later remount would not reach.
+func bindReadOnly(fd, target int) error {
+	tree, err := unix.OpenTree(fd, "", unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC|unix.AT_EMPTY_PATH)
+	if err != nil {
+		return readOnlyError(err)
+	}
+	defer func() { _ = unix.Close(tree) }()
+	if err := unix.MountSetattr(tree, "", unix.AT_EMPTY_PATH, &unix.MountAttr{Attr_set: unix.MOUNT_ATTR_RDONLY}); err != nil {
+		return readOnlyError(err)
+	}
+	return unix.MoveMount(tree, "", target, "", unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_EMPTY_PATH)
+}
+
+// readOnlyError is err of a read-only bind, which names the version of
+// Linux that has the calls of a read-only bind when this one lacks them.
+func readOnlyError(err error) error {
+	if errors.Is(err, unix.ENOSYS) {
+		return errors.New("make a read-only share: it needs Linux 5.12 or later")
+	}
+	return fmt.Errorf("make a read-only share: %w", err)
+}
+
+// unbindShare unmounts the share at name in the folder of shares dir, a
+// folder if folder is set, and removes its target. What is open of the
+// share stays usable.
+func unbindShare(dir, name string, folder bool) error {
+	dirFD, err := unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unix.Close(dirFD) }()
+	if err := unix.Unmount(fdPath(dirFD)+"/"+name, unix.MNT_DETACH|unix.UMOUNT_NOFOLLOW); err != nil {
+		return fmt.Errorf("unmount: %w", err)
+	}
+	var flags int
+	if folder {
+		flags = unix.AT_REMOVEDIR
+	}
+	return unix.Unlinkat(dirFD, name, flags)
 }
 
 // makeTarget makes name in the folder dirFD, a folder or an empty file,

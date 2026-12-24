@@ -60,25 +60,9 @@ func TestStartAfterDiscard(t *testing.T) {
 	}
 }
 
-// TestStartWithOtherPrograms checks that a start with programs of another
-// release fails before it changes the disk of the sandbox.
-func TestStartWithOtherPrograms(t *testing.T) {
-	dir := t.TempDir()
-	disk := filepath.Join(dir, diskFile)
-	require.NoError(t, os.WriteFile(disk, make([]byte, 1<<20), 0o600))
-	programs := failingPrograms(t)
-	require.NoError(t, os.WriteFile(programs.Kernel(), []byte("another kernel"), 0o600))
-
-	_, err := Start(context.Background(), Config{Programs: programs, Dir: dir, CPUs: 1, Memory: 64 << 20, Disk: 1 << 20, Log: io.Discard})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), programs.Kernel()+" has the digest")
-	assert.NotContains(t, err.Error(), "deleted the kept files")
-	assert.FileExists(t, disk)
-}
-
-// failingPrograms writes programs that this build pins until the test ends,
+// failingPrograms opens programs that this build pins until the test ends,
 // whose helper fails at once and says "no VM here".
-func failingPrograms(t *testing.T) Programs {
+func failingPrograms(t *testing.T) *Opened {
 	t.Helper()
 	p := Programs{Dir: t.TempDir()}
 	var digests []string
@@ -92,5 +76,8 @@ func failingPrograms(t *testing.T) Programs {
 		digests = append(digests, hex.EncodeToString(sum[:]))
 	}
 	pinDigests(t, digests[0], digests[1], digests[2])
-	return p
+	o, err := p.Open()
+	require.NoError(t, err)
+	t.Cleanup(o.Close)
+	return o
 }

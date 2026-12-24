@@ -6,6 +6,7 @@ import { cn } from '../../../lib/utils';
 import WorkerHealth from './WorkerHealth';
 import { useRemoteNode } from '../../../contexts/RemoteNodeContext';
 import { PeekLink } from '@/features/peek/PeekLink';
+import { namespaceOf } from '@/lib/namespace';
 import { runningTaskRoot } from '../../dag-runs/lib/dagRunUrls';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
@@ -246,7 +247,7 @@ function TaskRow({ task }: { task: RunningTask }) {
       peek={{ dag: root.name, run: root.dagRunId, subRun: root.subDAGRunId }}
       remoteNode={remoteNode}
       // Workers run the tasks of every namespace.
-      namespace={task.namespace}
+      namespace={namespaceOf(task)}
       className="flex items-center gap-3 p-1.5 rounded bg-background/50 cursor-pointer hover:bg-background/80 transition-colors"
     >
       <Clock className="h-3 w-3 text-muted-foreground flex-shrink-0" />

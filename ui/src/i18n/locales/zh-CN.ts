@@ -10,6 +10,7 @@ import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
+import { sandboxMessages } from '@/pages/sandboxes/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -2959,8 +2960,8 @@ export const baseChinese = {
   'Run status': '运行状态',
   'Error messages': '错误消息',
   'Dagu sends no telemetry.': 'Dagu 不发送遥测数据。',
-  'Get an email when a workflow fails or this server goes down. Free for one server.':
-    '工作流失败或此服务器宕机时发送邮件通知。一台服务器免费。',
+  'Get an email when a workflow fails or this server goes down. Free for up to 3 servers.':
+    '工作流失败或此服务器宕机时发送邮件通知。最多 3 台服务器免费。',
   'Remote MCP through Dagu Cloud': '通过 Dagu Cloud 的远程 MCP',
   'Remote MCP': '远程 MCP',
   'Remote MCP role': '远程 MCP 角色',
@@ -2991,8 +2992,8 @@ export const baseChinese = {
   "Dagu Cloud emails alerts to the workspace's owners and admins.":
     'Dagu Cloud 会通过电子邮件向工作区的所有者和管理员发送告警。',
   'Dagu Cloud alerts': 'Dagu Cloud 告警',
-  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.':
-    '从外部监控此服务器，在其宕机或工作流失败时通知你。一台服务器免费。',
+  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for up to 3 servers.':
+    '从外部监控此服务器，在其宕机或工作流失败时通知你。最多 3 台服务器免费。',
   'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
     '此服务器未向 Dagu Cloud 报告任何内容，因此 Dagu Cloud 不会发送告警。',
   'Alerts when this server goes down. Report run status to also get failed workflows.':
@@ -3263,7 +3264,7 @@ export const baseChinese = {
   'Dagu Cloud': 'Dagu Cloud',
   'Notification channel': '通知渠道',
   'Local MCP': '本地 MCP',
-  'Free for one server': '一台服务器免费',
+  'Free for up to 3 servers': '最多 3 台服务器免费',
   'Paid plan or trial': '付费计划或试用',
   'Watches this server from outside: alerts when it goes down or a workflow fails.':
     '从外部监控此服务器，在其宕机或工作流失败时发出通知。',
@@ -3598,6 +3599,7 @@ export const chinese = {
   ...namespaceMessages['zh-CN'],
   ...libraryMessages['zh-CN'],
   ...skillMessages['zh-CN'],
+  ...sandboxMessages['zh-CN'],
   ...gitSyncMessages['zh-CN'],
   ...baseChinese,
 } as const satisfies Record<StaticMessage, string>;

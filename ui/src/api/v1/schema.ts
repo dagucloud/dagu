@@ -2906,6 +2906,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sandboxes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the named sandboxes of this host
+         * @description Lists the named sandboxes of the host that the server runs on, in every namespace where the caller can see the DAGs, ordered by namespace and name. A caller who can see the DAGs of every namespace also sees the sandboxes of namespaces that no longer exist, which a namespace delete leaves, each with deletedNamespaceId. Their sizes are those that the last save or cleanup of each measured. The list reads the folder of each sandbox and nothing else; nothing refreshes it but another request.
+         */
+        get: operations["listSandboxes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sandboxes/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Say whether this host can run a sandbox
+         * @description Says what the host that the server runs on lacks to run a sandbox, and how to add it, as dagu sandbox check does. The check verifies the programs that run sandboxes and starts a probe, so it reads them on each request. Any caller who can see the DAGs of a namespace.
+         */
+        get: operations["checkSandboxHost"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sandboxes/{namespace}/{name}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop a named sandbox
+         * @description Stops the sandbox and keeps its files, as dagu sandbox stop does. Needs the right to run the DAGs of the namespace, or of every namespace for a namespace that no longer exists. The audit log records it.
+         */
+        post: operations["stopSandbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sandboxes/{namespace}/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a named sandbox
+         * @description Deletes the sandbox and its files, the tools installed in it and sign-ins included, as dagu sandbox rm does. The next step that names it makes it anew. Needs the role admin, in every namespace for a namespace that no longer exists. The audit log records it.
+         */
+        delete: operations["deleteSandbox"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/services/resources/history": {
         parameters: {
             query?: never;
@@ -4767,7 +4847,7 @@ export interface paths {
         };
         /**
          * Get the server's workload identity
-         * @description Returns the issuer that the server's identity tokens name, the server ID that every subject holds, and the published keys, never a private one. It changes nothing. Admin only. Not found while workload identity is off.
+         * @description Returns the issuer that the server's identity tokens name, the server ID that every subject holds, and the published keys, never a private one. It changes no key. Admin only.
          */
         get: operations["getIdentity"];
         put?: never;
@@ -4789,7 +4869,7 @@ export interface paths {
         put?: never;
         /**
          * Rotate the server's identity keys
-         * @description Makes one step of a key rotation. Admin only, and audited. Not found while workload identity is off.
+         * @description Makes one step of a key rotation. Admin only, and audited.
          */
         post: operations["rotateIdentityKeys"];
         delete?: never;
@@ -4809,7 +4889,7 @@ export interface paths {
         put?: never;
         /**
          * Get the setup of a workload identity
-         * @description Returns what the provider of an identity must trust, the iss, sub, and aud of its tokens, and the documents that make it do so. Dagu applies none of them. The provider, its settings, the scope, and the audience are those of the DAG or the connection. The setup for gcp and vault holds the server's public keys. When there are none yet, a caller who may create connections in the workspace creates them, and anyone else gets the claims and an error that says so. Needs viewer or above in the workspace. Not found while workload identity is off.
+         * @description Returns what the provider of an identity must trust, the iss, sub, and aud of its tokens, and the documents that make it do so. Dagu applies none of them. The provider, its settings, the scope, and the audience are those of the DAG or the connection. The setup for gcp and vault holds the server's public keys. When there are none yet, a caller who may create connections in the workspace creates them, and anyone else gets the claims and an error that says so. Needs viewer or above in the workspace.
          */
         post: operations["getIdentitySetup"];
         delete?: never;
@@ -4829,7 +4909,7 @@ export interface paths {
         put?: never;
         /**
          * Test a workload identity
-         * @description Mints the token that a run of the DAG gets, trades it once with the identity's provider, except for oidc, and returns what the provider answered. The token and the credentials are not returned, and a Vault token is revoked at once. Each test is audited. Needs developer or above in the workspace, and that the server lets DAGs be written and run. A library DAG needs an admin while namespaces are on, as a change of it does. Not found while workload identity is off.
+         * @description Mints the token that a run of the DAG gets, trades it once with the identity's provider, except for oidc, and returns what the provider answered. The token and the credentials are not returned, and a Vault token is revoked at once. Each test is audited. Needs developer or above in the workspace, and that the server lets DAGs be written and run. A library DAG needs an admin while namespaces are on, as a change of it does.
          */
         post: operations["testIdentity"];
         delete?: never;
@@ -9769,6 +9849,7 @@ export interface components {
             mcpCalls?: number;
             /** @description Calls of the step's latest attempt that the MCP gateway did not send to a server */
             mcpRefused?: number;
+            sandbox?: components["schemas"]["NodeSandbox"];
         };
         /** @description The state of a chat step or an ask_user step after a person or its agent acted on it (RFC 040). It never holds the text of a message. */
         NodeChat: {
@@ -9866,6 +9947,81 @@ export interface components {
              * @enum {string}
              */
             failure?: NodeConnectionFailure;
+        };
+        /** @description The sandbox of a step's latest attempt (Spec 117) */
+        NodeSandbox: {
+            /** @description Name of the sandbox; absent for a sandbox of the DAG run */
+            name?: string;
+            /** @description The image that the sandbox was made from, or, when the sandbox did not open, the image that the step names */
+            image?: string;
+            /** @description Digest of the image; absent when the sandbox did not open */
+            digest?: string;
+            /** @description Destinations, as host:port, that the sandbox refused to the step, in the order of their first refusal, up to 100. The log of the step names the reason of each */
+            refused?: string[];
+            /** @description Each limit that the sandbox reached while the step ran */
+            limits?: components["schemas"]["SandboxLimit"][];
+        };
+        /**
+         * @description A limit of a sandbox: memory, at which Dagu kills a process or ends the sandbox, or disk, at which a write fails
+         * @enum {string}
+         */
+        SandboxLimit: SandboxLimit;
+        SandboxesResponse: {
+            sandboxes: components["schemas"]["Sandbox"][];
+        };
+        /** @description A named sandbox of the host that the server runs on */
+        Sandbox: {
+            /** @description Name of the namespace that the sandbox belongs to */
+            namespace: string;
+            /** @description Set only when the namespace of the sandbox no longer exists: the ID of that namespace, which the paths of stop and delete take in place of its name. namespace is then the name that it had, which a namespace that exists may have too */
+            deletedNamespaceId?: string;
+            name: string;
+            state: components["schemas"]["SandboxState"];
+            /** @description The image that the sandbox was made from */
+            image: string;
+            /** @description Digest of the image */
+            digest: string;
+            /**
+             * Format: int64
+             * @description Bytes that the sandbox holds, as its last save or cleanup measured them; 0 before the first measure
+             */
+            size: number;
+            /**
+             * Format: date-time
+             * @description When a step or a shell last used the sandbox; absent when none did
+             */
+            lastUsed?: string;
+            /** @description A person opened a shell in the sandbox, which can hold a sign-in, so Dagu never deletes it by itself */
+            kept: boolean;
+            /** @description The steps that use the sandbox now */
+            uses: components["schemas"]["SandboxUse"][];
+        };
+        /**
+         * @description running while the sandbox runs, in use or idle, and stopped otherwise
+         * @enum {string}
+         */
+        SandboxState: SandboxState;
+        /** @description A step that uses a sandbox now */
+        SandboxUse: {
+            /** @description Name of the DAG of the step */
+            dagName: string;
+            /** @description Name of the DAG run of the step, which dagRunName and dagRunId address */
+            dagRunName: string;
+            /** @description ID of the DAG run of the step */
+            dagRunId: string;
+            /** @description Name of the step */
+            stepName: string;
+        };
+        /** @description What the host lacks to run a sandbox; nothing when it can run one */
+        SandboxHostCheck: {
+            missing: components["schemas"]["SandboxHostNeed"][];
+        };
+        /** @description Something that the host lacks to run a sandbox */
+        SandboxHostNeed: {
+            /** @description What is missing */
+            what: string;
+            /** @description The commands that add it, one per line, or what to change; absent when nothing on this host adds it */
+            fix?: string;
         };
         /** @description A connection of a step's mcp_servers */
         NodeMCPConnection: {
@@ -12475,9 +12631,9 @@ export interface components {
              */
             grant?: ConnectionGrant;
             identity?: components["schemas"]["ConnectionIdentity"];
-            /** @description identity connection only: the iss of its tokens. Absent when the server ID or license.cloud_url gives none, and while workload identity is off. */
+            /** @description identity connection only: the iss of its tokens. Absent when the server ID or license.cloud_url gives none. */
             issuer?: string;
-            /** @description identity connection only: the sub of its tokens for the scope namespace. With the scope dag, the sub also names the DAG: POST /identity/setup returns it whole. Absent while workload identity is off. */
+            /** @description identity connection only: the sub of its tokens for the scope namespace. With the scope dag, the sub also names the DAG: POST /identity/setup returns it whole. Absent when the server has no usable server ID. */
             subjectPrefix?: string;
             /** @description static mcp only: the host of the MCP server's URL, with its port when not 443. The rest of the URL can hold a secret, so no response shows it. */
             host?: string;
@@ -13657,6 +13813,10 @@ export interface components {
         NamespaceSearchSelector: string;
         /** @description A GitHub account's numeric ID, as listSyncGitHubAccounts returns it */
         GitHubAccountID: string;
+        /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
+        SandboxNamespace: string;
+        /** @description Name of a sandbox: 1 to 63 lowercase letters, digits, and '-', starting with a letter or a digit */
+        SandboxName: string;
         /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
         NamespaceSelector: string;
         /** @description Leave out every run of the service DAGs, the DAGs that set a restart policy, whoever started it. Their state is read from the service DAG list instead. The service DAGs come from the DAG index, so a DAG file edited outside Dagu counts after the next DAG listing. */
@@ -23205,6 +23365,194 @@ export interface operations {
             };
         };
     };
+    listSandboxes: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sandboxes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxesResponse"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    checkSandboxHost: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the host lacks, if anything */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxHostCheck"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    stopSandbox: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
+                namespace: components["parameters"]["SandboxNamespace"];
+                /** @description Name of a sandbox: 1 to 63 lowercase letters, digits, and '-', starting with a letter or a digit */
+                name: components["parameters"]["SandboxName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sandbox stopped, or was stopped already */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller may not run the DAGs of the namespace */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The namespace has no sandbox of the name */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sandbox is in use: a step runs in it, or a shell is open in it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteSandbox: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
+                namespace: components["parameters"]["SandboxNamespace"];
+                /** @description Name of a sandbox: 1 to 63 lowercase letters, digits, and '-', starting with a letter or a digit */
+                name: components["parameters"]["SandboxName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sandbox is deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller is not an admin of the namespace */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The namespace has no sandbox of the name */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sandbox is in use: a step runs in it, or a shell is open in it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getResourceHistory: {
         parameters: {
             query?: {
@@ -29886,13 +30234,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Workload identity is off. The body is that of a path that does not exist */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
             /** @description Unexpected error */
             default: {
                 headers: {
@@ -29949,14 +30290,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Workload identity is off. The body is that of a path that does not exist */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description The keys do not allow the change: there is no key yet, a next key exists already, or it is missing, was published for less than one hour, or has not reached Dagu Cloud */
+            /** @description The keys do not allow the change: there is no key yet, a next key exists already, or it is missing, was published for less than one hour, or has not reached Dagu Cloud. Or the server ID cannot be read */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -30025,7 +30359,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description No such connection or DAG. While workload identity is off, the body is that of a path that does not exist */
+            /** @description No such connection or DAG */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -30094,7 +30428,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description No such connection or DAG. While workload identity is off, the body is that of a path that does not exist */
+            /** @description No such connection or DAG */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -36564,6 +36898,14 @@ export enum AgentSessionState {
 export enum NodeConnectionFailure {
     reconnect_required = "reconnect_required",
     needs_attention = "needs_attention"
+}
+export enum SandboxLimit {
+    memory = "memory",
+    disk = "disk"
+}
+export enum SandboxState {
+    running = "running",
+    stopped = "stopped"
 }
 export enum NodeMCPConnectionFailure {
     reconnect_required = "reconnect_required",

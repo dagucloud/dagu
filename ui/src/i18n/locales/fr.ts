@@ -10,6 +10,7 @@ import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
+import { sandboxMessages } from '@/pages/sandboxes/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -3126,8 +3127,8 @@ export const baseFrench = {
   'Run status': 'Statut des exécutions',
   'Error messages': 'Messages d’erreur',
   'Dagu sends no telemetry.': 'Dagu n’envoie aucune télémétrie.',
-  'Get an email when a workflow fails or this server goes down. Free for one server.':
-    'Recevez un e-mail quand un workflow échoue ou que ce serveur tombe. Gratuit pour un serveur.',
+  'Get an email when a workflow fails or this server goes down. Free for up to 3 servers.':
+    'Recevez un e-mail quand un workflow échoue ou que ce serveur tombe. Gratuit jusqu’à 3 serveurs.',
   'Remote MCP through Dagu Cloud': 'MCP distant via Dagu Cloud',
   'Remote MCP': 'MCP distant',
   'Remote MCP role': 'Rôle du MCP distant',
@@ -3160,8 +3161,8 @@ export const baseFrench = {
   "Dagu Cloud emails alerts to the workspace's owners and admins.":
     'Dagu Cloud envoie les alertes par e-mail aux propriétaires et aux administrateurs de l’espace de travail.',
   'Dagu Cloud alerts': 'Alertes Dagu Cloud',
-  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.':
-    'Surveille ce serveur de l’extérieur et vous alerte quand il tombe ou qu’un workflow échoue. Gratuit pour un serveur.',
+  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for up to 3 servers.':
+    'Surveille ce serveur de l’extérieur et vous alerte quand il tombe ou qu’un workflow échoue. Gratuit jusqu’à 3 serveurs.',
   'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
     'Ce serveur ne signale rien à Dagu Cloud, donc Dagu Cloud n’envoie aucune alerte.',
   'Alerts when this server goes down. Report run status to also get failed workflows.':
@@ -3450,7 +3451,7 @@ export const baseFrench = {
   'Dagu Cloud': 'Dagu Cloud',
   'Notification channel': 'Canal de notification',
   'Local MCP': 'MCP local',
-  'Free for one server': 'Gratuit pour un serveur',
+  'Free for up to 3 servers': 'Gratuit jusqu’à 3 serveurs',
   'Paid plan or trial': 'Offre payante ou essai',
   'Watches this server from outside: alerts when it goes down or a workflow fails.':
     'Surveille ce serveur de l’extérieur : alerte quand il tombe ou qu’un workflow échoue.',
@@ -3811,6 +3812,7 @@ export const french = {
   ...namespaceMessages.fr,
   ...libraryMessages.fr,
   ...skillMessages.fr,
+  ...sandboxMessages.fr,
   ...gitSyncMessages.fr,
   ...baseFrench,
 } as const satisfies Record<StaticMessage, string>;

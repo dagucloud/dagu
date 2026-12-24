@@ -11,8 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
-	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -23,127 +23,144 @@ import (
 // holds "runsc".
 const fakeRunsc = "runsc"
 
-func copyFakePrograms(dir string) error {
+// fakeCopies makes and checks copies of the fake programs in a folder, and
+// counts how often it copies them and reads them.
+type fakeCopies struct {
+	dir           string
+	copies, reads int
+}
+
+// hold holds the copy of release, as the first start of an owner does,
+// with a verifier of its own.
+func (f *fakeCopies) hold(release string) (*heldCopy, error) {
+	return holdCopy(context.Background(), f.dir, release, f.at, f.copyTo, &verifier{}, io.Discard)
+}
+
+func (f *fakeCopies) copyTo(dir string) error {
+	f.copies++
 	return os.WriteFile(filepath.Join(dir, fakeRunsc), []byte(fakeRunsc), 0o700) //nolint:gosec // a program of the test
 }
 
-func verifyFakePrograms(dir string) error {
-	data, err := os.ReadFile(filepath.Join(dir, fakeRunsc)) //nolint:gosec // a file of the test
+func (f *fakeCopies) at(dir string) programs {
+	return fakeCopy{dir: dir, reads: &f.reads}
+}
+
+type fakeCopy struct {
+	dir   string
+	reads *int
+}
+
+func (c fakeCopy) Paths() ([]string, error) {
+	return []string{filepath.Join(c.dir, fakeRunsc)}, nil
+}
+
+func (c fakeCopy) Verify() error {
+	*c.reads++
+	data, err := os.ReadFile(filepath.Join(c.dir, fakeRunsc)) //nolint:gosec // a file of the test
 	if err != nil {
 		return err
 	}
 	if string(data) != fakeRunsc {
-		return fmt.Errorf("%s holds %q", dir, data)
+		return fmt.Errorf("%s holds %q", c.dir, data)
 	}
 	return nil
 }
 
-// TestHoldCopy checks that owners of a release share one copy of its
-// programs, made once, and that a copy of another release goes once no
-// owner holds it.
-func TestHoldCopy(t *testing.T) {
-	programs := t.TempDir()
-	copies := 0
-	copyTo := func(dir string) error {
-		copies++
-		return copyFakePrograms(dir)
-	}
-	hold := func(release string) (string, *flock.Flock) {
-		t.Helper()
-		dir, lock, err := holdCopy(context.Background(), programs, release, copyTo, verifyFakePrograms, io.Discard)
-		require.NoError(t, err)
-		return dir, lock
-	}
-
-	first, firstLock := hold("a")
-	second, secondLock := hold("a")
-	assert.Equal(t, first, second)
-	assert.Equal(t, 1, copies)
-	require.NoError(t, verifyFakePrograms(first))
-
-	_, otherLock := hold("b")
-	assert.DirExists(t, first, "a copy that an owner holds stays")
-	require.NoError(t, firstLock.Unlock())
-	require.NoError(t, secondLock.Unlock())
-	_, laterLock := hold("b")
-	assert.NoDirExists(t, first, "a copy that no owner holds goes")
-	assert.Equal(t, 2, copies)
-	require.NoError(t, otherLock.Unlock())
-	require.NoError(t, laterLock.Unlock())
+// change waits out the tick of the clock of change times, as main_test.go
+// tells, and writes data in place of runsc in dir.
+func change(t *testing.T, dir, data string) {
+	t.Helper()
+	time.Sleep(20 * time.Millisecond)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, fakeRunsc), []byte(data), 0o700)) //nolint:gosec // a program of the test
 }
 
-// TestHoldCopyFails checks that a copy that fails, or that does not verify,
-// leaves none that a later owner would run.
-func TestHoldCopyFails(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		copyTo func(dir string) error
-		want   string
-	}{
-		{
-			name: "Copy",
-			copyTo: func(dir string) error {
-				if err := copyFakePrograms(dir); err != nil {
-					return err
-				}
-				return errors.New("the disk is full")
-			},
-			want: "the disk is full",
-		},
-		{
-			name: "Verify",
-			copyTo: func(dir string) error {
-				return os.WriteFile(filepath.Join(dir, fakeRunsc), nil, 0o700) //nolint:gosec // a program of the test
-			},
-			want: `holds ""`,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			programs := t.TempDir()
-			_, _, err := holdCopy(context.Background(), programs, "a", tc.copyTo, verifyFakePrograms, io.Discard)
-			require.ErrorContains(t, err, tc.want)
-			entries, err := os.ReadDir(programs)
-			require.NoError(t, err)
-			require.Len(t, entries, 1)
-			assert.Equal(t, copyLockFile, entries[0].Name(), "no copy is left, in part or whole")
+// TestHoldCopy checks that owners of a release share one copy of its
+// programs, made once and not read while it stays as it was checked, and
+// that a copy of another release goes once no owner holds it.
+func TestHoldCopy(t *testing.T) {
+	f := &fakeCopies{dir: t.TempDir()}
+	first, err := f.hold("a")
+	require.NoError(t, err)
+	second, err := f.hold("a")
+	require.NoError(t, err)
+	assert.Equal(t, first.dir, second.dir)
+	assert.Equal(t, first.stamp, second.stamp)
+	assert.Equal(t, 1, f.copies)
+	assert.Zero(t, f.reads, "the copy that copyTo checked is not read")
 
-			_, lock, err := holdCopy(context.Background(), programs, "a", copyFakePrograms, verifyFakePrograms, io.Discard)
-			require.NoError(t, err)
-			require.NoError(t, lock.Unlock())
-		})
+	other, err := f.hold("b")
+	require.NoError(t, err)
+	assert.DirExists(t, first.dir, "a copy that an owner holds stays")
+	require.NoError(t, first.lock.Unlock())
+	require.NoError(t, second.lock.Unlock())
+	later, err := f.hold("b")
+	require.NoError(t, err)
+	assert.NoDirExists(t, first.dir, "a copy that no owner holds goes")
+	assert.Equal(t, 2, f.copies)
+	require.NoError(t, other.lock.Unlock())
+	require.NoError(t, later.lock.Unlock())
+}
+
+// TestHoldCopyChanged checks that a copy that changed but still passes, as
+// after a change of its mode or a restart of the host, is read once, and
+// that the next owner does not read it again.
+func TestHoldCopyChanged(t *testing.T) {
+	f := &fakeCopies{dir: t.TempDir()}
+	held, err := f.hold("a")
+	require.NoError(t, err)
+	require.NoError(t, held.lock.Unlock())
+	change(t, held.dir, fakeRunsc)
+
+	for range 2 {
+		held, err = f.hold("a")
+		require.NoError(t, err)
+		require.NoError(t, held.lock.Unlock())
 	}
+	assert.Equal(t, 1, f.reads)
+	assert.Equal(t, 1, f.copies)
+}
+
+// TestHoldCopyFails checks that a copy that fails leaves none that a later
+// owner would run.
+func TestHoldCopyFails(t *testing.T) {
+	f := &fakeCopies{dir: t.TempDir()}
+	full := errors.New("the disk is full")
+	_, err := holdCopy(context.Background(), f.dir, "a", f.at, func(dir string) error {
+		return errors.Join(f.copyTo(dir), full)
+	}, &verifier{}, io.Discard)
+	require.ErrorIs(t, err, full)
+	entries, err := os.ReadDir(f.dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, copyLockFile, entries[0].Name(), "no copy is left, in part or whole")
+
+	held, err := f.hold("a")
+	require.NoError(t, err)
+	require.NoError(t, held.lock.Unlock())
 }
 
 // TestHoldCopyDamaged checks that a copy that no longer verifies, as after
-// a power loss or a write in place, is made again once no owner holds it,
-// and is left to the owner that holds it.
+// a write in place, is made again once no owner holds it, and is left to
+// the owner that holds it.
 func TestHoldCopyDamaged(t *testing.T) {
-	programs := t.TempDir()
-	hold := func() (string, *flock.Flock, error) {
-		return holdCopy(context.Background(), programs, "a", copyFakePrograms, verifyFakePrograms, io.Discard)
-	}
-	damage := func(dir string) {
-		t.Helper()
-		require.NoError(t, os.WriteFile(filepath.Join(dir, fakeRunsc), nil, 0o700)) //nolint:gosec // a program of the test
-	}
-
-	dir, lock, err := hold()
+	f := &fakeCopies{dir: t.TempDir()}
+	held, err := f.hold("a")
 	require.NoError(t, err)
-	require.NoError(t, lock.Unlock())
-	damage(dir)
-	_, lock, err = hold()
+	require.NoError(t, held.lock.Unlock())
+	change(t, held.dir, "")
+	held, err = f.hold("a")
 	require.NoError(t, err)
-	require.NoError(t, verifyFakePrograms(dir), "the copy is made again")
+	assert.Equal(t, 2, f.copies, "the copy is made again")
 
-	damage(dir)
-	_, _, err = hold()
+	change(t, held.dir, "")
+	_, err = f.hold("a")
 	require.ErrorContains(t, err, "the owner of a running sandbox holds it")
-	require.Error(t, verifyFakePrograms(dir), "the copy that an owner holds stays as it is")
-	require.NoError(t, lock.Unlock())
-	_, lock, err = hold()
+	assert.Equal(t, 2, f.copies, "the copy that an owner holds stays as it is")
+	require.NoError(t, held.lock.Unlock())
+	held, err = f.hold("a")
 	require.NoError(t, err)
-	require.NoError(t, verifyFakePrograms(dir), "the copy is made again once no owner holds it")
-	require.NoError(t, lock.Unlock())
+	assert.Equal(t, 3, f.copies, "the copy is made again once no owner holds it")
+	require.NoError(t, held.lock.Unlock())
 }
 
 // TestStartDamagedCopy checks that a later start that finds the pinned
@@ -153,7 +170,7 @@ func TestStartDamagedCopy(t *testing.T) {
 	// The bind of an owner puts the copy at the path of the programs. An
 	// empty copy lacks every program.
 	programs := gvisor.Programs{Dir: t.TempDir()}
-	k := &gvisorKind{programs: programs, copy: programs, hold: newLock(filepath.Join(programs.Dir, useLockFile))}
+	k := &gvisorKind{programs: programs, pinned: &heldCopy{dir: programs.Dir, lock: newLock(filepath.Join(programs.Dir, useLockFile))}}
 	_, err := k.start(context.Background(), machineConfig{})
 	require.ErrorContains(t, err, "Dagu makes it again")
 	assert.Equal(t, err, withCheck(k, err))

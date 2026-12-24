@@ -24,6 +24,17 @@ type Sandbox struct {
 	Disk int64 `json:"disk,omitempty"`
 }
 
+// DefaultSandbox returns a sandbox with the defaults of the keys of Spec 117,
+// "The Field sandbox", and without a name and an image.
+func DefaultSandbox() Sandbox {
+	return Sandbox{
+		Exclude: []string{"node_modules", ".venv"},
+		CPUs:    2,
+		Memory:  4 << 30,
+		Disk:    20 << 30,
+	}
+}
+
 // Sandboxed reports whether the step runs in a sandbox, its own or the DAG's.
 func (s Step) Sandboxed() bool {
 	return s.Sandbox != nil || s.InheritsSandbox

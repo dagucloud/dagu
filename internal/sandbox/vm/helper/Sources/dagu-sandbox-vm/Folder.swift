@@ -30,3 +30,8 @@ func pinFolder(_ path: String) throws -> URL {
     }
     return URL(fileURLWithPath: pinned)
 }
+
+/// exists tells whether the shared folder at url is still there.
+func exists(_ url: URL) -> Bool {
+    access(url.path, F_OK) == 0
+}

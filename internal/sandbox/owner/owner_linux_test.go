@@ -115,7 +115,7 @@ func TestStepDuringSave(t *testing.T) {
 	next := open(t, req)
 	defer func() { _ = next.Close() }()
 	assert.Contains(t, log.String(), "The sandbox has the files that it kept")
-	assert.NotContains(t, log.String(), "deleted the kept files")
+	assert.NotContains(t, log.String(), "discarded the kept files")
 	assert.Equal(t, "idle 1048576000", mustSh(t, next, "echo $(cat /root/file) $(stat -c %s /root/big)"))
 }
 
@@ -140,15 +140,16 @@ func TestLimitDuringSave(t *testing.T) {
 	sb = open(t, req)
 	// Writers that grow at once reach twice the limit before a kill, which
 	// ends the sandbox at once.
-	require.ErrorContains(t, fillMemory(t, sb, 4, 200), "Dagu ended it")
+	out, err := fillMemory(t, sb, 4, 200)
+	require.ErrorContains(t, err, "Dagu ended it", out)
 	require.NoError(t, sb.Close())
 
 	var log syncBuffer
 	req.Log = &log
 	sb = open(t, req)
 	defer func() { _ = sb.Close() }()
-	assert.Equal(t, "kept 2097152000 empty",
-		mustSh(t, sb, "echo $(cat /root/file) $(stat -c %s /root/big) $(test -e /mnt/fill/1 || echo empty)"))
+	assert.Equal(t, "kept 2097152000 "+noSharedMemory,
+		mustSh(t, sb, "echo $(cat /root/file) $(stat -c %s /root/big) "+sharedMemory))
 	assert.NotContains(t, log.String(), "may lack changes")
 }
 
@@ -175,8 +176,9 @@ func TestTerm(t *testing.T) {
 	assert.Equal(t, "kept", mustSh(t, next, "cat /root/file"))
 }
 
-// TestUnremovedSave checks that a save is no failed save when Dagu cannot
-// remove the save before it: the next step hears of no lost files.
+// TestUnremovedSave checks that a save that Dagu cannot remove fails
+// neither the save after it nor the next start: the next step hears of no
+// lost files, and the log of the owner names the save.
 func TestUnremovedSave(t *testing.T) {
 	requireHost(t)
 	group := otherGroup(t)
@@ -199,14 +201,15 @@ func TestUnremovedSave(t *testing.T) {
 	eventually(t, testIdle+time.Minute, func() bool { return len(owners(dir)) == 0 },
 		"the owner of an idle sandbox ended")
 
-	// Let the next start remove the old save.
-	require.NoError(t, os.Chmod(old, 0o700))
 	var log syncBuffer
 	req.Log = &log
 	sb = open(t, req)
 	defer func() { _ = sb.Close() }()
 	assert.NotContains(t, log.String(), "may lack changes")
 	assert.Equal(t, "second", mustSh(t, sb, "cat /root/file"))
+	data, err := os.ReadFile(filepath.Join(dir, "owner.log"))
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "remove an old save: ", "the start logs the save that it cannot remove")
 }
 
 // TestSaveAfterFailedSave checks that a save during which a step began
@@ -241,7 +244,12 @@ func TestSaveAfterFailedSave(t *testing.T) {
 	sb = open(t, req)
 	defer func() { _ = sb.Close() }()
 	require.Empty(t, lastSave(dir), "the step began after the save ended")
-	eventually(t, time.Minute, func() bool { return lastSave(dir) != "" }, "the save ended")
+	// The owner records the reason only after the save is in place.
+	eventually(t, time.Minute, func() bool {
+		why, _ := os.ReadFile(filepath.Join(dir, "unsaved"))
+		return string(why) == "the sandbox ended before Dagu saved them"
+	}, "the owner replaced the reason of the failed save")
+	require.NotEmpty(t, lastSave(dir), "the save ended")
 
 	owned := owners(dir)
 	require.Len(t, owned, 1)

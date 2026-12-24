@@ -49,7 +49,7 @@ func newServer(dial func(wire.Kind) (net.Conn, error)) *server {
 	return &server{
 		dial:      dial,
 		procs:     newProcs(),
-		shares:    &shares{root: wire.ShareRoot},
+		shares:    newShares(wire.ShareRoot, excludeRoot),
 		listeners: &listeners{set: map[*listener]struct{}{}},
 	}
 }
@@ -65,8 +65,14 @@ func (s *server) serve() error {
 		}
 		r := wire.NewInitReader(conn)
 		m, err := r.Read()
-		start, ok := m.(wire.Start)
-		if !ok {
+		switch m := m.(type) {
+		case wire.Start:
+			redial = 0
+			go s.run(conn, r, m)
+		case wire.LookUp:
+			redial = 0
+			go s.lookUp(conn, m)
+		default:
 			// The host closed the stream that waited, or broke the protocol.
 			if errors.Is(err, wire.ErrProtocol) {
 				log.Printf("session: %v", err)
@@ -78,11 +84,61 @@ func (s *server) serve() error {
 			// does, gets them ever more slowly.
 			redial = min(max(2*redial, minRedial), maxRedial)
 			time.Sleep(redial)
-			continue
 		}
-		redial = 0
-		go s.run(conn, r, start)
 	}
+}
+
+// lookUp answers req with where a command would find each of its programs,
+// and closes conn.
+func (s *server) lookUp(conn net.Conn, req wire.LookUp) {
+	defer func() { _ = conn.Close() }()
+	w := wire.NewWriter(conn)
+	paths, err := s.find(req)
+	if err != nil {
+		_ = w.Write(wire.StartFailed{Reason: err.Error()})
+		return
+	}
+	_ = w.Write(wire.Found{Paths: paths})
+}
+
+// find returns the absolute path of each program of req, or "" for one that
+// the sandbox lacks, as a command with the shares and the excluded folders
+// of req finds it.
+func (s *server) find(req wire.LookUp) ([]string, error) {
+	for _, entry := range req.Exclude {
+		if err := checkExclude(entry); err != nil {
+			return nil, err
+		}
+	}
+	find := func() []string {
+		paths := make([]string, len(req.Names))
+		for i, name := range req.Names {
+			program, err := lookPath(name, req.Env, req.Dir)
+			if err != nil {
+				continue
+			}
+			if !path.IsAbs(program) {
+				program = path.Join(req.Dir, program)
+			}
+			if isProgram(program) {
+				paths[i] = program
+			}
+		}
+		return paths
+	}
+	if len(req.Shares) == 0 && len(req.Exclude) == 0 {
+		return find(), nil
+	}
+	var paths []string
+	v, err := s.shares.enter(req.Shares, req.Dir, req.Exclude, func() error {
+		paths = find()
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.shares.leave(v)
+	return paths, nil
 }
 
 // session is a command that runs for the host.
@@ -97,6 +153,9 @@ type session struct {
 	terminal *os.File
 	// limits is the watch of the limits of the command, or nil.
 	limits *commandWatch
+	// view is the view of a command with shares or excluded folders, or
+	// nil.
+	view *view
 }
 
 // run runs a command until it ends, and closes conn.
@@ -142,6 +201,9 @@ func (s *server) run(conn net.Conn, r *wire.Reader, start wire.Start) {
 		_ = f.Close()
 	}
 	sess.stdin.stop()
+	if sess.view != nil {
+		s.shares.leave(sess.view)
+	}
 	s.listeners.remove(listener)
 	notes.Wait()
 	if sess.limits != nil {
@@ -158,9 +220,6 @@ func (s *server) start(w *wire.Writer, req wire.Start) (*session, error) {
 		if err := checkExclude(entry); err != nil {
 			return nil, err
 		}
-	}
-	if err := s.shares.mount(req.Shares); err != nil {
-		return nil, err
 	}
 
 	sess := &session{w: w}
@@ -221,14 +280,12 @@ func (s *server) start(w *wire.Writer, req wire.Start) (*session, error) {
 		attr.Sys.UseCgroupFD, attr.Sys.CgroupFD = true, c.fd
 	}
 	var err error
-	if len(req.Exclude) == 0 {
+	if len(req.Shares) == 0 && len(req.Exclude) == 0 {
 		sess.proc, err = launch()
 	} else {
-		sess.proc, err = inNewMountNamespace(func() (*proc, error) {
-			if err := bindExcluded(excludeRoot, req.Dir, req.Exclude); err != nil {
-				return nil, err
-			}
-			return launch()
+		sess.view, err = s.shares.enter(req.Shares, req.Dir, req.Exclude, func() (err error) {
+			sess.proc, err = launch()
+			return err
 		})
 	}
 	if sess.limits != nil {
@@ -463,9 +520,16 @@ func lookPath(name string, env []string, dir string) (string, error) {
 		if !path.IsAbs(p) {
 			p = path.Join(dir, p)
 		}
-		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+		if isProgram(p) {
 			return p, nil
 		}
 	}
 	return "", fmt.Errorf("%q is not in the PATH of the command", name)
+}
+
+// isProgram reports whether p leads to a regular file that someone may
+// execute.
+func isProgram(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0
 }

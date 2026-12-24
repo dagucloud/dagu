@@ -44,19 +44,9 @@ var identityFields = map[string]identityField{
 	"audience":        {"audience", func(i *api.ConnectionIdentity) **string { return &i.Audience }},
 }
 
-// workloadIdentityEnabled reports whether the experimental_workload_identity
-// switch is on. While it is off, the identity providers are neither listed
-// nor accepted.
-func (a *API) workloadIdentityEnabled() bool {
-	return a.config != nil && a.config.WorkloadIdentityEnabled
-}
-
 // createIdentity creates the identity connection that body describes in ws.
 func (a *API) createIdentity(ctx context.Context, ws string, body *api.CreateConnectionRequest) (api.CreateConnectionResponseObject, error) {
 	provider := connection.Provider(valueOf(body.Provider))
-	if !a.workloadIdentityEnabled() {
-		return nil, errIdentityProvider(provider)
-	}
 	if body.App != nil || body.Resource != nil || body.Client != nil || body.Token != nil || body.Headers != nil || hasModelFields(body) {
 		return nil, badConnectionRequest("An identity connection takes no app, resource, client, token, headers, or model settings")
 	}
@@ -94,9 +84,6 @@ func (a *API) createIdentity(ctx context.Context, ws string, body *api.CreateCon
 // updateIdentityConnection replaces the target of conn, an identity
 // connection, with the one that body describes.
 func (a *API) updateIdentityConnection(ctx context.Context, conn *connection.Connection, body *api.UpdateConnectionRequest) (api.Connection, error) {
-	if !a.workloadIdentityEnabled() {
-		return api.Connection{}, errIdentityProvider(conn.Provider)
-	}
 	if body.Services != nil || body.Scopes != nil || body.BoundHosts != nil || body.AllowTokenExport != nil ||
 		body.Protocols != nil || body.ModelsUrl != nil || body.AllowedModels != nil || body.Key != nil {
 		return api.Connection{}, badConnectionRequest("Only identity is changed on an identity connection")
@@ -129,10 +116,6 @@ func requireSignIn(conn *connection.Connection) error {
 		return badConnectionRequest(fmt.Sprintf("Connection %q is an identity connection, which has nothing to sign in to", conn.Name))
 	}
 	return nil
-}
-
-func errIdentityProvider(provider connection.Provider) error {
-	return badConnectionRequest(fmt.Sprintf("The provider %s is not supported by this server", provider))
 }
 
 // identityTarget returns the target of provider that identity describes. It

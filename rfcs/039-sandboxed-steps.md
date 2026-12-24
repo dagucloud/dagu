@@ -201,7 +201,8 @@ YAML alone. One document cannot describe a name twice in different ways.
 ### Which sandbox a step gets
 
 - **With a name**, the sandbox of that name on the host that runs the step. All
-  DAGs of a namespace share its names.
+  DAGs of a namespace share its names. A namespace created again under the
+  name of a deleted one starts with none of its sandboxes.
 - **Without a name**, a sandbox of the DAG-run. Its steps with the same settings
   share it, and it is deleted when the run ends.
 
@@ -225,7 +226,7 @@ does, at the next use.
 
 | State | When | Uses |
 | --- | --- | --- |
-| Running | A step uses it, and a few minutes longer | Memory and disk |
+| Running | A step uses it, and one minute longer | Memory and disk |
 | Stopped | It is idle | Disk |
 | Deleted | A person deletes it. If no person ever opened a shell in it, also when it was not used for `keep_unused`, or space is short | Nothing |
 
@@ -261,7 +262,8 @@ retries, artifacts, and later steps see the files as they do today. Steps that
 use one directory at the same time affect each other as they do on the host.
 
 - **Several directories.** A sandbox that runs gets the directory of each new
-  step, and does not restart.
+  step, and does not restart. A command sees the folders of its own step, while
+  it runs, and not those of another step.
 - **Excluded folders.** The sandbox has its own folder at that path, which it
   keeps. The host's stays as it is. The defaults hold programs built for one
   system, so a Mac and its Linux VM each keep theirs. Dagu makes an empty folder
@@ -273,8 +275,7 @@ use one directory at the same time affect each other as they do on the host.
   the host, such as `/tmp` on a Mac. A program in a sandbox can make a link in a
   shared folder, and a later step with that path would share whatever it leads to.
   So Dagu keeps the list of the folders that it shared, and refuses a path through
-  a link that lies in one of them. The list has one entry per folder, and folders
-  that are gone leave it.
+  a link that lies in one of them. Folders that are gone leave the list.
 
 Without `working_dir`, the step uses the working directory that Dagu gives it
 today. A working directory that is the home folder, or that holds the Dagu data
@@ -292,7 +293,9 @@ sandbox's disk. That is the author's choice. `dagu validate` does not refuse it.
 
 Commands run as root in the sandbox, whatever user the image names, so that they
 can install packages and write the working directory. That root has no right on
-the host: there it is the Dagu user, or the user of the VM. Dagu tells CLIs that
+the host: there it is the Dagu user, or the user of the VM. It has the
+capabilities of root in a container, which do not let it undo what keeps the
+folders of each step from the others. Dagu tells CLIs that
 refuse to work as root that they are in a sandbox. The entrypoint is ignored.
 `registry_auths` gives the login for a private registry, and stays on the host.
 
@@ -313,11 +316,13 @@ An agent reaches its model in one of these ways:
   attempt.
 - **An API key** in the step's `secrets` or `env`.
 - **The CLI's own sign-in**, for a `harness.run` step in a named sandbox. A
-  person opens `dagu sandbox shell dev`, or its terminal in the UI, and signs in
-  once, also before the first run. The sign-in stays on the sandbox's disk, and
-  every step in it can read it. Dagu then never deletes the sandbox by itself, so
-  that a DAG that runs once a month stays signed in. Dagu never copies the host's
-  sign-in into a sandbox.
+  person runs the CLI with `dagu sandbox shell dev -- claude`, which adds its
+  build as for a step when the sandbox lacks it, and signs in once, also before
+  the first run. The terminal in the UI is a shell without a command: it adds
+  no build, and finds those that Dagu has. The sign-in stays on the sandbox's
+  disk, and every step in it can read it. Dagu then never deletes the sandbox
+  by itself, so that a DAG that runs once a month stays signed in. Dagu never
+  copies the host's sign-in into a sandbox.
 
 MCP servers and the tools that Dagu serves to an agent use the same way as the
 relay.
@@ -462,19 +467,20 @@ no program of the image outside a sandbox.
 
 ### Disk space
 
-A host keeps images, and what each named sandbox wrote. A failed run leaves
-nothing behind but its files on the host, so the number of runs does not
-matter.
+A host keeps images, the builds of CLIs that Dagu adds, and what each named
+sandbox wrote. A failed run leaves nothing behind but its files on the host,
+so the number of runs does not matter.
 
 - A sandbox that no step used for `keep_unused` is deleted, and so is an image
-  that no sandbox uses for that long.
+  or a build of a CLI that no sandbox uses for that long.
 - A sandbox in which a person opened a shell stays until a person deletes it. Their
   number grows with what people do, not with runs.
-- `max_disk` limits all of it together. Before Dagu adds an image or a sandbox
-  that would pass it, it deletes unused images and then stopped sandboxes,
-  those unused the longest first. If that is not enough, the step fails and
-  names the limit.
-- A sandbox that a step uses is never deleted.
+- `max_disk` limits all of it together. Before Dagu adds an image, a build of a
+  CLI, or a sandbox that would pass it, it deletes unused images and builds
+  and then stopped sandboxes, those unused the longest first. If that is not
+  enough, the step fails and names the limit.
+- A sandbox that a step uses is never deleted, nor a build of a CLI that a
+  step or a shell uses.
 - Dagu cleans up when a sandbox process starts or ends. There is no scan while
   sandboxes are not used.
 
@@ -488,7 +494,7 @@ until the next cleanup.
 sandbox:
   max_running: 4        # sandboxes at once on this host
   max_memory: 8GiB      # for one sandbox
-  max_disk: 60GiB       # images and sandboxes together
+  max_disk: 60GiB       # images, builds of CLIs, and sandboxes together
   keep_unused: 336h
   deny_network: ["*.internal"]
 ```
@@ -542,6 +548,7 @@ guest kernel fixes a flaw that a step can use.
 dagu sandbox check          # what this host can run, and how to fix the rest
 dagu sandbox ls             # sandboxes, their images, sizes, and last use
 dagu sandbox shell dev      # a shell in it, to look around or sign in
+dagu sandbox shell dev -- claude   # sign Claude Code in, also before a run
 dagu sandbox stop dev       # stop it and keep its files
 dagu sandbox rm dev         # delete it; the next use makes it again
 ```
@@ -561,6 +568,18 @@ graphs of their use. The page reads the folder of each named sandbox when it ope
 and when the reader asks again, and does not poll. Their sizes come from what the
 last save or cleanup measured. The commands and the API use the same package.
 
+The owner of a sandbox writes in its folder whether the sandbox runs and which
+steps use it. The list trusts that file only while the owner holds its lock, so
+that a killed owner leaves a stopped sandbox, and it starts no owner. A stop or a
+deletion asks the owner, which refuses while a step or a shell uses the sandbox or
+waits for it. The owner decides in the order of its requests, so a step that asks
+at the same moment either keeps the sandbox or comes after the deletion and makes
+a new one. A deletion of a sandbox without an owner holds the locks that a starting
+owner takes, and moves the folder out of the named ones at once before it removes
+the files. A process that waited for a lock then finds that the folder moved and
+makes a new one, and a removal that stops halfway leaves no part of a sandbox in
+its place.
+
 ## What it does not protect
 
 - **The Internet.** Without `network`, an agent can send the working directory, and
@@ -570,13 +589,25 @@ last save or cleanup measured. The commands and the API use the same package.
   and `.git` too. Commit or push what must not be lost.
 - **What the host does with the results.** An agent can write a script, a
   `Makefile`, or a git hook in the working directory. A host step that runs it
-  runs it with the host's rights. Run such steps in the sandbox too.
+  runs it with the host's rights. Run such steps in the sandbox too. The same
+  holds for `.env`: Dagu loads it from the working directory when a run starts,
+  so an agent that writes it sets variables, such as `PATH`, for the host steps
+  of the next run.
 - **What the working directory holds.** The agent can read `.env` there, and
   can send it to the Internet. Keep secrets outside the directory, or use
   `network` to limit where it can go.
 - **Steps that share a sandbox.** One can read and change what another left
   there, a sign-in included. An agent that reads text from strangers should not
   share a name with work that must stay private.
+- **A shared folder that a person moves.** Dagu knows the folders that it
+  shared by their place on the host. One that a person moves can leave the
+  list, and a link that a sandbox made in it is then followed. The same holds
+  for a folder on a disk that is mounted again at another path, or that another
+  disk replaced for a time.
+- **A copy of a link.** A link that a sandbox made is an ordinary link once
+  something on the host copies it, as `cp -a` or `git clone` does, to a folder
+  that Dagu did not share. Dagu follows it there. The list of shared folders is
+  also that of one data directory: a Dagu with another one does not know it.
 - **Flaws in the sandbox.** A bug in gVisor, in the VM software, or in the CPU
   can break the boundary.
 
@@ -609,7 +640,8 @@ last save or cleanup measured. The commands and the API use the same package.
 - **Memory.** What the steps use, up to `memory` for each sandbox.
   `max_running` bounds the total. A stopped sandbox holds none. On a Mac, a VM
   holds the most that its steps used until it stops, because it returns no
-  memory that its guest freed.
+  memory that its guest freed. So an idle sandbox stops after one minute, and
+  the next step starts it again in under a second.
 - **Disk.** Bounded by `max_disk`, as [Disk space](#disk-space) states. It does
   not grow with the number of runs.
 - **Stored per run.** The sandbox name and digest of each step, and the refused

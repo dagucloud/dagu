@@ -66,16 +66,9 @@ export function IdentityTester({
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" onClick={() => void run()} disabled={testing}>
-          {testing ? ts('Testing...') : ts('Test')}
-        </Button>
-        <span className="text-xs text-muted-foreground">
-          {ts(
-            'Once the trust is in place, test it with the token that a run gets.'
-          )}
-        </span>
-      </div>
+      <Button size="sm" onClick={() => void run()} disabled={testing}>
+        {testing ? ts('Testing...') : ts('Test')}
+      </Button>
       {refusal && (
         <p
           role="alert"
@@ -104,7 +97,7 @@ function TestResult({ test }: { test: IdentityTest }): React.ReactElement {
         ([
           Info,
           'text-muted-foreground',
-          ts('The test cannot tell whether a run gets access.'),
+          ts('Access could not be confirmed.'),
         ] as const);
   return (
     <div role="status" className="space-y-2">
@@ -119,7 +112,7 @@ function TestResult({ test }: { test: IdentityTest }): React.ReactElement {
       </div>
       {!test.principal && (
         <p className="whitespace-normal break-words">
-          <span className="text-muted-foreground">{ts('Needed trust')}</span>{' '}
+          <span className="text-muted-foreground">{ts('Required trust')}</span>{' '}
           <span>{test.trust}</span>
         </p>
       )}

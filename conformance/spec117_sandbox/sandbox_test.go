@@ -17,9 +17,6 @@ import (
 
 const (
 	switchOn = "DAGU_EXPERIMENTAL_SANDBOX=true"
-	// notYet is how Dagu refuses a sandboxed step of an action that does
-	// not run in a sandbox yet.
-	notYet = "only steps with run can run in a sandbox in this version of Dagu"
 	// inheritHint ends the refusal of a step that would run in the sandbox
 	// of the DAG.
 	inheritHint = "set sandbox: false on the step to run it without the sandbox of the DAG"
@@ -73,6 +70,9 @@ func TestSandboxErrors(t *testing.T) {
 		{"invalid_conversation.yaml", []string{`step "a"`, "chat, ask_user, and conversation do not support it yet"}},
 		{"invalid_mcp_servers.yaml", []string{`step "a"`, "mcp_servers does not support it yet"}},
 		{"invalid_model_connection.yaml", []string{`step "a"`, "a model connection does not support it yet"}},
+		{"invalid_acp_agent.yaml", []string{`step "a"`, "its provider or a fallback entry is an ACP agent, which does not support it yet"}},
+		{"invalid_managed_opencode.yaml", []string{`step "a"`, "managed: true runs OpenCode in the managed server of the host"}},
+		{"invalid_skills.yaml", []string{`step "a"`, "skills do not support it yet"}},
 		{"invalid_remote_agent.yaml", []string{`step "a"`, remote}},
 		{"invalid_remote_fallback.yaml", []string{`step "a"`, remote}},
 		{"invalid_dag_remote_fallback.yaml", []string{`step "a"`, remote, inheritHint}},
@@ -145,9 +145,9 @@ func TestSandboxInBaseConfig(t *testing.T) {
 }
 
 // A host that cannot start a sandbox refuses each sandboxed step, a step of a
-// foreach body and a handler included, and runs none of their commands. On
-// Linux, a dagu without the programs of sandboxes beside it is such a host.
-// harness.run steps do not run in a sandbox yet, on any host.
+// foreach body, a handler, and a harness.run step included, and runs none of
+// their commands. On Linux, a dagu without the programs of sandboxes beside
+// it is such a host.
 func TestSandboxFailsClosed(t *testing.T) {
 	t.Parallel()
 
@@ -174,7 +174,7 @@ func TestSandboxFailsClosed(t *testing.T) {
 	require.Contains(t, errs["write"], unfit)
 	require.Contains(t, errs["each"], unfit)
 	require.Contains(t, errs["onExit"], unfit)
-	require.Contains(t, errs["agent"], `step "agent": `+notYet)
+	require.Contains(t, errs["agent"], unfit)
 
 	entries, err := os.ReadDir(trace)
 	require.NoError(t, err)
@@ -182,18 +182,17 @@ func TestSandboxFailsClosed(t *testing.T) {
 }
 
 // unfitHost is part of the error of a step on a host that cannot start a
-// sandbox: on Linux it tells how to build dagu with the programs of
-// sandboxes, and elsewhere that sandboxes run only on Linux.
+// sandbox: on Windows that none runs there, and elsewhere how to build dagu
+// with the programs of sandboxes.
 func unfitHost() string {
-	if goruntime.GOOS == "linux" {
-		return "make sandbox"
+	if goruntime.GOOS == "windows" {
+		return "sandboxes do not run on windows"
 	}
-	return "sandboxes do not run on " + goruntime.GOOS + " yet"
+	return "make sandbox"
 }
 
-// dagu dry reports a sandboxed step of an action that does not run in a
-// sandbox yet. It does not look up the commands of sandboxed run steps on
-// this host.
+// dagu dry does not look up the commands of sandboxed run steps, nor the CLI
+// of sandboxed harness.run steps, on this host.
 func TestSandboxDryRun(t *testing.T) {
 	t.Parallel()
 
@@ -203,9 +202,54 @@ func TestSandboxDryRun(t *testing.T) {
 		Checks []struct{ Step, Field, Message string }
 	}
 	require.NoError(t, json.Unmarshal([]byte(result.Stdout()), &report))
-	require.Equal(t, []struct{ Step, Field, Message string }{
-		{"agent", "sandbox", notYet},
-	}, report.Checks)
+	require.Empty(t, report.Checks)
+}
+
+// A host without named sandboxes lists none, and a stop or a deletion of
+// one fails.
+func TestSandboxCommandsNone(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	env := []string{switchOn, "DAGU_HOME=" + filepath.Join(t.TempDir(), "dagu")}
+	ls := dagu.RunWithEnv(env, "sandbox", "ls")
+	ls.ExpectExitCode(0)
+	ls.ExpectStdout("No sandboxes\n")
+	ls = dagu.RunWithEnv(env, "sandbox", "ls", "--json")
+	ls.ExpectExitCode(0)
+	ls.ExpectStdout("[]\n")
+	for _, command := range []string{"stop", "rm"} {
+		result := dagu.RunWithEnv(env, "sandbox", command, "dev")
+		result.ExpectExitCode(1)
+		result.ExpectStderrContains("sandbox dev: the sandbox does not exist")
+	}
+}
+
+// On a host that lacks what sandboxes need, here the programs beside
+// dagu, dagu sandbox check says what it lacks and how to add it, and exits
+// with 1.
+func TestSandboxCheckLacking(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	alone := dagu.WithBinary(harness.CopyBinary(t, t.TempDir()))
+	result := alone.RunWithEnv([]string{switchOn}, "sandbox", "check")
+	result.ExpectExitCode(1)
+	if goruntime.GOOS == "windows" {
+		result.ExpectStderrContains("sandboxes do not run on windows")
+		return
+	}
+	result.ExpectStderrContains("this host cannot start a sandbox:",
+		"Install the programs beside dagu, or build them with: make sandbox")
+}
+
+// The switch hides the commands of sandboxes.
+func TestSandboxCommandsSwitchOff(t *testing.T) {
+	t.Parallel()
+
+	result := harness.NewRunner(t).RunWithEnv([]string{"DAGU_HOME=" + t.TempDir()}, "sandbox", "ls")
+	result.ExpectNonZeroExitCode()
+	result.ExpectStderrContains(`unknown command "sandbox" for "dagu"`)
 }
 
 // The switch hides the key, also on an action that cannot have it.

@@ -27,6 +27,8 @@ import (
 	"github.com/opencontainers/image-spec/specs-go"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
 
 // testRegistry is an OCI registry in memory, served on the loopback
@@ -379,7 +381,7 @@ func get(t *testing.T, s *Store, ref string) Image {
 	return img
 }
 
-// storedBytes returns the bytes that the files in dir hold.
+// storedBytes returns the bytes of the blocks that the files in dir have.
 func storedBytes(t *testing.T, dir string) int64 {
 	t.Helper()
 	var n int64
@@ -391,7 +393,7 @@ func storedBytes(t *testing.T, dir string) int64 {
 		if err != nil {
 			return err
 		}
-		n += info.Size()
+		n += sandbox.Allocated(info)
 		return nil
 	}))
 	return n

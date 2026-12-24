@@ -22,19 +22,19 @@ func init() {
 	})
 }
 
-type sandboxedDAGKey struct{}
+type sandboxFoldersKey struct{}
 
-// WithSandboxedDAG returns ctx for resolving the secrets of a DAG with a
-// sandboxed step. A file secret is then read only from a regular file, through
-// a path without a symbolic link (Spec 117, "Files").
-func WithSandboxedDAG(ctx context.Context) context.Context {
-	return context.WithValue(ctx, sandboxedDAGKey{}, true)
+// WithSandboxFolders returns ctx for resolving the secrets of a DAG with a
+// sandboxed step. A file secret is then read only from a regular file,
+// through a path that follows the rule of folders (Spec 117, "Files").
+func WithSandboxFolders(ctx context.Context, folders sandbox.Folders) context.Context {
+	return context.WithValue(ctx, sandboxFoldersKey{}, folders)
 }
 
-// sandboxedDAG reports whether ctx came from WithSandboxedDAG.
-func sandboxedDAG(ctx context.Context) bool {
-	sandboxed, _ := ctx.Value(sandboxedDAGKey{}).(bool)
-	return sandboxed
+// sandboxFolders returns the folders that ctx got from WithSandboxFolders.
+func sandboxFolders(ctx context.Context) (sandbox.Folders, bool) {
+	folders, ok := ctx.Value(sandboxFoldersKey{}).(sandbox.Folders)
+	return folders, ok
 }
 
 // fileResolver reads secrets from files on the filesystem.
@@ -89,8 +89,8 @@ func (r *fileResolver) Resolve(ctx context.Context, ref secretref.Ref) (string, 
 // CheckAccessibility verifies the file exists and is readable without fetching its content.
 func (r *fileResolver) CheckAccessibility(ctx context.Context, ref secretref.Ref) error {
 	filePath := r.resolvePath(ref.Key)
-	if sandboxedDAG(ctx) {
-		file, err := openSandboxedSecretFile(filePath)
+	if folders, ok := sandboxFolders(ctx); ok {
+		file, err := openSandboxedSecretFile(folders, filePath)
 		if err != nil {
 			return fmt.Errorf("secret file is not readable: %s: %w", filePath, err)
 		}
@@ -128,13 +128,14 @@ func (r *fileResolver) CheckAccessibility(ctx context.Context, ref secretref.Ref
 }
 
 // readSecretFile reads the secret file at path, under the rule of
-// WithSandboxedDAG when ctx carries it.
+// WithSandboxFolders when ctx carries it.
 func readSecretFile(ctx context.Context, path string) ([]byte, error) {
-	if !sandboxedDAG(ctx) {
+	folders, ok := sandboxFolders(ctx)
+	if !ok {
 		//nolint:gosec // File path is from user configuration, this is expected
 		return os.ReadFile(path)
 	}
-	file, err := openSandboxedSecretFile(path)
+	file, err := openSandboxedSecretFile(folders, path)
 	if err != nil {
 		return nil, err
 	}
@@ -145,14 +146,14 @@ func readSecretFile(ctx context.Context, path string) ([]byte, error) {
 // openSandboxedSecretFile opens the secret file at path for a DAG with a
 // sandboxed step. A program in the sandbox can put a symbolic link in a folder
 // shared with it, such as the working directory that a relative key resolves
-// against, so the path passes through no link. A relative path, one that no
-// base folder holds, names the same file as for any other DAG.
-func openSandboxedSecretFile(path string) (*os.File, error) {
+// against, so the path follows the rule of folders. A relative path, one that
+// no base folder holds, names the same file as for any other DAG.
+func openSandboxedSecretFile(folders sandbox.Folders, path string) (*os.File, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
 	}
-	return sandbox.OpenRegularFile(abs)
+	return folders.OpenRegularFile(abs)
 }
 
 // resolvePath converts relative paths to absolute paths.

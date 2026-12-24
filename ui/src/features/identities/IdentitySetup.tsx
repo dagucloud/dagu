@@ -32,7 +32,7 @@ import {
   PROVIDER_LABELS,
 } from '@/pages/connections/shared';
 import { IdentityTester } from './IdentityTester';
-import { SETUP_ERROR_TEXTS, TRUST_BOUNDARY_TEXT, scopeHint } from './settings';
+import { SETUP_ERROR_TEXTS, TRUST_BOUNDARY_TEXT } from './settings';
 import {
   type IdentityQuery,
   type IdentityRequest,
@@ -126,11 +126,6 @@ export function IdentitySetup({
         <p>
           <span className="text-muted-foreground">{ts('Provider')}</span>{' '}
           <span>{PROVIDER_LABELS[setup.provider]}</span>
-        </p>
-      )}
-      {dag && setup?.identity.scope && (
-        <p className="text-xs text-muted-foreground">
-          {ts(scopeHint(setup.identity.scope))}
         </p>
       )}
       <Notice>{ts(TRUST_BOUNDARY_TEXT)}</Notice>
@@ -231,8 +226,7 @@ function DAGPicker({
         className="h-8"
       />
       <p className="text-xs text-muted-foreground">
-        {ts('Pick a DAG from the list, or type its file name and press Enter.')}{' '}
-        {ts(scopeHint(ConnectionIdentityScope.dag))}
+        {ts('Pick a DAG, or type its file name and press Enter.')}
       </p>
     </div>
   );
@@ -302,7 +296,7 @@ function SetupResult({
       {!setup.error && (
         <h4 className="text-sm font-medium">
           {tester && '1. '}
-          {ts('Apply the trust')}
+          {ts('Set up trust')}
         </h4>
       )}
       {/* The documents hold the claims, so only a person who types them into
@@ -312,11 +306,7 @@ function SetupResult({
         <SetupDocuments setup={setup} form={form} onForm={onForm} />
       ) : (
         !setup.error && (
-          <p>
-            {ts(
-              'Configure the service that takes the tokens to accept only this issuer, subject, and audience.'
-            )}
-          </p>
+          <p>{ts('Set your service to accept only these values.')}</p>
         )
       )}
       {tester && !setup.error && (
@@ -345,12 +335,11 @@ function SetupDocuments({
   const id = useId();
   return (
     <div className="space-y-2">
-      <p className="text-xs text-muted-foreground">
-        {ts(
-          'Apply one of these with your own credentials. Dagu applies none of them.'
-        )}{' '}
-        {ts(grantText(setup))}
-      </p>
+      {form !== 'keys' && (
+        <p className="text-xs text-muted-foreground">
+          {ts('Apply it with your own credentials.')} {ts(grantText(setup))}
+        </p>
+      )}
       <TabStrip
         label={ts('Forms of the setup')}
         tabs={(Object.keys(FORM_LABELS) as Form[])
@@ -379,8 +368,8 @@ function SetupDocuments({
           <p className="text-xs text-muted-foreground">
             {ts(
               form === 'keys'
-                ? 'This script replaces this server’s public keys at the provider and changes nothing else. Run it after a key rotation. If a key leaked, an admin first runs “dagu identity rotate replace”. The provider trusts the leaked key until this script has run.'
-                : 'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.'
+                ? 'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, first run “dagu identity rotate replace”.'
+                : 'After a key rotation, run “Keys only”. Until then, the old keys stay trusted.'
             )}
           </p>
         )}
@@ -392,9 +381,9 @@ function SetupDocuments({
 /** What the documents of setup grant, as a key of the static messages. */
 function grantText({ provider, identity }: IdentitySetupResponse): string {
   if (provider !== ConnectionProviderName.gcp || identity.serviceAccount) {
-    return 'They grant no permission beyond the trust.';
+    return 'It adds trust, not permissions.';
   }
   return identity.project
-    ? 'They also give the trusted DAGs a role on the project. You name the role: in DAGU_ROLE for the CLI, or in the variable that ends in _role for Terraform.'
-    : 'They also give the trusted DAGs a role on a project. You name both: in DAGU_PROJECT and DAGU_ROLE for the CLI, or in the variables that end in _project and _role for Terraform.';
+    ? 'Name the project role to grant in DAGU_ROLE (CLI) or the _role variable (Terraform).'
+    : 'Name the project and the role to grant in DAGU_PROJECT and DAGU_ROLE (CLI) or the _project and _role variables (Terraform).';
 }

@@ -618,8 +618,7 @@ func TestDispatchNamesWhatWorkersLack(t *testing.T) {
 	withoutChat := func(consumers []string) []string {
 		return slices.DeleteFunc(consumers, func(consumer string) bool { return consumer == spec.ConnectionConsumerChat })
 	}
-	// Only its context reads the key identity.
-	ctx := newIdentityFixture(t).ctx
+	ctx := t.Context()
 	for name, tc := range map[string]struct {
 		definition string
 		runs       []string

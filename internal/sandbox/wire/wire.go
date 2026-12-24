@@ -79,7 +79,8 @@ const (
 	// that carries the end of init of a new stream.
 	HostFD = 3
 	// ShareRoot is the folder in which each folder or file that the host
-	// shares with the sandbox appears under the name of its Share.
+	// shares with the sandbox appears under the name of its Share, for init
+	// alone.
 	ShareRoot = "/.dagu/shares"
 )
 
@@ -123,6 +124,8 @@ const (
 	// maxStart bounds Start, and lies above the 2 MiB that Linux allows for
 	// the arguments and environment of a program.
 	maxStart = 4 << 20
+	// maxFound bounds Found: a few paths of at most 4 KiB, as Linux allows.
+	maxFound = 64 << 10
 	// maxText bounds the reason of StartFailed.
 	maxText = 1 << 10
 	// maxHost is the length of the longest host name.

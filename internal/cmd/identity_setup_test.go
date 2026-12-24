@@ -35,10 +35,10 @@ func newConnectedHome(t *testing.T, namespaces bool, cloudURL string) namespaces
 	return h
 }
 
-// identityConfig returns the lines of a configuration file that turn workload
-// identity on, with the Dagu Cloud at cloudURL.
+// identityConfig returns the line of a configuration file that names the Dagu
+// Cloud at cloudURL.
 func identityConfig(cloudURL string) string {
-	return "experimental_workload_identity: true\nlicense: {cloud_url: '" + cloudURL + "'}\n"
+	return "license: {cloud_url: '" + cloudURL + "'}\n"
 }
 
 // configure adds text to the home's configuration file.
@@ -66,7 +66,7 @@ func newIdentityServer(t *testing.T, replies map[string]any) identityServer {
 	address, err := url.Parse(server.URL)
 	require.NoError(t, err)
 	h := newNamespacesHome(t, false)
-	h.configure(t, "experimental_workload_identity: true\nport: "+address.Port()+"\nhost: "+address.Hostname()+"\n")
+	h.configure(t, "port: "+address.Port()+"\nhost: "+address.Hostname()+"\n")
 	return identityServer{h, fake}
 }
 
@@ -181,8 +181,8 @@ func TestIdentityCommandErrors(t *testing.T) {
 		"Path":       {[]string{"setup", "./dags/etl.yaml"}, "Run 'dagu identity setup etl.yaml'"},
 		"Format":     {[]string{"setup", "etl", "--format=json"}, "--format must be cli, terraform, or keys"},
 		"MissingDAG": {[]string{"setup", "etl"}, "There is no DAG etl"},
-		// The fake serves no such path, as a server with the switch off.
-		"SwitchOff": {[]string{"test", "etl"}, "experimental_workload_identity is off there"},
+		// The fake serves no such path, as an older server.
+		"OldServer": {[]string{"test", "etl"}, "does not serve workload identity; upgrade it"},
 	} {
 		stdout, _, err := s.run(t, tt.args...)
 		require.ErrorContains(t, err, tt.want, name)
@@ -191,7 +191,7 @@ func TestIdentityCommandErrors(t *testing.T) {
 
 	// Nothing listens on port 1, as nettest.RefusedAddr says.
 	stopped := newNamespacesHome(t, false)
-	stopped.configure(t, "experimental_workload_identity: true\nhost: 127.0.0.1\nport: 1\n")
+	stopped.configure(t, "host: 127.0.0.1\nport: 1\n")
 	_, _, err := stopped.runDagu(t, []*cobra.Command{Identity()}, "identity", "setup", "etl")
 	require.ErrorContains(t, err, "Start it with 'dagu start-all'")
 }

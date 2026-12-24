@@ -1,5 +1,5 @@
 type: graph
-# A small image of a mirror without pull limits: on Linux, a dagu without the
+# A small image of a mirror without pull limits: a dagu without the
 # programs of sandboxes pulls the image before it fails (issue 5596).
 sandbox: { image: mirror.gcr.io/library/busybox:1.37 }
 steps:

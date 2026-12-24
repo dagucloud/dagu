@@ -4,6 +4,13 @@
 package intg_test
 
 import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmd"
@@ -252,4 +259,83 @@ func readSubAttemptStatusAndOutputs(t *testing.T, th test.Command, rootRef ir.DA
 	require.NoError(t, err)
 
 	return status, outputs
+}
+
+// A child gets each value that a reference puts into its params as it is and as
+// one param.
+func TestChildParamsKeepInsertedValues(t *testing.T) {
+	values := []struct{ name, text string }{
+		{"Quote", `p"a b`},
+		{"JSON", `{"k":"v w"}`},
+		{"WindowsPath", `C:\new\tab`},
+		{"EscapeSequence", `a\nb`},
+		{"LineBreak", "a\nb"},
+		{"TrailingBackslash", `dir\`},
+	}
+	// The steps that pass the value of ${env.V0} or the JSON string %[2]s to the
+	// child as PW, for value number 0.
+	for name, tc := range map[string]struct{ steps, want string }{
+		"Foreach":    {steps: `{id: s%[1]d, foreach: {items: [%[2]s], key: k, steps: [{id: b, action: dag.run, with: {dag: child, params: {PW: "${foreach.item}", OTHER: keep, ID: %[1]d}}}]}}`},
+		"Parallel":   {steps: `{id: s%[1]d, action: dag.run, with: {dag: child, params: {PW: "${env.V%[1]d}", OTHER: keep, ID: %[1]d}}, parallel: {items: [a]}}`},
+		"ItemInText": {steps: `{id: s%[1]d, action: dag.run, with: {dag: child, params: {PW: "<${ITEM.v}>", OTHER: keep, ID: %[1]d}}, parallel: {items: [{v: %[2]s}]}}`, want: "<%s>"},
+		"EnvInText":  {steps: `{id: s%[1]d, action: dag.run, with: {dag: child, params: {PW: "<${V%[1]d}>", OTHER: keep, ID: %[1]d}}}`, want: "<%s>"},
+		"StepOutput": {steps: `{id: o%[1]d, action: outputs.write, with: {values: {r: %[2]s}}}
+  - {id: s%[1]d, depends: o%[1]d, action: dag.run, with: {dag: child, params: {PW: "${steps.o%[1]d.outputs.r}", OTHER: keep, ID: %[1]d}}}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			th := test.SetupCommand(t)
+			var env, steps strings.Builder
+			for i, value := range values {
+				quoted, err := json.Marshal(value.text)
+				require.NoError(t, err)
+				fmt.Fprintf(&env, "  - V%d: %s\n", i, quoted)
+				fmt.Fprintf(&steps, "  - "+tc.steps+"\n", i, quoted)
+			}
+			received := t.TempDir()
+			th.CreateDAGFile(t, "pass_values.yaml", fmt.Sprintf(`type: graph
+env:
+%ssteps:
+%s---
+name: child
+params: [{name: ID, default: none}, {name: PW, default: none}, {name: OTHER, default: none}]
+steps:
+  - action: file.write
+    with: {path: '%s/${params.ID}', content: "${params.PW} ${params.OTHER}"}
+`, env.String(), steps.String(), filepath.ToSlash(received)))
+
+			runErr := th.RunCommandWithError(t, cmd.Start(), test.CmdTest{Args: []string{"start", "pass_values"}})
+			for i, value := range values {
+				t.Run(value.name, func(t *testing.T) {
+					got, err := os.ReadFile(filepath.Join(received, strconv.Itoa(i)))
+					require.NoError(t, err)
+					assert.Equal(t, fmt.Sprintf(cmp.Or(tc.want, "%s")+" keep", value.text), string(got))
+				})
+			}
+			assert.NoError(t, runErr)
+		})
+	}
+}
+
+// An item without a name in params given as a string is read as params when it
+// holds no space, tab, line break, or double quote: the child reads each param
+// in the value of the reference.
+func TestChildParamsSplitUnquotedReference(t *testing.T) {
+	th := test.SetupCommand(t)
+	received := filepath.Join(t.TempDir(), "received")
+	th.CreateDAGFile(t, "pass_args.yaml", fmt.Sprintf(`steps:
+  - action: dag.run
+    with: {dag: child, params: "${ITEM.args}"}
+    parallel: {items: [{args: 'PW="a b" OTHER=c'}]}
+---
+name: child
+params: [{name: PW, default: none}, {name: OTHER, default: none}]
+steps:
+  - action: file.write
+    with: {path: '%s', content: "${params.PW}|${params.OTHER}"}
+`, filepath.ToSlash(received)))
+
+	th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", "pass_args"}})
+	got, err := os.ReadFile(received)
+	require.NoError(t, err)
+	assert.Equal(t, "a b|c", string(got))
 }

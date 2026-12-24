@@ -1280,6 +1280,26 @@ func TestInstructionsNameReadableReferences(t *testing.T) {
 	}
 }
 
+// The authoring reference sends agents to files of the bundled skill, so each
+// one must be there.
+func TestAuthoringNamesReadableSkillFiles(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	session := connectTestClient(t, ctx, NewServer(nil))
+	authoring, ok := referenceByTopic("authoring")
+	require.True(t, ok)
+
+	uris := regexp.MustCompile(`skill://[a-z/-]+\.md`).FindAllString(authoring.text, -1)
+	require.Contains(t, uris, "skill://dagu/references/identity.md")
+	for _, uri := range uris {
+		got, err := session.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: uri})
+		require.NoError(t, err, uri)
+		require.Len(t, got.Contents, 1)
+		require.NotEmpty(t, got.Contents[0].Text)
+	}
+}
+
 func TestServerExposesMCPAppRunInspector(t *testing.T) {
 	t.Parallel()
 

@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/identitytest"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
@@ -545,7 +546,7 @@ func TestIdentitySetupNotConnected(t *testing.T) {
 	t.Parallel()
 	// A target in the DAG needs no connections, which are off here.
 	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
-		cfg.WorkloadIdentityEnabled, cfg.ConnectionsEnabled = true, false
+		cfg.ConnectionsEnabled = false
 		cfg.Identity.CloudURL = test.CloudURL
 	})
 	admin := setupClient{server: server, token: getAdminToken(t, server)}
@@ -561,6 +562,39 @@ func TestIdentitySetupNotConnected(t *testing.T) {
 	assert.Equal(t, new(cloudIssuer(status.ServerId)), setup.Issuer)
 	assert.Nil(t, setup.Cli)
 	assert.Empty(t, status.Keys)
+}
+
+// A server that cannot read its server ID signs nothing and changes no key. Only
+// an admin reads why, since the cause names a file of the server.
+func TestIdentityServerIDUnreadable(t *testing.T) {
+	t.Parallel()
+	var licenseDir string
+	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
+		// A file in place of the directory fails for root and on Windows too.
+		licenseDir = file.LicenseDir(cfg)
+		require.NoError(t, os.MkdirAll(filepath.Dir(licenseDir), 0o750))
+		require.NoError(t, os.WriteFile(licenseDir, nil, 0o600))
+	})
+	writeDAG(t, server.Config.Paths.DAGsDir, "nightly.yaml", awsDAG)
+	admin := setupClient{server: server, token: getAdminToken(t, server)}
+	developer := admin
+	developer.token = createAPIKeyForRole(t, server, admin.token, "developer", api.UserRoleDeveloper)
+	post := func(c setupClient, path string, body any) string {
+		return server.Client().Post("/api/v1/identity/"+path, body).WithBearerToken(c.token).ExpectStatus(http.StatusConflict).Send(t).Body
+	}
+
+	status := admin.status(t)
+	assert.Empty(t, status.ServerId)
+	assert.Nil(t, status.Issuer)
+	assert.Contains(t, valueOf(status.Error), licenseDir)
+	post(admin, "rotate", map[string]string{"step": "add"})
+
+	assert.Contains(t, valueOf(admin.setup(t, of("nightly")).Error), licenseDir)
+	setup := developer.setup(t, of("nightly"))
+	assert.Nil(t, setup.Subject)
+	require.NotNil(t, setup.Error)
+	assert.NotContains(t, *setup.Error, licenseDir)
+	assert.NotContains(t, post(developer, "test", of("nightly")), licenseDir)
 }
 
 // While namespaces are on, the namespace that the request addresses is in the

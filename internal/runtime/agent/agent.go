@@ -1051,6 +1051,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		runtime.WithAttemptID(a.dagRunAttemptID),
 		runtime.WithWorkerID(a.workerID),
 		runtime.WithNamespace(a.dagRunMgr.Namespace()),
+		runtime.WithNamespaceID(a.dagRunMgr.NamespaceID()),
 		runtime.WithLibrary(a.dagRunMgr.Library()),
 		runtime.WithWikiDir(a.dagRunMgr.WikiDir()),
 		runtime.WithTriggerType(a.triggerType),
@@ -3098,7 +3099,7 @@ func (a *Agent) resolveSecrets(ctx context.Context, profileValues resolvedProfil
 		DAG: a.dag.Identities, Connections: conns, Source: a.identitySource,
 	})
 	if a.dag.HasSandboxedStep() {
-		secretCtx = providers.WithSandboxedDAG(secretCtx)
+		secretCtx = providers.WithSandboxFolders(secretCtx, runtime.SandboxFolders(ctx))
 	}
 
 	baseDirs := a.buildSecretBaseDirs(ctx, envScope)
@@ -3542,6 +3543,7 @@ func (a *Agent) dryRun(ctx context.Context) error {
 		runtime.WithAttemptID(a.dagRunAttemptID),
 		runtime.WithWorkerID(a.workerID),
 		runtime.WithNamespace(a.dagRunMgr.Namespace()),
+		runtime.WithNamespaceID(a.dagRunMgr.NamespaceID()),
 		runtime.WithLibrary(a.dagRunMgr.Library()),
 		runtime.WithWikiDir(a.dagRunMgr.WikiDir()),
 		runtime.WithTriggerType(a.triggerType),

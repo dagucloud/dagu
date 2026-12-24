@@ -6,11 +6,13 @@ package api
 import (
 	"cmp"
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 )
@@ -33,7 +35,8 @@ func (a *API) TestIdentity(ctx context.Context, request api.TestIdentityRequestO
 	if err := a.requireLibraryWrite(ctx, valueOf(request.Body.Dag), id.definition); err != nil {
 		return nil, err
 	}
-	if _, err := a.identitySubject(id); err != nil {
+	// Without a server ID, the test itself says why no token can be signed.
+	if _, err := a.identitySubject(id); err != nil && !errors.Is(err, identity.ErrNoIssuer) {
 		return nil, badConnectionRequest(err.Error())
 	}
 	if a.identityUploader != nil {

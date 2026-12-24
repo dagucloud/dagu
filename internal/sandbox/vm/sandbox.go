@@ -55,8 +55,9 @@ const (
 
 // Config describes a sandbox to start.
 type Config struct {
-	// Programs are the programs of the VM, which Start checks.
-	Programs Programs
+	// Programs are the programs that the VM runs, which the caller checked,
+	// and which stay open until Start returns.
+	Programs *Opened
 	// Dir is the folder of the sandbox. It keeps the disk of the sandbox,
 	// which keeps what the sandbox writes to its files, from one start to
 	// the next.
@@ -111,10 +112,11 @@ type Sandbox struct {
 	// stopped is what init said once it stopped the VM, or nil.
 	stopped *wire.Stopped
 	// requests and replies are the standard input and output of the
-	// helper, which carry the requests to share a folder, until it ended.
+	// helper, which carry the requests to share a folder and to end a
+	// share, until it ended.
 	requests, replyPipe *os.File
 	replies             *bufio.Reader
-	shared              map[fileID]string
+	shared              map[shareKey]*share
 	shares              int
 }
 
@@ -126,16 +128,6 @@ type Sandbox struct {
 func Start(ctx context.Context, cfg Config) (*Sandbox, error) {
 	ctx, cancel := context.WithTimeout(ctx, startTimeout)
 	defer cancel()
-	// The helper reaches the checked programs by their inodes, so a start
-	// while an upgrade replaces them fails instead of running those of
-	// another release. They stay open until init runs, which keeps their
-	// inodes from naming other files until then. They are checked before
-	// the disk, which a start that they fail leaves as it was.
-	programs, err := cfg.Programs.open()
-	if err != nil {
-		return nil, err
-	}
-	defer closeFiles(programs)
 	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -143,7 +135,7 @@ func Start(ctx context.Context, cfg Config) (*Sandbox, error) {
 	if err != nil {
 		return nil, err
 	}
-	s, err := start(ctx, cfg, d, programs)
+	s, err := start(ctx, cfg, d)
 	switch {
 	case err == nil:
 		return s, nil
@@ -156,8 +148,8 @@ func Start(ctx context.Context, cfg Config) (*Sandbox, error) {
 	}
 }
 
-// start starts the VM with the disk d and the opened programs.
-func start(ctx context.Context, cfg Config, d disk, programs []*os.File) (*Sandbox, error) {
+// start starts the VM with the disk d.
+func start(ctx context.Context, cfg Config, d disk) (*Sandbox, error) {
 	// The links of the files that a sandbox that ended at once shared,
 	// which no VM reaches once the disk is free.
 	if err := sandbox.RemoveAll(filepath.Join(cfg.Dir, filesDir)); err != nil {
@@ -179,9 +171,9 @@ func start(ctx context.Context, cfg Config, d disk, programs []*os.File) (*Sandb
 		host:   host,
 		output: sandbox.NewTail(outputTail),
 		done:   make(chan struct{}),
-		shared: map[fileID]string{},
+		shared: map[shareKey]*share{},
 	}
-	if err := s.launch(programs); err != nil {
+	if err := s.launch(); err != nil {
 		_ = host.Close()
 		return nil, fmt.Errorf("start the helper of the VM: %w", err)
 	}
@@ -199,16 +191,11 @@ func start(ctx context.Context, cfg Config, d disk, programs []*os.File) (*Sandb
 // launch starts the helper, which runs the VM until its standard input
 // closes, as when this process ends. The helper reaches the sockets of the
 // sandbox by their names in its working folder, since their paths may be
-// too long for a socket. The programs are the opened helper, kernel, and
-// RAM disk, which it reaches by their inodes.
-func (s *Sandbox) launch(programs []*os.File) error {
-	var paths []string
-	for _, f := range programs {
-		path, err := inodePath(f)
-		if err != nil {
-			return err
-		}
-		paths = append(paths, path)
+// too long for a socket.
+func (s *Sandbox) launch() error {
+	paths, err := s.cfg.Programs.Paths()
+	if err != nil {
+		return err
 	}
 	cmd := exec.Command(paths[0], //nolint:gosec // the helper of this release, verified
 		"--kernel", paths[1],
@@ -445,6 +432,10 @@ func (s *Sandbox) Restored() bool { return s.disk.kept }
 // only once it starts fails the start, and the disk stays for a later one.
 func (s *Sandbox) Discarded() error { return s.disk.discarded }
 
+// Scratch returns 0: the disk of the VM is a file of the folder of the
+// sandbox.
+func (s *Sandbox) Scratch() int64 { return 0 }
+
 // FullDisk returns false: init reports a full disk with the command that
 // filled it.
 func (s *Sandbox) FullDisk(time.Time) (string, bool) { return "", false }
@@ -531,6 +522,22 @@ func (s *Sandbox) Done() <-chan struct{} { return s.done }
 func (s *Sandbox) Err() error {
 	<-s.done
 	return s.err
+}
+
+// Paths returns the paths that name the opened helper, kernel, and RAM
+// disk by their inodes, in that order. Start runs these paths, which reach
+// no file once an upgrade replaced the opened one, so that a VM never runs
+// programs of another release.
+func (o *Opened) Paths() ([]string, error) {
+	paths := make([]string, 0, len(o.files))
+	for _, f := range o.files {
+		path, err := inodePath(f.File)
+		if err != nil {
+			return nil, err
+		}
+		paths = append(paths, path)
+	}
+	return paths, nil
 }
 
 // inodePath returns the path that names the opened file f by its inode,

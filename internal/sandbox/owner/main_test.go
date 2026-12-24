@@ -55,9 +55,13 @@ var (
 // host is the host of every test, which shares its images.
 var host owner.Host
 
+// defaultNamespace is the namespace of the named sandboxes of the tests.
+var defaultNamespace = owner.Namespace{Name: "default"}
+
 func TestMain(m *testing.M) {
 	owner.SetIdleTimeout(testIdle)
 	owner.SetSaveDelay(testSaveDelay)
+	owner.SetDefaultImage(alpine)
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case owner.OwnerCommand:
@@ -88,7 +92,9 @@ func TestMain(m *testing.M) {
 	if dir, err = filepath.EvalSymlinks(dir); err != nil {
 		panic(err)
 	}
-	host = owner.Host{Dir: dir, MaxDisk: 1 << 30}
+	// The saves of these tests stay far below the disk limit, so that Dagu
+	// deletes no sandbox for space while a test still needs it.
+	host = owner.Host{Dir: dir, MaxRunning: 4, MaxMemory: 8 << 30, MaxDisk: 16 << 30, KeepUnused: time.Hour}
 	code := m.Run()
 	// Owners end once their sandboxes are idle.
 	if err := awaitNoOwner(dir, 2*time.Minute); err != nil {
@@ -120,7 +126,7 @@ func requireHost(t *testing.T) {
 // defaults of Spec 117 but a smaller disk.
 func named(name string) owner.Request {
 	return owner.Request{
-		Namespace: "default",
+		Namespace: defaultNamespace,
 		Sandbox:   ir.Sandbox{Name: name, Image: alpine, CPUs: 2, Memory: 1 << 30, Disk: 256 << 20},
 		Log:       io.Discard,
 	}
@@ -140,12 +146,21 @@ func open(t *testing.T, req owner.Request) *owner.Sandbox {
 	return sb
 }
 
+// writable returns the shares of paths that a command can change.
+func writable(paths []string) []owner.Share {
+	shares := make([]owner.Share, len(paths))
+	for i, path := range paths {
+		shares[i] = owner.Share{Path: path}
+	}
+	return shares
+}
+
 // sh runs script with /bin/sh in sb, and returns its output.
 func sh(t *testing.T, sb *owner.Sandbox, script string, shares ...string) (string, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd, err := sb.Command(ctx, shares, "/bin/sh", "-c", script)
+	cmd, err := sb.Command(ctx, writable(shares), "/bin/sh", "-c", script)
 	if err != nil {
 		return "", err
 	}

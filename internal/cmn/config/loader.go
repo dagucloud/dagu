@@ -617,7 +617,6 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 	}
 	cfg.NamespacesEnabled = l.v.GetBool(namespacesSwitchKey)
 	cfg.ConnectionsEnabled = l.v.GetBool(connectionsSwitchKey)
-	cfg.WorkloadIdentityEnabled = l.v.GetBool(workloadIdentitySwitchKey)
 	cfg.SandboxEnabled = l.v.GetBool(sandboxSwitchKey)
 	if err := l.loadSandboxConfig(&cfg); err != nil {
 		return nil, err
@@ -2865,8 +2864,10 @@ func (l *ConfigLoader) setViperDefaultValues(paths Paths) {
 	l.v.SetDefault("browser.sandbox", true)
 
 	// Sandboxed steps
+	l.v.SetDefault("sandbox.max_running", defaultSandboxMaxRunning)
 	l.v.SetDefault("sandbox.max_memory", defaultSandboxMaxMemory)
 	l.v.SetDefault("sandbox.max_disk", defaultSandboxMaxDisk)
+	l.v.SetDefault("sandbox.keep_unused", defaultSandboxKeepUnused)
 
 	// Scheduler
 	l.v.SetDefault("scheduler.lock_stale_threshold", "30s")
@@ -2975,8 +2976,10 @@ var envBindings = []envBinding{
 	{key: "browser.guard_client_certificates", env: "BROWSER_GUARD_CLIENT_CERTIFICATES"},
 	{key: "browser.write_gate", env: "BROWSER_WRITE_GATE"},
 	{key: "browser.write_policy", env: "BROWSER_WRITE_POLICY", isPath: true},
+	{key: "sandbox.max_running", env: "SANDBOX_MAX_RUNNING"},
 	{key: "sandbox.max_memory", env: "SANDBOX_MAX_MEMORY"},
 	{key: "sandbox.max_disk", env: "SANDBOX_MAX_DISK"},
+	{key: "sandbox.keep_unused", env: "SANDBOX_KEEP_UNUSED"},
 	{key: "sandbox.deny_network", env: "SANDBOX_DENY_NETWORK"},
 
 	// Secrets

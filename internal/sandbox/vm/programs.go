@@ -7,6 +7,8 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,17 +57,107 @@ func (p Programs) Kernel() string { return filepath.Join(p.Dir, kernelFile) }
 // Initrd returns the path of the initial RAM disk.
 func (p Programs) Initrd() string { return filepath.Join(p.Dir, initrdFile) }
 
+// Paths returns the paths of the programs that Verify reads, or the error
+// of Verify when this build pins no digests of them.
+func (p Programs) Paths() ([]string, error) {
+	files, err := p.pinned()
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, 0, len(files))
+	for _, f := range files {
+		paths = append(paths, f.path)
+	}
+	return paths, nil
+}
+
 // Verify checks that each program is in the folder and is the one of this
 // release. It reads every program.
 func (p Programs) Verify() error {
-	files, err := p.open()
-	closeFiles(files)
-	return err
+	o, err := p.Open()
+	if err != nil {
+		return err
+	}
+	defer o.Close()
+	return o.Verify()
 }
 
-// open opens the helper, the guest kernel, and the initial RAM disk, in
-// that order, and checks that each is the one of this release.
-func (p Programs) open() ([]*os.File, error) {
+// Open opens the helper, the guest kernel, and the initial RAM disk. It
+// fails when one is missing.
+func (p Programs) Open() (*Opened, error) {
+	files, err := p.pinned()
+	if err != nil {
+		return nil, err
+	}
+	o := &Opened{dir: p.Dir}
+	var errs []error
+	for _, f := range files {
+		file, err := sandbox.OpenProgram(f.path)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		o.files = append(o.files, openedFile{File: file, digest: f.digest})
+	}
+	if len(errs) > 0 {
+		o.Close()
+		return nil, programsError(p.Dir, errs)
+	}
+	return o, nil
+}
+
+// Opened are the helper, the guest kernel, and the initial RAM disk of a
+// folder of programs, open, which Start runs as they were when they were
+// opened.
+type Opened struct {
+	dir string
+	// files are the helper, the kernel, and the RAM disk, in that order.
+	files []openedFile
+}
+
+// openedFile is an opened program, with the digest that this build pins
+// for it.
+type openedFile struct {
+	*os.File
+	digest string
+}
+
+// Verify checks that each opened program is the one of this release. It
+// reads every program.
+func (o *Opened) Verify() error {
+	var errs []error
+	for _, f := range o.files {
+		if err := sandbox.CheckDigest(io.NewSectionReader(f, 0, math.MaxInt64), f.Name(), f.digest); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if len(errs) > 0 {
+		return programsError(o.dir, errs)
+	}
+	return nil
+}
+
+// Close closes the programs.
+func (o *Opened) Close() {
+	for _, f := range o.files {
+		_ = f.Close()
+	}
+}
+
+// programsError is the error of programs in dir that are missing, or of
+// another release.
+func programsError(dir string, errs []error) error {
+	return fmt.Errorf("dagu runs sandboxes only with the programs of its own release, in %s: %s",
+		dir, strings.ReplaceAll(errors.Join(errs...).Error(), "\n", "; "))
+}
+
+// pinnedFile is a program, with the digest that this build pins for it.
+type pinnedFile struct {
+	path, digest string
+}
+
+// pinned returns the programs, with the digests that this build pins.
+func (p Programs) pinned() ([]pinnedFile, error) {
 	if helperSHA256 == "" || initrdSHA256 == "" {
 		return nil, errors.New("this build of dagu does not pin the digests of the helper and the RAM disk of sandbox VMs; build it with make sandbox")
 	}
@@ -73,33 +165,11 @@ func (p Programs) open() ([]*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	var files []*os.File
-	var errs []error
-	for _, f := range []struct{ path, digest string }{
+	return []pinnedFile{
 		{p.Helper(), helperSHA256},
 		{p.Kernel(), kernel},
 		{p.Initrd(), initrdSHA256},
-	} {
-		file, err := sandbox.OpenVerified(f.path, f.digest)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		files = append(files, file)
-	}
-	if len(errs) > 0 {
-		closeFiles(files)
-		return nil, fmt.Errorf("dagu runs sandboxes only with the programs of its own release, in %s: %s. "+
-			"A dagu binary that was installed alone lacks them; make sandbox builds them beside a dagu built from source",
-			p.Dir, strings.ReplaceAll(errors.Join(errs...).Error(), "\n", "; "))
-	}
-	return files, nil
-}
-
-func closeFiles(files []*os.File) {
-	for _, f := range files {
-		_ = f.Close()
-	}
+	}, nil
 }
 
 // kernelDigest returns the digest of the guest kernel in kernelSums.

@@ -29,7 +29,8 @@ func TestCheckRejectedRunsc(t *testing.T) {
 	writeProgram(t, dir, runscFile, "#!/bin/sh\ntouch "+ran+"\n")
 
 	var hostErr *sandbox.HostError
-	require.ErrorAs(t, Check(Programs{Dir: dir}, "/usr/local/bin/dagu"), &hostErr)
+	require.ErrorAs(t, Check(Programs{Dir: dir}, "/usr/local/bin/dagu", "Restart Dagu."), &hostErr)
 	assert.Contains(t, hostErr.Missing[0].What, runscFile+" has the digest")
+	assert.Equal(t, "Restart Dagu.", hostErr.Missing[0].Fix)
 	assert.NoFileExists(t, ran, "Check ran the rejected runsc")
 }

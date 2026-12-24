@@ -177,6 +177,10 @@ func (m *Minter) Mint(ctx context.Context, req MintRequest) (*Token, error) {
 	if err != nil {
 		return nil, err
 	}
+	serverID, err := m.server.validID()
+	if err != nil {
+		return nil, err
+	}
 	keys, err := EnsureKeys(ctx, m.store, time.Now())
 	if err != nil {
 		return nil, err
@@ -202,7 +206,7 @@ func (m *Minter) Mint(ctx context.Context, req MintRequest) (*Token, error) {
 			ID:        id.String(),
 		},
 		Audience:  target.Audience,
-		ServerID:  m.server.ID,
+		ServerID:  serverID,
 		Namespace: cmp.Or(req.Namespace, namespace.DefaultName),
 		DAG:       req.DAG.String(),
 		RunID:     req.RunID,

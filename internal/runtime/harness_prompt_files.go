@@ -5,8 +5,10 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
@@ -14,14 +16,16 @@ import (
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
 
 // maxHarnessPromptBytes bounds the combined raw file contents and separators.
 const maxHarnessPromptBytes int64 = 4 << 20
 
 // loadHarnessPromptFiles reads prompt text before normal command evaluation.
-// No provider sees the paths themselves.
-func loadHarnessPromptFiles(ctx context.Context, paths []string) (string, error) {
+// No provider sees the paths themselves. The files of a sandboxed step, for
+// which folders is set, also follow the rule of folders.
+func loadHarnessPromptFiles(ctx context.Context, paths []string, folders *sandbox.Folders) (string, error) {
 	env := GetEnv(ctx)
 	var root, dir string
 	if isLocalWorkerID(env.WorkerID) {
@@ -66,7 +70,7 @@ func loadHarnessPromptFiles(ctx context.Context, paths []string) (string, error)
 		if err != nil {
 			return "", fmt.Errorf("with.prompt_files %q: %w", raw, err)
 		}
-		text, err := readHarnessPromptFile(root, filepath.Join(dir, filepath.FromSlash(path)), remaining)
+		text, err := readHarnessPromptFile(root, filepath.Join(dir, filepath.FromSlash(path)), remaining, folders)
 		if err != nil {
 			return "", fmt.Errorf("with.prompt_files %q: %w", raw, err)
 		}
@@ -76,7 +80,7 @@ func loadHarnessPromptFiles(ctx context.Context, paths []string) (string, error)
 	return prompt.String(), nil
 }
 
-func readHarnessPromptFile(root, path string, remaining int64) (string, error) {
+func readHarnessPromptFile(root, path string, remaining int64, folders *sandbox.Folders) (string, error) {
 	if remaining <= 0 {
 		return "", fmt.Errorf("combined prompt exceeds %d bytes", maxHarnessPromptBytes)
 	}
@@ -93,6 +97,11 @@ func readHarnessPromptFile(root, path string, remaining int64) (string, error) {
 	}
 	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("not a regular file")
+	}
+	if folders != nil {
+		if err := checkSandboxedPromptFile(info, path, *folders); err != nil {
+			return "", err
+		}
 	}
 	if info.Size() > remaining {
 		return "", fmt.Errorf("combined prompt exceeds %d bytes", maxHarnessPromptBytes)
@@ -112,6 +121,27 @@ func readHarnessPromptFile(root, path string, remaining int64) (string, error) {
 		return "", fmt.Errorf("prompt file is empty")
 	}
 	return string(data), nil
+}
+
+// checkSandboxedPromptFile checks that path, whose file in the folder of the
+// DAG info describes, leads to that file under the rule of folders too
+// (Spec 117, "Files"). A program of a sandbox can put a symbolic link in a
+// folder that Dagu shared with it, such as one to the .env of the project,
+// which the open in the folder of the DAG follows.
+func checkSandboxedPromptFile(info os.FileInfo, path string, folders sandbox.Folders) error {
+	f, err := folders.OpenRegularFile(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	checked, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(info, checked) {
+		return errors.New("the file changed while Dagu opened it")
+	}
+	return nil
 }
 
 // validateHarnessPromptDependencies checks references against the runtime

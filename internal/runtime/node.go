@@ -822,7 +822,7 @@ func (n *Node) readStructuredOutputSource(ctx context.Context, key string, entry
 		}
 		path = filepath.Clean(path)
 
-		data, err := readStructuredOutputFile(path, n.Step().Sandboxed(), maxOutputSize(ctx))
+		data, err := readStructuredOutputFile(ctx, path, n.Step().Sandboxed(), maxOutputSize(ctx))
 		if err != nil {
 			return "", fmt.Errorf("%s: failed to read file %q: %w", key, path, err)
 		}
@@ -878,8 +878,8 @@ func decodeStructuredOutputValue(ctx context.Context, key, raw, selectPath, deco
 	return selected, nil
 }
 
-func readStructuredOutputFile(path string, sandboxed bool, limit int64) (string, error) {
-	file, err := openStepFile(path, sandboxed)
+func readStructuredOutputFile(ctx context.Context, path string, sandboxed bool, limit int64) (string, error) {
+	file, err := openStepFile(ctx, path, sandboxed)
 	if err != nil {
 		return "", err
 	}
@@ -1358,7 +1358,12 @@ func resolveStepCommandArgs(ctx context.Context, step ir.Step) (ir.Step, error) 
 		if step.ExecutorConfig.Type != "harness" || len(step.Commands) > 0 {
 			return ir.Step{}, fmt.Errorf("with.prompt_files requires a harness step without an inline prompt")
 		}
-		prompt, err := loadHarnessPromptFiles(ctx, step.HarnessPromptFiles)
+		var folders *sandbox.Folders
+		if step.Sandboxed() {
+			shared := SandboxFolders(ctx)
+			folders = &shared
+		}
+		prompt, err := loadHarnessPromptFiles(ctx, step.HarnessPromptFiles, folders)
 		if err != nil {
 			return ir.Step{}, err
 		}
@@ -1764,7 +1769,7 @@ func (n *Node) buildChildRunParams(ctx context.Context, subDAG *ir.SubDAG) ([]ex
 
 	// Single sub DAG execution (non-parallel)
 	if parallel == nil {
-		params, err := resolveRuntimeString(ctx, subDAG.Params, cmnvalue.SubDAGParamsField("sub_dag.params"))
+		params, identity, err := resolveSubDAGParams(ctx, GetEnv(ctx).Scope, subDAG.Params, cmnvalue.SubDAGParamsField("sub_dag.params"))
 		if err != nil {
 			return nil, fmt.Errorf("failed to eval sub dag params: %w", err)
 		}
@@ -1781,7 +1786,7 @@ func (n *Node) buildChildRunParams(ctx context.Context, subDAG *ir.SubDAG) ([]ex
 		if err != nil {
 			return nil, err
 		}
-		dagRunID := GenerateSubDAGRunIDForTarget(ctx, dagName, params, repeated)
+		dagRunID := GenerateSubDAGRunIDForTarget(ctx, dagName, identity, repeated)
 		return []executor.RunParams{{
 			RunID:          dagRunID,
 			Params:         params,
@@ -1894,15 +1899,13 @@ func (n *Node) buildChildRunParams(ctx context.Context, subDAG *ir.SubDAG) ([]ex
 		}
 
 		// Merge the item param with the step's params if they exist
-		finalParams := param
+		finalParams, identity := param, param
 		parallelItem := ""
 		if subDAG.Params != "" {
-			params := subDAG.Params
-			evaluatedStepParams, err := resolveWithEnvScope(ctx, env, scope, params, cmnvalue.ParallelSubDAGField("parallel.sub_dag.params"))
+			finalParams, identity, err = resolveSubDAGParams(ctx, scope, subDAG.Params, cmnvalue.ParallelSubDAGField("parallel.sub_dag.params"))
 			if err != nil {
 				return nil, fmt.Errorf("failed to eval step params: %w", err)
 			}
-			finalParams = evaluatedStepParams
 			parallelItem = param
 		}
 
@@ -1914,9 +1917,9 @@ func (n *Node) buildChildRunParams(ctx context.Context, subDAG *ir.SubDAG) ([]ex
 		// Items that resolve to the same child run but carry different item
 		// values are separate runs, so give them separate ids before asking
 		// whether anything actually coalesces.
-		dagRunID := GenerateSubDAGRunIDForTarget(ctx, dagName, finalParams, repeated)
+		dagRunID := GenerateSubDAGRunIDForTarget(ctx, dagName, identity, repeated)
 		if idx, ok := indexByID[dagRunID]; ok && runParams[idx].ParallelItem != parallelItem {
-			dagRunID = GenerateSubDAGRunIDForTarget(ctx, dagName, finalParams+"\x00"+parallelItem, repeated)
+			dagRunID = GenerateSubDAGRunIDForTarget(ctx, dagName, identity+"\x00"+parallelItem, repeated)
 		}
 		if idx, ok := indexByID[dagRunID]; ok &&
 			!maps.Equal(runParams[idx].WorkerSelector, workerSelector) {

@@ -102,7 +102,7 @@ func TestSetupNames(t *testing.T) {
 	assert.True(t, strings.HasSuffix(subjectIn(t, partner.Stdout()), ":namespace:default"), partner.Stdout())
 
 	// The commands follow the CLI context.
-	elsewhere := []string{"DAGU_HOME=" + t.TempDir(), switchOn}
+	elsewhere := []string{"DAGU_HOME=" + t.TempDir()}
 	s.runner.RunWithEnv(elsewhere, "context", "add", "plant", "--server="+s.api, "--api-key=dagu_unused").ExpectExitCode(0)
 	s.runner.RunWithEnv(elsewhere, "identity", "test", "daily", "--identity=inventory", "--context=plant").ExpectExitCode(0)
 
@@ -188,7 +188,4 @@ func TestSetupAPI(t *testing.T) {
 			assert.Contains(t, document, pinned, form)
 		}
 	}
-
-	status, _ = startServer(t).do(t, http.MethodPost, "/identity/setup", `{"identity": "partner"}`)
-	assert.Equal(t, http.StatusNotFound, status, "with the switch off")
 }

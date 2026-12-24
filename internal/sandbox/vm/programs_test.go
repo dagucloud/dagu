@@ -45,6 +45,17 @@ func TestVerifyPrograms(t *testing.T) {
 		pinDigests(t, digests[p.Helper()], digests[p.Kernel()], digests[p.Initrd()])
 		assert.NoError(t, p.Verify())
 	})
+	t.Run("replaced after open", func(t *testing.T) {
+		pinDigests(t, digests[p.Helper()], digests[p.Kernel()], digests[p.Initrd()])
+		o, err := p.Open()
+		require.NoError(t, err)
+		defer o.Close()
+		next := p.Kernel() + ".next"
+		require.NoError(t, os.WriteFile(next, []byte("another kernel"), 0o600))
+		require.NoError(t, os.Rename(next, p.Kernel()))
+		assert.NoError(t, o.Verify(), "the opened programs are checked as they were opened")
+		assert.ErrorContains(t, p.Verify(), p.Kernel()+" has the digest")
+	})
 	t.Run("changed", func(t *testing.T) {
 		pinDigests(t, digests[p.Helper()], digests[p.Kernel()], digests[p.Initrd()])
 		require.NoError(t, os.WriteFile(p.Kernel(), []byte("another kernel"), 0o600))

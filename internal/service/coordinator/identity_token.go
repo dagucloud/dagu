@@ -28,10 +28,7 @@ import (
 
 const identityTokenDenied = "identity token denied"
 
-// errIdentityOff refuses what needs workload identity while the coordinator
-// has it off. The switch of a worker does not count for the coordinator.
-var errIdentityOff = status.Error(codes.PermissionDenied,
-	identityTokenDenied+": workload identity is not enabled on the coordinator; set experimental_workload_identity: true on it to use it")
+var errNoIdentitySigner = status.Error(codes.Unavailable, "identity signer is not configured")
 
 // IdentityTokenClient asks a coordinator for the identity tokens of a run on a
 // worker. Each method sends req to owner, or to any coordinator when owner is
@@ -94,7 +91,7 @@ type identityRun struct {
 }
 
 // identitySigner returns the signer of the identity tokens of the runs that ctx
-// addresses, or nil while workload identity is off.
+// addresses, or nil without one.
 func (h *Handler) identitySigner(ctx context.Context) *identity.Signer {
 	configured := h.stores(ctx).IdentitySigner
 	if configured == nil {
@@ -189,9 +186,6 @@ func identityRPCError(err error) error {
 // that attempt, or the run of a child DAG that the attempt runs in its own
 // process.
 func (h *Handler) identityRun(ctx context.Context, req identityRunRequest) (context.Context, *identityRun, error) {
-	if h.identitySigner(ctx) == nil {
-		return ctx, nil, errIdentityOff
-	}
 	lease, err := h.dispatchLease(ctx, relayIdentity{
 		workerID: req.GetWorkerId(), attemptKey: req.GetAttemptKey(), attemptID: req.GetAttemptId(), claimToken: req.GetClaimToken(),
 	}, identityTokenDenied)
@@ -204,7 +198,7 @@ func (h *Handler) identityRun(ctx context.Context, req identityRunRequest) (cont
 	}
 	signer := h.identitySigner(ctx)
 	if signer == nil {
-		return ctx, nil, errIdentityOff
+		return ctx, nil, errNoIdentitySigner
 	}
 	attempt, err := h.authorizedAttempt(ctx, lease, identityTokenDenied)
 	if err != nil {

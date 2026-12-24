@@ -28,16 +28,9 @@ import (
 
 const sandboxKey = "sandbox"
 
-const (
-	defaultSandboxCPUs         = 2
-	defaultSandboxMemory int64 = 4 << 30
-	defaultSandboxDisk   int64 = 20 << 30
-	// minSandboxMemory is the least memory on which a sandbox starts on
-	// every host. The VM on a Mac needs it for its kernel and init.
-	minSandboxMemory int64 = 64 << 20
-)
-
-var defaultSandboxExclude = []string{"node_modules", ".venv"}
+// minSandboxMemory is the least memory on which a sandbox starts on every
+// host. The VM on a Mac needs it for its kernel and init.
+const minSandboxMemory int64 = 64 << 20
 
 // sandboxFields are the keys that describe a sandbox.
 var sandboxFields = []string{"image", "name", "exclude", "network", "cpus", "memory", "disk"}
@@ -117,12 +110,7 @@ func parseSandbox(value any, forms string) (*ir.Sandbox, string, error) {
 }
 
 func parseSandboxObject(raw map[string]any) (*ir.Sandbox, error) {
-	result := &ir.Sandbox{
-		Exclude: slices.Clone(defaultSandboxExclude),
-		CPUs:    defaultSandboxCPUs,
-		Memory:  defaultSandboxMemory,
-		Disk:    defaultSandboxDisk,
-	}
+	result := new(ir.DefaultSandbox())
 	for _, key := range slices.Sorted(maps.Keys(raw)) {
 		if err := setSandboxField(result, key, raw[key]); err != nil {
 			return nil, ir.NewValidationError(sandboxKey+"."+key, nil, err)
@@ -446,6 +434,12 @@ func (r *sandboxResolver) refusal(step *ir.Step) string {
 		return ""
 	case harnessReachesRemoteAgent(step.ExecutorConfig.Config, dag.Harnesses):
 		return "its provider or a fallback entry is a remote agent, which runs on another host"
+	case harnessRunsACPAgent(step.ExecutorConfig.Config, dag.Harnesses):
+		return "its provider or a fallback entry is an ACP agent, which does not support it yet"
+	case harnessRequiresManagedServer(step.ExecutorConfig.Config, dag.Harnesses):
+		return "managed: true runs OpenCode in the managed server of the host"
+	case hasHarnessSkills(step):
+		return "skills do not support it yet"
 	case step.Chat || step.AskUser || step.Conversation != "":
 		return "chat, ask_user, and conversation do not support it yet"
 	case len(step.HarnessMCPServers) > 0:
@@ -464,6 +458,36 @@ func harnessReachesRemoteAgent(config map[string]any, defs ir.HarnessDefinitions
 		def := defs[harnessProviderName(attempt)]
 		return def != nil && def.IsRemote()
 	})
+}
+
+// harnessRunsACPAgent reports whether a provider attempt of a harness step
+// runs a local ACP agent.
+func harnessRunsACPAgent(config map[string]any, defs ir.HarnessDefinitions) bool {
+	return slices.ContainsFunc(ir.HarnessAttempts(config), func(attempt map[string]any) bool {
+		def := defs[harnessProviderName(attempt)]
+		return def != nil && def.Protocol == ir.HarnessProtocolACP
+	})
+}
+
+// harnessRequiresManagedServer reports whether a provider attempt of a
+// harness step requires the managed server of its built-in CLI, which a
+// definition of the same name in defs replaces.
+func harnessRequiresManagedServer(config map[string]any, defs ir.HarnessDefinitions) bool {
+	return slices.ContainsFunc(ir.HarnessAttempts(config), func(attempt map[string]any) bool {
+		cli := agentcli.Resolve(harnessProviderName(attempt), defs).CLI
+		if cli == nil || cli.Harness.Managed == nil {
+			return false
+		}
+		mode, _ := cli.Harness.Managed(attempt)
+		return mode.Required
+	})
+}
+
+// hasHarnessSkills reports whether a harness step installs skills in its
+// working directory, from GitHub or from the skills directory.
+func hasHarnessSkills(step *ir.Step) bool {
+	_, fromGitHub := step.ExecutorConfig.Config["skills"]
+	return fromGitHub || len(step.HarnessSkills) > 0
 }
 
 // sandboxWarnings reports, once each, the working directories of sandboxed
@@ -539,20 +563,31 @@ func knownPath(ctx buildContext, path string) string {
 }
 
 // broadWorkingDir says what is broad about dir, an absolute and clean path, or
-// returns "".
+// returns "". The sandbox gets the folder that dir leads to through symbolic
+// links, so the folders compare as their links lead.
 func broadWorkingDir(ctx buildContext, dir string) string {
+	dir = realPath(dir)
 	if dir == filepath.Dir(dir) {
 		return "is the root folder"
 	}
-	if home, err := os.UserHomeDir(); err == nil && dir == filepath.Clean(home) {
+	if home, err := os.UserHomeDir(); err == nil && dir == realPath(filepath.Clean(home)) {
 		return "is the home folder"
 	}
 	data := config.GetConfig(ctx.ctx).Paths.DataDir
 	if data == "" {
 		return ""
 	}
-	if rel, err := filepath.Rel(dir, data); err == nil && filepath.IsLocal(rel) {
+	if rel, err := filepath.Rel(dir, realPath(data)); err == nil && filepath.IsLocal(rel) {
 		return "holds the data directory of Dagu"
 	}
 	return ""
+}
+
+// realPath returns path with the symbolic links of its existing part
+// resolved, or path when they cannot be.
+func realPath(path string) string {
+	if real, err := fileutil.ResolveExistingAncestor(path); err == nil {
+		return real
+	}
+	return path
 }

@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"os"
 	"os/exec"
 	"time"
 
@@ -25,7 +26,15 @@ type kind interface {
 	ownerCmd() *exec.Cmd
 	// build returns the identity of the build of this process.
 	build() (string, error)
-	// start starts a sandbox with the files that it kept in its folder.
+	// verify checks that the programs that run sandboxes are those of the
+	// release of this process, and returns their stamp, which changes when
+	// one of them does. It does not read programs that still have the
+	// stamp known, or the one of the last check of this process.
+	verify(known string) (string, error)
+	// start starts a sandbox with the files that it kept in its folder, and
+	// with programs of the release of this process, which it checks first,
+	// since an upgrade can replace those beside dagu while an owner of the
+	// release before runs.
 	start(ctx context.Context, cfg machineConfig) (machine, error)
 }
 
@@ -33,9 +42,6 @@ type kind interface {
 type machineConfig struct {
 	// Dir is the folder that keeps the files of the sandbox.
 	Dir string
-	// Programs is the folder of the copies of the programs that run
-	// sandboxes, for a kind that runs copies.
-	Programs string
 	// RootFS is the EROFS file of its image.
 	RootFS string
 	CPUs   int
@@ -43,6 +49,12 @@ type machineConfig struct {
 	Disk   int64
 	// Log gets what the programs that run the sandbox print.
 	Log io.Writer
+	// Programs is the stamp of the programs as the dagu that asked for the
+	// sandbox verified them.
+	Programs string
+	// Copies is the folder of the copies of the programs, for a kind that
+	// runs a copy.
+	Copies string
 	// OnLimit is called when the sandbox reaches its memory limit, before
 	// Dagu kills a process or the sandbox for it. No call comes once the
 	// sandbox ended.
@@ -66,9 +78,12 @@ type machine interface {
 	// once the sandbox ends. When it cannot give init the stream, the
 	// sandbox ends, and Err tells why.
 	Accept() (net.Conn, error)
-	// Share makes the folder or file of the host at path appear in
-	// wire.ShareRoot until the sandbox stops.
-	Share(path string) (wire.Share, error)
+	// Share makes the folder or file of the host that file holds, opened
+	// at path under the rule of sandbox.Folders, appear in wire.ShareRoot
+	// until release is called or the sandbox stops, for the sandbox to see
+	// at path. A program of the sandbox can change no file of a share that
+	// is read-only. Release is called once.
+	Share(path string, file *os.File, readOnly bool) (share wire.Share, release func(), err error)
 	// Save keeps what the sandbox wrote to its files, and leaves it running.
 	// The sandbox may pause until Save returns.
 	Save(ctx context.Context) error
@@ -89,6 +104,9 @@ type machine interface {
 	// Discarded tells how the kept files were not as they were saved, for
 	// which the sandbox deleted them and started from its image, or is nil.
 	Discarded() error
+	// Scratch returns the bytes that the files of the sandbox take on the
+	// disk of the host beyond those that a walk of its folder finds.
+	Scratch() int64
 	// FullDisk returns what the log of a step says when the sandbox uses
 	// nearly all of its disk, where a write fails as on a full disk, or did
 	// at a measure since since, and whether it does or did.

@@ -18,8 +18,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/opencontainers/go-digest"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
@@ -41,18 +45,61 @@ type Host struct {
 	Dir string
 	// DenyNetwork holds the entries of sandbox.deny_network.
 	DenyNetwork []string
-	// MaxDisk is sandbox.max_disk, in bytes. An image that takes more is
-	// refused.
+	// MaxRunning is sandbox.max_running: the most sandboxes that run at
+	// once on the host.
+	MaxRunning int
+	// MaxMemory is sandbox.max_memory, in bytes. A sandbox with more memory
+	// is refused, for a step and for a shell.
+	MaxMemory int64
+	// MaxDisk is sandbox.max_disk, in bytes: the space of the images,
+	// builds of agent CLIs, and sandboxes of the host together.
 	MaxDisk int64
+	// KeepUnused is sandbox.keep_unused: how long a named sandbox that no
+	// step used, or an image or a build of an agent CLI that no sandbox
+	// used, is kept.
+	KeepUnused time.Duration
+	// Namespaces tells that namespaces are on. A command that an error
+	// names then names the namespace of the sandbox.
+	Namespaces bool
+}
+
+// limits returns the limits of h, which its owners apply.
+func (h Host) limits() limits {
+	return limits{MaxRunning: h.MaxRunning, MaxMemory: h.MaxMemory, MaxDisk: h.MaxDisk, KeepUnused: h.KeepUnused}
+}
+
+// Namespace is the namespace of a sandbox. A named sandbox belongs to the
+// ID of its namespace, so a namespace that is created again under the name
+// of a deleted one has none of the sandboxes of the deleted one.
+type Namespace struct {
+	// ID is the ID of the namespace, or empty for the default namespace,
+	// which has the same sandboxes while namespaces are on and off.
+	ID string `json:"id,omitempty"`
+	// Name is the name of the namespace, which the record of a named
+	// sandbox keeps for people to read.
+	Name string `json:"name"`
+}
+
+// NamespaceOf returns the namespace of the sandboxes of the registered
+// namespace p.
+func NamespaceOf(p namespace.Namespace) Namespace {
+	if p.Name == namespace.DefaultName {
+		return Namespace{Name: p.Name}
+	}
+	return Namespace{ID: p.ID, Name: p.Name}
 }
 
 // Request asks for the sandbox of a step.
 type Request struct {
-	Namespace string
+	Namespace Namespace
 	// Run and Attempt name the DAG run that owns a sandbox without a name.
 	Run     ir.DAGRunRef
 	Attempt string
-	// Sandbox is the sandbox of the step, with its values resolved.
+	// Use is the step, which List shows while it uses the sandbox.
+	Use Use
+	// Sandbox is the sandbox of the step, with its values resolved. Without
+	// Image, the step takes the image of a named sandbox that exists, and a
+	// sandbox that Dagu makes has the default image.
 	Sandbox ir.Sandbox
 	// Login authenticates the pull of the image.
 	Login image.Login
@@ -61,14 +108,26 @@ type Request struct {
 	Log io.Writer
 }
 
-// Sandbox is a sandbox that is in use by a step. It keeps the settings of
-// the step until Close.
+// Use is a step that uses a sandbox.
+type Use struct {
+	// DAG is the name of the DAG of the step.
+	DAG string `json:"dag"`
+	// Run is the root DAG run of the run of the step.
+	Run  ir.DAGRunRef `json:"run"`
+	Step string       `json:"step"`
+}
+
+// Sandbox is a sandbox that is in use by a step or a shell. It keeps its
+// settings until Close.
 type Sandbox struct {
 	dir   string
 	lease net.Conn
 	id    string
 	env   []string
-	log   io.Writer
+	// image and digest name the image that the sandbox was made from.
+	image  string
+	digest digest.Digest
+	log    io.Writer
 	// mu guards ends, which end the commands of the step at Close.
 	mu   sync.Mutex
 	ends []context.CancelCauseFunc
@@ -81,12 +140,26 @@ type Sandbox struct {
 // it. A step of another build of dagu than the owner's waits until the
 // sandbox is idle too, and then for the owner to end.
 func Open(ctx context.Context, host Host, req Request) (*Sandbox, error) {
+	return open(ctx, host, req, false)
+}
+
+// open opens the sandbox of req, for a shell with shell.
+func open(ctx context.Context, host Host, req Request, shell bool) (*Sandbox, error) {
 	k, err := newKind()
 	if err != nil {
 		return nil, err
 	}
 	set, err := settingsOf(req.Sandbox, host)
 	if err != nil {
+		return nil, err
+	}
+	// A host without the programs of this release fails before it makes a
+	// folder or pulls an image, with all that check finds it lacks.
+	programs, err := k.verify("")
+	if err != nil {
+		if check := k.check(); check != nil {
+			return nil, check
+		}
 		return nil, err
 	}
 	dir, cfg, err := boxOf(ctx, host, req)
@@ -98,14 +171,26 @@ func Open(ctx context.Context, host Host, req Request) (*Sandbox, error) {
 		return nil, fmt.Errorf("identify the build of dagu: %w", err)
 	}
 	cfg.Build = build
-	ask := request{Lease: &leaseRequest{Build: build, Settings: set, Login: req.Login, MaxDisk: host.MaxDisk}}
+	cfg.Limits = host.limits()
+	ask := request{Lease: &leaseRequest{
+		Build:      build,
+		Programs:   programs,
+		Settings:   set,
+		Login:      req.Login,
+		Limits:     cfg.Limits,
+		Namespaces: host.Namespaces,
+		Use:        req.Use,
+		Shell:      shell,
+	}}
 	// A wait for an owner of another build is no attempt: that owner ends
 	// once the sandbox is idle.
 	for attempts := 0; attempts < maxAttempts; {
 		conn, err := dial(dir)
 		if err != nil {
 			attempts++
-			if err := spawn(ctx, k, dir, cfg); err != nil {
+			// A person deleted the sandbox meanwhile, and the next attempt
+			// makes it anew.
+			if err := spawn(ctx, k, dir, cfg); err != nil && !errors.Is(err, errFolderGone) {
 				return nil, err
 			}
 			continue
@@ -167,7 +252,7 @@ func askLease(ctx context.Context, conn net.Conn, ask request, log io.Writer) (*
 				_ = conn.Close()
 				return nil, ctx.Err()
 			}
-			return &Sandbox{lease: conn, id: rep.Ready.Lease, env: rep.Ready.Env}, nil
+			return &Sandbox{lease: conn, id: rep.Ready.Lease, env: rep.Ready.Env, image: rep.Ready.Image, digest: rep.Ready.Digest}, nil
 		case rep.Retired:
 			_ = conn.Close()
 			return nil, errRetired
@@ -197,26 +282,55 @@ func (s *Sandbox) Env() []string {
 	return env
 }
 
+// Image returns the reference and the digest of the image that the sandbox
+// was made from.
+func (s *Sandbox) Image() (string, digest.Digest) {
+	return s.image, s.digest
+}
+
+// Share is a folder or a file of the host that a command sees at its
+// absolute path, as it is on the host.
+type Share struct {
+	Path string `json:"path"`
+	// ReadOnly keeps the programs of the sandbox from changing it.
+	ReadOnly bool `json:"readOnly,omitempty"`
+}
+
 // Command returns a command of the sandbox that runs name with arg, and
-// sees the folders and files of the host at shares, absolute paths, as they
-// are on the host. The caller sets the other fields of the command before
-// it starts it.
-func (s *Sandbox) Command(ctx context.Context, shares []string, name string, arg ...string) (*guest.Cmd, error) {
+// sees the folders and files of the host of shares. The caller sets the
+// other fields of the command before it starts it.
+func (s *Sandbox) Command(ctx context.Context, shares []Share, name string, arg ...string) (*guest.Cmd, error) {
+	conn, list, err := s.session(ctx, shares)
+	if err != nil {
+		return nil, err
+	}
+	ctx, end := context.WithCancelCause(ctx)
+	s.mu.Lock()
+	s.ends = append(s.ends, end)
+	s.mu.Unlock()
+	cmd := guest.Command(ctx, conn, name, arg...)
+	cmd.Shares = list
+	return cmd, nil
+}
+
+// session opens a session of the sandbox with shares, and returns its
+// stream and the shares of its command.
+func (s *Sandbox) session(ctx context.Context, shares []Share) (net.Conn, []guest.Share, error) {
 	conn, err := dial(s.dir)
 	if err != nil {
-		return nil, fmt.Errorf("reach the owner of the sandbox: %w", err)
+		return nil, nil, fmt.Errorf("reach the owner of the sandbox: %w", err)
 	}
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	if err := writeFrame(conn, request{Session: &sessionRequest{Lease: s.id, Shares: shares}}); err != nil {
 		_ = conn.Close()
-		return nil, ctxErr(ctx, fmt.Errorf("reach the owner of the sandbox: %w", err))
+		return nil, nil, ctxErr(ctx, fmt.Errorf("reach the owner of the sandbox: %w", err))
 	}
 	for {
 		var rep reply
 		if err := readFrame(conn, &rep); err != nil {
 			_ = conn.Close()
-			return nil, ctxErr(ctx, fmt.Errorf("%w: the owner of the sandbox did not answer: %w", guest.ErrEnded, err))
+			return nil, nil, ctxErr(ctx, fmt.Errorf("%w: the owner of the sandbox did not answer: %w", guest.ErrEnded, err))
 		}
 		switch {
 		case rep.Note != "":
@@ -224,25 +338,20 @@ func (s *Sandbox) Command(ctx context.Context, shares []string, name string, arg
 		case rep.Shares != nil:
 			if !stop() {
 				_ = conn.Close()
-				return nil, ctx.Err()
+				return nil, nil, ctx.Err()
 			}
-			ctx, end := context.WithCancelCause(ctx)
-			s.mu.Lock()
-			s.ends = append(s.ends, end)
-			s.mu.Unlock()
-			cmd := guest.Command(ctx, conn, name, arg...)
-			cmd.Shares = *rep.Shares
-			return cmd, nil
+			return conn, *rep.Shares, nil
 		default:
 			_ = conn.Close()
-			return nil, errors.New(rep.Error)
+			return nil, nil, errors.New(rep.Error)
 		}
 	}
 }
 
 // Close ends the use of the sandbox by the step. The commands of the step
 // that still run are killed, as the processes of a step are when it ends,
-// and their Wait returns an error.
+// and their Wait returns an error. Once it returns, a stop or a deletion
+// no longer finds the sandbox in use by the step.
 func (s *Sandbox) Close() error {
 	// The commands are done before the owner ends their streams, so that
 	// their error tells why.
@@ -252,12 +361,18 @@ func (s *Sandbox) Close() error {
 	}
 	s.ends = nil
 	s.mu.Unlock()
+	// The owner closes the connection once it released the lease, so that
+	// a stop that follows finds the sandbox idle.
+	if half, ok := s.lease.(interface{ CloseWrite() error }); ok && half.CloseWrite() == nil {
+		_ = s.lease.SetReadDeadline(time.Now().Add(requestTimeout))
+		_, _ = io.Copy(io.Discard, s.lease)
+	}
 	return s.lease.Close()
 }
 
 // EndRun deletes the sandboxes of a DAG run, and waits until they are gone.
 // The process that ends the run calls it.
-func EndRun(ctx context.Context, host Host, ns string, run ir.DAGRunRef, attempt string) error {
+func EndRun(ctx context.Context, host Host, ns Namespace, run ir.DAGRunRef, attempt string) error {
 	dir := runPath(host, ns, run, attempt)
 	if err := releaseRun(dir); err != nil {
 		return err
@@ -282,12 +397,10 @@ func Check() error {
 // settingsOf returns the settings of sb, and checks them.
 func settingsOf(sb ir.Sandbox, host Host) (settings, error) {
 	switch {
-	case sb.Image == "":
-		return settings{}, errors.New("the sandbox has no image; name one with sandbox.image")
 	case sb.CPUs < 1 || sb.Memory < 1 || sb.Disk < 1:
 		return settings{}, fmt.Errorf("the sandbox needs CPUs, memory, and disk, got %d, %d, and %d", sb.CPUs, sb.Memory, sb.Disk)
-	case host.Dir == "" || host.MaxDisk < 1:
-		return settings{}, errors.New("the host has no folder or no disk space for sandboxes")
+	case host.Dir == "" || host.MaxRunning < 1 || host.MaxMemory < 1 || host.MaxDisk < 1 || host.KeepUnused <= 0:
+		return settings{}, errors.New("the host has no folder or no limits for sandboxes")
 	}
 	if _, err := networkOf(sb.Network, host.DenyNetwork); err != nil {
 		return settings{}, err
@@ -332,13 +445,10 @@ func networkOf(network, deny []string) (sandbox.Network, error) {
 // boxOf returns the folder of the sandbox of req, and the configuration of
 // its owner. For a sandbox of a run, it holds the lock of the run.
 func boxOf(ctx context.Context, host Host, req Request) (string, ownerConfig, error) {
-	cfg := ownerConfig{
-		Images:   filepath.Join(host.Dir, imagesDir),
-		Programs: filepath.Join(host.Dir, programsDir),
-	}
+	cfg := ownerConfig{Host: host.Dir, Images: filepath.Join(host.Dir, imagesDir), Namespace: req.Namespace}
 	if req.Sandbox.Name != "" {
 		dir, err := namedPath(host, req.Namespace, req.Sandbox.Name)
-		cfg.Dir = dir
+		cfg.Dir, cfg.Name = dir, req.Sandbox.Name
 		return dir, cfg, err
 	}
 	if req.Run.Name == "" || req.Run.ID == "" || req.Attempt == "" {
@@ -354,12 +464,13 @@ func boxOf(ctx context.Context, host Host, req Request) (string, ownerConfig, er
 }
 
 // spawn starts the owner of the sandbox in dir unless another process
-// started one, and returns once it takes connections.
+// started one, and returns once it takes connections. It fails with
+// errFolderGone when a person deleted the sandbox meanwhile.
 func spawn(ctx context.Context, k kind, dir string, cfg ownerConfig) error {
 	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return err
 	}
-	unlock, err := lockWait(ctx, newLock(filepath.Join(dir, startLockFile)))
+	unlock, err := takeStart(ctx, dir)
 	if err != nil {
 		return err
 	}

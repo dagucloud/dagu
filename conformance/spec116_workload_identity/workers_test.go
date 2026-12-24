@@ -94,7 +94,7 @@ func (s *issuerServer) startCertificateWorker(t *testing.T) {
 
 	worker := s.runner.StartWithEnv([]string{
 		"DAGU_HOME=" + t.TempDir(), "DAGU_WORKER_INVITE=" + invite.Invite,
-		"DAGU_EXPERIMENTAL_WORKLOAD_IDENTITY=true", "DAGU_EXPERIMENTAL_NAMESPACES=true",
+		"DAGU_EXPERIMENTAL_NAMESPACES=true",
 	},
 		"worker", "--worker.id=spec116-worker", "--worker.health-port=0", "--worker.labels=test=true", "--worker.coordinators="+address)
 	t.Cleanup(worker.Stop)

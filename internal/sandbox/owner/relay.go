@@ -50,6 +50,8 @@ type session struct {
 	// memory and disk are the limits of the sandbox, which the limits that
 	// init reports name.
 	memory, disk int64
+	// releases end the shares of the command.
+	releases []func()
 }
 
 // startSession shares what the command of req needs, and relays its
@@ -75,26 +77,30 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 		}()
 		return
 	}
-	// The sandbox may have ended since the lease began.
-	if err := o.run(l, func(text string) { _ = writeFrame(conn, reply{Note: text}) }); err != nil {
+	// The sandbox may have ended since the lease began. It keeps its place
+	// while a step uses it.
+	if err := o.run(func(text string) { _ = writeFrame(conn, reply{Note: text}) }); err != nil {
 		fail(err)
 		return
 	}
+	s := &session{lease: l.id, conn: conn, client: wire.NewWriter(conn), memory: o.record.Settings.Memory, disk: o.record.Settings.Disk}
 	shares := make([]wire.Share, 0, len(req.Shares))
-	for _, path := range req.Shares {
-		share, err := o.machine.Share(path)
+	for _, sh := range req.Shares {
+		share, release, err := o.share(sh)
 		if err != nil {
+			s.release()
 			fail(err)
 			return
 		}
 		shares = append(shares, share)
+		s.releases = append(s.releases, release)
 	}
 	if err := writeFrame(conn, reply{Shares: &shares}); err != nil {
+		s.release()
 		_ = conn.Close()
 		return
 	}
 	_ = conn.SetWriteDeadline(time.Time{})
-	s := &session{lease: l.id, conn: conn, client: wire.NewWriter(conn), memory: o.record.Settings.Memory, disk: o.record.Settings.Disk}
 	o.mu.Lock()
 	o.sessions[s] = struct{}{}
 	o.mu.Unlock()
@@ -103,6 +109,23 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 		saving = o.saving.done
 	}
 	go o.relay(s, o.machine, o.streams, saving, o.atLimit)
+}
+
+// share shares the folder or file of s with the sandbox, until the returned
+// release is called. It opens the path under the rule of sandbox.Folders,
+// which the list of the host gets a folder into first, and the sandbox
+// shares what was opened.
+func (o *owner) share(s Share) (wire.Share, func(), error) {
+	// A path that init would refuse lists nothing.
+	if err := wire.CheckSharePath(s.Path); err != nil {
+		return wire.Share{}, nil, fmt.Errorf("share %q: %w", s.Path, err)
+	}
+	file, err := sandbox.NewFolders(o.cfg.Host).Share(s.Path)
+	if err != nil {
+		return wire.Share{}, nil, err
+	}
+	defer func() { _ = file.Close() }()
+	return o.machine.Share(s.Path, file, s.ReadOnly)
 }
 
 // relay carries the session s between the client and an idle session
@@ -146,9 +169,16 @@ func (o *owner) relay(s *session, m machine, streams <-chan net.Conn, saving, at
 	since := time.Now()
 	clientGone := make(chan struct{})
 	go func() {
+		toInit := &initWriter{w: stream}
+		_, _ = io.Copy(toInit, in)
+		// Init closes the stream once the command ended, also while the
+		// client still sends to it. How the command ended is then still to
+		// be read.
+		if toInit.failed {
+			return
+		}
 		// A client that is gone ends the command: init ends it once the
 		// stream closes.
-		_, _ = io.Copy(stream, in)
 		close(clientGone)
 		_ = stream.Close()
 	}()
@@ -187,7 +217,7 @@ func (o *owner) relay(s *session, m machine, streams <-chan net.Conn, saving, at
 			// at once, so the disk is measured as it ends. A command that
 			// freed the space before it ended hears what the watch found.
 			if text, full := m.FullDisk(since); full {
-				_ = s.client.Write(wire.Limit{Text: text})
+				_ = s.client.Write(wire.Limit{Kind: wire.LimitDisk, Text: text})
 			}
 		}
 		if s.client.Write(msg) != nil {
@@ -196,10 +226,23 @@ func (o *owner) relay(s *session, m machine, streams <-chan net.Conn, saving, at
 		switch msg := msg.(type) {
 		case wire.Started:
 			o.started(s, msg.Pid)
-		case wire.StartFailed, wire.Exit:
+		case wire.StartFailed, wire.Exit, wire.Found:
 			return
 		}
 	}
+}
+
+// initWriter writes to a stream of init, and records whether a write
+// failed.
+type initWriter struct {
+	w      io.Writer
+	failed bool
+}
+
+func (w *initWriter) Write(p []byte) (int, error) {
+	n, err := w.w.Write(p)
+	w.failed = err != nil
+	return n, err
 }
 
 // limitOf returns what the client of s hears of a limit that init reports,
@@ -211,10 +254,10 @@ func (s *session) limitOf(msg wire.Message) (wire.Limit, bool) {
 		if msg.Killed > 1 {
 			killed = fmt.Sprintf("%d processes", msg.Killed)
 		}
-		return wire.Limit{Text: fmt.Sprintf("the sandbox ran out of memory at its limit of %s, and its kernel killed %s of the command",
+		return wire.Limit{Kind: wire.LimitMemory, Text: fmt.Sprintf("the sandbox ran out of memory at its limit of %s, and its kernel killed %s of the command",
 			sandbox.FormatSize(s.memory), killed), Killed: true}, true
 	case wire.DiskFull:
-		return wire.Limit{Text: fmt.Sprintf("the sandbox used nearly all of its disk of %s; a write past it fails as on a full disk", sandbox.FormatSize(s.disk))}, true
+		return wire.Limit{Kind: wire.LimitDisk, Text: fmt.Sprintf("the sandbox used nearly all of its disk of %s; a write past it fails as on a full disk", sandbox.FormatSize(s.disk))}, true
 	}
 	return wire.Limit{}, false
 }
@@ -228,18 +271,29 @@ func (o *owner) started(s *session, group int) {
 	s.group = group
 	for _, l := range s.early {
 		if l.Group == group {
-			s.limits = append(s.limits, wire.Limit{Text: l.Text, Killed: true})
+			s.limits = append(s.limits, wire.Limit{Kind: wire.LimitMemory, Text: l.Text, Killed: true})
 		}
 	}
 	s.early = nil
 }
 
-// endSession forgets s, and closes its client.
+// endSession forgets s, ends its shares, and closes its client. Init took
+// the shares of the command from their paths before it told how the
+// command ended; a process that still holds one does not delay its end.
 func (o *owner) endSession(s *session) {
 	o.mu.Lock()
 	delete(o.sessions, s)
 	o.mu.Unlock()
+	s.release()
 	_ = s.conn.Close()
+}
+
+// release ends the shares of the command of s.
+func (s *session) release() {
+	for _, release := range s.releases {
+		release()
+	}
+	s.releases = nil
 }
 
 // flush sends the limits that wait for the client of s.
@@ -266,7 +320,7 @@ func (o *owner) onLimit(l limit) {
 	killed := false
 	for s := range o.sessions {
 		if s.group != 0 && s.group == l.Group {
-			s.limits = append(s.limits, wire.Limit{Text: l.Text, Killed: true})
+			s.limits = append(s.limits, wire.Limit{Kind: wire.LimitMemory, Text: l.Text, Killed: true})
 			killed = true
 		}
 	}
@@ -275,7 +329,7 @@ func (o *owner) onLimit(l limit) {
 		case s.group == 0 && l.Group != 0:
 			s.early = append(s.early, l)
 		case s.group != 0 && !killed:
-			s.limits = append(s.limits, wire.Limit{Text: l.Text, Killed: l.Ended})
+			s.limits = append(s.limits, wire.Limit{Kind: wire.LimitMemory, Text: l.Text, Killed: l.Ended})
 		}
 	}
 }

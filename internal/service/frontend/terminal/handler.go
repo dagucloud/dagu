@@ -5,13 +5,17 @@ package terminal
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 
 	"github.com/coder/websocket"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 	frontendauth "github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 )
@@ -23,18 +27,30 @@ type Handler struct {
 	licenseChecker license.Checker
 	manager        *Manager
 	shell          string
+	sandboxes      *SandboxShells // nil when no session runs in a sandbox
 }
+
+// The query parameters that run the shell of a session in a named sandbox
+// instead of the host: its name, its namespace, and the image to make it
+// from if there is none.
+const (
+	sandboxParam   = "sandbox"
+	namespaceParam = "namespace"
+	imageParam     = "image"
+)
 
 // NewHandler creates a new terminal handler. A connection that acts as the
 // socket user acts as the user that frontendauth.SocketUserMiddleware puts in
-// its context.
-func NewHandler(authSvc *authservice.Service, auditSvc *audit.Service, licenseChecker license.Checker, manager *Manager, shell string) *Handler {
+// its context. With sandboxes, a connection that names a sandbox runs its
+// shell there; without, the handler answers it as a path it does not serve.
+func NewHandler(authSvc *authservice.Service, auditSvc *audit.Service, licenseChecker license.Checker, manager *Manager, shell string, sandboxes *SandboxShells) *Handler {
 	return &Handler{
 		authService:    authSvc,
 		auditService:   auditSvc,
 		licenseChecker: licenseChecker,
 		manager:        manager,
 		shell:          shell,
+		sandboxes:      sandboxes,
 	}
 }
 
@@ -62,6 +78,23 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Check admin role
 	if !user.Role.IsAdmin() {
 		http.Error(w, "Admin access required", http.StatusForbidden)
+		return
+	}
+
+	target, err := h.sandboxTarget(auth.WithUser(ctx, user), r)
+	switch {
+	case errors.Is(err, errNoSandbox):
+		http.NotFound(w, r)
+		return
+	case errors.Is(err, errNoSandboxName):
+		http.Error(w, "Missing sandbox name", http.StatusBadRequest)
+		return
+	case errors.Is(err, namespace.ErrNotFound):
+		http.Error(w, "Namespace not found", http.StatusNotFound)
+		return
+	case err != nil:
+		logger.Error(ctx, "Failed to resolve the namespace of a sandbox terminal", tag.Error(err))
+		http.Error(w, "Failed to resolve the namespace", http.StatusInternalServerError)
 		return
 	}
 
@@ -95,6 +128,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Create and run connection
 	tc := NewConnection(user, h.shell, conn, ipAddress)
+	tc.sandbox = target
 	if lease != nil {
 		if err := lease.Activate(tc); err != nil {
 			_ = conn.Close(websocket.StatusTryAgainLater, "terminal unavailable")
@@ -118,6 +152,41 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		auditSvc = nil
 	}
 	_ = tc.Run(runCtx, auditSvc)
+}
+
+var (
+	// errNoSandbox is the error of a request that names a sandbox of a
+	// handler without sandboxes.
+	errNoSandbox = errors.New("the terminal runs no shell in a sandbox")
+	// errNoSandboxName is the error of a request for a sandbox without a
+	// name, which never gets a shell of the host instead.
+	errNoSandboxName = errors.New("the sandbox has no name")
+)
+
+// sandboxTarget returns the sandbox that the request names, or nil for a
+// shell of the host.
+func (h *Handler) sandboxTarget(ctx context.Context, r *http.Request) (*sandboxTarget, error) {
+	query := r.URL.Query()
+	if !query.Has(sandboxParam) {
+		return nil, nil
+	}
+	if h.sandboxes == nil {
+		return nil, errNoSandbox
+	}
+	name := query.Get(sandboxParam)
+	if name == "" {
+		return nil, errNoSandboxName
+	}
+	ns, err := h.sandboxes.Namespace(ctx, query.Get(namespaceParam))
+	if err != nil {
+		return nil, err
+	}
+	return &sandboxTarget{
+		sandboxes: h.sandboxes.Sandboxes,
+		namespace: ns,
+		name:      name,
+		image:     query.Get(imageParam),
+	}, nil
 }
 
 func mergeSessionContext(requestCtx, managerCtx context.Context) (context.Context, context.CancelFunc) {

@@ -1,0 +1,20 @@
+type: graph
+sandbox: { image: mirror.gcr.io/library/node:26 }
+steps:
+  - id: claude
+    action: harness.run
+    with: { provider: claude, prompt: unused, args: [--version] }
+  - id: claude_again
+    depends: [claude]
+    action: harness.run
+    with: { provider: claude, prompt: unused, args: [--version] }
+  - id: codex
+    action: harness.run
+    with: { provider: codex, prompt: unused, args: [--version] }
+  - id: goose
+    action: harness.run
+    with: { provider: goose, prompt: unused, args: [--help] }
+  - id: claude_musl
+    sandbox: { image: mirror.gcr.io/library/alpine:3.22 }
+    action: harness.run
+    with: { provider: claude, prompt: unused, args: [--version] }

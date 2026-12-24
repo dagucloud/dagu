@@ -19,7 +19,6 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cloudconn"
 	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/identitytest"
@@ -54,7 +53,7 @@ func newSigner(t *testing.T) *signerFixture {
 	f.Signer = identity.Signer{
 		DAGsDir:    filepath.Join(root, "dags"),
 		LibraryDir: filepath.Join(root, "library"),
-		Minter:     func() (*identity.Minter, error) { return identity.NewMinter(f.store, connectedServer()), nil },
+		Minter:     func() *identity.Minter { return identity.NewMinter(f.store, connectedServer()) },
 		Connection: func(_ context.Context, key connection.Key) (*connection.Connection, error) {
 			if target, ok := f.connections[key]; ok {
 				return &connection.Connection{Workspace: key.Workspace, Name: key.Name, Identity: &target}, nil
@@ -94,13 +93,12 @@ func (f *signerFixture) admit(t *testing.T, dag *ir.DAG) error {
 // load loads a DAG that was written at path, or an inline spec without one.
 func load(t *testing.T, path, yaml string, opts ...spec.LoadOption) *ir.DAG {
 	t.Helper()
-	ctx := config.WithConfig(t.Context(), &config.Config{WorkloadIdentityEnabled: true})
 	if path == "" {
-		dag, err := spec.LoadYAML(ctx, []byte(yaml), opts...)
+		dag, err := spec.LoadYAML(t.Context(), []byte(yaml), opts...)
 		require.NoError(t, err)
 		return dag
 	}
-	dag, err := spec.LoadYAMLAt(ctx, []byte(yaml), path, opts...)
+	dag, err := spec.LoadYAMLAt(t.Context(), []byte(yaml), path, opts...)
 	require.NoError(t, err)
 	return dag
 }
@@ -415,8 +413,8 @@ func TestSignerNotConnected(t *testing.T) {
 	t.Parallel()
 
 	f := newSigner(t)
-	f.Minter = func() (*identity.Minter, error) {
-		return identity.NewMinter(f.store, identity.Server{ID: serverID, Licensed: licensed(false)}), nil
+	f.Minter = func() *identity.Minter {
+		return identity.NewMinter(f.store, identity.Server{ID: identitytest.ServerID(serverID), Licensed: licensed(false)})
 	}
 	path := filepath.Join(f.DAGsDir, "daily.yaml")
 	require.ErrorIs(t, f.admit(t, load(t, path, oidcStep)), identity.ErrNotConnected)
@@ -437,8 +435,8 @@ func TestSignerKeys(t *testing.T) {
 	t.Parallel()
 
 	f := newSigner(t)
-	f.Minter = func() (*identity.Minter, error) {
-		return identity.NewMinter(lostKeys{f.store}, connectedServer()), nil
+	f.Minter = func() *identity.Minter {
+		return identity.NewMinter(lostKeys{f.store}, connectedServer())
 	}
 	dag := load(t, filepath.Join(f.DAGsDir, "daily.yaml"), oidcStep)
 	require.ErrorContains(t, f.admit(t, dag), "cannot decrypt the key set")
