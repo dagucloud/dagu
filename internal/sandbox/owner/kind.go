@@ -14,8 +14,8 @@ import (
 )
 
 // kind is what differs between the kinds of sandboxes: gVisor on Linux,
-// and later a virtual machine on macOS. Everything else of an owner is the
-// same for each kind.
+// and a virtual machine on macOS. Everything else of an owner is the same
+// for each kind.
 type kind interface {
 	// check returns what this host lacks to start a sandbox, and how to add
 	// it, or nil.
