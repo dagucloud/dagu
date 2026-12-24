@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/opencontainers/go-digest"
+
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 )
 
 // State tells whether a sandbox runs.
@@ -52,9 +54,10 @@ type Info struct {
 }
 
 // List returns the named sandboxes of every namespace on the host, by the
-// folder of their namespace and by name, each with the name of its
-// namespace as the sandbox keeps it. It reads the folders of the named
-// sandboxes alone, and asks no owner.
+// folder of their namespace and by name. Each has the name of its
+// namespace: default for the default namespace, and for another the name
+// that the sandbox keeps. It reads the folders of the named sandboxes
+// alone, and asks no owner.
 func List(ctx context.Context, host Host) ([]Info, error) {
 	root := filepath.Join(host.Dir, namedDir)
 	folders, err := readDirs(root)
@@ -84,6 +87,9 @@ func List(ctx context.Context, host Host) ([]Info, error) {
 				return nil, fmt.Errorf("read the sandbox %s in %s: %w", name, filepath.Join(namedDir, folder), err)
 			}
 			info.Namespace.ID, info.Name = id, name
+			if id == "" {
+				info.Namespace.Name = namespace.DefaultName
+			}
 			infos = append(infos, info)
 		}
 	}
