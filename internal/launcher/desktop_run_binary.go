@@ -10,12 +10,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync/atomic"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
 
 const (
@@ -48,7 +50,8 @@ var (
 
 // UseRunBinary readies this process, in desktop mode, to launch runs from a
 // copy of executable in dir, the run-binaries folder of the Desktop folder,
-// and returns the copy. The copy is made once for each build. This process
+// and returns the copy. The copy is made once for each build, with the
+// sandbox programs beside executable. This process
 // holds a lease on it while it runs and passes the lease to each command it
 // launches. It removes the copies of other builds that no lease holds.
 func UseRunBinary(executable, dir string) (string, error) {
@@ -74,6 +77,9 @@ func UseRunBinary(executable, dir string) (string, error) {
 	folder := filepath.Join(dir, sum)
 	binary := filepath.Join(folder, runBinaryName)
 	if err := makeRunBinaryCopy(source, folder, binary); err != nil {
+		return "", err
+	}
+	if err := copyRunPrograms(filepath.Dir(executable), folder); err != nil {
 		return "", err
 	}
 	lease, err := leaseRunBinary(binary)
@@ -137,6 +143,33 @@ func makeRunBinaryCopy(source *os.File, folder, binary string) error {
 		return err
 	}
 	return writeFileAtomic(source, binary, 0o700)
+}
+
+// copyRunPrograms copies the sandbox programs in the folder from, if any,
+// to the copy in folder, unless it has them. A copy that a process without
+// them made gets them from the first process that has them. They appear
+// whole or not at all.
+func copyRunPrograms(from, folder string) error {
+	programs := filepath.Join(from, sandbox.ProgramsDir)
+	target := filepath.Join(folder, sandbox.ProgramsDir)
+	if _, err := os.Stat(programs); errors.Is(err, fs.ErrNotExist) || fileutil.FileExists(target) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	temp, err := os.MkdirTemp(folder, sandbox.ProgramsDir+".*.tmp")
+	if err != nil {
+		return err
+	}
+	err = os.CopyFS(temp, os.DirFS(programs))
+	if err == nil {
+		err = fileutil.Rename(temp, target)
+	}
+	if err != nil {
+		_ = os.RemoveAll(temp)
+		return fmt.Errorf("copy %s to %s: %w", programs, target, err)
+	}
+	return nil
 }
 
 // removeUnleasedRunBinaries removes the copy of each build in dir other
