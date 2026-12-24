@@ -1,0 +1,254 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//go:build linux
+
+package gvisor
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+const (
+	// watchInterval is how often the owner measures a running sandbox. A
+	// measure is a stat of two files.
+	watchInterval = 100 * time.Millisecond
+	// killGrace is how long memory has to come free after a kill, before
+	// another process is killed for the same excess.
+	killGrace = time.Second
+	// maxKills is how many processes are killed for one excess before the
+	// sandbox ends.
+	maxKills = 3
+	// readers is how many processes are measured at once.
+	readers = 8
+	// memoryFile and filestorePrefix name the files in which the sandbox
+	// keeps its memory, and what it writes to its files.
+	memoryFile      = "/memfd:runsc-memory (deleted)"
+	filestorePrefix = "runsc-filestore"
+)
+
+// watch measures the memory and the disk of the sandbox until it ends.
+// gVisor gives the memory limit to the programs as the total memory, and
+// does not enforce it: above the limit, watch kills the process that uses
+// the most memory, and ends the sandbox if that does not help, or at twice
+// the limit, which only many processes that grow at once reach before a
+// kill. It reports a disk that is nearly full, where gVisor
+// fails writes.
+func (s *Sandbox) watch(ctx context.Context) error {
+	pid, err := s.pid(ctx)
+	if err != nil {
+		return err
+	}
+	memory, disk, err := openUsage(pid, s.paths.overlay)
+	if err != nil {
+		return err
+	}
+	go s.watchUsage(memory, disk)
+	return nil
+}
+
+// openUsage opens the files of the sandbox process pid whose allocated
+// blocks are its memory and what it wrote to its files.
+func openUsage(pid int, overlay string) (memory, disk *os.File, err error) {
+	fds := filepath.Join("/proc", strconv.Itoa(pid), "fd")
+	entries, err := os.ReadDir(fds)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, e := range entries {
+		target, err := os.Readlink(filepath.Join(fds, e.Name()))
+		if err != nil {
+			continue
+		}
+		switch {
+		case memory == nil && target == memoryFile:
+			memory, err = os.Open(filepath.Join(fds, e.Name())) //nolint:gosec // a file of the sandbox
+		case disk == nil && strings.HasPrefix(target, filepath.Join(overlay, filestorePrefix)):
+			disk, err = os.Open(filepath.Join(fds, e.Name())) //nolint:gosec // a file of the sandbox
+		}
+		if err != nil {
+			return nil, nil, errors.Join(err, closeAll(memory, disk))
+		}
+	}
+	if memory == nil || disk == nil {
+		return nil, nil, errors.Join(fmt.Errorf("the sandbox process %d lacks the file of its memory or of its disk", pid), closeAll(memory, disk))
+	}
+	return memory, disk, nil
+}
+
+func closeAll(files ...*os.File) error {
+	var errs []error
+	for _, f := range files {
+		if f != nil {
+			errs = append(errs, f.Close())
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// allocated returns the bytes that f takes.
+func allocated(f *os.File) int64 {
+	var st unix.Stat_t
+	if unix.Fstat(int(f.Fd()), &st) != nil {
+		return 0
+	}
+	return st.Blocks * 512
+}
+
+func (s *Sandbox) watchUsage(memory, disk *os.File) {
+	defer func() { _ = closeAll(memory, disk) }()
+	ticker := time.NewTicker(watchInterval)
+	defer ticker.Stop()
+	hard := 2 * s.cfg.Memory
+	var kills int
+	var lastKill time.Time
+	var full bool
+	for {
+		select {
+		case <-s.done:
+			return
+		case <-ticker.C:
+		}
+		switch used := allocated(memory); {
+		case used <= s.cfg.Memory:
+			kills = 0
+		case used > hard:
+			s.endAtLimit(used)
+			return
+		case time.Since(lastKill) < killGrace:
+		case kills == maxKills:
+			s.endAtLimit(used)
+			return
+		default:
+			kills++
+			lastKill = time.Now()
+			if !s.killLargest(used) {
+				s.endAtLimit(used)
+				return
+			}
+		}
+		switch used := allocated(disk); {
+		case !full && used >= s.cfg.Disk/100*95:
+			full = true
+			s.limit(Limit{Text: fmt.Sprintf("the sandbox has used %s of its disk of %s; a write past it fails as on a full disk",
+				formatSize(used), formatSize(s.cfg.Disk))})
+		case full && used < s.cfg.Disk/100*90:
+			full = false
+		}
+	}
+}
+
+func (s *Sandbox) limit(l Limit) {
+	if s.cfg.OnLimit != nil {
+		s.cfg.OnLimit(l)
+	}
+}
+
+// endAtLimit ends the sandbox, which uses used bytes of memory.
+func (s *Sandbox) endAtLimit(used int64) {
+	s.limit(Limit{Ended: true, Text: fmt.Sprintf("the sandbox used %s of memory, over its limit of %s, and Dagu ended it",
+		formatSize(used), formatSize(s.cfg.Memory))})
+	_ = s.runsc.Process.Kill()
+}
+
+// guestProcess is a process in the sandbox, as runsc lists it.
+type guestProcess struct {
+	PID  int    `json:"pid"`
+	PGID int    `json:"pgid"`
+	Cmd  string `json:"cmd"`
+	// rss is the memory of the process in bytes.
+	rss int64
+}
+
+// killLargest kills the process in the sandbox, other than init, that uses
+// the most memory. It returns false when there is none.
+func (s *Sandbox) killLargest(used int64) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), killGrace*5)
+	defer cancel()
+	procs, err := s.processes(ctx)
+	if err != nil {
+		_, _ = fmt.Fprintf(s.cfg.Log, "list the processes of the sandbox: %v\n", err)
+		return false
+	}
+	var largest *guestProcess
+	for i := range procs {
+		if p := &procs[i]; p.PID != 1 && (largest == nil || p.rss > largest.rss) {
+			largest = p
+		}
+	}
+	if largest == nil {
+		return false
+	}
+	// The limit goes out first, so that it reaches the step before the end
+	// of the process does.
+	s.limit(Limit{Group: largest.PGID, Text: fmt.Sprintf(
+		"the sandbox used %s of memory, over its limit of %s, and Dagu killed its largest process, %s (%d), which used %s",
+		formatSize(used), formatSize(s.cfg.Memory), largest.Cmd, largest.PID, formatSize(largest.rss))})
+	if _, err := s.run(ctx, "kill", "--pid", strconv.Itoa(largest.PID), containerID, "KILL"); err != nil {
+		_, _ = fmt.Fprintf(s.cfg.Log, "kill process %d of the sandbox: %v\n", largest.PID, err)
+		return false
+	}
+	return true
+}
+
+// processes lists the processes of the sandbox with the memory of each.
+// A process that ended since the list was taken has none.
+func (s *Sandbox) processes(ctx context.Context) ([]guestProcess, error) {
+	out, err := s.run(ctx, "debug", "--ps", "--format", "json", containerID)
+	if err != nil {
+		return nil, err
+	}
+	var procs []guestProcess
+	if err := json.Unmarshal(out, &procs); err != nil {
+		return nil, fmt.Errorf("read the processes of the sandbox: %w", err)
+	}
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, readers)
+	for i := range procs {
+		p := &procs[i]
+		if p.PID == 1 {
+			continue
+		}
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			// The second field of statm is the resident memory in pages.
+			statm, err := s.run(ctx, "read", containerID, "/proc/"+strconv.Itoa(p.PID)+"/statm")
+			if err != nil {
+				return
+			}
+			if fields := strings.Fields(string(statm)); len(fields) > 1 {
+				pages, _ := strconv.ParseInt(fields[1], 10, 64)
+				p.rss = pages * int64(os.Getpagesize())
+			}
+		})
+	}
+	wg.Wait()
+	return procs, nil
+}
+
+// formatSize writes n bytes as the field sandbox does, in MiB or GiB.
+func formatSize(n int64) string {
+	const mib, gib = 1 << 20, 1 << 30
+	switch {
+	case n%gib == 0:
+		return strconv.FormatInt(n/gib, 10) + "GiB"
+	case n >= gib:
+		return strconv.FormatFloat(float64(n)/gib, 'f', 1, 64) + "GiB"
+	case n%mib == 0:
+		return strconv.FormatInt(n/mib, 10) + "MiB"
+	default:
+		return strconv.FormatFloat(float64(n)/mib, 'f', 1, 64) + "MiB"
+	}
+}
