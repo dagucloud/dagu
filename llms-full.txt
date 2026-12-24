@@ -3500,6 +3500,7 @@ dagu identity test etl               # sends the token that a run gets
 ```
 
 - Give the role the permissions that the DAG needs. The script grants none.
+- The script is for a Unix shell. On Windows, that is WSL. It needs `jq` to edit what exists: a role in AWS, and an auth mount or a role in Vault. `--format keys` always needs it for Vault.
 - `--format terraform` prints a Terraform configuration instead. `references/cli.md` lists the flags and the roles that the commands need.
 - After `dagu identity rotate add`, send the new key to Google Cloud and Vault with `dagu identity setup etl --format keys | sh`, and only then run `dagu identity rotate activate`. The other providers fetch the keys from Dagu Cloud.
 - Do not run a setup script or a rotation for the user without being asked: the script changes their cloud account.
