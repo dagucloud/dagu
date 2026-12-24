@@ -419,6 +419,11 @@ type DAGRunStatus struct {
 	// for a run that is not narrowed, and for a child run.
 	NodeList *NodeListRecord `json:"nodeList,omitempty"`
 
+	// Desired is what the last command that set it wants the run to be.
+	Desired DesiredState `json:"desired,omitempty"`
+	// Answers holds the answers to the latest commands sent to the run.
+	Answers []CommandAnswer `json:"answers,omitempty"`
+
 	// Ephemeral marks a run that leaves no trace: it is stored apart from the
 	// history, is not listed, emits no events, and is removed after it ends.
 	Ephemeral bool `json:"ephemeral,omitempty"`
@@ -431,6 +436,30 @@ type DAGRunStatus struct {
 	// ReusedInputs records, for each skipped step of a selected-steps run,
 	// where its carried outputs come from. The order is the DAG step order.
 	ReusedInputs []ReusedInput `json:"reusedInputs,omitempty"`
+}
+
+// DesiredState is what a command wants a DAG-run to be.
+type DesiredState string
+
+// DesiredStop wants the run to stop, and not to start again on its own.
+const DesiredStop DesiredState = "stop"
+
+// CommandVerdict is what became of a command sent to a DAG-run.
+type CommandVerdict string
+
+const (
+	// CommandApplied marks a command whose effect the same status holds.
+	CommandApplied CommandVerdict = "applied"
+	// CommandRefused marks a command that changed nothing.
+	CommandRefused CommandVerdict = "refused"
+)
+
+// CommandAnswer is the answer to one command sent to a DAG-run.
+type CommandAnswer struct {
+	ID      string         `json:"id"`
+	Verdict CommandVerdict `json:"verdict"`
+	// Reason tells why the command was refused.
+	Reason string `json:"reason,omitempty"`
 }
 
 // NodeListRecord is what the steps with nodes of a narrowed run did with its
