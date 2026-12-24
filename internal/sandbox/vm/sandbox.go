@@ -313,8 +313,8 @@ func (s *Sandbox) acceptWithin(ctx context.Context, l *net.UnixListener) (net.Co
 // read once the stream ended: the answers to Sync, that files in memory hold
 // the memory, for which the sandbox stops, and that init stopped the VM.
 // After Stopped, it closes the stream, which tells init that the host read
-// it, so that init powers the VM off. Init ends the stream only as the VM
-// ends, and a stream that breaks the protocol ends the VM.
+// it, so that init powers the VM off. A stream that ends before Stopped, or
+// breaks the protocol, ends the VM.
 func (s *Sandbox) readControl(conn net.Conn, read chan<- struct{}) {
 	defer close(read)
 	defer func() { _ = conn.Close() }()
@@ -322,13 +322,12 @@ func (s *Sandbox) readControl(conn net.Conn, read chan<- struct{}) {
 	held := false
 	for {
 		m, err := r.Read()
-		if errors.Is(err, io.EOF) {
-			return
-		}
 		if err != nil {
-			// The host would not learn of saves and of the stop, so the
-			// sandbox ends.
-			_, _ = fmt.Fprintf(s.cfg.Log, "the control stream of init: %v\n", err)
+			// Without the stream the host learns of no save and of no stop,
+			// so the VM ends, as it does anyway when init ends the stream.
+			if !errors.Is(err, io.EOF) {
+				_, _ = fmt.Fprintf(s.cfg.Log, "the control stream of init: %v\n", err)
+			}
 			_ = s.helper.Process.Kill()
 			return
 		}

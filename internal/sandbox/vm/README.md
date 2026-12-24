@@ -155,9 +155,10 @@ disk counts as full, and the host names the limit in the log of the step.
 | Closes standard input, or goes away, even by `kill -9` | Ends at once, and the helper exits with 0 or is gone |
 
 The owner takes the files of a VM as saved only after `Stopped` without an
-error. A VM that ended at once has its disk as after a power loss. ext4
-recovers at the next start, and what was not written to the disk yet is
-lost.
+error. A control stream that ends before `Stopped`, or breaks the protocol,
+ends the VM at once, since the owner would hear of no save and no stop. A VM
+that ended at once has its disk as after a power loss. ext4 recovers at the
+next start, and what was not written to the disk yet is lost.
 
 The helper exits with 1 and a message on standard error when it cannot start
 the VM, when the VM fails, when the guest restarted, or when the guest did
