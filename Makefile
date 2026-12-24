@@ -362,6 +362,31 @@ sandbox-init:
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -o ${BIN_DIR}/dagu-sandbox-init-linux-$$arch ./internal/sandbox/init || exit 1; \
 	done
 
+# sandbox-vm builds what the VM of a sandbox on a Mac needs: the helper that
+# starts it, the guest kernel, and the initial RAM disk with init and mke2fs.
+# internal/sandbox/vm/README.md describes them.
+SANDBOX_VM_DIR=${LOCAL_DIR}/sandbox-vm
+.PHONY: sandbox-vm
+sandbox-vm: sandbox-vm-helper sandbox-init
+	@printf '%b\n' "${COLOR_GREEN}Building the VM of sandboxes...${COLOR_RESET}"
+	@internal/sandbox/vm/kernel/fetch.sh ${SANDBOX_VM_DIR}
+	@cp ${SANDBOX_VM_DIR}/kernel ${BIN_DIR}/dagu-sandbox-vm-kernel
+	@go run ./internal/sandbox/vm/initrd -init ${BIN_DIR}/dagu-sandbox-init-linux-arm64 \
+		-mke2fs ${SANDBOX_VM_DIR}/mke2fs -o ${BIN_DIR}/dagu-sandbox-vm-initrd
+
+# sandbox-vm-helper builds the helper that starts the VM of a sandbox, signed
+# ad hoc with the entitlement that the Virtualization framework requires.
+SANDBOX_VM_HELPER_BUILD=swift build -c release --package-path internal/sandbox/vm/helper \
+	--scratch-path ${LOCAL_DIR}/sandbox-vm-helper
+.PHONY: sandbox-vm-helper
+sandbox-vm-helper:
+	@printf '%b\n' "${COLOR_GREEN}Building the helper of sandbox VMs...${COLOR_RESET}"
+	@mkdir -p ${BIN_DIR}
+	@${SANDBOX_VM_HELPER_BUILD}
+	@cp "$$(${SANDBOX_VM_HELPER_BUILD} --show-bin-path)/dagu-sandbox-vm" ${BIN_DIR}/dagu-sandbox-vm
+	@codesign --force --sign - --options runtime \
+		--entitlements internal/sandbox/vm/helper/entitlements.plist ${BIN_DIR}/dagu-sandbox-vm
+
 # bin-e2e builds the go application for browser E2E tests.
 .PHONY: bin-e2e
 bin-e2e:

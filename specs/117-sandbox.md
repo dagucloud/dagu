@@ -186,8 +186,8 @@ A stop keeps the files. The next step finds what earlier steps installed, with t
 same owners and modes, and does not find what they deleted.
 
 If a sandbox ends without a stop, because Dagu was killed or the host lost power,
-it can come back with its files as they were at an earlier stop. Files of the
-working directory are not affected.
+it can come back without some or all of the changes that steps made to its files
+since it last stopped. Files of the working directory are not affected.
 
 When a step ends, Dagu ends the processes that it started, as on the host. If the
 process of a run ends without ending its steps, the commands of those steps end
