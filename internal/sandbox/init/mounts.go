@@ -10,6 +10,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
+	"maps"
 	"os"
 	"path"
 	"runtime"
@@ -26,40 +28,264 @@ import (
 // excludeRoot keeps the excluded folders of each working directory.
 const excludeRoot = "/.dagu/exclude"
 
-// shares mounts the folders and files that the host shares, each at its
-// path. A mount stays until the sandbox stops, so that no step loses the
-// open files of another. A mount that shows a folder or file that was
-// removed is detached once a later share at or below its path fails on it,
-// so that the path shows what is below the mount. Open files of a detached
-// mount stay usable. A share that shows a folder or file that the kernel
-// knows was removed fails, and leaves the mounts as they are.
+// shares mounts the folders and files that the host shares with a command,
+// each at its path, in the view of the command: a mount namespace of its
+// own, in which it sees the shares of its session and no other. Once the
+// command ended, init unmounts them, and removes the folders and files that
+// it made as their mount points once no other view needs them. Open files
+// of a share stay usable.
+//
+// Only init reaches the folder in which the host shares each under its
+// name. In the mount namespace of init, where a command without shares and
+// excluded folders runs, an empty folder covers it, and a view unmounts it.
+// No command undoes either, since none has CAP_SYS_ADMIN.
 type shares struct {
 	// root is the folder in which the host shares each under its name.
 	root string
-	mu   sync.Mutex
+	// fd is root, which hide opened before it covered it.
+	fd int
+	// mu guards made.
+	mu sync.Mutex
+	// made holds the folders and files that init made, in its mount
+	// namespace, for the views that use them: as the mount point of a share,
+	// or on the way to one.
+	made map[string]*madePath
 }
 
-// mount mounts each share at its path, unless the path shows it already,
-// through a share made before at that path or above it. A path that shows
-// another file, such as a folder that the host deleted and made again, gets
-// the share mounted over it.
-func (s *shares) mount(list []wire.Share) error {
+// madePath is a folder or a file that init made for shares.
+type madePath struct {
+	// views counts the views that use it.
+	views  int
+	folder bool
+}
+
+// view is the mount namespace of a command with shares or excluded folders.
+// A thread of init stays in it until leave.
+type view struct {
+	end, done chan struct{}
+	// held are the paths of shares.made that the view uses.
+	held map[string]bool
+}
+
+func newShares(root string) *shares {
+	return &shares{root: root, fd: -1, made: map[string]*madePath{}}
+}
+
+// hide covers the folder of shares, in the mount namespace of init, with an
+// empty folder that no program can write to.
+func (s *shares) hide() error {
+	fd, err := openDir(s.root, false)
+	if err != nil {
+		return err
+	}
+	if err := unix.Mount("tmpfs", fdPath(fd), "tmpfs", unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "mode=0555"); err != nil {
+		closeFD(fd)
+		return fmt.Errorf("cover %s: %w", s.root, err)
+	}
+	s.fd = fd
+	return nil
+}
+
+// enter calls run in a new view, where it sees each share of list at its
+// path, and at each excluded path of dir the folder that the sandbox keeps
+// for it there. A process that run starts stays in the view. A share at the
+// path of a share above it that shows the same folder already gets no mount
+// of its own. The view lasts until leave, unless enter fails.
+func (s *shares) enter(list []wire.Share, dir string, exclude []string, run func() error) (*view, error) {
 	for _, share := range list {
 		if err := checkShare(share); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	// A share above another one comes first, so that the other is found
 	// through it.
 	list = slices.SortedFunc(slices.Values(list), func(a, b wire.Share) int { return strings.Compare(a.Path, b.Path) })
+	v := &view{end: make(chan struct{}), done: make(chan struct{}), held: map[string]bool{}}
+	if err := s.prepare(v, list); err != nil {
+		s.release(v)
+		return nil, err
+	}
+	started := make(chan error, 1)
+	go func() {
+		// The thread stays locked, which ends it when the goroutine returns,
+		// so that no other goroutine runs in the view. The view ends with
+		// the thread unless a process is in it.
+		runtime.LockOSThread()
+		defer close(v.done)
+		mounts, err := s.open(list, dir, exclude, run)
+		started <- err
+		if err != nil {
+			return
+		}
+		<-v.end
+		// A process that the command detached stays in the view: it keeps
+		// what it holds open of a share, and no longer finds the share.
+		for _, fd := range slices.Backward(mounts) {
+			if err := unix.Unmount(fdPath(fd), unix.MNT_DETACH); err != nil {
+				log.Printf("unmount a share: %v", err)
+			}
+			closeFD(fd)
+		}
+	}()
+	if err := <-started; err != nil {
+		<-v.done
+		s.release(v)
+		return nil, err
+	}
+	return v, nil
+}
+
+// leave unmounts the shares of v, and removes each folder and file that
+// init made for v and no other view uses now.
+func (s *shares) leave(v *view) {
+	close(v.end)
+	<-v.done
+	s.release(v)
+}
+
+// prepare makes, in the mount namespace of init, the mount point of each
+// share of list that no share above it holds, and the folders on the way
+// to it, where they are missing. The view v uses them, also when prepare
+// fails.
+func (s *shares) prepare(v *view, list []wire.Share) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var tops []string
 	for _, share := range list {
-		if err := s.bind(share); err != nil {
+		if slices.ContainsFunc(tops, func(top string) bool { return isAtOrBelow(share.Path, top) }) {
+			continue
+		}
+		tops = append(tops, share.Path)
+		if err := s.makeMountPoint(v, share); err != nil {
 			return fmt.Errorf("share %s: %w", share.Path, err)
 		}
 	}
 	return nil
+}
+
+// makeMountPoint makes the mount point of share, of the kind of what the
+// host shares, and the folders on the way to it. s.mu is held.
+func (s *shares) makeMountPoint(v *view, share wire.Share) error {
+	source, st, err := openSource(s.fd, s.root, share)
+	if err != nil {
+		return err
+	}
+	closeFD(source)
+	p := share.Path
+	defer s.hold(v, p)
+	parent, made, err := walkDir(path.Dir(p), true)
+	for _, dir := range made {
+		s.made[dir] = &madePath{folder: true}
+	}
+	if err != nil {
+		return err
+	}
+	defer closeFD(parent)
+	name := path.Base(p)
+	folder := fileType(st) == unix.S_IFDIR
+	if folder {
+		err = unix.Mkdirat(parent, name, 0o755)
+	} else {
+		var fd int
+		fd, err = unix.Openat(parent, name, unix.O_CREAT|unix.O_EXCL|unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o644)
+		if err == nil {
+			closeFD(fd)
+		}
+	}
+	switch {
+	case err == nil:
+		s.made[p] = &madePath{folder: folder}
+	case !errors.Is(err, unix.EEXIST):
+		return fmt.Errorf("make %s: %w", p, err)
+	}
+	return nil
+}
+
+// hold has the view v use p, and each folder above it, that init made and
+// v does not use yet. s.mu is held.
+func (s *shares) hold(v *view, p string) {
+	for ; p != "/"; p = path.Dir(p) {
+		if m, ok := s.made[p]; ok && !v.held[p] {
+			m.views++
+			v.held[p] = true
+		}
+	}
+}
+
+// release removes each folder and file that init made for the view v and
+// no other view uses now. One that a program removed, or put a file in,
+// stays as it is.
+func (s *shares) release(v *view) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// A folder comes after what is in it.
+	for _, p := range slices.Backward(slices.Sorted(maps.Keys(v.held))) {
+		m := s.made[p]
+		if m.views--; m.views > 0 {
+			continue
+		}
+		delete(s.made, p)
+		if err := removeMade(p, m.folder); err != nil && !errors.Is(err, unix.ENOENT) && !errors.Is(err, unix.ENOTEMPTY) {
+			log.Printf("remove %s, which init made for shares: %v", p, err)
+		}
+	}
+}
+
+// open makes a view on the calling thread, mounts the shares of list and
+// the excluded folders of dir in it, and calls run there. It returns the
+// roots of the mounts of shares, by which they are unmounted wherever a
+// program moved them.
+func (s *shares) open(list []wire.Share, dir string, exclude []string, run func() error) ([]int, error) {
+	if err := unix.Unshare(unix.CLONE_NEWNS); err != nil {
+		return nil, fmt.Errorf("make a mount namespace: %w", err)
+	}
+	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
+		return nil, fmt.Errorf("make the mount namespace private: %w", err)
+	}
+	mounts, err := s.mount(list)
+	if err == nil {
+		err = bindExcluded(excludeRoot, dir, exclude)
+	}
+	if err == nil {
+		err = run()
+	}
+	if err != nil {
+		for _, fd := range mounts {
+			closeFD(fd)
+		}
+		return nil, err
+	}
+	return mounts, nil
+}
+
+// mount mounts each share of list in the view of the calling thread, and
+// leaves the folder of shares unreachable there.
+func (s *shares) mount(list []wire.Share) ([]int, error) {
+	if len(list) == 0 {
+		return nil, nil
+	}
+	if err := unix.Unmount(s.root, unix.UMOUNT_NOFOLLOW); err != nil {
+		return nil, fmt.Errorf("uncover %s: %w", s.root, err)
+	}
+	root, err := openDir(s.root, false)
+	if err != nil {
+		return nil, err
+	}
+	defer closeFD(root)
+	var mounts []int
+	for _, share := range list {
+		fd, err := bindShare(root, s.root, share)
+		if err != nil {
+			return mounts, fmt.Errorf("share %s: %w", share.Path, err)
+		}
+		if fd >= 0 {
+			mounts = append(mounts, fd)
+		}
+	}
+	if err := unix.Unmount(s.root, unix.MNT_DETACH|unix.UMOUNT_NOFOLLOW); err != nil {
+		return mounts, fmt.Errorf("unmount %s: %w", s.root, err)
+	}
+	return mounts, nil
 }
 
 func checkShare(share wire.Share) error {
@@ -73,50 +299,93 @@ func checkShare(share wire.Share) error {
 	return nil
 }
 
-// bind mounts what the host shared under the share's name at the share's
-// path, which it makes if it is missing, unless the path shows it already.
-func (s *shares) bind(share wire.Share) error {
-	root, err := openDir(s.root, false)
+// isAtOrBelow reports whether the path p is top or below it.
+func isAtOrBelow(p, top string) bool {
+	return p == top || strings.HasPrefix(p, top+"/")
+}
+
+// bindShare mounts what the host shared under the share's name in the
+// folder root, at the path p, at the share's path, unless that path shows it
+// already. It returns the root of the new mount as O_PATH, or -1.
+func bindShare(root int, p string, share wire.Share) (int, error) {
+	source, st, err := openSource(root, p, share)
 	if err != nil {
-		return err
-	}
-	defer closeFD(root)
-	source, st, err := openShare(root, s.root, share.Name)
-	if err != nil {
-		return fmt.Errorf("the host did not share %s: %w", share.Name, err)
+		return -1, err
 	}
 	defer closeFD(source)
-	kind := fileType(st)
-	if kind != unix.S_IFDIR && kind != unix.S_IFREG {
-		return fmt.Errorf("the host shared %s, which is neither a folder nor a file", share.Name)
+	parent, err := openDir(path.Dir(share.Path), false)
+	if err != nil {
+		return -1, err
 	}
-	// Mounted, a removed folder or file would hide the share mounted at its
-	// path, and what a command writes there would not reach the host. Linux
-	// refuses to mount one, gVisor does not.
-	switch removed, err := wasRemoved(source, path.Join(s.root, share.Name)); {
+	defer closeFD(parent)
+	name := path.Base(share.Path)
+	target, shown, err := openAt(parent, share.Path, name)
+	if err != nil {
+		return -1, err
+	}
+	defer closeFD(target)
+	// The device and the inode name a file.
+	if shown.Dev == st.Dev && shown.Ino == st.Ino {
+		return -1, nil
+	}
+	if fileType(shown) != fileType(st) {
+		return -1, fmt.Errorf("%s is in the way of the share: %w", share.Path, kindError(fileType(shown)))
+	}
+	if err := bind(source, target); err != nil {
+		return -1, err
+	}
+	mounted, _, err := openAt(parent, share.Path, name)
+	return mounted, err
+}
+
+// openSource opens what the host shared under the share's name in the
+// folder root, at the path p, as O_PATH, and returns its status.
+func openSource(root int, p string, share wire.Share) (int, unix.Stat_t, error) {
+	source, st, err := openShare(root, p, share.Name)
+	if err != nil {
+		return -1, st, fmt.Errorf("the host did not share %s: %w", share.Name, err)
+	}
+	if kind := fileType(st); kind != unix.S_IFDIR && kind != unix.S_IFREG {
+		closeFD(source)
+		return -1, st, fmt.Errorf("the host shared %s, which is neither a folder nor a file", share.Name)
+	}
+	// Mounted, a removed folder or file would show nothing of the host, and
+	// what a command writes there would not reach it. Linux refuses to
+	// mount one, gVisor does not.
+	switch removed, err := wasRemoved(source, path.Join(p, share.Name)); {
 	case err != nil:
-		return err
+		closeFD(source)
+		return -1, st, err
 	case removed:
-		return fmt.Errorf("the host removed what it shared as %s", share.Name)
+		closeFD(source)
+		return -1, st, fmt.Errorf("the host removed what it shared as %s", share.Name)
 	}
-	// A pass that detaches a mount ends with errDetached, and the next one
-	// walks the path again. The passes end, since each detaches a mount.
-	for {
-		if err := bindAt(source, st, share.Path); !errors.Is(err, errDetached) {
-			return err
-		}
+	return source, st, nil
+}
+
+// removeMade removes the folder or the file p, whose path follows no
+// symbolic link.
+func removeMade(p string, folder bool) error {
+	parent, err := openDir(path.Dir(p), false)
+	if err != nil {
+		return err
 	}
+	defer closeFD(parent)
+	var flags int
+	if folder {
+		flags = unix.AT_REMOVEDIR
+	}
+	return unix.Unlinkat(parent, path.Base(p), flags)
 }
 
 // openShare opens what the host shared under name in the folder root, at
-// the path p, as O_PATH. It follows no symbolic link: the folder of a file
-// share is one that the sandbox can write to.
+// the path p, as O_PATH. It follows no symbolic link.
 func openShare(root int, p, name string) (int, unix.Stat_t, error) {
 	folder, file, ok := strings.Cut(name, "/")
 	if !ok {
-		return openAt(root, path.Join(p, name), name, false)
+		return openAt(root, path.Join(p, name), name)
 	}
-	dir, st, err := openAt(root, path.Join(p, folder), folder, false)
+	dir, st, err := openAt(root, path.Join(p, folder), folder)
 	if err != nil {
 		return -1, st, err
 	}
@@ -124,85 +393,7 @@ func openShare(root int, p, name string) (int, unix.Stat_t, error) {
 	if fileType(st) != unix.S_IFDIR {
 		return -1, st, fmt.Errorf("%s: %w", path.Join(p, folder), kindError(fileType(st)))
 	}
-	return openAt(dir, path.Join(p, name), file, false)
-}
-
-// bindAt mounts source, whose status is st, at p, which it makes if it is
-// missing, unless p shows source already.
-func bindAt(source int, st unix.Stat_t, p string) error {
-	kind := fileType(st)
-	parent, err := openDir(path.Dir(p), true)
-	if err != nil {
-		return err
-	}
-	defer closeFD(parent)
-	name := path.Base(p)
-	if kind == unix.S_IFDIR {
-		err = unix.Mkdirat(parent, name, 0o755)
-	} else {
-		var fd int
-		fd, err = unix.Openat(parent, name, unix.O_CREAT|unix.O_EXCL|unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o644)
-		if err == nil {
-			closeFD(fd)
-		}
-	}
-	if err != nil && !errors.Is(err, unix.EEXIST) {
-		return detachRemoved(parent, path.Dir(p), fmt.Errorf("make %s: %w", p, err))
-	}
-	target, shown, err := openAt(parent, p, name, true)
-	if err != nil {
-		return err
-	}
-	defer closeFD(target)
-	// The device and the inode name a file. The file that the path showed
-	// before is in use by its mount, so a new file cannot have its inode.
-	if shown.Dev == st.Dev && shown.Ino == st.Ino {
-		return nil
-	}
-	if fileType(shown) != kind {
-		return fmt.Errorf("%s is in the way of the share: %w", p, kindError(fileType(shown)))
-	}
-	if err := bind(source, target); err != nil {
-		// A mount fails with ENOENT also when its source was removed, as
-		// after bind checked it. The mount at p then stays.
-		removed, checkErr := wasRemoved(target, p)
-		if checkErr != nil {
-			return checkErr
-		}
-		if !removed {
-			return err
-		}
-		return detachRemoved(target, p, err)
-	}
-	return nil
-}
-
-// errDetached reports that a mount that showed a removed folder or file was
-// detached, after which its path shows what is below the mount.
-var errDetached = errors.New("a mount of a removed file was detached")
-
-// detachRemoved handles err, the error of making a file in the folder fd, of
-// mounting at fd once wasRemoved showed fd removed, or of the status of fd.
-// p is the path of fd. ENOENT then means that fd was removed: making a file
-// fails so only in a removed folder, a mount fails so also when its source
-// was removed, and the status fails so on virtiofs once the host removed
-// the folder or file, of which the kernel of the VM learns no other way.
-// If fd is the root of a mount, as a share is whose folder or file the host
-// removed, detachRemoved detaches the mount and returns errDetached.
-// Otherwise it returns err.
-func detachRemoved(fd int, p string, err error) error {
-	if !errors.Is(err, unix.ENOENT) {
-		return err
-	}
-	switch detachErr := unix.Unmount(fdPath(fd), unix.MNT_DETACH); {
-	case detachErr == nil:
-		return errDetached
-	case errors.Is(detachErr, unix.EINVAL):
-		// No mount shows fd at its root.
-		return fmt.Errorf("%s was removed: %w", p, err)
-	default:
-		return fmt.Errorf("detach the mount of the removed %s: %w", p, detachErr)
-	}
+	return openAt(dir, path.Join(p, name), file)
 }
 
 // exposeTmp unmounts the file system in memory that runsc mounts at /tmp when
@@ -254,86 +445,62 @@ func bindExcluded(root, dir string, exclude []string) error {
 	return nil
 }
 
-// inNewMountNamespace runs fn on a thread of its own, in a copy of the mount
-// namespace of init that does not pass mounts back. The thread ends with fn,
-// so that no other goroutine runs in the copy. A process that fn starts
-// stays in the copy.
-func inNewMountNamespace[T any](fn func() (T, error)) (T, error) {
-	type result struct {
-		value T
-		err   error
-	}
-	done := make(chan result, 1)
-	go func() {
-		// The thread stays locked, which ends it when the goroutine returns.
-		runtime.LockOSThread()
-		var r result
-		if err := unix.Unshare(unix.CLONE_NEWNS); err != nil {
-			r.err = fmt.Errorf("make a mount namespace: %w", err)
-		} else if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
-			r.err = fmt.Errorf("make the mount namespace private: %w", err)
-		} else {
-			r.value, r.err = fn()
-		}
-		done <- r
-	}()
-	r := <-done
-	return r.value, r.err
-}
-
 // openDir opens the folder p, an absolute and clean path, as O_PATH. With
-// create, it makes each folder of p that is missing, and returns errDetached
-// after it detached a mount of a removed folder on the way.
+// create, it makes each folder of p that is missing.
 //
 // openDir follows no symbolic link, so that a link that a program made, in a
 // shared folder or elsewhere, cannot lead a mount or a new folder elsewhere.
 func openDir(p string, create bool) (int, error) {
+	fd, _, err := walkDir(p, create)
+	return fd, err
+}
+
+// walkDir is openDir, and also returns the paths of the folders that it
+// made, in order, also when it fails.
+func walkDir(p string, create bool) (int, []string, error) {
 	fd, err := unix.Open("/", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return -1, err
+		return -1, nil, err
 	}
+	var made []string
 	walked := "/"
 	for name := range strings.SplitSeq(strings.TrimPrefix(p, "/"), "/") {
 		if name == "" {
 			continue
 		}
-		dir := walked
 		walked = path.Join(walked, name)
 		if create {
-			if err := unix.Mkdirat(fd, name, 0o755); err != nil && !errors.Is(err, unix.EEXIST) {
-				err = detachRemoved(fd, dir, fmt.Errorf("make %s: %w", walked, err))
+			switch err := unix.Mkdirat(fd, name, 0o755); {
+			case err == nil:
+				made = append(made, walked)
+			case !errors.Is(err, unix.EEXIST):
 				closeFD(fd)
-				return -1, err
+				return -1, made, fmt.Errorf("make %s: %w", walked, err)
 			}
 		}
-		next, st, err := openAt(fd, walked, name, create)
+		next, st, err := openAt(fd, walked, name)
 		closeFD(fd)
 		if err != nil {
-			return -1, err
+			return -1, made, err
 		}
 		if fileType(st) != unix.S_IFDIR {
 			closeFD(next)
-			return -1, fmt.Errorf("%s: %w", walked, kindError(fileType(st)))
+			return -1, made, fmt.Errorf("%s: %w", walked, kindError(fileType(st)))
 		}
 		fd = next
 	}
-	return fd, nil
+	return fd, made, nil
 }
 
 // openAt opens name in the folder dir as O_PATH, without following a symbolic
-// link, and returns its status. walked is the path of name, for errors. With
-// detach, name can be a mount of a share, and one whose status fails with
-// ENOENT is detached, as detachRemoved tells.
-func openAt(dir int, walked, name string, detach bool) (int, unix.Stat_t, error) {
+// link, and returns its status. walked is the path of name, for errors.
+func openAt(dir int, walked, name string) (int, unix.Stat_t, error) {
 	var st unix.Stat_t
 	fd, err := unix.Openat(dir, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return -1, st, fmt.Errorf("open %s: %w", walked, err)
 	}
 	if err := unix.Fstat(fd, &st); err != nil {
-		if detach {
-			err = detachRemoved(fd, walked, err)
-		}
 		closeFD(fd)
 		return -1, st, err
 	}
