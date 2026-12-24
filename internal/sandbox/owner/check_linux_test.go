@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox/gvisor"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
 
@@ -45,7 +45,7 @@ func TestHostCheck(t *testing.T) {
 		want = append(want, what)
 	}
 
-	var hostErr *gvisor.HostError
+	var hostErr *sandbox.HostError
 	require.ErrorAs(t, owner.Check(), &hostErr)
 	var got, fixes []string
 	for _, need := range hostErr.Missing {
@@ -61,7 +61,7 @@ func TestHostCheck(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	_, err := owner.Open(ctx, host, named("unfit"))
-	var stepErr *gvisor.HostError
+	var stepErr *sandbox.HostError
 	require.ErrorAs(t, err, &stepErr)
 	assert.Equal(t, hostErr.Missing, stepErr.Missing)
 

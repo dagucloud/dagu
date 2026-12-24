@@ -27,6 +27,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 )
 
@@ -45,6 +46,8 @@ const (
 	runSize    = "4m"
 	sharesSize = "1m"
 	shareNodes = "65536"
+	// outputTail is how much of what runsc prints an error keeps.
+	outputTail = 4 << 10
 )
 
 // Config describes a sandbox to start.
@@ -98,7 +101,7 @@ type Sandbox struct {
 
 	runsc *exec.Cmd
 	// output keeps the end of what runsc printed, for errors.
-	output *tail
+	output *sandbox.Tail
 	done   chan struct{}
 	// err is why the sandbox ended, set before done closes.
 	err error
@@ -202,7 +205,7 @@ func start(ctx context.Context, cfg Config, p paths, save string) (*Sandbox, err
 		cfg:    cfg,
 		paths:  p,
 		host:   host,
-		output: &tail{max: 4 << 10},
+		output: sandbox.NewTail(outputTail),
 		done:   make(chan struct{}),
 		shared: map[fileID]string{},
 	}
@@ -280,7 +283,7 @@ func (s *Sandbox) command(ctx context.Context, args ...string) *exec.Cmd {
 func (s *Sandbox) run(ctx context.Context, args ...string) ([]byte, error) {
 	cmd := s.command(ctx, args...)
 	var stdout bytes.Buffer
-	stderr := &tail{max: 4 << 10}
+	stderr := sandbox.NewTail(outputTail)
 	cmd.Stdout, cmd.Stderr = &stdout, stderr
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("runsc %s: %w: %s", args[0], err, bytes.TrimSpace([]byte(stderr.String())))
@@ -675,27 +678,4 @@ func (s *Sandbox) pid(ctx context.Context) (int, error) {
 		return 0, errors.New("the state of the sandbox has no process")
 	}
 	return state.Pid, nil
-}
-
-// tail keeps the last max bytes written to it.
-type tail struct {
-	mu  sync.Mutex
-	max int
-	buf []byte
-}
-
-func (t *tail) Write(p []byte) (int, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.buf = append(t.buf, p...)
-	if over := len(t.buf) - t.max; over > 0 {
-		t.buf = t.buf[over:]
-	}
-	return len(p), nil
-}
-
-func (t *tail) String() string {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return string(t.buf)
 }
