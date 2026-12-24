@@ -92,6 +92,9 @@ const (
 	// phone.
 	headlessScreenWidth  = 1920
 	headlessScreenHeight = 1080
+	// stillChecks is how often stillSince asks the page while the time the
+	// answer took hides whether a change came before the action returned.
+	stillChecks = 5
 )
 
 // watchExpression counts the page's requests in flight, including reads of
@@ -1014,7 +1017,7 @@ func (e *stagehandEngine) Replay(ctx context.Context, recorded recordedAction, v
 	if result.Data.Success {
 		still := false
 		if recorded.Still {
-			_, still = e.idle(ctx)
+			_, _, still = e.idle(ctx)
 		}
 		if !still {
 			e.settle(ctx, limit)
@@ -1040,36 +1043,45 @@ func (e *stagehandEngine) watch(ctx context.Context) {
 // page after it returned: it sent no request, loaded no document, and left
 // the document as it was at returned.
 func (e *stagehandEngine) stillSince(ctx context.Context, returned time.Time) bool {
-	changed, idle := e.idle(ctx)
-	return idle && !changed.After(returned)
+	for range stillChecks {
+		earliest, latest, idle := e.idle(ctx)
+		if !idle || earliest.After(returned) {
+			return false
+		}
+		if !latest.After(returned) {
+			return true
+		}
+	}
+	return false
 }
 
 // idle reports whether the action watched last sent no request and began no
-// load, and a time the document has not changed since. It reports false when
-// that cannot be told, as on a page with frames, whose documents are not
-// watched, and behind a write gate, which attributes the writes that follow
-// an action to it.
-func (e *stagehandEngine) idle(ctx context.Context) (changed time.Time, idle bool) {
+// load, and the times between which the document last changed, as far apart
+// as the page took to answer. It reports false when that cannot be told, as
+// on a page with frames, whose documents are not watched, and behind a write
+// gate, which attributes the writes that follow an action to it.
+func (e *stagehandEngine) idle(ctx context.Context) (earliest, latest time.Time, idle bool) {
 	if e.handle.WriteGate != nil || e.loads == nil {
-		return time.Time{}, false
+		return time.Time{}, time.Time{}, false
 	}
 	ctx, cancel := waitContext(ctx, time.Now().Add(e.settleWait))
 	defer cancel()
+	asked := time.Now()
 	answer, err := e.evaluate(ctx, idleExpression)
 	if err != nil {
-		return time.Time{}, false
+		return time.Time{}, time.Time{}, false
 	}
-	// The page answered before now, so it changed no later than this.
 	answered := time.Now()
 	var ms *int64
 	if json.Unmarshal(answer, &ms) != nil || ms == nil {
-		return time.Time{}, false
+		return time.Time{}, time.Time{}, false
 	}
 	// The loads the browser reported before the answer are taken in first.
 	if e.loads.Sync(ctx) != nil || e.loads.BegunSince(e.acted) || len(e.heldWindows()) > 0 {
-		return time.Time{}, false
+		return time.Time{}, time.Time{}, false
 	}
-	return answered.Add(-time.Duration(*ms) * time.Millisecond), true
+	unchanged := time.Duration(*ms) * time.Millisecond
+	return asked.Add(-unchanged), answered.Add(-unchanged), true
 }
 
 // settle waits for what an action started to finish before the next

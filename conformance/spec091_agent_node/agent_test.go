@@ -244,6 +244,10 @@ func (p *project) node(dag, step string) *ir.Node {
 	p.t.Helper()
 	var found *ir.Node
 	require.NoError(p.t, filepath.WalkDir(filepath.Join(p.home, "data"), func(path string, d fs.DirEntry, err error) error {
+		// The worker removes its lock files while the walk goes on.
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil || d.IsDir() || d.Name() != filedagrun.JSONLStatusFile {
 			return err
 		}

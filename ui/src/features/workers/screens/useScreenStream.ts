@@ -3,7 +3,7 @@
 
 import React from 'react';
 import { useConfig } from '@/contexts/ConfigContext';
-import { getAuthToken } from '@/lib/authSession';
+import { postStream } from '@/lib/postStream';
 import { type ScreenFrame, ScreenFrameParser } from './screenStream';
 
 /** How long a change of the watched workers settles, as while scrolling. */
@@ -42,16 +42,11 @@ export function useScreenStream(
 
     async function watch() {
       try {
-        const token = getAuthToken();
-        const response = await fetch(`${apiURL}/workers/screens`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify({ workerIds: ids, width }),
-          signal: stop.signal,
-        });
+        const response = await postStream(
+          `${apiURL}/workers/screens`,
+          { workerIds: ids, width },
+          stop.signal
+        );
         const reader = response.ok ? response.body?.getReader() : undefined;
         const parser = new ScreenFrameParser();
         while (reader) {
