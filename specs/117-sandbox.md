@@ -312,9 +312,10 @@ command, which it sees: while the command runs, and after it through a process
 that the command left running and that holds a folder or a file of a share.
 
 A step that starts or ends does not disturb the open files of another. A process
-that a command leaves running keeps the folders and files of the host that it
-holds, such as its working directory, with what the host adds to such a folder
-later. On macOS, they fail once no command uses their folder.
+that holds a folder or a file of a share, such as its working directory, keeps it
+after the command ends, with what the host adds to such a folder later. This holds
+for a process that the command left running and for one of another step. On macOS,
+such folders and files fail once no command uses their folder.
 
 A sandbox does not check what a command writes in the working directory. A later
 step on the host that runs a program from there, or that uses a file there as
