@@ -276,7 +276,10 @@ func resolveLegacyEntries(ctx buildContext, plan *dagParamPlan, rawParams string
 		return nil, err
 	}
 
-	scope := buildParamEvalScope(ctx)
+	// The env resolves after the params, so an eval reads the process env and
+	// the params before it, and none of the env that a process before this one
+	// resolved for the run.
+	scope := cmnvalue.NewEnvScope(nil, true)
 	params := make(cmnvalue.Values)
 	paramDeclarations := paramDeclarationsForPlan(plan)
 	waiting := false
@@ -630,18 +633,6 @@ func runtimePairsFromEntries(entries []dagParamEntry) []paramPair {
 		}
 	}
 	return pairs
-}
-
-func buildParamEvalScope(ctx buildContext) *cmnvalue.EnvScope {
-	if ctx.envScope != nil && ctx.envScope.scope != nil {
-		return ctx.envScope.scope
-	}
-
-	scope := cmnvalue.NewEnvScope(nil, true)
-	if len(ctx.opts.BuildEnv) > 0 {
-		scope = scope.WithEntries(ctx.opts.BuildEnv, cmnvalue.EnvSourceDotEnv)
-	}
-	return scope
 }
 
 // waitsForRun reports whether a param's eval waits for the run, which loads

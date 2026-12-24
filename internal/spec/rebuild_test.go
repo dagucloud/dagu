@@ -511,6 +511,30 @@ steps:
 	assert.Contains(t, retried.Env, "SERVICE=api")
 }
 
+// An eval reads no env entry of the DAG and no dotenv value, also when the
+// process that queued the run resolved them.
+func TestEvaluateDeferredParams_ReadsNoRunEnv(t *testing.T) {
+	t.Parallel()
+
+	yaml := []byte(`
+params:
+  - name: service
+    eval: api-$DECLARED-$FROM_DOTENV
+env:
+  - DECLARED: value
+steps:
+  - run: echo ${params.service}
+`)
+	dag, err := spec.LoadYAML(context.Background(), yaml, spec.WithParams(""))
+	require.NoError(t, err)
+	dag.Env = append(dag.Env, "FROM_DOTENV=value")
+
+	evaluated, err := spec.EvaluateDeferredParams(context.Background(), dag, nil, cmnvalue.BuiltinContext{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"service=api-$DECLARED-$FROM_DOTENV"}, evaluated.Params)
+	assert.Contains(t, evaluated.Env, "FROM_DOTENV=value")
+}
+
 // A param given an empty value keeps it, and its eval does not run, when the
 // params that wait for the run get their values.
 func TestEvaluateDeferredParams_EmptyValue(t *testing.T) {
