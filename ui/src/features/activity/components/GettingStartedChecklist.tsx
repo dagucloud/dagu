@@ -45,7 +45,7 @@ function stepOptions(step: GettingStartedStep): Option[] {
       ? [
           step.canConnect && {
             title: 'Dagu Cloud',
-            price: 'Free for one server',
+            price: 'Free for up to 3 servers',
             detail:
               'Watches this server from outside: alerts when it goes down or a workflow fails.',
             action: 'Connect to Dagu Cloud',

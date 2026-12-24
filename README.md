@@ -1155,7 +1155,7 @@ The embedded API is experimental and may change. See the [embedded API documenta
 
 ## Licensing
 
-- **Community self-host:** No license key required. You operate the server, storage, upgrades, networking, and workers. One server can be [monitored in Dagu Console](#monitor-every-server-from-one-place) for free. [Workload identity](https://docs.dagu.sh/features/identity/) is included in the free license. Start with the [installation guide](https://docs.dagu.sh/getting-started/installation/).
+- **Community self-host:** No license key required. You operate the server, storage, upgrades, networking, and workers. Up to 3 servers can be [monitored in Dagu Console](#monitor-every-server-from-one-place) for free. [Workload identity](https://docs.dagu.sh/features/identity/) is included in the free license. Start with the [installation guide](https://docs.dagu.sh/getting-started/installation/).
 - **Self-host license:** Adds SSO, RBAC, audit logging, incident SaaS integration, and [monitoring in Dagu Console](#monitor-every-server-from-one-place) to Dagu. See [self-host licensing](https://dagu.sh/pricing#self-host).
 
 ## Monitor Every Server from One Place
@@ -1170,7 +1170,7 @@ Connect your Dagu servers to [Dagu Console](https://console.dagu.sh) and see all
 - **Outbound only:** the server reports over HTTPS every 60 seconds, or every 5 minutes on the free tier. No inbound port and no VPN.
 - **Metadata only:** run status, timing, and failed step names. Logs, outputs, parameters, and secrets are never sent, and the server shows the exact JSON it last sent.
 
-Workflows keep running on your servers whether or not Dagu Console can be reached. Monitoring is in beta. It is free for one server on Dagu v2.19.2 or later, with lower limits; a Team or Pro plan, or a trial, covers every licensed server. See [Monitoring](https://docs.dagu.sh/overview/console-monitoring).
+Workflows keep running on your servers whether or not Dagu Console can be reached. Monitoring is in beta. It is free for up to 3 servers on Dagu v2.19.2 or later, with lower limits; a Team or Pro plan, or a trial, covers every licensed server. See [Monitoring](https://docs.dagu.sh/overview/console-monitoring).
 
 ## Community
 
