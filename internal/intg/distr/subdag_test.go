@@ -5,6 +5,7 @@ package distr_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1110,4 +1111,50 @@ steps:
 			require.Equal(t, tt.want, child.Name)
 		})
 	}
+}
+
+// Two items of a foreach step that call one DAG with the same params each get
+// a child run of their own.
+func TestSubDAG_ForeachItemsCallSameDAG(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	f := newTestFixture(t, `
+steps:
+  - id: each
+    foreach:
+      items: [a, b]
+      steps:
+        - id: call
+          action: dag.run
+          with:
+            dag: child
+      collect:
+        run: ${call.outputs.run}
+---
+name: child
+worker_selector:
+  type: test-worker
+steps:
+  - id: report
+    action: outputs.write
+    with:
+      values:
+        run: ${context.run.id}
+`, withLabels(map[string]string{"type": "test-worker"}))
+
+	f.dagWrapper.Agent().RunSuccess(t)
+	status, err := f.latestStatus()
+	require.NoError(t, err)
+
+	raw, err := os.ReadFile(requireNodeByID(t, status, "each").Stdout)
+	require.NoError(t, err)
+	var aggregate struct {
+		Outputs []struct {
+			Run string `json:"run"`
+		} `json:"outputs"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &aggregate))
+	require.Len(t, aggregate.Outputs, 2)
+	require.NotEmpty(t, aggregate.Outputs[0].Run)
+	require.NotEqual(t, aggregate.Outputs[0].Run, aggregate.Outputs[1].Run)
 }
