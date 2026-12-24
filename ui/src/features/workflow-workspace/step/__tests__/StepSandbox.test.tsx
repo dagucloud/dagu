@@ -6,6 +6,7 @@ import userEvent from '@/test/userEvent';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeStatus, SandboxLimit, type components } from '@/api/v1/schema';
+import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
 import { node } from '../../data/__tests__/fixtures';
 import { StepSandbox } from '../StepSandbox';
 
@@ -27,11 +28,14 @@ const harness = { executorConfig: { type: 'harness', config: {} } };
 function renderSandbox(
   sandbox: NodeSandbox,
   status = NodeStatus.Success,
-  step: Record<string, unknown> = {}
+  step: Record<string, unknown> = {},
+  remoteNode = 'local'
 ) {
   render(
     <MemoryRouter>
-      <StepSandbox node={node('fix', status, { step })} sandbox={sandbox} />
+      <RemoteNodeProvider remoteNode={remoteNode}>
+        <StepSandbox node={node('fix', status, { step })} sandbox={sandbox} />
+      </RemoteNodeProvider>
     </MemoryRouter>
   );
 }
@@ -91,6 +95,15 @@ describe('StepSandbox', () => {
       screen.getByText('DAGU_TERMINAL_ENABLED=true').parentElement
     ).toHaveTextContent(
       'The web terminal is off. Set DAGU_TERMINAL_ENABLED=true on the server to open terminals.'
+    );
+  });
+
+  it('says that the terminal opens only on this server for a run of a remote node', () => {
+    renderSandbox({ name: 'dev' }, NodeStatus.Failed, harness, 'edge-1');
+
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.getAllByText('edge-1')[0]?.parentElement).toHaveTextContent(
+      'The terminal opens on this server, not on edge-1. Open the UI of edge-1 for a terminal in its sandboxes.'
     );
   });
 

@@ -7,7 +7,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import {
   base64ToBytes,
   binaryStringToBase64,
@@ -16,6 +16,7 @@ import {
 import { I18nText } from '@/i18n/I18nText';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { EmptyState } from '@/components/PageStates';
+import { Button } from '@/components/ui/button';
 import { Lock, SquareTerminal } from 'lucide-react';
 import { getAuthToken } from '@/lib/authSession';
 import {
@@ -24,8 +25,10 @@ import {
   type WebSocketLike,
 } from '@/lib/desktopSession';
 import {
+  confirmedSandboxQuery,
   sandboxTerminalOf,
   sandboxTerminalQuery,
+  type SandboxTerminal,
 } from '@/pages/sandboxes/terminal';
 
 type MessageType = 'input' | 'output' | 'resize' | 'close' | 'error';
@@ -88,6 +91,14 @@ export default function TerminalPage() {
   const [searchParams] = useSearchParams();
   const sandbox = sandboxTerminalOf(searchParams);
   const sandboxQuery = sandbox ? sandboxTerminalQuery(sandbox).toString() : '';
+  // The terminal can make the sandbox from any image, so the page connects
+  // only to the sandbox that the person chose: in Dagu before it came here,
+  // or on this page, where a link from elsewhere lands first.
+  const location = useLocation();
+  const [chosenHere, setChosenHere] = useState<string | null>(null);
+  const chosen =
+    !sandbox ||
+    [confirmedSandboxQuery(location.state), chosenHere].includes(sandboxQuery);
 
   // Set page title on mount
   useEffect(() => {
@@ -112,7 +123,9 @@ export default function TerminalPage() {
   }, [sendMessage]);
 
   useEffect(() => {
-    if (!termRef.current || !isAdmin || !config.terminalEnabled) return;
+    if (!termRef.current || !isAdmin || !config.terminalEnabled || !chosen) {
+      return;
+    }
 
     // Initialize terminal with theme
     const term = new Terminal({
@@ -259,7 +272,14 @@ export default function TerminalPage() {
       }
       term.dispose();
     };
-  }, [config.basePath, config.terminalEnabled, isAdmin, theme, sandboxQuery]);
+  }, [
+    config.basePath,
+    config.terminalEnabled,
+    isAdmin,
+    theme,
+    sandboxQuery,
+    chosen,
+  ]);
 
   // Handle window resize
   useEffect(() => {
@@ -319,24 +339,79 @@ export default function TerminalPage() {
             )}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <span
-            className={`inline-flex items-center px-2 py-0.5 text-xs rounded ${getStatusBadgeClass(connectionStatus)}`}
-          >
-            {getStatusText(connectionStatus, errorMessage)}
-          </span>
-        </div>
+        {chosen && (
+          <div className="flex items-center gap-2">
+            <span
+              className={`inline-flex items-center px-2 py-0.5 text-xs rounded ${getStatusBadgeClass(connectionStatus)}`}
+            >
+              {getStatusText(connectionStatus, errorMessage)}
+            </span>
+          </div>
+        )}
       </div>
       {errorMessage && connectionStatus === 'error' && (
         <div className="p-3 mb-2 text-sm text-destructive bg-destructive/10 rounded-md">
           {errorMessage}
         </div>
       )}
-      <div
-        ref={termRef}
-        className="flex-1 rounded border bg-background min-h-0 overflow-hidden"
-        style={{ minHeight: '400px' }}
-      />
+      {sandbox && !chosen ? (
+        <SandboxShellPrompt
+          sandbox={sandbox}
+          onOpen={() => setChosenHere(sandboxQuery)}
+        />
+      ) : (
+        <div
+          ref={termRef}
+          className="flex-1 rounded border bg-background min-h-0 overflow-hidden"
+          style={{ minHeight: '400px' }}
+        />
+      )}
     </div>
+  );
+}
+
+/**
+ * Shows the sandbox, namespace, and image that a link asks for, and opens
+ * the shell there on request.
+ */
+function SandboxShellPrompt({
+  sandbox,
+  onOpen,
+}: {
+  sandbox: SandboxTerminal;
+  onOpen: () => void;
+}) {
+  const facts: [string, string][] = [
+    ['Sandbox', sandbox.name],
+    ['Namespace', sandbox.namespace],
+    ['Image', sandbox.image ?? ''],
+  ];
+  return (
+    <section
+      aria-labelledby="sandbox-shell-prompt"
+      className="max-w-xl space-y-3 rounded border p-4"
+    >
+      <h2 id="sandbox-shell-prompt" className="font-medium">
+        <I18nText text="Open a shell in this sandbox?" />
+      </h2>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+        {facts
+          .filter(([, value]) => value)
+          .map(([label, value]) => (
+            <div key={label} className="contents">
+              <dt className="text-muted-foreground">
+                <I18nText text={label} />
+              </dt>
+              <dd className="font-mono break-all">{value}</dd>
+            </div>
+          ))}
+      </dl>
+      <p className="text-sm text-muted-foreground">
+        <I18nText text="A link opened this page. If there is no sandbox of this name, the terminal makes one." />
+      </p>
+      <Button size="sm" onClick={onOpen}>
+        <I18nText text="Open shell" />
+      </Button>
+    </section>
   );
 }

@@ -8,12 +8,15 @@ import { NodeStatus, SandboxLimit, type components } from '@/api/v1/schema';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useIsAdmin } from '@/contexts/AuthContext';
-import { useConfig } from '@/contexts/ConfigContext';
 import { useRequestNamespace } from '@/contexts/NamespaceContext';
+import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import { isHarnessStep } from '@/lib/harness-step';
-import { TerminalOffHint } from '@/pages/sandboxes/TerminalOffHint';
-import { sandboxTerminalPath } from '@/pages/sandboxes/terminal';
+import {
+  TerminalUnavailableHint,
+  useTerminalBlock,
+} from '@/pages/sandboxes/TerminalUnavailable';
+import { sandboxTerminalLink } from '@/pages/sandboxes/terminal';
 import type { ApiNode } from '../contracts';
 
 type NodeSandbox = components['schemas']['NodeSandbox'];
@@ -122,24 +125,29 @@ function RefusedList({ refused }: { refused: string[] }) {
   );
 }
 
-/** Opens the terminal of the sandbox, or says how to turn the terminal on. */
+/**
+ * Opens the terminal of the sandbox, or says why it cannot open: the web
+ * terminal is off, or the run is on a remote node, while the terminal opens
+ * on this server.
+ */
 function SandboxTerminal({ name }: { name: string }) {
   const { ts } = useI18n();
   const isAdmin = useIsAdmin();
-  const { terminalEnabled } = useConfig();
+  const remoteNode = useRemoteNode();
+  const block = useTerminalBlock(remoteNode);
   const namespace = useRequestNamespace();
   if (!isAdmin) return null;
-  if (!terminalEnabled) {
+  if (block) {
     return (
       <p className="pt-1">
-        <TerminalOffHint />
+        <TerminalUnavailableHint block={block} remoteNode={remoteNode} />
       </p>
     );
   }
   return (
     <div className="pt-1">
       <Button asChild variant="outline" size="xs">
-        <Link to={sandboxTerminalPath({ name, namespace })}>
+        <Link {...sandboxTerminalLink({ name, namespace })}>
           <SquareTerminal aria-hidden="true" />
           {ts('Open the sandbox terminal to sign in')}
         </Link>

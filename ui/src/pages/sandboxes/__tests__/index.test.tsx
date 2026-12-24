@@ -63,11 +63,11 @@ function answer(
   return mutateList;
 }
 
-function renderPage() {
+function renderPage(remoteNode = 'local') {
   render(
     <MemoryRouter>
       <AppBarContext.Provider
-        value={{ setTitle: vi.fn(), selectedRemoteNode: 'local' } as never}
+        value={{ setTitle: vi.fn(), selectedRemoteNode: remoteNode } as never}
       >
         <SandboxesPage />
       </AppBarContext.Provider>
@@ -223,6 +223,18 @@ describe('SandboxesPage', () => {
     expect(
       screen.getByRole('menuitem', { name: 'Open terminal' })
     ).toHaveAttribute('href', '/terminal?sandbox=dev');
+  });
+
+  it('says why a sandbox of a remote node opens no terminal here', async () => {
+    answer([sandbox('dev')]);
+    renderPage('edge-1');
+
+    await openActions('dev');
+    const items = screen.getAllByRole('menuitem');
+    expect(items[0]).toHaveTextContent(
+      'The terminal opens on this server, not on edge-1. Open the UI of edge-1 for a terminal in its sandboxes.'
+    );
+    expect(items[0]).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('says how to turn the web terminal on while it is off', async () => {

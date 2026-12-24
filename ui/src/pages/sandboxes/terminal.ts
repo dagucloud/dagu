@@ -28,9 +28,40 @@ export function sandboxTerminalQuery(target: SandboxTerminal): URLSearchParams {
   return query;
 }
 
-/** The terminal page with a shell in the sandbox of target. */
-export function sandboxTerminalPath(target: SandboxTerminal): string {
-  return `/terminal?${sandboxTerminalQuery(target).toString()}`;
+/**
+ * The state of a navigation to the terminal page from a page of Dagu where
+ * the person chose the sandbox, with the query of that sandbox. The terminal
+ * page connects to it at once. A link from elsewhere has no state, and the
+ * page asks first, since the terminal can make the sandbox from any image.
+ */
+type SandboxTerminalState = { confirmedSandbox: string };
+
+/**
+ * The link to the terminal page with a shell in the sandbox of target, for a
+ * page of Dagu where the person chose it.
+ */
+export function sandboxTerminalLink(target: SandboxTerminal): {
+  to: string;
+  state: SandboxTerminalState;
+} {
+  const query = sandboxTerminalQuery(target).toString();
+  return { to: `/terminal?${query}`, state: { confirmedSandbox: query } };
+}
+
+/**
+ * The query of the sandbox that the person chose before the navigation with
+ * state to the terminal page, or null.
+ */
+export function confirmedSandboxQuery(state: unknown): string | null {
+  if (
+    typeof state === 'object' &&
+    state !== null &&
+    'confirmedSandbox' in state &&
+    typeof state.confirmedSandbox === 'string'
+  ) {
+    return state.confirmedSandbox;
+  }
+  return null;
 }
 
 /** The sandbox that the query of the terminal page names, or null. */

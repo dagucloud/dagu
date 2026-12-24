@@ -21,31 +21,35 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { useConfig } from '@/contexts/ConfigContext';
 import { useNamespaces } from '@/contexts/NamespaceContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import { selectableNamespaces } from '@/lib/namespace';
-import { TerminalOffHint } from './TerminalOffHint';
-import { sandboxTerminalPath } from './terminal';
+import {
+  TerminalUnavailableHint,
+  useTerminalBlock,
+} from './TerminalUnavailable';
+import { sandboxTerminalLink } from './terminal';
 
 // The names of sandboxes (Spec 117, "The Field sandbox").
 const SANDBOX_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 /**
  * Asks for the sandbox to open a terminal in, which the terminal makes if
- * there is none, and opens the terminal page there. While the web terminal
- * is off, it says how to turn it on instead.
+ * there is none, and opens the terminal page there. While the terminal of
+ * a sandbox of remoteNode cannot open, it says why instead.
  */
 export function NewTerminalDialog({
   open,
+  remoteNode,
   onClose,
 }: {
   open: boolean;
+  remoteNode: string;
   onClose: () => void;
 }): React.ReactElement {
   const { ts } = useI18n();
   const navigate = useNavigate();
-  const { terminalEnabled } = useConfig();
+  const block = useTerminalBlock(remoteNode);
   const {
     enabled: namespacesOn,
     namespaces,
@@ -73,13 +77,12 @@ export function NewTerminalDialog({
     event.preventDefault();
     setSubmitted(true);
     if (invalid) return;
-    navigate(
-      sandboxTerminalPath({
-        name,
-        namespace: namespacesOn ? namespace : '',
-        image: image.trim(),
-      })
-    );
+    const link = sandboxTerminalLink({
+      name,
+      namespace: namespacesOn ? namespace : '',
+      image: image.trim(),
+    });
+    navigate(link.to, { state: link.state });
   };
 
   return (
@@ -93,10 +96,10 @@ export function NewTerminalDialog({
             )}
           </DialogDescription>
         </DialogHeader>
-        {!terminalEnabled ? (
+        {block ? (
           <>
             <p className="text-sm">
-              <TerminalOffHint />
+              <TerminalUnavailableHint block={block} remoteNode={remoteNode} />
             </p>
             <DialogFooter>
               <Button type="button" variant="ghost" onClick={onClose}>

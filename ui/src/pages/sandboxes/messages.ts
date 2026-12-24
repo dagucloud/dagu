@@ -48,6 +48,12 @@ export const sandboxMessages = defineMessages({
       'Open the sandbox terminal to sign in',
     'Shell in the sandbox {name}. Dagu keeps this sandbox until a person deletes it.':
       'Shell in the sandbox {name}. Dagu keeps this sandbox until a person deletes it.',
+    'Open a shell in this sandbox?': 'Open a shell in this sandbox?',
+    'A link opened this page. If there is no sandbox of this name, the terminal makes one.':
+      'A link opened this page. If there is no sandbox of this name, the terminal makes one.',
+    'Open shell': 'Open shell',
+    'The terminal opens on this server, not on {node}. Open the UI of {node} for a terminal in its sandboxes.':
+      'The terminal opens on this server, not on {node}. Open the UI of {node} for a terminal in its sandboxes.',
   },
   'zh-CN': {
     "Couldn't load the sandboxes": '无法加载沙箱',
@@ -90,6 +96,12 @@ export const sandboxMessages = defineMessages({
     'Open the sandbox terminal to sign in': '打开沙箱终端以登录',
     'Shell in the sandbox {name}. Dagu keeps this sandbox until a person deletes it.':
       '沙箱 {name} 中的 shell。Dagu 会保留此沙箱，直到有人删除它。',
+    'Open a shell in this sandbox?': '要在此沙箱中打开 shell 吗？',
+    'A link opened this page. If there is no sandbox of this name, the terminal makes one.':
+      '此页面由链接打开。如果没有此名称的沙箱，终端会创建一个。',
+    'Open shell': '打开 shell',
+    'The terminal opens on this server, not on {node}. Open the UI of {node} for a terminal in its sandboxes.':
+      '终端在此服务器上打开，而不是在 {node} 上。要在其沙箱中打开终端，请打开 {node} 的界面。',
   },
   ja: {
     "Couldn't load the sandboxes": 'サンドボックスを読み込めませんでした',
@@ -135,6 +147,12 @@ export const sandboxMessages = defineMessages({
       'サンドボックスのターミナルを開いてサインイン',
     'Shell in the sandbox {name}. Dagu keeps this sandbox until a person deletes it.':
       'サンドボックス {name} のシェルです。Dagu はこのサンドボックスを、人が削除するまで残します。',
+    'Open a shell in this sandbox?': 'このサンドボックスでシェルを開きますか？',
+    'A link opened this page. If there is no sandbox of this name, the terminal makes one.':
+      'このページはリンクから開かれました。この名前のサンドボックスがなければ、ターミナルが作成します。',
+    'Open shell': 'シェルを開く',
+    'The terminal opens on this server, not on {node}. Open the UI of {node} for a terminal in its sandboxes.':
+      'ターミナルは {node} ではなく、このサーバーで開きます。{node} のサンドボックスでターミナルを開くには、{node} の UI を開いてください。',
   },
   de: {
     "Couldn't load the sandboxes": 'Die Sandboxes konnten nicht geladen werden',
@@ -180,6 +198,12 @@ export const sandboxMessages = defineMessages({
       'Sandbox-Terminal zum Anmelden öffnen',
     'Shell in the sandbox {name}. Dagu keeps this sandbox until a person deletes it.':
       'Shell in der Sandbox {name}. Dagu behält diese Sandbox, bis eine Person sie löscht.',
+    'Open a shell in this sandbox?': 'Eine Shell in dieser Sandbox öffnen?',
+    'A link opened this page. If there is no sandbox of this name, the terminal makes one.':
+      'Ein Link hat diese Seite geöffnet. Gibt es keine Sandbox dieses Namens, erstellt das Terminal eine.',
+    'Open shell': 'Shell öffnen',
+    'The terminal opens on this server, not on {node}. Open the UI of {node} for a terminal in its sandboxes.':
+      'Das Terminal öffnet sich auf diesem Server, nicht auf {node}. Öffnen Sie die Oberfläche von {node} für ein Terminal in dessen Sandboxes.',
   },
   fr: {
     "Couldn't load the sandboxes": 'Impossible de charger les bacs à sable',
@@ -225,5 +249,12 @@ export const sandboxMessages = defineMessages({
       'Ouvrir le terminal du bac à sable pour se connecter',
     'Shell in the sandbox {name}. Dagu keeps this sandbox until a person deletes it.':
       'Shell dans le bac à sable {name}. Dagu garde ce bac à sable jusqu’à ce qu’une personne le supprime.',
+    'Open a shell in this sandbox?':
+      'Ouvrir un shell dans ce bac à sable\u00a0?',
+    'A link opened this page. If there is no sandbox of this name, the terminal makes one.':
+      'Un lien a ouvert cette page. S’il n’y a pas de bac à sable de ce nom, le terminal en crée un.',
+    'Open shell': 'Ouvrir le shell',
+    'The terminal opens on this server, not on {node}. Open the UI of {node} for a terminal in its sandboxes.':
+      'Le terminal s’ouvre sur ce serveur, pas sur {node}. Ouvrez l’interface de {node} pour un terminal dans ses bacs à sable.',
   },
 });

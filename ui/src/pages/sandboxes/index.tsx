@@ -51,8 +51,11 @@ import { findNamespace, namespaceLink } from '@/lib/namespace';
 import { getQueryErrorMessage } from '@/lib/queryErrors';
 import { roleAtLeast } from '@/lib/workspaceAccess';
 import { NewTerminalDialog } from './NewTerminalDialog';
-import { TerminalOffHint } from './TerminalOffHint';
-import { sandboxTerminalPath } from './terminal';
+import {
+  TerminalUnavailableHint,
+  useTerminalBlock,
+} from './TerminalUnavailable';
+import { sandboxTerminalLink } from './terminal';
 
 type Sandbox = components['schemas']['Sandbox'];
 type SandboxHostNeed = components['schemas']['SandboxHostNeed'];
@@ -194,6 +197,7 @@ export default function SandboxesPage(): React.ReactElement {
       />
       <NewTerminalDialog
         open={newTerminal}
+        remoteNode={remoteNode}
         onClose={() => setNewTerminal(false)}
       />
     </div>
@@ -317,6 +321,7 @@ function SandboxRow({
         <SandboxMenu
           sandbox={sandbox}
           namespacesOn={namespacesOn}
+          remoteNode={remoteNode}
           rights={rights}
           onStop={onStop}
           onDelete={onDelete}
@@ -329,19 +334,21 @@ function SandboxRow({
 function SandboxMenu({
   sandbox,
   namespacesOn,
+  remoteNode,
   rights,
   onStop,
   onDelete,
 }: {
   sandbox: Sandbox;
   namespacesOn: boolean;
+  remoteNode: string;
   rights: SandboxRights;
   onStop: () => void;
   onDelete: () => void;
 }): React.ReactElement | null {
   const { ts } = useI18n();
   const isAdmin = useIsAdmin();
-  const { terminalEnabled } = useConfig();
+  const terminalBlock = useTerminalBlock(remoteNode);
   const running = sandbox.state === SandboxState.running;
   if (!isAdmin && !rights.stop && !rights.delete) return null;
   return (
@@ -357,10 +364,18 @@ function SandboxMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="max-w-72">
         {isAdmin &&
-          (terminalEnabled ? (
+          (terminalBlock ? (
+            <DropdownMenuItem disabled className="whitespace-normal">
+              <SquareTerminal className="mr-2 h-4 w-4 shrink-0" />
+              <TerminalUnavailableHint
+                block={terminalBlock}
+                remoteNode={remoteNode}
+              />
+            </DropdownMenuItem>
+          ) : (
             <DropdownMenuItem asChild>
               <Link
-                to={sandboxTerminalPath({
+                {...sandboxTerminalLink({
                   name: sandbox.name,
                   namespace: namespacesOn ? sandbox.namespace : '',
                 })}
@@ -368,11 +383,6 @@ function SandboxMenu({
                 <SquareTerminal className="mr-2 h-4 w-4" />
                 {ts('Open terminal')}
               </Link>
-            </DropdownMenuItem>
-          ) : (
-            <DropdownMenuItem disabled className="whitespace-normal">
-              <SquareTerminal className="mr-2 h-4 w-4 shrink-0" />
-              <TerminalOffHint />
             </DropdownMenuItem>
           ))}
         {rights.stop && (
