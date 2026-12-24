@@ -85,11 +85,13 @@ func hideSandboxRoutes(mountedAPIPath string) func(http.Handler) http.Handler {
 // can see, and of those that no longer exist to a caller who can see the
 // DAGs of every namespace.
 func (a *API) ListSandboxes(ctx context.Context, _ api.ListSandboxesRequestObject) (api.ListSandboxesResponseObject, error) {
-	visible, every, err := a.sandboxNamespaces(ctx)
+	// Sandboxes are read before namespaces, so that the sandbox of a
+	// namespace created meanwhile is not taken for one of a deleted one.
+	infos, err := a.sandboxes.List(ctx)
 	if err != nil {
 		return nil, err
 	}
-	infos, err := a.sandboxes.List(ctx)
+	visible, every, err := a.sandboxNamespaces(ctx)
 	if err != nil {
 		return nil, err
 	}
