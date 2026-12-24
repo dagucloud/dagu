@@ -31,14 +31,7 @@ func readDeclaredStepOutputs(ctx context.Context, path string, sandboxed bool, d
 }
 
 func readStepOutputFile(ctx context.Context, path string, sandboxed bool, limit int64) ([]byte, error) {
-	var file *os.File
-	var err error
-	if sandboxed {
-		file, err = openSandboxedOutputFile(ctx, path)
-	} else {
-		// #nosec G304 -- DAGU_OUTPUT_FILE is created by the runtime for the current step attempt.
-		file, err = os.Open(path)
-	}
+	file, err := openStepFile(ctx, path, sandboxed)
 	if err != nil {
 		return nil, err
 	}
@@ -54,23 +47,15 @@ func readStepOutputFile(ctx context.Context, path string, sandboxed bool, limit 
 	return data, nil
 }
 
-// openSandboxedOutputFile opens the output file of a sandboxed step, which
-// must be a regular file. A program of the sandbox can put a symbolic link in
-// place of the file in its shared folder, which SandboxFolders refuses.
-func openSandboxedOutputFile(ctx context.Context, path string) (*os.File, error) {
-	file, err := SandboxFolders(ctx).OpenFile(path, os.O_RDONLY, 0)
-	if err != nil {
-		return nil, err
+// openStepFile opens the output file of a step, or the file of an output with
+// `from: file`, to read. For a sandboxed step, the path follows the rule of
+// SandboxFolders, and the file must be a regular file (Spec 117, "Files").
+func openStepFile(ctx context.Context, path string, sandboxed bool) (*os.File, error) {
+	if sandboxed {
+		return SandboxFolders(ctx).OpenRegularFile(path)
 	}
-	info, err := file.Stat()
-	if err == nil && !info.Mode().IsRegular() {
-		err = fmt.Errorf("%s is not a regular file", path)
-	}
-	if err != nil {
-		_ = file.Close()
-		return nil, err
-	}
-	return file, nil
+	// #nosec G304 -- the runtime creates DAGU_OUTPUT_FILE, and the workflow spec names the file of an output.
+	return os.Open(path)
 }
 
 func parseDeclaredStepOutputs(data []byte, declarations []ir.StepOutputDeclaration) (map[string]string, error) {

@@ -1,10 +1,13 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//go:build !darwin
+//go:build !linux && !darwin
 
 package sandbox
 
-// unlockAll does nothing: only a sandbox VM on a Mac keeps folders from
-// changes.
-func unlockAll(string) error { return nil }
+import "github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+
+// RemoveAll removes path and all it holds. No sandbox runs on this system.
+func RemoveAll(path string) error {
+	return fileutil.RemoveAll(path)
+}

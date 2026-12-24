@@ -480,7 +480,7 @@ func (r *Runner) runAgentAction(
 	attempt := state.RecordStepRun(decision.Step)
 
 	logger.Info(ctx, "Agent running action", tag.Step(decision.Step))
-	node.SetStatus(ir.NodeRunning)
+	node.start()
 
 	actionCtx, err := r.setupVariables(ctx, plan, node)
 	if err != nil {
@@ -604,6 +604,7 @@ func (r *Runner) skipUnusedActions(ctx context.Context, plan *Plan) {
 			continue
 		}
 		logger.Debug(ctx, "Agent never ran step", tag.Step(node.Name()))
+		node.dropEarlierChildRuns()
 		node.SetStatus(ir.NodeSkipped)
 	}
 }

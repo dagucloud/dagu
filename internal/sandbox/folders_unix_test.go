@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
@@ -173,6 +174,25 @@ func TestOpenFile(t *testing.T) {
 		_, err := folders.OpenFile(filepath.Join(dir, "missing", "file"), os.O_RDONLY, 0)
 		assert.ErrorIs(t, err, os.ErrNotExist)
 	})
+}
+
+// A named pipe without a writer fails at once, as any other file that is not a
+// regular file does.
+func TestOpenRegularFileRefusesNamedPipe(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "output")
+	require.NoError(t, unix.Mkfifo(path, 0o600))
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := sandbox.NewFolders(t.TempDir()).OpenRegularFile(path)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		require.EqualError(t, err, path+" is not a regular file")
+	case <-time.After(10 * time.Second):
+		t.Fatal("OpenRegularFile waits for a writer of the named pipe")
+	}
 }
 
 func TestMkdirAll(t *testing.T) {

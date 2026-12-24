@@ -3,7 +3,12 @@
 
 package sandbox
 
-import "path/filepath"
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"syscall"
+)
 
 // hostDirName is the folder of the sandboxes of a host in its data
 // directory.
@@ -31,4 +36,24 @@ type Folders struct {
 // hostDir.
 func NewFolders(hostDir string) Folders {
 	return Folders{dir: hostDir}
+}
+
+// OpenRegularFile opens the file at path to read, as OpenFile does, and fails
+// at a file that is not a regular file, such as a folder.
+func (f Folders) OpenRegularFile(path string) (*os.File, error) {
+	// O_NONBLOCK lets the open of a named pipe return without a writer, so
+	// that the check below refuses it rather than waits.
+	file, err := f.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = fmt.Errorf("%s is not a regular file", path)
+	}
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	return file, nil
 }

@@ -8,9 +8,10 @@
 // a network stream of package wire. The server checks the destination before
 // it resolves the name, and again for each address that the name resolves
 // to, and dials exactly the address that it checked. It resolves a name as a
-// fully qualified one, without the search domains of the host. It answers
-// init with the reason for a refusal, and init reports the refusal to the
-// commands that run in the sandbox.
+// fully qualified one, without the search domains of the host. The name
+// host.internal is never resolved: it leads to the loopback interface of the
+// host. The server answers init with the reason for a refusal, and init
+// reports the refusal to the commands that run in the sandbox.
 package egress
 
 import (
@@ -39,6 +40,10 @@ const (
 	// package net.
 	minDialTime = 2 * time.Second
 )
+
+// loopback holds the addresses to which sandbox.HostInternal leads, in the
+// order in which they are dialed.
+var loopback = []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback()}
 
 // Server answers the network streams of one sandbox.
 type Server struct {
@@ -131,10 +136,14 @@ func (s *Server) connect(ctx context.Context, host string, port int, hostAddrs [
 	}
 	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
-	addrs := []netip.Addr{}
-	if addr, err := netip.ParseAddr(host); err == nil {
-		addrs = append(addrs, addr)
-	} else {
+	var addrs []netip.Addr
+	literal, err := netip.ParseAddr(host)
+	switch {
+	case host == sandbox.HostInternal:
+		addrs = loopback
+	case err == nil:
+		addrs = []netip.Addr{literal}
+	default:
 		// The name is looked up as a rooted name, so that the search domains
 		// of the host do not lead it to a name that was not checked.
 		addrs, err = s.lookup(ctx, host+".")

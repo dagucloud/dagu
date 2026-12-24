@@ -81,8 +81,9 @@ type machine interface {
 	// nil when the sandbox ended with a save of its files.
 	Done() <-chan struct{}
 	Err() error
-	// Restored tells whether the sandbox started with the kept files of its
-	// last save, and not with those of its image.
+	// Restored tells whether the sandbox started with the files that it
+	// kept, which hold those of its last save, and not with those of its
+	// image.
 	Restored() bool
 	// Discarded tells how the kept files were not as they were saved, for
 	// which the sandbox deleted them and started from its image, or is nil.

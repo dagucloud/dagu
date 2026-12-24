@@ -86,6 +86,32 @@ handler_on:
 	require.True(t, dag.HandlerOn.Exit.InheritsSandbox)
 }
 
+// true is an object without keys, on a DAG and on a step. Without image, the
+// DAG holds none, so that a named sandbox can be used as it is.
+func TestSandboxWithoutImage(t *testing.T) {
+	t.Parallel()
+
+	dag := loadSandboxed(t, `
+sandbox: true
+steps:
+  - id: inherits
+    run: ls
+  - id: named
+    sandbox: { name: dev }
+    run: ls
+  - id: own
+    sandbox: true
+    run: ls
+`)
+	defaults := &ir.Sandbox{Exclude: []string{"node_modules", ".venv"}, CPUs: 2, Memory: 4 << 30, Disk: 20 << 30}
+	require.Equal(t, defaults, dag.Sandbox)
+	require.True(t, dag.Steps[0].InheritsSandbox)
+	named := *defaults
+	named.Name = "dev"
+	require.Equal(t, &named, dag.Steps[1].Sandbox)
+	require.Equal(t, defaults, dag.Steps[2].Sandbox)
+}
+
 // image and name take references as container.image does: a step output that
 // image reads orders the step after the step that sets it, also a step that
 // names the sandbox. A name with a reference is checked once it resolves.

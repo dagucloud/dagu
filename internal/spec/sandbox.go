@@ -42,6 +42,12 @@ var defaultSandboxExclude = []string{"node_modules", ".venv"}
 // sandboxFields are the keys that describe a sandbox.
 var sandboxFields = []string{"image", "name", "exclude", "network", "cpus", "memory", "disk"}
 
+// The values that the key sandbox takes on a DAG and on a step.
+const (
+	dagSandboxForms  = "an object, true, or the name of a sandbox"
+	stepSandboxForms = "an object, true, false, or the name of a sandbox"
+)
+
 // checkSandboxEnabled returns an error for the key sandbox of the DAG or step
 // that location names when the configuration leaves sandboxes off. The key then
 // reads as one that does not exist.
@@ -66,7 +72,7 @@ func buildSandbox(ctx buildContext, d *dag) (*ir.Sandbox, string, error) {
 		return nil, "", ir.NewValidationError(sandboxKey, nil,
 			errors.New("false is valid only on a step, which it runs on the host"))
 	}
-	return parseSandbox(d.Sandbox)
+	return parseSandbox(d.Sandbox, dagSandboxForms)
 }
 
 // buildStepSandbox reads the key sandbox of the step.
@@ -83,14 +89,15 @@ func buildStepSandbox(ctx stepBuildContext, s *step, result *ir.Step) error {
 		result.SandboxOff = true
 		return nil
 	}
-	described, name, err := parseSandbox(s.Sandbox)
+	described, name, err := parseSandbox(s.Sandbox, stepSandboxForms)
 	result.Sandbox, result.SandboxRef = described, name
 	return err
 }
 
-// parseSandbox reads value: the description of a sandbox, or the name of one
-// that the document describes, which is literal.
-func parseSandbox(value any) (*ir.Sandbox, string, error) {
+// parseSandbox reads value, other than false: the description of a sandbox,
+// true for one without keys, or the name of one that the document describes,
+// which is literal. forms names the values of the key, for an error.
+func parseSandbox(value any, forms string) (*ir.Sandbox, string, error) {
 	switch v := value.(type) {
 	case string:
 		if err := sandbox.CheckName(v); err != nil {
@@ -100,10 +107,13 @@ func parseSandbox(value any) (*ir.Sandbox, string, error) {
 	case map[string]any:
 		described, err := parseSandboxObject(v)
 		return described, "", err
-	default:
-		return nil, "", ir.NewValidationError(sandboxKey, nil,
-			fmt.Errorf("must be an object with an image, or the name of a sandbox, got %T", value))
+	case bool:
+		if v {
+			described, err := parseSandboxObject(nil)
+			return described, "", err
+		}
 	}
+	return nil, "", ir.NewValidationError(sandboxKey, nil, fmt.Errorf("must be %s, got %T", forms, value))
 }
 
 func parseSandboxObject(raw map[string]any) (*ir.Sandbox, error) {
@@ -117,9 +127,6 @@ func parseSandboxObject(raw map[string]any) (*ir.Sandbox, error) {
 		if err := setSandboxField(result, key, raw[key]); err != nil {
 			return nil, ir.NewValidationError(sandboxKey+"."+key, nil, err)
 		}
-	}
-	if result.Image == "" {
-		return nil, ir.NewValidationError(sandboxKey, nil, errors.New("image is required"))
 	}
 	return result, nil
 }
@@ -370,7 +377,7 @@ func (r *sandboxResolver) describe(path string, s *ir.Sandbox) {
 func (r *sandboxResolver) lookUp(path, name string) *ir.Sandbox {
 	described, ok := r.named[name]
 	if !ok {
-		r.fail(path, fmt.Errorf("no sandbox %q is described in this DAG; give one step or the DAG an object with this name and an image", name))
+		r.fail(path, fmt.Errorf("no sandbox %q is described in this DAG; give one step or the DAG an object with this name", name))
 	}
 	return described
 }

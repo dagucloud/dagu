@@ -20,6 +20,8 @@ func TestSize(t *testing.T) {
 	}
 	assert.Equal(t, "4GiB", sandbox.FormatSize(4<<30))
 	assert.Equal(t, "1536MiB", sandbox.FormatSize(1536<<20))
+	assert.Equal(t, "100.5MiB", sandbox.FormatSize(201<<19))
+	assert.Equal(t, "1.5GiB", sandbox.FormatSize(1536<<20+1))
 
 	for _, text := range []string{"", "4GB", "0GiB", "04GiB", "4 GiB", "4294967297GiB"} {
 		_, err := sandbox.ParseSize(text)

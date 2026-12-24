@@ -27,18 +27,32 @@ import (
 var (
 	// memoryKill is in the error of a command whose process the kernel of
 	// the VM killed at the memory limit, and memoryEnd in that of a command
-	// in a sandbox that init ended at it.
+	// in a sandbox that Dagu ended at it.
 	memoryKill = []string{"the sandbox ran out of memory at its limit of 256MiB, and its kernel killed a process of the command"}
-	memoryEnd  = []string{"the sandbox ran out of memory at its limit of 256MiB", "files in memory hold it, which no kill frees, so Dagu ended the sandbox"}
+	memoryEnd  = []string{"the sandbox ran out of memory at its limit of 256MiB, and files in memory hold it, which no kill frees, so Dagu ended the sandbox"}
 	// afterOwnerKill is what a file holds after a kill of the owner, which
-	// was "kept" when the sandbox stopped and "changed" since: the disk of
-	// the VM is as after a power loss, with the change if it reached the
-	// disk.
+	// was "kept" at the last save and "changed" since: the disk of the VM is
+	// as after a power loss, with the change if it reached the disk.
 	afterOwnerKill = []string{"kept", "changed"}
-	// closeAndKeep ends a lease, and waits until the sandbox kept its files:
-	// the VM has them all on its disk once it stopped.
-	closeAndKeep = closeAndStop
 )
+
+// closeAndSave ends the lease of sb on the sandbox in dir, and waits until
+// the idle sandbox saved its files: the owner then removes its record of
+// what the kept files lack.
+func closeAndSave(t *testing.T, sb *owner.Sandbox, dir string) {
+	t.Helper()
+	require.FileExists(t, filepath.Join(dir, "unsaved"))
+	require.NoError(t, sb.Close())
+	eventually(t, time.Minute, func() bool {
+		_, err := os.Stat(filepath.Join(dir, "unsaved"))
+		return errors.Is(err, os.ErrNotExist)
+	}, "the idle sandbox saved its files")
+}
+
+// awaitLimitEnd returns at once: the VM has no save at its memory limit
+// that outlasts its processes, and the next command comes while init writes
+// the disk and the VM powers off.
+func awaitLimitEnd(*testing.T, string) {}
 
 // plantShares tries to put a folder and a link to victim in the folder of
 // shares, at names that shares once had, which the VM keeps from programs.
@@ -67,7 +81,7 @@ func guestTests(t *testing.T) string {
 // TestKillVM checks that a kill of the helper of the VM, or of the process
 // that runs the VM, ends the sandbox and the command that ran in it, leaves
 // no process of the VM, and that the next command starts the sandbox again
-// with the files on its disk.
+// with the files on its disk, and hears that they may lack changes.
 func TestKillVM(t *testing.T) {
 	requireHost(t)
 	for name, processesOf := range map[string]func(string) []int{
@@ -76,7 +90,10 @@ func TestKillVM(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := namedDir("kill-" + name)
-			sb := open(t, named("kill-"+name))
+			req := named("kill-" + name)
+			var log syncBuffer
+			req.Log = &log
+			sb := open(t, req)
 			defer func() { _ = sb.Close() }()
 			mustSh(t, sb, "echo written > /root/file && sync")
 			done := startSh(t, sb, "echo started; exec sleep 1000")
@@ -87,8 +104,34 @@ func TestKillVM(t *testing.T) {
 			eventually(t, 10*time.Second, func() bool { return len(sandboxProcesses(dir)) == 0 },
 				"no process of the sandbox is left")
 			assert.Equal(t, "written", mustSh(t, sb, "cat /root/file"))
+			assert.Contains(t, log.String(), "which may lack changes that steps made to them: the sandbox ended")
 		})
 	}
+}
+
+// TestIdleSave checks that the save of an idle sandbox writes to the disk
+// of the VM what the sandbox wrote: a kill of the VM after the save loses
+// none of it, and the next step hears of no lost change.
+func TestIdleSave(t *testing.T) {
+	requireHost(t)
+	req := named("idle-save")
+	dir := namedDir("idle-save")
+	sb := open(t, req)
+	mustSh(t, sb, "echo saved > /root/file")
+	// The kill comes right after the save, before the idle sandbox stops.
+	pids := vmProcesses(dir)
+	require.Len(t, pids, 1)
+	closeAndSave(t, sb, dir)
+	kill9(t, pids[0])
+	eventually(t, 10*time.Second, func() bool { return len(sandboxProcesses(dir)) == 0 },
+		"no process of the sandbox is left")
+
+	var log syncBuffer
+	req.Log = &log
+	sb = open(t, req)
+	defer func() { _ = sb.Close() }()
+	assert.Equal(t, "saved", mustSh(t, sb, "cat /root/file"))
+	assert.NotContains(t, log.String(), "may lack changes")
 }
 
 // TestClock checks that the clock of the VM shows the time of the Mac when

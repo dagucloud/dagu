@@ -1,0 +1,4 @@
+steps:
+  - id: a
+    sandbox: { network: ["*", "host.internal"] }
+    run: ls
