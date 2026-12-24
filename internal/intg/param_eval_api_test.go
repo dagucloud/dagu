@@ -14,6 +14,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/require"
 )
@@ -108,6 +109,60 @@ func TestAPIParamEval(t *testing.T) {
 		status = waitForEditRetryStoredStatus(t, server, dag.name, startID, ir.Succeeded)
 		require.Equal(t, []string{"stamp=value-2"}, status.ParamsList)
 		require.Equal(t, 2, dag.evals(t))
+	})
+
+	// The run gets the params as the request gave them: a value without a name
+	// stays the value of its own param, and a JSON value keeps its type.
+	t.Run("KeepsTheGivenParams", func(t *testing.T) {
+		t.Parallel()
+		for name, queue := range map[string]string{"intg_eval_given": "", "intg_eval_given_queue": "queue: q-${params.x}\n"} {
+			file := filepath.Join(t.TempDir(), "params.json")
+			spec := fmt.Sprintf(`name: %s
+%sparams:
+  - name: x
+    eval: '$(echo computed)'
+  - bee
+  - name: count
+    type: integer
+    default: 1
+steps:
+  - run: printf '%%s' "$DAG_PARAMS_JSON" > "%s"
+`, name, queue, file)
+			server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: name, Spec: &spec}).
+				ExpectStatus(http.StatusCreated).Send(t)
+
+			startID, enqueueID, params := "start", "enqueue", `{"count": 3}`
+			server.Client().Post("/api/v1/dags/"+name+"/start", api.ExecuteDAGJSONRequestBody{DagRunId: &startID, Params: &params}).
+				ExpectStatus(http.StatusOK).Send(t)
+			status := waitForEditRetryStoredStatus(t, server, name, startID, ir.Succeeded)
+			require.Equal(t, []string{"x=computed", "2=bee", "count=3"}, status.ParamsList)
+			payload, err := os.ReadFile(file)
+			require.NoError(t, err)
+			require.Contains(t, string(payload), `{"count": 3`)
+
+			server.Client().Post("/api/v1/dags/"+name+"/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{DagRunId: &enqueueID, Params: &params}).
+				ExpectStatus(http.StatusOK).Send(t)
+			status = waitForEditRetryStoredStatus(t, server, name, enqueueID, ir.Queued)
+			if queue == "" {
+				require.Equal(t, []string{"2=bee", "count=3"}, status.ParamsList)
+			} else {
+				require.Equal(t, []string{"x=computed", "2=bee", "count=3"}, status.ParamsList)
+			}
+		}
+	})
+
+	// The size limit holds for the params that the run gets, the computed ones
+	// included.
+	t.Run("LimitsTheParamsOfTheRun", func(t *testing.T) {
+		t.Parallel()
+		dag := createEvalDAG(t, server, "intg_eval_limit", "queue: q-${params.stamp}\n")
+		params := `{"WEBHOOK_PAYLOAD":"`
+		params += strings.Repeat("a", launcher.MaxParamsSize-len(params)-2) + `"}`
+		for _, path := range []string{"/start", "/enqueue"} {
+			resp := server.Client().Post("/api/v1/dags/"+dag.name+path, api.EnqueueDAGDAGRunJSONRequestBody{Params: &params}).
+				ExpectStatus(http.StatusBadRequest).Send(t)
+			require.Contains(t, resp.Body, "byte limit")
+		}
 	})
 
 	t.Run("FailedEvalFailsTheRun", func(t *testing.T) {

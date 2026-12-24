@@ -536,6 +536,50 @@ steps:
 	assert.Contains(t, evaluated.Env, "FROM_DOTENV=value")
 }
 
+// The run binds and types the params as its caller gave them: a value without a
+// name goes to the param at its position, and a JSON payload stays as written.
+// A queued run binds the values that it recorded to the same params.
+func TestEvaluateDeferredParams_KeepsGivenParams(t *testing.T) {
+	t.Parallel()
+
+	const positional = "params:\n  - name: x\n    eval: computed\n  - bee\n  - cee\nsteps:\n  - run: echo\n"
+	const typed = "params:\n  - name: id\n    eval: computed\n  - name: count\n    type: integer\n    default: 1\nsteps:\n  - run: echo\n"
+	for _, tt := range []struct {
+		name, yaml string
+		params     []string
+		want       []string
+		wantJSON   string
+	}{
+		{name: "PositionalDefault", yaml: positional, want: []string{"x=computed", "2=bee", "3=cee"}, wantJSON: `{"2":"bee","3":"cee","x":"computed"}`},
+		{name: "PositionalValues", yaml: positional, params: []string{"foo bar"}, want: []string{"x=foo", "2=bar", "3=cee"}, wantJSON: `{"2":"bar","3":"cee","x":"foo"}`},
+		{name: "JSONObject", yaml: typed, params: []string{`{"count": 3}`}, want: []string{"id=computed", "count=3"}, wantJSON: `{"count": 3}`},
+		{name: "JSONArray", yaml: typed, params: []string{`[{"count": 3}]`}, want: []string{"id=computed", "count=3"}, wantJSON: `[{"count": 3}]`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			loaded, err := spec.LoadYAML(context.Background(), []byte(tt.yaml), spec.WithParams(tt.params))
+			require.NoError(t, err)
+			data, err := json.Marshal(loaded)
+			require.NoError(t, err)
+			recorded := loaded.Params
+
+			started, err := spec.EvaluateDeferredParams(context.Background(), loaded, nil, cmnvalue.BuiltinContext{})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, started.Params)
+			assert.Equal(t, tt.wantJSON, started.ParamsJSON)
+
+			var snapshot ir.DAG
+			require.NoError(t, json.Unmarshal(data, &snapshot))
+			queued, err := spec.RebuildFromYAML(context.Background(), &snapshot, spec.QuoteRuntimeParams(recorded, snapshot.ParamDefs))
+			require.NoError(t, err)
+			queued, err = spec.EvaluateDeferredParams(context.Background(), queued, nil, cmnvalue.BuiltinContext{})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, queued.Params)
+		})
+	}
+}
+
 // A param given an empty value keeps it, and its eval does not run, when the
 // params that wait for the run get their values.
 func TestEvaluateDeferredParams_EmptyValue(t *testing.T) {

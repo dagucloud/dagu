@@ -52,6 +52,8 @@ type dagParamEntry struct {
 	Eval     string
 	// Deferred marks an eval that waits for the run's values.
 	Deferred bool
+	// Evaluated marks a value that the load's eval decided.
+	Evaluated bool
 }
 
 func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
@@ -71,7 +73,7 @@ func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 	defaultEntries := cloneParamEntries(plan.entries)
 	defaultPairs := runtimePairsFromEntries(defaultEntries)
 	finalPairs := defaultPairs
-	var deferred []string
+	var deferred, evaluated []string
 
 	switch plan.kind {
 	case dagParamKindLegacy:
@@ -92,7 +94,7 @@ func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 				return nil, err
 			}
 			finalPairs = runtimePairsFromEntries(finalEntries)
-			deferred = deferredParamNames(finalEntries)
+			deferred, evaluated = evalParamNames(finalEntries)
 
 			// Eval-backed inline params may depend on mutable state or perform command
 			// execution, so reuse the execution-time resolution instead of running
@@ -110,7 +112,7 @@ func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 		defaultPairs = runtimePairsFromEntries(defaultEntries)
 		if !resolveRuntimeParams {
 			finalPairs = defaultPairs
-			deferred = deferredParamNames(defaultEntries)
+			deferred, evaluated = evalParamNames(defaultEntries)
 		}
 
 	case dagParamKindExternalSchema:
@@ -162,13 +164,14 @@ func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 	}
 
 	return &paramsResult{
-		Params:         params,
-		DefaultParams:  defaultParams,
-		ParamDefs:      cloneParamDefs(plan.paramDefs),
-		ParamSchema:    paramSchema,
-		ParamsJSON:     paramsJSON,
-		DeferredParams: deferred,
-		AcceptedParams: plan.closedParamNames(),
+		Params:          params,
+		DefaultParams:   defaultParams,
+		ParamDefs:       cloneParamDefs(plan.paramDefs),
+		ParamSchema:     paramSchema,
+		ParamsJSON:      paramsJSON,
+		DeferredParams:  deferred,
+		EvaluatedParams: evaluated,
+		AcceptedParams:  plan.closedParamNames(),
 	}, nil
 }
 
@@ -205,14 +208,18 @@ func selectorReadsValues(ctx buildContext, d *dag) bool {
 	return false
 }
 
-func deferredParamNames(entries []dagParamEntry) []string {
-	var names []string
+// evalParamNames returns the names of the params whose eval waits for the run,
+// and of those whose eval ran.
+func evalParamNames(entries []dagParamEntry) (deferred, evaluated []string) {
 	for i, entry := range entries {
-		if entry.Deferred {
-			names = append(names, paramScopeName(entry, i))
+		switch {
+		case entry.Deferred:
+			deferred = append(deferred, paramScopeName(entry, i))
+		case entry.Evaluated:
+			evaluated = append(evaluated, paramScopeName(entry, i))
 		}
 	}
-	return names
+	return deferred, evaluated
 }
 
 func shouldResolveRuntimeParams(ctx buildContext) bool {

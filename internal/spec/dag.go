@@ -596,6 +596,7 @@ var metadataParamsEnvStage = transformStage{
 	dagField("param_schema", buildParamSchema, func(out *ir.DAG, v json.RawMessage) { out.ParamSchema = v }),
 	dagField("params_json", buildParamsJSON, func(out *ir.DAG, v string) { out.ParamsJSON = v }),
 	dagField("deferred_params", buildDeferredParams, func(out *ir.DAG, v []string) { out.DeferredParams = v }),
+	dagField("evaluated_params", buildEvaluatedParams, func(out *ir.DAG, v []string) { out.EvaluatedParams = v }),
 	dagField("accepted_params", buildAcceptedParams, func(out *ir.DAG, v []string) { out.AcceptedParams = v }),
 	dagField("env", buildEnvs, func(out *ir.DAG, v []string) { out.Env = v }),
 }
@@ -1536,14 +1537,11 @@ func (s *dagBuildState) capturePresolvedBuildEnv() {
 	}
 }
 
-// markParamsEvaluated records whether the build ran a param's eval, its own
-// or its base config's, to resolve the queue or worker selector.
-func (s *dagBuildState) markParamsEvaluated() {
-	if s.ctx.opts.Has(buildFlagNoEval) || !s.ctx.opts.Has(buildFlagEvalPlacement) {
-		return
+func (s *dagBuildState) keepGivenParams() {
+	if params := s.ctx.opts.Parameters; params != "" {
+		s.result.GivenParams = append(s.result.GivenParams, params)
 	}
-	s.result.ParamsEvaluated = s.ctx.baseDAG != nil && s.ctx.baseDAG.ParamsEvaluated ||
-		slices.ContainsFunc(s.result.ParamDefs, func(def ir.ParamDef) bool { return def.Eval != "" })
+	s.result.GivenParams = append(s.result.GivenParams, s.ctx.opts.ParametersList...)
 }
 
 func (s *dagBuildState) markEnvEvaluated() {
@@ -1583,7 +1581,7 @@ func (d *dag) build(ctx buildContext) (*ir.DAG, error) {
 	state.validateDates()
 	state.resolveWorkerSelector()
 	state.resolveQueue()
-	state.markParamsEvaluated()
+	state.keepGivenParams()
 	state.markEnvEvaluated()
 	state.buildActionGraph()
 	state.collectCredentialRefs()
@@ -2632,6 +2630,8 @@ type paramsResult struct {
 	ParamsJSON    string // JSON representation of resolved params (original payload when provided as JSON)
 	// DeferredParams names the params whose eval waits for the run.
 	DeferredParams []string
+	// EvaluatedParams names the params whose eval ran.
+	EvaluatedParams []string
 	// AcceptedParams holds the value of ir.DAG.AcceptedParams.
 	AcceptedParams []string
 }
@@ -2723,6 +2723,14 @@ func buildDeferredParams(ctx buildContext, d *dag) ([]string, error) {
 		return nil, err
 	}
 	return result.DeferredParams, nil
+}
+
+func buildEvaluatedParams(ctx buildContext, d *dag) ([]string, error) {
+	result, err := parseParamsInternal(ctx, d)
+	if err != nil {
+		return nil, err
+	}
+	return result.EvaluatedParams, nil
 }
 
 func buildAcceptedParams(ctx buildContext, d *dag) ([]string, error) {

@@ -301,6 +301,30 @@ func TestParamEvalRunsOnceInTheRun(t *testing.T) {
 	dagu.ExpectFileContent("id.txt", "id=job-process-process env=job-process-process\n")
 }
 
+// The run gives a param its computed value and keeps the params that its caller
+// gave: a value without a name stays the value of its own param, and a JSON
+// payload keeps its types.
+func TestParamEvalKeepsTheGivenParams(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the DAG uses POSIX commands")
+	}
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	env := []string{"DAGU_HOME=" + t.TempDir()}
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{want: `computed bee 1 {"2":"bee","count":"1","id":"computed"}`},
+		{args: []string{"--", "given", "sea"}, want: `given sea 1 {"2":"sea","count":"1","id":"given"}`},
+		{args: []string{"--params", `{"count": 3}`}, want: `computed bee 3 {"count": 3}`},
+	} {
+		dagu.RunWithEnv(env, append([]string{"start", "param_eval_given.yaml"}, tt.args...)...).ExpectExitCode(0)
+		dagu.ExpectFileContent("params.txt", tt.want)
+	}
+}
+
 // A queue that reads a param places the run before it starts, so the command
 // that queues the run evaluates the param.
 func TestParamEvalForTheQueueRunsAsTheRunIsQueued(t *testing.T) {

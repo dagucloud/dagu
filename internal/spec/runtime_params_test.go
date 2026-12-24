@@ -306,35 +306,46 @@ params:
 	assert.JSONEq(t, `{"base_dir":"/custom/base","output_dir":"/custom/base/output"}`, evaluated.ParamsJSON)
 }
 
-// A run placed by a param's eval gets every value that the load resolved, and a
-// load with them resolves the same values. The members of a JSON object keep
-// their types. Other starts pass their params on as given.
+// A run placed by a param's eval gets the params as its caller wrote them and
+// the values that the load computed. Other runs get the params alone. A load
+// with them resolves the same values.
 func TestStartParams(t *testing.T) {
 	t.Parallel()
 
+	const queue = "queue: q-${params.zone}\n"
 	const typed = "params:\n  - name: region\n    eval: us east\n  - name: count\n    type: integer\n    default: 3\n"
+	const positional = "params:\n  - name: region\n    eval: us east\n  - bee\n"
 	for _, tt := range []struct {
-		name, yaml, params, want string
+		name, yaml string
+		params     any
+		want       string
 	}{
-		{name: "Tokens", yaml: "queue: q-${params.zone}\n" + typed, params: "count=5", want: `{"count":"5","region":"us east","zone":"a"}`},
-		{name: "Positional", yaml: "queue: q-${params.zone}\nparams: foo bar\n", params: "x", want: `{"1":"x","2":"bar","zone":"a"}`},
-		{name: "JSONObject", yaml: "queue: q-${params.zone}\n" + typed, params: `{"count":5}`, want: `{"count":5,"region":"us east","zone":"a"}`},
-		{name: "JSONGivesTheParam", yaml: "queue: q-${params.zone}\n" + typed, params: `{"zone":"<b>"}`, want: `{"count":"3","region":"us east","zone":"<b>"}`},
-		{name: "NoFieldReadsAParam", yaml: typed, params: `{"count":5}`, want: `{"count":5}`},
+		{name: "NoParams", yaml: queue + typed, params: "", want: `region="us east" zone="a"`},
+		{name: "Tokens", yaml: queue + typed, params: "count=5", want: `count="5" region="us east" zone="a"`},
+		{name: "List", yaml: queue + typed, params: []string{`count="5"`, `region="eu west"`}, want: `count="5" region="eu west" zone="a"`},
+		{name: "OpenQuote", yaml: queue + positional, params: `"x`, want: `"x" zone="a"`},
+		{name: "PositionalDefault", yaml: queue + positional, params: "", want: `region="us east" zone="a"`},
+		{name: "JSONObject", yaml: queue + typed, params: `{"count": 5}`, want: `{"count": 5,"region":"us east","zone":"a"}`},
+		{name: "JSONEmptyObject", yaml: queue + typed, params: `{}`, want: `{"region":"us east","zone":"a"}`},
+		{name: "JSONArray", yaml: queue + positional, params: `["x"]`, want: `["x",{"zone":"a"}]`},
+		{name: "JSONGivesTheParam", yaml: queue + typed, params: `{"zone":"<b>"}`, want: `{"zone":"<b>","region":"us east"}`},
+		{name: "NoFieldReadsAParam", yaml: typed, params: `{"count": 5}`, want: `{"count": 5}`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
 			base := filepath.Join(t.TempDir(), "base.yaml")
 			require.NoError(t, os.WriteFile(base, []byte("params:\n  - name: zone\n    eval: a\n"), 0o600))
-			dag, err := LoadYAML(context.Background(), []byte(tt.yaml), WithParams(tt.params), WithBaseConfig(base))
-			require.NoError(t, err)
+			load := func(params any) *ir.DAG {
+				dag, err := LoadYAML(context.Background(), []byte(tt.yaml), WithParams(params), WithBaseConfig(base))
+				require.NoError(t, err)
+				return dag
+			}
 
-			started := StartParams(dag, tt.params)
+			dag := load(tt.params)
+			started := StartParams(dag)
 			assert.Equal(t, tt.want, started)
-			run, err := LoadYAML(context.Background(), []byte(tt.yaml), WithParams(started), WithBaseConfig(base))
-			require.NoError(t, err)
-			assert.Equal(t, dag.Params, run.Params)
+			assert.Equal(t, dag.Params, load(started).Params)
 		})
 	}
 }

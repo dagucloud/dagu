@@ -179,10 +179,12 @@ type DAG struct {
 	// evaluates them as it starts. They have no value until then, and so the
 	// env built with the DAG may lack them.
 	DeferredParams []string `json:"deferredParams,omitempty"`
-	// ParamsEvaluated reports that the load evaluated params for the queue or
-	// worker selector that reads them. A run placed by these Params takes them
-	// as its own.
-	ParamsEvaluated bool `json:"-"`
+	// GivenParams holds the params that the DAG was loaded with, as the caller
+	// wrote them: without defaults, evals, or the names of positional values.
+	GivenParams []string `json:"-"`
+	// EvaluatedParams names the params whose eval the load ran. A load runs
+	// one before the run only for a queue or worker selector that reads params.
+	EvaluatedParams []string `json:"-"`
 	// AcceptedParams lists the named params that the DAG and its base config
 	// declare, sorted, when a run can pass no other name but those Dagu passes
 	// itself. It is nil when the DAG declares no named param or leaves the set

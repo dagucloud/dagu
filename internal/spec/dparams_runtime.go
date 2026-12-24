@@ -109,26 +109,51 @@ func ResolveRuntimeParams(ctx context.Context, dag *ir.DAG, params any, opts Res
 	return resolved, nil
 }
 
-// StartParams returns the params to start a run of dag with, which params
-// resolved: params themselves, or, when dag's queue or worker selector reads a
-// param that the load evaluated, every value the load resolved, as a JSON
-// object. The run then keeps the values that placed it. The members of params
-// that are a JSON object keep their types.
-func StartParams(dag *ir.DAG, params string) string {
-	if !dag.ParamsEvaluated {
-		return params
+// StartParams returns the params that start a run of dag, which was loaded with
+// the run's params: those params as given, and the values that the load
+// computed, so the run keeps the values that placed it.
+func StartParams(dag *ir.DAG) string {
+	return paramsWithValues(dag.GivenParams, dag.EvaluatedParams, dag.ParamsMap())
+}
+
+// paramsWithValues returns the params given, as one text, with a value for each
+// of names that they do not set. A JSON payload stays one, as it was written.
+func paramsWithValues(given, names []string, values map[string]string) string {
+	text := strings.Join(given, " ")
+	pairs, err := parseOverridePairs("", given)
+	if err != nil {
+		return text // The load that reads the params reports the error.
 	}
-	resolved := make(map[string]any, len(dag.Params))
-	for _, param := range dag.Params {
-		name, value, _ := strings.Cut(param, "=")
-		resolved[name] = value
-	}
-	if given, ok := decodeJSONNumbers(detectJSONParams(params)); ok {
-		if members, ok := given.(map[string]any); ok {
-			maps.Copy(resolved, members)
+	added := make(map[string]any)
+	for _, name := range names {
+		if !slices.ContainsFunc(pairs, func(pair paramPair) bool { return pair.Name == name }) {
+			added[name] = values[name]
 		}
 	}
-	return jsonParamText(resolved)
+	if len(added) == 0 {
+		return text
+	}
+	if payload := detectJSONParams(text); payload != "" {
+		body, end := payload[:len(payload)-1], payload[len(payload)-1:]
+		if strings.TrimSpace(body[1:]) != "" {
+			body += ","
+		}
+		members := jsonParamText(added)
+		if end == "}" {
+			return body + strings.TrimPrefix(members, "{")
+		}
+		return body + members + end
+	}
+	// Quoted again, a malformed value cannot take in the one after it.
+	parts := make([]string, 0, len(pairs)+len(added))
+	for _, pair := range append(pairs, jsonObjectParams(added)...) {
+		part := QuoteParamValue(pair.Value)
+		if pair.Name != "" {
+			part = pair.Name + "=" + part
+		}
+		parts = append(parts, part)
+	}
+	return strings.Join(parts, " ")
 }
 
 // ReloadRuntimeSnapshot reloads a DAG from its captured source with runtime
@@ -210,21 +235,17 @@ func runtimeParamLoadOptions(dag *ir.DAG, params any, opts ResolveRuntimeParamsO
 	return loadOpts, nil
 }
 
+// positionalParamKeys returns the numbers of the unnamed params before the
+// first named one. Only their values go back to the same params without a key:
+// the number of a later one also counts the named params before it.
 func positionalParamKeys(paramDefs []ir.ParamDef) map[string]struct{} {
-	if len(paramDefs) == 0 {
-		return nil
-	}
-
 	keys := make(map[string]struct{})
-	position := 1
-	for _, def := range paramDefs {
+	for i, def := range paramDefs {
 		if def.Name != "" {
-			continue
+			break
 		}
-		keys[strconv.Itoa(position)] = struct{}{}
-		position++
+		keys[strconv.Itoa(i+1)] = struct{}{}
 	}
-
 	return keys
 }
 
@@ -318,7 +339,8 @@ func resolveLegacyEntries(ctx buildContext, plan *dagParamPlan, rawParams string
 	// its eval decides its value when the run starts.
 	schema := plan.schema
 	if waiting {
-		schema, err = withoutRequired(plan.schema, deferredParamNames(entries))
+		deferred, _ := evalParamNames(entries)
+		schema, err = withoutRequired(plan.schema, deferred)
 		if err != nil {
 			return nil, err
 		}
@@ -380,6 +402,7 @@ func applyOverridePairsTracked(entries []dagParamEntry, override []paramPair) ([
 	result := cloneParamEntries(entries)
 	overridden := make([]bool, len(result))
 	positionalIndex := 0
+	var numbered []paramPair
 
 	for _, pair := range override {
 		if pair.Name == "" {
@@ -409,10 +432,27 @@ func applyOverridePairsTracked(entries []dagParamEntry, override []paramPair) ([
 			found = true
 			break
 		}
-		if !found {
+		switch {
+		case found:
+		case isPositionalName(pair.Name):
+			numbered = append(numbered, pair)
+		default:
 			result = append(result, dagParamEntry{Name: pair.Name, Value: pair.Value, HasValue: true})
 			overridden = append(overridden, true)
 		}
+	}
+
+	// The number of an unnamed param depends on which params before it have a
+	// value, so the named values come first.
+	names := runtimeParamNames(result)
+	for _, pair := range numbered {
+		if i := slices.Index(names, pair.Name); i >= 0 {
+			result[i].Value, result[i].HasValue = pair.Value, true
+			overridden[i] = true
+			continue
+		}
+		result = append(result, dagParamEntry{Name: pair.Name, Value: pair.Value, HasValue: true})
+		overridden = append(overridden, true)
 	}
 
 	return result, overridden, nil
@@ -631,19 +671,33 @@ func isInternalRuntimeParam(name string) bool {
 }
 
 func runtimePairsFromEntries(entries []dagParamEntry) []paramPair {
+	names := runtimeParamNames(entries)
 	pairs := make([]paramPair, 0, len(entries))
-	for _, entry := range entries {
-		if !entry.HasValue {
-			continue
-		}
-		pairs = append(pairs, paramPair{Name: entry.Name, Value: entry.Value})
-	}
-	for i := range pairs {
-		if pairs[i].Name == "" {
-			pairs[i].Name = strconv.Itoa(i + 1)
+	for i, entry := range entries {
+		if entry.HasValue {
+			pairs = append(pairs, paramPair{Name: names[i], Value: entry.Value})
 		}
 	}
 	return pairs
+}
+
+// runtimeParamNames returns the name that each entry has in a run, and "" for
+// an entry that gets no value. An unnamed entry is named by its number among
+// those with a value, which counts an eval that has yet to run.
+func runtimeParamNames(entries []dagParamEntry) []string {
+	names := make([]string, len(entries))
+	number := 0
+	for i, entry := range entries {
+		if !entry.HasValue && strings.TrimSpace(entry.Eval) == "" {
+			continue
+		}
+		number++
+		names[i] = entry.Name
+		if entry.Name == "" {
+			names[i] = strconv.Itoa(number)
+		}
+	}
+	return names
 }
 
 // waitsForRun reports whether a param's eval waits for the run, which loads
@@ -674,6 +728,7 @@ func resolveLegacyEntry(
 		return nil
 	}
 
+	entry.Evaluated = true
 	evalCtx := ctx.ctx
 	if evalCtx == nil {
 		evalCtx = context.Background()
