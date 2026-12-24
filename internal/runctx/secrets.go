@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -82,6 +83,21 @@ func WithWithheldSecrets(scope *cmnvalue.EnvScope) *cmnvalue.EnvScope {
 		}
 	}
 	return scope.WithEntries(restored, cmnvalue.EnvSourceSecret)
+}
+
+// runSecretPrefix starts the label of each secret that a run starts with, in
+// the masked set.
+const runSecretPrefix = "run-secret:" //nolint:gosec // A mask label prefix, not a credential.
+
+// runSecretMasks labels the value of each NAME=value entry, for masking.
+func runSecretMasks(entries []string) map[string]string {
+	masks := make(map[string]string, len(entries))
+	for i, entry := range entries {
+		if _, value, ok := strings.Cut(entry, "="); ok {
+			masks[runSecretPrefix+strconv.Itoa(i)] = value
+		}
+	}
+	return masks
 }
 
 // fetchedSecretPrefix starts the label of each registry secret value that a

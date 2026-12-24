@@ -1005,7 +1005,9 @@ func NewContext(
 	maps.Copy(baseForDAGEnv, managedEnvs)
 
 	runBuiltinContext := buildDAGRunBuiltinContext(dag, dagRunID, managedEnvs, options)
-	evaluatedDAGEnvs := evaluateDAGEnvRuntime(ctx, dag, params, baseForDAGEnv, runScoped, managedEnvs, runBuiltinContext, options.Dates, options.Node)
+	defaultSecrets := slices.Concat(options.profileDefaultSec, options.defaultSecretEnvs)
+	secretMasks := runSecretMasks(slices.Concat(defaultSecrets, options.profileSelectedSec, options.secretEnvs))
+	evaluatedDAGEnvs := evaluateDAGEnvRuntime(ctx, dag, params, baseForDAGEnv, runScoped, secretMasks, managedEnvs, runBuiltinContext, options.Dates, options.Node)
 
 	secretEnvs := stringutil.KeyValuesToMap(options.secretEnvs)
 
@@ -1034,6 +1036,8 @@ func NewContext(
 	scope = scope.WithEntriesOrigin(profileDefaultSecrets, cmnvalue.EnvSourceSecret, runtimeProfileOrigin)
 	scope = scope.WithEntries(defaultEnvs, cmnvalue.EnvSourceDAGEnv)
 	scope = scope.WithEntries(defaultSecretEnvs, cmnvalue.EnvSourceSecret)
+	// The DAG env may hold a default secret that another of its name hides.
+	scope = scope.WithMaskedSecrets(runSecretMasks(defaultSecrets))
 	scope = scope.WithEntries(params, cmnvalue.EnvSourceParam)
 	scope = scope.WithEntries(managedEnvs, cmnvalue.EnvSourceDAGEnv)
 	scope = scope.WithEntries(evaluatedDAGEnvs, cmnvalue.EnvSourceDAGEnv)
@@ -1095,6 +1099,7 @@ func evaluateDAGEnvRuntime(
 	runtimeParams map[string]string,
 	base map[string]string,
 	runScoped map[string]string,
+	secretMasks map[string]string,
 	protected map[string]string,
 	runBuiltinContext cmnvalue.BuiltinContext,
 	dates cmnvalue.Values,
@@ -1133,8 +1138,10 @@ func evaluateDAGEnvRuntime(
 	if host := hostEnv(ctx); host != nil {
 		scope = scope.WithEntries(host, cmnvalue.EnvSourceOS)
 	}
-	scope = scope.WithEntries(base, cmnvalue.EnvSourceDAGEnv)
-	completionScope := cmnvalue.NewEnvScope(nil, false).WithEntries(runScoped, cmnvalue.EnvSourceDAGEnv)
+	// The entries to evaluate, base and runScoped do not tell which of their
+	// values are secrets.
+	scope = scope.WithEntries(base, cmnvalue.EnvSourceDAGEnv).WithMaskedSecrets(secretMasks)
+	completionScope := cmnvalue.NewEnvScope(nil, false).WithEntries(runScoped, cmnvalue.EnvSourceDAGEnv).WithMaskedSecrets(secretMasks)
 
 	for i, entry := range envList {
 		key, value, found := strings.Cut(entry, "=")

@@ -8,14 +8,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 )
 
 var (
 	reVarSubstitution      = regexp.MustCompile(`\$\{([^}]+)\}|\$([A-Za-z_][A-Za-z0-9_]*)|\$([0-9]+)`)
+	varReferenceAtStart    = regexp.MustCompile(`^(?:` + reVarSubstitution.String() + `)`)
 	bindingRefPattern      = regexp.MustCompile(`\$\{([^}]+)\}`)
 	bindingNamePattern     = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 	quotedReferencePattern = regexp.MustCompile(`"\$\{([A-Za-z0-9_]\w*(?:\.[^}]+)?)\}"`)
@@ -141,23 +144,35 @@ func (p protectedReferences) withShield(shield *expandedValueShield) protectedRe
 type expandedValueShieldKey struct{}
 
 // expandedValueShield replaces values expanded from variables, JSON paths,
-// and step outputs with placeholders while command substitution runs.
+// and step outputs with placeholders, so that no later phase expands them
+// again. While command substitution runs, it replaces every value. Otherwise
+// it replaces only the "$" of each reference that is part of a secret: other
+// text keeps its references, such as those of an env entry that names a
+// secret.
 type expandedValueShield struct {
 	taken   string
 	pairs   []string
 	entries []shieldedValue
+
+	secretsOnly bool
+	scope       *EnvScope
+	// selected finds the values that a path selected from a secret. It is nil
+	// until one does.
+	selected *masking.Masker
+	// dollar stands in for the "$" of a secret. It is empty until one does.
+	dollar string
 }
 
-func newExpandedValueShield(input string) *expandedValueShield {
+func newExpandedValueShield(input string, secretsOnly bool, scope *EnvScope) *expandedValueShield {
 	taken := ""
 	if strings.Contains(input, "DAGU_") {
 		taken = input
 	}
-	return &expandedValueShield{taken: taken}
+	return &expandedValueShield{taken: taken, secretsOnly: secretsOnly, scope: scope}
 }
 
-func withExpandedValueShield(ctx context.Context, input string) (context.Context, *expandedValueShield) {
-	shield := newExpandedValueShield(input)
+func withExpandedValueShield(ctx context.Context, input string, opts *options) (context.Context, *expandedValueShield) {
+	shield := newExpandedValueShield(input, !opts.Substitute, GetEnvScope(ctx))
 	return context.WithValue(ctx, expandedValueShieldKey{}, shield), shield
 }
 
@@ -170,11 +185,76 @@ func expandedValueShieldFrom(ctx context.Context) *expandedValueShield {
 }
 
 func (s *expandedValueShield) shield(value string) string {
+	if s.secretsOnly {
+		return s.shieldSecrets(value, value)
+	}
 	return s.record(value, value, false)
 }
 
 func (s *expandedValueShield) shieldQuoted(raw, rendered string) string {
+	if s.secretsOnly {
+		return s.shieldSecrets(raw, rendered)
+	}
 	return s.record(raw, rendered, true)
+}
+
+// shieldSecrets returns rendered, which is raw or raw in quotes, with the "$"
+// of each reference that is part of a secret in raw replaced, also of one in
+// another reference. A reference that extends beyond the secret is not part of
+// it.
+func (s *expandedValueShield) shieldSecrets(raw, rendered string) string {
+	if !strings.Contains(raw, "$") {
+		return rendered
+	}
+	secrets := s.scope.dollarSecrets().Ranges(raw)
+	if s.selected != nil {
+		secrets = append(secrets, s.selected.Ranges(raw)...)
+	}
+	// Quoting adds and drops no "$", so each has the same position in both.
+	parts := strings.SplitAfter(rendered, "$")
+	n := -1
+	for i, char := range raw {
+		if char != '$' {
+			continue
+		}
+		n++
+		inSecret := func(secret [2]int) bool {
+			if i < secret[0] || secret[1] <= i {
+				return false
+			}
+			ref := varReferenceAtStart.FindStringIndex(raw[i:])
+			return ref != nil && i+ref[1] <= secret[1]
+		}
+		if slices.ContainsFunc(secrets, inSecret) {
+			parts[n] = strings.TrimSuffix(parts[n], "$") + s.dollarPlaceholder()
+		}
+	}
+	return strings.Join(parts, "")
+}
+
+func (s *expandedValueShield) dollarPlaceholder() string {
+	if s.dollar == "" {
+		s.dollar = uniqueToken(s.taken, "\uE000DAGU_SECRET_DOLLAR_")
+		s.pairs = append(s.pairs, s.dollar, "$")
+	}
+	return s.dollar
+}
+
+// noteSelected makes value, selected by a path from source, a secret when
+// source is one.
+func (s *expandedValueShield) noteSelected(source, value string) {
+	if s == nil || !s.secretsOnly || !strings.Contains(value, "$") {
+		return
+	}
+	for _, secret := range s.scope.AllSecrets() {
+		if secret == source {
+			if s.selected == nil {
+				s.selected = masking.NewValueMasker(nil)
+			}
+			s.selected.Add(value)
+			return
+		}
+	}
 }
 
 func (s *expandedValueShield) record(raw, rendered string, quotedRef bool) string {
