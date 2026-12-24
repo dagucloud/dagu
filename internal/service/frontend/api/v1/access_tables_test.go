@@ -17,8 +17,10 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
+	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -130,13 +132,18 @@ func TestAccessTablesMatchHandlers(t *testing.T) {
 				w.WriteHeader(http.StatusNoContent)
 			}))
 			t.Cleanup(edge.Close)
-			server := setupWebhookTestServer(t, func(cfg *config.Config) {
-				cfg.Server.RemoteNodes = []config.RemoteNode{{Name: "edge", APIBaseURL: edge.URL + "/api/v1"}}
-				cfg.Server.Permissions = map[config.Permission]bool{
-					config.PermissionWriteDAGs: slices.Contains(granted, config.PermissionWriteDAGs),
-					config.PermissionRunDAGs:   slices.Contains(granted, config.PermissionRunDAGs),
-				}
-			})
+			// experimental_sandbox is on, so that the server serves the
+			// sandbox endpoints.
+			server := setupBuiltinAuthServerWith(t,
+				test.WithConfigMutator(func(cfg *config.Config) {
+					sandboxesOn(cfg)
+					cfg.Server.RemoteNodes = []config.RemoteNode{{Name: "edge", APIBaseURL: edge.URL + "/api/v1"}}
+					cfg.Server.Permissions = map[config.Permission]bool{
+						config.PermissionWriteDAGs: slices.Contains(granted, config.PermissionWriteDAGs),
+						config.PermissionRunDAGs:   slices.Contains(granted, config.PermissionRunDAGs),
+					}
+				}),
+				test.WithServerOptions(frontend.WithSandboxHost(newFakeSandboxHost())))
 			server.CreateDAGFile(t, server.Config.Paths.DAGsDir, "demo", []byte("steps:\n  - run: echo demo\n"))
 			seedRun(t, server.Helper, "demo", "run-1", ir.Succeeded, ir.TriggerTypeManual)
 			adminToken := getWebhookAdminToken(t, server)
