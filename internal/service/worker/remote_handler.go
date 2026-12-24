@@ -945,7 +945,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		if ir.ValidateDAGName(name) != nil {
 			naming = spec.WithDefaultName(fileutil.TrimYAMLFileExtension(filepath.Base(name)))
 		}
-		loadOpts := []spec.LoadOption{naming, spec.DeferQueue()}
+		loadOpts := []spec.LoadOption{naming, spec.DeferAllParamEvals()}
 		// The child runs with the base config of its caller, without its
 		// handlers, which can give it the model connection of its agent.run
 		// steps.

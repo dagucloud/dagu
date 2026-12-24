@@ -508,10 +508,24 @@ func sandboxWorkingDir(ctx buildContext, dag *ir.DAG, step ir.Step) string {
 	return filepath.Join(base, dir)
 }
 
+// loadEnvScope returns the environment that the load has: the one of the
+// process, and the env a process before it resolved for the run.
+func loadEnvScope(ctx buildContext) *cmnvalue.EnvScope {
+	if ctx.envScope != nil && ctx.envScope.scope != nil {
+		return ctx.envScope.scope
+	}
+
+	scope := cmnvalue.NewEnvScope(nil, true)
+	if len(ctx.opts.BuildEnv) > 0 {
+		scope = scope.WithEntries(ctx.opts.BuildEnv, cmnvalue.EnvSourceDotEnv)
+	}
+	return scope
+}
+
 // knownPath returns path with the variables of the environment and a leading ~
 // expanded, or "" when it refers to a value that the load does not have.
 func knownPath(ctx buildContext, path string) string {
-	path = buildParamEvalScope(ctx).ExpandPath(path)
+	path = loadEnvScope(ctx).ExpandPath(path)
 	if strings.Contains(path, "$") {
 		return ""
 	}

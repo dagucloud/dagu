@@ -27,6 +27,8 @@ type buildContext struct {
 	customStepTypes *customStepTypeRegistry
 	// skillLoads keeps the skills that the build of one file reads.
 	skillLoads *skillLoads
+	// sendsFiles reports whether a step of the file names files for its worker.
+	sendsFiles bool
 	// baseDAG contains the built base-config DAG for the current document.
 	// It is used while building child handlers and steps so DAG-level defaults
 	// inherited from base config are visible during executor inference.
@@ -59,6 +61,8 @@ type envScopeState struct {
 	paramsJSON        string
 	paramDeclarations cmnvalue.Values
 	acceptedParams    []string
+	evalParams        []string // Names of the params with an eval
+	deferredParams    []string // Those whose eval waits for the run
 }
 
 type paramsState struct {
@@ -107,11 +111,8 @@ const (
 	buildFlagDeferWorkerSelector
 	buildFlagDeferQueue
 	buildFlagBaseDefinition // Building a base config, before it merges into a DAG
-	buildFlagRunValues      // The run's dates and context are known
-	buildFlagDeferParamEval // Every params[].eval waits for the run
-	// buildFlagDeferAllParamEvals keeps every params[].eval waiting for the
-	// run, also when the worker selector or queue reads a value.
-	buildFlagDeferAllParamEvals
+	buildFlagRunValues      // The run's dates and context are known, so params[].eval runs
+	buildFlagEvalPlacement  // The worker selector or queue reads a value, so params[].eval runs for it
 	buildFlagKeepActionWith // Each action step keeps its with as written
 	buildFlagSkipSkillRead  // A skills list gives names only; no folder is read
 	buildFlagGivenSkills    // A skills list takes buildOpts.Skills; no folder is read

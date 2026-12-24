@@ -23,6 +23,9 @@ import (
 type Result struct {
 	Env      []string
 	Warnings []string
+	// Complete reports whether Env has the dotenv values. They wait for the run
+	// when a dotenv path may read a param that does.
+	Complete bool
 }
 
 // Resolve returns the runtime environment without mutating the DAG definition.
@@ -31,8 +34,12 @@ func Resolve(ctx context.Context, dag *ir.DAG) (Result, error) {
 		return Result{}, nil
 	}
 
-	result := Result{Env: append([]string(nil), dag.Env...)}
+	result := Result{Env: append([]string(nil), dag.Env...), Complete: true}
 	if dag.RuntimeResolved || len(dag.Dotenv) == 0 {
+		return result, nil
+	}
+	if dotenvWaits(dag) {
+		result.Complete = false
 		return result, nil
 	}
 
@@ -59,6 +66,16 @@ func Resolve(ctx context.Context, dag *ir.DAG) (Result, error) {
 		return result, errs
 	}
 	return result, nil
+}
+
+// dotenvWaits reports whether the path of a dotenv file may read a param that
+// has no value before the run starts.
+func dotenvWaits(dag *ir.DAG) bool {
+	params := dag.ParamValues()
+	return slices.ContainsFunc(dag.DeferredParams, func(name string) bool { return params[name] == nil }) &&
+		slices.ContainsFunc(append([]string{dag.WorkingDir}, dag.Dotenv...), func(path string) bool {
+			return cmnvalue.HasReferenceBesides(path, "consts")
+		})
 }
 
 // LoadEnvFiles reads dotenv-syntax files and returns their variables as

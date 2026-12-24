@@ -4,6 +4,7 @@
 package cmd_test
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/binary"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -696,6 +698,81 @@ func TestCmdStart_Only(t *testing.T) {
 			Args: []string{"start", "--run-id=both", "--reuse-from=source", "--only=consume", dag.Location},
 		})
 		require.ErrorContains(t, err, "--reuse-from chooses the steps to run itself")
+	})
+
+	// A run that takes steps from another takes the values that it computed for
+	// its params too, and says which param keeps it from doing so.
+	t.Run("ReusesComputedParams", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS == "windows" {
+			t.Skip("the eval reads /dev/urandom")
+		}
+		th := test.SetupCommand(t)
+		const evalDAG = `params:
+  - name: x
+    eval: "$(od -An -N8 -tx1 /dev/urandom | tr -d ' \\n')"
+` + outputsDAG
+		dag := th.DAG(t, evalDAG)
+		edit := func(replacements ...string) {
+			require.NoError(t, os.WriteFile(dag.Location, []byte(strings.NewReplacer(replacements...).Replace(evalDAG)), 0o600))
+		}
+		start := func(args ...string) error {
+			return th.RunCommandWithError(t, cmd.Start(), test.CmdTest{
+				Args: append(append([]string{"start"}, args...), dag.Location),
+			})
+		}
+		for _, id := range []string{"source", "other"} {
+			require.NoError(t, start("--run-id="+id))
+		}
+		source := readRunStatus(t, th, dag.Name, "source")
+		require.Len(t, source.ParamsList, 1)
+
+		require.NoError(t, start("--run-id=selected", "--only=consume", "--outputs-from=source"))
+		require.NoError(t, start("--run-id=named", "--only=consume", "--output-from=produce=source"))
+		edit("echo got-", "echo now-")
+		require.NoError(t, start("--run-id=reused", "--reuse-from=source"))
+		for _, id := range []string{"selected", "named", "reused"} {
+			status := readRunStatus(t, th, dag.Name, id)
+			require.Equal(t, []ir.NodeStatus{ir.NodeSkipped, ir.NodeSucceeded}, nodeStatuses(status), id)
+			require.Equal(t, source.ParamsList, status.ParamsList, id)
+		}
+
+		// Two runs that computed different values give none.
+		err := start("--run-id=mixed", "--only=consume", "--outputs-from=source", "--output-from=produce=other")
+		require.ErrorContains(t, err, "step produce cannot be reused from run other: the parameters (x) changed since that run")
+
+		edit("-N8", "-N4", "echo got-", "echo now-")
+		err = start("--run-id=refused", "--only=consume", "--outputs-from=source")
+		require.ErrorContains(t, err, "step produce cannot be reused from run source: the parameters (x) changed since that run")
+		var stderr bytes.Buffer
+		reuse := cmd.Start()
+		reuse.SetErr(&stderr)
+		th.RunCommand(t, reuse, test.CmdTest{Args: []string{"start", "--run-id=rerun", "--reuse-from=source", dag.Location}})
+		require.Contains(t, stderr.String(), "reusing no step from run source: the parameters (x) changed since that run")
+		rerun := readRunStatus(t, th, dag.Name, "rerun")
+		require.Equal(t, []ir.NodeStatus{ir.NodeSucceeded, ir.NodeSucceeded}, nodeStatuses(rerun))
+		require.Len(t, rerun.ParamsList, 1)
+		require.NotEqual(t, source.ParamsList, rerun.ParamsList)
+	})
+
+	// A run that reuses no step computes its params anew.
+	t.Run("ReusesNoComputedParamWithoutAStep", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS == "windows" {
+			t.Skip("the eval reads /dev/urandom")
+		}
+		th := test.SetupCommand(t)
+		dag := th.DAG(t, `params:
+  - name: x
+    eval: "$(od -An -N8 -tx1 /dev/urandom | tr -d ' \\n')"
+`+outputsDAG)
+		th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", "--run-id=source", dag.Location}})
+		th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", "--run-id=again", "--reuse-from=source", dag.Location}})
+
+		again := readRunStatus(t, th, dag.Name, "again")
+		require.Equal(t, []ir.NodeStatus{ir.NodeSucceeded, ir.NodeSucceeded}, nodeStatuses(again))
+		require.Len(t, again.ParamsList, 1)
+		require.NotEqual(t, readRunStatus(t, th, dag.Name, "source").ParamsList, again.ParamsList)
 	})
 
 	// --output-from names the run that gives the outputs of one skipped step,
