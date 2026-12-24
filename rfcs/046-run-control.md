@@ -151,6 +151,9 @@ rerun load@1  ->  load@2 running,  report: pending  (nothing to reset)
   epoch. One that is not current changes nothing.
 - **A retry that cannot start changes nothing.** The epoch advances when the
   execution starts, so there is no old state to restore.
+- **An accepted retry that waits for a slot is `queued`.** The steps that the
+  failure blocked stay blocked, but it blocks no other step until the retry
+  starts or is refused. A refused retry leaves the failure as it was.
 - An execution whose basis is out of date is not a result. It is stopped if it
   still runs, and its step does not start again until it has ended.
 
@@ -289,7 +292,8 @@ with `--step`.
 ## Evidence
 
 Two throwaway models checked every reachable state of the design. They are not in
-the repository. The second becomes the test of the core in delivery step 1.
+the repository. The laws of the second are the test of the core in delivery
+step 1.
 
 **The door**, with crashes on both sides and late bells:
 
@@ -356,8 +360,11 @@ or ended run.
 
 Each step ships alone and removes the code that it replaces.
 
-1. **Core.** `Apply`, `Next`, and `View` as a package without I/O, with the
-   second model as its test. "Blocked" becomes computed. No visible change.
+1. **Core.** What can start, what is blocked, and the run's status, decided
+   without I/O in private files of `internal/runtime`, since only the runner
+   uses them. The test checks the laws of the second model. `Apply` as one
+   function, epochs, and the basis come with their first caller, in steps 2 and
+   3. No new commands.
 2. **Door.** The control log, the locked park, and `stop` moved onto it.
 3. **Retry during a run.** Any failed step of a running run, at the root or in a
    child run, including one in a finished call. The scenarios of #5590 become
