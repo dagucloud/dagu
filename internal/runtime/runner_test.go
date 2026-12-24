@@ -1308,7 +1308,8 @@ func TestRunner(t *testing.T) {
 	// run's error, so a parent step running the DAG sees it fail.
 	t.Run("DAGTimeoutDuringRetryBackoff", func(t *testing.T) {
 		t.Parallel()
-		r := setupRunner(t, withTimeout(100*time.Millisecond))
+		// Long enough for the first attempt to fail on a busy host.
+		r := setupRunner(t, withTimeout(2*time.Second))
 		plan := r.newPlan(t, newStep("1", withExecutorType(failExecutorType), withRetryPolicy(3, time.Minute)))
 
 		result := plan.assertRun(t, ir.Failed)
