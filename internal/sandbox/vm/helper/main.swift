@@ -15,6 +15,11 @@ let shareTag = "shares"
 /// The kernel's command line, which starts init in its mode for the VM.
 let kernelCommandLine = "-- vm"
 
+/// The vsock ports of the host at which init opens its streams, HostPort
+/// and ConsolePort of package wire.
+let hostPort: UInt32 = 1024
+let consolePort: UInt32 = 1025
+
 /// The most bytes that one read moves between vsock and a Unix socket.
 let bufferSize = 64 << 10
 
@@ -37,9 +42,10 @@ struct Options {
     var cpus = 0
     /// memory is the memory of the VM in MiB.
     var memory: UInt64 = 0
-    /// sockets maps a vsock port of the host to the Unix socket that a
-    /// connection of the guest to the port joins.
-    var sockets: [UInt32: String] = [:]
+    /// host and console are the Unix sockets that the connections of the
+    /// guest to hostPort and consolePort join.
+    var host = ""
+    var console = ""
 
     init(_ arguments: [String]) throws {
         var rest = arguments[...]
@@ -56,18 +62,14 @@ struct Options {
             case "--memory":
                 guard let n = UInt64(value), n > 0 else { throw Failure("--memory \(value) is not a positive number of MiB") }
                 memory = n
-            case "--socket":
-                let parts = value.split(separator: "=", maxSplits: 1).map(String.init)
-                guard parts.count == 2, let port = UInt32(parts[0]), !parts[1].isEmpty else {
-                    throw Failure("--socket \(value) is not PORT=PATH")
-                }
-                guard sockets[port] == nil else { throw Failure("--socket names port \(port) twice") }
-                sockets[port] = parts[1]
+            case "--host": host = value
+            case "--console": console = value
             default:
                 throw Failure("unknown option \(flag)")
             }
         }
-        for (flag, value) in [("--kernel", kernel), ("--initrd", initrd), ("--root", root), ("--disk", disk)] where value.isEmpty {
+        for (flag, value) in [("--kernel", kernel), ("--initrd", initrd), ("--root", root), ("--disk", disk),
+                              ("--host", host), ("--console", console)] where value.isEmpty {
             throw Failure("\(flag) is missing")
         }
         if cpus == 0 { throw Failure("--cpus is missing") }
@@ -76,8 +78,9 @@ struct Options {
 }
 
 /// configuration returns the VM: a kernel, an initial RAM disk, the image
-/// read-only as the first disk, the sandbox's disk as the second, vsock,
-/// and a file system device without folders. It has no other device.
+/// read-only as the first disk, the sandbox's disk as the second, vsock, a
+/// file system device without folders, and a source of random numbers. It
+/// has no other device.
 func configuration(_ options: Options) throws -> VZVirtualMachineConfiguration {
     // The framework reports a missing file as an operation that is not
     // supported.
@@ -118,6 +121,9 @@ func configuration(_ options: Options) throws -> VZVirtualMachineConfiguration {
     config.storageDevices = [VZVirtioBlockDeviceConfiguration(attachment: root), VZVirtioBlockDeviceConfiguration(attachment: disk)]
     config.socketDevices = [VZVirtioSocketDeviceConfiguration()]
     config.directorySharingDevices = [shares]
+    // The kernel cannot seed its random number generator from the timer of
+    // Apple silicon, and getrandom would wait for it forever.
+    config.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
     do {
         try config.validate()
     } catch {
@@ -217,31 +223,46 @@ struct Reply: Encodable {
     let error: String?
 }
 
-/// Machine serves a VM that runs: the connections of the guest to vsock
-/// ports of the host, and the requests to share folders. Each of its methods
-/// runs on the main queue, the queue of the VM.
+/// Machine serves a VM: the connections of the guest to vsock ports of the
+/// host, and the requests to share folders. Each of its methods runs on the
+/// main queue, the queue of the VM.
 final class Machine: NSObject, VZVirtualMachineDelegate, VZVirtioSocketListenerDelegate {
     let vm: VZVirtualMachine
-    let sockets: [UInt32: String]
+    let options: Options
     var shared: [String: VZSharedDirectory] = [:]
+    var consoleOpened = false
 
-    init(_ vm: VZVirtualMachine, sockets: [UInt32: String]) {
+    init(_ vm: VZVirtualMachine, options: Options) {
         self.vm = vm
-        self.sockets = sockets
+        self.options = options
     }
 
     func listen() {
         guard let device = vm.socketDevices.first as? VZVirtioSocketDevice else { fail("the VM has no vsock device") }
         let listener = VZVirtioSocketListener()
         listener.delegate = self
-        for port in sockets.keys {
-            device.setSocketListener(listener, forPort: port)
-        }
+        device.setSocketListener(listener, forPort: hostPort)
+        device.setSocketListener(listener, forPort: consolePort)
     }
 
     func listener(_ listener: VZVirtioSocketListener, shouldAcceptNewConnection connection: VZVirtioSocketConnection,
                   from socketDevice: VZVirtioSocketDevice) -> Bool {
-        guard let path = sockets[connection.destinationPort] else { return false }
+        let path: String
+        switch connection.destinationPort {
+        case hostPort:
+            path = options.host
+        case consolePort:
+            // The framework starts the guest again when it restarts, as
+            // after a panic of its kernel, and init opens the console again.
+            // The sandbox ends instead.
+            if consoleOpened {
+                fail("the VM restarted")
+            }
+            consoleOpened = true
+            path = options.console
+        default:
+            return false
+        }
         do {
             join(connection, try connectUnix(path))
             return true
@@ -305,13 +326,13 @@ do {
     fail(describe(error))
 }
 let vm = VZVirtualMachine(configuration: config)
-let machine = Machine(vm, sockets: options.sockets)
+let machine = Machine(vm, options: options)
 vm.delegate = machine
+machine.listen()
 vm.start { result in
     if case .failure(let error) = result {
         fail("start the VM: \(describe(error))")
     }
-    machine.listen()
     // Standard input ends when the process that started the helper closes
     // it or goes away, even when it was killed.
     Thread.detachNewThread {

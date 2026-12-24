@@ -65,10 +65,9 @@ const (
 	// HostPort is the port at which init opens the streams of package wire.
 	HostPort = 1024
 	// ConsolePort is the port of the console of init: a stream that init
-	// opens before any program of the sandbox runs, and to which it writes
-	// its log. When the host closes it, init ends every process, writes what
-	// the VM's disk holds, and powers the VM off. The host takes the first
-	// stream of this port of each start of the VM, and closes the others.
+	// opens once, before any program of the sandbox runs, and to which it
+	// writes its log. When the host closes it, init ends every process,
+	// writes what the VM's disk holds, and powers the VM off.
 	ConsolePort = 1025
 )
 

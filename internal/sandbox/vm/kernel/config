@@ -2,27 +2,29 @@
 # arm64 allnoconfig. It has no modules, and builds in only what the VM and
 # the programs of a sandbox need. build.sh fails when Kconfig drops a line.
 
-# 4 KiB pages, which every Linux program for ARM64 runs with. The images of
+# 4 KiB pages, which Linux programs for ARM64 expect. The images of
 # internal/sandbox/image have blocks of this size on a Mac.
 CONFIG_ARM64_4K_PAGES=y
 
-# A panic, as when init ends, stops the VM at once instead of hanging it.
+# A panic, as when init ends, restarts the VM at once instead of hanging
+# it. The helper ends a VM that restarts.
 CONFIG_PANIC_TIMEOUT=-1
 
 # The devices of the VM: virtio over PCI for the disks, the shared folders,
-# and vsock, and the clock of the Mac.
+# vsock, and random numbers, and the clock of the Mac.
 CONFIG_PCI=y
 CONFIG_PCI_HOST_GENERIC=y
-CONFIG_PCI_MSI=y
 CONFIG_VIRTIO_MENU=y
 CONFIG_VIRTIO_PCI=y
 CONFIG_BLK_DEV=y
 CONFIG_VIRTIO_BLK=y
+CONFIG_HW_RANDOM=y
+CONFIG_HW_RANDOM_VIRTIO=y
 CONFIG_RTC_CLASS=y
 CONFIG_RTC_HCTOSYS=y
 CONFIG_RTC_DRV_PL031=y
 
-# Init: an initial RAM disk, and the files systems that it mounts. The
+# Init: an initial RAM disk, and the file systems that it mounts. The
 # image is EROFS, the sandbox's own disk is ext4, an overlay joins them as
 # the root, and the shared folders come over virtiofs.
 CONFIG_BLK_DEV_INITRD=y
@@ -64,12 +66,3 @@ CONFIG_IPC_NS=y
 CONFIG_USER_NS=y
 CONFIG_PID_NS=y
 CONFIG_NET_NS=y
-
-# EXPERIMENT: decide after measuring on the Mac.
-CONFIG_VIRTIO_BALLOON=y
-CONFIG_COMPACTION=y
-CONFIG_HW_RANDOM=y
-CONFIG_HW_RANDOM_VIRTIO=y
-CONFIG_TTY=y
-CONFIG_VIRTIO_CONSOLE=y
-CONFIG_PRINTK=y
