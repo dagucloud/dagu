@@ -86,6 +86,7 @@ const SETUP: Setup = {
   subject: 'server:0198:namespace:ops:dag:nightly',
   terraform: 'the configuration',
   cli: 'the script',
+  keys: 'the script of the keys',
   trustBoundary: 'DAG authors can mint a token with any sub.',
   notes: [],
 };

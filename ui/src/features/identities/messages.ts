@@ -19,8 +19,8 @@ export const identityMessages = defineMessages({
     'DAG to trust': 'DAG to trust',
     'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
       'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.',
-    'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
-      'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.',
+    'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. An admin connects it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
+      'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. An admin connects it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
       'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.',
     'Dagu shows the setup of an identity on a remote node only to admins. Open this page on that server instead.':
@@ -39,6 +39,10 @@ export const identityMessages = defineMessages({
       'They also give the trusted DAGs a role on a project. You name both: in DAGU_PROJECT and DAGU_ROLE for the CLI, or in the variables that end in _project and _role for Terraform.',
     'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.':
       'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.',
+    'Apply the trust': 'Apply the trust',
+    'Keys only': 'Keys only',
+    'This script replaces this server’s public keys at the provider and changes nothing else. Run it after a key rotation. If a key leaked, an admin first runs “dagu identity rotate replace”. The provider trusts the leaked key until this script has run.':
+      'This script replaces this server’s public keys at the provider and changes nothing else. Run it after a key rotation. If a key leaked, an admin first runs “dagu identity rotate replace”. The provider trusts the leaked key until this script has run.',
     'Forms of the setup': 'Forms of the setup',
     'Copy the setup': 'Copy the setup',
     'Once the trust is in place, test it with the token that a run gets.':
@@ -100,8 +104,8 @@ export const identityMessages = defineMessages({
     'Whom the tokens are for, which the provider checks.':
       'Whom the tokens are for, which the provider checks.',
     'One DAG': 'One DAG',
-    'The provider trusts each DAG by the path of its file, so each one needs a setup.':
-      'The provider trusts each DAG by the path of its file, so each one needs a setup.',
+    'The provider trusts each DAG by its file name, so each one needs a setup.':
+      'The provider trusts each DAG by its file name, so each one needs a setup.',
     'One namespace': 'One namespace',
     'The provider trusts every DAG of the namespace, or of the workspace while namespaces are off.':
       'The provider trusts every DAG of the namespace, or of the workspace while namespaces are off.',
@@ -123,8 +127,8 @@ export const identityMessages = defineMessages({
     'DAG to trust': '要信任的 DAG',
     'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
       '只要步骤在 Dagu 服务器的主机上运行，DAG 作者就能签发带任意 sub 的令牌。只有当所有运行都交给 worker 时，针对单个 DAG 或单个命名空间的条件才能约束他们。',
-    'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
-      '此服务器未连接到 Dagu Cloud，而 Dagu Cloud 负责向校验令牌的云发布它的密钥。请在“套餐与功能”页面连接。免费许可证即可；离线许可证不会让服务器连接。',
+    'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. An admin connects it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
+      '此服务器未连接到 Dagu Cloud，而 Dagu Cloud 负责向校验令牌的云发布它的密钥。请由管理员在“套餐与功能”页面连接。免费许可证即可；离线许可证不会让服务器连接。',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
       '此服务器还没有签名密钥，而此提供方的设置内容必须包含它。可以在此创建连接的人（例如管理者或管理员）打开此设置内容即可创建密钥。',
     'Dagu shows the setup of an identity on a remote node only to admins. Open this page on that server instead.':
@@ -143,6 +147,10 @@ export const identityMessages = defineMessages({
       '它们还会授予受信任的 DAG 某个项目上的一个角色。两者都由你指定：CLI 使用 DAGU_PROJECT 和 DAGU_ROLE，Terraform 使用以 _project 和 _role 结尾的变量。',
     'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.':
       '此形式包含此服务器的公钥。密钥更换后，请应用此页面上的新内容。在此之前，旧密钥（包括已泄露的密钥）仍受信任。',
+    'Apply the trust': '应用信任设置',
+    'Keys only': '仅密钥',
+    'This script replaces this server’s public keys at the provider and changes nothing else. Run it after a key rotation. If a key leaked, an admin first runs “dagu identity rotate replace”. The provider trusts the leaked key until this script has run.':
+      '此脚本只替换提供方保存的此服务器公钥，不做其他更改。请在密钥轮换后运行它。如果密钥泄露，请先由管理员运行“dagu identity rotate replace”。在此脚本运行之前，提供方仍信任已泄露的密钥。',
     'Forms of the setup': '设置的形式',
     'Copy the setup': '复制设置内容',
     'Once the trust is in place, test it with the token that a run gets.':
@@ -204,8 +212,8 @@ export const identityMessages = defineMessages({
     'Whom the tokens are for, which the provider checks.':
       '令牌的接收方，由提供方检查。',
     'One DAG': '单个 DAG',
-    'The provider trusts each DAG by the path of its file, so each one needs a setup.':
-      '提供方按文件路径信任每个 DAG，因此每个 DAG 都需要设置。',
+    'The provider trusts each DAG by its file name, so each one needs a setup.':
+      '提供方按文件名信任每个 DAG，因此每个 DAG 都需要设置。',
     'One namespace': '单个命名空间',
     'The provider trusts every DAG of the namespace, or of the workspace while namespaces are off.':
       '提供方信任该命名空间中的所有 DAG；未启用命名空间时，信任该工作区中的所有 DAG。',
@@ -227,8 +235,8 @@ export const identityMessages = defineMessages({
     'DAG to trust': '信頼する DAG',
     'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
       'ステップが Dagu サーバーのホストで動く間は、DAG の作成者は任意の sub のトークンを発行できます。一つの DAG や名前空間に対する条件が作成者を制限するのは、すべての実行がワーカーに送られる場合だけです。',
-    'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
-      'このサーバーは Dagu Cloud に接続されていません。トークンを検証するクラウドには、Dagu Cloud がこのサーバーの公開鍵を公開します。「プランと機能」ページで接続してください。無料のライセンスで十分です。オフラインライセンスでは接続されません。',
+    'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. An admin connects it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
+      'このサーバーは Dagu Cloud に接続されていません。トークンを検証するクラウドには、Dagu Cloud がこのサーバーの公開鍵を公開します。管理者が「プランと機能」ページで接続します。無料のライセンスで十分です。オフラインライセンスでは接続されません。',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
       'このサーバーにはまだ署名鍵がなく、このプロバイダーのセットアップには署名鍵が必要です。ここで接続を作成できる人（マネージャーや管理者など）がこのセットアップを開くと、鍵が作成されます。',
     'Dagu shows the setup of an identity on a remote node only to admins. Open this page on that server instead.':
@@ -247,6 +255,10 @@ export const identityMessages = defineMessages({
       '信頼された DAG には、プロジェクトのロールも一つ付与されます。どちらも自分で指定します。CLI では DAGU_PROJECT と DAGU_ROLE、Terraform では _project と _role で終わる変数を使います。',
     'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.':
       'この形式には、このサーバーの公開鍵が含まれます。鍵が変わったら、このページの新しいものを適用してください。それまでは、漏えいした鍵も含めて古い鍵が信頼され続けます。',
+    'Apply the trust': '信頼を設定',
+    'Keys only': '鍵のみ',
+    'This script replaces this server’s public keys at the provider and changes nothing else. Run it after a key rotation. If a key leaked, an admin first runs “dagu identity rotate replace”. The provider trusts the leaked key until this script has run.':
+      'このスクリプトは、プロバイダーにあるこのサーバーの公開鍵だけを置き換えます。鍵のローテーション後に実行してください。鍵が漏えいした場合は、先に管理者が「dagu identity rotate replace」を実行します。このスクリプトを実行するまで、プロバイダーは漏えいした鍵を信頼し続けます。',
     'Forms of the setup': 'セットアップの形式',
     'Copy the setup': 'セットアップをコピー',
     'Once the trust is in place, test it with the token that a run gets.':
@@ -308,8 +320,8 @@ export const identityMessages = defineMessages({
     'Whom the tokens are for, which the provider checks.':
       'トークンの宛先。プロバイダーが確認します。',
     'One DAG': '一つの DAG',
-    'The provider trusts each DAG by the path of its file, so each one needs a setup.':
-      'プロバイダーは各 DAG をファイルのパスで信頼するため、DAG ごとにセットアップが必要です。',
+    'The provider trusts each DAG by its file name, so each one needs a setup.':
+      'プロバイダーは各 DAG をファイル名で信頼するため、DAG ごとにセットアップが必要です。',
     'One namespace': '一つの名前空間',
     'The provider trusts every DAG of the namespace, or of the workspace while namespaces are off.':
       'プロバイダーは名前空間のすべての DAG を信頼します。名前空間が無効の間は、ワークスペースのすべての DAG を信頼します。',
@@ -331,8 +343,8 @@ export const identityMessages = defineMessages({
     'DAG to trust': 'DAG, dem vertraut wird',
     'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
       'Solange Schritte auf dem Host des Dagu-Servers laufen, können DAG-Autoren ein Token mit beliebigem sub ausstellen. Eine Bedingung auf einen DAG oder einen Namespace bindet sie nur, wenn jeder Lauf an Worker geht.',
-    'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
-      'Dieser Server ist nicht mit Dagu Cloud verbunden. Dagu Cloud veröffentlicht seine Schlüssel für die Clouds, die die Tokens prüfen. Verbinden Sie ihn auf der Seite „Tarif & Funktionen“. Eine kostenlose Lizenz reicht aus; eine Offline-Lizenz verbindet einen Server nicht.',
+    'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. An admin connects it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
+      'Dieser Server ist nicht mit Dagu Cloud verbunden. Dagu Cloud veröffentlicht seine Schlüssel für die Clouds, die die Tokens prüfen. Ein Administrator verbindet ihn auf der Seite „Tarif & Funktionen“. Eine kostenlose Lizenz reicht aus; eine Offline-Lizenz verbindet einen Server nicht.',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
       'Dieser Server hat noch keinen Signaturschlüssel, und die Einrichtung für diesen Anbieter muss ihn enthalten. Wer hier Verbindungen erstellen darf, etwa ein Manager oder Admin, erstellt den Schlüssel, indem er diese Einrichtung öffnet.',
     'Dagu shows the setup of an identity on a remote node only to admins. Open this page on that server instead.':
@@ -351,6 +363,10 @@ export const identityMessages = defineMessages({
       'Sie geben den vertrauten DAGs auch eine Rolle in einem Projekt. Beides nennen Sie: für die CLI in DAGU_PROJECT und DAGU_ROLE, für Terraform in den Variablen, die auf _project und _role enden.',
     'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.':
       'Diese Form enthält die öffentlichen Schlüssel dieses Servers. Wenden Sie nach einem Schlüsselwechsel eine neue von dieser Seite an. Bis dahin wird den alten Schlüsseln weiter vertraut, auch einem kompromittierten.',
+    'Apply the trust': 'Vertrauen einrichten',
+    'Keys only': 'Nur Schlüssel',
+    'This script replaces this server’s public keys at the provider and changes nothing else. Run it after a key rotation. If a key leaked, an admin first runs “dagu identity rotate replace”. The provider trusts the leaked key until this script has run.':
+      'Dieses Skript ersetzt beim Anbieter nur die öffentlichen Schlüssel dieses Servers. Führen Sie es nach einem Schlüsselwechsel aus. Wurde ein Schlüssel kompromittiert, führt zuerst ein Administrator „dagu identity rotate replace“ aus. Bis dieses Skript gelaufen ist, vertraut der Anbieter dem kompromittierten Schlüssel.',
     'Forms of the setup': 'Formen der Einrichtung',
     'Copy the setup': 'Einrichtung kopieren',
     'Once the trust is in place, test it with the token that a run gets.':
@@ -414,8 +430,8 @@ export const identityMessages = defineMessages({
     'Whom the tokens are for, which the provider checks.':
       'Für wen die Tokens bestimmt sind, was der Anbieter prüft.',
     'One DAG': 'Ein DAG',
-    'The provider trusts each DAG by the path of its file, so each one needs a setup.':
-      'Der Anbieter vertraut jedem DAG anhand des Pfads seiner Datei, daher braucht jeder eine Einrichtung.',
+    'The provider trusts each DAG by its file name, so each one needs a setup.':
+      'Der Anbieter vertraut jedem DAG anhand seines Dateinamens, daher braucht jeder eine Einrichtung.',
     'One namespace': 'Ein Namespace',
     'The provider trusts every DAG of the namespace, or of the workspace while namespaces are off.':
       'Der Anbieter vertraut jedem DAG des Namespaces oder, solange Namespaces aus sind, des Workspaces.',
@@ -437,8 +453,8 @@ export const identityMessages = defineMessages({
     'DAG to trust': 'DAG de confiance',
     'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
       'Tant que des étapes s’exécutent sur l’hôte du serveur Dagu, les auteurs de DAG peuvent émettre un jeton avec n’importe quel sub. Une condition sur un DAG ou un espace de noms ne les contraint que si toutes les exécutions vont à des workers.',
-    'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
-      'Ce serveur n’est pas connecté à Dagu Cloud, qui publie ses clés pour les clouds qui vérifient les jetons. Connectez-le sur la page «\u00a0Offre et fonctionnalités\u00a0». Une licence gratuite suffit\u00a0; une licence hors ligne ne connecte pas un serveur.',
+    'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. An admin connects it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
+      'Ce serveur n’est pas connecté à Dagu Cloud, qui publie ses clés pour les clouds qui vérifient les jetons. Un administrateur le connecte sur la page «\u00a0Offre et fonctionnalités\u00a0». Une licence gratuite suffit\u00a0; une licence hors ligne ne connecte pas un serveur.',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
       'Ce serveur n’a pas encore de clé de signature, et la configuration de ce fournisseur doit la contenir. Une personne qui peut créer des connexions ici, comme un gestionnaire ou un administrateur, crée la clé en ouvrant cette configuration.',
     'Dagu shows the setup of an identity on a remote node only to admins. Open this page on that server instead.':
@@ -457,6 +473,10 @@ export const identityMessages = defineMessages({
       'Ils donnent aussi aux DAG de confiance un rôle sur un projet. Vous indiquez les deux\u00a0: dans DAGU_PROJECT et DAGU_ROLE pour la CLI, ou dans les variables qui se terminent par _project et _role pour Terraform.',
     'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.':
       'Cette forme contient les clés publiques de ce serveur. Quand elles changent, appliquez-en une nouvelle depuis cette page. D’ici là, les anciennes clés restent acceptées, même une clé compromise.',
+    'Apply the trust': 'Appliquer la confiance',
+    'Keys only': 'Clés seules',
+    'This script replaces this server’s public keys at the provider and changes nothing else. Run it after a key rotation. If a key leaked, an admin first runs “dagu identity rotate replace”. The provider trusts the leaked key until this script has run.':
+      'Ce script remplace chez le fournisseur uniquement les clés publiques de ce serveur. Exécutez-le après une rotation des clés. Si une clé est compromise, un administrateur exécute d’abord «\u00a0dagu identity rotate replace\u00a0». Le fournisseur accepte la clé compromise tant que ce script n’a pas été exécuté.',
     'Forms of the setup': 'Formes de la configuration',
     'Copy the setup': 'Copier la configuration',
     'Once the trust is in place, test it with the token that a run gets.':
@@ -521,8 +541,8 @@ export const identityMessages = defineMessages({
     'Whom the tokens are for, which the provider checks.':
       'À qui les jetons sont destinés, ce que le fournisseur vérifie.',
     'One DAG': 'Un DAG',
-    'The provider trusts each DAG by the path of its file, so each one needs a setup.':
-      'Le fournisseur fait confiance à chaque DAG d’après le chemin de son fichier\u00a0: chacun demande une configuration.',
+    'The provider trusts each DAG by its file name, so each one needs a setup.':
+      'Le fournisseur fait confiance à chaque DAG d’après son nom de fichier\u00a0: chacun demande une configuration.',
     'One namespace': 'Un espace de noms',
     'The provider trusts every DAG of the namespace, or of the workspace while namespaces are off.':
       'Le fournisseur fait confiance à tous les DAG de l’espace de noms, ou de l’espace de travail tant que les espaces de noms sont désactivés.',

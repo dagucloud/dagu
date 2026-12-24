@@ -117,7 +117,7 @@ const SCOPE_TEXTS: Record<
 > = {
   [ConnectionIdentityScope.dag]: {
     label: 'One DAG',
-    hint: 'The provider trusts each DAG by the path of its file, so each one needs a setup.',
+    hint: 'The provider trusts each DAG by its file name, so each one needs a setup.',
   },
   [ConnectionIdentityScope.namespace]: {
     label: 'One namespace',
@@ -149,7 +149,7 @@ export const TRUST_BOUNDARY_TEXT =
 /** Why there is no setup, as keys of the static messages. */
 export const SETUP_ERROR_TEXTS: Record<IdentitySetupErrorCode, string> = {
   [IdentitySetupErrorCode.not_connected]:
-    'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.',
+    'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. An admin connects it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.',
   [IdentitySetupErrorCode.no_key]:
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.',
 };

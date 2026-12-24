@@ -3,9 +3,11 @@
 
 import { Loader2 } from 'lucide-react';
 import React, { useEffect, useId, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   ConnectionIdentityScope,
   ConnectionProviderName,
+  IdentitySetupErrorCode,
 } from '@/api/v1/schema';
 import { InlineLoadError } from '@/components/PageStates';
 import { CommandBlock } from '@/components/SetupSteps';
@@ -15,6 +17,7 @@ import { TabStrip, tabStripTabId } from '@/components/ui/tab-strip';
 import {
   useCanExecuteForWorkspace,
   useCanWriteForWorkspace,
+  useIsAdmin,
 } from '@/contexts/AuthContext';
 import { useNamespaces } from '@/contexts/NamespaceContext';
 import { useQuery } from '@/hooks/api';
@@ -42,21 +45,16 @@ const TYPING_MS = 400;
 
 const DAG_SUGGESTIONS = 20;
 
-type Form = 'cli' | 'terraform';
+type Form = 'cli' | 'terraform' | 'keys';
 
 const FORM_LABELS: Record<Form, string> = {
   cli: 'CLI',
   terraform: 'Terraform',
+  keys: 'Keys only',
 };
 
 /** A DAG by the name of its file, in the library or not. */
 type DAGFile = { name: string; library: boolean };
-
-/** The providers whose setup holds the server's public keys. */
-const HOLDS_KEYS: ReadonlySet<ConnectionProviderName> = new Set([
-  ConnectionProviderName.gcp,
-  ConnectionProviderName.vault,
-]);
 
 /**
  * What the provider of an identity must trust, the claims of its tokens, the
@@ -106,8 +104,14 @@ export function IdentitySetup({
   const owner = workspace === GLOBAL_WORKSPACE ? '' : workspace;
   const canWrite = useCanWriteForWorkspace(owner);
   const canRun = useCanExecuteForWorkspace(owner);
-  // The server tests only identities of its own.
-  const canTest = canWrite && canRun && remoteNode === LOCAL_NODE;
+  const isAdmin = useIsAdmin();
+  // The server tests only identities of its own, and a library DAG's as one
+  // that changes it, which only an admin does.
+  const canTest =
+    canWrite &&
+    canRun &&
+    remoteNode === LOCAL_NODE &&
+    (!picked?.library || isAdmin);
 
   return (
     <div className="space-y-3 text-sm">
@@ -133,16 +137,15 @@ export function IdentitySetup({
       {error ? (
         <InlineLoadError error={error} onRetry={retry} />
       ) : setup ? (
-        <>
-          <SetupResult setup={setup} form={form} onForm={setForm} />
-          {canTest && (
+        <SetupResult setup={setup} form={form} onForm={setForm}>
+          {canTest && !notConnected(setup) && (
             <IdentityTester
               key={JSON.stringify([request, query])}
               request={request}
               query={query}
             />
           )}
-        </>
+        </SetupResult>
       ) : (
         ready && (
           <p
@@ -240,17 +243,42 @@ function Notice({ children }: { children: string }): React.ReactElement {
   return <p className="rounded-md bg-warning/10 p-2 text-xs">{children}</p>;
 }
 
+/** Whether no token can be signed until an admin connects the server. */
+function notConnected(setup: IdentitySetupResponse): boolean {
+  return setup.errorCode === IdentitySetupErrorCode.not_connected;
+}
+
 function SetupResult({
   setup,
   form,
   onForm,
+  children: tester,
 }: {
   setup: IdentitySetupResponse;
   form: Form;
   onForm: (form: Form) => void;
+  /** Tests the identity, for who may. */
+  children: React.ReactNode;
 }): React.ReactElement {
   const { ts } = useI18n();
+  const isAdmin = useIsAdmin();
   const hasDocuments = !!setup.terraform && !!setup.cli;
+  const claims = (
+    <div className="space-y-2">
+      {setup.issuer && (
+        <CopyableValue label={ts('Issuer (iss)')} value={setup.issuer} />
+      )}
+      {setup.subject && (
+        <CopyableValue label={ts('Subject (sub)')} value={setup.subject} />
+      )}
+      {setup.identity.audience && (
+        <CopyableValue
+          label={ts('Audience (aud)')}
+          value={setup.identity.audience}
+        />
+      )}
+    </div>
+  );
   return (
     <div className="space-y-3">
       {setup.error && (
@@ -261,25 +289,25 @@ function SetupResult({
           {setup.errorCode && SETUP_ERROR_TEXTS[setup.errorCode]
             ? ts(SETUP_ERROR_TEXTS[setup.errorCode])
             : setup.error}
+          {notConnected(setup) && isAdmin && (
+            <Link to="/settings" className="mt-1 block underline">
+              {ts('Plan & features')}
+            </Link>
+          )}
         </p>
       )}
-      <div className="space-y-2">
-        {setup.issuer && (
-          <CopyableValue label={ts('Issuer (iss)')} value={setup.issuer} />
-        )}
-        {setup.subject && (
-          <CopyableValue label={ts('Subject (sub)')} value={setup.subject} />
-        )}
-        {setup.identity.audience && (
-          <CopyableValue
-            label={ts('Audience (aud)')}
-            value={setup.identity.audience}
-          />
-        )}
-      </div>
       {setup.notes.map((note) => (
         <Notice key={note.code}>{note.message}</Notice>
       ))}
+      {!setup.error && (
+        <h4 className="text-sm font-medium">
+          {tester && '1. '}
+          {ts('Apply the trust')}
+        </h4>
+      )}
+      {/* The documents hold the claims, so only a person who types them into
+          another service needs them first. */}
+      {!hasDocuments && claims}
       {hasDocuments ? (
         <SetupDocuments setup={setup} form={form} onForm={onForm} />
       ) : (
@@ -291,6 +319,14 @@ function SetupResult({
           </p>
         )
       )}
+      {tester && !setup.error && (
+        <h4 className="text-sm font-medium">
+          {'2. '}
+          {ts('Test')}
+        </h4>
+      )}
+      {tester}
+      {hasDocuments && claims}
     </div>
   );
 }
@@ -317,11 +353,13 @@ function SetupDocuments({
       </p>
       <TabStrip
         label={ts('Forms of the setup')}
-        tabs={(Object.keys(FORM_LABELS) as Form[]).map((name) => ({
-          id: name,
-          label: FORM_LABELS[name],
-          controls: `${id}-panel`,
-        }))}
+        tabs={(Object.keys(FORM_LABELS) as Form[])
+          .filter((name) => setup[name])
+          .map((name) => ({
+            id: name,
+            label: ts(FORM_LABELS[name]),
+            controls: `${id}-panel`,
+          }))}
         value={form}
         onChange={(name) => onForm(name as Form)}
         idPrefix={id}
@@ -332,11 +370,17 @@ function SetupDocuments({
         aria-labelledby={tabStripTabId(id, form)}
         className="space-y-2"
       >
-        <CommandBlock text={setup[form] ?? ''} label="Copy the setup" />
-        {HOLDS_KEYS.has(setup.provider) && (
+        <CommandBlock
+          text={setup[form] ?? ''}
+          label="Copy the setup"
+          keepLines
+        />
+        {setup.keys && (
           <p className="text-xs text-muted-foreground">
             {ts(
-              'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.'
+              form === 'keys'
+                ? 'This script replaces this server’s public keys at the provider and changes nothing else. Run it after a key rotation. If a key leaked, an admin first runs “dagu identity rotate replace”. The provider trusts the leaked key until this script has run.'
+                : 'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.'
             )}
           </p>
         )}

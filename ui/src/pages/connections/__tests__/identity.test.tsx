@@ -38,6 +38,7 @@ const FORBIDDEN = Symbol('forbidden');
 const mocks = vi.hoisted(() => ({
   routes: {} as Record<string, Handler>,
   bodies: {} as Record<string, unknown[]>,
+  isAdmin: false,
 }));
 
 function call(method: string) {
@@ -86,7 +87,7 @@ vi.mock('@/hooks/api', async () => {
 });
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ user: { role: UserRole.manager } }),
-  useIsAdmin: () => false,
+  useIsAdmin: () => mocks.isAdmin,
   useCanWriteForWorkspace: () => true,
   useCanExecuteForWorkspace: () => true,
 }));
@@ -182,13 +183,15 @@ function renderSetup(
       <NamespaceContext.Provider
         value={{ enabled: namespaces, namespace: '' } as never}
       >
-        <IdentitySetup
-          identity="warehouse"
-          provider={provider}
-          scope={scope}
-          workspace="ops"
-          remoteNode="local"
-        />
+        <MemoryRouter>
+          <IdentitySetup
+            identity="warehouse"
+            provider={provider}
+            scope={scope}
+            workspace="ops"
+            remoteNode="local"
+          />
+        </MemoryRouter>
       </NamespaceContext.Provider>
     </SWRConfig>
   );
@@ -228,6 +231,7 @@ beforeEach(() => {
     'POST /identity/setup': ({ body }) => awsSetup(body as SetupRequest),
   };
   mocks.bodies = {};
+  mocks.isAdmin = false;
 });
 
 describe('identity connection wizard', () => {
@@ -311,6 +315,8 @@ describe('identity connection page', () => {
       await screen.findByText(/can mint a token with any sub/)
     ).toBeVisible();
     expect(screen.queryByText('Account')).toBeNull();
+    // Nothing has shown yet that the provider trusts the identity.
+    expect(screen.queryByText('Connected')).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Tools' })).toBeNull();
     // The sub of this scope names one DAG, so there is no setup without it.
     expect(setupBodies()).toEqual([]);
@@ -322,6 +328,8 @@ describe('identity connection page', () => {
     expect(setupBodies()).toEqual([{ identity: 'warehouse', dag: 'daily' }]);
     expect(screen.getByText(/can mint a token with any sub/)).toBeVisible();
     expect(screen.getByText(/^script for/)).toBeVisible();
+    // AWS reads the keys at the issuer.
+    expect(screen.queryByRole('tab', { name: 'Keys only' })).toBeNull();
     await user.click(screen.getByRole('tab', { name: 'Terraform' }));
     expect(screen.getByText(/^terraform for/)).toBeVisible();
     expect(screen.queryByText(/^script for/)).toBeNull();
@@ -346,6 +354,9 @@ describe('identity connection page', () => {
     );
     await user.click(await screen.findByRole('button', { name: 'Test' }));
     expect(await screen.findByText('AccessDenied')).toBeVisible();
+    expect(
+      screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent)
+    ).toEqual(['1. Apply the trust', '2. Test']);
     expect(screen.getByText('The test failed.')).toBeVisible();
     expect(screen.getByText(test.trust)).toBeVisible();
     expect(screen.getByText(test.notes[0]!)).toBeVisible();
@@ -467,7 +478,11 @@ describe('identity connection page', () => {
     expect(await screen.findByText(`${NAMESPACE}:dag:etl`)).toBeVisible();
   });
 
-  it('offers the library DAGs of a namespace', async () => {
+  it.each([
+    ['an admin', true],
+    ['others', false],
+  ])('offers the library DAGs of a namespace to %s', async (_, isAdmin) => {
+    mocks.isAdmin = isAdmin;
     const user = userEvent.setup();
     let query: unknown;
     mocks.routes['GET /dags'] = ({ params }) => ({
@@ -493,6 +508,9 @@ describe('identity connection page', () => {
     ).toBeVisible();
     expect(setupBodies()).toEqual([{ identity: 'warehouse', dag: 'shared' }]);
     expect(query).toEqual({ remoteNode: 'local', library: 'true' });
+    expect(screen.queryAllByRole('button', { name: 'Test' })).toHaveLength(
+      isAdmin ? 1 : 0
+    );
   });
 
   it('shows the notes of the server, and explains its error', async () => {
@@ -511,7 +529,8 @@ describe('identity connection page', () => {
     expect(screen.getByText('The note.')).toBeVisible();
   });
 
-  it('says that the server is not connected to Dagu Cloud', async () => {
+  it('leads an admin to connect the server, and offers no test', async () => {
+    mocks.isAdmin = true;
     mocks.routes['POST /identity/setup'] = ({ body }) => ({
       ...awsSetup(body as SetupRequest),
       error: 'not connected',
@@ -521,6 +540,10 @@ describe('identity connection page', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       /^This server is not connected to Dagu Cloud/
     );
+    expect(
+      screen.getByRole('link', { name: 'Plan & features' })
+    ).toHaveAttribute('href', '/settings');
+    expect(screen.queryByRole('button', { name: 'Test' })).toBeNull();
   });
 
   it('shows a refusal in place, with the trust boundary', async () => {
@@ -537,16 +560,21 @@ describe('identity connection page', () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
-  it('says that a setup which holds the keys must follow them', async () => {
+  it('offers the keys alone where the provider holds them', async () => {
+    const user = userEvent.setup();
     mocks.routes['POST /identity/setup'] = ({ body }) => ({
       ...awsSetup(body as SetupRequest),
       provider: ConnectionProviderName.vault,
+      keys: 'script for the keys',
     });
     renderSetup(
       ConnectionProviderName.vault,
       ConnectionIdentityScope.namespace
     );
     expect(await screen.findByText(/apply a new one from this/)).toBeVisible();
+    await user.click(screen.getByRole('tab', { name: 'Keys only' }));
+    expect(screen.getByText('script for the keys')).toBeVisible();
+    expect(screen.getByText(/dagu identity rotate replace/)).toBeVisible();
   });
 
   it.each([

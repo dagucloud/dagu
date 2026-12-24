@@ -298,11 +298,14 @@ function ConnectionView({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
           <Title className="truncate">{connection.name}</Title>
-          <ConnectionStatusBadge
-            status={connection.status}
-            provider={connection.provider}
-            grant={connection.grant}
-          />
+          {/* Only a test tells whether the provider trusts an identity. */}
+          {!isIdentity && (
+            <ConnectionStatusBadge
+              status={connection.status}
+              provider={connection.provider}
+              grant={connection.grant}
+            />
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {canManage && route && (
