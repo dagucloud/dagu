@@ -758,26 +758,36 @@ steps:
 	})
 
 	// The work directory with the files that a person reviewed is gone, so the
-	// run neither goes on with the current ones nor uses up the completed task.
-	// A directory that a step emptied is still the one that was reviewed.
+	// run does not go on with the current ones. A directory that a step emptied
+	// is still the one that was reviewed. A DAG that declares no file waited
+	// with none.
 	t.Run("ResumeNeedsWorkDir", func(t *testing.T) {
 		t.Parallel()
 
-		for name, emptied := range map[string]bool{"Deleted": false, "Emptied": true} {
-			t.Run(name, func(t *testing.T) {
+		for _, tc := range []struct {
+			name         string
+			dependencies string
+			emptied      bool
+			refused      bool
+		}{
+			{name: "Deleted", dependencies: "dependencies: deploy.txt", refused: true},
+			{name: "Emptied", dependencies: "dependencies: deploy.txt", emptied: true},
+			{name: "NothingDeclared"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
 
 				th := test.SetupCommand(t)
-				dagFile := th.DAG(t, `type: chain
+				dagFile := th.DAG(t, fmt.Sprintf(`type: chain
 steps:
   - id: review
     action: human.task
     with: {prompt: Ship it?}
-    dependencies: deploy.txt
+    %s
   - id: deploy
     action: file.stat
     with: {path: deploy.txt, missing_ok: true}
-`)
+`, tc.dependencies))
 				require.NoError(t, os.WriteFile(filepath.Join(dagFile.WorkingDir, "deploy.txt"), nil, 0o600))
 				th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", "--run-id", "run-1", dagFile.Location}})
 				latest := func() *ir.DAGRunStatus {
@@ -788,8 +798,9 @@ steps:
 					return status
 				}
 				workDir := latest().WorkingDir
+				require.NotEqual(t, dagFile.WorkingDir, workDir)
 				require.NoError(t, os.RemoveAll(workDir))
-				if emptied {
+				if tc.emptied {
 					require.NoError(t, os.Mkdir(workDir, 0o750))
 				}
 
@@ -797,7 +808,7 @@ steps:
 					Args: []string{"human-task", "complete", "--run-id", "run-1", "--step", "review", dagFile.Name},
 				})
 				retry := test.CmdTest{Args: []string{"retry", "--run-id", "run-1", dagFile.Name}}
-				if emptied {
+				if !tc.refused {
 					th.RunCommand(t, cmd.Retry(), retry)
 					require.Equal(t, ir.Succeeded, latest().Status)
 					require.NoFileExists(t, filepath.Join(workDir, "deploy.txt"))

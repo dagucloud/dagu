@@ -96,3 +96,25 @@ func TestResumeAfterWaitElsewhere(t *testing.T) {
 		require.ErrorContains(t, err, "the files that the run waited with in "+waited+" are gone")
 	}
 }
+
+// A DAG that declares no file goes on in any directory. Only a temporary one
+// that is gone had files of the parent of a child that waited there.
+func TestResumeWithoutDeclaration(t *testing.T) {
+	t.Parallel()
+
+	waited := filepath.Join(t.TempDir(), "dagu-workspace-1", "workspace")
+	resume := func(waited string) error {
+		a := &Agent{
+			dag:         &ir.DAG{},
+			retryTarget: &ir.DAGRunStatus{Status: ir.Queued, Resume: true, WorkingDir: waited},
+		}
+		_, err := a.prepareWorkDir(t.Context(), workDirAttempt{dir: t.TempDir()})
+		return err
+	}
+
+	require.ErrorContains(t, resume(waited), "the files that the run waited with in "+waited+" are gone")
+	require.NoError(t, resume(filepath.Join(t.TempDir(), "gone")))
+	// The working_dir of a DAG can have such a name.
+	require.NoError(t, os.MkdirAll(waited, 0o750))
+	require.NoError(t, resume(waited))
+}
