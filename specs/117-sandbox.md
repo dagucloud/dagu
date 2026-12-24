@@ -41,6 +41,11 @@ Not implemented yet:
 - The error of [Agents](#agents) that names the next steps for a CLI without a
   sign-in, for the CLIs but Claude Code, Codex, and Gemini: their own error
   stands.
+- The rule of [Excluded Folders](#excluded-folders) that the host's folder is
+  neither visible nor changed, for a process that holds a folder of the working
+  directory and moves to a mount namespace of its own: it finds the host's
+  folder there once its command ended and no process is left in the mount
+  namespace of the command (#5668).
 
 ## Scope
 
