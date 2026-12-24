@@ -692,6 +692,15 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 					return
 				}
 
+				if n.hasLiveChildRetry() {
+					// Defer clearing a reopened parallel step's earlier error
+					// until preparation succeeds so a preparation failure keeps
+					// the original nodeErrors order intact.
+					r.mu.Lock()
+					r.forgetNodeError(n)
+					r.mu.Unlock()
+				}
+
 				r.clampStartToDependencies(plan, n)
 
 				// Status already set to Running before goroutine spawn
@@ -1255,23 +1264,11 @@ func (r *Runner) forgetNodeError(node *Node) {
 	r.nodeErrors = slices.DeleteFunc(r.nodeErrors, func(f nodeFailure) bool { return f.node == node })
 }
 
-// takeNodeErrors removes and returns the node's recorded errors while r.mu is held.
-func (r *Runner) takeNodeErrors(node *Node) []nodeFailure {
-	var removed []nodeFailure
-	r.nodeErrors = slices.DeleteFunc(r.nodeErrors, func(f nodeFailure) bool {
-		if f.node == node {
-			removed = append(removed, f)
-			return true
-		}
-		return false
-	})
-	return removed
-}
-
 // failPreparedNode handles a failure during step preparation before execution
 // starts. For a reopened finished parallel step, no new child attempt has been
 // created yet, so restoring the pre-reopen state preserves the original status,
-// aggregated outputs, error, metrics counts, and retry eligibility.
+// aggregated outputs, error, metrics counts, and retry eligibility without
+// mutating nodeErrors.
 func (r *Runner) failPreparedNode(
 	ctx context.Context, n *Node, err error, progressCh chan ProgressUpdate,
 ) (bool, time.Time) {
@@ -1279,11 +1276,6 @@ func (r *Runner) failPreparedNode(
 	if live := n.liveChildRetryState(); live != nil {
 		logger.Warn(ctx, "Reopened parallel step preparation failed; restoring previous state", tag.Error(err))
 		n.restoreState(live.previousStep, live.previousState)
-		if len(live.previousNodeErrors) > 0 {
-			r.mu.Lock()
-			r.nodeErrors = append(r.nodeErrors, live.previousNodeErrors...)
-			r.mu.Unlock()
-		}
 		reportProgress(ctx, progressCh, ProgressUpdate{Node: n, Restored: true})
 		return true, live.previousState.FinishedAt
 	}

@@ -180,12 +180,11 @@ type initialChildRetrySetter interface {
 }
 
 type liveChildRetryExec struct {
-	retry              ChildStepRetry
-	runParams          []executor.RunParams
-	subRuns            []SubDAGRun
-	previousStep       ir.Step
-	previousState      NodeState
-	previousNodeErrors []nodeFailure
+	retry         ChildStepRetry
+	runParams     []executor.RunParams
+	subRuns       []SubDAGRun
+	previousStep  ir.Step
+	previousState NodeState
 }
 
 // withLiveChildRetryContext scopes a targeted RetryPath and its child retry
@@ -661,7 +660,9 @@ func (r *Runner) startStepRetry(ctx context.Context, plan *Plan, node *Node, ret
 		case ir.NodeNotStarted, ir.NodeRunning, ir.NodeAborted, ir.NodeSucceeded, ir.NodeSkipped, ir.NodeWaiting, ir.NodeRejected, ir.NodeRetrying:
 		}
 	}
-	previousNodeErrors := r.takeNodeErrors(node)
+	if retry.child == nil {
+		r.forgetNodeError(node)
+	}
 	node.retryPendingStatus = ir.NodeNotStarted
 	previousStep := node.Step()
 	previous := node.State()
@@ -695,12 +696,11 @@ func (r *Runner) startStepRetry(ctx context.Context, plan *Plan, node *Node, ret
 		// applies inside the retried child run, not to the parent wrapper.
 		node.bypassPreconditions = true
 		node.liveChildRetry = &liveChildRetryExec{
-			retry:              *retry.child,
-			runParams:          retry.runParams,
-			subRuns:            retry.subRuns,
-			previousStep:       previousStep,
-			previousState:      previousSnapshot,
-			previousNodeErrors: previousNodeErrors,
+			retry:         *retry.child,
+			runParams:     retry.runParams,
+			subRuns:       retry.subRuns,
+			previousStep:  previousStep,
+			previousState: previousSnapshot,
 		}
 	} else {
 		node.bypassPreconditions = false

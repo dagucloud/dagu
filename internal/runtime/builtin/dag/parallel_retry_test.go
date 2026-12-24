@@ -474,12 +474,24 @@ func (e *heldStepExecutor) Run(ctx context.Context) error {
 
 type stepOverrideMap map[string]func() executor.Executor
 
-type failingStepExecutor struct{ err error }
+type failingStepExecutor struct {
+	err     error
+	release chan struct{}
+}
 
-func (*failingStepExecutor) SetStdout(io.Writer)         {}
-func (*failingStepExecutor) SetStderr(io.Writer)         {}
-func (*failingStepExecutor) Kill(os.Signal) error        { return nil }
-func (e *failingStepExecutor) Run(context.Context) error { return e.err }
+func (*failingStepExecutor) SetStdout(io.Writer)  {}
+func (*failingStepExecutor) SetStderr(io.Writer)  {}
+func (*failingStepExecutor) Kill(os.Signal) error { return nil }
+func (e *failingStepExecutor) Run(ctx context.Context) error {
+	if e.release != nil {
+		select {
+		case <-e.release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return e.err
+}
 
 func (m stepOverrideMap) Executor(_ context.Context, step ir.Step) (executor.Executor, bool) {
 	fn, ok := m[step.Name]
@@ -503,6 +515,7 @@ type finishedGroupFixture struct {
 	reportRuns    atomic.Int32
 	reportEnvMu   sync.Mutex
 	reportSeenAgg string
+	otherRelease  chan struct{}
 	stopRecorded  atomic.Bool
 	stopCheckErr  atomic.Pointer[error]
 	isCurrent     func(failureID string) bool
@@ -519,6 +532,7 @@ type finishedGroupOpts struct {
 	noHold            bool
 	withUnrelatedFail bool
 	unrelatedFailErr  error
+	holdUnrelatedFail bool
 	dynamicItems      string
 	dynamicEnv        []string
 }
@@ -593,6 +607,7 @@ func startFinishedGroup(t *testing.T, opts finishedGroupOpts) *finishedGroupFixt
 		holdRelease:   make(chan struct{}),
 		reportStarted: make(chan struct{}),
 		reportRelease: make(chan struct{}),
+		otherRelease:  make(chan struct{}),
 	}
 	f.isCurrent = func(failureID string) bool { return failureID == f.children.snapshot().attempt }
 	overrides := stepOverrideMap{
@@ -620,7 +635,11 @@ func startFinishedGroup(t *testing.T, opts finishedGroupOpts) *finishedGroupFixt
 			failErr = errors.New("unrelated failure")
 		}
 		overrides["other"] = func() executor.Executor {
-			return &failingStepExecutor{err: failErr}
+			var rel chan struct{}
+			if opts.holdUnrelatedFail {
+				rel = f.otherRelease
+			}
+			return &failingStepExecutor{err: failErr, release: rel}
 		}
 	}
 	cfg := &runtime.Config{
@@ -1396,6 +1415,51 @@ func TestFinishedParallelRetryParentPrepareFailureScopedToNode(t *testing.T) {
 			})
 		})
 	}
+
+	// If fanout fails first, an unrelated branch `other` fails second, and a
+	// subsequent reopen of fanout fails during parent preparation (no new ETH
+	// attempt), not retrying again must preserve nodeErrors order so Run still
+	// returns `other`'s later error rather than re-appending fanout's error.
+	t.Run("PrepareFailurePreservesLaterUnrelatedErrorOrder", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			unrelatedErr := errors.New("later unrelated failure")
+			f := startFinishedGroup(t, finishedGroupOpts{
+				withUnrelatedFail: true,
+				unrelatedFailErr:  unrelatedErr,
+				holdUnrelatedFail: true,
+			})
+			// 1. fanout fails first on ETH while hold and other still run.
+			f.finishInitialFanout(t, ir.Failed)
+			fanout := f.plan.GetNodeByName("fanout")
+			require.Equal(t, ir.NodeFailed, fanout.Status())
+			require.Equal(t, ir.NodeRunning, f.plan.GetNodeByName("other").Status())
+			require.Equal(t, ir.NodeRunning, f.plan.GetNodeByName("hold").Status())
+
+			// 2. other fails second, making unrelatedErr the latest nodeError.
+			close(f.otherRelease)
+			synctest.Wait()
+			require.Equal(t, ir.NodeFailed, f.plan.GetNodeByName("other").Status())
+
+			// 3. Reopen fanout for ETH while hold runs, forcing prepareNode to
+			// fail before parallel.go runs (no new child attempt created).
+			dag := runtime.GetDAGContext(f.ctx).DAG
+			blocker := filepath.Join(dag.WorkingDir, "stdout-blocker")
+			require.NoError(t, os.WriteFile(blocker, []byte("x"), 0o600))
+			dag.Steps[0].Stdout = filepath.Join(blocker, "fanout.out")
+
+			require.NoError(t, f.retryETH(originalAttempt))
+			synctest.Wait()
+			require.Equal(t, ir.NodeFailed, fanout.Status())
+			require.Equal(t, []string{f.btc, f.sol, f.eth}, f.children.snapshot().started)
+
+			// 4. Do NOT retry again: release hold and assert Run still returns
+			// other's later error.
+			close(f.holdRelease)
+			err := <-f.done
+			require.ErrorIs(t, err, unrelatedErr)
+			require.Equal(t, ir.Failed, f.runner.Status(f.ctx, f.plan))
+		})
+	})
 }
 
 // Both snapshot advertisement (NodesWithRetryOffers -> CanRetryInChild) and
