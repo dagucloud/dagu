@@ -18,6 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/dagucloud/dagu/v2/internal/test/intgharness"
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -1317,4 +1318,88 @@ steps:
 
 		require.Equal(t, "P1=childpos", readChildResult(t, th, "parent_positional_precedence", dagRunID))
 	})
+}
+
+// TestSubDAG_PreconditionsReadChildValues covers the DAG-level preconditions
+// of a child run in this process: what the child declares wins, and names it
+// does not declare still resolve to the values of the step that calls it.
+func TestSubDAG_PreconditionsReadChildValues(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	th := test.Setup(t)
+	dag := th.DAG(t, `
+params:
+  - PARENT_PARAM: parent
+  - SHARED_PARAM: parent
+consts:
+  - parent_const: parent
+  - shared_const: parent
+env:
+  - PARENT_ENV: parent
+  - RUN_ENV: parent
+steps:
+  - id: greet
+    run: echo parent
+    output: PARENT_OUTPUT
+  - id: call
+    depends: greet
+    env:
+      - STEP_ENV: step
+      - SHARED_ENV: step
+      - RUN_ENV: step
+    action: dag.run
+    with:
+      dag: guarded
+      params:
+        PASSED: passed
+---
+name: guarded
+params:
+  - CHILD_PARAM: child
+  - SHARED_PARAM: child
+  - PASSED: ""
+consts:
+  - child_const: child
+  - shared_const: child
+env:
+  - CHILD_ENV: child
+  - SHARED_ENV: child
+preconditions:
+  - {condition: "${CHILD_ENV}", expected: child}
+  - {condition: "${env.CHILD_ENV}", expected: child}
+  - {condition: "${CHILD_PARAM}", expected: child}
+  - {condition: "${params.CHILD_PARAM}", expected: child}
+  - {condition: "${params.PASSED}", expected: passed}
+  - {condition: "${consts.child_const}", expected: child}
+  - {condition: "${SHARED_ENV}", expected: child}
+  - {condition: "${params.SHARED_PARAM}", expected: child}
+  - {condition: "${consts.shared_const}", expected: child}
+  - {condition: "${STEP_ENV}", expected: step}
+  - {condition: "${RUN_ENV}", expected: step}
+  - {condition: "${PARENT_ENV}", expected: parent}
+  - {condition: "${PARENT_OUTPUT}", expected: parent}
+  - {condition: "${greet.exitCode}", expected: "0"}
+  - {condition: "${params.PARENT_PARAM}", expected: parent}
+  - {condition: "${consts.parent_const}", expected: parent}
+  - {condition: "${context.step.id}", expected: call}
+  - condition: |
+      `+test.ForOS(`test "$CHILD_ENV$STEP_ENV" = childstep`, `if ("$env:CHILD_ENV$env:STEP_ENV" -ne "childstep") { exit 1 }`)+`
+steps:
+  - run: echo ok
+`)
+	dag.Agent().RunSuccess(t)
+
+	status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+	require.NoError(t, err)
+	call, err := status.NodeByName("call")
+	require.NoError(t, err)
+	require.Len(t, call.SubRuns, 1)
+	attempt, err := th.DAGRunRepository.FindSubAttempt(th.Context, status.DAGRun(), call.SubRuns[0].DAGRunID)
+	require.NoError(t, err)
+	child, err := attempt.ReadStatus(th.Context)
+	require.NoError(t, err)
+	for _, result := range child.Preconditions {
+		assert.Empty(t, result.Error, result.Condition.Condition)
+	}
+	require.Equal(t, ir.Succeeded, child.Status)
 }
