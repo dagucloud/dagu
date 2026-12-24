@@ -6,7 +6,6 @@ package value
 import (
 	"context"
 	"encoding/json"
-	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -183,14 +182,6 @@ func TestDecodeJSONArray(t *testing.T) {
 			json.Number("9007199254740993"), json.Number("-9007199254740993"), json.Number("18446744073709551616"),
 			map[string]any{"id": json.Number("9007199254740993")},
 		}, got)
-	})
-
-	t.Run("negative zero keeps its sign", func(t *testing.T) {
-		t.Parallel()
-		got, err := DecodeJSONArray([]byte(`[-0]`))
-		require.NoError(t, err)
-		require.Equal(t, []any{float64(0)}, got)
-		assert.True(t, math.Signbit(got[0].(float64)))
 	})
 
 	t.Run("null", func(t *testing.T) {

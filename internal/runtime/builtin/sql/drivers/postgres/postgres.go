@@ -88,6 +88,12 @@ func (d *PostgresDriver) QuoteIdentifier(name string) string {
 	return sqlexec.QuoteIdentifier(name)
 }
 
+// MaxParams returns the limit of the PostgreSQL protocol, which counts
+// parameters in 16 bits.
+func (d *PostgresDriver) MaxParams() int {
+	return 65535
+}
+
 // BuildInsertQuery generates a multi-row INSERT statement for PostgreSQL.
 // If onConflict is "replace" and conflictTarget is provided, generates a proper UPSERT.
 func (d *PostgresDriver) BuildInsertQuery(table string, columns []string, rowCount int, onConflict, conflictTarget string, updateColumns []string) string {

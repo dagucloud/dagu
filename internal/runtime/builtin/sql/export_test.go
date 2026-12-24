@@ -12,8 +12,11 @@ func SplitStatements(script, placeholder string) []string {
 	return splitStatements(script, syntaxFor(placeholder))
 }
 
-// IsSelectQuery exports isSelectQuery for testing.
-var IsSelectQuery = isSelectQuery
+// IsSelectQuery exports isSelectQuery for testing, using the syntax of the
+// dialect whose placeholder is placeholder.
+func IsSelectQuery(query, placeholder string) bool {
+	return isSelectQuery(query, syntaxFor(placeholder))
+}
 
 // HasStatement exports hasStatement for testing.
 var HasStatement = hasStatement

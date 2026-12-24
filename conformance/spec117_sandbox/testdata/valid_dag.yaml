@@ -1,0 +1,38 @@
+harnesses:
+  remote:
+    protocol: acp
+    transport: websocket
+    url: wss://agent.example.com/acp
+    cwd: /work
+sandbox: { name: dev, image: node:22 }
+steps:
+  - id: test
+    run: npm test
+  - id: each
+    foreach:
+      items: [a, b]
+      steps:
+        - id: one
+          run: npm test
+  - id: fetch
+    action: http.request
+    with: { method: GET, url: https://example.com }
+  - id: remote
+    action: harness.run
+    with: { provider: remote, prompt: Review. }
+  - id: approve
+    action: human.task
+    with: { prompt: Approve the release. }
+  - id: fan
+    run: uptime
+    nodes: web
+  - id: push
+    sandbox: false
+    run: git push
+  - id: review
+    sandbox: false
+    action: agent.run
+    with: { provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: Review. }
+handler_on:
+  exit:
+    run: echo done

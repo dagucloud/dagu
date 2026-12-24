@@ -65,6 +65,9 @@ type Config struct {
 	// ConnectionsEnabled turns connections on. It comes from the
 	// experimental_connections key and is on by default.
 	ConnectionsEnabled bool
+	// SandboxEnabled turns sandboxed steps on. It comes from the undocumented
+	// experimental_sandbox key and is off by default.
+	SandboxEnabled bool
 	// Desktop is what a process in desktop mode reads from the Dagu Desktop
 	// settings, or nil outside desktop mode (Spec 110).
 	Desktop *DesktopMode

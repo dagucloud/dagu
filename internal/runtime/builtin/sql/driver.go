@@ -35,6 +35,9 @@ type Driver interface {
 	// PlaceholderFormat returns the placeholder format for the driver ("$" for PostgreSQL, "?" for SQLite).
 	PlaceholderFormat() string
 
+	// MaxParams returns the most values the database binds in one statement.
+	MaxParams() int
+
 	// BuildInsertQuery generates a multi-row INSERT statement for batch imports.
 	// table: target table name
 	// columns: column names to insert

@@ -346,6 +346,9 @@ type DAG struct {
 	// Identities are the workload identities of the DAG (Spec 116), which
 	// every step with InheritsIdentity gets. See IdentitiesOf.
 	Identities []Identity `json:"identities,omitempty"`
+	// Sandbox is the sandbox of the DAG (Spec 117), which every step with
+	// InheritsSandbox runs in.
+	Sandbox *Sandbox `json:"sandbox,omitempty"`
 	// Tools declares external CLI tools that must be installed before the DAG runs.
 	Tools *ToolConfig `json:"tools,omitempty"`
 }

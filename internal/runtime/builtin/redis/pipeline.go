@@ -5,6 +5,7 @@ package redis
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -53,23 +54,29 @@ func (e *PipelineExecutor) Execute(ctx context.Context) ([]any, error) {
 		cmds[i] = cmder
 	}
 
-	// Execute pipeline
-	_, err := pipe.Exec(ctx)
-	if err != nil && err != goredis.Nil {
+	results, err := execPipeline(ctx, pipe, cmds)
+	if err != nil {
 		return nil, fmt.Errorf("pipeline execution failed: %w", err)
 	}
 
-	// Collect results
+	return results, nil
+}
+
+// execPipeline sends the queued commands and collects their results.
+// A nil reply is not an error. Exec returns only the first error, which can be
+// a nil reply that comes before a failed command, so every command is checked.
+func execPipeline(ctx context.Context, pipe goredis.Pipeliner, cmds []goredis.Cmder) ([]any, error) {
+	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, goredis.Nil) {
+		return nil, err
+	}
+
 	results := make([]any, len(cmds))
 	for i, cmd := range cmds {
 		result, err := extractCmdResult(cmd)
-		if err != nil && err != goredis.Nil {
-			results[i] = map[string]any{
-				"error": err.Error(),
-			}
-		} else {
-			results[i] = result
+		if err != nil && !errors.Is(err, goredis.Nil) {
+			return nil, err
 		}
+		results[i] = result
 	}
 
 	return results, nil
@@ -92,26 +99,9 @@ func (e *PipelineExecutor) executeWithWatch(ctx context.Context) ([]any, error) 
 			cmds[i] = cmder
 		}
 
-		// Execute
-		_, err := pipe.Exec(ctx)
-		if err != nil && err != goredis.Nil {
-			return err
-		}
-
-		// Collect results
-		results = make([]any, len(cmds))
-		for i, cmd := range cmds {
-			result, err := extractCmdResult(cmd)
-			if err != nil && err != goredis.Nil {
-				results[i] = map[string]any{
-					"error": err.Error(),
-				}
-			} else {
-				results[i] = result
-			}
-		}
-
-		return nil
+		var err error
+		results, err = execPipeline(ctx, pipe, cmds)
+		return err
 	}, e.cfg.Watch...)
 
 	if err != nil {

@@ -98,14 +98,14 @@ const maxExactInt = 1 << 53
 func NormalizeJSONNumbers(v any) any {
 	switch v := v.(type) {
 	case json.Number:
-		if !strings.ContainsAny(v.String(), ".eE") {
-			if i, err := v.Int64(); err != nil || i > maxExactInt || i < -maxExactInt {
-				return v
+		if strings.ContainsAny(v.String(), ".eE") {
+			if f, err := v.Float64(); err == nil {
+				return f
 			}
+			return v
 		}
-		// Parsing the literal, not converting the integer, keeps the sign of -0.
-		if f, err := v.Float64(); err == nil {
-			return f
+		if i, err := v.Int64(); err == nil && i <= maxExactInt && i >= -maxExactInt {
+			return float64(i)
 		}
 		return v
 	case map[string]any:

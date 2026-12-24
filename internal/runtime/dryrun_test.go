@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/stretchr/testify/require"
 )
 
@@ -112,6 +113,31 @@ func TestCheckDryRunStep(t *testing.T) {
 		err := checkDryRun(t, t.TempDir(), step, nil)
 		require.NoError(t, err)
 	})
+}
+
+// A sandboxed step of a foreach body fails the foreach step when the run
+// starts it, so the foreach step reports each one, at any depth, by name.
+func TestCheckDryRunStepReportsSandboxedForeachBody(t *testing.T) {
+	sandboxed := func(name string) ir.Step {
+		step := newStep(name, withCommand("true"))
+		step.InheritsSandbox = true
+		return step
+	}
+	foreach := func(name string, body ...ir.Step) ir.Step {
+		step := newStep(name)
+		step.ExecutorConfig.Type = ir.ExecutorTypeForeach
+		step.Foreach = &ir.ForeachConfig{Steps: body}
+		return step
+	}
+	host := newStep("host", withCommand("true"))
+	each := foreach("each", foreach("inner", host, sandboxed("deep")), sandboxed("body"))
+
+	err := checkDryRun(t, t.TempDir(), each, nil)
+	refusal := executor.ErrNoSandbox.Error()
+	require.Equal(t, []runtime.DryRunCheck{
+		{Step: "each", Field: "sandbox", Message: `step "deep": ` + refusal},
+		{Step: "each", Field: "sandbox", Message: `step "body": ` + refusal},
+	}, runtime.DryRunChecksFor("each", err))
 }
 
 // checkDryRun runs the dry-run executable check for step with workDir as the

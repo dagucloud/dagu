@@ -11,6 +11,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -766,6 +768,31 @@ SELECT created_at FROM events ORDER BY rowid;
 			assert.Equal(t, want, stdout.String())
 		})
 	}
+}
+
+// A RETURNING clause on its own line returns its rows like one on the same
+// line.
+func TestSQLiteExecutor_ReturningOnNewLine(t *testing.T) {
+	t.Parallel()
+
+	const insert = "INSERT INTO users (name) VALUES ('alice')\nRETURNING id, name"
+	dsn := "file:" + filepath.ToSlash(filepath.Join(t.TempDir(), "test.db"))
+
+	run := func(step ir.Step) string {
+		step.ExecutorConfig = ir.ExecutorConfig{Type: "sqlite", Config: map[string]any{"dsn": dsn}}
+		exec, err := newSQLiteExecutor(t, context.Background(), step)
+		require.NoError(t, err)
+		var stdout bytes.Buffer
+		exec.SetStdout(&stdout)
+		exec.SetStderr(io.Discard)
+		require.NoError(t, exec.Run(context.Background()))
+		return stdout.String()
+	}
+
+	assert.Equal(t, "{\"id\":1,\"name\":\"alice\"}\n",
+		run(ir.Step{Name: "script", Script: "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);\n" + insert + ";"}))
+	assert.Equal(t, "{\"id\":2,\"name\":\"alice\"}\n",
+		run(ir.Step{Name: "query", Commands: []ir.CommandEntry{{CmdWithArgs: insert}}}))
 }
 
 func TestSQLiteExecutor_MaxRows(t *testing.T) {
@@ -1635,6 +1662,52 @@ func TestSQLiteExecutor_ImportSkipRows(t *testing.T) {
 	assert.NotContains(t, output, "Alice")
 	assert.Contains(t, output, "Bob")
 	assert.Contains(t, output, "Charlie")
+}
+
+// A full batch of a file with many columns holds more values than SQLite
+// accepts in one statement (32766), so it takes several statements.
+func TestSQLiteExecutor_ImportManyColumns(t *testing.T) {
+	t.Parallel()
+
+	const columnCount, rowCount = 40, 1000
+
+	columns := make([]string, columnCount)
+	for i := range columns {
+		columns[i] = fmt.Sprintf("c%d", i)
+	}
+	var csvContent strings.Builder
+	csvContent.WriteString(strings.Join(columns, ",") + "\n")
+	for row := range rowCount {
+		csvContent.WriteString(strconv.Itoa(row) + strings.Repeat(",x", columnCount-1) + "\n")
+	}
+
+	tmpDir := t.TempDir()
+	csvPath := filepath.Join(tmpDir, "data.csv")
+	require.NoError(t, os.WriteFile(csvPath, []byte(csvContent.String()), 0o600))
+	dbPath := filepath.Join(tmpDir, "test.db")
+
+	run := func(script string, importCfg map[string]any) string {
+		config := map[string]any{"dsn": dbPath}
+		if importCfg != nil {
+			config["import"] = importCfg
+		}
+		exec, err := newSQLiteExecutor(t, context.Background(), ir.Step{
+			Name:           "step",
+			ExecutorConfig: ir.ExecutorConfig{Type: "sqlite", Config: config},
+			Script:         script,
+		})
+		require.NoError(t, err)
+		var stdout bytes.Buffer
+		exec.SetStdout(&stdout)
+		exec.SetStderr(&bytes.Buffer{})
+		require.NoError(t, exec.Run(context.Background()))
+		return stdout.String()
+	}
+
+	run("CREATE TABLE wide ("+strings.Join(columns, ", ")+");", nil)
+	run("", map[string]any{"input_file": csvPath, "table": "wide"})
+	assert.JSONEq(t, `{"n":1000,"last":999}`,
+		run("SELECT COUNT(DISTINCT c0) AS n, MAX(CAST(c0 AS INTEGER)) AS last FROM wide WHERE c39 = 'x';", nil))
 }
 
 func TestNewResultWriter(t *testing.T) {
@@ -2991,12 +3064,11 @@ func TestSplitStatements(t *testing.T) {
 func TestIsSelectQuery(t *testing.T) {
 	t.Parallel()
 
-	sqlite := sqlexec.CommentSyntax{}
-	postgres := sqlexec.PostgresComments
+	const sqlite, postgres = "?", "$"
 	tests := []struct {
-		query    string
-		syntax   sqlexec.CommentSyntax
-		expected bool
+		query       string
+		placeholder string
+		expected    bool
 	}{
 		{"SELECT * FROM users", sqlite, true},
 		{"  SELECT id FROM users", sqlite, true},
@@ -3008,6 +3080,14 @@ func TestIsSelectQuery(t *testing.T) {
 		{"CREATE TABLE users (id INT)", sqlite, false},
 		{"INSERT INTO users VALUES (1) RETURNING id", sqlite, true},
 		{"INSERT INTO users VALUES (1) RETURNING", sqlite, true},
+		{"INSERT INTO users VALUES (1)\nRETURNING id", sqlite, true},
+		{"insert into users values (1)\r\n\treturning\n\tid", postgres, true},
+		{"DELETE FROM users WHERE (id = 1)RETURNING(id)", postgres, true},
+		{"UPDATE users SET note = 'now RETURNING home'", sqlite, false},
+		{"DELETE FROM users -- no RETURNING here", postgres, false},
+		{"UPDATE users SET returning_at = 1", sqlite, false},
+		{"UPDATE users SET returning$flag = 1", sqlite, false},
+		{"UPDATE users SET returningé = 1", sqlite, false},
 		{"WITH cte AS (SELECT 1) SELECT * FROM cte", sqlite, true},
 		{"  WITH RECURSIVE cte AS (SELECT 1) SELECT * FROM cte", sqlite, true},
 		{"-- list numbers\nSELECT 1", sqlite, true},
@@ -3032,7 +3112,7 @@ func TestIsSelectQuery(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.query, func(t *testing.T) {
 			t.Parallel()
-			result := sqlexec.IsSelectQuery(tt.query, tt.syntax)
+			result := sqlexec.IsSelectQuery(tt.query, tt.placeholder)
 			assert.Equal(t, tt.expected, result, "query: %s", tt.query)
 		})
 	}

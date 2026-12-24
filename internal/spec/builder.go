@@ -474,6 +474,7 @@ func decodeStep(raw map[string]any, location string) (*step, error) {
 	_, st.outputsSet = raw["outputs"]
 	_, st.inputsSet = raw["inputs"]
 	st.identitySet = hasRawKey(raw, identityKey)
+	st.sandboxSet = hasRawKey(raw, sandboxKey)
 	return &st, nil
 }
 
@@ -564,6 +565,7 @@ func buildStepFromSpec(
 		_, stCopy.outputsSet = raw["outputs"]
 		_, stCopy.inputsSet = raw["inputs"]
 		stCopy.identitySet = hasRawKey(raw, identityKey)
+		stCopy.sandboxSet = hasRawKey(raw, sandboxKey)
 	}
 	if forcedName != "" {
 		stCopy.Name = forcedName

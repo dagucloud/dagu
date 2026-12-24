@@ -29,6 +29,7 @@ func (d *mockDriver) AcquireAdvisoryLock(_ context.Context, _ *sql.DB, _ string)
 func (d *mockDriver) ConvertNamedParams(query string, _ map[string]any) (string, []any, error) {
 	return query, nil, nil
 }
+func (d *mockDriver) MaxParams() int { return 1 }
 func (d *mockDriver) BuildInsertQuery(_ string, _ []string, _ int, _, _ string, _ []string) string {
 	return ""
 }
