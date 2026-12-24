@@ -560,7 +560,23 @@ func (e Env) Shell(ctx context.Context) []string {
 
 // ResolveShell returns the shell command to use for this execution context.
 func (e Env) ResolveShell(ctx context.Context) ([]string, error) {
-	// Shell precedence: Step shell -> DAG shell -> Global default
+	return e.resolveShell(ctx, defaultShell)
+}
+
+// SandboxDefaultShell is the shell of a sandboxed step that chooses none
+// (Spec 117, "Environment and User").
+const SandboxDefaultShell = "/bin/sh"
+
+// SandboxShell returns the shell command of a sandboxed step. The default
+// shell of the host does not apply in a sandbox.
+func (e Env) SandboxShell(ctx context.Context) ([]string, error) {
+	return e.resolveShell(ctx, func(context.Context) []string { return []string{SandboxDefaultShell} })
+}
+
+// resolveShell returns the shell command of the step, or the one of fallback
+// when neither the step nor the DAG chooses one.
+func (e Env) resolveShell(ctx context.Context, fallback func(context.Context) []string) ([]string, error) {
+	// Shell precedence: Step shell -> DAG shell -> fallback
 	if e.Step.Shell != "" {
 		shell, err := evalShellWithScope(ctx, e.DAG, e.Scope, e.Step.Shell, e.Step.ShellArgs, cmnvalue.StepShellField)
 		if err != nil {
@@ -578,7 +594,7 @@ func (e Env) ResolveShell(ctx context.Context) ([]string, error) {
 			return shell, nil
 		}
 
-		shell, err := evalShellArgsWithScope(ctx, e.DAG, e.Scope, defaultShell(ctx), e.Step.ShellArgs, cmnvalue.StepShellField)
+		shell, err := evalShellArgsWithScope(ctx, e.DAG, e.Scope, fallback(ctx), e.Step.ShellArgs, cmnvalue.StepShellField)
 		if err != nil {
 			return nil, fmt.Errorf("failed to evaluate step shell arguments: %w", err)
 		}
@@ -593,7 +609,7 @@ func (e Env) ResolveShell(ctx context.Context) ([]string, error) {
 		return shell, nil
 	}
 
-	return defaultShell(ctx), nil
+	return fallback(ctx), nil
 }
 
 // DAGShell returns the evaluated shell command for DAG-level operations.

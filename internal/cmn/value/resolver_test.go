@@ -466,6 +466,32 @@ func TestResolverDockerDirectCommandFieldPreservesTargetEnv(t *testing.T) {
 	assert.Equal(t, "$VALUE_RESOLUTION_DOCKER_TARGET", got)
 }
 
+// A variable of the host is not one of a sandboxed command, which gets it from
+// the variables of its sandbox, if they have it.
+func TestResolverSandboxCommandFieldsPreserveSandboxEnv(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("VALUE_RESOLUTION_SANDBOX", "from-host")
+	resolver := value.NewResolver(value.StaticScope{}, value.RuntimeScope{})
+
+	for _, tt := range []struct {
+		name  string
+		shell []string
+		field func(string, value.CommandContext) value.Field
+	}{
+		{name: "direct command", field: value.DirectCommandField},
+		{name: "direct shell", shell: []string{"direct"}, field: value.DirectCommandField},
+		{name: "shell command", shell: []string{"/bin/sh"}, field: value.ShellCommandField},
+		{name: "command script", shell: []string{"/bin/sh"}, field: value.CommandScriptField},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			command := value.CommandContext{Target: value.CommandTargetSandbox, Shell: tt.shell, ShellConfigured: len(tt.shell) > 0}
+			got, err := resolver.String(ctx, "$VALUE_RESOLUTION_SANDBOX", tt.field("steps[0].run", command))
+			require.NoError(t, err)
+			assert.Equal(t, "$VALUE_RESOLUTION_SANDBOX", got)
+		})
+	}
+}
+
 func TestResolverSSHCommandFieldsPreserveRemoteEnv(t *testing.T) {
 	ctx := context.Background()
 	t.Setenv("VALUE_RESOLUTION_SSH_REMOTE", "from-host")

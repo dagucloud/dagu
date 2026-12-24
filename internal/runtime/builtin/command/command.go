@@ -13,11 +13,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
@@ -25,7 +23,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 )
 
 var errNoCommandSpecified = fmt.Errorf("no command specified")
@@ -40,7 +39,7 @@ var _ executor.ExitCoder = (*commandExecutor)(nil)
 type commandExecutor struct {
 	mu         sync.Mutex
 	config     *commandConfig
-	process    *cmdutil.ManagedProcess
+	process    process
 	scriptFile string
 	exitCode   int
 	// stoppedBeforeStart records a termination requested before the process
@@ -48,6 +47,10 @@ type commandExecutor struct {
 	stoppedBeforeStart bool
 	// stderrTail stores a rolling tail of recent stderr lines
 	stderrTail *executor.TailWriter
+	// sandbox is the sandbox of a sandboxed step. A command of several
+	// gets it from the step, and Run opens it otherwise.
+	sandbox *sandboxstep.Sandbox
+	opener  sandboxOpener
 }
 
 // ExitCode implements ExitCoder.
@@ -56,14 +59,17 @@ func (e *commandExecutor) ExitCode() int {
 }
 
 func (e *commandExecutor) Run(ctx context.Context) error {
+	// The lines about the sandbox go to the step's log, but not into the
+	// tail of the error.
+	log := e.config.Stderr
 	if e.config.Script != "" {
-		scriptFile, err := setupScriptForExecution(e.config.Dir, e.config.Script, e.config.Command, e.config.Shell, e.config.UserSpecifiedShell)
+		scriptFile, err := e.config.setupScript()
 		if err != nil {
 			return fmt.Errorf("failed to setup script: %w", err)
 		}
 		e.scriptFile = scriptFile
 		defer func() {
-			_ = fileutil.Remove(scriptFile)
+			_ = e.config.removeScript(scriptFile)
 		}()
 	}
 	// Wrap stderr with a tailing writer so we can include recent
@@ -96,7 +102,16 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 		e.config.Stdin = stdin
 	}
 
-	cmd, err := e.config.newCmd(ctx, e.scriptFile)
+	if e.config.Sandboxed && e.sandbox == nil {
+		box, err := e.opener.open(ctx, log)
+		if err != nil {
+			return err
+		}
+		defer closeSandbox(ctx, box)
+		e.sandbox = box
+	}
+
+	start, err := e.prepare(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to create command: %w", err)
 	}
@@ -108,7 +123,7 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 		e.mu.Unlock()
 		return errStoppedBeforeStart
 	}
-	process, err := cmdutil.StartManagedProcess(cmd)
+	process, err := start()
 	if err != nil {
 		e.exitCode = exitCodeFromError(err)
 		e.mu.Unlock()
@@ -119,29 +134,14 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 		return err
 	}
 	e.process = process
-	pid, startedAt := process.PID(), time.Now()
-	logger.Debug(ctx, "Step process started", tag.PID(pid))
-	if guard := resourcelimit.FromContext(ctx); guard != nil {
-		if err := guard.AssignProcess(process.PID()); err != nil {
-			logger.Warn(ctx, "Resource limits requested but process assignment failed", tag.Error(err))
-		}
-	}
 	e.mu.Unlock()
-	defer func() { _ = process.Release() }()
 
 	// Wait for the command to finish or the context to be cancelled.
 	// This ensures timeout is enforced even if cmd.Wait() blocks due to
 	// stuck I/O or unkillable child processes.
 	waitDone := make(chan error, 1)
 	go func() {
-		err := process.Wait()
-		// The process's own status: an output copy error fails the step, but
-		// the process can still have exited with 0.
-		logger.Debug(ctx, "Step process exited",
-			tag.PID(pid),
-			tag.ExitCode(cmd.ProcessState.ExitCode()),
-			tag.Duration(time.Since(startedAt)))
-		waitDone <- err
+		waitDone <- process.Wait()
 	}()
 
 	select {
@@ -164,6 +164,45 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 		}
 		return nil
 	}
+}
+
+// prepare returns a function that starts the command: in the sandbox of the
+// step if it has one, and on the host otherwise.
+func (e *commandExecutor) prepare(ctx context.Context) (func() (process, error), error) {
+	if e.sandbox != nil {
+		return e.prepareInSandbox(ctx)
+	}
+	cmd, err := e.config.newCmd(ctx, e.scriptFile)
+	if err != nil {
+		return nil, err
+	}
+	return func() (process, error) { return startHostProcess(ctx, cmd) }, nil
+}
+
+// prepareInSandbox returns a function that starts the command in the sandbox
+// of the step, which also sees the folder of its script.
+func (e *commandExecutor) prepareInSandbox(ctx context.Context) (func() (process, error), error) {
+	args, err := e.config.commandLine(ctx, e.scriptFile)
+	if err != nil {
+		return nil, err
+	}
+	var extra []string
+	if e.scriptFile != "" {
+		extra = append(extra, filepath.Dir(e.scriptFile))
+	}
+	cmd, err := e.sandbox.Command(ctx, extra, args)
+	if err != nil {
+		return nil, err
+	}
+	cmd.Stdin = e.config.Stdin
+	cmd.Stdout = e.config.Stdout
+	cmd.Stderr = e.config.Stderr
+	return func() (process, error) {
+		if err := cmd.Start(); err != nil {
+			return nil, err
+		}
+		return sandboxProcess{cmd: cmd}, nil
+	}, nil
 }
 
 func (e *commandExecutor) SetStdout(out io.Writer) {
@@ -191,11 +230,11 @@ func (e *commandExecutor) stop(req cmdutil.StopRequest) error {
 		// delivered; only a termination is kept, as a reason not to start.
 		if req.Intent.IsTermination() {
 			e.stoppedBeforeStart = true
+			e.opener.stop()
 		}
 		return nil
 	}
-	_, err := e.process.Stop(req)
-	return err
+	return e.process.Stop(req)
 }
 
 // resolveStdinPath expands a leading tilde and anchors a relative path to the
@@ -247,6 +286,9 @@ type commandConfig struct {
 	StdinPath          string
 	Stdin              io.Reader
 	UserSpecifiedShell bool
+	// Sandboxed reports that the command runs in the sandbox of the step,
+	// where Shell and the programs are looked up.
+	Sandboxed bool
 }
 
 func (cfg *commandConfig) newCmd(ctx context.Context, scriptFile string) (*exec.Cmd, error) {
@@ -292,6 +334,9 @@ func (cfg *commandConfig) commandLine(ctx context.Context, scriptFile string) ([
 			return nil, fmt.Errorf("failed to detect shebang: %w", err)
 		}
 		if shebang != "" {
+			if cfg.Sandboxed {
+				return argv(shebang, append(shebangArgs, scriptFile)...), nil
+			}
 			shebangPath, err := resolveShebangExecutable(ctx, shebang)
 			if err != nil {
 				return nil, err
@@ -332,6 +377,9 @@ func (cfg *commandConfig) commandLine(ctx context.Context, scriptFile string) ([
 			command = cfg.Shell[0]
 			args = append(cloneArgs(cfg.Shell[1:]), args...)
 		}
+		if cfg.Sandboxed {
+			return argv(command, args...), nil
+		}
 		return argv(cmdutil.ResolveExecutable(resolveRuntimeToolCommand(ctx, command)), args...), nil
 	}
 }
@@ -351,6 +399,9 @@ func exitCodeFromError(err error) int {
 	}
 	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		return exitErr.ExitCode()
+	}
+	if exitErr, ok := errors.AsType[*guest.ExitError](err); ok {
+		return exitErr.Code
 	}
 	return 1
 }
@@ -396,18 +447,32 @@ func NewCommandConfig(ctx context.Context, step ir.Step) (*commandConfig, error)
 		shellCmdArgs = step.ShellCmdArgs
 	}
 
+	shell, err := stepShell(ctx, env, step)
+	if err != nil {
+		return nil, err
+	}
 	return &commandConfig{
 		Ctx:                ctx,
 		Dir:                env.WorkingDir,
 		Command:            command,
 		Args:               args,
 		Script:             step.Script,
-		Shell:              env.Shell(ctx),
+		Shell:              shell,
 		ShellCommandArgs:   shellCmdArgs,
 		ShellPackages:      step.ShellPackages,
 		StdinPath:          step.Stdin,
 		UserSpecifiedShell: step.Shell != "",
+		Sandboxed:          step.Sandboxed(),
 	}, nil
+}
+
+// stepShell returns the shell of step: the one of the host, or of its
+// sandbox if it has one, where a shell that does not resolve fails the step.
+func stepShell(ctx context.Context, env runtime.Env, step ir.Step) ([]string, error) {
+	if step.Sandboxed() {
+		return env.SandboxShell(ctx)
+	}
+	return env.Shell(ctx), nil
 }
 
 // init registers command executors ("", "shell", "command") with the executor
@@ -420,43 +485,57 @@ func init() {
 		Shell:            true,
 		Stdin:            true,
 		Identity:         true,
-		CommandContext: func(ctx context.Context, step ir.Step) cmnvalue.CommandContext {
-			shell := commandContextShell(ctx, step)
-			return cmnvalue.CommandContext{
-				Target:          cmnvalue.CommandTargetLocal,
-				Shell:           shell,
-				ShellConfigured: len(shell) > 0,
-			}
-		},
-		ScriptContext: func(ctx context.Context, step ir.Step) cmnvalue.CommandContext {
-			shell := commandContextShell(ctx, step)
-			return cmnvalue.CommandContext{
-				Target:          cmnvalue.CommandTargetLocal,
-				Shell:           shell,
-				ShellConfigured: len(shell) > 0,
-			}
-		},
+		Sandbox:          true,
+		CommandContext:   commandContext,
+		ScriptContext:    commandContext,
 	}
 	executor.RegisterExecutor("", NewCommand, validateCommandStep, caps)
 	executor.RegisterExecutor("shell", NewCommand, validateCommandStep, caps)
 	executor.RegisterExecutor("command", NewCommand, validateCommandStep, caps)
 }
 
+// commandContext returns where the command of step runs, and in which shell.
+func commandContext(ctx context.Context, step ir.Step) cmnvalue.CommandContext {
+	target := cmnvalue.CommandTargetLocal
+	if step.Sandboxed() {
+		target = cmnvalue.CommandTargetSandbox
+	}
+	shell := commandContextShell(ctx, step)
+	return cmnvalue.CommandContext{
+		Target:          target,
+		Shell:           shell,
+		ShellConfigured: len(shell) > 0,
+	}
+}
+
 func commandContextShell(ctx context.Context, step ir.Step) []string {
 	if env, ok := runtime.LookupEnv(ctx); ok {
-		return env.Shell(ctx)
+		return contextShell(ctx, env, step)
 	}
 	if _, ok := runtime.LookupDAGContext(ctx); ok {
-		return runtime.NewEnv(ctx, step).Shell(ctx)
+		return contextShell(ctx, runtime.NewEnv(ctx, step), step)
 	}
 	if step.Shell != "" {
 		shell := []string{step.Shell}
 		return append(shell, step.ShellArgs...)
 	}
-	shellCmd := cmdutil.GetShellCommand(config.GetConfig(ctx).Core.DefaultShell)
+	shellCmd := runtime.SandboxDefaultShell
+	if !step.Sandboxed() {
+		shellCmd = cmdutil.GetShellCommand(config.GetConfig(ctx).Core.DefaultShell)
+	}
 	if shellCmd == "" {
 		return nil
 	}
 	shell := []string{shellCmd}
 	return append(shell, step.ShellArgs...)
+}
+
+// contextShell returns the shell of step for the resolution of its values,
+// or nil when the shell does not resolve.
+func contextShell(ctx context.Context, env runtime.Env, step ir.Step) []string {
+	shell, err := stepShell(ctx, env, step)
+	if err != nil {
+		logger.Error(ctx, "Failed to evaluate shell", tag.Error(err))
+	}
+	return shell
 }
