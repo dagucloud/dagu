@@ -1106,7 +1106,7 @@ func TestInferredSkillToolsAreScopedToHostHarnessStep(t *testing.T) {
 		}}},
 	}
 	ctx := runtime.NewContext(t.Context(), dag, "run", "run.log",
-		runtime.WithEnvVars("PATH=/worker/bin", "DAGU_TOOLS_MANIFEST=/worker/manifest.json"))
+		runtime.WithToolEnvs("PATH=/worker/bin", "DAGU_TOOLS_MANIFEST=/worker/manifest.json"))
 	skills := ir.Step{
 		Name: "local",
 		ExecutorConfig: ir.ExecutorConfig{
@@ -1143,7 +1143,7 @@ func TestInferredSkillToolsPreserveSecretPath(t *testing.T) {
 		}}},
 	}
 	ctx := runtime.NewContext(t.Context(), dag, "run", "run.log",
-		runtime.WithEnvVars("PATH=/worker/bin"+string(os.PathListSeparator)+"/base/bin", "DAGU_TOOLS_MANIFEST=/worker/manifest.json"),
+		runtime.WithToolEnvs("PATH=/worker/bin"+string(os.PathListSeparator)+"/base/bin", "DAGU_TOOLS_MANIFEST=/worker/manifest.json"),
 		runtime.WithSecrets([]string{"PATH=/secret/bin", "inferred_skill_original_path=existing-secret", "inferred_skill_original_path_=another-secret"}))
 	step := ir.Step{ExecutorConfig: ir.ExecutorConfig{
 		Type: "harness",
@@ -1199,7 +1199,7 @@ func TestMixedSkillToolsAreScopedToHostHarnessStep(t *testing.T) {
 	}
 	explicitPath := "/explicit/bin" + string(os.PathListSeparator) + "/ambient"
 	ctx := runtime.NewContext(t.Context(), dag, "run", "run.log",
-		runtime.WithEnvVars("PATH="+explicitPath, tools.EnvManifest+"=/explicit/manifest.json",
+		runtime.WithToolEnvs("PATH="+explicitPath, tools.EnvManifest+"=/explicit/manifest.json",
 			tools.HarnessSkillEnvPrefix+"PATH=/combined/bin"+string(os.PathListSeparator)+"/ambient",
 			tools.HarnessSkillEnvPrefix+tools.EnvManifest+"=/combined/manifest.json"))
 	step := ir.Step{ExecutorConfig: ir.ExecutorConfig{

@@ -270,7 +270,7 @@ func executeDAGWithRunID(
 	}
 
 	as := ctx.runtimeStores()
-	extraEnvs, err := prepareDAGTools(ctx, dag)
+	toolEnvs, err := prepareDAGTools(ctx, dag)
 	if err != nil {
 		return err
 	}
@@ -286,7 +286,7 @@ func executeDAGWithRunID(
 		dr,
 		agent.Options{
 			Dry:                      false,
-			ExtraEnvs:                extraEnvs,
+			ToolEnvs:                 toolEnvs,
 			AttemptID:                agentAttemptID("", preparedAttempt),
 			RunStateStore:            runState,
 			StateStore:               ctx.Persistence.StateStore,

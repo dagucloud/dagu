@@ -818,7 +818,8 @@ func TestInferredSkillToolsStayOutOfSharedDAGEnvironment(t *testing.T) {
 		}}},
 	}
 	ctx := runctx.NewContext(t.Context(), dag, "run", "run.log",
-		runctx.WithEnvVars("PATH=/worker/bin", "DAGU_TOOLS_MANIFEST=/worker/manifest.json", "EXTRA=value"))
+		runctx.WithToolEnvs("PATH=/worker/bin", "DAGU_TOOLS_MANIFEST=/worker/manifest.json"),
+		runctx.WithEnvVars("EXTRA=value"))
 	rCtx := runctx.GetContext(ctx)
 	require.Equal(t, "/image/bin", rCtx.UserEnvsMap()["PATH"])
 	require.NotContains(t, rCtx.UserEnvsMap(), "DAGU_TOOLS_MANIFEST")

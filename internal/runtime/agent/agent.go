@@ -323,6 +323,8 @@ type Agent struct {
 	workspaceSeed *runtimeexec.WorkspaceSeed
 	// extraEnvs are additional execution-scoped env vars injected into the DAG run context.
 	extraEnvs []string
+	// toolEnvs are the variables through which steps use the tools of the DAG.
+	toolEnvs []string
 	// inheritedEnvs are env entries inherited from the parent run scope.
 	inheritedEnvs []cmnvalue.EnvEntry
 	// expandSubRuns makes PrintSummary render sub-run step trees inline.
@@ -443,6 +445,9 @@ type Options struct {
 	ExpandSubRuns bool
 	// ExtraEnvs are additional execution-scoped env vars injected into the DAG run context.
 	ExtraEnvs []string
+	// ToolEnvs are the variables through which steps use the tools of the DAG
+	// on this host.
+	ToolEnvs []string
 	// InheritedEnvs are env entries an in-process child run inherits from the
 	// parent run scope. They enter the run's environment below its own
 	// declared values, keeping each entry's source metadata.
@@ -670,6 +675,7 @@ func New(
 		profileResolver:          opts.ProfileResolver,
 		registry:                 opts.ServiceRegistry,
 		extraEnvs:                append([]string{}, opts.ExtraEnvs...),
+		toolEnvs:                 append([]string{}, opts.ToolEnvs...),
 		inheritedEnvs:            append([]cmnvalue.EnvEntry{}, opts.InheritedEnvs...),
 		expandSubRuns:            opts.ExpandSubRuns,
 		workDir:                  opts.WorkDir,
@@ -1066,6 +1072,9 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		)
 	}
 	contextOpts = append(contextOpts, runtime.WithDates(a.dates))
+	if len(a.toolEnvs) > 0 {
+		contextOpts = append(contextOpts, runtime.WithToolEnvs(a.toolEnvs...))
+	}
 	if len(a.extraEnvs) > 0 {
 		contextOpts = append(contextOpts, runtime.WithEnvVars(a.extraEnvs...))
 	}

@@ -6,6 +6,7 @@
 package harness
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -198,6 +200,7 @@ fs.writeFileSync('node_modules/skills/bin/cli.mjs',
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(manifestPath, data, 0o600))
 	dag := &ir.DAG{
+		Name:       "harness-test",
 		WorkingDir: workDir,
 		Tools: &ir.ToolConfig{Packages: []ir.ToolPackage{{
 			Package: "nodejs/node", InferredForHarnessSkills: true,
@@ -209,9 +212,10 @@ fs.writeFileSync('node_modules/skills/bin/cli.mjs',
 			{"source": "owner/repo", "name": "implement"},
 		}},
 	}}
-	ctx := newHarnessTestContext(t, dag, step,
+	ctx := runtime.NewContext(context.Background(), dag, "run-1", "", runtime.WithToolEnvs(
 		"PATH="+strings.Join([]string{bin, nodeDir, os.Getenv("PATH")}, string(os.PathListSeparator)),
-		dagutools.EnvManifest+"="+manifestPath)
+		dagutools.EnvManifest+"="+manifestPath))
+	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
 	ctx = config.WithConfig(ctx, &config.Config{Paths: config.PathsConfig{ToolsDir: t.TempDir()}})
 	var stderr strings.Builder
 	e := &harnessExecutor{
