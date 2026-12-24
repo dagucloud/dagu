@@ -15,18 +15,29 @@ Implemented so far, with the switch on:
 
 - [The Field `sandbox`](#the-field-sandbox),
   [Which Steps Run in a Sandbox](#which-steps-run-in-a-sandbox), and what
-  `dagu validate` refuses. A sandboxed step fails before its command, on every
-  host, and nothing resolves `image` and `name` yet. `dagu dry` reports each
-  one that the dry run reaches, which leaves out the handlers of failure,
-  abort, and wait.
-
-Built for Linux, but not yet used by any step:
-
-- The sandbox of a name or of a DAG run of
+  `dagu validate` refuses.
+- On Linux, `run` steps run in their sandbox:
   [Which Sandbox a Step Uses](#which-sandbox-a-step-uses),
-  [Life of a Sandbox](#life-of-a-sandbox), the limits of `memory` and `disk` of
-  [Limits](#limits), `sandbox.deny_network`, and the check of the host of
-  [Hosts](#hosts), without `dagu sandbox check`.
+  [Life of a Sandbox](#life-of-a-sandbox), [Files](#files),
+  [Environment and User](#environment-and-user), [Network](#network),
+  [Images](#images), the limits of `memory` and `disk` of [Limits](#limits),
+  [Hosts](#hosts) without `dagu sandbox check`, the keys `max_memory`,
+  `max_disk`, and `deny_network` of [Configuration](#configuration), and the
+  errors of these. `max_disk` refuses only an image that does not fit in it.
+- `dagu dry` reports each `harness.run` step with a sandbox that the dry run
+  reaches, which leaves out the handlers of failure, abort, and wait. It does
+  not look for the shell and the commands of a sandboxed `run` step on the
+  host.
+
+Not implemented yet:
+
+- [Agents](#agents). A `harness.run` step with a sandbox fails before its
+  command, on every host.
+- Sandboxes on macOS. There, as on every host but Linux, a sandboxed step fails
+  before its command.
+- `sandbox.max_running`, `sandbox.keep_unused`, and the deletions of
+  [Disk Space](#disk-space).
+- [Commands](#commands).
 - The sockets and named pipes of shared folders of [Files](#files).
 
 ## Scope
@@ -218,13 +229,16 @@ the user that runs Dagu.
 
 These are shared too, each at its host path:
 
-- the file that `DAGU_OUTPUT_FILE` names
+- the folder of the file that `DAGU_OUTPUT_FILE` names, which holds nothing else
 - the folders that `DAG_RUN_ARTIFACTS_DIR` and `DAG_RUN_WORK_DIR` name
+- the folder of the files of the step's identities (Spec 116)
+- the file of the step's script, in a folder of its own
 
 No other file of the host is visible. A symbolic link in a shared folder leads to
 a path in the sandbox, not on the host. A path that a step shares cannot pass
 through a symbolic link on the host, since a program in a sandbox can make one in
-a shared folder.
+a shared folder. Nor can it be the root folder, or `/proc`, `/sys`, `/dev`, or
+`/.dagu`, or lie in one of them. Such a path fails the step.
 
 A Unix socket or a named pipe in a shared folder never connects a command with a
 process of the host, whether the host or the command made it, and whether it was
@@ -261,9 +275,11 @@ The command gets, each replacing the one before:
 2. the variables that the DAG gives to the step: `env`, `dotenv`, `secrets`, and
    params
 3. the built-in variables of Spec 017
+4. `IS_SANDBOX`, set to `1`
 
-It gets no other variable of the Dagu process. A variable whose value comes from
-the host's environment in an `env` entry is a variable of the DAG.
+It gets no other variable of the Dagu process, and none of the tools of `tools`,
+which are programs of the host. A variable whose value comes from the host's
+environment in an `env` entry is a variable of the DAG.
 
 The command runs as root of the sandbox. This gives it no right on the host. The
 image's user, entrypoint, command, and working directory are not used.
@@ -449,7 +465,8 @@ These fail the step before its command runs. The error gives the reason:
 - the image cannot be pulled, or has no build for this CPU architecture
 - a limit of [Configuration](#configuration) does not allow the sandbox
 - an excluded path is a file or a symbolic link
-- a shared path, such as the working directory, passes through a symbolic link
+- a shared path, such as the working directory, passes through a symbolic link,
+  or is a path that [Files](#files) does not allow
 - the kept files of the sandbox cannot be read or restored, as when they do not
   fit a smaller `disk`. Dagu keeps them for a later start
 - the shell or the CLI is not in the sandbox
@@ -469,6 +486,7 @@ other steps continue.
 Every command of a DAG in one sandbox, with one step on the host:
 
 ```yaml
+working_dir: ~/src/shop
 sandbox: { name: dev, image: node:22 }
 steps:
   - id: test
@@ -478,9 +496,10 @@ steps:
     run: git push
 ```
 
-A sandbox for one run, which reaches one site:
+A sandbox for one run, which reaches one site, in the folder of the DAG:
 
 ```yaml
+working_dir: .
 steps:
   - id: build
     sandbox:
