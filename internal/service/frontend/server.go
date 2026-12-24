@@ -2233,7 +2233,7 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 	registrar.RegisterFetcher(sse.TopicTypeDAGHistory, srv.streamFetch((*apiv1.API).GetDAGHistoryData))
 	registrar.RegisterFetcher(sse.TopicTypeDAGRunLogs, srv.streamFetch((*apiv1.API).GetDAGRunLogsData))
 	registrar.RegisterFetcher(sse.TopicTypeStepLog, srv.streamFetch((*apiv1.API).GetStepLogData))
-	registrar.RegisterFetcher(sse.TopicTypeDAGRuns, srv.streamFetch((*apiv1.API).GetDAGRunsListData))
+	registrar.RegisterFetcher(sse.TopicTypeDAGRuns, srv.streamFetch((*apiv1.API).GetLiveDAGRunsListData))
 	registrar.RegisterValidator(sse.TopicTypeDAGRuns, srv.streamValidate((*apiv1.API).ValidateDAGRunsListQuery))
 	registrar.RegisterFetcher(sse.TopicTypeDAGRunActivity, srv.streamFetch((*apiv1.API).GetDAGRunActivityData))
 	registrar.RegisterValidator(sse.TopicTypeDAGRunActivity, srv.streamValidate((*apiv1.API).ValidateDAGRunActivityQuery))

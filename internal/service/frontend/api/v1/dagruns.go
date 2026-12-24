@@ -6068,11 +6068,22 @@ func artifactPreviewLimit(kind api.ArtifactPreviewKind) int64 {
 	return 0
 }
 
-// GetDAGRunsListData returns DAG runs list for SSE.
+// GetLiveDAGRunsListData returns what GetDAGRunsListData returns, for a live
+// SSE topic. While the run events are followed, it reuses the runs it read
+// until one is read, for at most runListingMaxAge.
+func (a *API) GetLiveDAGRunsListData(ctx context.Context, queryString string) (any, error) {
+	return a.dagRunsListData(ctx, queryString, true)
+}
+
+// GetDAGRunsListData returns DAG runs list, reading the runs at each call.
 // Identifier format: URL query string (e.g., "status=running&name=mydag")
-// While the run events are followed, it reuses the runs it read until one is
-// read, for at most runListingMaxAge.
 func (a *API) GetDAGRunsListData(ctx context.Context, queryString string) (any, error) {
+	return a.dagRunsListData(ctx, queryString, false)
+}
+
+// dagRunsListData returns the DAG runs list that queryString selects; live
+// marks the read of a live topic.
+func (a *API) dagRunsListData(ctx context.Context, queryString string, live bool) (any, error) {
 	return withDAGRunReadTimeout(ctx, dagRunReadRequestInfo{
 		endpoint: "/dag-runs",
 	}, func(readCtx context.Context) (any, error) {
@@ -6082,7 +6093,7 @@ func (a *API) GetDAGRunsListData(ctx context.Context, queryString string) (any, 
 		}
 		opts.query.ExcludeDAGNames = a.excludedDAGNames(readCtx, opts.excludeServiceDAGRuns)
 
-		page, err := reuseRunListing(a, "dagruns", opts.query, func() (persis.DAGRunStatusPage, error) {
+		page, err := reuseRunListing(a, live, "dagruns", opts.query, func() (persis.DAGRunStatusPage, error) {
 			return a.dagRunRepository.ListStatusesPage(readCtx, opts.query)
 		})
 		if err != nil {

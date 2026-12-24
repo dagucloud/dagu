@@ -76,7 +76,13 @@ func newLiveListFixture(t *testing.T) *liveListFixture {
 // liveList reads the live run list of query and returns its run IDs.
 func (f *liveListFixture) liveList(query string) []string {
 	f.t.Helper()
-	data, err := f.api.GetDAGRunsListData(f.t.Context(), query)
+	return f.runList(f.api.GetLiveDAGRunsListData, query)
+}
+
+// runList reads the run list of query with read and returns its run IDs.
+func (f *liveListFixture) runList(read func(context.Context, string) (any, error), query string) []string {
+	f.t.Helper()
+	data, err := read(f.t.Context(), query)
 	require.NoError(f.t, err)
 	page, ok := data.(openapiv1.DAGRunsPageResponse)
 	require.True(f.t, ok)
@@ -147,6 +153,19 @@ func TestLiveRunListReadsEachTimeWithoutRunEvents(t *testing.T) {
 			assert.Equal(t, []string{"b-1", "a-1"}, f.liveList("limit=100"))
 		})
 	}
+}
+
+// A run list read outside a live topic, such as by MCP, reads the runs at
+// each call, though the run events are followed.
+func TestRunListOutsideALiveTopicReadsEachTime(t *testing.T) {
+	t.Parallel()
+	f := newLiveListFixture(t)
+	f.api.DAGRunsChanged(nil, false)
+	f.addRun("a", "a-1", ir.Succeeded, liveListDay.Add(time.Hour), time.Second)
+	require.Equal(t, []string{"a-1"}, f.runList(f.api.GetDAGRunsListData, "limit=100"))
+
+	f.addRun("b", "b-1", ir.Succeeded, liveListDay.Add(2*time.Hour), time.Second)
+	assert.Equal(t, []string{"b-1", "a-1"}, f.runList(f.api.GetDAGRunsListData, "limit=100"))
 }
 
 // A live run list reads the runs again once its listing is runListingMaxAge

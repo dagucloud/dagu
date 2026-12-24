@@ -105,15 +105,18 @@ func (l *runListings) current() (uint64, time.Time, bool) {
 }
 
 // reuseRunListing returns what read reads of the runs that options select
-// for a live topic of kind. It reuses what read returned for the same kind
-// and query while no run changed since that read began.
-func reuseRunListing[T any](a *API, kind string, options persis.DAGRunListOptions, read func() (T, error)) (T, error) {
+// for a topic of kind. For a live topic, it reuses what read returned for the
+// same kind and query while no run changed since that read began.
+func reuseRunListing[T any](a *API, live bool, kind string, options persis.DAGRunListOptions, read func() (T, error)) (T, error) {
 	l := &a.runListings
+	if !live || !l.reuse {
+		return read()
+	}
 	version, now, following := l.current()
 	// The query as the store runs it now, so that a list of today reads
 	// again once the day turns.
 	query, err := json.Marshal(a.dagRunRepository.StatusQuery(options))
-	if !l.reuse || !following || err != nil {
+	if !following || err != nil {
 		return read()
 	}
 	key := kind + "\x00" + string(query)
