@@ -129,6 +129,21 @@ func TestShareTarget(t *testing.T) {
 	assert.Equal(t, "intact", string(data))
 }
 
+// TestShareAfterRemoval checks that a sandbox gets a later share once the
+// host removed a folder that it shared before, as Dagu removes the work
+// folder of a run that ended.
+func TestShareAfterRemoval(t *testing.T) {
+	requireHost(t)
+	gone, later := filepath.Join(t.TempDir(), "gone"), t.TempDir()
+	require.NoError(t, os.Mkdir(gone, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(later, "in"), []byte("later"), 0o600))
+	sb := open(t, named("share-after-removal"))
+	defer func() { _ = sb.Close() }()
+	mustSh(t, sb, "true", gone)
+	require.NoError(t, os.Remove(gone))
+	assert.Equal(t, "later", mustSh(t, sb, "cat in", later))
+}
+
 // TestShareLink checks that no path is shared through a symbolic link: a
 // program in one sandbox can make a link in a shared folder, which must not
 // lead a later share, of another sandbox, out to another folder of the

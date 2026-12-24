@@ -301,7 +301,9 @@ final class Machine: NSObject, VZVirtualMachineDelegate, VZVirtioSocketListenerD
     }
 
     /// share adds a folder to the file system device, where the guest finds
-    /// it under its name at once.
+    /// it under its name at once. Folders that are gone, such as those of
+    /// runs that ended, leave the device: with one of them in the list, the
+    /// framework ignores the whole list, and reports no error.
     func share(_ request: ShareRequest) throws {
         guard shared[request.name] == nil else { throw Failure("the name \(request.name) is shared already") }
         try VZMultipleDirectoryShare.validateName(request.name)
@@ -310,7 +312,12 @@ final class Machine: NSObject, VZVirtualMachineDelegate, VZVirtioSocketListenerD
             fail("the VM has no file system device")
         }
         shared[request.name] = VZSharedDirectory(url: folder, readOnly: false)
-        device.share = VZMultipleDirectoryShare(directories: shared)
+        // A folder can go while the list is set, which then needs setting
+        // again without it.
+        repeat {
+            shared = shared.filter { exists($0.value.url) }
+            device.share = VZMultipleDirectoryShare(directories: shared)
+        } while !shared.values.allSatisfy { exists($0.url) }
     }
 
     func guestDidStop(_ virtualMachine: VZVirtualMachine) {
