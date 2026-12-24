@@ -283,7 +283,7 @@ func Check() error {
 func settingsOf(sb ir.Sandbox, host Host) (settings, error) {
 	switch {
 	case sb.Image == "":
-		return settings{}, errors.New("the sandbox has no image")
+		return settings{}, errors.New("the sandbox has no image; name one with sandbox.image")
 	case sb.CPUs < 1 || sb.Memory < 1 || sb.Disk < 1:
 		return settings{}, fmt.Errorf("the sandbox needs CPUs, memory, and disk, got %d, %d, and %d", sb.CPUs, sb.Memory, sb.Disk)
 	case host.Dir == "" || host.MaxDisk < 1:

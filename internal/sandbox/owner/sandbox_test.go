@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -279,6 +280,55 @@ func TestNetwork(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = sb.Close() }()
 	assert.Equal(t, "kept", mustSh(t, sb, reached+"; cat /root/file"))
+}
+
+// TestHostInternal checks that host.internal leads to the loopback
+// interface of the host on the port that network lists, and on no other,
+// and that "*" beside it reaches public addresses.
+func TestHostInternal(t *testing.T) {
+	requireHost(t)
+	listed, other := listenLoopback(t), listenLoopback(t)
+	req := named("host-internal")
+	req.Sandbox.Network = []string{"*", "host.internal:" + listed}
+	sb := open(t, req)
+	defer func() { _ = sb.Close() }()
+
+	out := mustSh(t, sb, "nc -z -w 5 host.internal "+listed+" && echo listed; "+
+		"nc -z -w 5 host.internal "+other+" || echo other refused; "+
+		"nc -z -w 5 mirror.gcr.io 443 && echo public")
+	assert.Equal(t, "listed\nother refused\npublic", out)
+}
+
+// listenLoopback listens on a port of 127.0.0.1 until the test ends, and
+// returns the port.
+func listenLoopback(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	_, port, err := net.SplitHostPort(l.Addr().String())
+	require.NoError(t, err)
+	return port
+}
+
+// TestCommandDescriptors checks that a command holds no descriptor of init
+// but its input and its outputs: one of the TCP/IP stack of init would let
+// it end the network of the sandbox.
+func TestCommandDescriptors(t *testing.T) {
+	requireHost(t)
+	sb := open(t, named("descriptors"))
+	defer func() { _ = sb.Close() }()
+	// The shell does not exec ls, which would list its own directory too.
+	assert.Equal(t, "0\n1\n2", mustSh(t, sb, "ls /proc/$$/fd; true"))
 }
 
 // TestNameRule checks that a name that breaks the rule of Spec 117 fails

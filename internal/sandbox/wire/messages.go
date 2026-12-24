@@ -288,6 +288,7 @@ var reasons = []error{
 	sandbox.ErrPrivateAddress,
 	sandbox.ErrInvalidHost,
 	sandbox.ErrNoAddress,
+	sandbox.ErrThisHost,
 }
 
 // reasonCode returns the code of a reason. Code zero stands for no error.

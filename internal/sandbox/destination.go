@@ -16,16 +16,24 @@ import (
 // DefaultPort is the port of an entry of the key network that names none.
 const DefaultPort = 443
 
+// HostInternal is the name at which a sandbox reaches the loopback interface
+// of the host, on each port that an entry of the key network names with it.
+const HostInternal = "host.internal"
+
+// everyPublic is the entry that stands for every public address on every
+// port.
+const everyPublic = "*"
+
 // hostNames converts a host name to the IDNA ASCII form in which programs
 // look it up, in lower case. It refuses a name with a character other than a
 // letter, a digit, or a hyphen, and a name with an empty label or one that is
 // too long.
 var hostNames = idna.New(idna.MapForLookup(), idna.BidiRule(), idna.VerifyDNSLength(true))
 
-var errDestination = errors.New("expected a host name, a wildcard such as *.example.com, or an address, with an optional port, such as api.example.com:443")
+var errDestination = errors.New(`expected "*", a host name, a wildcard such as *.example.com, or an address, with an optional port, such as api.example.com:443`)
 
 // Destination is an entry of a list of network destinations (Spec 117,
-// "Network"): a host name, a wildcard, or an address, with a port.
+// "Network"): "*", or a host name, a wildcard, or an address, with a port.
 type Destination struct {
 	// host is in the form that CanonicalHost gives, without the "*." of a
 	// wildcard.
@@ -33,6 +41,9 @@ type Destination struct {
 	// wildcard is true for an entry that starts with "*.". It matches each
 	// name below host, and not host itself.
 	wildcard bool
+	// public is true for the entry "*", which stands for every public
+	// address on every port. It names no host.
+	public bool
 	// port is zero when every port matches.
 	port int
 }
@@ -41,7 +52,12 @@ type Destination struct {
 // sandbox.deny_network. An entry without a port gets defaultPort, where zero
 // stands for every port. An IPv6 address with a port is in brackets, such as
 // [2001:db8::1]:443. A host name can be in Unicode or in its IDNA ASCII form.
+// Where there is a default port, host.internal needs a port of its own: only
+// the ports that an entry names reach the host.
 func ParseDestination(text string, defaultPort int) (Destination, error) {
+	if text == everyPublic {
+		return Destination{public: true}, nil
+	}
 	host, port, err := splitDestination(text)
 	if err != nil {
 		return Destination{}, err
@@ -54,16 +70,20 @@ func ParseDestination(text string, defaultPort int) (Destination, error) {
 	if destination.host, err = CanonicalHost(host); err != nil {
 		return Destination{}, errDestination
 	}
-	if destination.wildcard && isAddr(destination.host) {
+	switch {
+	case destination.wildcard && isAddr(destination.host):
 		return Destination{}, errors.New("a wildcard needs a host name, not an address")
+	case destination.host == HostInternal && !destination.wildcard && port == 0 && defaultPort != 0:
+		return Destination{}, errors.New("host.internal needs a port, such as host.internal:5432")
 	}
 	return destination, nil
 }
 
-// Matches reports whether the entry covers a connection to host and port.
-// host is in the form that CanonicalHost gives. A name is never resolved.
+// Matches reports whether the entry names host and port. host is in the form
+// that CanonicalHost gives. A name is never resolved, so the entry "*", which
+// stands for addresses, names no host.
 func (d Destination) Matches(host string, port int) bool {
-	if d.port != 0 && d.port != port {
+	if d.public || d.port != 0 && d.port != port {
 		return false
 	}
 	if d.wildcard {

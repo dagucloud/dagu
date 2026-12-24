@@ -43,6 +43,7 @@ func TestMessagesRoundTrip(t *testing.T) {
 		wire.Answer{},
 		wire.Answer{Err: wire.ErrUnreachable},
 		wire.Answer{Err: sandbox.ErrPrivateAddress},
+		wire.Answer{Err: sandbox.ErrThisHost},
 	}
 	// relayed are the messages of init that the owner relays to the client.
 	relayed := []wire.Message{
