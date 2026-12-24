@@ -58,7 +58,7 @@ func (f *fakeInit) start() wire.Start {
 	f.t.Helper()
 	start, ok := f.read().(wire.Start)
 	require.True(f.t, ok)
-	f.send(wire.Started{})
+	f.send(wire.Started{Pid: 2})
 	return start
 }
 
@@ -97,6 +97,44 @@ func TestRun(t *testing.T) {
 	assert.Equal(t, "input", stdout.String())
 	assert.Equal(t, "warning", stderr.String())
 	assert.Equal(t, []guest.Refusal{{Host: "example.com", Port: 443, Reason: sandbox.ErrNotListed}}, refusals)
+}
+
+// TestLimit checks that the error of a command names the limit at which Dagu
+// killed a process of it, or ended the sandbox, and that every limit reaches
+// Limited.
+func TestLimit(t *testing.T) {
+	t.Parallel()
+
+	const disk = "the sandbox has used 19GiB of its disk of 20GiB"
+	const memory = "the sandbox used 5GiB of memory, over its limit of 4GiB"
+	for name, tc := range map[string]struct {
+		end  func(*fakeInit)
+		want string
+	}{
+		"a killed process": {
+			end:  func(f *fakeInit) { f.send(wire.Exit{Signal: 9}) },
+			want: "signal: SIGKILL: " + memory,
+		},
+		"an ended sandbox": {
+			end:  func(f *fakeInit) { _ = f.conn.Close() },
+			want: guest.ErrEnded.Error() + ": " + memory,
+		},
+	} {
+		cmd, init := session(t, context.Background(), "true")
+		var limits []string
+		cmd.Limited = func(text string) { limits = append(limits, text) }
+		go func() {
+			init.start()
+			init.read()
+			init.send(wire.Limit{Text: disk})
+			init.send(wire.Limit{Text: memory, Killed: true})
+			tc.end(init)
+		}()
+		err := cmd.Run()
+		require.Error(t, err, name)
+		assert.Equal(t, tc.want, err.Error(), name)
+		assert.Equal(t, []string{disk, memory}, limits, name)
+	}
 }
 
 func TestStartFailed(t *testing.T) {
@@ -200,7 +238,7 @@ func TestHostileInit(t *testing.T) {
 		messages []wire.Message
 		want     error
 	}{
-		"a second Started":              {messages: []wire.Message{wire.Started{}}, want: wire.ErrProtocol},
+		"a second Started":              {messages: []wire.Message{wire.Started{Pid: 2}}, want: wire.ErrProtocol},
 		"a message that the host sends": {messages: []wire.Message{wire.Answer{}}, want: wire.ErrProtocol},
 		"error output from a terminal":  {terminal: true, messages: []wire.Message{wire.Stderr("x")}, want: wire.ErrProtocol},
 		"a credit over the window":      {messages: []wire.Message{wire.StdinCredit{Bytes: 1}}, want: wire.ErrProtocol},

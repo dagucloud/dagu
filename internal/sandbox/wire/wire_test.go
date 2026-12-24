@@ -44,7 +44,7 @@ func TestMessagesRoundTrip(t *testing.T) {
 		wire.Answer{Err: sandbox.ErrPrivateAddress},
 	}
 	fromInit := []wire.Message{
-		wire.Started{},
+		wire.Started{Pid: 12},
 		wire.StartFailed{Reason: `"bash" is not in the PATH of the command`},
 		wire.Stdout("out"),
 		wire.Stderr("err"),
@@ -60,6 +60,7 @@ func TestMessagesRoundTrip(t *testing.T) {
 	}{
 		{fromHost, wire.NewInitReader},
 		{fromInit, wire.NewHostReader},
+		{append(fromInit, wire.Limit{Text: "the sandbox used its memory", Killed: true}, wire.Limit{Text: "disk"}), wire.NewClientReader},
 	} {
 		var stream bytes.Buffer
 		w := wire.NewWriter(&stream)
@@ -95,17 +96,18 @@ func TestHostReaderRefuses(t *testing.T) {
 	refused := typeOf(t, wire.Refused{Host: "example.com", Port: 443, Reason: sandbox.ErrDenied})
 	exit := typeOf(t, wire.Exit{})
 	for name, stream := range map[string][]byte{
-		"a message that the host sends": frame(typeOf(t, wire.Start{Args: []string{"true"}}), nil),
-		"an unknown type":               frame(200, nil),
-		"output over the limit":         frame(typeOf(t, wire.Stdout("x")), make([]byte, wire.MaxData+1)),
-		"a payload where none belongs":  frame(typeOf(t, wire.Started{}), []byte{1}),
-		"an unknown reason":             frame(refused, []byte{1, 187, 'a', 99}),
-		"no reason for a refusal":       frame(refused, []byte{1, 187, 'a', 1}),
-		"a host that is not printable":  frame(refused, []byte{1, 187, 'a', '\n', 3}),
-		"a signal outside Linux":        frame(exit, []byte{0, 65}),
-		"a code beside a signal":        frame(exit, []byte{1, 9}),
-		"a reason that is not UTF-8":    frame(typeOf(t, wire.StartFailed{}), []byte{0xff}),
-		"a credit over the window":      frame(typeOf(t, wire.StdinCredit{Bytes: 1}), binary.BigEndian.AppendUint32(nil, wire.StdinWindow+1)),
+		"a message that the host sends":       frame(typeOf(t, wire.Start{Args: []string{"true"}}), nil),
+		"an unknown type":                     frame(200, nil),
+		"output over the limit":               frame(typeOf(t, wire.Stdout("x")), make([]byte, wire.MaxData+1)),
+		"a process ID of zero":                frame(typeOf(t, wire.Started{Pid: 1}), make([]byte, 4)),
+		"a limit, which only the owner sends": frame(typeOf(t, wire.Limit{Text: "memory"}), []byte{1, 'm'}),
+		"an unknown reason":                   frame(refused, []byte{1, 187, 'a', 99}),
+		"no reason for a refusal":             frame(refused, []byte{1, 187, 'a', 1}),
+		"a host that is not printable":        frame(refused, []byte{1, 187, 'a', '\n', 3}),
+		"a signal outside Linux":              frame(exit, []byte{0, 65}),
+		"a code beside a signal":              frame(exit, []byte{1, 9}),
+		"a reason that is not UTF-8":          frame(typeOf(t, wire.StartFailed{}), []byte{0xff}),
+		"a credit over the window":            frame(typeOf(t, wire.StdinCredit{Bytes: 1}), binary.BigEndian.AppendUint32(nil, wire.StdinWindow+1)),
 	} {
 		_, err := wire.NewHostReader(bytes.NewReader(stream)).Read()
 		assert.ErrorIs(t, err, wire.ErrProtocol, name)

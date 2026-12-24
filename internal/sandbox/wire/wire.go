@@ -23,6 +23,10 @@
 //	                              <-      Stdout, Stderr, StdinCredit, Refused
 //	                              <-      Exit, and the end
 //
+// On the host, the owner of the sandbox relays each session between init and
+// the client of the command, which may be another process, and adds Limit to
+// what the client receives.
+//
 // The host sends no more Stdin than init has granted: StdinWindow at the
 // start, and the bytes of each StdinCredit after.
 //
@@ -185,6 +189,12 @@ type Reader struct {
 // NewHostReader returns a reader of the messages that init sends.
 func NewHostReader(r io.Reader) *Reader {
 	return &Reader{r: r, types: fromInit}
+}
+
+// NewClientReader returns a reader of the messages that the client of a
+// command receives from the owner of the sandbox.
+func NewClientReader(r io.Reader) *Reader {
+	return &Reader{r: r, types: fromOwner}
 }
 
 // NewInitReader returns a reader of the messages that the host sends.

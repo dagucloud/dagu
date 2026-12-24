@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"unicode"
 	"unicode/utf8"
@@ -32,6 +33,7 @@ const (
 	typeRefused
 	typeExit
 	typeDial
+	typeLimit
 )
 
 type decoder struct {
@@ -52,7 +54,7 @@ var fromHost = map[msgType]decoder{
 
 // fromInit are the messages that init sends.
 var fromInit = map[msgType]decoder{
-	typeStarted:     {"Started", 0, func([]byte) (Message, error) { return Started{}, nil }},
+	typeStarted:     {"Started", 4, decodeStarted},
 	typeStartFailed: {"StartFailed", maxText, decodeStartFailed},
 	typeStdout:      {"Stdout", MaxData, func(p []byte) (Message, error) { return Stdout(p), nil }},
 	typeStderr:      {"Stderr", MaxData, func(p []byte) (Message, error) { return Stderr(p), nil }},
@@ -61,6 +63,16 @@ var fromInit = map[msgType]decoder{
 	typeExit:        {"Exit", 2, decodeExit},
 	typeDial:        {"Dial", 2 + maxHost, decodeDial},
 }
+
+// fromOwner are the messages that the client of a command receives: those of
+// init, which the owner of the sandbox relays, and Limit.
+var fromOwner = func() map[msgType]decoder {
+	types := map[msgType]decoder{typeLimit: {"Limit", 1 + maxText, decodeLimit}}
+	for t, d := range fromInit {
+		types[t] = d
+	}
+	return types
+}()
 
 // Start asks init to run a command. It is the first message of a session.
 // Its strings arrive as the bytes that they hold, UTF-8 or not, as Linux
@@ -114,7 +126,11 @@ type Signal struct {
 type Resize TerminalSize
 
 // Started tells the host that the command runs.
-type Started struct{}
+type Started struct {
+	// Pid is the ID of the process of the command in the sandbox, which
+	// leads the process group of the command.
+	Pid int
+}
 
 // StartFailed tells the host why the command did not start. The session ends
 // after it. A reason travels with what is not printable in it escaped, and cut
@@ -149,6 +165,17 @@ type Refused struct {
 type Exit struct {
 	Code   int
 	Signal int
+}
+
+// Limit tells the client of a command that the sandbox reached a limit
+// while the command ran. The owner of the sandbox sends it, never init. Text
+// travels as the reason of StartFailed does.
+type Limit struct {
+	// Text says which limit, and what Dagu did.
+	Text string
+	// Killed is true when Dagu killed a process of the command, or ended
+	// the sandbox, for the limit.
+	Killed bool
 }
 
 // Dial asks the host for a connection to a host name or an address, as a
@@ -378,22 +405,62 @@ func decodeAnswer(p []byte) (Message, error) {
 	return Answer{Err: reason}, err
 }
 
-func (Started) encode() (msgType, []byte, error) { return typeStarted, nil, nil }
+func (m Started) encode() (msgType, []byte, error) {
+	if m.Pid < 1 || m.Pid > math.MaxInt32 {
+		return 0, nil, fmt.Errorf("%d is not a process ID", m.Pid)
+	}
+	return typeStarted, binary.BigEndian.AppendUint32(nil, uint32(m.Pid)), nil //nolint:gosec // checked above.
+}
+
+func decodeStarted(p []byte) (Message, error) {
+	if len(p) != 4 {
+		return nil, errors.New("not a process ID")
+	}
+	pid := binary.BigEndian.Uint32(p)
+	if pid < 1 || pid > math.MaxInt32 {
+		return nil, fmt.Errorf("%d is not a process ID", pid)
+	}
+	return Started{Pid: int(pid)}, nil
+}
 
 func (m StartFailed) encode() (msgType, []byte, error) {
-	var reason []byte
-	for _, r := range m.Reason {
+	return typeStartFailed, appendText(nil, m.Reason), nil
+}
+
+// appendText appends text with what is not printable in it escaped, and cut
+// to maxText bytes.
+func appendText(p []byte, text string) []byte {
+	limit := len(p) + maxText
+	for _, r := range text {
 		next := string(r)
 		if !unicode.IsPrint(r) {
 			quoted := strconv.QuoteRune(r)
 			next = quoted[1 : len(quoted)-1]
 		}
-		if len(reason)+len(next) > maxText {
+		if len(p)+len(next) > limit {
 			break
 		}
-		reason = append(reason, next...)
+		p = append(p, next...)
 	}
-	return typeStartFailed, reason, nil
+	return p
+}
+
+func (m Limit) encode() (msgType, []byte, error) {
+	var killed byte
+	if m.Killed {
+		killed = 1
+	}
+	return typeLimit, appendText([]byte{killed}, m.Text), nil
+}
+
+func decodeLimit(p []byte) (Message, error) {
+	if len(p) < 1 || p[0] > 1 {
+		return nil, errors.New("not a limit")
+	}
+	if !printable(p[1:]) {
+		return nil, errors.New("the text is not printable UTF-8")
+	}
+	return Limit{Killed: p[0] == 1, Text: string(p[1:])}, nil
 }
 
 func decodeStartFailed(p []byte) (Message, error) {
