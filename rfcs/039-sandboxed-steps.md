@@ -553,6 +553,14 @@ graphs of their use. The page reads the folder of each named sandbox when it ope
 and when the reader asks again, and does not poll. Their sizes come from what the
 last save or cleanup measured. The commands and the API use the same package.
 
+The owner of a sandbox writes in its folder whether the sandbox runs and which
+steps use it. The list trusts that file only while the owner holds its lock, so
+that a killed owner leaves a stopped sandbox, and it starts no owner. A stop or a
+deletion asks the owner, which refuses while a step or a shell uses the sandbox or
+waits for it. The owner decides in the order of its requests, so a step that asks
+at the same moment either keeps the sandbox or comes after the deletion and makes
+a new one.
+
 ## What it does not protect
 
 - **The Internet.** Without `network`, an agent can send the working directory, and
