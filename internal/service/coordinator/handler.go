@@ -1833,8 +1833,9 @@ func (h *Handler) writeInitialStatus(ctx context.Context, attempt dagrun.Attempt
 }
 
 // endedBeforeAgent reports whether report tells that a worker could not start
-// an attempt. No agent built such a report, since an agent records the run's
-// creation time.
+// an attempt. An agent's report of a failure always has a creation time, also
+// without a step or for a run that lacks one, since StatusBuilder.Create sets
+// it. A worker's own report has none.
 func endedBeforeAgent(report *ir.DAGRunStatus) bool {
 	return report.Status == ir.Failed && len(report.Nodes) == 0 && report.CreatedAt == 0
 }

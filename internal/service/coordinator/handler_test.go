@@ -4826,6 +4826,37 @@ func TestHandler_ReportStatus(t *testing.T) {
 		}
 	})
 
+	// An agent that fails without a step, as before it has a plan, reports its
+	// own status, which holds more than the first one.
+	t.Run("KeepsAgentReportWithoutSteps", func(t *testing.T) {
+		t.Parallel()
+
+		store := newMockDAGRunStore()
+		h := NewHandler(HandlerConfig{DAGRunRepository: store.repository})
+		ctx := context.Background()
+
+		ref := ir.DAGRunRef{Name: "test-dag", ID: "run-123"}
+		attempt := store.addAttempt(ref, &ir.DAGRunStatus{
+			Name:      ref.Name,
+			DAGRunID:  ref.ID,
+			AttemptID: "attempt-1",
+			Status:    ir.NotStarted,
+		})
+		report := ir.NewStatusBuilder(&ir.DAG{Name: ref.Name}).Create(ref.ID, ir.Failed, 42, time.Time{},
+			ir.WithHierarchyRefs(ref, ir.DAGRunRef{}), ir.WithAttemptID("attempt-1"), ir.WithWorkingDir("/work"))
+		protoStatus, err := convert.DAGRunStatusToProto(&report)
+		require.NoError(t, err)
+
+		resp, err := h.ReportStatus(ctx, &coordinatorv1.ReportStatusRequest{WorkerId: "worker-1", Status: protoStatus})
+		require.NoError(t, err)
+		require.True(t, resp.Accepted)
+		persisted, err := attempt.ReadStatus(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, ir.PID(42), persisted.PID)
+		assert.Equal(t, "/work", persisted.WorkingDir)
+		assert.Equal(t, report.CreatedAt, persisted.CreatedAt)
+	})
+
 	t.Run("WaitingStatusClosesCachedAttemptBeforePersisting", func(t *testing.T) {
 		t.Parallel()
 

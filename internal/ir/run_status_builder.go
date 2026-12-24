@@ -373,10 +373,16 @@ func WithRetriedRun(retried *DAGRunStatus) StatusOption {
 // retried, the status of the run that it retries. An attempt that ends before
 // its first step so keeps what the run did, and the message that a chat step
 // answers. A step retry that was pending then is what the attempt runs, so none
-// is pending in it.
+// is pending in it. The steps are copies, whose secrets can be masked while
+// others read retried.
 func WithRetriedSteps(retried *DAGRunStatus) StatusOption {
 	return func(status *DAGRunStatus) {
 		status.Nodes = slices.Clone(retried.Nodes)
+		for i, node := range status.Nodes {
+			if node != nil {
+				status.Nodes[i] = new(*node)
+			}
+		}
 		status.PendingStepRetries = []PendingStepRetry{}
 	}
 }
