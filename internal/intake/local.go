@@ -4,6 +4,7 @@
 package intake
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/proc"
+	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 )
 
@@ -72,12 +74,14 @@ type LocalPreparation struct {
 
 // PrepareLocalExecution creates or resolves the execution attempt, acquires the
 // local process heartbeat, and records a failed status if heartbeat acquisition
-// fails after an attempt was prepared.
+// fails after an attempt was prepared. A run that has a status keeps its steps
+// and what else it recorded. The caller resets with owed the steps that the
+// execution was to run again.
 //
 // The caller passes the error of an execution that then fails to recordFailure,
 // with what else it knows of the run. It records a failed status, so that the
 // run is listed, unless the run has a status already.
-func PrepareLocalExecution(ctx context.Context, req LocalRequest) (
+func PrepareLocalExecution(ctx context.Context, req LocalRequest, owed ...ir.StatusOption) (
 	prepared *LocalPreparation,
 	recordFailure func(cause error, opts ...ir.StatusOption) error,
 	err error,
@@ -115,7 +119,7 @@ func PrepareLocalExecution(ctx context.Context, req LocalRequest) (
 			RootDAGRunID: req.Root.ID,
 		})
 		if err != nil {
-			if recErr := recordPreparedAttemptFailure(ctx, req, attempt, err); recErr != nil {
+			if recErr := recordPreparedAttemptFailure(ctx, req, attempt, err, owed); recErr != nil {
 				return errors.Join(
 					fmt.Errorf("%w: %w", ErrProcAcquisitionFailed, err),
 					fmt.Errorf("failed to record prepared local execution failure: %w", recErr),
@@ -135,34 +139,39 @@ func PrepareLocalExecution(ctx context.Context, req LocalRequest) (
 	return prepared, func(cause error, opts ...ir.StatusOption) error {
 		// The run ended, so its failure is recorded also when ctx did.
 		ctx := context.WithoutCancel(ctx)
-		if recorded, err := req.hasStatus(ctx); err != nil || recorded {
+		if recorded, err := req.recordedStatus(ctx); err != nil || recorded != nil {
 			return err
 		}
 		return req.recordFailedStatus(ctx, prepared.Attempt, cause, opts...)
 	}, nil
 }
 
-// hasStatus reports whether an attempt of the run has a status. The run that a
-// retry continues has one, and so has a run that was queued or that a worker
-// runs.
-func (r LocalRequest) hasStatus(ctx context.Context) (bool, error) {
+// recordedStatus returns the latest status of the run, or nil when no attempt
+// of it has one. The run that a retry continues has one, and so has a run that
+// was queued or that a worker runs.
+func (r LocalRequest) recordedStatus(ctx context.Context) (*ir.DAGRunStatus, error) {
 	if r.DAGRunRepository == nil {
-		return false, nil
+		return nil, nil
 	}
 	run := ir.NewDAGRunRef(r.DAG.Name, r.DAGRunID)
+	var attempt dagrun.Attempt
 	var err error
 	if r.Root.ID == r.DAGRunID {
-		_, err = r.DAGRunRepository.FindAttempt(ctx, run)
+		attempt, err = r.DAGRunRepository.FindAttempt(ctx, run)
 	} else {
-		_, err = r.DAGRunRepository.FindSubAttempt(ctx, r.Root, r.DAGRunID)
+		attempt, err = r.DAGRunRepository.FindSubAttempt(ctx, r.Root, r.DAGRunID)
 	}
 	if errors.Is(err, dagrun.ErrNoStatusData) {
-		return false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("failed to find the status of dag-run %s: %w", run, err)
+		return nil, fmt.Errorf("failed to find the status of dag-run %s: %w", run, err)
 	}
-	return true, nil
+	status, err := attempt.ReadStatus(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the status of dag-run %s: %w", run, err)
+	}
+	return status, nil
 }
 
 // checkServiceProcess refuses a root run of a DAG that sets restart_policy next to
@@ -219,31 +228,58 @@ func (r LocalRequest) validate() error {
 	return nil
 }
 
+// recordPreparedAttemptFailure records in attempt that the run failed with
+// runErr before its first step. What the run recorded stays, apart from what
+// owed resets, so a later retry runs the steps that this one was to run and no
+// others.
 func recordPreparedAttemptFailure(
 	ctx context.Context,
 	req LocalRequest,
 	attempt dagrun.Attempt,
 	runErr error,
+	owed []ir.StatusOption,
 ) error {
-	logFile, logErr := logpath.Generate(ctx, req.LogBaseDir, req.DAG.LogDir, req.DAG.Name, req.DAGRunID)
+	recorded, err := req.recordedStatus(ctx)
+	if err != nil {
+		return err
+	}
+	if recorded == nil {
+		return req.recordFailedStatus(ctx, attempt, runErr, req.newRunPaths(ctx)...)
+	}
+	if req.TriggerType == ir.TriggerTypeUnknown {
+		req.TriggerType = queue.ExecutionTriggerType(recorded)
+	}
+	opts := []ir.StatusOption{
+		ir.WithRetriedRun(recorded),
+		ir.WithDAGDefinitionID(cmp.Or(req.DefinitionID, recorded.DefinitionID)),
+		ir.WithRetriedSteps(recorded),
+		ir.WithLogFilePath(recorded.Log),
+		ir.WithArchiveDir(recorded.ArchiveDir),
+	}
+	return req.recordFailedStatus(ctx, attempt, runErr, append(opts, owed...)...)
+}
+
+// newRunPaths returns the log file and the artifact directory of a run that has
+// none yet.
+func (r LocalRequest) newRunPaths(ctx context.Context) []ir.StatusOption {
+	logFile, logErr := logpath.Generate(ctx, r.LogBaseDir, r.DAG.LogDir, r.DAG.Name, r.DAGRunID)
 	if logErr != nil {
 		logger.Warn(ctx, "Failed to generate log file path for prepared local execution failure",
 			tag.Error(logErr),
-			tag.DAG(req.DAG.Name),
-			tag.RunID(req.DAGRunID),
+			tag.DAG(r.DAG.Name),
+			tag.RunID(r.DAGRunID),
 		)
 	}
 
-	archiveDir, archiveErr := localArtifactDir(ctx, req)
+	archiveDir, archiveErr := localArtifactDir(ctx, r)
 	if archiveErr != nil {
 		logger.Warn(ctx, "Failed to generate artifact directory for prepared local execution failure",
 			tag.Error(archiveErr),
-			tag.DAG(req.DAG.Name),
-			tag.RunID(req.DAGRunID),
+			tag.DAG(r.DAG.Name),
+			tag.RunID(r.DAGRunID),
 		)
 	}
-
-	return req.recordFailedStatus(ctx, attempt, runErr, ir.WithLogFilePath(logFile), ir.WithArchiveDir(archiveDir))
+	return []ir.StatusOption{ir.WithLogFilePath(logFile), ir.WithArchiveDir(archiveDir)}
 }
 
 // recordFailedStatus records in attempt that the run failed with cause before
