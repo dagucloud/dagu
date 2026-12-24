@@ -5,54 +5,61 @@ package owner
 
 import (
 	"fmt"
-	"io"
+	"os"
 	"sync"
 )
 
-// maxLog bounds what an owner writes to its log, which starts anew with each
+// maxLog bounds the size of the log of an owner, which starts anew with each
 // owner. What runsc, the VM, and init print goes to the log, and the programs
 // in the sandbox are not trusted to keep that small.
 const maxLog = 1 << 20
 
-// boundedLog writes to w what is written to it, until the next write would
-// take w over its bound. It then writes a line that says so, and drops the
-// rest. Its methods can be called at the same time.
+// boundedLog writes to a file that is open for appending, and keeps it under
+// a bound: once a write would take the file over it, the file starts anew
+// with a line that says so, so that it holds the newest lines. Its methods
+// can be called at the same time.
 type boundedLog struct {
 	mu    sync.Mutex
-	w     io.Writer
+	file  *os.File
 	bound int
-	left  int
-	full  bool
-	// midLine is true when the last write did not end a line.
-	midLine bool
+	size  int
 }
 
-func newBoundedLog(w io.Writer, bound int) *boundedLog {
-	return &boundedLog{w: w, bound: bound, left: bound}
+// startLog empties file, which is open for appending, and returns a log in
+// it that stays under bound.
+func startLog(file *os.File, bound int) (*boundedLog, error) {
+	if err := file.Truncate(0); err != nil {
+		return nil, err
+	}
+	return &boundedLog{file: file, bound: bound}, nil
 }
 
-// Write writes p to w, or drops it once the log is full. A dropped write
-// succeeds, so that a program whose output reaches the log does not stall.
+// Write writes p to the file. Of a write that does not fit even in the file
+// that started anew, the end is kept.
 func (b *boundedLog) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	switch {
-	case b.full:
-		return len(p), nil
-	case len(p) <= b.left:
-		b.left -= len(p)
-		if len(p) > 0 {
-			b.midLine = p[len(p)-1] != '\n'
+	n := len(p)
+	if b.size+len(p) > b.bound {
+		if err := b.file.Truncate(0); err != nil {
+			return 0, err
 		}
-		return b.w.Write(p)
+		b.size = 0
+		if err := b.write(fmt.Appendf(nil, "The log reached %d bytes, and started anew.\n", b.bound)); err != nil {
+			return 0, err
+		}
+		if room := max(b.bound-b.size, 0); len(p) > room {
+			p = p[len(p)-room:]
+		}
 	}
-	b.full = true
-	notice := fmt.Sprintf("The log reached %d bytes, and drops what comes after until the owner ends.\n", b.bound)
-	if b.midLine {
-		notice = "\n" + notice
-	}
-	if _, err := io.WriteString(b.w, notice); err != nil {
+	if err := b.write(p); err != nil {
 		return 0, err
 	}
-	return len(p), nil
+	return n, nil
+}
+
+func (b *boundedLog) write(p []byte) error {
+	n, err := b.file.Write(p)
+	b.size += n
+	return err
 }

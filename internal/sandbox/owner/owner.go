@@ -200,7 +200,7 @@ func newOwner(stdin io.Reader) (*owner, error) {
 		cfg:      cfg,
 		kind:     k,
 		build:    build,
-		log:      log.New(newBoundedLog(os.Stderr, maxLog), "", log.LstdFlags),
+		log:      log.New(os.Stderr, "", log.LstdFlags),
 		events:   make(chan func()),
 		ended:    make(chan struct{}),
 		leases:   map[string]*lease{},
@@ -228,9 +228,11 @@ func (o *owner) open() error {
 		return err
 	}
 	if info, err := os.Stderr.Stat(); err == nil && info.Mode().IsRegular() {
-		if err := os.Stderr.Truncate(0); err != nil {
-			o.log.Printf("start the log anew: %v", err)
+		bounded, err := startLog(os.Stderr, maxLog)
+		if err != nil {
+			return fmt.Errorf("start the log anew: %w", err)
 		}
+		o.log.SetOutput(bounded)
 	}
 	listener, err := sandbox.ListenUnix(o.cfg.Dir, socketFile)
 	if err != nil {
