@@ -5,6 +5,7 @@ package runtime_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -323,6 +324,39 @@ func TestEnvResolveShellResolvesStepShellArgsWithInheritedDAGShell(t *testing.T)
 	got, err := env.ResolveShell(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"/bin/sh", "-ec"}, got)
+}
+
+// A sandboxed step that chooses no shell gets /bin/sh, not the default shell
+// of the host that loaded the DAG, also after the DAG is stored and read
+// again, as for a retry. A shell that the DAG chooses applies.
+func TestSandboxShell(t *testing.T) {
+	t.Setenv("SHELL", "/usr/local/bin/zsh")
+	t.Setenv("DAGU_DEFAULT_SHELL", "")
+
+	for _, tc := range []struct {
+		name, yaml string
+		want       []string
+	}{
+		{name: "NoShell", yaml: "steps:\n  - run: echo ok\n", want: []string{runtime.SandboxDefaultShell}},
+		{name: "ShellArgs", yaml: "shell_args: [-e]\nsteps:\n  - run: echo ok\n", want: []string{runtime.SandboxDefaultShell, "-e"}},
+		{name: "DAGShell", yaml: "shell: bash -e\nsteps:\n  - run: echo ok\n", want: []string{"bash", "-e"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			loaded, err := spec.LoadYAML(context.Background(), []byte(tc.yaml))
+			require.NoError(t, err)
+			data, err := json.Marshal(loaded)
+			require.NoError(t, err)
+			var stored ir.DAG
+			require.NoError(t, json.Unmarshal(data, &stored))
+
+			for _, dag := range []*ir.DAG{loaded, &stored} {
+				ctx := runtime.NewContext(context.Background(), dag, "run-1", "run.log")
+				got, err := runtime.NewEnv(ctx, dag.Steps[0]).SandboxShell(ctx)
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, got)
+			}
+		})
+	}
 }
 
 func TestEnvResolveShellClearsDAGShellArgsFromYAML(t *testing.T) {
