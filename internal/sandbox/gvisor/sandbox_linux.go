@@ -425,7 +425,7 @@ func (s *Sandbox) Discarded() error { return s.discarded }
 // Accept returns the next stream that init asked for. Calls of Accept
 // must not overlap. While the sandbox holds maxStreams streams open, Accept
 // waits until one closes. It fails once the sandbox ends. When it cannot
-// give init the stream, it ends the sandbox, and Err tells why.
+// give init the stream, the sandbox ends, and Err tells why.
 func (s *Sandbox) Accept() (net.Conn, error) {
 	s.mu.Lock()
 	first := s.first
@@ -477,7 +477,11 @@ func (s *Sandbox) nextStream() (*net.UnixConn, error) {
 	conn, err := s.answer()
 	if err != nil {
 		err = fmt.Errorf("give init a stream: %w", err)
-		s.fail(err)
+		// Init closes its end only as it ends, and the sandbox then ends
+		// with the reason of init.
+		if !errors.Is(err, unix.EPIPE) {
+			s.fail(err)
+		}
 		return nil, err
 	}
 	return conn, nil

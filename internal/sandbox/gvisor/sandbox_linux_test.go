@@ -8,6 +8,7 @@ package gvisor
 import (
 	"io"
 	"net"
+	"os"
 	"os/exec"
 	"testing"
 	"time"
@@ -78,11 +79,64 @@ func TestStreamBound(t *testing.T) {
 	}
 }
 
+// TestAnswerFailure checks that a sandbox ends, with the reason, when the
+// owner cannot answer a request of init, which would wait for the answer
+// forever.
+func TestAnswerFailure(t *testing.T) {
+	s, fake := testSandbox(t, 2)
+	fake.request()
+	// The owner has no descriptor left for the stream.
+	free, err := unix.Open(os.DevNull, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	require.NoError(t, err)
+	require.NoError(t, unix.Close(free))
+	var limit unix.Rlimit
+	require.NoError(t, unix.Getrlimit(unix.RLIMIT_NOFILE, &limit))
+	lowered := limit
+	lowered.Cur = uint64(free)
+	require.NoError(t, unix.Setrlimit(unix.RLIMIT_NOFILE, &lowered))
+	_, err = s.Accept()
+	require.NoError(t, unix.Setrlimit(unix.RLIMIT_NOFILE, &limit))
+	require.ErrorIs(t, err, unix.EMFILE)
+
+	select {
+	case <-s.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sandbox went on after the owner failed to answer init")
+	}
+	assert.ErrorIs(t, s.Err(), unix.EMFILE)
+}
+
+// TestInitGone checks that a sandbox whose init ended before it took the
+// stream that it asked for ends with the reason of init, and not with the
+// answer that init could not take.
+func TestInitGone(t *testing.T) {
+	s, fake := testSandbox(t, 2)
+	fake.request()
+	// Init ends: its socket closes, and then runsc ends.
+	require.NoError(t, fake.conn.Close())
+	_, err := s.Accept()
+	require.ErrorIs(t, err, unix.EPIPE)
+	require.NoError(t, fake.runscInput.Close())
+
+	select {
+	case <-s.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sandbox went on after init ended")
+	}
+	assert.ErrorContains(t, s.Err(), initEnded)
+}
+
+// initEnded is what the stand-in for runsc prints as it ends.
+const initEnded = "sandbox init: ended"
+
 // fakeInit plays init on its end of the socket on which it asks for
 // streams.
 type fakeInit struct {
 	t    *testing.T
 	conn *net.UnixConn
+	// runscInput is the input of the stand-in for runsc, which ends once
+	// it closes, as runsc does when init ends.
+	runscInput *os.File
 }
 
 // request asks for a stream.
@@ -109,8 +163,7 @@ func (i fakeInit) receive() net.Conn {
 }
 
 // testSandbox returns a sandbox that holds at most streams streams open,
-// with a process in the place of runsc that runs until it is killed, and
-// init on the other end of its socket.
+// with a stand-in for runsc, and init on the other end of its socket.
 func testSandbox(t *testing.T, streams int) (*Sandbox, fakeInit) {
 	t.Helper()
 	host, guest, err := hostSocket()
@@ -119,6 +172,9 @@ func testSandbox(t *testing.T, streams int) (*Sandbox, fakeInit) {
 	_ = guest.Close()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
+	input, runscInput, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = runscInput.Close() })
 	s := &Sandbox{
 		cfg:    Config{Log: io.Discard},
 		paths:  newPaths(t.TempDir()),
@@ -126,10 +182,13 @@ func testSandbox(t *testing.T, streams int) (*Sandbox, fakeInit) {
 		slots:  make(chan struct{}, streams),
 		output: &tail{max: 4 << 10},
 		done:   make(chan struct{}),
-		runsc:  exec.Command("sleep", "60"),
+		runsc:  exec.Command("sh", "-c", "read -r line; echo "+initEnded+"; exit 1"),
 	}
-	require.NoError(t, s.runsc.Start())
+	s.runsc.Stdin, s.runsc.Stdout = input, s.output
+	err = s.runsc.Start()
+	_ = input.Close()
+	require.NoError(t, err)
 	go func() { s.end(s.runsc.Wait()) }()
 	t.Cleanup(s.Kill)
-	return s, fakeInit{t: t, conn: conn.(*net.UnixConn)}
+	return s, fakeInit{t: t, conn: conn.(*net.UnixConn), runscInput: runscInput}
 }
