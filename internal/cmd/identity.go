@@ -22,6 +22,10 @@ import (
 // identity is experimental.
 const identityCommandName = "identity"
 
+// unservedPathMessage is the answer of a server to a path that it does not
+// serve, as http.NotFound writes it.
+const unservedPathMessage = "404 page not found"
+
 var identityYesFlag = commandLineFlag{
 	name:      "yes",
 	shorthand: "y",
@@ -86,30 +90,28 @@ subject holds, each published key, and whether Dagu Cloud has the keys.
 
 It asks the server, which must be running.`,
 	}, nil, cobra.NoArgs, func(ctx *Context, _ []string) error {
-		status, err := callIdentityAPI(ctx, http.MethodGet, "/identity", nil)
-		if err != nil {
+		var status api.IdentityStatus
+		if err := callIdentityAPI(ctx, http.MethodGet, "/identity", nil, &status, nil); err != nil {
 			return err
 		}
-		return printIdentity(ctx, status, time.Now())
+		return printIdentity(ctx, &status, time.Now())
 	})
 }
 
-// callIdentityAPI calls an identity endpoint of the context's server, which
-// answers with the state of its identity.
-func callIdentityAPI(ctx *Context, method, path string, body any) (*api.IdentityStatus, error) {
+// callIdentityAPI calls an identity endpoint of the context's server and decodes
+// the answer into out.
+func callIdentityAPI(ctx *Context, method, path string, body, out any, query map[string]string) error {
 	c, err := newConnectionCLI(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var status api.IdentityStatus
-	err = c.client.do(ctx, method, path, body, &status, nil)
-	if rerr, ok := errors.AsType[*remoteError](err); ok && rerr.NotFound() {
-		return nil, fmt.Errorf("the server at %s does not serve workload identity: experimental_workload_identity is off there, or the server predates it", c.client.baseURL)
+	// The test of an identity waits for its provider.
+	err = c.client.atLeast(completeTimeout).do(ctx, method, path, body, out, query)
+	// A server that knows the path says in its own words what it did not find.
+	if rerr, ok := errors.AsType[*remoteError](err); ok && rerr.NotFound() && rerr.Message == unservedPathMessage {
+		return fmt.Errorf("the server at %s does not serve workload identity: experimental_workload_identity is off there, or the server predates it", c.client.baseURL)
 	}
-	if err != nil {
-		return nil, c.explain(err)
-	}
-	return &status, nil
+	return c.explain(err)
 }
 
 func printIdentity(ctx *Context, status *api.IdentityStatus, now time.Time) error {
@@ -213,11 +215,11 @@ It asks the server, which must be running.`,
 				return err
 			}
 		}
-		status, err := callIdentityAPI(ctx, http.MethodPost, "/identity/rotate", api.RotateIdentityKeysJSONBody{Step: step})
-		if err != nil {
+		var status api.IdentityStatus
+		if err := callIdentityAPI(ctx, http.MethodPost, "/identity/rotate", api.RotateIdentityKeysJSONBody{Step: step}, &status, nil); err != nil {
 			return err
 		}
-		return printRotation(ctx, status, step)
+		return printRotation(ctx, &status, step)
 	})
 }
 
@@ -259,14 +261,13 @@ func printRotation(ctx *Context, status *api.IdentityStatus, step api.IdentityRo
 1. %s
 
 2. Google Cloud and Vault get the keys from you. For each pool provider and auth
-   mount, print a script on the server's host:
+   mount, print a script with one DAG that has an identity there:
 
-     dagu identity setup <gcp|vault> <settings> --format cli --provider-exists >keys.sh
+     dagu identity setup <dag> --format keys
 
-   Give it the settings and the DAG of an identity that works there already,
-   since it sets up that identity again. Read the script, set what its head asks
-   for, and run it where you are signed in as the provider's admin. If Terraform
-   made the provider or the mount, apply its configuration, printed anew.
+   It replaces the keys and changes nothing else. Run it where you are signed in
+   as the provider's admin. If Terraform made the provider or the mount, apply its
+   configuration, printed anew.
 
 3. AWS, Azure, and the services of oidc identities fetch the keys from Dagu Cloud
    once their copy expires. AWS and Azure document no time for that.

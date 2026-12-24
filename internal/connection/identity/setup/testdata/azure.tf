@@ -1,16 +1,21 @@
 # The credential trusts one sub of one Dagu server. It grants no role of its
-# own: the DAG gets every role that the application or managed identity has.
+# own: the DAG gets every role that the application has.
 #
 # Azure fetches the keys from the issuer, which must answer on the internet.
 #
 # Apply it in the tenant 11111111-2222-4333-8444-555555555555.
 #
-# Add the setup of another sub as a file of its own. Removing a block from
-# this file destroys what it made.
+# The client ID must be that of an application. For a managed identity, use
+# the CLI form, or give an azurerm_federated_identity_credential the same
+# name, issuer, subject, and audience.
 #
 # While steps run on the host of the Dagu server, DAG authors can mint a token
 # with any sub. A condition on one DAG or one namespace binds them only when
 # every run goes to workers.
+
+# Once per server: nothing. Azure trusts each sub by itself.
+
+# Per namespace: the application trusts its sub.
 
 data "azuread_application" "dagu_namespace_plant_a312c895" {
   client_id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"

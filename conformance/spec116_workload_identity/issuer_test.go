@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -115,17 +116,58 @@ func TestRotate(t *testing.T) {
 
 	done := s.identity("rotate", "replace", "--yes")
 	done.ExpectExitCode(0)
-	expectStdout(t, done, "dagu identity setup <gcp|vault> <settings> --format cli --provider-exists >keys.sh", "Dagu Cloud does not have the keys")
+	expectStdout(t, done, "dagu identity setup <dag> --format keys", "Dagu Cloud does not have the keys")
 	replaced := published()
 	require.Len(t, replaced, 1)
 	assert.NotContains(t, both, replaced[0])
+}
 
-	// The command that it prints sends the new key alone.
-	script := s.identity("setup", "gcp", "--pool-provider", "projects/1/locations/global/workloadIdentityPools/dagu/providers/osaka",
-		"--scope", "server", "--format", "cli", "--provider-exists")
-	script.ExpectExitCode(0)
-	expectStdout(t, script, replaced[0])
-	for _, old := range both {
-		assert.NotContains(t, script.Stdout(), old)
+// Spec 116 "Keys Alone": after a key leaked, the command that the rotation names
+// sends Google Cloud and Vault the new key alone, and nothing of the DAG.
+func TestReplacedKeyLeavesSetup(t *testing.T) {
+	t.Parallel()
+	s := newIssuerServer(t)
+	s.verifier(t) // It creates the first key.
+	const (
+		role  = "arn:aws:iam::111122223333:role/etl"
+		pool  = "projects/1/locations/global/workloadIdentityPools/dagu/providers/osaka"
+		vault = "https://vault.example.com/jwt/etl"
+	)
+	s.writeDAG(t, "daily.yaml", "", `
+identity:
+  - aws: `+role+`
+  - gcp: `+pool+`
+  - vault: {address: https://vault.example.com, role: etl, audience: vault}
+`)
+	s.start(t)
+	keyIn := map[string]*regexp.Regexp{
+		pool:  regexp.MustCompile(`"kid": "([^"]+)"`),
+		vault: regexp.MustCompile(`BEGIN PUBLIC KEY-----([^-]+)-----END`),
 	}
+	keys := func(name string) []string {
+		setup := s.identity("setup", "daily", "--identity", name, "--format", "keys")
+		setup.ExpectExitCode(0)
+		for _, ofDAG := range []string{"DAGU_ROLE", "add-iam-policy-binding", "/role/", subjectIn(t, setup.Stderr())} {
+			assert.NotContains(t, setup.Stdout(), ofDAG, name)
+		}
+		var found []string
+		for _, match := range keyIn[name].FindAllStringSubmatch(setup.Stdout(), -1) {
+			found = append(found, match[1])
+		}
+		return found
+	}
+
+	s.identity("rotate", "add").ExpectExitCode(0)
+	old := map[string][]string{pool: keys(pool), vault: keys(vault)}
+	s.identity("rotate", "replace", "--yes").ExpectExitCode(0)
+	for name, before := range old {
+		require.Len(t, before, 2, name)
+		after := keys(name)
+		require.Len(t, after, 1, name)
+		assert.NotContains(t, before, after[0], name)
+	}
+	noKeys := s.identity("setup", "daily", "--identity", role, "--format", "keys")
+	noKeys.ExpectNonZeroExitCode()
+	noKeys.ExpectStderrContains("aws holds no keys")
+	assert.Empty(t, noKeys.Stdout())
 }

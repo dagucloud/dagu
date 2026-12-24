@@ -6,20 +6,9 @@ package setup
 import (
 	"regexp"
 	"strings"
-)
 
-// VaultTarget is the role of a Vault JWT auth mount that a DAG logs in with.
-type VaultTarget struct {
-	// Address is Vault's HTTPS URL.
-	Address string
-	// Mount is the path of the JWT auth mount. The mount serves this server
-	// alone, since a Vault mount has one list of keys.
-	Mount string
-	// Role is the name of the role to write.
-	Role string
-	// Namespace is the Vault Enterprise namespace of the mount, or empty.
-	Namespace string
-}
+	"github.com/dagucloud/dagu/v2/internal/ir"
+)
 
 const (
 	// vaultPathSegment is a segment of a mount or a namespace. Not every
@@ -37,11 +26,14 @@ var (
 )
 
 type vaultData struct {
-	Trust
-	VaultTarget
+	trust
+	ir.VaultIdentity
+	Config     vaultConfig
+	RoleConfig vaultRole
+	// ServerName names the Terraform block that a server needs once in the
+	// mount, and TerraformName that of the role.
+	ServerName    string
 	TerraformName string
-	Config        vaultConfig
-	RoleConfig    vaultRole
 }
 
 type vaultConfig struct {
@@ -51,32 +43,32 @@ type vaultConfig struct {
 }
 
 type vaultRole struct {
-	RoleType       string            `json:"role_type"`
-	BoundAudiences []string          `json:"bound_audiences"`
-	BoundSubject   string            `json:"bound_subject"`
-	BoundClaims    map[string]string `json:"bound_claims"`
-	UserClaim      string            `json:"user_claim"`
+	RoleType       string           `json:"role_type"`
+	UserClaim      string           `json:"user_claim"`
+	BoundAudiences []string         `json:"bound_audiences"`
+	BoundClaims    vaultBoundClaims `json:"bound_claims"`
 }
 
-// Vault returns the setup of a JWT auth mount for the trust's issuer, and of
-// a role that a token with its subject and audience may log in with. jwks is
+// vaultBoundClaims are the claims that a role requires. A claim with a list
+// must have one of its values, so a role takes the subs of several DAGs, for
+// which bound_subject has no room.
+type vaultBoundClaims struct {
+	Issuer   string   `json:"iss"`
+	Subjects []string `json:"sub"`
+}
+
+// vault returns the setup of a JWT auth mount for the trust's issuer, and of
+// a role that a token with its subject and audience may log in with. The mount
+// serves this server alone, since a Vault mount has one list of keys. jwks is
 // the JSON Web Key Set that the server publishes, which Vault verifies tokens
 // with.
-func Vault(trust Trust, target VaultTarget, jwks []byte) (*Setup, error) {
-	data, err := newVaultData(trust, target, jwks)
-	if err != nil {
-		return nil, err
-	}
-	return renderSetup("vault", data)
-}
-
-func newVaultData(trust Trust, target VaultTarget, jwks []byte) (*vaultData, error) {
+func vault(t trust, target ir.VaultIdentity, jwks []byte) (*Setup, error) {
 	// Vault prints a mount and a namespace with a trailing slash.
 	target.Address = strings.TrimRight(target.Address, "/")
 	target.Mount = strings.Trim(target.Mount, "/")
 	target.Namespace = strings.Trim(target.Namespace, "/")
 
-	if err := trust.validate(); err != nil {
+	if err := t.validate(); err != nil {
 		return nil, err
 	}
 	if err := checkSettings(
@@ -92,21 +84,21 @@ func newVaultData(trust Trust, target VaultTarget, jwks []byte) (*vaultData, err
 	if err != nil {
 		return nil, err
 	}
-	return &vaultData{
-		Trust:         trust,
-		VaultTarget:   target,
-		TerraformName: terraformName(target.Role, target.Address, target.Namespace, target.Mount, target.Role),
+	return renderSetup("vault", &vaultData{
+		trust:         t,
+		VaultIdentity: target,
 		Config: vaultConfig{
-			BoundIssuer:          trust.Issuer,
+			BoundIssuer:          t.Issuer,
 			JWTSupportedAlgs:     []string{signingAlgorithm},
 			JWTValidationPubKeys: keys,
 		},
 		RoleConfig: vaultRole{
 			RoleType:       "jwt",
-			BoundAudiences: []string{trust.Audience},
-			BoundSubject:   trust.Subject,
-			BoundClaims:    map[string]string{"iss": trust.Issuer},
 			UserClaim:      "sub",
+			BoundAudiences: []string{t.Audience},
+			BoundClaims:    vaultBoundClaims{Issuer: t.Issuer, Subjects: []string{t.Subject}},
 		},
-	}, nil
+		ServerName:    terraformName("server", target.Address, target.Namespace, target.Mount),
+		TerraformName: terraformName(target.Role, target.Address, target.Namespace, target.Mount, target.Role),
+	})
 }

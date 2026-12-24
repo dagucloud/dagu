@@ -1,20 +1,10 @@
-{{tfNotes .LocalSteps "The role trusts one sub of one Dagu server. A new role gets no policy but the default one. Add token_policies separately." "The auth mount serves this server alone." "Configure the Vault provider without a namespace, leave VAULT_NAMESPACE unset, and set set_namespace_from_token to false, which needs version 5.11.0 or later. Otherwise this setup can land below a namespace, where the DAG does not log in."}}
-{{- if .ProviderExists}}
-#
-# Check first that the mount has no role of this name. Terraform takes over a
-# role that exists: the role keeps its policies, and trusts this sub instead of
-# its own.
-#
-# This document holds no keys, since the auth mount exists. After a key
-# rotation, update the keys of the mount: with a new script of this setup, or
-# with a new one of the document that made the mount. Until then, the mount
-# trusts the old keys, also a leaked one.
-{{- else}}
-#
-# This document holds the keys that the server publishes now. After a key
-# rotation, use a new one.
+{{tfNotes "The role trusts one sub of one Dagu server. A new role gets no policy but the default one. Add token_policies separately." "The auth mount serves this server alone." "Configure the Vault provider without a namespace, leave VAULT_NAMESPACE unset, and set set_namespace_from_token to false, which needs version 5.11.0 or later. Otherwise this setup can land below a namespace, where the DAG does not log in."}}
 
-resource "vault_jwt_auth_backend" {{hcl .TerraformName}} {
+# Once per server: the auth mount accepts the tokens of this Dagu server. It
+# holds the keys that the server publishes now. After a key rotation, replace
+# this part with that of a new document.
+
+resource "vault_jwt_auth_backend" {{hcl .ServerName}} {
 {{- if .Namespace}}
   namespace          = {{hcl .Namespace}}
 {{- end}}
@@ -28,19 +18,30 @@ resource "vault_jwt_auth_backend" {{hcl .TerraformName}} {
 {{- end}}
   ]
 }
-{{- end}}
+
+# Per {{.Per}}: the role trusts its sub. To let another DAG use this role, add the
+# sub of that DAG to the list.
+#
+# Check first that the mount has no role of this name. Terraform takes over a
+# role that exists: the role keeps its policies, and trusts this sub instead of
+# its own.
 
 resource "vault_jwt_auth_backend_role" {{hcl .TerraformName}} {
 {{- if .Namespace}}
   namespace       = {{hcl .Namespace}}
 {{- end}}
-  backend         = {{if .ProviderExists}}{{hcl .Mount}}{{else}}vault_jwt_auth_backend.{{.TerraformName}}.path{{end}}
+  backend         = {{hcl .Mount}}
   role_name       = {{hcl .Role}}
   role_type       = {{hcl .RoleConfig.RoleType}}
+  user_claim      = {{hcl .RoleConfig.UserClaim}}
   bound_audiences = [{{hcl .Audience}}]
-  bound_subject   = {{hcl .Subject}}
   bound_claims = {
     iss = {{hcl .Issuer}}
+    sub = join(",", [
+      {{hcl .Subject}},
+    ])
   }
-  user_claim = {{hcl .RoleConfig.UserClaim}}
+
+  # Remove this line when another configuration holds the part per server.
+  depends_on = [vault_jwt_auth_backend.{{.ServerName}}]
 }
