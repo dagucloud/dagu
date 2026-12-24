@@ -22,10 +22,16 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 )
 
-// drainDelay is how long init waits for the output of a command to end
-// after the command and its group ended, for a process that left the group
-// and holds the output open.
-const drainDelay = time.Second
+const (
+	// drainDelay is how long init waits for the output of a command to end
+	// after the command and its group ended, for a process that left the
+	// group and holds the output open.
+	drainDelay = time.Second
+	// minRedial and maxRedial bound the wait before init opens another
+	// session stream after the host closed one that waited for a command.
+	minRedial = 10 * time.Millisecond
+	maxRedial = time.Second
+)
 
 // server runs the commands of the host.
 type server struct {
@@ -47,6 +53,7 @@ func newServer(dial func(wire.Kind) (net.Conn, error)) *server {
 // serve keeps a session stream open for the next command, and runs each
 // command that arrives. It returns when it cannot open a stream.
 func (s *server) serve() error {
+	var redial time.Duration
 	for {
 		conn, err := s.dial(wire.KindSession)
 		if err != nil {
@@ -63,8 +70,13 @@ func (s *server) serve() error {
 				log.Printf("session: %T before Start", m)
 			}
 			_ = conn.Close()
+			// A host that closes each stream, as one of another version
+			// does, gets them ever more slowly.
+			redial = min(max(2*redial, minRedial), maxRedial)
+			time.Sleep(redial)
 			continue
 		}
+		redial = 0
 		go s.run(conn, r, start)
 	}
 }

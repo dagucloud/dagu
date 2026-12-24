@@ -18,8 +18,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -248,6 +250,29 @@ func TestOutputHeldOpen(t *testing.T) {
 	require.NoError(t, syscall.Kill(left, syscall.SIGKILL))
 	requireGone(t, left)
 	assert.Equal(t, len(pidLine)+1+outputSize, written)
+}
+
+// TestServeBacksOff checks that init does not spin when the host closes
+// each stream that waits for a command, as a host of another version does.
+func TestServeBacksOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var dials atomic.Int32
+		var gone atomic.Bool
+		s := &server{dial: func(wire.Kind) (net.Conn, error) {
+			if dials.Add(1) > 100 || gone.Load() {
+				return nil, errors.New("the host is gone")
+			}
+			initEnd, hostEnd := net.Pipe()
+			_ = hostEnd.Close()
+			return initEnd, nil
+		}}
+		served := make(chan error, 1)
+		go func() { served <- s.serve() }()
+		time.Sleep(time.Second)
+		assert.LessOrEqual(t, dials.Load(), int32(10))
+		gone.Store(true)
+		assert.Error(t, <-served)
+	})
 }
 
 type writerFunc func([]byte) (int, error)
