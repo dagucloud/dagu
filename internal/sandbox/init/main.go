@@ -54,6 +54,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 )
 
+// hostName is the name of the sandbox, which every resolver in it finds, so
+// that programs can listen at it: init's DNS answers it with loopback.
+const hostName = "localhost"
+
 func main() {
 	fmt.Fprintln(os.Stderr, "sandbox init:", run())
 	os.Exit(1)
@@ -81,6 +85,12 @@ func run() error {
 			return fmt.Errorf("take the socket of the host: %w", err)
 		}
 		dial = h.dial
+		if err := exposeTmp(); err != nil {
+			return err
+		}
+	}
+	if err := unix.Sethostname([]byte(hostName)); err != nil {
+		return fmt.Errorf("set the host name: %w", err)
 	}
 	s := newServer(dial)
 	if err := startNetwork(dial, s.listeners.refused); err != nil {

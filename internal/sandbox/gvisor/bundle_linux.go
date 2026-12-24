@@ -33,7 +33,6 @@ type bundle struct {
 	OCIVersion  string            `json:"ociVersion"`
 	Process     process           `json:"process"`
 	Root        root              `json:"root"`
-	Hostname    string            `json:"hostname"`
 	Mounts      []mount           `json:"mounts"`
 	Annotations map[string]string `json:"annotations"`
 	Linux       linux             `json:"linux"`
@@ -99,11 +98,11 @@ func writeBundle(cfg Config, p paths) error {
 			Capabilities: caps,
 		},
 		// Runsc takes the root from the annotations; the path is not used.
-		Root:     root{Path: "rootfs"},
-		Hostname: "sandbox",
+		Root: root{Path: "rootfs"},
 		Mounts: []mount{
 			{Destination: "/proc", Type: "proc", Source: "proc"},
 			{Destination: "/dev", Type: "tmpfs", Source: "tmpfs"},
+			{Destination: "/dev/shm", Type: "tmpfs", Source: "shm", Options: []string{"nosuid", "nodev", "mode=1777"}},
 			{Destination: "/sys", Type: "sysfs", Source: "sysfs", Options: []string{"ro", "nosuid", "nodev", "noexec"}},
 			{Destination: initPath, Type: "bind", Source: cfg.Programs.Init(), Options: []string{"bind", "ro"}},
 			{Destination: wire.ShareRoot, Type: "bind", Source: p.shares, Options: []string{"rbind", "rw"}},

@@ -53,10 +53,6 @@ const (
 	diskDir  = "/disk"
 	newRoot  = "/sandbox"
 
-	// hostName is the name of the VM, which every resolver of a sandbox
-	// finds: init's DNS answers it with loopback.
-	hostName = "localhost"
-
 	// stopWait bounds the wait for the processes to end when the VM stops.
 	// A process that waits in the kernel, as for a disk, may not end at once.
 	stopWait = 5 * time.Second
@@ -69,9 +65,6 @@ func bootVM() (stop func(), err error) {
 	console, err := openConsole()
 	if err != nil {
 		return nil, err
-	}
-	if err := unix.Sethostname([]byte(hostName)); err != nil {
-		return nil, fmt.Errorf("set the host name: %w", err)
 	}
 	if err := mountRoot(); err != nil {
 		return nil, err

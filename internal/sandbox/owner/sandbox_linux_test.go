@@ -33,7 +33,7 @@ import (
 func TestKeptFiles(t *testing.T) {
 	requireHost(t)
 	sb := open(t, named("kept"))
-	mustSh(t, sb, "echo kept > /root/file && chown 123:456 /root/file && rm /etc/motd")
+	mustSh(t, sb, "echo kept > /root/file && chown 123:456 /root/file && rm /etc/motd && echo kept > /tmp/file")
 	require.NoError(t, sb.Close())
 	eventually(t, testIdle+time.Minute, func() bool { return len(owners(namedDir("kept"))) == 0 },
 		"the owner of an idle sandbox ended")
@@ -43,6 +43,19 @@ func TestKeptFiles(t *testing.T) {
 	defer func() { _ = sb.Close() }()
 	assert.Equal(t, "123:456 kept", mustSh(t, sb, "stat -c %u:%g /root/file | tr '\\n' ' '; cat /root/file"))
 	assert.Equal(t, "gone", mustSh(t, sb, "test -e /etc/motd || echo gone"))
+	assert.Equal(t, "kept", mustSh(t, sb, "cat /tmp/file"))
+}
+
+// TestSystem checks what programs expect of a Linux system: that they can
+// listen at the host name, and that /tmp and /dev/shm are open to every
+// user.
+func TestSystem(t *testing.T) {
+	requireHost(t)
+	sb := open(t, named("system"))
+	defer func() { _ = sb.Close() }()
+	assert.Equal(t, "heard", mustSh(t, sb,
+		"nc -l -p 9999 -s $(hostname) > /root/heard & sleep 0.3; echo heard | nc -w 1 $(hostname) 9999; wait; cat /root/heard"))
+	assert.Equal(t, "1777\n1777", mustSh(t, sb, "stat -c %a /tmp /dev/shm"))
 }
 
 // TestShare checks that a command sees a folder of the host at its path,
