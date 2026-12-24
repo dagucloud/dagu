@@ -223,7 +223,7 @@ The worker pods connect without a credential, which is enough for a local test b
            key: invite
    ```
 
-If you cannot use an invite, set `DAGU_PEER_TOKEN` to one secret value in the server and worker pods instead.
+If you cannot use an invite, set `DAGU_PEER_TOKEN` to one secret value in the server and worker pods instead, and keep `DAGU_COORDINATOR_REQUIRE_TOKEN: "true"`.
 
 ### Environment Variables
 
