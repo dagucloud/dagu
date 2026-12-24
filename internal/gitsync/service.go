@@ -1603,15 +1603,23 @@ func (s *serviceImpl) heldItemDirs(state *State) map[string]bool {
 			continue
 		}
 		filePath, err := s.safeItemFilePath(id, itemKind(state, id), s.syncItemFileExtension(id, itemState))
-		if err != nil || !pathExists(filePath) {
+		if err != nil {
 			continue
 		}
+		// Only a file that could hold a directory not yet held is read.
+		var dirs []string
 		for dir, isHeld := range held {
 			if !isHeld && ensurePathWithinBase(dir, filePath) == nil {
-				held[dir] = true
-				unheld--
+				dirs = append(dirs, dir)
 			}
 		}
+		if len(dirs) == 0 || !pathExists(filePath) {
+			continue
+		}
+		for _, dir := range dirs {
+			held[dir] = true
+		}
+		unheld -= len(dirs)
 	}
 	return held
 }
