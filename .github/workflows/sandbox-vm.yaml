@@ -104,8 +104,8 @@ jobs:
 
       - name: Check the signature
         run: |
-          codesign --verify --strict .local/bin/dagu-sandbox-vm
-          codesign -d --entitlements - --xml .local/bin/dagu-sandbox-vm | grep -q com.apple.security.virtualization
+          codesign --verify --strict .local/bin/dagu-sandbox/dagu-sandbox-vm
+          codesign -d --entitlements - --xml .local/bin/dagu-sandbox/dagu-sandbox-vm | grep -q com.apple.security.virtualization
 
   # Publishing runs in a job of its own, so that the build, which runs the
   # build scripts of upstream sources, has no token that can write. This job
