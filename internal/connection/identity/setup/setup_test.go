@@ -258,7 +258,8 @@ func TestCLICalls(t *testing.T) {
 		// that it had, since one can have leaked.
 		again := runScript(t, script, "STUB_EXISTS=/config")
 		require.Len(t, again, 2)
-		assert.Equal(t, calls[1], again[0])
+		assert.Equal(t, calls[1].args, again[0].args)
+		assert.Equal(t, calls[1].stdin, again[0].stdin)
 
 		// The CLI would send the admin's token to a Vault that the DAG names.
 		assert.Empty(t, failingScript(t, script, "VAULT_ADDR=https://vault.example.org"))
