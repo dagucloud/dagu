@@ -2745,12 +2745,19 @@ func TestManagedOpenCodeCancelUnconfirmedSubagent(t *testing.T) {
 		h.interruptStatus = http.StatusInternalServerError
 	})
 	client := &openCodeClient{host: host.config, http: newOpenCodeHTTPClient(time.Second)}
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	// The client interrupts the subagent only after it saw it active.
+	go func() {
+		for ctx.Err() == nil && host.count("POST /session/session-child/abort") == 0 {
+			time.Sleep(10 * time.Millisecond)
+		}
+		cancel()
+	}()
 
 	err := client.interruptAndAwaitIdle(ctx, "session-1")
 
-	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorIs(t, err, context.Canceled)
 	assert.Contains(t, err.Error(), "active subagent sessions")
 }
 
