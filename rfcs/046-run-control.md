@@ -101,11 +101,11 @@ it is queued if `Next` has work.
 ```text
 submit(cmd)                          park()
   lock(run)                            lock(run)
-  if live:                             if a command is unanswered:
-     append cmd to the control log        unlock, go back to work
-     unlock, ring the owner            write the parked state
-  else:                                unlock
-     write Apply(state, cmd)
+  if live:                             apply the unanswered commands
+     append cmd to the control log     if that gives work:
+     unlock, ring the owner               unlock, go back to work
+  else:                                write the parked state
+     write Apply(state, cmd)           unlock
      unlock, queue if there is work
 ```
 
@@ -125,6 +125,9 @@ submit(cmd)                          park()
   lock next applies that command first. A request for the answer does so too.
 - **Parking is the last write.** The five-second wait for a process to settle,
   which approvals make today, is not needed.
+- **A stuck lock does not hold a run.** Both sides wait for it for two seconds
+  at most and then go on without it. The worst case is a command left on a
+  parked run, which the next change of that run applies first.
 
 RFC 027 gave each request four states, a claim, and three timeouts, so that a
 retry never runs after the API said no. Here the API never says no on behalf of
@@ -352,7 +355,8 @@ or ended run.
 - During an upgrade, an owner older than this RFC still gets `stop` through the
   present flag. Other commands to it are refused.
 - Older binaries change a parked run under the lock of its DAG. While they are
-  supported, a command to a parked run takes that lock too.
+  supported, a command to a parked run takes that lock too, after the lock of
+  the run.
 - Before a downgrade, release held steps. An older binary shows them as waiting
   and cannot release them.
 
@@ -365,7 +369,10 @@ Each step ships alone and removes the code that it replaces.
    uses them. The test checks the laws of the second model. `Apply` as one
    function, epochs, and the basis come with their first caller, in steps 2 and
    3. No new commands.
-2. **Door.** The control log, the locked park, and `stop` moved onto it.
+2. **Door.** The control log, the locked park, and `stop` moved onto it. A stop
+   needs only `id`, `op`, `desired`, and `at`, and the bell is the present
+   `/stop` request, which older owners understand. `target`, `actor`, and a
+   request for the answer come with the first command that needs them.
 3. **Retry during a run.** Any failed step of a running run, at the root or in a
    child run, including one in a finished call. The scenarios of #5590 become
    acceptance tests, with credit to their author.
