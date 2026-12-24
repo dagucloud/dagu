@@ -85,7 +85,8 @@ func TestStepDuringSave(t *testing.T) {
 	req.Log = &log
 	next := open(t, req)
 	defer func() { _ = next.Close() }()
-	assert.Empty(t, log.String(), "the step heard of no lost or deleted files")
+	assert.Contains(t, log.String(), "The sandbox has the files of an earlier save")
+	assert.NotContains(t, log.String(), "deleted the kept files")
 	assert.Equal(t, "idle 1048576000", mustSh(t, next, "echo $(cat /root/file) $(stat -c %s /root/big)"))
 }
 
@@ -142,7 +143,7 @@ func TestUnremovedSave(t *testing.T) {
 	req.Log = &log
 	sb = open(t, req)
 	defer func() { _ = sb.Close() }()
-	assert.NotContains(t, log.String(), "could not save")
+	assert.NotContains(t, log.String(), "may lack changes")
 	assert.Equal(t, "second", mustSh(t, sb, "cat /root/file"))
 }
 

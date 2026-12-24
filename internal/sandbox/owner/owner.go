@@ -44,6 +44,9 @@ const (
 	requestTimeout = 10 * time.Second
 	// saveTimeout bounds a save; a save of a full disk takes minutes.
 	saveTimeout = 30 * time.Minute
+	// endedUnsaved is why the kept files of a sandbox may lack changes when
+	// it ends before a save, also with its owner.
+	endedUnsaved = "the sandbox ended before Dagu saved them"
 )
 
 // ownerConfig is what an owner reads on its standard input. What the
@@ -91,13 +94,14 @@ type owner struct {
 	// queue holds the leases that wait, in the order they came.
 	queue   []*lease
 	retired bool
-	// changed is true while a step may have changed the files of machine
-	// since its last save began.
-	changed bool
+	// unsaved is true while the kept files of the sandbox may lack changes
+	// that steps made, which unsavedFile tells also after the owner ended.
+	unsaved bool
 	// saving is the save of machine that runs outside the loop, if any.
+	// What forgets machine waits for it first.
 	saving *save
-	// idle holds the timers of the time in which the sandbox is idle, and
-	// is nil while it is in use.
+	// idle is the time in which the sandbox is idle, and is nil while it is
+	// in use.
 	idle *idleTime
 
 	// mu guards sessions, which the watch of the sandbox reaches. A session
@@ -109,6 +113,9 @@ type owner struct {
 // save is a save of the files of the sandbox that runs outside the loop,
 // so that a step that asks for the sandbox meanwhile gets it at once.
 type save struct {
+	// leased is true once a lease began during the save, which may lack
+	// what its step changed.
+	leased bool
 	// err is how the save ended, set before done is closed.
 	err  error
 	done chan struct{}
@@ -340,7 +347,7 @@ func (o *owner) advance() {
 		}
 		l.id = rand.Text()
 		o.leases[l.id] = l
-		o.changed = true
+		o.changing()
 		o.reply(l, reply{Ready: &ready{Lease: l.id, Env: o.img.Env}})
 		o.queue = o.queue[1:]
 	}
@@ -376,13 +383,14 @@ func (o *owner) change(l *lease) error {
 	if o.record != nil {
 		o.note(l, fmt.Sprintf("The sandbox had the image %s. Dagu deletes it and makes it anew.", o.record.Settings.Image))
 	}
-	// The record of a failed save goes first, with the files that it is
-	// about, so that it never tells of files that are gone.
+	// The record of what the kept files lack goes first, with the files
+	// that it is about, so that it never tells of files that are gone.
 	for _, name := range []string{unsavedFile, sandboxDir} {
 		if err := os.RemoveAll(filepath.Join(o.cfg.Dir, name)); err != nil {
 			return err
 		}
 	}
+	o.unsaved = false
 	if err := o.writeRecord(record{Settings: want, Digest: img.Digest}); err != nil {
 		return err
 	}
@@ -431,8 +439,6 @@ func (o *owner) run(l *lease, note func(string)) error {
 		return err
 	}
 	set := o.record.Settings
-	// A save of the sandbox that ended may still use its folder.
-	o.awaitSave()
 	m, err := o.kind.start(context.Background(), machineConfig{
 		Dir:     filepath.Join(o.cfg.Dir, sandboxDir),
 		RootFS:  o.img.RootFS,
@@ -451,14 +457,17 @@ func (o *owner) run(l *lease, note func(string)) error {
 	why, err := os.ReadFile(filepath.Join(o.cfg.Dir, unsavedFile))
 	switch {
 	case err == nil:
-		files := "those of its image"
+		files := "the files of its image"
 		if m.Restored() {
-			files = "those of an earlier save"
+			files = "the files of an earlier save"
 		}
-		note(fmt.Sprintf("Dagu could not save the files of the sandbox when it was last idle, so it has %s: %s", files, why))
+		note(fmt.Sprintf("The sandbox has %s, and may lack changes that steps made to them since: %s", files, why))
 	case !errors.Is(err, fs.ErrNotExist):
-		o.log.Printf("read why the last save of the sandbox failed: %v", err)
+		o.log.Printf("read what the kept files of the sandbox lack: %v", err)
 	}
+	// The record now tells of the steps to come: the lease that the sandbox
+	// starts for may change its files.
+	o.recordUnsaved(endedUnsaved)
 	o.machine = m
 	o.streams = make(chan net.Conn, 4)
 	go o.acceptStreams(m, o.streams, egress.New(network))
@@ -469,20 +478,25 @@ func (o *owner) run(l *lease, note func(string)) error {
 	return nil
 }
 
-// machineEnded forgets m once it ended by itself, unless the owner stopped
-// or killed it already.
+// machineEnded records how m ended by itself, unless the owner stopped or
+// killed it already.
 func (o *owner) machineEnded(m machine) {
 	if o.machine != m {
 		return
 	}
+	// A save that runs tells first what it kept.
+	o.awaitSave()
 	o.forget()
 	err := m.Err()
 	if err == nil {
-		// A save ended it, as at the memory limit.
-		o.saveDone(nil)
+		// A save ended it, which kept every change.
+		o.saved(nil)
 		return
 	}
 	o.log.Print(err)
+	if o.unsaved {
+		o.recordUnsaved(err.Error())
+	}
 }
 
 // forget drops the sandbox, which ended.
@@ -500,7 +514,7 @@ func (o *owner) stop() {
 	defer cancel()
 	err := o.machine.Stop(ctx)
 	o.forget()
-	o.saveDone(err)
+	o.saved(err)
 }
 
 // kill ends the sandbox without a save if it runs, for what deletes its
@@ -513,14 +527,24 @@ func (o *owner) kill() {
 	}
 }
 
-// startSave saves the files of the sandbox outside the loop, unless no
-// step changed them since the last save began, or a save runs.
+// changing records that a step may change the files of the sandbox.
+func (o *owner) changing() {
+	if o.saving != nil {
+		o.saving.leased = true
+	}
+	if !o.unsaved {
+		o.recordUnsaved(endedUnsaved)
+	}
+}
+
+// startSave saves the files of the sandbox outside the loop, if the kept
+// files may lack changes of steps and no save runs.
 func (o *owner) startSave() {
-	if o.machine == nil || !o.changed || o.saving != nil {
+	if o.machine == nil || !o.unsaved || o.saving != nil {
 		return
 	}
 	m, s := o.machine, &save{done: make(chan struct{})}
-	o.saving, o.changed = s, false
+	o.saving = s
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
 		defer cancel()
@@ -533,15 +557,15 @@ func (o *owner) startSave() {
 func (o *owner) saveEnded() {
 	s := o.saving
 	o.saving = nil
-	if s.err != nil {
-		o.changed = true
+	if s.err == nil && s.leased {
+		// The save may lack what the step that began during it changed.
+		return
 	}
-	o.saveDone(s.err)
+	o.saved(s.err)
 }
 
 // awaitSave waits until the save that runs outside the loop ended, if any,
-// for what stops, kills, or starts the sandbox, which needs its folder
-// alone.
+// for what stops, kills, or forgets the sandbox: the save uses its folder.
 func (o *owner) awaitSave() {
 	if o.saving != nil {
 		<-o.saving.done
@@ -549,23 +573,29 @@ func (o *owner) awaitSave() {
 	}
 }
 
-// saveDone records how a save of the sandbox ended. A save that failed is
-// recorded in the folder of the sandbox, for the start that follows, also
-// in another owner, to tell the step that the sandbox has the files of an
-// earlier save or of its image; a save that succeeds removes the record.
-func (o *owner) saveDone(err error) {
-	path := filepath.Join(o.cfg.Dir, unsavedFile)
-	if err == nil {
-		err = os.Remove(path)
-		if errors.Is(err, fs.ErrNotExist) {
-			err = nil
-		}
-	} else {
-		o.log.Print(err)
-		err = fileutil.WriteFileAtomic(path, []byte(err.Error()), fileMode)
-	}
+// saved records how a save of the sandbox ended, which kept every change
+// of the steps unless err.
+func (o *owner) saved(err error) {
 	if err != nil {
-		o.log.Printf("record how the save of the sandbox ended: %v", err)
+		o.log.Print(err)
+		if o.unsaved {
+			o.recordUnsaved(err.Error())
+		}
+		return
+	}
+	o.unsaved = false
+	if err := os.Remove(filepath.Join(o.cfg.Dir, unsavedFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		o.log.Printf("remove the record of what the kept files of the sandbox lack: %v", err)
+	}
+}
+
+// recordUnsaved records why the kept files of the sandbox may lack changes
+// that steps made, in its folder, for the step that starts it next, also
+// in another owner.
+func (o *owner) recordUnsaved(why string) {
+	o.unsaved = true
+	if err := fileutil.WriteFileAtomic(filepath.Join(o.cfg.Dir, unsavedFile), []byte(why), fileMode); err != nil {
+		o.log.Printf("record what the kept files of the sandbox lack: %v", err)
 	}
 }
 

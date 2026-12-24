@@ -343,7 +343,7 @@ func TestNewBuild(t *testing.T) {
 
 // TestKillOwner checks that a kill of the owner leaves no process of the
 // sandbox, fails the command that ran, and that the next step gets the
-// sandbox as it was last saved.
+// sandbox as it was last saved, and hears that it may lack changes.
 func TestKillOwner(t *testing.T) {
 	requireHost(t)
 	req := named("kill-owner")
@@ -362,20 +362,28 @@ func TestKillOwner(t *testing.T) {
 	eventually(t, 10*time.Second, func() bool { return len(sandboxProcesses(namedDir("kill-owner"))) == 0 },
 		"no process of the sandbox is left")
 
+	var log syncBuffer
+	req.Log = &log
 	next := open(t, req)
 	defer func() { _ = next.Close() }()
+	assert.Contains(t, log.String(),
+		"The sandbox has the files of an earlier save, and may lack changes that steps made to them since: the sandbox ended before Dagu saved them")
 	assert.Equal(t, "saved", mustSh(t, next, "cat /root/file"))
 }
 
 // TestKillRunsc checks that a kill of runsc ends the sandbox and the
-// command that ran in it, and that the next command starts it again.
+// command that ran in it, and that the next command starts it again, as it
+// was last saved, and hears that it may lack changes.
 func TestKillRunsc(t *testing.T) {
 	requireHost(t)
 	dir := namedDir("kill-runsc")
-	sb := open(t, named("kill-runsc"))
+	req := named("kill-runsc")
+	sb := open(t, req)
 	mustSh(t, sb, "echo saved > /root/file")
 	closeAndSave(t, sb, dir)
-	sb = open(t, named("kill-runsc"))
+	var log syncBuffer
+	req.Log = &log
+	sb = open(t, req)
 	defer func() { _ = sb.Close() }()
 	mustSh(t, sb, "echo lost > /root/file")
 	done := startSh(t, sb, "echo started; exec sleep 1000")
@@ -386,6 +394,8 @@ func TestKillRunsc(t *testing.T) {
 	eventually(t, 10*time.Second, func() bool { return len(sandboxProcesses(dir)) == 0 },
 		"no process of the sandbox is left")
 	assert.Equal(t, "saved", mustSh(t, sb, "cat /root/file"))
+	assert.Contains(t, log.String(),
+		"The sandbox has the files of an earlier save, and may lack changes that steps made to them since: the sandbox ended")
 }
 
 // TestKillStep checks that a kill of the Dagu process of a step ends its
@@ -459,6 +469,8 @@ func TestMemoryLimit(t *testing.T) {
 	requireHost(t)
 	req := named("memory")
 	req.Sandbox.Memory = 256 << 20
+	var log syncBuffer
+	req.Log = &log
 	sb := open(t, req)
 	defer func() { _ = sb.Close() }()
 	// The shell grows by 8 MiB at a time.
@@ -486,6 +498,7 @@ func TestMemoryLimit(t *testing.T) {
 		return err == nil && out == "empty\n"
 	}, "the next command started the sandbox again, without the files in memory")
 	assert.Equal(t, "kept", mustSh(t, sb, "cat /root/file"))
+	assert.NotContains(t, log.String(), "may lack changes")
 }
 
 // TestDiskLimit checks that a write past the disk of the sandbox fails as
@@ -583,7 +596,8 @@ func TestFailedSave(t *testing.T) {
 	req.Log = &log
 	sb := open(t, req)
 	defer func() { _ = sb.Close() }()
-	assert.Contains(t, log.String(), "could not save the files of the sandbox when it was last idle, so it has those of an earlier save")
+	assert.Contains(t, log.String(),
+		"The sandbox has the files of an earlier save, and may lack changes that steps made to them since: save the files of the sandbox")
 	assert.Equal(t, "saved", mustSh(t, sb, "cat /root/file"))
 }
 
@@ -598,7 +612,8 @@ func TestFailedFirstSave(t *testing.T) {
 	req.Log = &log
 	sb := open(t, req)
 	defer func() { _ = sb.Close() }()
-	assert.Contains(t, log.String(), "could not save the files of the sandbox when it was last idle, so it has those of its image")
+	assert.Contains(t, log.String(),
+		"The sandbox has the files of its image, and may lack changes that steps made to them since: save the files of the sandbox")
 	assert.Equal(t, "new", mustSh(t, sb, "test -e /root/file || echo new"))
 }
 
@@ -616,7 +631,7 @@ func TestFailedSaveNewImage(t *testing.T) {
 	sb := open(t, req)
 	defer func() { _ = sb.Close() }()
 	assert.Contains(t, log.String(), "makes it anew")
-	assert.NotContains(t, log.String(), "could not save")
+	assert.NotContains(t, log.String(), "may lack changes")
 	assert.Equal(t, "new", mustSh(t, sb, "test -e /root/file || echo new"))
 }
 
