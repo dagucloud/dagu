@@ -1074,7 +1074,8 @@ func TestCalendarRefreshSameStampSwap(t *testing.T) {
 
 // An idle symlink poll must not read calendar files, which can sit on a slow
 // network file system. A calendar made unreadable without changing its size
-// or modification time shows whether a poll reads it.
+// or modification time shows whether a poll reads it. A calendar restored with
+// its earlier stamps after a refresh must still count as a change.
 func TestCalendarPollIdle(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("file permissions do not deny reads")
@@ -1087,7 +1088,10 @@ func TestCalendarPollIdle(t *testing.T) {
 	repo := newRepository(dir, WithSkipExamples(true))
 	reader := NewFileEntryReader(dir, repo, false, "", "", WatchCalendars(calendars))
 	require.NoError(t, reader.Init(t.Context()))
+	t.Cleanup(reader.Stop)
 	require.False(t, reader.polledInputsChanged())
+	before, err := os.Stat(calendarFile)
+	require.NoError(t, err)
 
 	require.NoError(t, os.Chmod(calendarFile, 0))
 	t.Cleanup(func() { _ = os.Chmod(calendarFile, 0600) })
@@ -1096,6 +1100,11 @@ func TestCalendarPollIdle(t *testing.T) {
 	require.NoError(t, os.Chmod(calendarFile, 0600))
 	require.NoError(t, os.WriteFile(calendarFile, []byte("holidays: [2027-01-01, 2027-01-11]\n"), 0600))
 	require.True(t, reader.polledInputsChanged(), "a calendar change was missed")
+
+	require.NoError(t, reader.refreshRegistry(t.Context()))
+	require.NoError(t, os.WriteFile(calendarFile, []byte("holidays: [2027-01-01]\n"), 0600))
+	require.NoError(t, os.Chtimes(calendarFile, before.ModTime(), before.ModTime()))
+	require.True(t, reader.polledInputsChanged(), "a rollback to earlier stamps was missed")
 }
 
 type observedWatcher struct {

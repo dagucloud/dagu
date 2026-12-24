@@ -38,6 +38,7 @@ type entryReaderImpl struct {
 	calendarsDir           string
 	baseConfigState        string
 	polledInputStamps      string // Stamps a poll last found baseConfigState current at
+	polledInputState       string // baseConfigState those stamps were checked against
 	baseWatchPaths         []baseWatchPath
 	targetDir              string
 	registry               map[string]*ir.DAG
@@ -1111,13 +1112,13 @@ func (er *entryReaderImpl) describeInputState() string {
 func (er *entryReaderImpl) polledInputsChanged() bool {
 	// Taken first, so a change made during the check alters the next stamps.
 	stamps := er.describeInputStamps()
-	if stamps == er.polledInputStamps {
+	if stamps == er.polledInputStamps && er.baseConfigState == er.polledInputState {
 		return false
 	}
 	if er.describeInputState() != er.baseConfigState {
 		return true
 	}
-	er.polledInputStamps = stamps
+	er.polledInputStamps, er.polledInputState = stamps, er.baseConfigState
 	return false
 }
 
