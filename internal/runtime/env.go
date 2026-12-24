@@ -57,6 +57,10 @@ type Env struct {
 	// ForeachItem identifies, within the DAG run, the foreach item whose
 	// body the step runs in, nested items included; empty outside a body.
 	ForeachItem string
+	// ForeachItemKey identifies the same item by its key, and each enclosing
+	// item by its own, so that a retry finds the item's child runs even when
+	// the item's position has changed. It is empty outside a body.
+	ForeachItemKey string
 	// ForeachLane tells the item apart from the items that run beside it:
 	// a foreach step runs at most max_concurrent items at a time, each in a
 	// lane, and a lane runs its items one after another. It names the step
@@ -211,13 +215,19 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 	// and adds step-specific environment variables
 	scope := rCtx.EnvScope
 	var foreach cmnvalue.Values
-	var foreachItem, foreachLane string
+	var foreachItem, foreachItemKey, foreachLane string
 	var foreachParentEntries []cmnvalue.EnvEntry
 	if inherited, ok := LookupEnv(ctx); ok {
 		foreach = inherited.Foreach
 		foreachItem = inherited.ForeachItem
 		foreachLane = inherited.ForeachLane
 		foreachParentEntries = inherited.ForeachParentEntries
+		// A child run in this process starts with the context of the step
+		// that calls it, but its own steps are not in that step's item: their
+		// child runs have the IDs they would have on a worker.
+		if inherited.DAGRunID == rCtx.DAGRunID {
+			foreachItemKey = inherited.ForeachItemKey
+		}
 	}
 	if scope == nil {
 		scope = cmnvalue.NewEnvScope(nil, true) // Fallback: OS layer only
@@ -241,6 +251,7 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 		StepMap:              make(map[string]cmnvalue.StepInfo, len(steps)),
 		Foreach:              foreach,
 		ForeachItem:          foreachItem,
+		ForeachItemKey:       foreachItemKey,
 		ForeachLane:          foreachLane,
 		ForeachParentEntries: foreachParentEntries,
 		WorkingDir:           workingDir,
