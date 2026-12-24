@@ -829,6 +829,69 @@ func TestRemoteNodeProxyCopyProfileOnLegacyServer(t *testing.T) {
 	assert.Equal(t, copyPath, <-paths)
 }
 
+// A remote node of a release with projects reads and writes namespace grants
+// as projectGrants, each naming its namespace as project.
+func TestRemoteNodeLegacyGrants(t *testing.T) {
+	t.Parallel()
+	const (
+		grants       = `[{"namespace":"team","role":"developer"}]`
+		legacyGrants = `[{"project":"team","role":"developer"}]`
+	)
+	for _, test := range []struct {
+		name, method, path string
+		body, wantBody     string
+		remote, want       string
+	}{
+		{
+			name: "user update", method: http.MethodPatch, path: "/api/v1/users/u1",
+			body:     `{"namespaceGrants":` + grants + `}`,
+			wantBody: `{"namespaceGrants":` + grants + `,"projectGrants":` + legacyGrants + `}`,
+			remote:   `{"user":{"id":"u1","role":"viewer","projectGrants":` + legacyGrants + `}}`,
+			want:     `{"user":{"id":"u1","role":"viewer","namespaceGrants":` + grants + `}}`,
+		},
+		{
+			// A null list leaves the saved grants as they are.
+			name: "null grants", method: http.MethodPatch, path: "/api/v1/users/u1",
+			body:     `{"namespaceGrants":null}`,
+			wantBody: `{"namespaceGrants":null}`,
+			remote:   `{"user":{"id":"u1","role":"viewer"}}`,
+			want:     `{"user":{"id":"u1","role":"viewer"}}`,
+		},
+		{
+			name: "key list", method: http.MethodGet, path: "/api/v1/api-keys",
+			remote: `{"apiKeys":[{"id":"k1","projectGrants":` + legacyGrants + `,"effectiveAccess":{"projectGrants":` + legacyGrants + `}}]}`,
+			want:   `{"apiKeys":[{"id":"k1","namespaceGrants":` + grants + `,"effectiveAccess":{"namespaceGrants":` + grants + `}}]}`,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			requests := make(chan string, 1)
+			remote := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				requests <- string(body)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, test.remote)
+			})
+			router := remoteNodeRouter(t, &API{
+				config:      &config.Config{Server: config.Server{APIBasePath: "/api/v1", Auth: config.Auth{Mode: config.AuthModeBuiltin}}},
+				authService: remoteSyncAuthService{user: &auth.User{Role: auth.RoleAdmin, WorkspaceAccess: auth.AllWorkspaceAccess()}},
+			}, remote)
+			request := httptest.NewRequest(test.method, test.path+"?remoteNode=edge", strings.NewReader(test.body))
+			request.Header.Set("Authorization", "Bearer caller-token")
+			request.Header.Set("Content-Type", "application/json")
+			recorder := httptest.NewRecorder()
+
+			router.ServeHTTP(recorder, request)
+
+			require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+			assert.JSONEq(t, test.want, recorder.Body.String())
+			if body := <-requests; test.wantBody != "" {
+				assert.JSONEq(t, test.wantBody, body)
+			}
+		})
+	}
+}
+
 func TestRemoteNodeProxyPreservesStructuredError(t *testing.T) {
 	t.Parallel()
 	const responseBody = `{
