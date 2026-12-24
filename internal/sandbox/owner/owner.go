@@ -52,6 +52,9 @@ type ownerConfig struct {
 	// sandbox holds shared while the run lasts. It is empty for a named
 	// sandbox.
 	RunLock string `json:"runLock,omitempty"`
+	// Build is the build of dagu of the process that starts the owner,
+	// which the owner must run.
+	Build string `json:"build"`
 }
 
 // record is what settings.json holds: how the files of the sandbox were
@@ -141,6 +144,10 @@ func newOwner(stdin io.Reader) (*owner, error) {
 	build, err := k.build()
 	if err != nil {
 		return nil, err
+	}
+	if build != cfg.Build {
+		// Its steps would wait for it to retire, and start it again.
+		return nil, fmt.Errorf("the owner runs the build %s of dagu, and the process that started it runs %s: the executable of dagu changed since that process started", build, cfg.Build)
 	}
 	o := &owner{
 		cfg:      cfg,
