@@ -25,6 +25,25 @@ var (
 	ErrNotSent = errors.New("unix socket request not sent")
 )
 
+// StatusError reports a non-2xx HTTP response from a unix socket server.
+type StatusError struct {
+	StatusCode int
+	Status     string
+	Detail     string
+	Err        error
+}
+
+func (e *StatusError) Error() string {
+	if e.Detail == "" {
+		return fmt.Sprintf("%s: %s", e.Err, e.Status)
+	}
+	return fmt.Sprintf("%s: %s: %s", e.Err, e.Status, e.Detail)
+}
+
+func (e *StatusError) Unwrap() error {
+	return e.Err
+}
+
 // Client is a unix socket client that can send requests
 // to the frontend over HTTP.
 type Client struct {
@@ -121,10 +140,12 @@ func (cl *Client) RequestContext(ctx context.Context, method, path string, data 
 		if response.StatusCode >= 400 && response.StatusCode < 500 {
 			statusErr = fmt.Errorf("%w: %w", ErrUnexpectedStatus, ErrRejected)
 		}
-		if detail == "" {
-			return "", fmt.Errorf("%w: %s", statusErr, response.Status)
+		return "", &StatusError{
+			StatusCode: response.StatusCode,
+			Status:     response.Status,
+			Detail:     detail,
+			Err:        statusErr,
 		}
-		return "", fmt.Errorf("%w: %s: %s", statusErr, response.Status, detail)
 	}
 
 	body, err := io.ReadAll(response.Body)

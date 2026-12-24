@@ -136,7 +136,7 @@ describe('canRetryStep', () => {
     }
   });
 
-  it('retries a failed child step only through its running parallel call', () => {
+  it('retries a failed child step through its running or finished parallel call when server advertises failureId', () => {
     const run = {
       dagRunId: 'child',
       attemptId: 'old',
@@ -158,16 +158,33 @@ describe('canRetryStep', () => {
       }) as components['schemas']['DAGRunDetails'];
     const p = { runDags: true, rootRunning: true };
     const failed = { ...node(NodeStatus.Failed), failureId: 'old' };
+    for (const parentStatus of [
+      NodeStatus.Running,
+      NodeStatus.Failed,
+      NodeStatus.PartialSuccess,
+    ]) {
+      expect(
+        canRetryStep(run, failed, { ...p, root: root(parentStatus) })
+      ).toEqual({
+        ok: true,
+        disabled: false,
+        parallelChild: { rootAttemptId: 'a', parentStep: 'fan' },
+      });
+    }
+    for (const parentStatus of [
+      NodeStatus.Aborted,
+      NodeStatus.Success,
+      NodeStatus.Skipped,
+    ]) {
+      expect(
+        canRetryStep(run, failed, { ...p, root: root(parentStatus) }).disabled
+      ).toBe(true);
+    }
     expect(
-      canRetryStep(run, failed, { ...p, root: root(NodeStatus.Running) })
-    ).toEqual({
-      ok: true,
-      disabled: false,
-      parallelChild: { rootAttemptId: 'a', parentStep: 'fan' },
-    });
-    expect(
-      canRetryStep(run, failed, { ...p, root: root(NodeStatus.Failed) })
-        .disabled
+      canRetryStep(run, node(NodeStatus.Failed), {
+        ...p,
+        root: root(NodeStatus.Failed),
+      }).disabled
     ).toBe(true);
     expect(
       canRetryStep(run, node(NodeStatus.Failed), {

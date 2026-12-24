@@ -815,10 +815,10 @@ func (p *Plan) NodeData() []NodeData {
 	var ret []NodeData
 	for i, node := range p.nodes {
 		ret = append(ret, node.NodeData())
-		if node.retryPending {
+		if node.retryPendingStatus != ir.NodeNotStarted {
 			// Queueing and reserving a slot are in-memory scheduling
 			// decisions. Crash repair must see the last execution.
-			ret[i].State.Status = ir.NodeFailed
+			ret[i].State.Status = node.retryPendingStatus
 		}
 	}
 	return ret

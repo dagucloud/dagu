@@ -552,6 +552,8 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 
 	var wg sync.WaitGroup
 	running := 0
+	active := make(map[*Node]struct{})
+	finishedInAttempt := make(map[*Node]struct{})
 
 	// Event loop
 	ctxDoneCh := ctx.Done()
@@ -615,6 +617,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			}
 
 			running++
+			active[node] = struct{}{}
 			wg.Add(1)
 
 			logger.Info(ctx, "Step started", tag.Step(node.Name()))
@@ -629,6 +632,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 				// the clamped times.
 				defer func() {
 					defer wg.Done()
+					n.clearLiveChildRetry()
 					r.finishNode(n, nil)
 					r.clampDependentStarts(plan, n)
 					doneCh <- n
@@ -685,14 +689,16 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 		case node := <-doneCh:
 			logger.Debug(ctx, "Node execution finished", tag.Step(node.Name()))
 			running--
+			delete(active, node)
+			finishedInAttempt[node] = struct{}{}
 			r.processCompletedNode(ctx, plan, node, enqueue)
 			if requests != nil && node.Status() == ir.NodeFailed && (running > 0 || len(queued) > 0) {
 				r.offerStepRetry(ctx, plan, node, queued)
 			}
 
 		case req := <-requests:
-			node := r.acceptStepRetry(ctx, plan, req, queued)
-			req.accepted <- node != nil
+			node, err := r.acceptStepRetry(ctx, plan, req, queued, active, finishedInAttempt)
+			req.reply <- err
 			if node != nil {
 				readyCh <- node
 			}
@@ -957,6 +963,7 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 		return
 	}
 	declaredStep := node.Step()
+	liveChildRetry := node.liveChildRetryState()
 	// A graceful stop does not signal repeating steps, so an attempt that is
 	// running when the stop arrives completes with its own outcome.
 	stoppedDuringAttempt := false
@@ -975,7 +982,11 @@ ExecRepeat: // repeat execution
 		cont.beforeExecution(node)
 		execErr := r.loadChatTurn(ctx, node)
 		if execErr == nil {
-			execErr = r.execNode(attemptCtx, node, progressCh)
+			execCtx := attemptCtx
+			if liveChildRetry != nil {
+				execCtx = withLiveChildRetryContext(attemptCtx, node.Name(), liveChildRetry.retry)
+			}
+			execErr = r.execNode(execCtx, node, progressCh)
 		}
 		stoppedDuringAttempt = r.isCanceled()
 		if execErr == nil {
@@ -988,7 +999,7 @@ ExecRepeat: // repeat execution
 		if execErr == nil {
 			execErr = r.saveChatTurn(ctx, node)
 		}
-		isRetriable := r.handleNodeExecutionError(ctx, plan, node, execErr, !cont.spent())
+		isRetriable := r.handleNodeExecutionError(ctx, plan, node, execErr, !cont.spent() && liveChildRetry == nil)
 		// The sample is of the execution alone, without the retry wait.
 		cont.afterExecution(ctx, node, execErr)
 		if isRetriable {
@@ -1968,7 +1979,9 @@ func upstreamBlock(plan *Plan) error {
 		if errors.Is(err, ErrUpstreamFailed) {
 			return err
 		}
-		block = err
+		if plan.retrySelection != nil {
+			block = err
+		}
 	}
 	return block
 }

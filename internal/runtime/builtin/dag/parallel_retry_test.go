@@ -5,6 +5,10 @@ package dag_test
 
 import (
 	"context"
+	"errors"
+	"io"
+	"maps"
+	"os"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -328,10 +332,12 @@ type heldChildren struct {
 
 type childrenState struct {
 	started      []string
+	reused       []string
 	active, peak int
 	request      executor.SubWorkflowRetryRequest
 	// attempt is the latest attempt of the target.
 	attempt string
+	stored  map[string]ir.RunStatus
 }
 
 func (r *heldChildren) snapshot() childrenState {
@@ -339,6 +345,8 @@ func (r *heldChildren) snapshot() childrenState {
 	defer r.stateMu.Unlock()
 	state := r.state
 	state.started = slices.Clone(state.started)
+	state.reused = slices.Clone(state.reused)
+	state.stored = maps.Clone(state.stored)
 	return state
 }
 
@@ -353,6 +361,20 @@ func (r *heldChildren) setAttempt(id string) {
 }
 
 func (r *heldChildren) Run(ctx context.Context, req executor.SubWorkflowRequest) (*ir.RunStatus, error) {
+	if req.Reuse {
+		var result ir.RunStatus
+		var ok bool
+		r.update(func(s *childrenState) {
+			s.reused = append(s.reused, req.RunID)
+			if s.stored != nil {
+				result, ok = s.stored[req.RunID]
+			}
+		})
+		if !ok {
+			return nil, errors.New("stored child status not found for reuse: " + req.RunID)
+		}
+		return &result, nil
+	}
 	r.update(func(s *childrenState) {
 		s.started = append(s.started, req.RunID)
 		s.active++
@@ -363,10 +385,16 @@ func (r *heldChildren) Run(ctx context.Context, req executor.SubWorkflowRequest)
 	case <-r.loseResult:
 		return nil, syscall.EIO
 	case result := <-r.results:
-		if result.AttemptID != "" {
-			r.setAttempt(result.AttemptID)
-		}
 		result.DAGRunID = req.RunID
+		r.update(func(s *childrenState) {
+			if result.AttemptID != "" {
+				s.attempt = result.AttemptID
+			}
+			if s.stored == nil {
+				s.stored = make(map[string]ir.RunStatus)
+			}
+			s.stored[req.RunID] = result
+		})
 		return &result, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -384,4 +412,570 @@ func (r *heldChildren) Retry(ctx context.Context, req executor.SubWorkflowRetryR
 		}
 	})
 	return r.Run(ctx, req.SubWorkflowRequest)
+}
+
+// heldStepExecutor is a deterministic step executor that blocks until released.
+type heldStepExecutor struct {
+	mu      sync.Mutex
+	started chan struct{}
+	release chan struct{}
+	runs    *atomic.Int32
+	cancel  context.CancelFunc
+}
+
+func (e *heldStepExecutor) SetStdout(io.Writer) {}
+func (e *heldStepExecutor) SetStderr(io.Writer) {}
+func (e *heldStepExecutor) Kill(os.Signal) error {
+	e.mu.Lock()
+	cancel := e.cancel
+	e.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	return nil
+}
+
+func (e *heldStepExecutor) Run(ctx context.Context) error {
+	runCtx, cancel := context.WithCancel(ctx)
+	e.mu.Lock()
+	e.cancel = cancel
+	e.mu.Unlock()
+	defer cancel()
+	if e.runs != nil {
+		e.runs.Add(1)
+	}
+	if e.started != nil {
+		select {
+		case <-e.started:
+		default:
+			close(e.started)
+		}
+	}
+	if e.release == nil {
+		return nil
+	}
+	select {
+	case <-e.release:
+		return nil
+	case <-runCtx.Done():
+		return runCtx.Err()
+	}
+}
+
+type stepOverrideMap map[string]func() executor.Executor
+
+func (m stepOverrideMap) Executor(_ context.Context, step ir.Step) (executor.Executor, bool) {
+	fn, ok := m[step.Name]
+	if !ok {
+		return nil, false
+	}
+	return fn(), true
+}
+
+type finishedGroupFixture struct {
+	ctx           context.Context
+	runner        *runtime.Runner
+	plan          *runtime.Plan
+	children      *heldChildren
+	btc, sol, eth string
+	done          chan error
+	holdStarted   chan struct{}
+	holdRelease   chan struct{}
+	reportStarted chan struct{}
+	reportRelease chan struct{}
+	reportRuns    atomic.Int32
+	stopRecorded  atomic.Bool
+	stopCheckErr  atomic.Pointer[error]
+	isCurrent     func(failureID string) bool
+}
+
+type finishedGroupOpts struct {
+	maxActiveSteps int
+	timeout        time.Duration
+	withReport     bool
+	reportInferred bool
+	reportJoinHold bool
+	fanoutContinue bool
+	noHold         bool
+	dynamicItems   string
+	dynamicEnv     []string
+}
+
+func startFinishedGroup(t *testing.T, opts finishedGroupOpts) *finishedGroupFixture {
+	t.Helper()
+	child := &ir.DAG{Name: "child", YamlData: []byte("name: child\nsteps:\n  - name: work\n    run: echo child\n")}
+	parallelCfg := &ir.ParallelConfig{
+		MaxConcurrent: 1,
+		Items:         []ir.ParallelItem{{Value: "BTC"}, {Value: "SOL"}, {Value: "ETH"}},
+	}
+	if opts.dynamicItems != "" {
+		parallelCfg = &ir.ParallelConfig{
+			MaxConcurrent: 1,
+			Variable:      opts.dynamicItems,
+		}
+	}
+	fanout := ir.Step{
+		Name:           "fanout",
+		ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeParallel},
+		SubDAG:         &ir.SubDAG{Name: child.Name},
+		Parallel:       parallelCfg,
+		Env:            opts.dynamicEnv,
+		ContinueOn:     ir.ContinueOn{Failure: opts.fanoutContinue},
+	}
+	steps := []ir.Step{fanout}
+	if !opts.noHold {
+		steps = append(steps, ir.Step{
+			Name:           "hold",
+			ExecutorConfig: ir.ExecutorConfig{Type: "command"},
+		})
+	}
+	if opts.withReport {
+		report := ir.Step{
+			Name:           "report",
+			ExecutorConfig: ir.ExecutorConfig{Type: "command"},
+		}
+		if !opts.reportInferred {
+			report.Depends = append(report.Depends, "fanout")
+		}
+		if opts.reportJoinHold && !opts.noHold {
+			report.Depends = append(report.Depends, "hold")
+		}
+		steps = append(steps, report)
+	}
+	dir := t.TempDir()
+	root := &ir.DAG{
+		Name:       "root",
+		WorkingDir: dir,
+		Steps:      steps,
+		LocalDAGs:  map[string]*ir.DAG{child.Name: child},
+	}
+	plan, err := runtime.NewPlan(root.Steps...)
+	require.NoError(t, err)
+	if opts.withReport && opts.reportInferred {
+		require.NoError(t, plan.AddInferredDependency("fanout", "report"))
+	}
+
+	f := &finishedGroupFixture{
+		plan:          plan,
+		children:      &heldChildren{results: make(chan ir.RunStatus), loseResult: make(chan struct{})},
+		done:          make(chan error, 1),
+		holdStarted:   make(chan struct{}),
+		holdRelease:   make(chan struct{}),
+		reportStarted: make(chan struct{}),
+		reportRelease: make(chan struct{}),
+	}
+	f.isCurrent = func(failureID string) bool { return failureID == f.children.snapshot().attempt }
+	overrides := stepOverrideMap{
+		"hold": func() executor.Executor {
+			return &heldStepExecutor{started: f.holdStarted, release: f.holdRelease}
+		},
+		"report": func() executor.Executor {
+			return &heldStepExecutor{started: f.reportStarted, release: f.reportRelease, runs: &f.reportRuns}
+		},
+	}
+	cfg := &runtime.Config{
+		LogDir:           dir,
+		DAGRunID:         "root-run",
+		DAGRunIsRoot:     true,
+		MaxActiveSteps:   opts.maxActiveSteps,
+		Timeout:          opts.timeout,
+		ExecutorOverride: overrides,
+		CheckAttemptStop: func(ctx context.Context) (bool, error) {
+			if errPtr := f.stopCheckErr.Load(); errPtr != nil {
+				return false, *errPtr
+			}
+			if f.stopRecorded.Load() {
+				f.runner.RequestStop(f.plan)
+				f.runner.Signal(ctx, f.plan, syscall.SIGTERM, nil, false)
+				return true, nil
+			}
+			return false, nil
+		},
+	}
+	f.runner = runtime.New(cfg)
+
+	ctx, cancel := context.WithCancel(executor.WithSubWorkflowRunner(t.Context(), f.children))
+	t.Cleanup(cancel)
+	f.ctx = runtime.NewContext(ctx, root, cfg.DAGRunID, "", runtime.WithRootDAGRun(ir.NewDAGRunRef(root.Name, cfg.DAGRunID)))
+	go func() { f.done <- f.runner.Run(f.ctx, plan, nil) }()
+	synctest.Wait()
+
+	runs := plan.GetNodeByName("fanout").State().SubRuns
+	require.Len(t, runs, 3)
+	f.btc, f.sol, f.eth = runs[0].DAGRunID, runs[1].DAGRunID, runs[2].DAGRunID
+	return f
+}
+
+func (f *finishedGroupFixture) finishInitialFanout(t *testing.T, ethStatus ir.Status) {
+	t.Helper()
+	f.children.results <- ir.RunStatus{Status: ir.Succeeded, AttemptID: "btc-1"}
+	synctest.Wait()
+	f.children.results <- ir.RunStatus{Status: ir.Succeeded, AttemptID: "sol-1"}
+	synctest.Wait()
+	f.children.results <- ir.RunStatus{Status: ethStatus, AttemptID: originalAttempt}
+	synctest.Wait()
+}
+
+func (f *finishedGroupFixture) retryETH(failureID string) error {
+	req := runtime.StepRetryRequest{
+		ParentStep:          "fanout",
+		SubRunID:            f.eth,
+		FailureID:           failureID,
+		StepName:            retriedStep,
+		IncludeDownstream:   true,
+		BypassPreconditions: true,
+		Actor:               "alice",
+	}
+	return f.runner.RetryChildStep(f.ctx, f.plan, req, func(context.Context) bool { return f.isCurrent(failureID) })
+}
+
+// Double-click, stale ID, reuse of BTC/SOL, actor/options propagation, and
+// preserved child order on a finished parallel group while hold still runs.
+func TestFinishedParallelRetryDoubleClickAndOrder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := startFinishedGroup(t, finishedGroupOpts{})
+		f.finishInitialFanout(t, ir.Failed)
+		require.Equal(t, ir.NodeFailed, f.plan.GetNodeByName("fanout").Status())
+		require.Equal(t, ir.NodeRunning, f.plan.GetNodeByName("hold").Status())
+
+		// Stale failureId is rejected.
+		require.Error(t, f.retryETH("stale"))
+
+		// Concurrent double-click: exactly one is accepted.
+		errs := make(chan error, 2)
+		for range 2 {
+			go func() { errs <- f.retryETH(originalAttempt) }()
+		}
+		synctest.Wait()
+		got := []error{<-errs, <-errs}
+		accepted := 0
+		for _, err := range got {
+			if err == nil {
+				accepted++
+			}
+		}
+		require.Equal(t, 1, accepted)
+
+		// BTC and SOL were reused, only ETH was started again.
+		snap := f.children.snapshot()
+		require.ElementsMatch(t, []string{f.btc, f.sol}, snap.reused)
+		require.Equal(t, []string{f.btc, f.sol, f.eth, f.eth}, snap.started)
+		require.Equal(t, retriedStep, snap.request.StepName)
+		require.True(t, snap.request.IncludeDownstream)
+		require.True(t, snap.request.BypassPreconditions)
+		require.Equal(t, "alice", snap.request.TriggerActor)
+
+		// Complete retried ETH, then release hold.
+		f.children.results <- ir.RunStatus{Status: ir.Succeeded, AttemptID: "new"}
+		synctest.Wait()
+		require.Equal(t, ir.NodeSucceeded, f.plan.GetNodeByName("fanout").Status())
+		subRuns := f.plan.GetNodeByName("fanout").State().SubRuns
+		require.Equal(t, []string{f.btc, f.sol, f.eth}, []string{subRuns[0].DAGRunID, subRuns[1].DAGRunID, subRuns[2].DAGRunID})
+
+		close(f.holdRelease)
+		require.NoError(t, <-f.done)
+		require.Equal(t, ir.Succeeded, f.runner.Status(f.ctx, f.plan))
+		require.Zero(t, f.runner.GetMetrics()["failedNodes"])
+	})
+}
+
+// Reopening a finished parallel group respects the root's MaxActiveSteps limit
+// and keeps the previous completed status visible in NodeData until dispatch.
+func TestFinishedParallelRetryRespectsConcurrencyLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		ethStatus ir.Status
+		wantPrev  ir.NodeStatus
+	}{
+		{"FailedParent", ir.Failed, ir.NodeFailed},
+		{"PartialParent", ir.PartiallySucceeded, ir.NodePartiallySucceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := startFinishedGroup(t, finishedGroupOpts{maxActiveSteps: 1})
+				f.finishInitialFanout(t, tc.ethStatus)
+				require.Equal(t, tc.wantPrev, f.plan.GetNodeByName("fanout").Status())
+				// With MaxActiveSteps=1, hold starts only after fanout finishes.
+				require.Equal(t, ir.NodeRunning, f.plan.GetNodeByName("hold").Status())
+
+				require.NoError(t, f.retryETH(originalAttempt))
+				// Duplicate while queued for slot is rejected.
+				require.Error(t, f.retryETH(originalAttempt))
+				synctest.Wait()
+
+				// Still queued: ETH must not have started a second time, and
+				// NodeData must keep reporting the previous completed status.
+				require.Equal(t, []string{f.btc, f.sol, f.eth}, f.children.snapshot().started)
+				data := f.plan.NodeData()
+				require.Equal(t, tc.wantPrev, data[0].State.Status)
+
+				// Releasing hold frees the single slot so fanout dispatches.
+				close(f.holdRelease)
+				synctest.Wait()
+				require.Equal(t, []string{f.btc, f.sol, f.eth, f.eth}, f.children.snapshot().started)
+
+				f.children.results <- ir.RunStatus{Status: ir.Succeeded, AttemptID: "new"}
+				require.NoError(t, <-f.done)
+				require.Equal(t, ir.Succeeded, f.runner.Status(f.ctx, f.plan))
+				require.Zero(t, f.runner.GetMetrics()["failedNodes"])
+			})
+		})
+	}
+}
+
+// Downstream preemption: both already-queued (waiting for a slot) and
+// already-started explicit or inferred dependents must reject with a reason
+// naming the dependent step.
+func TestFinishedParallelRetryDownstreamPreempted(t *testing.T) {
+	t.Run("QueuedDependent", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			// MaxActiveSteps=1: fanout finishes PartiallySucceeded, enqueuing
+			// report while hold takes the single slot (report stays queued).
+			f := startFinishedGroup(t, finishedGroupOpts{
+				maxActiveSteps: 1,
+				withReport:     true,
+				fanoutContinue: true,
+			})
+			f.finishInitialFanout(t, ir.PartiallySucceeded)
+			require.Equal(t, ir.NodePartiallySucceeded, f.plan.GetNodeByName("fanout").Status())
+			require.Equal(t, ir.NodeRunning, f.plan.GetNodeByName("hold").Status())
+			require.Equal(t, ir.NodeNotStarted, f.plan.GetNodeByName("report").Status())
+
+			err := f.retryETH(originalAttempt)
+			var rejected *runtime.StepRetryRejectedError
+			require.ErrorAs(t, err, &rejected)
+			require.Contains(t, rejected.Reason, "report")
+			require.Contains(t, rejected.Reason, "queued")
+
+			close(f.holdRelease)
+			close(f.reportRelease)
+			require.NoError(t, <-f.done)
+			require.Equal(t, int32(1), f.reportRuns.Load())
+		})
+	})
+
+	t.Run("StartedInferredDependent", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := startFinishedGroup(t, finishedGroupOpts{
+				withReport:     true,
+				reportInferred: true,
+			})
+			f.finishInitialFanout(t, ir.PartiallySucceeded)
+			require.Equal(t, ir.NodeRunning, f.plan.GetNodeByName("report").Status())
+
+			err := f.retryETH(originalAttempt)
+			var rejected *runtime.StepRetryRejectedError
+			require.ErrorAs(t, err, &rejected)
+			require.Contains(t, rejected.Reason, "report")
+			require.Contains(t, rejected.Reason, "already used")
+
+			close(f.reportRelease)
+			close(f.holdRelease)
+			require.NoError(t, <-f.done)
+		})
+	})
+}
+
+// Group closing and root exit: retrying when the root has no remaining active
+// work is rejected; retrying across group close while hold runs never races.
+func TestFinishedParallelRetryGroupCloseAndRootExit(t *testing.T) {
+	t.Run("RootExiting", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := startFinishedGroup(t, finishedGroupOpts{noHold: true})
+			f.finishInitialFanout(t, ir.Failed)
+			require.Error(t, <-f.done)
+			require.Error(t, f.retryETH(originalAttempt))
+			require.Equal(t, ir.Failed, f.runner.Status(f.ctx, f.plan))
+		})
+	})
+
+	t.Run("GroupClosingWithHold", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := startFinishedGroup(t, finishedGroupOpts{})
+			f.children.results <- ir.RunStatus{Status: ir.Succeeded, AttemptID: "btc-1"}
+			synctest.Wait()
+			f.children.results <- ir.RunStatus{Status: ir.Failed, AttemptID: originalAttempt}
+			synctest.Wait()
+			// Complete the last child concurrently with a retry request for SOL.
+			retryDone := make(chan error, 1)
+			go func() {
+				req := runtime.StepRetryRequest{
+					ParentStep: "fanout", SubRunID: f.sol, FailureID: originalAttempt, StepName: retriedStep,
+				}
+				retryDone <- f.runner.RetryChildStep(f.ctx, f.plan, req, func(context.Context) bool {
+					st := f.children.snapshot().stored[f.sol]
+					return st.AttemptID == originalAttempt
+				})
+			}()
+			f.children.results <- ir.RunStatus{Status: ir.Succeeded, AttemptID: "eth-1"}
+			synctest.Wait()
+			err := <-retryDone
+			if err == nil {
+				// Only send a result if the retry actually started SOL again.
+				if len(f.children.snapshot().started) == 4 {
+					f.children.results <- ir.RunStatus{Status: ir.Succeeded, AttemptID: "new"}
+					synctest.Wait()
+				}
+			}
+			close(f.holdRelease)
+			<-f.done
+		})
+	})
+}
+
+// Stop and timeout while queued or running.
+func TestFinishedParallelRetryStopAndTimeout(t *testing.T) {
+	t.Run("DurableStopBeforeRequest", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := startFinishedGroup(t, finishedGroupOpts{})
+			f.finishInitialFanout(t, ir.Failed)
+			f.stopRecorded.Store(true)
+			require.Error(t, f.retryETH(originalAttempt))
+			<-f.done
+			require.Equal(t, ir.Aborted, f.runner.Status(f.ctx, f.plan))
+			require.Equal(t, []string{f.btc, f.sol, f.eth}, f.children.snapshot().started)
+		})
+	})
+
+	t.Run("DurableStopWhileQueued", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := startFinishedGroup(t, finishedGroupOpts{maxActiveSteps: 1})
+			f.finishInitialFanout(t, ir.Failed)
+			require.NoError(t, f.retryETH(originalAttempt))
+			f.stopRecorded.Store(true)
+			close(f.holdRelease)
+			<-f.done
+			require.Equal(t, ir.Aborted, f.runner.Status(f.ctx, f.plan))
+			require.Equal(t, ir.NodeFailed, f.plan.GetNodeByName("fanout").Status())
+			require.Equal(t, []string{f.btc, f.sol, f.eth}, f.children.snapshot().started)
+		})
+	})
+
+	t.Run("StopWhileReopenedRunning", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := startFinishedGroup(t, finishedGroupOpts{})
+			f.finishInitialFanout(t, ir.Failed)
+			require.NoError(t, f.retryETH(originalAttempt))
+			synctest.Wait()
+			require.Equal(t, []string{f.btc, f.sol, f.eth, f.eth}, f.children.snapshot().started)
+			f.runner.Signal(f.ctx, f.plan, syscall.SIGTERM, nil, false)
+			<-f.done
+			require.Equal(t, ir.Aborted, f.runner.Status(f.ctx, f.plan))
+		})
+	})
+
+	t.Run("TimeoutWhileQueued", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := startFinishedGroup(t, finishedGroupOpts{maxActiveSteps: 1, timeout: 5 * time.Second})
+			f.finishInitialFanout(t, ir.Failed)
+			require.NoError(t, f.retryETH(originalAttempt))
+			time.Sleep(6 * time.Second)
+			err := <-f.done
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			require.Equal(t, ir.NodeFailed, f.plan.GetNodeByName("fanout").Status())
+			require.Equal(t, []string{f.btc, f.sol, f.eth}, f.children.snapshot().started)
+		})
+	})
+}
+
+// Failure before child attempt creation (at dispatch or before child start)
+// leaves the original failure retryable; losing the result after the child
+// started a new attempt prevents retrying the old failureId.
+func TestFinishedParallelRetryNotStartedAndLostResult(t *testing.T) {
+	t.Run("DispatchStopReadErrorThenRecover", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := startFinishedGroup(t, finishedGroupOpts{maxActiveSteps: 1})
+			f.finishInitialFanout(t, ir.Failed)
+			require.NoError(t, f.retryETH(originalAttempt))
+			readErr := errors.New("transient store error")
+			f.stopCheckErr.Store(&readErr)
+
+			// Trigger dispatch failure when hold finishes? Keep another step
+			// running? Here we check restoration when read error happens at
+			// dispatch while maxActiveSteps=1.
+			close(f.holdRelease)
+			err := <-f.done
+			require.Error(t, err)
+			require.Equal(t, ir.NodeFailed, f.plan.GetNodeByName("fanout").Status())
+			require.Equal(t, []string{f.btc, f.sol, f.eth}, f.children.snapshot().started)
+		})
+	})
+
+	t.Run("NotStartedBeforeChildAttemptThenRecover", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := startFinishedGroup(t, finishedGroupOpts{})
+			f.finishInitialFanout(t, ir.Failed)
+
+			f.children.refuse.Store(true)
+			require.NoError(t, f.retryETH(originalAttempt))
+			synctest.Wait()
+			// Reopened fanout must fail (never falsely PartialSuccess), and
+			// ETH's original attempt is still current so a second retry works.
+			require.Equal(t, ir.NodeFailed, f.plan.GetNodeByName("fanout").Status())
+			require.Equal(t, []string{f.btc, f.sol, f.eth}, f.children.snapshot().started)
+
+			f.children.refuse.Store(false)
+			require.NoError(t, f.retryETH(originalAttempt))
+			synctest.Wait()
+			require.Equal(t, []string{f.btc, f.sol, f.eth, f.eth}, f.children.snapshot().started)
+			f.children.results <- ir.RunStatus{Status: ir.Succeeded, AttemptID: "new"}
+			synctest.Wait()
+			require.Equal(t, ir.NodeSucceeded, f.plan.GetNodeByName("fanout").Status())
+
+			close(f.holdRelease)
+			require.NoError(t, <-f.done)
+			require.Equal(t, ir.Succeeded, f.runner.Status(f.ctx, f.plan))
+		})
+	})
+
+	t.Run("LostResultAfterChildAttemptRejectsOldFailureID", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := startFinishedGroup(t, finishedGroupOpts{})
+			f.finishInitialFanout(t, ir.Failed)
+
+			require.NoError(t, f.retryETH(originalAttempt))
+			f.children.loseResult <- struct{}{}
+			synctest.Wait()
+			require.Equal(t, ir.NodeFailed, f.plan.GetNodeByName("fanout").Status())
+			require.Equal(t, []string{f.btc, f.sol, f.eth, f.eth}, f.children.snapshot().started)
+			// ETH already got a new attempt before losing its result, so the
+			// old failureId must be rejected.
+			require.Error(t, f.retryETH(originalAttempt))
+
+			close(f.holdRelease)
+			require.Error(t, <-f.done)
+			require.Equal(t, ir.Failed, f.runner.Status(f.ctx, f.plan))
+		})
+	})
+}
+
+// Reopening a finished parallel group preserves the original child identities
+// and order even if the parallel items declaration or dynamic source changes
+// after the first execution.
+func TestFinishedParallelRetryDynamicItemsPreserved(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := startFinishedGroup(t, finishedGroupOpts{})
+		f.finishInitialFanout(t, ir.Failed)
+
+		// Mutate the declared parallel items on the DAG before reopening fanout.
+		// Without preserved run params, declaredStep would evaluate DOGE/XRP.
+		dag := runtime.GetDAGContext(f.ctx).DAG
+		dag.Steps[0].Parallel.Items = []ir.ParallelItem{{Value: "DOGE"}, {Value: "XRP"}}
+
+		require.NoError(t, f.retryETH(originalAttempt))
+		synctest.Wait()
+
+		snap := f.children.snapshot()
+		require.ElementsMatch(t, []string{f.btc, f.sol}, snap.reused)
+		require.Equal(t, []string{f.btc, f.sol, f.eth, f.eth}, snap.started)
+
+		f.children.results <- ir.RunStatus{Status: ir.Succeeded, AttemptID: "new"}
+		synctest.Wait()
+		subRuns := f.plan.GetNodeByName("fanout").State().SubRuns
+		require.Equal(t, []string{f.btc, f.sol, f.eth}, []string{subRuns[0].DAGRunID, subRuns[1].DAGRunID, subRuns[2].DAGRunID})
+
+		close(f.holdRelease)
+		require.NoError(t, <-f.done)
+		require.Equal(t, ir.Succeeded, f.runner.Status(f.ctx, f.plan))
+	})
 }

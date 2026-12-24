@@ -15,8 +15,11 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/google/uuid"
 )
 
@@ -66,25 +69,93 @@ func RetryableChildStep(child *ir.DAGRunStatus, node *ir.Node) bool {
 		step.ExecutorConfig.Type != ir.ExecutorTypeAgent
 }
 
-// CanRetryInChild reports whether root runs a parallel step that can retry the
-// failed steps of its child run childRunID.
+// CanRetryInChild reports whether root has a parallel step that can retry the
+// failed steps of its child run childRunID, either while that parallel step
+// runs or after it finished failed/partially_succeeded with no downstream step
+// having consumed its result while the root still has active work.
 func CanRetryInChild(root *ir.DAGRunStatus, childRunID string) bool {
 	if root.Status != ir.Running || root.RetryDisabled || root.Ephemeral || dispatch.IsRemoteWorkerID(root.WorkerID) {
 		return false
 	}
 	return slices.ContainsFunc(root.Nodes, func(node *ir.Node) bool {
-		return node.Status == ir.NodeRunning && retriesChildSteps(node.Step) &&
-			slices.ContainsFunc(node.SubRuns, func(run ir.SubDAGRun) bool { return run.DAGRunID == childRunID })
+		if !retriesChildSteps(node.Step) ||
+			!slices.ContainsFunc(node.SubRuns, func(run ir.SubDAGRun) bool { return run.DAGRunID == childRunID }) {
+			return false
+		}
+		if node.Status == ir.NodeRunning {
+			return true
+		}
+		if node.Status != ir.NodeFailed && node.Status != ir.NodePartiallySucceeded {
+			return false
+		}
+		return rootHasActiveStep(root) && statusDependentsRetryable(root, node.Step.Name)
 	})
 }
 
+func rootHasActiveStep(root *ir.DAGRunStatus) bool {
+	return slices.ContainsFunc(root.Nodes, func(n *ir.Node) bool {
+		return n.Status == ir.NodeRunning || n.Status == ir.NodeRetrying || n.Status == ir.NodeNotStarted
+	})
+}
+
+// statusDependentsRetryable mirrors retryDependents on a persisted/socket
+// DAGRunStatus snapshot, traversing explicit and inferred dependencies.
+func statusDependentsRetryable(root *ir.DAGRunStatus, targetName string) bool {
+	dependents := make(map[string][]*ir.Node, len(root.Nodes))
+	for _, node := range root.Nodes {
+		for _, dep := range node.Step.Depends {
+			dependents[dep] = append(dependents[dep], node)
+		}
+		for _, dep := range node.Step.InferredDepends {
+			dependents[dep.Step] = append(dependents[dep.Step], node)
+		}
+	}
+	seen := map[string]bool{targetName: true}
+	work := []string{targetName}
+	for len(work) > 0 {
+		curr := work[0]
+		work = work[1:]
+		for _, child := range dependents[curr] {
+			if seen[child.Step.Name] {
+				continue
+			}
+			seen[child.Step.Name] = true
+			if child.StartedAt != "" || child.DoneCount != 0 {
+				return false
+			}
+			blocked := child.Status == ir.NodeAborted &&
+				(child.Error == ErrUpstreamFailed.Error() || child.Error == ErrUpstreamAborted.Error())
+			if !blocked && child.Status != ir.NodeNotStarted {
+				return false
+			}
+			work = append(work, child.Step.Name)
+		}
+	}
+	return true
+}
+
 // retriesChildSteps reports whether step is a parallel call that can retry a
-// step of a finished child while it runs.
+// step of a finished child while it runs or after it finishes before its
+// result is consumed.
 func retriesChildSteps(step ir.Step) bool {
 	return step.Parallel != nil && step.SubDAG != nil && step.Nodes == nil && step.RepeatPolicy.RepeatMode == ""
 }
 
-var errChildRetryUnavailable = errors.New("child step retry unavailable")
+var (
+	errChildRetryUnavailable = errors.New("child step retry unavailable")
+	errStepRetryUnavailable  = errors.New("step retry unavailable")
+	// ErrParallelStepFinished reports that a running parallel executor closed
+	// before taking a child step retry request.
+	ErrParallelStepFinished = errors.New("parallel step finished")
+)
+
+// StepRetryRejectedError carries a caller-facing explanation for why a live
+// step retry request was refused.
+type StepRetryRejectedError struct {
+	Reason string
+}
+
+func (e *StepRetryRejectedError) Error() string { return e.Reason }
 
 // ChildStepRetry is a retry of a step of a finished child run.
 type ChildStepRetry struct {
@@ -102,16 +173,40 @@ type ChildStepRetrier interface {
 	RetryChildStep(ctx context.Context, retry ChildStepRetry) error
 }
 
-// RetryChildStep asks the running step req.ParentStep to retry a step of its
-// child. isLatest reports whether the failure is still the latest result of
-// the child.
+// initialChildRetrySetter is implemented by executors that reopen a finished
+// parallel step for one targeted child step retry.
+type initialChildRetrySetter interface {
+	SetInitialChildRetry(retry ChildStepRetry)
+}
+
+type liveChildRetryExec struct {
+	retry     ChildStepRetry
+	runParams []executor.RunParams
+	subRuns   []SubDAGRun
+}
+
+// withLiveChildRetryContext scopes a targeted RetryPath and its child retry
+// options to a single reopened parent step execution.
+func withLiveChildRetryContext(ctx context.Context, stepName string, retry ChildStepRetry) context.Context {
+	rc := runctx.GetContext(ctx)
+	rc.RetryPath = dagrun.RetryPath{
+		Hops:      []dagrun.RetryHop{{Step: stepName, RunID: retry.SubRunID}},
+		Step:      retry.StepName,
+		LocalOnly: true,
+	}
+	rc.IncludeDownstream = retry.IncludeDownstream
+	rc.BypassPreconditions = retry.BypassPreconditions
+	rc.TriggerActor = retry.Actor
+	return runctx.WithContext(ctx, rc)
+}
+
+// RetryChildStep asks the parallel step req.ParentStep to retry a step of its
+// child, either directly while the step runs or by reopening the finished step
+// through the root graph loop. isLatest reports whether the failure is still
+// the latest result of the child.
 func (r *Runner) RetryChildStep(ctx context.Context, plan *Plan, req StepRetryRequest, isLatest func(context.Context) bool) error {
 	node := plan.GetNodeByName(req.ParentStep)
 	if node == nil || !retriesChildSteps(node.Step()) {
-		return errChildRetryUnavailable
-	}
-	retrier := node.runningChildRetrier()
-	if retrier == nil {
 		return errChildRetryUnavailable
 	}
 	confirm := func(ctx context.Context) error {
@@ -130,7 +225,39 @@ func (r *Runner) RetryChildStep(ctx context.Context, plan *Plan, req StepRetryRe
 	if err := confirm(ctx); err != nil {
 		return err
 	}
-	return retrier.RetryChildStep(ctx, ChildStepRetry{StepRetryRequest: req, Confirm: confirm})
+	retry := ChildStepRetry{StepRetryRequest: req, Confirm: confirm}
+	if retrier := node.runningChildRetrier(); retrier != nil {
+		err := retrier.RetryChildStep(ctx, retry)
+		if !errors.Is(err, ErrParallelStepFinished) {
+			return err
+		}
+	}
+	return r.retryFinishedChildStep(ctx, plan, retry)
+}
+
+func (r *Runner) retryFinishedChildStep(ctx context.Context, _ *Plan, retry ChildStepRetry) error {
+	r.mu.RLock()
+	requests, done := r.retryRequests, r.stepsDone
+	r.mu.RUnlock()
+	if requests == nil {
+		return errChildRetryUnavailable
+	}
+	req := retryAdmission{
+		ctx:   ctx,
+		step:  retry.ParentStep,
+		child: &retry,
+		reply: make(chan error, 1),
+	}
+	select {
+	case requests <- req:
+	case <-done:
+		return errChildRetryUnavailable
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	// The unbuffered handoff commits the graph loop to replying. Cancellation
+	// after its decision must not turn an acceptance into a rejection.
+	return <-req.reply
 }
 
 // runningChildRetrier returns the running command of the node when it can
@@ -164,12 +291,18 @@ func (r *Runner) stopRequested(ctx context.Context, plan *Plan) (bool, error) {
 type retryAdmission struct {
 	ctx           context.Context
 	step, failure string
-	accepted      chan bool
+	child         *ChildStepRetry
+	reply         chan error
 }
 
 type queuedStepRetry struct {
-	step       ir.Step
-	dependents []*Node
+	step             ir.Step
+	dependents       []*Node
+	previousStatus   ir.NodeStatus
+	countedInMetrics bool
+	child            *ChildStepRetry
+	runParams        []executor.RunParams
+	subRuns          []SubDAGRun
 }
 
 // NodesWithFailures snapshots node data and failure IDs together. A retry cannot
@@ -222,7 +355,7 @@ func (r *Runner) RetryFailedStep(ctx context.Context, plan *Plan, step, failure 
 		}
 		return false
 	}
-	req := retryAdmission{ctx, step, failure, make(chan bool, 1)}
+	req := retryAdmission{ctx: ctx, step: step, failure: failure, reply: make(chan error, 1)}
 	select {
 	case requests <- req:
 	case <-done:
@@ -232,7 +365,7 @@ func (r *Runner) RetryFailedStep(ctx context.Context, plan *Plan, step, failure 
 	}
 	// The unbuffered handoff commits the graph loop to replying. Cancellation
 	// after its decision must not turn an acceptance into a rejection.
-	return <-req.accepted
+	return <-req.reply == nil
 }
 
 // offerStepRetry gives the failure of node an ID when it can be retried.
@@ -240,7 +373,7 @@ func (r *Runner) offerStepRetry(ctx context.Context, plan *Plan, node *Node, que
 	if !isFailedCommand(node) || node.ShouldContinue(ctx) {
 		return
 	}
-	if _, safe := retryDependents(plan, node, queued); !safe {
+	if _, blocker, _ := retryDependents(plan, node, queued); blocker != nil {
 		return
 	}
 	id := uuid.NewString()
@@ -269,9 +402,10 @@ func isFailedCommand(node *Node) bool {
 }
 
 // retryDependents returns every step after target, along inferred edges too.
-// It reports false when one of them already ran or was settled for a reason
-// other than a failure in this graph, so that a retry would change its input.
-func retryDependents(plan *Plan, target *Node, queued map[*Node]*queuedStepRetry) ([]*Node, bool) {
+// When one of them already ran, is already queued, or was settled for a reason
+// other than an upstream failure or abort in this graph, it returns that
+// blocking node and reports whether it was already queued.
+func retryDependents(plan *Plan, target *Node, queued map[*Node]*queuedStepRetry) (dependents []*Node, blocker *Node, isQueued bool) {
 	seen := map[int]bool{target.id: true}
 	work := []*Node{target}
 	for i := 0; i < len(work); i++ {
@@ -281,51 +415,80 @@ func retryDependents(plan *Plan, target *Node, queued map[*Node]*queuedStepRetry
 			}
 			seen[id] = true
 			child := plan.GetNode(id)
+			if _, ok := queued[child]; ok {
+				return nil, child, true
+			}
 			s := child.State()
-			if _, ok := queued[child]; ok || !s.StartedAt.IsZero() || s.DoneCount != 0 {
-				return nil, false
+			if !s.StartedAt.IsZero() || s.DoneCount != 0 {
+				return nil, child, false
 			}
 			blocked := s.Status == ir.NodeAborted && (s.Error == ErrUpstreamFailed || s.Error == ErrUpstreamAborted)
 			if !blocked && s.Status != ir.NodeNotStarted {
-				return nil, false
+				return nil, child, false
 			}
 			work = append(work, child)
 		}
 	}
-	return work[1:], true
+	return work[1:], nil, false
 }
 
-// dispatchStepRetry starts the queued retry of node. When the run
-// ends first or the stop cannot be read, it returns false and node keeps its earlier failure.
+// dispatchStepRetry starts the queued retry of node. When the run ends first,
+// the target child is no longer current, or the stop cannot be read, it
+// returns false and node keeps its earlier state.
 func (r *Runner) dispatchStepRetry(ctx context.Context, plan *Plan, node *Node, retry *queuedStepRetry) (bool, error) {
 	stopped, err := r.stopRequested(ctx, plan)
-	if err != nil || stopped || !r.startStepRetry(ctx, plan, node, retry) {
+	if err != nil || stopped {
 		plan.restoreStepRetry(node)
 		return false, err
+	}
+	if retry.child != nil {
+		if err := retry.child.Confirm(ctx); err != nil {
+			plan.restoreStepRetry(node)
+			return false, err
+		}
+	}
+	if !r.startStepRetry(ctx, plan, node, retry) {
+		plan.restoreStepRetry(node)
+		if !r.isCanceled() {
+			settleBlockedNodes(ctx, plan, retry.dependents)
+		}
+		return false, nil
 	}
 	settleBlockedNodes(ctx, plan, retry.dependents)
 	return true, nil
 }
 
-// restoreStepRetry gives node back the failure that it had before its retry
+// restoreStepRetry gives node back the status that it had before its retry
 // was queued.
 func (p *Plan) restoreStepRetry(node *Node) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	node.retryPending = false
-	node.SetStatus(ir.NodeFailed)
+	if node.retryPendingStatus != ir.NodeNotStarted {
+		node.SetStatus(node.retryPendingStatus)
+		node.retryPendingStatus = ir.NodeNotStarted
+	}
 }
 
-// acceptStepRetry queues the retry that req names and returns its node, or nil
-// when the failure cannot be retried anymore. Only the graph loop calls it.
-func (r *Runner) acceptStepRetry(ctx context.Context, plan *Plan, req retryAdmission, queued map[*Node]*queuedStepRetry) *Node {
+// acceptStepRetry queues the retry that req names and returns its node, or an
+// error when the retry cannot be admitted. Only the graph loop calls it.
+func (r *Runner) acceptStepRetry(
+	ctx context.Context,
+	plan *Plan,
+	req retryAdmission,
+	queued map[*Node]*queuedStepRetry,
+	active map[*Node]struct{},
+	finishedInAttempt map[*Node]struct{},
+) (*Node, error) {
+	if req.child != nil {
+		return r.acceptFinishedChildStepRetry(ctx, plan, req, queued, active, finishedInAttempt)
+	}
 	node := plan.GetNodeByName(req.step)
 	if node == nil || node.Status() != ir.NodeFailed {
-		return nil
+		return nil, errStepRetryUnavailable
 	}
-	dependents, safe := retryDependents(plan, node, queued)
-	if !safe {
-		return nil
+	dependents, blocker, _ := retryDependents(plan, node, queued)
+	if blocker != nil {
+		return nil, errStepRetryUnavailable
 	}
 	// Serialize admission with stop. Only the graph loop mutates the queue.
 	r.mu.Lock()
@@ -334,18 +497,88 @@ func (r *Runner) acceptStepRetry(ctx context.Context, plan *Plan, req retryAdmis
 	defer plan.mu.Unlock()
 	stopping := r.canceled != 0 || r.failed != 0 || plan.cancelRequested || ctx.Err() != nil
 	if stopping || req.ctx.Err() != nil || r.retryableFailures[req.step] != req.failure {
-		return nil
+		return nil, errStepRetryUnavailable
 	}
 	running := slices.ContainsFunc(plan.nodes, func(n *Node) bool { return n.Status() == ir.NodeRunning })
 	if !running && len(queued) == 0 {
-		return nil
+		return nil, errStepRetryUnavailable
 	}
 	delete(r.retryableFailures, req.step)
 	// Only the scheduling state changes until dispatch commits.
-	queued[node] = &queuedStepRetry{step: declaredStep(ctx, req.step, node), dependents: dependents}
-	node.retryPending = true
+	queued[node] = &queuedStepRetry{
+		step:             declaredStep(ctx, req.step, node),
+		dependents:       dependents,
+		previousStatus:   ir.NodeFailed,
+		countedInMetrics: true,
+	}
+	node.retryPendingStatus = ir.NodeFailed
 	node.SetStatus(ir.NodeNotStarted)
-	return node
+	return node, nil
+}
+
+func (r *Runner) acceptFinishedChildStepRetry(
+	ctx context.Context,
+	plan *Plan,
+	req retryAdmission,
+	queued map[*Node]*queuedStepRetry,
+	active map[*Node]struct{},
+	finishedInAttempt map[*Node]struct{},
+) (*Node, error) {
+	node := plan.GetNodeByName(req.step)
+	if node == nil || !retriesChildSteps(node.Step()) {
+		return nil, errChildRetryUnavailable
+	}
+	if _, isActive := active[node]; isActive {
+		return nil, errChildRetryUnavailable
+	}
+	if _, isQueued := queued[node]; isQueued {
+		return nil, errChildRetryUnavailable
+	}
+	status := node.Status()
+	if status != ir.NodeFailed && status != ir.NodePartiallySucceeded {
+		return nil, errChildRetryUnavailable
+	}
+	subRuns := slices.Clone(node.State().SubRuns)
+	if !slices.ContainsFunc(subRuns, func(sr SubDAGRun) bool { return sr.DAGRunID == req.child.SubRunID }) {
+		return nil, errChildRetryUnavailable
+	}
+	dependents, blocker, isQueued := retryDependents(plan, node, queued)
+	if blocker != nil {
+		if isQueued {
+			return nil, &StepRetryRejectedError{
+				Reason: fmt.Sprintf("step %q is already queued after %q; retry after the root DAG-run finishes", blocker.Name(), node.Name()),
+			}
+		}
+		return nil, &StepRetryRejectedError{
+			Reason: fmt.Sprintf("step %q already used the result of %q; retry after the root DAG-run finishes", blocker.Name(), node.Name()),
+		}
+	}
+	// Serialize admission with stop. Only the graph loop mutates the queue.
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	plan.mu.Lock()
+	defer plan.mu.Unlock()
+	stopping := r.canceled != 0 || r.failed != 0 || plan.cancelRequested || ctx.Err() != nil
+	if stopping || req.ctx.Err() != nil {
+		return nil, errChildRetryUnavailable
+	}
+	running := slices.ContainsFunc(plan.nodes, func(n *Node) bool { return n.Status() == ir.NodeRunning })
+	if !running && len(queued) == 0 {
+		return nil, errChildRetryUnavailable
+	}
+	_, counted := finishedInAttempt[node]
+	queued[node] = &queuedStepRetry{
+		step:             declaredStep(ctx, req.step, node),
+		dependents:       dependents,
+		previousStatus:   status,
+		countedInMetrics: counted,
+		child:            req.child,
+		runParams:        node.savedParallelRunParams(),
+		subRuns:          subRuns,
+	}
+	node.retryPendingStatus = status
+	node.SetStatus(ir.NodeNotStarted)
+	return node, nil
 }
 
 // startStepRetry resets node and the steps that its failure blocked, and marks
@@ -359,20 +592,33 @@ func (r *Runner) startStepRetry(ctx context.Context, plan *Plan, node *Node, ret
 		return false
 	}
 	// Reopen blocked descendants and revoke the earlier waiver only when
-	// the command actually gets its slot. A join may still be NotStarted.
+	// the step actually gets its slot. A join may still be NotStarted.
 	for _, child := range retry.dependents {
 		child.SetBypassPreconditions(false)
 		if child.Status() == ir.NodeAborted && (child.Error() == ErrUpstreamFailed || child.Error() == ErrUpstreamAborted) {
 			child.clearStateForRetry(child.Step())
 		}
 	}
-	r.metrics.failedNodes--
+	if retry.countedInMetrics {
+		switch retry.previousStatus {
+		case ir.NodeFailed:
+			r.metrics.failedNodes--
+		case ir.NodePartiallySucceeded:
+			r.metrics.completedNodes--
+		case ir.NodeNotStarted, ir.NodeRunning, ir.NodeAborted, ir.NodeSucceeded, ir.NodeSkipped, ir.NodeWaiting, ir.NodeRejected, ir.NodeRetrying:
+		}
+	}
 	r.forgetNodeError(node)
-	node.retryPending = false
+	node.retryPendingStatus = ir.NodeNotStarted
 	previous := node.State()
 	// A step retry stays in the same review iteration, but must evaluate
 	// the command again against the current environment.
 	node.clearStateForRetry(retry.step)
+	if retry.child != nil {
+		// Keep the original child runs visible while the reopened parallel step
+		// prepares its executor.
+		node.SetSubRuns(previous.SubRuns)
+	}
 	node.cmdEvaluated.Store(false)
 	node.setRepeatCheck(nil)
 	node.SetStatus(ir.NodeRunning)
@@ -381,7 +627,19 @@ func (r *Runner) startStepRetry(ctx context.Context, plan *Plan, node *Node, ret
 	node.SetRetriedAt(previous.RetriedAt)
 	node.mu.Lock()
 	node.retryLog = strings.TrimSuffix(previous.Stdout, filepath.Ext(previous.Stdout))
-	node.bypassPreconditions = false
+	if retry.child != nil {
+		// The parent step already ran; bypassPreconditions on the request
+		// applies inside the retried child run, not to the parent wrapper.
+		node.bypassPreconditions = true
+		node.liveChildRetry = &liveChildRetryExec{
+			retry:     *retry.child,
+			runParams: retry.runParams,
+			subRuns:   retry.subRuns,
+		}
+	} else {
+		node.bypassPreconditions = false
+		node.liveChildRetry = nil
+	}
 	node.continueOnStart = -1
 	node.cmd = nil
 	node.cmdReturned = false

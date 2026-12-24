@@ -62,8 +62,10 @@ export function canChangeStepStatus(
 type Run = components['schemas']['DAGRunDetails'];
 
 /**
- * Finds the running parallel call of the root run that can retry a step of its
- * finished child run. The server tells with failureId which steps qualify.
+ * Finds the parallel call of the running root run that can retry a step of its
+ * finished child run, either while the parallel step still runs or after it
+ * ended failed/partially succeeded before its result was consumed. The server
+ * tells with failureId which steps qualify.
  */
 function runningParallelCall(
   child: Partial<Run>,
@@ -79,7 +81,9 @@ function runningParallelCall(
   }
   const call = root.nodes.find(
     (n) =>
-      n.status === NodeStatus.Running &&
+      (n.status === NodeStatus.Running ||
+        n.status === NodeStatus.Failed ||
+        n.status === NodeStatus.PartialSuccess) &&
       n.subRuns?.some((subRun) => subRun.dagRunId === child.dagRunId)
   );
   return call && { rootAttemptId: root.attemptId, parentStep: call.step.name };

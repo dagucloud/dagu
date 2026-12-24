@@ -50,8 +50,9 @@ type parallelExecutor struct {
 	errors   map[string]error                    // Latest execution error by DAG run ID
 	children map[string]*executor.SubDAGExecutor // Active child executors keyed by attempt
 
-	childRetries chan childRetryRequest
-	runDone      chan struct{}
+	childRetries      chan childRetryRequest
+	initialChildRetry *runtime.ChildStepRetry
+	runDone           chan struct{}
 
 	runCancel  context.CancelFunc
 	isCanceled atomic.Bool
@@ -178,6 +179,9 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 				default:
 					attempt.stepName = path.NextStep()
 					attempt.retryPath = path.Advance()
+					if e.initialChildRetry != nil && e.initialChildRetry.SubRunID == params.RunID {
+						attempt.childRetry = e.initialChildRetry
+					}
 				}
 				targetFound = true
 			} else {
@@ -256,6 +260,16 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 			delete(busyRuns, res.attempt.runParams.RunID)
 			if res.notStarted {
 				logger.Warn(ctx, "Child step retry not started", tag.SubRunID(res.attempt.runParams.RunID), tag.Error(res.err))
+				e.lock.Lock()
+				_, hasPrior := e.results[res.attempt.runParams.RunID]
+				if !hasPrior && res.err != nil && !e.cancelled() && !errors.Is(res.err, errParallelCancelled) && !errors.Is(res.err, context.Canceled) {
+					if e.noResult == nil {
+						e.noResult = make(map[string]struct{})
+					}
+					e.noResult[res.attempt.runParams.RunID] = struct{}{}
+					e.errors[res.attempt.runParams.RunID] = fmt.Errorf("sub DAG %s failed: %w", res.attempt.runParams.RunID, res.err)
+				}
+				e.lock.Unlock()
 				break
 			}
 
@@ -572,6 +586,19 @@ func (e *parallelExecutor) DetermineNodeStatus() (ir.NodeStatus, error) {
 			)
 		}
 		return ir.NodeFailed, fmt.Errorf("no results available for node status determination")
+	}
+
+	if len(e.noResult) > 0 && len(e.errors) > 0 {
+		if e.nodes != nil {
+			return ir.NodeFailed, e.unsettledFailure(fmt.Errorf(
+				"%d of %d node(s) failed; first: %v",
+				len(e.errors), len(e.runParamsList), e.firstError(),
+			))
+		}
+		return ir.NodeFailed, e.unsettledFailure(fmt.Errorf(
+			"parallel execution failed with %d errors: %v",
+			len(e.errors), e.firstError(),
+		))
 	}
 
 	// Check if all sub DAGs succeeded or if any had partial success or waiting

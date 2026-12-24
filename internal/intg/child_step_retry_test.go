@@ -4,6 +4,7 @@
 package intg_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"net/http"
@@ -531,4 +532,624 @@ func readChildRun(t *testing.T, th test.Helper, root ir.DAGRunRef, runID string)
 	status, err := attempt.ReadStatus(th.Context)
 	require.NoError(t, err)
 	return status.Status, attempt.ID()
+}
+
+// TestRetryFinishedParallelChildStep verifies RFC 027 finished-step live retry
+// for a direct local parallel child DAG: fanout (BTC, SOL, ETH) finishes while
+// an independent slow branch still runs, and retrying ETH's failed step reuses
+// BTC and SOL and creates a new attempt only on ETH's original child run.
+func TestRetryFinishedParallelChildStep(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell gates")
+	}
+	server := test.SetupServer(t)
+	ctx := server.Context
+
+	type scenario struct {
+		name               string
+		childContinueOn    bool
+		parentContinueOn   bool
+		fixETH             bool
+		includeDownstream  bool
+		withJoin           bool
+		withConsumed       bool
+		withUnrelatedFail  bool
+		initialParent      ir.NodeStatus
+		initialETH         ir.Status
+		finalParent        ir.NodeStatus
+		finalETH           ir.Status
+		finalRoot          ir.Status
+		wantHandler        string
+		wantIncomplete     bool
+		wantRejectedReason string
+	}
+
+	scenarios := []scenario{
+		{
+			name:              "recover",
+			fixETH:            true,
+			includeDownstream: true,
+			initialParent:     ir.NodeFailed,
+			initialETH:        ir.Failed,
+			finalParent:       ir.NodeSucceeded,
+			finalETH:          ir.Succeeded,
+			finalRoot:         ir.Succeeded,
+			wantHandler:       "success",
+		},
+		{
+			name:              "fail_again",
+			fixETH:            false,
+			includeDownstream: true,
+			initialParent:     ir.NodeFailed,
+			initialETH:        ir.Failed,
+			finalParent:       ir.NodeFailed,
+			finalETH:          ir.Failed,
+			finalRoot:         ir.Failed,
+			wantHandler:       "failure",
+		},
+		{
+			name:              "partial_parent_recovers",
+			childContinueOn:   true,
+			fixETH:            true,
+			includeDownstream: true,
+			initialParent:     ir.NodePartiallySucceeded,
+			initialETH:        ir.PartiallySucceeded,
+			finalParent:       ir.NodeSucceeded,
+			finalETH:          ir.Succeeded,
+			finalRoot:         ir.Succeeded,
+			wantHandler:       "success",
+		},
+		{
+			name:              "incomplete_single_step",
+			fixETH:            true,
+			includeDownstream: false,
+			initialParent:     ir.NodeFailed,
+			initialETH:        ir.Failed,
+			finalParent:       ir.NodeAborted,
+			finalETH:          ir.Aborted,
+			finalRoot:         ir.Aborted,
+			wantHandler:       "abort",
+			wantIncomplete:    true,
+		},
+		{
+			name:              "join_runs_after_recover",
+			fixETH:            true,
+			includeDownstream: true,
+			withJoin:          true,
+			initialParent:     ir.NodeFailed,
+			initialETH:        ir.Failed,
+			finalParent:       ir.NodeSucceeded,
+			finalETH:          ir.Succeeded,
+			finalRoot:         ir.Succeeded,
+			wantHandler:       "success",
+		},
+		{
+			name:               "consumed_rejected",
+			parentContinueOn:   true,
+			fixETH:             true,
+			includeDownstream:  true,
+			withConsumed:       true,
+			initialParent:      ir.NodeFailed,
+			initialETH:         ir.Failed,
+			finalParent:        ir.NodeFailed,
+			finalETH:           ir.Failed,
+			finalRoot:          ir.PartiallySucceeded,
+			wantHandler:        "success",
+			wantRejectedReason: "consumer",
+		},
+		{
+			name:              "preserves_unrelated_failure",
+			fixETH:            true,
+			includeDownstream: true,
+			withUnrelatedFail: true,
+			initialParent:     ir.NodeFailed,
+			initialETH:        ir.Failed,
+			finalParent:       ir.NodeSucceeded,
+			finalETH:          ir.Succeeded,
+			finalRoot:         ir.Failed,
+			wantHandler:       "failure",
+		},
+	}
+
+	for _, sc := range scenarios {
+		t.Run(sc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			release := func(name string) {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0o600))
+			}
+			defer release("finish")
+
+			parentContinue := ""
+			if sc.parentContinueOn {
+				parentContinue = "    continue_on:\n      failure: true\n"
+			}
+			childContinue := ""
+			if sc.childContinueOn {
+				childContinue = "    continue_on:\n      failure: true\n"
+			}
+			extraRootSteps := ""
+			if sc.withJoin {
+				extraRootSteps += fmt.Sprintf(`  - id: report
+    depends: [fanout, slow_branch]
+    run: printf '%%s\n' '${fanout.outputs}' > %[1]s/join_outputs && echo report >> %[1]s/root_runs
+`, test.PosixQuote(dir))
+			}
+			if sc.withConsumed {
+				extraRootSteps += fmt.Sprintf(`  - id: consumer
+    depends: [fanout]
+    run: echo consumer >> %[1]s/root_runs
+`, test.PosixQuote(dir))
+			}
+			if sc.withUnrelatedFail {
+				extraRootSteps += `  - id: unrelated_fail
+    run: exit 17
+`
+			}
+
+			dagName := "fg-" + sc.name
+			spec := fmt.Sprintf(`type: graph
+handler_on:
+  success:
+    run: echo success >> %[1]s/handlers
+  failure:
+    run: echo failure >> %[1]s/handlers
+  abort:
+    run: echo abort >> %[1]s/handlers
+  exit:
+    run: echo exit >> %[1]s/handlers
+steps:
+  - id: fanout
+    action: dag.run
+    with:
+      dag: child
+    output: FANOUT_RESULT
+    parallel:
+      items:
+        - ASSET: BTC
+        - ASSET: SOL
+        - ASSET: ETH
+%[2]s  - id: slow_branch
+    run: |
+      echo slow >> %[1]s/root_runs
+      while [ ! -f %[1]s/finish ]; do sleep 0.05; done
+%[3]s---
+name: child
+type: graph
+params:
+  - ASSET: BTC
+steps:
+  - id: work
+    output: ASSET_OUT
+    run: |
+      echo "${params.ASSET}" >> %[1]s/child_work
+      if [ "${params.ASSET}" = ETH ] && [ ! -f %[1]s/fix_eth ]; then
+        echo "ETH_FAIL"
+        exit 1
+      fi
+      echo "${params.ASSET}_OK"
+%[4]s  - id: after
+    depends: [work]
+    output: AFTER_OUT
+    run: |
+      echo "${params.ASSET}" >> %[1]s/child_after
+      echo "${params.ASSET}_DONE"
+`, test.PosixQuote(dir), parentContinue, extraRootSteps, childContinue)
+
+			server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
+				Name: dagName,
+				Spec: &spec,
+			}).ExpectStatus(http.StatusCreated).Send(t)
+
+			var started api.ExecuteDAG200JSONResponse
+			server.Client().Post("/api/v1/dags/"+dagName+"/start", api.ExecuteDAGJSONRequestBody{}).
+				ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &started)
+			rootRef := ir.NewDAGRunRef(dagName, started.DagRunId)
+
+			readRoot := func() *ir.DAGRunStatus {
+				st, err := server.DAGRunMgr.GetSavedStatus(ctx, rootRef)
+				if err != nil {
+					return nil
+				}
+				return st
+			}
+
+			// Wait until fanout finishes while slow_branch is still running.
+			require.Eventually(t, func() bool {
+				st := readRoot()
+				if st == nil || st.Status != ir.Running {
+					return false
+				}
+				fanout, err := st.NodeByName("fanout")
+				if err != nil || fanout.Status != sc.initialParent || len(fanout.SubRuns) != 3 {
+					return false
+				}
+				slow, err := st.NodeByName("slow_branch")
+				if err != nil || slow.Status != ir.NodeRunning {
+					return false
+				}
+				if sc.withConsumed {
+					consumer, err := st.NodeByName("consumer")
+					if err != nil || consumer.Status != ir.NodeSucceeded {
+						return false
+					}
+				}
+				if sc.withUnrelatedFail {
+					other, err := st.NodeByName("unrelated_fail")
+					if err != nil || other.Status != ir.NodeFailed {
+						return false
+					}
+				}
+				return true
+			}, 15*time.Second, 50*time.Millisecond)
+
+			st := readRoot()
+			fanoutNode, err := st.NodeByName("fanout")
+			require.NoError(t, err)
+			require.Len(t, fanoutNode.SubRuns, 3)
+			btcID := fanoutNode.SubRuns[0].DAGRunID
+			solID := fanoutNode.SubRuns[1].DAGRunID
+			ethID := fanoutNode.SubRuns[2].DAGRunID
+
+			btcStatus, btcOrigAttempt := readChildRun(t, server.Helper, rootRef, btcID)
+			solStatus, solOrigAttempt := readChildRun(t, server.Helper, rootRef, solID)
+			ethStatus, ethOrigAttempt := readChildRun(t, server.Helper, rootRef, ethID)
+			require.Equal(t, ir.Succeeded, btcStatus)
+			require.Equal(t, ir.Succeeded, solStatus)
+			require.Equal(t, sc.initialETH, ethStatus)
+
+			// Check child details failureId advertisement via API.
+			var ethDetails api.GetSubDAGRunDetails200JSONResponse
+			server.Client().Get(fmt.Sprintf("/api/v1/dag-runs/%s/%s/sub-dag-runs/%s", rootRef.Name, rootRef.ID, ethID)).
+				ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &ethDetails)
+			var workFailureID string
+			for _, n := range ethDetails.DagRunDetails.Nodes {
+				if n.Step.Name == "work" && n.FailureId != nil {
+					workFailureID = *n.FailureId
+				}
+			}
+			if sc.wantRejectedReason != "" {
+				require.Empty(t, workFailureID, "consumed parent must not advertise failureId")
+			} else {
+				require.Equal(t, ethOrigAttempt, workFailureID)
+			}
+
+			if sc.fixETH {
+				release("fix_eth")
+			}
+
+			submit := func(failureID string, expected int) string {
+				resp := server.Client().Post(
+					fmt.Sprintf("/api/v1/dag-runs/%s/%s/attempts/%s/retry", rootRef.Name, rootRef.ID, st.AttemptID),
+					map[string]any{
+						"stepName":  "work",
+						"failureId": failureID,
+						"child": map[string]any{
+							"parentStep":        "fanout",
+							"subDAGRunId":       ethID,
+							"includeDownstream": sc.includeDownstream,
+						},
+					},
+				).ExpectStatus(expected).Send(t)
+				return resp.Body
+			}
+
+			// Stale failureId must always be rejected.
+			submit("stale-failure-id", http.StatusConflict)
+
+			if sc.wantRejectedReason != "" {
+				body := submit(ethOrigAttempt, http.StatusConflict)
+				require.Contains(t, body, sc.wantRejectedReason)
+			} else {
+				submit(ethOrigAttempt, http.StatusAccepted)
+				// Immediate duplicate must be rejected.
+				submit(ethOrigAttempt, http.StatusConflict)
+
+				// Wait until fanout completes its reopened execution while slow_branch still runs.
+				require.Eventually(t, func() bool {
+					cur := readRoot()
+					if cur == nil || cur.Status != ir.Running {
+						return false
+					}
+					fn, err := cur.NodeByName("fanout")
+					if err != nil {
+						return false
+					}
+					_, latestETH := readChildRun(t, server.Helper, rootRef, ethID)
+					return latestETH != ethOrigAttempt && fn.Status == sc.finalParent
+				}, 15*time.Second, 50*time.Millisecond)
+			}
+
+			// Release the independent slow branch and wait for the root to settle.
+			release("finish")
+			require.Eventually(t, func() bool {
+				cur := readRoot()
+				return cur != nil && cur.Status == sc.finalRoot && cur.FinishedAt != ""
+			}, 15*time.Second, 50*time.Millisecond)
+
+			// Stale live retry after root finishes must be rejected and never fall back.
+			submit(ethOrigAttempt, http.StatusConflict)
+
+			final := readRoot()
+			require.Equal(t, st.AttemptID, final.AttemptID, "root must keep its original attempt ID")
+			require.Equal(t, sc.finalRoot, final.Status)
+			require.Equal(t, sc.wantIncomplete, final.Incomplete)
+
+			finalFanout, err := final.NodeByName("fanout")
+			require.NoError(t, err)
+			require.Equal(t, sc.finalParent, finalFanout.Status)
+			require.Len(t, finalFanout.SubRuns, 3)
+			require.Equal(t, []string{btcID, solID, ethID}, []string{
+				finalFanout.SubRuns[0].DAGRunID,
+				finalFanout.SubRuns[1].DAGRunID,
+				finalFanout.SubRuns[2].DAGRunID,
+			}, "original child identities and order must be preserved")
+
+			// Verify child attempt IDs: BTC and SOL untouched, only ETH got a new attempt (unless rejected).
+			_, btcFinalAttempt := readChildRun(t, server.Helper, rootRef, btcID)
+			_, solFinalAttempt := readChildRun(t, server.Helper, rootRef, solID)
+			ethFinalStatus, ethFinalAttempt := readChildRun(t, server.Helper, rootRef, ethID)
+			require.Equal(t, btcOrigAttempt, btcFinalAttempt, "BTC must be reused")
+			require.Equal(t, solOrigAttempt, solFinalAttempt, "SOL must be reused")
+			require.Equal(t, sc.finalETH, ethFinalStatus)
+			if sc.wantRejectedReason != "" {
+				require.Equal(t, ethOrigAttempt, ethFinalAttempt)
+			} else {
+				require.NotEqual(t, ethOrigAttempt, ethFinalAttempt, "ETH must get a new attempt on its original run")
+			}
+
+			// Verify execution counts.
+			workLines, err := os.ReadFile(filepath.Join(dir, "child_work"))
+			require.NoError(t, err)
+			expectedWork := []string{"BTC", "SOL", "ETH", "ETH"}
+			if sc.wantRejectedReason != "" {
+				expectedWork = []string{"BTC", "SOL", "ETH"}
+			}
+			require.ElementsMatch(t, expectedWork, strings.Fields(string(workLines)))
+
+			rootRuns, err := os.ReadFile(filepath.Join(dir, "root_runs"))
+			require.NoError(t, err)
+			expectedRootRuns := []string{"slow"}
+			if sc.withJoin {
+				expectedRootRuns = append(expectedRootRuns, "report")
+			}
+			if sc.withConsumed {
+				expectedRootRuns = append(expectedRootRuns, "consumer")
+			}
+			require.ElementsMatch(t, expectedRootRuns, strings.Fields(string(rootRuns)))
+
+			// Verify aggregated outputs on recovery and join.
+			if sc.finalParent == ir.NodeSucceeded {
+				require.NotNil(t, finalFanout.OutputsValue)
+				require.Contains(t, *finalFanout.OutputsValue, "BTC_OK")
+				require.Contains(t, *finalFanout.OutputsValue, "SOL_OK")
+				require.Contains(t, *finalFanout.OutputsValue, "ETH_OK")
+				require.NotNil(t, finalFanout.OutputVariables)
+				raw, ok := finalFanout.OutputVariables.Load("FANOUT_RESULT")
+				require.True(t, ok)
+				_, jsonText, cut := strings.Cut(raw.(string), "=")
+				require.True(t, cut)
+				var agg struct {
+					Summary struct {
+						Total     int `json:"total"`
+						Succeeded int `json:"succeeded"`
+						Failed    int `json:"failed"`
+					} `json:"summary"`
+					Results []struct {
+						DAGRunID string `json:"dagRunId"`
+						Status   string `json:"status"`
+					} `json:"results"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(jsonText), &agg))
+				require.Equal(t, 3, agg.Summary.Total)
+				require.Equal(t, 3, agg.Summary.Succeeded)
+				require.Equal(t, 0, agg.Summary.Failed)
+				require.Len(t, agg.Results, 3)
+				require.Equal(t, []string{btcID, solID, ethID}, []string{
+					agg.Results[0].DAGRunID,
+					agg.Results[1].DAGRunID,
+					agg.Results[2].DAGRunID,
+				})
+				if sc.withJoin {
+					joinOut, err := os.ReadFile(filepath.Join(dir, "join_outputs"))
+					require.NoError(t, err)
+					require.Contains(t, string(joinOut), "ETH_OK")
+					require.Contains(t, string(joinOut), "BTC_OK")
+					require.Contains(t, string(joinOut), "SOL_OK")
+				}
+			}
+
+			// Verify lifecycle handlers ran once with the final outcome.
+			handlers, err := os.ReadFile(filepath.Join(dir, "handlers"))
+			require.NoError(t, err)
+			require.Equal(t, []string{sc.wantHandler, "exit"}, strings.Fields(string(handlers)))
+		})
+	}
+}
+
+// TestFinishedGroupRetryDynamicItemsBypassAndMCP verifies dynamic item
+// stability, child bypassPreconditions, MCP read/execute parity (including
+// consumed rejection reason), and ordinary post-finish retry behavior.
+func TestFinishedGroupRetryDynamicItemsBypassAndMCP(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell gates")
+	}
+	server := test.SetupServer(t)
+	ctx := server.Context
+	client := mcp.NewClient(&mcp.Implementation{Name: "fg-mcp-test", Version: "1"}, nil)
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint:             fmt.Sprintf("http://127.0.0.1:%d/mcp", server.Config.Server.Port),
+		DisableStandaloneSSE: true,
+	}, nil)
+	require.NoError(t, err)
+	defer func() { _ = session.Close() }()
+
+	call := func(tool string, args map[string]any, code string) map[string]any {
+		t.Helper()
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+		require.NoError(t, err)
+		require.Equal(t, code != "", res.IsError, "%v", res.StructuredContent)
+		out := res.StructuredContent.(map[string]any)
+		if code != "" {
+			require.Equal(t, code, out["code"], "%v", out)
+		}
+		return out
+	}
+
+	dir := t.TempDir()
+	itemsFile := filepath.Join(dir, "items.txt")
+	require.NoError(t, os.WriteFile(itemsFile, []byte("BTC SOL ETH"), 0o600))
+	gateFile := filepath.Join(dir, "precond_open")
+	require.NoError(t, os.WriteFile(gateFile, nil, 0o600))
+	release := func(file string) { require.NoError(t, os.WriteFile(filepath.Join(dir, file), nil, 0o600)) }
+	defer release("finish")
+
+	const name = "fg-mcp-dynamic"
+	spec := fmt.Sprintf(`type: graph
+steps:
+  - id: load_items
+    output: ITEMS
+    run: cat %[1]s
+  - id: fanout
+    depends: [load_items]
+    action: dag.run
+    with:
+      dag: child
+      params: "ITEM=${ITEM}"
+    parallel: ${ITEMS}
+  - id: slow_branch
+    run: while [ ! -f %[2]s/finish ]; do sleep 0.05; done
+---
+name: child
+type: graph
+params:
+  - ITEM: BTC
+steps:
+  - id: work
+    preconditions:
+      - "test -f %[3]s"
+    run: |
+      echo "${params.ITEM}" >> %[2]s/work_runs
+      if [ "${params.ITEM}" = ETH ] && [ ! -f %[2]s/fix_eth ]; then
+        exit 1
+      fi
+  - id: after
+    depends: [work]
+    run: echo "${params.ITEM}" >> %[2]s/after_runs
+`, test.PosixQuote(itemsFile), test.PosixQuote(dir), test.PosixQuote(gateFile))
+
+	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: name, Spec: &spec}).ExpectStatus(http.StatusCreated).Send(t)
+	runID := call("dagu_execute", map[string]any{"action": "start", "name": name}, "")["dagRunId"]
+
+	readRun := func(child any) map[string]any {
+		args := map[string]any{"target": "run", "name": name, "dagRunId": runID}
+		if child != nil {
+			args["subRunId"] = child
+		}
+		return call("dagu_read", args, "")["data"].(map[string]any)
+	}
+	wait := func(cond func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(15 * time.Second)
+		for !cond() {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting: root=%v", readRun(nil))
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+
+	stepByName := func(run map[string]any, stepName string) map[string]any {
+		for _, raw := range run["steps"].([]any) {
+			m := raw.(map[string]any)
+			if m["name"] == stepName {
+				return m
+			}
+		}
+		return nil
+	}
+
+	// Wait for fanout to finish Failed while slow_branch still runs.
+	wait(func() bool {
+		root := readRun(nil)
+		if root["status"] != float64(ir.Running) {
+			return false
+		}
+		fn := stepByName(root, "fanout")
+		slow := stepByName(root, "slow_branch")
+		return fn != nil && fn["status"] == float64(ir.NodeFailed) &&
+			slow != nil && slow["status"] == float64(ir.NodeRunning)
+	})
+
+	root := readRun(nil)
+	subRuns := stepByName(root, "fanout")["subRuns"].([]any)
+	require.Len(t, subRuns, 3)
+	btcID := subRuns[0].(map[string]any)["dagRunId"]
+	solID := subRuns[1].(map[string]any)["dagRunId"]
+	ethID := subRuns[2].(map[string]any)["dagRunId"]
+
+	btcOrig := readRun(btcID)["attemptId"]
+	solOrig := readRun(solID)["attemptId"]
+	ethData := readRun(ethID)
+	ethOrig := ethData["attemptId"]
+	ethFailureID := ethData["steps"].([]any)[0].(map[string]any)["failureId"]
+	require.Equal(t, ethOrig, ethFailureID)
+
+	// Mutate items file AND close ETH's precondition before retrying with bypassPreconditions: true.
+	require.NoError(t, os.WriteFile(itemsFile, []byte("DOGE XRP"), 0o600))
+	require.NoError(t, os.Remove(gateFile))
+	release("fix_eth")
+
+	args := map[string]any{
+		"action":              "retry",
+		"name":                name,
+		"dagRunId":            runID,
+		"attemptId":           root["attemptId"],
+		"stepName":            "work",
+		"failureId":           ethFailureID,
+		"parentStep":          "fanout",
+		"subDAGRunId":         ethID,
+		"includeDownstream":   true,
+		"bypassPreconditions": true,
+	}
+	stale := maps.Clone(args)
+	stale["failureId"] = "stale"
+	call("dagu_execute", stale, "conflict")
+
+	accepted := call("dagu_execute", args, "")
+	require.Equal(t, true, accepted["accepted"])
+	call("dagu_execute", args, "conflict")
+
+	wait(func() bool {
+		cur := readRun(nil)
+		return cur["status"] == float64(ir.Running) &&
+			stepByName(cur, "fanout")["status"] == float64(ir.NodeSucceeded)
+	})
+
+	// Release slow_branch and verify root finishes Succeeded on same attemptId.
+	release("finish")
+	wait(func() bool { return readRun(nil)["status"] == float64(ir.Succeeded) })
+
+	// Stale live attempt retry after root finishes must reject, never fall back.
+	call("dagu_execute", args, "conflict")
+
+	finalRoot := readRun(nil)
+	require.Equal(t, root["attemptId"], finalRoot["attemptId"])
+	require.Equal(t, btcOrig, readRun(btcID)["attemptId"])
+	require.Equal(t, solOrig, readRun(solID)["attemptId"])
+	require.NotEqual(t, ethOrig, readRun(ethID)["attemptId"])
+
+	workRuns, err := os.ReadFile(filepath.Join(dir, "work_runs"))
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"BTC", "SOL", "ETH", "ETH"}, strings.Fields(string(workRuns)))
+	afterRuns, err := os.ReadFile(filepath.Join(dir, "after_runs"))
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"BTC", "SOL", "ETH"}, strings.Fields(string(afterRuns)))
+
+	// Ordinary post-finish retry still works unchanged.
+	ordinary := map[string]any{"action": "retry", "name": name, "dagRunId": runID, "stepName": "slow_branch"}
+	call("dagu_execute", ordinary, "")
+	wait(func() bool {
+		cur := readRun(nil)
+		return cur["attemptId"] != root["attemptId"] && cur["status"] == float64(ir.Succeeded)
+	})
 }

@@ -27,10 +27,18 @@ func (e *parallelExecutor) RetryChildStep(ctx context.Context, retry runtime.Chi
 		// The loop answers a request that it took at once.
 		return <-req.reply
 	case <-e.runDone:
-		return fmt.Errorf("step %q finished", e.step.Name)
+		return fmt.Errorf("step %q %w", e.step.Name, runtime.ErrParallelStepFinished)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// SetInitialChildRetry attaches the confirmed live child retry for a reopened
+// finished parallel step so Run re-checks it at child dispatch.
+func (e *parallelExecutor) SetInitialChildRetry(retry runtime.ChildStepRetry) {
+	e.lock.Lock()
+	defer e.lock.Unlock()
+	e.initialChildRetry = &retry
 }
 
 // scheduleChildRetry returns the attempt that retries a step of a failed child

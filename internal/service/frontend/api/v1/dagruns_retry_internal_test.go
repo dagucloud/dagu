@@ -750,6 +750,32 @@ func TestAttemptRetryAudit(t *testing.T) {
 	}
 }
 
+func TestStepRetryResultSurfacesRejectionReason(t *testing.T) {
+	t.Parallel()
+	const reason = `step "report" already used the result of "fanout"; retry after the root DAG-run finishes`
+	res, err := stepRetryResult(&sock.StatusError{
+		StatusCode: http.StatusConflict,
+		Status:     "409 Conflict",
+		Detail:     reason,
+		Err:        sock.ErrRejected,
+	})
+	require.Equal(t, retryResultRejected, res)
+	var apiErr *Error
+	require.ErrorAs(t, err, &apiErr)
+	require.Equal(t, http.StatusConflict, apiErr.HTTPStatus)
+	require.Equal(t, reason, apiErr.Message)
+
+	res, err = stepRetryResult(&sock.StatusError{
+		StatusCode: http.StatusConflict,
+		Status:     "409 Conflict",
+		Detail:     "Step retry unavailable",
+		Err:        sock.ErrRejected,
+	})
+	require.Equal(t, retryResultRejected, res)
+	require.ErrorAs(t, err, &apiErr)
+	require.Equal(t, "This failure cannot be retried now, or its retry is already accepted. Refresh the run.", apiErr.Message)
+}
+
 func TestRetryDAGRun_DispatchesRetryToCoordinator(t *testing.T) {
 	t.Parallel()
 	ctx := auth.WithUser(context.Background(), &auth.User{Username: "alice"})

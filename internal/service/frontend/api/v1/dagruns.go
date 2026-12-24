@@ -3581,10 +3581,16 @@ func stepRetryResult(err error) (string, error) {
 			Message:    "The run belongs to another account of this host, so nothing was retried.",
 		}
 	case errors.Is(err, sock.ErrNotSent), errors.Is(err, sock.ErrRejected):
+		msg := "This failure cannot be retried now, or its retry is already accepted. Refresh the run."
+		if statusErr, ok := errors.AsType[*sock.StatusError](err); ok &&
+			statusErr.Detail != "" &&
+			statusErr.Detail != "Step retry unavailable" {
+			msg = statusErr.Detail
+		}
 		return retryResultRejected, &Error{
 			HTTPStatus: http.StatusConflict,
 			Code:       api.ErrorCodeConflict,
-			Message:    "This failure cannot be retried now, or its retry is already accepted. Refresh the run.",
+			Message:    msg,
 		}
 	default:
 		// A lost reply can follow an accepted retry.

@@ -50,7 +50,8 @@ func TestAttemptRetryErrorOwnership(t *testing.T) {
 		r.finalizeFailedNode(ctx, repeating, errors.New("transient"))
 		r.finalizeFailedNode(ctx, p.GetNodeByName("retry"), errors.New("fixed"))
 		queued := make(map[*Node]*queuedStepRetry)
-		target := r.acceptStepRetry(ctx, p, retryAdmission{ctx: ctx, step: "retry", failure: "first"}, queued)
+		target, acceptErr := r.acceptStepRetry(ctx, p, retryAdmission{ctx: ctx, step: "retry", failure: "first"}, queued, nil, nil)
+		require.NoError(t, acceptErr)
 		require.NotNil(t, target)
 		started, err := r.dispatchStepRetry(ctx, p, target, queued[target])
 		require.NoError(t, err)
@@ -78,7 +79,8 @@ func TestAttemptRetrySnapshot(t *testing.T) {
 	r.retryableFailures = map[string]string{"B": "one"}
 	first, ids := r.NodesWithFailures(p)
 	queued := make(map[*Node]*queuedStepRetry)
-	target := r.acceptStepRetry(ctx, p, retryAdmission{ctx: ctx, step: "B", failure: "one"}, queued)
+	target, acceptErr := r.acceptStepRetry(ctx, p, retryAdmission{ctx: ctx, step: "B", failure: "one"}, queued, nil, nil)
+	require.NoError(t, acceptErr)
 	require.Same(t, b, target)
 	started, err := r.dispatchStepRetry(ctx, p, target, queued[target])
 	require.NoError(t, err)
@@ -95,6 +97,60 @@ func TestAttemptRetrySnapshot(t *testing.T) {
 	require.Equal(t, ir.NodeSkipped, p.GetNodeByName("join").Status())
 	_, ids = r.NodesWithFailures(p)
 	require.Empty(t, ids)
+}
+
+func TestCanRetryInChildFinishedGroup(t *testing.T) {
+	parallelStep := ir.Step{
+		Name:     "fanout",
+		SubDAG:   &ir.SubDAG{Name: "child"},
+		Parallel: &ir.ParallelConfig{MaxConcurrent: 2},
+	}
+	subRuns := []ir.SubDAGRun{{DAGRunID: "btc"}, {DAGRunID: "sol"}, {DAGRunID: "eth"}}
+	makeRoot := func(parentStatus ir.NodeStatus, extra ...*ir.Node) *ir.DAGRunStatus {
+		nodes := []*ir.Node{
+			{Step: parallelStep, Status: parentStatus, SubRuns: subRuns},
+			{Step: ir.Step{Name: "slow"}, Status: ir.NodeRunning},
+		}
+		nodes = append(nodes, extra...)
+		return &ir.DAGRunStatus{Status: ir.Running, Nodes: nodes}
+	}
+
+	require.True(t, CanRetryInChild(makeRoot(ir.NodeRunning), "eth"))
+	require.True(t, CanRetryInChild(makeRoot(ir.NodeFailed), "eth"))
+	require.True(t, CanRetryInChild(makeRoot(ir.NodePartiallySucceeded), "eth"))
+	require.False(t, CanRetryInChild(makeRoot(ir.NodeSucceeded), "eth"))
+	require.False(t, CanRetryInChild(makeRoot(ir.NodeAborted), "eth"))
+	require.False(t, CanRetryInChild(makeRoot(ir.NodeFailed), "unknown"))
+
+	// Blocked (ErrUpstreamFailed/ErrUpstreamAborted) or unstarted join dependents are allowed.
+	require.True(t, CanRetryInChild(makeRoot(ir.NodeFailed,
+		&ir.Node{Step: ir.Step{Name: "join", Depends: []string{"fanout", "slow"}}, Status: ir.NodeNotStarted},
+	), "eth"))
+	require.True(t, CanRetryInChild(makeRoot(ir.NodeFailed,
+		&ir.Node{Step: ir.Step{Name: "after", Depends: []string{"fanout"}}, Status: ir.NodeAborted, Error: ErrUpstreamFailed.Error()},
+		&ir.Node{Step: ir.Step{Name: "final", Depends: []string{"after"}}, Status: ir.NodeAborted, Error: ErrUpstreamAborted.Error()},
+	), "eth"))
+
+	// Consumed direct, indirect, or inferred dependents block advertisement.
+	require.False(t, CanRetryInChild(makeRoot(ir.NodeFailed,
+		&ir.Node{Step: ir.Step{Name: "consumer", Depends: []string{"fanout"}}, Status: ir.NodeRunning, StartedAt: "2026-01-01T00:00:00Z"},
+	), "eth"))
+	require.False(t, CanRetryInChild(makeRoot(ir.NodePartiallySucceeded,
+		&ir.Node{Step: ir.Step{Name: "inferred", InferredDepends: []ir.InferredDependency{{Step: "fanout"}}}, Status: ir.NodeSucceeded, DoneCount: 1},
+	), "eth"))
+	require.False(t, CanRetryInChild(makeRoot(ir.NodeFailed,
+		&ir.Node{Step: ir.Step{Name: "skipped", Depends: []string{"fanout"}}, Status: ir.NodeSkipped},
+	), "eth"))
+
+	// Root with no remaining active steps (e.g. running handlers) blocks advertisement.
+	noActive := &ir.DAGRunStatus{
+		Status: ir.Running,
+		Nodes: []*ir.Node{
+			{Step: parallelStep, Status: ir.NodeFailed, SubRuns: subRuns},
+			{Step: ir.Step{Name: "slow"}, Status: ir.NodeSucceeded},
+		},
+	}
+	require.False(t, CanRetryInChild(noActive, "eth"))
 }
 
 func TestExternalStepRetryEnabled(t *testing.T) {

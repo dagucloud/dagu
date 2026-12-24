@@ -56,11 +56,19 @@ type Node struct {
 	cmdEvaluated atomic.Bool
 	// continueOnStart excludes diagnostic history kept across step retries.
 	continueOnStart int64
-	// retryPending keeps the completed failure visible until dispatch.
+	// retryPendingStatus keeps the completed status visible until dispatch.
 	// Guarded by the plan lock.
-	retryPending bool
+	retryPendingStatus ir.NodeStatus
 	// retryLog keeps the original log files for a step retry.
 	retryLog string
+	// parallelRunParams remembers the resolved child run parameters of the
+	// latest parallel execution so reopening a finished group preserves the
+	// original child identities and order even if dynamic items change.
+	// Guarded by mu.
+	parallelRunParams []executor.RunParams
+	// liveChildRetry scopes a reopened finished parallel step execution to one
+	// targeted child retry. Guarded by mu.
+	liveChildRetry *liveChildRetryExec
 	// bypassPreconditions skips step precondition evaluation for this node.
 	// Step-retry plans set it when the retry asks to bypass preconditions.
 	bypassPreconditions bool
@@ -1101,7 +1109,12 @@ func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (co
 	// Handle sub DAG execution. A replaced action runs no child, so the
 	// step builds and records none.
 	if subDAG := n.Step().SubDAG; subDAG != nil && !replaced {
-		runParams, err := n.buildChildRunParams(ctx, subDAG)
+		var runParams []executor.RunParams
+		if n.liveChildRetry != nil {
+			runParams, err = n.preservedChildRunParams(ctx, subDAG, n.liveChildRetry)
+		} else {
+			runParams, err = n.buildChildRunParams(ctx, subDAG)
+		}
 		if err != nil {
 			return ctx, nil, err
 		}
@@ -1110,6 +1123,9 @@ func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (co
 		if err := maskedReadError(ctx, n); err != nil {
 			_ = executor.CloseExecutor(cmd)
 			return ctx, nil, err
+		}
+		if n.Step().Parallel != nil {
+			n.parallelRunParams = cloneRunParams(runParams)
 		}
 		n.SetSubRuns(subRunsFromParams(runParams))
 
@@ -1276,8 +1292,9 @@ func (n *Node) retriedByPolicy() bool {
 }
 
 func (n *Node) configureSubDAGExecutor(cmd executor.Executor, runParams []executor.RunParams) error {
+	retried := n.retriedByPolicy() && n.liveChildRetry == nil
 	for i := range runParams {
-		runParams[i].Retried = n.retriedByPolicy()
+		runParams[i].Retried = retried
 	}
 	if n.Step().Parallel == nil {
 		dagExecutor, ok := cmd.(executor.DAGExecutor)
@@ -1293,7 +1310,90 @@ func (n *Node) configureSubDAGExecutor(cmd executor.Executor, runParams []execut
 		return fmt.Errorf("action %q does not support parallel execution", n.Step().ExecutorConfig.Type)
 	}
 	parallelExecutor.SetParamsList(runParams)
+	if n.liveChildRetry != nil {
+		if setter, ok := cmd.(initialChildRetrySetter); ok {
+			setter.SetInitialChildRetry(n.liveChildRetry.retry)
+		}
+	}
 	return nil
+}
+
+func (n *Node) savedParallelRunParams() []executor.RunParams {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return cloneRunParams(n.parallelRunParams)
+}
+
+func (n *Node) liveChildRetryState() *liveChildRetryExec {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return n.liveChildRetry
+}
+
+func (n *Node) clearLiveChildRetry() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.liveChildRetry = nil
+}
+
+func cloneRunParams(params []executor.RunParams) []executor.RunParams {
+	if len(params) == 0 {
+		return nil
+	}
+	cloned := make([]executor.RunParams, len(params))
+	for i, p := range params {
+		p.WorkerSelector = maps.Clone(p.WorkerSelector)
+		p.PassedEnv = slices.Clone(p.PassedEnv)
+		cloned[i] = p
+	}
+	return cloned
+}
+
+// preservedChildRunParams returns the original child run parameters in their
+// original order so reopening a finished parallel step never mis-runs or
+// reorders children if dynamic items changed since the first execution.
+func (n *Node) preservedChildRunParams(ctx context.Context, subDAG *ir.SubDAG, live *liveChildRetryExec) ([]executor.RunParams, error) {
+	if len(live.runParams) > 0 {
+		return cloneRunParams(live.runParams), nil
+	}
+	if len(live.subRuns) == 0 {
+		return nil, fmt.Errorf("parallel step %q has no recorded child runs to reopen", n.Name())
+	}
+	passedEnv, err := resolveSubDAGPassEnv(ctx, subDAG.PassEnv)
+	if err != nil {
+		return nil, err
+	}
+	env := GetEnv(ctx)
+	runParams := make([]executor.RunParams, 0, len(live.subRuns))
+	for _, sr := range live.subRuns {
+		itemParam := sr.ParallelItem
+		if itemParam == "" {
+			itemParam = sr.Params
+		}
+		scope := env.Scope
+		if scope == nil {
+			scope = cmnvalue.NewEnvScope(nil, false)
+		}
+		scope = scope.WithEntries(map[string]string{"ITEM": itemParam}, cmnvalue.EnvSourceStepEnv)
+		workerSelector, err := resolveWorkerSelector(ctx, scope, n.Step().WorkerSelector)
+		if err != nil {
+			return nil, err
+		}
+		dagName := sr.DAGName
+		if dagName == "" {
+			dagName = subDAG.Name
+		}
+		runParams = append(runParams, executor.RunParams{
+			RunID:          sr.DAGRunID,
+			Params:         sr.Params,
+			ParallelItem:   sr.ParallelItem,
+			Node:           sr.Node,
+			DAGName:        dagName,
+			WorkerSelector: workerSelector,
+			PassedEnv:      slices.Clone(passedEnv),
+		})
+	}
+	return runParams, nil
 }
 
 func subRunsFromParams(params []executor.RunParams) []SubDAGRun {

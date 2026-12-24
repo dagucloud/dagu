@@ -2705,24 +2705,31 @@ func (a *Agent) handleStepRetry(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), retryDecisionTimeout)
 	defer cancel()
-	if !a.retryStep(ctx, req) {
-		http.Error(w, "Step retry unavailable", http.StatusConflict)
+	if err := a.retryStep(ctx, req); err != nil {
+		msg := "Step retry unavailable"
+		if rejected, ok := errors.AsType[*runtime.StepRetryRejectedError](err); ok && rejected.Reason != "" {
+			msg = rejected.Reason
+		}
+		http.Error(w, msg, http.StatusConflict)
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
 }
 
-// retryStep reports whether the running attempt accepted the retry.
-func (a *Agent) retryStep(ctx context.Context, req runtime.StepRetryRequest) bool {
+// retryStep returns nil when the running attempt accepted the retry.
+func (a *Agent) retryStep(ctx context.Context, req runtime.StepRetryRequest) error {
 	a.lock.RLock()
 	runner, plan := a.runningAttemptLocked(), a.plan
 	owned := req.Run == ir.NewDAGRunRef(a.dag.Name, a.dagRunID) && req.AttemptID == a.dagRunAttemptID
 	a.lock.RUnlock()
 	if runner == nil || plan == nil || !owned {
-		return false
+		return errors.New("step retry unavailable")
 	}
 	if req.SubRunID == "" {
-		return runner.RetryFailedStep(ctx, plan, req.StepName, req.FailureID)
+		if !runner.RetryFailedStep(ctx, plan, req.StepName, req.FailureID) {
+			return errors.New("step retry unavailable")
+		}
+		return nil
 	}
 	err := runner.RetryChildStep(ctx, plan, req, func(ctx context.Context) bool {
 		child, err := a.dagRunMgr.FindSubDAGRunStatus(ctx, req.Run, req.SubRunID)
@@ -2731,7 +2738,7 @@ func (a *Agent) retryStep(ctx context.Context, req runtime.StepRetryRequest) boo
 	if err != nil {
 		logger.Info(ctx, "Child step retry refused", tag.SubRunID(req.SubRunID), tag.Error(err))
 	}
-	return err == nil
+	return err
 }
 
 // HandleHTTP handles HTTP requests via unix socket.
