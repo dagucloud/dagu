@@ -51,6 +51,9 @@ const (
 	takeMode = "sandbox-test-take"
 	// testIdle is how long a sandbox stays idle in these tests.
 	testIdle = 3 * time.Second
+	// testSaveDelay is how long a named sandbox stays idle in these tests
+	// before its owner saves it.
+	testSaveDelay = time.Second
 )
 
 // Images of the tests, from the mirror of Docker Hub by Google, which does
@@ -65,6 +68,7 @@ var host owner.Host
 
 func TestMain(m *testing.M) {
 	owner.SetIdleTimeout(testIdle)
+	owner.SetSaveDelay(testSaveDelay)
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case owner.OwnerCommand:

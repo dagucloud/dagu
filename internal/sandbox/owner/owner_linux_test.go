@@ -1,0 +1,288 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//go:build linux
+
+package owner_test
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
+
+	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
+)
+
+// TestOwnerDir checks that the owner, which outlives the process of the
+// step that started it, does not hold the working directory of that
+// process.
+func TestOwnerDir(t *testing.T) {
+	requireHost(t)
+	t.Chdir(t.TempDir())
+	sb := open(t, named("owner-dir"))
+	defer func() { _ = sb.Close() }()
+	owned := owners(namedDir("owner-dir"))
+	require.Len(t, owned, 1)
+	cwd, err := os.Readlink("/proc/" + strconv.Itoa(owned[0]) + "/cwd")
+	require.NoError(t, err)
+	assert.Equal(t, "/", cwd)
+}
+
+// TestStepsInRow checks that steps that use a sandbox one after another
+// cause no save, and that the sandbox is saved once it stays idle.
+func TestStepsInRow(t *testing.T) {
+	requireHost(t)
+	req := named("row")
+	dir := namedDir("row")
+	sb := open(t, req)
+	began := watchSaves(t, dir)
+	for i := range 3 {
+		mustSh(t, sb, "echo "+strconv.Itoa(i)+" > /root/file")
+		require.NoError(t, sb.Close())
+		sb = open(t, req)
+	}
+	assert.False(t, began(), "a step that followed another one caused a save")
+	closeAndSave(t, sb, dir)
+}
+
+// TestStepDuringSave checks that a step that asks for the sandbox while
+// Dagu saves it gets it before the save ends, and that the save holds the
+// files of the idle sandbox.
+func TestStepDuringSave(t *testing.T) {
+	requireHost(t)
+	req := named("during-save")
+	req.Sandbox.Disk = 2 << 30
+	dir := namedDir("during-save")
+	sb := open(t, req)
+	began := watchSaves(t, dir)
+	// A large file makes the save last long enough for a step to ask.
+	mustSh(t, sb, "dd if=/dev/urandom of=/root/big bs=1M count=1000 2>/dev/null && echo idle > /root/file")
+	require.NoError(t, sb.Close())
+	eventually(t, time.Minute, began, "a save of the idle sandbox began")
+	sb = open(t, req)
+	defer func() { _ = sb.Close() }()
+	assert.Empty(t, lastSave(dir), "the step got the sandbox before the save ended")
+	assert.Equal(t, "idle", mustSh(t, sb, "cat /root/file"))
+	eventually(t, time.Minute, func() bool { return lastSave(dir) != "" }, "the save ended")
+
+	// While the step uses the sandbox, nothing saves it again, so the next
+	// step after a kill of the owner gets the files of that save.
+	owned := owners(dir)
+	require.Len(t, owned, 1)
+	kill9(t, owned[0])
+	var log syncBuffer
+	req.Log = &log
+	next := open(t, req)
+	defer func() { _ = next.Close() }()
+	assert.Contains(t, log.String(), "The sandbox has the files of an earlier save")
+	assert.NotContains(t, log.String(), "deleted the kept files")
+	assert.Equal(t, "idle 1048576000", mustSh(t, next, "echo $(cat /root/file) $(stat -c %s /root/big)"))
+}
+
+// TestLimitDuringSave checks that a sandbox that ends at its memory limit
+// while Dagu saves it keeps what a step wrote during that save, after runsc
+// wrote it.
+func TestLimitDuringSave(t *testing.T) {
+	requireHost(t)
+	req := named("limit-during-save")
+	req.Sandbox.Memory = 256 << 20
+	req.Sandbox.Disk = 3 << 30
+	dir := namedDir("limit-during-save")
+	sb := open(t, req)
+	// A large file makes the save last long enough for two steps.
+	mustSh(t, sb, "dd if=/dev/urandom of=/root/big bs=1M count=2000 2>/dev/null")
+	require.NoError(t, sb.Close())
+	awaitCapture(t, dir)
+	sb = open(t, req)
+	mustSh(t, sb, "echo kept > /root/file")
+	require.NoError(t, sb.Close())
+	require.Empty(t, lastSave(dir), "the save ended before the step that ends the sandbox")
+	sb = open(t, req)
+	// Writers that grow at once reach twice the limit before a kill, which
+	// ends the sandbox at once.
+	require.ErrorContains(t, fillMemory(t, sb, 4, 200), "Dagu ended it")
+	require.NoError(t, sb.Close())
+
+	var log syncBuffer
+	req.Log = &log
+	sb = open(t, req)
+	defer func() { _ = sb.Close() }()
+	assert.Equal(t, "kept 2097152000 empty",
+		mustSh(t, sb, "echo $(cat /root/file) $(stat -c %s /root/big) $(test -e /mnt/fill/1 || echo empty)"))
+	assert.NotContains(t, log.String(), "may lack changes")
+}
+
+// TestTerm checks that SIGTERM to the owner saves and stops the sandbox: a
+// command that runs in it fails as in a sandbox that ends, and the next
+// step finds the files.
+func TestTerm(t *testing.T) {
+	requireHost(t)
+	req := named("term")
+	dir := namedDir("term")
+	sb := open(t, req)
+	defer func() { _ = sb.Close() }()
+	mustSh(t, sb, "echo kept > /root/file")
+	done := startSh(t, sb, "echo started; exec sleep 1005")
+	owned := owners(dir)
+	require.Len(t, owned, 1)
+	require.NoError(t, syscall.Kill(owned[0], syscall.SIGTERM))
+	assert.ErrorIs(t, <-done, guest.ErrEnded)
+	eventually(t, time.Minute, func() bool { return len(owners(dir)) == 0 }, "the owner ended")
+	assert.Empty(t, sandboxProcesses(dir), "no process of the sandbox is left")
+
+	next := open(t, req)
+	defer func() { _ = next.Close() }()
+	assert.Equal(t, "kept", mustSh(t, next, "cat /root/file"))
+}
+
+// TestUnremovedSave checks that a save is no failed save when Dagu cannot
+// remove the save before it: the next step hears of no lost files.
+func TestUnremovedSave(t *testing.T) {
+	requireHost(t)
+	group := otherGroup(t)
+	req := named("unremoved")
+	dir := namedDir("unremoved")
+	sb := open(t, req)
+	mustSh(t, sb, "echo first > /root/file")
+	closeAndSave(t, sb, dir)
+
+	// The owner is root in a user namespace that maps only the user and the
+	// group of Dagu, so it cannot write in a folder of another group.
+	old, err := filepath.EvalSymlinks(filepath.Join(dir, "sandbox", "saved"))
+	require.NoError(t, err)
+	require.NoError(t, os.Chown(old, -1, group))
+	require.NoError(t, os.Chmod(old, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(old, 0o700) })
+	sb = open(t, req)
+	mustSh(t, sb, "echo second > /root/file")
+	require.NoError(t, sb.Close())
+	eventually(t, testIdle+time.Minute, func() bool { return len(owners(dir)) == 0 },
+		"the owner of an idle sandbox ended")
+
+	// Let the next start remove the old save.
+	require.NoError(t, os.Chmod(old, 0o700))
+	var log syncBuffer
+	req.Log = &log
+	sb = open(t, req)
+	defer func() { _ = sb.Close() }()
+	assert.NotContains(t, log.String(), "may lack changes")
+	assert.Equal(t, "second", mustSh(t, sb, "cat /root/file"))
+}
+
+// TestSaveAfterFailedSave checks that a save during which a step began
+// replaces the reason of an earlier failed save: after a kill of the
+// owner, the next step hears that the sandbox ended before Dagu saved its
+// files, not that a save failed.
+func TestSaveAfterFailedSave(t *testing.T) {
+	requireHost(t)
+	req := named("save-after-failed")
+	dir := namedDir("save-after-failed")
+	sb := open(t, req)
+	// A file in place of the folder of saves fails the save of the idle
+	// sandbox.
+	saves := filepath.Join(dir, "sandbox", "saves")
+	require.NoError(t, os.Rename(saves, saves+".away"))
+	require.NoError(t, os.WriteFile(saves, nil, 0o600))
+	require.NoError(t, sb.Close())
+	eventually(t, time.Minute, func() bool {
+		data, _ := os.ReadFile(filepath.Join(dir, "owner.log"))
+		return bytes.Contains(data, []byte("save the files of the sandbox"))
+	}, "the save of the idle sandbox failed")
+	require.NoError(t, os.Remove(saves))
+	require.NoError(t, os.Rename(saves+".away", saves))
+
+	// The owner did not stop yet. A large file makes the next save last
+	// long enough for a step to begin during it.
+	sb = open(t, req)
+	began := watchSaves(t, dir)
+	mustSh(t, sb, "dd if=/dev/urandom of=/root/big bs=1M count=200 2>/dev/null")
+	require.NoError(t, sb.Close())
+	eventually(t, time.Minute, began, "a save of the idle sandbox began")
+	sb = open(t, req)
+	defer func() { _ = sb.Close() }()
+	require.Empty(t, lastSave(dir), "the step began after the save ended")
+	eventually(t, time.Minute, func() bool { return lastSave(dir) != "" }, "the save ended")
+
+	owned := owners(dir)
+	require.Len(t, owned, 1)
+	kill9(t, owned[0])
+	var log syncBuffer
+	req.Log = &log
+	next := open(t, req)
+	defer func() { _ = next.Close() }()
+	assert.Contains(t, log.String(), "may lack changes that steps made to them since: the sandbox ended before Dagu saved them")
+}
+
+// otherGroup returns a group of this process other than its primary group,
+// or skips the test without one; docker run adds one with --group-add.
+func otherGroup(t *testing.T) int {
+	t.Helper()
+	groups, err := os.Getgroups()
+	require.NoError(t, err)
+	for _, g := range groups {
+		if g != os.Getgid() {
+			return g
+		}
+	}
+	t.Skip("the test needs a supplementary group")
+	return 0
+}
+
+// watchSaves returns a function that tells whether a save of the sandbox in
+// dir began since watchSaves returned. Each save works in a new folder in
+// saves.
+func watchSaves(t *testing.T, dir string) func() bool {
+	t.Helper()
+	fd, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = unix.Close(fd) })
+	_, err = unix.InotifyAddWatch(fd, filepath.Join(dir, "sandbox", "saves"), unix.IN_CREATE)
+	require.NoError(t, err)
+	began := false
+	buf := make([]byte, 64<<10)
+	return func() bool {
+		for {
+			n, err := unix.Read(fd, buf)
+			if errors.Is(err, unix.EAGAIN) {
+				return began
+			}
+			require.NoError(t, err)
+			// The end of the watch sends an event too.
+			for r := bytes.NewReader(buf[:n]); r.Len() > 0; {
+				var e unix.InotifyEvent
+				require.NoError(t, binary.Read(r, binary.NativeEndian, &e))
+				_, err := r.Seek(int64(e.Len), io.SeekCurrent)
+				require.NoError(t, err)
+				began = began || e.Mask&unix.IN_CREATE != 0
+			}
+		}
+	}
+}
+
+// awaitCapture waits until runsc began and then ended to write a save of
+// the sandbox in dir, which pauses the sandbox. Dagu then puts the save in
+// place.
+func awaitCapture(t *testing.T, dir string) {
+	t.Helper()
+	writing := func() bool { return len(processes(filepath.Join(dir, "sandbox"), "fscheckpoint")) > 0 }
+	eventually(t, time.Minute, writing, "runsc writes a save")
+	eventually(t, time.Minute, func() bool { return !writing() }, "runsc wrote the save")
+}
+
+// lastSave returns the folder of the last save of the sandbox in dir, or
+// "" if it has none.
+func lastSave(dir string) string {
+	target, _ := os.Readlink(filepath.Join(dir, "sandbox", "saved"))
+	return target
+}
