@@ -321,15 +321,15 @@ A token is a JWT. Each of these claims is always present:
 | `jti` | A new UUID v7 |
 | `server_id` | The server ID |
 | `namespace` | The run's namespace, as in the subject |
-| `dag`, `dag_source` | The DAG's path and source, as in the subject of scope `dag` |
+| `dag` | The DAG, as `<source>:<path>`, the end of the [subject](#subject) of scope `dag` |
 | `run_id`, `attempt_id` | The run and its attempt |
-| `root_dag`, `root_run_id` | The root run's DAG, as `<source>:<path>`, and its ID. They are those of the run itself unless it is a child run |
+| `root_dag`, `root_run_id` | The root run's DAG, in the form of `dag`, and its ID. They are those of the run itself unless it is a child run |
 | `step`, `step_retry` | The step's name and retry count. They are `""` and `0` for a secret |
 | `identity` | The connection's name, or the provider of an inline identity |
 
 - The claims come from the records of the run, never from a value that a
   step or a worker sends.
-- `root_dag` holds the source, so a policy that pins a root DAG does not
+- `dag` and `root_dag` hold the source, so a policy that pins one does not
   match an inline DAG of the same name.
 - Minting makes no network call.
 
@@ -854,9 +854,9 @@ provider answered. No DAG has to run.
 | `dagu identity test <provider>` | The settings that the flags give, named as those of [`dagu connection add`](#connection-commands) | The host of the command, on the data directory |
 | `dagu connection test <name>` and `POST /connections/{name}/test` | An identity connection | The server |
 
-- The token is as one of a run, and lasts as long. Its `dag_source` is `test`,
-  and its `dag` and `identity` are the connection's name, or the provider for
-  `dagu identity test`. It names no run and no step.
+- The token is as one of a run, and lasts as long. Its `identity` is
+  the connection's name, or the provider for `dagu identity test`, and its `dag`
+  is `test:` and that name. It names no run and no step.
 - Its namespace is that of the connection. `dagu identity test` takes
   `--namespace`, or `--workspace` while namespaces are off.
 - As with a run, the first token of a server creates the key. A test fails

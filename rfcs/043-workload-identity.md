@@ -154,10 +154,10 @@ Not promised:
 | `iat`, `nbf` | Now, and 60 seconds before it, for verifiers whose clock runs behind |
 | `exp` | 15 minutes after `iat` |
 | `jti` | A new UUID v7 per token |
-| `server_id`, `namespace`, `dag` | Always set, whatever the scope |
-| `dag_source` | `dag`, `library`, `inline`, or `test` |
+| `server_id`, `namespace` | Always set, whatever the scope |
+| `dag` | The DAG as `<source>:<path>`, such as `dag:etl/daily`. Always set, whatever the scope |
 | `run_id`, `attempt_id` | The run and its attempt |
-| `root_dag`, `root_run_id` | The root run, which differs for a child run |
+| `root_dag`, `root_run_id` | The root run, which differs for a child run. `root_dag` has the form of `dag` |
 | `step`, `step_retry` | The step's name and retry count; empty for a secret |
 | `identity` | The connection's name, or the provider of an inline identity |
 
@@ -509,7 +509,7 @@ or a scope, and prints the cloud side with the issuer,
 ### Explaining denials
 
 - `dagu identity test aws|gcp|azure|vault|oidc` with a target, or `dagu
-  connection test <name>`, mints a token with `dag_source: test`, prints
+  connection test <name>`, mints a token with a `dag` that starts with `test:`, prints
   its `iss`, `sub`, and `aud`, and the condition a trust policy needs for
   them. Except for `oidc`, it then trades the token: STS
   `GetCallerIdentity` after `AssumeRoleWithWebIdentity`, Google's STS

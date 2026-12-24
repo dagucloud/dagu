@@ -199,7 +199,7 @@ func TestTestAccepted(t *testing.T) {
 			assert.Equal(t, tt.requests, fake.requests)
 			if len(tt.requests) > 0 {
 				assert.Equal(t, tt.subject, fake.claims["sub"])
-				assert.Equal(t, "test", fake.claims["dag_source"])
+				assert.Equal(t, "test:target", fake.claims["dag"])
 				assert.Equal(t, "target", fake.claims["identity"])
 				assert.Equal(t, "test:target", fake.claims["root_dag"])
 			}

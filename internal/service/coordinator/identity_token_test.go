@@ -322,7 +322,7 @@ func TestMintIdentityToken(t *testing.T) {
 	subject := "server:" + identityServerID + ":namespace:ops:dag:etl/backup"
 	assert.Equal(t, map[string]any{
 		"iss": identityIssuer, "sub": subject, "aud": "sts.amazonaws.com",
-		"server_id": identityServerID, "namespace": "ops", "dag": "etl/backup", "dag_source": "dag",
+		"server_id": identityServerID, "namespace": "ops", "dag": "dag:etl/backup",
 		"run_id": "run-1", "attempt_id": run.task.AttemptId, "root_dag": "dag:etl/backup", "root_run_id": "run-1",
 		"step": "upload", "step_retry": float64(2), "identity": "aws",
 	}, claimsOf(t, resp.GetToken()))
@@ -649,7 +649,7 @@ func TestIdentityDAGFile(t *testing.T) {
 			}
 			require.NoError(t, err)
 			claims := claimsOf(t, resp.GetToken())
-			assert.Equal(t, test.want, claims["dag_source"].(string)+":"+claims["dag"].(string))
+			assert.Equal(t, test.want, claims["dag"])
 		})
 	}
 }
@@ -686,7 +686,7 @@ func TestIdentityRootDAG(t *testing.T) {
 		claims := claimsOf(t, resp.GetToken())
 		assert.Equal(t, test.want, claims["root_dag"])
 		assert.Equal(t, "root-1", claims["root_run_id"])
-		assert.Equal(t, "etl/backup", claims["dag"])
+		assert.Equal(t, "dag:etl/backup", claims["dag"])
 	}
 }
 
