@@ -872,8 +872,9 @@ The answer is 200, also for a trade that fails:
 | `notes` | What a person needs to read the result, each a sentence or more |
 
 - The notes say that the provider may not have the key yet and to try again
-  later, when it refuses the token and the key that signs is less than an hour
-  old. No other failure gets this note.
+  later, when AWS or Azure, which read the keys at the issuer, refuses the token
+  and the key that signs is less than an hour old. No other failure gets this
+  note.
 - They also say that a Vault token could not be revoked. The test still passes.
 - `dagu identity test` prints the claims and the principal, or the error and the
   trust. It fails when the trade fails, and the error names the

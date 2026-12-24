@@ -1,9 +1,9 @@
 # VAULT_ADDR must already name the Vault of the role. The CLI sends your token
 # there, so set it only to a Vault that you know.
 #
-# The role trusts one sub of one Dagu server. A new role gets no policy but
-# the default one. Add token_policies separately. A role that exists keeps its
-# policies and the subs that it trusts already.
+# This setup makes the role trust one sub of one Dagu server. A new role gets
+# no policy but the default one. Add token_policies separately. A role that
+# exists keeps its policies and the subs that it trusts already.
 #
 # The auth mount serves this server alone. This document holds the keys that
 # the server publishes now. After a key rotation, run a new one.

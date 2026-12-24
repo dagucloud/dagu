@@ -17,6 +17,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/exchange"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
 	"github.com/dagucloud/dagu/v2/internal/connection/vaultauth"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
@@ -103,7 +104,7 @@ func (p Prober) Test(ctx context.Context, req Request) (*Result, error) {
 
 	if err := p.trade(ctx, token, result); err != nil {
 		result.Failure = err.Error()
-		if errors.Is(err, exchange.ErrRefused) || errors.Is(err, vaultauth.ErrRefused) {
+		if errors.Is(err, exchange.ErrRefused) && !setup.HoldsKeys(token.Target.Provider) {
 			result.Notes = append(result.Notes, p.newKeyNotes(ctx)...)
 		}
 	}
@@ -160,8 +161,9 @@ func tradeVault(ctx context.Context, target *ir.VaultIdentity, token string, res
 	return nil
 }
 
-// newKeyNotes says, while the key that signs is new, that a provider that
-// refused its token may not have it yet. It returns none for an older key.
+// newKeyNotes says, while the key that signs is new, that a provider that reads
+// the keys at the issuer, and refused the token, may not have it yet. It returns
+// none for an older key.
 func (p Prober) newKeyNotes(ctx context.Context) []string {
 	keys, err := p.Keys.Keys(ctx)
 	if err != nil {

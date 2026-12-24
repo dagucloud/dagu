@@ -1,6 +1,6 @@
-# The role trusts one sub of one Dagu server. A new role gets no permission.
-# Attach its policies separately. A role that exists keeps its permissions and
-# the subs that it trusts already.
+# This setup makes the role trust one sub of one Dagu server. A new role gets
+# no permission. Attach its policies separately. A role that exists keeps its
+# permissions and the subs that it trusts already.
 #
 # AWS fetches the keys from the issuer, which must answer on the internet.
 #

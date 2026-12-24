@@ -52,7 +52,7 @@ secrets:
 	refused := s.identity("test", "daily")
 	refused.ExpectNonZeroExitCode()
 	refused.ExpectStderrContains("dagu identity setup daily")
-	expectStdout(t, refused, "sub claim does not match bound subject", "A new key can take up to an hour to be accepted")
+	expectStdout(t, refused, "sub claim does not match bound subject", subject)
 	tokens, requests := v.received()
 	expectNoSecret(t, refused, tokens)
 	assert.Equal(t, []string{"/v1/auth/jwt/login"}, requests)
@@ -103,12 +103,17 @@ func TestSetupNames(t *testing.T) {
 	partner.ExpectExitCode(0)
 	assert.True(t, strings.HasSuffix(subjectIn(t, partner.Stdout()), ":namespace:default"), partner.Stdout())
 
+	// The commands follow the CLI context.
+	elsewhere := []string{"DAGU_HOME=" + t.TempDir(), switchOn}
+	s.runner.RunWithEnv(elsewhere, "context", "add", "plant", "--server="+s.api, "--api-key=dagu_unused").ExpectExitCode(0)
+	s.runner.RunWithEnv(elsewhere, "identity", "test", "daily", "--identity=inventory", "--context=plant").ExpectExitCode(0)
+
 	for want, args := range map[string][]string{
-		"aws (" + role + "), inventory":                 {"daily"},
-		"names no identity":                             {"plain"},
-		"There is no DAG nightly":                       {"nightly"},
-		"dagu identity setup <dag> --identity inventor": {"--identity", "inventory"},
-		"'dagu identity setup daily.yaml'":              {"./dags/daily.yaml"},
+		"aws (" + role + "), inventory":                  {"daily"},
+		"names no identity":                              {"plain"},
+		"There is no DAG nightly":                        {"nightly"},
+		"dagu identity setup <dag> --identity inventory": {"--identity", "inventory"},
+		"'dagu identity setup daily.yaml'":               {"./dags/daily.yaml"},
 	} {
 		refused := s.identity(append([]string{"setup"}, args...)...)
 		refused.ExpectNonZeroExitCode()

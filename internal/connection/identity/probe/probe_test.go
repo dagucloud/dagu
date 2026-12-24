@@ -298,8 +298,8 @@ func TestTestRefused(t *testing.T) {
 	}
 }
 
-// Only a provider that refuses the token itself may lack its key. No other
-// failure gets the note of a new key.
+// Only a provider that reads the keys at the issuer, and refuses the token
+// itself, may lack its key. No other failure gets the note of a new key.
 func TestTestNewKeyNote(t *testing.T) {
 	t.Parallel()
 	reply := func(status int, body string) func(http.ResponseWriter) {
@@ -317,8 +317,6 @@ func TestTestNewKeyNote(t *testing.T) {
 	vault := ir.IdentityTarget{Provider: ir.IdentityProviderVault, Audience: "vault", Vault: &ir.VaultIdentity{Role: "etl"}}
 	unknownPartition := awsTarget()
 	unknownPartition.AWS = &ir.AWSIdentity{RoleARN: "arn:aws-iso:iam::111122223333:role/dagu-backup"}
-	missingCA := vault
-	missingCA.Vault = &ir.VaultIdentity{Role: "etl", CACert: "missing.pem"}
 
 	for name, tt := range map[string]struct {
 		target ir.IdentityTarget
@@ -326,17 +324,13 @@ func TestTestNewKeyNote(t *testing.T) {
 		noted  bool
 	}{
 		"AWSRefusal":       {awsTarget(), reply(http.StatusBadRequest, fmt.Sprintf(stsError, "InvalidIdentityToken")), true},
-		"GCPRefusal":       {gcp, reply(http.StatusBadRequest, `{"error":"invalid_grant","error_description":"no"}`), true},
+		"GCPRefusal":       {gcp, reply(http.StatusBadRequest, `{"error":"invalid_grant","error_description":"no"}`), false},
 		"AzureRefusal":     {azure, reply(http.StatusUnauthorized, `{"error":"invalid_client","error_description":"no"}`), true},
-		"VaultRefusal":     {vault, reply(http.StatusBadRequest, `{"errors":["error validating token"]}`), true},
 		"AWSUnavailable":   {awsTarget(), reply(http.StatusServiceUnavailable, fmt.Sprintf(stsError, "ServiceUnavailable")), false},
 		"AzureUnavailable": {azure, reply(http.StatusServiceUnavailable, `{"error":"temporarily_unavailable"}`), false},
-		"VaultSealed":      {vault, reply(http.StatusServiceUnavailable, `{"errors":["Vault is sealed"]}`), false},
 		"NotGoogle":        {gcp, reply(http.StatusForbidden, "<html>blocked</html>"), false},
 		"NotVault":         {vault, reply(http.StatusForbidden, "<html>blocked</html>"), false},
-		"JSONNotOfVault":   {vault, reply(http.StatusForbidden, `{"message":"Forbidden"}`), false},
 		"UnknownPartition": {unknownPartition, nil, false},
-		"MissingCACert":    {missingCA, nil, false},
 		// Google accepted the token before it refused the service account.
 		"ServiceAccountRefused": {impersonating, nil, false},
 	} {

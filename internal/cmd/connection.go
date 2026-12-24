@@ -318,15 +318,15 @@ func (c *connectionCLI) explain(err error) error {
 	}
 	// 'dagu context add' asks for the API key, so it stays off the command
 	// line.
-	const addContext = "Add a context for it with 'dagu context add <name> --server <url>', which asks for its API key, and select it with --context"
+	const addContext = "Add a context for it with 'dagu context add <name> --server %s', which asks for its API key, and select it with --context"
 	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
-		return fmt.Errorf("%w\nThe certificate of the server at %s does not verify for that address. %s, with the URL of the host the certificate names", err, c.localServer, addContext)
+		return fmt.Errorf("%w\nThe certificate of the server at %s does not verify for that address. "+addContext+", with the URL of the host the certificate names", err, c.localServer, "<url>")
 	}
 	if opErr, ok := errors.AsType[*net.OpError](err); ok && opErr.Op == "dial" {
 		return fmt.Errorf("%w\nNo Dagu server answers at %s. Start it with 'dagu start-all' or 'dagu server', or select a remote context with --context", err, c.localServer)
 	}
 	if rerr, ok := errors.AsType[*remoteError](err); ok && rerr.StatusCode == http.StatusUnauthorized {
-		return fmt.Errorf("%w\nThe server at %s needs an API key. %s", err, c.localServer, addContext)
+		return fmt.Errorf("%w\nThe server needs an API key. "+addContext, err, c.localServer)
 	}
 	return err
 }
