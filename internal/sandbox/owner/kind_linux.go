@@ -55,15 +55,19 @@ func (*gvisorKind) build() (string, error) {
 }
 
 // start pins the programs at the first start, since an upgrade can replace
-// them while the owner runs: its sandboxes keep the programs of its
-// release, and a start that finds those of another fails.
+// them while the owner runs, and its sandboxes keep the programs of its
+// release. Each later start checks the pinned files again, which a write
+// in place, unlike an upgrade, changes. A start that finds programs of
+// another release fails.
 func (k *gvisorKind) start(ctx context.Context, cfg machineConfig) (machine, error) {
-	if !k.pinned {
-		if err := k.programs.Pin(); err != nil {
-			return nil, err
-		}
-		k.pinned = true
+	check := k.programs.Pin
+	if k.pinned {
+		check = k.programs.Verify
 	}
+	if err := check(); err != nil {
+		return nil, err
+	}
+	k.pinned = true
 	return gvisor.Start(ctx, gvisor.Config{
 		Programs: k.programs,
 		Dir:      cfg.Dir,

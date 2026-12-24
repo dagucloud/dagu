@@ -16,8 +16,9 @@ import (
 // Pin checks that each program is the one of this release, and keeps those
 // files at their paths for the life of this process: a later upgrade that
 // replaces the files in the folder changes neither what this process runs
-// at those paths nor what runsc runs. It mounts over the folder, so the
-// process needs a mount namespace of its own, as an owner has.
+// at those paths nor what runsc runs. A write into a file in place changes
+// the pinned file too, which Verify then finds. It mounts over the folder,
+// so the process needs a mount namespace of its own, as an owner has.
 func (p Programs) Pin() error {
 	programs, err := p.open()
 	if err != nil {
