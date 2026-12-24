@@ -127,6 +127,10 @@ type Context struct {
 	// RunWorkDir is the work directory of the run (DAG_RUN_WORK_DIR). Unlike
 	// the variable, a step cannot change it.
 	RunWorkDir string
+	// RunArtifactDir is the artifact directory of the run
+	// (DAG_RUN_ARTIFACTS_DIR), if it has one. Unlike the variable, a step
+	// cannot change it.
+	RunArtifactDir string
 	// TargetNodes narrows the steps with nodes of the run and of its child
 	// runs to the nodes it names (RFC 013 §Narrowing a run).
 	TargetNodes []string
@@ -1062,6 +1066,7 @@ func NewContext(
 	options.BaseEnv = config.GetBaseEnv(ctx)
 	options.EnvScope = scope
 	options.RunWorkDir = options.workDir
+	options.RunArtifactDir = options.artifactDir
 
 	return context.WithValue(ctx, dagCtxKey{}, options.Context)
 }

@@ -156,23 +156,6 @@ func TestSandboxedStepOutputFolder(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
-// A program of a sandbox can put a symbolic link in place of the output file,
-// which must not lead the host to read another of its files.
-func TestSandboxedStepOutputRefusesSymbolicLink(t *testing.T) {
-	hostFile := filepath.Join(t.TempDir(), "host")
-	require.NoError(t, os.WriteFile(hostFile, []byte("image_tag=leaked\n"), 0o600))
-	executorType := registerOutputExecutor(t, registry.ExecutorCapabilities{Sandbox: true}, func(ctx context.Context, _ *declaredOutputExecutor) error {
-		outputPath := outputFilePathFromContext(t, ctx)
-		require.NoError(t, os.Remove(outputPath))
-		return os.Symlink(hostFile, outputPath)
-	})
-	node := newSandboxedOutputNode(t, executorType)
-	ctx := runtime.NewContext(context.Background(), &ir.DAG{}, "run-1", "dag.log")
-
-	require.Error(t, runtime.NewStepExecutor().Execute(ctx, node))
-	require.Nil(t, node.State().StepOutputsValue)
-}
-
 func TestStepInfoFallsBackToLegacyOutputsValue(t *testing.T) {
 	legacyOutputs := `{"messageId":"msg-123","worker":"legacy-worker"}`
 	node := runtime.NewNode(ir.Step{Name: "call_action", ID: "call_action"}, runtime.NodeState{

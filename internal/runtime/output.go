@@ -25,6 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
 
 type OutputCoordinator struct {
@@ -670,7 +671,7 @@ func (oc *OutputCoordinator) setupStdoutRedirect(ctx context.Context, data NodeD
 		return nil
 	}
 
-	file, err := oc.setupFile(ctx, data.Step.Name, data.Step.Stdout, data.Step.StdoutArtifact != "")
+	file, err := oc.setupFile(ctx, data.Step, data.Step.Stdout, data.Step.StdoutArtifact != "")
 	if err != nil {
 		return fmt.Errorf("failed to setup stdout file: %w", err)
 	}
@@ -689,7 +690,7 @@ func (oc *OutputCoordinator) setupStderrRedirect(ctx context.Context, data NodeD
 		return nil
 	}
 
-	file, err := oc.setupFile(ctx, data.Step.Name, data.Step.Stderr, data.Step.StderrArtifact != "")
+	file, err := oc.setupFile(ctx, data.Step, data.Step.Stderr, data.Step.StderrArtifact != "")
 	if err != nil {
 		return fmt.Errorf("failed to setup stderr file: %w", err)
 	}
@@ -855,7 +856,7 @@ func (oc *OutputCoordinator) setupLocalWriters(_ context.Context, data NodeData)
 	return nil
 }
 
-func (oc *OutputCoordinator) setupFile(ctx context.Context, stepName, filePath string, artifact bool) (*os.File, error) {
+func (oc *OutputCoordinator) setupFile(ctx context.Context, step ir.Step, filePath string, artifact bool) (*os.File, error) {
 	absFilePath := filePath
 	if !filepath.IsAbs(absFilePath) {
 		dir := GetEnv(ctx).WorkingDir
@@ -863,32 +864,48 @@ func (oc *OutputCoordinator) setupFile(ctx context.Context, stepName, filePath s
 		absFilePath = filepath.Clean(absFilePath)
 	}
 	if rCtx, ok := LookupDAGContext(ctx); ok && !artifact {
-		moved, err := moveRedirect(rCtx.RedirectRoot, stepName, absFilePath)
+		moved, err := moveRedirect(rCtx.RedirectRoot, step.Name, absFilePath)
 		if err != nil {
 			return nil, err
 		}
 		absFilePath = moved
 	}
 
-	open := fileutil.OpenOrCreateFile
-	if artifact {
-		// Keep existing content until an attempt starts, and avoid append mode:
-		// Windows does not allow truncating an append-mode file.
-		open = fileutil.OpenOrCreateFileForRandomWrite
-	}
-	file, err := open(absFilePath)
+	file, err := openRedirect(absFilePath, artifact, step.Sandboxed())
 	// Artifact parents are created and validated when the path is resolved.
 	if !artifact && errors.Is(err, os.ErrNotExist) {
-		if err := createRedirectParent(filePath, absFilePath); err != nil {
+		if err := createRedirectParent(filePath, absFilePath, step.Sandboxed()); err != nil {
 			return nil, err
 		}
-		file, err = open(absFilePath)
+		file, err = openRedirect(absFilePath, artifact, step.Sandboxed())
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to open file %q: %w", absFilePath, err)
 	}
 
 	return file, nil
+}
+
+// redirectFileMode is the mode of a redirect file that a step creates, as
+// fileutil gives it.
+const redirectFileMode = 0o600
+
+// openRedirect opens the file at path for a redirect. A program of a
+// sandbox can put a symbolic link in a shared folder, so the path of a
+// sandboxed step cannot pass through one (Spec 117, "Files").
+func openRedirect(path string, artifact, sandboxed bool) (*os.File, error) {
+	switch {
+	case sandboxed && artifact:
+		return sandbox.OpenFile(path, os.O_CREATE|os.O_WRONLY, redirectFileMode)
+	case sandboxed:
+		return sandbox.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|fileutil.SyncWritesFlag(), redirectFileMode)
+	case artifact:
+		// Keep existing content until an attempt starts, and avoid append mode:
+		// Windows does not allow truncating an append-mode file.
+		return fileutil.OpenOrCreateFileForRandomWrite(path)
+	default:
+		return fileutil.OpenOrCreateFile(path)
+	}
 }
 
 // moveRedirect returns where the redirect of the named step to path, an
@@ -921,7 +938,7 @@ func moveRedirect(root runctx.RedirectRoot, stepName, path string) (string, erro
 // createRedirectParent creates the missing parent directories of a plain
 // redirect path. A path that is unlikely to name a deliberate location fails
 // instead, so that a mistake cannot become a stray directory and a passing step.
-func createRedirectParent(raw, absPath string) error {
+func createRedirectParent(raw, absPath string, sandboxed bool) error {
 	normalized := strings.ReplaceAll(raw, `\`, "/")
 	segments := strings.Split(normalized, "/")
 	last := segments[len(segments)-1]
@@ -941,7 +958,11 @@ func createRedirectParent(raw, absPath string) error {
 		return fmt.Errorf("cannot create parent directories for %q: %s", raw, reason)
 	}
 
-	if err := fileutil.MkdirAll(filepath.Dir(absPath), 0o750); err != nil {
+	mkdirAll := fileutil.MkdirAll
+	if sandboxed {
+		mkdirAll = sandbox.MkdirAll
+	}
+	if err := mkdirAll(filepath.Dir(absPath), 0o750); err != nil {
 		return fmt.Errorf("failed to create parent directories for %q: %w", absPath, err)
 	}
 	return nil

@@ -210,6 +210,29 @@ func TestSandboxRunForms(t *testing.T) {
 	require.Contains(t, steps["bash"].Error, `"bash" is not in the PATH`)
 }
 
+// A step cannot use a symbolic link that a sandboxed step made in the shared
+// working directory to reach a file of the host. The step whose stdin file or
+// stdout file is such a link fails, and the host's file stays as it was.
+func TestSandboxPlantedLinks(t *testing.T) {
+	t.Parallel()
+
+	h := newSandboxHost(t)
+	hostFile := filepath.Join(t.TempDir(), "host-file")
+	require.NoError(t, os.WriteFile(hostFile, []byte("host\n"), 0o600))
+
+	steps := h.run(t, 1, "run_links.yaml", "HOST_FILE="+hostFile)
+
+	require.Equal(t, "succeeded", steps["plant"].Status, steps["plant"].Error)
+	for _, name := range []string{"stdin", "redirect"} {
+		require.Equal(t, "failed", steps[name].Status, name)
+		require.Contains(t, steps[name].Error, "is a symbolic link", name)
+	}
+	require.NotContains(t, steps["stdin"].Stdout, "host")
+	data, err := os.ReadFile(hostFile) //nolint:gosec // a file of the test
+	require.NoError(t, err)
+	require.Equal(t, "host\n", string(data))
+}
+
 // hostAddress returns an IPv4 address of this host that is not a loopback
 // one.
 func hostAddress(t *testing.T) string {

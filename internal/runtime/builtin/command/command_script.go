@@ -12,6 +12,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
 
 // setupScript creates a temporary executable script file containing the provided script.
@@ -43,10 +44,12 @@ func (cfg *commandConfig) setupScript() (string, error) {
 	return file, nil
 }
 
-// removeScript removes the script file that setupScript wrote.
+// removeScript removes the script file that setupScript wrote. The folder
+// of a sandboxed step was shared, so a program of the sandbox may have put
+// symbolic links in it.
 func (cfg *commandConfig) removeScript(file string) error {
 	if cfg.Sandboxed {
-		return fileutil.RemoveAll(filepath.Dir(file))
+		return sandbox.RemoveAll(filepath.Dir(file))
 	}
 	return fileutil.Remove(file)
 }

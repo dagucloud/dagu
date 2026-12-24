@@ -12,10 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"maps"
 	"net"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -24,7 +22,6 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
@@ -282,20 +279,24 @@ func commandEnv(imageEnv []string, stepEnv map[string]string) []string {
 
 // sharesOf returns the paths of the host that every command of the step sees
 // (Spec 117, "Files"): its working directory, the folders of the run's
-// artifacts and work, the folder of its output file, and the folder of the
-// files of its identities.
+// artifacts and work, the folder of its output file, and the folders of the
+// files of its identities. Each comes from Dagu, and none from a variable,
+// which a step can set.
 func sharesOf(env runtime.Env) []string {
 	shares := []string{env.WorkingDir}
-	for _, name := range []string{runenv.EnvKeyDAGRunArtifactsDir, runenv.EnvKeyDAGRunWorkDir} {
-		if dir, ok := env.Scope.Get(name); ok && dir != "" {
+	for _, dir := range []string{env.RunArtifactDir, env.RunWorkDir} {
+		if dir != "" {
 			shares = append(shares, dir)
 		}
 	}
-	if file, ok := env.Scope.Get(runenv.EnvKeyDAGUOutputFile); ok && file != "" {
-		shares = append(shares, filepath.Dir(file))
+	if env.OutputFile != "" {
+		shares = append(shares, filepath.Dir(env.OutputFile))
 	}
-	if env.Identity != nil && env.Identity.Dir != nil {
-		shares = append(shares, env.Identity.Dir.Path())
+	if id := env.Identity; id != nil && id.AttemptDir != "" {
+		shares = append(shares, id.AttemptDir)
+		if id.ConfigDir != "" {
+			shares = append(shares, id.Dir.ConfigPath())
+		}
 	}
 	slices.Sort(shares)
 	return slices.Compact(shares)
@@ -303,28 +304,11 @@ func sharesOf(env runtime.Env) []string {
 
 // makeExcluded makes each excluded folder of dir that does not exist, and
 // fails at one that is a file or a symbolic link (Spec 117, "Excluded
-// Folders").
+// Folders"). No path through a symbolic link is followed.
 func makeExcluded(dir string, exclude []string) error {
-	if len(exclude) == 0 {
-		return nil
-	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = root.Close() }()
 	for _, entry := range exclude {
-		info, err := root.Lstat(entry)
-		switch {
-		case err == nil && info.IsDir():
-		case err == nil:
-			return fmt.Errorf("the excluded path %s is a file or a symbolic link", filepath.Join(dir, entry))
-		case errors.Is(err, fs.ErrNotExist):
-			if err := root.MkdirAll(entry, excludedDirMode); err != nil {
-				return fmt.Errorf("make the excluded folder %s: %w", filepath.Join(dir, entry), err)
-			}
-		default:
-			return fmt.Errorf("the excluded path %s: %w", filepath.Join(dir, entry), err)
+		if err := sandbox.MkdirAll(filepath.Join(dir, entry), excludedDirMode); err != nil {
+			return fmt.Errorf("make the excluded folder %s: %w", entry, err)
 		}
 	}
 	return nil
