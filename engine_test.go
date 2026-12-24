@@ -146,9 +146,10 @@ func (c *dispatchedCoordinator) Dispatch(_ context.Context, req *coordinatorv1.D
 	return nil, status.Error(codes.FailedPrecondition, "the dispatch arrived")
 }
 
-// newDispatchingEngine returns an engine with home as its home directory that
-// dispatches its runs to the returned coordinator.
-func newDispatchingEngine(t *testing.T, home string, opts ...grpc.ServerOption) (*dagu.Engine, *dispatchedCoordinator) {
+// newDispatchingEngine returns an engine with home as its home directory and
+// selector as its worker selector that dispatches its runs to the returned
+// coordinator.
+func newDispatchingEngine(t *testing.T, home string, selector map[string]string, opts ...grpc.ServerOption) (*dagu.Engine, *dispatchedCoordinator) {
 	t.Helper()
 
 	service := &dispatchedCoordinator{}
@@ -164,8 +165,9 @@ func newDispatchingEngine(t *testing.T, home string, opts ...grpc.ServerOption) 
 		HomeDir:     home,
 		DefaultMode: dagu.ExecutionModeDistributed,
 		Distributed: &dagu.DistributedOptions{
-			Coordinators: []string{listener.Addr().String()},
-			TLS:          dagu.TLSOptions{Insecure: true},
+			Coordinators:   []string{listener.Addr().String()},
+			TLS:            dagu.TLSOptions{Insecure: true},
+			WorkerSelector: selector,
 		},
 	})
 	require.NoError(t, err, "New()")
@@ -196,7 +198,7 @@ steps:
 	file := filepath.Join(home, "embedded-params.yaml")
 	require.NoError(t, os.WriteFile(file, definition, 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(home, "base.yaml"), []byte("params:\n  - REGION: eu\n"), 0o600))
-	engine, received := newDispatchingEngine(t, home)
+	engine, received := newDispatchingEngine(t, home, nil)
 
 	for name, tc := range map[string]struct {
 		opts       []dagu.RunOption
@@ -250,6 +252,49 @@ steps:
 	}
 }
 
+// A distributed run goes to the workers that its own option names, else to those
+// of the engine's option, else to those of the DAG.
+func TestEngineDistributedWorkerSelector(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), engineTestTimeout(20*time.Second))
+	defer cancel()
+
+	const unrestricted = `
+steps:
+  - run: echo
+`
+	const restricted = `
+params:
+  - POOL: cpu
+worker_selector:
+  pool: ${params.POOL}
+` + unrestricted
+	engineSelector := map[string]string{"pool": "engine"}
+	runSelector := dagu.WithWorkerSelector(map[string]string{"pool": "run"})
+
+	for name, tc := range map[string]struct {
+		definition string
+		engine     map[string]string
+		opts       []dagu.RunOption
+		want       map[string]string
+	}{
+		"None":                 {definition: unrestricted},
+		"DAG":                  {definition: restricted, want: map[string]string{"pool": "cpu"}},
+		"DAGWithParams":        {definition: restricted, opts: []dagu.RunOption{dagu.WithParams(map[string]string{"POOL": "gpu"})}, want: map[string]string{"pool": "gpu"}},
+		"EngineOverDAG":        {definition: restricted, engine: engineSelector, want: engineSelector},
+		"RunOverDAG":           {definition: restricted, opts: []dagu.RunOption{runSelector}, want: map[string]string{"pool": "run"}},
+		"RunOverEngine":        {definition: restricted, engine: engineSelector, opts: []dagu.RunOption{runSelector}, want: map[string]string{"pool": "run"}},
+		"EmptyReplacesNothing": {definition: restricted, engine: map[string]string{}, opts: []dagu.RunOption{dagu.WithWorkerSelector(map[string]string{})}, want: map[string]string{"pool": "cpu"}},
+		"EngineWithoutDAG":     {definition: unrestricted, engine: engineSelector, want: engineSelector},
+	} {
+		t.Run(name, func(t *testing.T) {
+			engine, received := newDispatchingEngine(t, t.TempDir(), tc.engine)
+			_, err := engine.RunYAML(ctx, []byte("name: embedded-selector\n"+tc.definition), tc.opts...)
+			require.ErrorContains(t, err, "the dispatch arrived")
+			require.Equal(t, tc.want, received.task.WorkerSelector)
+		})
+	}
+}
+
 // An embedded engine with peer.token reaches a coordinator that requires it.
 func TestEngineDistributedPeerToken(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), engineTestTimeout(20*time.Second))
@@ -258,7 +303,7 @@ func TestEngineDistributedPeerToken(t *testing.T) {
 	const token = "configured"
 	homeDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(homeDir, "config.yaml"), []byte("peer:\n  token: "+token+"\n"), 0o600))
-	engine, _ := newDispatchingEngine(t, homeDir,
+	engine, _ := newDispatchingEngine(t, homeDir, nil,
 		grpc.ChainUnaryInterceptor(coordinator.NewPeerTokenAuth(token, true, true).UnaryInterceptor()))
 
 	_, err := engine.RunYAML(ctx, []byte(`

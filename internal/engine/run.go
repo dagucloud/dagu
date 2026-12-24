@@ -541,11 +541,12 @@ func (e *Engine) runDistributed(ctx context.Context, dag *ir.DAG, runID string, 
 	if dag.Type == ir.TypeBuild {
 		return nil, dispatch.ErrBuildRequiresLocal
 	}
-	dist := e.distributed
-	if len(opts.WorkerSelector) > 0 {
-		dist.WorkerSelector = cloneStringMap(opts.WorkerSelector)
+	// The load put the selector of the run's options, when it has one, in the DAG.
+	selector := dag.WorkerSelector
+	if len(opts.WorkerSelector) == 0 && len(e.distributed.WorkerSelector) > 0 {
+		selector = e.distributed.WorkerSelector
 	}
-	client, err := e.coordinatorClient(dist)
+	client, err := e.coordinatorClient(e.distributed)
 	if err != nil {
 		return nil, err
 	}
@@ -556,9 +557,7 @@ func (e *Engine) runDistributed(ctx context.Context, dag *ir.DAG, runID string, 
 		// The worker loads the definition again, so the task carries the params
 		// that the run was given.
 		runtimeexec.WithTaskParams(spec.StartParams(dag)),
-	}
-	if len(dist.WorkerSelector) > 0 {
-		taskOpts = append(taskOpts, runtimeexec.WithWorkerSelector(dist.WorkerSelector))
+		runtimeexec.WithWorkerSelector(selector),
 	}
 	if len(dag.Labels) > 0 {
 		taskOpts = append(taskOpts, runtimeexec.WithLabels(strings.Join(dag.Labels.Strings(), ",")))
