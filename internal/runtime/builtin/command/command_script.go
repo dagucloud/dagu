@@ -4,10 +4,8 @@
 package command
 
 import (
-	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -152,19 +150,6 @@ func preprocessScript(script, ext string) string {
 	default:
 		return script
 	}
-}
-
-// createDirectCommand returns an *exec.Cmd that invokes cmd with the provided args.
-// If scriptFile is non-empty it is appended to the argument list. The returned command
-// is bound to ctx.
-func createDirectCommand(ctx context.Context, cmd string, args []string, scriptFile string) *exec.Cmd {
-	clonedArgs := cloneArgs(args)
-	if scriptFile != "" {
-		clonedArgs = append(clonedArgs, scriptFile)
-	}
-	command := exec.CommandContext(ctx, cmdutil.ResolveExecutable(cmd), clonedArgs...) // nolint: gosec
-	cmdutil.SetupCommand(command)
-	return command
 }
 
 // validateCommandStep checks that a Step has a valid command configuration.

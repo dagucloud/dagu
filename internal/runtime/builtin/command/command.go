@@ -250,11 +250,27 @@ type commandConfig struct {
 }
 
 func (cfg *commandConfig) newCmd(ctx context.Context, scriptFile string) (*exec.Cmd, error) {
+	args, err := cfg.commandLine(ctx, scriptFile)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(cfg.Ctx, args[0], args[1:]...) // nolint: gosec
+	cmd.Env = append(cmd.Env, runtime.AllEnvs(ctx)...)
+	cmd.Dir = cfg.Dir
+	cmd.Stdin = cfg.Stdin
+	cmd.Stdout = cfg.Stdout
+	cmd.Stderr = cfg.Stderr
+	cmdutil.SetupCommand(cmd)
+
+	return cmd, nil
+}
+
+// commandLine returns the program and the arguments of the command.
+func (cfg *commandConfig) commandLine(ctx context.Context, scriptFile string) ([]string, error) {
 	if scriptFile == "" && cfg.ShellCommandArgs != "" && strings.ContainsAny(cfg.ShellCommandArgs, "\r\n") {
 		return nil, fmt.Errorf("resolved command text contains a line break")
 	}
 
-	var cmd *exec.Cmd
 	switch {
 	case cfg.Command != "" && scriptFile != "":
 		cmdBuilder := &shellCommandBuilder{
@@ -267,11 +283,7 @@ func (cfg *commandConfig) newCmd(ctx context.Context, scriptFile string) (*exec.
 			Script:             scriptFile,
 			UserSpecifiedShell: cfg.UserSpecifiedShell,
 		}
-		c, err := cmdBuilder.Build(ctx)
-		if err != nil {
-			return nil, err
-		}
-		cmd = c
+		return cmdBuilder.Build()
 
 	case len(cfg.Shell) > 0 && scriptFile != "":
 		// Check if the resolved script has a shebang and the step did not force a shell.
@@ -284,9 +296,7 @@ func (cfg *commandConfig) newCmd(ctx context.Context, scriptFile string) (*exec.
 			if err != nil {
 				return nil, err
 			}
-			cmd = exec.CommandContext(cfg.Ctx, shebangPath, append(shebangArgs, scriptFile)...) // nolint: gosec
-			cmdutil.SetupCommand(cmd)
-			break
+			return argv(shebangPath, append(shebangArgs, scriptFile)...), nil
 		}
 		// Use shell command builder to properly execute the script file
 		// This ensures each shell type uses the correct flags (e.g., cmd.exe /c, powershell -File)
@@ -297,11 +307,7 @@ func (cfg *commandConfig) newCmd(ctx context.Context, scriptFile string) (*exec.
 			Script:             scriptFile,
 			UserSpecifiedShell: cfg.UserSpecifiedShell,
 		}
-		c, err := cmdBuilder.Build(ctx)
-		if err != nil {
-			return nil, err
-		}
-		cmd = c
+		return cmdBuilder.Build()
 
 	case len(cfg.Shell) > 0 && cfg.ShellCommandArgs != "":
 		cmdBuilder := &shellCommandBuilder{
@@ -313,39 +319,21 @@ func (cfg *commandConfig) newCmd(ctx context.Context, scriptFile string) (*exec.
 			ShellPackages:      cfg.ShellPackages,
 			UserSpecifiedShell: cfg.UserSpecifiedShell,
 		}
-		c, err := cmdBuilder.Build(ctx)
-		if err != nil {
-			return nil, err
-		}
-		cmd = c
+		return cmdBuilder.Build()
 
 	default:
 		command := cfg.Command
-		args := cfg.Args
+		args := cloneArgs(cfg.Args)
 		if command == "" {
 			// No command specified, fallback to shell
-			env := runtime.GetEnv(ctx)
-			shell := env.Shell(ctx)
-			if len(shell) == 0 {
+			if len(cfg.Shell) == 0 {
 				return nil, errNoCommandSpecified
 			}
-			command = shell[0]
-			tmp := make([]string, len(shell)-1)
-			copy(tmp, shell[1:])
-			args = append(tmp, args...)
+			command = cfg.Shell[0]
+			args = append(cloneArgs(cfg.Shell[1:]), args...)
 		}
-		command = resolveRuntimeToolCommand(ctx, command)
-		cmd = createDirectCommand(cfg.Ctx, command, args, scriptFile)
+		return argv(cmdutil.ResolveExecutable(resolveRuntimeToolCommand(ctx, command)), args...), nil
 	}
-
-	cmd.Env = append(cmd.Env, runtime.AllEnvs(ctx)...)
-	cmd.Dir = cfg.Dir
-	cmd.Stdin = cfg.Stdin
-	cmd.Stdout = cfg.Stdout
-	cmd.Stderr = cfg.Stderr
-	cmdutil.SetupCommand(cmd)
-
-	return cmd, nil
 }
 
 func (cfg *commandConfig) detectShebang() (string, []string, error) {

@@ -68,8 +68,6 @@ func TestPowerShellPreambleImportsCoreModulesFirst(t *testing.T) {
 }
 
 func TestDirectShell(t *testing.T) {
-	ctx := context.Background()
-
 	t.Run("DirectWithCommandAndScript", func(t *testing.T) {
 		builder := shellCommandBuilder{
 			Shell:   []string{"direct"},
@@ -77,10 +75,10 @@ func TestDirectShell(t *testing.T) {
 			Script:  "script.py",
 			Args:    []string{"-u"},
 		}
-		cmd, err := builder.Build(ctx)
+		args, err := builder.Build()
 		require.NoError(t, err)
-		require.NotNil(t, cmd)
-		assert.Equal(t, []string{"/usr/bin/python", "-u", "script.py"}, cmd.Args)
+		require.NotEmpty(t, args)
+		assert.Equal(t, []string{"/usr/bin/python", "-u", "script.py"}, args)
 	})
 
 	t.Run("DirectWithCommandOnly", func(t *testing.T) {
@@ -89,10 +87,10 @@ func TestDirectShell(t *testing.T) {
 			Command: "/bin/echo",
 			Args:    []string{"hello", "world"},
 		}
-		cmd, err := builder.Build(ctx)
+		args, err := builder.Build()
 		require.NoError(t, err)
-		require.NotNil(t, cmd)
-		assert.Equal(t, []string{"/bin/echo", "hello", "world"}, cmd.Args)
+		require.NotEmpty(t, args)
+		assert.Equal(t, []string{"/bin/echo", "hello", "world"}, args)
 	})
 
 	t.Run("DirectWithCommandAndShellCmdArgs", func(t *testing.T) {
@@ -104,10 +102,10 @@ func TestDirectShell(t *testing.T) {
 			Args:             []string{"hello"},
 			ShellCommandArgs: "echo hello", // This gets set by runtime but should be ignored
 		}
-		cmd, err := builder.Build(ctx)
+		args, err := builder.Build()
 		require.NoError(t, err)
-		require.NotNil(t, cmd)
-		assert.Equal(t, []string{"/bin/echo", "hello"}, cmd.Args)
+		require.NotEmpty(t, args)
+		assert.Equal(t, []string{"/bin/echo", "hello"}, args)
 	})
 
 	t.Run("DirectRejectsStringCommandOnly", func(t *testing.T) {
@@ -117,7 +115,7 @@ func TestDirectShell(t *testing.T) {
 			Shell:            []string{"direct"},
 			ShellCommandArgs: "echo hello",
 		}
-		_, err := builder.Build(ctx)
+		_, err := builder.Build()
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "requires command array syntax")
 	})
@@ -126,15 +124,13 @@ func TestDirectShell(t *testing.T) {
 		builder := shellCommandBuilder{
 			Shell: []string{"direct"},
 		}
-		_, err := builder.Build(ctx)
+		_, err := builder.Build()
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "requires 'command' field")
 	})
 }
 
 func TestShellCommandBuilder_Build(t *testing.T) {
-	ctx := context.Background()
-
 	tests := []struct {
 		name            string
 		builder         shellCommandBuilder
@@ -193,21 +189,19 @@ func TestShellCommandBuilder_Build(t *testing.T) {
 				t.Skip("Skipping Windows-specific test on macOS")
 			}
 
-			cmd, err := tt.builder.Build(ctx)
+			args, err := tt.builder.Build()
 			require.NoError(t, err)
-			require.NotNil(t, cmd)
+			require.NotEmpty(t, args)
 
 			// Check that expected arguments are in the command
 			for _, expectedArg := range tt.expectedInArgs {
-				assert.Contains(t, cmd.Args, expectedArg)
+				assert.Contains(t, args, expectedArg)
 			}
 		})
 	}
 }
 
 func TestBuildPowerShellCommand(t *testing.T) {
-	ctx := context.Background()
-
 	tests := []struct {
 		name     string
 		builder  shellCommandBuilder
@@ -259,18 +253,16 @@ func TestBuildPowerShellCommand(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cmd, err := tt.builder.Build(ctx)
+			args, err := tt.builder.Build()
 			require.NoError(t, err)
-			require.NotNil(t, cmd)
+			require.NotEmpty(t, args)
 
-			assertCommandArgs(t, cmd.Args, tt.expected)
+			assertCommandArgs(t, args, tt.expected)
 		})
 	}
 }
 
 func TestBuildCmdCommand(t *testing.T) {
-	ctx := context.Background()
-
 	tests := []struct {
 		name           string
 		builder        shellCommandBuilder
@@ -314,12 +306,12 @@ func TestBuildCmdCommand(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cmd, err := tt.builder.Build(ctx)
+			args, err := tt.builder.Build()
 			require.NoError(t, err)
-			require.NotNil(t, cmd)
+			require.NotEmpty(t, args)
 
 			for _, expectedArg := range tt.expectedInArgs {
-				assert.Contains(t, cmd.Args, expectedArg)
+				assert.Contains(t, args, expectedArg)
 			}
 		})
 	}
@@ -327,8 +319,6 @@ func TestBuildCmdCommand(t *testing.T) {
 
 // TestBuildShellWithScriptOnly tests that each shell properly handles Script without Command
 func TestBuildShellWithScriptOnly(t *testing.T) {
-	ctx := context.Background()
-
 	tests := []struct {
 		name           string
 		builder        shellCommandBuilder
@@ -386,13 +376,13 @@ func TestBuildShellWithScriptOnly(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cmd, err := tt.builder.Build(ctx)
+			args, err := tt.builder.Build()
 			require.NoError(t, err)
-			require.NotNil(t, cmd)
+			require.NotEmpty(t, args)
 
 			for _, expectedArg := range tt.expectedInArgs {
-				assert.Contains(t, cmd.Args, expectedArg,
-					"expected %q in args %v", expectedArg, cmd.Args)
+				assert.Contains(t, args, expectedArg,
+					"expected %q in args %v", expectedArg, args)
 			}
 		})
 	}
@@ -1673,8 +1663,6 @@ func TestNewCommandConfig(t *testing.T) {
 
 // TestShellCommandBuilder_NixShell tests nix-shell specific handling
 func TestShellCommandBuilder_NixShell(t *testing.T) {
-	ctx := context.Background()
-
 	tests := []struct {
 		name           string
 		builder        shellCommandBuilder
@@ -1704,12 +1692,12 @@ func TestShellCommandBuilder_NixShell(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cmd, err := tt.builder.Build(ctx)
+			args, err := tt.builder.Build()
 			require.NoError(t, err)
-			require.NotNil(t, cmd)
+			require.NotEmpty(t, args)
 
 			for _, expectedArg := range tt.expectedInArgs {
-				assert.Contains(t, cmd.Args, expectedArg)
+				assert.Contains(t, args, expectedArg)
 			}
 		})
 	}
@@ -2017,29 +2005,21 @@ func TestCommandExecutor_ScriptWithSpecialChars(t *testing.T) {
 	}
 }
 
-// TestCreateDirectCommand tests the createDirectCommand helper function
-func TestCreateDirectCommand(t *testing.T) {
-	ctx := context.Background()
+// A command without a shell runs its program with its arguments.
+func TestCommandLineDirect(t *testing.T) {
+	ctx := setupTestContext(t, nil, ir.Step{})
 
 	tests := []struct {
-		name       string
-		cmd        string
-		args       []string
-		scriptFile string
-		expected   []string
+		name     string
+		cmd      string
+		args     []string
+		expected []string
 	}{
 		{
 			name:     "simple command",
 			cmd:      "echo",
 			args:     []string{"hello"},
 			expected: []string{"echo", "hello"},
-		},
-		{
-			name:       "command with script",
-			cmd:        "/bin/sh",
-			args:       []string{"-x"},
-			scriptFile: "/tmp/script.sh",
-			expected:   []string{"/bin/sh", "-x", "/tmp/script.sh"},
 		},
 		{
 			name:     "command without args",
@@ -2051,8 +2031,10 @@ func TestCreateDirectCommand(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cmd := createDirectCommand(ctx, tt.cmd, tt.args, tt.scriptFile)
-			assertCommandArgs(t, cmd.Args, tt.expected)
+			cfg := commandConfig{Ctx: ctx, Command: tt.cmd, Args: tt.args}
+			args, err := cfg.commandLine(ctx, "")
+			require.NoError(t, err)
+			assertCommandArgs(t, args, tt.expected)
 		})
 	}
 }
@@ -2098,22 +2080,18 @@ func TestCreateScriptTempFallbackReportsSystemAndFallbackErrors(t *testing.T) {
 
 // TestShellCommandBuilder_Build_Errors tests error paths in Build
 func TestShellCommandBuilder_Build_Errors(t *testing.T) {
-	ctx := context.Background()
-
 	t.Run("empty shell command", func(t *testing.T) {
 		builder := shellCommandBuilder{
 			Shell:            []string{},
 			ShellCommandArgs: "echo hello",
 		}
-		_, err := builder.Build(ctx)
+		_, err := builder.Build()
 		assert.Error(t, err)
 	})
 }
 
 // TestShellCommandBuilder_PwshCore tests PowerShell Core (pwsh) path
 func TestShellCommandBuilder_PwshCore(t *testing.T) {
-	ctx := context.Background()
-
 	tests := []struct {
 		name           string
 		builder        shellCommandBuilder
@@ -2155,12 +2133,12 @@ func TestShellCommandBuilder_PwshCore(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cmd, err := tt.builder.Build(ctx)
+			args, err := tt.builder.Build()
 			require.NoError(t, err)
-			require.NotNil(t, cmd)
+			require.NotEmpty(t, args)
 
 			for _, expectedArg := range tt.expectedInArgs {
-				assert.Contains(t, cmd.Args, expectedArg)
+				assert.Contains(t, args, expectedArg)
 			}
 		})
 	}
@@ -2200,10 +2178,10 @@ func TestNewCommandConfig_NixShell(t *testing.T) {
 		ShellCommandArgs:   cfg.ShellCommandArgs,
 		UserSpecifiedShell: cfg.UserSpecifiedShell,
 	}
-	cmd, err := builder.Build(context.Background())
+	args, err := builder.Build()
 	require.NoError(t, err)
 	// The last arg should contain "set -e; echo hello"
-	assert.Contains(t, cmd.Args[len(cmd.Args)-1], "set -e; ")
+	assert.Contains(t, args[len(args)-1], "set -e; ")
 }
 
 // TestNewCommandConfig_NixShell_AlreadyHasSetE tests nix-shell when set -e already present
@@ -2399,26 +2377,22 @@ func TestExitCodeFromError_WithExitError(t *testing.T) {
 
 // TestShellCommandBuilder_PowerShellExe tests powershell.exe path specifically
 func TestShellCommandBuilder_PowerShellExe(t *testing.T) {
-	ctx := context.Background()
-
 	builder := shellCommandBuilder{
 		Shell:            []string{"powershell.exe"},
 		ShellCommandArgs: "Get-Date",
 	}
 
-	cmd, err := builder.Build(ctx)
+	args, err := builder.Build()
 	require.NoError(t, err)
-	require.NotNil(t, cmd)
-	assert.Contains(t, cmd.Args, "-Command")
-	assert.Contains(t, cmd.Args, powerShellInlineCommand("Get-Date"))
+	require.NotEmpty(t, args)
+	assert.Contains(t, args, "-Command")
+	assert.Contains(t, args, powerShellInlineCommand("Get-Date"))
 }
 
 // TestShellCommandArgs_DoesNotIncludeArgs verifies that when running a command
 // string via shell (ShellCommandArgs), the step-level Args are NOT appended
 // to the command. This was a bug fixed in commit e40711e.
 func TestShellCommandArgs_DoesNotIncludeArgs(t *testing.T) {
-	ctx := context.Background()
-
 	tests := []struct {
 		name             string
 		shell            []string
@@ -2478,19 +2452,19 @@ func TestShellCommandArgs_DoesNotIncludeArgs(t *testing.T) {
 				Args:             tt.unwantedArgs,
 			}
 
-			cmd, err := builder.Build(ctx)
+			args, err := builder.Build()
 			require.NoError(t, err)
-			require.NotNil(t, cmd)
+			require.NotEmpty(t, args)
 
 			// Args should NOT be in the command when using ShellCommandArgs
 			for _, arg := range tt.unwantedArgs {
-				assert.NotContains(t, cmd.Args, arg,
+				assert.NotContains(t, args, arg,
 					"Args should not be included when running command string via shell")
 			}
 
 			// Expected args MUST be present
 			for _, arg := range tt.expectedArgs {
-				assert.Contains(t, cmd.Args, arg)
+				assert.Contains(t, args, arg)
 			}
 		})
 	}
@@ -2499,22 +2473,20 @@ func TestShellCommandArgs_DoesNotIncludeArgs(t *testing.T) {
 // TestCmdShell_ScriptOnly_IncludesArgs verifies that when running a script file
 // via cmd.exe (Script without Command), the Args ARE correctly included.
 func TestCmdShell_ScriptOnly_IncludesArgs(t *testing.T) {
-	ctx := context.Background()
-
 	builder := shellCommandBuilder{
 		Shell:  []string{"cmd.exe"},
 		Script: "script.bat",
 		Args:   []string{"/V:ON"}, // cmd.exe flag that should be included
 	}
 
-	cmd, err := builder.Build(ctx)
+	args, err := builder.Build()
 	require.NoError(t, err)
-	require.NotNil(t, cmd)
+	require.NotEmpty(t, args)
 
 	// Args SHOULD be included when running a script file
-	assert.Contains(t, cmd.Args, "/V:ON")
-	assert.Contains(t, cmd.Args, "/c")
-	assert.Contains(t, cmd.Args, "script.bat")
+	assert.Contains(t, args, "/V:ON")
+	assert.Contains(t, args, "/c")
+	assert.Contains(t, args, "script.bat")
 }
 
 // TestCommandConfig_NewCmd_SplitCommandError tests error when SplitCommand fails in newCmd
