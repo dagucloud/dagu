@@ -313,7 +313,7 @@ var externalOperations = map[string][]externalCheck{
 	"DeleteConnection":                {{extauthz.ActionConnectionsWrite, scopeNamespace}},
 	"ImportConnection":                {{extauthz.ActionConnectionsWrite, scopeNamespace}},
 	"TestConnection":                  {{extauthz.ActionConnectionsWrite, scopeNamespace}},
-	"TestIdentity":                    {{extauthz.ActionConnectionsWrite, scopeNamespace}, {extauthz.ActionRunsStart, scopeIdentityWorkflow}},
+	"TestIdentity":                    {{extauthz.ActionConnectionsWrite, scopeNamespace}, {extauthz.ActionWorkflowsWrite, scopeIdentityWorkflow}, {extauthz.ActionRunsStart, scopeIdentityWorkflow}},
 	"ReloadConnectionModels":          {{extauthz.ActionConnectionsWrite, scopeNamespace}},
 	"FetchConnectionToken":            {{extauthz.ActionConnectionsWrite, scopeNamespace}},
 	"StartConnectionAuthorization":    {{extauthz.ActionConnectionsWrite, scopeNamespace}},

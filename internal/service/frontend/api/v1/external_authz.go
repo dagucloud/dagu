@@ -94,7 +94,8 @@ const (
 	// request reads, named by its dag query parameter.
 	scopeModelChoicesWorkflow
 	// scopeIdentityWorkflow is the workflow whose identity a setup or a test
-	// names by dag in its body. The check applies only when the body names one.
+	// names by dag in its body. For a body that names none, a setup is not
+	// checked, and a test is on the namespace, whose tokens it sends.
 	scopeIdentityWorkflow
 )
 
@@ -203,17 +204,17 @@ func (a *API) externalResource(ctx context.Context, r *http.Request, request any
 			return externalWorkflow(ctx, req.Params.Dag, ""), true
 		}
 	case scopeIdentityWorkflow:
-		var body *api.IdentityRequest
 		switch req := request.(type) {
 		case api.GetIdentitySetupRequestObject:
-			body = req.Body
+			if req.Body == nil || valueOf(req.Body.Dag) == "" {
+				return extauthz.Resource{}, false
+			}
+			return externalWorkflow(ctx, *req.Body.Dag, ""), true
 		case api.TestIdentityRequestObject:
-			body = req.Body
+			if req.Body != nil && valueOf(req.Body.Dag) != "" {
+				return externalWorkflow(ctx, *req.Body.Dag, ""), true
+			}
 		}
-		if body == nil || valueOf(body.Dag) == "" {
-			return extauthz.Resource{}, false
-		}
-		return externalWorkflow(ctx, *body.Dag, ""), true
 	}
 	// A body that names no workflow is asked on its namespace, which only a
 	// grant on every workflow of the namespace allows.

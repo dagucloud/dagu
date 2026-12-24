@@ -412,8 +412,10 @@ func TestExternalAuthzModelChoices(t *testing.T) {
 }
 
 // The setup of an identity asks for the right to read connections, one of which
-// the identity can be, and the DAG that the request names. A test asks for the
-// right to write connections and to run the DAG.
+// the identity can be, and the DAG that the request names. A test sends a token
+// of the DAG to the target of any connection, so it asks for the right to write
+// connections and the DAG, and to run it. Without a DAG, the token is that of
+// the namespace.
 func TestExternalAuthzIdentity(t *testing.T) {
 	t.Parallel()
 	body := func(dag string) *generatedapi.IdentityRequest {
@@ -434,11 +436,11 @@ func TestExternalAuthzIdentity(t *testing.T) {
 		},
 		"test": {
 			"TestIdentity", generatedapi.TestIdentityRequestObject{Body: body("")},
-			[]string{"alice connections.write namespace:default"},
+			[]string{"alice connections.write namespace:default", "alice workflows.write namespace:default", "alice runs.start namespace:default"},
 		},
 		"test of DAG": {
 			"TestIdentity", generatedapi.TestIdentityRequestObject{Body: body("forecast")},
-			[]string{"alice connections.write namespace:default", "alice runs.start workflow:default/forecast"},
+			[]string{"alice connections.write namespace:default", "alice workflows.write workflow:default/forecast", "alice runs.start workflow:default/forecast"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
