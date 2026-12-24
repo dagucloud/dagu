@@ -134,9 +134,10 @@ func newPaths(dir string) paths {
 }
 
 // Start starts a sandbox with the files of its last save, and returns once
-// init runs in it. A save that cannot be read is discarded, and the sandbox
-// starts with the files of its image; Discarded tells why. Start must run
-// in a process that OwnerAttr started.
+// init runs in it. A save that is not as it was saved is deleted, and the
+// sandbox starts with the files of its image; Discarded tells why. A save
+// that cannot be read or restored stays for a later start, and Start fails.
+// Start must run in a process that OwnerAttr started.
 func Start(ctx context.Context, cfg Config) (*Sandbox, error) {
 	p := newPaths(cfg.Dir)
 	for _, dir := range []string{p.dir, p.overlay, p.saves, p.run} {
@@ -144,19 +145,15 @@ func Start(ctx context.Context, cfg Config) (*Sandbox, error) {
 			return nil, err
 		}
 	}
-	save, discarded := lastSave(p)
-	s, err := start(ctx, cfg, p, save)
-	if err != nil && save != "" && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
-		// Runsc reads more of a save than its manifest covers. If runsc
-		// failed, and the image alone starts, the save is at fault. A slow
-		// restore is no such proof.
-		fresh, freshErr := start(ctx, cfg, p, "")
-		if freshErr != nil {
-			return nil, err
-		}
-		s, err, discarded = fresh, nil, fmt.Errorf("runsc could not restore it: %w", err)
-	}
+	save, discarded, err := lastSave(p)
 	if err != nil {
+		return nil, fmt.Errorf("read the kept files of the sandbox: %w", err)
+	}
+	s, err := start(ctx, cfg, p, save)
+	if err != nil {
+		if save != "" {
+			return nil, fmt.Errorf("restore the kept files of the sandbox, which stay for a later start: %w", err)
+		}
 		return nil, err
 	}
 	s.discarded = discarded

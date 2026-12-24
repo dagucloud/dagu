@@ -389,6 +389,27 @@ func TestDiskLimit(t *testing.T) {
 	assert.Contains(t, limits[0], "of its disk of 64MiB")
 }
 
+// TestSmallerDisk checks that a sandbox whose kept files do not fit a
+// smaller disk does not start, and that it keeps them for its disk before.
+func TestSmallerDisk(t *testing.T) {
+	requireHost(t)
+	req := named("smaller-disk")
+	sb := open(t, req)
+	mustSh(t, sb, "dd if=/dev/zero of=/root/big bs=1M count=100 2>/dev/null")
+	closeAndSave(t, sb, namedDir("smaller-disk"))
+
+	smaller := req
+	smaller.Sandbox.Disk = 64 << 20
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	_, err := owner.Open(ctx, host, smaller)
+	require.ErrorContains(t, err, "which stay for a later start")
+
+	sb = open(t, req)
+	defer func() { _ = sb.Close() }()
+	assert.Equal(t, "104857600", mustSh(t, sb, "stat -c %s /root/big"))
+}
+
 // TestDamagedSave checks that a sandbox whose kept files cannot be read
 // starts anew from its image, and that the log of the step says so.
 func TestDamagedSave(t *testing.T) {

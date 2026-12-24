@@ -438,13 +438,15 @@ These fail the step before its command runs. The error gives the reason:
 - a limit of [Configuration](#configuration) does not allow the sandbox
 - an excluded path is a file or a symbolic link
 - a shared path, such as the working directory, passes through a symbolic link
+- the kept files of the sandbox cannot be read or restored, as when they do not
+  fit a smaller `disk`. Dagu keeps them for a later start
 - the shell or the CLI is not in the sandbox
 
 If a sandbox ends while steps run in it, those steps fail, and their error says so.
 `retry_policy` applies. The next step that needs the sandbox starts it again.
 
-If the kept files of a sandbox cannot be read, Dagu makes the sandbox again from its
-image. The step's log says so.
+If the kept files of a sandbox are not as Dagu saved them, Dagu makes the sandbox
+again from its image. The step's log says so.
 
 A stop or a timeout of a step sends its signal to the processes of that step, and
 kills them after the grace period that applies on the host. The sandbox and its

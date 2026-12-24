@@ -140,51 +140,63 @@ func checksum(path string, sync bool) (savedFile, error) {
 	return savedFile{Size: n, CRC32C: h.Sum32()}, nil
 }
 
-// lastSave returns the folder of the last save, or "" when there is none
-// or it is damaged. A damaged save is reported as discarded.
-func lastSave(p paths) (dir string, discarded error) {
+// lastSave returns the folder of the last save, or "" when there is none.
+// A save that is not as it was saved is returned as discarded, and is no
+// longer of use. An error that stops the save from being read is err, and
+// the save may be intact.
+func lastSave(p paths) (dir string, discarded, err error) {
 	target, err := os.Readlink(p.saved)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
+		return "", nil, nil
 	}
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	dir = filepath.Join(p.dir, target)
-	if err := checkSave(dir); err != nil {
-		return "", fmt.Errorf("its files are not as they were saved: %w", err)
+	damage, err := checkSave(dir)
+	switch {
+	case err != nil:
+		return "", nil, err
+	case damage != nil:
+		return "", fmt.Errorf("its files are not as they were saved: %w", damage), nil
 	}
-	return dir, nil
+	return dir, nil, nil
 }
 
 // checkSave reads each file of the save in dir, and compares it with the
-// manifest.
-func checkSave(dir string) error {
+// manifest. It returns how the save differs from what was saved, or err
+// when it could not read the save. A save is complete before the link to
+// it is made, so a file that is missing is a damage.
+func checkSave(dir string) (damage, err error) {
 	data, err := os.ReadFile(filepath.Join(dir, manifestFile)) //nolint:gosec // in a save
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%s is missing", manifestFile), nil
+	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var m manifest
 	if err := json.Unmarshal(data, &m); err != nil {
-		return fmt.Errorf("read %s: %w", manifestFile, err)
+		return fmt.Errorf("read %s: %w", manifestFile, err), nil
 	}
 	if len(m.Files) == 0 {
-		return fmt.Errorf("%s lists no file", manifestFile)
+		return fmt.Errorf("%s lists no file", manifestFile), nil
 	}
 	for _, want := range m.Files {
-		path := filepath.Join(dir, filepath.FromSlash(want.Name))
 		if !filepath.IsLocal(want.Name) {
-			return fmt.Errorf("%s names %q", manifestFile, want.Name)
+			return fmt.Errorf("%s names %q", manifestFile, want.Name), nil
 		}
-		got, err := checksum(path, false)
-		if err != nil {
-			return err
-		}
-		if got.Size != want.Size || got.CRC32C != want.CRC32C {
-			return fmt.Errorf("%s changed", want.Name)
+		got, err := checksum(filepath.Join(dir, filepath.FromSlash(want.Name)), false)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return fmt.Errorf("%s is missing", want.Name), nil
+		case err != nil:
+			return nil, err
+		case got.Size != want.Size || got.CRC32C != want.CRC32C:
+			return fmt.Errorf("%s changed", want.Name), nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // removeSaves removes each save but the last one, and the last one too if
