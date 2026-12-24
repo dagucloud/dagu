@@ -8086,7 +8086,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/WebhookResponse"
         "204":
-          description: "Webhook filter did not match. No run was created."
+          description: "Webhook filter did not match. No run was created and no run ID lookup was performed."
         "422":
           description: "Webhook filter evaluation failed. No run was created."
           content:
@@ -8118,7 +8118,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "Conflict - DAG run with the specified dagRunId already exists"
+          description: "Run conflict after the filter matched or when filtering is disabled."
           content:
             application/json:
               schema:
@@ -8190,7 +8190,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/WebhookResponse"
         "204":
-          description: "Webhook filter did not match. No run was created."
+          description: "Webhook filter did not match. No run was created and no run ID lookup was performed."
         "422":
           description: "Webhook filter evaluation failed. No run was created."
           content:
@@ -8222,7 +8222,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "Conflict - DAG run with the specified dagRunId already exists"
+          description: "Run conflict after the filter matched or when filtering is disabled."
           content:
             application/json:
               schema:
@@ -20038,9 +20038,9 @@ components:
           allOf:
             - $ref: "#/components/schemas/DAGRunId"
             - description: |
-                Optional idempotency key scoped to the namespace and runtime DAG name.
-                An exact ID match in that scope returns 409 Conflict, even if the filter
-                has changed. If omitted, a new UUID is generated only for a matching delivery.
+                Optional run ID. A filter miss returns 204 before ID validation or lookup.
+                Otherwise, the normal duplicate check searches across DAGs in the
+                namespace and returns 409 on conflict. If omitted, a UUID is generated.
         payload:
           type: object
           additionalProperties: true

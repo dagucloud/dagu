@@ -890,6 +890,10 @@ backslashes again:
   `payload` must be an object and `dagRunId` a string. Public URLs do not
   require this envelope. With a filter enabled, public deliveries must contain
   one JSON value. Both paths evaluate the original JSON, not just `payload`.
+  A direct request that misses the filter returns 204 even if `dagRunId` was
+  already used. Matching and unfiltered requests follow normal run admission:
+  profile and parameter checks precede the run ID check, which can return 409
+  for a conflict with another DAG in the same namespace.
 - Filters are limited to 4 KiB of UTF-8. With a filter enabled, numbers longer
   than 512 bytes or evaluation errors reject the delivery without starting a run.
 - With MCP, use `dagu_read` with `target: "webhook_filter"` and `dagu_change`

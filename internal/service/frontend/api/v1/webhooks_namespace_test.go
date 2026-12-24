@@ -18,7 +18,6 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -230,6 +229,8 @@ func TestWebhookFilterDisabledProfile(t *testing.T) {
 	admin := getWebhookAdminToken(t, server.Server)
 	server.writeDAG(t, namespace.DefaultName, "hook")
 	token := server.createWebhook(t, namespace.DefaultName, "hook")
+	duplicate := api.WebhookRequest{DagRunId: new("existing")}
+	server.Client().Post("/api/v1/webhooks/hook", duplicate).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	server.Client().Post("/api/v1/profiles", api.CreateRuntimeProfileJSONRequestBody{Name: "prod"}).
 		WithBearerToken(admin).ExpectStatus(http.StatusCreated).Send(t)
 	server.Client().Put("/api/v1/dags/hook/settings", api.UpdateDAGSettingsJSONRequestBody{Profile: new(api.RuntimeProfileName("prod"))}).
@@ -244,61 +245,60 @@ func TestWebhookFilterDisabledProfile(t *testing.T) {
 		server.Client().Post(path, map[string]bool{"ok": false}).WithBearerToken(token).ExpectStatus(http.StatusNoContent).Send(t)
 		server.Client().Post(path, map[string]bool{"ok": true}).WithBearerToken(token).ExpectStatus(http.StatusBadRequest).Send(t)
 	}
+	server.Client().Put("/api/v1/dags/hook/webhook/filter", map[string]string{"jqFilter": ""}).
+		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	for _, path := range []string{"/api/v1/webhooks/hook", "/api/v1/webhooks/default/hook"} {
+		server.Client().Post(path, duplicate).WithBearerToken(token).ExpectStatus(http.StatusBadRequest).Send(t)
+		server.Client().Post(path, duplicate).WithBearerToken(token).
+			WithHeader("X-Dagu-Profile", "forbidden").ExpectStatus(http.StatusForbidden).Send(t)
+	}
 }
 
 func TestWebhookFilterRetry(t *testing.T) {
-	server := setupNamespaceWebhookServer(t, namespace.CreateInput{Name: "weather"})
+	server := setupNamespaceWebhookServer(t)
 	admin := getWebhookAdminToken(t, server.Server)
 	server.writeDAG(t, namespace.DefaultName, "hook")
 	token := server.createWebhook(t, namespace.DefaultName, "hook")
-	post := func(path, id string, status int) {
+	server.writeDAG(t, namespace.DefaultName, "other")
+	other := server.createWebhook(t, namespace.DefaultName, "other")
+	server.Client().Post("/api/v1/webhooks/other", api.WebhookRequest{DagRunId: new("shared")}).
+		WithBearerToken(other).ExpectStatus(http.StatusOK).Send(t)
+	save := func(filter string) {
 		t.Helper()
-		server.Client().Post("/api/v1/webhooks/"+path, api.WebhookRequest{DagRunId: &id}).
-			WithBearerToken(token).ExpectStatus(status).Send(t)
+		server.Client().Put("/api/v1/dags/hook/webhook/filter", map[string]string{"jqFilter": filter}).
+			WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
 	}
-	ctx := t.Context()
-	seed := func(ns, name, id string, at time.Time) {
-		t.Helper()
-		stores, err := persisfile.NewNamespaceStores(ctx, server.Config, server.stores,
-			namespace.Namespace{Name: ns}, persisfile.NamespaceStoreOptions{})
-		require.NoError(t, err)
-		attempt, err := stores.DAGRunRepository.CreateAttempt(ctx, &ir.DAG{Name: name}, at, id, persis.DAGRunCreateAttemptOptions{})
-		require.NoError(t, err)
-		require.NoError(t, attempt.Open(ctx))
-		require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{
-			Name: name, DAGRunID: id, AttemptID: attempt.ID(), StartedAt: at.Format(time.RFC3339), Status: ir.Succeeded,
-		}))
-		require.NoError(t, attempt.Close(ctx))
-	}
-	now := time.Now()
-	seed(namespace.DefaultName, "hook", "yesterday", now.Add(-48*time.Hour))
-	seed(namespace.DefaultName, "other", "other-dag", now)
-	seed("weather", "hook", "other-namespace", now)
-	seed(namespace.DefaultName, "other", "abc-123", now)
-	post("hook", "abc-123", http.StatusOK)
-	server.Client().Put("/api/v1/dags/hook/webhook/filter", map[string]string{"jqFilter": "false"}).
-		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
-	for _, path := range []string{"hook", "default/hook"} {
-		server.Client().Post("/api/v1/webhooks/"+path, api.WebhookRequest{DagRunId: new("abc-123")}).
+	for path, id := range map[string]string{
+		"/api/v1/webhooks/hook":         "direct",
+		"/api/v1/webhooks/default/hook": "namespaced",
+	} {
+		post := func(id string, status int) {
+			t.Helper()
+			server.Client().Post(path, api.WebhookRequest{DagRunId: &id}).
+				WithBearerToken(token).ExpectStatus(status).Send(t)
+		}
+		// The unfiltered route checks IDs across DAGs in this namespace.
+		post("shared", http.StatusConflict)
+		save("true")
+		post(id, http.StatusOK)
+		post(id, http.StatusConflict)
+		save("false")
+		server.Client().Post(path, api.WebhookRequest{DagRunId: &id}).
 			WithBearerToken("dagu_wh_wrong").ExpectStatus(http.StatusUnauthorized).Send(t)
-		post(path, "abc-123", http.StatusConflict)
-		post(path, "yesterday", http.StatusConflict)
-		post(path, "abc", http.StatusNoContent)
-		post(path, "other-dag", http.StatusNoContent)
-		post(path, "other-namespace", http.StatusNoContent)
-		post(path, "../bad", http.StatusBadRequest)
-		post(path, "new", http.StatusNoContent)
+		post(id, http.StatusNoContent)
+		post("new", http.StatusNoContent)
+		post("../bad", http.StatusNoContent)
+		save("")
 	}
 	stores, err := persisfile.NewNamespaceStores(t.Context(), server.Config, server.stores,
 		namespace.Namespace{Name: namespace.DefaultName}, persisfile.NamespaceStoreOptions{})
 	require.NoError(t, err)
 	queued, err := stores.QueueStore.Len(t.Context(), "hook")
 	require.NoError(t, err)
-	assert.Equal(t, 1, queued)
+	assert.Equal(t, 2, queued)
 	runs, err := stores.DAGRunRepository.ListStatuses(t.Context(), persis.DAGRunListOptions{ExactName: "hook"})
 	require.NoError(t, err)
-	require.Len(t, runs, 1)
-	assert.Equal(t, "abc-123", runs[0].DAGRunID)
+	assert.Len(t, runs, 2)
 }
 
 type failingWebhookHistory struct {
@@ -306,9 +306,9 @@ type failingWebhookHistory struct {
 	reads atomic.Int32
 }
 
-func (s *failingWebhookHistory) FindAttempt(context.Context, ir.DAGRunRef) (dagrun.Attempt, error) {
+func (s *failingWebhookHistory) QueryStatuses(context.Context, persis.DAGRunStatusQuery) (persis.DAGRunStatusPage, error) {
 	s.reads.Add(1)
-	return nil, errors.New("history unavailable")
+	return persis.DAGRunStatusPage{}, errors.New("history unavailable")
 }
 
 func TestWebhookFilterUnavailableHistory(t *testing.T) {
@@ -318,15 +318,17 @@ func TestWebhookFilterUnavailableHistory(t *testing.T) {
 	target, err := server.late.Get(t.Context(), "weather")
 	require.NoError(t, err)
 	_, err = target.Webhooks.UpdateByDAGName(t.Context(), "hook", func(wh *auth.Webhook) error {
-		wh.JQFilter = "false"
+		wh.JQFilter = `.dagRunId == "accepted"`
 		return nil
 	})
 	require.NoError(t, err)
 	history := &failingWebhookHistory{}
 	target.DAGRunRepository = persis.NewDAGRunRepository(history, nil, persis.DAGRunRepositoryOptions{})
 	server.trigger(t, "weather/hook", token, http.StatusNoContent)
+	server.Client().Post("/api/v1/webhooks/weather/hook", api.WebhookRequest{DagRunId: new("skipped")}).
+		WithBearerToken(token).ExpectStatus(http.StatusNoContent).Send(t)
 	assert.Zero(t, history.reads.Load())
-	server.Client().Post("/api/v1/webhooks/weather/hook", api.WebhookRequest{DagRunId: new("explicit")}).
+	server.Client().Post("/api/v1/webhooks/weather/hook", api.WebhookRequest{DagRunId: new("accepted")}).
 		WithBearerToken(token).ExpectStatus(http.StatusInternalServerError).Send(t)
 	assert.EqualValues(t, 1, history.reads.Load())
 }

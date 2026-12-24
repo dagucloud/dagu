@@ -23574,7 +23574,7 @@ export interface operations {
                     "application/json": components["schemas"]["WebhookResponse"];
                 };
             };
-            /** @description Webhook filter did not match. No run was created. */
+            /** @description Webhook filter did not match. No run was created and no run ID lookup was performed. */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -23617,7 +23617,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Conflict - DAG run with the specified dagRunId already exists */
+            /** @description Run conflict after the filter matched or when filtering is disabled. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -23688,7 +23688,7 @@ export interface operations {
                     "application/json": components["schemas"]["WebhookResponse"];
                 };
             };
-            /** @description Webhook filter did not match. No run was created. */
+            /** @description Webhook filter did not match. No run was created and no run ID lookup was performed. */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -23731,7 +23731,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Conflict - DAG run with the specified dagRunId already exists */
+            /** @description Run conflict after the filter matched or when filtering is disabled. */
             409: {
                 headers: {
                     [name: string]: unknown;
