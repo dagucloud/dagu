@@ -20,13 +20,13 @@ import (
 
 // keepsFiles reports whether the run goes on with the files that it waited
 // with, which a person may have reviewed. A resume does, as after an approval,
-// and so does a retry while a step of the run still waits.
+// and so does a retry while the run or a step of it still waits.
 func (a *Agent) keepsFiles() bool {
 	target := a.retryTarget
 	if target == nil {
 		return false
 	}
-	return (target.Status == ir.Queued && target.Resume) ||
+	return target.Status == ir.Waiting || (target.Status == ir.Queued && target.Resume) ||
 		slices.ContainsFunc(target.Nodes, func(node *ir.Node) bool {
 			return node != nil && node.Status == ir.NodeWaiting
 		})
