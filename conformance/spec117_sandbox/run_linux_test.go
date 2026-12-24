@@ -9,7 +9,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -241,10 +240,8 @@ func TestSandboxShellTerminal(t *testing.T) {
 	before, err := unix.IoctlGetTermios(int(tty.Fd()), unix.TCGETS)
 	require.NoError(t, err)
 
-	// Binary-level tests intentionally execute the configured Dagu binary.
-	cmd := exec.Command(harness.Binary(t), "sandbox", "shell", "dev", "--image", alpine, "--", //nolint:gosec
+	cmd := h.dagu.Command(h.env, "sandbox", "shell", "dev", "--image", alpine, "--",
 		"sh", "-c", `stty size; while [ "$(stty size)" = "24 80" ]; do sleep 0.1; done; stty size`)
-	cmd.Env = append(os.Environ(), h.env...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = tty, tty, tty
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
 	require.NoError(t, cmd.Start())

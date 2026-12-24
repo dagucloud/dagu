@@ -240,15 +240,24 @@ func (r *Runner) StartWithFiles(env []string, stdin *os.File, extra []*os.File, 
 	return r.start(env, stdin, extra, args...)
 }
 
+// Command returns a command of the configured Dagu binary in the isolated
+// project, with the isolated environment and env, for a test that sets its
+// standard files or process attributes itself, and starts and waits for it.
+func (r *Runner) Command(env []string, args ...string) *exec.Cmd {
+	r.t.Helper()
+	// Binary-level tests intentionally execute the configured Dagu binary.
+	cmd := exec.Command(r.binaryPath(), args...) //nolint:gosec
+	cmd.Dir = r.dir
+	cmd.Env = appendEnv(append(isolatedEnv(r.t), "PWD="+r.dir), env...)
+	return cmd
+}
+
 func (r *Runner) start(env []string, stdin *os.File, extra []*os.File, args ...string) *Process {
 	r.t.Helper()
 
 	stdout := &lockedBuffer{}
 	stderr := &lockedBuffer{}
-	// Binary-level tests intentionally execute the configured Dagu binary.
-	cmd := exec.Command(r.binaryPath(), args...) //nolint:gosec
-	cmd.Dir = r.dir
-	cmd.Env = appendEnv(append(isolatedEnv(r.t), "PWD="+r.dir), env...)
+	cmd := r.Command(env, args...)
 	if stdin != nil {
 		cmd.Stdin = stdin
 	}
