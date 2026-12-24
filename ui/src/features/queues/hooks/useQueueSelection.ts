@@ -3,6 +3,7 @@
 
 import React from 'react';
 import { components } from '@/api/v1/schema';
+import { namespaceOf } from '@/lib/namespace';
 
 export type QueueSelectionItem = Pick<
   components['schemas']['DAGRunSummary'],
@@ -96,7 +97,7 @@ export function useQueueSelection(
         .map((dagRun) => ({
           name: dagRun.name,
           dagRunId: dagRun.dagRunId,
-          namespace: dagRun.namespace,
+          namespace: namespaceOf(dagRun),
         })),
     [dagRuns, selectedKeys]
   );
