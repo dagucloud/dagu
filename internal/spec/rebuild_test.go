@@ -608,6 +608,79 @@ steps:
 	assert.NoFileExists(t, marker)
 }
 
+// A param evaluated to place the run keeps its value when the params that wait
+// for the run get theirs, and the given params keep their JSON types.
+func TestEvaluateDeferredParams_KeepsPlacementValues(t *testing.T) {
+	t.Parallel()
+
+	counter := filepath.Join(t.TempDir(), "evals")
+	yaml := []byte(fmt.Sprintf(`
+worker_selector:
+  zone: "${params.zone}"
+params:
+  - name: zone
+    eval: "`+"`echo x >> %s; grep -c x %s`"+`"
+  - name: count
+    type: integer
+    default: 1
+  - name: run
+    eval: "${context.run.id}"
+steps:
+  - run: echo
+`, counter, counter))
+	dag, err := spec.LoadYAML(context.Background(), yaml, spec.WithParams(`{"count": 3}`))
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"zone": "1"}, dag.WorkerSelector)
+	require.Equal(t, []string{"run"}, dag.DeferredParams)
+
+	runContext := cmnvalue.NewBuiltinContext(map[string]string{"context.run.id": "run-1"})
+	evaluated, err := spec.EvaluateDeferredParams(context.Background(), dag, nil, runContext)
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"zone=1", "count=3", "run=run-1"}, evaluated.Params)
+	assert.JSONEq(t, `{"count":3,"zone":"1"}`, evaluated.ParamsJSON)
+}
+
+// The run keeps the working directory that its load gave it: the directory of
+// its file, which relative build paths read, or the caller's default.
+func TestEvaluateDeferredParams_KeepsWorkingDir(t *testing.T) {
+	t.Parallel()
+
+	const params = "params:\n  - name: a\n    eval: \"`echo 1`\"\n"
+	t.Run("FileDirectory", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		file := filepath.Join(dir, "build.yaml")
+		require.NoError(t, os.WriteFile(file, []byte("type: build\n"+params+`steps:
+  - id: s
+    outputs:
+      - name: o
+        path: o.txt
+    run: echo hi > "${outputs.o}"
+`), 0o600))
+		dag, err := spec.Load(context.Background(), file)
+		require.NoError(t, err)
+
+		evaluated, err := spec.EvaluateDeferredParams(context.Background(), dag, nil, cmnvalue.BuiltinContext{})
+		require.NoError(t, err)
+		assert.Equal(t, dir, evaluated.WorkingDir)
+		assert.False(t, evaluated.WorkingDirExplicit)
+	})
+	t.Run("DefaultWorkingDir", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		dag, err := spec.LoadYAML(context.Background(), []byte(params+"steps:\n  - run: pwd\n"), spec.WithDefaultWorkingDir(dir))
+		require.NoError(t, err)
+
+		evaluated, err := spec.EvaluateDeferredParams(context.Background(), dag, nil, cmnvalue.BuiltinContext{})
+		require.NoError(t, err)
+		assert.Equal(t, dir, evaluated.WorkingDir)
+		assert.True(t, evaluated.WorkingDirExplicit)
+	})
+}
+
 // A queued run's snapshot has no value for a param with an eval. A rebuild of
 // it evaluates nothing, and the run then gives the param its value, and the
 // env that reads it.
