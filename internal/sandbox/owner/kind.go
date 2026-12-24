@@ -26,7 +26,14 @@ type kind interface {
 	ownerCmd() *exec.Cmd
 	// build returns the identity of the build of this process.
 	build() (string, error)
-	// start starts a sandbox with the files that it kept in its folder.
+	// verify checks that the programs that run sandboxes are those of the
+	// release of this process, and returns their stamp, which changes when
+	// one of them does. It does not read programs that still have the
+	// stamp known, or the one of the last check of this process.
+	verify(known string) (string, error)
+	// start starts a sandbox with the files that it kept in its folder. It
+	// verifies the programs first, since an upgrade can replace them while
+	// an owner of the release before runs.
 	start(ctx context.Context, cfg machineConfig) (machine, error)
 }
 
@@ -41,6 +48,9 @@ type machineConfig struct {
 	Disk   int64
 	// Log gets what the programs that run the sandbox print.
 	Log io.Writer
+	// Programs is the stamp of the programs as the dagu that asked for the
+	// sandbox verified them.
+	Programs string
 	// OnLimit is called when the sandbox reaches its memory limit, before
 	// Dagu kills a process or the sandbox for it. No call comes once the
 	// sandbox ended.

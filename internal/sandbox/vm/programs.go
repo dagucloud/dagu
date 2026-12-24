@@ -54,6 +54,11 @@ func (p Programs) Kernel() string { return filepath.Join(p.Dir, kernelFile) }
 // Initrd returns the path of the initial RAM disk.
 func (p Programs) Initrd() string { return filepath.Join(p.Dir, initrdFile) }
 
+// Paths returns the paths of the programs that Verify reads.
+func (p Programs) Paths() []string {
+	return []string{p.Helper(), p.Kernel(), p.Initrd()}
+}
+
 // Verify checks that each program is in the folder and is the one of this
 // release. It reads every program.
 func (p Programs) Verify() error {

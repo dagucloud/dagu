@@ -130,6 +130,12 @@ func open(ctx context.Context, host Host, req Request, shell bool) (*Sandbox, er
 	if err != nil {
 		return nil, err
 	}
+	// A host without the programs of this release fails before it makes a
+	// folder or pulls an image.
+	programs, err := k.verify("")
+	if err != nil {
+		return nil, err
+	}
 	dir, cfg, err := boxOf(ctx, host, req)
 	if err != nil {
 		return nil, err
@@ -142,6 +148,7 @@ func open(ctx context.Context, host Host, req Request, shell bool) (*Sandbox, er
 	cfg.Limits = host.limits()
 	ask := request{Lease: &leaseRequest{
 		Build:      build,
+		Programs:   programs,
 		Settings:   set,
 		Login:      req.Login,
 		Limits:     cfg.Limits,

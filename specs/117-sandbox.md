@@ -485,7 +485,8 @@ the host or in a container instead.
 Hardware virtualization is not needed on Linux.
 
 Dagu uses only the sandbox programs of its own release. If they are missing or are
-not the ones of the release, the step fails and says so.
+not the ones of the release, a step or a shell fails and says so before Dagu pulls
+an image or makes a sandbox.
 
 A DAG run that a worker would run fails before its first step when a step of it is
 sandboxed.
