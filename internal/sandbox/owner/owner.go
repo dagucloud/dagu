@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -110,8 +111,10 @@ type owner struct {
 	// cleaned is closed once the cleanup at the start ended.
 	cleaned chan struct{}
 
-	// limits are those of the latest lease.
-	limits limits
+	// limits are those of the latest lease, and maxRunning their
+	// MaxRunning, which the wait for a place reads outside the loop.
+	limits     limits
+	maxRunning atomic.Int64
 	// slot is the place of the sandbox among those that run on the host,
 	// which the owner holds while the sandbox runs, or while a step uses or
 	// waits for it. taking cancels the wait for one, until the wait ended,
@@ -258,7 +261,7 @@ func newOwner(cfg ownerConfig, k kind) (*owner, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &owner{
+	o := &owner{
 		cfg:      cfg,
 		kind:     k,
 		build:    build,
@@ -266,12 +269,19 @@ func newOwner(cfg ownerConfig, k kind) (*owner, error) {
 		events:   make(chan func()),
 		ended:    make(chan struct{}),
 		cleaned:  make(chan struct{}),
-		limits:   cfg.Limits,
 		images:   images,
 		size:     -1,
 		leases:   map[string]*lease{},
 		sessions: map[*session]struct{}{},
-	}, nil
+	}
+	o.setLimits(cfg.Limits)
+	return o, nil
+}
+
+// setLimits makes lim the limits of the owner.
+func (o *owner) setLimits(lim limits) {
+	o.limits = lim
+	o.maxRunning.Store(int64(lim.MaxRunning))
 }
 
 // open takes the lock of the owner, which an owner that ends may still
@@ -426,7 +436,7 @@ func (o *owner) enqueue(l *lease) {
 		_ = l.conn.Close()
 		return
 	}
-	o.limits = l.req.Limits
+	o.setLimits(l.req.Limits)
 	o.queue = append(o.queue, l)
 	o.advance()
 }

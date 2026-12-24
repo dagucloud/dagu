@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -83,20 +84,20 @@ func TestTakeSlot(t *testing.T) {
 	// The file of an owner that was killed, whose lock nobody holds.
 	require.NoError(t, os.WriteFile(filepath.Join(running, key("killed")), []byte("killed"), fileMode))
 	ctx := t.Context()
-	a, err := takeSlot(ctx, host, "a", 1, nil)
+	a, err := takeSlot(ctx, host, "a", one, nil)
 	require.NoError(t, err)
 
 	// A wait canceled after it took a turn returns the cancel alone, which
 	// the owner does not report.
 	canceled, cancel := context.WithCancel(ctx)
-	_, err = takeSlot(canceled, host, "b", 1, cancel)
+	_, err = takeSlot(canceled, host, "b", one, func(int) { cancel() })
 	require.Equal(t, context.Canceled, err)
 
 	took := map[string]chan *held{"c": make(chan *held, 1), "d": make(chan *held, 1)}
 	waits := make(chan struct{}, 2)
 	wait := func(dir string) {
 		go func() {
-			slot, err := takeSlot(ctx, host, dir, 1, func() { waits <- struct{}{} })
+			slot, err := takeSlot(ctx, host, dir, one, func(int) { waits <- struct{}{} })
 			assert.NoError(t, err)
 			took[dir] <- slot
 		}()
@@ -118,6 +119,29 @@ func TestTakeSlot(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, entries)
 }
+
+// A wait for a place reads sandbox.max_running at each look: once it is
+// larger, the wait takes a place while the other sandbox still runs.
+func TestSlotLimitRises(t *testing.T) {
+	host := tempDir(t)
+	a, err := takeSlot(t.Context(), host, "a", one, nil)
+	require.NoError(t, err)
+	defer func() { _ = a.release() }()
+	var limit atomic.Int64
+	limit.Store(1)
+	waits, took := make(chan int, 1), make(chan *held, 1)
+	go func() {
+		slot, err := takeSlot(t.Context(), host, "b", func() int { return int(limit.Load()) }, func(n int) { waits <- n })
+		assert.NoError(t, err)
+		took <- slot
+	}()
+	require.Equal(t, 1, receive(t, waits))
+	limit.Store(2)
+	require.NoError(t, receive(t, took).release())
+}
+
+// one is a limit of one sandbox that runs.
+func one() int { return 1 }
 
 // The owner whose turn is first asks the sandbox that a step used the
 // longest ago to stop first, and then the next.

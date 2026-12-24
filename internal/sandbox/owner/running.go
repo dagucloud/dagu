@@ -48,13 +48,15 @@ func (h *held) release() error {
 	return errors.Join(err, h.lock.Close())
 }
 
-// takeSlot takes a place for the sandbox in dir among the limit sandboxes
-// that run at once on the host. While none is free, it waits in turn with
-// the other owners of the host, and calls wait once. While its turn is
-// first, it asks the sandboxes that run to stop, the one that a step used
-// the longest ago first, until one that is idle agrees, and asks again at
-// each look until that one stopped.
-func takeSlot(ctx context.Context, host, dir string, limit int, wait func()) (_ *held, err error) {
+// takeSlot takes a place for the sandbox in dir among the sandboxes that
+// run at once on the host, at most limit() of them. It reads limit at each
+// look, so that a change of sandbox.max_running applies to a wait that
+// runs. While no place is free, it waits in turn with the other owners of
+// the host, and calls wait once, with the limit. While its turn is first,
+// it asks the sandboxes that run to stop, the one that a step used the
+// longest ago first, until one that is idle agrees, and asks again at each
+// look until that one stopped.
+func takeSlot(ctx context.Context, host, dir string, limit func() int, wait func(limit int)) (_ *held, err error) {
 	var turn *held
 	defer func() {
 		if turn == nil {
@@ -67,12 +69,13 @@ func takeSlot(ctx context.Context, host, dir string, limit int, wait func()) (_ 
 	}()
 	var stopping string
 	for {
-		slot, stoppable, err := tryTakeSlot(host, dir, limit, &turn)
+		n := limit()
+		slot, stoppable, err := tryTakeSlot(host, dir, n, &turn)
 		if err != nil || slot != nil {
 			return slot, err
 		}
 		if wait != nil {
-			wait()
+			wait(n)
 			wait = nil
 		}
 		if len(stoppable) > 0 && !slices.Contains(stoppable, stopping) {
@@ -255,9 +258,10 @@ func (o *owner) placed() bool {
 	if o.taking == nil {
 		ctx, cancel := context.WithCancel(context.Background())
 		o.taking = cancel
-		host, dir, limit := o.cfg.Host, o.cfg.Dir, o.limits.MaxRunning
+		host, dir := o.cfg.Host, o.cfg.Dir
+		limit := func() int { return int(o.maxRunning.Load()) }
 		go func() {
-			slot, err := takeSlot(ctx, host, dir, limit, func() {
+			slot, err := takeSlot(ctx, host, dir, limit, func(limit int) {
 				o.do(func() { o.waitSlot(limit) })
 			})
 			if !o.do(func() { o.slotTaken(slot, err) }) && slot != nil {
