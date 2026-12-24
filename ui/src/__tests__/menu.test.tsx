@@ -641,19 +641,21 @@ describe('sidebar menu', () => {
     ).not.toBeInTheDocument();
   });
 
-  // A worker's screen shows the runs of every namespace, so while namespaces
-  // are on the server lets only admins watch it.
+  // The page shows this server's workers, whose screens show the runs of
+  // every namespace, so while this server serves namespaces it lets only
+  // admins watch them, whatever the selected node serves.
   it.each([
-    { namespacesOn: false, admin: false, shown: true },
-    { namespacesOn: true, admin: false, shown: false },
-    { namespacesOn: true, admin: true, shown: true },
+    { localOn: false, nodeOn: false, admin: false, shown: true },
+    { localOn: true, nodeOn: true, admin: false, shown: false },
+    { localOn: true, nodeOn: false, admin: false, shown: false },
+    { localOn: true, nodeOn: true, admin: true, shown: true },
   ])(
-    'links Screens with namespaces on $namespacesOn to admin $admin: $shown',
-    ({ namespacesOn, admin, shown }) => {
+    'links Screens with local namespaces $localOn, node $nodeOn, admin $admin: $shown',
+    ({ localOn, nodeOn, admin, shown }) => {
       useIsAdminMock.mockReturnValue(admin);
 
-      renderMenu('/cockpit', {}, {}, true, false, {
-        enabled: namespacesOn,
+      renderMenu('/cockpit', { namespacesEnabled: localOn }, {}, true, false, {
+        enabled: nodeOn,
         namespace: 'default',
         namespaces: [],
         loaded: true,

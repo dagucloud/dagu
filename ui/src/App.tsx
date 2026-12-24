@@ -435,10 +435,10 @@ function DeveloperElement({
 }
 
 /**
- * Guards the pages that serve every namespace, such as notification channels
- * and worker screens. While namespaces are on, only admins open them.
+ * Guards the notification channels page. Channels serve every namespace, so
+ * while namespaces are on only admins change them.
  */
-function AllNamespacesElement({
+function NotificationChannelsElement({
   children,
 }: {
   children: React.ReactElement;
@@ -447,6 +447,26 @@ function AllNamespacesElement({
   return (
     <ProtectedRoute
       requiredRole={enabled ? UserRole.admin : UserRole.developer}
+    >
+      {children}
+    </ProtectedRoute>
+  );
+}
+
+/**
+ * Guards the worker screens page. It shows this server's workers, whose
+ * screens show the runs of every namespace, so while this server serves
+ * namespaces only admins open it.
+ */
+function WorkerScreensElement({
+  children,
+}: {
+  children: React.ReactElement;
+}): React.ReactElement {
+  const { namespacesEnabled } = useConfig();
+  return (
+    <ProtectedRoute
+      requiredRole={namespacesEnabled ? UserRole.admin : UserRole.developer}
     >
       {children}
     </ProtectedRoute>
@@ -1209,9 +1229,9 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           <Route
                                             path="/notification-channels"
                                             element={
-                                              <AllNamespacesElement>
+                                              <NotificationChannelsElement>
                                                 <NotificationChannelsPage />
-                                              </AllNamespacesElement>
+                                              </NotificationChannelsElement>
                                             }
                                           />
                                           <Route
@@ -1325,9 +1345,9 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           <Route
                                             path="/screens"
                                             element={
-                                              <AllNamespacesElement>
+                                              <WorkerScreensElement>
                                                 <WorkerScreens />
-                                              </AllNamespacesElement>
+                                              </WorkerScreensElement>
                                             }
                                           />
                                           <Route
