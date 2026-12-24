@@ -692,22 +692,13 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 					return
 				}
 
-				if n.hasLiveChildRetry() {
-					// Defer clearing a reopened parallel step's earlier error
-					// until preparation succeeds so a preparation failure keeps
-					// the original nodeErrors order intact.
-					r.mu.Lock()
-					r.forgetNodeError(n)
-					r.mu.Unlock()
-				}
-
 				r.clampStartToDependencies(plan, n)
 
 				// Status already set to Running before goroutine spawn
 				// Send progress notification after successful preparation
 				r.report(ctx, progressCh, n)
 
-				r.runNodeExecution(ctx, plan, n, progressCh)
+				restored, restoredFinishedAt = r.runNodeExecution(ctx, plan, n, progressCh)
 			}(node)
 
 			if r.delay > 0 {
@@ -869,7 +860,7 @@ func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Nod
 	}
 }
 
-func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, progressCh chan ProgressUpdate) {
+func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, progressCh chan ProgressUpdate) (bool, time.Time) {
 	logger.Debug(ctx, "Starting node execution")
 	nodeCtx, nodeCancel := context.WithCancel(ctx)
 	defer nodeCancel()
@@ -913,7 +904,7 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 		r.Signal(ctx, plan, syscall.SIGTERM, nil, false)
 		r.teardownPreparedNode(node)
 		r.report(ctx, progressCh, node)
-		return
+		return false, time.Time{}
 	}
 	cont := r.newContinuousStep(ctx, node, continuousLimit)
 	defer cont.close(ctx)
@@ -931,6 +922,23 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 	}
 	defer teardownPreparedNode()
 
+	liveChildRetry := node.liveChildRetryState()
+	// restorePreDispatch rolls back a reopened finished parallel step when
+	// setup fails before actual dispatch, while never swallowing cancellation
+	// or timeout. Close errors on this attempt's outputs are logged without
+	// overwriting the restored state, error, or metrics counts.
+	restorePreDispatch := func(setupErr error) (bool, time.Time) {
+		if liveChildRetry == nil || r.isCanceled() || ctx.Err() != nil ||
+			errors.Is(setupErr, context.Canceled) || errors.Is(setupErr, context.DeadlineExceeded) {
+			return false, time.Time{}
+		}
+		preparedNodeTornDown = true
+		if !r.dry {
+			node.closePreparedOutputs(ctx)
+		}
+		return r.restoreReopenedParallelNode(ctx, node, liveChildRetry, setupErr, progressCh)
+	}
+
 	var stagingPath string
 	ctx, buildSession, err := r.startBuildSession(ctx, plan, node)
 	if buildSession != nil {
@@ -941,22 +949,28 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 		}()
 	}
 	if err != nil {
+		if restored, ts := restorePreDispatch(err); restored {
+			return true, ts
+		}
 		r.setLastError(err)
 		node.MarkError(err)
 		node.SetStatus(ir.NodeFailed)
 		reportPreparedNode()
-		return
+		return false, time.Time{}
 	}
 
 	// A precondition can decide on a value resolved before it, such as the
 	// step's env, working directory, or log paths, so a masked read there
 	// fails the step whatever the preconditions decide.
 	if err := maskedReadError(ctx, node); err != nil {
+		if restored, ts := restorePreDispatch(err); restored {
+			return true, ts
+		}
 		r.setLastError(err)
 		node.MarkError(err)
 		node.SetStatus(ir.NodeFailed)
 		reportPreparedNode()
-		return
+		return false, time.Time{}
 	}
 
 	// Check preconditions
@@ -969,7 +983,7 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 	if err != nil {
 		r.markBuildPrecondition(ctx, buildSession, node, ir.BuildReasonPreconditionError, "", progressCh)
 		r.handlePreconditionError(plan, err)
-		return
+		return false, time.Time{}
 	}
 	if !met {
 		reason, detail := ir.BuildReasonPreconditionNotMet, "step precondition was not met"
@@ -981,21 +995,23 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 			detail = "step was not routed"
 		}
 		r.markBuildPrecondition(ctx, buildSession, node, reason, detail, progressCh)
-		return
+		return false, time.Time{}
 	}
 	if r.evaluateBuildNode(ctx, node, buildSession, reportPreparedNode) {
-		return
+		return false, time.Time{}
 	}
 
 	if err := r.setupChatContext(ctx, node); err != nil {
+		if restored, ts := restorePreDispatch(err); restored {
+			return true, ts
+		}
 		r.setLastError(err)
 		node.MarkError(err)
 		node.SetStatus(ir.NodeFailed)
 		reportPreparedNode()
-		return
+		return false, time.Time{}
 	}
 	declaredStep := node.Step()
-	liveChildRetry := node.liveChildRetryState()
 	// A graceful stop does not signal repeating steps, so an attempt that is
 	// running when the stop arrives completes with its own outcome.
 	stoppedDuringAttempt := false
@@ -1006,10 +1022,13 @@ ExecRepeat: // repeat execution
 		attemptCtx, nextStagingPath, attemptErr := prepareBuildAttempt(ctx, node, buildSession, declaredStep)
 		stagingPath = nextStagingPath
 		if attemptErr != nil {
+			if restored, ts := restorePreDispatch(attemptErr); restored {
+				return true, ts
+			}
 			r.setLastError(attemptErr)
 			node.MarkError(attemptErr)
 			node.SetStatus(ir.NodeFailed)
-			return
+			return false, time.Time{}
 		}
 		cont.beforeExecution(node)
 		execErr := r.loadChatTurn(ctx, node)
@@ -1019,6 +1038,19 @@ ExecRepeat: // repeat execution
 				execCtx = withLiveChildRetryContext(attemptCtx, node.Name(), liveChildRetry.retry)
 			}
 			execErr = r.execNode(execCtx, node, progressCh)
+		}
+		if _, isSetupErr := errors.AsType[*stepSetupError](execErr); isSetupErr {
+			if restored, ts := restorePreDispatch(execErr); restored {
+				return true, ts
+			}
+		}
+		if liveChildRetry != nil {
+			// Defer clearing the reopened parallel step's earlier error until
+			// execution passes pre-dispatch setup so any pre-dispatch restore
+			// preserves the original nodeErrors order.
+			r.mu.Lock()
+			r.forgetNodeError(node)
+			r.mu.Unlock()
 		}
 		stoppedDuringAttempt = r.isCanceled()
 		if execErr == nil {
@@ -1054,7 +1086,7 @@ ExecRepeat: // repeat execution
 		}
 		if node.State().Status == ir.NodeRetrying {
 			reportPreparedNode()
-			return
+			return false, time.Time{}
 		}
 
 		if node.State().Status != ir.NodeAborted {
@@ -1073,7 +1105,7 @@ ExecRepeat: // repeat execution
 				r.setLastError(err)
 				node.MarkError(err)
 				node.SetStatus(ir.NodeFailed)
-				return
+				return false, time.Time{}
 			}
 			r.prepareNodeForRepeat(ctx, node, progressCh, cont)
 			continue
@@ -1081,7 +1113,7 @@ ExecRepeat: // repeat execution
 
 		if execErr != nil && progressCh != nil {
 			reportPreparedNode()
-			return
+			return false, time.Time{}
 		}
 
 		break ExecRepeat
@@ -1132,6 +1164,7 @@ ExecRepeat: // repeat execution
 	}
 
 	reportPreparedNode()
+	return false, time.Time{}
 }
 
 // setupNodeExecutionEnv prepares the runtime-managed step env before
@@ -1264,6 +1297,18 @@ func (r *Runner) forgetNodeError(node *Node) {
 	r.nodeErrors = slices.DeleteFunc(r.nodeErrors, func(f nodeFailure) bool { return f.node == node })
 }
 
+func (r *Runner) restoreReopenedParallelNode(
+	ctx context.Context, n *Node, live *liveChildRetryExec, err error, progressCh chan ProgressUpdate,
+) (bool, time.Time) {
+	logger.Warn(ctx, "Reopened parallel step setup failed before dispatch; restoring previous state", tag.Error(err))
+	n.mu.Lock()
+	n.cmd = nil
+	n.mu.Unlock()
+	n.restoreState(live.previousStep, live.previousState)
+	reportProgress(ctx, progressCh, ProgressUpdate{Node: n, Restored: true})
+	return true, live.previousState.FinishedAt
+}
+
 // failPreparedNode handles a failure during step preparation before execution
 // starts. For a reopened finished parallel step, no new child attempt has been
 // created yet, so restoring the pre-reopen state preserves the original status,
@@ -1273,11 +1318,9 @@ func (r *Runner) failPreparedNode(
 	ctx context.Context, n *Node, err error, progressCh chan ProgressUpdate,
 ) (bool, time.Time) {
 	err = preferMaskedRead(ctx, n, err)
-	if live := n.liveChildRetryState(); live != nil {
-		logger.Warn(ctx, "Reopened parallel step preparation failed; restoring previous state", tag.Error(err))
-		n.restoreState(live.previousStep, live.previousState)
-		reportProgress(ctx, progressCh, ProgressUpdate{Node: n, Restored: true})
-		return true, live.previousState.FinishedAt
+	if live := n.liveChildRetryState(); live != nil && !r.isCanceled() && ctx.Err() == nil &&
+		!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		return r.restoreReopenedParallelNode(ctx, n, live, err, progressCh)
 	}
 	r.recordNodeError(n, err)
 	n.MarkError(err)

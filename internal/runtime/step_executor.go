@@ -135,6 +135,9 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		return err
 	}
 	if err != nil {
+		if abortErr := preRunAbortErr(ctx, node); abortErr != nil {
+			return recordPreRunAbort(ctx, node, abortErr, stepTimeout, attemptStarted)
+		}
 		// Setup can fail on starred text, which the masked read explains.
 		err = preferMaskedRead(ctx, node, wrapStepSetupError(err))
 		node.SetError(err)

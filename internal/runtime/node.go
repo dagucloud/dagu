@@ -1648,7 +1648,7 @@ func (n *Node) SetupEnv(ctx context.Context) context.Context {
 	return WithEnv(ctx, env)
 }
 
-func (n *Node) Prepare(ctx context.Context, logDir string, dagRunID string) error {
+func (n *Node) Prepare(ctx context.Context, logDir string, dagRunID string) (err error) {
 	// The token can take a refresh or a coordinator request, which a stop
 	// must not wait for, so it is taken before the node's lock.
 	outputCtx := withConnectionToken(ctx, n.Step())
@@ -1679,6 +1679,14 @@ func (n *Node) Prepare(ctx context.Context, logDir string, dagRunID string) erro
 	if err := n.outputs.setup(outputCtx, n.NodeData()); err != nil {
 		return fmt.Errorf("failed to setup outputs: %w", err)
 	}
+	// If a later preparation step (such as dynamic retry/repeat policy
+	// resolution) fails, release the handles and secret watcher opened above
+	// without overwriting the original preparation error.
+	defer func() {
+		if err != nil {
+			n.closePreparedOutputs(ctx)
+		}
+	}()
 	n.continueOnStart = 0
 	if retrying {
 		n.continueOnStart, _ = n.outputs.logSizes()
@@ -1690,6 +1698,16 @@ func (n *Node) Prepare(ctx context.Context, logDir string, dagRunID string) erro
 		return fmt.Errorf("failed to setup repeat policy: %w", err)
 	}
 	return nil
+}
+
+// closePreparedOutputs releases opened output handles and watchers without
+// mutating the node's error or status.
+func (n *Node) closePreparedOutputs(ctx context.Context) {
+	if err := n.outputs.closeResources(); err != nil {
+		logger.Warn(ctx, "Failed to close prepared step outputs",
+			tag.Step(n.Name()),
+			tag.Error(err))
+	}
 }
 
 // ResetForRerun returns the node to its declared definition so it can execute

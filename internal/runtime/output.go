@@ -612,6 +612,11 @@ func (oc *OutputCoordinator) closeResources() error {
 			_ = closer.Close()
 		}
 	}
+	oc.stdoutWriter = nil
+	oc.stderrWriter = nil
+	oc.stdoutRedirectWriter = nil
+	oc.stderrRedirectWriter = nil
+	oc.agentStreamWriter = nil
 
 	// Close the output writer first to signal EOF to any readers
 	if oc.outputWriter != nil {
@@ -648,6 +653,10 @@ func (oc *OutputCoordinator) closeResources() error {
 			_ = f.Close()
 		}
 	}
+	oc.stdoutFile = nil
+	oc.stderrFile = nil
+	oc.stdoutRedirectFile = nil
+	oc.StderrRedirectFile = nil
 	// Capture readers are pipes; syncing them fails and hides capture errors.
 	// They are released, so a node that runs again does not take a closed
 	// reader for the unread capture of an earlier attempt.

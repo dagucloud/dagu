@@ -1662,3 +1662,61 @@ func TestUpstreamAbortedPreservedForOrdinaryRun(t *testing.T) {
 	assert.Equal(t, ir.NodeAborted, plan.GetNodeByName("a").Status())
 	assert.Equal(t, ir.NodeAborted, plan.GetNodeByName("b").Status())
 }
+
+// When Node.Prepare succeeds in outputs.setup (opening log handles and
+// registering a RunSecrets watcher) and then fails in setupRetryPolicy,
+// Prepare must release the opened handles and stop the watcher without
+// overwriting the original prepare error.
+func TestPrepareFailureReleasesOutputsAndWatcher(t *testing.T) {
+	dir := t.TempDir()
+	runSecrets := runctx.NewRunSecrets(nil, nil)
+	step := ir.Step{
+		Name: "fanout",
+		RetryPolicy: ir.RetryPolicy{
+			LimitStr: "not-a-number",
+		},
+	}
+	dag := &ir.DAG{Name: "prep-cleanup", WorkingDir: dir, Steps: []ir.Step{step}}
+	ctx := NewContext(t.Context(), dag, "run-1", "", WithRunSecrets(runSecrets))
+	ctx = WithEnv(ctx, NewEnv(ctx, step))
+
+	node := NewNode(step, NodeState{})
+	err := node.Prepare(ctx, dir, "run-1")
+	require.ErrorContains(t, err, "failed to setup retry policy")
+
+	node.outputs.mu.Lock()
+	closed := node.outputs.closed
+	stdoutFile := node.outputs.stdoutFile
+	stderrFile := node.outputs.stderrFile
+	stopWatch := node.outputs.stopSecretWatch
+	node.outputs.mu.Unlock()
+
+	assert.True(t, closed, "outputs must be closed on prepare failure")
+	assert.Nil(t, stdoutFile, "stdout file handle must be released")
+	assert.Nil(t, stderrFile, "stderr file handle must be released")
+	assert.Nil(t, stopWatch, "secret watcher must be stopped and cleared")
+
+	// Verify closePreparedOutputs never overwrites an existing node error or
+	// status even when closing encounters an error (e.g. a pre-closed fd).
+	closedPipeR, closedPipeW, pipeErr := os.Pipe()
+	require.NoError(t, pipeErr)
+	require.NoError(t, closedPipeR.Close())
+	require.NoError(t, closedPipeW.Close())
+
+	origErr := errors.New("original error")
+	node.SetStatus(ir.NodePartiallySucceeded)
+	node.SetError(origErr)
+	node.outputs.mu.Lock()
+	node.outputs.closed = false
+	node.outputs.stdoutFile = closedPipeW
+	node.outputs.mu.Unlock()
+
+	node.closePreparedOutputs(ctx)
+
+	assert.Equal(t, ir.NodePartiallySucceeded, node.Status())
+	assert.Equal(t, origErr, node.Error())
+	node.outputs.mu.Lock()
+	assert.True(t, node.outputs.closed)
+	assert.Nil(t, node.outputs.stdoutFile)
+	node.outputs.mu.Unlock()
+}

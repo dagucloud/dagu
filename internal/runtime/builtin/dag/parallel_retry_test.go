@@ -13,6 +13,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	gort "runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -498,7 +499,11 @@ func (m stepOverrideMap) Executor(_ context.Context, step ir.Step) (executor.Exe
 	if !ok {
 		return nil, false
 	}
-	return fn(), true
+	cmd := fn()
+	if cmd == nil {
+		return nil, false
+	}
+	return cmd, true
 }
 
 type finishedGroupFixture struct {
@@ -529,6 +534,7 @@ type finishedGroupOpts struct {
 	reportJoinHold    bool
 	fanoutContinue    bool
 	fanoutOutput      string
+	fanoutOverride    func() (executor.Executor, bool)
 	noHold            bool
 	withUnrelatedFail bool
 	unrelatedFailErr  error
@@ -628,6 +634,15 @@ func startFinishedGroup(t *testing.T, opts finishedGroupOpts) *finishedGroupFixt
 				},
 			}
 		},
+	}
+	if opts.fanoutOverride != nil {
+		overrides["fanout"] = func() executor.Executor {
+			cmd, ok := opts.fanoutOverride()
+			if !ok {
+				return nil
+			}
+			return cmd
+		}
 	}
 	if opts.withUnrelatedFail {
 		failErr := opts.unrelatedFailErr
@@ -1458,6 +1473,271 @@ func TestFinishedParallelRetryParentPrepareFailureScopedToNode(t *testing.T) {
 			err := <-f.done
 			require.ErrorIs(t, err, unrelatedErr)
 			require.Equal(t, ir.Failed, f.runner.Status(f.ctx, f.plan))
+		})
+	})
+
+	// When outputs.setup succeeds (opening log files) and dynamic retry policy
+	// resolution fails in Node.Prepare, handles are released and the original
+	// PartiallySucceeded state, outputs, counts, and eligibility are preserved.
+	t.Run("DynamicRetryPolicyFailureReleasesResourcesAndRestoresPartial", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := startFinishedGroup(t, finishedGroupOpts{
+				withReport:     true,
+				reportJoinHold: true,
+			})
+			f.children.results <- ir.RunStatus{Status: ir.Succeeded, AttemptID: "btc-1", Outputs: map[string]string{"coin": "BTC"}}
+			synctest.Wait()
+			f.children.results <- ir.RunStatus{Status: ir.Succeeded, AttemptID: "sol-1", Outputs: map[string]string{"coin": "SOL"}}
+			synctest.Wait()
+			f.children.results <- ir.RunStatus{Status: ir.PartiallySucceeded, AttemptID: originalAttempt, Outputs: map[string]string{"coin": "ETH"}}
+			synctest.Wait()
+
+			fanout := f.plan.GetNodeByName("fanout")
+			require.Equal(t, ir.NodePartiallySucceeded, fanout.Status())
+			origOutputsVal := fanout.State().OutputsValue
+			require.NotNil(t, origOutputsVal)
+			origFinishedAt := fanout.State().FinishedAt
+
+			// Make setupRetryPolicy fail after outputs.setup succeeds.
+			dag := runtime.GetDAGContext(f.ctx).DAG
+			dag.Steps[0].RetryPolicy.LimitStr = "not-a-number"
+
+			require.NoError(t, f.retryETH(originalAttempt))
+			synctest.Wait()
+
+			require.Equal(t, ir.NodePartiallySucceeded, fanout.Status())
+			require.Nil(t, fanout.Error())
+			require.Equal(t, []string{f.btc, f.sol, f.eth}, f.children.snapshot().started)
+			require.NotNil(t, fanout.State().OutputsValue)
+			require.Equal(t, *origOutputsVal, *fanout.State().OutputsValue)
+			require.True(t, fanout.State().FinishedAt.Equal(origFinishedAt))
+			metrics := f.runner.GetMetrics()
+			require.Equal(t, 1, metrics["completedNodes"])
+			require.Zero(t, metrics["failedNodes"])
+			_, _, childOffers := f.runner.NodesWithRetryOffers(f.plan)
+			require.True(t, childOffers["fanout"])
+
+			// Do NOT retry again: finish hold and verify report consumes the
+			// original PartiallySucceeded outputs cleanly.
+			close(f.holdRelease)
+			close(f.reportRelease)
+			require.NoError(t, <-f.done)
+			require.Equal(t, int32(1), f.reportRuns.Load())
+			f.reportEnvMu.Lock()
+			seenAgg := f.reportSeenAgg
+			f.reportEnvMu.Unlock()
+			require.Equal(t, *origOutputsVal, seenAgg)
+			require.Equal(t, ir.PartiallySucceeded, f.runner.Status(f.ctx, f.plan))
+		})
+	})
+}
+
+// Reopening a finished parallel group where Node.Prepare succeeds and then
+// executor setup fails before actual dispatch (e.g. setupStepOutputFile or
+// executor construction) must restore the parent's pre-reopen state, outputs,
+// timestamps, counts, error ordering, and retry eligibility without creating a
+// new child attempt, while never rolling back after dispatch and never
+// swallowing cancellation or timeout.
+func TestFinishedParallelRetrySetupExecutorFailure(t *testing.T) {
+	t.Run("PartialSuccessSetupStepOutputFileRestoresAndJoinConsumes", func(t *testing.T) {
+		if gort.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("requires non-root POSIX directory permissions to trigger setupStepOutputFile")
+		}
+		synctest.Test(t, func(t *testing.T) {
+			f := startFinishedGroup(t, finishedGroupOpts{
+				withReport:     true,
+				reportJoinHold: true,
+			})
+			f.children.results <- ir.RunStatus{Status: ir.Succeeded, AttemptID: "btc-1", Outputs: map[string]string{"coin": "BTC"}}
+			synctest.Wait()
+			f.children.results <- ir.RunStatus{Status: ir.Succeeded, AttemptID: "sol-1", Outputs: map[string]string{"coin": "SOL"}}
+			synctest.Wait()
+			f.children.results <- ir.RunStatus{Status: ir.PartiallySucceeded, AttemptID: originalAttempt, Outputs: map[string]string{"coin": "ETH"}}
+			synctest.Wait()
+
+			fanout := f.plan.GetNodeByName("fanout")
+			require.Equal(t, ir.NodePartiallySucceeded, fanout.Status())
+			origOutputsVal := fanout.State().OutputsValue
+			require.NotNil(t, origOutputsVal)
+			origFinishedAt := fanout.State().FinishedAt
+			logDir := filepath.Dir(fanout.State().Stdout)
+
+			// Make logDir read-only: Node.Prepare still opens the existing retry
+			// log files, but setupStepOutputFile (os.CreateTemp) fails inside
+			// setupExecutor before any child is dispatched.
+			require.NoError(t, os.Chmod(logDir, 0o555))
+			t.Cleanup(func() { _ = os.Chmod(logDir, 0o755) })
+
+			require.NoError(t, f.retryETH(originalAttempt))
+			synctest.Wait()
+
+			require.Equal(t, ir.NodePartiallySucceeded, fanout.Status())
+			require.Nil(t, fanout.Error())
+			require.Equal(t, []string{f.btc, f.sol, f.eth}, f.children.snapshot().started)
+			require.NotNil(t, fanout.State().OutputsValue)
+			require.Equal(t, *origOutputsVal, *fanout.State().OutputsValue)
+			require.True(t, fanout.State().FinishedAt.Equal(origFinishedAt))
+			metrics := f.runner.GetMetrics()
+			require.Equal(t, 1, metrics["completedNodes"])
+			require.Zero(t, metrics["failedNodes"])
+			_, _, childOffers := f.runner.NodesWithRetryOffers(f.plan)
+			require.True(t, childOffers["fanout"])
+
+			// Restore directory permissions for report's own log creation and
+			// release hold without retrying ETH again: report must consume the
+			// preserved PartiallySucceeded outputs.
+			require.NoError(t, os.Chmod(logDir, 0o755))
+			close(f.holdRelease)
+			close(f.reportRelease)
+			require.NoError(t, <-f.done)
+			require.Equal(t, int32(1), f.reportRuns.Load())
+			f.reportEnvMu.Lock()
+			seenAgg := f.reportSeenAgg
+			f.reportEnvMu.Unlock()
+			require.Equal(t, *origOutputsVal, seenAgg)
+			require.Equal(t, ir.NodeSucceeded, f.plan.GetNodeByName("report").Status())
+			require.Equal(t, ir.PartiallySucceeded, f.runner.Status(f.ctx, f.plan))
+		})
+	})
+
+	t.Run("FailedSetupExecutorPreservesLaterUnrelatedErrorOrder", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			unrelatedErr := errors.New("later unrelated failure")
+			f := startFinishedGroup(t, finishedGroupOpts{
+				withUnrelatedFail: true,
+				unrelatedFailErr:  unrelatedErr,
+				holdUnrelatedFail: true,
+			})
+			f.finishInitialFanout(t, ir.Failed)
+			fanout := f.plan.GetNodeByName("fanout")
+			require.Equal(t, ir.NodeFailed, fanout.Status())
+			origErr := fanout.Error()
+			origFinishedAt := fanout.State().FinishedAt
+
+			// Make other fail second so unrelatedErr is the tail of nodeErrors.
+			close(f.otherRelease)
+			synctest.Wait()
+			require.Equal(t, ir.NodeFailed, f.plan.GetNodeByName("other").Status())
+
+			// Point fanout's WorkingDir at a missing directory so Node.Prepare
+			// succeeds and newParallelExecutor fails inside setupExecutor on all
+			// platforms (wrapped as stepSetupError).
+			dag := runtime.GetDAGContext(f.ctx).DAG
+			dag.Steps[0].Dir = filepath.Join(dag.WorkingDir, "missing-subdir")
+
+			require.NoError(t, f.retryETH(originalAttempt))
+			synctest.Wait()
+
+			require.Equal(t, ir.NodeFailed, fanout.Status())
+			require.Equal(t, origErr.Error(), fanout.Error().Error())
+			require.True(t, fanout.State().FinishedAt.Equal(origFinishedAt))
+			require.Equal(t, []string{f.btc, f.sol, f.eth}, f.children.snapshot().started)
+			_, _, childOffers := f.runner.NodesWithRetryOffers(f.plan)
+			require.True(t, childOffers["fanout"])
+
+			// Do NOT retry again: release hold and assert Run still returns
+			// other's later error.
+			close(f.holdRelease)
+			err := <-f.done
+			require.ErrorIs(t, err, unrelatedErr)
+			require.Equal(t, ir.Failed, f.runner.Status(f.ctx, f.plan))
+		})
+	})
+
+	t.Run("DispatchedFailureDoesNotRollback", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := startFinishedGroup(t, finishedGroupOpts{})
+			f.finishInitialFanout(t, ir.PartiallySucceeded)
+			require.Equal(t, ir.NodePartiallySucceeded, f.plan.GetNodeByName("fanout").Status())
+
+			require.NoError(t, f.retryETH(originalAttempt))
+			// Child is actually dispatched and then loses its result: must NOT
+			// roll back to PartiallySucceeded.
+			f.children.loseResult <- struct{}{}
+			synctest.Wait()
+
+			require.Equal(t, ir.NodeFailed, f.plan.GetNodeByName("fanout").Status())
+			require.Equal(t, []string{f.btc, f.sol, f.eth, f.eth}, f.children.snapshot().started)
+			require.Error(t, f.retryETH(originalAttempt))
+
+			close(f.holdRelease)
+			require.Error(t, <-f.done)
+			require.Equal(t, ir.Failed, f.runner.Status(f.ctx, f.plan))
+		})
+	})
+
+	t.Run("CancelAndTimeoutDuringSetupNotSwallowed", func(t *testing.T) {
+		t.Run("StepTimeoutDuringSetup", func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var calls atomic.Int32
+				f := startFinishedGroup(t, finishedGroupOpts{
+					fanoutOverride: func() (executor.Executor, bool) {
+						if calls.Add(1) == 2 {
+							// Exceed the 1s step timeout while inside setupExecutor,
+							// then let newParallelExecutor fail on missing WorkingDir.
+							time.Sleep(2 * time.Second)
+						}
+						return nil, false
+					},
+				})
+				f.finishInitialFanout(t, ir.PartiallySucceeded)
+				require.Equal(t, ir.NodePartiallySucceeded, f.plan.GetNodeByName("fanout").Status())
+
+				dag := runtime.GetDAGContext(f.ctx).DAG
+				dag.Steps[0].Timeout = time.Second
+				dag.Steps[0].Dir = filepath.Join(dag.WorkingDir, "missing-subdir")
+
+				require.NoError(t, f.retryETH(originalAttempt))
+				time.Sleep(3 * time.Second)
+				synctest.Wait()
+
+				// Step timeout during setupExecutor must NOT be swallowed by
+				// pre-dispatch restoration: fanout must fail with DeadlineExceeded.
+				fanout := f.plan.GetNodeByName("fanout")
+				require.Equal(t, ir.NodeFailed, fanout.Status())
+				require.ErrorIs(t, fanout.Error(), context.DeadlineExceeded)
+				require.Equal(t, []string{f.btc, f.sol, f.eth}, f.children.snapshot().started)
+
+				close(f.holdRelease)
+				err := <-f.done
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				require.Equal(t, ir.Failed, f.runner.Status(f.ctx, f.plan))
+			})
+		})
+
+		t.Run("CancelDuringSetup", func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var calls atomic.Int32
+				inSetup := make(chan struct{})
+				resumeSetup := make(chan struct{})
+				f := startFinishedGroup(t, finishedGroupOpts{
+					fanoutOverride: func() (executor.Executor, bool) {
+						if calls.Add(1) == 2 {
+							close(inSetup)
+							<-resumeSetup
+						}
+						return nil, false
+					},
+				})
+				f.finishInitialFanout(t, ir.PartiallySucceeded)
+				require.Equal(t, ir.NodePartiallySucceeded, f.plan.GetNodeByName("fanout").Status())
+
+				dag := runtime.GetDAGContext(f.ctx).DAG
+				dag.Steps[0].Dir = filepath.Join(dag.WorkingDir, "missing-subdir")
+
+				require.NoError(t, f.retryETH(originalAttempt))
+				<-inSetup
+				// Cancel the runner from another goroutine while fanout is inside
+				// setupExecutor, then let newParallelExecutor fail on missing dir.
+				f.runner.RequestStop(f.plan)
+				close(resumeSetup)
+				close(f.holdRelease)
+				synctest.Wait()
+				<-f.done
+				require.Equal(t, ir.Aborted, f.runner.Status(f.ctx, f.plan))
+				require.NotEqual(t, ir.NodePartiallySucceeded, f.plan.GetNodeByName("fanout").Status())
+				require.Equal(t, []string{f.btc, f.sol, f.eth}, f.children.snapshot().started)
+			})
 		})
 	})
 }
