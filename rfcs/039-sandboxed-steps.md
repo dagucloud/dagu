@@ -223,11 +223,13 @@ stops. Starting again takes under a second in the [prototype](#prototype).
 After an upgrade of Dagu, a running sandbox ends when its steps have, and starts
 again with the new version.
 
-**Keeping the disk.** The VM on a Mac has a disk of its own. gVisor holds what
-was written to the image's files only while it runs, so Dagu saves it when the
-last step has ended, and before the sandbox stops. A sandbox that is killed
-comes back as it was last saved. It loses installed tools at most, because the
-results are in the working directory.
+**Keeping the disk.** The VM on a Mac has a disk of its own. A VM that is
+killed comes back with its disk as after a power loss: ext4 recovers, and what
+was not written yet is lost. gVisor holds what was written to the image's files
+only while it runs, so Dagu saves it when the last step has ended, and before
+the sandbox stops. A sandbox that is killed comes back as it was last saved.
+Either loses installed tools at most, because the results are in the working
+directory.
 
 ### Files
 
@@ -357,8 +359,12 @@ profile must allow them for gVisor. A package that installs as root adds the
 profile. After any other install, `dagu sandbox check` prints it and the command
 that loads it.
 
-**macOS.** The VM has a disk, the shared folders, and vsock, and no other device
-that Dagu can leave out.
+**macOS.** The VM has the image, a disk of its own, the shared folders, vsock,
+and a source of random numbers, without which its kernel cannot seed its own.
+It has no other device: no network card, no console, and no memory balloon,
+since the framework's balloon cannot return memory that the guest freed. Dagu
+builds the guest kernel from upstream Linux with only what the VM and the
+programs of a sandbox need.
 
 **Dagu in a container.** Docker's default profiles refuse the namespaces that
 gVisor needs. The container needs two options, and no privileged mode, device,
@@ -465,12 +471,13 @@ waits and shows the reason.
 | Host | Files beside `dagu` |
 | --- | --- |
 | Linux | gVisor and init |
-| macOS | A signed helper that starts VMs, the guest kernel, init, and an empty disk |
+| macOS | A signed helper that starts VMs, the guest kernel, and init with `mke2fs` |
 
 gVisor adds tens of megabytes to a Linux package. macOS lets only a program with
 the virtualization entitlement start a VM. The helper has it, so `dagu` needs
 neither the entitlement nor cgo. macOS has no tool to format a Linux disk, so
-Dagu ships an empty one, which is small.
+init formats the disk of a new sandbox at its first start, with an `mke2fs`
+that Dagu builds with the kernel.
 
 Every package of Dagu holds these files: the installer, Homebrew, the container
 image, and Dagu Desktop. `dagu` uses only the versions of its own release,
@@ -535,7 +542,9 @@ digest, and the refused destinations.
   grows with what was installed. The first use of an image also downloads and
   unpacks it, which can take minutes on a slow network.
 - **Memory.** What the steps use, up to `memory` for each sandbox.
-  `max_running` bounds the total. A stopped sandbox holds none.
+  `max_running` bounds the total. A stopped sandbox holds none. On a Mac, a VM
+  holds the most that its steps used until it stops, because it returns no
+  memory that its guest freed.
 - **Disk.** Bounded by `max_disk`, as [Disk space](#disk-space) states. It does
   not grow with the number of runs.
 - **Stored per run.** The sandbox name and digest of each step, and the refused
@@ -664,5 +673,7 @@ Conformance tests for macOS need Apple silicon runners.
 4. Whether a sign-in in a sandbox keeps working over time, and whether vendors'
    terms allow it.
 5. Whether `exclude` needs more defaults, such as `target` or `vendor`.
-6. How the guest kernel for macOS is configured and how often it is rebuilt.
-   The kernel of Kata Containers has what the VM needs.
+6. How often the guest kernel for macOS is rebuilt. Dagu builds it from a
+   pinned release of a long-term line of Linux, with the configuration in
+   `internal/sandbox/vm/kernel`. A fix of that line that a step could use
+   needs a new release of Dagu.
