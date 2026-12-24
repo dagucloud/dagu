@@ -125,6 +125,35 @@ func TestRefusedShortfallOfNamespaceRefusal(t *testing.T) {
 	}
 }
 
+// A queued run says that the matching workers must support its identity when
+// they lack only that, and that they must support connections when they lack
+// those too. The scheduler finds it itself or reads the coordinator's refusal.
+func TestIdentityRunNeedsIdentityWorker(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now()
+	inline := &ir.DAG{Name: "etl", Identities: []ir.Identity{{Target: &ir.IdentityTarget{Provider: ir.IdentityProviderAWS}}}}
+	mixed := &ir.DAG{Name: "etl", Identities: inline.Identities, Steps: []ir.Step{
+		{Name: "read", ExecutorConfig: ir.ExecutorConfig{Type: "mcp", Config: map[string]any{"connection": "work"}}},
+	}}
+	shortfall := func(dag *ir.DAG, consumers ...string) queue.WorkerShortfall {
+		return queue.NewWorkerNeed(dag, "", false).Shortfall([]dispatch.WorkerHeartbeatRecord{
+			{WorkerID: "worker-1", LastHeartbeatAt: now.UnixMilli(), ConnectionConsumers: consumers},
+		}, now, time.Minute)
+	}
+
+	assert.Equal(t, queue.NoIdentityWorker, shortfall(inline))
+	assert.Equal(t, queue.NoIdentityWorker, shortfall(inline, spec.SupportedConnectionConsumers()...))
+	assert.Equal(t, queue.NoIdentityWorker, shortfall(mixed, spec.SupportedConnectionConsumers()...))
+	assert.Equal(t, queue.NoConnectionWorker, shortfall(mixed))
+	assert.Equal(t, queue.NoShortfall, shortfall(inline, "identity"))
+
+	assert.Equal(t, queue.NoIdentityWorker, queue.RefusedShortfall(errors.New(
+		"no workers match the required selector: the DAG uses an identity, which no matching worker supports; upgrade the matching workers")))
+	conditions := queue.NoIdentityWorker.Conditions(nil, now)
+	assert.Equal(t, "The DAG-run cannot start because its DAG uses an identity, which no healthy matching worker supports. Upgrade the matching workers.", conditions[0].Message)
+}
+
 // heartbeatsFunc is a store with the heartbeat of one worker.
 type heartbeatsFunc func() dispatch.WorkerHeartbeatRecord
 

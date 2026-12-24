@@ -590,6 +590,51 @@ func TestDispatchChatTaskWaitsForChatWorker(t *testing.T) {
 	assert.Equal(t, "no worker runs chat steps: upgrade the matching workers", status.Convert(err).Message())
 }
 
+// A run whose matching workers lack only the key identity says so, and not
+// that its DAG declares connections, which an inline identity does not.
+func TestDispatchIdentityTaskNamesIdentity(t *testing.T) {
+	t.Parallel()
+
+	// Only its context reads the key identity.
+	ctx := newIdentityFixture(t).ctx
+	cpu := map[string]string{"type": "cpu"}
+	heartbeatOlder := func(f *holdFixture) {
+		require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+			WorkerID: "worker-old", Labels: cpu, LastHeartbeatAt: time.Now().UnixMilli(),
+			ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
+		}))
+	}
+	identityTask := func(runID string) *coordinatorv1.Task {
+		task := cpuTask(runID)
+		task.Definition = "identity:\n  aws: arn:aws:iam::111122223333:role/dagu-etl\nsteps:\n  - name: load\n    run: ./load.sh\n"
+		return task
+	}
+
+	held := newHoldFixture(t, holdWait)
+	heartbeatOlder(held)
+	_, err := held.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: identityTask("run-held")})
+	require.NoError(t, err)
+	workerReady, ok := conditionOf(held.status(t, "run-held").Conditions, ir.DAGRunConditionWorkerReady)
+	require.True(t, ok)
+	assert.Equal(t, "No healthy matching worker supports identities. Upgrade the matching workers.", workerReady.Message)
+	ExpireHeldDispatchesForTest(held.h, time.Now().Add(2*holdWait))
+	assert.Equal(t, "no worker matched the selector {type: cpu} within 1m0s; the DAG uses an identity, so the matching workers must support it: upgrade older ones",
+		held.status(t, "run-held").Error)
+
+	const refusal = "no workers match the required selector: the DAG uses an identity, which no matching worker supports; upgrade the matching workers"
+	refused := newHoldFixture(t, 0)
+	heartbeatOlder(refused)
+	_, err = refused.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: identityTask("run-refused")})
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+	assert.Equal(t, refusal, status.Convert(err).Message())
+
+	bound := identityTask("run-bound")
+	bound.WorkerSelector = nil
+	bound.TargetWorkerId, bound.BoundNode = "worker-old", "worker-old"
+	_, err = refused.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: bound})
+	assert.Equal(t, `worker node "worker-old": `+refusal, status.Convert(err).Message())
+}
+
 // A run whose claude CLI has mcp_servers goes only to a worker that reports
 // the consumer mcp_servers.claude, and not to one that serves the MCP gateway
 // of chat.completion steps alone (Spec 095 "On a Worker").

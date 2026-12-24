@@ -136,6 +136,7 @@ var (
 	errNoAvailableWorkers           = errors.New("no available workers")
 	errNoMatchingWorkers            = errors.New("no workers match the required selector")
 	errNoConnectionWorkers          = fmt.Errorf("%w: the DAG declares connections, which no matching worker supports; upgrade the matching workers", errNoMatchingWorkers)
+	errNoIdentityWorkers            = fmt.Errorf("%w: the DAG uses an identity, which no matching worker supports; upgrade the matching workers", errNoMatchingWorkers)
 	errNoNamespaceWorkers           = fmt.Errorf("%w: the run belongs to another namespace than the default one, and no matching worker has namespaces on", errNoMatchingWorkers)
 	errNoAgentRunWorkers            = noMatchError("no worker runs agent.run: upgrade the matching workers")
 	errNoChatWorkers                = noMatchError("no worker runs chat steps: upgrade the matching workers")
@@ -891,7 +892,7 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 		}
 	}
 	if shortfall != nil && req.Task.BoundNode != "" {
-		if errors.Is(shortfall, errNoConnectionWorkers) || errors.Is(shortfall, errNoAgentRunWorkers) ||
+		if errors.Is(shortfall, errNoConnectionWorkers) || errors.Is(shortfall, errNoIdentityWorkers) || errors.Is(shortfall, errNoAgentRunWorkers) ||
 			errors.Is(shortfall, errNoChatWorkers) || errors.Is(shortfall, errNoNamespaceWorkers) {
 			return nil, status.Errorf(codes.FailedPrecondition, "worker node %q: %v", req.Task.BoundNode, shortfall)
 		}
@@ -2064,10 +2065,11 @@ func (h *Handler) markPreparedAttemptDispatchFailed(ctx context.Context, task *c
 // none carries the task's selector or target, errNoConnectionWorkers when
 // none of those runs every connection consumer that needs reports the task
 // uses, errNoAgentRunWorkers when agent.run is the only consumer they lack,
-// errNoChatWorkers when chat steps are,
-// errNoNamespaceWorkers when none of those runs another namespace's task
-// and the task is one, nil when one can take it. needs is called only once
-// the first two pass, so a dispatch they refuse loads no definition.
+// errNoChatWorkers when chat steps are, errNoIdentityWorkers when the key
+// identity is, errNoNamespaceWorkers when none of those runs another
+// namespace's task and the task is one, nil when one can take it. needs is
+// called only once the first two pass, so a dispatch they refuse loads no
+// definition.
 func workerShortfall(healthyWorkers []dispatch.WorkerHeartbeatRecord, task *coordinatorv1.Task, needs func() taskNeeds) error {
 	if len(healthyWorkers) == 0 {
 		return errNoAvailableWorkers
@@ -2088,7 +2090,8 @@ func workerShortfall(healthyWorkers []dispatch.WorkerHeartbeatRecord, task *coor
 // connectionShortfall tells why no worker of workers that carries selector
 // and targetWorkerID runs each of consumers: errNoChatWorkers when one runs
 // each of them but chat steps, errNoAgentRunWorkers when one runs each of
-// them but agent.run, errNoConnectionWorkers otherwise.
+// them but agent.run, errNoIdentityWorkers when one runs each of them but
+// identity, errNoConnectionWorkers otherwise.
 func connectionShortfall(workers []dispatch.WorkerHeartbeatRecord, selector map[string]string, targetWorkerID string, consumers []string) error {
 	withoutChat := slices.DeleteFunc(slices.Clone(consumers), func(consumer string) bool {
 		return consumer == spec.ConnectionConsumerChat
@@ -2101,6 +2104,12 @@ func connectionShortfall(workers []dispatch.WorkerHeartbeatRecord, selector map[
 	})
 	if len(others) < len(consumers) && anyWorkerMatches(workers, selector, targetWorkerID, taskNeeds{connectionConsumers: others}) {
 		return errNoAgentRunWorkers
+	}
+	withoutIdentity := slices.DeleteFunc(slices.Clone(consumers), func(consumer string) bool {
+		return consumer == connection.ConsumerIdentity
+	})
+	if len(withoutIdentity) < len(consumers) && anyWorkerMatches(workers, selector, targetWorkerID, taskNeeds{connectionConsumers: withoutIdentity}) {
+		return errNoIdentityWorkers
 	}
 	return errNoConnectionWorkers
 }
@@ -2153,6 +2162,8 @@ func (h *Handler) markPreparedAttemptHeld(ctx context.Context, task *coordinator
 		conditions = ir.NoNamespaceWorkerConditions(now)
 	case errors.Is(shortfall, errNoConnectionWorkers):
 		conditions = ir.NoConnectionWorkerConditions(now)
+	case errors.Is(shortfall, errNoIdentityWorkers):
+		conditions = ir.NoIdentityWorkerConditions(now)
 	case errors.Is(shortfall, errNoAgentRunWorkers):
 		conditions = ir.NoAgentRunWorkerConditions(now)
 	case errors.Is(shortfall, errNoChatWorkers):
@@ -2490,7 +2501,11 @@ func heldDispatchFailure(task *dispatch.DispatchTask, wait time.Duration) string
 	default:
 		reason = fmt.Sprintf("no worker became available within %s", wait)
 	}
-	if task.NeedsConnectionTokens {
+	switch {
+	case slices.Contains(task.ConnectionConsumers, connection.ConsumerIdentity):
+		// Every worker that supports identities supports connections.
+		reason += "; the DAG uses an identity, so the matching workers must support it: upgrade older ones"
+	case task.NeedsConnectionTokens:
 		reason += "; the DAG declares connections, so the matching workers must support them: upgrade older ones"
 	}
 	return reason
