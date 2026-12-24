@@ -590,6 +590,13 @@ function SandboxActionDialog({
       initialFocus={deleting ? 'cancel' : 'confirm'}
     >
       <div className="space-y-2 text-sm">
+        {pending?.sandbox.deletedNamespaceId && (
+          <p>
+            {ts('It belongs to the deleted namespace {namespace}.', {
+              namespace: pending.sandbox.namespace,
+            })}
+          </p>
+        )}
         <p>
           {deleting
             ? ts(

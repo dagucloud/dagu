@@ -203,8 +203,9 @@ describe('SandboxesPage', () => {
 
   // A namespace delete leaves the sandboxes of the namespace, which a user
   // with a role in every namespace stops and deletes with that role. The
-  // page tells them from those of a namespace created again under the same
-  // name, and names the deleted namespace by its ID.
+  // page and its dialog tell them from those of a namespace created again
+  // under the same name, and the request names the deleted namespace by its
+  // ID.
   it('stops a sandbox of a deleted namespace by its ID, and opens no terminal in it', async () => {
     const deletedNamespaceId = '0b6d1a3e-5c1f-4e7a-9d0b-2f8c1e6a7b3d';
     answer([
@@ -240,11 +241,9 @@ describe('SandboxesPage', () => {
       screen.getAllByRole('menuitem').map((item) => item.textContent)
     ).toEqual(['Stop', 'Delete']);
     await userEvent.click(screen.getByRole('menuitem', { name: 'Stop' }));
-    await userEvent.click(
-      within(
-        screen.getByRole('dialog', { name: 'Stop sandbox dev' })
-      ).getByRole('button', { name: 'Stop' })
-    );
+    const dialog = screen.getByRole('dialog', { name: 'Stop sandbox dev' });
+    within(dialog).getByText('It belongs to the deleted namespace team.');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Stop' }));
 
     expect(POST).toHaveBeenCalledWith('/sandboxes/{namespace}/{name}/stop', {
       params: {
