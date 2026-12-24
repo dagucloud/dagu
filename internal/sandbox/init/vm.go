@@ -7,10 +7,8 @@ package main
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -106,8 +104,9 @@ func stopOnClose(console *os.File) {
 // mountRoot builds the root of the sandbox in newRoot, and moves init into
 // it.
 func mountRoot() error {
+	// The RAM disk is new at each start, and only init sees these folders.
 	for _, dir := range []string{"/proc", imageDir, diskDir, newRoot} {
-		if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+		if err := os.Mkdir(dir, 0o700); err != nil {
 			return err
 		}
 	}
@@ -127,10 +126,13 @@ func mountRoot() error {
 		return fmt.Errorf("the disk of the sandbox: %w", err)
 	}
 	upper, work := path.Join(diskDir, "upper"), path.Join(diskDir, "work")
-	for _, dir := range []string{upper, work} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
+	// The upper folder is the root folder of the sandbox, which its every
+	// user reads.
+	if err := os.MkdirAll(upper, 0o755); err != nil { //nolint:gosec // the root folder keeps the usual mode.
+		return err
+	}
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		return err
 	}
 	options := "lowerdir=" + imageDir + ",upperdir=" + upper + ",workdir=" + work
 	if err := mount("overlay", newRoot, "overlay", 0, options); err != nil {
