@@ -142,6 +142,9 @@ type DAG struct {
 	// resolved them. Base-config entries come before it, and entries added for
 	// a run, such as dotenv values, come after it.
 	RootEnvSpan EnvSpan `json:"-"`
+	// RootEnvText holds the entries that RootEnvSpan locates as the DAG writes
+	// them, before loading resolved them.
+	RootEnvText []string `json:"-"`
 	// Unplaced reports whether the load left the queue or worker selector as
 	// written. A DAG loaded so shows what the file says; a run needs the DAG
 	// loaded with its params.
@@ -1032,6 +1035,12 @@ func (d *DAG) DateNames() map[string]any {
 		names[spec.Name] = ""
 	}
 	return names
+}
+
+// EnvAsWritten returns Env with the DAG's own root entries as the DAG writes
+// them, for an evaluation in another environment than the one of the load.
+func (d *DAG) EnvAsWritten() []string {
+	return slices.Concat(d.Env[:d.RootEnvSpan.Start], d.RootEnvText, d.Env[d.RootEnvSpan.End:])
 }
 
 // ParamDeclarations returns named parameters that can be referenced through ${params.name}.

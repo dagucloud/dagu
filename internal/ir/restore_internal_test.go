@@ -33,6 +33,7 @@ var restoredFields = map[string]bool{
 	"RegistryAuths":      true,
 	"RuntimeResolved":    true,
 	"RootEnvSpan":        true,
+	"RootEnvText":        true,
 	"Harness":            true,
 	"Harnesses":          true,
 	"Kubernetes":         true,

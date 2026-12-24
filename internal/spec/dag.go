@@ -1572,10 +1572,13 @@ func (s *dagBuildState) keepGivenParams() {
 func (s *dagBuildState) markEnvEvaluated() {
 	s.result.EnvEvaluated = !s.ctx.opts.Has(buildFlagNoEval)
 	s.result.RuntimeResolved = s.ctx.opts.RuntimeResolved || (s.result.EnvEvaluated && len(s.result.Dotenv) == 0)
-	s.result.RootEnvSpan = ir.EnvSpan{}
+	s.result.RootEnvSpan, s.result.RootEnvText = ir.EnvSpan{}, nil
 	if s.result.EnvEvaluated {
 		end := len(s.result.Env)
 		s.result.RootEnvSpan = ir.EnvSpan{Start: max(end-s.ownEnv, 0), End: end}
+		for _, entry := range s.spec.Env.Entries() {
+			s.result.RootEnvText = append(s.result.RootEnvText, entry.Key+"="+entry.Value)
+		}
 	}
 }
 
