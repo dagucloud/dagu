@@ -2017,6 +2017,7 @@ steps:
 		Target:                     "rollout",
 		ParentDagRunName:           "rollout",
 		DagRunId:                   "run-1",
+		Definition:                 string(definition),
 		TargetWorkerId:             "tokyo-gw",
 		BoundNode:                  "tokyo-gw",
 		NodeStep:                   "deploy",
@@ -2062,23 +2063,29 @@ func TestLoadDAGRefusesLostNodeStep(t *testing.T) {
 	}
 }
 
+// The workspace of an inline child holds the file of its parent. The child
+// takes the params of the task, which the parent does not know.
 func TestLoadDAGSelectsInlineTargetFromWorkspace(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "input.txt"), []byte("input"), 0o600))
+	const child = `name: child
+params:
+  - name: REGION
+    default: tokyo
+steps:
+  - name: child-step
+    run: cat input.txt
+    dependencies: input.txt
+`
 	definition := []byte(`name: root
 labels: [workspace=ops]
 steps:
   - name: root-step
     run: echo root
 ---
-name: child
-steps:
-  - name: child-step
-    run: cat input.txt
-    dependencies: input.txt
-`)
+` + child)
 	desc, archive, err := workspacebundle.PackDirectory(root, workspacebundle.PackOptions{
 		DAGPath:  "dag.yaml",
 		DAGData:  definition,
@@ -2090,9 +2097,13 @@ steps:
 		data:                        archive,
 	}
 	handler := &remoteTaskHandler{coordinatorClient: client, config: &config.Config{}}
+	baseWorkspace := "ops"
 	task := &coordinatorv1.Task{
 		Target:                     "child",
 		DagRunId:                   "run-1",
+		Definition:                 child,
+		Params:                     "REGION=osaka",
+		BaseConfigWorkspace:        &baseWorkspace,
 		WorkspaceBundleDigest:      desc.Digest,
 		WorkspaceBundleSize:        desc.Size,
 		WorkspaceBundleDagPath:     desc.DAGPath,
@@ -2106,15 +2117,16 @@ steps:
 	require.NotNil(t, loaded.workspaceSeed)
 	require.Len(t, loaded.dag.Steps, 1)
 	assert.Equal(t, "child-step", loaded.dag.Steps[0].Name)
+	assert.Equal(t, []string{"REGION=osaka"}, loaded.dag.Params)
 	baseDir := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(baseDir, "ops"), 0750))
 	require.NoError(t, os.WriteFile(filepath.Join(baseDir, "ops", "base.yaml"), []byte("smtp:\n  host: ops.example\n"), 0600))
-	child, err := spec.RefreshBaseSMTP(loaded.dag, spec.WithWorkspaceBaseConfigDir(baseDir))
+	refreshed, err := spec.RefreshBaseSMTP(loaded.dag, spec.WithWorkspaceBaseConfigDir(baseDir))
 	require.NoError(t, err)
-	child, err = spec.RebuildFromYAML(context.Background(), child)
+	refreshed, err = spec.RebuildFromYAML(context.Background(), refreshed)
 	require.NoError(t, err)
-	require.NotNil(t, child.SMTP)
-	assert.Equal(t, "ops.example", child.SMTP.Host)
+	require.NotNil(t, refreshed.SMTP)
+	assert.Equal(t, "ops.example", refreshed.SMTP.Host)
 }
 
 func TestLoadDAG_CleanupErrorLogged(t *testing.T) {

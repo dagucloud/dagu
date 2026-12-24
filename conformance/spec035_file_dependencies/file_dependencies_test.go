@@ -17,8 +17,10 @@ func TestLocalFileDependencies(t *testing.T) {
 	}
 
 	dagu := harness.NewRunner(t)
-	result := dagu.Run("start", "local.yaml")
-	result.ExpectExitCode(0)
+	for _, file := range []string{"local.yaml", "inline-child.yaml"} {
+		result := dagu.Run("start", file)
+		result.ExpectExitCode(0)
+	}
 }
 
 func TestFileDependenciesRejectValueReferences(t *testing.T) {
