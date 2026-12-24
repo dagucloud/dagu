@@ -2416,19 +2416,30 @@ func contextTimeString(t time.Time) string {
 
 func (a *Agent) prepareWorkDir(ctx context.Context, attempt runstate.Attempt) (func(), error) {
 	if a.workDir != "" {
-		return nil, a.prepareWorkspace(ctx)
+		return nil, a.prepareWorkspace(ctx, false)
 	}
 	if attempt == nil {
 		return nil, nil
 	}
 
+	keep := a.keepsFiles()
+	var waited os.FileInfo
+	if keep {
+		// The next call makes the directory again when it is gone.
+		waited, _ = os.Stat(a.retryTarget.WorkingDir)
+	}
 	var err error
 	a.workDir, err = attempt.MaterializeWorkDir(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("materialize DAG-run work directory: %w", err)
 	}
 	if a.workDir != "" {
-		return nil, a.prepareWorkspace(ctx)
+		if keep {
+			if err := a.checkKeptFiles(waited); err != nil {
+				return nil, err
+			}
+		}
+		return nil, a.prepareWorkspace(ctx, keep)
 	}
 
 	// The work directory gets a random name, so that no other user can make
@@ -2443,15 +2454,27 @@ func (a *Agent) prepareWorkDir(ctx context.Context, attempt runstate.Attempt) (f
 			logger.Warn(ctx, "Failed to remove temp work dir", tag.Error(err))
 		}
 	}
-	if err := a.prepareWorkspace(ctx); err != nil {
+	if err := a.prepareWorkspace(ctx, false); err != nil {
 		cleanup()
 		return nil, err
 	}
 	return cleanup, nil
 }
 
-func (a *Agent) prepareWorkspace(ctx context.Context) error {
+// prepareWorkspace puts the file dependencies of the DAG into the run's work
+// directory, and runs the DAG there. With keep, the directory has the files
+// that the run waited with, which a person may have reviewed, and they stay as
+// they are.
+func (a *Agent) prepareWorkspace(ctx context.Context, keep bool) error {
 	alreadyMaterialized := a.workspaceSeed != nil
+	if keep && runtimeexec.HasDAGFileDependencies(a.dag) {
+		a.runInWorkDir()
+		if len(a.dag.LocalDAGs) == 0 {
+			return nil
+		}
+		// The inline child DAGs get the files from here.
+		alreadyMaterialized = true
+	}
 	if a.workspaceSeed == nil {
 		prepare := runtimeexec.PrepareLocalDAGWorkspace
 		if dispatch.IsRemoteWorkerID(a.workerID) {
@@ -2470,20 +2493,29 @@ func (a *Agent) prepareWorkspace(ctx context.Context) error {
 		return fmt.Errorf("DAG file dependencies require a run working directory")
 	}
 	if !alreadyMaterialized {
-		if err := workspacebundle.Extract(
-			a.workspaceSeed.Archive,
-			a.workDir,
-			a.workspaceSeed.Descriptor,
-			workspacebundle.DefaultLimits(),
-		); err != nil {
+		var err error
+		if a.retryTarget != nil {
+			err = overlayWorkspace(a.workspaceSeed, a.workDir)
+		} else {
+			err = workspacebundle.Extract(
+				a.workspaceSeed.Archive,
+				a.workDir,
+				a.workspaceSeed.Descriptor,
+				workspacebundle.DefaultLimits(),
+			)
+		}
+		if err != nil {
 			return fmt.Errorf("materialize DAG file dependencies: %w", err)
 		}
 	}
+	a.runInWorkDir()
+	return nil
+}
 
+func (a *Agent) runInWorkDir() {
 	a.dag = a.dag.Clone()
 	a.dag.WorkingDir = a.workDir
 	a.dag.WorkingDirExplicit = true
-	return nil
 }
 
 func appendDAGRunError(current string, err error) string {
