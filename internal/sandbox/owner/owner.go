@@ -200,7 +200,7 @@ func newOwner(stdin io.Reader) (*owner, error) {
 		cfg:      cfg,
 		kind:     k,
 		build:    build,
-		log:      log.New(os.Stderr, "", log.LstdFlags),
+		log:      log.New(newBoundedLog(os.Stderr, maxLog), "", log.LstdFlags),
 		events:   make(chan func()),
 		ended:    make(chan struct{}),
 		leases:   map[string]*lease{},
