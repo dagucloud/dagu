@@ -20,6 +20,14 @@ Implemented so far, with the switch on:
   one that the dry run reaches, which leaves out the handlers of failure,
   abort, and wait.
 
+Built for Linux, but not yet used by any step:
+
+- The sandbox of a name or of a DAG run of
+  [Which Sandbox a Step Uses](#which-sandbox-a-step-uses),
+  [Life of a Sandbox](#life-of-a-sandbox), the limits of `memory` and `disk` of
+  [Limits](#limits), `sandbox.deny_network`, and the check of the host of
+  [Hosts](#hosts), without `dagu sandbox check`.
+
 ## Scope
 
 This spec defines:
@@ -167,8 +175,9 @@ A step that asks for others waits until the sandbox is idle. Then:
 
 - For another `image`, Dagu deletes the sandbox and makes a new one from that
   image. The step's log says so.
-- For another `network`, `cpus`, `memory`, or `disk`, Dagu restarts the sandbox and
-  keeps its files.
+- For another `network`, `cpus`, `memory`, or `disk`, or another
+  `sandbox.deny_network` of the configuration, Dagu restarts the sandbox and keeps
+  its files.
 
 While a step waits for this, steps that come after it and use the current settings
 wait too, so that it gets its turn. `exclude` is not such a setting. It belongs
@@ -186,8 +195,11 @@ A stop keeps the files. The next step finds what earlier steps installed, with t
 same owners and modes, and does not find what they deleted.
 
 If a sandbox ends without a stop, because Dagu was killed or the host lost power,
-it can come back with its files as they were at an earlier stop. Files of the
-working directory are not affected.
+it can come back without some or all of the changes that steps made to its files
+since it last stopped. Files of the working directory are not affected. If Dagu
+could not save the files when the sandbox was last idle or stopped, it comes back
+with those of an earlier save, or with those of its image when it has none, and
+the log of the step that starts it next says so.
 
 When a step ends, Dagu ends the processes that it started, as on the host. If the
 process of a run ends without ending its steps, the commands of those steps end
@@ -209,7 +221,9 @@ These are shared too, each at its host path:
 - the folders that `DAG_RUN_ARTIFACTS_DIR` and `DAG_RUN_WORK_DIR` name
 
 No other file of the host is visible. A symbolic link in a shared folder leads to
-a path in the sandbox, not on the host.
+a path in the sandbox, not on the host. A path that a step shares cannot pass
+through a symbolic link on the host, since a program in a sandbox can make one in
+a shared folder.
 
 Steps with different working directories can use one sandbox at the same time. A
 step that starts does not disturb the open files of another. Each working directory
@@ -378,9 +392,10 @@ working directory, logs, and artifacts.
 
 ### Limits
 
-- A process that would take the sandbox over `memory` is killed, or another process
+- A process that takes the sandbox over `memory` is killed, or another process
   of the sandbox is. A step whose command is killed for this fails, and its log
-  names the limit.
+  names the limit. A sandbox that stays over `memory`, as with files in memory,
+  ends.
 - A write that would take the sandbox over `disk` fails as on a full disk. The log
   of the step names the limit. The working directory does not count.
 
@@ -426,13 +441,16 @@ These fail the step before its command runs. The error gives the reason:
 - the image cannot be pulled, or has no build for this CPU architecture
 - a limit of [Configuration](#configuration) does not allow the sandbox
 - an excluded path is a file or a symbolic link
+- a shared path, such as the working directory, passes through a symbolic link
+- the kept files of the sandbox cannot be read or restored, as when they do not
+  fit a smaller `disk`. Dagu keeps them for a later start
 - the shell or the CLI is not in the sandbox
 
 If a sandbox ends while steps run in it, those steps fail, and their error says so.
 `retry_policy` applies. The next step that needs the sandbox starts it again.
 
-If the kept files of a sandbox cannot be read, Dagu makes the sandbox again from its
-image. The step's log says so.
+If the kept files of a sandbox are not as Dagu saved them, Dagu makes the sandbox
+again from its image. The step's log says so.
 
 A stop or a timeout of a step sends its signal to the processes of that step, and
 kills them after the grace period that applies on the host. The sandbox and its

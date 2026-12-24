@@ -54,10 +54,7 @@ export function DAGIdentities({
       <ul className="space-y-2">
         {dag.identities.map((identity) => (
           <IdentityItem
-            key={
-              identity.connection ??
-              JSON.stringify([identity.provider, identity.identity])
-            }
+            key={identity.name}
             identity={identity}
             fileName={fileName}
             workspace={workspace || GLOBAL_WORKSPACE}
@@ -69,7 +66,7 @@ export function DAGIdentities({
 }
 
 function IdentityItem({
-  identity: { connection, provider, identity, ofDag, steps, secrets },
+  identity: { name, connection, provider, identity, ofDag, steps, secrets },
   fileName,
   workspace,
 }: {
@@ -83,7 +80,6 @@ function IdentityItem({
   const { enabled: namespacesEnabled } = useNamespaces();
   const [open, setOpen] = useState(false);
   const owner = namespacesEnabled ? GLOBAL_WORKSPACE : workspace;
-  const name = connection ?? (provider ? PROVIDER_LABELS[provider] : '');
   return (
     <li className="min-w-0 rounded-md border border-border text-sm">
       <button
@@ -100,7 +96,9 @@ function IdentityItem({
         />
         <span className="min-w-0 flex-1 space-y-0.5">
           <span className="flex flex-wrap items-center gap-1.5">
-            <span className="break-all font-medium">{name}</span>
+            <span className="break-all font-medium">
+              {provider ? PROVIDER_LABELS[provider] : name}
+            </span>
             {connection && <Badge size="sm">{ts('Connection')}</Badge>}
             {ofDag && <Badge size="sm">{ts('DAG default')}</Badge>}
           </span>
@@ -128,7 +126,7 @@ function IdentityItem({
           )}
           {identity && <IdentitySettingsList identity={identity} />}
           <IdentitySetup
-            identity={connection ? { connection } : { provider, identity }}
+            identity={name}
             provider={provider}
             scope={provider && identity && scopeOf(provider, identity)}
             dag={fileName}

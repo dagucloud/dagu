@@ -6,11 +6,9 @@ package cmd
 import (
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
@@ -24,10 +22,8 @@ type identitySetting struct {
 }
 
 const (
-	identityScopeSetting          = "scope"
-	identityProjectSetting        = "project"
-	identityAccountSetting        = "service_account"
-	identityVaultNamespaceSetting = "vault_namespace"
+	identityScopeSetting   = "scope"
+	identityProjectSetting = "project"
 	// identityProjectFlag is the flag of identityProjectSetting: --project is
 	// the old name of --namespace.
 	identityProjectFlag = "gcp-project"
@@ -54,20 +50,20 @@ func identityFlagName(key string) string {
 // setting's name. A connection does not hold the scope as text, so
 // identityScopeFlag stands for it.
 var identitySettings = map[string]identitySetting{
-	"role_arn":                    {label: "Role ARN", usage: "ARN of the IAM role to assume", value: func(i *api.ConnectionIdentity) **string { return &i.RoleArn }},
-	"region":                      {label: "Region", usage: "AWS region of the token exchange and of the tools", value: func(i *api.ConnectionIdentity) **string { return &i.Region }},
-	"pool_provider":               {label: "Pool provider", usage: "Workload identity pool provider, as projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>", value: func(i *api.ConnectionIdentity) **string { return &i.PoolProvider }},
-	identityAccountSetting:        {label: "Service account", usage: "Email of a service account to impersonate", value: func(i *api.ConnectionIdentity) **string { return &i.ServiceAccount }},
-	identityProjectSetting:        {label: "Project", usage: "Google Cloud project that the tools work in", value: func(i *api.ConnectionIdentity) **string { return &i.Project }},
-	"tenant_id":                   {label: "Tenant ID", usage: "Microsoft Entra tenant, by ID or domain name", value: func(i *api.ConnectionIdentity) **string { return &i.TenantId }},
-	"client_id":                   {label: "Client ID", usage: "Client ID of the app registration or the managed identity", value: func(i *api.ConnectionIdentity) **string { return &i.ClientId }},
-	"authority_host":              {label: "Authority host", usage: "HTTPS URL of a national cloud's sign-in endpoint (default: the public cloud's)", value: func(i *api.ConnectionIdentity) **string { return &i.AuthorityHost }},
-	"address":                     {label: "Address", usage: "HTTPS URL of the Vault server", value: func(i *api.ConnectionIdentity) **string { return &i.Address }},
-	"role":                        {label: "Role", usage: "Role of the JWT auth method", value: func(i *api.ConnectionIdentity) **string { return &i.Role }},
-	"mount":                       {label: "Mount", usage: "Path of the JWT auth method (default: " + ir.DefaultVaultIdentityMount + ")", value: func(i *api.ConnectionIdentity) **string { return &i.Mount }},
-	identityVaultNamespaceSetting: {label: "Vault namespace", usage: "Vault namespace of the auth method", value: func(i *api.ConnectionIdentity) **string { return &i.VaultNamespace }},
-	"ca_cert":                     {label: "CA certificate", usage: "File with the CA certificate of the Vault server, on the host that calls it (default: the host's own CAs)", value: func(i *api.ConnectionIdentity) **string { return &i.CaCert }},
-	"audience":                    {label: "Audience", usage: "Audience of a token", value: func(i *api.ConnectionIdentity) **string { return &i.Audience }},
+	"role_arn":             {label: "Role ARN", usage: "ARN of the IAM role to assume", value: func(i *api.ConnectionIdentity) **string { return &i.RoleArn }},
+	"region":               {label: "Region", usage: "AWS region of the token exchange and of the tools", value: func(i *api.ConnectionIdentity) **string { return &i.Region }},
+	"pool_provider":        {label: "Pool provider", usage: "Workload identity pool provider, as projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>", value: func(i *api.ConnectionIdentity) **string { return &i.PoolProvider }},
+	"service_account":      {label: "Service account", usage: "Email of a service account to impersonate", value: func(i *api.ConnectionIdentity) **string { return &i.ServiceAccount }},
+	identityProjectSetting: {label: "Project", usage: "Google Cloud project that the tools work in", value: func(i *api.ConnectionIdentity) **string { return &i.Project }},
+	"tenant_id":            {label: "Tenant ID", usage: "Microsoft Entra tenant, by ID or domain name", value: func(i *api.ConnectionIdentity) **string { return &i.TenantId }},
+	"client_id":            {label: "Client ID", usage: "Client ID of the app registration or the managed identity", value: func(i *api.ConnectionIdentity) **string { return &i.ClientId }},
+	"authority_host":       {label: "Authority host", usage: "HTTPS URL of a national cloud's sign-in endpoint (default: the public cloud's)", value: func(i *api.ConnectionIdentity) **string { return &i.AuthorityHost }},
+	"address":              {label: "Address", usage: "HTTPS URL of the Vault server", value: func(i *api.ConnectionIdentity) **string { return &i.Address }},
+	"role":                 {label: "Role", usage: "Role of the JWT auth method", value: func(i *api.ConnectionIdentity) **string { return &i.Role }},
+	"mount":                {label: "Mount", usage: "Path of the JWT auth method (default: " + ir.DefaultVaultIdentityMount + ")", value: func(i *api.ConnectionIdentity) **string { return &i.Mount }},
+	"vault_namespace":      {label: "Vault namespace", usage: "Vault namespace of the auth method", value: func(i *api.ConnectionIdentity) **string { return &i.VaultNamespace }},
+	"ca_cert":              {label: "CA certificate", usage: "File with the CA certificate of the Vault server, on the host that calls it (default: the host's own CAs)", value: func(i *api.ConnectionIdentity) **string { return &i.CaCert }},
+	"audience":             {label: "Audience", usage: "Audience of a token", value: func(i *api.ConnectionIdentity) **string { return &i.Audience }},
 }
 
 // identityProviderTitles names the providers in help.
@@ -151,17 +147,17 @@ func identityOf(target *ir.IdentityTarget) *api.ConnectionIdentity {
 	return identity
 }
 
-// identityRows returns the settings of an identity connection. One that is not
-// set has no value.
-func identityRows(conn *api.Connection) []labeledValue {
-	if conn.Identity == nil {
+// identityRows returns the settings of identity, whose target is at provider,
+// or nothing for a nil one. One that is not set has no value.
+func identityRows(provider api.ConnectionProviderName, identity *api.ConnectionIdentity) []labeledValue {
+	if identity == nil {
 		return nil
 	}
 	var rows []labeledValue
-	for _, setting := range identitySettingsOf(ir.NewIdentityTarget(ir.IdentityProvider(conn.Provider))) {
-		rows = append(rows, labeledValue{setting.label, derefString(*setting.value(conn.Identity))})
+	for _, setting := range identitySettingsOf(ir.NewIdentityTarget(ir.IdentityProvider(provider))) {
+		rows = append(rows, labeledValue{setting.label, derefString(*setting.value(identity))})
 	}
-	if scope := conn.Identity.Scope; scope != nil {
+	if scope := identity.Scope; scope != nil {
 		rows = append(rows, labeledValue{"Scope", string(*scope)})
 	}
 	return rows
@@ -183,23 +179,4 @@ func identityBrief(conn *api.Connection) string {
 		settings = append(settings, identityScopeSetting+"="+string(*scope))
 	}
 	return strings.Join(settings, ", ")
-}
-
-// printIdentityTest prints the token's claims, the provider's answer, and what
-// the trust must hold. It fails when the test of name failed.
-func printIdentityTest(out io.Writer, name string, result *probe.Result) error {
-	printLabeled(out, "", []labeledValue{
-		{"Issuer", result.Issuer},
-		{"Subject", result.Subject},
-		{"Audience", result.Audience},
-		{"Accepted as", result.Principal},
-		{"Failed", result.Failure},
-	})
-	for _, text := range append([]string{result.Trust}, result.Notes...) {
-		_, _ = fmt.Fprintf(out, "\n%s\n", printable(text))
-	}
-	if result.Failure != "" {
-		return fmt.Errorf("the test of %s failed", name)
-	}
-	return nil
 }

@@ -54,13 +54,14 @@ export function Step({
 
 /**
  * A block of shell or config text with a button that copies exactly it. Long
- * lines wrap on screen only.
+ * lines wrap on screen only, or scroll sideways with keepLines.
  */
 export function CommandBlock({
   text,
   label,
   copiedLabel,
   autoFocus,
+  keepLines,
   className,
 }: {
   text: string;
@@ -69,12 +70,18 @@ export function CommandBlock({
   copiedLabel?: string;
   /** Focuses the copy button when it mounts. */
   autoFocus?: boolean;
+  keepLines?: boolean;
   className?: string;
 }) {
   const { ts } = useI18n();
   return (
     <div className={cn('relative', className)}>
-      <pre className="max-h-72 overflow-auto rounded-md border bg-muted px-3 py-2 pr-10 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all">
+      <pre
+        className={cn(
+          'max-h-72 overflow-auto rounded-md border bg-muted px-3 py-2 pr-10 font-mono text-xs leading-relaxed',
+          keepLines ? 'whitespace-pre' : 'whitespace-pre-wrap break-all'
+        )}
+      >
         {text}
       </pre>
       {/* A new text gets a new button, so "Copied" never names text it
@@ -86,7 +93,7 @@ export function CommandBlock({
         copiedLabel={copiedLabel && ts(copiedLabel)}
         autoFocus={autoFocus}
         size="sm"
-        className="absolute right-1.5 top-1.5"
+        className={cn('absolute right-1.5 top-1.5', keepLines && 'bg-muted')}
       />
     </div>
   );

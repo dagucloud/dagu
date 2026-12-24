@@ -85,7 +85,7 @@ var answeredFirst = []string{
 	"CreateNamespace", "DeleteNamespace", "DeleteUnattachedStateDirs", "RestoreUnattachedNamespace",
 	"UpdateNamespace",
 	// Workload identity is off.
-	"GetIdentitySetup", "RotateIdentityKeys",
+	"GetIdentitySetup", "RotateIdentityKeys", "TestIdentity",
 	// What they name does not exist.
 	"ApproveSubDAGRunStep", "CancelBackfill", "DeleteSecret", "DeleteView", "DisableSecret", "DismissBackfill",
 	"DownloadSkills", "EnableSecret", "EndSubDAGRunStepChat", "PushBackSubDAGRunStep", "RejectSubDAGRunStep",

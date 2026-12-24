@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -24,6 +25,8 @@ import (
 
 	generatedapi "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/connect"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/identitytest"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -408,39 +411,53 @@ func TestExternalAuthzModelChoices(t *testing.T) {
 	}, env.pdp.questions())
 }
 
-// The setup of an identity asks for the right to read what the request names: a
-// connection, a DAG, or both. One that names neither describes a connection.
-func TestExternalAuthzIdentitySetup(t *testing.T) {
+// The setup of an identity asks for the right to read connections, one of which
+// the identity can be, and the DAG that the request names. A test sends a token
+// of the DAG to the target of any connection, so it asks for the right to write
+// connections and the DAG, and to run it. Without a DAG, the token is that of
+// the namespace.
+func TestExternalAuthzIdentity(t *testing.T) {
 	t.Parallel()
-	const (
-		readConnections = "alice connections.read namespace:default"
-		readForecast    = "alice workflows.read workflow:default/forecast"
-	)
-	provider := new(generatedapi.ConnectionProviderNameAws)
+	body := func(dag string) *generatedapi.IdentityRequest {
+		return &generatedapi.IdentityRequest{Identity: new("warehouse"), Dag: &dag}
+	}
 	for name, tc := range map[string]struct {
-		body generatedapi.IdentitySetupRequest
-		asks []string
+		operation string
+		request   any
+		asks      []string
 	}{
-		"connection":        {generatedapi.IdentitySetupRequest{Connection: new("warehouse")}, []string{readConnections}},
-		"DAG":               {generatedapi.IdentitySetupRequest{Provider: provider, Dag: new("forecast.yaml")}, []string{readForecast}},
-		"connection of DAG": {generatedapi.IdentitySetupRequest{Connection: new("warehouse"), Dag: new("forecast")}, []string{readConnections, readForecast}},
-		"neither":           {generatedapi.IdentitySetupRequest{Provider: provider}, []string{readConnections}},
-		"empty DAG":         {generatedapi.IdentitySetupRequest{Provider: provider, Dag: new("")}, []string{readConnections}},
+		"setup": {
+			"GetIdentitySetup", generatedapi.GetIdentitySetupRequestObject{Body: body("")},
+			[]string{"alice connections.read namespace:default"},
+		},
+		"setup of DAG": {
+			"GetIdentitySetup", generatedapi.GetIdentitySetupRequestObject{Body: body("forecast.yaml")},
+			[]string{"alice connections.read namespace:default", "alice workflows.read workflow:default/forecast"},
+		},
+		"test": {
+			"TestIdentity", generatedapi.TestIdentityRequestObject{Body: body("")},
+			[]string{"alice connections.write namespace:default", "alice workflows.write namespace:default", "alice runs.start namespace:default"},
+		},
+		"test of DAG": {
+			"TestIdentity", generatedapi.TestIdentityRequestObject{Body: body("forecast")},
+			[]string{"alice connections.write namespace:default", "alice workflows.write workflow:default/forecast", "alice runs.start workflow:default/forecast"},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			route := externalRoute{
-				method: http.MethodPost, pattern: "/api/v1/identity/setup", operationID: "GetIdentitySetup", takesNamespace: true,
-				request: generatedapi.GetIdentitySetupRequestObject{Body: &tc.body},
-			}
+			const path = "/api/v1/identity"
+			route := externalRoute{method: http.MethodPost, pattern: path, operationID: tc.operation, takesNamespace: true, request: tc.request}
 			env := newExternalTestEnv(t, tc.asks...)
-			code, _ := env.serve(t, route, "/api/v1/identity/setup", "alice")
+			code, _ := env.serve(t, route, path, "alice")
 			require.Equal(t, http.StatusOK, code)
 			require.Equal(t, tc.asks, env.pdp.questions())
 
-			code, called := newExternalTestEnv(t, tc.asks[1:]...).serve(t, route, "/api/v1/identity/setup", "alice")
-			require.Equal(t, http.StatusForbidden, code)
-			require.False(t, called)
+			// Each right is needed.
+			for i := range tc.asks {
+				code, called := newExternalTestEnv(t, slices.Delete(slices.Clone(tc.asks), i, i+1)...).serve(t, route, path, "alice")
+				require.Equal(t, http.StatusForbidden, code)
+				require.False(t, called)
+			}
 		})
 	}
 }
@@ -673,6 +690,16 @@ func asSubject(sub string) context.Context {
 	return extauthz.WithSubject(context.Background(), extauthz.Subject{Type: extauthz.SubjectTypeUser, ID: sub})
 }
 
+// oneConnection is a store whose every name finds conn.
+type oneConnection struct {
+	connection.Store
+	conn *connection.Connection
+}
+
+func (s oneConnection) Get(context.Context, connection.Key) (*connection.Connection, error) {
+	return s.conn, nil
+}
+
 // Reading the setup of an identity creates the server's first key only for a
 // caller whom the PDP lets write connections.
 func TestExternalIdentityKey(t *testing.T) {
@@ -683,13 +710,16 @@ func TestExternalIdentityKey(t *testing.T) {
 		ID:       "0f9ad1c1-5c8e-4e0b-9d3c-7a1c2b3d4e5f",
 		Licensed: func(context.Context) (bool, error) { return true, nil },
 	}))
-	request := generatedapi.GetIdentitySetupRequestObject{Body: &generatedapi.IdentitySetupRequest{
-		Provider: new(generatedapi.ConnectionProviderNameVault),
-		Identity: &generatedapi.ConnectionIdentity{
-			Address: new("https://vault.example.com"), Role: new("etl"), Audience: new("vault"),
-			Scope: new(generatedapi.ConnectionIdentityScopeNamespace),
+	env.api.config.ConnectionsEnabled = true
+	env.api.connectEngine = &connect.Engine{}
+	env.api.connectionStore = oneConnection{conn: &connection.Connection{
+		Name: "warehouse", Provider: connection.ProviderVault, Grant: connection.GrantWorkloadIdentity,
+		Identity: &ir.IdentityTarget{
+			Provider: ir.IdentityProviderVault, Audience: "vault", Scope: ir.IdentityScopeNamespace,
+			Vault: &ir.VaultIdentity{Address: "https://vault.example.com", Role: "etl"},
 		},
 	}}
+	request := generatedapi.GetIdentitySetupRequestObject{Body: &generatedapi.IdentityRequest{Identity: new("warehouse")}}
 	setup := func(sub string) generatedapi.GetIdentitySetup200JSONResponse {
 		resp, err := env.api.GetIdentitySetup(asSubject(sub), request)
 		require.NoError(t, err)
@@ -809,8 +839,8 @@ func TestExternalOperationsCoverAPI(t *testing.T) {
 					requireRunAsName(t, id)
 				case scopeModelChoicesWorkflow:
 					require.Equalf(t, "ListModelChoices", id, "%s is checked on the workflow of a dag query parameter it lacks", id)
-				case scopeSetupConnection, scopeSetupWorkflow:
-					require.Equalf(t, "GetIdentitySetup", id, "%s is checked on the connection or DAG of a setup it does not return", id)
+				case scopeIdentityWorkflow:
+					require.Containsf(t, []string{"GetIdentitySetup", "TestIdentity"}, id, "%s is checked on the DAG of an identity it does not take", id)
 				case scopeNamespace, scopeNewWorkflow, scopeRenamedWorkflow, scopeValidatedWorkflow:
 					// These fit any path: they read the namespace or the body.
 				}

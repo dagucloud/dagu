@@ -25,9 +25,9 @@ func connectionAddIdentityCommand(provider ir.IdentityProvider) *cobra.Command {
 		Long: `Add an identity connection: the settings of a target that accepts the tokens
 of this server's workload identity. It holds no secret and signs in no account.
 
-A step names the connection to get a token for the target. The provider must
-trust the server first; 'dagu connection test' says what the trust must hold,
-and whether the provider accepts a token.`,
+A DAG or a step names the connection to get credentials for the target. The
+provider must trust the server first: 'dagu identity setup' prints what makes it
+do so, and 'dagu identity test' tests it.`,
 		Args: cobra.MaximumNArgs(1),
 	}, append(identityTargetFlags(provider), connectionWorkspaceFlag), func(ctx *Context, c *connectionCLI, args []string) error {
 		if !identityOn(ctx.Config) {
@@ -76,8 +76,8 @@ func (c *connectionCLI) addIdentity(ctx context.Context, name string, target *ir
 		return err
 	}
 	c.term.printf("Added identity connection %s.\n", conn.Name)
-	printLabeled(c.term.out, "", identityRows(conn))
-	c.term.printf("Run '%s' to see what the trust at the provider must hold, and whether it does.\n", c.command("test", conn.Name))
+	printLabeled(c.term.out, "", identityRows(conn.Provider, conn.Identity))
+	c.term.printf("\nAdd 'identity: %s' to a DAG. Then run 'dagu identity setup <dag>%s' and apply what it prints.\n", conn.Name, c.ownerFlags())
 	return nil
 }
 

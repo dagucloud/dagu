@@ -1,0 +1,15 @@
+{{- /* exists runs a command that reads something. It returns 1 when the answer
+holds the text of the dot, which says that there is no such thing, and stops the
+script at any other failure. */ -}}
+{{define "exists" -}}
+exists() {
+  if found=$("$@" 2>&1); then
+    return
+  fi
+  case $found in
+  *{{sh .}}*) return 1 ;;
+  esac
+  echo "$found" >&2
+  exit 1
+}
+{{- end -}}

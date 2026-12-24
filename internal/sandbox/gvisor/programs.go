@@ -1,0 +1,147 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package gvisor
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+// Version is the release of gVisor that this release of Dagu runs.
+const Version = "20261223.0"
+
+// ProgramsDir is the name of the folder beside the executable of Dagu that
+// holds the programs of sandboxes.
+const ProgramsDir = "dagu-sandbox"
+
+const (
+	runscFile = "runsc"
+	initFile  = "init"
+)
+
+// File is a program in the folder of programs, with the SHA-256 digest that
+// this release pins for it.
+type File struct {
+	// Path is the path of the file in the folder, with slashes.
+	Path string
+	// SHA256 is the digest of the file in hex.
+	SHA256 string
+}
+
+// gvisorFiles are the files of the gVisor release that Dagu runs, by CPU
+// architecture. Runsc runs the ones in gvisor-bin.
+var gvisorFiles = map[string][]File{
+	"amd64": {
+		{runscFile, "8b14e570917b88971fdb6a9b1b3d421c21a699d78d2dcba1098e2dec00b9fe45"},
+		{"gvisor-bin/gvisor_sentry", "22a55feb9e8456dc3bcece506451187ee18322aa7d579a77ee80ea4ee748b4aa"},
+		{"gvisor-bin/gvisor-sentry-prewarmer", "e93a0d2c15c1a9803d0b30ecc9445aca549a9fb4f01343f81031ccdee2cf9f18"},
+	},
+	"arm64": {
+		{runscFile, "8371e114a300c8e871cde4acb6526025250ab61d416e461c8aa715cd763569ef"},
+		{"gvisor-bin/gvisor_sentry", "326e94f8c015ab865764310f00fd407fe9e81479de4fcd7945d9ba85dd6b6ae9"},
+		{"gvisor-bin/gvisor-sentry-prewarmer", "a6ce2cb44c06071543c1236ee13dbab56905ae2db29c4ebb3ea04bdc14e4335e"},
+	},
+}
+
+// initSHA256 is the digest of the init of this release in hex. The build
+// that makes the init sets it:
+//
+//	-ldflags "-X github.com/dagucloud/dagu/v2/internal/sandbox/gvisor.initSHA256=<digest>"
+var initSHA256 string
+
+// GVisorFiles returns the files of the gVisor release that Dagu runs on
+// Linux for a CPU architecture, as GOARCH names it.
+func GVisorFiles(arch string) ([]File, error) {
+	files, ok := gvisorFiles[arch]
+	if !ok {
+		return nil, fmt.Errorf("sandboxes do not run on the CPU architecture %s; they run on amd64 and arm64", arch)
+	}
+	return files, nil
+}
+
+// Programs is the folder of the programs that run sandboxes: runsc, the
+// files of gvisor-bin that runsc runs, and init.
+type Programs struct {
+	Dir string
+}
+
+// FindPrograms returns the folder of programs beside the executable of this
+// process.
+func FindPrograms() (Programs, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return Programs{}, fmt.Errorf("find the executable of this process: %w", err)
+	}
+	return Programs{Dir: filepath.Join(filepath.Dir(exe), ProgramsDir)}, nil
+}
+
+// Runsc returns the path of runsc.
+func (p Programs) Runsc() string { return filepath.Join(p.Dir, runscFile) }
+
+// Init returns the path of init.
+func (p Programs) Init() string { return filepath.Join(p.Dir, initFile) }
+
+// Verify checks that each program is in the folder and is the one of this
+// release, for the CPU architecture of this host. It reads every program.
+func (p Programs) Verify() error {
+	files, err := GVisorFiles(runtime.GOARCH)
+	if err != nil {
+		return err
+	}
+	if initSHA256 == "" {
+		return errors.New("this build of dagu does not pin the digest of a sandbox init; build it with make sandbox")
+	}
+	files = append(files, File{Path: initFile, SHA256: initSHA256})
+	var errs []error
+	for _, f := range files {
+		if err := verifyFile(filepath.Join(p.Dir, filepath.FromSlash(f.Path)), f.SHA256); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if len(errs) > 0 {
+		return &ProgramsError{Dir: p.Dir, Err: errors.Join(errs...)}
+	}
+	return nil
+}
+
+// ProgramsError is the error of a folder of programs that lacks a program,
+// or holds one of another release.
+type ProgramsError struct {
+	Dir string
+	Err error
+}
+
+func (e *ProgramsError) Error() string {
+	return fmt.Sprintf("dagu runs sandboxes only with the programs of its own release, gVisor %s and init, in %s: %s. "+
+		"A dagu binary that was installed alone lacks them; make sandbox builds them beside a dagu built from source",
+		Version, e.Dir, strings.ReplaceAll(e.Err.Error(), "\n", "; "))
+}
+
+func (e *ProgramsError) Unwrap() error { return e.Err }
+
+func verifyFile(path, want string) error {
+	f, err := os.Open(path) //nolint:gosec // a program of the folder of programs
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%s is missing", path)
+		}
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return fmt.Errorf("read %s: %w", path, err)
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != want {
+		return fmt.Errorf("%s has the digest %s instead of %s", path, got, want)
+	}
+	return nil
+}

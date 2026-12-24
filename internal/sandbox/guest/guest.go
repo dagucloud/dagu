@@ -4,15 +4,16 @@
 // Package guest is the client on the host that runs a command in a sandbox,
 // the guest, as package os/exec runs one on the host. A command takes a
 // session stream of package wire, whose hello was read, and talks over it to
-// init, the first process of the sandbox. Everything that comes over the
-// stream is treated as hostile: a message that breaks the protocol ends the
-// command with an error that wraps wire.ErrProtocol.
+// init, the first process of the sandbox, through the owner of the sandbox,
+// which package owner runs. Everything that comes over the stream is
+// treated as hostile: a message that breaks the protocol ends the command
+// with an error that wraps wire.ErrProtocol.
 //
 // # The owner of a sandbox
 //
 // One process on the host owns a sandbox, and serves the streams that its
-// init opens at wire.HostSocket. It reads the hello of each stream, and
-// closes a stream whose hello fails:
+// init opens. It reads the hello of each stream, and closes a stream whose
+// hello fails:
 //
 //	kind, err := wire.ReadHello(conn)
 //	switch kind {
@@ -22,7 +23,9 @@
 //		idle <- conn // init keeps one session stream open for the next command
 //	}
 //
-// A command takes an idle session stream, and ends with it:
+// The owner relays the session of a command between init and the client,
+// and adds wire.Limit when the sandbox reaches a limit. A command takes an
+// idle session stream, and ends with it:
 //
 //	cmd := guest.Command(ctx, <-idle, "/bin/sh", "-c", script)
 //	cmd.Env, cmd.Dir = env, dir
@@ -81,20 +84,27 @@ type Refusal struct {
 
 // ExitError is the error of a command that exited with a code other than
 // zero, or that a signal killed. Its message has the form of the message of
-// exec.ExitError.
+// exec.ExitError, followed by Limit.
 type ExitError struct {
 	// Code is the exit code, or -1 when a signal killed the command.
 	Code int
 	// Signal is the name of the signal that killed the command, such as
 	// SIGKILL, or empty.
 	Signal string
+	// Limit says at which limit of the sandbox Dagu killed a process of the
+	// command, or is empty.
+	Limit string
 }
 
 func (e *ExitError) Error() string {
+	text := fmt.Sprintf("exit status %d", e.Code)
 	if e.Signal != "" {
-		return "signal: " + e.Signal
+		text = "signal: " + e.Signal
 	}
-	return fmt.Sprintf("exit status %d", e.Code)
+	if e.Limit != "" {
+		text += ": " + e.Limit
+	}
+	return text
 }
 
 // Cmd is a command in a sandbox. Set its fields before Start.
@@ -129,6 +139,10 @@ type Cmd struct {
 	// refused to a program in the sandbox while the command ran, for up to
 	// 100 destinations. Its calls come in order with the output.
 	Refused func(Refusal)
+	// Limited, if set, is called with what Dagu did each time the sandbox
+	// reached a limit while the command ran. Its calls come in order with
+	// the output.
+	Limited func(text string)
 
 	ctx      context.Context
 	conn     io.ReadWriteCloser
@@ -137,6 +151,9 @@ type Cmd struct {
 	// done closes when the command ended or its stream broke. It is nil
 	// until the command runs.
 	done chan struct{}
+	// limit is why Dagu killed a process of the command, or ended the
+	// sandbox, or empty.
+	limit string
 	// result is the outcome of the command, set before done closes.
 	result    error
 	outputErr error
@@ -151,9 +168,9 @@ type Cmd struct {
 // Command returns a command that runs name with arg over conn, a session
 // stream whose hello was read. If ctx is done before the command ends, the
 // command and the processes of its group are killed, and Wait returns at
-// most ten seconds later, with ctx.Err() if init did not report the end,
-// unless a write to Stdout or Stderr or a call of Refused blocks. Wait
-// closes conn.
+// most ten seconds later, with context.Cause(ctx) if init did not report
+// the end, unless a write to Stdout or Stderr or a call of Refused blocks.
+// Wait closes conn.
 func Command(ctx context.Context, conn io.ReadWriteCloser, name string, arg ...string) *Cmd {
 	return &Cmd{
 		Args:     append([]string{name}, arg...),
@@ -196,8 +213,8 @@ func (c *Cmd) start() error {
 	if len(c.Args) == 0 || !path.IsAbs(c.Dir) {
 		return errors.New("a command in a sandbox needs arguments and an absolute working directory")
 	}
-	if err := c.ctx.Err(); err != nil {
-		return err
+	if c.ctx.Err() != nil {
+		return context.Cause(c.ctx)
 	}
 	stop := context.AfterFunc(c.ctx, func() { _ = c.conn.Close() })
 	err := c.messages.Write(wire.Start{
@@ -205,10 +222,10 @@ func (c *Cmd) start() error {
 	})
 	var m wire.Message
 	if err == nil {
-		m, err = wire.NewHostReader(c.conn).Read()
+		m, err = wire.NewClientReader(c.conn).Read()
 	}
 	if !stop() {
-		return c.ctx.Err()
+		return context.Cause(c.ctx)
 	}
 	switch m := m.(type) {
 	case wire.Started:
@@ -292,7 +309,7 @@ func (c *Cmd) send(m wire.Message) error {
 // breaks, and sets the result.
 func (c *Cmd) receive() {
 	defer close(c.done)
-	r := wire.NewHostReader(c.conn)
+	r := wire.NewClientReader(c.conn)
 	for {
 		m, err := r.Read()
 		if err != nil {
@@ -321,8 +338,15 @@ func (c *Cmd) receive() {
 			if c.Refused != nil {
 				c.Refused(Refusal{Host: m.Host, Port: m.Port, Reason: m.Reason})
 			}
+		case wire.Limit:
+			if m.Killed {
+				c.limit = m.Text
+			}
+			if c.Limited != nil {
+				c.Limited(m.Text)
+			}
 		case wire.Exit:
-			c.result = exitError(m)
+			c.result = exitError(m, c.limit)
 			return
 		default:
 			c.result = fmt.Errorf("%w: %T while the command runs", wire.ErrProtocol, m)
@@ -388,18 +412,22 @@ func (c *Cmd) streamError(err error) error {
 	case errors.Is(err, wire.ErrProtocol), errors.Is(err, wire.ErrInvalid):
 		return err
 	case c.ctx.Err() != nil:
-		return c.ctx.Err()
+		return context.Cause(c.ctx)
+	case c.limit != "":
+		return fmt.Errorf("%w: %s", ErrEnded, c.limit)
 	default:
 		return fmt.Errorf("%w: %w", ErrEnded, err)
 	}
 }
 
-func exitError(m wire.Exit) error {
+// exitError returns the error of a command that ended as m tells, after
+// Dagu killed a process of it at limit, if that is not empty.
+func exitError(m wire.Exit, limit string) error {
 	switch {
 	case m.Signal != 0:
-		return &ExitError{Code: -1, Signal: linuxSignalName(m.Signal)}
+		return &ExitError{Code: -1, Signal: linuxSignalName(m.Signal), Limit: limit}
 	case m.Code != 0:
-		return &ExitError{Code: m.Code}
+		return &ExitError{Code: m.Code, Limit: limit}
 	}
 	return nil
 }
