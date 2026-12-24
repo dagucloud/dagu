@@ -24,10 +24,10 @@ const (
 	// runListingLimit bounds the listings kept, one for each query of a live
 	// run list or activity.
 	runListingLimit = 16
-	// runListingRunBytes approximates the bytes of a run as a run list shows
-	// it, rounded up, besides its text that varies from run to run, such as
-	// its params. An activity's run holds less.
-	runListingRunBytes = 512
+	// runListingRunBytes bounds from above the bytes of a run as a run list
+	// shows it with every field set, besides its text that varies from run to
+	// run, such as its params and labels. An activity's run holds less.
+	runListingRunBytes = 1024
 	// runListingMaxBytes bounds the approximate bytes that the kept listings
 	// hold in all. A listing over it is not kept.
 	runListingMaxBytes = 1 << 20
@@ -278,10 +278,10 @@ func (l *runListings) expire(armed uint64) {
 
 // reuseRunListing returns what read reads of the runs that options select
 // for a topic of kind, as the response shows them; read also returns the
-// approximate bytes that it holds. For a live topic, it reuses what read returned for the same kind
-// and query while no run changed since that read began, once the change
-// before it settled. ctx is the context of the read. What it returns may be
-// shared, so callers do not modify it.
+// approximate bytes that it holds. For a live topic, it reuses what read
+// returned for the same kind and query while no run changed since that read
+// began, once the change before it settled. ctx is the context of the read.
+// What it returns may be shared, so callers do not modify it.
 func reuseRunListing[T any](ctx context.Context, a *API, live bool, kind string, options persis.DAGRunListOptions, read func() (T, int, error)) (T, error) {
 	l := &a.runListings
 	if !live || !l.reuse {
