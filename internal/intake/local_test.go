@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -26,7 +27,7 @@ func TestPrepareLocalExecutionAcquiresProcWithPreparedAttempt(t *testing.T) {
 	dag := newLocalDAG()
 	root := ir.NewDAGRunRef("root-dag", "root-run")
 
-	prepared, err := PrepareLocalExecution(context.Background(), LocalRequest{
+	prepared, _, err := PrepareLocalExecution(context.Background(), LocalRequest{
 		ProcRepository: procRepository,
 		DAG:            dag,
 		DAGRunID:       "run-1",
@@ -60,7 +61,7 @@ func TestPrepareLocalExecutionRecordsFailedStatusWhenProcAcquireFails(t *testing
 	}
 	dag := newLocalDAG()
 
-	_, err := PrepareLocalExecution(context.Background(), LocalRequest{
+	_, _, err := PrepareLocalExecution(context.Background(), LocalRequest{
 		ProcRepository: procRepository,
 		DAG:            dag,
 		DAGRunID:       "run-1",
@@ -93,7 +94,7 @@ func TestPrepareLocalExecutionReturnsFailureRecordingErrorWhenRecordFails(t *tes
 	}
 	dag := newLocalDAG()
 
-	_, err := PrepareLocalExecution(context.Background(), LocalRequest{
+	_, _, err := PrepareLocalExecution(context.Background(), LocalRequest{
 		ProcRepository: procRepository,
 		DAG:            dag,
 		DAGRunID:       "run-1",
@@ -108,6 +109,87 @@ func TestPrepareLocalExecutionReturnsFailureRecordingErrorWhenRecordFails(t *tes
 	assert.Contains(t, err.Error(), "already running")
 	assert.Contains(t, err.Error(), "failed to record prepared local execution failure")
 	assert.True(t, procRepository.unlocked)
+}
+
+// A run that fails before it has a status gets one. The run that a retry
+// continues has one, which holds its steps, so it keeps it.
+func TestPrepareLocalExecutionRecordFailure(t *testing.T) {
+	t.Parallel()
+
+	root := ir.NewDAGRunRef("test-dag", "run-1")
+	for _, tt := range []struct {
+		name  string
+		runID string
+		// before is the status of an earlier attempt of the run.
+		before *ir.DAGRunStatus
+	}{
+		{name: "Start", runID: root.ID},
+		{name: "StartSubDAG", runID: "sub-1"},
+		{name: "Retry", runID: root.ID, before: &ir.DAGRunStatus{Name: "test-dag", DAGRunID: root.ID, Status: ir.Failed, Error: "exit status 1"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			dag := newLocalDAG()
+			dag.Steps = []ir.Step{{Name: "build"}}
+			repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+			create := func(runID string, opts persis.DAGRunCreateAttemptOptions) dagrun.Attempt {
+				attempt, err := repository.CreateAttempt(ctx, dag, time.Now(), runID, opts)
+				require.NoError(t, err)
+				return attempt
+			}
+			opts := persis.DAGRunCreateAttemptOptions{Retry: tt.before != nil}
+			if tt.runID != root.ID {
+				create(root.ID, persis.DAGRunCreateAttemptOptions{})
+				opts.RootDAGRun = root
+			}
+			if tt.before != nil {
+				earlier := create(tt.runID, persis.DAGRunCreateAttemptOptions{})
+				require.NoError(t, earlier.Open(ctx))
+				require.NoError(t, earlier.Write(ctx, *tt.before))
+				require.NoError(t, earlier.Close(ctx))
+			}
+
+			_, recordFailure, err := PrepareLocalExecution(ctx, LocalRequest{
+				ProcRepository:   &localProcRepository{handle: &localProcHandle{}},
+				DAGRunRepository: repository,
+				DAG:              dag,
+				DAGRunID:         tt.runID,
+				Root:             root,
+				TriggerType:      ir.TriggerTypeManual,
+				BuildAttempt: func(context.Context) (dagrun.Attempt, error) {
+					return create(tt.runID, opts), nil
+				},
+			})
+			require.NoError(t, err)
+			// The failure is recorded also when the command was cancelled.
+			cancel()
+			require.NoError(t, recordFailure(errors.New("prepare DAG tools: no registry"), ir.WithLogFilePath("run.log")))
+			require.NoError(t, recordFailure(errors.New("later")))
+
+			ctx = context.Background()
+			attempt, err := repository.FindAttempt(ctx, root)
+			if tt.runID != root.ID {
+				attempt, err = repository.FindSubAttempt(ctx, root, tt.runID)
+			}
+			require.NoError(t, err)
+			status, err := attempt.ReadStatus(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, ir.Failed, status.Status)
+			if tt.before != nil {
+				assert.Equal(t, tt.before.Error, status.Error)
+				return
+			}
+			assert.Equal(t, "prepare DAG tools: no registry", status.Error)
+			assert.Equal(t, "run.log", status.Log)
+			assert.Equal(t, root, status.Root)
+			assert.NotEmpty(t, status.FinishedAt)
+			require.Len(t, status.Nodes, 1)
+			assert.Equal(t, ir.NodeNotStarted, status.Nodes[0].Status)
+		})
+	}
 }
 
 func newLocalDAG() *ir.DAG {
@@ -194,7 +276,7 @@ func TestPrepareLocalExecutionServiceDAG(t *testing.T) {
 			dag.RestartPolicy = tt.policy
 			built := false
 
-			prepared, err := PrepareLocalExecution(context.Background(), LocalRequest{
+			prepared, _, err := PrepareLocalExecution(context.Background(), LocalRequest{
 				ProcRepository:   procRepository,
 				DAGRunRepository: persis.NewDAGRunRepository(&localRunStore{status: tt.live}, nil, persis.DAGRunRepositoryOptions{}),
 				DAG:              dag,
