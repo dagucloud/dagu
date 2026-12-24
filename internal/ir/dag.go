@@ -142,8 +142,8 @@ type DAG struct {
 	// resolved them. Base-config entries come before it, and entries added for
 	// a run, such as dotenv values, come after it.
 	RootEnvSpan EnvSpan `json:"-"`
-	// RootEnvText holds the entries that RootEnvSpan locates as the DAG writes
-	// them, before loading resolved them.
+	// RootEnvText holds the entries of Env up to the end of RootEnvSpan as the
+	// base config and the DAG write them, before loading resolved them.
 	RootEnvText []string `json:"-"`
 	// Unplaced reports whether the load left the queue or worker selector as
 	// written. A DAG loaded so shows what the file says; a run needs the DAG

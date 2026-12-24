@@ -355,3 +355,43 @@ func TestWithDeclaredValuesUnresolvedSecret(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "${PASSWORD}", got)
 }
+
+// A value given to a child run outranks its env entry, so no entry reads the
+// caller's value of that name.
+func TestWithDeclaredValuesGiven(t *testing.T) {
+	t.Parallel()
+
+	caller := runtime.NewContext(context.Background(), &ir.DAG{Name: "parent"}, "parent-run", "",
+		runtime.WithSecrets([]string{"TOKEN=caller"}))
+	caller = runtime.WithEnv(caller, runtime.NewEnv(caller, ir.Step{Name: "call"}))
+	child := &ir.DAG{Name: "child", Env: []string{"TOKEN=${TOKEN}", "AUTH=bearer-${TOKEN}"}}
+	given := []string{"TOKEN=given"}
+	newContext := func(dag *ir.DAG, _ []string) context.Context {
+		return runtime.NewContext(caller, dag, "child-run", "", runtime.WithEnvVars(given...))
+	}
+
+	ctx := withDeclaredValues(newContext(child, nil), nil, given, newContext)
+	got, err := runtime.ResolveString(ctx, "${AUTH}", cmnvalue.ExecutorConfigField("ssh"))
+	require.NoError(t, err)
+	require.Equal(t, "bearer-given", got)
+}
+
+// An env entry of a child run that reads an output of its caller which was
+// restored masked does not hide that from the field that reads the entry.
+func TestWithDeclaredValuesMaskedOutput(t *testing.T) {
+	t.Parallel()
+
+	caller := runtime.NewContext(context.Background(), &ir.DAG{Name: "parent"}, "parent-run", "")
+	env := runtime.NewEnv(caller, ir.Step{Name: "call"})
+	env.Scope = env.Scope.WithStepOutputs(map[string]string{"LOGIN": "*******"}, "login", "LOGIN")
+	caller = runtime.WithEnv(caller, env)
+	newContext := func(dag *ir.DAG, _ []string) context.Context {
+		return runtime.NewContext(caller, dag, "child-run", "")
+	}
+	child := &ir.DAG{Name: "child", Env: []string{"TOKEN=${LOGIN}"}}
+
+	ctx := cmnvalue.TrackMaskedReads(withDeclaredValues(newContext(child, nil), nil, nil, newContext))
+	_, err := runtime.ResolveString(ctx, "${TOKEN}", cmnvalue.ExecutorConfigField("ssh"))
+	require.NoError(t, err)
+	require.Error(t, cmnvalue.MaskedRead(ctx))
+}

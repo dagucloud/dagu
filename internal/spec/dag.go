@@ -1576,6 +1576,9 @@ func (s *dagBuildState) markEnvEvaluated() {
 	if s.result.EnvEvaluated {
 		end := len(s.result.Env)
 		s.result.RootEnvSpan = ir.EnvSpan{Start: max(end-s.ownEnv, 0), End: end}
+		if s.ctx.baseDAG != nil {
+			s.result.RootEnvText = slices.Clone(s.ctx.baseDAG.RootEnvText)
+		}
 		for _, entry := range s.spec.Env.Entries() {
 			s.result.RootEnvText = append(s.result.RootEnvText, entry.Key+"="+entry.Value)
 		}

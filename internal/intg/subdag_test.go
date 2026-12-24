@@ -1350,6 +1350,7 @@ func TestSubDAG_FieldsReadChildValues(t *testing.T) {
 	t.Setenv("CHILD_KEY", "child-only")
 	// The calling step's value wins over the one of the host.
 	t.Setenv("SELF", "host")
+	t.Setenv("SELF_BASE", "host")
 	t.Setenv("CHILD_SHARED_KEY", "child-shared")
 	t.Setenv("CHILD_DOLLAR_KEY", "child$word")
 	t.Setenv("PARENT_SHARED_KEY", "parent-shared")
@@ -1433,6 +1434,9 @@ preconditions:
   - {condition: "${SELF_DEFAULT}", expected: step}
   - {condition: "${CALLERS}", expected: step}
   - {condition: "${CALLERS_NESTED}", expected: step-x}
+  - {condition: "${SELF_TWICE}", expected: step-x-y}
+  - {condition: "${SELF_BASE}", expected: step-host-base-base}
+  - {condition: "${CALLERS_BEARER}", expected: bearer-parent-shared}
   - {condition: "${SELF_PARAM}", expected: parent}
   - {condition: "${params.SELF_PARAM}", expected: parent}
   - {condition: "${consts.callers_const}", expected: "${STEP_ENV}"}
@@ -1529,6 +1533,7 @@ steps:
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			th := test.Setup(t)
+			require.NoError(t, os.WriteFile(th.Config.Paths.BaseConfig, []byte(`env: [SELF_BASE: "${SELF_BASE}-base"]`), 0o600))
 			dag := th.DAG(t, `
 params:
   - PARENT_PARAM: parent
@@ -1543,6 +1548,7 @@ consts:
 env:
   - PARENT_ENV: parent
   - RUN_ENV: parent
+  - CALLERS_BEARER: "bearer-${SHARED_SECRET}"
 secrets:
   - {name: SHARED_SECRET, provider: env, key: PARENT_SHARED_KEY}
 steps:
@@ -1561,6 +1567,8 @@ steps:
       - SELF_DEFAULT: step
       - CALLERS: step
       - CALLERS_NESTED: step
+      - SELF_TWICE: step
+      - SELF_BASE: "step-${SELF_BASE}"
       - NESTED: step
       - NESTED_SECRET: step
       - INHERITED: step
@@ -1599,6 +1607,8 @@ env:
   - NESTED_SECRET: "${CHILD_SECRET}-x"
   - INHERITED: "${PARENT_ENV}"
   - OWN_PASSWORD: "${DOLLAR_SECRET}"
+  - SELF_TWICE: "${SELF_TWICE}-x"
+  - SELF_TWICE: "${SELF_TWICE}-y"
   - GIVEN: child
   - OWN_NAME: "${context.dag.name}"
 secrets:
@@ -1643,6 +1653,18 @@ func TestSubDAG_FieldsMatchTopLevel(t *testing.T) {
 			values[first][name], values[second][name] = "from "+first, "from "+second
 		}
 	}
+	readers := []string{"BASE", "DOTENV", "PARAM", "ENV"}
+	// Another source replaces the value of an entry that reads its own name.
+	for _, reader := range readers {
+		for _, source := range sources {
+			if source != reader {
+				name := reader + "_OWN_AND_" + source
+				names = append(names, name)
+				values[source][name] = "from " + source
+				declare(reader, name, "${"+name+"}")
+			}
+		}
+	}
 	var field, callerEnv strings.Builder
 	read := func(name string) {
 		fmt.Fprintf(&field, "      %s=${%s}\n", name, name)
@@ -1650,9 +1672,9 @@ func TestSubDAG_FieldsMatchTopLevel(t *testing.T) {
 	}
 	for _, name := range names {
 		read(name)
-		for _, reader := range []string{"BASE", "DOTENV", "PARAM", "ENV"} {
+		for _, reader := range readers {
 			// The values of a dotenv file resolve in no fixed order.
-			if reader == "DOTENV" && values[reader][name] != "" {
+			if reader == "DOTENV" && strings.Contains(name, reader) {
 				continue
 			}
 			declare(reader, reader+"_READS_"+name, "<${"+name+"}>")
