@@ -362,6 +362,16 @@ sandbox-init:
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -o ${BIN_DIR}/dagu-sandbox-init-linux-$$arch ./internal/sandbox/init || exit 1; \
 	done
 
+# sandbox-vm-helper builds the helper that starts the VM of a sandbox, signed
+# ad hoc with the entitlement that the Virtualization framework requires.
+.PHONY: sandbox-vm-helper
+sandbox-vm-helper:
+	@printf '%b\n' "${COLOR_GREEN}Building the helper of sandbox VMs...${COLOR_RESET}"
+	@mkdir -p ${BIN_DIR}
+	@swiftc -O -target arm64-apple-macos12.0 -o ${BIN_DIR}/dagu-sandbox-vm internal/sandbox/vm/helper/main.swift
+	@codesign --force --sign - --options runtime \
+		--entitlements internal/sandbox/vm/helper/entitlements.plist ${BIN_DIR}/dagu-sandbox-vm
+
 # bin-e2e builds the go application for browser E2E tests.
 .PHONY: bin-e2e
 bin-e2e:
