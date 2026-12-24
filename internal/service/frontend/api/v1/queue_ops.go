@@ -29,6 +29,15 @@ func (a *API) queueNameForDAGRun(ctx context.Context, dagRun ir.DAGRunRef) (stri
 	return dag.ProcGroup(), nil
 }
 
+// abortQueuedRun aborts a queued run as queue.AbortQueuedDAGRun does.
+func (a *API) abortQueuedRun(ctx context.Context, dagRun ir.DAGRunRef, aborted ...func(context.Context) error) error {
+	err := queue.AbortQueuedDAGRun(ctx, a.dagRunRepository, dagRun, aborted...)
+	// The run event of the abort may be read before the run is hidden and
+	// removed, which no event reports, also when the abort fails partway.
+	a.runListings.changed()
+	return err
+}
+
 func mapAbortQueuedDAGRunAPIError(dagName, dagRunID string, err error) error {
 	switch {
 	case errors.Is(err, dagrun.ErrDAGRunIDNotFound):

@@ -4261,7 +4261,7 @@ func (a *API) DequeueDAGRun(ctx context.Context, request api.DequeueDAGRunReques
 	}
 
 	err = a.procRepository.WithLock(ctx, queueName, func() error {
-		if err := queue.AbortQueuedDAGRun(ctx, a.dagRunRepository, dagRun, a.releaseWorkerHold(dagRun)); err != nil {
+		if err := a.abortQueuedRun(ctx, dagRun, a.releaseWorkerHold(dagRun)); err != nil {
 			return mapAbortQueuedDAGRunAPIError(request.Name, request.DagRunId, err)
 		}
 		if _, err := a.queueStore.DequeueByDAGRunID(ctx, queueName, dagRun); err != nil && !errors.Is(err, queue.ErrQueueItemNotFound) {

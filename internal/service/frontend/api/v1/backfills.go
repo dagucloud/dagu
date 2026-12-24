@@ -813,7 +813,7 @@ func (a *API) backfillRunControl() backfill.RunControl {
 				return err
 			}
 			return a.procRepository.WithLock(ctx, queueName, func() error {
-				if err := queue.AbortQueuedDAGRun(ctx, a.dagRunRepository, ref); err != nil {
+				if err := a.abortQueuedRun(ctx, ref); err != nil {
 					return err
 				}
 				if _, err := a.queueStore.DequeueByDAGRunID(ctx, queueName, ref); err != nil && !errors.Is(err, queue.ErrQueueItemNotFound) {

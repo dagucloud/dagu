@@ -14,7 +14,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -207,6 +209,27 @@ func TestLiveRunListDropsADeletedRun(t *testing.T) {
 	require.IsType(t, openapiv1.DeleteDAGRun204Response{}, resp)
 
 	assert.Equal(t, []string{"b-1"}, f.liveList("limit=100"))
+}
+
+// A run that this server dequeues leaves a live run list at its next
+// refetch, though the run event of the dequeue may be read before the run is
+// removed.
+func TestLiveRunListDropsADequeuedRun(t *testing.T) {
+	t.Parallel()
+	f := newLiveListFixture(t)
+	f.today = time.Now()
+	f.api.config.Server.Permissions = map[config.Permission]bool{config.PermissionRunDAGs: true}
+	f.api.queueStore = store.NewQueueStore(file.NewCollection(filepath.Join(t.TempDir(), "queue")))
+	f.api.procRepository = newTestProcRepository(filepath.Join(t.TempDir(), "proc"))
+	createQueuedQueueRun(t, t.Context(), f.repository, f.api.queueStore, "q", "q-1", ir.Queued)
+	f.api.DAGRunsChanged(nil, false)
+	require.Equal(t, []string{"q-1"}, f.liveList("limit=100"))
+
+	resp, err := f.api.DequeueDAGRun(t.Context(), openapiv1.DequeueDAGRunRequestObject{Name: "q", DagRunId: "q-1"})
+	require.NoError(t, err)
+	require.IsType(t, openapiv1.DequeueDAGRun200Response{}, resp)
+
+	assert.Empty(t, f.liveList("limit=100"))
 }
 
 // A live run list that names no dates lists the runs of today, so it reads
