@@ -785,6 +785,11 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 	if req.Task.AttemptId != "" && !dispatchAttemptIDPattern.MatchString(req.Task.AttemptId) {
 		return nil, status.Error(codes.InvalidArgument, "invalid task.AttemptId")
 	}
+	if req.Task.PreviousStatus != nil {
+		if _, err := convert.ProtoToDAGRunStatus(req.Task.PreviousStatus); err != nil {
+			return nil, status.Error(codes.InvalidArgument, "invalid previous status of the task: "+err.Error())
+		}
+	}
 	if err := h.ensureWorkspaceBundle(ctx, req.Task); err != nil {
 		return nil, err
 	}
