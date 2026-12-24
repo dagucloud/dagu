@@ -35,8 +35,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
 )
 
-// idleTimeout is how long a sandbox stays idle before its owner stops it.
-var idleTimeout = 5 * time.Minute
+// idleTimeout is how long a sandbox stays idle before its owner stops it. An
+// idle sandbox runs nothing, but holds memory, on a Mac all that its steps
+// ever used at once, and a start takes about as long as a short step.
+var idleTimeout = time.Minute
 
 // measureInterval is how often the owner measures the sandbox while it
 // runs, for the deletions for space of other owners.

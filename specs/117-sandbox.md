@@ -17,7 +17,7 @@ Implemented so far, with the switch on:
 - [The Field `sandbox`](#the-field-sandbox),
   [Which Steps Run in a Sandbox](#which-steps-run-in-a-sandbox), and what
   `dagu validate` refuses.
-- On Linux, `run` steps run in their sandbox:
+- On Linux and on macOS, `run` steps run in their sandbox:
   [Which Sandbox a Step Uses](#which-sandbox-a-step-uses),
   [Life of a Sandbox](#life-of-a-sandbox), [Files](#files),
   [Environment and User](#environment-and-user), [Network](#network),
@@ -36,8 +36,6 @@ Not implemented yet:
 
 - [Agents](#agents). A `harness.run` step with a sandbox fails before its
   command, on every host.
-- Sandboxes on macOS. They are built, but no step uses them yet: on every host
-  but Linux, a sandboxed step fails before its command.
 - The rule of [Excluded Folders](#excluded-folders) that the host's folder is
   neither visible nor changed: a command still sees and changes it below
   `/.dagu/shares` (#5611).
@@ -214,7 +212,7 @@ changes nothing until the sandbox is deleted.
 ### Life of a Sandbox
 
 Dagu starts a sandbox when a step needs it, and stops it after it was idle for
-five minutes. A stop, and a restart of the host, end every process in the sandbox.
+one minute. A stop, and a restart of the host, end every process in the sandbox.
 
 A stop keeps the files. The next step finds what earlier steps installed, with the
 same owners and modes, and does not find what they deleted. A sandbox that ends at

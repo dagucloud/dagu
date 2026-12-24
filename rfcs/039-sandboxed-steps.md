@@ -225,7 +225,7 @@ does, at the next use.
 
 | State | When | Uses |
 | --- | --- | --- |
-| Running | A step uses it, and a few minutes longer | Memory and disk |
+| Running | A step uses it, and one minute longer | Memory and disk |
 | Stopped | It is idle | Disk |
 | Deleted | A person deletes it. If no person ever opened a shell in it, also when it was not used for `keep_unused`, or space is short | Nothing |
 
@@ -617,7 +617,8 @@ its place.
 - **Memory.** What the steps use, up to `memory` for each sandbox.
   `max_running` bounds the total. A stopped sandbox holds none. On a Mac, a VM
   holds the most that its steps used until it stops, because it returns no
-  memory that its guest freed.
+  memory that its guest freed. So an idle sandbox stops after one minute, and
+  the next step starts it again in under a second.
 - **Disk.** Bounded by `max_disk`, as [Disk space](#disk-space) states. It does
   not grow with the number of runs.
 - **Stored per run.** The sandbox name and digest of each step, and the refused
