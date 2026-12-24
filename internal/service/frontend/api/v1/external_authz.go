@@ -69,6 +69,8 @@ const (
 	// scopeNamespace is the namespace the request addresses, or the server for
 	// an operation that takes no namespace or a search of every namespace.
 	scopeNamespace
+	// scopePathNamespace is the namespace of the namespace path parameter.
+	scopePathNamespace
 	// scopeWorkflow is the workflow of the fileName path parameter, with the
 	// run of the dagRunId path parameter when the path has one.
 	scopeWorkflow
@@ -173,6 +175,8 @@ func (a *API) externalResource(ctx context.Context, r *http.Request, request any
 		return extauthz.ServerResource(), true
 	case scopeNamespace:
 		return namespaceResource(), true
+	case scopePathNamespace:
+		return extauthz.NamespaceResource(a.externalNamedNamespace(ctx, pathParam(r, namespaceParam))), true
 	case scopeWorkflow:
 		return externalWorkflow(ctx, pathParam(r, "fileName"), pathParam(r, "dagRunId")), true
 	case scopeRun:
@@ -399,7 +403,7 @@ func (a *API) ExternalStreamAuthorization(next http.Handler) http.Handler {
 		if isRemoteNodeRequest(r) {
 			return externalQuestion{extauthz.ActionRemoteNodesUse, extauthz.RemoteNodeResource(r.URL.Query().Get("remoteNode"))}
 		}
-		name := a.externalStreamNamespace(r.Context(), r.URL.Query().Get(namespaceParam))
+		name := a.externalNamedNamespace(r.Context(), r.URL.Query().Get(namespaceParam))
 		return externalQuestion{extauthz.ActionStreamRead, extauthz.NamespaceResource(name)}
 	})
 }
@@ -461,11 +465,12 @@ func (a *API) RecheckExternalStream(ctx context.Context) error {
 	}
 }
 
-// externalStreamNamespace returns the name of the namespace called name, as the
+// externalNamedNamespace returns the name of the namespace called name, as the
 // API resolves the namespace of a request: the default namespace when name is
 // empty or namespaces are off. A name that resolves to no namespace is returned
-// as given, since the stream serves nothing for it.
-func (a *API) externalStreamNamespace(ctx context.Context, name string) string {
+// as given: a stream serves nothing for it, and the sandboxes of a namespace
+// that no longer exists keep its name.
+func (a *API) externalNamedNamespace(ctx context.Context, name string) string {
 	if name == "" || !a.NamespacesEnabled() {
 		return namespace.DefaultName
 	}
