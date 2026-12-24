@@ -339,7 +339,7 @@ Shell selection order is:
 - The response has `carried`, `missing`, and `profile`, the runtime profile the run would use, resolved as the start resolves it; it is empty for none. `carried` lists, in the order of the DAG, each skipped step that would carry outputs from a run, and each entry of `outputsFromRuns` whose run cannot give the step. An item has the fields of an item of `details.refusedSteps`, with `status` `unchanged`, `changed`, or `unavailable`, and `startedAt` and `finishedAt`, the times of the step in that run when it has them. `message` is absent for `unchanged`.
 - `missing` lists, in the order of the DAG, the steps that a selected step depends on and that take outputs from nowhere.
 - A request that the start would reject for another reason, such as an unknown step or a selected step named in `outputsFromRuns`, is rejected the same way. A run named by `outputsFromRunId` that does not exist is rejected with HTTP 404.
-- The preview evaluates the parameters as the start does, including command substitution, and needs the permission of the start.
+- The preview resolves the parameters as the start does and needs the permission of the start. A parameter whose `eval` waits for the run, as Spec 003 defines, has no value yet, so it counts as changed.
 
 #### Changed Steps
 
