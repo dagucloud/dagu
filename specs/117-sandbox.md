@@ -37,8 +37,9 @@ The sandbox programs of [Hosts](#hosts) ship beside `dagu`, also with the switch
 off, in each package for Linux on x86-64 or ARM64 and macOS on Apple silicon:
 the release archives, which the installer and `dagu upgrade` install, Homebrew,
 the `.deb` and `.rpm` packages, the container images, and Dagu Desktop on macOS.
-The `.deb` adds the AppArmor profile that lets `dagu` and gVisor make user
-namespaces on Ubuntu 23.10 and later.
+On macOS, no step uses them yet. Where AppArmor restricts unprivileged user
+namespaces, as on Ubuntu 23.10 and later, no package lets `dagu` make them: the
+error of a sandboxed step names the profile that does.
 
 Not implemented yet:
 

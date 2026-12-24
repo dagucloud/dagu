@@ -391,10 +391,11 @@ A few Linux features are missing, and programs that use them fail in the
 sandbox.
 
 Where AppArmor restricts unprivileged user namespaces, as Ubuntu does since
-23.10, a profile must allow them for `dagu` and gVisor. The `.deb` package,
-which installs as root, adds the profile; no system that the `.rpm` package
-targets restricts them so. After any other install, `dagu sandbox check` prints
-the profile and the command that loads it.
+23.10, a profile must allow them for `dagu` and gVisor. No package adds it.
+Every program that `dagu` runs, also the command of a step on the host, stays
+under that profile and can make user namespaces too, so the operator who turns
+sandboxes on decides. `dagu sandbox check` prints the profile and the command
+that loads it.
 
 **macOS.** The VM has the image, a disk of its own, the shared folders, vsock,
 a clock, and a source of random numbers, without which its kernel cannot seed

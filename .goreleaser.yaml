@@ -192,13 +192,6 @@ nfpms:
       - src: ".local/sandbox/linux_{{ .Arch }}/dagu-sandbox"
         dst: /usr/lib/dagu/dagu-sandbox
         type: tree
-      # postinst adds the profile to AppArmor where it parses it, see
-      # scripts/packaging/linux/deb/apparmor.
-      - src: scripts/packaging/linux/deb/apparmor
-        dst: /usr/lib/dagu/apparmor
-        packager: deb
-        file_info:
-          mode: 0644
       - src: scripts/packaging/linux/deb/install-owner
         dst: /usr/lib/dagu/install-owner
         packager: deb
