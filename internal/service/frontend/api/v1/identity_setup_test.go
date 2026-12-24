@@ -5,6 +5,7 @@ package api_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -181,6 +182,10 @@ func TestIdentitySetupPicksIdentity(t *testing.T) {
 			"  - run: \"true\"\n    identity: {gcp: {pool_provider: " + pool + ", service_account: " + reader + "}}\n",
 		"local.yaml":   "steps:\n  - action: dag.run\n    with: {dag: child}\n---\nname: child\nsteps:\n" + step(otherRole),
 		"invalid.yaml": "identity: {aws: not-an-arn}\n" + plainDAG,
+		"clash.yaml":   "identity: aws\nsteps:\n  - run: \"true\"\n    identity: {oidc: {audience: aws}}\n",
+		"twice.yaml": "identity:\n  - aws: " + otherRole + "\n  - vault: {address: " + setupVault + ", role: etl, audience: vault}\nsteps:\n" +
+			"  - run: \"true\"\n    identity:\n      - aws: {role_arn: " + otherRole + ", region: eu-west-1}\n" +
+			"      - vault: {address: " + setupVault + ", role: etl, audience: vault, vault_namespace: ops}\n",
 	} {
 		writeDAG(t, server.Config.Paths.DAGsDir, file, content)
 	}
@@ -192,6 +197,31 @@ func TestIdentitySetupPicksIdentity(t *testing.T) {
 		Name: "aws", Provider: new(api.CreateConnectionRequestProviderAws), Identity: &api.ConnectionIdentity{RoleArn: new(connectedRole)},
 	})
 	assert.Equal(t, new(connectedRole), admin.setup(t, api.IdentityRequest{Dag: new("one"), Identity: new("aws")}).Identity.RoleArn)
+	// So may the audience of an oidc identity in the same DAG.
+	assert.Equal(t, new(connectedRole), admin.setup(t, api.IdentityRequest{Dag: new("clash"), Identity: new("aws")}).Identity.RoleArn)
+	// Every identity that an error lists, and that the DAG's page has, can be
+	// chosen.
+	for file, want := range map[string]int{"clash": 2, "twice": 4} {
+		var refusal api.Error
+		admin.do(t, of(file), http.StatusBadRequest).Unmarshal(t, &refusal)
+		_, list, _ := strings.Cut(refusal.Message, "in the CLI: ")
+		var details api.GetDAGDetails200JSONResponse
+		server.Client().Get("/api/v1/dags/"+file).WithBearerToken(admin.token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &details)
+		var names []string
+		for _, held := range *details.Dag.Identities {
+			names = append(names, held.Name)
+		}
+		for _, names := range [][]string{names, strings.Split(list, " or ")} {
+			targets := map[string]bool{}
+			for _, name := range names {
+				target, err := json.Marshal(admin.setup(t, api.IdentityRequest{Dag: &file, Identity: &name}).Identity)
+				require.NoError(t, err)
+				targets[string(target)] = true
+			}
+			assert.Len(t, targets, want, "%v", names)
+		}
+	}
+	assert.Contains(t, admin.do(t, api.IdentityRequest{Dag: new("twice"), Identity: new(otherRole)}, http.StatusBadRequest).Body, "region=eu-west-1")
 	// The tokens of a DAG in the file have the sub of the file.
 	local := admin.setup(t, of("local"))
 	assert.Equal(t, new(otherRole), local.Identity.RoleArn)
@@ -199,7 +229,7 @@ func TestIdentitySetupPicksIdentity(t *testing.T) {
 
 	inSteps := func(name string) api.IdentityRequest { return api.IdentityRequest{Dag: new("steps"), Identity: &name} }
 	assert.Equal(t, new(otherRole), admin.setup(t, inSteps(otherRole)).Identity.RoleArn)
-	assert.Contains(t, admin.do(t, of("steps"), http.StatusBadRequest).Body, "--identity in the CLI: "+identityRoleARN+", "+otherRole)
+	assert.Contains(t, admin.do(t, of("steps"), http.StatusBadRequest).Body, "--identity in the CLI: "+identityRoleARN+" or "+otherRole)
 	// Service accounts share the pool provider of their server.
 	assert.Equal(t, new(reader), admin.setup(t, api.IdentityRequest{Dag: new("google"), Identity: new(reader)}).Identity.ServiceAccount)
 	assert.Contains(t, admin.do(t, inSteps("warehouse"), http.StatusNotFound).Body, "dagu connection add")

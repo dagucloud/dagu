@@ -107,7 +107,7 @@ func TestSetupNames(t *testing.T) {
 	s.runner.RunWithEnv(elsewhere, "identity", "test", "daily", "--identity=inventory", "--context=plant").ExpectExitCode(0)
 
 	for want, args := range map[string][]string{
-		role + ", inventory":                             {"daily"},
+		role + " or inventory":                           {"daily"},
 		"names no identity":                              {"plain"},
 		"There is no DAG nightly":                        {"nightly"},
 		"dagu identity setup <dag> --identity inventory": {"--identity", "inventory"},

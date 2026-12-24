@@ -243,19 +243,30 @@ func (a *API) identityOwnerOf(ctx context.Context, rawWorkspace *string, file st
 // for, or its only one for an empty name. A name that the DAG lacks is that of a
 // connection, which a provider may trust before the DAG names it.
 func pickIdentity(file string, dag *ir.DAG, name string) (ir.Identity, error) {
+	identities := identitiesIn(dag)
+	if i := slices.IndexFunc(identities, func(id ir.Identity) bool { return identityName(id) == name }); i >= 0 {
+		return identities[i], nil
+	}
 	var found []ir.Identity
-	var names []string
-	for _, id := range identitiesIn(dag) {
-		if held := identityName(id); name == "" || name == held {
-			found, names = append(found, id), append(names, held)
+	count := map[string]int{} // By shortIdentityName.
+	for _, id := range identities {
+		if short := shortIdentityName(id); name == "" || name == short {
+			found = append(found, id)
+			count[short]++
 		}
 	}
 	switch {
 	case len(found) == 1:
 		return found[0], nil
 	case len(found) > 1:
+		names := make([]string, len(found))
+		for i, id := range found {
+			if names[i] = shortIdentityName(id); count[names[i]] > 1 {
+				names[i] = identityName(id)
+			}
+		}
 		return ir.Identity{}, badConnectionRequest(fmt.Sprintf(
-			"The DAG %s has several identities. Choose one with identity, or --identity in the CLI: %s", file, strings.Join(names, ", ")))
+			"The DAG %s has several identities. Choose one with identity, or --identity in the CLI: %s", file, strings.Join(names, " or ")))
 	case name != "":
 		return ir.Identity{Connection: name}, nil
 	}
@@ -281,13 +292,30 @@ func identitiesIn(dag *ir.DAG) []ir.Identity {
 	return identities
 }
 
-// identityName returns the name by which a request finds id among those of its
-// DAG.
+// identityName returns the name that id alone has among the identities of a DAG:
+// that of a connection, which holds no colon, or the provider of a target with
+// all its settings.
 func identityName(id ir.Identity) string {
-	if id.Target != nil {
-		return id.Target.Name()
+	if id.Target == nil {
+		return id.Connection
 	}
-	return id.Connection
+	var settings []string
+	for _, setting := range id.Target.Settings() {
+		if *setting.Value != "" {
+			settings = append(settings, setting.Name+"="+*setting.Value)
+		}
+	}
+	return string(id.Target.Provider) + ":" + strings.Join(settings, ",")
+}
+
+// shortIdentityName returns the name that a person gives id where no other
+// identity of the DAG has it, such as the ARN of a role.
+func shortIdentityName(id ir.Identity) string {
+	if id.Target == nil || id.Target.Provider == ir.IdentityProviderOIDC {
+		// An audience can be the name of a connection that the DAG lacks.
+		return identityName(id)
+	}
+	return id.Target.Name()
 }
 
 // identityConnection returns the identity connection name of workspace. dagFile

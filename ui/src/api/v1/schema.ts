@@ -4829,7 +4829,7 @@ export interface paths {
         put?: never;
         /**
          * Test a workload identity
-         * @description Mints the token that a run of the DAG gets, trades it once with the identity's provider, except for oidc, and returns what the provider answered. The token and the credentials are not returned, and a Vault token is revoked at once. Each test is audited. Needs developer or above in the workspace, and that the server lets DAGs be written and run. Not found while workload identity is off.
+         * @description Mints the token that a run of the DAG gets, trades it once with the identity's provider, except for oidc, and returns what the provider answered. The token and the credentials are not returned, and a Vault token is revoked at once. Each test is audited. Needs developer or above in the workspace, and that the server lets DAGs be written and run. A library DAG needs an admin while namespaces are on, as a change of it does. Not found while workload identity is off.
          */
         post: operations["testIdentity"];
         delete?: never;
@@ -11426,7 +11426,7 @@ export interface components {
         };
         /** @description An identity that a DAG names: a connection, or a provider with its settings */
         DAGIdentity: {
-            /** @description What a setup or a test calls the identity: the connection, or the target, such as the ARN of an IAM role */
+            /** @description The name that no other identity of the DAG has, by which a setup or a test takes it: the connection, or the provider with all settings of the target */
             name: string;
             /** @description The name of an identity connection */
             connection?: string;

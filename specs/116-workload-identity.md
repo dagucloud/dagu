@@ -738,7 +738,7 @@ key only when the admin uploads it.
 | Argument | Meaning |
 | --- | --- |
 | `<dag>` | The DAG, by the name of its file. For the `name` in a DAG's definition, the error gives the file, and for a path the command to run instead |
-| `--identity` | Which of the DAG's identities, when it has several: the name of a connection, or the target, such as the ARN of a role. The error for a DAG with several lists them |
+| `--identity` | Which of the DAG's identities, when it has several: the name of a connection, or the target, such as the ARN of a role. Targets that differ in another setting alone, and those of `oidc`, have the provider and all their settings as the name, defaults included, as in `oidc:audience=<audience>,scope=dag`. The error for a DAG with several lists the names |
 | `--library` | The DAG is one of the library |
 | `--namespace`, or `--workspace` while namespaces are off | As for `dagu connection` |
 
