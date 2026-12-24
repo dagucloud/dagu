@@ -1570,6 +1570,33 @@ func (n *Node) Prepare(ctx context.Context, logDir string, dagRunID string) erro
 	return nil
 }
 
+// keepChildRuns records the child runs of previous, the state of the node in an
+// earlier attempt, until the node starts or ends without starting. Repeated ones
+// alone are not kept, since dropEarlierChildRuns could not tell them from those
+// of an agent action that runs again.
+func (n *Node) keepChildRuns(previous NodeState) {
+	if len(previous.SubRuns) == 0 {
+		return
+	}
+	n.SetSubRuns(previous.SubRuns)
+	n.AddSubRunsRepeated(previous.SubRunsRepeated...)
+}
+
+// start marks the node as running, without the child runs of an earlier attempt.
+func (n *Node) start() {
+	n.dropEarlierChildRuns()
+	n.SetStatus(ir.NodeRunning)
+}
+
+// dropEarlierChildRuns drops the child runs of an earlier attempt. A node
+// records child runs only after it gets a start time, so child runs on a node
+// without one are from an earlier attempt, also after a reload from the store.
+func (n *Node) dropEarlierChildRuns() {
+	if state := n.State(); state.StartedAt.IsZero() && len(state.SubRuns) > 0 {
+		n.clearSubRuns()
+	}
+}
+
 // ResetForRerun returns the node to its declared definition so it can execute
 // again. It clears the command-evaluation cache along with the run state, since
 // arguments holding runtime references must be resolved against current values

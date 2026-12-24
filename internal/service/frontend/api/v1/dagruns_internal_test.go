@@ -1962,7 +1962,7 @@ func TestSubDAGRunDataRequiresRootAndChildWorkspaceAccess(t *testing.T) {
 	rootStatus.DAGRunID = rootRef.ID
 	rootStatus.AttemptID = rootAttempt.ID()
 	rootStatus.Status = ir.Failed
-	rootStatus.Nodes = []*ir.Node{{Step: ir.Step{Name: "call"}, Status: ir.NodeFailed,
+	rootStatus.Nodes = []*ir.Node{{Step: ir.Step{Name: "call"}, Status: ir.NodeFailed, StartedAt: "2026-03-13T10:00:00Z",
 		SubRuns: []ir.SubDAGRun{{DAGRunID: "child-run"}}}}
 	require.NoError(t, rootAttempt.Write(ctx, rootStatus))
 	require.NoError(t, rootAttempt.Close(ctx))
@@ -2020,6 +2020,44 @@ func TestSubDAGRunDataRequiresRootAndChildWorkspaceAccess(t *testing.T) {
 	apiErr = nil
 	require.ErrorAs(t, err, &apiErr)
 	require.Equal(t, http.StatusNotFound, apiErr.HTTPStatus)
+}
+
+// A step that failed before it started, in a retry, lists the child runs of an
+// earlier attempt. Their failure is not why the step failed.
+func TestDiagnosisOfStepThatDidNotStart(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+	root := ir.NewDAGRunRef("root", "root-run")
+	write := func(status ir.DAGRunStatus, opts persis.DAGRunCreateAttemptOptions) {
+		t.Helper()
+		attempt, err := repository.CreateAttempt(ctx, &ir.DAG{Name: status.Name}, time.Now(), status.DAGRunID, opts)
+		require.NoError(t, err)
+		require.NoError(t, attempt.Open(ctx))
+		status.AttemptID = attempt.ID()
+		require.NoError(t, attempt.Write(ctx, status))
+		require.NoError(t, attempt.Close(ctx))
+	}
+	write(ir.DAGRunStatus{
+		Name: root.Name, DAGRunID: root.ID, Status: ir.Failed, Error: "no worker",
+		Nodes: []*ir.Node{{
+			Step: ir.Step{Name: "call"}, Status: ir.NodeFailed, Error: "no worker",
+			SubRuns: []ir.SubDAGRun{{DAGRunID: "child-run"}},
+		}},
+	}, persis.DAGRunCreateAttemptOptions{})
+	write(ir.DAGRunStatus{
+		Name: "child", DAGRunID: "child-run", Root: root, Parent: root, Status: ir.Failed,
+		Nodes: []*ir.Node{{Step: ir.Step{Name: "main"}, Status: ir.NodeFailed, Error: "exit status 1"}},
+	}, persis.DAGRunCreateAttemptOptions{RootDAGRun: root})
+
+	cfg := &config.Config{}
+	a := &API{dagRunRepository: repository, dagRunMgr: runtimepkg.NewManager(repository, nil, cfg), config: cfg}
+	diagnosis, err := a.DiagnoseDAGRun(ctx, root.Name, root.ID)
+	require.NoError(t, err)
+	require.Len(t, diagnosis.Failures, 1)
+	require.Equal(t, []DiagnosisHop{{Run: root, Step: "call"}}, diagnosis.Failures[0].Path)
+	require.Equal(t, "no worker", diagnosis.Failures[0].Error)
 }
 
 // The live step log stream feeds a stdout-only viewer, so reading stderr on
