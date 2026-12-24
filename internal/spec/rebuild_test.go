@@ -511,10 +511,11 @@ steps:
 	assert.Contains(t, retried.Env, "SERVICE=api")
 }
 
-// An eval reads no env entry of the DAG and no dotenv value, also when the
-// process that queued the run resolved them.
+// An eval reads the process env, and no env entry of the DAG and no dotenv
+// value, also when the process that queued the run resolved them.
 func TestEvaluateDeferredParams_ReadsNoRunEnv(t *testing.T) {
-	t.Parallel()
+	t.Setenv("DECLARED", "process")
+	t.Setenv("FROM_DOTENV", "process")
 
 	yaml := []byte(`
 params:
@@ -531,7 +532,7 @@ steps:
 
 	evaluated, err := spec.EvaluateDeferredParams(context.Background(), dag, nil, cmnvalue.BuiltinContext{})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"service=api-$DECLARED-$FROM_DOTENV"}, evaluated.Params)
+	assert.Equal(t, []string{"service=api-process-process"}, evaluated.Params)
 	assert.Contains(t, evaluated.Env, "FROM_DOTENV=value")
 }
 
