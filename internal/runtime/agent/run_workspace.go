@@ -45,10 +45,10 @@ func (a *Agent) checkKeptFiles(waited os.FileInfo) error {
 		return nil
 	}
 	dir := a.retryTarget.WorkingDir
-	// A child DAG without a declaration may have had the files of its parent,
-	// in its work directory or in a temporary one.
-	if !runtimeexec.HasDAGFileDependencies(a.dag) && filepath.Clean(dir) != filepath.Clean(a.workDir) &&
-		!strings.HasPrefix(filepath.Base(filepath.Dir(dir)), "dagu-workspace-") {
+	// A DAG without a declaration loses files only when it waited with those of
+	// its parent, in a temporary directory that is gone.
+	if !runtimeexec.HasDAGFileDependencies(a.dag) &&
+		(waited != nil || !strings.HasPrefix(filepath.Base(filepath.Dir(dir)), "dagu-workspace-")) {
 		return nil
 	}
 	// An empty directory left here would pass the next time.

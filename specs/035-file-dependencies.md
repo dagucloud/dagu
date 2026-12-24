@@ -60,12 +60,12 @@ A DAG can use declared files from its working directory with the same isolated w
 
 ### Waiting runs
 
-A run that goes on after an approval, a push-back, a human task, or a reply to a waiting chat or agent step uses the files that it waited with. So does a retry while the run or a step of it still waits for a person. A file that changed at the source after a person reviewed the run does not reach it, except in the last two cases on a worker below.
+A run that goes on after an approval, a push-back, a human task, or a reply to a waiting chat or agent step uses the files that it waited with. So does a retry while the run or a step of it still waits for a person. A file that changed at the source after a person reviewed the run does not reach it, except in the last two cases on a worker below. This is about a DAG that declares files, and about an inline child DAG that waited with those of its parent.
 
 On the Dagu host:
 
 - The run keeps its work directory as it is, with what its steps wrote, and takes no snapshot.
-- When the directory that the run waited in is gone, or is not its run work directory, the run fails to go on before any step starts. It then still waits, unless a queue dispatched it or it went on with its parent. A directory that the steps emptied stays empty.
+- When the directory that such a run waited in is gone, or is not its run work directory, the run fails to go on before any step starts. It then still waits, with the action of the person recorded, unless a queue dispatched it or it went on with its parent. A directory that the steps emptied stays empty. A run that waited without declared files goes on in a new directory.
 - Inline child DAGs that such a run starts, or that wait themselves, get the declared files as they are in the parent's work directory.
 
 On a worker:
@@ -88,7 +88,7 @@ On a worker:
 | Invalid or unsafe path | workspace preparation fails with the dependency path and reason |
 | Declaration with no match | workspace preparation fails naming the unmatched declaration |
 | Unsupported filesystem entry | workspace preparation fails naming the entry type and path |
-| Directory that a run waited in gone, or not its run work directory | a local run fails before step execution, naming the directory |
+| Directory gone, or not the run work directory, in which a run with declared files, its own or as an inline child those of its parent, waited | a local run fails before step execution, naming the directory |
 | Bundle limit exceeded | workspace preparation fails naming the exceeded limit |
 | Named child changed after remote resolution | dispatch fails and instructs the caller to reload and retry |
 | Authoritative named-child source unavailable | dispatch fails before worker execution |
