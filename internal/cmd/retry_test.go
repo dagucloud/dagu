@@ -526,7 +526,7 @@ steps:
 				param := filepath.Join(t.TempDir(), "param")
 				dagFile := th.DAG(t, fmt.Sprintf(`params:
   - name: STAMP
-    eval: '$(%s %s)'
+    eval: '$(%s "%s")'
 steps:
   - name: read
     action: file.read
@@ -558,6 +558,107 @@ steps:
 				require.Equal(t, "new", test.StatusOutputValue(t, status, "MESSAGE"))
 			})
 		}
+	})
+
+	// A retry writes the current files over the run's directory. What the steps
+	// wrote there stays, next to a declared file and elsewhere, and so does a
+	// file that the DAG's directory no longer has.
+	t.Run("KeepsFilesOfSteps", func(t *testing.T) {
+		t.Parallel()
+
+		for name, retryArgs := range map[string][]string{"Whole": nil, "Step": {"--step", "flag", "--downstream"}} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
+				th := test.SetupCommand(t)
+				dagFile := th.DAG(t, `type: chain
+steps:
+  - id: beside
+    action: file.write
+    with: {path: data/beside.txt, content: beside}
+    dependencies: data
+  - id: elsewhere
+    action: file.write
+    with: {path: elsewhere.txt, content: elsewhere}
+  - id: flag
+    action: file.read
+    with: {path: data/flag.txt}
+  - id: read_beside
+    action: file.read
+    with: {path: data/beside.txt}
+    output: BESIDE
+  - id: read_elsewhere
+    action: file.read
+    with: {path: elsewhere.txt}
+    output: ELSEWHERE
+  - id: read_declared
+    action: file.read
+    with: {path: data/declared.txt}
+    output: DECLARED
+  - id: read_removed
+    action: file.read
+    with: {path: data/removed.txt}
+    output: REMOVED
+`)
+				data := filepath.Join(dagFile.WorkingDir, "data")
+				require.NoError(t, os.Mkdir(data, 0o750))
+				require.NoError(t, os.WriteFile(filepath.Join(data, "declared.txt"), []byte("old"), 0o600))
+				require.NoError(t, os.WriteFile(filepath.Join(data, "removed.txt"), []byte("removed"), 0o600))
+				require.Error(t, th.RunCommandWithError(t, cmd.Start(), test.CmdTest{
+					Args: []string{"start", "--run-id", "run-1", dagFile.Location},
+				}))
+
+				require.NoError(t, os.WriteFile(filepath.Join(data, "flag.txt"), nil, 0o600))
+				require.NoError(t, os.WriteFile(filepath.Join(data, "declared.txt"), []byte("new"), 0o600))
+				require.NoError(t, os.Remove(filepath.Join(data, "removed.txt")))
+				th.RunCommand(t, cmd.Retry(), test.CmdTest{
+					Args: append(append([]string{"retry", "--run-id", "run-1"}, retryArgs...), dagFile.Name),
+				})
+
+				attempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(dagFile.Name, "run-1"))
+				require.NoError(t, err)
+				status, err := attempt.ReadStatus(th.Context)
+				require.NoError(t, err)
+				for output, want := range map[string]string{
+					"BESIDE": "beside", "ELSEWHERE": "elsewhere", "DECLARED": "new", "REMOVED": "removed",
+				} {
+					require.Equal(t, want, test.StatusOutputValue(t, status, output))
+				}
+			})
+		}
+	})
+
+	// A run that goes on after a human task has the files that it waited with.
+	t.Run("ResumeKeepsFiles", func(t *testing.T) {
+		t.Parallel()
+
+		th := test.SetupCommand(t)
+		dagFile := th.DAG(t, `type: chain
+steps:
+  - id: review
+    action: human.task
+    with: {prompt: Ship it?}
+  - id: deploy
+    action: file.read
+    with: {path: deploy.txt}
+    dependencies: deploy.txt
+    output: DEPLOYED
+`)
+		deploy := filepath.Join(dagFile.WorkingDir, "deploy.txt")
+		require.NoError(t, os.WriteFile(deploy, []byte("reviewed"), 0o600))
+		th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", "--run-id", "run-1", dagFile.Location}})
+
+		require.NoError(t, os.WriteFile(deploy, []byte("edited"), 0o600))
+		th.RunCommand(t, cmd.HumanTask(), test.CmdTest{
+			Args: []string{"human-task", "complete", "--run-id", "run-1", "--step", "review", dagFile.Name},
+		})
+		th.RunCommand(t, cmd.Retry(), test.CmdTest{Args: []string{"retry", "--run-id", "run-1", dagFile.Name}})
+
+		attempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(dagFile.Name, "run-1"))
+		require.NoError(t, err)
+		status, err := attempt.ReadStatus(th.Context)
+		require.NoError(t, err)
+		require.Equal(t, "reviewed", test.StatusOutputValue(t, status, "DEPLOYED"))
 	})
 
 	t.Run("StepRetryBypassesPreconditions", func(t *testing.T) {

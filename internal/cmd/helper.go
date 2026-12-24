@@ -299,7 +299,7 @@ func refreshRunBaseSMTP(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatu
 
 // applyPersistedRunWorkingDir makes dag run in the directory that the run of
 // status recorded. For a DAG with file dependencies, that is the run's copy of
-// the files, so dag keeps its own directory and the next run copies them anew.
+// the files, so dag keeps its own directory, from which a retry copies them.
 func applyPersistedRunWorkingDir(dag *ir.DAG, status *ir.DAGRunStatus) {
 	if dag == nil || status == nil || status.WorkingDir == "" || executor.HasDAGFileDependencies(dag) {
 		return

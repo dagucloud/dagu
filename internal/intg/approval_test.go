@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -433,6 +434,81 @@ steps:
 		require.Equal(t, "second pass", lastLabeledOutputValue(string(stdoutContent), "FEEDBACK="), "%s did not receive latest feedback", stepName)
 		requirePushBackPayload(t, stepName, lastLabeledOutputValue(string(stdoutContent), "DAG_PUSHBACK="), username)
 	}
+}
+
+// A run that waits for an approval goes on with the files that it waited with,
+// after a push-back and after the approval: the declared ones that a person
+// reviewed, and those that its steps wrote. An inline child DAG that starts
+// after the approval gets them too.
+func TestApprovalKeepsFileDependencies(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	const dagName, runID = "intg_approval_files", "approval-files"
+	server := test.SetupServer(t)
+	dir := server.Config.Paths.DAGsDir
+	deploy := filepath.Join(dir, "deploy.txt")
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "data"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "data", "seed.txt"), nil, 0o600))
+	require.NoError(t, os.WriteFile(deploy, []byte("reviewed"), 0o600))
+	fromChild := filepath.Join(t.TempDir(), "child.txt")
+	spec := fmt.Sprintf(`type: chain
+steps:
+  - id: beside
+    action: file.write
+    with: {path: data/report.txt, content: report}
+    dependencies: [data, deploy.txt]
+  - id: elsewhere
+    action: file.write
+    with: {path: note.txt, content: note}
+  - id: review
+    action: file.read
+    with: {path: deploy.txt}
+    output: REVIEWED
+    approval: {}
+  - id: deploy
+    action: file.read
+    with: {path: deploy.txt}
+    output: DEPLOYED
+  - id: read_beside
+    action: file.read
+    with: {path: data/report.txt}
+    output: REPORT
+  - id: read_elsewhere
+    action: file.read
+    with: {path: note.txt}
+    output: NOTE
+  - id: call
+    action: dag.run
+    with: {dag: child}
+---
+name: child
+steps:
+  - id: copy
+    action: file.copy
+    with: {source: deploy.txt, destination: '%s'}
+    dependencies: deploy.txt
+`, filepath.ToSlash(fromChild))
+	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: dagName, Spec: &spec}).
+		ExpectStatus(http.StatusCreated).Send(t)
+	start := runID
+	server.Client().Post("/api/v1/dags/"+dagName+"/start", api.ExecuteDAGJSONRequestBody{DagRunId: &start}).
+		ExpectStatus(http.StatusOK).Send(t)
+	waitForApprovalStepWaitingStatus(t, server, dagName, runID, "review", 0)
+	require.NoError(t, os.WriteFile(deploy, []byte("edited"), 0o600))
+
+	step := fmt.Sprintf("/api/v1/dag-runs/%s/%s/steps/review/", dagName, runID)
+	server.Client().Post(step+"push-back", api.PushBackStepRequest{}).ExpectStatus(http.StatusOK).Send(t)
+	status := waitForApprovalStepWaitingStatus(t, server, dagName, runID, "review", 1)
+	require.Equal(t, "reviewed", test.StatusOutputValue(t, status, "REVIEWED"))
+
+	server.Client().Post(step+"approve", api.ApproveStepRequest{}).ExpectStatus(http.StatusOK).Send(t)
+	status = waitForDAGRunStatus(t, server, dagName, runID, ir.Succeeded)
+	for output, want := range map[string]string{"DEPLOYED": "reviewed", "REPORT": "report", "NOTE": "note"} {
+		require.Equal(t, want, test.StatusOutputValue(t, status, output))
+	}
+	got, err := os.ReadFile(fromChild)
+	require.NoError(t, err)
+	require.Equal(t, "reviewed", string(got))
 }
 
 func pushBackSnapshotScript() string {

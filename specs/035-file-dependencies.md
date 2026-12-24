@@ -44,19 +44,29 @@ A DAG can use declared files from its working directory with the same isolated w
 
 ### Workspace execution
 
-- A local or distributed start or retry snapshots the current matching entries before execution.
+- A local or distributed start or retry snapshots the current matching entries before execution. A local run that [goes on after a wait](#waiting-runs) does not.
 - The snapshot contains the exact DAG definition carried by the dispatched task.
 - Local execution materializes the snapshot directly. Distributed execution transports the immutable content-addressed bundle through the coordinator before the worker materializes it.
 - The snapshot is materialized as `DAG_RUN_WORK_DIR` and `${context.paths.work_dir}` before execution.
 - The materialized directory is the process working directory for the DAG. An explicit step working directory retains its normal precedence.
 - The bundle must not exceed 64 MiB compressed, 256 MiB extracted, or 8192 entries.
 
-### Child DAGs and retries
+### Retries
+
+- Each independently executed retry creates a fresh snapshot from the DAG working directory.
+- A retry on the host that ran the previous attempt keeps the run work directory and writes the snapshot over it. A snapshot entry replaces whatever is at its path, also a file that a step changed. Every other file stays, such as those that steps wrote.
+- A file that was in an earlier snapshot, and that the DAG working directory no longer has, therefore stays in the run work directory.
+
+### Waiting runs
+
+- A local run that goes on after an approval, a push-back, or a human task keeps its work directory as it is and takes no snapshot, so a file that changed at the source after a person reviewed the run does not reach it.
+- Inline child DAGs that such a run starts, or that wait themselves, get the declared files as they are in the parent's work directory.
+
+### Child DAGs
 
 - Inline multi-document child DAGs reuse the root DAG's snapshot.
 - A separately fetched named child DAG creates an independent snapshot from its authoritative source workspace and does not inherit its parent's snapshot.
 - When the dispatching host cannot access that source workspace, the coordinator verifies that the fetched definition still matches the authoritative stored DAG before creating the snapshot. If the definition changed, dispatch fails so the caller can reload and retry.
-- Each independently executed retry creates a fresh snapshot from the DAG working directory.
 
 ## Errors
 
