@@ -228,6 +228,24 @@ func TestSandboxCommandsNone(t *testing.T) {
 	}
 }
 
+// On a host that lacks what sandboxes need, here the programs beside
+// dagu, dagu sandbox check says what it lacks and how to add it, and exits
+// with 1.
+func TestSandboxCheckLacking(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	alone := dagu.WithBinary(harness.CopyBinary(t, t.TempDir()))
+	result := alone.RunWithEnv([]string{switchOn}, "sandbox", "check")
+	result.ExpectExitCode(1)
+	if goruntime.GOOS == "windows" {
+		result.ExpectStderrContains("sandboxes do not run on windows")
+		return
+	}
+	result.ExpectStderrContains("this host cannot start a sandbox:",
+		"Install the programs beside dagu, or build them with: make sandbox")
+}
+
 // The switch hides the commands of sandboxes.
 func TestSandboxCommandsSwitchOff(t *testing.T) {
 	t.Parallel()
