@@ -572,16 +572,16 @@ These fail the step before its command runs. The error gives the reason:
   `stderr` file passes through a symbolic link in a folder that was shared with a
   sandbox, or is a path that [Files](#files) does not allow
 - the kept files of the sandbox cannot be read or restored, as when they do not
-  fit a smaller `disk`, or on macOS, for any smaller `disk`, or when the VM
-  cannot mount them. Dagu keeps them for a later start
+  fit a smaller `disk`, or on macOS, for any smaller `disk`, or are damaged in a
+  way that only the start of the sandbox finds. Dagu keeps them for a later start
 - a shared file on macOS is on another volume than the data directory
 - the shell or the CLI is not in the sandbox
 
 If a sandbox ends while steps run in it, those steps fail, and their error says so.
 `retry_policy` applies. The next step that needs the sandbox starts it again.
 
-If the kept files of a sandbox are not as Dagu saved them, Dagu makes the sandbox
-again from its image. The step's log says so.
+If Dagu finds before the start of a sandbox that its kept files are not as Dagu
+saved them, it makes the sandbox again from its image. The step's log says so.
 
 A stop or a timeout of a step sends its signal to the processes of that step, and
 kills them after the grace period that applies on the host. The sandbox and its

@@ -579,7 +579,7 @@ last save or cleanup measured. The commands and the API use the same package.
 | A destination is refused | The program's connection closes, and the step's log names it |
 | The sandbox runs out of disk | The command fails as on a full disk, and the log names the limit |
 | The sandbox dies | Every step in it fails and follows its own `retry_policy`. The next step starts it again, as it was last saved, and its log says so |
-| What a sandbox saved is damaged | Dagu starts it fresh from its image, and the log says so |
+| What a sandbox saved is damaged | When Dagu finds it before the start, it starts the sandbox fresh from its image, and the log says so. Damage that only the start finds fails the step, and the files stay for a later start |
 | A stop or a timeout of a step | The processes of that step end after the usual grace period. The sandbox and its other steps go on |
 | The host restarts | Sandboxes are stopped. One that is killed instead comes back as [Keeping the disk](#life-of-a-named-sandbox) says: a VM as after a power loss, gVisor as last saved |
 
