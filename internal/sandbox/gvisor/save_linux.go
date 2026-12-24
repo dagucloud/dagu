@@ -56,6 +56,9 @@ func (s *Sandbox) checkpoint(ctx context.Context, leaveRunning bool) error {
 	if err := writeManifest(work); err != nil {
 		return errors.Join(fmt.Errorf("save the files of the sandbox: %w", err), os.RemoveAll(work))
 	}
+	if err := fileutil.SyncDir(s.paths.saves); err != nil {
+		return errors.Join(fmt.Errorf("save the files of the sandbox: %w", err), os.RemoveAll(work))
+	}
 	// The link changes by a rename, so that it names the old save or the
 	// new one, also after a crash.
 	next := s.paths.saved + ".next"
