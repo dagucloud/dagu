@@ -13,7 +13,8 @@ const RETRY_MS = 1000;
 /**
  * Watches the screens of `workerIds` in pictures of `width` pixels, all over
  * one connection, and calls `onFrame` with each change. It reconnects when
- * the connection ends, and watches nothing while the page is hidden.
+ * the connection ends or fails, but not after a 4xx answer, and watches
+ * nothing while the page is hidden.
  */
 export function useScreenStream(
   workerIds: string[],
@@ -47,6 +48,8 @@ export function useScreenStream(
           { workerIds: ids, width },
           stop.signal
         );
+        // A refusal, such as a missing role, stays the same on asking again.
+        if (response.status >= 400 && response.status < 500) return;
         const reader = response.ok ? response.body?.getReader() : undefined;
         const parser = new ScreenFrameParser();
         while (reader) {

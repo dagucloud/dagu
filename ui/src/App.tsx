@@ -453,6 +453,26 @@ function NotificationChannelsElement({
   );
 }
 
+/**
+ * Guards the worker screens page. It shows this server's workers, whose
+ * screens show the runs of every namespace, so while this server serves
+ * namespaces only admins open it.
+ */
+function WorkerScreensElement({
+  children,
+}: {
+  children: React.ReactElement;
+}): React.ReactElement {
+  const { namespacesEnabled } = useConfig();
+  return (
+    <ProtectedRoute
+      requiredRole={namespacesEnabled ? UserRole.admin : UserRole.developer}
+    >
+      {children}
+    </ProtectedRoute>
+  );
+}
+
 function LicensedRoute({
   feature,
   children,
@@ -1325,9 +1345,9 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           <Route
                                             path="/screens"
                                             element={
-                                              <DeveloperElement>
+                                              <WorkerScreensElement>
                                                 <WorkerScreens />
-                                              </DeveloperElement>
+                                              </WorkerScreensElement>
                                             }
                                           />
                                           <Route
