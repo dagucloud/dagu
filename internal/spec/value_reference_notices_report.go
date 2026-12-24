@@ -5,6 +5,7 @@ package spec
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -205,6 +206,32 @@ func reportSingleStepEnvValueReferenceNotices(
 	return stepEnvScope
 }
 
+// maxNoticeJSONValue bounds the JSON value kept in the notice scope. The
+// notice pass only needs an entry's resolved text for JSON path lookups in
+// the entries that follow; plain values stay raw so a chain of env references
+// cannot expand exponentially.
+const maxNoticeJSONValue = 1 << 20
+
+// singleEnvReference reports whether value is one env reference with nothing
+// around it, such as ${env.CONFIG} or $CONFIG. Its resolved text is the
+// referenced value itself, so a JSON alias keeps it for path lookups even
+// when the value is large.
+func singleEnvReference(value string) bool {
+	s := strings.TrimSpace(value)
+	if len(s) < 2 || !strings.HasPrefix(s, "$") {
+		return false
+	}
+	if strings.HasPrefix(s, "${") {
+		if len(s) < 4 || !strings.HasSuffix(s, "}") {
+			return false
+		}
+		inner := s[2 : len(s)-1]
+		return inner != "" && !strings.ContainsAny(inner, "${}")
+	}
+	name := s[1:]
+	return name != "" && !strings.ContainsAny(name, "${} \t\r\n")
+}
+
 func reportEnvValueReferenceNotices(
 	env []string,
 	path string,
@@ -242,7 +269,9 @@ func reportEnvValueReferenceNotices(
 			cmnvalue.WithoutCommandSubstitution(),
 		)
 		resolved, err := resolver.String(context.Background(), value, field)
-		if err != nil {
+		if err != nil ||
+			!json.Valid([]byte(strings.TrimSpace(resolved))) ||
+			(len(resolved) > maxNoticeJSONValue && !singleEnvReference(value)) {
 			resolved = value
 		}
 		cmnvalue.ReportUnresolvedEnvExpansionNotices(value, field, scope, fieldSink)
