@@ -3278,7 +3278,7 @@ func refersTo(entry cmnvalue.EnvEntry, names ...string) bool {
 func resolvedEntry(entry cmnvalue.EnvEntry, scope *cmnvalue.EnvScope) cmnvalue.EnvEntry {
 	ctx := cmnvalue.TrackMaskedReads(context.Background())
 	value, err := cmnvalue.NewResolver(cmnvalue.StaticScope{}, cmnvalue.RuntimeScope{Env: scope}).
-		String(ctx, entry.Value, cmnvalue.RuntimeDAGEnvField(entry.Key))
+		String(ctx, entry.Value, cmnvalue.DAGEnvCompletionField(entry.Key))
 	if err == nil {
 		entry.Value, entry.Masked = value, entry.Masked || cmnvalue.MaskedRead(ctx) != nil
 	}

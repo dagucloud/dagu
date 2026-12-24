@@ -370,6 +370,26 @@ func TestWithDeclaredValuesGiven(t *testing.T) {
 	require.Equal(t, "bearer-given", got)
 }
 
+// A value of the caller that refers to a name of the child, and an env entry
+// that reads its own name, keep the backslash that they hold as text.
+func TestWithDeclaredValuesKeepsEscapes(t *testing.T) {
+	t.Parallel()
+
+	caller := runtime.NewContext(context.Background(), &ir.DAG{Name: "parent"}, "parent-run", "")
+	env := runtime.NewEnv(caller, ir.Step{Name: "call"})
+	env.Scope = env.Scope.WithStepOutputs(map[string]string{
+		"SCRIPT": `echo \$x ${REGION}`, "REGION": "us", "OWN": "caller",
+	}, "login")
+	caller = runtime.WithEnv(caller, env)
+	// The span marks the entries as resolved by the load.
+	child := &ir.DAG{Name: "child", Env: []string{"REGION=eu", `OWN=echo \$y ${OWN}`}, RootEnvSpan: ir.EnvSpan{End: 2}}
+	ctx := withDeclaredValues(runtime.NewContext(caller, child, "child-run", ""), nil, nil, nil)
+
+	values := runtime.GetEnv(ctx).Scope.ToMap()
+	require.Equal(t, `echo \$x us`, values["SCRIPT"])
+	require.Equal(t, `echo \$y caller`, values["OWN"])
+}
+
 // An env entry of a child run that takes over an output of its caller which was
 // restored masked does not hide that from the field that reads the entry.
 func TestWithDeclaredValuesMaskedOutput(t *testing.T) {
