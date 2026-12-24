@@ -351,7 +351,7 @@ func (h *remoteTaskHandler) reportFailedStart(ctx context.Context, dag *ir.DAG, 
 		AttemptID:    task.AttemptId,
 		Status:       ir.Failed,
 		FinishedAt:   stringutil.FormatTime(time.Now()),
-		Error:        sanitizeTaskLoadError(task.Target, err),
+		Error:        failedStartMessage(task.Target, err),
 		Params:       task.Params,
 		ParallelItem: task.ParallelItem,
 		ProfileName:  run.profileName,
@@ -376,8 +376,10 @@ func (h *remoteTaskHandler) reportFailedStart(ctx context.Context, dag *ir.DAG, 
 	}
 }
 
-func sanitizeTaskLoadError(target string, loadErr error) string {
-	message := loadErr.Error()
+// failedStartMessage returns the message of err, which kept the run of target
+// from starting, without the path of the file that the worker loaded it from.
+func failedStartMessage(target string, err error) string {
+	message := err.Error()
 	rest, ok := strings.CutPrefix(message, "failed to load DAG from ")
 	if !ok {
 		return message
