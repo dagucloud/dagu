@@ -98,15 +98,16 @@ func (s *Sandbox) linkFile(path, name string, id fileID) (string, error) {
 		return "", err
 	}
 	link := filepath.Join(folder, sharedFile)
-	err := unix.Linkat(unix.AT_FDCWD, path, unix.AT_FDCWD, link, 0)
+	// The path can end in a link of the host, which sandbox.Folders followed.
+	err := unix.Linkat(unix.AT_FDCWD, path, unix.AT_FDCWD, link, unix.AT_SYMLINK_FOLLOW)
 	if errors.Is(err, unix.EXDEV) {
 		return "", fmt.Errorf("the file is on another volume than the folder of the sandbox, %s", s.cfg.Dir)
 	}
 	if err != nil {
 		return "", err
 	}
-	// The link follows the folders of the path as they are now, which a
-	// program in a sandbox may have changed since the file was opened.
+	// The link follows the path as it is now, which a program in a sandbox
+	// may have changed since the file was opened.
 	if err := s.lookUpLink(name+"/"+sharedFile, id); err != nil {
 		_ = os.Remove(link)
 		return "", err

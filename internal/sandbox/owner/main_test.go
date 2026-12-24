@@ -88,7 +88,9 @@ func TestMain(m *testing.M) {
 	if dir, err = filepath.EvalSymlinks(dir); err != nil {
 		panic(err)
 	}
-	host = owner.Host{Dir: dir, MaxRunning: 4, MaxDisk: 1 << 30, KeepUnused: time.Hour}
+	// The saves of these tests stay far below the disk limit, so that Dagu
+	// deletes no sandbox for space while a test still needs it.
+	host = owner.Host{Dir: dir, MaxRunning: 4, MaxDisk: 16 << 30, KeepUnused: time.Hour}
 	code := m.Run()
 	// Owners end once their sandboxes are idle.
 	if err := awaitNoOwner(dir, 2*time.Minute); err != nil {
