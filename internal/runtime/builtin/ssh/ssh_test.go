@@ -1450,3 +1450,30 @@ func TestFromMapConfigResolvesRelativePaths(t *testing.T) {
 		})
 	}
 }
+
+// Environment variables in a key or known_hosts path are expanded before the
+// path is resolved, so only a path that is relative after expansion is joined
+// under the working directory.
+func TestResolveSSHPathExpandsEnv(t *testing.T) {
+	workDir := t.TempDir()
+	keyDir := t.TempDir()
+
+	tests := []struct {
+		name   string
+		keyDir string
+		path   string
+		want   string
+	}{
+		{"BracedAbsolute", keyDir, "${SSH_KEY_DIR}/id_rsa", filepath.Join(keyDir, "id_rsa")},
+		{"BareAbsolute", keyDir, "$SSH_KEY_DIR/id_rsa", filepath.Join(keyDir, "id_rsa")},
+		{"ExpandsToRelative", "keys", "${SSH_KEY_DIR}/id_rsa", filepath.Join(workDir, "keys", "id_rsa")},
+		{"RelativeWithVariable", "keys", "ssh/${SSH_KEY_DIR}/id_rsa", filepath.Join(workDir, "ssh", "keys", "id_rsa")},
+		{"ExpandsToHome", "~/.ssh", "${SSH_KEY_DIR}/id_rsa", "~/.ssh/id_rsa"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("SSH_KEY_DIR", tt.keyDir)
+			assert.Equal(t, tt.want, resolveSSHPath(workDir, tt.path))
+		})
+	}
+}
