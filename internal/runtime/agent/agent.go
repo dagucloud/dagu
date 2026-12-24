@@ -60,6 +60,7 @@ import (
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
 	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
@@ -78,6 +79,10 @@ var (
 	currentPIDStartedAtOnce  sync.Once
 	currentPIDStartedAtValue int64
 )
+
+// errSandboxOnWorker fails a DAG run with a sandboxed step on a worker, where
+// sandboxes do not run yet (Spec 117, "Hosts").
+var errSandboxOnWorker = errors.New("a worker does not run a DAG run with a sandboxed step yet")
 
 // Agent is responsible for running the DAG and handling communication
 // via the unix socket. The agent performs the following tasks:
@@ -1380,6 +1385,10 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		initErr = startup.connectionErr
 		return initErr
 	}
+	if dispatch.IsRemoteWorkerID(a.workerID) && a.dag.HasSandboxedStep() {
+		initErr = errSandboxOnWorker
+		return initErr
+	}
 
 	// The steps of a resumed run may read as waiting before any runs, which
 	// would tell the coordinator that this process has ended.
@@ -1639,6 +1648,11 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		stepsCtx = s3.WithS3Config(stepsCtx, a.evaluatedS3)
 	}
 
+	if a.dag.Sandbox != nil {
+		sb, err := sandboxstep.Resolve(sharedValueContext(ctx), *a.dag.Sandbox)
+		stepsCtx = sandboxstep.WithDAG(stepsCtx, sb, err)
+	}
+
 	if a.dag.Container == nil && a.dag.Resources.HasLimits() && a.preparesForRealSteps() {
 		guard := resourcelimit.Start(ctx, resourcelimit.Options{
 			DAGName:  a.dag.Name,
@@ -1683,6 +1697,13 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 			logger.Warn(ctx, "Failed to close shared browsers", tag.Error(err))
 		}
 	}()
+	if config.GetConfig(ctx).SandboxEnabled && a.dag.HasSandboxedStep() {
+		defer func() {
+			if err := sandboxstep.EndRun(context.WithoutCancel(ctx)); err != nil {
+				logger.Warn(ctx, "Failed to delete the sandboxes of the DAG run", tag.Error(err))
+			}
+		}()
+	}
 	lastErr := a.runner.Run(stepsCtx, a.plan, progressCh)
 	finishRunner()
 
