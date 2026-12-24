@@ -41,9 +41,10 @@ import (
 //	                            the owner of the sandbox whose folder it holds
 //	waiting/<turn>              held by an owner that waits for a place
 //	disk.lock                   held while Dagu deletes a named sandbox, an
-//	                            image, or what trash/ holds, and from the
-//	                            check of the image of a new sandbox until its
-//	                            record names that image
+//	                            image, a build of an agent CLI, or what
+//	                            trash/ holds, and from the check of the image
+//	                            of a new sandbox until its record names that
+//	                            image
 //	trash/<name>/               a named sandbox that is being deleted
 //	shared/, shared.lock        the list of sandbox.Folders
 //
@@ -65,6 +66,7 @@ import (
 //	size           the size of the sandbox in bytes, as measured last
 //	sandbox/       the files of the sandbox, which its kind keeps
 const (
+	clisDir       = "clis"
 	imagesDir     = "images"
 	namedDir      = "named"
 	runsDir       = "runs"
