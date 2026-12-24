@@ -27,6 +27,8 @@ type buildContext struct {
 	customStepTypes *customStepTypeRegistry
 	// skillLoads keeps the skills that the build of one file reads.
 	skillLoads *skillLoads
+	// sendsFiles reports whether a step of the file names files for its worker.
+	sendsFiles bool
 	// baseDAG contains the built base-config DAG for the current document.
 	// It is used while building child handlers and steps so DAG-level defaults
 	// inherited from base config are visible during executor inference.

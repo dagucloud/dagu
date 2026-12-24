@@ -6,6 +6,7 @@ package spec
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -177,11 +178,15 @@ func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 
 // placementReadsValues reports whether the map-form worker selector or the
 // top-level queue that the load resolves for d, its own or its base config's,
-// may read a param. These fields route the run before it starts, so the load
-// evaluates the params for them. base may be nil.
+// may read a param, or the working directory whose files go to a worker. These
+// fields matter before the run starts, so the load evaluates the params for
+// them. base may be nil.
 func placementReadsValues(ctx buildContext, d, base *dag) bool {
 	if !ctx.opts.Has(buildFlagDeferWorkerSelector) {
 		if selectorReadsValues(ctx, d) || base != nil && selectorReadsValues(ctx, base) {
+			return true
+		}
+		if ctx.sendsFiles && (mayReadParam(d.WorkingDir) || d.WorkingDir == "" && base != nil && mayReadParam(base.WorkingDir)) {
 			return true
 		}
 	}
@@ -204,6 +209,22 @@ func selectorReadsValues(ctx buildContext, d *dag) bool {
 		if mayReadParam(key) || mayReadParam(value) {
 			return true
 		}
+	}
+	return false
+}
+
+// sendsFiles reports whether a step in the raw definition value names files that
+// Dagu packs for the worker that runs it.
+func sendsFiles(value any) bool {
+	switch v := value.(type) {
+	case map[string]any:
+		for key, field := range v {
+			if key == "dependencies" || key == "prompt_files" || sendsFiles(field) {
+				return true
+			}
+		}
+	case []any:
+		return slices.ContainsFunc(v, sendsFiles)
 	}
 	return false
 }

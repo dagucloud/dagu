@@ -665,6 +665,9 @@ func loadDAGsFromData(ctx buildContext, data []byte, filePath string, base *base
 	}
 
 	ctx.skillLoads = &skillLoads{}
+	// The files of the local DAGs go to the worker with those of the first.
+	ctx.sendsFiles = fileBase != nil && sendsFiles(fileBase.source.values) ||
+		slices.ContainsFunc(docs, func(doc dagDocument) bool { return sendsFiles(doc.data) })
 	dags := make([]*ir.DAG, 0, len(docs))
 	for _, doc := range docs {
 		docBase := fileBase
