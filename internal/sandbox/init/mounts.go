@@ -62,21 +62,12 @@ func (s *shares) mount(list []wire.Share) error {
 	return nil
 }
 
-// systemPaths are the paths at and below which a share would hide what the
-// sandbox needs.
-var systemPaths = []string{"/.dagu", "/proc", "/sys", "/dev"}
-
 func checkShare(share wire.Share) error {
 	if share.Name == "" || share.Name == "." || share.Name == ".." || strings.Contains(share.Name, "/") {
 		return fmt.Errorf("the host shared %q under the name %q, which is not a name of a file", share.Path, share.Name)
 	}
-	if !path.IsAbs(share.Path) || path.Clean(share.Path) != share.Path || share.Path == "/" {
-		return fmt.Errorf("the host shared %q, which is not an absolute path below the root", share.Path)
-	}
-	for _, p := range systemPaths {
-		if share.Path == p || strings.HasPrefix(share.Path, p+"/") {
-			return fmt.Errorf("the host shared %q, where the sandbox keeps %s", share.Path, p)
-		}
+	if err := wire.CheckSharePath(share.Path); err != nil {
+		return fmt.Errorf("the host shared %q: %w", share.Path, err)
 	}
 	return nil
 }
