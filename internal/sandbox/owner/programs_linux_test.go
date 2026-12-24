@@ -15,6 +15,17 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// Modes of the test binary as a program in a sandbox that only the tests on
+// Linux use.
+const (
+	// serveMode runs the test binary as a program in a sandbox that
+	// listens on a Unix socket.
+	serveMode = "sandbox-test-serve"
+	// takeMode runs the test binary as a program in a sandbox that tries
+	// to take the descriptors of init.
+	takeMode = "sandbox-test-take"
+)
+
 // sandboxProgram runs the test binary as the program of a sandbox that
 // args name, and reports whether they name one.
 func sandboxProgram(args []string) (int, bool) {
