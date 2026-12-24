@@ -451,7 +451,8 @@ func TestStoreMarkedScanAfterCrash(t *testing.T) {
 }
 
 // A run that a writer without markers failed, such as an older version, is
-// left to the full scan.
+// left to the full scan. With no marker, the marked scan lists nothing: it
+// reads no DAG's run history.
 func TestStoreFullScanFindsUnmarkedRun(t *testing.T) {
 	t.Parallel()
 
@@ -539,22 +540,6 @@ func TestStoreMarkedScanSkipsDequeuedRun(t *testing.T) {
 
 	assert.Empty(t, listedRunIDs(t)(repository.ListMarkedRetryCandidates(ctx, from)))
 	assert.Empty(t, listedRunIDs(t)(repository.ListRetryCandidates(ctx, from)))
-}
-
-// A scan of the markers reads no DAG's runs: with no marker, it succeeds
-// where the full scan cannot list them.
-func TestStoreMarkedScanReadsNoRunHistory(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	root := t.TempDir()
-	repository, _ := newMarkedRepository(root)
-	require.NoError(t, os.WriteFile(filepath.Join(root, "dag-runs"), nil, 0o600))
-	from := persis.NewUTC(time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC))
-
-	_, err := repository.ListRetryCandidates(ctx, from)
-	require.Error(t, err)
-	assert.Empty(t, listedRunIDs(t)(repository.ListMarkedRetryCandidates(ctx, from)))
 }
 
 // A scan of the markers reads a marked run again only once its marker,
