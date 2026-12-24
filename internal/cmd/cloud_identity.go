@@ -9,9 +9,6 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
 )
 
 // newIdentityUploader returns what keeps Dagu Cloud's copy of the server's
@@ -46,31 +43,4 @@ func startIdentityUploader(ctx *Context, uploader *cloudidentity.Uploader) (stop
 		cancel()
 		<-done
 	}
-}
-
-// newCommandIdentityUploader is newIdentityUploader for a command, which opens
-// the audit log itself.
-func newCommandIdentityUploader(ctx *Context) (*cloudidentity.Uploader, error) {
-	var entries audit.Store
-	if ctx.Config.Server.Audit.Enabled {
-		store, err := ctx.serverStores.AuditStore(0, fileaudit.WithMasker(audit.NewMasker(ctx.settings.SecretStore(ctx))))
-		if err != nil {
-			logger.Warn(ctx, "Failed to open the audit log", tag.Error(err))
-		} else {
-			entries = store
-		}
-	}
-	return newIdentityUploader(ctx, entries)
-}
-
-// uploadIdentityKeysForRun is Uploader.UploadForRun for a command.
-func uploadIdentityKeysForRun(ctx *Context) error {
-	uploader, err := newCommandIdentityUploader(ctx)
-	if err != nil {
-		return err
-	}
-	if uploader != nil {
-		uploader.UploadForRun(ctx)
-	}
-	return nil
 }

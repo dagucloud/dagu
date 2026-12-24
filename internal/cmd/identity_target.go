@@ -6,12 +6,10 @@ package cmd
 import (
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
@@ -27,10 +25,8 @@ type identitySetting struct {
 }
 
 const (
-	identityScopeSetting          = "scope"
-	identityProjectSetting        = "project"
-	identityAccountSetting        = "service_account"
-	identityVaultNamespaceSetting = "vault_namespace"
+	identityScopeSetting   = "scope"
+	identityProjectSetting = "project"
 	// identityProjectFlag is the flag of identityProjectSetting: --project is
 	// the old name of --namespace.
 	identityProjectFlag = "gcp-project"
@@ -62,7 +58,7 @@ var identitySettings = map[ir.IdentityProvider][]identitySetting{
 	},
 	ir.IdentityProviderGCP: {
 		{"pool_provider", "Pool provider", "Workload identity pool provider, as projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>", true, func(i *api.ConnectionIdentity) **string { return &i.PoolProvider }, func(t *ir.IdentityTarget) *string { return &t.GCP.PoolProvider }},
-		{identityAccountSetting, "Service account", "Email of a service account to impersonate", false, func(i *api.ConnectionIdentity) **string { return &i.ServiceAccount }, func(t *ir.IdentityTarget) *string { return &t.GCP.ServiceAccount }},
+		{"service_account", "Service account", "Email of a service account to impersonate", false, func(i *api.ConnectionIdentity) **string { return &i.ServiceAccount }, func(t *ir.IdentityTarget) *string { return &t.GCP.ServiceAccount }},
 		{identityProjectSetting, "Project", "Google Cloud project that the tools work in", false, func(i *api.ConnectionIdentity) **string { return &i.Project }, func(t *ir.IdentityTarget) *string { return &t.GCP.Project }},
 	},
 	ir.IdentityProviderAzure: {
@@ -74,7 +70,7 @@ var identitySettings = map[ir.IdentityProvider][]identitySetting{
 		{"address", "Address", "HTTPS URL of the Vault server", true, func(i *api.ConnectionIdentity) **string { return &i.Address }, func(t *ir.IdentityTarget) *string { return &t.Vault.Address }},
 		{"role", "Role", "Role of the JWT auth method", true, func(i *api.ConnectionIdentity) **string { return &i.Role }, func(t *ir.IdentityTarget) *string { return &t.Vault.Role }},
 		{"mount", "Mount", "Path of the JWT auth method (default: " + ir.DefaultVaultIdentityMount + ")", false, func(i *api.ConnectionIdentity) **string { return &i.Mount }, func(t *ir.IdentityTarget) *string { return &t.Vault.Mount }},
-		{identityVaultNamespaceSetting, "Vault namespace", "Vault namespace of the auth method", false, func(i *api.ConnectionIdentity) **string { return &i.VaultNamespace }, func(t *ir.IdentityTarget) *string { return &t.Vault.Namespace }},
+		{"vault_namespace", "Vault namespace", "Vault namespace of the auth method", false, func(i *api.ConnectionIdentity) **string { return &i.VaultNamespace }, func(t *ir.IdentityTarget) *string { return &t.Vault.Namespace }},
 		{"ca_cert", "CA certificate", "File with the CA certificate of the Vault server, on the host that calls it (default: the host's own CAs)", false, func(i *api.ConnectionIdentity) **string { return &i.CaCert }, func(t *ir.IdentityTarget) *string { return &t.Vault.CACert }},
 	},
 }
@@ -156,17 +152,17 @@ func identityOf(target *ir.IdentityTarget) *api.ConnectionIdentity {
 	return identity
 }
 
-// identityRows returns the settings of an identity connection. One that is not
-// set has no value.
-func identityRows(conn *api.Connection) []labeledValue {
-	if conn.Identity == nil {
+// identityRows returns the settings of identity, whose target is at provider,
+// or nothing for a nil one. One that is not set has no value.
+func identityRows(provider api.ConnectionProviderName, identity *api.ConnectionIdentity) []labeledValue {
+	if identity == nil {
 		return nil
 	}
 	var rows []labeledValue
-	for _, setting := range identitySettingsOf(ir.IdentityProvider(conn.Provider)) {
-		rows = append(rows, labeledValue{setting.label, derefString(*setting.value(conn.Identity))})
+	for _, setting := range identitySettingsOf(ir.IdentityProvider(provider)) {
+		rows = append(rows, labeledValue{setting.label, derefString(*setting.value(identity))})
 	}
-	if scope := conn.Identity.Scope; scope != nil {
+	if scope := identity.Scope; scope != nil {
 		rows = append(rows, labeledValue{"Scope", string(*scope)})
 	}
 	return rows
@@ -188,23 +184,4 @@ func identityBrief(conn *api.Connection) string {
 		settings = append(settings, identityScopeSetting+"="+string(*scope))
 	}
 	return strings.Join(settings, ", ")
-}
-
-// printIdentityTest prints the token's claims, the provider's answer, and what
-// the trust must hold. It fails when the test of name failed.
-func printIdentityTest(out io.Writer, name string, result *probe.Result) error {
-	printLabeled(out, "", []labeledValue{
-		{"Issuer", result.Issuer},
-		{"Subject", result.Subject},
-		{"Audience", result.Audience},
-		{"Accepted as", result.Principal},
-		{"Failed", result.Failure},
-	})
-	for _, text := range append([]string{result.Trust}, result.Notes...) {
-		_, _ = fmt.Fprintf(out, "\n%s\n", printable(text))
-	}
-	if result.Failure != "" {
-		return fmt.Errorf("the test of %s failed", name)
-	}
-	return nil
 }

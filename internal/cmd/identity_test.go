@@ -32,10 +32,9 @@ func TestIdentityCommandOff(t *testing.T) {
 		{"identity"},
 		{"identity", "show"},
 		{"identity", "rotate", "--now"},
-		{"identity", "setup", "--connection", "prod"},
-		{"identity", "setup", "aws", "--role-arn", testRoleARN, "--scope", "server"},
-		{"identity", "test"},
-		{"identity", "test", "oidc", "--audience", "https://api.example"},
+		{"identity", "setup"},
+		{"identity", "setup", "etl", "--format", "terraform"},
+		{"identity", "test", "etl"},
 	} {
 		_, stderr, err := h.runDagu(t, []*cobra.Command{Version(), Identity()}, args...)
 		require.EqualError(t, err, unknownErr.Error(), args)

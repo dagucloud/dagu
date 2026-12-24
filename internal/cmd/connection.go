@@ -334,7 +334,13 @@ func (c *connectionCLI) explain(err error) error {
 // command returns the dagu connection command that runs sub on the
 // connection named name of this CLI's owner, on this CLI's server.
 func (c *connectionCLI) command(sub, name string) string {
-	s := "dagu connection " + sub + " " + name
+	return "dagu connection " + sub + " " + name + c.ownerFlags()
+}
+
+// ownerFlags returns the flags, each after a space, that name this CLI's owner
+// and server to another command.
+func (c *connectionCLI) ownerFlags() string {
+	s := ""
 	if c.owner.workspace != "" {
 		s += " --workspace " + c.owner.workspace
 	}
@@ -510,9 +516,6 @@ Fails when any service fails.`,
 		tested, err := c.client.testConnection(ctx, c.owner, conn.Name)
 		if err != nil {
 			return err
-		}
-		if tested.Identity != nil {
-			return printIdentityTest(c.term.out, "connection "+conn.Name, identityTestResult(tested))
 		}
 		return reportProbes(c.term.out, conn.Services, tested.Services, nil)
 	})

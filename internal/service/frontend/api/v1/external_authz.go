@@ -93,13 +93,9 @@ const (
 	// scopeModelChoicesWorkflow is the workflow whose model choices a
 	// request reads, named by its dag query parameter.
 	scopeModelChoicesWorkflow
-	// scopeSetupConnection is the namespace of the connection whose identity
-	// a setup names in its body. The check does not apply to a body that names
-	// a DAG and no connection.
-	scopeSetupConnection
-	// scopeSetupWorkflow is the workflow a setup names by dag in its body.
-	// The check applies only when the body names one.
-	scopeSetupWorkflow
+	// scopeIdentityWorkflow is the workflow whose identity a setup or a test
+	// names by dag in its body. The check applies only when the body names one.
+	scopeIdentityWorkflow
 )
 
 // externalCheck is one action the PDP must allow on the resource of scope.
@@ -206,16 +202,18 @@ func (a *API) externalResource(ctx context.Context, r *http.Request, request any
 		if req, ok := request.(api.ListModelChoicesRequestObject); ok {
 			return externalWorkflow(ctx, req.Params.Dag, ""), true
 		}
-	case scopeSetupConnection:
-		if req, ok := request.(api.GetIdentitySetupRequestObject); ok && req.Body != nil && req.Body.Connection == nil && valueOf(req.Body.Dag) != "" {
+	case scopeIdentityWorkflow:
+		var body *api.IdentityRequest
+		switch req := request.(type) {
+		case api.GetIdentitySetupRequestObject:
+			body = req.Body
+		case api.TestIdentityRequestObject:
+			body = req.Body
+		}
+		if body == nil || valueOf(body.Dag) == "" {
 			return extauthz.Resource{}, false
 		}
-	case scopeSetupWorkflow:
-		req, ok := request.(api.GetIdentitySetupRequestObject)
-		if !ok || req.Body == nil || valueOf(req.Body.Dag) == "" {
-			return extauthz.Resource{}, false
-		}
-		return externalWorkflow(ctx, *req.Body.Dag, ""), true
+		return externalWorkflow(ctx, *body.Dag, ""), true
 	}
 	// A body that names no workflow is asked on its namespace, which only a
 	// grant on every workflow of the namespace allows.

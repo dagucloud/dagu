@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"sync"
@@ -106,7 +107,8 @@ func (a *API) TestConnection(ctx context.Context, request api.TestConnectionRequ
 		return a.testModelConnection(ctx, conn)
 	}
 	if conn.Provider.WorkloadIdentity() {
-		return a.testIdentityConnection(ctx, conn)
+		return nil, badConnectionRequest(fmt.Sprintf(
+			"Connection %q is an identity connection. Test it for a DAG with 'dagu identity test <dag> --identity %s'", conn.Name, conn.Name))
 	}
 	probes, err := a.connectEngine.Test(ctx, conn)
 	if err != nil {
