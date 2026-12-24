@@ -529,6 +529,9 @@ func TestWorkerInviteAddressVectors(t *testing.T) {
 	require.NoError(t, json.Unmarshal(data, &vectors))
 
 	seen := map[string]bool{}
+	// The dialog adds workers on other hosts. The command also takes the
+	// addresses of a worker on the coordinator's own host.
+	sameHost := []string{"loopback IPv4", "loopback IPv6", "mapped loopback", "localhost"}
 	for _, tc := range vectors.Cases {
 		// Cases refused for another field say nothing about the address.
 		if (!tc.Result.Accepted && tc.Result.Field != "address") || seen[tc.Input.Address] {
@@ -541,7 +544,7 @@ func TestWorkerInviteAddressVectors(t *testing.T) {
 			fake := &inviteCoordinator{readiness: readyReport()}
 			_, _, err := runWorkerInvite(t, startInviteCoordinators(t, fake), "--address", tc.Input.Address)
 
-			if tc.Result.Accepted {
+			if tc.Result.Accepted || slices.Contains(sameHost, tc.Name) {
 				require.NoError(t, err)
 				assert.Len(t, fake.createRequests(), 1)
 				return
@@ -664,6 +667,34 @@ func TestWorkerInviteHidesLocalErrors(t *testing.T) {
 	assert.Empty(t, out)
 	assert.Contains(t, errOut, "the call failed on this host: run dagu worker --check here to see why")
 	assert.NotContains(t, errOut+err.Error(), "peer-ca-secret")
+}
+
+// A worker on the coordinator's own host, with a data directory of its own,
+// joins a coordinator that listens on loopback only. Built-in TLS is still
+// needed.
+func TestWorkerInviteSameHost(t *testing.T) {
+	t.Parallel()
+
+	const address = "127.0.0.1:50055"
+	loopback := &inviteCoordinator{readiness: loopbackReport(nil)}
+	out, errOut, err := runWorkerInvite(t, startInviteCoordinators(t, loopback), "--address", address)
+
+	require.NoError(t, err)
+	assert.Empty(t, errOut)
+	assert.Contains(t, out, "\nRun on the coordinator's host:\n  dagu worker --worker.coordinators="+address+" --worker.invite="+testInvite+"\n")
+	require.Len(t, loopback.createRequests(), 1)
+	assert.Equal(t, address, loopback.createRequests()[0].Address)
+
+	ownCertificates := &inviteCoordinator{readiness: loopbackReport(func(r *coordinatorv1.GetJoinReadinessResponse) {
+		r.BuiltinTls = false
+		r.BuiltinTlsReason = coordinatorv1.BuiltinTLSReason_BUILTIN_TLS_REASON_OWN_CERTIFICATES
+	})}
+	_, errOut, err = runWorkerInvite(t, startInviteCoordinators(t, ownCertificates), "--address", address)
+
+	require.Error(t, err)
+	assert.Contains(t, errOut, "Invites need the built-in CA")
+	assert.NotContains(t, errOut, "It listens on 127.0.0.1")
+	assert.Empty(t, ownCertificates.createRequests())
 }
 
 // One coordinator that is not ready keeps the others from creating an

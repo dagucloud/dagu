@@ -1231,7 +1231,9 @@ dagu worker invite --address <host:port> [--reusable] [--expires <duration>]
   prints the change to make for each such coordinator to standard error,
   creates no invite, and exits with code 1. For `loopbackOnly`, the change
   follows `hostSource`, and without `builtinTLS`, it follows
-  `builtinTLSReason`, as the dialog's step 1 does.
+  `builtinTLSReason`, as the dialog's step 1 does. For a loopback
+  `--address`, a coordinator with built-in TLS is ready also when it is
+  `loopbackOnly`.
 - A failed call prints the coordinator's refusal, except that a refusal for
   the peer token says to set the same `peer.token` on the calling host. A
   coordinator that fails to generate, store, or delete the invite gets that
@@ -1240,14 +1242,15 @@ dagu worker invite --address <host:port> [--reusable] [--expires <duration>]
 - `--address` loses surrounding spaces, as in the Add worker dialog. It
   must be valid UTF-8, hold no invite, and be one `host:port` without a
   comma, which would split the printed `--worker.coordinators`. It takes
-  the addresses the Add worker dialog takes. The port is a decimal number
+  the addresses the Add worker dialog takes, and also a loopback address or
+  `localhost`, for a worker on the coordinator's own host that does not share
+  its data directory. The port is a decimal number
   from 1 to 65535 without a sign or leading zero. The host is a hostname of
   dot-separated labels of 1 to 63 letters, digits, hyphens, and
   underscores, neither starting nor ending with a hyphen, at most 253
-  characters, with no trailing dot, other than `localhost` or a container
-  ID; an IPv4 address in dotted decimal; or an IPv6 address in brackets
-  without a zone. An IP address is not unspecified, loopback, link-local,
-  multicast, or broadcast.
+  characters, with no trailing dot, other than a container ID; an IPv4
+  address in dotted decimal; or an IPv6 address in brackets without a zone.
+  An IP address is not unspecified, link-local, multicast, or broadcast.
 - When the output cannot be written, it tries to delete the invite it
   created and exits with code 1. It says, naming the invite by its ID only,
   that the invite was deleted, or that the delete failed and the invite
@@ -1255,7 +1258,8 @@ dagu worker invite --address <host:port> [--reusable] [--expires <duration>]
 - It logs no peer transport line, for the start or for any coordinator,
   even at the debug level.
 - On success it prints the invite kind and expiry, the invite, and the
-  command to run on the worker host, and exits with code 0. The command
+  command to run on the worker host, or for a loopback `--address`, on the
+  coordinator's host, and exits with code 0. The command
   quotes an address that a POSIX shell would change, such as an IPv6
   address in brackets:
 
