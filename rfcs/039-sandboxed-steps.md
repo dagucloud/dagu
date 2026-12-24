@@ -361,11 +361,11 @@ profile. After any other install, `dagu sandbox check` prints it and the command
 that loads it.
 
 **macOS.** The VM has the image, a disk of its own, the shared folders, vsock,
-and a source of random numbers, without which its kernel cannot seed its own.
-It has no other device: no network card, no console, and no memory balloon,
-since the framework's balloon cannot return memory that the guest freed. Dagu
-builds the guest kernel from upstream Linux with only what the VM and the
-programs of a sandbox need.
+a clock, and a source of random numbers, without which its kernel cannot seed
+its own. It has no other device: no network card, no console, and no memory
+balloon, since the framework's balloon cannot return memory that the guest
+freed. Dagu builds the guest kernel from upstream Linux with only what the VM
+and the programs of a sandbox need.
 
 **Dagu in a container.** Docker's default profiles refuse the namespaces that
 gVisor needs. The container needs two options, and no privileged mode, device,

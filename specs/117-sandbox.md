@@ -20,7 +20,7 @@ Implemented so far, with the switch on:
   one that the dry run reaches, which leaves out the handlers of failure,
   abort, and wait.
 
-Built for Linux, but not yet used by any step:
+Built for Linux and for macOS on Apple silicon, but not yet used by any step:
 
 - The sandbox of a name or of a DAG run of
   [Which Sandbox a Step Uses](#which-sandbox-a-step-uses),
@@ -123,7 +123,8 @@ steps:
   when the DAG loads, and a name with one when it resolves.
 - The string form and the other keys are literal.
 - `cpus` is a whole number from 1 to 2147483647.
-- A size is a whole number with `MiB` or `GiB`.
+- A size is a whole number with `MiB` or `GiB`. `memory` is at least `64MiB`,
+  the least on which a sandbox starts on every host.
 - A document can describe a name more than once only with the same settings,
   compared as written, where a key that is left out has its default.
 - A base config cannot have the field, and neither can its steps and its
@@ -220,6 +221,8 @@ These are shared too, each at its host path:
 
 - the file that `DAGU_OUTPUT_FILE` names
 - the folders that `DAG_RUN_ARTIFACTS_DIR` and `DAG_RUN_WORK_DIR` name
+
+On macOS, a shared file must be on the volume of the data directory of Dagu.
 
 No other file of the host is visible. A symbolic link in a shared folder leads to
 a path in the sandbox, not on the host. A path that a step shares cannot pass
@@ -356,7 +359,7 @@ the host or in a container instead.
 | Host | Needs |
 | --- | --- |
 | Linux on x86-64 or ARM64 | Unprivileged user namespaces |
-| macOS on Apple silicon | Nothing |
+| macOS on Apple silicon | The ARM64 build of Dagu, not the x86-64 one under Rosetta, and hardware virtualization, which a Mac that is itself a VM can lack |
 | Other | Cannot run a sandbox |
 
 Hardware virtualization is not needed on Linux.
@@ -406,6 +409,11 @@ working directory, logs, and artifacts.
   ends.
 - A write that would take the sandbox over `disk` fails as on a full disk. The log
   of the step names the limit. The working directory does not count.
+- On macOS, `memory` is the memory of the sandbox's VM, and `disk` the size of
+  its disk. The kernel of the VM and Dagu's programs in it use a part of the
+  memory, and the file system a part of the disk. A larger `disk` keeps the
+  files, but a smaller one fails the step while the sandbox keeps files: the
+  disk does not shrink.
 
 ### Commands
 
@@ -451,7 +459,9 @@ These fail the step before its command runs. The error gives the reason:
 - an excluded path is a file or a symbolic link
 - a shared path, such as the working directory, passes through a symbolic link
 - the kept files of the sandbox cannot be read or restored, as when they do not
-  fit a smaller `disk`. Dagu keeps them for a later start
+  fit a smaller `disk`, or on macOS, for any smaller `disk`. Dagu keeps them
+  for a later start
+- a shared file on macOS is on another volume than the data directory
 - the shell or the CLI is not in the sandbox
 
 If a sandbox ends while steps run in it, those steps fail, and their error says so.

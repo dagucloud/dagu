@@ -8,9 +8,13 @@ sandbox is"). These are its parts:
 | `dagu-sandbox-vm`, the helper that starts the VM | `helper/` | `make sandbox-vm-helper` |
 | The guest kernel and a static `mke2fs` | `kernel/` | the Sandbox VM workflow |
 | The initial RAM disk, with init and `mke2fs` | `initrd/`, `internal/sandbox/init` | `make sandbox-vm` |
+| The VM of a sandbox, which the owner of `internal/sandbox/owner` starts | this package | dagu |
 
-`make sandbox-vm` writes `dagu-sandbox-vm`, `dagu-sandbox-vm-kernel`, and
-`dagu-sandbox-vm-initrd` to `.local/bin`.
+`make sandbox-vm` writes `dagu-sandbox-vm`, `vm-kernel`, and `vm-initrd` to
+`.local/bin/dagu-sandbox`, the folder beside dagu where Dagu finds them.
+`make sandbox` on a Mac builds them, and dagu with their digests: Dagu checks
+each before it starts a VM, and does not start one with programs of another
+build. The digest of the kernel is that of `kernel/SHA256SUMS`.
 
 ## Starting a VM
 
@@ -20,12 +24,18 @@ One process owns a sandbox. To start its VM, the owner:
    disk.
 2. Makes the sandbox's disk once: an empty file of the sandbox's `disk` size,
    such as `truncate -s 20g disk.img`. It stays sparse. At the first start,
-   init formats it as ext4.
+   init formats it as ext4. A larger `disk` later makes the file larger, and
+   init grows ext4 to it at the start. A smaller one fails the start while
+   the disk holds files, since ext4 shrinks only when it is not mounted.
+   Another image makes a new disk, as the owner deletes the folder of the
+   sandbox.
 3. Listens on two Unix sockets, for the streams of init and for its console.
+   The helper runs in the folder of the sandbox, and names them by their
+   names there: a path of a Unix socket on macOS has at most 103 bytes.
 4. Starts the helper, and keeps its standard input open:
 
 ```sh
-dagu-sandbox-vm --kernel dagu-sandbox-vm-kernel --initrd dagu-sandbox-vm-initrd \
+dagu-sandbox-vm --kernel vm-kernel --initrd vm-initrd \
   --root rootfs.erofs --disk disk.img --cpus 2 --memory 2048 \
   --host host.sock --console console.sock
 ```
@@ -49,7 +59,13 @@ closed its connection and the guest took all that the owner sent before. A
 guest that does not read keeps such a stream open until it reads or closes it.
 
 The console carries init's log, and its last line says why init ended when it
-fails. Init logs `formatted the blank disk /dev/vdb` when it formats the
+fails. The other way, it carries the time of the Mac, as `wire.WriteClock`
+writes it: once when init opens the console, which init sets its clock to
+before it builds the root of the sandbox, after each jump of the clock of the
+Mac, and every minute. The owner finds a jump as a change of the clock of the
+Mac against its monotonic clock, which stops while the Mac sleeps, as the
+clock of the VM may. So after a wake, the VM gets the time within a second.
+Init steps its clock when it is off by 100 ms or more. Init logs `formatted the blank disk /dev/vdb` when it formats the
 disk: at the first start, or when the start of the disk was lost. Init opens
 the console once, as the VM starts. The helper ends a VM whose
 guest opens it again, since the guest restarted, as after a panic of its
@@ -77,12 +93,27 @@ below a folder that a sandbox can write to. The share keeps the folder that
 the path named at the request, wherever it moves later. A folder on a volume
 without lasting inode numbers, such as FAT or exFAT, cannot be shared.
 
-Only folders can be shared. A file that a command needs, such as the one that
-`DAGU_OUTPUT_FILE` names, cannot be shared alone.
+The helper shares only folders. The owner shares a file, such as the one
+that `DAGU_OUTPUT_FILE` names, as a folder of the sandbox that holds a hard
+link of it, under the name `1/file`, and init mounts that file. So the file is
+on the volume of the folder of the sandbox, the data directory of Dagu.
 
 In a shared folder, what the guest writes belongs to the user that runs the
 helper, and the guest sees every file as root's. A change of owner in the
 guest changes nothing.
+
+## Limits
+
+The memory of the sandbox is that of the VM. Init runs each command in a
+cgroup of its own, below one whose memory is what the VM has once init runs,
+less 8 MiB for init and the kernel. When the commands run out of it, the
+kernel kills one of their processes, and init tells the host, which names the
+limit in the log of the step. When files in memory, which no kill frees,
+leave the commands less than 8 MiB, init ends the sandbox.
+
+The disk of the sandbox is that of the VM, with what ext4 takes of it. While
+a command runs, init measures the space left every 100 ms. Below 1 MiB, the
+disk counts as full, and the host names the limit in the log of the step.
 
 ## Stopping a VM
 
@@ -135,4 +166,8 @@ A pull request uploads the build as the artifact `sandbox-vm-kernel`, for
 
 The helper needs macOS 12 or later, for the shared folders, which can change
 while the VM runs, and for the synchronization mode of the disk. `make` builds
-it for macOS 12. Dagu itself, built with Go 1.27, needs macOS 13.
+it for macOS 12. Dagu itself, built with Go 1.27, needs macOS 13, so the
+check of the host does not ask for a version. It asks for Apple silicon, not
+Intel and not Rosetta, for hardware virtualization, which a Mac lacks when it
+is itself a VM without nested virtualization, and for the programs of the
+release.
