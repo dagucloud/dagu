@@ -972,6 +972,21 @@ func (d *Data) clearStateForRetry(s ir.Step) {
 	d.inner.Step = s
 }
 
+func (d *Data) restoreState(s ir.Step, state NodeState) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.inner.Step = s
+	d.inner.State = state
+}
+
+func (d *Data) SetFinishedAt(t time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.inner.State.FinishedAt = t
+}
+
 // chatToRetry returns the chat state that a retry of a chat step keeps: the
 // message that its failed turn answered, which the retry answers again.
 func chatToRetry(chat *ir.NodeChat) *ir.NodeChat {

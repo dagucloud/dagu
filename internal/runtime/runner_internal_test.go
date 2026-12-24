@@ -108,7 +108,12 @@ func TestCanRetryInChildFinishedGroup(t *testing.T) {
 	subRuns := []ir.SubDAGRun{{DAGRunID: "btc"}, {DAGRunID: "sol"}, {DAGRunID: "eth"}}
 	makeRoot := func(parentStatus ir.NodeStatus, extra ...*ir.Node) *ir.DAGRunStatus {
 		nodes := []*ir.Node{
-			{Step: parallelStep, Status: parentStatus, SubRuns: subRuns},
+			{
+				Step:                parallelStep,
+				Status:              parentStatus,
+				SubRuns:             subRuns,
+				ChildRetryAvailable: parentStatus == ir.NodeFailed || parentStatus == ir.NodePartiallySucceeded,
+			},
 			{Step: ir.Step{Name: "slow"}, Status: ir.NodeRunning},
 		}
 		nodes = append(nodes, extra...)
@@ -121,6 +126,16 @@ func TestCanRetryInChildFinishedGroup(t *testing.T) {
 	require.False(t, CanRetryInChild(makeRoot(ir.NodeSucceeded), "eth"))
 	require.False(t, CanRetryInChild(makeRoot(ir.NodeAborted), "eth"))
 	require.False(t, CanRetryInChild(makeRoot(ir.NodeFailed), "unknown"))
+
+	// A finished parallel group restored from an earlier root attempt (or read
+	// from persisted status without live socket ChildRetryAvailable) must not
+	// advertise child step retry.
+	restoredRoot := makeRoot(ir.NodeFailed)
+	restoredRoot.Nodes[0].ChildRetryAvailable = false
+	require.False(t, CanRetryInChild(restoredRoot, "eth"))
+	restoredPartial := makeRoot(ir.NodePartiallySucceeded)
+	restoredPartial.Nodes[0].ChildRetryAvailable = false
+	require.False(t, CanRetryInChild(restoredPartial, "eth"))
 
 	// Blocked (ErrUpstreamFailed/ErrUpstreamAborted) or unstarted join dependents are allowed.
 	require.True(t, CanRetryInChild(makeRoot(ir.NodeFailed,

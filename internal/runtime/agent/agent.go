@@ -2133,8 +2133,9 @@ func (a *Agent) status(ctx context.Context, withFailures bool) ir.DAGRunStatus {
 
 	var nodes []runtime.NodeData
 	var ids map[string]string
+	var childRetryable map[string]bool
 	if withFailures && runnerStatus == ir.Running && a.runningAttemptLocked() != nil {
-		nodes, ids = a.runner.NodesWithFailures(a.plan)
+		nodes, ids, childRetryable = a.runner.NodesWithRetryOffers(a.plan)
 	} else {
 		nodes = a.plan.NodeData()
 	}
@@ -2204,10 +2205,13 @@ func (a *Agent) status(ctx context.Context, withFailures bool) ir.DAGRunStatus {
 			a.plan.StartAt(),
 			opts...,
 		)
-	if len(ids) != 0 && !status.RetryDisabled && !status.Ephemeral {
+	if (len(ids) != 0 || len(childRetryable) != 0) && !status.RetryDisabled && !status.Ephemeral {
 		for _, node := range status.Nodes {
-			if node.Status == ir.NodeFailed {
+			if len(ids) != 0 && node.Status == ir.NodeFailed {
 				node.FailureID = ids[node.Step.Name]
+			}
+			if childRetryable[node.Step.Name] && (node.Status == ir.NodeFailed || node.Status == ir.NodePartiallySucceeded) {
+				node.ChildRetryAvailable = true
 			}
 		}
 	}

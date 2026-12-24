@@ -105,6 +105,9 @@ type Runner struct {
 	lastError         error
 	nodeErrors        []nodeFailure
 	retryableFailures map[string]string
+	activeNodes       map[*Node]struct{}
+	queuedRetries     map[*Node]*queuedStepRetry
+	finishedInAttempt map[*Node]struct{}
 	retryRequests     chan retryAdmission
 	checkAttemptStop  func(context.Context) (bool, error)
 	preconditions     []ir.ConditionResult
@@ -520,9 +523,16 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	// one slot per node, including when a failed node re-enters the queue.
 	// A step retry keeps its declared step for reset at dispatch.
 	queued := make(map[*Node]*queuedStepRetry)
+	active := make(map[*Node]struct{})
+	finishedInAttempt := make(map[*Node]struct{})
 	enqueue := func(node *Node) {
-		if _, ok := queued[node]; !ok {
+		r.mu.Lock()
+		_, ok := queued[node]
+		if !ok {
 			queued[node] = nil
+		}
+		r.mu.Unlock()
+		if !ok {
 			readyCh <- node
 		}
 	}
@@ -531,11 +541,17 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 		requests = make(chan retryAdmission)
 		r.mu.Lock()
 		r.retryRequests = requests
+		r.queuedRetries = queued
+		r.activeNodes = active
+		r.finishedInAttempt = finishedInAttempt
 		r.mu.Unlock()
 		defer func() {
 			r.mu.Lock()
 			r.retryRequests = nil
 			r.retryableFailures = nil
+			r.queuedRetries = nil
+			r.activeNodes = nil
+			r.finishedInAttempt = nil
 			r.mu.Unlock()
 		}()
 	}
@@ -552,8 +568,6 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 
 	var wg sync.WaitGroup
 	running := 0
-	active := make(map[*Node]struct{})
-	finishedInAttempt := make(map[*Node]struct{})
 
 	// Event loop
 	ctxDoneCh := ctx.Done()
@@ -592,8 +606,10 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 
 		select {
 		case node := <-activeReadyCh:
+			r.mu.Lock()
 			retry := queued[node]
 			delete(queued, node)
+			r.mu.Unlock()
 			logger.Debug(ctx, "Processing ready node", tag.Step(node.Name()))
 			// Double check status - must be NotStarted to proceed
 			if node.State().Status != ir.NodeNotStarted {
@@ -617,7 +633,9 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			}
 
 			running++
+			r.mu.Lock()
 			active[node] = struct{}{}
+			r.mu.Unlock()
 			wg.Add(1)
 
 			logger.Info(ctx, "Step started", tag.Step(node.Name()))
@@ -630,13 +648,20 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 				// queues them and before the wait group lets the run end, so that
 				// a dependent starts after the finish and the final status holds
 				// the clamped times.
+				var (
+					restored           bool
+					restoredFinishedAt time.Time
+				)
 				defer func() {
 					defer wg.Done()
-					if n.hasLiveChildRetry() && n.Status() == ir.NodeAborted && n.Error() == nil && !r.isCanceled() {
+					if !restored && n.hasLiveChildRetry() && n.Status() == ir.NodeAborted && n.Error() == nil && !r.isCanceled() {
 						n.setReopenedIncomplete(true)
 					}
 					n.clearLiveChildRetry()
 					r.finishNode(n, nil)
+					if restored {
+						n.SetFinishedAt(restoredFinishedAt)
+					}
 					r.clampDependentStarts(plan, n)
 					doneCh <- n
 				}()
@@ -647,10 +672,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 				var err error
 				ctx, err = r.setupVariables(ctx, plan, n)
 				if err != nil {
-					err = preferMaskedRead(ctx, n, err)
-					r.recordNodeError(n, err)
-					n.MarkError(err)
-					n.SetStatus(ir.NodeFailed)
+					restored, restoredFinishedAt = r.failPreparedNode(ctx, n, err, progressCh)
 					return
 				}
 				if n.Step().HumanTask != nil {
@@ -660,19 +682,13 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 				}
 				if !r.dry {
 					if err := validateBuildRuntimeRedirectAliases(ctx, plan, n); err != nil {
-						err = preferMaskedRead(ctx, n, err)
-						r.recordNodeError(n, err)
-						n.MarkError(err)
-						n.SetStatus(ir.NodeFailed)
+						restored, restoredFinishedAt = r.failPreparedNode(ctx, n, err, progressCh)
 						return
 					}
 				}
 
 				if err := r.prepareNode(ctx, n); err != nil {
-					err = preferMaskedRead(ctx, n, err)
-					r.recordNodeError(n, err)
-					n.MarkError(err)
-					n.SetStatus(ir.NodeFailed)
+					restored, restoredFinishedAt = r.failPreparedNode(ctx, n, err, progressCh)
 					return
 				}
 
@@ -692,9 +708,13 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 		case node := <-doneCh:
 			logger.Debug(ctx, "Node execution finished", tag.Step(node.Name()))
 			running--
+			r.mu.Lock()
 			delete(active, node)
-			finishedInAttempt[node] = struct{}{}
+			r.mu.Unlock()
 			r.processCompletedNode(ctx, plan, node, enqueue)
+			r.mu.Lock()
+			finishedInAttempt[node] = struct{}{}
+			r.mu.Unlock()
 			if requests != nil && node.Status() == ir.NodeFailed && (running > 0 || len(queued) > 0) {
 				r.offerStepRetry(ctx, plan, node, queued)
 			}
@@ -1233,6 +1253,44 @@ func (r *Runner) recordNodeError(node *Node, err error) {
 // Called with r.mu held when a repeat or a step retry actually starts.
 func (r *Runner) forgetNodeError(node *Node) {
 	r.nodeErrors = slices.DeleteFunc(r.nodeErrors, func(f nodeFailure) bool { return f.node == node })
+}
+
+// takeNodeErrors removes and returns the node's recorded errors while r.mu is held.
+func (r *Runner) takeNodeErrors(node *Node) []nodeFailure {
+	var removed []nodeFailure
+	r.nodeErrors = slices.DeleteFunc(r.nodeErrors, func(f nodeFailure) bool {
+		if f.node == node {
+			removed = append(removed, f)
+			return true
+		}
+		return false
+	})
+	return removed
+}
+
+// failPreparedNode handles a failure during step preparation before execution
+// starts. For a reopened finished parallel step, no new child attempt has been
+// created yet, so restoring the pre-reopen state preserves the original status,
+// aggregated outputs, error, metrics counts, and retry eligibility.
+func (r *Runner) failPreparedNode(
+	ctx context.Context, n *Node, err error, progressCh chan ProgressUpdate,
+) (bool, time.Time) {
+	err = preferMaskedRead(ctx, n, err)
+	if live := n.liveChildRetryState(); live != nil {
+		logger.Warn(ctx, "Reopened parallel step preparation failed; restoring previous state", tag.Error(err))
+		n.restoreState(live.previousStep, live.previousState)
+		if len(live.previousNodeErrors) > 0 {
+			r.mu.Lock()
+			r.nodeErrors = append(r.nodeErrors, live.previousNodeErrors...)
+			r.mu.Unlock()
+		}
+		reportProgress(ctx, progressCh, ProgressUpdate{Node: n, Restored: true})
+		return true, live.previousState.FinishedAt
+	}
+	r.recordNodeError(n, err)
+	n.MarkError(err)
+	n.SetStatus(ir.NodeFailed)
+	return false, time.Time{}
 }
 
 // Preserve the last recorded failure, independent of plan order.
@@ -1983,6 +2041,7 @@ func (r *Runner) isFailed() bool {
 // sentinels.
 func upstreamBlock(plan *Plan) error {
 	var block error
+	var reopenedIncompleteMemo map[int]bool
 	for _, node := range plan.Nodes() {
 		if !blockedByUpstream(plan, node) {
 			continue
@@ -1991,8 +2050,13 @@ func upstreamBlock(plan *Plan) error {
 		if errors.Is(err, ErrUpstreamFailed) {
 			return err
 		}
-		if errors.Is(err, ErrUpstreamAborted) && abortedOnlyByReopenedIncomplete(plan, node) {
-			continue
+		if errors.Is(err, ErrUpstreamAborted) {
+			if reopenedIncompleteMemo == nil {
+				reopenedIncompleteMemo = make(map[int]bool, len(plan.Nodes()))
+			}
+			if abortedOnlyByReopenedIncomplete(plan, node, reopenedIncompleteMemo) {
+				continue
+			}
 		}
 		block = err
 	}
@@ -2003,7 +2067,10 @@ func upstreamBlock(plan *Plan) error {
 // node traces exclusively to reopened finished parallel steps that ended
 // incomplete. Ordinary runs and active-group retries never set
 // reopenedIncomplete, so their ErrUpstreamAborted behavior is unchanged.
-func abortedOnlyByReopenedIncomplete(plan *Plan, node *Node) bool {
+func abortedOnlyByReopenedIncomplete(plan *Plan, node *Node, memo map[int]bool) bool {
+	if cached, ok := memo[node.id]; ok {
+		return cached
+	}
 	hasAbortedDep := false
 	for _, depID := range plan.Dependencies(node.id) {
 		dep := plan.GetNode(depID)
@@ -2018,11 +2085,13 @@ func abortedOnlyByReopenedIncomplete(plan *Plan, node *Node) bool {
 		if dep.isReopenedIncomplete() {
 			continue
 		}
-		if errors.Is(state.Error, ErrUpstreamAborted) && abortedOnlyByReopenedIncomplete(plan, dep) {
+		if errors.Is(state.Error, ErrUpstreamAborted) && abortedOnlyByReopenedIncomplete(plan, dep, memo) {
 			continue
 		}
+		memo[node.id] = false
 		return false
 	}
+	memo[node.id] = hasAbortedDep
 	return hasAbortedDep
 }
 

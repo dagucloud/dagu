@@ -1153,3 +1153,140 @@ steps:
 		return cur["attemptId"] != root["attemptId"] && cur["status"] == float64(ir.Succeeded)
 	})
 }
+
+// TestPostRunInputsRetryRejectsRestoredFanoutChildRetry verifies end-to-end
+// over HTTP that after `inputs -> fanout` fails on ETH, a post-run targeted
+// retry of `inputs` alone (without downstream) neither exposes a failureId for
+// the restored ETH failure nor accepts a live attempt retry while `inputs` runs.
+func TestPostRunInputsRetryRejectsRestoredFanoutChildRetry(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell gates")
+	}
+	server := test.SetupServer(t)
+	dir := t.TempDir()
+	gateFile := filepath.Join(dir, "inputs_gate")
+	ethRunsFile := filepath.Join(dir, "eth_runs")
+	require.NoError(t, os.WriteFile(gateFile, []byte("ok"), 0o600))
+
+	dagName := "fg-postrun-inputs-scope"
+	spec := fmt.Sprintf(`type: graph
+steps:
+  - id: inputs
+    run: while [ ! -f %[1]s ]; do sleep 0.05; done
+  - id: fanout
+    depends: [inputs]
+    action: dag.run
+    with:
+      dag: child
+    parallel:
+      items:
+        - ASSET: BTC
+        - ASSET: SOL
+        - ASSET: ETH
+---
+name: child
+type: graph
+params:
+  - ASSET: BTC
+steps:
+  - id: work
+    run: |
+      if [ "${params.ASSET}" = ETH ]; then
+        echo run >> %[2]s
+        exit 1
+      fi
+`, gateFile, ethRunsFile)
+
+	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: dagName, Spec: &spec}).
+		ExpectStatus(http.StatusCreated).Send(t)
+	var startResp api.ExecuteDAG200JSONResponse
+	server.Client().Post(fmt.Sprintf("/api/v1/dags/%s/start", dagName), api.ExecuteDAGJSONRequestBody{}).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &startResp)
+	runID := startResp.DagRunId
+
+	getRoot := func() api.DAGRunDetails {
+		var r api.GetDAGRunDetails200JSONResponse
+		server.Client().Get(fmt.Sprintf("/api/v1/dag-runs/%s/%s", dagName, runID)).
+			ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &r)
+		return r.DagRunDetails
+	}
+	getChild := func(subID string) api.DAGRunDetails {
+		var r api.GetSubDAGRunDetails200JSONResponse
+		server.Client().Get(fmt.Sprintf("/api/v1/dag-runs/%s/%s/sub-dag-runs/%s", dagName, runID, subID)).
+			ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &r)
+		return r.DagRunDetails
+	}
+
+	var attempt1 api.DAGRunDetails
+	require.Eventually(t, func() bool {
+		attempt1 = getRoot()
+		return attempt1.Status == api.StatusFailed && attempt1.FinishedAt != ""
+	}, 20*time.Second, 50*time.Millisecond)
+	var fanoutSubRuns []api.SubDAGRun
+	for _, n := range attempt1.Nodes {
+		if n.Step.Name == "fanout" && n.SubRuns != nil {
+			fanoutSubRuns = *n.SubRuns
+		}
+	}
+	require.Len(t, fanoutSubRuns, 3)
+	ethID := fanoutSubRuns[2].DagRunId
+	ethAttempt1 := getChild(ethID).AttemptId
+	require.NotNil(t, ethAttempt1)
+
+	// Close the gate so `inputs` stays running during attempt 2, then launch a
+	// post-run targeted retry of `inputs` alone (without downstream).
+	require.NoError(t, os.Remove(gateFile))
+	server.Client().Post(fmt.Sprintf("/api/v1/dag-runs/%s/%s/retry", dagName, runID), map[string]any{
+		"dagRunId": runID,
+		"stepName": "inputs",
+	}).ExpectStatus(http.StatusOK).Send(t)
+
+	var attempt2 api.DAGRunDetails
+	require.Eventually(t, func() bool {
+		attempt2 = getRoot()
+		if attempt2.Status != api.StatusRunning || attempt2.AttemptId == nil || attempt1.AttemptId == nil || *attempt2.AttemptId == *attempt1.AttemptId {
+			return false
+		}
+		var inputsRunning, fanoutFailed bool
+		for _, n := range attempt2.Nodes {
+			if n.Step.Name == "inputs" && n.Status == api.NodeStatusRunning {
+				inputsRunning = true
+			}
+			if n.Step.Name == "fanout" && n.Status == api.NodeStatusFailed {
+				fanoutFailed = true
+			}
+		}
+		return inputsRunning && fanoutFailed
+	}, 20*time.Second, 50*time.Millisecond)
+
+	// Snapshot must NOT advertise failureId on the restored ETH child while
+	// inputs runs in attempt 2.
+	ethDetails := getChild(ethID)
+	require.Len(t, ethDetails.Nodes, 1)
+	require.Nil(t, ethDetails.Nodes[0].FailureId)
+
+	// Direct live attempt retry must return 409 Conflict and must NOT bypass
+	// still-running `inputs` or start ETH again.
+	server.Client().Post(
+		fmt.Sprintf("/api/v1/dag-runs/%s/%s/attempts/%s/retry", dagName, runID, *attempt2.AttemptId),
+		map[string]any{
+			"stepName":  "work",
+			"failureId": *ethAttempt1,
+			"child": map[string]any{
+				"parentStep":        "fanout",
+				"subDAGRunId":       ethID,
+				"includeDownstream": true,
+			},
+		},
+	).ExpectStatus(http.StatusConflict).Send(t)
+
+	// Finish `inputs` and confirm ETH only ever ran once (in attempt 1).
+	require.NoError(t, os.WriteFile(gateFile, []byte("ok"), 0o600))
+	require.Eventually(t, func() bool {
+		cur := getRoot()
+		return cur.FinishedAt != "" && cur.Status != api.StatusRunning
+	}, 20*time.Second, 50*time.Millisecond)
+	ethRuns, err := os.ReadFile(ethRunsFile)
+	require.NoError(t, err)
+	require.Equal(t, []string{"run"}, strings.Fields(string(ethRuns)))
+}

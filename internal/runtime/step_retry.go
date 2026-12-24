@@ -88,7 +88,7 @@ func CanRetryInChild(root *ir.DAGRunStatus, childRunID string) bool {
 		if node.Status != ir.NodeFailed && node.Status != ir.NodePartiallySucceeded {
 			return false
 		}
-		return rootHasActiveStep(root) && statusDependentsRetryable(root, node.Step.Name)
+		return node.ChildRetryAvailable && rootHasActiveStep(root) && statusDependentsRetryable(root, node.Step.Name)
 	})
 }
 
@@ -180,9 +180,12 @@ type initialChildRetrySetter interface {
 }
 
 type liveChildRetryExec struct {
-	retry     ChildStepRetry
-	runParams []executor.RunParams
-	subRuns   []SubDAGRun
+	retry              ChildStepRetry
+	runParams          []executor.RunParams
+	subRuns            []SubDAGRun
+	previousStep       ir.Step
+	previousState      NodeState
+	previousNodeErrors []nodeFailure
 }
 
 // withLiveChildRetryContext scopes a targeted RetryPath and its child retry
@@ -308,13 +311,49 @@ type queuedStepRetry struct {
 // NodesWithFailures snapshots node data and failure IDs together. A retry cannot
 // replace a failure between copying its error and copying its offer.
 func (r *Runner) NodesWithFailures(plan *Plan) ([]NodeData, map[string]string) {
+	nodes, failures, _ := r.NodesWithRetryOffers(plan)
+	return nodes, failures
+}
+
+// NodesWithRetryOffers snapshots node data together with retryable root step
+// failure IDs and finished parallel steps eligible for live child retry in
+// this root attempt.
+func (r *Runner) NodesWithRetryOffers(plan *Plan) ([]NodeData, map[string]string, map[string]bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	nodes := plan.NodeData()
 	if r.canceled != 0 || r.failed != 0 {
-		return nodes, nil
+		return nodes, nil, nil
 	}
-	return nodes, maps.Clone(r.retryableFailures)
+	failures := maps.Clone(r.retryableFailures)
+	if r.retryRequests == nil || plan.isCancelRequested() || len(r.finishedInAttempt) == 0 ||
+		(len(r.activeNodes) == 0 && len(r.queuedRetries) == 0) {
+		return nodes, failures, nil
+	}
+	var childRetries map[string]bool
+	for node := range r.finishedInAttempt {
+		if !retriesChildSteps(node.Step()) {
+			continue
+		}
+		if _, isActive := r.activeNodes[node]; isActive {
+			continue
+		}
+		if _, isQueued := r.queuedRetries[node]; isQueued {
+			continue
+		}
+		status := node.Status()
+		if status != ir.NodeFailed && status != ir.NodePartiallySucceeded {
+			continue
+		}
+		if _, blocker, _ := retryDependents(plan, node, r.queuedRetries); blocker != nil {
+			continue
+		}
+		if childRetries == nil {
+			childRetries = make(map[string]bool)
+		}
+		childRetries[node.Name()] = true
+	}
+	return nodes, failures, childRetries
 }
 
 // withdrawStepRetries withdraws the offers of the steps before child, which was
@@ -534,6 +573,9 @@ func (r *Runner) acceptFinishedChildStepRetry(
 	if _, isQueued := queued[node]; isQueued {
 		return nil, errChildRetryUnavailable
 	}
+	if _, finished := finishedInAttempt[node]; !finished {
+		return nil, errChildRetryUnavailable
+	}
 	status := node.Status()
 	if status != ir.NodeFailed && status != ir.NodePartiallySucceeded {
 		return nil, errChildRetryUnavailable
@@ -577,12 +619,11 @@ func (r *Runner) acceptFinishedChildStepRetry(
 	if !running && len(queued) == 0 {
 		return nil, errChildRetryUnavailable
 	}
-	_, counted := finishedInAttempt[node]
 	queued[node] = &queuedStepRetry{
 		step:             declaredStep(ctx, req.step, node),
 		dependents:       dependents,
 		previousStatus:   status,
-		countedInMetrics: counted,
+		countedInMetrics: true,
 		child:            req.child,
 		runParams:        node.savedParallelRunParams(),
 		subRuns:          subRuns,
@@ -620,9 +661,18 @@ func (r *Runner) startStepRetry(ctx context.Context, plan *Plan, node *Node, ret
 		case ir.NodeNotStarted, ir.NodeRunning, ir.NodeAborted, ir.NodeSucceeded, ir.NodeSkipped, ir.NodeWaiting, ir.NodeRejected, ir.NodeRetrying:
 		}
 	}
-	r.forgetNodeError(node)
+	previousNodeErrors := r.takeNodeErrors(node)
 	node.retryPendingStatus = ir.NodeNotStarted
+	previousStep := node.Step()
 	previous := node.State()
+	previousSnapshot := previous
+	previousSnapshot.Status = retry.previousStatus
+	previousSnapshot.SubRuns = slices.Clone(previous.SubRuns)
+	previousSnapshot.SubRunsRepeated = slices.Clone(previous.SubRunsRepeated)
+	previousSnapshot.StatusDetails = slices.Clone(previous.StatusDetails)
+	previousSnapshot.PreconditionResults = slices.Clone(previous.PreconditionResults)
+	previousSnapshot.NotRoutedBy = slices.Clone(previous.NotRoutedBy)
+	previousSnapshot.MaskedOutputs = previous.MaskedOutputs.Clone()
 	// A step retry stays in the same review iteration, but must evaluate
 	// the command again against the current environment.
 	node.clearStateForRetry(retry.step)
@@ -645,9 +695,12 @@ func (r *Runner) startStepRetry(ctx context.Context, plan *Plan, node *Node, ret
 		// applies inside the retried child run, not to the parent wrapper.
 		node.bypassPreconditions = true
 		node.liveChildRetry = &liveChildRetryExec{
-			retry:     *retry.child,
-			runParams: retry.runParams,
-			subRuns:   retry.subRuns,
+			retry:              *retry.child,
+			runParams:          retry.runParams,
+			subRuns:            retry.subRuns,
+			previousStep:       previousStep,
+			previousState:      previousSnapshot,
+			previousNodeErrors: previousNodeErrors,
 		}
 	} else {
 		node.bypassPreconditions = false

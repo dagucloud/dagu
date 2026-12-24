@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -23,6 +24,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
 	"github.com/stretchr/testify/require"
 )
 
@@ -224,6 +226,7 @@ func startFanout(t *testing.T) *runningFanout {
 	t.Helper()
 	child := &ir.DAG{Name: "child", YamlData: []byte("name: child\nsteps:\n  - name: work\n    run: echo child\n")}
 	fanout := ir.Step{
+		ID:             "fanout",
 		Name:           "fanout",
 		ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeParallel},
 		SubDAG:         &ir.SubDAG{Name: child.Name},
@@ -423,6 +426,7 @@ type heldStepExecutor struct {
 	started chan struct{}
 	release chan struct{}
 	runs    *atomic.Int32
+	onRun   func(context.Context)
 	cancel  context.CancelFunc
 }
 
@@ -446,6 +450,9 @@ func (e *heldStepExecutor) Run(ctx context.Context) error {
 	defer cancel()
 	if e.runs != nil {
 		e.runs.Add(1)
+	}
+	if e.onRun != nil {
+		e.onRun(ctx)
 	}
 	if e.started != nil {
 		select {
@@ -494,6 +501,8 @@ type finishedGroupFixture struct {
 	reportStarted chan struct{}
 	reportRelease chan struct{}
 	reportRuns    atomic.Int32
+	reportEnvMu   sync.Mutex
+	reportSeenAgg string
 	stopRecorded  atomic.Bool
 	stopCheckErr  atomic.Pointer[error]
 	isCurrent     func(failureID string) bool
@@ -506,6 +515,7 @@ type finishedGroupOpts struct {
 	reportInferred    bool
 	reportJoinHold    bool
 	fanoutContinue    bool
+	fanoutOutput      string
 	noHold            bool
 	withUnrelatedFail bool
 	unrelatedFailErr  error
@@ -527,10 +537,12 @@ func startFinishedGroup(t *testing.T, opts finishedGroupOpts) *finishedGroupFixt
 		}
 	}
 	fanout := ir.Step{
+		ID:             "fanout",
 		Name:           "fanout",
 		ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeParallel},
 		SubDAG:         &ir.SubDAG{Name: child.Name},
 		Parallel:       parallelCfg,
+		Output:         opts.fanoutOutput,
 		Env:            opts.dynamicEnv,
 		ContinueOn:     ir.ContinueOn{Failure: opts.fanoutContinue},
 	}
@@ -588,7 +600,18 @@ func startFinishedGroup(t *testing.T, opts finishedGroupOpts) *finishedGroupFixt
 			return &heldStepExecutor{started: f.holdStarted, release: f.holdRelease}
 		},
 		"report": func() executor.Executor {
-			return &heldStepExecutor{started: f.reportStarted, release: f.reportRelease, runs: &f.reportRuns}
+			return &heldStepExecutor{
+				started: f.reportStarted,
+				release: f.reportRelease,
+				runs:    &f.reportRuns,
+				onRun: func(ctx context.Context) {
+					if info, ok := runtime.GetEnv(ctx).StepMap["fanout"]; ok && info.Outputs != nil {
+						f.reportEnvMu.Lock()
+						f.reportSeenAgg = *info.Outputs
+						f.reportEnvMu.Unlock()
+					}
+				},
+			}
 		},
 	}
 	if opts.withUnrelatedFail {
@@ -1242,10 +1265,76 @@ func TestFinishedParallelRetryDynamicItemsPreserved(t *testing.T) {
 }
 
 // If reopening a finished parallel step fails during parent preparation
-// (setupVariables/prepareNode), the error belongs to the parent node rather
-// than global lastError: a later successful retry clears it and succeeds the
-// root, while any unrelated failed step's error is preserved.
+// (setupVariables/prepareNode) before parallel.go runs, no child attempt is
+// created and the pre-reopen state (status, aggregated outputs, error, metrics
+// counts, and retry eligibility) is restored intact.
 func TestFinishedParallelRetryParentPrepareFailureScopedToNode(t *testing.T) {
+	t.Run("PartialSuccessPreservedAndReportRunsWithoutSecondRetry", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := startFinishedGroup(t, finishedGroupOpts{
+				withReport:     true,
+				reportJoinHold: true,
+			})
+			f.children.results <- ir.RunStatus{Status: ir.Succeeded, AttemptID: "btc-1", Outputs: map[string]string{"coin": "BTC"}}
+			synctest.Wait()
+			f.children.results <- ir.RunStatus{Status: ir.Succeeded, AttemptID: "sol-1", Outputs: map[string]string{"coin": "SOL"}}
+			synctest.Wait()
+			f.children.results <- ir.RunStatus{Status: ir.PartiallySucceeded, AttemptID: originalAttempt, Outputs: map[string]string{"coin": "ETH"}}
+			synctest.Wait()
+
+			fanout := f.plan.GetNodeByName("fanout")
+			require.Equal(t, ir.NodePartiallySucceeded, fanout.Status())
+			require.Equal(t, ir.NodeRunning, f.plan.GetNodeByName("hold").Status())
+			require.Equal(t, ir.NodeNotStarted, f.plan.GetNodeByName("report").Status())
+			origOutputsVal := fanout.State().OutputsValue
+			require.NotNil(t, origOutputsVal)
+			require.Contains(t, *origOutputsVal, "BTC")
+			require.Contains(t, *origOutputsVal, "SOL")
+			require.Contains(t, *origOutputsVal, "ETH")
+			origStdout := fanout.State().Stdout
+			origFinishedAt := fanout.State().FinishedAt
+
+			// Point fanout's declared Stdout through a regular file so
+			// prepareNode fails before parallel.go runs.
+			dag := runtime.GetDAGContext(f.ctx).DAG
+			blocker := filepath.Join(dag.WorkingDir, "stdout-blocker")
+			require.NoError(t, os.WriteFile(blocker, []byte("x"), 0o600))
+			dag.Steps[0].Stdout = filepath.Join(blocker, "fanout.out")
+
+			require.NoError(t, f.retryETH(originalAttempt))
+			synctest.Wait()
+
+			// No ETH attempt was created; original PartiallySucceeded status,
+			// aggregated outputs, nil error, counts, and retry eligibility are
+			// all preserved.
+			require.Equal(t, ir.NodePartiallySucceeded, fanout.Status())
+			require.Nil(t, fanout.Error())
+			require.Equal(t, []string{f.btc, f.sol, f.eth}, f.children.snapshot().started)
+			require.NotNil(t, fanout.State().OutputsValue)
+			require.Equal(t, *origOutputsVal, *fanout.State().OutputsValue)
+			require.Equal(t, origStdout, fanout.State().Stdout)
+			require.True(t, fanout.State().FinishedAt.Equal(origFinishedAt))
+			metrics := f.runner.GetMetrics()
+			require.Equal(t, 1, metrics["completedNodes"])
+			require.Zero(t, metrics["failedNodes"])
+			_, _, childOffers := f.runner.NodesWithRetryOffers(f.plan)
+			require.True(t, childOffers["fanout"])
+
+			// Do NOT retry again: finish hold and verify report runs using
+			// fanout's original PartiallySucceeded result and aggregated output.
+			close(f.holdRelease)
+			close(f.reportRelease)
+			require.NoError(t, <-f.done)
+			require.Equal(t, int32(1), f.reportRuns.Load())
+			f.reportEnvMu.Lock()
+			seenAgg := f.reportSeenAgg
+			f.reportEnvMu.Unlock()
+			require.Equal(t, *origOutputsVal, seenAgg)
+			require.Equal(t, ir.NodeSucceeded, f.plan.GetNodeByName("report").Status())
+			require.Equal(t, ir.PartiallySucceeded, f.runner.Status(f.ctx, f.plan))
+		})
+	})
+
 	for _, tc := range []struct {
 		name              string
 		withUnrelatedFail bool
@@ -1261,7 +1350,10 @@ func TestFinishedParallelRetryParentPrepareFailureScopedToNode(t *testing.T) {
 					unrelatedFailErr:  unrelatedErr,
 				})
 				f.finishInitialFanout(t, ir.Failed)
-				require.Equal(t, ir.NodeFailed, f.plan.GetNodeByName("fanout").Status())
+				fanout := f.plan.GetNodeByName("fanout")
+				require.Equal(t, ir.NodeFailed, fanout.Status())
+				origErr := fanout.Error()
+				require.Error(t, origErr)
 				if tc.withUnrelatedFail {
 					require.Equal(t, ir.NodeFailed, f.plan.GetNodeByName("other").Status())
 				}
@@ -1275,11 +1367,14 @@ func TestFinishedParallelRetryParentPrepareFailureScopedToNode(t *testing.T) {
 
 				require.NoError(t, f.retryETH(originalAttempt))
 				synctest.Wait()
-				require.Equal(t, ir.NodeFailed, f.plan.GetNodeByName("fanout").Status())
+				require.Equal(t, ir.NodeFailed, fanout.Status())
+				require.Equal(t, origErr.Error(), fanout.Error().Error())
 				require.Equal(t, []string{f.btc, f.sol, f.eth}, f.children.snapshot().started)
+				_, _, childOffers := f.runner.NodesWithRetryOffers(f.plan)
+				require.True(t, childOffers["fanout"])
 
 				// Remove the blocker and retry ETH again: fanout prepares and
-				// succeeds, clearing its own prepareNode failure.
+				// succeeds, clearing its own failure while keeping unrelated errors.
 				require.NoError(t, os.Remove(blocker))
 				dag.Steps[0].Stdout = ""
 				require.NoError(t, f.retryETH(originalAttempt))
@@ -1287,7 +1382,7 @@ func TestFinishedParallelRetryParentPrepareFailureScopedToNode(t *testing.T) {
 				require.Equal(t, []string{f.btc, f.sol, f.eth, f.eth}, f.children.snapshot().started)
 				f.children.results <- ir.RunStatus{Status: ir.Succeeded, AttemptID: "new"}
 				synctest.Wait()
-				require.Equal(t, ir.NodeSucceeded, f.plan.GetNodeByName("fanout").Status())
+				require.Equal(t, ir.NodeSucceeded, fanout.Status())
 
 				close(f.holdRelease)
 				err := <-f.done
@@ -1301,4 +1396,286 @@ func TestFinishedParallelRetryParentPrepareFailureScopedToNode(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Both snapshot advertisement (NodesWithRetryOffers -> CanRetryInChild) and
+// serialized admission must restrict finished-group live child retry to
+// parallel groups that completed in the current root attempt and whose
+// dependents were blocked in this attempt (matching transform.RetryNodes).
+func TestFinishedParallelRetryAttemptScope(t *testing.T) {
+	t.Run("RestoredFanoutNoDownstreamRejectedWhileInputsRuns", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			child := &ir.DAG{Name: "child", YamlData: []byte("name: child\nsteps:\n  - name: work\n    run: echo child\n")}
+			dir := t.TempDir()
+			root := &ir.DAG{
+				Name:       "root",
+				WorkingDir: dir,
+				Steps: []ir.Step{
+					{Name: "inputs", ExecutorConfig: ir.ExecutorConfig{Type: "command"}},
+					{
+						Name:           "fanout",
+						Depends:        []string{"inputs"},
+						ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeParallel},
+						SubDAG:         &ir.SubDAG{Name: child.Name},
+						Parallel: &ir.ParallelConfig{
+							MaxConcurrent: 1,
+							Items:         []ir.ParallelItem{{Value: "BTC"}, {Value: "SOL"}, {Value: "ETH"}},
+						},
+					},
+				},
+				LocalDAGs: map[string]*ir.DAG{child.Name: child},
+			}
+			// Restore attempt-1 state where inputs succeeded and fanout failed
+			// on ETH, then start an attempt-2 targeted retry of inputs alone.
+			prevNodes := []*ir.Node{
+				{Step: root.Steps[0], Status: ir.NodeSucceeded, DoneCount: 1},
+				{
+					Step:      root.Steps[1],
+					Status:    ir.NodeFailed,
+					Error:     "parallel execution failed: 1 sub dag(s) failed",
+					DoneCount: 1,
+					SubRuns: []ir.SubDAGRun{
+						{DAGRunID: "btc-run", ParallelItem: "BTC"},
+						{DAGRunID: "sol-run", ParallelItem: "SOL"},
+						{DAGRunID: "eth-run", ParallelItem: "ETH"},
+					},
+				},
+			}
+			restored, err := transform.RetryNodes(root, prevNodes)
+			require.NoError(t, err)
+			plan, err := runtime.CreateStepRetryPlanWithOptions(root, restored, "inputs", runtime.StepRetryPlanOptions{
+				IncludeDownstream: false,
+			})
+			require.NoError(t, err)
+
+			inputsRelease := make(chan struct{})
+			children := &heldChildren{results: make(chan ir.RunStatus), loseResult: make(chan struct{})}
+			children.setAttempt(originalAttempt)
+			runner := runtime.New(&runtime.Config{
+				LogDir:       dir,
+				DAGRunID:     "root-run",
+				DAGRunIsRoot: true,
+				ExecutorOverride: stepOverrideMap{
+					"inputs": func() executor.Executor { return &heldStepExecutor{release: inputsRelease} },
+				},
+			})
+			ctx, cancel := context.WithCancel(executor.WithSubWorkflowRunner(t.Context(), children))
+			t.Cleanup(cancel)
+			ctx = runtime.NewContext(ctx, root, "root-run", "", runtime.WithRootDAGRun(ir.NewDAGRunRef(root.Name, "root-run")))
+			done := make(chan error, 1)
+			go func() { done <- runner.Run(ctx, plan, nil) }()
+			synctest.Wait()
+
+			require.Equal(t, ir.NodeRunning, plan.GetNodeByName("inputs").Status())
+			require.Equal(t, ir.NodeFailed, plan.GetNodeByName("fanout").Status())
+
+			// Neither snapshot nor serialized admission may advertise or admit
+			// the restored fanout from attempt 1 while inputs is running.
+			_, _, childOffers := runner.NodesWithRetryOffers(plan)
+			require.False(t, childOffers["fanout"])
+			req := runtime.StepRetryRequest{
+				ParentStep: "fanout", SubRunID: "eth-run", FailureID: originalAttempt, StepName: retriedStep,
+			}
+			require.Error(t, runner.RetryChildStep(ctx, plan, req, func(context.Context) bool { return true }))
+			require.Empty(t, children.snapshot().started)
+
+			close(inputsRelease)
+			<-done
+			require.Equal(t, ir.NodeSucceeded, plan.GetNodeByName("inputs").Status())
+			require.Equal(t, ir.NodeFailed, plan.GetNodeByName("fanout").Status())
+		})
+	})
+
+	t.Run("RestoredReportViaTransformMatchesSnapshotAndAdmission", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			child := &ir.DAG{Name: "child", YamlData: []byte("name: child\nsteps:\n  - name: work\n    run: echo child\n")}
+			dir := t.TempDir()
+			root := &ir.DAG{
+				Name:       "root",
+				WorkingDir: dir,
+				Steps: []ir.Step{
+					{
+						Name:           "fanout",
+						ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeParallel},
+						SubDAG:         &ir.SubDAG{Name: child.Name},
+						Parallel: &ir.ParallelConfig{
+							MaxConcurrent: 1,
+							Items:         []ir.ParallelItem{{Value: "BTC"}, {Value: "SOL"}, {Value: "ETH"}},
+						},
+					},
+					{Name: "report", Depends: []string{"fanout"}, ExecutorConfig: ir.ExecutorConfig{Type: "command"}},
+					{Name: "hold", ExecutorConfig: ir.ExecutorConfig{Type: "command"}},
+				},
+				LocalDAGs: map[string]*ir.DAG{child.Name: child},
+			}
+			// Restore attempt-1 state via transform.RetryNodes so report gets
+			// errors.New("upstream failed") (not the ErrUpstreamFailed sentinel),
+			// while fanout and hold run in attempt 2.
+			prevNodes := []*ir.Node{
+				{Step: root.Steps[0], Status: ir.NodeNotStarted},
+				{Step: root.Steps[1], Status: ir.NodeAborted, Error: runtime.ErrUpstreamFailed.Error()},
+				{Step: root.Steps[2], Status: ir.NodeNotStarted},
+			}
+			restored, err := transform.RetryNodes(root, prevNodes)
+			require.NoError(t, err)
+			plan, err := runtime.NewPlanFromNodes(restored...)
+			require.NoError(t, err)
+
+			holdRelease := make(chan struct{})
+			children := &heldChildren{results: make(chan ir.RunStatus), loseResult: make(chan struct{})}
+			runner := runtime.New(&runtime.Config{
+				LogDir:       dir,
+				DAGRunID:     "root-run",
+				DAGRunIsRoot: true,
+				ExecutorOverride: stepOverrideMap{
+					"hold": func() executor.Executor { return &heldStepExecutor{release: holdRelease} },
+				},
+			})
+			ctx, cancel := context.WithCancel(executor.WithSubWorkflowRunner(t.Context(), children))
+			t.Cleanup(cancel)
+			ctx = runtime.NewContext(ctx, root, "root-run", "", runtime.WithRootDAGRun(ir.NewDAGRunRef(root.Name, "root-run")))
+			done := make(chan error, 1)
+			go func() { done <- runner.Run(ctx, plan, nil) }()
+			synctest.Wait()
+
+			runs := plan.GetNodeByName("fanout").State().SubRuns
+			require.Len(t, runs, 3)
+			ethID := runs[2].DAGRunID
+			children.results <- ir.RunStatus{Status: ir.Succeeded, AttemptID: "btc-1"}
+			synctest.Wait()
+			children.results <- ir.RunStatus{Status: ir.Succeeded, AttemptID: "sol-1"}
+			synctest.Wait()
+			children.results <- ir.RunStatus{Status: ir.Failed, AttemptID: originalAttempt}
+			synctest.Wait()
+
+			require.Equal(t, ir.NodeFailed, plan.GetNodeByName("fanout").Status())
+			require.Equal(t, ir.NodeRunning, plan.GetNodeByName("hold").Status())
+			require.Equal(t, ir.NodeAborted, plan.GetNodeByName("report").Status())
+
+			// Both snapshot and admission must agree: restored report (with
+			// errors.New("upstream failed")) blocks live retry of fanout.
+			_, _, childOffers := runner.NodesWithRetryOffers(plan)
+			require.False(t, childOffers["fanout"])
+			req := runtime.StepRetryRequest{
+				ParentStep: "fanout", SubRunID: ethID, FailureID: originalAttempt, StepName: retriedStep,
+			}
+			var rejected *runtime.StepRetryRejectedError
+			err = runner.RetryChildStep(ctx, plan, req, func(context.Context) bool { return true })
+			require.ErrorAs(t, err, &rejected)
+			require.Contains(t, rejected.Reason, "report")
+
+			close(holdRelease)
+			require.Error(t, <-done)
+		})
+	})
+
+	t.Run("CurrentAttemptNormalAdmissionStillWorks", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := startFinishedGroup(t, finishedGroupOpts{withReport: true})
+			f.finishInitialFanout(t, ir.Failed)
+
+			_, _, childOffers := f.runner.NodesWithRetryOffers(f.plan)
+			require.True(t, childOffers["fanout"])
+			require.NoError(t, f.retryETH(originalAttempt))
+			synctest.Wait()
+			f.children.results <- ir.RunStatus{Status: ir.Succeeded, AttemptID: "new"}
+			synctest.Wait()
+
+			close(f.holdRelease)
+			close(f.reportRelease)
+			require.NoError(t, <-f.done)
+			require.Equal(t, ir.Succeeded, f.runner.Status(f.ctx, f.plan))
+		})
+	})
+}
+
+// Reopening a finished parallel group to an incomplete outcome ahead of a
+// 30-layer diamond graph (2 nodes per layer depending on both nodes of the
+// prior layer, 2^30 paths) must finish linearly via per-node memoization.
+func TestReopenedFinishedGroupIncompleteDiamond30Layers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const layers = 30
+		child := &ir.DAG{Name: "child", YamlData: []byte("name: child\nsteps:\n  - name: work\n    run: echo child\n")}
+		dir := t.TempDir()
+		steps := []ir.Step{
+			{
+				Name:           "fanout",
+				ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeParallel},
+				SubDAG:         &ir.SubDAG{Name: child.Name},
+				Parallel: &ir.ParallelConfig{
+					MaxConcurrent: 1,
+					Items:         []ir.ParallelItem{{Value: "BTC"}, {Value: "SOL"}, {Value: "ETH"}},
+				},
+			},
+			{Name: "hold", ExecutorConfig: ir.ExecutorConfig{Type: "command"}},
+		}
+		prev := []string{"fanout"}
+		for i := 1; i <= layers; i++ {
+			a := fmt.Sprintf("layer_%02d_a", i)
+			b := fmt.Sprintf("layer_%02d_b", i)
+			steps = append(steps,
+				ir.Step{Name: a, Depends: slices.Clone(prev), ExecutorConfig: ir.ExecutorConfig{Type: "command"}},
+				ir.Step{Name: b, Depends: slices.Clone(prev), ExecutorConfig: ir.ExecutorConfig{Type: "command"}},
+			)
+			prev = []string{a, b}
+		}
+		root := &ir.DAG{
+			Name:       "root-diamond",
+			WorkingDir: dir,
+			Steps:      steps,
+			LocalDAGs:  map[string]*ir.DAG{child.Name: child},
+		}
+		plan, err := runtime.NewPlan(root.Steps...)
+		require.NoError(t, err)
+
+		holdRelease := make(chan struct{})
+		children := &heldChildren{results: make(chan ir.RunStatus), loseResult: make(chan struct{})}
+		runner := runtime.New(&runtime.Config{
+			LogDir:       dir,
+			DAGRunID:     "root-diamond",
+			DAGRunIsRoot: true,
+			ExecutorOverride: stepOverrideMap{
+				"hold": func() executor.Executor { return &heldStepExecutor{release: holdRelease} },
+			},
+		})
+		ctx, cancel := context.WithCancel(executor.WithSubWorkflowRunner(t.Context(), children))
+		t.Cleanup(cancel)
+		ctx = runtime.NewContext(ctx, root, "root-diamond", "", runtime.WithRootDAGRun(ir.NewDAGRunRef(root.Name, "root-diamond")))
+		done := make(chan error, 1)
+		go func() { done <- runner.Run(ctx, plan, nil) }()
+		synctest.Wait()
+
+		runs := plan.GetNodeByName("fanout").State().SubRuns
+		require.Len(t, runs, 3)
+		ethID := runs[2].DAGRunID
+		children.results <- ir.RunStatus{Status: ir.Succeeded, AttemptID: "btc-1"}
+		synctest.Wait()
+		children.results <- ir.RunStatus{Status: ir.Succeeded, AttemptID: "sol-1"}
+		synctest.Wait()
+		children.results <- ir.RunStatus{Status: ir.Failed, AttemptID: originalAttempt}
+		synctest.Wait()
+
+		req := runtime.StepRetryRequest{
+			ParentStep:        "fanout",
+			SubRunID:          ethID,
+			FailureID:         originalAttempt,
+			StepName:          retriedStep,
+			IncludeDownstream: false,
+		}
+		require.NoError(t, runner.RetryChildStep(ctx, plan, req, func(context.Context) bool {
+			return children.snapshot().attempt == originalAttempt
+		}))
+		synctest.Wait()
+		children.results <- ir.RunStatus{Status: ir.Aborted, Incomplete: true, AttemptID: "new"}
+		synctest.Wait()
+
+		close(holdRelease)
+		err = <-done
+		require.Error(t, err)
+		require.NotErrorIs(t, err, runtime.ErrUpstreamAborted)
+		require.Equal(t, ir.Aborted, runner.Status(ctx, plan))
+		require.Error(t, runner.IncompleteError(ctx, plan))
+		require.Equal(t, ir.NodeAborted, plan.GetNodeByName("layer_30_a").Status())
+		require.Equal(t, ir.NodeAborted, plan.GetNodeByName("layer_30_b").Status())
+	})
 }
