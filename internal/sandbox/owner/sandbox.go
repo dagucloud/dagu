@@ -30,8 +30,8 @@ const OwnerCommand = "sandbox-owner"
 // readyLine is what an owner prints once it takes connections.
 const readyLine = "ready"
 
-// maxAttempts bounds how often Open asks again after an owner ended before
-// it answered.
+// maxAttempts bounds how often Open starts an owner, or asks again after an
+// owner ended before it answered.
 const maxAttempts = 5
 
 // Host is how this host runs sandboxes.
@@ -94,9 +94,12 @@ func Open(ctx context.Context, host Host, req Request) (*Sandbox, error) {
 		return nil, fmt.Errorf("identify the build of dagu: %w", err)
 	}
 	ask := request{Lease: &leaseRequest{Build: build, Settings: set, Login: req.Login, MaxDisk: host.MaxDisk}}
-	for range maxAttempts {
+	// A wait for an owner of another build is no attempt: that owner ends
+	// once the sandbox is idle.
+	for attempts := 0; attempts < maxAttempts; {
 		conn, err := dial(dir)
 		if err != nil {
+			attempts++
 			if err := spawn(ctx, k, dir, cfg); err != nil {
 				return nil, err
 			}
@@ -108,10 +111,13 @@ func Open(ctx context.Context, host Host, req Request) (*Sandbox, error) {
 			box.dir, box.log = dir, req.Log
 			return box, nil
 		case errors.Is(err, errRetired):
+			_, _ = fmt.Fprintln(req.Log, "The sandbox runs with another build of dagu. The step waits until it is idle, and Dagu starts it with this build.")
 			if err := awaitOwnerEnd(ctx, dir); err != nil {
 				return nil, err
 			}
-		case !errors.Is(err, errGone):
+		case errors.Is(err, errGone):
+			attempts++
+		default:
 			return nil, err
 		}
 	}
