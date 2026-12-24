@@ -176,12 +176,9 @@ func TestMeasureRunning(t *testing.T) {
 		return err == nil && n >= 100*mib
 	}, 5*time.Second, 10*time.Millisecond)
 	require.NoError(t, conn.Close())
-	stopped := make(chan struct{})
-	o.do(func() {
-		o.stop()
-		close(stopped)
-	})
-	receive(t, stopped)
+	stopped := make(chan error, 1)
+	o.do(func() { stopped <- o.stop() })
+	require.NoError(t, receive(t, stopped))
 	n, err := size()
 	require.NoError(t, err)
 	assert.Less(t, n, int64(100*mib))
