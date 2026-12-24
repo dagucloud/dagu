@@ -113,16 +113,22 @@ func stage(src, path string) (stagedFile, error) {
 
 // removeOthers removes the files of dst that src lacks.
 func removeOthers(src, dst string) error {
-	return filepath.WalkDir(dst, func(path string, d fs.DirEntry, err error) error {
+	srcRoot, err := os.OpenRoot(src)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = srcRoot.Close() }()
+	dstRoot, err := os.OpenRoot(dst)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dstRoot.Close() }()
+	return fs.WalkDir(dstRoot.FS(), ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		rel, err := filepath.Rel(dst, path)
-		if err != nil {
-			return err
-		}
-		if _, err := os.Lstat(filepath.Join(src, rel)); errors.Is(err, fs.ErrNotExist) {
-			return os.Remove(path)
+		if _, err := srcRoot.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+			return dstRoot.Remove(path)
 		} else if err != nil {
 			return err
 		}

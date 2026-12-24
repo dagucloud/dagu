@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
 
@@ -158,7 +159,7 @@ func copyProgram(src, dst, want string) error {
 	}
 	err = sandbox.CheckDigest(io.TeeReader(in, out), src, want)
 	if err == nil {
-		err = out.Sync()
+		err = fileutil.Sync(out)
 	}
 	return errors.Join(err, out.Close())
 }
