@@ -259,13 +259,13 @@ func mountRun(p paths) error {
 
 // command returns runsc with its global flags and args. Runsc gets
 // SIGKILL when ctx is done, or when the thread that starts it ends. The
-// sandbox reaches no Unix socket of the host, also not in a shared folder:
-// init gets its streams over the socket at wire.HostFD.
+// sandbox reaches no Unix socket or named pipe of the host, also not in a
+// shared folder: init gets its streams over the socket at wire.HostFD.
 func (s *Sandbox) command(ctx context.Context, args ...string) *exec.Cmd {
 	global := []string{
 		"--root", s.paths.state,
 		"--rootless", "--ignore-cgroups",
-		"--network=none", "--host-uds=none",
+		"--network=none", "--host-uds=none", "--host-fifo=none",
 		// The flag gives the folder of what the sandbox writes, and the
 		// annotations of the bundle give its size.
 		"--overlay2=root:dir=" + s.paths.overlay,
@@ -414,9 +414,10 @@ func (s *Sandbox) Restored() bool { return s.restored }
 // nil.
 func (s *Sandbox) Discarded() error { return s.discarded }
 
-// Accept returns the next stream that init asked for. Calls of Accept
+// Accept returns the next stream that init asked for, as a *net.UnixConn,
+// which package net splices to and from a TCP connection. Calls of Accept
 // must not overlap. It fails once the sandbox ends. When it cannot give
-// init the stream, it ends the sandbox, and Err tells why.
+// init the stream, the sandbox ends, and Err tells why.
 func (s *Sandbox) Accept() (net.Conn, error) {
 	s.mu.Lock()
 	first := s.first
@@ -439,7 +440,11 @@ func (s *Sandbox) accept() (net.Conn, error) {
 	conn, err := s.answer()
 	if err != nil {
 		err = fmt.Errorf("give init a stream: %w", err)
-		s.fail(err)
+		// Init closes its end only as it ends, and the sandbox then ends
+		// with the reason of init.
+		if !errors.Is(err, unix.EPIPE) {
+			s.fail(err)
+		}
 		return nil, err
 	}
 	return conn, nil

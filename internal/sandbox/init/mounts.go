@@ -183,6 +183,18 @@ func detachRemoved(fd int, p string, err error) error {
 	}
 }
 
+// exposeTmp unmounts the file system in memory that runsc mounts at /tmp when
+// the folder is empty, so that files in /tmp take space of the disk of the
+// sandbox and are kept, as its other files are.
+func exposeTmp() error {
+	err := unix.Unmount("/tmp", unix.UMOUNT_NOFOLLOW)
+	// EINVAL: nothing is mounted there. ENOENT: the image has no /tmp.
+	if err != nil && !errors.Is(err, unix.EINVAL) && !errors.Is(err, unix.ENOENT) {
+		return fmt.Errorf("unmount /tmp: %w", err)
+	}
+	return nil
+}
+
 // checkExclude reports whether entry is a path below a working directory.
 func checkExclude(entry string) error {
 	if entry == "" || path.IsAbs(entry) || path.Clean(entry) != entry || entry == "." || entry == ".." || strings.HasPrefix(entry, "../") {

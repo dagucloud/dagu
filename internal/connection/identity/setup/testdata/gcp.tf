@@ -9,9 +9,9 @@
 # of the setup of another DAG. Removing a block from a file destroys what it
 # made.
 #
-# While steps run on the host of the Dagu server, DAG authors can mint a token
-# with any sub. A condition on one DAG or one namespace binds them only when
-# every run goes to workers.
+# The Dagu server and its workers are one trust domain: whoever can write DAGs
+# on this server can get a token for any of its DAGs, also when every run goes
+# to workers. To separate teams, use separate Dagu servers.
 
 # Once per server: the pool provider accepts the tokens of this Dagu server. It
 # holds the keys that the server publishes now. After a key rotation, replace

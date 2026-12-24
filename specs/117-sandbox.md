@@ -27,6 +27,7 @@ Built for Linux, but not yet used by any step:
   [Life of a Sandbox](#life-of-a-sandbox), the limits of `memory` and `disk` of
   [Limits](#limits), `sandbox.deny_network`, and the check of the host of
   [Hosts](#hosts), without `dagu sandbox check`.
+- The sockets and named pipes of shared folders of [Files](#files).
 
 ## Scope
 
@@ -224,6 +225,13 @@ No other file of the host is visible. A symbolic link in a shared folder leads t
 a path in the sandbox, not on the host. A path that a step shares cannot pass
 through a symbolic link on the host, since a program in a sandbox can make one in
 a shared folder.
+
+A Unix socket or a named pipe in a shared folder never connects a command with a
+process of the host, whether the host or the command made it, and whether it was
+there when the folder was shared or came later. Nor does an abstract Unix socket
+of the host. On Linux, a socket or a named pipe that a command makes in a shared
+folder works between the programs of the sandbox, but unlike the other changes of
+the command, it does not appear on the host.
 
 Steps with different working directories can use one sandbox at the same time. A
 step that starts does not disturb the open files of another. Each working directory
@@ -487,6 +495,7 @@ Cases for conformance tests:
 | --- | --- |
 | A step writes a file in the working directory | The host has it when the step ends, owned by the Dagu user |
 | A step reads a host file outside the shared paths | Not found |
+| A host process listens on a Unix socket in the working directory | The step cannot connect to it |
 | A step prints its variables | None of the Dagu process |
 | Two DAGs use one name; the first writes `/opt/tool` | The second reads it, also after the sandbox stopped |
 | Two runs use a sandbox without a name | Neither sees what the other installed |
