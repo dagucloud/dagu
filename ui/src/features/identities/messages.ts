@@ -17,33 +17,18 @@ export const identityMessages = defineMessages({
     'Audience (aud)': 'Audience (aud)',
     'Trust this server': 'Trust this server',
     'DAG to trust': 'DAG to trust',
-    'The AWS account already has an IAM OIDC provider for this issuer, as from an earlier setup':
-      'The AWS account already has an IAM OIDC provider for this issuer, as from an earlier setup',
-    'The workload identity pool exists': 'The workload identity pool exists',
-    'The pool’s provider exists, as from an earlier setup':
-      'The pool’s provider exists, as from an earlier setup',
-    'The JWT auth method exists at this mount, as from an earlier setup':
-      'The JWT auth method exists at this mount, as from an earlier setup',
-    'The client ID belongs to a managed identity, not to an app registration':
-      'The client ID belongs to a managed identity, not to an app registration',
-    'Resource group': 'Resource group',
-    'Name of the managed identity': 'Name of the managed identity',
     'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
       'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.',
     'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
       'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
       'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.',
-    'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.':
-      'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.',
     'Dagu shows the setup of an identity on a remote node only to admins. Open this page on that server instead.':
       'Dagu shows the setup of an identity on a remote node only to admins. Open this page on that server instead.',
     'Configure the service that takes the tokens to accept only this issuer, subject, and audience.':
       'Configure the service that takes the tokens to accept only this issuer, subject, and audience.',
     'Pick a DAG from the list, or type its file name and press Enter.':
       'Pick a DAG from the list, or type its file name and press Enter.',
-    'The role trusts one DAG, by the path of its file. For several DAGs, use the scope “One namespace”, or a connection with a role of its own for each DAG.':
-      'The role trusts one DAG, by the path of its file. For several DAGs, use the scope “One namespace”, or a connection with a role of its own for each DAG.',
     'Apply one of these with your own credentials. Dagu applies none of them.':
       'Apply one of these with your own credentials. Dagu applies none of them.',
     'They grant no permission beyond the trust.':
@@ -54,30 +39,16 @@ export const identityMessages = defineMessages({
       'They also give the trusted DAGs a role on a project. You name both: in DAGU_PROJECT and DAGU_ROLE for the CLI, or in the variables that end in _project and _role for Terraform.',
     'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.':
       'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.',
-    'This form holds this server’s public keys. After they change, check above that the provider or the auth mount exists, then run the new script. Until then, the old keys stay trusted, also a leaked one.':
-      'This form holds this server’s public keys. After they change, check above that the provider or the auth mount exists, then run the new script. Until then, the old keys stay trusted, also a leaked one.',
-    'This form holds no keys, since the provider or the auth mount exists. After this server’s keys change, update them there with a new CLI form, or with a new one of the document that made it. Until then, the old keys stay trusted, also a leaked one.':
-      'This form holds no keys, since the provider or the auth mount exists. After this server’s keys change, update them there with a new CLI form, or with a new one of the document that made it. Until then, the old keys stay trusted, also a leaked one.',
     'Forms of the setup': 'Forms of the setup',
-    'Create the stack in the AWS console':
-      'Create the stack in the AWS console',
-    'Sign in to AWS account {account}, the account of the role, first. The link cannot check which account the browser is signed in to.':
-      'Sign in to AWS account {account}, the account of the role, first. The link cannot check which account the browser is signed in to.',
-    'An IAM OIDC provider that exists must already list the audience {audience}.':
-      'An IAM OIDC provider that exists must already list the audience {audience}.',
-    'The script saves the template as {file} in the working directory and creates the stack from it. Run it signed in to AWS account {account}.':
-      'The script saves the template as {file} in the working directory and creates the stack from it. Run it signed in to AWS account {account}.',
     'Copy the setup': 'Copy the setup',
-    'Copy the script': 'Copy the script',
-    'Copy the template': 'Copy the template',
+    'Once the trust is in place, test it with the token that a run gets.':
+      'Once the trust is in place, test it with the token that a run gets.',
     'Accepted as {principal}': 'Accepted as {principal}',
     'The token was minted, and no provider checked it.':
       'The token was minted, and no provider checked it.',
     'Use it in a DAG': 'Use it in a DAG',
     'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.':
       'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.',
-    'If the provider refused the token, the trust can still be right. The token names this test, not a DAG, and a provider that trusts one DAG refuses it. Run the DAG to check its trust.':
-      'If the provider refused the token, the trust can still be right. The token names this test, not a DAG, and a provider that trusts one DAG refuses it. Run the DAG to check its trust.',
     'Needed trust': 'Needed trust',
     'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.':
       'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.',
@@ -150,33 +121,18 @@ export const identityMessages = defineMessages({
     'Audience (aud)': '受众 (aud)',
     'Trust this server': '信任此服务器',
     'DAG to trust': '要信任的 DAG',
-    'The AWS account already has an IAM OIDC provider for this issuer, as from an earlier setup':
-      'AWS 账户中已有此签发者的 IAM OIDC 提供方，例如来自之前的设置',
-    'The workload identity pool exists': '工作负载身份池已存在',
-    'The pool’s provider exists, as from an earlier setup':
-      '池的提供方已存在，例如来自之前的设置',
-    'The JWT auth method exists at this mount, as from an earlier setup':
-      '此挂载路径上已有 JWT 认证方法，例如来自之前的设置',
-    'The client ID belongs to a managed identity, not to an app registration':
-      '客户端 ID 属于托管标识，而不是应用注册',
-    'Resource group': '资源组',
-    'Name of the managed identity': '托管标识的名称',
     'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
       '只要步骤在 Dagu 服务器的主机上运行，DAG 作者就能签发带任意 sub 的令牌。只有当所有运行都交给 worker 时，针对单个 DAG 或单个命名空间的条件才能约束他们。',
     'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
       '此服务器未连接到 Dagu Cloud，而 Dagu Cloud 负责向校验令牌的云发布它的密钥。请在“套餐与功能”页面连接。免费许可证即可；离线许可证不会让服务器连接。',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
       '此服务器还没有签名密钥，而此提供方的设置内容必须包含它。可以在此创建连接的人（例如管理者或管理员）打开此设置内容即可创建密钥。',
-    'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.':
-      'sub 只包含此 DAG 的名称，因为它的文件在 DAG 目录之外。任何可以在此命名空间中运行内联规范的人都可以给它取相同的名称，其运行会获得相同的 sub。要让 sub 指明文件，请把文件本身而不是指向它的链接放在 DAG 目录中。',
     'Dagu shows the setup of an identity on a remote node only to admins. Open this page on that server instead.':
       'Dagu 只向管理员显示远程节点上身份的设置内容。请改为在那台服务器上打开此页面。',
     'Configure the service that takes the tokens to accept only this issuer, subject, and audience.':
       '请将接收令牌的服务配置为只接受此签发者、主体和受众。',
     'Pick a DAG from the list, or type its file name and press Enter.':
       '请从列表中选择 DAG，或输入其文件名并按 Enter。',
-    'The role trusts one DAG, by the path of its file. For several DAGs, use the scope “One namespace”, or a connection with a role of its own for each DAG.':
-      '该角色按文件路径只信任一个 DAG。如需信任多个 DAG，请使用作用域“单个命名空间”，或为每个 DAG 使用带有自己角色的连接。',
     'Apply one of these with your own credentials. Dagu applies none of them.':
       '请用你自己的凭据应用其中一个。Dagu 不会应用任何一个。',
     'They grant no permission beyond the trust.':
@@ -187,29 +143,16 @@ export const identityMessages = defineMessages({
       '它们还会授予受信任的 DAG 某个项目上的一个角色。两者都由你指定：CLI 使用 DAGU_PROJECT 和 DAGU_ROLE，Terraform 使用以 _project 和 _role 结尾的变量。',
     'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.':
       '此形式包含此服务器的公钥。密钥更换后，请应用此页面上的新内容。在此之前，旧密钥（包括已泄露的密钥）仍受信任。',
-    'This form holds this server’s public keys. After they change, check above that the provider or the auth mount exists, then run the new script. Until then, the old keys stay trusted, also a leaked one.':
-      '此形式包含此服务器的公钥。密钥更换后，请在上方勾选提供方或认证挂载已存在，然后运行新的脚本。在此之前，旧密钥（包括已泄露的密钥）仍受信任。',
-    'This form holds no keys, since the provider or the auth mount exists. After this server’s keys change, update them there with a new CLI form, or with a new one of the document that made it. Until then, the old keys stay trusted, also a leaked one.':
-      '此形式不包含密钥，因为提供方或认证挂载已存在。此服务器的密钥更换后，请用新的 CLI 形式，或用创建它的那份文档的新版本，在那里更新密钥。在此之前，旧密钥（包括已泄露的密钥）仍受信任。',
     'Forms of the setup': '设置的形式',
-    'Create the stack in the AWS console': '在 AWS 控制台中创建堆栈',
-    'Sign in to AWS account {account}, the account of the role, first. The link cannot check which account the browser is signed in to.':
-      '请先登录角色所属的 AWS 账户 {account}。该链接无法检查浏览器登录的是哪个账户。',
-    'An IAM OIDC provider that exists must already list the audience {audience}.':
-      '已存在的 IAM OIDC 提供方必须已列出受众 {audience}。',
-    'The script saves the template as {file} in the working directory and creates the stack from it. Run it signed in to AWS account {account}.':
-      '脚本会将模板以 {file} 为名保存到工作目录，并用它创建堆栈。请以 AWS 账户 {account} 的身份运行脚本。',
     'Copy the setup': '复制设置内容',
-    'Copy the script': '复制脚本',
-    'Copy the template': '复制模板',
+    'Once the trust is in place, test it with the token that a run gets.':
+      '信任就绪后，用运行所获得的令牌进行测试。',
     'Accepted as {principal}': '被接受为 {principal}',
     'The token was minted, and no provider checked it.':
       '令牌已签发，但没有提供方检查过它。',
     'Use it in a DAG': '在 DAG 中使用',
     'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.':
       '将其添加到提供方信任的 DAG，或该 DAG 的某个步骤中。步骤随后会获得短期凭据。',
-    'If the provider refused the token, the trust can still be right. The token names this test, not a DAG, and a provider that trusts one DAG refuses it. Run the DAG to check its trust.':
-      '如果提供方拒绝了该令牌，信任配置仍可能是正确的。该令牌指明的是此测试，而不是 DAG，只信任单个 DAG 的提供方会拒绝它。请运行该 DAG 来检查其信任关系。',
     'Needed trust': '所需的信任',
     'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.':
       '步骤会获得此目标的短期凭据，不存储任何机密。添加后，连接的页面会说明如何让提供方信任此服务器。',
@@ -282,33 +225,18 @@ export const identityMessages = defineMessages({
     'Audience (aud)': 'オーディエンス (aud)',
     'Trust this server': 'このサーバーを信頼させる',
     'DAG to trust': '信頼する DAG',
-    'The AWS account already has an IAM OIDC provider for this issuer, as from an earlier setup':
-      '以前のセットアップなどで、この発行者の IAM OIDC プロバイダーが AWS アカウントに既にある',
-    'The workload identity pool exists': 'Workload Identity プールが既にある',
-    'The pool’s provider exists, as from an earlier setup':
-      '以前のセットアップなどで、プールのプロバイダーが既にある',
-    'The JWT auth method exists at this mount, as from an earlier setup':
-      '以前のセットアップなどで、このマウントに JWT 認証方式が既にある',
-    'The client ID belongs to a managed identity, not to an app registration':
-      'クライアント ID はアプリの登録ではなくマネージド ID のもの',
-    'Resource group': 'リソースグループ',
-    'Name of the managed identity': 'マネージド ID の名前',
     'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
       'ステップが Dagu サーバーのホストで動く間は、DAG の作成者は任意の sub のトークンを発行できます。一つの DAG や名前空間に対する条件が作成者を制限するのは、すべての実行がワーカーに送られる場合だけです。',
     'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
       'このサーバーは Dagu Cloud に接続されていません。トークンを検証するクラウドには、Dagu Cloud がこのサーバーの公開鍵を公開します。「プランと機能」ページで接続してください。無料のライセンスで十分です。オフラインライセンスでは接続されません。',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
       'このサーバーにはまだ署名鍵がなく、このプロバイダーのセットアップには署名鍵が必要です。ここで接続を作成できる人（マネージャーや管理者など）がこのセットアップを開くと、鍵が作成されます。',
-    'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.':
-      'この DAG のファイルは DAG ディレクトリの外にあるため、sub には DAG の名前しか入りません。この名前空間でインライン仕様を実行できる人は誰でも同じ名前を付けられ、その実行は同じ sub を受け取ります。sub でファイルを特定するには、リンクではなくファイルそのものを DAG ディレクトリに置いてください。',
     'Dagu shows the setup of an identity on a remote node only to admins. Open this page on that server instead.':
       'リモートノードにあるアイデンティティのセットアップは管理者にのみ表示されます。代わりに、そのサーバーでこのページを開いてください。',
     'Configure the service that takes the tokens to accept only this issuer, subject, and audience.':
       'トークンを受け取るサービスを、この発行者、サブジェクト、オーディエンスだけを受け入れるように設定してください。',
     'Pick a DAG from the list, or type its file name and press Enter.':
       'リストから DAG を選ぶか、ファイル名を入力して Enter を押してください。',
-    'The role trusts one DAG, by the path of its file. For several DAGs, use the scope “One namespace”, or a connection with a role of its own for each DAG.':
-      'このロールは、ファイルのパスで一つの DAG だけを信頼します。複数の DAG には、スコープ「一つの名前空間」を使うか、DAG ごとに専用のロールを持つ接続を使ってください。',
     'Apply one of these with your own credentials. Dagu applies none of them.':
       'いずれか一つを自分の認証情報で適用してください。Dagu はどれも適用しません。',
     'They grant no permission beyond the trust.':
@@ -319,29 +247,16 @@ export const identityMessages = defineMessages({
       '信頼された DAG には、プロジェクトのロールも一つ付与されます。どちらも自分で指定します。CLI では DAGU_PROJECT と DAGU_ROLE、Terraform では _project と _role で終わる変数を使います。',
     'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.':
       'この形式には、このサーバーの公開鍵が含まれます。鍵が変わったら、このページの新しいものを適用してください。それまでは、漏えいした鍵も含めて古い鍵が信頼され続けます。',
-    'This form holds this server’s public keys. After they change, check above that the provider or the auth mount exists, then run the new script. Until then, the old keys stay trusted, also a leaked one.':
-      'この形式には、このサーバーの公開鍵が含まれます。鍵が変わったら、プロバイダーまたは認証のマウントが既にあることを上でチェックしてから、新しいスクリプトを実行してください。それまでは、漏えいした鍵も含めて古い鍵が信頼され続けます。',
-    'This form holds no keys, since the provider or the auth mount exists. After this server’s keys change, update them there with a new CLI form, or with a new one of the document that made it. Until then, the old keys stay trusted, also a leaked one.':
-      'プロバイダーまたは認証のマウントが既にあるため、この形式には鍵が含まれません。このサーバーの鍵が変わったら、新しい CLI の形式、またはそれを作成したドキュメントの新しいもので、そこにある鍵を更新してください。それまでは、漏えいした鍵も含めて古い鍵が信頼され続けます。',
     'Forms of the setup': 'セットアップの形式',
-    'Create the stack in the AWS console': 'AWS コンソールでスタックを作成',
-    'Sign in to AWS account {account}, the account of the role, first. The link cannot check which account the browser is signed in to.':
-      '先に、ロールのアカウントである AWS アカウント {account} にサインインしてください。ブラウザーがどのアカウントにサインインしているかをリンクは確認できません。',
-    'An IAM OIDC provider that exists must already list the audience {audience}.':
-      '既存の IAM OIDC プロバイダーには、オーディエンス {audience} が既に登録されている必要があります。',
-    'The script saves the template as {file} in the working directory and creates the stack from it. Run it signed in to AWS account {account}.':
-      'スクリプトは、テンプレートを {file} として作業ディレクトリに保存し、それを使ってスタックを作成します。AWS アカウント {account} にサインインした状態で実行してください。',
     'Copy the setup': 'セットアップをコピー',
-    'Copy the script': 'スクリプトをコピー',
-    'Copy the template': 'テンプレートをコピー',
+    'Once the trust is in place, test it with the token that a run gets.':
+      '信頼を設定したら、実行が受け取るトークンでテストしてください。',
     'Accepted as {principal}': '{principal} として受け入れられました',
     'The token was minted, and no provider checked it.':
       'トークンは発行されましたが、プロバイダーによる確認は行われていません。',
     'Use it in a DAG': 'DAG で使う',
     'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.':
       'プロバイダーが信頼する DAG、またはそのステップの一つに追加してください。ステップは短期間の認証情報を受け取ります。',
-    'If the provider refused the token, the trust can still be right. The token names this test, not a DAG, and a provider that trusts one DAG refuses it. Run the DAG to check its trust.':
-      'プロバイダーがトークンを拒否した場合でも、信頼の設定は正しい可能性があります。このトークンが示すのはテストであり、DAG ではないため、一つの DAG だけを信頼するプロバイダーはこれを拒否します。信頼を確認するには DAG を実行してください。',
     'Needed trust': '必要な信頼',
     'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.':
       'ステップはこの対象の短期間の認証情報を受け取り、シークレットは保存されません。追加すると、このサーバーをプロバイダーに信頼させる方法が接続のページに表示されます。',
@@ -414,33 +329,18 @@ export const identityMessages = defineMessages({
     'Audience (aud)': 'Zielgruppe (aud)',
     'Trust this server': 'Diesem Server vertrauen',
     'DAG to trust': 'DAG, dem vertraut wird',
-    'The AWS account already has an IAM OIDC provider for this issuer, as from an earlier setup':
-      'Das AWS-Konto hat bereits einen IAM-OIDC-Anbieter für diesen Aussteller, etwa aus einer früheren Einrichtung',
-    'The workload identity pool exists': 'Der Workload-Identity-Pool existiert',
-    'The pool’s provider exists, as from an earlier setup':
-      'Der Anbieter des Pools existiert, etwa aus einer früheren Einrichtung',
-    'The JWT auth method exists at this mount, as from an earlier setup':
-      'Die JWT-Authentifizierungsmethode existiert unter diesem Mount, etwa aus einer früheren Einrichtung',
-    'The client ID belongs to a managed identity, not to an app registration':
-      'Die Client-ID gehört zu einer verwalteten Identität, nicht zu einer App-Registrierung',
-    'Resource group': 'Ressourcengruppe',
-    'Name of the managed identity': 'Name der verwalteten Identität',
     'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
       'Solange Schritte auf dem Host des Dagu-Servers laufen, können DAG-Autoren ein Token mit beliebigem sub ausstellen. Eine Bedingung auf einen DAG oder einen Namespace bindet sie nur, wenn jeder Lauf an Worker geht.',
     'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
       'Dieser Server ist nicht mit Dagu Cloud verbunden. Dagu Cloud veröffentlicht seine Schlüssel für die Clouds, die die Tokens prüfen. Verbinden Sie ihn auf der Seite „Tarif & Funktionen“. Eine kostenlose Lizenz reicht aus; eine Offline-Lizenz verbindet einen Server nicht.',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
       'Dieser Server hat noch keinen Signaturschlüssel, und die Einrichtung für diesen Anbieter muss ihn enthalten. Wer hier Verbindungen erstellen darf, etwa ein Manager oder Admin, erstellt den Schlüssel, indem er diese Einrichtung öffnet.',
-    'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.':
-      'Der sub enthält nur den Namen dieses DAGs, da seine Datei außerhalb des DAG-Verzeichnisses liegt. Wer in diesem Namespace eine Inline-Spezifikation ausführen darf, kann ihr denselben Namen geben, und ihre Ausführung erhält denselben sub. Damit der sub die Datei nennt, legen Sie die Datei selbst im DAG-Verzeichnis ab, nicht einen Link darauf.',
     'Dagu shows the setup of an identity on a remote node only to admins. Open this page on that server instead.':
       'Dagu zeigt die Einrichtung einer Identität auf einem entfernten Knoten nur Admins. Öffnen Sie diese Seite stattdessen auf jenem Server.',
     'Configure the service that takes the tokens to accept only this issuer, subject, and audience.':
       'Konfigurieren Sie den Dienst, der die Tokens annimmt, so, dass er nur diesen Aussteller, dieses Subjekt und diese Zielgruppe akzeptiert.',
     'Pick a DAG from the list, or type its file name and press Enter.':
       'Wählen Sie einen DAG aus der Liste, oder geben Sie seinen Dateinamen ein und drücken Sie die Eingabetaste.',
-    'The role trusts one DAG, by the path of its file. For several DAGs, use the scope “One namespace”, or a connection with a role of its own for each DAG.':
-      'Die Rolle vertraut einem einzigen DAG anhand des Pfads seiner Datei. Für mehrere DAGs verwenden Sie den Bereich „Ein Namespace“ oder für jeden DAG eine Verbindung mit eigener Rolle.',
     'Apply one of these with your own credentials. Dagu applies none of them.':
       'Wenden Sie eines davon mit Ihren eigenen Zugangsdaten an. Dagu wendet keines davon an.',
     'They grant no permission beyond the trust.':
@@ -451,29 +351,16 @@ export const identityMessages = defineMessages({
       'Sie geben den vertrauten DAGs auch eine Rolle in einem Projekt. Beides nennen Sie: für die CLI in DAGU_PROJECT und DAGU_ROLE, für Terraform in den Variablen, die auf _project und _role enden.',
     'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.':
       'Diese Form enthält die öffentlichen Schlüssel dieses Servers. Wenden Sie nach einem Schlüsselwechsel eine neue von dieser Seite an. Bis dahin wird den alten Schlüsseln weiter vertraut, auch einem kompromittierten.',
-    'This form holds this server’s public keys. After they change, check above that the provider or the auth mount exists, then run the new script. Until then, the old keys stay trusted, also a leaked one.':
-      'Diese Form enthält die öffentlichen Schlüssel dieses Servers. Haken Sie nach einem Schlüsselwechsel oben an, dass der Anbieter oder der Auth-Mount existiert, und führen Sie dann das neue Skript aus. Bis dahin wird den alten Schlüsseln weiter vertraut, auch einem kompromittierten.',
-    'This form holds no keys, since the provider or the auth mount exists. After this server’s keys change, update them there with a new CLI form, or with a new one of the document that made it. Until then, the old keys stay trusted, also a leaked one.':
-      'Diese Form enthält keine Schlüssel, da der Anbieter oder der Auth-Mount bereits existiert. Aktualisieren Sie sie dort nach einem Schlüsselwechsel dieses Servers mit einer neuen CLI-Form oder mit einer neuen Fassung des Dokuments, das ihn erstellt hat. Bis dahin wird den alten Schlüsseln weiter vertraut, auch einem kompromittierten.',
     'Forms of the setup': 'Formen der Einrichtung',
-    'Create the stack in the AWS console': 'Stack in der AWS-Konsole erstellen',
-    'Sign in to AWS account {account}, the account of the role, first. The link cannot check which account the browser is signed in to.':
-      'Melden Sie sich zuerst beim AWS-Konto {account} an, dem Konto der Rolle. Der Link kann nicht prüfen, bei welchem Konto der Browser angemeldet ist.',
-    'An IAM OIDC provider that exists must already list the audience {audience}.':
-      'Ein vorhandener IAM-OIDC-Anbieter muss die Zielgruppe {audience} bereits aufführen.',
-    'The script saves the template as {file} in the working directory and creates the stack from it. Run it signed in to AWS account {account}.':
-      'Das Skript speichert die Vorlage als {file} im Arbeitsverzeichnis und erstellt daraus den Stack. Führen Sie es aus, während Sie beim AWS-Konto {account} angemeldet sind.',
     'Copy the setup': 'Einrichtung kopieren',
-    'Copy the script': 'Skript kopieren',
-    'Copy the template': 'Vorlage kopieren',
+    'Once the trust is in place, test it with the token that a run gets.':
+      'Sobald das Vertrauen eingerichtet ist, testen Sie es mit dem Token, das ein Lauf erhält.',
     'Accepted as {principal}': 'Akzeptiert als {principal}',
     'The token was minted, and no provider checked it.':
       'Das Token wurde ausgestellt, und kein Anbieter hat es geprüft.',
     'Use it in a DAG': 'In einem DAG verwenden',
     'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.':
       'Fügen Sie dies einem DAG hinzu, dem der Anbieter vertraut, oder einem seiner Schritte. Die Schritte erhalten dann kurzlebige Zugangsdaten.',
-    'If the provider refused the token, the trust can still be right. The token names this test, not a DAG, and a provider that trusts one DAG refuses it. Run the DAG to check its trust.':
-      'Falls der Anbieter das Token abgelehnt hat, kann das Vertrauen trotzdem stimmen. Das Token nennt diesen Test, keinen DAG, und ein Anbieter, der nur einem DAG vertraut, lehnt es ab. Führen Sie den DAG aus, um das Vertrauen in ihn zu prüfen.',
     'Needed trust': 'Nötiges Vertrauen',
     'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.':
       'Schritte erhalten kurzlebige Zugangsdaten für dieses Ziel, und kein Geheimnis wird gespeichert. Nach dem Hinzufügen zeigt die Seite der Verbindung, wie der Anbieter diesem Server vertraut.',
@@ -548,34 +435,18 @@ export const identityMessages = defineMessages({
     'Audience (aud)': 'Audience (aud)',
     'Trust this server': 'Faire confiance à ce serveur',
     'DAG to trust': 'DAG de confiance',
-    'The AWS account already has an IAM OIDC provider for this issuer, as from an earlier setup':
-      'Le compte AWS a déjà un fournisseur OIDC IAM pour cet émetteur, par exemple depuis une configuration précédente',
-    'The workload identity pool exists':
-      'Le pool d’identités de charge de travail existe',
-    'The pool’s provider exists, as from an earlier setup':
-      'Le fournisseur du pool existe, par exemple depuis une configuration précédente',
-    'The JWT auth method exists at this mount, as from an earlier setup':
-      'La méthode d’authentification JWT existe à ce point de montage, par exemple depuis une configuration précédente',
-    'The client ID belongs to a managed identity, not to an app registration':
-      'L’ID client appartient à une identité managée, et non à une inscription d’application',
-    'Resource group': 'Groupe de ressources',
-    'Name of the managed identity': 'Nom de l’identité managée',
     'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
       'Tant que des étapes s’exécutent sur l’hôte du serveur Dagu, les auteurs de DAG peuvent émettre un jeton avec n’importe quel sub. Une condition sur un DAG ou un espace de noms ne les contraint que si toutes les exécutions vont à des workers.',
     'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
       'Ce serveur n’est pas connecté à Dagu Cloud, qui publie ses clés pour les clouds qui vérifient les jetons. Connectez-le sur la page «\u00a0Offre et fonctionnalités\u00a0». Une licence gratuite suffit\u00a0; une licence hors ligne ne connecte pas un serveur.',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
       'Ce serveur n’a pas encore de clé de signature, et la configuration de ce fournisseur doit la contenir. Une personne qui peut créer des connexions ici, comme un gestionnaire ou un administrateur, crée la clé en ouvrant cette configuration.',
-    'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.':
-      'Le sub ne contient que le nom de ce DAG, car son fichier est hors du répertoire des DAG. Toute personne qui peut exécuter une spécification en ligne dans cet espace de noms peut lui donner le même nom, et son exécution reçoit le même sub. Pour un sub qui désigne le fichier, gardez le fichier lui-même dans le répertoire des DAG, et non un lien vers lui.',
     'Dagu shows the setup of an identity on a remote node only to admins. Open this page on that server instead.':
       'Dagu ne montre la configuration d’une identité sur un nœud distant qu’aux administrateurs. Ouvrez plutôt cette page sur ce serveur.',
     'Configure the service that takes the tokens to accept only this issuer, subject, and audience.':
       'Configurez le service qui reçoit les jetons pour n’accepter que cet émetteur, ce sujet et cette audience.',
     'Pick a DAG from the list, or type its file name and press Enter.':
       'Choisissez un DAG dans la liste, ou saisissez le nom de son fichier et appuyez sur Entrée.',
-    'The role trusts one DAG, by the path of its file. For several DAGs, use the scope “One namespace”, or a connection with a role of its own for each DAG.':
-      'Le rôle fait confiance à un seul DAG, d’après le chemin de son fichier. Pour plusieurs DAG, utilisez la portée «\u00a0Un espace de noms\u00a0», ou une connexion avec son propre rôle pour chaque DAG.',
     'Apply one of these with your own credentials. Dagu applies none of them.':
       'Appliquez l’un d’eux avec vos propres identifiants. Dagu n’en applique aucun.',
     'They grant no permission beyond the trust.':
@@ -586,29 +457,16 @@ export const identityMessages = defineMessages({
       'Ils donnent aussi aux DAG de confiance un rôle sur un projet. Vous indiquez les deux\u00a0: dans DAGU_PROJECT et DAGU_ROLE pour la CLI, ou dans les variables qui se terminent par _project et _role pour Terraform.',
     'This form holds this server’s public keys. After they change, apply a new one from this page. Until then, the old keys stay trusted, also a leaked one.':
       'Cette forme contient les clés publiques de ce serveur. Quand elles changent, appliquez-en une nouvelle depuis cette page. D’ici là, les anciennes clés restent acceptées, même une clé compromise.',
-    'This form holds this server’s public keys. After they change, check above that the provider or the auth mount exists, then run the new script. Until then, the old keys stay trusted, also a leaked one.':
-      'Cette forme contient les clés publiques de ce serveur. Quand elles changent, cochez ci-dessus que le fournisseur ou le point de montage existe, puis exécutez le nouveau script. D’ici là, les anciennes clés restent acceptées, même une clé compromise.',
-    'This form holds no keys, since the provider or the auth mount exists. After this server’s keys change, update them there with a new CLI form, or with a new one of the document that made it. Until then, the old keys stay trusted, also a leaked one.':
-      'Cette forme ne contient aucune clé, car le fournisseur ou le point de montage existe déjà. Quand les clés de ce serveur changent, mettez-les à jour là-bas avec une nouvelle forme CLI, ou avec une nouvelle version du document qui l’a créé. D’ici là, les anciennes clés restent acceptées, même une clé compromise.',
     'Forms of the setup': 'Formes de la configuration',
-    'Create the stack in the AWS console': 'Créer la pile dans la console AWS',
-    'Sign in to AWS account {account}, the account of the role, first. The link cannot check which account the browser is signed in to.':
-      'Connectez-vous d’abord au compte AWS {account}, celui du rôle. Le lien ne peut pas vérifier à quel compte le navigateur est connecté.',
-    'An IAM OIDC provider that exists must already list the audience {audience}.':
-      'Un fournisseur OIDC IAM existant doit déjà lister l’audience {audience}.',
-    'The script saves the template as {file} in the working directory and creates the stack from it. Run it signed in to AWS account {account}.':
-      'Le script enregistre le modèle sous le nom {file} dans le répertoire de travail et crée la pile à partir de ce fichier. Exécutez-le en étant connecté au compte AWS {account}.',
     'Copy the setup': 'Copier la configuration',
-    'Copy the script': 'Copier le script',
-    'Copy the template': 'Copier le modèle',
+    'Once the trust is in place, test it with the token that a run gets.':
+      'Une fois la confiance en place, testez-la avec le jeton que reçoit une exécution.',
     'Accepted as {principal}': 'Accepté en tant que {principal}',
     'The token was minted, and no provider checked it.':
       'Le jeton a été émis, et aucun fournisseur ne l’a vérifié.',
     'Use it in a DAG': 'L’utiliser dans un DAG',
     'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.':
       'Ajoutez ceci à un DAG auquel le fournisseur fait confiance, ou à l’une de ses étapes. Les étapes reçoivent alors des identifiants de courte durée.',
-    'If the provider refused the token, the trust can still be right. The token names this test, not a DAG, and a provider that trusts one DAG refuses it. Run the DAG to check its trust.':
-      'Si le fournisseur a refusé le jeton, la confiance peut quand même être correcte. Le jeton désigne ce test, et non un DAG, et un fournisseur qui fait confiance à un seul DAG le refuse. Exécutez le DAG pour vérifier sa confiance.',
     'Needed trust': 'Confiance requise',
     'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.':
       'Les étapes reçoivent des identifiants de courte durée pour cette cible, et aucun secret n’est conservé. Une fois la connexion ajoutée, sa page montre comment amener le fournisseur à faire confiance à ce serveur.',

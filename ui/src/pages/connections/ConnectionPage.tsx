@@ -22,8 +22,7 @@ import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
-import { isIdentityProvider, scopeOf } from '@/features/identities/settings';
-import { useRefreshIdentitySetups } from '@/features/identities/useIdentitySetup';
+import { isIdentityProvider } from '@/features/identities/settings';
 import { isNotFoundQueryError } from '@/lib/queryErrors';
 import {
   KeyRound,
@@ -43,7 +42,6 @@ import {
 import { ConnectDialog, ProbeResults, ScopeList } from './ConnectDialog';
 import { ConnectionTools } from './ConnectionTools';
 import { IdentitySettings } from './IdentitySettings';
-import { IdentityTestResult } from './IdentityTestResult';
 import { MCPSettings } from './MCPSettings';
 import {
   ModelSettings,
@@ -51,7 +49,6 @@ import {
   modelReadFetch,
   useModelCatalog,
 } from './ModelSettings';
-import { identityTestFetch } from './identity';
 import { hasModelsUrl } from './model';
 import { OAuth2Settings } from './OAuth2Settings';
 import { RotateCredentialsDialog, StaticSettings } from './StaticMCP';
@@ -72,7 +69,6 @@ import {
 } from './shared';
 
 type ConnectionProbe = components['schemas']['ConnectionProbe'];
-type IdentityTest = components['schemas']['ConnectionIdentityTest'];
 
 /**
  * Shows one connection: its status and why, its account, services, and
@@ -184,8 +180,6 @@ function ConnectionView({
   const [testing, setTesting] = useState(false);
   const [fetching, setFetching] = useState(false);
   const [probes, setProbes] = useState<ConnectionProbe[] | null>(null);
-  const [identityTest, setIdentityTest] = useState<IdentityTest | null>(null);
-  const refreshSetups = useRefreshIdentitySetups();
   const [actionError, setActionError] = useState<string | null>(null);
   // Advances on each confirmed reconnect, which may sign in another account,
   // so the tools panel lists that account's tools.
@@ -220,12 +214,13 @@ function ConnectionView({
   // A model connection's test reads its models, which tells why a rejected
   // key fails, so it needs a models URL, not connected. A static
   // connection's test lists its tools, which connects a pending one, while
-  // one whose credential was rejected needs a rotation.
+  // one whose credential was rejected needs a rotation. An identity is tested
+  // beside its setup, for a DAG.
   const testable = isModel
     ? hasModels
     : isStatic
       ? connected || connection.status === ConnectionStatus.pending
-      : connected;
+      : connected && !isIdentity;
 
   async function reload() {
     setActionError(null);
@@ -249,13 +244,9 @@ function ConnectionView({
     try {
       const { data, error } = await client.POST('/connections/{name}/test', {
         params,
-        // A model connection's test reads its models, and an identity
-        // connection's trades a token, which can outlast the default timeout.
-        ...(isModel
-          ? { fetch: modelReadFetch }
-          : isIdentity
-            ? { fetch: identityTestFetch }
-            : {}),
+        // A model connection's test reads its models, which can outlast the
+        // default timeout.
+        ...(isModel ? { fetch: modelReadFetch } : {}),
       });
       if (error || !data) {
         throw new Error(error?.message || ts('The test failed.'));
@@ -270,7 +261,6 @@ function ConnectionView({
           service: probe.service || unnamed,
         }))
       );
-      setIdentityTest(data.identity ?? null);
       if (isModel) models.refresh();
     } catch (err) {
       setActionError(
@@ -284,8 +274,6 @@ function ConnectionView({
         setReconnects((count) => count + 1);
         onChanged();
       }
-      // A test creates the server's first key, which some setups hold.
-      if (isIdentity) refreshSetups();
     }
   }
 
@@ -414,16 +402,7 @@ function ConnectionView({
       {probes && (
         <section className="card-obsidian p-3 text-sm">
           <h2 className="mb-2 text-sm font-semibold">{ts('Test results')}</h2>
-          {identityTest && probes[0] ? (
-            <IdentityTestResult
-              provider={connection.provider}
-              scope={scopeOf(connection.provider, connection.identity ?? {})}
-              probe={probes[0]}
-              test={identityTest}
-            />
-          ) : (
-            <ProbeResults probes={probes} />
-          )}
+          <ProbeResults probes={probes} />
         </section>
       )}
 

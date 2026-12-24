@@ -5,7 +5,6 @@ import {
   ConnectionIdentityScope,
   ConnectionProviderName,
   IdentitySetupErrorCode,
-  IdentitySetupNoteCode,
   type components,
 } from '@/api/v1/schema';
 
@@ -130,29 +129,13 @@ const SCOPE_TEXTS: Record<
   },
 };
 
-/** The providers whose role trusts a single sub, and so one DAG of a scope. */
-const ONE_SUB_PER_ROLE: ReadonlySet<ConnectionProviderName> = new Set([
-  ConnectionProviderName.aws,
-  ConnectionProviderName.vault,
-]);
-
 /** The name of scope, which a newer server may have added. */
 export function scopeLabel(scope: ConnectionIdentityScope): string {
   return SCOPE_TEXTS[scope]?.label ?? scope;
 }
 
-/** What provider trusts with scope, as a key of the static messages. */
-export function scopeHint(
-  provider: ConnectionProviderName | null | undefined,
-  scope: ConnectionIdentityScope
-): string {
-  if (
-    scope === ConnectionIdentityScope.dag &&
-    provider &&
-    ONE_SUB_PER_ROLE.has(provider)
-  ) {
-    return 'The role trusts one DAG, by the path of its file. For several DAGs, use the scope “One namespace”, or a connection with a role of its own for each DAG.';
-  }
+/** What a provider trusts with scope, as a key of the static messages. */
+export function scopeHint(scope: ConnectionIdentityScope): string {
   return SCOPE_TEXTS[scope].hint;
 }
 
@@ -169,12 +152,6 @@ export const SETUP_ERROR_TEXTS: Record<IdentitySetupErrorCode, string> = {
     'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.',
   [IdentitySetupErrorCode.no_key]:
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.',
-};
-
-/** What to know of a sub, as keys of the static messages. */
-export const SETUP_NOTE_TEXTS: Record<IdentitySetupNoteCode, string> = {
-  [IdentitySetupNoteCode.inline_subject]:
-    'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.',
 };
 
 /** The scope of the tokens for target, which a provider's default completes. */

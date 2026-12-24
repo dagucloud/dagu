@@ -9,9 +9,15 @@ import { useClient } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import { LOCAL_NODE } from '@/pages/connections/shared';
 
-export type IdentitySetupRequest =
-  components['schemas']['IdentitySetupRequest'];
+export type IdentityRequest = components['schemas']['IdentityRequest'];
 export type IdentitySetupResponse = components['schemas']['IdentitySetup'];
+
+/** Where the DAG and the connections of an IdentityRequest are. */
+export type IdentityQuery = {
+  remoteNode: string;
+  workspace?: string;
+  library?: 'true';
+};
 
 const SETUP_KEY = 'POST /identity/setup';
 
@@ -21,8 +27,8 @@ const SETUP_KEY = 'POST /identity/setup';
  * the page to copy.
  */
 export function useIdentitySetup(
-  body: IdentitySetupRequest | null,
-  query: { remoteNode: string; workspace?: string }
+  body: IdentityRequest | null,
+  query: IdentityQuery
 ): {
   setup: IdentitySetupResponse | undefined;
   error: Error | undefined;
