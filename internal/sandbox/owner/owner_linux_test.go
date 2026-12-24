@@ -6,6 +6,10 @@
 package owner_test
 
 import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -14,6 +18,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 )
 
 // TestOwnerDir checks that the owner, which outlives the process of the
@@ -29,6 +34,56 @@ func TestOwnerDir(t *testing.T) {
 	cwd, err := os.Readlink("/proc/" + strconv.Itoa(owned[0]) + "/cwd")
 	require.NoError(t, err)
 	assert.Equal(t, "/", cwd)
+}
+
+// TestStepsInRow checks that steps that use a sandbox one after another
+// cause no save, and that the sandbox is saved once it stays idle.
+func TestStepsInRow(t *testing.T) {
+	requireHost(t)
+	req := named("row")
+	dir := namedDir("row")
+	sb := open(t, req)
+	began := watchSaves(t, dir)
+	for i := range 3 {
+		mustSh(t, sb, "echo "+strconv.Itoa(i)+" > /root/file")
+		require.NoError(t, sb.Close())
+		sb = open(t, req)
+	}
+	assert.False(t, began(), "a step that followed another one caused a save")
+	closeAndSave(t, sb, dir)
+}
+
+// TestStepDuringSave checks that a step that asks for the sandbox while
+// Dagu saves it gets it before the save ends, and that the save holds the
+// files of the idle sandbox.
+func TestStepDuringSave(t *testing.T) {
+	requireHost(t)
+	req := named("during-save")
+	req.Sandbox.Disk = 2 << 30
+	dir := namedDir("during-save")
+	sb := open(t, req)
+	began := watchSaves(t, dir)
+	// A large file makes the save last long enough for a step to ask.
+	mustSh(t, sb, "dd if=/dev/urandom of=/root/big bs=1M count=1000 2>/dev/null && echo idle > /root/file")
+	require.NoError(t, sb.Close())
+	eventually(t, time.Minute, began, "a save of the idle sandbox began")
+	sb = open(t, req)
+	defer func() { _ = sb.Close() }()
+	assert.Empty(t, lastSave(dir), "the step got the sandbox before the save ended")
+	assert.Equal(t, "idle", mustSh(t, sb, "cat /root/file"))
+	eventually(t, time.Minute, func() bool { return lastSave(dir) != "" }, "the save ended")
+
+	// While the step uses the sandbox, nothing saves it again, so the next
+	// step after a kill of the owner gets the files of that save.
+	owned := owners(dir)
+	require.Len(t, owned, 1)
+	kill9(t, owned[0])
+	var log syncBuffer
+	req.Log = &log
+	next := open(t, req)
+	defer func() { _ = next.Close() }()
+	assert.Empty(t, log.String(), "the step heard of no lost or deleted files")
+	assert.Equal(t, "idle 1048576000", mustSh(t, next, "echo $(cat /root/file) $(stat -c %s /root/big)"))
 }
 
 // TestUnremovedSave checks that a save is no failed save when Dagu cannot
@@ -78,4 +133,42 @@ func otherGroup(t *testing.T) int {
 	}
 	t.Skip("the test needs a supplementary group")
 	return 0
+}
+
+// watchSaves returns a function that tells whether a save of the sandbox in
+// dir began since watchSaves returned. Each save works in a new folder in
+// saves.
+func watchSaves(t *testing.T, dir string) func() bool {
+	t.Helper()
+	fd, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = unix.Close(fd) })
+	_, err = unix.InotifyAddWatch(fd, filepath.Join(dir, "sandbox", "saves"), unix.IN_CREATE)
+	require.NoError(t, err)
+	began := false
+	buf := make([]byte, 64<<10)
+	return func() bool {
+		for {
+			n, err := unix.Read(fd, buf)
+			if errors.Is(err, unix.EAGAIN) {
+				return began
+			}
+			require.NoError(t, err)
+			// The end of the watch sends an event too.
+			for r := bytes.NewReader(buf[:n]); r.Len() > 0; {
+				var e unix.InotifyEvent
+				require.NoError(t, binary.Read(r, binary.NativeEndian, &e))
+				_, err := r.Seek(int64(e.Len), io.SeekCurrent)
+				require.NoError(t, err)
+				began = began || e.Mask&unix.IN_CREATE != 0
+			}
+		}
+	}
+}
+
+// lastSave returns the folder of the last save of the sandbox in dir, or
+// "" if it has none.
+func lastSave(dir string) string {
+	target, _ := os.Readlink(filepath.Join(dir, "sandbox", "saved"))
+	return target
 }

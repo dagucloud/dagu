@@ -226,10 +226,14 @@ again with the new version.
 **Keeping the disk.** The VM on a Mac has a disk of its own. A VM that is
 killed comes back with its disk as after a power loss: ext4 recovers, and what
 was not written yet is lost. gVisor holds what was written to the image's files
-only while it runs, so Dagu saves it when the last step has ended, and before
-the sandbox stops. A sandbox that is killed comes back as it was last saved.
-Either loses installed tools at most, because the results are in the working
-directory.
+only while it runs, so Dagu saves it before the sandbox stops, and a named
+sandbox also once no step has used it for half a minute. A save writes all that
+the sandbox ever wrote, and the half minute spares steps that follow each other
+from it. A step that comes during a save gets the sandbox at once, and its
+commands wait only while gVisor writes the save, which pauses the sandbox. The
+end of a DAG run deletes its sandbox without a save. A sandbox that is killed
+comes back as it was last saved. Either loses installed tools at most, because
+the results are in the working directory.
 
 ### Files
 
@@ -542,9 +546,10 @@ digest, and the refused destinations.
   prototype, an install or a test run on gVisor took up to twice as long.
   Excluded folders, such as `node_modules`, are faster than shared ones on a
   Mac.
-- **Per sandbox.** One start after each idle time, and on Linux one save, which
-  grows with what was installed. The first use of an image also downloads and
-  unpacks it, which can take minutes on a slow network.
+- **Per sandbox.** One start after each idle time. On Linux, a save at each
+  stop, and for a named sandbox one after half a minute of idle time, each of
+  which grows with what was installed. The first use of an image also downloads
+  and unpacks it, which can take minutes on a slow network.
 - **Memory.** What the steps use, up to `memory` for each sandbox.
   `max_running` bounds the total. A stopped sandbox holds none. On a Mac, a VM
   holds the most that its steps used until it stops, because it returns no

@@ -8,18 +8,20 @@
 // "dagu sandbox-owner", which runs Serve. Later steps connect to the owner,
 // also from other Dagu processes on the host. The owner starts the sandbox,
 // relays the commands of steps to init in it, serves its network with
-// package egress, and saves its files when it becomes idle. It outlives the
-// run that started it, and ends with the sandbox after five idle minutes.
+// package egress, and saves its files once it was idle for half a minute; a
+// step that asks during a save gets the sandbox at once. It outlives the run
+// that started it, and ends with the sandbox after five idle minutes.
 //
 //	process of a step                 owner                       sandbox
 //	Open     -- lease ------------->  queue, settings, start  ->  init
 //	Command  -- session ----------->  shares, relay          <->  command
-//	Close    -- end of the lease -->  save when idle, stop when idle long
+//	Close    -- end of the lease -->  save when idle a while, stop when idle long
 //
 // A named sandbox belongs to its namespace. A sandbox without a name
 // belongs to its DAG run: the processes of the run hold a lock of the run,
 // and once none does, also after they were killed, the owner deletes the
-// sandbox and ends.
+// sandbox and ends. Such a sandbox is saved only when it stops while its
+// run goes on.
 //
 // What depends on the kind of sandbox, gVisor on Linux, lies behind the
 // interface kind: how the owner process starts, and how it starts a

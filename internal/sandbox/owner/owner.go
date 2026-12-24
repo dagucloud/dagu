@@ -32,6 +32,11 @@ import (
 // idleTimeout is how long a sandbox stays idle before its owner stops it.
 var idleTimeout = 5 * time.Minute
 
+// saveDelay is how long a named sandbox stays idle before its owner saves
+// it. It is longer than the time between steps that run in a row, also
+// with short steps on the host between them, so that they cause no save.
+var saveDelay = 30 * time.Second
+
 const (
 	// requestTimeout bounds the wait for the request of a client.
 	requestTimeout = 10 * time.Second
@@ -84,15 +89,42 @@ type owner struct {
 	// queue holds the leases that wait, in the order they came.
 	queue   []*lease
 	retired bool
-	// saved is true while the files of machine are saved since its last
-	// lease.
-	saved bool
-	idle  *time.Timer
+	// changed is true while a step may have changed the files of machine
+	// since its last save began.
+	changed bool
+	// saving is the save of machine that runs outside the loop, if any.
+	saving *save
+	// idle holds the timers of the time in which the sandbox is idle, and
+	// is nil while it is in use.
+	idle *idleTime
 
 	// mu guards sessions, which the watch of the sandbox reaches. A session
 	// is in it from its request until it ends.
 	mu       sync.Mutex
 	sessions map[*session]struct{}
+}
+
+// save is a save of the files of the sandbox that runs outside the loop,
+// so that a step that asks for the sandbox meanwhile gets it at once.
+type save struct {
+	// err is how the save ended, set before done is closed.
+	err  error
+	done chan struct{}
+}
+
+// idleTime is a time in which the sandbox is idle. Its timers save and stop
+// the sandbox, and do nothing once the idle time ended.
+type idleTime struct {
+	// save is nil for a sandbox of a run.
+	save, stop *time.Timer
+}
+
+// end stops the timers of t.
+func (t *idleTime) end() {
+	if t.save != nil {
+		t.save.Stop()
+	}
+	t.stop.Stop()
 }
 
 // lease is the use of the sandbox by a step, from its request until the
@@ -202,9 +234,15 @@ func (o *owner) serve() error {
 	// An owner that nobody asks for ends after a while too.
 	o.settle()
 	for {
+		var saved <-chan struct{}
+		if o.saving != nil {
+			saved = o.saving.done
+		}
 		select {
 		case event := <-o.events:
 			event()
+		case <-saved:
+			o.saveEnded()
 		case <-o.ended:
 			return nil
 		}
@@ -296,7 +334,7 @@ func (o *owner) advance() {
 		}
 		l.id = rand.Text()
 		o.leases[l.id] = l
-		o.saved = false
+		o.changed = true
 		o.reply(l, reply{Ready: &ready{Lease: l.id, Env: o.img.Env}})
 		o.queue = o.queue[1:]
 	}
@@ -328,10 +366,7 @@ func (o *owner) change(l *lease) error {
 	if err != nil {
 		return fmt.Errorf("get the image %s: %w", want.Image, err)
 	}
-	if o.machine != nil {
-		o.machine.Kill()
-		o.machineEnded(o.machine)
-	}
+	o.kill()
 	if o.record != nil {
 		o.note(l, fmt.Sprintf("The sandbox had the image %s. Dagu deletes it and makes it anew.", o.record.Settings.Image))
 	}
@@ -390,6 +425,8 @@ func (o *owner) run(l *lease, note func(string)) error {
 		return err
 	}
 	set := o.record.Settings
+	// A save of the sandbox that ended may still use its folder.
+	o.awaitSave()
 	m, err := o.kind.start(context.Background(), machineConfig{
 		Dir:     filepath.Join(o.cfg.Dir, sandboxDir),
 		RootFS:  o.img.RootFS,
@@ -416,7 +453,7 @@ func (o *owner) run(l *lease, note func(string)) error {
 	case !errors.Is(err, fs.ErrNotExist):
 		o.log.Printf("read why the last save of the sandbox failed: %v", err)
 	}
-	o.machine, o.saved = m, false
+	o.machine = m
 	o.streams = make(chan net.Conn, 4)
 	go o.acceptStreams(m, o.streams, egress.New(network))
 	go func() {
@@ -439,6 +476,7 @@ func (o *owner) machineEnded(m machine) {
 
 // stop saves and stops the sandbox if it runs.
 func (o *owner) stop() {
+	o.awaitSave()
 	if o.machine == nil {
 		return
 	}
@@ -447,6 +485,51 @@ func (o *owner) stop() {
 	err := o.machine.Stop(ctx)
 	o.machineEnded(o.machine)
 	o.saveDone(err)
+}
+
+// kill ends the sandbox without a save if it runs.
+func (o *owner) kill() {
+	o.awaitSave()
+	if o.machine != nil {
+		o.machine.Kill()
+		o.machineEnded(o.machine)
+	}
+}
+
+// startSave saves the files of the sandbox outside the loop, unless no
+// step changed them since the last save began, or a save runs.
+func (o *owner) startSave() {
+	if o.machine == nil || !o.changed || o.saving != nil {
+		return
+	}
+	m, s := o.machine, &save{done: make(chan struct{})}
+	o.saving, o.changed = s, false
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
+		defer cancel()
+		s.err = m.Save(ctx)
+		close(s.done)
+	}()
+}
+
+// saveEnded records how the save that ran outside the loop ended.
+func (o *owner) saveEnded() {
+	s := o.saving
+	o.saving = nil
+	if s.err != nil {
+		o.changed = true
+	}
+	o.saveDone(s.err)
+}
+
+// awaitSave waits until the save that runs outside the loop ended, if any,
+// for what stops, kills, or starts the sandbox, which needs its folder
+// alone.
+func (o *owner) awaitSave() {
+	if o.saving != nil {
+		<-o.saving.done
+		o.saveEnded()
+	}
 }
 
 // saveDone records how a save of the sandbox ended. A save that failed is
@@ -512,12 +595,13 @@ func (o *owner) release(l *lease) {
 	}
 }
 
-// settle runs after each event. An idle sandbox is saved, and stops when it
-// stays idle; the owner then ends.
+// settle runs after each event. A named sandbox that stays idle for
+// saveDelay is saved, and a sandbox that stays idle for idleTimeout stops;
+// the owner then ends.
 func (o *owner) settle() {
 	if len(o.leases) > 0 || len(o.queue) > 0 {
 		if o.idle != nil {
-			o.idle.Stop()
+			o.idle.end()
 			o.idle = nil
 		}
 		return
@@ -527,33 +611,31 @@ func (o *owner) settle() {
 		o.end(nil)
 		return
 	}
-	if o.machine != nil && !o.saved {
-		// A save that fails is tried again after the next event, and at the
-		// latest by the stop.
-		ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
-		err := o.machine.Save(ctx)
-		cancel()
-		o.saveDone(err)
-		o.saved = err == nil
+	if o.idle != nil {
+		return
 	}
-	if o.idle == nil {
-		var idle *time.Timer
-		idle = time.AfterFunc(idleTimeout, func() {
+	idle := &idleTime{}
+	// A timer may fire after a lease ended the idle time, and a later idle
+	// time began.
+	after := func(d time.Duration, event func()) *time.Timer {
+		return time.AfterFunc(d, func() {
 			o.do(func() {
-				// A lease may have stopped this timer after it fired, and a
-				// later idle time started another.
-				if o.idle != idle {
-					return
-				}
-				o.idle = nil
-				if len(o.leases) == 0 && len(o.queue) == 0 {
-					o.stop()
-					o.end(nil)
+				if o.idle == idle {
+					event()
 				}
 			})
 		})
-		o.idle = idle
 	}
+	// A sandbox of a run is saved only when it stops while the run goes
+	// on: the end of the run deletes it.
+	if o.cfg.RunLock == "" {
+		idle.save = after(saveDelay, o.startSave)
+	}
+	idle.stop = after(idleTimeout, func() {
+		o.stop()
+		o.end(nil)
+	})
+	o.idle = idle
 }
 
 // end ends the owner, after err, which the log gets.
@@ -584,10 +666,7 @@ func (o *owner) awaitRunEnd() {
 	// its file.
 	defer runtime.KeepAlive(lock)
 	o.do(func() {
-		if o.machine != nil {
-			o.machine.Kill()
-			o.machineEnded(o.machine)
-		}
+		o.kill()
 		err := os.RemoveAll(o.cfg.Dir)
 		if err == nil {
 			// The other sandboxes of the run go too, unless their owners

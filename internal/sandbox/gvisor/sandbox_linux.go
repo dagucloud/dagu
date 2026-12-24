@@ -80,7 +80,7 @@ type Limit struct {
 }
 
 // Sandbox is a running gVisor sandbox. Its methods can be called at the
-// same time.
+// same time, except Save and Stop, which run one at a time.
 type Sandbox struct {
 	cfg   Config
 	paths paths
@@ -635,7 +635,8 @@ func fdPath(fd int) string {
 	return "/proc/self/fd/" + strconv.Itoa(fd)
 }
 
-// Save keeps what the sandbox wrote to its files, while it runs on.
+// Save keeps what the sandbox wrote to its files, and leaves it running.
+// The sandbox pauses while runsc writes the save, for a part of Save.
 func (s *Sandbox) Save(ctx context.Context) error {
 	return s.checkpoint(ctx, true)
 }

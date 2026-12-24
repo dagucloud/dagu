@@ -85,30 +85,44 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 	o.mu.Lock()
 	o.sessions[s] = struct{}{}
 	o.mu.Unlock()
-	go o.relay(s, o.machine, o.streams)
+	var saving <-chan struct{}
+	if o.saving != nil {
+		saving = o.saving.done
+	}
+	go o.relay(s, o.machine, o.streams, saving)
 }
 
 // relay carries the session s between the client and an idle session
 // stream of init, which it takes once the client starts the command: init
-// opens the next one only then. What the client sends reaches init as it
-// is. What init sends is read as hostile before it reaches the client, with
-// the limits that the sandbox reached. The session ends with the command,
-// or when either side closes.
-func (o *owner) relay(s *session, m machine, streams <-chan net.Conn) {
+// opens the next one only then. A save may pause the sandbox, so the wait
+// for the stream counts from the end of the save that ran as the session
+// began: saving is closed then, and is nil without such a save. What the
+// client sends reaches init as it is. What init sends is read as hostile
+// before it reaches the client, with the limits that the sandbox reached.
+// The session ends with the command, or when either side closes.
+func (o *owner) relay(s *session, m machine, streams <-chan net.Conn, saving <-chan struct{}) {
 	defer o.endSession(s)
 	in := bufio.NewReader(s.conn)
 	if _, err := in.Peek(1); err != nil {
 		return
 	}
 	var stream net.Conn
-	select {
-	case stream = <-streams:
-	case <-m.Done():
-		return
-	case <-time.After(streamTimeout):
-		o.log.Print("init opened no session stream")
-		_ = s.client.Write(wire.StartFailed{Reason: fmt.Sprintf("the sandbox did not take the command within %s", streamTimeout)})
-		return
+	var timeout <-chan time.Time
+	if saving == nil {
+		timeout = time.After(streamTimeout)
+	}
+	for stream == nil {
+		select {
+		case stream = <-streams:
+		case <-m.Done():
+			return
+		case <-saving:
+			saving, timeout = nil, time.After(streamTimeout)
+		case <-timeout:
+			o.log.Print("init opened no session stream")
+			_ = s.client.Write(wire.StartFailed{Reason: fmt.Sprintf("the sandbox did not take the command within %s", streamTimeout)})
+			return
+		}
 	}
 	defer func() { _ = stream.Close() }()
 	// The command starts after this, once init reads its Start.

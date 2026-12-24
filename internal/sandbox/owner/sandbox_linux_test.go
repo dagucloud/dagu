@@ -406,7 +406,8 @@ func TestKillStep(t *testing.T) {
 
 // TestRunSandbox checks that a sandbox without a name belongs to its DAG
 // run: it is deleted when the run ends, and when the process of the run
-// was killed. The folder of the host does not exist before.
+// was killed, and neither its steps nor the end of the run save it. The
+// folder of the host does not exist before.
 func TestRunSandbox(t *testing.T) {
 	requireHost(t)
 	fresh := host
@@ -417,13 +418,22 @@ func TestRunSandbox(t *testing.T) {
 	defer cancel()
 	sb, err := owner.Open(ctx, fresh, req)
 	require.NoError(t, err)
-	mustSh(t, sb, "true")
-	require.NoError(t, sb.Close())
 	runs := filepath.Join(fresh.Dir, "runs")
 	entries, err := os.ReadDir(runs)
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
+	boxes, err := filepath.Glob(filepath.Join(runs, entries[0].Name(), "*", "sandbox"))
+	require.NoError(t, err)
+	require.Len(t, boxes, 1)
+	began := watchSaves(t, filepath.Dir(boxes[0]))
+	mustSh(t, sb, "echo one > /root/file")
+	require.NoError(t, sb.Close())
+	sb, err = owner.Open(ctx, fresh, req)
+	require.NoError(t, err)
+	mustSh(t, sb, "echo two > /root/file")
+	require.NoError(t, sb.Close())
 	require.NoError(t, owner.EndRun(ctx, fresh, req.Namespace, req.Run, req.Attempt))
+	assert.False(t, began(), "the sandbox of the run was saved")
 	assert.NoDirExists(t, filepath.Join(runs, entries[0].Name()))
 	assert.Empty(t, processes(filepath.Join(runs, entries[0].Name())))
 
