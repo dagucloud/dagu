@@ -39,16 +39,6 @@ func (e *HostError) Error() string {
 	return b.String()
 }
 
-// VerifyFile checks that the file at path has the SHA-256 digest want, in
-// hex.
-func VerifyFile(path, want string) error {
-	f, err := OpenVerified(path, want)
-	if err != nil {
-		return err
-	}
-	return f.Close()
-}
-
 // OpenVerified opens the file at path for reading, and checks that it has
 // the SHA-256 digest want, in hex. The file that it returns is the one that
 // it checked, also once another file replaced it at path.
