@@ -14,6 +14,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -301,4 +302,42 @@ func statusErrorsContain(errs []error, needle string) bool {
 		}
 	}
 	return false
+}
+
+// A run whose worker cannot set it up ends before its first step. A retry of
+// it runs with the params that the run was given, not with the defaults.
+func TestParams_RetryAfterFailedSetup(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	f := newTestFixture(t, fmt.Sprintf(`
+worker_selector:
+  test: "true"
+params:
+  - name: DIR
+    default: /srv
+tools:
+  registry:
+    type: local
+    path: %q
+  packages:
+    - package: example/tool
+      version: v1.0.0
+      commands: [tool]
+steps:
+  - run: tool
+`, filepath.Join(t.TempDir(), "missing.yaml")), withCoordinatorEnabled())
+	builder := launcher.NewSubCmdBuilder(f.coord.Config)
+
+	require.Error(t, f.runCommand(asUser(builder.Start(f.dagWrapper.DAG, launcher.StartOptions{Quiet: true, Params: `DIR="/tmp/a b"`}))))
+	first, err := f.latestStatus()
+	require.NoError(t, err)
+	require.Contains(t, first.Error, "prepare DAG tools")
+
+	// The retry fails the same way, so its status names what the worker loaded.
+	require.Error(t, f.runCommand(asUser(builder.Retry(f.dagWrapper.DAG, launcher.RetryOptions{DAGRunID: first.DAGRunID}))))
+	retried, err := f.latestStatus()
+	require.NoError(t, err)
+	require.NotEqual(t, first.AttemptID, retried.AttemptID)
+	assert.Equal(t, "DIR=/tmp/a b", retried.Params)
+	assert.Equal(t, []string{"DIR=/tmp/a b"}, retried.ParamsList)
 }
