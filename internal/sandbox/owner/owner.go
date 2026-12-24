@@ -403,7 +403,7 @@ func (o *owner) run(l *lease, note func(string)) error {
 		return withCheck(o.kind, fmt.Errorf("start the sandbox: %w", err))
 	}
 	if err := m.Discarded(); err != nil {
-		note(fmt.Sprintf("The kept files of the sandbox could not be read, so Dagu made it anew from its image: %v", err))
+		note(fmt.Sprintf("Dagu deleted the kept files of the sandbox and made it anew from its image: %v", err))
 	}
 	if why, err := os.ReadFile(filepath.Join(o.cfg.Dir, unsavedFile)); err == nil {
 		note(fmt.Sprintf("Dagu could not save the files of the sandbox when it was last idle, so it has those of an earlier save: %s", why))

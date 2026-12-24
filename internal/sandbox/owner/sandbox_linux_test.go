@@ -455,8 +455,9 @@ func TestSmallerDisk(t *testing.T) {
 	assert.Equal(t, "104857600", mustSh(t, sb, "stat -c %s /root/big"))
 }
 
-// TestDamagedSave checks that a sandbox whose kept files cannot be read
-// starts anew from its image, and that the log of the step says so.
+// TestDamagedSave checks that a sandbox whose kept files are not as Dagu
+// saved them starts anew from its image, and that the log of the step says
+// so.
 func TestDamagedSave(t *testing.T) {
 	requireHost(t)
 	req := named("damaged")
@@ -483,7 +484,7 @@ func TestDamagedSave(t *testing.T) {
 	req.Log = &log
 	sb = open(t, req)
 	defer func() { _ = sb.Close() }()
-	assert.Contains(t, log.String(), "could not be read")
+	assert.Contains(t, log.String(), "deleted the kept files")
 	assert.Equal(t, "new", mustSh(t, sb, "test -e /root/file || echo new"))
 }
 
