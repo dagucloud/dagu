@@ -165,6 +165,9 @@ func TestMintRefused(t *testing.T) {
 		"WiderScope": {func(_ *identity.Server, r *identity.MintRequest) {
 			r.Target.Scope, r.DAG.Path = ir.IdentityScopeServer, "日次"
 		}, `the DAG "日次"`},
+		"WiderScopeWithoutDAG": {func(_ *identity.Server, r *identity.MintRequest) {
+			r.Target.Scope, r.DAG, r.Namespace = ir.IdentityScopeServer, identity.DAGRef{}, "a:b"
+		}, `the namespace name "a:b"`},
 		"NotConnected": {func(s *identity.Server, _ *identity.MintRequest) { s.Licensed = licensed(false) }, "is not connected to Dagu Cloud"},
 		"ServerID": {func(s *identity.Server, _ *identity.MintRequest) {
 			s.ID = identitytest.ServerID("urn:uuid:" + serverID)

@@ -161,10 +161,12 @@ func (m *Minter) Mint(ctx context.Context, req MintRequest) (*Token, error) {
 	}
 	// The dag and namespace claims are in the tokens of every scope, so they
 	// follow the rules of a subject even where the subject leaves them out.
-	if req.DAG != (DAGRef{}) {
-		if _, err := m.server.Subject(ir.IdentityScopeDAG, req.Namespace, req.DAG); err != nil {
-			return nil, err
-		}
+	claimed := ir.IdentityScopeDAG
+	if req.DAG == (DAGRef{}) {
+		claimed = ir.IdentityScopeNamespace
+	}
+	if _, err := m.server.Subject(claimed, req.Namespace, req.DAG); err != nil {
+		return nil, err
 	}
 	subject, err := m.server.Subject(target.Scope, req.Namespace, req.DAG)
 	if err != nil {

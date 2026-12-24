@@ -1962,6 +1962,110 @@ func TestPrepareDispatchTaskWorkspaceUsesRuntimeParams(t *testing.T) {
 	}
 }
 
+// A relative path of a dispatched definition, such as that of its params
+// schema, starts at the directory of the DAG file, as it does on the host that
+// dispatches it. A schema that the coordinator cannot read refuses the
+// dispatch, since the queue may need its defaults and types.
+func TestHandlerDispatchResolvesPathsBySourceFile(t *testing.T) {
+	t.Parallel()
+
+	registerCommandExecutorCapsForCoordinatorTest()
+
+	dagsDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "params.json"), []byte(`{
+  "type": "object",
+  "properties": {
+    "lane": {"type": "string", "default": "slow"},
+    "on": {"type": "boolean"},
+    "count": {"type": "integer"}
+  }
+}`), 0o600))
+	const params = "params:\n  schema: ./params.json\n  values:\n    on: false\n    count: 1\n"
+
+	for name, tc := range map[string]struct {
+		sourceDir, definition, params string
+		sub                           bool
+		wantQueue, wantWorkingDir     string
+		wantErr                       string
+	}{
+		"Default":     {sourceDir: dagsDir, definition: params + "queue: q-$lane\n", wantQueue: "q-slow"},
+		"DefaultEnv":  {sourceDir: dagsDir, definition: params + "env: {LANE: $lane}\nqueue: q-$LANE\n", wantQueue: "q-slow"},
+		"Boolean":     {sourceDir: dagsDir, definition: params + "queue: q-${params.on}\n", params: "on=TRUE", wantQueue: "q-true"},
+		"Integer":     {sourceDir: dagsDir, definition: params + "queue: q-${params.count}\n", params: "count=05", wantQueue: "q-5"},
+		"SubRun":      {sourceDir: dagsDir, definition: params + "queue: q-$lane\n", sub: true, wantQueue: "q-slow"},
+		"WorkingDir":  {sourceDir: dagsDir, definition: "working_dir: ./data\n", wantWorkingDir: filepath.Join(dagsDir, "data")},
+		"MissingFile": {sourceDir: t.TempDir(), definition: params + "queue: q-$lane\n", wantErr: "schema file not found"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			heartbeats := newTestWorkerHeartbeatStore(dir)
+			require.NoError(t, heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{WorkerID: "worker-1", LastHeartbeatAt: time.Now().UTC().UnixMilli()}))
+			runs := newMockDAGRunStore()
+			h := NewHandler(HandlerConfig{
+				DAGRunRepository:     runs.repository,
+				DispatchTaskStore:    newTestDispatchTaskStore(dir),
+				WorkerHeartbeatStore: heartbeats,
+			})
+			task := &coordinatorv1.Task{
+				DagRunId:   "run-1",
+				Target:     "deploy",
+				SourceFile: filepath.Join(tc.sourceDir, "deploy.yaml"),
+				Definition: tc.definition + "steps:\n  - run: echo hello\n",
+				Params:     tc.params,
+			}
+			if tc.sub {
+				task.RootDagRunName, task.RootDagRunId = "parent", "run-0"
+				task.ParentDagRunName, task.ParentDagRunId = "parent", "run-0"
+			}
+
+			_, err := h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				assert.Empty(t, runs.attempts)
+				return
+			}
+			require.NoError(t, err)
+			var attempt dagrun.Attempt
+			if tc.sub {
+				attempt, err = runs.repository.FindSubAttempt(t.Context(), ir.DAGRunRef{Name: "parent", ID: "run-0"}, "run-1")
+			} else {
+				attempt, err = runs.repository.FindAttempt(t.Context(), ir.DAGRunRef{Name: "deploy", ID: "run-1"})
+			}
+			require.NoError(t, err)
+			dag, err := attempt.ReadDAG(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantQueue, dag.Queue)
+			if tc.wantWorkingDir != "" {
+				assert.Equal(t, tc.wantWorkingDir, dag.WorkingDir)
+			}
+		})
+	}
+}
+
+// The files of a named DAG are those next to the coordinator's own DAG file,
+// also when the task names another source file.
+func TestPrepareDispatchTaskWorkspaceUsesOwnSourceFile(t *testing.T) {
+	t.Parallel()
+
+	registerCommandExecutorCapsForCoordinatorTest()
+
+	dagDir := t.TempDir()
+	definition := "name: remote-child\nworking_dir: ./files\nsteps:\n  - run: cat input.txt\n    dependencies: input.txt\n"
+	require.NoError(t, os.Mkdir(filepath.Join(dagDir, "files"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dagDir, "files", "input.txt"), []byte("own"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dagDir, "remote-child.yaml"), []byte(definition), 0o600))
+	h := NewHandler(HandlerConfig{
+		DAGRepository:      testutil.NewFileDAGRepository(dagDir),
+		WorkspaceBundleDir: filepath.Join(t.TempDir(), "workspace-bundles"),
+	})
+
+	task := &coordinatorv1.Task{Target: "remote-child", Definition: definition, SourceFile: filepath.Join(t.TempDir(), "remote-child.yaml")}
+	require.NoError(t, h.prepareDispatchTaskWorkspace(t.Context(), task))
+	assert.NotEmpty(t, task.WorkspaceBundleDigest)
+}
+
 type failingDispatchTaskStore struct {
 	enqueueErr     error
 	outstandingErr error

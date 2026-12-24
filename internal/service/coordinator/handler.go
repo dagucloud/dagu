@@ -1071,17 +1071,20 @@ func loadDispatchWorkspaceDAG(ctx context.Context, task *coordinatorv1.Task, def
 		return nil, err
 	}
 	if sourceFile != "" {
-		return spec.LoadYAMLAt(ctx, definition, sourceFile, loadOpts...)
+		return spec.LoadYAMLAt(ctx, definition, sourceFile, append(loadOpts, spec.WithSourceFile(sourceFile))...)
 	}
 	return spec.LoadYAML(ctx, definition, loadOpts...)
 }
 
 // taskDefinitionLoadOptions returns the options to parse the definition of a
-// task. The steps take the skills that the task carries, so the coordinator
-// reads no skills directory and records the skills the run received.
+// task. Its relative paths start at the directory of its source file, as for the
+// process that dispatched it. The steps take the skills that the task carries,
+// so the coordinator reads no skills directory and records the skills the run
+// received.
 func taskDefinitionLoadOptions(task *coordinatorv1.Task) []spec.LoadOption {
 	loadOpts := []spec.LoadOption{
 		spec.WithName(task.Target),
+		spec.WithSourceFile(task.SourceFile),
 		spec.WithSkills(convert.SkillsFromTask(task)),
 	}
 	if task.BaseConfig != "" {

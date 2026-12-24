@@ -25,6 +25,7 @@ import (
 
 	generatedapi "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
@@ -35,6 +36,7 @@ import (
 	frontendauth "github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
 	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
+	"github.com/dagucloud/dagu/v2/internal/testutil"
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
@@ -759,6 +761,28 @@ func TestExternalIdentityKey(t *testing.T) {
 		"bob connections.write namespace:default",
 		"alice connections.write namespace:default",
 	}, env.pdp.questions(), "a key that exists needs no right to create one")
+}
+
+// The policy is asked about a DAG by the name in the request, so a spelling that
+// only a file system without case finds reaches no DAG.
+func TestExternalIdentityDAGSpelling(t *testing.T) {
+	t.Parallel()
+	env := newExternalTestEnv(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "nightly.yaml")
+	require.NoError(t, os.WriteFile(file, []byte("steps: [{run: 'true'}]\n"), 0o600))
+	if !fileutil.IsCaseInsensitiveFS(file) {
+		t.Skip("the file system tells names apart by case")
+	}
+	env.api.dagRepository = testutil.NewFileDAGRepository(dir)
+
+	_, err := env.api.identityDAG(asSubject("alice"), "nightly")
+	require.NoError(t, err)
+	_, err = env.api.identityDAG(asSubject("alice"), "Nightly")
+	var refused *Error
+	require.ErrorAs(t, err, &refused)
+	require.Equal(t, http.StatusNotFound, refused.HTTPStatus)
+	require.NotContains(t, refused.Message, "nightly")
 }
 
 // An edit retry records its run under the name its spec or dagName gives,
