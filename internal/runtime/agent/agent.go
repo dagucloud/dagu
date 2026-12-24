@@ -38,6 +38,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
@@ -1156,6 +1157,9 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		contextOpts = append(contextOpts, runtime.WithLogWriterFactory(a.logWriterFactory))
 	}
 	ctx = runtime.NewContext(ctx, a.dag, a.dagRunID, a.logFile, contextOpts...)
+	ctx = withDeclaredValues(ctx, payload.params, slices.Concat(
+		profileValues.defaultEnvs, profileValues.selectedEnvs, profileValues.allSecrets(), a.extraEnvs,
+	), secretEnvs)
 	// Set even when empty, so an in-process child never reads its parent's.
 	ctx = sshconn.WithSecretValues(ctx, credentials)
 	ctx = runtimeexec.WithSubWorkflowRunner(ctx, subWorkflowRunner)
@@ -3167,6 +3171,98 @@ func (a *Agent) buildSecretBaseDirs(ctx context.Context, envScope *cmnvalue.EnvS
 		baseDirs = append(baseDirs, filepath.Dir(a.dag.Location))
 	}
 	return baseDirs
+}
+
+// withDeclaredValues returns ctx with the environment in which the DAG's own
+// fields resolve. A child run in this process starts with the environment of
+// the step that calls it. Here a name that the child or its run declares gets
+// the value that the child's steps read, so only the other names come from the
+// caller. A value such as https://${HOST} may still refer to one of those, and
+// the field that reads the value resolves it.
+//
+// Besides the env of the DAG, the run declares its params, the values given by
+// its profile and caller, and the secrets that have a value.
+func withDeclaredValues(ctx context.Context, params, given, secrets []string) context.Context {
+	rCtx := runtime.GetDAGContext(ctx)
+	env, ok := runtime.LookupEnv(ctx)
+	if !ok || env.DAGRunID == rCtx.DAGRunID {
+		return ctx
+	}
+	child, dag := rCtx.DAG, *env.DAG
+	// declared holds the names, each with whether it has a value.
+	declared := make(map[string]bool)
+	for name := range stringutil.KeyValuesToMap(slices.Concat(params, child.Env, given)) {
+		declared[name] = true
+	}
+	if len(child.Params) > 0 {
+		dag.ParamsJSON = child.ParamsJSON
+		declared[runenv.EnvKeyDAGParamsJSON], declared[runenv.EnvKeyDAGParamsJSONCompat] = true, true
+	}
+	resolved := stringutil.KeyValuesToMap(secrets)
+	for _, secret := range child.Secrets {
+		_, declared[secret.Name] = resolved[secret.Name]
+	}
+
+	caller := settledValues(env.Scope, slices.Collect(maps.Keys(declared)))
+	var entries []cmnvalue.EnvEntry
+	for name, hasValue := range declared {
+		entry, ok := rCtx.EnvScope.GetEntry(name)
+		if !ok || !hasValue {
+			continue
+		}
+		// REGION: ${REGION} without a value on the host asks for the caller's.
+		if own, ok := caller.GetEntry(name); ok && refersTo(entry, name) {
+			entry = resolvedEntry(entry, cmnvalue.NewEnvScope(nil, false).WithEnvEntries([]cmnvalue.EnvEntry{own}))
+		}
+		entries = append(entries, entry)
+	}
+	env.Scope = caller.Without(func(entry cmnvalue.EnvEntry) bool {
+		_, ok := declared[entry.Key]
+		return ok
+	}).WithEnvEntries(entries)
+	env.Dates = overlaid(env.Dates, rCtx.Dates)
+	dag.Consts = overlaid(dag.Consts, child.Consts)
+	dag.Params = slices.Concat(dag.Params, child.Params, params)
+	env.DAG = &dag
+	return runtime.WithEnv(ctx, env)
+}
+
+// settledValues returns the scope of the caller with each value that refers to
+// one of names resolved, so that it doesn't take the child's value.
+func settledValues(caller *cmnvalue.EnvScope, names []string) *cmnvalue.EnvScope {
+	var settled []cmnvalue.EnvEntry
+	for name := range caller.ToMap() {
+		if entry, ok := caller.GetEntry(name); ok && refersTo(entry, names...) {
+			settled = append(settled, resolvedEntry(entry, caller))
+		}
+	}
+	return caller.WithEnvEntries(settled)
+}
+
+// refersTo reports whether the value of entry refers to one of names. The value
+// of a secret is data.
+func refersTo(entry cmnvalue.EnvEntry, names ...string) bool {
+	return entry.Source != cmnvalue.EnvSourceSecret && cmnvalue.HasReferenceToName(entry.Value, names...)
+}
+
+// resolvedEntry returns entry with its value resolved on scope, or as it is if
+// that fails.
+func resolvedEntry(entry cmnvalue.EnvEntry, scope *cmnvalue.EnvScope) cmnvalue.EnvEntry {
+	ctx := cmnvalue.TrackMaskedReads(context.Background())
+	value, err := cmnvalue.NewResolver(cmnvalue.StaticScope{}, cmnvalue.RuntimeScope{Env: scope}).
+		String(ctx, entry.Value, cmnvalue.DAGEnvCompletionField(entry.Key))
+	if err == nil {
+		entry.Value, entry.Masked = value, entry.Masked || cmnvalue.MaskedRead(ctx) != nil
+	}
+	return entry
+}
+
+// overlaid returns the values of base with those of top over them.
+func overlaid[M ~map[string]any](base, top M) M {
+	merged := make(M, len(base)+len(top))
+	maps.Copy(merged, base)
+	maps.Copy(merged, top)
+	return merged
 }
 
 // evaluateMailConfigs evaluates SMTP and mail notification configs with

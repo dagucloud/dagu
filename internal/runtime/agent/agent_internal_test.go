@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/sshconn"
 	"github.com/stretchr/testify/assert"
@@ -332,4 +334,76 @@ func TestResolveDatesOwnDefaultSlotCalendar(t *testing.T) {
 	require.NoError(t, a.resolveDates(context.Background()))
 	assert.True(t, a.defaultSlot)
 	assert.Equal(t, []ir.DateValue{{Name: "last_open_day", Value: "2026-11-06"}}, a.dates)
+}
+
+// A secret that a child run declares but could not resolve never takes the
+// value of its caller's secret of the same name.
+func TestWithDeclaredValuesUnresolvedSecret(t *testing.T) {
+	t.Parallel()
+
+	caller := runtime.NewContext(context.Background(), &ir.DAG{Name: "parent"}, "parent-run", "",
+		runtime.WithSecrets([]string{"PASSWORD=parent-password"}))
+	inherited := runtime.GetDAGContext(caller).InheritedEnvs()
+	caller = runtime.WithEnv(caller, runtime.NewEnv(caller, ir.Step{Name: "call"}))
+	child := &ir.DAG{Name: "child", Env: []string{"PASSWORD=${PASSWORD}"}, Secrets: []secretref.Ref{{Name: "PASSWORD"}}}
+	ctx := runtime.NewContext(caller, child, "child-run", "", runtime.WithInheritedEnvs(inherited))
+
+	got, err := runtime.ResolveString(withDeclaredValues(ctx, nil, nil, nil), "${PASSWORD}", cmnvalue.ExecutorConfigField("ssh"))
+	require.NoError(t, err)
+	require.Equal(t, "${PASSWORD}", got)
+}
+
+// A value given to a child run outranks its env entry, so no field reads the
+// caller's value of that name.
+func TestWithDeclaredValuesGiven(t *testing.T) {
+	t.Parallel()
+
+	caller := runtime.NewContext(context.Background(), &ir.DAG{Name: "parent"}, "parent-run", "",
+		runtime.WithSecrets([]string{"TOKEN=caller"}))
+	caller = runtime.WithEnv(caller, runtime.NewEnv(caller, ir.Step{Name: "call"}))
+	child := &ir.DAG{Name: "child", Env: []string{"TOKEN=${TOKEN}", "AUTH=bearer-${TOKEN}"}}
+	given := []string{"TOKEN=given"}
+	ctx := runtime.NewContext(caller, child, "child-run", "", runtime.WithEnvVars(given...))
+
+	got, err := runtime.ResolveString(withDeclaredValues(ctx, nil, given, nil), "${AUTH}", cmnvalue.ExecutorConfigField("ssh"))
+	require.NoError(t, err)
+	require.Equal(t, "bearer-given", got)
+}
+
+// A value of the caller that refers to a name of the child, and an env entry
+// that reads its own name, keep the backslash that they hold as text.
+func TestWithDeclaredValuesKeepsEscapes(t *testing.T) {
+	t.Parallel()
+
+	caller := runtime.NewContext(context.Background(), &ir.DAG{Name: "parent"}, "parent-run", "")
+	env := runtime.NewEnv(caller, ir.Step{Name: "call"})
+	env.Scope = env.Scope.WithStepOutputs(map[string]string{
+		"SCRIPT": `echo \$x ${REGION}`, "REGION": "us", "OWN": "caller",
+	}, "login")
+	caller = runtime.WithEnv(caller, env)
+	// The span marks the entries as resolved by the load.
+	child := &ir.DAG{Name: "child", Env: []string{"REGION=eu", `OWN=echo \$y ${OWN}`}, RootEnvSpan: ir.EnvSpan{End: 2}}
+	ctx := withDeclaredValues(runtime.NewContext(caller, child, "child-run", ""), nil, nil, nil)
+
+	values := runtime.GetEnv(ctx).Scope.ToMap()
+	require.Equal(t, `echo \$x us`, values["SCRIPT"])
+	require.Equal(t, `echo \$y caller`, values["OWN"])
+}
+
+// An env entry of a child run that takes over an output of its caller which was
+// restored masked does not hide that from the field that reads the entry.
+func TestWithDeclaredValuesMaskedOutput(t *testing.T) {
+	t.Parallel()
+
+	caller := runtime.NewContext(context.Background(), &ir.DAG{Name: "parent"}, "parent-run", "")
+	env := runtime.NewEnv(caller, ir.Step{Name: "call"})
+	env.Scope = env.Scope.WithStepOutputs(map[string]string{"LOGIN": "*******"}, "login", "LOGIN")
+	caller = runtime.WithEnv(caller, env)
+	child := &ir.DAG{Name: "child", Env: []string{"LOGIN=${LOGIN}"}}
+	ctx := runtime.NewContext(caller, child, "child-run", "")
+
+	ctx = cmnvalue.TrackMaskedReads(withDeclaredValues(ctx, nil, nil, nil))
+	_, err := runtime.ResolveString(ctx, "${LOGIN}", cmnvalue.ExecutorConfigField("ssh"))
+	require.NoError(t, err)
+	require.Error(t, cmnvalue.MaskedRead(ctx))
 }
