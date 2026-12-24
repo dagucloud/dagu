@@ -5789,6 +5789,22 @@ func TestHandler_ReportStatus(t *testing.T) {
 		require.Equal(t, codes.InvalidArgument, status.Code(err))
 	})
 
+	t.Run("EmptyEntriesAreNotStored", func(t *testing.T) {
+		t.Parallel()
+		for _, entries := range []string{`"nodes":[null]`, `"pendingStepRetries":[null]`} {
+			store := newMockDAGRunStore()
+			h := NewHandler(HandlerConfig{DAGRunRepository: store.repository})
+			ref := ir.DAGRunRef{Name: "test-dag", ID: "run-123"}
+			attempt := store.addAttempt(ref, &ir.DAGRunStatus{Name: ref.Name, DAGRunID: ref.ID, Status: ir.Running})
+
+			_, err := h.ReportStatus(t.Context(), &coordinatorv1.ReportStatusRequest{Status: &coordinatorv1.DAGRunStatusProto{
+				JsonData: `{"name":"test-dag","dagRunId":"run-123","status":4,` + entries + `}`,
+			}})
+			require.Equal(t, codes.InvalidArgument, status.Code(err), entries)
+			assert.False(t, attempt.WasWritten(), entries)
+		}
+	})
+
 	t.Run("NilDAGRunRepositoryReturnsError", func(t *testing.T) {
 		t.Parallel()
 
