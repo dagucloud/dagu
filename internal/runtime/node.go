@@ -1571,8 +1571,13 @@ func (n *Node) Prepare(ctx context.Context, logDir string, dagRunID string) erro
 }
 
 // keepChildRuns records the child runs of previous, the state of the node in an
-// earlier attempt, until the node starts or ends without starting.
+// earlier attempt, until the node starts or ends without starting. Repeated ones
+// alone are not kept, since dropEarlierChildRuns could not tell them from those
+// of an agent action that runs again.
 func (n *Node) keepChildRuns(previous NodeState) {
+	if len(previous.SubRuns) == 0 {
+		return
+	}
 	n.SetSubRuns(previous.SubRuns)
 	n.AddSubRunsRepeated(previous.SubRunsRepeated...)
 }

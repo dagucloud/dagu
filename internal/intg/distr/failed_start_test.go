@@ -199,8 +199,6 @@ func TestRetryChildStep_FailsToStartOnWorker(t *testing.T) {
 	f := newTestFixture(t, fmt.Sprintf(`
 worker_selector:
   test: "true"
-env:
-  - RAN: %[1]q
 steps:
   - id: call
     action: dag.run
