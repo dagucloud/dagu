@@ -58,6 +58,7 @@ var host owner.Host
 func TestMain(m *testing.M) {
 	owner.SetIdleTimeout(testIdle)
 	owner.SetSaveDelay(testSaveDelay)
+	owner.SetDefaultImage(alpine)
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case owner.OwnerCommand:

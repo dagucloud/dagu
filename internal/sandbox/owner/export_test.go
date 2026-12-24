@@ -18,6 +18,10 @@ func SetIdleTimeout(d time.Duration) { idleTimeout = d }
 // saves it.
 func SetSaveDelay(d time.Duration) { saveDelay = d }
 
+// SetDefaultImage sets the image of a sandbox that Dagu makes for a step or
+// a shell without an image.
+func SetDefaultImage(ref string) { defaultImage = ref }
+
 // LeaseAsBuild asks the owner of the sandbox in dir for a lease of sb, as a
 // dagu of another build does, and reports whether the owner retired.
 func LeaseAsBuild(dir, build string, sb ir.Sandbox) (bool, error) {

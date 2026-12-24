@@ -4,6 +4,8 @@
 package owner
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -27,6 +29,7 @@ import (
 	"github.com/opencontainers/go-digest"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/egress"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
@@ -50,12 +53,20 @@ const (
 	endedUnsaved = "the sandbox ended before Dagu saved them"
 )
 
+// defaultImage is the image of a sandbox that Dagu makes for a step or a
+// shell without an image (Spec 117, "Which Sandbox a Step Uses").
+var defaultImage = "node:26"
+
 // ownerConfig is what an owner reads on its standard input. What the
 // configuration of dagu sets comes with each lease instead, since it can
 // change while an owner runs.
 type ownerConfig struct {
 	// Dir is the folder of the sandbox.
 	Dir string `json:"dir"`
+	// Namespace and Name name a named sandbox, and are empty for a sandbox
+	// of a run.
+	Namespace string `json:"namespace,omitempty"`
+	Name      string `json:"name,omitempty"`
 	// Images is the folder of the image store.
 	Images string `json:"images"`
 	// RunLock is the lock that the process of the DAG run that owns the
@@ -110,6 +121,8 @@ type owner struct {
 	// idle is the time in which the sandbox is idle, and is nil while it is
 	// in use.
 	idle *idleTime
+	// published is what state.json holds.
+	published []byte
 
 	// mu guards sessions, which the watch of the sandbox reaches. A session
 	// is in it from its request until it ends.
@@ -196,7 +209,7 @@ func newOwner(stdin io.Reader) (*owner, error) {
 		// Its steps would wait for it to retire, and start it again.
 		return nil, fmt.Errorf("the owner runs the build %s of dagu, and the process that started it runs %s: the executable of dagu changed since that process started", build, cfg.Build)
 	}
-	o := &owner{
+	return &owner{
 		cfg:      cfg,
 		kind:     k,
 		build:    build,
@@ -205,27 +218,31 @@ func newOwner(stdin io.Reader) (*owner, error) {
 		ended:    make(chan struct{}),
 		leases:   map[string]*lease{},
 		sessions: map[*session]struct{}{},
-	}
-	data, err := os.ReadFile(filepath.Join(cfg.Dir, settingsFile))
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
-		return nil, err
-	default:
-		o.record = &record{}
-		if err := json.Unmarshal(data, o.record); err != nil {
-			return nil, fmt.Errorf("read %s: %w", settingsFile, err)
-		}
-	}
-	return o, nil
+	}, nil
 }
 
 // open takes the lock of the owner, which an owner that ends may still
-// hold, and listens.
+// hold, reads the record of the sandbox, which that owner may change until
+// it ends, and listens.
 func (o *owner) open() error {
 	o.lock = newLock(filepath.Join(o.cfg.Dir, ownerLockFile))
 	if err := o.lock.Lock(); err != nil {
 		return err
+	}
+	// A person may have deleted the sandbox while this owner waited.
+	if err := lockedAtPath(o.lock); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(filepath.Join(o.cfg.Dir, settingsFile))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return err
+	default:
+		o.record = &record{}
+		if err := json.Unmarshal(data, o.record); err != nil {
+			return fmt.Errorf("read %s: %w", settingsFile, err)
+		}
 	}
 	if info, err := os.Stderr.Stat(); err == nil && info.Mode().IsRegular() {
 		bounded, err := startLog(os.Stderr, maxLog)
@@ -260,6 +277,7 @@ func (o *owner) serve() error {
 	}()
 	// An owner that nobody asks for ends after a while too.
 	o.settle()
+	o.publish()
 	for {
 		var saved <-chan struct{}
 		if o.saving != nil {
@@ -280,6 +298,7 @@ func (o *owner) serve() error {
 			return nil
 		default:
 			o.settle()
+			o.publish()
 		}
 	}
 }
@@ -305,20 +324,26 @@ func (o *owner) handle(conn net.Conn) {
 		o.serveLease(conn, req.Lease)
 	case req.Session != nil:
 		o.do(func() { o.startSession(conn, req.Session) })
+	case req.Stop != nil:
+		o.do(func() { o.stopFor(conn, req.Stop) })
 	default:
 		_ = conn.Close()
 	}
 }
 
 // serveLease queues a lease, which lasts until the client closes its
-// connection.
+// connection, or its side of it. The owner closes the connection once it
+// released the lease.
 func (o *owner) serveLease(conn net.Conn, req *leaseRequest) {
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &lease{conn: conn, req: req, ctx: ctx}
 	o.do(func() { o.enqueue(l) })
 	_, _ = io.Copy(io.Discard, conn)
 	cancel()
-	o.do(func() { o.release(l) })
+	o.do(func() {
+		o.release(l)
+		_ = conn.Close()
+	})
 }
 
 func (o *owner) enqueue(l *lease) {
@@ -348,7 +373,12 @@ func (o *owner) advance() {
 			o.queue = o.queue[1:]
 			continue
 		}
-		if o.record == nil || !o.record.Settings.equal(l.req.Settings) {
+		want, err := o.wanted(l)
+		if err != nil {
+			o.refuse(l, err)
+			continue
+		}
+		if o.record == nil || !o.record.Settings.equal(want) {
 			if len(o.leases) > 0 {
 				if !l.told {
 					l.told = true
@@ -356,7 +386,7 @@ func (o *owner) advance() {
 				}
 				return
 			}
-			if err := o.change(l); err != nil {
+			if err := o.change(l, want); err != nil {
 				o.refuse(l, err)
 				continue
 			}
@@ -364,6 +394,12 @@ func (o *owner) advance() {
 		if err := o.run(l, func(text string) { o.note(l, text) }); err != nil {
 			o.refuse(l, err)
 			continue
+		}
+		if l.req.Shell {
+			if err := os.WriteFile(filepath.Join(o.cfg.Dir, keptFile), nil, fileMode); err != nil {
+				o.refuse(l, fmt.Errorf("mark the sandbox kept: %w", err))
+				continue
+			}
 		}
 		l.id = rand.Text()
 		o.leases[l.id] = l
@@ -373,12 +409,42 @@ func (o *owner) advance() {
 	}
 }
 
-// change gives the idle sandbox the settings of l: a sandbox of another
-// image is made anew, and one of other limits or network restarts with its
-// files.
-func (o *owner) change(l *lease) error {
+// wanted returns the settings that the lease l asks of the sandbox. A
+// sandbox keeps the image that it was made from: a lease without an image
+// takes it, and one with another image is refused. A shell takes the
+// settings that the sandbox has.
+func (o *owner) wanted(l *lease) (settings, error) {
 	want := l.req.Settings
-	if o.record != nil && o.record.Settings.Image == want.Image {
+	if o.record == nil {
+		want.Image = cmp.Or(want.Image, defaultImage)
+		return want, nil
+	}
+	have := o.record.Settings
+	switch {
+	case want.Image != "" && want.Image != have.Image:
+		return settings{}, o.otherImage(want.Image)
+	case l.req.Shell:
+		return have, nil
+	}
+	want.Image = have.Image
+	return want, nil
+}
+
+// otherImage is the error of a lease of the image want, which the sandbox
+// was not made from. It names the command that deletes the sandbox.
+func (o *owner) otherImage(want string) error {
+	rm := "dagu sandbox rm " + o.cfg.Name
+	if o.cfg.Namespace != namespace.DefaultName {
+		rm = "dagu sandbox rm --namespace " + o.cfg.Namespace + " " + o.cfg.Name
+	}
+	return fmt.Errorf("the sandbox %s was made from the image %s, not %s. Dagu does not replace a sandbox for another image; %q deletes it, and the next step makes it from its own image",
+		o.cfg.Name, o.record.Settings.Image, want, rm)
+}
+
+// change gives the idle sandbox the settings want of l: it makes a
+// sandbox that the folder does not hold, and restarts one with its files.
+func (o *owner) change(l *lease, want settings) error {
+	if o.record != nil {
 		o.stop()
 		if err := o.writeRecord(record{Settings: want, Digest: o.record.Digest}); err != nil {
 			return err
@@ -399,16 +465,9 @@ func (o *owner) change(l *lease) error {
 	if err != nil {
 		return fmt.Errorf("get the image %s: %w", want.Image, err)
 	}
-	o.kill()
-	if o.record != nil {
-		o.note(l, fmt.Sprintf("The sandbox had the image %s. Dagu deletes it and makes it anew.", o.record.Settings.Image))
-	}
-	// The record of what the kept files lack goes first, with the files
-	// that it is about, so that it never tells of files that are gone.
-	for _, name := range []string{unsavedFile, sandboxDir} {
-		if err := sandbox.RemoveAll(filepath.Join(o.cfg.Dir, name)); err != nil {
-			return err
-		}
+	// The new sandbox takes nothing of one that the folder held before.
+	if err := removeFiles(o.cfg.Dir); err != nil {
+		return err
 	}
 	o.unsaved = false
 	if err := o.writeRecord(record{Settings: want, Digest: img.Digest}); err != nil {
@@ -747,12 +806,120 @@ func (o *owner) terminate() {
 	o.end(nil)
 }
 
+// stopFor stops the sandbox for a person, and deletes its files with
+// req.Delete, unless a step or a shell uses it or waits for it. The owner
+// then ends; a step that asks meanwhile starts another one.
+func (o *owner) stopFor(conn net.Conn, req *stopRequest) {
+	defer func() { _ = conn.Close() }()
+	answer := func(rep reply) {
+		_ = conn.SetWriteDeadline(time.Now().Add(requestTimeout))
+		_ = writeFrame(conn, rep)
+	}
+	if users := o.users(); users != "" {
+		answer(reply{Stopped: &stopped{InUse: users}})
+		return
+	}
+	done := &stopped{Missing: o.record == nil}
+	if req.Delete {
+		o.kill()
+		if err := removeFiles(o.cfg.Dir); err != nil {
+			err = fmt.Errorf("delete the files of the sandbox: %w", err)
+			o.end(err)
+			answer(reply{Error: err.Error()})
+			return
+		}
+	} else {
+		// A save that fails is recorded for the step that starts the
+		// sandbox next.
+		o.stop()
+	}
+	// The owner takes no connection once the client hears the answer, so
+	// that the client knows any owner that it reaches then to be new.
+	o.end(nil)
+	answer(reply{Stopped: done})
+}
+
+// users tells what uses the sandbox or waits for it, or is empty when
+// nothing does.
+func (o *owner) users() string {
+	var steps, shells, waiting int
+	for _, l := range o.leases {
+		if l.req.Shell {
+			shells++
+		} else {
+			steps++
+		}
+	}
+	for _, l := range o.queue {
+		if l.ctx.Err() == nil {
+			waiting++
+		}
+	}
+	var parts []string
+	for _, c := range []struct {
+		n             int
+		one, multiple string
+	}{
+		{steps, "1 step", "%d steps"},
+		{shells, "1 shell", "%d shells"},
+		{waiting, "1 more that waits for it", "%d more that wait for it"},
+	} {
+		switch {
+		case c.n == 1:
+			parts = append(parts, c.one)
+		case c.n > 1:
+			parts = append(parts, fmt.Sprintf(c.multiple, c.n))
+		}
+	}
+	return strings.Join(parts, " and ")
+}
+
+// status is what state.json holds while the owner lives.
+type status struct {
+	Running bool  `json:"running"`
+	Uses    []Use `json:"uses,omitempty"`
+}
+
+// publish writes state.json of a named sandbox, for List, when what it
+// holds changed.
+func (o *owner) publish() {
+	if o.cfg.Name == "" {
+		return
+	}
+	s := status{Running: o.machine != nil}
+	for _, l := range o.leases {
+		if !l.req.Shell {
+			s.Uses = append(s.Uses, l.req.Use)
+		}
+	}
+	slices.SortFunc(s.Uses, func(a, b Use) int {
+		return cmp.Or(cmp.Compare(a.DAG, b.DAG), cmp.Compare(a.Run.Name, b.Run.Name),
+			cmp.Compare(a.Run.ID, b.Run.ID), cmp.Compare(a.Step, b.Step))
+	})
+	data, err := json.Marshal(s)
+	if err != nil {
+		o.log.Printf("record the state of the sandbox: %v", err)
+		return
+	}
+	if bytes.Equal(data, o.published) {
+		return
+	}
+	if err := fileutil.WriteFileAtomic(filepath.Join(o.cfg.Dir, stateFile), data, fileMode); err != nil {
+		o.log.Printf("record the state of the sandbox: %v", err)
+		return
+	}
+	o.published = data
+}
+
 // end ends the owner, after err, which the log gets.
 func (o *owner) end(err error) {
 	if err != nil {
 		o.log.Print(err)
 	}
 	_ = o.listener.Close()
+	if err := os.Remove(filepath.Join(o.cfg.Dir, stateFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		o.log.Printf("remove the state of the sandbox: %v", err)
+	}
 	for _, l := range o.leases {
 		_ = l.conn.Close()
 	}

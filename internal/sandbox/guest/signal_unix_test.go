@@ -44,7 +44,7 @@ func TestSignal(t *testing.T) {
 	err := cmd.Wait()
 	var exitErr *guest.ExitError
 	require.ErrorAs(t, err, &exitErr)
-	assert.Equal(t, guest.ExitError{Code: -1, Signal: "SIGTERM"}, *exitErr)
+	assert.Equal(t, guest.ExitError{Code: -1, Signal: "SIGTERM", SignalNumber: 15}, *exitErr)
 	assert.ErrorIs(t, cmd.Signal(syscall.SIGTERM), os.ErrProcessDone)
 }
 

@@ -4,6 +4,7 @@
 package owner_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -228,20 +229,22 @@ func TestFailedFirstSave(t *testing.T) {
 	assert.Equal(t, "new", mustSh(t, sb, "test -e /root/file || echo new"))
 }
 
-// TestFailedSaveNewImage checks that a sandbox made anew from another image
-// after a failed save does not tell of the files of an earlier save.
-func TestFailedSaveNewImage(t *testing.T) {
+// TestFailedSaveDelete checks that a sandbox that a person deleted after a
+// failed save is made anew, from another image, without a word of the
+// files of an earlier save.
+func TestFailedSaveDelete(t *testing.T) {
 	requireHost(t)
-	saveFile(t, "failed-save-image")
-	failSave(t, "failed-save-image")
+	saveFile(t, "failed-save-delete")
+	failSave(t, "failed-save-delete")
+	require.NoError(t, owner.Delete(context.Background(), host, "default", "failed-save-delete"))
 
 	var log syncBuffer
-	req := named("failed-save-image")
+	req := named("failed-save-delete")
 	req.Sandbox.Image = busybox
 	req.Log = &log
 	sb := open(t, req)
 	defer func() { _ = sb.Close() }()
-	assert.Contains(t, log.String(), "makes it anew")
+	assert.Contains(t, log.String(), "makes the sandbox from "+busybox)
 	assert.NotContains(t, log.String(), "may lack changes")
 	assert.Equal(t, "new", mustSh(t, sb, "test -e /root/file || echo new"))
 }
