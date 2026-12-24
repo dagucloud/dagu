@@ -17,9 +17,9 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/creack/pty"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 	"github.com/google/uuid"
 )
 
@@ -114,8 +114,10 @@ type Connection struct {
 	StartTime  time.Time
 	LastActive time.Time
 
-	ptmx *os.File
-	cmd  *exec.Cmd
+	// sandbox, if set, is the named sandbox that the shell runs in instead
+	// of the host.
+	sandbox *sandboxTarget
+	proc    process
 
 	sendMu sync.Mutex
 	state  sync.Mutex
@@ -153,7 +155,7 @@ func (c *Connection) Run(ctx context.Context, auditSvc *audit.Service) (retErr e
 	}
 
 	c.logConnectionStart(auditSvc)
-	if err := c.startShell(); err != nil {
+	if err := c.startShell(ctx); err != nil {
 		c.sendError("Failed to start shell: " + err.Error())
 		c.logConnectionEnd(auditSvc, terminalEndReasonPTYError)
 		_ = c.Conn.Close(websocket.StatusInternalError, "failed to start shell")
@@ -190,18 +192,22 @@ func (c *Connection) Run(ctx context.Context, auditSvc *audit.Service) (retErr e
 	return event.err
 }
 
-func (c *Connection) startShell() error {
-	cmd := exec.Command(c.Shell) //nolint:gosec // shell path is from config, not user input
-	cmd.Env = os.Environ()
-
-	ptmx, err := pty.Start(cmd)
+// startShell starts the shell of the host, or that of the sandbox of the
+// session, which ends when ctx does.
+func (c *Connection) startShell(ctx context.Context) error {
+	if c.sandbox != nil {
+		proc, err := c.sandbox.start(ctx, noteWriter{c: c})
+		if err != nil {
+			return err
+		}
+		c.proc = proc
+		return nil
+	}
+	proc, err := startHostShell(c.Shell)
 	if err != nil {
 		return err
 	}
-
-	c.cmd = cmd
-	c.ptmx = ptmx
-	_ = pty.Setsize(ptmx, &pty.Winsize{Rows: defaultTerminalRows, Cols: defaultTerminalCols})
+	c.proc = proc
 	return nil
 }
 
@@ -216,7 +222,7 @@ func (c *Connection) startRunLoops(ctx context.Context, auditSvc *audit.Service,
 		c.readFromWebSocket(ctx, auditSvc, state.signal)
 	}()
 	go func() {
-		waitErr := c.cmd.Wait()
+		waitErr := c.proc.wait()
 		close(state.processDone)
 		state.signal(classifyProcessExit(waitErr))
 	}()
@@ -239,7 +245,7 @@ func (c *Connection) emitRunEvent(event runEvent) {
 func (c *Connection) readFromPTY(ctx context.Context, processDone <-chan struct{}, signal func(runEvent)) {
 	buf := make([]byte, 4096)
 	for {
-		n, err := c.ptmx.Read(buf)
+		n, err := c.proc.Read(buf)
 		if err != nil {
 			decision := classifyTerminalError(ctx, err, terminalErrorSourcePTYRead, processDone, c.isClosing())
 			if decision.suppress {
@@ -299,7 +305,7 @@ func (c *Connection) readFromWebSocket(ctx context.Context, auditSvc *audit.Serv
 				continue
 			}
 
-			if _, err := c.ptmx.Write(input); err != nil {
+			if _, err := c.proc.Write(input); err != nil {
 				if c.isClosing() || errors.Is(ctx.Err(), context.Canceled) {
 					return
 				}
@@ -317,10 +323,10 @@ func (c *Connection) readFromWebSocket(ctx context.Context, auditSvc *audit.Serv
 
 		case MessageTypeResize:
 			if msg.Cols > 0 && msg.Cols <= 500 && msg.Rows > 0 && msg.Rows <= 500 {
-				if err := pty.Setsize(c.ptmx, &pty.Winsize{
-					Rows: uint16(msg.Rows), //nolint:gosec // bounds checked above
-					Cols: uint16(msg.Cols), //nolint:gosec // bounds checked above
-				}); err != nil && !c.isClosing() {
+				if err := c.proc.resize(
+					uint16(msg.Rows), //nolint:gosec // bounds checked above
+					uint16(msg.Cols), //nolint:gosec // bounds checked above
+				); err != nil && !c.isClosing() {
 					signal(runEvent{
 						reason:    terminalEndReasonPTYError,
 						sendError: "Failed to resize terminal: " + err.Error(),
@@ -343,7 +349,9 @@ func (c *Connection) readFromWebSocket(ctx context.Context, auditSvc *audit.Serv
 // ForceKill expedites terminal teardown during hard server shutdown.
 func (c *Connection) ForceKill() {
 	c.interruptTransport(false)
-	_ = forceKillProcess(c.cmd)
+	if c.proc != nil {
+		_ = c.proc.kill()
+	}
 }
 
 func (c *Connection) cleanup(cancel context.CancelFunc, ioWG *sync.WaitGroup, processDone <-chan struct{}, gracefulClose bool) error {
@@ -356,15 +364,15 @@ func (c *Connection) cleanup(cancel context.CancelFunc, ioWG *sync.WaitGroup, pr
 
 	ioWG.Wait()
 
-	if c.ptmx != nil {
-		_ = c.ptmx.Close()
+	if c.proc != nil {
+		_ = c.proc.close()
 	}
 
 	return c.terminateProcess(processDone)
 }
 
 func (c *Connection) terminateProcess(processDone <-chan struct{}) error {
-	if c.cmd == nil {
+	if c.proc == nil {
 		return nil
 	}
 	if waitForSignal(processDone, 0) {
@@ -372,14 +380,14 @@ func (c *Connection) terminateProcess(processDone <-chan struct{}) error {
 	}
 
 	var errs []error
-	if err := requestHangup(c.cmd); err != nil {
+	if err := c.proc.hangup(); err != nil {
 		errs = append(errs, err)
 	}
 	if waitForSignal(processDone, processShutdownGrace) {
 		return errors.Join(errs...)
 	}
 
-	if err := forceKillProcess(c.cmd); err != nil {
+	if err := c.proc.kill(); err != nil {
 		errs = append(errs, err)
 	}
 	<-processDone
@@ -403,7 +411,9 @@ func classifyProcessExit(err error) runEvent {
 		}
 	}
 
-	if _, ok := errors.AsType[*exec.ExitError](err); ok {
+	_, hostExit := errors.AsType[*exec.ExitError](err)
+	_, sandboxExit := errors.AsType[*guest.ExitError](err)
+	if hostExit || sandboxExit {
 		return runEvent{
 			reason:        terminalEndReasonShellExit,
 			sendError:     "Shell closed: " + err.Error(),
@@ -492,8 +502,8 @@ func classifyTerminalError(ctx context.Context, err error, source terminalErrorS
 }
 
 func (c *Connection) interruptTransport(gracefulClose bool) {
-	if c.ptmx != nil {
-		_ = c.ptmx.SetReadDeadline(time.Now())
+	if c.proc != nil {
+		c.proc.interrupt()
 	}
 	if c.Conn == nil {
 		return
@@ -573,7 +583,11 @@ func (c *Connection) logConnectionStart(auditSvc *audit.Service) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), auditTimeout)
 	defer cancel()
-	_ = auditSvc.LogTerminalConnectionStart(ctx, c.User.ID, c.User.Username, c.ID, c.IPAddress)
+	var namespace, sandbox string
+	if c.sandbox != nil {
+		namespace, sandbox = c.sandbox.namespace, c.sandbox.name
+	}
+	_ = auditSvc.LogTerminalConnectionStart(ctx, c.User.ID, c.User.Username, c.ID, c.IPAddress, namespace, sandbox)
 }
 
 func (c *Connection) logConnectionEnd(auditSvc *audit.Service, reason terminalEndReason) {

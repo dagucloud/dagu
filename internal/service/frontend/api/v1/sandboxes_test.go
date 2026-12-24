@@ -1,0 +1,197 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package api_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend"
+	localapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend/terminal"
+	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// fakeSandboxHost is a host with the sandboxes of sandboxes, of which the
+// one called busy is in use.
+type fakeSandboxHost struct {
+	sandboxes []localapi.SandboxInfo
+
+	mu      sync.Mutex
+	actions []string // "stop namespace/name" or "delete namespace/name"
+}
+
+func newFakeSandboxHost(sandboxes ...localapi.SandboxInfo) *fakeSandboxHost {
+	return &fakeSandboxHost{sandboxes: sandboxes}
+}
+
+func (h *fakeSandboxHost) List(_ context.Context, namespace string) ([]localapi.SandboxInfo, error) {
+	var list []localapi.SandboxInfo
+	for _, s := range h.sandboxes {
+		if namespace == "" || s.Namespace == namespace {
+			list = append(list, s)
+		}
+	}
+	return list, nil
+}
+
+func (h *fakeSandboxHost) Stop(_ context.Context, namespace, name string) error {
+	return h.act("stop", namespace, name)
+}
+
+func (h *fakeSandboxHost) Delete(_ context.Context, namespace, name string) error {
+	return h.act("delete", namespace, name)
+}
+
+func (h *fakeSandboxHost) act(action, namespace, name string) error {
+	if !slices.ContainsFunc(h.sandboxes, func(s localapi.SandboxInfo) bool {
+		return s.Namespace == namespace && s.Name == name
+	}) {
+		return localapi.ErrSandboxNotFound
+	}
+	if name == "busy" {
+		return fmt.Errorf("%w: a step of etl runs in it", localapi.ErrSandboxInUse)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.actions = append(h.actions, action+" "+namespace+"/"+name)
+	return nil
+}
+
+func (h *fakeSandboxHost) done() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.actions)
+}
+
+func (h *fakeSandboxHost) Check(context.Context) error {
+	return &sandbox.HostError{Missing: []sandbox.Need{
+		{What: "KVM", Fix: "sudo modprobe kvm"},
+		{What: "the programs that run sandboxes"},
+	}}
+}
+
+func (h *fakeSandboxHost) OpenShell(context.Context, string, string, string, io.Writer) (terminal.Sandbox, error) {
+	return nil, errors.New("the test opens no shell")
+}
+
+func sandboxesOn(cfg *config.Config) { cfg.SandboxEnabled = true }
+
+func listedSandboxes(t *testing.T, server test.Server, token string) []api.Sandbox {
+	t.Helper()
+	resp := server.Client().Get("/api/v1/sandboxes").WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	var list api.SandboxesResponse
+	resp.Unmarshal(t, &list)
+	return list.Sandboxes
+}
+
+// While experimental_sandbox is off, the server answers no sandbox endpoint,
+// and its API document lists none.
+func TestSandboxes_Off(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServerWith(t, test.WithServerOptions(frontend.WithSandboxHost(newFakeSandboxHost())))
+	token := getAdminToken(t, server)
+
+	server.Client().Get("/api/v1/sandboxes").WithBearerToken(token).ExpectStatus(http.StatusNotFound).Send(t)
+	server.Client().Post("/api/v1/sandboxes/dev/stop", nil).WithBearerToken(token).ExpectStatus(http.StatusNotFound).Send(t)
+
+	resp := server.Client().Get("/api/v1/openapi.json").WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	var doc struct {
+		Paths map[string]any `json:"paths"`
+	}
+	resp.Unmarshal(t, &doc)
+	assert.NotContains(t, doc.Paths, "/sandboxes")
+	assert.NotContains(t, doc.Paths, "/sandboxes/check")
+}
+
+// The list shows each sandbox, by name, the host check says what is missing and how
+// to add it, a viewer may only look, an operator may stop, and only an
+// admin may delete. A sandbox in use or missing refuses either.
+func TestSandboxes_Actions(t *testing.T) {
+	t.Parallel()
+	lastUsed := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	host := newFakeSandboxHost(
+		localapi.SandboxInfo{
+			Namespace: "default", Name: "dev", Running: true, Image: "ubuntu:24.04", Digest: "sha256:abc",
+			Size: 2048, LastUsed: lastUsed, Kept: true,
+			Uses: []localapi.SandboxUse{{DAG: "etl", Run: ir.DAGRunRef{Name: "etl", ID: "run-1"}, Step: "build"}},
+		},
+		localapi.SandboxInfo{Namespace: "default", Name: "busy", Image: "alpine", Digest: "sha256:def"},
+	)
+	server := setupBuiltinAuthServerWith(t,
+		test.WithConfigMutator(sandboxesOn),
+		test.WithServerOptions(frontend.WithSandboxHost(host)))
+	admin := getAdminToken(t, server)
+	viewer := createAPIKeyForRole(t, server, admin, "viewer", api.UserRoleViewer)
+	operator := createAPIKeyForRole(t, server, admin, "operator", api.UserRoleOperator)
+
+	assert.Equal(t, []api.Sandbox{
+		{Namespace: "default", Name: "busy", State: api.SandboxStateStopped, Image: "alpine", Digest: "sha256:def", Uses: []api.SandboxUse{}},
+		{
+			Namespace: "default", Name: "dev", State: api.SandboxStateRunning, Image: "ubuntu:24.04", Digest: "sha256:abc",
+			Size: 2048, LastUsed: &lastUsed, Kept: true,
+			Uses: []api.SandboxUse{{DagName: "etl", DagRunName: "etl", DagRunId: "run-1", StepName: "build"}},
+		},
+	}, listedSandboxes(t, server, viewer))
+
+	resp := server.Client().Get("/api/v1/sandboxes/check").WithBearerToken(viewer).ExpectStatus(http.StatusOK).Send(t)
+	var check api.SandboxHostCheck
+	resp.Unmarshal(t, &check)
+	fix := "sudo modprobe kvm"
+	assert.Equal(t, []api.SandboxHostNeed{{What: "KVM", Fix: &fix}, {What: "the programs that run sandboxes"}}, check.Missing)
+
+	server.Client().Post("/api/v1/sandboxes/dev/stop", nil).WithBearerToken(viewer).ExpectStatus(http.StatusForbidden).Send(t)
+	server.Client().Post("/api/v1/sandboxes/dev/stop", nil).WithBearerToken(operator).ExpectStatus(http.StatusNoContent).Send(t)
+	server.Client().Post("/api/v1/sandboxes/busy/stop", nil).WithBearerToken(operator).ExpectStatus(http.StatusConflict).Send(t)
+	server.Client().Delete("/api/v1/sandboxes/dev").WithBearerToken(operator).ExpectStatus(http.StatusForbidden).Send(t)
+	server.Client().Delete("/api/v1/sandboxes/gone").WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
+	server.Client().Delete("/api/v1/sandboxes/dev").WithBearerToken(admin).ExpectStatus(http.StatusNoContent).Send(t)
+
+	assert.Equal(t, []string{"stop default/dev", "delete default/dev"}, host.done())
+}
+
+// While namespaces are on, the list shows the sandboxes of the namespaces
+// whose DAGs the caller can see, by namespace and name, and a stop needs the right to run the DAGs
+// of the namespace that it names.
+func TestSandboxes_Namespaces(t *testing.T) {
+	t.Parallel()
+	host := newFakeSandboxHost(
+		localapi.SandboxInfo{Namespace: "default", Name: "dev"},
+		localapi.SandboxInfo{Namespace: "payments", Name: "dev"},
+		localapi.SandboxInfo{Namespace: "infra", Name: "build"},
+	)
+	server, admin := setupNamespaceDAGsServerWith(t, sandboxesOn, test.WithServerOptions(frontend.WithSandboxHost(host)))
+	viewer := createAPIKey(t, server, admin, newNamespaceAPIKeyRequest("payments-viewer",
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer})).Key
+	operator := createAPIKey(t, server, admin, newNamespaceAPIKeyRequest("payments-operator",
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleOperator})).Key
+
+	names := func(list []api.Sandbox) []string {
+		var out []string
+		for _, s := range list {
+			out = append(out, s.Namespace+"/"+s.Name)
+		}
+		return out
+	}
+	assert.Equal(t, []string{"default/dev", "infra/build", "payments/dev"}, names(listedSandboxes(t, server, admin)))
+	assert.Equal(t, []string{"payments/dev"}, names(listedSandboxes(t, server, viewer)))
+
+	server.Client().Post("/api/v1/sandboxes/dev/stop?namespace=payments", nil).WithBearerToken(viewer).ExpectStatus(http.StatusForbidden).Send(t)
+	server.Client().Post("/api/v1/sandboxes/build/stop?namespace=infra", nil).WithBearerToken(operator).ExpectStatus(http.StatusNotFound).Send(t)
+	server.Client().Post("/api/v1/sandboxes/dev/stop?namespace=payments", nil).WithBearerToken(operator).ExpectStatus(http.StatusNoContent).Send(t)
+	require.Equal(t, []string{"stop payments/dev"}, host.done())
+}

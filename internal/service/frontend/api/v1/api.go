@@ -135,6 +135,7 @@ type API struct {
 	identity             *identity.Publisher // nil while workload identity is off
 	identityUploader     *cloudidentity.Uploader
 	identityProber       *probe.Prober // nil while workload identity is off
+	sandboxes            SandboxHost   // nil while the server serves no sandboxes
 	storedConnections    func() (connection.Store, error)
 	connectEngine        *connect.Engine
 	toolCatalog          *toolcatalog.Reader
@@ -847,6 +848,9 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		}
 		if a.identity == nil {
 			r.Use(hideIdentityRoutes(mountedAPIPath))
+		}
+		if !a.sandboxesOn() {
+			r.Use(hideSandboxRoutes(mountedAPIPath))
 		}
 		r.Use(humanTaskInputMiddleware(mountedAPIPath))
 		r.Use(inventoryBodyMiddleware(mountedAPIPath))

@@ -36,9 +36,16 @@ func (s *Service) Query(ctx context.Context, filter QueryFilter) (*QueryResult, 
 	return s.store.Query(ctx, filter)
 }
 
-// LogTerminalConnectionStart logs the start of a terminal connection.
-func (s *Service) LogTerminalConnectionStart(ctx context.Context, userID, username, connectionID, ipAddress string) error {
-	details, _ := json.Marshal(map[string]string{"connection_id": connectionID})
+// LogTerminalConnectionStart logs the start of a terminal connection: to a
+// shell of the host, or, when sandbox is set, to one in that sandbox of
+// namespace.
+func (s *Service) LogTerminalConnectionStart(ctx context.Context, userID, username, connectionID, ipAddress, namespace, sandbox string) error {
+	fields := map[string]string{"connection_id": connectionID}
+	if sandbox != "" {
+		fields["namespace"] = namespace
+		fields["sandbox"] = sandbox
+	}
+	details, _ := json.Marshal(fields)
 	entry := NewEntry(CategoryTerminal, "connection_start", userID, username).
 		WithDetails(string(details)).
 		WithIPAddress(ipAddress)

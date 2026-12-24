@@ -99,7 +99,9 @@ func TestTerminal_ServerShutdownDoesNotEmitTimeoutError(t *testing.T) {
 	}
 }
 
-func setupTerminalServer(t *testing.T, maxSessions int) (test.Server, string) {
+// setupTerminalServer starts a server with the web terminal on, and opts
+// also applied, and returns the token of its admin.
+func setupTerminalServer(t *testing.T, maxSessions int, opts ...test.HelperOption) (test.Server, string) {
 	t.Helper()
 
 	shellPath := ""
@@ -108,7 +110,7 @@ func setupTerminalServer(t *testing.T, maxSessions int) (test.Server, string) {
 		t.Setenv("SHELL", shellPath)
 	}
 
-	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
+	server := test.SetupServer(t, append([]test.HelperOption{test.WithConfigMutator(func(cfg *config.Config) {
 		if shellPath != "" {
 			cfg.Core.DefaultShell = shellPath
 		}
@@ -117,7 +119,7 @@ func setupTerminalServer(t *testing.T, maxSessions int) (test.Server, string) {
 		cfg.Server.Auth.Builtin.Token.TTL = time.Hour
 		cfg.Server.Terminal.Enabled = true
 		cfg.Server.Terminal.MaxSessions = maxSessions
-	}))
+	})}, opts...)...)
 
 	server.Client().Post("/api/v1/auth/setup", api.SetupRequest{
 		Username: "admin",
@@ -159,14 +161,18 @@ func mustDialTerminal(t *testing.T, server test.Server, token string) *websocket
 }
 
 func dialTerminal(server test.Server, token string) (*websocket.Conn, *http.Response, error) {
+	return dialTerminalWith(server, url.Values{"token": {token}})
+}
+
+func dialTerminalWith(server test.Server, query url.Values) (*websocket.Conn, *http.Response, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	wsURL := fmt.Sprintf(
-		"ws://%s:%d/api/v1/terminal/ws?token=%s",
+		"ws://%s:%d/api/v1/terminal/ws?%s",
 		server.Config.Server.Host,
 		server.Config.Server.Port,
-		url.QueryEscape(token),
+		query.Encode(),
 	)
 	return websocket.Dial(ctx, wsURL, nil)
 }

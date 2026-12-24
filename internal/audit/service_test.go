@@ -56,13 +56,25 @@ func TestService_LogTerminalConnectionStart(t *testing.T) {
 	store := &mockStore{}
 	svc := New(store)
 
-	err := svc.LogTerminalConnectionStart(context.Background(), "user-123", "testuser", "connection-456", "192.168.1.1")
+	err := svc.LogTerminalConnectionStart(context.Background(), "user-123", "testuser", "connection-456", "192.168.1.1", "", "")
 
 	require.NoError(t, err)
 	require.Len(t, store.entries, 1)
 	assert.Equal(t, CategoryTerminal, store.entries[0].Category)
 	assert.Equal(t, "connection_start", store.entries[0].Action)
-	assert.Contains(t, store.entries[0].Details, "connection-456")
+	assert.JSONEq(t, `{"connection_id":"connection-456"}`, store.entries[0].Details)
+}
+
+// The start of a shell in a sandbox names the sandbox and its namespace.
+func TestService_LogTerminalSandboxStart(t *testing.T) {
+	store := &mockStore{}
+	svc := New(store)
+
+	err := svc.LogTerminalConnectionStart(context.Background(), "user-123", "testuser", "connection-456", "192.168.1.1", "team", "dev")
+
+	require.NoError(t, err)
+	require.Len(t, store.entries, 1)
+	assert.JSONEq(t, `{"connection_id":"connection-456","namespace":"team","sandbox":"dev"}`, store.entries[0].Details)
 }
 
 func TestService_LogTerminalCommand(t *testing.T) {

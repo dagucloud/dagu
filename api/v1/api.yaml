@@ -73,6 +73,8 @@ tags:
     description: "Skill folders of the skills directory in the Agent Skills format"
   - name: "nodes"
     description: "Node inventories: named lists of SSH hosts that steps select by label"
+  - name: "sandboxes"
+    description: "Named sandboxes of the host that the server runs on (Spec 117). Absent while experimental_sandbox is off"
 
 paths:
   /health:
@@ -7767,6 +7769,130 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /sandboxes:
+    get:
+      summary: "List the named sandboxes of this host"
+      description: "Lists the named sandboxes of the host that the server runs on, in every namespace where the caller can see the DAGs, ordered by namespace and name. Their sizes are those that the last save or cleanup of each measured. The list reads the folder of each sandbox and nothing else; nothing refreshes it but another request."
+      operationId: "listSandboxes"
+      tags:
+        - "sandboxes"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "200":
+          description: "The sandboxes"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SandboxesResponse"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /sandboxes/check:
+    get:
+      summary: "Say whether this host can run a sandbox"
+      description: "Says what the host that the server runs on lacks to run a sandbox, and how to add it, as dagu sandbox check does. The check verifies the programs that run sandboxes and starts a probe, so it reads them on each request. Any caller who can see the DAGs of a namespace."
+      operationId: "checkSandboxHost"
+      tags:
+        - "sandboxes"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "200":
+          description: "What the host lacks, if anything"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SandboxHostCheck"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /sandboxes/{name}/stop:
+    post:
+      summary: "Stop a named sandbox"
+      description: "Stops the sandbox and keeps its files, as dagu sandbox stop does. Needs the right to run the DAGs of the namespace. The audit log records it."
+      operationId: "stopSandbox"
+      tags:
+        - "sandboxes"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
+        - $ref: "#/components/parameters/SandboxName"
+      responses:
+        "204":
+          description: "The sandbox stopped, or was stopped already"
+        "403":
+          description: "The caller may not run the DAGs of the namespace"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "The namespace has no sandbox of the name"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "The sandbox is in use: a step runs in it, or a shell is open in it"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /sandboxes/{name}:
+    delete:
+      summary: "Delete a named sandbox"
+      description: "Deletes the sandbox and its files, the tools installed in it and sign-ins included, as dagu sandbox rm does. The next step that names it makes it anew. Needs the role admin in the namespace. The audit log records it."
+      operationId: "deleteSandbox"
+      tags:
+        - "sandboxes"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
+        - $ref: "#/components/parameters/SandboxName"
+      responses:
+        "204":
+          description: "The sandbox is deleted"
+        "403":
+          description: "The caller is not an admin of the namespace"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "The namespace has no sandbox of the name"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "The sandbox is in use: a step runs in it, or a shell is open in it"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /services/resources/history:
     get:
       summary: "Get resource usage history"
@@ -17903,6 +18029,14 @@ components:
       schema:
         type: string
 
+    SandboxName:
+      name: name
+      in: path
+      description: "Name of a sandbox: 1 to 63 lowercase letters, digits, and '-', starting with a letter or a digit"
+      required: true
+      schema:
+        type: string
+
     NamespaceSelector:
       name: namespace
       in: query
@@ -24274,6 +24408,8 @@ components:
         mcpRefused:
           type: integer
           description: "Calls of the step's latest attempt that the MCP gateway did not send to a server"
+        sandbox:
+          $ref: "#/components/schemas/NodeSandbox"
       required:
         - step
         - stdout
@@ -24430,6 +24566,143 @@ components:
             - needs_attention
       required:
         - name
+
+    NodeSandbox:
+      type: object
+      description: "The sandbox of a step's latest attempt (Spec 117)"
+      properties:
+        name:
+          type: string
+          description: "Name of the sandbox; absent for a sandbox of the DAG run"
+        image:
+          type: string
+          description: "The image that the sandbox was made from, or, when the sandbox did not open, the image that the step names"
+        digest:
+          type: string
+          description: "Digest of the image; absent when the sandbox did not open"
+        refused:
+          type: array
+          description: "Destinations, as host:port, that the sandbox refused to the step, in the order of their first refusal, up to 100. The log of the step names the reason of each"
+          items:
+            type: string
+        limits:
+          type: array
+          description: "Each limit that the sandbox reached while the step ran"
+          items:
+            $ref: "#/components/schemas/SandboxLimit"
+
+    SandboxLimit:
+      type: string
+      description: "A limit of a sandbox: memory, at which Dagu kills a process or ends the sandbox, or disk, at which a write fails"
+      enum:
+        - memory
+        - disk
+
+    SandboxesResponse:
+      type: object
+      properties:
+        sandboxes:
+          type: array
+          items:
+            $ref: "#/components/schemas/Sandbox"
+      required:
+        - sandboxes
+
+    Sandbox:
+      type: object
+      description: "A named sandbox of the host that the server runs on"
+      properties:
+        namespace:
+          type: string
+          description: "Name of the namespace that the sandbox belongs to"
+        name:
+          type: string
+        state:
+          $ref: "#/components/schemas/SandboxState"
+        image:
+          type: string
+          description: "The image that the sandbox was made from"
+        digest:
+          type: string
+          description: "Digest of the image"
+        size:
+          type: integer
+          format: int64
+          description: "Bytes that the sandbox holds, as its last save or cleanup measured them; 0 before the first measure"
+        lastUsed:
+          type: string
+          format: date-time
+          description: "When a step or a shell last used the sandbox; absent when none did"
+        kept:
+          type: boolean
+          description: "A person opened a shell in the sandbox, which can hold a sign-in, so Dagu never deletes it by itself"
+        uses:
+          type: array
+          description: "The steps that use the sandbox now"
+          items:
+            $ref: "#/components/schemas/SandboxUse"
+      required:
+        - namespace
+        - name
+        - state
+        - image
+        - digest
+        - size
+        - kept
+        - uses
+
+    SandboxState:
+      type: string
+      description: "running while the sandbox runs, in use or idle, and stopped otherwise"
+      enum:
+        - running
+        - stopped
+
+    SandboxUse:
+      type: object
+      description: "A step that uses a sandbox now"
+      properties:
+        dagName:
+          type: string
+          description: "Name of the DAG of the step"
+        dagRunName:
+          type: string
+          description: "Name of the DAG run of the step, which dagRunName and dagRunId address"
+        dagRunId:
+          type: string
+          description: "ID of the DAG run of the step"
+        stepName:
+          type: string
+          description: "Name of the step"
+      required:
+        - dagName
+        - dagRunName
+        - dagRunId
+        - stepName
+
+    SandboxHostCheck:
+      type: object
+      description: "What the host lacks to run a sandbox; nothing when it can run one"
+      properties:
+        missing:
+          type: array
+          items:
+            $ref: "#/components/schemas/SandboxHostNeed"
+      required:
+        - missing
+
+    SandboxHostNeed:
+      type: object
+      description: "Something that the host lacks to run a sandbox"
+      properties:
+        what:
+          type: string
+          description: "What is missing"
+        fix:
+          type: string
+          description: "The commands that add it, one per line, or what to change; absent when nothing on this host adds it"
+      required:
+        - what
 
     NodeMCPConnection:
       type: object
