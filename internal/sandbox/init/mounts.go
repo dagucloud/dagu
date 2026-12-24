@@ -27,7 +27,10 @@ const excludeRoot = "/.dagu/exclude"
 
 // shares mounts the folders and files that the host shares, each at its
 // path. A mount stays until the sandbox stops, so that no step loses the
-// open files of another.
+// open files of another. A mount that shows a folder or file that was
+// removed is detached once a later share at or below its path fails on it,
+// so that the path shows what is below the mount. Open files of a detached
+// mount stay usable.
 type shares struct {
 	// root is the folder in which the host shares each under its name.
 	root string
@@ -93,13 +96,25 @@ func (s *shares) bind(share wire.Share) error {
 	if kind != unix.S_IFDIR && kind != unix.S_IFREG {
 		return fmt.Errorf("the host shared %s, which is neither a folder nor a file", share.Name)
 	}
+	// A pass that detaches a mount ends with errDetached, and the next one
+	// walks the path again. The passes end, since each detaches a mount.
+	for {
+		if err := bindAt(source, st, share.Path); !errors.Is(err, errDetached) {
+			return err
+		}
+	}
+}
 
-	parent, err := openDir(path.Dir(share.Path), true)
+// bindAt mounts source, whose status is st, at p, which it makes if it is
+// missing, unless p shows source already.
+func bindAt(source int, st unix.Stat_t, p string) error {
+	kind := fileType(st)
+	parent, err := openDir(path.Dir(p), true)
 	if err != nil {
 		return err
 	}
 	defer closeFD(parent)
-	name := path.Base(share.Path)
+	name := path.Base(p)
 	if kind == unix.S_IFDIR {
 		err = unix.Mkdirat(parent, name, 0o755)
 	} else {
@@ -110,9 +125,9 @@ func (s *shares) bind(share wire.Share) error {
 		}
 	}
 	if err != nil && !errors.Is(err, unix.EEXIST) {
-		return err
+		return detachRemoved(parent, path.Dir(p), fmt.Errorf("make %s: %w", p, err))
 	}
-	target, shown, err := openAt(parent, share.Path, name)
+	target, shown, err := openAt(parent, p, name)
 	if err != nil {
 		return err
 	}
@@ -123,9 +138,36 @@ func (s *shares) bind(share wire.Share) error {
 		return nil
 	}
 	if fileType(shown) != kind {
-		return fmt.Errorf("%s is in the way of the share: %w", share.Path, kindError(fileType(shown)))
+		return fmt.Errorf("%s is in the way of the share: %w", p, kindError(fileType(shown)))
 	}
-	return bind(source, target)
+	if err := bind(source, target); err != nil {
+		return detachRemoved(target, p, err)
+	}
+	return nil
+}
+
+// errDetached reports that a mount that showed a removed folder or file was
+// detached, after which its path shows what is below the mount.
+var errDetached = errors.New("a mount of a removed file was detached")
+
+// detachRemoved handles err, the error of making a file in the folder fd or
+// of mounting at fd, whose path is p. Both fail with ENOENT when fd was
+// removed. If fd is then the root of a mount, as a share is whose folder or
+// file the host removed, detachRemoved detaches the mount and returns
+// errDetached. Otherwise it returns err.
+func detachRemoved(fd int, p string, err error) error {
+	if !errors.Is(err, unix.ENOENT) {
+		return err
+	}
+	switch detachErr := unix.Unmount(fdPath(fd), unix.MNT_DETACH); {
+	case detachErr == nil:
+		return errDetached
+	case errors.Is(detachErr, unix.EINVAL):
+		// No mount shows fd at its root.
+		return fmt.Errorf("%s was removed: %w", p, err)
+	default:
+		return fmt.Errorf("detach the mount of the removed %s: %w", p, detachErr)
+	}
 }
 
 // checkExclude reports whether entry is a path below a working directory.
@@ -193,7 +235,8 @@ func inNewMountNamespace[T any](fn func() (T, error)) (T, error) {
 }
 
 // openDir opens the folder p, an absolute and clean path, as O_PATH. With
-// create, it makes each folder of p that is missing.
+// create, it makes each folder of p that is missing, and returns errDetached
+// after it detached a mount of a removed folder on the way.
 //
 // openDir follows no symbolic link, so that a link that a program made, in a
 // shared folder or elsewhere, cannot lead a mount or a new folder elsewhere.
@@ -207,11 +250,13 @@ func openDir(p string, create bool) (int, error) {
 		if name == "" {
 			continue
 		}
+		dir := walked
 		walked = path.Join(walked, name)
 		if create {
 			if err := unix.Mkdirat(fd, name, 0o755); err != nil && !errors.Is(err, unix.EEXIST) {
+				err = detachRemoved(fd, dir, fmt.Errorf("make %s: %w", walked, err))
 				closeFD(fd)
-				return -1, fmt.Errorf("make %s: %w", walked, err)
+				return -1, err
 			}
 		}
 		next, st, err := openAt(fd, walked, name)

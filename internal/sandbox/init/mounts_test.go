@@ -129,44 +129,76 @@ func mountCount(t *testing.T, p string) int {
 }
 
 // TestShares checks that a share shows what the host shared at its path,
-// that a path whose folder the host made again shows the new one, and that a
-// path that shows a share already gets no other mount.
+// that a path that shows a share already gets no other mount, and that a
+// share at or below a path whose folder or file the host removed and made
+// again shows the new one.
 func TestShares(t *testing.T) {
 	root := privateMounts(t)
 	s := &shares{root: filepath.Join(root, "shares")}
-	// share makes what the host shares under a name, as the owner of a
-	// sandbox does.
+	// share makes a folder with a file in it, and shareFile a file, that
+	// the host shares under a name, as the owner of a sandbox does.
 	share := func(name, file string) {
 		t.Helper()
 		require.NoError(t, os.MkdirAll(filepath.Join(s.root, name), 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(s.root, name, file), nil, 0o600))
 	}
+	shareFile := func(name, content string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(s.root, name), []byte(content), 0o600))
+	}
+	assertContent := func(p, want string) {
+		t.Helper()
+		got, err := os.ReadFile(p)
+		require.NoError(t, err)
+		assert.Equal(t, want, string(got))
+	}
 	work := filepath.Join(root, "sandbox", "work")
+	output := filepath.Join(root, "sandbox", "runs", "output")
 
 	share("1", "old")
-	require.NoError(t, os.WriteFile(filepath.Join(s.root, "output"), []byte("output"), 0o600))
-	output := filepath.Join(root, "sandbox", "runs", "output")
-	require.NoError(t, s.mount([]wire.Share{{Name: "1", Path: work}, {Name: "output", Path: output}}))
+	shareFile("output1", "old")
+	require.NoError(t, s.mount([]wire.Share{{Name: "1", Path: work}, {Name: "output1", Path: output}}))
 	assert.FileExists(t, filepath.Join(work, "old"))
-	got, err := os.ReadFile(output)
-	require.NoError(t, err)
-	assert.Equal(t, "output", string(got))
-
-	// The host deleted the folder and made it again.
-	share("2", "new")
-	require.NoError(t, s.mount([]wire.Share{{Name: "2", Path: work}}))
-	assert.FileExists(t, filepath.Join(work, "new"))
-	assert.NoFileExists(t, filepath.Join(work, "old"))
+	assertContent(output, "old")
 
 	// The same folder under another name, and a folder below it.
-	require.NoError(t, os.Mkdir(filepath.Join(s.root, "2", "out"), 0o755))
-	for name, source := range map[string]string{"3": "2", "4": "2/out"} {
+	require.NoError(t, os.Mkdir(filepath.Join(s.root, "1", "out"), 0o755))
+	for name, source := range map[string]string{"same": "1", "below": "1/out"} {
 		require.NoError(t, os.Mkdir(filepath.Join(s.root, name), 0o755))
 		require.NoError(t, unix.Mount(filepath.Join(s.root, source), filepath.Join(s.root, name), "", unix.MS_BIND, ""))
 	}
 	mounts := mountCount(t, filepath.Join(root, "sandbox"))
-	require.NoError(t, s.mount([]wire.Share{{Name: "4", Path: filepath.Join(work, "out")}, {Name: "3", Path: work}}))
+	require.NoError(t, s.mount([]wire.Share{{Name: "below", Path: filepath.Join(work, "out")}, {Name: "same", Path: work}}))
 	assert.Equal(t, mounts, mountCount(t, filepath.Join(root, "sandbox")))
+
+	// The host removed the folder and the file, and made them again, while
+	// a command is still in the removed folder.
+	held, err := os.Open(work)
+	require.NoError(t, err)
+	defer func() { _ = held.Close() }()
+	require.NoError(t, os.RemoveAll(filepath.Join(s.root, "1")))
+	require.NoError(t, os.Remove(filepath.Join(s.root, "output1")))
+	share("2", "new")
+	shareFile("output2", "new")
+	require.NoError(t, s.mount([]wire.Share{{Name: "2", Path: work}, {Name: "output2", Path: output}}))
+	assert.FileExists(t, filepath.Join(work, "new"))
+	assert.NoFileExists(t, filepath.Join(work, "old"))
+	assertContent(output, "new")
+
+	// The host removed the folder and made it again, and shares a folder
+	// below it.
+	require.NoError(t, os.RemoveAll(filepath.Join(s.root, "2")))
+	share("web", "page")
+	require.NoError(t, s.mount([]wire.Share{{Name: "web", Path: filepath.Join(work, "web")}}))
+	assert.FileExists(t, filepath.Join(work, "web", "page"))
+
+	// The same with a folder further below.
+	share("3", "file")
+	require.NoError(t, s.mount([]wire.Share{{Name: "3", Path: work}}))
+	require.NoError(t, os.RemoveAll(filepath.Join(s.root, "3")))
+	share("docs", "page")
+	require.NoError(t, s.mount([]wire.Share{{Name: "docs", Path: filepath.Join(work, "site", "docs")}}))
+	assert.FileExists(t, filepath.Join(work, "site", "docs", "page"))
 }
 
 // TestBindExcluded checks that an excluded folder starts empty, keeps what a
