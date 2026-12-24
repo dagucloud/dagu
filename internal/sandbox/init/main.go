@@ -67,13 +67,14 @@ func main() {
 // fails.
 func run() error {
 	var dial func(wire.Kind) (net.Conn, error)
-	var stopVM func()
+	var guest *vm
 	if slices.Equal(os.Args[1:], []string{vmArg}) {
-		stop, err := bootVM()
+		var err error
+		guest, err = bootVM()
 		if err != nil {
 			return fmt.Errorf("boot the VM: %w", err)
 		}
-		dial, stopVM = dialVM, stop
+		dial = dialVM
 	} else {
 		// Yama alone does not keep the programs of the sandbox from tracing
 		// init, since root of the sandbox can turn it off.
@@ -98,8 +99,9 @@ func run() error {
 	}
 	// The stop makes the disk read-only, so it waits for the files that the
 	// network writes. Otherwise init would fail, and the VM restart.
-	if stopVM != nil {
-		go stopVM()
+	if guest != nil {
+		s.limits = guest.limits
+		go guest.serveConsole()
 	}
 	return s.serve()
 }
