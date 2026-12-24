@@ -85,7 +85,9 @@ func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
 		return nil, fmt.Errorf("the sandbox asks for %s of memory, over the %s of sandbox.max_memory of this host",
 			sandbox.FormatSize(sb.Memory), sandbox.FormatSize(cfg.Sandbox.MaxMemory))
 	}
-	login, err := loginFor(ctx, sb.Image)
+	// A named sandbox without an image is made from the default one when it
+	// does not exist.
+	login, err := loginFor(ctx, cmp.Or(sb.Image, sandbox.DefaultImage))
 	if err != nil {
 		return nil, err
 	}
@@ -151,20 +153,27 @@ func (s *Sandbox) logRefusal(r guest.Refusal) {
 }
 
 // Resolve returns sb with the references of its image and name resolved
-// (Spec 117, "The Field sandbox").
+// (Spec 117, "The Field sandbox"). A sandbox of a run without an image gets
+// sandbox.DefaultImage, so that it is the sandbox of a run with that image.
 func Resolve(ctx context.Context, sb ir.Sandbox) (ir.Sandbox, error) {
 	img, err := runtime.ResolveString(ctx, sb.Image, cmnvalue.WorkflowField("sandbox.image"))
 	if err != nil {
 		return sb, fmt.Errorf("failed to evaluate sandbox.image: %w", err)
 	}
+	if sb.Image != "" && img == "" {
+		return sb, fmt.Errorf("sandbox.image %q is empty once its references resolve", sb.Image)
+	}
 	name, err := runtime.ResolveString(ctx, sb.Name, cmnvalue.WorkflowField("sandbox.name"))
 	if err != nil {
 		return sb, fmt.Errorf("failed to evaluate sandbox.name: %w", err)
 	}
-	if name != "" {
+	if sb.Name != "" {
 		if err := sandbox.CheckName(name); err != nil {
 			return sb, fmt.Errorf("sandbox.name %q: %w", name, err)
 		}
+	}
+	if name == "" {
+		img = cmp.Or(img, sandbox.DefaultImage)
 	}
 	sb.Image, sb.Name = img, name
 	return sb, nil

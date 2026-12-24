@@ -9,6 +9,9 @@ type Sandbox struct {
 	// sandbox of the DAG run.
 	Name string `json:"name,omitempty"`
 	// Image is the reference of the OCI image that holds the sandbox's files.
+	// It is empty when the description names none: a named sandbox is then
+	// used with the image that it has, and a sandbox is made from
+	// sandbox.DefaultImage.
 	Image string `json:"image,omitempty"`
 	// Exclude lists the folders of the working directory that are not shared.
 	Exclude []string `json:"exclude,omitempty"`

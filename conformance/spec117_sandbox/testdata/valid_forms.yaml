@@ -38,8 +38,14 @@ steps:
     run: python check.py
   - id: push
     run: git push
+  - id: tools
+    sandbox: { name: tools }
+    run: make
+  - id: whole
+    sandbox: true
+    run: make
   - id: service
-    sandbox: { image: node:22, network: ["*", "host.internal:5432"] }
+    sandbox: { network: ["*", "host.internal:5432"] }
     run: npm test
   - id: check
     action: check

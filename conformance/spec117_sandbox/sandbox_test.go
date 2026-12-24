@@ -33,9 +33,7 @@ func TestSandboxErrors(t *testing.T) {
 		file  string
 		parts []string
 	}{
-		{"invalid_true.yaml", []string{"sandbox", "must be an object with an image, or the name of a sandbox"}},
-		{"invalid_null.yaml", []string{"sandbox", "must be an object with an image, or the name of a sandbox"}},
-		{"invalid_no_image.yaml", []string{"sandbox", "image is required"}},
+		{"invalid_null.yaml", []string{"sandbox", "must be an object, true, false, or the name of a sandbox"}},
 		{"invalid_unknown_key.yaml", []string{"sandbox.img", "unknown key"}},
 		{"invalid_name.yaml", []string{"sandbox.name", `"Dev_1"`}},
 		{"invalid_undescribed.yaml", []string{"steps[0].sandbox", `no sandbox "dev" is described`}},
@@ -99,7 +97,7 @@ func TestSandboxErrors(t *testing.T) {
 func TestSandboxForms(t *testing.T) {
 	t.Parallel()
 
-	for _, file := range []string{"valid_forms.yaml", "valid_dag.yaml", "valid_node_required.yaml", "valid_ssh.yaml"} {
+	for _, file := range []string{"valid_forms.yaml", "valid_dag.yaml", "valid_dag_true.yaml", "valid_node_required.yaml", "valid_ssh.yaml"} {
 		t.Run(file, func(t *testing.T) {
 			t.Parallel()
 

@@ -15,7 +15,8 @@ Implemented so far, with the switch on:
 
 - [The Field `sandbox`](#the-field-sandbox),
   [Which Steps Run in a Sandbox](#which-steps-run-in-a-sandbox), and what
-  `dagu validate` refuses. The parser still requires `image`, and refuses `true`.
+  `dagu validate` refuses. On Linux, a step whose named sandbox has no `image`
+  still fails before its command.
 - On Linux, `run` steps run in their sandbox:
   [Which Sandbox a Step Uses](#which-sandbox-a-step-uses),
   [Life of a Sandbox](#life-of-a-sandbox), [Files](#files),
@@ -139,7 +140,8 @@ steps:
 - A size is a whole number with `MiB` or `GiB`. `memory` is at least `64MiB`,
   the least on which a sandbox starts on every host.
 - A document can describe a name more than once only with the same settings,
-  compared as written, where a key that is left out has its default.
+  compared as written, where a key other than `image` that is left out has its
+  default.
 - A base config cannot have the field, and neither can its steps and its
   handlers. A template of `actions` or `step_types`, also one of a base
   config, can set it, as the step that it expands can.
@@ -179,8 +181,9 @@ step on the host. The exit code of the step is the exit code of its command.
 - With a name, a step uses the sandbox of that name in the run's namespace on the
   host. Steps of every DAG and run of the namespace that use the name share it.
 - Without a name, it uses a sandbox of its DAG run. Steps of the run whose objects
-  are equal once `image` resolves share it. Dagu deletes it when the run ends,
-  also when the run fails. A retry of the run starts with a new one.
+  are equal once `image` resolves share it, where an object without `image` has
+  `node:26`. Dagu deletes it when the run ends, also when the run fails. A retry
+  of the run starts with a new one.
 
 Steps that share a sandbox can run at the same time. They see each other's
 processes and files.

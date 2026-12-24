@@ -1595,18 +1595,18 @@
       "description": "Top-level inline JSON Schema for DAG params. This form is recognized only when `type` is `object` and `properties` is present."
     },
     "sandbox": {
-      "description": "A Linux environment on this host with its own files, processes, and network, which sees only the working directory of the step. An object describes a sandbox. A text is the literal name of one that an object in the same DAG describes.",
+      "description": "A Linux environment on this host with its own files, processes, and network, which sees only the working directory of the step. An object describes a sandbox, and true is an object without keys. A text is the literal name of one that an object in the same DAG describes.",
       "oneOf": [
+        { "const": true },
         { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["image"],
           "properties": {
             "image": {
               "type": "string",
               "minLength": 1,
-              "description": "Reference of the OCI image that holds the sandbox's files, such as node:22. Value references resolve when the step starts."
+              "description": "Reference of the OCI image that holds the sandbox's files, such as node:22. Without it, a named sandbox is used with the image that it has, and a new sandbox is made from node:26. Value references resolve when the step starts."
             },
             "name": {
               "type": "string",
