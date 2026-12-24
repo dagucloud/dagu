@@ -3129,6 +3129,10 @@ func TestIsSelectQuery(t *testing.T) {
 		{"WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x WHERE n<2) SEARCH DEPTH FIRST BY n SET replace SELECT n FROM x", postgres, true},
 		{"WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x WHERE n<2) CYCLE n SET update USING delete SELECT n FROM x", postgres, true},
 		{"WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x WHERE n<2) SEARCH DEPTH FIRST BY n SET seq DELETE FROM t", postgres, false},
+		{"WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x WHERE n<2) SEARCH DEPTH FIRST BY n SET \"seq\" DELETE FROM t", postgres, false},
+		{"WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x WHERE n<2) CYCLE n SET c USING \"path\" DELETE FROM t", postgres, false},
+		{"WITH RECURSIVE x(n) AS (SELECT 1) SEARCH DEPTH FIRST BY n SET \"seq\" (SELECT * FROM x) ORDER BY replace", postgres, true},
+		{"WITH \"x\"(n) AS (SELECT 1) DELETE FROM t", postgres, false},
 		// A parenthesized main query is a query, whatever follows it.
 		{"WITH x AS (SELECT 1 AS replace) (SELECT * FROM x) ORDER BY replace", postgres, true},
 		{"WITH RECURSIVE x(n) AS (SELECT 1) SEARCH DEPTH FIRST BY n SET seq (SELECT * FROM x) ORDER BY seq", postgres, true},

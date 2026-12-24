@@ -741,7 +741,38 @@ func withReturnsRows(query string, syntax sqlSyntax) bool {
 		main            string // keyword that starts the main statement
 		returningClause bool
 	)
-	scanSQLCode(query, syntax, func(i int) int {
+	// readWord takes a word outside parentheses. DELETE and the like are also
+	// valid CTE names, and so are the columns that SEARCH ... SET and
+	// CYCLE ... SET ... USING name.
+	readWord := func(word string) {
+		setsColumn := previous == "SET" || previous == "USING"
+		isName := previous == "WITH" || previous == "RECURSIVE" || previous == "," || setsColumn
+		switch word {
+		case "SELECT", "VALUES", "TABLE", "INSERT", "UPDATE", "DELETE", "REPLACE", "MERGE":
+			if main == "" && !isName {
+				main = word
+			}
+		case "RETURNING":
+			if !isName {
+				returningClause = true
+			}
+		}
+		previous = word
+		if setsColumn {
+			previous = "name"
+		}
+	}
+	for i := 0; i < len(query); {
+		if end := nonCodeEnd(query, i, syntax); end > i {
+			// A quoted identifier is a word that matches no keyword. String
+			// literals and comments are skipped.
+			if depth == 0 && strings.IndexByte("\"`[", query[i]) >= 0 {
+				readWord(query[i:end])
+			}
+			i = end
+			continue
+		}
+		next := i + 1
 		switch c := query[i]; {
 		case c == '(':
 			// A parenthesized main query: it follows the last CTE, or the
@@ -758,35 +789,15 @@ func withReturnsRows(query string, syntax sqlSyntax) bool {
 		case depth != 0 || strings.IndexByte(" \t\r\n\f", c) >= 0:
 		case isParamStart(c) && !followsIdentChar(query, i):
 			// A word ends where hasReturning's does, so returning$col is one word.
-			end := i + 1
-			for end < len(query) && followsIdentChar(query, end+1) {
-				end++
+			for next < len(query) && followsIdentChar(query, next+1) {
+				next++
 			}
-			word := strings.ToUpper(query[i:end])
-			// DELETE and the like are also valid CTE names, and so are the
-			// columns that SEARCH ... SET and CYCLE ... SET ... USING name.
-			setsColumn := previous == "SET" || previous == "USING"
-			isName := previous == "WITH" || previous == "RECURSIVE" || previous == "," || setsColumn
-			switch word {
-			case "SELECT", "VALUES", "TABLE", "INSERT", "UPDATE", "DELETE", "REPLACE", "MERGE":
-				if main == "" && !isName {
-					main = word
-				}
-			case "RETURNING":
-				if !isName {
-					returningClause = true
-				}
-			}
-			previous = word
-			if setsColumn {
-				previous = "name"
-			}
-			return end
+			readWord(strings.ToUpper(query[i:next]))
 		default:
 			previous = string(c)
 		}
-		return 0
-	})
+		i = next
+	}
 	switch main {
 	case "INSERT", "UPDATE", "DELETE", "REPLACE", "MERGE":
 		return returningClause
