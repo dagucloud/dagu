@@ -47,6 +47,8 @@ type liveListFixture struct {
 	runs *countingRunStore
 	// today is the time that the run repository reads as now.
 	today time.Time
+	// clock is the time that the kept run listings read as now.
+	clock time.Time
 }
 
 // newLiveListFixture returns a fixture whose run store counts its listings
@@ -72,7 +74,24 @@ func newLiveListFixture(t *testing.T) *liveListFixture {
 		},
 	}
 	WithRunListingReuse()(f.api)
+	f.clock = time.Now()
+	f.api.runListings.now = func() time.Time { return f.clock }
 	return f
+}
+
+// follow reads the run events, which hold none, once now and then each
+// second for d, as the server does.
+func (f *liveListFixture) follow(d time.Duration) {
+	f.api.DAGRunsChanged(nil, false)
+	for end := f.clock.Add(d); f.clock.Before(end); {
+		f.clock = f.clock.Add(time.Second)
+		f.api.DAGRunsChanged(nil, false)
+	}
+}
+
+// settle follows the run events until the last change of the runs settled.
+func (f *liveListFixture) settle() {
+	f.follow(runListingSettle)
 }
 
 // liveList reads the live run list of query and returns its run IDs.
@@ -95,21 +114,13 @@ func (f *liveListFixture) runList(read func(context.Context, string) (any, error
 	return ids
 }
 
-// setListingClock sets the clock of the kept run listings to the time that
-// the returned function sets.
-func (f *liveListFixture) setListingClock(start time.Time) func(time.Time) {
-	now := start
-	f.api.runListings.now = func() time.Time { return now }
-	return func(t time.Time) { now = t }
-}
-
 // A live run list that no run event touched since its last read, as at a
 // timed refetch, reads no run again. Any run event, also an update that keeps
 // the state of a run, makes the next refetch read the runs.
 func TestLiveRunListReusesItsRunsUntilARunEvent(t *testing.T) {
 	t.Parallel()
 	f := newLiveListFixture(t)
-	f.api.DAGRunsChanged(nil, false)
+	f.settle()
 	f.addRun("a", "a-1", ir.Succeeded, liveListDay.Add(time.Hour), time.Second)
 	require.Equal(t, []string{"a-1"}, f.liveList("limit=100"))
 	listed := f.runs.lists.Load()
@@ -122,6 +133,32 @@ func TestLiveRunListReusesItsRunsUntilARunEvent(t *testing.T) {
 	assert.Equal(t, []string{"b-1", "a-1"}, f.liveList("limit=100"))
 }
 
+// On shared storage such as NFS, the refetch that a run event wakes may still
+// read the runs as they were before the change. Each refetch reads the runs
+// again until the change settles, and only then are they reused.
+func TestLiveRunListReadsAgainWhileARunChangeSettles(t *testing.T) {
+	t.Parallel()
+	f := newLiveListFixture(t)
+	f.settle()
+	f.addRun("a", "a-1", ir.Succeeded, liveListDay.Add(time.Hour), time.Second)
+	require.Equal(t, []string{"a-1"}, f.liveList("limit=100"))
+
+	// The event of run b is read before this server sees the run.
+	f.api.DAGRunsChanged(nil, true)
+	require.Equal(t, []string{"a-1"}, f.liveList("limit=100"))
+	f.addRun("b", "b-1", ir.Succeeded, liveListDay.Add(2*time.Hour), time.Second)
+
+	// The next timed refetch.
+	f.follow(30 * time.Second)
+	assert.Equal(t, []string{"b-1", "a-1"}, f.liveList("limit=100"))
+
+	f.settle()
+	require.Equal(t, []string{"b-1", "a-1"}, f.liveList("limit=100"))
+	listed := f.runs.lists.Load()
+	assert.Equal(t, []string{"b-1", "a-1"}, f.liveList("limit=100"))
+	assert.Equal(t, listed, f.runs.lists.Load(), "a refetch after the change settled read the runs")
+}
+
 // While the run events are not followed, a live run list reads the runs at
 // each refetch: on a server that records none, once they are no longer read,
 // and while their reads fail or stall. So does that of an API whose events
@@ -131,17 +168,16 @@ func TestLiveRunListReadsEachTimeWithoutRunEvents(t *testing.T) {
 	for name, unfollow := range map[string]func(*liveListFixture){
 		"none recorded": func(*liveListFixture) {},
 		"no longer read": func(f *liveListFixture) {
-			f.api.DAGRunsChanged(nil, false)
+			f.settle()
 			f.api.ForgetRunEvents()
 		},
 		"reads stall": func(f *liveListFixture) {
-			setNow := f.setListingClock(time.Now())
-			f.api.DAGRunsChanged(nil, false)
-			setNow(time.Now().Add(activityFollowGrace))
+			f.settle()
+			f.clock = f.clock.Add(activityFollowGrace)
 		},
 		"no reuse": func(f *liveListFixture) {
 			f.api.runListings.reuse = false
-			f.api.DAGRunsChanged(nil, false)
+			f.settle()
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -162,13 +198,11 @@ func TestLiveRunListReadsEachTimeWithoutRunEvents(t *testing.T) {
 func TestLiveRunListReadsAgainAfterAStall(t *testing.T) {
 	t.Parallel()
 	f := newLiveListFixture(t)
-	start := time.Now()
-	setNow := f.setListingClock(start)
-	f.api.DAGRunsChanged(nil, false)
+	f.settle()
 	f.addRun("a", "a-1", ir.Succeeded, liveListDay.Add(time.Hour), time.Second)
 	require.Equal(t, []string{"a-1"}, f.liveList("limit=100"))
 
-	setNow(start.Add(activityFollowGrace))
+	f.clock = f.clock.Add(activityFollowGrace)
 	f.addRun("b", "b-1", ir.Succeeded, liveListDay.Add(2*time.Hour), time.Second)
 	require.Equal(t, []string{"b-1", "a-1"}, f.liveList("limit=100"))
 
@@ -181,7 +215,7 @@ func TestLiveRunListReadsAgainAfterAStall(t *testing.T) {
 func TestRunListOutsideALiveTopicReadsEachTime(t *testing.T) {
 	t.Parallel()
 	f := newLiveListFixture(t)
-	f.api.DAGRunsChanged(nil, false)
+	f.settle()
 	f.addRun("a", "a-1", ir.Succeeded, liveListDay.Add(time.Hour), time.Second)
 	require.Equal(t, []string{"a-1"}, f.runList(f.api.GetDAGRunsListData, "limit=100"))
 
@@ -195,25 +229,15 @@ func TestRunListOutsideALiveTopicReadsEachTime(t *testing.T) {
 func TestLiveRunListReadsAgainAtMaxAge(t *testing.T) {
 	t.Parallel()
 	f := newLiveListFixture(t)
-	start := time.Now()
-	setNow := f.setListingClock(start)
-	f.api.DAGRunsChanged(nil, false)
+	f.settle()
 	f.addRun("a", "a-1", ir.Succeeded, liveListDay.Add(time.Hour), time.Second)
 	require.Equal(t, []string{"a-1"}, f.liveList("limit=100"))
 	f.addRun("b", "b-1", ir.Succeeded, liveListDay.Add(2*time.Hour), time.Second)
 
-	// The run events are read each second and hold none.
-	readAt := start
-	readEventsUntil := func(end time.Time) {
-		for ; !readAt.After(end); readAt = readAt.Add(time.Second) {
-			setNow(readAt)
-			f.api.DAGRunsChanged(nil, false)
-		}
-	}
-	readEventsUntil(start.Add(runListingMaxAge - time.Second))
+	f.follow(runListingMaxAge - time.Second)
 	assert.Equal(t, []string{"a-1"}, f.liveList("limit=100"))
 
-	readEventsUntil(start.Add(runListingMaxAge))
+	f.follow(time.Second)
 	assert.Equal(t, []string{"b-1", "a-1"}, f.liveList("limit=100"))
 }
 
@@ -223,7 +247,7 @@ func TestLiveRunListDropsADeletedRun(t *testing.T) {
 	t.Parallel()
 	f := newLiveListFixture(t)
 	f.api.config.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: true}
-	f.api.DAGRunsChanged(nil, false)
+	f.settle()
 	f.addRun("a", "a-1", ir.Succeeded, liveListDay.Add(time.Hour), time.Second)
 	f.addRun("b", "b-1", ir.Succeeded, liveListDay.Add(2*time.Hour), time.Second)
 	require.Equal(t, []string{"b-1", "a-1"}, f.liveList("limit=100"))
@@ -246,7 +270,7 @@ func TestLiveRunListDropsADequeuedRun(t *testing.T) {
 	f.api.queueStore = store.NewQueueStore(file.NewCollection(filepath.Join(t.TempDir(), "queue")))
 	f.api.procRepository = newTestProcRepository(filepath.Join(t.TempDir(), "proc"))
 	createQueuedQueueRun(t, t.Context(), f.repository, f.api.queueStore, "q", "q-1", ir.Queued)
-	f.api.DAGRunsChanged(nil, false)
+	f.settle()
 	require.Equal(t, []string{"q-1"}, f.liveList("limit=100"))
 
 	resp, err := f.api.DequeueDAGRun(t.Context(), openapiv1.DequeueDAGRunRequestObject{Name: "q", DagRunId: "q-1"})
@@ -261,7 +285,7 @@ func TestLiveRunListDropsADequeuedRun(t *testing.T) {
 func TestLiveRunListFollowsTheDay(t *testing.T) {
 	t.Parallel()
 	f := newLiveListFixture(t)
-	f.api.DAGRunsChanged(nil, false)
+	f.settle()
 	f.addRun("a", "a-1", ir.Succeeded, liveListDay.Add(time.Hour), time.Second)
 	require.Equal(t, []string{"a-1"}, f.liveList("limit=100"))
 
@@ -276,7 +300,7 @@ func TestLiveRunListFollowsTheServiceDAGs(t *testing.T) {
 	t.Parallel()
 	f := newLiveListFixture(t)
 	f.serviceDAGs()
-	f.api.DAGRunsChanged(nil, false)
+	f.settle()
 	f.addRun("job", "job-1", ir.Succeeded, liveListDay.Add(time.Hour), time.Second)
 	f.addRun("svc", "svc-1", ir.Succeeded, liveListDay.Add(2*time.Hour), time.Second)
 	const query = "limit=100&excludeServiceDAGRuns=true"
@@ -308,7 +332,7 @@ func TestLiveActivityReusesItsRunsUntilARunEvent(t *testing.T) {
 	t.Parallel()
 	f := newLiveListFixture(t)
 	f.api.resourceService = diskSample(93.7)
-	f.api.DAGRunsChanged(nil, false)
+	f.settle()
 	now := time.Now()
 	f.addRun("a", "a-1", ir.Failed, now.Add(-2*time.Hour), time.Second)
 	first := f.liveActivity(now)
@@ -335,7 +359,7 @@ func TestLiveActivityReusesItsRunsUntilARunEvent(t *testing.T) {
 func TestLiveActivityReadsAgainWhenItsWindowMoves(t *testing.T) {
 	t.Parallel()
 	f := newLiveListFixture(t)
-	f.api.DAGRunsChanged(nil, false)
+	f.settle()
 	now := time.Now()
 	f.addRun("a", "a-1", ir.Succeeded, now.Add(-2*time.Hour), time.Second)
 	f.liveActivity(now)
