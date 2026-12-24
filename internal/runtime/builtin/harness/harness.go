@@ -663,6 +663,11 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 		defer gateway.close()
 	}
 
+	// A stopped step reports the stop, not a failure of the command that it
+	// no longer starts.
+	if e.isStopRequested() {
+		return nil, context.Canceled
+	}
 	tw := runtime.NewOutputTail(ctx, stderr)
 	args, stdin, err := cfg.buildInvocation(e.effectivePrompt(), e.turnScript())
 	if err != nil {
