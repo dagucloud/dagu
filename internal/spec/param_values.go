@@ -90,13 +90,13 @@ func quotedParamText(value string) (string, *placeholders, error) {
 			rest = rest[1:]
 			continue
 		}
-		char, multibyte, tail, err := strconv.UnquoteChar(rest, '"')
+		_, _, tail, err := strconv.UnquoteChar(rest, '"')
 		if err != nil {
 			return "", nil, err
 		}
-		plain := string(char)
-		if !multibyte {
-			plain = string([]byte{byte(char)})
+		plain, err := strconv.Unquote(`"` + rest[:len(rest)-len(tail)] + `"`)
+		if err != nil {
+			return "", nil, err
 		}
 		text.WriteString(escaped.add(plain))
 		rest = tail
