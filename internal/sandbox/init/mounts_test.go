@@ -105,6 +105,45 @@ func TestBindExcludedRefuses(t *testing.T) {
 	assert.Empty(t, kept)
 }
 
+// TestMountPointRemade checks that a mount point that init made, which a
+// program removed while a view used it, and another view needed again,
+// stays until neither view uses it.
+func TestMountPointRemade(t *testing.T) {
+	dir := tempDir(t)
+	s := openShares(t, filepath.Join(dir, "shares"))
+	require.NoError(t, os.Mkdir(filepath.Join(s.root, "1"), 0o755))
+	sandbox := filepath.Join(dir, "sandbox")
+	list := []wire.Share{{Name: "1", Path: filepath.Join(sandbox, "work")}}
+	first, second := newView(), newView()
+	require.NoError(t, s.prepare(first, list))
+	require.NoError(t, os.RemoveAll(sandbox))
+	require.NoError(t, s.prepare(second, list))
+
+	s.release(first)
+	assert.DirExists(t, list[0].Path, "the mount point of a view that runs was removed")
+	s.release(second)
+	assert.NoDirExists(t, sandbox)
+}
+
+// TestMountPointChanged checks that init removes no mount point, nor folder
+// on the way to one, that a program wrote to or put a file in.
+func TestMountPointChanged(t *testing.T) {
+	dir := tempDir(t)
+	s := openShares(t, filepath.Join(dir, "shares"))
+	require.NoError(t, os.Mkdir(filepath.Join(s.root, "folder"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(s.root, "file"), nil, 0o600))
+	written, filled := filepath.Join(dir, "sandbox", "written"), filepath.Join(dir, "sandbox", "filled")
+	v := newView()
+	require.NoError(t, s.prepare(v, []wire.Share{{Name: "folder", Path: filepath.Join(filled, "work")}, {Name: "file", Path: written}}))
+	require.NoError(t, os.WriteFile(written, []byte("program"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(filled, "left"), nil, 0o600))
+
+	s.release(v)
+	assertContent(t, written, "program")
+	assert.NoDirExists(t, filepath.Join(filled, "work"))
+	assert.FileExists(t, filepath.Join(filled, "left"))
+}
+
 // openShares returns the shares of the folder root, in which the test
 // shares as the host does, without the cover of hide, which needs mount
 // privilege.

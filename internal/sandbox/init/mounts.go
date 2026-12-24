@@ -46,17 +46,10 @@ type shares struct {
 	fd int
 	// mu guards made.
 	mu sync.Mutex
-	// made holds the folders and files that init made, in its mount
-	// namespace, for the views that use them: as the mount point of a share,
-	// or on the way to one.
-	made map[string]*madePath
-}
-
-// madePath is a folder or a file that init made for shares.
-type madePath struct {
-	// views counts the views that use it.
-	views  int
-	folder bool
+	// made counts, for each folder and file that init made in its mount
+	// namespace, as the mount point of a share or on the way to one, the
+	// views that use it.
+	made map[string]int
 }
 
 // view is the mount namespace of a command with shares or excluded folders.
@@ -67,8 +60,12 @@ type view struct {
 	held map[string]bool
 }
 
+func newView() *view {
+	return &view{end: make(chan struct{}), done: make(chan struct{}), held: map[string]bool{}}
+}
+
 func newShares(root string) *shares {
-	return &shares{root: root, fd: -1, made: map[string]*madePath{}}
+	return &shares{root: root, fd: -1, made: map[string]int{}}
 }
 
 // hide covers the folder of shares, in the mount namespace of init, with an
@@ -100,7 +97,7 @@ func (s *shares) enter(list []wire.Share, dir string, exclude []string, run func
 	// A share above another one comes first, so that the other is found
 	// through it.
 	list = slices.SortedFunc(slices.Values(list), func(a, b wire.Share) int { return strings.Compare(a.Path, b.Path) })
-	v := &view{end: make(chan struct{}), done: make(chan struct{}), held: map[string]bool{}}
+	v := newView()
 	if err := s.prepare(v, list); err != nil {
 		s.release(v)
 		return nil, err
@@ -175,15 +172,14 @@ func (s *shares) makeMountPoint(v *view, share wire.Share) error {
 	defer s.hold(v, p)
 	parent, made, err := walkDir(path.Dir(p), true)
 	for _, dir := range made {
-		s.made[dir] = &madePath{folder: true}
+		s.record(dir)
 	}
 	if err != nil {
 		return err
 	}
 	defer closeFD(parent)
 	name := path.Base(p)
-	folder := fileType(st) == unix.S_IFDIR
-	if folder {
+	if fileType(st) == unix.S_IFDIR {
 		err = unix.Mkdirat(parent, name, 0o755)
 	} else {
 		var fd int
@@ -194,38 +190,45 @@ func (s *shares) makeMountPoint(v *view, share wire.Share) error {
 	}
 	switch {
 	case err == nil:
-		s.made[p] = &madePath{folder: folder}
+		s.record(p)
 	case !errors.Is(err, unix.EEXIST):
 		return fmt.Errorf("make %s: %w", p, err)
 	}
 	return nil
 }
 
+// record notes that init made the folder or file p. When init makes p
+// again, as after a program removed it, the views that use p keep using
+// it. s.mu is held.
+func (s *shares) record(p string) {
+	if _, ok := s.made[p]; !ok {
+		s.made[p] = 0
+	}
+}
+
 // hold has the view v use p, and each folder above it, that init made and
 // v does not use yet. s.mu is held.
 func (s *shares) hold(v *view, p string) {
 	for ; p != "/"; p = path.Dir(p) {
-		if m, ok := s.made[p]; ok && !v.held[p] {
-			m.views++
+		if views, ok := s.made[p]; ok && !v.held[p] {
+			s.made[p] = views + 1
 			v.held[p] = true
 		}
 	}
 }
 
 // release removes each folder and file that init made for the view v and
-// no other view uses now. One that a program removed, or put a file in,
-// stays as it is.
+// no other view uses now, as removeMade tells.
 func (s *shares) release(v *view) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// A folder comes after what is in it.
 	for _, p := range slices.Backward(slices.Sorted(maps.Keys(v.held))) {
-		m := s.made[p]
-		if m.views--; m.views > 0 {
+		if s.made[p]--; s.made[p] > 0 {
 			continue
 		}
 		delete(s.made, p)
-		if err := removeMade(p, m.folder); err != nil && !errors.Is(err, unix.ENOENT) && !errors.Is(err, unix.ENOTEMPTY) {
+		if err := removeMade(p); err != nil && !errors.Is(err, unix.ENOENT) && !errors.Is(err, unix.ENOTEMPTY) {
 			log.Printf("remove %s, which init made for shares: %v", p, err)
 		}
 	}
@@ -363,19 +366,28 @@ func openSource(root int, p string, share wire.Share) (int, unix.Stat_t, error) 
 	return source, st, nil
 }
 
-// removeMade removes the folder or the file p, whose path follows no
-// symbolic link.
-func removeMade(p string, folder bool) error {
+// removeMade removes p, which follows no symbolic link, if it is an empty
+// folder or file, as init made it. One that a program put a file in or
+// wrote to stays.
+func removeMade(p string) error {
 	parent, err := openDir(path.Dir(p), false)
 	if err != nil {
 		return err
 	}
 	defer closeFD(parent)
-	var flags int
-	if folder {
-		flags = unix.AT_REMOVEDIR
+	name := path.Base(p)
+	fd, st, err := openAt(parent, p, name)
+	if err != nil {
+		return err
 	}
-	return unix.Unlinkat(parent, path.Base(p), flags)
+	closeFD(fd)
+	switch {
+	case fileType(st) == unix.S_IFDIR:
+		return unix.Unlinkat(parent, name, unix.AT_REMOVEDIR)
+	case fileType(st) == unix.S_IFREG && st.Size == 0:
+		return unix.Unlinkat(parent, name, 0)
+	}
+	return nil
 }
 
 // openShare opens what the host shared under name in the folder root, at
