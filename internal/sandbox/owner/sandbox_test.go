@@ -197,6 +197,35 @@ func TestShareAfterRemoval(t *testing.T) {
 	assert.Equal(t, "later", mustSh(t, sb, "cat in", later))
 }
 
+// TestShareRemade checks that a sandbox that runs gets a share of a folder
+// that the host removed and made again at the same path, as Dagu downloads
+// a build of an agent CLI again once it deleted the build for space.
+func TestShareRemade(t *testing.T) {
+	requireHost(t)
+	dir := filepath.Join(t.TempDir(), "remade")
+	sb := open(t, named("share-remade"))
+	defer func() { _ = sb.Close() }()
+	runTool := func(text string) {
+		t.Helper()
+		require.NoError(t, os.Mkdir(dir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "tool"), []byte("#!/bin/sh\necho "+text+"\n"), 0o755))
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		cmd, err := sb.Command(ctx, []owner.Share{{Path: dir, ReadOnly: true}}, dir+"/tool")
+		require.NoError(t, err)
+		var out bytes.Buffer
+		cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = sb.Env(), "/", &out, &out
+		require.NoError(t, cmd.Run(), out.String())
+		assert.Equal(t, text+"\n", out.String())
+	}
+	runTool("first")
+	require.NoError(t, os.RemoveAll(dir))
+	// The VM of a Mac trusts what it knows of a shared folder for up to a
+	// second. Past that, the sandbox finds the old folder gone.
+	time.Sleep(2 * time.Second)
+	runTool("remade")
+}
+
 // TestShareLink checks that no path is shared through a symbolic link: a
 // program in one sandbox can make a link in a shared folder, which must not
 // lead a later share, of another sandbox, out to another folder of the
