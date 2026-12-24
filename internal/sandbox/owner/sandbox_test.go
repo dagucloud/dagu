@@ -191,7 +191,7 @@ func TestReadOnlyShare(t *testing.T) {
 	cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = sb.Env(), dir, &out, &out
 	require.NoError(t, cmd.Run(), out.String())
 
-	assert.Contains(t, out.String(), "Read-only file system")
+	assert.Contains(t, out.String(), readOnlyRefusal)
 	ran, err := os.ReadFile(filepath.Join(dir, "ran"))
 	require.NoError(t, err)
 	assert.Equal(t, "tool ran\n", string(ran))

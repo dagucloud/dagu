@@ -30,6 +30,9 @@ var (
 	// in a sandbox that Dagu ended at it.
 	memoryKill = []string{"the sandbox ran out of memory at its limit of 256MiB, and its kernel killed a process of the command"}
 	memoryEnd  = []string{"the sandbox ran out of memory at its limit of 256MiB, and files in memory hold it, which no kill frees, so Dagu ended the sandbox"}
+	// readOnlyRefusal is in the error of a write to a read-only share,
+	// which the helper refuses.
+	readOnlyRefusal = "Permission denied"
 	// afterOwnerKill is what a file holds after a kill of the owner, which
 	// was "kept" at the last save and "changed" since: the disk of the VM is
 	// as after a power loss, with the change if it reached the disk.

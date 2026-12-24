@@ -28,6 +28,9 @@ var (
 	// Dagu ended at it.
 	memoryKill = []string{"over its limit of 256MiB", "killed its largest process"}
 	memoryEnd  = []string{"over its limit of 256MiB"}
+	// readOnlyRefusal is in the error of a write to a read-only share,
+	// which is a read-only mount.
+	readOnlyRefusal = "Read-only file system"
 	// afterOwnerKill is what a file holds after a kill of the owner, which
 	// was "kept" at the last save and "changed" since: gVisor restores the
 	// last save.
