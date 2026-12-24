@@ -927,10 +927,10 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 	// setup fails before actual dispatch, while never swallowing cancellation
 	// or timeout. Close errors on this attempt's outputs are logged without
 	// overwriting the restored state, error, or metrics counts.
-	restorePreDispatch := func(setupErr error) (bool, time.Time) {
-		if liveChildRetry == nil || r.isCanceled() || ctx.Err() != nil ||
-			errors.Is(setupErr, context.Canceled) || errors.Is(setupErr, context.DeadlineExceeded) {
-			return false, time.Time{}
+	restorePreDispatch := func(setupErr error) (reopenRestoreOutcome, time.Time) {
+		if liveChildRetry == nil ||
+			errors.Is(setupErr, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return reopenRestoreNone, time.Time{}
 		}
 		preparedNodeTornDown = true
 		if !r.dry {
@@ -949,8 +949,12 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 		}()
 	}
 	if err != nil {
-		if restored, ts := restorePreDispatch(err); restored {
+		switch outcome, ts := restorePreDispatch(err); outcome {
+		case reopenRestoreRestored:
 			return true, ts
+		case reopenRestoreAborted:
+			return false, time.Time{}
+		case reopenRestoreNone:
 		}
 		r.setLastError(err)
 		node.MarkError(err)
@@ -963,8 +967,12 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 	// step's env, working directory, or log paths, so a masked read there
 	// fails the step whatever the preconditions decide.
 	if err := maskedReadError(ctx, node); err != nil {
-		if restored, ts := restorePreDispatch(err); restored {
+		switch outcome, ts := restorePreDispatch(err); outcome {
+		case reopenRestoreRestored:
 			return true, ts
+		case reopenRestoreAborted:
+			return false, time.Time{}
+		case reopenRestoreNone:
 		}
 		r.setLastError(err)
 		node.MarkError(err)
@@ -1002,8 +1010,12 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 	}
 
 	if err := r.setupChatContext(ctx, node); err != nil {
-		if restored, ts := restorePreDispatch(err); restored {
+		switch outcome, ts := restorePreDispatch(err); outcome {
+		case reopenRestoreRestored:
 			return true, ts
+		case reopenRestoreAborted:
+			return false, time.Time{}
+		case reopenRestoreNone:
 		}
 		r.setLastError(err)
 		node.MarkError(err)
@@ -1022,8 +1034,12 @@ ExecRepeat: // repeat execution
 		attemptCtx, nextStagingPath, attemptErr := prepareBuildAttempt(ctx, node, buildSession, declaredStep)
 		stagingPath = nextStagingPath
 		if attemptErr != nil {
-			if restored, ts := restorePreDispatch(attemptErr); restored {
+			switch outcome, ts := restorePreDispatch(attemptErr); outcome {
+			case reopenRestoreRestored:
 				return true, ts
+			case reopenRestoreAborted:
+				return false, time.Time{}
+			case reopenRestoreNone:
 			}
 			r.setLastError(attemptErr)
 			node.MarkError(attemptErr)
@@ -1040,8 +1056,12 @@ ExecRepeat: // repeat execution
 			execErr = r.execNode(execCtx, node, progressCh)
 		}
 		if _, isSetupErr := errors.AsType[*stepSetupError](execErr); isSetupErr {
-			if restored, ts := restorePreDispatch(execErr); restored {
+			switch outcome, ts := restorePreDispatch(execErr); outcome {
+			case reopenRestoreRestored:
 				return true, ts
+			case reopenRestoreAborted:
+				return false, time.Time{}
+			case reopenRestoreNone:
 			}
 		}
 		if liveChildRetry != nil {
@@ -1297,16 +1317,46 @@ func (r *Runner) forgetNodeError(node *Node) {
 	r.nodeErrors = slices.DeleteFunc(r.nodeErrors, func(f nodeFailure) bool { return f.node == node })
 }
 
+type reopenRestoreOutcome uint8
+
+const (
+	reopenRestoreNone reopenRestoreOutcome = iota
+	reopenRestoreRestored
+	reopenRestoreAborted
+)
+
+// restoreReopenedParallelNode atomically checks runner cancellation and
+// Node.Stop's NodeAborted status against restoring the pre-reopen state,
+// following lock order r.mu -> n.mu -> Data.mu with no I/O or progress
+// reporting under lock.
 func (r *Runner) restoreReopenedParallelNode(
 	ctx context.Context, n *Node, live *liveChildRetryExec, err error, progressCh chan ProgressUpdate,
-) (bool, time.Time) {
-	logger.Warn(ctx, "Reopened parallel step setup failed before dispatch; restoring previous state", tag.Error(err))
+) (reopenRestoreOutcome, time.Time) {
+	if live == nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return reopenRestoreNone, time.Time{}
+	}
+	r.mu.RLock()
 	n.mu.Lock()
+	canceled := r.canceled != 0 || errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled)
+	aborted := n.Status() == ir.NodeAborted
+	if canceled || aborted {
+		if !aborted {
+			n.SetStatus(ir.NodeAborted)
+		}
+		n.cmd = nil
+		n.mu.Unlock()
+		r.mu.RUnlock()
+		r.report(ctx, progressCh, n)
+		return reopenRestoreAborted, time.Time{}
+	}
 	n.cmd = nil
-	n.mu.Unlock()
 	n.restoreState(live.previousStep, live.previousState)
+	n.mu.Unlock()
+	r.mu.RUnlock()
+
+	logger.Warn(ctx, "Reopened parallel step setup failed before dispatch; restoring previous state", tag.Error(err))
 	reportProgress(ctx, progressCh, ProgressUpdate{Node: n, Restored: true})
-	return true, live.previousState.FinishedAt
+	return reopenRestoreRestored, live.previousState.FinishedAt
 }
 
 // failPreparedNode handles a failure during step preparation before execution
@@ -1318,9 +1368,14 @@ func (r *Runner) failPreparedNode(
 	ctx context.Context, n *Node, err error, progressCh chan ProgressUpdate,
 ) (bool, time.Time) {
 	err = preferMaskedRead(ctx, n, err)
-	if live := n.liveChildRetryState(); live != nil && !r.isCanceled() && ctx.Err() == nil &&
-		!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-		return r.restoreReopenedParallelNode(ctx, n, live, err, progressCh)
+	if live := n.liveChildRetryState(); live != nil {
+		switch outcome, ts := r.restoreReopenedParallelNode(ctx, n, live, err, progressCh); outcome {
+		case reopenRestoreRestored:
+			return true, ts
+		case reopenRestoreAborted:
+			return false, time.Time{}
+		case reopenRestoreNone:
+		}
 	}
 	r.recordNodeError(n, err)
 	n.MarkError(err)

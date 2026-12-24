@@ -535,6 +535,7 @@ type finishedGroupOpts struct {
 	fanoutContinue    bool
 	fanoutOutput      string
 	fanoutOverride    func() (executor.Executor, bool)
+	logWriterFactory  runtime.LogWriterFactory
 	noHold            bool
 	withUnrelatedFail bool
 	unrelatedFailErr  error
@@ -680,7 +681,11 @@ func startFinishedGroup(t *testing.T, opts finishedGroupOpts) *finishedGroupFixt
 
 	ctx, cancel := context.WithCancel(executor.WithSubWorkflowRunner(t.Context(), f.children))
 	t.Cleanup(cancel)
-	f.ctx = runtime.NewContext(ctx, root, cfg.DAGRunID, "", runtime.WithRootDAGRun(ir.NewDAGRunRef(root.Name, cfg.DAGRunID)))
+	ctxOpts := []runtime.ContextOption{runtime.WithRootDAGRun(ir.NewDAGRunRef(root.Name, cfg.DAGRunID))}
+	if opts.logWriterFactory != nil {
+		ctxOpts = append(ctxOpts, runtime.WithLogWriterFactory(opts.logWriterFactory))
+	}
+	f.ctx = runtime.NewContext(ctx, root, cfg.DAGRunID, "", ctxOpts...)
 	go func() { f.done <- f.runner.Run(f.ctx, plan, nil) }()
 	synctest.Wait()
 
@@ -1739,8 +1744,98 @@ func TestFinishedParallelRetrySetupExecutorFailure(t *testing.T) {
 				require.Equal(t, []string{f.btc, f.sol, f.eth}, f.children.snapshot().started)
 			})
 		})
+
+		// Controllable barrier inside closePreparedOutputs (LogWriterFactory.Close):
+		// trigger a real Runner.Stop while fanout is cleaning up outputs before
+		// restoring, after every other node (hold) has already succeeded.
+		// Stop writes NodeAborted; restoration must observe it atomically and
+		// leave both fanout and the root run Aborted with no new ETH attempt.
+		t.Run("StopDuringPreDispatchCleanupNotOverwritten", func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				enteredCleanup := make(chan struct{})
+				releaseCleanup := make(chan struct{})
+				factory := &cleanupBarrierLogFactory{
+					targetStep:     "fanout",
+					blockOnClose:   2, // 1st close is initial fanout finish; 2nd is pre-dispatch restore cleanup
+					enteredCleanup: enteredCleanup,
+					releaseCleanup: releaseCleanup,
+				}
+				f := startFinishedGroup(t, finishedGroupOpts{
+					logWriterFactory: factory,
+				})
+				f.finishInitialFanout(t, ir.PartiallySucceeded)
+				fanout := f.plan.GetNodeByName("fanout")
+				require.Equal(t, ir.NodePartiallySucceeded, fanout.Status())
+				require.Equal(t, ir.NodeRunning, f.plan.GetNodeByName("hold").Status())
+
+				// Force setupExecutor to fail after Node.Prepare succeeds so
+				// restorePreDispatch runs closePreparedOutputs.
+				dag := runtime.GetDAGContext(f.ctx).DAG
+				dag.Steps[0].Dir = filepath.Join(dag.WorkingDir, "missing-subdir")
+
+				require.NoError(t, f.retryETH(originalAttempt))
+				<-enteredCleanup
+
+				// Complete hold first so every other node has already succeeded.
+				close(f.holdRelease)
+				synctest.Wait()
+				require.Equal(t, ir.NodeSucceeded, f.plan.GetNodeByName("hold").Status())
+
+				// Trigger a real Stop while fanout is paused in output cleanup.
+				f.runner.Signal(f.ctx, f.plan, syscall.SIGTERM, nil, false)
+				require.Equal(t, ir.NodeAborted, fanout.Status())
+
+				// Release output cleanup and verify restore does not overwrite
+				// NodeAborted (neither with PartiallySucceeded nor NodeFailed).
+				close(releaseCleanup)
+				<-f.done
+
+				require.Equal(t, ir.NodeSucceeded, f.plan.GetNodeByName("hold").Status())
+				require.Equal(t, ir.NodeAborted, fanout.Status())
+				require.Equal(t, ir.Aborted, f.runner.Status(f.ctx, f.plan))
+				require.Equal(t, []string{f.btc, f.sol, f.eth}, f.children.snapshot().started)
+			})
+		})
 	})
 }
+
+type cleanupBarrierLogFactory struct {
+	targetStep     string
+	blockOnClose   int32
+	stdoutCloses   atomic.Int32
+	enteredCleanup chan struct{}
+	releaseCleanup chan struct{}
+}
+
+func (f *cleanupBarrierLogFactory) NewStepWriter(_ context.Context, stepName string, streamType int) io.WriteCloser {
+	if stepName == f.targetStep && streamType == 1 {
+		return &barrierWriteCloser{factory: f}
+	}
+	return nopWriteCloser{}
+}
+
+type barrierWriteCloser struct {
+	factory *cleanupBarrierLogFactory
+	closed  atomic.Bool
+}
+
+func (*barrierWriteCloser) Write(p []byte) (int, error) { return len(p), nil }
+
+func (w *barrierWriteCloser) Close() error {
+	if !w.closed.CompareAndSwap(false, true) {
+		return nil
+	}
+	if w.factory.stdoutCloses.Add(1) == w.factory.blockOnClose {
+		close(w.factory.enteredCleanup)
+		<-w.factory.releaseCleanup
+	}
+	return nil
+}
+
+type nopWriteCloser struct{}
+
+func (nopWriteCloser) Write(p []byte) (int, error) { return len(p), nil }
+func (nopWriteCloser) Close() error                { return nil }
 
 // Both snapshot advertisement (NodesWithRetryOffers -> CanRetryInChild) and
 // serialized admission must restrict finished-group live child retry to
