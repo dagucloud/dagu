@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -164,6 +165,8 @@ func formatBlank(device string) error {
 	if err != nil {
 		return fmt.Errorf("format %s: %w: %s", device, err, bytes.TrimSpace(out))
 	}
+	// The host tells a new sandbox from one whose disk lost its start.
+	log.Printf("formatted the blank disk %s", device)
 	return nil
 }
 

@@ -48,10 +48,12 @@ standard error. A stream ends when both of its sides ended, or when the owner
 closed its connection.
 
 The console carries init's log, and its last line says why init ended when it
-fails. Init opens the console once, as the VM starts. The helper ends a VM
-whose guest opens it again, since the guest restarted, as after a panic of
-its kernel. It also ends a VM whose guest has not opened it 30 seconds after
-the start, since its kernel or init failed before.
+fails. Init logs `formatted the blank disk /dev/vdb` when it formats the
+disk: at the first start, or when the start of the disk was lost. Init opens
+the console once, as the VM starts. The helper ends a VM whose
+guest opens it again, since the guest restarted, as after a panic of its
+kernel. It also ends a VM whose guest has not opened it 30 seconds after the
+start, since its kernel or init failed before.
 
 ## Sharing folders
 
