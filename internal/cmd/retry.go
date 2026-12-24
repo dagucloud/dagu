@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v2/internal/rerun"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -35,6 +36,10 @@ func Retry() *cobra.Command {
 			Use:   "retry [flags] <DAG name or file>",
 			Short: "Retry a previously executed DAG-run with the same run ID",
 			Long: `Create a new run for a previously executed DAG-run using the same DAG-run ID.
+
+While the DAG-run is running, --step retries that failed step in the running
+attempt, then the steps that its failure blocked, and leaves other steps alone.
+The command returns once the DAG-run has accepted or refused the retry.
 
 Flags:
   --run-id string (required) Unique identifier of the DAG-run to retry.
@@ -102,7 +107,8 @@ func runRetry(ctx *Context, args []string) error {
 		return fmt.Errorf("DAG-run repository is not available")
 	}
 	dagRunID, _ := ctx.StringParam("run-id")
-	stepName, _ := ctx.StringParam("step")
+	requestedStep, _ := ctx.StringParam("step")
+	stepName := requestedStep
 	includeDownstream, err := ctx.Command.Flags().GetBool("downstream")
 	if err != nil {
 		return fmt.Errorf("failed to get --downstream: %w", err)
@@ -228,6 +234,30 @@ func runRetry(ctx *Context, args []string) error {
 	if !queueDispatchRetry && workerID == "local" && rootRun.Zero() {
 		if err := ctx.DAGRunMgr.CheckNewRun(ctx, runDefinition(ctx, dag), dagRunID); err != nil {
 			return err
+		}
+		if requestedStep != "" && retryPathValue == "" && status.Status == ir.Running {
+			err := rerun.Submit(ctx, ctx.Persistence.DAGRunRepository, ctx.DAGRunMgr, rerun.Request{
+				Root:       ref,
+				ChildRunID: subDAGRunID,
+				Step:       requestedStep,
+				Actor:      triggerActor,
+				RerunOptions: dagrun.RerunOptions{
+					IncludeDownstream:   includeDownstream,
+					BypassPreconditions: bypassPreconditions,
+				},
+			})
+			if err == nil {
+				logger.Info(ctx, "The running dag-run accepted the retry", tag.Step(requestedStep), tag.RunID(dagRunID))
+			}
+			if !errors.Is(err, rerun.ErrRunEnded) {
+				return err
+			}
+			if attempt, err = ctx.Persistence.DAGRunRepository.FindAttempt(ctx, ref); err != nil {
+				return fmt.Errorf("failed to find the record for dag-run ID %s: %w", dagRunID, err)
+			}
+			if status, err = attempt.ReadStatusUncached(ctx); err != nil {
+				return fmt.Errorf("failed to read status: %w", err)
+			}
 		}
 	}
 
