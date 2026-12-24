@@ -1228,24 +1228,30 @@ A script looks up what exists and changes only what is missing, so it can run
 again, and for another DAG. It stops at its first failure.
 
 - AWS: the script creates the OIDC provider, or adds the audience to it. A role
-  that exists keeps its permissions and its trust policy, to which the script
-  adds a statement for the `sub`. It changes nothing when the policy trusts the
-  `sub` already.
-- Google Cloud: the script creates the pool and its provider, or replaces the
-  provider's keys, attribute mapping, and attribute condition, and adds the
-  audience to those it has. The binding is added to the others.
+  that exists keeps its permissions and its trust policy. All DAGs of a server
+  share one statement there, to which the script adds the `sub`, since IAM limits
+  the length of a policy. Other statements, and other conditions of this one,
+  stay. It changes nothing when the policy trusts the `sub` already.
+- Google Cloud: the script creates the pool and its provider. For a provider that
+  exists, it replaces the keys and adds the audience to those it has. The
+  attribute mapping and the attribute condition stay. The binding is added to the
+  others.
 - Azure: the script creates the credential for the `sub`, or updates it. It
   finds out whether the client ID belongs to an application or to a managed
   identity.
-- Vault: the script enables the mount, or replaces its configuration, and so its
-  keys. A role that this setup made for another DAG gets the `sub` besides those
-  it has, and keeps its policies.
+- Vault: the script enables the mount, or replaces the keys of one that exists,
+  which keeps its other settings. A role that this setup made for another DAG gets
+  the `sub` besides those it has, and keeps its policies and the type of its
+  claims.
+
+A script says what it did once it did it.
 
 What exists can belong to another server or another login. A script changes
 nothing more when:
 
 - the Google Cloud provider or the Vault mount trusts another issuer. After
   the server's own issuer changes, the admin changes it there first
+- the Vault mount holds no keys, since it fetches them itself
 - the Vault role exists and this setup did not make it, as when it pins another
   issuer or audience. Its policies would go to the `sub`
 - it is not allowed to look, or the answer is another failure than that there is
@@ -1260,7 +1266,8 @@ For Google Cloud and Vault, the part per server is also a script of its own. It
 is for a key rotation, above all after a key leaked:
 
 - It gives the pool provider or the auth mount the keys that the server publishes
-  now, in place of all that it holds.
+  now, in place of all that it holds, and changes nothing else there. It creates
+  neither: when there is none, it says so and fails.
 - The DAG only says which pool provider or mount that is. The script needs no
   setting of the DAG, no `DAGU_ROLE`, and no service account. It reads and
   changes no role and grants nothing, so none of these can stop it.

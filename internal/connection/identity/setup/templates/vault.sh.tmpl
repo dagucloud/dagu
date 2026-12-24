@@ -2,23 +2,44 @@
 (
 set -e
 {{template "vault-server.sh.tmpl" .}}
-echo 'Per {{.Per}}: the role trusts its sub.' >&2
+if exists vault read "auth/$mount/config"; then
+  replace_keys
+else
+  if ! found=$(vault auth enable -path="$mount" jwt 2>&1); then
+    case $found in
+    *'path is already in use'*) ;;
+    *)
+      echo "$found" >&2
+      exit 1
+      ;;
+    esac
+  fi
+  vault write "auth/$mount/config" - <<'EOF'
+{{jsonIndent .Config}}
+EOF
+fi
+echo 'Once per server: the auth mount accepts the tokens of this Dagu server.' >&2
+
 role="auth/$mount/role/"{{sh .Role}}
 if ! exists vault read "$role"; then
   vault write "$role" - <<'EOF'
 {{jsonIndent .RoleConfig}}
 EOF
+  echo 'Per {{.Per}}: the new role trusts its sub.' >&2
   exit
 fi
 audiences=$(vault read -format=json -field=bound_audiences "$role" 2>/dev/null || echo none)
 claims=$(vault read -format=json -field=bound_claims "$role" 2>/dev/null || echo none)
 case $audiences$claims in
 *{{sh (json .Audience)}}*{{sh (print "\"iss\": " (json .Issuer))}}*{{sh (json .Subject)}}*)
-  echo "$role trusts the sub already." >&2
+  echo 'Per {{.Per}}: the role trusts its sub already.' >&2
   ;;
 *{{sh (json .Audience)}}*{{sh (print "\"iss\": " (json .Issuer))}}*'"sub": ['*)
   claims=$(printf '%s\n' "$claims" | sed {{sh (printf "s|\"sub\": \\[|&%s,|" (json .Subject))}})
-  printf '{"role_type": "jwt", "bound_claims": %s}\n' "$claims" | vault write "$role" -
+  {{- /* A write without the type of the claims makes it the default one. */}}
+  printf '{"role_type": "jwt", "bound_claims_type": "%s", "bound_claims": %s}\n' \
+    "$(vault read -field=bound_claims_type "$role")" "$claims" | vault write "$role" -
+  echo 'Per {{.Per}}: the role trusts its sub too.' >&2
   ;;
 *)
   echo "$role exists, and this setup did not make it. Give the identity another role." >&2

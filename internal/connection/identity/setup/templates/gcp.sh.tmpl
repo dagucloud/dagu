@@ -1,4 +1,4 @@
-{{notes "The provider accepts only tokens of one Dagu server, and the binding names one sub." "The project of the pool needs the APIs iam.googleapis.com, cloudresourcemanager.googleapis.com, iamcredentials.googleapis.com, and sts.googleapis.com." "This document holds the keys that the server publishes now. After a key rotation, run a new one." "The provider serves this server alone: its keys, its attribute mapping, and its attribute condition are replaced. Its audiences stay."}}
+{{notes "The provider accepts only tokens of one Dagu server, and the binding names one sub." "The project of the pool needs the APIs iam.googleapis.com, cloudresourcemanager.googleapis.com, iamcredentials.googleapis.com, and sts.googleapis.com." "This document holds the keys that the server publishes now. After a key rotation, run a new one." "The provider serves this server alone: the keys of one that exists are replaced. Its audiences, its attribute mapping, and its attribute condition stay."}}
 #
 {{- if .ServiceAccount}}
 # The DAG gets every role that the service account has.
@@ -18,7 +18,35 @@ set -e
 : "${DAGU_ROLE:?is not set}"
 {{- end}}
 {{template "gcp-server.sh.tmpl" .}}
-echo 'Per {{.Per}}: its sub gets the access.' >&2
+audience={{sh .Audience}}
+if exists gcloud iam workload-identity-pools providers describe "$provider"; then
+  check_issuer
+  audiences=$(gcloud iam workload-identity-pools providers describe "$provider" \
+    --format='value(oidc.allowedAudiences.list())')
+  if [ -z "$audiences" ]; then
+    audiences="//iam.googleapis.com/$provider,https://iam.googleapis.com/$provider"
+  fi
+  case ",$audiences," in
+  *",$audience,"*) ;;
+  *) audiences="$audiences,$audience" ;;
+  esac
+  gcloud iam workload-identity-pools providers update-oidc "$provider" \
+    --allowed-audiences="$audiences" \
+    --jwk-json-path="$keys"
+else
+  pool={{sh .Pool}}
+  if ! exists gcloud iam workload-identity-pools describe "$pool"; then
+    gcloud iam workload-identity-pools create "$pool"
+  fi
+  gcloud iam workload-identity-pools providers create-oidc "$provider" \
+    --issuer-uri={{sh .Issuer}} \
+    --allowed-audiences="$audience" \
+    --attribute-mapping=google.subject=assertion.sub \
+    --attribute-condition={{sh .Condition}} \
+    --jwk-json-path="$keys"
+fi
+echo 'Once per server: the pool provider accepts the tokens of this Dagu server.' >&2
+
 {{- if .ServiceAccount}}
 gcloud iam service-accounts add-iam-policy-binding \
   {{sh (print "projects/-/serviceAccounts/" .ServiceAccount)}} \
@@ -29,4 +57,5 @@ gcloud projects add-iam-policy-binding {{if .Project}}{{sh .Project}}{{else}}"$D
 {{- end}}
   --member={{sh .Principal}} \
   --condition=None
+echo 'Per {{.Per}}: its sub has the access.' >&2
 )

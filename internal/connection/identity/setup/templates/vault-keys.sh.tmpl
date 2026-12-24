@@ -1,8 +1,15 @@
 # This gives the auth mount the keys that the Dagu server publishes now, in
-# place of all that it holds. No role changes.
+# place of all that it holds. Its other settings and its roles stay.
 #
 # VAULT_ADDR must already name the Vault of the mount. The CLI sends your token
 # there, so set it only to a Vault that you know.
 (
 set -e
-{{template "vault-server.sh.tmpl" .}})
+{{template "vault-server.sh.tmpl" .}}
+if ! exists vault read "auth/$mount/config"; then
+  echo "There is no auth mount $mount to give keys to. The setup of a DAG makes it." >&2
+  exit 1
+fi
+replace_keys
+echo "The auth mount $mount trusts only the keys that this Dagu server publishes now." >&2
+)

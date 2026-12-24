@@ -199,7 +199,7 @@ func TestCLICalls(t *testing.T) {
 		require.Len(t, calls, 2, "a pool that another server has a provider in")
 		assert.Contains(t, calls[0].args, "create-oidc")
 
-		// The CLI updates a whole provider, which may serve another login.
+		// The provider may serve another login.
 		provider := []string{role, "STUB_EXISTS=providers?describe"}
 		assert.Empty(t, failingScript(t, script, append(provider, "STUB_ISSUER=https://token.actions.example.com")...))
 		for existing, want := range map[string]string{
@@ -213,6 +213,8 @@ func TestCLICalls(t *testing.T) {
 			require.Len(t, calls, 2)
 			assert.Contains(t, calls[0].args, "update-oidc")
 			assert.Equal(t, want, calls[0].flag(t, "--allowed-audiences"))
+			// The admin may have narrowed what the provider accepts.
+			assert.NotContains(t, strings.Join(calls[0].args, " "), "--attribute-")
 			// The keys replace those that the provider had, one of which can
 			// have leaked.
 			assert.JSONEq(t, string(fixture(t, "jwks.json")), calls[0].keyFile)
@@ -261,11 +263,16 @@ func TestCLICalls(t *testing.T) {
 		}`, calls[2].stdin)
 
 		// A mount that is set up already gets the same keys, and keeps none
-		// that it had, since one can have leaked.
+		// that it had, since one can have leaked. It keeps all else.
 		again := runScript(t, script, "STUB_EXISTS=/config")
 		require.Len(t, again, 2)
 		assert.Equal(t, calls[1].args, again[0].args)
-		assert.Equal(t, calls[1].stdin, again[0].stdin)
+		keys, err := json.Marshal(config.PublicKeys)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"bound_issuer": "`+ownIssuer+`", "default_role": "by-the-admin", "jwks_pairs": [],
+			"jwt_supported_algs": ["RS256"], "namespace_in_state": true, "jwt_validation_pubkeys": `+string(keys)+`}`, again[0].stdin)
+		assert.Empty(t, failingScript(t, script, "STUB_EXISTS=/config",
+			`STUB_CONFIG={"jwt_validation_pubkeys": [], "oidc_discovery_ca_pem": "-----BEGIN CERTIFICATE-----"}`), "a mount that fetches its keys")
 
 		// The CLI would send the admin's token to a Vault that the DAG names.
 		assert.Empty(t, failingScript(t, script, "VAULT_ADDR=https://vault.example.org"))
@@ -285,15 +292,18 @@ func TestCLICalls(t *testing.T) {
 		assert.Empty(t, failingScript(t, gcp.CLI, provider), "the whole setup needs DAGU_ROLE")
 		calls := runScript(t, gcp.Keys, provider)
 		require.Len(t, calls, 1)
-		assert.Contains(t, calls[0].args, "update-oidc")
+		assert.Equal(t, []string{"gcloud", "iam", "workload-identity-pools", "providers", "update-oidc", poolProvider,
+			"--jwk-json-path=" + calls[0].flag(t, "--jwk-json-path")}, calls[0].args)
 		assert.JSONEq(t, string(fixture(t, "jwks.json")), calls[0].keyFile)
 		assert.Empty(t, failingScript(t, gcp.Keys, provider, "STUB_ISSUER=https://token.actions.example.com"))
+		assert.Empty(t, failingScript(t, gcp.Keys), "no provider")
 
 		vault := caseNamed(t, "vault")
 		foreign := []string{"STUB_EXISTS=/config /role/", "STUB_AUDIENCES=[]", "STUB_CLAIMS="}
 		whole := failingScript(t, vault.CLI, foreign...)
 		require.Len(t, whole, 1, "the whole setup refuses the role")
 		assert.Equal(t, whole, runScript(t, vault.Keys, foreign...))
+		assert.Empty(t, failingScript(t, vault.Keys), "no mount")
 		assert.Empty(t, failingScript(t, vault.Keys, "STUB_EXISTS=/config", "STUB_ISSUER=https://gitlab.example.com"))
 	})
 
@@ -312,9 +322,12 @@ func TestCLICalls(t *testing.T) {
 
 		calls := runScript(t, script, role(audiences, claims("[\n    \""+dagSubject+"-2\"\n  ]"))...)
 		require.Len(t, calls, 2)
-		assert.JSONEq(t, `{"role_type": "jwt", "bound_claims": {
+		assert.JSONEq(t, `{"role_type": "jwt", "bound_claims_type": "string", "bound_claims": {
 			"iss": "`+ownIssuer+`", "root_dag": "dag:etl", "sub": ["`+dagSubject+`", "`+dagSubject+`-2"]
 		}}`, calls[1].stdin)
+		calls = runScript(t, script, append(role(audiences, claims("[\n    \"x-*\"\n  ]")), "STUB_CLAIMS_TYPE=glob")...)
+		require.Len(t, calls, 2)
+		assert.Contains(t, calls[1].stdin, `"bound_claims_type": "glob"`)
 		require.Len(t, runScript(t, script, role(audiences, claims("[\n    \""+dagSubject+"\"\n  ]"))...), 1, "a role that trusts the sub")
 
 		for name, env := range map[string][]string{
@@ -623,17 +636,35 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// vaultMountConfig is what Vault says of a mount that an admin gave a default
+// role. A write that lacks a setting resets it.
+const vaultMountConfig = `{
+  "bound_issuer": "` + ownIssuer + `",
+  "default_role": "by-the-admin",
+  "jwks_pairs": [],
+  "jwt_supported_algs": [
+    "RS256"
+  ],
+  "jwt_validation_pubkeys": [
+    "-----BEGIN PUBLIC KEY-----\nleaked\n-----END PUBLIC KEY-----",
+    "-----BEGIN PUBLIC KEY-----\nnext\n-----END PUBLIC KEY-----"
+  ],
+  "namespace_in_state": true
+}`
+
 const cliStub = `#!/bin/sh
 case "$*" in
 "sts get-caller-identity "*) echo "$STUB_ACCOUNT"; exit ;;
 "iam get-role "*--query=Role.Arn*) echo "$STUB_ROLE_ARN"; exit ;;
 "iam get-role "*"--query=length("*) echo "$STUB_TRUSTING"; exit ;;
-"iam get-role "*"--query=merge("*) echo merged; exit ;;
+"iam get-role "*"--query="*"merge("*) echo merged; exit ;;
 "ad sp show "*) echo "$STUB_MANAGED_IDENTITY"; exit ;;
 "ad app federated-credential list "*) echo "$STUB_CREDENTIAL"; exit ;;
 *" describe "*oidc.issuerUri*) echo "$STUB_ISSUER"; exit ;;
 *" describe "*oidc.allowedAudiences*) echo "$STUB_AUDIENCES"; exit ;;
 "read "*-field=bound_issuer*) printf %s "$STUB_ISSUER"; exit ;;
+"read -format=json -field=data "*) printf %s "$STUB_CONFIG"; exit ;;
+"read "*-field=bound_claims_type*) printf %s "$STUB_CLAIMS_TYPE"; exit ;;
 "read "*-field=bound_audiences*) printf %s "$STUB_AUDIENCES"; exit ;;
 "read "*-field=bound_claims*)
   # Vault leaves out a field that is null.
@@ -695,6 +726,7 @@ func execScript(t *testing.T, script string, env ...string) ([]cliCall, error) {
 	cmd.Dir = workDir
 	cmd.Env = append(os.Environ(), "PATH="+stubBin+string(os.PathListSeparator)+os.Getenv("PATH"), "STUB_CALLS="+callsDir,
 		"STUB_ACCOUNT=111122223333", "STUB_ISSUER="+ownIssuer, "STUB_AUDIENCES="+gcpAudience,
+		"STUB_CONFIG="+vaultMountConfig, "STUB_CLAIMS_TYPE=string",
 		// The words by which the three CLIs say that there is no such thing.
 		"STUB_READ_ERROR=NoSuchEntity NOT_FOUND No value found at auth/jwt/config",
 		"VAULT_ADDR="+vaultAddress, "VAULT_NAMESPACE=of-the-admin", "VAULT_AGENT_ADDR=http://127.0.0.1:8100", "VAULT_FORMAT=json")

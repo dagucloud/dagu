@@ -12,7 +12,6 @@
 set -e
 echo 'Once per server: nothing. Azure trusts each sub by itself.' >&2
 
-echo 'Per namespace: the application or managed identity trusts its sub.' >&2
 client_id=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
 name=dagu-namespace-plant-334a2ecd
 if ! managed_identity=$(az ad sp show --id="$client_id" --output=tsv \
@@ -31,6 +30,7 @@ if [ -n "$managed_identity" ]; then
     --issuer='https://console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34' \
     --subject='server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:namespace:plant' \
     --audiences='api://AzureADTokenExchange'
+  echo 'Per namespace: the managed identity trusts its sub.' >&2
   exit
 fi
 credential='{
@@ -49,4 +49,5 @@ if [ -n "$found" ]; then
 else
   az ad app federated-credential create --id="$client_id" --parameters="$credential"
 fi
+echo 'Per namespace: the application trusts its sub.' >&2
 )

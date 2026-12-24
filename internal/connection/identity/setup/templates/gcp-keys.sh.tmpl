@@ -1,5 +1,13 @@
 # This gives the pool provider the keys that the Dagu server publishes now, in
-# place of all that it holds. It grants nothing, and no trust of a DAG changes.
+# place of all that it holds. It changes nothing else.
 (
 set -e
-{{template "gcp-server.sh.tmpl" .}})
+{{template "gcp-server.sh.tmpl" .}}
+if ! exists gcloud iam workload-identity-pools providers describe "$provider"; then
+  echo "There is no pool provider $provider to give keys to. The setup of a DAG makes it." >&2
+  exit 1
+fi
+check_issuer
+gcloud iam workload-identity-pools providers update-oidc "$provider" --jwk-json-path="$keys"
+echo "The pool provider trusts only the keys that this Dagu server publishes now." >&2
+)

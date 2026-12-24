@@ -34,8 +34,9 @@ type awsData struct {
 	NewAudience any
 	Policy      iamPolicy
 	// TrustingQuery counts the statements of the role's policy that accept
-	// the subject, and MergeQuery returns the policy with one that does. Both
-	// are JMESPath, which the AWS CLI evaluates.
+	// the subject. MergeQuery returns the policy with the subject in the
+	// statement that trusts this server: one per DAG would soon exceed the
+	// length that IAM allows. Both are JMESPath, which the AWS CLI evaluates.
 	TrustingQuery string
 	MergeQuery    string
 	// ServerName names the Terraform blocks that a server needs once in an
@@ -53,7 +54,7 @@ type iamStatement struct {
 	Effect    string
 	Principal map[string]string
 	Action    string
-	Condition map[string]map[string]string
+	Condition map[string]map[string]any
 }
 
 // aws returns the setup of an IAM OIDC provider for the trust's issuer, and
@@ -87,23 +88,32 @@ func aws(t trust, target ir.AWSIdentity) (*Setup, error) {
 		RoleBlock:   terraformName(name, account, name),
 	}
 	data.NewAudience = map[string]string{"OpenIDConnectProviderArn": data.ProviderARN, "ClientID": t.Audience}
-	statement := iamStatement{
-		Effect:    "Allow",
-		Principal: map[string]string{"Federated": data.ProviderARN},
-		Action:    "sts:AssumeRoleWithWebIdentity",
-		Condition: map[string]map[string]string{"StringEquals": {data.AudienceKey: t.Audience, data.SubjectKey: t.Subject}},
+	const action = "sts:AssumeRoleWithWebIdentity"
+	trusting := func(subject any) iamStatement {
+		return iamStatement{
+			Effect:    "Allow",
+			Principal: map[string]string{"Federated": data.ProviderARN},
+			Action:    action,
+			Condition: map[string]map[string]any{"StringEquals": {data.AudienceKey: t.Audience, data.SubjectKey: subject}},
+		}
 	}
-	data.Policy = iamPolicy{Version: "2012-10-17", Statement: []iamStatement{statement}}
-	added, err := compactJSON(statement)
+	data.Policy = iamPolicy{Version: "2012-10-17", Statement: []iamStatement{trusting(t.Subject)}}
+	empty, err := compactJSON(trusting([]string{}))
 	if err != nil {
 		return nil, err
 	}
 	// IAM also takes a single statement, and a single value, without a list.
 	// Flattening a list of either gives the same list for both.
-	const policy = "Role.AssumeRolePolicyDocument"
-	data.TrustingQuery = fmt.Sprintf(`length([%s.Statement][] | [?Effect=='Allow' && contains([Condition.StringEquals."%s"][], '%s') && contains([Condition.StringEquals."%s"][], '%s')])`,
-		policy, data.SubjectKey, t.Subject, data.AudienceKey, t.Audience)
-	data.MergeQuery = fmt.Sprintf("merge(%[1]s, {Statement: [%[1]s.Statement, `%[2]s`][]})", policy, added)
+	const statements = "Role.AssumeRolePolicyDocument | [Statement][]"
+	data.TrustingQuery = fmt.Sprintf(`length(%s | [?Effect=='Allow' && contains([Condition.StringEquals."%s"][], '%s') && contains([Condition.StringEquals."%s"][], '%s')])`,
+		statements, data.SubjectKey, t.Subject, data.AudienceKey, t.Audience)
+	ofServer := fmt.Sprintf(`Effect=='Allow' && Principal.Federated=='%s' && Action=='%s' && contains([Condition.StringEquals."%s"][], '%s') && Condition.StringEquals."%s"`,
+		data.ProviderARN, action, data.AudienceKey, t.Audience, data.SubjectKey)
+	data.MergeQuery = fmt.Sprintf("Role.AssumeRolePolicyDocument"+
+		" | {Policy: @, Own: ([Statement][] | [?%[1]s]) || `[%[2]s]`, Others: [Statement][] | [?!(%[1]s)]}"+
+		" | merge(Policy, {Statement: [Others, Own[1:], merge(Own[0], {Condition: merge(Own[0].Condition,"+
+		` {StringEquals: merge(Own[0].Condition.StringEquals, {"%[3]s": [[Own[0].Condition.StringEquals."%[3]s"][], '%[4]s'][]})})})][]})`,
+		ofServer, empty, data.SubjectKey, t.Subject)
 	return renderSetup("aws", data)
 }
 

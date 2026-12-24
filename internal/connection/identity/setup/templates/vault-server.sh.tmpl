@@ -11,24 +11,26 @@ export VAULT_NAMESPACE={{sh .Namespace}}
 unset VAULT_NAMESPACE
 {{- end}}
 {{template "exists" "No value found at "}}
-
-echo 'Once per server: the auth mount accepts the tokens of this Dagu server.' >&2
 mount={{sh .Mount}}
-if exists vault read "auth/$mount/config"; then
+{{- /* A write replaces the whole configuration of a mount, so replace_keys
+writes back what it read, with the keys that the server publishes now in place of
+all that the mount held. */}}
+replace_keys() {
   found=$(vault read -field=bound_issuer "auth/$mount/config")
   if [ "$found" != {{sh .Issuer}} ]; then
     echo "The auth mount $mount serves another issuer: $found. Give the identity another mount." >&2
     exit 1
   fi
-elif ! found=$(vault auth enable -path="$mount" jwt 2>&1); then
-  case $found in
-  *'path is already in use'*) ;;
+  config=$(vault read -format=json -field=data "auth/$mount/config")
+  case $config in
+  *'"jwt_validation_pubkeys": ['[!]]*) ;;
   *)
-    echo "$found" >&2
+    echo "The auth mount $mount holds no keys that this could replace: it fetches them." >&2
     exit 1
     ;;
   esac
-fi
-vault write "auth/$mount/config" - <<'EOF'
-{{jsonIndent .Config}}
-EOF
+  {
+    printf '{"jwt_validation_pubkeys": %s,\n' {{sh (json .Config.JWTValidationPubKeys)}}
+    printf '%s\n' "$config" | sed -e 1d -e '/^  "jwt_validation_pubkeys": \[$/,/^  \],$/d'
+  } | vault write "auth/$mount/config" -
+}

@@ -490,7 +490,7 @@ issuer, `sub`, and audience filled in:
 
 | Provider | Once per server | Per DAG |
 | --- | --- | --- |
-| `aws` | IAM OIDC provider | A statement in the role's trust policy |
+| `aws` | IAM OIDC provider | The `sub` in the server's statement of the role's trust policy |
 | `gcp` | Pool, and an OIDC provider with the current JWKS | The principal's binding |
 | `azure` | Nothing | Federated identity credential on the app or managed identity |
 | `vault` | JWT auth mount with the PEM keys | The `sub` in the `bound_claims` of a role |
@@ -501,8 +501,8 @@ issuer, `sub`, and audience filled in:
   `sub` to the role's trust, and replaces neither the trust nor a permission.
   It stops at an issuer or a role that belongs to something else. So nobody
   has to say what exists.
-- After a rotation, `--format keys` prints only the part per server for Google and
-  Vault, which replaces the keys there.
+- After a rotation, `--format keys` prints a script for Google and Vault that
+  replaces the keys there and changes nothing else.
 - `POST /identity/setup` is the one implementation. The CLI, the Connections
   page, and the identity panel of a DAG show what it returns.
 

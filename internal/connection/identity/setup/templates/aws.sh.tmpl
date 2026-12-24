@@ -10,14 +10,13 @@ if [ "$signed_in" != "$account" ]; then
   exit 1
 fi
 
-echo 'Once per server: IAM accepts the tokens of this Dagu server.' >&2
 if exists aws iam get-open-id-connect-provider --open-id-connect-provider-arn={{sh .ProviderARN}}; then
   aws iam add-client-id-to-open-id-connect-provider --cli-input-json {{sh (json .NewAudience)}}
 else
   aws iam create-open-id-connect-provider --cli-input-json {{sh (json .NewProvider)}}
 fi
+echo 'Once per server: IAM accepts the tokens of this Dagu server.' >&2
 
-echo 'Per {{.Per}}: the role trusts its sub.' >&2
 arn={{sh .RoleARN}}
 role={{sh .RoleName}}
 if exists aws iam get-role --role-name="$role"; then
@@ -39,4 +38,5 @@ else
     --path={{sh .RolePath}} \
     --assume-role-policy-document={{sh (jsonIndent .Policy)}}
 fi
+echo 'Per {{.Per}}: the role trusts its sub.' >&2
 )

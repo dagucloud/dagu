@@ -3,7 +3,6 @@
 set -e
 echo 'Once per server: nothing. Azure trusts each sub by itself.' >&2
 
-echo 'Per {{.Per}}: the application or managed identity trusts its sub.' >&2
 client_id={{sh .ClientID}}
 name={{sh .CredentialName}}
 if ! managed_identity=$(az ad sp show --id="$client_id" --output=tsv \
@@ -22,6 +21,7 @@ if [ -n "$managed_identity" ]; then
     --issuer={{sh .Issuer}} \
     --subject={{sh .Subject}} \
     --audiences={{sh .Audience}}
+  echo 'Per {{.Per}}: the managed identity trusts its sub.' >&2
   exit
 fi
 credential={{sh (jsonIndent .Credential)}}
@@ -33,4 +33,5 @@ if [ -n "$found" ]; then
 else
   az ad app federated-credential create --id="$client_id" --parameters="$credential"
 fi
+echo 'Per {{.Per}}: the application trusts its sub.' >&2
 )
