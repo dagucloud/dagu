@@ -185,6 +185,32 @@ func TestShares(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(work, "old"))
 	assertContent(output, "new")
 
+	// A share of a folder or a file that the host removed, as one made
+	// before the host made it again, fails and leaves the shares mounted at
+	// its path.
+	shareRemoved := func(name string, folder bool) {
+		t.Helper()
+		removed, shown := filepath.Join(root, "removed", name), filepath.Join(s.root, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(removed), 0o755))
+		if folder {
+			require.NoError(t, os.Mkdir(removed, 0o755))
+			require.NoError(t, os.Mkdir(shown, 0o755))
+		} else {
+			require.NoError(t, os.WriteFile(removed, nil, 0o600))
+			require.NoError(t, os.WriteFile(shown, nil, 0o600))
+		}
+		require.NoError(t, unix.Mount(removed, shown, "", unix.MS_BIND, ""))
+		require.NoError(t, os.Remove(removed))
+	}
+	shareRemoved("removed", true)
+	shareRemoved("removedFile", false)
+	mounts = mountCount(t, filepath.Join(root, "sandbox"))
+	assert.ErrorContains(t, s.mount([]wire.Share{{Name: "removed", Path: work}}), "the host removed what it shared as removed")
+	assert.ErrorContains(t, s.mount([]wire.Share{{Name: "removedFile", Path: output}}), "the host removed what it shared as removedFile")
+	assert.Equal(t, mounts, mountCount(t, filepath.Join(root, "sandbox")))
+	assert.FileExists(t, filepath.Join(work, "new"))
+	assertContent(output, "new")
+
 	// The host removed the folder and made it again, and shares a folder
 	// below it.
 	require.NoError(t, os.RemoveAll(filepath.Join(s.root, "2")))

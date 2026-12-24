@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"path"
 	"runtime"
 	"slices"
@@ -30,7 +31,8 @@ const excludeRoot = "/.dagu/exclude"
 // open files of another. A mount that shows a folder or file that was
 // removed is detached once a later share at or below its path fails on it,
 // so that the path shows what is below the mount. Open files of a detached
-// mount stay usable.
+// mount stay usable. A share that shows a folder or file that the kernel
+// knows was removed fails, and leaves the mounts as they are.
 type shares struct {
 	// root is the folder in which the host shares each under its name.
 	root string
@@ -96,6 +98,15 @@ func (s *shares) bind(share wire.Share) error {
 	if kind != unix.S_IFDIR && kind != unix.S_IFREG {
 		return fmt.Errorf("the host shared %s, which is neither a folder nor a file", share.Name)
 	}
+	// Mounted, a removed folder or file would hide the share mounted at its
+	// path, and what a command writes there would not reach the host. Linux
+	// refuses to mount one, gVisor does not.
+	switch removed, err := wasRemoved(source, path.Join(s.root, share.Name)); {
+	case err != nil:
+		return err
+	case removed:
+		return fmt.Errorf("the host removed what it shared as %s", share.Name)
+	}
 	// A pass that detaches a mount ends with errDetached, and the next one
 	// walks the path again. The passes end, since each detaches a mount.
 	for {
@@ -141,6 +152,15 @@ func bindAt(source int, st unix.Stat_t, p string) error {
 		return fmt.Errorf("%s is in the way of the share: %w", p, kindError(fileType(shown)))
 	}
 	if err := bind(source, target); err != nil {
+		// A mount fails with ENOENT also when its source was removed, as
+		// after bind checked it. The mount at p then stays.
+		removed, checkErr := wasRemoved(target, p)
+		if checkErr != nil {
+			return checkErr
+		}
+		if !removed {
+			return err
+		}
 		return detachRemoved(target, p, err)
 	}
 	return nil
@@ -150,11 +170,13 @@ func bindAt(source int, st unix.Stat_t, p string) error {
 // detached, after which its path shows what is below the mount.
 var errDetached = errors.New("a mount of a removed file was detached")
 
-// detachRemoved handles err, the error of making a file in the folder fd or
-// of mounting at fd, whose path is p. Both fail with ENOENT when fd was
-// removed. If fd is then the root of a mount, as a share is whose folder or
-// file the host removed, detachRemoved detaches the mount and returns
-// errDetached. Otherwise it returns err.
+// detachRemoved handles err, the error of making a file in the folder fd, or
+// of mounting at fd once wasRemoved showed fd removed. p is the path of fd.
+// ENOENT then means that fd was removed: making a file fails so only in a
+// removed folder, and a mount fails so also when its source was removed.
+// If fd is the root of a mount, as a share is whose folder or file the host
+// removed, detachRemoved detaches the mount and returns errDetached.
+// Otherwise it returns err.
 func detachRemoved(fd int, p string, err error) error {
 	if !errors.Is(err, unix.ENOENT) {
 		return err
@@ -286,6 +308,18 @@ func openAt(dir int, walked, name string) (int, unix.Stat_t, error) {
 		return -1, st, err
 	}
 	return fd, st, nil
+}
+
+// wasRemoved reports whether fd, opened at p, shows a folder or file that was
+// removed. The kernel then shows the path of fd with " (deleted)" after it,
+// if it knows of the removal. gVisor does not know when the host removed a
+// file that the gofer serves.
+func wasRemoved(fd int, p string) (bool, error) {
+	link, err := os.Readlink(fdPath(fd))
+	if err != nil {
+		return false, err
+	}
+	return link == p+" (deleted)", nil
 }
 
 // fileType returns the type of a file, the S_IFMT bits of its mode.
