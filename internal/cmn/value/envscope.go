@@ -40,6 +40,7 @@ const (
 	EnvSourcePresolved EnvSource = "presolved_build" // From presolved build env transport
 	EnvSourceSecret    EnvSource = "secret"          // From secrets
 	EnvSourceStepEnv   EnvSource = "step_env"        // From step.env field
+	EnvSourceTools     EnvSource = "tools"           // From the tools of the DAG on this host
 )
 
 // EnvSourceStep is deprecated: use EnvSourceOutput instead
@@ -483,6 +484,12 @@ func (e *EnvScope) collectMasked(result map[string]string) {
 // AllUserEnvs returns all entries excluding OS environment.
 func (e *EnvScope) AllUserEnvs() map[string]string {
 	return e.collectAll(func(entry EnvEntry) bool { return entry.Source != EnvSourceOS })
+}
+
+// AllExcept returns all entries except those of the given sources. A name
+// whose entry is excluded keeps the entry that it shadows, if any.
+func (e *EnvScope) AllExcept(sources ...EnvSource) map[string]string {
+	return e.collectAll(func(entry EnvEntry) bool { return !slices.Contains(sources, entry.Source) })
 }
 
 // collectAllEntries gathers the effective entry for every name across the full

@@ -794,7 +794,7 @@ func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, 
 	queuedRun := opts.workerID != "local"
 
 	as := ctx.runtimeStores()
-	extraEnvs, err := opts.prepareTools(ctx, d)
+	toolEnvs, err := opts.prepareTools(ctx, d)
 	if err != nil {
 		return err
 	}
@@ -815,7 +815,7 @@ func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, 
 		opts.withTestOptions(agent.Options{
 			ParentDAGRun:             opts.parent,
 			ProgressDisplay:          shouldEnableProgress(ctx),
-			ExtraEnvs:                extraEnvs,
+			ToolEnvs:                 toolEnvs,
 			WorkerID:                 opts.workerID,
 			AttemptID:                agentAttemptID(opts.attemptID, opts.preparedAttempt),
 			QueuedRun:                queuedRun,

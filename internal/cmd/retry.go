@@ -776,7 +776,7 @@ func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts run
 
 	as := ctx.runtimeStores()
 	triggerType := queue.ExecutionTriggerType(status)
-	extraEnvs, err := opts.prepareTools(ctx, dag)
+	toolEnvs, err := opts.prepareTools(ctx, dag)
 	if err != nil {
 		return err
 	}
@@ -794,7 +794,7 @@ func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts run
 			RetryTarget:              status,
 			ParentDAGRun:             status.Parent,
 			ProgressDisplay:          shouldEnableProgress(ctx),
-			ExtraEnvs:                extraEnvs,
+			ToolEnvs:                 toolEnvs,
 			StepRetry:                opts.step,
 			IncludeDownstream:        opts.includeDownstream,
 			BypassPreconditions:      opts.bypassPreconditions,
