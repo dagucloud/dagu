@@ -1,0 +1,114 @@
+# The sandbox VM on a Mac
+
+On a Mac with Apple silicon, a sandbox is a Linux VM (RFC 039, "What a
+sandbox is"). These are its parts:
+
+| Part | Source | Built by |
+| --- | --- | --- |
+| `dagu-sandbox-vm`, the helper that starts the VM | `helper/` | `make sandbox-vm-helper` |
+| The guest kernel and a static `mke2fs` | `kernel/` | the Sandbox VM workflow |
+| The initial RAM disk, with init and `mke2fs` | `initrd/`, `internal/sandbox/init` | `make sandbox-vm` |
+
+`make sandbox-vm` writes `dagu-sandbox-vm`, `dagu-sandbox-vm-kernel`, and
+`dagu-sandbox-vm-initrd` to `.local/bin`.
+
+## Starting a VM
+
+One process owns a sandbox. To start its VM, the owner:
+
+1. Takes the image from `internal/sandbox/image`. Its `RootFS` is the root
+   disk.
+2. Makes the sandbox's disk once: an empty file of the sandbox's `disk` size,
+   such as `truncate -s 20g disk.img`. It stays sparse. At the first start,
+   init formats it as ext4.
+3. Listens on two Unix sockets, for the streams of init and for its console.
+4. Starts the helper, and keeps its standard input open:
+
+```sh
+dagu-sandbox-vm --kernel dagu-sandbox-vm-kernel --initrd dagu-sandbox-vm-initrd \
+  --root rootfs.erofs --disk disk.img --cpus 2 --memory 2048 \
+  --host host.sock --console console.sock
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--kernel`, `--initrd` | The guest kernel and the initial RAM disk |
+| `--root` | The image, an EROFS file that the guest reads only |
+| `--disk` | The sandbox's own disk, which keeps what it writes |
+| `--cpus` | The number of CPUs |
+| `--memory` | The memory in MiB |
+| `--host` | Each stream that init opens at `wire.HostPort` joins a new connection to this socket |
+| `--console` | The stream that init opens at `wire.ConsolePort` joins a connection to this socket |
+
+The owner serves the `--host` streams as the streams at `wire.HostSocket`
+under gVisor: package `guest` describes how. Each starts with a hello.
+
+The console carries init's log, and its last line says why init ended when it
+fails. Init opens the console once. The helper ends a VM whose guest opens it
+again, since the guest restarted, as after a panic of its kernel.
+
+## Sharing folders
+
+Each line of the helper's standard input shares a folder of the Mac:
+
+```json
+{"name": "1", "path": "/Users/me/project"}
+```
+
+The helper answers each line with one line on standard output: `{}`, or
+`{"error": "..."}`. After `{}`, the guest sees the folder at once, at
+`wire.ShareRoot` under its name, and a command can use it. A name is shared
+once, and a share stays until the VM ends.
+
+Only folders can be shared. A file that a command needs, such as the one that
+`DAGU_OUTPUT_FILE` names, cannot be shared alone.
+
+In a shared folder, what the guest writes belongs to the user that runs the
+helper, and the guest sees every file as root's. A change of owner in the
+guest changes nothing.
+
+## Stopping a VM
+
+| The owner | The VM |
+| --- | --- |
+| Closes the console | Init ends every process, writes its disk, and powers off. The helper exits with 0 |
+| Closes standard input, or goes away, even by `kill -9` | Ends at once, and the helper exits with 0 or is gone |
+
+A VM that ended at once has its disk as after a power loss. ext4 recovers at
+the next start, and what was not written to the disk yet is lost.
+
+The helper exits with 1 and a message on standard error when it cannot start
+the VM, when the VM fails, or when the guest restarted.
+
+## The guest kernel
+
+`kernel/build.sh` builds Linux and `mke2fs` from upstream sources in the
+container of `kernel/Dockerfile`. The container pins its compiler by a Debian
+snapshot, and the sources by digest, so that a build gives the same bytes each
+time. `kernel/config` lists what the kernel has beyond `allnoconfig`.
+
+The build runs in CI, not on a laptop, and is cached by its inputs. A push to
+`main` publishes the kernel and `mke2fs` as assets of the release
+`sandbox-vm`, each named with its digest, such as `kernel-<sha256>`.
+`kernel/SHA256SUMS` names the digests, and `kernel/fetch.sh` downloads them
+for `make sandbox-vm`. A release asset stays as long as the release, so every
+commit's `SHA256SUMS` keeps naming files that exist, and a release of Dagu
+can take them from there. The prerelease `sandbox-vm` never becomes the
+repository's latest release.
+
+To change the kernel:
+
+1. Change `kernel/Dockerfile`, `kernel/build.sh`, or `kernel/config`, and push.
+   The workflow fails at its check, and prints the new digests.
+2. Write them to `kernel/SHA256SUMS`, and push. The cache of the build is
+   keyed on that file too, so the workflow builds again from the start, and
+   its check shows that the build reproduces them.
+
+A pull request uploads the build as the artifact `sandbox-vm-kernel`, for
+`gh run download` before the merge.
+
+## What it needs of macOS
+
+The helper needs macOS 12 or later, for the shared folders, which can change
+while the VM runs, and for the synchronization mode of the disk. `make` builds
+it for macOS 12. Dagu itself, built with Go 1.27, needs macOS 13.
