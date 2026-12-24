@@ -47,7 +47,8 @@ func TestLinkedExecutable(t *testing.T) {
 
 // TestProgramsOfOtherRelease checks that a step of a dagu without the
 // programs of its release beside it, or with those of another one, fails
-// before Dagu makes a folder for the sandbox or pulls its image.
+// with what dagu sandbox check reports, before Dagu makes a folder for the
+// sandbox or pulls its image.
 func TestProgramsOfOtherRelease(t *testing.T) {
 	requireHost(t)
 	exe, err := os.Executable()
@@ -98,7 +99,8 @@ func TestProgramsOfOtherRelease(t *testing.T) {
 			cmd.Stdin = bytes.NewReader(config)
 			out, err := cmd.CombinedOutput()
 			require.Error(t, err)
-			assert.Contains(t, string(out), "dagu runs sandboxes only with the programs of its own release")
+			assert.Contains(t, string(out), "this host cannot start a sandbox:\n- dagu runs sandboxes only with the programs of its own release")
+			assert.Contains(t, string(out), "Install the programs beside dagu, or build them with: make sandbox")
 			made, err := os.ReadDir(h.Dir)
 			require.NoError(t, err)
 			assert.Empty(t, made, "nothing is in the folder of sandboxes")

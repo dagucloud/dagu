@@ -131,9 +131,12 @@ func open(ctx context.Context, host Host, req Request, shell bool) (*Sandbox, er
 		return nil, err
 	}
 	// A host without the programs of this release fails before it makes a
-	// folder or pulls an image.
+	// folder or pulls an image, with all that check finds it lacks.
 	programs, err := k.verify("")
 	if err != nil {
+		if check := k.check(); check != nil {
+			return nil, check
+		}
 		return nil, err
 	}
 	dir, cfg, err := boxOf(ctx, host, req)
