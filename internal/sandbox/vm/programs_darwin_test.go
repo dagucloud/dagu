@@ -16,11 +16,13 @@ import (
 )
 
 // TestInodePath checks that the path of an opened program runs the file
-// that was opened, and never the one that an upgrade put at its path.
+// that was opened, and never the one that an upgrade put at its path, and
+// that a program replaced before its start fails it.
 func TestInodePath(t *testing.T) {
 	dir := t.TempDir()
 	program := filepath.Join(dir, "program")
 	require.NoError(t, os.WriteFile(program, []byte("#!/bin/sh\necho checked\n"), 0o700)) //nolint:gosec // a test program
+
 	f, err := os.Open(program) //nolint:gosec // a test program
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = f.Close() })
@@ -36,4 +38,6 @@ func TestInodePath(t *testing.T) {
 	out, err = exec.Command(path).Output() //nolint:gosec // a test program
 	assert.Error(t, err)
 	assert.Empty(t, out)
+	_, err = inodePath(f)
+	assert.ErrorContains(t, err, "was replaced")
 }

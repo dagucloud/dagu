@@ -383,9 +383,17 @@ func inodePath(f *os.File) (string, error) {
 		return "", fmt.Errorf("stat %s: %w", f.Name(), err)
 	}
 	path := fmt.Sprintf("/.vol/%d/%d", st.Dev, st.Ino)
-	var at unix.Stat_t
-	if err := unix.Stat(path, &at); err != nil || at.Dev != st.Dev || at.Ino != st.Ino {
-		return "", fmt.Errorf("the volume of %s does not reach its files by their inodes, as APFS does", f.Name())
+	if names(path, st) {
+		return path, nil
 	}
-	return path, nil
+	if !names(f.Name(), st) {
+		return "", fmt.Errorf("%s was replaced while the sandbox started", f.Name())
+	}
+	return "", fmt.Errorf("the volume of %s does not reach its files by their inodes, as APFS does", f.Name())
+}
+
+// names reports whether path names the file whose status is st.
+func names(path string, st unix.Stat_t) bool {
+	var at unix.Stat_t
+	return unix.Stat(path, &at) == nil && at.Dev == st.Dev && at.Ino == st.Ino
 }
