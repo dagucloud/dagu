@@ -222,7 +222,9 @@ func (s *Sandbox) Command(ctx context.Context, shares []string, name string, arg
 	}
 }
 
-// Close ends the use of the sandbox by the step. Commands that run go on.
+// Close ends the use of the sandbox by the step. The commands of the step
+// that still run end, as the processes of a step do when it ends, and their
+// Wait returns an error.
 func (s *Sandbox) Close() error {
 	return s.lease.Close()
 }

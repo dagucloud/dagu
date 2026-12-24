@@ -487,6 +487,41 @@ func TestFailedSave(t *testing.T) {
 	assert.Equal(t, "saved", mustSh(t, sb, "cat /root/file"))
 }
 
+// TestUnstartedCommand checks that a command that a step does not start
+// keeps no other command from starting.
+func TestUnstartedCommand(t *testing.T) {
+	requireHost(t)
+	sb := open(t, named("unstarted"))
+	defer func() { _ = sb.Close() }()
+	_, err := sb.Command(context.Background(), nil, "/bin/true")
+	require.NoError(t, err)
+	assert.Equal(t, "next", mustSh(t, sb, "echo next"))
+}
+
+// TestCloseEndsCommands checks that the end of the use of a sandbox by a
+// step ends the commands of the step that still run, and no other.
+func TestCloseEndsCommands(t *testing.T) {
+	requireHost(t)
+	req := named("close")
+	other := open(t, req)
+	defer func() { _ = other.Close() }()
+	running := startSh(t, other, "echo started; exec sleep 1004")
+	sb := open(t, req)
+	done := startSh(t, sb, "echo started; exec sleep 1003")
+	require.NoError(t, sb.Close())
+	assert.Error(t, <-done)
+	eventually(t, 10*time.Second, func() bool {
+		out, _ := sh(t, other, "pgrep -f 'sleep 100[3]' || echo none")
+		return strings.TrimSpace(out) == "none"
+	}, "the command of the closed lease ended")
+	assert.Equal(t, "running", mustSh(t, other, "pgrep -f 'sleep 100[4]' >/dev/null && echo running"))
+	select {
+	case err := <-running:
+		t.Fatalf("the command of another step ended: %v", err)
+	default:
+	}
+}
+
 // opened is the outcome of an Open.
 type opened struct {
 	sb  *owner.Sandbox

@@ -89,7 +89,8 @@ type owner struct {
 	saved bool
 	idle  *time.Timer
 
-	// mu guards sessions, which the watch of the sandbox reaches.
+	// mu guards sessions, which the watch of the sandbox reaches. A session
+	// is in it from its request until it ends.
 	mu       sync.Mutex
 	sessions map[*session]struct{}
 }
@@ -486,6 +487,14 @@ func (o *owner) release(l *lease) {
 		return
 	}
 	delete(o.leases, l.id)
+	o.mu.Lock()
+	for s := range o.sessions {
+		if s.lease == l.id {
+			// Init ends the command once its stream closes.
+			_ = s.conn.Close()
+		}
+	}
+	o.mu.Unlock()
 	if len(o.leases) == 0 {
 		o.advance()
 	}
