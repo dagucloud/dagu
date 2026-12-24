@@ -87,7 +87,7 @@ const SETUP: Setup = {
   terraform: 'the configuration',
   cli: 'the script',
   keys: 'the script of the keys',
-  trustBoundary: 'DAG authors can mint a token with any sub.',
+  trustBoundary: 'The server is one trust domain.',
   notes: [],
 };
 
@@ -133,7 +133,7 @@ describe('DAGIdentities', () => {
     await user.click(vault.getByRole('button', { name: /load/ }));
     expect(await vault.findByText(SETUP.subject!)).toBeVisible();
     expect(vault.getByText(VAULT.address)).toBeVisible();
-    expect(vault.getByText(/can mint a token with any sub/)).toBeVisible();
+    expect(vault.getByText(/are one trust domain/)).toBeVisible();
     expect(vault.getByText(/^The provider trusts each DAG/)).toBeVisible();
     // Vault holds the keys that it verifies with.
     expect(vault.getByText(/apply a new one from this page/)).toBeVisible();

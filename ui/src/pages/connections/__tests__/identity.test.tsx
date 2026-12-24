@@ -132,7 +132,7 @@ function awsSetup(body: SetupRequest): Setup {
     subject: `${NAMESPACE}:dag:${body.dag}`,
     terraform: `terraform for ${asked}`,
     cli: `script for ${asked}`,
-    trustBoundary: 'DAG authors can mint a token with any sub.',
+    trustBoundary: 'The server is one trust domain.',
     notes: [],
   };
 }
@@ -312,7 +312,7 @@ describe('identity connection page', () => {
     const user = userEvent.setup();
     renderAt('/connections/warehouse?workspace=ops');
     expect(
-      await screen.findByText(/can mint a token with any sub/)
+      await screen.findByText(/are one trust domain/)
     ).toBeVisible();
     expect(screen.queryByText('Account')).toBeNull();
     // Nothing has shown yet that the provider trusts the identity.
@@ -326,7 +326,7 @@ describe('identity connection page', () => {
     expect(await screen.findByText(`${NAMESPACE}:dag:daily`)).toBeVisible();
     expect(screen.getByText(ISSUER)).toBeVisible();
     expect(setupBodies()).toEqual([{ identity: 'warehouse', dag: 'daily' }]);
-    expect(screen.getByText(/can mint a token with any sub/)).toBeVisible();
+    expect(screen.getByText(/are one trust domain/)).toBeVisible();
     expect(screen.getByText(/^script for/)).toBeVisible();
     // AWS reads the keys at the issuer.
     expect(screen.queryByRole('tab', { name: 'Keys only' })).toBeNull();
@@ -555,7 +555,7 @@ describe('identity connection page', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Insufficient permissions'
     );
-    expect(screen.getByText(/can mint a token with any sub/)).toBeVisible();
+    expect(screen.getByText(/are one trust domain/)).toBeVisible();
     // This handler raises the notices in the corner of the page.
     expect(onError).not.toHaveBeenCalled();
   });

@@ -99,8 +99,8 @@ prints the cloud side, ready to apply, and `dagu identity test <dag>` checks it.
 
 Promised:
 
-- The private signing key never leaves the data directory. Workers, Dagu
-  Cloud, and steps on workers never receive it.
+- Dagu sends the private signing key nowhere: not to a worker, not to Dagu
+  Cloud, and not to a step.
 - A token is minted only for a step or a secret of a run whose DAG names
   the identity, inline or through a connection of the run's namespace.
 - `sub` is derived from the run's records, never from a value the step or
@@ -113,9 +113,9 @@ Promised:
 
 Not promised:
 
-- **Protection from the server's admin, or from DAG authors on a server
-  that runs steps locally.** Both can read the key. See
-  [Trust boundary](#trust-boundary).
+- **Protection from the server's admin, or between the DAG authors of one
+  server.** A server and its workers are one trust domain, also when every run
+  goes to workers. See [Trust boundary](#trust-boundary).
 - **Protection from a compromised worker that joined with the peer
   token.** It can get any token that its coordinator can mint.
 - **Short life of the cloud's credentials.** The cloud decides how long
@@ -193,11 +193,11 @@ the identity. The three forms are prefixes of one another:
   run named `deploy-prod` or a library DAG.
 
 **Choosing a scope.** A namespace role covers every DAG of the namespace
-(Spec 102), so `dag` protects against another DAG's code, not against a
-person who can edit DAGs there. `namespace` and `server` let one trust
-serve many DAGs, at the cost of letting each of them assume the role. The
-`dag` and `namespace` claims stay in the token, so Google's attribute
-mapping and the AWS session name still name the DAG.
+(Spec 102). `dag` keeps a role from the other DAGs, not from a person who can
+write DAGs on the server. `namespace` and `server` let one trust serve many
+DAGs, at the cost of letting each of them assume the role. The `dag` and
+`namespace` claims stay in the token, so Google's attribute mapping and the
+AWS session name still name the DAG.
 
 **Azure defaults to `namespace`.** Microsoft Entra ID matches `sub`
 exactly, with no wildcard, and one app or managed identity holds at most
@@ -567,11 +567,10 @@ The REST API gains `GET /identity`, `POST /identity/rotate`, `POST
 /identity/setup`, and `POST /identity/test`, and the connections API accepts the
 new providers. Only admins rotate.
 
-**The trust boundary is shown where trusts are made.** While any step runs
-on the server's host, the Connections page, the output of `dagu identity
-setup`, and `dagu identity show` state that DAG authors can mint any
-`sub`, and that per-DAG and per-namespace conditions bind them only when
-every run goes to workers.
+**The trust boundary is shown where trusts are made.** The Connections page,
+the output of `dagu identity setup`, and `dagu identity show` state that the
+server and its workers are one trust domain, and that separate teams need
+separate servers.
 
 ## Examples
 
@@ -658,9 +657,9 @@ steps:
 - The agent names only the read-only role. A token that leaks from it
   expires within 15 minutes; the credentials traded for it last the
   role's session duration, so the role's permissions bound a leak.
-- Whoever has `developer` in `release` can change this file, so keep
-  release DAGs in a namespace of their own. On a server that runs steps
-  locally, any DAG author can read the signing key.
+- Whoever has `developer` in `release` can change this file. The other DAG
+  authors of the server are in the same [trust domain](#trust-boundary), so
+  release DAGs that must be kept from them belong on a server of their own.
 
 ## Amendments
 
@@ -747,9 +746,13 @@ connections.
 - **The admin can mint anything.** An admin can change any DAG, and anyone
   with the data directory and the encryption key can sign any `sub`.
 - **So can local steps.** Steps that run locally run as Dagu's OS user and
-  can read the key, as RFC 025 states for tokens. Only when every run goes
-  to workers do `sub` conditions bind DAG authors. The UI and the setup
-  output say so (see [CLI, API, and UI](#cli-api-and-ui)).
+  can read the key, as RFC 025 states for tokens.
+- **A server and its workers are one trust domain.** Whoever can write DAGs on
+  the server can get a token for any of its DAGs, also when every run goes to
+  workers. A condition on one DAG or one namespace limits mistakes and tells
+  the DAGs apart in the cloud's log. It does not separate the DAG authors, so
+  separate teams need separate servers. The UI and the setup output say so (see
+  [CLI, API, and UI](#cli-api-and-ui)).
 - **With the peer token, every worker is trusted with every identity that
   its coordinator can mint.** All workers and the server share that
   credential, so a compromised worker can start any DAG, be given the run,
@@ -786,7 +789,7 @@ connections.
 ### Keys and tokens
 
 - The private key is encrypted at rest with the connection encryption key,
-  in files of mode `0o600`. It never leaves the data directory.
+  in files of mode `0o600`. Dagu sends it nowhere.
 - Token files are `0o600` in a `0o700` directory for one attempt, deleted
   when it ends. Secret providers keep tokens in memory only.
 - Tokens never enter run status, outputs, events, audit entries, API
