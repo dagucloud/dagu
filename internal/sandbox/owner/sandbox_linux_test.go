@@ -190,7 +190,7 @@ func TestUpgradedPrograms(t *testing.T) {
 	defer cancel()
 	_, err := owner.Open(ctx, host, req)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "has the digest")
+	assert.Contains(t, err.Error(), "start the sandbox: dagu runs sandboxes only with the programs of its own release")
 }
 
 // upgradePrograms replaces each program beside the test binary with a file

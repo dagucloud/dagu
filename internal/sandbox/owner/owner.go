@@ -58,6 +58,9 @@ type ownerConfig struct {
 	Dir string `json:"dir"`
 	// Images is the folder of the image store.
 	Images string `json:"images"`
+	// Programs is the folder of the copies of the programs that run
+	// sandboxes.
+	Programs string `json:"programs"`
 	// RunLock is the lock that the process of the DAG run that owns the
 	// sandbox holds shared while the run lasts. It is empty for a named
 	// sandbox.
@@ -461,12 +464,13 @@ func (o *owner) run(l *lease, note func(string)) error {
 	set := o.record.Settings
 	atLimit := make(chan struct{})
 	m, err := o.kind.start(context.Background(), machineConfig{
-		Dir:    filepath.Join(o.cfg.Dir, sandboxDir),
-		RootFS: o.img.RootFS,
-		CPUs:   set.CPUs,
-		Memory: set.Memory,
-		Disk:   set.Disk,
-		Log:    o.log.Writer(),
+		Dir:      filepath.Join(o.cfg.Dir, sandboxDir),
+		Programs: o.cfg.Programs,
+		RootFS:   o.img.RootFS,
+		CPUs:     set.CPUs,
+		Memory:   set.Memory,
+		Disk:     set.Disk,
+		Log:      o.log.Writer(),
 		OnLimit: func(l limit) {
 			if l.Ended {
 				close(atLimit)

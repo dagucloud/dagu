@@ -33,6 +33,9 @@ type kind interface {
 type machineConfig struct {
 	// Dir is the folder that keeps the files of the sandbox.
 	Dir string
+	// Programs is the folder of the copies of the programs that run
+	// sandboxes, for a kind that runs copies.
+	Programs string
 	// RootFS is the EROFS file of its image.
 	RootFS string
 	CPUs   int

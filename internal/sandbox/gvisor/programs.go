@@ -6,6 +6,7 @@ package gvisor
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -88,50 +89,66 @@ func (p Programs) Init() string { return filepath.Join(p.Dir, initFile) }
 // Verify checks that each program is in the folder and is the one of this
 // release, for the CPU architecture of this host. It reads every program.
 func (p Programs) Verify() error {
-	programs, err := p.open()
-	closePrograms(programs)
-	return err
-}
-
-// program is a program of the folder, opened and checked.
-type program struct {
-	// path is its path in the folder, with slashes.
-	path string
-	file *os.File
-}
-
-// open opens each program, and checks that it is the one of this release.
-func (p Programs) open() ([]program, error) {
-	files, err := pinned()
+	files, err := Files()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	programs := make([]program, 0, len(files))
 	var errs []error
 	for _, f := range files {
-		file, err := sandbox.OpenVerified(filepath.Join(p.Dir, filepath.FromSlash(f.Path)), f.SHA256)
+		file, err := sandbox.OpenVerified(p.path(f), f.SHA256)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		programs = append(programs, program{path: f.Path, file: file})
+		_ = file.Close()
 	}
 	if len(errs) > 0 {
-		closePrograms(programs)
-		return nil, &ProgramsError{Dir: p.Dir, Err: errors.Join(errs...)}
+		return &ProgramsError{Dir: p.Dir, Err: errors.Join(errs...)}
 	}
-	return programs, nil
+	return nil
 }
 
-func closePrograms(programs []program) {
-	for _, p := range programs {
-		_ = p.file.Close()
+// CopyTo copies each program into the folder dir, and checks the copies.
+func (p Programs) CopyTo(dir string) error {
+	files, err := Files()
+	if err != nil {
+		return err
 	}
+	to := Programs{Dir: dir}
+	for _, f := range files {
+		if err := copyFile(p.path(f), to.path(f)); err != nil {
+			return err
+		}
+	}
+	return to.Verify()
 }
 
-// pinned returns the programs that this build pins for the CPU
-// architecture of this host.
-func pinned() ([]File, error) {
+// path returns the path of the program f in the folder.
+func (p Programs) path(f File) string {
+	return filepath.Join(p.Dir, filepath.FromSlash(f.Path))
+}
+
+// copyFile copies the program at src to dst, which must not exist.
+func copyFile(src, dst string) error {
+	in, err := os.Open(src) //nolint:gosec // a program that runs sandboxes
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil { //nolint:gosec // a folder of programs
+		return err
+	}
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o755) //nolint:gosec // a program to run
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	return errors.Join(err, out.Close())
+}
+
+// Files returns the programs that this build pins for the CPU architecture
+// of this host.
+func Files() ([]File, error) {
 	files, err := GVisorFiles(runtime.GOARCH)
 	if err != nil {
 		return nil, err

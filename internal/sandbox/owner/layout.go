@@ -29,6 +29,12 @@ import (
 //
 //	images/                     the image store of package image
 //	named/<namespace>/<name>/   a named sandbox
+//	programs/                   copies of the programs that run sandboxes
+//	                            on Linux, which no upgrade replaces
+//	    copy.lock               held while a copy is made, and while the
+//	                            copies that no owner runs are removed
+//	    <release>/              the programs of a release of dagu
+//	        use.lock            held shared by each owner that runs them
 //	runs.lock                   held while the folder of a run is made, and
 //	                            while the folders of ended runs are swept
 //	runs/<run>/                 the sandboxes of a DAG run
@@ -48,6 +54,7 @@ import (
 const (
 	imagesDir     = "images"
 	namedDir      = "named"
+	programsDir   = "programs"
 	runsDir       = "runs"
 	runsLockFile  = "runs.lock"
 	runLockFile   = "run.lock"
