@@ -9,14 +9,15 @@
 # to send Apple Events; the helper of sandbox VMs signed so too, and
 # entitled to run VMs; the programs of sandboxes as they are in <programs>,
 # the dagu-sandbox folder that the app was built with, whose digests its
-# dagu pins; and the install-owner marker of the app's dagu.
+# dagu pins, or none without it, as for a release older than they are; and
+# the install-owner marker of the app's dagu.
 #
-#   check-signature.sh <DMG> <team identifier> <programs>
+#   check-signature.sh <DMG> <team identifier> [<programs>]
 set -eu
 
 dmg=$1
 team=$2
-programs=$3
+programs=${3:-}
 volume=$(mktemp -d)
 app="$volume/Dagu Desktop.app"
 service="$app/Contents/Helpers/Dagu Desktop Service.app"
@@ -81,8 +82,10 @@ assess --type open --context context:primary-signature "$dmg" || fail "Gatekeepe
 check_code "$app"
 check_code "$service"
 check_code "$dagu"
-# Sandbox VMs run only on Apple silicon.
-check_code "$helper" arm64
+if [ -n "$programs" ]; then
+  # Sandbox VMs run only on Apple silicon.
+  check_code "$helper" arm64
+fi
 xcrun stapler validate "$app" || fail "the app has no stapled ticket"
 assess --type exec "$app" || fail "Gatekeeper does not accept the app"
 
@@ -90,14 +93,18 @@ assess --type exec "$app" || fail "Gatekeeper does not accept the app"
 [ "$(entitlements "$dagu")" = '{}' ] || fail "dagu has entitlements: $(entitlements "$dagu")"
 [ "$(entitlements "$service")" = "$apple_events" ] ||
   fail "the service host has entitlements $(entitlements "$service"), not $apple_events"
-[ "$(entitlements "$helper")" = "$virtualization" ] ||
-  fail "the helper of sandbox VMs has entitlements $(entitlements "$helper"), not $virtualization"
+if [ -n "$programs" ]; then
+  [ "$(entitlements "$helper")" = "$virtualization" ] ||
+    fail "the helper of sandbox VMs has entitlements $(entitlements "$helper"), not $virtualization"
+  # Signing the app must not sign the programs again, which changes them.
+  diff -r "$programs" "$app/Contents/Resources/dagu-sandbox" ||
+    fail "the programs of sandboxes in the app differ from those in $programs"
+elif [ -n "$(ls -A "$app/Contents/Resources/dagu-sandbox")" ]; then
+  fail "the app has programs of sandboxes, but none were given to compare"
+fi
 for bundle in "$app" "$service"; do
   [ "$(plutil -extract LSMinimumSystemVersion raw "$bundle/Contents/Info.plist")" = 13.0 ] ||
     fail "$bundle does not run on macOS 13"
 done
-# Signing the app must not sign the programs again, which changes them.
-diff -r "$programs" "$app/Contents/Resources/dagu-sandbox" ||
-  fail "the programs of sandboxes in the app differ from those in $programs"
 [ "$(cat "$app/Contents/Resources/install-owner")" = desktop ] || fail "the app's dagu has no desktop marker"
 echo "the DMG and the app are notarized and stapled"
