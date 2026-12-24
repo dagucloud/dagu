@@ -1425,7 +1425,7 @@ func TestHandler_Poll(t *testing.T) {
 				NextScheduledAt:  "2026-03-13T11:00:00Z",
 				ScheduleTimezone: "Asia/Tokyo",
 			},
-			"test-dag",
+			&ir.DAG{Name: "test-dag"},
 			ir.DAGRunRef{},
 			nil,
 		)
@@ -1463,7 +1463,7 @@ func TestHandler_Poll(t *testing.T) {
 			Operation:      coordinatorv1.Operation_OPERATION_RETRY,
 			TargetNodes:    []string{"web01"},
 			PreviousStatus: previous,
-		}, "test-dag", ir.DAGRunRef{}, nil))
+		}, &ir.DAG{Name: "test-dag"}, ir.DAGRunRef{}, nil))
 
 		status, err := attempt.ReadStatus(context.Background())
 		require.NoError(t, err)
@@ -1486,7 +1486,7 @@ func TestHandler_Poll(t *testing.T) {
 
 		h := NewHandler(HandlerConfig{})
 		attempt := &mockAttempt{}
-		require.NoError(t, h.writeInitialStatus(context.Background(), attempt, &coordinatorv1.Task{DagRunId: "run-123"}, "test-dag", ir.DAGRunRef{}, nil))
+		require.NoError(t, h.writeInitialStatus(context.Background(), attempt, &coordinatorv1.Task{DagRunId: "run-123"}, &ir.DAG{Name: "test-dag"}, ir.DAGRunRef{}, nil))
 
 		status, err := attempt.ReadStatus(context.Background())
 		require.NoError(t, err)
@@ -4701,6 +4701,8 @@ func TestHandler_ReportStatus(t *testing.T) {
 			A2AContextKey:  "context-key",
 			TargetNodes:    []string{"web01"},
 			NodeList:       &ir.NodeListRecord{Ran: true},
+			Params:         "DIR=/tmp/a b",
+			ParamsList:     []string{"DIR=/tmp/a b"},
 		})
 
 		protoStatus, convErr := convert.DAGRunStatusToProto(&ir.DAGRunStatus{
@@ -4708,6 +4710,7 @@ func TestHandler_ReportStatus(t *testing.T) {
 			DAGRunID:  ref.ID,
 			AttemptID: "attempt-1",
 			Status:    ir.Failed,
+			Params:    `DIR="/tmp/a b"`,
 		})
 		require.NoError(t, convErr)
 
@@ -4718,6 +4721,8 @@ func TestHandler_ReportStatus(t *testing.T) {
 		persisted, err := attempt.ReadStatus(ctx)
 		require.NoError(t, err)
 		assert.Equal(t, ir.Failed, persisted.Status)
+		assert.Equal(t, "DIR=/tmp/a b", persisted.Params)
+		assert.Equal(t, []string{"DIR=/tmp/a b"}, persisted.ParamsList)
 		assert.True(t, persisted.RetryDisabled)
 		assert.Equal(t, subject, persisted.TriggerSubject)
 		assert.Equal(t, "ctx-1", persisted.A2AContextID)
