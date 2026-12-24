@@ -52,6 +52,21 @@ func TestCommandEnv(t *testing.T) {
 	assert.Equal(t, []string{"PATH=/opt/bin", "HOME=/root", "LANG=C", "A=1", "B=2", "IS_SANDBOX=1"}, env)
 }
 
+// A command of a sandbox gets the variables of the DAG, but none of the tools
+// of the DAG or of the Dagu process, which belong to this host.
+func TestStepVariables(t *testing.T) {
+	t.Setenv("SANDBOX_TEST_HOST_VAR", "from-the-host")
+	dag := &ir.DAG{Name: "variables", Env: []string{"PATH=/dag/bin", "FROM_DAG=dag-value"}}
+	ctx := runtime.NewContext(context.Background(), dag, "run-1", "",
+		runtime.WithToolEnvs("PATH=/worker/bin", "TOOL_HOME=/worker"))
+
+	got := stepVariables(runtime.NewEnv(ctx, ir.Step{Name: "build"}).Scope)
+	assert.Equal(t, "/dag/bin", got["PATH"])
+	assert.Equal(t, "dag-value", got["FROM_DAG"])
+	assert.NotContains(t, got, "TOOL_HOME")
+	assert.NotContains(t, got, "SANDBOX_TEST_HOST_VAR")
+}
+
 // The shared paths come from Dagu. A step, or a .env file that a sandbox
 // writes, can set the variables that name them, but not what is shared.
 func TestSharesOf(t *testing.T) {
