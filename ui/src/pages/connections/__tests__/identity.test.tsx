@@ -31,6 +31,8 @@ type Handler = (init: { params?: unknown; body?: unknown }) => unknown;
 const ROLE = 'arn:aws:iam::111122223333:role/dagu-etl';
 const ISSUER = 'https://console.example.com/oidc/servers/0198';
 const NAMESPACE = 'server:0198:namespace:ops';
+const TRUST_BOUNDARY =
+  /can get a token for any of its DAGs.*use separate Dagu servers/;
 
 /** What a handler returns to refuse the caller. */
 const FORBIDDEN = Symbol('forbidden');
@@ -311,9 +313,7 @@ describe('identity connection page', () => {
   it('shows the setup of the DAG that the person picks', async () => {
     const user = userEvent.setup();
     renderAt('/connections/warehouse?workspace=ops');
-    expect(
-      await screen.findByText(/are one trust domain/)
-    ).toBeVisible();
+    expect(await screen.findByText(TRUST_BOUNDARY)).toBeVisible();
     expect(screen.queryByText('Account')).toBeNull();
     // Nothing has shown yet that the provider trusts the identity.
     expect(screen.queryByText('Connected')).toBeNull();
@@ -326,7 +326,7 @@ describe('identity connection page', () => {
     expect(await screen.findByText(`${NAMESPACE}:dag:daily`)).toBeVisible();
     expect(screen.getByText(ISSUER)).toBeVisible();
     expect(setupBodies()).toEqual([{ identity: 'warehouse', dag: 'daily' }]);
-    expect(screen.getByText(/are one trust domain/)).toBeVisible();
+    expect(screen.getByText(TRUST_BOUNDARY)).toBeVisible();
     expect(screen.getByText(/^script for/)).toBeVisible();
     // AWS reads the keys at the issuer.
     expect(screen.queryByRole('tab', { name: 'Keys only' })).toBeNull();
@@ -555,7 +555,7 @@ describe('identity connection page', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Insufficient permissions'
     );
-    expect(screen.getByText(/are one trust domain/)).toBeVisible();
+    expect(screen.getByText(TRUST_BOUNDARY)).toBeVisible();
     // This handler raises the notices in the corner of the page.
     expect(onError).not.toHaveBeenCalled();
   });

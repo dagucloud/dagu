@@ -126,7 +126,7 @@ export const identityMessages = defineMessages({
     'Trust this server': '信任此服务器',
     'DAG to trust': '要信任的 DAG',
     'The Dagu server and its workers are one trust domain: whoever can write DAGs on this server can get a token for any of its DAGs, also when every run goes to workers. To separate teams, use separate Dagu servers.':
-      'Dagu 服务器与其 worker 同属一个信任域：能在此服务器上编写 DAG 的人，都能获取其任意 DAG 的令牌，即使所有运行都交给 worker 也是如此。要隔离不同团队，请使用各自独立的 Dagu 服务器。',
+      'Dagu 服务器与其 worker 同属一个信任域：能在此服务器上编写 DAG 的人，都能获取该服务器上任意 DAG 的令牌，即使所有运行都交给 worker 也是如此。要隔离不同团队，请使用各自独立的 Dagu 服务器。',
     'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. An admin connects it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
       '此服务器未连接到 Dagu Cloud，而 Dagu Cloud 负责向校验令牌的云发布它的密钥。请由管理员在“套餐与功能”页面连接。免费许可证即可；离线许可证不会让服务器连接。',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
@@ -342,7 +342,7 @@ export const identityMessages = defineMessages({
     'Trust this server': 'Diesem Server vertrauen',
     'DAG to trust': 'DAG, dem vertraut wird',
     'The Dagu server and its workers are one trust domain: whoever can write DAGs on this server can get a token for any of its DAGs, also when every run goes to workers. To separate teams, use separate Dagu servers.':
-      'Der Dagu-Server und seine Worker bilden eine Vertrauensdomäne: Wer auf diesem Server DAGs schreiben kann, kann ein Token für jeden seiner DAGs erhalten, auch wenn jeder Lauf an Worker geht. Um Teams zu trennen, verwenden Sie getrennte Dagu-Server.',
+      'Der Dagu-Server und seine Worker bilden eine Vertrauensdomäne: Wer auf diesem Server DAGs schreiben kann, kann ein Token für jeden DAG dieses Servers erhalten, auch wenn jeder Lauf an Worker geht. Um Teams zu trennen, verwenden Sie getrennte Dagu-Server.',
     'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. An admin connects it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
       'Dieser Server ist nicht mit Dagu Cloud verbunden. Dagu Cloud veröffentlicht seine Schlüssel für die Clouds, die die Tokens prüfen. Ein Administrator verbindet ihn auf der Seite „Tarif & Funktionen“. Eine kostenlose Lizenz reicht aus; eine Offline-Lizenz verbindet einen Server nicht.',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
@@ -452,7 +452,7 @@ export const identityMessages = defineMessages({
     'Trust this server': 'Faire confiance à ce serveur',
     'DAG to trust': 'DAG de confiance',
     'The Dagu server and its workers are one trust domain: whoever can write DAGs on this server can get a token for any of its DAGs, also when every run goes to workers. To separate teams, use separate Dagu servers.':
-      'Le serveur Dagu et ses workers forment un même domaine de confiance\u00a0: quiconque peut écrire des DAG sur ce serveur peut obtenir un jeton pour n’importe lequel de ses DAG, même lorsque toutes les exécutions vont à des workers. Pour séparer des équipes, utilisez des serveurs Dagu distincts.',
+      'Le serveur Dagu et ses workers forment un même domaine de confiance\u00a0: quiconque peut écrire des DAG sur ce serveur peut obtenir un jeton pour n’importe quel DAG de ce serveur, même lorsque toutes les exécutions vont à des workers. Pour séparer des équipes, utilisez des serveurs Dagu distincts.',
     'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. An admin connects it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
       'Ce serveur n’est pas connecté à Dagu Cloud, qui publie ses clés pour les clouds qui vérifient les jetons. Un administrateur le connecte sur la page «\u00a0Offre et fonctionnalités\u00a0». Une licence gratuite suffit\u00a0; une licence hors ligne ne connecte pas un serveur.',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':

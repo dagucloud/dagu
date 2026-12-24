@@ -298,7 +298,8 @@ An `s3.*` step cannot have both an `aws` identity and one of `access_key_id`,
   directory has mode `0700`, and its files have mode `0600`. On Windows, only
   the user that runs Dagu has access.
 - A private key is stored encrypted, with the key that encrypts connection
-  secrets. Dagu sends it nowhere.
+  secrets. On its own, Dagu sends it neither to a worker nor to Dagu Cloud. This
+  does not keep it from the server's DAG authors.
 - Processes that share the data directory share one key set. When several
   create it at once, all use the first one stored.
 - When the key set exists and cannot be read or decrypted, every mint fails.
@@ -788,7 +789,8 @@ Both endpoints need the admin role, and return the same state:
   the first key exists. A missing or unknown `step` answers 400.
 - The trust boundary: a Dagu server and its workers are one trust domain. Whoever
   can write DAGs on the server can get a token for any of its DAGs, also when
-  every run goes to workers. The sentence is always present.
+  every run goes to workers, since a DAG can choose the server's host for its
+  steps (`worker_selector: local`). The sentence is always present.
 
 ### Identity Connections
 
