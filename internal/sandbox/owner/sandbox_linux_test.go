@@ -133,6 +133,26 @@ func TestHostSocket(t *testing.T) {
 	assert.NotContains(t, out, "reached the host")
 }
 
+// TestInitDescriptors checks that a command, as root of the sandbox with
+// Yama turned off, cannot take the socket of init to the host: it can
+// neither trace init, open its memory, nor take or open its descriptors.
+func TestInitDescriptors(t *testing.T) {
+	requireHost(t)
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	sb := open(t, named("init-descriptors"))
+	defer func() { _ = sb.Close() }()
+
+	out := mustSh(t, sb, exe+" "+takeMode, t.TempDir(), exe)
+	assert.Equal(t, strings.Join([]string{
+		"yama: ok",
+		"trace: operation not permitted",
+		"mem: permission denied",
+		"getfd: operation not permitted",
+		"fd: permission denied",
+	}, "\n"), out)
+}
+
 // TestOneOwner checks that steps that start at once, in this process and in
 // others, share one owner, which outlives the processes of the steps.
 func TestOneOwner(t *testing.T) {

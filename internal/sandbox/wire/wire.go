@@ -6,11 +6,12 @@
 //
 // The host opens no stream: init opens them. The protocol needs only a
 // stream of bytes: in gVisor, init asks the host for a Unix socket on the
-// one at HostFD, and the VM on a Mac gives vsock. Every program in the
-// sandbox runs as root and can open a stream as init does, so the host
-// trusts a stream no more than the sandbox: a session stream that a program
-// opened receives the next command of any step that uses the sandbox, and
-// reports its outcome.
+// one at HostFD, and the VM on a Mac gives vsock. The host trusts a stream
+// no more than the sandbox. In gVisor, only init holds HostFD and its
+// streams, but init shares the sandbox with programs that run as root. In
+// the VM, every program in the sandbox runs as root and can open a stream
+// as init does: a session stream that a program opened receives the next
+// command of any step that uses the sandbox, and reports its outcome.
 //
 // A stream starts with a hello, which names its kind and the version of the
 // protocol, and the host closes a stream whose version is not its own. A
