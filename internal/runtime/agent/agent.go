@@ -2073,10 +2073,16 @@ func (a *Agent) status(ctx context.Context, withFailures bool) ir.DAGRunStatus {
 
 	// Handle case where runner wasn't initialized (early failure in Run())
 	if a.runner == nil {
-		statusOpts := []ir.StatusOption{
+		var statusOpts []ir.StatusOption
+		if source != nil {
+			statusOpts = append(statusOpts, ir.WithRetriedRun(source), ir.WithRetriedSteps(source))
+		}
+		if a.evaluatedWorkingDir != "" {
+			statusOpts = append(statusOpts, ir.WithWorkingDir(a.evaluatedWorkingDir))
+		}
+		statusOpts = append(statusOpts,
 			ir.WithAttemptID(a.dagRunAttemptID),
 			ir.WithHierarchyRefs(a.rootDAGRun, a.parentDAGRun),
-			ir.WithWorkingDir(a.evaluatedWorkingDir),
 			ir.WithArchiveDir(a.artifactDir),
 			ir.WithTriggerType(a.triggerType),
 			ir.WithTriggerActor(a.triggerActor),
@@ -2092,22 +2098,7 @@ func (a *Agent) status(ctx context.Context, withFailures bool) ir.DAGRunStatus {
 			ir.WithDefinitionDigest(a.definitionDigest),
 			ir.WithNoReuse(a.noReuse),
 			ir.WithFinishedAt(a.startupFinishedAt),
-		}
-		if source != nil {
-			statusOpts = append(statusOpts,
-				ir.WithQueuedAt(source.QueuedAt),
-				ir.WithCreatedAt(source.CreatedAt),
-				ir.WithAgentSessions(source.AgentSessions),
-				ir.WithEphemeral(source.Ephemeral),
-				ir.WithSkipHandlers(source.SkipHandlers),
-				ir.WithReusedInputs(source.ReusedInputs),
-				ir.WithBackfillID(source.BackfillID),
-				ir.WithTriggerSubject(source.TriggerSubject),
-				ir.WithRetryDisabled(source.RetryDisabled),
-				ir.WithA2AContextID(source.A2AContextID),
-				ir.WithA2AContextKey(source.A2AContextKey),
-			)
-		}
+		)
 		statusOpts = append(statusOpts, a.slotStatusOptions(source)...)
 		runStatus := ir.Failed
 		if !a.startupFinishedAt.IsZero() {
@@ -2138,7 +2129,11 @@ func (a *Agent) status(ctx context.Context, withFailures bool) ir.DAGRunStatus {
 	} else {
 		nodes = a.plan.NodeData()
 	}
-	opts := []ir.StatusOption{
+	var opts []ir.StatusOption
+	if source != nil {
+		opts = append(opts, ir.WithRetriedRun(source))
+	}
+	opts = append(opts,
 		ir.WithFinishedAt(finishedAt),
 		transform.WithNodes(nodes),
 		ir.WithLogFilePath(a.logFile),
@@ -2167,26 +2162,7 @@ func (a *Agent) status(ctx context.Context, withFailures bool) ir.DAGRunStatus {
 		ir.WithDAGDefinitionID(a.definitionID),
 		ir.WithDefinitionDigest(a.definitionDigest),
 		ir.WithNoReuse(a.noReuse),
-	}
-
-	// If the current execution is based on a persisted target, copy timing data
-	// from that target. Otherwise, use the schedule time provided directly.
-	// Otherwise, use the schedule time provided directly via CLI flag.
-	if source != nil {
-		opts = append(opts,
-			ir.WithQueuedAt(source.QueuedAt),
-			ir.WithCreatedAt(source.CreatedAt),
-			ir.WithAgentSessions(source.AgentSessions),
-			ir.WithEphemeral(source.Ephemeral),
-			ir.WithSkipHandlers(source.SkipHandlers),
-			ir.WithReusedInputs(source.ReusedInputs),
-			ir.WithBackfillID(source.BackfillID),
-			ir.WithTriggerSubject(source.TriggerSubject),
-			ir.WithRetryDisabled(source.RetryDisabled),
-			ir.WithA2AContextID(source.A2AContextID),
-			ir.WithA2AContextKey(source.A2AContextKey),
-		)
-	}
+	)
 	opts = append(opts, a.slotStatusOptions(source)...)
 	if runnerStatus == ir.Aborted {
 		// No step of the run holds this error.
@@ -2353,30 +2329,22 @@ func (a *Agent) setDates(dates []ir.DateValue) {
 	a.dates = dates
 }
 
-// slotStatusOptions records the run's slot, window, and dates: those of the
-// run it continues, else those it was started with or settled as it
-// started. The caller holds the lock.
+// slotStatusOptions records the slot and window that the run was started with,
+// unless it continues a run that has its own, and the dates that were settled
+// as it started. The caller holds the lock.
 func (a *Agent) slotStatusOptions(source *ir.DAGRunStatus) []ir.StatusOption {
 	var opts []ir.StatusOption
-	switch {
-	case source != nil && source.ScheduleTime != "":
-		opts = append(opts,
-			ir.WithScheduleTime(source.ScheduleTime),
-			ir.WithScheduleWindow(source.ScheduleWindow()),
-			ir.WithDefaultSlot(source.DefaultSlot),
-		)
-	case a.scheduleTime != "":
+	if a.scheduleTime != "" && (source == nil || source.ScheduleTime == "") {
 		opts = append(opts,
 			ir.WithScheduleTime(a.scheduleTime),
 			ir.WithScheduleWindow(a.scheduleWindow),
 			ir.WithDefaultSlot(a.defaultSlot),
 		)
 	}
-	dates := a.dates
-	if dates == nil && source != nil {
-		dates = source.Dates
+	if a.dates != nil {
+		opts = append(opts, ir.WithDates(a.dates))
 	}
-	return append(opts, ir.WithDates(dates))
+	return opts
 }
 
 func contextTimeValue(raw string) string {

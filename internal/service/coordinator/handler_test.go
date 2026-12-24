@@ -1441,10 +1441,34 @@ func TestHandler_Poll(t *testing.T) {
 		require.Equal(t, ir.TriggerTypeManual, status.TriggerType)
 	})
 
+	// The scheduler retries a lost attempt by its status alone, and leaves
+	// that of a child run to its parent.
+	t.Run("WriteInitialStatusRecordsRetryPolicy", func(t *testing.T) {
+		t.Parallel()
+
+		attempt := &mockAttempt{}
+		dag := &ir.DAG{Name: "test-dag", Queue: "batch", RetryPolicy: &ir.DAGRetryPolicy{Limit: 3, Interval: time.Minute, Backoff: 2, MaxInterval: time.Hour}}
+		require.NoError(t, NewHandler(HandlerConfig{}).writeInitialStatus(context.Background(), attempt, &coordinatorv1.Task{
+			DagRunId: "run-123", ParentDagRunName: "parent-dag", ParentDagRunId: "run-1", ParallelItem: "a",
+		}, dag, ir.NewDAGRunRef("parent-dag", "run-1"), nil))
+
+		status, err := attempt.ReadStatus(context.Background())
+		require.NoError(t, err)
+		require.Equal(t, "batch", status.ProcGroup)
+		require.Equal(t, 3, status.AutoRetryLimit)
+		require.Equal(t, time.Minute, status.AutoRetryInterval)
+		require.Equal(t, 2.0, status.AutoRetryBackoff)
+		require.Equal(t, time.Hour, status.AutoRetryMaxInterval)
+		require.NotZero(t, status.CreatedAt)
+		require.Equal(t, ir.NewDAGRunRef("parent-dag", "run-1"), status.Parent)
+		require.Equal(t, "a", status.ParallelItem)
+		require.Empty(t, status.Nodes)
+	})
+
 	// A retry keeps the steps of the run with the message that a chat step
-	// answers, and the list of a narrowed run with the record of what its
-	// steps with nodes did, so an attempt lost before its agent starts does
-	// not reset them.
+	// answers, the list of a narrowed run with the record of what its steps
+	// with nodes did, and what else its attempts share, so an attempt lost
+	// before its agent starts does not reset them.
 	t.Run("WriteInitialStatusKeepsRetriedRun", func(t *testing.T) {
 		t.Parallel()
 
@@ -1454,7 +1478,10 @@ func TestHandler_Poll(t *testing.T) {
 			{Step: ir.Step{Name: "plan", Chat: true}, Chat: &ir.NodeChat{Message: &ir.ChatMessage{Content: "Ship it."}}},
 			{Step: ir.Step{Name: "deploy", RetryPolicy: ir.RetryPolicy{Limit: 3}}, Status: ir.NodeRetrying},
 		}
-		previous, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{TargetNodes: []string{"web01"}, NodeList: record, Nodes: steps})
+		previous, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{
+			TargetNodes: []string{"web01"}, NodeList: record, Nodes: steps,
+			CreatedAt: 1, ScheduleTime: "2026-03-13T10:00:00Z", AutoRetryCount: 2, RetryDisabled: true, WorkingDir: "/srv",
+		})
 		require.NoError(t, err)
 		h := NewHandler(HandlerConfig{})
 		attempt := &mockAttempt{}
@@ -1463,6 +1490,7 @@ func TestHandler_Poll(t *testing.T) {
 			Operation:      coordinatorv1.Operation_OPERATION_RETRY,
 			TargetNodes:    []string{"web01"},
 			PreviousStatus: previous,
+			QueueName:      "enqueued-into",
 		}, &ir.DAG{Name: "test-dag"}, ir.DAGRunRef{}, nil))
 
 		status, err := attempt.ReadStatus(context.Background())
@@ -1472,6 +1500,13 @@ func TestHandler_Poll(t *testing.T) {
 		require.Len(t, status.Nodes, 3)
 		require.Equal(t, ir.NodeSucceeded, status.Nodes[0].Status)
 		require.Equal(t, "Ship it.", status.Nodes[1].Chat.Message.Content)
+		require.Equal(t, int64(1), status.CreatedAt)
+		require.Equal(t, "2026-03-13T10:00:00Z", status.ScheduleTime)
+		require.Equal(t, 2, status.AutoRetryCount)
+		require.True(t, status.RetryDisabled)
+		require.Equal(t, "/srv", status.WorkingDir)
+		require.Equal(t, ir.TriggerTypeRetry, status.TriggerType)
+		require.Equal(t, "enqueued-into", status.ProcGroup)
 		// The caller of the run would otherwise retry the step once more
 		// while this attempt waits for a worker.
 		wire, err := convert.DAGRunStatusToProto(status)
@@ -4701,8 +4736,6 @@ func TestHandler_ReportStatus(t *testing.T) {
 			A2AContextKey:  "context-key",
 			TargetNodes:    []string{"web01"},
 			NodeList:       &ir.NodeListRecord{Ran: true},
-			Params:         "DIR=/tmp/a b",
-			ParamsList:     []string{"DIR=/tmp/a b"},
 		})
 
 		protoStatus, convErr := convert.DAGRunStatusToProto(&ir.DAGRunStatus{
@@ -4710,7 +4743,7 @@ func TestHandler_ReportStatus(t *testing.T) {
 			DAGRunID:  ref.ID,
 			AttemptID: "attempt-1",
 			Status:    ir.Failed,
-			Params:    `DIR="/tmp/a b"`,
+			CreatedAt: 1,
 		})
 		require.NoError(t, convErr)
 
@@ -4721,14 +4754,76 @@ func TestHandler_ReportStatus(t *testing.T) {
 		persisted, err := attempt.ReadStatus(ctx)
 		require.NoError(t, err)
 		assert.Equal(t, ir.Failed, persisted.Status)
-		assert.Equal(t, "DIR=/tmp/a b", persisted.Params)
-		assert.Equal(t, []string{"DIR=/tmp/a b"}, persisted.ParamsList)
 		assert.True(t, persisted.RetryDisabled)
 		assert.Equal(t, subject, persisted.TriggerSubject)
 		assert.Equal(t, "ctx-1", persisted.A2AContextID)
 		assert.Equal(t, "context-key", persisted.A2AContextKey)
 		assert.Equal(t, []string{"web01"}, persisted.TargetNodes, "a report from a worker without node lists")
 		assert.Equal(t, &ir.NodeListRecord{Ran: true}, persisted.NodeList)
+	})
+
+	// A worker that cannot start an attempt builds its report from the task,
+	// so the attempt keeps the status that it was handed out with.
+	t.Run("KeepsStatusOfAttemptThatFailedToStart", func(t *testing.T) {
+		t.Parallel()
+
+		store := newMockDAGRunStore()
+		h := NewHandler(HandlerConfig{DAGRunRepository: store.repository})
+		ctx := context.Background()
+
+		ref := ir.DAGRunRef{Name: "test-dag", ID: "run-123"}
+		stored := &ir.DAGRunStatus{
+			Name:           ref.Name,
+			DAGRunID:       ref.ID,
+			AttemptID:      "attempt-1",
+			AttemptKey:     "attempt-key",
+			Status:         ir.Queued,
+			TriggerType:    ir.TriggerTypeRetry,
+			CreatedAt:      1,
+			ScheduleTime:   "2026-03-13T10:00:00Z",
+			AutoRetryCount: 1,
+			AutoRetryLimit: 3,
+			ProcGroup:      "batch",
+			ParamsList:     []string{"DIR=/tmp/a b"},
+			Params:         "DIR=/tmp/a b",
+			Nodes: []*ir.Node{
+				{Step: ir.Step{Name: "build"}, Status: ir.NodeSucceeded, StartedAt: "2026-03-13T10:00:01Z"},
+				{Step: ir.Step{Name: "deploy"}, Status: ir.NodeNotStarted},
+			},
+		}
+		attempt := store.addAttempt(ref, stored)
+
+		report := ir.DAGRunStatus{
+			Name:       ref.Name,
+			DAGRunID:   ref.ID,
+			Root:       ref,
+			AttemptID:  "attempt-1",
+			ClaimKey:   "attempt-key",
+			Status:     ir.Failed,
+			FinishedAt: "2026-03-13T10:05:00.000Z",
+			Error:      "prepare DAG tools: no registry",
+			Params:     `DIR="/tmp/a b"`,
+		}
+		protoStatus, err := convert.DAGRunStatusToProto(&report)
+		require.NoError(t, err)
+
+		want := *stored
+		want.Root, want.ClaimKey, want.WorkerID = ref, "attempt-key", "worker-1"
+		want.Status, want.FinishedAt, want.Error = report.Status, report.FinishedAt, report.Error
+		want.Nodes = []*ir.Node{stored.Nodes[0], {
+			Step: ir.Step{Name: "deploy"}, Status: ir.NodeFailed, FinishedAt: report.FinishedAt, Error: report.Error,
+		}}
+		// The worker repeats a report whose answer it missed.
+		for range 2 {
+			resp, err := h.ReportStatus(ctx, &coordinatorv1.ReportStatusRequest{WorkerId: "worker-1", Status: protoStatus})
+			require.NoError(t, err)
+			require.True(t, resp.Accepted)
+
+			persisted, err := attempt.ReadStatus(ctx)
+			require.NoError(t, err)
+			want.LeaseAt = persisted.LeaseAt
+			assert.Equal(t, &want, persisted)
+		}
 	})
 
 	t.Run("WaitingStatusClosesCachedAttemptBeforePersisting", func(t *testing.T) {

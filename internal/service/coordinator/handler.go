@@ -5,6 +5,7 @@ package coordinator
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -1588,7 +1589,7 @@ func (h *Handler) resetRolledBackAttempt(ctx context.Context, task *coordinatorv
 			runStatus.Status = ir.NotStarted
 			runStatus.Error = ""
 			runStatus.FinishedAt = ""
-			carryRetriedSteps(runStatus, retried)
+			ir.WithRetriedSteps(retried)(runStatus)
 			return nil
 		},
 		persis.DAGRunCompareAndSwapOptions{RootDAGRun: root},
@@ -1775,12 +1776,17 @@ func (h *Handler) dispatchOutstanding(ctx context.Context, attemptKey string, fr
 
 // writeInitialStatus writes an initial NotStarted status to the attempt.
 // This ensures the status file is not empty when read before the worker reports its first status.
-// It records the params of dag, which is loaded with those of the run, for a worker that fails
-// before it can name them.
+// An attempt that ends before an agent runs it keeps this status, so it holds what a retry of the
+// run needs: the params of dag, which is loaded with those of the run, its retry policy, and what
+// the run that the task retries recorded.
 func (h *Handler) writeInitialStatus(ctx context.Context, attempt dagrun.Attempt, task *coordinatorv1.Task, dag *ir.DAG, root ir.DAGRunRef, labels []string) error {
 	retried, err := retriedStatus(task)
 	if err != nil {
 		return err
+	}
+	triggerType := ir.ParseTriggerType(task.TriggerType)
+	if task.Operation == coordinatorv1.Operation_OPERATION_RETRY {
+		triggerType = queue.ExecutionTriggerType(retried)
 	}
 	initial := ir.InitialStatus(dag)
 	initialStatus := ir.DAGRunStatus{
@@ -1793,36 +1799,66 @@ func (h *Handler) writeInitialStatus(ctx context.Context, attempt dagrun.Attempt
 		Root:             root,
 		Labels:           labels,
 		TriggerActor:     task.TriggerActor,
-		TriggerType:      ir.ParseTriggerType(task.TriggerType),
+		TriggerType:      triggerType,
 		ScheduleTime:     task.ScheduleTime,
 		IntervalStart:    task.IntervalStart,
 		NextScheduledAt:  task.NextScheduledAt,
 		ScheduleTimezone: task.ScheduleTimezone,
-		DefinitionID:     task.DefinitionId,
 		ProfileName:      task.ProfileName,
-		TargetNodes:      task.TargetNodes,
 		Params:           initial.Params,
 		ParamsList:       initial.ParamsList,
-		// Only a run bound to a worker node names its node in the task.
-		BoundWorker: task.BoundNode,
+		// A run enqueued into another queue than its DAG's keeps that queue.
+		ProcGroup: cmp.Or(task.QueueName, initial.ProcGroup),
+
+		AutoRetryLimit:       initial.AutoRetryLimit,
+		AutoRetryInterval:    initial.AutoRetryInterval,
+		AutoRetryBackoff:     initial.AutoRetryBackoff,
+		AutoRetryMaxInterval: initial.AutoRetryMaxInterval,
 		// Every step's model usage is recorded from the start.
 		ModelUsageRecorded: true,
 	}
-	carryRetriedSteps(&initialStatus, retried)
+	if task.ParentDagRunId != "" {
+		initialStatus.Parent = ir.NewDAGRunRef(task.ParentDagRunName, task.ParentDagRunId)
+	}
+	ir.WithRetriedRun(retried)(&initialStatus)
+	ir.WithRetriedSteps(retried)(&initialStatus)
+	initialStatus.DefinitionID = cmp.Or(task.DefinitionId, retried.DefinitionID)
+	initialStatus.ParallelItem = cmp.Or(task.ParallelItem, retried.ParallelItem)
+	// Only a run bound to a worker node names its node in the task.
+	initialStatus.BoundWorker = cmp.Or(task.BoundNode, retried.BoundWorker)
 	if len(task.TargetNodes) > 0 {
-		initialStatus.NodeList = retried.NodeList
+		initialStatus.TargetNodes = task.TargetNodes
 	}
 	return attempt.Write(ctx, initialStatus)
 }
 
-// carryRetriedSteps gives runStatus, the status of an attempt that no worker
-// started, the steps of the run that it retries. An attempt that is lost or
-// stopped before its agent writes a status so keeps what the run did, and the
-// message that a chat step answers. A step retry that was pending then is what
-// this attempt runs, so none is pending in it.
-func carryRetriedSteps(runStatus, retried *ir.DAGRunStatus) {
-	runStatus.Nodes = retried.Nodes
-	runStatus.PendingStepRetries = []ir.PendingStepRetry{}
+// endedBeforeAgent reports whether report tells that a worker could not start
+// an attempt. No agent built such a report, since an agent records the run's
+// creation time.
+func endedBeforeAgent(report *ir.DAGRunStatus) bool {
+	return report.Status == ir.Failed && len(report.Nodes) == 0 && report.CreatedAt == 0
+}
+
+// failedStart returns stored, the status that an attempt was handed out with,
+// ended as report tells. The worker built report from its task, which lacks
+// most of what the run recorded, so only what the worker knows is taken from it.
+func failedStart(stored, report *ir.DAGRunStatus, workerID string) *ir.DAGRunStatus {
+	finishedAt, err := stringutil.ParseTime(report.FinishedAt)
+	if err != nil || finishedAt.IsZero() {
+		finishedAt = time.Now()
+	}
+	ended := *stored
+	failUnfinishedRun(&ended, report.Error, finishedAt)
+	ended.Root = report.Root
+	ended.WorkerID = workerID
+	ended.ClaimKey = report.ClaimKey
+	ended.LeaseAt = report.LeaseAt
+	ended.Log = report.Log
+	ended.ProfileName = report.ProfileName
+	if len(report.ParamsList) > 0 {
+		ended.Params, ended.ParamsList = report.Params, report.ParamsList
+	}
+	return &ended
 }
 
 // reportedByWorker reports whether a worker reported runStatus. The steps of
@@ -3636,6 +3672,9 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 			Error:    rejectReason,
 		}, nil
 	}
+	if endedBeforeAgent(dagRunStatus) {
+		dagRunStatus = failedStart(latestStatus, dagRunStatus, req.WorkerId)
+	}
 	if err := h.transformArtifactPaths(ctx, latestAttempt, latestStatus, dagRunStatus); err != nil {
 		return nil, status.Error(codes.Internal, "failed to resolve artifact path: "+err.Error())
 	}
@@ -3643,12 +3682,9 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	if len(latestStatus.Labels) > 0 {
 		dagRunStatus.Labels = append([]string(nil), latestStatus.Labels...)
 	}
-	// A worker's failure report is built from the task and lacks these.
+	// A worker that predates these does not report them.
 	if latestStatus.RetryDisabled {
 		dagRunStatus.RetryDisabled = true
-	}
-	if len(dagRunStatus.ParamsList) == 0 && len(latestStatus.ParamsList) > 0 {
-		dagRunStatus.Params, dagRunStatus.ParamsList = latestStatus.Params, slices.Clone(latestStatus.ParamsList)
 	}
 	if dagRunStatus.A2AContextID == "" {
 		dagRunStatus.A2AContextID = latestStatus.A2AContextID

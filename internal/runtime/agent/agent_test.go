@@ -594,6 +594,31 @@ func TestStopStartupDuplicate(t *testing.T) {
 	dag.AssertLatestStatus(t, ir.Succeeded)
 }
 
+// A retry stopped in its startup ran no step, so its status keeps the steps and
+// the working directory of the run, and the next retry runs only what is left.
+func TestStopStartupKeepsRetriedSteps(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, "steps:\n  - id: first\n    run: exit 0\n  - id: second\n    run: exit 1\n    depends: first\n")
+	run := dag.Agent()
+	run.RunError(t)
+	failed := run.Status(th.Context)
+
+	retry := dag.Agent(test.WithDAGRunID(failed.DAGRunID), test.WithAgentOptions(agent.Options{RetryTarget: &failed}))
+	retry.Signal(th.Context, os.Interrupt)
+	require.NoError(t, retry.Run(th.Context))
+
+	dag.AssertLatestStatus(t, ir.Aborted)
+	stopped, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+	require.NoError(t, err)
+	require.Len(t, stopped.Nodes, 2)
+	require.Equal(t, ir.NodeSucceeded, stopped.Nodes[0].Status)
+	require.Equal(t, ir.NodeFailed, stopped.Nodes[1].Status)
+	require.Equal(t, failed.Nodes[0].StartedAt, stopped.Nodes[0].StartedAt)
+	require.Equal(t, failed.WorkingDir, stopped.WorkingDir)
+}
+
 type rejectedAttempt struct{}
 
 func (rejectedAttempt) Error() string                 { return "attempt rejected" }
