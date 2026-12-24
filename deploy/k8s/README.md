@@ -75,22 +75,7 @@ sed -i '' 's|ghcr.io/dagucloud/dagu:latest|dagu:local|g' deploy/k8s/*-deployment
 sed -i '' 's|imagePullPolicy: Always|imagePullPolicy: IfNotPresent|g' deploy/k8s/*-deployment.yaml
 ```
 
-### 2. Invite the Workers
-
-The coordinator accepts only workers with a credential. Create an invite in the server pod, and store it in the Secret that the worker pods read:
-
-```bash
-kubectl rollout status -n dagu-dev deployment/dagu-server
-
-INVITE=$(kubectl exec -n dagu-dev deploy/dagu-server -- \
-  sudo -E -H -u dagu dagu worker invite --reusable --address dagu-server:50055 |
-  awk '$1 ~ /^dagu1\./ { print $1 }')
-kubectl create secret generic dagu-worker-invite -n dagu-dev --from-literal=invite="${INVITE:?}"
-```
-
-The worker pods show `CreateContainerConfigError` until the Secret exists, then start by themselves. Each one joins with the invite and gets a certificate of its own, also when you scale the workers later. **Delete** under **Invites** on System Status stops new pods from joining.
-
-### 3. Verify Deployment
+### 2. Verify Deployment
 
 ```bash
 # Check all pods are running
@@ -107,7 +92,7 @@ kubectl logs -n dagu-dev -l component=server
 kubectl logs -n dagu-dev -l component=worker
 ```
 
-### 4. Access the Web UI
+### 3. Access the Web UI
 
 The server is exposed on NodePort 30080:
 
@@ -211,7 +196,7 @@ Modify `configmap.yaml` to adjust configuration:
 - `DAGU_COORDINATOR_ADVERTISE`: Address the coordinator advertises to other server-side components
 - `DAGU_COORDINATOR_PORT`: Coordinator gRPC port (default: 50055)
 - Worker deployments pass `--worker.coordinators=dagu-server:50055` so workers connect to the coordinator service directly
-- `DAGU_COORDINATOR_REQUIRE_TOKEN`: Refuse callers without a credential
+- `DAGU_PEER_INSECURE`: Use insecure gRPC (true for local)
 - `DAGU_TZ`: Timezone
 
 **Important**: For distributed execution to work:
@@ -230,7 +215,7 @@ To pin to a specific version instead of `latest`:
 
 ```bash
 # Update both deployments
-export DAGU_VERSION=2.31.1 # 2.28.0 or later, for the worker invite. Image tags do not include a leading "v"
+export DAGU_VERSION=2.11.1 # Image tags do not include a leading "v"
 kubectl set image deployment/dagu-server -n dagu-dev dagu=ghcr.io/dagucloud/dagu:${DAGU_VERSION}
 kubectl set image deployment/dagu-worker -n dagu-dev dagu=ghcr.io/dagucloud/dagu:${DAGU_VERSION}
 ```
@@ -307,26 +292,24 @@ kind delete cluster --name dagu-test
 k3d cluster delete dagu-test
 ```
 
-## Advanced: Using Your Own Certificates
+## Advanced: Using with TLS
 
-The workers already connect over TLS, with certificates that Dagu issues. To use your own instead:
+For production-like testing with TLS:
 
-1. Issue a certificate for the name `dagu-server` that allows server and client authentication, from a CA that signs for Dagu only (see Dagu docs)
-2. Create the secret:
+1. Generate certificates (see Dagu docs)
+2. Create TLS secret:
    ```bash
-   kubectl create secret generic dagu-tls -n dagu-dev \
-     --from-file=tls.crt=path/to/cert.pem \
-     --from-file=tls.key=path/to/key.pem \
-     --from-file=ca.crt=path/to/ca.pem
+   kubectl create secret tls dagu-tls -n dagu-dev \
+     --cert=path/to/cert.pem \
+     --key=path/to/key.pem
    ```
 3. Update configmap:
    ```yaml
    DAGU_PEER_INSECURE: "false"
    DAGU_PEER_CERT_FILE: "/etc/tls/tls.crt"
    DAGU_PEER_KEY_FILE: "/etc/tls/tls.key"
-   DAGU_PEER_CLIENT_CA_FILE: "/etc/tls/ca.crt"
    ```
-4. Mount the secret at `/etc/tls` in both deployments, and remove `DAGU_WORKER_INVITE` from `worker-deployment.yaml`. A certificate from this CA is now the workers' credential, and Dagu refuses an invite beside it.
+4. Mount secret in deployments
 
 ## Next Steps
 

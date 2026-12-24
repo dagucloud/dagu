@@ -15,9 +15,8 @@ data:
   DAGU_DAGS_DIR: "/var/lib/dagu/dags"
   DAGU_HOME: "/var/lib/dagu"
 
-  # The coordinator refuses callers without a credential. The workers get
-  # theirs from the invite in the Secret dagu-worker-invite; see README.md.
-  DAGU_COORDINATOR_REQUIRE_TOKEN: "true"
+  # Peer configuration (insecure for local testing)
+  DAGU_PEER_INSECURE: "true"
 
   # Optional: Timezone
   DAGU_TZ: "UTC"

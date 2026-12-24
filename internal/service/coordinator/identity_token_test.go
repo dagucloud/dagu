@@ -82,8 +82,8 @@ type identityFixture struct {
 	ctx   context.Context
 	conns connection.Store
 	runs  *persis.DAGRunRepository
-	// worker is the context of the calls of identityWorker, a worker on the
-	// peer token unless withCertificate gave it a certificate.
+	// worker is the context of the calls of identityWorker: ctx, for a worker
+	// on the peer token, unless withCertificate gave it a certificate.
 	worker context.Context
 	keys   *identitytest.KeyStore
 	// logs is all that the calls with ctx log.
@@ -98,9 +98,7 @@ func newIdentityFixture(t *testing.T) *identityFixture {
 	f := &identityFixture{logs: &bytes.Buffer{}, dags: t.TempDir(), keys: &identitytest.KeyStore{}}
 	f.ctx = config.WithConfig(t.Context(), &config.Config{WorkloadIdentityEnabled: true})
 	f.ctx = logger.WithLogger(f.ctx, logger.NewLogger(logger.WithDebug(), logger.WithQuiet(), logger.WithWriter(f.logs)))
-	// The handler is called without the credential check, which marks the
-	// calls of a worker on the peer token. TestMintIdentityTokenCallers covers it.
-	f.worker = withPeerAuthenticated(f.ctx)
+	f.worker = f.ctx
 	f.writeDAG(t, "etl/backup.yaml", backupDAG)
 
 	base := t.TempDir()
@@ -456,7 +454,7 @@ func TestMintIdentityTokenCaller(t *testing.T) {
 			WorkerId: identityWorker, AttemptKey: run.task.AttemptKey, AttemptId: run.task.AttemptId, ClaimToken: run.task.ClaimToken,
 		}
 		change(req)
-		resp, err := f.h.MintIdentityToken(f.worker, req)
+		resp, err := f.h.MintIdentityToken(f.ctx, req)
 		assert.Equal(t, codes.PermissionDenied, status.Code(err), name)
 		assert.Nil(t, resp, name)
 	}

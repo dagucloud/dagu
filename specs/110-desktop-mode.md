@@ -1011,7 +1011,7 @@ In the desktop service:
 - A coordinator that runs listens on a loopback address, as
   [Service Overrides](#service-overrides) states, and advertises it
   whatever `coordinator.advertise` says. It serves built-in TLS only and
-  requires a credential: it acts as with
+  requires the peer token: it acts as with
   `coordinator.require_tls: true` and `coordinator.require_token: true`
   ([Spec 108](108-peer-transport.md)).
 - With `peer.cert_file` or `peer.key_file` set, the service exits with

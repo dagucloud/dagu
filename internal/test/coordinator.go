@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
@@ -141,15 +140,7 @@ func SetupCoordinator(t *testing.T, opts ...HelperOption) *Coordinator {
 func (c *Coordinator) start(t *testing.T, listener net.Listener) {
 	t.Helper()
 
-	// As the coordinator command serves by default: a call without the peer
-	// token passes, and counts as one without a credential.
-	token, err := coordinator.LoadOrCreatePeerToken(config.PeerTokenFile(c.Config.Paths.DataDir))
-	require.NoError(t, err)
-	auth := coordinator.NewPeerTokenAuth(token, false, false)
-	serverOpts := []grpc.ServerOption{
-		grpc.ChainUnaryInterceptor(auth.UnaryInterceptor()),
-		grpc.ChainStreamInterceptor(auth.StreamInterceptor()),
-	}
+	var serverOpts []grpc.ServerOption
 	if c.Config.WorkloadIdentityEnabled {
 		serverOpts = append(serverOpts, grpc.ChainUnaryInterceptor(coordinator.WorkloadIdentityUnaryInterceptor()))
 	}
@@ -287,15 +278,6 @@ func (c *Coordinator) DispatchTask(t *testing.T, task *coordinatorv1.Task) error
 func (c *Coordinator) GetCoordinatorClient(t *testing.T) coordinator.Client {
 	t.Helper()
 	return coordinator.New(c.ServiceRegistry, CoordinatorClientConfig(c.Config.Paths.DataDir))
-}
-
-// GetAuthenticatedClient returns a coordinator client that sends the peer
-// token, as a worker with a credential does.
-func (c *Coordinator) GetAuthenticatedClient(t *testing.T) coordinator.Client {
-	t.Helper()
-	clientConfig := CoordinatorClientConfig(c.Config.Paths.DataDir)
-	clientConfig.TokenFile = config.PeerTokenFile(c.Config.Paths.DataDir)
-	return coordinator.New(c.ServiceRegistry, clientConfig)
 }
 
 // CoordinatorClientConfig returns coordinator client settings backed by the test data directory.
