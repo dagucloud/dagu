@@ -110,6 +110,10 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 // path under the rule of sandbox.Folders, which the list of the host gets
 // a folder into first, and the sandbox shares what was opened.
 func (o *owner) share(path string) (wire.Share, error) {
+	// A path that init would refuse lists nothing.
+	if err := wire.CheckSharePath(path); err != nil {
+		return wire.Share{}, fmt.Errorf("share %q: %w", path, err)
+	}
 	file, err := sandbox.NewFolders(o.cfg.Host).Share(path)
 	if err != nil {
 		return wire.Share{}, err
