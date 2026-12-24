@@ -23,7 +23,8 @@ type process interface {
 	hangup() error
 	kill() error
 	// interrupt makes a pending Read, and each later one, return an error
-	// that isExpectedShutdownReadError accepts.
+	// that isExpectedShutdownReadError accepts, and a pending Write, and
+	// each later one, return an error.
 	interrupt()
 	// close releases the terminal, after which the shell gets no input and
 	// its output goes nowhere.
@@ -58,6 +59,6 @@ func (p *hostProcess) hangup() error { return requestHangup(p.cmd) }
 
 func (p *hostProcess) kill() error { return forceKillProcess(p.cmd) }
 
-func (p *hostProcess) interrupt() { _ = p.SetReadDeadline(time.Now()) }
+func (p *hostProcess) interrupt() { _ = p.SetDeadline(time.Now()) }
 
 func (p *hostProcess) close() error { return p.Close() }

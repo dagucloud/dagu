@@ -56,7 +56,7 @@ func TestService_LogTerminalConnectionStart(t *testing.T) {
 	store := &mockStore{}
 	svc := New(store)
 
-	err := svc.LogTerminalConnectionStart(context.Background(), "user-123", "testuser", "connection-456", "192.168.1.1", "", "")
+	err := svc.LogTerminalConnectionStart(context.Background(), "user-123", "testuser", "connection-456", "192.168.1.1", "", "", "")
 
 	require.NoError(t, err)
 	require.Len(t, store.entries, 1)
@@ -65,16 +65,18 @@ func TestService_LogTerminalConnectionStart(t *testing.T) {
 	assert.JSONEq(t, `{"connection_id":"connection-456"}`, store.entries[0].Details)
 }
 
-// The start of a shell in a sandbox names the sandbox and its namespace.
+// The start of a shell in a sandbox names the sandbox, its namespace, and
+// the image that the request asks to make it from.
 func TestService_LogTerminalSandboxStart(t *testing.T) {
 	store := &mockStore{}
 	svc := New(store)
 
-	err := svc.LogTerminalConnectionStart(context.Background(), "user-123", "testuser", "connection-456", "192.168.1.1", "team", "dev")
+	require.NoError(t, svc.LogTerminalConnectionStart(context.Background(), "user-123", "testuser", "connection-456", "192.168.1.1", "team", "dev", ""))
+	require.NoError(t, svc.LogTerminalConnectionStart(context.Background(), "user-123", "testuser", "connection-789", "192.168.1.1", "team", "dev", "alpine"))
 
-	require.NoError(t, err)
-	require.Len(t, store.entries, 1)
+	require.Len(t, store.entries, 2)
 	assert.JSONEq(t, `{"connection_id":"connection-456","namespace":"team","sandbox":"dev"}`, store.entries[0].Details)
+	assert.JSONEq(t, `{"connection_id":"connection-789","namespace":"team","sandbox":"dev","image":"alpine"}`, store.entries[1].Details)
 }
 
 func TestService_LogTerminalCommand(t *testing.T) {

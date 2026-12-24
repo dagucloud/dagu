@@ -5,6 +5,7 @@ package terminal_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
@@ -45,7 +47,12 @@ func (h *shellHost) Check(context.Context) error                               {
 
 type shellBox struct {
 	started chan wire.Start
+	resized chan wire.Resize
 	closed  chan struct{}
+}
+
+func newShellBox() *shellBox {
+	return &shellBox{started: make(chan wire.Start, 1), resized: make(chan wire.Resize, 1), closed: make(chan struct{})}
 }
 
 func (b *shellBox) Shell(ctx context.Context, vars []string, _ ...string) (*guest.Cmd, error) {
@@ -87,6 +94,8 @@ func (b *shellBox) serve(conn net.Conn) {
 			if w.Write(wire.StdinCredit{Bytes: len(m)}) != nil || w.Write(wire.Stdout(m)) != nil {
 				return
 			}
+		case wire.Resize:
+			b.resized <- m
 		case wire.Signal:
 			_ = w.Write(wire.Exit{Signal: m.Number})
 			return
@@ -94,27 +103,38 @@ func (b *shellBox) serve(conn net.Conn) {
 	}
 }
 
-// A session that names a sandbox opens it, says what the opening does, runs
-// the shell of the sandbox with the terminal of the UI, and ends the use of
-// the sandbox when the shell exits.
-func TestTerminal_SandboxShell(t *testing.T) {
-	host := &shellHost{
-		opened: make(chan string, 1),
-		box:    &shellBox{started: make(chan wire.Start, 1), closed: make(chan struct{})},
-	}
-	server, token := setupTerminalServer(t, 1,
+// setupSandboxTerminalServer starts a server with the web terminal on, which
+// runs the shells of sandboxes on host.
+func setupSandboxTerminalServer(t *testing.T, host frontend.SandboxHost) (test.Server, string) {
+	t.Helper()
+	return setupTerminalServer(t, 1,
 		test.WithConfigMutator(func(cfg *config.Config) { cfg.SandboxEnabled = true }),
 		test.WithServerOptions(frontend.WithSandboxHost(host)))
+}
+
+// A session that names a sandbox opens it, says what the opening does, runs
+// the shell of the sandbox with the terminal of the UI at the size that the
+// client asks for, and ends the use of the sandbox when the shell exits.
+func TestTerminal_SandboxShell(t *testing.T) {
+	host := &shellHost{opened: make(chan string, 1), box: newShellBox()}
+	server, token := setupSandboxTerminalServer(t, host)
 
 	conn, resp, err := dialTerminalWith(server, url.Values{"token": {token}, "sandbox": {"dev"}, "image": {"alpine"}})
 	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()
 	}
 	require.NoError(t, err)
+	want := wire.TerminalSize{Rows: 40, Cols: 120}
+	sendResize(t, conn, want)
 	assert.Equal(t, "default/dev alpine", receive(t, host.opened))
 	start := receive(t, host.box.started)
 	assert.Equal(t, []string{"TERM=xterm-256color"}, start.Env)
-	assert.NotNil(t, start.Terminal)
+	require.NotNil(t, start.Terminal)
+	// The shell starts at the size, or gets it in a resize when it started
+	// before the session read the size.
+	if size := *start.Terminal; size != want {
+		assert.Equal(t, want, wire.TerminalSize(receive(t, host.box.resized)))
+	}
 
 	sendInput(t, conn, "echo hi\r")
 	sendInput(t, conn, "exit\r")
@@ -140,17 +160,74 @@ func receive[T any](t *testing.T, ch <-chan T) T {
 	return v
 }
 
-// A server that serves no sandboxes answers a session that names one as a
-// path that it does not serve.
-func TestTerminal_SandboxOff(t *testing.T) {
-	server, token := setupTerminalServer(t, 1)
+// openingHost is a host whose sandboxes open only when the open ends, as
+// one that pulls a large image.
+type openingHost struct {
+	*shellHost
+	// ended is closed when the open ends.
+	ended chan struct{}
+}
+
+func (h *openingHost) OpenShell(ctx context.Context, namespace, name, image string, _ io.Writer) (terminalpkg.Sandbox, error) {
+	h.opened <- namespace + "/" + name + " " + image
+	<-ctx.Done()
+	close(h.ended)
+	return nil, ctx.Err()
+}
+
+// A client that leaves while its sandbox opens ends the open, and frees its
+// session at once.
+func TestTerminal_SandboxOpenEndsWithClient(t *testing.T) {
+	host := &openingHost{shellHost: &shellHost{opened: make(chan string, 1)}, ended: make(chan struct{})}
+	server, token := setupSandboxTerminalServer(t, host)
 
 	conn, resp, err := dialTerminalWith(server, url.Values{"token": {token}, "sandbox": {"dev"}})
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	require.NoError(t, err)
+	receive(t, host.opened)
+	require.NoError(t, conn.CloseNow())
+
+	receive(t, host.ended)
+	waitForTerminalSlot(t, server, token)
+}
+
+// refusedDialStatus returns the status with which the server refuses a
+// session of query.
+func refusedDialStatus(t *testing.T, server test.Server, query url.Values) int {
+	t.Helper()
+	conn, resp, err := dialTerminalWith(server, query)
 	if conn != nil {
 		_ = conn.CloseNow()
 	}
 	require.Error(t, err)
 	require.NotNil(t, resp)
 	_ = resp.Body.Close()
-	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+	return resp.StatusCode
+}
+
+// A server that serves no sandboxes answers a session that names one as a
+// path that it does not serve.
+func TestTerminal_SandboxOff(t *testing.T) {
+	server, token := setupTerminalServer(t, 1)
+
+	assert.Equal(t, http.StatusNotFound, refusedDialStatus(t, server, url.Values{"token": {token}, "sandbox": {"dev"}}))
+}
+
+// A session that asks for a sandbox without a name gets no shell, and none
+// of the host instead.
+func TestTerminal_SandboxWithoutName(t *testing.T) {
+	server, token := setupSandboxTerminalServer(t, &shellHost{})
+
+	assert.Equal(t, http.StatusBadRequest, refusedDialStatus(t, server, url.Values{"token": {token}, "sandbox": {""}}))
+}
+
+func sendResize(t *testing.T, conn *websocket.Conn, size wire.TerminalSize) {
+	t.Helper()
+	payload, err := json.Marshal(terminalpkg.Message{Type: terminalpkg.MessageTypeResize, Rows: int(size.Rows), Cols: int(size.Cols)})
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, conn.Write(ctx, websocket.MessageText, payload))
 }

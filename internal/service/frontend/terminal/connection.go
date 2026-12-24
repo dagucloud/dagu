@@ -192,15 +192,12 @@ func (c *Connection) Run(ctx context.Context, auditSvc *audit.Service) (retErr e
 	return event.err
 }
 
-// startShell starts the shell of the host, or that of the sandbox of the
-// session, which ends when ctx does.
+// startShell starts the shell of the host, or opens the sandbox of the
+// session in the background and starts its shell there, which ends when
+// ctx does.
 func (c *Connection) startShell(ctx context.Context) error {
 	if c.sandbox != nil {
-		proc, err := c.sandbox.start(ctx, noteWriter{c: c})
-		if err != nil {
-			return err
-		}
-		c.proc = proc
+		c.proc = c.sandbox.start(ctx, noteWriter{c: c})
 		return nil
 	}
 	proc, err := startHostShell(c.Shell)
@@ -411,6 +408,14 @@ func classifyProcessExit(err error) runEvent {
 		}
 	}
 
+	if _, notStarted := errors.AsType[*shellStartError](err); notStarted {
+		return runEvent{
+			reason:    terminalEndReasonPTYError,
+			sendError: "Failed to start shell: " + err.Error(),
+			err:       err,
+		}
+	}
+
 	_, hostExit := errors.AsType[*exec.ExitError](err)
 	_, sandboxExit := errors.AsType[*guest.ExitError](err)
 	if hostExit || sandboxExit {
@@ -583,11 +588,11 @@ func (c *Connection) logConnectionStart(auditSvc *audit.Service) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), auditTimeout)
 	defer cancel()
-	var namespace, sandbox string
+	var namespace, sandbox, image string
 	if c.sandbox != nil {
-		namespace, sandbox = c.sandbox.namespace, c.sandbox.name
+		namespace, sandbox, image = c.sandbox.namespace, c.sandbox.name, c.sandbox.image
 	}
-	_ = auditSvc.LogTerminalConnectionStart(ctx, c.User.ID, c.User.Username, c.ID, c.IPAddress, namespace, sandbox)
+	_ = auditSvc.LogTerminalConnectionStart(ctx, c.User.ID, c.User.Username, c.ID, c.IPAddress, namespace, sandbox, image)
 }
 
 func (c *Connection) logConnectionEnd(auditSvc *audit.Service, reason terminalEndReason) {

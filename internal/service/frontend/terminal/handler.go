@@ -86,6 +86,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, errNoSandbox):
 		http.NotFound(w, r)
 		return
+	case errors.Is(err, errNoSandboxName):
+		http.Error(w, "Missing sandbox name", http.StatusBadRequest)
+		return
 	case errors.Is(err, namespace.ErrNotFound):
 		http.Error(w, "Namespace not found", http.StatusNotFound)
 		return
@@ -151,20 +154,28 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = tc.Run(runCtx, auditSvc)
 }
 
-// errNoSandbox is the error of a request that names a sandbox of a handler
-// without sandboxes.
-var errNoSandbox = errors.New("the terminal runs no shell in a sandbox")
+var (
+	// errNoSandbox is the error of a request that names a sandbox of a
+	// handler without sandboxes.
+	errNoSandbox = errors.New("the terminal runs no shell in a sandbox")
+	// errNoSandboxName is the error of a request for a sandbox without a
+	// name, which never gets a shell of the host instead.
+	errNoSandboxName = errors.New("the sandbox has no name")
+)
 
 // sandboxTarget returns the sandbox that the request names, or nil for a
 // shell of the host.
 func (h *Handler) sandboxTarget(ctx context.Context, r *http.Request) (*sandboxTarget, error) {
 	query := r.URL.Query()
-	name := query.Get(sandboxParam)
-	if name == "" {
+	if !query.Has(sandboxParam) {
 		return nil, nil
 	}
 	if h.sandboxes == nil {
 		return nil, errNoSandbox
+	}
+	name := query.Get(sandboxParam)
+	if name == "" {
+		return nil, errNoSandboxName
 	}
 	ns, err := h.sandboxes.Namespace(ctx, query.Get(namespaceParam))
 	if err != nil {
