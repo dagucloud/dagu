@@ -199,6 +199,17 @@ func (m *Masker) Matches(text string) bool {
 	return len(m.spans(text, false)) > 0
 }
 
+// Ranges returns the start and end offset of each part of text that MaskString
+// masks, in order. No two of them overlap.
+func (m *Masker) Ranges(text string) [][2]int {
+	spans := m.spans(text, false)
+	ranges := make([][2]int, len(spans))
+	for i, s := range spans {
+		ranges[i] = [2]int{s.start, s.end}
+	}
+	return ranges
+}
+
 // mask masks input as MaskString does, and also masks provider token
 // formats when tokens is set.
 func (m *Masker) mask(input string, tokens bool) string {

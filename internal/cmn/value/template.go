@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -200,26 +201,20 @@ func (s *expandedValueShield) shieldQuoted(raw, rendered string) string {
 // of each reference that is part of a secret in raw replaced. A reference that
 // extends beyond the secret is not part of it.
 func (s *expandedValueShield) shieldSecrets(raw, rendered string) string {
-	if !strings.Contains(raw, "$") || !s.dollarSecrets().Matches(raw) {
+	if !strings.Contains(raw, "$") {
 		return rendered
 	}
+	secrets := s.dollarSecrets().Ranges(raw)
 	// Quoting adds and drops no "$", so each has the same position in both.
 	parts := strings.SplitAfter(rendered, "$")
 	for _, ref := range reVarSubstitution.FindAllStringIndex(raw, -1) {
-		if s.hides(raw, ref[0]) && s.hides(raw, ref[1]-1) {
+		inSecret := func(secret [2]int) bool { return secret[0] <= ref[0] && ref[1] <= secret[1] }
+		if slices.ContainsFunc(secrets, inSecret) {
 			n := strings.Count(raw[:ref[0]], "$")
 			parts[n] = strings.TrimSuffix(parts[n], "$") + s.dollarPlaceholder()
 		}
 	}
 	return strings.Join(parts, "")
-}
-
-// hides reports whether the byte of text at i, an ASCII character, is part of
-// a secret: masking then changes once the byte does.
-func (s *expandedValueShield) hides(text string, i int) bool {
-	const mark = "\uE000"
-	marked := s.secrets.MaskString(text[:i] + mark + text[i+1:])
-	return strings.Replace(marked, mark, text[i:i+1], 1) != s.secrets.MaskString(text)
 }
 
 func (s *expandedValueShield) dollarPlaceholder() string {
