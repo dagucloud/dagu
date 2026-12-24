@@ -60,7 +60,10 @@ func TestSharesRefuse(t *testing.T) {
 	for _, share := range []wire.Share{
 		{Name: "", Path: work},
 		{Name: "..", Path: work},
-		{Name: "a/b", Path: work},
+		{Name: "1/a/b", Path: work},
+		{Name: "1/..", Path: work},
+		{Name: "1/", Path: work},
+		{Name: "link/etc", Path: work},
 		{Name: "1", Path: "work"},
 		{Name: "1", Path: work + "/"},
 		{Name: "1", Path: work + "/../etc"},
@@ -160,6 +163,13 @@ func TestShares(t *testing.T) {
 	require.NoError(t, s.mount([]wire.Share{{Name: "1", Path: work}, {Name: "output1", Path: output}}))
 	assert.FileExists(t, filepath.Join(work, "old"))
 	assertContent(output, "old")
+
+	// A file in a folder of its own, as the VM on a Mac shares a file.
+	share("file1", "file")
+	inFolder := filepath.Join(root, "sandbox", "runs", "in-folder")
+	require.NoError(t, s.mount([]wire.Share{{Name: "file1/file", Path: inFolder}}))
+	require.NoError(t, os.WriteFile(inFolder, []byte("written"), 0o600))
+	assertContent(filepath.Join(s.root, "file1", "file"), "written")
 
 	// The same folder under another name, and a folder below it.
 	require.NoError(t, os.Mkdir(filepath.Join(s.root, "1", "out"), 0o755))

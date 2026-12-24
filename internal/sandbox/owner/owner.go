@@ -27,6 +27,7 @@ import (
 	"github.com/opencontainers/go-digest"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/egress"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
 )
@@ -61,6 +62,9 @@ type ownerConfig struct {
 	// sandbox holds shared while the run lasts. It is empty for a named
 	// sandbox.
 	RunLock string `json:"runLock,omitempty"`
+	// Build is the build of dagu of the process that starts the owner,
+	// which the owner must run.
+	Build string `json:"build"`
 }
 
 // record is what settings.json holds: how the files of the sandbox were
@@ -188,6 +192,10 @@ func newOwner(stdin io.Reader) (*owner, error) {
 	if err != nil {
 		return nil, err
 	}
+	if build != cfg.Build {
+		// Its steps would wait for it to retire, and start it again.
+		return nil, fmt.Errorf("the owner runs the build %s of dagu, and the process that started it runs %s: the executable of dagu changed since that process started", build, cfg.Build)
+	}
 	o := &owner{
 		cfg:      cfg,
 		kind:     k,
@@ -224,7 +232,7 @@ func (o *owner) open() error {
 			o.log.Printf("start the log anew: %v", err)
 		}
 	}
-	listener, err := listen(o.cfg.Dir)
+	listener, err := sandbox.ListenUnix(o.cfg.Dir, socketFile)
 	if err != nil {
 		return fmt.Errorf("listen for steps: %w", err)
 	}
@@ -396,7 +404,7 @@ func (o *owner) change(l *lease) error {
 	// The record of what the kept files lack goes first, with the files
 	// that it is about, so that it never tells of files that are gone.
 	for _, name := range []string{unsavedFile, sandboxDir} {
-		if err := os.RemoveAll(filepath.Join(o.cfg.Dir, name)); err != nil {
+		if err := sandbox.RemoveAll(filepath.Join(o.cfg.Dir, name)); err != nil {
 			return err
 		}
 	}
@@ -768,7 +776,7 @@ func (o *owner) awaitRunEnd() {
 	defer runtime.KeepAlive(lock)
 	o.do(func() {
 		o.kill()
-		err := os.RemoveAll(o.cfg.Dir)
+		err := sandbox.RemoveAll(o.cfg.Dir)
 		if err == nil {
 			// The other sandboxes of the run go too, unless their owners
 			// run, and the run goes with the last.

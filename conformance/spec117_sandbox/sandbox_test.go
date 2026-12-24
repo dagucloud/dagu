@@ -45,6 +45,7 @@ func TestSandboxErrors(t *testing.T) {
 		{"invalid_network_reference.yaml", []string{"sandbox.network", `"${params.host}"`, "network takes no reference"}},
 		{"invalid_network_port.yaml", []string{"sandbox.network", "from 1 to 65535"}},
 		{"invalid_memory.yaml", []string{"sandbox.memory", "MiB or GiB"}},
+		{"invalid_memory_small.yaml", []string{"sandbox.memory", "must be at least 64MiB, got 32MiB"}},
 		{"invalid_cpus.yaml", []string{"sandbox.cpus", "must be at least 1, got 0"}},
 		{"invalid_cpus_text.yaml", []string{"sandbox.cpus", `must be a whole number, got "2" of type string`}},
 		{"invalid_cpus_large.yaml", []string{"sandbox.cpus", "2147483648 is too large"}},
