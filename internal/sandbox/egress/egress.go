@@ -7,9 +7,10 @@
 // Each TCP connection that a program in the sandbox opens reaches the host as
 // a network stream of package wire. The server checks the destination before
 // it resolves the name, and again for each address that the name resolves
-// to, and dials exactly the address that it checked. It answers init with
-// the reason for a refusal, and init reports the refusal to the commands that
-// run in the sandbox.
+// to, and dials exactly the address that it checked. It resolves a name as a
+// fully qualified one, without the search domains of the host. It answers
+// init with the reason for a refusal, and init reports the refusal to the
+// commands that run in the sandbox.
 package egress
 
 import (
@@ -134,9 +135,16 @@ func (s *Server) connect(ctx context.Context, host string, port int, hostAddrs [
 	if addr, err := netip.ParseAddr(host); err == nil {
 		addrs = append(addrs, addr)
 	} else {
-		addrs, err = s.lookup(ctx, host)
-		if err != nil || len(addrs) == 0 {
+		// The name is looked up as a rooted name, so that the search domains
+		// of the host do not lead it to a name that was not checked.
+		addrs, err = s.lookup(ctx, host+".")
+		dnsErr, _ := errors.AsType[*net.DNSError](err)
+		switch {
+		case err == nil && len(addrs) == 0, dnsErr != nil && dnsErr.IsNotFound:
 			return nil, sandbox.ErrNoAddress
+		case err != nil:
+			// The name may exist, as when the resolver timed out.
+			return nil, wire.ErrUnreachable
 		}
 	}
 	var allowed []netip.Addr

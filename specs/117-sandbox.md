@@ -275,7 +275,8 @@ A destination that `sandbox.deny_network` of the configuration names is refused
 too, whatever the DAG says.
 
 Dagu checks the address that it connects to. A name that resolves to an allowed
-address at one time and to a refused one at another is refused then.
+address at one time and to a refused one at another is refused then. A name is
+looked up as a fully qualified name: the search domains of the host do not apply.
 
 - Programs need no proxy setting. Name lookup works, and does not show whether a
   name exists or is allowed.

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -41,15 +42,19 @@ func tcpPair(t *testing.T) (net.Conn, net.Conn) {
 	return dialed, other
 }
 
-// fakeNet records what a server looks up and dials. Its dial returns one end
-// of a connection whose other end is remote.
+// fakeNet records what a server looks up and dials. Its resolver has the
+// search domain "internal". Its dial returns one end of a connection whose
+// other end is remote.
 type fakeNet struct {
-	mu      sync.Mutex
-	names   map[string][]netip.Addr
-	refuse  map[netip.AddrPort]bool
-	looked  []string
-	dialed  []netip.AddrPort
-	remotes chan net.Conn
+	mu sync.Mutex
+	// names are rooted names and their addresses.
+	names map[string][]netip.Addr
+	// lookupErr, if set, is the error of each lookup.
+	lookupErr error
+	refuse    map[netip.AddrPort]bool
+	looked    []string
+	dialed    []netip.AddrPort
+	remotes   chan net.Conn
 }
 
 func newServer(t *testing.T, network sandbox.Network, names map[string][]netip.Addr) (*Server, *fakeNet) {
@@ -60,11 +65,20 @@ func newServer(t *testing.T, network sandbox.Network, names map[string][]netip.A
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.looked = append(f.looked, host)
-		addrs, ok := f.names[host]
-		if !ok {
-			return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+		if f.lookupErr != nil {
+			return nil, f.lookupErr
 		}
-		return addrs, nil
+		tries := []string{host}
+		if !strings.HasSuffix(host, ".") {
+			// A name that is not rooted gets the search domain first.
+			tries = []string{host + ".internal.", host + "."}
+		}
+		for _, name := range tries {
+			if addrs, ok := f.names[name]; ok {
+				return addrs, nil
+			}
+		}
+		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
 	}
 	s.dial = func(_ context.Context, addr netip.AddrPort) (net.Conn, error) {
 		f.mu.Lock()
@@ -116,7 +130,7 @@ func TestServeDialsOnlyCheckedAddresses(t *testing.T) {
 	t.Parallel()
 
 	s, f := newServer(t, sandbox.Network{Open: true}, map[string][]netip.Addr{
-		"example.com": {
+		"example.com.": {
 			netip.MustParseAddr("127.0.0.1"),
 			netip.MustParseAddr("192.0.2.10"), // this host
 			netip.MustParseAddr("10.0.0.1"),
@@ -127,7 +141,7 @@ func TestServeDialsOnlyCheckedAddresses(t *testing.T) {
 	f.refuse[netip.MustParseAddrPort("[2606:4700::1]:443")] = true
 	guest, answer, served := request(t, s, "EXAMPLE.com", 443)
 	require.NoError(t, answer.Err)
-	assert.Equal(t, []string{"example.com"}, f.looked, "the name that matched is the name that is looked up")
+	assert.Equal(t, []string{"example.com."}, f.looked, "the name that matched is the name that is looked up")
 	assert.Equal(t, []netip.AddrPort{
 		netip.MustParseAddrPort("[2606:4700::1]:443"),
 		netip.MustParseAddrPort("1.1.1.1:443"),
@@ -151,23 +165,42 @@ func TestServeDialsOnlyCheckedAddresses(t *testing.T) {
 	require.NoError(t, <-served)
 }
 
+// TestServeIgnoresSearchDomains checks that the search domains of the host
+// do not lead a name past sandbox.deny_network.
+func TestServeIgnoresSearchDomains(t *testing.T) {
+	t.Parallel()
+
+	network := sandbox.Network{Open: true, Deny: destinations(t, "*.internal")}
+	s, f := newServer(t, network, map[string][]netip.Addr{
+		"db.internal.": {netip.MustParseAddr("1.1.1.1")},
+	})
+	_, answer, served := request(t, s, "db", 80)
+	require.ErrorIs(t, answer.Err, sandbox.ErrNoAddress)
+	require.NoError(t, <-served)
+	assert.Empty(t, f.dialed)
+}
+
 func TestServeAnswers(t *testing.T) {
 	t.Parallel()
 
 	names := map[string][]netip.Addr{
-		"private.example": {netip.MustParseAddr("10.0.0.1"), netip.MustParseAddr("192.168.0.1")},
-		"down.example":    {netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("127.0.0.1")},
+		"private.example.": {netip.MustParseAddr("10.0.0.1"), netip.MustParseAddr("192.168.0.1")},
+		"down.example.":    {netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("127.0.0.1")},
 	}
 	for _, tc := range []struct {
-		host string
-		want error
+		host      string
+		lookupErr error
+		want      error
 	}{
-		{"private.example", sandbox.ErrPrivateAddress},
-		{"missing.example", sandbox.ErrNoAddress},
-		{"down.example", wire.ErrUnreachable},
-		{"169.254.169.254", sandbox.ErrHostAddress},
+		{host: "private.example", want: sandbox.ErrPrivateAddress},
+		{host: "missing.example", want: sandbox.ErrNoAddress},
+		// The name may exist.
+		{host: "slow.example", lookupErr: &net.DNSError{Err: "i/o timeout", IsTimeout: true}, want: wire.ErrUnreachable},
+		{host: "down.example", want: wire.ErrUnreachable},
+		{host: "169.254.169.254", want: sandbox.ErrHostAddress},
 	} {
 		s, f := newServer(t, sandbox.Network{Open: true}, names)
+		f.lookupErr = tc.lookupErr
 		f.refuse[netip.MustParseAddrPort("1.1.1.1:443")] = true
 		_, answer, served := request(t, s, tc.host, 443)
 		require.ErrorIs(t, answer.Err, tc.want, tc.host)
@@ -181,7 +214,7 @@ func TestServeSharesTheTime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		dropping := netip.MustParseAddr("1.1.1.1")
 		s, _ := newServer(t, sandbox.Network{Open: true}, map[string][]netip.Addr{
-			"example.com": {dropping, netip.MustParseAddr("8.8.8.8")},
+			"example.com.": {dropping, netip.MustParseAddr("8.8.8.8")},
 		})
 		s.dial = func(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
 			if addr.Addr() == dropping {
