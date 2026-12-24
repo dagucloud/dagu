@@ -182,6 +182,7 @@ func TestIdentitySetupPicksIdentity(t *testing.T) {
 			"  - run: \"true\"\n    identity: {gcp: {pool_provider: " + pool + ", service_account: " + reader + "}}\n",
 		"local.yaml":   "steps:\n  - action: dag.run\n    with: {dag: child}\n---\nname: child\nsteps:\n" + step(otherRole),
 		"invalid.yaml": "identity: {aws: not-an-arn}\n" + plainDAG,
+		"alone.yaml":   "identity: {oidc: {audience: aws}}\n" + plainDAG,
 		"clash.yaml":   "identity: aws\nsteps:\n  - run: \"true\"\n    identity: {oidc: {audience: aws}}\n",
 		"twice.yaml": "identity:\n  - aws: " + otherRole + "\n  - vault: {address: " + setupVault + ", role: etl, audience: vault}\nsteps:\n" +
 			"  - run: \"true\"\n    identity:\n      - aws: {role_arn: " + otherRole + ", region: eu-west-1}\n" +
@@ -197,8 +198,11 @@ func TestIdentitySetupPicksIdentity(t *testing.T) {
 		Name: "aws", Provider: new(api.CreateConnectionRequestProviderAws), Identity: &api.ConnectionIdentity{RoleArn: new(connectedRole)},
 	})
 	assert.Equal(t, new(connectedRole), admin.setup(t, api.IdentityRequest{Dag: new("one"), Identity: new("aws")}).Identity.RoleArn)
-	// So may the audience of an oidc identity in the same DAG.
-	assert.Equal(t, new(connectedRole), admin.setup(t, api.IdentityRequest{Dag: new("clash"), Identity: new("aws")}).Identity.RoleArn)
+	// So may the audience of an oidc identity, whether or not the DAG has the
+	// connection too.
+	for _, dag := range []string{"alone", "clash"} {
+		assert.Equal(t, new(connectedRole), admin.setup(t, api.IdentityRequest{Dag: &dag, Identity: new("aws")}).Identity.RoleArn, dag)
+	}
 	// Every identity that an error lists, and that the DAG's page has, can be
 	// chosen.
 	for file, want := range map[string]int{"clash": 2, "twice": 4} {
