@@ -423,7 +423,7 @@ func backfillMissingRunWorkingDirSnapshot(
 	status *ir.DAGRunStatus,
 	workDirRef dagrun.WorkDirRef,
 ) error {
-	if dag == nil || status == nil || status.WorkingDir != "" {
+	if dag == nil || status == nil || status.WorkingDir != "" || executor.HasDAGFileDependencies(dag) {
 		return nil
 	}
 

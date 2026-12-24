@@ -19,6 +19,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/rundates"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtimeenv"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
@@ -296,8 +297,11 @@ func refreshRunBaseSMTP(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatu
 	return spec.RefreshBaseSMTP(dag, opts...)
 }
 
+// applyPersistedRunWorkingDir makes dag run in the directory that the run of
+// status recorded. For a DAG with file dependencies, that is the run's copy of
+// the files, so dag keeps its own directory and the next run copies them anew.
 func applyPersistedRunWorkingDir(dag *ir.DAG, status *ir.DAGRunStatus) {
-	if dag == nil || status == nil || status.WorkingDir == "" {
+	if dag == nil || status == nil || status.WorkingDir == "" || executor.HasDAGFileDependencies(dag) {
 		return
 	}
 	dag.WorkingDir = status.WorkingDir

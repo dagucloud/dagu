@@ -512,6 +512,54 @@ steps:
 		}
 	})
 
+	// A retry copies the file dependencies from the DAG's directory again, not
+	// from the copy of the first attempt. That attempt ran its step, or failed
+	// on its param, before it recorded a working directory.
+	t.Run("TakesFileDependenciesAnew", func(t *testing.T) {
+		t.Parallel()
+
+		for name, hasParam := range map[string]bool{"AfterStep": true, "BeforeStep": false} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
+				th := test.SetupCommand(t)
+				param := filepath.Join(t.TempDir(), "param")
+				dagFile := th.DAG(t, fmt.Sprintf(`params:
+  - name: STAMP
+    eval: '$(%s %s)'
+steps:
+  - name: read
+    action: file.read
+    with:
+      path: input.txt
+    dependencies: input.txt
+    output: MESSAGE
+`, test.ForOS("cat", "type"), param))
+				input := filepath.Join(dagFile.WorkingDir, "input.txt")
+				require.NoError(t, os.WriteFile(input, []byte("old"), 0o600))
+				start := test.CmdTest{Args: []string{"start", "--run-id", "run-1", dagFile.Location}}
+				if hasParam {
+					require.NoError(t, os.WriteFile(param, []byte("1"), 0o600))
+					th.RunCommand(t, cmd.Start(), start)
+				} else {
+					require.Error(t, th.RunCommandWithError(t, cmd.Start(), start))
+					require.NoError(t, os.WriteFile(param, []byte("1"), 0o600))
+				}
+
+				require.NoError(t, os.WriteFile(input, []byte("new"), 0o600))
+				th.RunCommand(t, cmd.Retry(), test.CmdTest{
+					Args: []string{"retry", "--run-id", "run-1", "--step", "read", dagFile.Name},
+				})
+
+				attempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(dagFile.Name, "run-1"))
+				require.NoError(t, err)
+				status, err := attempt.ReadStatus(th.Context)
+				require.NoError(t, err)
+				require.Equal(t, "new", test.StatusOutputValue(t, status, "MESSAGE"))
+			})
+		}
+	})
+
 	t.Run("StepRetryBypassesPreconditions", func(t *testing.T) {
 		t.Parallel()
 
