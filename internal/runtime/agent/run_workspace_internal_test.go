@@ -4,11 +4,14 @@
 package agent
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	"github.com/stretchr/testify/require"
 )
@@ -23,12 +26,14 @@ func TestOverlayWorkspace(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 	}
 	source, dir, outside := t.TempDir(), filepath.Join(t.TempDir(), "work"), t.TempDir()
-	declared := []string{"was-dir", "was-file/x", "was-linked-dir/x", "was-linked-file", "same/x"}
+	declared := []string{"was-dir", "was-file/x", "was-linked-dir/x", "was-linked-file", "was-read-only", "same/x"}
 	for _, name := range declared {
 		write(filepath.Join(source, name), "new")
 	}
 	write(filepath.Join(dir, "was-dir", "x"), "old")
 	write(filepath.Join(dir, "was-file"), "old")
+	write(filepath.Join(dir, "was-read-only"), "old")
+	require.NoError(t, os.Chmod(filepath.Join(dir, "was-read-only"), 0o400))
 	write(filepath.Join(dir, "same", "x"), "old")
 	write(filepath.Join(dir, "same", "kept"), "kept")
 	write(filepath.Join(outside, "x"), "outside")
@@ -47,7 +52,8 @@ func TestOverlayWorkspace(t *testing.T) {
 	for path, want := range map[string]string{
 		filepath.Join(dir, "was-dir"): "new", filepath.Join(dir, "was-file", "x"): "new",
 		filepath.Join(dir, "was-linked-dir", "x"): "new", filepath.Join(dir, "was-linked-file"): "new",
-		filepath.Join(dir, "same", "x"): "new", filepath.Join(dir, "same", "kept"): "kept",
+		filepath.Join(dir, "was-read-only"): "new",
+		filepath.Join(dir, "same", "x"):     "new", filepath.Join(dir, "same", "kept"): "kept",
 		filepath.Join(outside, "x"): "outside",
 	} {
 		got, err := os.ReadFile(path)
@@ -57,4 +63,28 @@ func TestOverlayWorkspace(t *testing.T) {
 	left, err := os.ReadDir(filepath.Dir(dir))
 	require.NoError(t, err)
 	require.Len(t, left, 1, "the temporary copy stays")
+}
+
+type workDirAttempt struct {
+	runstate.Attempt
+	dir string
+}
+
+func (a workDirAttempt) MaterializeWorkDir(context.Context) (string, error) { return a.dir, nil }
+
+// A run that waited on a worker has older files in its own directory, which
+// are not those that a person reviewed.
+func TestResumeAfterWaitElsewhere(t *testing.T) {
+	t.Parallel()
+
+	own, waited := t.TempDir(), t.TempDir()
+	for _, dir := range []string{own, waited} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "input.txt"), nil, 0o600))
+	}
+	a := &Agent{
+		dag:         &ir.DAG{Steps: []ir.Step{{Dependencies: []string{"input.txt"}}}},
+		retryTarget: &ir.DAGRunStatus{Status: ir.Queued, Resume: true, WorkingDir: waited},
+	}
+	_, err := a.prepareWorkDir(t.Context(), workDirAttempt{dir: own})
+	require.ErrorContains(t, err, "the files that the run waited with are not in its work directory")
 }

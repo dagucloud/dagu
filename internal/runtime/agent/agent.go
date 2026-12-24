@@ -2391,7 +2391,7 @@ func (a *Agent) prepareWorkDir(ctx context.Context, attempt runstate.Attempt) (f
 		return nil, fmt.Errorf("materialize DAG-run work directory: %w", err)
 	}
 	if a.workDir != "" {
-		return nil, a.prepareWorkspace(ctx, a.resumesWaitingRun())
+		return nil, a.prepareWorkspace(ctx, a.keepsFiles())
 	}
 
 	// The work directory gets a random name, so that no other user can make
@@ -2420,6 +2420,9 @@ func (a *Agent) prepareWorkDir(ctx context.Context, attempt runstate.Attempt) (f
 func (a *Agent) prepareWorkspace(ctx context.Context, keep bool) error {
 	alreadyMaterialized := a.workspaceSeed != nil
 	if keep && runtimeexec.HasDAGFileDependencies(a.dag) {
+		if err := a.checkKeptFiles(); err != nil {
+			return err
+		}
 		a.runInWorkDir()
 		if len(a.dag.LocalDAGs) == 0 {
 			return nil

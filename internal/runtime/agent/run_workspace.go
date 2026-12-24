@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -16,15 +17,31 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 )
 
-// resumesWaitingRun reports whether the run goes on from where it waited, as
-// after an approval, a push-back, or a completed human task. A retry does not.
-func (a *Agent) resumesWaitingRun() bool {
+// keepsFiles reports whether the run goes on with the files that it waited
+// with, which a person may have reviewed. A resume does, as after an approval,
+// and so does a retry while a step of the run still waits.
+func (a *Agent) keepsFiles() bool {
 	target := a.retryTarget
 	if target == nil {
 		return false
 	}
 	return (target.Status == ir.Queued && target.Resume) ||
-		(target.Status == ir.Waiting && a.retryPath.ContinuesRuns())
+		slices.ContainsFunc(target.Nodes, func(node *ir.Node) bool {
+			return node != nil && node.Status == ir.NodeWaiting
+		})
+}
+
+// checkKeptFiles returns an error unless the run waited in its work directory
+// and has files there. The source is no replacement for them, since it may
+// have changed after a person reviewed the run.
+func (a *Agent) checkKeptFiles() error {
+	waited, waitedErr := os.Stat(a.retryTarget.WorkingDir)
+	own, ownErr := os.Stat(a.workDir)
+	files, readErr := os.ReadDir(a.workDir)
+	if errors.Join(waitedErr, ownErr, readErr) == nil && os.SameFile(waited, own) && len(files) > 0 {
+		return nil
+	}
+	return fmt.Errorf("the files that the run waited with are not in its work directory %s: start a new run", a.workDir)
 }
 
 // overlayWorkspace writes the files of seed into dir and keeps the other files
@@ -54,10 +71,11 @@ func overlayWorkspace(seed *runtimeexec.WorkspaceSeed, dir string) error {
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		if err == nil && (entry.IsDir() || info.IsDir()) {
+		if err == nil {
 			if entry.IsDir() && info.IsDir() {
 				return nil
 			}
+			// Windows replaces no read-only file.
 			if err := fileutil.RemoveAll(target); err != nil {
 				return err
 			}
