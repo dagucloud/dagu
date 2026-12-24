@@ -40,12 +40,13 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 		_ = writeFrame(conn, reply{Error: err.Error()})
 		_ = conn.Close()
 	}
-	if _, ok := o.leases[req.Lease]; !ok {
+	l, ok := o.leases[req.Lease]
+	if !ok {
 		fail(errLeaseEnded)
 		return
 	}
 	// The sandbox may have ended since the lease began.
-	if err := o.run(func(text string) { _ = writeFrame(conn, reply{Note: text}) }); err != nil {
+	if err := o.run(l, func(text string) { _ = writeFrame(conn, reply{Note: text}) }); err != nil {
 		fail(err)
 		return
 	}

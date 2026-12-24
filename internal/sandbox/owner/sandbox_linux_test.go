@@ -186,8 +186,8 @@ func TestSettings(t *testing.T) {
 }
 
 // TestNetwork checks that a sandbox reaches the Internet but what the host
-// denies, and that a step with another network restarts the sandbox with
-// its files.
+// denies, that a running owner takes a new deny list of the host, and that
+// a step with another network restarts the sandbox with its files.
 func TestNetwork(t *testing.T) {
 	requireHost(t)
 	denying := host
@@ -197,9 +197,14 @@ func TestNetwork(t *testing.T) {
 	reached := `for h in mirror.gcr.io gcr.io; do nc -z -w 5 $h 443 && echo $h; done`
 
 	req := named("network")
-	sb, err := owner.Open(ctx, denying, req)
+	sb, err := owner.Open(ctx, host, req)
 	require.NoError(t, err)
-	assert.Equal(t, "gcr.io", mustSh(t, sb, reached+"; echo kept > /root/file"))
+	assert.Equal(t, "mirror.gcr.io\ngcr.io", mustSh(t, sb, reached+"; echo kept > /root/file"))
+	require.NoError(t, sb.Close())
+
+	sb, err = owner.Open(ctx, denying, req)
+	require.NoError(t, err)
+	assert.Equal(t, "gcr.io", mustSh(t, sb, reached))
 	require.NoError(t, sb.Close())
 
 	req.Sandbox.Network = []string{}

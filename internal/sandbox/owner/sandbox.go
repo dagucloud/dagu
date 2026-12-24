@@ -71,9 +71,11 @@ type Sandbox struct {
 }
 
 // Open returns the sandbox of a step once it runs with the settings of the
-// step. It starts the owner of the sandbox if none runs. A step that asks
-// for other settings than the sandbox has waits until the sandbox is idle,
-// and later steps with its current settings wait behind it.
+// step and the host. It starts the owner of the sandbox if none runs. A
+// step that asks for other settings than the sandbox has waits until the
+// sandbox is idle, and later steps with its current settings wait behind
+// it. A step of another build of dagu than the owner's waits until the
+// sandbox is idle too, and then for the owner to end.
 func Open(ctx context.Context, host Host, req Request) (*Sandbox, error) {
 	k, err := newKind()
 	if err != nil {
@@ -91,7 +93,7 @@ func Open(ctx context.Context, host Host, req Request) (*Sandbox, error) {
 	if err != nil {
 		return nil, fmt.Errorf("identify the build of dagu: %w", err)
 	}
-	ask := request{Lease: &leaseRequest{Build: build, Settings: set, Login: req.Login}}
+	ask := request{Lease: &leaseRequest{Build: build, Settings: set, Login: req.Login, MaxDisk: host.MaxDisk}}
 	for range maxAttempts {
 		conn, err := dial(dir)
 		if err != nil {
@@ -262,15 +264,20 @@ func settingsOf(sb ir.Sandbox, host Host) (settings, error) {
 	if _, err := networkOf(sb.Network, host.DenyNetwork); err != nil {
 		return settings{}, err
 	}
-	set := settings{Image: sb.Image, CPUs: sb.CPUs, Memory: sb.Memory, Disk: sb.Disk}
+	set := settings{Image: sb.Image, Deny: sorted(host.DenyNetwork), CPUs: sb.CPUs, Memory: sb.Memory, Disk: sb.Disk}
 	if sb.Network != nil {
-		// A clone of an empty network stays empty, not nil, which would
-		// open the Internet.
-		network := slices.Clone(sb.Network)
-		slices.Sort(network)
-		set.Network = slices.Compact(network)
+		// An empty network stays empty, not nil, which would open the
+		// Internet.
+		set.Network = sorted(sb.Network)
 	}
 	return set, nil
+}
+
+// sorted returns a sorted copy of list without duplicates.
+func sorted(list []string) []string {
+	list = slices.Clone(list)
+	slices.Sort(list)
+	return slices.Compact(list)
 }
 
 // networkOf returns what a sandbox with the key network reaches on a host
@@ -297,11 +304,7 @@ func networkOf(network, deny []string) (sandbox.Network, error) {
 // boxOf returns the folder of the sandbox of req, and the configuration of
 // its owner. For a sandbox of a run, it holds the lock of the run.
 func boxOf(ctx context.Context, host Host, req Request) (string, ownerConfig, error) {
-	cfg := ownerConfig{
-		Images:      filepath.Join(host.Dir, imagesDir),
-		MaxDisk:     host.MaxDisk,
-		DenyNetwork: host.DenyNetwork,
-	}
+	cfg := ownerConfig{Images: filepath.Join(host.Dir, imagesDir)}
 	if req.Sandbox.Name != "" {
 		dir, err := namedPath(host, req.Namespace, req.Sandbox.Name)
 		cfg.Dir = dir

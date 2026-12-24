@@ -37,6 +37,9 @@ type leaseRequest struct {
 	Build    string      `json:"build"`
 	Settings settings    `json:"settings"`
 	Login    image.Login `json:"login"`
+	// MaxDisk is sandbox.max_disk of the dagu that asks, which bounds a
+	// pull of the image.
+	MaxDisk int64 `json:"maxDisk"`
 }
 
 // sessionRequest asks to run a command in the sandbox of a lease, which
@@ -73,14 +76,16 @@ type settings struct {
 	Image string `json:"image"`
 	// Network is the key network, sorted, or nil for the Internet.
 	Network []string `json:"network"`
-	CPUs    int      `json:"cpus"`
-	Memory  int64    `json:"memory"`
-	Disk    int64    `json:"disk"`
+	// Deny is sandbox.deny_network of the host, sorted.
+	Deny   []string `json:"deny"`
+	CPUs   int      `json:"cpus"`
+	Memory int64    `json:"memory"`
+	Disk   int64    `json:"disk"`
 }
 
 func (s settings) equal(o settings) bool {
 	return s.Image == o.Image && (s.Network == nil) == (o.Network == nil) && slices.Equal(s.Network, o.Network) &&
-		s.CPUs == o.CPUs && s.Memory == o.Memory && s.Disk == o.Disk
+		slices.Equal(s.Deny, o.Deny) && s.CPUs == o.CPUs && s.Memory == o.Memory && s.Disk == o.Disk
 }
 
 func writeFrame(w io.Writer, v any) error {

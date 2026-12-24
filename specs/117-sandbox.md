@@ -175,8 +175,9 @@ A step that asks for others waits until the sandbox is idle. Then:
 
 - For another `image`, Dagu deletes the sandbox and makes a new one from that
   image. The step's log says so.
-- For another `network`, `cpus`, `memory`, or `disk`, Dagu restarts the sandbox and
-  keeps its files.
+- For another `network`, `cpus`, `memory`, or `disk`, or another
+  `sandbox.deny_network` of the configuration, Dagu restarts the sandbox and keeps
+  its files.
 
 While a step waits for this, steps that come after it and use the current settings
 wait too, so that it gets its turn. `exclude` is not such a setting. It belongs

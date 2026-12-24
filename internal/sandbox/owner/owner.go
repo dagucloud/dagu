@@ -39,14 +39,14 @@ const (
 	saveTimeout = 30 * time.Minute
 )
 
-// ownerConfig is what an owner reads on its standard input.
+// ownerConfig is what an owner reads on its standard input. What the
+// configuration of dagu sets comes with each lease instead, since it can
+// change while an owner runs.
 type ownerConfig struct {
 	// Dir is the folder of the sandbox.
 	Dir string `json:"dir"`
 	// Images is the folder of the image store.
-	Images      string   `json:"images"`
-	MaxDisk     int64    `json:"maxDisk"`
-	DenyNetwork []string `json:"denyNetwork"`
+	Images string `json:"images"`
 	// RunLock is the lock that the process of the DAG run that owns the
 	// sandbox holds shared while the run lasts. It is empty for a named
 	// sandbox.
@@ -63,11 +63,10 @@ type record struct {
 // owner runs one sandbox. One goroutine, the loop, runs each event in turn,
 // and owns the fields below events.
 type owner struct {
-	cfg    ownerConfig
-	kind   kind
-	build  string
-	images *image.Store
-	log    *log.Logger
+	cfg   ownerConfig
+	kind  kind
+	build string
+	log   *log.Logger
 	// lock is the lock of the owner. The field keeps it while the process
 	// lives: the collector would close its file, which releases the lock.
 	lock     *flock.Flock
@@ -141,15 +140,10 @@ func newOwner(stdin io.Reader) (*owner, error) {
 	if err != nil {
 		return nil, err
 	}
-	images, err := image.Open(cfg.Images, cfg.MaxDisk)
-	if err != nil {
-		return nil, err
-	}
 	o := &owner{
 		cfg:      cfg,
 		kind:     k,
 		build:    build,
-		images:   images,
 		log:      log.New(os.Stderr, "", log.LstdFlags),
 		events:   make(chan func()),
 		ended:    make(chan struct{}),
@@ -295,7 +289,7 @@ func (o *owner) advance() {
 				continue
 			}
 		}
-		if err := o.run(func(text string) { o.note(l, text) }); err != nil {
+		if err := o.run(l, func(text string) { o.note(l, text) }); err != nil {
 			o.refuse(l, err)
 			continue
 		}
@@ -322,7 +316,11 @@ func (o *owner) change(l *lease) error {
 		o.note(l, "Dagu restarts the sandbox with the settings of this step, and keeps its files.")
 		return nil
 	}
-	img, err := o.images.Get(l.ctx, want.Image, image.PullOptions{
+	images, err := image.Open(o.cfg.Images, l.req.MaxDisk)
+	if err != nil {
+		return err
+	}
+	img, err := images.Get(l.ctx, want.Image, image.PullOptions{
 		Login: l.req.Login,
 		OnPull: func(p image.Pull) {
 			o.note(l, fmt.Sprintf("Dagu pulls %s (%s, %s).", p.Reference, p.Digest, formatBytes(p.Size)))
@@ -361,9 +359,9 @@ func (o *owner) writeRecord(r record) error {
 	return nil
 }
 
-// run starts the sandbox unless it runs, and tells note what the log of a
-// step needs to know.
-func (o *owner) run(note func(string)) error {
+// run starts the sandbox for the lease l unless it runs, and tells note
+// what the log of a step needs to know.
+func (o *owner) run(l *lease, note func(string)) error {
 	if o.machine != nil {
 		select {
 		case <-o.machine.Done():
@@ -374,13 +372,17 @@ func (o *owner) run(note func(string)) error {
 		}
 	}
 	if o.img.Digest != o.record.Digest {
-		img, err := o.images.Image(o.record.Digest)
+		images, err := image.Open(o.cfg.Images, l.req.MaxDisk)
+		if err != nil {
+			return err
+		}
+		img, err := images.Image(o.record.Digest)
 		if err != nil {
 			return fmt.Errorf("the image of the sandbox, %s: %w", o.record.Settings.Image, err)
 		}
 		o.img = img
 	}
-	network, err := networkOf(o.record.Settings.Network, o.cfg.DenyNetwork)
+	network, err := networkOf(o.record.Settings.Network, o.record.Settings.Deny)
 	if err != nil {
 		return err
 	}
