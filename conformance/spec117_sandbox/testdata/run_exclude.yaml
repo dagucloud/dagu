@@ -3,6 +3,6 @@ working_dir: .
 sandbox: { image: mirror.gcr.io/library/alpine:3.22 }
 steps:
   - id: write
-    run: ls node_modules && mkdir node_modules/b
+    run: ls node_modules && find / \( -path /proc -o -path /sys -o -path /dev \) -prune -o -path '*/node_modules/a' -print && mkdir node_modules/b
   - id: next
     run: ls node_modules

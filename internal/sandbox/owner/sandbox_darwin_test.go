@@ -34,6 +34,10 @@ var (
 	// was "kept" at the last save and "changed" since: the disk of the VM is
 	// as after a power loss, with the change if it reached the disk.
 	afterOwnerKill = []string{"kept", "changed"}
+	// keepsEndedShares is false: what a process holds open of a share fails
+	// once the share ended, as the helper takes the folder away from the
+	// VM.
+	keepsEndedShares = false
 )
 
 // closeAndSave ends the lease of sb on the sandbox in dir, and waits until
@@ -54,15 +58,17 @@ func closeAndSave(t *testing.T, sb *owner.Sandbox, dir string) {
 // the disk and the VM powers off.
 func awaitLimitEnd(*testing.T, string) {}
 
-// plantShares tries to put a folder and a link to victim in the folder of
-// shares, at names that shares once had, which the VM keeps from programs.
-func plantShares(t *testing.T, sb *owner.Sandbox, victim string) {
+// hostShares returns how many files the host shares with the sandbox in
+// dir: the folders of their links. The helper tells of no folder that it
+// shares.
+func hostShares(t *testing.T, dir string) int {
 	t.Helper()
-	for _, script := range []string{"mkdir /.dagu/shares/1", "ln -s " + victim + " /.dagu/shares/2"} {
-		out, err := sh(t, sb, script)
-		require.Error(t, err, script)
-		assert.Contains(t, out, "Operation not permitted", script)
+	entries, err := os.ReadDir(filepath.Join(dir, "sandbox", "files"))
+	if errors.Is(err, os.ErrNotExist) {
+		return 0
 	}
+	require.NoError(t, err)
+	return len(entries)
 }
 
 // guestTests returns the build of these tests for Linux on arm64 beside

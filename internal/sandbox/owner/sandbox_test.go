@@ -224,8 +224,9 @@ func TestLookUp(t *testing.T) {
 	assert.Equal(t, []string{"/bin/sh", "/bin/sh", "", shared, ""}, paths)
 }
 
-// TestShareTarget checks that what a program puts in the folder of shares
-// neither stops later shares nor points one at a file of the host.
+// TestShareTarget checks that a program cannot put anything in the folder
+// of shares, and that what it puts where a command with shares finds that
+// folder neither stops later shares nor points one at a file of the host.
 func TestShareTarget(t *testing.T) {
 	requireHost(t)
 	victim := filepath.Join(t.TempDir(), "victim")
@@ -236,7 +237,11 @@ func TestShareTarget(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, []byte("file"), 0o600))
 	sb := open(t, named("share-target"))
 	defer func() { _ = sb.Close() }()
-	plantShares(t, sb, victim)
+	plant := "mkdir /.dagu/shares/1 && ln -s " + victim + " /.dagu/shares/2"
+	out, err := sh(t, sb, plant)
+	require.Error(t, err)
+	assert.Contains(t, out, "Read-only file system")
+	mustSh(t, sb, plant, t.TempDir())
 	assert.Equal(t, "folder file", mustSh(t, sb, "cat in "+file+" && echo changed > "+file, dir, file))
 	data, err := os.ReadFile(file)
 	require.NoError(t, err)
@@ -641,11 +646,12 @@ func TestMemoryLimit(t *testing.T) {
 
 // fillMemory runs a command in sb whose writers each write mib MiB to a
 // file in /mnt/fill, a file system in memory, at once, and then sleeps. It
-// returns the error of the command.
+// returns the error of the command. The command mounts the file system in
+// a user namespace of its own, as it has no right to mount in the sandbox.
 func fillMemory(t *testing.T, sb *owner.Sandbox, writers, mib int) error {
 	t.Helper()
-	_, err := sh(t, sb, fmt.Sprintf("mkdir -p /mnt/fill && mount -t tmpfs -o size=1g tmpfs /mnt/fill && "+
-		"for i in $(seq %d); do dd if=/dev/zero of=/mnt/fill/$i bs=1M count=%d 2>/dev/null & done; wait; sleep 60",
+	_, err := sh(t, sb, fmt.Sprintf("mkdir -p /mnt/fill && unshare -Urm sh -c 'mount -t tmpfs -o size=1g tmpfs /mnt/fill && "+
+		"for i in $(seq %d); do dd if=/dev/zero of=/mnt/fill/$i bs=1M count=%d 2>/dev/null & done; wait; sleep 60'",
 		writers, mib))
 	return err
 }
