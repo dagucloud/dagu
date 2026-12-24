@@ -164,6 +164,10 @@ func (a *API) identityDAG(ctx context.Context, name string) (*ir.DAG, error) {
 	if err != nil {
 		return nil, err
 	}
+	if _, external := a.externalSubject(ctx); external && listed != name {
+		// The policy was asked about name, which may not be what it calls the DAG.
+		return nil, a.noDAGFile(ctx, name)
+	}
 	dag, err := a.dagRepository.GetDetails(ctx, listed, persis.DAGLoadOptions{AllowBuildErrors: true})
 	if err == nil {
 		dag, err = a.libraryDAGByLink(ctx, listed, dag)

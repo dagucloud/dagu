@@ -938,7 +938,9 @@ Rules:
 - An external policy is asked for `connections.write` in the namespace, and for
   `workflows.write` and `runs.start` of the DAG, or in the namespace when the
   request names no DAG. The right to run a DAG does not suffice: who also writes
-  a connection could have the DAG's token sent to a host of their own.
+  a connection could have the DAG's token sent to a host of their own. The policy
+  is asked about the name in the request, so that must be the exact name of the
+  DAG's file, also where the file system ignores case. It answers 404 otherwise.
 - A request that names a remote node is refused.
 - The audit log records each test that minted a token, as `identity_test` of the
   category `system`: the identity's name, its provider, the host that the token
