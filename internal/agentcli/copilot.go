@@ -50,6 +50,11 @@ func init() {
 			GatewayMissed: copilotGatewayMissed,
 			ToolCalls:     streamCalls,
 		},
+		Sandbox: &Sandbox{
+			// copilot -p denies each tool that no option allows.
+			Unattended: map[string]any{"allow-all": true},
+			Permission: Refusal{"allowall", "yolo", "allowalltools", "allowallpaths", "allowallurls", "allowtool", "allowurl", "assistedapproval"},
+		},
 	})
 }
 

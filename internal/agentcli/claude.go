@@ -72,8 +72,36 @@ func init() {
 			},
 			Env: claudeSessionEnv,
 		},
+		Sandbox: &Sandbox{
+			// Claude Code takes the option as root only beside IS_SANDBOX=1,
+			// which each command of a sandbox has.
+			Unattended:  map[string]any{"dangerously-skip-permissions": true},
+			Permission:  Refusal{"dangerouslyskippermissions", "allowdangerouslyskippermissions", "permissionmode", "allowedtools"},
+			Release:     &claudeRelease,
+			NotSignedIn: "Not logged in · Please run /login",
+		},
 	})
 }
+
+// claudeRelease is the native Linux build of Claude Code that Anthropic
+// publishes, with the digests of its manifest.
+var claudeRelease = Release{
+	Version: claudeVersion,
+	Builds: []Build{
+		{Arch: "amd64", Libc: LibcGNU, URL: claudeBuildURL + "linux-x64/claude", SHA256: "6c8bbf41f69362e84ab62bfc261cd6d191de8c8c004fe4c4a93774e4c08df399"},
+		{Arch: "amd64", Libc: LibcMusl, URL: claudeBuildURL + "linux-x64-musl/claude", SHA256: "c9d8ec0b92b337fa34e2ee6a4baebb2f4bef29b0f9ba414ae0257765842a4482"},
+		{Arch: "arm64", Libc: LibcGNU, URL: claudeBuildURL + "linux-arm64/claude", SHA256: "c0a351036fc325af165946ea617f801764388bfa24adf211f778fcbcefb5b75c"},
+		{Arch: "arm64", Libc: LibcMusl, URL: claudeBuildURL + "linux-arm64-musl/claude", SHA256: "1a7a3e4d4031ab7509dc022bb997682e517eb7ec98ea66e5bfc78ef7c63f8e49"},
+	},
+}
+
+const (
+	// claudeVersion is the version of claudeRelease.
+	claudeVersion = "2.1.353"
+	// claudeBuildURL is the address of the folder of the builds of
+	// claudeRelease, by platform.
+	claudeBuildURL = "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/" + claudeVersion + "/"
+)
 
 // claudeHarness is how harness.run runs claude. The prompt goes on stdin,
 // where claude -p reads it to its end, so a prompt is never read as an

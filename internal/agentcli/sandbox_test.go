@@ -1,0 +1,84 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package agentcli
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestUnattendedOptions(t *testing.T) {
+	s := &Sandbox{
+		Unattended: map[string]any{"skip_asking": true},
+		Permission: Refusal{"skipasking", "mode"},
+	}
+	for _, tc := range []struct {
+		name    string
+		options map[string]any
+		want    map[string]any
+	}{
+		{"added below the step", map[string]any{"model": "m"}, map[string]any{"skip-asking": true, "model": "m"}},
+		{"the step decides", map[string]any{"skip-asking": false}, map[string]any{"skip-asking": false}},
+		{"another permission option", map[string]any{"Mode": "plan"}, map[string]any{"Mode": "plan"}},
+		{"a permission option in args", map[string]any{"args": []string{"--mode=plan"}}, map[string]any{"args": []string{"--mode=plan"}}},
+		// A short option can name a permission option.
+		{"a short option in args", map[string]any{"args": []string{"-m"}}, map[string]any{"args": []string{"-m"}}},
+		{"other args", map[string]any{"args": []string{"--verbose"}}, map[string]any{"skip-asking": true, "args": []string{"--verbose"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, s.UnattendedOptions(tc.options))
+		})
+	}
+	options := map[string]any{"model": "m"}
+	require.Equal(t, options, (*Sandbox)(nil).UnattendedOptions(options))
+}
+
+func TestReleaseBuild(t *testing.T) {
+	gnu := Build{Arch: "arm64", Libc: LibcGNU, URL: "https://example.com/gnu"}
+	musl := Build{Arch: "arm64", Libc: LibcMusl, URL: "https://example.com/musl"}
+	static := Build{Arch: "amd64", URL: "https://example.com/static"}
+	r := &Release{Builds: []Build{gnu, musl, static}}
+	for _, tc := range []struct {
+		arch string
+		libc Libc
+		want Build
+		ok   bool
+	}{
+		{"arm64", LibcGNU, gnu, true},
+		{"arm64", LibcMusl, musl, true},
+		{"arm64", LibcNone, Build{}, false},
+		{"amd64", LibcMusl, static, true},
+		{"amd64", LibcNone, static, true},
+	} {
+		got, ok := r.Build(tc.arch, tc.libc)
+		require.Equal(t, tc.ok, ok, "%s %q", tc.arch, tc.libc)
+		require.Equal(t, tc.want, got, "%s %q", tc.arch, tc.libc)
+	}
+}
+
+// Each release that Dagu pins has an HTTPS build with a SHA-256 for each
+// architecture of Dagu's sandboxes, on every C library.
+func TestReleases(t *testing.T) {
+	for _, name := range []string{"claude", "codex", "goose"} {
+		cli, ok := Lookup(name)
+		require.True(t, ok, name)
+		release := cli.Sandbox.Release
+		require.NotNil(t, release, name)
+		require.NotEmpty(t, release.Version, name)
+		for _, arch := range []string{"amd64", "arm64"} {
+			for _, libc := range []Libc{LibcNone, LibcGNU, LibcMusl} {
+				b, ok := release.Build(arch, libc)
+				if libc == LibcNone && name == "claude" {
+					// Claude Code has no static build.
+					require.False(t, ok)
+					continue
+				}
+				require.True(t, ok, "%s %s %q", name, arch, libc)
+				require.Regexp(t, `^https://`, b.URL)
+				require.Regexp(t, `^[0-9a-f]{64}$`, b.SHA256)
+			}
+		}
+	}
+}

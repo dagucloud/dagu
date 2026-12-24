@@ -68,8 +68,32 @@ func init() {
 			GatewayMissed: gatewayUnreached,
 			ToolCalls:     streamCalls,
 		},
+		Sandbox: &Sandbox{Release: &gooseRelease},
 	})
 }
+
+// gooseRelease is the static Linux build of goose that Block publishes,
+// with the digests of its release.
+var gooseRelease = Release{
+	Version: gooseVersion,
+	Builds: []Build{
+		{
+			Arch: "amd64", URL: gooseBuildURL + "goose-x86_64-unknown-linux-musl.tar.gz", Program: "goose",
+			SHA256: "b5e60faa5ba4a90d146ecd2dd49d10a4d87155a0ef87bf12e0069ddae095e5f2",
+		},
+		{
+			Arch: "arm64", URL: gooseBuildURL + "goose-aarch64-unknown-linux-musl.tar.gz", Program: "goose",
+			SHA256: "be89e888a0bdf0ec098246b33a3ba35acc5dc96b09b78f109340d1f1796e0775",
+		},
+	},
+}
+
+const (
+	// gooseVersion is the version of gooseRelease.
+	gooseVersion = "1.64.0"
+	// gooseBuildURL is the address of the files of gooseRelease.
+	gooseBuildURL = "https://github.com/block/goose/releases/download/v" + gooseVersion + "/"
+)
 
 // The goose adapter of Spec 093 "Adapters": an attempt of goose on a model
 // connection selects the built-in provider of goose for the protocol, which

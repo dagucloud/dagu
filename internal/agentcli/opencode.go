@@ -57,6 +57,10 @@ func init() {
 			GatewayMissed: gatewayUnreached,
 			ToolCalls:     streamCalls,
 		},
+		Sandbox: &Sandbox{
+			Unattended: map[string]any{"auto": true},
+			Permission: Refusal{"auto"},
+		},
 	})
 }
 

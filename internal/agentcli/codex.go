@@ -74,8 +74,39 @@ func init() {
 			// --remote keeps the session in another app server.
 			Refused: Refusal{"ephemeral", "worktree", "cloud", "remote"},
 		},
+		Sandbox: &Sandbox{
+			// The option also turns off the sandbox of codex for its
+			// commands, which OpenAI meant for a sandbox around codex.
+			Unattended:  map[string]any{"dangerously-bypass-approvals-and-sandbox": true},
+			Permission:  Refusal{"dangerouslybypassapprovalsandsandbox", "askforapproval", "sandbox", "approveforme", "approvalsreviewer"},
+			Release:     &codexRelease,
+			NotSignedIn: "Not logged in. Run `codex login`",
+		},
 	})
 }
+
+// codexRelease is the static Linux build of codex that OpenAI publishes,
+// with the digests of its release.
+var codexRelease = Release{
+	Version: codexVersion,
+	Builds: []Build{
+		{
+			Arch: "amd64", URL: codexBuildURL + "codex-x86_64-unknown-linux-musl.tar.gz", Program: "codex-x86_64-unknown-linux-musl",
+			SHA256: "5e71d014a798f154f0bf569f7b3b580b6506ddc3981fadbe8c7947c9bb8ea008",
+		},
+		{
+			Arch: "arm64", URL: codexBuildURL + "codex-aarch64-unknown-linux-musl.tar.gz", Program: "codex-aarch64-unknown-linux-musl",
+			SHA256: "4ed8e88d543f90fb5d695303f739f3ec50a515cf1d8cf04f6c24e3d5c9b7409c",
+		},
+	},
+}
+
+const (
+	// codexVersion is the version of codexRelease.
+	codexVersion = "0.180.0"
+	// codexBuildURL is the address of the files of codexRelease.
+	codexBuildURL = "https://github.com/openai/codex/releases/download/rust-v" + codexVersion + "/"
+)
 
 // The codex adapter of Spec 093 "Adapters": an attempt of codex on a model
 // connection uses the model provider dagu, which points at the relay of the
