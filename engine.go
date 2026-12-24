@@ -59,7 +59,9 @@ type Options struct {
 	Distributed *DistributedOptions
 }
 
-// DistributedOptions configures distributed execution.
+// DistributedOptions configures distributed execution. Coordinator calls carry
+// the peer token: peer.token of the Dagu configuration, or else the one that a
+// coordinator generated in the engine's data directory.
 type DistributedOptions struct {
 	// Coordinators are coordinator gRPC addresses.
 	Coordinators []string

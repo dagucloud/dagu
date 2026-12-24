@@ -6,6 +6,7 @@ package dagu_test
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,7 +20,14 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
+	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/health"
+	"google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/status"
 )
 
 func engineTestTimeout(timeout time.Duration) time.Duration {
@@ -120,6 +128,67 @@ steps:
 `), dagu.WithMode(dagu.ExecutionModeDistributed))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "coordinator")
+}
+
+// dispatchedCoordinator refuses every dispatch that reaches it.
+type dispatchedCoordinator struct {
+	coordinatorv1.UnimplementedCoordinatorServiceServer
+}
+
+func (dispatchedCoordinator) Dispatch(context.Context, *coordinatorv1.DispatchRequest) (*coordinatorv1.DispatchResponse, error) {
+	return nil, status.Error(codes.InvalidArgument, "the dispatch arrived")
+}
+
+// An embedded engine reaches a coordinator that requires a credential with the
+// configured peer token, or with the one in the data directory they share.
+func TestEngineDistributedPeerToken(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), engineTestTimeout(20*time.Second))
+	defer cancel()
+
+	dataDir := t.TempDir()
+	token, err := coordinator.LoadOrCreatePeerToken(config.PeerTokenFile(dataDir))
+	require.NoError(t, err)
+	configured := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(configured, "config.yaml"), []byte("peer:\n  token: "+token+"\n"), 0o600))
+
+	server := grpc.NewServer(grpc.ChainUnaryInterceptor(coordinator.NewPeerTokenAuth(token, false, true).UnaryInterceptor()))
+	coordinatorv1.RegisterCoordinatorServiceServer(server, dispatchedCoordinator{})
+	healthServer := health.NewServer()
+	grpc_health_v1.RegisterHealthServer(server, healthServer)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	go func() { _ = server.Serve(listener) }()
+	defer server.Stop()
+
+	for name, tc := range map[string]struct {
+		opts dagu.Options
+		want string
+	}{
+		"Configured":    {opts: dagu.Options{HomeDir: configured}, want: "the dispatch arrived"},
+		"DataDirectory": {opts: dagu.Options{HomeDir: t.TempDir(), DataDir: dataDir}, want: "the dispatch arrived"},
+		"None":          {opts: dagu.Options{HomeDir: t.TempDir()}, want: "the coordinator requires a credential"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tc.opts.DefaultMode = dagu.ExecutionModeDistributed
+			tc.opts.Distributed = &dagu.DistributedOptions{
+				Coordinators: []string{listener.Addr().String()},
+				TLS:          dagu.TLSOptions{Insecure: true},
+			}
+			engine, err := dagu.New(ctx, tc.opts)
+			require.NoError(t, err, "New()")
+			defer func() {
+				require.NoError(t, engine.Close(context.Background()))
+			}()
+
+			_, err = engine.RunYAML(ctx, []byte(`
+name: embedded-distributed
+steps:
+  - name: hello
+    command: echo hello
+`))
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
 }
 
 // An embedded run checks the connections its DAG declares before its first

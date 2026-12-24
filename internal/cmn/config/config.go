@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -1106,6 +1107,11 @@ type Peer struct {
 	// coordinator addresses on which built-in TLS failed, so later processes
 	// on the host use h2c there without another failed handshake.
 	FallbackFile string
+}
+
+// PeerTokenFile returns the Peer.TokenFile of the processes on dataDir.
+func PeerTokenFile(dataDir string) string {
+	return filepath.Join(dataDir, "coordinator", "peer-token")
 }
 
 // Validate performs basic validation on the configuration to ensure required fields are set
