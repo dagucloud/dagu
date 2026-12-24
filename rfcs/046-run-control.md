@@ -1,0 +1,382 @@
+# RFC 046: Run Control
+
+- **Status:** Proposed
+- **Date:** 2026-12-24
+- **Amends:** [RFC 027](027-retry-child-steps-while-root-runs.md) (how a
+  request reaches the owner, retry of a finished step)
+- **Issues:** #70, #2839, #4111
+- **Affected areas:** `runtime`, `dagrun`, `persis`, `humantask`, `chatstep`,
+  `queue`, `service/coordinator`, `service/worker`, `service/frontend`,
+  `proto`, `api/v1`, `ui`, `specs` (031, 036, 113), `conformance`
+
+## Summary
+
+Give a run one way to be changed from outside, whatever its state and wherever
+it runs. Four commands replace every special case: `set`, `rerun`, `settle`,
+and `deliver`.
+
+Five rules carry the design:
+
+1. **One owner.** At any moment at most one process may change a run.
+2. **One door.** Every outside change is a command to the owner, applied by one
+   function.
+3. **One write.** A command's effect and its answer are the same write.
+4. **Executions are never overwritten.** A step is a slot in the graph. Each run
+   of it is a numbered execution that records which executions it used.
+5. **What can be computed is not stored.** "Blocked by upstream", the run's
+   status, and which commands are possible are functions of the executions.
+
+## Problem
+
+Retrying a child step, approving a step, and suspending a run look like three
+features. They are one missing concept: Dagu has no definition of who may change
+a run, and how.
+
+**A run has two worlds that cannot do each other's work.**
+
+| | Live run | Parked run (waiting or finished) |
+| --- | --- | --- |
+| Holder of the state | The process, in memory | The status file |
+| How it changes | `/stop`, `/retry` on a socket | 22 call sites in 15 files rewrite the file, then start a process |
+| Approve, reject, complete a task, chat, set a status | Refused | Works |
+| On a worker | Stop only | Through the queue |
+
+Every operation is written once per world, and the missing cells become issues:
+
+- A step waits for approval while another branch runs. Approving it returns
+  `400: dag-run is not waiting for approval (status: running)`. Spec 031
+  documents the same limit for human tasks.
+- #2839: approving one branch does not resume it while another branch waits.
+- #4111: a failed child cannot be retried while its root runs. #5446 added one
+  cell of the table. #5590 adds one more with 4,051 lines.
+- #70: suspend and resume, closed without a design.
+
+**A retry has to undo history.** A node holds one state, so a second execution
+overwrites the first. The code must then clear the node, save the old state in
+case the start fails, subtract from counters, forget an error, and reset the
+steps that the failure blocked. `isReady` stores "aborted" on a step that never
+ran, and a retry must find and erase it. Whether a later step used a result is
+guessed by walking the graph.
+
+More verbs on this base multiply. Three locations, two worlds, and a dozen
+operations do not converge by adding cases.
+
+## Design
+
+### Ownership
+
+```text
+             start / release
+   parked ------------------------> live
+     ^                               |
+     |     nothing left to do        |
+     +-------------------------------+
+        locked: re-check, then park
+```
+
+- A **live** run is owned by its process.
+- A **parked** run (waiting, held, or finished) is owned by whoever holds the
+  run's lock, for one command.
+
+Both apply commands with the same function:
+
+```text
+Apply(state, command) -> (state', answer)     no I/O, no clock, no locks
+Next(state)           -> what to start or stop
+View(state)           -> run status, blocked steps, possible commands
+```
+
+The runner's loop becomes: take an event, `Apply`, write, do what `Next` says. A
+finished step and a user's command are both events. After a parked run changes,
+it is queued if `Next` has work.
+
+### The door
+
+```text
+submit(cmd)                          park()
+  lock(run)                            lock(run)
+  if live:                             if a command is unanswered:
+     append cmd to the control log        unlock, go back to work
+     unlock, ring the owner            write the parked state
+  else:                                unlock
+     write Apply(state, cmd)
+     unlock, queue if there is work
+```
+
+- **No lost command.** Submit and park exclude each other, and the owner checks
+  again before it parks. It is the rule that `futex(2)` uses against lost
+  wake-ups: compare under the lock, then sleep.
+- **The bell is a hint.** The socket only makes the owner look sooner. If it is
+  lost, the owner reads the log on the 5-second check that it already makes for
+  a stop. A lost message costs time, never correctness.
+- **No double effect.** The status record that holds the effect also holds the
+  answer. An owner that takes over after a crash reads both or neither.
+- **Save before acting.** The owner writes an accepted command before it starts
+  or stops anything for it. On a worker, this is one report to the coordinator.
+- **Every command has an answer, even if everyone crashed.** It is the one in
+  the status if there is one, else `refused: ended` if the run ended, else
+  `pending`. If a run is parked with an unanswered command, whoever takes its
+  lock next applies that command first. A request for the answer does so too.
+- **Parking is the last write.** The five-second wait for a process to settle,
+  which approvals make today, is not needed.
+
+RFC 027 gave each request four states, a claim, and three timeouts, so that a
+retry never runs after the API said no. Here the API never says no on behalf of
+an owner. It answers `202 pending`, and the command stays valid because it names
+the exact execution it is about.
+
+### Executions
+
+Each step has an `epoch`, the number of its current execution, or 0 before the
+first. An execution records its **basis**: the epochs of the executions whose
+results it used. Automatic retries stay inside one execution.
+
+```text
+fetch@1  ok
+load@1   failed        basis {fetch: 1}
+report   blocked       computed from load@1, not stored
+
+rerun load@1  ->  load@2 running,  report: pending  (nothing to reset)
+```
+
+- **Used by a later step** is a lookup: does a current execution have
+  `load@1` in its basis?
+- **A late or repeated message is harmless.** Commands and completions name an
+  epoch. One that is not current changes nothing.
+- **A retry that cannot start changes nothing.** The epoch advances when the
+  execution starts, so there is no old state to restore.
+- An execution whose basis is out of date is not a result. It is stopped if it
+  still runs, and its step does not start again until it has ended.
+
+### Commands
+
+| Command | Target | Meaning |
+| --- | --- | --- |
+| `set` | Run or step | What it should be: `run`, `hold`, or `stop` |
+| `rerun` | `step@epoch` | Start the next execution |
+| `settle` | `step@epoch` | Give it an outcome and outputs without running it |
+| `deliver` | `step@epoch` | Give a running or waiting execution a message |
+
+`set` is a level, not an event: sending it twice, or missing one in between,
+gives the same result. The other three name an epoch, so a repeat is refused as
+`stale`, or gets the first answer when it has the same command ID.
+
+Every operation of today is one of them:
+
+| Today | Command |
+| --- | --- |
+| Stop, dequeue | `set stop` |
+| Retry a step, live or finished | `rerun` |
+| Approve, complete a task, set a status, end a chat | `settle` |
+| Reject | `settle` as rejected |
+| Push back | `rerun` with input, including later steps |
+| Chat message, answer to an agent | `deliver` |
+| **New:** suspend and resume a run | `set hold`, `set run` |
+| **New:** hold one step, as a breakpoint | `set hold` on the step |
+| **New:** stop one step | `set stop` on the step |
+| **New:** skip a step | `settle` as skipped |
+
+A command, here a retry inside a child run:
+
+```json
+{
+  "id": "01K8X...",
+  "op": "rerun",
+  "target": {
+    "path": [{"step": "fanout", "run": "eth-run"}],
+    "step": "transform",
+    "epoch": 1
+  },
+  "consumed": "refuse",
+  "actor": "alice",
+  "at": "2026-12-24T14:00:00Z"
+}
+```
+
+`path` names the calls from the root to the child run, and is empty for the root.
+The server sets `actor` and `at`. The others differ only in their own fields:
+
+```json
+{"op": "set", "target": {}, "desired": "hold"}
+{"op": "settle", "target": {"step": "gate", "epoch": 1}, "outcome": "succeeded", "outputs": {"ticket": "OPS-12"}}
+{"op": "deliver", "target": {"step": "chat", "epoch": 1}, "message": "Use staging"}
+```
+
+The answer is `applied`, `refused`, or `pending`:
+
+```json
+{"id": "01K8X...", "verdict": "applied", "epoch": 2}
+{"id": "01K8X...", "verdict": "refused", "reason": "consumed", "blocker": "report"}
+```
+
+### Rerun and child runs
+
+One rule covers every depth, and both parallel and single calls:
+
+> A rerun starts a new execution of its target, and of each finished call above
+> it. The new execution of a call keeps the results of its other children.
+
+The command goes to the innermost run on the path that has not ended. If that
+run ended meanwhile, it answers `moved` and the sender looks once more. When
+every run on the path has ended, the root opens a new attempt, as today.
+
+A new execution of a call checks its preconditions and routes, like any other,
+unless the command says to bypass them.
+
+**When a later step already used the result,** the default is to refuse and name
+that step. With `consumed: rerun`, the later steps run again too. This is a
+choice about side effects, not about safety: the basis keeps results consistent
+either way. A UI can ask, and send the second form.
+
+### Hold
+
+`hold` starts nothing new. Work in progress finishes, as in Temporal, Conductor,
+and Argo. The status shows the two facts apart, as cgroup v2 does with
+`cgroup.freeze` and `cgroup.events`:
+
+- `hold` requested: something still runs.
+- `held`: nothing runs. The run parks and its process exits, so a run can stay
+  held for a month and use no slot, process, or worker.
+
+Automatic retries wait for the release. `stop` works on a held run. The DAG
+timeout starts again after a park, as it does for a waiting run today.
+
+Pausing a program in the middle of its work is not part of this RFC. A remote
+call, an SSH session, or a lease cannot be frozen. An executor that can do it may
+offer it later as its own capability.
+
+### Workers
+
+No new RPC is needed.
+
+- Commands travel in the heartbeat response, where `cancelled_runs` is today.
+- Answers travel in `ReportStatus`, since they are part of the status.
+- The coordinator holds the lock when a worker's run parks. If a command is
+  unanswered, it says so, and the worker continues.
+- A worker that does not announce support gets `stop` only. Other commands are
+  refused at once with `owner_too_old`.
+
+### What the API and the UI show
+
+Each step lists the commands that are possible now, with the reason for each one
+that is not. The owner computes the list with the same checks as `Apply`. The UI
+draws it and decides nothing, so `failureId`, `childRetryAvailable`, and the
+rules in `stepStatusGate.ts` go away.
+
+`POST /dag-runs/{name}/{dagRunId}/commands` takes a command. The endpoints of
+today stay and call it. Each command keeps its current permission and audit
+entry. The CLI gets `dagu hold` and `dagu release`.
+
+## Evidence
+
+Two throwaway models checked every reachable state of the design. They are not in
+the repository. The second becomes the test of the core in delivery step 1.
+
+**The door**, with crashes on both sides and late bells:
+
+| Protocol | Commands lost | Applied twice |
+| --- | --- | --- |
+| Check whether the run is live, then send, without a lock | 5 states | 0 |
+| Lock, but write the answer separately | 0 | 33 states |
+| **Lock, one write** | **0** | **0** |
+
+**The core**, on all 64 graphs of four steps with every choice of failing and
+`continue_on` steps (16,384 cases, up to 6.9 million states):
+
+| Core | Runs that end with a stale result |
+| --- | --- |
+| Executions do not record their basis | 103,256 of 245,444 |
+| **Basis, later steps run again** | **0** |
+| **Basis, used results are refused** | **0** |
+
+The second model also checks a law that replaces most scenario tests:
+
+> **A run whose failed steps were retried ends like a run that never failed.**
+
+It held in all 101,992 end states where every failed step was retried. A hold
+never let a step start, and a repeated command never applied twice.
+
+The models do not cover child runs, workers, network file systems, or a step
+that fails twice. Conformance tests must.
+
+## Performance
+
+- **Idle.** The 5-second check for a stop reads the control log instead. The
+  number of file operations does not change, except for one more file check
+  while the stop flag of older versions is still read.
+- **Lock.** It belongs to one run. The lock of today is shared by every run of a
+  DAG and retried every 50 ms, so taking it at each park would make the runs of
+  a busy DAG wait for each other.
+- **Per run.** One uncontended lock when it parks or ends, about one per second
+  at 100,000 runs a day.
+- **Per command.** One lock, one command file, and one status append. Commands
+  that wait together share one append. An answered command's file is deleted.
+  Nothing scans run history.
+- **Limit.** A run accepts a bounded number of unanswered commands.
+- **Stored.** Epochs and bases are written only for a run with a rerun; without
+  them, each execution is the first. A run keeps its latest 32 answers.
+- **Status requests.** The list of possible commands reads the basis. It
+  replaces a graph walk per finished group and one more in the browser.
+
+On NFS, a cached directory can hide a new log file for a while. The stop flag has
+this limit today. The affected command is then answered as one left on a parked
+or ended run.
+
+## Compatibility
+
+- Added status fields are ignored by older binaries. A held run is stored as
+  `waiting` with a condition, so no status value is added.
+- During an upgrade, an owner older than this RFC still gets `stop` through the
+  present flag. Other commands to it are refused.
+- Older binaries change a parked run under the lock of its DAG. While they are
+  supported, a command to a parked run takes that lock too.
+- Before a downgrade, release held runs. An older binary shows them as waiting
+  and cannot release them.
+
+## Delivery
+
+Each step ships alone and removes the code that it replaces.
+
+1. **Core.** `Apply`, `Next`, and `View` as a package without I/O, with the
+   second model as its test. "Blocked" becomes computed. No visible change.
+2. **Door.** The control log, the locked park, and `stop` and the live `retry`
+   moved onto it.
+3. **Settle and deliver.** Approvals, tasks, chats, and agent answers. Fixes
+   approval during a running branch, and #2839. Removes the outside writers.
+4. **Hold.** The test of this design: it should need one field, one condition in
+   `Next`, and a button. If it needs more, the core is wrong.
+5. **Rerun of finished calls.** The scenarios of #5590 become its acceptance
+   tests, with credit to their author.
+6. **Workers.**
+
+## Alternatives considered
+
+- **Add each operation where it is needed,** as #5446 and #5590 do. Each one is
+  smaller than this RFC. All of them together are not, and each adds rules that
+  the next one must respect.
+- **Replay a full event history,** as Temporal does. It needs deterministic
+  workflows and unbounded history to recover a process in the middle of a run.
+  Dagu ends a run whose process died, so it would pay for nothing.
+- **Only desired state,** as Kubernetes does. It fits `hold` and `stop`, which
+  is why `set` works that way. An approval is a fact that happens once.
+- **Keep every run's process alive** and always use the socket. A held or
+  waiting run would hold a slot for days, and a socket does not reach other
+  hosts.
+- **Let the coordinator own all runs.** A local run would need a server.
+
+## Risks
+
+- Step 1 changes the runner's graph loop, the most sensitive code in Dagu. It
+  must land without a change in any conformance result.
+- An agent DAG has its own loop. It must take commands through the same door, or
+  the two worlds come back.
+- `foreach`, steps with `nodes`, and build steps keep state below the step. In
+  the first version, `rerun` refuses a part of such a step.
+
+## Open questions
+
+1. When a later step used the result, should the UI offer to run it again, or
+   only explain the refusal? Proposed: offer it as an explicit choice.
+2. Should a hold have an optional end time?
+3. Does a held run block the next scheduled run under `overlap_policy: skip`?
+   A waiting run is the closest case.
