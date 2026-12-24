@@ -572,8 +572,8 @@ These fail the step before its command runs. The error gives the reason:
   `stderr` file passes through a symbolic link in a folder that was shared with a
   sandbox, or is a path that [Files](#files) does not allow
 - the kept files of the sandbox cannot be read or restored, as when they do not
-  fit a smaller `disk`, or on macOS, for any smaller `disk`. Dagu keeps them
-  for a later start
+  fit a smaller `disk`, or on macOS, for any smaller `disk`, or when the VM
+  cannot mount them. Dagu keeps them for a later start
 - a shared file on macOS is on another volume than the data directory
 - the shell or the CLI is not in the sandbox
 

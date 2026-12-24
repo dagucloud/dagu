@@ -222,7 +222,7 @@ func removeRun(dir string, take func(box string) (release func(), err error)) er
 			kept = true
 			continue
 		}
-		err = os.RemoveAll(box)
+		err = sandbox.RemoveAll(box)
 		release()
 		if err != nil {
 			return err
@@ -231,7 +231,7 @@ func removeRun(dir string, take func(box string) (release func(), err error)) er
 	if kept {
 		return nil
 	}
-	return os.RemoveAll(dir)
+	return sandbox.RemoveAll(dir)
 }
 
 // lockWait takes lock, and waits while another process holds it, until ctx

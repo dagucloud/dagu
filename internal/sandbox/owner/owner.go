@@ -404,7 +404,7 @@ func (o *owner) change(l *lease) error {
 	// The record of what the kept files lack goes first, with the files
 	// that it is about, so that it never tells of files that are gone.
 	for _, name := range []string{unsavedFile, sandboxDir} {
-		if err := os.RemoveAll(filepath.Join(o.cfg.Dir, name)); err != nil {
+		if err := sandbox.RemoveAll(filepath.Join(o.cfg.Dir, name)); err != nil {
 			return err
 		}
 	}
@@ -776,7 +776,7 @@ func (o *owner) awaitRunEnd() {
 	defer runtime.KeepAlive(lock)
 	o.do(func() {
 		o.kill()
-		err := os.RemoveAll(o.cfg.Dir)
+		err := sandbox.RemoveAll(o.cfg.Dir)
 		if err == nil {
 			// The other sandboxes of the run go too, unless their owners
 			// run, and the run goes with the last.
