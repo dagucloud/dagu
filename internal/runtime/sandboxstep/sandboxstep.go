@@ -194,6 +194,13 @@ func (s *Sandbox) AgentCLI(ctx context.Context, binary string, release *agentcli
 	if paths[0] != "" {
 		return binary, nil
 	}
+	return s.addCLI(ctx, binary, release, libc)
+}
+
+// addCLI holds for the step the build of release of the agent CLI binary
+// for its sandbox with libc, which lacks the CLI, adds it to the sandbox
+// for the later commands of the step, and returns its program.
+func (s *Sandbox) addCLI(ctx context.Context, binary string, release *agentcli.Release, libc agentcli.Libc) (string, error) {
 	cli, err := fetchCLI(ctx, s.host, binary, release, libc, s.log)
 	if err != nil {
 		return "", err

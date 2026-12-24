@@ -193,6 +193,37 @@ func TestSandboxShellBuild(t *testing.T) {
 	require.NotContains(t, again.Stderr(), downloadLine)
 }
 
+// A build of a CLI counts in sandbox.max_disk. To make room, Dagu deletes
+// no build that a shell holds, and deletes it as an image that no sandbox
+// needs once the shell ended.
+func TestSandboxBuildSpace(t *testing.T) {
+	t.Parallel()
+
+	h := newSandboxHost(t)
+	h.dagu = h.dagu.WithCommandTimeout(buildsTimeout)
+	// full is the environment of a command for which the host is full:
+	// Dagu deletes all that it may, and still makes no sandbox.
+	full := append(slices.Clone(h.env), "DAGU_SANDBOX_MAX_DISK=1MiB")
+
+	first := h.dagu.RunWithEnv(h.env, "sandbox", "shell", "sign-in", "--image", alpine, "--", "claude", "--version")
+	first.ExpectExitCode(0)
+	require.Contains(t, first.Stderr(), downloadLine+"claude 2.1.353")
+
+	held := h.dagu.StartWithEnv(h.env, "sandbox", "shell", "sign-in", "--", "sh", "-c", "echo ready; sleep 600")
+	awaitStdout(t, held, "ready\n")
+	other := h.dagu.RunWithEnv(full, "sandbox", "shell", "other", "--image", alpine, "--", "true")
+	other.ExpectExitCode(1)
+	other.ExpectStderrContains("sandbox.max_disk is 1.0 MiB")
+	kept := h.dagu.RunWithEnv(h.env, "sandbox", "shell", "sign-in", "--", "claude", "--version")
+	kept.ExpectExitCode(0)
+	require.NotContains(t, kept.Stderr(), downloadLine)
+	held.Stop()
+
+	h.dagu.RunWithEnv(full, "sandbox", "shell", "other", "--image", alpine, "--", "true").ExpectExitCode(1)
+	gone := h.dagu.RunWithEnv(h.env, "sandbox", "shell", "sign-in", "--", "sh", "-c", "claude --version")
+	gone.ExpectExitCode(127)
+}
+
 // terminalShell opens the terminal of the UI of a server of h in the
 // sandbox name, made from image if there is none, types input at the prompt
 // of its shell, and returns what the terminal shows until the shell exits.
