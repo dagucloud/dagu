@@ -85,6 +85,8 @@ type namedIdentity struct {
 	// provider of a target that the DAG holds.
 	name   string
 	target ir.IdentityTarget
+	// definition is the DAG of the tokens, or nil without one.
+	definition *ir.DAG
 }
 
 // identityOwner is what the subject of an identity token names besides the
@@ -108,6 +110,7 @@ func (a *API) namedIdentity(ctx context.Context, rawWorkspace *string, body *api
 	dagFile, name := valueOf(body.Dag), valueOf(body.Identity)
 	named := ir.Identity{Connection: name}
 	var owner identityOwner
+	var definition *ir.DAG
 	if dagFile == "" {
 		if name == "" {
 			return namedIdentity{}, badConnectionRequest("Name a DAG, or an identity connection as identity")
@@ -118,19 +121,19 @@ func (a *API) namedIdentity(ctx context.Context, rawWorkspace *string, body *api
 		}
 		owner = identityOwner{workspace: rawWorkspace, namespace: a.identityNamespace(ws)}
 	} else {
-		dag, err := a.identityDAG(ctx, dagFile)
-		if err != nil {
+		var err error
+		if definition, err = a.identityDAG(ctx, dagFile); err != nil {
 			return namedIdentity{}, err
 		}
-		if owner, err = a.identityOwnerOf(ctx, rawWorkspace, dagFile, dag); err != nil {
+		if owner, err = a.identityOwnerOf(ctx, rawWorkspace, dagFile, definition); err != nil {
 			return namedIdentity{}, err
 		}
-		if named, err = pickIdentity(dagFile, dag, name); err != nil {
+		if named, err = pickIdentity(dagFile, definition, name); err != nil {
 			return namedIdentity{}, err
 		}
 	}
 
-	id := namedIdentity{identityOwner: owner, name: named.Connection}
+	id := namedIdentity{identityOwner: owner, name: named.Connection, definition: definition}
 	target := named.Target
 	if target == nil {
 		conn, err := a.identityConnection(ctx, owner.workspace, named.Connection, dagFile)

@@ -926,7 +926,8 @@ Rules:
 - The token is as good as a run's, so the endpoint takes a test only from who
   could write and run the DAG: developer or above in its workspace or namespace,
   on a server whose `write_dags` and `run_dags` permissions are on and whose DAGs
-  git sync does not keep read-only. It answers 403 otherwise.
+  git sync does not keep read-only. While namespaces are on, only an admin writes
+  a library DAG, so only an admin tests one. It answers 403 otherwise.
 - An external policy is asked for `connections.write` in the namespace, and for
   `workflows.write` and `runs.start` of the DAG, or in the namespace when the
   request names no DAG. The right to run a DAG does not suffice: who also writes

@@ -28,6 +28,9 @@ func (a *API) TestIdentity(ctx context.Context, request api.TestIdentityRequestO
 	if err := a.requireDAGWriteForWorkspace(ctx, id.namespace); err != nil {
 		return nil, err
 	}
+	if err := a.requireLibraryWrite(ctx, valueOf(request.Body.Dag), id.definition); err != nil {
+		return nil, err
+	}
 	if _, err := a.identitySubject(id); err != nil {
 		return nil, badConnectionRequest(err.Error())
 	}

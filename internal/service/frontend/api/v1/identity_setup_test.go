@@ -553,3 +553,23 @@ func TestIdentitySetupInNamespace(t *testing.T) {
 	other.query = "?namespace=default"
 	other.do(t, named("loader"), http.StatusNotFound)
 }
+
+// A library DAG is shared by every namespace, and only an admin changes it. So
+// only an admin has a token sent that is as good as one of its runs'.
+func TestTestIdentityOfLibraryDAG(t *testing.T) {
+	t.Parallel()
+	server, admin := setupNamespaceDAGsServerWith(t, func(cfg *config.Config) {
+		withIdentity(t)(cfg)
+		cfg.Paths.AltDAGsDir = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "library")
+		writeDAG(t, cfg.Paths.AltDAGsDir, "shared.yaml", "identity: {oidc: {audience: vault}}\n"+plainDAG)
+	})
+	for role, status := range map[api.UserRole]int{api.UserRoleDeveloper: http.StatusForbidden, api.UserRoleManager: http.StatusForbidden, api.UserRoleAdmin: http.StatusOK} {
+		token := admin
+		if role != api.UserRoleAdmin {
+			token = createAPIKey(t, server, admin, newNamespaceAPIKeyRequest("infra-"+string(role), api.NamespaceGrant{Namespace: "infra", Role: role})).Key
+		}
+		resp := server.Client().Post("/api/v1/identity/test?namespace=infra&library=true", api.IdentityRequest{Dag: new("shared")}).
+			WithBearerToken(token).Send(t)
+		assert.Equal(t, status, resp.Response.StatusCode(), "%s: %s", role, resp.Body)
+	}
+}
