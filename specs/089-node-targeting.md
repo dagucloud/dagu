@@ -181,6 +181,12 @@ worker:
   run at once, with `worker node "tokyo-gw" is offline`, rather than
   waiting for it. A start, a retry, a restart, or a resume fails before any
   attempt exists, a request with 409, and a queued run fails.
+- A worker that is up but does not support something that the run needs, such as
+  connections, an identity, `agent.run`, chat steps, or namespaces, fails the
+  run at once in the same way, with what the worker lacks (`worker node
+  "tokyo-gw": no worker runs agent.run: upgrade the matching workers`). A worker
+  that sent no heartbeat for 5 seconds may be restarting in a newer version, so
+  a queued run stays queued until that worker is back or offline.
 - A run already handed to the coordinator, which waits for its worker to
   poll, does not wait for a worker that is gone. Once the worker has sent no
   heartbeat, and the run's task has waited, for the coordinator's
