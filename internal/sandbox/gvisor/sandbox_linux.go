@@ -39,11 +39,6 @@ const (
 	// passedFD is the descriptor at which runsc gets the first of its
 	// ExtraFiles.
 	passedFD = 3
-	// maxStreams bounds the streams of a sandbox that are open at once, so
-	// that init cannot take all the descriptors of the owner. It lies well
-	// above the connections that package egress carries for a sandbox, so
-	// that a sandbox that holds all of those still runs commands.
-	maxStreams = 2048
 	// runSize and sharesSize bound the file systems in memory of a running
 	// sandbox. The state of runsc and the bundle take a few kilobytes, and
 	// each share an inode, of which shareNodes bounds the number.
@@ -97,8 +92,6 @@ type Sandbox struct {
 	// host is the end on the host of the socket on which init asks for
 	// streams.
 	host *net.UnixConn
-	// slots holds a value for each stream of init that is open.
-	slots chan struct{}
 	// first is the stream that init asked for first, until Accept returns
 	// it.
 	first net.Conn
@@ -209,7 +202,6 @@ func start(ctx context.Context, cfg Config, p paths, save string) (*Sandbox, err
 		cfg:    cfg,
 		paths:  p,
 		host:   host,
-		slots:  make(chan struct{}, maxStreams),
 		output: &tail{max: 4 << 10},
 		done:   make(chan struct{}),
 		shared: map[fileID]string{},
@@ -422,10 +414,10 @@ func (s *Sandbox) Restored() bool { return s.restored }
 // nil.
 func (s *Sandbox) Discarded() error { return s.discarded }
 
-// Accept returns the next stream that init asked for. Calls of Accept
-// must not overlap. While the sandbox holds maxStreams streams open, Accept
-// waits until one closes. It fails once the sandbox ends. When it cannot
-// give init the stream, the sandbox ends, and Err tells why.
+// Accept returns the next stream that init asked for, as a *net.UnixConn,
+// which package net splices to and from a TCP connection. Calls of Accept
+// must not overlap. It fails once the sandbox ends. When it cannot give
+// init the stream, the sandbox ends, and Err tells why.
 func (s *Sandbox) Accept() (net.Conn, error) {
 	s.mu.Lock()
 	first := s.first
@@ -437,40 +429,11 @@ func (s *Sandbox) Accept() (net.Conn, error) {
 	return s.accept()
 }
 
-// accept waits until the sandbox holds fewer than maxStreams streams, and
-// then returns the next stream that init asks for.
-func (s *Sandbox) accept() (net.Conn, error) {
-	select {
-	case s.slots <- struct{}{}:
-	case <-s.done:
-		return nil, net.ErrClosed
-	}
-	conn, err := s.nextStream()
-	if err != nil {
-		<-s.slots
-		return nil, err
-	}
-	return &stream{UnixConn: conn, free: sync.OnceFunc(func() { <-s.slots })}, nil
-}
-
-// stream is a stream of init, which gives up its place among the open
-// streams of the sandbox when it closes.
-type stream struct {
-	*net.UnixConn
-	free func()
-}
-
-func (s *stream) Close() error {
-	err := s.UnixConn.Close()
-	s.free()
-	return err
-}
-
-// nextStream waits until init asks for a stream, which each message on the
+// accept waits until init asks for a stream, which each message on the
 // socket of init does, and answers with a message that carries the end of
 // init of a new stream. Init waits for that answer before it asks again, so
 // a sandbox that cannot get it is ended.
-func (s *Sandbox) nextStream() (*net.UnixConn, error) {
+func (s *Sandbox) accept() (net.Conn, error) {
 	if _, err := s.host.Read(make([]byte, 1)); err != nil {
 		return nil, err
 	}
@@ -488,7 +451,7 @@ func (s *Sandbox) nextStream() (*net.UnixConn, error) {
 }
 
 // answer sends init the end of a new stream, and returns the other end.
-func (s *Sandbox) answer() (*net.UnixConn, error) {
+func (s *Sandbox) answer() (net.Conn, error) {
 	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
@@ -502,7 +465,7 @@ func (s *Sandbox) answer() (*net.UnixConn, error) {
 		_ = conn.Close()
 		return nil, err
 	}
-	return conn.(*net.UnixConn), nil
+	return conn, nil
 }
 
 // hostSocket returns the two ends of a new socket on which init asks for

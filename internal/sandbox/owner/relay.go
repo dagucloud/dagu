@@ -24,6 +24,12 @@ const (
 	// endTimeout bounds the wait for the end of a sandbox whose stream of
 	// a command broke.
 	endTimeout = 5 * time.Second
+	// maxStreams bounds the streams of init that acceptStreams handles at
+	// once, so that init cannot take all the descriptors of the owner. It
+	// lies well above the connections that package egress carries for a
+	// sandbox, so that a sandbox that holds all of those still runs
+	// commands.
+	maxStreams = 2048
 )
 
 // session is a command that runs in the sandbox, for a client.
@@ -220,20 +226,31 @@ func (o *owner) onLimit(l limit) {
 
 // acceptStreams takes the streams that init opens until the sandbox ends:
 // idle session streams for the commands to come, and network streams,
-// which egress serves.
+// which egress serves. It handles at most maxStreams at once, and takes
+// the next once one is done: a network stream when egress ends it, and a
+// session stream once it waits for a command or is closed. Init does not
+// decide how many session streams the owner keeps: at most cap(streams)
+// wait, and each other one carries a command of a client.
 func (o *owner) acceptStreams(m machine, streams chan<- net.Conn, network *egress.Server) {
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		<-m.Done()
 		cancel()
 	}()
+	slots := make(chan struct{}, maxStreams)
 	for {
+		select {
+		case slots <- struct{}{}:
+		case <-m.Done():
+			return
+		}
 		conn, err := m.Accept()
 		if err != nil {
 			// The sandbox ends, and machineEnded logs why.
 			return
 		}
 		go func() {
+			defer func() { <-slots }()
 			_ = conn.SetReadDeadline(time.Now().Add(helloTimeout))
 			kind, err := wire.ReadHello(conn)
 			_ = conn.SetReadDeadline(time.Time{})
@@ -244,6 +261,8 @@ func (o *owner) acceptStreams(m machine, streams chan<- net.Conn, network *egres
 			}
 			switch kind {
 			case wire.KindNetwork:
+				// Egress gets the stream as Accept returned it, so that
+				// package net can splice it with a TCP connection.
 				if err := network.Serve(ctx, conn); err != nil {
 					o.log.Printf("a network stream of init: %v", err)
 				}

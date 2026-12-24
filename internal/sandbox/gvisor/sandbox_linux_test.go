@@ -18,72 +18,31 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// TestStreamBound checks that Accept gives init a stream for each request,
-// waits while the sandbox holds as many streams as it allows, goes on once
-// one of them closes, and ends when the sandbox does.
-func TestStreamBound(t *testing.T) {
-	s, fake := testSandbox(t, 2)
-	accept := func() <-chan net.Conn {
-		ch := make(chan net.Conn, 1)
-		go func() {
-			conn, err := s.Accept()
-			if err != nil {
-				close(ch)
-				return
-			}
-			ch <- conn
-		}()
-		return ch
-	}
-
-	var streams []net.Conn
-	for range cap(s.slots) {
-		fake.request()
-		ours, err := s.Accept()
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = ours.Close() })
-		streams = append(streams, ours)
-		theirs := fake.receive()
-		_, err = ours.Write([]byte("x"))
-		require.NoError(t, err)
-		got := make([]byte, 1)
-		_, err = io.ReadFull(theirs, got)
-		require.NoError(t, err)
-		assert.Equal(t, "x", string(got), "init got the other end of the stream")
-	}
-
+// TestStream checks that Accept gives init the other end of the stream
+// that it asked for, as the *net.UnixConn itself: package net splices a
+// TCP connection only to and from that type, so that egress carries the
+// bytes of a network stream in the kernel.
+func TestStream(t *testing.T) {
+	s, fake := testSandbox(t)
 	fake.request()
-	next := accept()
-	select {
-	case <-next:
-		t.Fatal("Accept did not wait while the sandbox held all its streams")
-	case <-time.After(100 * time.Millisecond):
-	}
-	require.NoError(t, streams[0].Close())
-	select {
-	case conn, ok := <-next:
-		require.True(t, ok, "Accept failed after a stream closed")
-		t.Cleanup(func() { _ = conn.Close() })
-	case <-time.After(10 * time.Second):
-		t.Fatal("Accept went on waiting after a stream closed")
-	}
-	fake.receive()
-
-	waiting := accept()
-	s.Kill()
-	select {
-	case conn, ok := <-waiting:
-		assert.False(t, ok, "Accept returned %v after the sandbox ended", conn)
-	case <-time.After(10 * time.Second):
-		t.Fatal("Accept went on waiting after the sandbox ended")
-	}
+	ours, err := s.Accept()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ours.Close() })
+	require.IsType(t, (*net.UnixConn)(nil), ours)
+	theirs := fake.receive()
+	_, err = ours.Write([]byte("x"))
+	require.NoError(t, err)
+	got := make([]byte, 1)
+	_, err = io.ReadFull(theirs, got)
+	require.NoError(t, err)
+	assert.Equal(t, "x", string(got), "init got the other end of the stream")
 }
 
 // TestAnswerFailure checks that a sandbox ends, with the reason, when the
 // owner cannot answer a request of init, which would wait for the answer
 // forever.
 func TestAnswerFailure(t *testing.T) {
-	s, fake := testSandbox(t, 2)
+	s, fake := testSandbox(t)
 	fake.request()
 	// The owner has no descriptor left for the stream.
 	free, err := unix.Open(os.DevNull, unix.O_RDONLY|unix.O_CLOEXEC, 0)
@@ -110,7 +69,7 @@ func TestAnswerFailure(t *testing.T) {
 // stream that it asked for ends with the reason of init, and not with the
 // answer that init could not take.
 func TestInitGone(t *testing.T) {
-	s, fake := testSandbox(t, 2)
+	s, fake := testSandbox(t)
 	fake.request()
 	// Init ends: its socket closes, and then runsc ends.
 	require.NoError(t, fake.conn.Close())
@@ -162,9 +121,9 @@ func (i fakeInit) receive() net.Conn {
 	return conn
 }
 
-// testSandbox returns a sandbox that holds at most streams streams open,
-// with a stand-in for runsc, and init on the other end of its socket.
-func testSandbox(t *testing.T, streams int) (*Sandbox, fakeInit) {
+// testSandbox returns a sandbox with a stand-in for runsc, and init on the
+// other end of its socket.
+func testSandbox(t *testing.T) (*Sandbox, fakeInit) {
 	t.Helper()
 	host, guest, err := hostSocket()
 	require.NoError(t, err)
@@ -179,7 +138,6 @@ func testSandbox(t *testing.T, streams int) (*Sandbox, fakeInit) {
 		cfg:    Config{Log: io.Discard},
 		paths:  newPaths(t.TempDir()),
 		host:   host,
-		slots:  make(chan struct{}, streams),
 		output: &tail{max: 4 << 10},
 		done:   make(chan struct{}),
 		runsc:  exec.Command("sh", "-c", "read -r line; echo "+initEnded+"; exit 1"),
