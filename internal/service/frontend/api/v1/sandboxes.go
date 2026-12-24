@@ -241,7 +241,7 @@ func (a *API) StopSandbox(ctx context.Context, request api.StopSandboxRequestObj
 	if err := a.sandboxes.Stop(ctx, ns, request.Name); err != nil {
 		return nil, sandboxError(request.Name, err)
 	}
-	a.logAudit(ctx, audit.CategorySandbox, "sandbox_stop", map[string]any{"namespace": ns, "sandbox": request.Name})
+	a.logAudit(ctx, audit.CategorySandbox, "sandbox_stop", map[string]any{"sandbox": request.Name})
 	return api.StopSandbox204Response{}, nil
 }
 
@@ -257,7 +257,7 @@ func (a *API) DeleteSandbox(ctx context.Context, request api.DeleteSandboxReques
 	if err := a.sandboxes.Delete(ctx, ns, request.Name); err != nil {
 		return nil, sandboxError(request.Name, err)
 	}
-	a.logAudit(ctx, audit.CategorySandbox, "sandbox_delete", map[string]any{"namespace": ns, "sandbox": request.Name})
+	a.logAudit(ctx, audit.CategorySandbox, "sandbox_delete", map[string]any{"sandbox": request.Name})
 	return api.DeleteSandbox204Response{}, nil
 }
 
@@ -266,9 +266,9 @@ func (a *API) DeleteSandbox(ctx context.Context, request api.DeleteSandboxReques
 // namespace in the audit log, with the name of the namespace as its
 // sandboxes have it. The role is that of the caller in the namespace, and in
 // one that no longer exists, the role of the caller in every namespace: a
-// namespace delete leaves the sandboxes of the namespace. While namespaces
-// are off, serverWide requires the role, and only the default namespace has
-// sandboxes.
+// namespace delete leaves the sandboxes of the namespace, and the audit log
+// names it without an ID. While namespaces are off, serverWide requires the
+// role, and only the default namespace has sandboxes.
 func (a *API) sandboxAccess(ctx context.Context, ns, name string, allowed func(auth.Role) bool, serverWide func(context.Context) error) (context.Context, string, error) {
 	if !a.NamespacesEnabled() {
 		if err := serverWide(ctx); err != nil {
@@ -283,12 +283,11 @@ func (a *API) sandboxAccess(ctx context.Context, ns, name string, allowed func(a
 	if err != nil {
 		return nil, "", err
 	}
-	role := auth.RoleNone
+	role, target := auth.RoleNone, namespace.Namespace{Name: ns}
 	access, err := a.namespaceRequests.Get(ctx, user, ns)
 	switch {
 	case err == nil:
-		role, ns = access.Role, access.Namespace.Name
-		ctx = withAuditNamespace(ctx, access.Namespace)
+		role, target = access.Role, access.Namespace
 	case errors.Is(err, namespace.ErrNotFound):
 		// A caller with a role in every namespace sees each one that
 		// exists, so this role reaches only one that no longer does. No
@@ -305,7 +304,7 @@ func (a *API) sandboxAccess(ctx context.Context, ns, name string, allowed func(a
 	case !allowed(role):
 		return nil, "", errInsufficientPermissions
 	}
-	return ctx, ns, nil
+	return withAuditNamespace(ctx, target), target.Name, nil
 }
 
 // SandboxNamespace returns the name of the namespace called name, the

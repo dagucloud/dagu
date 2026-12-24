@@ -265,7 +265,8 @@ func TestSandboxes_Workspaces(t *testing.T) {
 // needs one such namespace, and a stop needs the right to run the DAGs of
 // the namespace that it names. The sandboxes of a namespace that no longer
 // exists take the role of a caller in every namespace, and are hidden from
-// one without such a role.
+// one without such a role. The audit log names the namespace of each stop
+// and deletion.
 func TestSandboxes_Namespaces(t *testing.T) {
 	t.Parallel()
 	host := newFakeSandboxHost(
@@ -274,7 +275,10 @@ func TestSandboxes_Namespaces(t *testing.T) {
 		owner.Info{Namespace: "infra", Name: "build"},
 		owner.Info{Namespace: "gone", Name: "old"},
 	)
-	server, admin := setupNamespaceDAGsServerWith(t, sandboxesOn, test.WithServerOptions(frontend.WithSandboxHost(host)))
+	server, admin := setupNamespaceDAGsServerWith(t, func(cfg *config.Config) {
+		sandboxesOn(cfg)
+		cfg.Server.Audit.Enabled = true
+	}, test.WithServerOptions(frontend.WithSandboxHost(host)))
 	viewer := createAPIKey(t, server, admin, newNamespaceAPIKeyRequest("payments-viewer",
 		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer})).Key
 	operator := createAPIKey(t, server, admin, newNamespaceAPIKeyRequest("payments-operator",
@@ -309,4 +313,16 @@ func TestSandboxes_Namespaces(t *testing.T) {
 	server.Client().Delete("/api/v1/sandboxes/gone/old").WithBearerToken(everyOperator).ExpectStatus(http.StatusForbidden).Send(t)
 	server.Client().Delete("/api/v1/sandboxes/gone/old").WithBearerToken(admin).ExpectStatus(http.StatusNoContent).Send(t)
 	require.Equal(t, []string{"stop payments/dev", "stop gone/old", "delete gone/old"}, host.done())
+
+	var logs api.AuditLogsResponse
+	server.Client().Get("/api/v1/audit?category=sandbox").WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &logs)
+	var audited []string
+	for _, entry := range logs.Entries {
+		line := entry.Action + " " + valueOf(entry.Namespace)
+		if valueOf(entry.NamespaceId) != "" {
+			line += " with its ID"
+		}
+		audited = append(audited, line)
+	}
+	assert.ElementsMatch(t, []string{"sandbox_stop payments with its ID", "sandbox_stop gone", "sandbox_delete gone"}, audited)
 }
