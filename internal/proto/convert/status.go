@@ -6,6 +6,7 @@ package convert
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -24,10 +25,11 @@ func DAGRunStatusToProto(s *ir.DAGRunStatus) (*coordinatorv1.DAGRunStatusProto, 
 	return &coordinatorv1.DAGRunStatusProto{JsonData: string(data)}, nil
 }
 
-// ProtoToDAGRunStatus converts proto to execution.DAGRunStatus.
+// ProtoToDAGRunStatus converts proto to execution.DAGRunStatus. It fails when
+// p holds no status, so the result is never nil without an error.
 func ProtoToDAGRunStatus(p *coordinatorv1.DAGRunStatusProto) (*ir.DAGRunStatus, error) {
-	if p == nil || p.JsonData == "" {
-		return nil, nil
+	if p.GetJsonData() == "" {
+		return nil, errors.New("DAGRunStatus is empty")
 	}
 	var s ir.DAGRunStatus
 	if err := json.Unmarshal([]byte(p.JsonData), &s); err != nil {

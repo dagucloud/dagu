@@ -37,14 +37,14 @@ func TestDAGRunStatusToProto(t *testing.T) {
 func TestProtoToDAGRunStatus(t *testing.T) {
 	t.Run("nil proto", func(t *testing.T) {
 		result, err := ProtoToDAGRunStatus(nil)
-		require.NoError(t, err)
+		require.Error(t, err)
 		assert.Nil(t, result)
 	})
 
 	t.Run("empty json_data", func(t *testing.T) {
 		proto := &coordinatorv1.DAGRunStatusProto{JsonData: ""}
 		result, err := ProtoToDAGRunStatus(proto)
-		require.NoError(t, err)
+		require.Error(t, err)
 		assert.Nil(t, result)
 	})
 
