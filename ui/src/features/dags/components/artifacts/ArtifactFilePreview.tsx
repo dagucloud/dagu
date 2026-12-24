@@ -4,9 +4,12 @@
 import { Button } from '@/components/ui/button';
 import { useSimpleToast } from '@/components/ui/simple-toast';
 import { WikiPageMarkdownPreview } from '@/components/ui/wiki-page-markdown-preview';
+import { useConfig } from '@/contexts/ConfigContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useClient } from '@/hooks/api';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
-import { downloadBlob } from '@/lib/download';
+import { downloadFile } from '@/lib/download';
+import { NAMESPACE_PARAM } from '@/lib/namespace';
 import { getQueryErrorMessage } from '@/lib/queryErrors';
 import { cn } from '@/lib/utils';
 import {
@@ -17,7 +20,10 @@ import {
 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import { components } from '../../../../api/v1/schema';
-import { fetchArtifactDownload as fetchArtifact } from './artifactDownload';
+import {
+  artifactDownloadPath,
+  fetchArtifactDownload as fetchArtifact,
+} from './artifactDownload';
 import { HtmlArtifactPreview } from './HtmlArtifactPreview';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
@@ -56,6 +62,8 @@ export function ArtifactFilePreview({
   // Advanced when another artifact is shown.
   const artifactRef = useRef(0);
   const client = useClient();
+  const config = useConfig();
+  const namespace = useRequestNamespace();
   const isSubDAGRun = !!subDAGRunId;
 
   const [preview, setPreview] = useState<ArtifactPreviewResponse | null>(null);
@@ -230,15 +238,21 @@ export function ArtifactFilePreview({
       return;
     }
 
+    const url = new URL(
+      artifactDownloadPath(config.apiURL, {
+        dagRunName,
+        dagRunId,
+        subDAGRunId,
+        remoteNode,
+      }),
+      window.location.origin
+    );
+    url.searchParams.set('remoteNode', remoteNode);
+    if (namespace) url.searchParams.set(NAMESPACE_PARAM, namespace);
+    url.searchParams.set('path', path);
+
     try {
-      const request = await fetchArtifactDownload(path);
-      const fileName =
-        request.response.headers
-          .get('Content-Disposition')
-          ?.match(/filename="(.+)"/)?.[1] ||
-        selectedName ||
-        'artifact';
-      await downloadBlob(request.data, fileName);
+      await downloadFile(url.toString(), selectedName || 'artifact');
     } catch (error) {
       showToast(getQueryErrorMessage(error, ts('Could not request download')), {
         variant: 'error',
