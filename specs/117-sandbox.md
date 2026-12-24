@@ -259,8 +259,8 @@ These are shared too, each at its host path:
 - the run's folders of artifacts and work, `DAG_RUN_ARTIFACTS_DIR` and
   `DAG_RUN_WORK_DIR`
 - the folders of the files of the step's identities (Spec 116): the files
-  read-only, as in a container, and the folder where a tool keeps its login
-  writable
+  read-only, as in a container, where no other shared folder holds them, and
+  the folder where a tool keeps its login writable
 - the file of the step's script, in a folder of its own
 
 These are the folders that Dagu made for the run and the step. A variable of the
