@@ -362,6 +362,18 @@ sandbox-init:
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -o ${BIN_DIR}/dagu-sandbox-init-linux-$$arch ./internal/sandbox/init || exit 1; \
 	done
 
+# sandbox-vm builds what the VM of a sandbox on a Mac needs: the helper that
+# starts it, the guest kernel, and the initial RAM disk with init and mke2fs.
+# internal/sandbox/vm/README.md describes them.
+SANDBOX_VM_DIR=${LOCAL_DIR}/sandbox-vm
+.PHONY: sandbox-vm
+sandbox-vm: sandbox-vm-helper sandbox-init
+	@printf '%b\n' "${COLOR_GREEN}Building the VM of sandboxes...${COLOR_RESET}"
+	@internal/sandbox/vm/kernel/fetch.sh ${SANDBOX_VM_DIR}
+	@cp ${SANDBOX_VM_DIR}/kernel ${BIN_DIR}/dagu-sandbox-vm-kernel
+	@go run ./internal/sandbox/vm/initrd -init ${BIN_DIR}/dagu-sandbox-init-linux-arm64 \
+		-mke2fs ${SANDBOX_VM_DIR}/mke2fs -o ${BIN_DIR}/dagu-sandbox-vm-initrd
+
 # sandbox-vm-helper builds the helper that starts the VM of a sandbox, signed
 # ad hoc with the entitlement that the Virtualization framework requires.
 .PHONY: sandbox-vm-helper
