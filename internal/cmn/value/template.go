@@ -323,7 +323,7 @@ func resolveBindings(
 		return itemPath(path) || supportedStrictBinding(segments) || reservedBuiltinContextReference(segments)
 	}
 	// A leading non-identifier rune keeps an adjacent $NAME from absorbing a placeholder.
-	resolved, err := walkBindings(input, field.escapesDollar(), owned, func(token string, path string, escaped bool) (string, error) {
+	resolved, err := walkBindings(input, field.escapesDollar(), owned, func(at int, token string, path string, escaped bool) (string, error) {
 		item := itemPath(path)
 		switch {
 		case escaped && item:
@@ -351,11 +351,15 @@ func resolveBindings(
 		}
 		placeholder := uniqueToken(taken, "\uE000DAGU_RESOLVED_REF_")
 		text := FormatScalar(value)
-		all = append(all, placeholder, text)
+		rendered := text
+		if field.kind == fieldSubDAGParams && inParamQuotes(input, at) {
+			rendered = quotedParamText(text)
+		}
+		all = append(all, placeholder, rendered)
 		literals = append(literals, shieldedValue{
 			placeholder: placeholder,
 			raw:         text,
-			rendered:    text,
+			rendered:    rendered,
 		})
 		return placeholder, nil
 	})
@@ -377,16 +381,21 @@ func restoreProtectedReferences(input string, protected *strings.Replacer) strin
 }
 
 func (t template) resolveReferences(ctx context.Context, r *resolver) string {
-	return referencePattern.ReplaceAllStringFunc(t.source, func(match string) string {
-		varName, path, ok := referenceParts(match)
+	var b strings.Builder
+	last := 0
+	for _, loc := range referencePattern.FindAllStringIndex(t.source, -1) {
+		varName, path, ok := referenceParts(t.source[loc[0]:loc[1]])
 		if !ok {
-			return match
+			continue
 		}
 		if value, ok := r.resolveReference(ctx, varName, path); ok {
-			return r.shieldExpandedValue(value)
+			b.WriteString(t.source[last:loc[0]])
+			b.WriteString(r.insertedValue(t.source, loc[0], value))
+			last = loc[1]
 		}
-		return match
-	})
+	}
+	b.WriteString(t.source[last:])
+	return b.String()
 }
 
 func (t template) resolveQuotedReferences(ctx context.Context, r *resolver, style quotedRefStyle) string {
@@ -547,7 +556,7 @@ func (t template) resolveVariables(r *resolver) string {
 			resolveName = r.resolveQuotedName
 		}
 		if value, found := resolveName(key); found {
-			b.WriteString(r.shieldExpandedValue(value))
+			b.WriteString(r.insertedValue(t.source, loc[0], value))
 			continue
 		}
 		b.WriteString(match)
@@ -555,6 +564,33 @@ func (t template) resolveVariables(r *resolver) string {
 
 	b.WriteString(t.source[last:])
 	return b.String()
+}
+
+// inParamQuotes reports whether the byte at idx of params text lies inside a
+// double-quoted value.
+func inParamQuotes(input string, idx int) bool {
+	quoted := false
+	for i := 0; i < idx; i++ {
+		switch input[i] {
+		case '\\':
+			i++
+		case '"':
+			quoted = !quoted
+		}
+	}
+	return quoted
+}
+
+// quotedParamText returns value as it is written inside a double-quoted param,
+// so that the param parser reads it back unchanged. Only a double quote and a
+// backslash need that. The text of any other value stays as it is, and with it
+// the ID of the child run, which derives from the params text.
+func quotedParamText(value string) string {
+	if !strings.ContainsAny(value, `"\`) {
+		return value
+	}
+	quoted := strconv.Quote(value)
+	return quoted[1 : len(quoted)-1]
 }
 
 func validVariableTokenName(name string) bool {
@@ -622,7 +658,7 @@ func isEscapedSingleQuote(input string, idx int) bool {
 // walkBindings replaces each owned reference with the result of visit. When
 // escapes is set, an escaped owned reference loses its escape marker;
 // otherwise a backslash before it is ordinary text.
-func walkBindings(input string, escapes bool, owned func(path string) bool, visit func(token, path string, escaped bool) (string, error)) (string, error) {
+func walkBindings(input string, escapes bool, owned func(path string) bool, visit func(at int, token, path string, escaped bool) (string, error)) (string, error) {
 	var b strings.Builder
 	last := 0
 	for _, loc := range bindingRefPattern.FindAllStringSubmatchIndex(input, -1) {
@@ -636,7 +672,7 @@ func walkBindings(input string, escapes bool, owned func(path string) bool, visi
 			start--
 		}
 		b.WriteString(input[last:start])
-		replacement, err := visit(input[loc[0]:loc[1]], path, escaped)
+		replacement, err := visit(loc[0], input[loc[0]:loc[1]], path, escaped)
 		if err != nil {
 			return "", err
 		}

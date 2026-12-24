@@ -623,6 +623,9 @@ steps:
 - Dagu does not shell-escape, JSON-escape, URL-escape, or otherwise quote inserted values.
 - The owning field and any later runtime interpret the resulting text.
 
+- The params of a sub-DAG invocation keep an inserted value whole. When a reference stands in a param value, the child receives the inserted value as it is, with its quotes, backslashes, and line breaks, as part of that one param.
+- An unquoted reference in params given as a string is not such a value. Its text is read as params, so it can hold several.
+
 - In shell-backed fields, inserted whitespace, quotes, command separators, command substitutions, redirects, glob characters, and other shell-significant text remain part of the shell input.
 - Workflow authors must use the quoting, escaping, environment passing, files, or direct-argument execution surface appropriate for the later runtime when inserted data must be treated as data.
 

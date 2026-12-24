@@ -1898,7 +1898,7 @@ func (n *Node) buildChildRunParams(ctx context.Context, subDAG *ir.SubDAG) ([]ex
 		parallelItem := ""
 		if subDAG.Params != "" {
 			params := subDAG.Params
-			evaluatedStepParams, err := resolveWithEnvScope(ctx, env, scope, params, cmnvalue.ParallelSubDAGField("parallel.sub_dag.params"))
+			evaluatedStepParams, err := resolveWithEnvScope(ctx, env, scope, params, cmnvalue.SubDAGParamsField("parallel.sub_dag.params"))
 			if err != nil {
 				return nil, fmt.Errorf("failed to eval step params: %w", err)
 			}

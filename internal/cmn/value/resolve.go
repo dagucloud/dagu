@@ -17,6 +17,7 @@ type resolver struct {
 	expandOS               bool
 	deferShellVars         bool
 	recognizeEscapedDollar bool
+	paramText              bool
 	maskedReads            *maskedReads
 	hostReads              *hostReads
 	shield                 *expandedValueShield
@@ -31,6 +32,7 @@ func newResolver(ctx context.Context, opts *options) *resolver {
 		expandOS:               opts.ExpandOS,
 		deferShellVars:         opts.DeferShellVars,
 		recognizeEscapedDollar: opts.RecognizeEscapedDollar,
+		paramText:              opts.paramText,
 		maskedReads:            maskedReadsFrom(ctx),
 		hostReads:              hostReadsFrom(ctx),
 		shield:                 expandedValueShieldFrom(ctx),
@@ -42,6 +44,15 @@ func (r *resolver) shieldExpandedValue(value string) string {
 		return value
 	}
 	return r.shield.shield(value)
+}
+
+// insertedValue returns the text that stands for value in place of the
+// reference at the byte at of source.
+func (r *resolver) insertedValue(source string, at int, value string) string {
+	if r.paramText && inParamQuotes(source, at) {
+		return r.shieldQuotedExpandedValue(value, quotedParamText(value))
+	}
+	return r.shieldExpandedValue(value)
 }
 
 func (r *resolver) shieldQuotedExpandedValue(raw, rendered string) string {

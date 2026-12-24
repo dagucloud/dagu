@@ -322,12 +322,13 @@ func policyForKind(field Field) resolverPolicy {
 		fieldAgentWorkingDir,
 		fieldContainer,
 		fieldSubDAGName,
-		fieldSubDAGParams,
 		fieldParallelItem,
 		fieldParallelItemParam,
 		fieldParallelSubDAG,
 		fieldStepArtifactOutput:
 		return workflowValuePolicy()
+	case fieldSubDAGParams:
+		return resolverPolicy{strict: true, options: []option{withoutSubstitute(), withParamText()}}
 	case fieldConstLoad:
 		return resolverPolicy{strict: true, options: []option{withoutSubstitute()}}
 	case fieldStaticValidation:

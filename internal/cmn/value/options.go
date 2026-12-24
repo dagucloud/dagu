@@ -25,6 +25,10 @@ type options struct {
 	// the command interpreter that parses the result.
 	QuotedRefStyle quotedRefStyle
 
+	// paramText marks the input as params text. A value inserted into a
+	// double-quoted param is escaped for the param parser.
+	paramText bool
+
 	// ResolvedInput marks the input as the result of an earlier evaluation, so
 	// a secret in it is data as an inserted one is.
 	ResolvedInput bool
@@ -149,6 +153,11 @@ func withNoExpansion() option {
 	return func(opts *options) {
 		opts.NoExpansion = true
 	}
+}
+
+// withParamText marks the input as params text.
+func withParamText() option {
+	return func(opts *options) { opts.paramText = true }
 }
 
 // withQuotedRefStyle sets the escape convention used by the quoted-refs phase.
