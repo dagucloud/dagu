@@ -134,7 +134,9 @@ func TestShareTarget(t *testing.T) {
 // host.
 func TestShareLink(t *testing.T) {
 	requireHost(t)
-	repo := t.TempDir()
+	// The error names the link by the path that the host's links lead to.
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
 	require.NoError(t, os.Mkdir(filepath.Join(repo, "web"), 0o700))
 	outside := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(outside, "secret"), []byte("secret"), 0o600))
