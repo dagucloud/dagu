@@ -1,6 +1,6 @@
 # Sandboxed Steps
 
-A sandbox is a Linux environment on the host that runs the DAG, with its own files, processes, and network. Of the host's files, it sees and changes only the working directory and the run folders of each step that used it since it last started. A coding agent can run any command in it without asking. Dagu never runs a sandboxed step on the host instead: a host that cannot start a sandbox fails the step and says what it lacks.
+A sandbox is a Linux environment on the host that runs the DAG, with its own files, processes, and network. Of the host's files, a command in it sees and changes only the working directory and the run folders of its own step, while it runs. A program of another step that runs in the same sandbox at that time reaches them through the command's processes. A coding agent can run any command in it without asking. Dagu never runs a sandboxed step on the host instead: a host that cannot start a sandbox fails the step and says what it lacks.
 
 ## Write One
 
