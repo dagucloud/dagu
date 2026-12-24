@@ -137,7 +137,7 @@ func Start(ctx context.Context, cfg Config) (*Sandbox, error) {
 	case d.kept:
 		return nil, fmt.Errorf("with the kept files of the sandbox, which stay for a later start: %w", err)
 	case d.discarded != nil:
-		return nil, fmt.Errorf("from its image, since Dagu deleted the kept files of the sandbox (%v): %w", d.discarded, err)
+		return nil, discardedError(d.discarded, err)
 	default:
 		return nil, err
 	}
