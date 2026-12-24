@@ -372,7 +372,11 @@ SANDBOX_DIR=${BIN_DIR}/dagu-sandbox
 SANDBOX_INIT_DIGEST=github.com/dagucloud/dagu/v2/internal/sandbox/gvisor.initSHA256
 SANDBOX_VM_PKG=github.com/dagucloud/dagu/v2/internal/sandbox/vm
 SANDBOX_PROGRAMS=GOOS=$$(go env GOHOSTOS) GOARCH=$$(go env GOHOSTARCH) go run ./internal/sandbox/gvisor/fetch -arch $$(go env GOARCH) -dir ${SANDBOX_DIR}
-ifeq ($(shell go env GOOS),darwin)
+# SANDBOX_GOOS is the system of the build: GOOS of the command line or of the
+# environment, or else of this host. The make of macOS does not give the
+# variables of its command line to $(shell).
+SANDBOX_GOOS=$(or $(GOOS),$(shell go env GOOS))
+ifeq ($(SANDBOX_GOOS),darwin)
 SANDBOX_PROGRAM_TARGETS=sandbox-vm
 # SANDBOX_PINS sets flags to the flags of the linker that pin the digests.
 SANDBOX_PINS=helper=$$(shasum -a 256 ${SANDBOX_DIR}/dagu-sandbox-vm | cut -d' ' -f1) && \
