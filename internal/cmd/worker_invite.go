@@ -147,10 +147,7 @@ func (l warningsOnly) WithGroup(name string) logger.Logger {
 
 // inviteOptions are the flags of dagu worker invite.
 type inviteOptions struct {
-	address string
-	// sameHost reports that address reaches only a worker on the
-	// coordinator's own host.
-	sameHost bool
+	address  string
 	reusable bool
 	// expiresInSeconds is zero for the default expiry of the invite's kind.
 	expiresInSeconds int64
@@ -165,9 +162,7 @@ func workerInviteCommand() *cobra.Command {
 host. The worker enrolls with the invite and connects over built-in TLS.
 
 --address is the host:port the worker dials to reach the coordinator. It goes
-into the printed command. A loopback address is for a worker on the
-coordinator's own host that does not share its data directory; one that shares
-it needs no invite. A single-use invite enrolls one worker and expires
+into the printed command. A single-use invite enrolls one worker and expires
 after 24 hours unless --expires is given. A reusable invite enrolls any number
 of workers and lasts until deleted unless --expires is given.
 
@@ -211,7 +206,7 @@ func runWorkerInvite(ctx *Context, _ []string) error {
 	}
 	notReady := 0
 	for _, report := range reports {
-		if !printJoinReadiness(ctx.Command.ErrOrStderr(), report, opts.sameHost) {
+		if !printJoinReadiness(ctx.Command.ErrOrStderr(), report) {
 			notReady++
 		}
 	}
@@ -227,7 +222,7 @@ func runWorkerInvite(ctx *Context, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to create the invite: %s", callFailure("the coordinator", err))
 	}
-	if err := printInvite(ctx.Command.OutOrStdout(), opts, resp); err != nil {
+	if err := printInvite(ctx.Command.OutOrStdout(), opts.address, resp); err != nil {
 		return discardUnprinted(ctx, coordinators, resp.Record.GetId())
 	}
 	return nil
@@ -342,7 +337,7 @@ func parseInviteOptions(cmd *cobra.Command) (inviteOptions, error) {
 	if problem := dialAddressProblem(address); problem != "" {
 		return opts, fmt.Errorf("--%s %s", inviteAddressFlag.name, problem)
 	}
-	opts.address, opts.sameHost = address, isLoopbackAddress(address)
+	opts.address = address
 	if opts.reusable, err = cmd.Flags().GetBool(inviteReusableFlag.name); err != nil {
 		return opts, err
 	}
@@ -363,24 +358,18 @@ func parseInviteOptions(cmd *cobra.Command) (inviteOptions, error) {
 	return opts, nil
 }
 
-// isLoopbackAddress reports whether addr, a host:port, names the host that
-// dials it.
-func isLoopbackAddress(addr string) bool {
-	host, _, _ := net.SplitHostPort(addr)
-	return strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
-}
-
-// dialAddressProblem says why no worker can dial addr, an address
-// coordinator.ValidInviteAddress accepts, or returns "" when one can. It is the
-// rest of the address rule of Spec 108 §Add Worker. The Add worker dialog and
-// the MCP action, which add workers on other hosts, refuse a loopback address
-// as well.
+// dialAddressProblem says why a worker on another host cannot dial addr, an
+// address coordinator.ValidInviteAddress accepts, or returns "" when it can.
+// It is the rest of the address rule of Spec 108 §Add Worker, which the Add
+// worker dialog and the MCP action apply too.
 func dialAddressProblem(addr string) string {
 	host, _, _ := net.SplitHostPort(addr)
 	if ip := net.ParseIP(host); ip != nil {
 		switch {
 		case ip.IsUnspecified():
 			return "must name one address, not " + host
+		case ip.IsLoopback():
+			return "must not be a loopback address, which reaches only the worker's own machine"
 		case ip.IsLinkLocalUnicast():
 			return "must not be a link-local address, which another network does not route"
 		case ip.IsMulticast(), ip.Equal(net.IPv4bcast):
@@ -388,7 +377,10 @@ func dialAddressProblem(addr string) string {
 		}
 		return ""
 	}
-	if containerID.MatchString(host) {
+	switch {
+	case strings.EqualFold(host, "localhost"):
+		return "must not be localhost, which reaches only the worker's own machine"
+	case containerID.MatchString(host):
 		return "must not be a container ID; give the address of the machine that runs the container"
 	}
 	return ""
@@ -441,20 +433,20 @@ func coordinatorAddr(report coordinator.JoinReadiness) string {
 }
 
 // printJoinReadiness reports whether the coordinator of report accepts
-// workers from other hosts, or with sameHost, from its own. When it does not,
-// it prints why and the change to make, as the Add worker dialog does.
-func printJoinReadiness(w io.Writer, report coordinator.JoinReadiness, sameHost bool) bool {
+// workers from other hosts. When it does not, it prints why and the change
+// to make, as the Add worker dialog does.
+func printJoinReadiness(w io.Writer, report coordinator.JoinReadiness) bool {
 	addr := coordinatorAddr(report)
 	if report.Err != nil {
 		_, _ = fmt.Fprintf(w, "Coordinator %s did not report whether it accepts workers: %s\n", addr, callFailure("it", report.Err))
 		return false
 	}
 	r := report.Report
-	if r.Ready || sameHost && r.BuiltinTls {
+	if r.Ready {
 		return true
 	}
 	_, _ = fmt.Fprintf(w, "Coordinator %s cannot accept workers from other hosts:\n", addr)
-	if r.LoopbackOnly && !sameHost {
+	if r.LoopbackOnly {
 		_, _ = fmt.Fprintf(w, "  It listens on %s, so only its own machine can connect. %s\n", r.ListenHost, listenChange(r))
 	}
 	if !r.BuiltinTls {
@@ -534,9 +526,10 @@ func builtinTLSChange(reason coordinatorv1.BuiltinTLSReason) string {
 }
 
 // printInvite prints the invite of resp and the command that joins a worker
-// with it as opts says, in one write. A closed standard output fails the write
-// instead of ending the process, so the caller can delete the invite.
-func printInvite(w io.Writer, opts inviteOptions, resp *coordinatorv1.CreateInviteResponse) error {
+// host with it through address, in one write. A closed standard output
+// fails the write instead of ending the process, so the caller can delete
+// the invite.
+func printInvite(w io.Writer, address string, resp *coordinatorv1.CreateInviteResponse) error {
 	signal.Ignore(syscall.SIGPIPE)
 	defer signal.Reset(syscall.SIGPIPE)
 	kind := "single use"
@@ -547,12 +540,8 @@ func printInvite(w io.Writer, opts inviteOptions, resp *coordinatorv1.CreateInvi
 	if expiresAt := resp.Record.GetExpiresAt(); expiresAt > 0 {
 		expiry = "expires " + time.Unix(expiresAt, 0).UTC().Format(time.RFC3339)
 	}
-	host := "the worker host"
-	if opts.sameHost {
-		host = "the coordinator's host"
-	}
-	_, err := fmt.Fprintf(w, "Invite (%s, %s):\n  %s\nRun on %s:\n  "+workerJoinCommandFormat+"\n",
-		kind, expiry, resp.Invite, host, shellQuote(opts.address), resp.Invite)
+	_, err := fmt.Fprintf(w, "Invite (%s, %s):\n  %s\nRun on the worker host:\n  "+workerJoinCommandFormat+"\n",
+		kind, expiry, resp.Invite, shellQuote(address), resp.Invite)
 	return err
 }
 
