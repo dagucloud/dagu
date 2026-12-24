@@ -868,6 +868,20 @@ describe('dock tab bodies', () => {
       expect(screen.queryByTestId('leaf-stepRun')).not.toBeInTheDocument();
     });
 
+    it('shows why a run failed that no step made fail', async () => {
+      setLatest(
+        run('run-1', [node('a', NodeStatus.NotStarted)], Status.Failed, {
+          error: 'failed to initialize log file',
+        })
+      );
+      await renderBody('log');
+
+      expect(screen.getByTestId('dag-run-error')).toHaveTextContent(
+        'failed to initialize log file'
+      );
+      expect(screen.getByTestId('leaf-executionLog')).toBeInTheDocument();
+    });
+
     // The first row stays clear of the dock edges: the log scrolls inside a
     // padded box and does not scroll with it. Every tab body has the same
     // px-3 inset (the log had px-2).
