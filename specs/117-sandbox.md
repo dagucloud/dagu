@@ -41,9 +41,6 @@ Not implemented yet:
 - The error of [Agents](#agents) that names the next steps for a CLI without a
   sign-in, for the CLIs but Claude Code, Codex, and Gemini: their own error
   stands.
-- The rule of [Excluded Folders](#excluded-folders) that the host's folder is
-  neither visible nor changed: a command still sees and changes it below
-  `/.dagu/shares` (#5611).
 
 ## Scope
 
@@ -256,7 +253,9 @@ These are shared too, each at its host path:
   else
 - the run's folders of artifacts and work, `DAG_RUN_ARTIFACTS_DIR` and
   `DAG_RUN_WORK_DIR`
-- the folders of the files of the step's identities (Spec 116)
+- the folders of the files of the step's identities (Spec 116): the files
+  read-only, as in a container, and the folder where a tool keeps its login
+  writable
 - the file of the step's script, in a folder of its own
 
 These are the folders that Dagu made for the run and the step. A variable of the
@@ -293,12 +292,21 @@ A Unix socket or a named pipe in a shared folder never connects a command with a
 process of the host, whether the host or the command made it, and whether it was
 there when the folder was shared or came later. Nor does an abstract Unix socket
 of the host. On Linux, a socket or a named pipe that a command makes in a shared
-folder works between the programs of the sandbox, but unlike the other changes of
-the command, it does not appear on the host.
+folder works between the programs of the sandbox while a command uses the folder,
+but unlike the other changes of the command, it does not appear on the host.
 
 Steps with different working directories can use one sandbox at the same time. A
-step that starts does not disturb the open files of another. Each working directory
-that a step used stays visible until the sandbox stops.
+command finds what Dagu shares for its step at the paths above, and nowhere else in
+the sandbox: not what Dagu shares for another step, which runs now or ran before,
+and not the host's folder below an excluded one. The shares last while the command
+runs, for it and the processes that it starts. A folder that the sandbox lacked on
+the way to a shared path is there while a command uses the path. A program of
+another step that runs at the same time reaches the shares through the processes
+of the command, which it sees.
+
+A step that starts or ends does not disturb the open files of another. A process
+that a command leaves running keeps the files of the host that it holds open. On
+macOS, they fail once no command uses their folder.
 
 A sandbox does not check what a command writes in the working directory. A later
 step on the host that runs a program from there, or that uses a file there as
@@ -338,8 +346,10 @@ It gets no other variable of the Dagu process, and none of the tools of `tools`,
 which are programs of the host. A variable whose value comes from the host's
 environment in an `env` entry is a variable of the DAG.
 
-The command runs as root of the sandbox. This gives it no right on the host. The
-image's user, entrypoint, command, and working directory are not used.
+The command runs as root of the sandbox. This gives it no right on the host. It
+has the capabilities that a container runtime gives root by default, and
+`CAP_NET_ADMIN`, so it mounts a file system only in a user namespace of its own.
+The image's user, entrypoint, command, and working directory are not used.
 
 A `run` step uses the shell that Spec 014 and Spec 015 choose, and looks for it in
 the sandbox. A shell that the image lacks fails the step, and the error names it.
@@ -570,10 +580,9 @@ made from another image. `shell` takes a sandbox with the settings that it has,
 but `sandbox.deny_network` of the configuration: like a step, it waits until a
 sandbox that runs with another one is idle, and Dagu then restarts the sandbox.
 
-`shell` starts in `/root`. It sees no working directory unless a step that runs or
-ran since the start of the sandbox shares one. It finds the CLIs that Dagu
-downloaded on the host, and takes the build of the CLI that is its command, as
-[Agents](#agents) says.
+`shell` starts in `/root`. It sees no folder that Dagu shares for a step, as
+[Files](#files) says. It finds the CLIs that Dagu downloaded on the host, and
+takes the build of the CLI that is its command, as [Agents](#agents) says.
 
 The shell is the one that `/etc/passwd` of the sandbox names for root, or
 `/bin/sh`. The command gets a terminal when the standard input and output of

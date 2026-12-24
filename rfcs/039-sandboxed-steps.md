@@ -261,7 +261,8 @@ retries, artifacts, and later steps see the files as they do today. Steps that
 use one directory at the same time affect each other as they do on the host.
 
 - **Several directories.** A sandbox that runs gets the directory of each new
-  step, and does not restart.
+  step, and does not restart. A command sees the folders of its own step, while
+  it runs, and not those of another step.
 - **Excluded folders.** The sandbox has its own folder at that path, which it
   keeps. The host's stays as it is. The defaults hold programs built for one
   system, so a Mac and its Linux VM each keep theirs. Dagu makes an empty folder
@@ -291,7 +292,9 @@ sandbox's disk. That is the author's choice. `dagu validate` does not refuse it.
 
 Commands run as root in the sandbox, whatever user the image names, so that they
 can install packages and write the working directory. That root has no right on
-the host: there it is the Dagu user, or the user of the VM. Dagu tells CLIs that
+the host: there it is the Dagu user, or the user of the VM. It has the
+capabilities of root in a container, which do not let it undo what keeps the
+folders of each step from the others. Dagu tells CLIs that
 refuse to work as root that they are in a sandbox. The entrypoint is ignored.
 `registry_auths` gives the login for a private registry, and stays on the host.
 
