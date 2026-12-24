@@ -157,6 +157,25 @@ func TestLiveRunListReadsEachTimeWithoutRunEvents(t *testing.T) {
 	}
 }
 
+// A live run list that read the runs while the reads of the run events
+// stalled does not show an older listing again once the reads resume.
+func TestLiveRunListReadsAgainAfterAStall(t *testing.T) {
+	t.Parallel()
+	f := newLiveListFixture(t)
+	start := time.Now()
+	setNow := f.setListingClock(start)
+	f.api.DAGRunsChanged(nil, false)
+	f.addRun("a", "a-1", ir.Succeeded, liveListDay.Add(time.Hour), time.Second)
+	require.Equal(t, []string{"a-1"}, f.liveList("limit=100"))
+
+	setNow(start.Add(activityFollowGrace))
+	f.addRun("b", "b-1", ir.Succeeded, liveListDay.Add(2*time.Hour), time.Second)
+	require.Equal(t, []string{"b-1", "a-1"}, f.liveList("limit=100"))
+
+	f.api.DAGRunsChanged(nil, false)
+	assert.Equal(t, []string{"b-1", "a-1"}, f.liveList("limit=100"))
+}
+
 // A run list read outside a live topic, such as by MCP, reads the runs at
 // each call, though the run events are followed.
 func TestRunListOutsideALiveTopicReadsEachTime(t *testing.T) {
@@ -183,13 +202,18 @@ func TestLiveRunListReadsAgainAtMaxAge(t *testing.T) {
 	require.Equal(t, []string{"a-1"}, f.liveList("limit=100"))
 	f.addRun("b", "b-1", ir.Succeeded, liveListDay.Add(2*time.Hour), time.Second)
 
-	// Each read of the run events finds none.
-	setNow(start.Add(runListingMaxAge - time.Second))
-	f.api.DAGRunsChanged(nil, false)
+	// The run events are read each second and hold none.
+	readAt := start
+	readEventsUntil := func(end time.Time) {
+		for ; !readAt.After(end); readAt = readAt.Add(time.Second) {
+			setNow(readAt)
+			f.api.DAGRunsChanged(nil, false)
+		}
+	}
+	readEventsUntil(start.Add(runListingMaxAge - time.Second))
 	assert.Equal(t, []string{"a-1"}, f.liveList("limit=100"))
 
-	setNow(start.Add(runListingMaxAge))
-	f.api.DAGRunsChanged(nil, false)
+	readEventsUntil(start.Add(runListingMaxAge))
 	assert.Equal(t, []string{"b-1", "a-1"}, f.liveList("limit=100"))
 }
 

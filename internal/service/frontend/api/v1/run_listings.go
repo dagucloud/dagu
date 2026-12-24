@@ -68,14 +68,15 @@ func (l *runListings) store() *lru.Cache[string, keptListing] {
 
 // eventsRead records a read of the run events; runEvents reports whether it
 // held any. The first read after a time without reads may come after events
-// that no read saw.
+// that no read saw, and after reads of the runs that were not kept.
 func (l *runListings) eventsRead(runEvents bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if runEvents || l.followedAt.IsZero() {
+	now := l.clock()
+	if runEvents || !l.followingAt(now) {
 		l.version++
 	}
-	l.followedAt = l.clock()
+	l.followedAt = now
 }
 
 // unfollow records that the run events are no longer read.
@@ -94,14 +95,18 @@ func (l *runListings) changed() {
 }
 
 // current returns the version of the runs, the time, and whether the run
-// events are followed: read so lately that a change of a run is in the
-// version, or reaches it with the next read.
+// events are followed then.
 func (l *runListings) current() (uint64, time.Time, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.clock()
-	following := !l.followedAt.IsZero() && now.Sub(l.followedAt) < activityFollowGrace
-	return l.version, now, following
+	return l.version, now, l.followingAt(now)
+}
+
+// followingAt reports whether the run events were read so lately at now that
+// a change of a run is in the version, or reaches it with the next read.
+func (l *runListings) followingAt(now time.Time) bool {
+	return !l.followedAt.IsZero() && now.Sub(l.followedAt) < activityFollowGrace
 }
 
 // reuseRunListing returns what read reads of the runs that options select
