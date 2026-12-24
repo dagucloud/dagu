@@ -991,7 +991,7 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 	s.refreshLocalHashes(state, time.Now())
 
 	samePath := s.syncedAtConfiguredPath(state)
-	keepDeletions := s.keepsLocalDeletions(state)
+	keepsDeletions := s.keepsLocalDeletions(state)
 
 	repoFileSet := make(map[string]struct{}, len(items))
 	for _, item := range items {
@@ -1115,7 +1115,7 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 				if !os.IsNotExist(err) {
 					return false, fmt.Errorf("failed to write synced item %q: destination cannot be read: %w", item.id, err)
 				}
-				if keepsLocalDeletion(itemState, keepDeletions) {
+				if keepsLocalDeletion(itemState, keepsDeletions) {
 					// A local deletion is local work, as an edit is: it stays
 					// pending while the branch holds the version it removed,
 					// and conflicts with a newer one.
@@ -1138,7 +1138,7 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 				// pending is not a move either.
 				for otherID, otherState := range state.Items {
 					if otherID != item.id &&
-						otherState.Status == StatusMissing && !keepsLocalDeletion(otherState, keepDeletions) &&
+						otherState.Status == StatusMissing && !keepsLocalDeletion(otherState, keepsDeletions) &&
 						otherState.LastSyncedHash == repoHash &&
 						otherState.Kind == item.kind {
 						// Auto-forget the stale missing entry
@@ -1564,19 +1564,56 @@ func (s *serviceImpl) recordRemoteConflict(itemState *SyncItemState, remoteCommi
 }
 
 // keepsLocalDeletion reports whether a pull leaves the deletion of the item
-// that itemState records pending rather than write the branch's file: keep
-// says a pull keeps local deletions, and the item's file was deleted here.
-func keepsLocalDeletion(itemState *SyncItemState, keep bool) bool {
-	return keep && itemState != nil && itemState.Status == StatusMissing
+// that itemState records pending rather than write the branch's file: the
+// item's file was deleted here, and keeps says a pull keeps the local
+// deletions of its kind.
+func keepsLocalDeletion(itemState *SyncItemState, keeps func(SyncItemKind) bool) bool {
+	return itemState != nil && itemState.Status == StatusMissing && keeps(itemState.Kind)
 }
 
-// keepsLocalDeletions reports whether a pull keeps the local deletions of
-// the tracked items of state pending, as it keeps local edits: while they
-// were synced from the configured path, and a publish can push the
-// deletions. A server that cannot publish follows the branch instead, and
-// writing a deleted file back loses nothing.
-func (s *serviceImpl) keepsLocalDeletions(state *State) bool {
-	return s.cfg.PushEnabled && s.syncedAtConfiguredPath(state)
+// keepsLocalDeletions returns whether a pull keeps the local deletions of
+// the tracked items of state of a kind pending, as it keeps local edits:
+// while they were synced from the configured path, a publish can push the
+// deletions, and the local directory of the kind still holds the file of a
+// tracked item, in it or below. A server that cannot publish follows the
+// branch instead, and writing a deleted file back loses nothing. A
+// directory that holds no tracked file was lost, as to a new volume,
+// rather than emptied by deletions meant for the branch.
+func (s *serviceImpl) keepsLocalDeletions(state *State) func(SyncItemKind) bool {
+	if !s.cfg.PushEnabled || !s.syncedAtConfiguredPath(state) {
+		return func(SyncItemKind) bool { return false }
+	}
+	held := s.heldItemDirs(state)
+	return func(kind SyncItemKind) bool { return held[s.itemBaseDir(kind)] }
+}
+
+// heldItemDirs returns the local directories of the items of state, each
+// mapped to whether it holds the file of a tracked item, in it or below.
+func (s *serviceImpl) heldItemDirs(state *State) map[string]bool {
+	held := make(map[string]bool)
+	for id := range state.Items {
+		held[s.itemBaseDir(itemKind(state, id))] = false
+	}
+	unheld := len(held)
+	for id, itemState := range state.Items {
+		if unheld == 0 {
+			break
+		}
+		if itemState.Status == StatusUntracked {
+			continue
+		}
+		filePath, err := s.safeItemFilePath(id, itemKind(state, id), s.syncItemFileExtension(id, itemState))
+		if err != nil || !pathExists(filePath) {
+			continue
+		}
+		for dir, isHeld := range held {
+			if !isHeld && ensurePathWithinBase(dir, filePath) == nil {
+				held[dir] = true
+				unheld--
+			}
+		}
+	}
+	return held
 }
 
 // syncedAtConfiguredPath reports whether the items of state were synced
