@@ -171,3 +171,18 @@ func TestLogRefusal(t *testing.T) {
 	}
 	assert.Equal(t, runtime.MaxSandboxRefusals, strings.Count(log.String(), "\n"))
 }
+
+// The DNS of the sandbox gives a refused host name in lower case, so a secret
+// of the run with upper case letters is masked in it whatever its case.
+func TestLogRefusalMasksSecrets(t *testing.T) {
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "masked"}, "run-1", "",
+		runtime.WithSecrets([]string{"DB_HOST=MyDb-Prod"}))
+	var log bytes.Buffer
+	s := &Sandbox{log: &log, run: runtime.GetDAGContext(ctx), refused: map[string]bool{}}
+
+	s.logRefusal(guest.Refusal{Host: "mydb-prod.database.example.com", Port: 1433, Reason: sandbox.ErrNotListed})
+	s.logRefusal(guest.Refusal{Host: "MYDB-PROD.database.example.com", Port: 1433, Reason: sandbox.ErrNotListed})
+
+	assert.Equal(t, "The sandbox refused a connection to *******.database.example.com:1433: "+
+		sandbox.ErrNotListed.Error()+"\n", log.String())
+}
