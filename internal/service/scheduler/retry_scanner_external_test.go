@@ -37,17 +37,20 @@ func (s *retryCandidateDAGRunStore) QueryStatuses(context.Context, persis.DAGRun
 	return persis.DAGRunStatusPage{}, nil
 }
 
-// markedRetryDAGRunStore records which lister each scan calls. The first
-// full listing fails.
+// markedRetryDAGRunStore records which lister each scan calls.
 type markedRetryDAGRunStore struct {
 	testutil.DAGRunStoreStub
 
 	calls []string
+	// fullFailures is how many full listings fail before one succeeds.
+	fullFailures int
+	markedErr    error
 }
 
 func (s *markedRetryDAGRunStore) ListRetryCandidates(context.Context, persis.TimeInUTC) ([]*ir.DAGRunStatus, error) {
 	s.calls = append(s.calls, "full")
-	if len(s.calls) == 1 {
+	if s.fullFailures > 0 {
+		s.fullFailures--
 		return nil, errors.New("read failed")
 	}
 	return nil, nil
@@ -55,7 +58,7 @@ func (s *markedRetryDAGRunStore) ListRetryCandidates(context.Context, persis.Tim
 
 func (s *markedRetryDAGRunStore) ListMarkedRetryCandidates(context.Context, persis.TimeInUTC) ([]*ir.DAGRunStatus, error) {
 	s.calls = append(s.calls, "marked")
-	return nil, nil
+	return nil, s.markedErr
 }
 
 type fallbackRetryDAGRunStore struct {
@@ -117,7 +120,7 @@ func TestRetryScannerFallsBackToStatusListingWithoutCandidateLister(t *testing.T
 func TestRetryScannerFullScanInterval(t *testing.T) {
 	t.Parallel()
 
-	store := &markedRetryDAGRunStore{}
+	store := &markedRetryDAGRunStore{fullFailures: 1}
 	scanner, err := scheduler.NewRetryScanner(
 		persis.NewDAGRunRepository(store, nil, persis.DAGRunRepositoryOptions{}),
 		nil,
@@ -136,4 +139,26 @@ func TestRetryScannerFullScanInterval(t *testing.T) {
 
 	want := slices.Concat([]string{"full", "full"}, slices.Repeat([]string{"marked"}, 19), []string{"full"})
 	assert.Equal(t, want, store.calls)
+}
+
+// A scan whose marked listing fails lists every candidate instead, so an
+// unreadable marker folder delays no retry that the full scan finds.
+func TestRetryScannerFallsBackWhenMarkedScanFails(t *testing.T) {
+	t.Parallel()
+
+	store := &markedRetryDAGRunStore{markedErr: errors.New("marker folder unreadable")}
+	scanner, err := scheduler.NewRetryScanner(
+		persis.NewDAGRunRepository(store, nil, persis.DAGRunRepositoryOptions{}),
+		nil,
+		nil,
+		time.Hour,
+		nil,
+	)
+	require.NoError(t, err)
+
+	for range 3 {
+		require.NoError(t, scanner.ScanForTest(context.Background()))
+	}
+
+	assert.Equal(t, []string{"full", "marked", "full", "marked", "full"}, store.calls)
 }

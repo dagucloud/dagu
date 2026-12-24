@@ -183,7 +183,11 @@ func (s *RetryScanner) scan(ctx context.Context) error {
 func (s *RetryScanner) listFailedRuns(ctx context.Context, from persis.TimeInUTC) ([]*ir.DAGRunStatus, error) {
 	if s.markedScansLeft > 0 {
 		s.markedScansLeft--
-		return s.dagRunRepository.ListMarkedRetryCandidates(ctx, from)
+		runs, err := s.dagRunRepository.ListMarkedRetryCandidates(ctx, from)
+		if err == nil {
+			return runs, nil
+		}
+		logger.Warn(ctx, "Failed to list runs marked for retry; listing every candidate", tag.Error(err))
 	}
 	runs, err := s.dagRunRepository.ListRetryCandidates(ctx, from)
 	if err == nil {
