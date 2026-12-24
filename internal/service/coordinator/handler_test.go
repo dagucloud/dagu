@@ -1962,29 +1962,39 @@ func TestPrepareDispatchTaskWorkspaceUsesRuntimeParams(t *testing.T) {
 	}
 }
 
-// The coordinator's host may not have the params schema that a DAG names, such
-// as a file next to the DAG's. The dispatch then takes the values that the task
-// and the definition hold, and fails only when it needs a default of the schema.
-func TestHandlerDispatchWithoutParamsSchema(t *testing.T) {
+// A relative path of a dispatched definition, such as that of its params
+// schema, starts at the directory of the DAG file, as it does on the host that
+// dispatches it. A schema that the coordinator cannot read refuses the
+// dispatch, since the queue may need its defaults and types.
+func TestHandlerDispatchResolvesPathsBySourceFile(t *testing.T) {
 	t.Parallel()
 
 	registerCommandExecutorCapsForCoordinatorTest()
 
-	readable := filepath.ToSlash(filepath.Join(t.TempDir(), "params.json"))
-	require.NoError(t, os.WriteFile(readable, []byte(`{"type":"object","properties":{"lane":{"type":"string","default":"slow"}}}`), 0o600))
+	dagsDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "params.json"), []byte(`{
+  "type": "object",
+  "properties": {
+    "lane": {"type": "string", "default": "slow"},
+    "on": {"type": "boolean"},
+    "count": {"type": "integer"}
+  }
+}`), 0o600))
+	const params = "params:\n  schema: ./params.json\n  values:\n    on: false\n    count: 1\n"
 
 	for name, tc := range map[string]struct {
-		schema, queue, params string
-		sub                   bool
-		wantQueue             string
-		wantErr               string
+		sourceDir, definition, params string
+		sub                           bool
+		wantQueue, wantWorkingDir     string
+		wantErr                       string
 	}{
-		"NoQueue":         {schema: "./missing.json"},
-		"Value":           {schema: "./missing.json", queue: "q-${params.env}", wantQueue: "q-staging"},
-		"GivenParam":      {schema: "./missing.json", queue: "q-${params.env}", params: "env=prod", wantQueue: "q-prod"},
-		"SubRun":          {schema: "./missing.json", queue: "q-${params.env}", params: "env=prod", sub: true, wantQueue: "q-prod"},
-		"MissingDefault":  {schema: "./missing.json", queue: "q-${params.lane}", wantErr: "schema file not found"},
-		"ReadableDefault": {schema: readable, queue: "q-${params.lane}", wantQueue: "q-slow"},
+		"Default":     {sourceDir: dagsDir, definition: params + "queue: q-$lane\n", wantQueue: "q-slow"},
+		"DefaultEnv":  {sourceDir: dagsDir, definition: params + "env: {LANE: $lane}\nqueue: q-$LANE\n", wantQueue: "q-slow"},
+		"Boolean":     {sourceDir: dagsDir, definition: params + "queue: q-${params.on}\n", params: "on=TRUE", wantQueue: "q-true"},
+		"Integer":     {sourceDir: dagsDir, definition: params + "queue: q-${params.count}\n", params: "count=05", wantQueue: "q-5"},
+		"SubRun":      {sourceDir: dagsDir, definition: params + "queue: q-$lane\n", sub: true, wantQueue: "q-slow"},
+		"WorkingDir":  {sourceDir: dagsDir, definition: "working_dir: ./data\n", wantWorkingDir: filepath.Join(dagsDir, "data")},
+		"MissingFile": {sourceDir: t.TempDir(), definition: params + "queue: q-$lane\n", wantErr: "schema file not found"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1998,11 +2008,13 @@ func TestHandlerDispatchWithoutParamsSchema(t *testing.T) {
 				DispatchTaskStore:    newTestDispatchTaskStore(dir),
 				WorkerHeartbeatStore: heartbeats,
 			})
-			definition := fmt.Sprintf("params:\n  schema: %s\n  values:\n    env: staging\nsteps:\n  - run: echo hello\n", tc.schema)
-			if tc.queue != "" {
-				definition = "queue: " + tc.queue + "\n" + definition
+			task := &coordinatorv1.Task{
+				DagRunId:   "run-1",
+				Target:     "deploy",
+				SourceFile: filepath.Join(tc.sourceDir, "deploy.yaml"),
+				Definition: tc.definition + "steps:\n  - run: echo hello\n",
+				Params:     tc.params,
 			}
-			task := &coordinatorv1.Task{DagRunId: "run-1", Target: "deploy", Definition: definition, Params: tc.params}
 			if tc.sub {
 				task.RootDagRunName, task.RootDagRunId = "parent", "run-0"
 				task.ParentDagRunName, task.ParentDagRunId = "parent", "run-0"
@@ -2011,6 +2023,7 @@ func TestHandlerDispatchWithoutParamsSchema(t *testing.T) {
 			_, err := h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
 			if tc.wantErr != "" {
 				require.ErrorContains(t, err, tc.wantErr)
+				assert.Empty(t, runs.attempts)
 				return
 			}
 			require.NoError(t, err)
@@ -2024,8 +2037,33 @@ func TestHandlerDispatchWithoutParamsSchema(t *testing.T) {
 			dag, err := attempt.ReadDAG(t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantQueue, dag.Queue)
+			if tc.wantWorkingDir != "" {
+				assert.Equal(t, tc.wantWorkingDir, dag.WorkingDir)
+			}
 		})
 	}
+}
+
+// The files of a named DAG are those next to the coordinator's own DAG file,
+// also when the task names another source file.
+func TestPrepareDispatchTaskWorkspaceUsesOwnSourceFile(t *testing.T) {
+	t.Parallel()
+
+	registerCommandExecutorCapsForCoordinatorTest()
+
+	dagDir := t.TempDir()
+	definition := "name: remote-child\nworking_dir: ./files\nsteps:\n  - run: cat input.txt\n    dependencies: input.txt\n"
+	require.NoError(t, os.Mkdir(filepath.Join(dagDir, "files"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dagDir, "files", "input.txt"), []byte("own"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dagDir, "remote-child.yaml"), []byte(definition), 0o600))
+	h := NewHandler(HandlerConfig{
+		DAGRepository:      testutil.NewFileDAGRepository(dagDir),
+		WorkspaceBundleDir: filepath.Join(t.TempDir(), "workspace-bundles"),
+	})
+
+	task := &coordinatorv1.Task{Target: "remote-child", Definition: definition, SourceFile: filepath.Join(t.TempDir(), "remote-child.yaml")}
+	require.NoError(t, h.prepareDispatchTaskWorkspace(t.Context(), task))
+	assert.NotEmpty(t, task.WorkspaceBundleDigest)
 }
 
 type failingDispatchTaskStore struct {

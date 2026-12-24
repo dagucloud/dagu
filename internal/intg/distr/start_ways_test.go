@@ -144,8 +144,8 @@ steps:
 	assert.Equal(t, "eval\n", string(ran))
 }
 
-// A params schema next to the DAG file has no path that the coordinator can
-// follow. The dispatch goes on, and the worker reads the schema.
+// The coordinator and the worker find a params schema that lies next to the DAG
+// file, and place and run the DAG with its defaults.
 func TestStartReadsTheParamsSchemaNextToTheDAG(t *testing.T) {
 	parallelUnlessWindows(t)
 
@@ -157,6 +157,7 @@ func TestStartReadsTheParamsSchemaNextToTheDAG(t *testing.T) {
 	f := newTestFixture(t, `
 worker_selector:
   test: "true"
+queue: q-${params.count}
 params:
   schema: ./deploy-params.json
   values:
@@ -170,5 +171,6 @@ steps:
 	test.RunBuiltCLI(t, f.coord.Helper, nil, "start", f.dagWrapper.Location, "--", "env=prod")
 	status := f.requireRanOn(ir.Succeeded, "worker-1")
 	assert.ElementsMatch(t, []string{"count=3", "env=prod"}, status.ParamsList)
+	assert.Equal(t, "q-3", status.ProcGroup)
 	assert.Equal(t, "prod 3", test.StatusOutputValue(t, &status, "SHOWN"))
 }
