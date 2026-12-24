@@ -171,3 +171,36 @@ steps:
 	require.Equal(t, ir.Succeeded, status.Status)
 	assertLogContains(t, f.logDir(), f.dagWrapper.Name, status.DAGRunID, "show-layered-env", "call|default-only|template-only")
 }
+
+// A queued run of an agent.run step whose providers are entries of harnesses
+// goes to a worker, as a run that starts at once does.
+func TestAgentRun_QueuedOnHarnesses(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	if runtime.GOOS == "windows" {
+		t.Skip("uses cat and false as fake harness providers")
+	}
+
+	f := newTestFixture(t, `
+worker_selector:
+  test: "true"
+harnesses:
+  broken: {binary: "false", prompt_mode: stdin}
+  passthrough: {binary: cat, prompt_mode: stdin}
+steps:
+  - name: review
+    action: agent.run
+    with:
+      provider: broken
+      prompt: Review the change
+      fallback: [{provider: passthrough}]
+`, withLogPersistence())
+	defer f.cleanup()
+
+	require.NoError(t, f.enqueue())
+	f.waitForQueued()
+	f.startScheduler(30 * time.Second)
+
+	status := f.waitForStatus(ir.Succeeded, 20*time.Second)
+	assertLogContains(t, f.logDir(), f.dagWrapper.Name, status.DAGRunID, "review", "Review the change")
+}
