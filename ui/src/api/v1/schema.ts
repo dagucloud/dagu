@@ -11407,7 +11407,7 @@ export interface components {
         };
         /** @description The token that a test minted, and what the provider answered. The token itself is not returned */
         IdentityTest: {
-            /** @description Whether the trade succeeded. True for oidc, whose token is not traded */
+            /** @description Whether the trade succeeded. True for oidc, whose token is not traded. It says nothing about what the identity may do. Without a principal, the test cannot tell whether a run gets access */
             ok: boolean;
             /** @description Why the trade failed, in the provider's words when it answered */
             error?: string;
@@ -11417,7 +11417,7 @@ export interface components {
             subject: string;
             /** @description The token's aud */
             audience: string;
-            /** @description Who the provider took the token for, such as the ARN of the assumed role. Absent when the trade failed, and for oidc */
+            /** @description Who the provider took the token for, such as the ARN of the assumed role. Absent when the trade failed, for oidc, and for Google Cloud without a service account */
             principal?: string;
             /** @description What the provider must hold to accept the token */
             trust: string;

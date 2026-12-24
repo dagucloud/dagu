@@ -364,14 +364,19 @@ describe('identity connection page', () => {
       { identity: 'warehouse', dag: 'daily' },
     ]);
 
-    // The token of an oidc identity goes to no provider.
+    // Google Cloud accepts a token whose sub has no role.
     mocks.routes['POST /identity/test'] = () => ({
       ...test,
       ok: true,
       error: undefined,
+      notes: ['It does not look at roles.'],
     });
     await user.click(screen.getByRole('button', { name: 'Test' }));
-    expect(await screen.findByText(/no provider checked it/)).toBeVisible();
+    expect(
+      await screen.findByText('The test cannot tell whether a run gets access.')
+    ).toBeVisible();
+    expect(screen.getByText('It does not look at roles.')).toBeVisible();
+    expect(screen.queryByText(/Accepted as/)).toBeNull();
 
     mocks.routes['POST /identity/test'] = () => FORBIDDEN;
     await user.click(screen.getByRole('button', { name: 'Test' }));

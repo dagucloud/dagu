@@ -176,7 +176,7 @@ func TestTestAccepted(t *testing.T) {
 		},
 		"GCP": {
 			ir.IdentityTarget{Provider: ir.IdentityProviderGCP, GCP: &ir.GCPIdentity{PoolProvider: poolProvider}},
-			namespaceSubject + ":dag:etl/nightly", "https://iam.googleapis.com/" + poolProvider, "sts.googleapis.com", poolProvider,
+			namespaceSubject + ":dag:etl/nightly", "https://iam.googleapis.com/" + poolProvider, "sts.googleapis.com", "",
 			[]string{"/v1/token"},
 		},
 		"Azure": {
@@ -209,6 +209,26 @@ func TestTestAccepted(t *testing.T) {
 			// Only the relying party of an oidc token can say more.
 			assert.Equal(t, tt.requests == nil, strings.Contains(strings.Join(result.Notes, "\n"), "relying party"))
 		})
+	}
+}
+
+// Google's token service accepts a token whose sub has no role. The result of a
+// target without a service account names no principal, says so, and has the
+// command that lists the roles.
+func TestTestDirectAccess(t *testing.T) {
+	t.Parallel()
+	const member = `"principal://iam.googleapis.com/projects/123/locations/global/workloadIdentityPools/dagu/subject/server:` + serverID + `:namespace:default:dag:etl/nightly"`
+	for project, argument := range map[string]string{"": "PROJECT_ID", "example-plant": "example-plant", "$(id)": "'$(id)'"} {
+		target := ir.IdentityTarget{Provider: ir.IdentityProviderGCP, GCP: &ir.GCPIdentity{PoolProvider: poolProvider, Project: project}}
+		result, err := newProber(t, &provider{}, 0).Test(t.Context(), probe.Request{Target: target, Name: "gcp", DAG: nightly})
+		require.NoError(t, err)
+		assert.Empty(t, result.Failure)
+		assert.Empty(t, result.Principal)
+		require.Len(t, result.Notes, 3)
+		assert.Contains(t, result.Notes[0], "cannot tell whether a run may do anything")
+		assert.Equal(t, "gcloud projects get-iam-policy "+argument+" '--flatten=bindings[].members' "+
+			"'--filter=bindings.members<="+member+" AND bindings.members>="+member+"' "+
+			"'--format=value(bindings.role,bindings.condition.title)'", result.Notes[2])
 	}
 }
 
