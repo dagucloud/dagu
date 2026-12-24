@@ -145,16 +145,25 @@ steps:
 }
 
 // The coordinator and the worker find a params schema that lies next to the DAG
-// file, and place and run the DAG with its defaults.
+// file, and place and run the DAG with its defaults, also when the worker gets
+// the files of the DAG in a bundle.
 func TestStartReadsTheParamsSchemaNextToTheDAG(t *testing.T) {
 	parallelUnlessWindows(t)
 
-	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "deploy-params.json"), []byte(`{
+	for name, dependencies := range map[string]string{
+		"NoFiles": "",
+		"Files":   "dependencies: note.txt",
+	} {
+		t.Run(name, func(t *testing.T) {
+			parallelUnlessWindows(t)
+
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "note.txt"), []byte("note"), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "deploy-params.json"), []byte(`{
   "type": "object",
   "properties": {"env": {"type": "string"}, "count": {"type": "integer", "default": 3}}
 }`), 0o600))
-	f := newTestFixture(t, `
+			f := newTestFixture(t, fmt.Sprintf(`
 worker_selector:
   test: "true"
 queue: q-${params.count}
@@ -165,12 +174,15 @@ params:
 steps:
   - run: echo "${params.env} ${params.count}"
     output: SHOWN
-`, withDAGsDir(dir), withCoordinatorEnabled())
-	defer f.cleanup()
+    %s
+`, dependencies), withDAGsDir(dir), withCoordinatorEnabled())
+			defer f.cleanup()
 
-	test.RunBuiltCLI(t, f.coord.Helper, nil, "start", f.dagWrapper.Location, "--", "env=prod")
-	status := f.requireRanOn(ir.Succeeded, "worker-1")
-	assert.ElementsMatch(t, []string{"count=3", "env=prod"}, status.ParamsList)
-	assert.Equal(t, "q-3", status.ProcGroup)
-	assert.Equal(t, "prod 3", test.StatusOutputValue(t, &status, "SHOWN"))
+			test.RunBuiltCLI(t, f.coord.Helper, nil, "start", f.dagWrapper.Location, "--", "env=prod")
+			status := f.requireRanOn(ir.Succeeded, "worker-1")
+			assert.ElementsMatch(t, []string{"count=3", "env=prod"}, status.ParamsList)
+			assert.Equal(t, "q-3", status.ProcGroup)
+			assert.Equal(t, "prod 3", test.StatusOutputValue(t, &status, "SHOWN"))
+		})
+	}
 }
