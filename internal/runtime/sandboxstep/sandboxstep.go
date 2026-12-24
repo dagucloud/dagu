@@ -50,10 +50,8 @@ const (
 
 var errOff = errors.New("sandboxed steps need experimental_sandbox in the configuration of this host")
 
-// errHost is the error of a sandboxed step on a system where the files that
-// Dagu opens for it would follow a symbolic link that a program of the
-// sandbox put in a shared folder: package sandbox refuses such links only on
-// Linux (Spec 117, "Files").
+// errHost is the error of a sandboxed step on a system where steps do not
+// use sandboxes yet (Spec 117, "Status").
 var errHost = fmt.Errorf("sandboxes do not run on %s yet; they run on Linux", goruntime.GOOS)
 
 // Sandbox is the sandbox of one attempt of a step.
