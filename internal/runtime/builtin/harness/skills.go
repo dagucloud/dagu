@@ -600,7 +600,7 @@ func (e *harnessExecutor) runSkillCommand(ctx context.Context, cmd *exec.Cmd, st
 		e.mu.Unlock()
 		return err
 	}
-	output, err := e.startAndWaitLocked(ctx, cmd, spool, tw, nil)
+	output, err := e.startAndWaitLocked(ctx, startHost(ctx, cmd, nil), spool, tw, nil)
 	e.mu.Lock()
 	e.process = nil
 	stopped := e.stopRequested

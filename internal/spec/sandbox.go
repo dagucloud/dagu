@@ -434,6 +434,12 @@ func (r *sandboxResolver) refusal(step *ir.Step) string {
 		return ""
 	case harnessReachesRemoteAgent(step.ExecutorConfig.Config, dag.Harnesses):
 		return "its provider or a fallback entry is a remote agent, which runs on another host"
+	case harnessRunsACPAgent(step.ExecutorConfig.Config, dag.Harnesses):
+		return "its provider or a fallback entry is an ACP agent, which does not support it yet"
+	case harnessRequiresManagedServer(step.ExecutorConfig.Config):
+		return "managed: true runs OpenCode in the managed server of the host"
+	case hasHarnessSkills(step):
+		return "skills do not support it yet"
 	case step.Chat || step.AskUser || step.Conversation != "":
 		return "chat, ask_user, and conversation do not support it yet"
 	case len(step.HarnessMCPServers) > 0:
@@ -452,6 +458,35 @@ func harnessReachesRemoteAgent(config map[string]any, defs ir.HarnessDefinitions
 		def := defs[harnessProviderName(attempt)]
 		return def != nil && def.IsRemote()
 	})
+}
+
+// harnessRunsACPAgent reports whether a provider attempt of a harness step
+// runs a local ACP agent.
+func harnessRunsACPAgent(config map[string]any, defs ir.HarnessDefinitions) bool {
+	return slices.ContainsFunc(ir.HarnessAttempts(config), func(attempt map[string]any) bool {
+		def := defs[harnessProviderName(attempt)]
+		return def != nil && def.Protocol == ir.HarnessProtocolACP
+	})
+}
+
+// harnessRequiresManagedServer reports whether a provider attempt of a
+// harness step requires the managed server of its CLI.
+func harnessRequiresManagedServer(config map[string]any) bool {
+	return slices.ContainsFunc(ir.HarnessAttempts(config), func(attempt map[string]any) bool {
+		cli, ok := agentcli.Lookup(harnessProviderName(attempt))
+		if !ok || cli.Harness.Managed == nil {
+			return false
+		}
+		mode, _ := cli.Harness.Managed(attempt)
+		return mode.Required
+	})
+}
+
+// hasHarnessSkills reports whether a harness step installs skills in its
+// working directory, from GitHub or from the skills directory.
+func hasHarnessSkills(step *ir.Step) bool {
+	_, fromGitHub := step.ExecutorConfig.Config["skills"]
+	return fromGitHub || len(step.HarnessSkills) > 0
 }
 
 // sandboxWarnings reports, once each, the working directories of sandboxed

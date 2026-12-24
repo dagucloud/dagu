@@ -17,9 +17,6 @@ import (
 
 const (
 	switchOn = "DAGU_EXPERIMENTAL_SANDBOX=true"
-	// notYet is how Dagu refuses a sandboxed step of an action that does
-	// not run in a sandbox yet.
-	notYet = "only steps with run can run in a sandbox in this version of Dagu"
 	// inheritHint ends the refusal of a step that would run in the sandbox
 	// of the DAG.
 	inheritHint = "set sandbox: false on the step to run it without the sandbox of the DAG"
@@ -73,6 +70,9 @@ func TestSandboxErrors(t *testing.T) {
 		{"invalid_conversation.yaml", []string{`step "a"`, "chat, ask_user, and conversation do not support it yet"}},
 		{"invalid_mcp_servers.yaml", []string{`step "a"`, "mcp_servers does not support it yet"}},
 		{"invalid_model_connection.yaml", []string{`step "a"`, "a model connection does not support it yet"}},
+		{"invalid_acp_agent.yaml", []string{`step "a"`, "its provider or a fallback entry is an ACP agent, which does not support it yet"}},
+		{"invalid_managed_opencode.yaml", []string{`step "a"`, "managed: true runs OpenCode in the managed server of the host"}},
+		{"invalid_skills.yaml", []string{`step "a"`, "skills do not support it yet"}},
 		{"invalid_remote_agent.yaml", []string{`step "a"`, remote}},
 		{"invalid_remote_fallback.yaml", []string{`step "a"`, remote}},
 		{"invalid_dag_remote_fallback.yaml", []string{`step "a"`, remote, inheritHint}},
@@ -145,9 +145,9 @@ func TestSandboxInBaseConfig(t *testing.T) {
 }
 
 // A host that cannot start a sandbox refuses each sandboxed step, a step of a
-// foreach body and a handler included, and runs none of their commands. On
-// Linux, a dagu without the programs of sandboxes beside it is such a host.
-// harness.run steps do not run in a sandbox yet, on any host.
+// foreach body, a handler, and a harness.run step included, and runs none of
+// their commands. On Linux, a dagu without the programs of sandboxes beside
+// it is such a host.
 func TestSandboxFailsClosed(t *testing.T) {
 	t.Parallel()
 
@@ -174,7 +174,7 @@ func TestSandboxFailsClosed(t *testing.T) {
 	require.Contains(t, errs["write"], unfit)
 	require.Contains(t, errs["each"], unfit)
 	require.Contains(t, errs["onExit"], unfit)
-	require.Contains(t, errs["agent"], `step "agent": `+notYet)
+	require.Contains(t, errs["agent"], unfit)
 
 	entries, err := os.ReadDir(trace)
 	require.NoError(t, err)
@@ -191,9 +191,8 @@ func unfitHost() string {
 	return "make sandbox"
 }
 
-// dagu dry reports a sandboxed step of an action that does not run in a
-// sandbox yet. It does not look up the commands of sandboxed run steps on
-// this host.
+// dagu dry does not look up the commands of sandboxed run steps, nor the CLI
+// of sandboxed harness.run steps, on this host.
 func TestSandboxDryRun(t *testing.T) {
 	t.Parallel()
 
@@ -203,9 +202,7 @@ func TestSandboxDryRun(t *testing.T) {
 		Checks []struct{ Step, Field, Message string }
 	}
 	require.NoError(t, json.Unmarshal([]byte(result.Stdout()), &report))
-	require.Equal(t, []struct{ Step, Field, Message string }{
-		{"agent", "sandbox", notYet},
-	}, report.Checks)
+	require.Empty(t, report.Checks)
 }
 
 // A host without named sandboxes lists none, and a stop or a deletion of

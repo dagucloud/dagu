@@ -21,8 +21,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logpath"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
@@ -34,7 +32,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
-	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
 )
 
 // The executor of an agent.run step (Spec 091). The step runs as harness.run
@@ -1038,20 +1035,14 @@ func (a *agentHarness) runCLI(ctx context.Context, at *agentAttempt) (exitCode i
 		a.mu.Unlock()
 		return 0, nil, err
 	}
-	process, err := startAgentProcess(cmd, a.step.Name, runSecrets(ctx), at.files.written)
+	process, err := startAgentProcess(ctx, cmd, a.step.Name, runSecrets(ctx), at.files.written)
 	if err != nil {
 		a.mu.Unlock()
 		return 0, nil, err
 	}
 	a.process = process
 	at.turn.started(process.PID())
-	if guard := resourcelimit.FromContext(ctx); guard != nil {
-		if err := guard.AssignProcess(process.PID()); err != nil {
-			logger.Warn(ctx, "Resource limits requested but process assignment failed", tag.Error(err))
-		}
-	}
 	a.mu.Unlock()
-	defer func() { _ = process.Release() }()
 
 	waitDone := make(chan error, 1)
 	go func() { waitDone <- process.Wait() }()
@@ -1084,7 +1075,7 @@ func (a *agentHarness) runCLI(ctx context.Context, at *agentAttempt) (exitCode i
 			// Not a stop of the step: the attempt reports the server.
 			unreached = nil
 			stopped = true
-			_, _ = process.Stop(cmdutil.StopRequest{Intent: cmdutil.ForceTermination()})
+			_ = process.Stop(cmdutil.StopRequest{Intent: cmdutil.ForceTermination()})
 		case waitErr := <-waitDone:
 			at.turn.exit(waitErr, stopped || a.isStopRequested())
 			return exitCodeFromError(waitErr), waitErr, nil
