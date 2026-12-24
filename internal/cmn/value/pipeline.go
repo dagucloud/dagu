@@ -30,6 +30,9 @@ func (p *pipeline) execute(ctx context.Context, input string, opts *options) (st
 		ctx, value = withDollarEscapes(ctx, input)
 	}
 	ctx, shield := withExpandedValueShield(ctx, value, opts)
+	if opts.ResolvedInput {
+		value = shield.shieldSecrets(value, value)
+	}
 	protectedMerged := false
 	for _, ph := range p.phases {
 		if ph.enabled != nil && !ph.enabled(opts) {
