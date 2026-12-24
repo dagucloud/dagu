@@ -125,7 +125,9 @@ func fetch(ctx context.Context, machine, dir string, files []gvisor.File) error 
 
 // extract writes the file that r holds at path once its digest is want.
 func extract(r io.Reader, path, want string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+	// Every user may run the programs, as the account of a system service
+	// does those that a package installs as root.
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { //nolint:gosec // a folder of programs
 		return err
 	}
 	tmp := path + ".tmp"
