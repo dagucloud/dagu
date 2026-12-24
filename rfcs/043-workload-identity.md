@@ -154,10 +154,10 @@ Not promised:
 | `iat`, `nbf` | Now, and 60 seconds before it, for verifiers whose clock runs behind |
 | `exp` | 15 minutes after `iat` |
 | `jti` | A new UUID v7 per token |
-| `server_id`, `namespace`, `dag` | Always set, whatever the scope |
-| `dag_source` | `dag`, `library`, `inline`, or `test` |
+| `server_id`, `namespace` | Always set, whatever the scope |
+| `dag` | The DAG as `<source>:<path>`, such as `dag:etl/daily`. Always set, whatever the scope |
 | `run_id`, `attempt_id` | The run and its attempt |
-| `root_dag`, `root_run_id` | The root run, which differs for a child run |
+| `root_dag`, `root_run_id` | The root run, which differs for a child run. `root_dag` has the form of `dag` |
 | `step`, `step_retry` | The step's name and retry count; empty for a secret |
 | `identity` | The connection's name, or the provider of an inline identity |
 
@@ -253,11 +253,11 @@ The issuer is in every trust policy. It is always at Dagu Cloud:
 
 ### Key rotation
 
-1. `dagu identity rotate` adds a `next` key. It is published at once: Dagu
+1. `dagu identity rotate add` adds a `next` key. It is published at once: Dagu
    Cloud receives it, and `dagu identity setup` includes it.
 2. The admin sends the keys to each verifier that holds uploaded ones, with the
    script that `dagu identity setup <dag> --format keys` prints for one DAG there.
-3. `dagu identity rotate --activate` makes the `next` key `current`. The
+3. `dagu identity rotate activate` makes the `next` key `current`. The
    old key becomes `retired`. This is refused until Dagu Cloud has had the
    `next` key for one hour, since verifiers cache the keys: AWS and Azure would
    refuse every token signed before. Until then, the old key goes on signing.
@@ -273,15 +273,18 @@ so the Dagu Cloud upload follows at once. Rotation is never automatic: a
 verifier with uploaded keys learns of a key only when the admin uploads
 it.
 
-For a leaked key, `dagu identity rotate --activate --now` adds and
+For a leaked key, `dagu identity rotate replace` adds and
 activates a key and withdraws every other one, without the 20 minutes of a
 retired key: a setup applied in that time would keep the leaked key trusted.
 A withdrawn key signs no token. It only proves the upload that replaces it, and
 is deleted after that.
-Tokens that the old keys signed stop verifying. The admin then sends the new key
-to each verifier that holds uploaded ones, as in step 2. That script is only the
-part per server: the whole setup could stop at a role before it sent the key, or
-grant something. Dagu Cloud drops the old keys on the upload that the rotation sends.
+This alone does not make a provider refuse the tokens of the leaked key. Google
+Cloud and Vault trust it until the admin sends them the new one, so `rotate
+replace` prints the command for that, as in step 2. Its script is only the part
+per server: the whole setup could stop at a role before it sent the key, or grant
+something. Dagu Cloud drops the old keys on the upload that the rotation sends,
+but AWS, Azure, and the services of `oidc` identities trust them until their copy
+expires, for which AWS and Azure document no time.
 
 ### Naming an identity
 
@@ -343,7 +346,11 @@ to it, and its value is masked.
 
 **Where it works.** Command and script steps, containers Dagu starts on
 its Docker host, `harness.run`, `agent.run`, and `s3.*`. A step of a
-`foreach` body neither names nor inherits one (open question 5).
+`foreach` body neither names nor inherits one (open question 5): bodies share
+step names, and a coordinator has no record of a body step that it could check
+a token request against. So that no body acts as another principal unnoticed, a
+DAG with an identity and such a step is refused. The body calls a DAG with an
+identity instead, or the `foreach` step has `identity: false`.
 
 Building a DAG adds each connection that a step, a handler, or a secret
 uses as an identity to `ir.DAG.Connections` with the consumer `identity`.
@@ -431,8 +438,9 @@ write there.
 
 ### Workers
 
-A worker has no data directory and no key. It asks its coordinator with a
-new RPC, `MintIdentityToken`.
+A worker has no data directory and no key. It asks its coordinator with two
+new RPCs: `AdmitIdentities` checks every identity of a run before its first
+secret and step, and `MintIdentityToken` returns one token.
 
 - **Authorization** is that of `ResolveConnectionToken`: the attempt was
   dispatched to this worker, proven by its claim token or worker
@@ -550,7 +558,7 @@ GET /oidc/servers/<server-id>/jwks.json
 | Command | Purpose |
 | --- | --- |
 | `dagu identity show` | Issuer, server ID, keys with `kid`, state, and age, the Dagu Cloud upload state, and the trust boundary |
-| `dagu identity rotate [--activate] [--now]` | [Key rotation](#key-rotation) |
+| `dagu identity rotate <add\|activate\|replace>` | [Key rotation](#key-rotation) |
 | `dagu identity setup <dag>` | [Setup generation](#setup-generation) |
 | `dagu identity test <dag>` | [Explaining denials](#explaining-denials) |
 | `dagu connection add aws\|gcp\|azure\|vault\|oidc <name>` | Adds an identity connection, with `--namespace` |
@@ -810,7 +818,7 @@ connections.
    gone.
 8. No token appears in run status, outputs, events, audit entries, or API
    responses, and a step that prints its token logs a masked value.
-9. Rotation with `--activate` keeps every verifier working when the new key
+9. `dagu identity rotate activate` keeps every verifier working when the new key
    was uploaded first. A retired key leaves the JWKS after 20 minutes.
 10. An undecryptable key set fails the step and leaves the files as they
     were.
@@ -867,7 +875,7 @@ connections.
    local steps cannot read the private key. That would make `sub`
    conditions hold in local mode.
 2. **Activation delay.** How long Dagu Cloud should publish a `next` key
-   before `--activate` is allowed, given verifiers' JWKS caches. One hour is
+   before `rotate activate` is allowed, given verifiers' JWKS caches. One hour is
    the proposal.
 3. **AWS session tags.** Adding `https://aws.amazon.com/tags` with the
    namespace, DAG, and run, so IAM policies and CloudTrail see them as

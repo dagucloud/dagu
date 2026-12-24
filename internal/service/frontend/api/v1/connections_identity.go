@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
@@ -14,45 +15,33 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
-const (
-	identityFieldScope    = "scope"
-	identityFieldAudience = "audience"
-)
+// identityScope is the setting that the API holds as an enum and not as text.
+const identityScope = "scope"
 
-// identityField is a setting of one identity provider: its key in the API
-// and in a DAG, and where a request or response and a target hold it.
+// identityField is how the API names a setting of an identity target, and where
+// a request or response holds it.
 type identityField struct {
-	name     string
-	dagKey   string
-	required bool
-	value    func(*api.ConnectionIdentity) **string
-	setting  func(*ir.IdentityTarget) *string
+	name  string
+	value func(*api.ConnectionIdentity) **string
 }
 
-// identityFields holds the settings of each identity provider, in the order
-// a client asks for them. Every provider also takes a scope and an audience.
-var identityFields = map[ir.IdentityProvider][]identityField{
-	ir.IdentityProviderAWS: {
-		{"roleArn", "role_arn", true, func(i *api.ConnectionIdentity) **string { return &i.RoleArn }, func(t *ir.IdentityTarget) *string { return &t.AWS.RoleARN }},
-		{"region", "region", false, func(i *api.ConnectionIdentity) **string { return &i.Region }, func(t *ir.IdentityTarget) *string { return &t.AWS.Region }},
-	},
-	ir.IdentityProviderGCP: {
-		{"poolProvider", "pool_provider", true, func(i *api.ConnectionIdentity) **string { return &i.PoolProvider }, func(t *ir.IdentityTarget) *string { return &t.GCP.PoolProvider }},
-		{"serviceAccount", "service_account", false, func(i *api.ConnectionIdentity) **string { return &i.ServiceAccount }, func(t *ir.IdentityTarget) *string { return &t.GCP.ServiceAccount }},
-		{"project", "project", false, func(i *api.ConnectionIdentity) **string { return &i.Project }, func(t *ir.IdentityTarget) *string { return &t.GCP.Project }},
-	},
-	ir.IdentityProviderAzure: {
-		{"tenantId", "tenant_id", true, func(i *api.ConnectionIdentity) **string { return &i.TenantId }, func(t *ir.IdentityTarget) *string { return &t.Azure.TenantID }},
-		{"clientId", "client_id", true, func(i *api.ConnectionIdentity) **string { return &i.ClientId }, func(t *ir.IdentityTarget) *string { return &t.Azure.ClientID }},
-		{"authorityHost", "authority_host", false, func(i *api.ConnectionIdentity) **string { return &i.AuthorityHost }, func(t *ir.IdentityTarget) *string { return &t.Azure.AuthorityHost }},
-	},
-	ir.IdentityProviderVault: {
-		{"address", "address", true, func(i *api.ConnectionIdentity) **string { return &i.Address }, func(t *ir.IdentityTarget) *string { return &t.Vault.Address }},
-		{"role", "role", true, func(i *api.ConnectionIdentity) **string { return &i.Role }, func(t *ir.IdentityTarget) *string { return &t.Vault.Role }},
-		{"mount", "mount", false, func(i *api.ConnectionIdentity) **string { return &i.Mount }, func(t *ir.IdentityTarget) *string { return &t.Vault.Mount }},
-		{"vaultNamespace", "vault_namespace", false, func(i *api.ConnectionIdentity) **string { return &i.VaultNamespace }, func(t *ir.IdentityTarget) *string { return &t.Vault.Namespace }},
-		{"caCert", "ca_cert", false, func(i *api.ConnectionIdentity) **string { return &i.CaCert }, func(t *ir.IdentityTarget) *string { return &t.Vault.CACert }},
-	},
+// identityFields holds the field of each setting of ir but identityScope, by
+// the setting's name.
+var identityFields = map[string]identityField{
+	"role_arn":        {"roleArn", func(i *api.ConnectionIdentity) **string { return &i.RoleArn }},
+	"region":          {"region", func(i *api.ConnectionIdentity) **string { return &i.Region }},
+	"pool_provider":   {"poolProvider", func(i *api.ConnectionIdentity) **string { return &i.PoolProvider }},
+	"service_account": {"serviceAccount", func(i *api.ConnectionIdentity) **string { return &i.ServiceAccount }},
+	"project":         {"project", func(i *api.ConnectionIdentity) **string { return &i.Project }},
+	"tenant_id":       {"tenantId", func(i *api.ConnectionIdentity) **string { return &i.TenantId }},
+	"client_id":       {"clientId", func(i *api.ConnectionIdentity) **string { return &i.ClientId }},
+	"authority_host":  {"authorityHost", func(i *api.ConnectionIdentity) **string { return &i.AuthorityHost }},
+	"address":         {"address", func(i *api.ConnectionIdentity) **string { return &i.Address }},
+	"role":            {"role", func(i *api.ConnectionIdentity) **string { return &i.Role }},
+	"mount":           {"mount", func(i *api.ConnectionIdentity) **string { return &i.Mount }},
+	"vault_namespace": {"vaultNamespace", func(i *api.ConnectionIdentity) **string { return &i.VaultNamespace }},
+	"ca_cert":         {"caCert", func(i *api.ConnectionIdentity) **string { return &i.CaCert }},
+	"audience":        {"audience", func(i *api.ConnectionIdentity) **string { return &i.Audience }},
 }
 
 // workloadIdentityEnabled reports whether the experimental_workload_identity
@@ -155,40 +144,45 @@ func identityTarget(provider connection.Provider, identity *api.ConnectionIdenti
 	}
 	target := ir.NewIdentityTarget(ir.IdentityProvider(provider))
 	target.Scope = ir.IdentityScope(valueOf(identity.Scope))
-	target.Audience = valueOf(identity.Audience)
+	own := target.Settings()
 	for _, owner := range ir.IdentityProviders() {
-		for _, field := range identityFields[owner] {
+		for _, setting := range ir.NewIdentityTarget(owner).Settings() {
+			if setting.Name == identityScope {
+				continue
+			}
+			field := identityFields[setting.Name]
 			value := valueOf(*field.value(identity))
 			if value == "" {
 				continue
 			}
-			if owner != target.Provider {
+			i := slices.IndexFunc(own, func(s ir.IdentitySetting) bool { return s.Name == setting.Name })
+			if i < 0 {
 				return nil, badConnectionRequest(fmt.Sprintf("identity.%s is a setting of %s, not of %s", field.name, owner, provider))
 			}
-			*field.setting(target) = value
+			*own[i].Value = value
 		}
 	}
 	if err := target.Validate(); err != nil {
-		return nil, identityTargetError(target.Provider, err)
+		return nil, identityTargetError(err)
 	}
 	return target, nil
 }
 
-// identityTargetError is the bad request of a target of provider that failed
-// with err. The key of scope and audience is the same in a DAG and the API.
-func identityTargetError(provider ir.IdentityProvider, err error) error {
+// identityTargetError is the bad request of a target that failed with err.
+func identityTargetError(err error) error {
 	setting, ok := errors.AsType[*ir.IdentitySettingError](err)
 	if !ok {
 		return badConnectionRequest(err.Error())
 	}
-	name := setting.Setting
-	for _, field := range identityFields[provider] {
-		if field.dagKey == name {
-			name = field.name
-			break
-		}
+	return badConnectionRequest(fmt.Sprintf("identity.%s %s", identityFieldName(setting.Setting), setting.Problem))
+}
+
+// identityFieldName returns the name in the API of a setting of ir.
+func identityFieldName(setting string) string {
+	if setting == identityScope {
+		return setting
 	}
-	return badConnectionRequest(fmt.Sprintf("identity.%s %s", name, setting.Problem))
+	return identityFields[setting].name
 }
 
 // toConnectionIdentity returns target as the API shows it, or nil for a nil
@@ -197,12 +191,11 @@ func toConnectionIdentity(target *ir.IdentityTarget) *api.ConnectionIdentity {
 	if target == nil {
 		return nil
 	}
-	identity := &api.ConnectionIdentity{
-		Scope:    ptrOf(api.ConnectionIdentityScope(target.Scope)),
-		Audience: ptrOf(target.Audience),
-	}
-	for _, field := range identityFields[target.Provider] {
-		*field.value(identity) = ptrOf(*field.setting(target))
+	identity := &api.ConnectionIdentity{Scope: ptrOf(api.ConnectionIdentityScope(target.Scope))}
+	for _, setting := range target.Settings() {
+		if setting.Name != identityScope {
+			*identityFields[setting.Name].value(identity) = ptrOf(*setting.Value)
+		}
 	}
 	return identity
 }
@@ -212,23 +205,19 @@ func toConnectionIdentity(target *ir.IdentityTarget) *api.ConnectionIdentity {
 // holds that setting's key in angle brackets.
 func toIdentityFields(provider connection.Provider) []api.ConnectionIdentityField {
 	target := ir.NewIdentityTarget(ir.IdentityProvider(provider))
-	settings := identityFields[target.Provider]
-	for _, field := range settings {
-		if field.required {
-			*field.setting(target) = "<" + field.name + ">"
+	for _, setting := range target.Settings() {
+		if setting.Required {
+			*setting.Value = "<" + identityFieldName(setting.Name) + ">"
 		}
 	}
 	defaults := target.WithDefaults()
-	fields := make([]api.ConnectionIdentityField, 0, len(settings)+2)
-	for _, field := range settings {
-		resp := api.ConnectionIdentityField{Name: field.name, Required: field.required}
-		if !field.required {
-			resp.Default = ptrOf(*field.setting(&defaults))
+	var fields []api.ConnectionIdentityField
+	for _, setting := range defaults.Settings() {
+		field := api.ConnectionIdentityField{Name: identityFieldName(setting.Name), Required: setting.Required}
+		if !setting.Required {
+			field.Default = ptrOf(*setting.Value)
 		}
-		fields = append(fields, resp)
+		fields = append(fields, field)
 	}
-	return append(fields,
-		api.ConnectionIdentityField{Name: identityFieldScope, Default: ptrOf(string(defaults.Scope))},
-		api.ConnectionIdentityField{Name: identityFieldAudience, Required: defaults.Audience == "", Default: ptrOf(defaults.Audience)},
-	)
+	return fields
 }

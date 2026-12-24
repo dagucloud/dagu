@@ -352,22 +352,22 @@ func TestIdentityProviderFields(t *testing.T) {
 	assert.Equal(t, map[apigen.ConnectionProviderName][]apigen.ConnectionIdentityField{
 		apigen.ConnectionProviderNameAws: {
 			{Name: "roleArn", Required: true}, {Name: "region"},
-			scope("dag"), {Name: "audience", Default: new("sts.amazonaws.com")},
+			{Name: "audience", Default: new("sts.amazonaws.com")}, scope("dag"),
 		},
 		apigen.ConnectionProviderNameGcp: {
 			{Name: "poolProvider", Required: true}, {Name: "serviceAccount"}, {Name: "project"},
-			scope("dag"), {Name: "audience", Default: new("https://iam.googleapis.com/<poolProvider>")},
+			{Name: "audience", Default: new("https://iam.googleapis.com/<poolProvider>")}, scope("dag"),
 		},
 		apigen.ConnectionProviderNameAzure: {
 			{Name: "tenantId", Required: true}, {Name: "clientId", Required: true}, {Name: "authorityHost"},
-			scope("namespace"), {Name: "audience", Default: new("api://AzureADTokenExchange")},
+			{Name: "audience", Default: new("api://AzureADTokenExchange")}, scope("namespace"),
 		},
 		apigen.ConnectionProviderNameVault: {
 			{Name: "address", Required: true}, {Name: "role", Required: true}, {Name: "mount", Default: new("jwt")},
 			{Name: "vaultNamespace"}, {Name: "caCert"},
-			scope("dag"), {Name: "audience", Required: true},
+			{Name: "audience", Required: true}, scope("dag"),
 		},
-		apigen.ConnectionProviderNameOidc: {scope("dag"), {Name: "audience", Required: true}},
+		apigen.ConnectionProviderNameOidc: {{Name: "audience", Required: true}, scope("dag")},
 	}, fields)
 }
 
