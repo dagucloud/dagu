@@ -146,6 +146,52 @@ func TestSandboxNamed(t *testing.T) {
 	require.Equal(t, "tool-v1\n", steps["use"].Stdout)
 }
 
+// The commands of a named sandbox that a step made: ls lists it, a step
+// of another image fails and names the command that deletes the sandbox,
+// shell runs a command with the input of dagu and exits with its exit
+// code, a stop keeps the files, and after rm the next step makes the
+// sandbox from its own image.
+func TestSandboxCommands(t *testing.T) {
+	t.Parallel()
+
+	const alpine = "mirror.gcr.io/library/alpine:3.22"
+	h := newSandboxHost(t)
+	h.run(t, 0, "run_named_install.yaml")
+
+	ls := h.dagu.RunWithEnv(h.env, "sandbox", "ls", "--json")
+	ls.ExpectExitCode(0)
+	var sandboxes []struct {
+		Name, Image string
+		Uses        []json.RawMessage
+	}
+	require.NoError(t, json.Unmarshal([]byte(ls.Stdout()), &sandboxes))
+	require.Len(t, sandboxes, 1)
+	require.Equal(t, "conformance-tool", sandboxes[0].Name)
+	require.Equal(t, alpine, sandboxes[0].Image)
+	require.Empty(t, sandboxes[0].Uses)
+
+	steps := h.run(t, 1, "run_named_other_image.yaml")
+	require.Contains(t, steps["look"].Error, "made from the image "+alpine+", not mirror.gcr.io/library/busybox:1.37")
+	require.Contains(t, steps["look"].Error, `"dagu sandbox rm conformance-tool"`)
+
+	shell := h.dagu.RunWithStdin(h.env, strings.NewReader("input\n"), "sandbox", "shell", "conformance-tool", "--",
+		"sh", "-c", `read -r line && echo "$line" && cat /opt/tool && exit 3`)
+	shell.ExpectExitCode(3)
+	shell.ExpectStdout("input\ntool-v1\n")
+
+	stop := h.dagu.RunWithEnv(h.env, "sandbox", "stop", "conformance-tool")
+	stop.ExpectExitCode(0)
+	stop.ExpectStdout("Stopped sandbox conformance-tool.\n")
+	steps = h.run(t, 0, "run_named_use.yaml")
+	require.Equal(t, "tool-v1\n", steps["use"].Stdout)
+
+	rm := h.dagu.RunWithEnv(h.env, "sandbox", "rm", "conformance-tool")
+	rm.ExpectExitCode(0)
+	rm.ExpectStdout("Deleted sandbox conformance-tool.\n")
+	steps = h.run(t, 0, "run_named_other_image.yaml")
+	require.Equal(t, "new\n", steps["look"].Stdout)
+}
+
 // The sandbox of a run without a name is its own.
 func TestSandboxOfRun(t *testing.T) {
 	t.Parallel()
