@@ -1157,7 +1157,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		contextOpts = append(contextOpts, runtime.WithLogWriterFactory(a.logWriterFactory))
 	}
 	ctx = runtime.NewContext(ctx, a.dag, a.dagRunID, a.logFile, contextOpts...)
-	ctx = withDeclaredValues(ctx, secretEnvs)
+	ctx = withDeclaredValues(ctx, secretEnvs, slices.Concat(profileValues.selectedEnvs, a.extraEnvs, profileValues.selectedSecrets))
 	// Set even when empty, so an in-process child never reads its parent's.
 	ctx = sshconn.WithSecretValues(ctx, credentials)
 	ctx = runtimeexec.WithSubWorkflowRunner(ctx, subWorkflowRunner)
@@ -3199,84 +3199,73 @@ func (a *Agent) buildSecretBaseDirs(ctx context.Context, envScope *cmnvalue.EnvS
 	return baseDirs
 }
 
-// withDeclaredValues returns ctx with the environment that the DAG-level fields
-// of the run resolve against. A child run in this process starts with the
-// environment of the step that calls it. The env, params, consts and secrets
-// that the child declares go on top, with the values that its own steps see;
-// every other name keeps the value it has for the calling step. So does a name
-// whose declared value the child cannot resolve, such as REGION: ${REGION}.
+// withDeclaredValues returns ctx with the environment in which the DAG's own
+// fields resolve. A child run in this process starts with the environment of
+// the step that calls it. What the child declares goes on top: its secrets,
+// consts and dates, then its params and env, in order and each evaluated once
+// on what is there so far, as an env block is.
 //
-// secretEnvs are the resolved secrets of the child. A secret without a value
-// there stays unresolved rather than take the caller's value.
-func withDeclaredValues(ctx context.Context, secretEnvs []string) context.Context {
+// secretEnvs are the resolved secrets of the child. A declared secret without a
+// value there never takes the caller's value. given are the values that win
+// over the child's env in its run, such as those of pass_env.
+func withDeclaredValues(ctx context.Context, secretEnvs, given []string) context.Context {
 	rCtx := runtime.GetDAGContext(ctx)
 	env, ok := runtime.LookupEnv(ctx)
 	if !ok || env.DAGRunID == rCtx.DAGRunID {
 		return ctx
 	}
-	caller, child := env.DAG, rCtx.DAG
-	callerValues := runtime.ValueResolver(ctx)
-	childValues := runtime.ValueResolver(runtime.WithEnv(ctx, runtime.Env{Context: rCtx, Scope: rCtx.EnvScope}))
-
-	secrets := stringutil.KeyValuesToMap(secretEnvs)
-	secretNames := slices.Collect(maps.Keys(secrets))
-
-	// resolve returns the value of a name that the child declares as text. It
-	// reports false when a reference is left in it and the caller has a value.
-	resolve := func(name, text string) (string, bool) {
-		ref := "${" + name + "}"
-		field := cmnvalue.WorkflowObjectField(name)
-		if value, err := childValues.String(ctx, ref, field); err == nil && !cmnvalue.HasAnyReference(value) {
-			return value, true
-		}
-		// The caller's value never stands in for a secret of the child, which
-		// can itself hold a "$". Only a text that reads its own name, such as
-		// PW: ${PW:-${SECRET}}, asks for the caller's value.
-		if cmnvalue.HasReferenceToName(text, secretNames...) &&
-			!cmnvalue.HasReferenceToName(text, strings.TrimPrefix(name, "params.")) {
-			return text, true
-		}
-		value, err := callerValues.String(ctx, ref, field)
-		return text, err != nil || value == ref
-	}
-
-	names := stringutil.KeyValuesToMap(slices.Concat(child.Params, child.Env))
-	merged := *caller
-	merged.Params = slices.Clone(caller.Params)
-	for name, text := range child.ParamsMap() {
-		if value, ok := resolve("params."+name, text); ok {
-			merged.Params = append(merged.Params, name+"="+value)
-		}
-	}
-	if len(child.Params) > 0 {
-		names[runenv.EnvKeyDAGParamsJSON], names[runenv.EnvKeyDAGParamsJSONCompat] = "", ""
-		if value, ok := resolve("params", child.ParamsJSON); ok {
-			merged.ParamsJSON = value
-		}
-	}
-	merged.Consts = make(map[string]any, len(caller.Consts)+len(child.Consts))
-	maps.Copy(merged.Consts, caller.Consts)
-	for name, value := range child.Consts {
-		if _, ok := resolve("consts."+name, ""); ok {
-			merged.Consts[name] = value
-		}
-	}
-
-	var declared []cmnvalue.EnvEntry
-	for name := range names {
-		entry, ok := rCtx.EnvScope.GetEntry(name)
-		if !ok {
-			continue
-		}
-		if entry.Value, ok = resolve(name, entry.Value); ok {
-			declared = append(declared, entry)
-		}
-	}
-	env.DAG = &merged
-	env.Scope = env.Scope.WithEnvEntries(declared).Without(func(entry cmnvalue.EnvEntry) bool {
+	child, dag := rCtx.DAG, *env.DAG
+	env.DAG = &dag
+	env.Dates = overlaid(env.Dates, rCtx.Dates)
+	dag.Consts = overlaid(dag.Consts, child.Consts)
+	dag.Params = slices.Clone(dag.Params)
+	env.Scope = env.Scope.Without(func(entry cmnvalue.EnvEntry) bool {
 		return slices.ContainsFunc(child.Secrets, func(ref secretref.Ref) bool { return ref.Name == entry.Key })
-	}).WithEntries(secrets, cmnvalue.EnvSourceSecret)
+	}).WithEntries(stringutil.KeyValuesToMap(secretEnvs), cmnvalue.EnvSourceSecret)
+	if len(child.Params) > 0 {
+		dag.ParamsJSON = child.ParamsJSON
+		env.Scope = env.Scope.
+			WithEntry(runenv.EnvKeyDAGParamsJSON, child.ParamsJSON, cmnvalue.EnvSourceDAGEnv).
+			WithEntry(runenv.EnvKeyDAGParamsJSONCompat, child.ParamsJSON, cmnvalue.EnvSourceDAGEnv)
+	}
+
+	evaluate := func(name, text string) string {
+		value, err := runtime.ResolveString(runtime.WithEnv(ctx, env), text, cmnvalue.DAGEnvField(name))
+		if err != nil {
+			return text
+		}
+		return value
+	}
+	for _, param := range child.Params {
+		name, value, _ := strings.Cut(param, "=")
+		// Only a default is evaluated: a passed or computed value is data.
+		if slices.ContainsFunc(child.ParamDefs, func(def ir.ParamDef) bool { return def.Name == name && def.Default == any(value) }) {
+			value = evaluate(name, value)
+		}
+		dag.Params = append(dag.Params, name+"="+value)
+		env.Scope = env.Scope.WithEntry(name, value, cmnvalue.EnvSourceParam)
+	}
+	for _, entry := range child.EnvAsWritten() {
+		name, text, _ := strings.Cut(entry, "=")
+		env.Scope = env.Scope.WithEntry(name, evaluate(name, text), cmnvalue.EnvSourceDAGEnv)
+	}
+
+	declared := stringutil.KeyValuesToMap(slices.Concat(child.Params, child.Env))
+	for name := range stringutil.KeyValuesToMap(slices.Concat(given, secretEnvs)) {
+		_, isDeclared := declared[name]
+		if entry, ok := rCtx.EnvScope.GetEntry(name); ok && isDeclared {
+			env.Scope = env.Scope.WithEnvEntries([]cmnvalue.EnvEntry{entry})
+		}
+	}
 	return runtime.WithEnv(ctx, env)
+}
+
+// overlaid returns the values of base with those of top over them.
+func overlaid[M ~map[string]any](base, top M) M {
+	merged := make(M, len(base)+len(top))
+	maps.Copy(merged, base)
+	maps.Copy(merged, top)
+	return merged
 }
 
 // evaluateMailConfigs evaluates SMTP and mail notification configs with

@@ -1343,6 +1343,8 @@ func TestSubDAG_FieldsReadChildValues(t *testing.T) {
 		wantPassword = "child-only_child-shared_child$word"
 	)
 	t.Setenv("CHILD_KEY", "child-only")
+	// The calling step's value wins over the one of the host.
+	t.Setenv("SELF", "host")
 	t.Setenv("CHILD_SHARED_KEY", "child-shared")
 	t.Setenv("CHILD_DOLLAR_KEY", "child$word")
 	t.Setenv("PARENT_SHARED_KEY", "parent-shared")
@@ -1409,6 +1411,8 @@ preconditions:
   - {condition: "${NESTED}", expected: env-x}
   - {condition: "${NESTED_SECRET}", expected: child-only-x}
   - {condition: "${INHERITED}", expected: parent}
+  - {condition: "${GIVEN}", expected: passed}
+  - {condition: "${dates.child_day} ${dates.parent_day}", expected: 're:^[0-9-]+ [0-9-]+$'}
   - {condition: "${params}", expected: 're:"CHILD_PARAM":"param"'}
   - {condition: "${DAG_PARAMS_JSON}", expected: 're:"CHILD_PARAM":"param"'}
   - {condition: "${RUN_ENV}", expected: step}
@@ -1427,20 +1431,21 @@ steps:
 			got:  notMet,
 		},
 		{
-			// A declared value that the child cannot resolve hides no value of
-			// the caller.
-			name:   "UnresolvedValues",
+			// A declared value reads the caller's value of each name that the
+			// child does not declare before it, its own name included. A const
+			// reads only other consts.
+			name:   "CallersValues",
 			params: `  - SELF_PARAM: "${SELF_PARAM}"`,
 			child: `
 preconditions:
   - {condition: "${SELF}", expected: step}
-  - {condition: "${SELF_SUFFIX}", expected: step}
+  - {condition: "${SELF_SUFFIX}", expected: step-x}
   - {condition: "${SELF_DEFAULT}", expected: step}
   - {condition: "${CALLERS}", expected: step}
-  - {condition: "${CALLERS_NESTED}", expected: step}
+  - {condition: "${CALLERS_NESTED}", expected: step-x}
   - {condition: "${SELF_PARAM}", expected: parent}
   - {condition: "${params.SELF_PARAM}", expected: parent}
-  - {condition: "${consts.callers_const}", expected: parent}
+  - {condition: "${consts.callers_const}", expected: "${STEP_ENV}"}
 steps:
   - run: echo ok
 `,
@@ -1539,6 +1544,8 @@ params:
   - PARENT_PARAM: parent
   - SHARED_PARAM: parent
   - SELF_PARAM: parent
+dates:
+  parent_day: -1d
 consts:
   - parent_const: parent
   - shared_const: parent
@@ -1568,6 +1575,8 @@ steps:
       - NESTED_SECRET: step
       - INHERITED: step
       - OWN_PASSWORD: step
+      - GIVEN: passed
+    pass_env: [GIVEN]
     action: dag.run
     with:
       dag: child
@@ -1580,6 +1589,8 @@ params:
   - SHARED_PARAM: child
   - PASSED: ""
 `+tt.params+`
+dates:
+  child_day: -2d
 consts:
   - child_const: child
   - shared_const: child
@@ -1598,6 +1609,7 @@ env:
   - NESTED_SECRET: "${CHILD_SECRET}-x"
   - INHERITED: "${PARENT_ENV}"
   - OWN_PASSWORD: "${DOLLAR_SECRET}"
+  - GIVEN: child
 secrets:
   - {name: CHILD_SECRET, provider: env, key: CHILD_KEY}
   - {name: SHARED_SECRET, provider: env, key: CHILD_SHARED_KEY}
