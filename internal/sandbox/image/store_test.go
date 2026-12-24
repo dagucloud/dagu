@@ -8,6 +8,7 @@ package image
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -99,6 +100,11 @@ func TestDelete(t *testing.T) {
 	images, err := s.List()
 	require.NoError(t, err)
 	assert.Equal(t, []Image{imgB}, images)
+	stored, err := s.Image(imgB.Digest)
+	require.NoError(t, err)
+	assert.Equal(t, imgB, stored)
+	_, err = s.Image(a.Digest)
+	assert.ErrorIs(t, err, fs.ErrNotExist)
 	assert.Equal(t, imgB.Size, storedBytes(t, filepath.Join(dir, imagesDir))+storedBytes(t, filepath.Join(dir, tmpDir)))
 
 	require.NoError(t, s.Delete(context.Background(), a.Digest), "deleting a missing image does nothing")

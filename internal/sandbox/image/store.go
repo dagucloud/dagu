@@ -397,6 +397,16 @@ func (s *Store) List() ([]Image, error) {
 	return images, nil
 }
 
+// Image returns the stored image of digest d, without a pull. Its error
+// wraps fs.ErrNotExist when the store lacks the image.
+func (s *Store) Image(d digest.Digest) (Image, error) {
+	img, err := s.load(d)
+	if err != nil {
+		return Image{}, fmt.Errorf("the image %s: %w", d, err)
+	}
+	return img, nil
+}
+
 // Delete removes the image of digest d, and the records of the references
 // that named it. It waits while the image is being pulled. Deleting an
 // image that the store lacks does nothing.
