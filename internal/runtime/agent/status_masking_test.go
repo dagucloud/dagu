@@ -99,6 +99,35 @@ func TestMaskNodeSecretsMasksAgentSession(t *testing.T) {
 	assert.Contains(t, session.Events[0].Content, "very-secret-token", "the live session is not modified")
 }
 
+// The image and the refused destinations of a sandbox are evaluated text,
+// such as registry.example.com/${TOKEN}/img, so a secret reaches persisted
+// status through them.
+func TestMaskNodeSecretsMasksSandbox(t *testing.T) {
+	t.Parallel()
+
+	masker := newStatusSecretMasker([]string{"TOKEN=s3cr3tvalue"})
+	require.NotNil(t, masker)
+	sandbox := &ir.NodeSandbox{
+		Name:    "dev",
+		Image:   "registry.example.com/s3cr3tvalue/img",
+		Digest:  "sha256:abc",
+		Refused: []string{"s3cr3tvalue.example.com:443", "pypi.org:443"},
+		Limits:  []string{"memory"},
+	}
+	node := &ir.Node{Sandbox: sandbox}
+
+	maskNodeSecrets(masker, node)
+
+	assert.Equal(t, &ir.NodeSandbox{
+		Name:    "dev",
+		Image:   "registry.example.com/*******/img",
+		Digest:  "sha256:abc",
+		Refused: []string{"*******.example.com:443", "pypi.org:443"},
+		Limits:  []string{"memory"},
+	}, node.Sandbox)
+	assert.Equal(t, "registry.example.com/s3cr3tvalue/img", sandbox.Image, "the record of the attempt is not modified")
+}
+
 // Outputs a step publishes, such as those written to DAGU_OUTPUT_FILE, are
 // stored as JSON text, so a secret reaches persisted status through them too.
 func TestMaskNodeSecretsMasksStepOutputs(t *testing.T) {

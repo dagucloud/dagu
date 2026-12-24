@@ -273,6 +273,22 @@ func (s *NodeSandbox) Clone() *NodeSandbox {
 	return &clone
 }
 
+// MaskNodeSandbox returns a copy of s with mask applied to the text that
+// the step evaluated, which can hold a secret: the name, the image, and the
+// refused destinations.
+func MaskNodeSandbox(s *NodeSandbox, mask func(string) string) *NodeSandbox {
+	if s == nil {
+		return nil
+	}
+	masked := s.Clone()
+	masked.Name = mask(masked.Name)
+	masked.Image = mask(masked.Image)
+	for i := range masked.Refused {
+		masked.Refused[i] = mask(masked.Refused[i])
+	}
+	return masked
+}
+
 // NodeIdentity is a workload identity that a step used (Spec 116 §Run
 // Records). It holds no token.
 type NodeIdentity struct {
