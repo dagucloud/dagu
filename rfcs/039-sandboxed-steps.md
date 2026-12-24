@@ -201,7 +201,8 @@ YAML alone. One document cannot describe a name twice in different ways.
 ### Which sandbox a step gets
 
 - **With a name**, the sandbox of that name on the host that runs the step. All
-  DAGs of a namespace share its names.
+  DAGs of a namespace share its names. A namespace created again under the
+  name of a deleted one starts with none of its sandboxes.
 - **Without a name**, a sandbox of the DAG-run. Its steps with the same settings
   share it, and it is deleted when the run ends.
 
