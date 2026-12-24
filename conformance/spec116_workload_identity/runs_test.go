@@ -207,7 +207,13 @@ steps:
 	require.Equal(t, http.StatusOK, code, body)
 	require.Eventually(t, func() bool {
 		_, body = s.do(t, http.MethodGet, "/dag-runs/nightly/queued", "")
-		return strings.Contains(body, `"statusLabel":"succeeded"`)
+		// Each step has a status label too, and the steps run side by side.
+		var run struct {
+			Details struct {
+				StatusLabel string `json:"statusLabel"`
+			} `json:"dagRunDetails"`
+		}
+		return json.Unmarshal([]byte(body), &run) == nil && run.Details.StatusLabel == "succeeded"
 	}, harness.WaitTimeout(t), 100*time.Millisecond, "the queued run did not succeed")
 	check("queued")
 }
