@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -43,7 +44,8 @@ func TestMessagesRoundTrip(t *testing.T) {
 		wire.Answer{Err: wire.ErrUnreachable},
 		wire.Answer{Err: sandbox.ErrPrivateAddress},
 	}
-	fromInit := []wire.Message{
+	// relayed are the messages of init that the owner relays to the client.
+	relayed := []wire.Message{
 		wire.Started{Pid: 12},
 		wire.StartFailed{Reason: `"bash" is not in the PATH of the command`},
 		wire.Stdout("out"),
@@ -54,13 +56,18 @@ func TestMessagesRoundTrip(t *testing.T) {
 		wire.Exit{Signal: 9},
 		wire.Dial{Host: "2001:db8::1", Port: 8443},
 	}
+	fromInit := slices.Concat(relayed, []wire.Message{
+		wire.OutOfMemory{Killed: 2},
+		wire.OutOfMemory{Ended: true},
+		wire.DiskFull{},
+	})
 	for _, tc := range []struct {
 		messages []wire.Message
 		reader   func(io.Reader) *wire.Reader
 	}{
 		{fromHost, wire.NewInitReader},
 		{fromInit, wire.NewHostReader},
-		{append(fromInit, wire.Limit{Text: "the sandbox used its memory", Killed: true}, wire.Limit{Text: "disk"}), wire.NewClientReader},
+		{slices.Concat(relayed, []wire.Message{wire.Limit{Text: "the sandbox used its memory", Killed: true}, wire.Limit{Text: "disk"}}), wire.NewClientReader},
 	} {
 		var stream bytes.Buffer
 		w := wire.NewWriter(&stream)
@@ -108,6 +115,7 @@ func TestHostReaderRefuses(t *testing.T) {
 		"a code beside a signal":              frame(exit, []byte{1, 9}),
 		"a reason that is not UTF-8":          frame(typeOf(t, wire.StartFailed{}), []byte{0xff}),
 		"a credit over the window":            frame(typeOf(t, wire.StdinCredit{Bytes: 1}), binary.BigEndian.AppendUint32(nil, wire.StdinWindow+1)),
+		"memory that killed nothing":          frame(typeOf(t, wire.OutOfMemory{Ended: true}), make([]byte, 5)),
 	} {
 		_, err := wire.NewHostReader(bytes.NewReader(stream)).Read()
 		assert.ErrorIs(t, err, wire.ErrProtocol, name)
@@ -115,6 +123,31 @@ func TestHostReaderRefuses(t *testing.T) {
 
 	_, err := wire.NewHostReader(bytes.NewReader(frame(exit, []byte{0, 0})[:6])).Read()
 	assert.ErrorIs(t, err, io.ErrUnexpectedEOF, "a payload that the stream lacks")
+}
+
+// TestClientReaderRefuses checks that a client does not take what only the
+// owner reads: the limits that init reports, which the owner turns into
+// Limit.
+func TestClientReaderRefuses(t *testing.T) {
+	t.Parallel()
+
+	for _, m := range []wire.Message{wire.OutOfMemory{Killed: 1}, wire.DiskFull{}} {
+		var stream bytes.Buffer
+		require.NoError(t, wire.NewWriter(&stream).Write(m))
+		_, err := wire.NewClientReader(&stream).Read()
+		assert.ErrorIs(t, err, wire.ErrProtocol, "%T", m)
+	}
+}
+
+func TestClock(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now()
+	var stream bytes.Buffer
+	require.NoError(t, wire.WriteClock(&stream, now))
+	got, err := wire.ReadClock(&stream)
+	require.NoError(t, err)
+	assert.True(t, got.Equal(now), "%v != %v", got, now)
 }
 
 func TestInitReaderRefuses(t *testing.T) {
@@ -172,6 +205,7 @@ func TestWriterRefuses(t *testing.T) {
 		wire.Dial{Host: strings.Repeat("a", 254), Port: 443},
 		wire.Start{Args: []string{"true"}, Env: []string{strings.Repeat("x", 4<<20)}},
 		wire.Resize{},
+		wire.OutOfMemory{},
 	} {
 		assert.ErrorIs(t, w.Write(m), wire.ErrInvalid, "%T", m)
 	}
