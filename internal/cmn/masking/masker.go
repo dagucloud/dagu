@@ -140,30 +140,31 @@ func maskForms(values []string) []string {
 	return forms
 }
 
-// quotedForms returns val and its distinct spellings inside quotes: in a Go
-// string, as Dagu quotes the value of a reference, and in a JSON string, escaped
-// with and without HTML characters as \u escapes, each as written and as ASCII
-// only.
+// quotedForms returns val and its spellings inside quotes, with repeats: in a
+// quoted param, and in a JSON string that holds val or such a param. The JSON
+// ones are escaped with and without HTML characters as \u escapes, each as
+// written and as ASCII only.
 func quotedForms(val string) []string {
-	forms := []string{val}
-	if body := goStringBody(val); body != val {
-		forms = append(forms, body)
-	}
-	for _, escapeHTML := range []bool{false, true} {
-		body := jsonStringBody(val, escapeHTML)
-		for _, form := range []string{body, asciiOnly(body)} {
-			if !slices.Contains(forms, form) {
-				forms = append(forms, form)
-			}
+	var forms []string
+	for _, text := range append([]string{val}, paramBodies(val)...) {
+		forms = append(forms, text)
+		for _, escapeHTML := range []bool{false, true} {
+			body := jsonStringBody(text, escapeHTML)
+			forms = append(forms, body, asciiOnly(body))
 		}
 	}
 	return forms
 }
 
-// goStringBody quotes val as a Go string and returns the text between the quotes.
-func goStringBody(val string) string {
+// paramBodies returns the spellings of val between the quotes of a param, which
+// Dagu quotes as a Go string. A backslash at the end of a param is a hex escape.
+func paramBodies(val string) []string {
 	quoted := strconv.Quote(val)
-	return quoted[1 : len(quoted)-1]
+	body := quoted[1 : len(quoted)-1]
+	if before, ok := strings.CutSuffix(body, `\\`); ok {
+		return []string{body, before + `\x5c`}
+	}
+	return []string{body}
 }
 
 // jsonStringBody encodes val as a JSON string and returns the text between
