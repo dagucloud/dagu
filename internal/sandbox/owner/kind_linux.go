@@ -54,7 +54,14 @@ func newKind() (kind, error) {
 	return &gvisorKind{programs: programs}, nil
 }
 
+// check returns what this host lacks to start a sandbox. Once the owner
+// pinned its copy, the copy is at the path of the programs beside dagu, and
+// a copy that no longer verifies is no lack of the host: the start names
+// it, and no install changes it.
 func (k *gvisorKind) check() error {
+	if k.hold != nil && verifyCopy(k.copy.Dir) != nil {
+		return nil
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -82,7 +89,7 @@ func (k *gvisorKind) start(ctx context.Context, cfg machineConfig) (machine, err
 			return nil, err
 		}
 	} else if err := verifyCopy(k.copy.Dir); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w; Dagu makes it again at a start once every sandbox that uses it is idle and its owner ended", err)
 	}
 	return gvisor.Start(ctx, gvisor.Config{
 		Programs: k.programs,

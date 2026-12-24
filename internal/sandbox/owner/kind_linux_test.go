@@ -15,6 +15,8 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/sandbox/gvisor"
 )
 
 // A copy of the programs in the tests of holdCopy is one file, runsc, that
@@ -142,6 +144,19 @@ func TestHoldCopyDamaged(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, verifyFakePrograms(dir), "the copy is made again once no owner holds it")
 	require.NoError(t, lock.Unlock())
+}
+
+// TestStartDamagedCopy checks that a later start that finds the pinned
+// copy damaged fails with the error of the copy alone: no install changes
+// the copy, so the check of the host adds nothing to it.
+func TestStartDamagedCopy(t *testing.T) {
+	// The bind of an owner puts the copy at the path of the programs. An
+	// empty copy lacks every program.
+	programs := gvisor.Programs{Dir: t.TempDir()}
+	k := &gvisorKind{programs: programs, copy: programs, hold: newLock(filepath.Join(programs.Dir, useLockFile))}
+	_, err := k.start(context.Background(), machineConfig{})
+	require.ErrorContains(t, err, "Dagu makes it again")
+	assert.Equal(t, err, withCheck(k, err))
 }
 
 // TestCheckExec checks that the folder of the copies must allow programs to
