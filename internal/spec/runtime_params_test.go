@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -245,7 +246,8 @@ params:
 	assert.Equal(t, []string{"TAG=", "1=simple"}, resolved.Params)
 }
 
-func TestResolveRuntimeParams_EvaluatesParamEvalOnReload(t *testing.T) {
+// The params resolve without their evals, which the run evaluates.
+func TestResolveRuntimeParams_LeavesParamEvalToTheRun(t *testing.T) {
 	t.Setenv("WORK_DIR", "/tmp/work")
 
 	yaml := []byte(`
@@ -263,11 +265,15 @@ params:
 
 	resolved, err := ResolveRuntimeParams(context.Background(), dag, "", ResolveRuntimeParamsOptions{})
 	require.NoError(t, err)
+	assert.Empty(t, resolved.Params)
+	assert.Equal(t, []string{"base_dir", "output_dir"}, resolved.DeferredParams)
+
+	evaluated, err := EvaluateDeferredParams(context.Background(), resolved, nil, cmnvalue.BuiltinContext{})
+	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"base_dir=/tmp/work/pipeline",
 		"output_dir=/tmp/work/pipeline/output",
-	}, resolved.Params)
-	assert.Equal(t, `base_dir="/tmp/work/pipeline" output_dir="/tmp/work/pipeline/output"`, resolved.DefaultParams)
+	}, evaluated.Params)
 }
 
 func TestResolveRuntimeParams_OverrideBeatsEvalAndFeedsLaterParams(t *testing.T) {
@@ -288,12 +294,45 @@ params:
 
 	resolved, err := ResolveRuntimeParams(context.Background(), dag, "base_dir=/custom/base", ResolveRuntimeParamsOptions{})
 	require.NoError(t, err)
+	assert.Equal(t, []string{"base_dir=/custom/base"}, resolved.Params)
+	assert.Equal(t, []string{"output_dir"}, resolved.DeferredParams)
+
+	evaluated, err := EvaluateDeferredParams(context.Background(), resolved, nil, cmnvalue.BuiltinContext{})
+	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"base_dir=/custom/base",
 		"output_dir=/custom/base/output",
-	}, resolved.Params)
-	assert.Equal(t, `base_dir="/custom/base" output_dir="/custom/base/output"`, resolved.DefaultParams)
-	assert.JSONEq(t, `{"base_dir":"/custom/base","output_dir":"/custom/base/output"}`, resolved.ParamsJSON)
+	}, evaluated.Params)
+	assert.JSONEq(t, `{"base_dir":"/custom/base","output_dir":"/custom/base/output"}`, evaluated.ParamsJSON)
+}
+
+// A run takes the values that its queue was resolved with. Other starts pass
+// their params on as given.
+func TestStartParams(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name, queue, want string
+	}{
+		{name: "QueueReadsAParam", queue: "queue: q-${params.count}", want: `region="us east" count="5"`},
+		{name: "NoFieldReadsAParam", want: `{"count":5}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			yaml := []byte(tt.queue + `
+params:
+  - name: region
+    eval: "us east"
+  - name: count
+    type: integer
+`)
+			const params = `{"count":5}`
+			dag, err := LoadYAML(context.Background(), yaml, WithParams(params))
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, StartParams(dag, params))
+		})
+	}
 }
 
 func TestResolveRuntimeParams_RejectsUnknownNamedParam_InlineTyped(t *testing.T) {

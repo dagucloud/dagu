@@ -695,8 +695,8 @@ func (a *API) loadInlineDAG(ctx context.Context, specContent string, name *strin
 	}
 
 	// Each caller resolves the DAG again with the run's params, which this
-	// load lacks, so the queue waits for them.
-	loadOpts := append([]spec.LoadOption{spec.DeferQueue()}, a.dagsDirLoadOptions()...)
+	// load lacks, so the queue and worker selector wait for them.
+	loadOpts := append([]spec.LoadOption{spec.DeferAllParamEvals()}, a.dagsDirLoadOptions()...)
 	loadOpts = append(loadOpts, extraLoadOpts...)
 	if name != nil && *name != "" {
 		loadOpts = append(loadOpts, spec.WithName(*name))
@@ -6326,7 +6326,7 @@ func (a *API) loadCurrentRescheduleDAG(ctx context.Context, sourceFile, entryFil
 	}
 
 	loadOpts := []spec.LoadOption{
-		spec.DeferQueue(),
+		spec.DeferAllParamEvals(),
 		spec.WithBaseConfig(a.config.Paths.BaseConfig),
 		spec.WithBaseConfigFallback(a.baseConfigFallback...),
 		spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),

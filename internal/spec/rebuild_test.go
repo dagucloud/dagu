@@ -474,6 +474,43 @@ steps:
 	assert.Empty(t, evaluated.DeferredParams)
 }
 
+// The env entries of the DAG and of its base config that read a param get its
+// value as the run evaluates it, and a retry of the run rebuilds the same env.
+func TestEvaluateDeferredParams_Env(t *testing.T) {
+	t.Parallel()
+
+	base := []byte(`
+params:
+  - name: region
+    eval: us-east
+env:
+  - REGION: ${params.region}
+`)
+	yaml := []byte(`
+params:
+  - name: service
+    eval: api
+env:
+  - SERVICE: ${params.service}
+steps:
+  - run: echo $SERVICE
+`)
+	dag, err := spec.LoadYAML(context.Background(), yaml, spec.WithBaseConfigContent(base), spec.WithParams(""))
+	require.NoError(t, err)
+
+	evaluated, err := spec.EvaluateDeferredParams(context.Background(), dag, nil, cmnvalue.BuiltinContext{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"REGION=us-east", "SERVICE=api"}, evaluated.Env)
+
+	data, err := json.Marshal(evaluated)
+	require.NoError(t, err)
+	var snapshot ir.DAG
+	require.NoError(t, json.Unmarshal(data, &snapshot))
+	retried, err := spec.RebuildFromYAML(context.Background(), &snapshot, evaluated.Params)
+	require.NoError(t, err)
+	assert.Contains(t, retried.Env, "SERVICE=api")
+}
+
 // A param given an empty value keeps it, and its eval does not run, when the
 // params that wait for the run get their values.
 func TestEvaluateDeferredParams_EmptyValue(t *testing.T) {
@@ -502,10 +539,10 @@ steps:
 	assert.NoFileExists(t, marker)
 }
 
-// A snapshot queued before its params were evaluated, as the scheduler
-// queues one, gets them when the run rebuilds it, and so does the env that
-// reads them.
-func TestRebuildFromYAML_EvaluatesParamsQueuedUnevaluated(t *testing.T) {
+// A queued run's snapshot has no value for a param with an eval. A rebuild of
+// it evaluates nothing, and the run then gives the param its value, and the
+// env that reads it.
+func TestRebuildFromYAML_LeavesParamEvalToTheRun(t *testing.T) {
 	t.Parallel()
 
 	yaml := []byte(`
@@ -519,7 +556,7 @@ env:
 steps:
   - run: echo ${params.stamp}
 `)
-	queued, err := spec.LoadYAML(context.Background(), yaml, spec.WithParams(""), spec.DeferParamEvals())
+	queued, err := spec.LoadYAML(context.Background(), yaml, spec.WithParams(""))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"mode=full"}, queued.Params)
 	require.Equal(t, []string{"stamp"}, queued.DeferredParams)
@@ -532,7 +569,12 @@ steps:
 
 	rebuilt, err := spec.RebuildFromYAML(context.Background(), &snapshot, queued.Params)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"mode=full", "stamp=full-x"}, rebuilt.Params)
-	assert.Contains(t, rebuilt.Env, "DERIVED=full-x")
-	assert.Empty(t, rebuilt.DeferredParams)
+	assert.Equal(t, []string{"mode=full"}, rebuilt.Params)
+	assert.Equal(t, []string{"stamp"}, rebuilt.DeferredParams)
+
+	evaluated, err := spec.EvaluateDeferredParams(context.Background(), rebuilt, nil, cmnvalue.BuiltinContext{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"mode=full", "stamp=full-x"}, evaluated.Params)
+	assert.Contains(t, evaluated.Env, "DERIVED=full-x")
+	assert.Empty(t, evaluated.DeferredParams)
 }

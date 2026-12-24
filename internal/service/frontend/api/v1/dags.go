@@ -2093,7 +2093,7 @@ func (a *API) startDAGRunWithOptions(ctx context.Context, dag *ir.DAG, opts star
 		}
 	}
 
-	return a.startPreparedDAGRunWithOptions(ctx, dag, opts, opts.params)
+	return a.startPreparedDAGRunWithOptions(ctx, dag, opts, spec.StartParams(dag, opts.params))
 }
 
 func (a *API) startPreparedDAGRunWithOptions(
@@ -2425,7 +2425,7 @@ func (a *API) enqueueDAGRun(ctx context.Context, dag *ir.DAG, req enqueueRequest
 		triggerTypeStr = req.triggerType.String()
 	}
 	opts := launcher.EnqueueOptions{
-		Params:         params,
+		Params:         spec.StartParams(dag, params),
 		DAGRunID:       dagRunID,
 		NameOverride:   req.nameOverride,
 		TriggerType:    triggerTypeStr,

@@ -15,7 +15,8 @@ import (
 
 // RebuildFromYAML restores the fields of dag that JSON serialization excludes by
 // reloading its YamlData, and returns dag. Fields that survive serialization are
-// preserved as-is. A dag without YamlData is returned unchanged.
+// preserved as-is, and a param's eval still waits for the run. A dag without
+// YamlData is returned unchanged.
 //
 // Callers must resolve the runtime environment before calling, so those values
 // are visible to the rebuild. When paramsOverride is supplied its first element
@@ -48,14 +49,15 @@ func EvaluateDeferredParams(ctx context.Context, dag *ir.DAG, dates []ir.DateVal
 
 // reloadFromYAML reloads dag from its YamlData with params, reusing the
 // captured env. When some params had no value as dag was built, the env
-// entries the DAG declares are resolved again, since they may read them.
+// entries that the DAG and its base config declare are resolved again, since
+// they may read them.
 func reloadFromYAML(ctx context.Context, dag *ir.DAG, params []string, extra ...LoadOption) (*ir.DAG, error) {
 	if len(dag.YamlData) == 0 {
 		return dag, nil
 	}
 	var resolveAgain map[string]struct{}
 	if len(dag.DeferredParams) > 0 {
-		resolveAgain = declaredEnvKeys(dag.YamlData)
+		resolveAgain = declaredEnvKeys(dag.BaseConfigData, dag.YamlData)
 	}
 
 	loadedEnv := append([]string{}, dag.Env...)
@@ -107,7 +109,15 @@ func reloadFromYAML(ctx context.Context, dag *ir.DAG, params []string, extra ...
 	dag.RestoreUnpersistedFrom(fresh)
 	dag.DeferredParams = fresh.DeferredParams
 	// Env is the one restored field that is merged rather than replaced, so it is
-	// resolved after the wholesale copy.
+	// resolved after the wholesale copy. The captured env takes the values of
+	// the entries resolved again, for the next rebuild.
+	resolved := buildenv.ToMap(fresh.Env)
+	for key := range resolveAgain {
+		_, captured := dag.PresolvedBuildEnv[key]
+		if value, ok := resolved[key]; ok && captured {
+			dag.PresolvedBuildEnv[key] = value
+		}
+	}
 	dag.Env = buildenv.AppendMissing(fresh.Env, loadedEnv, buildenv.FromMap(dag.PresolvedBuildEnv), transportEnv)
 
 	ir.InitializeDefaults(dag)
@@ -115,21 +125,22 @@ func reloadFromYAML(ctx context.Context, dag *ir.DAG, params []string, extra ...
 	return dag, nil
 }
 
-// declaredEnvKeys returns the keys of the env entries the DAG's own YAML
-// declares, as opposed to those of its base config.
-func declaredEnvKeys(yamlData []byte) map[string]struct{} {
-	docs, err := decodeDocuments(yamlData)
-	if err != nil || len(docs) == 0 {
-		return nil
-	}
-	def, err := decode(docs[0].data)
-	if err != nil || def == nil {
-		return nil
-	}
-	entries := def.Env.Entries()
-	keys := make(map[string]struct{}, len(entries))
-	for _, entry := range entries {
-		keys[entry.Key] = struct{}{}
+// declaredEnvKeys returns the keys of the env entries that the first document
+// of each of sources declares.
+func declaredEnvKeys(sources ...[]byte) map[string]struct{} {
+	keys := make(map[string]struct{})
+	for _, source := range sources {
+		docs, err := decodeDocuments(source)
+		if err != nil || len(docs) == 0 {
+			continue
+		}
+		def, err := decode(docs[0].data)
+		if err != nil || def == nil {
+			continue
+		}
+		for _, entry := range def.Env.Entries() {
+			keys[entry.Key] = struct{}{}
+		}
 	}
 	return keys
 }

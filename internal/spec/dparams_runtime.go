@@ -33,8 +33,6 @@ type ResolveRuntimeParamsOptions struct {
 	// Skills are the skills that a load without DAGsDir takes. Nil means
 	// the skills that the DAG holds.
 	Skills []ir.SkillEntry
-	// DeferEvals leaves every param's eval to the run: see DeferParamEvals.
-	DeferEvals bool
 	// QueueOverride names the run's queue in place of the DAG's queue field:
 	// see WithQueue.
 	QueueOverride string
@@ -111,6 +109,17 @@ func ResolveRuntimeParams(ctx context.Context, dag *ir.DAG, params any, opts Res
 	return resolved, nil
 }
 
+// StartParams returns the params to start a run of dag with, which params
+// resolved: params themselves, or, when dag's queue or worker selector reads a
+// param that the load evaluated, every value the load resolved. The run then
+// keeps the values that placed it.
+func StartParams(dag *ir.DAG, params string) string {
+	if !dag.ParamsEvaluated {
+		return params
+	}
+	return strings.Join(QuoteRuntimeParams(dag.Params, dag.ParamDefs), " ")
+}
+
 // ReloadRuntimeSnapshot reloads a DAG from its captured source with runtime
 // parameters and additional compiler options applied. Captured YAML is
 // authoritative when available.
@@ -179,9 +188,6 @@ func runtimeParamLoadOptions(dag *ir.DAG, params any, opts ResolveRuntimeParamsO
 			skills = ir.SkillEntries(dag)
 		}
 		loadOpts = append(loadOpts, WithSkills(skills))
-	}
-	if opts.DeferEvals {
-		loadOpts = append(loadOpts, DeferParamEvals())
 	}
 	if opts.QueueOverride != "" {
 		loadOpts = append(loadOpts, WithQueue(opts.QueueOverride))
@@ -638,14 +644,15 @@ func buildParamEvalScope(ctx buildContext) *cmnvalue.EnvScope {
 	return scope
 }
 
-// waitsForRun reports whether a param's eval waits for the run's values: it
-// reads the run's dates or context, follows an eval that waits, or the load
-// defers every eval. It waits only in a load that evaluates without them.
+// waitsForRun reports whether a param's eval waits for the run, which loads
+// its DAG with the run's values. A load that needs the params to place the run
+// evaluates what it can before: an eval that reads no dates or context and
+// follows none that waits.
 func waitsForRun(ctx buildContext, eval string, afterWaiting bool) bool {
 	if strings.TrimSpace(eval) == "" || ctx.opts.Has(buildFlagNoEval) || ctx.opts.Has(buildFlagRunValues) {
 		return false
 	}
-	return afterWaiting || ctx.opts.Has(buildFlagDeferParamEval) ||
+	return afterWaiting || !ctx.opts.Has(buildFlagEvalPlacement) ||
 		cmnvalue.HasReferenceToNamespace(eval, "dates", "context")
 }
 

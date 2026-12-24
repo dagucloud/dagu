@@ -10,9 +10,10 @@ import "reflect"
 // reports the outcome of that rebuild, which says nothing about the run being
 // restored, so these are never carried over.
 var buildOutcomeFields = map[string]bool{
-	"EnvEvaluated":  true,
-	"BuildErrors":   true,
-	"BuildWarnings": true,
+	"EnvEvaluated":    true,
+	"ParamsEvaluated": true,
+	"BuildErrors":     true,
+	"BuildWarnings":   true,
 }
 
 // RestoreUnpersistedFrom copies into d every field that JSON serialization omits,

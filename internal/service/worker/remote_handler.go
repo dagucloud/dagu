@@ -939,7 +939,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		if dagYAML == "" {
 			return nil, nil
 		}
-		loadOpts := []spec.LoadOption{spec.WithName(name), spec.DeferQueue()}
+		loadOpts := []spec.LoadOption{spec.WithName(name), spec.DeferAllParamEvals()}
 		// The child runs with the base config of its caller, without its
 		// handlers, which can give it the model connection of its agent.run
 		// steps.

@@ -1536,6 +1536,16 @@ func (s *dagBuildState) capturePresolvedBuildEnv() {
 	}
 }
 
+// markParamsEvaluated records whether the build ran a param's eval, its own
+// or its base config's, to resolve the queue or worker selector.
+func (s *dagBuildState) markParamsEvaluated() {
+	if s.ctx.opts.Has(buildFlagNoEval) || !s.ctx.opts.Has(buildFlagEvalPlacement) {
+		return
+	}
+	s.result.ParamsEvaluated = s.ctx.baseDAG != nil && s.ctx.baseDAG.ParamsEvaluated ||
+		slices.ContainsFunc(s.result.ParamDefs, func(def ir.ParamDef) bool { return def.Eval != "" })
+}
+
 func (s *dagBuildState) markEnvEvaluated() {
 	s.result.EnvEvaluated = !s.ctx.opts.Has(buildFlagNoEval)
 	s.result.RuntimeResolved = s.ctx.opts.RuntimeResolved || (s.result.EnvEvaluated && len(s.result.Dotenv) == 0)
@@ -1573,6 +1583,7 @@ func (d *dag) build(ctx buildContext) (*ir.DAG, error) {
 	state.validateDates()
 	state.resolveWorkerSelector()
 	state.resolveQueue()
+	state.markParamsEvaluated()
 	state.markEnvEvaluated()
 	state.buildActionGraph()
 	state.collectCredentialRefs()

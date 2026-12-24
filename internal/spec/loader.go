@@ -118,9 +118,9 @@ func WithoutEval() LoadOption {
 	}
 }
 
-// WithRunValues gives a param's eval the run's dates and context. Without
-// it, an eval that reads them waits for the run, and so does every eval
-// after it: see ir.DAG.DeferredParams.
+// WithRunValues makes the load evaluate every param's eval, with the run's
+// dates and context. Only the run itself loads its DAG so: see
+// ir.DAG.DeferredParams.
 func WithRunValues(dates []ir.DateValue, runContext cmnvalue.BuiltinContext) LoadOption {
 	return func(o *buildOpts) {
 		o.Flags |= buildFlagRunValues
@@ -129,20 +129,12 @@ func WithRunValues(dates []ir.DateValue, runContext cmnvalue.BuiltinContext) Loa
 	}
 }
 
-// DeferParamEvals makes every param's eval wait for the run, as one that
-// reads the run's values does, so the load runs no eval command.
-func DeferParamEvals() LoadOption {
-	return func(o *buildOpts) {
-		o.Flags |= buildFlagDeferParamEval
-	}
-}
-
-// DeferAllParamEvals makes every param's eval wait for the run, as
-// DeferParamEvals does, also when a map-form worker_selector or queue reads a
-// value. Those fields then stay as written, so the load runs no eval command.
+// DeferAllParamEvals makes every param's eval wait for the run, also when a
+// map-form worker_selector or queue reads a value. Those fields then stay as
+// written.
 func DeferAllParamEvals() LoadOption {
 	return func(o *buildOpts) {
-		o.Flags |= buildFlagDeferParamEval | buildFlagDeferAllParamEvals | buildFlagDeferWorkerSelector | buildFlagDeferQueue
+		o.Flags |= buildFlagDeferWorkerSelector | buildFlagDeferQueue
 	}
 }
 
@@ -1105,6 +1097,12 @@ func buildDocumentContext(ctx buildContext, index int) buildContext {
 	opts.Flags &^= buildFlagValidateRuntimeParams | buildFlagRunValues
 	opts.RunDates = nil
 	opts.RunContext = cmnvalue.BuiltinContext{}
+	// The call that starts another document's DAG resolves its queue and worker
+	// selector with the call's params. A load that evaluates nothing still
+	// checks them.
+	if !opts.Has(buildFlagNoEval) {
+		opts.Flags |= buildFlagDeferWorkerSelector | buildFlagDeferQueue
+	}
 	return ctx.WithOpts(opts)
 }
 
@@ -1120,6 +1118,11 @@ func prepareDocumentContext(ctx buildContext, baseDef, spec *dag) (buildContext,
 		return ctx, nil, err
 	}
 	ctx = ctx.WithCustomStepTypes(customStepTypes)
+	if placementReadsValues(ctx, spec, baseDef) {
+		opts := ctx.opts
+		opts.Flags |= buildFlagEvalPlacement
+		ctx = ctx.WithOpts(opts)
+	}
 
 	if baseDef == nil {
 		return ctx, new(ir.DAG), nil
@@ -1171,11 +1174,6 @@ func buildBaseDAG(ctx buildContext, baseDef, childSpec *dag) (*ir.DAG, error) {
 	buildOpts.ParametersList = nil
 	buildOpts.QueueOverride = ""
 	buildOpts.Flags |= buildFlagDeferWorkerSelector | buildFlagDeferQueue | buildFlagBaseDefinition
-	// Only this build gives the base config's params their values, so it
-	// evaluates them when the queue the DAG resolves reads a value.
-	if !buildOpts.Has(buildFlagDeferAllParamEvals) && queueReadsValues(ctx, childSpec.Queue, baseDef.Queue) {
-		buildOpts.Flags &^= buildFlagDeferParamEval
-	}
 
 	customStepTypes, err := buildCustomStepActionRegistry(stepTypesOf(baseDef), nil, actionsOf(baseDef), nil)
 	if err != nil {

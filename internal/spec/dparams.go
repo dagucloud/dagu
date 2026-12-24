@@ -58,16 +58,6 @@ func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 	if err := validateRawParamsUTF8(ctx.opts.Parameters, ctx.opts.ParametersList); err != nil {
 		return nil, err
 	}
-	// A map-form worker selector or top-level queue resolves as the DAG loads
-	// and routes the run, so it needs the params' values: a load that would
-	// defer every eval keeps evaluating when either field reads a value, unless
-	// it leaves those fields unresolved.
-	if ctx.opts.Has(buildFlagDeferParamEval) && !ctx.opts.Has(buildFlagDeferAllParamEvals) &&
-		(workerSelectorReadsValues(ctx, d) || dagQueueReadsValues(ctx, d)) {
-		opts := ctx.opts
-		opts.Flags &^= buildFlagDeferParamEval
-		ctx = ctx.WithOpts(opts)
-	}
 	plan, err := buildDAGParamPlan(ctx, d)
 	if err != nil {
 		return nil, err
@@ -182,48 +172,37 @@ func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 	}, nil
 }
 
-// workerSelectorReadsValues reports whether the map-form worker selector the
-// DAG resolves as it loads, its own or its base config's, reads any value.
-func workerSelectorReadsValues(ctx buildContext, d *dag) bool {
-	readsValues := func(selector map[string]string) bool {
-		for key, value := range selector {
-			if cmnvalue.HasAnyReference(key) || cmnvalue.HasAnyReference(value) {
-				return true
-			}
+// placementReadsValues reports whether the map-form worker selector or the
+// top-level queue that the load resolves for d, its own or its base config's,
+// reads any value. These fields route the run before it starts, so the load
+// evaluates the params for them. base may be nil.
+func placementReadsValues(ctx buildContext, d, base *dag) bool {
+	if !ctx.opts.Has(buildFlagDeferWorkerSelector) {
+		if selectorReadsValues(ctx, d) || base != nil && selectorReadsValues(ctx, base) {
+			return true
 		}
+	}
+	if ctx.opts.Has(buildFlagDeferQueue) || ctx.opts.QueueOverride != "" {
 		return false
 	}
-	if own, _, err := buildWorkerSelector(ctx, d); err == nil && readsValues(own) {
-		return true
+	queue := d.Queue
+	if queue == nil && base != nil {
+		queue = base.Queue
 	}
-	return ctx.baseDAG != nil && readsValues(ctx.baseDAG.WorkerSelector)
+	return queue != nil && cmnvalue.HasAnyReference(*queue)
 }
 
-// dagQueueReadsValues reports whether the queue the DAG resolves as it loads,
-// its own or its base config's, reads any value. The build of a base config
-// leaves the answer to buildBaseDAG, which knows the DAG the base merges into.
-func dagQueueReadsValues(ctx buildContext, d *dag) bool {
-	if ctx.opts.Has(buildFlagBaseDefinition) {
-		return false
+func selectorReadsValues(ctx buildContext, d *dag) bool {
+	selector, _, err := buildWorkerSelector(ctx, d)
+	if err != nil {
+		return false // The build of d reports the invalid selector.
 	}
-	var inherited *string
-	if ctx.baseDAG != nil {
-		inherited = &ctx.baseDAG.Queue
+	for key, value := range selector {
+		if cmnvalue.HasAnyReference(key) || cmnvalue.HasAnyReference(value) {
+			return true
+		}
 	}
-	return queueReadsValues(ctx, d.Queue, inherited)
-}
-
-// queueReadsValues reports whether the queue a load resolves reads any value:
-// the DAG's own queue when it sets one, else the inherited one. An explicit
-// queue override replaces both.
-func queueReadsValues(ctx buildContext, own, inherited *string) bool {
-	if ctx.opts.QueueOverride != "" {
-		return false
-	}
-	if own != nil {
-		return cmnvalue.HasAnyReference(*own)
-	}
-	return inherited != nil && cmnvalue.HasAnyReference(*inherited)
+	return false
 }
 
 func deferredParamNames(entries []dagParamEntry) []string {
