@@ -27,7 +27,8 @@ const (
 	// ActivationDelay, and retires the current one.
 	ActivateNextKey RotationStep = "activate"
 	// ReplaceKeys replaces every key with a new one at once, for a key that
-	// leaked. Tokens already signed stop verifying.
+	// leaked. A verifier with a copy of the old keys trusts them until the copy
+	// is replaced or expires.
 	ReplaceKeys RotationStep = "replace"
 )
 

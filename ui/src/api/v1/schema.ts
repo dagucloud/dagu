@@ -11339,7 +11339,7 @@ export interface components {
          */
         IdentityKeyState: IdentityKeyState;
         /**
-         * @description add adds a next key, which is published at once and does not sign yet. activate makes the next key sign, once Dagu Cloud has published it for one hour, and the key it replaces stays published for 20 minutes. replace, for a key that leaked, puts one new key in place of every key at once, and tokens already signed stop verifying
+         * @description add adds a next key, which is published at once and does not sign yet. activate makes the next key sign, once Dagu Cloud has published it for one hour, and the key it replaces stays published for 20 minutes. replace, for a key that leaked, puts one new key in place of every key at once. Google Cloud and Vault trust the old keys until an admin sends them the new one, and AWS and Azure until their copy of Dagu Cloud's keys expires
          * @enum {string}
          */
         IdentityRotationStep: IdentityRotationStep;

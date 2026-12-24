@@ -191,10 +191,12 @@ func identityRotateCommand() *cobra.Command {
             minutes. Refused until Dagu Cloud has had the next key for one hour,
             so that verifiers that cache the keys know it.
   replace   Replace every key with a new one at once, for a key that leaked.
-            Tokens already signed stop verifying, and a running step that uses
-            one fails until its token is replaced. The command says so and asks
-            first. --yes replaces without asking, and is needed without a
-            terminal.
+            Google Cloud and Vault trust the old keys, also the leaked one,
+            until you send them the new key, with the command that this prints.
+            AWS and Azure trust the old keys until their copy of Dagu Cloud's
+            keys expires, for which neither documents a time. A running step can
+            fail until its token is replaced. The command asks first. --yes
+            replaces without asking, and is needed without a terminal.
 
 It asks the server, which must be running.`,
 		ValidArgs: []string{
@@ -204,8 +206,9 @@ It asks the server, which must be running.`,
 		step := api.IdentityRotationStep(args[0])
 		if step == api.IdentityRotationStepReplace {
 			confirmed, err := confirmIdentityChange(ctx,
-				"This publishes only a new key. Tokens already signed stop verifying, so a running step that uses one fails until its token is replaced. "+
-					"A verifier that holds uploaded or cached keys refuses every token until it has the new key.")
+				"This replaces every key with a new one. Google Cloud and Vault trust the old keys, also a leaked one, until you send them the new key. "+
+					"AWS and Azure trust the old keys until their copy of Dagu Cloud's keys expires, for which neither documents a time. "+
+					"Each provider refuses new tokens until it has the new key, and a running step can fail until its token is replaced.")
 			if err != nil || !confirmed {
 				return err
 			}
@@ -239,8 +242,14 @@ func printRotation(ctx *Context, status *api.IdentityStatus, step api.IdentityRo
 	if step == api.IdentityRotationStepActivate {
 		return nil
 	}
-	_, err := fmt.Fprintln(out, "Google Cloud and Vault hold the keys themselves: for each identity there, apply what "+
-		"'dagu identity setup --provider-exists' prints. The server sends the keys to Dagu Cloud itself; "+
-		"'dagu identity show' says whether it has them.")
+	trust := "Google Cloud and Vault hold the keys themselves."
+	if step == api.IdentityRotationStepReplace {
+		trust = "AWS and Azure trust the old keys until their copy of Dagu Cloud's keys expires, for which neither documents a time.\n" +
+			"Google Cloud and Vault trust the old keys, also a leaked one, until you send them the new key."
+	}
+	_, err := fmt.Fprintln(out, trust+" For each pool provider and auth mount there, run on the server's host:\n\n"+
+		"  dagu identity setup <gcp|vault> <settings> --format cli --provider-exists | sh\n\n"+
+		"Where Terraform made it, apply a new configuration instead, which '--format terraform' prints without --provider-exists.\n"+
+		"The server sends the keys to Dagu Cloud itself; 'dagu identity show' says whether it has them.")
 	return err
 }

@@ -278,9 +278,11 @@ activates a key and withdraws every other one, without the 20 minutes of a
 retired key: a setup applied in that time would keep the leaked key trusted.
 A withdrawn key signs no token. It only proves the upload that replaces it, and
 is deleted after that.
-Tokens that the old keys signed stop verifying. The admin then applies the new
-setup to each verifier that holds uploaded keys;
-Dagu Cloud drops the old keys on the upload that the rotation sends.
+This alone does not make a provider refuse the tokens of the leaked key. Google
+Cloud and Vault trust it until the admin applies the new setup there, which
+replaces their keys, so `rotate replace` prints the command for that. Dagu Cloud
+drops the old keys on the upload that the rotation sends, but AWS and Azure trust
+them until their copy expires, for which neither documents a time.
 
 ### Naming an identity
 

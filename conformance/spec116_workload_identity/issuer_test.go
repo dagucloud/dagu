@@ -75,7 +75,8 @@ func (s *issuerServer) start(t *testing.T) {
 
 // Spec 116 "Key Rotation": the server publishes a next key at once, activates it
 // only after Dagu Cloud had it for an hour, and replaces every key at once only
-// when told twice.
+// when told twice. Then it says how to send the new key to the providers that
+// trust the old ones.
 func TestRotate(t *testing.T) {
 	t.Parallel()
 	s := newIssuerServer(t)
@@ -109,11 +110,22 @@ func TestRotate(t *testing.T) {
 
 	unconfirmed := s.identity("rotate", "replace")
 	unconfirmed.ExpectNonZeroExitCode()
-	assert.Contains(t, unconfirmed.Stdout(), "Tokens already signed stop verifying")
+	assert.Contains(t, unconfirmed.Stdout(), "Google Cloud and Vault trust the old keys, also a leaked one, until you send them the new key")
 	assert.Equal(t, both, published())
 
-	s.identity("rotate", "replace", "--yes").ExpectExitCode(0)
+	done := s.identity("rotate", "replace", "--yes")
+	done.ExpectExitCode(0)
+	expectStdout(t, done, "dagu identity setup <gcp|vault> <settings> --format cli --provider-exists | sh")
 	replaced := published()
 	require.Len(t, replaced, 1)
 	assert.NotContains(t, both, replaced[0])
+
+	// The command that it prints sends the new key alone.
+	script := s.identity("setup", "gcp", "--pool-provider", "projects/1/locations/global/workloadIdentityPools/dagu/providers/osaka",
+		"--scope", "server", "--format", "cli", "--provider-exists")
+	script.ExpectExitCode(0)
+	expectStdout(t, script, replaced[0])
+	for _, old := range both {
+		assert.NotContains(t, script.Stdout(), old)
+	}
 }
