@@ -179,7 +179,7 @@ steps:
 		subject, _ := claims["sub"].(string)
 		assert.True(t, strings.HasSuffix(subject, ":namespace:ops:dag:etl"), subject)
 		for claim, want := range map[string]string{
-			"dag": "etl", "dag_source": "dag", "root_dag": "dag:etl", "run_id": runID, "root_run_id": runID, "step": step,
+			"dag": "dag:etl", "root_dag": "dag:etl", "run_id": runID, "root_run_id": runID, "step": step,
 		} {
 			assert.Equal(t, want, claims[claim], claim)
 		}

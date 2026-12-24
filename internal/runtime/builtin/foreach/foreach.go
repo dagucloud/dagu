@@ -639,6 +639,7 @@ func contextWithItemScope(ctx context.Context, stepName, alias string, index int
 	// name keeps one step's item apart from another's whose name holds
 	// brackets.
 	env.ForeachItem += fmt.Sprintf("%q[%d]", stepName, index)
+	env.ForeachItemKey += fmt.Sprintf("%q[%q]", stepName, key)
 	return runtime.WithEnv(ctx, env), nil
 }
 
