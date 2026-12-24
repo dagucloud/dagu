@@ -10,10 +10,11 @@
 // relays the commands of steps to init in it, serves its network with
 // package egress, and saves its files once it was idle for half a minute; a
 // step that asks during a save gets the sandbox at once. It outlives the run
-// that started it, and ends after five idle minutes, or on SIGTERM; both
-// save and stop the sandbox. When the sandbox ends without a save after a
-// step used it, also with its owner, the step that starts it next hears
-// that its files may lack changes.
+// that started it. After five idle minutes, and on SIGTERM, it saves and
+// stops the sandbox, and ends; a SIGTERM that reaches runsc too, as at a
+// shutdown of the host, can end the sandbox before the save. When the
+// sandbox ends without a save after a step used it, also with its owner,
+// the step that starts it next hears that its files may lack changes.
 //
 //	process of a step                 owner                       sandbox
 //	Open     -- lease ------------->  queue, settings, start  ->  init

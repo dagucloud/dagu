@@ -692,7 +692,9 @@ func (o *owner) startIdle() *idleTime {
 
 // terminate saves and stops the sandbox, and ends the owner, on SIGTERM.
 // Commands that run end with the sandbox: a wait for them could outlast
-// the time before a SIGKILL follows, which loses the save.
+// the time before a SIGKILL follows, which loses the save. A SIGTERM that
+// reaches runsc too, as at a shutdown of the host, can end the sandbox
+// before the save; the next step then hears what its files may lack.
 func (o *owner) terminate() {
 	o.stop()
 	o.end(nil)
