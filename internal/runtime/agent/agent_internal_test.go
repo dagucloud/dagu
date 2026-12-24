@@ -347,8 +347,11 @@ func TestWithDeclaredValuesUnresolvedSecret(t *testing.T) {
 	caller = runtime.WithEnv(caller, runtime.NewEnv(caller, ir.Step{Name: "call"}))
 	child := &ir.DAG{Name: "child", Secrets: []secretref.Ref{{Name: "PASSWORD"}}}
 	ctx := runtime.NewContext(caller, child, "child-run", "", runtime.WithInheritedEnvs(inherited))
+	newContext := func(dag *ir.DAG, _ []string) context.Context {
+		return runtime.NewContext(caller, dag, "child-run", "")
+	}
 
-	got, err := runtime.ResolveString(withDeclaredValues(ctx, nil, nil), "${PASSWORD}", cmnvalue.ExecutorConfigField("ssh"))
+	got, err := runtime.ResolveString(withDeclaredValues(ctx, nil, nil, newContext), "${PASSWORD}", cmnvalue.ExecutorConfigField("ssh"))
 	require.NoError(t, err)
 	require.Equal(t, "${PASSWORD}", got)
 }

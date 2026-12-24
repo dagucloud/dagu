@@ -20,11 +20,16 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/dagucloud/dagu/v2/internal/cmd"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/profile"
+	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/dagucloud/dagu/v2/internal/test/intgharness"
 	"github.com/google/uuid"
@@ -1352,25 +1357,9 @@ func TestSubDAG_FieldsReadChildValues(t *testing.T) {
 	sshChild, sshCaller := harness.StartSSHServer(t, login), harness.StartSSHServer(t, login)
 	mailPort, sender := startMailRecorder(t)
 
-	// Docker and S3 refuse a request once its values are recorded.
-	var pulled, registryLogin, s3Key atomic.Value
-	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.HasSuffix(r.URL.Path, "/info"):
-			_, _ = io.WriteString(w, `{"OSType":"linux","Architecture":"amd64"}`)
-			return
-		case strings.HasSuffix(r.URL.Path, "/images/create"):
-			var auth struct{ Username, Password string }
-			data, _ := base64.URLEncoding.DecodeString(r.Header.Get("X-Registry-Auth"))
-			_ = json.Unmarshal(data, &auth)
-			registryLogin.Store(auth.Username + ":" + auth.Password)
-			pulled.Store(path.Base(r.URL.Query().Get("fromImage")))
-		}
-		http.NotFound(w, r)
-	}))
-	t.Cleanup(daemon.Close)
-	t.Setenv("DOCKER_HOST", "tcp://"+daemon.Listener.Addr().String())
-	t.Setenv("DAGU_CONTAINER_RUNTIME", "")
+	pulled, registryLogin := startPullRecorder(t)
+	// S3 refuses a request once its key is recorded.
+	var s3Key atomic.Value
 	bucket := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, credential, _ := strings.Cut(r.Header.Get("Authorization"), "Credential=")
 		key, _, _ := strings.Cut(credential, "/")
@@ -1412,6 +1401,7 @@ preconditions:
   - {condition: "${NESTED_SECRET}", expected: child-only-x}
   - {condition: "${INHERITED}", expected: parent}
   - {condition: "${GIVEN}", expected: passed}
+  - {condition: "${OWN_NAME}", expected: child}
   - {condition: "${dates.child_day} ${dates.parent_day}", expected: 're:^[0-9-]+ [0-9-]+$'}
   - {condition: "${params}", expected: 're:"CHILD_PARAM":"param"'}
   - {condition: "${DAG_PARAMS_JSON}", expected: 're:"CHILD_PARAM":"param"'}
@@ -1610,12 +1600,140 @@ env:
   - INHERITED: "${PARENT_ENV}"
   - OWN_PASSWORD: "${DOLLAR_SECRET}"
   - GIVEN: child
+  - OWN_NAME: "${context.dag.name}"
 secrets:
   - {name: CHILD_SECRET, provider: env, key: CHILD_KEY}
   - {name: SHARED_SECRET, provider: env, key: CHILD_SHARED_KEY}
   - {name: DOLLAR_SECRET, provider: env, key: CHILD_DOLLAR_KEY}
 `+tt.child)
 			require.Equal(t, tt.want, tt.got(runChild(t, th, dag)))
+		})
+	}
+}
+
+// TestSubDAG_FieldsMatchTopLevel compares a child run in this process with a
+// top-level run of the same DAG. Each source of values, and each pair of them,
+// gives the DAG a name. A DAG-level field reads the name directly and through
+// each kind of declaration. The step that calls the child sets all the names.
+func TestSubDAG_FieldsMatchTopLevel(t *testing.T) {
+	sources := []string{"BASE", "DOTENV", "PARAM", "ENV", "DEFAULT", "DEFAULT_SECRET", "SELECTED", "SELECTED_SECRET", "SECRET"}
+	declared := make(map[string]string)
+	declare := func(source, name, value string) {
+		switch source {
+		case "DOTENV":
+			declared[source] += fmt.Sprintf("%s='%s'\n", name, value)
+		case "SECRET":
+			t.Setenv("KEY_OF_"+name, value)
+			declared[source] += fmt.Sprintf("  - {name: %s, provider: env, key: KEY_OF_%s}\n", name, name)
+		default:
+			declared[source] += fmt.Sprintf("  - %s: \"%s\"\n", name, value)
+		}
+	}
+	var names []string
+	values := make(map[string]map[string]string)
+	for i, first := range sources {
+		values[first] = make(map[string]string)
+		for _, second := range sources[:i+1] {
+			// A profile has one value for a name.
+			if first == second+"_SECRET" {
+				continue
+			}
+			name := first + "_AND_" + second
+			names = append(names, name)
+			values[first][name], values[second][name] = "from "+first, "from "+second
+		}
+	}
+	var field, callerEnv strings.Builder
+	read := func(name string) {
+		fmt.Fprintf(&field, "      %s=${%s}\n", name, name)
+		fmt.Fprintf(&callerEnv, "      - %s: from caller\n", name)
+	}
+	for _, name := range names {
+		read(name)
+		for _, reader := range []string{"BASE", "DOTENV", "PARAM", "ENV"} {
+			// The values of a dotenv file resolve in no fixed order.
+			if reader == "DOTENV" && values[reader][name] != "" {
+				continue
+			}
+			declare(reader, reader+"_READS_"+name, "<${"+name+"}>")
+			read(reader + "_READS_" + name)
+		}
+		declare("ENV", "NESTED_READS_"+name, "<${ENV_READS_"+name+"}>")
+		read("NESTED_READS_" + name)
+	}
+	// The values come last, so the env entries above refer to later ones.
+	for source, given := range values {
+		for name, value := range given {
+			declare(source, name, value)
+		}
+	}
+
+	for _, host := range []string{"unset", "set"} {
+		t.Run("Host="+host, func(t *testing.T) {
+			if host == "set" {
+				for _, name := range names {
+					t.Setenv(name, "from host")
+				}
+			}
+			_, login := startPullRecorder(t)
+			th := test.Setup(t)
+			require.NoError(t, os.WriteFile(th.Config.Paths.BaseConfig, []byte("env:\n"+declared["BASE"]), 0o600))
+
+			options := agent.Options{
+				ProfileStore: file.NewProfileStore(th.Context, th.Config, th.Backend.Collection(persis.CollectionProfiles)),
+				SecretStore:  file.NewSecretStore(th.Context, th.Config, th.Backend.Collection(persis.CollectionSecrets)),
+				ProfileName:  "selected",
+			}
+			defaults, err := profile.NewInherited(profile.GlobalInheritedRef(), profile.InheritedCreateInput{}, time.Now())
+			require.NoError(t, err)
+			selected, err := profile.New(profile.CreateInput{Name: options.ProfileName}, time.Now())
+			require.NoError(t, err)
+			manager := profile.NewManager(options.ProfileStore, options.SecretStore)
+			for source, p := range map[string]*profile.Profile{"DEFAULT": defaults, "SELECTED": selected} {
+				require.NoError(t, options.ProfileStore.Create(th.Context, p))
+				for name, value := range values[source] {
+					p, err = manager.SetVariable(th.Context, p, name, value, "test")
+					require.NoError(t, err)
+				}
+				for name, value := range values[source+"_SECRET"] {
+					p, err = manager.SetSecret(th.Context, p, name, value, "test")
+					require.NoError(t, err)
+				}
+			}
+
+			child := `
+dotenv: '` + th.TempFile(t, "child.env", []byte(declared["DOTENV"])) + `'
+params:
+` + declared["PARAM"] + `
+env:
+` + declared["ENV"] + `
+secrets:
+` + declared["SECRET"] + `
+registry_auths:
+  registry.test:
+    password: none
+    username: |
+` + field.String() + `
+steps:
+  - action: docker.run
+    with: {image: "registry.test/app", pull: always}
+`
+			// The field gives its value to the daemon, which refuses the pull.
+			run := func(dag test.DAG) any {
+				require.Error(t, dag.Agent(test.WithAgentOptions(options)).Run(th.Context))
+				return login.Swap("")
+			}
+			topLevel := run(th.DAG(t, child))
+			require.Contains(t, topLevel, "\nSECRET_AND_PARAM=from SECRET\n")
+			require.Equal(t, topLevel, run(th.DAG(t, `
+steps:
+  - action: dag.run
+    with: {dag: child}
+    env:
+`+callerEnv.String()+`
+---
+name: child
+`+child)))
 		})
 	}
 }
@@ -1727,6 +1845,31 @@ func runChild(t *testing.T, th test.Helper, dag test.DAG) *ir.DAGRunStatus {
 	child, err := attempt.ReadStatus(th.Context)
 	require.NoError(t, err)
 	return child
+}
+
+// startPullRecorder starts a Docker daemon that refuses each pull once it has
+// the name of the image and the login, as user:password.
+func startPullRecorder(t *testing.T) (image, login *atomic.Value) {
+	t.Helper()
+	image, login = new(atomic.Value), new(atomic.Value)
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/info"):
+			_, _ = io.WriteString(w, `{"OSType":"linux","Architecture":"amd64"}`)
+			return
+		case strings.HasSuffix(r.URL.Path, "/images/create"):
+			var auth struct{ Username, Password string }
+			data, _ := base64.URLEncoding.DecodeString(r.Header.Get("X-Registry-Auth"))
+			_ = json.Unmarshal(data, &auth)
+			login.Store(auth.Username + ":" + auth.Password)
+			image.Store(path.Base(r.URL.Query().Get("fromImage")))
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(daemon.Close)
+	t.Setenv("DOCKER_HOST", "tcp://"+daemon.Listener.Addr().String())
+	t.Setenv("DAGU_CONTAINER_RUNTIME", "")
+	return image, login
 }
 
 // startMailRecorder starts an SMTP server without TLS or login. It returns the
