@@ -202,39 +202,53 @@ describe('SandboxesPage', () => {
   });
 
   // A namespace delete leaves the sandboxes of the namespace, which a user
-  // with a role in every namespace stops and deletes with that role.
-  it('stops a sandbox of a namespace that no longer exists, and opens no terminal in it', async () => {
+  // with a role in every namespace stops and deletes with that role. The
+  // page tells them from those of a namespace created again under the same
+  // name, and names the deleted namespace by its ID.
+  it('stops a sandbox of a deleted namespace by its ID, and opens no terminal in it', async () => {
+    const deletedNamespaceId = '0b6d1a3e-5c1f-4e7a-9d0b-2f8c1e6a7b3d';
     answer([
-      sandbox('old', { namespace: 'gone', state: SandboxState.running }),
+      sandbox('dev', { namespace: 'team', state: SandboxState.running }),
+      sandbox('dev', {
+        namespace: 'team',
+        deletedNamespaceId,
+        state: SandboxState.running,
+      }),
     ]);
     const POST = vi.fn().mockResolvedValue({});
     useClientMock.mockReturnValue({ POST, DELETE: vi.fn() });
     renderPage('local', {
       enabled: true,
-      namespaces: [
-        {
-          name: 'default',
-          displayName: '',
-          state: 'active',
-          role: UserRole.admin,
-        } as never,
-      ],
+      namespaces: ['default', 'team'].map(
+        (name) =>
+          ({
+            name,
+            displayName: '',
+            state: 'active',
+            role: UserRole.admin,
+          }) as never
+      ),
     });
 
-    await openActions('old');
+    const [, created, deleted] = screen.getAllByRole('row');
+    expect(within(created!).queryByText('Deleted')).toBeNull();
+    within(deleted!).getByText('Deleted');
+    await userEvent.click(
+      within(deleted!).getByRole('button', { name: 'Actions for dev' })
+    );
     expect(
       screen.getAllByRole('menuitem').map((item) => item.textContent)
     ).toEqual(['Stop', 'Delete']);
     await userEvent.click(screen.getByRole('menuitem', { name: 'Stop' }));
     await userEvent.click(
       within(
-        screen.getByRole('dialog', { name: 'Stop sandbox old' })
+        screen.getByRole('dialog', { name: 'Stop sandbox dev' })
       ).getByRole('button', { name: 'Stop' })
     );
 
     expect(POST).toHaveBeenCalledWith('/sandboxes/{namespace}/{name}/stop', {
       params: {
-        path: { namespace: 'gone', name: 'old' },
+        path: { namespace: deletedNamespaceId, name: 'dev' },
         query: { remoteNode: 'local' },
       },
     });

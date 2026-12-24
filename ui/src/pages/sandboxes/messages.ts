@@ -16,6 +16,9 @@ export const sandboxMessages = defineMessages({
     'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.':
       'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.',
     Kept: 'Kept',
+    Deleted: 'Deleted',
+    'This namespace no longer exists. A namespace created again under its name has none of its sandboxes.':
+      'This namespace no longer exists. A namespace created again under its name has none of its sandboxes.',
     'This host cannot run a sandbox': 'This host cannot run a sandbox',
     'Each sandboxed step fails here until the host has what is missing.':
       'Each sandboxed step fails here until the host has what is missing.',
@@ -65,6 +68,9 @@ export const sandboxMessages = defineMessages({
     'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.':
       '有人在其中打开过 shell，其中可能保存了登录信息，因此 Dagu 从不自行删除它。',
     Kept: '已保留',
+    Deleted: '已删除',
+    'This namespace no longer exists. A namespace created again under its name has none of its sandboxes.':
+      '此命名空间已不存在。以其名称重新创建的命名空间不含它的任何沙箱。',
     'This host cannot run a sandbox': '此主机无法运行沙箱',
     'Each sandboxed step fails here until the host has what is missing.':
       '在主机补齐缺少的内容之前，这里的每个沙箱步骤都会失败。',
@@ -114,6 +120,9 @@ export const sandboxMessages = defineMessages({
     'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.':
       '人がシェルを開いたため、サインイン情報を保持している可能性があります。Dagu が自動で削除することはありません。',
     Kept: '保持',
+    Deleted: '削除済み',
+    'This namespace no longer exists. A namespace created again under its name has none of its sandboxes.':
+      'この名前空間はもう存在しません。同じ名前で作り直した名前空間には、そのサンドボックスはありません。',
     'This host cannot run a sandbox':
       'このホストではサンドボックスを実行できません',
     'Each sandboxed step fails here until the host has what is missing.':
@@ -165,6 +174,9 @@ export const sandboxMessages = defineMessages({
     'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.':
       'Eine Person hat darin eine Shell geöffnet, die eine Anmeldung enthalten kann. Daher löscht Dagu sie nie von selbst.',
     Kept: 'Behalten',
+    Deleted: 'Gelöscht',
+    'This namespace no longer exists. A namespace created again under its name has none of its sandboxes.':
+      'Dieser Namespace existiert nicht mehr. Ein unter seinem Namen neu erstellter Namespace hat keine seiner Sandboxes.',
     'This host cannot run a sandbox':
       'Dieser Host kann keine Sandbox ausführen',
     'Each sandboxed step fails here until the host has what is missing.':
@@ -216,6 +228,9 @@ export const sandboxMessages = defineMessages({
     'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.':
       'Une personne y a ouvert un shell, qui peut contenir une connexion. Dagu ne le supprime donc jamais de lui-même.',
     Kept: 'Conservé',
+    Deleted: 'Supprimé',
+    'This namespace no longer exists. A namespace created again under its name has none of its sandboxes.':
+      'Cet espace de noms n’existe plus. Un espace de noms recréé sous son nom n’a aucun de ses bacs à sable.',
     'This host cannot run a sandbox':
       'Cet hôte ne peut pas exécuter de bac à sable',
     'Each sandboxed step fails here until the host has what is missing.':
