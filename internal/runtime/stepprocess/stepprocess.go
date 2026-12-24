@@ -86,6 +86,10 @@ func (p *Host) Stop(req cmdutil.StopRequest) error {
 	return err
 }
 
+// errKilledWhileStarting is the error of a sandboxed process whose start a
+// kill ended.
+var errKilledWhileStarting = errors.New("step killed while the sandbox started its command")
+
 // sandboxed is a process in the sandbox of a step. Its command starts in
 // the background, since the sandbox can answer the start late or never,
 // and no caller may wait for that.
@@ -101,16 +105,18 @@ type sandboxed struct {
 	// started is closed once the start ended, and startErr tells how.
 	started  chan struct{}
 	startErr error
-	// stop is the latest termination that came while the command started.
+	// stop is what the command gets once it runs, of the stops that came
+	// while it started: a kill, or else the latest graceful stop.
 	stop *cmdutil.StopRequest
 }
 
 // StartSandboxed starts cmd, a command of the sandbox of a step, and returns
-// at once. A termination while the command starts ends the start, and Wait
-// returns ErrStoppedBeforeStart, unless the command started at that moment:
-// then the command gets the signal of the termination. Another signal is
-// lost, as for a process that does not exist yet. ctx is the context of the
-// step.
+// at once. A stop while the command starts reaches the command once it
+// runs. A kill also ends a start that has not ended, since the sandbox may
+// never answer it: Wait then returns an error that says so, and the
+// sandbox kills the command if it started it. A signal that ends no
+// process is lost while the command starts, as for a process that does not
+// exist yet. ctx is the context of the step.
 func StartSandboxed(ctx context.Context, cmd *guest.Cmd) Process {
 	start, endStart := context.WithCancelCause(context.Background())
 	p := &sandboxed{ctx: ctx, cmd: cmd, endStart: endStart, started: make(chan struct{})}
@@ -118,8 +124,7 @@ func StartSandboxed(ctx context.Context, cmd *guest.Cmd) Process {
 	return p
 }
 
-// start starts the command, and stops a command that started as a
-// termination came.
+// start starts the command, and gives it the stop that came meanwhile.
 func (p *sandboxed) start(ctx context.Context) {
 	err := p.cmd.StartContext(ctx)
 	p.endStart(nil)
@@ -132,7 +137,7 @@ func (p *sandboxed) start(ctx context.Context) {
 		return
 	}
 	if err := p.signal(*stop); err != nil {
-		logger.Warn(p.ctx, "Failed to stop the command of the step, which started as the stop came", tag.Error(err))
+		logger.Warn(p.ctx, "Failed to stop the command of the step, which started after the stop", tag.Error(err))
 	}
 }
 
@@ -144,8 +149,7 @@ func (p *sandboxed) Wait() error {
 	return p.cmd.Wait()
 }
 
-// Stop ends the start of the command on a termination, and signals the
-// command once it runs.
+// Stop signals the command, once it runs. A kill also ends the start.
 func (p *sandboxed) Stop(req cmdutil.StopRequest) error {
 	p.mu.Lock()
 	select {
@@ -158,9 +162,11 @@ func (p *sandboxed) Stop(req cmdutil.StopRequest) error {
 		return p.signal(req)
 	default:
 	}
-	if req.Intent.IsTermination() {
+	if req.Intent.IsTermination() && (p.stop == nil || !p.stop.Intent.IsForce()) {
 		p.stop = &req
-		p.endStart(ErrStoppedBeforeStart)
+	}
+	if req.Intent.IsForce() {
+		p.endStart(errKilledWhileStarting)
 	}
 	p.mu.Unlock()
 	return nil

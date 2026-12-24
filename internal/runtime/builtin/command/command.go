@@ -165,11 +165,6 @@ func (e *commandExecutor) startAndWait(ctx context.Context, start func() (steppr
 		e.exitCode = 124 // Standard timeout exit code
 		return ctx.Err()
 	case err := <-waitDone:
-		if errors.Is(err, stepprocess.ErrStoppedBeforeStart) {
-			// The stop came while the command started in a sandbox: no
-			// command ran, as for a stop before the start.
-			return err
-		}
 		if err != nil {
 			e.exitCode = exitCodeFromError(err)
 			if tail := e.stderrTail.Tail(); tail != "" {

@@ -64,27 +64,20 @@ func TestSandboxedStepLinks(t *testing.T) {
 	require.NoError(t, host.makeDir())
 }
 
-// A stop, a kill, or a timeout ends a sandboxed command whose start init
-// never answers, and neither a stop nor a kill waits for that start. A step
-// that stopped so ran no command, and keeps its exit code.
+// Neither a stop nor a kill of a sandboxed step waits for a start of its
+// command that init never answers. A kill or a timeout ends the step and
+// the stream, so that init ends what it started, also after a stop.
 func TestSandboxedStartUnanswered(t *testing.T) {
-	for name, tc := range map[string]struct {
-		end  func(*commandExecutor) error
-		want error
-	}{
-		"stop": {
-			end:  func(e *commandExecutor) error { return e.Stop(cmdutil.TerminationFromSignal(syscall.SIGTERM)) },
-			want: stepprocess.ErrStoppedBeforeStart,
-		},
-		"kill": {
-			end:  func(e *commandExecutor) error { return e.Kill(syscall.SIGKILL) },
-			want: stepprocess.ErrStoppedBeforeStart,
-		},
-		"timeout": {want: context.DeadlineExceeded},
+	stop := func(e *commandExecutor) error { return e.Stop(cmdutil.TerminationFromSignal(syscall.SIGTERM)) }
+	kill := func(e *commandExecutor) error { return e.Kill(syscall.SIGKILL) }
+	for name, ends := range map[string][]func(*commandExecutor) error{
+		"stop and kill": {stop, kill},
+		"kill":          {kill},
+		"timeout":       nil,
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := setupTestContext(t, nil, ir.Step{})
-			if tc.end == nil {
+			if ends == nil {
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithTimeout(ctx, 200*time.Millisecond)
 				defer cancel()
@@ -95,10 +88,12 @@ func TestSandboxedStartUnanswered(t *testing.T) {
 			go func() {
 				ran <- e.startAndWait(ctx, func() (stepprocess.Process, error) { return stepprocess.StartSandboxed(ctx, cmd), nil })
 			}()
-			if tc.end != nil {
+			if ends != nil {
 				<-init.Started
+			}
+			for _, end := range ends {
 				ended := make(chan error, 1)
-				go func() { ended <- tc.end(e) }()
+				go func() { ended <- end(e) }()
 				select {
 				case err := <-ended:
 					require.NoError(t, err)
@@ -106,11 +101,17 @@ func TestSandboxedStartUnanswered(t *testing.T) {
 					t.Fatal("the stop waited for the start")
 				}
 			}
-			require.ErrorIs(t, <-ran, tc.want)
+			err := <-ran
 			<-init.Closed
-			if tc.end != nil {
-				assert.Zero(t, e.ExitCode())
+			if ends == nil {
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				return
 			}
+			// Unlike a stop before the start, the kill may have ended a
+			// command that the sandbox started, so the step does not exit
+			// with 0.
+			require.Error(t, err)
+			assert.Equal(t, 1, e.ExitCode())
 		})
 	}
 }

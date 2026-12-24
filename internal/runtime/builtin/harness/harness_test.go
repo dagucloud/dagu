@@ -2859,26 +2859,20 @@ func TestSettleDiscardedSessionWaitsForSubagent(t *testing.T) {
 	})
 }
 
-// A stop, a kill, or a timeout ends the CLI of a sandboxed step whose start
-// init never answers, and neither a stop nor a kill waits for that start.
+// Neither a stop nor a kill of a sandboxed step waits for a start of its
+// CLI that init never answers. A kill or a timeout ends the step and the
+// stream, so that init ends what it started, also after a stop.
 func TestSandboxedStartUnanswered(t *testing.T) {
-	for name, tc := range map[string]struct {
-		end  func(*harnessExecutor) error
-		want error
-	}{
-		"stop": {
-			end:  func(e *harnessExecutor) error { return e.Stop(cmdutil.TerminationFromSignal(syscall.SIGTERM)) },
-			want: stepprocess.ErrStoppedBeforeStart,
-		},
-		"kill": {
-			end:  func(e *harnessExecutor) error { return e.Kill(syscall.SIGKILL) },
-			want: stepprocess.ErrStoppedBeforeStart,
-		},
-		"timeout": {want: context.DeadlineExceeded},
+	stop := func(e *harnessExecutor) error { return e.Stop(cmdutil.TerminationFromSignal(syscall.SIGTERM)) }
+	kill := func(e *harnessExecutor) error { return e.Kill(syscall.SIGKILL) }
+	for name, ends := range map[string][]func(*harnessExecutor) error{
+		"stop and kill": {stop, kill},
+		"kill":          {kill},
+		"timeout":       nil,
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := newHarnessTestContext(t, nil, ir.Step{Name: "agent"})
-			if tc.end == nil {
+			if ends == nil {
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithTimeout(ctx, 200*time.Millisecond)
 				defer cancel()
@@ -2894,10 +2888,12 @@ func TestSandboxedStartUnanswered(t *testing.T) {
 				_, err := e.startAndWaitLocked(ctx, start, stdout, runtime.NewOutputTail(ctx, io.Discard), nil)
 				ran <- err
 			}()
-			if tc.end != nil {
+			if ends != nil {
 				<-init.Started
+			}
+			for _, end := range ends {
 				ended := make(chan error, 1)
-				go func() { ended <- tc.end(e) }()
+				go func() { ended <- end(e) }()
 				select {
 				case err := <-ended:
 					require.NoError(t, err)
@@ -2905,8 +2901,13 @@ func TestSandboxedStartUnanswered(t *testing.T) {
 					t.Fatal("the stop waited for the start")
 				}
 			}
-			require.ErrorIs(t, <-ran, tc.want)
+			err = <-ran
 			<-init.Closed
+			if ends == nil {
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				return
+			}
+			require.Error(t, err)
 		})
 	}
 }
