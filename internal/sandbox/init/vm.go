@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path"
 
 	"golang.org/x/sys/unix"
@@ -86,6 +87,9 @@ func openConsole() (*os.File, error) {
 		closeFD(fd)
 		return nil, fmt.Errorf("open the console: %w", err)
 	}
+	// A write to standard error after the host closed the console fails,
+	// instead of ending init before the VM stops.
+	signal.Notify(make(chan os.Signal, 1), unix.SIGPIPE)
 	return os.NewFile(uintptr(fd), "console"), nil
 }
 
