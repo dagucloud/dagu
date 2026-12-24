@@ -55,7 +55,7 @@ A DAG can use declared files from its working directory with the same isolated w
 
 - Each independently executed retry creates a fresh snapshot from the DAG working directory.
 - A retry on the host that ran the previous attempt keeps the run work directory and writes the snapshot over it. A snapshot entry replaces whatever is at its path, also a file that a step changed. Every other file stays, such as those that steps wrote.
-- A file that was in an earlier snapshot, and that the DAG working directory no longer has, therefore stays in the run work directory.
+- When every declaration still matches, a file of an earlier snapshot that the DAG working directory no longer has therefore stays in the run work directory, such as one deleted from a declared directory.
 
 ### Waiting runs
 
