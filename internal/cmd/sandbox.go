@@ -240,7 +240,10 @@ If there is no sandbox of the name, it makes one with the defaults of the field
 sandbox, from the image of --image if it is given, and says so. It takes a
 sandbox that runs or is stopped with the settings that it has, but
 sandbox.deny_network of this host. Dagu never deletes a sandbox by itself once a
-person opened a shell in it.`,
+person opened a shell in it.
+
+The shell finds the agent CLIs that Dagu downloaded for steps on this host, after
+the programs of the image, so that a person can sign them in.`,
 	}, []commandLineFlag{sandboxImageFlag}, sandboxShellArgs, runSandboxShell)
 }
 
@@ -258,7 +261,7 @@ func runSandboxShell(ctx *Context, args []string) error {
 		return err
 	}
 	name := args[0]
-	sb, err := owner.OpenShell(ctx, sandboxstep.HostOf(ctx.Config), owner.ShellRequest{
+	sb, err := sandboxstep.OpenShell(ctx, sandboxstep.HostOf(ctx.Config), owner.ShellRequest{
 		Namespace: ctx.namespace.Name,
 		Name:      name,
 		Image:     image,
@@ -285,7 +288,7 @@ func runSandboxShell(ctx *Context, args []string) error {
 // terminal when stdin and stdout are terminals, and holds stdin in raw mode
 // until the command ended, and otherwise passes them as they are. It passes
 // on the signals that would end the command on the host.
-func runShell(ctx context.Context, sb *owner.Sandbox, args []string, stdin, stdout, stderr *os.File) error {
+func runShell(ctx context.Context, sb *sandboxstep.ShellSandbox, args []string, stdin, stdout, stderr *os.File) error {
 	in, out := int(stdin.Fd()), int(stdout.Fd())
 	tty := term.IsTerminal(in) && term.IsTerminal(out)
 	var vars []string

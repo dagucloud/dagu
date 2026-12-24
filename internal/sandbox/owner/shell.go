@@ -60,20 +60,33 @@ func OpenShell(ctx context.Context, host Host, req ShellRequest) (*Sandbox, erro
 }
 
 // Shell returns a command of the sandbox that runs args, or the shell of
-// root without them, in /root, as "dagu sandbox shell" does. It sees no
-// folder of the host. Its variables are those of Env, then IS_SANDBOX=1,
+// root without them, in /root, as "dagu sandbox shell" does. Of the host,
+// it sees only tools, folders of programs, read-only and at the end of its
+// PATH. Its variables are those of Env, then IS_SANDBOX=1 and that PATH,
 // and then vars, such as TERM, each of which replaces one of its name. The
 // caller sets the terminal, the input, and the output.
-func (s *Sandbox) Shell(ctx context.Context, vars []string, args ...string) (*guest.Cmd, error) {
+func (s *Sandbox) Shell(ctx context.Context, tools, vars []string, args ...string) (*guest.Cmd, error) {
 	if len(args) == 0 {
 		args = []string{"/bin/sh", "-c", shellScript}
 	}
-	cmd, err := s.Command(ctx, nil, args[0], args[1:]...)
+	shares := make([]Share, 0, len(tools))
+	for _, dir := range tools {
+		shares = append(shares, Share{Path: dir, ReadOnly: true})
+	}
+	cmd, err := s.Command(ctx, shares, args[0], args[1:]...)
 	if err != nil {
 		return nil, err
 	}
 	cmd.Env = s.Env()
-	for _, v := range append([]string{SandboxVariable + "=1"}, vars...) {
+	set := []string{SandboxVariable + "=1"}
+	if len(tools) > 0 {
+		path := strings.Join(tools, ":")
+		if image := pathOf(cmd.Env); image != "" {
+			path = image + ":" + path
+		}
+		set = append(set, "PATH="+path)
+	}
+	for _, v := range append(set, vars...) {
 		name, _, _ := strings.Cut(v, "=")
 		// A program takes the first entry of a name.
 		cmd.Env = slices.DeleteFunc(cmd.Env, func(e string) bool { return strings.HasPrefix(e, name+"=") })
@@ -81,4 +94,14 @@ func (s *Sandbox) Shell(ctx context.Context, vars []string, args ...string) (*gu
 	}
 	cmd.Dir = shellDir
 	return cmd, nil
+}
+
+// pathOf returns the PATH of env, or "" when env has none.
+func pathOf(env []string) string {
+	for _, v := range env {
+		if value, ok := strings.CutPrefix(v, "PATH="); ok {
+			return value
+		}
+	}
+	return ""
 }

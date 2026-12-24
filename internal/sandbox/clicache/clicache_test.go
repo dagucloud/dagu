@@ -118,6 +118,25 @@ func TestFetch(t *testing.T) {
 	require.NoDirExists(t, left)
 }
 
+// Find gives the program of a build once it is in place, and downloads
+// nothing.
+func TestFind(t *testing.T) {
+	url, requests := server(t, map[string][]byte{"/agent": []byte(program)})
+	dir := t.TempDir()
+	b := agentcli.Build{URL: url + "/agent", SHA256: digest([]byte(program))}
+
+	path, err := Find(dir, "agent", b)
+	require.NoError(t, err)
+	require.Empty(t, path)
+	require.Zero(t, requests.Load())
+
+	fetched, err := Fetch(context.Background(), dir, "agent", "1.0", b, io.Discard)
+	require.NoError(t, err)
+	path, err = Find(dir, "agent", b)
+	require.NoError(t, err)
+	require.Equal(t, fetched, path)
+}
+
 // A build that fails its check leaves nothing in the cache.
 func TestFetchRefuses(t *testing.T) {
 	big := oversized(t, "agent")

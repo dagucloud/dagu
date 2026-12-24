@@ -38,6 +38,9 @@ Not implemented yet:
   none, as for a step in a container.
 - The builds of CLIs of [Agents](#agents) in `max_disk`, `keep_unused`, and
   [Disk Space](#disk-space).
+- The shells of `dagu sandbox shell` and of the terminal of the UI download no
+  build of a CLI of [Agents](#agents). They have a build only once a step on the
+  host made Dagu download it.
 - The rule of [Excluded Folders](#excluded-folders) that the host's folder is
   neither visible nor changed: a command still sees and changes it below
   `/.dagu/shares` (#5611).
@@ -417,6 +420,11 @@ with [`dagu sandbox shell`](#commands) or the terminal of the [UI](#ui-and-rest-
 also before a step used the sandbox. The sign-in is kept as other files are, and
 Dagu does not delete the sandbox [by itself](#disk-space) from then on.
 
+Either shell finds by its name each build that Dagu downloaded on the host and
+that fits the sandbox, after the programs of the image. It sees the builds
+read-only. If Dagu cannot share them with the sandbox, such as on Linux before
+5.12, the shell starts without them and says why.
+
 Without `network`, an agent can send what it can read to any public address: the
 working directory, and the variables and secrets of its step.
 
@@ -548,7 +556,8 @@ but `sandbox.deny_network` of the configuration: like a step, it waits until a
 sandbox that runs with another one is idle, and Dagu then restarts the sandbox.
 
 `shell` starts in `/root`. It sees no working directory unless a step that runs or
-ran since the start of the sandbox shares one.
+ran since the start of the sandbox shares one. It finds the CLIs that Dagu
+downloaded for steps, as [Agents](#agents) says.
 
 The shell is the one that `/etc/passwd` of the sandbox names for root, or
 `/bin/sh`. The command gets a terminal when the standard input and output of

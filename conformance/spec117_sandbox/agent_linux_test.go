@@ -4,10 +4,22 @@
 package spec117_sandbox_test
 
 import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/conformance/harness"
 )
 
 const (
@@ -17,6 +29,11 @@ const (
 	// buildsTimeout is the budget of a run that pulls node:26 and downloads
 	// four builds of CLIs, about 1.3 GB in all.
 	buildsTimeout = 8 * time.Minute
+	// node is the image with glibc of the run with the builds of CLIs.
+	node = "mirror.gcr.io/library/node:26"
+	// adminPassword is the password of the administrator of the server
+	// whose terminal these tests open.
+	adminPassword = "adminpass"
 )
 
 // claudeStub is a CLI of the provider claude: it tells how it ran, or fails
@@ -113,6 +130,9 @@ func TestSandboxAgent(t *testing.T) {
 // host: the build for glibc to an image with glibc, the static builds of
 // codex and goose, and the build for musl to an image with musl. Each
 // starts. goose run takes no --version, so goose shows its help instead.
+// A shell of dagu sandbox shell, and one of the terminal of the UI, then
+// finds the builds that fit its sandbox by their names, as a person who
+// signs a CLI in types them, and downloads nothing.
 func TestSandboxAgentBuilds(t *testing.T) {
 	t.Parallel()
 
@@ -134,4 +154,92 @@ func TestSandboxAgentBuilds(t *testing.T) {
 	require.Contains(t, steps["claude"].Stderr, downloadLine+"claude 2.1.353")
 	require.NotContains(t, steps["claude_again"].Stderr, downloadLine)
 	require.Contains(t, steps["claude_musl"].Stderr, downloadLine+"claude 2.1.353")
+
+	for name, image := range map[string]string{"sign-in": node, "sign-in-musl": alpine} {
+		shell := h.dagu.RunWithEnv(h.env, "sandbox", "shell", name, "--image", image, "--", "sh", "-c", "claude --version; codex --version")
+		shell.ExpectExitCode(0)
+		require.Contains(t, shell.Stdout(), "2.1.353 (Claude Code)", image)
+		require.Contains(t, shell.Stdout(), "codex-cli 0.180.0", image)
+		require.NotContains(t, shell.Stderr(), downloadLine, image)
+	}
+	shown := h.terminalShell(t, "sign-in-ui", node, "claude --version; codex --version; exit\r")
+	require.Contains(t, shown, "2.1.353 (Claude Code)")
+	require.Contains(t, shown, "codex-cli 0.180.0")
+	require.NotContains(t, shown, downloadLine)
+}
+
+// terminalShell opens the terminal of the UI of a server of h in the
+// sandbox name, made from image if there is none, types input at the prompt
+// of its shell, and returns what the terminal shows until the shell exits.
+func (h sandboxHost) terminalShell(t *testing.T, name, image, input string) string {
+	t.Helper()
+	port := harness.FreePort(t)
+	server := h.dagu.StartWithEnv(append(slices.Clone(h.env),
+		"DAGU_AUTH_MODE=builtin",
+		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_USERNAME=admin",
+		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_PASSWORD="+adminPassword,
+		"DAGU_TERMINAL_ENABLED=true",
+	), "server", "--host=127.0.0.1", "--port="+strconv.Itoa(port))
+	defer server.Stop()
+	api := fmt.Sprintf("127.0.0.1:%d/api/v1", port)
+	ctx, cancel := context.WithTimeout(t.Context(), sandboxCommandTimeout)
+	defer cancel()
+
+	query := url.Values{"token": {login(ctx, t, server, "http://"+api)}, "sandbox": {name}, "image": {image}}
+	conn, resp, err := websocket.Dial(ctx, "ws://"+api+"/terminal/ws?"+query.Encode(), nil)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	require.NoError(t, err)
+	defer func() { _ = conn.CloseNow() }()
+	var shown strings.Builder
+	typed := false
+	for {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			// The server closes the terminal once the shell exited.
+			require.NoError(t, ctx.Err(), shown.String())
+			return shown.String()
+		}
+		var msg struct{ Type, Data string }
+		require.NoError(t, json.Unmarshal(data, &msg))
+		require.Equal(t, "output", msg.Type, msg.Data)
+		text, err := base64.StdEncoding.DecodeString(msg.Data)
+		require.NoError(t, err)
+		shown.Write(text)
+		// Input before the prompt of the shell of root reaches no shell.
+		if !typed && strings.HasSuffix(shown.String(), "# ") {
+			payload, err := json.Marshal(map[string]string{"type": "input", "data": base64.StdEncoding.EncodeToString([]byte(input))})
+			require.NoError(t, err)
+			require.NoError(t, conn.Write(ctx, websocket.MessageText, payload))
+			typed = true
+		}
+	}
+}
+
+// login returns a session token of the administrator of server, whose API
+// is at api, once it answers.
+func login(ctx context.Context, t *testing.T, server *harness.Process, api string) string {
+	t.Helper()
+	for {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, api+"/auth/login",
+			strings.NewReader(`{"username":"admin","password":"`+adminPassword+`"}`))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err == nil {
+			defer func() { _ = resp.Body.Close() }()
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+			var answer struct{ Token string }
+			require.NoError(t, json.NewDecoder(resp.Body).Decode(&answer))
+			return answer.Token
+		}
+		select {
+		case <-server.Done():
+			require.FailNow(t, "the server exited", server.FailureOutput())
+		case <-ctx.Done():
+			require.FailNow(t, "the server did not answer", "%v\n%s", err, server.Output())
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }

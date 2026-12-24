@@ -63,7 +63,7 @@
 // has, but the deny list of the host, and marks it kept.
 //
 //	sb, err := owner.OpenShell(ctx, host, req)
-//	cmd, err := sb.Shell(ctx, vars, args...)
+//	cmd, err := sb.Shell(ctx, tools, vars, args...)
 //	err = cmd.Run()
 //	err = sb.Close()
 //

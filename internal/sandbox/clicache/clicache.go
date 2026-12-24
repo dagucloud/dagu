@@ -65,13 +65,11 @@ func Fetch(ctx context.Context, dir, name, version string, b agentcli.Build, log
 	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return "", err
 	}
+	if program, err := Find(dir, name, b); program != "" || err != nil {
+		return program, err
+	}
 	folder := filepath.Join(dir, b.SHA256)
 	program := filepath.Join(folder, name)
-	if err := markUsed(folder); err == nil {
-		return program, nil
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return "", err
-	}
 	lock := flock.New(folder+".lock", flock.SetPermissions(0o600))
 	ok, err := lock.TryLockContext(ctx, lockPoll)
 	if err != nil || !ok {
@@ -98,6 +96,21 @@ func Fetch(ctx context.Context, dir, name, version string, b agentcli.Build, log
 		return "", fmt.Errorf("download %s from %s: %w", name, b.URL, err)
 	}
 	return program, nil
+}
+
+// Find returns the path of the program of b, a build of the CLI name, when
+// b is in place in dir, and marks b used. It returns "" when b is not in
+// place, and downloads nothing.
+func Find(dir, name string, b agentcli.Build) (string, error) {
+	folder := filepath.Join(dir, b.SHA256)
+	err := markUsed(folder)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "", nil
+	case err != nil:
+		return "", err
+	}
+	return filepath.Join(folder, name), nil
 }
 
 // markUsed sets the modification time of the folder of a build to now.
