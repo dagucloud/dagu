@@ -657,18 +657,6 @@ func (p *Plan) runGraph(ctx context.Context) *runGraph {
 	return p.graph
 }
 
-// openFailures returns the nodes that the graph holds as failed although their
-// logs could not be read to decide continue_on.
-func (p *Plan) openFailures() []*Node {
-	var open []*Node
-	for _, node := range p.nodes {
-		if p.graph.state[node.id].outcome == outcomeFailed && node.continueOnOpen() {
-			open = append(open, node)
-		}
-	}
-	return open
-}
-
 // showBlocked shows the given steps that the graph blocks as aborted or skipped,
 // all at once to a reader of the plan.
 func (p *Plan) showBlocked(ids []int) {

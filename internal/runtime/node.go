@@ -226,13 +226,6 @@ func (n *Node) ShouldContinue(ctx context.Context) bool {
 	return n.cacheContinueOnDecision(false)
 }
 
-// continueOnOpen reports whether the last ShouldContinue could not read the log
-// of the failed node, so that the next one can decide otherwise.
-func (n *Node) continueOnOpen() bool {
-	continueOn := n.ContinueOn()
-	return len(continueOn.Output) > 0 && !continueOn.Failure && n.State().ContinueOnMatched == nil
-}
-
 // errFailOn marks the error of an attempt whose command succeeded but matched
 // fail_on.
 var errFailOn = errors.New("step failed")
