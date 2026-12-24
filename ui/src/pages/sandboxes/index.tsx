@@ -95,7 +95,9 @@ export default function SandboxesPage(): React.ReactElement {
   const sandboxes = list.data?.sandboxes ?? [];
   const missing = check.data?.missing ?? [];
 
-  const refresh = () => Promise.all([list.mutate(), check.mutate()]);
+  const refresh = async () => {
+    await Promise.all([list.mutate(), check.mutate()]);
+  };
 
   let content: React.ReactNode;
   if (!list.data && list.error) {
