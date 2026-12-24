@@ -139,8 +139,8 @@ func SetupCoordinator(t *testing.T, opts ...HelperOption) *Coordinator {
 func (c *Coordinator) start(t *testing.T, listener net.Listener) {
 	t.Helper()
 
-	// As in the coordinator command: workers of the test send the peer token,
-	// and calls without one pass.
+	// As the coordinator command serves by default: a call without the peer
+	// token passes, and counts as one without a credential.
 	token, err := coordinator.LoadOrCreatePeerToken(peerTokenFile(c.Config.Paths.DataDir))
 	require.NoError(t, err)
 	auth := coordinator.NewPeerTokenAuth(token, false, false)
@@ -283,11 +283,19 @@ func (c *Coordinator) GetCoordinatorClient(t *testing.T) coordinator.Client {
 	return coordinator.New(c.ServiceRegistry, CoordinatorClientConfig(c.Config.Paths.DataDir))
 }
 
+// GetAuthenticatedClient returns a coordinator client that sends the peer
+// token, as a worker with a credential does.
+func (c *Coordinator) GetAuthenticatedClient(t *testing.T) coordinator.Client {
+	t.Helper()
+	config := CoordinatorClientConfig(c.Config.Paths.DataDir)
+	config.TokenFile = peerTokenFile(c.Config.Paths.DataDir)
+	return coordinator.New(c.ServiceRegistry, config)
+}
+
 // CoordinatorClientConfig returns coordinator client settings backed by the test data directory.
 func CoordinatorClientConfig(dataDir string) *coordinator.Config {
 	config := coordinator.DefaultConfig()
 	config.WorkspaceBundleDir = workspacebundle.StoreDir(dataDir)
-	config.TokenFile = peerTokenFile(dataDir)
 	return config
 }
 

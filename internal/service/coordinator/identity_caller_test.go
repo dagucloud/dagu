@@ -37,6 +37,7 @@ func TestMintIdentityTokenCallers(t *testing.T) {
 	peerCA := newTestCA(t)
 	ownCA := newTestCA(t)
 	ownClient := clientCertificateFrom(t, ownCA)
+	workerCert := workerCertificateFrom(t, peerCA)
 	coordinatorCert, err := peerCA.issueCoordinatorCertificate(t.Context(), nil)
 	require.NoError(t, err)
 
@@ -53,11 +54,14 @@ func TestMintIdentityTokenCallers(t *testing.T) {
 		want    codes.Code
 		hint    string
 	}{
-		"Plaintext":                {want: codes.PermissionDenied, hint: "peer.client_ca_file"},
-		"PlaintextWithPeerCA":      {server: builtinCredentials(t, peerCA), peerCA: peerCA, want: codes.PermissionDenied, hint: "dagu worker invite"},
-		"PlaintextWrongPeerToken":  {token: "other", want: codes.PermissionDenied},
-		"PlaintextPeerToken":       {token: token, want: codes.OK},
-		"OwnCertificatesMutualTLS": {server: ownCertificates(t, ownCA), client: &ownClient, want: codes.OK},
+		"Plaintext":               {want: codes.PermissionDenied, hint: "peer.client_ca_file"},
+		"PlaintextWithPeerCA":     {server: builtinCredentials(t, peerCA), peerCA: peerCA, want: codes.PermissionDenied, hint: "dagu worker invite"},
+		"PlaintextWrongPeerToken": {token: "other", want: codes.PermissionDenied},
+		"PlaintextPeerToken":      {token: token, want: codes.OK},
+		// What a worker gets for its invite.
+		"WorkerCertificate":              {server: builtinCredentials(t, peerCA), peerCA: peerCA, client: &workerCert, want: codes.OK},
+		"WorkerCertificateTokenRequired": {server: builtinCredentials(t, peerCA), peerCA: peerCA, client: &workerCert, require: true, want: codes.OK},
+		"OwnCertificatesMutualTLS":       {server: ownCertificates(t, ownCA), client: &ownClient, want: codes.OK},
 		// Nothing verified the certificate, so the worker proved nothing.
 		"OwnCertificatesWithoutClientCA": {server: ownCertificates(t, nil), client: &ownClient, want: codes.PermissionDenied, hint: "peer.client_ca_file"},
 		// peer.client_ca_file is no substitute for a required peer token.
@@ -70,9 +74,14 @@ func TestMintIdentityTokenCallers(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newIdentityFixture(t)
+			f.h.peerCA = tc.peerCA
+			f.h.removals.load(nil)
+			if tc.client == &workerCert {
+				// Only the certificate that claimed a run gets its tokens.
+				f.enrollWorker(t, peerCA)
+			}
 			run := f.start(t, f.backupTask())
 			run.report(t, ir.Running, node("upload", ir.NodeRunning, 2))
-			f.h.peerCA = tc.peerCA
 			auth := NewPeerTokenAuth(token, false, tc.require)
 			auth.AcceptWorkerCertificates(f.h)
 			client := serveToWorker(t, f.h, auth, tc.server, tc.client, tc.token)
@@ -87,7 +96,7 @@ func TestMintIdentityTokenCallers(t *testing.T) {
 			}
 			if tc.token != token && tc.want != codes.Unavailable {
 				_, err = client.ListInvites(f.ctx, &coordinatorv1.ListInvitesRequest{})
-				assert.Equal(t, codes.Unauthenticated, status.Code(err), "administration needs the peer token: %v", err)
+				assert.ErrorContains(t, err, "peer token", "administration needs it")
 			}
 		})
 	}
@@ -104,6 +113,17 @@ func ownCertificates(t *testing.T, clientCA *PeerCA) credentials.TransportCreden
 		config.ClientAuth, config.ClientCAs = tls.RequireAndVerifyClientCert, certPool(clientCA.cert)
 	}
 	return credentials.NewTLS(config)
+}
+
+// workerCertificateFrom returns the certificate that ca issues to a worker that
+// joins with an invite.
+func workerCertificateFrom(t *testing.T, ca *PeerCA) tls.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	der, _, err := ca.issueWorkerCertificate(key.Public(), "cert-1", "invite-1", time.Now())
+	require.NoError(t, err)
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }
 
 // clientCertificateFrom returns a client certificate that ca signed, as a
