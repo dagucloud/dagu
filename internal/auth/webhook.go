@@ -52,7 +52,8 @@ type Webhook struct {
 	// TokenPrefix stores the first 8 characters of the token for identification.
 	TokenPrefix string `json:"tokenPrefix"`
 	// Enabled indicates whether the webhook is active.
-	Enabled bool `json:"enabled"`
+	Enabled  bool   `json:"enabled"`
+	JQFilter string `json:"jqFilter,omitempty"`
 	// AllowedProfiles contains the runtime profiles callers may select with the
 	// webhook profile header. An empty list disables caller selection.
 	AllowedProfiles []string `json:"allowedProfiles,omitempty"`
@@ -176,6 +177,7 @@ type WebhookForStorage struct {
 	TokenHash             string                          `json:"tokenHash"`
 	TokenPrefix           string                          `json:"tokenPrefix"`
 	Enabled               bool                            `json:"enabled"`
+	JQFilter              string                          `json:"jqFilter,omitempty"`
 	AllowedProfiles       []string                        `json:"allowedProfiles,omitempty"`
 	ProfileTokens         []WebhookProfileTokenForStorage `json:"profileTokens,omitempty"`
 	CreatedAt             time.Time                       `json:"createdAt"`
@@ -222,6 +224,7 @@ func (w *Webhook) ToStorage() *WebhookForStorage {
 		TokenHash:             w.TokenHash,
 		TokenPrefix:           w.TokenPrefix,
 		Enabled:               w.Enabled,
+		JQFilter:              w.JQFilter,
 		AllowedProfiles:       append([]string(nil), w.AllowedProfiles...),
 		ProfileTokens:         profileTokensToStorage(w.ProfileTokens),
 		CreatedAt:             w.CreatedAt,
@@ -245,6 +248,7 @@ func (s *WebhookForStorage) ToWebhook() *Webhook {
 		TokenHash:             s.TokenHash,
 		TokenPrefix:           s.TokenPrefix,
 		Enabled:               s.Enabled,
+		JQFilter:              s.JQFilter,
 		AllowedProfiles:       append([]string(nil), s.AllowedProfiles...),
 		ProfileTokens:         profileTokensFromStorage(s.ProfileTokens),
 		CreatedAt:             s.CreatedAt,

@@ -10,6 +10,7 @@
 import {
   AlertTriangle,
   Check,
+  CircleCheck,
   Copy,
   Loader2,
   Plus,
@@ -19,7 +20,14 @@ import {
   Webhook,
   WebhookOff,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  createRef,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useSWRConfig } from 'swr';
 import {
   components,
@@ -43,6 +51,8 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import { Textarea } from '@/components/ui/textarea';
+import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
 import { useIsAdmin } from '../../../../contexts/AuthContext';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '../../../../contexts/ConfigContext';
@@ -125,7 +135,135 @@ function toHMACAuthMode(mode: WebhookAuthMode): WebhookHMACAuthMode {
   }
 }
 
-function WebhookTab({
+type FilterAction = 'save' | 'clear';
+type FilterEditor = {
+  draft?: string;
+  pending?: { action: FilterAction };
+  result?: { error?: string };
+};
+
+function WebhookFilter({
+  saved,
+  editor,
+  setDraft,
+  onSave,
+}: {
+  saved: string;
+  editor: FilterEditor;
+  setDraft: (value: string) => void;
+  onSave: (action: FilterAction) => void;
+}) {
+  const { draft, pending, result } = editor;
+  const saving = pending?.action;
+  const [expired, setExpired] = useState<FilterEditor['result']>();
+  const value = draft ?? saved;
+
+  useEffect(() => {
+    if (!result) return;
+    const timer = window.setTimeout(() => setExpired(result), 900);
+    return () => window.clearTimeout(timer);
+  }, [result]);
+
+  return (
+    <Card className="gap-0 py-0">
+      <CardHeader className="pb-0 px-4 pt-3">
+        <CardTitle className="text-sm">
+          <label htmlFor="webhook-filter">
+            <I18nText text={'Filter'} />
+          </label>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="px-4 pb-3 pt-2 space-y-2">
+        <p id="webhook-filter-help" className="text-xs text-muted-foreground">
+          <I18nText
+            text={
+              'Use a restricted subset of jq syntax to filter the JSON request body. Only a single true starts a run. Leave blank to accept all events. Combine static fields and scalar comparisons with parentheses, and, or. Pipe a field to contains, startswith, endswith or test with literal strings. For test, use Go regexp with optional flag "i". Missing or non-string values do not match string predicates. Maximum 4 KiB.'
+            }
+          />
+        </p>
+        <Textarea
+          id="webhook-filter"
+          aria-describedby={
+            result?.error
+              ? 'webhook-filter-help webhook-filter-error'
+              : 'webhook-filter-help'
+          }
+          aria-invalid={!!result?.error}
+          className="resize-y overflow-auto font-mono text-xs transition-none aria-invalid:border-input aria-invalid:ring-0 aria-invalid:focus-visible:border-ring aria-invalid:focus-visible:ring-2 aria-invalid:focus-visible:ring-ring/20"
+          style={{
+            borderColor:
+              result && result !== expired
+                ? result.error
+                  ? 'var(--color-destructive)'
+                  : 'var(--color-success)'
+                : undefined,
+          }}
+          rows={3}
+          spellCheck={false}
+          value={value}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+        {result?.error ? (
+          <div
+            id="webhook-filter-error"
+            role="alert"
+            className="whitespace-pre-wrap break-words rounded-md bg-destructive/10 p-3 text-sm text-destructive"
+          >
+            {result.error}
+          </div>
+        ) : (
+          result && (
+            <p
+              role="status"
+              className="flex items-center gap-2 text-xs text-success"
+            >
+              <CircleCheck className="h-4 w-4" aria-hidden />
+              <I18nText text={saved ? 'Filter saved' : 'Filter cleared'} />
+            </p>
+          )
+        )}
+        <div className="flex gap-2">
+          <Button
+            size="sm"
+            disabled={!!saving || value === saved}
+            aria-busy={saving === 'save'}
+            onClick={() => onSave('save')}
+          >
+            {saving === 'save' && (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+            )}
+            <I18nText text={'Save filter'} />
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!!saving || (!saved && !value)}
+            aria-busy={saving === 'clear'}
+            onClick={() => onSave('clear')}
+          >
+            {saving === 'clear' && (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+            )}
+            <I18nText text={'Clear filter'} />
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function WebhookTab(props: WebhookTabProps) {
+  const remoteNode = useRemoteNode();
+  const namespace = useRequestNamespace();
+  return (
+    <WebhookEditor
+      key={JSON.stringify([remoteNode, namespace, props.fileName])}
+      {...props}
+    />
+  );
+}
+
+function WebhookEditor({
   fileName,
   dagName = fileName,
   onSecretVisibleChange,
@@ -140,6 +278,12 @@ function WebhookTab({
 
   // State
   const [webhook, setWebhook] = useState<WebhookDetails | null>(null);
+  // A one-time secret unmounts the card, but not its draft or pending write.
+  const [filter, setFilter] = useState<FilterEditor>({});
+  useHoldUnsavedEdits(
+    filter.draft !== undefined && filter.draft !== (webhook?.jqFilter ?? '')
+  );
+  useEffect(() => setFilter({}), [webhook?.id]);
   const [secretReveal, setSecretReveal] = useState<{
     kind: 'token' | 'hmac' | 'sender';
     value: string;
@@ -217,56 +361,154 @@ function WebhookTab({
     void mutate((key) => Array.isArray(key) && key[1] === '/webhooks');
   }, [mutate]);
 
-  // Fetch webhook
-  const fetchWebhook = useCallback(async () => {
-    try {
-      setIsLoading(true);
-      setError(null);
-      const requestQuery = getRequestQuery();
-      const response = await fetch(
-        `${config.apiURL}/dags/${encodeURIComponent(fileName)}/webhook?${requestQuery}`,
-        { headers: getAuthHeaders() }
-      );
+  // Late responses from a deleted webhook retain only its own save ref.
+  const lastFilterSave = useMemo(
+    () => createRef<WebhookDetails>(),
+    [webhook?.id]
+  );
 
-      if (response.status === 404) {
-        setWebhook(null);
-        return;
-      }
+  const fetchWebhook = useCallback(
+    async (saves?: typeof lastFilterSave) => {
+      const saveAtStart = saves?.current;
+      try {
+        setIsLoading(true);
+        setError(null);
+        const requestQuery = getRequestQuery();
+        const response = await fetch(
+          `${config.apiURL}/dags/${encodeURIComponent(fileName)}/webhook?${requestQuery}`,
+          { headers: getAuthHeaders() }
+        );
 
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(data.message || 'Failed to fetch webhook');
-      }
+        if (response.status === 404) {
+          setWebhook(null);
+          return;
+        }
 
-      const data = await response.json();
-      setWebhook(data);
-    } catch (err) {
-      if (err instanceof Error && err.message.includes('404')) {
-        setWebhook(null);
-      } else {
-        setError(err instanceof Error ? err.message : 'Failed to load webhook');
+        if (!response.ok) {
+          const data = await response.json().catch(() => ({}));
+          throw new Error(data.message || 'Failed to fetch webhook');
+        }
+
+        const data: WebhookDetails = await response.json();
+        // A Retry can read the old snapshot while the PUT is still pending.
+        const saved = saves?.current;
+        setWebhook(
+          saved && saved !== saveAtStart && saved.id === data.id
+            ? { ...data, jqFilter: saved.jqFilter }
+            : data
+        );
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('404')) {
+          setWebhook(null);
+        } else {
+          setError(
+            err instanceof Error ? err.message : 'Failed to load webhook'
+          );
+        }
+      } finally {
+        setIsLoading(false);
       }
-    } finally {
-      setIsLoading(false);
-    }
-  }, [config.apiURL, fileName, getAuthHeaders, getRequestQuery]);
+    },
+    [config.apiURL, fileName, getAuthHeaders, getRequestQuery]
+  );
 
   useEffect(() => {
     fetchWebhook();
   }, [fetchWebhook]);
 
+  const savedAuthMode = webhook?.authMode ?? WebhookAuthModeValue.token_only;
+  const savedEnforcement =
+    webhook?.hmac.enforcementMode ?? WebhookHMACEnforcementModeValue.strict;
   useEffect(() => {
-    if (!webhook) {
-      setDraftAuthMode(WebhookAuthModeValue.token_only);
-      setDraftEnforcementMode(WebhookHMACEnforcementModeValue.strict);
+    setDraftAuthMode(savedAuthMode);
+    setDraftEnforcementMode(savedEnforcement);
+  }, [webhook?.id, savedAuthMode, savedEnforcement]);
+
+  // Settings snapshots include changes from other clients. Only a conflicting
+  // local PUT during this request makes the snapshot's filter ambiguous.
+  const saveAtStart = lastFilterSave.current;
+  const updateSettings = (data: WebhookDetails) => {
+    const saved = lastFilterSave.current;
+    if (
+      saved === saveAtStart ||
+      saved?.id !== data.id ||
+      saved.jqFilter === data.jqFilter
+    ) {
+      setWebhook((current) => (current?.id === data.id ? data : current));
       return;
     }
 
-    setDraftAuthMode(webhook.authMode);
-    setDraftEnforcementMode(
-      webhook.hmac.enforcementMode || WebhookHMACEnforcementModeValue.strict
-    );
-  }, [webhook]);
+    const snapshot = { ...data, jqFilter: saved.jqFilter };
+    setWebhook((current) => (current?.id === data.id ? snapshot : current));
+
+    void client
+      .GET('/dags/{fileName}/webhook', {
+        params: {
+          path: { fileName },
+          query: { remoteNode: getRemoteNodeParam() },
+        },
+      })
+      .then(({ data: fresh }) => {
+        if (fresh?.id !== data.id) return;
+        setWebhook((current) =>
+          current === snapshot
+            ? { ...current, jqFilter: fresh.jqFilter }
+            : current
+        );
+      })
+      .catch(() => {
+        // Keep the confirmed PUT if the conflict read fails.
+      });
+  };
+
+  const saveFilter = async (action: FilterAction) => {
+    if (!webhook || filter.pending) return;
+    const jqFilter = action === 'clear' ? '' : (filter.draft ?? '');
+    const pending = { action };
+    setFilter({ draft: filter.draft, pending });
+    let message: string | undefined;
+    let identityChanged = false;
+    try {
+      const { data, error, response } = await client.PUT(
+        '/dags/{fileName}/webhook/filter',
+        {
+          params: {
+            path: { fileName },
+            query: { remoteNode: getRemoteNodeParam() },
+          },
+          body: { jqFilter, expectedWebhookId: webhook.id },
+        }
+      );
+      if (data?.id === webhook.id) {
+        lastFilterSave.current = data;
+        setWebhook((current) =>
+          current?.id === data.id
+            ? { ...current, jqFilter: data.jqFilter }
+            : current
+        );
+      } else if (data || response.status === 409 || response.status === 404) {
+        identityChanged = true;
+        message = 'Webhook changed. Refresh before saving the filter.';
+      } else {
+        message =
+          response.status === 400 && error?.message
+            ? error.message
+            : 'Failed to save webhook filter';
+      }
+    } catch {
+      message = 'Could not reach the server to save the filter';
+    }
+    setFilter((current) => {
+      if (current.pending !== pending) return current;
+      if (!identityChanged && current.draft !== filter.draft) {
+        return { draft: current.draft };
+      }
+      return {
+        draft: message ? current.draft : undefined,
+        result: { error: message },
+      };
+    });
+  };
 
   // Create webhook
   const handleCreate = async () => {
@@ -348,7 +590,7 @@ function WebhookTab({
       }
 
       const data = await response.json();
-      setWebhook(data.webhook);
+      updateSettings(data.webhook);
       setSecretReveal({ kind: 'token', value: data.token });
     } catch (err) {
       setError(
@@ -385,7 +627,7 @@ function WebhookTab({
       }
 
       const data = await response.json();
-      setWebhook(data);
+      updateSettings(data);
       refreshSharedWebhook();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to toggle webhook');
@@ -427,7 +669,7 @@ function WebhookTab({
         throw new Error(apiError?.message || 'Failed to enable HMAC');
       }
 
-      setWebhook(data.webhook);
+      updateSettings(data.webhook);
       setDraftAuthMode(data.webhook.authMode);
       setDraftEnforcementMode(
         data.webhook.hmac.enforcementMode ||
@@ -467,7 +709,7 @@ function WebhookTab({
         throw new Error(apiError?.message || 'Failed to update HMAC settings');
       }
 
-      setWebhook(data);
+      updateSettings(data);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Failed to update HMAC settings'
@@ -496,7 +738,7 @@ function WebhookTab({
         throw new Error(apiError?.message || 'Failed to disable HMAC');
       }
 
-      setWebhook(data);
+      updateSettings(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to disable HMAC');
     } finally {
@@ -525,7 +767,7 @@ function WebhookTab({
         );
       }
 
-      setWebhook(data.webhook);
+      updateSettings(data.webhook);
       setSecretReveal({ kind: 'hmac', value: data.hmacSecret });
     } catch (err) {
       setError(
@@ -573,7 +815,11 @@ function WebhookTab({
           </CardDescription>
         </CardHeader>
         <CardContent className="px-4 pb-3 pt-2">
-          <Button variant="outline" size="sm" onClick={fetchWebhook}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => fetchWebhook(lastFilterSave)}
+          >
             <I18nText text={'Retry'} />
           </Button>
         </CardContent>
@@ -792,13 +1038,21 @@ function WebhookTab({
         </CardContent>
       </Card>
 
+      <WebhookFilter
+        key={webhook.id}
+        saved={webhook.jqFilter ?? ''}
+        editor={filter}
+        setDraft={(draft) => setFilter(({ pending }) => ({ draft, pending }))}
+        onSave={saveFilter}
+      />
+
       <WebhookPublicURLCard
         fileName={fileName}
         dagName={dagName}
         isAdmin={isAdmin}
         remoteNode={getRemoteNodeParam()}
         webhook={webhook}
-        onWebhookChange={setWebhook}
+        onWebhookChange={updateSettings}
         onSecretCreated={(secret) =>
           setSecretReveal({ kind: 'sender', value: secret })
         }
@@ -991,7 +1245,7 @@ function WebhookTab({
         remoteNode={remoteNode}
         webhook={webhook}
         onActiveProfileNamesChange={setActiveProfileNames}
-        onWebhookChange={setWebhook}
+        onWebhookChange={updateSettings}
       />
 
       <WebhookProfileTokensCard
@@ -1000,7 +1254,7 @@ function WebhookTab({
         remoteNode={remoteNode}
         webhook={webhook}
         activeProfileNames={activeProfileNames}
-        onWebhookChange={setWebhook}
+        onWebhookChange={updateSettings}
         onTokenCreated={(token) =>
           setSecretReveal({ kind: 'token', value: token })
         }

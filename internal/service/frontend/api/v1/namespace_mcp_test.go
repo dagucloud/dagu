@@ -154,6 +154,61 @@ func TestNamespaceParam_MCPReads(t *testing.T) {
 	require.NoError(t, session.Subscribe(t.Context(), &mcpsdk.SubscribeParams{URI: "dagu://runs/report/r1?namespace=infra"}))
 }
 
+func TestMCPWebhookFilter(t *testing.T) {
+	t.Parallel()
+	server, token := setupNamespaceDAGsServer(t)
+	for _, ns := range []string{"infra", "payments"} {
+		server.Client().Post("/api/v1/dags/etl/webhook?namespace="+ns, nil).
+			WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
+	}
+	admin := connectMCP(t, server, token)
+	key := createAPIKey(t, server, token, newNamespaceAPIKeyRequest("filters",
+		api.NamespaceGrant{Namespace: "infra", Role: api.UserRoleDeveloper},
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer}))
+	session := connectMCP(t, server, key.Key)
+	read := map[string]any{"target": "webhook_filter", "name": "etl", "namespace": "infra"}
+	change := map[string]any{"type": "set_webhook_filter", "name": "etl", "namespace": "infra", "jqFilter": ".ok"}
+	check := func(want string) {
+		t.Helper()
+		data := readMCP(t, session, read)["data"].(map[string]any)
+		require.Equal(t, want, data["jqFilter"])
+		require.NotContains(t, data, "tokenPrefix")
+	}
+	out, failed := callMCP(t, session, "dagu_change", change)
+	require.False(t, failed, out)
+	require.Equal(t, false, out["applied"])
+	check("")
+	change["mode"] = "apply"
+	const command = `.comment | test("^/deploy(\\s|$)"; "i")`
+	for _, filter := range []string{".ok", ".event.active", command} {
+		change["jqFilter"] = filter
+		out, failed = callMCP(t, session, "dagu_change", change)
+		require.False(t, failed, out)
+		check(filter)
+	}
+	delete(change, "jqFilter")
+	_, failed = callMCP(t, session, "dagu_change", change)
+	require.True(t, failed)
+	for _, invalid := range []any{nil, "env", "true, false", `.comment | test("[")`, `.comment | contains(.text)`} {
+		change["jqFilter"] = invalid
+		out, failed = callMCP(t, session, "dagu_change", change)
+		require.True(t, failed)
+		require.Equal(t, "invalid_tool_input", out["code"])
+	}
+	check(command)
+	change["jqFilter"] = ""
+	out, failed = callMCP(t, session, "dagu_change", change)
+	require.False(t, failed, out)
+	check("")
+
+	read["namespace"], change["namespace"], change["jqFilter"] = "payments", "payments", "false"
+	_, failed = callMCP(t, session, "dagu_read", read)
+	require.True(t, failed)
+	_, failed = callMCP(t, session, "dagu_change", change)
+	require.True(t, failed)
+	require.Equal(t, "", readMCP(t, admin, read)["data"].(map[string]any)["jqFilter"])
+}
+
 // A DAG search that names no namespace covers every namespace the caller can
 // see, and each result links to its namespace's DAG (Spec 102 "Search").
 func TestNamespaceParam_MCPSearchAcrossNamespaces(t *testing.T) {

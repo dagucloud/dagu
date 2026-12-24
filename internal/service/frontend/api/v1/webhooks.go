@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	profilepkg "github.com/dagucloud/dagu/v2/internal/profile"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
+	"github.com/dagucloud/dagu/v2/internal/webhookfilter"
 	"github.com/google/uuid"
 	openapitypes "github.com/oapi-codegen/runtime/types"
 )
@@ -259,6 +260,32 @@ func (a *API) ToggleDAGWebhook(ctx context.Context, request api.ToggleDAGWebhook
 	})
 
 	return api.ToggleDAGWebhook200JSONResponse(toWebhookDetails(webhook)), nil
+}
+
+// ConfigureDAGWebhookFilter updates only this webhook's delivery predicate.
+func (a *API) ConfigureDAGWebhookFilter(ctx context.Context, request api.ConfigureDAGWebhookFilterRequestObject) (api.ConfigureDAGWebhookFilterResponseObject, error) {
+	hooks, err := a.webhookManagement(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if request.Body == nil || request.Body.JqFilter == nil {
+		return nil, &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeBadRequest, Message: "jqFilter is required"}
+	}
+	wh, err := hooks.ConfigureWebhookFilter(ctx, request.FileName, *request.Body.JqFilter, request.Body.ExpectedWebhookId)
+	switch {
+	case errors.Is(err, authservice.ErrWebhookReplaced):
+		return nil, &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "Webhook was replaced. Refresh before saving the filter."}
+	case errors.Is(err, webhookfilter.ErrInvalidFilter), errors.Is(err, webhookfilter.ErrTooLong):
+		return nil, NewAPIError(http.StatusBadRequest, api.ErrorCodeBadRequest, err)
+	case errors.Is(err, auth.ErrWebhookNotFound):
+		return nil, &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: "webhook not found"}
+	case err != nil:
+		return nil, err
+	}
+	a.logAudit(ctx, audit.CategoryWebhook, "webhook_filter_configure", map[string]any{
+		"dag_name": request.FileName, "webhook_id": wh.ID, "filter_enabled": wh.JQFilter != "",
+	})
+	return api.ConfigureDAGWebhookFilter200JSONResponse(toWebhookDetails(wh)), nil
 }
 
 // ConfigureDAGWebhookProfileSelection replaces the profiles webhook callers may select.
@@ -790,7 +817,27 @@ func (a *API) triggerWebhook(
 		}
 	}
 
-	profileName, err := a.webhookRunProfile(ctx, target, authz, request.FileName, dagWorkspaceName(dag), requestedProfile)
+	profileName, err := webhookSelectedProfile(authz, requestedProfile)
+	if err != nil {
+		return nil, err
+	}
+
+	matched, err := webhookfilter.Match(ctx, authz.Webhook.JQFilter, rawBody)
+	if errors.Is(err, webhookfilter.ErrInvalidJSON) {
+		return nil, &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeBadRequest, Message: webhookfilter.ErrInvalidJSON.Error()}
+	}
+	if err != nil {
+		return api.TriggerWebhook422JSONResponse{Code: api.ErrorCodeBadRequest, Message: "webhook filter evaluation failed"}, nil
+	}
+	if !matched {
+		return api.TriggerWebhook204Response{}, nil
+	}
+
+	if profileName == "" {
+		profileName, err = a.defaultRunProfileNameIn(ctx, target.DAGSettingsStore, target.ProfileStore, request.FileName, dagWorkspaceName(dag))
+	} else {
+		profileName, err = a.ensureRunnableProfileIn(ctx, target.ProfileStore, profileName, false)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -891,14 +938,7 @@ func invalidWebhookProfileHeader() *Error {
 	}
 }
 
-func (a *API) webhookRunProfile(
-	ctx context.Context,
-	target *WebhookNamespace,
-	authz *authservice.WebhookAuthorization,
-	dagName string,
-	workspaceName string,
-	requestedProfile string,
-) (string, error) {
+func webhookSelectedProfile(authz *authservice.WebhookAuthorization, requestedProfile string) (string, error) {
 	if token := authz.ProfileToken; token != nil {
 		if requestedProfile != "" && requestedProfile != token.Profile {
 			return "", &Error{
@@ -907,19 +947,16 @@ func (a *API) webhookRunProfile(
 				Message:    "runtime profile selection is not allowed for this webhook token",
 			}
 		}
-		return a.ensureRunnableProfileIn(ctx, target.ProfileStore, token.Profile, false)
+		return token.Profile, nil
 	}
-	if requestedProfile == "" {
-		return a.defaultRunProfileNameIn(ctx, target.DAGSettingsStore, target.ProfileStore, dagName, workspaceName)
-	}
-	if !slices.Contains(authz.Webhook.AllowedProfiles, requestedProfile) {
+	if requestedProfile != "" && !slices.Contains(authz.Webhook.AllowedProfiles, requestedProfile) {
 		return "", &Error{
 			HTTPStatus: http.StatusForbidden,
 			Code:       api.ErrorCodeForbidden,
 			Message:    "runtime profile selection is not allowed for this webhook",
 		}
 	}
-	return a.ensureRunnableProfileIn(ctx, target.ProfileStore, requestedProfile, false)
+	return requestedProfile, nil
 }
 
 func webhookProfileTokenID(authz *authservice.WebhookAuthorization) string {
@@ -1014,6 +1051,7 @@ func toWebhookDetails(wh *auth.Webhook) api.WebhookDetails {
 		DagName:     wh.DAGName,
 		TokenPrefix: wh.TokenPrefix,
 		Enabled:     wh.Enabled,
+		JqFilter:    wh.JQFilter,
 		AuthMode:    api.WebhookAuthMode(wh.EffectiveAuthMode()),
 		Hmac:        toWebhookHMACDetails(wh),
 		ProfileSelection: api.WebhookProfileSelectionDetails{

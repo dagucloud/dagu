@@ -8085,6 +8085,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WebhookResponse"
+        "204":
+          description: "Webhook filter did not match. No run was created and no run ID lookup was performed."
+        "422":
+          description: "Webhook filter evaluation failed. No run was created."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: "Invalid request body"
           content:
@@ -8110,7 +8118,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "Conflict - DAG run with the specified dagRunId already exists"
+          description: "Run conflict after the filter matched or when filtering is disabled."
           content:
             application/json:
               schema:
@@ -8181,6 +8189,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WebhookResponse"
+        "204":
+          description: "Webhook filter did not match. No run was created and no run ID lookup was performed."
+        "422":
+          description: "Webhook filter evaluation failed. No run was created."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: "Invalid request body"
           content:
@@ -8206,7 +8222,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "Conflict - DAG run with the specified dagRunId already exists"
+          description: "Run conflict after the filter matched or when filtering is disabled."
           content:
             application/json:
               schema:
@@ -9309,6 +9325,63 @@ paths:
                 $ref: "#/components/schemas/WebhookCreateResponse"
         "404":
           description: "No webhook configured for this DAG"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /dags/{fileName}/webhook/filter:
+    put:
+      summary: "Replace the webhook filter"
+      description: |
+        Requires developer access. The filter sees the entire JSON request body
+        before payload unwrapping. Only a single boolean true starts a run.
+        Use restricted jq syntax: static fields, scalar literals, comparisons,
+        parentheses, and/or. A static field may pipe to one string predicate:
+        contains, startswith, endswith or test. Arguments must be literal strings.
+        test uses Go regexp with optional flag "i". Missing, null and non-string
+        inputs make the predicate false. Group pipelines with parentheses when
+        combining conditions. Blank text clears the filter. Maximum 4096 UTF-8 bytes.
+      operationId: "configureDAGWebhookFilter"
+      tags:
+        - "webhooks"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
+        - $ref: "#/components/parameters/DAGFileName"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookFilterRequest"
+      responses:
+        "200":
+          description: "Webhook filter updated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookDetails"
+        "400":
+          description: "Missing, oversized or unsupported filter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Webhook not found"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "The webhook was replaced"
           content:
             application/json:
               schema:
@@ -20017,8 +20090,9 @@ components:
           allOf:
             - $ref: "#/components/schemas/DAGRunId"
             - description: |
-                Optional idempotency key. If provided and a DAG run with this ID already exists,
-                the endpoint returns 409 Conflict. If not provided, a new UUID is generated.
+                Optional run ID. A filter miss returns 204 before ID validation or lookup.
+                Otherwise, the normal duplicate check searches across DAGs in the
+                namespace and returns 409 on conflict. If omitted, a UUID is generated.
         payload:
           type: object
           additionalProperties: true
@@ -20081,6 +20155,18 @@ components:
           format: date-time
           description: "When the HMAC secret was last generated"
 
+    WebhookFilterRequest:
+      type: object
+      required: [jqFilter]
+      properties:
+        expectedWebhookId:
+          type: string
+          description: "If provided, update only this webhook ID. Omit to update by DAG name."
+        jqFilter:
+          type: string
+          x-go-type: "*string"
+          description: "Restricted jq predicate, including static field paths piped to contains, startswith, endswith or test. Blank clears the filter."
+
     WebhookDetails:
       type: object
       description: "Webhook configuration details (token not included)"
@@ -20105,6 +20191,10 @@ components:
         tokenPrefix:
           type: string
           description: "First 8 characters of the token for identification"
+        jqFilter:
+          type: string
+          x-go-type-skip-optional-pointer: true
+          description: "Optional restricted jq predicate on the raw JSON request body."
         enabled:
           type: boolean
           description: "Whether the webhook is active"

@@ -260,8 +260,8 @@ Addressing:
 
 Fields:
 
-- target: required in target mode. Values are references, reference, dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, skills, skill, skill_file, sync, sync_item, runs, run, diagnose, run_logs, step_log, foreach_items, foreach_item, upgrade, nodes, node, inventories, connections, and connection.
-- name: DAG name, node name, connection name, or reference topic name. Required for dag, dag_spec, dag_profile, run, diagnose, run_logs, step_log, foreach_items, foreach_item, node, and connection. Optional for reference; defaults to authoring. Forbidden for references, dags, runs, upgrade, nodes, inventories, and connections. For skill and skill_file, the skill name, which they require; skills takes none.
+- target: required in target mode. Values are references, reference, dags, dag, dag_spec, dag_profile, webhook_filter, dag_search, wiki, wiki_page, wiki_search, workbook, skills, skill, skill_file, sync, sync_item, runs, run, diagnose, run_logs, step_log, foreach_items, foreach_item, upgrade, nodes, node, inventories, connections, and connection.
+- name: DAG name, node name, connection name, or reference topic name. Required for dag, dag_spec, dag_profile, webhook_filter, run, diagnose, run_logs, step_log, foreach_items, foreach_item, node, and connection. Optional for reference; defaults to authoring. Forbidden for references, dags, runs, upgrade, nodes, inventories, and connections. For skill and skill_file, the skill name, which they require; skills takes none.
 - dagRunId: required for run, diagnose, run_logs, step_log, foreach_items, and foreach_item. Forbidden for other targets.
 - subRunId: optional child DAG-run ID for run, run_logs, step_log, foreach_items, and foreach_item. The name and dagRunId fields identify its root run.
 - stepName: required for step_log, foreach_items, and foreach_item. Forbidden for other targets.
@@ -285,6 +285,7 @@ Targets:
 - dag reads DAG details.
 - dag_spec reads the current DAG YAML.
 - dag_profile reads the DAG's configured profile, effective profile, and source. The source is dag, workspace, or none.
+- webhook_filter reads the existing webhook's jqFilter by DAG name. An empty string accepts every event. Requires developer access.
 - dag_search searches DAG definition content and returns matching DAGs with line-level snippets. Continue with nextCursor while keeping search and workspace unchanged.
 - wiki lists the Wiki tree or a flat page list. In tree mode, page and perPage select direct children of the workspace or prefix, and each returned directory includes its descendants. In flat mode, they select individual pages.
 - wiki_page reads one Markdown Wiki page.
@@ -348,16 +349,17 @@ Errors:
 			description: "Detailed dagu_change input, output, and error reference.",
 			text: `# dagu_change reference
 
-Purpose: validate or apply DAG definition, DAG default profile, Markdown Wiki, and skill changes.
+Purpose: validate or apply DAG definition, DAG default profile, webhook filter, Markdown Wiki, and skill changes.
 
 Fields:
 
 - mode: preview or apply. Defaults to preview.
-- type: upsert_dag, rename_dag, delete_dag, set_dag_profile, clear_dag_profile, upsert_wiki_page, rename_wiki_page, delete_wiki_page, upsert_skill, delete_skill, upsert_skill_file, or delete_skill_file. Defaults to upsert_dag.
+- type: upsert_dag, rename_dag, delete_dag, set_dag_profile, clear_dag_profile, set_webhook_filter, upsert_wiki_page, rename_wiki_page, delete_wiki_page, upsert_skill, delete_skill, upsert_skill_file, or delete_skill_file. Defaults to upsert_dag.
 - name: DAG name, required for DAG changes; or skill name, required for skill changes.
 - spec: complete DAG YAML. Required for upsert_dag.
 - newName: destination DAG name. Required for rename_dag.
 - profile: selectable runtime profile name. Required for set_dag_profile and forbidden for clear_dag_profile.
+- jqFilter: required for set_webhook_filter. Use a restricted subset of jq syntax: static fields, scalar literals, comparisons, parentheses, and/or. A static field may pipe to one string predicate: contains, startswith, endswith or test. Use literal strings only. test uses Go regexp with optional flag "i". Missing, null and non-string inputs make the predicate false. Parenthesize each pipeline when combining conditions. Maximum 4 KiB. Send an empty string to clear.
 - workspace: default or a named workspace. Required for Wiki changes; all is not allowed.
 - path: Wiki page or directory path without .md. Required for Wiki changes. For upsert_skill_file and delete_skill_file, the path of a file of the skill, such as references/guide.md; required.
 - content: full Markdown content. Required for upsert_wiki_page; empty content is allowed. For upsert_skill, the whole SKILL.md with its front matter; for upsert_skill_file, the whole text of the file. Both require it.
@@ -368,6 +370,7 @@ Mode behavior:
 - preview validates the requested operation and reads the required current state without writing. upsert_dag gives the errors of dagu validate, so it refuses some YAML that the web editor saves, such as a new name in the first document.
 - apply repeats validation and performs the requested operation through Dagu's API; Wiki operations remain workspace-aware.
 - set_dag_profile and clear_dag_profile change server-side DAG settings, not YAML. The scheduler reads the change on its next minute tick.
+- set_webhook_filter replaces only the existing webhook's filter and requires developer access. Only a single true on the full JSON body starts a run when a filter is set.
 - rename_dag changes the stored DAG identifier without rewriting the YAML name or historical runs.
 - delete_dag removes the DAG definition using Dagu's existing deletion behavior.
 - upsert_wiki_page creates a missing page or updates an existing page.
@@ -383,7 +386,7 @@ Output:
 - A valid upsert with profile-scoped schedules includes warning code profile_scoped_schedule_requires_default and the sorted profile names. Set a matching effective default with set_dag_profile when the schedule should be active.
 - Wiki output has workspace, path, valid, applied, and wikiPageUri when the target is a page. docUri remains as a compatibility alias.
 - Skill output has skillName, path for a file, valid, and applied. An upsert also has created, updated, and the errors and warnings of the content; valid is false when an error refuses it. After an apply that writes a file, skill holds the new hash of the skill, and its valid, errors, and warnings: a step refuses a skill that is not valid.
-- While git sync is on, an apply of a DAG, Wiki, or skill change has git.items: each git sync item the change wrote or removed that is not synced, with id, revision, and status. A rename lists the old item as missing with revision deleted and the new one as untracked or modified. Pass the items to dagu_sync action=publish to commit them. git.error says why the items could not be read, such as git sync being busy with a pull; the change itself was applied. Profile changes and previews have no git field.
+- While git sync is on, an apply of a DAG, Wiki, or skill change has git.items: each git sync item the change wrote or removed that is not synced, with id, revision, and status. A rename lists the old item as missing with revision deleted and the new one as untracked or modified. Pass the items to dagu_sync action=publish to commit them. git.error says why the items could not be read, such as git sync being busy with a pull; the change itself was applied. Profile changes, webhook filters and previews have no git field.
 
 Errors:
 

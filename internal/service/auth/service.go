@@ -21,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/webhookfilter"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
@@ -43,6 +44,7 @@ var (
 	ErrInvalidWebhookToken               = errors.New("invalid webhook token")
 	ErrWebhookNotConfigured              = errors.New("webhook management is not configured")
 	ErrWebhookDisabled                   = errors.New("webhook is disabled")
+	ErrWebhookReplaced                   = errors.New("webhook was replaced")
 	ErrInvalidWebhookAuthMode            = errors.New("invalid webhook auth mode")
 	ErrInvalidWebhookHMACEnforcementMode = errors.New("invalid webhook HMAC enforcement mode")
 	ErrWebhookHMACNotSupported           = errors.New("webhook HMAC is not supported by this store")
@@ -1379,6 +1381,26 @@ func (s *Service) ToggleWebhook(ctx context.Context, dagName string, enabled boo
 
 	return s.updateWebhook(ctx, dagName, func(webhook *auth.Webhook) error {
 		webhook.Enabled = enabled
+		return nil
+	})
+}
+
+// ConfigureWebhookFilter replaces the predicate on this webhook's request body.
+func (s *Service) ConfigureWebhookFilter(ctx context.Context, dagName, filter string, expectedID *string) (*auth.Webhook, error) {
+	if s.webhookStore == nil {
+		return nil, ErrWebhookNotConfigured
+	}
+	if err := webhookfilter.Validate(filter); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(filter) == "" {
+		filter = ""
+	}
+	return s.updateWebhook(ctx, dagName, func(webhook *auth.Webhook) error {
+		if expectedID != nil && webhook.ID != *expectedID {
+			return ErrWebhookReplaced
+		}
+		webhook.JQFilter = filter
 		return nil
 	})
 }

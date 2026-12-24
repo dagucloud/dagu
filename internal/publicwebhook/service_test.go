@@ -4,6 +4,7 @@
 package publicwebhook_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -321,6 +322,81 @@ func deliveryFrame(id, hook string, header map[string]string, body string) map[s
 		"t": "delivery", "id": id, "hook": hook, "received": time.Now().UTC().Format(time.RFC3339Nano),
 		"headers": header, "body": body,
 	}
+}
+
+func TestServiceWebhookFilter(t *testing.T) {
+	h := newHarness(t, 1)
+	wh := h.addWebhook(t, "nightly", &auth.WebhookPublic{Token: "token-1", CreatedAt: time.Now()})
+	setFilter := func(filter string) {
+		_, err := h.webhooks.UpdateByDAGName(t.Context(), wh.DAGName, func(current *auth.Webhook) error {
+			current.JQFilter = filter
+			return nil
+		})
+		require.NoError(t, err)
+	}
+	setFilter(`.object_kind == "push" and .ref == "refs/heads/main"`)
+	h.run(t)
+	ws := h.cloud.relay(t)
+	ws.next(t, "hooks")
+	deliver := func(id, body, outcome, logged string) {
+		t.Helper()
+		ws.write(t, deliveryFrame(id, hookOf(wh), map[string]string{}, body))
+		assert.Equal(t, outcome, ws.next(t, "delivered")["outcome"])
+		delivery := h.delivery(t, wh.ID)
+		assert.Equal(t, id, delivery.ID)
+		assert.Equal(t, logged, delivery.Outcome)
+		if outcome != "started" {
+			assert.Empty(t, delivery.RunID)
+			assert.NotContains(t, delivery.Error, "private-value")
+		}
+	}
+	deliver("branch", `{"object_kind":"push","ref":"refs/heads/dev"}`, "ignored", publicwebhook.OutcomeSkipped)
+	deliver("tag", `{"object_kind":"tag_push","ref":"refs/tags/main"}`, "ignored", publicwebhook.OutcomeSkipped)
+	deliver("mr", `{"object_kind":"merge_request","ref":"refs/heads/main"}`, "ignored", publicwebhook.OutcomeSkipped)
+	deliver("missing", `{}`, "ignored", publicwebhook.OutcomeSkipped)
+	deliver("invalid", `private-value`, "failed", publicwebhook.OutcomeFailed)
+	deliver("number", `{"nested":[`+strings.Repeat("9", 513)+`]}`, "failed", publicwebhook.OutcomeFailed)
+	// Inject the byte after marshaling so the relay fixture cannot repair it.
+	frame, err := json.Marshal(deliveryFrame("utf8", hookOf(wh), map[string]string{},
+		`{"object_kind":"push","ref":"refs/heads/main","other":"bad-byte"}`))
+	require.NoError(t, err)
+	frame = bytes.Replace(frame, []byte("bad-byte"), []byte{0xff}, 1)
+	require.NoError(t, ws.ws.Write(t.Context(), websocket.MessageText, frame))
+	assert.Equal(t, "failed", ws.next(t, "delivered")["outcome"])
+	failed := h.delivery(t, wh.ID)
+	assert.Equal(t, "utf8", failed.ID)
+	assert.Equal(t, publicwebhook.OutcomeFailed, failed.Outcome)
+	assert.Empty(t, failed.RunID)
+	setFilter(`.data.ok`)
+	deliver("error", `{"data":"private-value"}`, "failed", publicwebhook.OutcomeFailed)
+	setFilter(`true, true`)
+	deliver("unsupported", `{}`, "failed", publicwebhook.OutcomeFailed)
+	setFilter(`.object_kind == "push" and .ref == "refs/heads/main"`)
+	deliver("main", `{"object_kind":"push","ref":"refs/heads/main"}`, "started", publicwebhook.OutcomeStarted)
+	setFilter(`.event.comment | test("^/deploy(\\s|$)"; "i")`)
+	deliver("ignore-comment", `{"event":{"comment":"/deployment"}}`, "ignored", publicwebhook.OutcomeSkipped)
+	const body = `{"event":{"comment":"/DEPLOY prod"}}`
+	deliver("command", body, "started", publicwebhook.OutcomeStarted)
+	// A lost ACK can bring back the same delivery. Reapply admission, then
+	// leave deduplication to the scheduler with the original delivery ID.
+	setFilter("false")
+	deliver("command", body, "ignored", publicwebhook.OutcomeSkipped)
+	deliver("new", body, "ignored", publicwebhook.OutcomeSkipped)
+	setFilter("true")
+	deliver("command", body, "started", publicwebhook.OutcomeStarted)
+	setFilter("")
+	frame = bytes.Replace(frame, []byte(`"utf8"`), []byte(`"unfiltered"`), 1)
+	require.NoError(t, ws.ws.Write(t.Context(), websocket.MessageText, frame))
+	assert.Equal(t, "started", ws.next(t, "delivered")["outcome"])
+	h.runs.mu.Lock()
+	defer h.runs.mu.Unlock()
+	require.Len(t, h.runs.enqueued, 4)
+	assert.Equal(t, "unfiltered", h.runs.enqueued[3].runID)
+	assert.Equal(t, h.runs.enqueued[1], h.runs.enqueued[2])
+	assert.Equal(t, "command", h.runs.enqueued[1].runID)
+	assert.Equal(t, `WEBHOOK_PAYLOAD="{\"event\":{\"comment\":\"/DEPLOY prod\"}}" WEBHOOK_HEADERS="{}"`, h.runs.enqueued[1].params)
+	assert.Equal(t, "main", h.runs.enqueued[0].runID)
+	assert.Equal(t, `WEBHOOK_PAYLOAD="{\"object_kind\":\"push\",\"ref\":\"refs/heads/main\"}" WEBHOOK_HEADERS="{}"`, h.runs.enqueued[0].params)
 }
 
 // A server with a public URL connects, gives the relay its token as a

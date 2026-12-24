@@ -831,6 +831,84 @@ and scheduler) together so retries can reload base SMTP.
 
 Scoped notification routing is broken in v2.11.0-v2.11.2. Use v2.11.3 or later.
 
+### Webhook filters
+
+Open the DAG's **Webhook** tab, enter a rule in **Filter**, and choose
+**Save filter**. The server validates the rule before replacing the current
+one. An invalid edit leaves the saved rule active. **Clear filter** or saving
+blank text removes the rule. The filter belongs to this webhook, not the DAG
+YAML.
+
+Dagu evaluates a restricted subset of jq against the entire authenticated JSON
+request body, before unwrapping `payload`. Only a single boolean `true` passes
+the original request on to run admission. A miss returns HTTP 204 for direct
+deliveries or **Skipped** for public deliveries, without creating or queuing
+a run. A blank filter accepts all otherwise eligible deliveries.
+Changing the filter leaves queued runs, running tasks and their retries alone.
+If the relay sends a delivery again, the current filter applies. A miss logs
+**Skipped** for that delivery; a match uses the same delivery ID so the
+scheduler can recognize the existing run.
+
+For a body such as `{"comment":"/deploy staging"}`, use this rule to find
+`/deploy` anywhere in the comment, including inside `/deployment`:
+
+```jq
+.comment | contains("/deploy")
+```
+
+To accept `/deploy` or `/DEPLOY staging` at the start of the comment but
+reject `/deployment`, require whitespace or the end of the string:
+
+```jq
+.comment | test("^/deploy(\\s|$)"; "i")
+```
+
+The jq string uses `\\s` for the regular expression `\s`. In a JSON request
+to `PUT /api/v1/dags/{fileName}/webhook/filter`, escape the quotes and
+backslashes again:
+
+```json
+{"jqFilter":".comment | test(\"^/deploy(\\\\s|$)\"; \"i\")"}
+```
+
+- Use static field paths, scalar literals, comparisons, parentheses, `and`
+  and `or`. Group each pipeline when combining conditions, for example
+  `(.event.comment | startswith("/")) and (.event.comment | endswith("prod"))`.
+- A static field can pipe to one of `contains`, `startswith`, `endswith` or
+  `test`. Arguments must be literal strings. The first three match case
+  sensitively. `test` uses Go regular expressions and accepts only `"i"` as
+  an optional second argument for case-insensitive matching.
+  All `test` expressions in a filter share a budget of 4,096 units before
+  compilation. Each syntax node costs at least one unit; literals and character
+  classes cost one per rune or range endpoint. Counted repeats charge the
+  repeated expression for the maximum count (minimum for an open upper bound,
+  at least once). Nested counts multiply.
+- Missing paths, `null` and non-string inputs make that predicate `false`.
+  Other functions, arbitrary pipes, interpolation and iteration are rejected.
+- Direct POSTs to `/api/v1/webhooks/{fileName}` and
+  `/api/v1/webhooks/{namespace}/{fileName}` require a JSON object. If present,
+  `payload` must be an object and `dagRunId` a string. Public URLs do not
+  require this envelope. With a filter enabled, public deliveries must contain
+  one JSON value. Both paths evaluate the original JSON, not just `payload`.
+  A direct request that misses the filter returns 204 even if `dagRunId` was
+  already used. Matching and unfiltered requests follow normal run admission:
+  profile and parameter checks precede the run ID check, which can return 409
+  for a conflict with another DAG in the same namespace.
+- Filters are limited to 4 KiB of UTF-8. With a filter enabled, numbers longer
+  than 512 bytes or evaluation errors reject the delivery without starting a run.
+- With MCP, use `dagu_read` with `target: "webhook_filter"` and `dagu_change`
+  with `type: "set_webhook_filter"`, the DAG `name` and `jqFilter`. Changes
+  default to preview; use `mode: "apply"` to save and `jqFilter: ""` to clear.
+
+Before enabling webhook filters, upgrade **all API servers and schedulers**
+that share the webhook store. Older versions ignore filters and can erase a
+saved rule when updating the webhook's last-used time during a delivery.
+Saving a filter does not check the versions of other nodes. Before rolling
+back, save a copy of your rules and pause both direct and public deliveries,
+including relay retries. Keep deliveries paused until all API servers and
+schedulers are upgraded again and you have checked each webhook and restored
+any missing rules.
+
 ## Artifacts
 
 ![Artifact browser in dark mode](./assets/images/readme-artifacts-dark.png)

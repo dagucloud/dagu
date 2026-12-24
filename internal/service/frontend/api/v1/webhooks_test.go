@@ -295,6 +295,13 @@ func TestWebhooks_RequiresDeveloperOrAbove(t *testing.T) {
 		WithBearerToken(developerLogin.Token).
 		ExpectStatus(http.StatusCreated).Send(t)
 
+	for _, token := range []string{viewerLogin.Token, operatorLogin.Token} {
+		server.Client().Put("/api/v1/dags/"+dagName+"/webhook/filter", map[string]string{"jqFilter": "true"}).
+			WithBearerToken(token).ExpectStatus(http.StatusForbidden).Send(t)
+	}
+	server.Client().Put("/api/v1/dags/"+dagName+"/webhook/filter", map[string]string{"jqFilter": "true"}).
+		WithBearerToken(developerLogin.Token).ExpectStatus(http.StatusOK).Send(t)
+
 	server.Client().Put("/api/v1/dags/"+dagName+"/webhook/profile-selection", api.WebhookProfileSelectionRequest{
 		AllowedProfiles: []api.RuntimeProfileName{},
 	}).WithBearerToken(developerLogin.Token).

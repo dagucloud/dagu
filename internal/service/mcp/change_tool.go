@@ -18,6 +18,7 @@ import (
 	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/skill"
 	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v2/internal/webhookfilter"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -26,18 +27,19 @@ const (
 	changeModePreview = "preview"
 	changeModeApply   = "apply"
 
-	changeTypeUpsertDAG       = "upsert_dag"
-	changeTypeRenameDAG       = "rename_dag"
-	changeTypeDeleteDAG       = "delete_dag"
-	changeTypeSetDAGProfile   = "set_dag_profile"
-	changeTypeClearDAGProfile = "clear_dag_profile"
-	changeTypeUpsertWikiPage  = "upsert_wiki_page"
-	changeTypeRenameWikiPage  = "rename_wiki_page"
-	changeTypeDeleteWikiPage  = "delete_wiki_page"
-	changeTypeUpsertSkill     = "upsert_skill"
-	changeTypeDeleteSkill     = "delete_skill"
-	changeTypeUpsertSkillFile = "upsert_skill_file"
-	changeTypeDeleteSkillFile = "delete_skill_file"
+	changeTypeUpsertDAG        = "upsert_dag"
+	changeTypeRenameDAG        = "rename_dag"
+	changeTypeDeleteDAG        = "delete_dag"
+	changeTypeSetDAGProfile    = "set_dag_profile"
+	changeTypeClearDAGProfile  = "clear_dag_profile"
+	changeTypeSetWebhookFilter = "set_webhook_filter"
+	changeTypeUpsertWikiPage   = "upsert_wiki_page"
+	changeTypeRenameWikiPage   = "rename_wiki_page"
+	changeTypeDeleteWikiPage   = "delete_wiki_page"
+	changeTypeUpsertSkill      = "upsert_skill"
+	changeTypeDeleteSkill      = "delete_skill"
+	changeTypeUpsertSkillFile  = "upsert_skill_file"
+	changeTypeDeleteSkillFile  = "delete_skill_file"
 
 	legacyChangeTypeUpsertDoc = "upsert_doc"
 	legacyChangeTypeRenameDoc = "rename_doc"
@@ -58,6 +60,7 @@ const (
 	changeFieldNewName               = "newName"
 	changeFieldSpec                  = "spec"
 	changeFieldProfile               = "profile"
+	changeFieldJQFilter              = "jqFilter"
 	changeFieldWorkspace             = "workspace"
 	changeFieldPath                  = "path"
 	changeFieldContent               = "content"
@@ -98,12 +101,12 @@ func changeToolInputSchema() json.RawMessage {
 			},
 			"type": {
 				"type": "string",
-				"enum": ["upsert_dag", "rename_dag", "delete_dag", "set_dag_profile", "clear_dag_profile", "upsert_wiki_page", "rename_wiki_page", "delete_wiki_page", "upsert_skill", "delete_skill", "upsert_skill_file", "delete_skill_file"],
-				"description": "Change type. Defaults to upsert_dag. mode and type are accepted for every change type; mode defaults to preview, so send mode=apply to write. Required fields per type: upsert_dag: name, spec. rename_dag: type, name, newName. delete_dag: type, name. set_dag_profile: type, name, profile. clear_dag_profile: type, name. upsert_wiki_page: type, workspace, path, content. rename_wiki_page: type, workspace, path, newPath. delete_wiki_page: type, workspace, path. upsert_skill: type, name, content. delete_skill: type, name. upsert_skill_file: type, name, path, content. delete_skill_file: type, name, path. Any other field is rejected for that change type."
+				"enum": ["upsert_dag", "rename_dag", "delete_dag", "set_dag_profile", "clear_dag_profile", "set_webhook_filter", "upsert_wiki_page", "rename_wiki_page", "delete_wiki_page", "upsert_skill", "delete_skill", "upsert_skill_file", "delete_skill_file"],
+				"description": "Change type. Defaults to upsert_dag. mode and type are accepted for every change type; mode defaults to preview, so send mode=apply to write. Required fields per type: upsert_dag: name, spec. rename_dag: type, name, newName. delete_dag: type, name. set_dag_profile: type, name, profile. clear_dag_profile: type, name. set_webhook_filter: type, name, jqFilter. upsert_wiki_page: type, workspace, path, content. rename_wiki_page: type, workspace, path, newPath. delete_wiki_page: type, workspace, path. upsert_skill: type, name, content. delete_skill: type, name. upsert_skill_file: type, name, path, content. delete_skill_file: type, name, path. Any other field is rejected for that change type."
 			},
 			"name": {
 				"type": "string",
-				"description": "Target DAG name. Required for upsert_dag, rename_dag, delete_dag, set_dag_profile and clear_dag_profile. For upsert_skill, delete_skill, upsert_skill_file and delete_skill_file, the skill name, which they require."
+				"description": "Target DAG name. Required for upsert_dag, rename_dag, delete_dag, set_dag_profile, clear_dag_profile and set_webhook_filter. For upsert_skill, delete_skill, upsert_skill_file and delete_skill_file, the skill name, which they require."
 			},
 			"spec": {
 				"type": "string",
@@ -112,6 +115,10 @@ func changeToolInputSchema() json.RawMessage {
 			"newName": {
 				"type": "string",
 				"description": "Destination DAG name. Required for rename_dag."
+			},
+			"jqFilter": {
+				"type": "string",
+				"description": "Required for set_webhook_filter. Restricted jq on the full JSON body (4096 bytes max for the filter). A static field can pipe to one of contains, startswith, endswith or test with literal strings. test uses Go regexp with optional flag i. Missing and non-string inputs do not match string predicates. Send an empty string to clear."
 			},
 			"profile": {
 				"type": "string",
@@ -186,6 +193,8 @@ func (svc *Service) changeToolImpl(ctx context.Context, input changeInput) (*mcp
 		return svc.changeDeleteDAG(ctx, input)
 	case changeTypeSetDAGProfile, changeTypeClearDAGProfile:
 		return svc.changeDAGProfile(ctx, input)
+	case changeTypeSetWebhookFilter:
+		return svc.changeWebhookFilter(ctx, input)
 	case changeTypeUpsertWikiPage:
 		return svc.changeUpsertWikiPage(ctx, input)
 	case changeTypeRenameWikiPage:
@@ -290,6 +299,38 @@ func withWarnings(text string, warnings []map[string]any) string {
 		fmt.Fprintf(&b, "\n- %s", warning["message"])
 	}
 	return b.String()
+}
+
+func (svc *Service) changeWebhookFilter(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
+	output := map[string]any{
+		"mode": input.Mode, "type": input.Type, "dagName": input.Name,
+		"valid": true, "applied": false, "references": defaultReferenceURIs(),
+	}
+	if input.Mode == changeModePreview {
+		// Check access and existence before validating, without writing.
+		if _, err := svc.webhookFilter(ctx, input.Name); err != nil {
+			return nil, nil, err
+		}
+		if err := webhookfilter.Validate(input.JQFilter); err != nil {
+			return nil, nil, frontendapi.NewAPIError(http.StatusBadRequest, daguapi.ErrorCodeBadRequest, err)
+		}
+		return resultWithLinks("Webhook filter is valid. Re-run with mode=apply to save it."), output, nil
+	}
+
+	resp, err := svc.apiIn(ctx).ConfigureDAGWebhookFilter(ctx, daguapi.ConfigureDAGWebhookFilterRequestObject{
+		FileName: input.Name,
+		Body:     &daguapi.WebhookFilterRequest{JqFilter: &input.JQFilter},
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	wh, ok := resp.(daguapi.ConfigureDAGWebhookFilter200JSONResponse)
+	if !ok {
+		return nil, nil, fmt.Errorf("unexpected configure webhook filter response %T", resp)
+	}
+	output["applied"] = true
+	output["jqFilter"] = wh.JqFilter
+	return resultWithLinks("Webhook filter saved."), output, nil
 }
 
 func (svc *Service) changeDAGProfile(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
@@ -628,6 +669,8 @@ func parseChangeToolInput(raw json.RawMessage, namespaces bool) (changeInput, *c
 			input.Spec = text
 		case changeFieldProfile:
 			input.Profile = strings.TrimSpace(text)
+		case changeFieldJQFilter:
+			input.JQFilter = text
 		case changeFieldWorkspace:
 			input.Workspace = strings.TrimSpace(text)
 		case changeFieldPath:
@@ -675,6 +718,7 @@ func isChangeInputField(field string) bool {
 		changeFieldNewName,
 		changeFieldSpec,
 		changeFieldProfile,
+		changeFieldJQFilter,
 		changeFieldWorkspace,
 		changeFieldPath,
 		changeFieldContent,
@@ -692,6 +736,7 @@ func isSupportedChangeType(changeType string) bool {
 		changeTypeDeleteDAG,
 		changeTypeSetDAGProfile,
 		changeTypeClearDAGProfile,
+		changeTypeSetWebhookFilter,
 		changeTypeUpsertWikiPage,
 		changeTypeRenameWikiPage,
 		changeTypeDeleteWikiPage,
@@ -749,6 +794,10 @@ func validateChangeInput(input changeInput, fields map[string]json.RawMessage, n
 	case changeTypeClearDAGProfile:
 		allowed[changeFieldName] = true
 		required = []string{changeFieldName}
+	case changeTypeSetWebhookFilter:
+		allowed[changeFieldName] = true
+		allowed[changeFieldJQFilter] = true
+		required = []string{changeFieldName, changeFieldJQFilter}
 	case changeTypeUpsertWikiPage:
 		allowed[changeFieldWorkspace] = true
 		allowed[changeFieldPath] = true
@@ -810,7 +859,7 @@ func validateChangeInput(input changeInput, fields map[string]json.RawMessage, n
 		if strings.TrimSpace(input.Spec) == "" {
 			return changeInputError(input, "The spec field is required.", changeFieldSpec)
 		}
-	case changeTypeRenameDAG, changeTypeDeleteDAG, changeTypeSetDAGProfile, changeTypeClearDAGProfile:
+	case changeTypeRenameDAG, changeTypeDeleteDAG, changeTypeSetDAGProfile, changeTypeClearDAGProfile, changeTypeSetWebhookFilter:
 		if input.Name == "" {
 			return changeInputError(input, "The name field is required.", changeFieldName)
 		}
@@ -892,7 +941,7 @@ func validateSkillChangeInput(input changeInput) *changeToolError {
 // isDAGChangeType reports whether a change type changes a DAG or its
 // settings.
 func isDAGChangeType(changeType string) bool {
-	return !isWikiChangeType(changeType) && !isSkillChangeType(changeType)
+	return changeType != changeTypeSetWebhookFilter && !isWikiChangeType(changeType) && !isSkillChangeType(changeType)
 }
 
 // isWikiChangeType reports whether a change type changes the Wiki.

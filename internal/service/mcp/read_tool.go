@@ -27,20 +27,21 @@ import (
 )
 
 const (
-	readTargetReferences = "references"
-	readTargetReference  = "reference"
-	readTargetDAGs       = "dags"
-	readTargetDAG        = "dag"
-	readTargetDAGSpec    = "dag_spec"
-	readTargetDAGProfile = "dag_profile"
-	readTargetDAGSearch  = "dag_search"
-	readTargetWiki       = "wiki"
-	readTargetWikiPage   = "wiki_page"
-	readTargetWikiSearch = "wiki_search"
-	readTargetWorkbook   = "workbook"
-	readTargetSkills     = "skills"
-	readTargetSkill      = "skill"
-	readTargetSkillFile  = "skill_file"
+	readTargetReferences    = "references"
+	readTargetReference     = "reference"
+	readTargetDAGs          = "dags"
+	readTargetDAG           = "dag"
+	readTargetDAGSpec       = "dag_spec"
+	readTargetDAGProfile    = "dag_profile"
+	readTargetWebhookFilter = "webhook_filter"
+	readTargetDAGSearch     = "dag_search"
+	readTargetWiki          = "wiki"
+	readTargetWikiPage      = "wiki_page"
+	readTargetWikiSearch    = "wiki_search"
+	readTargetWorkbook      = "workbook"
+	readTargetSkills        = "skills"
+	readTargetSkill         = "skill"
+	readTargetSkillFile     = "skill_file"
 
 	readTargetNodes       = "nodes"
 	readTargetNode        = "node"
@@ -96,8 +97,8 @@ const (
 )
 
 type readInput struct {
-	Target       string `json:"target" jsonschema:"Read target: dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, skills, skill, skill_file, sync, sync_item, runs, run, diagnose, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, upgrade, connections, connection, or reference."`
-	Name         string `json:"name,omitempty" jsonschema:"DAG name for dag, dag_spec, dag_profile, run, diagnose, run_logs, and step_log targets, node name for the node target, connection name for the connection target, or skill name for the skill and skill_file targets."`
+	Target       string `json:"target" jsonschema:"Read target: dags, dag, dag_spec, dag_profile, webhook_filter, dag_search, wiki, wiki_page, wiki_search, workbook, skills, skill, skill_file, sync, sync_item, runs, run, diagnose, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, upgrade, connections, connection, or reference."`
+	Name         string `json:"name,omitempty" jsonschema:"DAG name for dag, dag_spec, dag_profile, webhook_filter, run, diagnose, run_logs, and step_log targets, node name for the node target, connection name for the connection target, or skill name for the skill and skill_file targets."`
 	DAGRunID     string `json:"dagRunId,omitempty" jsonschema:"DAG-run ID for run, diagnose, run_logs, and step_log targets. The value latest is accepted where Dagu accepts it."`
 	SubRunID     string `json:"subRunId,omitempty" jsonschema:"Child DAG-run ID for run, run_logs, and step_log targets, addressed under the root run identified by name and dagRunId."`
 	StepName     string `json:"stepName,omitempty" jsonschema:"Step name for the step_log, foreach_items, and foreach_item targets."`
@@ -133,7 +134,7 @@ func readToolInputSchema(connections bool) json.RawMessage {
 		"properties": {
 			"target": {
 				"type": "string",
-				"enum": ["references", "reference", "dags", "dag", "dag_spec", "dag_profile", "dag_search", "wiki", "wiki_page", "wiki_search", "workbook", "skills", "skill", "skill_file", "sync", "sync_item", "runs", "run", "diagnose", "run_logs", "step_log", "foreach_items", "foreach_item", "nodes", "node", "inventories", "upgrade", "connections", "connection"],
+				"enum": ["references", "reference", "dags", "dag", "dag_spec", "dag_profile", "webhook_filter", "dag_search", "wiki", "wiki_page", "wiki_search", "workbook", "skills", "skill", "skill_file", "sync", "sync_item", "runs", "run", "diagnose", "run_logs", "step_log", "foreach_items", "foreach_item", "nodes", "node", "inventories", "upgrade", "connections", "connection"],
 				"description": "Read target."
 			},
 			"name": {
@@ -314,6 +315,14 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 			raw, err = svc.getDAGSpec(ctx, input.Name)
 			if err == nil {
 				data = normalizeDAGSpec(raw, input.Name)
+			}
+		}
+	case readTargetWebhookFilter:
+		if err = svc.requireAPI(); err == nil {
+			var filter string
+			filter, err = svc.webhookFilter(ctx, input.Name)
+			if err == nil {
+				data = map[string]any{"dagName": input.Name, "jqFilter": filter}
 			}
 		}
 	case readTargetDAGProfile:
@@ -538,6 +547,18 @@ func readResultMessage(input readInput, data any) string {
 		return "Dagu read completed."
 	}
 	return "Dagu read completed.\n\n" + string(payload)
+}
+
+func (svc *Service) webhookFilter(ctx context.Context, name string) (string, error) {
+	resp, err := svc.apiIn(ctx).GetDAGWebhook(ctx, daguapi.GetDAGWebhookRequestObject{FileName: name})
+	if err != nil {
+		return "", err
+	}
+	wh, ok := resp.(daguapi.GetDAGWebhook200JSONResponse)
+	if !ok {
+		return "", fmt.Errorf("unexpected get webhook response %T", resp)
+	}
+	return wh.JqFilter, nil
 }
 
 func dagProfileData(name string, selection frontendapi.DAGProfileSelection) map[string]any {
@@ -1217,7 +1238,7 @@ func validateTargetFields(input *readInput, namespaces bool) *readToolError {
 		if err := validateReadQuery(input.Target, input.Query, false, ""); err != nil {
 			return err
 		}
-	case readTargetDAG, readTargetDAGProfile:
+	case readTargetDAG, readTargetDAGProfile, readTargetWebhookFilter:
 		if input.Name == "" {
 			return missingTargetField(input.Target, readFieldName)
 		}
