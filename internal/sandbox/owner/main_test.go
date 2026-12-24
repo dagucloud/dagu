@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//go:build linux
+//go:build linux || darwin
 
 package owner_test
 
@@ -13,20 +13,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"golang.org/x/sys/unix"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
@@ -40,15 +35,6 @@ import (
 const (
 	// clientMode runs the test binary as a step's Dagu process.
 	clientMode = "sandbox-test-client"
-	// dialMode runs the test binary as a program in a sandbox that
-	// connects to a Unix socket.
-	dialMode = "sandbox-test-dial"
-	// serveMode runs the test binary as a program in a sandbox that
-	// listens on a Unix socket.
-	serveMode = "sandbox-test-serve"
-	// takeMode runs the test binary as a program in a sandbox that tries
-	// to take the descriptors of init.
-	takeMode = "sandbox-test-take"
 	// testIdle is how long a sandbox stays idle in these tests.
 	testIdle = 3 * time.Second
 )
@@ -75,17 +61,18 @@ func TestMain(m *testing.M) {
 			os.Exit(0)
 		case clientMode:
 			os.Exit(clientMain())
-		case dialMode:
-			os.Exit(dialMain())
-		case serveMode:
-			os.Exit(serveMain())
-		case takeMode:
-			takeInit()
-			os.Exit(0)
+		}
+		if code, ok := sandboxProgram(os.Args[1:]); ok {
+			os.Exit(code)
 		}
 	}
 	dir, err := os.MkdirTemp("", "dagu-sandbox-test-")
 	if err != nil {
+		panic(err)
+	}
+	// The host names the open files of processes by paths without symbolic
+	// links, as /private/var for /var on macOS.
+	if dir, err = filepath.EvalSymlinks(dir); err != nil {
 		panic(err)
 	}
 	host = owner.Host{Dir: dir, MaxDisk: 1 << 30}
@@ -168,64 +155,6 @@ func mustSh(t *testing.T, sb *owner.Sandbox, script string, shares ...string) st
 	return strings.TrimSuffix(out, "\n")
 }
 
-// processes returns the processes of this host whose command line holds
-// all of parts.
-func processes(parts ...string) []int {
-	entries, _ := os.ReadDir("/proc")
-	var pids []int
-	for _, e := range entries {
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil || pid == os.Getpid() {
-			continue
-		}
-		cmdline, err := os.ReadFile(filepath.Join("/proc", e.Name(), "cmdline"))
-		if err != nil {
-			continue
-		}
-		line := string(bytes.ReplaceAll(cmdline, []byte{0}, []byte{' '}))
-		match := true
-		for _, part := range parts {
-			match = match && strings.Contains(line, part)
-		}
-		if match {
-			pids = append(pids, pid)
-		}
-	}
-	return pids
-}
-
-// owners returns the processes that hold the lock of the owner of the
-// sandbox in dir. A child that an owner forks has the file open until it
-// runs its program, but /proc/locks names only the process that took the
-// lock.
-func owners(dir string) []int {
-	var st syscall.Stat_t
-	if syscall.Stat(filepath.Join(dir, "owner.lock"), &st) != nil {
-		return nil
-	}
-	file := fmt.Sprintf("%02x:%02x:%d", unix.Major(st.Dev), unix.Minor(st.Dev), st.Ino)
-	data, err := os.ReadFile("/proc/locks")
-	if err != nil {
-		panic(err)
-	}
-	var pids []int
-	for line := range strings.Lines(string(data)) {
-		// "1: FLOCK  ADVISORY  WRITE 42 00:2f:1234 0 EOF", where a process
-		// that waits for the lock has "->" before FLOCK.
-		f := strings.Fields(line)
-		if len(f) > 5 && f[1] == "FLOCK" && f[5] == file {
-			pid, _ := strconv.Atoi(f[4])
-			pids = append(pids, pid)
-		}
-	}
-	return pids
-}
-
-// sandboxProcesses returns the processes of runsc for the sandbox in dir.
-func sandboxProcesses(dir string) []int {
-	return processes(filepath.Join(dir, "sandbox"))
-}
-
 // eventually waits until cond holds, for up to timeout.
 func eventually(t *testing.T, timeout time.Duration, cond func() bool, what string) {
 	t.Helper()
@@ -243,14 +172,8 @@ func awaitNoOwner(dir string, timeout time.Duration) error {
 	for {
 		var left []int
 		for _, pid := range processes(owner.OwnerCommand) {
-			if fds, err := os.ReadDir(filepath.Join("/proc", strconv.Itoa(pid), "fd")); err == nil {
-				for _, fd := range fds {
-					target, _ := os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "fd", fd.Name()))
-					if strings.HasPrefix(target, dir) {
-						left = append(left, pid)
-						break
-					}
-				}
+			if opensIn(pid, dir) {
+				left = append(left, pid)
 			}
 		}
 		if len(left) == 0 {
@@ -322,141 +245,6 @@ func clientMain() int {
 		return 2
 	}
 	return 0
-}
-
-// dialMain connects to the Unix socket that its argument names, and copies
-// what it reads to stdout.
-func dialMain() int {
-	fmt.Println("dial", os.Args[2])
-	conn, err := net.Dial("unix", os.Args[2])
-	if err != nil {
-		fmt.Println(err)
-		return 1
-	}
-	defer func() { _ = conn.Close() }()
-	_, _ = io.Copy(os.Stdout, conn)
-	return 0
-}
-
-// serveMain listens on the Unix socket that its argument names, prints a
-// line once it listens, and answers the first connection with "sandbox".
-func serveMain() int {
-	l, err := net.Listen("unix", os.Args[2])
-	if err != nil {
-		fmt.Println(err)
-		return 1
-	}
-	defer func() { _ = l.Close() }()
-	fmt.Println("listening")
-	conn, err := l.Accept()
-	if err != nil {
-		fmt.Println(err)
-		return 1
-	}
-	defer func() { _ = conn.Close() }()
-	if _, err := io.WriteString(conn, "sandbox\n"); err != nil {
-		fmt.Println(err)
-		return 1
-	}
-	return 0
-}
-
-// serveHost listens on the Unix socket addr of the host, a path or an
-// abstract name after @, and counts the connections that it takes in
-// conns.
-func serveHost(t *testing.T, addr string, conns *atomic.Int32) {
-	t.Helper()
-	l, err := net.Listen("unix", addr)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = l.Close() })
-	go func() {
-		for {
-			conn, err := l.Accept()
-			if err != nil {
-				return
-			}
-			conns.Add(1)
-			_ = conn.Close()
-		}
-	}()
-}
-
-// hostPipe makes a named pipe at path, and holds it open both ways with a
-// line in it, for a reader in a sandbox.
-func hostPipe(t *testing.T, path string) *os.File {
-	t.Helper()
-	require.NoError(t, unix.Mkfifo(path, 0o600))
-	pipe, err := os.OpenFile(path, os.O_RDWR|syscall.O_NONBLOCK, 0)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = pipe.Close() })
-	_, err = pipe.WriteString("host\n")
-	require.NoError(t, err)
-	return pipe
-}
-
-// takeInit turns Yama off, as root of the sandbox can, then tries each way
-// to the descriptors of init, and prints how each went.
-func takeInit() {
-	const initPID = 1
-	fmt.Println("yama:", outcome(os.WriteFile("/proc/sys/kernel/yama/ptrace_scope", []byte("0"), 0)))
-	// A seized process does not stop, and the tracer ends at once.
-	fmt.Println("trace:", outcome(unix.PtraceSeize(initPID)))
-	fmt.Println("mem:", outcome(openFile(fmt.Sprintf("/proc/%d/mem", initPID))))
-	fmt.Println("getfd:", outcome(takeFD(initPID)))
-	fmt.Println("fd:", outcome(openFD(initPID)))
-}
-
-// outcome returns "ok" for a nil err, and otherwise the text of its errno,
-// or of err if it has none.
-func outcome(err error) string {
-	if err == nil {
-		return "ok"
-	}
-	if errno, ok := errors.AsType[syscall.Errno](err); ok {
-		return errno.Error()
-	}
-	return err.Error()
-}
-
-// openFile opens path to read and write, and closes it.
-func openFile(path string) error {
-	f, err := os.OpenFile(path, os.O_RDWR, 0)
-	if err != nil {
-		return err
-	}
-	return f.Close()
-}
-
-// takeFD takes the lowest descriptor of process pid with pidfd_getfd.
-func takeFD(pid int) error {
-	pidfd, err := unix.PidfdOpen(pid, 0)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = unix.Close(pidfd) }()
-	for fd := range 1024 {
-		taken, err := unix.PidfdGetfd(pidfd, fd, 0)
-		if errors.Is(err, unix.EBADF) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		return unix.Close(taken)
-	}
-	return fmt.Errorf("process %d has no descriptor below 1024", pid)
-}
-
-// openFD opens the lowest descriptor of process pid through /proc, to read
-// and write.
-func openFD(pid int) error {
-	for fd := range 1024 {
-		err := openFile(fmt.Sprintf("/proc/%d/fd/%d", pid, fd))
-		if !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-	}
-	return fmt.Errorf("process %d has no descriptor below 1024", pid)
 }
 
 // kill9 kills the process pid with SIGKILL.
