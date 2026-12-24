@@ -3254,7 +3254,10 @@ func withDeclaredValues(ctx context.Context, secretEnvs []string) context.Contex
 
 	var declared []cmnvalue.EnvEntry
 	for name := range names {
-		entry, _ := rCtx.EnvScope.GetEntry(name)
+		entry, ok := rCtx.EnvScope.GetEntry(name)
+		if !ok {
+			continue
+		}
 		if entry.Value, ok = resolve(name, entry.Value); ok {
 			declared = append(declared, entry)
 		}
