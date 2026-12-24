@@ -262,7 +262,7 @@ func (a *API) readDAGRunActivity(ctx context.Context, query activityQuery) (api.
 		Cursor:          query.cursor,
 		ExcludeDAGNames: excluded,
 	}
-	listing, err := reuseRunListing(a, query.live, "activity", options, func() (activityListing, error) {
+	listing, err := reuseRunListing(ctx, a, query.live, "activity", options, func() (activityListing, error) {
 		return a.readActivityListing(ctx, options)
 	})
 	if err != nil {

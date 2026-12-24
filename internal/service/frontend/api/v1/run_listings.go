@@ -4,6 +4,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"sync"
 	"time"
@@ -128,7 +129,7 @@ func (l *runListings) followingAt(now time.Time) bool {
 // for a topic of kind. For a live topic, it reuses what read returned for the
 // same kind and query while no run changed since that read began, once the
 // change before it settled.
-func reuseRunListing[T any](a *API, live bool, kind string, options persis.DAGRunListOptions, read func() (T, error)) (T, error) {
+func reuseRunListing[T any](ctx context.Context, a *API, live bool, kind string, options persis.DAGRunListOptions, read func() (T, error)) (T, error) {
 	l := &a.runListings
 	if !live || !l.reuse {
 		return read()
@@ -149,7 +150,8 @@ func reuseRunListing[T any](a *API, live bool, kind string, options persis.DAGRu
 		}
 	}
 	listing, err := read()
-	if err == nil {
+	// A read that its context ended may have skipped runs without an error.
+	if err == nil && ctx.Err() == nil {
 		l.store().Add(key, keptListing{version: version, readAt: now, listing: listing})
 	}
 	return listing, err

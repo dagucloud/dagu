@@ -23,20 +23,30 @@ import (
 )
 
 // countingRunStore counts the listings of runs, each of which reads the run
-// directories of every DAG.
+// directories of every DAG. read, when set, sees the statuses of each listing,
+// of the latest runs or not, and returns those to return.
 type countingRunStore struct {
 	persis.DAGRunStore
 	lists atomic.Int32
+	read  func(ctx context.Context, latest bool, statuses []*ir.DAGRunStatus) []*ir.DAGRunStatus
 }
 
 func (s *countingRunStore) QueryStatuses(ctx context.Context, query persis.DAGRunStatusQuery) (persis.DAGRunStatusPage, error) {
 	s.lists.Add(1)
-	return s.DAGRunStore.QueryStatuses(ctx, query)
+	page, err := s.DAGRunStore.QueryStatuses(ctx, query)
+	if err == nil && s.read != nil {
+		page.Items = s.read(ctx, false, page.Items)
+	}
+	return page, err
 }
 
 func (s *countingRunStore) LatestStatuses(ctx context.Context, query persis.DAGRunLatestStatusesQuery) ([]*ir.DAGRunStatus, error) {
 	s.lists.Add(1)
-	return s.DAGRunStore.LatestStatuses(ctx, query)
+	statuses, err := s.DAGRunStore.LatestStatuses(ctx, query)
+	if err == nil && s.read != nil {
+		statuses = s.read(ctx, true, statuses)
+	}
+	return statuses, err
 }
 
 // liveListDay is the day whose runs the live list tests save.
@@ -352,6 +362,37 @@ func TestLiveActivityReusesItsRunsUntilARunEvent(t *testing.T) {
 	third := f.liveActivity(now)
 	assert.Equal(t, []string{"b-1", "a-1"}, runIDs(third.Runs))
 	assert.Equal(t, []string{"b-1", "a-1"}, runIDs(third.Attention))
+}
+
+// A read that its caller ended may have skipped runs without an error, as
+// the store skips a DAG whose read fails. The next viewer does not get it.
+func TestLiveActivityKeepsNoEndedRead(t *testing.T) {
+	t.Parallel()
+	f := newLiveListFixture(t)
+	f.settle()
+	now := time.Now()
+	f.addRun("a", "a-1", ir.Failed, now.Add(-2*time.Hour), time.Second)
+	f.addRun("b", "b-1", ir.Failed, now.Add(-time.Hour), time.Second)
+	hours := 24
+	query, err := f.api.newActivityQuery(t.Context(), activityParams{hours: &hours}, now)
+	require.NoError(t, err)
+	query.live = true
+
+	ctx, cancel := context.WithCancel(t.Context())
+	f.runs.read = func(_ context.Context, latest bool, statuses []*ir.DAGRunStatus) []*ir.DAGRunStatus {
+		if !latest {
+			return statuses
+		}
+		// The caller leaves while the latest run of the last DAG is read,
+		// which is skipped.
+		cancel()
+		return statuses[:len(statuses)-1]
+	}
+	_, err = f.api.dagRunActivity(ctx, query)
+	require.ErrorIs(t, err, context.Canceled)
+	f.runs.read = nil
+
+	assert.Equal(t, []string{"b-1", "a-1"}, runIDs(f.liveActivity(now).Attention))
 }
 
 // A live activity reads the runs again once its window moves on, though no
