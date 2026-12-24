@@ -8,6 +8,10 @@
 # Add the setup of another sub as a file of its own. Removing a block from
 # this file destroys what it made.
 #
+# The Dagu server and its workers are one trust domain: whoever can write DAGs
+# on this server can get a token for any of its DAGs, also when every run goes
+# to workers. To separate teams, use separate Dagu servers.
+#
 # This document needs version 4.65.0 or later of the azurerm provider.
 
 data "azurerm_user_assigned_identity" "dagu_namespace_ops_dag_etl_nightly_backup_bf5000e2" {

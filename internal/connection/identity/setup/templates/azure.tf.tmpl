@@ -1,4 +1,4 @@
-{{tfNotes .LocalSteps "The credential trusts one sub of one Dagu server. It grants no role of its own: the DAG gets every role that the application or managed identity has." "Azure fetches the keys from the issuer, which must answer on the internet." (print "Apply it in the tenant " .TenantID ".")}}
+{{tfNotes "The credential trusts one sub of one Dagu server. It grants no role of its own: the DAG gets every role that the application or managed identity has." "Azure fetches the keys from the issuer, which must answer on the internet." (print "Apply it in the tenant " .TenantID ".")}}
 {{- if .ManagedIdentity}}
 #
 # This document needs version 4.65.0 or later of the azurerm provider.

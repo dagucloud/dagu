@@ -27092,7 +27092,7 @@ components:
           description: "Why the server signs no token now, such as no connection to Dagu Cloud, or keys that cannot be read"
         trustBoundary:
           type: string
-          description: "What a trust policy on a subject is worth while steps run on the server's host"
+          description: "How far a trust on a subject reaches: a server and its workers are one trust domain"
       required:
         - serverId
         - keys
@@ -27213,7 +27213,7 @@ components:
           $ref: "#/components/schemas/IdentityCloudFormation"
         trustBoundary:
           type: string
-          description: "What a trust on a subject is worth while steps run on the server's host"
+          description: "How far a trust on a subject reaches: a server and its workers are one trust domain"
         notes:
           type: array
           description: "What to know of this subject before a provider trusts it"

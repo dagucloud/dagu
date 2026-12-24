@@ -4,6 +4,10 @@
 # Azure fetches the keys from the issuer, which must answer on the internet.
 #
 # Sign in to the tenant 11111111-2222-4333-8444-555555555555 first.
+#
+# The Dagu server and its workers are one trust domain: whoever can write DAGs
+# on this server can get a token for any of its DAGs, also when every run goes
+# to workers. To separate teams, use separate Dagu servers.
 (
 set -e
 client_id=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee

@@ -8,6 +8,10 @@
 # Add the setup of another sub as a file of its own. Removing a block from
 # this file destroys what it made.
 #
+# The Dagu server and its workers are one trust domain: whoever can write DAGs
+# on this server can get a token for any of its DAGs, also when every run goes
+# to workers. To separate teams, use separate Dagu servers.
+#
 # This document holds no keys, since the provider exists. After a key rotation,
 # update the keys of the provider: with a new script of this setup, or with a
 # new one of the document that made the provider. Until then, the provider

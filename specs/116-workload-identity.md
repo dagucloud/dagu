@@ -400,6 +400,13 @@ with the keys, the server ID, and the license of its data directory, and
 answers it with its lifetime in seconds and the identity's settings. It calls
 no cloud.
 
+The coordinator mints a token only for a caller it authenticated: one that
+holds a [worker certificate](108-peer-transport.md#worker-certificate) or sends
+the peer token. This holds whatever `coordinator.require_token` says, since a
+token is cloud access, and a run's claim token proves no credential when the
+token is not required: whoever reaches the coordinator's port can claim a run.
+A caller it did not authenticate is refused with `PermissionDenied`.
+
 A request says which run, step, retry, and identity it is for. Nothing in it
 becomes a claim: the coordinator refuses it, with `PermissionDenied`, unless
 its records show that:
@@ -506,6 +513,17 @@ What a worker can reach depends on how it joined:
 - **A certificate does not limit which waiting runs a worker can claim.** It
   binds neither the worker's ID nor its labels, so a worker that is taken over
   can claim a run that `worker_selector` meant for others, and get its tokens.
+- **A namespace bounds nothing here.** A worker that serves namespaces claims
+  runs of any namespace its coordinator serves, since whether it serves them
+  is what the worker reports, not what its certificate says; a token is minted
+  from the run's own namespace, not the caller's. Dedicated workers per
+  namespace do not change this: the worker still reports which namespaces it
+  serves. The only namespace boundary is a separate coordinator per namespace.
+- **The server and its workers are one trust domain.** Whoever can write a DAG
+  the server runs, or run a step on any of its workers, can reach any identity
+  the server can mint. Separate trust domains take separate Dagu servers; those
+  servers isolate authors from each other only when their steps do not share a
+  host and an OS user, since a step reads the files of the user it runs as.
 - A coordinator that lost the record of a run that a certificate holds gives it
   no more tokens, and neither does one for a run that an earlier version started.
   Start the run again.

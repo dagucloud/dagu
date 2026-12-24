@@ -5,6 +5,10 @@
 # its policies separately.
 #
 # AWS fetches the keys from the issuer, which must answer on the internet.
+#
+# The Dagu server and its workers are one trust domain: whoever can write DAGs
+# on this server can get a token for any of its DAGs, also when every run goes
+# to workers. To separate teams, use separate Dagu servers.
 (
 set -e
 account=111122223333

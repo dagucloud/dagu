@@ -103,6 +103,14 @@ func (h *Handler) MintIdentityToken(ctx context.Context, req *coordinatorv1.Mint
 	if req.GetConnection() == "" && req.GetProvider() == "" {
 		return nil, status.Error(codes.InvalidArgument, "connection or provider is required")
 	}
+	// A token is cloud access, so the coordinator mints one only for a caller
+	// it authenticated, whatever coordinator.require_token says. Holding a run's
+	// claim token is not enough: without a required peer token, anyone who
+	// reaches the port can claim a run.
+	if !h.callerAuthenticated(ctx) {
+		return nil, status.Errorf(codes.PermissionDenied,
+			"%s: the coordinator mints an identity token only for a worker that holds a certificate or sends the peer token; enroll the worker, or set peer.token on the coordinator and the worker", identityTokenDenied)
+	}
 	ctx, run, err := h.identityRun(ctx, req)
 	if err != nil {
 		return nil, err

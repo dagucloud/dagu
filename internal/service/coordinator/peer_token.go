@@ -220,7 +220,8 @@ func (a *PeerTokenAuth) AcceptWorkerCertificates(h *Handler) {
 // UnaryInterceptor checks the peer token on unary calls.
 func (a *PeerTokenAuth) UnaryInterceptor() grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		if err := a.authorize(ctx, info.FullMethod); err != nil {
+		ctx, err := a.authorize(ctx, info.FullMethod)
+		if err != nil {
 			return nil, err
 		}
 		return handler(ctx, req)
@@ -230,38 +231,60 @@ func (a *PeerTokenAuth) UnaryInterceptor() grpc.UnaryServerInterceptor {
 // StreamInterceptor checks the peer token on streaming calls.
 func (a *PeerTokenAuth) StreamInterceptor() grpc.StreamServerInterceptor {
 	return func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-		if err := a.authorize(ss.Context(), info.FullMethod); err != nil {
+		if _, err := a.authorize(ss.Context(), info.FullMethod); err != nil {
 			return err
 		}
 		return handler(srv, ss)
 	}
 }
 
-func (a *PeerTokenAuth) authorize(ctx context.Context, method string) error {
+// peerAuthenticatedKey marks a context whose call the coordinator
+// authenticated with a worker certificate or a matching peer token, as opposed
+// to one it let through only because coordinator.require_token is off.
+type peerAuthenticatedKey struct{}
+
+// withPeerAuthenticated marks ctx as an authenticated call.
+func withPeerAuthenticated(ctx context.Context) context.Context {
+	return context.WithValue(ctx, peerAuthenticatedKey{}, true)
+}
+
+// CallerAuthenticated reports whether the coordinator authenticated the call
+// with a worker certificate or the peer token. A call let through only because
+// the peer token is not required is not authenticated, so a handler that hands
+// out a credential can refuse it even when coordinator.require_token is off.
+func CallerAuthenticated(ctx context.Context) bool {
+	authenticated, _ := ctx.Value(peerAuthenticatedKey{}).(bool)
+	return authenticated
+}
+
+// authorize checks the credential of a call and returns a context that marks
+// it authenticated when it carried a worker certificate or a matching peer
+// token.
+func (a *PeerTokenAuth) authorize(ctx context.Context, method string) (context.Context, error) {
 	// Health probes carry no data and answer whatever credential they
 	// come with, so a removed worker learns of its removal from its real
 	// calls, not from a coordinator that looks down.
 	if strings.HasPrefix(method, grpcHealthMethodPrefix) {
-		return nil
+		return ctx, nil
 	}
 	cert := workerCertificate(ctx, a.workerCA)
 	if cert != nil {
 		if err := a.removals.refusal(cert.Subject.CommonName); err != nil {
-			return err
+			return ctx, err
 		}
 	}
 	if method == coordinatorv1.CoordinatorService_Enroll_FullMethodName {
-		return nil
+		return ctx, nil
 	}
 	if cert != nil {
 		// The handshake checks the expiry only when a connection opens.
 		if a.now().After(cert.NotAfter) {
-			return status.Error(codes.Unauthenticated, expiredWorkerCertificateMessage)
+			return ctx, status.Error(codes.Unauthenticated, expiredWorkerCertificateMessage)
 		}
 		if peerTokenOnlyMethods[method] {
-			return status.Error(codes.PermissionDenied, "this call needs the peer token; a worker certificate cannot make it")
+			return ctx, status.Error(codes.PermissionDenied, "this call needs the peer token; a worker certificate cannot make it")
 		}
-		return nil
+		return withPeerAuthenticated(ctx), nil
 	}
 	var got string
 	if md, ok := metadata.FromIncomingContext(ctx); ok {
@@ -270,17 +293,17 @@ func (a *PeerTokenAuth) authorize(ctx context.Context, method string) error {
 		}
 	}
 	if got != "" && a.token != "" && subtle.ConstantTimeCompare([]byte(got), []byte(a.token)) == 1 {
-		return nil
+		return withPeerAuthenticated(ctx), nil
 	}
 	require := a.require || peerTokenOnlyMethods[method]
 	switch {
 	case got != "" && (a.configured || require):
-		return reasonedRefusal(codes.Unauthenticated, reasonPeerAuthMismatch, peerTokenMismatchMessage)
+		return ctx, reasonedRefusal(codes.Unauthenticated, reasonPeerAuthMismatch, peerTokenMismatchMessage)
 	case got == "" && require:
-		return reasonedRefusal(codes.Unauthenticated, reasonPeerAuthMissing, peerTokenMissingMessage)
+		return ctx, reasonedRefusal(codes.Unauthenticated, reasonPeerAuthMissing, peerTokenMissingMessage)
 	}
 	a.warn(ctx, method, got != "")
-	return nil
+	return ctx, nil
 }
 
 // workerCertificate returns the client certificate of a call over TLS when

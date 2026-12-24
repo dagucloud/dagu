@@ -11,6 +11,10 @@
 # Add the setup of another sub as a file of its own. Removing a block from
 # this file destroys what it made.
 #
+# The Dagu server and its workers are one trust domain: whoever can write DAGs
+# on this server can get a token for any of its DAGs, also when every run goes
+# to workers. To separate teams, use separate Dagu servers.
+#
 # Check first that the mount has no role of this name. Terraform takes over a
 # role that exists: the role keeps its policies, and trusts this sub instead of
 # its own.

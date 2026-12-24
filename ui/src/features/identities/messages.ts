@@ -283,7 +283,7 @@ export const identityMessages = defineMessages({
     'Resource group': 'リソースグループ',
     'Name of the managed identity': 'マネージド ID の名前',
     'The Dagu server and its workers are one trust domain: whoever can write DAGs on this server can get a token for any of its DAGs, also when every run goes to workers. To separate teams, use separate Dagu servers.':
-      'Dagu サーバーとそのワーカーは一つの信頼境界です。このサーバーで DAG を書ける人は、すべての実行をワーカーに送っている場合でも、そのサーバーのどの DAG のトークンでも取得できます。チームを分けるには、別々の Dagu サーバーを使ってください。',
+      'Dagu サーバーとそのワーカーは一つの信頼ドメインです。このサーバーで DAG を書ける人は、すべての実行をワーカーに送っている場合でも、そのサーバーのどの DAG のトークンでも取得できます。チームを分けるには、別々の Dagu サーバーを使ってください。',
     'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
       'このサーバーは Dagu Cloud に接続されていません。トークンを検証するクラウドには、Dagu Cloud がこのサーバーの公開鍵を公開します。「プランと機能」ページで接続してください。無料のライセンスで十分です。オフラインライセンスでは接続されません。',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':

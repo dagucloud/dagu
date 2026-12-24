@@ -45,7 +45,7 @@ func TestSetup(t *testing.T) {
 	daily.ExpectStderrContains(s.issuer, v.url)
 	assert.True(t, strings.HasSuffix(subjectIn(t, daily.Stderr()), ":namespace:ops:dag:etl/daily"), daily.Stderr())
 	expectStdout(t, daily, "==> Terraform", "==> CLI", subjectIn(t, daily.Stderr()), s.issuer, "BEGIN PUBLIC KEY",
-		"DAG authors can mint a token")
+		"one trust domain")
 	assert.NotContains(t, daily.Stdout(), "PRIVATE")
 	weekly := setUp("--dag", "weekly.yml", "--format", "cli")
 	assert.True(t, strings.HasSuffix(subjectIn(t, weekly.Stderr()), ":namespace:ops:dag:weekly.yml"), weekly.Stderr())

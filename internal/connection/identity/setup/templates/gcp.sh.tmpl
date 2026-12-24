@@ -1,6 +1,6 @@
 {{- $rotated := "use a new one."}}
 {{- if not .ProviderExists}}{{$rotated = "make a new one for a provider that exists, since this one stops where there is one."}}{{end -}}
-{{notes .LocalSteps "The provider accepts only tokens of one Dagu server, and the binding names one sub." "The project of the pool needs the APIs iam.googleapis.com, cloudresourcemanager.googleapis.com, iamcredentials.googleapis.com, and sts.googleapis.com." (print "This document holds the keys that the server publishes now. After a key rotation, " $rotated)}}
+{{notes "The provider accepts only tokens of one Dagu server, and the binding names one sub." "The project of the pool needs the APIs iam.googleapis.com, cloudresourcemanager.googleapis.com, iamcredentials.googleapis.com, and sts.googleapis.com." (print "This document holds the keys that the server publishes now. After a key rotation, " $rotated)}}
 {{- if .ProviderExists}}
 #
 # The provider serves this server alone: its keys, its attribute mapping, and

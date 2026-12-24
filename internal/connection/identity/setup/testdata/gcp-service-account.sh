@@ -9,6 +9,10 @@
 # rotation, make a new one for a provider that exists, since this one stops
 # where there is one.
 #
+# The Dagu server and its workers are one trust domain: whoever can write DAGs
+# on this server can get a token for any of its DAGs, also when every run goes
+# to workers. To separate teams, use separate Dagu servers.
+#
 # The DAG gets every role that the service account has.
 (
 set -e

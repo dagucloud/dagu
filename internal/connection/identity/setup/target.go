@@ -51,7 +51,6 @@ func For(target ir.IdentityTarget, issuer, subject string, jwks []byte, existing
 		ProviderExists: existing.Provider,
 		// A DAG chooses the server's host for its steps with
 		// worker_selector: local, whatever the server's default is.
-		LocalSteps: true,
 	}
 	switch target.Provider {
 	case ir.IdentityProviderAWS:

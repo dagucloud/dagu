@@ -1,4 +1,4 @@
-{{tfNotes .LocalSteps "The role trusts one sub of one Dagu server. It gets no permission. Attach its policies separately." "AWS fetches the keys from the issuer, which must answer on the internet."}}
+{{tfNotes "The role trusts one sub of one Dagu server. It gets no permission. Attach its policies separately." "AWS fetches the keys from the issuer, which must answer on the internet."}}
 
 data "aws_caller_identity" {{hcl .TerraformName}} {
   lifecycle {

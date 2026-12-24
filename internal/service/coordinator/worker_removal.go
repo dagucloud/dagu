@@ -1434,6 +1434,14 @@ func (h *Handler) callerCertificateID(ctx context.Context) string {
 	return ""
 }
 
+// callerAuthenticated reports whether the coordinator authenticated the caller
+// of ctx with a worker certificate or the peer token. The peer token
+// interceptor marks the context; the certificate check also covers callers
+// that reach a handler without passing through that interceptor, such as tests.
+func (h *Handler) callerAuthenticated(ctx context.Context) bool {
+	return CallerAuthenticated(ctx) || h.callerCertificate(ctx) != nil
+}
+
 // heldByCaller reports whether the call may act for lease. A call with a
 // worker certificate acts only for a lease that certificate accepted. A call
 // on the peer token acts for any lease, since every worker on it shares one

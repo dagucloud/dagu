@@ -40,10 +40,6 @@ type Trust struct {
 	// brings its keys and audience up to date, and fails when it trusts
 	// another issuer. Azure has no such object and ignores it.
 	ProviderExists bool
-	// LocalSteps states that steps run on the server's host. It adds a note
-	// that the host also holds the signing key, which TrustBoundary already
-	// implies, so a document carries TrustBoundary in either case.
-	LocalSteps bool
 }
 
 // Setup is the cloud side of one trust in each form the provider has. The

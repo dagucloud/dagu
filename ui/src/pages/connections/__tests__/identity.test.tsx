@@ -313,7 +313,7 @@ describe('identity connection page', () => {
     const user = userEvent.setup();
     renderAt('/connections/warehouse?workspace=ops');
     expect(
-      await screen.findByText(/can mint a token with any sub/)
+      await screen.findByText(/one trust domain/)
     ).toBeVisible();
     expect(screen.queryByText('Account')).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Tools' })).toBeNull();
@@ -325,7 +325,7 @@ describe('identity connection page', () => {
     expect(await screen.findByText(`${NAMESPACE}:dag:daily`)).toBeVisible();
     expect(screen.getByText(ISSUER)).toBeVisible();
     expect(setupBodies()).toEqual([{ connection: 'warehouse', dag: 'daily' }]);
-    expect(screen.getByText(/can mint a token with any sub/)).toBeVisible();
+    expect(screen.getByText(/one trust domain/)).toBeVisible();
     expect(screen.getByText(/^terraform for/)).toBeVisible();
 
     // No document of the old answer stays to copy.
@@ -587,7 +587,7 @@ describe('identity connection page', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Insufficient permissions'
     );
-    expect(screen.getByText(/can mint a token with any sub/)).toBeVisible();
+    expect(screen.getByText(/one trust domain/)).toBeVisible();
     // This handler raises the notices in the corner of the page.
     expect(onError).not.toHaveBeenCalled();
   });

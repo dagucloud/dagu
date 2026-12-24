@@ -18,7 +18,7 @@ import (
 func TestForTarget(t *testing.T) {
 	t.Parallel()
 	trust := func(audience string, exists bool) setup.Trust {
-		return setup.Trust{Issuer: cloudIssuer, Subject: dagSubject, Audience: audience, ProviderExists: exists, LocalSteps: true}
+		return setup.Trust{Issuer: cloudIssuer, Subject: dagSubject, Audience: audience, ProviderExists: exists}
 	}
 	identity := setup.AzureManagedIdentity{ResourceGroup: "plant", Name: "dagu-loader"}
 	const serviceAccount = "loader@example-plant.iam.gserviceaccount.com"

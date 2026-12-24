@@ -9,6 +9,10 @@
 # This document holds the keys that the server publishes now. After a key
 # rotation, use a new one.
 #
+# The Dagu server and its workers are one trust domain: whoever can write DAGs
+# on this server can get a token for any of its DAGs, also when every run goes
+# to workers. To separate teams, use separate Dagu servers.
+#
 # A role that already trusts this sub keeps its claims and its policies.
 (
 set -e

@@ -95,7 +95,7 @@ func vault(target setup.VaultTarget) generator {
 var documentCases = []documentCase{
 	{
 		name:     "aws",
-		trust:    setup.Trust{Issuer: cloudIssuer, Subject: dagSubject, Audience: awsAudience, LocalSteps: true},
+		trust:    setup.Trust{Issuer: cloudIssuer, Subject: dagSubject, Audience: awsAudience},
 		generate: aws(setup.AWSTarget{RoleARN: roleARN, Region: "ap-northeast-1"}),
 	},
 	{
@@ -105,7 +105,7 @@ var documentCases = []documentCase{
 	},
 	{
 		name:     "gcp",
-		trust:    setup.Trust{Issuer: ownIssuer, Subject: namespaceSubject, Audience: gcpAudience, LocalSteps: true},
+		trust:    setup.Trust{Issuer: ownIssuer, Subject: namespaceSubject, Audience: gcpAudience},
 		generate: gcp(setup.GCPTarget{PoolProvider: poolProvider, Project: "example-plant"}),
 	},
 	{
@@ -122,7 +122,7 @@ var documentCases = []documentCase{
 	},
 	{
 		name:     "azure",
-		trust:    setup.Trust{Issuer: cloudIssuer, Subject: namespaceSubject, Audience: azureAudience, LocalSteps: true},
+		trust:    setup.Trust{Issuer: cloudIssuer, Subject: namespaceSubject, Audience: azureAudience},
 		generate: azure(setup.AzureTarget{TenantID: tenantID, ClientID: clientID}),
 	},
 	{
@@ -132,7 +132,7 @@ var documentCases = []documentCase{
 	},
 	{
 		name:     "vault",
-		trust:    setup.Trust{Issuer: ownIssuer, Subject: dagSubject, Audience: vaultAudience, LocalSteps: true},
+		trust:    setup.Trust{Issuer: ownIssuer, Subject: dagSubject, Audience: vaultAudience},
 		generate: vault(setup.VaultTarget{Address: vaultAddress + "/", Mount: "dagu/osaka/", Role: "nightly-backup", Namespace: "admin/plant/"}),
 	},
 	{
@@ -171,7 +171,7 @@ func TestDocuments(t *testing.T) {
 				assert.Contains(t, document, tc.trust.Subject, name)
 				assert.Contains(t, document, tc.trust.Audience, name)
 				assertPasteableComments(t, name, document)
-				assert.Equal(t, tc.trust.LocalSteps, strings.Contains(commentText(document), setup.TrustBoundary), name)
+				assert.Contains(t, commentText(document), setup.TrustBoundary, name)
 			}
 		})
 	}

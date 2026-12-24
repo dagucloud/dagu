@@ -34,8 +34,8 @@ var templates = sync.OnceValue(func() *template.Template {
 		"jsonIndent": indentedJSON,
 		"notes":      notes,
 		"sh":         cmdutil.ShellQuote,
-		"tfNotes": func(localSteps bool, texts ...string) string {
-			return notes(localSteps, append(texts, keepTerraformFile)...)
+		"tfNotes": func(texts ...string) string {
+			return notes(append(texts, keepTerraformFile)...)
 		},
 	}).ParseFS(templateFiles, "templates/*.tmpl"))
 })
@@ -61,12 +61,10 @@ func render(name string, data any) (string, error) {
 	return out.String(), nil
 }
 
-// notes returns the head comment of a document: each text as a paragraph, and
-// TrustBoundary when steps run on the server's host.
-func notes(localSteps bool, texts ...string) string {
-	if localSteps {
-		texts = append(texts, TrustBoundary)
-	}
+// notes returns the head comment of a document: each text as a paragraph,
+// followed by TrustBoundary, which every document carries.
+func notes(texts ...string) string {
+	texts = append(texts, TrustBoundary)
 	paragraphs := make([]string, len(texts))
 	for i, text := range texts {
 		paragraphs[i] = comment(text)

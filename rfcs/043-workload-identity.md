@@ -198,12 +198,16 @@ the identity. The three forms are prefixes of one another:
   under its `sub`. A policy on `dag:deploy-prod` never matches an inline
   run named `deploy-prod` or a library DAG.
 
-**Choosing a scope.** A namespace role covers every DAG of the namespace
-(Spec 102), so `dag` protects against another DAG's code, not against a
-person who can edit DAGs there. `namespace` and `server` let one trust
-serve many DAGs, at the cost of letting each of them assume the role. The
-`dag` and `namespace` claims stay in the token, so Google's attribute
-mapping and the AWS session name still name the DAG.
+**Choosing a scope.** The scope sets how much of the server a token's
+`sub` names, so it decides how many DAGs one trust serves and which role a
+DAG's own tokens can name. It is not an isolation boundary between authors:
+a server and its workers are one trust domain (see
+[Trust boundary](#trust-boundary)), so a narrow scope bounds mistakes and
+keeps attribution, not another author who can edit DAGs or run a step on a
+worker. `namespace` and `server` let one trust serve many DAGs, at the
+cost of letting each of them name the role. The `dag` and `namespace`
+claims stay in the token, so Google's attribute mapping and the AWS session
+name still name the DAG.
 
 **Azure defaults to `namespace`.** Microsoft Entra ID matches `sub`
 exactly, with no wildcard, and one app or managed identity holds at most
@@ -440,7 +444,11 @@ new RPC, `MintIdentityToken`.
 
 - **Authorization** is that of `ResolveConnectionToken`: the attempt was
   dispatched to this worker, proven by its claim token or worker
-  certificate.
+  certificate. On top of that, the coordinator mints a token only for a
+  caller it authenticated, a worker certificate or the peer token, whatever
+  `coordinator.require_token` says: a claim token proves no credential when
+  the peer token is not required, since whoever reaches the port can claim a
+  run.
 - **Per step,** as Spec 103 fetches a step's secrets: the DAG snapshot's
   step names or inherits the identity, and neither the attempt nor the
   step has a final status. A secret's request names no step and needs only
@@ -654,9 +662,12 @@ steps:
 - The agent names only the read-only role. A token that leaks from it
   expires within 15 minutes; the credentials traded for it last the
   role's session duration, so the role's permissions bound a leak.
-- Whoever has `developer` in `release` can change this file, so keep
-  release DAGs in a namespace of their own. On a server that runs steps
-  locally, any DAG author can read the signing key.
+- Whoever has `developer` in `release` can change this file and so use its
+  identity. A namespace does not contain this, and neither does moving runs
+  to workers: the server and its workers are one trust domain (see
+  [Trust boundary](#trust-boundary)). Release DAGs that must be isolated
+  from other authors belong on a separate Dagu server, on a host and OS
+  user of their own.
 
 ## Amendments
 

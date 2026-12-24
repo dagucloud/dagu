@@ -5,6 +5,10 @@
 #
 # Add the setup of another sub as a file of its own. Removing a block from
 # this file destroys what it made.
+#
+# The Dagu server and its workers are one trust domain: whoever can write DAGs
+# on this server can get a token for any of its DAGs, also when every run goes
+# to workers. To separate teams, use separate Dagu servers.
 
 data "aws_caller_identity" "dagu_dagu_backup_1_x_96418404" {
   lifecycle {

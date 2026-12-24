@@ -11299,7 +11299,7 @@ export interface components {
             cloudUpload?: components["schemas"]["IdentityCloudUpload"];
             /** @description Why the server signs no token now, such as no connection to Dagu Cloud, or keys that cannot be read */
             error?: string;
-            /** @description What a trust policy on a subject is worth while steps run on the server's host */
+            /** @description How far a trust on a subject reaches: a server and its workers are one trust domain */
             trustBoundary: string;
         };
         /** @description How the published keys stand at Dagu Cloud. Absent before the first key, and while the server signs no token. With neither property, the upload is under way */
@@ -11379,7 +11379,7 @@ export interface components {
             /** @description A shell script that calls the provider's own CLI */
             cli?: string;
             cloudFormation?: components["schemas"]["IdentityCloudFormation"];
-            /** @description What a trust on a subject is worth while steps run on the server's host */
+            /** @description How far a trust on a subject reaches: a server and its workers are one trust domain */
             trustBoundary: string;
             /** @description What to know of this subject before a provider trusts it */
             notes: components["schemas"]["IdentitySetupNote"][];

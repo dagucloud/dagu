@@ -122,7 +122,7 @@ describe('DAGIdentities', () => {
     await user.click(vault.getByRole('button', { name: /load/ }));
     expect(await vault.findByText(SETUP.subject!)).toBeVisible();
     expect(vault.getByText(VAULT.address)).toBeVisible();
-    expect(vault.getByText(/can mint a token with any sub/)).toBeVisible();
+    expect(vault.getByText(/one trust domain/)).toBeVisible();
     expect(vault.getByText(/^The role trusts one DAG/)).toBeVisible();
     // Vault holds the keys that it verifies with.
     expect(vault.getByText(/apply a new one from this page/)).toBeVisible();

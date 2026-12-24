@@ -94,7 +94,7 @@ func TestPeerTokenAuth(t *testing.T) {
 			if test.method != "" {
 				callMethod = test.method
 			}
-			err := test.auth.authorize(callContext(t, test.client), callMethod)
+			_, err := test.auth.authorize(callContext(t, test.client), callMethod)
 			if test.wantDenied {
 				assert.Equal(t, codes.Unauthenticated, status.Code(err))
 			} else {
@@ -179,7 +179,8 @@ func TestPeerTokenAuthWorkerCertificate(t *testing.T) {
 				h.removals.load(nil)
 				auth.AcceptWorkerCertificates(h)
 			}
-			assert.Equal(t, tc.wantCode, status.Code(auth.authorize(ctx, method)))
+			_, err := auth.authorize(ctx, method)
+			assert.Equal(t, tc.wantCode, status.Code(err))
 		})
 	}
 }
@@ -202,13 +203,15 @@ func TestPeerTokenAuthExpiredWorkerCertificate(t *testing.T) {
 	auth.AcceptWorkerCertificates(h)
 
 	expired := workerCertificateContext(&x509.Certificate{Subject: pkix.Name{CommonName: "expired"}, NotAfter: expiry}, peerCA)
-	err = auth.authorize(expired, poll)
+	_, err = auth.authorize(expired, poll)
 	assert.Equal(t, codes.Unauthenticated, status.Code(err))
 	assert.Equal(t, "the worker certificate expired: enroll the worker again", status.Convert(err).Message())
-	assert.NoError(t, auth.authorize(expired, coordinatorv1.CoordinatorService_Enroll_FullMethodName))
+	_, err = auth.authorize(expired, coordinatorv1.CoordinatorService_Enroll_FullMethodName)
+	assert.NoError(t, err)
 
 	legacy := workerCertificateContext(&x509.Certificate{Subject: pkix.Name{CommonName: "legacy"}, NotAfter: peerCANoExpiry}, peerCA)
-	assert.NoError(t, auth.authorize(legacy, poll))
+	_, err = auth.authorize(legacy, poll)
+	assert.NoError(t, err)
 }
 
 // workerCertificateContext is the context of a call over TLS whose client

@@ -1,4 +1,4 @@
-{{tfNotes .LocalSteps "The role trusts one sub of one Dagu server. A new role gets no policy but the default one. Add token_policies separately." "The auth mount serves this server alone." "Configure the Vault provider without a namespace, leave VAULT_NAMESPACE unset, and set set_namespace_from_token to false, which needs version 5.11.0 or later. Otherwise this setup can land below a namespace, where the DAG does not log in."}}
+{{tfNotes "The role trusts one sub of one Dagu server. A new role gets no policy but the default one. Add token_policies separately." "The auth mount serves this server alone." "Configure the Vault provider without a namespace, leave VAULT_NAMESPACE unset, and set set_namespace_from_token to false, which needs version 5.11.0 or later. Otherwise this setup can land below a namespace, where the DAG does not log in."}}
 {{- if .ProviderExists}}
 #
 # Check first that the mount has no role of this name. Terraform takes over a
