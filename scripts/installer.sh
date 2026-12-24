@@ -1656,30 +1656,45 @@ install_binary() {
 }
 
 # Puts dagu and the programs of sandboxes of the archive extracted in $2 in
-# place, running each command with $1, sudo or nothing. Each file goes in
-# under a temporary name beside its place and is renamed over the old one,
-# the programs first and dagu last: a dagu runs only the programs of its own
+# place, running each command with $1, sudo or nothing. Every program goes
+# in under a temporary name beside its place before any is renamed over the
+# old one, and dagu goes in last: a dagu runs only the programs of its own
 # release, so until the new dagu is in place, the old one refuses the new
 # programs, also when the install stops halfway. The files of the folder
 # are replaced and never the folder, which the sandboxes that run keep.
+# Every user can run the programs, whatever the umask.
 place_release() {
-    local as="$1" dir="$2" programs="${DAGU_INSTALL_DIR}/dagu-sandbox" file mode
+    local as="$1" dir="$2" new="$2/dagu-sandbox" programs="${DAGU_INSTALL_DIR}/dagu-sandbox" path mode
     ${as} mkdir -p "${DAGU_INSTALL_DIR}" || return 1
-    if [[ -d "${dir}/dagu-sandbox" ]]; then
-        (cd "${dir}/dagu-sandbox" && find . -type f) | while read -r file; do
+    if [[ -d "${new}" ]]; then
+        (cd "${new}" && find . -type d) | while IFS= read -r path; do
+            [[ -d "${programs}/${path}" ]] || ${as} install -d -m 0755 "${programs}/${path}" || exit 1
+        done || return 1
+        if ! files_of "${new}" | while IFS= read -r path; do
             mode=0644
-            [[ -x "${dir}/dagu-sandbox/${file}" ]] && mode=0755
-            ${as} mkdir -p "$(dirname "${programs}/${file}")" &&
-                ${as} install -m "${mode}" "${dir}/dagu-sandbox/${file}" "${programs}/${file}.new" &&
-                ${as} mv -f "${programs}/${file}.new" "${programs}/${file}" || exit 1
+            [[ -x "${new}/${path}" ]] && mode=0755
+            ${as} install -m "${mode}" "${new}/${path}" "${programs}/${path}.new" || exit 1
+        done; then
+            files_of "${new}" | while IFS= read -r path; do
+                [[ ! -e "${programs}/${path}.new" ]] || ${as} rm -f "${programs}/${path}.new"
+            done
+            return 1
+        fi
+        files_of "${new}" | while IFS= read -r path; do
+            ${as} mv -f "${programs}/${path}.new" "${programs}/${path}" || exit 1
         done || return 1
         # The files of an older release that this one lacks.
-        (cd "${programs}" && find . -type f) | while read -r file; do
-            [[ -e "${dir}/dagu-sandbox/${file}" ]] || ${as} rm -f "${programs}/${file}" || exit 1
+        files_of "${programs}" | while IFS= read -r path; do
+            [[ -e "${new}/${path}" ]] || ${as} rm -f "${programs}/${path}" || exit 1
         done || return 1
     fi
     ${as} install -m 0755 "${dir}/dagu" "${INSTALL_PATH}.new" &&
         ${as} mv -f "${INSTALL_PATH}.new" "${INSTALL_PATH}"
+}
+
+# Lists the files in the folder $1 by their paths from it.
+files_of() {
+    (cd "$1" && find . -type f)
 }
 
 managed_path_block() {
@@ -2295,4 +2310,6 @@ main() {
     open_browser_if_requested
 }
 
-main "$@"
+# Sourced without arguments, as a test of its functions does, the script
+# defines them and installs nothing.
+(return 0 2>/dev/null) || main "$@"

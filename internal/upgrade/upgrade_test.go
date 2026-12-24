@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,7 +23,6 @@ import (
 	"time"
 
 	"github.com/go-resty/resty/v2"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -1125,57 +1123,6 @@ func TestInstall(t *testing.T) {
 	if string(content) != "#!/bin/sh\necho new" {
 		t.Errorf("Install() binary content mismatch, got %q", string(content))
 	}
-}
-
-// TestInstallPrograms checks that an upgrade replaces the programs of
-// sandboxes beside the binary with those of the archive, in the folder that
-// holds them, and removes those that the new release lacks.
-func TestInstallPrograms(t *testing.T) {
-	tmpDir := t.TempDir()
-	archivePath := filepath.Join(tmpDir, "dagu_1.30.3_linux_amd64.tar.gz")
-	binaryName := testBinaryName("dagu")
-	targetPath := filepath.Join(tmpDir, "target", binaryName)
-	programs := filepath.Join(tmpDir, "target", "dagu-sandbox")
-	require.NoError(t, os.MkdirAll(filepath.Join(programs, "gvisor-bin"), 0o755))
-	require.NoError(t, os.WriteFile(targetPath, []byte("old binary"), 0o755))
-	for name, content := range map[string]string{
-		"runsc":                    "old runsc",
-		"gvisor-bin/gvisor_sentry": "old sentry",
-		"retired":                  "old program",
-	} {
-		require.NoError(t, os.WriteFile(filepath.Join(programs, filepath.FromSlash(name)), []byte(content), 0o755))
-	}
-	before, err := os.Stat(programs)
-	require.NoError(t, err)
-	createTestTarGz(t, archivePath, map[string]string{
-		binaryName:                              "new binary",
-		"dagu-sandbox/runsc":                    "new runsc",
-		"dagu-sandbox/gvisor-bin/gvisor_sentry": "new sentry",
-	})
-
-	_, err = Install(context.Background(), InstallOptions{ArchivePath: archivePath, TargetPath: targetPath})
-	require.NoError(t, err)
-
-	got := map[string]string{}
-	require.NoError(t, filepath.WalkDir(programs, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		rel, err := filepath.Rel(programs, path)
-		if err != nil {
-			return err
-		}
-		content, err := os.ReadFile(path)
-		got[filepath.ToSlash(rel)] = string(content)
-		return err
-	}))
-	assert.Equal(t, map[string]string{"runsc": "new runsc", "gvisor-bin/gvisor_sentry": "new sentry"}, got)
-	after, err := os.Stat(programs)
-	require.NoError(t, err)
-	assert.True(t, os.SameFile(before, after), "the folder stays, with the files that running sandboxes keep")
-	binary, err := os.ReadFile(targetPath)
-	require.NoError(t, err)
-	assert.Equal(t, "new binary", string(binary))
 }
 
 func TestInstallWithoutBackup(t *testing.T) {

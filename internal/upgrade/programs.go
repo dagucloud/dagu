@@ -11,6 +11,14 @@ import (
 	"path/filepath"
 )
 
+// The modes of the programs of sandboxes and of their folders, which every
+// user that runs dagu reads, whatever the umask of the upgrade.
+const (
+	programMode    os.FileMode = 0o755
+	programDirMode os.FileMode = 0o755
+	dataFileMode   os.FileMode = 0o644
+)
+
 // installPrograms replaces the programs of sandboxes in the folder dst with
 // those in the folder src (Spec 117, "Hosts"). It writes every new file
 // under a temporary name beside its place before it renames any over the
@@ -27,14 +35,18 @@ func installPrograms(src, dst string) error {
 		}
 	}()
 	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil {
 			return err
 		}
 		rel, err := filepath.Rel(src, path)
 		if err != nil {
 			return err
 		}
-		f, err := stage(path, filepath.Join(dst, rel))
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return makeDir(target)
+		}
+		f, err := stage(path, target)
 		if err != nil {
 			return err
 		}
@@ -59,10 +71,29 @@ type stagedFile struct {
 	temp, path string
 }
 
-// stage copies the file src to a temporary file beside path.
+// makeDir makes the folder path unless it exists.
+func makeDir(path string) error {
+	err := os.Mkdir(path, programDirMode)
+	if errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// Mkdir applies the umask.
+	return os.Chmod(path, programDirMode)
+}
+
+// stage copies the file src to a temporary file beside path, as a program
+// if src is executable, and else as a file that every user reads.
 func stage(src, path string) (stagedFile, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { //nolint:gosec // a folder of programs that every user runs
+	info, err := os.Stat(src)
+	if err != nil {
 		return stagedFile{}, err
+	}
+	mode := dataFileMode
+	if info.Mode()&0o111 != 0 {
+		mode = programMode
 	}
 	temp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".new-*")
 	if err != nil {
@@ -73,12 +104,7 @@ func stage(src, path string) (stagedFile, error) {
 		_ = os.Remove(temp.Name())
 		return stagedFile{}, err
 	}
-	info, err := os.Stat(src)
-	if err == nil {
-		// copyFile writes into the file that CreateTemp made private.
-		err = os.Chmod(temp.Name(), info.Mode().Perm())
-	}
-	if err != nil {
+	if err := os.Chmod(temp.Name(), mode); err != nil {
 		_ = os.Remove(temp.Name())
 		return stagedFile{}, err
 	}
