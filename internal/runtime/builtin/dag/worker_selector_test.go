@@ -24,7 +24,14 @@ func loadRawDAG(t *testing.T, yaml string) *ir.DAG {
 	return dag
 }
 
-func TestResolveChildRunParamsSnapshot(t *testing.T) {
+func newChild(t *testing.T, dag *ir.DAG) *executor.SubDAGExecutor {
+	t.Helper()
+	child, err := executor.NewSubDAGExecutorForDAG(t.Context(), dag)
+	require.NoError(t, err)
+	return child
+}
+
+func TestResolvePlacementSnapshot(t *testing.T) {
 	t.Setenv("SELECTED_FACILITY", "serverA")
 
 	child := loadRawDAG(t, `
@@ -38,13 +45,13 @@ steps:
   - name: step
     command: echo child
 `)
-	params, err := resolveChildRunParams(t.Context(), child, executor.RunParams{})
+	params, err := newChild(t, child).ResolvePlacement(t.Context(), executor.RunParams{})
 	require.NoError(t, err)
 	require.Equal(t, map[string]string{"host": "serverA"}, params.WorkerSelector)
 	require.Equal(t, `FACILITY="serverA"`, params.Params)
 }
 
-func TestResolveChildRunParamsError(t *testing.T) {
+func TestResolvePlacementError(t *testing.T) {
 	t.Parallel()
 
 	child := loadRawDAG(t, `
@@ -59,14 +66,14 @@ steps:
   - name: step
     command: echo child
 `)
-	_, err := resolveChildRunParams(t.Context(), child, executor.RunParams{})
+	_, err := newChild(t, child).ResolvePlacement(t.Context(), executor.RunParams{})
 	require.ErrorContains(t, err, "FACILITY")
 }
 
-// TestResolveChildRunParamsKeepsTrailingBackslash re-quotes the params that an
+// TestResolvePlacementKeepsTrailingBackslash re-quotes the params that an
 // agent tool call sends. A value that ends in a backslash must not end its pair
 // early, or the next value could replace the pinned TARGET.
-func TestResolveChildRunParamsKeepsTrailingBackslash(t *testing.T) {
+func TestResolvePlacementKeepsTrailingBackslash(t *testing.T) {
 	t.Parallel()
 
 	const childYAML = `
@@ -81,7 +88,7 @@ steps:
   - name: step
     command: echo child
 `
-	params, err := resolveChildRunParams(t.Context(), loadRawDAG(t, childYAML), executor.RunParams{
+	params, err := newChild(t, loadRawDAG(t, childYAML)).ResolvePlacement(t.Context(), executor.RunParams{
 		Params: `TARGET="prod" QUERY="x\x5c" TEXT=" TARGET=evil "`,
 	})
 	require.NoError(t, err)
@@ -93,7 +100,7 @@ steps:
 
 // A local child is reloaded from a temporary file that also holds its sibling
 // DAGs. A skill that only a sibling lists must not refuse the reload.
-func TestResolveChildRunParamsLocalChildWithSiblingSkills(t *testing.T) {
+func TestResolvePlacementLocalChildWithSiblingSkills(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
@@ -126,7 +133,7 @@ func TestResolveChildRunParamsLocalChildWithSiblingSkills(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = child.Cleanup(context.Background()) })
 
-	params, err := resolveChildRunParams(ctx, child.DAG, executor.RunParams{})
+	params, err := child.ResolvePlacement(ctx, executor.RunParams{})
 	require.NoError(t, err)
 	require.Equal(t, map[string]string{"pool": "gpu"}, params.WorkerSelector)
 }

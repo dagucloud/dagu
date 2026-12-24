@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/buildenv"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin"
 	"github.com/dagucloud/dagu/v2/internal/runtimeenv"
@@ -54,6 +55,75 @@ steps:
 	require.Equal(t, workDir, envMap["QUANT_SIGNAL_DIR"])
 	require.Equal(t, "/usr/local/bin/python", envMap["PYTHON_BIN"])
 	require.Equal(t, "/work/quant-signal", envMap["PROJECT_DIR"])
+}
+
+// The env for a run's process is resolved after the run has its queue, so it
+// evaluates no param, also when the queue reads one.
+func TestResolveEnvLeavesParamEvalToTheRun(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(context.Background(), []byte(`
+queue: q-${params.zone}
+params:
+  - name: region
+    default: us
+  - name: zone
+    eval: "$(command_that_does_not_exist_12345)"
+env:
+  - REGION: ${params.region}
+steps:
+  - run: echo ${params.zone}
+`), spec.WithoutEval())
+	require.NoError(t, err)
+
+	result, err := transport.Resolve(context.Background(), dag, []string{"region=eu"}, transport.Options{})
+	require.NoError(t, err)
+	require.Equal(t, "eu", runtimeEnvSliceMap(result.Env)["REGION"])
+}
+
+// The run's process gets the env that was resolved for it. It keeps the values
+// that only the resolving process could give, and gives the entries that read a
+// param with an eval their value, in whatever form and through whatever entry
+// they read it.
+func TestResolvedEnvReachesTheRun(t *testing.T) {
+	yaml := []byte(`
+params:
+  - name: zone
+    eval: '$(printf east)'
+env:
+  - HOST: ${ONLY_BEFORE}
+  - SCOPED: in-${params.zone}
+  - PLAIN: in-$zone
+  - BRACED: in-${zone}
+  - DEFAULTED: ${zone:-none}
+  - THROUGH: at-$SCOPED
+  - THROUGH_SCOPED: at-${env.PLAIN}
+  - ALL: ${params}
+steps:
+  - run: echo
+`)
+	t.Setenv("ONLY_BEFORE", "host")
+	t.Setenv("zone", "of the process")
+	dag, err := spec.LoadYAML(context.Background(), yaml, spec.WithoutEval())
+	require.NoError(t, err)
+	result, err := transport.Resolve(context.Background(), dag, nil, transport.Options{})
+	require.NoError(t, err)
+
+	t.Setenv("ONLY_BEFORE", "")
+	run, err := spec.LoadYAML(context.Background(), yaml,
+		spec.WithBuildEnvSnapshot(buildenv.NewSnapshot(result.Env, result.Complete)),
+		spec.WithRunValues(nil, cmnvalue.BuiltinContext{}))
+	require.NoError(t, err)
+	require.Equal(t, []string{
+		"HOST=host",
+		"SCOPED=in-east",
+		"PLAIN=in-east",
+		"BRACED=in-east",
+		"DEFAULTED=east",
+		"THROUGH=at-in-east",
+		"THROUGH_SCOPED=at-in-east",
+		`ALL={"zone":"east"}`,
+	}, run.Env)
 }
 
 func TestResolveEnvConstDotenvPath(t *testing.T) {

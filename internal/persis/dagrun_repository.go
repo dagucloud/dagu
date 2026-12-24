@@ -80,7 +80,8 @@ func calendarSource(dir string) *spec.CalendarSource {
 	return spec.NewCalendarSource(dir)
 }
 
-// CreateAttempt creates an attempt within a DAG run.
+// CreateAttempt creates an attempt within a DAG run. It returns
+// ir.ErrDAGUnplaced for a DAG whose queue or worker selector is not resolved.
 func (r *DAGRunRepository) CreateAttempt(
 	ctx context.Context,
 	dag *ir.DAG,
@@ -93,6 +94,9 @@ func (r *DAGRunRepository) CreateAttempt(
 	}
 	if !options.RootDAGRun.Zero() && options.RootDAGRun.ID == "" {
 		return nil, dagrun.ErrDAGRunIDEmpty
+	}
+	if dag != nil && dag.Unplaced {
+		return nil, fmt.Errorf("%w: %s", ir.ErrDAGUnplaced, dag.Name)
 	}
 	release, err := r.lockNewRoot(ctx, dag, options)
 	if err != nil {

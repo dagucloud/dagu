@@ -15,7 +15,8 @@ import (
 
 // RebuildFromYAML restores the fields of dag that JSON serialization excludes by
 // reloading its YamlData, and returns dag. Fields that survive serialization are
-// preserved as-is. A dag without YamlData is returned unchanged.
+// preserved as-is, and a param's eval still waits for the run. A dag without
+// YamlData is returned unchanged.
 //
 // Callers must resolve the runtime environment before calling, so those values
 // are visible to the rebuild. When paramsOverride is supplied its first element
@@ -41,21 +42,14 @@ func EvaluateDeferredParams(ctx context.Context, dag *ir.DAG, dates []ir.DateVal
 	if len(dag.DeferredParams) == 0 {
 		return dag, nil
 	}
-	// Quoted, an empty value stays the value of its own param.
-	params := QuoteRuntimeParams(dag.Params, dag.ParamDefs)
-	return reloadFromYAML(ctx, dag, params, WithRunValues(dates, runContext))
+	return reloadFromYAML(ctx, dag, dag.GivenParams, WithRunValues(dates, runContext))
 }
 
 // reloadFromYAML reloads dag from its YamlData with params, reusing the
-// captured env. When some params had no value as dag was built, the env
-// entries the DAG declares are resolved again, since they may read them.
+// captured env.
 func reloadFromYAML(ctx context.Context, dag *ir.DAG, params []string, extra ...LoadOption) (*ir.DAG, error) {
 	if len(dag.YamlData) == 0 {
 		return dag, nil
-	}
-	var resolveAgain map[string]struct{}
-	if len(dag.DeferredParams) > 0 {
-		resolveAgain = declaredEnvKeys(dag.YamlData)
 	}
 
 	loadedEnv := append([]string{}, dag.Env...)
@@ -71,9 +65,6 @@ func reloadFromYAML(ctx context.Context, dag *ir.DAG, params []string, extra ...
 	}
 	transportEnv := buildenv.FromMap(presolvedBuildEnv.Env)
 	maps.Copy(buildEnvMap, presolvedBuildEnv.Env)
-	for key := range resolveAgain {
-		delete(buildEnvMap, key)
-	}
 
 	// The steps of dag keep the skills that the run received, so the
 	// rebuild reads no skill folder. The run keeps the queue it was admitted
@@ -104,6 +95,15 @@ func reloadFromYAML(ctx context.Context, dag *ir.DAG, params []string, extra ...
 		return nil, err
 	}
 
+	if len(dag.DeferredParams) > 0 {
+		// The captured env takes the values of the entries that waited for a
+		// param, for the next rebuild.
+		for key, value := range buildenv.ToMap(fresh.Env) {
+			if _, captured := dag.PresolvedBuildEnv[key]; captured {
+				dag.PresolvedBuildEnv[key] = value
+			}
+		}
+	}
 	dag.RestoreUnpersistedFrom(fresh)
 	dag.DeferredParams = fresh.DeferredParams
 	// Env is the one restored field that is merged rather than replaced, so it is
@@ -113,23 +113,4 @@ func reloadFromYAML(ctx context.Context, dag *ir.DAG, params []string, extra ...
 	ir.InitializeDefaults(dag)
 
 	return dag, nil
-}
-
-// declaredEnvKeys returns the keys of the env entries the DAG's own YAML
-// declares, as opposed to those of its base config.
-func declaredEnvKeys(yamlData []byte) map[string]struct{} {
-	docs, err := decodeDocuments(yamlData)
-	if err != nil || len(docs) == 0 {
-		return nil
-	}
-	def, err := decode(docs[0].data)
-	if err != nil || def == nil {
-		return nil
-	}
-	entries := def.Env.Entries()
-	keys := make(map[string]struct{}, len(entries))
-	for _, entry := range entries {
-		keys[entry.Key] = struct{}{}
-	}
-	return keys
 }

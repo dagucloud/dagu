@@ -54,6 +54,8 @@ type childRuns struct {
 
 type childRun struct {
 	dag, params string
+	// selector is the worker selector that the child run is dispatched with.
+	selector map[string]string
 	// workDir is the work directory that the parent gives the child run.
 	workDir string
 	// definition is the text of the definition that the child run loads,
@@ -70,7 +72,7 @@ func (c *childRuns) Run(ctx context.Context, req executor.SubWorkflowRequest) (*
 	for seen := c.peak.Load(); now > seen && !c.peak.CompareAndSwap(seen, now); seen = c.peak.Load() {
 	}
 	c.mu.Lock()
-	c.runs = append(c.runs, childRun{dag: req.DAG.Name, params: req.Params, workDir: req.WorkDir, definition: string(req.DAG.YamlData),
+	c.runs = append(c.runs, childRun{dag: req.DAG.Name, params: req.Params, selector: req.WorkerSelector, workDir: req.WorkDir, definition: string(req.DAG.YamlData),
 		baseConfig: string(req.DAG.BaseConfigData), location: req.DAG.Location, sourceFile: req.DAG.SourceFile})
 	c.runIDs = append(c.runIDs, req.RunID)
 	hold := c.hold
