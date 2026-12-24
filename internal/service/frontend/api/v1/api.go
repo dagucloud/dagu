@@ -197,6 +197,7 @@ type API struct {
 	activityReads        singleflight.Group
 	runChanges           runChanges
 	runNotices           runNotices
+	runListings          runListings
 	restartBackoffStore  schedulerstate.RestartBackoffStore
 	periodStore          schedulerstate.PeriodStore
 	process              serverProcess // What health reports of the server process
@@ -357,6 +358,16 @@ func WithAuditService(as *audit.Service) APIOption {
 func WithEventService(es *eventstore.Service) APIOption {
 	return func(a *API) {
 		a.eventService = es
+	}
+}
+
+// WithRunListingReuse lets the live run lists and activity reuse the runs
+// they read while the run events are followed. Only an API whose event
+// service records the run events of the writes that the server makes to its
+// runs may take it.
+func WithRunListingReuse() APIOption {
+	return func(a *API) {
+		a.runListings.reuse = true
 	}
 }
 

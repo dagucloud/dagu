@@ -2475,7 +2475,10 @@ func (a *API) DeleteDAGRun(ctx context.Context, request api.DeleteDAGRunRequestO
 	if err := a.requireDAGWriteForWorkspace(ctx, workspaceName); err != nil {
 		return nil, err
 	}
-	if err := a.dagRunRepository.RemoveDAGRun(ctx, ref, persis.DAGRunRemoveOptions{RejectActive: true}); err != nil {
+	err = a.dagRunRepository.RemoveDAGRun(ctx, ref, persis.DAGRunRemoveOptions{RejectActive: true})
+	// No run event reports a removal, which may be partial when it fails.
+	a.runListings.changed()
+	if err != nil {
 		if isDAGRunLookupNotFound(err) {
 			return api.DeleteDAGRun404JSONResponse{
 				Code:    api.ErrorCodeNotFound,
@@ -6067,6 +6070,8 @@ func artifactPreviewLimit(kind api.ArtifactPreviewKind) int64 {
 
 // GetDAGRunsListData returns DAG runs list for SSE.
 // Identifier format: URL query string (e.g., "status=running&name=mydag")
+// While the run events are followed, it reuses the runs it read until one is
+// read, for at most runListingMaxAge.
 func (a *API) GetDAGRunsListData(ctx context.Context, queryString string) (any, error) {
 	return withDAGRunReadTimeout(ctx, dagRunReadRequestInfo{
 		endpoint: "/dag-runs",
@@ -6077,7 +6082,9 @@ func (a *API) GetDAGRunsListData(ctx context.Context, queryString string) (any, 
 		}
 		opts.query.ExcludeDAGNames = a.excludedDAGNames(readCtx, opts.excludeServiceDAGRuns)
 
-		page, err := a.dagRunRepository.ListStatusesPage(readCtx, opts.query)
+		page, err := reuseRunListing(a, "dagruns", opts.query, func() (persis.DAGRunStatusPage, error) {
+			return a.dagRunRepository.ListStatusesPage(readCtx, opts.query)
+		})
 		if err != nil {
 			if apiErr := dagRunListBadRequest(err); apiErr != nil {
 				return nil, apiErr

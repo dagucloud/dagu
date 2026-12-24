@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/signal"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1116,7 +1117,10 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		}
 	}
 
-	srv.apiV1 = apiv1.New(dr, dagRunRepository, qs, processes, drm, cfg, cc, sr, mr, rs, allAPIOptions...)
+	// Requests record the run events of their writes in eventSvc, which only
+	// the default namespace's API follows, so only it reuses run listings.
+	rootOptions := append(slices.Clip(allAPIOptions), apiv1.WithRunListingReuse())
+	srv.apiV1 = apiv1.New(dr, dagRunRepository, qs, processes, drm, cfg, cc, sr, mr, rs, rootOptions...)
 	// git_sync's settings may be those the default namespace keeps, which
 	// change with each save.
 	srv.apiV1.SetGitSyncMode(gitSync.Enabled, gitSync.PushEnabled)
