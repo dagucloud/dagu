@@ -79,39 +79,46 @@ func startNetwork(dial func(wire.Kind) (net.Conn, error), refused func(wire.Refu
 	if err != nil {
 		return err
 	}
+	n := &network{dial: dial, refused: refused, names: newNames(standIns, time.Now)}
+	_, err = n.newStack(link)
+	return err
+}
+
+// newStack returns a TCP/IP stack that answers the packets of link: it takes
+// each TCP connection to the host, and answers DNS.
+func (n *network) newStack(link stack.LinkEndpoint) (*stack.Stack, error) {
 	s := stack.New(stack.Options{
 		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol, ipv6.NewProtocol},
 		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
 	})
 	if err := s.CreateNIC(nicID, newNoICMP(link)); err != nil {
-		return stackError("make the interface", err)
+		return nil, stackError("make the interface", err)
 	}
 	// The stack answers for every address that a program dials.
 	if err := s.SetPromiscuousMode(nicID, true); err != nil {
-		return stackError("answer for every address", err)
+		return nil, stackError("answer for every address", err)
 	}
 	if err := s.SetSpoofing(nicID, true); err != nil {
-		return stackError("answer from every address", err)
+		return nil, stackError("answer from every address", err)
 	}
 	s.SetRouteTable([]tcpip.Route{
 		{Destination: header.IPv4EmptySubnet, NIC: nicID},
 		{Destination: header.IPv6EmptySubnet, NIC: nicID},
 	})
 
-	n := &network{dial: dial, refused: refused, names: newNames(standIns, time.Now)}
 	forwarder := tcp.NewForwarder(s, 0, maxPending, n.forward)
 	s.SetTransportProtocolHandler(tcp.ProtocolNumber, forwarder.HandlePacket)
 
 	dnsAddr := tcpip.ProtocolAddress{Protocol: ipv4.ProtocolNumber, AddressWithPrefix: tcpip.AddrFrom4(dns4.As4()).WithPrefix()}
 	if err := s.AddProtocolAddress(nicID, dnsAddr, stack.AddressProperties{}); err != nil {
-		return stackError("add the address of DNS", err)
+		return nil, stackError("add the address of DNS", err)
 	}
 	dns, err := gonet.DialUDP(s, &tcpip.FullAddress{NIC: nicID, Addr: dnsAddr.AddressWithPrefix.Address, Port: 53}, nil, ipv4.ProtocolNumber)
 	if err != nil {
-		return fmt.Errorf("listen for DNS: %w", err)
+		return nil, fmt.Errorf("listen for DNS: %w", err)
 	}
 	go n.serveDNS(dns)
-	return nil
+	return s, nil
 }
 
 // configureKernel brings loopback and dagu0 up, gives dagu0 the addresses of
@@ -185,12 +192,14 @@ func (n *network) forward(r *tcp.ForwarderRequest) {
 	port := int(id.LocalPort)
 	stream, err := n.connect(host, port)
 	if err != nil {
-		r.Complete(true)
+		// The commands hear of a refusal before the program sees the reset,
+		// after which its command can end.
 		if refusal, ok := errors.AsType[refusalError](err); ok {
 			n.refused(wire.Refused{Host: host, Port: port, Reason: refusal.reason})
 		} else if !errors.Is(err, wire.ErrUnreachable) {
 			log.Printf("connect to %s: %v", net.JoinHostPort(host, fmt.Sprint(port)), err)
 		}
+		r.Complete(true)
 		return
 	}
 	var queue waiter.Queue
