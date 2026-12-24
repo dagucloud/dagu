@@ -211,7 +211,7 @@ func withRemoteNode(resolver *remotenode.Resolver, apiBasePath string, filter fu
 // which may read values that the caller may not.
 func (a *API) redactRemoteResponse(r *http.Request, body []byte) ([]byte, error) {
 	switch operation, _ := r.Context().Value(remoteNodeOperationKey{}).(string); operation {
-	case "GetDAGDetails", "GetDAGSpec", "ValidateDAGSpec":
+	case "GetDAGDetails", "GetDAGSpec":
 		return a.RedactRemoteDAGEnv(r.Context(), body)
 	}
 	return body, nil
