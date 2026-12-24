@@ -19,6 +19,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/vm"
+	"github.com/dagucloud/dagu/v2/internal/upgrade"
 )
 
 // self is the executable of this process as it was when the process
@@ -59,7 +60,7 @@ type vmKind struct {
 	programs vm.Programs
 }
 
-func newKind() (kind, error) {
+func newKind(string) (kind, error) {
 	if self.err != nil {
 		return nil, self.err
 	}
@@ -67,7 +68,7 @@ func newKind() (kind, error) {
 }
 
 func (k vmKind) check() error {
-	return vm.Check(k.programs, programsFix(self.path, self.build))
+	return vm.Check(k.programs, programsFix(self.path, self.build, k.programs, upgrade.DetectInstallMethod()))
 }
 
 // ownerCmd runs the executable at its path, which macOS cannot run once a

@@ -46,7 +46,7 @@ func TestHostCheck(t *testing.T) {
 	}
 
 	var hostErr *sandbox.HostError
-	require.ErrorAs(t, owner.Check(), &hostErr)
+	require.ErrorAs(t, owner.Check(host), &hostErr)
 	var got, fixes []string
 	for _, need := range hostErr.Missing {
 		i := slices.IndexFunc(want, func(what string) bool { return strings.HasPrefix(need.What, what) })

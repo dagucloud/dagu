@@ -36,7 +36,7 @@ const (
 	// clientMode runs the test binary as a step's Dagu process.
 	clientMode = "sandbox-test-client"
 	// checkMode runs the test binary as a Dagu process that checks whether
-	// its host can start a sandbox.
+	// its host can start a sandbox in the folder that its argument names.
 	checkMode = "sandbox-test-check"
 	// testIdle is how long a sandbox stays idle in these tests.
 	testIdle = 3 * time.Second
@@ -73,7 +73,7 @@ func TestMain(m *testing.M) {
 		case clientMode:
 			os.Exit(clientMain())
 		case checkMode:
-			if err := owner.Check(); err != nil {
+			if err := owner.Check(owner.Host{Dir: os.Args[2]}); err != nil {
 				fmt.Println(err)
 				os.Exit(1)
 			}
@@ -119,7 +119,7 @@ func requireHost(t *testing.T) {
 	if os.Getenv("DAGU_SANDBOX_TEST") == "" {
 		t.Skip("set DAGU_SANDBOX_TEST to run real sandboxes")
 	}
-	require.NoError(t, owner.Check())
+	require.NoError(t, owner.Check(host))
 }
 
 // named returns the request of a step for the sandbox name, with the

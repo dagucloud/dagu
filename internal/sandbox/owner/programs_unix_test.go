@@ -16,6 +16,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v2/internal/upgrade"
 )
 
 // countedPrograms are programs whose Verify counts its calls, calls
@@ -192,6 +195,16 @@ func TestVerifyProgramsChangedDuring(t *testing.T) {
 	assert.Equal(t, 2, p.calls, "the programs of before the failed check are read again")
 }
 
+// unpinned are the programs of a build that pins no digests of them, as a
+// build from source without make sandbox.
+type unpinned struct{}
+
+var errUnpinned = errors.New("this build of dagu does not pin the digests; build it with make sandbox")
+
+func (unpinned) Paths() ([]string, error) { return nil, errUnpinned }
+
+func (unpinned) Verify() error { return errUnpinned }
+
 // TestProgramsFix checks that the fix for programs that fail tells a
 // process whose dagu an upgrade replaced or removed to restart Dagu, and
 // otherwise fits what installed dagu.
@@ -213,17 +226,21 @@ func TestProgramsFix(t *testing.T) {
 		}
 		return exe
 	}
+	alone := func(t *testing.T) string { return beside(t, "dagu") }
 	type fixTest struct {
 		name string
 		exe  func(t *testing.T) string
 		// build is the build of the process, or that of the executable.
 		build string
-		want  string
+		// programs are those of the build, or pinned ones.
+		programs programs
+		method   upgrade.InstallMethod
+		want     string
 	}
 	tests := []fixTest{
 		{
 			name:  "Replaced",
-			exe:   func(t *testing.T) string { return beside(t, "dagu") },
+			exe:   alone,
 			build: "another build",
 			want:  "is no longer the dagu that this process runs, as after an upgrade. Restart Dagu.",
 		},
@@ -240,22 +257,62 @@ func TestProgramsFix(t *testing.T) {
 			want: "The npm package of Dagu does not carry them. Install Dagu with the installer script, which does:\n" + installCommand,
 		},
 		{
-			name: "Alone",
-			exe:  func(t *testing.T) string { return beside(t, "dagu") },
-			want: "Install the programs beside dagu, or build them with: make sandbox",
+			name:     "FromSource",
+			exe:      alone,
+			programs: unpinned{},
+			want:     "Or install Dagu with the installer script, which carries them:\n" + installCommand,
 		},
+		{name: "Installer", exe: alone, method: upgrade.InstallMethodBinary, want: "dagu upgrade --force"},
+		{name: "Homebrew", exe: alone, method: upgrade.InstallMethodHomebrew, want: "brew reinstall dagu"},
+		{name: "Apt", exe: alone, method: upgrade.InstallMethodApt, want: "sudo apt-get install --reinstall dagu"},
+		{name: "Dnf", exe: alone, method: upgrade.InstallMethodDnf, want: "sudo dnf reinstall dagu"},
+		{name: "Image", exe: alone, method: upgrade.InstallMethodContainer, want: "Pull the image of this release of Dagu again"},
+		{name: "Snap", exe: alone, method: upgrade.InstallMethodSnap, want: "This install of Dagu does not carry them."},
 	}
-	if runtime.GOOS == "linux" {
-		tests = append(tests, fixTest{
-			name: "DesktopOnLinux",
-			exe:  func(t *testing.T) string { return beside(t, "usr/lib/dagu-desktop/dagu", desktopApp) },
-			want: "Dagu Desktop on Linux does not carry them.",
-		})
+	switch runtime.GOOS {
+	case "linux":
+		tests = append(tests,
+			fixTest{
+				name:   "DesktopPackage",
+				exe:    func(t *testing.T) string { return beside(t, "usr/lib/dagu-desktop/dagu", desktopApp) },
+				method: upgrade.InstallMethodApt,
+				want:   "Dagu Desktop on Linux does not carry them.",
+			},
+			fixTest{
+				name:   "DesktopTool",
+				exe:    alone,
+				method: upgrade.InstallMethodManagedCopy,
+				want:   "Dagu Desktop on Linux does not carry them.",
+			},
+		)
+	case "darwin":
+		tests = append(tests,
+			fixTest{
+				name:   "DesktopTool",
+				exe:    alone,
+				method: upgrade.InstallMethodManagedCopy,
+				want:   "The command line tool of Dagu Desktop does not carry them.",
+			},
+			fixTest{
+				name: "DesktopRuns",
+				exe: func(t *testing.T) string {
+					exe := beside(t, "run-binaries/build/dagu")
+					require.NoError(t, os.Mkdir(filepath.Join(filepath.Dir(exe), sandbox.ProgramsDir), 0o700))
+					return exe
+				},
+				method: upgrade.InstallMethodManagedCopy,
+				want:   "Quit Dagu Desktop and open it again, which copies them anew for its runs.",
+			},
+		)
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Contains(t, programsFix(tt.exe(t), cmp.Or(tt.build, build)), tt.want)
+			p := tt.programs
+			if p == nil {
+				p = &countedPrograms{}
+			}
+			assert.Contains(t, programsFix(tt.exe(t), cmp.Or(tt.build, build), p, tt.method), tt.want)
 		})
 	}
 }

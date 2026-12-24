@@ -8,7 +8,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -201,9 +200,10 @@ func TestKillRunsc(t *testing.T) {
 }
 
 // TestUpgradedPrograms checks that the owner of a sandbox keeps the
-// programs of its release while an upgrade replaces them beside dagu: it
-// starts the sandbox again with them after a kill of runsc, and saves it
-// with them. A later step of this process refuses the new programs.
+// programs of its release while an upgrade replaces them beside dagu, and
+// removes the folder that held them: it starts the sandbox again with them
+// after a kill of runsc, and saves it with them. A later step of this
+// process refuses the new programs.
 func TestUpgradedPrograms(t *testing.T) {
 	requireHost(t)
 	dir := namedDir("upgraded")
@@ -215,8 +215,10 @@ func TestUpgradedPrograms(t *testing.T) {
 	runsc := processes(filepath.Join(dir, "sandbox"), " run --bundle ")
 	require.Len(t, runsc, 1)
 	kill9(t, runsc[0])
-	eventually(t, 10*time.Second, func() bool { return len(sandboxProcesses(dir)) == 0 },
-		"no process of the sandbox is left")
+	// The owner starts the sandbox again for the next command once it saw
+	// the end, which it then records.
+	eventually(t, 10*time.Second, func() bool { return listed(t, "upgraded").State == owner.StateStopped },
+		"the owner saw the end of the sandbox")
 	mustSh(t, sb, "echo kept > /root/file")
 	closeAndSave(t, sb, dir)
 	eventually(t, testIdle+time.Minute, func() bool { return len(owners(dir)) == 0 },
@@ -229,25 +231,26 @@ func TestUpgradedPrograms(t *testing.T) {
 	assert.Contains(t, err.Error(), "this host cannot start a sandbox:\n- dagu runs sandboxes only with the programs of its own release")
 }
 
-// upgradePrograms replaces each program beside the test binary with a file
-// of another release, by a rename, as an upgrade does, until the test ends.
+// upgradePrograms moves the folder of programs beside the test binary away,
+// as an upgrade that removes the folder of the release before does, and
+// puts a folder of programs of another release in its place, until the
+// test ends.
 func upgradePrograms(t *testing.T) {
 	t.Helper()
 	programs, err := gvisor.FindPrograms()
 	require.NoError(t, err)
-	files, err := gvisor.GVisorFiles(runtime.GOARCH)
+	files, err := gvisor.Files()
 	require.NoError(t, err)
-	paths := []string{programs.Init()}
+	kept := programs.Dir + ".kept"
+	require.NoError(t, os.Rename(programs.Dir, kept))
+	t.Cleanup(func() {
+		assert.NoError(t, os.RemoveAll(programs.Dir))
+		assert.NoError(t, os.Rename(kept, programs.Dir))
+	})
 	for _, f := range files {
-		paths = append(paths, filepath.Join(programs.Dir, filepath.FromSlash(f.Path)))
-	}
-	for _, path := range paths {
-		kept := path + ".kept"
-		require.NoError(t, os.Link(path, kept))
-		t.Cleanup(func() { assert.NoError(t, os.Rename(kept, path)) })
-		next := path + ".next"
-		require.NoError(t, os.WriteFile(next, []byte("another release"), 0o700)) //nolint:gosec // a program of the test
-		require.NoError(t, os.Rename(next, path))
+		path := filepath.Join(programs.Dir, filepath.FromSlash(f.Path))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(path, []byte("another release"), 0o700)) //nolint:gosec // a program of the test
 	}
 }
 

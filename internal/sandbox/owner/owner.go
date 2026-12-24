@@ -233,7 +233,7 @@ func startOwner(stdin io.Reader) (*owner, error) {
 	if err := json.NewDecoder(stdin).Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("read the configuration of the owner: %w", err)
 	}
-	k, err := newKind()
+	k, err := newKind(cfg.Host)
 	if err != nil {
 		return nil, err
 	}
@@ -715,7 +715,6 @@ func (o *owner) run(note func(string)) error {
 		Disk:     set.Disk,
 		Log:      o.log.Writer(),
 		Programs: o.programs,
-		Copies:   filepath.Join(o.cfg.Host, programsDir),
 		OnLimit: func(l limit) {
 			if l.Ended {
 				close(atLimit)

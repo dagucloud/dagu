@@ -41,7 +41,7 @@ func TestLinkedExecutable(t *testing.T) {
 	require.NoError(t, err)
 	link := filepath.Join(t.TempDir(), "dagu")
 	require.NoError(t, os.Symlink(exe, link))
-	out, err := exec.Command(link, checkMode).CombinedOutput()
+	out, err := exec.Command(link, checkMode, host.Dir).CombinedOutput()
 	assert.NoError(t, err, string(out))
 }
 

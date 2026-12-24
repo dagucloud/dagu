@@ -513,7 +513,7 @@ the host or in a container instead.
 
 | Host | Needs |
 | --- | --- |
-| Linux on x86-64 or ARM64 | Unprivileged user namespaces |
+| Linux on x86-64 or ARM64 | Unprivileged user namespaces, and a data directory on a file system that is not mounted `noexec` |
 | macOS on Apple silicon | The ARM64 build of Dagu, not the x86-64 one under Rosetta, and hardware virtualization, which a Mac that is itself a VM can lack |
 | Other | Cannot run a sandbox |
 

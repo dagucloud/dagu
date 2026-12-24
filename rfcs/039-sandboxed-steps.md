@@ -396,8 +396,8 @@ A few Linux features are missing, and programs that use them fail in the
 sandbox.
 
 Where AppArmor restricts unprivileged user namespaces, as Ubuntu does since
-23.10, a profile must allow them for `dagu` and gVisor. No package adds it.
-Every program that `dagu` runs, also the command of a step on the host, stays
+23.10, a profile for `dagu` must allow them. No package adds it. Every program
+that `dagu` runs, gVisor and also the command of a step on the host, stays
 under that profile and can make user namespaces too, so the operator who turns
 sandboxes on decides. `dagu sandbox check` prints the profile and the command
 that loads it.
@@ -540,8 +540,9 @@ upgraded alone lacks them. A sandboxed step then fails, and it and
 upgrade puts the new programs in place before the new `dagu`, so an
 interrupted one leaves a `dagu` that refuses them instead of running them. A
 sandbox that runs keeps the programs of its release until it stops: on Linux,
-its owner runs a copy of them that no upgrade replaces, and on a Mac, a VM
-starts with the files that its owner checked, or not at all. A Dagu process
+its owner runs a copy of them in the data directory, which no upgrade replaces
+or removes, and on a Mac, a VM starts with the files that its owner checked, or
+not at all. A Dagu process
 whose `dagu` an upgrade replaced opens no sandbox, and its error says to
 restart Dagu. Each release offers the source code of the guest kernel and
 `mke2fs` beside its archives, as their license asks. Dagu releases an update

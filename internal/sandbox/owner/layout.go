@@ -35,13 +35,12 @@ import (
 //	                            "default" for the default namespace, and
 //	                            the ID of any other
 //	programs/                   copies of the programs that run sandboxes
-//	                            on Linux, which no upgrade replaces
+//	                            on Linux, which owners run, and no upgrade
+//	                            replaces
 //	    copy.lock               held while a copy is checked or made, and
 //	                            while the copies that no owner runs are
 //	                            removed
 //	    <release>/              the programs of a release of dagu
-//	        stamp               the stamp of the programs when Dagu last
-//	                            checked them
 //	        use.lock            held shared by each owner that runs them
 //	runs.lock                   held while the folder of a run is made, and
 //	                            while the folders of ended runs are swept

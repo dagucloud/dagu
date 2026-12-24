@@ -52,9 +52,6 @@ type machineConfig struct {
 	// Programs is the stamp of the programs as the dagu that asked for the
 	// sandbox verified them.
 	Programs string
-	// Copies is the folder of the copies of the programs, for a kind that
-	// runs a copy.
-	Copies string
 	// OnLimit is called when the sandbox reaches its memory limit, before
 	// Dagu kills a process or the sandbox for it. No call comes once the
 	// sandbox ended.

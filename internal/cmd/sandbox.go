@@ -172,7 +172,7 @@ func sandboxCheckCommand() *cobra.Command {
 		Long: `Say whether this host can run sandboxes. If it cannot, list what it lacks,
 with the commands that add it, and exit with 1.`,
 	}, nil, cobra.NoArgs, func(ctx *Context, _ []string) error {
-		if err := owner.Check(); err != nil {
+		if err := owner.Check(sandboxstep.HostOf(ctx.Config)); err != nil {
 			return err
 		}
 		_, err := fmt.Fprintln(ctx.Command.OutOrStdout(), "This host can run sandboxes.")
