@@ -17,8 +17,7 @@ import (
 // arguments that the base config gives its own.
 func TestBaseConfigShell(t *testing.T) {
 	const hostShell = "/usr/local/bin/zsh"
-	t.Setenv("SHELL", hostShell)
-	t.Setenv("DAGU_DEFAULT_SHELL", "")
+	t.Setenv("DAGU_DEFAULT_SHELL", hostShell)
 
 	for _, tc := range []struct {
 		name, base, dag string
