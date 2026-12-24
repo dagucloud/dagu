@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -26,6 +27,12 @@ import (
 
 // retryMarkerTempInfix is in the name of the temporary file of a marker write.
 const retryMarkerTempInfix = retryCandidateExt + ".tmp."
+
+// retryMarkerSettleAge is how long a marker stays after the last write that
+// marked its run, while the run awaits no automatic retry. A scan that reads
+// the run before that write's status lands, or reads a stale copy of it,
+// sees no candidate, and the age keeps the marker for the status.
+const retryMarkerSettleAge = 10 * time.Minute
 
 // retryMarkers is where a store marks each run that a status write is about
 // to make a retry candidate, and the base directory that markers name runs
@@ -51,9 +58,10 @@ type retryMarkerCache struct {
 	entries map[string]retryMarkerEntry
 }
 
-// retryMarkerEntry is a marked run and its candidate status, nil when it is
-// no candidate, as read while its marker, directory and status file had the
-// infos. Every write that makes the run a candidate rewrites the marker.
+// retryMarkerEntry is a marked run and its candidate status, nil when it
+// awaits no automatic retry, as read while its marker, directory and status
+// file had the infos. Every write that makes the run await a retry rewrites
+// the marker.
 type retryMarkerEntry struct {
 	run        *DAGRun
 	markerInfo os.FileInfo
@@ -61,6 +69,12 @@ type retryMarkerEntry struct {
 	statusFile string
 	statusInfo os.FileInfo
 	candidate  *ir.DAGRunStatus
+}
+
+// awaitsAutoRetry reports whether status is a retry candidate with retries
+// left, which is what a marker announces.
+func awaitsAutoRetry(status ir.DAGRunStatus) bool {
+	return isRetryCandidateStatus(status) && status.AutoRetryCount < status.AutoRetryLimit
 }
 
 // mark marks the run whose status file is statusFile.
@@ -117,10 +131,12 @@ func retryMarkerName(run string) string {
 	return hex.EncodeToString(sum[:]) + retryCandidateExt
 }
 
-// ListMarkedRetryCandidates returns the retry candidates among the marked
-// runs, judged from their latest status, and reads no other run. It removes a
-// marker that names no run, or a run that is gone or older than from. Without
-// markers, it lists every candidate as ListRetryCandidates does.
+// ListMarkedRetryCandidates returns the marked runs that await an automatic
+// retry, judged from their latest status, and reads no other run. It removes
+// a marker that names no run, or a run that is gone or older than from, and
+// the marker of a run that awaits no retry once no write has marked the run
+// for ten minutes. Without markers, it lists every candidate as
+// ListRetryCandidates does.
 func (store *Store) ListMarkedRetryCandidates(ctx context.Context, from persis.TimeInUTC) ([]*ir.DAGRunStatus, error) {
 	dir := store.retryMarkers.dir
 	if dir == "" {
@@ -157,11 +173,11 @@ func (store *Store) ListMarkedRetryCandidates(ctx context.Context, from persis.T
 			continue
 		}
 
-		var keep bool
+		var remove bool
 		switch {
 		case strings.Contains(name, retryMarkerTempInfix):
 			// Left by a marker write that crashed.
-			keep = from.IsZero() || !info.ModTime().Before(from.Time)
+			remove = !from.IsZero() && info.ModTime().Before(from.Time)
 		case filepath.Ext(name) == retryCandidateExt:
 			judged, err := store.judgeMarkedRun(ctx, name, info, previous[name], from)
 			if errors.Is(err, os.ErrNotExist) {
@@ -172,20 +188,26 @@ func (store *Store) ListMarkedRetryCandidates(ctx context.Context, from persis.T
 				logger.Warn(ctx, "Failed to read a run marked for retry", tag.File(path), tag.Error(err))
 				continue
 			}
-			if keep = judged.run != nil; !keep {
-				break
-			}
-			if len(current) < store.markedRuns.limit {
-				current[name] = judged
-			}
-			if judged.candidate != nil {
-				candidate := *judged.candidate
-				candidates = append(candidates, &candidate)
+			switch {
+			case judged.run == nil:
+				remove = true
+			case judged.candidate == nil && time.Since(info.ModTime()) >= retryMarkerSettleAge:
+				// A write that marks the run again replaces the marker, so
+				// the marker goes only if it is still the one judged.
+				remove = unchangedRetryMarker(path, info)
+			default:
+				if len(current) < store.markedRuns.limit {
+					current[name] = judged
+				}
+				if judged.candidate != nil {
+					candidate := *judged.candidate
+					candidates = append(candidates, &candidate)
+				}
 			}
 		default:
 			continue
 		}
-		if keep {
+		if !remove {
 			continue
 		}
 		if err := fileutil.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -264,11 +286,24 @@ func (store *Store) judgeMarkedRun(ctx context.Context, name string, markerInfo 
 	if filepath.Base(filepath.Dir(attempt.file)) == newest {
 		judged.statusFile = attempt.file
 	}
-	if isRetryCandidateStatus(*status) {
+	if awaitsAutoRetry(*status) {
 		candidate := retryCandidateStatus(*status)
 		judged.candidate = &candidate
 	}
 	return judged, nil
+}
+
+// unchangedRetryMarker reports whether the marker at path is still the file
+// that info describes. It opens the marker, since on a network file system a
+// stat can return attributes that the client cached before a write.
+func unchangedRetryMarker(path string, info os.FileInfo) bool {
+	file, err := fileutil.Open(path)
+	if err != nil {
+		return false
+	}
+	current, err := file.Stat()
+	_ = file.Close()
+	return err == nil && sameRetryCandidateFile(info, current)
 }
 
 // readRetryMarker returns the run that the marker name marks, or nil when

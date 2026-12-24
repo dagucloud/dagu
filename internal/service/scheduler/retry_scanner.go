@@ -20,7 +20,7 @@ const (
 	retryScanInterval = 30 * time.Second
 	// retryFullScanInterval is how often a scan lists every retry candidate
 	// rather than only the runs marked for retry. Only the full scan finds a
-	// candidate whose marker write failed or whose writer marks no run.
+	// candidate that has no marker.
 	retryFullScanInterval = 10 * time.Minute
 	// retryMarkedScansPerFullScan is how many scans list only the marked runs
 	// between two full scans.

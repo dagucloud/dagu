@@ -328,7 +328,7 @@ func (att *Attempt) Write(ctx context.Context, status ir.DAGRunStatus) error {
 	// The marker goes first, so that a crash between the writes leaves a
 	// marker, which the scan judges from the stored status, and never a
 	// candidate without one.
-	if isRetryCandidateStatus(status) {
+	if awaitsAutoRetry(status) {
 		if err := att.retryMarkers.mark(att.file); err != nil {
 			logger.Warn(ctx, "Failed to mark DAG-run for retry", tag.Error(err))
 		}

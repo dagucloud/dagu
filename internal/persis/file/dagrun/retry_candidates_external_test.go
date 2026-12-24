@@ -477,7 +477,7 @@ func TestStoreFullScanFindsUnmarkedRun(t *testing.T) {
 // A scan removes the marker of a run that is gone or older than the retry
 // window, a marker that names no run, and a temporary file older than the
 // window that a crashed marker write left. It keeps the marker of a run that
-// settled, since a manual retry can fail it again.
+// awaits a retry.
 func TestStoreRetryMarkerRemoval(t *testing.T) {
 	t.Parallel()
 
@@ -487,10 +487,8 @@ func TestStoreRetryMarkerRemoval(t *testing.T) {
 	now := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
 	dag := retryCandidateDAG()
 
-	settled, settledStatus := writeRetryCandidateStatus(t, ctx, repository, dag, now, "settled-run", ir.Failed)
-	settledStatus.Status = ir.Succeeded
-	require.NoError(t, settled.Write(ctx, *settledStatus))
-	require.NoError(t, settled.Close(ctx))
+	failed, _ := writeRetryCandidateStatus(t, ctx, repository, dag, now, "failed-run", ir.Failed)
+	require.NoError(t, failed.Close(ctx))
 	old, _ := writeRetryCandidateStatus(t, ctx, repository, dag, now.Add(-48*time.Hour), "old-run", ir.Failed)
 	require.NoError(t, old.Close(ctx))
 	gone, _ := writeRetryCandidateStatus(t, ctx, repository, dag, now.Add(time.Second), "gone-run", ir.Failed)
@@ -500,7 +498,7 @@ func TestStoreRetryMarkerRemoval(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, goneDir, 1)
 	require.NoError(t, os.RemoveAll(goneDir[0]))
-	require.ElementsMatch(t, []string{"settled-run", "old-run", "gone-run"}, markedRunIDs(t, markerDir))
+	require.ElementsMatch(t, []string{"failed-run", "old-run", "gone-run"}, markedRunIDs(t, markerDir))
 
 	write := func(name string, at time.Time) {
 		path := filepath.Join(markerDir, name)
@@ -511,8 +509,8 @@ func TestStoreRetryMarkerRemoval(t *testing.T) {
 	write("abandoned.json.tmp.1", now.Add(-48*time.Hour))
 	write("writing.json.tmp.2", now)
 
-	assert.Empty(t, listedRunIDs(t)(repository.ListMarkedRetryCandidates(ctx, persis.NewUTC(now.Add(-time.Hour)))))
-	assert.Equal(t, []string{"settled-run"}, markedRunIDs(t, markerDir))
+	assert.Equal(t, []string{"failed-run"}, listedRunIDs(t)(repository.ListMarkedRetryCandidates(ctx, persis.NewUTC(now.Add(-time.Hour)))))
+	assert.Equal(t, []string{"failed-run"}, markedRunIDs(t, markerDir))
 	assert.NoFileExists(t, filepath.Join(markerDir, "corrupt.json"))
 	assert.NoFileExists(t, filepath.Join(markerDir, "abandoned.json.tmp.1"))
 	assert.FileExists(t, filepath.Join(markerDir, "writing.json.tmp.2"))
@@ -558,6 +556,48 @@ func TestStoreRunRemovalRemovesRetryMarker(t *testing.T) {
 			assert.Empty(t, markedRunIDs(t, markerDir))
 		})
 	}
+}
+
+// A scan removes the marker of a run that awaits no automatic retry once no
+// write has marked the run for ten minutes: a run that succeeded, or one that
+// used up its retries. A write that fails the run again marks it again.
+func TestStoreRetryMarkerSettles(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	repository, markerDir := newMarkedRepository(t.TempDir())
+	now := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
+	from := persis.NewUTC(now.Add(-time.Hour))
+	dag := retryCandidateDAG()
+
+	settled, settledStatus := writeRetryCandidateStatus(t, ctx, repository, dag, now, "settled-run", ir.Failed)
+	settledStatus.Status = ir.Succeeded
+	require.NoError(t, settled.Write(ctx, *settledStatus))
+	require.NoError(t, settled.Close(ctx))
+	exhausted, exhaustedStatus := writeRetryCandidateStatus(t, ctx, repository, dag, now.Add(time.Second), "exhausted-run", ir.Failed)
+	exhaustedStatus.AutoRetryCount = dag.RetryPolicy.Limit
+	require.NoError(t, exhausted.Write(ctx, *exhaustedStatus))
+	require.NoError(t, exhausted.Close(ctx))
+
+	markedAt(t, markerDir, time.Now().Add(-9*time.Minute))
+	assert.Empty(t, listedRunIDs(t)(repository.ListMarkedRetryCandidates(ctx, from)))
+	assert.ElementsMatch(t, []string{"settled-run", "exhausted-run"}, markedRunIDs(t, markerDir))
+
+	markedAt(t, markerDir, time.Now().Add(-11*time.Minute))
+	assert.Empty(t, listedRunIDs(t)(repository.ListMarkedRetryCandidates(ctx, from)))
+	assert.Empty(t, markedRunIDs(t, markerDir))
+
+	retry, err := repository.CreateAttempt(ctx, dag, now, "settled-run", persis.DAGRunCreateAttemptOptions{
+		Retry:     true,
+		AttemptID: "settled-run-retry",
+	})
+	require.NoError(t, err)
+	require.NoError(t, retry.Open(ctx))
+	settledStatus.AttemptID = retry.ID()
+	settledStatus.Status = ir.Failed
+	require.NoError(t, retry.Write(ctx, *settledStatus))
+	require.NoError(t, retry.Close(ctx))
+	assert.Equal(t, []string{"settled-run"}, listedRunIDs(t)(repository.ListMarkedRetryCandidates(ctx, from)))
 }
 
 // A dequeue aborts and hides the queued attempt, so the failed attempt
@@ -726,6 +766,16 @@ func replaceOnlyMarker(t *testing.T, dir string) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(markers[0]+".new", marker, 0o600))
 	require.NoError(t, os.Rename(markers[0]+".new", markers[0]))
+}
+
+// markedAt sets the time of every marker in dir to at.
+func markedAt(tb testing.TB, dir string, at time.Time) {
+	tb.Helper()
+	markers, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	require.NoError(tb, err)
+	for _, marker := range markers {
+		require.NoError(tb, os.Chtimes(marker, at, at))
+	}
 }
 
 func retryCandidateDAG() *ir.DAG {
