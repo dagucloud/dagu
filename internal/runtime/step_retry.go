@@ -185,7 +185,7 @@ func (r *Runner) NodesWithFailures(plan *Plan) ([]NodeData, map[string]string) {
 
 // withdrawStepRetries withdraws the offers of the steps that cannot run again
 // anymore.
-func (r *Runner) withdrawStepRetries(plan *Plan, graph *runGraph) {
+func (r *Runner) withdrawStepRetries(graph *runGraph) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	maps.DeleteFunc(r.retryableFailures, func(step, _ string) bool {

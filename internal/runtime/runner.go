@@ -809,7 +809,9 @@ func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Nod
 	graph := plan.runGraph(ctx)
 	decided := graph.finish(node.id, nodeOutcome(ctx, node), node.State().NotRoutedBy)
 	plan.showBlocked(decided)
-	r.withdrawStepRetries(plan, graph)
+	if graph.endsRetries(decided) {
+		r.withdrawStepRetries(graph)
+	}
 
 	for _, id := range decided {
 		next := plan.GetNode(id)

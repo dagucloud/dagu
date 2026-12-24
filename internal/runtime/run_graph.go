@@ -4,6 +4,8 @@
 package runtime
 
 import (
+	"slices"
+
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
@@ -70,6 +72,12 @@ type stepState struct {
 // decided reports whether nothing before the step can change its state.
 func (s stepState) decided() bool {
 	return s.started || s.ready || s.blockedBy != outcomeNone
+}
+
+// blockedByFailure reports whether a retry of a step before it can still let
+// the step start.
+func (s stepState) blockedByFailure() bool {
+	return s.blockedBy == outcomeFailed || s.blockedBy == outcomeAborted
 }
 
 // newRunGraph returns the graph of steps, where state holds the started ones.
@@ -222,14 +230,20 @@ func (g *runGraph) downstream(id int) []int {
 // canRunAgain reports whether nothing used the result of a step: every step
 // after it still waits, or is blocked by a failure.
 func (g *runGraph) canRunAgain(id int) bool {
-	for _, next := range g.downstream(id) {
+	return !slices.ContainsFunc(g.downstream(id), func(next int) bool {
 		state := g.state[next]
-		blocked := state.blockedBy == outcomeFailed || state.blockedBy == outcomeAborted
-		if state.decided() && !blocked {
-			return false
-		}
-	}
-	return true
+		return state.decided() && !state.blockedByFailure()
+	})
+}
+
+// endsRetries reports whether one of the steps that finish decided can keep a
+// failed step before it from running again. A step that can start does not: if
+// a failed step is before it, a step between them was skipped earlier.
+func (g *runGraph) endsRetries(decided []int) bool {
+	return slices.ContainsFunc(decided, func(id int) bool {
+		state := g.state[id]
+		return !state.ready && !state.blockedByFailure()
+	})
 }
 
 // runFacts is what the status of a run depends on besides its steps.
