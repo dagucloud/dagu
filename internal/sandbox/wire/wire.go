@@ -23,11 +23,13 @@
 //	Stdin, CloseStdin, Signal,    ->      (in any order, until Exit)
 //	Resize
 //	                              <-      Stdout, Stderr, StdinCredit, Refused
+//	                              <-      OutOfMemory, DiskFull (in the VM)
 //	                              <-      Exit, and the end
 //
 // On the host, the owner of the sandbox relays each session between init and
 // the client of the command, which may be another process, and adds Limit to
-// what the client receives.
+// what the client receives: for the limits that the owner watches, and in
+// place of OutOfMemory and DiskFull.
 //
 // The host sends no more Stdin than init has granted: StdinWindow at the
 // start, and the bytes of each StdinCredit after.
@@ -49,6 +51,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"time"
 )
 
 // Version is the version of the protocol. A host and an init of different
@@ -74,10 +77,28 @@ const (
 	HostPort = 1024
 	// ConsolePort is the port of the console of init: a stream that init
 	// opens once, before any program of the sandbox runs, and to which it
-	// writes its log. When the host closes it, init ends every process,
-	// writes what the VM's disk holds, and powers the VM off.
+	// writes its log. The host writes the time to it, as WriteClock does,
+	// for init to set the clock of the VM. When the host closes it, init
+	// ends every process, writes what the VM's disk holds, and powers the VM
+	// off.
 	ConsolePort = 1025
 )
+
+// WriteClock writes t to the console of init, as its Unix time in
+// nanoseconds, in eight bytes in big-endian order.
+func WriteClock(w io.Writer, t time.Time) error {
+	_, err := w.Write(binary.BigEndian.AppendUint64(nil, uint64(t.UnixNano()))) //nolint:gosec // a time after 1970.
+	return err
+}
+
+// ReadClock reads a time that WriteClock wrote.
+func ReadClock(r io.Reader) (time.Time, error) {
+	var p [8]byte
+	if _, err := io.ReadFull(r, p[:]); err != nil {
+		return time.Time{}, err
+	}
+	return time.Unix(0, int64(binary.BigEndian.Uint64(p[:]))), nil //nolint:gosec // a time that WriteClock wrote.
+}
 
 // Limits of a payload.
 const (

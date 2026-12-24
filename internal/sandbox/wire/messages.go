@@ -37,6 +37,8 @@ const (
 	typeExit
 	typeDial
 	typeLimit
+	typeOutOfMemory
+	typeDiskFull
 )
 
 type decoder struct {
@@ -65,13 +67,18 @@ var fromInit = map[msgType]decoder{
 	typeRefused:     {"Refused", 3 + maxHost, decodeRefused},
 	typeExit:        {"Exit", 2, decodeExit},
 	typeDial:        {"Dial", 2 + maxHost, decodeDial},
+	typeOutOfMemory: {"OutOfMemory", 5, decodeOutOfMemory},
+	typeDiskFull:    {"DiskFull", 0, func([]byte) (Message, error) { return DiskFull{}, nil }},
 }
 
 // fromOwner are the messages that the client of a command receives: those of
-// init, which the owner of the sandbox relays, and Limit.
+// init, which the owner of the sandbox relays, and Limit, into which it
+// turns OutOfMemory and DiskFull.
 var fromOwner = func() map[msgType]decoder {
 	types := map[msgType]decoder{typeLimit: {"Limit", 1 + maxText, decodeLimit}}
 	maps.Copy(types, fromInit)
+	delete(types, typeOutOfMemory)
+	delete(types, typeDiskFull)
 	return types
 }()
 
@@ -98,7 +105,9 @@ type Start struct {
 }
 
 // Share is a folder or a file that the host makes appear in ShareRoot under
-// Name, for init to mount at Path, its path on the host.
+// Name, for init to mount at Path, its path on the host. Name is a name, or
+// in the VM on a Mac, where the host shares only folders, the name of a
+// folder and of the file in it, joined by a slash.
 type Share struct {
 	Name string
 	Path string
@@ -200,6 +209,20 @@ type Limit struct {
 	// the sandbox, for the limit.
 	Killed bool
 }
+
+// OutOfMemory tells the host, from the VM on a Mac, that the sandbox ran out
+// of memory while the command ran. Its kernel then killed Killed processes
+// of the command, and init ends the sandbox if Ended is true, since files in
+// memory hold the memory that no kill frees. It comes before Exit, or before
+// the end of the session when the sandbox ends.
+type OutOfMemory struct {
+	Killed int
+	Ended  bool
+}
+
+// DiskFull tells the host, from the VM on a Mac, that the sandbox used
+// nearly all of its disk while the command ran. It comes before Exit.
+type DiskFull struct{}
 
 // Dial asks the host for a connection to a host name or an address, as a
 // program in the sandbox dialed it.
@@ -569,6 +592,31 @@ func decodeExit(p []byte) (Message, error) {
 	}
 	return m, nil
 }
+
+func (m OutOfMemory) encode() (msgType, []byte, error) {
+	if m.Killed < 0 || m.Killed > math.MaxInt32 || (m.Killed == 0 && !m.Ended) {
+		return 0, nil, fmt.Errorf("%d killed processes", m.Killed)
+	}
+	var ended byte
+	if m.Ended {
+		ended = 1
+	}
+	return typeOutOfMemory, append(binary.BigEndian.AppendUint32(nil, uint32(m.Killed)), ended), nil //nolint:gosec // checked above.
+}
+
+func decodeOutOfMemory(p []byte) (Message, error) {
+	if len(p) != 5 || p[4] > 1 {
+		return nil, errors.New("not an outcome of memory")
+	}
+	killed := binary.BigEndian.Uint32(p)
+	m := OutOfMemory{Killed: int(killed), Ended: p[4] == 1}
+	if killed > math.MaxInt32 || (killed == 0 && !m.Ended) {
+		return nil, fmt.Errorf("%d killed processes", killed)
+	}
+	return m, nil
+}
+
+func (DiskFull) encode() (msgType, []byte, error) { return typeDiskFull, nil, nil }
 
 func (m Dial) encode() (msgType, []byte, error) {
 	p, err := appendDestination(nil, m.Host, m.Port)
