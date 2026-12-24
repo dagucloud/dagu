@@ -341,7 +341,7 @@ func TestNewBuild(t *testing.T) {
 	mustSh(t, sb, "echo kept > /root/file")
 	require.NoError(t, sb.Close())
 
-	retired, err := owner.LeaseAsBuild(namedDir("build"), "another-build", req.Sandbox)
+	retired, err := owner.LeaseAsBuild(host, namedDir("build"), "another-build", req.Sandbox)
 	require.NoError(t, err)
 	assert.True(t, retired)
 	eventually(t, testIdle-time.Second, func() bool { return len(owners(namedDir("build"))) == 0 },

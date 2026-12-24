@@ -22,15 +22,16 @@ func SetSaveDelay(d time.Duration) { saveDelay = d }
 // a shell without an image.
 func SetDefaultImage(ref string) { defaultImage = ref }
 
-// LeaseAsBuild asks the owner of the sandbox in dir for a lease of sb, as a
-// dagu of another build does, and reports whether the owner retired.
-func LeaseAsBuild(dir, build string, sb ir.Sandbox) (bool, error) {
+// LeaseAsBuild asks the owner of the sandbox in dir for a lease of sb on
+// host, as a dagu of another build does, and reports whether the owner
+// retired.
+func LeaseAsBuild(host Host, dir, build string, sb ir.Sandbox) (bool, error) {
 	conn, err := dial(dir)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = conn.Close() }()
-	set, err := settingsOf(sb, Host{Dir: dir, MaxDisk: 1})
+	set, err := settingsOf(sb, host)
 	if err != nil {
 		return false, err
 	}
