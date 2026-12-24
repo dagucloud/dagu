@@ -388,10 +388,11 @@ no root and no `/dev/kvm`, so it also runs on servers that are themselves VMs.
 A few Linux features are missing, and programs that use them fail in the
 sandbox.
 
-Where AppArmor restricts unprivileged user namespaces, as on Ubuntu 24.04, a
-profile must allow them for gVisor. A package that installs as root adds the
-profile. After any other install, `dagu sandbox check` prints it and the command
-that loads it.
+Where AppArmor restricts unprivileged user namespaces, as Ubuntu does since
+23.10, a profile must allow them for `dagu` and gVisor. The `.deb` package,
+which installs as root, adds the profile; no system that the `.rpm` package
+targets restricts them so. After any other install, `dagu sandbox check` prints
+the profile and the command that loads it.
 
 **macOS.** The VM has the image, a disk of its own, the shared folders, vsock,
 a clock, and a source of random numbers, without which its kernel cannot seed
@@ -510,7 +511,7 @@ waits and shows the reason.
 | Host | Files beside `dagu` |
 | --- | --- |
 | Linux | gVisor and init |
-| macOS | A signed helper that starts VMs, the guest kernel, and init with `mke2fs` |
+| macOS | A signed helper that starts VMs, the guest kernel, and a RAM disk with init and `mke2fs` |
 
 gVisor adds tens of megabytes to a Linux package. macOS lets only a program with
 the virtualization entitlement start a VM. The helper has it, so `dagu` needs
@@ -518,13 +519,19 @@ neither the entitlement nor cgo. macOS has no tool to format a Linux disk, so
 init formats the disk of a new sandbox at its first start, with an `mke2fs`
 that Dagu builds with the kernel.
 
-Every package of Dagu holds these files: the installer, Homebrew, the container
+Every package of Dagu for a host that runs sandboxes holds these files, in
+`dagu-sandbox` beside `dagu`: the release archives, which the installer and
+`dagu upgrade` install, Homebrew, the `.deb` and `.rpm` packages, the container
 image, and Dagu Desktop. `dagu` uses only the versions of its own release,
 checks their digests before it runs them, and never takes a `runsc` from
 `PATH`. A `dagu` binary that was installed or upgraded alone lacks them. A
-sandboxed step then fails, and `dagu sandbox check` says how to get them. Dagu
-releases an update when gVisor or the guest kernel fixes a flaw that a step can
-use.
+sandboxed step then fails, and `dagu sandbox check` says how to get them. An
+upgrade puts the new programs in place before the new `dagu`, so an
+interrupted one leaves a `dagu` that refuses them instead of running them. A
+sandbox that runs keeps the programs of its release until it stops. Each
+release offers the source code of the guest kernel and `mke2fs` beside its
+archives, as their license asks. Dagu releases an update when gVisor or the
+guest kernel fixes a flaw that a step can use.
 
 ### CLI and UI
 

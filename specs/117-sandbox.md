@@ -32,6 +32,13 @@ Implemented so far, with the switch on:
   not look for the shell and the commands of a sandboxed `run` step on the
   host.
 
+The sandbox programs of [Hosts](#hosts) ship beside `dagu`, also with the switch
+off, in each package for Linux on x86-64 or ARM64 and macOS on Apple silicon:
+the release archives, which the installer and `dagu upgrade` install, Homebrew,
+the `.deb` and `.rpm` packages, the container images, and Dagu Desktop on macOS.
+The `.deb` adds the AppArmor profile that lets `dagu` and gVisor make user
+namespaces on Ubuntu 23.10 and later.
+
 Not implemented yet:
 
 - [Agents](#agents). A `harness.run` step with a sandbox fails before its
@@ -43,6 +50,8 @@ Not implemented yet:
 - [Commands](#commands), and [UI and REST API](#ui-and-rest-api).
 - The rule of [Excluded Folders](#excluded-folders) that the host's folder is
   not visible: a command still sees it below `/.dagu/shares` (#5611).
+- The sandbox programs in Dagu Desktop on Linux, beside the command line tool
+  of Dagu Desktop, and in the npm package.
 
 ## Scope
 
