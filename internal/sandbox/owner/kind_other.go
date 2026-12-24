@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//go:build !linux
+//go:build !linux && !darwin
 
 package owner
 
@@ -11,7 +11,7 @@ import (
 )
 
 // errUnsupported is the error of each sandbox on this system.
-var errUnsupported = fmt.Errorf("sandboxes do not run on %s yet; they run on Linux", runtime.GOOS)
+var errUnsupported = fmt.Errorf("sandboxes do not run on %s; they run on Linux and on macOS", runtime.GOOS)
 
 func newKind() (kind, error) {
 	return nil, errUnsupported
