@@ -326,8 +326,9 @@ Init makes a virtual interface in the sandbox, and answers DNS itself with an
 address that stands for the name. When a program connects to it, init asks the
 host for the name and the port. A program needs no proxy setting, and any
 protocol over TCP works. There is no UDP but name lookups, and no ICMP, and the
-sandbox accepts no connection from outside. Init reaches the host over a Unix
-socket in gVisor and over vsock in the VM.
+sandbox accepts no connection from outside. Init reaches the host over Unix
+sockets that the host hands to it in gVisor, so that no other socket of the host
+is reachable, and over vsock in the VM.
 
 - The step's log names each refused host and port. When several steps share
   the sandbox, the line is in the log of each.
@@ -378,9 +379,12 @@ docker run \
 ```
 
 A host without AppArmor, such as Docker Desktop, does not need the second one.
-The options take a layer of protection from Dagu's own container, for the steps
-that run without a sandbox too. `dagu sandbox check` names the options when they
-are missing. The entrypoint of the image does not change.
+A host whose AppArmor restricts unprivileged user namespaces, as Ubuntu 24.04
+does, must also lift that restriction with the setting
+`kernel.apparmor_restrict_unprivileged_userns=0`. The options take a layer of
+protection from Dagu's own container, for the steps that run without a sandbox
+too. `dagu sandbox check` names the options and the setting when they are
+missing. The entrypoint of the image does not change.
 
 ### Image
 

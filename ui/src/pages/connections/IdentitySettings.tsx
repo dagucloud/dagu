@@ -35,7 +35,7 @@ export function IdentitySettings({
           <section className="card-obsidian space-y-3 p-3 text-sm">
             <h2 className="text-sm font-semibold">{ts('Trust this server')}</h2>
             <IdentitySetup
-              identity={{ connection: connection.name }}
+              identity={connection.name}
               provider={connection.provider}
               scope={scope}
               workspace={connection.workspace}

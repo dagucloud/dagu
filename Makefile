@@ -362,6 +362,29 @@ sandbox-init:
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -o ${BIN_DIR}/dagu-sandbox-init-linux-$$arch ./internal/sandbox/init || exit 1; \
 	done
 
+# sandbox builds dagu with the programs of sandboxes beside it, in
+# dagu-sandbox: the files of the gVisor release that dagu pins, checked
+# against their digests, and init, whose digest the build of dagu pins. Set
+# GOOS and GOARCH to build for another host, such as GOOS=linux on a Mac.
+SANDBOX_INIT_DIGEST=github.com/dagucloud/dagu/v2/internal/sandbox/gvisor.initSHA256
+SANDBOX_PROGRAMS=GOOS=$$(go env GOHOSTOS) GOARCH=$$(go env GOHOSTARCH) go run ./internal/sandbox/gvisor/fetch -arch $$(go env GOARCH) -dir ${BIN_DIR}/dagu-sandbox
+.PHONY: sandbox
+sandbox:
+	@printf '%b\n' "${COLOR_GREEN}Building dagu with the programs of sandboxes...${COLOR_RESET}"
+	@mkdir -p ${BIN_DIR}/dagu-sandbox
+	@digest=$$(${SANDBOX_PROGRAMS}) && \
+		go build -tags "$(GO_BUILD_TAGS)" -ldflags="$(LDFLAGS) -X '$(SANDBOX_INIT_DIGEST)=$$digest'" -o ${BIN_DIR}/${APP_BIN_NAME} ./cmd
+
+# sandbox-test builds the tests of real sandboxes, of package owner, as
+# sandbox-owner.test beside the programs of sandboxes. The documentation of
+# the package tells how to run them.
+.PHONY: sandbox-test
+sandbox-test:
+	@printf '%b\n' "${COLOR_GREEN}Building the tests of sandboxes...${COLOR_RESET}"
+	@mkdir -p ${BIN_DIR}/dagu-sandbox
+	@digest=$$(${SANDBOX_PROGRAMS}) && \
+		go test -c -ldflags="-X '$(SANDBOX_INIT_DIGEST)=$$digest'" -o ${BIN_DIR}/sandbox-owner.test ./internal/sandbox/owner
+
 # sandbox-vm builds what the VM of a sandbox on a Mac needs: the helper that
 # starts it, the guest kernel, and the initial RAM disk with init and mke2fs.
 # internal/sandbox/vm/README.md describes them.

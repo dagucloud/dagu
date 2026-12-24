@@ -69,7 +69,7 @@ func TestSignalAfterExit(t *testing.T) {
 	go func() {
 		defer close(closed)
 		_, _ = wire.NewInitReader(initEnd).Read()
-		assert.NoError(t, init.Write(wire.Started{}))
+		assert.NoError(t, init.Write(wire.Started{Pid: 2}))
 		assert.NoError(t, init.Write(wire.Stdout("output")))
 		assert.NoError(t, init.Write(wire.Exit{}))
 		assert.NoError(t, initEnd.Close())

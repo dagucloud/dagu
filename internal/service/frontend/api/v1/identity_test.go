@@ -243,5 +243,7 @@ func TestIdentityOff(t *testing.T) {
 	client := server.Client()
 	client.Get("/api/v1/identity").ExpectStatus(http.StatusNotFound).Send(t)
 	client.Post("/api/v1/identity/rotate", map[string]string{"step": "add"}).ExpectStatus(http.StatusNotFound).Send(t)
-	client.Post("/api/v1/identity/setup", map[string]string{"connection": "target"}).ExpectStatus(http.StatusNotFound).Send(t)
+	for _, path := range []string{"/api/v1/identity/setup", "/api/v1/identity/test"} {
+		client.Post(path, map[string]string{"identity": "target"}).ExpectStatus(http.StatusNotFound).Send(t)
+	}
 }

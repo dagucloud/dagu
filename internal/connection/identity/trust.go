@@ -32,7 +32,7 @@ func (t *Token) RequiredTrust() string {
 		return fmt.Sprintf("The application or managed identity %s must have a federated credential with exactly the issuer %s, the subject %s, and the audience %s.",
 			target.Azure.ClientID, t.Issuer, t.Subject, t.Audience)
 	case ir.IdentityProviderVault:
-		return fmt.Sprintf("The auth method at %s must accept the issuer %s, and its role %s must have the bound_subject %s and %s among its bound_audiences.",
+		return fmt.Sprintf("The auth method at %s must accept the issuer %s, and its role %s must accept the sub %s and have %s among its bound_audiences.",
 			target.Vault.Mount, t.Issuer, target.Vault.Role, t.Subject, t.Audience)
 	case ir.IdentityProviderOIDC:
 	}

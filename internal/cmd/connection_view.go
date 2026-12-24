@@ -284,7 +284,7 @@ func (c *connectionCLI) show(ctx context.Context, name string) error {
 			c.ownerRow(conn),
 			{"Provider", string(conn.Provider)},
 			{"Status", status},
-		}, identityRows(conn)...))
+		}, identityRows(conn.Provider, conn.Identity)...))
 		return nil
 	}
 	// A viewer may read a connection but not the apps, so the app's ID

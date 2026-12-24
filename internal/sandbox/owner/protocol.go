@@ -1,0 +1,118 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package owner
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"io"
+	"slices"
+
+	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+)
+
+// A connection to the owner starts with a request, as a frame: the length
+// of its JSON in four bytes in big-endian order, and the JSON. The owner
+// answers with frames of reply:
+//
+//	lease:   notes, then ready, retired, or an error. The lease lasts
+//	         until the client closes the connection.
+//	session: notes, then the shares, or an error. The connection then
+//	         carries the session of package wire, which the owner relays.
+const maxFrame = 1 << 20
+
+// request is the first frame of a connection to the owner.
+type request struct {
+	Lease   *leaseRequest   `json:"lease,omitempty"`
+	Session *sessionRequest `json:"session,omitempty"`
+}
+
+// leaseRequest asks to use the sandbox with settings.
+type leaseRequest struct {
+	// Build is the Go build ID of the dagu that asks. An owner of another
+	// build retires.
+	Build    string      `json:"build"`
+	Settings settings    `json:"settings"`
+	Login    image.Login `json:"login"`
+	// MaxDisk is sandbox.max_disk of the dagu that asks, which bounds a
+	// pull of the image.
+	MaxDisk int64 `json:"maxDisk"`
+}
+
+// sessionRequest asks to run a command in the sandbox of a lease, which
+// sees the folders and files of the host at Shares.
+type sessionRequest struct {
+	Lease  string   `json:"lease"`
+	Shares []string `json:"shares"`
+}
+
+// reply is a frame of the owner. One field is set.
+type reply struct {
+	// Note is a line for the log of the step.
+	Note string `json:"note,omitempty"`
+	// Ready grants a lease.
+	Ready *ready `json:"ready,omitempty"`
+	// Retired tells that the owner runs another build of dagu, and ends
+	// when the sandbox is idle.
+	Retired bool `json:"retired,omitempty"`
+	// Shares accepts a session, with the shares of its command.
+	Shares *[]wire.Share `json:"shares,omitempty"`
+	Error  string        `json:"error,omitempty"`
+}
+
+// ready is a granted lease.
+type ready struct {
+	Lease string `json:"lease"`
+	// Env holds the variables of the image.
+	Env []string `json:"env"`
+}
+
+// settings are what a sandbox is made or restarted with. A sandbox keeps
+// the image of its Image from when it was made.
+type settings struct {
+	Image string `json:"image"`
+	// Network is the key network, sorted, or nil for the Internet.
+	Network []string `json:"network"`
+	// Deny is sandbox.deny_network of the host, sorted.
+	Deny   []string `json:"deny"`
+	CPUs   int      `json:"cpus"`
+	Memory int64    `json:"memory"`
+	Disk   int64    `json:"disk"`
+}
+
+func (s settings) equal(o settings) bool {
+	return s.Image == o.Image && (s.Network == nil) == (o.Network == nil) && slices.Equal(s.Network, o.Network) &&
+		slices.Equal(s.Deny, o.Deny) && s.CPUs == o.CPUs && s.Memory == o.Memory && s.Disk == o.Disk
+}
+
+func writeFrame(w io.Writer, v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if len(data) > maxFrame {
+		return fmt.Errorf("a message of %d bytes is over the limit of %d", len(data), maxFrame)
+	}
+	_, err = w.Write(append(binary.BigEndian.AppendUint32(nil, uint32(len(data))), data...)) //nolint:gosec // checked above
+	return err
+}
+
+// readFrame reads a frame into v. It reads no byte past the frame.
+func readFrame(r io.Reader, v any) error {
+	var size [4]byte
+	if _, err := io.ReadFull(r, size[:]); err != nil {
+		return err
+	}
+	n := binary.BigEndian.Uint32(size[:])
+	if n > maxFrame {
+		return fmt.Errorf("a message of %d bytes is over the limit of %d", n, maxFrame)
+	}
+	data := make([]byte, n)
+	if _, err := io.ReadFull(r, data); err != nil {
+		return err
+	}
+	return json.Unmarshal(data, v)
+}

@@ -13076,7 +13076,7 @@ paths:
   /identity/setup:
     post:
       summary: "Get the setup of a workload identity"
-      description: "Returns what the provider of an identity must trust, the iss, sub, and aud of its tokens, and the documents that make it do so. Dagu applies none of them. The identity is a connection, or a provider with its settings. The sub is that of the DAG that dag names, and of the workspace or namespace otherwise. The setup for gcp and vault holds the server's public keys. When there are none yet, a caller who may create connections in the workspace creates them, and anyone else gets the claims and an error that says so. Needs viewer or above in the workspace. Not found while workload identity is off."
+      description: "Returns what the provider of an identity must trust, the iss, sub, and aud of its tokens, and the documents that make it do so. Dagu applies none of them. The provider, its settings, the scope, and the audience are those of the DAG or the connection. The setup for gcp and vault holds the server's public keys. When there are none yet, a caller who may create connections in the workspace creates them, and anyone else gets the claims and an error that says so. Needs viewer or above in the workspace. Not found while workload identity is off."
       operationId: "getIdentitySetup"
       tags:
         - "system"
@@ -13090,7 +13090,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/IdentitySetupRequest"
+              $ref: "#/components/schemas/IdentityRequest"
       responses:
         "200":
           description: "The setup, or in error why there is none"
@@ -13099,7 +13099,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/IdentitySetup"
         "400":
-          description: "The request names no identity or two, a setting is missing or malformed, dag is missing for the scope dag, or the DAG is of another workspace than the one given"
+          description: "The request names no identity, or a DAG that has none, several, or an error; dag is missing for the scope dag; or the DAG is of another workspace than the one given"
           content:
             application/json:
               schema:
@@ -13112,6 +13112,62 @@ paths:
                 $ref: "#/components/schemas/Error"
         "404":
           description: "No such connection or DAG. While workload identity is off, the body is that of a path that does not exist"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /identity/test:
+    post:
+      summary: "Test a workload identity"
+      description: "Mints the token that a run of the DAG gets, trades it once with the identity's provider, except for oidc, and returns what the provider answered. The token and the credentials are not returned, and a Vault token is revoked at once. Each test is audited. Needs developer or above in the workspace, and that the server lets DAGs be written and run. A library DAG needs an admin while namespaces are on, as a change of it does. Not found while workload identity is off."
+      operationId: "testIdentity"
+      tags:
+        - "system"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
+        - $ref: "#/components/parameters/ConnectionWorkspace"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IdentityRequest"
+      responses:
+        "200":
+          description: "What the provider answered, also when it refused the token"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IdentityTest"
+        "400":
+          description: "The request names no identity, or a DAG that has none, several, or an error; dag is missing for the scope dag; or the DAG is of another workspace than the one given"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Insufficient permissions"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "No such connection or DAG. While workload identity is off, the body is that of a path that does not exist"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "The server cannot sign tokens, as while it is not connected to Dagu Cloud"
           content:
             application/json:
               schema:
@@ -17096,7 +17152,7 @@ paths:
       - $ref: "#/components/parameters/RemoteNode"
     post:
       summary: "Test a connection"
-      description: "Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection with tokens that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. A model connection reads its models instead, as POST .../models/reload does, and returns 200 with one result with an empty service, which fails, without calling the provider, while the connection's key needs a rotation; one with no models URL is refused with 400. An identity connection mints a token as a run does, which needs no DAG, and trades it once with the provider, except for oidc; it returns 200 with one result with an empty service, and identity, and is refused with 409 while the server is not connected to Dagu Cloud, and with 403 when the caller could not write and run a DAG in the workspace, as while the server lets nobody do so. Each such test is audited. Needs developer or above in the workspace."
+      description: "Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection with tokens that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. A model connection reads its models instead, as POST .../models/reload does, and returns 200 with one result with an empty service, which fails, without calling the provider, while the connection's key needs a rotation; one with no models URL is refused with 400. An identity connection is refused with 400, since POST /identity/test tests it. Needs developer or above in the workspace."
       operationId: "testConnection"
       tags:
         - "connections"
@@ -27146,43 +27202,17 @@ components:
       enum: ["add", "activate", "replace"]
       description: "add adds a next key, which is published at once and does not sign yet. activate makes the next key sign, once Dagu Cloud has published it for one hour, and the key it replaces stays published for 20 minutes. replace, for a key that leaked, puts one new key in place of every key at once. Google Cloud and Vault trust the old keys until an admin sends them the new one, and every other verifier until its copy of Dagu Cloud's keys expires"
 
-    IdentitySetupRequest:
+    IdentityRequest:
       type: object
       additionalProperties: false
-      description: "The identity to set up: connection, or provider and identity"
+      description: "The identity that a setup or a test is for: that of a DAG, or an identity connection"
       properties:
-        connection:
-          type: string
-          description: "The name of an identity connection of the DAG's workspace, or without dag, of the workspace given"
-        provider:
-          $ref: "#/components/schemas/ConnectionProviderName"
-        identity:
-          $ref: "#/components/schemas/ConnectionIdentity"
         dag:
           type: string
           description: "The file name of the DAG whose tokens the provider must trust. Required when the identity's scope is dag"
-        providerExists:
-          type: boolean
-          default: false
-          description: "Whether an earlier setup made the cloud trust the server's issuer, so that its IAM OIDC provider, pool provider, or Vault mount exists. Azure has none"
-        poolExists:
-          type: boolean
-          default: false
-          description: "gcp only: whether the workload identity pool exists"
-        managedIdentity:
-          $ref: "#/components/schemas/IdentityManagedIdentity"
-
-    IdentityManagedIdentity:
-      type: object
-      description: "azure only: the user-assigned managed identity that the client ID belongs to. Absent, it belongs to an application"
-      required:
-        - resourceGroup
-        - name
-      properties:
-        resourceGroup:
+        identity:
           type: string
-        name:
-          type: string
+          description: "Which identity of the DAG, by the name in its identities. Required when the DAG has several. A name that the DAG lacks, and any name without dag, is that of an identity connection of the workspace"
 
     IdentitySetup:
       type: object
@@ -27214,8 +27244,9 @@ components:
         cli:
           type: string
           description: "A shell script that calls the provider's own CLI"
-        cloudFormation:
-          $ref: "#/components/schemas/IdentityCloudFormation"
+        keys:
+          type: string
+          description: "The part of cli that is per server, as a shell script of its own. It replaces every key that the provider holds of the server, as after a rotation, and needs and changes nothing of a DAG. Only Google Cloud and Vault hold keys"
         trustBoundary:
           type: string
           description: "What a trust on a subject is worth while steps run on the server's host"
@@ -27243,38 +27274,56 @@ components:
         message:
           type: string
 
-    IdentityCloudFormation:
+    IdentityTest:
       type: object
-      description: "aws only: the setup as a CloudFormation stack"
+      description: "The token that a test minted, and what the provider answered. The token itself is not returned"
       required:
-        - template
-        - templateFile
-        - cli
-        - account
+        - ok
+        - issuer
+        - subject
+        - audience
+        - trust
+        - notes
       properties:
-        template:
+        ok:
+          type: boolean
+          description: "Whether the trade succeeded. True for oidc, whose token is not traded"
+        error:
           type: string
-        templateFile:
+          description: "Why the trade failed, in the provider's words when it answered"
+        issuer:
           type: string
-          description: "The file name that the script saves the template as, in the working directory"
-        cli:
+          description: "The token's iss"
+        subject:
           type: string
-          description: "A shell script that saves the template and creates the stack from it"
-        account:
+          description: "The token's sub"
+        audience:
           type: string
-          description: "The ID of the AWS account of the role"
-        quickCreateLink:
+          description: "The token's aud"
+        principal:
           type: string
-          description: "Opens the AWS console with the stack filled in. The link creates it in the account that the browser is signed in to, which must be account, and an OIDC provider that exists must already list the audience. Absent when no template is published for the role's partition"
+          description: "Who the provider took the token for, such as the ARN of the assumed role. Absent when the trade failed, and for oidc"
+        trust:
+          type: string
+          description: "What the provider must hold to accept the token"
+        notes:
+          type: array
+          description: "What a person needs to know to read the result"
+          items:
+            type: string
 
     DAGIdentity:
       type: object
       description: "An identity that a DAG names: a connection, or a provider with its settings"
       required:
+        - name
         - ofDag
         - steps
         - secrets
       properties:
+        name:
+          type: string
+          description: "The name that no other identity of the DAG has, by which a setup or a test takes it: the connection, or the provider with all settings of the target"
         connection:
           type: string
           description: "The name of an identity connection"
@@ -30439,39 +30488,6 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ConnectionProbe"
-        identity:
-          $ref: "#/components/schemas/ConnectionIdentityTest"
-
-    ConnectionIdentityTest:
-      type: object
-      description: "aws, gcp, azure, vault, and oidc only: the token that the test minted, and who the provider took it for. The token itself is not returned."
-      required:
-        - issuer
-        - subject
-        - audience
-        - trust
-        - notes
-      properties:
-        issuer:
-          type: string
-          description: "The token's iss."
-        subject:
-          type: string
-          description: "The token's sub. With scope dag, it names the test and not a DAG."
-        audience:
-          type: string
-          description: "The token's aud."
-        trust:
-          type: string
-          description: "What the provider must hold to accept the token. With scope dag, it says so of a DAG's token, with <path> in place of the DAG's path, and names the form of a library DAG, since a trust that holds the sub of the test refuses every DAG."
-        principal:
-          type: string
-          description: "Who the provider took the token for, such as the ARN of the assumed role. Absent when the trade failed, and for oidc, whose token is not traded."
-        notes:
-          type: array
-          description: "What a person needs to know to read the result."
-          items:
-            type: string
 
     ConnectionTool:
       type: object

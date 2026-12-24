@@ -7,17 +7,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 )
 
 // identityScope is the setting that the API holds as an enum and not as text.
@@ -125,72 +120,6 @@ func (a *API) updateIdentityConnection(ctx context.Context, conn *connection.Con
 	}
 	a.logAudit(ctx, audit.CategoryConnection, "connection_update", connectionAuditDetails(updated))
 	return a.connectionResponse(ctx, updated)
-}
-
-// testIdentityConnection trades a token with the provider of conn, an identity
-// connection.
-func (a *API) testIdentityConnection(ctx context.Context, conn *connection.Connection) (api.TestConnectionResponseObject, error) {
-	if !a.workloadIdentityEnabled() || a.identityProber == nil {
-		return nil, errIdentityProvider(conn.Provider)
-	}
-	namespace := conn.Workspace
-	if namespace == secretpkg.GlobalWorkspace {
-		// The DAGs without a workspace use it, whose tokens name the default
-		// namespace.
-		namespace = ""
-	}
-	// The provider gets a token that is as good as a run's, so only who could
-	// write and run a DAG with the connection may have it sent.
-	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
-		return nil, err
-	}
-	if err := a.requireDAGWriteForWorkspace(ctx, namespace); err != nil {
-		return nil, err
-	}
-	if a.identityUploader != nil {
-		// The test can mint the server's first token.
-		a.identityUploader.UploadForRun(ctx)
-	}
-	result, err := a.identityProber.Test(ctx, probe.Request{Target: *conn.Identity, Name: conn.Name, Namespace: namespace})
-	if a.identityUploader != nil {
-		// The test may have created the first key. Dagu Cloud is sent the keys
-		// until it has them.
-		a.identityUploader.KeysChanged()
-	}
-	switch {
-	case errors.Is(err, identity.ErrNoIssuer):
-		return nil, &Error{Code: api.ErrorCodeConflict, Message: err.Error(), HTTPStatus: http.StatusConflict}
-	case err != nil:
-		return nil, fmt.Errorf("failed to test the identity connection: %w", err)
-	}
-	a.auditIdentityTest(ctx, conn, result)
-	return api.TestConnection200JSONResponse{
-		Services: toConnectionProbes([]connection.Probe{{Error: result.Failure}}),
-		Identity: &api.ConnectionIdentityTest{
-			Issuer:    result.Issuer,
-			Subject:   result.Subject,
-			Audience:  result.Audience,
-			Trust:     result.Trust,
-			Principal: ptrOf(result.Principal),
-			Notes:     nonNil(result.Notes),
-		},
-	}, nil
-}
-
-// auditIdentityTest records where a test of conn sent a token, which sub and
-// aud the token had, and the outcome. The entry holds no token, and is written
-// also when the client left.
-func (a *API) auditIdentityTest(ctx context.Context, conn *connection.Connection, result *probe.Result) {
-	details := connectionAuditKey(conn)
-	details["provider"] = string(conn.Provider)
-	details["host"] = result.Host
-	details["subject"] = result.Subject
-	details["audience"] = result.Audience
-	details["ok"] = result.Failure == ""
-	if result.Failure != "" {
-		details["reason"] = result.Failure
-	}
-	a.logAudit(context.WithoutCancel(ctx), audit.CategoryConnection, "connection_test", details)
 }
 
 // requireSignIn refuses an identity connection to the routes of a sign-in or

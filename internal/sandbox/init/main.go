@@ -7,14 +7,15 @@
 // the host asks for, and carries the TCP connections of the programs in the
 // sandbox to the host. Package wire describes how.
 //
-// Init opens every stream to the host at wire.HostSocket, or in the VM on a
-// Mac at vsock port wire.HostPort. It keeps one session stream open for the
-// next command, and opens another as soon as a command arrives on it. It
-// ends when it cannot reach the host, which ends the sandbox.
+// Init opens every stream to the host: in gVisor, it asks the host for each
+// on the socket at wire.HostFD, and in the VM on a Mac, it opens each at
+// vsock port wire.HostPort. It keeps one session stream open for the next
+// command, and opens another as soon as a command arrives on it. It ends
+// when it cannot reach the host, which ends the sandbox.
 //
 // Before init starts, the sandbox has:
 //
-//   - wire.HostSocket, a Unix socket of the host
+//   - wire.HostFD, a socket of the host, which the commands do not inherit
 //   - wire.ShareRoot, where each folder or file that the host shares appears
 //     under its name before the command that needs it starts
 //   - /proc, /dev with /dev/net/tun and /dev/pts, and a root file system
@@ -27,15 +28,21 @@
 // initial RAM disk, and init makes what the sandbox has itself. vm.go
 // describes how.
 //
-// "make sandbox-init" builds it as a static program for amd64 and arm64. Of
-// the code of sandboxes, only init imports the TCP/IP stack of gVisor.
+// "make sandbox" builds it as a static program beside dagu, and "make
+// sandbox-init" for amd64 and arm64. Of the code of sandboxes, only init
+// imports the TCP/IP stack of gVisor.
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"slices"
+	"sync"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 )
@@ -48,7 +55,7 @@ func main() {
 // run serves the host until the sandbox stops, and returns only when it
 // fails.
 func run() error {
-	dial := dialHost
+	var dial func(wire.Kind) (net.Conn, error)
 	var stopVM func()
 	if slices.Equal(os.Args[1:], []string{vmArg}) {
 		stop, err := bootVM()
@@ -56,6 +63,12 @@ func run() error {
 			return fmt.Errorf("boot the VM: %w", err)
 		}
 		dial, stopVM = dialVM, stop
+	} else {
+		h, err := openHost()
+		if err != nil {
+			return fmt.Errorf("take the socket of the host: %w", err)
+		}
+		dial = h.dial
 	}
 	s := newServer(dial)
 	if err := startNetwork(dial, s.listeners.refused); err != nil {
@@ -69,9 +82,33 @@ func run() error {
 	return s.serve()
 }
 
-// dialHost opens a stream of a kind to the host.
-func dialHost(kind wire.Kind) (net.Conn, error) {
-	conn, err := net.Dial("unix", wire.HostSocket)
+// host asks the host for streams on the socket at wire.HostFD.
+type host struct {
+	// mu keeps each answer with its question.
+	mu   sync.Mutex
+	conn *net.UnixConn
+}
+
+// openHost takes the socket at wire.HostFD. The descriptor closes, and the
+// socket stays open at another that the commands do not inherit.
+func openHost() (*host, error) {
+	f := os.NewFile(wire.HostFD, "host")
+	conn, err := net.FileConn(f)
+	_ = f.Close()
+	if err != nil {
+		return nil, err
+	}
+	uc, ok := conn.(*net.UnixConn)
+	if !ok {
+		_ = conn.Close()
+		return nil, fmt.Errorf("descriptor %d is not a Unix socket", wire.HostFD)
+	}
+	return &host{conn: uc}, nil
+}
+
+// dial opens a stream of a kind to the host.
+func (h *host) dial(kind wire.Kind) (net.Conn, error) {
+	conn, err := h.open()
 	if err != nil {
 		return nil, err
 	}
@@ -86,3 +123,40 @@ func startStream(conn net.Conn, kind wire.Kind) (net.Conn, error) {
 	}
 	return conn, nil
 }
+
+// open asks the host for a stream, and takes it from the answer.
+func (h *host) open() (net.Conn, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if _, err := h.conn.Write([]byte{0}); err != nil {
+		return nil, err
+	}
+	// The space of oob holds one control message of one descriptor.
+	oob := make([]byte, unix.CmsgSpace(4))
+	n, oobn, _, _, err := h.conn.ReadMsgUnix(make([]byte, 1), oob)
+	switch {
+	case err != nil:
+		return nil, err
+	case n == 0:
+		return nil, io.EOF
+	}
+	msgs, err := unix.ParseSocketControlMessage(oob[:oobn])
+	if err != nil {
+		return nil, err
+	}
+	if len(msgs) != 1 {
+		return nil, errNoStream
+	}
+	fds, err := unix.ParseUnixRights(&msgs[0])
+	if err != nil {
+		return nil, err
+	}
+	if len(fds) != 1 {
+		return nil, errNoStream
+	}
+	f := os.NewFile(uintptr(fds[0]), "stream")
+	defer func() { _ = f.Close() }()
+	return net.FileConn(f)
+}
+
+var errNoStream = errors.New("the answer of the host carries no stream")
