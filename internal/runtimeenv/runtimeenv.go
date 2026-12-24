@@ -232,11 +232,37 @@ func loadFile(
 		result.Warnings = append(result.Warnings, fmt.Sprintf("failed to load .env file %q: %v", resolvedPath, err))
 		return nil
 	}
-	// The entries resolve one by one, so a fixed order gives every run the same values.
-	for _, key := range slices.Sorted(maps.Keys(vars)) {
+	for _, key := range referenceOrder(vars) {
 		result.Env = append(result.Env, key+"="+vars[key])
 	}
 	return nil
+}
+
+// referenceOrder returns the names in vars, each after the names that its value
+// refers to, because the entries resolve one by one. Names are otherwise in
+// alphabetical order. The reference that closes a cycle is ignored.
+func referenceOrder(vars map[string]string) []string {
+	order := make([]string, 0, len(vars))
+	visited := make(map[string]bool, len(vars))
+	var visit func(name string)
+	visit = func(name string) {
+		value, ok := vars[name]
+		if !ok || visited[name] {
+			return
+		}
+		visited[name] = true
+		for _, ref := range cmnvalue.EnvReferenceNames(value) {
+			visit(ref)
+		}
+		for _, ref := range cmnvalue.RuntimeDAGEnvField(name).JSONPathReferences(value) {
+			visit(ref.Name)
+		}
+		order = append(order, name)
+	}
+	for _, name := range slices.Sorted(maps.Keys(vars)) {
+		visit(name)
+	}
+	return order
 }
 
 func deduplicate(values []string) []string {

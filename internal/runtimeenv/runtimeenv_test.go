@@ -8,12 +8,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/buildenv"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtimeenv"
 	"github.com/stretchr/testify/require"
 )
@@ -44,25 +44,67 @@ func TestResolveUsesCompletedRuntimeSnapshot(t *testing.T) {
 	require.Equal(t, "first", buildenv.ToMap(reused.Env)["VALUE"])
 }
 
-// The entries resolve one by one, so their order decides which references
-// between dotenv values find a value.
-func TestResolveDotenvOrder(t *testing.T) {
+func TestDotenvReferences(t *testing.T) {
 	t.Parallel()
 
-	var want []string
-	for name := 'a'; name <= 'z'; name++ {
-		want = append(want, fmt.Sprintf("name_%c=first", name))
+	// Each name reads the next one, so only one order of all names resolves them.
+	var chain strings.Builder
+	forms := []string{"$name_%c", "${name_%c}", "${env.name_%c}"}
+	for name := 'a'; name < 'z'; name++ {
+		fmt.Fprintf(&chain, "name_%c="+forms[int(name)%len(forms)]+"\n", name, name+1)
 	}
-	backwards := slices.Clone(want)
-	slices.Reverse(backwards)
-	// A later file wins, since its entries come last.
-	want = append(want, "name_a=second", "name_b=second")
+	chain.WriteString("name_z=end\n")
 
-	workDir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(workDir, ".env"), []byte(strings.Join(backwards, "\n")), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(workDir, "later.env"), []byte("name_b=second\nname_a=second\n"), 0o600))
+	tests := []struct {
+		name  string
+		first string
+		later string
+		want  map[string]string
+	}{
+		{
+			name:  "ChainAgainstAlphabet",
+			first: chain.String(),
+			want:  map[string]string{"name_a": "end", "name_m": "end", "name_y": "end"},
+		},
+		{
+			name:  "JSONPath",
+			first: "address=${server.host}:5432\nserver={\"host\":\"db\"}\n",
+			want:  map[string]string{"address": "db:5432"},
+		},
+		{
+			name:  "OwnName",
+			first: "search=/opt/bin:${search}\n",
+			want:  map[string]string{"search": "/opt/bin:/usr/bin"},
+		},
+		{
+			name:  "Cycle",
+			first: "one=${two}.1\ntwo=${one}.2\n",
+			want:  map[string]string{"one": "${one}.2.1", "two": "${one}.2"},
+		},
+		{
+			name:  "LaterFileWins",
+			first: "root=/data\ndir=${root}/first\n",
+			later: "root=/backup\ncopy=${root}/later\n",
+			want:  map[string]string{"root": "/backup", "dir": "/data/first", "copy": "/backup/later"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	resolved, err := runtimeenv.Resolve(t.Context(), &ir.DAG{WorkingDir: workDir, Dotenv: []string{"later.env"}})
-	require.NoError(t, err)
-	require.Equal(t, want, resolved.Env)
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, ".env"), []byte(tt.first), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "later.env"), []byte(tt.later), 0o600))
+			dag := &ir.DAG{WorkingDir: dir, Dotenv: []string{"later.env"}, Env: []string{"search=/usr/bin"}}
+
+			resolved, err := runtimeenv.Resolve(t.Context(), dag)
+			require.NoError(t, err)
+			require.Empty(t, resolved.Warnings)
+			dag.Env = resolved.Env
+			env := runctx.GetContext(runctx.NewContext(t.Context(), dag, "run-1", "")).UserEnvsMap()
+			for name, want := range tt.want {
+				require.Equal(t, want, env[name], name)
+			}
+		})
+	}
 }
