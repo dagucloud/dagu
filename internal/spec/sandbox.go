@@ -34,6 +34,9 @@ const (
 	defaultSandboxCPUs         = 2
 	defaultSandboxMemory int64 = 4 << 30
 	defaultSandboxDisk   int64 = 20 << 30
+	// minSandboxMemory is the least memory on which a sandbox starts on
+	// every host. The VM on a Mac needs it for its kernel and init.
+	minSandboxMemory int64 = 64 << 20
 )
 
 var defaultSandboxExclude = []string{"node_modules", ".venv"}
@@ -141,7 +144,9 @@ func setSandboxField(result *ir.Sandbox, key string, value any) (err error) {
 	case "cpus":
 		result.CPUs, err = sandboxCPUs(value)
 	case "memory":
-		result.Memory, err = sandboxSize(value)
+		if result.Memory, err = sandboxSize(value); err == nil && result.Memory < minSandboxMemory {
+			err = fmt.Errorf("must be at least 64MiB, got %v", value)
+		}
 	case "disk":
 		result.Disk, err = sandboxSize(value)
 	default:
