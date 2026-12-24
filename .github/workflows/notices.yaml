@@ -5,9 +5,9 @@ name: Third-party notices
 # them, so that a dependency under a license that LICENSING.md does not
 # accept fails on its pull request rather than at release time. The Go
 # modules differ by system, so each system needs its own build. The linux
-# amd64 archive carries the programs of sandboxes with their notices; those
-# of the VM on a Mac are written alone, since its helper builds only on a
-# Mac.
+# amd64 and darwin arm64 archives carry the notices of the programs of
+# sandboxes, and the linux one the programs too: the helper of the VM on a
+# Mac builds only on a Mac.
 on:
   pull_request:
     types:
@@ -91,30 +91,27 @@ jobs:
           version: ~> v2
           install-only: true
 
-      # The darwin/arm64 dagu pins no programs here: the flags of the linker
-      # that it reads are empty.
+      # The darwin/arm64 archive carries only the notices of the VM, and its
+      # dagu pins no programs: the flags of the linker that it reads are
+      # empty.
       - name: Build the release for linux/amd64, darwin/arm64 and windows/arm64
         run: |
           sh scripts/packaging/sandbox-programs.sh .local/sandbox linux_amd64
-          mkdir -p .local/sandbox/darwin_arm64
+          mkdir -p .local/sandbox/darwin_arm64/dagu-sandbox
           : >.local/sandbox/darwin_arm64/ldflags
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o "$RUNNER_TEMP/init" ./internal/sandbox/init
+          sh scripts/notices/generate.sh sandbox-vm "$RUNNER_TEMP/init" .local/sandbox/darwin_arm64/dagu-sandbox/THIRD-PARTY-NOTICES.txt
           yq '.builds = [.builds[] | select(.id == "dagu") | .goos = ["windows"] | .goarch = ["arm64"]]
             + [.builds[] | select(.id == "dagu-linux") | .goarch = ["amd64"]]
             + [.builds[] | select(.id == "dagu-darwin-arm64")]' .goreleaser.yaml >"$RUNNER_TEMP/goreleaser.yaml"
           goreleaser release --snapshot --clean --config "$RUNNER_TEMP/goreleaser.yaml"
-
-      - name: Write the notices of the VM of sandboxes
-        run: |
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o "$RUNNER_TEMP/init" ./internal/sandbox/init
-          mkdir -p dist/sandbox-vm
-          sh scripts/notices/generate.sh sandbox-vm "$RUNNER_TEMP/init" dist/sandbox-vm/THIRD-PARTY-NOTICES.txt
 
       # GoReleaser only warns about an archive file that matches nothing.
       - name: Check that each archive carries the notices
         run: |
           for archive in dist/*.tar.gz; do tar -tzf "$archive" THIRD-PARTY-NOTICES.txt; done
           for archive in dist/*.zip; do unzip -l "$archive" THIRD-PARTY-NOTICES.txt; done
-          tar -tzf dist/*_linux_amd64.tar.gz dagu-sandbox/THIRD-PARTY-NOTICES.txt
+          for archive in dist/*_linux_amd64.tar.gz dist/*_darwin_arm64.tar.gz; do tar -tzf "$archive" dagu-sandbox/THIRD-PARTY-NOTICES.txt; done
 
       - name: Upload the notices
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -122,4 +119,4 @@ jobs:
           name: third-party-notices
           path: |
             dist/*/THIRD-PARTY-NOTICES.txt
-            .local/sandbox/linux_amd64/dagu-sandbox/THIRD-PARTY-NOTICES.txt
+            .local/sandbox/*/dagu-sandbox/THIRD-PARTY-NOTICES.txt
