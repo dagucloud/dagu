@@ -78,7 +78,12 @@ func (s *Sandbox) checkpoint(ctx context.Context, leaveRunning bool) error {
 	if err := fileutil.SyncDir(s.paths.dir); err != nil {
 		return err
 	}
-	return removeSaves(s.paths, false)
+	// The save is in place. The saves before it only take space until the
+	// next save or start removes them.
+	if err := removeSaves(s.paths, false); err != nil {
+		_, _ = fmt.Fprintf(s.cfg.Log, "remove the saves before the last one: %v\n", err)
+	}
+	return nil
 }
 
 // writeManifest syncs each file of the save in dir, and writes their

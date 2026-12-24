@@ -51,10 +51,11 @@
 //	make sandbox-test
 //	DAGU_SANDBOX_TEST=1 .local/bin/sandbox-owner.test -test.v
 //
-// On a Mac, in Docker:
+// On a Mac, in Docker, where --group-add gives the user the second group
+// that a test needs:
 //
 //	GOOS=linux make sandbox-test
 //	docker run --rm --init --security-opt seccomp=unconfined --user "$(id -u)" \
-//	    --volume "$PWD/.local/bin:/w:ro" --env DAGU_SANDBOX_TEST=1 \
+//	    --group-add 4242 --volume "$PWD/.local/bin:/w:ro" --env DAGU_SANDBOX_TEST=1 \
 //	    gcr.io/distroless/static-debian12 /w/sandbox-owner.test -test.v
 package owner
