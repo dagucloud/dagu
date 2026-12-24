@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -18,52 +19,63 @@ import (
 )
 
 // BenchmarkStoreRetryScanWarm times a warm scan of one DAG's runs that all
-// failed, then succeeded or used up their retries, with markers written
-// fresh or eleven minutes before. It reports the statuses that the scan
-// leaves in a status cache of the default size, which the UI shares.
+// failed, then succeeded, used up their retries or await a retry, with
+// markers written fresh or eleven minutes before. It reports the statuses
+// that the scan leaves in a status cache of the default size, which the UI
+// shares.
 func BenchmarkStoreRetryScanWarm(b *testing.B) {
-	ctx := context.Background()
 	now := time.Now().UTC()
 	from := persis.NewUTC(now.Add(-24 * time.Hour))
-	for _, outcome := range []string{"succeeded", "exhausted"} {
-		for _, runs := range []int{1500, 4000} {
-			root := b.TempDir()
-			markerDir := seedRetriedRuns(b, root, runs, outcome == "exhausted", now)
-			for _, age := range []string{"fresh", "aged"} {
-				if age == "aged" {
-					markedAt(b, markerDir, time.Now().Add(-11*time.Minute))
-				}
-				for _, scan := range []string{"full", "marked"} {
-					b.Run(fmt.Sprintf("%s/%d/%s/%s", outcome, runs, age, scan), func(b *testing.B) {
-						statuses := fileutil.NewCache[*ir.DAGRunStatus]("bench", 2000, time.Hour)
-						baseDir := filepath.Join(root, "dag-runs")
-						repository := persis.NewDAGRunRepository(
-							filedagrun.NewStore(baseDir, filedagrun.WithRetryMarkerDir(markerDir), filedagrun.WithHistoryFileCache(statuses)),
-							filedagrun.NewWorkDirStore(filepath.Join(root, "dag-run-work"), baseDir),
-							persis.DAGRunRepositoryOptions{},
-						)
-						list := repository.ListRetryCandidates
-						if scan == "marked" {
-							list = repository.ListMarkedRetryCandidates
+	for _, outcome := range []string{"succeeded", "exhausted", "awaiting"} {
+		b.Run(outcome, func(b *testing.B) {
+			for _, runs := range []int{1500, 4000} {
+				b.Run(strconv.Itoa(runs), func(b *testing.B) {
+					root := b.TempDir()
+					markerDir := seedRetriedRuns(b, root, runs, outcome, now)
+					for _, age := range []string{"fresh", "aged"} {
+						if age == "aged" {
+							markedAt(b, markerDir, time.Now().Add(-11*time.Minute))
 						}
-						_, err := list(ctx, from)
-						require.NoError(b, err)
-						b.ResetTimer()
-						for range b.N {
-							_, err := list(ctx, from)
-							require.NoError(b, err)
+						for _, scan := range []string{"full", "marked"} {
+							b.Run(age+"/"+scan, func(b *testing.B) {
+								benchmarkRetryScan(b, root, markerDir, scan == "marked", from)
+							})
 						}
-						b.ReportMetric(float64(statuses.Size()), "cached-statuses")
-					})
-				}
+					}
+				})
 			}
-		}
+		})
 	}
 }
 
-// seedRetriedRuns writes runs of one DAG that failed, and then succeeded or
-// failed with no retry left, and returns the directory of their markers.
-func seedRetriedRuns(b *testing.B, root string, runs int, exhausted bool, now time.Time) string {
+// benchmarkRetryScan times a warm full or marked scan of the runs in root.
+func benchmarkRetryScan(b *testing.B, root, markerDir string, marked bool, from persis.TimeInUTC) {
+	ctx := context.Background()
+	statuses := fileutil.NewCache[*ir.DAGRunStatus]("bench", 2000, time.Hour)
+	baseDir := filepath.Join(root, "dag-runs")
+	repository := persis.NewDAGRunRepository(
+		filedagrun.NewStore(baseDir, filedagrun.WithRetryMarkerDir(markerDir), filedagrun.WithHistoryFileCache(statuses)),
+		filedagrun.NewWorkDirStore(filepath.Join(root, "dag-run-work"), baseDir),
+		persis.DAGRunRepositoryOptions{},
+	)
+	list := repository.ListRetryCandidates
+	if marked {
+		list = repository.ListMarkedRetryCandidates
+	}
+	_, err := list(ctx, from)
+	require.NoError(b, err)
+	b.ResetTimer()
+	for range b.N {
+		_, err := list(ctx, from)
+		require.NoError(b, err)
+	}
+	b.ReportMetric(float64(statuses.Size()), "cached-statuses")
+}
+
+// seedRetriedRuns writes runs of one DAG that failed, and then succeeded,
+// failed with no retry left, or stayed failed with retries left, and returns
+// the directory of their markers.
+func seedRetriedRuns(b *testing.B, root string, runs int, outcome string, now time.Time) string {
 	b.Helper()
 	ctx := context.Background()
 	repository, markerDir := newMarkedRepository(root)
@@ -81,12 +93,14 @@ func seedRetriedRuns(b *testing.B, root string, runs int, exhausted bool, now ti
 		status.StartedAt = ts.Format(time.RFC3339)
 		status.FinishedAt = ts.Add(time.Second).Format(time.RFC3339)
 		require.NoError(b, attempt.Write(ctx, status))
-		if exhausted {
+		switch outcome {
+		case "exhausted":
 			status.AutoRetryCount = dag.RetryPolicy.Limit
-		} else {
+			require.NoError(b, attempt.Write(ctx, status))
+		case "succeeded":
 			status.Status = ir.Succeeded
+			require.NoError(b, attempt.Write(ctx, status))
 		}
-		require.NoError(b, attempt.Write(ctx, status))
 		require.NoError(b, attempt.Close(ctx))
 	}
 	return markerDir
