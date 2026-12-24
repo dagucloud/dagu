@@ -226,14 +226,15 @@ again with the new version.
 **Keeping the disk.** The VM on a Mac has a disk of its own. A VM that is
 killed comes back with its disk as after a power loss: ext4 recovers, and what
 was not written yet is lost. gVisor holds what was written to the image's files
-only while it runs, so Dagu saves it before the sandbox stops, and a named
-sandbox also once no step has used it for half a minute. A save writes all that
-the sandbox ever wrote, and the half minute spares steps that follow each other
-from it. A step that comes during a save gets the sandbox at once, and its
-commands wait only while gVisor writes the save, which pauses the sandbox. The
-end of a DAG run deletes its sandbox without a save. A sandbox that is killed
-comes back as it was last saved. Either loses installed tools at most, because
-the results are in the working directory.
+only while it runs, so Dagu saves it before the sandbox stops or ends at its
+memory limit, and a named sandbox also once no step has used it for half a
+minute. A save writes all that the sandbox ever wrote, and the half minute
+spares steps that follow each other from it. A step that comes during a save
+gets the sandbox at once, and its commands wait only while gVisor writes the
+save, which pauses the sandbox. The end of a DAG run deletes its sandbox without
+a save. A sandbox that is killed comes back as it was last saved, and the log of
+the next step says that it may lack changes. Either loses installed tools at
+most, because the results are in the working directory.
 
 ### Files
 
@@ -532,7 +533,7 @@ digest, and the refused destinations.
 | The image cannot be pulled | The step fails. An image that the host already has needs no registry |
 | A destination is refused | The program's connection closes, and the step's log names it |
 | The sandbox runs out of disk | The command fails as on a full disk, and the log names the limit |
-| The sandbox dies | Every step in it fails and follows its own `retry_policy`. The next step starts it again |
+| The sandbox dies | Every step in it fails and follows its own `retry_policy`. The next step starts it again, as it was last saved, and its log says so |
 | What a sandbox saved is damaged | Dagu starts it fresh from its image, and the log says so |
 | A stop or a timeout of a step | The processes of that step end after the usual grace period. The sandbox and its other steps go on |
 | The host restarts | Sandboxes are stopped. One that is killed instead comes back as [Keeping the disk](#life-of-a-named-sandbox) says: a VM as after a power loss, gVisor as last saved |

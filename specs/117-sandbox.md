@@ -193,14 +193,16 @@ Dagu starts a sandbox when a step needs it, and stops it after it was idle for
 five minutes. A stop, and a restart of the host, end every process in the sandbox.
 
 A stop keeps the files. The next step finds what earlier steps installed, with the
-same owners and modes, and does not find what they deleted.
+same owners and modes, and does not find what they deleted. A sandbox that ends at
+its `memory` limit keeps them too.
 
-If a sandbox ends without a stop, because Dagu was killed or the host lost power,
-it can come back without some or all of the changes that steps made to its files
-since it last stopped. Files of the working directory are not affected. If Dagu
-could not save the files when the sandbox was last idle or stopped, it comes back
-with those of an earlier save, or with those of its image when it has none, and
-the log of the step that starts it next says so.
+Dagu saves the files of a sandbox when it stops or ends at its `memory` limit, and
+those of a named sandbox also once it was idle for half a minute. A sandbox that
+ends otherwise, as when Dagu is killed, or the host shuts down or loses power, can
+come back as Dagu last saved it. So does a sandbox whose files Dagu could not save:
+it has those of an earlier save, or those of its image when it has none. Files of
+the working directory are not affected. When the sandbox may lack changes that
+steps made to its files, the log of the step that starts it next says so.
 
 When a step ends, Dagu ends the processes that it started, as on the host. If the
 process of a run ends without ending its steps, the commands of those steps end
