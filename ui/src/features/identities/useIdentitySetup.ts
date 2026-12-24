@@ -51,7 +51,7 @@ export function useIdentitySetup(
       if (response.status === 403 && query.remoteNode !== LOCAL_NODE) {
         throw new Error(
           ts(
-            'Dagu shows the setup of an identity on a remote node only to admins. Open this page on that server instead.'
+            'Only admins can see this for a remote node. Open this page on that server instead.'
           )
         );
       }

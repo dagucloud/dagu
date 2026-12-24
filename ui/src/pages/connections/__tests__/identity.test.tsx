@@ -31,8 +31,7 @@ type Handler = (init: { params?: unknown; body?: unknown }) => unknown;
 const ROLE = 'arn:aws:iam::111122223333:role/dagu-etl';
 const ISSUER = 'https://console.example.com/oidc/servers/0198';
 const NAMESPACE = 'server:0198:namespace:ops';
-const TRUST_BOUNDARY =
-  /can get a token for any of its DAGs.*use separate Dagu servers/;
+const TRUST_BOUNDARY = /can use this identity.*use separate servers/;
 
 /** What a handler returns to refuse the caller. */
 const FORBIDDEN = Symbol('forbidden');
@@ -305,7 +304,7 @@ describe('identity connection wizard', () => {
         dialog.getByLabelText('Auth mount (optional)')
       )
     ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(dialog.getByText(/^The provider trusts each DAG/)).toBeVisible();
+    expect(dialog.getByText(/^Each DAG needs its own setup/)).toBeVisible();
   });
 });
 
@@ -356,7 +355,7 @@ describe('identity connection page', () => {
     expect(await screen.findByText('AccessDenied')).toBeVisible();
     expect(
       screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent)
-    ).toEqual(['1. Apply the trust', '2. Test']);
+    ).toEqual(['1. Set up trust', '2. Test']);
     expect(screen.getByText('The test failed.')).toBeVisible();
     expect(screen.getByText(test.trust)).toBeVisible();
     expect(screen.getByText(test.notes[0]!)).toBeVisible();
@@ -373,7 +372,7 @@ describe('identity connection page', () => {
     });
     await user.click(screen.getByRole('button', { name: 'Test' }));
     expect(
-      await screen.findByText('The test cannot tell whether a run gets access.')
+      await screen.findByText('Access could not be confirmed.')
     ).toBeVisible();
     expect(screen.getByText('It does not look at roles.')).toBeVisible();
     expect(screen.queryByText(/Accepted as/)).toBeNull();
@@ -576,7 +575,7 @@ describe('identity connection page', () => {
       ConnectionProviderName.vault,
       ConnectionIdentityScope.namespace
     );
-    expect(await screen.findByText(/apply a new one from this/)).toBeVisible();
+    expect(await screen.findByText(/After a key rotation, run/)).toBeVisible();
     await user.click(screen.getByRole('tab', { name: 'Keys only' }));
     expect(screen.getByText('script for the keys')).toBeVisible();
     expect(screen.getByText(/dagu identity rotate replace/)).toBeVisible();
@@ -584,8 +583,11 @@ describe('identity connection page', () => {
 
   it.each([
     [{}, /DAGU_PROJECT and DAGU_ROLE/],
-    [{ project: 'etl' }, /in DAGU_ROLE/],
-    [{ serviceAccount: 'loader@etl.example.com' }, /no permission beyond/],
+    [{ project: 'etl' }, /role to grant in DAGU_ROLE/],
+    [
+      { serviceAccount: 'loader@etl.example.com' },
+      /adds trust, not permissions/,
+    ],
   ])('says what the setup for %o grants', async (identity, text) => {
     mocks.routes['POST /identity/setup'] = ({ body }) => ({
       ...awsSetup(body as SetupRequest),

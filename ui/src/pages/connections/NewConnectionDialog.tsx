@@ -869,9 +869,7 @@ function Gallery({
     [ConnectionProviderName.vault]: ts(
       'A role of the JWT auth method, without a stored token.'
     ),
-    [ConnectionProviderName.oidc]: ts(
-      'Any service that accepts OIDC tokens, by the audience it checks.'
-    ),
+    [ConnectionProviderName.oidc]: ts('Any service that accepts OIDC tokens.'),
   };
   return (
     <div className="grid gap-2 sm:grid-cols-2">

@@ -104,7 +104,7 @@ function IdentityItem({
           <span className="block break-words text-xs text-muted-foreground">
             {steps.length > 0
               ? ts('Steps: {steps}', { steps: steps.join(', ') })
-              : ts('No step gets it.')}
+              : ts('No step uses it.')}
           </span>
           {secrets.length > 0 && (
             <span className="block break-words text-xs text-muted-foreground">

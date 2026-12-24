@@ -592,7 +592,7 @@ function ConnectionView({
           ) : isIdentity ? (
             <p>
               {ts(
-                'Remove {name}? DAGs that name it fail when they start. The provider keeps trusting this server until you remove the trust there.',
+                'Remove {name}? DAGs that use it will fail to start. The provider keeps trusting this server until you remove the trust there.',
                 { name: connection.name }
               )}
             </p>

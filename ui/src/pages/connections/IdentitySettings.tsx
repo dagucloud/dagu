@@ -44,11 +44,7 @@ export function IdentitySettings({
           </section>
           <section className="card-obsidian space-y-3 p-3 text-sm">
             <h2 className="text-sm font-semibold">{ts('Use it in a DAG')}</h2>
-            <p>
-              {ts(
-                'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.'
-              )}
-            </p>
+            <p>{ts('Add this to a trusted DAG or one of its steps.')}</p>
             <CommandBlock
               text={stringify(
                 { identity: connection.name },
