@@ -204,16 +204,22 @@ func (store *Store) judgeMarkedRun(ctx context.Context, name string, markerInfo 
 	}
 
 	judged := retryMarkerEntry{run: run, markerInfo: markerInfo, runInfo: runInfo}
+	// One listing decides the newest attempt and the one judged, so the
+	// cache check below compares the two from the same view of the run.
 	attDirs, err := run.listAttemptDirs()
 	if err != nil {
 		return retryMarkerEntry{}, err
 	}
+	var newest string
+	if len(attDirs) > 0 {
+		newest = attDirs[0]
+	}
 	// A dequeue hides the attempt it aborts. The failed attempt before it
 	// gets no automatic retry, or the dequeue would not last.
-	if len(attDirs) > 0 && strings.HasPrefix(attDirs[0], ".") {
+	if strings.HasPrefix(newest, ".") {
 		return judged, nil
 	}
-	attempt, err := run.LatestAttempt(ctx, store.cache)
+	attempt, err := run.latestAttemptIn(ctx, attDirs, store.cache)
 	if errors.Is(err, dagrun.ErrNoStatusData) {
 		return judged, nil
 	}
@@ -231,7 +237,7 @@ func (store *Store) judgeMarkedRun(ctx context.Context, name string, markerInfo 
 	}
 	// The first status of a newer attempt changes nothing that the cache
 	// compares, so the judgement is cached only when no attempt is newer.
-	if filepath.Base(filepath.Dir(attempt.file)) == attDirs[0] {
+	if filepath.Base(filepath.Dir(attempt.file)) == newest {
 		judged.statusFile = attempt.file
 	}
 	if isRetryCandidateStatus(*status) {

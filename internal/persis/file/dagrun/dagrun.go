@@ -249,6 +249,12 @@ func (dr DAGRun) LatestAttempt(ctx context.Context, cache *fileutil.Cache[*ir.DA
 	if err != nil {
 		return nil, fmt.Errorf("failed to list run directories: %w", err)
 	}
+	return dr.latestAttemptIn(ctx, attDirs, cache)
+}
+
+// latestAttemptIn returns the newest visible attempt with a status among
+// attDirs, which lists the run's attempt directories newest first.
+func (dr DAGRun) latestAttemptIn(ctx context.Context, attDirs []string, cache *fileutil.Cache[*ir.DAGRunStatus]) (*Attempt, error) {
 	// Return the first valid run
 	for _, attDir := range attDirs {
 		if err := ctx.Err(); err != nil {
