@@ -38,5 +38,8 @@ steps:
     run: python check.py
   - id: push
     run: git push
+  - id: service
+    sandbox: { image: node:22, network: ["*", "host.internal:5432"] }
+    run: npm test
   - id: check
     action: check

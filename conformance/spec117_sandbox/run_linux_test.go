@@ -185,12 +185,59 @@ func TestSandboxNetwork(t *testing.T) {
 	require.Equal(t, "metadata refused\nmetadata refused again\nprivate refused\nhost refused\n", refused.Stdout)
 	require.Equal(t, 1, strings.Count(refused.Stderr, refusedLine+"169.254.169.254:80: "))
 	require.Contains(t, refused.Stderr, refusedLine+"10.255.255.1:8080: ")
-	require.Contains(t, refused.Stderr, refusedLine+net.JoinHostPort(hostIP, "8080")+": ")
+	require.Contains(t, refused.Stderr, refusedLine+net.JoinHostPort(hostIP, "8080")+": it leads to this host; to reach a service on its loopback interface, list host.internal with this port in network")
 
 	none := steps["none"]
 	require.Equal(t, "name refused\naddress refused\n", none.Stdout)
 	require.Contains(t, none.Stderr, refusedLine+"example.com:443: ")
 	require.Contains(t, none.Stderr, refusedLine+"1.1.1.1:443: ")
+}
+
+// host.internal leads to the port of the loopback interface of the host that
+// network lists, and to no other port. "*" beside it reaches public
+// addresses.
+func TestSandboxHostInternal(t *testing.T) {
+	t.Parallel()
+
+	h := newSandboxHost(t)
+	listed, other := listenLoopback(t), listenLoopback(t)
+	h.dagu.WriteFile("run_host_internal.yaml", `type: chain
+working_dir: .
+sandbox:
+  image: mirror.gcr.io/library/alpine:3.22
+  network: ["*", "host.internal:`+listed+`"]
+steps:
+  - id: reach
+    run: |
+      nc -z -w 5 host.internal `+listed+` && echo listed
+      nc -z -w 5 host.internal `+other+` || echo other refused
+      nc -z -w 5 mirror.gcr.io 443 && echo public
+`)
+
+	reach := h.run(t, 0, "run_host_internal.yaml")["reach"]
+	require.Equal(t, "listed\nother refused\npublic\n", reach.Stdout, reach.Stderr)
+	require.Contains(t, reach.Stderr, refusedLine+"host.internal:"+other+": ")
+}
+
+// listenLoopback listens on a port of 127.0.0.1 until the test ends, and
+// returns the port.
+func listenLoopback(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	_, port, err := net.SplitHostPort(l.Addr().String())
+	require.NoError(t, err)
+	return port
 }
 
 // A script with a shebang, a list of commands, stdin and timeouts work as on

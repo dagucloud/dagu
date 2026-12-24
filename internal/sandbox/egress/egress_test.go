@@ -295,3 +295,30 @@ func destinations(t *testing.T, texts ...string) []sandbox.Destination {
 	}
 	return list
 }
+
+// TestServeHostInternal checks that host.internal leads to the loopback
+// interface of the host, 127.0.0.1 and then ::1, on a listed port only, and
+// that its name is never looked up.
+func TestServeHostInternal(t *testing.T) {
+	t.Parallel()
+
+	network := sandbox.Network{Allow: destinations(t, "*", "host.internal:5432")}
+	s, f := newServer(t, network, nil)
+	f.refuse[netip.MustParseAddrPort("127.0.0.1:5432")] = true
+	guest, answer, served := request(t, s, "HOST.internal", 5432)
+	require.NoError(t, answer.Err)
+	require.NoError(t, guest.Close())
+	require.NoError(t, (<-f.remotes).Close())
+	require.NoError(t, <-served)
+	assert.Equal(t, []netip.AddrPort{
+		netip.MustParseAddrPort("127.0.0.1:5432"),
+		netip.MustParseAddrPort("[::1]:5432"),
+	}, f.dialed)
+
+	for _, port := range []int{443, 6379} {
+		_, answer, served = request(t, s, "host.internal", port)
+		require.ErrorIs(t, answer.Err, sandbox.ErrNotListed, port)
+		require.NoError(t, <-served)
+	}
+	assert.Empty(t, f.looked)
+}

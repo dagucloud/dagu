@@ -15,8 +15,7 @@ Implemented so far, with the switch on:
 
 - [The Field `sandbox`](#the-field-sandbox),
   [Which Steps Run in a Sandbox](#which-steps-run-in-a-sandbox), and what
-  `dagu validate` refuses. The parser still requires `image`, and refuses `true`,
-  `"*"`, and `host.internal`.
+  `dagu validate` refuses. The parser still requires `image`, and refuses `true`.
 - On Linux, `run` steps run in their sandbox:
   [Which Sandbox a Step Uses](#which-sandbox-a-step-uses),
   [Life of a Sandbox](#life-of-a-sandbox), [Files](#files),
@@ -343,8 +342,10 @@ Two entries have a meaning of their own:
 | `"*"` | Every public address on every port, as without `network` |
 | `host.internal:PORT` | The port of the loopback interface of the host, such as a database that listens on `localhost` there. The port is required |
 
-In the sandbox, the name `host.internal` leads to the host. `localhost` is the
-sandbox itself. A sandbox that needs the Internet and a database of the host has
+In the sandbox, the name `host.internal` leads to the host, where Dagu connects to
+`127.0.0.1` and then to `::1`. `localhost` is the sandbox itself. Only an entry
+`host.internal:PORT` leads there: not `"*"`, and not a wildcard such as
+`*.internal`. A sandbox that needs the Internet and a database of the host has
 `network: ["*", "host.internal:5432"]`.
 
 An entry that names a host or an address exactly can lead to a private address. A
@@ -373,7 +374,8 @@ looked up as a fully qualified name: the search domains of the host do not apply
 - For a refused connection, the program gets an error at once. The step's log gets
   one line with the host, the port, and the reason, once for each destination, for
   up to 100 destinations. When several steps use the sandbox, each of their logs
-  gets it.
+  gets it. For an address of the host, the reason says how to list
+  `host.internal`, unless `sandbox.deny_network` names it.
 
 ### Agents
 
@@ -551,8 +553,8 @@ of the same name:
 - a step with `sandbox` in a DAG with `container`, and a step with `container` in a
   DAG with `sandbox`, unless the step sets `sandbox: false`
 - an entry of `exclude` that is absolute or has `..`
-- an entry of `network` that is not a literal host name, wildcard, or address, or
-  has a port out of range, and `host.internal` without a port
+- an entry of `network` that is not `"*"` or a literal host name, wildcard, or
+  address, or has a port out of range, and `host.internal` without a port
 - `sandbox` on `agent.run`, and on a step that [Agents](#agents) excludes
 
 These fail the step before its command runs. The error gives the reason:
