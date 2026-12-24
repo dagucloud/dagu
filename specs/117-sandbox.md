@@ -21,11 +21,11 @@ Implemented so far, with the switch on:
   [Life of a Sandbox](#life-of-a-sandbox), [Files](#files),
   [Environment and User](#environment-and-user), [Network](#network),
   [Images](#images), the limits of `memory` and `disk` of [Limits](#limits),
-  [Hosts](#hosts) without `dagu sandbox check`, the keys `max_memory`,
-  `max_disk`, and `deny_network` of [Configuration](#configuration), and the
-  errors of these. `max_disk` refuses only an image that does not fit in it.
-  On the paths of [Files](#files), every symbolic link still counts as one in
-  a folder that was shared with a sandbox, also one that the user made.
+  [Hosts](#hosts), the keys `max_memory`, `max_disk`, and `deny_network` of
+  [Configuration](#configuration), and the errors of these. `max_disk`
+  refuses only an image that does not fit in it. On the paths of
+  [Files](#files), every symbolic link still counts as one in a folder that
+  was shared with a sandbox, also one that the user made.
 - [Commands](#commands), on Linux and on macOS, and the mark of
   [Disk Space](#disk-space) on a sandbox in which a person opened a shell.
   `dagu sandbox ls` shows no size and no last use yet.
