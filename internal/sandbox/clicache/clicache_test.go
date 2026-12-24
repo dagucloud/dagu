@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"testing"
 
@@ -104,9 +105,12 @@ func TestFetch(t *testing.T) {
 			data, err := os.ReadFile(path) //nolint:gosec // a file of the test
 			require.NoError(t, err)
 			require.Equal(t, program, string(data))
-			info, err := os.Stat(path)
-			require.NoError(t, err)
-			require.Equal(t, os.FileMode(programMode), info.Mode().Perm())
+			// Windows has no mode bits of a program.
+			if runtime.GOOS != "windows" {
+				info, err := os.Stat(path)
+				require.NoError(t, err)
+				require.Equal(t, os.FileMode(programMode), info.Mode().Perm())
+			}
 		}
 		require.Equal(t, int32(1), requests.Load())
 		require.Equal(t, "Dagu downloads agent 1.0 for the sandbox, once for this host: "+b.URL+"\n", log.String())

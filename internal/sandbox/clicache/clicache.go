@@ -211,8 +211,7 @@ func unpack(archive, program, target string) error {
 		if err != nil {
 			return err
 		}
-		// The reader of the archive gives at most h.Size bytes.
-		_, err = io.Copy(out, r)
+		_, err = io.CopyN(out, r, h.Size)
 		return errors.Join(err, fileutil.Sync(out), out.Close())
 	}
 }
