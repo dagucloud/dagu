@@ -249,14 +249,17 @@ func TestDispatchHoldsWhenNoWorkerIsAvailable(t *testing.T) {
 
 // Once the wait passes with no claim, the run fails naming the selector and
 // the task is gone, so a worker arriving later does not start a run its
-// owner already saw fail.
+// owner already saw fail. Neither does retry_policy, whose retry would wait in
+// the queue without a limit.
 func TestDispatchHoldDeadlineFailsAttempt(t *testing.T) {
 	t.Parallel()
 
 	f := newHoldFixture(t, holdWait)
 	ctx := t.Context()
 
-	_, err := f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: cpuTask("run-late")})
+	task := cpuTask("run-late")
+	task.Definition = "retry_policy: {limit: 3, interval_sec: 1}\n" + task.Definition
+	_, err := f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: task})
 	require.NoError(t, err)
 	assert.Equal(t, ir.Queued, f.status(t, "run-late").Status)
 
@@ -269,6 +272,7 @@ func TestDispatchHoldDeadlineFailsAttempt(t *testing.T) {
 	assert.Equal(t, ir.Failed, runStatus.Status)
 	assert.Equal(t, "no worker matched the selector {type: cpu} within 1m0s", runStatus.Error)
 	assert.NotEmpty(t, runStatus.FinishedAt)
+	assert.False(t, runStatus.AwaitsAutoRetry())
 
 	f.heartbeat(t, "worker-cpu", map[string]string{"type": "cpu"})
 	f.pollNone(t, "worker-cpu", map[string]string{"type": "cpu"})

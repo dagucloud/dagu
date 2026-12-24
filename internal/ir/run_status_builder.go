@@ -330,6 +330,63 @@ func WithAgentSessions(resources []AgentSessionResource) StatusOption {
 	}
 }
 
+// WithRetriedRun gives an attempt what all attempts of a run share, as recorded
+// in retried, the status of the run that it retries. WithRetriedSteps gives it
+// the steps.
+func WithRetriedRun(retried *DAGRunStatus) StatusOption {
+	return func(status *DAGRunStatus) {
+		for _, share := range []StatusOption{
+			WithQueuedAt(retried.QueuedAt),
+			WithCreatedAt(retried.CreatedAt),
+			WithDates(retried.Dates),
+			WithBackfillID(retried.BackfillID),
+			WithTriggerSubject(retried.TriggerSubject),
+			WithA2AContextID(retried.A2AContextID),
+			WithA2AContextKey(retried.A2AContextKey),
+			WithRetryDisabled(retried.RetryDisabled),
+			WithAutoRetryCount(retried.AutoRetryCount),
+			WithDAGDefinitionID(retried.DefinitionID),
+			WithDefinitionDigest(retried.DefinitionDigest),
+			WithWorkingDir(retried.WorkingDir),
+			WithParallelItem(retried.ParallelItem),
+			WithBoundNode(retried.BoundNode),
+			WithBoundWorker(retried.BoundWorker),
+			WithTargetNodes(retried.TargetNodes),
+			WithNodeListRecord(retried.NodeList),
+			WithNoReuse(retried.NoReuse),
+			WithEphemeral(retried.Ephemeral),
+			WithSkipHandlers(retried.SkipHandlers),
+			WithReusedInputs(retried.ReusedInputs),
+			WithAgentSessions(retried.AgentSessions),
+		} {
+			share(status)
+		}
+		if retried.ScheduleTime != "" {
+			WithScheduleTime(retried.ScheduleTime)(status)
+			WithScheduleWindow(retried.ScheduleWindow())(status)
+			WithDefaultSlot(retried.DefaultSlot)(status)
+		}
+	}
+}
+
+// WithRetriedSteps gives an attempt that has started no step the steps of
+// retried, the status of the run that it retries. An attempt that ends before
+// its first step so keeps what the run did, and the message that a chat step
+// answers. A step retry that was pending then is what the attempt runs, so none
+// is pending in it. The steps are copies, whose secrets can be masked while
+// others read retried.
+func WithRetriedSteps(retried *DAGRunStatus) StatusOption {
+	return func(status *DAGRunStatus) {
+		status.Nodes = slices.Clone(retried.Nodes)
+		for i, node := range status.Nodes {
+			if node != nil {
+				status.Nodes[i] = new(*node)
+			}
+		}
+		status.PendingStepRetries = []PendingStepRetry{}
+	}
+}
+
 // Create builds a DAG-run status.
 func (builder *StatusBuilder) Create(
 	dagRunID string,

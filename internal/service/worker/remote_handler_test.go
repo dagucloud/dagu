@@ -49,7 +49,7 @@ import (
 
 var _ TaskHandler = (*remoteTaskHandler)(nil)
 
-func TestSanitizeTaskLoadError(t *testing.T) {
+func TestFailedStartMessage(t *testing.T) {
 	t.Parallel()
 
 	t.Run("worker temp path is removed", func(t *testing.T) {
@@ -59,7 +59,7 @@ func TestSanitizeTaskLoadError(t *testing.T) {
 		assert.Equal(
 			t,
 			`failed to load DAG "child-dag": parameter validation failed: region is required`,
-			sanitizeTaskLoadError("child-dag", err),
+			failedStartMessage("child-dag", err),
 		)
 	})
 
@@ -67,7 +67,7 @@ func TestSanitizeTaskLoadError(t *testing.T) {
 		t.Parallel()
 
 		err := fmt.Errorf("plain error")
-		assert.Equal(t, "plain error", sanitizeTaskLoadError("child-dag", err))
+		assert.Equal(t, "plain error", failedStartMessage("child-dag", err))
 	})
 }
 
@@ -2923,12 +2923,12 @@ tools:
 `, filepath.Join(t.TempDir(), "missing.yaml"))
 
 	// A file where the worker keeps its run logs fails the setup.
-	const blockedWorker = "init-failure-params-worker"
 	logs := filepath.Join(os.TempDir(), "dagu", "worker-logs")
 	require.NoError(t, os.MkdirAll(logs, 0o750))
-	blocked := filepath.Join(logs, blockedWorker)
-	require.NoError(t, os.WriteFile(blocked, nil, 0o600))
-	t.Cleanup(func() { _ = os.Remove(blocked) })
+	blocked, err := os.CreateTemp(logs, "init-failure-*")
+	require.NoError(t, err)
+	require.NoError(t, blocked.Close())
+	t.Cleanup(func() { _ = os.Remove(blocked.Name()) })
 
 	previous, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{Status: ir.Failed, ParamsList: []string{"DIR=/tmp/a b", "LIMIT=5"}})
 	require.NoError(t, err)
@@ -2939,7 +2939,7 @@ tools:
 		wantErr    string
 	}{
 		"Tool":         {workerID: "worker-1", definition: definition + tools, wantErr: "prepare DAG tools"},
-		"LogDirectory": {workerID: blockedWorker, definition: definition, wantErr: "failed to create log directory"},
+		"LogDirectory": {workerID: filepath.Base(blocked.Name()), definition: definition, wantErr: "failed to create log directory"},
 	} {
 		for operation, task := range map[string]*coordinatorv1.Task{
 			"Start": {Operation: coordinatorv1.Operation_OPERATION_START, Params: `DIR="/tmp/a b" LIMIT=5`},
