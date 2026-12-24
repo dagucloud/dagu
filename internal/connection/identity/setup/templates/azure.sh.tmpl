@@ -6,8 +6,11 @@ echo 'Once per server: nothing. Azure trusts each sub by itself.' >&2
 echo 'Per {{.Per}}: the application or managed identity trusts its sub.' >&2
 client_id={{sh .ClientID}}
 name={{sh .CredentialName}}
-managed_identity=$(az ad sp show --id="$client_id" --output=tsv \
-  --query="alternativeNames[?starts_with(@, '/subscriptions/')] | [0]")
+if ! managed_identity=$(az ad sp show --id="$client_id" --output=tsv \
+  --query="alternativeNames[?starts_with(@, '/subscriptions/')] | [0]"); then
+  echo "An application signs in through its service principal. If it has none, run 'az ad sp create --id=$client_id' first." >&2
+  exit 1
+fi
 if [ -n "$managed_identity" ]; then
   subscription=${managed_identity#/subscriptions/}
   group=${subscription#*/*/}

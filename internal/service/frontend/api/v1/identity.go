@@ -34,8 +34,7 @@ func WithCloudIdentity(uploader *cloudidentity.Uploader) APIOption {
 	}
 }
 
-// WithIdentityProber sets what tests identity connections. Without it, the API
-// refuses to test one.
+// WithIdentityProber sets what tests identities. WithWorkloadIdentity needs it.
 func WithIdentityProber(prober *probe.Prober) APIOption {
 	return func(a *API) {
 		a.identityProber = prober

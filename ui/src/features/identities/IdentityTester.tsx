@@ -17,11 +17,11 @@ import {
 type IdentityTest = components['schemas']['IdentityTest'];
 
 /**
- * How long the page waits for a test: the server's longest, a Vault login of
- * 30 seconds and a revocation of 10, and a little more, so the server's answer
- * reaches the page.
+ * How long the page waits for a test: the server's longest, an upload of its
+ * keys of 5 seconds, a Vault login of 30, and a revocation of 10, and a little
+ * more, so the server's answer reaches the page.
  */
-const TEST_TIMEOUT_MS = (30 + 10 + 5) * 1000;
+const TEST_TIMEOUT_MS = (5 + 30 + 10 + 5) * 1000;
 
 /**
  * Sends the provider of the identity that request names the token that a run
