@@ -79,7 +79,8 @@ const (
 	// that carries the end of init of a new stream.
 	HostFD = 3
 	// ShareRoot is the folder in which each folder or file that the host
-	// shares with the sandbox appears under the name of its Share.
+	// shares with the sandbox appears under the name of its Share, for init
+	// alone.
 	ShareRoot = "/.dagu/shares"
 )
 

@@ -60,7 +60,7 @@ type Sandbox struct {
 	// env is the whole environment of a command.
 	env    []string
 	dir    string
-	shares []string
+	shares []owner.Share
 	// tools are the folders of the programs that Dagu added to the
 	// sandbox for the step, which its commands see read-only.
 	tools []string
@@ -142,9 +142,7 @@ func (s *Sandbox) Command(ctx context.Context, extra []owner.Share, args []strin
 		return nil, err
 	}
 	shares := make([]owner.Share, 0, len(s.shares)+len(extra)+len(s.tools))
-	for _, path := range s.shares {
-		shares = append(shares, owner.Share{Path: path})
-	}
+	shares = append(shares, s.shares...)
 	shares = append(shares, extra...)
 	for _, path := range s.tools {
 		shares = append(shares, owner.Share{Path: path, ReadOnly: true})
@@ -578,29 +576,34 @@ func commandEnv(imageEnv []string, stepEnv map[string]string) []string {
 	return env
 }
 
-// sharesOf returns the paths of the host that every command of the step sees
-// (Spec 117, "Files"): its working directory, the folders of the run's
-// artifacts and work, the folder of its output file, and the folders of the
-// files of its identities. Each comes from Dagu, and none from a variable,
-// which a step can set.
-func sharesOf(env runtime.Env) []string {
-	shares := []string{env.WorkingDir}
+// sharesOf returns what every command of the step sees of the host (Spec
+// 117, "Files"): its working directory, the folders of the run's artifacts
+// and work, the folder of its output file, and the folders of the files of
+// its identities, that of the attempt read-only, as in a container (Spec
+// 116, "Containers"). Each comes from Dagu, and none from a variable, which
+// a step can set.
+func sharesOf(env runtime.Env) []owner.Share {
+	paths := []string{env.WorkingDir}
 	for _, dir := range []string{env.RunArtifactDir, env.RunWorkDir} {
 		if dir != "" {
-			shares = append(shares, dir)
+			paths = append(paths, dir)
 		}
 	}
 	if env.OutputFile != "" {
-		shares = append(shares, filepath.Dir(env.OutputFile))
+		paths = append(paths, filepath.Dir(env.OutputFile))
 	}
+	var shares []owner.Share
 	if id := env.Identity; id != nil && id.AttemptDir != "" {
-		shares = append(shares, id.AttemptDir)
+		shares = append(shares, owner.Share{Path: id.AttemptDir, ReadOnly: true})
 		if id.ConfigDir != "" {
-			shares = append(shares, id.Dir.ConfigPath())
+			paths = append(paths, id.Dir.ConfigPath())
 		}
 	}
-	slices.Sort(shares)
-	return slices.Compact(shares)
+	slices.Sort(paths)
+	for _, path := range slices.Compact(paths) {
+		shares = append(shares, owner.Share{Path: path})
+	}
+	return shares
 }
 
 // makeExcluded makes each excluded folder of dir that does not exist, and

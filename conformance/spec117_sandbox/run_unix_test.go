@@ -394,7 +394,8 @@ func TestSandboxOfRun(t *testing.T) {
 }
 
 // An excluded folder of the working directory is the sandbox's own: the host
-// keeps its files, and the next step sees what the sandbox wrote.
+// keeps its files, which the step finds nowhere in the sandbox, and the next
+// step sees what the sandbox wrote.
 func TestSandboxExclude(t *testing.T) {
 	t.Parallel()
 

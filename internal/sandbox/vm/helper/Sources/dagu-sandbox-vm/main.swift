@@ -194,13 +194,14 @@ func raiseDescriptorLimit() throws {
     }
 }
 
-/// ShareRequest is a line of standard input: a folder of the Mac to share
-/// with the guest under a name.
-struct ShareRequest: Decodable {
-    let name: String
-    let path: String
+/// Request is a line of standard input: a folder of the Mac to share with
+/// the guest under name, at path, or the name of a share to end, unshare.
+struct Request: Decodable {
+    let name: String?
+    let path: String?
     /// readOnly keeps the guest from changing the folder.
-    let readOnly: Bool
+    let readOnly: Bool?
+    let unshare: String?
 }
 
 /// Reply is a line of standard output, the answer to a request.
@@ -285,11 +286,23 @@ final class Machine: NSObject, VZVirtualMachineDelegate, VZVirtioSocketListenerD
 
     /// handle answers a line of standard input on standard output.
     func handle(_ line: String) {
+        let malformed = Failure("the request is not a JSON object with a name, a path, and readOnly, or with unshare")
         var reply = Reply(error: nil)
         do {
-            try share(JSONDecoder().decode(ShareRequest.self, from: Data(line.utf8)))
-        } catch is DecodingError {
-            reply = Reply(error: "the request is not a JSON object with a name, a path, and readOnly")
+            let request: Request
+            do {
+                request = try JSONDecoder().decode(Request.self, from: Data(line.utf8))
+            } catch is DecodingError {
+                throw malformed
+            }
+            switch (request.name, request.path, request.readOnly, request.unshare) {
+            case let (name?, path?, readOnly?, nil):
+                try share(name, path, readOnly: readOnly)
+            case let (nil, nil, nil, name?):
+                try unshare(name)
+            default:
+                throw malformed
+            }
         } catch {
             reply = Reply(error: describe(error))
         }
@@ -302,18 +315,29 @@ final class Machine: NSObject, VZVirtualMachineDelegate, VZVirtioSocketListenerD
         }
     }
 
-    /// share adds a folder to the file system device, where the guest finds
-    /// it under its name at once. Folders that are gone, such as those of
-    /// runs that ended, leave the device: with one of them in the list, the
-    /// framework ignores the whole list, and reports no error.
-    func share(_ request: ShareRequest) throws {
-        guard shared[request.name] == nil else { throw Failure("the name \(request.name) is shared already") }
-        try VZMultipleDirectoryShare.validateName(request.name)
-        let folder = try pinFolder(request.path)
+    /// share adds the folder at path to the file system device, where the
+    /// guest finds it under name at once.
+    func share(_ name: String, _ path: String, readOnly: Bool) throws {
+        guard shared[name] == nil else { throw Failure("the name \(name) is shared already") }
+        try VZMultipleDirectoryShare.validateName(name)
+        shared[name] = VZSharedDirectory(url: try pinFolder(path), readOnly: readOnly)
+        setShares()
+    }
+
+    /// unshare removes the folder of name from the file system device. What
+    /// the guest holds open of it fails from then on.
+    func unshare(_ name: String) throws {
+        guard shared.removeValue(forKey: name) != nil else { throw Failure("the name \(name) is not shared") }
+        setShares()
+    }
+
+    /// setShares gives the file system device the shared folders. Folders
+    /// that are gone leave it: with one of them in the list, the framework
+    /// ignores the whole list, and reports no error.
+    func setShares() {
         guard let device = vm.directorySharingDevices.first as? VZVirtioFileSystemDevice else {
             fail("the VM has no file system device")
         }
-        shared[request.name] = VZSharedDirectory(url: folder, readOnly: request.readOnly)
         // A folder can go while the list is set, which then needs setting
         // again without it.
         repeat {
