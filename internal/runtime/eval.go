@@ -281,16 +281,16 @@ func isPositionalParamName(name string) bool {
 // an approval finds the child run again, also one that another version of Dagu
 // started. It must not change when the params are written differently.
 func resolveSubDAGParams(ctx context.Context, scope *cmnvalue.EnvScope, template string, field cmnvalue.Field) (params, identity string, err error) {
-	resolver := ValueResolverWithScope(ctx, scope)
-	params, err = spec.MapParamValues(template, func(text string) (string, error) {
-		return resolver.String(ctx, text, field)
-	})
+	identity, err = ValueResolverWithScope(ctx, scope).String(ctx, template, field)
 	if err != nil {
 		return "", "", err
 	}
 	// The same references resolve again, so what they report is known.
 	quiet := logger.WithLogger(ctx, logger.NewLogger(logger.WithQuiet()))
-	identity, err = ValueResolverWithScope(quiet, scope).String(quiet, template, field)
+	resolver := ValueResolverWithScope(quiet, scope)
+	params, err = spec.MapParamValues(template, func(text string) (string, error) {
+		return resolver.String(quiet, text, field)
+	})
 	if err != nil {
 		return "", "", err
 	}

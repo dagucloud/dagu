@@ -68,6 +68,21 @@ func TestSubDAGRunIDInput(t *testing.T) {
 		}, children(t, step))
 	})
 
+	// The params of both children are the same, so the second ID also derives
+	// from the item.
+	t.Run("ParallelSameParams", func(t *testing.T) {
+		t.Parallel()
+		step := ir.Step{
+			Name:     "call",
+			SubDAG:   template("${V}"),
+			Parallel: &ir.ParallelConfig{Items: []ir.ParallelItem{{Value: "one"}, {Value: "two"}}},
+		}
+		assert.Equal(t, []string{
+			stringutil.Base58EncodeSHA256(input(path)),
+			stringutil.Base58EncodeSHA256(input(path) + "\x00two"),
+		}, children(t, step))
+	})
+
 	t.Run("Nodes", func(t *testing.T) {
 		t.Parallel()
 		step := newStep("call", withExecutorType(ir.ExecutorTypeDAG), withNodes("web"))
@@ -94,23 +109,22 @@ func TestSubDAGRunIDInput(t *testing.T) {
 	})
 }
 
-// The params are resolved for the child and for its run ID. A reference that
-// has no value is reported once.
-func TestSubDAGParamsReportReferenceOnce(t *testing.T) {
+// The params resolve for the child and for its run ID. The log shows the params
+// as the step has them, and a reference without a value is reported once.
+func TestSubDAGParamsLog(t *testing.T) {
 	t.Parallel()
 
 	var log bytes.Buffer
 	ctx := logger.WithLogger(context.Background(), logger.NewLogger(logger.WithQuiet(), logger.WithWriter(&log)))
 	ctx = runtime.NewContext(ctx, &ir.DAG{Name: "parent"}, "run-1", "test.log")
-	step := ir.Step{Name: "call", SubDAG: &ir.SubDAG{Name: "child", Params: `A="${LIST.v}" B="${steps.none.outputs.v}"`}}
+	step := ir.Step{Name: "call", SubDAG: &ir.SubDAG{Name: "child", Params: `A="Build $OBJ.name:\nDone" B="${steps.none.outputs.v}"`}}
 	env := runtime.NewEnv(ctx, step)
-	env.Scope = env.Scope.WithEntry("LIST", "not json", cmnvalue.EnvSourceStepEnv)
+	env.Scope = env.Scope.WithEntry("OBJ", `{"name":"app"}`, cmnvalue.EnvSourceStepEnv)
 	ctx = runtime.WithEnv(ctx, env)
 
-	runs, err := runtime.NewNode(step, runtime.NodeState{}).BuildSubDAGRuns(ctx, step.SubDAG)
+	_, err := runtime.NewNode(step, runtime.NodeState{}).BuildSubDAGRuns(ctx, step.SubDAG)
 	require.NoError(t, err)
-	require.Len(t, runs, 1)
-	assert.Contains(t, runs[0].Params, "${steps.none.outputs.v}")
+	assert.Contains(t, log.String(), "Failed to parse path in data")
+	assert.NotContains(t, log.String(), `\u0001`)
 	assert.Equal(t, 1, strings.Count(log.String(), "was left unchanged"), log.String())
-	assert.Equal(t, 1, strings.Count(log.String(), "Failed to parse JSON"), log.String())
 }
