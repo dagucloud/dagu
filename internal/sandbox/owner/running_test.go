@@ -234,12 +234,13 @@ func serveTestOwner(t *testing.T, host, name string, d digest.Digest) *owner {
 	return serveOwner(t, host, dir, testLimits, &fakeKind{})
 }
 
-// serveOwner starts the owner of the sandbox in dir of host, with the limits
-// lim until a lease brings others, and the kind k.
+// serveOwner starts the owner of the sandbox in dir of host, of the default
+// namespace, with the limits lim until a lease brings others, and the kind
+// k.
 func serveOwner(t *testing.T, host, dir string, lim limits, k kind) *owner {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(dir, dirMode))
-	cfg := ownerConfig{Dir: dir, Host: host, Images: filepath.Join(host, imagesDir), Build: "test", Limits: lim}
+	cfg := ownerConfig{Dir: dir, Host: host, Namespace: Namespace{Name: "default"}, Images: filepath.Join(host, imagesDir), Build: "test", Limits: lim}
 	o, err := newOwner(cfg, k)
 	require.NoError(t, err)
 	o.log = log.New(io.Discard, "", 0)

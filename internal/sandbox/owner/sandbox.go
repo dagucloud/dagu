@@ -74,10 +74,10 @@ func (h Host) limits() limits {
 type Namespace struct {
 	// ID is the ID of the namespace, or empty for the default namespace,
 	// which has the same sandboxes while namespaces are on and off.
-	ID string
+	ID string `json:"id,omitempty"`
 	// Name is the name of the namespace, which the record of a named
 	// sandbox keeps for people to read.
-	Name string
+	Name string `json:"name"`
 }
 
 // NamespaceOf returns the namespace of the sandboxes of the registered
@@ -445,10 +445,10 @@ func networkOf(network, deny []string) (sandbox.Network, error) {
 // boxOf returns the folder of the sandbox of req, and the configuration of
 // its owner. For a sandbox of a run, it holds the lock of the run.
 func boxOf(ctx context.Context, host Host, req Request) (string, ownerConfig, error) {
-	cfg := ownerConfig{Host: host.Dir, Images: filepath.Join(host.Dir, imagesDir)}
+	cfg := ownerConfig{Host: host.Dir, Images: filepath.Join(host.Dir, imagesDir), Namespace: req.Namespace}
 	if req.Sandbox.Name != "" {
 		dir, err := namedPath(host, req.Namespace, req.Sandbox.Name)
-		cfg.Dir, cfg.Namespace, cfg.Name = dir, req.Namespace.Name, req.Sandbox.Name
+		cfg.Dir, cfg.Name = dir, req.Sandbox.Name
 		return dir, cfg, err
 	}
 	if req.Run.Name == "" || req.Run.ID == "" || req.Attempt == "" {

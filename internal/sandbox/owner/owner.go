@@ -71,10 +71,10 @@ type ownerConfig struct {
 	Dir string `json:"dir"`
 	// Host is the folder of the sandboxes of the host, Host.Dir.
 	Host string `json:"host"`
-	// Namespace is the name of the namespace of a named sandbox, and Name
-	// the name of the sandbox. Both are empty for a sandbox of a run.
-	Namespace string `json:"namespace,omitempty"`
-	Name      string `json:"name,omitempty"`
+	// Namespace is the namespace of the sandbox, and Name the name of a
+	// named sandbox, which is empty for a sandbox of a run.
+	Namespace Namespace `json:"namespace"`
+	Name      string    `json:"name,omitempty"`
 	// Images is the folder of the image store.
 	Images string `json:"images"`
 	// RunLock is the lock that the process of the DAG run that owns the
@@ -90,8 +90,8 @@ type ownerConfig struct {
 }
 
 // record is what settings.json holds: how the files of the sandbox were
-// made, and the name of the namespace of a named sandbox, whose folder has
-// the ID of the namespace.
+// made, and the name of its namespace, which the list of the named
+// sandboxes shows for a namespace other than the default one.
 type record struct {
 	Settings  settings      `json:"settings"`
 	Digest    digest.Digest `json:"digest"`
@@ -535,7 +535,7 @@ func (o *owner) wanted(l *lease) (settings, error) {
 func (o *owner) otherImage(l *lease, want string) error {
 	rm := "dagu sandbox rm " + o.cfg.Name
 	if l.req.Namespaces {
-		rm = "dagu sandbox rm --namespace " + o.cfg.Namespace + " " + o.cfg.Name
+		rm = "dagu sandbox rm --namespace " + o.cfg.Namespace.Name + " " + o.cfg.Name
 	}
 	return fmt.Errorf("the sandbox %s was made from the image %s, not %s. Dagu does not replace a sandbox for another image; %q deletes it, and the next step makes it from its own image",
 		o.cfg.Name, o.record.Settings.Image, want, rm)
@@ -586,7 +586,7 @@ func (o *owner) change(l *lease, want settings) error {
 	if err != nil {
 		return err
 	}
-	disk := space{host: o.cfg.Host, images: images, limits: l.req.Limits}
+	disk := space{host: o.cfg.Host, images: images, limits: l.req.Limits, ns: o.cfg.Namespace}
 	// Before an image is added, the space in use goes below max_disk. The
 	// files of this sandbox count no more: they go once the image is there.
 	// A stored image of the step stays, which Get would pull again.
@@ -661,7 +661,7 @@ func (o *owner) makeFrom(l *lease, want settings, img image.Image) error {
 
 // writeRecord writes r, with the name of the namespace of the sandbox.
 func (o *owner) writeRecord(r record) error {
-	r.Namespace = o.cfg.Namespace
+	r.Namespace = o.cfg.Namespace.Name
 	data, err := json.Marshal(r)
 	if err != nil {
 		return err

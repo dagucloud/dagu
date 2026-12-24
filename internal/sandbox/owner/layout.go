@@ -133,6 +133,13 @@ func (ns Namespace) folder() (string, error) {
 	return ns.ID, nil
 }
 
+// holds reports whether dir is the folder of a named sandbox of ns on the
+// host whose folder is host. A namespace that folder refuses has none.
+func (ns Namespace) holds(host, dir string) bool {
+	folder, err := ns.folder()
+	return err == nil && filepath.Dir(dir) == filepath.Join(host, namedDir, folder)
+}
+
 // folderID returns the ID of the namespace whose named sandboxes the folder
 // of named/ called folder holds, as Namespace.ID has it.
 func folderID(folder string) (string, error) {

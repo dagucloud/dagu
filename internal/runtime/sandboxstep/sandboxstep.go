@@ -51,9 +51,10 @@ var errOff = errors.New("sandboxed steps need experimental_sandbox in the config
 type Sandbox struct {
 	box     *owner.Sandbox
 	folders sandbox.Folders
-	// namespace and name name the sandbox; name is "" for a sandbox of the
-	// run.
-	namespace, name string
+	// namespace is the namespace of the sandbox, and name its name, which
+	// is "" for a sandbox of the run.
+	namespace owner.Namespace
+	name      string
 	// host runs the sandbox, and keeps the builds of agent CLIs.
 	host owner.Host
 	// env is the whole environment of a command.
@@ -119,7 +120,7 @@ func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
 	return &Sandbox{
 		box:       box,
 		folders:   runtime.SandboxFolders(ctx),
-		namespace: ns.Name,
+		namespace: ns,
 		name:      sb.Name,
 		host:      host,
 		env:       commandEnv(box.Env(), stepVariables(env.Scope)),
@@ -170,10 +171,10 @@ func (s *Sandbox) SignInCommand(binary string) string {
 	switch {
 	case s.name == "":
 		return ""
-	case s.namespace == namespace.DefaultName:
+	case s.namespace.Name == namespace.DefaultName:
 		return "dagu sandbox shell " + s.name + " -- " + binary
 	default:
-		return "dagu sandbox shell --namespace " + s.namespace + " " + s.name + " -- " + binary
+		return "dagu sandbox shell --namespace " + s.namespace.Name + " " + s.name + " -- " + binary
 	}
 }
 
@@ -202,7 +203,7 @@ func (s *Sandbox) AgentCLI(ctx context.Context, binary string, release *agentcli
 // for its sandbox with libc, which lacks the CLI, adds it to the sandbox
 // for the later commands of the step, and returns its program.
 func (s *Sandbox) addCLI(ctx context.Context, binary string, release *agentcli.Release, libc agentcli.Libc) (string, error) {
-	cli, err := fetchCLI(ctx, s.host, binary, release, libc, s.log)
+	cli, err := fetchCLI(ctx, s.host, s.namespace, binary, release, libc, s.log)
 	if err != nil {
 		return "", err
 	}
@@ -214,10 +215,11 @@ func (s *Sandbox) addCLI(ctx context.Context, binary string, release *agentcli.R
 }
 
 // fetchCLI returns the build of release of the agent CLI binary for a
-// sandbox with libc that lacks the CLI, which Dagu downloads once for host
-// (Spec 117, "Agents"). log gets a line when the download starts. Without
-// such a build, the error says that the sandbox needs the CLI.
-func fetchCLI(ctx context.Context, host owner.Host, binary string, release *agentcli.Release, libc agentcli.Libc, log io.Writer) (*clicache.Held, error) {
+// sandbox of the namespace ns with libc that lacks the CLI, which Dagu
+// downloads once for host (Spec 117, "Agents"). log gets a line when the
+// download starts. Without such a build, the error says that the sandbox
+// needs the CLI.
+func fetchCLI(ctx context.Context, host owner.Host, ns owner.Namespace, binary string, release *agentcli.Release, libc agentcli.Libc, log io.Writer) (*clicache.Held, error) {
 	if release == nil {
 		return nil, fmt.Errorf("the CLI %q is not in the sandbox, and Dagu knows no Linux build of it that it could add; install it in the image or in the sandbox", binary)
 	}
@@ -226,7 +228,7 @@ func fetchCLI(ctx context.Context, host owner.Host, binary string, release *agen
 		return nil, fmt.Errorf("the CLI %q is not in the sandbox, and its vendor has no Linux build for %s with %s that Dagu could add; install it in the image or in the sandbox",
 			binary, goruntime.GOARCH, libcName(libc))
 	}
-	return owner.FetchCLI(ctx, host, binary, release.Version, build, log)
+	return owner.FetchCLI(ctx, host, ns, binary, release.Version, build, log)
 }
 
 // ShellSandbox is a named sandbox that a person opened for shells, those of
@@ -235,6 +237,8 @@ type ShellSandbox struct {
 	box *owner.Sandbox
 	// host runs the sandbox, and keeps the builds of agent CLIs.
 	host owner.Host
+	// namespace is the namespace of the sandbox.
+	namespace owner.Namespace
 	// clis holds the builds of agent CLIs that the shells use until Close.
 	clis []*clicache.Held
 	// log gets the notes of the shells.
@@ -248,7 +252,7 @@ func OpenShell(ctx context.Context, host owner.Host, req owner.ShellRequest) (*S
 	if err != nil {
 		return nil, err
 	}
-	return &ShellSandbox{box: box, host: host, log: req.Log}, nil
+	return &ShellSandbox{box: box, host: host, namespace: req.Namespace, log: req.Log}, nil
 }
 
 // Shell returns a command that runs args, or the shell of root without
@@ -325,7 +329,7 @@ func (s *ShellSandbox) addCLIs(ctx context.Context, libc agentcli.Libc, missing 
 		}
 	}
 	if missing != "" {
-		held, err := fetchCLI(ctx, s.host, missing, releaseOf(missing), libc, s.log)
+		held, err := fetchCLI(ctx, s.host, s.namespace, missing, releaseOf(missing), libc, s.log)
 		if err != nil {
 			return nil, err
 		}

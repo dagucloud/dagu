@@ -523,8 +523,9 @@ both values. So does `dagu sandbox shell` of a sandbox whose `memory` is over
 - Before Dagu makes a sandbox or adds an image or a build of a CLI, it brings the
   space in use below `max_disk`. It deletes images and builds of CLIs that no
   sandbox uses, in the order of their last use, and then stopped named sandboxes,
-  in the order of theirs. If that is not enough, the step or the shell fails, and
-  names the limit and the sandboxes that only a person can delete.
+  in the order of theirs. If that is not enough, the step or the shell fails. Its
+  error names the limit and the sandboxes of its namespace that only a person can
+  delete, and gives the space that those of other namespaces take.
 - Dagu never deletes a sandbox that is in use, nor a build of a CLI from when a
   step or a shell takes it until it ends, and never changes files of a working
   directory to free space.
