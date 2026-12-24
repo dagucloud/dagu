@@ -13,41 +13,56 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// verified is the stamp of the programs that this process verified last.
-var verified struct {
-	sync.Mutex
+// programs are the programs that run sandboxes.
+type programs interface {
+	// Paths returns the paths of the programs that Verify reads.
+	Paths() ([]string, error)
+	// Verify checks that each program is the one of the release of this
+	// process. It reads every program.
+	Verify() error
+}
+
+// verifier remembers the stamp of the programs that it verified last.
+type verifier struct {
+	mu    sync.Mutex
 	stamp string
 }
 
-// verifyPrograms verifies the programs at paths with verify, unless they
-// still have the stamp known or the one of the last check of this process,
-// and returns their stamp. So a process that opens many sandboxes reads the
-// programs once, and an owner does not read them again after the dagu that
-// asked for the sandbox did.
-func verifyPrograms(paths []string, known string, verify func() error) (string, error) {
+// verified is the verifier of this process.
+var verified verifier
+
+// verify verifies p, unless its programs still have the stamp known or the
+// one that v verified last, and returns their stamp. So a process that
+// opens many sandboxes reads the programs once, and an owner does not read
+// them again after the dagu that asked for the sandbox did.
+func (v *verifier) verify(p programs, known string) (string, error) {
+	paths, err := p.Paths()
+	if err != nil {
+		return "", err
+	}
 	stamp, err := stampOf(paths)
 	if err != nil {
-		// verify tells which program is missing.
-		if verr := verify(); verr != nil {
+		// Verify tells which program is missing.
+		if verr := p.Verify(); verr != nil {
 			return "", verr
 		}
 		return "", err
 	}
-	verified.Lock()
-	defer verified.Unlock()
-	if stamp == known || stamp == verified.stamp {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if stamp == known || stamp == v.stamp {
 		return stamp, nil
 	}
-	if err := verify(); err != nil {
+	if err := p.Verify(); err != nil {
 		return "", err
 	}
-	verified.stamp = stamp
+	v.stamp = stamp
 	return stamp, nil
 }
 
-// stampOf identifies the files at paths as they are: a file that is
-// replaced or written, or whose mode changes, has another stamp. It takes
-// the files that symbolic links lead to.
+// stampOf identifies the files at paths, or those that symbolic links
+// there lead to, as they are: a file that is replaced has another device
+// or inode, and a write or a change of mode sets its change time.
 func stampOf(paths []string) (string, error) {
 	var b strings.Builder
 	for _, path := range paths {

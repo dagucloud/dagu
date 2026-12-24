@@ -86,7 +86,7 @@ func (vmKind) build() (string, error) {
 }
 
 func (k vmKind) verify(known string) (string, error) {
-	return verifyPrograms(k.programs.Paths(), known, k.programs.Verify)
+	return verified.verify(k.programs, known)
 }
 
 // start reports to cfg.OnLimit only the end at the memory limit: the VM

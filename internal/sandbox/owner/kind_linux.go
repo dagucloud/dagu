@@ -52,11 +52,7 @@ func (gvisorKind) build() (string, error) {
 }
 
 func (k gvisorKind) verify(known string) (string, error) {
-	paths, err := k.programs.Paths()
-	if err != nil {
-		return "", err
-	}
-	return verifyPrograms(paths, known, k.programs.Verify)
+	return verified.verify(k.programs, known)
 }
 
 func (k gvisorKind) start(ctx context.Context, cfg machineConfig) (machine, error) {
