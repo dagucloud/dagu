@@ -55,12 +55,18 @@ var metadataAddrs = []netip.Addr{
 	netip.MustParseAddr("192.0.0.192"),     // Oracle Cloud
 }
 
-// hostAddress reports whether addr, without a zone and unmapped, leads to
-// this host or its link: a loopback, unspecified, multicast, or link-local
-// address, an address of this host, or a cloud metadata address.
-func hostAddress(addr netip.Addr, hostAddrs []netip.Addr) bool {
-	return addr.IsLoopback() || addr.IsUnspecified() || addr.IsMulticast() || addr.IsLinkLocalUnicast() ||
-		thisNetwork.Contains(addr) || slices.Contains(metadataAddrs, addr) || slices.Contains(hostAddrs, addr)
+// ownAddress reports whether addr, without a zone and unmapped, leads to this
+// host: a loopback or unspecified address, an address of 0.0.0.0/8, or an
+// address of this host.
+func ownAddress(addr netip.Addr, hostAddrs []netip.Addr) bool {
+	return addr.IsLoopback() || addr.IsUnspecified() || thisNetwork.Contains(addr) || slices.Contains(hostAddrs, addr)
+}
+
+// linkAddress reports whether addr, without a zone and unmapped, leads to the
+// link of this host or to the services of its cloud: a multicast or
+// link-local address, or a cloud metadata address.
+func linkAddress(addr netip.Addr) bool {
+	return addr.IsMulticast() || addr.IsLinkLocalUnicast() || slices.Contains(metadataAddrs, addr)
 }
 
 // publicAddr reports whether addr, without a zone and unmapped, is an

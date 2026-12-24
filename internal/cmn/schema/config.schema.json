@@ -1583,7 +1583,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Destinations that no sandbox reaches, whatever a DAG allows: host names, wildcards such as *.internal, or IP addresses, each with an optional port. An entry without a port means every port."
+          "description": "Destinations that no sandbox reaches, whatever a DAG allows, as entries of a sandbox's network: \"*\", host names, wildcards such as *.internal, or IP addresses, each with an optional port. An entry without a port means every port. host.internal keeps every sandbox from the services of this host."
         }
       }
     },

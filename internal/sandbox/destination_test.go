@@ -20,6 +20,7 @@ func TestParseDestination(t *testing.T) {
 		"API.example.com", "db.internal:5432", "localhost", "*.example.net", "Bücher.example",
 		"xn--bcher-kva.example", "*.xn--bcher-kva.example", "a-b.c0.example.com:443",
 		"10.1.2.3:8080", "2001:0db8:0:0:0:0:0:1", "[2001:DB8::1]:8443", "[::ffff:10.0.0.1]",
+		"*", "host.internal:5432", "*.host.internal",
 	} {
 		_, err := sandbox.ParseDestination(text, sandbox.DefaultPort)
 		assert.NoError(t, err, text)
@@ -44,10 +45,24 @@ func TestParseDestinationRejects(t *testing.T) {
 		// Not a port.
 		":443", "api.example.com:", "[::1]:", "api.example.com:0", "api.example.com:65536",
 		"api.example.com:0443", "api.example.com:https",
+		// "*" stands alone.
+		"*:443", "**",
+		// Only the ports that an entry names reach the host.
+		"host.internal", "HOST.internal",
 	} {
 		_, err := sandbox.ParseDestination(text, sandbox.DefaultPort)
 		assert.Error(t, err, "%q", text)
 	}
+}
+
+// An entry of sandbox.deny_network names every port of host.internal without
+// a port.
+func TestParseDenyHostInternal(t *testing.T) {
+	t.Parallel()
+
+	entry, err := sandbox.ParseDestination("host.internal", 0)
+	require.NoError(t, err)
+	assert.True(t, entry.Matches(sandbox.HostInternal, 5432))
 }
 
 func TestDestinationMatches(t *testing.T) {
@@ -75,6 +90,9 @@ func TestDestinationMatches(t *testing.T) {
 		{"xn--bcher-kva.example", "BÜCHER.example", 443, true},
 		// IDNA does not map U+0130 to "i", as Go's lower case does.
 		{"bi.example", "bİ.example", 443, false},
+		// "*" stands for addresses, which a name is not before it resolves.
+		{"*", "example.com", 443, false},
+		{"*", "1.1.1.1", 443, false},
 	} {
 		entry, err := sandbox.ParseDestination(tc.entry, sandbox.DefaultPort)
 		require.NoError(t, err, tc.entry)
