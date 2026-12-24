@@ -597,7 +597,9 @@ func (o *owner) saveEnded() {
 	s := o.saving
 	o.saving = nil
 	if s.err == nil && s.leased {
-		// The save may lack what the step that began during it changed.
+		// The kept files are those of the save, which may lack what the
+		// steps that began during it changed.
+		o.recordUnsaved(endedUnsaved)
 		return
 	}
 	o.saved(s.err)

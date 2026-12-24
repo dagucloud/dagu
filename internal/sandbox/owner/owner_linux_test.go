@@ -180,6 +180,50 @@ func TestUnremovedSave(t *testing.T) {
 	assert.Equal(t, "second", mustSh(t, sb, "cat /root/file"))
 }
 
+// TestSaveAfterFailedSave checks that a save during which a step began
+// replaces the reason of an earlier failed save: after a kill of the
+// owner, the next step hears that the sandbox ended before Dagu saved its
+// files, not that a save failed.
+func TestSaveAfterFailedSave(t *testing.T) {
+	requireHost(t)
+	req := named("save-after-failed")
+	dir := namedDir("save-after-failed")
+	sb := open(t, req)
+	// A file in place of the folder of saves fails the save of the idle
+	// sandbox.
+	saves := filepath.Join(dir, "sandbox", "saves")
+	require.NoError(t, os.Rename(saves, saves+".away"))
+	require.NoError(t, os.WriteFile(saves, nil, 0o600))
+	require.NoError(t, sb.Close())
+	eventually(t, time.Minute, func() bool {
+		data, _ := os.ReadFile(filepath.Join(dir, "owner.log"))
+		return bytes.Contains(data, []byte("save the files of the sandbox"))
+	}, "the save of the idle sandbox failed")
+	require.NoError(t, os.Remove(saves))
+	require.NoError(t, os.Rename(saves+".away", saves))
+
+	// The owner did not stop yet. A large file makes the next save last
+	// long enough for a step to begin during it.
+	sb = open(t, req)
+	began := watchSaves(t, dir)
+	mustSh(t, sb, "dd if=/dev/urandom of=/root/big bs=1M count=200 2>/dev/null")
+	require.NoError(t, sb.Close())
+	eventually(t, time.Minute, began, "a save of the idle sandbox began")
+	sb = open(t, req)
+	defer func() { _ = sb.Close() }()
+	require.Empty(t, lastSave(dir), "the step began after the save ended")
+	eventually(t, time.Minute, func() bool { return lastSave(dir) != "" }, "the save ended")
+
+	owned := owners(dir)
+	require.Len(t, owned, 1)
+	kill9(t, owned[0])
+	var log syncBuffer
+	req.Log = &log
+	next := open(t, req)
+	defer func() { _ = next.Close() }()
+	assert.Contains(t, log.String(), "may lack changes that steps made to them since: the sandbox ended before Dagu saved them")
+}
+
 // otherGroup returns a group of this process other than its primary group,
 // or skips the test without one; docker run adds one with --group-add.
 func otherGroup(t *testing.T) int {
