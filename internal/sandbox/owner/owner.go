@@ -121,11 +121,14 @@ type save struct {
 	done chan struct{}
 }
 
-// idleTime is a time in which the sandbox is idle. Its timers save and stop
-// the sandbox, and do nothing once the idle time ended.
+// idleTime is a time in which the sandbox is idle. Its timers mark it,
+// and settle acts on the marks once no save runs.
 type idleTime struct {
 	// save is nil for a sandbox of a run.
 	save, stop *time.Timer
+	// saveDue is true from saveDelay until a save starts, and over from
+	// idleTimeout.
+	saveDue, over bool
 }
 
 // end stops the timers of t.
@@ -538,9 +541,9 @@ func (o *owner) changing() {
 }
 
 // startSave saves the files of the sandbox outside the loop, if the kept
-// files may lack changes of steps and no save runs.
+// files may lack changes of steps.
 func (o *owner) startSave() {
-	if o.machine == nil || !o.unsaved || o.saving != nil {
+	if o.machine == nil || !o.unsaved {
 		return
 	}
 	m, s := o.machine, &save{done: make(chan struct{})}
@@ -643,8 +646,10 @@ func (o *owner) release(l *lease) {
 }
 
 // settle runs after each event. A named sandbox that stays idle for
-// saveDelay is saved, and a sandbox that stays idle for idleTimeout stops;
-// the owner then ends.
+// saveDelay is saved. A sandbox that stays idle for idleTimeout stops, as a
+// retired one does once idle, and the owner ends. A save that runs delays
+// both, since they would hold the loop until it ended: a step that asks
+// meanwhile gets the sandbox at once.
 func (o *owner) settle() {
 	if len(o.leases) > 0 || len(o.queue) > 0 {
 		if o.idle != nil {
@@ -653,36 +658,36 @@ func (o *owner) settle() {
 		}
 		return
 	}
-	if o.retired {
+	if o.idle == nil {
+		o.idle = o.startIdle()
+	}
+	switch {
+	case o.saving != nil:
+		// What is due follows the end of the save.
+	case o.retired || o.idle.over:
 		o.stop()
 		o.end(nil)
-		return
+	case o.idle.saveDue:
+		o.idle.saveDue = false
+		o.startSave()
 	}
-	if o.idle != nil {
-		return
-	}
+}
+
+// startIdle starts a time in which the sandbox is idle.
+func (o *owner) startIdle() *idleTime {
 	idle := &idleTime{}
-	// A timer may fire after a lease ended the idle time, and a later idle
-	// time began.
-	after := func(d time.Duration, event func()) *time.Timer {
-		return time.AfterFunc(d, func() {
-			o.do(func() {
-				if o.idle == idle {
-					event()
-				}
-			})
-		})
+	// A timer that fires after its idle time ended marks an idle time that
+	// settle no longer reads.
+	after := func(d time.Duration, mark func()) *time.Timer {
+		return time.AfterFunc(d, func() { o.do(mark) })
 	}
 	// A sandbox of a run is saved only when it stops while the run goes
 	// on: the end of the run deletes it.
 	if o.cfg.RunLock == "" {
-		idle.save = after(saveDelay, o.startSave)
+		idle.save = after(saveDelay, func() { idle.saveDue = true })
 	}
-	idle.stop = after(idleTimeout, func() {
-		o.stop()
-		o.end(nil)
-	})
-	o.idle = idle
+	idle.stop = after(idleTimeout, func() { idle.over = true })
+	return idle
 }
 
 // terminate saves and stops the sandbox, and ends the owner, on SIGTERM.
