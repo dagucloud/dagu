@@ -559,7 +559,11 @@ that a killed owner leaves a stopped sandbox, and it starts no owner. A stop or 
 deletion asks the owner, which refuses while a step or a shell uses the sandbox or
 waits for it. The owner decides in the order of its requests, so a step that asks
 at the same moment either keeps the sandbox or comes after the deletion and makes
-a new one.
+a new one. A deletion of a sandbox without an owner holds the locks that a starting
+owner takes, and moves the folder out of the named ones at once before it removes
+the files. A process that waited for a lock then finds that the folder moved and
+makes a new one, and a removal that stops halfway leaves no part of a sandbox in
+its place.
 
 ## What it does not protect
 

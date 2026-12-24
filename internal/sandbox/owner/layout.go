@@ -34,12 +34,13 @@ import (
 //	runs/<run>/                 the sandboxes of a DAG run
 //	    run.lock                held shared by the process of the run
 //	    <settings>/             a sandbox of the run
+//	trash/<name>/               a named sandbox that is being deleted
 //
 // The folder of a sandbox:
 //
 //	owner.lock     held by its owner while it lives
 //	start.lock     held by the process that starts an owner, and by the
-//	               one that deletes the folder
+//	               one that moves the folder to trash/
 //	owner.sock     where the owner takes connections
 //	owner.log      what the owner and runsc print
 //	state.json     whether the sandbox runs, and the steps that use it,
@@ -57,6 +58,7 @@ const (
 	namedDir      = "named"
 	runsDir       = "runs"
 	runsLockFile  = "runs.lock"
+	trashDir      = "trash"
 	runLockFile   = "run.lock"
 	ownerLockFile = "owner.lock"
 	startLockFile = "start.lock"
@@ -270,9 +272,10 @@ func removeFiles(dir string) error {
 var errFolderGone = errors.New("the folder of the sandbox was deleted")
 
 // takeStart takes the start lock of the sandbox in dir, and waits while
-// another process holds it, until ctx is done. A process that waits while
-// the folder is deleted gets the lock of a file that is gone; takeStart then
-// fails with errFolderGone, as it does when the folder does not exist.
+// another process holds it, until ctx is done. A deletion moves the folder
+// to trash/ while it holds the lock, so a process that waited meanwhile
+// gets the lock of a file that moved, or finds no folder; takeStart then
+// fails with errFolderGone.
 func takeStart(ctx context.Context, dir string) (unlock func(), err error) {
 	lock := newLock(filepath.Join(dir, startLockFile))
 	unlock, err = lockWait(ctx, lock)

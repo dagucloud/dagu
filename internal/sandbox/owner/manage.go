@@ -5,6 +5,7 @@ package owner
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -98,7 +99,7 @@ func Delete(ctx context.Context, host Host, namespace, name string) error {
 			}
 			continue
 		}
-		found, err := removeFolder(ctx, dir)
+		found, err := removeFolder(ctx, host, dir)
 		switch {
 		case errors.Is(err, errFolderGone):
 			return foundIf(deleted)
@@ -138,9 +139,11 @@ func askStop(ctx context.Context, conn net.Conn, req stopRequest) (*stopped, err
 // removeFolder removes the folder of the sandbox in dir while no owner runs
 // in it, and reports whether it held a sandbox. It returns nil when an
 // owner runs, starts, or ends, and errFolderGone when there is no folder.
-// No owner starts while it holds the start lock, and none takes the lock of
-// the owner while it removes the folder.
-func removeFolder(ctx context.Context, dir string) (*bool, error) {
+// While it holds the start lock and the lock of the owner, it moves the
+// folder to trash/ of the host at once: a process that waits for either
+// lock then finds that the folder moved, and a removal that stops halfway
+// leaves no part of a sandbox in its place.
+func removeFolder(ctx context.Context, host Host, dir string) (*bool, error) {
 	unlock, err := takeStart(ctx, dir)
 	if err != nil {
 		return nil, err
@@ -165,8 +168,16 @@ func removeFolder(ctx context.Context, dir string) (*bool, error) {
 		return nil, err
 	}
 	found := err == nil
-	if err := sandbox.RemoveAll(dir); err != nil {
+	trash := filepath.Join(host.Dir, trashDir)
+	if err := os.MkdirAll(trash, dirMode); err != nil {
 		return nil, err
+	}
+	gone := filepath.Join(trash, rand.Text())
+	if err := os.Rename(dir, gone); err != nil {
+		return nil, err
+	}
+	if err := sandbox.RemoveAll(gone); err != nil {
+		return nil, fmt.Errorf("remove the files of the deleted sandbox: %w", err)
 	}
 	return &found, nil
 }
