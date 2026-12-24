@@ -356,7 +356,7 @@ func spawn(ctx context.Context, k kind, dir string, cfg ownerConfig) error {
 	_ = out.Close()
 	if err != nil {
 		_ = lines.Close()
-		return fmt.Errorf("start the owner of the sandbox: %w", err)
+		return ownerFailed(k, err)
 	}
 	// The owner outlives this process when it must; until then, this
 	// process reaps it.
@@ -370,12 +370,20 @@ func spawn(ctx context.Context, k kind, dir string, cfg ownerConfig) error {
 	select {
 	case text := <-line:
 		if text != readyLine {
-			return fmt.Errorf("the owner of the sandbox did not start: %s; see %s", text, logPath)
+			return ownerFailed(k, fmt.Errorf("%s; see %s", text, logPath))
 		}
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// ownerFailed returns what the host lacks to run the owner, or else err.
+func ownerFailed(k kind, err error) error {
+	if check := k.check(); check != nil {
+		return check
+	}
+	return fmt.Errorf("start the owner of the sandbox: %w", err)
 }
 
 // awaitOwnerEnd waits until the owner of the sandbox in dir ended.

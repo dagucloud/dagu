@@ -6,10 +6,12 @@
 package owner_test
 
 import (
+	"context"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,9 +22,10 @@ import (
 
 // TestHostCheck runs on a host that lacks the settings that
 // DAGU_SANDBOX_TEST_UNFIT lists, separated by commas, and checks that Check
-// names each of them, and nothing else. It writes the fixes that Check gives
-// to the file DAGU_SANDBOX_TEST_FIX, if set, so that CI proves them by
-// running them before the tests of sandboxes.
+// names each of them, and nothing else, as does the error of a step. It
+// writes the fixes that Check gives to the file DAGU_SANDBOX_TEST_FIX, if
+// set, so that CI proves them by running them before the tests of
+// sandboxes.
 func TestHostCheck(t *testing.T) {
 	unfit := os.Getenv("DAGU_SANDBOX_TEST_UNFIT")
 	if unfit == "" {
@@ -54,6 +57,11 @@ func TestHostCheck(t *testing.T) {
 		fixes = append(fixes, need.Fix)
 	}
 	assert.ElementsMatch(t, want, got)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	_, err := owner.Open(ctx, host, named("unfit"))
+	assert.EqualError(t, err, hostErr.Error())
 
 	if path := os.Getenv("DAGU_SANDBOX_TEST_FIX"); path != "" {
 		require.NoError(t, os.WriteFile(path, []byte(strings.Join(fixes, "\n")+"\n"), 0o600))
