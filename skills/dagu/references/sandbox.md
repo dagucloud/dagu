@@ -1,0 +1,85 @@
+# Sandboxed Steps
+
+A sandbox is a Linux environment on the host that runs the DAG, with its own files, processes, and network. The command of a sandboxed step sees no file of the host but its working directory and the folders of its run, and changes nothing else there. A coding agent can run any command in it without asking. Dagu never runs a sandboxed step on the host instead: a host that cannot start a sandbox fails the step and says what it lacks.
+
+## Write One
+
+```yaml
+working_dir: ~/src/shop
+secrets:
+  - name: CODEX_API_KEY
+    provider: env
+    key: CODEX_API_KEY
+sandbox: { name: dev, image: node:22 }   # the default of every run and harness.run step
+steps:
+  - id: fix
+    secrets: [CODEX_API_KEY]
+    action: harness.run
+    with:
+      provider: codex
+      prompt: Fix the failing tests.
+  - id: test
+    depends: fix
+    run: npm ci && npm test
+  - id: report
+    depends: test
+    sandbox: false                       # runs on the host
+    run: uptime
+```
+
+`sandbox` on a DAG or a step takes an object, `true` (an object without keys), the name of a sandbox that an object in the same DAG describes, or, on a step only, `false`. A step's own `sandbox` replaces the DAG's whole.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `image` | `node:26`, with Node.js, Python, git, and a C compiler | The OCI image of the sandbox's files. No container runtime is needed |
+| `name` | None | Steps of every DAG of the namespace that give the name share the sandbox |
+| `network` | Every public address | The only destinations that it reaches |
+| `exclude` | `[node_modules, .venv]` | Folders of the working directory that the sandbox keeps apart from the host's |
+| `cpus` | `2` | CPUs that it can use |
+| `memory` | `4GiB` | Memory, at least `64MiB` |
+| `disk` | `20GiB` | Space for what it writes outside the working directory |
+
+- A name has 1 to 63 lowercase letters, digits, and `-`. `image` and `name` take `${...}` references; the other keys are literal.
+- Run `dagu validate` after adding `sandbox`: it names each step that cannot have one.
+
+## Which Sandbox A Step Uses
+
+- With a `name`, a step uses the sandbox of that name. It stops after one idle minute and keeps its files, installed tools included, across steps, runs, and stops. Dagu deletes it when no step used it for `sandbox.keep_unused` (14 days), or for space, but never one in which a person opened a shell, which can hold a sign-in.
+- Without a `name`, a step uses a sandbox of its run, which Dagu deletes when the run ends. Steps of the run whose sandbox objects are equal share it.
+- A named sandbox keeps the image that it was made from. A step without `image` uses it as it is. A step with another `image` fails and names `dagu sandbox rm NAME`.
+- Steps that share a sandbox can run at once, and see each other's processes and files.
+
+## Which Steps Run In One
+
+- `run` steps and `harness.run` steps take `sandbox`. The DAG's `sandbox` is their default, lifecycle handlers and the steps of `foreach` included. Other actions run as without it.
+- `sandbox` and `container` do not go together on a step or on a DAG, and a DAG with `container` has no sandboxed step. In a DAG with `sandbox`, a step with `container` needs `sandbox: false`, so that nothing runs outside the sandbox unnoticed.
+- A `harness.run` step cannot have a sandbox with an ACP agent, `managed: true`, `skills`, `chat`, `ask_user`, `conversation`, `mcp_servers`, or a model connection.
+- Sandboxes run on the host that runs the DAG: not with `nodes`, `ssh`, or `node: required`, and a run that a worker would run fails before its first step.
+- Preconditions, `repeat_policy` conditions, command substitution, and `params[].eval` run on the host. A child DAG does not take the sandbox of its parent.
+
+## What The Command Gets
+
+- It starts in the working directory at the host's path, and its changes there are on the host at once. Outputs (`DAGU_OUTPUT_FILE`), artifacts, and `stdout`/`stderr` work as on the host.
+- Variables: those of the image, then the step's `env`, `dotenv`, `secrets`, and params, the built-in variables, and `IS_SANDBOX=1`. No other variable of the Dagu process, and no program of `tools`. Install tools in the image or in a named sandbox.
+- It runs as root of the sandbox, in the shell that the step chooses or `/bin/sh`, which the image must have.
+- Network: without `network`, TCP to every public address; private addresses are refused. An entry is a host name, `*.example.com`, or an IP address, with port 443 unless one is written. `"*"` is every public address. `host.internal:5432` is port 5432 of the host's loopback, such as a local database: `network: ["*", "host.internal:5432"]`.
+- `harness.run` runs the CLI of its provider in the sandbox, never the host's. Dagu downloads Claude Code, Codex, and goose when the image lacks them. The CLI finds its API key in the step's variables, or a person signs it in once in a named sandbox with `dagu sandbox shell NAME`. Without `network`, the agent can send what it reads to any public address.
+
+## Keep The Host Safe
+
+A later step on the host that runs a file of the working directory, such as a script, a `Makefile`, the scripts of `package.json`, or the hooks of `.git` that `git commit` and `git push` run, does what the sandboxed command wrote there. Give such a step a sandbox too, with only the secrets that it needs:
+
+```yaml
+  - id: push
+    depends: fix
+    sandbox: true
+    secrets: [SHOP_TOKEN]
+    run: git push "https://x-access-token:$SHOP_TOKEN@github.com/acme/shop.git" HEAD
+```
+
+## Hosts And Commands
+
+- Linux on x86-64 or ARM64 with unprivileged user namespaces, and macOS on Apple silicon with the ARM64 build of Dagu. Other hosts cannot run a sandbox.
+- `dagu sandbox check` says whether the host can, and how to add what it lacks.
+- `dagu sandbox ls`, `shell NAME [-- COMMAND]`, `stop NAME`, and `rm NAME` list, open, stop, and delete named sandboxes. The page Sandboxes of the UI does the same.
+- The server configuration limits them: `sandbox.max_running`, `max_memory`, `max_disk`, `keep_unused`, and `deny_network`.
