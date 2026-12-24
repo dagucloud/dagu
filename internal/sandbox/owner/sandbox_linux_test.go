@@ -315,7 +315,13 @@ func TestMemoryLimit(t *testing.T) {
 	assert.Contains(t, err.Error(), "over its limit of 256MiB")
 	eventually(t, 30*time.Second, func() bool { return len(sandboxProcesses(namedDir("memory"))) == 0 },
 		"the sandbox ended")
-	assert.Equal(t, "empty", mustSh(t, sb, "test -e /mnt/fill || echo empty"))
+	// No command ran when the sandbox ended, so the test cannot know when
+	// the owner saw the end. A command just before fails as one in a
+	// sandbox that ends does.
+	eventually(t, 10*time.Second, func() bool {
+		out, err := sh(t, sb, "test -e /mnt/fill || echo empty")
+		return err == nil && out == "empty\n"
+	}, "the next command started the sandbox again, without the files in memory")
 }
 
 // TestDiskLimit checks that a write past the disk of the sandbox fails as

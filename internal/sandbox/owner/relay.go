@@ -19,6 +19,9 @@ const (
 	// streamTimeout bounds the wait of a command for a session stream of
 	// init.
 	streamTimeout = time.Minute
+	// endTimeout bounds the wait for the end of a sandbox whose stream of
+	// a command broke.
+	endTimeout = 5 * time.Second
 )
 
 // session is a command that runs in the sandbox, for a client.
@@ -98,6 +101,13 @@ func (o *owner) relay(client net.Conn, m machine, streams <-chan net.Conn) {
 		if err != nil {
 			if err != io.EOF {
 				o.log.Printf("a session of init: %v", err)
+			}
+			// A stream that broke before its command ended means that the
+			// sandbox ends. The client hears of it once the sandbox ended,
+			// so that its next command starts the sandbox again.
+			select {
+			case <-m.Done():
+			case <-time.After(endTimeout):
 			}
 			return
 		}
