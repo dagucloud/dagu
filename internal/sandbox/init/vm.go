@@ -255,8 +255,11 @@ func (v *vm) stop() {
 		// does. It fails while a process that did not end holds a file open
 		// to write, and the sync then writes the disk.
 		_ = unix.Mount("", fdPath(v.disk), "", unix.MS_REMOUNT|unix.MS_RDONLY, "")
+		// The sync can take long, and the deadline bounds only the wait for
+		// the host.
+		synced := v.syncDisk()
 		_ = v.control.SetWriteDeadline(time.Now().Add(stoppedTimeout))
-		if v.controlW.Write(wire.Stopped{Err: errorText(v.syncDisk())}) == nil {
+		if v.controlW.Write(wire.Stopped{Err: errorText(synced)}) == nil {
 			// Stopped could be lost on its way, as the VM powers off.
 			select {
 			case <-v.hostClosed:
