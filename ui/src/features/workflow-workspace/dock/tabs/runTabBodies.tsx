@@ -220,10 +220,15 @@ function stepHasNoOutput(run: RunTabProps['run'], step: string): boolean {
   );
 }
 
-/**
- * The outputs of one step that ran. Only a root run has the route; a sub-run
- * (and a step that no hook can ask for) shows the list of the run.
- */
+/** The run-level list would include the outputs of other steps. */
+export function SubRunStepOutputs() {
+  const { ts } = useI18n();
+  return (
+    <PanelMessage tone="muted" align="start" className="p-0">
+      {ts('The outputs of a step of a sub-run are not available here.')}
+    </PanelMessage>
+  );
+}
 function StepOutputsBody({
   details,
   step,
@@ -258,15 +263,7 @@ function StepOutputsBody({
     step,
     data,
   });
-  if (!readable) {
-    // The API has no route for the outputs of one step of a sub-run, and the
-    // list of the run holds the outputs of other steps.
-    return (
-      <PanelMessage tone="muted" align="start" className="p-0">
-        {ts('The outputs of a step of a sub-run are not available here.')}
-      </PanelMessage>
-    );
-  }
+  if (!readable) return <SubRunStepOutputs />;
   if (error && !data) {
     return (
       <PanelMessage tone="error" align="start" className="p-0">
