@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -86,7 +87,8 @@ func reachesDeletedNamespaces(commandName string) bool {
 // reachesDeletedNamespaces addresses, as other commands find it, and whether
 // it no longer exists. --namespace or DAGU_NAMESPACE may also give the ID of
 // a namespace that no longer exists while sandboxes of it stay on this host:
-// a namespace created again under its name has another ID.
+// a namespace created again under its name has another ID. The name of such
+// a namespace fails with an error that tells where its ID is.
 func sandboxNamespace(ctx *Context) (ns owner.Namespace, deleted bool, err error) {
 	if !ctx.Config.NamespacesEnabled {
 		return owner.Namespace{Name: namespace.DefaultName}, false, nil
@@ -110,10 +112,23 @@ func sandboxNamespace(ctx *Context) (ns owner.Namespace, deleted bool, err error
 		return owner.Namespace{}, false, err
 	}
 	i := slices.IndexFunc(infos, func(info owner.Info) bool { return info.Namespace.ID == name })
-	if i < 0 || exists[name] {
-		return owner.Namespace{}, false, unknownNamespaceError(ctx.Command, name)
+	if i >= 0 && !exists[name] {
+		return infos[i].Namespace, true, nil
 	}
-	return infos[i].Namespace, true, nil
+	if slices.ContainsFunc(infos, func(info owner.Info) bool {
+		return info.Namespace.ID != "" && !exists[info.Namespace.ID] && strings.EqualFold(info.Namespace.Name, name)
+	}) {
+		return owner.Namespace{}, false, deletedNamespaceError(ctx.Command, name)
+	}
+	return owner.Namespace{}, false, unknownNamespaceError(ctx.Command, name)
+}
+
+// deletedNamespaceError is the error of a command of sandboxes that gives the
+// name of a deleted namespace whose sandboxes stay on this host. The command
+// reaches them by the ID of that namespace alone.
+func deletedNamespaceError(cmd *cobra.Command, name string) error {
+	_, source := namespaceSource(cmd)
+	return fmt.Errorf("namespace %q does not exist; %s names it. A deleted namespace of that name has sandboxes on this host: run \"dagu sandbox ls\" to see its ID, which %s takes", name, source, source)
 }
 
 // namespaceIDs returns the IDs of the namespaces of registry.

@@ -53,8 +53,9 @@ func TestSandboxCommandOff(t *testing.T) {
 // the name of a deleted one has none of its sandboxes, and that ls, stop,
 // and rm reach a sandbox of the deleted namespace, which a namespace delete
 // leaves on the host, by the ID that ls shows, until its last sandbox is
-// deleted. The ID of a namespace that exists reaches none, and a shell makes
-// no sandbox in a namespace that does not exist.
+// deleted. The ID of a namespace that exists reaches none, nor does the name
+// of the deleted namespace, and a shell makes no sandbox in a namespace that
+// does not exist.
 func TestSandboxDeletedNamespace(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no sandbox exists on Windows, which moves no folder with a locked file in it")
@@ -77,6 +78,11 @@ func TestSandboxDeletedNamespace(t *testing.T) {
 	oldBox := makeSandbox(t, h, deleted, "dev")
 	_, err := dagu("namespace", "delete", "--yes", "team")
 	require.NoError(t, err)
+	// The name of the deleted namespace reaches none of its sandboxes, and
+	// the error tells where the ID that does is.
+	_, err = dagu("sandbox", "rm", "--namespace", "team", "dev")
+	require.EqualError(t, err, `namespace "team" does not exist; --namespace names it. A deleted namespace of that name has sandboxes on this host: run "dagu sandbox ls" to see its ID, which --namespace takes`)
+	assert.DirExists(t, oldBox)
 	created := team()
 	require.NotEqual(t, deleted.ID, created.ID)
 	newBox := makeSandbox(t, h, created, "dev")
