@@ -14,8 +14,8 @@ import (
 )
 
 // kind is what differs between the kinds of sandboxes: gVisor on Linux,
-// and later a virtual machine on macOS. Everything else of an owner is the
-// same for each kind.
+// and a virtual machine on macOS. Everything else of an owner is the same
+// for each kind.
 type kind interface {
 	// check returns what this host lacks to start a sandbox, and how to add
 	// it, or nil.
@@ -79,8 +79,9 @@ type machine interface {
 	// nil when the sandbox ended with a save of its files.
 	Done() <-chan struct{}
 	Err() error
-	// Restored tells whether the sandbox started with the kept files of its
-	// last save, and not with those of its image.
+	// Restored tells whether the sandbox started with the files that it
+	// kept, which hold those of its last save, and not with those of its
+	// image.
 	Restored() bool
 	// Discarded tells how the kept files were not as they were saved, for
 	// which the sandbox deleted them and started from its image, or is nil.

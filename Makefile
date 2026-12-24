@@ -363,39 +363,64 @@ sandbox-init:
 	done
 
 # sandbox builds dagu with the programs of sandboxes beside it, in
-# dagu-sandbox: the files of the gVisor release that dagu pins, checked
-# against their digests, and init, whose digest the build of dagu pins. Set
-# GOOS and GOARCH to build for another host, such as GOOS=linux on a Mac.
+# dagu-sandbox, and pins their digests in the build of dagu. For Linux, they
+# are the files of the gVisor release that dagu pins, checked against their
+# digests, and init. For macOS, they are the parts of the VM that sandbox-vm
+# builds. Set GOOS and GOARCH to build for another host, such as GOOS=linux
+# on a Mac.
+SANDBOX_DIR=${BIN_DIR}/dagu-sandbox
 SANDBOX_INIT_DIGEST=github.com/dagucloud/dagu/v2/internal/sandbox/gvisor.initSHA256
-SANDBOX_PROGRAMS=GOOS=$$(go env GOHOSTOS) GOARCH=$$(go env GOHOSTARCH) go run ./internal/sandbox/gvisor/fetch -arch $$(go env GOARCH) -dir ${BIN_DIR}/dagu-sandbox
+SANDBOX_VM_PKG=github.com/dagucloud/dagu/v2/internal/sandbox/vm
+SANDBOX_PROGRAMS=GOOS=$$(go env GOHOSTOS) GOARCH=$$(go env GOHOSTARCH) go run ./internal/sandbox/gvisor/fetch -arch $$(go env GOARCH) -dir ${SANDBOX_DIR}
+# SANDBOX_GOOS is the system of the build: GOOS of the command line or of the
+# environment, or else of this host. The make of macOS does not give the
+# variables of its command line to $(shell).
+SANDBOX_GOOS=$(or $(GOOS),$(shell go env GOOS))
+ifeq ($(SANDBOX_GOOS),darwin)
+SANDBOX_PROGRAM_TARGETS=sandbox-vm
+# SANDBOX_PINS sets flags to the flags of the linker that pin the digests.
+SANDBOX_PINS=helper=$$(shasum -a 256 ${SANDBOX_DIR}/dagu-sandbox-vm | cut -d' ' -f1) && \
+	initrd=$$(shasum -a 256 ${SANDBOX_DIR}/vm-initrd | cut -d' ' -f1) && \
+	flags="-X '$(SANDBOX_VM_PKG).helperSHA256=$$helper' -X '$(SANDBOX_VM_PKG).initrdSHA256=$$initrd'"
+# The cases that run a program of the test in the VM need a build of the
+# tests for Linux.
+SANDBOX_TEST_GUEST=GOOS=linux GOARCH=arm64 go test -c -o ${BIN_DIR}/sandbox-owner-linux-arm64.test ./internal/sandbox/owner
+else
+SANDBOX_PROGRAM_TARGETS=
+SANDBOX_PINS=digest=$$(${SANDBOX_PROGRAMS}) && flags="-X '$(SANDBOX_INIT_DIGEST)=$$digest'"
+SANDBOX_TEST_GUEST=true
+endif
 .PHONY: sandbox
-sandbox:
+sandbox: ${SANDBOX_PROGRAM_TARGETS}
 	@printf '%b\n' "${COLOR_GREEN}Building dagu with the programs of sandboxes...${COLOR_RESET}"
-	@mkdir -p ${BIN_DIR}/dagu-sandbox
-	@digest=$$(${SANDBOX_PROGRAMS}) && \
-		go build -tags "$(GO_BUILD_TAGS)" -ldflags="$(LDFLAGS) -X '$(SANDBOX_INIT_DIGEST)=$$digest'" -o ${BIN_DIR}/${APP_BIN_NAME} ./cmd
+	@mkdir -p ${SANDBOX_DIR}
+	@${SANDBOX_PINS} && \
+		go build -tags "$(GO_BUILD_TAGS)" -ldflags="$(LDFLAGS) $$flags" -o ${BIN_DIR}/${APP_BIN_NAME} ./cmd
 
 # sandbox-test builds the tests of real sandboxes, of package owner, as
-# sandbox-owner.test beside the programs of sandboxes. The documentation of
-# the package tells how to run them.
+# sandbox-owner.test beside the programs of sandboxes, and on macOS also as
+# sandbox-owner-linux-arm64.test. The documentation of the package tells how
+# to run them.
 .PHONY: sandbox-test
-sandbox-test:
+sandbox-test: ${SANDBOX_PROGRAM_TARGETS}
 	@printf '%b\n' "${COLOR_GREEN}Building the tests of sandboxes...${COLOR_RESET}"
-	@mkdir -p ${BIN_DIR}/dagu-sandbox
-	@digest=$$(${SANDBOX_PROGRAMS}) && \
-		go test -c -ldflags="-X '$(SANDBOX_INIT_DIGEST)=$$digest'" -o ${BIN_DIR}/sandbox-owner.test ./internal/sandbox/owner
+	@mkdir -p ${SANDBOX_DIR}
+	@${SANDBOX_PINS} && \
+		go test -c -ldflags="$$flags" -o ${BIN_DIR}/sandbox-owner.test ./internal/sandbox/owner
+	@${SANDBOX_TEST_GUEST}
 
-# sandbox-vm builds what the VM of a sandbox on a Mac needs: the helper that
-# starts it, the guest kernel, and the initial RAM disk with init and mke2fs.
-# internal/sandbox/vm/README.md describes them.
+# sandbox-vm builds the programs of the VM of a sandbox on a Mac, in
+# dagu-sandbox: the helper that starts it, the guest kernel, and the initial
+# RAM disk with init and mke2fs. internal/sandbox/vm/README.md describes
+# them.
 SANDBOX_VM_DIR=${LOCAL_DIR}/sandbox-vm
 .PHONY: sandbox-vm
 sandbox-vm: sandbox-vm-helper sandbox-init
 	@printf '%b\n' "${COLOR_GREEN}Building the VM of sandboxes...${COLOR_RESET}"
 	@internal/sandbox/vm/kernel/fetch.sh ${SANDBOX_VM_DIR}
-	@cp ${SANDBOX_VM_DIR}/kernel ${BIN_DIR}/dagu-sandbox-vm-kernel
+	@cp ${SANDBOX_VM_DIR}/kernel ${SANDBOX_DIR}/vm-kernel
 	@go run ./internal/sandbox/vm/initrd -init ${BIN_DIR}/dagu-sandbox-init-linux-arm64 \
-		-mke2fs ${SANDBOX_VM_DIR}/mke2fs -o ${BIN_DIR}/dagu-sandbox-vm-initrd
+		-mke2fs ${SANDBOX_VM_DIR}/mke2fs -o ${SANDBOX_DIR}/vm-initrd
 
 # sandbox-vm-helper builds the helper that starts the VM of a sandbox, signed
 # ad hoc with the entitlement that the Virtualization framework requires.
@@ -404,11 +429,11 @@ SANDBOX_VM_HELPER_BUILD=swift build -c release --package-path internal/sandbox/v
 .PHONY: sandbox-vm-helper
 sandbox-vm-helper:
 	@printf '%b\n' "${COLOR_GREEN}Building the helper of sandbox VMs...${COLOR_RESET}"
-	@mkdir -p ${BIN_DIR}
+	@mkdir -p ${SANDBOX_DIR}
 	@${SANDBOX_VM_HELPER_BUILD}
-	@cp "$$(${SANDBOX_VM_HELPER_BUILD} --show-bin-path)/dagu-sandbox-vm" ${BIN_DIR}/dagu-sandbox-vm
+	@cp "$$(${SANDBOX_VM_HELPER_BUILD} --show-bin-path)/dagu-sandbox-vm" ${SANDBOX_DIR}/dagu-sandbox-vm
 	@codesign --force --sign - --options runtime \
-		--entitlements internal/sandbox/vm/helper/entitlements.plist ${BIN_DIR}/dagu-sandbox-vm
+		--entitlements internal/sandbox/vm/helper/entitlements.plist ${SANDBOX_DIR}/dagu-sandbox-vm
 
 # bin-e2e builds the go application for browser E2E tests.
 .PHONY: bin-e2e

@@ -34,3 +34,19 @@ func TestDAGSchemaSandboxName(t *testing.T) {
 		require.Error(t, validate(named(name)), name)
 	}
 }
+
+// The memory of a sandbox is at least 64MiB, as the loader checks it.
+func TestDAGSchemaSandboxMemory(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveDAGSchema(t)
+	validate := func(memory string) error {
+		return resolved.Validate(mustParseYAMLDocument(t, "steps:\n  - run: ls\n    sandbox: {image: 'node:22', memory: "+memory+"}\n"))
+	}
+	for _, memory := range []string{"64MiB", "70MiB", "100MiB", "4096MiB", "1GiB"} {
+		require.NoError(t, validate(memory), memory)
+	}
+	for _, memory := range []string{"63MiB", "6MiB", "10MiB", "0GiB", "64MB"} {
+		require.Error(t, validate(memory), memory)
+	}
+}

@@ -4,23 +4,18 @@
 package gvisor
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
 
 // Version is the release of gVisor that this release of Dagu runs.
 const Version = "20261223.0"
-
-// ProgramsDir is the name of the folder beside the executable of Dagu that
-// holds the programs of sandboxes.
-const ProgramsDir = "dagu-sandbox"
 
 const (
 	runscFile = "runsc"
@@ -80,7 +75,7 @@ func FindPrograms() (Programs, error) {
 	if err != nil {
 		return Programs{}, fmt.Errorf("find the executable of this process: %w", err)
 	}
-	return Programs{Dir: filepath.Join(filepath.Dir(exe), ProgramsDir)}, nil
+	return Programs{Dir: filepath.Join(filepath.Dir(exe), sandbox.ProgramsDir)}, nil
 }
 
 // Runsc returns the path of runsc.
@@ -102,7 +97,7 @@ func (p Programs) Verify() error {
 	files = append(files, File{Path: initFile, SHA256: initSHA256})
 	var errs []error
 	for _, f := range files {
-		if err := verifyFile(filepath.Join(p.Dir, filepath.FromSlash(f.Path)), f.SHA256); err != nil {
+		if err := sandbox.VerifyFile(filepath.Join(p.Dir, filepath.FromSlash(f.Path)), f.SHA256); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -126,22 +121,3 @@ func (e *ProgramsError) Error() string {
 }
 
 func (e *ProgramsError) Unwrap() error { return e.Err }
-
-func verifyFile(path, want string) error {
-	f, err := os.Open(path) //nolint:gosec // a program of the folder of programs
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("%s is missing", path)
-		}
-		return err
-	}
-	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return fmt.Errorf("read %s: %w", path, err)
-	}
-	if got := hex.EncodeToString(h.Sum(nil)); got != want {
-		return fmt.Errorf("%s has the digest %s instead of %s", path, got, want)
-	}
-	return nil
-}

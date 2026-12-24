@@ -97,6 +97,7 @@ func Open(ctx context.Context, host Host, req Request) (*Sandbox, error) {
 	if err != nil {
 		return nil, fmt.Errorf("identify the build of dagu: %w", err)
 	}
+	cfg.Build = build
 	ask := request{Lease: &leaseRequest{Build: build, Settings: set, Login: req.Login, MaxDisk: host.MaxDisk}}
 	// A wait for an owner of another build is no attempt: that owner ends
 	// once the sandbox is idle.
