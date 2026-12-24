@@ -165,6 +165,23 @@ func TestMasker_MaskString(t *testing.T) {
 			input:    `PW="hé\u00a0llo\x1b\u3000\v" NEXT="1"`,
 			expected: `PW="*******" NEXT="1"`,
 		},
+		{
+			name: "secret that ends in a backslash as a quoted param",
+			sources: SourcedEnvVars{
+				Secrets: []string{`TOKEN=a"b\`},
+			},
+			input:    `PW="a\"b\x5c" NEXT="1"`,
+			expected: `PW="*******" NEXT="1"`,
+		},
+		// The output of dag.enqueue holds the params of the child as JSON.
+		{
+			name: "secrets in quoted params inside JSON text",
+			sources: SourcedEnvVars{
+				Secrets: []string{`ONE=a"b\c<é`, `TWO=d"e\`},
+			},
+			input:    `{"params":"A=\"a\\\"b\\\\c<é\" B=\"d\\\"e\\x5c\""} {"html":"a\\\"b\\\\c\u003cé"}`,
+			expected: `{"params":"A=\"*******\" B=\"*******\""} {"html":"*******"}`,
+		},
 	}
 
 	for _, tt := range tests {
