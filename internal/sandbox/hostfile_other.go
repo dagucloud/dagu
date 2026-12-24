@@ -25,8 +25,3 @@ func OpenFile(path string, flag int, perm os.FileMode) (*os.File, error) {
 func MkdirAll(path string, perm os.FileMode) error {
 	return fileutil.MkdirAll(path, perm)
 }
-
-// RemoveAll removes path and all it holds.
-func RemoveAll(path string) error {
-	return fileutil.RemoveAll(path)
-}

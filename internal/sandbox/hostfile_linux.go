@@ -44,13 +44,6 @@ func MkdirAll(path string, perm os.FileMode) error {
 	return unix.Close(fd)
 }
 
-// RemoveAll removes path and all it holds, as os.RemoveAll does. Below
-// path, it removes a symbolic link that a program puts in place of a folder
-// meanwhile rather than follow it.
-func RemoveAll(path string) error {
-	return os.RemoveAll(path)
-}
-
 // walk opens the folder at path one folder at a time from the root folder,
 // and fails at one that is a symbolic link. With mkdir set, it makes each
 // folder that does not exist with perm.

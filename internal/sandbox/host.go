@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strconv"
 	"strings"
 )
 
@@ -59,20 +58,4 @@ func VerifyFile(path, want string) error {
 		return fmt.Errorf("%s has the digest %s instead of %s", path, got, want)
 	}
 	return nil
-}
-
-// FormatSize writes n bytes as the key sandbox takes a size, in MiB or GiB,
-// with a decimal place when n is not a whole number of them.
-func FormatSize(n int64) string {
-	const mib, gib = 1 << 20, 1 << 30
-	switch {
-	case n%gib == 0:
-		return strconv.FormatInt(n/gib, 10) + "GiB"
-	case n >= gib:
-		return strconv.FormatFloat(float64(n)/gib, 'f', 1, 64) + "GiB"
-	case n%mib == 0:
-		return strconv.FormatInt(n/mib, 10) + "MiB"
-	default:
-		return strconv.FormatFloat(float64(n)/mib, 'f', 1, 64) + "MiB"
-	}
 }

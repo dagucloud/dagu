@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -22,6 +23,8 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
+
+	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
 
 // TestOwnerDir checks that the owner, which outlives the process of the
@@ -285,4 +288,15 @@ func awaitCapture(t *testing.T, dir string) {
 func lastSave(dir string) string {
 	target, _ := os.Readlink(filepath.Join(dir, "sandbox", "saved"))
 	return target
+}
+
+// fillMemory runs a command in sb whose writers each write mib MiB to a
+// file in /mnt/fill, a file system in memory, at once, and then sleeps. It
+// returns the error of the command.
+func fillMemory(t *testing.T, sb *owner.Sandbox, writers, mib int) error {
+	t.Helper()
+	_, err := sh(t, sb, fmt.Sprintf("mkdir -p /mnt/fill && mount -t tmpfs -o size=1g tmpfs /mnt/fill && "+
+		"for i in $(seq %d); do dd if=/dev/zero of=/mnt/fill/$i bs=1M count=%d 2>/dev/null & done; wait; sleep 60",
+		writers, mib))
+	return err
 }

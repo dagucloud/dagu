@@ -41,7 +41,6 @@ Not implemented yet:
 - `sandbox.max_running`, `sandbox.keep_unused`, and the deletions of
   [Disk Space](#disk-space).
 - [Commands](#commands), and [UI and REST API](#ui-and-rest-api).
-- The sockets and named pipes of shared folders of [Files](#files).
 - The rule of [Excluded Folders](#excluded-folders) that the host's folder is
   not visible: a command still sees it below `/.dagu/shares` (#5611).
 
