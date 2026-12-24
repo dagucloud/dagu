@@ -229,12 +229,14 @@ was not written yet is lost. gVisor holds what was written to the image's files
 only while it runs, so Dagu saves it before the sandbox stops or ends at its
 memory limit, and a named sandbox also once no step has used it for half a
 minute. A save writes all that the sandbox ever wrote, and the half minute
-spares steps that follow each other from it. A step that comes during a save
-gets the sandbox at once, and its commands wait only while gVisor writes the
-save, which pauses the sandbox. The end of a DAG run deletes its sandbox without
-a save. A sandbox that is killed comes back as it was last saved, and the log of
-the next step says that it may lack changes. Either loses installed tools at
-most, because the results are in the working directory.
+spares steps that follow each other from it. A step that comes during the save
+of an idle sandbox gets it at once, and its commands wait only while gVisor
+writes the save, which pauses the sandbox. A step that comes while the sandbox
+ends at its memory limit waits for the end, and starts it again. The end of a
+DAG run deletes its sandbox without a save. A sandbox that is killed comes back
+as it was last saved, and the log of the next step says that it may lack
+changes. Either loses installed tools at most, because the results are in the
+working directory.
 
 ### Files
 
