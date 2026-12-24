@@ -92,6 +92,20 @@ steps:
       .frameLocator('iframe[title="HTML artifact preview"]')
       .getByRole('heading', { name: 'Artifact report' })
   ).toBeVisible();
+  // The preview fills the panel, less its padding, and keeps the light scheme
+  // of its white background in the dark theme.
+  const htmlFrame = page.getByTitle('HTML artifact preview');
+  await expect
+    .poll(async () => {
+      const panel = await htmlPreview.boundingBox();
+      const frame = await htmlFrame.boundingBox();
+      return panel && frame ? panel.height - frame.height : Infinity;
+    })
+    .toBeLessThanOrEqual(40);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
+  await expect(htmlFrame).toHaveCSS('color-scheme', 'light');
+  await page.emulateMedia({ colorScheme: null });
   await page.keyboard.press('Tab');
   const embeddedControl = page
     .frameLocator('iframe[title="HTML artifact preview"]')

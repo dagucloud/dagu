@@ -455,7 +455,11 @@ export function ArtifactFilePreview({
           </div>
         ) : preview.kind === 'html' ? (
           <div
-            className={cn('space-y-3', fillHeight && 'flex min-h-0 flex-col')}
+            className={cn(
+              'space-y-3',
+              fillHeight && 'flex min-h-0 flex-col',
+              fillHeight && htmlViewMode === 'preview' && 'h-full'
+            )}
           >
             {previewTruncatedNotice ? (
               <div className="rounded-md border border-dashed border-border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
