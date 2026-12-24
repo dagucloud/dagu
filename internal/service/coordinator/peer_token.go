@@ -282,20 +282,27 @@ func (a *PeerTokenAuth) authorize(ctx context.Context, method string) error {
 	if got != "" && a.token != "" && subtle.ConstantTimeCompare([]byte(got), []byte(a.token)) == 1 {
 		return nil
 	}
-	hint := ""
-	if !administration && a.workerCA != nil {
-		hint = fmt.Sprintf(inviteHintFormat, dialedAddress(ctx))
-	}
 	require := a.require || administration
 	switch {
 	case got != "" && (a.configured || require):
-		return reasonedRefusal(codes.Unauthenticated, reasonPeerAuthMismatch, peerTokenMismatchMessage+hint)
+		return a.refusal(ctx, administration, reasonPeerAuthMismatch, peerTokenMismatchMessage)
 	case got == "" && require:
-		return reasonedRefusal(codes.Unauthenticated, reasonPeerAuthMissing, peerTokenMissingMessage+hint)
+		return a.refusal(ctx, administration, reasonPeerAuthMissing, peerTokenMissingMessage)
 	case got != "":
 		a.warnOtherToken(ctx, method)
 	}
 	return nil
+}
+
+// refusal refuses a call for its peer token with reason and message. On a
+// coordinator that takes invites, the message also names the command that lets
+// a worker join, except for administration calls, which an invite does not
+// admit.
+func (a *PeerTokenAuth) refusal(ctx context.Context, administration bool, reason, message string) error {
+	if !administration && a.workerCA != nil {
+		message += fmt.Sprintf(inviteHintFormat, dialedAddress(ctx))
+	}
+	return reasonedRefusal(codes.Unauthenticated, reason, message)
 }
 
 // hasOwnCertificate reports whether the caller proved a client certificate
