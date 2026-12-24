@@ -181,6 +181,9 @@ step on the host. The exit code of the step is the exit code of its command.
 
 - With a name, a step uses the sandbox of that name in the run's namespace on the
   host. Steps of every DAG and run of the namespace that use the name share it.
+  A namespace created again under the name of a deleted one is another
+  namespace, as [Spec 102](102-namespaces.md) says, and has none of its
+  sandboxes.
 - Without a name, it uses a sandbox of its DAG run. Steps of the run whose objects
   are equal once `image` resolves share it, where an object without `image` has
   `node:26`. Dagu deletes it when the run ends, also when the run fails. A retry
@@ -520,16 +523,16 @@ both values. So does `dagu sandbox shell` of a sandbox whose `memory` is over
 - Before Dagu makes a sandbox or adds an image or a build of a CLI, it brings the
   space in use below `max_disk`. It deletes images and builds of CLIs that no
   sandbox uses, in the order of their last use, and then stopped named sandboxes,
-  in the order of theirs. If that is not enough, the step or the shell fails, and
-  names the limit and the sandboxes that only a person can delete.
+  in the order of theirs. If that is not enough, the step or the shell fails. Its
+  error names the limit and the sandboxes of its namespace that only a person can
+  delete, and gives the space that those of other namespaces take.
 - Dagu never deletes a sandbox that is in use, nor a build of a CLI from when a
   step or a shell takes it until it ends, and never changes files of a working
   directory to free space.
-- Deleting a namespace deletes none of its named sandboxes. They stay on the host
-  under the name of the namespace, and this section applies to them as to others.
-  A person stops and deletes them with the [commands](#commands) or on the
-  [page](#ui-and-rest-api), by the exact name of the namespace, case included. No
-  step or shell makes a sandbox in a namespace that does not exist.
+- Deleting a namespace deletes none of its named sandboxes. They stay on the host,
+  and this section applies to them as to others. A person stops and deletes them
+  with the [commands](#commands) or on the [page](#ui-and-rest-api). No step or
+  shell makes a sandbox in a namespace that does not exist.
 
 A DAG run leaves nothing on the host that this section does not count, except its
 working directory, logs, and artifacts.
@@ -560,8 +563,10 @@ working directory, logs, and artifacts.
 
 The commands act on the host that they run on, and need the rights of the user that
 runs Dagu there. All but `check` take `--namespace`, like other commands. `ls`,
-`stop`, and `rm` also take a namespace that no longer exists while sandboxes of it
-stay on the host. `shell` takes only one that exists.
+`stop`, and `rm` also take the ID of a namespace that no longer exists while
+sandboxes of it stay on the host, and the ID alone, since a namespace created
+again may have its name. `ls` shows that ID beside the name that the namespace
+had. `shell` takes only a namespace that exists.
 
 `shell` makes a sandbox with the defaults of [the field](#the-field-sandbox), and
 from the image of `--image` if it is given. A step that uses the sandbox later
@@ -602,9 +607,10 @@ of the same name:
 | Open a terminal, also in a sandbox that does not exist yet | The role `admin`, and the web terminal turned on with `terminal.enabled` |
 
 - The page shows the sandboxes of a namespace that no longer exists to a person
-  who can see the DAGs of every namespace. A stop of one needs the right to run
-  the DAGs of every namespace, and a deletion the role `admin` in every
-  namespace. No terminal opens in it.
+  who can see the DAGs of every namespace, marked apart from those of a
+  namespace that has its name now. A stop of one needs the right to run the
+  DAGs of every namespace, and a deletion the role `admin` in every namespace.
+  No terminal opens in it. The REST API names such a namespace by its ID.
 - Before a deletion, the UI says that installed tools and sign-ins go too.
 - A terminal is a shell of `dagu sandbox shell`: the sandbox is in use while it is
   open, and Dagu never deletes that sandbox by itself from then on. The limits of

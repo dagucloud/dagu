@@ -2915,7 +2915,7 @@ export interface paths {
         };
         /**
          * List the named sandboxes of this host
-         * @description Lists the named sandboxes of the host that the server runs on, in every namespace where the caller can see the DAGs, ordered by namespace and name. A caller who can see the DAGs of every namespace also sees the sandboxes of namespaces that no longer exist, which a namespace delete leaves. Their sizes are those that the last save or cleanup of each measured. The list reads the folder of each sandbox and nothing else; nothing refreshes it but another request.
+         * @description Lists the named sandboxes of the host that the server runs on, in every namespace where the caller can see the DAGs, ordered by namespace and name. A caller who can see the DAGs of every namespace also sees the sandboxes of namespaces that no longer exist, which a namespace delete leaves, each with deletedNamespaceId. Their sizes are those that the last save or cleanup of each measured. The list reads the folder of each sandbox and nothing else; nothing refreshes it but another request.
          */
         get: operations["listSandboxes"];
         put?: never;
@@ -9973,6 +9973,8 @@ export interface components {
         Sandbox: {
             /** @description Name of the namespace that the sandbox belongs to */
             namespace: string;
+            /** @description Set only when the namespace of the sandbox no longer exists: the ID of that namespace, which the paths of stop and delete take in place of its name. namespace is then the name that it had, which a namespace that exists may have too */
+            deletedNamespaceId?: string;
             name: string;
             state: components["schemas"]["SandboxState"];
             /** @description The image that the sandbox was made from */
@@ -13811,7 +13813,7 @@ export interface components {
         NamespaceSearchSelector: string;
         /** @description A GitHub account's numeric ID, as listSyncGitHubAccounts returns it */
         GitHubAccountID: string;
-        /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
+        /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
         SandboxNamespace: string;
         /** @description Name of a sandbox: 1 to 63 lowercase letters, digits, and '-', starting with a letter or a digit */
         SandboxName: string;
@@ -23435,7 +23437,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
+                /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
                 namespace: components["parameters"]["SandboxNamespace"];
                 /** @description Name of a sandbox: 1 to 63 lowercase letters, digits, and '-', starting with a letter or a digit */
                 name: components["parameters"]["SandboxName"];
@@ -23497,7 +23499,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
+                /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
                 namespace: components["parameters"]["SandboxNamespace"];
                 /** @description Name of a sandbox: 1 to 63 lowercase letters, digits, and '-', starting with a letter or a digit */
                 name: components["parameters"]["SandboxName"];

@@ -24,6 +24,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
 
 // A sandbox of a run without an image is the sandbox of a run with the
@@ -142,9 +143,9 @@ func TestLogin(t *testing.T) {
 // sandbox, with the namespace of a sandbox outside the default one. A
 // sandbox of a run, which ends with the run, has none.
 func TestSignInCommand(t *testing.T) {
-	assert.Equal(t, "dagu sandbox shell dev -- claude", (&Sandbox{namespace: namespace.DefaultName, name: "dev"}).SignInCommand("claude"))
-	assert.Equal(t, "dagu sandbox shell --namespace ops dev -- codex", (&Sandbox{namespace: "ops", name: "dev"}).SignInCommand("codex"))
-	assert.Empty(t, (&Sandbox{namespace: namespace.DefaultName}).SignInCommand("claude"))
+	assert.Equal(t, "dagu sandbox shell dev -- claude", (&Sandbox{namespace: owner.Namespace{Name: namespace.DefaultName}, name: "dev"}).SignInCommand("claude"))
+	assert.Equal(t, "dagu sandbox shell --namespace ops dev -- codex", (&Sandbox{namespace: owner.Namespace{Name: "ops"}, name: "dev"}).SignInCommand("codex"))
+	assert.Empty(t, (&Sandbox{namespace: owner.Namespace{Name: namespace.DefaultName}}).SignInCommand("claude"))
 }
 
 // The log names each refused destination once, and at most

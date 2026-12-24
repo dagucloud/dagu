@@ -595,7 +595,7 @@ func namespaceBackoff(backoff schedulerstate.RestartBackoffStore, p namespace.Na
 // namespaceRunManager returns the manager of the runs of p, or of the library
 // DAGs that run in p when library is set.
 func namespaceRunManager(cfg *config.Config, p namespace.Namespace, stores *persisfile.NamespaceStores, library bool) runtime.Manager {
-	opts := []runtime.ManagerOption{runtime.WithManagerNamespace(p.Name)}
+	opts := []runtime.ManagerOption{runtime.WithManagerNamespace(p)}
 	if library {
 		opts = append(opts, runtime.WithManagerLibrary())
 	}

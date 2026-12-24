@@ -317,15 +317,19 @@ func TestSandboxInUse(t *testing.T) {
 
 // While namespaces are on, dagu sandbox ls lists the named sandboxes of
 // every namespace, with a column NAMESPACE, and --namespace narrows the
-// list to one namespace. A namespace that no longer exists keeps its
-// sandboxes, which ls and rm reach.
+// list to one namespace. A namespace created again under the name of a
+// deleted one starts with no sandbox, for its shells and its steps alike.
+// The deleted namespace keeps its sandboxes, which ls shows with the ID of
+// the namespace, and which ls and rm reach by that ID.
 func TestSandboxNamespaces(t *testing.T) {
 	t.Parallel()
 
-	h := newSandboxHost(t, "DAGU_EXPERIMENTAL_NAMESPACES=true")
+	namespaces := t.TempDir()
+	h := newSandboxHost(t, "DAGU_EXPERIMENTAL_NAMESPACES=true", "DAGU_NAMESPACES_DIR="+namespaces)
 	h.dagu.RunWithEnv(h.env, "namespace", "create", "team").ExpectExitCode(0)
 	for _, ns := range []string{"default", "team"} {
-		shell := h.dagu.RunWithEnv(h.env, "sandbox", "shell", "--namespace", ns, "--image", alpine, "dev", "--", "true")
+		shell := h.dagu.RunWithEnv(h.env, "sandbox", "shell", "--namespace", ns, "--image", alpine, "dev", "--",
+			"sh", "-c", "echo secret > /root/token")
 		shell.ExpectExitCode(0)
 	}
 
@@ -344,18 +348,38 @@ func TestSandboxNamespaces(t *testing.T) {
 	require.Equal(t, []string{"team", "dev", "running", alpine}, rows[1][:4])
 
 	h.dagu.RunWithEnv(h.env, "namespace", "delete", "--yes", "team").ExpectExitCode(0)
-	ls = h.dagu.RunWithEnv(h.env, "sandbox", "ls", "--namespace", "team")
+	h.dagu.RunWithEnv(h.env, "namespace", "create", "team").ExpectExitCode(0)
+	shell := h.dagu.RunWithEnv(h.env, "sandbox", "shell", "--namespace", "team", "--image", alpine, "dev", "--",
+		"sh", "-c", "cat /root/token 2>/dev/null || echo missing")
+	shell.ExpectExitCode(0)
+	shell.ExpectStdout("missing\n")
+	require.NoError(t, os.MkdirAll(filepath.Join(namespaces, "team"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(namespaces, "team", "look.yaml"),
+		[]byte("sandbox: { name: dev, image: "+alpine+" }\nsteps:\n  - id: look\n    run: test ! -e /root/token\n"), 0o600))
+	look := h.dagu.RunWithEnv(h.env, "start", "--namespace", "team", "look")
+	require.Equal(t, 0, look.ExitCode(), "stdout:\n%s\nstderr:\n%s", look.Stdout(), look.Stderr())
+
+	ls = h.dagu.RunWithEnv(h.env, "sandbox", "ls", "--json")
 	ls.ExpectExitCode(0)
-	rows = tableRows(t, ls.Stdout())
-	require.Len(t, rows, 2, ls.Stdout())
-	require.Equal(t, []string{"team", "dev"}, rows[1][:2])
-	rm := h.dagu.RunWithEnv(h.env, "sandbox", "rm", "--namespace", "team", "dev")
+	var sandboxes []struct{ Namespace, DeletedNamespaceID, Name string }
+	require.NoError(t, json.Unmarshal([]byte(ls.Stdout()), &sandboxes))
+	require.Len(t, sandboxes, 3, ls.Stdout())
+	deleted := sandboxes[2].DeletedNamespaceID
+	require.NotEmpty(t, deleted, ls.Stdout())
+	require.Equal(t, []struct{ Namespace, DeletedNamespaceID, Name string }{
+		{"default", "", "dev"}, {"team", "", "dev"}, {"team", deleted, "dev"},
+	}, sandboxes)
+	label := "team (deleted, ID " + deleted + ")"
+	ls = h.dagu.RunWithEnv(h.env, "sandbox", "ls", "--namespace", deleted)
+	ls.ExpectExitCode(0)
+	require.Contains(t, ls.Stdout(), label)
+	rm := h.dagu.RunWithEnv(h.env, "sandbox", "rm", "--namespace", deleted, "dev")
 	rm.ExpectExitCode(0)
-	rm.ExpectStdout("Deleted sandbox dev of namespace team.\n")
+	rm.ExpectStdout("Deleted sandbox dev of namespace " + label + ".\n")
 	// Once its last sandbox is deleted, the namespace is unknown.
-	ls = h.dagu.RunWithEnv(h.env, "sandbox", "ls", "--namespace", "team")
+	ls = h.dagu.RunWithEnv(h.env, "sandbox", "ls", "--namespace", deleted)
 	ls.ExpectNonZeroExitCode()
-	ls.ExpectStderrContains(`namespace "team" does not exist`)
+	ls.ExpectStderrContains(`namespace "` + deleted + `" does not exist`)
 }
 
 // The sandbox of a run without a name is its own.

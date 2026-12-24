@@ -42,6 +42,8 @@ type space struct {
 	host   string
 	images *image.Store
 	limits limits
+	// ns is the namespace of the step or the shell that needs the space.
+	ns Namespace
 }
 
 // usage is what takes space on a host.
@@ -59,9 +61,7 @@ type usage struct {
 
 // box is a sandbox on a host.
 type box struct {
-	dir string
-	// name is <namespace>/<name> for a named sandbox.
-	name   string
+	dir    string
 	digest digest.Digest
 	size   int64
 	used   time.Time
@@ -74,7 +74,11 @@ type diskFullError struct {
 	// newImage tells that the image of the new sandbox stayed, which no
 	// sandbox needs.
 	newImage bool
-	kept     []box
+	// kept holds the named sandboxes of the namespace that needs the space
+	// that only a person deletes, and others those of other namespaces.
+	// The error names only the former: a deleted namespace has the name of
+	// one created again under its name.
+	kept, others []box
 }
 
 func (e *diskFullError) Error() string {
@@ -84,14 +88,21 @@ func (e *diskFullError) Error() string {
 	}
 	msg := fmt.Sprintf("the images, builds of agent CLIs, and sandboxes of this host take %s, and sandbox.max_disk is %s: Dagu deleted %s, each build of an agent CLI that no step or shell uses, and each stopped named sandbox in which no person opened a shell",
 		formatBytes(e.used), formatBytes(e.max), images)
-	if len(e.kept) == 0 {
-		return msg
+	if len(e.kept) > 0 {
+		names := make([]string, len(e.kept))
+		for i, b := range e.kept {
+			names[i] = fmt.Sprintf("%s (%s)", filepath.Base(b.dir), formatBytes(b.size))
+		}
+		msg += ". Only a person can delete the named sandboxes of this namespace in which a person opened a shell: " + strings.Join(names, ", ")
 	}
-	names := make([]string, len(e.kept))
-	for i, b := range e.kept {
-		names[i] = fmt.Sprintf("%s (%s)", b.name, formatBytes(b.size))
+	if len(e.others) > 0 {
+		var size int64
+		for _, b := range e.others {
+			size += b.size
+		}
+		msg += ". Named sandboxes of other namespaces in which a person opened a shell, which only a person can delete, take " + formatBytes(size)
 	}
-	return msg + ". Only a person can delete the named sandboxes in which a person opened a shell: " + strings.Join(names, ", ")
+	return msg
 }
 
 // withDiskLock runs fn while the process holds disk.lock of host.
@@ -161,7 +172,6 @@ func (s space) usage(skip string) (*usage, error) {
 			// The end of its run deletes a sandbox of a run.
 			continue
 		}
-		b.name = filepath.Base(filepath.Dir(dir)) + "/" + filepath.Base(dir)
 		if kept {
 			u.kept = append(u.kept, b)
 		} else {
@@ -289,10 +299,24 @@ func (s space) fit(ctx context.Context, u *usage, keep digest.Digest) error {
 				return err
 			}
 		default:
-			return &diskFullError{used: u.total, max: s.limits.MaxDisk, newImage: keep != "" && u.needs[keep] == 0, kept: u.kept}
+			return s.fullError(u, keep)
 		}
 	}
 	return nil
+}
+
+// fullError is the error of fit when the space in use stays at or over
+// max_disk with u, and keep is the image of the new sandbox.
+func (s space) fullError(u *usage, keep digest.Digest) *diskFullError {
+	e := &diskFullError{used: u.total, max: s.limits.MaxDisk, newImage: keep != "" && u.needs[keep] == 0}
+	for _, b := range u.kept {
+		if s.ns.holds(s.host, b.dir) {
+			e.kept = append(e.kept, b)
+		} else {
+			e.others = append(e.others, b)
+		}
+	}
+	return e
 }
 
 func (s space) deleteImage(ctx context.Context, u *usage, img image.Image) error {
@@ -340,13 +364,13 @@ func (s space) deleteBox(u *usage, b box) error {
 }
 
 // FetchCLI returns b, a build of the agent CLI name at version, for a step
-// or a shell that is about to use it, as clicache.Fetch does in the folder
-// of the builds of host. When it downloads b, it brings the space in use on
-// host below sandbox.max_disk before, and again with b, which it removes
-// when it does not fit.
-func FetchCLI(ctx context.Context, host Host, name, version string, b agentcli.Build, log io.Writer) (*clicache.Held, error) {
+// or a shell of the namespace ns that is about to use it, as clicache.Fetch
+// does in the folder of the builds of host. When it downloads b, it brings
+// the space in use on host below sandbox.max_disk before, and again with b,
+// which it removes when it does not fit.
+func FetchCLI(ctx context.Context, host Host, ns Namespace, name, version string, b agentcli.Build, log io.Writer) (*clicache.Held, error) {
 	return clicache.Fetch(ctx, filepath.Join(host.Dir, clisDir), name, version, b, func(ctx context.Context) error {
-		return makeRoom(ctx, host)
+		return makeRoom(ctx, host, ns)
 	}, log)
 }
 
@@ -357,13 +381,13 @@ func FindCLI(host Host, name string, b agentcli.Build) (*clicache.Held, error) {
 }
 
 // makeRoom brings the space in use on host below sandbox.max_disk, as Dagu
-// adds a build of an agent CLI.
-func makeRoom(ctx context.Context, host Host) error {
+// adds a build of an agent CLI for a step or a shell of the namespace ns.
+func makeRoom(ctx context.Context, host Host, ns Namespace) error {
 	images, err := image.Open(filepath.Join(host.Dir, imagesDir), host.MaxDisk)
 	if err != nil {
 		return err
 	}
-	disk := space{host: host.Dir, images: images, limits: host.limits()}
+	disk := space{host: host.Dir, images: images, limits: host.limits(), ns: ns}
 	return withDiskLock(ctx, host.Dir, func() error {
 		u, err := disk.usage("")
 		if err != nil {

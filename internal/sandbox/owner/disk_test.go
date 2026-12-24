@@ -45,7 +45,7 @@ func TestCleanupExpires(t *testing.T) {
 	holdLock(t, filepath.Join(inUse, ownerLockFile))
 	recent := addBox(t, host, "recent", imgNew, mib, time.Now())
 	run := filepath.Join(host, runsDir, "run", "box")
-	writeBox(t, run, imgRun, mib, old)
+	writeBox(t, run, "", imgRun, mib, old)
 	addBuild(t, host, "old", old)
 	buildHeld, buildNew := addBuild(t, host, "held", old), addBuild(t, host, "new", time.Now())
 	holdBuild(t, host, buildHeld, old)
@@ -125,27 +125,38 @@ func TestFitBuilds(t *testing.T) {
 }
 
 // When the space in use stays over max_disk, the error names the limit and
-// the sandboxes that only a person can delete. The image of the new
+// the sandboxes that only a person can delete of the namespace that needs
+// the space, and gives the space of those of other namespaces, also of a
+// deleted namespace of the same name: its name would lead a person to the
+// sandbox of the namespace created again under it. The image of the new
 // sandbox stays, and the error tells so when no sandbox needs it.
 func TestFitFull(t *testing.T) {
 	host := tempDir(t)
 	img, imgNew := addImage(t, host, "a"), addImage(t, host, "new")
-	kept := addBox(t, host, "shell", img, 100*mib, time.Now())
-	require.NoError(t, os.WriteFile(filepath.Join(kept, keptFile), nil, fileMode))
+	created := Namespace{ID: "7f3c2e10-9a4b-4c5d-8e6f-1a2b3c4d5e6f", Name: "payments"}
+	deleted := Namespace{ID: "0b6d1a3e-5c1f-4e7a-9d0b-2f8c1e6a7b3d", Name: "payments"}
+	ownKept := addKeptBox(t, host, created, "shell", img, 100*mib)
+	otherKept := addKeptBox(t, host, deleted, "shell", img, 60*mib)
 	lim := testLimits
 	lim.MaxDisk = 50 * mib
 	s := testSpace(t, host, lim)
+	s.ns = created
 	u, err := s.usage("")
 	require.NoError(t, err)
 
 	err = s.fit(context.Background(), u, imgNew)
-	require.ErrorContains(t, err, "and sandbox.max_disk is 50.0 MiB: Dagu deleted each image that neither a sandbox nor the new sandbox needs, each build of an agent CLI that no step or shell uses, and each stopped named sandbox in which no person opened a shell")
-	require.ErrorContains(t, err, "Only a person can delete the named sandboxes in which a person opened a shell: default/shell (100.0 MiB)")
+	require.ErrorContains(t, err, "and sandbox.max_disk is 50.0 MiB: Dagu deleted each image that neither a sandbox nor the new sandbox needs, each build of an agent CLI that no step or shell uses, and each stopped named sandbox in which no person opened a shell. "+
+		"Only a person can delete the named sandboxes of this namespace in which a person opened a shell: shell (100.0 MiB). "+
+		"Named sandboxes of other namespaces in which a person opened a shell, which only a person can delete, take 60.0 MiB")
 	assert.ElementsMatch(t, []digest.Digest{img, imgNew}, digests(t, s.images))
 
+	s.ns = Namespace{Name: "default"}
 	err = s.fit(context.Background(), u, img)
-	require.ErrorContains(t, err, "and sandbox.max_disk is 50.0 MiB: Dagu deleted each image that no sandbox needs, each build of an agent CLI that no step or shell uses, and each stopped named sandbox in which no person opened a shell")
-	assert.DirExists(t, kept)
+	require.ErrorContains(t, err, "and sandbox.max_disk is 50.0 MiB: Dagu deleted each image that no sandbox needs, each build of an agent CLI that no step or shell uses, and each stopped named sandbox in which no person opened a shell. "+
+		"Named sandboxes of other namespaces in which a person opened a shell, which only a person can delete, take 160.0 MiB")
+	assert.NotContains(t, err.Error(), "shell (")
+	assert.DirExists(t, ownKept)
+	assert.DirExists(t, otherKept)
 	assert.Equal(t, []digest.Digest{img}, digests(t, s.images))
 }
 
@@ -183,7 +194,7 @@ func TestMakeFull(t *testing.T) {
 
 	_, err := askTestLease(o.cfg.Dir, imageSettings(img), lim, io.Discard)
 	require.ErrorContains(t, err, "and sandbox.max_disk is 50.0 MiB")
-	require.ErrorContains(t, err, "default/shell (100.0 MiB)")
+	require.ErrorContains(t, err, "Only a person can delete the named sandboxes of this namespace in which a person opened a shell: shell (100.0 MiB)")
 	assert.NoFileExists(t, filepath.Join(o.cfg.Dir, settingsFile), "no sandbox was made")
 }
 
@@ -198,7 +209,7 @@ func TestFetchCLI(t *testing.T) {
 	h.MaxDisk = imageSizes(t, testSpace(t, host, testLimits).images)[img] + 1
 
 	b := agentcli.Build{URL: "http://localhost/agent", SHA256: digest.FromString("new").Encoded()}
-	_, err := FetchCLI(context.Background(), h, "agent", "1.0", b, io.Discard)
+	_, err := FetchCLI(context.Background(), h, Namespace{Name: "default"}, "agent", "1.0", b, io.Discard)
 	require.ErrorContains(t, err, "is not an HTTPS address")
 	assert.Empty(t, builds(t, host))
 	assert.Equal(t, []digest.Digest{img}, digests(t, testSpace(t, host, testLimits).images))
@@ -287,16 +298,28 @@ func ageImage(t *testing.T, host string, d digest.Digest, used time.Time) {
 func addBox(t *testing.T, host, name string, d digest.Digest, size int64, used time.Time) string {
 	t.Helper()
 	dir := filepath.Join(host, namedDir, "default", name)
-	writeBox(t, dir, d, size, used)
+	writeBox(t, dir, "default", d, size, used)
 	return dir
 }
 
-// writeBox writes a sandbox of the image d, which was size bytes when it
-// was measured, and which a step used last at used.
-func writeBox(t *testing.T, dir string, d digest.Digest, size int64, used time.Time) {
+// addKeptBox adds the named sandbox name of ns to host, in which a person
+// opened a shell, and returns its folder.
+func addKeptBox(t *testing.T, host string, ns Namespace, name string, d digest.Digest, size int64) string {
+	t.Helper()
+	dir, err := namedPath(Host{Dir: host}, ns, name)
+	require.NoError(t, err)
+	writeBox(t, dir, ns.Name, d, size, time.Now())
+	require.NoError(t, os.WriteFile(filepath.Join(dir, keptFile), nil, fileMode))
+	return dir
+}
+
+// writeBox writes a sandbox of the namespace called ns, empty for a sandbox
+// of a run, and of the image d, which was size bytes when it was measured,
+// and which a step used last at used.
+func writeBox(t *testing.T, dir, ns string, d digest.Digest, size int64, used time.Time) {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(dir, dirMode))
-	data, err := json.Marshal(record{Settings: testSettings(), Digest: d})
+	data, err := json.Marshal(record{Settings: testSettings(), Digest: d, Namespace: ns})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, settingsFile), data, fileMode))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, sizeFile), []byte(strconv.FormatInt(size, 10)), fileMode))
