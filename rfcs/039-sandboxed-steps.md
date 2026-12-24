@@ -378,9 +378,12 @@ docker run \
 ```
 
 A host without AppArmor, such as Docker Desktop, does not need the second one.
-The options take a layer of protection from Dagu's own container, for the steps
-that run without a sandbox too. `dagu sandbox check` names the options when they
-are missing. The entrypoint of the image does not change.
+A host whose AppArmor restricts unprivileged user namespaces, as Ubuntu 24.04
+does, must also lift that restriction with the setting
+`kernel.apparmor_restrict_unprivileged_userns=0`. The options take a layer of
+protection from Dagu's own container, for the steps that run without a sandbox
+too. `dagu sandbox check` names the options and the setting when they are
+missing. The entrypoint of the image does not change.
 
 ### Image
 
