@@ -316,8 +316,9 @@ steps:
 	}
 }
 
-// A reference outside double quotes in params given as text holds params: the
-// child reads each one in its value.
+// An item without a name in params given as a string is read as params when it
+// holds no space, tab, line break, or double quote: the child reads each param
+// in the value of the reference.
 func TestChildParamsSplitUnquotedReference(t *testing.T) {
 	th := test.SetupCommand(t)
 	received := filepath.Join(t.TempDir(), "received")

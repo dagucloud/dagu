@@ -303,7 +303,7 @@ Dagu-owned references are supported only in value-resolved fields and dynamic-ev
 | `steps[].retry_policy.limit` and `steps[].retry_policy.interval_sec` string forms | Value-resolved | Before the retry policy uses the value | Step retry policy string numeric fields resolve Dagu-owned references. Other retry policy fields remain literal unless an owning spec opts in. |
 | `steps[].repeat_policy.condition` | Value-resolved | Before checking the repeat policy | Repeat condition strings resolve Dagu-owned references. |
 | `steps[].repeat_policy.limit`, `steps[].repeat_policy.interval_sec`, and `steps[].repeat_policy.max_interval_sec` string forms | Value-resolved | Before the repeat policy uses the value | Step repeat policy string numeric fields resolve Dagu-owned references. Other repeat policy fields remain literal unless an owning spec opts in. |
-| Sub-DAG invocation target and params | Value-resolved | Before the sub-DAG run or enqueue request is created | Canonical `dag.run` and `dag.enqueue` `with.dag` resolves Dagu-owned references. Scalar string `with.params` resolves as one value. Nested string leaves under object-form or array-form `with.params` resolve individually. Accepted legacy `call` and legacy `params` follow the same target and params rules. |
+| Sub-DAG invocation target and params | Value-resolved | Before the sub-DAG run or enqueue request is created | Canonical `dag.run` and `dag.enqueue` `with.dag` resolves Dagu-owned references. Each param of `with.params` resolves individually, in every form. In string form, an item without a name can hold several params, as "String Insertion" defines. Accepted legacy `call` and legacy `params` follow the same target and params rules. |
 | `steps[].parallel` | Value-resolved | Before expanding the parallel step | `variable`, `items[]`, `items[].value`, and `items[].params.*` string values resolve Dagu-owned references. |
 | `steps[].foreach` | Value-resolved | Before and during the foreach step | `items`, `key`, value-resolved string fields inside `foreach.steps`, and `collect` values resolve Dagu-owned references. Spec 018 defines the scoped `foreach` namespace available to those fields. |
 | `steps[].stdin` | Value-resolved | Step start | Standard input file path strings resolve Dagu-owned references as path fields. A path that resolves to an empty value, or that still carries a supported reference, fails the step. |
@@ -625,8 +625,9 @@ steps:
 
 - The params of a sub-DAG invocation keep an inserted value whole.
 - When a reference stands in a param value, the child receives the inserted value as it is, with its quotes, backslashes, and line breaks, as part of that one param.
-- An unquoted reference in params given as a string is not such a value.
-- Its text is read as params, so it can hold several.
+- This holds for a param with a name, and for each item of params given as an array.
+- In params given as a string, an item without a name that holds no space, tab, line break, or double quote is read as params after its references resolve. It can then hold several params. Any other item without a name keeps the value whole.
+- Double quotes around an item within that string only delimit it. They are not part of the item.
 
 - In shell-backed fields, inserted whitespace, quotes, command separators, command substitutions, redirects, glob characters, and other shell-significant text remain part of the shell input.
 - Workflow authors must use the quoting, escaping, environment passing, files, or direct-argument execution surface appropriate for the later runtime when inserted data must be treated as data.
