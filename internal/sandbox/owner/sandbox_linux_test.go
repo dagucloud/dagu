@@ -109,7 +109,7 @@ func TestShareLink(t *testing.T) {
 func TestOneOwner(t *testing.T) {
 	requireHost(t)
 	req := named("one")
-	clients := []*exec.Cmd{startClient(t, req, "echo started; sleep 1"), startClient(t, req, "echo started; sleep 1")}
+	clients := []*exec.Cmd{startClient(t, host, req, "echo started; sleep 1"), startClient(t, host, req, "echo started; sleep 1")}
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
@@ -296,7 +296,7 @@ func TestKillRunsc(t *testing.T) {
 func TestKillStep(t *testing.T) {
 	requireHost(t)
 	req := named("kill-step")
-	client := startClient(t, req, "echo started; exec sleep 1001")
+	client := startClient(t, host, req, "echo started; exec sleep 1001")
 	kill9(t, client.Process.Pid)
 	sb := open(t, req)
 	defer func() { _ = sb.Close() }()
@@ -309,27 +309,30 @@ func TestKillStep(t *testing.T) {
 
 // TestRunSandbox checks that a sandbox without a name belongs to its DAG
 // run: it is deleted when the run ends, and when the process of the run
-// was killed.
+// was killed. The folder of the host does not exist before.
 func TestRunSandbox(t *testing.T) {
 	requireHost(t)
+	fresh := host
+	fresh.Dir = filepath.Join(host.Dir, "fresh")
 	req := named("")
 	req.Run, req.Attempt = ir.DAGRunRef{Name: "dag", ID: "run-1"}, "attempt-1"
-	sb := open(t, req)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	sb, err := owner.Open(ctx, fresh, req)
+	require.NoError(t, err)
 	mustSh(t, sb, "true")
 	require.NoError(t, sb.Close())
-	runs := filepath.Join(host.Dir, "runs")
+	runs := filepath.Join(fresh.Dir, "runs")
 	entries, err := os.ReadDir(runs)
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	require.NoError(t, owner.EndRun(ctx, host, req.Namespace, req.Run, req.Attempt))
+	require.NoError(t, owner.EndRun(ctx, fresh, req.Namespace, req.Run, req.Attempt))
 	assert.NoDirExists(t, filepath.Join(runs, entries[0].Name()))
 	assert.Empty(t, processes(filepath.Join(runs, entries[0].Name())))
 
 	killed := req
 	killed.Run.ID = "run-2"
-	client := startClient(t, killed, "echo started; exec sleep 1002")
+	client := startClient(t, fresh, killed, "echo started; exec sleep 1002")
 	entries, err = os.ReadDir(runs)
 	require.NoError(t, err)
 	require.Len(t, entries, 1)

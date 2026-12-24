@@ -314,7 +314,7 @@ func boxOf(ctx context.Context, host Host, req Request) (string, ownerConfig, er
 		return "", cfg, errors.New("a sandbox without a name needs its DAG run")
 	}
 	run := runPath(host, req.Namespace, req.Run, req.Attempt)
-	if err := holdRun(ctx, host, run); err != nil {
+	if err := holdRun(ctx, host, run, req.Log); err != nil {
 		return "", cfg, err
 	}
 	cfg.Dir = filepath.Join(run, key(req.Sandbox))

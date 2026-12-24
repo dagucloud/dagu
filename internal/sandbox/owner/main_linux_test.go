@@ -252,12 +252,12 @@ type client struct {
 }
 
 // startClient runs the test binary as a step's Dagu process that runs
-// script in the sandbox of req, and returns once the script printed its
-// first line.
-func startClient(t *testing.T, req owner.Request, script string) *exec.Cmd {
+// script in the sandbox of req on h, and returns once the script printed
+// its first line.
+func startClient(t *testing.T, h owner.Host, req owner.Request, script string) *exec.Cmd {
 	t.Helper()
 	req.Log = nil
-	config, err := json.Marshal(client{Host: host, Request: req, Script: script})
+	config, err := json.Marshal(client{Host: h, Request: req, Script: script})
 	require.NoError(t, err)
 	cmd := exec.Command(os.Args[0], clientMode)
 	cmd.Stdin = bytes.NewReader(config)

@@ -10,9 +10,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,7 +28,8 @@ import (
 //
 //	images/                     the image store of package image
 //	named/<namespace>/<name>/   a named sandbox
-//	runs.lock                   held while a folder of runs is made or removed
+//	runs.lock                   held while the folder of a run is made, and
+//	                            while the folders of ended runs are swept
 //	runs/<run>/                 the sandboxes of a DAG run
 //	    run.lock                held shared by the process of the run
 //	    <settings>/             a sandbox of the run
@@ -96,12 +99,15 @@ var runLocks = struct {
 
 // holdRun makes the folder of a run, and holds its lock shared until
 // releaseRun, or until this process ends. The first time, it removes what
-// the runs that ended left behind.
-func holdRun(ctx context.Context, host Host, dir string) error {
+// the runs that ended left behind, and tells log what it could not remove.
+func holdRun(ctx context.Context, host Host, dir string, log io.Writer) error {
 	runLocks.Lock()
 	defer runLocks.Unlock()
 	if _, ok := runLocks.held[dir]; ok {
 		return nil
+	}
+	if err := os.MkdirAll(host.Dir, dirMode); err != nil {
+		return err
 	}
 	unlock, err := lockWait(ctx, newLock(filepath.Join(host.Dir, runsLockFile)))
 	if err != nil {
@@ -109,7 +115,7 @@ func holdRun(ctx context.Context, host Host, dir string) error {
 	}
 	defer unlock()
 	if err := sweepRuns(filepath.Join(host.Dir, runsDir)); err != nil {
-		return fmt.Errorf("remove the sandboxes of ended runs: %w", err)
+		_, _ = fmt.Fprintf(log, "Dagu could not remove the sandboxes of runs that ended: %s\n", strings.ReplaceAll(err.Error(), "\n", "; "))
 	}
 	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return err
@@ -153,10 +159,16 @@ func sweepRuns(dir string) error {
 	return errors.Join(errs...)
 }
 
+// sweepRun removes the run in dir unless a process holds its lock. Only
+// holdRun makes the lock of a run, under runs.lock, so a run without it is
+// removed already, or in part.
 func sweepRun(dir string) error {
-	lock := newLock(filepath.Join(dir, runLockFile))
+	lock := flock.New(filepath.Join(dir, runLockFile), flock.SetFlag(os.O_RDWR))
 	ok, err := lock.TryLock()
-	if err != nil || !ok {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return removeRun(dir, takeIdle)
+	case err != nil || !ok:
 		return err
 	}
 	defer func() { _ = lock.Unlock() }()
