@@ -155,7 +155,9 @@ final class Streams {
             switch errno {
             case EINTR: continue
             case EAGAIN: return .taken(taken)
-            case EPIPE: return .closed
+            // ENOTCONN: the guest closed its stream, which may still hold
+            // bytes to read.
+            case EPIPE, ENOTCONN: return .closed
             default: return .failed
             }
         }
