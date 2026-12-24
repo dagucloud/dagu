@@ -172,14 +172,26 @@ func inPrivateMounts(t *testing.T) bool {
 	if os.Getenv(privateEnv) != "" {
 		return true
 	}
-	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
-	cmd.Env = append(os.Environ(), privateEnv+"=1")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Unshareflags: syscall.CLONE_NEWNS}
-	out, err := cmd.CombinedOutput()
-	if cmd.ProcessState == nil {
+	out, err := os.Create(filepath.Join(t.TempDir(), "output"))
+	require.NoError(t, err)
+	defer func() { _ = out.Close() }()
+	// The reaper of the test server reaps every child of the process, so
+	// the process starts as a command of the server.
+	p, err := testServer.procs.start(func() (int, error) {
+		return syscall.ForkExec(os.Args[0], []string{os.Args[0], "-test.run=^" + t.Name() + "$", "-test.v"}, &syscall.ProcAttr{
+			Env:   append(os.Environ(), privateEnv+"=1"),
+			Files: []uintptr{uintptr(syscall.Stdin), out.Fd(), out.Fd()},
+			Sys:   &syscall.SysProcAttr{Setpgid: true, Unshareflags: syscall.CLONE_NEWNS},
+		})
+	})
+	if errors.Is(err, syscall.EPERM) {
 		t.Skipf("the test mounts folders, which this process may not: %v", err)
 	}
-	require.NoError(t, err, "%s", out)
+	require.NoError(t, err)
+	status := <-p.exited
+	output, err := os.ReadFile(out.Name())
+	require.NoError(t, err)
+	require.Equal(t, 0, status.ExitStatus(), "%s", output)
 	return false
 }
 
