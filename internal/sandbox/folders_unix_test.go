@@ -85,9 +85,9 @@ func TestOpenFile(t *testing.T) {
 		n, _ := file.Read(data)
 		assert.Equal(t, "input", string(data[:n]))
 	})
-	// A .. in a link applies after the links before it, as the kernel
-	// resolves the path: data leads to the shared folder of the releases,
-	// not to the one of the app.
+	// A .. in a link, or in the path, applies after the links before it, as
+	// the kernel resolves the path: data and current/.. lead to the shared
+	// folder of the releases, not to the one of the app.
 	t.Run("FollowsDotDotAfterLink", func(t *testing.T) {
 		folders, _ := shared(t)
 		app, deploy := tempDir(t), tempDir(t)
@@ -98,17 +98,19 @@ func TestOpenFile(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Join(deploy, "releases", "v1"), 0o750))
 		require.NoError(t, os.Symlink(filepath.Join(deploy, "releases", "v1"), filepath.Join(app, "current")))
 		require.NoError(t, os.Symlink("current/../shared", filepath.Join(app, "data")))
-		path := filepath.Join(app, "data", "f")
-		kernel, err := os.ReadFile(path)
-		require.NoError(t, err)
-		require.Equal(t, "release", string(kernel))
+		// filepath.Join would remove the .. of the second path.
+		for _, path := range []string{filepath.Join(app, "data", "f"), app + "/current/../shared/f"} {
+			kernel, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Equal(t, "release", string(kernel))
 
-		file, err := folders.OpenFile(path, os.O_RDONLY, 0)
-		require.NoError(t, err)
-		defer func() { _ = file.Close() }()
-		data := make([]byte, 16)
-		n, _ := file.Read(data)
-		assert.Equal(t, "release", string(data[:n]))
+			file, err := folders.OpenFile(path, os.O_RDONLY, 0)
+			require.NoError(t, err)
+			data := make([]byte, 16)
+			n, _ := file.Read(data)
+			require.NoError(t, file.Close())
+			assert.Equal(t, "release", string(data[:n]), path)
+		}
 	})
 	// A program in a sandbox replaces a file that the host opens with a link
 	// to another file of the host.

@@ -198,7 +198,7 @@ func (f Folders) open(path string, o openOptions) (int, string, error) {
 	defer l.close()
 	w := &walker{list: l, strict: o.strict}
 	defer w.close()
-	return w.walk(filepath.Clean(path), o)
+	return w.walk(path, o)
 }
 
 // walker walks a path one name at a time from the root folder, by the
