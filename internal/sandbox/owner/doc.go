@@ -46,9 +46,10 @@
 //
 // The tests start real sandboxes when DAGU_SANDBOX_TEST is set, and skip
 // otherwise. "make sandbox-test" builds them as .local/bin/sandbox-owner.test,
-// beside the programs of sandboxes. Most cases run on both kinds; files
-// named for Linux or macOS hold the cases of one kind. On Linux, and on a
-// Mac with its VMs:
+// beside the programs of sandboxes, and on a Mac also for Linux on ARM64, as
+// sandbox-owner-linux-arm64.test, which cases run as a program in the VM.
+// Most cases run on both kinds; files named for Linux or macOS hold the
+// cases of one kind. On Linux, and on a Mac with its VMs:
 //
 //	make sandbox-test
 //	DAGU_SANDBOX_TEST=1 .local/bin/sandbox-owner.test -test.v

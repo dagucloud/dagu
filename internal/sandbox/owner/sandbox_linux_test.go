@@ -20,9 +20,31 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
 
-// The cases of gVisor alone: a program of the host in the sandbox, which
-// the test binary for macOS cannot be in the Linux VM, its saves of the
-// files of a sandbox, and runsc.
+// What the cases of sandbox_test.go expect of gVisor.
+var (
+	// memoryKill is in the error of a command whose process Dagu killed at
+	// the memory limit, and memoryEnd in that of a command in a sandbox that
+	// Dagu ended at it.
+	memoryKill = []string{"over its limit of 256MiB", "killed its largest process"}
+	memoryEnd  = []string{"over its limit of 256MiB"}
+	// afterOwnerKill is what a file holds after a kill of the owner, which
+	// was "kept" at the last save and "changed" since: gVisor restores the
+	// last save.
+	afterOwnerKill = []string{"kept"}
+	// closeAndKeep ends a lease, and waits until the sandbox kept its files:
+	// gVisor saves them while it is idle.
+	closeAndKeep = closeAndSave
+)
+
+// plantShares puts a folder and a link to victim in the folder of shares,
+// at names that shares once had.
+func plantShares(t *testing.T, sb *owner.Sandbox, victim string) {
+	t.Helper()
+	mustSh(t, sb, "mkdir /.dagu/shares/1 && ln -s "+victim+" /.dagu/shares/2")
+}
+
+// The cases of gVisor alone: a program of the host in the sandbox, its
+// saves of the files of a sandbox, and runsc.
 
 // TestHostSockets checks that a command cannot reach a process of the host
 // through a shared folder, by a Unix socket or a named pipe, whether it was

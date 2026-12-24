@@ -35,6 +35,9 @@ import (
 const (
 	// clientMode runs the test binary as a step's Dagu process.
 	clientMode = "sandbox-test-client"
+	// checkMode runs the test binary as a Dagu process that checks whether
+	// its host can start a sandbox.
+	checkMode = "sandbox-test-check"
 	// testIdle is how long a sandbox stays idle in these tests.
 	testIdle = 3 * time.Second
 )
@@ -61,6 +64,12 @@ func TestMain(m *testing.M) {
 			os.Exit(0)
 		case clientMode:
 			os.Exit(clientMain())
+		case checkMode:
+			if err := owner.Check(); err != nil {
+				fmt.Println(err)
+				os.Exit(1)
+			}
+			os.Exit(0)
 		}
 		if code, ok := sandboxProgram(os.Args[1:]); ok {
 			os.Exit(code)
