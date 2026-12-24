@@ -408,7 +408,7 @@ function DAGEditor({
     onEditorMountRef.current?.(editor);
 
     if (!readOnly) {
-      editor.addAction({
+      const suggest = editor.addAction({
         id: 'dagu.triggerSuggest',
         label: 'Trigger Autocomplete',
         precondition:
@@ -422,6 +422,8 @@ function DAGEditor({
           await activeEditor.getAction('editor.action.triggerSuggest')?.run();
         },
       });
+      // Monaco keeps an action after its editor, and the action keeps the page.
+      editor.onDidDispose(() => suggest.dispose());
     }
 
     // Prevent 'f' key from propagating to prevent fullscreen shortcuts

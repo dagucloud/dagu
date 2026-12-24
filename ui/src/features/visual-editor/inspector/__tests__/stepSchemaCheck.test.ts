@@ -130,6 +130,34 @@ describe('checkStepSchemaErrors', () => {
     );
   });
 
+  it.skipIf(!realSchema)(
+    'checks the steps of a foreach body, at any depth',
+    { timeout: 30000 },
+    () => {
+      const foreach = (step: unknown) => ({
+        name: 'each',
+        foreach: { items: ['a'], steps: [{ name: 'ok', run: 'x' }, step] },
+      });
+      const wrong = {
+        name: 'b',
+        action: 'http.request',
+        with: { method: 'GET', url: 3 },
+      };
+      const paths = (value: unknown) =>
+        checkStepSchemaErrors(realSchema!, value).map((e) => e.instancePath);
+      expect(paths(foreach({ name: 'b', run: 'x' }))).toEqual([]);
+      expect(paths(foreach(wrong))).toContain('/foreach/steps/1/with/url');
+      expect(paths(foreach(foreach(wrong)))).toContain(
+        '/foreach/steps/1/foreach/steps/1/with/url'
+      );
+      // The rules of the body itself still hold.
+      expect(paths(foreach({ name: 'b', action: 'human.task' }))).toContain(
+        '/foreach/steps/1'
+      );
+      expect(paths(foreach('text'))).toContain('/foreach/steps/1');
+    }
+  );
+
   // The dereferenced DAG schema keeps its recursive rules as references.
   it.skipIf(!realSchema)(
     'checks a value under a recursive rule',
