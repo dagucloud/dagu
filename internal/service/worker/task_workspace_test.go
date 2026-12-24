@@ -6,12 +6,15 @@ package worker
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -87,4 +90,41 @@ func TestMaterializeTaskWorkspaceCleansWorkDirOnExtractFailure(t *testing.T) {
 	assert.Contains(t, err.Error(), "extract workspace bundle")
 	_, statErr := os.Stat(workDir)
 	require.True(t, errors.Is(statErr, os.ErrNotExist), "workDir should be removed after extract failure")
+}
+
+// Only a relative schema path that a step can declare gets the hint. Other
+// loads that fail keep their message.
+func TestExplainMissingSchema(t *testing.T) {
+	t.Setenv("SCHEMA_DIR", filepath.Join(t.TempDir(), "schemas"))
+
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	for name, tc := range map[string]struct {
+		definition string
+		desc       workspacebundle.Descriptor
+		want       string
+	}{
+		"Relative":    {definition: "params: {schema: ./schemas/params.json}", want: `params.schema "./schemas/params.json"`},
+		"InlineChild": {definition: "steps: [{run: 'true'}]\n---\nname: child\nparams: {schema: ./params.json}", want: `params.schema "./params.json"`},
+		"Absolute":    {definition: "params: {schema: " + filepath.ToSlash(filepath.Join(t.TempDir(), "params.json")) + "}"},
+		"Env":         {definition: "params: {schema: '${SCHEMA_DIR}/params.json'}"},
+		"Home":        {definition: "params: {schema: ~/no-such-folder/params.json}"},
+		"URL":         {definition: "params: {schema: " + server.URL + "/params.json}"},
+		"Action":      {definition: "params: {schema: ./params.json}", desc: workspacebundle.Descriptor{OriginalRef: "source:deploy@v1"}},
+		"OtherError":  {definition: "params: 5"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := spec.LoadYAMLAt(t.Context(), []byte(tc.definition), filepath.Join(t.TempDir(), "dag.yaml"))
+			require.Error(t, err)
+
+			explained := explainMissingSchema(err, tc.desc)
+			if tc.want == "" {
+				assert.Equal(t, err, explained)
+				return
+			}
+			assert.ErrorIs(t, explained, err)
+			assert.Contains(t, explained.Error(), tc.want)
+			assert.Contains(t, explained.Error(), "dependencies")
+		})
+	}
 }

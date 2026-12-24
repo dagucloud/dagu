@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
@@ -83,6 +84,25 @@ func materializeTaskWorkspace(
 		desc:    desc,
 		archive: data,
 	}, nil
+}
+
+// explainMissingSchema adds to err, the failed load of a DAG from the workspace
+// of desc, how the file of a relative params.schema gets there. The workspace of
+// an action holds all files of the action, so its err stays as it is.
+func explainMissingSchema(err error, desc workspacebundle.Descriptor) error {
+	params, ok := errors.AsType[*ir.ValidationError](err)
+	if !ok || params.Field != "params" || desc.OriginalRef != "" {
+		return err
+	}
+	schema, ok := errors.AsType[*ir.ValidationError](params.Err)
+	if !ok || schema.Field != "schema" {
+		return err
+	}
+	ref, _ := schema.Value.(string)
+	if path := os.ExpandEnv(ref); filepath.IsAbs(path) || strings.HasPrefix(path, "~") {
+		return err
+	}
+	return fmt.Errorf("the workspace of the run has no params.schema %q: keep the file in the working directory and list it in the dependencies of a step: %w", ref, err)
 }
 
 // remoteWorkspaceRunDir makes the folder that holds the workspace of a

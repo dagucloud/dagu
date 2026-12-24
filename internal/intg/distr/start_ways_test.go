@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -145,14 +146,18 @@ steps:
 }
 
 // The coordinator and the worker find a params schema that lies next to the DAG
-// file, and place and run the DAG with its defaults, also when the worker gets
-// the files of the DAG in a bundle.
+// file, and place and run the DAG with its defaults. A run that sends files to
+// the worker sends the schema only when a step declares it.
 func TestStartReadsTheParamsSchemaNextToTheDAG(t *testing.T) {
 	parallelUnlessWindows(t)
 
-	for name, dependencies := range map[string]string{
-		"NoFiles": "",
-		"Files":   "dependencies: note.txt",
+	for name, tc := range map[string]struct {
+		dependencies string
+		wantErr      string
+	}{
+		"NoFiles":    {},
+		"Files":      {dependencies: "dependencies: [note.txt, deploy-params.json]"},
+		"Undeclared": {dependencies: "dependencies: note.txt", wantErr: "list it in the dependencies of a step"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			parallelUnlessWindows(t)
@@ -175,9 +180,17 @@ steps:
   - run: echo "${params.env} ${params.count}"
     output: SHOWN
     %s
-`, dependencies), withDAGsDir(dir), withCoordinatorEnabled())
+`, tc.dependencies), withDAGsDir(dir), withCoordinatorEnabled())
 			defer f.cleanup()
 
+			if tc.wantErr != "" {
+				start := launcher.NewSubCmdBuilder(f.coord.Config).Start(f.dagWrapper.DAG, launcher.StartOptions{Quiet: true})
+				require.Error(t, f.runCommand(asUser(start)))
+				status := f.requireRanOn(ir.Failed, "worker-1")
+				assert.Contains(t, status.Error, `params.schema "./deploy-params.json"`)
+				assert.Contains(t, status.Error, tc.wantErr)
+				return
+			}
 			test.RunBuiltCLI(t, f.coord.Helper, nil, "start", f.dagWrapper.Location, "--", "env=prod")
 			status := f.requireRanOn(ir.Succeeded, "worker-1")
 			assert.ElementsMatch(t, []string{"count=3", "env=prod"}, status.ParamsList)

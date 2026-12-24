@@ -5,18 +5,14 @@ package executor_test
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/command"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
-	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -163,117 +159,6 @@ func TestPrepareDAGWorkspaceReportsUnavailableSource(t *testing.T) {
 
 	_, err := executor.PrepareDAGWorkspace(context.Background(), dag)
 	require.ErrorIs(t, err, executor.ErrDAGWorkspaceSourceUnavailable)
-}
-
-// A worker on another host loads the DAG from the workspace alone.
-func TestPrepareDAGWorkspaceParamsSchema(t *testing.T) {
-	t.Parallel()
-
-	const definition = `
-%s
-params:
-  schema: %s
-steps:
-  - run: cat input.txt
-    dependencies: input.txt
-`
-	// The files lie in root, and so does what working_dir names.
-	for _, tt := range []struct {
-		name       string
-		dagFile    string
-		workingDir string
-		schemaFile string
-		ref        string
-		child      bool
-		wantErr    string
-	}{
-		{name: "NextToDAG", dagFile: "dag.yaml", schemaFile: "params.json", ref: "./params.json"},
-		{name: "BelowDAG", dagFile: "dag.yaml", schemaFile: "schemas/params.json", ref: "schemas/params.json"},
-		{name: "AboveDAG", dagFile: "dags/dag.yaml", workingDir: ".", schemaFile: "schemas/params.json", ref: "../schemas/params.json"},
-		{name: "InWorkingDir", dagFile: "dags/dag.yaml", workingDir: "work", schemaFile: "work/params.json", ref: "params.json"},
-		{name: "InlineChild", dagFile: "dag.yaml", schemaFile: "params.json", ref: "./params.json", child: true},
-		{name: "DAGOutside", dagFile: "dags/dag.yaml", workingDir: "work", schemaFile: "dags/params.json", ref: "params.json", wantErr: `params.schema "params.json"`},
-		{name: "SchemaOutside", dagFile: "dags/dag.yaml", schemaFile: "schemas/params.json", ref: "../schemas/params.json", wantErr: `params.schema "../schemas/params.json"`},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			workingDir := ""
-			if tt.workingDir != "" {
-				workingDir = "working_dir: " + strconv.Quote(filepath.Join(root, tt.workingDir))
-			}
-			data := fmt.Sprintf(definition, workingDir, tt.ref)
-			if tt.child {
-				data = "steps:\n  - run: echo parent\n---\nname: child\n" + data
-			}
-			for file, content := range map[string]string{
-				tt.dagFile:       data,
-				tt.schemaFile:    `{"type": "object", "properties": {"count": {"type": "integer", "default": 3}}}`,
-				"input.txt":      "input",
-				"dags/input.txt": "input",
-				"work/input.txt": "input",
-			} {
-				file = filepath.Join(root, file)
-				require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o750))
-				require.NoError(t, os.WriteFile(file, []byte(content), 0o600))
-			}
-			dag, err := spec.Load(context.Background(), filepath.Join(root, tt.dagFile))
-			require.NoError(t, err)
-
-			_, err = executor.PrepareLocalDAGWorkspace(context.Background(), dag)
-			require.NoError(t, err, "a local run reads the schema from the source")
-			seed, err := executor.PrepareDAGWorkspace(context.Background(), dag)
-			if tt.wantErr != "" {
-				require.ErrorContains(t, err, tt.wantErr)
-				return
-			}
-			require.NoError(t, err)
-
-			require.NoError(t, os.RemoveAll(root))
-			dest := filepath.Join(t.TempDir(), "workspace")
-			require.NoError(t, workspacebundle.Extract(seed.Archive, dest, seed.Descriptor, workspacebundle.DefaultLimits()))
-			loaded, err := spec.LoadYAMLAt(context.Background(), dag.YamlData, filepath.Join(dest, filepath.FromSlash(seed.Descriptor.DAGPath)))
-			require.NoError(t, err)
-			if tt.child {
-				loaded = loaded.LocalDAGs["child"]
-			}
-			assert.Equal(t, []string{"count=3"}, loaded.Params)
-		})
-	}
-}
-
-// Only the file that the load reads as the schema goes into the workspace.
-func TestPrepareDAGWorkspaceLeavesOutOtherFiles(t *testing.T) {
-	t.Parallel()
-
-	for name, params := range map[string]string{
-		// A param with the name schema.
-		"Param": "{schema: ./params.json, env: prod}",
-		// The one in the working directory is read before the one next to the DAG.
-		"OtherSchema": "{schema: params.json}",
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			dagFile := filepath.Join(root, "dags", "dag.yaml")
-			require.NoError(t, os.MkdirAll(filepath.Dir(dagFile), 0o750))
-			for _, dir := range []string{root, filepath.Dir(dagFile)} {
-				require.NoError(t, os.WriteFile(filepath.Join(dir, "params.json"), []byte(`{"type": "object"}`), 0o600))
-			}
-			require.NoError(t, os.WriteFile(filepath.Join(root, "input.txt"), []byte("input"), 0o600))
-			require.NoError(t, os.WriteFile(dagFile, fmt.Appendf(nil,
-				"working_dir: %q\nparams: %s\nsteps:\n  - run: cat input.txt\n    dependencies: input.txt\n", root, params), 0o600))
-			dag, err := spec.Load(context.Background(), dagFile)
-			require.NoError(t, err)
-
-			seed, err := executor.PrepareDAGWorkspace(context.Background(), dag)
-			require.NoError(t, err)
-			dest := filepath.Join(t.TempDir(), "workspace")
-			require.NoError(t, workspacebundle.Extract(seed.Archive, dest, seed.Descriptor, workspacebundle.DefaultLimits()))
-			assert.FileExists(t, filepath.Join(dest, "input.txt"))
-			assert.NoFileExists(t, filepath.Join(dest, "dags", "params.json"))
-		})
-	}
 }
 
 func TestDAG_CreateTask(t *testing.T) {

@@ -8,15 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	"github.com/dagucloud/dagu/v2/internal/runtimeenv"
-	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
 type workspaceSeedKey struct{}
@@ -127,11 +124,6 @@ func dagWorkspacePackOptions(ctx context.Context, dag *ir.DAG, distributed bool)
 	if err != nil {
 		return "", nil, err
 	}
-	schemas, err := paramsSchemaIncludes(dag.YamlData, root, sourceFile, dagPath, distributed)
-	if err != nil {
-		return "", nil, err
-	}
-	includes = append(includes, schemas...)
 	return root, &workspacebundle.PackOptions{
 		DAGPath:  dagPath,
 		DAGData:  dag.YamlData,
@@ -179,78 +171,6 @@ func dagFileDependencies(dag *ir.DAG) []string {
 		dependencies = append(dependencies, step.Dependencies...)
 	})
 	return dependencies
-}
-
-// paramsSchemaIncludes returns the paths below root of the files that the
-// documents of definition name as the schema of their params. A worker loads the
-// definition from dagPath in the workspace and looks for a relative schema next
-// to it. A distributed run whose schema lies next to sourceFile but not in the
-// workspace gets an error, since its worker cannot find the schema.
-func paramsSchemaIncludes(definition []byte, root, sourceFile, dagPath string, distributed bool) ([]string, error) {
-	docs, err := spec.Documents(definition)
-	if err != nil {
-		return nil, fmt.Errorf("read the params schema of the DAG: %w", err)
-	}
-	var includes []string
-	for _, doc := range docs {
-		ref := paramsSchemaRef(doc)
-		if ref == "" || filepath.IsAbs(ref) {
-			continue
-		}
-		include := path.Join(path.Dir(dagPath), filepath.ToSlash(ref))
-		packed, err := os.Lstat(filepath.Join(root, filepath.FromSlash(include)))
-		inWorkspace := err == nil && packed.Mode().IsRegular() && filepath.IsLocal(filepath.FromSlash(include))
-
-		// The load reads the schema from the working directory first.
-		if workingDir, _ := doc["working_dir"].(string); strings.TrimSpace(workingDir) != "" {
-			if info, err := statSchema(workingDir, ref); err == nil {
-				if inWorkspace && os.SameFile(info, packed) {
-					includes = append(includes, include)
-				}
-				continue
-			}
-		}
-		if sourceFile == "" {
-			continue
-		}
-		info, err := statSchema(filepath.Dir(sourceFile), ref)
-		switch {
-		case err != nil:
-		case inWorkspace && os.SameFile(info, packed):
-			includes = append(includes, include)
-		case distributed:
-			return nil, fmt.Errorf("params.schema %q: the schema must be a regular file inside the file dependency workspace %s; move it there, or set working_dir to a folder that holds it and the DAG file", ref, root)
-		}
-	}
-	return includes, nil
-}
-
-func statSchema(dir, ref string) (os.FileInfo, error) {
-	file, err := fileutil.ResolvePath(filepath.Join(dir, ref))
-	if err != nil {
-		return nil, err
-	}
-	return os.Stat(file)
-}
-
-// paramsSchemaRef returns the path or the URL that doc names as the schema of
-// its params, or "" when it names none. Params with other keys than schema and
-// values, or a schema that is a plain word without values, are ordinary params.
-func paramsSchemaRef(doc map[string]any) string {
-	params, _ := doc["params"].(map[string]any)
-	ref, _ := params["schema"].(string)
-	ref = strings.TrimSpace(ref)
-	_, hasValues := params["values"]
-	if hasValues {
-		if len(params) > 2 {
-			return ""
-		}
-		return ref
-	}
-	if len(params) > 1 || !strings.ContainsAny(ref, `/\.`) {
-		return ""
-	}
-	return ref
 }
 
 func dagHasHarnessPromptFiles(dag *ir.DAG) bool {
