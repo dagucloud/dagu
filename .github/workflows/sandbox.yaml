@@ -5,7 +5,8 @@ name: Sandbox
 # AppArmor restricts unprivileged user namespaces. The host check names that
 # restriction first, and the fix that it gives lets the sandboxes run. In
 # Docker with its default options, the check names those. On a Mac, it runs
-# the tests of internal/sandbox/vm, which start no VM.
+# the tests of internal/sandbox/vm, and the owner's check of the programs of
+# a VM, which start no VM.
 on:
   pull_request:
     types:
@@ -181,3 +182,15 @@ jobs:
 
       - name: Test
         run: go test -count=1 ./internal/sandbox/vm/
+
+      # The owner checks the programs of a VM before it starts one, which
+      # needs a build that pins their digests. No file has the digests
+      # pinned here.
+      - name: Test the owner's check of the programs
+        env:
+          VM_PACKAGE: github.com/dagucloud/dagu/v2/internal/sandbox/vm
+          NO_FILE: "0000000000000000000000000000000000000000000000000000000000000000"
+        run: >-
+          go test -count=1 -run '^(TestStartOtherPrograms|TestProgramsFix)$'
+          -ldflags "-X ${VM_PACKAGE}.helperSHA256=${NO_FILE} -X ${VM_PACKAGE}.initrdSHA256=${NO_FILE}"
+          ./internal/sandbox/owner/
