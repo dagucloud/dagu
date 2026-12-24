@@ -128,7 +128,7 @@ func (s space) usage(skip string) (*usage, error) {
 	for i, dir := range slices.Concat(named, runs) {
 		b, kept, err := readBox(dir)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read the sandbox in %s: %w", dir, err)
 		}
 		if b.digest != "" {
 			u.needs[b.digest]++
@@ -196,7 +196,7 @@ func readBox(dir string) (box, bool, error) {
 	default:
 		var r record
 		if err := json.Unmarshal(data, &r); err != nil {
-			return box{}, false, fmt.Errorf("read %s: %w", filepath.Join(dir, settingsFile), err)
+			return box{}, false, fmt.Errorf("read %s: %w", settingsFile, err)
 		}
 		b.digest = r.Digest
 	}

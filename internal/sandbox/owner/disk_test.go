@@ -167,15 +167,14 @@ func TestMeasureRunning(t *testing.T) {
 	img := addImage(t, host, "a")
 	o := serveTestOwner(t, host, "web", img)
 	o.kind.(*fakeKind).scratch = 100 * mib
-	size := func() int64 {
-		data, _ := os.ReadFile(filepath.Join(o.cfg.Dir, sizeFile))
-		n, _ := strconv.ParseInt(string(data), 10, 64)
-		return n
-	}
+	size := func() (int64, error) { return readSize(filepath.Join(o.cfg.Dir, sizeFile)) }
 
 	conn, err := askTestLease(o.cfg.Dir, testSettings(), testLimits, io.Discard)
 	require.NoError(t, err)
-	require.Eventually(t, func() bool { return size() >= 100*mib }, 5*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool {
+		n, err := size()
+		return err == nil && n >= 100*mib
+	}, 5*time.Second, 10*time.Millisecond)
 	require.NoError(t, conn.Close())
 	stopped := make(chan struct{})
 	o.do(func() {
@@ -183,7 +182,9 @@ func TestMeasureRunning(t *testing.T) {
 		close(stopped)
 	})
 	receive(t, stopped)
-	assert.Less(t, size(), int64(100*mib))
+	n, err := size()
+	require.NoError(t, err)
+	assert.Less(t, n, int64(100*mib))
 }
 
 // imageSettings returns the settings of a sandbox of the stored image d,
