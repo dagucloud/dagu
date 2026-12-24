@@ -311,7 +311,8 @@ func (a *PeerTokenAuth) authorize(ctx context.Context, method string) (context.C
 		return withPeerAuthenticated(ctx), nil
 	}
 	mismatched := token != ""
-	if !administration && !a.require && !(mismatched && a.configured) {
+	required := administration || a.require || mismatched && a.configured
+	if !required {
 		a.logUncredentialed(ctx, "Coordinator accepted a call without a credential", method, slog.String("hint",
 			credentialRemedy(ctx, a.workerCA != nil)+". Once every caller has a credential, set coordinator.require_token: true"))
 		return ctx, nil
