@@ -100,6 +100,26 @@ var blockedEnd = map[stepOutcome]stepOutcome{
 	outcomeNotRouted: outcomeNotRouted,
 }
 
+// routersOf states the routing rule of Spec 040 apart from the graph: the
+// routers that do not route a step whose dependencies have all ended.
+func routersOf(g *runGraph, step graphStep) []string {
+	var deps []ir.RouteDependency
+	for _, dep := range step.deps {
+		deps = append(deps, ir.RouteDependency{
+			Step:        g.steps[dep].name,
+			NotRoutedBy: g.state[dep].notRoutedBy,
+			Proceeds:    g.state[dep].outcome == outcomePassed,
+			RoutesStep:  g.steps[dep].router.HasTarget(step.name),
+		})
+	}
+	return ir.NotRoutedBy(deps, func(name string) (names []string) {
+		for _, dep := range g.steps[int(name[0]-'0')].deps {
+			names = append(names, g.steps[dep].name)
+		}
+		return names
+	})
+}
+
 // wantState is the rule for a step that has not started. The first step before
 // it that has not ended, or whose end blocks it, decides. When there is none,
 // routing does.
@@ -112,7 +132,7 @@ func wantState(g *runGraph, id int) stepState {
 	})
 	if blocker >= 0 {
 		want.blockedBy = g.state[step.deps[blocker]].outcome
-	} else if want.notRoutedBy = g.notRoutedBy(step); len(want.notRoutedBy) > 0 {
+	} else if want.notRoutedBy = routersOf(g, step); len(want.notRoutedBy) > 0 {
 		want.blockedBy = outcomeNotRouted
 	} else {
 		want.ready = true
@@ -164,16 +184,16 @@ func (r *graphRun) eachEnd(g *runGraph, waiting int, next func(*runGraph)) {
 				routers = router
 			}
 			decided := ended.finish(id, end, routers)
-			for next := range graphSteps {
-				state := ended.state[next]
-				r.check(slices.Contains(decided, next) == (state.decided() && !g.state[next].decided()),
-					ended, "finish of %d must return %d only if it decided it", id, next)
+			for other := range graphSteps {
+				state := ended.state[other]
+				r.check(slices.Contains(decided, other) == (state.decided() && !g.state[other].decided()),
+					ended, "finish of %d must return %d only if it decided it", id, other)
 				// The steps after a waiting retry still show its earlier end.
-				if !state.started && (waiting < 0 || !slices.Contains(r.after[waiting], next)) {
-					r.check(keyOf(wantState(ended, next)) == keyOf(state), ended, "step %d breaks the rule", next)
+				if !state.started && (waiting < 0 || !slices.Contains(r.after[waiting], other)) {
+					r.check(keyOf(wantState(ended, other)) == keyOf(state), ended, "step %d breaks the rule", other)
 				}
-				lost := g.state[next].outcome == outcomeFailed && g.canRunAgain(next) && !ended.canRunAgain(next)
-				r.check(!lost || ended.endsRetries(decided), ended, "finish of %d ended the retry of %d unnoticed", id, next)
+				lost := g.state[other].outcome == outcomeFailed && g.canRunAgain(other) && !ended.canRunAgain(other)
+				r.check(!lost || ended.endsRetries(decided), ended, "finish of %d ended the retry of %d unnoticed", id, other)
 			}
 			next(ended)
 		}
@@ -262,13 +282,11 @@ func TestRunGraphLaws(t *testing.T) {
 	}
 	for edges := range 1 << (graphSteps * (graphSteps - 1) / 2) {
 		for _, reversed := range []bool{false, true} {
-			explore(graphVariant{edges: edges, reversed: reversed})
 			// The first step is never blocked, and nothing depends on the last one.
-			for _, tolerant := range []int{0b0010, 0b0100, 0b0110} {
-				explore(graphVariant{edges: edges, reversed: reversed, tolerant: tolerant})
-			}
-			for routers := 1; routers <= 2; routers++ {
-				explore(graphVariant{edges: edges, reversed: reversed, routers: routers, tolerant: 0b0010})
+			for _, tolerant := range []int{0b0000, 0b0010, 0b0100, 0b0110} {
+				for routers := range 3 {
+					explore(graphVariant{edges: edges, reversed: reversed, tolerant: tolerant, routers: routers})
+				}
 			}
 		}
 	}
