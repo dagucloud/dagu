@@ -148,6 +148,8 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"SearchWikiPages":                 remoteNodeAccessRead,
 	"ListWorkspaces":                  remoteNodeAccessRead,
 	"GetWorkspace":                    remoteNodeAccessRead,
+	"ListSandboxes":                   remoteNodeAccessRead,
+	"CheckSandboxHost":                remoteNodeAccessRead,
 
 	// Run control, which needs execute permission.
 	"DequeueDAGRun":                        remoteNodeAccessExecute,
@@ -184,6 +186,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"UpdateDAGSuspensionState":             remoteNodeAccessExecute,
 	"DismissBackfill":                      remoteNodeAccessExecute,
 	"DismissDAGMissedSlots":                remoteNodeAccessExecute,
+	"StopSandbox":                          remoteNodeAccessExecute,
 
 	// Changes to DAGs, calendars, skills, Wiki pages, and Git sync, which need
 	// write permission.
