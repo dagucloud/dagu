@@ -822,7 +822,7 @@ func (n *Node) readStructuredOutputSource(ctx context.Context, key string, entry
 		}
 		path = filepath.Clean(path)
 
-		data, err := readStructuredOutputFile(path, maxOutputSize(ctx))
+		data, err := readStructuredOutputFile(path, n.Step().Sandboxed(), maxOutputSize(ctx))
 		if err != nil {
 			return "", fmt.Errorf("%s: failed to read file %q: %w", key, path, err)
 		}
@@ -878,9 +878,8 @@ func decodeStructuredOutputValue(ctx context.Context, key, raw, selectPath, deco
 	return selected, nil
 }
 
-func readStructuredOutputFile(path string, limit int64) (string, error) {
-	// #nosec G304 -- file source paths come from the loaded workflow spec and are intentionally user-configurable.
-	file, err := os.Open(path)
+func readStructuredOutputFile(path string, sandboxed bool, limit int64) (string, error) {
+	file, err := openStepFile(path, sandboxed)
 	if err != nil {
 		return "", err
 	}
