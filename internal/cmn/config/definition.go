@@ -492,7 +492,7 @@ type CoordinatorDef struct {
 	// WorkerWaitTimeout is a duration string such as "2m". Default: 2m; "0"
 	// refuses a dispatch with no healthy matching worker at once.
 	WorkerWaitTimeout string `mapstructure:"worker_wait_timeout"`
-	// RequireToken rejects calls that do not carry the peer token.
+	// RequireToken refuses calls without a credential.
 	RequireToken bool `mapstructure:"require_token"`
 	// RequireTLS refuses calls over h2c on a coordinator with a peer CA.
 	RequireTLS bool `mapstructure:"require_tls"`

@@ -29,12 +29,16 @@ func TestRefusalReason(t *testing.T) {
 	auth := NewPeerTokenAuth("token", true, false)
 	method := coordinatorv1.CoordinatorService_CreateInvite_FullMethodName
 	wrongToken := metadata.NewIncomingContext(t.Context(), metadata.Pairs(peerTokenMetadataKey, "other"))
+	authErr := func(ctx context.Context) error {
+		_, err := auth.authorize(ctx, method)
+		return err
+	}
 
 	for want, err := range map[string]error{
 		"own_certificates":    withoutCA(coordinatorv1.BuiltinTLSReason_BUILTIN_TLS_REASON_OWN_CERTIFICATES),
 		"ca_unavailable":      withoutCA(coordinatorv1.BuiltinTLSReason_BUILTIN_TLS_REASON_CA_UNAVAILABLE),
-		"peer_token_missing":  auth.authorize(context.Background(), method),
-		"peer_token_mismatch": auth.authorize(wrongToken, method),
+		"peer_token_missing":  authErr(context.Background()),
+		"peer_token_mismatch": authErr(wrongToken),
 		"require_tls":         fmt.Errorf("get join readiness: %w", requireTLS(context.Background(), method)),
 	} {
 		assert.Equal(t, want, RefusalReason(err), "%v", err)
@@ -55,11 +59,40 @@ func TestRefusalReasonDetail(t *testing.T) {
 	assert.Equal(t, reasonPeerAuthMissing, RefusalReason(status.Error(codes.Unauthenticated, legacyPeerTokenMissing)))
 }
 
-// A call without the peer token is told the setting to change, and nothing
-// about where the coordinator keeps its generated token.
-func TestPeerTokenMissingGuidance(t *testing.T) {
+// A refused caller is told what to run or set, with the address it dialed, and
+// nothing about where the coordinator keeps its generated token.
+func TestCredentialRefusalGuidance(t *testing.T) {
 	t.Parallel()
 
-	err := NewPeerTokenAuth("token", true, false).authorize(context.Background(), coordinatorv1.CoordinatorService_CreateInvite_FullMethodName)
-	assert.Equal(t, "the coordinator requires a peer token: set peer.token", status.Convert(err).Message())
+	const (
+		poll    = coordinatorv1.CoordinatorService_Poll_FullMethodName
+		missing = "the coordinator requires a credential, and this call has none. "
+		invite  = "For a worker, run 'dagu worker invite --address %s' on the coordinator's host, and start the worker with the command it prints. " +
+			"For any other process, set peer.token to the coordinator's peer token"
+	)
+	withPeerCA := NewPeerTokenAuth("token", false, true)
+	withPeerCA.AcceptWorkerCertificates(NewHandler(HandlerConfig{PeerCA: newTestCA(t)}))
+	withoutPeerCA := NewPeerTokenAuth("token", false, true)
+
+	for name, tc := range map[string]struct {
+		auth   *PeerTokenAuth
+		method string
+		call   []string
+		want   string
+	}{
+		"Worker":        {auth: withPeerCA, method: poll, call: []string{":authority", "coord.example.com:50055"}, want: missing + fmt.Sprintf(invite, "coord.example.com:50055")},
+		"AddressUnfit":  {auth: withPeerCA, method: poll, call: []string{":authority", "$(id):50055"}, want: missing + fmt.Sprintf(invite, "<host:port>")},
+		"WrongToken":    {auth: withPeerCA, method: poll, call: []string{peerTokenMetadataKey, "other"}, want: "the peer token does not match the coordinator's peer token. " + fmt.Sprintf(invite, "<host:port>")},
+		"WithoutPeerCA": {auth: withoutPeerCA, method: poll, want: missing + "Set peer.token to the coordinator's peer token, or set peer.client_ca_file on the coordinator and peer.cert_file and peer.key_file on this process"},
+		// Only the peer token makes these calls.
+		"Administration": {auth: withPeerCA, method: coordinatorv1.CoordinatorService_CreateInvite_FullMethodName, want: "the coordinator requires a peer token: set peer.token"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(tc.call...))
+			_, err := tc.auth.authorize(ctx, tc.method)
+			assert.Equal(t, codes.Unauthenticated, status.Code(err))
+			assert.Equal(t, tc.want, status.Convert(err).Message())
+		})
+	}
 }
