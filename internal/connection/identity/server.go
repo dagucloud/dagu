@@ -32,8 +32,10 @@ var (
 
 // Server is what a server's issuer and subjects depend on.
 type Server struct {
-	// ID is the server ID, a UUID.
-	ID string
+	// ID returns the server ID, a UUID. It is called once something needs the
+	// ID, since a server that uses no identity may have none yet. An error of
+	// it fails Issuer, IssuerURL, and Subject.
+	ID func() (string, error)
 	// CloudURL is the setting license.cloud_url. Empty means Dagu Cloud's
 	// default URL.
 	CloudURL string
@@ -69,12 +71,16 @@ func (s Server) Issuer(ctx context.Context) (string, error) {
 // license.cloud_url gives none. The error does not hold the URL, which may hold
 // a password.
 func (s Server) IssuerURL() (string, error) {
-	// Dagu Cloud publishes no keys for another spelling of the ID.
-	if id, err := uuid.Parse(s.ID); err != nil || id.String() != s.ID {
-		return "", fmt.Errorf("%w: the server ID %q must be a UUID in lowercase with hyphens; "+
-			"write it that way in license/server_id of the data directory and activate the license again", ErrNoIssuer, s.ID)
+	serverID, err := s.openID()
+	if err != nil {
+		return "", err
 	}
-	issuer := license.NewCloudClient(s.CloudURL).BaseURL() + issuerPath + s.ID
+	// Dagu Cloud publishes no keys for another spelling of the ID.
+	if id, err := uuid.Parse(serverID); err != nil || id.String() != serverID {
+		return "", fmt.Errorf("%w: the server ID %q must be a UUID in lowercase with hyphens; "+
+			"write it that way in license/server_id of the data directory and activate the license again", ErrNoIssuer, serverID)
+	}
+	issuer := license.NewCloudClient(s.CloudURL).BaseURL() + issuerPath + serverID
 	// Clouds accept only an HTTPS issuer, and every token shows it.
 	parsed, err := url.Parse(issuer)
 	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil || strings.ContainsAny(issuer, "?#") {
@@ -87,9 +93,23 @@ func (s Server) IssuerURL() (string, error) {
 // uuid.Validate also takes.
 const uuidLength = 36
 
-func (s Server) validateID() error {
-	if len(s.ID) != uuidLength || uuid.Validate(s.ID) != nil {
-		return fmt.Errorf("the server ID %q is not a UUID", s.ID)
+// openID returns what ID does, or an ErrNoIssuer that holds its error.
+func (s Server) openID() (string, error) {
+	id, err := s.ID()
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrNoIssuer, err)
 	}
-	return nil
+	return id, nil
+}
+
+// validID returns the server ID, and fails when it is not a UUID.
+func (s Server) validID() (string, error) {
+	id, err := s.openID()
+	if err != nil {
+		return "", err
+	}
+	if len(id) != uuidLength || uuid.Validate(id) != nil {
+		return "", fmt.Errorf("the server ID %q is not a UUID", id)
+	}
+	return id, nil
 }

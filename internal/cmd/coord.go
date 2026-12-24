@@ -23,7 +23,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
@@ -254,9 +253,6 @@ func newCoordinator(
 		grpc.ChainUnaryInterceptor(peerAuth.UnaryInterceptor()),
 		grpc.ChainStreamInterceptor(peerAuth.StreamInterceptor()),
 	)
-	if cfg.WorkloadIdentityEnabled {
-		serverOpts = append(serverOpts, grpc.ChainUnaryInterceptor(coordinator.WorkloadIdentityUnaryInterceptor()))
-	}
 
 	// Create gRPC server with options
 	grpcServer := grpc.NewServer(serverOpts...)
@@ -301,10 +297,6 @@ func newCoordinator(
 				ctx.connectionStatusRecorder(eventstore.SourceServiceCoordinator).Record, coordinator.DialMCPServer)
 		}
 	}
-	var identities *identity.Signer
-	if cfg.WorkloadIdentityEnabled {
-		identities = ctx.namespaceStores.IdentitySigner()
-	}
 	// Create the handler with DAG-run status persistence and streamed log storage.
 	handler := coordinator.NewHandler(coordinator.HandlerConfig{
 		DAGRunRepository:          persistence.DAGRunRepository,
@@ -323,7 +315,7 @@ func newCoordinator(
 		ConnectionStore:           connections,
 		ConnectionTokens:          tokens,
 		ConnectionsEnabled:        cfg.ConnectionsEnabled,
-		IdentitySigner:            identities,
+		IdentitySigner:            ctx.namespaceStores.IdentitySigner(),
 		ModelGateway:              models,
 		MCPGateway:                mcp,
 		SkillsDir:                 ctx.namespaceSkillsDir(),

@@ -13,7 +13,7 @@ import { type Connection, LOCAL_NODE } from './shared';
 /**
  * The target of an identity connection, the setup that makes its provider
  * trust this server, and the YAML that gives the identity to steps. The server
- * leaves the sub out while workload identity is off, and then only the target
+ * leaves the sub out when it has no usable server ID, and then only the target
  * shows.
  */
 export function IdentitySettings({

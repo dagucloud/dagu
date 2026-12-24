@@ -293,7 +293,7 @@ var (
 )
 
 // parseSecretRefs parses secret references from the YAML definition.
-func parseSecretRefs(ctx buildContext, d *dag) ([]secretref.Ref, error) {
+func parseSecretRefs(d *dag) ([]secretref.Ref, error) {
 	secretRefs := d.Secrets
 
 	// Convert secretRef to secretref.Ref and validate
@@ -338,7 +338,7 @@ func parseSecretRefs(ctx buildContext, d *dag) ([]secretref.Ref, error) {
 			return nil, ir.NewValidationError("secrets", def, fmt.Errorf("secret %q: registry ref must be a slash-separated lowercase slug path", def.Name))
 		}
 
-		identity, options, err := parseSecretIdentity(ctx, def)
+		identity, options, err := parseSecretIdentity(def)
 		if err != nil {
 			return nil, ir.NewValidationError("secrets", nil, fmt.Errorf("secret %q: options.%s: %w", def.Name, identityKey, err))
 		}

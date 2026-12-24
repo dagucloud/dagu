@@ -1,6 +1,6 @@
 # RFC 043: Workload Identity
 
-- **Status:** Accepted
+- **Status:** Implemented
 - **Date:** 2026-12-22
 - **Builds on:** [RFC 025](025-connections.md) (connections), Spec 103
   (step secrets), Spec 107 (connections), and Spec 102 (namespaces)
@@ -141,8 +141,8 @@ Not promised:
   never replaces it: a new key breaks every verifier that holds the old
   one.
 - The server ID is the one in `<data_dir>/license/server_id`
-  (`internal/license/serverid.go`), a UUID that exists with or without
-  Dagu Cloud.
+  (`internal/license/serverid.go`), a UUID that a license or an identity
+  creates when it first needs one.
 
 ### Tokens
 
@@ -655,10 +655,10 @@ steps:
 - Both roles trust `server:<server-id>:namespace:release:dag:deploy-prod`.
   An inline run named `deploy-prod`, a library DAG, or a DAG in another
   namespace gets another `sub`, and STS refuses it.
-- The agent names only the read-only role. It runs inside the server's trust
-  domain, so it can reach the other role too. A token that leaks from it expires
-  within 15 minutes; the credentials traded for it last the role's session
-  duration, so the role's permissions bound a leak.
+- The agent names only the read-only role. Its token has the same `sub` as the
+  deploy step's, so it can assume the other role too. A token that leaks from it
+  expires within 15 minutes; the credentials traded for it last the role's
+  session duration, so the role's permissions bound a leak.
 - Whoever has `developer` in `release` can change this file. The other DAG
   authors of the server are in the same [trust domain](#trust-boundary), so
   release DAGs that must be kept from them belong on a server of their own.
@@ -726,10 +726,8 @@ of a DAG without one keeps its ambient credentials.
 Everything ships in one release: the key set, minting, all five providers,
 inline and DAG-level identities, `s3.*` and the secret providers, the
 worker RPC, `dagu identity`, setup generation, and the Dagu Cloud issuer.
-Until that release, the undocumented switch
-`experimental_workload_identity`, off by default, hides every surface on
-`main`, and the release removes it. Dagu Cloud's endpoints deploy before the
-release, so the issuer works from its first day.
+Dagu Cloud's endpoints deploy before the release, so the issuer works from its
+first day.
 
 The behavior goes into a new spec, which Spec 107 links for identity
 connections.

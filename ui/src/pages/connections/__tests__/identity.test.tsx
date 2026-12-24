@@ -597,7 +597,7 @@ describe('identity connection page', () => {
   });
 
   // The server then sends neither the issuer nor the sub.
-  it('shows no setup while workload identity is off', async () => {
+  it('shows no setup without a usable server ID', async () => {
     mocks.routes['GET /connections/{name}'] = () =>
       identityConnection({ issuer: undefined, subjectPrefix: undefined });
     renderAt('/connections/warehouse?workspace=ops');

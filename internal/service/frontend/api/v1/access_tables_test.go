@@ -84,13 +84,12 @@ var answeredFirst = []string{
 	// The server has no namespaces.
 	"CreateNamespace", "DeleteNamespace", "DeleteUnattachedStateDirs", "RestoreUnattachedNamespace",
 	"UpdateNamespace",
-	// Workload identity is off.
-	"GetIdentitySetup", "RotateIdentityKeys", "TestIdentity",
 	// What they name does not exist.
 	"ApproveSubDAGRunStep", "CancelBackfill", "DeleteSecret", "DeleteView", "DisableSecret", "DismissBackfill",
-	"DownloadSkills", "EnableSecret", "EndSubDAGRunStepChat", "PushBackSubDAGRunStep", "RejectSubDAGRunStep",
-	"RespondSubDAGRunStepAgentInteraction", "RestartSubDAGRunStepAgentSession", "ResumeBackfill",
-	"SendSubDAGRunStepMessage", "UpdateSecret", "UpdateSubDAGRunStepStatus", "UpdateView",
+	"DownloadSkills", "EnableSecret", "EndSubDAGRunStepChat", "GetIdentitySetup", "PushBackSubDAGRunStep",
+	"RejectSubDAGRunStep", "RespondSubDAGRunStepAgentInteraction", "RestartSubDAGRunStepAgentSession",
+	"ResumeBackfill", "SendSubDAGRunStepMessage", "TestIdentity", "UpdateSecret", "UpdateSubDAGRunStepStatus",
+	"UpdateView",
 	"UpdateWorkspaceBaseConfig", "WriteSecretVersion",
 	// They need a body that requestBody does not make.
 	"CreateConnection", "DownloadDAGRunStepLogsForm", "DownloadSubDAGRunStepLogsForm", "ImportInventories",

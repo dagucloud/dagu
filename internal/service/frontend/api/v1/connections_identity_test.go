@@ -44,13 +44,12 @@ const (
 	identitySessionARN   = "arn:aws:sts::111122223333:assumed-role/dagu-backup/test"
 )
 
-// newIdentityFixture is newConnectionsFixture whose server has workload
-// identity on.
+// newIdentityFixture is newConnectionsFixture whose server has an identity,
+// which opts can replace.
 func newIdentityFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFixture {
 	t.Helper()
-	f := newConnectionsFixture(t, opts...)
-	f.cfg.WorkloadIdentityEnabled = true
-	return f
+	publisher := identity.NewPublisher(identity.NewMinter(&identitytest.KeyStore{}, connectedServer()))
+	return newConnectionsFixture(t, append([]apiv1.APIOption{apiv1.WithWorkloadIdentity(publisher)}, opts...)...)
 }
 
 // fakeSTS is an AWS STS that assumes the role of any token, or refuses each
@@ -82,7 +81,7 @@ func (f *fakeSTS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // connectedServer is a server that is connected to Dagu Cloud, whose tokens name
 // identityIssuer.
 func connectedServer() identity.Server {
-	return identity.Server{ID: identityServerID, Licensed: func(context.Context) (bool, error) { return true, nil }}
+	return identity.Server{ID: identitytest.ServerID(identityServerID), Licensed: func(context.Context) (bool, error) { return true, nil }}
 }
 
 // newProbedFixture is newIdentityFixture for server, whose tests of an identity
@@ -369,33 +368,6 @@ func TestIdentityProviderFields(t *testing.T) {
 		},
 		apigen.ConnectionProviderNameOidc: {{Name: "audience", Required: true}, scope("dag")},
 	}, fields)
-}
-
-// With the switch off, the server neither lists nor accepts the identity
-// providers, and a connection made while it was on can still be read and
-// removed.
-func TestIdentityProvidersSwitchedOff(t *testing.T) {
-	t.Parallel()
-	f := newIdentityFixture(t)
-	body := func(name string) *apigen.CreateConnectionRequest {
-		return &apigen.CreateConnectionRequest{
-			Name: name, Provider: new(apigen.CreateConnectionRequestProviderAws), Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN)},
-		}
-	}
-	created, err := f.createIn(opsManager(), body("target"))
-	require.NoError(t, err)
-
-	f.cfg.WorkloadIdentityEnabled = false
-	assert.Empty(t, f.identityFieldsOf(t))
-	_, err = f.createIn(f.admin(), body("other"))
-	requireStatus(t, http.StatusBadRequest, err)
-	assert.ErrorContains(t, err, "The provider aws is not supported by this server")
-	_, err = f.updateModel(f.admin(), "target", &apigen.UpdateConnectionRequest{Identity: created.Identity})
-	requireStatus(t, http.StatusBadRequest, err)
-
-	params := apigen.DeleteConnectionParams{Workspace: new("ops")}
-	resp, err := f.api.DeleteConnection(opsManager(), apigen.DeleteConnectionRequestObject{Name: "target", Params: params})
-	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](resp, err))
 }
 
 // A developer tests an identity. The response holds what the provider took the

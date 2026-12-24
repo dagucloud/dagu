@@ -65,13 +65,10 @@ func newIdentityVault(t *testing.T, secret string) *identityVault {
 	return v
 }
 
-// withIdentity turns workload identity on, on servers that are connected to
-// Dagu Cloud.
+// withIdentity connects the servers to Dagu Cloud, without which they sign no
+// identity token.
 func withIdentity(t *testing.T) fixtureOption {
-	return withConfigMutator(func(c *config.Config) {
-		c.WorkloadIdentityEnabled = true
-		test.ConnectToCloud(t, c)
-	})
+	return withConfigMutator(func(c *config.Config) { test.ConnectToCloud(t, c) })
 }
 
 // A run on a worker reads its secret with an identity whose token the

@@ -30,10 +30,9 @@ type DAGIdentity = components['schemas']['DAGIdentity'];
 /**
  * The identities that dag names, each with the steps that get it and, once
  * opened, the sub of its tokens and the setup of its provider. Nothing shows
- * for a DAG that names none, as while workload identity is off. fileName is
- * the DAG's file and workspace that file's workspace, or empty without one.
- * They decide the sub and the connections, also for a DAG defined in another's
- * file.
+ * for a DAG that names none. fileName is the DAG's file and workspace that
+ * file's workspace, or empty without one. They decide the sub and the
+ * connections, also for a DAG defined in another's file.
  */
 export function DAGIdentities({
   dag,
