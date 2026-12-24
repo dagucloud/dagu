@@ -69,21 +69,17 @@ func WithLatestStatusAllHistory() ManagerOption {
 	}
 }
 
-// WithManagerNamespace binds the Manager to the runs of the named namespace: it
+// WithManagerNamespace binds the Manager to the runs of the namespace p: it
 // reaches their control sockets, starts each child process with --namespace,
-// and gives each run it executes the namespace's name.
-func WithManagerNamespace(name string) ManagerOption {
+// and gives each run it executes the namespace's name, and its ID unless p is
+// the default namespace.
+func WithManagerNamespace(p namespace.Namespace) ManagerOption {
 	return func(m *Manager) {
-		m.namespace = name
-		m.subCmdBuilder = m.subCmdBuilder.ForNamespace(name)
-	}
-}
-
-// WithManagerNamespaceID sets the ID of the Manager's namespace, which is not
-// the default one. Each run the Manager executes gets it.
-func WithManagerNamespaceID(id string) ManagerOption {
-	return func(m *Manager) {
-		m.namespaceID = id
+		m.namespace = p.Name
+		if !strings.EqualFold(p.Name, namespace.DefaultName) {
+			m.namespaceID = p.ID
+		}
+		m.subCmdBuilder = m.subCmdBuilder.ForNamespace(p.Name)
 	}
 }
 

@@ -259,19 +259,19 @@ func defaultNamespace() namespace.Namespace {
 }
 
 // namespaceManagerOptions binds a Manager to the namespace p while namespaces are
-// on. The runs of a namespace other than the default one get its ID and its
-// wiki directory; the default namespace's runs keep the configured one.
+// on. The runs of a namespace other than the default one get its wiki
+// directory; the default namespace's runs keep the configured one.
 func namespaceManagerOptions(cfg *config.Config, p namespace.Namespace) ([]runtime.ManagerOption, error) {
 	if !cfg.NamespacesEnabled {
 		return nil, nil
 	}
-	opts := []runtime.ManagerOption{runtime.WithManagerNamespace(p.Name)}
+	opts := []runtime.ManagerOption{runtime.WithManagerNamespace(p)}
 	if !strings.EqualFold(p.Name, namespace.DefaultName) {
 		dir, _, err := file.NamespaceWikiDir(cfg, p)
 		if err != nil {
 			return nil, err
 		}
-		opts = append(opts, runtime.WithManagerNamespaceID(p.ID), runtime.WithManagerWikiDir(dir))
+		opts = append(opts, runtime.WithManagerWikiDir(dir))
 	}
 	return opts, nil
 }
