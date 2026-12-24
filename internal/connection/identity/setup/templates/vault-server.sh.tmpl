@@ -1,0 +1,34 @@
+address={{sh .Address}}
+if [ "${VAULT_ADDR%/}" != "$address" ]; then
+  echo "The identity is in the Vault at $address, and VAULT_ADDR is ${VAULT_ADDR:-not set}." >&2
+  exit 1
+fi
+export VAULT_ADDR
+unset VAULT_AGENT_ADDR VAULT_FORMAT
+{{- if .Namespace}}
+export VAULT_NAMESPACE={{sh .Namespace}}
+{{- else}}
+unset VAULT_NAMESPACE
+{{- end}}
+{{template "exists" "No value found at "}}
+
+echo 'Once per server: the auth mount accepts the tokens of this Dagu server.' >&2
+mount={{sh .Mount}}
+if exists vault read "auth/$mount/config"; then
+  found=$(vault read -field=bound_issuer "auth/$mount/config")
+  if [ "$found" != {{sh .Issuer}} ]; then
+    echo "The auth mount $mount serves another issuer: $found. Give the identity another mount." >&2
+    exit 1
+  fi
+elif ! found=$(vault auth enable -path="$mount" jwt 2>&1); then
+  case $found in
+  *'path is already in use'*) ;;
+  *)
+    echo "$found" >&2
+    exit 1
+    ;;
+  esac
+fi
+vault write "auth/$mount/config" - <<'EOF'
+{{jsonIndent .Config}}
+EOF

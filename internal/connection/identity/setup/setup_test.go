@@ -6,6 +6,7 @@ package setup_test
 import (
 	"encoding/json"
 	"flag"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -121,6 +122,11 @@ func TestDocuments(t *testing.T) {
 				assert.Contains(t, document, tc.target.WithDefaults().Audience, name)
 				assertPasteableComments(t, name, document)
 				assert.Contains(t, commentText(document), setup.TrustBoundary, name)
+			}
+			require.Equal(t, setup.HoldsKeys(tc.target.Provider), got.Keys != "")
+			if got.Keys != "" {
+				assertGolden(t, tc.name+"-keys.sh", got.Keys)
+				assertPasteableComments(t, tc.name, got.Keys)
 			}
 		})
 	}
@@ -269,6 +275,28 @@ func TestCLICalls(t *testing.T) {
 		assert.Empty(t, failingScript(t, script, "STUB_EXISTS=/config", "STUB_ISSUER=https://gitlab.example.com"), "a mount of another issuer")
 	})
 
+	// A leaked key stays trusted until the script of the keys ran, so nothing of
+	// a DAG stops it: neither a role that the admin has yet to choose, nor one
+	// that trusts something else. It changes nothing besides the keys.
+	t.Run("Keys", func(t *testing.T) {
+		t.Parallel()
+		gcp := caseNamed(t, "gcp")
+		provider := "STUB_EXISTS=providers?describe"
+		assert.Empty(t, failingScript(t, gcp.CLI, provider), "the whole setup needs DAGU_ROLE")
+		calls := runScript(t, gcp.Keys, provider)
+		require.Len(t, calls, 1)
+		assert.Contains(t, calls[0].args, "update-oidc")
+		assert.JSONEq(t, string(fixture(t, "jwks.json")), calls[0].keyFile)
+		assert.Empty(t, failingScript(t, gcp.Keys, provider, "STUB_ISSUER=https://token.actions.example.com"))
+
+		vault := caseNamed(t, "vault")
+		foreign := []string{"STUB_EXISTS=/config /role/", "STUB_AUDIENCES=[]", "STUB_CLAIMS="}
+		whole := failingScript(t, vault.CLI, foreign...)
+		require.Len(t, whole, 1, "the whole setup refuses the role")
+		assert.Equal(t, whole, runScript(t, vault.Keys, foreign...))
+		assert.Empty(t, failingScript(t, vault.Keys, "STUB_EXISTS=/config", "STUB_ISSUER=https://gitlab.example.com"))
+	})
+
 	// A write to a role replaces each field that it names, so the script writes
 	// back what the role trusted, with the claims that an admin narrowed it by.
 	t.Run("VaultRole", func(t *testing.T) {
@@ -293,9 +321,11 @@ func TestCLICalls(t *testing.T) {
 			"another audience":  role("[\n  \"other\"\n]", claims("[\n    \"x\"\n  ]")),
 			"one bound subject": role(audiences, "{\n  \"iss\": \""+ownIssuer+"\"\n}"),
 			"another issuer":    role(audiences, "{\n  \"iss\": \""+ownIssuer+"/old\",\n  \"sub\": [\n    \"x\"\n  ]\n}"),
-			"no claims":         role(audiences, "null"),
+			"no claims":         role(audiences, ""),
 		} {
-			assert.Len(t, failingScript(t, script, env...), 1, name)
+			calls, err := execScript(t, script, env...)
+			require.ErrorContains(t, err, "this setup did not make it", name)
+			assert.Len(t, calls, 1, name)
 		}
 	})
 }
@@ -605,7 +635,12 @@ case "$*" in
 *" describe "*oidc.allowedAudiences*) echo "$STUB_AUDIENCES"; exit ;;
 "read "*-field=bound_issuer*) printf %s "$STUB_ISSUER"; exit ;;
 "read "*-field=bound_audiences*) printf %s "$STUB_AUDIENCES"; exit ;;
-"read "*-field=bound_claims*) printf %s "$STUB_CLAIMS"; exit ;;
+"read "*-field=bound_claims*)
+  # Vault leaves out a field that is null.
+  [ -n "$STUB_CLAIMS" ] || { echo 'Field "bound_claims" not present in secret' >&2; exit 1; }
+  printf %s "$STUB_CLAIMS"
+  exit
+  ;;
 "iam get-"* | *" describe "* | "read "*)
   for existing in $STUB_EXISTS; do
     case "$*" in *$existing*) exit ;; esac
@@ -666,6 +701,9 @@ func execScript(t *testing.T, script string, env ...string) ([]cliCall, error) {
 	cmd.Env = append(cmd.Env, env...)
 	output, runErr := cmd.CombinedOutput()
 	t.Logf("exit: %v, output: %s", runErr, output)
+	if runErr != nil {
+		runErr = fmt.Errorf("%w: %s", runErr, output)
+	}
 
 	left, err := os.ReadDir(workDir)
 	require.NoError(t, err)

@@ -258,8 +258,8 @@ func printRotation(ctx *Context, status *api.IdentityStatus, activate, now bool)
 	if activate && !now {
 		return nil
 	}
-	_, err := fmt.Fprintln(out, "Google Cloud and Vault hold the keys themselves: apply what "+
-		"'dagu identity setup <dag>' prints for one DAG of each pool provider and auth mount there. The server sends the keys to Dagu Cloud itself; "+
+	_, err := fmt.Fprintln(out, "Google Cloud and Vault hold the keys themselves: run what "+
+		"'dagu identity setup <dag> --format keys' prints for one DAG of each pool provider and auth mount there. The server sends the keys to Dagu Cloud itself; "+
 		"'dagu identity show' says whether it has them.")
 	return err
 }

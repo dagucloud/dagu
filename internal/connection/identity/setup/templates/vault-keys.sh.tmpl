@@ -1,0 +1,8 @@
+# This gives the auth mount the keys that the Dagu server publishes now, in
+# place of all that it holds. No role changes.
+#
+# VAULT_ADDR must already name the Vault of the mount. The CLI sends your token
+# there, so set it only to a Vault that you know.
+(
+set -e
+{{template "vault-server.sh.tmpl" .}})

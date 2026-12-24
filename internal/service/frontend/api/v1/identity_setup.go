@@ -403,6 +403,7 @@ func (a *API) setUpIdentity(ctx context.Context, id namedIdentity, resp *api.Get
 	}
 	resp.Terraform = &documents.Terraform
 	resp.Cli = &documents.CLI
+	resp.Keys = ptrOf(documents.Keys)
 	return nil
 }
 

@@ -21,12 +21,13 @@ import (
 const (
 	identityFormCLI       = "cli"
 	identityFormTerraform = "terraform"
+	identityFormKeys      = "keys"
 )
 
 var (
 	identityNameFlag = commandLineFlag{
 		name:  "identity",
-		usage: "Which identity, when the DAG has several: a connection, a provider such as aws, or a target such as the ARN of a role",
+		usage: "Which identity, when the DAG has several: a connection, or a target such as the ARN of a role",
 	}
 	identityLibraryFlag = commandLineFlag{
 		name:   "library",
@@ -36,7 +37,8 @@ var (
 	identityFormatFlag = commandLineFlag{
 		name:         "format",
 		defaultValue: identityFormCLI,
-		usage:        "Form of the setup: " + identityFormCLI + ", a script for the provider's CLI, or " + identityFormTerraform,
+		usage: "Form of the setup: " + identityFormCLI + ", a script for the provider's CLI, " + identityFormTerraform + ", or " +
+			identityFormKeys + ", a script that only sends the server's keys to Google Cloud or Vault",
 	}
 	// identityRequestFlags are the flags that newIdentityCall reads.
 	identityRequestFlags = []commandLineFlag{identityNameFlag, identityLibraryFlag, connectionWorkspaceFlag}
@@ -58,9 +60,11 @@ exists, so it can run again, and for another DAG. A role that exists keeps its
 permissions and the DAGs that it trusts. --format terraform prints a Terraform
 configuration instead.
 
-The setup goes to stdout, and what the tokens name goes to stderr. Google Cloud
-and Vault get the server's public keys with it, so run it again there after
-'dagu identity rotate'.
+The setup goes to stdout, and what the tokens name goes to stderr.
+
+Google Cloud and Vault hold the server's public keys. After 'dagu identity
+rotate', --format keys prints the script that replaces them, for the pool
+provider or the auth mount of the DAG. It changes no role and no grant.
 
 Without a DAG, --identity names an identity connection whose scope is namespace
 or server. The command asks the server, which must be running.`,
@@ -69,8 +73,8 @@ or server. The command asks the server, which must be running.`,
 		if err != nil {
 			return err
 		}
-		if format != identityFormCLI && format != identityFormTerraform {
-			return withUsageLine(ctx.Command, fmt.Errorf("--%s must be %s or %s", identityFormatFlag.name, identityFormCLI, identityFormTerraform))
+		if format != identityFormCLI && format != identityFormTerraform && format != identityFormKeys {
+			return withUsageLine(ctx.Command, fmt.Errorf("--%s must be %s, %s, or %s", identityFormatFlag.name, identityFormCLI, identityFormTerraform, identityFormKeys))
 		}
 		call, err := newIdentityCall(ctx, args)
 		if err != nil {
@@ -158,8 +162,14 @@ func (c *identityCall) printSetup(ctx *Context, setup *api.IdentitySetup, format
 	}
 
 	document, next := setup.Cli, "Run the script signed in as an admin of the provider, as with '"+c.command("setup")+" | sh'."
-	if format == identityFormTerraform {
+	switch format {
+	case identityFormTerraform:
 		document, next = setup.Terraform, "Apply the configuration."
+	case identityFormKeys:
+		if setup.Keys == nil {
+			return fmt.Errorf("the provider %s holds no keys of this server, so there are none to send", setup.Provider)
+		}
+		document, next = setup.Keys, "Run the script signed in as an admin of the provider."
 	}
 	if document == nil {
 		next = "Configure the service that takes the tokens to accept only this issuer, subject, and audience."

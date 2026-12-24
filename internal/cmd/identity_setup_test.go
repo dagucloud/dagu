@@ -170,7 +170,7 @@ func TestIdentityCommandErrors(t *testing.T) {
 	}{
 		"NoDAG":      {[]string{"test"}, "name a DAG\nUsage: dagu identity test <dag>"},
 		"Path":       {[]string{"setup", "./dags/etl.yaml"}, "Run 'dagu identity setup etl.yaml'"},
-		"Format":     {[]string{"setup", "etl", "--format=json"}, "--format must be cli or terraform"},
+		"Format":     {[]string{"setup", "etl", "--format=json"}, "--format must be cli, terraform, or keys"},
 		"MissingDAG": {[]string{"setup", "etl"}, "There is no DAG etl"},
 		// The fake serves no such path, as a server with the switch off.
 		"SwitchOff": {[]string{"test", "etl"}, "experimental_workload_identity is off there"},

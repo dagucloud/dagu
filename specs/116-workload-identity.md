@@ -1217,10 +1217,25 @@ nothing more when:
 Terraform cannot check a Vault role. It takes over one that exists, so the
 document tells the admin to look first.
 
+#### Keys Alone
+
+For Google Cloud and Vault, the part per server is also a script of its own. It
+is for a key rotation, above all after a key leaked:
+
+- It gives the pool provider or the auth mount the keys that the server publishes
+  now, in place of all that it holds.
+- The DAG only says which pool provider or mount that is. The script needs no
+  setting of the DAG, no `DAGU_ROLE`, and no service account. It reads and
+  changes no role and grants nothing, so none of these can stop it.
+- It is refused by the same checks of the issuer and of `VAULT_ADDR` as the part
+  in the whole script.
+- AWS and Azure hold no keys. The command fails for them and says so.
+
 #### Setup Command
 
-`dagu identity setup <dag>` prints one form, which `--format` picks: `cli`, the
-default, or `terraform`. Its other arguments are those of the [CLI](#cli).
+`dagu identity setup <dag>` prints one document, which `--format` picks: `cli`,
+the default, `terraform`, or `keys`, the [keys alone](#keys-alone). Its other
+arguments are those of the [CLI](#cli).
 
 - The document goes to standard output, so a shell can run it as it is. Standard
   error gets the `iss`, the settings with the `aud`, the `sub`, the notes, and
@@ -1248,8 +1263,9 @@ default, or `terraform`. Its other arguments are those of the [CLI](#cli).
 - Vault: a mount serves one server, since it has one list of keys. The role
   pins the issuer besides the mount.
 - A document that uploads keys holds those the server published when Dagu
-  wrote it, and says so. After a key rotation, the admin applies a new one.
-  Until then, the provider accepts tokens of the old keys, also of a leaked one.
+  wrote it, and says so. After a key rotation, the admin applies a new one, or
+  the [keys alone](#keys-alone). Until then, the provider accepts tokens of the
+  old keys, also of a leaked one.
 
 #### Setup API
 
@@ -1283,6 +1299,7 @@ above in the workspace or the namespace, as reading a connection does.
 | `issuer` | As in the [Identity API](#identity-api) |
 | `subject` | The `sub` |
 | `terraform`, `cli` | The forms |
+| `keys` | The [keys alone](#keys-alone), for Google Cloud and Vault |
 | `error`, `errorCode` | Why there is no form. The code is `not_connected` while the server is not connected to Dagu Cloud, `no_key` when there is no key yet and the caller may not create it, and absent for the other reasons |
 | `trustBoundary` | The trust boundary, as a sentence |
 | `notes` | What to know of this `sub` before a provider trusts it, each with a `code` and a `message` |

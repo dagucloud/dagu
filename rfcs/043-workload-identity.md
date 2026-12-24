@@ -255,8 +255,8 @@ The issuer is in every trust policy. It is always at Dagu Cloud:
 
 1. `dagu identity rotate` adds a `next` key. It is published at once: Dagu
    Cloud receives it, and `dagu identity setup` includes it.
-2. The admin applies the new setup of one DAG to each verifier that holds
-   uploaded keys.
+2. The admin sends the keys to each verifier that holds uploaded ones, with the
+   script that `dagu identity setup <dag> --format keys` prints for one DAG there.
 3. `dagu identity rotate --activate` makes the `next` key `current`. The
    old key becomes `retired`. This is refused until Dagu Cloud has had the
    `next` key for one hour, since verifiers cache the keys: AWS and Azure would
@@ -278,9 +278,10 @@ activates a key and withdraws every other one, without the 20 minutes of a
 retired key: a setup applied in that time would keep the leaked key trusted.
 A withdrawn key signs no token. It only proves the upload that replaces it, and
 is deleted after that.
-Tokens that the old keys signed stop verifying. The admin then applies the new
-setup to each verifier that holds uploaded keys;
-Dagu Cloud drops the old keys on the upload that the rotation sends.
+Tokens that the old keys signed stop verifying. The admin then sends the new key
+to each verifier that holds uploaded ones, as in step 2. That script is only the
+part per server: the whole setup could stop at a role before it sent the key, or
+grant something. Dagu Cloud drops the old keys on the upload that the rotation sends.
 
 ### Naming an identity
 
@@ -492,7 +493,8 @@ issuer, `sub`, and audience filled in:
   `sub` to the role's trust, and replaces neither the trust nor a permission.
   It stops at an issuer or a role that belongs to something else. So nobody
   has to say what exists.
-- After a rotation, the output holds the new keys for Google and Vault.
+- After a rotation, `--format keys` prints only the part per server for Google and
+  Vault, which replaces the keys there.
 - `POST /identity/setup` is the one implementation. The CLI, the Connections
   page, and the identity panel of a DAG show what it returns.
 

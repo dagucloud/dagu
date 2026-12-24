@@ -37,7 +37,7 @@ type trust struct {
 	Audience string
 }
 
-// Setup is the cloud side of one trust in two forms. They are alternatives, and
+// Setup is the cloud side of one trust. Terraform and CLI are alternatives, and
 // an admin applies one of them.
 type Setup struct {
 	// Terraform is a Terraform configuration. It configures no Terraform
@@ -47,6 +47,10 @@ type Setup struct {
 	// at the first failure. It changes only what is missing, so it can run
 	// again, and it adds the sub to a role that exists.
 	CLI string
+	// Keys is the part of CLI that is needed once per server, as a script of
+	// its own. It replaces the keys that the provider holds, and needs and
+	// changes nothing of a DAG. It is empty for a provider that holds none.
+	Keys string
 }
 
 var (

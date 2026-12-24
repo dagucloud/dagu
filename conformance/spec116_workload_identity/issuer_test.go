@@ -119,29 +119,34 @@ func TestRotate(t *testing.T) {
 	assert.NotContains(t, both, replaced[0])
 }
 
-// Spec 116 "Key Rotation": after a key leaked, the setup of a DAG sends Google
-// Cloud and Vault the new key alone, which replaces what they hold.
+// Spec 116 "Keys Alone": after a key leaked, the command that the rotation names
+// sends Google Cloud and Vault the new key alone, and nothing of the DAG.
 func TestReplacedKeyLeavesSetup(t *testing.T) {
 	t.Parallel()
 	s := newIssuerServer(t)
 	s.verifier(t) // It creates the first key.
 	const (
-		loader = "loader@example.iam.gserviceaccount.com"
-		vault  = "https://vault.example.com/jwt/etl"
+		role  = "arn:aws:iam::111122223333:role/etl"
+		pool  = "projects/1/locations/global/workloadIdentityPools/dagu/providers/osaka"
+		vault = "https://vault.example.com/jwt/etl"
 	)
 	s.writeDAG(t, "daily.yaml", "", `
 identity:
-  - gcp: {pool_provider: projects/1/locations/global/workloadIdentityPools/dagu/providers/osaka, service_account: `+loader+`}
+  - aws: `+role+`
+  - gcp: `+pool+`
   - vault: {address: https://vault.example.com, role: etl, audience: vault}
 `)
 	s.start(t)
 	keyIn := map[string]*regexp.Regexp{
-		loader: regexp.MustCompile(`"kid": "([^"]+)"`),
-		vault:  regexp.MustCompile(`BEGIN PUBLIC KEY-----([^-]+)-----END`),
+		pool:  regexp.MustCompile(`"kid": "([^"]+)"`),
+		vault: regexp.MustCompile(`BEGIN PUBLIC KEY-----([^-]+)-----END`),
 	}
 	keys := func(name string) []string {
-		setup := s.identity("setup", "daily", "--identity", name)
+		setup := s.identity("setup", "daily", "--identity", name, "--format", "keys")
 		setup.ExpectExitCode(0)
+		for _, ofDAG := range []string{"DAGU_ROLE", "add-iam-policy-binding", "/role/", subjectIn(t, setup.Stderr())} {
+			assert.NotContains(t, setup.Stdout(), ofDAG, name)
+		}
 		var found []string
 		for _, match := range keyIn[name].FindAllStringSubmatch(setup.Stdout(), -1) {
 			found = append(found, match[1])
@@ -150,12 +155,18 @@ identity:
 	}
 
 	s.identity("rotate").ExpectExitCode(0)
-	old := map[string][]string{loader: keys(loader), vault: keys(vault)}
-	s.identity("rotate", "--activate", "--now", "--yes").ExpectExitCode(0)
+	old := map[string][]string{pool: keys(pool), vault: keys(vault)}
+	replaced := s.identity("rotate", "--activate", "--now", "--yes")
+	replaced.ExpectExitCode(0)
+	expectStdout(t, replaced, "dagu identity setup <dag> --format keys")
 	for name, before := range old {
 		require.Len(t, before, 2, name)
 		after := keys(name)
 		require.Len(t, after, 1, name)
 		assert.NotContains(t, before, after[0], name)
 	}
+	noKeys := s.identity("setup", "daily", "--identity", role, "--format", "keys")
+	noKeys.ExpectNonZeroExitCode()
+	noKeys.ExpectStderrContains("aws holds no keys")
+	assert.Empty(t, noKeys.Stdout())
 }

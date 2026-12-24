@@ -1,0 +1,42 @@
+{{template "exists" "NOT_FOUND"}}
+keys=$(mktemp)
+trap 'rm -f "$keys"' EXIT
+cat >"$keys" <<'EOF'
+{{jsonIndent .JWKS}}
+EOF
+
+echo 'Once per server: the pool provider accepts the tokens of this Dagu server.' >&2
+pool={{sh .Pool}}
+provider={{sh .PoolProvider}}
+issuer={{sh .Issuer}}
+audience={{sh .Audience}}
+if exists gcloud iam workload-identity-pools providers describe "$provider"; then
+  change=update-oidc
+  found=$(gcloud iam workload-identity-pools providers describe "$provider" \
+    --format='value(oidc.issuerUri)')
+  if [ "$found" != "$issuer" ]; then
+    echo "The provider trusts another issuer: $found" >&2
+    exit 1
+  fi
+  audiences=$(gcloud iam workload-identity-pools providers describe "$provider" \
+    --format='value(oidc.allowedAudiences.list())')
+  if [ -z "$audiences" ]; then
+    audiences="//iam.googleapis.com/$provider,https://iam.googleapis.com/$provider"
+  fi
+  case ",$audiences," in
+  *",$audience,"*) ;;
+  *) audiences="$audiences,$audience" ;;
+  esac
+else
+  change=create-oidc
+  audiences=$audience
+  if ! exists gcloud iam workload-identity-pools describe "$pool"; then
+    gcloud iam workload-identity-pools create "$pool"
+  fi
+fi
+gcloud iam workload-identity-pools providers "$change" "$provider" \
+  --issuer-uri="$issuer" \
+  --allowed-audiences="$audiences" \
+  --attribute-mapping=google.subject=assertion.sub \
+  --attribute-condition={{sh .Condition}} \
+  --jwk-json-path="$keys"

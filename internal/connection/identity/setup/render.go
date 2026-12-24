@@ -12,6 +12,7 @@ import (
 	"text/template"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
 // commentWidth is the column at which comment wraps.
@@ -40,17 +41,20 @@ var templates = sync.OnceValue(func() *template.Template {
 	}).ParseFS(templateFiles, "templates/*.tmpl"))
 })
 
-// renderSetup renders the templates of the provider in both forms.
-func renderSetup(provider string, data any) (*Setup, error) {
-	terraform, err := render(provider+".tf.tmpl", data)
-	if err != nil {
-		return nil, err
+// renderSetup renders the templates of the provider.
+func renderSetup(provider ir.IdentityProvider, data any) (*Setup, error) {
+	var setup Setup
+	documents := map[string]*string{".tf.tmpl": &setup.Terraform, ".sh.tmpl": &setup.CLI}
+	if HoldsKeys(provider) {
+		documents["-keys.sh.tmpl"] = &setup.Keys
 	}
-	cli, err := render(provider+".sh.tmpl", data)
-	if err != nil {
-		return nil, err
+	for name, document := range documents {
+		var err error
+		if *document, err = render(string(provider)+name, data); err != nil {
+			return nil, err
+		}
 	}
-	return &Setup{Terraform: terraform, CLI: cli}, nil
+	return &setup, nil
 }
 
 func render(name string, data any) (string, error) {

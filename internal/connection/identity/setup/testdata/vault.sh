@@ -15,7 +15,7 @@
 set -e
 address='https://vault.example.com:8200'
 if [ "${VAULT_ADDR%/}" != "$address" ]; then
-  echo "The role is in the Vault at $address, and VAULT_ADDR is ${VAULT_ADDR:-not set}." >&2
+  echo "The identity is in the Vault at $address, and VAULT_ADDR is ${VAULT_ADDR:-not set}." >&2
   exit 1
 fi
 export VAULT_ADDR
@@ -82,8 +82,8 @@ if ! exists vault read "$role"; then
 EOF
   exit
 fi
-audiences=$(vault read -format=json -field=bound_audiences "$role")
-claims=$(vault read -format=json -field=bound_claims "$role")
+audiences=$(vault read -format=json -field=bound_audiences "$role" 2>/dev/null || echo none)
+claims=$(vault read -format=json -field=bound_claims "$role" 2>/dev/null || echo none)
 case $audiences$claims in
 *'"vault"'*'"iss": "https://dagu.osaka.example.com:8443/oidc"'*'"server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:namespace:ops:dag:etl/nightly-backup"'*)
   echo "$role trusts the sub already." >&2

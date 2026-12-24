@@ -1,41 +1,7 @@
 {{notes "VAULT_ADDR must already name the Vault of the role. The CLI sends your token there, so set it only to a Vault that you know." "This setup makes the role trust one sub of one Dagu server. A new role gets no policy but the default one. Add token_policies separately. A role that exists keeps its policies and the subs that it trusts already." "The auth mount serves this server alone. This document holds the keys that the server publishes now. After a key rotation, run a new one."}}
 (
 set -e
-address={{sh .Address}}
-if [ "${VAULT_ADDR%/}" != "$address" ]; then
-  echo "The role is in the Vault at $address, and VAULT_ADDR is ${VAULT_ADDR:-not set}." >&2
-  exit 1
-fi
-export VAULT_ADDR
-unset VAULT_AGENT_ADDR VAULT_FORMAT
-{{- if .Namespace}}
-export VAULT_NAMESPACE={{sh .Namespace}}
-{{- else}}
-unset VAULT_NAMESPACE
-{{- end}}
-{{template "exists" "No value found at "}}
-
-echo 'Once per server: the auth mount accepts the tokens of this Dagu server.' >&2
-mount={{sh .Mount}}
-if exists vault read "auth/$mount/config"; then
-  found=$(vault read -field=bound_issuer "auth/$mount/config")
-  if [ "$found" != {{sh .Issuer}} ]; then
-    echo "The auth mount $mount serves another issuer: $found. Give the identity another mount." >&2
-    exit 1
-  fi
-elif ! found=$(vault auth enable -path="$mount" jwt 2>&1); then
-  case $found in
-  *'path is already in use'*) ;;
-  *)
-    echo "$found" >&2
-    exit 1
-    ;;
-  esac
-fi
-vault write "auth/$mount/config" - <<'EOF'
-{{jsonIndent .Config}}
-EOF
-
+{{template "vault-server.sh.tmpl" .}}
 echo 'Per {{.Per}}: the role trusts its sub.' >&2
 role="auth/$mount/role/"{{sh .Role}}
 if ! exists vault read "$role"; then
@@ -44,8 +10,8 @@ if ! exists vault read "$role"; then
 EOF
   exit
 fi
-audiences=$(vault read -format=json -field=bound_audiences "$role")
-claims=$(vault read -format=json -field=bound_claims "$role")
+audiences=$(vault read -format=json -field=bound_audiences "$role" 2>/dev/null || echo none)
+claims=$(vault read -format=json -field=bound_claims "$role" 2>/dev/null || echo none)
 case $audiences$claims in
 *{{sh (json .Audience)}}*{{sh (print "\"iss\": " (json .Issuer))}}*{{sh (json .Subject)}}*)
   echo "$role trusts the sub already." >&2

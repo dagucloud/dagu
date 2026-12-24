@@ -11380,6 +11380,8 @@ export interface components {
             terraform?: string;
             /** @description A shell script that calls the provider's own CLI */
             cli?: string;
+            /** @description The part of cli that is per server, as a shell script of its own. It replaces every key that the provider holds of the server, as after a rotation, and needs and changes nothing of a DAG. Only Google Cloud and Vault hold keys */
+            keys?: string;
             /** @description What a trust on a subject is worth while steps run on the server's host */
             trustBoundary: string;
             /** @description What to know of this subject before a provider trusts it */
