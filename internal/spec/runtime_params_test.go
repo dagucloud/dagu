@@ -324,6 +324,7 @@ func TestStartParams(t *testing.T) {
 		{name: "NoParams", yaml: queue + typed, params: "", want: `region="us east" zone="a"`},
 		{name: "Tokens", yaml: queue + typed, params: "count=5", want: `count="5" region="us east" zone="a"`},
 		{name: "List", yaml: queue + typed, params: []string{`count="5"`, `region="eu west"`}, want: `count="5" region="eu west" zone="a"`},
+		{name: "JSONInList", yaml: typed, params: []string{`{"count": 5}`, `region="eu west"`}, want: `count="5" region="eu west"`},
 		{name: "OpenQuote", yaml: queue + positional, params: `"x`, want: `"x" zone="a"`},
 		{name: "PositionalDefault", yaml: queue + positional, params: "", want: `region="us east" zone="a"`},
 		{name: "JSONObject", yaml: queue + typed, params: `{"count": 5}`, want: `{"count": 5,"region":"us east","zone":"a"}`},

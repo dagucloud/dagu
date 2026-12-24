@@ -11,26 +11,42 @@ export VAULT_NAMESPACE={{sh .Namespace}}
 unset VAULT_NAMESPACE
 {{- end}}
 {{template "exists" "No value found at "}}
+{{template "need-jq"}}
+issuer={{sh .Issuer}}
 mount={{sh .Mount}}
-{{- /* A write replaces the whole configuration of a mount, so replace_keys
-writes back what it read, with the keys that the server publishes now in place of
-all that the mount held. */}}
+keys={{sh (jsonIndent .PublicKeys)}}
+
+settings() {
+  answer=$(vault read -format=json "$1") || return
+  printf '%s\n' "$answer" | jq .data
+}
+edit() {
+  target=$1 before=$2 after=$3 changed=$4
+  printf '%s\n' "$after" | vault write "$target" -
+  now=$(settings "$target")
+  lost=$(jq -nc --argjson before "$before" --argjson now "$now" --arg changed "$changed" '
+    # A write can reset what it leaves out, so all other settings must be as before.
+    $before | del(.[$changed]) | with_entries(select(.value != $now[.key]))')
+  if [ "$lost" != '{}' ]; then
+    printf 'Vault did not keep all settings of %s. Write these back, since a second run does not show them: %s\n' "$target" "$lost" >&2
+    exit 1
+  fi
+}
 replace_keys() {
-  found=$(vault read -field=bound_issuer "auth/$mount/config")
-  if [ "$found" != {{sh .Issuer}} ]; then
+  need_jq "The auth mount $mount"
+  config=$(settings "auth/$mount/config")
+  found=$(printf '%s\n' "$config" | jq -r .bound_issuer)
+  if [ "$found" != "$issuer" ]; then
     echo "The auth mount $mount serves another issuer: $found. Give the identity another mount." >&2
     exit 1
   fi
-  config=$(vault read -format=json -field=data "auth/$mount/config")
-  case $config in
-  *'"jwt_validation_pubkeys": ['[!]]*) ;;
-  *)
+  if [ "$(printf '%s\n' "$config" | jq '.jwt_validation_pubkeys | length')" = 0 ]; then
     echo "The auth mount $mount holds no keys that this could replace: it fetches them." >&2
     exit 1
-    ;;
-  esac
-  {
-    printf '{"jwt_validation_pubkeys": %s,\n' {{sh (json .Config.JWTValidationPubKeys)}}
-    printf '%s\n' "$config" | sed -e 1d -e '/^  "jwt_validation_pubkeys": \[$/,/^  \],$/d'
-  } | vault write "auth/$mount/config" -
+  fi
+  edited=$(printf '%s\n' "$config" | jq --argjson keys "$keys" '.jwt_validation_pubkeys = $keys')
+  if [ "$edited" != "$config" ]; then
+    echo "Replacing all keys of the auth mount $mount with those that this Dagu server publishes now." >&2
+    edit "auth/$mount/config" "$config" "$edited" jwt_validation_pubkeys
+  fi
 }
