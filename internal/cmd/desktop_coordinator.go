@@ -63,7 +63,7 @@ func isDesktopService(cfg *config.Config) bool {
 // prepareDesktopCoordinator sets the coordinator of a start-all that runs as
 // the desktop service, as Spec 110 states: off unless coordinator.enabled is
 // set, and otherwise on a loopback address, advertised there, with built-in
-// TLS only and the peer token required. It fails for own certificates or an
+// TLS only and a credential required. It fails for own certificates or an
 // address other than loopback. It returns nil for another start-all, or
 // when the coordinator is off.
 func prepareDesktopCoordinator(cfg *config.Config) (*desktopCoordinator, error) {
