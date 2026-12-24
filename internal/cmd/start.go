@@ -302,7 +302,11 @@ func runStart(ctx *Context, args []string) error {
 		}
 
 		// Load parameters and DAG
-		dag, params, err = loadDAGWithParams(ctx, args, isSubDAGRun)
+		var loadOpts []spec.LoadOption
+		if len(selection.steps) > 0 || selection.reuseFrom != "" {
+			loadOpts = append(loadOpts, spec.DeferAllParamEvals())
+		}
+		dag, params, err = loadDAGWithParams(ctx, args, isSubDAGRun, loadOpts...)
 		if err != nil {
 			return err
 		}
@@ -980,10 +984,10 @@ func dispatchToCoordinatorAndWait(ctx *Context, d *ir.DAG, dagRunID string, opts
 	case opts.retried != nil:
 		operation = dispatch.DispatchOperationRetry
 		taskOpts = append(taskOpts, retryTaskOptions(opts)...)
-	case len(d.Params) > 0:
+	default:
 		// The worker loads the definition again, so a new run carries the
 		// params it was started with.
-		taskOpts = append(taskOpts, executor.WithTaskParams(strings.Join(spec.QuoteRuntimeParams(d.Params, d.ParamDefs), " ")))
+		taskOpts = append(taskOpts, executor.WithTaskParams(spec.StartParams(d)))
 	}
 
 	task := executor.CreateTask(

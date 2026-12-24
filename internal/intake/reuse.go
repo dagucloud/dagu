@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -32,7 +33,7 @@ func StepsToRun(dag *ir.DAG, profile string, sourceDAG *ir.DAG, source *ir.DAGRu
 	if source == nil || sourceDAG == nil {
 		return nil, errors.New("no run to reuse is given")
 	}
-	current, err := newFingerprint(dag, strings.Join(dag.Params, " "), profile)
+	current, err := newRunFingerprint(dag, profile)
 	if err != nil {
 		return nil, err
 	}
@@ -87,6 +88,62 @@ func StepsToRun(dag *ir.DAG, profile string, sourceDAG *ir.DAG, source *ir.DAGRu
 	return names, nil
 }
 
+// ReusedParams returns the params of a run of dag that takes steps from the runs
+// of sel: those that dag was loaded with, and the values that all of the runs
+// computed for its other params, as spec.ReusableValues gives them.
+func (sel StepSelection) ReusedParams(dag *ir.DAG) string {
+	runs := slices.Collect(maps.Values(sel.FromRuns))
+	if sel.Source != nil {
+		runs = append(runs, sel.Source)
+	}
+	var values []string
+	for i, run := range runs {
+		recorded := spec.ReusableValues(dag, definitionOf(run, sel), run.ParamsList)
+		if i == 0 {
+			values = recorded
+			continue
+		}
+		same := 0
+		for same < min(len(values), len(recorded)) && values[same] == recorded[same] {
+			same++
+		}
+		values = values[:same]
+	}
+	return spec.ParamsWith(dag, values)
+}
+
+// ReuseUnchangedSteps chooses the steps that a run of dag which reuses
+// sel.Source runs: those that StepsToRun names, with every other step carrying
+// its outputs from that run, whose work directory the run takes too. When no
+// step can be reused, or none changed, every step runs, and sel names no run.
+// It then returns which parameters changed, if any did.
+func (sel *StepSelection) ReuseUnchangedSteps(dag *ir.DAG, profile string) (string, error) {
+	source, definition := sel.Source, sel.SourceDefinition
+	if source.Status.IsActive() || source.Status == ir.NotStarted {
+		return "", fmt.Errorf("dag-run %s is %s; steps are reused only from a finished run", source.DAGRunID, source.Status)
+	}
+	all := make([]string, 0, len(dag.Steps))
+	for _, step := range dag.Steps {
+		all = append(all, step.Name)
+	}
+	steps, err := StepsToRun(dag, profile, definition, source)
+	if err != nil || len(steps) == 0 || len(steps) == len(all) {
+		*sel = StepSelection{Steps: all}
+		if changed := changedParams(dag, source.ParamsList); len(changed) > 0 {
+			return changeReason([]ir.StepChange{ir.StepChangeParams}, changed), nil
+		}
+		return "", nil
+	}
+	sel.Steps = steps
+	sel.FromRuns = make(RunStepSources, len(all)-len(steps))
+	for _, name := range all {
+		if !slices.Contains(steps, name) {
+			sel.FromRuns[name] = source
+		}
+	}
+	return "", nil
+}
+
 // changeNouns names each change that a definition can show, for a reason.
 var changeNouns = map[ir.StepChange]string{
 	ir.StepChangeStep:       "the step",
@@ -125,11 +182,11 @@ func changeReason(changes []ir.StepChange, params []string) string {
 	return strings.Join(parts, ", and ")
 }
 
-// changedParams names the parameters whose values differ between now and
-// earlier, two lists of resolved parameters as NAME=value or a positional
-// value, which is named $1, $2, and so on: in the order of now, then the
-// names that only earlier has.
-func changedParams(now, earlier []string) []string {
+// changedParams names the parameters whose values differ between a new run of
+// dag and earlier, a run's resolved parameters, each as NAME=value or a
+// positional value, which is named $1, $2, and so on: in the order of dag, then
+// the names that only earlier has, then those that dag has yet to compute.
+func changedParams(dag *ir.DAG, earlier []string) []string {
 	byName := func(params []string) ([]string, map[string]string) {
 		names := make([]string, 0, len(params))
 		values := make(map[string]string, len(params))
@@ -147,7 +204,7 @@ func changedParams(now, earlier []string) []string {
 		}
 		return names, values
 	}
-	nowNames, nowValues := byName(now)
+	nowNames, nowValues := byName(dag.Params)
 	earlierNames, earlierValues := byName(earlier)
 	var changed []string
 	for _, name := range nowNames {
@@ -157,6 +214,11 @@ func changedParams(now, earlier []string) []string {
 	}
 	for _, name := range earlierNames {
 		if _, ok := nowValues[name]; !ok {
+			changed = append(changed, name)
+		}
+	}
+	for _, name := range dag.DeferredParams {
+		if !slices.Contains(changed, name) {
 			changed = append(changed, name)
 		}
 	}
@@ -237,6 +299,13 @@ type stepDigests struct {
 	own   string
 	deps  string
 	chain string
+}
+
+// newRunFingerprint returns the fingerprint of a new run of dag, whose
+// parameters are resolved. One that the run has yet to compute counts by its
+// name, so it differs from every value that a run recorded.
+func newRunFingerprint(dag *ir.DAG, profile string) (*fingerprint, error) {
+	return newFingerprint(dag, strings.Join(slices.Concat(dag.Params, dag.DeferredParams), " "), profile)
 }
 
 // newFingerprint returns the fingerprint of dag run with params and profile.

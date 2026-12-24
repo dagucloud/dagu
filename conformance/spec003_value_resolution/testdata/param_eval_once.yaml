@@ -1,0 +1,13 @@
+working_dir: .
+dotenv: param_eval.env
+params:
+  - name: base
+    default: job
+  - name: id
+    eval: "$(echo ${params.base} >> evals.txt; echo ${params.base}-$DECLARED-$FROM_DOTENV)"
+env:
+  - DECLARED: declared
+  - ID: ${params.id}
+steps:
+  - id: write
+    run: printf 'id=%s env=%s\n' '${params.id}' "$ID" > id.txt

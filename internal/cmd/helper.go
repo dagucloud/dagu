@@ -249,7 +249,7 @@ func restoreDAGFromStatus(ctx context.Context, dag *ir.DAG, status *ir.DAGRunSta
 	dag.Params = runtimeParams
 	resolvedEnv, err := runtimeenv.Resolve(ctx, dag)
 	dag.Env = resolvedEnv.Env
-	dag.RuntimeResolved = true
+	dag.RuntimeResolved = resolvedEnv.Complete
 	for _, warning := range resolvedEnv.Warnings {
 		logger.Warn(ctx, warning)
 	}

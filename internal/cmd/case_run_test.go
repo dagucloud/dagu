@@ -88,6 +88,31 @@ func TestCaseRunsADisabledDAG(t *testing.T) {
 	assert.Equal(t, ir.Succeeded, status.Status, status.Error)
 }
 
+// A case runs its DAG and the local DAGs it calls here, whatever queue and worker
+// selector they have. The test command leaves both as written.
+func TestCaseRunsAPlacedDAG(t *testing.T) {
+	t.Parallel()
+
+	const placed = `queue: q-${params.zone}
+worker_selector:
+  zone: ${params.zone}
+params:
+  - name: zone
+    eval: '$(echo east)'
+`
+	ctx, _ := newCaseTestContext(t)
+	written := writeCaseDAG(t, ctx, "placed", placed+"steps:\n  - call: child\n---\nname: child\n"+placed+"steps:\n  - run: echo ok\n")
+	dag, err := spec.Load(ctx, written.Location, spec.DeferAllParamEvals())
+	require.NoError(t, err)
+	require.True(t, dag.Unplaced)
+	tc := openTestCase(t, ctx, caseOptions{tempDir: t.TempDir()})
+
+	status, err := tc.run(dag)
+	require.NoError(t, err)
+	assert.Equal(t, ir.Succeeded, status.Status, status.Error)
+	assert.Equal(t, []string{"zone=east"}, status.ParamsList)
+}
+
 // A run that fails while its agent is set up records no terminal status, so
 // the case reports the failure. A file in place of the case's log directory
 // makes the log file fail to open.

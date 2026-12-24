@@ -851,7 +851,7 @@ func (e *parallelExecutor) newChildExecutor(
 		return nil, runParams, err
 	}
 
-	runParams, err = resolveChildRunParams(ctx, child.DAG, runParams)
+	runParams, err = child.ResolvePlacement(ctx, runParams)
 	if err != nil {
 		_ = child.Cleanup(context.WithoutCancel(ctx))
 		return nil, runParams, err

@@ -142,6 +142,10 @@ type DAG struct {
 	// resolved them. Base-config entries come before it, and entries added for
 	// a run, such as dotenv values, come after it.
 	RootEnvSpan EnvSpan `json:"-"`
+	// Unplaced reports whether the load left the queue or worker selector as
+	// written. A DAG loaded so shows what the file says; a run needs the DAG
+	// loaded with its params.
+	Unplaced bool `json:"-"`
 	// RuntimeResolved reports whether dotenv resolution is complete for Env.
 	RuntimeResolved bool `json:"-"`
 	// PresolvedBuildEnv stores resolved DAG/base-config env entries needed to
@@ -175,11 +179,16 @@ type DAG struct {
 	// Note: This field is evaluated at build time and may contain secrets.
 	// It is excluded from JSON serialization to prevent secret leakage.
 	ParamsJSON string `json:"-"`
-	// DeferredParams names the params whose eval waits for the run: an eval
-	// that reads the run's dates or context, every eval after it, or every
-	// eval of a DAG the scheduler queued. A load without the run's values
-	// leaves them unset, and so the env built with it may lack them.
+	// DeferredParams names the params whose eval waits for the run, which
+	// evaluates them as it starts. They have no value until then, and so the
+	// env built with the DAG may lack them.
 	DeferredParams []string `json:"deferredParams,omitempty"`
+	// GivenParams holds the params that the DAG was loaded with, as the caller
+	// wrote them: without defaults, evals, or the names of positional values.
+	GivenParams []string `json:"-"`
+	// EvaluatedParams names the params whose eval the load ran. A load runs
+	// one before the run only for a queue or worker selector that reads params.
+	EvaluatedParams []string `json:"-"`
 	// AcceptedParams lists the named params that the DAG and its base config
 	// declare, sorted, when a run can pass no other name but those Dagu passes
 	// itself. It is nil when the DAG declares no named param or leaves the set
@@ -1121,6 +1130,10 @@ func (d *DAG) DisabledError() error {
 	}
 	return fmt.Errorf("%w: %s sets disabled: true", ErrDAGDisabled, d.Name)
 }
+
+// ErrDAGUnplaced refuses to record a run of a DAG whose queue or worker selector
+// is not resolved.
+var ErrDAGUnplaced = errors.New("the queue or worker_selector of the DAG is not resolved")
 
 // SuspendFlagName returns the filename stem used by the file-based suspend
 // flag system. This intentionally follows DAG file naming, not dag.Name.
