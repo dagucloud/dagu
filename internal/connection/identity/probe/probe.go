@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package probe tests a workload identity (Spec 116 §Testing an Identity). It
-// mints a token as a run does, trades it with the identity's provider, and
+// mints the token that a run gets, trades it with the identity's provider, and
 // reports what the provider answered.
 package probe
 
@@ -27,10 +27,6 @@ const (
 	vaultLoginTimeout = 30 * time.Second
 	// vaultRevokeTimeout bounds the revocation that follows.
 	vaultRevokeTimeout = 10 * time.Second
-
-	// pathPlaceholder stands for the path of a DAG. No DAG has it as its path,
-	// since a sub holds no angle bracket.
-	pathPlaceholder = "<path>"
 )
 
 // Prober tests identities with the tokens of one server.
@@ -47,8 +43,9 @@ type Request struct {
 	Target ir.IdentityTarget
 	// Name is the connection's name, or the provider of an inline identity.
 	Name string
-	// Namespace is the namespace of the token, as in identity.MintRequest.
+	// Namespace and DAG are those of the token, as in identity.MintRequest.
 	Namespace string
+	DAG       identity.DAGRef
 }
 
 // Result is what a test found. It holds neither the token nor a credential.
@@ -56,8 +53,7 @@ type Result struct {
 	Issuer   string
 	Subject  string
 	Audience string
-	// Trust says what the provider must hold to accept the token. For
-	// ir.IdentityScopeDAG, it says so of a DAG's token, not of the test's.
+	// Trust says what the provider must hold to accept the token.
 	Trust string
 	// Host is the host that the trade sends the token to. It is empty when the
 	// token goes nowhere, as for ir.IdentityProviderOIDC.
@@ -78,14 +74,12 @@ type Result struct {
 // error says why the server cannot mint, as identity.Minter.Mint does. The
 // first token of a server creates its key, as that of a run does.
 func (p Prober) Test(ctx context.Context, req Request) (*Result, error) {
-	// A test is no DAG, so its token never has the sub of one.
-	dag := identity.DAGRef{Source: identity.DAGSourceTest, Path: req.Name}
 	token, err := identity.NewMinter(p.Keys, p.Server).Mint(ctx, identity.MintRequest{
 		Target:    req.Target,
 		Identity:  req.Name,
 		Namespace: req.Namespace,
-		DAG:       dag,
-		RootDAG:   dag,
+		DAG:       req.DAG,
+		RootDAG:   req.DAG,
 	})
 	if err != nil {
 		return nil, err
@@ -95,18 +89,6 @@ func (p Prober) Test(ctx context.Context, req Request) (*Result, error) {
 		Subject:  token.Subject,
 		Audience: token.Audience,
 		Trust:    token.RequiredTrust(),
-	}
-	if token.Target.Scope == ir.IdentityScopeDAG {
-		file := identity.DAGRef{Source: identity.DAGSourceFile, Path: pathPlaceholder}
-		library := identity.DAGRef{Source: identity.DAGSourceLibrary, Path: pathPlaceholder}
-		// A trust that holds the sub of the test refuses every DAG.
-		ofDAG := *token
-		ofDAG.Subject = strings.TrimSuffix(token.Subject, dag.String()) + file.String()
-		result.Trust = fmt.Sprintf("%s Here, %s stands for the path of the DAG, and the sub of a library DAG ends in %s. "+
-			"The setup for the DAG gives its exact sub.", ofDAG.RequiredTrust(), pathPlaceholder, library)
-		result.Notes = append(result.Notes, fmt.Sprintf(
-			"This sub names the test. A DAG has the sub %s instead, which ends in %s for a library DAG. So a trust of one DAG "+
-				"refuses the test, and a test that passes does not show that a DAG would.", ofDAG.Subject, library))
 	}
 	if token.Target.Provider == ir.IdentityProviderOIDC {
 		result.Notes = append(result.Notes,
