@@ -202,9 +202,9 @@ func (c *connectionCLI) list(ctx context.Context) error {
 		c.term.printf("\n")
 	}
 	w := tabwriter.NewWriter(c.term.out, 0, 2, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "NAME\tPROVIDER\tSTATUS\tSETTINGS")
+	_, _ = fmt.Fprintln(w, "NAME\tPROVIDER\tSETTINGS")
 	for _, conn := range identities {
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", conn.Name, conn.Provider, conn.Status, orDash(printable(identityBrief(&conn))))
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\n", conn.Name, conn.Provider, orDash(printable(identityBrief(&conn))))
 	}
 	return w.Flush()
 }
@@ -278,12 +278,12 @@ func (c *connectionCLI) show(ctx context.Context, name string) error {
 		return nil
 	}
 	if conn.Grant == api.ConnectionGrantWorkloadIdentity {
-		// It has no app, account, or scopes.
+		// It has no app, account, or scopes, and only a test tells whether the
+		// provider trusts the server.
 		printLabeled(c.term.out, "", append([]labeledValue{
 			{"Name", conn.Name},
 			c.ownerRow(conn),
 			{"Provider", string(conn.Provider)},
-			{"Status", status},
 		}, identityRows(conn.Provider, conn.Identity)...))
 		return nil
 	}

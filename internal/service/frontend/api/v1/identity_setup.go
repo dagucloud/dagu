@@ -189,7 +189,7 @@ func (a *API) identityDAG(ctx context.Context, name string) (*ir.DAG, error) {
 // noDAGFile returns the error for name, which is no DAG's file name. It gives the
 // file name of a DAG that has name in its definition, as dagu ls lists it.
 func (a *API) noDAGFile(ctx context.Context, name string) error {
-	missing := &Error{Code: api.ErrorCodeNotFound, Message: fmt.Sprintf("There is no DAG %s. 'dagu ls' lists the DAGs by name", name), HTTPStatus: http.StatusNotFound}
+	missing := &Error{Code: api.ErrorCodeNotFound, Message: fmt.Sprintf("There is no DAG %s. Use the name of its file, without .yaml", name), HTTPStatus: http.StatusNotFound}
 	if _, external := a.externalSubject(ctx); external {
 		// The policy allowed name, and was not asked about another file.
 		return missing

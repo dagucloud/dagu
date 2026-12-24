@@ -285,11 +285,15 @@ func TestCLICalls(t *testing.T) {
 	t.Run("Azure", func(t *testing.T) {
 		t.Parallel()
 		script := caseNamed(t, "azure").CLI
-		for change, env := range map[string]string{"create": "", "update": "STUB_CREDENTIAL=dagu-namespace-plant-334a2ecd"} {
-			calls := runScript(t, script, env)
+		// Azure cannot change the name of a credential.
+		for change, tt := range map[string]struct{ env, name string }{
+			"create": {"", `"name": "dagu-namespace-plant-334a2ecd", `},
+			"update": {"STUB_CREDENTIAL=dagu-namespace-plant-334a2ecd", ""},
+		} {
+			calls := runScript(t, script, tt.env)
 			require.Len(t, calls, 1)
 			assert.Equal(t, []string{"az", "ad", "app", "federated-credential", change, "--id=" + clientID}, calls[0].args[:6])
-			assert.JSONEq(t, `{"name": "dagu-namespace-plant-334a2ecd", "issuer": "`+cloudIssuer+`", "subject": "`+namespaceSubject+`",
+			assert.JSONEq(t, `{`+tt.name+`"issuer": "`+cloudIssuer+`", "subject": "`+namespaceSubject+`",
 				"audiences": ["`+azureAudience+`"]}`, calls[0].flag(t, "--parameters"))
 		}
 		calls := runScript(t, script, "STUB_MANAGED_IDENTITY=/subscriptions/"+tenantID+
@@ -335,7 +339,7 @@ func TestCLICalls(t *testing.T) {
 		assert.Empty(t, failingScript(t, script, "STUB_EXISTS=/config",
 			`STUB_CONFIG={"bound_issuer": "`+ownIssuer+`", "jwt_validation_pubkeys": [], "oidc_discovery_ca_pem": "-----BEGIN CERTIFICATE-----"}`), "a mount that fetches its keys")
 		_, err = execScript(t, script, "STUB_EXISTS=/config", "STUB_KEPT="+strings.Replace(vaultMountConfig, "by-the-admin", "", 1))
-		require.ErrorContains(t, err, `auth/dagu/osaka/config. Write these back, since a second run does not show them: {"default_role":"by-the-admin"}`)
+		require.ErrorContains(t, err, `auth/dagu/osaka/config. Write all of them again, with these values, which a second run does not show: {"default_role":"by-the-admin"}`)
 
 		// The CLI would send the admin's token to a Vault that the DAG names.
 		assert.Empty(t, failingScript(t, script, "VAULT_ADDR=https://vault.example.org"))
@@ -650,24 +654,39 @@ func assertGolden(t *testing.T, name, got string) {
 }
 
 var (
-	commentLine   = regexp.MustCompile(`(?m)^#.*$`)
+	// shellToken matches a comment of a document, and what can hold a # that
+	// starts none: a heredoc and quoted text, such as a jq program.
+	shellToken    = regexp.MustCompile(`(?ms)<<'?EOF'?$.*?^EOF$|'[^']*'|"(?:\\.|[^"\\])*"|(?:^|[ \t])[ \t]*#[^\n]*`)
 	pasteableLine = regexp.MustCompile(`^#[A-Za-z0-9 .,:/_-]*$`)
 )
 
-// assertPasteableComments checks that no comment holds a character that a
-// shell reads. An interactive zsh runs a pasted comment as a command, and a
-// quote in it would take in the commands that follow.
+// comments returns the comments of a document.
+func comments(document string) []string {
+	var found []string
+	for _, token := range shellToken.FindAllString(document, -1) {
+		if comment := strings.TrimSpace(token); strings.HasPrefix(comment, "#") {
+			found = append(found, comment)
+		}
+	}
+	return found
+}
+
+// assertPasteableComments checks that a document can be pasted into an
+// interactive zsh, which runs a comment as a command. In the subshell of a
+// script, set -e would end the script there. Before it, a quote in a comment
+// would take in the commands that follow.
 func assertPasteableComments(t *testing.T, name, document string) {
 	t.Helper()
-	for _, line := range commentLine.FindAllString(document, -1) {
-		assert.Regexp(t, pasteableLine, line, name)
+	head, subshell, _ := strings.Cut(document, "\n(\n")
+	assert.Empty(t, comments(subshell), name)
+	for _, comment := range comments(head) {
+		assert.Regexp(t, pasteableLine, comment, name)
 	}
 }
 
 // commentText returns the comments of a document without their line breaks.
 func commentText(document string) string {
-	lines := commentLine.FindAllString(document, -1)
-	return strings.Join(strings.Fields(strings.ReplaceAll(strings.Join(lines, "\n"), "#", "")), " ")
+	return strings.Join(strings.Fields(strings.ReplaceAll(strings.Join(comments(document), "\n"), "#", "")), " ")
 }
 
 // cliCall is one call of a stand-in for a cloud's CLI.
