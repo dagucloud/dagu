@@ -29,6 +29,21 @@ func (r *DAGRunRepository) ListRetryCandidates(ctx context.Context, from TimeInU
 	})
 }
 
+type dagRunMarkedRetryCandidateLister interface {
+	ListMarkedRetryCandidates(ctx context.Context, from TimeInUTC) ([]*ir.DAGRunStatus, error)
+}
+
+// ListMarkedRetryCandidates returns the retry candidates among the runs that
+// writes marked for retry. It may miss a candidate whose marker write failed
+// or whose writer marks no run, which ListRetryCandidates finds. Without
+// markers, it lists what ListRetryCandidates lists.
+func (r *DAGRunRepository) ListMarkedRetryCandidates(ctx context.Context, from TimeInUTC) ([]*ir.DAGRunStatus, error) {
+	if lister, ok := r.store.(dagRunMarkedRetryCandidateLister); ok {
+		return lister.ListMarkedRetryCandidates(ctx, from)
+	}
+	return r.ListRetryCandidates(ctx, from)
+}
+
 // ResolveRetryPath resolves the ancestry of a persisted child DAG run.
 func (r *DAGRunRepository) ResolveRetryPath(
 	ctx context.Context,

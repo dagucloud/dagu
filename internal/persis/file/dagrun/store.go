@@ -38,6 +38,8 @@ type Store struct {
 	paths           runpath.Mapper
 	cache           *fileutil.Cache[*ir.DAGRunStatus]
 	retryCandidates retryCandidateCache
+	retryMarkers    retryMarkers
+	markedRuns      retryMarkerCache
 	listTuning      statusListTuning
 }
 
@@ -49,6 +51,7 @@ type options struct {
 	artifactDir              string
 	paths                    runpath.Mapper
 	retryCandidateCacheLimit int
+	retryMarkerDir           string
 }
 
 // WithHistoryFileCache sets the file cache for Store.
@@ -80,6 +83,15 @@ func WithRetryCandidateCacheLimit(limit int) StoreOption {
 	}
 }
 
+// WithRetryMarkerDir sets the directory, outside the store's base directory,
+// where status writes mark the runs that may be retried. Without it, the
+// store marks no run.
+func WithRetryMarkerDir(dir string) StoreOption {
+	return func(o *options) {
+		o.retryMarkerDir = dir
+	}
+}
+
 func newOptions(baseDir string, opts []StoreOption) options {
 	cfg := options{
 		artifactDir:              filepath.Join(filepath.Dir(filepath.Clean(baseDir)), "artifacts"),
@@ -102,6 +114,8 @@ func NewStore(baseDir string, opts ...StoreOption) *Store {
 		paths:           cfg.paths,
 		cache:           cfg.fileCache,
 		retryCandidates: retryCandidateCache{limit: cfg.retryCandidateCacheLimit},
+		retryMarkers:    retryMarkers{dir: cfg.retryMarkerDir, base: baseDir},
+		markedRuns:      retryMarkerCache{limit: cfg.retryCandidateCacheLimit},
 		listTuning:      defaultStatusListTuning,
 	}
 }
@@ -112,6 +126,7 @@ func NewStore(baseDir string, opts ...StoreOption) *Store {
 func (store *Store) dataRoot(dagName string) DataRoot {
 	root := NewDataRootWithArtifactDir(store.baseDir, dagName, store.artifactDir)
 	root.paths = store.paths
+	root.retryMarkers = store.retryMarkers
 	return root
 }
 

@@ -103,6 +103,9 @@ type DAGRun struct {
 	timestamp   time.Time      // Timestamp when the run was created
 	dagRunID    string         // Unique identifier for the dag-run
 	summary     *DAGRunSummary // Optional pre-loaded summary from index
+
+	// retryMarkers is where status writes mark the run when it may be retried.
+	retryMarkers retryMarkers
 }
 
 // NewDAGRun creates a new Run instance from a directory path.
@@ -338,7 +341,7 @@ func (dr DAGRun) AttemptByDir(attemptDir string, cache *fileutil.Cache[*ir.DAGRu
 
 // attemptOptions returns the options of the run's attempts.
 func (dr DAGRun) attemptOptions() []AttemptOption {
-	return []AttemptOption{WithArtifactRoot(dr.artifactDir), withRunPaths(dr.paths)}
+	return []AttemptOption{WithArtifactRoot(dr.artifactDir), withRunPaths(dr.paths), withRetryMarkers(dr.retryMarkers)}
 }
 
 // Remove deletes the entire dag-run directory and all its contents.
