@@ -185,7 +185,7 @@ steps:
 	aws.mu.Lock()
 	for step, claims := range map[string]jwt.MapClaims{"call": called, "upload": aws.claims} {
 		for claim, want := range map[string]string{
-			"sub": vault.subjects[1], "dag": "load", "root_dag": "dag:nightly", "root_run_id": "nightly", "step": step,
+			"sub": vault.subjects[1], "dag": "dag:load", "root_dag": "dag:nightly", "root_run_id": "nightly", "step": step,
 		} {
 			assert.Equal(t, want, claims[claim], claim)
 		}

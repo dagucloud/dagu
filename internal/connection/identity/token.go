@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -82,7 +83,8 @@ func (t *Token) DAGRun() (dag, runID string, err error) {
 	if _, _, err := jwt.NewParser().ParseUnverified(t.Value, &payload); err != nil {
 		return "", "", fmt.Errorf("read the claims of an identity token: %w", err)
 	}
-	return payload.DAG, payload.RunID, nil
+	_, path, _ := strings.Cut(payload.DAG, ":")
+	return path, payload.RunID, nil
 }
 
 // MintRequest is what a token says about a run. Its values come from the run's
@@ -117,15 +119,14 @@ type claims struct {
 	jwt.RegisteredClaims
 	// Audience replaces the registered claim's list form: every verifier
 	// takes a single audience as a string.
-	Audience  string    `json:"aud"`
-	ServerID  string    `json:"server_id"`
-	Namespace string    `json:"namespace"`
-	DAG       string    `json:"dag"`
-	DAGSource DAGSource `json:"dag_source"`
-	RunID     string    `json:"run_id"`
-	AttemptID string    `json:"attempt_id"`
-	// RootDAG holds the source too, so a policy that pins the root DAG does
-	// not match an inline one of the same name.
+	Audience  string `json:"aud"`
+	ServerID  string `json:"server_id"`
+	Namespace string `json:"namespace"`
+	// DAG and RootDAG name a DAG as a subject does, with its source, so a
+	// policy that pins one does not match an inline DAG of the same name.
+	DAG       string `json:"dag"`
+	RunID     string `json:"run_id"`
+	AttemptID string `json:"attempt_id"`
 	RootDAG   string `json:"root_dag"`
 	RootRunID string `json:"root_run_id"`
 	Step      string `json:"step"`
@@ -198,8 +199,7 @@ func (m *Minter) Mint(ctx context.Context, req MintRequest) (*Token, error) {
 		Audience:  target.Audience,
 		ServerID:  m.server.ID,
 		Namespace: cmp.Or(req.Namespace, namespace.DefaultName),
-		DAG:       req.DAG.Path,
-		DAGSource: req.DAG.Source,
+		DAG:       req.DAG.String(),
 		RunID:     req.RunID,
 		AttemptID: req.AttemptID,
 		RootDAG:   req.RootDAG.String(),

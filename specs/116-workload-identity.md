@@ -165,6 +165,32 @@ These are among the other steps:
 
 `defaults` does not take `identity`.
 
+A `foreach` body gets no identity, and must not run as another principal
+unnoticed. So when a DAG has an `identity` and a body has a step that would
+inherit it anywhere else, the DAG is invalid unless the `foreach` step has
+`identity: false`. To give the work an identity, move it to a DAG that has the
+key, which may be in the same file and then has the same
+[subject](#subject), and call that DAG from the body:
+
+```yaml
+name: load-plants
+steps:
+  - id: each
+    foreach:
+      items: [osaka, kobe]
+      steps:
+        - action: dag.run
+          with: {dag: load-plant, params: "PLANT=${foreach.item}"}
+---
+name: load-plant
+params: {PLANT: ""}
+identity:
+  aws: arn:aws:iam::111122223333:role/dagu-etl
+steps:
+  - id: load
+    run: ./load.sh "${params.PLANT}"
+```
+
 #### Base config
 
 An `identity` replaces the whole `identity` of the layer before it, and never
@@ -219,6 +245,8 @@ that consumer, as [Spec 107](107-connections.md#workers) states.
 - `identity` in `defaults`, with the advice to set it on the DAG
 - an identity on a step that does not take it. The error names the step and
   the reason.
+- a `foreach` body whose steps lose the DAG's identity. The error names them,
+  and says what to write instead.
 
 ### S3 Actions
 
@@ -252,11 +280,6 @@ An `s3.*` step cannot have both an `aws` identity and one of `access_key_id`,
 - An empty string in `with` drops the setting of the `s3` block for that step.
 - A step without the identity, such as one with `identity: false`, keeps the
   settings.
-
-An `s3.*` step of a `foreach` body [gets no identity](#which-steps-get-it),
-also when the DAG has an `aws` identity. It works with the settings of its
-`with` and of the `s3` block, or else with the AWS credentials of the Dagu
-process.
 
 ### Signing Key
 
@@ -298,15 +321,15 @@ A token is a JWT. Each of these claims is always present:
 | `jti` | A new UUID v7 |
 | `server_id` | The server ID |
 | `namespace` | The run's namespace, as in the subject |
-| `dag`, `dag_source` | The DAG's path and source, as in the subject of scope `dag` |
+| `dag` | The DAG, as `<source>:<path>`, the end of the [subject](#subject) of scope `dag` |
 | `run_id`, `attempt_id` | The run and its attempt |
-| `root_dag`, `root_run_id` | The root run's DAG, as `<source>:<path>`, and its ID. They are those of the run itself unless it is a child run |
+| `root_dag`, `root_run_id` | The root run's DAG, in the form of `dag`, and its ID. They are those of the run itself unless it is a child run |
 | `step`, `step_retry` | The step's name and retry count. They are `""` and `0` for a secret |
 | `identity` | The connection's name, or the provider of an inline identity |
 
 - The claims come from the records of the run, never from a value that a
   step or a worker sends.
-- `root_dag` holds the source, so a policy that pins a root DAG does not
+- `dag` and `root_dag` hold the source, so a policy that pins one does not
   match an inline DAG of the same name.
 - Minting makes no network call.
 
@@ -443,10 +466,13 @@ its records show that:
 - for a secret, a secret of the DAG [uses](#runs) the identity
 
 The check of a [run](#runs) before its first secret and step holds on a worker
-too: the worker asks the coordinator about each identity that the DAG uses.
-The answer holds the settings and no token, and needs no report of the run.
+too. A worker whose run uses an identity asks for it once, with the request
+`AdmitIdentities`. The coordinator checks every identity that the DAG uses by
+its own records, with the same errors as on the server, and then
+[sends the keys to Dagu Cloud](#dagu-cloud). The request needs no report of the
+run, and its answer holds nothing.
 
-- With the switch off on the coordinator, it refuses each request.
+- With the switch off on the coordinator, it refuses both requests.
 - **Upgrade every worker, and turn the switch on there, before any DAG names an
   identity.** A run whose DAG, or a DAG in the same file, has the key
   `identity` goes only to a worker that reports the consumer `identity`, also
@@ -679,8 +705,14 @@ key only when the admin uploads it.
   lacks the key. The `current` key goes on signing.
 - **Replace at once,** for a key that leaked. A new key becomes `current`,
   and every other key becomes `withdrawn`, since whoever read one key could
-  read them all. None of them is published again, so the tokens they signed
-  stop verifying.
+  read them all. None of them is published again. A verifier trusts the old
+  keys, also the leaked one, as long as it has a copy of them:
+  - Dagu Cloud serves the old keys until it accepted the new one.
+  - Google Cloud and Vault trust them until the admin sends the new key. The
+    script for an [existing provider](#existing-providers) puts it in place of
+    the old keys.
+  - AWS, Azure, and the services of `oidc` identities trust them until their
+    copy of Dagu Cloud's keys expires. AWS and Azure document no time for this.
 - A `retired` key leaves the published keys 20 minutes after it retired: the
   15 minutes of the longest token, and five minutes for clocks that differ. It
   becomes `withdrawn` when the keys are next rotated.
@@ -700,7 +732,7 @@ key only when the admin uploads it.
 | `dagu identity show` | Shows the state that [`GET /identity`](#identity-api) returns |
 | `dagu identity setup <provider> <settings>`, or `--connection <name>` | [Prints](#setup-command) what makes a target trust the server's tokens |
 | `dagu identity test <provider> <settings>` | [Tests](#testing-an-identity) a target that the flags describe |
-| `dagu identity rotate [--activate [--now]]` | [Rotates](#key-rotation) the keys |
+| `dagu identity rotate <add\|activate\|replace>` | Makes one step of a [rotation](#key-rotation) of the keys |
 
 - No command prints a token or a private key.
 - `show` and `rotate` call the server of the CLI context, which must run.
@@ -708,11 +740,15 @@ key only when the admin uploads it.
 
 `rotate`:
 
-- adds a `next` key without a flag, and activates it with `--activate`
-- with `--activate --now`, replaces every key at once. It first says that
-  tokens already signed stop verifying, and that a running step fails until
-  its token is replaced, and asks to confirm
-- refuses `--now` without `--activate`
+- with `add`, adds a `next` key, and with `activate`, activates it
+- with `replace`, replaces every key at once. It first says until when each
+  provider trusts the old keys, and that a running step can fail until its token
+  is replaced, and asks to confirm
+- with `add` and `replace`, then says how the keys reach the providers, in this
+  order: whether Dagu Cloud has them, and where to see why not; the command that
+  prints the script for Google Cloud and Vault, and what the script needs; and
+  that the others fetch them. It advises no pipe into a shell, since the script
+  is to be read, and run as an admin of the provider
 
 A command that asks to confirm changes nothing without a terminal, unless
 `--yes` is set.
@@ -724,7 +760,7 @@ Both endpoints need the admin role, and return the same state:
 | Endpoint | Effect |
 | --- | --- |
 | `GET /identity` | Changes no key |
-| `POST /identity/rotate` | [Rotates](#key-rotation) the keys, with `activate` and `now` as the flags of `dagu identity rotate`. It is recorded in the audit log |
+| `POST /identity/rotate` | Makes one step of a [rotation](#key-rotation) of the keys: `step` is `add`, `activate`, or `replace`, as in `dagu identity rotate`. It is recorded in the audit log |
 
 | Field | Value |
 | --- | --- |
@@ -736,7 +772,7 @@ Both endpoints need the admin role, and return the same state:
 | `trustBoundary` | The trust boundary, as a sentence |
 
 - A rotation that the key set does not allow answers 409, as does one before
-  the first key exists. `now` without `activate` answers 400.
+  the first key exists. A missing or unknown `step` answers 400.
 - The trust boundary: while steps run on the server's host, DAG authors can
   mint a token with any `sub`. A condition on one DAG or one namespace binds
   them only when every run goes to workers. It is always present, since a DAG
@@ -832,9 +868,9 @@ provider answered. No DAG has to run.
 | `dagu identity test <provider>` | The settings that the flags give, named as those of [`dagu connection add`](#connection-commands) | The host of the command, on the data directory |
 | `dagu connection test <name>` and `POST /connections/{name}/test` | An identity connection | The server |
 
-- The token is as one of a run, and lasts as long. Its `dag_source` is `test`,
-  and its `dag` and `identity` are the connection's name, or the provider for
-  `dagu identity test`. It names no run and no step.
+- The token is as one of a run, and lasts as long. Its `identity` is
+  the connection's name, or the provider for `dagu identity test`, and its `dag`
+  is `test:` and that name. It names no run and no step.
 - Its namespace is that of the connection. `dagu identity test` takes
   `--namespace`, or `--workspace` while namespaces are off.
 - As with a run, the first token of a server creates the key. A test fails

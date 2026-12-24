@@ -18,17 +18,18 @@ import (
 const ActivationDelay = time.Hour
 
 // RotationStep is a change of the server's keys that an admin asks for.
-type RotationStep int
+type RotationStep string
 
 const (
 	// AddNextKey publishes a new key, which does not sign yet.
-	AddNextKey RotationStep = iota
+	AddNextKey RotationStep = "add"
 	// ActivateNextKey makes the next key sign, once it was published for
 	// ActivationDelay, and retires the current one.
-	ActivateNextKey
+	ActivateNextKey RotationStep = "activate"
 	// ReplaceKeys replaces every key with a new one at once, for a key that
-	// leaked. Tokens already signed stop verifying.
-	ReplaceKeys
+	// leaked. A verifier with a copy of the old keys trusts them until the copy
+	// is replaced or expires.
+	ReplaceKeys RotationStep = "replace"
 )
 
 // Publisher shows and rotates the keys that a server publishes. It is safe for
@@ -72,7 +73,7 @@ func (p *Publisher) Rotate(ctx context.Context, step RotationStep) (KeySet, erro
 		case ReplaceKeys:
 			return set.ReplaceCurrent(now)
 		}
-		return nil, fmt.Errorf("unknown step %d of a key rotation", step)
+		return nil, fmt.Errorf("unknown step %q of a key rotation", step)
 	})
 	if err != nil {
 		return nil, err

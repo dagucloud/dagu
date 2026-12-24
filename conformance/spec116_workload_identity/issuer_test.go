@@ -75,7 +75,8 @@ func (s *issuerServer) start(t *testing.T) {
 
 // Spec 116 "Key Rotation": the server publishes a next key at once, activates it
 // only after Dagu Cloud had it for an hour, and replaces every key at once only
-// when told twice.
+// when told twice. Then it says how to send the new key to the providers that
+// trust the old ones.
 func TestRotate(t *testing.T) {
 	t.Parallel()
 	s := newIssuerServer(t)
@@ -95,7 +96,7 @@ func TestRotate(t *testing.T) {
 	first := published()
 	require.Len(t, first, 1)
 
-	s.identity("rotate").ExpectExitCode(0)
+	s.identity("rotate", "add").ExpectExitCode(0)
 	both := published()
 	require.Len(t, both, 2)
 	assert.Equal(t, first[0], both[0])
@@ -103,17 +104,28 @@ func TestRotate(t *testing.T) {
 	shown.ExpectExitCode(0)
 	expectStdout(t, shown, s.issuer, both[0], both[1], "current", "next", "DAG authors can mint a token with any sub")
 
-	early := s.identity("rotate", "--activate")
+	early := s.identity("rotate", "activate")
 	early.ExpectNonZeroExitCode()
 	early.ExpectStderrContains("Dagu Cloud does not have the next key")
 
-	unconfirmed := s.identity("rotate", "--activate", "--now")
+	unconfirmed := s.identity("rotate", "replace")
 	unconfirmed.ExpectNonZeroExitCode()
-	assert.Contains(t, unconfirmed.Stdout(), "Tokens already signed stop verifying")
+	assert.Contains(t, unconfirmed.Stdout(), "Google Cloud and Vault trust the old keys, also a leaked one, until you send them the new key")
 	assert.Equal(t, both, published())
 
-	s.identity("rotate", "--activate", "--now", "--yes").ExpectExitCode(0)
+	done := s.identity("rotate", "replace", "--yes")
+	done.ExpectExitCode(0)
+	expectStdout(t, done, "dagu identity setup <gcp|vault> <settings> --format cli --provider-exists >keys.sh", "Dagu Cloud does not have the keys")
 	replaced := published()
 	require.Len(t, replaced, 1)
 	assert.NotContains(t, both, replaced[0])
+
+	// The command that it prints sends the new key alone.
+	script := s.identity("setup", "gcp", "--pool-provider", "projects/1/locations/global/workloadIdentityPools/dagu/providers/osaka",
+		"--scope", "server", "--format", "cli", "--provider-exists")
+	script.ExpectExitCode(0)
+	expectStdout(t, script, replaced[0])
+	for _, old := range both {
+		assert.NotContains(t, script.Stdout(), old)
+	}
 }

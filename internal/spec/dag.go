@@ -1515,9 +1515,10 @@ func (s *dagBuildState) validateResult() {
 		s.errs = append(s.errs, validateNodeRequired(s.result)...)
 		s.errs = append(s.errs, validateNodeCommandSteps(s.result)...)
 		s.errs = append(s.errs, validateStepTrust(s.result, s.spec.Env)...)
-		// A DAG can still replace the identity or the settings of its base
-		// config.
+		// A DAG can still replace the identity, the steps, or the settings of
+		// its base config.
 		if !s.ctx.opts.Has(buildFlagBaseDefinition) {
+			s.errs = append(s.errs, validateForeachIdentities(s.result)...)
 			s.errs = append(s.errs, validateS3Identities(s.result)...)
 		}
 		s.errs = append(s.errs, validateToolInputSecrets(s.result)...)

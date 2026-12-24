@@ -227,7 +227,7 @@ secrets:
 				claims := jwt.MapClaims{}
 				_, _, err := jwt.NewParser().ParseUnverified(vault.tokens[i], claims)
 				require.NoError(t, err)
-				assert.Equal(t, want, claims["dag"])
+				assert.Equal(t, "dag:"+want, claims["dag"])
 				assert.Equal(t, role(want), vault.roles[i])
 			}
 		})
@@ -312,7 +312,7 @@ steps:
 			claims := jwt.MapClaims{}
 			_, _, err = jwt.NewParser().ParseUnverified(vault.tokens[0], claims)
 			require.NoError(t, err)
-			assert.Equal(t, test.want, claims["dag"])
+			assert.Equal(t, "dag:"+test.want, claims["dag"])
 		})
 	}
 }
