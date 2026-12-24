@@ -25,8 +25,9 @@ import (
 // SandboxHost manages the named sandboxes of the host that the server runs
 // on (Spec 117, "UI and REST API").
 type SandboxHost interface {
-	// List returns the sandboxes of the namespace called namespace, or of
-	// every namespace when it is empty.
+	// List returns the sandboxes of the namespace called namespace, or,
+	// when it is empty, of every namespace, each with the name of its
+	// namespace exactly as the host keeps it.
 	List(ctx context.Context, namespace string) ([]owner.Info, error)
 	// Stop stops a sandbox and keeps its files. It returns an error that
 	// wraps owner.ErrInUse or owner.ErrNotFound when it cannot.
@@ -83,9 +84,10 @@ func hideSandboxRoutes(mountedAPIPath string) func(http.Handler) http.Handler {
 }
 
 // ListSandboxes lists the sandboxes of the namespaces whose DAGs the caller
-// can see.
+// can see, and of those that no longer exist to a caller who can see the
+// DAGs of every namespace.
 func (a *API) ListSandboxes(ctx context.Context, _ api.ListSandboxesRequestObject) (api.ListSandboxesResponseObject, error) {
-	visible, err := a.sandboxNamespaces(ctx)
+	visible, every, err := a.sandboxNamespaces(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +108,7 @@ func (a *API) ListSandboxes(ctx context.Context, _ api.ListSandboxesRequestObjec
 			if info.Uses, err = a.visibleSandboxUses(ctx, info.Uses); err != nil {
 				return nil, err
 			}
-		case !visible[strings.ToLower(info.Namespace)]:
+		case !every && !visible[strings.ToLower(info.Namespace)]:
 			continue
 		}
 		list = append(list, toSandbox(info))
@@ -119,24 +121,25 @@ func (a *API) ListSandboxes(ctx context.Context, _ api.ListSandboxesRequestObjec
 
 // sandboxNamespaces returns the names, in lower case, of the namespaces
 // whose DAGs the caller can see, or nil while namespaces are off, when every
-// run is in the default namespace.
-func (a *API) sandboxNamespaces(ctx context.Context) (map[string]bool, error) {
+// run is in the default namespace. every tells that the caller can see the
+// DAGs of every namespace.
+func (a *API) sandboxNamespaces(ctx context.Context) (visible map[string]bool, every bool, err error) {
 	if !a.NamespacesEnabled() {
-		return nil, nil
+		return nil, false, nil
 	}
 	user, err := a.namespaceCaller(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	access, err := a.namespaceRequests.List(ctx, user)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	visible := make(map[string]bool, len(access))
+	visible = make(map[string]bool, len(access))
 	for _, p := range access {
 		visible[strings.ToLower(p.Namespace.Name)] = true
 	}
-	return visible, nil
+	return visible, auth.ServerRole(user.Role, user.WorkspaceAccess).IsSet(), nil
 }
 
 // visibleSandboxUses returns the uses whose runs the caller can see while
@@ -194,7 +197,7 @@ func toSandbox(info owner.Info) api.Sandbox {
 // CheckSandboxHost says what the host lacks to run a sandbox, to a caller
 // who can see the DAGs of a namespace.
 func (a *API) CheckSandboxHost(ctx context.Context, _ api.CheckSandboxHostRequestObject) (api.CheckSandboxHostResponseObject, error) {
-	visible, err := a.sandboxNamespaces(ctx)
+	visible, _, err := a.sandboxNamespaces(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -224,37 +227,104 @@ func (a *API) CheckSandboxHost(ctx context.Context, _ api.CheckSandboxHostReques
 	return api.CheckSandboxHost200JSONResponse{Missing: missing}, nil
 }
 
-// StopSandbox stops a sandbox of the namespace and keeps its files.
+// StopSandbox stops a sandbox and keeps its files.
 func (a *API) StopSandbox(ctx context.Context, request api.StopSandboxRequestObject) (api.StopSandboxResponseObject, error) {
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 		return nil, err
 	}
-	if err := a.requireOperatorInScope(ctx); err != nil {
+	ctx, ns, err := a.sandboxAccess(ctx, request.Namespace, request.Name, auth.Role.CanExecute, a.requireOperatorOrAbove)
+	if err != nil {
 		return nil, err
 	}
 	if sandbox.CheckName(request.Name) != nil {
 		return nil, sandboxError(request.Name, owner.ErrNotFound)
 	}
-	if err := a.sandboxes.Stop(ctx, a.sandboxNamespace(ctx), request.Name); err != nil {
+	if err := a.sandboxes.Stop(ctx, ns, request.Name); err != nil {
 		return nil, sandboxError(request.Name, err)
 	}
 	a.logAudit(ctx, audit.CategorySandbox, "sandbox_stop", map[string]any{"sandbox": request.Name})
 	return api.StopSandbox204Response{}, nil
 }
 
-// DeleteSandbox deletes a sandbox of the namespace and its files.
+// DeleteSandbox deletes a sandbox and its files.
 func (a *API) DeleteSandbox(ctx context.Context, request api.DeleteSandboxRequestObject) (api.DeleteSandboxResponseObject, error) {
-	if err := a.requireRoleInScope(ctx, auth.Role.IsAdmin, a.requireAdmin); err != nil {
+	ctx, ns, err := a.sandboxAccess(ctx, request.Namespace, request.Name, auth.Role.IsAdmin, a.requireAdmin)
+	if err != nil {
 		return nil, err
 	}
 	if sandbox.CheckName(request.Name) != nil {
 		return nil, sandboxError(request.Name, owner.ErrNotFound)
 	}
-	if err := a.sandboxes.Delete(ctx, a.sandboxNamespace(ctx), request.Name); err != nil {
+	if err := a.sandboxes.Delete(ctx, ns, request.Name); err != nil {
 		return nil, sandboxError(request.Name, err)
 	}
 	a.logAudit(ctx, audit.CategorySandbox, "sandbox_delete", map[string]any{"sandbox": request.Name})
 	return api.DeleteSandbox204Response{}, nil
+}
+
+// sandboxAccess requires a role that allowed accepts for the sandbox called
+// name of the namespace called ns, and returns ctx, which names the
+// namespace in the audit log, with the name of the namespace as its
+// sandboxes have it. The role is that of the caller in the namespace, and in
+// one that no longer exists, the role of the caller in every namespace: a
+// namespace delete leaves the sandboxes of the namespace, and the audit log
+// names it without an ID. While namespaces are off, serverWide requires the
+// role, and only the default namespace has sandboxes.
+func (a *API) sandboxAccess(ctx context.Context, ns, name string, allowed func(auth.Role) bool, serverWide func(context.Context) error) (context.Context, string, error) {
+	if !a.NamespacesEnabled() {
+		if err := serverWide(ctx); err != nil {
+			return nil, "", err
+		}
+		if ns != namespace.DefaultName {
+			return nil, "", sandboxError(name, owner.ErrNotFound)
+		}
+		return ctx, ns, nil
+	}
+	user, err := a.namespaceCaller(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	role, target := auth.RoleNone, namespace.Namespace{Name: ns}
+	access, err := a.namespaceRequests.Get(ctx, user, ns)
+	switch {
+	case err == nil:
+		role, target = access.Role, access.Namespace
+	case errors.Is(err, namespace.ErrNotFound):
+		if role, err = a.deletedNamespaceRole(ctx, user, ns); err != nil {
+			return nil, "", err
+		}
+	default:
+		return nil, "", err
+	}
+	switch {
+	case !role.IsSet():
+		return nil, "", sandboxError(name, owner.ErrNotFound)
+	case !allowed(role):
+		return nil, "", errInsufficientPermissions
+	}
+	return withAuditNamespace(ctx, target), target.Name, nil
+}
+
+// deletedNamespaceRole returns the role of user in ns, a namespace that no
+// longer exists: the role of user in every namespace while sandboxes of ns
+// stay on the host, else auth.RoleNone. A caller with a role in every
+// namespace sees each one that exists, so the role reaches only one that
+// no longer does. ns must be exactly the name that the sandboxes keep: a
+// file system that ignores case leads another spelling to them, while the
+// policy of auth.external tells the spellings apart.
+func (a *API) deletedNamespaceRole(ctx context.Context, user *auth.User, ns string) (auth.Role, error) {
+	role := auth.ServerRole(user.Role, user.WorkspaceAccess)
+	if !role.IsSet() {
+		return auth.RoleNone, nil
+	}
+	infos, err := a.sandboxes.List(ctx, "")
+	if err != nil {
+		return auth.RoleNone, err
+	}
+	if !slices.ContainsFunc(infos, func(info owner.Info) bool { return info.Namespace == ns }) {
+		return auth.RoleNone, nil
+	}
+	return role, nil
 }
 
 // SandboxNamespace returns the name of the namespace called name, the
@@ -275,16 +345,6 @@ func (a *API) SandboxNamespace(ctx context.Context, name string) (string, error)
 		return "", err
 	}
 	return access.Namespace.Name, nil
-}
-
-// sandboxNamespace returns the name of the namespace whose sandbox a request
-// addresses: that of its scope while namespaces are on, and otherwise the
-// default one.
-func (a *API) sandboxNamespace(ctx context.Context) string {
-	if scope, ok := namespaceScopeFrom(ctx); ok {
-		return scope.Namespace.Name
-	}
-	return namespace.DefaultName
 }
 
 // sandboxError returns the API error of err, an error of a stop or a

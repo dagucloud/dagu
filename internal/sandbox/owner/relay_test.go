@@ -4,9 +4,12 @@
 package owner
 
 import (
+	"bytes"
 	"io"
 	"log"
 	"net"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -67,6 +70,68 @@ func TestStreamBound(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the owner went on taking streams after the sandbox ended")
 	}
+}
+
+// TestEndWhileClientSends checks that a client hears how its command ended
+// also when init closed the stream while the client still sent to it.
+func TestEndWhileClientSends(t *testing.T) {
+	var sent bytes.Buffer
+	w := wire.NewWriter(&sent)
+	require.NoError(t, w.Write(wire.Started{Pid: 7}))
+	require.NoError(t, w.Write(wire.Exit{Code: 3}))
+	stream := &endedStream{sent: sent.Bytes(), refused: make(chan struct{}), closed: make(chan struct{})}
+	streams := make(chan net.Conn, 1)
+	streams <- stream
+	client, conn := net.Pipe()
+	t.Cleanup(func() { _ = client.Close() })
+	s := &session{conn: conn, client: wire.NewWriter(conn)}
+	o := &owner{log: log.New(io.Discard, "", 0), sessions: map[*session]struct{}{s: {}}}
+	go o.relay(s, &fakeMachine{done: make(chan struct{})}, streams, nil, nil)
+
+	require.NoError(t, client.SetDeadline(time.Now().Add(5*time.Second)))
+	require.NoError(t, wire.NewWriter(client).Write(wire.CloseStdin{}))
+	r := wire.NewClientReader(client)
+	m, err := r.Read()
+	require.NoError(t, err)
+	require.Equal(t, wire.Started{Pid: 7}, m)
+	m, err = r.Read()
+	require.NoError(t, err)
+	require.Equal(t, wire.Exit{Code: 3}, m)
+}
+
+// endedStream is a stream that init closed after it sent sent. It refuses
+// each write, and gives what init sent only after the first one.
+type endedStream struct {
+	net.Conn
+	sent            []byte
+	refused, closed chan struct{}
+	refuse, end     sync.Once
+}
+
+func (s *endedStream) Write([]byte) (int, error) {
+	s.refuse.Do(func() { close(s.refused) })
+	return 0, syscall.EPIPE
+}
+
+func (s *endedStream) Read(p []byte) (int, error) {
+	<-s.refused
+	// A relay that closes the stream for the refused write does it now.
+	select {
+	case <-s.closed:
+		return 0, net.ErrClosed
+	case <-time.After(50 * time.Millisecond):
+	}
+	if len(s.sent) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, s.sent)
+	s.sent = s.sent[n:]
+	return n, nil
+}
+
+func (s *endedStream) Close() error {
+	s.end.Do(func() { close(s.closed) })
+	return nil
 }
 
 // streamMachine is a sandbox whose init opens the streams of the test. Its

@@ -6,6 +6,7 @@ package spec_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
@@ -21,6 +22,20 @@ func readParams(t *testing.T, text string) []string {
 	dag, err := spec.LoadYAML(context.Background(), child, spec.WithParams(text))
 	require.NoError(t, err)
 	return dag.Params
+}
+
+// resolveParams returns params with the references resolved. V is v, U is x y,
+// EMPTY is defined and empty, and OBJ holds JSON.
+func resolveParams(t *testing.T, params, v string) string {
+	t.Helper()
+	env := cmnvalue.NewEnvScope(nil, false).
+		WithEntries(map[string]string{"V": v, "U": "x y", "EMPTY": "", "OBJ": `{"v":7}`}, cmnvalue.EnvSourceStepEnv)
+	resolver := cmnvalue.NewResolver(cmnvalue.StaticScope{}, cmnvalue.RuntimeScope{Env: env})
+	got, err := spec.MapParamValues(params, func(text string) (string, error) {
+		return resolver.String(context.Background(), text, cmnvalue.SubDAGParamsField("params"))
+	})
+	require.NoError(t, err)
+	return got
 }
 
 // The params are the text that a step's params are stored as.
@@ -66,6 +81,29 @@ func TestMapParamValues(t *testing.T) {
 		{"PatternTextInValue", `A="${V} ${UNKNOWN%\\*}"`, `${UNKNOWN%\\*}`, []string{`A=${UNKNOWN%\\*} ${UNKNOWN%\*}`, "B=none"}},
 		{"PatternOfUnknownName", `A="${UNKNOWN%\\*}"`, "", []string{`A=${UNKNOWN%\*}`, "B=none"}},
 
+		// A reference that holds a space is stored in several values.
+		{"CutReference", `A="${V:-a" "b}" B="keep"`, json, []string{"A=" + json, "B=keep"}},
+		{"CutReferenceInText", `A="<$V/${V:-a" "b}/\"$V\">" B="keep"`, `p"q \n`, []string{`A=<p"q \n/p"q \n/"p"q \n">`, "B=keep"}},
+		{"CutReferenceTrailingBackslash", `A="${V:-a" "b}" B="keep"`, `dir\`, []string{`A=dir\`, "B=keep"}},
+		{"CutDefault", `A="${EMPTY:-say" "\"C:\\new\"\n" "\u3000}"`, "", []string{"A=say \"C:\\new\"\n \u3000", "B=none"}},
+		{"CutPattern", `A="${V%%" "*}" B="${V//" "/\\}"`, "a b c", []string{"A=a", `B=a\b\c`}},
+		{"CutDefaultWithEscapedQuote", `A="${EMPTY:-a\"" "b}" B="keep"`, "", []string{`A=a" b`, "B=keep"}},
+		{"CutApostrophe", `A="${V:-a" it's B="2}"`, "c", []string{"A=c", "B=none"}},
+		{"CutTwice", `A="${V:-a" "b}-${EMPTY:-c" "d}"`, "x", []string{"A=x-c d", "B=none"}},
+		{"CutTwiceQuotedValue", `A="${V:-a" "b}-${V:-c" "d}" B="keep"`, `p"q \n`, []string{`A=p"q \n-p"q \n`, "B=keep"}},
+		{"CutBeforeUnquotedWord", `A="<${V:-hello" big world}> B="keep"`, json, []string{"A=<" + json + ">", "B=keep"}},
+		{"CutBeforeUnquotedWordNotASCII", `A="${EMPTY:-my" dir}/全体　Å B="keep"`, "", []string{"A=my dir/全体　Å", "B=keep"}},
+		{"CutWithoutColon", `A="${V=a" "b}" B="keep"`, json, []string{"A=" + json, "B=keep"}},
+		{"CutDefaultBeforeUnquotedWord", `A="${EMPTY:-C:" C:\new}/ B="keep"`, "", []string{`A=C: C:\new/`, "B=keep"}},
+		{"OpeningInOneParamAndEndInAnother", `A="${" B="$V }"`, json, []string{"A=${", "B=" + json + " }"}},
+		{"CutAfterReference", `A="${V}${EMPTY:-a" "b}"`, "x", []string{"A=xa b", "B=none"}},
+		{"CutAfterNestedReference", `A="${EMPTY:-${OBJ.v}" "b}"`, "", []string{"A=7 b", "B=none"}},
+		{"CutBetweenParams", `A="${EMPTY:-x" where a="1" B="}" B="keep"`, "", []string{"A=x where a=1 B=", "B=keep"}},
+		{"ReferenceInCutReference", `A="${V:-a" "${U}" "b}" B="${EMPTY:-a" "${U}" "${OBJ.v}!}"`, "c", []string{"A=c", "B=a x y 7!"}},
+		{"PathInCutSlice", `A="${V:" "${OBJ.v}}"`, "0123456789", []string{"A=789", "B=none"}},
+		{"CutReferenceOfUnknownName", `A="$V${UNKNOWN:-a" "b}$V"`, `p"q`, []string{`A=p"q${UNKNOWN:-a b}p"q`, "B=none"}},
+		{"CutReferenceWithoutEnd", `A="${V:-a" B="b"`, "c", []string{"A=${V:-a", "B=b"}},
+
 		{"ReferenceWithoutQuotes", `${V}`, `A="a b" B=c`, []string{"A=a b", "B=c"}},
 		{"SpaceInReferenceWithoutQuotes", `${EMPTY:-a b}`, "", []string{"A=a", "B=b"}},
 		{"QuotesInDefaultWithoutQuotes", `${EMPTY:- "a b" }`, "", []string{"A=a", "B=b"}},
@@ -76,14 +114,37 @@ func TestMapParamValues(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			env := cmnvalue.NewEnvScope(nil, false).
-				WithEntries(map[string]string{"V": tt.v, "EMPTY": "", "OBJ": `{"v":7}`}, cmnvalue.EnvSourceStepEnv)
-			resolver := cmnvalue.NewResolver(cmnvalue.StaticScope{}, cmnvalue.RuntimeScope{Env: env})
-			got, err := spec.MapParamValues(tt.params, func(text string) (string, error) {
-				return resolver.String(context.Background(), text, cmnvalue.SubDAGParamsField("params"))
-			})
-			require.NoError(t, err)
+			got := resolveParams(t, tt.params, tt.v)
 			assert.Equal(t, tt.want, readParams(t, got))
+		})
+	}
+}
+
+// The loader cuts params given as a string or an array at spaces, also within a
+// reference. The child gets the value of the reference in every form.
+func TestStepParamsWithSpaceInReference(t *testing.T) {
+	t.Parallel()
+
+	const value = `p"q C:\new\tab\`
+	tests := []struct {
+		name   string
+		params string // The YAML of with.params.
+		want   []string
+	}{
+		{"Array", `["A=${V:-hello world}", "B=<${EMPTY:-hello world}>"]`, []string{"A=" + value, "B=<hello world>"}},
+		{"ArrayWithoutName", `["${V:?V is required}", "${V// /_}"]`, []string{"A=" + value, `B=p"q_C:\new\tab\`}},
+		{"ArrayOfObjects", `[{A: "${V:-hello world}"}, {B: "${EMPTY:-hello world}"}]`, []string{"A=" + value, "B=hello world"}},
+		{"Object", `{A: "${V:-hello world}", B: "${EMPTY:-hello world}"}`, []string{"A=" + value, "B=hello world"}},
+		{"StringWithWords", `"A=${V:-hello world} B=<${EMPTY:-hello big world}>"`, []string{"A=" + value, "B=<hello big world>"}},
+		{"String", `"A=${V:---retries=3 --timeout=10} B=${EMPTY:-select * from t where a=1}"`, []string{"A=" + value, "B=select * from t where a=1"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dag, err := spec.LoadYAML(context.Background(), []byte("steps:\n  - action: dag.run\n    with:\n      dag: child\n      params: "+tt.params+"\n"))
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, readParams(t, resolveParams(t, dag.Steps[0].SubDAG.Params, value)))
 		})
 	}
 }
@@ -119,9 +180,9 @@ func TestMapParamValuesReturnsError(t *testing.T) {
 	t.Parallel()
 
 	errResolve := errors.New("not resolved")
-	for _, params := range []string{`A="${V}"`, `${V}`} {
+	for _, params := range []string{`A="${V}"`, `${V}`, `A="${V:-a" "b}"`} {
 		_, err := spec.MapParamValues(params, func(text string) (string, error) {
-			if text == "${V}" {
+			if strings.HasPrefix(text, "${V") {
 				return "", errResolve
 			}
 			return text, nil

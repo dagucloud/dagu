@@ -95,6 +95,26 @@ func TestDeleteWaitsForDiskLock(t *testing.T) {
 	assert.NoDirExists(t, dir)
 }
 
+// TestNoNamespaceName checks that a deletion, a stop, and a list refuse a
+// name that no namespace can have and change nothing. With ".", the
+// sandbox payments would be the folder of the namespace payments, with
+// every sandbox in it.
+func TestNoNamespaceName(t *testing.T) {
+	t.Parallel()
+	host := Host{Dir: t.TempDir()}
+	dir := filepath.Join(host.Dir, namedDir, "payments", "dev")
+	require.NoError(t, os.MkdirAll(dir, dirMode))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, settingsFile), []byte("{}"), fileMode))
+	ctx := context.Background()
+	const refused = `no namespace can have the name "."`
+
+	require.EqualError(t, Delete(ctx, host, ".", "payments"), refused)
+	require.EqualError(t, Stop(ctx, host, ".", "payments"), refused)
+	_, err := List(ctx, host, ".")
+	require.EqualError(t, err, refused)
+	assert.DirExists(t, dir)
+}
+
 // whole returns nil when the folder dir holds the record of its sandbox
 // and all its files.
 func whole(dir string, files int) error {

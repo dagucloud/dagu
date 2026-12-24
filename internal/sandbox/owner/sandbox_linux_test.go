@@ -191,7 +191,7 @@ func TestDamagedSave(t *testing.T) {
 	req.Log = &log
 	sb = open(t, req)
 	defer func() { _ = sb.Close() }()
-	assert.Contains(t, log.String(), "deleted the kept files")
+	assert.Contains(t, log.String(), "discarded the kept files")
 	assert.Equal(t, "new", mustSh(t, sb, "test -e /root/file || echo new"))
 }
 

@@ -36,11 +36,6 @@ Not implemented yet:
 
 - The usage of the models of a `harness.run` step in a sandbox: Dagu reads
   none, as for a step in a container.
-- The builds of CLIs of [Agents](#agents) in `max_disk`, `keep_unused`, and
-  [Disk Space](#disk-space).
-- The shells of `dagu sandbox shell` and of the terminal of the UI download no
-  build of a CLI of [Agents](#agents). They have a build only once a step on the
-  host made Dagu download it.
 - The options of [Agents](#agents) with which a CLI works without asking, for
   the providers `amp`, `deepseek`, `goose`, and `omp`: Dagu adds none.
 - The error of [Agents](#agents) that names the next steps for a CLI without a
@@ -420,15 +415,21 @@ Codex, and goose. On Linux, a build shared read-only needs Linux 5.12 or later;
 on an older kernel the step fails and says so.
 
 The CLI finds its API key in the variables of the step. Dagu copies no sign-in and
-no configuration of the host's CLI into the sandbox. A person can sign a CLI in
-with [`dagu sandbox shell`](#commands) or the terminal of the [UI](#ui-and-rest-api),
-also before a step used the sandbox. The sign-in is kept as other files are, and
-Dagu does not delete the sandbox [by itself](#disk-space) from then on.
+no configuration of the host's CLI into the sandbox. A person signs a CLI in with
+[`dagu sandbox shell NAME -- CLI`](#commands), such as
+`dagu sandbox shell dev -- claude`, also before a step used the sandbox. When the
+command is the program of a CLI whose build Dagu knows, and the sandbox lacks the
+CLI, Dagu adds the build as for a step, and then runs it. It says so when it
+downloads the build. It downloads a build for no other command, and never for a
+shell without a command, such as the terminal of the [UI](#ui-and-rest-api). The
+sign-in is kept as other files are, and Dagu does not delete the sandbox
+[by itself](#disk-space) from then on.
 
-Either shell finds by its name each build that Dagu downloaded on the host and
-that fits the sandbox, after the programs of the image. It sees the builds
-read-only. If Dagu cannot share them with the sandbox, such as on Linux before
-5.12, the shell starts without them and says why.
+Either shell, of `dagu sandbox shell` or of the terminal of the UI, finds by its
+name each build that Dagu downloaded on the host and that fits the sandbox, after
+the programs of the image. It sees the builds read-only. If Dagu cannot share them
+with the sandbox, such as on Linux before 5.12, the shell starts without them and
+says why.
 
 Without `network`, an agent can send what it can read to any public address: the
 working directory, and the variables and secrets of its step.
@@ -440,8 +441,8 @@ sets an option of the CLI about what it may do without asking, or one that can s
 that, such as a file of settings, gets none of them.
 
 When the CLI says that it has no sign-in and no key, the error of the step names
-the variable in which the CLI finds its key, and `dagu sandbox shell NAME`, with
-the name of the sandbox, as the next steps.
+the variable in which the CLI finds its key, and `dagu sandbox shell NAME -- CLI`,
+with the name of the sandbox and the program of the CLI, as the next steps.
 
 `fallback` entries run in the same sandbox. These steps cannot have a sandbox:
 
@@ -485,7 +486,8 @@ the host or in a container instead.
 Hardware virtualization is not needed on Linux.
 
 Dagu uses only the sandbox programs of its own release. If they are missing or are
-not the ones of the release, the step fails and says so.
+not the ones of the release, a step or a shell fails and says so before Dagu pulls
+an image or makes a sandbox.
 
 A DAG run that a worker would run fails before its first step when a step of it is
 sandboxed.
@@ -496,8 +498,8 @@ sandboxed.
 | --- | --- | --- |
 | `sandbox.max_running` | `4` | Sandboxes that run at once |
 | `sandbox.max_memory` | `8GiB` | Largest `memory` of a sandbox |
-| `sandbox.max_disk` | `60GiB` | Space for all images and sandboxes together |
-| `sandbox.keep_unused` | `336h` | How long an unused sandbox or image is kept |
+| `sandbox.max_disk` | `60GiB` | Space for all images, builds of CLIs, and sandboxes together |
+| `sandbox.keep_unused` | `336h` | How long an unused sandbox, image, or build of a CLI is kept |
 | `sandbox.deny_network` | None | Destinations that no sandbox reaches, as entries of `network`. An entry without a port means every port |
 
 When `max_running` sandboxes run and a step needs another, Dagu stops the one that
@@ -517,11 +519,17 @@ both values. So does `dagu sandbox shell` of a sandbox whose `memory` is over
   Only a person deletes it.
 - Before Dagu makes a sandbox or adds an image or a build of a CLI, it brings the
   space in use below `max_disk`. It deletes images and builds of CLIs that no
-  sandbox uses, and then stopped named sandboxes, each in the order of their last
-  use. If that is not enough, the step fails, and names the limit and the
-  sandboxes that only a person can delete.
-- Dagu never deletes a sandbox that is in use, and never changes files of a working
+  sandbox uses, in the order of their last use, and then stopped named sandboxes,
+  in the order of theirs. If that is not enough, the step or the shell fails, and
+  names the limit and the sandboxes that only a person can delete.
+- Dagu never deletes a sandbox that is in use, nor a build of a CLI from when a
+  step or a shell takes it until it ends, and never changes files of a working
   directory to free space.
+- Deleting a namespace deletes none of its named sandboxes. They stay on the host
+  under the name of the namespace, and this section applies to them as to others.
+  A person stops and deletes them with the [commands](#commands) or on the
+  [page](#ui-and-rest-api), by the exact name of the namespace, case included. No
+  step or shell makes a sandbox in a namespace that does not exist.
 
 A DAG run leaves nothing on the host that this section does not count, except its
 working directory, logs, and artifacts.
@@ -551,7 +559,9 @@ working directory, logs, and artifacts.
 | `dagu sandbox rm NAME` | Deletes a sandbox and its files, sign-ins included. It fails when the sandbox is in use or a step waits for it |
 
 The commands act on the host that they run on, and need the rights of the user that
-runs Dagu there. All but `check` take `--namespace`, like other commands.
+runs Dagu there. All but `check` take `--namespace`, like other commands. `ls`,
+`stop`, and `rm` also take a namespace that no longer exists while sandboxes of it
+stay on the host. `shell` takes only one that exists.
 
 `shell` makes a sandbox with the defaults of [the field](#the-field-sandbox), and
 from the image of `--image` if it is given. A step that uses the sandbox later
@@ -562,7 +572,8 @@ sandbox that runs with another one is idle, and Dagu then restarts the sandbox.
 
 `shell` starts in `/root`. It sees no working directory unless a step that runs or
 ran since the start of the sandbox shares one. It finds the CLIs that Dagu
-downloaded for steps, as [Agents](#agents) says.
+downloaded on the host, and takes the build of the CLI that is its command, as
+[Agents](#agents) says.
 
 The shell is the one that `/etc/passwd` of the sandbox names for root, or
 `/bin/sh`. The command gets a terminal when the standard input and output of
@@ -590,6 +601,10 @@ of the same name:
 | Delete | The role `admin` |
 | Open a terminal, also in a sandbox that does not exist yet | The role `admin`, and the web terminal turned on with `terminal.enabled` |
 
+- The page shows the sandboxes of a namespace that no longer exists to a person
+  who can see the DAGs of every namespace. A stop of one needs the right to run
+  the DAGs of every namespace, and a deletion the role `admin` in every
+  namespace. No terminal opens in it.
 - Before a deletion, the UI says that installed tools and sign-ins go too.
 - A terminal is a shell of `dagu sandbox shell`: the sandbox is in use while it is
   open, and Dagu never deletes that sandbox by itself from then on. The limits of

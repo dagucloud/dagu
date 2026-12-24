@@ -189,10 +189,7 @@ func Start(ctx context.Context, cfg Config) (*Sandbox, error) {
 		return nil, err
 	}
 	s.restored, s.discarded = save != "", discarded
-	if err := removeSaves(p, discarded != nil); err != nil {
-		s.Kill()
-		return nil, err
-	}
+	removeSaves(p, discarded != nil, cfg.Log)
 	return s, nil
 }
 

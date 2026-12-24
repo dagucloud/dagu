@@ -114,9 +114,9 @@ func (s *shares) bind(share wire.Share) error {
 func openShare(root int, p, name string) (int, unix.Stat_t, error) {
 	folder, file, ok := strings.Cut(name, "/")
 	if !ok {
-		return openAt(root, path.Join(p, name), name)
+		return openAt(root, path.Join(p, name), name, false)
 	}
-	dir, st, err := openAt(root, path.Join(p, folder), folder)
+	dir, st, err := openAt(root, path.Join(p, folder), folder, false)
 	if err != nil {
 		return -1, st, err
 	}
@@ -124,7 +124,7 @@ func openShare(root int, p, name string) (int, unix.Stat_t, error) {
 	if fileType(st) != unix.S_IFDIR {
 		return -1, st, fmt.Errorf("%s: %w", path.Join(p, folder), kindError(fileType(st)))
 	}
-	return openAt(dir, path.Join(p, name), file)
+	return openAt(dir, path.Join(p, name), file, false)
 }
 
 // bindAt mounts source, whose status is st, at p, which it makes if it is
@@ -149,7 +149,7 @@ func bindAt(source int, st unix.Stat_t, p string) error {
 	if err != nil && !errors.Is(err, unix.EEXIST) {
 		return detachRemoved(parent, path.Dir(p), fmt.Errorf("make %s: %w", p, err))
 	}
-	target, shown, err := openAt(parent, p, name)
+	target, shown, err := openAt(parent, p, name, true)
 	if err != nil {
 		return err
 	}
@@ -181,10 +181,12 @@ func bindAt(source int, st unix.Stat_t, p string) error {
 // detached, after which its path shows what is below the mount.
 var errDetached = errors.New("a mount of a removed file was detached")
 
-// detachRemoved handles err, the error of making a file in the folder fd, or
-// of mounting at fd once wasRemoved showed fd removed. p is the path of fd.
-// ENOENT then means that fd was removed: making a file fails so only in a
-// removed folder, and a mount fails so also when its source was removed.
+// detachRemoved handles err, the error of making a file in the folder fd, of
+// mounting at fd once wasRemoved showed fd removed, or of the status of fd.
+// p is the path of fd. ENOENT then means that fd was removed: making a file
+// fails so only in a removed folder, a mount fails so also when its source
+// was removed, and the status fails so on virtiofs once the host removed
+// the folder or file, of which the kernel of the VM learns no other way.
 // If fd is the root of a mount, as a share is whose folder or file the host
 // removed, detachRemoved detaches the mount and returns errDetached.
 // Otherwise it returns err.
@@ -304,7 +306,7 @@ func openDir(p string, create bool) (int, error) {
 				return -1, err
 			}
 		}
-		next, st, err := openAt(fd, walked, name)
+		next, st, err := openAt(fd, walked, name, create)
 		closeFD(fd)
 		if err != nil {
 			return -1, err
@@ -319,14 +321,19 @@ func openDir(p string, create bool) (int, error) {
 }
 
 // openAt opens name in the folder dir as O_PATH, without following a symbolic
-// link, and returns its status. walked is the path of name, for errors.
-func openAt(dir int, walked, name string) (int, unix.Stat_t, error) {
+// link, and returns its status. walked is the path of name, for errors. With
+// detach, name can be a mount of a share, and one whose status fails with
+// ENOENT is detached, as detachRemoved tells.
+func openAt(dir int, walked, name string, detach bool) (int, unix.Stat_t, error) {
 	var st unix.Stat_t
 	fd, err := unix.Openat(dir, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return -1, st, fmt.Errorf("open %s: %w", walked, err)
 	}
 	if err := unix.Fstat(fd, &st); err != nil {
+		if detach {
+			err = detachRemoved(fd, walked, err)
+		}
 		closeFD(fd)
 		return -1, st, err
 	}

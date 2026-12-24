@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
@@ -42,6 +43,69 @@ func TestLinkedExecutable(t *testing.T) {
 	require.NoError(t, os.Symlink(exe, link))
 	out, err := exec.Command(link, checkMode).CombinedOutput()
 	assert.NoError(t, err, string(out))
+}
+
+// TestProgramsOfOtherRelease checks that a step of a dagu without the
+// programs of its release beside it, or with those of another one, fails
+// with what dagu sandbox check reports, before Dagu makes a folder for the
+// sandbox or pulls its image.
+func TestProgramsOfOtherRelease(t *testing.T) {
+	requireHost(t)
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	exe, err = filepath.EvalSymlinks(exe)
+	require.NoError(t, err)
+	tests := []struct {
+		name string
+		// programs fills the folder of programs dir.
+		programs func(t *testing.T, dir string)
+	}{
+		{name: "Missing", programs: func(*testing.T, string) {}},
+		{
+			// Each program file of this release has other bytes.
+			name: "OtherRelease",
+			programs: func(t *testing.T, dir string) {
+				ours := filepath.Join(filepath.Dir(exe), sandbox.ProgramsDir)
+				entries, err := os.ReadDir(ours)
+				require.NoError(t, err)
+				require.NoError(t, os.Mkdir(dir, 0o700))
+				for _, e := range entries {
+					path := filepath.Join(dir, e.Name())
+					if e.IsDir() {
+						require.NoError(t, os.Symlink(filepath.Join(ours, e.Name()), path))
+					} else {
+						require.NoError(t, os.WriteFile(path, []byte("another release"), 0o700))
+					}
+				}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bin := t.TempDir()
+			dagu := filepath.Join(bin, "dagu")
+			data, err := os.ReadFile(exe)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(dagu, data, 0o700))
+			tt.programs(t, filepath.Join(bin, sandbox.ProgramsDir))
+
+			h := host
+			h.Dir = t.TempDir()
+			req := named("programs")
+			req.Log = nil
+			config, err := json.Marshal(client{Host: h, Request: req, Script: "true"})
+			require.NoError(t, err)
+			cmd := exec.Command(dagu, clientMode)
+			cmd.Stdin = bytes.NewReader(config)
+			out, err := cmd.CombinedOutput()
+			require.Error(t, err)
+			assert.Contains(t, string(out), "this host cannot start a sandbox:\n- dagu runs sandboxes only with the programs of its own release")
+			assert.Contains(t, string(out), "Install the programs beside dagu, or build them with: make sandbox")
+			made, err := os.ReadDir(h.Dir)
+			require.NoError(t, err)
+			assert.Empty(t, made, "nothing is in the folder of sandboxes")
+		})
+	}
 }
 
 // TestOwnerOfOtherBuild checks that an owner does not serve the process that
@@ -195,6 +259,35 @@ func TestShareAfterRemoval(t *testing.T) {
 	mustSh(t, sb, "true", gone)
 	require.NoError(t, os.Remove(gone))
 	assert.Equal(t, "later", mustSh(t, sb, "cat in", later))
+}
+
+// TestShareRemade checks that a sandbox that runs gets a share of a folder
+// that the host removed and made again at the same path, as Dagu downloads
+// a build of an agent CLI again once it deleted the build for space.
+func TestShareRemade(t *testing.T) {
+	requireHost(t)
+	dir := filepath.Join(t.TempDir(), "remade")
+	sb := open(t, named("share-remade"))
+	defer func() { _ = sb.Close() }()
+	runTool := func(text string) {
+		t.Helper()
+		require.NoError(t, os.Mkdir(dir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "tool"), []byte("#!/bin/sh\necho "+text+"\n"), 0o755))
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		cmd, err := sb.Command(ctx, []owner.Share{{Path: dir, ReadOnly: true}}, dir+"/tool")
+		require.NoError(t, err)
+		var out bytes.Buffer
+		cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = sb.Env(), "/", &out, &out
+		require.NoError(t, cmd.Run(), out.String())
+		assert.Equal(t, text+"\n", out.String())
+	}
+	runTool("first")
+	require.NoError(t, os.RemoveAll(dir))
+	// The VM of a Mac trusts what it knows of a shared folder for up to a
+	// second. Past that, the sandbox finds the old folder gone.
+	time.Sleep(2 * time.Second)
+	runTool("remade")
 }
 
 // TestShareLink checks that no path is shared through a symbolic link: a
@@ -632,6 +725,31 @@ func TestUnstartedCommand(t *testing.T) {
 	_, err := sb.Command(context.Background(), nil, "/bin/true")
 	require.NoError(t, err)
 	assert.Equal(t, "next", mustSh(t, sb, "echo next"))
+}
+
+// TestQuickCommands runs many commands that end at once, some while the
+// client still sends them the end of their input. Each one reports how it
+// ended.
+func TestQuickCommands(t *testing.T) {
+	requireHost(t)
+	sb := open(t, named("quick"))
+	defer func() { _ = sb.Close() }()
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for i := range 150 {
+				cmd, err := sb.Command(context.Background(), nil, "/bin/true")
+				if err == nil {
+					cmd.Dir = "/"
+					err = cmd.Run()
+				}
+				if !assert.NoError(t, err, "command %d", i) {
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
 }
 
 // TestCloseEndsCommands checks that the end of the use of a sandbox by a

@@ -31,11 +31,11 @@ type SandboxConfig struct {
 	// MaxMemory is sandbox.max_memory in bytes: the most memory that one
 	// sandbox can have.
 	MaxMemory int64
-	// MaxDisk is sandbox.max_disk in bytes: the space for every image and
-	// sandbox of the host together.
+	// MaxDisk is sandbox.max_disk in bytes: the space for every image,
+	// build of an agent CLI, and sandbox of the host together.
 	MaxDisk int64
-	// KeepUnused is sandbox.keep_unused: how long a named sandbox or an
-	// image that no step uses is kept.
+	// KeepUnused is sandbox.keep_unused: how long a named sandbox, an
+	// image, or a build of an agent CLI that no step uses is kept.
 	KeepUnused time.Duration
 	// DenyNetwork holds the entries of sandbox.deny_network, the
 	// destinations that no sandbox reaches.

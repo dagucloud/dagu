@@ -7772,7 +7772,7 @@ paths:
   /sandboxes:
     get:
       summary: "List the named sandboxes of this host"
-      description: "Lists the named sandboxes of the host that the server runs on, in every namespace where the caller can see the DAGs, ordered by namespace and name. Their sizes are those that the last save or cleanup of each measured. The list reads the folder of each sandbox and nothing else; nothing refreshes it but another request."
+      description: "Lists the named sandboxes of the host that the server runs on, in every namespace where the caller can see the DAGs, ordered by namespace and name. A caller who can see the DAGs of every namespace also sees the sandboxes of namespaces that no longer exist, which a namespace delete leaves. Their sizes are those that the last save or cleanup of each measured. The list reads the folder of each sandbox and nothing else; nothing refreshes it but another request."
       operationId: "listSandboxes"
       tags:
         - "sandboxes"
@@ -7815,16 +7815,16 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /sandboxes/{name}/stop:
+  /sandboxes/{namespace}/{name}/stop:
     post:
       summary: "Stop a named sandbox"
-      description: "Stops the sandbox and keeps its files, as dagu sandbox stop does. Needs the right to run the DAGs of the namespace. The audit log records it."
+      description: "Stops the sandbox and keeps its files, as dagu sandbox stop does. Needs the right to run the DAGs of the namespace, or of every namespace for a namespace that no longer exists. The audit log records it."
       operationId: "stopSandbox"
       tags:
         - "sandboxes"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
-        - $ref: "#/components/parameters/NamespaceSelector"
+        - $ref: "#/components/parameters/SandboxNamespace"
         - $ref: "#/components/parameters/SandboxName"
       responses:
         "204":
@@ -7854,16 +7854,16 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /sandboxes/{name}:
+  /sandboxes/{namespace}/{name}:
     delete:
       summary: "Delete a named sandbox"
-      description: "Deletes the sandbox and its files, the tools installed in it and sign-ins included, as dagu sandbox rm does. The next step that names it makes it anew. Needs the role admin in the namespace. The audit log records it."
+      description: "Deletes the sandbox and its files, the tools installed in it and sign-ins included, as dagu sandbox rm does. The next step that names it makes it anew. Needs the role admin, in every namespace for a namespace that no longer exists. The audit log records it."
       operationId: "deleteSandbox"
       tags:
         - "sandboxes"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
-        - $ref: "#/components/parameters/NamespaceSelector"
+        - $ref: "#/components/parameters/SandboxNamespace"
         - $ref: "#/components/parameters/SandboxName"
       responses:
         "204":
@@ -18021,6 +18021,14 @@ components:
       name: accountId
       in: path
       description: "A GitHub account's numeric ID, as listSyncGitHubAccounts returns it"
+      required: true
+      schema:
+        type: string
+
+    SandboxNamespace:
+      name: namespace
+      in: path
+      description: "Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them. One whose DAGs the caller cannot see answers 404, as a missing sandbox does."
       required: true
       schema:
         type: string

@@ -117,6 +117,9 @@ type owner struct {
 	// MaxRunning, which the wait for a place reads outside the loop.
 	limits     limits
 	maxRunning atomic.Int64
+	// programs is the stamp of the programs that the latest lease
+	// verified.
+	programs string
 	// slot is the place of the sandbox among those that run on the host,
 	// which the owner holds while the sandbox runs, or while a step uses or
 	// waits for it. taking cancels the wait for one, until the wait ended,
@@ -439,6 +442,7 @@ func (o *owner) enqueue(l *lease) {
 		return
 	}
 	o.setLimits(l.req.Limits)
+	o.programs = l.req.Programs
 	o.queue = append(o.queue, l)
 	o.advance()
 }
@@ -700,12 +704,13 @@ func (o *owner) run(note func(string)) error {
 	set := o.record.Settings
 	atLimit := make(chan struct{})
 	m, err := o.kind.start(context.Background(), machineConfig{
-		Dir:    filepath.Join(o.cfg.Dir, sandboxDir),
-		RootFS: o.img.RootFS,
-		CPUs:   set.CPUs,
-		Memory: set.Memory,
-		Disk:   set.Disk,
-		Log:    o.log.Writer(),
+		Dir:      filepath.Join(o.cfg.Dir, sandboxDir),
+		RootFS:   o.img.RootFS,
+		CPUs:     set.CPUs,
+		Memory:   set.Memory,
+		Disk:     set.Disk,
+		Log:      o.log.Writer(),
+		Programs: o.programs,
 		OnLimit: func(l limit) {
 			if l.Ended {
 				close(atLimit)
@@ -717,7 +722,7 @@ func (o *owner) run(note func(string)) error {
 		return withCheck(o.kind, fmt.Errorf("start the sandbox: %w", err))
 	}
 	if err := m.Discarded(); err != nil {
-		note(fmt.Sprintf("Dagu deleted the kept files of the sandbox and made it anew from its image: %v", err))
+		note(fmt.Sprintf("Dagu discarded the kept files of the sandbox and made it anew from its image: %v", err))
 	}
 	why, err := os.ReadFile(filepath.Join(o.cfg.Dir, unsavedFile))
 	switch {

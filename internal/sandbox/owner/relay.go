@@ -163,9 +163,16 @@ func (o *owner) relay(s *session, m machine, streams <-chan net.Conn, saving, at
 	since := time.Now()
 	clientGone := make(chan struct{})
 	go func() {
+		toInit := &initWriter{w: stream}
+		_, _ = io.Copy(toInit, in)
+		// Init closes the stream once the command ended, also while the
+		// client still sends to it. How the command ended is then still to
+		// be read.
+		if toInit.failed {
+			return
+		}
 		// A client that is gone ends the command: init ends it once the
 		// stream closes.
-		_, _ = io.Copy(stream, in)
 		close(clientGone)
 		_ = stream.Close()
 	}()
@@ -217,6 +224,19 @@ func (o *owner) relay(s *session, m machine, streams <-chan net.Conn, saving, at
 			return
 		}
 	}
+}
+
+// initWriter writes to a stream of init, and records whether a write
+// failed.
+type initWriter struct {
+	w      io.Writer
+	failed bool
+}
+
+func (w *initWriter) Write(p []byte) (int, error) {
+	n, err := w.w.Write(p)
+	w.failed = err != nil
+	return n, err
 }
 
 // limitOf returns what the client of s hears of a limit that init reports,

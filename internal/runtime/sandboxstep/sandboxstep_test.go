@@ -18,6 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/docker"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
@@ -135,6 +136,15 @@ func TestLogin(t *testing.T) {
 		_, err := login(t, &ir.AuthConfig{Auth: base64.StdEncoding.EncodeToString([]byte("ci"))})
 		require.ErrorContains(t, err, "auth is not a user and a password")
 	})
+}
+
+// The command by which a person signs a CLI in runs the CLI in the named
+// sandbox, with the namespace of a sandbox outside the default one. A
+// sandbox of a run, which ends with the run, has none.
+func TestSignInCommand(t *testing.T) {
+	assert.Equal(t, "dagu sandbox shell dev -- claude", (&Sandbox{namespace: namespace.DefaultName, name: "dev"}).SignInCommand("claude"))
+	assert.Equal(t, "dagu sandbox shell --namespace ops dev -- codex", (&Sandbox{namespace: "ops", name: "dev"}).SignInCommand("codex"))
+	assert.Empty(t, (&Sandbox{namespace: namespace.DefaultName}).SignInCommand("claude"))
 }
 
 // The log names each refused destination once, and at most

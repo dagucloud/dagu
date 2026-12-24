@@ -51,10 +51,12 @@ func (gvisorKind) build() (string, error) {
 	return goBuildID(selfExe)
 }
 
-// start verifies the programs at each start, since an upgrade can replace
-// them while an owner of the release before runs.
+func (k gvisorKind) verify(known string) (string, error) {
+	return verified.verify(k.programs, known)
+}
+
 func (k gvisorKind) start(ctx context.Context, cfg machineConfig) (machine, error) {
-	if err := k.programs.Verify(); err != nil {
+	if _, err := k.verify(cfg.Programs); err != nil {
 		return nil, err
 	}
 	return gvisor.Start(ctx, gvisor.Config{

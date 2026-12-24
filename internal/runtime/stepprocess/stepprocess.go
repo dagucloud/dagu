@@ -28,9 +28,11 @@ import (
 // started.
 var ErrStoppedBeforeStart = errors.New("step stopped before its command started")
 
-// Process is a started process of a step.
+// Process is a process of a step. A process in a sandbox can still be
+// starting.
 type Process interface {
-	// Wait waits for the process to end.
+	// Wait waits for the process to end, and reports a process that did not
+	// start.
 	Wait() error
 	// Stop sends the process the signal of req, or kills it.
 	Stop(req cmdutil.StopRequest) error
@@ -84,27 +86,96 @@ func (p *Host) Stop(req cmdutil.StopRequest) error {
 	return err
 }
 
-// sandboxed is a process in the sandbox of a step.
+// errKilledWhileStarting is the error of a sandboxed process whose start a
+// kill ended.
+var errKilledWhileStarting = errors.New("step killed while the sandbox started its command")
+
+// sandboxed is a process in the sandbox of a step. Its command starts in
+// the background, since the sandbox can answer the start late or never,
+// and no caller may wait for that.
 type sandboxed struct {
+	// ctx is the context of the step, for the log.
+	ctx context.Context
 	cmd *guest.Cmd
+	// endStart ends the start with its cause.
+	endStart context.CancelCauseFunc
+
+	// mu orders a stop with the end of the start.
+	mu sync.Mutex
+	// started is closed once the start ended, and startErr tells how.
+	started  chan struct{}
+	startErr error
+	// stop is what the command gets once it runs, of the stops that came
+	// while it started: a kill, or else the latest graceful stop.
+	stop *cmdutil.StopRequest
 }
 
-// StartSandboxed starts cmd, a command of the sandbox of a step.
-func StartSandboxed(cmd *guest.Cmd) (Process, error) {
-	if err := cmd.Start(); err != nil {
-		return nil, err
+// StartSandboxed starts cmd, a command of the sandbox of a step, and returns
+// at once. A stop while the command starts reaches the command once it
+// runs. A kill also ends a start that has not ended, since the sandbox may
+// never answer it: Wait then returns an error that says so, and the
+// sandbox kills the command if it started it. A signal that ends no
+// process is lost while the command starts, as for a process that does not
+// exist yet. ctx is the context of the step.
+func StartSandboxed(ctx context.Context, cmd *guest.Cmd) Process {
+	start, endStart := context.WithCancelCause(context.Background())
+	p := &sandboxed{ctx: ctx, cmd: cmd, endStart: endStart, started: make(chan struct{})}
+	go p.start(start)
+	return p
+}
+
+// start starts the command, and gives it the stop that came meanwhile.
+func (p *sandboxed) start(ctx context.Context) {
+	err := p.cmd.StartContext(ctx)
+	p.endStart(nil)
+	p.mu.Lock()
+	p.startErr = err
+	close(p.started)
+	stop := p.stop
+	p.mu.Unlock()
+	if err != nil || stop == nil {
+		return
 	}
-	return sandboxed{cmd: cmd}, nil
+	if err := p.signal(*stop); err != nil {
+		logger.Warn(p.ctx, "Failed to stop the command of the step, which started after the stop", tag.Error(err))
+	}
 }
 
-func (p sandboxed) Wait() error {
+func (p *sandboxed) Wait() error {
+	<-p.started
+	if p.startErr != nil {
+		return p.startErr
+	}
 	return p.cmd.Wait()
 }
 
-// Stop signals the process group of the command as a stop on a Unix host
+// Stop signals the command, once it runs. A kill also ends the start.
+func (p *sandboxed) Stop(req cmdutil.StopRequest) error {
+	p.mu.Lock()
+	select {
+	case <-p.started:
+		p.mu.Unlock()
+		// A command that did not start has nothing to stop.
+		if p.startErr != nil {
+			return nil
+		}
+		return p.signal(req)
+	default:
+	}
+	if req.Intent.IsTermination() && (p.stop == nil || !p.stop.Intent.IsForce()) {
+		p.stop = &req
+	}
+	if req.Intent.IsForce() {
+		p.endStart(errKilledWhileStarting)
+	}
+	p.mu.Unlock()
+	return nil
+}
+
+// signal signals the process group of the command as a stop on a Unix host
 // does: with the signal of a graceful request, SIGTERM if it has none, and
 // with SIGKILL otherwise.
-func (p sandboxed) Stop(req cmdutil.StopRequest) error {
+func (p *sandboxed) signal(req cmdutil.StopRequest) error {
 	var sig os.Signal = syscall.SIGKILL
 	if !req.Intent.IsForce() {
 		sig = syscall.SIGTERM

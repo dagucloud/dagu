@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
@@ -84,17 +85,27 @@ func (p Programs) Runsc() string { return filepath.Join(p.Dir, runscFile) }
 // Init returns the path of init.
 func (p Programs) Init() string { return filepath.Join(p.Dir, initFile) }
 
+// Paths returns the paths of the programs that Verify reads, or the error
+// of Verify when this build pins no programs for this host.
+func (p Programs) Paths() ([]string, error) {
+	files, err := pinnedFiles()
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, 0, len(files))
+	for _, f := range files {
+		paths = append(paths, filepath.Join(p.Dir, filepath.FromSlash(f.Path)))
+	}
+	return paths, nil
+}
+
 // Verify checks that each program is in the folder and is the one of this
 // release, for the CPU architecture of this host. It reads every program.
 func (p Programs) Verify() error {
-	files, err := GVisorFiles(runtime.GOARCH)
+	files, err := pinnedFiles()
 	if err != nil {
 		return err
 	}
-	if initSHA256 == "" {
-		return errors.New("this build of dagu does not pin the digest of a sandbox init; build it with make sandbox")
-	}
-	files = append(files, File{Path: initFile, SHA256: initSHA256})
 	var errs []error
 	for _, f := range files {
 		if err := sandbox.VerifyFile(filepath.Join(p.Dir, filepath.FromSlash(f.Path)), f.SHA256); err != nil {
@@ -105,6 +116,19 @@ func (p Programs) Verify() error {
 		return &ProgramsError{Dir: p.Dir, Err: errors.Join(errs...)}
 	}
 	return nil
+}
+
+// pinnedFiles returns the programs, with the digests that this build pins
+// for the CPU architecture of this host.
+func pinnedFiles() ([]File, error) {
+	files, err := GVisorFiles(runtime.GOARCH)
+	if err != nil {
+		return nil, err
+	}
+	if initSHA256 == "" {
+		return nil, errors.New("this build of dagu does not pin the digest of a sandbox init; build it with make sandbox")
+	}
+	return append(slices.Clone(files), File{Path: initFile, SHA256: initSHA256}), nil
 }
 
 // ProgramsError is the error of a folder of programs that lacks a program,
