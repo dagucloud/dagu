@@ -116,7 +116,8 @@ e2fsprogs, and the C library in `mke2fs`, with the files of `kernel/`.
 for `make sandbox-vm`. A release asset stays as long as the release, so every
 commit's `SHA256SUMS` keeps naming files that exist, and a release of Dagu
 can take them from there. The prerelease `sandbox-vm` never becomes the
-repository's latest release.
+repository's latest release, and its tag names the repository's first
+commit, which puts it last in the list of releases.
 
 To change the kernel:
 

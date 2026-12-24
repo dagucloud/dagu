@@ -39,6 +39,10 @@ concurrency:
 
 env:
   RELEASE_TAG: sandbox-vm
+  # The first commit of the repository, which the release's tag names.
+  # GitHub lists releases by the date of their tagged commit, and the
+  # upgrade of released versions of Dagu takes the first one (#5562).
+  RELEASE_COMMIT: 915a9dfcbf1e358c9582eb873fd7fc3ce4c57ecc
 
 jobs:
   kernel:
@@ -134,7 +138,7 @@ jobs:
           SUMS: internal/sandbox/vm/kernel/SHA256SUMS
         run: |
           if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --prerelease --latest=false \
+            gh release create "$RELEASE_TAG" --target "$RELEASE_COMMIT" --prerelease --latest=false \
               --title "Sandbox VM" \
               --notes "The guest kernel and mke2fs of the sandbox VM on a Mac, and their sources. internal/sandbox/vm/kernel/SHA256SUMS names the files of each commit, and source-<sha256 of SHA256SUMS>.tar holds their sources."
           fi
