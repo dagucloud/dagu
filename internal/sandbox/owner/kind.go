@@ -1,0 +1,76 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package owner
+
+import (
+	"context"
+	"io"
+	"net"
+	"os/exec"
+
+	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+)
+
+// kind is what differs between the kinds of sandboxes: gVisor on Linux,
+// and later a virtual machine on macOS. Everything else of an owner is the
+// same for each kind.
+type kind interface {
+	// check returns what this host lacks to start a sandbox, and how to add
+	// it, or nil.
+	check() error
+	// ownerCmd returns the command that runs an owner, of the build of this
+	// process, in a process of its own that outlives this one.
+	ownerCmd() *exec.Cmd
+	// build returns the identity of the build of this process.
+	build() (string, error)
+	// start starts a sandbox with the files that it kept in its folder.
+	start(ctx context.Context, cfg machineConfig) (machine, error)
+}
+
+// machineConfig describes a sandbox to start.
+type machineConfig struct {
+	// Dir is the folder that keeps the files of the sandbox.
+	Dir string
+	// RootFS is the EROFS file of its image.
+	RootFS string
+	CPUs   int
+	Memory int64
+	Disk   int64
+	// Log gets what the programs that run the sandbox print.
+	Log io.Writer
+	// OnLimit is called when the sandbox reaches its memory or disk limit,
+	// before Dagu kills a process or the sandbox for it.
+	OnLimit func(limit)
+}
+
+// limit tells that a sandbox reached its memory or its disk limit.
+type limit struct {
+	// Group is the process group in the sandbox of the process that Dagu
+	// kills, or 0.
+	Group int
+	// Ended is true when Dagu ends the sandbox.
+	Ended bool
+	Text  string
+}
+
+// machine is a running sandbox. Its methods can be called at the same time.
+type machine interface {
+	// Accept returns the next stream that init opened to the host.
+	Accept() (net.Conn, error)
+	// Share makes the folder or file of the host at path appear in
+	// wire.ShareRoot until the sandbox stops.
+	Share(path string) (wire.Share, error)
+	// Save keeps what the sandbox wrote to its files, while it runs on.
+	Save(ctx context.Context) error
+	// Stop saves, and ends the sandbox.
+	Stop(ctx context.Context) error
+	// Kill ends the sandbox without a save, and returns once it ended.
+	Kill()
+	// Done is closed when the sandbox ended, and Err then tells why.
+	Done() <-chan struct{}
+	Err() error
+	// Discarded tells why the sandbox started without its kept files, or
+	// is nil.
+	Discarded() error
+}

@@ -27,8 +27,9 @@
 // initial RAM disk, and init makes what the sandbox has itself. vm.go
 // describes how.
 //
-// "make sandbox-init" builds it as a static program for amd64 and arm64. Of
-// the code of sandboxes, only init imports the TCP/IP stack of gVisor.
+// "make sandbox" builds it as a static program beside dagu, and "make
+// sandbox-init" for amd64 and arm64. Of the code of sandboxes, only init
+// imports the TCP/IP stack of gVisor.
 package main
 
 import (

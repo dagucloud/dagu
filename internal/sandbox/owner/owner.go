@@ -1,0 +1,558 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package owner
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gofrs/flock"
+	"github.com/opencontainers/go-digest"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/egress"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
+)
+
+// idleTimeout is how long a sandbox stays idle before its owner stops it.
+var idleTimeout = 5 * time.Minute
+
+const (
+	// requestTimeout bounds the wait for the request of a client.
+	requestTimeout = 10 * time.Second
+	// saveTimeout bounds a save; a save of a full disk takes minutes.
+	saveTimeout = 30 * time.Minute
+)
+
+// ownerConfig is what an owner reads on its standard input.
+type ownerConfig struct {
+	// Dir is the folder of the sandbox.
+	Dir string `json:"dir"`
+	// Images is the folder of the image store.
+	Images      string   `json:"images"`
+	MaxDisk     int64    `json:"maxDisk"`
+	DenyNetwork []string `json:"denyNetwork"`
+	// RunLock is the lock that the process of the DAG run that owns the
+	// sandbox holds shared while the run lasts. It is empty for a named
+	// sandbox.
+	RunLock string `json:"runLock,omitempty"`
+}
+
+// record is what settings.json holds: how the files of the sandbox were
+// made.
+type record struct {
+	Settings settings      `json:"settings"`
+	Digest   digest.Digest `json:"digest"`
+}
+
+// owner runs one sandbox. One goroutine, the loop, runs each event in turn,
+// and owns the fields below events.
+type owner struct {
+	cfg    ownerConfig
+	kind   kind
+	build  string
+	images *image.Store
+	log    *log.Logger
+	// lock is the lock of the owner. The field keeps it while the process
+	// lives: the collector would close its file, which releases the lock.
+	lock     *flock.Flock
+	listener net.Listener
+
+	events chan func()
+	ended  chan struct{}
+
+	record  *record
+	img     image.Image
+	machine machine
+	// streams are the idle session streams of machine.
+	streams chan net.Conn
+	leases  map[string]*lease
+	// queue holds the leases that wait, in the order they came.
+	queue   []*lease
+	retired bool
+	// saved is true while the files of machine are saved since its last
+	// lease.
+	saved bool
+	idle  *time.Timer
+
+	// mu guards sessions, which the watch of the sandbox reaches.
+	mu       sync.Mutex
+	sessions map[*session]struct{}
+}
+
+// lease is the use of the sandbox by a step, from its request until the
+// client closes its connection.
+type lease struct {
+	conn net.Conn
+	req  *leaseRequest
+	// ctx is done when the client closed the connection.
+	ctx context.Context
+	// id is set once the lease is granted.
+	id string
+	// told is true once the client heard why it waits.
+	told bool
+}
+
+// Serve runs the owner of a sandbox: the hidden mode OwnerCommand of dagu.
+// It reads its configuration from stdin, prints a line to stdout and closes
+// it once it takes connections, and returns when the sandbox stopped.
+func Serve(stdin io.Reader, stdout io.WriteCloser) error {
+	o, err := newOwner(stdin)
+	if err == nil {
+		err = o.open()
+	}
+	if err != nil {
+		_, _ = fmt.Fprintln(stdout, strings.ReplaceAll(err.Error(), "\n", "; "))
+		_ = stdout.Close()
+		return err
+	}
+	_, _ = fmt.Fprintln(stdout, readyLine)
+	if err := stdout.Close(); err != nil {
+		return err
+	}
+	return o.serve()
+}
+
+func newOwner(stdin io.Reader) (*owner, error) {
+	var cfg ownerConfig
+	if err := json.NewDecoder(stdin).Decode(&cfg); err != nil {
+		return nil, fmt.Errorf("read the configuration of the owner: %w", err)
+	}
+	k, err := newKind()
+	if err != nil {
+		return nil, err
+	}
+	build, err := k.build()
+	if err != nil {
+		return nil, err
+	}
+	images, err := image.Open(cfg.Images, cfg.MaxDisk)
+	if err != nil {
+		return nil, err
+	}
+	o := &owner{
+		cfg:      cfg,
+		kind:     k,
+		build:    build,
+		images:   images,
+		log:      log.New(os.Stderr, "", log.LstdFlags),
+		events:   make(chan func()),
+		ended:    make(chan struct{}),
+		leases:   map[string]*lease{},
+		sessions: map[*session]struct{}{},
+	}
+	data, err := os.ReadFile(filepath.Join(cfg.Dir, settingsFile))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return nil, err
+	default:
+		o.record = &record{}
+		if err := json.Unmarshal(data, o.record); err != nil {
+			return nil, fmt.Errorf("read %s: %w", settingsFile, err)
+		}
+	}
+	return o, nil
+}
+
+// open takes the lock of the owner, which an owner that ends may still
+// hold, and listens.
+func (o *owner) open() error {
+	o.lock = newLock(filepath.Join(o.cfg.Dir, ownerLockFile))
+	if err := o.lock.Lock(); err != nil {
+		return err
+	}
+	if info, err := os.Stderr.Stat(); err == nil && info.Mode().IsRegular() {
+		if err := os.Stderr.Truncate(0); err != nil {
+			o.log.Printf("start the log anew: %v", err)
+		}
+	}
+	listener, err := listen(o.cfg.Dir)
+	if err != nil {
+		return fmt.Errorf("listen for steps: %w", err)
+	}
+	o.listener = listener
+	return nil
+}
+
+// serve runs the loop until the owner ends.
+func (o *owner) serve() error {
+	if o.cfg.RunLock != "" {
+		go o.awaitRunEnd()
+	}
+	go func() {
+		for {
+			conn, err := o.listener.Accept()
+			if err != nil {
+				return
+			}
+			go o.handle(conn)
+		}
+	}()
+	// An owner that nobody asks for ends after a while too.
+	o.settle()
+	for {
+		select {
+		case event := <-o.events:
+			event()
+		case <-o.ended:
+			return nil
+		}
+		select {
+		case <-o.ended:
+			return nil
+		default:
+			o.settle()
+		}
+	}
+}
+
+// do runs event in the loop, unless the owner ended.
+func (o *owner) do(event func()) {
+	select {
+	case o.events <- event:
+	case <-o.ended:
+	}
+}
+
+// handle reads the request of a client.
+func (o *owner) handle(conn net.Conn) {
+	var req request
+	_ = conn.SetReadDeadline(time.Now().Add(requestTimeout))
+	err := readFrame(conn, &req)
+	_ = conn.SetReadDeadline(time.Time{})
+	switch {
+	case err != nil:
+		_ = conn.Close()
+	case req.Lease != nil:
+		o.serveLease(conn, req.Lease)
+	case req.Session != nil:
+		o.do(func() { o.startSession(conn, req.Session) })
+	default:
+		_ = conn.Close()
+	}
+}
+
+// serveLease queues a lease, which lasts until the client closes its
+// connection.
+func (o *owner) serveLease(conn net.Conn, req *leaseRequest) {
+	ctx, cancel := context.WithCancel(context.Background())
+	l := &lease{conn: conn, req: req, ctx: ctx}
+	o.do(func() { o.enqueue(l) })
+	_, _ = io.Copy(io.Discard, conn)
+	cancel()
+	o.do(func() { o.release(l) })
+}
+
+func (o *owner) enqueue(l *lease) {
+	if l.req.Build != o.build || o.retired {
+		// A dagu of another build stops this owner once the sandbox is
+		// idle, and starts its own.
+		o.retired = true
+		o.reply(l, reply{Retired: true})
+		_ = l.conn.Close()
+		return
+	}
+	o.queue = append(o.queue, l)
+	o.advance()
+}
+
+// advance grants the leases in the queue in their order. A lease with
+// other settings than the sandbox waits until the sandbox is idle, and
+// those after it wait too.
+func (o *owner) advance() {
+	for len(o.queue) > 0 {
+		l := o.queue[0]
+		if l.ctx.Err() != nil {
+			o.queue = o.queue[1:]
+			continue
+		}
+		if o.record == nil || !o.record.Settings.equal(l.req.Settings) {
+			if len(o.leases) > 0 {
+				if !l.told {
+					l.told = true
+					o.note(l, "The sandbox is in use with other settings. The step waits until it is idle.")
+				}
+				return
+			}
+			if err := o.change(l); err != nil {
+				o.refuse(l, err)
+				continue
+			}
+		}
+		if err := o.run(func(text string) { o.note(l, text) }); err != nil {
+			o.refuse(l, err)
+			continue
+		}
+		l.id = rand.Text()
+		o.leases[l.id] = l
+		o.saved = false
+		o.reply(l, reply{Ready: &ready{Lease: l.id, Env: o.img.Env}})
+		o.queue = o.queue[1:]
+	}
+}
+
+// change gives the idle sandbox the settings of l: a sandbox of another
+// image is made anew, and one of other limits or network restarts with its
+// files.
+func (o *owner) change(l *lease) error {
+	want := l.req.Settings
+	if o.record != nil && o.record.Settings.Image == want.Image {
+		if err := o.stop(); err != nil {
+			return err
+		}
+		if err := o.writeRecord(record{Settings: want, Digest: o.record.Digest}); err != nil {
+			return err
+		}
+		o.note(l, "Dagu restarts the sandbox with the settings of this step, and keeps its files.")
+		return nil
+	}
+	img, err := o.images.Get(l.ctx, want.Image, image.PullOptions{
+		Login: l.req.Login,
+		OnPull: func(p image.Pull) {
+			o.note(l, fmt.Sprintf("Dagu pulls %s (%s, %s).", p.Reference, p.Digest, formatBytes(p.Size)))
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("get the image %s: %w", want.Image, err)
+	}
+	if o.machine != nil {
+		o.machine.Kill()
+		o.machineEnded(o.machine)
+	}
+	if o.record != nil {
+		o.note(l, fmt.Sprintf("The sandbox had the image %s. Dagu deletes it and makes it anew.", o.record.Settings.Image))
+	}
+	if err := os.RemoveAll(filepath.Join(o.cfg.Dir, sandboxDir)); err != nil {
+		return err
+	}
+	if err := o.writeRecord(record{Settings: want, Digest: img.Digest}); err != nil {
+		return err
+	}
+	o.img = img
+	o.note(l, fmt.Sprintf("Dagu makes the sandbox from %s (%s).", want.Image, img.Digest))
+	return nil
+}
+
+func (o *owner) writeRecord(r record) error {
+	data, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	if err := fileutil.WriteFileAtomic(filepath.Join(o.cfg.Dir, settingsFile), data, fileMode); err != nil {
+		return err
+	}
+	o.record = &r
+	return nil
+}
+
+// run starts the sandbox unless it runs, and tells note what the log of a
+// step needs to know.
+func (o *owner) run(note func(string)) error {
+	if o.machine != nil {
+		select {
+		case <-o.machine.Done():
+			// It ended, and the event that tells so waits behind this one.
+			o.machineEnded(o.machine)
+		default:
+			return nil
+		}
+	}
+	if o.img.Digest != o.record.Digest {
+		img, err := o.images.Image(o.record.Digest)
+		if err != nil {
+			return fmt.Errorf("the image of the sandbox, %s: %w", o.record.Settings.Image, err)
+		}
+		o.img = img
+	}
+	network, err := networkOf(o.record.Settings.Network, o.cfg.DenyNetwork)
+	if err != nil {
+		return err
+	}
+	set := o.record.Settings
+	m, err := o.kind.start(context.Background(), machineConfig{
+		Dir:     filepath.Join(o.cfg.Dir, sandboxDir),
+		RootFS:  o.img.RootFS,
+		CPUs:    set.CPUs,
+		Memory:  set.Memory,
+		Disk:    set.Disk,
+		Log:     o.log.Writer(),
+		OnLimit: o.onLimit,
+	})
+	if err != nil {
+		if check := o.kind.check(); check != nil {
+			return check
+		}
+		return fmt.Errorf("start the sandbox: %w", err)
+	}
+	if err := m.Discarded(); err != nil {
+		note(fmt.Sprintf("The kept files of the sandbox could not be read, so Dagu made it anew from its image: %v", err))
+	}
+	o.machine, o.saved = m, false
+	o.streams = make(chan net.Conn, 4)
+	go o.acceptStreams(m, o.streams, egress.New(network))
+	go func() {
+		<-m.Done()
+		o.do(func() { o.machineEnded(m) })
+	}()
+	return nil
+}
+
+// machineEnded forgets m once it ended.
+func (o *owner) machineEnded(m machine) {
+	if o.machine != m {
+		return
+	}
+	if err := m.Err(); err != nil {
+		o.log.Print(err)
+	}
+	o.machine, o.streams = nil, nil
+}
+
+// stop saves and stops the sandbox if it runs.
+func (o *owner) stop() error {
+	if o.machine == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
+	defer cancel()
+	err := o.machine.Stop(ctx)
+	o.machineEnded(o.machine)
+	return err
+}
+
+func (o *owner) refuse(l *lease, err error) {
+	o.reply(l, reply{Error: err.Error()})
+	_ = l.conn.Close()
+	o.queue = slices.DeleteFunc(o.queue, func(q *lease) bool { return q == l })
+}
+
+func (o *owner) note(l *lease, text string) {
+	o.reply(l, reply{Note: text})
+}
+
+// reply sends rep to the client of l. A client that is gone ends its lease
+// by itself.
+func (o *owner) reply(l *lease, rep reply) {
+	_ = l.conn.SetWriteDeadline(time.Now().Add(requestTimeout))
+	_ = writeFrame(l.conn, rep)
+}
+
+// release ends a lease whose client closed its connection.
+func (o *owner) release(l *lease) {
+	if i := slices.Index(o.queue, l); i >= 0 {
+		o.queue = slices.Delete(o.queue, i, i+1)
+		if i == 0 {
+			o.advance()
+		}
+		return
+	}
+	if l.id == "" {
+		return
+	}
+	delete(o.leases, l.id)
+	if len(o.leases) == 0 {
+		o.advance()
+	}
+}
+
+// settle runs after each event. An idle sandbox is saved, and stops when it
+// stays idle; the owner then ends.
+func (o *owner) settle() {
+	if len(o.leases) > 0 || len(o.queue) > 0 {
+		if o.idle != nil {
+			o.idle.Stop()
+			o.idle = nil
+		}
+		return
+	}
+	if o.retired {
+		o.end(o.stop())
+		return
+	}
+	if o.machine != nil && !o.saved {
+		ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
+		err := o.machine.Save(ctx)
+		cancel()
+		if err != nil {
+			o.log.Print(err)
+		}
+		o.saved = true
+	}
+	if o.idle == nil {
+		o.idle = time.AfterFunc(idleTimeout, func() {
+			o.do(func() {
+				o.idle = nil
+				if len(o.leases) == 0 && len(o.queue) == 0 {
+					o.end(o.stop())
+				}
+			})
+		})
+	}
+}
+
+// end ends the owner, after err, which the log gets.
+func (o *owner) end(err error) {
+	if err != nil {
+		o.log.Print(err)
+	}
+	_ = o.listener.Close()
+	for _, l := range o.leases {
+		_ = l.conn.Close()
+	}
+	for _, l := range o.queue {
+		_ = l.conn.Close()
+	}
+	close(o.ended)
+}
+
+// awaitRunEnd waits until the DAG run that owns the sandbox ended, and then
+// deletes the sandbox.
+func (o *owner) awaitRunEnd() {
+	lock := flock.New(o.cfg.RunLock, flock.SetFlag(os.O_RDWR))
+	if err := lock.Lock(); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		o.log.Printf("wait for the end of the run: %v", err)
+		return
+	}
+	// The lock stays held until the owner ended, so that nothing else
+	// removes the folder of the run meanwhile; the collector would close
+	// its file.
+	defer runtime.KeepAlive(lock)
+	o.do(func() {
+		if o.machine != nil {
+			o.machine.Kill()
+			o.machineEnded(o.machine)
+		}
+		err := os.RemoveAll(o.cfg.Dir)
+		if err == nil {
+			// The other sandboxes of the run go too, unless their owners
+			// run, and the run goes with the last.
+			err = removeRun(filepath.Dir(o.cfg.Dir), takeIdle)
+		}
+		o.end(err)
+	})
+	<-o.ended
+}
+
+func formatBytes(n int64) string {
+	const mib = 1 << 20
+	if n < mib {
+		return fmt.Sprintf("%d bytes", n)
+	}
+	return fmt.Sprintf("%.1f MiB", float64(n)/mib)
+}
