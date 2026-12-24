@@ -45,7 +45,8 @@ under gVisor: package `guest` describes how. Each starts with a hello. The
 guest has at most 2048 streams open at once, twice the connections that
 package `egress` allows. The helper refuses more, and says so once on
 standard error. A stream ends when both of its sides ended, or when the owner
-closed its connection.
+closed its connection and the guest took all that the owner sent before. A
+guest that does not read keeps such a stream open until it reads or closes it.
 
 The console carries init's log, and its last line says why init ended when it
 fails. Init logs `formatted the blank disk /dev/vdb` when it formats the
