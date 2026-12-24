@@ -63,6 +63,9 @@ export function stepLensReader(
   };
 }
 
+// Numbers the commands of the lenses, one for each editor.
+let commands = 0;
+
 /** The registration of the lenses of one editor. */
 export interface StepLensRegistration extends IDisposable {
   /** Draws the lenses again: the names or the label changed. */
@@ -80,15 +83,20 @@ export function registerStepLenses(
   read: () => StepLensSource | null
 ): StepLensRegistration {
   const changed = new monaco.Emitter<languages.CodeLensProvider>();
-  // The handler of the command receives the name from the lens.
-  const commandId = codeEditor.addCommand(0, (_accessor, name: unknown) => {
-    if (typeof name === 'string') read()?.open(name);
-  });
+  // The handler of the command receives the name from the lens. A command of
+  // `codeEditor.addCommand` would stay after the editor, and keep its page.
+  const commandId = `dagu.openStep.${++commands}`;
+  const command = monaco.editor.registerCommand(
+    commandId,
+    (_accessor, name: unknown) => {
+      if (typeof name === 'string') read()?.open(name);
+    }
+  );
   const provider = monaco.languages.registerCodeLensProvider('yaml', {
     onDidChange: changed.event,
     provideCodeLenses(model) {
       const source = read();
-      if (!source || !commandId || model !== codeEditor.getModel()) {
+      if (!source || model !== codeEditor.getModel()) {
         return { lenses: [], dispose() {} };
       }
       const lines = model.getLineCount();
@@ -116,6 +124,7 @@ export function registerStepLenses(
   return {
     refresh: () => changed.fire({} as languages.CodeLensProvider),
     dispose() {
+      command.dispose();
       provider.dispose();
       changed.dispose();
     },
