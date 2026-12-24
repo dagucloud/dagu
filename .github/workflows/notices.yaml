@@ -91,11 +91,16 @@ jobs:
           version: ~> v2
           install-only: true
 
-      - name: Build the release for linux/amd64, darwin/amd64 and windows/amd64
+      # The darwin/arm64 dagu pins no programs here: the flags of the linker
+      # that it reads are empty.
+      - name: Build the release for linux/amd64, darwin/arm64 and windows/arm64
         run: |
           sh scripts/packaging/sandbox-programs.sh .local/sandbox linux_amd64
-          yq '.builds = [.builds[] | select(.id == "dagu") | .goos = ["darwin", "windows"] | .goarch = ["amd64"]]
-            + [.builds[] | select(.id == "dagu-linux") | .goarch = ["amd64"]]' .goreleaser.yaml >"$RUNNER_TEMP/goreleaser.yaml"
+          mkdir -p .local/sandbox/darwin_arm64
+          : >.local/sandbox/darwin_arm64/ldflags
+          yq '.builds = [.builds[] | select(.id == "dagu") | .goos = ["windows"] | .goarch = ["arm64"]]
+            + [.builds[] | select(.id == "dagu-linux") | .goarch = ["amd64"]]
+            + [.builds[] | select(.id == "dagu-darwin-arm64")]' .goreleaser.yaml >"$RUNNER_TEMP/goreleaser.yaml"
           goreleaser release --snapshot --clean --config "$RUNNER_TEMP/goreleaser.yaml"
 
       - name: Write the notices of the VM of sandboxes
