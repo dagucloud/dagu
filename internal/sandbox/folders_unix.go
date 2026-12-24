@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -26,10 +27,12 @@ import (
 //	shared/<device>-<inode>   the entry of the folder of that identity,
 //	                          which holds its path with the links resolved
 //	shared.lock               held while an entry is added or the list is
-//	                          swept; it holds the count of the entries
+//	                          swept, and shared while an entry is read; it
+//	                          holds the count of the entries
 //
 // An entry appears whole, by a rename, before Dagu shares its folder. A
-// lookup takes no lock: it asks only whether the entry of a folder exists.
+// lookup of a link takes no lock: it asks only whether the entry of a
+// folder exists.
 // An entry whose folder is gone leaves the list at a sweep, which runs once
 // the list has twice the entries that the last sweep left, so that each
 // added entry costs a sweep one look on average.
@@ -82,11 +85,16 @@ func parseFileID(name string) (fileID, bool) {
 
 // Share opens the folder or file at path, an absolute path, to share it
 // with a sandbox, under the rule of OpenFile, and adds a folder to the list
-// before it returns. On Linux the file is opened with O_PATH, for a bind
-// mount.
+// before it returns. It refuses a path that leads to the root folder of the
+// host, or into one of its kernel's file systems. On Linux the file is
+// opened with O_PATH, for a bind mount.
 func (f Folders) Share(path string) (*os.File, error) {
 	fd, resolved, err := f.open(path, openOptions{flag: shareFlags})
 	if err != nil {
+		return nil, err
+	}
+	if err := checkShared(path, resolved); err != nil {
+		_ = unix.Close(fd)
 		return nil, err
 	}
 	var st unix.Stat_t
@@ -101,6 +109,24 @@ func (f Folders) Share(path string) (*os.File, error) {
 		}
 	}
 	return os.NewFile(uintptr(fd), path), nil
+}
+
+// kernelDirs are the folders of the host that its kernel fills, which no
+// sandbox gets, nor anything in them.
+var kernelDirs = []string{"/proc", "/sys", "/dev"}
+
+// checkShared returns why the host does not share path, which leads to
+// resolved, with a sandbox, or nil.
+func checkShared(path, resolved string) error {
+	if resolved == "/" {
+		return fmt.Errorf("%s leads to the root folder of the host, which no sandbox gets", path)
+	}
+	for _, dir := range kernelDirs {
+		if resolved == dir || strings.HasPrefix(resolved, dir+"/") {
+			return fmt.Errorf("%s leads to %s, and no sandbox gets %s of the host or anything in it", path, resolved, dir)
+		}
+	}
+	return nil
 }
 
 // OpenFile opens the file at path, an absolute path, as os.OpenFile does.
@@ -162,34 +188,22 @@ type openOptions struct {
 	strict *fileID
 }
 
-// open opens path one name at a time from the root folder, by the
-// descriptor of the folder above each name, and returns the descriptor of
-// the last name and the path with its links resolved. A symbolic link that
-// it meets starts the walk again with the path that the link leads to, once
-// checkLink allowed it.
+// open opens path, as the kernel resolves it, and returns the descriptor
+// of its last name and the path with its links resolved.
 func (f Folders) open(path string, o openOptions) (int, string, error) {
 	if !filepath.IsAbs(path) {
 		return -1, "", fmt.Errorf("%s is not an absolute path", path)
 	}
 	l := &list{dir: filepath.Join(f.dir, sharedDir), fd: -1}
 	defer l.close()
-	path = filepath.Clean(path)
-	for links := 0; ; links++ {
-		if links > maxLinks {
-			return -1, "", &os.PathError{Op: "open", Path: path, Err: unix.ELOOP}
-		}
-		w := &walker{list: l, strict: o.strict}
-		fd, next, err := w.walk(path, o)
-		w.close()
-		if err != nil || next == "" {
-			return fd, path, err
-		}
-		path = next
-	}
+	w := &walker{list: l, strict: o.strict}
+	defer w.close()
+	return w.walk(filepath.Clean(path), o)
 }
 
-// walker walks a path once. Its folders are those from the root folder to
-// the one that it reached, each open.
+// walker walks a path one name at a time from the root folder, by the
+// descriptor of the folder above each name. Its folders are those from the
+// root folder to the one that it reached, each open.
 type walker struct {
 	list    *list
 	strict  *fileID
@@ -208,52 +222,82 @@ func (w *walker) close() {
 	}
 }
 
-// walk opens path, an absolute and clean path. It returns the descriptor of
-// its last name, or at the first symbolic link that it may follow, the
-// path that the link leads to, with the rest of path.
+// up leaves the folders above the first n.
+func (w *walker) up(n int) {
+	for _, d := range w.folders[n:] {
+		_ = unix.Close(d.fd)
+	}
+	w.folders = w.folders[:n]
+}
+
+// walk opens path, an absolute path, and returns the descriptor of its last
+// name and the path with its links resolved. The names of a symbolic link
+// that checkLink allowed take its place, and .. leaves the folder that the
+// walk reached, as the kernel does, so that .. in a link applies after the
+// links before it.
 func (w *walker) walk(path string, o openOptions) (int, string, error) {
 	root, err := unix.Open("/", dirFlags|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return -1, "", &os.PathError{Op: "open", Path: "/", Err: err}
 	}
 	w.folders = append(w.folders, folder{fd: root, path: "/"})
-	names := strings.Split(strings.TrimPrefix(path, "/"), "/")
-	if path == "/" {
-		names = nil
-	}
-	for i, name := range names {
+	names := splitNames(path)
+	for links := 0; len(names) > 0; {
+		name := names[0]
+		names = names[1:]
+		switch name {
+		case ".":
+			continue
+		case "..":
+			w.up(max(len(w.folders)-1, 1))
+			continue
+		}
 		above := w.folders[len(w.folders)-1]
-		last := i == len(names)-1
+		last := len(names) == 0
 		var fd int
 		if last && !o.folder {
 			fd, err = openLeaf(above.fd, name, o.flag, o.perm)
 		} else {
 			fd, err = openFolder(above.fd, name, o.mkdir, o.perm)
 		}
+		if err == nil && last && !o.folder {
+			return fd, filepath.Join(above.path, name), nil
+		}
+		if err == nil {
+			w.folders = append(w.folders, folder{fd: fd, path: filepath.Join(above.path, name)})
+			continue
+		}
+		if !isLink(above.fd, name) {
+			return -1, "", &os.PathError{Op: "open", Path: filepath.Join(above.path, name), Err: err}
+		}
+		if links++; links > maxLinks {
+			return -1, "", &os.PathError{Op: "open", Path: path, Err: unix.ELOOP}
+		}
+		target, err := w.checkLink(name)
 		if err != nil {
-			if !isLink(above.fd, name) {
-				return -1, "", &os.PathError{Op: "open", Path: filepath.Join(above.path, name), Err: err}
-			}
-			target, err := w.checkLink(name)
-			if err != nil {
-				return -1, "", err
-			}
-			if !filepath.IsAbs(target) {
-				target = filepath.Join(above.path, target)
-			}
-			return -1, filepath.Join(append([]string{target}, names[i+1:]...)...), nil
+			return -1, "", err
 		}
-		if last {
-			return fd, "", nil
+		if filepath.IsAbs(target) {
+			w.up(1)
 		}
-		w.folders = append(w.folders, folder{fd: fd, path: filepath.Join(above.path, name)})
+		names = append(splitNames(target), names...)
 	}
-	// The path is the root folder.
-	fd, err := unix.Dup(root)
+	// The path ends at a folder.
+	end := w.folders[len(w.folders)-1]
+	if o.folder {
+		w.folders = w.folders[:len(w.folders)-1]
+		return end.fd, end.path, nil
+	}
+	fd, err := unix.Openat(end.fd, ".", o.flag|unix.O_CLOEXEC, o.perm)
 	if err != nil {
-		return -1, "", &os.PathError{Op: "open", Path: "/", Err: err}
+		return -1, "", &os.PathError{Op: "open", Path: end.path, Err: err}
 	}
-	return fd, "", nil
+	return fd, end.path, nil
+}
+
+// splitNames returns the names of path, which a symbolic link can hold.
+func splitNames(path string) []string {
+	return strings.FieldsFunc(path, func(r rune) bool { return r == '/' })
 }
 
 // checkLink reads the symbolic link name in the last folder of the walk, and
@@ -269,8 +313,7 @@ func (w *walker) checkLink(name string) (string, error) {
 	if err != nil {
 		return "", &os.PathError{Op: "readlink", Path: link, Err: err}
 	}
-	for i := len(w.folders) - 1; i >= 0; i-- {
-		d := w.folders[i]
+	for _, d := range slices.Backward(w.folders) {
 		var st unix.Stat_t
 		if err := unix.Fstat(d.fd, &st); err != nil {
 			return "", &os.PathError{Op: "stat", Path: d.path, Err: err}
@@ -403,8 +446,8 @@ func (l *list) close() {
 func (f Folders) add(id fileID, path string) error {
 	dir := filepath.Join(f.dir, sharedDir)
 	entry := filepath.Join(dir, id.String())
-	if data, err := os.ReadFile(entry); err == nil && string(data) == path { //nolint:gosec // an entry of the list
-		return nil
+	if listed, err := f.listed(entry, path); err != nil || listed {
+		return err
 	}
 	if err := os.MkdirAll(dir, listDirMode); err != nil {
 		return err
@@ -420,6 +463,30 @@ func (f Folders) add(id fileID, path string) error {
 		}
 		return nil
 	})
+}
+
+// listed tells whether the entry at entry holds path. It reads the entry
+// under the shared lock of the list, so that a sweep does not remove the
+// entry after the read, as of a folder that it found gone before the
+// folder came back.
+func (f Folders) listed(entry, path string) (bool, error) {
+	lock, err := os.Open(filepath.Join(f.dir, sharedLockFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		// No folder was shared yet.
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = lock.Close() }()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_SH); err != nil {
+		return false, &os.PathError{Op: "flock", Path: lock.Name(), Err: err}
+	}
+	data, err := os.ReadFile(entry) //nolint:gosec // an entry of the list
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil && string(data) == path, err
 }
 
 // Sweep removes the entries of the folders that are gone, once the list

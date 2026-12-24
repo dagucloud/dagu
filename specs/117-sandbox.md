@@ -264,7 +264,9 @@ follows the same rule. A folder that a person moved on the host since Dagu share
 it can count as one that Dagu never shared.
 
 A working directory cannot be the root folder, or `/proc`, `/sys`, `/dev`, or
-`/.dagu`, or lie in one of them.
+`/.dagu`, or lie in one of them. Nor can a shared folder or file lead through
+symbolic links to the root folder of the host, or into its `/proc`, `/sys`, or
+`/dev`.
 
 A Unix socket or a named pipe in a shared folder never connects a command with a
 process of the host, whether the host or the command made it, and whether it was
@@ -286,8 +288,8 @@ in a sandbox too. The [examples](#examples) show a push that does not run on the
 host.
 
 `dagu validate` warns when the working directory of a sandboxed step is the home
-folder of the user, is the root folder, or holds the data directory of Dagu. It
-warns once for each such folder.
+folder of the user, is the root folder, or holds the data directory of Dagu, also
+through symbolic links. It warns once for each such folder.
 
 #### Excluded Folders
 

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -82,6 +83,31 @@ func TestOpenFile(t *testing.T) {
 		data := make([]byte, 16)
 		n, _ := file.Read(data)
 		assert.Equal(t, "input", string(data[:n]))
+	})
+	// A .. in a link applies after the links before it, as the kernel
+	// resolves the path: data leads to the shared folder of the releases,
+	// not to the one of the app.
+	t.Run("FollowsDotDotAfterLink", func(t *testing.T) {
+		folders, _ := shared(t)
+		app, deploy := tempDir(t), tempDir(t)
+		for dir, text := range map[string]string{filepath.Join(app, "shared"): "app", filepath.Join(deploy, "releases", "shared"): "release"} {
+			require.NoError(t, os.MkdirAll(dir, 0o750))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "f"), []byte(text), 0o600))
+		}
+		require.NoError(t, os.MkdirAll(filepath.Join(deploy, "releases", "v1"), 0o750))
+		require.NoError(t, os.Symlink(filepath.Join(deploy, "releases", "v1"), filepath.Join(app, "current")))
+		require.NoError(t, os.Symlink("current/../shared", filepath.Join(app, "data")))
+		path := filepath.Join(app, "data", "f")
+		kernel, err := os.ReadFile(path)
+		require.NoError(t, err)
+		require.Equal(t, "release", string(kernel))
+
+		file, err := folders.OpenFile(path, os.O_RDONLY, 0)
+		require.NoError(t, err)
+		defer func() { _ = file.Close() }()
+		data := make([]byte, 16)
+		n, _ := file.Read(data)
+		assert.Equal(t, "release", string(data[:n]))
 	})
 	// A program in a sandbox replaces a file that the host opens with a link
 	// to another file of the host.
@@ -252,6 +278,40 @@ func TestShare(t *testing.T) {
 		share(t, folders, script)
 		require.NoError(t, folders.MkdirAll(filepath.Join(dir, "web", "app"), 0o750))
 	})
+	// The folder that a link leads to is shared and added, also when the
+	// path ends at a folder through .. in the link.
+	t.Run("AddsFolderOfLink", func(t *testing.T) {
+		folders := sandbox.NewFolders(tempDir(t))
+		dir := tempDir(t)
+		require.NoError(t, os.Mkdir(filepath.Join(dir, "sub"), 0o750))
+		here := filepath.Join(tempDir(t), "here")
+		require.NoError(t, os.Symlink(filepath.Join(dir, "sub")+"/..", here))
+
+		share(t, folders, here)
+		link := filepath.Join(dir, "web")
+		require.NoError(t, os.Symlink(tempDir(t), link))
+		_, err := folders.OpenFile(filepath.Join(link, "x"), os.O_RDONLY, 0)
+		requireRefused(t, err, link, dir)
+	})
+	// A link that leads to the root folder of the host, or into a file
+	// system of its kernel, shares nothing and adds nothing to the list.
+	t.Run("RefusesFoldersOfHost", func(t *testing.T) {
+		folders := sandbox.NewFolders(tempDir(t))
+		dir := tempDir(t)
+		for name, target := range map[string]string{"root": "/", "dev": "/dev", "null": "/dev/null"} {
+			link := filepath.Join(dir, name)
+			require.NoError(t, os.Symlink(target, link))
+			_, err := folders.Share(link)
+			require.ErrorContains(t, err, link+" leads to ")
+		}
+		// The root folder is not in the list: a link of the host still
+		// leads on.
+		project := tempDir(t)
+		require.NoError(t, os.Symlink(project, filepath.Join(dir, "shop")))
+		require.NoError(t, folders.MkdirAll(filepath.Join(dir, "shop", "app"), 0o750))
+		_, err := os.Stat(filepath.Join(project, "app"))
+		require.NoError(t, err)
+	})
 	t.Run("RefusesLinkInSharedFolder", func(t *testing.T) {
 		folders, dir := shared(t)
 		link := filepath.Join(dir, "home")
@@ -328,12 +388,14 @@ func TestOpenFileRace(t *testing.T) {
 			_ = os.Rename(swap+".next", swap)
 		}
 	})
+	// The opens go on until both the folder and the link were met at the
+	// path, so that the test proves the refusal under the race.
 	opened, refused := 0, 0
-	for range 2000 {
+	for deadline := time.Now().Add(10 * time.Second); opened == 0 || refused == 0; {
+		require.True(t, time.Now().Before(deadline), "opened the file of the folder %d times, and refused the link %d times", opened, refused)
 		file, err := folders.OpenFile(filepath.Join(swap, "file"), os.O_RDONLY, 0)
 		if err != nil {
-			var linkErr *sandbox.LinkError
-			if errors.As(err, &linkErr) {
+			if _, ok := errors.AsType[*sandbox.LinkError](err); ok {
 				refused++
 			}
 			continue
@@ -344,7 +406,6 @@ func TestOpenFileRace(t *testing.T) {
 		require.Equal(t, "sandbox", string(data[:n]))
 		opened++
 	}
-	t.Logf("opened the file of the folder %d times, and refused the link %d times", opened, refused)
 }
 
 func TestSweep(t *testing.T) {

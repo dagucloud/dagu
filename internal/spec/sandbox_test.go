@@ -177,6 +177,27 @@ func TestSandboxWarnsAboutBroadWorkingDir(t *testing.T) {
 	}
 }
 
+// A working directory that leads to a broad folder through a symbolic link
+// shares that folder, and gets the warning too.
+func TestSandboxWarnsThroughLinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a symbolic link needs a privilege on Windows")
+	}
+	t.Parallel()
+
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+	dir := t.TempDir()
+	for name, warning := range map[string]string{home: "is the home folder", "/": "is the root folder"} {
+		link := filepath.Join(dir, filepath.Base(name)+"-link")
+		require.NoError(t, os.Symlink(name, link))
+
+		dag := loadSandboxed(t, sandboxedSteps(link, ""))
+		require.Len(t, dag.BuildWarnings, 1)
+		require.Contains(t, dag.BuildWarnings[0], warning)
+	}
+}
+
 // A relative working directory of a step is below the working directory of
 // the DAG, not of the process that loads it.
 func TestSandboxWarningIgnoresCurrentDir(t *testing.T) {
