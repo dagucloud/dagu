@@ -25,6 +25,7 @@ import (
 	"github.com/opencontainers/go-digest"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/egress"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
 )
@@ -177,7 +178,7 @@ func (o *owner) open() error {
 			o.log.Printf("start the log anew: %v", err)
 		}
 	}
-	listener, err := listen(o.cfg.Dir)
+	listener, err := sandbox.ListenUnix(o.cfg.Dir, socketFile)
 	if err != nil {
 		return fmt.Errorf("listen for steps: %w", err)
 	}

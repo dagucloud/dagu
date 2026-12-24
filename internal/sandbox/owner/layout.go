@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,6 +64,11 @@ const (
 	// lockPoll is how often a process checks a lock that another holds.
 	lockPoll = 50 * time.Millisecond
 )
+
+// dial connects to the owner of the sandbox in dir.
+func dial(dir string) (net.Conn, error) {
+	return sandbox.DialUnix(dir, socketFile)
+}
 
 // namedPath returns the folder of the sandbox name in namespace ns.
 func namedPath(host Host, ns, name string) (string, error) {
