@@ -426,7 +426,7 @@ jobs:
 
       - name: Check the signature
         working-directory: desktop
-        run: sh packaging/macos/check-signature.sh src-tauri/target/"$TARGET"/release/bundle/dmg/*.dmg "$TEAM_ID"
+        run: sh packaging/macos/check-signature.sh src-tauri/target/"$TARGET"/release/bundle/dmg/*.dmg "$TEAM_ID" "$DAGU_SANDBOX_PROGRAMS"
 
       # An update of the same version, signed as a release is: the service
       # bundle differs in its build number, so its code hash differs.

@@ -7,13 +7,16 @@
 # dagu universal, signed with the Developer ID of the team, with the
 # hardened runtime and a secure timestamp; only the service host entitled,
 # to send Apple Events; the helper of sandbox VMs signed so too, and
-# entitled to run VMs; and the install-owner marker of the app's dagu.
+# entitled to run VMs; the programs of sandboxes as they are in <programs>,
+# the dagu-sandbox folder that the app was built with, whose digests its
+# dagu pins; and the install-owner marker of the app's dagu.
 #
-#   check-signature.sh <DMG> <team identifier>
+#   check-signature.sh <DMG> <team identifier> <programs>
 set -eu
 
 dmg=$1
 team=$2
+programs=$3
 volume=$(mktemp -d)
 app="$volume/Dagu Desktop.app"
 service="$app/Contents/Helpers/Dagu Desktop Service.app"
@@ -93,5 +96,8 @@ for bundle in "$app" "$service"; do
   [ "$(plutil -extract LSMinimumSystemVersion raw "$bundle/Contents/Info.plist")" = 13.0 ] ||
     fail "$bundle does not run on macOS 13"
 done
+# Signing the app must not sign the programs again, which changes them.
+diff -r "$programs" "$app/Contents/Resources/dagu-sandbox" ||
+  fail "the programs of sandboxes in the app differ from those in $programs"
 [ "$(cat "$app/Contents/Resources/install-owner")" = desktop ] || fail "the app's dagu has no desktop marker"
 echo "the DMG and the app are notarized and stapled"
