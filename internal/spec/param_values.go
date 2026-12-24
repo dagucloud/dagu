@@ -18,17 +18,21 @@ import (
 // what it returns is that one value, whatever characters it holds. Text outside
 // double quotes can stand for several params: resolve gets it as one text, and
 // what it returns is params text itself. Quotes within a ${...} of that text,
-// as in ${NAME:-"a b"}, are part of the reference. A placeholder stands in for
-// what is not for resolve to read: a value in double quotes in the text around
-// it, and an escaped character in a value. resolve may move, repeat, or drop a
-// placeholder, but not change it. Only in the pattern of a shell operator, such
-// as ${FILE##*\\}, does resolve get an escaped character as params has it: the
-// pattern reads escapes itself, and a placeholder there would match nothing.
+// as in ${NAME:-"a b"}, are part of the reference. A value that the loader cut
+// at a space in a reference, as in A="${NAME:-a" "b}", counts as one value.
+//
+// A placeholder stands in for what is not for resolve to read: a value in
+// double quotes in the text around it, and an escaped character in a value.
+// resolve may move, repeat, or drop a placeholder, but not change it. Only in
+// the pattern of a shell operator, such as ${FILE##*\\}, does resolve get an
+// escaped character as params has it: the pattern reads escapes itself, and a
+// placeholder there would match nothing.
 func MapParamValues(params string, resolve func(string) (string, error)) (string, error) {
 	// The text outside the values resolves in one piece, since a token can end
 	// within a reference, as in ${NAME:-a b}.
 	var text strings.Builder
 	values := newPlaceholders()
+	cutEnd := 0 // Up to here, params is a cut reference that stays cut.
 	for i := 0; i < len(params); {
 		token, end, ok := paramTokenAt(params, i)
 		if !ok {
@@ -36,10 +40,19 @@ func MapParamValues(params string, resolve func(string) (string, error)) (string
 			i++
 			continue
 		}
-		text.WriteString(params[i : end-len(token.Value)])
+		start := end - len(token.Value)
+		text.WriteString(params[i:start])
+		if opening, closing, ok := cutReference(params, start, end); ok && start >= cutEnd && !endsInReference(text.String()) {
+			if value, next, ok := joinCutValue(params, start, opening, closing); ok {
+				params = params[:start] + value + params[next:]
+				i = start
+				continue
+			}
+			cutEnd = closing
+		}
 		i = end
 		valueText, escaped, err := quotedParamText(token.Value)
-		if err != nil || endsInReference(text.String()) {
+		if err != nil || start < cutEnd || endsInReference(text.String()) {
 			text.WriteString(token.Value)
 			continue
 		}
@@ -60,6 +73,79 @@ func MapParamValues(params string, resolve func(string) (string, error)) (string
 func endsInReference(text string) bool {
 	start := strings.LastIndex(text, "${")
 	return start >= 0 && !strings.Contains(text[start:], "}")
+}
+
+// cutReference returns the index of the ${ and of the } of a reference that
+// starts in the quoted value params[start:end] and ends after it. Only a
+// reference with an operator can hold the space that it was cut at.
+func cutReference(params string, start, end int) (opening, closing int, ok bool) {
+	if params[start] != '"' {
+		return 0, 0, false
+	}
+	var open []int // The index of each ${ that has no } yet.
+	for i := start; i < len(params); i++ {
+		switch {
+		case i >= end && len(open) == 0:
+			return 0, 0, false
+		case i == end && !referenceOperator.MatchString(params[open[0]:end]):
+			return 0, 0, false
+		case strings.HasPrefix(params[i:], "${"):
+			open = append(open, i)
+		case params[i] == '}' && i >= end && len(open) == 1:
+			return open[0], i, true
+		case params[i] == '}' && len(open) > 0:
+			open = open[:len(open)-1]
+		}
+	}
+	return 0, 0, false
+}
+
+// joinCutValue returns the quoted value at start as it was before the loader
+// cut it within the reference at opening to closing, and the index where the
+// params go on: "${NAME:-a" "b}" and "${NAME:-a" b} are both "${NAME:-a b}".
+//
+// It fails for a reference that holds another ${...} or an apostrophe. Some of
+// these resolve, but only with the quotes of the cut in them.
+func joinCutValue(params string, start, opening, closing int) (value string, next int, ok bool) {
+	word := params[opening+len("${") : closing]
+	if strings.Contains(word, "${") || strings.Contains(word, "'") {
+		return "", 0, false
+	}
+	var joined strings.Builder
+	quoted := false
+	for next = start; next < len(params); next++ {
+		char := params[next]
+		if char == '"' {
+			quoted = !quoted
+			if next > closing && !quoted {
+				next++
+				break
+			}
+			continue
+		}
+		if !quoted {
+			if next > closing && isParamSpace(char) {
+				break
+			}
+			// Text without quotes is not escaped yet.
+			end := next + 1
+			for end < len(params) && params[end] != '"' && (end <= closing || !isParamSpace(params[end])) {
+				end++
+			}
+			escaped := strconv.Quote(params[next:end])
+			joined.WriteString(escaped[1 : len(escaped)-1])
+			next = end - 1
+			continue
+		}
+		joined.WriteByte(char)
+		if char == '\\' && next+1 < len(params) {
+			next++
+			joined.WriteByte(params[next])
+		}
+	}
+	value = `"` + joined.String() + `"`
+	_, err := unquoteParamValue(value)
+	return value, next, err == nil
 }
 
 // quotedParamText returns the text between the double quotes of a param value,
@@ -105,6 +191,8 @@ func quotedParamText(value string) (string, *placeholders, error) {
 }
 
 var (
+	// referenceOperator matches the start of a reference with an operator.
+	referenceOperator = regexp.MustCompile(`^\$\{\w+(?:\.\w+)*[-+?=:%#/]`)
 	// shellPatternOperator matches the start of a reference with a shell
 	// operator that takes a pattern.
 	shellPatternOperator = regexp.MustCompile(`^\$\{\w+(?:[#%]|//?)`)
