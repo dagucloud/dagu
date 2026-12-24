@@ -53,18 +53,22 @@ A DAG can use declared files from its working directory with the same isolated w
 
 ### Retries
 
-- Each independently executed retry creates a fresh snapshot from the DAG working directory.
-- A retry on the host that ran the previous attempt keeps the run work directory and writes the snapshot over it. A snapshot entry replaces whatever is at its path, also a file that a step changed. Every other file stays, such as those that steps wrote.
-- When every declaration still matches, a file of an earlier snapshot that the DAG working directory no longer has therefore stays in the run work directory, such as one deleted from a declared directory.
+- Each independently executed retry creates a fresh snapshot from the DAG working directory, unless a step of the run [still waits for a person](#waiting-runs). Every other retry takes the current files, after an approval too, and also an automatic one by the DAG's `retry_policy`.
+- A local retry keeps the run work directory and writes the snapshot over it. A snapshot entry replaces whatever is at its path, also a file that a step changed. Every other file stays, such as those that steps wrote. A retry on a worker has only the files of its snapshot.
+- When every declaration still matches, a file of an earlier snapshot that the DAG working directory no longer has therefore stays in the run work directory of a local retry, such as one deleted from a declared directory.
 
 ### Waiting runs
 
-- A local run that goes on after an approval, a push-back, or a human task keeps its work directory as it is and takes no snapshot, so a file that changed at the source after a person reviewed the run does not reach it.
-- An inline child DAG that waited keeps its own work directory in the same way. One that such a run starts gets the declared files as they are in the parent's work directory.
+- A local run that goes on after an approval, a push-back, a human task, or a reply to a waiting chat or agent step keeps its work directory as it is and takes no snapshot, so a file that changed at the source after a person reviewed the run does not reach it.
+- A local run that is retried while a step still waits for a person keeps its work directory in the same way.
+- When the directory that such a run waited in is gone, or is not its run work directory, the run does not take the current files instead: it fails to go on before any step starts. It then still waits, unless a queue dispatched it or it went on with its parent. A directory that the steps emptied stays empty.
+- An inline child DAG that waited keeps its own work directory in the same way. One that such a run starts gets the declared files as they are in the parent's work directory, and so does one that goes on with its parent when the directory that it waited in is gone.
 
 ### Child DAGs
 
 - Inline multi-document child DAGs reuse the root DAG's snapshot. Each child run has it in its own run work directory. When the child runs on the host of the root, that directory follows [Retries](#retries) and [Waiting runs](#waiting-runs), as the root's does.
+- A child run on the host of the root, inline or named, keeps its files until the history of the root run is removed: one copy for each item of `parallel` or `foreach`, for each repeat of a call step with `repeat_policy`, and for each call of the child as a tool of an agent step. The history of an active run is not removed, so a step that repeats without a limit adds copies for as long as it runs.
+- An action ships its whole folder without a declaration. Its inline child DAGs read it from a temporary copy for each attempt, which is removed after the attempt.
 - A separately fetched named child DAG creates an independent snapshot from its authoritative source workspace and does not inherit its parent's snapshot.
 - When the dispatching host cannot access that source workspace, the coordinator verifies that the fetched definition still matches the authoritative stored DAG before creating the snapshot. If the definition changed, dispatch fails so the caller can reload and retry.
 
@@ -76,6 +80,7 @@ A DAG can use declared files from its working directory with the same isolated w
 | Invalid or unsafe path | workspace preparation fails with the dependency path and reason |
 | Declaration with no match | workspace preparation fails naming the unmatched declaration |
 | Unsupported filesystem entry | workspace preparation fails naming the entry type and path |
+| Directory that a run waited in gone, or not its run work directory | a local run fails before step execution, naming the directory |
 | Bundle limit exceeded | workspace preparation fails naming the exceeded limit |
 | Named child changed after remote resolution | dispatch fails and instructs the caller to reload and retry |
 | Authoritative named-child source unavailable | dispatch fails before worker execution |

@@ -2385,20 +2385,22 @@ func (a *Agent) prepareWorkDir(ctx context.Context, attempt runstate.Attempt) (f
 		return nil, nil
 	}
 
+	keep := a.keepsFiles()
+	var waited os.FileInfo
+	if keep {
+		// The next call makes the directory again when it is gone.
+		waited, _ = os.Stat(a.retryTarget.WorkingDir)
+	}
 	var err error
 	a.workDir, err = attempt.MaterializeWorkDir(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("materialize DAG-run work directory: %w", err)
 	}
 	if a.workDir != "" {
-		keep := a.resumesWaitingRun()
 		if keep {
-			// A child that waited in a temporary directory left nothing here.
-			entries, err := os.ReadDir(a.workDir)
-			if err != nil {
-				return nil, fmt.Errorf("read DAG-run work directory: %w", err)
+			if keep, err = a.checkKeptFiles(waited); err != nil {
+				return nil, err
 			}
-			keep = len(entries) > 0
 		}
 		return nil, a.prepareWorkspace(ctx, keep)
 	}

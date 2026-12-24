@@ -26,12 +26,14 @@ func TestOverlayWorkspace(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 	}
 	source, dir, outside := t.TempDir(), filepath.Join(t.TempDir(), "work"), t.TempDir()
-	declared := []string{"was-dir", "was-file/x", "was-linked-dir/x", "was-linked-file", "same/x"}
+	declared := []string{"was-dir", "was-file/x", "was-linked-dir/x", "was-linked-file", "was-read-only", "same/x"}
 	for _, name := range declared {
 		write(filepath.Join(source, name), "new")
 	}
 	write(filepath.Join(dir, "was-dir", "x"), "old")
 	write(filepath.Join(dir, "was-file"), "old")
+	write(filepath.Join(dir, "was-read-only"), "old")
+	require.NoError(t, os.Chmod(filepath.Join(dir, "was-read-only"), 0o400))
 	write(filepath.Join(dir, "same", "x"), "old")
 	write(filepath.Join(dir, "same", "kept"), "kept")
 	write(filepath.Join(outside, "x"), "outside")
@@ -50,7 +52,8 @@ func TestOverlayWorkspace(t *testing.T) {
 	for path, want := range map[string]string{
 		filepath.Join(dir, "was-dir"): "new", filepath.Join(dir, "was-file", "x"): "new",
 		filepath.Join(dir, "was-linked-dir", "x"): "new", filepath.Join(dir, "was-linked-file"): "new",
-		filepath.Join(dir, "same", "x"): "new", filepath.Join(dir, "same", "kept"): "kept",
+		filepath.Join(dir, "was-read-only"): "new",
+		filepath.Join(dir, "same", "x"):     "new", filepath.Join(dir, "same", "kept"): "kept",
 		filepath.Join(outside, "x"): "outside",
 	} {
 		got, err := os.ReadFile(path)
@@ -69,27 +72,19 @@ type workDirAttempt struct {
 
 func (a workDirAttempt) MaterializeWorkDir(context.Context) (string, error) { return a.dir, nil }
 
-// A run that waited in a temporary directory, such as an inline child of an
-// earlier version, has no files in its own directory. It gets the declared
-// ones when it goes on there.
-func TestResumeInEmptyWorkDir(t *testing.T) {
+// A run that waited on a worker has older files in its own directory, which
+// are not those that a person reviewed.
+func TestResumeAfterWaitElsewhere(t *testing.T) {
 	t.Parallel()
 
-	source, dir := t.TempDir(), t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(source, "input.txt"), []byte("input"), 0o600))
-	descriptor, archive, err := workspacebundle.PackDirectory(source, workspacebundle.PackOptions{
-		DAGPath: "dag.yaml", DAGData: []byte("steps: []"), Includes: []string{"input.txt"},
-	})
-	require.NoError(t, err)
-	a := &Agent{
-		dag:           &ir.DAG{},
-		workspaceSeed: &runtimeexec.WorkspaceSeed{Descriptor: *descriptor, Archive: archive},
-		retryTarget:   &ir.DAGRunStatus{Status: ir.Queued, Resume: true},
+	own, waited := t.TempDir(), t.TempDir()
+	for _, dir := range []string{own, waited} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "input.txt"), nil, 0o600))
 	}
-
-	_, err = a.prepareWorkDir(t.Context(), workDirAttempt{dir: dir})
-	require.NoError(t, err)
-	got, err := os.ReadFile(filepath.Join(dir, "input.txt"))
-	require.NoError(t, err)
-	require.Equal(t, "input", string(got))
+	a := &Agent{
+		dag:         &ir.DAG{Steps: []ir.Step{{Dependencies: []string{"input.txt"}}}},
+		retryTarget: &ir.DAGRunStatus{Status: ir.Queued, Resume: true, WorkingDir: waited},
+	}
+	_, err := a.prepareWorkDir(t.Context(), workDirAttempt{dir: own})
+	require.ErrorContains(t, err, "the files that the run waited with in "+waited+" are gone")
 }

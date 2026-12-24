@@ -713,6 +713,105 @@ steps:
 		require.Equal(t, "reviewed", test.StatusOutputValue(t, status, "DEPLOYED"))
 	})
 
+	// A retry while a step waits leaves the files that the person reviews, for
+	// the whole run and for a step beside the one that waits.
+	t.Run("KeepsFilesWhileWaiting", func(t *testing.T) {
+		t.Parallel()
+
+		for name, retryArgs := range map[string][]string{"Whole": nil, "Step": {"--step", "beside"}} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
+				th := test.SetupCommand(t)
+				dagFile := th.DAG(t, `type: graph
+steps:
+  - id: review
+    action: file.read
+    with: {path: deploy.txt}
+    dependencies: deploy.txt
+    approval: {}
+  - id: beside
+    action: file.read
+    with: {path: deploy.txt}
+    output: BESIDE
+`)
+				deploy := filepath.Join(dagFile.WorkingDir, "deploy.txt")
+				require.NoError(t, os.WriteFile(deploy, []byte("reviewed"), 0o600))
+				th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", "--run-id", "run-1", dagFile.Location}})
+
+				require.NoError(t, os.WriteFile(deploy, []byte("edited"), 0o600))
+				th.RunCommand(t, cmd.Retry(), test.CmdTest{
+					Args: append(append([]string{"retry", "--run-id", "run-1"}, retryArgs...), dagFile.Name),
+				})
+
+				attempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(dagFile.Name, "run-1"))
+				require.NoError(t, err)
+				status, err := attempt.ReadStatus(th.Context)
+				require.NoError(t, err)
+				require.Equal(t, ir.Waiting, status.Status)
+				require.Equal(t, "reviewed", test.StatusOutputValue(t, status, "BESIDE"))
+				got, err := os.ReadFile(filepath.Join(status.WorkingDir, "deploy.txt"))
+				require.NoError(t, err)
+				require.Equal(t, "reviewed", string(got))
+			})
+		}
+	})
+
+	// The work directory with the files that a person reviewed is gone, so the
+	// run neither goes on with the current ones nor uses up the completed task.
+	// A directory that a step emptied is still the one that was reviewed.
+	t.Run("ResumeNeedsWorkDir", func(t *testing.T) {
+		t.Parallel()
+
+		for name, emptied := range map[string]bool{"Deleted": false, "Emptied": true} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
+				th := test.SetupCommand(t)
+				dagFile := th.DAG(t, `type: chain
+steps:
+  - id: review
+    action: human.task
+    with: {prompt: Ship it?}
+    dependencies: deploy.txt
+  - id: deploy
+    action: file.stat
+    with: {path: deploy.txt, missing_ok: true}
+`)
+				require.NoError(t, os.WriteFile(filepath.Join(dagFile.WorkingDir, "deploy.txt"), nil, 0o600))
+				th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", "--run-id", "run-1", dagFile.Location}})
+				latest := func() *ir.DAGRunStatus {
+					attempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(dagFile.Name, "run-1"))
+					require.NoError(t, err)
+					status, err := attempt.ReadStatus(th.Context)
+					require.NoError(t, err)
+					return status
+				}
+				workDir := latest().WorkingDir
+				require.NoError(t, os.RemoveAll(workDir))
+				if emptied {
+					require.NoError(t, os.Mkdir(workDir, 0o750))
+				}
+
+				th.RunCommand(t, cmd.HumanTask(), test.CmdTest{
+					Args: []string{"human-task", "complete", "--run-id", "run-1", "--step", "review", dagFile.Name},
+				})
+				retry := test.CmdTest{Args: []string{"retry", "--run-id", "run-1", dagFile.Name}}
+				if emptied {
+					th.RunCommand(t, cmd.Retry(), retry)
+					require.Equal(t, ir.Succeeded, latest().Status)
+					require.NoFileExists(t, filepath.Join(workDir, "deploy.txt"))
+					return
+				}
+				for range 2 {
+					err := th.RunCommandWithError(t, cmd.Retry(), retry)
+					require.ErrorContains(t, err, "the files that the run waited with in "+workDir+" are gone")
+					require.False(t, latest().Status.IsTerminal())
+				}
+			})
+		}
+	})
+
 	t.Run("StepRetryBypassesPreconditions", func(t *testing.T) {
 		t.Parallel()
 

@@ -902,8 +902,11 @@ func loadInProcessDAG(
 // the run's own. An inline child that this process records uses its own, which
 // keeps what its steps wrote for the next attempt. Its workspace then has only
 // what is read before the run has a directory, such as env and secret files.
+//
+// An action ships its whole folder, which its inline children only borrow.
 func (r *Local) givenWorkDir(req executor.SubWorkflowRequest, workspace localWorkspace) string {
-	if r.dagRunRepository != nil && isInlineChild(req) {
+	isAction := req.Workspace != nil && req.Workspace.Descriptor.OriginalRef != ""
+	if r.dagRunRepository != nil && isInlineChild(req) && !isAction {
 		return ""
 	}
 	return workspace.dir

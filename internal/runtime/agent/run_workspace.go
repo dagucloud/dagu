@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -16,15 +18,46 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 )
 
-// resumesWaitingRun reports whether the run goes on from where it waited, as
-// after an approval, a push-back, or a completed human task. A retry does not.
-func (a *Agent) resumesWaitingRun() bool {
+// keepsFiles reports whether the run goes on with the files that it waited
+// with, which a person may have reviewed. A resume does, as after an approval,
+// and so does a retry while a step of the run still waits.
+func (a *Agent) keepsFiles() bool {
 	target := a.retryTarget
 	if target == nil {
 		return false
 	}
 	return (target.Status == ir.Queued && target.Resume) ||
-		(target.Status == ir.Waiting && a.retryPath.ContinuesRuns())
+		slices.ContainsFunc(target.Nodes, func(node *ir.Node) bool {
+			return node != nil && node.Status == ir.NodeWaiting
+		})
+}
+
+// checkKeptFiles reports whether the run goes on with its work directory as it
+// is. waited is the directory that the run waited in, or nil when that is gone.
+// When the files that the run waited with are not in its work directory, only a
+// parent that goes on too can replace them: the source may have changed after a
+// person reviewed the run. Without such a parent, it returns an error.
+func (a *Agent) checkKeptFiles(waited os.FileInfo) (bool, error) {
+	own, err := os.Stat(a.workDir)
+	if err != nil {
+		return false, fmt.Errorf("read DAG-run work directory: %w", err)
+	}
+	if waited != nil && os.SameFile(waited, own) {
+		return true, nil
+	}
+	if a.workspaceSeed != nil {
+		return false, nil
+	}
+	dir := a.retryTarget.WorkingDir
+	// A child DAG without a declaration may have had the files of its parent,
+	// in its work directory or in a temporary one.
+	if !runtimeexec.HasDAGFileDependencies(a.dag) && filepath.Clean(dir) != filepath.Clean(a.workDir) &&
+		!strings.HasPrefix(filepath.Base(filepath.Dir(dir)), "dagu-workspace-") {
+		return true, nil
+	}
+	// An empty directory left here would pass the next time.
+	_ = os.Remove(a.workDir)
+	return false, fmt.Errorf("the files that the run waited with in %s are gone: start a new run", dir)
 }
 
 // overlayWorkspace writes the files of seed into dir and keeps the other files
@@ -54,10 +87,11 @@ func overlayWorkspace(seed *runtimeexec.WorkspaceSeed, dir string) error {
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		if err == nil && (entry.IsDir() || info.IsDir()) {
+		if err == nil {
 			if entry.IsDir() && info.IsDir() {
 				return nil
 			}
+			// Windows replaces no read-only file.
 			if err := fileutil.RemoveAll(target); err != nil {
 				return err
 			}

@@ -513,15 +513,29 @@ steps:
 
 // An inline child waits with the files in its directory too: one that its step
 // wrote, and a declared one that its step changed. Only the parent declares
-// that file.
+// that file. When the directory is gone, the child gets the declared file as
+// its parent waited with it.
 func TestApprovalKeepsFilesOfInlineChild(t *testing.T) {
 	parallelUnlessWindows(t)
 
-	const dagName, runID = "intg_approval_child_files", "approval-child-files"
-	server := test.SetupServer(t)
-	deploy := filepath.Join(server.Config.Paths.DAGsDir, "deploy.txt")
-	require.NoError(t, os.WriteFile(deploy, []byte("declared"), 0o600))
-	spec := `type: chain
+	for _, tc := range []struct {
+		name     string
+		deleted  bool
+		status   ir.Status
+		deployed string
+	}{
+		{name: "Kept", status: ir.Succeeded, deployed: "changed"},
+		// The last step reads the file that is not declared.
+		{name: "Deleted", deleted: true, status: ir.Failed, deployed: "declared"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parallelUnlessWindows(t)
+
+			const dagName, runID = "intg_approval_child_files", "approval-child-files"
+			server := test.SetupServer(t)
+			deploy := filepath.Join(server.Config.Paths.DAGsDir, "deploy.txt")
+			require.NoError(t, os.WriteFile(deploy, []byte("declared"), 0o600))
+			spec := `type: chain
 steps:
   - id: declare
     action: file.read
@@ -551,28 +565,35 @@ steps:
   - id: read
     action: file.read
     with: {path: report.txt}
-    output: REPORT
 `
-	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: dagName, Spec: &spec}).
-		ExpectStatus(http.StatusCreated).Send(t)
-	start := runID
-	server.Client().Post("/api/v1/dags/"+dagName+"/start", api.ExecuteDAGJSONRequestBody{DagRunId: &start}).
-		ExpectStatus(http.StatusOK).Send(t)
-	status := waitForDAGRunStatus(t, server, dagName, runID, ir.Waiting)
-	require.Len(t, status.Nodes[1].SubRuns, 1)
-	childID := status.Nodes[1].SubRuns[0].DAGRunID
+			server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: dagName, Spec: &spec}).
+				ExpectStatus(http.StatusCreated).Send(t)
+			start := runID
+			server.Client().Post("/api/v1/dags/"+dagName+"/start", api.ExecuteDAGJSONRequestBody{DagRunId: &start}).
+				ExpectStatus(http.StatusOK).Send(t)
+			status := waitForDAGRunStatus(t, server, dagName, runID, ir.Waiting)
+			require.Len(t, status.Nodes[1].SubRuns, 1)
+			childID := status.Nodes[1].SubRuns[0].DAGRunID
+			child := func() *ir.DAGRunStatus {
+				attempt, err := server.DAGRunRepository.FindSubAttempt(server.Context, ir.NewDAGRunRef(dagName, runID), childID)
+				require.NoError(t, err)
+				status, err := attempt.ReadStatus(server.Context)
+				require.NoError(t, err)
+				return status
+			}
+			require.NoError(t, os.WriteFile(deploy, []byte("edited"), 0o600))
+			if tc.deleted {
+				require.NoError(t, os.RemoveAll(child().WorkingDir))
+			}
 
-	server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/%s/%s/sub-dag-runs/%s/steps/review/approve", dagName, runID, childID),
-		api.ApproveStepRequest{},
-	).ExpectStatus(http.StatusOK).Send(t)
-	waitForDAGRunStatus(t, server, dagName, runID, ir.Succeeded)
-	attempt, err := server.DAGRunRepository.FindSubAttempt(server.Context, ir.NewDAGRunRef(dagName, runID), childID)
-	require.NoError(t, err)
-	child, err := attempt.ReadStatus(server.Context)
-	require.NoError(t, err)
-	require.Equal(t, "changed", test.StatusOutputValue(t, child, "DEPLOYED"))
-	require.Equal(t, "report", test.StatusOutputValue(t, child, "REPORT"))
+			server.Client().Post(
+				fmt.Sprintf("/api/v1/dag-runs/%s/%s/sub-dag-runs/%s/steps/review/approve", dagName, runID, childID),
+				api.ApproveStepRequest{},
+			).ExpectStatus(http.StatusOK).Send(t)
+			waitForDAGRunStatus(t, server, dagName, runID, tc.status)
+			require.Equal(t, tc.deployed, test.StatusOutputValue(t, child(), "DEPLOYED"))
+		})
+	}
 }
 
 func pushBackSnapshotScript() string {
