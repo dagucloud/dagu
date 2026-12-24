@@ -330,9 +330,9 @@ func growDisk(device, dir string) error {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	var size uint64
-	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(), unix.BLKGETSIZE64, uintptr(unsafe.Pointer(&size))); errno != 0 {
-		return fmt.Errorf("measure %s: %w", device, errno)
+	size, err := unix.IoctlGetUint64(int(f.Fd()), unix.BLKGETSIZE64)
+	if err != nil {
+		return fmt.Errorf("measure %s: %w", device, err)
 	}
 	d, err := os.Open(dir) //nolint:gosec // the folder of the disk.
 	if err != nil {
@@ -344,7 +344,8 @@ func growDisk(device, dir string) error {
 		return err
 	}
 	blocks := size / uint64(st.Bsize) //nolint:gosec // a block size is positive.
-	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, d.Fd(), ext4ResizeFS, uintptr(unsafe.Pointer(&blocks))); errno != 0 {
+
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, d.Fd(), ext4ResizeFS, uintptr(unsafe.Pointer(&blocks))); errno != 0 { //nolint:gosec // the ioctl takes the address of the block count
 		return errno
 	}
 	return nil

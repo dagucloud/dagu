@@ -317,7 +317,7 @@ func memAvailable(meminfo []byte) (int64, error) {
 
 // readField returns the number of key in file, a file of cgroup keys.
 func readField(file, key string) (int64, error) {
-	content, err := os.ReadFile(file)
+	content, err := os.ReadFile(file) //nolint:gosec // a file of a cgroup of the VM
 	if err != nil {
 		return 0, err
 	}
