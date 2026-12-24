@@ -842,6 +842,11 @@ func loadInProcessDAG(
 		err error
 	)
 	switch {
+	case target != "" && req.NodeStep != "" && len(req.DAG.YamlData) > 0:
+		// The child of a step with nodes runs its parent's definition. On a
+		// worker, the file at the parent's location may be that of another
+		// DAG, the one whose files the workspace holds.
+		dag, err = spec.LoadYAMLAt(ctx, req.DAG.YamlData, target, loadOpts...)
 	case target != "":
 		dag, err = spec.Load(ctx, target, loadOpts...)
 	case len(req.DAG.YamlData) > 0 && req.DAG.SourceFile != "":
