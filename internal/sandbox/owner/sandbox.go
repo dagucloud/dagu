@@ -23,6 +23,7 @@ import (
 	"github.com/opencontainers/go-digest"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
@@ -67,9 +68,30 @@ func (h Host) limits() limits {
 	return limits{MaxRunning: h.MaxRunning, MaxMemory: h.MaxMemory, MaxDisk: h.MaxDisk, KeepUnused: h.KeepUnused}
 }
 
+// Namespace is the namespace of a sandbox. A named sandbox belongs to the
+// ID of its namespace, so a namespace that is created again under the name
+// of a deleted one has none of the sandboxes of the deleted one.
+type Namespace struct {
+	// ID is the ID of the namespace, or empty for the default namespace,
+	// which has the same sandboxes while namespaces are on and off.
+	ID string
+	// Name is the name of the namespace, which the record of a named
+	// sandbox keeps for people to read.
+	Name string
+}
+
+// NamespaceOf returns the namespace of the sandboxes of the registered
+// namespace p.
+func NamespaceOf(p namespace.Namespace) Namespace {
+	if p.Name == namespace.DefaultName {
+		return Namespace{Name: p.Name}
+	}
+	return Namespace{ID: p.ID, Name: p.Name}
+}
+
 // Request asks for the sandbox of a step.
 type Request struct {
-	Namespace string
+	Namespace Namespace
 	// Run and Attempt name the DAG run that owns a sandbox without a name.
 	Run     ir.DAGRunRef
 	Attempt string
@@ -350,7 +372,7 @@ func (s *Sandbox) Close() error {
 
 // EndRun deletes the sandboxes of a DAG run, and waits until they are gone.
 // The process that ends the run calls it.
-func EndRun(ctx context.Context, host Host, ns string, run ir.DAGRunRef, attempt string) error {
+func EndRun(ctx context.Context, host Host, ns Namespace, run ir.DAGRunRef, attempt string) error {
 	dir := runPath(host, ns, run, attempt)
 	if err := releaseRun(dir); err != nil {
 		return err
@@ -426,7 +448,7 @@ func boxOf(ctx context.Context, host Host, req Request) (string, ownerConfig, er
 	cfg := ownerConfig{Host: host.Dir, Images: filepath.Join(host.Dir, imagesDir)}
 	if req.Sandbox.Name != "" {
 		dir, err := namedPath(host, req.Namespace, req.Sandbox.Name)
-		cfg.Dir, cfg.Namespace, cfg.Name = dir, req.Namespace, req.Sandbox.Name
+		cfg.Dir, cfg.Namespace, cfg.Name = dir, req.Namespace.Name, req.Sandbox.Name
 		return dir, cfg, err
 	}
 	if req.Run.Name == "" || req.Run.ID == "" || req.Attempt == "" {

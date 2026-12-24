@@ -594,7 +594,7 @@ func (c *Connection) logConnectionStart(auditSvc *audit.Service) {
 	defer cancel()
 	var namespace, sandbox, image string
 	if c.sandbox != nil {
-		namespace, sandbox, image = c.sandbox.namespace, c.sandbox.name, c.sandbox.image
+		namespace, sandbox, image = c.sandbox.namespace.Name, c.sandbox.name, c.sandbox.image
 	}
 	_ = auditSvc.LogTerminalConnectionStart(ctx, c.User.ID, c.User.Username, c.ID, c.IPAddress, namespace, sandbox, image)
 }

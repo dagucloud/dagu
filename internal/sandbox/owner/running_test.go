@@ -216,7 +216,7 @@ func TestStopReply(t *testing.T) {
 	// Close returns once the owner released the lease.
 	require.NoError(t, (&Sandbox{lease: conn}).Close())
 
-	require.NoError(t, Stop(t.Context(), Host{Dir: host}, "default", "web"))
+	require.NoError(t, Stop(t.Context(), Host{Dir: host}, Namespace{Name: "default"}, "web"))
 	assert.True(t, o.kind.(*fakeKind).stopped(), "the sandbox was saved and stopped")
 	select {
 	case <-o.ended:
@@ -230,7 +230,7 @@ func TestStopReply(t *testing.T) {
 func serveTestOwner(t *testing.T, host, name string, d digest.Digest) *owner {
 	t.Helper()
 	dir := filepath.Join(host, namedDir, "default", name)
-	writeBox(t, dir, d, 0, time.Now())
+	writeBox(t, dir, "default", d, 0, time.Now())
 	return serveOwner(t, host, dir, testLimits, &fakeKind{})
 }
 

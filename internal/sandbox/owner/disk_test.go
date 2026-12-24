@@ -45,7 +45,7 @@ func TestCleanupExpires(t *testing.T) {
 	holdLock(t, filepath.Join(inUse, ownerLockFile))
 	recent := addBox(t, host, "recent", imgNew, mib, time.Now())
 	run := filepath.Join(host, runsDir, "run", "box")
-	writeBox(t, run, imgRun, mib, old)
+	writeBox(t, run, "", imgRun, mib, old)
 	addBuild(t, host, "old", old)
 	buildHeld, buildNew := addBuild(t, host, "held", old), addBuild(t, host, "new", time.Now())
 	holdBuild(t, host, buildHeld, old)
@@ -125,12 +125,14 @@ func TestFitBuilds(t *testing.T) {
 }
 
 // When the space in use stays over max_disk, the error names the limit and
-// the sandboxes that only a person can delete. The image of the new
-// sandbox stays, and the error tells so when no sandbox needs it.
+// the sandboxes that only a person can delete, with the name of their
+// namespace, not its ID. The image of the new sandbox stays, and the error
+// tells so when no sandbox needs it.
 func TestFitFull(t *testing.T) {
 	host := tempDir(t)
 	img, imgNew := addImage(t, host, "a"), addImage(t, host, "new")
-	kept := addBox(t, host, "shell", img, 100*mib, time.Now())
+	kept := filepath.Join(host, namedDir, "0b6d1a3e-5c1f-4e7a-9d0b-2f8c1e6a7b3d", "shell")
+	writeBox(t, kept, "payments", img, 100*mib, time.Now())
 	require.NoError(t, os.WriteFile(filepath.Join(kept, keptFile), nil, fileMode))
 	lim := testLimits
 	lim.MaxDisk = 50 * mib
@@ -140,7 +142,7 @@ func TestFitFull(t *testing.T) {
 
 	err = s.fit(context.Background(), u, imgNew)
 	require.ErrorContains(t, err, "and sandbox.max_disk is 50.0 MiB: Dagu deleted each image that neither a sandbox nor the new sandbox needs, each build of an agent CLI that no step or shell uses, and each stopped named sandbox in which no person opened a shell")
-	require.ErrorContains(t, err, "Only a person can delete the named sandboxes in which a person opened a shell: default/shell (100.0 MiB)")
+	require.ErrorContains(t, err, "Only a person can delete the named sandboxes in which a person opened a shell: payments/shell (100.0 MiB)")
 	assert.ElementsMatch(t, []digest.Digest{img, imgNew}, digests(t, s.images))
 
 	err = s.fit(context.Background(), u, img)
@@ -287,16 +289,17 @@ func ageImage(t *testing.T, host string, d digest.Digest, used time.Time) {
 func addBox(t *testing.T, host, name string, d digest.Digest, size int64, used time.Time) string {
 	t.Helper()
 	dir := filepath.Join(host, namedDir, "default", name)
-	writeBox(t, dir, d, size, used)
+	writeBox(t, dir, "default", d, size, used)
 	return dir
 }
 
-// writeBox writes a sandbox of the image d, which was size bytes when it
-// was measured, and which a step used last at used.
-func writeBox(t *testing.T, dir string, d digest.Digest, size int64, used time.Time) {
+// writeBox writes a sandbox of the namespace called ns, empty for a sandbox
+// of a run, and of the image d, which was size bytes when it was measured,
+// and which a step used last at used.
+func writeBox(t *testing.T, dir, ns string, d digest.Digest, size int64, used time.Time) {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(dir, dirMode))
-	data, err := json.Marshal(record{Settings: testSettings(), Digest: d})
+	data, err := json.Marshal(record{Settings: testSettings(), Digest: d, Namespace: ns})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, settingsFile), data, fileMode))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, sizeFile), []byte(strconv.FormatInt(size, 10)), fileMode))

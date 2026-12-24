@@ -60,7 +60,8 @@ type usage struct {
 // box is a sandbox on a host.
 type box struct {
 	dir string
-	// name is <namespace>/<name> for a named sandbox.
+	// name is <namespace>/<name> for a named sandbox, with the name of
+	// the namespace that its record keeps.
 	name   string
 	digest digest.Digest
 	size   int64
@@ -161,7 +162,6 @@ func (s space) usage(skip string) (*usage, error) {
 			// The end of its run deletes a sandbox of a run.
 			continue
 		}
-		b.name = filepath.Base(filepath.Dir(dir)) + "/" + filepath.Base(dir)
 		if kept {
 			u.kept = append(u.kept, b)
 		} else {
@@ -220,6 +220,7 @@ func readBox(dir string) (box, bool, error) {
 			return box{}, false, fmt.Errorf("read %s: %w", settingsFile, err)
 		}
 		b.digest = r.Digest
+		b.name = r.Namespace + "/" + filepath.Base(dir)
 	}
 	b.size, err = readSize(filepath.Join(dir, sizeFile))
 	if errors.Is(err, fs.ErrNotExist) {

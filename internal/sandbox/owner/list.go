@@ -31,8 +31,9 @@ const (
 
 // Info describes a named sandbox.
 type Info struct {
-	Namespace, Name string
-	State           State
+	Namespace Namespace
+	Name      string
+	State     State
 	// Image is the reference that the sandbox was made from, and Digest
 	// the digest of that image.
 	Image  string
@@ -50,25 +51,23 @@ type Info struct {
 	Uses []Use
 }
 
-// List returns the named sandboxes of namespace on the host, or of every
-// namespace when it is empty, by namespace and name. With an empty
-// namespace, each has the name of its namespace exactly as its folder has
-// it. It reads the folders of the named sandboxes alone, and asks no owner.
-func List(ctx context.Context, host Host, namespace string) ([]Info, error) {
+// List returns the named sandboxes of every namespace on the host, by the
+// folder of their namespace and by name, each with the name of its
+// namespace as the sandbox keeps it. It reads the folders of the named
+// sandboxes alone, and asks no owner.
+func List(ctx context.Context, host Host) ([]Info, error) {
 	root := filepath.Join(host.Dir, namedDir)
-	namespaces := []string{namespace}
-	if namespace == "" {
-		entries, err := readDirs(root)
-		if err != nil {
-			return nil, err
-		}
-		namespaces = entries
-	} else if err := checkNamespace(namespace); err != nil {
+	folders, err := readDirs(root)
+	if err != nil {
 		return nil, err
 	}
 	var infos []Info
-	for _, ns := range namespaces {
-		names, err := readDirs(filepath.Join(root, ns))
+	for _, folder := range folders {
+		id, err := folderID(folder)
+		if err != nil {
+			return nil, err
+		}
+		names, err := readDirs(filepath.Join(root, folder))
 		if err != nil {
 			return nil, err
 		}
@@ -76,15 +75,15 @@ func List(ctx context.Context, host Host, namespace string) ([]Info, error) {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			info, err := readInfo(filepath.Join(root, ns, name))
+			info, err := readInfo(filepath.Join(root, folder, name))
 			switch {
 			case errors.Is(err, fs.ErrNotExist):
 				// The folder holds no sandbox: one that is made or deleted.
 				continue
 			case err != nil:
-				return nil, fmt.Errorf("read the sandbox %s of the namespace %s: %w", name, ns, err)
+				return nil, fmt.Errorf("read the sandbox %s in %s: %w", name, filepath.Join(namedDir, folder), err)
 			}
-			info.Namespace, info.Name = ns, name
+			info.Namespace.ID, info.Name = id, name
 			infos = append(infos, info)
 		}
 	}
@@ -110,8 +109,8 @@ func readDirs(dir string) ([]string, error) {
 	return names, nil
 }
 
-// readInfo reads the sandbox in dir. It fails with fs.ErrNotExist when the
-// folder holds no sandbox.
+// readInfo reads the sandbox in dir, with the name of its namespace. It
+// fails with fs.ErrNotExist when the folder holds no sandbox.
 func readInfo(dir string) (Info, error) {
 	data, err := os.ReadFile(filepath.Join(dir, settingsFile)) //nolint:gosec // in the folder of a sandbox
 	if err != nil {
@@ -121,7 +120,7 @@ func readInfo(dir string) (Info, error) {
 	if err := json.Unmarshal(data, &r); err != nil {
 		return Info{}, fmt.Errorf("read %s: %w", settingsFile, err)
 	}
-	info := Info{State: StateStopped, Image: r.Settings.Image, Digest: r.Digest}
+	info := Info{Namespace: Namespace{Name: r.Namespace}, State: StateStopped, Image: r.Settings.Image, Digest: r.Digest}
 	if info.Kept, err = present(filepath.Join(dir, keptFile)); err != nil {
 		return Info{}, err
 	}

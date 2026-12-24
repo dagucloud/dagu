@@ -79,6 +79,14 @@ func WithManagerNamespace(name string) ManagerOption {
 	}
 }
 
+// WithManagerNamespaceID sets the ID of the Manager's namespace, which is not
+// the default one. Each run the Manager executes gets it.
+func WithManagerNamespaceID(id string) ManagerOption {
+	return func(m *Manager) {
+		m.namespaceID = id
+	}
+}
+
 // WithManagerWikiDir sets the wiki directory of the Manager's namespace. Each
 // run the Manager executes gives its steps their DAG's directory there as
 // DAG_WIKI_DIR.
@@ -132,6 +140,8 @@ type Manager struct {
 	// namespace names the namespace whose runs the Manager handles. It is
 	// empty while namespaces are off.
 	namespace string
+	// namespaceID is the ID of the namespace, or empty for the default one.
+	namespaceID string
 	// wikiDir is the wiki directory of the namespace, or empty when the runs
 	// use the configured one.
 	wikiDir string
@@ -147,6 +157,12 @@ type Manager struct {
 // or "" when it is bound to none.
 func (m Manager) Namespace() string {
 	return m.namespace
+}
+
+// NamespaceID returns the ID of the namespace whose runs the Manager handles,
+// or "" for the default namespace and when it is bound to none.
+func (m Manager) NamespaceID() string {
+	return m.namespaceID
 }
 
 // Library reports whether the Manager handles the runs of the library DAGs

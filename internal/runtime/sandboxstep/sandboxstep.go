@@ -101,8 +101,9 @@ func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
 	rCtx := runtime.GetDAGContext(ctx)
 	run := ir.NewDAGRunRef(rCtx.DAG.Name, rCtx.DAGRunID)
 	host := HostOf(cfg)
+	ns := namespaceOf(rCtx)
 	box, err := owner.Open(ctx, host, owner.Request{
-		Namespace: namespaceOf(rCtx),
+		Namespace: ns,
 		Run:       run,
 		Attempt:   rCtx.AttemptID,
 		Use:       owner.Use{DAG: rCtx.DAG.Name, Run: cmp.Or(rCtx.RootDAGRun, run), Step: env.Step.Name},
@@ -118,7 +119,7 @@ func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
 	return &Sandbox{
 		box:       box,
 		folders:   runtime.SandboxFolders(ctx),
-		namespace: namespaceOf(rCtx),
+		namespace: ns.Name,
 		name:      sb.Name,
 		host:      host,
 		env:       commandEnv(box.Env(), stepVariables(env.Scope)),
@@ -506,10 +507,10 @@ func HostOf(cfg *config.Config) owner.Host {
 	}
 }
 
-// namespaceOf returns the namespace of the named sandboxes of a run. With
+// namespaceOf returns the namespace of the sandboxes of a run. With
 // namespaces off, every run is in the default one.
-func namespaceOf(rCtx runtime.Context) string {
-	return cmp.Or(rCtx.Namespace, namespace.DefaultName)
+func namespaceOf(rCtx runtime.Context) owner.Namespace {
+	return owner.Namespace{ID: rCtx.NamespaceID, Name: cmp.Or(rCtx.Namespace, namespace.DefaultName)}
 }
 
 // loginFor returns the login for the registry of ref, which docker steps use

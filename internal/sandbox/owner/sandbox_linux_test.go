@@ -236,7 +236,7 @@ func TestFailedSaveDelete(t *testing.T) {
 	requireHost(t)
 	saveFile(t, "failed-save-delete")
 	failSave(t, "failed-save-delete")
-	require.NoError(t, owner.Delete(context.Background(), host, "default", "failed-save-delete"))
+	require.NoError(t, owner.Delete(context.Background(), host, defaultNamespace, "failed-save-delete"))
 
 	var log syncBuffer
 	req := named("failed-save-delete")
@@ -263,7 +263,7 @@ func TestFailedSaveStop(t *testing.T) {
 	require.NoError(t, os.WriteFile(saves, nil, 0o600))
 	require.NoError(t, sb.Close())
 
-	err := owner.Stop(context.Background(), host, "default", "failed-save-stop")
+	err := owner.Stop(context.Background(), host, defaultNamespace, "failed-save-stop")
 	require.ErrorContains(t, err, "the sandbox stopped, but Dagu could not save its files")
 	assert.Equal(t, owner.StateStopped, listed(t, "failed-save-stop").State)
 	eventually(t, time.Minute, func() bool { return len(owners(dir)) == 0 }, "the owner ended")

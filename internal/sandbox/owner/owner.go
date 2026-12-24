@@ -71,8 +71,8 @@ type ownerConfig struct {
 	Dir string `json:"dir"`
 	// Host is the folder of the sandboxes of the host, Host.Dir.
 	Host string `json:"host"`
-	// Namespace and Name name a named sandbox, and are empty for a sandbox
-	// of a run.
+	// Namespace is the name of the namespace of a named sandbox, and Name
+	// the name of the sandbox. Both are empty for a sandbox of a run.
 	Namespace string `json:"namespace,omitempty"`
 	Name      string `json:"name,omitempty"`
 	// Images is the folder of the image store.
@@ -90,10 +90,12 @@ type ownerConfig struct {
 }
 
 // record is what settings.json holds: how the files of the sandbox were
-// made.
+// made, and the name of the namespace of a named sandbox, whose folder has
+// the ID of the namespace.
 type record struct {
-	Settings settings      `json:"settings"`
-	Digest   digest.Digest `json:"digest"`
+	Settings  settings      `json:"settings"`
+	Digest    digest.Digest `json:"digest"`
+	Namespace string        `json:"namespace,omitempty"`
 }
 
 // owner runs one sandbox. One goroutine, the loop, runs each event in turn,
@@ -657,7 +659,9 @@ func (o *owner) makeFrom(l *lease, want settings, img image.Image) error {
 	return nil
 }
 
+// writeRecord writes r, with the name of the namespace of the sandbox.
 func (o *owner) writeRecord(r record) error {
+	r.Namespace = o.cfg.Namespace
 	data, err := json.Marshal(r)
 	if err != nil {
 		return err
