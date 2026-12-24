@@ -112,6 +112,13 @@ func (o *owner) relay(client net.Conn, m machine, streams <-chan net.Conn) {
 			}
 			return
 		}
+		if _, ok := msg.(wire.Exit); ok {
+			// A write that fails at the disk limit often ends the command
+			// at once, so the disk is measured as it ends.
+			if text, full := m.FullDisk(); full {
+				_ = s.client.Write(wire.Limit{Text: text})
+			}
+		}
 		if s.client.Write(msg) != nil {
 			return
 		}
@@ -139,11 +146,11 @@ func (o *owner) flush(s *session) {
 	}
 }
 
-// onLimit tells the commands what Dagu does at a limit of the sandbox: the
-// command whose process Dagu kills hears that it was killed, and each
-// command hears that the sandbox ends or that its disk is nearly full. The
-// commands hear it before what init sends next, which, after a kill, is how
-// the command ended.
+// onLimit tells the commands what Dagu does at the memory limit of the
+// sandbox: the command whose process Dagu kills hears that it was killed,
+// and each command hears that the sandbox ends, or which other process was
+// killed. The commands hear it before what init sends next, which, after a
+// kill, is how the command ended.
 func (o *owner) onLimit(l limit) {
 	o.log.Print(l.Text)
 	o.mu.Lock()

@@ -39,12 +39,13 @@ type machineConfig struct {
 	Disk   int64
 	// Log gets what the programs that run the sandbox print.
 	Log io.Writer
-	// OnLimit is called when the sandbox reaches its memory or disk limit,
-	// before Dagu kills a process or the sandbox for it.
+	// OnLimit is called when the sandbox reaches its memory limit, before
+	// Dagu kills a process or the sandbox for it. No call comes once the
+	// sandbox ended.
 	OnLimit func(limit)
 }
 
-// limit tells that a sandbox reached its memory or its disk limit.
+// limit tells that a sandbox reached its memory limit.
 type limit struct {
 	// Group is the process group in the sandbox of the process that Dagu
 	// kills, or 0.
@@ -74,4 +75,8 @@ type machine interface {
 	// Discarded tells why the sandbox started without its kept files, or
 	// is nil.
 	Discarded() error
+	// FullDisk returns what the log of a step says when the sandbox has
+	// used nearly all of its disk, where a write fails as on a full disk,
+	// and whether it has.
+	FullDisk() (string, bool)
 }

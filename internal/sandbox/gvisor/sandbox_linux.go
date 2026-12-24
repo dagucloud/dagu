@@ -60,11 +60,12 @@ type Config struct {
 	// Log receives what runsc prints.
 	Log io.Writer
 	// OnLimit, if set, is called from another goroutine when the sandbox
-	// reaches its memory or its disk limit.
+	// reaches its memory limit, before Dagu kills a process or the sandbox
+	// for it. No call comes once Done is closed.
 	OnLimit func(Limit)
 }
 
-// Limit tells that the sandbox reached its memory or its disk limit.
+// Limit tells that the sandbox reached its memory limit.
 type Limit struct {
 	// Group is the process group in the sandbox of the process that Dagu
 	// killed at the memory limit, or 0.
@@ -95,9 +96,18 @@ type Sandbox struct {
 	// err is why the sandbox ended, set before done closes.
 	err error
 
+	// watching counts the goroutines of the watch.
+	watching sync.WaitGroup
+
 	mu       sync.Mutex
 	shared   map[fileID]string
 	stopping bool
+	// ended is set once runsc ended, after which no watch starts.
+	ended bool
+	// stopWatch ends the watch, and disk is the file whose blocks are what
+	// the sandbox wrote to its files, while the watch runs.
+	stopWatch context.CancelFunc
+	disk      *os.File
 }
 
 // fileID names a file of the host while it exists, and while a share holds
@@ -202,7 +212,7 @@ func start(ctx context.Context, cfg Config, p paths, save string) (*Sandbox, err
 	}
 	if err := s.watch(ctx); err != nil {
 		s.Kill()
-		return nil, fmt.Errorf("watch the memory of the sandbox: %w", err)
+		return nil, fmt.Errorf("watch the memory and the disk of the sandbox: %w", err)
 	}
 	return s, nil
 }
@@ -315,10 +325,24 @@ func pinCPUs(dir string, n int) error {
 	return nil
 }
 
-// end records how runsc ended, and frees what the sandbox held.
+// end records how runsc ended, and frees what the sandbox held. The watch
+// ends before done closes, so that nothing that it does reaches a sandbox
+// that starts next in the same folder.
 func (s *Sandbox) end(err error) {
 	s.mu.Lock()
 	stopping := s.stopping
+	s.ended = true
+	stopWatch := s.stopWatch
+	s.mu.Unlock()
+	if stopWatch != nil {
+		stopWatch()
+	}
+	s.watching.Wait()
+	s.mu.Lock()
+	if s.disk != nil {
+		_ = s.disk.Close()
+		s.disk = nil
+	}
 	s.mu.Unlock()
 	switch {
 	case err == nil && stopping:

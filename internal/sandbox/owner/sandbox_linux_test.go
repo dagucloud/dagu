@@ -378,23 +378,29 @@ func TestMemoryLimit(t *testing.T) {
 }
 
 // TestDiskLimit checks that a write past the disk of the sandbox fails as
-// on a full disk, and that the log of the step names the limit.
+// on a full disk, and that the log of the step names the limit, also for a
+// command that ends at once, and for a command after it.
 func TestDiskLimit(t *testing.T) {
 	requireHost(t)
 	req := named("disk")
 	req.Sandbox.Disk = 64 << 20
 	sb := open(t, req)
 	defer func() { _ = sb.Close() }()
-	cmd, err := sb.Command(context.Background(), nil, "/bin/sh", "-c", "dd if=/dev/zero of=/root/fill bs=1M count=100; sleep 1")
-	require.NoError(t, err)
-	var out bytes.Buffer
-	var limits []string
-	cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = sb.Env(), "/", &out, &out
-	cmd.Limited = func(text string) { limits = append(limits, text) }
-	require.NoError(t, cmd.Run())
-	assert.Contains(t, out.String(), "No space left on device")
-	require.Len(t, limits, 1)
-	assert.Contains(t, limits[0], "of its disk of 64MiB")
+	for _, script := range []string{
+		"dd if=/dev/zero of=/root/fill bs=1M count=100",
+		"dd if=/dev/zero of=/root/more bs=1M count=1",
+	} {
+		cmd, err := sb.Command(context.Background(), nil, "/bin/sh", "-c", script)
+		require.NoError(t, err)
+		var out bytes.Buffer
+		var limits []string
+		cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = sb.Env(), "/", &out, &out
+		cmd.Limited = func(text string) { limits = append(limits, text) }
+		require.Error(t, cmd.Run(), script)
+		assert.Contains(t, out.String(), "No space left on device", script)
+		require.Len(t, limits, 1, script)
+		assert.Contains(t, limits[0], "of its disk of 64MiB", script)
+	}
 }
 
 // TestSmallerDisk checks that a sandbox whose kept files do not fit a
