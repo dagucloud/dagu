@@ -662,7 +662,16 @@ func TestSubDAG_DispatchedParentDefersSourceLessNamedChildDependencies(t *testin
 		childContent    = "dependency packaged by the coordinator"
 	)
 
-	f := newTestFixture(t, `
+	for name, childHeader := range map[string]string{
+		"NameOfFile": "name: nested-dependency-child\n",
+		// The run keeps the text of the call as its name, by which the
+		// coordinator finds the file.
+		"OwnName": "name: own-name\nworker_selector:\n  layer: parent\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			parallelUnlessWindows(t)
+
+			f := newTestFixture(t, `
 name: nested-dependency-root
 worker_selector:
   layer: root
@@ -672,9 +681,9 @@ steps:
     with:
       dag: nested-dependency-parent
 `, withWorkerCount(0), withLogPersistence())
-	defer f.cleanup()
+			defer f.cleanup()
 
-	f.coord.CreateDAGFile(t, f.coord.Config.Paths.DAGsDir, "nested-dependency-parent", []byte(`
+			f.coord.CreateDAGFile(t, f.coord.Config.Paths.DAGsDir, "nested-dependency-parent", []byte(`
 name: nested-dependency-parent
 worker_selector:
   layer: parent
@@ -684,8 +693,7 @@ steps:
     with:
       dag: nested-dependency-child
 `))
-	f.coord.CreateDAGFile(t, f.coord.Config.Paths.DAGsDir, "nested-dependency-child", []byte(`
-name: nested-dependency-child
+			f.coord.CreateDAGFile(t, f.coord.Config.Paths.DAGsDir, "nested-dependency-child", []byte(childHeader+`
 steps:
   - id: read_dependency
     dependencies:
@@ -695,30 +703,33 @@ steps:
       path: `+childDependency+`
     output: CONTENT
 `))
-	require.NoError(t, os.WriteFile(filepath.Join(f.coord.Config.Paths.DAGsDir, childDependency), []byte(childContent), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(f.coord.Config.Paths.DAGsDir, childDependency), []byte(childContent), 0o600))
 
-	f.workers = append(f.workers,
-		f.setupWorkerMode("root-worker", map[string]string{"layer": "root"}, "", true, nil),
-		f.setupWorkerMode("parent-worker", map[string]string{"layer": "parent"}, "", true, nil),
-	)
+			f.workers = append(f.workers,
+				f.setupWorkerMode("root-worker", map[string]string{"layer": "root"}, "", true, nil),
+				f.setupWorkerMode("parent-worker", map[string]string{"layer": "parent"}, "", true, nil),
+			)
 
-	require.NoError(t, f.enqueue())
-	f.waitForQueued()
-	f.startScheduler(30 * time.Second)
+			require.NoError(t, f.enqueue())
+			f.waitForQueued()
+			f.startScheduler(30 * time.Second)
 
-	rootStatus := f.waitForStatus(ir.Succeeded, executionStatusTimeout())
-	rootCall := requireNodeByID(t, rootStatus, "call_parent")
-	require.Len(t, rootCall.SubRuns, 1)
+			rootStatus := f.waitForStatus(ir.Succeeded, executionStatusTimeout())
+			rootCall := requireNodeByID(t, rootStatus, "call_parent")
+			require.Len(t, rootCall.SubRuns, 1)
 
-	rootRef := ir.NewDAGRunRef(rootStatus.Name, rootStatus.DAGRunID)
-	parentStatus := readDistributedSubAttemptStatus(t, f, rootRef, rootCall.SubRuns[0].DAGRunID)
-	parentCall := requireNodeByID(t, *parentStatus, "call_child")
-	require.Len(t, parentCall.SubRuns, 1)
+			rootRef := ir.NewDAGRunRef(rootStatus.Name, rootStatus.DAGRunID)
+			parentStatus := readDistributedSubAttemptStatus(t, f, rootRef, rootCall.SubRuns[0].DAGRunID)
+			parentCall := requireNodeByID(t, *parentStatus, "call_child")
+			require.Len(t, parentCall.SubRuns, 1)
 
-	childStatus := readDistributedSubAttemptStatus(t, f, rootRef, parentCall.SubRuns[0].DAGRunID)
-	require.Equal(t, ir.Succeeded, childStatus.Status)
-	require.Equal(t, ir.NewDAGRunRef(parentStatus.Name, parentStatus.DAGRunID), childStatus.Parent)
-	require.Equal(t, childContent, nodeOutputValue(t, requireNodeByID(t, *childStatus, "read_dependency"), "CONTENT"))
+			childStatus := readDistributedSubAttemptStatus(t, f, rootRef, parentCall.SubRuns[0].DAGRunID)
+			require.Equal(t, ir.Succeeded, childStatus.Status)
+			require.Equal(t, "nested-dependency-child", childStatus.Name)
+			require.Equal(t, ir.NewDAGRunRef(parentStatus.Name, parentStatus.DAGRunID), childStatus.Parent)
+			require.Equal(t, childContent, nodeOutputValue(t, requireNodeByID(t, *childStatus, "read_dependency"), "CONTENT"))
+		})
+	}
 }
 
 func TestSubDAG_InSameFile(t *testing.T) {
@@ -1050,6 +1061,54 @@ steps:
 				require.Equal(t, ir.Succeeded, current.Status)
 			}
 			require.Equal(t, "ref-leaf-prod", current.Name)
+		})
+	}
+}
+
+// A child file runs in its parent's process on a worker without the DAG files,
+// however the parent spells it. The run goes by the text of the call.
+func TestSubDAG_ChildNameOnIsolatedWorker(t *testing.T) {
+	t.Parallel()
+
+	const steps = "steps:\n  - id: note\n    action: log.write\n    with: {message: child ran}\n"
+	for name, tt := range map[string]struct {
+		dag  string
+		file string
+		yaml string
+		want string
+	}{
+		"OwnName":   {dag: "child-file", file: "child-file", yaml: "name: own-name\n" + steps, want: "child-file"},
+		"Extension": {dag: "child-file.yaml", file: "child-file", yaml: steps, want: "child-file.yaml"},
+		// A path is no DAG name, so the file names the run.
+		"Directory":        {dag: "team/child-file", file: "team/child-file", yaml: steps, want: "child-file"},
+		"DirectoryOwnName": {dag: "team/child-file", file: "team/child-file", yaml: "name: own-name\n" + steps, want: "own-name"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newTestFixture(t, fmt.Sprintf(`
+worker_selector:
+  test: "true"
+steps:
+  - id: call_child
+    action: dag.run
+    with:
+      dag: %s
+`, tt.dag), withIsolatedWorker())
+			dagsDir := f.coord.Config.Paths.DAGsDir
+			require.NoError(t, os.MkdirAll(filepath.Join(dagsDir, filepath.Dir(tt.file)), 0o750))
+			f.coord.CreateDAGFile(t, dagsDir, tt.file, []byte(tt.yaml))
+
+			_, err := f.dispatchDirect()
+			require.NoError(t, err)
+			status := f.waitForStatusIn([]ir.Status{ir.Succeeded, ir.Failed}, executionStatusTimeout())
+			require.Equal(t, ir.Succeeded, status.Status, status.Error)
+
+			call := requireNodeByID(t, status, "call_child")
+			require.Len(t, call.SubRuns, 1)
+			child := readDistributedSubAttemptStatus(t, f, ir.NewDAGRunRef(status.Name, status.DAGRunID), call.SubRuns[0].DAGRunID)
+			require.Equal(t, ir.Succeeded, child.Status)
+			require.Equal(t, tt.want, child.Name)
 		})
 	}
 }

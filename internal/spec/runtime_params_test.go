@@ -7,8 +7,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -245,7 +247,8 @@ params:
 	assert.Equal(t, []string{"TAG=", "1=simple"}, resolved.Params)
 }
 
-func TestResolveRuntimeParams_EvaluatesParamEvalOnReload(t *testing.T) {
+// The params resolve without their evals, which the run evaluates.
+func TestResolveRuntimeParams_LeavesParamEvalToTheRun(t *testing.T) {
 	t.Setenv("WORK_DIR", "/tmp/work")
 
 	yaml := []byte(`
@@ -263,11 +266,15 @@ params:
 
 	resolved, err := ResolveRuntimeParams(context.Background(), dag, "", ResolveRuntimeParamsOptions{})
 	require.NoError(t, err)
+	assert.Empty(t, resolved.Params)
+	assert.Equal(t, []string{"base_dir", "output_dir"}, resolved.DeferredParams)
+
+	evaluated, err := EvaluateDeferredParams(context.Background(), resolved, nil, cmnvalue.BuiltinContext{})
+	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"base_dir=/tmp/work/pipeline",
 		"output_dir=/tmp/work/pipeline/output",
-	}, resolved.Params)
-	assert.Equal(t, `base_dir="/tmp/work/pipeline" output_dir="/tmp/work/pipeline/output"`, resolved.DefaultParams)
+	}, evaluated.Params)
 }
 
 func TestResolveRuntimeParams_OverrideBeatsEvalAndFeedsLaterParams(t *testing.T) {
@@ -288,12 +295,60 @@ params:
 
 	resolved, err := ResolveRuntimeParams(context.Background(), dag, "base_dir=/custom/base", ResolveRuntimeParamsOptions{})
 	require.NoError(t, err)
+	assert.Equal(t, []string{"base_dir=/custom/base"}, resolved.Params)
+	assert.Equal(t, []string{"output_dir"}, resolved.DeferredParams)
+
+	evaluated, err := EvaluateDeferredParams(context.Background(), resolved, nil, cmnvalue.BuiltinContext{})
+	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"base_dir=/custom/base",
 		"output_dir=/custom/base/output",
-	}, resolved.Params)
-	assert.Equal(t, `base_dir="/custom/base" output_dir="/custom/base/output"`, resolved.DefaultParams)
-	assert.JSONEq(t, `{"base_dir":"/custom/base","output_dir":"/custom/base/output"}`, resolved.ParamsJSON)
+	}, evaluated.Params)
+	assert.JSONEq(t, `{"base_dir":"/custom/base","output_dir":"/custom/base/output"}`, evaluated.ParamsJSON)
+}
+
+// A run placed by a param's eval gets the params as its caller wrote them and
+// the values that the load computed. Other runs get the params alone. A load
+// with them resolves the same values.
+func TestStartParams(t *testing.T) {
+	t.Parallel()
+
+	const queue = "queue: q-${params.zone}\n"
+	const typed = "params:\n  - name: region\n    eval: us east\n  - name: count\n    type: integer\n    default: 3\n"
+	const positional = "params:\n  - name: region\n    eval: us east\n  - bee\n"
+	for _, tt := range []struct {
+		name, yaml string
+		params     any
+		want       string
+	}{
+		{name: "NoParams", yaml: queue + typed, params: "", want: `region="us east" zone="a"`},
+		{name: "Tokens", yaml: queue + typed, params: "count=5", want: `count="5" region="us east" zone="a"`},
+		{name: "List", yaml: queue + typed, params: []string{`count="5"`, `region="eu west"`}, want: `count="5" region="eu west" zone="a"`},
+		{name: "OpenQuote", yaml: queue + positional, params: `"x`, want: `"x" zone="a"`},
+		{name: "PositionalDefault", yaml: queue + positional, params: "", want: `region="us east" zone="a"`},
+		{name: "JSONObject", yaml: queue + typed, params: `{"count": 5}`, want: `{"count": 5,"region":"us east","zone":"a"}`},
+		{name: "JSONEmptyObject", yaml: queue + typed, params: `{}`, want: `{"region":"us east","zone":"a"}`},
+		{name: "JSONArray", yaml: queue + positional, params: `["x"]`, want: `["x",{"zone":"a"}]`},
+		{name: "JSONGivesTheParam", yaml: queue + typed, params: `{"zone":"<b>"}`, want: `{"zone":"<b>","region":"us east"}`},
+		{name: "NoFieldReadsAParam", yaml: typed, params: `{"count": 5}`, want: `{"count": 5}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			base := filepath.Join(t.TempDir(), "base.yaml")
+			require.NoError(t, os.WriteFile(base, []byte("params:\n  - name: zone\n    eval: a\n"), 0o600))
+			load := func(params any) *ir.DAG {
+				dag, err := LoadYAML(context.Background(), []byte(tt.yaml), WithParams(params), WithBaseConfig(base))
+				require.NoError(t, err)
+				return dag
+			}
+
+			dag := load(tt.params)
+			started := StartParams(dag)
+			assert.Equal(t, tt.want, started)
+			assert.Equal(t, dag.Params, load(started).Params)
+		})
+	}
 }
 
 func TestResolveRuntimeParams_RejectsUnknownNamedParam_InlineTyped(t *testing.T) {
@@ -859,6 +914,69 @@ params:
 			assert.Contains(t, err.Error(), "TYPO")
 		})
 	}
+}
+
+// A run that reuses another takes the values that it computed, up to the first
+// param whose value or definition differs.
+func TestReusableValues(t *testing.T) {
+	t.Parallel()
+
+	const source = `params:
+  - name: region
+    default: us
+  - name: stamp
+    eval: "$(date +%s)-${params.region}"
+  - name: label
+    eval: "${params.stamp}!"
+  - name: note
+    default: none
+steps:
+  - run: echo step
+`
+	recorded := []string{"region=us", "stamp=1-us", "label=1-us!", "note=none"}
+	for _, tt := range []struct {
+		name     string
+		edit     *strings.Replacer
+		params   string
+		recorded []string
+		want     []string
+	}{
+		{name: "Unchanged", recorded: recorded, want: []string{"stamp=1-us", "label=1-us!"}},
+		{name: "StepChanged", edit: strings.NewReplacer("echo step", "echo other"), recorded: recorded, want: []string{"stamp=1-us", "label=1-us!"}},
+		{name: "LaterParamChanged", params: "note=new", recorded: recorded, want: []string{"stamp=1-us", "label=1-us!"}},
+		{name: "EarlierParamChanged", params: "region=eu", recorded: recorded},
+		{name: "OtherValueGiven", params: "stamp=2-us", recorded: recorded},
+		{name: "SameValueGiven", params: "stamp=1-us", recorded: recorded, want: []string{"label=1-us!"}},
+		{name: "DefinitionChanged", edit: strings.NewReplacer("}!", "}?"), recorded: recorded, want: []string{"stamp=1-us"}},
+		{name: "TypeChanged", edit: strings.NewReplacer("name: stamp", "name: stamp\n    type: string"), recorded: recorded},
+		{name: "NoValueRecorded", recorded: []string{"region=us"}},
+		{name: "ReadsTheRun", edit: strings.NewReplacer("}!", "}-${context.run.id}"), recorded: recorded, want: []string{"stamp=1-us"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			earlier, err := LoadYAML(context.Background(), []byte(source), DeferAllParamEvals())
+			require.NoError(t, err)
+			text := source
+			if tt.edit != nil {
+				text = tt.edit.Replace(source)
+			}
+			dag, err := LoadYAML(context.Background(), []byte(text), DeferAllParamEvals(), WithParams(tt.params))
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, ReusableValues(dag, earlier, tt.recorded))
+		})
+	}
+
+	t.Run("BaseConfig", func(t *testing.T) {
+		t.Parallel()
+		load := func(eval string) *ir.DAG {
+			dag, err := LoadYAML(context.Background(), []byte("steps:\n  - run: echo step\n"), DeferAllParamEvals(),
+				WithBaseConfigContent([]byte("params:\n  - name: zone\n    eval: \""+eval+"\"\n")))
+			require.NoError(t, err)
+			return dag
+		}
+		assert.Equal(t, []string{"zone=z"}, ReusableValues(load("$(echo z)"), load("$(echo z)"), []string{"zone=z"}))
+		assert.Empty(t, ReusableValues(load("$(echo y)"), load("$(echo z)"), []string{"zone=z"}))
+	})
 }
 
 func TestToFloat64_RejectsUnsafeIntegerPrecision(t *testing.T) {

@@ -834,6 +834,18 @@ func TestCreateAttemptForTaskAppliesWorkerSelector(t *testing.T) {
 		assert.False(t, dag.ForceLocal)
 	})
 
+	// No worker matches a selector that still has a reference.
+	t.Run("Unresolved", func(t *testing.T) {
+		h := NewHandler(HandlerConfig{DAGRunRepository: newMockDAGRunStore().repository})
+		_, err := h.createAttemptForTask(context.Background(), &coordinatorv1.Task{
+			DagRunId:       "run-unresolved",
+			Target:         "routed",
+			Definition:     definition,
+			WorkerSelector: map[string]string{"zone": "${params.zone}"},
+		})
+		require.ErrorIs(t, err, ir.ErrDAGUnplaced)
+	})
+
 	t.Run("SubRun", func(t *testing.T) {
 		h := NewHandler(HandlerConfig{DAGRunRepository: newMockDAGRunStore().repository})
 		task := &coordinatorv1.Task{

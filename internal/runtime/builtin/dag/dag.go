@@ -144,7 +144,7 @@ func (e *dagExecutor) Run(ctx context.Context) error {
 		}
 	}()
 
-	runParams, err := resolveChildRunParams(ctx, e.child.DAG, e.runParams)
+	runParams, err := e.child.ResolvePlacement(ctx, e.runParams)
 	if err != nil {
 		return err
 	}

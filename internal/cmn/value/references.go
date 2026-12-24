@@ -152,6 +152,36 @@ func HasAnyReference(raw string) bool {
 	return false
 }
 
+// HasReferenceBesides reports whether raw contains a reference, as
+// HasAnyReference reports one, that does not read the named scope.
+func HasReferenceBesides(raw, namespace string) bool {
+	for _, loc := range reVarSubstitution.FindAllStringIndex(raw, -1) {
+		if !isEscapedDollar(raw, loc[0]) && !HasReferenceToNamespace(raw[loc[0]:loc[1]], namespace) {
+			return true
+		}
+	}
+	return false
+}
+
+// referenceNamePart matches a name in the text of a reference.
+var referenceNamePart = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
+
+// HasReferenceToName reports whether a reference in raw has one of names in it,
+// as $x, ${params.x.key}, and ${y:-$x} have x.
+func HasReferenceToName(raw string, names ...string) bool {
+	for _, loc := range reVarSubstitution.FindAllStringIndex(raw, -1) {
+		if isEscapedDollar(raw, loc[0]) {
+			continue
+		}
+		for _, part := range referenceNamePart.FindAllString(raw[loc[0]:loc[1]], -1) {
+			if slices.Contains(names, part) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // EnvReferenceNames returns the environment names that raw refers to with
 // ${NAME}, $NAME, ${NAME:-word}, ${#NAME} or ${env.NAME}, including those in
 // the word, in order and without duplicates. An escaped dollar is not a
