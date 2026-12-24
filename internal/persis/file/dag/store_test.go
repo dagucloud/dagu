@@ -147,6 +147,27 @@ func TestSuspensionSnapshot(t *testing.T) {
 	}
 }
 
+// A folder that can be listed but not searched fails each os.Stat that
+// IsSuspended makes, so the snapshot of it fails too.
+func TestSuspensionSnapshotUnsearchableFolder(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs search permission to apply to the test user")
+	}
+	root := t.TempDir()
+	flagsDir := filepath.Join(root, "flags")
+	require.NoError(t, os.MkdirAll(flagsDir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(flagsDir, "primary.suspend"), nil, 0o600))
+	store := NewStore(root, WithFlagsBaseDir(flagsDir), WithSkipExamples(true))
+	require.NoError(t, os.Chmod(flagsDir, 0o600))
+	t.Cleanup(func() { _ = os.Chmod(flagsDir, 0o750) })
+	ctx := context.Background()
+
+	_, err := store.IsSuspended(ctx, "primary")
+	require.Error(t, err)
+	_, err = store.SuspensionSnapshot(ctx)
+	assert.Error(t, err)
+}
+
 func TestStoreReturnsSuspendFlagReadErrors(t *testing.T) {
 	baseDir := t.TempDir()
 	flagsPath := filepath.Join(baseDir, "flags")

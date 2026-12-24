@@ -424,6 +424,11 @@ func (store *Store) SuspensionSnapshot(ctx context.Context) (func(context.Contex
 		if err != nil {
 			return nil, err
 		}
+		// A folder that can be listed but not searched fails each os.Stat
+		// that IsSuspended makes, so its listing must not answer for it.
+		if _, err := os.Stat(filepath.Join(dir, suspendFlagsProbe)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
 		listings = append(listings, newFlagListing(dir, entries))
 	}
 	return func(_ context.Context, id string) (bool, error) {
@@ -447,6 +452,10 @@ func (store *Store) SuspensionSnapshot(ctx context.Context) (func(context.Contex
 		return false, nil
 	}, nil
 }
+
+// suspendFlagsProbe is a name that no suspend flag has, looked up to learn
+// whether a flags folder can be searched.
+const suspendFlagsProbe = ".search-probe"
 
 // flagListing is one read of a suspend flags folder: the names of its
 // regular files, and the folded names of all its entries.
