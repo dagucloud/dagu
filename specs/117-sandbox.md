@@ -217,7 +217,9 @@ These are shared too, each at its host path:
 - the folders that `DAG_RUN_ARTIFACTS_DIR` and `DAG_RUN_WORK_DIR` name
 
 No other file of the host is visible. A symbolic link in a shared folder leads to
-a path in the sandbox, not on the host.
+a path in the sandbox, not on the host. A path that a step shares cannot pass
+through a symbolic link on the host, since a program in a sandbox can make one in
+a shared folder.
 
 Steps with different working directories can use one sandbox at the same time. A
 step that starts does not disturb the open files of another. Each working directory
@@ -435,6 +437,7 @@ These fail the step before its command runs. The error gives the reason:
 - the image cannot be pulled, or has no build for this CPU architecture
 - a limit of [Configuration](#configuration) does not allow the sandbox
 - an excluded path is a file or a symbolic link
+- a shared path, such as the working directory, passes through a symbolic link
 - the shell or the CLI is not in the sandbox
 
 If a sandbox ends while steps run in it, those steps fail, and their error says so.

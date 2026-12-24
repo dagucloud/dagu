@@ -8,6 +8,7 @@ package gvisor
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -399,12 +401,15 @@ func (s *Sandbox) Kill() {
 
 // Share makes the folder or file of the host at path appear in
 // wire.ShareRoot, until the sandbox stops, and returns its name there. A
-// path that shows the same file again gets the same share.
+// path that shows the same file again gets the same share. A path that
+// passes through a symbolic link is refused: a program in a sandbox can
+// make links in a shared folder, and one of them must not lead a later
+// share out to another folder of the host.
 func (s *Sandbox) Share(path string) (wire.Share, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return wire.Share{}, fmt.Errorf("share %q: not an absolute, clean path", path)
 	}
-	fd, err := unix.Open(path, unix.O_PATH|unix.O_CLOEXEC, 0)
+	fd, err := openNoLinks(path)
 	if err != nil {
 		return wire.Share{}, fmt.Errorf("share %s: %w", path, err)
 	}
@@ -424,30 +429,75 @@ func (s *Sandbox) Share(path string) (wire.Share, error) {
 	if name, ok := s.shared[id]; ok {
 		return wire.Share{Name: name, Path: path}, nil
 	}
-	name := strconv.Itoa(len(s.shared) + 1)
-	target, err := makeTarget(s.paths.shares, name, kind == unix.S_IFDIR)
+	name, err := bindShare(s.paths.shares, fd, kind == unix.S_IFDIR)
 	if err != nil {
-		return wire.Share{}, fmt.Errorf("share %s as %s: %w", path, name, err)
-	}
-	defer func() { _ = unix.Close(target) }()
-	// The bind goes from the file that was checked to the target that was
-	// made, through their descriptors, even if a path changed since.
-	if err := unix.Mount(fdPath(fd), fdPath(target), "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
 		return wire.Share{}, fmt.Errorf("share %s: %w", path, err)
 	}
 	s.shared[id] = name
 	return wire.Share{Name: name, Path: path}, nil
 }
 
-// makeTarget makes name in the folder of shares dir, a folder or an empty
-// file, and returns a descriptor of it. The sandbox writes in dir too, so
-// name must not exist, and no link is followed.
-func makeTarget(dir, name string, folder bool) (int, error) {
-	dirFD, err := unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+// openNoLinks opens path with O_PATH, one component at a time, and fails
+// at a component that is a symbolic link.
+func openNoLinks(path string) (int, error) {
+	fd, err := unix.Open("/", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return -1, err
 	}
+	walked := "/"
+	for name := range strings.SplitSeq(strings.TrimPrefix(path, "/"), "/") {
+		next, err := unix.Openat(fd, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		_ = unix.Close(fd)
+		if err != nil {
+			return -1, err
+		}
+		fd, walked = next, filepath.Join(walked, name)
+		var st unix.Stat_t
+		if err := unix.Fstat(fd, &st); err != nil {
+			_ = unix.Close(fd)
+			return -1, err
+		}
+		if st.Mode&unix.S_IFMT == unix.S_IFLNK {
+			_ = unix.Close(fd)
+			return -1, fmt.Errorf("%s is a symbolic link, and a shared path cannot pass through one", walked)
+		}
+	}
+	return fd, nil
+}
+
+// bindShare binds the file of fd, a folder if folder is set, at a new name
+// in the folder of shares dir, and returns the name. The sandbox writes in
+// dir too: the name is one that it cannot guess and make first, the target
+// is made without following a link, and the bind goes from the file that
+// was checked to the target that was made, through their descriptors, even
+// if a path changed since.
+func bindShare(dir string, fd int, folder bool) (string, error) {
+	dirFD, err := unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return "", err
+	}
 	defer func() { _ = unix.Close(dirFD) }()
+	name := rand.Text()
+	target, err := makeTarget(dirFD, name, folder)
+	if err != nil {
+		return "", fmt.Errorf("make %s in the folder of shares: %w", name, err)
+	}
+	err = unix.Mount(fdPath(fd), fdPath(target), "", unix.MS_BIND|unix.MS_REC, "")
+	_ = unix.Close(target)
+	if err != nil {
+		var flags int
+		if folder {
+			flags = unix.AT_REMOVEDIR
+		}
+		return "", errors.Join(err, unix.Unlinkat(dirFD, name, flags))
+	}
+	return name, nil
+}
+
+// makeTarget makes name in the folder dirFD, a folder or an empty file,
+// and returns a descriptor of it. Name must not exist, and no link is
+// followed.
+func makeTarget(dirFD int, name string, folder bool) (int, error) {
 	if !folder {
 		return unix.Openat(dirFD, name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 	}

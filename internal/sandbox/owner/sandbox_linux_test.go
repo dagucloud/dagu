@@ -59,23 +59,49 @@ func TestShare(t *testing.T) {
 	assert.Equal(t, uint32(os.Getuid()), info.Sys().(*syscall.Stat_t).Uid)
 }
 
-// TestShareTarget checks that a program in the sandbox cannot point the
-// next share at a file of the host, as a link in the folder of shares.
+// TestShareTarget checks that what a program puts in the folder of shares
+// neither stops later shares nor points one at a file of the host.
 func TestShareTarget(t *testing.T) {
 	requireHost(t)
 	victim := filepath.Join(t.TempDir(), "victim")
 	require.NoError(t, os.WriteFile(victim, []byte("intact"), 0o600))
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "in"), []byte("folder "), 0o600))
 	file := filepath.Join(t.TempDir(), "file")
-	require.NoError(t, os.WriteFile(file, []byte("shared"), 0o600))
+	require.NoError(t, os.WriteFile(file, []byte("file"), 0o600))
 	sb := open(t, named("share-target"))
 	defer func() { _ = sb.Close() }()
-	// The first share of a sandbox is named 1.
-	mustSh(t, sb, "ln -s "+victim+" /.dagu/shares/1")
-	_, err := sh(t, sb, "true", file)
-	require.ErrorContains(t, err, "file exists")
-	data, err := os.ReadFile(victim)
+	// Shares were once named 1, 2, and on.
+	mustSh(t, sb, "mkdir /.dagu/shares/1 && ln -s "+victim+" /.dagu/shares/2")
+	assert.Equal(t, "folder file", mustSh(t, sb, "cat in "+file+" && echo changed > "+file, dir, file))
+	data, err := os.ReadFile(file)
+	require.NoError(t, err)
+	assert.Equal(t, "changed\n", string(data))
+	data, err = os.ReadFile(victim)
 	require.NoError(t, err)
 	assert.Equal(t, "intact", string(data))
+}
+
+// TestShareLink checks that no path is shared through a symbolic link: a
+// program in one sandbox can make a link in a shared folder, which must not
+// lead a later share, of another sandbox, out to another folder of the
+// host.
+func TestShareLink(t *testing.T) {
+	requireHost(t)
+	repo := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(repo, "web"), 0o700))
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "secret"), []byte("secret"), 0o600))
+	planter := open(t, named("share-link"))
+	defer func() { _ = planter.Close() }()
+	mustSh(t, planter, "rmdir web && ln -s "+outside+" web", repo)
+
+	sb := open(t, named("share-link-2"))
+	defer func() { _ = sb.Close() }()
+	out, err := sh(t, sb, "cat secret; touch planted", filepath.Join(repo, "web"))
+	require.ErrorContains(t, err, filepath.Join(repo, "web")+" is a symbolic link")
+	assert.NotContains(t, out, "secret")
+	assert.NoFileExists(t, filepath.Join(outside, "planted"))
 }
 
 // TestOneOwner checks that steps that start at once, in this process and in
