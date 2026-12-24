@@ -5260,6 +5260,32 @@ func TestAttemptRetryRefused(t *testing.T) {
 	require.ErrorIs(t, p.GetNodeByName("D").Error(), runtime.ErrUpstreamFailed)
 }
 
+// The log of a failed step cannot be read when the step ends, so continue_on
+// is decided again for a step that becomes ready later.
+func TestContinueOnReadsLogAgain(t *testing.T) {
+	if windowsShellTest() {
+		t.Skip("uses POSIX file modes")
+	}
+	r := setupRunner(t, withTimeout(10*time.Second))
+	p := r.newPlan(t,
+		newStep("A", withScript(`echo known problem; chmod 000 "$DAG_RUN_STEP_STDOUT_FILE"; exit 1`),
+			withContinueOn(ir.ContinueOn{Output: []string{"known problem"}})),
+		newStep("B", withScript("while [ ! -f end_b ]; do sleep 0.05; done")),
+		newStep("early", withDepends("A"), withScript("true")),
+		newStep("late", withDepends("B", "A"), withScript("true")),
+	)
+	ctx := runtime.NewContext(r.Context, &ir.DAG{Name: "unread", WorkingDir: p.workDir}, r.cfg.DAGRunID, "")
+	done := make(chan error, 1)
+	go func() { done <- r.runner.Run(ctx, p.Plan, nil) }()
+	require.Eventually(t, func() bool {
+		return p.GetNodeByName("early").Status() == ir.NodeAborted
+	}, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, os.Chmod(p.GetNodeByName("A").State().Stdout, 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "end_b"), nil, 0600))
+	<-done
+	require.Equal(t, ir.NodeSucceeded, p.GetNodeByName("late").Status())
+}
+
 func TestRetryFailedStep(t *testing.T) {
 	if windowsShellTest() {
 		t.Skip("uses POSIX shell file gates")

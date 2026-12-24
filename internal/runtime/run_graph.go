@@ -99,7 +99,7 @@ func newRunGraph(steps map[int]graphStep, state map[int]stepState) *runGraph {
 		g.ids[step.name] = id
 		visit(id)
 	}
-	g.decideAll()
+	g.decideAll(g.order)
 	return g
 }
 
@@ -115,7 +115,7 @@ func (g *runGraph) start(id int) {
 	again := g.state[id].started
 	g.state[id] = stepState{started: true}
 	if again {
-		g.decideAll()
+		g.decideAll(g.downstream(id))
 	}
 }
 
@@ -144,9 +144,10 @@ func (g *runGraph) finish(id int, outcome stepOutcome, notRoutedBy []string) []i
 	return decided
 }
 
-// decideAll decides every step that has not started.
-func (g *runGraph) decideAll() {
-	for _, id := range g.order {
+// decideAll decides those of the steps that have not started. A step must come
+// after the ones it depends on.
+func (g *runGraph) decideAll(ids []int) {
+	for _, id := range ids {
 		if !g.state[id].started {
 			g.state[id] = g.decide(id)
 		}
@@ -213,19 +214,17 @@ func (g *runGraph) notRoutedBy(step graphStep) []string {
 	})
 }
 
-// downstream returns every step after a step.
+// downstream returns every step after a step, each after the ones it depends on.
 func (g *runGraph) downstream(id int) []int {
-	seen := map[int]bool{id: true}
-	reached := []int{id}
-	for i := 0; i < len(reached); i++ {
-		for _, next := range g.steps[reached[i]].dependents {
-			if !seen[next] {
-				seen[next] = true
-				reached = append(reached, next)
-			}
+	reached := map[int]bool{id: true}
+	var after []int
+	for _, next := range g.order {
+		if slices.ContainsFunc(g.steps[next].deps, func(dep int) bool { return reached[dep] }) {
+			reached[next] = true
+			after = append(after, next)
 		}
 	}
-	return reached[1:]
+	return after
 }
 
 // canRunAgain reports whether nothing used the result of a step: every step

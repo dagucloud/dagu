@@ -808,7 +808,10 @@ func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Nod
 		return
 	}
 	graph := plan.runGraph(ctx)
-	decided := graph.finish(node.id, nodeOutcome(ctx, node), node.State().NotRoutedBy)
+	var decided []int
+	for _, ended := range append(plan.openFailures(), node) {
+		decided = append(decided, graph.finish(ended.id, nodeOutcome(ctx, ended), ended.State().NotRoutedBy)...)
+	}
 	plan.showBlocked(decided)
 	if graph.endsRetries(decided) {
 		r.withdrawStepRetries(graph)
