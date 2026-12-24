@@ -472,6 +472,18 @@ func TestIdentityBaseConfig(t *testing.T) {
 	assert.Empty(t, namesOf(dag, dag.Steps[0]))
 }
 
+// A foreach step of a base config is refused only for a DAG that keeps the step
+// and the identity.
+func TestIdentityBaseForeach(t *testing.T) {
+	t.Parallel()
+	base := spec.WithBaseConfig(writeBaseConfig(t, "identity: base-aws\nsteps:\n  - id: each\n    foreach:\n      items: [a]\n      steps:\n        - {id: load, run: ./load.sh}\n"))
+	dag := loadIdentityDAG(t, "steps:\n  - run: ./own.sh\n", base)
+	assert.Equal(t, []string{"base-aws"}, namesOf(dag, dag.Steps[0]))
+
+	_, err := spec.LoadYAML(identityContext(t), []byte("name: daily\n"), base)
+	require.ErrorContains(t, err, `the identity of the DAG does not reach "load" in foreach.steps of step "each"`)
+}
+
 // The identity of a handler stays with the command it was written for,
 // whichever layers of the base config and the DAG set the rest of the handler.
 func TestIdentityHandlerLayers(t *testing.T) {

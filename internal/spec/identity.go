@@ -370,9 +370,6 @@ func resolveStepIdentities(dag *ir.DAG) ir.ErrorList {
 				fmt.Errorf("step %q cannot have the key %q: %s", step.Name, identityKey, refusal)))
 		}
 		step.InheritsIdentity = inheritsIdentity(dag, step)
-		if step.Foreach != nil && step.Identities == nil {
-			errs = append(errs, foreachIdentityErrors(dag, ts)...)
-		}
 	}
 	return errs
 }
@@ -383,22 +380,28 @@ func inheritsIdentity(dag *ir.DAG, step *ir.Step) bool {
 		step.ExecutorConfig.Type != "harness"
 }
 
-// foreachIdentityErrors returns an error when the body of the foreach step at
-// each has steps that would inherit the identity of dag anywhere else. A body
-// gets none, and its steps must not silently act as another principal.
-func foreachIdentityErrors(dag *ir.DAG, each trustStep) ir.ErrorList {
-	var names []string
-	walkSteps(&ir.DAG{Steps: each.step.Foreach.Steps}, func(step ir.Step, _ string) {
-		if inheritsIdentity(dag, &step) {
-			names = append(names, strconv.Quote(step.Name))
+// validateForeachIdentities refuses each foreach step of dag without an opt-out
+// whose body has steps that would inherit the identity of the DAG anywhere else.
+// A body gets none, and its steps must not silently act as another principal.
+func validateForeachIdentities(dag *ir.DAG) ir.ErrorList {
+	var errs ir.ErrorList
+	for _, each := range trustSteps(dag) {
+		if each.step.Foreach == nil || each.step.Identities != nil {
+			continue
 		}
-	})
-	if len(names) == 0 {
-		return nil
+		var names []string
+		walkSteps(&ir.DAG{Steps: each.step.Foreach.Steps}, func(step ir.Step, _ string) {
+			if inheritsIdentity(dag, &step) {
+				names = append(names, strconv.Quote(step.Name))
+			}
+		})
+		if len(names) > 0 {
+			errs = append(errs, ir.NewValidationError(each.path+"."+identityKey, nil,
+				fmt.Errorf("the identity of the DAG does not reach %s in foreach.steps of step %q: %s, or set identity: false on step %q to run them without it",
+					listNames(names), each.step.Name, foreachIdentityHint, each.step.Name)))
+		}
 	}
-	return ir.ErrorList{ir.NewValidationError(each.path+"."+identityKey, nil,
-		fmt.Errorf("the identity of the DAG does not reach %s in foreach.steps of step %q: %s, or set identity: false on step %q to run them without it",
-			listNames(names), each.step.Name, foreachIdentityHint, each.step.Name))}
+	return errs
 }
 
 // identityRefusal returns why the process of step cannot get the credentials
