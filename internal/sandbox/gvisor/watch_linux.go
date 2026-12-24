@@ -36,8 +36,9 @@ const (
 	// keeps its memory, and what it writes to its files.
 	memoryFile      = "/memfd:runsc-memory (deleted)"
 	filestorePrefix = "runsc-filestore"
-	// limitSaveTimeout bounds the save at the memory limit, during which the
-	// sandbox holds its memory; a save of a full disk takes minutes.
+	// limitSaveTimeout bounds how long runsc writes the save at the memory
+	// limit, while the sandbox holds its memory; a save of a full disk takes
+	// minutes.
 	limitSaveTimeout = 30 * time.Minute
 )
 
@@ -204,24 +205,17 @@ func (s *Sandbox) limit(l Limit) {
 
 // endAtLimit saves the files of the sandbox, which uses used bytes of
 // memory, and ends it, as Stop does: the save pauses the sandbox, so that
-// its memory grows no more, and keeps no file in memory. While another save
-// runs, the sandbox ends at once instead, since the watch must not wait;
-// that save may have its files already.
+// its memory grows no more, and keeps no file in memory. While runsc writes
+// another save, which pauses the sandbox too, the save at the limit follows
+// it. When a stop saves and ends the sandbox already, endAtLimit waits for
+// that save instead.
 func (s *Sandbox) endAtLimit(used int64) {
 	text := fmt.Sprintf("the sandbox used %s of memory, over its limit of %s, and Dagu ended it",
 		formatSize(used), formatSize(s.cfg.Memory))
 	s.limit(Limit{Ended: true, Text: text})
-	if !s.saving.TryLock() {
-		s.mu.Lock()
-		s.failure = errors.New(text)
-		s.mu.Unlock()
-		_ = s.runsc.Process.Kill()
-		return
-	}
-	defer s.saving.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), limitSaveTimeout)
 	defer cancel()
-	if err := s.saveAndEnd(ctx); err != nil {
+	if err := s.save(ctx, false); err != nil {
 		s.mu.Lock()
 		s.failure = fmt.Errorf("%s, without a save of its files: %w", text, err)
 		s.mu.Unlock()

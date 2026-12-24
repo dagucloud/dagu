@@ -107,13 +107,12 @@ type Sandbox struct {
 	// watching counts the goroutines of the watch.
 	watching sync.WaitGroup
 
-	// saving is held by the save that runs, of Save, of Stop, or at the
-	// memory limit, so that one runs at a time. It guards stopped, which is
-	// set by the first save that ends the sandbox, and stopErr, how that
-	// save ended.
-	saving  sync.Mutex
-	stopped bool
-	stopErr error
+	// saving is held while runsc writes a save, and guards final, the save
+	// that ends the sandbox, once one began. publishing is held while a save
+	// is put in place. Method save tells how they order saves.
+	saving     sync.Mutex
+	final      *finalSave
+	publishing sync.Mutex
 
 	mu       sync.Mutex
 	shared   map[fileID]string
@@ -650,12 +649,7 @@ func fdPath(fd int) string {
 // The sandbox pauses while runsc writes the save, for a part of Save. Once
 // a save ended the sandbox, Save returns how that save ended.
 func (s *Sandbox) Save(ctx context.Context) error {
-	s.saving.Lock()
-	defer s.saving.Unlock()
-	if s.stopped {
-		return s.stopErr
-	}
-	return s.checkpoint(ctx, true)
+	return s.save(ctx, true)
 }
 
 // Stop saves what the sandbox wrote to its files, and ends it. It returns
@@ -663,32 +657,13 @@ func (s *Sandbox) Save(ctx context.Context) error {
 // and the files of the last save stay; Err tells how the sandbox ended.
 // Once a save ended the sandbox, Stop returns how that save ended.
 func (s *Sandbox) Stop(ctx context.Context) error {
-	s.saving.Lock()
-	err := s.saveAndEnd(ctx)
-	s.saving.Unlock()
+	err := s.save(ctx, false)
 	select {
 	case <-s.done:
 	case <-ctx.Done():
 		s.Kill()
 	}
 	return err
-}
-
-// saveAndEnd saves the files and ends the sandbox, unless a save ended it
-// already, and returns how the save ended. It kills runsc when the save
-// fails, and does not wait for the end, so that the watch can call it.
-// The caller holds saving.
-func (s *Sandbox) saveAndEnd(ctx context.Context) error {
-	if !s.stopped {
-		s.mu.Lock()
-		s.stopping = true
-		s.mu.Unlock()
-		s.stopped, s.stopErr = true, s.checkpoint(ctx, false)
-		if s.stopErr != nil {
-			_ = s.runsc.Process.Kill()
-		}
-	}
-	return s.stopErr
 }
 
 // pid returns the process ID of the sandbox on the host.

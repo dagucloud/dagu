@@ -90,6 +90,39 @@ func TestStepDuringSave(t *testing.T) {
 	assert.Equal(t, "idle 1048576000", mustSh(t, next, "echo $(cat /root/file) $(stat -c %s /root/big)"))
 }
 
+// TestLimitDuringSave checks that a sandbox that ends at its memory limit
+// while Dagu saves it keeps what a step wrote during that save, after runsc
+// wrote it.
+func TestLimitDuringSave(t *testing.T) {
+	requireHost(t)
+	req := named("limit-during-save")
+	req.Sandbox.Memory = 256 << 20
+	req.Sandbox.Disk = 3 << 30
+	dir := namedDir("limit-during-save")
+	sb := open(t, req)
+	// A large file makes the save last long enough for two steps.
+	mustSh(t, sb, "dd if=/dev/urandom of=/root/big bs=1M count=2000 2>/dev/null")
+	require.NoError(t, sb.Close())
+	awaitCapture(t, dir)
+	sb = open(t, req)
+	mustSh(t, sb, "echo kept > /root/file")
+	require.NoError(t, sb.Close())
+	require.Empty(t, lastSave(dir), "the save ended before the step that ends the sandbox")
+	sb = open(t, req)
+	// Writers that grow at once reach twice the limit before a kill, which
+	// ends the sandbox at once.
+	require.ErrorContains(t, fillMemory(t, sb, 4, 200), "Dagu ended it")
+	require.NoError(t, sb.Close())
+
+	var log syncBuffer
+	req.Log = &log
+	sb = open(t, req)
+	defer func() { _ = sb.Close() }()
+	assert.Equal(t, "kept 2097152000 empty",
+		mustSh(t, sb, "echo $(cat /root/file) $(stat -c %s /root/big) $(test -e /mnt/fill/1 || echo empty)"))
+	assert.NotContains(t, log.String(), "may lack changes")
+}
+
 // TestTerm checks that SIGTERM to the owner saves and stops the sandbox: a
 // command that runs in it fails as in a sandbox that ends, and the next
 // step finds the files.
@@ -191,6 +224,16 @@ func watchSaves(t *testing.T, dir string) func() bool {
 			}
 		}
 	}
+}
+
+// awaitCapture waits until runsc began and then ended to write a save of
+// the sandbox in dir, which pauses the sandbox. Dagu then puts the save in
+// place.
+func awaitCapture(t *testing.T, dir string) {
+	t.Helper()
+	writing := func() bool { return len(processes(filepath.Join(dir, "sandbox"), "fscheckpoint")) > 0 }
+	eventually(t, time.Minute, writing, "runsc writes a save")
+	eventually(t, time.Minute, func() bool { return !writing() }, "runsc wrote the save")
 }
 
 // lastSave returns the folder of the last save of the sandbox in dir, or
