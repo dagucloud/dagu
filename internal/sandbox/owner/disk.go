@@ -71,12 +71,19 @@ type box struct {
 // after the deletions.
 type diskFullError struct {
 	used, max int64
-	kept      []box
+	// newImage tells that the image of the new sandbox stayed, which no
+	// sandbox needs.
+	newImage bool
+	kept     []box
 }
 
 func (e *diskFullError) Error() string {
-	msg := fmt.Sprintf("the images, builds of agent CLIs, and sandboxes of this host take %s, and sandbox.max_disk is %s: Dagu deleted each image that no sandbox needs, each build of an agent CLI that no step or shell uses, and each stopped named sandbox in which no person opened a shell",
-		formatBytes(e.used), formatBytes(e.max))
+	images := "each image that no sandbox needs"
+	if e.newImage {
+		images = "each image that neither a sandbox nor the new sandbox needs"
+	}
+	msg := fmt.Sprintf("the images, builds of agent CLIs, and sandboxes of this host take %s, and sandbox.max_disk is %s: Dagu deleted %s, each build of an agent CLI that no step or shell uses, and each stopped named sandbox in which no person opened a shell",
+		formatBytes(e.used), formatBytes(e.max), images)
 	if len(e.kept) == 0 {
 		return msg
 	}
@@ -262,7 +269,7 @@ func (s space) expire(ctx context.Context, u *usage, before time.Time) error {
 // fit deletes images that no sandbox needs and builds of agent CLIs that no
 // step or shell holds, and then stopped named sandboxes, each in the order
 // of their last use, until the space in use is below max_disk. It never
-// deletes the image keep.
+// deletes keep, the image of the new sandbox, or "" for none.
 func (s space) fit(ctx context.Context, u *usage, keep digest.Digest) error {
 	for u.total >= s.limits.MaxDisk {
 		i := slices.IndexFunc(u.images, func(img image.Image) bool {
@@ -282,7 +289,7 @@ func (s space) fit(ctx context.Context, u *usage, keep digest.Digest) error {
 				return err
 			}
 		default:
-			return &diskFullError{used: u.total, max: s.limits.MaxDisk, kept: u.kept}
+			return &diskFullError{used: u.total, max: s.limits.MaxDisk, newImage: keep != "" && u.needs[keep] == 0, kept: u.kept}
 		}
 	}
 	return nil

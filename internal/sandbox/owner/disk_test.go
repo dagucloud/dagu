@@ -125,10 +125,11 @@ func TestFitBuilds(t *testing.T) {
 }
 
 // When the space in use stays over max_disk, the error names the limit and
-// the sandboxes that only a person can delete.
+// the sandboxes that only a person can delete. The image of the new
+// sandbox stays, and the error tells so when no sandbox needs it.
 func TestFitFull(t *testing.T) {
 	host := tempDir(t)
-	img := addImage(t, host, "a")
+	img, imgNew := addImage(t, host, "a"), addImage(t, host, "new")
 	kept := addBox(t, host, "shell", img, 100*mib, time.Now())
 	require.NoError(t, os.WriteFile(filepath.Join(kept, keptFile), nil, fileMode))
 	lim := testLimits
@@ -137,9 +138,13 @@ func TestFitFull(t *testing.T) {
 	u, err := s.usage("")
 	require.NoError(t, err)
 
-	err = s.fit(context.Background(), u, "")
-	require.ErrorContains(t, err, "and sandbox.max_disk is 50.0 MiB: Dagu deleted each image that no sandbox needs, each build of an agent CLI that no step or shell uses, and each stopped named sandbox in which no person opened a shell")
+	err = s.fit(context.Background(), u, imgNew)
+	require.ErrorContains(t, err, "and sandbox.max_disk is 50.0 MiB: Dagu deleted each image that neither a sandbox nor the new sandbox needs, each build of an agent CLI that no step or shell uses, and each stopped named sandbox in which no person opened a shell")
 	require.ErrorContains(t, err, "Only a person can delete the named sandboxes in which a person opened a shell: default/shell (100.0 MiB)")
+	assert.ElementsMatch(t, []digest.Digest{img, imgNew}, digests(t, s.images))
+
+	err = s.fit(context.Background(), u, img)
+	require.ErrorContains(t, err, "and sandbox.max_disk is 50.0 MiB: Dagu deleted each image that no sandbox needs, each build of an agent CLI that no step or shell uses, and each stopped named sandbox in which no person opened a shell")
 	assert.DirExists(t, kept)
 	assert.Equal(t, []digest.Digest{img}, digests(t, s.images))
 }
