@@ -5,13 +5,19 @@ package spec117_sandbox_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
 
-// downloadLine starts the line of a step's log about the download of a
-// build of a CLI.
-const downloadLine = "Dagu downloads "
+const (
+	// downloadLine starts the line of a step's log about the download of a
+	// build of a CLI.
+	downloadLine = "Dagu downloads "
+	// buildsTimeout is the budget of a run that pulls node:26 and downloads
+	// four builds of CLIs, about 1.3 GB in all.
+	buildsTimeout = 8 * time.Minute
+)
 
 // claudeStub is a CLI of the provider claude: it tells how it ran, or fails
 // as a CLI without a sign-in, or waits, by the prompt.
@@ -83,24 +89,26 @@ func TestSandboxAgent(t *testing.T) {
 }
 
 // Dagu adds the vendor's build of a CLI that a sandbox lacks, once for the
-// host: the build for glibc to an image with glibc, the static build of
-// codex, and the build for musl to an image with musl. Each starts.
+// host: the build for glibc to an image with glibc, the static builds of
+// codex and goose, and the build for musl to an image with musl. Each
+// starts. goose run takes no --version, so goose shows its help instead.
 func TestSandboxAgentBuilds(t *testing.T) {
 	t.Parallel()
 
 	h := newSandboxHost(t)
+	h.dagu = h.dagu.WithCommandTimeout(buildsTimeout)
 	steps := h.run(t, 0, "run_agent_builds.yaml")
 
-	for name, version := range map[string]string{
+	for name, output := range map[string]string{
 		"claude":       "2.1.353 (Claude Code)",
 		"claude_again": "2.1.353 (Claude Code)",
 		"claude_musl":  "2.1.353 (Claude Code)",
-		"codex":        "codex-exec 0.180.0",
-		"goose":        "1.64.0",
+		"codex":        "codex-cli-exec 0.180.0",
+		"goose":        "Usage: goose run",
 	} {
 		s := steps[name]
 		require.Equal(t, "succeeded", s.Status, "%s: %s", name, s.Error)
-		require.Contains(t, s.Stdout, version, name)
+		require.Contains(t, s.Stdout, output, name)
 	}
 	require.Contains(t, steps["claude"].Stderr, downloadLine+"claude 2.1.353")
 	require.NotContains(t, steps["claude_again"].Stderr, downloadLine)
