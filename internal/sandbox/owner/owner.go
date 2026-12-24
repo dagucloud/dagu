@@ -14,11 +14,13 @@ import (
 	"log"
 	"net"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -219,6 +221,8 @@ func (o *owner) open() error {
 
 // serve runs the loop until the owner ends.
 func (o *owner) serve() error {
+	term := make(chan os.Signal, 1)
+	signal.Notify(term, syscall.SIGTERM)
 	if o.cfg.RunLock != "" {
 		go o.awaitRunEnd()
 	}
@@ -243,6 +247,8 @@ func (o *owner) serve() error {
 			event()
 		case <-saved:
 			o.saveEnded()
+		case <-term:
+			o.terminate()
 		case <-o.ended:
 			return nil
 		}
@@ -636,6 +642,14 @@ func (o *owner) settle() {
 		o.end(nil)
 	})
 	o.idle = idle
+}
+
+// terminate saves and stops the sandbox, and ends the owner, on SIGTERM.
+// Commands that run end with the sandbox: a wait for them could outlast
+// the time before a SIGKILL follows, which loses the save.
+func (o *owner) terminate() {
+	o.stop()
+	o.end(nil)
 }
 
 // end ends the owner, after err, which the log gets.

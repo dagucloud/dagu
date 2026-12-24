@@ -13,12 +13,15 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
+
+	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 )
 
 // TestOwnerDir checks that the owner, which outlives the process of the
@@ -84,6 +87,29 @@ func TestStepDuringSave(t *testing.T) {
 	defer func() { _ = next.Close() }()
 	assert.Empty(t, log.String(), "the step heard of no lost or deleted files")
 	assert.Equal(t, "idle 1048576000", mustSh(t, next, "echo $(cat /root/file) $(stat -c %s /root/big)"))
+}
+
+// TestTerm checks that SIGTERM to the owner saves and stops the sandbox: a
+// command that runs in it fails as in a sandbox that ends, and the next
+// step finds the files.
+func TestTerm(t *testing.T) {
+	requireHost(t)
+	req := named("term")
+	dir := namedDir("term")
+	sb := open(t, req)
+	defer func() { _ = sb.Close() }()
+	mustSh(t, sb, "echo kept > /root/file")
+	done := startSh(t, sb, "echo started; exec sleep 1005")
+	owned := owners(dir)
+	require.Len(t, owned, 1)
+	require.NoError(t, syscall.Kill(owned[0], syscall.SIGTERM))
+	assert.ErrorIs(t, <-done, guest.ErrEnded)
+	eventually(t, time.Minute, func() bool { return len(owners(dir)) == 0 }, "the owner ended")
+	assert.Empty(t, sandboxProcesses(dir), "no process of the sandbox is left")
+
+	next := open(t, req)
+	defer func() { _ = next.Close() }()
+	assert.Equal(t, "kept", mustSh(t, next, "cat /root/file"))
 }
 
 // TestUnremovedSave checks that a save is no failed save when Dagu cannot
