@@ -121,9 +121,14 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to create command: %w", err)
 	}
+	return e.startAndWait(ctx, start)
+}
 
-	// The setup above runs unlocked, so a stop during it lands here and the
-	// command does not start; a later stop reaches the started process.
+// startAndWait starts the process of the command with start, and waits for
+// it to end.
+func (e *commandExecutor) startAndWait(ctx context.Context, start func() (stepprocess.Process, error)) error {
+	// The setup of Run runs unlocked, so a stop during it lands here and the
+	// command does not start; a later stop reaches the process.
 	e.mu.Lock()
 	if e.stoppedBeforeStart {
 		e.mu.Unlock()
@@ -229,18 +234,19 @@ func (e *commandExecutor) Stop(intent cmdutil.TerminationIntent) error {
 
 func (e *commandExecutor) stop(req cmdutil.StopRequest) error {
 	e.mu.Lock()
-	defer e.mu.Unlock()
-
-	if e.process == nil {
-		// A signal for a process that does not exist yet cannot be
-		// delivered; only a termination is kept, as a reason not to start.
-		if req.Intent.IsTermination() {
-			e.stoppedBeforeStart = true
-			e.opener.Stop()
-		}
+	process := e.process
+	// A signal for a process that does not exist yet cannot be delivered;
+	// only a termination is kept, as a reason not to start.
+	if process == nil && req.Intent.IsTermination() {
+		e.stoppedBeforeStart = true
+		e.opener.Stop()
+	}
+	e.mu.Unlock()
+	if process == nil {
 		return nil
 	}
-	return e.process.Stop(req)
+	// A stop in a sandbox can wait for the sandbox, so it runs unlocked.
+	return process.Stop(req)
 }
 
 // resolveStdinPath expands a leading tilde and anchors a relative path to the

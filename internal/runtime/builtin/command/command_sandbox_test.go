@@ -7,15 +7,23 @@ package command
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/stepprocess"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/guest/guesttest"
 )
 
 // A program of a sandbox, as of an earlier step, can replace the stdin file
@@ -54,6 +62,57 @@ func TestSandboxedStepLinks(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, file.Close())
 	require.NoError(t, host.makeDir())
+}
+
+// A stop, a kill, or a timeout ends a sandboxed command whose start init
+// never answers, and neither a stop nor a kill waits for that start. A step
+// that stopped so ran no command, and keeps its exit code.
+func TestSandboxedStartUnanswered(t *testing.T) {
+	for name, tc := range map[string]struct {
+		end  func(*commandExecutor) error
+		want error
+	}{
+		"stop": {
+			end:  func(e *commandExecutor) error { return e.Stop(cmdutil.TerminationFromSignal(syscall.SIGTERM)) },
+			want: stepprocess.ErrStoppedBeforeStart,
+		},
+		"kill": {
+			end:  func(e *commandExecutor) error { return e.Kill(syscall.SIGKILL) },
+			want: stepprocess.ErrStoppedBeforeStart,
+		},
+		"timeout": {want: context.DeadlineExceeded},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := setupTestContext(t, nil, ir.Step{})
+			if tc.end == nil {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 200*time.Millisecond)
+				defer cancel()
+			}
+			cmd, init := guesttest.Unanswered(t, ctx)
+			e := &commandExecutor{config: &commandConfig{}, stderrTail: executor.NewTailWriter(io.Discard, 0)}
+			ran := make(chan error, 1)
+			go func() {
+				ran <- e.startAndWait(ctx, func() (stepprocess.Process, error) { return stepprocess.StartSandboxed(ctx, cmd), nil })
+			}()
+			if tc.end != nil {
+				<-init.Started
+				ended := make(chan error, 1)
+				go func() { ended <- tc.end(e) }()
+				select {
+				case err := <-ended:
+					require.NoError(t, err)
+				case <-time.After(5 * time.Second):
+					t.Fatal("the stop waited for the start")
+				}
+			}
+			require.ErrorIs(t, <-ran, tc.want)
+			<-init.Closed
+			if tc.end != nil {
+				assert.Zero(t, e.ExitCode())
+			}
+		})
+	}
 }
 
 // tempDir returns a new folder with no symbolic link in its path, as /tmp
