@@ -300,12 +300,18 @@ func (o *owner) tellSlotWait() {
 // canceled starts anew if a step asked meanwhile.
 func (o *owner) slotTaken(slot *held, err error) {
 	o.taking, o.slotWait = nil, ""
-	switch {
-	case slot != nil:
+	if slot != nil {
 		o.slot = slot
-	case errors.Is(err, context.Canceled):
-	case len(o.queue) > 0:
+	}
+	switch {
+	case err == nil, err == context.Canceled:
+		// The cancel alone needs no word; one joined with an error does.
+	case slot == nil && !errors.Is(err, context.Canceled) && len(o.queue) > 0:
 		o.refuse(o.queue[0], fmt.Errorf("take a place among the sandboxes that run on this host: %w", err))
+	default:
+		// The wait took a place or was canceled but did not free its turn,
+		// or no step waits to hear why it failed.
+		o.log.Printf("take a place among the sandboxes that run on this host: %v", err)
 	}
 	o.advance()
 }
