@@ -1,0 +1,40 @@
+# Go 1.27.5 fixes these flaws, but no gVisor release is built with it yet.
+# Dagu ships the binaries of a gVisor release as they are, so it cannot
+# rebuild them.
+#
+# The binaries do not link net/http or mime/multipart. They do link
+# encoding/json, which reads files that Dagu and gVisor write.
+#
+# Remove an entry once internal/sandbox/gvisor pins a release built with
+# Go 1.27.5 or later. The scan reports the flaws again after expired_at.
+vulnerabilities:
+  - id: CVE-2026-97044
+    paths:
+      - usr/local/bin/dagu-sandbox/runsc
+      - usr/local/bin/dagu-sandbox/gvisor-bin/gvisor_sentry
+    expired_at: 2027-01-31
+    statement: net/http is not linked.
+  - id: CVE-2026-97048
+    paths:
+      - usr/local/bin/dagu-sandbox/runsc
+      - usr/local/bin/dagu-sandbox/gvisor-bin/gvisor_sentry
+    expired_at: 2027-01-31
+    statement: net/http and mime/multipart are not linked.
+  - id: CVE-2026-97049
+    paths:
+      - usr/local/bin/dagu-sandbox/runsc
+      - usr/local/bin/dagu-sandbox/gvisor-bin/gvisor_sentry
+    expired_at: 2027-01-31
+    statement: mime/multipart is not linked.
+  - id: CVE-2026-97050
+    paths:
+      - usr/local/bin/dagu-sandbox/runsc
+      - usr/local/bin/dagu-sandbox/gvisor-bin/gvisor_sentry
+    expired_at: 2027-01-31
+    statement: encoding/json reads only files that Dagu and gVisor write.
+  - id: CVE-2026-97053
+    paths:
+      - usr/local/bin/dagu-sandbox/runsc
+      - usr/local/bin/dagu-sandbox/gvisor-bin/gvisor_sentry
+    expired_at: 2027-01-31
+    statement: net/http is not linked.
