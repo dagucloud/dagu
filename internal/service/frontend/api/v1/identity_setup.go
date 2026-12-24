@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -26,6 +27,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/pagination"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 )
@@ -162,7 +164,7 @@ func (a *API) identityDAG(ctx context.Context, name string) (*ir.DAG, error) {
 		dag, err = a.libraryDAGByLink(ctx, listed, dag)
 	}
 	if errors.Is(err, persis.ErrDAGNotFound) || errors.Is(err, os.ErrNotExist) {
-		return nil, &Error{Code: api.ErrorCodeNotFound, Message: fmt.Sprintf("There is no DAG %s. 'dagu ls' lists the DAGs by name", name), HTTPStatus: http.StatusNotFound}
+		return nil, a.noDAGFile(ctx, name)
 	}
 	if err != nil {
 		return nil, err
@@ -177,6 +179,24 @@ func (a *API) identityDAG(ctx context.Context, name string) (*ir.DAG, error) {
 		return nil, err
 	}
 	return dag, nil
+}
+
+// noDAGFile returns the error for name, which is no DAG's file name. It gives the
+// file name of a DAG that has name in its definition, as dagu ls lists it.
+func (a *API) noDAGFile(ctx context.Context, name string) error {
+	message := fmt.Sprintf("There is no DAG %s. 'dagu ls' lists the DAGs by name", name)
+	all := pagination.NewPaginator(1, math.MaxInt)
+	found, _, err := a.dagRepository.List(ctx, persis.DAGListOptions{Paginator: &all, Name: name})
+	if err != nil {
+		return err
+	}
+	for _, item := range found.Items {
+		if item.Name == name && a.requireWorkspaceVisible(ctx, dagWorkspaceName(item.DAG)) == nil {
+			message = fmt.Sprintf("The DAG %s is in the file %s. Use the name of the file", name, item.ID)
+			break
+		}
+	}
+	return &Error{Code: api.ErrorCodeNotFound, Message: message, HTTPStatus: http.StatusNotFound}
 }
 
 // identityOwnerOf returns the owner that dag, the DAG of file, is. It refuses a

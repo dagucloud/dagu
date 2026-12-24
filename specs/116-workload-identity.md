@@ -705,13 +705,15 @@ key only when the admin uploads it.
 
 | Argument | Meaning |
 | --- | --- |
-| `<dag>` | The DAG, by the name of its file. A path is refused, with the command that has the name |
+| `<dag>` | The DAG, by the name of its file. For the `name` in a DAG's definition, the error gives the file, and for a path the command to run instead |
 | `--identity` | Which of the DAG's identities, when it has several: the name of a connection, the provider of a target, or the target, such as the ARN of a role |
 | `--library` | The DAG is one of the library |
 | `--namespace`, or `--workspace` while namespaces are off | As for `dagu connection` |
 
 - The provider, the settings, the scope, and the audience are always those of
   the identity in the DAG.
+- The server finds the DAGs that it lists. A file in a subdirectory, which only
+  `dagu start` runs, by its path, is not one of them, so neither command takes it.
 - `--identity` alone, without a DAG, names an identity connection whose scope is
   `namespace` or `server`.
 - `--identity` can also name a connection that the DAG does not use yet, so that

@@ -200,7 +200,7 @@ func TestIdentitySetupOfConnection(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthServer(t, withIdentity(t))
 	admin := setupClient{server: server, token: getAdminToken(t, server)}
-	writeDAG(t, server.Config.Paths.DAGsDir, "of-ops.yaml", "labels: [workspace=ops]\n"+awsDAG)
+	writeDAG(t, server.Config.Paths.DAGsDir, "of-ops.yaml", "name: ops-report\nlabels: [workspace=ops]\n"+awsDAG)
 	writeDAG(t, server.Config.Paths.DAGsDir, "plain.yaml", plainDAG)
 
 	serverID := admin.status(t).ServerId
@@ -247,6 +247,8 @@ func TestIdentitySetupOfConnection(t *testing.T) {
 	viewer.do(t, api.IdentityRequest{}, http.StatusBadRequest)
 	assert.Contains(t, viewer.do(t, named("missing"), http.StatusNotFound).Body, "no connection missing")
 	assert.Contains(t, viewer.do(t, of("missing"), http.StatusNotFound).Body, "There is no DAG missing")
+	// 'dagu ls' lists a DAG by the name in its definition.
+	assert.Contains(t, viewer.do(t, of("ops-report"), http.StatusNotFound).Body, "is in the file of-ops")
 	// A DAG uses the connections of its own workspace only.
 	ofOps := api.IdentityRequest{Identity: new("warehouse"), Dag: new("of-ops")}
 	viewer.do(t, ofOps, http.StatusNotFound)
@@ -259,6 +261,7 @@ func TestIdentitySetupOfConnection(t *testing.T) {
 	outsider := setupClient{server: server, token: createAPIKey(t, server, admin.token, request).Key}
 	outsider.do(t, named("api"), http.StatusNotFound)
 	outsider.do(t, of("of-ops"), http.StatusNotFound)
+	assert.Contains(t, outsider.do(t, of("ops-report"), http.StatusNotFound).Body, "There is no DAG ops-report")
 	admin.query, outsider.query = "?workspace=lab", "?workspace=lab"
 	oidc.Identity.Scope = new(api.ConnectionIdentityScopeNamespace)
 	admin.connect(t, oidc)
