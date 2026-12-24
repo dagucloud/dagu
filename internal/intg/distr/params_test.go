@@ -5,6 +5,9 @@ package distr_test
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -198,6 +201,70 @@ steps:
 	require.Len(t, status.Nodes, 2)
 	assert.Equal(t, "content_hash=sha256:abc123", nodeOutputValue(t, status.Nodes[0], "SHELL_VALUE"))
 	assert.JSONEq(t, `{"content_hash":"sha256:abc123"}`, nodeOutputValue(t, status.Nodes[1], "PARAMS_JSON"))
+}
+
+// The worker evaluates a param's eval once, whatever starts the run: the
+// command that starts or queues it, the scheduler, and the coordinator run no
+// eval. Each eval records the process that ran it. The worker and coordinator
+// share the process of the test.
+func TestParams_DistributedEvalRunsOnceOnTheWorker(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX command snippets")
+	}
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name    string
+		trigger func(t *testing.T, f *testFixture)
+		queued  bool
+	}{
+		{name: "Start", trigger: func(t *testing.T, f *testFixture) { require.NoError(t, f.start()) }},
+		{name: "Enqueue", trigger: func(t *testing.T, f *testFixture) { require.NoError(t, f.enqueue()) }, queued: true},
+		{name: "Catchup", trigger: func(t *testing.T, f *testFixture) {
+			_, err := f.enqueueCatchup(time.Now())
+			require.NoError(t, err)
+		}, queued: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			evals := filepath.Join(t.TempDir(), "evals")
+			f := newTestFixture(t, fmt.Sprintf(`
+worker_selector:
+  test: "true"
+params:
+  - name: region
+    default: eu
+  - name: stamp
+    eval: '$(echo $PPID >> "%s"; echo ${params.region}-stamp)'
+env:
+  - STAMP: ${params.stamp}
+steps:
+  - name: show
+    run: echo "$STAMP"
+    output: SHOWN
+`, evals), withCoordinatorEnabled())
+			defer f.cleanup()
+
+			tt.trigger(t, f)
+			if tt.queued {
+				f.waitForQueued()
+				queued, err := f.latestStatus()
+				require.NoError(t, err)
+				assert.Equal(t, []string{"region=eu"}, queued.ParamsList)
+				assert.NoFileExists(t, evals)
+				f.startScheduler(30 * time.Second)
+			}
+
+			f.waitForStatus(ir.Succeeded, executionStatusTimeout())
+			status := f.requireRanOn(ir.Succeeded, "worker-1")
+			assert.Equal(t, []string{"region=eu", "stamp=eu-stamp"}, status.ParamsList)
+			assert.Equal(t, "eu-stamp", nodeOutputValue(t, status.Nodes[0], "SHOWN"))
+			ran, err := os.ReadFile(evals)
+			require.NoError(t, err)
+			assert.Equal(t, fmt.Sprintf("%d\n", os.Getpid()), string(ran))
+		})
+	}
 }
 
 func readDistributedSubAttemptStatus(t *testing.T, f *testFixture, rootRef ir.DAGRunRef, subRunID string) *ir.DAGRunStatus {

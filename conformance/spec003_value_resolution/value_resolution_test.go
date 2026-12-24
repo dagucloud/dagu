@@ -279,3 +279,37 @@ func TestStepWorkingDirResolvesStepOutput(t *testing.T) {
 	result.ExpectExitCode(0)
 	dagu.ExpectFileContent("worktree/marker.txt", "resolved\n")
 }
+
+// A run evaluates a param's eval once, as it starts: the command that queues
+// the run evaluates nothing. The eval reads neither the root env nor a dotenv
+// file, which resolve after it.
+func TestParamEvalRunsOnceInTheRun(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the DAG uses POSIX commands")
+	}
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	dagu.WriteFile("param_eval.env", "FROM_DOTENV=dotenv\n")
+	home := []string{"DAGU_HOME=" + t.TempDir()}
+
+	dagu.RunWithEnv(home, "enqueue", "param_eval_once.yaml").ExpectExitCode(0)
+	dagu.ExpectNoFile("evals.txt")
+
+	dagu.RunWithEnv(home, "start", "param_eval_once.yaml").ExpectExitCode(0)
+	dagu.ExpectFileContent("evals.txt", "job\n")
+	dagu.ExpectFileContent("id.txt", "id=job-- env=job--\n")
+}
+
+// A queue that reads a param places the run before it starts, so the command
+// that queues the run evaluates the param.
+func TestParamEvalForTheQueueRunsAsTheRunIsQueued(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the DAG uses POSIX commands")
+	}
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	dagu.RunWithEnv([]string{"DAGU_HOME=" + t.TempDir()}, "enqueue", "param_eval_queue.yaml").ExpectExitCode(0)
+	dagu.ExpectFileContent("evals.txt", "placed\n")
+}
