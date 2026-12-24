@@ -99,7 +99,7 @@ dagu identity test etl               # sends the token that a run gets
 - Give the role the permissions that the DAG needs. The script grants none.
 - The script is for a Unix shell. On Windows, that is WSL. It needs `jq` to edit what exists: a role in AWS, and an auth mount or a role in Vault. `--format keys` always needs it for Vault.
 - `--format terraform` prints a Terraform configuration instead. `references/cli.md` lists the flags and the roles that the commands need.
-- After `dagu identity rotate add`, send the new key to Google Cloud and Vault with `dagu identity setup etl --format keys | sh`, and only then run `dagu identity rotate activate`. The other providers fetch the keys from Dagu Cloud.
+- After `dagu identity rotate add`, send the new key to Google Cloud and Vault with `dagu identity setup etl --format keys > keys.sh`, which you read and then run with `sh keys.sh`. Only then run `dagu identity rotate activate`. The other providers fetch the keys from Dagu Cloud.
 - Do not run a setup script or a rotation for the user without being asked: the script changes their cloud account.
 
 ## Errors
@@ -108,7 +108,7 @@ dagu identity test etl               # sends the token that a run gets
 | --- | --- |
 | `this server cannot sign identity tokens: it is not connected to Dagu Cloud` | Connect the server: **Plan & features** in the web UI, or `dagu license activate <key>`. An offline license does not connect it |
 | The provider refuses the token | Run `dagu identity test <dag>`. It prints `iss`, `sub`, `aud`, and what the trust must hold. Run `dagu identity setup <dag>` again |
-| The provider refuses a new key | AWS and Azure can take up to one hour to fetch it. Google Cloud and Vault hold the keys: run `dagu identity setup <dag> --format keys \| sh` |
+| The provider refuses a new key | AWS and Azure can take up to one hour to fetch it. Google Cloud and Vault hold the keys: run `dagu identity setup <dag> --format keys > keys.sh`, read the script, then `sh keys.sh` |
 | `this server does not have the keys that Dagu Cloud has for it` | Restore the data directory that has the keys, or have an owner of the Dagu Cloud workspace allow the new key on the page that the message names |
 | `the clock of this server is wrong` | Set the clock. The server then sends its keys by itself |
 | `unknown field "identity"` | This Dagu is too old. Upgrade the server and every worker before a DAG names an identity |
