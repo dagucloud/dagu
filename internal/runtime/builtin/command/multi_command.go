@@ -5,6 +5,7 @@ package command
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -113,6 +114,12 @@ func (e *multiCommandExecutor) Run(ctx context.Context) error {
 		e.mu.Unlock()
 		var err error
 		if box, err = e.opener.open(ctx, log); err != nil {
+			// The step failed, although no command ran.
+			if !errors.Is(err, errStoppedBeforeStart) {
+				e.mu.Lock()
+				e.exitCode = 1
+				e.mu.Unlock()
+			}
 			return err
 		}
 		defer closeSandbox(ctx, box)
