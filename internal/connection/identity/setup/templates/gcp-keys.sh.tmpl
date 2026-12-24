@@ -1,5 +1,6 @@
 # This gives the pool provider the keys that the Dagu server publishes now, in
-# place of all that it holds. It changes nothing else.
+# place of all that it holds. It changes nothing else. Run it in a Unix shell. On
+# Windows, that is WSL.
 (
 set -e
 {{template "gcp-server.sh.tmpl" .}}

@@ -1,4 +1,4 @@
-{{notes "VAULT_ADDR must already name the Vault of the role. The CLI sends your token there, so set it only to a Vault that you know." "This setup makes the role trust one sub of one Dagu server. A new role gets no policy but the default one. Add token_policies separately. A role that exists keeps its policies and the subs that it trusts already. The script edits a mount or a role that exists with jq." "The auth mount serves this server alone. This document holds the keys that the server publishes now. After a key rotation, run a new one."}}
+{{shNotes "VAULT_ADDR must already name the Vault of the role. The CLI sends your token there, so set it only to a Vault that you know." "This setup makes the role trust one sub of one Dagu server. A new role gets no policy but the default one. Add token_policies separately. A role that exists keeps its policies and the subs that it trusts already. The script edits a mount or a role that exists with jq." "The auth mount serves this server alone. This document holds the keys that the server publishes now. After a key rotation, run a new one."}}
 (
 set -e
 {{template "vault-server.sh.tmpl" .}}
@@ -7,7 +7,9 @@ if exists vault read "auth/$mount/config"; then
 else
   if ! found=$(vault auth enable -path="$mount" jwt 2>&1); then
     case $found in
-    *'path is already in use'*) ;;
+    *'path is already in use'*)
+      echo "Writing the issuer and the keys of this Dagu server to the auth mount $mount, which has no config." >&2
+      ;;
     *)
       echo "$found" >&2
       exit 1
@@ -62,17 +64,17 @@ edited=$(printf '%s\n' "$config" | jq -r --arg issuer "$issuer" --arg audience "
   end')
 case $edited in
 foreign)
-  echo "$role exists, and this setup did not make it. Give the identity another role." >&2
+  echo "$role exists, and it is not as this setup makes one. Give the identity another role." >&2
   printf '%s\n' "$config" | jq '{role_type, bound_subject, bound_audiences, bound_claims}' >&2
   exit 1
   ;;
 unchanged)
-  echo 'Per {{.Per}}: the role trusts its sub already.' >&2
+  echo 'Per {{.Per}}: the bound_claims list its sub already. dagu identity test shows if the role accepts it.' >&2
   ;;
 *)
   echo "Adding to the bound_claims of $role: $sub" >&2
   edit "$role" "$config" "$edited" bound_claims
-  echo 'Per {{.Per}}: the role trusts its sub too.' >&2
+  echo 'Per {{.Per}}: the bound_claims list its sub now. dagu identity test shows if the role accepts it.' >&2
   ;;
 esac
 )

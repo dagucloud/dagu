@@ -9,6 +9,8 @@
 # The auth mount serves this server alone. This document holds the keys that
 # the server publishes now. After a key rotation, run a new one.
 #
+# Run this script in a Unix shell. On Windows, that is WSL.
+#
 # While steps run on the host of the Dagu server, DAG authors can mint a token
 # with any sub. A condition on one DAG or one namespace binds them only when
 # every run goes to workers.
@@ -57,7 +59,7 @@ edit() {
     # A write can reset what it leaves out, so all other settings must be as before.
     $before | del(.[$changed]) | with_entries(select(.value != $now[.key]))')
   if [ "$lost" != '{}' ]; then
-    printf 'Vault did not keep all settings of %s. Write these back: %s\n' "$target" "$lost" >&2
+    printf 'Vault did not keep all settings of %s. Write these back, since a second run does not show them: %s\n' "$target" "$lost" >&2
     exit 1
   fi
 }
@@ -85,7 +87,9 @@ if exists vault read "auth/$mount/config"; then
 else
   if ! found=$(vault auth enable -path="$mount" jwt 2>&1); then
     case $found in
-    *'path is already in use'*) ;;
+    *'path is already in use'*)
+      echo "Writing the issuer and the keys of this Dagu server to the auth mount $mount, which has no config." >&2
+      ;;
     *)
       echo "$found" >&2
       exit 1
@@ -140,17 +144,17 @@ edited=$(printf '%s\n' "$config" | jq -r --arg issuer "$issuer" --arg audience "
   end')
 case $edited in
 foreign)
-  echo "$role exists, and this setup did not make it. Give the identity another role." >&2
+  echo "$role exists, and it is not as this setup makes one. Give the identity another role." >&2
   printf '%s\n' "$config" | jq '{role_type, bound_subject, bound_audiences, bound_claims}' >&2
   exit 1
   ;;
 unchanged)
-  echo 'Per DAG: the role trusts its sub already.' >&2
+  echo 'Per DAG: the bound_claims list its sub already. dagu identity test shows if the role accepts it.' >&2
   ;;
 *)
   echo "Adding to the bound_claims of $role: $sub" >&2
   edit "$role" "$config" "$edited" bound_claims
-  echo 'Per DAG: the role trusts its sub too.' >&2
+  echo 'Per DAG: the bound_claims list its sub now. dagu identity test shows if the role accepts it.' >&2
   ;;
 esac
 )

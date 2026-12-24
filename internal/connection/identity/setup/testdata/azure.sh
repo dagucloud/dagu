@@ -5,6 +5,8 @@
 #
 # Sign in to the tenant 11111111-2222-4333-8444-555555555555 first.
 #
+# Run this script in a Unix shell. On Windows, that is WSL.
+#
 # While steps run on the host of the Dagu server, DAG authors can mint a token
 # with any sub. A condition on one DAG or one namespace binds them only when
 # every run goes to workers.
@@ -23,7 +25,7 @@ fi
 if [ -n "$managed_identity" ]; then
   subscription=${managed_identity#/subscriptions/}
   group=${subscription#*/*/}
-  echo "Adding the credential $name to the managed identity ${managed_identity##*/}: $sub" >&2
+  echo "Adding or updating the credential $name of the managed identity ${managed_identity##*/}: $sub" >&2
   az identity federated-credential create \
     --name="$name" \
     --identity-name="${managed_identity##*/}" \

@@ -1,4 +1,4 @@
-{{notes "This setup makes the role trust one sub of one Dagu server. A new role gets no permission. Attach its policies separately. A role that exists keeps its permissions and the subs that it trusts already. The script edits its trust policy with jq." "AWS fetches the keys from the issuer, which must answer on the internet."}}
+{{shNotes "This setup makes the role trust one sub of one Dagu server. A new role gets no permission. Attach its policies separately. A role that exists keeps its permissions and the subs that it trusts already. The script edits its trust policy with jq." "AWS fetches the keys from the issuer, which must answer on the internet."}}
 (
 set -e
 export AWS_PAGER=
@@ -81,10 +81,10 @@ edited=$(printf '%s\n' "$policy" | jq -r \
     else .Statement += [$statement]
     end')
 if [ "$edited" = unchanged ]; then
-  echo 'Per {{.Per}}: the role trusts its sub already.' >&2
+  echo 'Per {{.Per}}: the trust policy lists its sub already. dagu identity test shows if the role accepts it.' >&2
   exit
 fi
 echo "Adding to the trust policy of $arn: $sub" >&2
 aws iam update-assume-role-policy --role-name="$role" --policy-document="$edited"
-echo 'Per {{.Per}}: the role trusts its sub too.' >&2
+echo 'Per {{.Per}}: the trust policy lists its sub now. dagu identity test shows if the role accepts it.' >&2
 )

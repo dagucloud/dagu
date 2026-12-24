@@ -1,4 +1,4 @@
-{{notes "The credential trusts one sub of one Dagu server. It grants no role of its own: the DAG gets every role that the application or managed identity has." "Azure fetches the keys from the issuer, which must answer on the internet." (print "Sign in to the tenant " .TenantID " first.")}}
+{{shNotes "The credential trusts one sub of one Dagu server. It grants no role of its own: the DAG gets every role that the application or managed identity has." "Azure fetches the keys from the issuer, which must answer on the internet." (print "Sign in to the tenant " .TenantID " first.")}}
 (
 set -e
 echo 'Once per server: nothing. Azure trusts each sub by itself.' >&2
@@ -14,7 +14,7 @@ fi
 if [ -n "$managed_identity" ]; then
   subscription=${managed_identity#/subscriptions/}
   group=${subscription#*/*/}
-  echo "Adding the credential $name to the managed identity ${managed_identity##*/}: $sub" >&2
+  echo "Adding or updating the credential $name of the managed identity ${managed_identity##*/}: $sub" >&2
   az identity federated-credential create \
     --name="$name" \
     --identity-name="${managed_identity##*/}" \

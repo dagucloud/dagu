@@ -5,6 +5,8 @@
 #
 # AWS fetches the keys from the issuer, which must answer on the internet.
 #
+# Run this script in a Unix shell. On Windows, that is WSL.
+#
 # While steps run on the host of the Dagu server, DAG authors can mint a token
 # with any sub. A condition on one DAG or one namespace binds them only when
 # every run goes to workers.
@@ -104,10 +106,10 @@ edited=$(printf '%s\n' "$policy" | jq -r \
     else .Statement += [$statement]
     end')
 if [ "$edited" = unchanged ]; then
-  echo 'Per DAG: the role trusts its sub already.' >&2
+  echo 'Per DAG: the trust policy lists its sub already. dagu identity test shows if the role accepts it.' >&2
   exit
 fi
 echo "Adding to the trust policy of $arn: $sub" >&2
 aws iam update-assume-role-policy --role-name="$role" --policy-document="$edited"
-echo 'Per DAG: the role trusts its sub too.' >&2
+echo 'Per DAG: the trust policy lists its sub now. dagu identity test shows if the role accepts it.' >&2
 )

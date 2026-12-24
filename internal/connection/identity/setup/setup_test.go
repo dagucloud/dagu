@@ -335,7 +335,7 @@ func TestCLICalls(t *testing.T) {
 		assert.Empty(t, failingScript(t, script, "STUB_EXISTS=/config",
 			`STUB_CONFIG={"bound_issuer": "`+ownIssuer+`", "jwt_validation_pubkeys": [], "oidc_discovery_ca_pem": "-----BEGIN CERTIFICATE-----"}`), "a mount that fetches its keys")
 		_, err = execScript(t, script, "STUB_EXISTS=/config", "STUB_KEPT="+strings.Replace(vaultMountConfig, "by-the-admin", "", 1))
-		require.ErrorContains(t, err, `auth/dagu/osaka/config. Write these back: {"default_role":"by-the-admin"}`)
+		require.ErrorContains(t, err, `auth/dagu/osaka/config. Write these back, since a second run does not show them: {"default_role":"by-the-admin"}`)
 
 		// The CLI would send the admin's token to a Vault that the DAG names.
 		assert.Empty(t, failingScript(t, script, "VAULT_ADDR=https://vault.example.org"))
@@ -412,12 +412,12 @@ func TestCLICalls(t *testing.T) {
 			"another type":      `"role_type": "oidc"` + audiences + claims(issuer, `["x"]`),
 		} {
 			calls, err := run(settings)
-			require.ErrorContains(t, err, "this setup did not make it", name)
+			require.ErrorContains(t, err, "not as this setup makes one", name)
 			assert.Len(t, calls, mount, name)
 		}
 		calls, err = run(jwt, "STUB_FAILING_READ=-format=json auth/dagu/osaka/role/")
 		require.ErrorContains(t, err, "ServiceFailure")
-		require.NotContains(t, err.Error(), "did not make it")
+		require.NotContains(t, err.Error(), "not as this setup makes one")
 		assert.Len(t, calls, mount, "a role that cannot be read")
 	})
 }

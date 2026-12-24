@@ -1,6 +1,6 @@
 # This gives the auth mount the keys that the Dagu server publishes now, in
 # place of all that it holds. Its other settings and its roles stay. The script
-# edits the settings with jq.
+# edits the settings with jq. Run it in a Unix shell. On Windows, that is WSL.
 #
 # VAULT_ADDR must already name the Vault of the mount. The CLI sends your token
 # there, so set it only to a Vault that you know.
@@ -49,7 +49,7 @@ edit() {
     # A write can reset what it leaves out, so all other settings must be as before.
     $before | del(.[$changed]) | with_entries(select(.value != $now[.key]))')
   if [ "$lost" != '{}' ]; then
-    printf 'Vault did not keep all settings of %s. Write these back: %s\n' "$target" "$lost" >&2
+    printf 'Vault did not keep all settings of %s. Write these back, since a second run does not show them: %s\n' "$target" "$lost" >&2
     exit 1
   fi
 }
