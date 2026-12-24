@@ -66,15 +66,19 @@ func resolveConfigPaths(cfg *sshconn.Config, workDir string) {
 	}
 }
 
-// resolveSSHPath expands environment variables in a key or known_hosts path
-// and resolves the result against workDir when it is relative, leaving empty,
-// home-relative (~), and absolute paths for sshconn to handle.
+// resolveSSHPath resolves a key or known_hosts path against workDir when it
+// is relative after environment expansion. Other paths, including one that
+// expands to empty, home-relative (~), or absolute, are returned unchanged.
+// The result keeps its variable references, which sshconn expands.
 func resolveSSHPath(workDir, path string) string {
-	expanded := os.ExpandEnv(strings.TrimSpace(path))
-	if expanded == "" || strings.HasPrefix(expanded, "~") {
-		return expanded
+	trimmed := strings.TrimSpace(path)
+	expanded := os.ExpandEnv(trimmed)
+	// workpath.Resolve returns absolute and rooted paths unchanged.
+	if expanded == "" || strings.HasPrefix(expanded, "~") ||
+		workpath.Resolve(workDir, expanded) == expanded {
+		return path
 	}
-	return workpath.Resolve(workDir, expanded)
+	return workpath.Resolve(workDir, trimmed)
 }
 
 // configFromMap reads the connection a step or DAG sets in mapCfg.
