@@ -770,6 +770,31 @@ SELECT created_at FROM events ORDER BY rowid;
 	}
 }
 
+// A RETURNING clause on its own line returns its rows like one on the same
+// line.
+func TestSQLiteExecutor_ReturningOnNewLine(t *testing.T) {
+	t.Parallel()
+
+	const insert = "INSERT INTO users (name) VALUES ('alice')\nRETURNING id, name"
+	dsn := "file:" + filepath.ToSlash(filepath.Join(t.TempDir(), "test.db"))
+
+	run := func(step ir.Step) string {
+		step.ExecutorConfig = ir.ExecutorConfig{Type: "sqlite", Config: map[string]any{"dsn": dsn}}
+		exec, err := newSQLiteExecutor(t, context.Background(), step)
+		require.NoError(t, err)
+		var stdout bytes.Buffer
+		exec.SetStdout(&stdout)
+		exec.SetStderr(io.Discard)
+		require.NoError(t, exec.Run(context.Background()))
+		return stdout.String()
+	}
+
+	assert.Equal(t, "{\"id\":1,\"name\":\"alice\"}\n",
+		run(ir.Step{Name: "script", Script: "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);\n" + insert + ";"}))
+	assert.Equal(t, "{\"id\":2,\"name\":\"alice\"}\n",
+		run(ir.Step{Name: "query", Commands: []ir.CommandEntry{{CmdWithArgs: insert}}}))
+}
+
 func TestSQLiteExecutor_MaxRows(t *testing.T) {
 	t.Parallel()
 
@@ -3039,12 +3064,11 @@ func TestSplitStatements(t *testing.T) {
 func TestIsSelectQuery(t *testing.T) {
 	t.Parallel()
 
-	sqlite := sqlexec.CommentSyntax{}
-	postgres := sqlexec.PostgresComments
+	const sqlite, postgres = "?", "$"
 	tests := []struct {
-		query    string
-		syntax   sqlexec.CommentSyntax
-		expected bool
+		query       string
+		placeholder string
+		expected    bool
 	}{
 		{"SELECT * FROM users", sqlite, true},
 		{"  SELECT id FROM users", sqlite, true},
@@ -3056,6 +3080,14 @@ func TestIsSelectQuery(t *testing.T) {
 		{"CREATE TABLE users (id INT)", sqlite, false},
 		{"INSERT INTO users VALUES (1) RETURNING id", sqlite, true},
 		{"INSERT INTO users VALUES (1) RETURNING", sqlite, true},
+		{"INSERT INTO users VALUES (1)\nRETURNING id", sqlite, true},
+		{"insert into users values (1)\r\n\treturning\n\tid", postgres, true},
+		{"DELETE FROM users WHERE (id = 1)RETURNING(id)", postgres, true},
+		{"UPDATE users SET note = 'now RETURNING home'", sqlite, false},
+		{"DELETE FROM users -- no RETURNING here", postgres, false},
+		{"UPDATE users SET returning_at = 1", sqlite, false},
+		{"UPDATE users SET returning$flag = 1", sqlite, false},
+		{"UPDATE users SET returningé = 1", sqlite, false},
 		{"WITH cte AS (SELECT 1) SELECT * FROM cte", sqlite, true},
 		{"  WITH RECURSIVE cte AS (SELECT 1) SELECT * FROM cte", sqlite, true},
 		{"-- list numbers\nSELECT 1", sqlite, true},
@@ -3080,7 +3112,7 @@ func TestIsSelectQuery(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.query, func(t *testing.T) {
 			t.Parallel()
-			result := sqlexec.IsSelectQuery(tt.query, tt.syntax)
+			result := sqlexec.IsSelectQuery(tt.query, tt.placeholder)
 			assert.Equal(t, tt.expected, result, "query: %s", tt.query)
 		})
 	}
