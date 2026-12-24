@@ -274,15 +274,25 @@ func (r *Runner) validate(req executor.SubWorkflowRequest) error {
 	return nil
 }
 
+// uploadWorkspace gives the coordinator the workspace that a task of the child
+// refers to. A nil workspace has nothing to upload.
+func (r *Runner) uploadWorkspace(ctx context.Context, workspace *executor.SubWorkflowWorkspace) error {
+	if workspace == nil {
+		return nil
+	}
+	client, ok := r.dispatcher.(workspacebundle.Client)
+	if !ok {
+		return fmt.Errorf("dispatcher does not support workspace bundles")
+	}
+	if err := client.PutWorkspaceBundle(ctx, workspace.Descriptor, workspace.Archive); err != nil {
+		return fmt.Errorf("upload workspace bundle: %w", err)
+	}
+	return nil
+}
+
 func (r *Runner) dispatchStart(ctx context.Context, req executor.SubWorkflowRequest) error {
-	if req.Workspace != nil {
-		client, ok := r.dispatcher.(workspacebundle.Client)
-		if !ok {
-			return fmt.Errorf("dispatcher does not support workspace bundles")
-		}
-		if err := client.PutWorkspaceBundle(ctx, req.Workspace.Descriptor, req.Workspace.Archive); err != nil {
-			return fmt.Errorf("upload workspace bundle: %w", err)
-		}
+	if err := r.uploadWorkspace(ctx, req.Workspace); err != nil {
+		return err
 	}
 
 	task, err := r.buildStartTask(req)
@@ -320,6 +330,10 @@ func (r *Runner) dispatchRetryWithStatus(
 	includeDownstream bool,
 	bypassPreconditions bool,
 ) error {
+	if err := r.uploadWorkspace(ctx, req.Workspace); err != nil {
+		return err
+	}
+
 	task, err := r.buildRetryTask(req, stepName, previousStatus, includeDownstream, bypassPreconditions)
 	if err != nil {
 		return fmt.Errorf("failed to build retry coordinator task: %w", err)
