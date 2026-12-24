@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"context"
+	"os"
 	"slices"
 	"strings"
 
@@ -120,7 +121,7 @@ func withPreparedLocalExecution(
 	run func(dagrun.Attempt) error,
 ) error {
 	sweepAgentTurns(ctx, 0)
-	prepared, err := intake.PrepareLocalExecution(ctx.Context, intake.LocalRequest{
+	prepared, recordFailure, err := intake.PrepareLocalExecution(ctx.Context, intake.LocalRequest{
 		ProcRepository:   ctx.Persistence.ProcRepository,
 		DAGRunRepository: ctx.Persistence.DAGRunRepository,
 		DAG:              dag,
@@ -142,10 +143,30 @@ func withPreparedLocalExecution(
 		return err
 	}
 
-	prevProc := ctx.Proc
+	prevProc, prevRecordFailure := ctx.Proc, ctx.recordFailure
 	ctx.Proc = prepared.Proc
+	ctx.recordFailure = nil
+	// A workflow test reports the error of a case that could not run itself.
+	if opts.testSideEffects == nil {
+		ctx.recordFailure = func(cause error, statusOpts ...ir.StatusOption) {
+			statusOpts = append(statusOpts,
+				ir.WithParallelItem(opts.parallelItem),
+				ir.WithTargetNodes(opts.targetNodes),
+				ir.WithDates(opts.dates),
+				ir.WithDefaultSlot(opts.defaultSlot),
+				ir.WithNoReuse(opts.noReuse),
+			)
+			if err := recordFailure(cause, statusOpts...); err != nil {
+				logger.Warn(ctx, "Failed to record the failure of the dag-run",
+					tag.DAG(dag.Name),
+					tag.RunID(dagRunID),
+					tag.Error(err),
+				)
+			}
+		}
+	}
 	defer func() {
-		ctx.Proc = prevProc
+		ctx.Proc, ctx.recordFailure = prevProc, prevRecordFailure
 		// A record left behind makes the run look alive until it goes stale,
 		// so the failure is logged. It does not change the run's result.
 		if err := prepared.Proc.Stop(ctx); err != nil {
@@ -157,5 +178,24 @@ func withPreparedLocalExecution(
 		}
 	}()
 
-	return run(prepared.Attempt)
+	err = run(prepared.Attempt)
+	ctx.runFailed(err, nil)
+	return err
+}
+
+// runFailed records that the run that the command prepared failed with err,
+// unless err is nil or the run has a status, which the agent writes once it has
+// set up the run. Only the first failure counts, as its callers pass it on.
+// logFile is the log of the run, or nil when it has none.
+func (c *Context) runFailed(err error, logFile *os.File) {
+	record := c.recordFailure
+	if err == nil || record == nil {
+		return
+	}
+	c.recordFailure = nil
+	var opts []ir.StatusOption
+	if logFile != nil {
+		opts = append(opts, ir.WithLogFilePath(logFile.Name()))
+	}
+	record(err, opts...)
 }

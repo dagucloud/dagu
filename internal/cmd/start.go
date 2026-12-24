@@ -765,12 +765,13 @@ func executeDAGRun(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions) er
 
 // withDAGRunAgent opens the log file of a DAG run, builds the agent that runs
 // it, and calls run with both.
-func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, run func(*agent.Agent, *os.File) error) error {
+func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, run func(*agent.Agent, *os.File) error) (err error) {
 	logFile, err := ctx.OpenLogFile(d, dagRunID)
 	if err != nil {
 		return fmt.Errorf("failed to initialize log file for DAG %s: %w", d.Name, err)
 	}
 	defer func() {
+		ctx.runFailed(err, logFile)
 		_ = logFile.Close()
 	}()
 

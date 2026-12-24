@@ -37,6 +37,7 @@ import {
   useOpenSubRun,
   type SubRunStackEntry,
 } from '@/features/dags/components/common/SubRunStackModal';
+import { RunError } from '@/features/dags/components/common/RunSummaryBlocks';
 import ExecutionLog from '@/features/dags/components/dag-execution/ExecutionLog';
 import { HumanTaskResumeAlert } from '@/features/dags/components/human-task/HumanTaskResumeAlert';
 import { HumanTasksTab } from '@/features/dags/components/human-task/HumanTasksTab';
@@ -719,6 +720,13 @@ function LogBody({ run, details, step, fileName, selectTab }: RunTabProps) {
   }
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {/* A run that failed outside its steps has its reason here only: no
+          step names it, and the log can be empty. */}
+      {details.error && (
+        <div className="max-h-[50%] shrink-0 overflow-auto px-3 pt-2">
+          <RunError error={details.error} />
+        </div>
+      )}
       {/* The padding keeps the first row clear of the panel edges; the log
           scrolls inside this box. The facts of the run are in the run
           header. */}
