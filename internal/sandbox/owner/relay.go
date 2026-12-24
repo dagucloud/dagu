@@ -77,7 +77,7 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 	}
 	// The sandbox may have ended since the lease began. It keeps its place
 	// while a step uses it.
-	if err := o.run(l, func(text string) { _ = writeFrame(conn, reply{Note: text}) }); err != nil {
+	if err := o.run(func(text string) { _ = writeFrame(conn, reply{Note: text}) }); err != nil {
 		fail(err)
 		return
 	}

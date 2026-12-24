@@ -465,7 +465,7 @@ func (o *owner) advance() {
 			o.tellSlotWait()
 			return
 		}
-		if err := o.run(l, func(text string) { o.note(l, text) }); err != nil {
+		if err := o.run(func(text string) { o.note(l, text) }); err != nil {
 			o.refuse(l, err)
 			continue
 		}
@@ -668,10 +668,9 @@ func (o *owner) running() bool {
 	}
 }
 
-// run starts the sandbox for the lease l unless it runs, once the owner
-// holds a place for it, and tells note what the log of a step needs to
-// know.
-func (o *owner) run(l *lease, note func(string)) error {
+// run starts the sandbox unless it runs, once the owner holds a place for
+// it, and tells note what the log of a step needs to know.
+func (o *owner) run(note func(string)) error {
 	if o.running() {
 		return nil
 	}

@@ -330,7 +330,7 @@ func (o *owner) markUsed() {
 // lastUse returns when a step last used the sandbox in dir, or the zero
 // time if none did.
 func lastUse(dir string) time.Time {
-	info, err := os.Stat(filepath.Join(dir, usedFile))
+	info, err := os.Stat(filepath.Join(dir, usedFile)) // #nosec G703 -- in the folder of a sandbox of the host
 	if err != nil {
 		return time.Time{}
 	}

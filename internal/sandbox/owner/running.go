@@ -67,7 +67,7 @@ func takeSlot(ctx context.Context, host, dir string, limit int, wait func()) (_ 
 	}()
 	var stopping string
 	for {
-		slot, running, ahead, err := tryTakeSlot(host, dir, limit, &turn)
+		slot, stoppable, err := tryTakeSlot(host, dir, limit, &turn)
 		if err != nil || slot != nil {
 			return slot, err
 		}
@@ -75,8 +75,8 @@ func takeSlot(ctx context.Context, host, dir string, limit int, wait func()) (_ 
 			wait()
 			wait = nil
 		}
-		if ahead == 0 && !slices.Contains(running, stopping) {
-			stopping = stopIdlest(lastUses(running))
+		if len(stoppable) > 0 && !slices.Contains(stoppable, stopping) {
+			stopping = stopIdlest(lastUses(stoppable))
 		}
 		select {
 		case <-ctx.Done():
@@ -87,29 +87,32 @@ func takeSlot(ctx context.Context, host, dir string, limit int, wait func()) (_ 
 }
 
 // tryTakeSlot takes a place for the sandbox in dir if fewer than limit
-// sandboxes run and wait in a turn before *turn. Otherwise it returns the
-// folders of the sandboxes that run and the count of the turns before
-// *turn, which it takes, the last, if it is nil.
-func tryTakeSlot(host, dir string, limit int, turn **held) (_ *held, running []string, ahead int, err error) {
+// sandboxes run and wait in a turn before *turn. Otherwise it takes the
+// last turn into *turn if it is nil, and returns the folders of the
+// sandboxes that run, which the owner asks to stop, while no turn comes
+// before *turn.
+func tryTakeSlot(host, dir string, limit int, turn **held) (_ *held, stoppable []string, err error) {
 	runningPath, waitingPath := filepath.Join(host, runningDir), filepath.Join(host, waitingDir)
 	for _, path := range []string{runningPath, waitingPath} {
 		if err := os.MkdirAll(path, dirMode); err != nil {
-			return nil, nil, 0, err
+			return nil, nil, err
 		}
 	}
 	lock := newLock(filepath.Join(host, runningLockFile))
 	if err := lock.Lock(); err != nil {
-		return nil, nil, 0, err
+		return nil, nil, err
 	}
 	defer func() { _ = lock.Unlock() }()
+	var running []string
 	err = eachHeld(runningPath, func(name string) error {
 		data, err := os.ReadFile(filepath.Join(runningPath, name)) //nolint:gosec // a file of running/
 		running = append(running, string(data))
 		return err
 	})
 	if err != nil {
-		return nil, nil, 0, err
+		return nil, nil, err
 	}
+	var ahead int
 	var last uint64
 	err = eachHeld(waitingPath, func(name string) error {
 		n, err := strconv.ParseUint(name, 10, 64)
@@ -123,18 +126,21 @@ func tryTakeSlot(host, dir string, limit int, turn **held) (_ *held, running []s
 		return nil
 	})
 	if err != nil {
-		return nil, nil, 0, err
+		return nil, nil, err
 	}
 	if len(running)+ahead < limit {
 		slot, err := hold(filepath.Join(runningPath, key(dir)), dir)
-		return slot, nil, 0, err
+		return slot, nil, err
 	}
 	if *turn == nil {
 		if *turn, err = hold(filepath.Join(waitingPath, fmt.Sprintf("%020d", last+1)), ""); err != nil {
-			return nil, nil, 0, err
+			return nil, nil, err
 		}
 	}
-	return nil, running, ahead, nil
+	if ahead > 0 {
+		return nil, nil, nil
+	}
+	return nil, running, nil
 }
 
 // hold makes the file at path with text, and holds its lock. Only a process
@@ -146,10 +152,10 @@ func hold(path, text string) (*held, error) {
 		err = fmt.Errorf("another process holds %s", path)
 	}
 	if err == nil {
-		err = os.WriteFile(path, []byte(text), fileMode)
+		err = os.WriteFile(path, []byte(text), fileMode) // #nosec G703 -- a file of running/ or waiting/ of the host
 	}
 	if err != nil {
-		return nil, errors.Join(err, os.Remove(path), lock.Close())
+		return nil, errors.Join(err, os.Remove(path), lock.Close()) // #nosec G703 -- a file of running/ or waiting/ of the host
 	}
 	return &held{lock: lock, path: path}, nil
 }
