@@ -73,7 +73,8 @@ type Limit struct {
 	// Group is the process group in the sandbox of the process that Dagu
 	// killed at the memory limit, or 0.
 	Group int
-	// Ended is true when Dagu ended the sandbox at the memory limit.
+	// Ended is true when Dagu ended the sandbox at the memory limit, in one
+	// call at most.
 	Ended bool
 	// Text says what happened, for the log of a step.
 	Text string

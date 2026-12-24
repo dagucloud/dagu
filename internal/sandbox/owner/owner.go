@@ -90,6 +90,9 @@ type owner struct {
 	machine machine
 	// streams are the idle session streams of machine.
 	streams chan net.Conn
+	// atLimit is closed once machine began to end at its memory limit,
+	// which it does with a save. Leases and commands wait until it ended.
+	atLimit chan struct{}
 	leases  map[string]*lease
 	// queue holds the leases that wait, in the order they came.
 	queue   []*lease
@@ -323,8 +326,12 @@ func (o *owner) enqueue(l *lease) {
 
 // advance grants the leases in the queue in their order. A lease with
 // other settings than the sandbox waits until the sandbox is idle, and
-// those after it wait too.
+// those after it wait too. While the sandbox ends at its memory limit,
+// every lease waits until it ended.
 func (o *owner) advance() {
+	if o.ending() {
+		return
+	}
 	for len(o.queue) > 0 {
 		l := o.queue[0]
 		if l.ctx.Err() != nil {
@@ -442,14 +449,20 @@ func (o *owner) run(l *lease, note func(string)) error {
 		return err
 	}
 	set := o.record.Settings
+	atLimit := make(chan struct{})
 	m, err := o.kind.start(context.Background(), machineConfig{
-		Dir:     filepath.Join(o.cfg.Dir, sandboxDir),
-		RootFS:  o.img.RootFS,
-		CPUs:    set.CPUs,
-		Memory:  set.Memory,
-		Disk:    set.Disk,
-		Log:     o.log.Writer(),
-		OnLimit: o.onLimit,
+		Dir:    filepath.Join(o.cfg.Dir, sandboxDir),
+		RootFS: o.img.RootFS,
+		CPUs:   set.CPUs,
+		Memory: set.Memory,
+		Disk:   set.Disk,
+		Log:    o.log.Writer(),
+		OnLimit: func(l limit) {
+			if l.Ended {
+				close(atLimit)
+			}
+			o.onLimit(l)
+		},
 	})
 	if err != nil {
 		return withCheck(o.kind, fmt.Errorf("start the sandbox: %w", err))
@@ -471,14 +484,37 @@ func (o *owner) run(l *lease, note func(string)) error {
 	// The record now tells of the steps to come: the lease that the sandbox
 	// starts for may change its files.
 	o.recordUnsaved(endedUnsaved)
-	o.machine = m
+	o.machine, o.atLimit = m, atLimit
 	o.streams = make(chan net.Conn, 4)
 	go o.acceptStreams(m, o.streams, egress.New(network))
 	go func() {
 		<-m.Done()
-		o.do(func() { o.machineEnded(m) })
+		o.do(func() {
+			o.machineEnded(m)
+			// The leases that waited for the end start the sandbox again.
+			o.advance()
+		})
 	}()
 	return nil
+}
+
+// ending reports whether the sandbox began to end at its memory limit, and
+// has not ended yet.
+func (o *owner) ending() bool {
+	if o.machine == nil {
+		return false
+	}
+	select {
+	case <-o.machine.Done():
+		return false
+	default:
+	}
+	select {
+	case <-o.atLimit:
+		return true
+	default:
+		return false
+	}
 }
 
 // machineEnded records how m ended by itself, unless the owner stopped or
@@ -504,7 +540,7 @@ func (o *owner) machineEnded(m machine) {
 
 // forget drops the sandbox, which ended.
 func (o *owner) forget() {
-	o.machine, o.streams = nil, nil
+	o.machine, o.streams, o.atLimit = nil, nil, nil
 }
 
 // stop saves and stops the sandbox if it runs.
@@ -649,7 +685,8 @@ func (o *owner) release(l *lease) {
 // saveDelay is saved. A sandbox that stays idle for idleTimeout stops, as a
 // retired one does once idle, and the owner ends. A save that runs delays
 // both, since they would hold the loop until it ended: a step that asks
-// meanwhile gets the sandbox at once.
+// meanwhile gets the sandbox at once. The end of the sandbox at its memory
+// limit delays both too, as it saves the sandbox already.
 func (o *owner) settle() {
 	if len(o.leases) > 0 || len(o.queue) > 0 {
 		if o.idle != nil {
@@ -662,8 +699,8 @@ func (o *owner) settle() {
 		o.idle = o.startIdle()
 	}
 	switch {
-	case o.saving != nil:
-		// What is due follows the end of the save.
+	case o.saving != nil || o.ending():
+		// What is due follows the end of the save, or of the sandbox.
 	case o.retired || o.idle.over:
 		o.stop()
 		o.end(nil)

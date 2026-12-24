@@ -51,7 +51,8 @@ type limit struct {
 	// Group is the process group in the sandbox of the process that Dagu
 	// kills, or 0.
 	Group int
-	// Ended is true when Dagu ends the sandbox.
+	// Ended is true when Dagu ends the sandbox, in one call of OnLimit at
+	// most.
 	Ended bool
 	Text  string
 }

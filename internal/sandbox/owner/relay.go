@@ -62,6 +62,15 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 		fail(errLeaseEnded)
 		return
 	}
+	if o.ending() {
+		// The command waits for the end of the sandbox, and starts it again.
+		m := o.machine
+		go func() {
+			<-m.Done()
+			o.do(func() { o.startSession(conn, req) })
+		}()
+		return
+	}
 	// The sandbox may have ended since the lease began.
 	if err := o.run(l, func(text string) { _ = writeFrame(conn, reply{Note: text}) }); err != nil {
 		fail(err)
@@ -89,18 +98,20 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 	if o.saving != nil {
 		saving = o.saving.done
 	}
-	go o.relay(s, o.machine, o.streams, saving)
+	go o.relay(s, o.machine, o.streams, saving, o.atLimit)
 }
 
 // relay carries the session s between the client and an idle session
 // stream of init, which it takes once the client starts the command: init
 // opens the next one only then. A save may pause the sandbox, so the wait
 // for the stream counts from the end of the save that ran as the session
-// began: saving is closed then, and is nil without such a save. What the
-// client sends reaches init as it is. What init sends is read as hostile
-// before it reaches the client, with the limits that the sandbox reached.
-// The session ends with the command, or when either side closes.
-func (o *owner) relay(s *session, m machine, streams <-chan net.Conn, saving <-chan struct{}) {
+// began: saving is closed then, and is nil without such a save. A sandbox
+// that began to end at its memory limit, once atLimit is closed, takes no
+// command. What the client sends reaches init as it is. What init sends is
+// read as hostile before it reaches the client, with the limits that the
+// sandbox reached. The session ends with the command, or when either side
+// closes.
+func (o *owner) relay(s *session, m machine, streams <-chan net.Conn, saving, atLimit <-chan struct{}) {
 	defer o.endSession(s)
 	in := bufio.NewReader(s.conn)
 	if _, err := in.Peek(1); err != nil {
@@ -115,6 +126,8 @@ func (o *owner) relay(s *session, m machine, streams <-chan net.Conn, saving <-c
 		select {
 		case stream = <-streams:
 		case <-m.Done():
+			return
+		case <-atLimit:
 			return
 		case <-saving:
 			saving, timeout = nil, time.After(streamTimeout)
@@ -149,10 +162,12 @@ func (o *owner) relay(s *session, m machine, streams <-chan net.Conn, saving <-c
 				o.log.Printf("a session of init: %v", err)
 			}
 			// A stream that broke before its command ended means that the
-			// sandbox ends. The client hears of it once the sandbox ended,
-			// so that its next command starts the sandbox again.
+			// sandbox ends. The client hears of it once the owner knows, so
+			// that its next command waits for the next start: once the
+			// sandbox ended, or began to end at its memory limit.
 			select {
 			case <-m.Done():
+			case <-atLimit:
 			case <-time.After(endTimeout):
 			}
 			return
