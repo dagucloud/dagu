@@ -113,6 +113,20 @@ describe('schemaRegistration', () => {
     expect(reads - firstReads).toBeLessThan(firstReads);
   });
 
+  // Each level uses the one below it twice: as text, the schema would have
+  // 2^60 copies of the lowest one.
+  it('reads a shared part of a schema once', () => {
+    const nested = (type: string) => {
+      let schema: JSONSchema = { type };
+      for (let level = 0; level < 60; level++) {
+        schema = { properties: { left: schema, right: schema } };
+      }
+      return registrationFor(schema).fingerprint;
+    };
+    expect(nested('string')).toBe(nested('string'));
+    expect(nested('string')).not.toBe(nested('integer'));
+  });
+
   // monaco-yaml reads a boolean as its text: the editor gets a schema that it
   // reads right. The fingerprint stays the one of the schema that came in.
   it('gives monaco-yaml a schema without a boolean const', () => {

@@ -1,6 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { hashText } from '@/lib/hashText';
 import type { JSONSchema } from '@/lib/schema-utils';
 import type { JSONSchema as MonacoJSONSchema } from 'monaco-yaml';
 import { forMonacoYaml } from './monacoSchema';
@@ -27,40 +28,31 @@ export type StoredSchemaRegistration = {
 
 type SchemaRegistrationStore = Map<string, StoredSchemaRegistration>;
 
-function normalizeForFingerprint(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map((item) => normalizeForFingerprint(item));
-  }
+// The hash of each object of a schema. A dereferenced schema shares one object
+// at every use of a definition, and its text repeats that object each time: a
+// schema of 1 MB of objects has a text of over 100 MB. A hash by object reads
+// each one once and keeps no text.
+const contentHashes = new WeakMap<object, string>();
+
+/** The hash of a JSON value by content: the order of its keys has no effect. */
+function contentHash(value: unknown): string {
   if (typeof value !== 'object' || value === null) {
-    return value;
+    return JSON.stringify(value) ?? 'null';
   }
-
-  const record = value as Record<string, unknown>;
-  const normalized: Record<string, unknown> = {};
-  for (const key of Object.keys(record).sort()) {
-    const item = normalizeForFingerprint(record[key]);
-    if (item !== undefined) {
-      normalized[key] = item;
-    }
+  let hash = contentHashes.get(value);
+  if (hash === undefined) {
+    const record = value as Record<string, unknown>;
+    const text = Array.isArray(value)
+      ? `[${value.map(contentHash).join(',')}]`
+      : `{${Object.keys(record)
+          .filter((key) => record[key] !== undefined)
+          .sort()
+          .map((key) => `${JSON.stringify(key)}:${contentHash(record[key])}`)
+          .join(',')}}`;
+    hash = `#${hashText(text)}`;
+    contentHashes.set(value, hash);
   }
-  return normalized;
-}
-
-function stableStringify(value: unknown): string {
-  return JSON.stringify(normalizeForFingerprint(value));
-}
-
-// The text of a schema, by object: a schema is big, and an editor builds its
-// registration again at each render with the same object.
-const schemaPrints = new WeakMap<object, string>();
-
-function schemaPrint(schema: object): string {
-  let print = schemaPrints.get(schema);
-  if (print === undefined) {
-    print = stableStringify(schema);
-    schemaPrints.set(schema, print);
-  }
-  return print;
+  return hash;
 }
 
 export function getDocumentSchemaUri(modelUri: string): string {
@@ -94,15 +86,12 @@ export function buildSchemaRegistration(
     modelUri,
     registration,
     // The id of the document replaces the id of the schema, so it is a part
-    // of the text next to the schema text. The schema text is added as it is:
-    // to put it in JSON would escape the whole text again at each render.
-    fingerprint: schema
-      ? `${stableStringify({
-          fileMatch: registration.fileMatch,
-          uri: registration.uri,
-          id: documentSchemaUri,
-        })}\n${schemaPrint(schema)}`
-      : stableStringify(registration),
+    // of the hash next to the schema.
+    fingerprint: contentHash({
+      fileMatch: registration.fileMatch,
+      uri: registration.uri,
+      schema: schema ?? undefined,
+    }),
   };
 }
 
