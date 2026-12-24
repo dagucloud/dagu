@@ -26,6 +26,7 @@ import (
 	generatedapi "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/connect"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/identitytest"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -699,6 +700,7 @@ func TestExternalIdentityKey(t *testing.T) {
 		Licensed: func(context.Context) (bool, error) { return true, nil },
 	}))
 	env.api.config.ConnectionsEnabled = true
+	env.api.connectEngine = &connect.Engine{}
 	env.api.connectionStore = oneConnection{conn: &connection.Connection{
 		Name: "warehouse", Provider: connection.ProviderVault, Grant: connection.GrantWorkloadIdentity,
 		Identity: &ir.IdentityTarget{
