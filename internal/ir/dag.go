@@ -96,6 +96,10 @@ type DAG struct {
 	// Can be overridden at the step level.
 	// Supports environment variable templates (e.g., ${MY_SHELL}).
 	Shell string `json:"shell,omitempty"`
+	// ShellDefaulted reports that no shell was chosen, so that Shell is the
+	// default shell of the host that loaded the DAG. A sandboxed step does
+	// not use that shell (Spec 117).
+	ShellDefaulted bool `json:"shellDefaulted,omitempty"`
 	// ShellArgs contains additional arguments to pass to the shell.
 	// These are populated when Shell is specified as a string with arguments
 	// (e.g., "bash -e") or as an array (e.g., ["bash", "-e"]).

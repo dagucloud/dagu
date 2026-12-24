@@ -665,6 +665,7 @@ var fullRetentionStage = transformStage{
 
 var fullExecutionDefaultsStage = transformStage{
 	dagField("shell", buildShell, func(out *ir.DAG, v string) { out.Shell = v }),
+	dagField("shell", buildShellDefaulted, func(out *ir.DAG, v bool) { out.ShellDefaulted = v }),
 	dagField("shell_args", buildShellArgs, func(out *ir.DAG, v []string) { out.ShellArgs = v }),
 	dagField("working_dir", buildWorkingDir, func(out *ir.DAG, v string) { out.WorkingDir = v }),
 	dagField("container", buildContainer, func(out *ir.DAG, v *ir.Container) { out.Container = v }),
@@ -3058,6 +3059,12 @@ func buildShell(ctx buildContext, d *dag) (string, error) {
 		return "", err
 	}
 	return result.Shell, nil
+}
+
+// buildShellDefaulted reports that the DAG chooses no shell, so that
+// parseShellInternal gives it the default shell of the host.
+func buildShellDefaulted(_ buildContext, d *dag) (bool, error) {
+	return d.Shell.Command() == "", nil
 }
 
 func buildShellArgs(ctx buildContext, d *dag) ([]string, error) {
