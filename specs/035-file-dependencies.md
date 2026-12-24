@@ -45,29 +45,34 @@ A DAG can use declared files from its working directory with the same isolated w
 
 ### Workspace execution
 
-- A local or distributed start or retry snapshots the current matching entries before execution. A local run that [goes on after a wait](#waiting-runs) does not.
+- A local or distributed start or retry snapshots the current matching entries before execution. A run that [waits for a person](#waiting-runs) goes on with the files that it has.
 - The snapshot contains the exact DAG definition carried by the dispatched task.
 - Local execution materializes the snapshot directly. Distributed execution transports the immutable content-addressed bundle through the coordinator before the worker materializes it.
-- A distributed run that goes on after an approval, a push-back, or a human task, or that is retried while a step still waits for a person, materializes the bundle that it waited with, so a file that changed at the source after a person reviewed the run does not reach it. So does a step retry of a parallel child by its `retry_policy`. When the files did change, the logs of the run and of the server say so.
-- Every other retry on a worker, also an automatic one by the DAG's `retry_policy`, takes the current files.
-- When the server does not have the bundle of the wait, as for a run that started to wait under an earlier version, the run goes on with the current files, and the logs of the run and of the server warn that they may differ.
-- A named child DAG that runs in the process of its parent's worker, as with `worker_selector: local` or a binding to an SSH node, takes the current files after a wait.
 - The snapshot is materialized as `DAG_RUN_WORK_DIR` and `${context.paths.work_dir}` before execution.
 - The materialized directory is the process working directory for the DAG. An explicit step working directory retains its normal precedence.
 - The bundle must not exceed 64 MiB compressed, 256 MiB extracted, or 8192 entries.
 
 ### Retries
 
-- Each independently executed retry creates a fresh snapshot from the DAG working directory, unless the run or a step of it [still waits for a person](#waiting-runs). Every other local retry takes the current files, after an approval too, and also an automatic one by the DAG's `retry_policy`.
-- A local retry keeps the run work directory and writes the snapshot over it. A snapshot entry replaces whatever is at its path, also a file that a step changed. Every other file stays, such as those that steps wrote. A retry on a worker has only the files of its snapshot.
-- When every declaration still matches, a file of an earlier snapshot that the DAG working directory no longer has therefore stays in the run work directory of a local retry, such as one deleted from a declared directory.
+- Each independently executed retry creates a fresh snapshot from the DAG working directory, unless the run or a step of it [still waits for a person](#waiting-runs). It does so after an approval too, and also when the DAG's `retry_policy` starts it.
+- On the Dagu host, a retry keeps the run work directory and writes the snapshot over it. A snapshot entry replaces whatever is at its path, also a file that a step changed. Every other file stays, such as those that steps wrote. When every declaration still matches, a file of an earlier snapshot that the DAG working directory no longer has therefore stays too, such as one deleted from a declared directory.
+- On a worker, a retry has only the files of its snapshot.
 
 ### Waiting runs
 
-- A local run that goes on after an approval, a push-back, a human task, or a reply to a waiting chat or agent step keeps its work directory as it is and takes no snapshot, so a file that changed at the source after a person reviewed the run does not reach it.
-- A local run that is retried while it or a step of it still waits for a person keeps its work directory in the same way.
-- When the directory that such a run waited in is gone, or is not its run work directory, the run does not take the current files instead: it fails to go on before any step starts. It then still waits, unless a queue dispatched it or it went on with its parent. A directory that the steps emptied stays empty.
+A run that goes on after an approval, a push-back, a human task, or a reply to a waiting chat or agent step uses the files that it waited with. So does a retry while the run or a step of it still waits for a person. A file that changed at the source after a person reviewed the run does not reach it, except in the last two cases on a worker below.
+
+On the Dagu host:
+
+- The run keeps its work directory as it is, with what its steps wrote, and takes no snapshot.
+- When the directory that the run waited in is gone, or is not its run work directory, the run fails to go on before any step starts. It then still waits, unless a queue dispatched it or it went on with its parent. A directory that the steps emptied stays empty.
 - Inline child DAGs that such a run starts, or that wait themselves, get the declared files as they are in the parent's work directory.
+
+On a worker:
+
+- The run materializes the bundle that it waited with. So does a step retry of a parallel child by its `retry_policy`. When the files did change, the logs of the run and of the server say so.
+- When the server does not have that bundle, as for a run that started to wait under an earlier version, the run goes on with the current files, and the logs of the run and of the server warn that they may differ.
+- A named child DAG that runs in the process of its parent's worker, as with `worker_selector: local` or a binding to an SSH node, takes the current files after a wait.
 
 ### Child DAGs
 
