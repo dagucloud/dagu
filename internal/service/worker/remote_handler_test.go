@@ -2889,6 +2889,80 @@ steps:
 	require.True(t, terminalStatusSeen)
 }
 
+// The status of a run that fails before its first step records the params as
+// the status of any other run does, whichever part of the setup fails.
+func TestTaskInitFailureRecordsParams(t *testing.T) {
+	t.Parallel()
+
+	const definition = `
+params:
+  - name: DIR
+    default: /srv
+  - name: LIMIT
+    default: "10"
+steps:
+  - run: echo
+`
+	tools := fmt.Sprintf(`
+tools:
+  registry: {type: local, path: %q}
+  packages:
+    - {package: example/tool, version: v1.0.0, commands: [tool]}
+`, filepath.Join(t.TempDir(), "missing.yaml"))
+
+	// A file where the worker keeps its run logs fails the setup.
+	const blockedWorker = "init-failure-params-worker"
+	logs := filepath.Join(os.TempDir(), "dagu", "worker-logs")
+	require.NoError(t, os.MkdirAll(logs, 0o750))
+	blocked := filepath.Join(logs, blockedWorker)
+	require.NoError(t, os.WriteFile(blocked, nil, 0o600))
+	t.Cleanup(func() { _ = os.Remove(blocked) })
+
+	previous, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{Status: ir.Failed, ParamsList: []string{"DIR=/tmp/a b", "LIMIT=5"}})
+	require.NoError(t, err)
+
+	for name, tc := range map[string]struct {
+		workerID   string
+		definition string
+		wantErr    string
+	}{
+		"Tool":         {workerID: "worker-1", definition: definition + tools, wantErr: "prepare DAG tools"},
+		"LogDirectory": {workerID: blockedWorker, definition: definition, wantErr: "failed to create log directory"},
+	} {
+		for operation, task := range map[string]*coordinatorv1.Task{
+			"Start": {Operation: coordinatorv1.Operation_OPERATION_START, Params: `DIR="/tmp/a b" LIMIT=5`},
+			"Retry": {Operation: coordinatorv1.Operation_OPERATION_RETRY, PreviousStatus: previous},
+		} {
+			t.Run(name+"/"+operation, func(t *testing.T) {
+				task.Target, task.Definition = "init-failure-params", tc.definition
+				task.DagRunId, task.RootDagRunId, task.AttemptId = "run-1", "run-1", "attempt-1"
+
+				client := newMockRemoteCoordinatorClient()
+				client.StreamLogsFunc = func(context.Context) (coordinatorv1.CoordinatorService_StreamLogsClient, error) {
+					return newMockStreamLogsClient(), nil
+				}
+				var failed *ir.DAGRunStatus
+				client.ReportStatusFunc = func(_ context.Context, req *coordinatorv1.ReportStatusRequest) (*coordinatorv1.ReportStatusResponse, error) {
+					var err error
+					failed, err = convert.ProtoToDAGRunStatus(req.Status)
+					return &coordinatorv1.ReportStatusResponse{Accepted: true}, err
+				}
+				handler := &remoteTaskHandler{
+					workerID:          tc.workerID,
+					coordinatorClient: client,
+					config:            &config.Config{Paths: config.PathsConfig{ToolsDir: t.TempDir()}},
+				}
+
+				require.ErrorContains(t, handler.Handle(context.Background(), task), tc.wantErr)
+				require.NotNil(t, failed)
+				require.Equal(t, ir.Failed, failed.Status)
+				require.Equal(t, "DIR=/tmp/a b LIMIT=5", failed.Params)
+				require.Equal(t, []string{"DIR=/tmp/a b", "LIMIT=5"}, failed.ParamsList)
+			})
+		}
+	}
+}
+
 func TestExecuteDAGRun_FinalSchedulerLogStreamsBeforeTerminalStatus(t *testing.T) {
 	t.Parallel()
 

@@ -19,7 +19,9 @@ const initPath = "/.dagu/init"
 
 // capabilities are those of init, and of the commands that it starts: the
 // ones that a container runtime gives root by default, and what init needs
-// to mount shares and to make its network interface.
+// to mount shares and to make its network interface. Without
+// CAP_SYS_PTRACE, no command traces init, which is not dumpable, or takes
+// its descriptors.
 var capabilities = []string{
 	"CAP_AUDIT_WRITE", "CAP_CHOWN", "CAP_DAC_OVERRIDE", "CAP_FOWNER", "CAP_FSETID", "CAP_KILL",
 	"CAP_MKNOD", "CAP_NET_ADMIN", "CAP_NET_BIND_SERVICE", "CAP_NET_RAW", "CAP_SETFCAP",
@@ -31,7 +33,6 @@ type bundle struct {
 	OCIVersion  string            `json:"ociVersion"`
 	Process     process           `json:"process"`
 	Root        root              `json:"root"`
-	Hostname    string            `json:"hostname"`
 	Mounts      []mount           `json:"mounts"`
 	Annotations map[string]string `json:"annotations"`
 	Linux       linux             `json:"linux"`
@@ -97,11 +98,11 @@ func writeBundle(cfg Config, p paths) error {
 			Capabilities: caps,
 		},
 		// Runsc takes the root from the annotations; the path is not used.
-		Root:     root{Path: "rootfs"},
-		Hostname: "sandbox",
+		Root: root{Path: "rootfs"},
 		Mounts: []mount{
 			{Destination: "/proc", Type: "proc", Source: "proc"},
 			{Destination: "/dev", Type: "tmpfs", Source: "tmpfs"},
+			{Destination: "/dev/shm", Type: "tmpfs", Source: "shm", Options: []string{"nosuid", "nodev", "mode=1777"}},
 			{Destination: "/sys", Type: "sysfs", Source: "sysfs", Options: []string{"ro", "nosuid", "nodev", "noexec"}},
 			{Destination: initPath, Type: "bind", Source: cfg.Programs.Init(), Options: []string{"bind", "ro"}},
 			{Destination: wire.ShareRoot, Type: "bind", Source: p.shares, Options: []string{"rbind", "rw"}},

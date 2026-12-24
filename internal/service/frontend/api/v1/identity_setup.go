@@ -38,7 +38,8 @@ var inlineSubjectNote = api.IdentitySetupNote{
 	Code: api.IdentitySetupNoteCodeInlineSubject,
 	Message: "The sub holds only the name of this DAG, since its file is outside the DAG directory. " +
 		"Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. " +
-		"For a sub that names the file, keep the file or a link to it in the DAG directory.",
+		"For a sub that names the file, keep the file or a link to it in the DAG directory. " +
+		"Whoever can write DAGs on this server can still get a token with that sub.",
 }
 
 // errNoIdentityKey is why a caller who may not create the server's first key
@@ -188,7 +189,7 @@ func (a *API) identityDAG(ctx context.Context, name string) (*ir.DAG, error) {
 // noDAGFile returns the error for name, which is no DAG's file name. It gives the
 // file name of a DAG that has name in its definition, as dagu ls lists it.
 func (a *API) noDAGFile(ctx context.Context, name string) error {
-	missing := &Error{Code: api.ErrorCodeNotFound, Message: fmt.Sprintf("There is no DAG %s. 'dagu ls' lists the DAGs by name", name), HTTPStatus: http.StatusNotFound}
+	missing := &Error{Code: api.ErrorCodeNotFound, Message: fmt.Sprintf("There is no DAG %s. Use the name of its file, without .yaml", name), HTTPStatus: http.StatusNotFound}
 	if _, external := a.externalSubject(ctx); external {
 		// The policy allowed name, and was not asked about another file.
 		return missing

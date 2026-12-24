@@ -145,7 +145,6 @@ func TestConnectionViewIdentity(t *testing.T) {
 	assert.Equal(t, `Name:       aws-prod
 Workspace:  ops
 Provider:   aws
-Status:     connected
 Role ARN:   arn:aws:iam::111122223333:role/dagu-backup
 Region:     us-east-1
 Scope:      namespace
@@ -157,7 +156,7 @@ Scope:      namespace
 	tables := strings.Split(out.String(), "\n\n")
 	require.Len(t, tables, 3)
 	assert.NotContains(t, tables[0], "aws-prod")
-	assert.Regexp(t, `NAME +PROVIDER +STATUS +SETTINGS\naws-prod +aws +connected +role-arn=`+testRoleARN+`, region=us-east-1, scope=namespace\n`, tables[2])
+	assert.Regexp(t, `NAME +PROVIDER +SETTINGS\naws-prod +aws +role-arn=`+testRoleARN+`, region=us-east-1, scope=namespace\n`, tables[2])
 
 	c, out = testConnectionCLI(client, strings.NewReader(""), nil)
 	require.NoError(t, c.providers(t.Context()))

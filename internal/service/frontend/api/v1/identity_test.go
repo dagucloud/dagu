@@ -81,7 +81,7 @@ func TestIdentityRotate(t *testing.T) {
 	assert.Equal(t, new(cloudIssuer(before.ServerId)), before.Issuer)
 	assert.Nil(t, before.Error)
 	assert.Nil(t, before.CloudUpload)
-	assert.Contains(t, before.TrustBoundary, "DAG authors can mint a token with any sub")
+	assert.Contains(t, before.TrustBoundary, "one trust domain")
 	assert.Equal(t, []api.IdentityKeyState{api.IdentityKeyStateCurrent}, identityKeyStates(before))
 
 	var added api.IdentityStatus

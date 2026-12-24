@@ -9,9 +9,9 @@
 # the CLI form, or give an azurerm_federated_identity_credential the same
 # name, issuer, subject, and audience.
 #
-# While steps run on the host of the Dagu server, DAG authors can mint a token
-# with any sub. A condition on one DAG or one namespace binds them only when
-# every run goes to workers.
+# The Dagu server and its workers are one trust domain: whoever can write DAGs
+# on this server can get a token for any of its DAGs, also when every run goes
+# to workers. To separate teams, use separate Dagu servers.
 
 # Once per server: nothing. Azure trusts each sub by itself.
 

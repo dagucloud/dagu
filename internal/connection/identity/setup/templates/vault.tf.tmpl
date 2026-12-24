@@ -11,9 +11,9 @@ resource "vault_jwt_auth_backend" {{hcl .ServerName}} {
   path               = {{hcl .Mount}}
   type               = "jwt"
   bound_issuer       = {{hcl .Issuer}}
-  jwt_supported_algs = [{{hcl (index .Config.JWTSupportedAlgs 0)}}]
+  jwt_supported_algs = [{{hcl .Algorithm}}]
   jwt_validation_pubkeys = [
-{{- range .Config.JWTValidationPubKeys}}
+{{- range .PublicKeys}}
     {{hcl .}},
 {{- end}}
   ]
@@ -32,8 +32,8 @@ resource "vault_jwt_auth_backend_role" {{hcl .TerraformName}} {
 {{- end}}
   backend         = {{hcl .Mount}}
   role_name       = {{hcl .Role}}
-  role_type       = {{hcl .RoleConfig.RoleType}}
-  user_claim      = {{hcl .RoleConfig.UserClaim}}
+  role_type       = "jwt"
+  user_claim      = "sub"
   bound_audiences = [{{hcl .Audience}}]
   bound_claims = {
     iss = {{hcl .Issuer}}

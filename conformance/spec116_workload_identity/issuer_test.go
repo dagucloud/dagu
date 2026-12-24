@@ -103,7 +103,7 @@ func TestRotate(t *testing.T) {
 	assert.Equal(t, first[0], both[0])
 	shown := s.identity("show")
 	shown.ExpectExitCode(0)
-	expectStdout(t, shown, s.issuer, both[0], both[1], "current", "next", "DAG authors can mint a token with any sub")
+	expectStdout(t, shown, s.issuer, both[0], both[1], "current", "next", "one trust domain")
 
 	early := s.identity("rotate", "activate")
 	early.ExpectNonZeroExitCode()
