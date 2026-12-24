@@ -232,7 +232,7 @@ One rule covers every depth, and both parallel and single calls:
 > it. The new execution of a call keeps the results of its other children.
 
 The command goes to the innermost run on the path that has not ended. If that
-run ended meanwhile, it answers `moved` and the sender looks once more. When
+run ended meanwhile, it answers `ended` and the sender looks once more. When
 every run on the path has ended, the root opens a new attempt, as today.
 
 A new execution of a call checks its preconditions and routes, like any other,
@@ -379,7 +379,17 @@ Each step ships alone and removes the code that it replaces.
    needs them.
 3. **Retry during a run.** Any failed step of a running run, at the root or in a
    child run, including one in a finished call. The scenarios of #5590 become
-   acceptance tests, with credit to their author.
+   acceptance tests, with credit to their author. It ships in two halves:
+   - **Running runs.** Every run, child runs included, has a control log, and
+     `POST /commands` on its socket is the bell. A target names the failure as
+     `<attempt>.<epoch>`, since a new attempt counts epochs from the start. The
+     API shows that name as `failureId`, and the reason why a failed step
+     cannot be retried as `retryRefusal`. The present `/retry` endpoint sends
+     the command and waits up to seven seconds for the answer. A used result is
+     always refused, so no execution can have a basis that is out of date, and
+     the basis is not stored yet: a later step used a result if it started.
+   - **Finished calls.** Until then, a step of an ended child run can only be
+     retried through a parallel step that still runs.
 4. **Hold a step.** The test of this design: it should need one field, one
    condition in `Next`, and a button. If it needs more, the core is wrong.
 5. **Settle and deliver.** Approvals, tasks, chats, and agent answers. Fixes
