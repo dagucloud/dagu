@@ -104,11 +104,18 @@ func TestResolverKeepsSecretText(t *testing.T) {
 	t.Parallel()
 
 	scope := testEnvScope(map[string]string{
-		"INSERTED": "expanded",
-		"ALIAS":    "${SECRET}",
-		"HOLDER":   "x-pa$INSERTED-$INSERTED",
-		"JSON":     `{"password":"pa\"$INSERTED"}`,
+		"INSERTED":    "expanded",
+		"ALIAS":       "${SECRET}",
+		"HOLDER":      "x-pa$INSERTED-$INSERTED",
+		"JSON":        `{"password":"pa\"$INSERTED","host":"$INSERTED"}`,
+		"HTML_JSON":   `{"password":"pa\u0026$INSERTED"}`,
+		"SHORT_ALIAS": "${DOLLAR}",
+		"HOME_BIN":    "$HOME_DIR/bin",
+		"HOME_DIR":    "/opt",
 	}).
+		WithEntry("DOLLAR", "$", value.EnvSourceSecret).
+		WithEntry("PREFIX", "$HOME", value.EnvSourceSecret).
+		WithEntry("AMPERSAND", "pa&$INSERTED", value.EnvSourceSecret).
 		WithEntry("SECRET", "pa$INSERTED", value.EnvSourceSecret).
 		WithEntry("BRACED", "pa${INSERTED}", value.EnvSourceSecret).
 		WithEntry("QUOTE", `pa"$INSERTED`, value.EnvSourceSecret).
@@ -138,8 +145,12 @@ func TestResolverKeepsSecretText(t *testing.T) {
 		{name: "JSON path", raw: "${DATA.password}", want: "pa$INSERTED"},
 		{name: "alias", raw: "${ALIAS}", want: "pa$INSERTED"},
 		{name: "value that holds a secret", raw: "${HOLDER}", want: "x-pa$INSERTED-expanded"},
-		{name: "JSON that holds a secret", raw: "${JSON}", want: `{"password":"pa\"$INSERTED"}`},
+		{name: "JSON that holds a secret", raw: "${JSON}", want: `{"password":"pa\"$INSERTED","host":"expanded"}`},
+		{name: "JSON with HTML escapes", raw: "${HTML_JSON}", want: `{"password":"pa\u0026$INSERTED"}`},
 		{name: "JSON path to a held secret", raw: "${JSON.password}", want: `pa"$INSERTED`},
+		{name: "JSON path beside a held secret", raw: "${JSON.host}", want: "expanded"},
+		{name: "alias of a short secret", raw: "${SHORT_ALIAS}", want: "$"},
+		{name: "reference longer than a secret", raw: "${HOME_BIN}", want: "/opt/bin"},
 		{name: "beside a reference", raw: "${SECRET}:$INSERTED", want: "pa$INSERTED:expanded"},
 	}
 	for _, field := range fields {

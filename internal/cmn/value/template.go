@@ -4,16 +4,15 @@
 package value
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 )
 
 var (
@@ -145,8 +144,9 @@ type expandedValueShieldKey struct{}
 // expandedValueShield replaces values expanded from variables, JSON paths,
 // and step outputs with placeholders, so that no later phase expands them
 // again. While command substitution runs, it replaces every value. Otherwise
-// it replaces only the secrets in a value: other text keeps its references,
-// such as those of an env entry that names a secret.
+// it replaces only the "$" of each reference that is part of a secret: other
+// text keeps its references, such as those of an env entry that names a
+// secret.
 type expandedValueShield struct {
 	taken   string
 	pairs   []string
@@ -154,23 +154,23 @@ type expandedValueShield struct {
 
 	secretsOnly bool
 	scope       *EnvScope
-	// secrets holds the secrets that contain a "$", as written and as a JSON
-	// string holds them, longest first. It is nil until a value needs them.
-	secrets []string
+	// secrets finds the secrets that contain a "$", in each spelling that
+	// masking knows. It is nil until a value needs it.
+	secrets *masking.Masker
+	// dollar stands in for the "$" of a secret. It is empty until one does.
+	dollar string
 }
 
-func newExpandedValueShield(input string) *expandedValueShield {
+func newExpandedValueShield(input string, secretsOnly bool, scope *EnvScope) *expandedValueShield {
 	taken := ""
 	if strings.Contains(input, "DAGU_") {
 		taken = input
 	}
-	return &expandedValueShield{taken: taken}
+	return &expandedValueShield{taken: taken, secretsOnly: secretsOnly, scope: scope}
 }
 
 func withExpandedValueShield(ctx context.Context, input string, opts *options) (context.Context, *expandedValueShield) {
-	shield := newExpandedValueShield(input)
-	shield.secretsOnly = !opts.Substitute
-	shield.scope = GetEnvScope(ctx)
+	shield := newExpandedValueShield(input, !opts.Substitute, GetEnvScope(ctx))
 	return context.WithValue(ctx, expandedValueShieldKey{}, shield), shield
 }
 
@@ -184,64 +184,77 @@ func expandedValueShieldFrom(ctx context.Context) *expandedValueShield {
 
 func (s *expandedValueShield) shield(value string) string {
 	if s.secretsOnly {
-		return s.shieldSecrets(value, func(secret string) string { return secret })
+		return s.shieldSecrets(value, value)
 	}
 	return s.record(value, value, false)
 }
 
-// shieldQuoted shields raw as render writes it, in double quotes.
-func (s *expandedValueShield) shieldQuoted(raw string, render func(string) string) string {
+func (s *expandedValueShield) shieldQuoted(raw, rendered string) string {
 	if s.secretsOnly {
-		return s.shieldSecrets(render(raw), func(secret string) string {
-			quoted := render(secret)
-			return quoted[1 : len(quoted)-1]
-		})
+		return s.shieldSecrets(raw, rendered)
 	}
-	return s.record(raw, render(raw), true)
+	return s.record(raw, rendered, true)
 }
 
-// shieldSecrets replaces each secret in text, as render writes it there.
-func (s *expandedValueShield) shieldSecrets(text string, render func(string) string) string {
-	if !strings.Contains(text, "$") {
-		return text
+// shieldSecrets returns rendered, which is raw or raw in quotes, with the "$"
+// of each reference that is part of a secret in raw replaced. A reference that
+// extends beyond the secret is not part of it.
+func (s *expandedValueShield) shieldSecrets(raw, rendered string) string {
+	if !strings.Contains(raw, "$") || !s.dollarSecrets().Matches(raw) {
+		return rendered
 	}
-	for _, secret := range s.dollarSecrets() {
-		if rendered := render(secret); strings.Contains(text, rendered) {
-			text = strings.ReplaceAll(text, rendered, s.record(secret, rendered, false))
+	// Quoting adds and drops no "$", so each has the same position in both.
+	parts := strings.SplitAfter(rendered, "$")
+	for _, ref := range reVarSubstitution.FindAllStringIndex(raw, -1) {
+		if s.hides(raw, ref[0]) && s.hides(raw, ref[1]-1) {
+			n := strings.Count(raw[:ref[0]], "$")
+			parts[n] = strings.TrimSuffix(parts[n], "$") + s.dollarPlaceholder()
 		}
 	}
-	return text
+	return strings.Join(parts, "")
+}
+
+// hides reports whether the byte of text at i, an ASCII character, is part of
+// a secret: masking then changes once the byte does.
+func (s *expandedValueShield) hides(text string, i int) bool {
+	const mark = "\uE000"
+	marked := s.secrets.MaskString(text[:i] + mark + text[i+1:])
+	return strings.Replace(marked, mark, text[i:i+1], 1) != s.secrets.MaskString(text)
+}
+
+func (s *expandedValueShield) dollarPlaceholder() string {
+	if s.dollar == "" {
+		s.dollar = uniqueToken(s.taken, "\uE000DAGU_SECRET_DOLLAR_")
+		s.pairs = append(s.pairs, s.dollar, "$")
+	}
+	return s.dollar
 }
 
 // noteSelected makes value, selected by a path from source, a secret when
-// source holds one.
+// source is one.
 func (s *expandedValueShield) noteSelected(source, value string) {
 	if s == nil || !s.secretsOnly || !strings.Contains(value, "$") {
 		return
 	}
-	secrets := s.dollarSecrets()
-	if slices.ContainsFunc(secrets, func(secret string) bool { return strings.Contains(source, secret) }) {
-		s.secrets = longestFirst(append(secrets, value))
+	for _, secret := range s.scope.AllSecrets() {
+		if secret == source {
+			s.dollarSecrets().Add(value)
+			return
+		}
 	}
 }
 
-func (s *expandedValueShield) dollarSecrets() []string {
+func (s *expandedValueShield) dollarSecrets() *masking.Masker {
 	if s.secrets == nil {
-		s.secrets = []string{}
+		var secrets []string
 		for _, secret := range s.scope.AllSecrets() {
 			if strings.Contains(secret, "$") {
-				quoted := strconv.Quote(secret)
-				s.secrets = append(s.secrets, secret, quoted[1:len(quoted)-1])
+				secrets = append(secrets, secret)
 			}
 		}
-		s.secrets = longestFirst(s.secrets)
+		s.secrets = masking.NewValueMasker(secrets)
 	}
 	return s.secrets
-}
-
-func longestFirst(texts []string) []string {
-	slices.SortFunc(texts, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
-	return texts
 }
 
 func (s *expandedValueShield) record(raw, rendered string, quotedRef bool) string {
@@ -395,16 +408,14 @@ func (t template) resolveQuotedReferences(ctx context.Context, r *resolver, styl
 		// literal and the reference is a template slot, not shell syntax.
 		slot := shellCtx == shellSingleQuoted || shellCtx == shellHereDoc
 		if value, ok := resolveQuotedReference(ctx, r, ref, slot); ok {
-			b.WriteString(r.shieldQuotedExpandedValue(value, func(value string) string {
-				rendered := quoteQuotedRefValue(value, style)
-				if shellCtx == shellSingleQuoted && r.deferShellVars {
-					// The value lands inside the shell's single-quoted span, so
-					// each apostrophe closes the span, adds a literal ', and
-					// reopens it.
-					rendered = strings.ReplaceAll(rendered, "'", `'\''`)
-				}
-				return rendered
-			}))
+			rendered := quoteQuotedRefValue(value, style)
+			if shellCtx == shellSingleQuoted && r.deferShellVars {
+				// The value lands inside the shell's single-quoted span, so
+				// each apostrophe closes the span, adds a literal ', and
+				// reopens it.
+				rendered = strings.ReplaceAll(rendered, "'", `'\''`)
+			}
+			b.WriteString(r.shieldQuotedExpandedValue(value, rendered))
 			continue
 		}
 		b.WriteString(match)
