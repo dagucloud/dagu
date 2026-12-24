@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -68,9 +69,9 @@ func TestImage(t *testing.T) {
 
 // TestShell checks that a shell makes a sandbox that does not exist, says
 // so, and marks it kept; that it runs the shell of root in /root, with a
-// terminal of its size; that it takes a sandbox that a step uses with the
-// settings that it has, without a restart; and that a shell of another
-// image is refused.
+// terminal of its size; that it finds the programs of tools after those of
+// the image; that it takes a sandbox that a step uses with the settings that
+// it has, without a restart; and that a shell of another image is refused.
 func TestShell(t *testing.T) {
 	requireHost(t)
 	ctx := context.Background()
@@ -80,7 +81,7 @@ func TestShell(t *testing.T) {
 	assert.Contains(t, log.String(), "makes the sandbox from "+alpine)
 	assert.FileExists(t, filepath.Join(namedDir("shell"), "kept"))
 
-	cmd, err := sb.Shell(ctx, []string{"TERM=dumb"}, "/bin/sh", "-c", "pwd; stty size; echo $IS_SANDBOX $TERM")
+	cmd, err := sb.Shell(ctx, nil, []string{"TERM=dumb"}, "/bin/sh", "-c", "pwd; stty size; echo $IS_SANDBOX $TERM")
 	require.NoError(t, err)
 	cmd.Terminal = &guest.TerminalSize{Rows: 30, Cols: 100}
 	var out bytes.Buffer
@@ -88,9 +89,19 @@ func TestShell(t *testing.T) {
 	require.NoError(t, cmd.Run())
 	assert.Equal(t, "/root\r\n30 100\r\n1 dumb\r\n", out.String())
 
+	tools := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(tools, "tool"), []byte("#!/bin/sh\necho tool ran\n"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(tools, "ls"), []byte("#!/bin/sh\necho not the ls of the image\n"), 0o755))
+	cmd, err = sb.Shell(ctx, []string{tools}, nil, "/bin/sh", "-c", "tool; ls -d /root")
+	require.NoError(t, err)
+	out.Reset()
+	cmd.Stdout, cmd.Stderr = &out, &out
+	require.NoError(t, cmd.Run(), out.String())
+	assert.Equal(t, "tool ran\n/root\n", out.String())
+
 	// Without a command, it runs the shell that /etc/passwd names for root.
 	mustSh(t, sb, "sed -i 's,^root:\\(.*\\):/bin/sh$,root:\\1:/bin/ash,' /etc/passwd")
-	cmd, err = sb.Shell(ctx, nil)
+	cmd, err = sb.Shell(ctx, nil, nil)
 	require.NoError(t, err)
 	out.Reset()
 	cmd.Stdin, cmd.Stdout = strings.NewReader("echo $0\n"), &out

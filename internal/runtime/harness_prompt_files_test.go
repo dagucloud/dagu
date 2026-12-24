@@ -98,7 +98,7 @@ func TestHarnessPromptFilesIgnoreInheritedWorkspace(t *testing.T) {
 	ctx = executor.WithoutWorkspaceSeed(ctx)
 	_, ok := executor.WorkspaceDAGPath(ctx)
 	require.False(t, ok)
-	got, err := loadHarnessPromptFiles(ctx, []string{"task.md"})
+	got, err := loadHarnessPromptFiles(ctx, []string{"task.md"}, nil)
 	require.NoError(t, err)
 	require.Equal(t, "child prompt", got)
 }
@@ -114,13 +114,13 @@ func TestHarnessPromptFilesAggregateLimit(t *testing.T) {
 		Name: "test-dag", SourceFile: filepath.Join(dir, "workflow.yaml"),
 	}, "run-1", "test.log")
 	ctx = WithEnv(ctx, NewEnv(ctx, ir.Step{Name: "review"}))
-	_, err := loadHarnessPromptFiles(ctx, []string{"one.md", "two.md"})
+	_, err := loadHarnessPromptFiles(ctx, []string{"one.md", "two.md"}, nil)
 	require.ErrorContains(t, err, "combined prompt exceeds")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "two.md"), []byte(part[:len(part)-2]), 0o600))
-	got, err := loadHarnessPromptFiles(ctx, []string{"one.md", "two.md"})
+	got, err := loadHarnessPromptFiles(ctx, []string{"one.md", "two.md"}, nil)
 	require.NoError(t, err)
 	require.Len(t, got, int(maxHarnessPromptBytes))
-	_, err = readHarnessPromptFile(dir, filepath.Join(dir, "one.md"), 1)
+	_, err = readHarnessPromptFile(dir, filepath.Join(dir, "one.md"), 1, nil)
 	require.ErrorContains(t, err, "combined prompt exceeds")
 }
 
@@ -222,7 +222,7 @@ func TestHarnessPromptFilesLocalWithSeparateDependencyWorkspace(t *testing.T) {
 	ctx = executor.WithWorkspaceSeed(ctx, executor.WorkspaceSeed{
 		Descriptor: workspacebundle.Descriptor{DAGPath: ".dagu-workflow.yaml"},
 	})
-	got, err := loadHarnessPromptFiles(ctx, []string{"task.md"})
+	got, err := loadHarnessPromptFiles(ctx, []string{"task.md"}, nil)
 	require.NoError(t, err)
 	require.Equal(t, "authored prompt", got)
 }

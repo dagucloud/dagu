@@ -25,17 +25,27 @@ Implemented so far, with the switch on:
   [Hosts](#hosts), [Configuration](#configuration), [Disk Space](#disk-space),
   and the errors of these.
 - [Commands](#commands), on Linux and on macOS.
-- `dagu dry` reports each `harness.run` step with a sandbox that the dry run
-  reaches, which leaves out the handlers of failure, abort, and wait. It does
-  not look for the shell and the commands of a sandboxed `run` step on the
-  host.
+- On Linux and on macOS, `harness.run` steps run their CLI in their sandbox:
+  [Agents](#agents), and its errors.
+- `dagu dry` does not look for the shell and the commands of a sandboxed `run`
+  step, nor the CLI of a sandboxed `harness.run` step, on the host.
 - [UI and REST API](#ui-and-rest-api), except that the details of a body step
   of `foreach` show no sandbox.
 
 Not implemented yet:
 
-- [Agents](#agents). A `harness.run` step with a sandbox fails before its
-  command, on every host.
+- The usage of the models of a `harness.run` step in a sandbox: Dagu reads
+  none, as for a step in a container.
+- The builds of CLIs of [Agents](#agents) in `max_disk`, `keep_unused`, and
+  [Disk Space](#disk-space).
+- The shells of `dagu sandbox shell` and of the terminal of the UI download no
+  build of a CLI of [Agents](#agents). They have a build only once a step on the
+  host made Dagu download it.
+- The options of [Agents](#agents) with which a CLI works without asking, for
+  the providers `amp`, `deepseek`, `goose`, and `omp`: Dagu adds none.
+- The error of [Agents](#agents) that names the next steps for a CLI without a
+  sign-in, for the CLIs but Claude Code, Codex, and Gemini: their own error
+  stands.
 - The rule of [Excluded Folders](#excluded-folders) that the host's folder is
   neither visible nor changed: a command still sees and changes it below
   `/.dagu/shares` (#5611).
@@ -400,9 +410,14 @@ looked up as a fully qualified name: the search domains of the host do not apply
 ### Agents
 
 A `harness.run` step runs the CLI of its provider in the sandbox. Dagu looks for
-the CLI in the sandbox. If it is not there and the vendor publishes a Linux build
-that Dagu knows, Dagu downloads that build and makes it available in the sandbox.
-Otherwise the step fails and names the CLI. The CLI of the host is never used.
+the CLI in the sandbox, in the `PATH` of the step. If it is not there and the
+vendor publishes a Linux build that Dagu knows, Dagu downloads that build once
+for the host, checks it against the digest that Dagu has for it, and shares it
+with the sandbox read-only. In a sandbox with musl, such as one of Alpine, Dagu
+takes the build for musl or a static one. Otherwise the step fails and names the
+CLI. The CLI of the host is never used. Dagu knows the builds of Claude Code,
+Codex, and goose. On Linux, a build shared read-only needs Linux 5.12 or later;
+on an older kernel the step fails and says so.
 
 The CLI finds its API key in the variables of the step. Dagu copies no sign-in and
 no configuration of the host's CLI into the sandbox. A person can sign a CLI in
@@ -410,15 +425,30 @@ with [`dagu sandbox shell`](#commands) or the terminal of the [UI](#ui-and-rest-
 also before a step used the sandbox. The sign-in is kept as other files are, and
 Dagu does not delete the sandbox [by itself](#disk-space) from then on.
 
+Either shell finds by its name each build that Dagu downloaded on the host and
+that fits the sandbox, after the programs of the image. It sees the builds
+read-only. If Dagu cannot share them with the sandbox, such as on Linux before
+5.12, the shell starts without them and says why.
+
 Without `network`, an agent can send what it can read to any public address: the
 working directory, and the variables and secrets of its step.
 
 Dagu sets `IS_SANDBOX=1`, by which a CLI can learn that it may work as root.
+The sandbox protects the host, so a CLI that asks before it acts gets the options
+with which it works without asking, below the options of the step. A step that
+sets an option of the CLI about what it may do without asking, or one that can set
+that, such as a file of settings, gets none of them.
+
+When the CLI says that it has no sign-in and no key, the error of the step names
+the variable in which the CLI finds its key, and `dagu sandbox shell NAME`, with
+the name of the sandbox, as the next steps.
 
 `fallback` entries run in the same sandbox. These steps cannot have a sandbox:
 
-- a step whose provider or a `fallback` entry is a remote ACP agent, which runs
-  on another host
+- a step whose provider or a `fallback` entry is an ACP agent
+- a step whose provider or a `fallback` entry sets `managed: true`, which runs
+  OpenCode in the managed server of the host
+- a step with `skills`, which Dagu installs on the host
 - a step with `chat`, `ask_user`, `conversation`, or `mcp_servers`
 - a step that uses a model connection: its own, or under
   `ai.require_connections` the one of the DAG
@@ -481,14 +511,15 @@ both values. So does `dagu sandbox shell` of a sandbox whose `memory` is over
 ### Disk Space
 
 - Dagu deletes a named sandbox that no step used for `keep_unused`, and an image
-  that no sandbox used for that long.
+  or a build of a CLI that no sandbox used for that long.
 - A named sandbox in which a person opened a shell can hold a sign-in, which Dagu
   cannot make again. Dagu never deletes it by itself, for its age or for space.
   Only a person deletes it.
-- Before Dagu makes a sandbox or adds an image, it brings the space in use below
-  `max_disk`. It deletes images that no sandbox uses, and then stopped named
-  sandboxes, each in the order of their last use. If that is not enough, the step
-  fails, and names the limit and the sandboxes that only a person can delete.
+- Before Dagu makes a sandbox or adds an image or a build of a CLI, it brings the
+  space in use below `max_disk`. It deletes images and builds of CLIs that no
+  sandbox uses, and then stopped named sandboxes, each in the order of their last
+  use. If that is not enough, the step fails, and names the limit and the
+  sandboxes that only a person can delete.
 - Dagu never deletes a sandbox that is in use, and never changes files of a working
   directory to free space.
 
@@ -530,7 +561,8 @@ but `sandbox.deny_network` of the configuration: like a step, it waits until a
 sandbox that runs with another one is idle, and Dagu then restarts the sandbox.
 
 `shell` starts in `/root`. It sees no working directory unless a step that runs or
-ran since the start of the sandbox shares one.
+ran since the start of the sandbox shares one. It finds the CLIs that Dagu
+downloaded for steps, as [Agents](#agents) says.
 
 The shell is the one that `/etc/passwd` of the sandbox names for root, or
 `/bin/sh`. The command gets a terminal when the standard input and output of
@@ -603,7 +635,8 @@ These fail the step before its command runs. The error gives the reason:
   fit a smaller `disk`, or on macOS, for any smaller `disk`, or are damaged in a
   way that only the start of the sandbox finds. Dagu keeps them for a later start
 - a shared file on macOS is on another volume than the data directory
-- the shell or the CLI is not in the sandbox
+- the shell or the CLI is not in the sandbox, and Dagu knows no build of the CLI
+  for it, or cannot download the build, or the build fails its check
 
 If a sandbox ends while steps run in it, those steps fail, and their error says so.
 `retry_policy` applies. The next step that needs the sandbox starts it again.
@@ -639,16 +672,16 @@ this repository alone:
 ```yaml
 working_dir: ~/src/shop
 secrets:
-  - name: OPENAI_API_KEY
+  - name: CODEX_API_KEY
     provider: env
-    key: OPENAI_API_KEY
+    key: CODEX_API_KEY
   - name: SHOP_TOKEN
     provider: env
     key: SHOP_TOKEN
 steps:
   - id: fix
     sandbox: { name: dev }
-    secrets: [OPENAI_API_KEY]
+    secrets: [CODEX_API_KEY]
     action: harness.run
     with:
       provider: codex

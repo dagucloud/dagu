@@ -152,6 +152,45 @@ func TestStartFailed(t *testing.T) {
 	assert.ErrorIs(t, err, io.EOF, "the stream of a command that did not start closes")
 }
 
+// TestLookUp checks that a look-up sends the place of the command with the
+// names, takes the paths of the answer in order, and refuses an answer of
+// another number of paths. The command does not start.
+func TestLookUp(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		found wire.Found
+		want  []string
+		err   error
+	}{
+		"found":       {found: wire.Found{Paths: []string{"/usr/bin/claude", ""}}, want: []string{"/usr/bin/claude", ""}},
+		"other count": {found: wire.Found{Paths: []string{"/usr/bin/claude"}}, err: wire.ErrProtocol},
+	} {
+		cmd, init := session(t, context.Background(), "claude")
+		cmd.Env, cmd.Shares, cmd.Exclude = []string{"PATH=/bin"}, []guest.Share{{Name: "a", Path: "/work"}}, []string{"node_modules"}
+		go func() {
+			m, err := init.r.Read()
+			if !assert.NoError(t, err, name) {
+				return
+			}
+			assert.Equal(t, wire.LookUp{
+				Names: []string{"claude", "/lib/ld-musl-x86_64.so.1"}, Env: cmd.Env, Dir: "/work", Shares: cmd.Shares, Exclude: cmd.Exclude,
+			}, m, name)
+			assert.NoError(t, init.w.Write(tc.found), name)
+		}()
+		paths, err := cmd.LookUp("claude", "/lib/ld-musl-x86_64.so.1")
+		if tc.err != nil {
+			assert.ErrorIs(t, err, tc.err, name)
+			continue
+		}
+		require.NoError(t, err, name)
+		assert.Equal(t, tc.want, paths, name)
+		_, err = init.conn.Read(make([]byte, 1))
+		assert.ErrorIs(t, err, io.EOF, "%s: the stream of a look-up closes", name)
+		assert.Error(t, cmd.Start(), "%s: a command that looked up does not start", name)
+	}
+}
+
 // TestDoneContextStartsNothing checks that a context that is done already
 // starts nothing in the sandbox. The close of the stream and the write of
 // Start race, so the test starts many commands.

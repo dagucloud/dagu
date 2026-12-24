@@ -245,3 +245,20 @@ func sandboxedSteps(dagDir, stepDir string) string {
 	}
 	return yaml
 }
+
+// An entry of harnesses named opencode replaces the built-in CLI, so managed
+// is an option of the entry, and the step can have a sandbox.
+func TestSandboxHarnessNamedOpenCode(t *testing.T) {
+	t.Parallel()
+
+	dag := loadSandboxed(t, `
+harnesses:
+  opencode: { binary: my-opencode }
+steps:
+  - id: a
+    sandbox: { image: "node:22" }
+    action: harness.run
+    with: { provider: opencode, managed: true, prompt: Fix it. }
+`)
+	require.Equal(t, "node:22", dag.Steps[0].Sandbox.Image)
+}

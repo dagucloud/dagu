@@ -117,7 +117,7 @@ type Sandbox struct {
 	publishing sync.Mutex
 
 	mu       sync.Mutex
-	shared   map[fileID]string
+	shared   map[shareKey]string
 	stopping bool
 	// failure is why Dagu ended the sandbox, if it ended it for a failure.
 	failure error
@@ -214,7 +214,7 @@ func start(ctx context.Context, cfg Config, p paths, save string) (*Sandbox, err
 		host:   host,
 		output: sandbox.NewTail(outputTail),
 		done:   make(chan struct{}),
-		shared: map[fileID]string{},
+		shared: map[shareKey]string{},
 	}
 	args := []string{"run", "--bundle", p.bundle, fmt.Sprintf("--pass-fd=%d:%d", passedFD, wire.HostFD)}
 	if save != "" {
@@ -533,13 +533,22 @@ func (s *Sandbox) fail(err error) {
 	}
 }
 
+// shareKey names a share: the file that it shows, and whether it is
+// read-only.
+type shareKey struct {
+	file     fileID
+	readOnly bool
+}
+
 // Share makes the folder or file of the host that file holds appear in
 // wire.ShareRoot, until the sandbox stops, and returns its name there, for
 // the sandbox to see at path. File is opened with O_PATH, under the rule of
 // sandbox.Folders, and the bind goes from it, whatever path names it now. A
 // file that is shared again gets the same share. A path at which init mounts
-// no share is refused.
-func (s *Sandbox) Share(path string, file *os.File) (wire.Share, error) {
+// no share is refused. A read-only share is a read-only mount of the host,
+// which shows no mount below it, so that the host refuses each write of the
+// sandbox.
+func (s *Sandbox) Share(path string, file *os.File, readOnly bool) (wire.Share, error) {
 	if err := wire.CheckSharePath(path); err != nil {
 		return wire.Share{}, fmt.Errorf("share %q: %w", path, err)
 	}
@@ -552,18 +561,18 @@ func (s *Sandbox) Share(path string, file *os.File) (wire.Share, error) {
 	if kind != unix.S_IFDIR && kind != unix.S_IFREG {
 		return wire.Share{}, fmt.Errorf("share %s: neither a folder nor a file", path)
 	}
-	id := fileID{dev: st.Dev, ino: st.Ino}
+	key := shareKey{file: fileID{dev: st.Dev, ino: st.Ino}, readOnly: readOnly}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if name, ok := s.shared[id]; ok {
+	if name, ok := s.shared[key]; ok {
 		return wire.Share{Name: name, Path: path}, nil
 	}
-	name, err := bindShare(s.paths.shares, fd, kind == unix.S_IFDIR)
+	name, err := bindShare(s.paths.shares, fd, kind == unix.S_IFDIR, readOnly)
 	if err != nil {
 		return wire.Share{}, fmt.Errorf("share %s: %w", path, err)
 	}
-	s.shared[id] = name
+	s.shared[key] = name
 	return wire.Share{Name: name, Path: path}, nil
 }
 
@@ -572,8 +581,8 @@ func (s *Sandbox) Share(path string, file *os.File) (wire.Share, error) {
 // dir too: the name is one that it cannot guess and make first, the target
 // is made without following a link, and the bind goes from the file that
 // was checked to the target that was made, through their descriptors, even
-// if a path changed since.
-func bindShare(dir string, fd int, folder bool) (string, error) {
+// if a path changed since. A read-only bind takes no mount below the file.
+func bindShare(dir string, fd int, folder, readOnly bool) (string, error) {
 	dirFD, err := unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return "", err
@@ -584,7 +593,11 @@ func bindShare(dir string, fd int, folder bool) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("make %s in the folder of shares: %w", name, err)
 	}
-	err = unix.Mount(fdPath(fd), fdPath(target), "", unix.MS_BIND|unix.MS_REC, "")
+	if readOnly {
+		err = bindReadOnly(fd, target)
+	} else {
+		err = unix.Mount(fdPath(fd), fdPath(target), "", unix.MS_BIND|unix.MS_REC, "")
+	}
 	_ = unix.Close(target)
 	if err != nil {
 		var flags int
@@ -594,6 +607,31 @@ func bindShare(dir string, fd int, folder bool) (string, error) {
 		return "", errors.Join(err, unix.Unlinkat(dirFD, name, flags))
 	}
 	return name, nil
+}
+
+// bindReadOnly binds the file of fd, without the mounts below it, at the
+// file of target, read-only. The bind is read-only before it is attached:
+// the folder of shares hands each mount on to the gofer as a copy, which a
+// later remount would not reach.
+func bindReadOnly(fd, target int) error {
+	tree, err := unix.OpenTree(fd, "", unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC|unix.AT_EMPTY_PATH)
+	if err != nil {
+		return readOnlyError(err)
+	}
+	defer func() { _ = unix.Close(tree) }()
+	if err := unix.MountSetattr(tree, "", unix.AT_EMPTY_PATH, &unix.MountAttr{Attr_set: unix.MOUNT_ATTR_RDONLY}); err != nil {
+		return readOnlyError(err)
+	}
+	return unix.MoveMount(tree, "", target, "", unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_EMPTY_PATH)
+}
+
+// readOnlyError is err of a read-only bind, which names the version of
+// Linux that has the calls of a read-only bind when this one lacks them.
+func readOnlyError(err error) error {
+	if errors.Is(err, unix.ENOSYS) {
+		return errors.New("make a read-only share: it needs Linux 5.12 or later")
+	}
+	return fmt.Errorf("make a read-only share: %w", err)
 }
 
 // makeTarget makes name in the folder dirFD, a folder or an empty file,

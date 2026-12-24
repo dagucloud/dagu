@@ -4,6 +4,7 @@
 package owner
 
 import (
+	"cmp"
 	"context"
 	"io"
 	"slices"
@@ -20,6 +21,9 @@ const SandboxVariable = "IS_SANDBOX"
 const (
 	// shellDir is where a shell starts (Spec 117, "Commands").
 	shellDir = "/root"
+	// defaultPath is the PATH of a container whose image sets none, as
+	// Docker gives it.
+	defaultPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 	// shellScript runs the login shell of root that /etc/passwd of the
 	// sandbox names, as ssh does, or else /bin/sh. It starts no login
 	// shell, whose profile would replace the PATH of the image.
@@ -60,25 +64,53 @@ func OpenShell(ctx context.Context, host Host, req ShellRequest) (*Sandbox, erro
 }
 
 // Shell returns a command of the sandbox that runs args, or the shell of
-// root without them, in /root, as "dagu sandbox shell" does. It sees no
-// folder of the host. Its variables are those of Env, then IS_SANDBOX=1,
+// root without them, in /root, as "dagu sandbox shell" does. Of the host,
+// it sees only tools, folders of programs, read-only and at the end of its
+// PATH. Its variables are those of Env, then IS_SANDBOX=1 and that PATH,
 // and then vars, such as TERM, each of which replaces one of its name. The
 // caller sets the terminal, the input, and the output.
-func (s *Sandbox) Shell(ctx context.Context, vars []string, args ...string) (*guest.Cmd, error) {
+func (s *Sandbox) Shell(ctx context.Context, tools, vars []string, args ...string) (*guest.Cmd, error) {
 	if len(args) == 0 {
 		args = []string{"/bin/sh", "-c", shellScript}
 	}
-	cmd, err := s.Command(ctx, nil, args[0], args[1:]...)
+	shares := make([]Share, 0, len(tools))
+	for _, dir := range tools {
+		shares = append(shares, Share{Path: dir, ReadOnly: true})
+	}
+	cmd, err := s.Command(ctx, shares, args[0], args[1:]...)
 	if err != nil {
 		return nil, err
 	}
-	cmd.Env = s.Env()
-	for _, v := range append([]string{SandboxVariable + "=1"}, vars...) {
-		name, _, _ := strings.Cut(v, "=")
-		// A program takes the first entry of a name.
-		cmd.Env = slices.DeleteFunc(cmd.Env, func(e string) bool { return strings.HasPrefix(e, name+"=") })
-		cmd.Env = append(cmd.Env, v)
-	}
+	cmd.Env = shellEnv(s.Env(), tools, vars)
 	cmd.Dir = shellDir
 	return cmd, nil
+}
+
+// shellEnv returns the variables of a shell: those of the image in env,
+// then IS_SANDBOX=1, with tools a PATH that ends with them, and vars, each
+// of which replaces one of its name.
+func shellEnv(env, tools, vars []string) []string {
+	set := []string{SandboxVariable + "=1"}
+	if len(tools) > 0 {
+		// Tools replace the PATH that a shell of an image without one
+		// would search by default, so that default comes first.
+		set = append(set, "PATH="+cmp.Or(pathOf(env), defaultPath)+":"+strings.Join(tools, ":"))
+	}
+	for _, v := range append(set, vars...) {
+		name, _, _ := strings.Cut(v, "=")
+		// A program takes the first entry of a name.
+		env = slices.DeleteFunc(env, func(e string) bool { return strings.HasPrefix(e, name+"=") })
+		env = append(env, v)
+	}
+	return env
+}
+
+// pathOf returns the PATH of env, or "" when env has none.
+func pathOf(env []string) string {
+	for _, v := range env {
+		if value, ok := strings.CutPrefix(v, "PATH="); ok {
+			return value
+		}
+	}
+	return ""
 }

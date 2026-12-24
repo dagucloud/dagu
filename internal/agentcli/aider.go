@@ -43,6 +43,10 @@ func init() {
 			Environ: aiderEnvironment,
 			Files:   aiderConfig,
 		},
+		Sandbox: &Sandbox{
+			Unattended: map[string]any{"yes-always": true},
+			Permission: Refusal{"yesalways"},
+		},
 	})
 }
 

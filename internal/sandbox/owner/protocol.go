@@ -72,8 +72,8 @@ type limits struct {
 // sessionRequest asks to run a command in the sandbox of a lease, which
 // sees the folders and files of the host at Shares.
 type sessionRequest struct {
-	Lease  string   `json:"lease"`
-	Shares []string `json:"shares"`
+	Lease  string  `json:"lease"`
+	Shares []Share `json:"shares"`
 }
 
 // stopRequest asks to stop the sandbox, and with Delete to delete its

@@ -143,12 +143,21 @@ func open(t *testing.T, req owner.Request) *owner.Sandbox {
 	return sb
 }
 
+// writable returns the shares of paths that a command can change.
+func writable(paths []string) []owner.Share {
+	shares := make([]owner.Share, len(paths))
+	for i, path := range paths {
+		shares[i] = owner.Share{Path: path}
+	}
+	return shares
+}
+
 // sh runs script with /bin/sh in sb, and returns its output.
 func sh(t *testing.T, sb *owner.Sandbox, script string, shares ...string) (string, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd, err := sb.Command(ctx, shares, "/bin/sh", "-c", script)
+	cmd, err := sb.Command(ctx, writable(shares), "/bin/sh", "-c", script)
 	if err != nil {
 		return "", err
 	}

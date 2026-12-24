@@ -107,6 +107,59 @@ func TestShare(t *testing.T) {
 	assert.Equal(t, uint32(os.Getuid()), info.Sys().(*syscall.Stat_t).Uid)
 }
 
+// TestReadOnlyShare checks that a program of the sandbox can read and run
+// the files of a read-only share, and can change none of them, while it
+// changes a writable share of the same command.
+func TestReadOnlyShare(t *testing.T) {
+	requireHost(t)
+	tools := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(tools, "tool"), []byte("#!/bin/sh\necho tool ran\n"), 0o755))
+	dir := t.TempDir()
+	sb := open(t, named("read-only-share"))
+	defer func() { _ = sb.Close() }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	script := tools + "/tool > ran; echo changed > " + tools + "/tool; touch " + tools + "/added; true"
+	cmd, err := sb.Command(ctx, []owner.Share{{Path: dir}, {Path: tools, ReadOnly: true}}, "/bin/sh", "-c", script)
+	require.NoError(t, err)
+	var out bytes.Buffer
+	cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = sb.Env(), dir, &out, &out
+	require.NoError(t, cmd.Run(), out.String())
+
+	assert.Contains(t, out.String(), "Read-only file system")
+	ran, err := os.ReadFile(filepath.Join(dir, "ran"))
+	require.NoError(t, err)
+	assert.Equal(t, "tool ran\n", string(ran))
+	tool, err := os.ReadFile(filepath.Join(tools, "tool"))
+	require.NoError(t, err)
+	assert.Equal(t, "#!/bin/sh\necho tool ran\n", string(tool))
+	assert.NoFileExists(t, filepath.Join(tools, "added"))
+}
+
+// TestLookUp checks that a look-up finds a program of the image by its name
+// and by its path, and one of a share of the command in its PATH, but no
+// other program of the host.
+func TestLookUp(t *testing.T) {
+	requireHost(t)
+	tools := t.TempDir()
+	shared := filepath.Join(tools, "shared-tool")
+	require.NoError(t, os.WriteFile(shared, nil, 0o755))
+	other := filepath.Join(t.TempDir(), "other-tool")
+	require.NoError(t, os.WriteFile(other, nil, 0o755))
+	sb := open(t, named("look-up"))
+	defer func() { _ = sb.Close() }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cmd, err := sb.Command(ctx, writable([]string{tools}), "sh")
+	require.NoError(t, err)
+	cmd.Env, cmd.Dir = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin:" + tools}, "/"
+	paths, err := cmd.LookUp("sh", "/bin/sh", "no-such-tool", "shared-tool", other)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/bin/sh", "/bin/sh", "", shared, ""}, paths)
+}
+
 // TestShareTarget checks that what a program puts in the folder of shares
 // neither stops later shares nor points one at a file of the host.
 func TestShareTarget(t *testing.T) {
@@ -633,7 +686,7 @@ func openAsync(req owner.Request) <-chan opened {
 // outcome of the command once it ends.
 func startSh(t *testing.T, sb *owner.Sandbox, script string, shares ...string) <-chan error {
 	t.Helper()
-	cmd, err := sb.Command(context.Background(), shares, "/bin/sh", "-c", script)
+	cmd, err := sb.Command(context.Background(), writable(shares), "/bin/sh", "-c", script)
 	require.NoError(t, err)
 	started := make(chan struct{})
 	var once sync.Once

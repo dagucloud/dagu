@@ -27,6 +27,7 @@ import (
 
 // The folder of the sandboxes of a host, Host.Dir:
 //
+//	clis/                       the builds of agent CLIs of package clicache
 //	images/                     the image store of package image
 //	named/<namespace>/<name>/   a named sandbox
 //	runs.lock                   held while the folder of a run is made, and

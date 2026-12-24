@@ -111,7 +111,7 @@ type Sandbox struct {
 	// helper, which carry the requests to share a folder, until it ended.
 	requests, replyPipe *os.File
 	replies             *bufio.Reader
-	shared              map[fileID]string
+	shared              map[shareKey]string
 	shares              int
 }
 
@@ -166,7 +166,7 @@ func start(ctx context.Context, cfg Config, d disk) (*Sandbox, error) {
 		host:   host,
 		output: sandbox.NewTail(outputTail),
 		done:   make(chan struct{}),
-		shared: map[fileID]string{},
+		shared: map[shareKey]string{},
 	}
 	if err := s.launch(); err != nil {
 		_ = host.Close()

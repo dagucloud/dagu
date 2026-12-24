@@ -32,6 +32,13 @@ type fileID struct {
 	ino uint64
 }
 
+// shareKey names a share: the file that it shows, and whether it is
+// read-only.
+type shareKey struct {
+	file     fileID
+	readOnly bool
+}
+
 // Share makes the folder or file of the Mac that file holds appear in
 // wire.ShareRoot, until the sandbox stops, and returns its name there, for
 // the sandbox to see at path. File is opened at path under the rule of
@@ -42,8 +49,9 @@ type fileID struct {
 // folder of the sandbox. The folder is immutable while the sandbox runs: a
 // program of the sandbox can write the file, but cannot add to the folder,
 // which would take space outside of the disk of the sandbox, nor put
-// another file in place of the shared one for a later command.
-func (s *Sandbox) Share(path string, file *os.File) (wire.Share, error) {
+// another file in place of the shared one for a later command. The helper
+// refuses each write of the sandbox to a read-only share.
+func (s *Sandbox) Share(path string, file *os.File, readOnly bool) (wire.Share, error) {
 	if err := wire.CheckSharePath(path); err != nil {
 		return wire.Share{}, fmt.Errorf("share %q: %w", path, err)
 	}
@@ -56,10 +64,11 @@ func (s *Sandbox) Share(path string, file *os.File) (wire.Share, error) {
 		return wire.Share{}, fmt.Errorf("share %s: neither a folder nor a file", path)
 	}
 	id := fileID{dev: st.Dev, ino: st.Ino}
+	key := shareKey{file: id, readOnly: readOnly}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if name, ok := s.shared[id]; ok {
+	if name, ok := s.shared[key]; ok {
 		if kind == unix.S_IFREG {
 			if err := s.lookUpLink(name, id); err != nil {
 				return wire.Share{}, fmt.Errorf("share %s: %w", path, err)
@@ -79,13 +88,13 @@ func (s *Sandbox) Share(path string, file *os.File) (wire.Share, error) {
 	if err != nil {
 		return wire.Share{}, fmt.Errorf("share %s: %w", path, err)
 	}
-	if err := s.request(name, folder); err != nil {
+	if err := s.request(name, folder, readOnly); err != nil {
 		return wire.Share{}, fmt.Errorf("share %s: %w", path, err)
 	}
 	if kind == unix.S_IFREG {
 		name += "/" + sharedFile
 	}
-	s.shared[id] = name
+	s.shared[key] = name
 	return wire.Share{Name: name, Path: path}, nil
 }
 
@@ -156,13 +165,14 @@ func pin(id fileID, path string) (string, error) {
 	return pinned, nil
 }
 
-// request asks the helper to share the folder at path under name. s.mu is
-// held.
-func (s *Sandbox) request(name, path string) error {
+// request asks the helper to share the folder at path under name,
+// read-only if readOnly is set. s.mu is held.
+func (s *Sandbox) request(name, path string, readOnly bool) error {
 	line, err := json.Marshal(struct {
-		Name string `json:"name"`
-		Path string `json:"path"`
-	}{name, path})
+		Name     string `json:"name"`
+		Path     string `json:"path"`
+		ReadOnly bool   `json:"readOnly"`
+	}{name, path, readOnly})
 	if err != nil {
 		return err
 	}

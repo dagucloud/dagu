@@ -43,6 +43,8 @@ const (
 	typeSynced
 	typeMemoryHeld
 	typeStopped
+	typeLookUp
+	typeFound
 )
 
 type decoder struct {
@@ -59,6 +61,7 @@ var fromHost = map[msgType]decoder{
 	typeSignal:     {"Signal", 1, decodeSignal},
 	typeResize:     {"Resize", 4, decodeResize},
 	typeAnswer:     {"Answer", 1, decodeAnswer},
+	typeLookUp:     {"LookUp", maxStart, decodeLookUp},
 }
 
 // fromInit are the messages that init sends.
@@ -73,6 +76,7 @@ var fromInit = map[msgType]decoder{
 	typeDial:        {"Dial", 2 + maxHost, decodeDial},
 	typeOutOfMemory: {"OutOfMemory", 4, decodeOutOfMemory},
 	typeDiskFull:    {"DiskFull", 0, func([]byte) (Message, error) { return DiskFull{}, nil }},
+	typeFound:       {"Found", maxFound, decodeFound},
 }
 
 // controlFromHost are the messages that the host sends on the control stream.
@@ -118,6 +122,27 @@ type Start struct {
 	// Terminal, if set, gives the command a terminal of this size, which is
 	// its standard input, output, and error. Init then sends no Stderr.
 	Terminal *TerminalSize
+}
+
+// LookUp asks init where a command would find programs. It is the first
+// message of a session instead of Start, and init answers it with Found.
+// Its fields but Names are those of Start.
+type LookUp struct {
+	// Names are the programs. Init looks a name without a slash up in the
+	// PATH of Env, as for Start, and checks a path, absolute or relative to
+	// Dir.
+	Names   []string
+	Env     []string
+	Dir     string
+	Shares  []Share
+	Exclude []string
+}
+
+// Found answers LookUp with the absolute path of each program, in the order
+// of its names, or "" for a program that the sandbox lacks: a file that is
+// not regular or not executable. The session ends after it.
+type Found struct {
+	Paths []string
 }
 
 // Share is a folder or a file that the host makes appear in ShareRoot under
@@ -344,10 +369,7 @@ func (m Start) encode() (msgType, []byte, error) {
 	p = appendStrings(p, m.Args)
 	p = appendStrings(p, m.Env)
 	p = appendString(p, m.Dir)
-	p = binary.BigEndian.AppendUint32(p, uint32(len(m.Shares))) //nolint:gosec // maxStart bounds the payload.
-	for _, share := range m.Shares {
-		p = appendString(appendString(p, share.Name), share.Path)
-	}
+	p = appendShares(p, m.Shares)
 	p = appendStrings(p, m.Exclude)
 	if m.Terminal == nil {
 		p = append(p, 0)
@@ -363,15 +385,7 @@ func (m Start) encode() (msgType, []byte, error) {
 
 func decodeStart(p []byte) (Message, error) {
 	f := fields{p: p}
-	m := Start{Args: f.strings(), Env: f.strings(), Dir: f.string()}
-	// A share takes at least the lengths of its name and its path.
-	if n := f.length(8); n > 0 {
-		m.Shares = make([]Share, n)
-		for i := range m.Shares {
-			m.Shares[i] = Share{Name: f.string(), Path: f.string()}
-		}
-	}
-	m.Exclude = f.strings()
+	m := Start{Args: f.strings(), Env: f.strings(), Dir: f.string(), Shares: f.shares(), Exclude: f.strings()}
 	if terminal := f.take(1); len(terminal) == 1 && terminal[0] != 0 {
 		size := f.take(4)
 		if terminal[0] != 1 || len(size) != 4 {
@@ -390,6 +404,78 @@ func decodeStart(p []byte) (Message, error) {
 		return nil, errors.New("a terminal without rows or columns")
 	}
 	return m, nil
+}
+
+// The payload of LookUp holds its fields in order, as Start holds them.
+func (m LookUp) encode() (msgType, []byte, error) {
+	p := appendString(appendStrings(appendStrings(nil, m.Names), m.Env), m.Dir)
+	p = appendStrings(appendShares(p, m.Shares), m.Exclude)
+	if len(p) > maxStart {
+		return 0, nil, fmt.Errorf("the names, the environment, and the folders take %d bytes, over the limit of %d", len(p), maxStart)
+	}
+	return typeLookUp, p, nil
+}
+
+func decodeLookUp(p []byte) (Message, error) {
+	f := fields{p: p}
+	m := LookUp{Names: f.strings(), Env: f.strings(), Dir: f.string(), Shares: f.shares(), Exclude: f.strings()}
+	switch {
+	case f.err != nil:
+		return nil, f.err
+	case len(f.p) > 0:
+		return nil, fmt.Errorf("%d bytes after the fields", len(f.p))
+	case len(m.Names) == 0:
+		return nil, errors.New("no name")
+	}
+	return m, nil
+}
+
+// The payload of Found is a list of strings, each "" or an absolute path.
+func (m Found) encode() (msgType, []byte, error) {
+	if err := checkFound(m.Paths); err != nil {
+		return 0, nil, err
+	}
+	p := appendStrings(nil, m.Paths)
+	if len(p) > maxFound {
+		return 0, nil, fmt.Errorf("the paths take %d bytes, over the limit of %d", len(p), maxFound)
+	}
+	return typeFound, p, nil
+}
+
+func decodeFound(p []byte) (Message, error) {
+	f := fields{p: p}
+	paths := f.strings()
+	switch {
+	case f.err != nil:
+		return nil, f.err
+	case len(f.p) > 0:
+		return nil, fmt.Errorf("%d bytes after the fields", len(f.p))
+	}
+	if err := checkFound(paths); err != nil {
+		return nil, err
+	}
+	return Found{Paths: paths}, nil
+}
+
+// checkFound returns why paths are not the answer of a LookUp, or nil.
+func checkFound(paths []string) error {
+	if len(paths) == 0 {
+		return errors.New("no path")
+	}
+	for _, p := range paths {
+		if p != "" && !path.IsAbs(p) {
+			return fmt.Errorf("%q is not an absolute path", p)
+		}
+	}
+	return nil
+}
+
+func appendShares(p []byte, shares []Share) []byte {
+	p = binary.BigEndian.AppendUint32(p, uint32(len(shares))) //nolint:gosec // maxStart bounds the payload.
+	for _, share := range shares {
+		p = appendString(appendString(p, share.Name), share.Path)
+	}
+	return p
 }
 
 func appendString(p []byte, s string) []byte {
@@ -441,6 +527,20 @@ func (f *fields) length(unit uint64) int {
 
 func (f *fields) string() string {
 	return string(f.take(f.length(1)))
+}
+
+// shares reads a list of shares. An empty list is nil.
+func (f *fields) shares() []Share {
+	// A share takes at least the lengths of its name and its path.
+	n := f.length(8)
+	if n == 0 {
+		return nil
+	}
+	shares := make([]Share, n)
+	for i := range shares {
+		shares[i] = Share{Name: f.string(), Path: f.string()}
+	}
+	return shares
 }
 
 // strings reads a list of strings. An empty list is nil.

@@ -15,12 +15,14 @@ import (
 	"maps"
 	"net"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
@@ -29,12 +31,16 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/docker"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/clicache"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
 
 const (
+	// clisDir is the folder of package clicache in the folder of the
+	// sandboxes of a host.
+	clisDir = "clis"
 	// endRunTimeout bounds the wait of the end of a run for the owners of
 	// its sandboxes to delete them.
 	endRunTimeout = time.Minute
@@ -48,10 +54,18 @@ var errOff = errors.New("sandboxed steps need experimental_sandbox in the config
 type Sandbox struct {
 	box     *owner.Sandbox
 	folders sandbox.Folders
+	// namespace and name name the sandbox; name is "" for a sandbox of the
+	// run.
+	namespace, name string
+	// clis is the folder of the builds of agent CLIs of the host.
+	clis string
 	// env is the whole environment of a command.
 	env    []string
 	dir    string
 	shares []string
+	// tools are the folders of the programs that Dagu added to the
+	// sandbox for the step, which its commands see read-only.
+	tools []string
 	// exclude holds the excluded folders of dir.
 	exclude []string
 	log     io.Writer
@@ -102,27 +116,38 @@ func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
 	img, digest := box.Image()
 	record.Opened(img, digest.String())
 	return &Sandbox{
-		box:     box,
-		folders: runtime.SandboxFolders(ctx),
-		env:     commandEnv(box.Env(), stepVariables(env.Scope)),
-		dir:     env.WorkingDir,
-		shares:  sharesOf(env),
-		exclude: sb.Exclude,
-		log:     log,
-		record:  record,
-		run:     rCtx,
-		refused: map[string]bool{},
+		box:       box,
+		folders:   runtime.SandboxFolders(ctx),
+		namespace: namespaceOf(rCtx),
+		name:      sb.Name,
+		clis:      filepath.Join(HostOf(cfg).Dir, clisDir),
+		env:       commandEnv(box.Env(), stepVariables(env.Scope)),
+		dir:       env.WorkingDir,
+		shares:    sharesOf(env),
+		exclude:   sb.Exclude,
+		log:       log,
+		record:    record,
+		run:       rCtx,
+		refused:   map[string]bool{},
 	}, nil
 }
 
 // Command returns a command of the sandbox that runs args in the working
 // directory of the step, with its variables. Besides the paths that every
-// command of the step sees, it shares extra, absolute paths of the host.
-func (s *Sandbox) Command(ctx context.Context, extra []string, args []string) (*guest.Cmd, error) {
+// command of the step sees, it shares extra, at absolute paths of the host.
+func (s *Sandbox) Command(ctx context.Context, extra []owner.Share, args []string) (*guest.Cmd, error) {
 	if err := makeExcluded(s.folders, s.dir, s.exclude); err != nil {
 		return nil, err
 	}
-	cmd, err := s.box.Command(ctx, slices.Concat(s.shares, extra), args[0], args[1:]...)
+	shares := make([]owner.Share, 0, len(s.shares)+len(extra)+len(s.tools))
+	for _, path := range s.shares {
+		shares = append(shares, owner.Share{Path: path})
+	}
+	shares = append(shares, extra...)
+	for _, path := range s.tools {
+		shares = append(shares, owner.Share{Path: path, ReadOnly: true})
+	}
+	cmd, err := s.box.Command(ctx, shares, args[0], args[1:]...)
 	if err != nil {
 		return nil, err
 	}
@@ -135,6 +160,170 @@ func (s *Sandbox) Command(ctx context.Context, extra []string, args []string) (*
 		s.record.Limited(l.Kind.String())
 	}
 	return cmd, nil
+}
+
+// ShellCommand returns the command that opens a shell in the sandbox, where
+// a person can sign a CLI in, or "" for a sandbox of the run, which ends with
+// the run.
+func (s *Sandbox) ShellCommand() string {
+	switch {
+	case s.name == "":
+		return ""
+	case s.namespace == namespace.DefaultName:
+		return "dagu sandbox shell " + s.name
+	default:
+		return "dagu sandbox shell --namespace " + s.namespace + " " + s.name
+	}
+}
+
+// AgentCLI returns the program by which a command of the step runs the
+// agent CLI binary (Spec 117, "Agents"): binary itself when a command of the
+// step finds it in its PATH, and otherwise the path of the build of
+// release for the sandbox, which Dagu downloads once for the host and adds
+// to the sandbox read-only for the later commands of the step. Without a
+// build, the step needs the CLI in the sandbox, and the error says so.
+func (s *Sandbox) AgentCLI(ctx context.Context, binary string, release *agentcli.Release) (string, error) {
+	cmd, err := s.Command(ctx, nil, []string{binary})
+	if err != nil {
+		return "", err
+	}
+	paths, libc, err := lookUp(cmd, binary)
+	if err != nil {
+		return "", fmt.Errorf("look for %s in the sandbox: %w", binary, err)
+	}
+	if paths[0] != "" {
+		return binary, nil
+	}
+	if release == nil {
+		return "", fmt.Errorf("the CLI %q is not in the sandbox, and Dagu knows no Linux build of it that it could add; install it in the image or in the sandbox", binary)
+	}
+	build, ok := release.Build(goruntime.GOARCH, libc)
+	if !ok {
+		return "", fmt.Errorf("the CLI %q is not in the sandbox, and its vendor has no Linux build for %s with %s that Dagu could add; install it in the image or in the sandbox",
+			binary, goruntime.GOARCH, libcName(libc))
+	}
+	program, err := clicache.Fetch(ctx, s.clis, binary, release.Version, build, s.log)
+	if err != nil {
+		return "", err
+	}
+	if dir := filepath.Dir(program); !slices.Contains(s.tools, dir) {
+		s.tools = append(s.tools, dir)
+	}
+	return program, nil
+}
+
+// ShellSandbox is a named sandbox that a person opened for shells, those of
+// "dagu sandbox shell" and of the terminal of the UI (Spec 117, "Commands").
+type ShellSandbox struct {
+	box *owner.Sandbox
+	// clis is the folder of the builds of agent CLIs of the host.
+	clis string
+	// log gets the notes of the shells.
+	log io.Writer
+}
+
+// OpenShell opens the named sandbox of req on host for shells, as
+// owner.OpenShell does. req.Log also gets the notes of its shells.
+func OpenShell(ctx context.Context, host owner.Host, req owner.ShellRequest) (*ShellSandbox, error) {
+	box, err := owner.OpenShell(ctx, host, req)
+	if err != nil {
+		return nil, err
+	}
+	return &ShellSandbox{box: box, clis: filepath.Join(host.Dir, clisDir), log: req.Log}, nil
+}
+
+// Shell returns a command that runs args, or the shell of root without
+// them, in /root. vars, such as TERM, add to its variables. The builds of
+// agent CLIs that Dagu downloaded on the host and that fit the sandbox are
+// at the end of its PATH, read-only, so that a person can sign in a CLI that
+// a step got from Dagu (Spec 117, "Agents"). When Dagu cannot share them
+// with the sandbox, the command runs without them, and the log says why.
+// The caller sets the terminal, the input, and the output.
+func (s *ShellSandbox) Shell(ctx context.Context, vars []string, args ...string) (*guest.Cmd, error) {
+	probe, err := s.box.Shell(ctx, nil, vars, args...)
+	if err != nil {
+		return nil, err
+	}
+	tools, err := addedCLIs(probe, s.clis)
+	if err != nil {
+		return nil, err
+	}
+	if len(tools) > 0 {
+		cmd, err := s.box.Shell(ctx, tools, vars, args...)
+		if err == nil {
+			return cmd, nil
+		}
+		_, _ = fmt.Fprintf(s.log, "The shell runs without the agent CLIs that Dagu downloaded: %v\n", err)
+	}
+	return s.box.Shell(ctx, nil, vars, args...)
+}
+
+// Close ends the use of the sandbox by the shells. Those that still run are
+// killed.
+func (s *ShellSandbox) Close() error {
+	return s.box.Close()
+}
+
+// addedCLIs returns the folders of the builds in clis of agent CLIs that
+// fit the sandbox of probe, a command that has not started.
+func addedCLIs(probe *guest.Cmd, clis string) ([]string, error) {
+	_, libc, err := lookUp(probe)
+	if err != nil {
+		return nil, fmt.Errorf("look for the C library of the sandbox: %w", err)
+	}
+	var dirs []string
+	for _, cli := range agentcli.All() {
+		if cli.Sandbox == nil || cli.Sandbox.Release == nil {
+			continue
+		}
+		build, ok := cli.Sandbox.Release.Build(goruntime.GOARCH, libc)
+		if !ok {
+			continue
+		}
+		program, err := clicache.Find(clis, cli.Harness.Binary, build)
+		if err != nil {
+			return nil, err
+		}
+		if program != "" {
+			dirs = append(dirs, filepath.Dir(program))
+		}
+	}
+	return dirs, nil
+}
+
+// lookUp returns where cmd, a command that has not started, finds each
+// program of names, as guest.Cmd.LookUp does, and the C library of its
+// sandbox.
+func lookUp(cmd *guest.Cmd, names ...string) ([]string, agentcli.Libc, error) {
+	loaders := libcLoaders[goruntime.GOARCH]
+	paths, err := cmd.LookUp(slices.Concat(names, []string{loaders[agentcli.LibcMusl], loaders[agentcli.LibcGNU]})...)
+	if err != nil {
+		return nil, agentcli.LibcNone, err
+	}
+	found, musl, gnu := paths[:len(names)], paths[len(names)], paths[len(names)+1]
+	switch {
+	case musl != "":
+		return found, agentcli.LibcMusl, nil
+	case gnu != "":
+		return found, agentcli.LibcGNU, nil
+	}
+	return found, agentcli.LibcNone, nil
+}
+
+// libcLoaders are the dynamic loaders of each C library, by the CPU
+// architecture as Go names it. A system has the C library of the loader
+// that it has.
+var libcLoaders = map[string]map[agentcli.Libc]string{
+	"amd64": {agentcli.LibcGNU: "/lib64/ld-linux-x86-64.so.2", agentcli.LibcMusl: "/lib/ld-musl-x86_64.so.1"},
+	"arm64": {agentcli.LibcGNU: "/lib/ld-linux-aarch64.so.1", agentcli.LibcMusl: "/lib/ld-musl-aarch64.so.1"},
+}
+
+// libcName names the C library libc of a sandbox in an error.
+func libcName(libc agentcli.Libc) string {
+	if libc == agentcli.LibcNone {
+		return "no C library"
+	}
+	return string(libc)
 }
 
 // Close ends the use of the sandbox by the step. Its commands that still run

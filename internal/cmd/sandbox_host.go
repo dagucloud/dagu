@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/terminal"
@@ -35,7 +36,7 @@ func (h sandboxHost) Delete(ctx context.Context, namespace, name string) error {
 func (sandboxHost) Check(context.Context) error { return owner.Check() }
 
 func (h sandboxHost) OpenShell(ctx context.Context, namespace, name, image string, log io.Writer) (terminal.Sandbox, error) {
-	sb, err := owner.OpenShell(ctx, h.host, owner.ShellRequest{Namespace: namespace, Name: name, Image: image, Log: log})
+	sb, err := sandboxstep.OpenShell(ctx, h.host, owner.ShellRequest{Namespace: namespace, Name: name, Image: image, Log: log})
 	if err != nil {
 		return nil, err
 	}

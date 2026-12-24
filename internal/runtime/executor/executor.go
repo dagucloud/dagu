@@ -50,7 +50,7 @@ type ExecutorFactory func(ctx context.Context, step ir.Step) (Executor, error)
 
 // ErrNoSandbox refuses a sandboxed step of an action whose executor does not
 // run it in a sandbox yet (Spec 117). The step never runs on the host instead.
-var ErrNoSandbox = errors.New("only steps with run can run in a sandbox in this version of Dagu")
+var ErrNoSandbox = errors.New("only steps with run or harness.run can run in a sandbox in this version of Dagu")
 
 // NewExecutor creates a new Executor based on the step's executor type.
 func NewExecutor(ctx context.Context, step ir.Step) (Executor, error) {

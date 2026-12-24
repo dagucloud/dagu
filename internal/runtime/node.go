@@ -1358,7 +1358,12 @@ func resolveStepCommandArgs(ctx context.Context, step ir.Step) (ir.Step, error) 
 		if step.ExecutorConfig.Type != "harness" || len(step.Commands) > 0 {
 			return ir.Step{}, fmt.Errorf("with.prompt_files requires a harness step without an inline prompt")
 		}
-		prompt, err := loadHarnessPromptFiles(ctx, step.HarnessPromptFiles)
+		var folders *sandbox.Folders
+		if step.Sandboxed() {
+			shared := SandboxFolders(ctx)
+			folders = &shared
+		}
+		prompt, err := loadHarnessPromptFiles(ctx, step.HarnessPromptFiles, folders)
 		if err != nil {
 			return ir.Step{}, err
 		}
