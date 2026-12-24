@@ -11,6 +11,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -26,6 +27,9 @@ import (
 
 // identityKey is the key that names workload identities.
 const identityKey = "identity"
+
+// foreachIdentityHint says how the work of a foreach body gets an identity.
+const foreachIdentityHint = "move the work to a DAG that has the key identity, and call that DAG with action: dag.run"
 
 // identityShortForms maps each provider whose target can be written as text to
 // the setting that the text sets.
@@ -416,10 +420,36 @@ func resolveStepIdentities(dag *ir.DAG) ir.ErrorList {
 			errs = append(errs, ir.NewValidationError(ts.path+"."+identityKey, nil,
 				fmt.Errorf("step %q cannot have the key %q: %s", step.Name, identityKey, refusal)))
 		}
-		step.InheritsIdentity = len(dag.Identities) > 0 && step.Identities == nil && refusal == "" &&
-			step.ExecutorConfig.Type != "harness"
+		step.InheritsIdentity = inheritsIdentity(dag, step)
+		if step.Foreach != nil && step.Identities == nil {
+			errs = append(errs, foreachIdentityErrors(dag, ts)...)
+		}
 	}
 	return errs
+}
+
+// inheritsIdentity reports whether step gets the identity of dag.
+func inheritsIdentity(dag *ir.DAG, step *ir.Step) bool {
+	return len(dag.Identities) > 0 && step.Identities == nil && identityRefusal(dag, step) == "" &&
+		step.ExecutorConfig.Type != "harness"
+}
+
+// foreachIdentityErrors returns an error when the body of the foreach step at
+// each has steps that would inherit the identity of dag anywhere else. A body
+// gets none, and its steps must not silently act as another principal.
+func foreachIdentityErrors(dag *ir.DAG, each trustStep) ir.ErrorList {
+	var names []string
+	walkSteps(&ir.DAG{Steps: each.step.Foreach.Steps}, func(step ir.Step, _ string) {
+		if inheritsIdentity(dag, &step) {
+			names = append(names, strconv.Quote(step.Name))
+		}
+	})
+	if len(names) == 0 {
+		return nil
+	}
+	return ir.ErrorList{ir.NewValidationError(each.path+"."+identityKey, nil,
+		fmt.Errorf("the identity of the DAG does not reach %s in foreach.steps of step %q: %s, or set identity: false on step %q to run them without it",
+			listNames(names), each.step.Name, foreachIdentityHint, each.step.Name))}
 }
 
 // identityRefusal returns why the process of step cannot get the credentials

@@ -40,6 +40,10 @@ func buildStepTrust(s *step, result *ir.Step) ir.ErrorList {
 	return nil
 }
 
+// foreachTrustHints tells what to write in place of each of stepTrustKeys on a
+// step of a foreach body.
+var foreachTrustHints = map[string]string{identityKey: foreachIdentityHint}
+
 // rejectStepTrustKeys returns an error when raw, the block at field, has a key
 // of stepTrustKeys in any letter case, as the step decoder matches keys. where
 // names the place for the error, and the hint of the key, if any, ends it.
@@ -129,7 +133,7 @@ func foreachBodyTrustErrors(path string, step *ir.Step) ir.ErrorList {
 		}
 		if body.Identities != nil {
 			errs = append(errs, ir.NewValidationError(bodyPath+"."+identityKey, nil,
-				fmt.Errorf("the key %q is not valid in a step of foreach.steps", identityKey)))
+				fmt.Errorf("the key %q is not valid in a step of foreach.steps; %s", identityKey, foreachIdentityHint)))
 		}
 		if body.AgentRun != nil {
 			errs = append(errs, ir.NewValidationError(bodyPath+".action", nil,

@@ -165,6 +165,32 @@ These are among the other steps:
 
 `defaults` does not take `identity`.
 
+A `foreach` body gets no identity, and must not run as another principal
+unnoticed. So when a DAG has an `identity` and a body has a step that would
+inherit it anywhere else, the DAG is invalid unless the `foreach` step has
+`identity: false`. To give the work an identity, move it to a DAG that has the
+key, which may be in the same file and then has the same
+[subject](#subject), and call that DAG from the body:
+
+```yaml
+name: load-plants
+steps:
+  - id: each
+    foreach:
+      items: [osaka, kobe]
+      steps:
+        - action: dag.run
+          with: {dag: load-plant, params: "PLANT=${foreach.item}"}
+---
+name: load-plant
+params: {PLANT: ""}
+identity:
+  aws: arn:aws:iam::111122223333:role/dagu-etl
+steps:
+  - id: load
+    run: ./load.sh "${params.PLANT}"
+```
+
 #### Base config
 
 An `identity` replaces the whole `identity` of the layer before it, and never
@@ -219,6 +245,8 @@ that consumer, as [Spec 107](107-connections.md#workers) states.
 - `identity` in `defaults`, with the advice to set it on the DAG
 - an identity on a step that does not take it. The error names the step and
   the reason.
+- a `foreach` body whose steps lose the DAG's identity. The error names them,
+  and says what to write instead.
 
 ### S3 Actions
 
@@ -252,11 +280,6 @@ An `s3.*` step cannot have both an `aws` identity and one of `access_key_id`,
 - An empty string in `with` drops the setting of the `s3` block for that step.
 - A step without the identity, such as one with `identity: false`, keeps the
   settings.
-
-An `s3.*` step of a `foreach` body [gets no identity](#which-steps-get-it),
-also when the DAG has an `aws` identity. It works with the settings of its
-`with` and of the `s3` block, or else with the AWS credentials of the Dagu
-process.
 
 ### Signing Key
 

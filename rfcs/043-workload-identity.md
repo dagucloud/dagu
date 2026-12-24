@@ -342,7 +342,11 @@ to it, and its value is masked.
 
 **Where it works.** Command and script steps, containers Dagu starts on
 its Docker host, `harness.run`, `agent.run`, and `s3.*`. A step of a
-`foreach` body neither names nor inherits one (open question 5).
+`foreach` body neither names nor inherits one (open question 5): bodies share
+step names, and a coordinator has no record of a body step that it could check
+a token request against. So that no body acts as another principal unnoticed, a
+DAG with an identity and such a step is refused. The body calls a DAG with an
+identity instead, or the `foreach` step has `identity: false`.
 
 Building a DAG adds each connection that a step, a handler, or a secret
 uses as an identity to `ir.DAG.Connections` with the consumer `identity`.

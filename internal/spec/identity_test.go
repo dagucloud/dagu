@@ -213,9 +213,13 @@ func TestIdentityPlacement(t *testing.T) {
 		{"defaults", "defaults:\n  identity: backup-s3\nsteps:\n  - run: echo\n",
 			`field 'defaults.identity': the key "identity" is not valid in defaults; set it on the DAG`},
 		{"foreach body", "steps:\n  - id: each\n    foreach:\n      items: [a]\n      steps:\n        - id: one\n          identity: false\n          run: echo\n",
-			`the key "identity" is not valid in a step of foreach.steps`},
+			`the key "identity" is not valid in a step of foreach.steps; move the work to a DAG that has the key identity`},
 		{"foreach", "steps:\n  - id: each\n" + named + "    foreach:\n      items: [a]\n      steps:\n        - id: one\n          run: echo\n",
 			`field 'steps[0].identity': step "each" ` + onlySteps},
+		{"DAG with a foreach", "identity: backup-s3\nsteps:\n  - id: each\n    foreach:\n      items: [a]\n      steps:\n        - {id: get, action: http.request, with: {method: GET, url: 'https://example.com'}}\n        - {id: load, run: ls}\n" +
+			"        - id: nested\n          foreach: {items: [b], steps: [{id: list, action: s3.list}]}\n",
+			`field 'steps[0].identity': the identity of the DAG does not reach "load" and "list" in foreach.steps of step "each": ` +
+				`move the work to a DAG that has the key identity, and call that DAG with action: dag.run, or set identity: false on step "each"`},
 		{"http", "steps:\n  - id: get\n" + named + "    action: http.request\n    with: {method: GET, url: 'https://example.com'}\n",
 			`step "get" ` + onlySteps},
 		{"ssh", "steps:\n  - id: remote\n" + named + "    action: ssh.run\n    with: {user: a, host: example.com, command: ls}\n",
@@ -305,7 +309,14 @@ steps:
   - id: nodes
     nodes: web
     run: ls
+  - id: calls
+    foreach:
+      items: [a]
+      steps:
+        - action: dag.run
+          with: {dag: child}
   - id: each
+    identity: false
     foreach:
       items: [a]
       steps:
