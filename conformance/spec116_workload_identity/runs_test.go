@@ -16,7 +16,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
@@ -205,10 +204,7 @@ steps:
 		fmt.Sprintf("DAGU_SCHEDULER_PORT=%d", harness.FreePort(t)))...)
 	code, body := s.do(t, http.MethodPost, "/dags/etl/enqueue", `{"dagRunId":"queued"}`)
 	require.Equal(t, http.StatusOK, code, body)
-	require.Eventually(t, func() bool {
-		_, body = s.do(t, http.MethodGet, "/dag-runs/nightly/queued", "")
-		return strings.Contains(body, `"statusLabel":"succeeded"`)
-	}, harness.WaitTimeout(t), 100*time.Millisecond, "the queued run did not succeed")
+	s.runner.WaitForStatus(s.env, "queued", "nightly", "Succeeded")
 	check("queued")
 }
 
