@@ -50,14 +50,14 @@ settings() {
   printf '%s\n' "$answer" | jq .data
 }
 edit() {
-  path=$1 before=$2 after=$3 changed=$4
-  printf '%s\n' "$after" | vault write "$path" -
-  now=$(settings "$path")
+  target=$1 before=$2 after=$3 changed=$4
+  printf '%s\n' "$after" | vault write "$target" -
+  now=$(settings "$target")
   lost=$(jq -nc --argjson before "$before" --argjson now "$now" --arg changed "$changed" '
     # A write can reset what it leaves out, so all other settings must be as before.
     $before | del(.[$changed]) | with_entries(select(.value != $now[.key]))')
   if [ "$lost" != '{}' ]; then
-    printf 'Vault did not keep all settings of %s. Write these back: %s\n' "$path" "$lost" >&2
+    printf 'Vault did not keep all settings of %s. Write these back: %s\n' "$target" "$lost" >&2
     exit 1
   fi
 }
