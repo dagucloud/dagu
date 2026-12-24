@@ -223,6 +223,50 @@ describe('QueueDetailsPage', () => {
     );
   });
 
+  // A remote node of a release with projects names the namespace project.
+  // Runs of two projects may share a DAG name and run ID; selecting one
+  // dequeues that one only.
+  it('selects one of two runs of remote node projects that share an ID', async () => {
+    const user = userEvent.setup();
+    getMock.mockResolvedValue({
+      data: {
+        items: [
+          { ...queuedRun, project: 'a' },
+          { ...queuedRun, project: 'b' },
+        ],
+      },
+    });
+    renderPage(activeQueue);
+
+    const [first, second] = await screen.findAllByRole('checkbox', {
+      name: 'Select queued-dag queued-1',
+    });
+    await user.click(first!);
+    expect(second).not.toBeChecked();
+    expect(screen.getByText('1 selected of 2 loaded')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Dequeue selected' }));
+    await user.click(screen.getByRole('button', { name: 'Dequeue 1 Run' }));
+    await waitFor(() =>
+      expect(getMock).toHaveBeenCalledWith(
+        '/dag-runs/{name}/{dagRunId}/dequeue',
+        expect.objectContaining({
+          params: expect.objectContaining({
+            query: expect.objectContaining({ namespace: 'a' }),
+          }),
+        })
+      )
+    );
+    expect(getMock).not.toHaveBeenCalledWith(
+      '/dag-runs/{name}/{dagRunId}/dequeue',
+      expect.objectContaining({
+        params: expect.objectContaining({
+          query: expect.objectContaining({ namespace: 'b' }),
+        }),
+      })
+    );
+  });
+
   it('loads items when a capped lower-bound count is zero', async () => {
     getMock.mockResolvedValueOnce({
       data: { items: [], nextCursor: 'cursor-1' },
