@@ -18,7 +18,15 @@ import {
 function fakeMonaco() {
   let provider: languages.CodeLensProvider | null = null;
   const fire = vi.fn();
+  // Monaco keeps the commands for the life of the page.
+  const commands = new Map<string, (...args: unknown[]) => void>();
   const monaco = {
+    editor: {
+      registerCommand: (id: string, run: (...args: unknown[]) => void) => {
+        commands.set(id, run);
+        return { dispose: () => commands.delete(id) };
+      },
+    },
     Emitter: class {
       event = vi.fn();
       fire = fire;
@@ -34,27 +42,16 @@ function fakeMonaco() {
       },
     },
   };
-  return { monaco, fire, provider: () => provider! };
+  return { monaco, fire, commands, provider: () => provider! };
 }
 
 function fakeEditor(model: object, lines = 20) {
-  let handler: ((accessor: unknown, ...args: unknown[]) => void) | null = null;
-  const editor = {
-    addCommand: (_key: number, run: typeof handler) => {
-      handler = run;
-      return 'cmd-1';
-    },
-    getModel: () => model,
-  };
+  const editor = { getModel: () => model };
   const modelWithLines = Object.assign(model, {
     getLineCount: () => lines,
     getValue: () => '',
   });
-  return {
-    editor,
-    model: modelWithLines,
-    run: (...a: unknown[]) => handler!(null, ...a),
-  };
+  return { editor, model: modelWithLines };
 }
 
 const source = (open = vi.fn()): StepLensSource => ({
@@ -69,7 +66,7 @@ const source = (open = vi.fn()): StepLensSource => ({
 
 describe('registerStepLenses', () => {
   it('puts one lens above the first row of each step of the model', () => {
-    const { monaco, provider } = fakeMonaco();
+    const { monaco, commands, provider } = fakeMonaco();
     const { editor, model } = fakeEditor({});
     registerStepLenses(monaco as never, editor as never, () => source());
     const result = provider().provideCodeLenses(
@@ -80,7 +77,7 @@ describe('registerStepLenses', () => {
     };
     expect(result.lenses.map((l) => l.range.startLineNumber)).toEqual([3, 9]);
     expect(result.lenses[0]?.command).toMatchObject({
-      id: 'cmd-1',
+      id: [...commands.keys()][0],
       title: 'Open step',
       arguments: ['first'],
     });
@@ -144,12 +141,28 @@ describe('registerStepLenses', () => {
   });
 
   it('opens the step that the lens names', () => {
-    const { monaco } = fakeMonaco();
+    const { monaco, commands } = fakeMonaco();
     const open = vi.fn();
-    const { editor, run } = fakeEditor({});
+    const { editor } = fakeEditor({});
     registerStepLenses(monaco as never, editor as never, () => source(open));
-    run('second');
+    [...commands.values()][0]!(null, 'second');
     expect(open).toHaveBeenCalledWith('second');
+  });
+
+  // A command that stays keeps the page of its editor in memory.
+  it('removes its command with the editor, and only its own', () => {
+    const { monaco, commands } = fakeMonaco();
+    const register = () =>
+      registerStepLenses(
+        monaco as never,
+        fakeEditor({}).editor as never,
+        () => source()
+      );
+    const first = register();
+    register();
+    expect(commands.size).toBe(2);
+    first.dispose();
+    expect(commands.size).toBe(1);
   });
 
   it('draws the lenses again on refresh', () => {

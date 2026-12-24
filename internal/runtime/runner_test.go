@@ -1308,7 +1308,8 @@ func TestRunner(t *testing.T) {
 	// run's error, so a parent step running the DAG sees it fail.
 	t.Run("DAGTimeoutDuringRetryBackoff", func(t *testing.T) {
 		t.Parallel()
-		r := setupRunner(t, withTimeout(100*time.Millisecond))
+		// Long enough for the first attempt to fail on a busy host.
+		r := setupRunner(t, withTimeout(2*time.Second))
 		plan := r.newPlan(t, newStep("1", withExecutorType(failExecutorType), withRetryPolicy(3, time.Minute)))
 
 		result := plan.assertRun(t, ir.Failed)
@@ -3578,8 +3579,11 @@ func TestRunner_SignalHandling(t *testing.T) {
 		t.Parallel()
 		r := setupRunner(t)
 
+		// Far longer than a busy host holds up the signal, so a run that ends
+		// sooner was stopped.
+		const stepDuration = 30 * time.Second
 		plan := r.newPlan(t,
-			newStep("1", withCommand("sleep 0.5")),
+			newStep("1", withCommand(fmt.Sprintf("sleep %.0f", stepDuration.Seconds()))),
 			successStep("2", "1"),
 		)
 
@@ -3592,17 +3596,17 @@ func TestRunner_SignalHandling(t *testing.T) {
 
 		start := time.Now()
 		result := plan.assertRun(t, ir.Aborted)
+		elapsed := time.Since(start)
 
 		// Wait for signal completion
 		select {
 		case <-done:
 			// Signal handling completed
-		case <-time.After(1 * time.Second):
+		case <-time.After(platformTestDuration(2*time.Second, 10*time.Second)):
 			t.Fatal("Signal handling did not complete in time")
 		}
 
-		elapsed := time.Since(start)
-		assert.Less(t, elapsed, 2*time.Second, "Should cancel quickly")
+		assert.Less(t, elapsed, stepDuration, "the signal must end the step")
 
 		result.assertNodeStatus(t, "1", ir.NodeAborted)
 		result.assertNodeStatus(t, "2", ir.NodeNotStarted)

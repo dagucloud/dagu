@@ -151,6 +151,20 @@ describe('downloadFile', () => {
     }
   );
 
+  it('rejects with the message that the server gives', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ...fetchResponse({ ok: false, status: 404 }),
+        json: async () => ({ code: 'not_found', message: 'no run r9' }),
+      }))
+    );
+
+    await expect(
+      downloadFile('/api/v1/log/download', 'fallback.log')
+    ).rejects.toThrow(/^no run r9$/);
+  });
+
   it.each(['token-1', null])(
     'submits a form download with token %s',
     async (token) => {

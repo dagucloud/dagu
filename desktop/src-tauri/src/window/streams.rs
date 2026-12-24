@@ -44,14 +44,15 @@ use super::socket::Locator;
 /// The header that carries the generation a page pinned (Spec 110,
 /// Generation), the only header a page passes to a stream.
 pub(super) const GENERATION_HEADER: &str = "dagu-desktop-generation";
-/// The routes under the API path that answer a POST with a stream of node
-/// events, the only ones that post_stream sends.
-const NODE_EVENT_ROUTES: &[&str] = &[
+/// The routes under the API path that answer a POST with a stream, the only
+/// ones that post_stream sends: node events and the screens of workers.
+const STREAMED_ROUTES: &[&str] = &[
     "/node-connection-tests",
     "/node-host-keys",
     "/inventories/*/node-tests",
+    "/workers/screens",
 ];
-/// The only query parameter of a node event route, under its name and the
+/// The only query parameter of a streamed route, under its name and the
 /// name that pages of releases with projects send.
 const NAMESPACE_PARAMETERS: &[&str] = &["namespace", "project"];
 /// The most bytes of a response body that one pull of a page reads.
@@ -202,7 +203,7 @@ pub(super) fn open_web_socket(
     Ok(id)
 }
 
-/// Sends a POST of body, JSON, to url, a node event route on the window's
+/// Sends a POST of body, JSON, to url, a streamed route on the window's
 /// origin, and returns the ID of its stream. The response arrives on
 /// events: its head, then a chunk of its body, as bytes, for each
 /// pull_stream of the page, and then its end. A refusal arrives the same
@@ -490,8 +491,8 @@ fn relay_response(
     events: &Channel,
 ) -> Result<(), String> {
     let connection = locator.connect().map_err(|err| err.0)?;
-    if !is_node_event_target(&request.target, &connection.api_path) {
-        return Err(format!("{} does not stream node events", request.target));
+    if !is_streamed_target(&request.target, &connection.api_path) {
+        return Err(format!("{} does not stream its response", request.target));
     }
     let socket = connection.socket;
     if !streams.attach(id, &socket).map_err(|err| err.to_string())? {
@@ -540,9 +541,9 @@ fn relay_response(
     read().map_err(|err| err.to_string())
 }
 
-/// Reports whether target, a path with its query, is a node event route of
+/// Reports whether target, a path with its query, is a streamed route of
 /// the API at api_path, with no query parameter but the namespace.
-fn is_node_event_target(target: &str, api_path: &str) -> bool {
+fn is_streamed_target(target: &str, api_path: &str) -> bool {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let mut parameters = query.split('&').filter(|parameter| !parameter.is_empty());
     let namespace = parameters.next().is_none_or(|parameter| {
@@ -550,7 +551,7 @@ fn is_node_event_target(target: &str, api_path: &str) -> bool {
     });
     namespace
         && parameters.next().is_none()
-        && policy::is_api_route(path, api_path, NODE_EVENT_ROUTES)
+        && policy::is_api_route(path, api_path, STREAMED_ROUTES)
 }
 
 /// Sends event as JSON on events, and reports whether the page still
@@ -730,16 +731,17 @@ mod tests {
     }
 
     #[test]
-    fn node_event_targets_are_the_node_test_routes() {
+    fn streamed_targets_are_the_streamed_routes() {
         for target in [
             "/api/v1/node-connection-tests",
             "/api/v1/node-host-keys?namespace=ops",
             "/api/v1/node-host-keys?project=ops",
             "/api/v1/inventories/inv1/node-tests?namespace=",
+            "/api/v1/workers/screens",
         ] {
-            assert!(is_node_event_target(target, "/api/v1"), "{target}");
+            assert!(is_streamed_target(target, "/api/v1"), "{target}");
         }
-        assert!(is_node_event_target(
+        assert!(is_streamed_target(
             "/dagu/api/v1/node-host-keys",
             "/dagu/api/v1/"
         ));
@@ -752,9 +754,10 @@ mod tests {
             "/api/v1/inventories/a/b/node-tests",
             "/api/v1/auth/login",
             "/api/v1/dags",
+            "/api/v1/workers",
             "/node-connection-tests",
         ] {
-            assert!(!is_node_event_target(target, "/api/v1"), "{target}");
+            assert!(!is_streamed_target(target, "/api/v1"), "{target}");
         }
     }
 }
@@ -969,7 +972,7 @@ mod socket_tests {
             error["message"]
                 .as_str()
                 .unwrap()
-                .contains("does not stream node events")
+                .contains("does not stream its response")
         );
         assert!(page.end().is_empty());
         assert!(desktop.received.try_recv().is_err());
