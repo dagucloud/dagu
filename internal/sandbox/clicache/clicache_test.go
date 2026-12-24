@@ -69,11 +69,14 @@ func archive(t *testing.T, name, content string) []byte {
 	return buf.Bytes()
 }
 
-// A build is downloaded once, and its program is executable.
+// A build is downloaded once, and its program is executable. A download
+// that an ended process left is removed.
 func TestFetch(t *testing.T) {
 	packed := archive(t, "dist/agent-linux", program)
 	url, requests := server(t, map[string][]byte{"/agent": []byte(program), "/agent.tar.gz": packed})
 	dir := t.TempDir()
+	left := filepath.Join(dir, digest([]byte(program))+".tmp-1")
+	require.NoError(t, os.MkdirAll(filepath.Join(left, "build"), 0o700))
 
 	for _, b := range []agentcli.Build{
 		{URL: url + "/agent", SHA256: digest([]byte(program))},
@@ -95,6 +98,7 @@ func TestFetch(t *testing.T) {
 		require.Equal(t, int32(1), requests.Load())
 		require.Equal(t, "Dagu downloads agent 1.0 for the sandbox, once for this host: "+b.URL+"\n", log.String())
 	}
+	require.NoDirExists(t, left)
 }
 
 // A build that fails its check leaves nothing in the cache.

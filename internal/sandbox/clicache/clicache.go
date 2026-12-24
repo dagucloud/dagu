@@ -11,7 +11,8 @@
 //	                     that Dagu downloads; the modification time of the
 //	                     folder is the last use of the build
 //	<dir>/<hex>.lock     held while the build is downloaded
-//	<dir>/tmp-*          downloads that are not done
+//	<dir>/<hex>.tmp-*    a download of the build that is not done, or that
+//	                     a process that ended left
 package clicache
 
 import (
@@ -48,6 +49,8 @@ const (
 	// maxBuild bounds what a download takes on the disk, well above the
 	// largest build that Dagu pins.
 	maxBuild = 1 << 30
+	// tmpSuffix follows the digest in the name of a folder of a download.
+	tmpSuffix = ".tmp-"
 )
 
 // client downloads builds. It has no timeout of its own: the context of a
@@ -79,6 +82,17 @@ func Fetch(ctx context.Context, dir, name, version string, b agentcli.Build, log
 	if _, err := os.Stat(folder); err == nil {
 		return program, nil
 	}
+	// A download of the build that a process left when it ended takes space
+	// until another one fetches the build.
+	left, err := filepath.Glob(folder + tmpSuffix + "*")
+	if err != nil {
+		return "", err
+	}
+	for _, work := range left {
+		if err := os.RemoveAll(work); err != nil {
+			return "", err
+		}
+	}
 	_, _ = fmt.Fprintf(log, "Dagu downloads %s %s for the sandbox, once for this host: %s\n", name, version, b.URL)
 	if err := download(ctx, dir, folder, name, b); err != nil {
 		return "", fmt.Errorf("download %s from %s: %w", name, b.URL, err)
@@ -95,7 +109,7 @@ func markUsed(folder string) error {
 // download downloads b, checks its digest, and puts its program at name in
 // folder, a new folder of dir.
 func download(ctx context.Context, dir, folder, name string, b agentcli.Build) error {
-	work, err := os.MkdirTemp(dir, "tmp-")
+	work, err := os.MkdirTemp(dir, filepath.Base(folder)+tmpSuffix)
 	if err != nil {
 		return err
 	}
