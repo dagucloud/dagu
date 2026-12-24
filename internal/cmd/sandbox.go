@@ -22,6 +22,8 @@ import (
 	"golang.org/x/term"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
@@ -66,6 +68,47 @@ func Sandbox() *cobra.Command {
 }
 
 func sandboxesOn(cfg *config.Config) bool { return cfg.SandboxEnabled }
+
+// reachesDeletedNamespaces reports whether commandName names a command of
+// sandboxes that also takes a namespace that no longer exists: deleting a
+// namespace leaves its sandboxes, which only a person deletes. The command
+// finds its namespace with sandboxNamespace.
+func reachesDeletedNamespaces(commandName string) bool {
+	switch commandName {
+	case "sandbox ls", "sandbox stop", "sandbox rm":
+		return true
+	default:
+		return false
+	}
+}
+
+// sandboxNamespace returns the namespace that a command of
+// reachesDeletedNamespaces addresses, as other commands find it. One that
+// --namespace or DAGU_NAMESPACE names may also no longer exist, while it
+// has sandboxes on this host, by its exact name: a file system that ignores
+// case would lead another spelling to the same sandboxes.
+func sandboxNamespace(ctx *Context) (string, error) {
+	if !ctx.Config.NamespacesEnabled {
+		return namespace.DefaultName, nil
+	}
+	name := namedNamespace(ctx.Command)
+	if name == "" {
+		p, err := addressedNamespace(ctx, ctx.Command, ctx.Config, ctx.serverStores.DAGOwners())
+		return p.Name, err
+	}
+	p, err := registeredNamespace(ctx, namespaceregistry.New(ctx.Config.Paths.DataDir), name)
+	if !errors.Is(err, namespace.ErrNotFound) {
+		return p.Name, err
+	}
+	infos, err := owner.List(ctx, sandboxstep.HostOf(ctx.Config), "")
+	if err != nil {
+		return "", err
+	}
+	if !slices.ContainsFunc(infos, func(info owner.Info) bool { return info.Namespace == name }) {
+		return "", unknownNamespaceError(ctx.Command, name)
+	}
+	return name, nil
+}
 
 // unknownSandboxCommand prints and returns the error of a command that does
 // not exist.
@@ -124,7 +167,9 @@ func runSandboxLs(ctx *Context, _ []string) error {
 	}
 	var ns string
 	if !ctx.Config.NamespacesEnabled || namedNamespace(ctx.Command) != "" {
-		ns = ctx.namespace.Name
+		if ns, err = sandboxNamespace(ctx); err != nil {
+			return err
+		}
 	}
 	infos, err := owner.List(ctx, sandboxstep.HostOf(ctx.Config), ns)
 	if err != nil {
@@ -242,8 +287,13 @@ sandbox that runs or is stopped with the settings that it has, but
 sandbox.deny_network of this host. Dagu never deletes a sandbox by itself once a
 person opened a shell in it.
 
-The shell finds the agent CLIs that Dagu downloaded for steps on this host, after
-the programs of the image, so that a person can sign them in.`,
+The shell finds the agent CLIs that Dagu downloaded on this host, after the
+programs of the image. A command that is the program of an agent CLI whose build
+Dagu knows, such as claude, gets that build when the sandbox lacks the CLI, as a
+step does, so that a person can sign the CLI in, also before a step used the
+sandbox:
+
+  dagu sandbox shell dev -- claude`,
 	}, []commandLineFlag{sandboxImageFlag}, sandboxShellArgs, runSandboxShell)
 }
 
@@ -268,7 +318,7 @@ func runSandboxShell(ctx *Context, args []string) error {
 		Log:       ctx.Command.ErrOrStderr(),
 	})
 	if err != nil {
-		return fmt.Errorf("open sandbox %s: %w", sandboxLabel(ctx, name), err)
+		return fmt.Errorf("open sandbox %s: %w", sandboxLabel(ctx, ctx.namespace.Name, name), err)
 	}
 	defer func() { _ = sb.Close() }()
 	err = runShell(ctx, sb, args[1:], os.Stdin, os.Stdout, os.Stderr)
@@ -369,10 +419,14 @@ func sandboxStopCommand() *cobra.Command {
 		Long: `Stop the named sandbox and keep its files. It fails, and changes nothing, while
 a step or a shell uses the sandbox or waits for it.`,
 	}, nil, cobra.ExactArgs(1), func(ctx *Context, args []string) error {
-		if err := owner.Stop(ctx, sandboxstep.HostOf(ctx.Config), ctx.namespace.Name, args[0]); err != nil {
-			return fmt.Errorf("stop sandbox %s: %w", sandboxLabel(ctx, args[0]), err)
+		ns, err := sandboxNamespace(ctx)
+		if err != nil {
+			return err
 		}
-		_, err := fmt.Fprintf(ctx.Command.OutOrStdout(), "Stopped sandbox %s.\n", sandboxLabel(ctx, args[0]))
+		if err := owner.Stop(ctx, sandboxstep.HostOf(ctx.Config), ns, args[0]); err != nil {
+			return fmt.Errorf("stop sandbox %s: %w", sandboxLabel(ctx, ns, args[0]), err)
+		}
+		_, err = fmt.Fprintf(ctx.Command.OutOrStdout(), "Stopped sandbox %s.\n", sandboxLabel(ctx, ns, args[0]))
 		return err
 	})
 }
@@ -385,19 +439,23 @@ func sandboxRmCommand() *cobra.Command {
 uses the name makes the sandbox again. It fails, and changes nothing, while a
 step or a shell uses the sandbox or waits for it.`,
 	}, nil, cobra.ExactArgs(1), func(ctx *Context, args []string) error {
-		if err := owner.Delete(ctx, sandboxstep.HostOf(ctx.Config), ctx.namespace.Name, args[0]); err != nil {
-			return fmt.Errorf("delete sandbox %s: %w", sandboxLabel(ctx, args[0]), err)
+		ns, err := sandboxNamespace(ctx)
+		if err != nil {
+			return err
 		}
-		_, err := fmt.Fprintf(ctx.Command.OutOrStdout(), "Deleted sandbox %s.\n", sandboxLabel(ctx, args[0]))
+		if err := owner.Delete(ctx, sandboxstep.HostOf(ctx.Config), ns, args[0]); err != nil {
+			return fmt.Errorf("delete sandbox %s: %w", sandboxLabel(ctx, ns, args[0]), err)
+		}
+		_, err = fmt.Fprintf(ctx.Command.OutOrStdout(), "Deleted sandbox %s.\n", sandboxLabel(ctx, ns, args[0]))
 		return err
 	})
 }
 
-// sandboxLabel names the sandbox name of the namespace that the command
-// addresses, with the namespace while namespaces are on.
-func sandboxLabel(ctx *Context, name string) string {
+// sandboxLabel names the sandbox name of the namespace ns, with the
+// namespace while namespaces are on.
+func sandboxLabel(ctx *Context, ns, name string) string {
 	if ctx.Config.NamespacesEnabled {
-		return name + " of namespace " + ctx.namespace.Name
+		return name + " of namespace " + ns
 	}
 	return name
 }

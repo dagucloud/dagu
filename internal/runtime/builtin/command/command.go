@@ -121,9 +121,14 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to create command: %w", err)
 	}
+	return e.startAndWait(ctx, start)
+}
 
-	// The setup above runs unlocked, so a stop during it lands here and the
-	// command does not start; a later stop reaches the started process.
+// startAndWait starts the process of the command with start, and waits for
+// it to end.
+func (e *commandExecutor) startAndWait(ctx context.Context, start func() (stepprocess.Process, error)) error {
+	// The setup of Run runs unlocked, so a stop during it lands here and the
+	// command does not start; a later stop reaches the process.
 	e.mu.Lock()
 	if e.stoppedBeforeStart {
 		e.mu.Unlock()
@@ -203,7 +208,7 @@ func (e *commandExecutor) prepareInSandbox(ctx context.Context) (func() (steppro
 	cmd.Stdin = e.config.Stdin
 	cmd.Stdout = e.config.Stdout
 	cmd.Stderr = e.config.Stderr
-	return func() (stepprocess.Process, error) { return stepprocess.StartSandboxed(cmd) }, nil
+	return func() (stepprocess.Process, error) { return stepprocess.StartSandboxed(ctx, cmd), nil }, nil
 }
 
 func (e *commandExecutor) SetStdout(out io.Writer) {

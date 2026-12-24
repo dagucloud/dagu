@@ -20,7 +20,7 @@ const SETTINGS_PATH = '/settings#monitoring';
 
 /** What Dagu Cloud does for free that the server can't do itself. */
 const FREE_VALUE =
-  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.';
+  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for up to 3 servers.';
 /** What a paid plan or a trial adds to it. */
 const PAID_VALUE =
   "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place.";

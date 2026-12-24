@@ -507,6 +507,57 @@ func TestExternalAuthzNamespaceResource(t *testing.T) {
 	}, env.pdp.questions())
 }
 
+// An operation whose path names its namespace, as a stop or a deletion of
+// a sandbox, is asked on that namespace by its stored name, and on the name
+// as the path gives it for a namespace that no longer exists. A grant on
+// the server reaches neither.
+func TestExternalAuthzPathNamespace(t *testing.T) {
+	t.Parallel()
+	registry := namespaceregistry.New(t.TempDir())
+	_, err := registry.EnsureDefault(t.Context())
+	require.NoError(t, err)
+	_, err = registry.Create(t.Context(), namespace.CreateInput{Name: "payments"})
+	require.NoError(t, err)
+	swagger, err := loadBaseOpenAPISpec()
+	require.NoError(t, err)
+	derived := derivedExternalChecks(swagger)
+
+	env := newExternalTestEnv(t,
+		"alice sandboxes.write namespace:payments",
+		"alice sandboxes.write server:dagu",
+	)
+	env.api.namespaceRequests = namespaceaccess.New(registry)
+	env.api.namespaceAPIs = func(namespace.Namespace) (*API, bool) { return env.api, true }
+
+	stop := externalRoute{method: http.MethodPost, pattern: "/api/v1/sandboxes/{namespace}/{name}/stop", operationID: "StopSandbox", derived: derived}
+	remove := externalRoute{method: http.MethodDelete, pattern: "/api/v1/sandboxes/{namespace}/{name}", operationID: "DeleteSandbox", derived: derived}
+	for _, tt := range []struct {
+		route   externalRoute
+		target  string
+		allowed bool
+	}{
+		{stop, "/api/v1/sandboxes/Payments/dev/stop", true},
+		{remove, "/api/v1/sandboxes/payments/dev", true},
+		{stop, "/api/v1/sandboxes/gone/old/stop", false},
+		{remove, "/api/v1/sandboxes/gone/old", false},
+	} {
+		code, called := env.serve(t, tt.route, tt.target, "alice")
+		if tt.allowed {
+			require.Equal(t, http.StatusOK, code, tt.target)
+		} else {
+			require.Equal(t, http.StatusForbidden, code, tt.target)
+		}
+		require.Equal(t, tt.allowed, called, tt.target)
+	}
+
+	require.Equal(t, []string{
+		"alice sandboxes.write namespace:payments",
+		"alice sandboxes.write namespace:payments",
+		"alice sandboxes.write namespace:gone",
+		"alice sandboxes.write namespace:gone",
+	}, env.pdp.questions())
+}
+
 // While namespaces are off, the PDP gets the names of releases before
 // namespaces, which its policies match.
 func TestExternalAuthzNamesProjectsWhileOff(t *testing.T) {
@@ -855,6 +906,11 @@ func TestExternalOperationsCoverAPI(t *testing.T) {
 				switch check.scope {
 				case scopeServer:
 					require.Falsef(t, takes[id], "%s takes namespace but is checked on the server", id)
+					require.NotContainsf(t, path, "{namespace}", "%s names its namespace in its path but is checked on the server", id)
+				case scopeNamespace:
+					require.NotContainsf(t, path, "{namespace}", "%s names its namespace in its path but is checked on the namespace of its query", id)
+				case scopePathNamespace:
+					require.Containsf(t, path, "{namespace}", "%s is checked on the namespace of a path that names none", id)
 				case scopeWorkflow:
 					require.Containsf(t, path, "{fileName}", "%s is checked on the workflow of a fileName it lacks", id)
 				case scopeRun:
@@ -865,7 +921,7 @@ func TestExternalOperationsCoverAPI(t *testing.T) {
 					require.Equalf(t, "ListModelChoices", id, "%s is checked on the workflow of a dag query parameter it lacks", id)
 				case scopeIdentityWorkflow:
 					require.Containsf(t, []string{"GetIdentitySetup", "TestIdentity"}, id, "%s is checked on the DAG of an identity it does not take", id)
-				case scopeNamespace, scopeNewWorkflow, scopeRenamedWorkflow, scopeValidatedWorkflow:
+				case scopeNewWorkflow, scopeRenamedWorkflow, scopeValidatedWorkflow:
 					// These fit any path: they read the namespace or the body.
 				}
 			}

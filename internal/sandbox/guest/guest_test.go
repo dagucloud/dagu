@@ -8,9 +8,9 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/iotest"
 	"testing/synctest"
@@ -20,37 +20,35 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/guest/guesttest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 )
 
-// fakeInit is the side of init of a session stream, scripted by a test.
+// fakeInit is the side of init of a session stream, scripted by a test,
+// whose read and send fail the test when the stream fails.
 type fakeInit struct {
-	t    *testing.T
-	conn net.Conn
-	r    *wire.Reader
-	w    *wire.Writer
+	t *testing.T
+	*guesttest.Init
 }
 
 // session returns a command of a session stream whose other end is f.
 func session(t *testing.T, ctx context.Context, name string, arg ...string) (*guest.Cmd, *fakeInit) {
 	t.Helper()
-	host, init := net.Pipe()
-	t.Cleanup(func() { _ = init.Close() })
-	cmd := guest.Command(ctx, host, name, arg...)
+	cmd, init := guesttest.Session(t, ctx, name, arg...)
 	cmd.Dir = "/work"
-	return cmd, &fakeInit{t: t, conn: init, r: wire.NewInitReader(init), w: wire.NewWriter(init)}
+	return cmd, &fakeInit{t: t, Init: init}
 }
 
 func (f *fakeInit) read() wire.Message {
 	f.t.Helper()
-	m, err := f.r.Read()
+	m, err := f.Next()
 	require.NoError(f.t, err)
 	return m
 }
 
 func (f *fakeInit) send(m wire.Message) {
 	f.t.Helper()
-	require.NoError(f.t, f.w.Write(m))
+	require.NoError(f.t, f.Send(m))
 }
 
 // start answers Start with Started, and returns the Start.
@@ -116,7 +114,7 @@ func TestLimit(t *testing.T) {
 			want: "signal: SIGKILL: " + memory,
 		},
 		"an ended sandbox": {
-			end:  func(f *fakeInit) { _ = f.conn.Close() },
+			end:  func(f *fakeInit) { _ = f.Close() },
 			want: guest.ErrEnded.Error() + ": " + memory,
 		},
 	} {
@@ -148,7 +146,7 @@ func TestStartFailed(t *testing.T) {
 	err := cmd.Start()
 	require.ErrorContains(t, err, `"missing" is not in the PATH`)
 	assert.Error(t, cmd.Wait())
-	_, err = init.conn.Read(make([]byte, 1))
+	_, err = init.Next()
 	assert.ErrorIs(t, err, io.EOF, "the stream of a command that did not start closes")
 }
 
@@ -169,14 +167,14 @@ func TestLookUp(t *testing.T) {
 		cmd, init := session(t, context.Background(), "claude")
 		cmd.Env, cmd.Shares, cmd.Exclude = []string{"PATH=/bin"}, []guest.Share{{Name: "a", Path: "/work"}}, []string{"node_modules"}
 		go func() {
-			m, err := init.r.Read()
+			m, err := init.Next()
 			if !assert.NoError(t, err, name) {
 				return
 			}
 			assert.Equal(t, wire.LookUp{
 				Names: []string{"claude", "/lib/ld-musl-x86_64.so.1"}, Env: cmd.Env, Dir: "/work", Shares: cmd.Shares, Exclude: cmd.Exclude,
 			}, m, name)
-			assert.NoError(t, init.w.Write(tc.found), name)
+			assert.NoError(t, init.Send(tc.found), name)
 		}()
 		paths, err := cmd.LookUp("claude", "/lib/ld-musl-x86_64.so.1")
 		if tc.err != nil {
@@ -185,7 +183,7 @@ func TestLookUp(t *testing.T) {
 		}
 		require.NoError(t, err, name)
 		assert.Equal(t, tc.want, paths, name)
-		_, err = init.conn.Read(make([]byte, 1))
+		_, err = init.Next()
 		assert.ErrorIs(t, err, io.EOF, "%s: the stream of a look-up closes", name)
 		assert.Error(t, cmd.Start(), "%s: a command that looked up does not start", name)
 	}
@@ -203,12 +201,48 @@ func TestDoneContextStartsNothing(t *testing.T) {
 		cmd, init := session(t, ctx, "true")
 		received := make(chan wire.Message, 1)
 		go func() {
-			m, _ := init.r.Read()
+			m, _ := init.Next()
 			received <- m
 		}()
 		require.ErrorIs(t, cmd.Start(), context.Canceled)
 		require.Nil(t, <-received, "init received a command")
 	}
+}
+
+// TestStartContext checks that the context of a start ends a start that init
+// does not answer, which closes the stream, and leaves a command that runs
+// to the signals that it gets: its end sends no kill.
+func TestStartContext(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ends an unanswered start", func(t *testing.T) {
+		cause := errors.New("the step stopped")
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cmd, init := session(t, context.Background(), "sleep", "60")
+		go func() {
+			init.read()
+			cancel(cause)
+		}()
+		require.ErrorIs(t, cmd.StartContext(ctx), cause)
+		_, err := init.Next()
+		assert.ErrorIs(t, err, io.EOF)
+	})
+	t.Run("leaves a command that runs", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cmd, init := session(t, context.Background(), "sleep", "60")
+			go init.start()
+			require.NoError(t, cmd.StartContext(ctx))
+			assert.Equal(t, wire.CloseStdin{}, init.read())
+			cancel()
+			// A kill that the end sent would now wait for init to read it.
+			synctest.Wait()
+			go func() { assert.NoError(t, cmd.Signal(syscall.SIGTERM)) }()
+			assert.Equal(t, wire.Signal{Number: 15}, init.read())
+			init.send(wire.Exit{Signal: 15})
+			assert.EqualError(t, cmd.Wait(), "signal: SIGTERM")
+		})
+	})
 }
 
 // TestInvalidMessages keeps a message that cannot be sent apart from the
@@ -248,7 +282,7 @@ func TestStdinWindow(t *testing.T) {
 		var received atomic.Int64
 		go func() {
 			for {
-				m, err := init.r.Read()
+				m, err := init.Next()
 				if err != nil {
 					return
 				}
@@ -292,9 +326,9 @@ func TestHostileInit(t *testing.T) {
 			init.read()
 			for _, m := range tc.messages {
 				// The host can hang up before it reads the whole frame.
-				_ = init.w.Write(m)
+				_ = init.Send(m)
 			}
-			_ = init.conn.Close()
+			_ = init.Close()
 		}()
 		require.NoError(t, cmd.Start(), name)
 		assert.ErrorIs(t, cmd.Wait(), tc.want, name)
@@ -331,7 +365,7 @@ func TestContextCause(t *testing.T) {
 	assert.Equal(t, wire.CloseStdin{}, init.read())
 	cancel(cause)
 	assert.Equal(t, wire.Signal{Number: 9}, init.read())
-	require.NoError(t, init.conn.Close())
+	require.NoError(t, init.Close())
 	err := cmd.Wait()
 	assert.ErrorIs(t, err, cause)
 	assert.NotErrorIs(t, err, guest.ErrEnded)

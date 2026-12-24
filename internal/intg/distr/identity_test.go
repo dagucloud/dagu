@@ -6,6 +6,7 @@ package distr_test
 import (
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -130,10 +131,17 @@ steps:
 	files := 0
 	for _, dir := range append([]string{filepath.Dir(f.coord.Config.Paths.DataDir), f.logDir()}, f.workerDataDirs...) {
 		require.NoError(t, filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+			// The coordinator still runs, so a lock can go away during the walk.
+			if path != dir && errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
 			if err != nil || !entry.Type().IsRegular() {
 				return err
 			}
 			content, err := os.ReadFile(path) //nolint:gosec // a file of the test's own run
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
 			files++
 			for _, token := range vault.tokens {
 				assert.NotContains(t, string(content), token, path)

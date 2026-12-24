@@ -312,11 +312,13 @@ An agent reaches its model in one of these ways:
   attempt.
 - **An API key** in the step's `secrets` or `env`.
 - **The CLI's own sign-in**, for a `harness.run` step in a named sandbox. A
-  person opens `dagu sandbox shell dev`, or its terminal in the UI, and signs in
-  once, also before the first run. The sign-in stays on the sandbox's disk, and
-  every step in it can read it. Dagu then never deletes the sandbox by itself, so
-  that a DAG that runs once a month stays signed in. Dagu never copies the host's
-  sign-in into a sandbox.
+  person runs the CLI with `dagu sandbox shell dev -- claude`, which adds its
+  build as for a step when the sandbox lacks it, and signs in once, also before
+  the first run. The terminal in the UI is a shell without a command: it adds
+  no build, and finds those that Dagu has. The sign-in stays on the sandbox's
+  disk, and every step in it can read it. Dagu then never deletes the sandbox
+  by itself, so that a DAG that runs once a month stays signed in. Dagu never
+  copies the host's sign-in into a sandbox.
 
 MCP servers and the tools that Dagu serves to an agent use the same way as the
 relay.
@@ -459,19 +461,20 @@ no program of the image outside a sandbox.
 
 ### Disk space
 
-A host keeps images, and what each named sandbox wrote. A failed run leaves
-nothing behind but its files on the host, so the number of runs does not
-matter.
+A host keeps images, the builds of CLIs that Dagu adds, and what each named
+sandbox wrote. A failed run leaves nothing behind but its files on the host,
+so the number of runs does not matter.
 
 - A sandbox that no step used for `keep_unused` is deleted, and so is an image
-  that no sandbox uses for that long.
+  or a build of a CLI that no sandbox uses for that long.
 - A sandbox in which a person opened a shell stays until a person deletes it. Their
   number grows with what people do, not with runs.
-- `max_disk` limits all of it together. Before Dagu adds an image or a sandbox
-  that would pass it, it deletes unused images and then stopped sandboxes,
-  those unused the longest first. If that is not enough, the step fails and
-  names the limit.
-- A sandbox that a step uses is never deleted.
+- `max_disk` limits all of it together. Before Dagu adds an image, a build of a
+  CLI, or a sandbox that would pass it, it deletes unused images and builds
+  and then stopped sandboxes, those unused the longest first. If that is not
+  enough, the step fails and names the limit.
+- A sandbox that a step uses is never deleted, nor a build of a CLI that a
+  step or a shell uses.
 - Dagu cleans up when a sandbox process starts or ends. There is no scan while
   sandboxes are not used.
 
@@ -485,7 +488,7 @@ until the next cleanup.
 sandbox:
   max_running: 4        # sandboxes at once on this host
   max_memory: 8GiB      # for one sandbox
-  max_disk: 60GiB       # images and sandboxes together
+  max_disk: 60GiB       # images, builds of CLIs, and sandboxes together
   keep_unused: 336h
   deny_network: ["*.internal"]
 ```
@@ -533,6 +536,7 @@ use.
 dagu sandbox check          # what this host can run, and how to fix the rest
 dagu sandbox ls             # sandboxes, their images, sizes, and last use
 dagu sandbox shell dev      # a shell in it, to look around or sign in
+dagu sandbox shell dev -- claude   # sign Claude Code in, also before a run
 dagu sandbox stop dev       # stop it and keep its files
 dagu sandbox rm dev         # delete it; the next use makes it again
 ```

@@ -265,7 +265,7 @@ func TestDamagedDisk(t *testing.T) {
 			req.Log = &log
 			sb = open(t, req)
 			defer func() { _ = sb.Close() }()
-			assert.Contains(t, log.String(), "deleted the kept files of the sandbox")
+			assert.Contains(t, log.String(), "discarded the kept files of the sandbox")
 			assert.Equal(t, "new", mustSh(t, sb, "test -e /root/file || echo new"))
 		})
 	}

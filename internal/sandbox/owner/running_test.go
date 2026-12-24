@@ -321,9 +321,10 @@ type fakeKind struct {
 	scratch int64
 }
 
-func (k *fakeKind) check() error           { return nil }
-func (k *fakeKind) ownerCmd() *exec.Cmd    { return nil }
-func (k *fakeKind) build() (string, error) { return "test", nil }
+func (k *fakeKind) check() error                  { return nil }
+func (k *fakeKind) ownerCmd() *exec.Cmd           { return nil }
+func (k *fakeKind) build() (string, error)        { return "test", nil }
+func (k *fakeKind) verify(string) (string, error) { return "test", nil }
 
 func (k *fakeKind) start(context.Context, machineConfig) (machine, error) {
 	k.mu.Lock()

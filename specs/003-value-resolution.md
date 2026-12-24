@@ -624,8 +624,10 @@ steps:
 - The owning field and any later runtime interpret the resulting text.
 
 - The params of a sub-DAG invocation keep an inserted value whole.
-- When a reference stands in a param value, the child receives the inserted value as it is, with its quotes, backslashes, and line breaks, as part of that one param.
+- When a reference stands in a param value, the child receives the inserted value with its quotes, backslashes, and line breaks, as part of that one param.
+- A value that a Dagu-owned reference inserts, such as `${params.text}`, does not expand further. In a value that another reference inserts, such as `$TEXT` or `${TEXT}`, environment variable references can expand in turn.
 - This holds for a param with a name, and for each item of params given as an array.
+- A reference with a space in it, such as `${NAME:-a b}`, resolves as one, also in params given as a string or an array. The result is not defined when it also holds an apostrophe or another `${...}`, as in `${NAME:-by ${USER}}`, or when it stands in an item without a name and holds `=`.
 - In params given as a string, an item without a name that holds no space, tab, line break, or double quote is read as params after its references resolve. It can then hold several params. Any other item without a name keeps the value whole.
 - Double quotes around an item within that string only delimit it. They are not part of the item.
 
