@@ -11,6 +11,7 @@ import (
 	"net"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/iotest"
 	"testing/synctest"
@@ -209,6 +210,42 @@ func TestDoneContextStartsNothing(t *testing.T) {
 		require.ErrorIs(t, cmd.Start(), context.Canceled)
 		require.Nil(t, <-received, "init received a command")
 	}
+}
+
+// TestStartContext checks that the context of a start ends a start that init
+// does not answer, which closes the stream, and leaves a command that runs
+// to the signals that it gets: its end sends no kill.
+func TestStartContext(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ends an unanswered start", func(t *testing.T) {
+		cause := errors.New("the step stopped")
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cmd, init := session(t, context.Background(), "sleep", "60")
+		go func() {
+			init.read()
+			cancel(cause)
+		}()
+		require.ErrorIs(t, cmd.StartContext(ctx), cause)
+		_, err := init.conn.Read(make([]byte, 1))
+		assert.ErrorIs(t, err, io.EOF)
+	})
+	t.Run("leaves a command that runs", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cmd, init := session(t, context.Background(), "sleep", "60")
+			go init.start()
+			require.NoError(t, cmd.StartContext(ctx))
+			assert.Equal(t, wire.CloseStdin{}, init.read())
+			cancel()
+			// A kill that the end sent would now wait for init to read it.
+			synctest.Wait()
+			go func() { assert.NoError(t, cmd.Signal(syscall.SIGTERM)) }()
+			assert.Equal(t, wire.Signal{Number: 15}, init.read())
+			init.send(wire.Exit{Signal: 15})
+			assert.EqualError(t, cmd.Wait(), "signal: SIGTERM")
+		})
+	})
 }
 
 // TestInvalidMessages keeps a message that cannot be sent apart from the
