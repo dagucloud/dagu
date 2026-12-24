@@ -1,0 +1,141 @@
+name: Sandbox VM
+
+# Builds the parts of the sandbox VM on a Mac that are not Go: the guest
+# kernel and the mke2fs of its RAM disk, from pinned upstream sources in the
+# container of internal/sandbox/vm/kernel, and the helper that starts VMs.
+# The kernel and mke2fs must match internal/sandbox/vm/kernel/SHA256SUMS.
+# The cache of the build is keyed on that file too, so a change of the
+# digests builds again, and shows that the build reproduces them. A push to
+# main publishes them to the sandbox-vm release, a prerelease that never
+# becomes the latest, from which `make sandbox-vm` downloads them.
+on:
+  pull_request:
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - ready_for_review
+      - converted_to_draft # cancels the run in progress
+    paths:
+      - internal/sandbox/vm/kernel/**
+      - internal/sandbox/vm/helper/**
+      - .github/workflows/sandbox-vm.yaml
+  push:
+    branches:
+      - main
+    paths:
+      - internal/sandbox/vm/kernel/**
+      - internal/sandbox/vm/helper/**
+      - .github/workflows/sandbox-vm.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RELEASE_TAG: sandbox-vm
+
+jobs:
+  kernel:
+    name: Kernel and mke2fs
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - name: Check out code
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
+      - name: Restore the build
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: out
+          key: sandbox-vm-kernel-${{ hashFiles('internal/sandbox/vm/kernel/Dockerfile', 'internal/sandbox/vm/kernel/build.sh', 'internal/sandbox/vm/kernel/config', 'internal/sandbox/vm/kernel/SHA256SUMS') }}
+
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: docker build --platform linux/arm64 --output type=local,dest=out internal/sandbox/vm/kernel
+
+      - name: Save the build
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: out
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      # Uploaded before the check, so that a build with new digests can be
+      # tried, and its digests written to SHA256SUMS.
+      - name: Upload the build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandbox-vm-kernel
+          path: out/
+          if-no-files-found: error
+
+      - name: Check the digests
+        working-directory: out
+        run: |
+          sha256sum kernel mke2fs
+          sha256sum --strict -c ../internal/sandbox/vm/kernel/SHA256SUMS
+
+  helper:
+    name: Helper
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out code
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
+      - name: Build
+        run: make sandbox-vm-helper
+
+      - name: Check the signature
+        run: |
+          codesign --verify --strict .local/bin/dagu-sandbox-vm
+          codesign -d --entitlements - --xml .local/bin/dagu-sandbox-vm | grep -q com.apple.security.virtualization
+
+  # Publishing runs in a job of its own, so that the build, which runs the
+  # build scripts of upstream sources, has no token that can write.
+  publish:
+    name: Publish
+    needs: kernel
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out code
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
+      - name: Download the build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandbox-vm-kernel
+          path: out
+
+      # An asset is named after its digest and never replaced, so that every
+      # commit's SHA256SUMS keeps naming files that exist.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "Sandbox VM" \
+              --notes "The guest kernel and mke2fs of the sandbox VM on a Mac. internal/sandbox/vm/kernel/SHA256SUMS names the files of each commit."
+          fi
+          attached=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
+          while read -r digest name; do
+            asset="$name-$digest"
+            if grep -qxF "$asset" <<<"$attached"; then
+              continue
+            fi
+            cp "out/$name" "$RUNNER_TEMP/$asset"
+            gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/$asset"
+          done <internal/sandbox/vm/kernel/SHA256SUMS
