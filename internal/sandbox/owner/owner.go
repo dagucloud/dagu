@@ -335,8 +335,12 @@ func (o *owner) change(l *lease) error {
 	if o.record != nil {
 		o.note(l, fmt.Sprintf("The sandbox had the image %s. Dagu deletes it and makes it anew.", o.record.Settings.Image))
 	}
-	if err := os.RemoveAll(filepath.Join(o.cfg.Dir, sandboxDir)); err != nil {
-		return err
+	// The record of a failed save goes first, with the files that it is
+	// about, so that it never tells of files that are gone.
+	for _, name := range []string{unsavedFile, sandboxDir} {
+		if err := os.RemoveAll(filepath.Join(o.cfg.Dir, name)); err != nil {
+			return err
+		}
 	}
 	if err := o.writeRecord(record{Settings: want, Digest: img.Digest}); err != nil {
 		return err
