@@ -58,7 +58,9 @@ type limit struct {
 
 // machine is a running sandbox. Its methods can be called at the same time.
 type machine interface {
-	// Accept returns the next stream that init opened to the host.
+	// Accept returns the next stream that init opened to the host. It fails
+	// once the sandbox ends. When it cannot give init the stream, it ends
+	// the sandbox, and Err tells why.
 	Accept() (net.Conn, error)
 	// Share makes the folder or file of the host at path appear in
 	// wire.ShareRoot until the sandbox stops.

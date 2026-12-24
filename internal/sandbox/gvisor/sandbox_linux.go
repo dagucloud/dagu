@@ -109,6 +109,8 @@ type Sandbox struct {
 	mu       sync.Mutex
 	shared   map[fileID]string
 	stopping bool
+	// failure is why Dagu ended the sandbox, if it ended it for a failure.
+	failure error
 	// ended is set once runsc ended, after which no watch starts.
 	ended bool
 	// stopWatch ends the watch, and disk is the file whose blocks are what
@@ -345,7 +347,7 @@ func pinCPUs(dir string, n int) error {
 // that starts next in the same folder.
 func (s *Sandbox) end(err error) {
 	s.mu.Lock()
-	stopping := s.stopping
+	stopping, failure := s.stopping, s.failure
 	s.ended = true
 	stopWatch := s.stopWatch
 	s.mu.Unlock()
@@ -360,6 +362,8 @@ func (s *Sandbox) end(err error) {
 	}
 	s.mu.Unlock()
 	switch {
+	case failure != nil:
+		err = fmt.Errorf("the sandbox ended: %w", failure)
 	case err == nil && stopping:
 	case err == nil:
 		err = errors.New("the sandbox ended")
@@ -411,7 +415,8 @@ func (s *Sandbox) Restored() bool { return s.restored }
 func (s *Sandbox) Discarded() error { return s.discarded }
 
 // Accept returns the next stream that init asked for. Calls of Accept
-// must not overlap.
+// must not overlap. It fails once the sandbox ends. When it cannot give
+// init the stream, it ends the sandbox, and Err tells why.
 func (s *Sandbox) Accept() (net.Conn, error) {
 	s.mu.Lock()
 	first := s.first
@@ -425,11 +430,23 @@ func (s *Sandbox) Accept() (net.Conn, error) {
 
 // accept waits until init asks for a stream, which each message on the
 // socket of init does, and answers with a message that carries the end of
-// init of a new stream.
+// init of a new stream. Init waits for that answer before it asks again, so
+// a sandbox that cannot get it is ended.
 func (s *Sandbox) accept() (net.Conn, error) {
 	if _, err := s.host.Read(make([]byte, 1)); err != nil {
 		return nil, err
 	}
+	conn, err := s.answer()
+	if err != nil {
+		err = fmt.Errorf("give init a stream: %w", err)
+		s.fail(err)
+		return nil, err
+	}
+	return conn, nil
+}
+
+// answer sends init the end of a new stream, and returns the other end.
+func (s *Sandbox) answer() (net.Conn, error) {
 	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
@@ -483,6 +500,20 @@ func (s *Sandbox) Err() error {
 func (s *Sandbox) Kill() {
 	_ = s.runsc.Process.Kill()
 	<-s.done
+}
+
+// fail ends the sandbox for err, which Err then tells, unless a stop
+// already ends it.
+func (s *Sandbox) fail(err error) {
+	s.mu.Lock()
+	stopping := s.stopping
+	if !stopping {
+		s.failure = err
+	}
+	s.mu.Unlock()
+	if !stopping {
+		s.Kill()
+	}
 }
 
 // Share makes the folder or file of the host at path appear in

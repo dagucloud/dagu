@@ -230,6 +230,7 @@ func (o *owner) acceptStreams(m machine, streams chan<- net.Conn, network *egres
 	for {
 		conn, err := m.Accept()
 		if err != nil {
+			// The sandbox ends, and machineEnded logs why.
 			return
 		}
 		go func() {
