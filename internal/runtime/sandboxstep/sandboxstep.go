@@ -103,7 +103,7 @@ func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
 	}
 	return &Sandbox{
 		box:     box,
-		env:     commandEnv(box.Env(), env.Scope.AllExcept(cmnvalue.EnvSourceOS, cmnvalue.EnvSourceTools)),
+		env:     commandEnv(box.Env(), stepVariables(env.Scope)),
 		dir:     env.WorkingDir,
 		shares:  sharesOf(env),
 		exclude: sb.Exclude,
@@ -248,6 +248,13 @@ func loginFor(ctx context.Context, ref string) (image.Login, error) {
 		return image.Login{}, fmt.Errorf("the login for the registry of %s has only a token, which a sandbox cannot pull with", ref)
 	}
 	return image.Login{}, nil
+}
+
+// stepVariables returns the variables of the step that its commands get:
+// none of the Dagu process, and none of the tools of the DAG, which belong to
+// this host (Spec 117, "Environment and User").
+func stepVariables(scope *cmnvalue.EnvScope) map[string]string {
+	return scope.Except(cmnvalue.EnvSourceOS, cmnvalue.EnvSourceTools).ToMap()
 }
 
 // commandEnv returns the environment of a command: the variables of the
