@@ -89,8 +89,9 @@ type ExitError struct {
 	// Code is the exit code, or -1 when a signal killed the command.
 	Code int
 	// Signal is the name of the signal that killed the command, such as
-	// SIGKILL, or empty.
-	Signal string
+	// SIGKILL, or empty, and SignalNumber its number in Linux.
+	Signal       string
+	SignalNumber int
 	// Limit says at which limit of the sandbox Dagu killed a process of the
 	// command, or is empty.
 	Limit string
@@ -425,7 +426,7 @@ func (c *Cmd) streamError(err error) error {
 func exitError(m wire.Exit, limit string) error {
 	switch {
 	case m.Signal != 0:
-		return &ExitError{Code: -1, Signal: linuxSignalName(m.Signal), Limit: limit}
+		return &ExitError{Code: -1, Signal: linuxSignalName(m.Signal), SignalNumber: m.Signal, Limit: limit}
 	case m.Code != 0:
 		return &ExitError{Code: m.Code, Limit: limit}
 	}

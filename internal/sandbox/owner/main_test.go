@@ -58,6 +58,7 @@ var host owner.Host
 func TestMain(m *testing.M) {
 	owner.SetIdleTimeout(testIdle)
 	owner.SetSaveDelay(testSaveDelay)
+	owner.SetDefaultImage(alpine)
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case owner.OwnerCommand:
@@ -88,7 +89,7 @@ func TestMain(m *testing.M) {
 	if dir, err = filepath.EvalSymlinks(dir); err != nil {
 		panic(err)
 	}
-	host = owner.Host{Dir: dir, MaxDisk: 1 << 30}
+	host = owner.Host{Dir: dir, MaxDisk: 1 << 30, MaxMemory: 8 << 30}
 	code := m.Run()
 	// Owners end once their sandboxes are idle.
 	if err := awaitNoOwner(dir, 2*time.Minute); err != nil {

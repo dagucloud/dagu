@@ -22,12 +22,15 @@ import (
 //	         until the client closes the connection.
 //	session: notes, then the shares, or an error. The connection then
 //	         carries the session of package wire, which the owner relays.
+//	stop:    stopped, or an error. The owner ends once it stopped the
+//	         sandbox.
 const maxFrame = 1 << 20
 
 // request is the first frame of a connection to the owner.
 type request struct {
 	Lease   *leaseRequest   `json:"lease,omitempty"`
 	Session *sessionRequest `json:"session,omitempty"`
+	Stop    *stopRequest    `json:"stop,omitempty"`
 }
 
 // leaseRequest asks to use the sandbox with settings.
@@ -40,6 +43,18 @@ type leaseRequest struct {
 	// MaxDisk is sandbox.max_disk of the dagu that asks, which bounds a
 	// pull of the image.
 	MaxDisk int64 `json:"maxDisk"`
+	// MaxMemory is sandbox.max_memory of the dagu that asks, which bounds
+	// the memory of the sandbox.
+	MaxMemory int64 `json:"maxMemory"`
+	// Namespaces tells that namespaces are on, so that a command that an
+	// error names names the namespace of the sandbox.
+	Namespaces bool `json:"namespaces,omitempty"`
+	// Use is the step that asks, and is zero for a shell.
+	Use Use `json:"use"`
+	// Shell asks for the sandbox with the settings that it has, but Deny of
+	// Settings, and marks it kept. Settings are those of a sandbox that the
+	// owner makes.
+	Shell bool `json:"shell,omitempty"`
 }
 
 // sessionRequest asks to run a command in the sandbox of a lease, which
@@ -47,6 +62,12 @@ type leaseRequest struct {
 type sessionRequest struct {
 	Lease  string   `json:"lease"`
 	Shares []string `json:"shares"`
+}
+
+// stopRequest asks to stop the sandbox, and with Delete to delete its
+// files, unless it is in use.
+type stopRequest struct {
+	Delete bool `json:"delete,omitempty"`
 }
 
 // reply is a frame of the owner. One field is set.
@@ -60,7 +81,18 @@ type reply struct {
 	Retired bool `json:"retired,omitempty"`
 	// Shares accepts a session, with the shares of its command.
 	Shares *[]wire.Share `json:"shares,omitempty"`
-	Error  string        `json:"error,omitempty"`
+	// Stopped answers a stop request.
+	Stopped *stopped `json:"stopped,omitempty"`
+	Error   string   `json:"error,omitempty"`
+}
+
+// stopped answers a stop request.
+type stopped struct {
+	// InUse tells what uses the sandbox, or waits for it, which the owner
+	// therefore left as it was. It is empty when the owner stopped it.
+	InUse string `json:"inUse,omitempty"`
+	// Missing tells that the folder held no sandbox.
+	Missing bool `json:"missing,omitempty"`
 }
 
 // ready is a granted lease.

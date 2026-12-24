@@ -4,17 +4,22 @@
 package spec117_sandbox_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/creack/pty"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 )
@@ -35,6 +40,8 @@ const (
 	thisHost = "it leads to this host, which a sandbox reaches only as host.internal on a port that network lists with it"
 	// ownerWait bounds the wait for the processes of sandboxes to end.
 	ownerWait = 30 * time.Second
+	// alpine is the image of the sandboxes of these tests.
+	alpine = "mirror.gcr.io/library/alpine:3.22"
 )
 
 // sandboxHost runs DAGs on this host with one data directory.
@@ -144,6 +151,193 @@ func TestSandboxNamed(t *testing.T) {
 	h.run(t, 0, "run_named_install.yaml")
 	steps := h.run(t, 0, "run_named_use.yaml")
 	require.Equal(t, "tool-v1\n", steps["use"].Stdout)
+}
+
+// The commands of a named sandbox that a step made: check finds the host
+// fit, ls lists the sandbox, a step of another image fails and names the
+// command that deletes it, shell runs a command with the input of dagu and
+// exits with its exit code, or 128 and the number of the signal that ended
+// it, a stop keeps the files, and after rm the next step makes the sandbox
+// from its own image.
+func TestSandboxCommands(t *testing.T) {
+	t.Parallel()
+
+	h := newSandboxHost(t)
+	check := h.dagu.RunWithEnv(h.env, "sandbox", "check")
+	check.ExpectExitCode(0)
+	check.ExpectStdout("This host can run sandboxes.\n")
+	h.run(t, 0, "run_named_install.yaml")
+
+	table := h.dagu.RunWithEnv(h.env, "sandbox", "ls")
+	table.ExpectExitCode(0)
+	rows := tableRows(t, table.Stdout())
+	require.Len(t, rows, 2, table.Stdout())
+	require.Equal(t, []string{"NAME", "STATE", "IMAGE", "SIZE", "LAST", "USED"}, rows[0])
+	require.Equal(t, []string{"conformance-tool", "running", alpine}, rows[1][:3])
+
+	ls := h.dagu.RunWithEnv(h.env, "sandbox", "ls", "--json")
+	ls.ExpectExitCode(0)
+	var sandboxes []struct {
+		Name, Image string
+		Uses        []json.RawMessage
+	}
+	require.NoError(t, json.Unmarshal([]byte(ls.Stdout()), &sandboxes))
+	require.Len(t, sandboxes, 1)
+	require.Equal(t, "conformance-tool", sandboxes[0].Name)
+	require.Equal(t, alpine, sandboxes[0].Image)
+	require.Empty(t, sandboxes[0].Uses)
+
+	steps := h.run(t, 1, "run_named_other_image.yaml")
+	require.Contains(t, steps["look"].Error, "made from the image "+alpine+", not mirror.gcr.io/library/busybox:1.37")
+	require.Contains(t, steps["look"].Error, `"dagu sandbox rm conformance-tool"`)
+
+	shell := h.dagu.RunWithStdin(h.env, strings.NewReader("input\n"), "sandbox", "shell", "conformance-tool", "--",
+		"sh", "-c", `read -r line && echo "$line" && cat /opt/tool && exit 3`)
+	shell.ExpectExitCode(3)
+	shell.ExpectStdout("input\ntool-v1\n")
+	killed := h.dagu.RunWithEnv(h.env, "sandbox", "shell", "conformance-tool", "--", "sh", "-c", "kill -TERM $$")
+	killed.ExpectExitCode(128 + int(syscall.SIGTERM))
+
+	stop := h.dagu.RunWithEnv(h.env, "sandbox", "stop", "conformance-tool")
+	stop.ExpectExitCode(0)
+	stop.ExpectStdout("Stopped sandbox conformance-tool.\n")
+	steps = h.run(t, 0, "run_named_use.yaml")
+	require.Equal(t, "tool-v1\n", steps["use"].Stdout)
+
+	rm := h.dagu.RunWithEnv(h.env, "sandbox", "rm", "conformance-tool")
+	rm.ExpectExitCode(0)
+	rm.ExpectStdout("Deleted sandbox conformance-tool.\n")
+	steps = h.run(t, 0, "run_named_other_image.yaml")
+	require.Equal(t, "new\n", steps["look"].Stdout)
+}
+
+// dagu sandbox shell passes on to its command a signal that would end it
+// on the host.
+func TestSandboxShellSignal(t *testing.T) {
+	t.Parallel()
+
+	h := newSandboxHost(t)
+	shell := h.dagu.StartWithEnv(h.env, "sandbox", "shell", "dev", "--image", alpine, "--",
+		"sh", "-c", `trap "echo got TERM; exit 9" TERM; echo ready; while :; do sleep 0.1; done`)
+	awaitStdout(t, shell, "ready\n")
+	require.NoError(t, syscall.Kill(shell.PID(), syscall.SIGTERM))
+	require.Equal(t, 9, shell.ExitCode(), shell.FailureOutput())
+	require.Equal(t, "ready\ngot TERM\n", shell.Stdout())
+}
+
+// On a terminal, dagu sandbox shell gives its command a terminal of the
+// same size, which follows a change of the size, and holds its own terminal
+// in raw mode while the command runs, and as it was afterwards.
+func TestSandboxShellTerminal(t *testing.T) {
+	t.Parallel()
+
+	h := newSandboxHost(t)
+	terminal, tty, err := pty.Open()
+	require.NoError(t, err)
+	defer func() { _ = terminal.Close() }()
+	defer func() { _ = tty.Close() }()
+	require.NoError(t, pty.Setsize(terminal, &pty.Winsize{Rows: 24, Cols: 80}))
+	before, err := unix.IoctlGetTermios(int(tty.Fd()), unix.TCGETS)
+	require.NoError(t, err)
+
+	cmd := h.dagu.Command(h.env, "sandbox", "shell", "dev", "--image", alpine, "--",
+		"sh", "-c", `stty size; while [ "$(stty size)" = "24 80" ]; do sleep 0.1; done; stty size`)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = tty, tty, tty
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+	require.NoError(t, cmd.Start())
+	var out lockedBuffer
+	go func() { _, _ = io.Copy(&out, terminal) }()
+	exited := make(chan struct{})
+	var waitErr error
+	go func() {
+		waitErr = cmd.Wait()
+		close(exited)
+	}()
+
+	awaitText(t, out.String, "24 80\r\n", exited)
+	raw, err := unix.IoctlGetTermios(int(tty.Fd()), unix.TCGETS)
+	require.NoError(t, err)
+	require.Zero(t, raw.Lflag&(unix.ECHO|unix.ICANON), "the terminal of dagu is raw while the command runs")
+	require.NoError(t, pty.Setsize(terminal, &pty.Winsize{Rows: 50, Cols: 132}))
+	awaitText(t, out.String, "50 132\r\n", exited)
+	<-exited
+	require.NoError(t, waitErr, out.String())
+	after, err := unix.IoctlGetTermios(int(tty.Fd()), unix.TCGETS)
+	require.NoError(t, err)
+	require.Equal(t, *before, *after, "the terminal of dagu is as it was")
+}
+
+// While a shell is open in a named sandbox, or a step runs in it, dagu
+// sandbox stop and rm fail, say what uses the sandbox, and leave it as it
+// is. dagu sandbox ls --json lists the step that uses it, with its DAG and
+// its root run.
+func TestSandboxInUse(t *testing.T) {
+	t.Parallel()
+
+	h := newSandboxHost(t)
+	shell := h.dagu.StartWithEnv(h.env, "sandbox", "shell", "conformance-tool", "--image", alpine, "--",
+		"sh", "-c", "echo ready; sleep 600")
+	awaitStdout(t, shell, "ready\n")
+	for _, command := range []string{"stop", "rm"} {
+		result := h.dagu.RunWithEnv(h.env, "sandbox", command, "conformance-tool")
+		result.ExpectExitCode(1)
+		result.ExpectStderrContains("sandbox conformance-tool: the sandbox is in use: 1 shell is open in it")
+	}
+	shell.Stop()
+
+	run := h.dagu.StartWithEnv(h.env, "start", "run_named_wait.yaml")
+	awaitText(t, func() string {
+		data, _ := os.ReadFile(h.dagu.ProjectPath("started")) //nolint:gosec // a file of the run
+		return string(data)
+	}, "started", run.Done())
+	ls := h.dagu.RunWithEnv(h.env, "sandbox", "ls", "--json")
+	ls.ExpectExitCode(0)
+	var sandboxes []struct {
+		Name string
+		Uses []struct{ DAG, Step, RootDAG, RootDAGRunID string }
+	}
+	require.NoError(t, json.Unmarshal([]byte(ls.Stdout()), &sandboxes))
+	require.Len(t, sandboxes, 1, ls.Stdout())
+	require.Len(t, sandboxes[0].Uses, 1, ls.Stdout())
+	use := sandboxes[0].Uses[0]
+	require.Equal(t, "run_named_wait", use.DAG)
+	require.Equal(t, "wait", use.Step)
+	require.Equal(t, "run_named_wait", use.RootDAG)
+	require.NotEmpty(t, use.RootDAGRunID)
+	stop := h.dagu.RunWithEnv(h.env, "sandbox", "stop", "conformance-tool")
+	stop.ExpectExitCode(1)
+	stop.ExpectStderrContains("the sandbox is in use: 1 step runs in it")
+
+	h.dagu.WriteFile("done", "")
+	require.Equal(t, 0, run.ExitCode(), run.FailureOutput())
+}
+
+// While namespaces are on, dagu sandbox ls lists the named sandboxes of
+// every namespace, with a column NAMESPACE, and --namespace narrows the
+// list to one namespace.
+func TestSandboxNamespaces(t *testing.T) {
+	t.Parallel()
+
+	h := newSandboxHost(t, "DAGU_EXPERIMENTAL_NAMESPACES=true")
+	h.dagu.RunWithEnv(h.env, "namespace", "create", "team").ExpectExitCode(0)
+	for _, ns := range []string{"default", "team"} {
+		shell := h.dagu.RunWithEnv(h.env, "sandbox", "shell", "--namespace", ns, "--image", alpine, "dev", "--", "true")
+		shell.ExpectExitCode(0)
+	}
+
+	ls := h.dagu.RunWithEnv(h.env, "sandbox", "ls")
+	ls.ExpectExitCode(0)
+	rows := tableRows(t, ls.Stdout())
+	require.Len(t, rows, 3, ls.Stdout())
+	require.Equal(t, []string{"NAMESPACE", "NAME", "STATE", "IMAGE", "SIZE", "LAST", "USED"}, rows[0])
+	require.Equal(t, []string{"default", "dev", "running", alpine}, rows[1][:4])
+	require.Equal(t, []string{"team", "dev", "running", alpine}, rows[2][:4])
+
+	ls = h.dagu.RunWithEnv(h.env, "sandbox", "ls", "--namespace", "team")
+	ls.ExpectExitCode(0)
+	rows = tableRows(t, ls.Stdout())
+	require.Len(t, rows, 2, ls.Stdout())
+	require.Equal(t, []string{"team", "dev", "running", alpine}, rows[1][:4])
 }
 
 // The sandbox of a run without a name is its own.
@@ -296,6 +490,59 @@ func hostAddress(t *testing.T) string {
 	}
 	t.Fatal("this host has no IPv4 address but loopback ones")
 	return ""
+}
+
+// tableRows returns the fields of each line of a table that a command
+// printed.
+func tableRows(t *testing.T, out string) [][]string {
+	t.Helper()
+	var rows [][]string
+	for line := range strings.Lines(strings.TrimSpace(out)) {
+		rows = append(rows, strings.Fields(line))
+	}
+	return rows
+}
+
+// awaitStdout waits until p printed want to its stdout.
+func awaitStdout(t *testing.T, p *harness.Process, want string) {
+	t.Helper()
+	awaitText(t, p.Stdout, want, p.Done())
+}
+
+// awaitText waits until what text returns contains want. It fails once
+// ended is closed, as when the command that would write it ended.
+func awaitText(t *testing.T, text func() string, want string, ended <-chan struct{}) {
+	t.Helper()
+	deadline := time.After(sandboxCommandTimeout)
+	for !strings.Contains(text(), want) {
+		select {
+		case <-ended:
+			if !strings.Contains(text(), want) {
+				t.Fatalf("the command ended, and %q holds no %q", text(), want)
+			}
+		case <-deadline:
+			t.Fatalf("after %s, %q holds no %q", sandboxCommandTimeout, text(), want)
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// lockedBuffer is a buffer that a test reads while a command writes to it.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 // stopOwners ends the owners of the sandboxes in home, which outlive the

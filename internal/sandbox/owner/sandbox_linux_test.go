@@ -4,6 +4,7 @@
 package owner_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -228,22 +229,53 @@ func TestFailedFirstSave(t *testing.T) {
 	assert.Equal(t, "new", mustSh(t, sb, "test -e /root/file || echo new"))
 }
 
-// TestFailedSaveNewImage checks that a sandbox made anew from another image
-// after a failed save does not tell of the files of an earlier save.
-func TestFailedSaveNewImage(t *testing.T) {
+// TestFailedSaveDelete checks that a sandbox that a person deleted after a
+// failed save is made anew, from another image, without a word of the
+// files of an earlier save.
+func TestFailedSaveDelete(t *testing.T) {
 	requireHost(t)
-	saveFile(t, "failed-save-image")
-	failSave(t, "failed-save-image")
+	saveFile(t, "failed-save-delete")
+	failSave(t, "failed-save-delete")
+	require.NoError(t, owner.Delete(context.Background(), host, "default", "failed-save-delete"))
 
 	var log syncBuffer
-	req := named("failed-save-image")
+	req := named("failed-save-delete")
 	req.Sandbox.Image = busybox
 	req.Log = &log
 	sb := open(t, req)
 	defer func() { _ = sb.Close() }()
-	assert.Contains(t, log.String(), "makes it anew")
+	assert.Contains(t, log.String(), "makes the sandbox from "+busybox)
 	assert.NotContains(t, log.String(), "may lack changes")
 	assert.Equal(t, "new", mustSh(t, sb, "test -e /root/file || echo new"))
+}
+
+// TestFailedSaveStop checks that a stop whose save fails stops the
+// sandbox, fails, and says why, and that the next step hears what the
+// files of the sandbox may lack.
+func TestFailedSaveStop(t *testing.T) {
+	requireHost(t)
+	dir := namedDir("failed-save-stop")
+	sb := open(t, named("failed-save-stop"))
+	mustSh(t, sb, "echo lost > /root/file")
+	// A file in place of the folder of saves fails each save.
+	saves := filepath.Join(dir, "sandbox", "saves")
+	require.NoError(t, os.Rename(saves, saves+".away"))
+	require.NoError(t, os.WriteFile(saves, nil, 0o600))
+	require.NoError(t, sb.Close())
+
+	err := owner.Stop(context.Background(), host, "default", "failed-save-stop")
+	require.ErrorContains(t, err, "the sandbox stopped, but Dagu could not save its files")
+	assert.Equal(t, owner.StateStopped, listed(t, "failed-save-stop").State)
+	eventually(t, time.Minute, func() bool { return len(owners(dir)) == 0 }, "the owner ended")
+	require.NoError(t, os.Remove(saves))
+	require.NoError(t, os.Rename(saves+".away", saves))
+
+	var log syncBuffer
+	req := named("failed-save-stop")
+	req.Log = &log
+	sb = open(t, req)
+	defer func() { _ = sb.Close() }()
+	assert.Contains(t, log.String(), "may lack changes that steps made to them since")
 }
 
 // saveFile leaves the sandbox name with a file that a save holds.

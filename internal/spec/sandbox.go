@@ -28,16 +28,9 @@ import (
 
 const sandboxKey = "sandbox"
 
-const (
-	defaultSandboxCPUs         = 2
-	defaultSandboxMemory int64 = 4 << 30
-	defaultSandboxDisk   int64 = 20 << 30
-	// minSandboxMemory is the least memory on which a sandbox starts on
-	// every host. The VM on a Mac needs it for its kernel and init.
-	minSandboxMemory int64 = 64 << 20
-)
-
-var defaultSandboxExclude = []string{"node_modules", ".venv"}
+// minSandboxMemory is the least memory on which a sandbox starts on every
+// host. The VM on a Mac needs it for its kernel and init.
+const minSandboxMemory int64 = 64 << 20
 
 // sandboxFields are the keys that describe a sandbox.
 var sandboxFields = []string{"image", "name", "exclude", "network", "cpus", "memory", "disk"}
@@ -117,12 +110,7 @@ func parseSandbox(value any, forms string) (*ir.Sandbox, string, error) {
 }
 
 func parseSandboxObject(raw map[string]any) (*ir.Sandbox, error) {
-	result := &ir.Sandbox{
-		Exclude: slices.Clone(defaultSandboxExclude),
-		CPUs:    defaultSandboxCPUs,
-		Memory:  defaultSandboxMemory,
-		Disk:    defaultSandboxDisk,
-	}
+	result := new(ir.DefaultSandbox())
 	for _, key := range slices.Sorted(maps.Keys(raw)) {
 		if err := setSandboxField(result, key, raw[key]); err != nil {
 			return nil, ir.NewValidationError(sandboxKey+"."+key, nil, err)

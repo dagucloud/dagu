@@ -1,0 +1,185 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package owner
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/opencontainers/go-digest"
+)
+
+// State tells whether a sandbox runs.
+type State string
+
+const (
+	// StateRunning is the state of a sandbox that runs, in use or idle.
+	StateRunning State = "running"
+	// StateStopped is the state of a sandbox that keeps its files and runs
+	// no process.
+	StateStopped State = "stopped"
+)
+
+// Info describes a named sandbox.
+type Info struct {
+	Namespace, Name string
+	State           State
+	// Image is the reference that the sandbox was made from, and Digest
+	// the digest of that image.
+	Image  string
+	Digest digest.Digest
+	// Size is the size of the sandbox in bytes as Dagu measured it last, or
+	// 0 before the first measure.
+	Size int64
+	// LastUsed is when a step used the sandbox last, or zero before the
+	// first use.
+	LastUsed time.Time
+	// Kept tells that a person opened a shell in the sandbox, which Dagu
+	// then never deletes by itself.
+	Kept bool
+	// Uses are the steps that use the sandbox now.
+	Uses []Use
+}
+
+// List returns the named sandboxes of namespace on the host, or of every
+// namespace when it is empty, by namespace and name. It reads the folders
+// of the named sandboxes alone, and asks no owner.
+func List(ctx context.Context, host Host, namespace string) ([]Info, error) {
+	root := filepath.Join(host.Dir, namedDir)
+	namespaces := []string{namespace}
+	if namespace == "" {
+		entries, err := readDirs(root)
+		if err != nil {
+			return nil, err
+		}
+		namespaces = entries
+	} else if err := checkNamespace(namespace); err != nil {
+		return nil, err
+	}
+	var infos []Info
+	for _, ns := range namespaces {
+		names, err := readDirs(filepath.Join(root, ns))
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range names {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			info, err := readInfo(filepath.Join(root, ns, name))
+			switch {
+			case errors.Is(err, fs.ErrNotExist):
+				// The folder holds no sandbox: one that is made or deleted.
+				continue
+			case err != nil:
+				return nil, fmt.Errorf("read the sandbox %s of the namespace %s: %w", name, ns, err)
+			}
+			info.Namespace, info.Name = ns, name
+			infos = append(infos, info)
+		}
+	}
+	return infos, nil
+}
+
+// readDirs returns the names of the folders in dir, sorted, or none when
+// dir does not exist.
+func readDirs(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() {
+			names = append(names, e.Name())
+		}
+	}
+	return names, nil
+}
+
+// readInfo reads the sandbox in dir. It fails with fs.ErrNotExist when the
+// folder holds no sandbox.
+func readInfo(dir string) (Info, error) {
+	data, err := os.ReadFile(filepath.Join(dir, settingsFile)) //nolint:gosec // in the folder of a sandbox
+	if err != nil {
+		return Info{}, err
+	}
+	var r record
+	if err := json.Unmarshal(data, &r); err != nil {
+		return Info{}, fmt.Errorf("read %s: %w", settingsFile, err)
+	}
+	info := Info{State: StateStopped, Image: r.Settings.Image, Digest: r.Digest}
+	if info.Kept, err = present(filepath.Join(dir, keptFile)); err != nil {
+		return Info{}, err
+	}
+	if info.Size, err = readSize(filepath.Join(dir, sizeFile)); err != nil {
+		return Info{}, err
+	}
+	used, err := os.Stat(filepath.Join(dir, usedFile))
+	switch {
+	case err == nil:
+		info.LastUsed = used.ModTime()
+	case !errors.Is(err, fs.ErrNotExist):
+		return Info{}, err
+	}
+	// The state of an owner that ended, also by a kill, is stale.
+	lives, err := ownerLives(dir)
+	if err != nil || !lives {
+		return info, err
+	}
+	data, err = os.ReadFile(filepath.Join(dir, stateFile)) //nolint:gosec // in the folder of a sandbox
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		// The owner has not written it yet.
+		return info, nil
+	case err != nil:
+		return Info{}, err
+	}
+	var s status
+	if err := json.Unmarshal(data, &s); err != nil {
+		return Info{}, fmt.Errorf("read %s: %w", stateFile, err)
+	}
+	if s.Running {
+		info.State = StateRunning
+	}
+	info.Uses = s.Uses
+	return info, nil
+}
+
+// present reports whether the file at path exists.
+func present(path string) (bool, error) {
+	_, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// readSize reads the size in bytes in the file at path, or 0 when there is
+// none.
+func readSize(path string) (int64, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	size, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("read %s: %w", sizeFile, err)
+	}
+	return size, nil
+}
