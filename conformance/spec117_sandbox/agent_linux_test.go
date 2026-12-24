@@ -71,12 +71,12 @@ exit 3
 // A harness.run step runs the CLI of its provider in its sandbox, with
 // IS_SANDBOX and the option with which the CLI works without asking, unless
 // the step sets an option of its own about it. A fallback runs in the same
-// sandbox. A CLI without a sign-in names the command that opens a shell in
-// the sandbox and the variable of its key. A CLI that is not in the
-// sandbox, with no build that Dagu knows, fails the step and is named. A
-// timeout stops the CLI. The CLI reads the output of a failed repeat check,
-// which it cannot change. A new working directory is made, also without
-// excluded folders, which would make it.
+// sandbox. A CLI without a sign-in names the command that runs it in the
+// sandbox, where a person signs it in, and the variable of its key. A CLI
+// that is not in the sandbox, with no build that Dagu knows, fails the step
+// and is named. A timeout stops the CLI. The CLI reads the output of a
+// failed repeat check, which it cannot change. A new working directory is
+// made, also without excluded folders, which would make it.
 func TestSandboxAgent(t *testing.T) {
 	t.Parallel()
 
@@ -105,7 +105,7 @@ func TestSandboxAgent(t *testing.T) {
 
 	signedOut := steps["signed_out"]
 	require.Equal(t, "failed", signedOut.Status)
-	require.Contains(t, signedOut.Error, `"dagu sandbox shell agents"`)
+	require.Contains(t, signedOut.Error, `"dagu sandbox shell agents -- claude"`)
 	require.Contains(t, signedOut.Error, "ANTHROPIC_API_KEY")
 
 	missing := steps["missing"]
@@ -166,6 +166,31 @@ func TestSandboxAgentBuilds(t *testing.T) {
 	require.Contains(t, shown, "2.1.353 (Claude Code)")
 	require.Contains(t, shown, "codex-cli 0.180.0")
 	require.NotContains(t, shown, downloadLine)
+}
+
+// dagu sandbox shell downloads the build of a CLI that its sandbox lacks
+// when its command is the program of the CLI, says so, and runs it, once for
+// the host. Another command that runs the CLI, as a shell does, gets no
+// build.
+func TestSandboxShellBuild(t *testing.T) {
+	t.Parallel()
+
+	h := newSandboxHost(t)
+	h.dagu = h.dagu.WithCommandTimeout(buildsTimeout)
+
+	other := h.dagu.RunWithEnv(h.env, "sandbox", "shell", "sign-in", "--image", alpine, "--", "sh", "-c", "claude --version")
+	other.ExpectExitCode(127)
+	require.NotContains(t, other.Stderr(), downloadLine)
+
+	first := h.dagu.RunWithEnv(h.env, "sandbox", "shell", "sign-in", "--", "claude", "--version")
+	first.ExpectExitCode(0)
+	require.Contains(t, first.Stdout(), "2.1.353 (Claude Code)")
+	require.Contains(t, first.Stderr(), downloadLine+"claude 2.1.353")
+
+	again := h.dagu.RunWithEnv(h.env, "sandbox", "shell", "sign-in", "--", "claude", "--version")
+	again.ExpectExitCode(0)
+	require.Contains(t, again.Stdout(), "2.1.353 (Claude Code)")
+	require.NotContains(t, again.Stderr(), downloadLine)
 }
 
 // terminalShell opens the terminal of the UI of a server of h in the

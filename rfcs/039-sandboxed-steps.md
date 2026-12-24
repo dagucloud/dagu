@@ -312,11 +312,13 @@ An agent reaches its model in one of these ways:
   attempt.
 - **An API key** in the step's `secrets` or `env`.
 - **The CLI's own sign-in**, for a `harness.run` step in a named sandbox. A
-  person opens `dagu sandbox shell dev`, or its terminal in the UI, and signs in
-  once, also before the first run. The sign-in stays on the sandbox's disk, and
-  every step in it can read it. Dagu then never deletes the sandbox by itself, so
-  that a DAG that runs once a month stays signed in. Dagu never copies the host's
-  sign-in into a sandbox.
+  person runs the CLI with `dagu sandbox shell dev -- claude`, which adds its
+  build as for a step when the sandbox lacks it, and signs in once, also before
+  the first run. The terminal in the UI is a shell without a command: it adds
+  no build, and finds those that Dagu has. The sign-in stays on the sandbox's
+  disk, and every step in it can read it. Dagu then never deletes the sandbox
+  by itself, so that a DAG that runs once a month stays signed in. Dagu never
+  copies the host's sign-in into a sandbox.
 
 MCP servers and the tools that Dagu serves to an agent use the same way as the
 relay.
@@ -534,6 +536,7 @@ use.
 dagu sandbox check          # what this host can run, and how to fix the rest
 dagu sandbox ls             # sandboxes, their images, sizes, and last use
 dagu sandbox shell dev      # a shell in it, to look around or sign in
+dagu sandbox shell dev -- claude   # sign Claude Code in, also before a run
 dagu sandbox stop dev       # stop it and keep its files
 dagu sandbox rm dev         # delete it; the next use makes it again
 ```

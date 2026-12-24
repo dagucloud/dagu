@@ -242,8 +242,13 @@ sandbox that runs or is stopped with the settings that it has, but
 sandbox.deny_network of this host. Dagu never deletes a sandbox by itself once a
 person opened a shell in it.
 
-The shell finds the agent CLIs that Dagu downloaded for steps on this host, after
-the programs of the image, so that a person can sign them in.`,
+The shell finds the agent CLIs that Dagu downloaded on this host, after the
+programs of the image. A command that is the program of an agent CLI whose build
+Dagu knows, such as claude, gets that build when the sandbox lacks the CLI, as a
+step does, so that a person can sign the CLI in, also before a step used the
+sandbox:
+
+  dagu sandbox shell dev -- claude`,
 	}, []commandLineFlag{sandboxImageFlag}, sandboxShellArgs, runSandboxShell)
 }
 

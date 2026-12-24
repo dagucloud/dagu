@@ -36,9 +36,6 @@ Not implemented yet:
 
 - The usage of the models of a `harness.run` step in a sandbox: Dagu reads
   none, as for a step in a container.
-- The shells of `dagu sandbox shell` and of the terminal of the UI download no
-  build of a CLI of [Agents](#agents). They have a build only once a step on the
-  host made Dagu download it.
 - The options of [Agents](#agents) with which a CLI works without asking, for
   the providers `amp`, `deepseek`, `goose`, and `omp`: Dagu adds none.
 - The error of [Agents](#agents) that names the next steps for a CLI without a
@@ -418,15 +415,21 @@ Codex, and goose. On Linux, a build shared read-only needs Linux 5.12 or later;
 on an older kernel the step fails and says so.
 
 The CLI finds its API key in the variables of the step. Dagu copies no sign-in and
-no configuration of the host's CLI into the sandbox. A person can sign a CLI in
-with [`dagu sandbox shell`](#commands) or the terminal of the [UI](#ui-and-rest-api),
-also before a step used the sandbox. The sign-in is kept as other files are, and
-Dagu does not delete the sandbox [by itself](#disk-space) from then on.
+no configuration of the host's CLI into the sandbox. A person signs a CLI in with
+[`dagu sandbox shell NAME -- CLI`](#commands), such as
+`dagu sandbox shell dev -- claude`, also before a step used the sandbox. When the
+command is the program of a CLI whose build Dagu knows, and the sandbox lacks the
+CLI, Dagu adds the build as for a step, and then runs it. It says so when it
+downloads the build. It downloads a build for no other command, and never for a
+shell without a command, such as the terminal of the [UI](#ui-and-rest-api). The
+sign-in is kept as other files are, and Dagu does not delete the sandbox
+[by itself](#disk-space) from then on.
 
-Either shell finds by its name each build that Dagu downloaded on the host and
-that fits the sandbox, after the programs of the image. It sees the builds
-read-only. If Dagu cannot share them with the sandbox, such as on Linux before
-5.12, the shell starts without them and says why.
+Either shell, of `dagu sandbox shell` or of the terminal of the UI, finds by its
+name each build that Dagu downloaded on the host and that fits the sandbox, after
+the programs of the image. It sees the builds read-only. If Dagu cannot share them
+with the sandbox, such as on Linux before 5.12, the shell starts without them and
+says why.
 
 Without `network`, an agent can send what it can read to any public address: the
 working directory, and the variables and secrets of its step.
@@ -438,8 +441,8 @@ sets an option of the CLI about what it may do without asking, or one that can s
 that, such as a file of settings, gets none of them.
 
 When the CLI says that it has no sign-in and no key, the error of the step names
-the variable in which the CLI finds its key, and `dagu sandbox shell NAME`, with
-the name of the sandbox, as the next steps.
+the variable in which the CLI finds its key, and `dagu sandbox shell NAME -- CLI`,
+with the name of the sandbox and the program of the CLI, as the next steps.
 
 `fallback` entries run in the same sandbox. These steps cannot have a sandbox:
 
@@ -561,7 +564,8 @@ sandbox that runs with another one is idle, and Dagu then restarts the sandbox.
 
 `shell` starts in `/root`. It sees no working directory unless a step that runs or
 ran since the start of the sandbox shares one. It finds the CLIs that Dagu
-downloaded for steps, as [Agents](#agents) says.
+downloaded on the host, and takes the build of the CLI that is its command, as
+[Agents](#agents) says.
 
 The shell is the one that `/etc/passwd` of the sandbox names for root, or
 `/bin/sh`. The command gets a terminal when the standard input and output of
