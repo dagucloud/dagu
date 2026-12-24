@@ -35,7 +35,10 @@ var testLimits = limits{MaxRunning: 1, MaxDisk: 1 << 30, KeepUnused: time.Hour}
 func TestMaxRunning(t *testing.T) {
 	host := tempDir(t)
 	digest := addImage(t, host, "a")
-	a, b := serveTestOwner(t, host, "a", digest), serveTestOwner(t, host, "b", digest)
+	// Both sandboxes are whole before an owner starts: the cleanup at its
+	// start deletes a sandbox that no step used yet.
+	dirA, dirB := addBox(t, host, "a", digest, 0, time.Now()), addBox(t, host, "b", digest, 0, time.Now())
+	a, b := serveOwner(t, host, dirA, testLimits, &fakeKind{}), serveOwner(t, host, dirB, testLimits, &fakeKind{})
 
 	leaseA, err := askTestLease(a.cfg.Dir, testSettings(), testLimits, io.Discard)
 	require.NoError(t, err)
