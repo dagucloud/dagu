@@ -914,9 +914,9 @@ with and without one. Google tells a caller only whether it has a permission tha
 it names on a resource that it names, and an identity holds neither. The test
 passes when the token is accepted. The answer then has no `principal`, and its
 notes say that the test cannot tell whether a run may do anything. They have the
-`gcloud` command that lists the roles that a project gives to the `sub`, and say
-which roles it does not list. The command names `project`, or `PROJECT_ID`
-without one.
+`gcloud` command that lists the roles that a project gives to exactly this `sub`,
+each with the title of the IAM condition that limits it, and say which roles it
+does not list. The command names `project`, or `PROJECT_ID` without one.
 
 The answer is 200, also for a trade that fails:
 

@@ -217,7 +217,7 @@ func TestTestAccepted(t *testing.T) {
 // command that lists the roles.
 func TestTestDirectAccess(t *testing.T) {
 	t.Parallel()
-	const subject = "server:" + serverID + ":namespace:default:dag:etl/nightly"
+	const member = `"principal://iam.googleapis.com/projects/123/locations/global/workloadIdentityPools/dagu/subject/server:` + serverID + `:namespace:default:dag:etl/nightly"`
 	for project, argument := range map[string]string{"": "PROJECT_ID", "example-plant": "example-plant", "$(id)": "'$(id)'"} {
 		target := ir.IdentityTarget{Provider: ir.IdentityProviderGCP, GCP: &ir.GCPIdentity{PoolProvider: poolProvider, Project: project}}
 		result, err := newProber(t, &provider{}, 0).Test(t.Context(), probe.Request{Target: target, Name: "gcp", DAG: nightly})
@@ -227,8 +227,8 @@ func TestTestDirectAccess(t *testing.T) {
 		require.Len(t, result.Notes, 3)
 		assert.Contains(t, result.Notes[0], "cannot tell whether a run may do anything")
 		assert.Equal(t, "gcloud projects get-iam-policy "+argument+" '--flatten=bindings[].members' "+
-			`'--filter=bindings.members="principal://iam.googleapis.com/projects/123/locations/global/workloadIdentityPools/dagu/subject/`+subject+`"' `+
-			"'--format=value(bindings.role)'", result.Notes[2])
+			"'--filter=bindings.members<="+member+" AND bindings.members>="+member+"' "+
+			"'--format=value(bindings.role,bindings.condition.title)'", result.Notes[2])
 	}
 }
 
