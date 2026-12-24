@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
@@ -75,10 +76,10 @@ func (h *Handler) saveWaitingBundle(ctx context.Context, runStatus *ir.DAGRunSta
 	return fileutil.WriteFileAtomic(path, data, 0o600)
 }
 
-// restoreWaitingBundle gives a task that goes on after a wait the files that
-// its run waited with, in place of the current ones that it carries. Without
-// them, the task keeps the current files, and the logs of the run and of the
-// server say so.
+// restoreWaitingBundle gives a task whose run waits, or goes on after a wait,
+// the files that the run waited with, in place of the current ones that it
+// carries. Without them, the task keeps the current files, and the logs of the
+// run and of the server say so.
 func (h *Handler) restoreWaitingBundle(ctx context.Context, task *coordinatorv1.Task) error {
 	if task.WorkspaceBundleDigest == "" || h.workspaceBundleStore == nil || h.stores(ctx).DAGRunRepository == nil {
 		return nil
@@ -87,7 +88,7 @@ func (h *Handler) restoreWaitingBundle(ctx context.Context, task *coordinatorv1.
 	if err != nil {
 		return status.Error(codes.InvalidArgument, err.Error())
 	}
-	if !goesOnAfterWait(waited, task.RetryPath) {
+	if !keepsWaitedFiles(waited) {
 		return nil
 	}
 	path, err := h.waitingBundlePath(ctx, waited)
@@ -125,15 +126,12 @@ func (h *Handler) restoreWaitingBundle(ctx context.Context, task *coordinatorv1.
 	return nil
 }
 
-// goesOnAfterWait reports whether a retry of the run of waited goes on from
-// where the run waited for a person: it is a queued resume, or it waits on the
-// way to the sub DAG-run that the person acted on.
-func goesOnAfterWait(waited *ir.DAGRunStatus, retryPath string) bool {
-	if waited.Status == ir.Queued {
-		return waited.Resume
-	}
-	path, err := dagrun.ParseRetryPath(retryPath)
-	return err == nil && path.ContinuesRuns() && waited.Status == ir.Waiting
+// keepsWaitedFiles reports whether a retry of the run of previous uses the
+// files that the run waited with: the run goes on after a person acted, or a
+// step of it still waits for one.
+func keepsWaitedFiles(previous *ir.DAGRunStatus) bool {
+	return previous.Status == ir.Waiting || (previous.Status == ir.Queued && previous.Resume) ||
+		slices.ContainsFunc(previous.Nodes, func(node *ir.Node) bool { return node != nil && node.Status == ir.NodeWaiting })
 }
 
 func (h *Handler) waitingBundlePath(ctx context.Context, runStatus *ir.DAGRunStatus) (string, error) {

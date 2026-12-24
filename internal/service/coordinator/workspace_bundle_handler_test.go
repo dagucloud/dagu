@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -232,30 +231,35 @@ func TestWorkspaceBundleCleanupFailsClosed(t *testing.T) {
 	assert.True(t, handler.workspaceBundleStore.Has(digest))
 }
 
-// Only a run that goes on after a wait gets the bundle that it last waited
-// with. A task without that bundle keeps the current one and carries a warning.
+// A run that goes on after a wait, or is retried while a step still waits, gets
+// the bundle that it last waited with. Any other retry gets the current one. A
+// task without the bundle of the wait keeps the current one and carries a
+// warning.
 func TestWaitingRunKeepsWorkspaceBundle(t *testing.T) {
 	t.Parallel()
 
 	root := ir.NewDAGRunRef("deploy", "run-1")
 	sub := ir.NewDAGRunRef("check", "run-2")
-	path := dagrun.RetryPath{Hops: []dagrun.RetryHop{{Step: "call", RunID: sub.ID}}, Leaf: dagrun.RetryLeafResume}
 	resumed := ir.DAGRunStatus{Status: ir.Queued, Resume: true}
 	for name, tc := range map[string]struct {
 		run      ir.DAGRunRef
 		waits    []string
 		previous ir.DAGRunStatus
-		path     string
 		want     string
 		warns    bool
 	}{
 		"Resume":       {run: root, waits: []string{"first"}, previous: resumed, want: "first"},
 		"SubRunResume": {run: sub, waits: []string{"first"}, previous: resumed, want: "first"},
-		"CallerOfResumedRun": {
-			run: root, waits: []string{"first"}, previous: ir.DAGRunStatus{Status: ir.Waiting}, path: path.Encode(), want: "first",
+		"WaitingRun":   {run: root, waits: []string{"first"}, previous: ir.DAGRunStatus{Status: ir.Waiting}, want: "first"},
+		"RetryWithOpenGate": {
+			run: root, waits: []string{"first"}, want: "first",
+			previous: ir.DAGRunStatus{Status: ir.Queued, Nodes: []*ir.Node{{Status: ir.NodeSucceeded}, {Status: ir.NodeWaiting}}},
+		},
+		"RetryAfterGate": {
+			run: root, waits: []string{"first"}, want: "current",
+			previous: ir.DAGRunStatus{Status: ir.Queued, Nodes: []*ir.Node{{Status: ir.NodeSucceeded}, {Status: ir.NodeFailed}}},
 		},
 		"SecondWait":     {run: root, waits: []string{"first", "second"}, previous: resumed, want: "second"},
-		"Retry":          {run: root, waits: []string{"first"}, previous: ir.DAGRunStatus{Status: ir.Failed}, want: "current"},
 		"NothingStored":  {run: root, previous: resumed, want: "current", warns: true},
 		"LostBeforeSave": {run: root, waits: []string{"first", ""}, previous: resumed, want: "current", warns: true},
 	} {
@@ -308,7 +312,7 @@ func TestWaitingRunKeepsWorkspaceBundle(t *testing.T) {
 			previous, err := convert.DAGRunStatusToProto(&tc.previous)
 			require.NoError(t, err)
 			task := &coordinatorv1.Task{
-				Operation: coordinatorv1.Operation_OPERATION_RETRY, PreviousStatus: previous, RetryPath: tc.path,
+				Operation: coordinatorv1.Operation_OPERATION_RETRY, PreviousStatus: previous,
 				WorkspaceBundleDigest: put("current"), WorkspaceBundleSize: int64(len("current")),
 			}
 			require.NoError(t, h.prepareTaskFiles(ctx, task))
