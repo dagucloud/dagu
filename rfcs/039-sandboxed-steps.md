@@ -247,10 +247,11 @@ spares steps that follow each other from a save. A step that comes during the
 save of an idle sandbox gets it at once, and its commands wait only while
 gVisor writes the save, which pauses the sandbox. A step that comes while the
 sandbox ends at its memory limit waits for the end, and starts it again. The
-end of a DAG run deletes its sandbox without a save. A sandbox that is killed
-comes back as it was last saved, and the log of the next step says that it may
-lack changes. Either loses installed tools at most, because the results are in
-the working directory.
+end of a DAG run deletes its sandbox without a save. A gVisor sandbox that is
+killed comes back as it was last saved, and a VM as after a power loss, which
+can also keep changes made after the last save. The log of the next step says
+that it may lack changes. Either loses installed tools at most, because the
+results are in the working directory.
 
 ### Files
 
@@ -579,7 +580,7 @@ last save or cleanup measured. The commands and the API use the same package.
 | The image cannot be pulled | The step fails. An image that the host already has needs no registry |
 | A destination is refused | The program's connection closes, and the step's log names it |
 | The sandbox runs out of disk | The command fails as on a full disk, and the log names the limit |
-| The sandbox dies | Every step in it fails and follows its own `retry_policy`. The next step starts it again, as it was last saved, and its log says so |
+| The sandbox dies | Every step in it fails and follows its own `retry_policy`. The next step starts it again, as [Keeping the disk](#life-of-a-named-sandbox) says: a VM as after a power loss, gVisor as last saved. Its log says so |
 | What a sandbox saved is damaged | When Dagu finds it before the start, it starts the sandbox fresh from its image, and the log says so. Damage that only the start finds fails the step, and the files stay for a later start |
 | A stop or a timeout of a step | The processes of that step end after the usual grace period. The sandbox and its other steps go on |
 | The host restarts | Sandboxes are stopped. One that is killed instead comes back as [Keeping the disk](#life-of-a-named-sandbox) says: a VM as after a power loss, gVisor as last saved |

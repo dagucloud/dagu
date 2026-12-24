@@ -223,11 +223,16 @@ its `memory` limit keeps them too.
 
 Dagu saves the files of a sandbox when it stops or ends at its `memory` limit, and
 those of a named sandbox also once it was idle for half a minute. A sandbox that
-ends otherwise, as when Dagu is killed, or the host shuts down or loses power, can
-come back as Dagu last saved it. So does a sandbox whose files Dagu could not save:
-it has those of an earlier save, or those of its image when it has none. Files of
-the working directory are not affected. When the sandbox may lack changes that
-steps made to its files, the log of the step that starts it next says so.
+ends otherwise, as when Dagu is killed, or the host shuts down or loses power, or
+whose files Dagu could not save, comes back with these files:
+
+- On Linux, those of the last save that succeeded, or those of its image when it
+  has none.
+- On macOS, those of its disk as after a power loss, which can hold changes that
+  steps made after the last save, and lack others.
+
+Files of the working directory are not affected. When the sandbox may lack changes
+that steps made to its files, the log of the step that starts it next says so.
 
 When a step ends, Dagu ends the processes that it started, as on the host. If the
 process of a run ends without ending its steps, the commands of those steps end
