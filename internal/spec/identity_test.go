@@ -213,7 +213,7 @@ func TestIdentityPlacement(t *testing.T) {
 		{"defaults", "defaults:\n  identity: backup-s3\nsteps:\n  - run: echo\n",
 			`field 'defaults.identity': the key "identity" is not valid in defaults; set it on the DAG`},
 		{"foreach body", "steps:\n  - id: each\n    foreach:\n      items: [a]\n      steps:\n        - id: one\n          identity: false\n          run: echo\n",
-			`the key "identity" is not valid in a step of foreach.steps; move the work to a DAG that has the key identity`},
+			`the key "identity" is not valid in a step of foreach.steps; move the work to a DAG that has the key identity, and call that DAG with action: dag.run, or, for no identity, set identity: false on the foreach step`},
 		{"foreach", "steps:\n  - id: each\n" + named + "    foreach:\n      items: [a]\n      steps:\n        - id: one\n          run: echo\n",
 			`field 'steps[0].identity': step "each" ` + onlySteps},
 		{"DAG with a foreach", "identity: backup-s3\nsteps:\n  - id: each\n    foreach:\n      items: [a]\n      steps:\n        - {id: get, action: http.request, with: {method: GET, url: 'https://example.com'}}\n        - {id: load, run: ls}\n" +
