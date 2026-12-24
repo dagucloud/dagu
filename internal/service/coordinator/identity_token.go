@@ -172,12 +172,26 @@ func identityRPCError(err error) error {
 	return connectionRPCError(err, codes.FailedPrecondition)
 }
 
+// requireCredential refuses a caller that proved no credential, also when
+// coordinator.require_token is off. The claim token of a run is none, since
+// then whoever reaches the port can claim a run.
+func (h *Handler) requireCredential(ctx context.Context) error {
+	if callerAuthenticated(ctx) {
+		return nil
+	}
+	return status.Errorf(codes.PermissionDenied, "%s: this worker has no credential. %s",
+		identityTokenDenied, credentialRemedy(ctx, h.peerCA != nil))
+}
+
 // identityRun returns the run that req acts for, with ctx addressing its
-// namespace. The attempt whose lease the caller holds must have been
-// dispatched to the caller and have no final status. The run is the one of
-// that attempt, or the run of a child DAG that the attempt runs in its own
-// process.
+// namespace. The caller must have a credential, and the attempt whose lease it
+// holds must have been dispatched to it and have no final status. The run is
+// the one of that attempt, or the run of a child DAG that the attempt runs in
+// its own process.
 func (h *Handler) identityRun(ctx context.Context, req *coordinatorv1.MintIdentityTokenRequest) (context.Context, *identityRun, error) {
+	if err := h.requireCredential(ctx); err != nil {
+		return ctx, nil, err
+	}
 	lease, err := h.dispatchLease(ctx, relayIdentity{
 		workerID: req.GetWorkerId(), attemptKey: req.GetAttemptKey(), attemptID: req.GetAttemptId(), claimToken: req.GetClaimToken(),
 	}, identityTokenDenied)

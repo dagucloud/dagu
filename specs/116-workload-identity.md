@@ -427,6 +427,13 @@ with the keys, the server ID, and the license of its data directory, and
 answers it with its lifetime in seconds and the identity's settings. It calls
 no cloud.
 
+The coordinator answers only a caller that proved a
+[credential](108-peer-transport.md#credentials), whatever
+`coordinator.require_token` says. It refuses any other with
+`PermissionDenied`, and the error says how to give the worker one. A run's
+claim token is no credential, since without a required one whoever reaches the
+port can claim a run.
+
 A request says which run, step, retry, and identity it is for. Nothing in it
 becomes a claim: the coordinator refuses it, with `PermissionDenied`, unless
 its records show that:
@@ -515,9 +522,16 @@ What a worker can reach depends on how it joined:
   coordinator can mint.** All of them hold the same credential, which is also
   that of the server and the scheduler. A worker that is taken over can start
   any DAG and be given the run. It can also start an inline spec in any
-  namespace, or with any `workspace` label, and get tokens for it. A
-  coordinator that accepts calls without the token trusts everyone who reaches
-  its port in the same way.
+  namespace, or with any `workspace` label, and get tokens for it.
+- **A coordinator that accepts calls without a credential trusts everyone who
+  reaches its port in the same way.** Such a caller gets no token itself, but
+  it can dispatch a DAG that a worker with a credential then runs. Identities
+  with workers therefore need `coordinator.require_token: true`, or own
+  certificates with `peer.client_ca_file`.
+- **With own certificates, every holder of a client certificate from the CA in
+  `peer.client_ca_file` is trusted like a worker on the peer token.** The
+  certificate names no worker, and the coordinator cannot revoke it. Use a CA
+  that signs for Dagu only, not the company's general one.
 - **With a [worker certificate](108-peer-transport.md#worker-certificate), a
   worker gets tokens only for the runs that it holds**, and for the child runs
   that those call. It starts a run of a DAG that uses an identity only as

@@ -63,22 +63,27 @@ steps:
 // the DAGs nightly and restore into the DAG directory.
 func (f *identityFixture) withCertificate(t *testing.T) *identityFixture {
 	t.Helper()
-	ca, err := LoadOrCreatePeerCA(filepath.Join(t.TempDir(), "peer", "ca.pem"))
-	require.NoError(t, err)
-	f.h.peerCA = ca
-	f.h.workerCertificates, err = store.NewWorkerCertificateStore(persistestutil.NewMemoryBackend().Collection(persis.CollectionWorkerCertificates))
-	require.NoError(t, err)
-	f.worker = f.certificateContext("cert-1")
+	f.enrollWorker(t, newTestCA(t))
 	f.writeDAG(t, "restore.yaml", restoreYAML)
 	f.writeDAG(t, "nightly.yaml", nightlyYAML)
 	return f
+}
+
+// enrollWorker gives identityWorker the worker certificate cert-1 of ca, the
+// coordinator's peer CA.
+func (f *identityFixture) enrollWorker(t *testing.T, ca *PeerCA) {
+	t.Helper()
+	certificates, err := store.NewWorkerCertificateStore(persistestutil.NewMemoryBackend().Collection(persis.CollectionWorkerCertificates))
+	require.NoError(t, err)
+	f.h.peerCA, f.h.workerCertificates = ca, certificates
+	f.worker = f.certificateContext("cert-1")
 }
 
 // certificateContext is the context of a call with the worker certificate id.
 func (f *identityFixture) certificateContext(id string) context.Context {
 	leaf := &x509.Certificate{Subject: pkix.Name{CommonName: id}, NotAfter: time.Now().Add(time.Hour)}
 	call, _ := peer.FromContext(workerCertificateContext(leaf, f.h.peerCA))
-	return peer.NewContext(f.ctx, call)
+	return withPeerAuthenticated(peer.NewContext(f.ctx, call))
 }
 
 // startWith starts task from the server on a worker with the certificate id.
