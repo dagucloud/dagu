@@ -121,7 +121,7 @@ func StartParams(dag *ir.DAG) string {
 
 // ParamsWith returns the params that dag was loaded with, as one text, and each
 // of values, written name=value, whose param they do not set. A JSON payload
-// stays one, as it was written.
+// stays one, as it was written, unless other entries came with it.
 func ParamsWith(dag *ir.DAG, values []string) string {
 	text := strings.Join(dag.GivenParams, " ")
 	pairs, err := parseOverridePairs("", dag.GivenParams)
@@ -135,10 +135,12 @@ func ParamsWith(dag *ir.DAG, values []string) string {
 			added[name] = value
 		}
 	}
-	if len(added) == 0 {
+	// Several entries were read one by one, so they are not one payload.
+	single := len(dag.GivenParams) < 2
+	if single && len(added) == 0 {
 		return text
 	}
-	if payload := detectJSONParams(text); payload != "" {
+	if payload := detectJSONParams(text); single && payload != "" {
 		body, end := payload[:len(payload)-1], payload[len(payload)-1:]
 		if strings.TrimSpace(body[1:]) != "" {
 			body += ","

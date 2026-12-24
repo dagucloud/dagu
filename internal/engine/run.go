@@ -553,6 +553,9 @@ func (e *Engine) runDistributed(ctx context.Context, dag *ir.DAG, runID string, 
 		runtimeexec.WithBaseConfig(runtimeexec.ResolveBaseConfig(dag.BaseConfigData, e.cfg.Paths.BaseConfig), dag.BaseConfigWorkspace),
 		runtimeexec.WithTriggerType(ir.TriggerTypeManual),
 		runtimeexec.WithSkills(ir.SkillEntries(dag)),
+		// The worker loads the definition again, so the task carries the params
+		// that the run was given.
+		runtimeexec.WithTaskParams(spec.StartParams(dag)),
 	}
 	if len(dist.WorkerSelector) > 0 {
 		taskOpts = append(taskOpts, runtimeexec.WithWorkerSelector(dist.WorkerSelector))
@@ -572,9 +575,6 @@ func (e *Engine) runDistributed(ctx context.Context, dag *ir.DAG, runID string, 
 		runID,
 		taskOpts...,
 	)
-	if len(dag.Params) > 0 {
-		task.Params = strings.Join(dag.Params, " ")
-	}
 	if err := client.Dispatch(ctx, dispatch.DispatchRequest{Task: task}); err != nil {
 		_ = client.Cleanup(ctx)
 		return nil, fmt.Errorf("dispatch DAG run: %w", err)
@@ -780,7 +780,7 @@ func paramsMapToList(params map[string]string) []string {
 	sort.Strings(keys)
 	out := make([]string, 0, len(params))
 	for _, key := range keys {
-		out = append(out, key+"="+params[key])
+		out = append(out, key+"="+spec.QuoteParamValue(params[key]))
 	}
 	return out
 }
