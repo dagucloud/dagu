@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -301,9 +302,15 @@ func identityName(id ir.Identity) string {
 	}
 	var settings []string
 	for _, setting := range id.Target.Settings() {
-		if *setting.Value != "" {
-			settings = append(settings, setting.Name+"="+*setting.Value)
+		value := *setting.Value
+		if value == "" {
+			continue
 		}
+		// Quoted, a value cannot read as another setting.
+		if strings.ContainsAny(value, `,="`) {
+			value = strconv.Quote(value)
+		}
+		settings = append(settings, setting.Name+"="+value)
 	}
 	return string(id.Target.Provider) + ":" + strings.Join(settings, ",")
 }

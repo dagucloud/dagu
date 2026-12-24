@@ -184,6 +184,9 @@ func TestIdentitySetupPicksIdentity(t *testing.T) {
 		"invalid.yaml": "identity: {aws: not-an-arn}\n" + plainDAG,
 		"alone.yaml":   "identity: {oidc: {audience: aws}}\n" + plainDAG,
 		"clash.yaml":   "identity: aws\nsteps:\n  - run: \"true\"\n    identity: {oidc: {audience: aws}}\n",
+		// Unquoted, the settings of both would read the same.
+		"joined.yaml": "steps:\n  - run: \"true\"\n    identity: {vault: {address: " + setupVault + ", role: etl, audience: vault, vault_namespace: \"ops,ca_cert=/x\"}}\n" +
+			"  - run: \"true\"\n    identity: {vault: {address: " + setupVault + ", role: etl, audience: vault, vault_namespace: ops, ca_cert: /x}}\n",
 		"twice.yaml": "identity:\n  - aws: " + otherRole + "\n  - vault: {address: " + setupVault + ", role: etl, audience: vault}\nsteps:\n" +
 			"  - run: \"true\"\n    identity:\n      - aws: {role_arn: " + otherRole + ", region: eu-west-1}\n" +
 			"      - vault: {address: " + setupVault + ", role: etl, audience: vault, vault_namespace: ops}\n",
@@ -205,7 +208,7 @@ func TestIdentitySetupPicksIdentity(t *testing.T) {
 	}
 	// Every identity that an error lists, and that the DAG's page has, can be
 	// chosen.
-	for file, want := range map[string]int{"clash": 2, "twice": 4} {
+	for file, want := range map[string]int{"clash": 2, "joined": 2, "twice": 4} {
 		var refusal api.Error
 		admin.do(t, of(file), http.StatusBadRequest).Unmarshal(t, &refusal)
 		_, list, _ := strings.Cut(refusal.Message, "in the CLI: ")
