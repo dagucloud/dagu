@@ -72,6 +72,48 @@ func TestList(t *testing.T) {
 	assert.Equal(t, want, images)
 }
 
+// Touch moves the last use of an image, which it keeps, as List and Image
+// show it.
+func TestTouch(t *testing.T) {
+	reg := newTestRegistry(t)
+	a := reg.push("a", "1", testImage{layers: []testLayer{layerOf(file("a", "a"))}})
+	s, dir := openStore(t, 1<<30)
+	img := get(t, s, reg.ref("a:1"))
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	require.NoError(t, os.Chtimes(filepath.Join(dir, imagesDir, "sha256-"+a.Digest.Encoded(), configFile), old, old))
+	stored, err := s.Image(img.Digest)
+	require.NoError(t, err)
+	require.Equal(t, old, stored.LastUsed)
+
+	before := time.Now()
+	require.NoError(t, s.Touch(img.Digest))
+	images, err := s.List()
+	require.NoError(t, err)
+	require.Len(t, images, 1)
+	assert.False(t, images[0].LastUsed.Before(before.Truncate(time.Second)), images[0].LastUsed)
+	assert.Equal(t, img.Size, images[0].Size)
+
+	require.NoError(t, s.Delete(context.Background(), img.Digest))
+	assert.ErrorIs(t, s.Touch(img.Digest), fs.ErrNotExist)
+}
+
+// Find returns the image that Get returned for a reference, without a
+// pull, and fs.ErrNotExist for a reference that Get would pull.
+func TestFind(t *testing.T) {
+	reg := newTestRegistry(t)
+	reg.push("a", "1", testImage{layers: []testLayer{layerOf(file("a", "a"))}})
+	s, _ := openStore(t, 1<<30)
+	_, err := s.Find(reg.ref("a:1"))
+	require.ErrorIs(t, err, fs.ErrNotExist)
+
+	img := get(t, s, reg.ref("a:1"))
+	found, err := s.Find(reg.ref("a:1"))
+	require.NoError(t, err)
+	assert.Equal(t, img.Digest, found.Digest)
+	_, err = s.Find(reg.ref("a:2"))
+	assert.ErrorIs(t, err, fs.ErrNotExist)
+}
+
 // The file of an image has an absolute path, which runsc needs, also in a
 // store opened by a relative path.
 func TestRelativeDir(t *testing.T) {

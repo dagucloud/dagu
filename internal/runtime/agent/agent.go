@@ -3098,7 +3098,7 @@ func (a *Agent) resolveSecrets(ctx context.Context, profileValues resolvedProfil
 		DAG: a.dag.Identities, Connections: conns, Source: a.identitySource,
 	})
 	if a.dag.HasSandboxedStep() {
-		secretCtx = providers.WithSandboxedDAG(secretCtx)
+		secretCtx = providers.WithSandboxFolders(secretCtx, runtime.SandboxFolders(ctx))
 	}
 
 	baseDirs := a.buildSecretBaseDirs(ctx, envScope)

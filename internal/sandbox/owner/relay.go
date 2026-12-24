@@ -75,14 +75,15 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 		}()
 		return
 	}
-	// The sandbox may have ended since the lease began.
-	if err := o.run(l, func(text string) { _ = writeFrame(conn, reply{Note: text}) }); err != nil {
+	// The sandbox may have ended since the lease began. It keeps its place
+	// while a step uses it.
+	if err := o.run(func(text string) { _ = writeFrame(conn, reply{Note: text}) }); err != nil {
 		fail(err)
 		return
 	}
 	shares := make([]wire.Share, 0, len(req.Shares))
 	for _, path := range req.Shares {
-		share, err := o.machine.Share(path)
+		share, err := o.share(path)
 		if err != nil {
 			fail(err)
 			return
@@ -103,6 +104,22 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 		saving = o.saving.done
 	}
 	go o.relay(s, o.machine, o.streams, saving, o.atLimit)
+}
+
+// share shares the folder or file at path with the sandbox. It opens the
+// path under the rule of sandbox.Folders, which the list of the host gets
+// a folder into first, and the sandbox shares what was opened.
+func (o *owner) share(path string) (wire.Share, error) {
+	// A path that init would refuse lists nothing.
+	if err := wire.CheckSharePath(path); err != nil {
+		return wire.Share{}, fmt.Errorf("share %q: %w", path, err)
+	}
+	file, err := sandbox.NewFolders(o.cfg.Host).Share(path)
+	if err != nil {
+		return wire.Share{}, err
+	}
+	defer func() { _ = file.Close() }()
+	return o.machine.Share(path, file)
 }
 
 // relay carries the session s between the client and an idle session

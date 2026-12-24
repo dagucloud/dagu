@@ -44,15 +44,26 @@ type Host struct {
 	Dir string
 	// DenyNetwork holds the entries of sandbox.deny_network.
 	DenyNetwork []string
-	// MaxDisk is sandbox.max_disk, in bytes. An image that takes more is
-	// refused.
-	MaxDisk int64
+	// MaxRunning is sandbox.max_running: the most sandboxes that run at
+	// once on the host.
+	MaxRunning int
 	// MaxMemory is sandbox.max_memory, in bytes. A sandbox with more memory
 	// is refused, for a step and for a shell.
 	MaxMemory int64
+	// MaxDisk is sandbox.max_disk, in bytes: the space of the images and
+	// sandboxes of the host together.
+	MaxDisk int64
+	// KeepUnused is sandbox.keep_unused: how long a named sandbox that no
+	// step used, or an image that no sandbox used, is kept.
+	KeepUnused time.Duration
 	// Namespaces tells that namespaces are on. A command that an error
 	// names then names the namespace of the sandbox.
 	Namespaces bool
+}
+
+// limits returns the limits of h, which its owners apply.
+func (h Host) limits() limits {
+	return limits{MaxRunning: h.MaxRunning, MaxMemory: h.MaxMemory, MaxDisk: h.MaxDisk, KeepUnused: h.KeepUnused}
 }
 
 // Request asks for the sandbox of a step.
@@ -128,12 +139,12 @@ func open(ctx context.Context, host Host, req Request, shell bool) (*Sandbox, er
 		return nil, fmt.Errorf("identify the build of dagu: %w", err)
 	}
 	cfg.Build = build
+	cfg.Limits = host.limits()
 	ask := request{Lease: &leaseRequest{
 		Build:      build,
 		Settings:   set,
 		Login:      req.Login,
-		MaxDisk:    host.MaxDisk,
-		MaxMemory:  host.MaxMemory,
+		Limits:     cfg.Limits,
 		Namespaces: host.Namespaces,
 		Use:        req.Use,
 		Shell:      shell,
@@ -338,8 +349,8 @@ func settingsOf(sb ir.Sandbox, host Host) (settings, error) {
 	switch {
 	case sb.CPUs < 1 || sb.Memory < 1 || sb.Disk < 1:
 		return settings{}, fmt.Errorf("the sandbox needs CPUs, memory, and disk, got %d, %d, and %d", sb.CPUs, sb.Memory, sb.Disk)
-	case host.Dir == "" || host.MaxDisk < 1 || host.MaxMemory < 1:
-		return settings{}, errors.New("the host has no folder, no disk space, or no memory for sandboxes")
+	case host.Dir == "" || host.MaxRunning < 1 || host.MaxMemory < 1 || host.MaxDisk < 1 || host.KeepUnused <= 0:
+		return settings{}, errors.New("the host has no folder or no limits for sandboxes")
 	}
 	if _, err := networkOf(sb.Network, host.DenyNetwork); err != nil {
 		return settings{}, err
@@ -384,7 +395,7 @@ func networkOf(network, deny []string) (sandbox.Network, error) {
 // boxOf returns the folder of the sandbox of req, and the configuration of
 // its owner. For a sandbox of a run, it holds the lock of the run.
 func boxOf(ctx context.Context, host Host, req Request) (string, ownerConfig, error) {
-	cfg := ownerConfig{Images: filepath.Join(host.Dir, imagesDir)}
+	cfg := ownerConfig{Host: host.Dir, Images: filepath.Join(host.Dir, imagesDir)}
 	if req.Sandbox.Name != "" {
 		dir, err := namedPath(host, req.Namespace, req.Sandbox.Name)
 		cfg.Dir, cfg.Namespace, cfg.Name = dir, req.Namespace, req.Sandbox.Name

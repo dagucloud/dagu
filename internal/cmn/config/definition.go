@@ -120,8 +120,10 @@ type OpenCodeDef struct {
 
 // SandboxDef holds the limits of the sandboxes of this host (Spec 117).
 type SandboxDef struct {
+	MaxRunning  int      `mapstructure:"max_running"`
 	MaxMemory   string   `mapstructure:"max_memory"`
 	MaxDisk     string   `mapstructure:"max_disk"`
+	KeepUnused  string   `mapstructure:"keep_unused"`
 	DenyNetwork []string `mapstructure:"deny_network"`
 }
 

@@ -24,7 +24,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 )
 
@@ -299,22 +298,21 @@ type commandConfig struct {
 	Sandboxed bool
 }
 
-// makeDir makes the working directory of the command. A program of a
-// sandbox can put a symbolic link in a shared folder, so the path of a
-// sandboxed step cannot pass through one (Spec 117, "Files").
+// makeDir makes the working directory of the command. The path of a
+// sandboxed step follows the rule of runtime.SandboxFolders.
 func (cfg *commandConfig) makeDir() error {
 	if cfg.Sandboxed {
-		return sandbox.MkdirAll(cfg.Dir, workingDirMode)
+		return runtime.SandboxFolders(cfg.Ctx).MkdirAll(cfg.Dir, workingDirMode)
 	}
 	return os.MkdirAll(cfg.Dir, workingDirMode)
 }
 
 // openStdin opens the file at path for the standard input of the command.
-// As for makeDir, the path of a sandboxed step cannot pass through a
-// symbolic link.
+// As for makeDir, the path of a sandboxed step follows the rule of
+// runtime.SandboxFolders.
 func (cfg *commandConfig) openStdin(path string) (*os.File, error) {
 	if cfg.Sandboxed {
-		return sandbox.OpenFile(path, os.O_RDONLY, 0)
+		return runtime.SandboxFolders(cfg.Ctx).OpenFile(path, os.O_RDONLY, 0)
 	}
 	return os.Open(path) // #nosec G304 -- the path comes from the workflow.
 }

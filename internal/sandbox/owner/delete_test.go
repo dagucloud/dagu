@@ -52,12 +52,47 @@ func TestRemoveFolderWhileStarting(t *testing.T) {
 				time.Sleep(2 * lockPoll)
 			}
 		}()
-		found, err := removeFolder(ctx, host, dir)
-		require.NoError(t, err)
+		// The deletion tries again while the other process holds the
+		// lock, as Delete does.
+		var found *bool
+		for found == nil {
+			err := withDiskLock(ctx, host.Dir, func() (err error) {
+				found, err = removeFolder(host.Dir, dir, false)
+				return err
+			})
+			require.NoError(t, err)
+			if found == nil {
+				require.NoError(t, pause(ctx))
+			}
+		}
 		assert.True(t, *found)
 		require.ErrorIs(t, <-started, errFolderGone)
 		assert.NoDirExists(t, dir)
 	}
+}
+
+// A deletion of a sandbox without an owner waits while another process
+// holds disk.lock, under which a cleanup empties trash/, where the deletion
+// moves the folder.
+func TestDeleteWaitsForDiskLock(t *testing.T) {
+	host := Host{Dir: t.TempDir()}
+	dir := filepath.Join(host.Dir, namedDir, "default", "dev")
+	require.NoError(t, os.MkdirAll(dir, dirMode))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, settingsFile), []byte("{}"), fileMode))
+	lock := newLock(filepath.Join(host.Dir, diskLockFile))
+	require.NoError(t, lock.Lock())
+
+	deleted := make(chan error, 1)
+	go func() { deleted <- Delete(context.Background(), host, "default", "dev") }()
+	select {
+	case err := <-deleted:
+		t.Fatalf("the deletion did not wait for disk.lock: %v", err)
+	case <-time.After(4 * lockPoll):
+	}
+	assert.DirExists(t, dir)
+	require.NoError(t, lock.Unlock())
+	require.NoError(t, receive(t, deleted))
+	assert.NoDirExists(t, dir)
 }
 
 // whole returns nil when the folder dir holds the record of its sandbox

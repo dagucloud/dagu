@@ -18,17 +18,18 @@ import (
 func TestOpenRegularFile(t *testing.T) {
 	t.Parallel()
 
+	folders := sandbox.NewFolders(t.TempDir())
 	dir := t.TempDir()
 	path := filepath.Join(dir, "output")
 	require.NoError(t, os.WriteFile(path, []byte("ok"), 0o600))
 
-	file, err := sandbox.OpenRegularFile(path)
+	file, err := folders.OpenRegularFile(path)
 	require.NoError(t, err)
 	data, err := io.ReadAll(file)
 	require.NoError(t, err)
 	require.NoError(t, file.Close())
 	assert.Equal(t, "ok", string(data))
 
-	_, err = sandbox.OpenRegularFile(dir)
+	_, err = folders.OpenRegularFile(dir)
 	require.EqualError(t, err, dir+" is not a regular file")
 }

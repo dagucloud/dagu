@@ -22,14 +22,9 @@ Implemented so far, with the switch on:
   [Life of a Sandbox](#life-of-a-sandbox), [Files](#files),
   [Environment and User](#environment-and-user), [Network](#network),
   [Images](#images), the limits of `memory` and `disk` of [Limits](#limits),
-  [Hosts](#hosts), the keys `max_memory`, `max_disk`, and `deny_network` of
-  [Configuration](#configuration), and the errors of these. `max_disk`
-  refuses only an image that does not fit in it. On the paths of
-  [Files](#files), every symbolic link still counts as one in a folder that
-  was shared with a sandbox, also one that the user made.
-- [Commands](#commands), on Linux and on macOS, and the mark of
-  [Disk Space](#disk-space) on a sandbox in which a person opened a shell.
-  `dagu sandbox ls` shows no size and no last use yet.
+  [Hosts](#hosts), [Configuration](#configuration), [Disk Space](#disk-space),
+  and the errors of these.
+- [Commands](#commands), on Linux and on macOS.
 - `dagu dry` reports each `harness.run` step with a sandbox that the dry run
   reaches, which leaves out the handlers of failure, abort, and wait. It does
   not look for the shell and the commands of a sandboxed `run` step on the
@@ -43,8 +38,6 @@ Not implemented yet:
   command, on every host.
 - Sandboxes on macOS. They are built, but no step uses them yet: on every host
   but Linux, a sandboxed step fails before its command.
-- `sandbox.max_running`, `sandbox.keep_unused`, and the deletions of
-  [Disk Space](#disk-space).
 - The rule of [Excluded Folders](#excluded-folders) that the host's folder is
   neither visible nor changed: a command still sees and changes it below
   `/.dagu/shares` (#5611).
@@ -281,9 +274,15 @@ for a sandboxed step, such as its `stdin` file, the files of its `stdout` and
 `stderr`, and the file of an output with `from: file`. For a DAG with a sandboxed
 step, Dagu does not load a dotenv file whose path passes through such a link, and
 logs a warning. Nor does it read the file of a secret of the provider `file`
-through one, and the run fails, as for a missing file. Nor can a shared path be
-the root folder, or `/proc`, `/sys`, `/dev`, or `/.dagu`, or lie in one of them.
-Such a path fails the step.
+through one, and the run fails, as for a missing file. A folder that a person
+moved on the host since Dagu shared it can count as one that Dagu never shared.
+So can a folder of a volume that was mounted again since, as after a reboot, if
+the path to it is another one now, or if another volume was mounted in its place
+meanwhile.
+
+A shared path cannot be the root folder, or `/proc`, `/sys`, `/dev`, or `/.dagu`,
+or lie in one of them, nor lead through symbolic links to the root folder of the
+host or into its `/proc`, `/sys`, or `/dev`. Such a path fails the step.
 
 A Unix socket or a named pipe in a shared folder never connects a command with a
 process of the host, whether the host or the command made it, and whether it was
@@ -305,8 +304,8 @@ in a sandbox too. The [examples](#examples) show a push that does not run on the
 host.
 
 `dagu validate` warns when the working directory of a sandboxed step is the home
-folder of the user, is the root folder, or holds the data directory of Dagu. It
-warns once for each such folder.
+folder of the user, is the root folder, or holds the data directory of Dagu, also
+through symbolic links. It warns once for each such folder.
 
 #### Excluded Folders
 
@@ -487,7 +486,7 @@ both values. So does `dagu sandbox shell` of a sandbox whose `memory` is over
   cannot make again. Dagu never deletes it by itself, for its age or for space.
   Only a person deletes it.
 - Before Dagu makes a sandbox or adds an image, it brings the space in use below
-  `max_disk`. It deletes images that no sandbox uses, and then idle named
+  `max_disk`. It deletes images that no sandbox uses, and then stopped named
   sandboxes, each in the order of their last use. If that is not enough, the step
   fails, and names the limit and the sandboxes that only a person can delete.
 - Dagu never deletes a sandbox that is in use, and never changes files of a working

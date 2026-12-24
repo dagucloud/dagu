@@ -124,7 +124,10 @@ func readInfo(dir string) (Info, error) {
 	if info.Kept, err = present(filepath.Join(dir, keptFile)); err != nil {
 		return Info{}, err
 	}
-	if info.Size, err = readSize(filepath.Join(dir, sizeFile)); err != nil {
+	switch info.Size, err = readSize(filepath.Join(dir, sizeFile)); {
+	case errors.Is(err, fs.ErrNotExist):
+		// Dagu has not measured the sandbox yet.
+	case err != nil:
 		return Info{}, err
 	}
 	used, err := os.Stat(filepath.Join(dir, usedFile))
@@ -167,13 +170,9 @@ func present(path string) (bool, error) {
 	return err == nil, err
 }
 
-// readSize reads the size in bytes in the file at path, or 0 when there is
-// none.
+// readSize reads the size in bytes in the file at path.
 func readSize(path string) (int64, error) {
 	data, err := os.ReadFile(path) //nolint:gosec // in the folder of a sandbox
-	if errors.Is(err, fs.ErrNotExist) {
-		return 0, nil
-	}
 	if err != nil {
 		return 0, err
 	}

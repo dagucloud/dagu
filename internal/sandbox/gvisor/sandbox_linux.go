@@ -20,7 +20,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -534,22 +533,17 @@ func (s *Sandbox) fail(err error) {
 	}
 }
 
-// Share makes the folder or file of the host at path appear in
-// wire.ShareRoot, until the sandbox stops, and returns its name there. A
-// path that shows the same file again gets the same share. A path at which
-// init mounts no share is refused, as is one that passes through a
-// symbolic link: a program in a sandbox can make links in a shared folder,
-// and one of them must not lead a later share out to another folder of the
-// host.
-func (s *Sandbox) Share(path string) (wire.Share, error) {
+// Share makes the folder or file of the host that file holds appear in
+// wire.ShareRoot, until the sandbox stops, and returns its name there, for
+// the sandbox to see at path. File is opened with O_PATH, under the rule of
+// sandbox.Folders, and the bind goes from it, whatever path names it now. A
+// file that is shared again gets the same share. A path at which init mounts
+// no share is refused.
+func (s *Sandbox) Share(path string, file *os.File) (wire.Share, error) {
 	if err := wire.CheckSharePath(path); err != nil {
 		return wire.Share{}, fmt.Errorf("share %q: %w", path, err)
 	}
-	fd, err := openNoLinks(path)
-	if err != nil {
-		return wire.Share{}, fmt.Errorf("share %s: %w", path, err)
-	}
-	defer func() { _ = unix.Close(fd) }()
+	fd := int(file.Fd())
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
 		return wire.Share{}, fmt.Errorf("share %s: %w", path, err)
@@ -571,34 +565,6 @@ func (s *Sandbox) Share(path string) (wire.Share, error) {
 	}
 	s.shared[id] = name
 	return wire.Share{Name: name, Path: path}, nil
-}
-
-// openNoLinks opens path with O_PATH, one component at a time, and fails
-// at a component that is a symbolic link.
-func openNoLinks(path string) (int, error) {
-	fd, err := unix.Open("/", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return -1, err
-	}
-	walked := "/"
-	for name := range strings.SplitSeq(strings.TrimPrefix(path, "/"), "/") {
-		next, err := unix.Openat(fd, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		_ = unix.Close(fd)
-		if err != nil {
-			return -1, err
-		}
-		fd, walked = next, filepath.Join(walked, name)
-		var st unix.Stat_t
-		if err := unix.Fstat(fd, &st); err != nil {
-			_ = unix.Close(fd)
-			return -1, err
-		}
-		if st.Mode&unix.S_IFMT == unix.S_IFLNK {
-			_ = unix.Close(fd)
-			return -1, fmt.Errorf("%s is a symbolic link, and a shared path cannot pass through one", walked)
-		}
-	}
-	return fd, nil
 }
 
 // bindShare binds the file of fd, a folder if folder is set, at a new name

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"time"
 
 	"github.com/opencontainers/go-digest"
 
@@ -24,8 +25,10 @@ import (
 //	         until the client closes the connection.
 //	session: notes, then the shares, or an error. The connection then
 //	         carries the session of package wire, which the owner relays.
-//	stop:    stopped, or an error. The owner ends once it stopped the
-//	         sandbox.
+//	stop:    stopped, with what uses the sandbox, which the owner then
+//	         leaves as it is; or stopping, before the owner stops
+//	         anything, and then stopped or an error once the owner
+//	         stopped the sandbox and ended.
 const maxFrame = 1 << 20
 
 // request is the first frame of a connection to the owner.
@@ -42,12 +45,8 @@ type leaseRequest struct {
 	Build    string      `json:"build"`
 	Settings settings    `json:"settings"`
 	Login    image.Login `json:"login"`
-	// MaxDisk is sandbox.max_disk of the dagu that asks, which bounds a
-	// pull of the image.
-	MaxDisk int64 `json:"maxDisk"`
-	// MaxMemory is sandbox.max_memory of the dagu that asks, which bounds
-	// the memory of the sandbox.
-	MaxMemory int64 `json:"maxMemory"`
+	// Limits are those of the configuration of the dagu that asks.
+	Limits limits `json:"limits"`
 	// Namespaces tells that namespaces are on, so that a command that an
 	// error names names the namespace of the sandbox.
 	Namespaces bool `json:"namespaces,omitempty"`
@@ -59,6 +58,17 @@ type leaseRequest struct {
 	Shell bool `json:"shell,omitempty"`
 }
 
+// limits are the keys of the configuration that bound the sandboxes of a
+// host (Spec 117, "Configuration"). They come with each lease, since the
+// configuration can change while an owner runs.
+type limits struct {
+	MaxRunning int   `json:"maxRunning"`
+	MaxMemory  int64 `json:"maxMemory"`
+	// MaxDisk also bounds a pull of an image.
+	MaxDisk    int64         `json:"maxDisk"`
+	KeepUnused time.Duration `json:"keepUnused"`
+}
+
 // sessionRequest asks to run a command in the sandbox of a lease, which
 // sees the folders and files of the host at Shares.
 type sessionRequest struct {
@@ -67,7 +77,8 @@ type sessionRequest struct {
 }
 
 // stopRequest asks to stop the sandbox, and with Delete to delete its
-// files, unless it is in use.
+// files, unless it is in use: for a person, or for a step of another
+// sandbox that needs its place among sandbox.max_running.
 type stopRequest struct {
 	Delete bool `json:"delete,omitempty"`
 }
@@ -83,6 +94,9 @@ type reply struct {
 	Retired bool `json:"retired,omitempty"`
 	// Shares accepts a session, with the shares of its command.
 	Shares *[]wire.Share `json:"shares,omitempty"`
+	// Stopping tells that the owner stops the sandbox, since the client
+	// still waits, and tells next how the stop went.
+	Stopping bool `json:"stopping,omitempty"`
 	// Stopped answers a stop request.
 	Stopped *stopped `json:"stopped,omitempty"`
 	Error   string   `json:"error,omitempty"`

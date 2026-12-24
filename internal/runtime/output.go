@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
@@ -871,13 +872,18 @@ func (oc *OutputCoordinator) setupFile(ctx context.Context, step ir.Step, filePa
 		absFilePath = moved
 	}
 
-	file, err := openRedirect(absFilePath, artifact, step.Sandboxed())
+	var folders *sandbox.Folders
+	if step.Sandboxed() {
+		shared := SandboxFolders(ctx)
+		folders = &shared
+	}
+	file, err := openRedirect(absFilePath, artifact, folders)
 	// Artifact parents are created and validated when the path is resolved.
 	if !artifact && errors.Is(err, os.ErrNotExist) {
-		if err := createRedirectParent(filePath, absFilePath, step.Sandboxed()); err != nil {
+		if err := createRedirectParent(filePath, absFilePath, folders); err != nil {
 			return nil, err
 		}
-		file, err = openRedirect(absFilePath, artifact, step.Sandboxed())
+		file, err = openRedirect(absFilePath, artifact, folders)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to open file %q: %w", absFilePath, err)
@@ -890,15 +896,21 @@ func (oc *OutputCoordinator) setupFile(ctx context.Context, step ir.Step, filePa
 // fileutil gives it.
 const redirectFileMode = 0o600
 
-// openRedirect opens the file at path for a redirect. A program of a
-// sandbox can put a symbolic link in a shared folder, so the path of a
-// sandboxed step cannot pass through one (Spec 117, "Files").
-func openRedirect(path string, artifact, sandboxed bool) (*os.File, error) {
+// SandboxFolders returns the folders of this host that Dagu shared with a
+// sandbox, whose rule each path that Dagu opens for a sandboxed step
+// follows (Spec 117, "Files").
+func SandboxFolders(ctx context.Context) sandbox.Folders {
+	return sandbox.NewFolders(sandbox.HostDir(config.GetConfig(ctx).Paths.HostDataDir()))
+}
+
+// openRedirect opens the file at path for a redirect. The path of a
+// sandboxed step, for which folders is set, follows the rule of folders.
+func openRedirect(path string, artifact bool, folders *sandbox.Folders) (*os.File, error) {
 	switch {
-	case sandboxed && artifact:
-		return sandbox.OpenFile(path, os.O_CREATE|os.O_WRONLY, redirectFileMode)
-	case sandboxed:
-		return sandbox.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|fileutil.SyncWritesFlag(), redirectFileMode)
+	case folders != nil && artifact:
+		return folders.OpenFile(path, os.O_CREATE|os.O_WRONLY, redirectFileMode)
+	case folders != nil:
+		return folders.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|fileutil.SyncWritesFlag(), redirectFileMode)
 	case artifact:
 		// Keep existing content until an attempt starts, and avoid append mode:
 		// Windows does not allow truncating an append-mode file.
@@ -938,7 +950,9 @@ func moveRedirect(root runctx.RedirectRoot, stepName, path string) (string, erro
 // createRedirectParent creates the missing parent directories of a plain
 // redirect path. A path that is unlikely to name a deliberate location fails
 // instead, so that a mistake cannot become a stray directory and a passing step.
-func createRedirectParent(raw, absPath string, sandboxed bool) error {
+// The path of a sandboxed step, for which folders is set, follows the rule
+// of folders.
+func createRedirectParent(raw, absPath string, folders *sandbox.Folders) error {
 	normalized := strings.ReplaceAll(raw, `\`, "/")
 	segments := strings.Split(normalized, "/")
 	last := segments[len(segments)-1]
@@ -959,8 +973,8 @@ func createRedirectParent(raw, absPath string, sandboxed bool) error {
 	}
 
 	mkdirAll := fileutil.MkdirAll
-	if sandboxed {
-		mkdirAll = sandbox.MkdirAll
+	if folders != nil {
+		mkdirAll = folders.MkdirAll
 	}
 	if err := mkdirAll(filepath.Dir(absPath), 0o750); err != nil {
 		return fmt.Errorf("failed to create parent directories for %q: %w", absPath, err)

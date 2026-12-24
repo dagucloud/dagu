@@ -273,8 +273,7 @@ use one directory at the same time affect each other as they do on the host.
   the host, such as `/tmp` on a Mac. A program in a sandbox can make a link in a
   shared folder, and a later step with that path would share whatever it leads to.
   So Dagu keeps the list of the folders that it shared, and refuses a path through
-  a link that lies in one of them. The list has one entry per folder, and folders
-  that are gone leave it.
+  a link that lies in one of them. Folders that are gone leave the list.
 
 Without `working_dir`, the step uses the working directory that Dagu gives it
 today. A working directory that is the home folder, or that holds the Dagu data
@@ -581,6 +580,11 @@ its place.
 - **Steps that share a sandbox.** One can read and change what another left
   there, a sign-in included. An agent that reads text from strangers should not
   share a name with work that must stay private.
+- **A shared folder that a person moves.** Dagu knows the folders that it
+  shared by their place on the host. One that a person moves can leave the
+  list, and a link that a sandbox made in it is then followed. The same holds
+  for a folder on a disk that is mounted again at another path, or that another
+  disk replaced for a time.
 - **Flaws in the sandbox.** A bug in gVisor, in the VM software, or in the CPU
   can break the boundary.
 

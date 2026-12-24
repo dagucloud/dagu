@@ -424,6 +424,10 @@ func (s *Sandbox) Restored() bool { return s.disk.kept }
 // only once it starts fails the start, and the disk stays for a later one.
 func (s *Sandbox) Discarded() error { return s.disk.discarded }
 
+// Scratch returns 0: the disk of the VM is a file of the folder of the
+// sandbox.
+func (s *Sandbox) Scratch() int64 { return 0 }
+
 // FullDisk returns false: init reports a full disk with the command that
 // filled it.
 func (s *Sandbox) FullDisk(time.Time) (string, bool) { return "", false }

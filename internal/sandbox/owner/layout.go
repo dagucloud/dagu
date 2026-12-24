@@ -34,7 +34,16 @@ import (
 //	runs/<run>/                 the sandboxes of a DAG run
 //	    run.lock                held shared by the process of the run
 //	    <settings>/             a sandbox of the run
+//	running.lock                held while running/ and waiting/ change
+//	running/<key>               a place among sandbox.max_running, held by
+//	                            the owner of the sandbox whose folder it holds
+//	waiting/<turn>              held by an owner that waits for a place
+//	disk.lock                   held while Dagu deletes a named sandbox, an
+//	                            image, or what trash/ holds, and from the
+//	                            check of the image of a new sandbox until its
+//	                            record names that image
 //	trash/<name>/               a named sandbox that is being deleted
+//	shared/, shared.lock        the list of sandbox.Folders
 //
 // The folder of a sandbox:
 //
@@ -71,6 +80,11 @@ const (
 	usedFile      = "used"
 	sizeFile      = "size"
 	sandboxDir    = "sandbox"
+
+	runningLockFile = "running.lock"
+	runningDir      = "running"
+	waitingDir      = "waiting"
+	diskLockFile    = "disk.lock"
 
 	dirMode  = 0o700
 	fileMode = 0o600
@@ -290,6 +304,25 @@ func takeStart(ctx context.Context, dir string) (unlock func(), err error) {
 		return nil, err
 	}
 	return unlock, nil
+}
+
+// tryStart takes the start lock of the sandbox in dir unless another
+// process holds it, and returns nil then. Like takeStart, it fails with
+// errFolderGone when the folder moved or does not exist.
+func tryStart(dir string) (unlock func(), err error) {
+	lock := newLock(filepath.Join(dir, startLockFile))
+	ok, err := lock.TryLock()
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, errFolderGone
+	case err != nil || !ok:
+		return nil, err
+	}
+	if err := lockedAtPath(lock); err != nil {
+		_ = lock.Unlock()
+		return nil, err
+	}
+	return func() { _ = lock.Unlock() }, nil
 }
 
 // lockedAtPath fails with errFolderGone unless the file whose lock lock

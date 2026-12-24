@@ -99,7 +99,18 @@ func Delete(ctx context.Context, host Host, namespace, name string) error {
 			}
 			continue
 		}
-		found, err := removeFolder(ctx, host, dir)
+		// Without the folder of the sandbox, nothing is left to delete, and
+		// disk.lock would make the folder of the host.
+		if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+			return foundIf(deleted)
+		} else if err != nil {
+			return err
+		}
+		var found *bool
+		err = withDiskLock(ctx, host.Dir, func() (err error) {
+			found, err = removeFolder(host.Dir, dir, false)
+			return err
+		})
 		switch {
 		case errors.Is(err, errFolderGone):
 			return foundIf(deleted)
@@ -117,8 +128,9 @@ func Delete(ctx context.Context, host Host, namespace, name string) error {
 		dir, maxAttempts, filepath.Join(dir, logFile))
 }
 
-// askStop sends a stop request over conn, and waits for the answer. It
-// returns errGone when the owner ended before it answered.
+// askStop sends a stop request over conn, and waits until the owner
+// stopped the sandbox, or refused. It returns errGone when the owner ended
+// before it answered.
 func askStop(ctx context.Context, conn net.Conn, req stopRequest) (*stopped, error) {
 	defer func() { _ = conn.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -126,26 +138,34 @@ func askStop(ctx context.Context, conn net.Conn, req stopRequest) (*stopped, err
 	if err := writeFrame(conn, request{Stop: &req}); err != nil {
 		return nil, ctxErr(ctx, errGone)
 	}
-	var rep reply
-	if err := readFrame(conn, &rep); err != nil {
-		return nil, ctxErr(ctx, errGone)
+	for {
+		var rep reply
+		if err := readFrame(conn, &rep); err != nil {
+			return nil, ctxErr(ctx, errGone)
+		}
+		switch {
+		case rep.Stopping:
+			// How the stop went follows.
+		case rep.Stopped != nil:
+			return rep.Stopped, nil
+		default:
+			return nil, errors.New(rep.Error)
+		}
 	}
-	if rep.Stopped == nil {
-		return nil, errors.New(rep.Error)
-	}
-	return rep.Stopped, nil
 }
 
-// removeFolder removes the folder of the sandbox in dir while no owner runs
-// in it, and reports whether it held a sandbox. It returns nil when an
-// owner runs, starts, or ends, and errFolderGone when there is no folder.
-// While it holds the start lock and the lock of the owner, it moves the
-// folder to trash/ of the host at once: a process that waits for either
-// lock then finds that the folder moved, and a removal that stops halfway
-// leaves no part of a sandbox in its place.
-func removeFolder(ctx context.Context, host Host, dir string) (*bool, error) {
-	unlock, err := takeStart(ctx, dir)
-	if err != nil {
+// removeFolder removes the folder of the sandbox in dir while no owner
+// runs, starts, or ends in it, and reports whether it held a sandbox. With
+// spareKept, it leaves a sandbox in which a person opened a shell. It
+// returns nil when it removed nothing, and errFolderGone when there is no
+// folder. While it holds the start lock and the lock of the owner, it
+// moves the folder to trash/ of host at once: a process that waits for
+// either lock then finds that the folder moved, and a removal that stops
+// halfway leaves no part of a sandbox in its place. The caller holds
+// disk.lock, under which a cleanup empties trash/.
+func removeFolder(host, dir string, spareKept bool) (*bool, error) {
+	unlock, err := tryStart(dir)
+	if err != nil || unlock == nil {
 		return nil, err
 	}
 	defer unlock()
@@ -163,12 +183,17 @@ func removeFolder(ctx context.Context, host Host, dir string) (*bool, error) {
 	default:
 		defer func() { _ = lock.Unlock() }()
 	}
+	if spareKept {
+		if kept, err := present(filepath.Join(dir, keptFile)); err != nil || kept {
+			return nil, err
+		}
+	}
 	err = exists(dir)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return nil, err
 	}
 	found := err == nil
-	trash := filepath.Join(host.Dir, trashDir)
+	trash := filepath.Join(host, trashDir)
 	if err := os.MkdirAll(trash, dirMode); err != nil {
 		return nil, err
 	}

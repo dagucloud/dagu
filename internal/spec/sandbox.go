@@ -527,20 +527,31 @@ func knownPath(ctx buildContext, path string) string {
 }
 
 // broadWorkingDir says what is broad about dir, an absolute and clean path, or
-// returns "".
+// returns "". The sandbox gets the folder that dir leads to through symbolic
+// links, so the folders compare as their links lead.
 func broadWorkingDir(ctx buildContext, dir string) string {
+	dir = realPath(dir)
 	if dir == filepath.Dir(dir) {
 		return "is the root folder"
 	}
-	if home, err := os.UserHomeDir(); err == nil && dir == filepath.Clean(home) {
+	if home, err := os.UserHomeDir(); err == nil && dir == realPath(filepath.Clean(home)) {
 		return "is the home folder"
 	}
 	data := config.GetConfig(ctx.ctx).Paths.DataDir
 	if data == "" {
 		return ""
 	}
-	if rel, err := filepath.Rel(dir, data); err == nil && filepath.IsLocal(rel) {
+	if rel, err := filepath.Rel(dir, realPath(data)); err == nil && filepath.IsLocal(rel) {
 		return "holds the data directory of Dagu"
 	}
 	return ""
+}
+
+// realPath returns path with the symbolic links of its existing part
+// resolved, or path when they cannot be.
+func realPath(path string) string {
+	if real, err := fileutil.ResolveExistingAncestor(path); err == nil {
+		return real
+	}
+	return path
 }
