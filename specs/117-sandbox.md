@@ -229,9 +229,9 @@ a shared folder.
 A Unix socket or a named pipe in a shared folder never connects a command with a
 process of the host, whether the host or the command made it, and whether it was
 there when the folder was shared or came later. Nor does an abstract Unix socket
-of the host. A socket or a named pipe that a command makes in a shared folder
-works between the programs of the sandbox, but unlike the other changes of the
-command, it does not appear on the host.
+of the host. On Linux, a socket or a named pipe that a command makes in a shared
+folder works between the programs of the sandbox, but unlike the other changes of
+the command, it does not appear on the host.
 
 Steps with different working directories can use one sandbox at the same time. A
 step that starts does not disturb the open files of another. Each working directory
