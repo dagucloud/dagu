@@ -19,7 +19,6 @@ RUN apk add --no-cache jq && sh /notices/generate.sh ui . /notices/web-ui.txt
 # Stage 2: Go Builder
 FROM --platform=$TARGETPLATFORM golang:1.27.5 AS go-builder
 ARG LDFLAGS
-ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /app
 COPY go.mod go.sum ./
@@ -27,21 +26,11 @@ RUN go mod download
 COPY . .
 COPY --from=ui-builder /app/dist/ ./internal/service/frontend/assets/
 COPY schemas/dag.schema.json ./internal/service/frontend/assets/
-# On the CPU architectures that sandboxes run on, the programs of sandboxes
-# go beside dagu, whose build pins their digests (Spec 117, "Hosts").
-RUN set -eu; \
-    pins=; \
-    mkdir -p ./out ./bin; \
-    case "$TARGETARCH" in \
-    amd64|arm64) \
-      sh scripts/packaging/sandbox-programs.sh /tmp/sandbox "linux_$TARGETARCH"; \
-      pins=$(cat "/tmp/sandbox/linux_$TARGETARCH/ldflags"); \
-      mv "/tmp/sandbox/linux_$TARGETARCH/dagu-sandbox" ./out/ ;; \
-    esac; \
-    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -ldflags="${LDFLAGS} ${pins}" -o ./out/dagu ./cmd
+# dagu, and on the CPU architectures that sandboxes run on the programs of
+# sandboxes beside it, go to /usr/local/bin from ./out.
+RUN sh scripts/packaging/image-dagu.sh "$TARGETARCH" ./out
 COPY --from=ui-builder /notices/web-ui.txt /tmp/web-ui-notices.txt
-RUN sh scripts/notices/generate.sh dagu ./out/dagu /tmp/web-ui-notices.txt ./bin/THIRD-PARTY-NOTICES.txt
+RUN mkdir -p ./bin && sh scripts/notices/generate.sh dagu ./out/dagu /tmp/web-ui-notices.txt ./bin/THIRD-PARTY-NOTICES.txt
 
 # Stage 3: Final Image
 FROM --platform=$TARGETPLATFORM alpine:3.24
