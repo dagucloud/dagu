@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"sync"
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox/gvisor"
 )
@@ -24,8 +23,6 @@ const selfExe = "/proc/self/exe"
 // gvisorKind runs gVisor sandboxes.
 type gvisorKind struct {
 	programs gvisor.Programs
-	// verify checks the programs once for each process.
-	verify func() error
 }
 
 func newKind() (kind, error) {
@@ -33,7 +30,7 @@ func newKind() (kind, error) {
 	if err != nil {
 		return nil, err
 	}
-	return gvisorKind{programs: programs, verify: sync.OnceValue(programs.Verify)}, nil
+	return gvisorKind{programs: programs}, nil
 }
 
 func (k gvisorKind) check() error {
@@ -54,8 +51,10 @@ func (gvisorKind) build() (string, error) {
 	return goBuildID(selfExe)
 }
 
+// start verifies the programs at each start, since an upgrade can replace
+// them while an owner of the release before runs.
 func (k gvisorKind) start(ctx context.Context, cfg machineConfig) (machine, error) {
-	if err := k.verify(); err != nil {
+	if err := k.programs.Verify(); err != nil {
 		return nil, err
 	}
 	return gvisor.Start(ctx, gvisor.Config{
