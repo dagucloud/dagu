@@ -1097,12 +1097,6 @@ func buildDocumentContext(ctx buildContext, index int) buildContext {
 	opts.Flags &^= buildFlagValidateRuntimeParams | buildFlagRunValues
 	opts.RunDates = nil
 	opts.RunContext = cmnvalue.BuiltinContext{}
-	// The call that starts another document's DAG resolves its queue and worker
-	// selector with the call's params. A load that evaluates nothing still
-	// checks them.
-	if !opts.Has(buildFlagNoEval) {
-		opts.Flags |= buildFlagDeferWorkerSelector | buildFlagDeferQueue
-	}
 	return ctx.WithOpts(opts)
 }
 
@@ -1118,7 +1112,7 @@ func prepareDocumentContext(ctx buildContext, baseDef, spec *dag) (buildContext,
 		return ctx, nil, err
 	}
 	ctx = ctx.WithCustomStepTypes(customStepTypes)
-	if placementReadsValues(ctx, spec, baseDef) {
+	if ctx.index == 0 && placementReadsValues(ctx, spec, baseDef) {
 		opts := ctx.opts
 		opts.Flags |= buildFlagEvalPlacement
 		ctx = ctx.WithOpts(opts)

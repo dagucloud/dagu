@@ -814,6 +814,30 @@ params:
 	assert.Equal(t, map[string]string{"region": "${params.region}"}, dag.WorkerSelector)
 }
 
+// A constant reads no param, so the load of a queue and a worker selector that
+// read only constants leaves every eval to the run.
+func TestInlineParamDefs_ConstPlacementLeavesEvals(t *testing.T) {
+	t.Parallel()
+
+	yaml := []byte(`
+name: const-placement
+queue: "bench-${consts.region}"
+worker_selector:
+  region: ${consts.region}
+consts:
+  - region: us-east-1
+params:
+  - name: token
+    eval: "secret"
+`)
+
+	dag, err := LoadYAML(context.Background(), yaml, WithParams(""))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"token"}, dag.DeferredParams)
+	assert.Equal(t, "bench-us-east-1", dag.Queue)
+	assert.Equal(t, map[string]string{"region": "us-east-1"}, dag.WorkerSelector)
+}
+
 // An eval that reads the run's dates or context waits also when the queue
 // reads a value, and so does every eval after it.
 func TestInlineParamDefs_QueueLeavesEvalsOfRunValues(t *testing.T) {
@@ -840,8 +864,9 @@ params:
 	assert.Equal(t, "bench-us-east-1", dag.Queue)
 }
 
-// A local DAG's queue and worker selector resolve when a step calls it, so
-// the load of the file evaluates none of its params.
+// The load of a file evaluates none of the params of its other DAGs. A queue
+// and a worker selector that need one stay as written, for the call that runs
+// the DAG to resolve; others resolve as the file loads.
 func TestInlineParamDefs_LocalDAGPlacementWaitsForTheCall(t *testing.T) {
 	t.Parallel()
 
@@ -863,6 +888,36 @@ params:
     eval: "us-east-1"
 steps:
   - run: echo ${params.region}
+
+---
+
+name: via-env
+queue: "${env.Q}"
+worker_selector:
+  region: $Q
+env:
+  - Q: bench-${params.region}
+params:
+  - name: region
+    eval: "us-east-1"
+steps:
+  - run: echo ${params.region}
+
+---
+
+name: settled
+queue: "${env.Q}"
+worker_selector:
+  zone: "${consts.z}"
+consts:
+  - z: east
+env:
+  - Q: q9
+params:
+  - name: region
+    eval: "us-east-1"
+steps:
+  - run: echo ${params.region}
 `)
 
 	dag, err := LoadYAML(context.Background(), yaml, WithParams(""))
@@ -872,6 +927,15 @@ steps:
 	assert.Equal(t, []string{"region"}, child.DeferredParams)
 	assert.Equal(t, "bench-${params.region}", child.Queue)
 	assert.Equal(t, map[string]string{"region": "${params.region}"}, child.WorkerSelector)
+	viaEnv, ok := dag.LocalDAGs["via-env"]
+	require.True(t, ok)
+	assert.Equal(t, "${env.Q}", viaEnv.Queue)
+	assert.Equal(t, map[string]string{"region": "$Q"}, viaEnv.WorkerSelector)
+	settled, ok := dag.LocalDAGs["settled"]
+	require.True(t, ok)
+	assert.Equal(t, []string{"region"}, settled.DeferredParams)
+	assert.Equal(t, "q9", settled.Queue)
+	assert.Equal(t, map[string]string{"zone": "east"}, settled.WorkerSelector)
 }
 
 func TestInlineParamDefs_QueueKeepsEvalsAtLoad(t *testing.T) {

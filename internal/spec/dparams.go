@@ -177,7 +177,7 @@ func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 
 // placementReadsValues reports whether the map-form worker selector or the
 // top-level queue that the load resolves for d, its own or its base config's,
-// reads any value. These fields route the run before it starts, so the load
+// may read a param. These fields route the run before it starts, so the load
 // evaluates the params for them. base may be nil.
 func placementReadsValues(ctx buildContext, d, base *dag) bool {
 	if !ctx.opts.Has(buildFlagDeferWorkerSelector) {
@@ -192,7 +192,7 @@ func placementReadsValues(ctx buildContext, d, base *dag) bool {
 	if queue == nil && base != nil {
 		queue = base.Queue
 	}
-	return queue != nil && cmnvalue.HasAnyReference(*queue)
+	return queue != nil && mayReadParam(*queue)
 }
 
 func selectorReadsValues(ctx buildContext, d *dag) bool {
@@ -201,11 +201,17 @@ func selectorReadsValues(ctx buildContext, d *dag) bool {
 		return false // The build of d reports the invalid selector.
 	}
 	for key, value := range selector {
-		if cmnvalue.HasAnyReference(key) || cmnvalue.HasAnyReference(value) {
+		if mayReadParam(key) || mayReadParam(value) {
 			return true
 		}
 	}
 	return false
+}
+
+// mayReadParam reports whether raw has a reference that may read a param. One to
+// a constant does not; one to an env entry may, through the entry.
+func mayReadParam(raw string) bool {
+	return cmnvalue.HasReferenceBesides(raw, "consts")
 }
 
 // evalParamNames returns the names of the params whose eval waits for the run,

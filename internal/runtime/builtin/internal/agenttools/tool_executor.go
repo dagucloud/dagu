@@ -262,7 +262,11 @@ func (e *ToolExecutor) executeToolCall(ctx context.Context, tc llmpkg.ToolCall) 
 		slog.String("params", params),
 	)
 
-	result, err := subDAGExec.Execute(ctx, runParams, e.parentWorkDir)
+	var result *ir.RunStatus
+	if runParams, err = subDAGExec.ResolvePlacement(ctx, runParams); err == nil {
+		subDAGExec.SetWorkerSelector(runParams.WorkerSelector)
+		result, err = subDAGExec.Execute(ctx, runParams, e.parentWorkDir)
+	}
 
 	// Build SubDAGRun info for UI drill-down tracking
 	subRun := ir.SubDAGRun{

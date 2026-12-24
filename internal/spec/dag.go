@@ -1013,6 +1013,9 @@ func (s *dagBuildState) resolveWorkerSelector() {
 			s.errs = append(s.errs, ir.NewValidationError("worker_selector", v, err))
 			return
 		}
+		if s.placementWaitsForCall(resolvedKey + resolvedVal) {
+			return
+		}
 		key := strings.TrimSpace(resolvedKey)
 		if key == "" {
 			err := fmt.Errorf("key %q resolved to an empty key", k)
@@ -1027,6 +1030,14 @@ func (s *dagBuildState) resolveWorkerSelector() {
 		resolved[key] = strings.TrimSpace(resolvedVal)
 	}
 	s.result.WorkerSelector = resolved
+}
+
+// placementWaitsForCall reports whether resolved, the text of a queue or worker
+// selector, still reads a param that waits for its eval. In a DAG after the
+// first of a file, the field then stays as written: the call that runs the DAG
+// resolves it.
+func (s *dagBuildState) placementWaitsForCall(resolved string) bool {
+	return s.ctx.index > 0 && len(s.result.DeferredParams) > 0 && cmnvalue.HasAnyReference(resolved)
 }
 
 // resolveQueue sets the queue the run is admitted to. An explicit override
@@ -1059,6 +1070,9 @@ func (s *dagBuildState) resolveQueue() {
 	resolved, err := resolver.String(evalCtx, raw, cmnvalue.WorkflowField("queue"))
 	if err != nil {
 		s.errs = append(s.errs, ir.NewValidationError("queue", raw, err))
+		return
+	}
+	if s.placementWaitsForCall(resolved) {
 		return
 	}
 	resolved = strings.TrimSpace(resolved)
