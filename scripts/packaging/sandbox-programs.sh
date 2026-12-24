@@ -66,4 +66,8 @@ for target in "$@"; do
 		exit 2
 		;;
 	esac
+	# Packages keep these modes. Every user may run the programs, as the
+	# account of a system service does those that a package installs as
+	# root, whatever the umask of the build.
+	chmod -R u+rwX,go+rX,go-w "$dir"
 done
