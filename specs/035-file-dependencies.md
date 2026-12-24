@@ -53,7 +53,7 @@ A DAG can use declared files from its working directory with the same isolated w
 
 ### Retries
 
-- Each independently executed retry creates a fresh snapshot from the DAG working directory, unless the run or a step of it [still waits for a person](#waiting-runs). Every other retry takes the current files, after an approval too, and also an automatic one by the DAG's `retry_policy`.
+- Each independently executed retry creates a fresh snapshot from the DAG working directory, unless the run or a step of it [still waits for a person](#waiting-runs). Every other local retry takes the current files, after an approval too, and also an automatic one by the DAG's `retry_policy`.
 - A local retry keeps the run work directory and writes the snapshot over it. A snapshot entry replaces whatever is at its path, also a file that a step changed. Every other file stays, such as those that steps wrote. A retry on a worker has only the files of its snapshot.
 - When every declaration still matches, a file of an earlier snapshot that the DAG working directory no longer has therefore stays in the run work directory of a local retry, such as one deleted from a declared directory.
 
