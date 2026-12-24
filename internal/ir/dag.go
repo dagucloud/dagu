@@ -1037,12 +1037,6 @@ func (d *DAG) DateNames() map[string]any {
 	return names
 }
 
-// EnvAsWritten returns Env with the DAG's own root entries as the DAG writes
-// them, for an evaluation in another environment than the one of the load.
-func (d *DAG) EnvAsWritten() []string {
-	return slices.Concat(d.Env[:d.RootEnvSpan.Start], d.RootEnvText, d.Env[d.RootEnvSpan.End:])
-}
-
 // ParamDeclarations returns named parameters that can be referenced through ${params.name}.
 func (d *DAG) ParamDeclarations() map[string]any {
 	if d == nil || len(d.ParamDefs) == 0 {

@@ -3245,7 +3245,10 @@ func withDeclaredValues(ctx context.Context, secretEnvs, given []string) context
 		dag.Params = append(dag.Params, name+"="+value)
 		env.Scope = env.Scope.WithEntry(name, value, cmnvalue.EnvSourceParam)
 	}
-	for _, entry := range child.EnvAsWritten() {
+	// Env holds what loading made of the child's own entries, on the environment
+	// of the process. Their text is evaluated here instead.
+	span := child.RootEnvSpan
+	for _, entry := range slices.Concat(child.Env[:span.Start], child.RootEnvText, child.Env[span.End:]) {
 		name, text, _ := strings.Cut(entry, "=")
 		env.Scope = env.Scope.WithEntry(name, evaluate(name, text), cmnvalue.EnvSourceDAGEnv)
 	}
