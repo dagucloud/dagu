@@ -8,7 +8,9 @@ package owner_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,6 +27,38 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
+
+// TestLinkedExecutable checks that a Dagu that runs through a symbolic link
+// in another folder, as Homebrew installs it, finds the programs of
+// sandboxes beside its file.
+func TestLinkedExecutable(t *testing.T) {
+	requireHost(t)
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	link := filepath.Join(t.TempDir(), "dagu")
+	require.NoError(t, os.Symlink(exe, link))
+	out, err := exec.Command(link, checkMode).CombinedOutput()
+	assert.NoError(t, err, string(out))
+}
+
+// TestOwnerOfOtherBuild checks that an owner does not serve the process that
+// started it when they are of different builds of Dagu, as when the
+// executable at the path of Dagu changed since that process started, and
+// tells why. It starts no sandbox.
+func TestOwnerOfOtherBuild(t *testing.T) {
+	config, err := json.Marshal(map[string]string{"dir": t.TempDir(), "images": t.TempDir(), "build": "another-build"})
+	require.NoError(t, err)
+	var out bytes.Buffer
+	err = owner.Serve(bytes.NewReader(config), nopCloser{&out})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "another-build")
+	assert.Contains(t, out.String(), "the executable of dagu changed since that process started")
+}
+
+// nopCloser is a writer with a Close that does nothing.
+type nopCloser struct{ io.Writer }
+
+func (nopCloser) Close() error { return nil }
 
 // TestKeptFiles checks that a sandbox that stopped after it was idle comes
 // back with its files as it saved them: their owners, and what was deleted.
@@ -82,9 +116,7 @@ func TestShareTarget(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, []byte("file"), 0o600))
 	sb := open(t, named("share-target"))
 	defer func() { _ = sb.Close() }()
-	// Shares were once named 1, 2, and on. In the VM on a Mac, the folder
-	// of shares is read-only to programs, and the plants fail.
-	_, _ = sh(t, sb, "mkdir /.dagu/shares/1; ln -s "+victim+" /.dagu/shares/2")
+	plantShares(t, sb, victim)
 	assert.Equal(t, "folder file", mustSh(t, sb, "cat in "+file+" && echo changed > "+file, dir, file))
 	data, err := os.ReadFile(file)
 	require.NoError(t, err)
@@ -114,6 +146,28 @@ func TestShareLink(t *testing.T) {
 	require.ErrorContains(t, err, filepath.Join(repo, "web")+" is a symbolic link")
 	assert.NotContains(t, out, "secret")
 	assert.NoFileExists(t, filepath.Join(outside, "planted"))
+}
+
+// TestLinkToHost checks that a symbolic link in a shared folder that names
+// a file of the host, by its path or relative to the folder, leads to that
+// path in the sandbox, where the file is not.
+func TestLinkToHost(t *testing.T) {
+	requireHost(t)
+	secret := filepath.Join(t.TempDir(), "secret")
+	require.NoError(t, os.WriteFile(secret, []byte("a file of the host"), 0o600))
+	dir := t.TempDir()
+	relative, err := filepath.Rel(dir, secret)
+	require.NoError(t, err)
+	require.NoError(t, os.Symlink(secret, filepath.Join(dir, "absolute")))
+	require.NoError(t, os.Symlink(relative, filepath.Join(dir, "relative")))
+	sb := open(t, named("link-to-host"))
+	defer func() { _ = sb.Close() }()
+	for _, link := range []string{"absolute", "relative"} {
+		out, err := sh(t, sb, "cat "+link, dir)
+		require.Error(t, err, link)
+		assert.Contains(t, out, "No such file or directory", link)
+		assert.NotContains(t, out, "a file of the host", link)
+	}
 }
 
 // TestOneOwner checks that steps that start at once, in this process and in
@@ -258,14 +312,13 @@ func TestNewBuild(t *testing.T) {
 
 // TestKillOwner checks that a kill of the owner leaves no process of the
 // sandbox, fails the command that ran, and that the next step gets the
-// sandbox with its files as they were when it stopped, or with changes
-// since.
+// sandbox with the files that it kept, as afterOwnerKill tells.
 func TestKillOwner(t *testing.T) {
 	requireHost(t)
 	req := named("kill-owner")
 	sb := open(t, req)
-	mustSh(t, sb, "echo stopped > /root/file")
-	closeAndStop(t, sb, namedDir("kill-owner"))
+	mustSh(t, sb, "echo kept > /root/file")
+	closeAndKeep(t, sb, namedDir("kill-owner"))
 
 	sb = open(t, req)
 	defer func() { _ = sb.Close() }()
@@ -280,7 +333,7 @@ func TestKillOwner(t *testing.T) {
 
 	next := open(t, req)
 	defer func() { _ = next.Close() }()
-	assert.Contains(t, []string{"stopped", "changed"}, mustSh(t, next, "cat /root/file"))
+	assert.Contains(t, afterOwnerKill, mustSh(t, next, "cat /root/file"))
 }
 
 // TestKillStep checks that a kill of the Dagu process of a step ends its
@@ -349,15 +402,18 @@ func TestMemoryLimit(t *testing.T) {
 	out, err := sh(t, sb, `x=; y=$(head -c 8388608 /dev/zero | tr '\0' a); while :; do x="$x$y"; done`)
 	var exit *guest.ExitError
 	require.ErrorAs(t, err, &exit, out)
-	assert.Contains(t, exit.Error(), "its limit of 256MiB")
-	assert.Contains(t, exit.Error(), "killed")
+	for _, text := range memoryKill {
+		assert.Contains(t, exit.Error(), text)
+	}
 	assert.Equal(t, "alive", mustSh(t, sb, "echo alive"))
 
 	// Files in memory are no process to kill.
 	_, err = sh(t, sb, "mkdir /mnt/fill && mount -t tmpfs -o size=1g tmpfs /mnt/fill && "+
 		"dd if=/dev/zero of=/mnt/fill/x bs=1M count=300 2>/dev/null; sleep 60")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "its limit of 256MiB")
+	for _, text := range memoryEnd {
+		assert.Contains(t, err.Error(), text)
+	}
 	eventually(t, 30*time.Second, func() bool { return len(sandboxProcesses(namedDir("memory"))) == 0 },
 		"the sandbox ended")
 	// No command ran when the sandbox ended, so the test cannot know when
@@ -404,7 +460,7 @@ func TestSmallerDisk(t *testing.T) {
 	req := named("smaller-disk")
 	sb := open(t, req)
 	mustSh(t, sb, "dd if=/dev/zero of=/root/big bs=1M count=100 2>/dev/null")
-	require.NoError(t, sb.Close())
+	closeAndKeep(t, sb, namedDir("smaller-disk"))
 
 	smaller := req
 	smaller.Sandbox.Disk = 64 << 20

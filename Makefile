@@ -382,9 +382,13 @@ SANDBOX_PROGRAM_TARGETS=sandbox-vm
 SANDBOX_PINS=helper=$$(shasum -a 256 ${SANDBOX_DIR}/dagu-sandbox-vm | cut -d' ' -f1) && \
 	initrd=$$(shasum -a 256 ${SANDBOX_DIR}/vm-initrd | cut -d' ' -f1) && \
 	flags="-X '$(SANDBOX_VM_PKG).helperSHA256=$$helper' -X '$(SANDBOX_VM_PKG).initrdSHA256=$$initrd'"
+# The cases that run a program of the test in the VM need a build of the
+# tests for Linux.
+SANDBOX_TEST_GUEST=GOOS=linux GOARCH=arm64 go test -c -o ${BIN_DIR}/sandbox-owner-linux-arm64.test ./internal/sandbox/owner
 else
 SANDBOX_PROGRAM_TARGETS=
 SANDBOX_PINS=digest=$$(${SANDBOX_PROGRAMS}) && flags="-X '$(SANDBOX_INIT_DIGEST)=$$digest'"
+SANDBOX_TEST_GUEST=true
 endif
 .PHONY: sandbox
 sandbox: ${SANDBOX_PROGRAM_TARGETS}
@@ -394,14 +398,16 @@ sandbox: ${SANDBOX_PROGRAM_TARGETS}
 		go build -tags "$(GO_BUILD_TAGS)" -ldflags="$(LDFLAGS) $$flags" -o ${BIN_DIR}/${APP_BIN_NAME} ./cmd
 
 # sandbox-test builds the tests of real sandboxes, of package owner, as
-# sandbox-owner.test beside the programs of sandboxes. The documentation of
-# the package tells how to run them.
+# sandbox-owner.test beside the programs of sandboxes, and on macOS also as
+# sandbox-owner-linux-arm64.test. The documentation of the package tells how
+# to run them.
 .PHONY: sandbox-test
 sandbox-test: ${SANDBOX_PROGRAM_TARGETS}
 	@printf '%b\n' "${COLOR_GREEN}Building the tests of sandboxes...${COLOR_RESET}"
 	@mkdir -p ${SANDBOX_DIR}
 	@${SANDBOX_PINS} && \
 		go test -c -ldflags="$$flags" -o ${BIN_DIR}/sandbox-owner.test ./internal/sandbox/owner
+	@${SANDBOX_TEST_GUEST}
 
 # sandbox-vm builds the programs of the VM of a sandbox on a Mac, in
 # dagu-sandbox: the helper that starts it, the guest kernel, and the initial
