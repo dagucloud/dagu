@@ -170,7 +170,7 @@ func present(path string) (bool, error) {
 // readSize reads the size in bytes in the file at path, or 0 when there is
 // none.
 func readSize(path string) (int64, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // in the folder of a sandbox
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
 	}
