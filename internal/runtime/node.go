@@ -37,6 +37,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
 	"github.com/goccy/go-yaml"
 	"github.com/google/jsonschema-go/jsonschema"
@@ -1176,6 +1177,7 @@ func (n *Node) setupStepOutputFile(ctx context.Context) (context.Context, error)
 
 	env := GetEnv(ctx)
 	env.Scope = env.Scope.WithEntry(runenv.EnvKeyDAGUOutputFile, path, cmnvalue.EnvSourceStepEnv)
+	env.OutputFile = path
 	return WithEnv(ctx, env), nil
 }
 
@@ -1194,7 +1196,11 @@ func createStepOutputFile(dir, pattern string, sandboxed bool) (*os.File, error)
 	if err != nil {
 		return nil, err
 	}
-	return os.OpenFile(filepath.Join(folder, sandboxOutputFile), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // in a folder that MkdirTemp made
+	file, err := os.OpenFile(filepath.Join(folder, sandboxOutputFile), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // in a folder that MkdirTemp made
+	if err != nil {
+		return nil, errors.Join(err, fileutil.RemoveAll(folder))
+	}
+	return file, nil
 }
 
 func (n *Node) cleanupStepOutputFile() error {
@@ -1204,8 +1210,9 @@ func (n *Node) cleanupStepOutputFile() error {
 	}
 	n.setStepOutputFile("")
 	if n.Step().Sandboxed() {
-		// A program of the sandbox can have added files to the folder.
-		return fileutil.RemoveAll(filepath.Dir(path))
+		// A program of the sandbox can have added files and symbolic links
+		// to the folder.
+		return sandbox.RemoveAll(filepath.Dir(path))
 	}
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return err

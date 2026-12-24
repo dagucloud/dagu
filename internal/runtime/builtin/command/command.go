@@ -24,10 +24,14 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 )
 
 var errNoCommandSpecified = fmt.Errorf("no command specified")
+
+// workingDirMode is the mode of a working directory that a step creates.
+const workingDirMode = 0o750
 
 // errStoppedBeforeStart reports a step stopped before its command started.
 var errStoppedBeforeStart = errors.New("step stopped before its command started")
@@ -82,7 +86,7 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 	// Ensure the working directory exists. This precedes opening the stdin
 	// file because a relative stdin path resolves against it.
 	if e.config.Dir != "" {
-		if err := os.MkdirAll(e.config.Dir, 0750); err != nil {
+		if err := e.config.makeDir(); err != nil {
 			return fmt.Errorf("failed to create working directory: %w", err)
 		}
 	}
@@ -94,7 +98,7 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		stdin, err := os.Open(stdinPath) // #nosec G304 -- the path comes from the workflow.
+		stdin, err := e.config.openStdin(stdinPath)
 		if err != nil {
 			return fmt.Errorf("failed to open stdin file %q: %w", stdinPath, err)
 		}
@@ -289,6 +293,26 @@ type commandConfig struct {
 	// Sandboxed reports that the command runs in the sandbox of the step,
 	// where Shell and the programs are looked up.
 	Sandboxed bool
+}
+
+// makeDir makes the working directory of the command. A program of a
+// sandbox can put a symbolic link in a shared folder, so the path of a
+// sandboxed step cannot pass through one (Spec 117, "Files").
+func (cfg *commandConfig) makeDir() error {
+	if cfg.Sandboxed {
+		return sandbox.MkdirAll(cfg.Dir, workingDirMode)
+	}
+	return os.MkdirAll(cfg.Dir, workingDirMode)
+}
+
+// openStdin opens the file at path for the standard input of the command.
+// As for makeDir, the path of a sandboxed step cannot pass through a
+// symbolic link.
+func (cfg *commandConfig) openStdin(path string) (*os.File, error) {
+	if cfg.Sandboxed {
+		return sandbox.OpenFile(path, os.O_RDONLY, 0)
+	}
+	return os.Open(path) // #nosec G304 -- the path comes from the workflow.
 }
 
 func (cfg *commandConfig) newCmd(ctx context.Context, scriptFile string) (*exec.Cmd, error) {

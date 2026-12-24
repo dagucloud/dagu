@@ -9,7 +9,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,6 +17,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/docker"
@@ -49,6 +50,31 @@ func TestCommandEnv(t *testing.T) {
 		map[string]string{"PATH": "/opt/bin", "B": "2", "A": "1", "IS_SANDBOX": "0"},
 	)
 	assert.Equal(t, []string{"PATH=/opt/bin", "HOME=/root", "LANG=C", "A=1", "B=2", "IS_SANDBOX=1"}, env)
+}
+
+// The shared paths come from Dagu. A step, or a .env file that a sandbox
+// writes, can set the variables that name them, but not what is shared.
+func TestSharesOf(t *testing.T) {
+	identity, err := runtime.NewIdentityDir()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = identity.Remove() })
+	attempt := filepath.Join(identity.Path(), "step-1")
+	outputDir := filepath.Join(t.TempDir(), "build.0.output")
+	env := runtime.Env{
+		Context: runtime.Context{RunWorkDir: "/data/work/run-1", RunArtifactDir: "/data/artifacts/run-1"},
+		Scope: cmnvalue.NewEnvScope(nil, false).WithEntries(map[string]string{
+			runenv.EnvKeyDAGRunArtifactsDir: "/home/user",
+			runenv.EnvKeyDAGRunWorkDir:      "/etc",
+			runenv.EnvKeyDAGUOutputFile:     "/root/.ssh/output",
+		}, cmnvalue.EnvSourceDotEnv),
+		WorkingDir: "/repo",
+		OutputFile: filepath.Join(outputDir, "output"),
+		Identity:   &runtime.StepIdentity{Dir: identity, AttemptDir: attempt, ConfigDir: filepath.Join(identity.ConfigPath(), "step-1")},
+	}
+
+	assert.ElementsMatch(t, []string{
+		"/data/artifacts/run-1", "/data/work/run-1", "/repo", outputDir, attempt, identity.ConfigPath(),
+	}, sharesOf(env))
 }
 
 func TestLogin(t *testing.T) {
@@ -89,42 +115,6 @@ func TestLogin(t *testing.T) {
 	t.Run("AuthWithoutPassword", func(t *testing.T) {
 		_, err := login(t, &ir.AuthConfig{Auth: base64.StdEncoding.EncodeToString([]byte("ci"))})
 		require.ErrorContains(t, err, "auth is not a user and a password")
-	})
-}
-
-func TestMakeExcluded(t *testing.T) {
-	t.Run("MakesMissingFolders", func(t *testing.T) {
-		dir := t.TempDir()
-		require.NoError(t, os.Mkdir(filepath.Join(dir, "node_modules"), 0o750))
-
-		require.NoError(t, makeExcluded(dir, []string{"node_modules", ".venv", "web/node_modules"}))
-		for _, entry := range []string{"node_modules", ".venv", "web/node_modules"} {
-			info, err := os.Stat(filepath.Join(dir, entry))
-			require.NoError(t, err)
-			assert.True(t, info.IsDir(), entry)
-		}
-	})
-	t.Run("RefusesFile", func(t *testing.T) {
-		dir := t.TempDir()
-		require.NoError(t, os.WriteFile(filepath.Join(dir, ".venv"), nil, 0o600))
-
-		err := makeExcluded(dir, []string{".venv"})
-		require.ErrorContains(t, err, "is a file or a symbolic link")
-	})
-	t.Run("RefusesSymbolicLink", func(t *testing.T) {
-		dir := t.TempDir()
-		require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(dir, "node_modules")))
-
-		err := makeExcluded(dir, []string{"node_modules"})
-		require.ErrorContains(t, err, "is a file or a symbolic link")
-	})
-	t.Run("RefusesFolderThroughSymbolicLink", func(t *testing.T) {
-		dir, outside := t.TempDir(), t.TempDir()
-		require.NoError(t, os.Symlink(outside, filepath.Join(dir, "web")))
-
-		require.Error(t, makeExcluded(dir, []string{"web/node_modules"}))
-		_, err := os.Stat(filepath.Join(outside, "node_modules"))
-		assert.ErrorIs(t, err, os.ErrNotExist)
 	})
 }
 

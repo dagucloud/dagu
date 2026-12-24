@@ -242,10 +242,15 @@ the user that runs Dagu.
 
 These are shared too, each at its host path:
 
-- the folder of the file that `DAGU_OUTPUT_FILE` names, which holds nothing else
-- the folders that `DAG_RUN_ARTIFACTS_DIR` and `DAG_RUN_WORK_DIR` name
-- the folder of the files of the step's identities (Spec 116)
+- the folder of the step's output file, `DAGU_OUTPUT_FILE`, which holds nothing
+  else
+- the run's folders of artifacts and work, `DAG_RUN_ARTIFACTS_DIR` and
+  `DAG_RUN_WORK_DIR`
+- the folders of the files of the step's identities (Spec 116)
 - the file of the step's script, in a folder of its own
+
+These are the folders that Dagu made for the run and the step. A variable of the
+same name that a step or a `dotenv` file sets does not change what is shared.
 
 No other file of the host is visible. A symbolic link in a shared folder leads to
 a path in the sandbox, not on the host.
@@ -255,7 +260,9 @@ The path of a working directory can pass through symbolic links of the host, as
 that lies in a folder that Dagu shared with a sandbox before, in any run, fails
 the step, since a program in that sandbox can have made it to reach another folder
 of the host. The error names the link. The same holds for each other path that a
-step shares. Nor can a shared path be the root folder, or `/proc`, `/sys`, `/dev`,
+step shares, and for each file or folder that Dagu opens or creates on the host
+for a sandboxed step, such as its `stdin` file and the files of its `stdout` and
+`stderr`. Nor can a shared path be the root folder, or `/proc`, `/sys`, `/dev`,
 or `/.dagu`, or lie in one of them. Such a path fails the step.
 
 A Unix socket or a named pipe in a shared folder never connects a command with a
@@ -547,9 +554,9 @@ These fail the step before its command runs. The error gives the reason:
 - a limit of [Configuration](#configuration) does not allow the sandbox
 - an excluded path is a file or a symbolic link
 - a named sandbox was made from another image than the one that the step names
-- a shared path, such as the working directory, passes through a symbolic link in
-  a folder that was shared with a sandbox, or is a path that [Files](#files) does
-  not allow
+- a shared path, such as the working directory, or the `stdin`, `stdout`, or
+  `stderr` file passes through a symbolic link in a folder that was shared with a
+  sandbox, or is a path that [Files](#files) does not allow
 - the kept files of the sandbox cannot be read or restored, as when they do not
   fit a smaller `disk`. Dagu keeps them for a later start
 - the shell or the CLI is not in the sandbox
