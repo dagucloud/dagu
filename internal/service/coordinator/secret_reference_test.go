@@ -175,6 +175,23 @@ steps:
   - name: noop
     run: "true"
 `)))
+	require.NoError(t, dagRepository.Create(ctx, "called-first", []byte(`
+name: another-name
+steps:
+  - name: noop
+    run: "true"
+`)))
+	require.NoError(t, dagRepository.Create(ctx, "other", []byte(`
+name: called-first
+labels:
+  - workspace=payments
+secrets:
+  - name: MY_SECRET
+    ref: prod/my-secret
+steps:
+  - name: noop
+    run: "true"
+`)))
 	require.NoError(t, dagRepository.Create(ctx, "cycle-a", []byte(`
 name: cycle-a
 steps:
@@ -224,6 +241,18 @@ steps:
 						Name: "renamed",
 						SubDAG: &ir.SubDAG{
 							Name: "child-file",
+						},
+					},
+					{
+						Name: "called-first",
+						SubDAG: &ir.SubDAG{
+							Name: "called-first",
+						},
+					},
+					{
+						Name: "other",
+						SubDAG: &ir.SubDAG{
+							Name: "other",
 						},
 					},
 					{
@@ -293,8 +322,10 @@ steps:
 	assert.Empty(t, checkResp.GetValue())
 
 	// The run of a child file goes by the text of its call on a worker without
-	// the file, and by its DAG's name on one with it.
-	for _, dagName := range []string{"child-file", "own-name"} {
+	// the file, and by its DAG's name on one with it. A DAG's name comes before
+	// the text of an earlier call: only other.yaml, called called-first, has the
+	// secret.
+	for _, dagName := range []string{"child-file", "own-name", "called-first"} {
 		renamedResp, err := handler.ResolveSecretReference(ctx, &coordinatorv1.ResolveSecretReferenceRequest{
 			Name:       "MY_SECRET",
 			Ref:        "prod/my-secret",
@@ -304,7 +335,7 @@ steps:
 			AttemptId:  attempt.ID(),
 			DagName:    dagName,
 		})
-		require.NoError(t, err)
+		require.NoError(t, err, dagName)
 		assert.Equal(t, "secret-value", renamedResp.GetValue())
 	}
 
