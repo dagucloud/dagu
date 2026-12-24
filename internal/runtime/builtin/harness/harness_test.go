@@ -2888,8 +2888,10 @@ func TestSandboxedStartUnanswered(t *testing.T) {
 				_, err := e.startAndWaitLocked(ctx, start, stdout, runtime.NewOutputTail(ctx, io.Discard), nil)
 				ran <- err
 			}()
-			if ends != nil {
-				<-init.Started
+			select {
+			case <-init.Started:
+			case err := <-ran:
+				t.Fatalf("the step ended before init read the start: %v", err)
 			}
 			for _, end := range ends {
 				ended := make(chan error, 1)

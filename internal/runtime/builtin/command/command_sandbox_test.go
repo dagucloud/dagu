@@ -88,8 +88,10 @@ func TestSandboxedStartUnanswered(t *testing.T) {
 			go func() {
 				ran <- e.startAndWait(ctx, func() (stepprocess.Process, error) { return stepprocess.StartSandboxed(ctx, cmd), nil })
 			}()
-			if ends != nil {
-				<-init.Started
+			select {
+			case <-init.Started:
+			case err := <-ran:
+				t.Fatalf("the step ended before init read the start: %v", err)
 			}
 			for _, end := range ends {
 				ended := make(chan error, 1)
