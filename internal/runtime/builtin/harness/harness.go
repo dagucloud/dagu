@@ -38,9 +38,13 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
 	"github.com/dagucloud/dagu/v2/internal/runtime/stepprocess"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 	"github.com/goccy/go-yaml"
 	dockerclient "github.com/moby/moby/client"
 )
+
+// workingDirMode is the mode of a working directory that a step creates.
+const workingDirMode = 0o750
 
 var _ executor.Executor = (*harnessExecutor)(nil)
 var _ executor.Stopper = (*harnessExecutor)(nil)
@@ -409,6 +413,12 @@ func (e *harnessExecutor) Run(ctx context.Context) error {
 	var lastErr error
 
 	if e.step.Sandboxed() {
+		// The path follows the rule of runtime.SandboxFolders, as for a
+		// sandboxed run step.
+		if err := runtime.SandboxFolders(ctx).MkdirAll(e.workDir, workingDirMode); err != nil {
+			e.exitCode = 1
+			return fmt.Errorf("harness: failed to create working directory: %w", err)
+		}
 		// The attempts of the step, its fallbacks included, share the sandbox.
 		box, err := e.gate.Open(ctx, e.stderrWriter())
 		if err != nil {
@@ -653,6 +663,26 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 		defer gateway.close()
 	}
 
+	tw := runtime.NewOutputTail(ctx, stderr)
+	args, stdin, err := cfg.buildInvocation(e.effectivePrompt(), e.turnScript())
+	if err != nil {
+		e.exitCode = 1
+		return nil, err
+	}
+	args = append(args, turn.args()...)
+	if gateway != nil {
+		args = slices.Concat(gateway.args, args)
+	}
+	// The owner of the sandbox can take long to answer, and a stop takes
+	// the lock, so the command in the sandbox is made before it.
+	var boxed *guest.Cmd
+	if e.sandbox != nil {
+		if boxed, err = e.sandboxCommand(ctx, program, args, stdin, tw); err != nil {
+			e.exitCode = 1
+			return nil, err
+		}
+	}
+
 	e.mu.Lock()
 	// Checked under the lock that registers the backend, so a stop either
 	// keeps it from starting or finds it to stop.
@@ -660,19 +690,7 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 		e.mu.Unlock()
 		return nil, context.Canceled
 	}
-
-	tw := runtime.NewOutputTail(ctx, stderr)
 	e.stderrTail = tw
-	args, stdin, err := cfg.buildInvocation(e.effectivePrompt(), e.turnScript())
-	if err != nil {
-		e.exitCode = 1
-		e.mu.Unlock()
-		return nil, err
-	}
-	args = append(args, turn.args()...)
-	if gateway != nil {
-		args = slices.Concat(gateway.args, args)
-	}
 
 	stdout, err := newStdoutSpool()
 	if err != nil {
@@ -682,12 +700,10 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 	}
 
 	var start func() (stepprocess.Process, error)
-	if e.sandbox != nil {
-		start, err = e.sandboxStart(ctx, program, args, stdin, stdout, tw)
-	} else {
-		start, err = e.hostStart(ctx, cfg, args, stdin, stdout, tw, at, usage, gateway, turn)
-	}
-	if err != nil {
+	if boxed != nil {
+		boxed.Stdout = stdout
+		start = func() (stepprocess.Process, error) { return stepprocess.StartSandboxed(boxed) }
+	} else if start, err = e.hostStart(ctx, cfg, args, stdin, stdout, tw, at, usage, gateway, turn); err != nil {
 		e.exitCode = 1
 		_ = cleanupStdoutSpool(stdout)
 		e.mu.Unlock()
@@ -767,7 +783,7 @@ func (e *harnessExecutor) hostStart(ctx context.Context, cfg providerConfig, arg
 		cmd.Env = agentcli.LoopbackNoProxy(append(cmd.Env, gateway.env...))
 	}
 	if cmd.Dir != "" {
-		if err := os.MkdirAll(cmd.Dir, 0o750); err != nil {
+		if err := os.MkdirAll(cmd.Dir, workingDirMode); err != nil {
 			return nil, fmt.Errorf("harness: failed to create working directory: %w", err)
 		}
 	}
@@ -812,19 +828,38 @@ func (e *harnessExecutor) sandboxProgram(ctx context.Context, cfg providerConfig
 	return program, nil
 }
 
-// sandboxStart returns the start of program with args in the sandbox of the
-// step, in its working directory and with its variables.
-func (e *harnessExecutor) sandboxStart(ctx context.Context, program string, args []string, stdin []byte, stdout *os.File, stderr io.Writer) (func() (stepprocess.Process, error), error) {
-	cmd, err := e.sandbox.Command(ctx, nil, append([]string{program}, args...))
+// sandboxCommand returns the command that runs program with args in the
+// sandbox of the step, in its working directory and with its variables. It
+// also sees, read-only, the files of the host that the prompt names. The
+// caller sets its standard output.
+func (e *harnessExecutor) sandboxCommand(ctx context.Context, program string, args []string, stdin []byte, stderr io.Writer) (*guest.Cmd, error) {
+	var files []owner.Share
+	for _, path := range e.promptFiles() {
+		files = append(files, owner.Share{Path: path, ReadOnly: true})
+	}
+	cmd, err := e.sandbox.Command(ctx, files, append([]string{program}, args...))
 	if err != nil {
 		return nil, fmt.Errorf("harness: %w", err)
 	}
-	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
-	return func() (stepprocess.Process, error) { return stepprocess.StartSandboxed(cmd) }, nil
+	return cmd, nil
+}
+
+// promptFiles returns the files of the host that the prompt of the step
+// names for the CLI to read: the output of the repeat check that failed,
+// and the stdout log of the run that a person pushed back.
+func (e *harnessExecutor) promptFiles() []string {
+	var files []string
+	if e.repeatCheck != nil {
+		files = append(files, e.repeatCheck.OutputFile)
+	}
+	if e.pushBackIteration > 0 && e.pushBackPreviousStdout != "" {
+		files = append(files, e.pushBackPreviousStdout)
+	}
+	return files
 }
 
 func (e *harnessExecutor) invocationCommand(ctx context.Context, cfg providerConfig, args []string, stdin []byte, stdout *os.File, stderr io.Writer) (*exec.Cmd, error) {

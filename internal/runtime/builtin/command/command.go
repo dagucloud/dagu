@@ -26,6 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
 	"github.com/dagucloud/dagu/v2/internal/runtime/stepprocess"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
 
 var errNoCommandSpecified = fmt.Errorf("no command specified")
@@ -194,9 +195,9 @@ func (e *commandExecutor) prepareInSandbox(ctx context.Context) (func() (steppro
 	if err != nil {
 		return nil, err
 	}
-	var extra []string
+	var extra []owner.Share
 	if e.scriptFile != "" {
-		extra = append(extra, filepath.Dir(e.scriptFile))
+		extra = append(extra, owner.Share{Path: filepath.Dir(e.scriptFile)})
 	}
 	cmd, err := e.sandbox.Command(ctx, extra, args)
 	if err != nil {

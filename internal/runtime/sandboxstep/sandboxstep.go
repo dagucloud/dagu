@@ -134,15 +134,16 @@ func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
 
 // Command returns a command of the sandbox that runs args in the working
 // directory of the step, with its variables. Besides the paths that every
-// command of the step sees, it shares extra, absolute paths of the host.
-func (s *Sandbox) Command(ctx context.Context, extra []string, args []string) (*guest.Cmd, error) {
+// command of the step sees, it shares extra, at absolute paths of the host.
+func (s *Sandbox) Command(ctx context.Context, extra []owner.Share, args []string) (*guest.Cmd, error) {
 	if err := makeExcluded(s.folders, s.dir, s.exclude); err != nil {
 		return nil, err
 	}
 	shares := make([]owner.Share, 0, len(s.shares)+len(extra)+len(s.tools))
-	for _, path := range slices.Concat(s.shares, extra) {
+	for _, path := range s.shares {
 		shares = append(shares, owner.Share{Path: path})
 	}
+	shares = append(shares, extra...)
 	for _, path := range s.tools {
 		shares = append(shares, owner.Share{Path: path, ReadOnly: true})
 	}

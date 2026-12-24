@@ -20,12 +20,20 @@ const (
 )
 
 // claudeStub is a CLI of the provider claude: it tells how it ran, or fails
-// as a CLI without a sign-in, or waits, by the prompt.
+// as a CLI without a sign-in, or waits, or reads the output of the repeat
+// check that the prompt names and tries to change it, by the prompt.
 const claudeStub = `#!/bin/sh
 prompt=$(cat)
 case "$prompt" in
 SIGNED_OUT) echo "Not logged in · Please run /login"; exit 1 ;;
 SLEEP) exec sleep 60 ;;
+REPEAT*)
+	check=$(printf '%s\n' "$prompt" | sed -n 's/^.*Last output: //p')
+	if [ -n "$check" ]; then
+		echo "check: $(cat "$check")"
+		{ true >> "$check"; } 2>/dev/null || echo "the check is read-only"
+	fi
+	exit 0 ;;
 esac
 echo "args: $*"
 echo "IS_SANDBOX=$IS_SANDBOX"
@@ -47,8 +55,11 @@ exit 3
 // IS_SANDBOX and the option with which the CLI works without asking, unless
 // the step sets an option of its own about it. A fallback runs in the same
 // sandbox. A CLI without a sign-in names the command that opens a shell in
-// the sandbox. A CLI that is not in the sandbox, with no build that Dagu
-// knows, fails the step and is named. A timeout stops the CLI.
+// the sandbox and the variable of its key. A CLI that is not in the
+// sandbox, with no build that Dagu knows, fails the step and is named. A
+// timeout stops the CLI. The CLI reads the output of a failed repeat check,
+// which it cannot change. A new working directory is made, also without
+// excluded folders, which would make it.
 func TestSandboxAgent(t *testing.T) {
 	t.Parallel()
 
@@ -87,6 +98,15 @@ func TestSandboxAgent(t *testing.T) {
 	timeout := steps["timeout"]
 	require.Equal(t, "failed", timeout.Status)
 	require.Contains(t, timeout.Error, "timed out")
+
+	repeat := steps["repeat"]
+	require.Equal(t, "succeeded", repeat.Status, repeat.Error)
+	require.Contains(t, repeat.Stdout, "check: check-said-no\n")
+	require.Contains(t, repeat.Stdout, "the check is read-only\n")
+
+	newDir := steps["new_dir"]
+	require.Equal(t, "succeeded", newDir.Status, newDir.Error)
+	require.Contains(t, newDir.Stdout, "/new/dir\n")
 }
 
 // Dagu adds the vendor's build of a CLI that a sandbox lacks, once for the
