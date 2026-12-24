@@ -47,8 +47,8 @@ func TestS3IdentityConflicts(t *testing.T) {
 		{"step that clears the keys", s3KeysYAML, awsIdentityYAML + listStepYAML + "    with: {access_key_id: '', secret_access_key: ''}\n", ""},
 		{"another provider", "", "identity: {gcp: " + testPoolProvider + "}\n" + s3KeysYAML + listStepYAML, ""},
 		{"no s3 step", "", awsIdentityYAML + s3KeysYAML + "steps:\n  - run: ls\n", ""},
-		{"body of foreach, which gets no identity", "",
-			awsIdentityYAML + s3KeysYAML + "steps:\n  - foreach:\n      items: [a]\n      steps:\n        - id: list\n          action: s3.list\n", ""},
+		{"body of foreach that opts out", "",
+			awsIdentityYAML + s3KeysYAML + "steps:\n  - identity: false\n    foreach:\n      items: [a]\n      steps:\n        - id: list\n          action: s3.list\n", ""},
 		{"identity replaced in the DAG", awsIdentityYAML + s3KeysYAML + "handler_on:\n  exit: {action: s3.list}\n",
 			"identity: {gcp: " + testPoolProvider + "}\n" + listStepYAML, ""},
 	} {

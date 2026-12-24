@@ -381,8 +381,8 @@ type HandlerConfig struct {
 	// CallMCPTool refuse each request with gateway_unavailable.
 	MCPGateway runctx.MCPGateway
 	// IdentitySigner signs the identity tokens of the default namespace's runs
-	// on workers (Spec 116). Optional - when nil, MintIdentityToken refuses
-	// every request, and ResolveConnectionToken every identity connection.
+	// on workers (Spec 116). Optional - when nil, AdmitIdentities and
+	// MintIdentityToken refuse every request.
 	IdentitySigner *identity.Signer
 	// SkillsDir is the skills directory of the default namespace, from which
 	// FetchSkillFiles serves the skills of its steps on workers. Optional -

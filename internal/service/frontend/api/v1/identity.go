@@ -73,16 +73,10 @@ func (a *API) RotateIdentityKeys(ctx context.Context, request api.RotateIdentity
 	if request.Body == nil {
 		return nil, ErrInvalidRequestBody
 	}
-	activate, now := valueOf(request.Body.Activate), valueOf(request.Body.Now)
-	step := identity.AddNextKey
-	switch {
-	case activate && now:
-		step = identity.ReplaceKeys
-	case activate:
-		step = identity.ActivateNextKey
-	case now:
-		return nil, &Error{Code: api.ErrorCodeBadRequest, Message: "now needs activate", HTTPStatus: http.StatusBadRequest}
+	if !request.Body.Step.Valid() {
+		return nil, &Error{Code: api.ErrorCodeBadRequest, Message: "step must be add, activate, or replace", HTTPStatus: http.StatusBadRequest}
 	}
+	step := identity.RotationStep(request.Body.Step)
 	if step == identity.ActivateNextKey && a.identityUploader != nil {
 		err := a.identityUploader.CheckActivation(ctx)
 		if errors.Is(err, identity.ErrRotationRefused) {
@@ -110,9 +104,8 @@ func (a *API) RotateIdentityKeys(ctx context.Context, request api.RotateIdentity
 	current.Keys = keys
 	status := a.identityStatus(ctx, current)
 	a.logAudit(ctx, audit.CategorySystem, "identity_rotate", map[string]any{
-		"activate": activate,
-		"now":      now,
-		"keys":     status.Keys,
+		"step": step,
+		"keys": status.Keys,
 	})
 	return api.RotateIdentityKeys200JSONResponse(status), nil
 }

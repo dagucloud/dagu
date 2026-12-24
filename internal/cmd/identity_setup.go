@@ -470,15 +470,11 @@ func errNoIdentityDAG(named ir.Identity) error {
 	return errors.New(problem + ", or --scope namespace for every DAG of the namespace")
 }
 
-// identityChoices returns the settings by which a setup for provider chooses
-// among the DAG's identities for one role, pool provider, or client ID.
-func identityChoices(provider ir.IdentityProvider) []identitySetting {
-	keys := []string{identityAccountSetting, "mount", identityVaultNamespaceSetting, "audience"}
-	choices := slices.DeleteFunc(identitySettingsOf(provider), func(s identitySetting) bool { return !slices.Contains(keys, s.key) })
-	return append(choices, identitySetting{
-		key:    identityScopeSetting,
-		target: func(t *ir.IdentityTarget) *string { return (*string)(&t.Scope) },
-	})
+// identityChoices returns the settings of target by which a setup chooses among
+// the DAG's identities for one role, pool provider, or client ID.
+func identityChoices(target *ir.IdentityTarget) []ir.IdentitySetting {
+	names := []string{identityAccountSetting, "mount", identityVaultNamespaceSetting, "audience", identityScopeSetting}
+	return slices.DeleteFunc(target.Settings(), func(s ir.IdentitySetting) bool { return !slices.Contains(names, s.Name) })
 }
 
 // completeTarget gives target the settings of identityChoices that no flag
@@ -490,11 +486,11 @@ func (o identityOwner) completeTarget(target *ir.IdentityTarget, flags *pflag.Fl
 	if o.file == "" {
 		return identitySettingsNote(target.WithDefaults()), nil
 	}
-	choices := identityChoices(target.Provider)
+	choices := identityChoices(target)
 	valuesOf := func(target ir.IdentityTarget) []string {
 		var values []string
-		for _, choice := range choices {
-			values = append(values, *choice.target(&target))
+		for _, choice := range identityChoices(&target) {
+			values = append(values, *choice.Value)
 		}
 		return values
 	}
@@ -509,12 +505,12 @@ func (o identityOwner) completeTarget(target *ir.IdentityTarget, flags *pflag.Fl
 
 	given := map[int]string{} // By the index in choices.
 	for i, value := range valuesOf(*target) {
-		switch key := choices[i].key; {
+		switch name := choices[i].Name; {
 		case value != "",
 			// No flag means no account: the DAG does not say who gets access.
-			key == identityAccountSetting,
+			name == identityAccountSetting,
 			// An empty flag means the root namespace.
-			key == identityVaultNamespaceSetting && flags.Changed(identityFlagName(key)):
+			name == identityVaultNamespaceSetting && flags.Changed(identityFlagName(name)):
 			given[i] = value
 		}
 	}
@@ -548,7 +544,7 @@ func (o identityOwner) completeTarget(target *ir.IdentityTarget, flags *pflag.Fl
 		return none + " Those for this target have these flags:" + identityFlagLines(choices, own, append(own, valuesOf(filled))), nil
 	case 1:
 		for i, choice := range choices {
-			*choice.target(target) = matching[0][i]
+			*choice.Value = matching[0][i]
 		}
 		others := slices.DeleteFunc(slices.Clone(own), func(values []string) bool { return slices.Equal(values, matching[0]) })
 		if len(others) == 0 {
@@ -563,13 +559,13 @@ func (o identityOwner) completeTarget(target *ir.IdentityTarget, flags *pflag.Fl
 
 // identityFlagLines returns a line for each of identities, the values of
 // choices, with the flags whose values are not the same in all.
-func identityFlagLines(choices []identitySetting, identities, all [][]string) string {
+func identityFlagLines(choices []ir.IdentitySetting, identities, all [][]string) string {
 	var lines strings.Builder
 	for _, values := range identities {
 		lines.WriteString("\n ")
 		for i, choice := range choices {
 			if slices.ContainsFunc(all, func(other []string) bool { return other[i] != all[0][i] }) {
-				lines.WriteString(" --" + identityFlagName(choice.key) + "=" + cmdutil.ShellQuote(values[i]))
+				lines.WriteString(" --" + identityFlagName(choice.Name) + "=" + cmdutil.ShellQuote(values[i]))
 			}
 		}
 	}
