@@ -508,6 +508,39 @@ func TestStoreRetryMarkerRemoval(t *testing.T) {
 	assert.FileExists(t, filepath.Join(markerDir, "writing.json.tmp.2"))
 }
 
+// A dequeue aborts and hides the queued attempt, so the failed attempt
+// before it is the latest visible one again. The marked scan, like the full
+// scan, gives that attempt no automatic retry, or the dequeue would not last.
+func TestStoreMarkedScanSkipsDequeuedRun(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	repository, _ := newMarkedRepository(root)
+	now := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
+	from := persis.NewUTC(now.Add(-time.Hour))
+	dag := retryCandidateDAG()
+	failed, _ := writeRetryCandidateStatus(t, ctx, repository, dag, now, "dequeued-run", ir.Failed)
+	require.NoError(t, failed.Close(ctx))
+
+	retry, err := repository.CreateAttempt(ctx, dag, now, "dequeued-run", persis.DAGRunCreateAttemptOptions{
+		Retry:     true,
+		AttemptID: "dequeued-run-retry",
+	})
+	require.NoError(t, err)
+	require.NoError(t, retry.Open(ctx))
+	status := ir.InitialStatus(dag)
+	status.DAGRunID = "dequeued-run"
+	status.AttemptID = retry.ID()
+	status.Status = ir.Aborted
+	require.NoError(t, retry.Write(ctx, status))
+	require.NoError(t, retry.Close(ctx))
+	require.NoError(t, retry.Hide(ctx))
+
+	assert.Empty(t, listedRunIDs(t)(repository.ListMarkedRetryCandidates(ctx, from)))
+	assert.Empty(t, listedRunIDs(t)(repository.ListRetryCandidates(ctx, from)))
+}
+
 // A scan of the markers reads no DAG's runs: with no marker, it succeeds
 // where the full scan cannot list them.
 func TestStoreMarkedScanReadsNoRunHistory(t *testing.T) {
@@ -554,20 +587,51 @@ func TestStoreMarkedScanCachesUnchangedRuns(t *testing.T) {
 	edit(succeeded, info.ModTime())
 	assert.Equal(t, []string{"failed-run"}, listedRunIDs(t)(repository.ListMarkedRetryCandidates(ctx, from)))
 
-	// A write that makes the run a candidate replaces its marker first.
-	markers, err := filepath.Glob(filepath.Join(markerDir, "*.json"))
-	require.NoError(t, err)
-	require.Len(t, markers, 1)
-	marker, err := os.ReadFile(markers[0])
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(markers[0]+".new", marker, 0o600))
-	require.NoError(t, os.Rename(markers[0]+".new", markers[0]))
+	replaceOnlyMarker(t, markerDir)
 	assert.Empty(t, listedRunIDs(t)(repository.ListMarkedRetryCandidates(ctx, from)))
 
 	edit(failed, info.ModTime())
 	assert.Empty(t, listedRunIDs(t)(repository.ListMarkedRetryCandidates(ctx, from)))
 	edit(failed, info.ModTime().Add(time.Second))
 	assert.Equal(t, []string{"failed-run"}, listedRunIDs(t)(repository.ListMarkedRetryCandidates(ctx, from)))
+}
+
+// The first status of a newer attempt changes neither the marker, written
+// just before it, nor the run directory or the older attempt's status. A
+// scan between the marker and that status must still see the status later.
+func TestStoreMarkedScanSeesNewerAttemptStatus(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	repository, markerDir := newMarkedRepository(root)
+	now := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
+	from := persis.NewUTC(now.Add(-time.Hour))
+	dag := retryCandidateDAG()
+	first, firstStatus := writeRetryCandidateStatus(t, ctx, repository, dag, now, "retried-run", ir.Failed)
+	firstStatus.Status = ir.Succeeded
+	require.NoError(t, first.Write(ctx, *firstStatus))
+	require.NoError(t, first.Close(ctx))
+
+	// The newer attempt writes through a store without markers, so only the
+	// marker replaced by hand stands for the one its write makes first.
+	unmarked := newFileRepository(filepath.Join(root, "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+	retry, err := unmarked.CreateAttempt(ctx, dag, now, "retried-run", persis.DAGRunCreateAttemptOptions{
+		Retry:     true,
+		AttemptID: "retried-run-retry",
+	})
+	require.NoError(t, err)
+	require.NoError(t, retry.Open(ctx))
+	defer func() { require.NoError(t, retry.Close(ctx)) }()
+	replaceOnlyMarker(t, markerDir)
+	assert.Empty(t, listedRunIDs(t)(repository.ListMarkedRetryCandidates(ctx, from)))
+
+	status := ir.InitialStatus(dag)
+	status.DAGRunID = "retried-run"
+	status.AttemptID = retry.ID()
+	status.Status = ir.Failed
+	require.NoError(t, retry.Write(ctx, status))
+	assert.Equal(t, []string{"retried-run"}, listedRunIDs(t)(repository.ListMarkedRetryCandidates(ctx, from)))
 }
 
 // newMarkedRepository opens the runs kept in root/dag-runs, with their retry
@@ -613,6 +677,19 @@ func markedRunIDs(t *testing.T, dir string) []string {
 		ids = append(ids, runDir)
 	}
 	return ids
+}
+
+// replaceOnlyMarker replaces the only marker in dir with a copy, as a write
+// that marks the run again does.
+func replaceOnlyMarker(t *testing.T, dir string) {
+	t.Helper()
+	markers, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	require.NoError(t, err)
+	require.Len(t, markers, 1)
+	marker, err := os.ReadFile(markers[0])
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(markers[0]+".new", marker, 0o600))
+	require.NoError(t, os.Rename(markers[0]+".new", markers[0]))
 }
 
 func retryCandidateDAG() *ir.DAG {

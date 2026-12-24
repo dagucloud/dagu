@@ -204,6 +204,15 @@ func (store *Store) judgeMarkedRun(ctx context.Context, name string, markerInfo 
 	}
 
 	judged := retryMarkerEntry{run: run, markerInfo: markerInfo, runInfo: runInfo}
+	attDirs, err := run.listAttemptDirs()
+	if err != nil {
+		return retryMarkerEntry{}, err
+	}
+	// A dequeue hides the attempt it aborts. The failed attempt before it
+	// gets no automatic retry, or the dequeue would not last.
+	if len(attDirs) > 0 && strings.HasPrefix(attDirs[0], ".") {
+		return judged, nil
+	}
 	attempt, err := run.LatestAttempt(ctx, store.cache)
 	if errors.Is(err, dagrun.ErrNoStatusData) {
 		return judged, nil
@@ -220,7 +229,11 @@ func (store *Store) judgeMarkedRun(ctx context.Context, name string, markerInfo 
 	if err != nil {
 		return retryMarkerEntry{}, err
 	}
-	judged.statusFile = attempt.file
+	// The first status of a newer attempt changes nothing that the cache
+	// compares, so the judgement is cached only when no attempt is newer.
+	if filepath.Base(filepath.Dir(attempt.file)) == attDirs[0] {
+		judged.statusFile = attempt.file
+	}
 	if isRetryCandidateStatus(*status) {
 		candidate := retryCandidateStatus(*status)
 		judged.candidate = &candidate
