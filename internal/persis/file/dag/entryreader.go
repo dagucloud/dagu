@@ -37,6 +37,8 @@ type entryReaderImpl struct {
 	workspaceBaseConfigDir string
 	calendarsDir           string
 	baseConfigState        string
+	polledInputStamps      string // Stamps a poll last found baseConfigState current at
+	polledInputState       string // baseConfigState those stamps were checked against
 	baseWatchPaths         []baseWatchPath
 	targetDir              string
 	registry               map[string]*ir.DAG
@@ -474,7 +476,7 @@ func (er *entryReaderImpl) watch(ctx context.Context) {
 		case <-symlinkPoll:
 			// A pending refresh observes the inputs and links itself, and
 			// rescheduling it would postpone it.
-			if refresh == nil && (er.describeInputState() != er.baseConfigState ||
+			if refresh == nil && (er.polledInputsChanged() ||
 				!maps.Equal(er.observeSymlinkTargets(), er.symlinkTargets)) {
 				scheduleRefresh()
 			}
@@ -1101,6 +1103,29 @@ func (er *entryReaderImpl) loadRegistry(ctx context.Context, scan DiscoveryResul
 // loaded DAGs depend on.
 func (er *entryReaderImpl) describeInputState() string {
 	return describeDefinitionInputState(er.baseConfigPath, er.workspaceBaseConfigDir, er.calendarsDir) +
+		describeBaseConfigFallbackState(er.baseConfigPath, er.baseConfigFallback)
+}
+
+// polledInputsChanged reports whether the inputs no longer match
+// baseConfigState. Their content is read only once their stamps change, so
+// an idle poll does not read every calendar file each time.
+func (er *entryReaderImpl) polledInputsChanged() bool {
+	// Taken first, so a change made during the check alters the next stamps.
+	stamps := er.describeInputStamps()
+	if stamps == er.polledInputStamps && er.baseConfigState == er.polledInputState {
+		return false
+	}
+	if er.describeInputState() != er.baseConfigState {
+		return true
+	}
+	er.polledInputStamps, er.polledInputState = stamps, er.baseConfigState
+	return false
+}
+
+// describeInputStamps describes the inputs by size and modification time.
+func (er *entryReaderImpl) describeInputStamps() string {
+	return describeBaseConfigStateSet(er.baseConfigPath, er.workspaceBaseConfigDir) +
+		"|calendars=" + describeCalendarsStamps(er.calendarsDir) +
 		describeBaseConfigFallbackState(er.baseConfigPath, er.baseConfigFallback)
 }
 
