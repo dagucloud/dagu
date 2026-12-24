@@ -134,6 +134,45 @@ func TestStepExecutorRemovesStepOutputFileAfterSetupFailure(t *testing.T) {
 	require.Empty(t, node.State().StepOutputFile)
 }
 
+// A sandbox shares folders, so the output file of a sandboxed step is alone in
+// a folder, which goes with the attempt.
+func TestSandboxedStepOutputFolder(t *testing.T) {
+	var outputPath string
+	executorType := registerOutputExecutor(t, registry.ExecutorCapabilities{Sandbox: true}, func(ctx context.Context, _ *declaredOutputExecutor) error {
+		outputPath = outputFilePathFromContext(t, ctx)
+		entries, err := os.ReadDir(filepath.Dir(outputPath))
+		require.NoError(t, err)
+		require.Len(t, entries, 1)
+		require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(outputPath), "extra"), nil, 0o600))
+		return os.WriteFile(outputPath, []byte("image_tag=v1.2.3\n"), 0o600)
+	})
+	node := newSandboxedOutputNode(t, executorType)
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{}, "run-1", "dag.log")
+
+	require.NoError(t, runtime.NewStepExecutor().Execute(ctx, node))
+	require.NotNil(t, node.State().StepOutputsValue)
+	require.JSONEq(t, `{"image_tag":"v1.2.3"}`, *node.State().StepOutputsValue)
+	_, err := os.Stat(filepath.Dir(outputPath))
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+// A program of a sandbox can put a symbolic link in place of the output file,
+// which must not lead the host to read another of its files.
+func TestSandboxedStepOutputRefusesSymbolicLink(t *testing.T) {
+	hostFile := filepath.Join(t.TempDir(), "host")
+	require.NoError(t, os.WriteFile(hostFile, []byte("image_tag=leaked\n"), 0o600))
+	executorType := registerOutputExecutor(t, registry.ExecutorCapabilities{Sandbox: true}, func(ctx context.Context, _ *declaredOutputExecutor) error {
+		outputPath := outputFilePathFromContext(t, ctx)
+		require.NoError(t, os.Remove(outputPath))
+		return os.Symlink(hostFile, outputPath)
+	})
+	node := newSandboxedOutputNode(t, executorType)
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{}, "run-1", "dag.log")
+
+	require.Error(t, runtime.NewStepExecutor().Execute(ctx, node))
+	require.Nil(t, node.State().StepOutputsValue)
+}
+
 func TestStepInfoFallsBackToLegacyOutputsValue(t *testing.T) {
 	legacyOutputs := `{"messageId":"msg-123","worker":"legacy-worker"}`
 	node := runtime.NewNode(ir.Step{Name: "call_action", ID: "call_action"}, runtime.NodeState{
@@ -375,11 +414,16 @@ func TestStepWorkingDirWithoutPredecessorOutputKeepsLiteralDir(t *testing.T) {
 
 func registerDeclaredOutputExecutor(t *testing.T, run func(context.Context, *declaredOutputExecutor) error) string {
 	t.Helper()
+	return registerOutputExecutor(t, registry.ExecutorCapabilities{}, run)
+}
+
+func registerOutputExecutor(t *testing.T, caps registry.ExecutorCapabilities, run func(context.Context, *declaredOutputExecutor) error) string {
+	t.Helper()
 
 	executorType := "test-declared-step-output-" + t.Name()
 	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
 		return &declaredOutputExecutor{run: run}, nil
-	}, nil, registry.ExecutorCapabilities{})
+	}, nil, caps)
 	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
 	return executorType
 }
@@ -391,6 +435,22 @@ func outputFilePathFromContext(t *testing.T, ctx context.Context) string {
 	require.True(t, ok)
 	require.NotEmpty(t, value)
 	return value
+}
+
+func newSandboxedOutputNode(t *testing.T, executorType string) *runtime.Node {
+	t.Helper()
+
+	logDir := t.TempDir()
+	return runtime.NewNode(ir.Step{
+		Name:            "publish",
+		ID:              "publish",
+		ExecutorConfig:  ir.ExecutorConfig{Type: executorType},
+		Outputs:         []ir.StepOutputDeclaration{{Name: "image_tag", Type: ir.StepDeclaredOutputTypeString}},
+		InheritsSandbox: true,
+	}, runtime.NodeState{
+		Stdout: filepath.Join(logDir, "publish.out"),
+		Stderr: filepath.Join(logDir, "publish.err"),
+	})
 }
 
 func newDeclaredOutputNode(t *testing.T, executorType string, outputs []ir.StepOutputDeclaration) *runtime.Node {

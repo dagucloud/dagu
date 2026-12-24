@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -30,13 +31,27 @@ func readDeclaredStepOutputs(ctx context.Context, path string, declarations []ir
 	return parseDeclaredStepOutputs(data, declarations)
 }
 
+// readStepOutputFile reads the file at path, which must be a regular file. It
+// opens the file within its folder, so that a symbolic link that a sandboxed
+// step put in its place does not lead to another file of the host.
 func readStepOutputFile(path string, limit int64) ([]byte, error) {
-	// #nosec G304 -- DAGU_OUTPUT_FILE is created by the runtime for the current step attempt.
-	file, err := os.Open(path)
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	file, err := root.Open(filepath.Base(path))
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
 
 	data, err := io.ReadAll(io.LimitReader(file, limit+1))
 	if err != nil {
