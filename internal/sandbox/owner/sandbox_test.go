@@ -698,6 +698,31 @@ func TestUnstartedCommand(t *testing.T) {
 	assert.Equal(t, "next", mustSh(t, sb, "echo next"))
 }
 
+// TestQuickCommands runs many commands that end at once, some while the
+// client still sends them the end of their input. Each one reports how it
+// ended.
+func TestQuickCommands(t *testing.T) {
+	requireHost(t)
+	sb := open(t, named("quick"))
+	defer func() { _ = sb.Close() }()
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for i := range 150 {
+				cmd, err := sb.Command(context.Background(), nil, "/bin/true")
+				if err == nil {
+					cmd.Dir = "/"
+					err = cmd.Run()
+				}
+				if !assert.NoError(t, err, "command %d", i) {
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
 // TestCloseEndsCommands checks that the end of the use of a sandbox by a
 // step ends the commands of the step that still run, and no other.
 func TestCloseEndsCommands(t *testing.T) {

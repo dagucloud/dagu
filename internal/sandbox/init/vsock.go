@@ -6,6 +6,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -59,17 +60,24 @@ func dialVsock(port uint32) (net.Conn, error) {
 }
 
 // connectVsock returns a socket in blocking mode with a stream to a port of
-// the host.
+// the host. A signal, as at the end of each command, interrupts a connect
+// that waits, and the kernel then gives the attempt up, so that the next
+// one takes a new socket.
 func connectVsock(port uint32) (int, error) {
-	fd, err := unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
-	if err != nil {
-		return -1, fmt.Errorf("vsock port %d of the host: %w", port, err)
-	}
-	if err := unix.Connect(fd, &unix.SockaddrVM{CID: unix.VMADDR_CID_HOST, Port: port}); err != nil {
+	for {
+		fd, err := unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			return -1, fmt.Errorf("vsock port %d of the host: %w", port, err)
+		}
+		err = unix.Connect(fd, &unix.SockaddrVM{CID: unix.VMADDR_CID_HOST, Port: port})
+		if err == nil {
+			return fd, nil
+		}
 		closeFD(fd)
-		return -1, fmt.Errorf("vsock port %d of the host: %w", port, err)
+		if !errors.Is(err, unix.EINTR) {
+			return -1, fmt.Errorf("vsock port %d of the host: %w", port, err)
+		}
 	}
-	return fd, nil
 }
 
 func (c *vsockConn) LocalAddr() net.Addr  { return c.local }
