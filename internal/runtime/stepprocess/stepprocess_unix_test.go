@@ -53,7 +53,7 @@ func TestSandboxedUnansweredStart(t *testing.T) {
 // process is lost, as for a process that does not exist yet. A kill of the
 // command that runs reaches it at once.
 func TestSandboxedStopWhileStarting(t *testing.T) {
-	cmd, init := guesttest.Session(t, context.Background())
+	cmd, init := guesttest.Session(t, context.Background(), "sleep", "60")
 	p := StartSandboxed(context.Background(), cmd)
 	m, err := init.Next()
 	require.NoError(t, err)
@@ -80,7 +80,7 @@ func TestSandboxedStopAtStart(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			for range 200 {
-				cmd, init := guesttest.Session(t, context.Background())
+				cmd, init := guesttest.Session(t, context.Background(), "sleep", "60")
 				answered := make(chan struct{})
 				// signal is the signal that init received after it
 				// answered, or nil once the stream closed.
