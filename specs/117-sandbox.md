@@ -526,8 +526,8 @@ both values. So does `dagu sandbox shell` of a sandbox whose `memory` is over
 - Deleting a namespace deletes none of its named sandboxes. They stay on the host
   under the name of the namespace, and this section applies to them as to others.
   A person stops and deletes them with the [commands](#commands) or on the
-  [page](#ui-and-rest-api). No step or shell makes a sandbox in a namespace that
-  does not exist.
+  [page](#ui-and-rest-api), by the exact name of the namespace, case included. No
+  step or shell makes a sandbox in a namespace that does not exist.
 
 A DAG run leaves nothing on the host that this section does not count, except its
 working directory, logs, and artifacts.

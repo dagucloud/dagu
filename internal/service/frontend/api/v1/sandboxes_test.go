@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -31,7 +32,8 @@ import (
 )
 
 // fakeSandboxHost is a host with the sandboxes of sandboxes, of which the
-// one called busy is in use.
+// one called busy is in use. Like a file system that ignores case, as on
+// macOS, a stop or a deletion finds a sandbox by any spelling of its names.
 type fakeSandboxHost struct {
 	sandboxes []owner.Info
 
@@ -63,7 +65,7 @@ func (h *fakeSandboxHost) Delete(_ context.Context, namespace, name string) erro
 
 func (h *fakeSandboxHost) act(action, namespace, name string) error {
 	if !slices.ContainsFunc(h.sandboxes, func(s owner.Info) bool {
-		return s.Namespace == namespace && s.Name == name
+		return strings.EqualFold(s.Namespace, namespace) && strings.EqualFold(s.Name, name)
 	}) {
 		return owner.ErrNotFound
 	}
@@ -264,9 +266,9 @@ func TestSandboxes_Workspaces(t *testing.T) {
 // whose DAGs the caller can see, by namespace and name, the host check
 // needs one such namespace, and a stop needs the right to run the DAGs of
 // the namespace that it names. The sandboxes of a namespace that no longer
-// exists take the role of a caller in every namespace, and are hidden from
-// one without such a role. The audit log names the namespace of each stop
-// and deletion.
+// exists take the role of a caller in every namespace, are hidden from one
+// without such a role, and answer only the exact name of the namespace.
+// The audit log names the namespace of each stop and deletion.
 func TestSandboxes_Namespaces(t *testing.T) {
 	t.Parallel()
 	host := newFakeSandboxHost(
@@ -309,6 +311,9 @@ func TestSandboxes_Namespaces(t *testing.T) {
 	server.Client().Post("/api/v1/sandboxes/Payments/dev/stop", nil).WithBearerToken(operator).ExpectStatus(http.StatusNoContent).Send(t)
 
 	server.Client().Post("/api/v1/sandboxes/gone/old/stop", nil).WithBearerToken(operator).ExpectStatus(http.StatusNotFound).Send(t)
+	// Only the exact name reaches a namespace that no longer exists, as a
+	// policy of auth.external tells GONE from gone.
+	server.Client().Delete("/api/v1/sandboxes/GONE/old").WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
 	server.Client().Post("/api/v1/sandboxes/gone/old/stop", nil).WithBearerToken(everyOperator).ExpectStatus(http.StatusNoContent).Send(t)
 	server.Client().Delete("/api/v1/sandboxes/gone/old").WithBearerToken(everyOperator).ExpectStatus(http.StatusForbidden).Send(t)
 	server.Client().Delete("/api/v1/sandboxes/gone/old").WithBearerToken(admin).ExpectStatus(http.StatusNoContent).Send(t)

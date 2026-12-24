@@ -45,19 +45,22 @@ func TestSandboxCommandOff(t *testing.T) {
 
 // TestSandboxDeletedNamespace checks that ls, stop, and rm reach a sandbox
 // whose namespace no longer exists, which a namespace delete leaves on the
-// host, until its last sandbox is deleted. A name that no namespace can
-// have reaches no sandbox, and a shell makes no sandbox in a namespace that
-// does not exist.
+// host, by the exact name of the namespace and until its last sandbox is
+// deleted. A shell makes no sandbox in a namespace that does not exist.
 func TestSandboxDeletedNamespace(t *testing.T) {
 	t.Parallel()
 	h := newSandboxesHome(t, true)
 	box := makeSandbox(t, h, "gone", "old")
 	commands := []*cobra.Command{Sandbox()}
 
-	// "." would lead to the folder of the namespace gone.
-	_, _, err := h.runDagu(t, commands, "sandbox", "rm", "--namespace", ".", "gone")
-	require.EqualError(t, err, `no namespace can have the name "."`)
-	require.DirExists(t, box)
+	for _, refused := range []struct{ ns, name string }{
+		{".", "gone"},   // would be the folder of the namespace gone
+		{"GONE", "old"}, // would be the sandbox on macOS, which ignores case
+	} {
+		_, _, err := h.runDagu(t, commands, "sandbox", "rm", "--namespace", refused.ns, refused.name)
+		require.ErrorContains(t, err, `namespace "`+refused.ns+`" does not exist`)
+		require.DirExists(t, box)
+	}
 
 	stdout, _, err := h.runDagu(t, commands, "sandbox", "ls", "--namespace", "gone")
 	require.NoError(t, err)

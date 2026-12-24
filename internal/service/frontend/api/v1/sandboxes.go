@@ -25,8 +25,9 @@ import (
 // SandboxHost manages the named sandboxes of the host that the server runs
 // on (Spec 117, "UI and REST API").
 type SandboxHost interface {
-	// List returns the sandboxes of the namespace called namespace, or of
-	// every namespace when it is empty.
+	// List returns the sandboxes of the namespace called namespace, or,
+	// when it is empty, of every namespace, each with the name of its
+	// namespace exactly as the host keeps it.
 	List(ctx context.Context, namespace string) ([]owner.Info, error)
 	// Stop stops a sandbox and keeps its files. It returns an error that
 	// wraps owner.ErrInUse or owner.ErrNotFound when it cannot.
@@ -289,11 +290,8 @@ func (a *API) sandboxAccess(ctx context.Context, ns, name string, allowed func(a
 	case err == nil:
 		role, target = access.Role, access.Namespace
 	case errors.Is(err, namespace.ErrNotFound):
-		// A caller with a role in every namespace sees each one that
-		// exists, so this role reaches only one that no longer does. No
-		// namespace ever had a name that ValidateName refuses.
-		if namespace.ValidateName(ns) == nil {
-			role = auth.ServerRole(user.Role, user.WorkspaceAccess)
+		if role, err = a.deletedNamespaceRole(ctx, user, ns); err != nil {
+			return nil, "", err
 		}
 	default:
 		return nil, "", err
@@ -305,6 +303,28 @@ func (a *API) sandboxAccess(ctx context.Context, ns, name string, allowed func(a
 		return nil, "", errInsufficientPermissions
 	}
 	return withAuditNamespace(ctx, target), target.Name, nil
+}
+
+// deletedNamespaceRole returns the role of user in ns, a namespace that no
+// longer exists: the role of user in every namespace while sandboxes of ns
+// stay on the host, else auth.RoleNone. A caller with a role in every
+// namespace sees each one that exists, so the role reaches only one that
+// no longer does. ns must be exactly the name that the sandboxes keep: a
+// file system that ignores case leads another spelling to them, while the
+// policy of auth.external tells the spellings apart.
+func (a *API) deletedNamespaceRole(ctx context.Context, user *auth.User, ns string) (auth.Role, error) {
+	role := auth.ServerRole(user.Role, user.WorkspaceAccess)
+	if !role.IsSet() {
+		return auth.RoleNone, nil
+	}
+	infos, err := a.sandboxes.List(ctx, "")
+	if err != nil {
+		return auth.RoleNone, err
+	}
+	if !slices.ContainsFunc(infos, func(info owner.Info) bool { return info.Namespace == ns }) {
+		return auth.RoleNone, nil
+	}
+	return role, nil
 }
 
 // SandboxNamespace returns the name of the namespace called name, the

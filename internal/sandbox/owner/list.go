@@ -51,8 +51,9 @@ type Info struct {
 }
 
 // List returns the named sandboxes of namespace on the host, or of every
-// namespace when it is empty, by namespace and name. It reads the folders
-// of the named sandboxes alone, and asks no owner.
+// namespace when it is empty, by namespace and name. With an empty
+// namespace, each has the name of its namespace exactly as its folder has
+// it. It reads the folders of the named sandboxes alone, and asks no owner.
 func List(ctx context.Context, host Host, namespace string) ([]Info, error) {
 	root := filepath.Join(host.Dir, namedDir)
 	namespaces := []string{namespace}

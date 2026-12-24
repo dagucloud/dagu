@@ -85,7 +85,8 @@ func reachesDeletedNamespaces(commandName string) bool {
 // sandboxNamespace returns the namespace that a command of
 // reachesDeletedNamespaces addresses, as other commands find it. One that
 // --namespace or DAGU_NAMESPACE names may also no longer exist, while it
-// has sandboxes on this host.
+// has sandboxes on this host, by its exact name: a file system that ignores
+// case would lead another spelling to the same sandboxes.
 func sandboxNamespace(ctx *Context) (string, error) {
 	if !ctx.Config.NamespacesEnabled {
 		return namespace.DefaultName, nil
@@ -99,11 +100,11 @@ func sandboxNamespace(ctx *Context) (string, error) {
 	if !errors.Is(err, namespace.ErrNotFound) {
 		return p.Name, err
 	}
-	infos, err := owner.List(ctx, sandboxstep.HostOf(ctx.Config), name)
+	infos, err := owner.List(ctx, sandboxstep.HostOf(ctx.Config), "")
 	if err != nil {
 		return "", err
 	}
-	if len(infos) == 0 {
+	if !slices.ContainsFunc(infos, func(info owner.Info) bool { return info.Namespace == name }) {
 		return "", unknownNamespaceError(ctx.Command, name)
 	}
 	return name, nil
