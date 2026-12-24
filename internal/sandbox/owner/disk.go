@@ -71,7 +71,7 @@ type diskFullError struct {
 }
 
 func (e *diskFullError) Error() string {
-	msg := fmt.Sprintf("the images and sandboxes of this host take %s, and sandbox.max_disk is %s: Dagu deleted every image that no sandbox needs and every stopped named sandbox",
+	msg := fmt.Sprintf("the images and sandboxes of this host take %s, and sandbox.max_disk is %s: Dagu deleted every stopped named sandbox, and every image that neither a sandbox nor this step needs",
 		formatBytes(e.used), formatBytes(e.max))
 	if len(e.kept) == 0 {
 		return msg

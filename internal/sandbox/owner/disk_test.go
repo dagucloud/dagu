@@ -95,7 +95,7 @@ func TestFitFull(t *testing.T) {
 	require.NoError(t, err)
 
 	err = s.fit(context.Background(), u, "")
-	require.ErrorContains(t, err, "and sandbox.max_disk is 50.0 MiB")
+	require.ErrorContains(t, err, "and sandbox.max_disk is 50.0 MiB: Dagu deleted every stopped named sandbox, and every image that neither a sandbox nor this step needs")
 	require.ErrorContains(t, err, "Only a person can delete the named sandboxes in which a person opened a shell: default/shell (100.0 MiB)")
 	assert.DirExists(t, kept)
 	assert.Equal(t, []digest.Digest{img}, digests(t, s.images))
