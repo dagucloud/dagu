@@ -20,6 +20,14 @@ Implemented so far, with the switch on:
   one that the dry run reaches, which leaves out the handlers of failure,
   abort, and wait.
 
+Built for Linux, but not yet used by any step:
+
+- The sandbox of a name or of a DAG run of
+  [Which Sandbox a Step Uses](#which-sandbox-a-step-uses),
+  [Life of a Sandbox](#life-of-a-sandbox), the limits of `memory` and `disk` of
+  [Limits](#limits), `sandbox.deny_network`, and the check of the host of
+  [Hosts](#hosts), without `dagu sandbox check`.
+
 ## Scope
 
 This spec defines:
@@ -378,9 +386,10 @@ working directory, logs, and artifacts.
 
 ### Limits
 
-- A process that would take the sandbox over `memory` is killed, or another process
+- A process that takes the sandbox over `memory` is killed, or another process
   of the sandbox is. A step whose command is killed for this fails, and its log
-  names the limit.
+  names the limit. A sandbox that stays over `memory`, as with files in memory,
+  ends.
 - A write that would take the sandbox over `disk` fails as on a full disk. The log
   of the step names the limit. The working directory does not count.
 
