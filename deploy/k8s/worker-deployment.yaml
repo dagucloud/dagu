@@ -41,6 +41,13 @@ spec:
         envFrom:
         - configMapRef:
             name: dagu-config
+        env:
+        # The pods wait for this Secret, then join by themselves.
+        - name: DAGU_WORKER_INVITE
+          valueFrom:
+            secretKeyRef:
+              name: dagu-worker-invite
+              key: invite
         volumeMounts:
         - name: dagu-data
           mountPath: /var/lib/dagu

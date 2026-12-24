@@ -75,7 +75,22 @@ sed -i '' 's|ghcr.io/dagucloud/dagu:latest|dagu:local|g' deploy/k8s/*-deployment
 sed -i '' 's|imagePullPolicy: Always|imagePullPolicy: IfNotPresent|g' deploy/k8s/*-deployment.yaml
 ```
 
-### 2. Verify Deployment
+### 2. Invite the Workers
+
+The coordinator accepts only workers with a credential. Create an invite in the server pod, and store it in the Secret that the worker pods read:
+
+```bash
+kubectl rollout status -n dagu-dev deployment/dagu-server
+
+INVITE=$(kubectl exec -n dagu-dev deploy/dagu-server -- \
+  sudo -E -H -u dagu dagu worker invite --reusable --address dagu-server:50055 |
+  awk '$1 ~ /^dagu1\./ { print $1 }')
+kubectl create secret generic dagu-worker-invite -n dagu-dev --from-literal=invite="${INVITE:?}"
+```
+
+The worker pods show `CreateContainerConfigError` until the Secret exists, then start by themselves. Each one joins with the invite and gets a certificate of its own, also when you scale the workers later. **Delete** under **Invites** on System Status stops new pods from joining.
+
+### 3. Verify Deployment
 
 ```bash
 # Check all pods are running
@@ -92,7 +107,7 @@ kubectl logs -n dagu-dev -l component=server
 kubectl logs -n dagu-dev -l component=worker
 ```
 
-### 3. Access the Web UI
+### 4. Access the Web UI
 
 The server is exposed on NodePort 30080:
 

@@ -4,8 +4,10 @@
 #   FROM ghcr.io/dagucloud/dagu:desktop
 #   RUN apt-get update && apt-get install -y my-app
 #
-# Then, from this directory, start as many desktops as the host has room for:
+# Then, from this directory, choose the token that the desktops present to Dagu,
+# and start as many desktops as the host has room for:
 #
+#   echo "DAGU_PEER_TOKEN=$(openssl rand -hex 32)" > .env
 #   DAGU_DESKTOP_IMAGE=my-desktop docker compose up -d --scale desktop=8
 #
 # and open http://localhost:8080 to create the first admin account. A DAG with
@@ -23,6 +25,8 @@ services:
       # The port stays inside this Compose network. Workers on other hosts
       # need TLS; see deploy/docker/compose.prod.yaml.
       - DAGU_PEER_INSECURE=true
+      - DAGU_PEER_TOKEN=${DAGU_PEER_TOKEN:?set it in .env, as the top of this file says}
+      - DAGU_COORDINATOR_REQUIRE_TOKEN=true
     volumes:
       - dagu-data:/var/lib/dagu
 
@@ -31,6 +35,7 @@ services:
     environment:
       - DAGU_WORKER_COORDINATORS=dagu:50055
       - DAGU_PEER_INSECURE=true
+      - DAGU_PEER_TOKEN=${DAGU_PEER_TOKEN:?set it in .env, as the top of this file says}
       # Let the run in progress finish on stop, rather than leave a form half
       # filled in. The grace period adds worker.shutdown_timeout (60s).
       - DAGU_SIGNAL_DRAIN_TIMEOUT=5m
