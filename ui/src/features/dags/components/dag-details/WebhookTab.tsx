@@ -361,39 +361,56 @@ function WebhookEditor({
     void mutate((key) => Array.isArray(key) && key[1] === '/webhooks');
   }, [mutate]);
 
-  // Fetch webhook
-  const fetchWebhook = useCallback(async () => {
-    try {
-      setIsLoading(true);
-      setError(null);
-      const requestQuery = getRequestQuery();
-      const response = await fetch(
-        `${config.apiURL}/dags/${encodeURIComponent(fileName)}/webhook?${requestQuery}`,
-        { headers: getAuthHeaders() }
-      );
+  // Late responses from a deleted webhook retain only its own save ref.
+  const lastFilterSave = useMemo(
+    () => createRef<WebhookDetails>(),
+    [webhook?.id]
+  );
 
-      if (response.status === 404) {
-        setWebhook(null);
-        return;
-      }
+  const fetchWebhook = useCallback(
+    async (saves?: typeof lastFilterSave) => {
+      const saveAtStart = saves?.current;
+      try {
+        setIsLoading(true);
+        setError(null);
+        const requestQuery = getRequestQuery();
+        const response = await fetch(
+          `${config.apiURL}/dags/${encodeURIComponent(fileName)}/webhook?${requestQuery}`,
+          { headers: getAuthHeaders() }
+        );
 
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(data.message || 'Failed to fetch webhook');
-      }
+        if (response.status === 404) {
+          setWebhook(null);
+          return;
+        }
 
-      const data = await response.json();
-      setWebhook(data);
-    } catch (err) {
-      if (err instanceof Error && err.message.includes('404')) {
-        setWebhook(null);
-      } else {
-        setError(err instanceof Error ? err.message : 'Failed to load webhook');
+        if (!response.ok) {
+          const data = await response.json().catch(() => ({}));
+          throw new Error(data.message || 'Failed to fetch webhook');
+        }
+
+        const data: WebhookDetails = await response.json();
+        // A Retry can read the old snapshot while the PUT is still pending.
+        const saved = saves?.current;
+        setWebhook(
+          saved && saved !== saveAtStart && saved.id === data.id
+            ? { ...data, jqFilter: saved.jqFilter }
+            : data
+        );
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('404')) {
+          setWebhook(null);
+        } else {
+          setError(
+            err instanceof Error ? err.message : 'Failed to load webhook'
+          );
+        }
+      } finally {
+        setIsLoading(false);
       }
-    } finally {
-      setIsLoading(false);
-    }
-  }, [config.apiURL, fileName, getAuthHeaders, getRequestQuery]);
+    },
+    [config.apiURL, fileName, getAuthHeaders, getRequestQuery]
+  );
 
   useEffect(() => {
     fetchWebhook();
@@ -409,11 +426,6 @@ function WebhookEditor({
 
   // Settings snapshots include changes from other clients. Only a conflicting
   // local PUT during this request makes the snapshot's filter ambiguous.
-  // Late responses from a deleted webhook retain only its own save ref.
-  const lastFilterSave = useMemo(
-    () => createRef<WebhookDetails>(),
-    [webhook?.id]
-  );
   const saveAtStart = lastFilterSave.current;
   const updateSettings = (data: WebhookDetails) => {
     const saved = lastFilterSave.current;
@@ -803,7 +815,11 @@ function WebhookEditor({
           </CardDescription>
         </CardHeader>
         <CardContent className="px-4 pb-3 pt-2">
-          <Button variant="outline" size="sm" onClick={fetchWebhook}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => fetchWebhook(lastFilterSave)}
+          >
             <I18nText text={'Retry'} />
           </Button>
         </CardContent>

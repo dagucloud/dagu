@@ -13,8 +13,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,11 +29,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/command"
 	"github.com/dagucloud/dagu/v2/internal/webhooksig"
 )
 
@@ -187,8 +183,6 @@ func digestOf(token string) string {
 type fakeRuns struct {
 	// unavailable makes DAG report the namespace unavailable.
 	unavailable atomic.Bool
-	dagReads    atomic.Int32
-	repo        *persis.DAGRepository
 	mu          sync.Mutex
 	queued      int
 	err         error
@@ -199,11 +193,7 @@ type enqueued struct {
 	dagName, runID, params string
 }
 
-func (r *fakeRuns) DAG(ctx context.Context, wh *auth.Webhook) (*ir.DAG, error) {
-	r.dagReads.Add(1)
-	if r.repo != nil {
-		return r.repo.GetDetails(ctx, wh.DAGName, persis.DAGLoadOptions{})
-	}
+func (r *fakeRuns) DAG(_ context.Context, wh *auth.Webhook) (*ir.DAG, error) {
 	if r.unavailable.Load() {
 		return nil, publicwebhook.ErrUnavailable
 	}
@@ -252,11 +242,6 @@ const testMaxPayloadSize = 1024
 
 func newHarness(t *testing.T, maxHooks int) *harness {
 	t.Helper()
-	return newHarnessWithLog(t, maxHooks, testutil.NewMemoryBackend().Collection("public_webhooks"))
-}
-
-func newHarnessWithLog(t *testing.T, maxHooks int, log persis.Collection) *harness {
-	t.Helper()
 	enc, err := crypto.NewEncryptor("test-key")
 	require.NoError(t, err)
 	backend := testutil.NewMemoryBackend()
@@ -267,7 +252,7 @@ func newHarnessWithLog(t *testing.T, maxHooks int, log persis.Collection) *harne
 		cloud:    newFakeCloud(t, maxHooks),
 		col:      col,
 		webhooks: webhooks,
-		log:      store.NewPublicWebhookStore(log),
+		log:      store.NewPublicWebhookStore(testutil.NewMemoryBackend().Collection("public_webhooks")),
 		runs:     &fakeRuns{},
 	}
 	h.svc = publicwebhook.New(publicwebhook.Config{
@@ -339,180 +324,6 @@ func deliveryFrame(id, hook string, header map[string]string, body string) map[s
 	}
 }
 
-type brokenDeliveryLog struct {
-	persis.Collection
-	writing chan struct{}
-	resume  chan struct{}
-	failed  chan struct{}
-}
-
-func (c *brokenDeliveryLog) Get(ctx context.Context, id string) (*persis.Record, error) {
-	if strings.HasPrefix(id, "log/") {
-		return nil, persis.ErrCorrupt
-	}
-	return c.Collection.Get(ctx, id)
-}
-
-func (c *brokenDeliveryLog) Create(ctx context.Context, rec *persis.Record) error {
-	if strings.HasPrefix(rec.ID, "started/") {
-		close(c.writing)
-		select {
-		case <-c.resume:
-		case <-ctx.Done():
-			close(c.failed)
-			return ctx.Err()
-		}
-	}
-	return c.Collection.Create(ctx, rec)
-}
-
-func TestServiceDisconnectedEnqueue(t *testing.T) {
-	log := &brokenDeliveryLog{
-		Collection: testutil.NewMemoryBackend().Collection("public_webhooks"),
-		writing:    make(chan struct{}), resume: make(chan struct{}), failed: make(chan struct{}),
-	}
-	h := newHarnessWithLog(t, 1, log)
-	wh := h.addWebhook(t, "job", &auth.WebhookPublic{Token: "one", CreatedAt: time.Now()})
-	h.run(t)
-	ws := h.cloud.relay(t)
-	ws.next(t, "hooks")
-	frame := deliveryFrame("original", hookOf(wh), nil, `{}`)
-	ws.write(t, frame)
-	select {
-	case <-log.writing:
-	case <-time.After(5 * time.Second):
-		t.Fatal("unreadable display log blocked first enqueue")
-	}
-	require.NoError(t, ws.ws.CloseNow())
-	_, err := h.webhooks.UpdateByDAGName(t.Context(), wh.DAGName, func(current *auth.Webhook) error {
-		current.JQFilter = "false"
-		return nil
-	})
-	require.NoError(t, err)
-	ws = h.cloud.relay(t)
-	ws.next(t, "hooks")
-	ws.write(t, frame)
-	close(log.resume)
-	require.Equal(t, "started", ws.next(t, "delivered")["outcome"])
-	select {
-	case <-log.failed:
-		t.Fatal("disconnect canceled the completion write")
-	default:
-	}
-	reopened := store.NewPublicWebhookStore(log.Collection)
-	started, err := reopened.Started(t.Context(), wh.ID, "original")
-	require.NoError(t, err)
-	require.True(t, started)
-	visible, err := reopened.Log(t.Context(), wh.ID)
-	require.NoError(t, err)
-	require.Empty(t, visible.Deliveries)
-	h.runs.mu.Lock()
-	defer h.runs.mu.Unlock()
-	require.Len(t, h.runs.enqueued, 1)
-}
-
-type replayReadFailure struct {
-	persis.Collection
-	failNext atomic.Bool
-}
-
-func (c *replayReadFailure) Get(ctx context.Context, id string) (*persis.Record, error) {
-	if strings.HasPrefix(id, "started/") && c.failNext.Swap(false) {
-		return nil, persis.ErrCorrupt
-	}
-	return c.Collection.Get(ctx, id)
-}
-
-func TestServiceWebhookFilterRedelivery(t *testing.T) {
-	col := &replayReadFailure{Collection: testutil.NewMemoryBackend().Collection("public_webhooks")}
-	h := newHarnessWithLog(t, 2, col)
-	dir := t.TempDir()
-	h.runs.repo = persis.NewDAGRepository(filedag.NewStore(dir, filedag.WithSkipExamples(true)), persis.DAGRepositoryOptions{})
-	path := filepath.Join(dir, "nightly.yaml")
-	require.NoError(t, os.WriteFile(path, []byte("name: original-name\nsteps:\n  - name: check\n    command: echo ok\n"), 0o600))
-	wh := h.addWebhook(t, "nightly", &auth.WebhookPublic{Token: "one", CreatedAt: time.Now()})
-	other := h.addWebhook(t, "other", &auth.WebhookPublic{Token: "two", CreatedAt: time.Now()})
-	h.run(t)
-	ws := h.cloud.relay(t)
-	ws.next(t, "hooks")
-	frame := deliveryFrame("original", hookOf(wh), nil, `{}`)
-	started := func() {
-		t.Helper()
-		ws.write(t, frame)
-		outcome := ws.next(t, "delivered")["outcome"]
-		logged := h.delivery(t, wh.ID)
-		require.Equal(t, "started", outcome, logged.Error)
-		require.Equal(t, publicwebhook.OutcomeStarted, logged.Outcome)
-		require.Equal(t, "original", logged.RunID)
-	}
-	// The first run fills the queue. A lost ACK must not turn its
-	// redelivery into a waiting entry, even before the filter changes.
-	h.runs.set(99, nil)
-	started()
-	h.runs.set(100, nil)
-	// The recent log can still confirm the enqueue during a bucket outage.
-	col.failNext.Store(true)
-	started()
-	require.False(t, col.failNext.Load())
-	for _, hook := range []*auth.Webhook{wh, other} {
-		_, err := h.webhooks.UpdateByDAGName(t.Context(), hook.DAGName, func(current *auth.Webhook) error {
-			current.JQFilter = "false"
-			return nil
-		})
-		require.NoError(t, err)
-	}
-	started()
-	ws.write(t, deliveryFrame("original", hookOf(other), nil, `{}`))
-	require.Equal(t, "ignored", ws.next(t, "delivered")["outcome"])
-	assert.Empty(t, h.delivery(t, other.ID).RunID)
-	for i := range publicwebhook.LogSize {
-		ws.write(t, deliveryFrame(fmt.Sprintf("new-%d", i), hookOf(wh), nil, `{}`))
-		require.Equal(t, "ignored", ws.next(t, "delivered")["outcome"])
-	}
-	log, err := h.log.Log(t.Context(), wh.ID)
-	require.NoError(t, err)
-	require.Len(t, log.Deliveries, publicwebhook.LogSize)
-	for _, d := range log.Deliveries {
-		assert.Equal(t, publicwebhook.OutcomeSkipped, d.Outcome)
-		assert.Empty(t, d.RunID)
-	}
-	// Reconnect without relying on a current DAG definition or its run name.
-	require.NoError(t, ws.ws.CloseNow())
-	ws = h.cloud.relay(t)
-	ws.next(t, "hooks")
-	require.NoError(t, os.WriteFile(path, []byte("name: renamed\nsteps:\n  - name: check\n    command: echo ok\n"), 0o600))
-	h.runs.set(0, nil)
-	col.failNext.Store(true)
-	ws.write(t, frame)
-	require.Equal(t, "retry", ws.next(t, "delivered")["outcome"])
-	unchanged, err := h.log.Log(t.Context(), wh.ID)
-	require.NoError(t, err)
-	require.Equal(t, log, unchanged)
-	started()
-	require.NoError(t, os.WriteFile(path, []byte("steps: ["), 0o600))
-	ws.write(t, deliveryFrame("invalid-yaml", hookOf(wh), nil, `{}`))
-	require.Equal(t, "ignored", ws.next(t, "delivered")["outcome"])
-	// A direct trigger using the same run ID has no relay delivery.
-	require.NoError(t, h.runs.Enqueue(t.Context(), wh, nil, "direct", ""))
-	ws.write(t, deliveryFrame("direct", hookOf(wh), nil, `{}`))
-	require.Equal(t, "ignored", ws.next(t, "delivered")["outcome"])
-	assert.Empty(t, h.delivery(t, wh.ID).RunID)
-	require.NoError(t, h.webhooks.Delete(t.Context(), wh.ID))
-	replacement := h.addWebhook(t, wh.DAGName, &auth.WebhookPublic{Token: "new", CreatedAt: time.Now()})
-	_, err = h.webhooks.UpdateByDAGName(t.Context(), replacement.DAGName, func(current *auth.Webhook) error {
-		current.JQFilter = "false"
-		return nil
-	})
-	require.NoError(t, err)
-	ws.write(t, deliveryFrame("original", hookOf(replacement), nil, `{}`))
-	require.Equal(t, "ignored", ws.next(t, "delivered")["outcome"])
-	assert.Empty(t, h.delivery(t, replacement.ID).RunID)
-	assert.EqualValues(t, 1, h.runs.dagReads.Load())
-	h.runs.mu.Lock()
-	defer h.runs.mu.Unlock()
-	require.Len(t, h.runs.enqueued, 2)
-}
-
 func TestServiceWebhookFilter(t *testing.T) {
 	h := newHarness(t, 1)
 	wh := h.addWebhook(t, "nightly", &auth.WebhookPublic{Token: "token-1", CreatedAt: time.Now()})
@@ -564,15 +375,24 @@ func TestServiceWebhookFilter(t *testing.T) {
 	deliver("main", `{"object_kind":"push","ref":"refs/heads/main"}`, "started", publicwebhook.OutcomeStarted)
 	setFilter(`.event.comment | test("^/deploy(\\s|$)"; "i")`)
 	deliver("ignore-comment", `{"event":{"comment":"/deployment"}}`, "ignored", publicwebhook.OutcomeSkipped)
-	deliver("command", `{"event":{"comment":"/DEPLOY prod"}}`, "started", publicwebhook.OutcomeStarted)
+	const body = `{"event":{"comment":"/DEPLOY prod"}}`
+	deliver("command", body, "started", publicwebhook.OutcomeStarted)
+	// A lost ACK can bring back the same delivery. Reapply admission, then
+	// leave deduplication to the scheduler with the original delivery ID.
+	setFilter("false")
+	deliver("command", body, "ignored", publicwebhook.OutcomeSkipped)
+	deliver("new", body, "ignored", publicwebhook.OutcomeSkipped)
+	setFilter("true")
+	deliver("command", body, "started", publicwebhook.OutcomeStarted)
 	setFilter("")
 	frame = bytes.Replace(frame, []byte(`"utf8"`), []byte(`"unfiltered"`), 1)
 	require.NoError(t, ws.ws.Write(t.Context(), websocket.MessageText, frame))
 	assert.Equal(t, "started", ws.next(t, "delivered")["outcome"])
 	h.runs.mu.Lock()
 	defer h.runs.mu.Unlock()
-	require.Len(t, h.runs.enqueued, 3)
-	assert.Equal(t, "unfiltered", h.runs.enqueued[2].runID)
+	require.Len(t, h.runs.enqueued, 4)
+	assert.Equal(t, "unfiltered", h.runs.enqueued[3].runID)
+	assert.Equal(t, h.runs.enqueued[1], h.runs.enqueued[2])
 	assert.Equal(t, "command", h.runs.enqueued[1].runID)
 	assert.Equal(t, `WEBHOOK_PAYLOAD="{\"event\":{\"comment\":\"/DEPLOY prod\"}}" WEBHOOK_HEADERS="{}"`, h.runs.enqueued[1].params)
 	assert.Equal(t, "main", h.runs.enqueued[0].runID)

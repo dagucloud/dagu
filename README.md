@@ -844,6 +844,10 @@ request body, before unwrapping `payload`. Only a single boolean `true` passes
 the original request on to run admission. A miss returns HTTP 204 for direct
 deliveries or **Skipped** for public deliveries, without creating or queuing
 a run. A blank filter accepts all otherwise eligible deliveries.
+Changing the filter leaves queued runs, running tasks and their retries alone.
+If the relay sends a delivery again, the current filter applies. A miss logs
+**Skipped** for that delivery; a match uses the same delivery ID so the
+scheduler can recognize the existing run.
 
 For a body such as `{"comment":"/deploy staging"}`, use this rule to find
 `/deploy` anywhere in the comment, including inside `/deployment`:
@@ -874,11 +878,20 @@ backslashes again:
   `test`. Arguments must be literal strings. The first three match case
   sensitively. `test` uses Go regular expressions and accepts only `"i"` as
   an optional second argument for case-insensitive matching.
+  All `test` expressions in a filter share a budget of 4,096 units before
+  compilation. Each syntax node costs at least one unit; literals and character
+  classes cost one per rune or range endpoint. Counted repeats charge the
+  repeated expression for the maximum count (minimum for an open upper bound,
+  at least once). Nested counts multiply.
 - Missing paths, `null` and non-string inputs make that predicate `false`.
   Other functions, arbitrary pipes, interpolation and iteration are rejected.
-- Filters are limited to 4 KiB of UTF-8. With a filter enabled, send one JSON
-  value. Numbers longer than 512 bytes or evaluation errors reject the
-  delivery without starting a run.
+- Direct POSTs to `/api/v1/webhooks/{fileName}` and
+  `/api/v1/webhooks/{namespace}/{fileName}` require a JSON object. If present,
+  `payload` must be an object and `dagRunId` a string. Public URLs do not
+  require this envelope. With a filter enabled, public deliveries must contain
+  one JSON value. Both paths evaluate the original JSON, not just `payload`.
+- Filters are limited to 4 KiB of UTF-8. With a filter enabled, numbers longer
+  than 512 bytes or evaluation errors reject the delivery without starting a run.
 - With MCP, use `dagu_read` with `target: "webhook_filter"` and `dagu_change`
   with `type: "set_webhook_filter"`, the DAG `name` and `jqFilter`. Changes
   default to preview; use `mode: "apply"` to save and `jqFilter: ""` to clear.

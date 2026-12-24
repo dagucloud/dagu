@@ -311,31 +311,26 @@ func (svc *Service) changeWebhookFilter(ctx context.Context, input changeInput) 
 		if _, err := svc.webhookFilter(ctx, input.Name); err != nil {
 			return nil, nil, err
 		}
-		if err := webhookfilter.Validate(*input.JQFilter); err != nil {
-			return nil, nil, &frontendapi.Error{HTTPStatus: http.StatusBadRequest, Message: err.Error()}
+		if err := webhookfilter.Validate(input.JQFilter); err != nil {
+			return nil, nil, frontendapi.NewAPIError(http.StatusBadRequest, daguapi.ErrorCodeBadRequest, err)
 		}
 		return resultWithLinks("Webhook filter is valid. Re-run with mode=apply to save it."), output, nil
 	}
 
 	resp, err := svc.apiIn(ctx).ConfigureDAGWebhookFilter(ctx, daguapi.ConfigureDAGWebhookFilterRequestObject{
 		FileName: input.Name,
-		Body:     &daguapi.WebhookFilterRequest{JqFilter: input.JQFilter},
+		Body:     &daguapi.WebhookFilterRequest{JqFilter: &input.JQFilter},
 	})
 	if err != nil {
 		return nil, nil, err
 	}
-	switch r := resp.(type) {
-	case daguapi.ConfigureDAGWebhookFilter200JSONResponse:
-		output["applied"] = true
-		output["jqFilter"] = r.JqFilter
-		return resultWithLinks("Webhook filter saved."), output, nil
-	case daguapi.ConfigureDAGWebhookFilter400JSONResponse:
-		return nil, nil, &frontendapi.Error{HTTPStatus: http.StatusBadRequest, Message: r.Message}
-	case daguapi.ConfigureDAGWebhookFilter404JSONResponse:
-		return nil, nil, &frontendapi.Error{HTTPStatus: http.StatusNotFound, Message: r.Message}
-	default:
+	wh, ok := resp.(daguapi.ConfigureDAGWebhookFilter200JSONResponse)
+	if !ok {
 		return nil, nil, fmt.Errorf("unexpected configure webhook filter response %T", resp)
 	}
+	output["applied"] = true
+	output["jqFilter"] = wh.JqFilter
+	return resultWithLinks("Webhook filter saved."), output, nil
 }
 
 func (svc *Service) changeDAGProfile(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
@@ -675,7 +670,7 @@ func parseChangeToolInput(raw json.RawMessage, namespaces bool) (changeInput, *c
 		case changeFieldProfile:
 			input.Profile = strings.TrimSpace(text)
 		case changeFieldJQFilter:
-			input.JQFilter = &text
+			input.JQFilter = text
 		case changeFieldWorkspace:
 			input.Workspace = strings.TrimSpace(text)
 		case changeFieldPath:

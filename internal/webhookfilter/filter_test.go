@@ -41,6 +41,25 @@ func TestRestrictedSyntax(t *testing.T) {
 	assert.ErrorIs(t, err, ErrTooLong)
 }
 
+func TestRegexpBudget(t *testing.T) {
+	// One repeat node plus 819 copies of a five-rune literal.
+	const full = `.x | test("(?:abcde){819}")`
+	const half = `.x | test("(?:abcd){512}")`
+	require.NoError(t, Validate(full))
+	require.NoError(t, Validate(half))
+	for _, rule := range []string{
+		`(` + full + `) or (.x | test("a"))`,
+		`(` + half + `) and (` + half + `)`,
+		`.x | test("(?:abcdefghij){500,}")`,
+		`.x | test("(?:(?:abcdefghij){20}){0,50}")`,
+	} {
+		require.ErrorIs(t, Validate(rule), ErrInvalidFilter)
+		ok, err := Match(t.Context(), rule, []byte(`{"x":"a"}`))
+		require.ErrorIs(t, err, ErrInvalidFilter)
+		require.False(t, ok)
+	}
+}
+
 func TestStringPredicates(t *testing.T) {
 	const contains = `.comment | contains("/deploy")`
 	const command = `.comment | test("^/deploy(\\s|$)"; "i")`

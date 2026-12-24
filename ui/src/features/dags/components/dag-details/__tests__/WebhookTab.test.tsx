@@ -537,6 +537,57 @@ describe('WebhookTab', () => {
     expect(screen.getByLabelText('Filter')).toHaveValue(draft);
   });
 
+  it.each(['.saved', ''])(
+    'keeps a confirmed PUT (%s) over an older Retry, then accepts external changes',
+    async (jqFilter) => {
+      const original = { ...webhook, jqFilter: '.old' };
+      current = original;
+      renderTab();
+      const field = await screen.findByLabelText('Filter');
+      const put = deferred();
+      clientPut.mockReturnValueOnce(put.promise);
+      if (jqFilter) {
+        fireEvent.change(field, { target: { value: jqFilter } });
+      }
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: jqFilter ? 'Save filter' : 'Clear filter',
+        })
+      );
+
+      async function retry(snapshot: Promise<Response>) {
+        fetchMock.mockReturnValueOnce(json({ message: 'offline' }, 500));
+        fireEvent.click(screen.getByRole('switch'));
+        fireEvent.click(
+          within(await screen.findByRole('dialog')).getByRole('button', {
+            name: 'Disable',
+          })
+        );
+        const button = await screen.findByRole('button', { name: 'Retry' });
+        fetchMock.mockReturnValueOnce(snapshot);
+        fireEvent.click(button);
+      }
+
+      const read = deferred<Response>();
+      await retry(read.promise);
+      await act(async () => {
+        put.resolve({ data: { ...original, jqFilter } });
+        await put.promise;
+      });
+      read.resolve(await json(original));
+      expect(await screen.findByLabelText('Filter')).toHaveValue(jqFilter);
+      expect(
+        screen.getByRole('button', { name: 'Save filter' })
+      ).toBeDisabled();
+      expect(
+        screen.getByRole('button', { name: 'Clear filter' })
+      ).toHaveProperty('disabled', !jqFilter);
+
+      await retry(json({ ...original, jqFilter: '.external' }));
+      expect(await screen.findByLabelText('Filter')).toHaveValue('.external');
+    }
+  );
+
   // parity:webhook-loading-error
   it('shows the load error and loads again on Retry', async () => {
     let failing = true;

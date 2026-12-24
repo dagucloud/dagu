@@ -4,12 +4,9 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"hash/crc32"
-	"maps"
 	"slices"
 	"time"
 
@@ -22,9 +19,6 @@ var _ publicwebhook.Store = (*PublicWebhookStore)(nil)
 const (
 	publicWebhookStatusID  = "status"
 	publicWebhookLogPrefix = "log/"
-	// RFC 028 bounds redelivery by time, not by the number of later arrivals.
-	replayWindow  = 7 * 24 * time.Hour
-	replayBuckets = 1024
 )
 
 // PublicWebhookStore implements [publicwebhook.Store] over a collection.
@@ -44,108 +38,36 @@ func (s *PublicWebhookStore) Log(ctx context.Context, webhookID string) (publicw
 	return log, err
 }
 
-// The webhook UUID identifies its namespace on the relay. Spread started
-// IDs across small records so a miss reads one bucket, not a week of IDs.
-// The checksum only selects the bucket; membership uses the complete ID.
-func replayBucket(webhookID, deliveryID string) string {
-	return fmt.Sprintf("started/%s/%d", webhookID, crc32.ChecksumIEEE([]byte(deliveryID))%replayBuckets)
-}
-
-// Started reports whether this public delivery started a run. A direct
-// trigger can use the same run ID but has no public delivery.
-func (s *PublicWebhookStore) Started(ctx context.Context, webhookID, deliveryID string) (bool, error) {
-	var expires map[string]int64
-	_, bucketErr := getRecord(ctx, s.col, replayBucket(webhookID, deliveryID), &expires)
-	if bucketErr == nil && expires[deliveryID] > time.Now().UnixNano() {
-		return true, nil
-	}
-	// Older schedulers only recorded recent completions in the display log.
-	// An unreadable log must not block a new delivery.
-	if log, logErr := s.Log(ctx, webhookID); logErr == nil {
-		for _, d := range log.Deliveries {
-			if d.ID == deliveryID && d.Outcome == publicwebhook.OutcomeStarted {
-				return true, nil
-			}
-		}
-	}
-	// A missing bucket is a miss; a failed read leaves admission undecided.
-	return false, bucketErr
-}
-
-// MarkStarted keeps the original delivery ID until the relay stops retrying.
-func (s *PublicWebhookStore) MarkStarted(ctx context.Context, webhookID string, d publicwebhook.Delivery) error {
-	until := d.Received.Add(replayWindow).UnixNano()
-	now := time.Now().UnixNano()
-	if d.Outcome != publicwebhook.OutcomeStarted || until <= now {
-		return nil
-	}
-	return updateRecord(ctx, s.col, replayBucket(webhookID, d.ID), func(expires *map[string]int64) error {
-		if *expires == nil {
-			*expires = make(map[string]int64)
-		}
-		maps.DeleteFunc(*expires, func(_ string, expiry int64) bool { return expiry <= now })
-		(*expires)[d.ID] = until
-		return nil
-	})
-}
-
 // AddDelivery puts d first in a webhook's log, replacing an entry for the
 // same delivery, and keeps the latest LogSize.
 func (s *PublicWebhookStore) AddDelivery(ctx context.Context, webhookID string, d publicwebhook.Delivery) error {
-	return updateRecord(ctx, s.col, publicWebhookLogPrefix+webhookID, func(log *publicwebhook.Log) error {
-		for _, previous := range log.Deliveries {
-			if previous.ID == d.ID && previous.Outcome == publicwebhook.OutcomeStarted && d.Outcome != publicwebhook.OutcomeStarted {
-				return nil
-			}
-		}
+	return updateRecord(ctx, s.col, publicWebhookLogPrefix+webhookID, func(log *publicwebhook.Log) {
 		earlier := slices.DeleteFunc(log.Deliveries, func(e publicwebhook.Delivery) bool { return e.ID == d.ID })
-		if len(earlier) == publicwebhook.LogSize {
-			// Preserve completions written by an older scheduler or during a bucket outage.
-			if err := s.MarkStarted(ctx, webhookID, earlier[len(earlier)-1]); err != nil {
-				return err
-			}
-			earlier = earlier[:len(earlier)-1]
-		}
-		log.Deliveries = append([]publicwebhook.Delivery{d}, earlier...)
-		return nil
+		log.Deliveries = append([]publicwebhook.Delivery{d}, earlier[:min(len(earlier), publicwebhook.LogSize-1)]...)
 	})
 }
 
 // AddMissed adds to a webhook's missed counts.
 func (s *PublicWebhookStore) AddMissed(ctx context.Context, webhookID string, expired, refused int, at time.Time) error {
-	return updateRecord(ctx, s.col, publicWebhookLogPrefix+webhookID, func(log *publicwebhook.Log) error {
+	return updateRecord(ctx, s.col, publicWebhookLogPrefix+webhookID, func(log *publicwebhook.Log) {
 		if log.Missed.Expired == 0 && log.Missed.Refused == 0 {
 			log.Missed.Since = at
 		}
 		log.Missed.Expired += expired
 		log.Missed.Refused += refused
-		return nil
 	})
 }
 
 // ClearMissed dismisses a webhook's missed counts.
 func (s *PublicWebhookStore) ClearMissed(ctx context.Context, webhookID string) error {
-	return updateRecord(ctx, s.col, publicWebhookLogPrefix+webhookID, func(log *publicwebhook.Log) error {
+	return updateRecord(ctx, s.col, publicWebhookLogPrefix+webhookID, func(log *publicwebhook.Log) {
 		log.Missed = publicwebhook.Missed{}
-		return nil
 	})
 }
 
 // DeleteLog removes a webhook's log.
 func (s *PublicWebhookStore) DeleteLog(ctx context.Context, webhookID string) error {
-	if err := s.col.Delete(ctx, publicWebhookLogPrefix+webhookID); err != nil {
-		return err
-	}
-	ids, err := recordIDs(ctx, s.col, "started/"+webhookID+"/")
-	if err != nil {
-		return err
-	}
-	for _, id := range ids {
-		if err := s.col.Delete(ctx, id); err != nil {
-			return err
-		}
-	}
-	return nil
+	return s.col.Delete(ctx, publicWebhookLogPrefix+webhookID)
 }
 
 // Status returns the relay's status; the zero Status before any.
@@ -184,16 +106,14 @@ func getRecord[T any](ctx context.Context, col persis.Collection, id string, v *
 // updateRecord applies mutate to record id, or to the zero value when there
 // is none, and stores the result. A concurrent update from another process
 // is never overwritten: mutate runs again on the newer record.
-func updateRecord[T any](ctx context.Context, col persis.Collection, id string, mutate func(*T) error) error {
+func updateRecord[T any](ctx context.Context, col persis.Collection, id string, mutate func(*T)) error {
 	return retryConflict(ctx, func(ctx context.Context) error {
 		var v T
 		rec, err := getRecord(ctx, col, id, &v)
 		if err != nil {
 			return err
 		}
-		if err := mutate(&v); err != nil {
-			return err
-		}
+		mutate(&v)
 		data, err := persis.Encode(v)
 		if err != nil {
 			return err
@@ -201,9 +121,6 @@ func updateRecord[T any](ctx context.Context, col persis.Collection, id string, 
 		if rec == nil {
 			now := time.Now().UTC()
 			return col.Create(ctx, &persis.Record{ID: id, Data: data, CreatedAt: now, UpdatedAt: now})
-		}
-		if bytes.Equal(rec.Data, data) {
-			return nil
 		}
 		err = col.CompareAndSwap(ctx, id, rec.Data, data)
 		if errors.Is(err, persis.ErrNotFound) {

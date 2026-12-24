@@ -270,16 +270,16 @@ func (a *API) ConfigureDAGWebhookFilter(ctx context.Context, request api.Configu
 		return nil, err
 	}
 	if request.Body == nil || request.Body.JqFilter == nil {
-		return api.ConfigureDAGWebhookFilter400JSONResponse{Code: api.ErrorCodeBadRequest, Message: "jqFilter is required"}, nil
+		return nil, &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeBadRequest, Message: "jqFilter is required"}
 	}
 	wh, err := hooks.ConfigureWebhookFilter(ctx, request.FileName, *request.Body.JqFilter, request.Body.ExpectedWebhookId)
 	switch {
 	case errors.Is(err, authservice.ErrWebhookReplaced):
-		return api.ConfigureDAGWebhookFilter409JSONResponse{Code: api.ErrorCodeConflict, Message: "Webhook was replaced. Refresh before saving the filter."}, nil
+		return nil, &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "Webhook was replaced. Refresh before saving the filter."}
 	case errors.Is(err, webhookfilter.ErrInvalidFilter), errors.Is(err, webhookfilter.ErrTooLong):
-		return api.ConfigureDAGWebhookFilter400JSONResponse{Code: api.ErrorCodeBadRequest, Message: err.Error()}, nil
+		return nil, NewAPIError(http.StatusBadRequest, api.ErrorCodeBadRequest, err)
 	case errors.Is(err, auth.ErrWebhookNotFound):
-		return api.ConfigureDAGWebhookFilter404JSONResponse{Code: api.ErrorCodeNotFound, Message: "webhook not found"}, nil
+		return nil, &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: "webhook not found"}
 	case err != nil:
 		return nil, err
 	}

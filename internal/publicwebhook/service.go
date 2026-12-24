@@ -130,9 +130,6 @@ type Service struct {
 	mu sync.Mutex
 	// status is the relay's status as last stored.
 	status Status
-
-	// A disconnected relay can reconnect while the previous enqueue finishes.
-	inFlight sync.Map // [webhook ID, delivery ID] -> chan struct{}
 }
 
 // New creates a Service.
@@ -378,14 +375,7 @@ func (s *Service) deliver(ctx context.Context, d cloudrelay.Delivery) cloudrelay
 	logged := Delivery{ID: d.ID, Received: d.Received.UTC(), Size: len(d.Body), Event: event}
 	record := func(outcome, runID, reason string) {
 		logged.Outcome, logged.RunID, logged.Error = outcome, runID, reason
-		// A disconnect after enqueue must not cancel the replay evidence.
-		writeCtx := ctx
-		if outcome == OutcomeStarted {
-			var cancel context.CancelFunc
-			writeCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), storageRetry)
-			defer cancel()
-		}
-		if err := s.cfg.Store.AddDelivery(writeCtx, wh.ID, logged); err != nil {
+		if err := s.cfg.Store.AddDelivery(ctx, wh.ID, logged); err != nil {
 			logger.Warn(ctx, "Public webhooks: a delivery could not be logged", tag.DAG(dagName), tag.Error(err))
 		}
 	}
@@ -399,35 +389,6 @@ func (s *Service) deliver(ctx context.Context, d cloudrelay.Delivery) cloudrelay
 			record(OutcomeRejected, "", err.Error())
 			return cloudrelay.OutcomeIgnored
 		}
-	}
-	key := [2]string{wh.ID, d.ID}
-	done := make(chan struct{})
-	for {
-		previous, loaded := s.inFlight.LoadOrStore(key, done)
-		if !loaded {
-			break
-		}
-		select {
-		case <-previous.(chan struct{}):
-		case <-ctx.Done():
-			return cloudrelay.OutcomeRetry(storageRetry)
-		}
-	}
-	defer func() {
-		s.inFlight.Delete(key)
-		close(done)
-	}()
-
-	// A lost acknowledgement can bring back an authenticated delivery
-	// after the queue fills or the admission rules change.
-	started, err := s.cfg.Store.Started(ctx, wh.ID, d.ID)
-	if err != nil {
-		logger.Warn(ctx, "Public webhooks: could not read replay state", tag.DAG(dagName), tag.Error(err))
-		return cloudrelay.OutcomeRetry(storageRetry)
-	}
-	if started {
-		record(OutcomeStarted, d.ID, "")
-		return cloudrelay.OutcomeStarted
 	}
 	switch {
 	case webhooksig.IsGitHubPing(d.Header):
@@ -446,17 +407,18 @@ func (s *Service) deliver(ctx context.Context, d cloudrelay.Delivery) cloudrelay
 		record(OutcomeFailed, "", fmt.Sprintf("The body is larger than the %d bytes webhooks.max_payload_size allows.", limit))
 		return cloudrelay.OutcomeFailed
 	}
-	var matched bool
-	if d.InvalidBodyUTF8 && strings.TrimSpace(wh.JQFilter) != "" {
-		err = webhookfilter.ErrInvalidJSON
-	} else {
-		matched, err = webhookfilter.Match(ctx, wh.JQFilter, d.Body)
+	body := d.Body
+	if d.InvalidBodyUTF8 {
+		// The relay frame decoder replaced invalid bytes. Only an unfiltered
+		// webhook may accept the repaired body.
+		body = nil
+	}
+	matched, err := webhookfilter.Match(ctx, wh.JQFilter, body)
+	if err != nil {
+		record(OutcomeFailed, "", "Webhook filter evaluation failed.")
+		return cloudrelay.OutcomeFailed
 	}
 	if !matched {
-		if err != nil {
-			record(OutcomeFailed, "", "Webhook filter evaluation failed.")
-			return cloudrelay.OutcomeFailed
-		}
 		record(OutcomeSkipped, "", "The webhook filter did not match.")
 		return cloudrelay.OutcomeIgnored
 	}
@@ -499,12 +461,6 @@ func (s *Service) deliver(ctx context.Context, d cloudrelay.Delivery) cloudrelay
 	case err != nil:
 		record(OutcomeWaiting, "", err.Error())
 		return cloudrelay.OutcomeRetry(storageRetry)
-	}
-	logged.Outcome, logged.RunID = OutcomeStarted, d.ID
-	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storageRetry)
-	defer cancel()
-	if err := s.cfg.Store.MarkStarted(writeCtx, wh.ID, logged); err != nil {
-		logger.Warn(ctx, "Public webhooks: could not store replay state", tag.DAG(dagName), tag.Error(err))
 	}
 	record(OutcomeStarted, d.ID, "")
 	return cloudrelay.OutcomeStarted

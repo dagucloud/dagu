@@ -18,8 +18,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
@@ -81,44 +79,6 @@ func TestWebhookRunsQueuedInQueuesFromParams(t *testing.T) {
 	queued, err := runs.Queued(f.ctx, &auth.Webhook{DAGName: "device-dag"}, dag)
 	require.NoError(t, err)
 	assert.Equal(t, 2, queued)
-}
-
-func TestPublicWebhookReplayNamespace(t *testing.T) {
-	f := newIdleUnitsFixture(t, 0)
-	first, second := f.create(t, "first"), f.create(t, "second")
-	a := &auth.Webhook{ID: "a", DAGName: "job"}
-	b := &auth.Webhook{ID: "b", DAGName: "job"}
-	f.process.webhooks = &fakeWebhooks{}
-	f.webhooks = map[string]publicwebhook.Webhooks{
-		first.Name:  &fakeWebhooks{list: []*auth.Webhook{a}},
-		second.Name: &fakeWebhooks{list: []*auth.Webhook{b}},
-	}
-	f.writeDAGFile(t, first, "job", "name: runtime-name\nsteps:\n  - run: echo ok\n")
-	f.writeDAGFile(t, second, "job", "name: runtime-name\nsteps:\n  - run: echo ok\n")
-	f.startUnits(t)
-	f.registry.show(f.defaults, first, second)
-	f.requireRunning(t, first.ID)
-	f.requireRunning(t, second.ID)
-	every := newNamespaceWebhooks(f.process)
-	_, err := every.ListComplete(t.Context())
-	require.NoError(t, err)
-	dag, err := every.DAG(t.Context(), a)
-	require.NoError(t, err)
-	require.NoError(t, every.Enqueue(t.Context(), a, dag, "shared-id", ""))
-	log := store.NewPublicWebhookStore(testutil.NewMemoryBackend().Collection(persis.CollectionPublicWebhooks))
-	require.NoError(t, log.AddDelivery(t.Context(), a.ID, publicwebhook.Delivery{
-		ID: "shared-id", RunID: "shared-id", Received: time.Now(), Outcome: publicwebhook.OutcomeStarted,
-	}))
-	for i := range publicwebhook.LogSize {
-		require.NoError(t, log.AddDelivery(t.Context(), a.ID, publicwebhook.Delivery{ID: fmt.Sprint(i)}))
-	}
-	for _, hook := range []*auth.Webhook{a, b} {
-		wh, err := every.GetByID(t.Context(), hook.ID)
-		require.NoError(t, err)
-		started, err := log.Started(t.Context(), wh.ID, "shared-id")
-		require.NoError(t, err)
-		assert.Equal(t, hook == a, started)
-	}
 }
 
 // The relay the scheduler holds takes the public webhooks of every namespace

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"regexp"
+	"regexp/syntax"
 	"strconv"
 	"strings"
 	"time"
@@ -40,7 +41,7 @@ func compile(ctx context.Context, filter string) (*gojq.Code, error) {
 		return nil, nil
 	}
 	q, err := gojq.Parse(filter)
-	var c compiler
+	c := compiler{regexpBudget: 4096}
 	if err != nil || !c.allowed(ctx, q) {
 		return nil, ErrInvalidFilter
 	}
@@ -52,7 +53,8 @@ func compile(ctx context.Context, filter string) (*gojq.Code, error) {
 }
 
 type compiler struct {
-	options []gojq.CompilerOption
+	options      []gojq.CompilerOption
+	regexpBudget int
 }
 
 // A query can carry definitions even when its final term is a literal.
@@ -137,7 +139,7 @@ func (c *compiler) stringPredicate(ctx context.Context, q *gojq.Query) bool {
 		}
 		path = append(path, fieldName(suffix.Index))
 	}
-	match := stringMatcher(ctx, right.Func)
+	match := c.stringMatcher(ctx, right.Func)
 	if match == nil {
 		return false
 	}
@@ -177,7 +179,30 @@ func (r regexpReader) ReadRune() (rune, int, error) {
 	return r.text.ReadRune()
 }
 
-func stringMatcher(ctx context.Context, f *gojq.Func) func(string) bool {
+// Charge the expanded tree before regexp.Compile simplifies counted repeats.
+// Bound each multiplication by the remaining budget, shared by all predicates.
+func (c *compiler) chargeRegexp(re *syntax.Regexp, copies int) bool {
+	units := max(1, len(re.Rune))
+	if units > c.regexpBudget/copies {
+		return false
+	}
+	c.regexpBudget -= units * copies
+	if re.Op == syntax.OpRepeat {
+		repeats := max(1, re.Min, re.Max)
+		if repeats > c.regexpBudget/copies {
+			return false
+		}
+		copies *= repeats
+	}
+	for _, sub := range re.Sub {
+		if !c.chargeRegexp(sub, copies) {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *compiler) stringMatcher(ctx context.Context, f *gojq.Func) func(string) bool {
 	if len(f.Args) < 1 || len(f.Args) > 2 || !literalString(f.Args[0]) {
 		return nil
 	}
@@ -196,6 +221,10 @@ func stringMatcher(ctx context.Context, f *gojq.Func) func(string) bool {
 	case "endswith":
 		return func(s string) bool { return strings.HasSuffix(s, arg) }
 	case "test":
+		tree, err := syntax.Parse(arg, syntax.Perl)
+		if err != nil || !c.chargeRegexp(tree, 1) {
+			return nil
+		}
 		if re, err := regexp.Compile(arg); err == nil {
 			return func(s string) bool {
 				return re.MatchReader(regexpReader{ctx: ctx, text: strings.NewReader(s)})

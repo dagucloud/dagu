@@ -221,18 +221,18 @@ func newServer(api *frontendapi.API, remote *remoteCalls, watchTopic topicWatche
 }
 
 type changeInput struct {
-	Mode      string  `json:"mode,omitempty" jsonschema:"preview or apply. Defaults to preview."`
-	Type      string  `json:"type,omitempty" jsonschema:"DAG definition, DAG profile, webhook filter, Wiki, or skill change type."`
-	Name      string  `json:"name,omitempty" jsonschema:"DAG name for DAG changes, or skill name for skill changes."`
-	NewName   string  `json:"newName,omitempty" jsonschema:"Destination DAG name for rename_dag."`
-	Spec      string  `json:"spec,omitempty" jsonschema:"DAG YAML specification for upsert_dag."`
-	Profile   string  `json:"profile,omitempty" jsonschema:"Runtime profile name for set_dag_profile."`
-	JQFilter  *string `json:"jqFilter,omitempty" jsonschema:"Restricted jq predicate for set_webhook_filter. An empty string clears it."`
-	Workspace string  `json:"workspace,omitempty" jsonschema:"Wiki workspace for Wiki changes: default or a named workspace."`
-	Path      string  `json:"path,omitempty" jsonschema:"Wiki page or directory path for Wiki changes, or the path of a file of a skill for upsert_skill_file and delete_skill_file."`
-	Content   string  `json:"content,omitempty" jsonschema:"Markdown content for upsert_wiki_page, SKILL.md for upsert_skill, or the text of a skill file for upsert_skill_file."`
-	NewPath   string  `json:"newPath,omitempty" jsonschema:"Destination Wiki page or directory path for rename_wiki_page."`
-	Namespace string  `json:"namespace,omitempty" jsonschema:"Namespace of the change while namespaces are on. Defaults to default."`
+	Mode      string `json:"mode,omitempty" jsonschema:"preview or apply. Defaults to preview."`
+	Type      string `json:"type,omitempty" jsonschema:"DAG definition, DAG profile, webhook filter, Wiki, or skill change type."`
+	Name      string `json:"name,omitempty" jsonschema:"DAG name for DAG changes, or skill name for skill changes."`
+	NewName   string `json:"newName,omitempty" jsonschema:"Destination DAG name for rename_dag."`
+	Spec      string `json:"spec,omitempty" jsonschema:"DAG YAML specification for upsert_dag."`
+	Profile   string `json:"profile,omitempty" jsonschema:"Runtime profile name for set_dag_profile."`
+	JQFilter  string `json:"jqFilter,omitempty" jsonschema:"Restricted jq predicate for set_webhook_filter. An empty string clears it."`
+	Workspace string `json:"workspace,omitempty" jsonschema:"Wiki workspace for Wiki changes: default or a named workspace."`
+	Path      string `json:"path,omitempty" jsonschema:"Wiki page or directory path for Wiki changes, or the path of a file of a skill for upsert_skill_file and delete_skill_file."`
+	Content   string `json:"content,omitempty" jsonschema:"Markdown content for upsert_wiki_page, SKILL.md for upsert_skill, or the text of a skill file for upsert_skill_file."`
+	NewPath   string `json:"newPath,omitempty" jsonschema:"Destination Wiki page or directory path for rename_wiki_page."`
+	Namespace string `json:"namespace,omitempty" jsonschema:"Namespace of the change while namespaces are on. Defaults to default."`
 	// space is the part of the wiki a Wiki change addresses.
 	space wikiSpace
 }

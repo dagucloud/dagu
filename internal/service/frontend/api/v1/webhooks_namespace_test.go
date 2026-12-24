@@ -340,7 +340,10 @@ func TestWebhookCommentFilter(t *testing.T) {
 	const command = `.comment | test("^/deploy(\\s|$)"; "i")`
 	server.Client().Put(base+"/filter", map[string]string{"jqFilter": command}).
 		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
-	for _, bad := range []string{`.comment | test("[")`, `.comment | test("x"; "g")`, `.comment | contains(.input)`} {
+	for _, bad := range []string{
+		`.comment | test("[")`, `.comment | test("x"; "g")`, `.comment | contains(.input)`,
+		`.comment | test("(?:abcdefghij){1000}")`,
+	} {
 		server.Client().Put(base+"/filter", map[string]string{"jqFilter": bad}).
 			WithBearerToken(admin).ExpectStatus(http.StatusBadRequest).Send(t)
 	}
