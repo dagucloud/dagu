@@ -49,15 +49,22 @@ func main() {
 // fails.
 func run() error {
 	dial := dialHost
+	var stopVM func()
 	if slices.Equal(os.Args[1:], []string{vmArg}) {
-		if err := bootVM(); err != nil {
+		stop, err := bootVM()
+		if err != nil {
 			return fmt.Errorf("boot the VM: %w", err)
 		}
-		dial = dialVM
+		dial, stopVM = dialVM, stop
 	}
 	s := newServer(dial)
 	if err := startNetwork(dial, s.listeners.refused); err != nil {
 		return fmt.Errorf("start the network: %w", err)
+	}
+	// The stop makes the disk read-only, so it waits for the files that the
+	// network writes. Otherwise init would fail, and the VM restart.
+	if stopVM != nil {
+		go stopVM()
 	}
 	return s.serve()
 }

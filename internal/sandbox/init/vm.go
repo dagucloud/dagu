@@ -7,6 +7,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -15,6 +16,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -50,20 +52,32 @@ const (
 	imageDir = "/image"
 	diskDir  = "/disk"
 	newRoot  = "/sandbox"
+
+	// stopWait bounds the wait for the processes to end when the VM stops.
+	// A process that waits in the kernel, as for a disk, may not end at once.
+	stopWait = 5 * time.Second
 )
 
 // bootVM opens the console, builds the root of the sandbox, and makes it the
-// root of init. It runs before any other goroutine of init.
-func bootVM() error {
+// root of init. It runs before any other goroutine of init. It returns stop,
+// which stops the VM once the host closes the console.
+func bootVM() (stop func(), err error) {
 	console, err := openConsole()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := mountRoot(); err != nil {
-		return err
+		return nil, err
 	}
-	go stopOnClose(console)
-	return nil
+	// The disk stays reachable for the stop, below the root of the sandbox.
+	disk, err := unix.Open(diskDir, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", diskDir, err)
+	}
+	if err := switchRoot(); err != nil {
+		return nil, err
+	}
+	return func() { stopOnClose(console, disk) }, nil
 }
 
 // dialVM opens a stream of a kind to the host over vsock.
@@ -95,10 +109,17 @@ func openConsole() (*os.File, error) {
 }
 
 // stopOnClose stops the VM once the host closes the console. It ends every
-// process first, so that nothing writes to the disk after the sync.
-func stopOnClose(console *os.File) {
+// process, and then remounts the sandbox's disk, the folder disk, read-only,
+// which writes it and leaves it clean, as an unmount does. Nothing can
+// report a failure here, since the console is closed.
+func stopOnClose(console *os.File, disk int) {
 	_, _ = io.Copy(io.Discard, console)
 	_ = unix.Kill(-1, unix.SIGKILL)
+	// Every process of the sandbox descends from init, which reaps them.
+	for deadline := time.Now().Add(stopWait); hasChildren() && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	_ = unix.Mount("", fdPath(disk), "", unix.MS_REMOUNT|unix.MS_RDONLY, "")
 	unix.Sync()
 	// Power off returns only when it fails. The end of init then stops the
 	// VM too: the kernel panics and restarts the VM, which the helper ends.
@@ -106,8 +127,14 @@ func stopOnClose(console *os.File) {
 	os.Exit(1)
 }
 
-// mountRoot builds the root of the sandbox in newRoot, and moves init into
-// it.
+// hasChildren reports whether init has a child process, which runs or is
+// not reaped yet.
+func hasChildren() bool {
+	var info unix.Siginfo
+	return !errors.Is(unix.Waitid(unix.P_ALL, 0, &info, unix.WEXITED|unix.WNOHANG|unix.WNOWAIT, nil), unix.ECHILD)
+}
+
+// mountRoot builds the root of the sandbox in newRoot.
 func mountRoot() error {
 	// The RAM disk is new at each start, and only init sees these folders.
 	for _, dir := range []string{"/proc", imageDir, diskDir, newRoot} {
@@ -143,10 +170,7 @@ func mountRoot() error {
 	if err := mount("overlay", newRoot, "overlay", 0, options); err != nil {
 		return err
 	}
-	if err := mountSystem(); err != nil {
-		return err
-	}
-	return switchRoot()
+	return mountSystem()
 }
 
 // formatBlank formats a device as ext4 when its first block holds only

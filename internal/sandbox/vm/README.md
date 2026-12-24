@@ -87,7 +87,7 @@ guest changes nothing.
 
 | The owner | The VM |
 | --- | --- |
-| Closes the console | Init ends every process, writes its disk, and powers off. The helper exits with 0 |
+| Closes the console | Init ends every process, makes its disk read-only, which writes it, and powers off. The helper exits with 0 |
 | Closes standard input, or goes away, even by `kill -9` | Ends at once, and the helper exits with 0 or is gone |
 
 A VM that ended at once has its disk as after a power loss. ext4 recovers at
