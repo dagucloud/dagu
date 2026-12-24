@@ -1,0 +1,9 @@
+identity:
+  aws: arn:aws:iam::111122223333:role/dag
+steps:
+  - id: each
+    foreach:
+      items: [a, b]
+      steps:
+        - id: load
+          run: ./load.sh

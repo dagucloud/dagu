@@ -637,9 +637,8 @@ func (att *Attempt) ReadStatus(ctx context.Context) (*ir.DAGRunStatus, error) {
 // ReadStatusUncached reads the latest status without retaining it in the shared cache.
 func (att *Attempt) ReadStatusUncached(ctx context.Context) (*ir.DAGRunStatus, error) {
 	att.mu.RLock()
+	defer att.mu.RUnlock()
 	latest, noLine, parseErr := readLatestStatusSnapshot(ctx, att.file)
-	att.mu.RUnlock()
-
 	if parseErr != nil {
 		if errors.Is(parseErr, io.EOF) {
 			// A file that held no complete line has no status yet, as before

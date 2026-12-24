@@ -4817,7 +4817,7 @@ export interface paths {
         put?: never;
         /**
          * Rotate the server's identity keys
-         * @description Without activate, adds a next key, which is published at once and does not sign yet. With activate, the next key signs from now on, once Dagu Cloud has published it for one hour, and the key it replaces stays published for 20 minutes. With activate and now, for a key that leaked, one new key replaces every key at once, and tokens already signed stop verifying. Admin only, and audited. Not found while workload identity is off.
+         * @description Makes one step of a key rotation. Admin only, and audited. Not found while workload identity is off.
          */
         post: operations["rotateIdentityKeys"];
         delete?: never;
@@ -11374,6 +11374,11 @@ export interface components {
          * @enum {string}
          */
         IdentityKeyState: IdentityKeyState;
+        /**
+         * @description add adds a next key, which is published at once and does not sign yet. activate makes the next key sign, once Dagu Cloud has published it for one hour, and the key it replaces stays published for 20 minutes. replace, for a key that leaked, puts one new key in place of every key at once. Google Cloud and Vault trust the old keys until an admin sends them the new one, and every other verifier until its copy of Dagu Cloud's keys expires
+         * @enum {string}
+         */
+        IdentityRotationStep: IdentityRotationStep;
         /** @description The identity to set up: connection, or provider and identity */
         IdentitySetupRequest: {
             /** @description The name of an identity connection of the DAG's workspace, or without dag, of the workspace given */
@@ -30052,16 +30057,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /**
-                     * @description Make the next key sign
-                     * @default false
-                     */
-                    activate?: boolean;
-                    /**
-                     * @description Replace every key with a new one at once. Needs activate
-                     * @default false
-                     */
-                    now?: boolean;
+                    step: components["schemas"]["IdentityRotationStep"];
                 };
             };
         };
@@ -30075,7 +30071,7 @@ export interface operations {
                     "application/json": components["schemas"]["IdentityStatus"];
                 };
             };
-            /** @description now without activate */
+            /** @description step is missing or unknown */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -36817,6 +36813,11 @@ export enum IdentityKeyState {
     next = "next",
     current = "current",
     retired = "retired"
+}
+export enum IdentityRotationStep {
+    add = "add",
+    activate = "activate",
+    replace = "replace"
 }
 export enum IdentitySetupErrorCode {
     no_key = "no_key",

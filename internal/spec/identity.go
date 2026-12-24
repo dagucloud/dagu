@@ -11,6 +11,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -26,6 +27,9 @@ import (
 
 // identityKey is the key that names workload identities.
 const identityKey = "identity"
+
+// foreachIdentityHint says how the work of a foreach body gets an identity.
+const foreachIdentityHint = "move the work to a DAG that has the key identity, and call that DAG with action: dag.run"
 
 // identityShortForms maps each provider whose target can be written as text to
 // the setting that the text sets.
@@ -193,11 +197,11 @@ func parseIdentityEntry(field string, value any) ([]ir.Identity, error) {
 // or the text of the setting that identityShortForms gives the provider. The
 // target it returns holds the provider's defaults.
 func parseIdentityTarget(provider ir.IdentityProvider, value any) (*ir.IdentityTarget, error) {
-	target := ir.IdentityTarget{Provider: provider}
-	fields := identityTargetFields(&target)
+	target := ir.NewIdentityTarget(provider)
+	fields := target.Settings()
 	names := make([]string, len(fields))
 	for i, field := range fields {
-		names[i] = field.name
+		names[i] = field.Name
 	}
 
 	settings, ok := value.(map[string]any)
@@ -216,63 +220,12 @@ func parseIdentityTarget(provider ir.IdentityProvider, value any) (*ir.IdentityT
 		if !ok {
 			return nil, fmt.Errorf("%s must be a string, got %T", key, settings[key])
 		}
-		*fields[i].value = text
+		*fields[i].Value = text
 	}
 	if err := target.Validate(); err != nil {
 		return nil, err
 	}
-	target = target.WithDefaults()
-	return &target, nil
-}
-
-// identityTargetField is a setting of a target, as the key identity spells
-// it, and where the target holds it.
-type identityTargetField struct {
-	name  string
-	value *string
-}
-
-// identityTargetFields gives target the empty settings of its provider and
-// returns the fields of the target that the key identity sets.
-func identityTargetFields(target *ir.IdentityTarget) []identityTargetField {
-	var fields []identityTargetField
-	switch target.Provider {
-	case ir.IdentityProviderAWS:
-		target.AWS = &ir.AWSIdentity{}
-		fields = []identityTargetField{
-			{"role_arn", &target.AWS.RoleARN},
-			{"region", &target.AWS.Region},
-		}
-	case ir.IdentityProviderGCP:
-		target.GCP = &ir.GCPIdentity{}
-		fields = []identityTargetField{
-			{"pool_provider", &target.GCP.PoolProvider},
-			{"service_account", &target.GCP.ServiceAccount},
-			{"project", &target.GCP.Project},
-		}
-	case ir.IdentityProviderAzure:
-		target.Azure = &ir.AzureIdentity{}
-		fields = []identityTargetField{
-			{"tenant_id", &target.Azure.TenantID},
-			{"client_id", &target.Azure.ClientID},
-			{"authority_host", &target.Azure.AuthorityHost},
-		}
-	case ir.IdentityProviderVault:
-		target.Vault = &ir.VaultIdentity{}
-		fields = []identityTargetField{
-			{"address", &target.Vault.Address},
-			{"role", &target.Vault.Role},
-			{"mount", &target.Vault.Mount},
-			{"vault_namespace", &target.Vault.Namespace},
-			{"ca_cert", &target.Vault.CACert},
-		}
-	case ir.IdentityProviderOIDC:
-		// Its one setting is the audience, which every target has.
-	}
-	return append(fields,
-		identityTargetField{"scope", (*string)(&target.Scope)},
-		identityTargetField{"audience", &target.Audience},
-	)
+	return new(target.WithDefaults()), nil
 }
 
 // listNames joins names as an error message lists them.
@@ -416,8 +369,37 @@ func resolveStepIdentities(dag *ir.DAG) ir.ErrorList {
 			errs = append(errs, ir.NewValidationError(ts.path+"."+identityKey, nil,
 				fmt.Errorf("step %q cannot have the key %q: %s", step.Name, identityKey, refusal)))
 		}
-		step.InheritsIdentity = len(dag.Identities) > 0 && step.Identities == nil && refusal == "" &&
-			step.ExecutorConfig.Type != "harness"
+		step.InheritsIdentity = inheritsIdentity(dag, step)
+	}
+	return errs
+}
+
+// inheritsIdentity reports whether step gets the identity of dag.
+func inheritsIdentity(dag *ir.DAG, step *ir.Step) bool {
+	return len(dag.Identities) > 0 && step.Identities == nil && identityRefusal(dag, step) == "" &&
+		step.ExecutorConfig.Type != "harness"
+}
+
+// validateForeachIdentities refuses each foreach step of dag without an opt-out
+// whose body has steps that would inherit the identity of the DAG anywhere else.
+// A body gets none, and its steps must not silently act as another principal.
+func validateForeachIdentities(dag *ir.DAG) ir.ErrorList {
+	var errs ir.ErrorList
+	for _, each := range trustSteps(dag) {
+		if each.step.Foreach == nil || each.step.Identities != nil {
+			continue
+		}
+		var names []string
+		walkSteps(&ir.DAG{Steps: each.step.Foreach.Steps}, func(step ir.Step, _ string) {
+			if inheritsIdentity(dag, &step) {
+				names = append(names, strconv.Quote(step.Name))
+			}
+		})
+		if len(names) > 0 {
+			errs = append(errs, ir.NewValidationError(each.path+"."+identityKey, nil,
+				fmt.Errorf("the identity of the DAG does not reach %s in foreach.steps of step %q: %s, or set identity: false on step %q to run them without it",
+					listNames(names), each.step.Name, foreachIdentityHint, each.step.Name)))
+		}
 	}
 	return errs
 }

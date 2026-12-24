@@ -151,7 +151,7 @@ func TestIdentityTest(t *testing.T) {
 	expectNoSecret(t, refused, tokens)
 	assert.Equal(t, []string{"/v1/auth/jwt/login"}, requests)
 	claims := claimsOf(tokens[0])
-	assert.Equal(t, []any{s.issuer, "vault", "test", "vault"}, []any{claims["iss"], claims["aud"], claims["dag_source"], claims["identity"]})
+	assert.Equal(t, []any{s.issuer, "vault", "test:vault", "vault"}, []any{claims["iss"], claims["aud"], claims["dag"], claims["identity"]})
 
 	v.accept(subjectIn(t, refused.Stdout()))
 	accepted := s.identity(args...)

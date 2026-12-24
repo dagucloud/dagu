@@ -13,9 +13,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
+	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
 // An attempt has at most maxSkillStreamsPerAttempt transfers of skill files
@@ -38,6 +40,34 @@ func TestSkillTransfersOpen(t *testing.T) {
 	releases[0]()
 	release, err = transfers.open("attempt-1")
 	require.NoError(t, err, "an ended transfer frees its place")
+	release()
+}
+
+// A transfer whose checks panic is not left open, so the attempt can start
+// as many as before.
+func TestSkillTransferPanic(t *testing.T) {
+	t.Parallel()
+	leases := store.NewDAGRunLeaseStore(testutil.NewMemoryBackend().Collection(persis.CollectionDAGRunLeases))
+	now := time.Now().UTC().UnixMilli()
+	require.NoError(t, leases.Upsert(t.Context(), dispatch.DAGRunLease{
+		AttemptKey: "key-1", AttemptID: "attempt-1", WorkerID: "worker-1", ClaimToken: "claim-1",
+		DAGRun: ir.DAGRunRef{Name: "dag", ID: "run-1"}, ClaimedAt: now, LastHeartbeatAt: now,
+	}))
+	h := NewHandler(HandlerConfig{
+		// It has no store, so the read of the attempt panics.
+		DAGRunRepository: &persis.DAGRunRepository{},
+		DAGRunLeaseStore: leases, StaleLeaseThreshold: time.Minute, SkillsDir: t.TempDir(),
+	})
+	for range maxSkillStreamsPerAttempt {
+		require.Panics(t, func() {
+			_, _, _ = h.authorizeSkillFiles(t.Context(), &coordinatorv1.FetchSkillFilesRequest{
+				WorkerId: "worker-1", AttemptKey: "key-1", AttemptId: "attempt-1", ClaimToken: "claim-1",
+				DagName: "dag", StepName: "review", SkillName: "guide",
+			})
+		})
+	}
+	release, err := h.skillTransfers.open("key-1")
+	require.NoError(t, err)
 	release()
 }
 

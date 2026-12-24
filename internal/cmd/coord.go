@@ -217,6 +217,9 @@ func newCoordinator(
 	serverOpts = append(serverOpts,
 		grpc.MaxRecvMsgSize(grpcMaxMsgSize),
 		grpc.MaxSendMsgSize(grpcMaxMsgSize),
+		// Recovery comes first, so it also covers the other interceptors.
+		grpc.ChainUnaryInterceptor(recoverUnary(ctx)),
+		grpc.ChainStreamInterceptor(recoverStream(ctx)),
 	)
 
 	peerAuth, err := coordinatorPeerAuth(ctx, cfg)
@@ -239,8 +242,8 @@ func newCoordinator(
 	if err != nil {
 		return nil, nil, err
 	}
-	// h2c callers come first, so the list also holds the calls that
-	// coordinator.require_tls refuses.
+	// h2c callers come before the transport's interceptors, so the list also
+	// holds the calls that coordinator.require_tls refuses.
 	h2cCallers := coordinator.NewH2CCallers()
 	serverOpts = append(serverOpts,
 		grpc.ChainUnaryInterceptor(h2cCallers.UnaryInterceptor()),
@@ -510,7 +513,7 @@ func coordinatorConnections(ctx *Context) (connection.Store, broker.Source, *aig
 // coordinatorPeerAuth checks the peer token on coordinator calls: the
 // configured peer.token, or the token generated in the data directory. When the
 // generated token cannot be prepared and no token is required, the coordinator
-// still starts and accepts calls with a warning, as it did before peer tokens.
+// still starts, without a token.
 func coordinatorPeerAuth(ctx *Context, cfg *config.Config) (*coordinator.PeerTokenAuth, error) {
 	require := cfg.Coordinator.RequireToken
 	if token := cfg.Core.Peer.Token; token != "" {

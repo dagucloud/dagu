@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
@@ -15,15 +14,13 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
-// identitySetting is a setting of an identity's target: its key in a DAG, how
-// the CLI names it, and where a connection and a target hold it.
+// identitySetting is a setting of an identity's target with what the CLI adds
+// to it: its label, the usage of its flag, and where a connection holds it.
 type identitySetting struct {
-	key      string
-	label    string
-	usage    string
-	required bool
-	value    func(*api.ConnectionIdentity) **string
-	target   func(*ir.IdentityTarget) *string
+	ir.IdentitySetting
+	label string
+	usage string
+	value func(*api.ConnectionIdentity) **string
 }
 
 const (
@@ -39,10 +36,10 @@ const (
 // flag returns the command-line flag that gives s.
 func (s identitySetting) flag() commandLineFlag {
 	usage := s.usage
-	if s.required {
+	if s.Required {
 		usage += " (required)"
 	}
-	return commandLineFlag{name: identityFlagName(s.key), usage: usage}
+	return commandLineFlag{name: identityFlagName(s.Name), usage: usage}
 }
 
 // identityFlagName returns the name of the flag that gives the setting key.
@@ -53,30 +50,24 @@ func identityFlagName(key string) string {
 	return strings.ReplaceAll(key, "_", "-")
 }
 
-// identitySettings holds the settings of each provider's own, in the order a
-// person is asked for them.
-var identitySettings = map[ir.IdentityProvider][]identitySetting{
-	ir.IdentityProviderAWS: {
-		{"role_arn", "Role ARN", "ARN of the IAM role to assume", true, func(i *api.ConnectionIdentity) **string { return &i.RoleArn }, func(t *ir.IdentityTarget) *string { return &t.AWS.RoleARN }},
-		{"region", "Region", "AWS region of the token exchange and of the tools", false, func(i *api.ConnectionIdentity) **string { return &i.Region }, func(t *ir.IdentityTarget) *string { return &t.AWS.Region }},
-	},
-	ir.IdentityProviderGCP: {
-		{"pool_provider", "Pool provider", "Workload identity pool provider, as projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>", true, func(i *api.ConnectionIdentity) **string { return &i.PoolProvider }, func(t *ir.IdentityTarget) *string { return &t.GCP.PoolProvider }},
-		{identityAccountSetting, "Service account", "Email of a service account to impersonate", false, func(i *api.ConnectionIdentity) **string { return &i.ServiceAccount }, func(t *ir.IdentityTarget) *string { return &t.GCP.ServiceAccount }},
-		{identityProjectSetting, "Project", "Google Cloud project that the tools work in", false, func(i *api.ConnectionIdentity) **string { return &i.Project }, func(t *ir.IdentityTarget) *string { return &t.GCP.Project }},
-	},
-	ir.IdentityProviderAzure: {
-		{"tenant_id", "Tenant ID", "Microsoft Entra tenant, by ID or domain name", true, func(i *api.ConnectionIdentity) **string { return &i.TenantId }, func(t *ir.IdentityTarget) *string { return &t.Azure.TenantID }},
-		{"client_id", "Client ID", "Client ID of the app registration or the managed identity", true, func(i *api.ConnectionIdentity) **string { return &i.ClientId }, func(t *ir.IdentityTarget) *string { return &t.Azure.ClientID }},
-		{"authority_host", "Authority host", "HTTPS URL of a national cloud's sign-in endpoint (default: the public cloud's)", false, func(i *api.ConnectionIdentity) **string { return &i.AuthorityHost }, func(t *ir.IdentityTarget) *string { return &t.Azure.AuthorityHost }},
-	},
-	ir.IdentityProviderVault: {
-		{"address", "Address", "HTTPS URL of the Vault server", true, func(i *api.ConnectionIdentity) **string { return &i.Address }, func(t *ir.IdentityTarget) *string { return &t.Vault.Address }},
-		{"role", "Role", "Role of the JWT auth method", true, func(i *api.ConnectionIdentity) **string { return &i.Role }, func(t *ir.IdentityTarget) *string { return &t.Vault.Role }},
-		{"mount", "Mount", "Path of the JWT auth method (default: " + ir.DefaultVaultIdentityMount + ")", false, func(i *api.ConnectionIdentity) **string { return &i.Mount }, func(t *ir.IdentityTarget) *string { return &t.Vault.Mount }},
-		{identityVaultNamespaceSetting, "Vault namespace", "Vault namespace of the auth method", false, func(i *api.ConnectionIdentity) **string { return &i.VaultNamespace }, func(t *ir.IdentityTarget) *string { return &t.Vault.Namespace }},
-		{"ca_cert", "CA certificate", "File with the CA certificate of the Vault server, on the host that calls it (default: the host's own CAs)", false, func(i *api.ConnectionIdentity) **string { return &i.CaCert }, func(t *ir.IdentityTarget) *string { return &t.Vault.CACert }},
-	},
+// identitySettings holds what the CLI adds to each setting of ir, by the
+// setting's name. A connection does not hold the scope as text, so
+// identityScopeFlag stands for it.
+var identitySettings = map[string]identitySetting{
+	"role_arn":                    {label: "Role ARN", usage: "ARN of the IAM role to assume", value: func(i *api.ConnectionIdentity) **string { return &i.RoleArn }},
+	"region":                      {label: "Region", usage: "AWS region of the token exchange and of the tools", value: func(i *api.ConnectionIdentity) **string { return &i.Region }},
+	"pool_provider":               {label: "Pool provider", usage: "Workload identity pool provider, as projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>", value: func(i *api.ConnectionIdentity) **string { return &i.PoolProvider }},
+	identityAccountSetting:        {label: "Service account", usage: "Email of a service account to impersonate", value: func(i *api.ConnectionIdentity) **string { return &i.ServiceAccount }},
+	identityProjectSetting:        {label: "Project", usage: "Google Cloud project that the tools work in", value: func(i *api.ConnectionIdentity) **string { return &i.Project }},
+	"tenant_id":                   {label: "Tenant ID", usage: "Microsoft Entra tenant, by ID or domain name", value: func(i *api.ConnectionIdentity) **string { return &i.TenantId }},
+	"client_id":                   {label: "Client ID", usage: "Client ID of the app registration or the managed identity", value: func(i *api.ConnectionIdentity) **string { return &i.ClientId }},
+	"authority_host":              {label: "Authority host", usage: "HTTPS URL of a national cloud's sign-in endpoint (default: the public cloud's)", value: func(i *api.ConnectionIdentity) **string { return &i.AuthorityHost }},
+	"address":                     {label: "Address", usage: "HTTPS URL of the Vault server", value: func(i *api.ConnectionIdentity) **string { return &i.Address }},
+	"role":                        {label: "Role", usage: "Role of the JWT auth method", value: func(i *api.ConnectionIdentity) **string { return &i.Role }},
+	"mount":                       {label: "Mount", usage: "Path of the JWT auth method (default: " + ir.DefaultVaultIdentityMount + ")", value: func(i *api.ConnectionIdentity) **string { return &i.Mount }},
+	identityVaultNamespaceSetting: {label: "Vault namespace", usage: "Vault namespace of the auth method", value: func(i *api.ConnectionIdentity) **string { return &i.VaultNamespace }},
+	"ca_cert":                     {label: "CA certificate", usage: "File with the CA certificate of the Vault server, on the host that calls it (default: the host's own CAs)", value: func(i *api.ConnectionIdentity) **string { return &i.CaCert }},
+	"audience":                    {label: "Audience", usage: "Audience of a token", value: func(i *api.ConnectionIdentity) **string { return &i.Audience }},
 }
 
 // identityProviderTitles names the providers in help.
@@ -93,21 +84,25 @@ var identityScopeFlag = commandLineFlag{
 	usage: "How much of the server a token's sub names: server, namespace, or dag (default: namespace for azure, else dag)",
 }
 
-// identitySettingsOf returns the settings of provider and the audience, which
-// every provider takes.
-func identitySettingsOf(provider ir.IdentityProvider) []identitySetting {
-	return append(slices.Clone(identitySettings[provider]), identitySetting{
-		key: "audience", label: "Audience", usage: "Audience of a token",
-		required: ir.NewIdentityTarget(provider).WithDefaults().Audience == "",
-		value:    func(i *api.ConnectionIdentity) **string { return &i.Audience },
-		target:   func(t *ir.IdentityTarget) *string { return &t.Audience },
-	})
+// identitySettingsOf returns the settings that target has, without the scope, in
+// the order a person is asked for them.
+func identitySettingsOf(target *ir.IdentityTarget) []identitySetting {
+	var settings []identitySetting
+	for _, held := range target.Settings() {
+		if held.Name == identityScopeSetting {
+			continue
+		}
+		setting := identitySettings[held.Name]
+		setting.IdentitySetting = held
+		settings = append(settings, setting)
+	}
+	return settings
 }
 
 // identityTargetFlags returns the flags that identityTargetOf reads.
 func identityTargetFlags(provider ir.IdentityProvider) []commandLineFlag {
 	var flags []commandLineFlag
-	for _, setting := range identitySettingsOf(provider) {
+	for _, setting := range identitySettingsOf(ir.NewIdentityTarget(provider)) {
 		flags = append(flags, setting.flag())
 	}
 	return append(flags, identityScopeFlag)
@@ -117,12 +112,12 @@ func identityTargetFlags(provider ir.IdentityProvider) []commandLineFlag {
 // describe, which may lack settings.
 func identityTargetOf(ctx *Context, provider ir.IdentityProvider) (*ir.IdentityTarget, error) {
 	target := ir.NewIdentityTarget(provider)
-	for _, setting := range identitySettingsOf(provider) {
+	for _, setting := range identitySettingsOf(target) {
 		value, err := ctx.StringParam(setting.flag().name)
 		if err != nil {
 			return nil, err
 		}
-		*setting.target(target) = value
+		*setting.Value = value
 	}
 	scope, err := ctx.StringParam(identityScopeFlag.name)
 	if err != nil {
@@ -148,8 +143,8 @@ func identityOf(target *ir.IdentityTarget) *api.ConnectionIdentity {
 	if target.Scope != "" {
 		identity.Scope = new(api.ConnectionIdentityScope(target.Scope))
 	}
-	for _, setting := range identitySettingsOf(target.Provider) {
-		if value := *setting.target(target); value != "" {
+	for _, setting := range identitySettingsOf(target) {
+		if value := *setting.Value; value != "" {
 			*setting.value(identity) = &value
 		}
 	}
@@ -163,7 +158,7 @@ func identityRows(conn *api.Connection) []labeledValue {
 		return nil
 	}
 	var rows []labeledValue
-	for _, setting := range identitySettingsOf(ir.IdentityProvider(conn.Provider)) {
+	for _, setting := range identitySettingsOf(ir.NewIdentityTarget(ir.IdentityProvider(conn.Provider))) {
 		rows = append(rows, labeledValue{setting.label, derefString(*setting.value(conn.Identity))})
 	}
 	if scope := conn.Identity.Scope; scope != nil {
@@ -179,7 +174,7 @@ func identityBrief(conn *api.Connection) string {
 		return ""
 	}
 	var settings []string
-	for _, setting := range identitySettingsOf(ir.IdentityProvider(conn.Provider)) {
+	for _, setting := range identitySettingsOf(ir.NewIdentityTarget(ir.IdentityProvider(conn.Provider))) {
 		if value := derefString(*setting.value(conn.Identity)); value != "" {
 			settings = append(settings, setting.flag().name+"="+value)
 		}

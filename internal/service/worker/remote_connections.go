@@ -719,16 +719,10 @@ func connectionTokenError(name string, err error) error {
 // namingConnection returns message, prefixed with the connection's name
 // unless it names the connection already.
 func namingConnection(name, message string) string {
-	return naming("connection", name, message)
-}
-
-// naming returns message, prefixed with the name of the kind of thing it is
-// about unless it has the name already.
-func naming(kind, name, message string) string {
 	if strings.Contains(message, strconv.Quote(name)) {
 		return message
 	}
-	return fmt.Sprintf("%s %q: %s", kind, name, message)
+	return fmt.Sprintf("connection %q: %s", name, message)
 }
 
 // remoteConnectionError is a coordinator's error message with the kind it

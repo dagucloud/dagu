@@ -123,7 +123,6 @@ func TestRemoteDAGEnvRedaction(t *testing.T) {
 	}{
 		{name: "details", method: http.MethodGet, path: "/api/v1/dags/demo", role: auth.RoleViewer, remote: body, status: http.StatusOK, want: masked},
 		{name: "spec", method: http.MethodGet, path: "/api/v1/dags/demo/spec", role: auth.RoleOperator, remote: body, status: http.StatusOK, want: masked},
-		{name: "validation", method: http.MethodPost, path: "/api/v1/dags/validate", role: auth.RoleViewer, remote: body, status: http.StatusOK, want: masked},
 		{name: "developer", method: http.MethodGet, path: "/api/v1/dags/demo", role: auth.RoleDeveloper, remote: body, status: http.StatusOK, want: body},
 		{name: "invalid env", method: http.MethodGet, path: "/api/v1/dags/demo", role: auth.RoleViewer, remote: `{"dag":{"env":"TOKEN=secret"}}`, status: http.StatusBadGateway},
 	} {
@@ -197,6 +196,9 @@ func TestRemoteNodeAuthorization(t *testing.T) {
 		{name: "run permission applies to admins", method: http.MethodPost, path: "/api/v1/dags/deploy/start", user: admin, permissions: writeOnly},
 		{name: "operator cannot edit a spec", method: http.MethodPut, path: "/api/v1/dags/deploy/spec", user: operator, permissions: writeAndRun},
 		{name: "developer edits a spec", method: http.MethodPut, path: "/api/v1/dags/deploy/spec", user: developer, permissions: writeAndRun, wantCall: true},
+		{name: "operator cannot validate a spec", method: http.MethodPost, path: "/api/v1/dags/validate", user: operator, permissions: writeAndRun},
+		{name: "developer validates a spec", method: http.MethodPost, path: "/api/v1/dags/validate", user: developer, permissions: writeOnly, wantCall: true},
+		{name: "validation needs write permission", method: http.MethodPost, path: "/api/v1/dags/validate", user: admin},
 		{name: "inline spec needs run permission", method: http.MethodPost, path: "/api/v1/dag-runs", user: developer, permissions: writeOnly},
 		{name: "operator previews a run", method: http.MethodPost, path: "/api/v1/dags/deploy/start-preview", user: operator, permissions: writeAndRun, wantCall: true},
 		{name: "viewer cannot preview a run", method: http.MethodPost, path: "/api/v1/dags/deploy/start-preview", user: viewer, permissions: writeAndRun},
@@ -921,15 +923,17 @@ func TestRemoteLogDownloadStreams(t *testing.T) {
 	}
 }
 
-// A skill ZIP streams through a remote node with its headers, also past the
-// write deadline of the server, so the proxy never holds the whole ZIP.
-func TestRemoteSkillDownloadStreams(t *testing.T) {
+// Skill ZIPs and artifacts stream through a remote node with their headers, also
+// past the write deadline of the server, so the proxy never holds a whole file.
+func TestRemoteFileDownloadStreams(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct{ method, path string }{
 		{method: http.MethodGet, path: "/skills/demo/download"},
 		{method: http.MethodPost, path: "/skills-download"},
+		{method: http.MethodGet, path: "/dag-runs/example/run/artifacts/download"},
+		{method: http.MethodGet, path: "/dag-runs/example/run/sub-dag-runs/child/artifacts/download"},
 	} {
-		t.Run(test.method, func(t *testing.T) {
+		t.Run(test.method+test.path, func(t *testing.T) {
 			first := bytes.Repeat([]byte("zip bytes"), 4096)
 			release := make(chan struct{})
 			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

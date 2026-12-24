@@ -24,7 +24,6 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -170,9 +169,6 @@ func CopyBinary(t *testing.T, dir string) string {
 		t.Fatalf("resolving DAGU_BIN: %v", err)
 	}
 	dst := filepath.Join(dir, filepath.Base(src))
-	// Windows can hold the binary for a moment after its process exits, and
-	// t.TempDir fails the test when it cannot remove it.
-	t.Cleanup(func() { _ = fileutil.Remove(dst) })
 	if err := os.Link(src, dst); err == nil {
 		return dst
 	}

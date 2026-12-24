@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"os"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,7 +32,7 @@ func TestIdentityCommandOff(t *testing.T) {
 	for _, args := range [][]string{
 		{"identity"},
 		{"identity", "show"},
-		{"identity", "rotate", "--now"},
+		{"identity", "rotate", "later"},
 		{"identity", "setup", "--connection", "prod"},
 		{"identity", "setup", "aws", "--role-arn", testRoleARN, "--scope", "server"},
 		{"identity", "test"},
@@ -136,16 +137,30 @@ func TestPrintRotation(t *testing.T) {
 		activatableAt *time.Time
 		want          string
 	}{
-		"Published":       {&from, "From " + from.Format(connectionTimeLayout) + " on, 'dagu identity rotate --activate' makes it sign."},
-		"NotAtCloudSoFar": {nil, "One hour after Dagu Cloud got it, 'dagu identity rotate --activate' makes it sign."},
+		"Published":       {&from, "From " + from.Format(connectionTimeLayout) + " on, 'dagu identity rotate activate' makes it sign."},
+		"NotAtCloudSoFar": {nil, "One hour after Dagu Cloud got it, 'dagu identity rotate activate' makes it sign."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx, stdout, _ := printContext(t)
 			require.NoError(t, printRotation(ctx, &api.IdentityStatus{Keys: []api.IdentityKey{
 				{Kid: "new", State: api.IdentityKeyStateNext, ActivatableAt: test.activatableAt},
-			}}, false, false))
+			}}, api.IdentityRotationStepAdd))
 			assert.Contains(t, stdout.String(), test.want)
 		})
 	}
+
+	t.Run("Replaced", func(t *testing.T) {
+		t.Parallel()
+		ctx, stdout, _ := printContext(t)
+		require.NoError(t, printRotation(ctx, &api.IdentityStatus{Keys: []api.IdentityKey{
+			{Kid: "new", State: api.IdentityKeyStateCurrent},
+		}, CloudUpload: &api.IdentityCloudUpload{Error: new("refused")}}, api.IdentityRotationStepReplace))
+		out := stdout.String()
+		assert.Contains(t, out, "A provider trusts the old keys, also a leaked one")
+		// Every provider but Google Cloud and Vault depends on Dagu Cloud.
+		cloud, script := strings.Index(out, "Dagu Cloud does not have the keys: refused."), strings.Index(out, "--provider-exists >keys.sh\n")
+		assert.Positive(t, cloud, out)
+		assert.Greater(t, script, cloud, out)
+	})
 }
