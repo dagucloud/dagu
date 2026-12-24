@@ -124,7 +124,13 @@ func NewStore(baseDir string, opts ...StoreOption) *Store {
 // which every caller needs so that artifact paths resolve against the root the
 // deployment configured rather than one inferred from the run directory.
 func (store *Store) dataRoot(dagName string) DataRoot {
-	root := NewDataRootWithArtifactDir(store.baseDir, dagName, store.artifactDir)
+	return store.dataRootIn(existingDAGDirName(store.baseDir, dagName))
+}
+
+// dataRootIn opens the run tree kept in the directory dirName with the
+// store's settings attached, as dataRoot does.
+func (store *Store) dataRootIn(dirName string) DataRoot {
+	root := newDataRoot(store.baseDir, dirName, store.artifactDir)
 	root.paths = store.paths
 	root.retryMarkers = store.retryMarkers
 	return root

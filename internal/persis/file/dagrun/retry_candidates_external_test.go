@@ -523,16 +523,20 @@ func TestStoreRunRemovalRemovesRetryMarker(t *testing.T) {
 
 	future := time.Now().Add(time.Hour)
 	keepNewest := 1
-	removals := map[string]func(context.Context, *persis.DAGRunRepository, string) error{
-		"delete": func(ctx context.Context, repository *persis.DAGRunRepository, dagName string) error {
-			return repository.RemoveDAGRun(ctx, ir.NewDAGRunRef(dagName, "failed-run"), persis.DAGRunRemoveOptions{})
+	removals := map[string]func(context.Context, *persis.DAGRunRepository, *ir.DAG) error{
+		"delete": func(ctx context.Context, repository *persis.DAGRunRepository, dag *ir.DAG) error {
+			return repository.RemoveDAGRun(ctx, ir.NewDAGRunRef(dag.Name, "failed-run"), persis.DAGRunRemoveOptions{})
 		},
-		"retention by age": func(ctx context.Context, repository *persis.DAGRunRepository, dagName string) error {
-			_, err := repository.RemoveOldDAGRuns(ctx, dagName, 0, persis.DAGRunRetentionOptions{OlderThan: &future})
+		"retention by age": func(ctx context.Context, repository *persis.DAGRunRepository, dag *ir.DAG) error {
+			_, err := repository.RemoveOldDAGRuns(ctx, dag.Name, 0, persis.DAGRunRetentionOptions{OlderThan: &future})
 			return err
 		},
-		"retention by count": func(ctx context.Context, repository *persis.DAGRunRepository, dagName string) error {
-			_, err := repository.RemoveOldDAGRuns(ctx, dagName, 0, persis.DAGRunRetentionOptions{RetentionRuns: &keepNewest})
+		"retention by count": func(ctx context.Context, repository *persis.DAGRunRepository, dag *ir.DAG) error {
+			_, err := repository.RemoveOldDAGRuns(ctx, dag.Name, 0, persis.DAGRunRetentionOptions{RetentionRuns: &keepNewest})
+			return err
+		},
+		"retention sweep": func(ctx context.Context, repository *persis.DAGRunRepository, dag *ir.DAG) error {
+			_, err := repository.SweepExpiredDAGRuns(ctx, []*ir.DAG{dag})
 			return err
 		},
 	}
@@ -541,16 +545,23 @@ func TestStoreRunRemovalRemovesRetryMarker(t *testing.T) {
 			t.Parallel()
 
 			ctx := context.Background()
-			repository, markerDir := newMarkedRepository(t.TempDir())
+			// The sweep keeps runs for a day, and runs as of two days from
+			// now, so that it removes the runs written now.
+			repository, markerDir := newMarkedRepositoryWith(t.TempDir(), persis.DAGRunRepositoryOptions{
+				LatestStatusToday: true,
+				RetentionDays:     1,
+				Now:               func() time.Time { return time.Now().AddDate(0, 0, 2) },
+			})
 			now := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
 			dag := retryCandidateDAG()
+			dag.HistRetentionDays = 1
 			failed, _ := writeRetryCandidateStatus(t, ctx, repository, dag, now, "failed-run", ir.Failed)
 			require.NoError(t, failed.Close(ctx))
 			newer, _ := writeRetryCandidateStatus(t, ctx, repository, dag, now.Add(time.Second), "newer-run", ir.Succeeded)
 			require.NoError(t, newer.Close(ctx))
 			require.Equal(t, []string{"failed-run"}, markedRunIDs(t, markerDir))
 
-			require.NoError(t, remove(ctx, repository, dag.Name))
+			require.NoError(t, remove(ctx, repository, dag))
 			_, err := repository.FindAttempt(ctx, ir.NewDAGRunRef(dag.Name, "failed-run"))
 			require.Error(t, err)
 			assert.Empty(t, markedRunIDs(t, markerDir))
@@ -713,12 +724,17 @@ func TestStoreMarkedScanSeesNewerAttemptStatus(t *testing.T) {
 // newMarkedRepository opens the runs kept in root/dag-runs, with their retry
 // markers in root/retry-markers, which it returns.
 func newMarkedRepository(root string) (*persis.DAGRunRepository, string) {
+	return newMarkedRepositoryWith(root, persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+}
+
+// newMarkedRepositoryWith is newMarkedRepository with the given options.
+func newMarkedRepositoryWith(root string, options persis.DAGRunRepositoryOptions) (*persis.DAGRunRepository, string) {
 	baseDir := filepath.Join(root, "dag-runs")
 	markerDir := filepath.Join(root, "retry-markers")
 	return persis.NewDAGRunRepository(
 		filedagrun.NewStore(baseDir, filedagrun.WithRetryMarkerDir(markerDir)),
 		filedagrun.NewWorkDirStore(filepath.Join(root, "dag-run-work"), baseDir),
-		persis.DAGRunRepositoryOptions{LatestStatusToday: true},
+		options,
 	), markerDir
 }
 
