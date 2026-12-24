@@ -74,11 +74,17 @@ func init() {
 		},
 		Sandbox: &Sandbox{
 			// Claude Code takes the option as root only beside IS_SANDBOX=1,
-			// which each command of a sandbox has.
-			Unattended:  map[string]any{"dangerously-skip-permissions": true},
-			Permission:  Refusal{"dangerouslyskippermissions", "allowdangerouslyskippermissions", "permissionmode", "allowedtools"},
+			// which each command of a sandbox has. --restricted refuses
+			// it, and --settings can set the permission mode, which it
+			// would replace.
+			Unattended: map[string]any{"dangerously-skip-permissions": true},
+			Permission: Refusal{
+				"dangerouslyskippermissions", "allowdangerouslyskippermissions", "permissionmode", "allowedtools",
+				"restricted", "permissionprompts", "permissionprompttool", "settings",
+			},
 			Release:     &claudeRelease,
 			NotSignedIn: "Not logged in · Please run /login",
+			KeyEnv:      "ANTHROPIC_API_KEY",
 		},
 	})
 }

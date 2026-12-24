@@ -738,13 +738,13 @@ func (e *harnessExecutor) signInHint(cfg providerConfig, err error) error {
 	if cfg.cli == nil || cfg.cli.Sandbox == nil || cfg.cli.Sandbox.NotSignedIn == "" || !strings.Contains(err.Error(), cfg.cli.Sandbox.NotSignedIn) {
 		return err
 	}
-	name := cfg.binaryName()
+	name, key := cfg.binaryName(), cfg.cli.Sandbox.KeyEnv
 	if shell := e.sandbox.ShellCommand(); shell != "" {
-		return fmt.Errorf("%w\n%s has no sign-in and no key in the sandbox: sign it in with %q, or give the step its API key in env or secrets",
-			err, name, shell)
+		return fmt.Errorf("%w\n%s has no sign-in and no key in the sandbox: sign it in with %q, or give the step its API key in %s, in env or secrets",
+			err, name, shell, key)
 	}
-	return fmt.Errorf("%w\n%s has no sign-in and no key in the sandbox: give the step its API key in env or secrets, or name the sandbox and sign %s in with \"dagu sandbox shell NAME\"",
-		err, name, name)
+	return fmt.Errorf("%w\n%s has no sign-in and no key in the sandbox: give the step its API key in %s, in env or secrets, or name the sandbox and sign %s in with \"dagu sandbox shell NAME\"",
+		err, name, key, name)
 }
 
 // hostStart returns the start of the CLI of attempt at on the host, with

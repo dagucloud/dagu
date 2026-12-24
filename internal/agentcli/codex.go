@@ -76,11 +76,19 @@ func init() {
 		},
 		Sandbox: &Sandbox{
 			// The option also turns off the sandbox of codex for its
-			// commands, which OpenAI meant for a sandbox around codex.
-			Unattended:  map[string]any{"dangerously-bypass-approvals-and-sandbox": true},
-			Permission:  Refusal{"dangerouslybypassapprovalsandsandbox", "askforapproval", "sandbox", "approveforme", "approvalsreviewer"},
-			Release:     &codexRelease,
+			// commands, which OpenAI meant for a sandbox around codex. It
+			// wins over the sandbox and the approvals that --config and
+			// --profile can set.
+			Unattended: map[string]any{"dangerously-bypass-approvals-and-sandbox": true},
+			Permission: Refusal{
+				"dangerouslybypassapprovalsandsandbox", "askforapproval", "sandbox", "approveforme", "approvalsreviewer",
+				"config", "profile",
+			},
+			Release: &codexRelease,
+			// codex exec reads its key from CODEX_API_KEY, not from
+			// OPENAI_API_KEY.
 			NotSignedIn: "Not logged in. Run `codex login`",
+			KeyEnv:      "CODEX_API_KEY",
 		},
 	})
 }

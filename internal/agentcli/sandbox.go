@@ -26,6 +26,9 @@ type Sandbox struct {
 	// NotSignedIn is what the CLI prints when it has no sign-in and no key,
 	// or "" when it does not tell that apart from other failures.
 	NotSignedIn string
+	// KeyEnv is the variable in which the CLI finds its API key, which the
+	// error of a CLI without a sign-in names. It is set with NotSignedIn.
+	KeyEnv string
 }
 
 // UnattendedOptions returns options, the options of an attempt of a CLI in

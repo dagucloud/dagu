@@ -87,6 +87,9 @@ func define(c CLI) {
 	if s := c.Sandbox; s != nil && (len(s.Unattended) > 0) != (len(s.Permission) > 0) {
 		panic(fmt.Sprintf("agentcli: the sandbox of CLI %q has unattended options without the options that they replace, or the reverse", c.Name))
 	}
+	if s := c.Sandbox; s != nil && (s.NotSignedIn == "") != (s.KeyEnv == "") {
+		panic(fmt.Sprintf("agentcli: the sandbox of CLI %q tells when the CLI has no sign-in without the variable of its key, or the reverse", c.Name))
+	}
 	if _, dup := registry[c.Name]; dup {
 		panic(fmt.Sprintf("agentcli: duplicate CLI %q", c.Name))
 	}

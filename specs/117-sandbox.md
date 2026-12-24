@@ -423,10 +423,12 @@ working directory, and the variables and secrets of its step.
 Dagu sets `IS_SANDBOX=1`, by which a CLI can learn that it may work as root.
 The sandbox protects the host, so a CLI that asks before it acts gets the options
 with which it works without asking, below the options of the step. A step that
-sets an option of the CLI about what it may do without asking gets none of them.
+sets an option of the CLI about what it may do without asking, or one that can set
+that, such as a file of settings, gets none of them.
 
 When the CLI says that it has no sign-in and no key, the error of the step names
-`dagu sandbox shell NAME`, with the name of the sandbox, as the next step.
+the variable in which the CLI finds its key, and `dagu sandbox shell NAME`, with
+the name of the sandbox, as the next steps.
 
 `fallback` entries run in the same sandbox. These steps cannot have a sandbox:
 
@@ -656,16 +658,16 @@ this repository alone:
 ```yaml
 working_dir: ~/src/shop
 secrets:
-  - name: OPENAI_API_KEY
+  - name: CODEX_API_KEY
     provider: env
-    key: OPENAI_API_KEY
+    key: CODEX_API_KEY
   - name: SHOP_TOKEN
     provider: env
     key: SHOP_TOKEN
 steps:
   - id: fix
     sandbox: { name: dev }
-    secrets: [OPENAI_API_KEY]
+    secrets: [CODEX_API_KEY]
     action: harness.run
     with:
       provider: codex

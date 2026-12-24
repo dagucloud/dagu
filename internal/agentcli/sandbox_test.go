@@ -35,6 +35,35 @@ func TestUnattendedOptions(t *testing.T) {
 	require.Equal(t, options, (*Sandbox)(nil).UnattendedOptions(options))
 }
 
+// An option of the step that can decide what claude or codex may do without
+// asking keeps out the option that turns asking off, which would win over
+// it.
+func TestSandboxPermission(t *testing.T) {
+	for _, tc := range []struct {
+		cli, option string
+		value       any
+	}{
+		{"claude", "restricted", true},
+		{"claude", "permission-prompts", "none"},
+		{"claude", "permission-prompt-tool", "mcp__auth__prompt"},
+		{"claude", "settings", `{"permissions":{"defaultMode":"plan"}}`},
+		{"codex", "config", `sandbox_mode="read-only"`},
+		{"codex", "profile", "review"},
+	} {
+		cli, ok := Lookup(tc.cli)
+		require.True(t, ok, tc.cli)
+		options := map[string]any{tc.option: tc.value}
+		require.Equal(t, options, cli.Sandbox.UnattendedOptions(options), "%s --%s", tc.cli, tc.option)
+		args := map[string]any{"args": []string{"--" + tc.option + "=x"}}
+		require.Equal(t, args, cli.Sandbox.UnattendedOptions(args), "%s --%s in args", tc.cli, tc.option)
+	}
+	for name, option := range map[string]string{"claude": "dangerously-skip-permissions", "codex": "dangerously-bypass-approvals-and-sandbox"} {
+		cli, _ := Lookup(name)
+		added, _ := cli.Sandbox.UnattendedOptions(map[string]any{"model": "m"})[option].(bool)
+		require.True(t, added, name)
+	}
+}
+
 func TestReleaseBuild(t *testing.T) {
 	gnu := Build{Arch: "arm64", Libc: LibcGNU, URL: "https://example.com/gnu"}
 	musl := Build{Arch: "arm64", Libc: LibcMusl, URL: "https://example.com/musl"}

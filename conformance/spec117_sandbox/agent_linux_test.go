@@ -78,6 +78,7 @@ func TestSandboxAgent(t *testing.T) {
 	signedOut := steps["signed_out"]
 	require.Equal(t, "failed", signedOut.Status)
 	require.Contains(t, signedOut.Error, `"dagu sandbox shell agents"`)
+	require.Contains(t, signedOut.Error, "ANTHROPIC_API_KEY")
 
 	missing := steps["missing"]
 	require.Equal(t, "failed", missing.Status)

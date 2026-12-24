@@ -60,6 +60,7 @@ func init() {
 			Unattended:  map[string]any{"yolo": true},
 			Permission:  Refusal{"yolo", "approvalmode", "allowedtools"},
 			NotSignedIn: "Please set an Auth method",
+			KeyEnv:      "GEMINI_API_KEY",
 		},
 	})
 }
