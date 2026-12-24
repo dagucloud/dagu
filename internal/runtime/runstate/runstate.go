@@ -30,7 +30,14 @@ type BeginAttemptRequest struct {
 type Attempt interface {
 	ID() string
 	Open(ctx context.Context) error
+	// RecordStatus saves status. A run that waits or has ended is parked by it:
+	// the same write answers the commands still sent to the run, so a stop can
+	// save the run as aborted instead.
 	RecordStatus(ctx context.Context, status ir.DAGRunStatus) error
+	// AnswerCommands saves status, a snapshot of the running run, with the
+	// answers to the commands sent to it since the last call. It saves nothing
+	// when there are none.
+	AnswerCommands(ctx context.Context, status ir.DAGRunStatus) error
 	RecordOutputs(ctx context.Context, outputs *ir.DAGRunOutputs) error
 	ReadStatus(ctx context.Context) (*ir.DAGRunStatus, error)
 	ReadOutputs(ctx context.Context) (*ir.DAGRunOutputs, error)

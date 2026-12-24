@@ -64,10 +64,12 @@ func (s *runStateStore) BeginAttempt(ctx context.Context, req runstate.BeginAtte
 		}
 	}
 
+	ref := workDirRef(req)
 	return runStateAttempt{
 		Attempt:    attempt,
 		repository: s.repository,
-		workDirRef: workDirRef(req),
+		workDirRef: ref,
+		owner:      newRunOwner(attempt, ref),
 	}, nil
 }
 
@@ -123,6 +125,8 @@ type runStateAttempt struct {
 	dagrun.Attempt
 	repository *DAGRunRepository
 	workDirRef dagrun.WorkDirRef
+	// owner is nil for a run that takes no commands.
+	owner *runOwner
 }
 
 // AttemptDir returns the directory of the attempt, or "" when the attempt
@@ -135,7 +139,27 @@ func (a runStateAttempt) AttemptDir() string {
 }
 
 func (a runStateAttempt) RecordStatus(ctx context.Context, status ir.DAGRunStatus) error {
-	return a.Write(ctx, status)
+	switch {
+	case a.owner == nil:
+		return a.Write(ctx, status)
+	case status.Status != ir.Waiting && !status.Status.IsTerminal():
+		return a.owner.record(ctx, status)
+	}
+	waited := status.Status == ir.Waiting
+	if err := a.owner.park(ctx, &status); err != nil {
+		return err
+	}
+	if waited && status.Status != ir.Waiting {
+		a.repository.abortWaitingSubRuns(ctx, &status)
+	}
+	return nil
+}
+
+func (a runStateAttempt) AnswerCommands(ctx context.Context, status ir.DAGRunStatus) error {
+	if a.owner == nil {
+		return nil
+	}
+	return a.owner.answer(ctx, status)
 }
 
 func (a runStateAttempt) RecordOutputs(ctx context.Context, outputs *ir.DAGRunOutputs) error {
@@ -147,6 +171,10 @@ func (a runStateAttempt) RequestCancel(ctx context.Context) error {
 }
 
 func (a runStateAttempt) CancelRequested(ctx context.Context) (bool, error) {
+	if a.owner != nil && a.owner.stopRequested(ctx) {
+		return true, nil
+	}
+	// Older versions, and a parent that stops its child run, only leave a flag.
 	return a.IsAborting(ctx)
 }
 

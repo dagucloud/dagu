@@ -156,6 +156,10 @@ func (a attempt) RecordStatus(_ context.Context, status ir.DAGRunStatus) error {
 	return nil
 }
 
+func (attempt) AnswerCommands(context.Context, ir.DAGRunStatus) error {
+	return nil
+}
+
 func (a attempt) RecordOutputs(_ context.Context, outputs *ir.DAGRunOutputs) error {
 	a.store.mu.Lock()
 	defer a.store.mu.Unlock()

@@ -13,12 +13,14 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 )
 
 const staleLocalRunError = "process terminated unexpectedly - stale local process detected"
 
 // RepairStaleLocalRun marks a running local run as failed after liveness checks
-// have confirmed the local proc file is stale or missing.
+// have confirmed the local proc file is stale or missing. A stop that its
+// process left unfinished ends it as aborted if it would be retried.
 func RepairStaleLocalRun(
 	ctx context.Context,
 	attempt dagrun.Attempt,
@@ -48,7 +50,7 @@ func RepairStaleLocalRun(
 
 	markActiveStatusFailed(repairedStatus, staleLocalRunError, time.Now())
 
-	if err := writeAttemptStatus(ctx, attempt, *repairedStatus); err != nil {
+	if err := parkAttempt(ctx, attempt, repairedStatus); err != nil {
 		return nil, false, err
 	}
 
@@ -101,7 +103,7 @@ func markActiveStatusFailed(status *ir.DAGRunStatus, reason string, finishedAt t
 	}
 }
 
-func writeAttemptStatus(ctx context.Context, attempt dagrun.Attempt, status ir.DAGRunStatus) error {
+func parkAttempt(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) error {
 	if err := attempt.Open(ctx); err != nil {
 		return fmt.Errorf("open attempt: %w", err)
 	}
@@ -111,7 +113,7 @@ func writeAttemptStatus(ctx context.Context, attempt dagrun.Attempt, status ir.D
 		}
 	}()
 
-	if err := attempt.Write(ctx, status); err != nil {
+	if err := persis.ParkAttempt(ctx, attempt, status); err != nil {
 		return fmt.Errorf("write status: %w", err)
 	}
 

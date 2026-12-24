@@ -24,7 +24,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
@@ -33,13 +32,6 @@ import (
 )
 
 const staleLocalRunStartupGrace = 2 * time.Second
-
-// A stop of a waiting run waits up to waitingStopSettleTimeout for the process
-// that recorded the checkpoint to release the run.
-const (
-	waitingStopSettleTimeout = 5 * time.Second
-	waitingStopPollInterval  = 50 * time.Millisecond
-)
 
 // ServiceRunStartTimeout is how long a run of a DAG that sets restart_policy may
 // stay queued or not started before the scheduler checks whether anything will
@@ -308,16 +300,8 @@ func (m *Manager) stopSingleDAGRun(ctx context.Context, dag *ir.DAG, dagRunID, a
 	}
 
 	if findErr == nil {
-		status, statusErr := run.ReadStatus(ctx)
-		if statusErr == nil && dagrun.CanCancelFailedAutoRetryPendingRun(status) {
-			if err := m.dagRunRepository.CancelFailedAutoRetryPendingRun(ctx, status); err != nil {
-				return fmt.Errorf("failed to cancel pending auto-retry for dag-run %s: %w", dagRunID, err)
-			}
-			logger.Info(ctx, "Canceled pending auto-retry for failed DAG run")
-			return nil
-		}
-		if statusErr == nil && status.Status == ir.Waiting {
-			return m.abortWaitingRun(ctx, dag, run, status)
+		if stopped, err := m.submitStop(ctx, run); err != nil || stopped {
+			return err
 		}
 	}
 
@@ -352,11 +336,13 @@ func (m *Manager) stopSingleDAGRun(ctx context.Context, dag *ir.DAG, dagRunID, a
 	}
 
 	// Running local attempts receive a durable cancel request before the
-	// live socket is notified for immediate process termination.
+	// live socket is notified for immediate process termination. Older
+	// versions read only this request. A full disk must not keep the stop from
+	// the socket.
 	if alive {
 		if findErr == nil {
 			if err := requestAbort(); err != nil {
-				return err
+				logger.Warn(ctx, "Failed to create the abort flag", tag.Error(err))
 			}
 		}
 		for _, addr := range m.stopSocketCandidates(runRef, dag) {
@@ -392,74 +378,38 @@ func (m *Manager) stopSingleDAGRun(ctx context.Context, dag *ir.DAG, dagRunID, a
 	return fmt.Errorf("failed to find dag-run attempt: %w", findErr)
 }
 
-// abortWaitingRun ends a waiting DAG-run once the process that recorded its
-// checkpoint has released it, so that process's last status write cannot
-// replace the stop.
-func (m *Manager) abortWaitingRun(ctx context.Context, dag *ir.DAG, run dagrun.Attempt, status *ir.DAGRunStatus) error {
-	status, err := m.settledWaitingStatus(ctx, dag, run, status)
+// submitStop sends a stop command to the owner of the run and reports whether
+// it ended a parked run. A failure to send it to a running run is only logged,
+// as the cancel request and the socket stop that run too.
+func (m *Manager) submitStop(ctx context.Context, run dagrun.Attempt) (bool, error) {
+	cmd, err := dagrun.NewStopCommand(m.nowFunc())
 	if err != nil {
-		return err
+		return false, err
 	}
-	if err := m.dagRunRepository.AbortWaitingRun(ctx, status, m.nowFunc()); err != nil {
-		return err
+	status, err := m.dagRunRepository.SubmitCommand(ctx, run, cmd)
+	if status == nil || !dagrun.StopEndsParked(status) {
+		if err != nil {
+			logger.Warn(ctx, "Failed to send the stop command", tag.Error(err))
+		}
+		return false, nil
+	}
+	if status.Status == ir.Failed {
+		if err != nil {
+			return false, fmt.Errorf("failed to cancel pending auto-retry for dag-run %s: %w", status.DAGRunID, err)
+		}
+		logger.Info(ctx, "Canceled pending auto-retry for failed DAG run")
+		return true, nil
+	}
+	if err != nil {
+		return false, err
 	}
 	// The cancel request marks an operator stop, which keeps a DAG with a
 	// restart policy from starting again.
 	if err := run.Abort(ctx); err != nil {
-		return fmt.Errorf("record the stop of dag-run %s: %w", status.DAGRunID, err)
+		return false, fmt.Errorf("record the stop of dag-run %s: %w", status.DAGRunID, err)
 	}
 	logger.Info(ctx, "Stopped waiting DAG run")
-	return nil
-}
-
-// settledWaitingStatus returns the latest status of a waiting run once the
-// process that recorded the checkpoint has exited and its final status landed.
-func (m *Manager) settledWaitingStatus(
-	ctx context.Context, dag *ir.DAG, run dagrun.Attempt, status *ir.DAGRunStatus,
-) (*ir.DAGRunStatus, error) {
-	ctx, cancel := context.WithTimeout(ctx, waitingStopSettleTimeout)
-	defer cancel()
-	ticker := time.NewTicker(waitingStopPollInterval)
-	defer ticker.Stop()
-	for {
-		settled, err := m.waitingCheckpointSettled(ctx, dag, status)
-		if err != nil {
-			return nil, err
-		}
-		if settled {
-			return status, nil
-		}
-		select {
-		case <-ctx.Done():
-			return nil, fmt.Errorf("%w: dag-run %s is still recording its waiting checkpoint",
-				dagrun.ErrWaitingAbortStateChanged, status.DAGRunID)
-		case <-ticker.C:
-		}
-		if status, err = run.ReadStatus(ctx); err != nil {
-			return nil, fmt.Errorf("reload status of dag-run %s: %w", run.ID(), err)
-		}
-	}
-}
-
-func (m *Manager) waitingCheckpointSettled(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus) (bool, error) {
-	if status.Status != ir.Waiting {
-		return true, nil
-	}
-	if status.FinishedAt == "" {
-		return false, nil
-	}
-	if dispatch.IsRemoteWorkerID(status.WorkerID) {
-		return true, nil
-	}
-	procGroup := status.ProcGroup
-	if procGroup == "" {
-		procGroup = dag.ProcGroup()
-	}
-	alive, err := m.procRepository.IsAttemptAlive(ctx, procGroup, status.DAGRun(), status.AttemptID)
-	if err != nil {
-		return false, fmt.Errorf("check whether dag-run %s is still recording its waiting checkpoint: %w", status.DAGRunID, err)
-	}
-	return !alive, nil
+	return true, nil
 }
 
 // IsRunning checks if a dag-run is currently running. It prefers the live socket

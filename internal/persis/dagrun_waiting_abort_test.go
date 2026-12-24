@@ -18,7 +18,7 @@ import (
 
 // A root run that waits on a sub-run, which itself waits on a leaf run, ends
 // aborted together with both; steps that are not waiting keep their status.
-func TestAbortWaitingRunEndsWaitingSubRuns(t *testing.T) {
+func TestStopWaitingRunEndsWaitingSubRuns(t *testing.T) {
 	ctx := context.Background()
 	repository := newRetryPathRepository(filepath.Join(t.TempDir(), "dag-runs"))
 	rootRef := ir.NewDAGRunRef("root", "root-run")
@@ -82,7 +82,7 @@ func TestAbortWaitingRunEndsWaitingSubRuns(t *testing.T) {
 
 	stoppedAt := time.Now()
 	finishedAt := stringutil.FormatTime(stoppedAt)
-	require.NoError(t, repository.AbortWaitingRun(ctx, readRootStatus(t, ctx, repository, rootRef), stoppedAt))
+	require.NoError(t, stopRoot(t, ctx, repository, rootRef, stoppedAt))
 
 	root := readRootStatus(t, ctx, repository, rootRef)
 	require.Equal(t, ir.Aborted, root.Status)
@@ -105,7 +105,7 @@ func TestAbortWaitingRunEndsWaitingSubRuns(t *testing.T) {
 
 // A run that left the checkpoint it was read at, such as one queued for
 // resume, is not stopped, and neither is the sub-run it waits on.
-func TestAbortWaitingRunRejectsChangedRun(t *testing.T) {
+func TestStopWaitingRunRejectsChangedRun(t *testing.T) {
 	ctx := context.Background()
 	repository := newRetryPathRepository(filepath.Join(t.TempDir(), "dag-runs"))
 	rootRef := ir.NewDAGRunRef("root", "root-run")
@@ -139,23 +139,71 @@ func TestAbortWaitingRunRejectsChangedRun(t *testing.T) {
 	require.NoError(t, attempt.Write(ctx, queued))
 	require.NoError(t, attempt.Close(ctx))
 
-	err := repository.AbortWaitingRun(ctx, waiting, time.Now())
+	cmd, err := dagrun.NewStopCommand(time.Now())
+	require.NoError(t, err)
+	_, err = repository.SubmitCommand(ctx, statusAttempt{status: *waiting}, cmd)
 	require.ErrorIs(t, err, dagrun.ErrWaitingAbortStateChanged)
 	require.Equal(t, ir.Queued, readRootStatus(t, ctx, repository, rootRef).Status)
 	require.Equal(t, ir.Waiting, readSubStatus(t, ctx, repository, rootRef, "child-waiting").Status)
 }
 
-func TestAbortWaitingRunRejectsSubRun(t *testing.T) {
+func TestStopWaitingRunRejectsSubRun(t *testing.T) {
 	repository := newRetryPathRepository(filepath.Join(t.TempDir(), "dag-runs"))
 	rootRef := ir.NewDAGRunRef("root", "root-run")
-	err := repository.AbortWaitingRun(context.Background(), &ir.DAGRunStatus{
+	cmd, err := dagrun.NewStopCommand(time.Now())
+	require.NoError(t, err)
+	_, err = repository.SubmitCommand(context.Background(), statusAttempt{status: ir.DAGRunStatus{
 		Root:     rootRef,
 		Parent:   rootRef,
 		Name:     "child",
 		DAGRunID: "child-run",
 		Status:   ir.Waiting,
-	}, time.Now())
+	}}, cmd)
 	require.ErrorIs(t, err, dagrun.ErrWaitingAbortNotRoot)
+}
+
+// A run can park without seeing a stop when its lock is stuck. An approval then
+// finds the run stopped.
+func TestStopLeftOnWaitingRun(t *testing.T) {
+	ctx := context.Background()
+	repository := newRetryPathRepository(filepath.Join(t.TempDir(), "dag-runs"))
+	ref := ir.NewDAGRunRef("root", "root-run")
+	step := ir.Step{Name: "approve", Approval: &ir.ApprovalConfig{}}
+	attempt := createRetryTestAttempt(t, ctx, repository, &ir.DAG{Name: ref.Name, Steps: []ir.Step{step}}, ref.ID, ir.DAGRunRef{},
+		ir.DAGRunStatus{
+			Name: ref.Name, DAGRunID: ref.ID, Status: ir.Waiting,
+			Nodes: []*ir.Node{{Step: step, Status: ir.NodeWaiting}},
+		})
+	cmd, err := dagrun.NewStopCommand(time.Now())
+	require.NoError(t, err)
+	log := attempt.(interface{ ControlLog() dagrun.ControlLog }).ControlLog()
+	require.NoError(t, log.Append(cmd))
+
+	latest, swapped, err := repository.CompareAndSwapLatestAttemptStatus(ctx, ref, attempt.ID(), ir.Waiting,
+		func(status *ir.DAGRunStatus) error {
+			status.Status = ir.Queued
+			return nil
+		}, persis.DAGRunCompareAndSwapOptions{})
+	require.NoError(t, err)
+	require.False(t, swapped)
+	require.Equal(t, ir.Aborted, latest.Status)
+
+	saved := readRootStatus(t, ctx, repository, ref)
+	require.Equal(t, ir.Aborted, saved.Status)
+	require.Equal(t, []ir.CommandAnswer{{ID: cmd.ID, Verdict: ir.CommandApplied}}, saved.Answers)
+	left, err := log.Commands()
+	require.NoError(t, err)
+	require.Empty(t, left)
+}
+
+func stopRoot(t *testing.T, ctx context.Context, repository *persis.DAGRunRepository, ref ir.DAGRunRef, at time.Time) error {
+	t.Helper()
+	attempt, err := repository.FindAttempt(ctx, ref)
+	require.NoError(t, err)
+	cmd, err := dagrun.NewStopCommand(at)
+	require.NoError(t, err)
+	_, err = repository.SubmitCommand(ctx, attempt, cmd)
+	return err
 }
 
 func readRootStatus(t *testing.T, ctx context.Context, repository *persis.DAGRunRepository, ref ir.DAGRunRef) *ir.DAGRunStatus {

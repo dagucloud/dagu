@@ -186,36 +186,6 @@ func (r *DAGRunRepository) ResolveRetryPathFromStatus(
 	return dagrun.RetryPath{Hops: reversed}, runs, nil
 }
 
-// CancelFailedAutoRetryPendingRun marks the latest eligible failed attempt as aborted.
-func (r *DAGRunRepository) CancelFailedAutoRetryPendingRun(
-	ctx context.Context,
-	status *ir.DAGRunStatus,
-) error {
-	if !dagrun.CanCancelFailedAutoRetryPendingRun(status) {
-		return errors.New("dag-run is not eligible for failed auto-retry cancel")
-	}
-
-	updatedStatus, swapped, err := r.CompareAndSwapLatestAttemptStatus(
-		ctx,
-		status.DAGRun(),
-		status.AttemptID,
-		ir.Failed,
-		func(latest *ir.DAGRunStatus) error {
-			latest.Status = ir.Aborted
-			return nil
-		},
-		DAGRunCompareAndSwapOptions{},
-	)
-	if err != nil {
-		return fmt.Errorf("cancel failed auto-retry pending DAG-run: %w", err)
-	}
-	if swapped {
-		return nil
-	}
-
-	return &dagrun.FailedAutoRetryCancelStateChangedError{CurrentStatus: updatedStatus}
-}
-
 func readRetryStatus(ctx context.Context, attempt dagrun.Attempt) (*ir.DAGRunStatus, error) {
 	status, err := attempt.ReadStatus(ctx)
 	if err != nil {

@@ -4066,6 +4066,23 @@ func failedAutoRetryCancelStateChangedError(updatedStatus *ir.DAGRunStatus) *Err
 	}
 }
 
+// cancelPendingAutoRetry stops the failed run of attempt before its next
+// automatic retry.
+func (a *API) cancelPendingAutoRetry(ctx context.Context, attempt dagrun.Attempt) error {
+	cmd, err := dagrun.NewStopCommand(time.Now())
+	if err != nil {
+		return err
+	}
+	status, err := a.dagRunRepository.SubmitCommand(ctx, attempt, cmd)
+	if stateChangedErr, ok := errors.AsType[*dagrun.FailedAutoRetryCancelStateChangedError](err); ok {
+		return failedAutoRetryCancelStateChangedError(stateChangedErr.CurrentStatus)
+	}
+	if err == nil && !dagrun.StopEndsParked(status) {
+		return failedAutoRetryCancelStateChangedError(status)
+	}
+	return err
+}
+
 func waitingStopError(err error) error {
 	switch {
 	case errors.Is(err, dagrun.ErrWaitingAbortNotRoot):
@@ -4118,10 +4135,7 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 		if !dagrun.CanCancelFailedAutoRetryPendingRun(savedStatus) {
 			return nil, failedAutoRetryCancelError(savedStatus)
 		}
-		if err := a.dagRunRepository.CancelFailedAutoRetryPendingRun(ctx, savedStatus); err != nil {
-			if stateChangedErr, ok := errors.AsType[*dagrun.FailedAutoRetryCancelStateChangedError](err); ok {
-				return nil, failedAutoRetryCancelStateChangedError(stateChangedErr.CurrentStatus)
-			}
+		if err := a.cancelPendingAutoRetry(ctx, attempt); err != nil {
 			return nil, err
 		}
 		terminateMode = "failed_auto_retry_cancel"

@@ -1534,50 +1534,6 @@ steps:
 		dagAgent.RunSuccess(t)
 		dag.AssertLatestStatus(t, ir.Succeeded)
 	})
-	t.Run("UnsupportedSocketTransportCanStopWithAbortFlag", func(t *testing.T) {
-		t.Parallel()
-		th := test.Setup(t)
-		runDir := t.TempDir()
-		startedFile := filepath.Join(runDir, "started")
-		releaseFile := filepath.Join(runDir, "release")
-		dagRunID := "test-dag-run-no-socket-stop"
-		t.Cleanup(func() {
-			_ = os.WriteFile(releaseFile, []byte("cleanup"), 0600)
-		})
-		dag := th.DAG(t, fmt.Sprintf(`steps:
-  - run: %q
-`, signalFileThenWaitScript(startedFile, releaseFile, 50*time.Millisecond)))
-		dagAgent := dag.Agent(
-			test.WithDAGRunID(dagRunID),
-			test.WithAgentOptions(agent.Options{
-				SocketServerFactory: fakeSocketServerFactory(
-					fmt.Errorf("%w: synthetic unsupported transport", sock.ErrUnsupported),
-				),
-			}),
-		)
-		agent.SetCancelRequestPollForTest(dagAgent.Agent, 50*time.Millisecond)
-		runErr := make(chan error, 1)
-		go func() {
-			runErr <- dagAgent.Run(th.Context)
-		}()
-
-		waitForTestFile(t, startedFile, 2*time.Minute)
-		runRef := ir.NewDAGRunRef(dag.Name, dagRunID)
-		require.Eventually(t, func() bool {
-			_, err := th.DAGRunRepository.FindAttempt(th.Context, runRef)
-			return err == nil
-		}, agentRunStartTimeout(), 100*time.Millisecond, "DAG run should be registered before stop")
-
-		require.NoError(t, th.DAGRunMgr.Stop(th.Context, dag.DAG, dagRunID))
-
-		select {
-		case err := <-runErr:
-			require.NoError(t, err)
-		case <-time.After(30 * time.Second):
-			require.FailNow(t, "timed out waiting for DAG run to stop via abort flag")
-		}
-		dag.AssertLatestStatus(t, ir.Aborted)
-	})
 	t.Run("SocketStartupFailureRemainsFatal", func(t *testing.T) {
 		t.Parallel()
 		th := test.Setup(t)
@@ -2153,6 +2109,79 @@ steps:
 			} else {
 				require.Equal(t, "B\n", count())
 			}
+		})
+	}
+}
+
+// A run finds a stop on its own when nothing reaches its socket: a command,
+// and the abort flag that older versions leave.
+func TestStopWithoutSocket(t *testing.T) {
+	t.Parallel()
+
+	command, err := dagrun.NewStopCommand(time.Now())
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name    string
+		stop    func(context.Context, *persis.DAGRunRepository, dagrun.Attempt) error
+		answers []ir.CommandAnswer
+	}{
+		{
+			name: "Command",
+			stop: func(ctx context.Context, repository *persis.DAGRunRepository, attempt dagrun.Attempt) error {
+				_, err := repository.SubmitCommand(ctx, attempt, command)
+				return err
+			},
+			answers: []ir.CommandAnswer{{ID: command.ID, Verdict: ir.CommandApplied}},
+		},
+		{
+			name: "AbortFlag",
+			stop: func(ctx context.Context, _ *persis.DAGRunRepository, attempt dagrun.Attempt) error {
+				return attempt.Abort(ctx)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			th := test.Setup(t)
+			runDir := t.TempDir()
+			startedFile := filepath.Join(runDir, "started")
+			releaseFile := filepath.Join(runDir, "release")
+			dagRunID := "test-dag-run-no-socket-stop"
+			t.Cleanup(func() {
+				_ = os.WriteFile(releaseFile, []byte("cleanup"), 0600)
+			})
+			dag := th.DAG(t, fmt.Sprintf(`steps:
+  - run: %q
+`, signalFileThenWaitScript(startedFile, releaseFile, 50*time.Millisecond)))
+			dagAgent := dag.Agent(
+				test.WithDAGRunID(dagRunID),
+				test.WithAgentOptions(agent.Options{
+					SocketServerFactory: fakeSocketServerFactory(
+						fmt.Errorf("%w: synthetic unsupported transport", sock.ErrUnsupported),
+					),
+				}),
+			)
+			agent.SetCancelRequestPollForTest(dagAgent.Agent, 50*time.Millisecond)
+			runErr := make(chan error, 1)
+			go func() {
+				runErr <- dagAgent.Run(th.Context)
+			}()
+
+			waitForTestFile(t, startedFile, 2*time.Minute)
+			attempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(dag.Name, dagRunID))
+			require.NoError(t, err)
+			require.NoError(t, tc.stop(th.Context, th.DAGRunRepository, attempt))
+
+			select {
+			case err := <-runErr:
+				require.NoError(t, err)
+			case <-time.After(30 * time.Second):
+				require.FailNow(t, "timed out waiting for the DAG run to stop")
+			}
+			status, err := attempt.ReadStatus(th.Context)
+			require.NoError(t, err)
+			require.Equal(t, ir.Aborted, status.Status)
+			require.Equal(t, tc.answers, status.Answers)
 		})
 	}
 }
