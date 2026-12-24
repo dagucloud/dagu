@@ -29,8 +29,7 @@ Implemented so far, with the switch on:
   [Files and Variables](#files-and-variables), and
   [Step Attempts](#step-attempts).
 - [Setup Documents](#setup-documents), by `dagu identity setup`, the
-  [Setup API](#setup-api), and the web UI. No template is published yet, so
-  there is no quick-create link.
+  [Setup API](#setup-api), and the web UI.
 
 ## Scope
 
@@ -329,7 +328,6 @@ The subject follows the identity's scope. Each form is a prefix of the next:
 | `dag` | The file's path in the namespace's DAG directory | The file is in that directory |
 | `library` | The file's path in the library | The file is in the library |
 | `inline` | The DAG's name | An inline spec, a draft, a file outside both directories, or a file whose name does not end in `.yaml` or `.yml` |
-| `test` | The identity's name | A test of an identity, which runs no DAG |
 
 - A file's path has `/` between its parts and no `.yaml` extension:
   `etl/daily`. When one directory holds the other, the inner one decides.
@@ -598,9 +596,7 @@ issuer, with the discovery document `<issuer>/.well-known/openid-configuration`.
   and the next run tries again. For a run on a worker, the coordinator sends the
   keys and logs the warning.
 - A [test of an identity](#testing-an-identity) does the same before it mints.
-  When the server runs the test, it then repeats a failed request, as below.
-  `dagu identity test` runs in its own process and tries once. The next test
-  tries again, and the server sends the keys at the next of the times above.
+  The server then repeats a failed request, as below.
 - A [setup](#setup-documents) does the same before it returns the documents,
   except for Google Cloud and Vault, whose setup holds the keys.
 - The request holds the license ID, the server ID, and the public keys, and is
@@ -697,13 +693,29 @@ key only when the admin uploads it.
 | Command | Effect |
 | --- | --- |
 | `dagu identity show` | Shows the state that [`GET /identity`](#identity-api) returns |
-| `dagu identity setup <provider> <settings>`, or `--connection <name>` | [Prints](#setup-command) what makes a target trust the server's tokens |
-| `dagu identity test <provider> <settings>` | [Tests](#testing-an-identity) a target that the flags describe |
+| `dagu identity setup <dag>` | [Prints](#setup-command) what makes the provider of the DAG's identity trust it |
+| `dagu identity test <dag>` | [Tests](#testing-an-identity) whether the provider does |
 | `dagu identity rotate [--activate [--now]]` | [Rotates](#key-rotation) the keys |
 
 - No command prints a token or a private key.
-- `show` and `rotate` call the server of the CLI context, which must run.
-  `setup` and `test` work on the data directory, without a server.
+- Each command asks the server of the CLI context, which must run. Without one,
+  the error says how to start it.
+
+`setup` and `test` take the same arguments:
+
+| Argument | Meaning |
+| --- | --- |
+| `<dag>` | The DAG, by the name of its file. A path is refused, with the command that has the name |
+| `--identity` | Which of the DAG's identities, when it has several: the name of a connection, the provider of a target, or the target, such as the ARN of a role |
+| `--library` | The DAG is one of the library |
+| `--namespace`, or `--workspace` while namespaces are off | As for `dagu connection` |
+
+- The provider, the settings, the scope, and the audience are always those of
+  the identity in the DAG.
+- `--identity` alone, without a DAG, names an identity connection whose scope is
+  `namespace` or `server`.
+- `--identity` can also name a connection that the DAG does not use yet, so that
+  the trust exists before the DAG needs it.
 
 `rotate`:
 
@@ -816,29 +828,27 @@ accepts this server's tokens, and with which settings. It holds no secret.
   without one. An error names a setting by its flag.
 - `show` and `list` print the settings, and `providers` the settings that each
   provider takes.
-- `reconnect` and `rotate` refuse an identity connection and name
-  `dagu connection test`. `remove` says that the trust at the provider stays.
+- `add` ends with what to add to a DAG and with the `dagu identity setup` command
+  to run next.
+- `reconnect`, `rotate`, and `test` refuse an identity connection and name
+  `dagu identity test`. `remove` says that the trust at the provider stays.
 - With the switch off, `dagu connection add <provider>` answers as a command
   that does not exist.
 
 ### Testing an Identity
 
-A test mints a token, trades it once with the provider, and says what the
-provider answered. No DAG has to run.
+A test sends the provider the token that a run of the DAG gets, trades it once,
+and says what the provider answered. The DAG does not run. `dagu identity test`
+and the web UI call `POST /identity/test`.
 
-| Test | Target | Where it runs |
-| --- | --- | --- |
-| `dagu identity test <provider>` | The settings that the flags give, named as those of [`dagu connection add`](#connection-commands) | The host of the command, on the data directory |
-| `dagu connection test <name>` and `POST /connections/{name}/test` | An identity connection | The server |
-
-- The token is as one of a run, and lasts as long. Its `dag_source` is `test`,
-  and its `dag` and `identity` are the connection's name, or the provider for
-  `dagu identity test`. It names no run and no step.
-- Its namespace is that of the connection. `dagu identity test` takes
-  `--namespace`, or `--workspace` while namespaces are off.
+- The request and the query are those of the [Setup API](#setup-api), and find
+  the same identity. A test for the scope `dag` needs a DAG.
+- The token is as one of a run, and lasts as long. Its `sub` is that of the DAG's
+  runs, so a trust that the test passes holds for them. It names no run and no
+  step.
 - As with a run, the first token of a server creates the key. A test fails
   while the server is not [connected](#connection), cannot tell whether it is,
-  or has no issuer. The endpoint then answers 409 with the reason.
+  or has no issuer. The answer is then 409 with the reason.
 
 The trade depends on the provider:
 
@@ -850,42 +860,40 @@ The trade depends on the provider:
 | `vault` | A login, as in [Vault](#vault). The Vault token is revoked at once | The role and its policies |
 | `oidc` | None. Only the relying party can say whether it accepts the token | None |
 
-The result holds:
+The answer is 200, also for a trade that fails:
 
-- the token's `iss`, `sub`, and `aud`
-- what the provider must hold to accept them, in the provider's own terms. For
-  `aws`, it is the condition of the role's trust policy. For scope `dag`, it
-  holds the `sub` of a DAG with `<path>` in place of the path, since a trust
-  that holds the `sub` of the test refuses every DAG. It also names the form of
-  a library DAG, and says that the setup for the DAG gives the exact `sub`
-- who the provider took the token for, or the error of the trade, with the
-  provider's message
-- for scope `dag`, that the `sub` names the test. A trust of one DAG refuses
-  the test, and a test that passes does not show that a DAG would
-- when the provider refuses the token and the key that signs is less than an
-  hour old, that the provider may not have the key yet and to try again later.
-  No other failure gets this note
-- that a Vault token could not be revoked. The test still passes
+| Response field | Value |
+| --- | --- |
+| `ok` | Whether the provider accepted the token |
+| `error` | Why the trade failed, with the provider's message |
+| `issuer`, `subject`, `audience` | The token's `iss`, `sub`, and `aud` |
+| `principal` | Who the provider took the token for |
+| `trust` | What the provider must hold to accept the token, in the provider's own terms. For `aws`, it is the condition of the role's trust policy |
+| `notes` | What a person needs to read the result, each a sentence or more |
+
+- The notes say that the provider may not have the key yet and to try again
+  later, when it refuses the token and the key that signs is less than an hour
+  old. No other failure gets this note.
+- They also say that a Vault token could not be revoked. The test still passes.
+- `dagu identity test` prints the claims and the principal, or the error and the
+  trust. It fails when the trade fails, and the error names the
+  `dagu identity setup` command that prints the trust.
 
 Rules:
 
 - Neither the result nor an error holds the token or a credential that the
   provider gave. Of an answer that is not in the provider's format, such as a
   web page, they hold the status alone.
-- A command fails when the trade fails.
-- The endpoint answers 200 for a trade that fails. `services` has one result
-  with an empty `service`, and `identity` has `issuer`, `subject`, `audience`,
-  `trust`, `principal`, and `notes`.
 - The token is as good as a run's, so the endpoint takes a test only from who
-  could write and run a DAG with the connection: developer or above in its
-  namespace, on a server whose `write_dags` and `run_dags` permissions are on
-  and whose DAGs git sync does not keep read-only. It answers 403 otherwise.
-- The audit log records each test of a connection that minted a token: the
-  connection, its provider, the host that the token goes to, the `sub`, the
-  `aud`, and the outcome.
-- The test sends the token to the `address` or the `authorityHost` of the
-  connection, which only a manager or above sets. No request names a target
-  of its own.
+  could write and run the DAG: developer or above in its workspace or namespace,
+  on a server whose `write_dags` and `run_dags` permissions are on and whose DAGs
+  git sync does not keep read-only. It answers 403 otherwise.
+- A request that names a remote node is refused.
+- The audit log records each test that minted a token, as `identity_test` of the
+  category `system`: the identity's name, its provider, the host that the token
+  goes to, the `sub`, the `aud`, and the outcome.
+- The token goes only to the target of an identity that a DAG or a connection
+  holds. No request names a target of its own.
 
 ### Secrets
 
@@ -1138,9 +1146,18 @@ fails when it needs the managed host.
 ### Setup Documents
 
 Dagu writes the setup of AWS, Google Cloud, Azure, and Vault in two forms: a
-Terraform configuration, and a POSIX shell script for the provider's own CLI.
-AWS has a third form, [CloudFormation](#cloudformation). The forms are
-alternatives. Dagu applies none, and writes them without a network call.
+POSIX shell script for the provider's own CLI, and a Terraform configuration. The
+forms are alternatives. Dagu applies none, and writes them without a network
+call.
+
+Each form has two parts:
+
+| Provider | Once per server | Per DAG, or per namespace or server for these scopes | Verifies tokens with |
+| --- | --- | --- | --- |
+| AWS | An IAM OIDC provider | The `sub` in the trust policy of the role | The keys at the issuer |
+| Google Cloud | A pool, and an OIDC provider in it | The binding of the `sub`'s principal to the service account or the project | The server's keys, uploaded |
+| Azure | Nothing | A federated credential on the application or the managed identity | The keys at the issuer |
+| Vault | A JWT auth mount | The `sub` in the claims of the role | The server's keys, uploaded |
 
 - Every form pins the token's `iss`, `sub`, and `aud`. The `sub` matches
   exactly, with no wildcard and no prefix.
@@ -1156,105 +1173,62 @@ alternatives. Dagu applies none, and writes them without a network call.
   > token with any sub. A condition on one DAG or one namespace binds them
   > only when every run goes to workers.
 
-- A script stops at its first failure.
-- The names of the Terraform blocks follow what the setup creates, so the
-  setups of several DAGs can be files of one directory. Two setups that write
-  one role or credential have the same block names, which Terraform refuses.
+- The names of the Terraform blocks follow what a part creates, so setups for
+  different roles can be files of one directory. Terraform refuses a part that
+  is there twice. The document says which line to remove where another
+  configuration holds the part per server, and where to add another `sub`.
 
-| Provider | Creates | Verifies tokens with |
-| --- | --- | --- |
-| AWS | An IAM OIDC provider, and the role with its trust policy | The keys at the issuer |
-| Google Cloud | A pool, an OIDC provider in it, and the binding of the `sub`'s principal to the service account or the project | The server's keys, uploaded |
-| Azure | A federated credential on the application or the managed identity | The keys at the issuer |
-| Vault | A JWT auth mount and a role in it | The server's keys, uploaded |
+#### Running a Script Again
+
+A script looks up what exists and changes only what is missing, so it can run
+again, and for another DAG. It stops at its first failure.
+
+- AWS: the script creates the OIDC provider, or adds the audience to it. A role
+  that exists keeps its permissions and its trust policy, to which the script
+  adds a statement for the `sub`. It changes nothing when the policy trusts the
+  `sub` already.
+- Google Cloud: the script creates the pool and its provider, or replaces the
+  provider's keys, attribute mapping, and attribute condition, and adds the
+  audience to those it has. The binding is added to the others.
+- Azure: the script creates the credential for the `sub`, or updates it. It
+  finds out whether the client ID belongs to an application or to a managed
+  identity.
+- Vault: the script enables the mount, or replaces its configuration, and so its
+  keys. A role that this setup made for another DAG gets the `sub` besides those
+  it has, and keeps its policies.
+
+What exists can belong to another server or another login. A script changes
+nothing more when:
+
+- the Google Cloud provider or the Vault mount trusts another issuer. After
+  the server's own issuer changes, the admin changes it there first
+- the Vault role exists and this setup did not make it, as when it pins another
+  issuer or audience. Its policies would go to the `sub`
+- it is not allowed to look, or the answer is another failure than that there is
+  no such thing.
+
+Terraform cannot check a Vault role. It takes over one that exists, so the
+document tells the admin to look first.
 
 #### Setup Command
 
-`dagu identity setup` prints the documents. Its target is an identity
-connection with `--connection`, or `aws`, `gcp`, `azure`, or `vault` with the
-flags of [`dagu connection add`](#connection-commands).
+`dagu identity setup <dag>` prints one form, which `--format` picks: `cli`, the
+default, or `terraform`. Its other arguments are those of the [CLI](#cli).
 
-| Flag | Meaning |
-| --- | --- |
-| `--dag` | The DAG to trust, by name or by path, as `dagu start` takes it. The scope `dag` requires it, which is the default of every provider but Azure |
-| `--namespace`, or `--workspace` while namespaces are off | The namespace to trust. A DAG names its own workspace, and another `--workspace` is refused |
-| `--format` | `terraform`, `cli`, or, for AWS, `cloudformation`, to print that form alone. Every form is printed without it |
-| `--provider-exists`, `--pool-exists` | That the provider's [registration](#existing-providers), or the Google Cloud pool, exists |
-| `--managed-identity` with `--resource-group` | The Azure managed identity that the client ID belongs to. Without them, it belongs to an application |
-
-- It fails while the server is not [connected](#connection) or has no issuer.
-- The `sub` is that of the tokens in the DAG's runs. It names the file as its
-  directory lists it, on a file system that ignores case too, and also when
-  `--dag` reaches that directory by another path. A run that is started with
-  another spelling or path can have another `sub`, and the command says so.
-- With a provider's own flags, `--dag` also gives the settings whose flags are
-  omitted: `--scope`, `--audience`, and, for Vault, `--mount` and
-  `--vault-namespace`. They come from the DAG's identity for the same role, pool
-  provider, client ID, or Vault role that has the value of each of these flags
-  given, and of `--service-account`. An empty `--vault-namespace` is the root
-  namespace. `--region`, `--gcp-project`, `--authority-host`, and `--ca-cert`
-  are not compared, and never come from the DAG.
-  - When several identities match, the command refuses to choose, and lists the
-    flags of each. When one matches, the command warns of the others, which the
-    setup gives no access.
-  - When none matches, the command uses the flags and the general defaults, and
-    warns that no identity of the DAG matches.
-  - The Google Cloud service account never comes from the DAG. The warning names
-    the one that the DAG has.
-  - An AWS or Vault role holds one trust, so the identities that share one need
-    the same scope and audience, or a role each. An Azure client ID takes one
-    audience for each `sub`, so its identities of one scope need the same
-    audience, or a client ID each.
-- The setup is for the server whose data directory the command reads, so it
-  runs where that server does. Each document starts with a comment that names
-  the server ID and that directory, in which `_` replaces a character that a
-  shell reads. The command warns when it created the server ID or the first
-  signing key, even when it then fails.
-- A document that uploads keys needs one, so the command creates the first key
-  for Google Cloud and Vault. The other providers read the keys at the issuer,
-  so the command [sends the keys](#dagu-cloud) to Dagu Cloud before it prints
-  the setup, and creates the first one when there is none.
-- The documents go to standard output. Standard error gets the `iss`, `sub`,
-  and `aud`, the server ID, the data directory, the address of a Vault, the
-  quick-create link when there is one, and what can make the trust fail or reach
-  further than expected: keys that Dagu Cloud did not get, a `sub` that other
-  DAGs share, and a scope or an audience that the DAG must set too.
-- An `oidc` connection has no setup. The command prints its `iss`, `sub`, and
-  `aud`, which the relying party must pin, and fails.
-
-#### Existing Providers
-
-A cloud registers an issuer once. When it already trusts the server, the setup
-adds only what the new `sub` needs:
-
-| Provider | Terraform | Script |
-| --- | --- | --- |
-| AWS | Reads the OIDC provider, and fails when it lacks the audience | Adds the audience to the OIDC provider |
-| AWS, [CloudFormation](#cloudformation) | | Adds the audience to the OIDC provider, then creates the stack. The quick-create link does not add it, so the provider must list it already |
-| Google Cloud | Reads the pool's provider, and fails when it has another issuer, attribute condition, or mapping of the `sub`, or lacks the audience | Replaces the provider's keys, attribute mapping, and attribute condition, and adds the audience to those it has |
-| Vault | Uses the mount as it is | Replaces the mount's configuration, and so its keys. Keeps a role that already pins the issuer, the `sub`, and the audience, with the claims and policies that the admin added |
-
-Azure has no such registration. Each `sub` is a credential of its own.
-
-An existing provider can belong to another server or another login, and an
-existing role to another DAG. A script changes nothing when:
-
-- the Google Cloud provider or the Vault mount trusts another issuer. After
-  the server's own issuer changes, the admin changes it there first.
-- the Vault role exists and pins another issuer, `sub`, or audience, or
-  whether it does cannot be read. Vault would keep the role's policies, and so
-  give them to the new `sub`.
-
-An AWS role that exists keeps its trust, and the script fails. Terraform cannot
-check a Vault role. It takes over one that exists, so the document tells the
-admin to look first.
+- The document goes to standard output, so a shell can run it as it is. Standard
+  error gets the `iss`, the settings with the `aud`, the `sub`, the notes, and
+  the `dagu identity test` command to run once the document is applied.
+- It fails, and prints no document, when the [Setup API](#setup-api) answers with
+  an `error`.
+- An `oidc` identity has no document. The command prints its `iss`, `sub`, and
+  `aud`, which the relying party must pin.
 
 #### Provider Rules
 
-- AWS and the managed identities of Azure: the document fails before it
-  changes anything when the CLI or the Terraform provider is signed in to
-  another account, or finds a managed identity with another client ID. The
-  [quick-create link](#cloudformation) has no such check.
+- AWS: the document fails before it changes anything when the CLI or the
+  Terraform provider is signed in to another account than the role's.
+- Azure: the Terraform form takes the client ID of an application alone, and says
+  what a managed identity needs instead.
 - Google Cloud: the pool's provider refuses a token whose `sub` names another
   server. The providers of one pool share their principals, so without this a
   server could act as a DAG of another.
@@ -1267,44 +1241,8 @@ admin to look first.
 - Vault: a mount serves one server, since it has one list of keys. The role
   pins the issuer besides the mount.
 - A document that uploads keys holds those the server published when Dagu
-  wrote it. After a key rotation, the admin applies a new one. A script is then
-  one for an [existing provider](#existing-providers), also where a script made
-  the provider or the mount, and it says so: the other script stops where one
-  exists.
-- The Terraform form for an [existing provider](#existing-providers) of Google
-  Cloud, or an existing mount of Vault, uploads no keys, and says so. After a
-  key rotation, the admin updates the keys with the script, or with the
-  document that made the provider or the mount. Until then, the cloud accepts
-  tokens of the old keys, also of a leaked one.
-
-#### CloudFormation
-
-The AWS setup is also a CloudFormation stack, with the same trust as the other
-forms.
-
-- One template serves every server and role. Its parameters are `Issuer`,
-  `Subject`, `Audience`, `RoleName`, `RolePath`, and `CreateOIDCProvider`,
-  which is `false` when the account already has the OIDC provider. The
-  parameters refuse a value that the policy would read as syntax.
-- A script saves the template as `dagu-identity-aws.yaml` in the working
-  directory, creates a stack from it, and waits until the stack is complete. It
-  creates no stack when it cannot save the template. It never updates a stack:
-  when the role's stack exists, the script fails, and the role keeps its trust.
-- A failed creation leaves a stack in `ROLLBACK_COMPLETE`, which has no role
-  but keeps its name. The script tells the admin to delete that stack before
-  running it again.
-- The stack's name is `dagu-identity-<role>`. A character that a stack name
-  does not take becomes `-`, and the name then ends with a hash of the role's
-  name, so no two roles share a stack.
-- The quick-create link opens the AWS console with the published template and
-  every parameter filled in. There is no link when no template URL is
-  configured, or when the role is in another partition than `aws`.
-- The link creates the role in the account that the browser is signed in to,
-  and does not check that it is the account of the role's ARN.
-- The stack goes to the target's region. Without one, it goes to `us-east-1`
-  in the partition `aws`, and to the AWS CLI's region in the others.
-- The OIDC provider outlives the stack that made it, since roles of other
-  stacks may use it.
+  wrote it, and says so. After a key rotation, the admin applies a new one.
+  Until then, the provider accepts tokens of the old keys, also of a leaked one.
 
 #### Setup API
 
@@ -1313,16 +1251,19 @@ above in the workspace or the namespace, as reading a connection does.
 
 | Request field | Value |
 | --- | --- |
-| `connection` | The name of an identity connection |
-| `provider`, `identity` | Instead of `connection`: a provider and its settings, as `POST /connections` takes them |
-| `dag` | The file name of the DAG that the provider must trust, without a directory. Required for the scope `dag` |
-| `providerExists` | Whether the cloud already trusts this server: its OIDC provider, or the mount of Vault, [exists](#existing-providers) |
-| `poolExists` | Whether the pool of Google Cloud exists |
-| `managedIdentity` | The `resourceGroup` and `name` of the managed identity of Azure that the client ID belongs to. Absent, it belongs to an application |
+| `dag` | The file name of the DAG that the provider must trust, without a directory. It may be left out for an identity connection whose scope is `namespace` or `server` |
+| `identity` | Which identity, as `--identity` of the [CLI](#cli). It may be left out for a DAG that has one identity |
 
+- The identities of a DAG are those that the DAG, a step, a handler, or a secret
+  names, and those of the DAGs in its file.
+- The query parameter `library` with `true` finds the DAG in the library. The
+  error for a library DAG without it names it.
 - With `dag`, the `sub` and the connection are those of that DAG's runs.
   Without it, they are of the namespace that the request addresses, or, while
   namespaces are off, of the query parameter `workspace`.
+- A request that finds no identity, or several, answers 400. The error says what
+  to add to the DAG, or lists the names to choose from. So does a connection of
+  the scope `dag` without a DAG.
 - A `workspace` other than the DAG's, or any while namespaces are on, answers
   400. A DAG or a connection that does not exist, or that the caller may not
   see, answers 404.
@@ -1334,7 +1275,7 @@ above in the workspace or the namespace, as reading a connection does.
 | `provider`, `identity` | The target, with every default filled in |
 | `issuer` | As in the [Identity API](#identity-api) |
 | `subject` | The `sub` |
-| `terraform`, `cli`, `cloudFormation` | The forms. `cloudFormation` also has the `account` of the role |
+| `terraform`, `cli` | The forms |
 | `error`, `errorCode` | Why there is no form. The code is `not_connected` while the server is not connected to Dagu Cloud, `no_key` when there is no key yet and the caller may not create it, and absent for the other reasons |
 | `trustBoundary` | The trust boundary, as a sentence |
 | `notes` | What to know of this `sub` before a provider trusts it, each with a `code` and a `message` |
@@ -1346,8 +1287,6 @@ above in the workspace or the namespace, as reading a connection does.
   it cannot sign a token, such as a key file that it cannot read, is logged, and
   shows in `error` to an admin alone. Others, and everyone while an external
   policy decides, read there that the server's log has it.
-- Later versions may add codes. A client shows the text for one that it does
-  not know.
 - `oidc` has no form and no `error`. Its relying party must require the
   `issuer`, the `subject`, and the audience.
 - A setup for Google Cloud or Vault holds the server's keys. While there are
@@ -1360,9 +1299,9 @@ above in the workspace or the namespace, as reading a connection does.
 - For a `sub` with the source `inline`, the note `inline_subject` says that a
   run of an inline spec of the same name in the namespace gets the same `sub`.
 - The details of a DAG list, in `identities`, each identity that the DAG, a
-  step, a handler, or a secret names, with the names of the steps that get it
-  and of the secrets read with it. A secret that gets a connection of the DAG
-  by its provider is not named there.
+  step, a handler, or a secret names, with its `name` for a request, the names of
+  the steps that get it, and of the secrets read with it. A secret that gets a
+  connection of the DAG by its provider is not named there.
 
 #### Values
 
