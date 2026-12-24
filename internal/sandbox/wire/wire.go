@@ -59,6 +59,19 @@ const (
 	ShareRoot = "/.dagu/shares"
 )
 
+// Ports of vsock of the host, at which init reaches the host in the VM on a
+// Mac instead of at HostSocket.
+const (
+	// HostPort is the port at which init opens the streams of package wire.
+	HostPort = 1024
+	// ConsolePort is the port of the console of init: a stream that init
+	// opens before any program of the sandbox runs, and to which it writes
+	// its log. When the host closes it, init ends every process, writes what
+	// the VM's disk holds, and powers the VM off. The host takes the first
+	// stream of this port of each start of the VM, and closes the others.
+	ConsolePort = 1025
+)
+
 // Limits of a payload.
 const (
 	// MaxData is the most bytes of a Stdin, Stdout, or Stderr message.
