@@ -6093,8 +6093,13 @@ func (a *API) dagRunsListData(ctx context.Context, queryString string, live bool
 		}
 		opts.query.ExcludeDAGNames = a.excludedDAGNames(readCtx, opts.excludeServiceDAGRuns)
 
-		page, err := reuseRunListing(readCtx, a, live, "dagruns", opts.query, func() (persis.DAGRunStatusPage, error) {
-			return a.dagRunRepository.ListStatusesPage(readCtx, opts.query)
+		response, err := reuseRunListing(readCtx, a, live, "dagruns", opts.query, func() (api.DAGRunsPageResponse, int, error) {
+			page, err := a.dagRunRepository.ListStatusesPage(readCtx, opts.query)
+			if err != nil {
+				return api.DAGRunsPageResponse{}, 0, err
+			}
+			response := toDAGRunsPageResponse(page)
+			return response, len(response.DagRuns), nil
 		})
 		if err != nil {
 			if apiErr := dagRunListBadRequest(err); apiErr != nil {
@@ -6103,7 +6108,7 @@ func (a *API) dagRunsListData(ctx context.Context, queryString string, live bool
 			return nil, fmt.Errorf("error listing dag-runs: %w", err)
 		}
 
-		return toDAGRunsPageResponse(page), nil
+		return response, nil
 	})
 }
 

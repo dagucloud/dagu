@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	lru "github.com/hashicorp/golang-lru/v2"
 )
 
 const (
@@ -18,9 +17,16 @@ const (
 	// what they read of the runs. It bounds the changes that no run event
 	// reports, such as a run that another process removes.
 	runListingMaxAge = 5 * time.Minute
+	// runListingIdle is how long a listing that no refetch reuses is kept. A
+	// live topic that someone views refetches at least every 30 seconds.
+	runListingIdle = time.Minute
 	// runListingLimit bounds the listings kept, one for each query of a live
 	// run list or activity.
 	runListingLimit = 16
+	// runListingRunLimit bounds the runs that the kept listings hold in all,
+	// about 500 bytes each as a run list shows them, plus the text of their
+	// params and labels. A listing of more runs is not kept.
+	runListingRunLimit = 2000
 	// runListingSettle is how long after a change of the runs no listing is
 	// kept. A client of shared storage such as NFS caches file attributes and
 	// directory listings, by default for up to 60 seconds, so a read soon
@@ -28,20 +34,26 @@ const (
 	runListingSettle = 90 * time.Second
 )
 
-// runListings keeps what the live run lists and activity read of the runs,
-// so that a refetch that no run change caused, such as a timed one, does not
-// read the runs of every DAG again. A listing is kept only when its read began
-// runListingSettle after the last change of the runs, and is reused while the
-// run events are followed and none was read since, for at most
-// runListingMaxAge.
+// runListings keeps what the live run lists and activity read of the runs, as
+// their responses show them, so that a refetch that no run change caused, such
+// as a timed one, does not read the runs of every DAG again. A listing is kept
+// only when its read began runListingSettle after the last change of the
+// runs, and is reused while the run events are followed and none was read
+// since. Each change of the runs, and the end of the following, releases every
+// listing, and a timer, armed only while one is kept, releases each once it
+// expires.
 type runListings struct {
 	// reuse reports whether the run events that the API follows report the
 	// changes that this server makes to its runs, so that listings may be
 	// reused.
-	reuse   bool
-	once    sync.Once
-	entries *lru.Cache[string, keptListing]
-	// mu guards version, changedAt and followedAt.
+	reuse bool
+	// now is the clock; nil means time.Now.
+	now func() time.Time
+	// afterFunc calls f after d unless the returned stop is called first; nil
+	// means time.AfterFunc.
+	afterFunc func(d time.Duration, f func()) (stop func() bool)
+
+	// mu guards the fields below.
 	mu sync.Mutex
 	// version counts the reads of the run events that held one, and the
 	// changes of runs that this process makes without an event.
@@ -51,14 +63,37 @@ type runListings struct {
 	// followedAt is when the run events were last read, or zero before the
 	// first read and once they are no longer read.
 	followedAt time.Time
-	// now is the clock; nil means time.Now.
-	now func() time.Time
+	// closed reports that the API's context ended, so nothing is kept again.
+	closed bool
+	// entries holds the kept listings by key, all read at version.
+	entries map[string]*keptListing
+	// runs counts the runs that entries hold.
+	runs int
+	// stopRelease stops the timer that releases the expired listings. It is
+	// nil while no timer is armed, as always while nothing is kept.
+	stopRelease func() bool
+	// releases counts the timers armed, so that one that fires after it was
+	// stopped does nothing.
+	releases uint64
 }
 
+// keptListing is a listing that live topics share, so nothing modifies it
+// once kept.
 type keptListing struct {
-	version uint64
 	readAt  time.Time
+	usedAt  time.Time
+	runs    int
 	listing any
+}
+
+// expiresAt is when the listing may no longer be reused: runListingMaxAge
+// after its read, or runListingIdle after its last use.
+func (e *keptListing) expiresAt() time.Time {
+	expires := e.readAt.Add(runListingMaxAge)
+	if idle := e.usedAt.Add(runListingIdle); idle.Before(expires) {
+		return idle
+	}
+	return expires
 }
 
 func (l *runListings) clock() time.Time {
@@ -66,13 +101,6 @@ func (l *runListings) clock() time.Time {
 		return l.now()
 	}
 	return time.Now()
-}
-
-func (l *runListings) store() *lru.Cache[string, keptListing] {
-	l.once.Do(func() {
-		l.entries, _ = lru.New[string, keptListing](runListingLimit)
-	})
-	return l.entries
 }
 
 // eventsRead records a read of the run events; runEvents reports whether it
@@ -93,6 +121,7 @@ func (l *runListings) unfollow() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.followedAt = time.Time{}
+	l.release()
 }
 
 // changed records a change of runs that no run event reports, such as a run
@@ -103,10 +132,30 @@ func (l *runListings) changed() {
 	l.bump(l.clock())
 }
 
-// bump records a change of the runs at now.
+// close releases every listing and keeps none again.
+func (l *runListings) close() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.closed = true
+	l.release()
+}
+
+// bump records a change of the runs at now, after which no kept listing can
+// be reused.
 func (l *runListings) bump(now time.Time) {
 	l.version++
 	l.changedAt = now
+	l.release()
+}
+
+// release drops every kept listing and stops the timer.
+func (l *runListings) release() {
+	l.entries = nil
+	l.runs = 0
+	if l.stopRelease != nil {
+		l.stopRelease()
+		l.stopRelease = nil
+	}
 }
 
 // current returns the version of the runs, the time, and whether a listing
@@ -125,34 +174,133 @@ func (l *runListings) followingAt(now time.Time) bool {
 	return !l.followedAt.IsZero() && now.Sub(l.followedAt) < activityFollowGrace
 }
 
+// reused returns the listing kept for key at version, unless it expired.
+func (l *runListings) reused(key string, version uint64, now time.Time) (any, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	kept, ok := l.entries[key]
+	if !ok || version != l.version || now.Before(kept.readAt) || !now.Before(kept.expiresAt()) {
+		return nil, false
+	}
+	kept.usedAt = now
+	return kept.listing, true
+}
+
+// keep keeps listing, of runs runs, for key, unless the runs changed since its
+// read began at version and readAt, or it holds more than runListingRunLimit
+// runs. It releases the least recently used listings until the new one fits.
+func (l *runListings) keep(key string, version uint64, readAt time.Time, runs int, listing any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.clock()
+	if l.closed || version != l.version || !l.followingAt(now) || runs > runListingRunLimit {
+		return
+	}
+	l.remove(key)
+	for len(l.entries) > 0 && (len(l.entries) >= runListingLimit || l.runs+runs > runListingRunLimit) {
+		l.remove(l.leastRecentlyUsed())
+	}
+	if l.entries == nil {
+		l.entries = make(map[string]*keptListing)
+	}
+	l.entries[key] = &keptListing{readAt: readAt, usedAt: now, runs: runs, listing: listing}
+	l.runs += runs
+	l.arm(now)
+}
+
+func (l *runListings) remove(key string) {
+	if kept, ok := l.entries[key]; ok {
+		l.runs -= kept.runs
+		delete(l.entries, key)
+	}
+}
+
+func (l *runListings) leastRecentlyUsed() string {
+	var oldest string
+	var usedAt time.Time
+	for key, kept := range l.entries {
+		if oldest == "" || kept.usedAt.Before(usedAt) {
+			oldest, usedAt = key, kept.usedAt
+		}
+	}
+	return oldest
+}
+
+// arm arms the timer for the first listing to expire, unless one is armed or
+// nothing is kept. An armed timer fires no later than a listing kept since,
+// which expires at the earliest runListingIdle after it is kept.
+func (l *runListings) arm(now time.Time) {
+	if l.stopRelease != nil || len(l.entries) == 0 {
+		return
+	}
+	var next time.Time
+	for _, kept := range l.entries {
+		if expires := kept.expiresAt(); next.IsZero() || expires.Before(next) {
+			next = expires
+		}
+	}
+	l.releases++
+	armed := l.releases
+	fire := func() { l.expire(armed) }
+	if l.afterFunc != nil {
+		l.stopRelease = l.afterFunc(next.Sub(now), fire)
+	} else {
+		l.stopRelease = time.AfterFunc(next.Sub(now), fire).Stop
+	}
+}
+
+// expire drops the listings that expired, and arms the timer for the next,
+// when the timer armed as armed fires.
+func (l *runListings) expire(armed uint64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if armed != l.releases || l.stopRelease == nil {
+		return
+	}
+	l.stopRelease = nil
+	now := l.clock()
+	for key, kept := range l.entries {
+		if !now.Before(kept.expiresAt()) {
+			l.remove(key)
+		}
+	}
+	if len(l.entries) == 0 {
+		l.entries = nil
+		return
+	}
+	l.arm(now)
+}
+
 // reuseRunListing returns what read reads of the runs that options select
-// for a topic of kind. For a live topic, it reuses what read returned for the
-// same kind and query while no run changed since that read began, once the
-// change before it settled.
-func reuseRunListing[T any](ctx context.Context, a *API, live bool, kind string, options persis.DAGRunListOptions, read func() (T, error)) (T, error) {
+// for a topic of kind, as the response shows them; read also returns the runs
+// it holds. For a live topic, it reuses what read returned for the same kind
+// and query while no run changed since that read began, once the change
+// before it settled. ctx is the context of the read. What it returns may be
+// shared, so callers do not modify it.
+func reuseRunListing[T any](ctx context.Context, a *API, live bool, kind string, options persis.DAGRunListOptions, read func() (T, int, error)) (T, error) {
 	l := &a.runListings
 	if !live || !l.reuse {
-		return read()
+		listing, _, err := read()
+		return listing, err
 	}
 	version, now, reusable := l.current()
 	// The query as the store runs it now, so that a list of today reads
 	// again once the day turns.
 	query, err := json.Marshal(a.dagRunRepository.StatusQuery(options))
 	if !reusable || err != nil {
-		return read()
+		listing, _, err := read()
+		return listing, err
 	}
 	key := kind + "\x00" + string(query)
-	if kept, ok := l.store().Get(key); ok && kept.version == version {
-		if age := now.Sub(kept.readAt); age >= 0 && age < runListingMaxAge {
-			if listing, ok := kept.listing.(T); ok {
-				return listing, nil
-			}
+	if kept, ok := l.reused(key, version, now); ok {
+		if listing, ok := kept.(T); ok {
+			return listing, nil
 		}
 	}
-	listing, err := read()
+	listing, runs, err := read()
 	// A read that its context ended may have skipped runs without an error.
 	if err == nil && ctx.Err() == nil {
-		l.store().Add(key, keptListing{version: version, readAt: now, listing: listing})
+		l.keep(key, version, now, runs, listing)
 	}
 	return listing, err
 }

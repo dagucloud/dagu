@@ -5,7 +5,9 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -59,6 +61,8 @@ type liveListFixture struct {
 	today time.Time
 	// clock is the time that the kept run listings read as now.
 	clock time.Time
+	// stop ends the context until which the API may reuse run listings.
+	stop context.CancelFunc
 }
 
 // newLiveListFixture returns a fixture whose run store counts its listings
@@ -83,7 +87,9 @@ func newLiveListFixture(t *testing.T) *liveListFixture {
 			config:           cfg,
 		},
 	}
-	WithRunListingReuse()(f.api)
+	ctx, stop := context.WithCancel(t.Context())
+	f.stop = stop
+	WithRunListingReuse(ctx)(f.api)
 	f.clock = time.Now()
 	f.api.runListings.now = func() time.Time { return f.clock }
 	return f
@@ -102,6 +108,52 @@ func (f *liveListFixture) follow(d time.Duration) {
 // settle follows the run events until the last change of the runs settled.
 func (f *liveListFixture) settle() {
 	f.follow(runListingSettle)
+}
+
+// keptRuns returns the listings kept and the runs they hold, and whether a
+// timer to release them is armed.
+func (f *liveListFixture) keptRuns() (listings, runs int, armed bool) {
+	l := &f.api.runListings
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.entries), l.runs, l.stopRelease != nil
+}
+
+// fakeTimer is a timer of the kept run listings that fires only when a test
+// fires it.
+type fakeTimer struct {
+	at      time.Time
+	fire    func()
+	stopped bool
+}
+
+// fakeTimers makes the kept run listings arm fake timers, and returns them.
+func (f *liveListFixture) fakeTimers() *[]*fakeTimer {
+	timers := &[]*fakeTimer{}
+	f.api.runListings.afterFunc = func(d time.Duration, fire func()) func() bool {
+		timer := &fakeTimer{at: f.clock.Add(d), fire: fire}
+		*timers = append(*timers, timer)
+		return func() bool {
+			stopped := !timer.stopped
+			timer.stopped = true
+			return stopped
+		}
+	}
+	return timers
+}
+
+// fireTimers fires the timers that are due, also those that they arm.
+func (f *liveListFixture) fireTimers(timers *[]*fakeTimer) {
+	for fired := true; fired; {
+		fired = false
+		for _, timer := range *timers {
+			if !timer.stopped && !f.clock.Before(timer.at) {
+				timer.stopped = true
+				timer.fire()
+				fired = true
+			}
+		}
+	}
 }
 
 // liveList reads the live run list of query and returns its run IDs.
@@ -241,13 +293,17 @@ func TestLiveRunListReadsAgainAtMaxAge(t *testing.T) {
 	f := newLiveListFixture(t)
 	f.settle()
 	f.addRun("a", "a-1", ir.Succeeded, liveListDay.Add(time.Hour), time.Second)
+	readAt := f.clock
 	require.Equal(t, []string{"a-1"}, f.liveList("limit=100"))
 	f.addRun("b", "b-1", ir.Succeeded, liveListDay.Add(2*time.Hour), time.Second)
 
-	f.follow(runListingMaxAge - time.Second)
-	assert.Equal(t, []string{"a-1"}, f.liveList("limit=100"))
+	// A viewer's timed refetches reuse the runs.
+	for f.clock.Before(readAt.Add(runListingMaxAge - 30*time.Second)) {
+		f.follow(30 * time.Second)
+		require.Equal(t, []string{"a-1"}, f.liveList("limit=100"))
+	}
 
-	f.follow(time.Second)
+	f.follow(30 * time.Second)
 	assert.Equal(t, []string{"b-1", "a-1"}, f.liveList("limit=100"))
 }
 
@@ -393,6 +449,188 @@ func TestLiveActivityKeepsNoEndedRead(t *testing.T) {
 	f.runs.read = nil
 
 	assert.Equal(t, []string{"b-1", "a-1"}, runIDs(f.liveActivity(now).Attention))
+}
+
+// A kept live run list or activity holds the runs as the response shows them,
+// and no step of the runs it read, so what it keeps does not grow with the
+// number of steps.
+func TestLiveListingsKeepNoStep(t *testing.T) {
+	t.Parallel()
+	f := newLiveListFixture(t)
+	f.settle()
+	now := time.Now()
+	nodes := func() []*ir.Node {
+		nodes := make([]*ir.Node, 50)
+		for i := range nodes {
+			nodes[i] = &ir.Node{Step: ir.Step{Name: fmt.Sprintf("step-%d", i)}, Status: ir.NodeFailed, Error: "failed"}
+		}
+		return nodes
+	}
+	f.addRun("a", "a-1", ir.Failed, liveListDay.Add(time.Hour), time.Second, nodes()...)
+	f.addRun("b", "b-1", ir.Failed, now.Add(-time.Hour), time.Second, nodes()...)
+	// A run in a queue, which the activity lists as active with its queue.
+	running := &ir.DAG{Name: "c"}
+	attempt, err := f.repository.CreateAttempt(t.Context(), running, now.Add(-time.Minute), "c-1", persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(t.Context()))
+	status := ir.InitialStatus(running)
+	status.DAGRunID, status.AttemptID = "c-1", attempt.ID()
+	status.Status, status.ProcGroup = ir.Running, "q"
+	status.StartedAt = now.Add(-time.Minute).Format(time.RFC3339)
+	status.Nodes = nodes()
+	require.NoError(t, attempt.Write(t.Context(), status))
+	require.NoError(t, attempt.Close(t.Context()))
+
+	var read, collected atomic.Int64
+	f.runs.read = func(_ context.Context, _ bool, statuses []*ir.DAGRunStatus) []*ir.DAGRunStatus {
+		for _, status := range statuses {
+			for _, node := range status.Nodes {
+				read.Add(1)
+				runtime.SetFinalizer(node, func(*ir.Node) { collected.Add(1) })
+			}
+		}
+		return statuses
+	}
+	// A page of one run, which has a cursor to the next.
+	require.Equal(t, []string{"c-1"}, f.liveList("limit=1"))
+	activity := f.liveActivity(now)
+	require.Equal(t, []string{"b-1"}, runIDs(activity.Attention))
+	require.Equal(t, []string{"c-1"}, runIDs(activity.Active))
+	f.runs.read = nil
+	require.Positive(t, read.Load())
+	listed := f.runs.lists.Load()
+	f.liveList("limit=1")
+	f.liveActivity(now)
+	require.Equal(t, listed, f.runs.lists.Load(), "the listings were not kept")
+
+	assert.Eventually(t, func() bool {
+		runtime.GC()
+		return collected.Load() == read.Load()
+	}, 5*time.Second, 10*time.Millisecond, "a kept listing holds a step of the runs it read")
+}
+
+// A listing that can no longer be reused is released at once, with its
+// timer: after a run event, after a change by this server, once the run
+// events are no longer read, and once the server stops.
+func TestLiveRunListReleasesInvalidatedListings(t *testing.T) {
+	t.Parallel()
+	for name, invalidate := range map[string]func(*liveListFixture){
+		"run event": func(f *liveListFixture) {
+			f.api.DAGRunsChanged(nil, true)
+		},
+		"change by this server": func(f *liveListFixture) {
+			f.api.config.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: true}
+			_, err := f.api.DeleteDAGRun(f.t.Context(), openapiv1.DeleteDAGRunRequestObject{Name: "a", DagRunId: "a-1"})
+			require.NoError(f.t, err)
+		},
+		"no longer read": func(f *liveListFixture) {
+			f.api.ForgetRunEvents()
+		},
+		"server stops": func(f *liveListFixture) {
+			f.stop()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newLiveListFixture(t)
+			f.settle()
+			f.addRun("a", "a-1", ir.Succeeded, liveListDay.Add(time.Hour), time.Second)
+			require.Equal(t, []string{"a-1"}, f.liveList("limit=100"))
+			listings, runs, armed := f.keptRuns()
+			require.Equal(t, 1, listings)
+			require.Equal(t, 1, runs)
+			require.True(t, armed)
+
+			invalidate(f)
+			assert.Eventually(t, func() bool {
+				listings, runs, armed := f.keptRuns()
+				return listings == 0 && runs == 0 && !armed
+			}, 5*time.Second, time.Millisecond)
+		})
+	}
+}
+
+// A kept listing is released once it expires, without a new query: when no
+// refetch reused it for runListingIdle, as once its viewers left, and
+// runListingMaxAge after its read, though refetches reuse it. No timer stays
+// armed once nothing is kept.
+func TestLiveRunListReleasesExpiredListings(t *testing.T) {
+	t.Parallel()
+	t.Run("no viewer", func(t *testing.T) {
+		t.Parallel()
+		f := newLiveListFixture(t)
+		timers := f.fakeTimers()
+		f.settle()
+		f.addRun("a", "a-1", ir.Succeeded, liveListDay.Add(time.Hour), time.Second)
+		require.Equal(t, []string{"a-1"}, f.liveList("limit=100"))
+
+		f.follow(runListingIdle - time.Second)
+		f.fireTimers(timers)
+		listings, _, _ := f.keptRuns()
+		require.Equal(t, 1, listings)
+
+		f.follow(time.Second)
+		f.fireTimers(timers)
+		listings, runs, armed := f.keptRuns()
+		assert.Zero(t, listings)
+		assert.Zero(t, runs)
+		assert.False(t, armed)
+	})
+	t.Run("max age", func(t *testing.T) {
+		t.Parallel()
+		f := newLiveListFixture(t)
+		timers := f.fakeTimers()
+		f.settle()
+		f.addRun("a", "a-1", ir.Succeeded, liveListDay.Add(time.Hour), time.Second)
+		readAt := f.clock
+		require.Equal(t, []string{"a-1"}, f.liveList("limit=100"))
+		listed := f.runs.lists.Load()
+
+		// A viewer's timed refetches reuse the runs.
+		for f.clock.Before(readAt.Add(runListingMaxAge - 30*time.Second)) {
+			f.follow(30 * time.Second)
+			f.fireTimers(timers)
+			require.Equal(t, []string{"a-1"}, f.liveList("limit=100"))
+		}
+		require.Equal(t, listed, f.runs.lists.Load())
+
+		f.follow(30 * time.Second)
+		f.fireTimers(timers)
+		listings, runs, armed := f.keptRuns()
+		assert.Zero(t, listings)
+		assert.Zero(t, runs)
+		assert.False(t, armed)
+	})
+}
+
+// The kept listings hold at most runListingRunLimit runs in all: a listing of
+// more is not kept, and keeping one releases the least recently used ones
+// until its runs fit.
+func TestRunListingsBoundTheRunsKept(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	l := &runListings{reuse: true, now: func() time.Time { return now }}
+	t.Cleanup(l.close)
+	l.eventsRead(false)
+	version, _, _ := l.current()
+	kept := func(key string) bool {
+		_, ok := l.reused(key, version, now)
+		return ok
+	}
+
+	l.keep("a", version, now, runListingRunLimit/2, "a")
+	now = now.Add(time.Second)
+	l.keep("b", version, now, runListingRunLimit/2, "b")
+	l.keep("over", version, now, runListingRunLimit+1, "over")
+	assert.False(t, kept("over"))
+
+	now = now.Add(time.Second)
+	require.True(t, kept("a"))
+	l.keep("c", version, now, 1, "c")
+	assert.True(t, kept("a"))
+	assert.False(t, kept("b"), "the least recently used listing was kept")
+	assert.True(t, kept("c"))
+	assert.Equal(t, runListingRunLimit/2+1, l.runs)
 }
 
 // A live activity reads the runs again once its window moves on, though no

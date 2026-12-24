@@ -262,48 +262,45 @@ func (a *API) readDAGRunActivity(ctx context.Context, query activityQuery) (api.
 		Cursor:          query.cursor,
 		ExcludeDAGNames: excluded,
 	}
-	listing, err := reuseRunListing(ctx, a, query.live, "activity", options, func() (activityListing, error) {
-		return a.readActivityListing(ctx, options)
+	listing, err := reuseRunListing(ctx, a, query.live, "activity", options, func() (activityListing, int, error) {
+		listing, err := a.readActivityListing(ctx, options)
+		return listing, len(listing.runs) + len(listing.attention) + len(listing.active), err
 	})
 	if err != nil {
 		return api.DAGRunActivity{}, err
 	}
-	page := listing.page
 
 	result := api.DAGRunActivity{
-		From:      query.from.Unix(),
-		To:        query.to.Unix(),
-		Runs:      make([]api.DAGRunActivityRun, 0, len(page.Items)),
-		Attention: []api.DAGRunActivityRun{},
-		Active:    []api.DAGRunActivityRun{},
-		Upcoming:  []api.DAGRunActivityUpcoming{},
-		Queues:    []api.DAGRunActivityQueue{},
-	}
-	if page.NextCursor != "" {
-		result.NextCursor = &page.NextCursor
-	}
-	for _, status := range page.Items {
-		result.Runs = append(result.Runs, toActivityRun(status))
+		From:       query.from.Unix(),
+		To:         query.to.Unix(),
+		Runs:       listing.runs,
+		NextCursor: listing.nextCursor,
+		Attention:  []api.DAGRunActivityRun{},
+		Active:     []api.DAGRunActivityRun{},
+		Upcoming:   []api.DAGRunActivityUpcoming{},
+		Queues:     []api.DAGRunActivityQueue{},
 	}
 	if query.cursor != "" {
 		return result, nil
 	}
 
 	result.Attention = listing.attention
-	result.Active = a.activeRuns(ctx, query, page.Items, listing.active)
+	result.Active = a.activeRuns(ctx, query, listing.active)
 	result.Upcoming = a.upcomingRuns(ctx, query)
 	result.Queues = a.activityQueues(ctx, query)
 	result.DiskUsedPercent = a.activityDiskUsedPercent(ctx)
 	return result, nil
 }
 
-// activityListing is what an activity reads of the runs: a page of the runs
-// of its window and, for the first page, the latest runs that need
-// attention and those in progress.
+// activityListing is what an activity reads of the runs, as its response
+// shows them: a page of the runs of its window and, for the first page, the
+// latest runs that need attention and the runs in progress on the page and
+// among the latest runs.
 type activityListing struct {
-	page      persis.DAGRunStatusPage
-	attention []api.DAGRunActivityRun
-	active    []*ir.DAGRunStatus
+	runs       []api.DAGRunActivityRun
+	nextCursor *string
+	attention  []api.DAGRunActivityRun
+	active     []api.DAGRunActivityRun
 }
 
 // readActivityListing reads the runs of an activity that options select.
@@ -315,7 +312,14 @@ func (a *API) readActivityListing(ctx context.Context, options persis.DAGRunList
 		}
 		return activityListing{}, fmt.Errorf("error reading dag-run activity: %w", err)
 	}
-	listing := activityListing{page: page}
+	listing := activityListing{runs: make([]api.DAGRunActivityRun, 0, len(page.Items))}
+	for _, status := range page.Items {
+		listing.runs = append(listing.runs, toActivityRun(status))
+	}
+	if page.NextCursor != "" {
+		cursor := page.NextCursor
+		listing.nextCursor = &cursor
+	}
 	if options.Cursor != "" {
 		return listing, nil
 	}
@@ -330,11 +334,14 @@ func (a *API) readActivityListing(ctx context.Context, options persis.DAGRunList
 		return activityListing{}, fmt.Errorf("error reading latest dag-runs: %w", err)
 	}
 	listing.attention = attentionRuns(latest)
-	// Only the latest runs in progress are listed further, so only they are
-	// kept.
-	listing.active = slices.DeleteFunc(latest, func(status *ir.DAGRunStatus) bool {
-		return !isActiveRunStatus(status.Status)
-	})
+	listing.active = make([]api.DAGRunActivityRun, 0)
+	seen := make(map[ir.DAGRunRef]struct{})
+	for _, status := range page.Items {
+		listing.active = appendActiveRun(listing.active, seen, status)
+	}
+	for _, status := range latest {
+		listing.active = appendActiveRun(listing.active, seen, status)
+	}
 	return listing, nil
 }
 
@@ -537,7 +544,11 @@ func attentionRuns(latest []*ir.DAGRunStatus) []api.DAGRunActivityRun {
 		runs = append(runs, run)
 	}
 	slices.SortFunc(runs, compareActivityRunsNewestFirst)
-	return runs[:min(len(runs), activityAttentionLimit)]
+	if len(runs) > activityAttentionLimit {
+		// A copy, so that the result does not hold the runs it leaves out.
+		runs = slices.Clone(runs[:activityAttentionLimit])
+	}
+	return runs
 }
 
 // firstFailure returns the first failed step in run order and its error, or
@@ -566,33 +577,37 @@ func shortError(message string) string {
 	if first, _, found := strings.Cut(message, "\n"); found {
 		message = first
 	}
-	return stringutil.TruncUTF8Bytes(message, activityErrorMaxBytes)
+	// A copy, so that the result does not hold the whole message.
+	return strings.Clone(stringutil.TruncUTF8Bytes(message, activityErrorMaxBytes))
 }
 
-// activeRuns lists runs that are still in progress, oldest first: those on
-// the first page, the latest run of each DAG, and live processes of runs
-// created before the window. Waiting runs have no process, so the latest runs
-// are what keep them listed.
-func (a *API) activeRuns(ctx context.Context, query activityQuery, pageRuns, latest []*ir.DAGRunStatus) []api.DAGRunActivityRun {
-	active := make([]api.DAGRunActivityRun, 0)
-	seen := make(map[ir.DAGRunRef]struct{})
-	add := func(status *ir.DAGRunStatus) {
-		ref := ir.NewDAGRunRef(status.Name, status.DAGRunID)
-		if _, ok := seen[ref]; ok || !isActiveRunStatus(status.Status) {
-			return
-		}
-		seen[ref] = struct{}{}
-		run := toActivityRun(status)
-		if status.ProcGroup != "" {
-			run.Queue = &status.ProcGroup
-		}
-		active = append(active, run)
+// appendActiveRun appends status to active when it is in progress and seen
+// does not hold it yet.
+func appendActiveRun(active []api.DAGRunActivityRun, seen map[ir.DAGRunRef]struct{}, status *ir.DAGRunStatus) []api.DAGRunActivityRun {
+	ref := ir.NewDAGRunRef(status.Name, status.DAGRunID)
+	if _, ok := seen[ref]; ok || !isActiveRunStatus(status.Status) {
+		return active
 	}
-	for _, status := range pageRuns {
-		add(status)
+	seen[ref] = struct{}{}
+	run := toActivityRun(status)
+	if status.ProcGroup != "" {
+		// A copy, so that the run does not hold the status.
+		queue := status.ProcGroup
+		run.Queue = &queue
 	}
-	for _, status := range latest {
-		add(status)
+	return append(active, run)
+}
+
+// activeRuns lists runs that are still in progress, oldest first: listed, the
+// runs in progress on the first page and among the latest run of each DAG,
+// and live processes of runs created before the window. Waiting runs have no
+// process, so the latest runs are what keep them listed. It does not modify
+// listed.
+func (a *API) activeRuns(ctx context.Context, query activityQuery, listed []api.DAGRunActivityRun) []api.DAGRunActivityRun {
+	active := append(make([]api.DAGRunActivityRun, 0, len(listed)), listed...)
+	seen := make(map[ir.DAGRunRef]struct{}, len(listed))
+	for _, run := range listed {
+		seen[ir.NewDAGRunRef(run.Name, run.DagRunId)] = struct{}{}
 	}
 
 	if a.procRepository != nil {
@@ -623,7 +638,7 @@ func (a *API) activeRuns(ctx context.Context, query activityQuery, pageRuns, lat
 					if !query.workspaceFilter.MatchesLabels(labels) || !labels.MatchesFilters(labelFilters) {
 						continue
 					}
-					add(status)
+					active = appendActiveRun(active, seen, status)
 				}
 			}
 		}

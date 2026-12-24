@@ -430,6 +430,8 @@ func toDAGRunSummary(s ir.DAGRunStatus) api.DAGRunSummary {
 		autoRetryLimit = ptrOf(s.AutoRetryLimit)
 	}
 	artifactsAvailable := hasArtifactEntries(s.ArchiveDir)
+	// A copy of the slice, so that the summary does not hold s.
+	labels := s.Labels
 
 	return api.DAGRunSummary{
 		Name:               s.Name,
@@ -458,8 +460,8 @@ func toDAGRunSummary(s ir.DAGRunStatus) api.DAGRunSummary {
 		TriggerActor:       ptrOf(s.TriggerActor),
 		BackfillId:         ptrOf(s.BackfillID),
 		RetryDisabled:      retryDisabledPtr(s),
-		Labels:             &s.Labels,
-		Tags:               &s.Labels,
+		Labels:             &labels,
+		Tags:               &labels,
 	}
 }
 
@@ -509,7 +511,9 @@ func toDAGRunsPageResponse(page persis.DAGRunStatusPage) api.DAGRunsPageResponse
 		DagRuns: dagRuns,
 	}
 	if page.NextCursor != "" {
-		resp.NextCursor = &page.NextCursor
+		// A copy, so that the response does not hold the page.
+		cursor := page.NextCursor
+		resp.NextCursor = &cursor
 	}
 	return resp
 }
