@@ -18,6 +18,7 @@ import (
 
 var (
 	reVarSubstitution      = regexp.MustCompile(`\$\{([^}]+)\}|\$([A-Za-z_][A-Za-z0-9_]*)|\$([0-9]+)`)
+	varReferenceAtStart    = regexp.MustCompile(`^(?:` + reVarSubstitution.String() + `)`)
 	bindingRefPattern      = regexp.MustCompile(`\$\{([^}]+)\}`)
 	bindingNamePattern     = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 	quotedReferencePattern = regexp.MustCompile(`"\$\{([A-Za-z0-9_]\w*(?:\.[^}]+)?)\}"`)
@@ -155,9 +156,9 @@ type expandedValueShield struct {
 
 	secretsOnly bool
 	scope       *EnvScope
-	// secrets finds the secrets that contain a "$", in each spelling that
-	// masking knows. It is nil until a value needs it.
-	secrets *masking.Masker
+	// selected finds the values that a path selected from a secret. It is nil
+	// until one does.
+	selected *masking.Masker
 	// dollar stands in for the "$" of a secret. It is empty until one does.
 	dollar string
 }
@@ -198,19 +199,33 @@ func (s *expandedValueShield) shieldQuoted(raw, rendered string) string {
 }
 
 // shieldSecrets returns rendered, which is raw or raw in quotes, with the "$"
-// of each reference that is part of a secret in raw replaced. A reference that
-// extends beyond the secret is not part of it.
+// of each reference that is part of a secret in raw replaced, also of one in
+// another reference. A reference that extends beyond the secret is not part of
+// it.
 func (s *expandedValueShield) shieldSecrets(raw, rendered string) string {
 	if !strings.Contains(raw, "$") {
 		return rendered
 	}
-	secrets := s.dollarSecrets().Ranges(raw)
+	secrets := s.scope.dollarSecrets().Ranges(raw)
+	if s.selected != nil {
+		secrets = append(secrets, s.selected.Ranges(raw)...)
+	}
 	// Quoting adds and drops no "$", so each has the same position in both.
 	parts := strings.SplitAfter(rendered, "$")
-	for _, ref := range reVarSubstitution.FindAllStringIndex(raw, -1) {
-		inSecret := func(secret [2]int) bool { return secret[0] <= ref[0] && ref[1] <= secret[1] }
+	n := -1
+	for i, char := range raw {
+		if char != '$' {
+			continue
+		}
+		n++
+		inSecret := func(secret [2]int) bool {
+			if i < secret[0] || secret[1] <= i {
+				return false
+			}
+			ref := varReferenceAtStart.FindStringIndex(raw[i:])
+			return ref != nil && i+ref[1] <= secret[1]
+		}
 		if slices.ContainsFunc(secrets, inSecret) {
-			n := strings.Count(raw[:ref[0]], "$")
 			parts[n] = strings.TrimSuffix(parts[n], "$") + s.dollarPlaceholder()
 		}
 	}
@@ -233,23 +248,13 @@ func (s *expandedValueShield) noteSelected(source, value string) {
 	}
 	for _, secret := range s.scope.AllSecrets() {
 		if secret == source {
-			s.dollarSecrets().Add(value)
+			if s.selected == nil {
+				s.selected = masking.NewValueMasker(nil)
+			}
+			s.selected.Add(value)
 			return
 		}
 	}
-}
-
-func (s *expandedValueShield) dollarSecrets() *masking.Masker {
-	if s.secrets == nil {
-		var secrets []string
-		for _, secret := range s.scope.AllSecrets() {
-			if strings.Contains(secret, "$") {
-				secrets = append(secrets, secret)
-			}
-		}
-		s.secrets = masking.NewValueMasker(secrets)
-	}
-	return s.secrets
 }
 
 func (s *expandedValueShield) record(raw, rendered string, quotedRef bool) string {

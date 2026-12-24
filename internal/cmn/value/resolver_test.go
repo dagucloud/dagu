@@ -118,6 +118,8 @@ func TestResolverKeepsSecretText(t *testing.T) {
 		WithEntry("AMPERSAND", "pa&$INSERTED", value.EnvSourceSecret).
 		WithEntry("SECRET", "pa$INSERTED", value.EnvSourceSecret).
 		WithEntry("BRACED", "pa${INSERTED}", value.EnvSourceSecret).
+		WithEntry("FALLBACK", "${NOPE:-$INSERTED}", value.EnvSourceSecret).
+		WithEntry("NESTED", "ab${cd$INSERTED}ef", value.EnvSourceSecret).
 		WithEntry("QUOTE", `pa"$INSERTED`, value.EnvSourceSecret).
 		WithEntry("DATA", `{"password":"pa$INSERTED"}`, value.EnvSourceSecret)
 	resolver := value.NewResolver(value.StaticScope{}, value.RuntimeScope{Env: scope})
@@ -142,6 +144,8 @@ func TestResolverKeepsSecretText(t *testing.T) {
 		{name: "unbraced", raw: "$SECRET", want: "pa$INSERTED"},
 		{name: "quoted", raw: `{"password":"${SECRET}"}`, want: `{"password":"pa$INSERTED"}`},
 		{name: "braced reference in secret", raw: "${BRACED}", want: "pa${INSERTED}"},
+		{name: "reference in a fallback in secret", raw: "${FALLBACK}", want: "${NOPE:-$INSERTED}"},
+		{name: "reference in braces in secret", raw: "${NESTED}", want: "ab${cd$INSERTED}ef"},
 		{name: "JSON path", raw: "${DATA.password}", want: "pa$INSERTED"},
 		{name: "alias", raw: "${ALIAS}", want: "pa$INSERTED"},
 		{name: "value that holds a secret", raw: "${HOLDER}", want: "x-pa$INSERTED-expanded"},

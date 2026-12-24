@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 )
 
 // internalSecretPrefix must match secrets.PresolvedEnvPrefix.
@@ -67,6 +68,9 @@ type EnvScope struct {
 	// holdsMaskedOutput is set when this scope or a parent holds an entry
 	// marked Masked.
 	holdsMaskedOutput bool
+	// dollarMasker is what dollarSecrets returns, built on its first call.
+	dollarMasker *masking.Masker
+	dollarOnce   sync.Once
 }
 
 func (e *EnvScope) hasMaskedOutput() bool {
@@ -446,6 +450,24 @@ func (e *EnvScope) AllSecrets() map[string]string {
 	secrets := e.AllBySource(EnvSourceSecret)
 	e.collectMasked(secrets)
 	return secrets
+}
+
+// dollarSecrets finds the secrets of the scope that contain a "$", in each
+// spelling that masking knows.
+func (e *EnvScope) dollarSecrets() *masking.Masker {
+	if e == nil {
+		return masking.NewValueMasker(nil)
+	}
+	e.dollarOnce.Do(func() {
+		var secrets []string
+		for _, secret := range e.AllSecrets() {
+			if strings.Contains(secret, "$") {
+				secrets = append(secrets, secret)
+			}
+		}
+		e.dollarMasker = masking.NewValueMasker(secrets)
+	})
+	return e.dollarMasker
 }
 
 func (e *EnvScope) collectMasked(result map[string]string) {
