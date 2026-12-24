@@ -26,7 +26,9 @@ func RepairStaleLocalRun(
 	attempt dagrun.Attempt,
 	dag *ir.DAG,
 ) (*ir.DAGRunStatus, bool, error) {
-	fullStatus, err := attempt.ReadStatus(ctx)
+	// Another repair of the run may be going on, or have ended.
+	defer persis.LockRun(ctx, attempt)()
+	fullStatus, err := attempt.ReadStatusUncached(ctx)
 	if err != nil {
 		return nil, false, fmt.Errorf("read full status: %w", err)
 	}

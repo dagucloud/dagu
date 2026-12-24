@@ -141,7 +141,7 @@ func TestStopWaitingRunRejectsChangedRun(t *testing.T) {
 
 	cmd, err := dagrun.NewStopCommand(time.Now())
 	require.NoError(t, err)
-	_, err = repository.SubmitCommand(ctx, statusAttempt{status: *waiting}, cmd)
+	_, err = repository.SubmitCommand(ctx, statusAttempt{status: *waiting}, cmd, noRing)
 	require.ErrorIs(t, err, dagrun.ErrWaitingAbortStateChanged)
 	require.Equal(t, ir.Queued, readRootStatus(t, ctx, repository, rootRef).Status)
 	require.Equal(t, ir.Waiting, readSubStatus(t, ctx, repository, rootRef, "child-waiting").Status)
@@ -158,7 +158,7 @@ func TestStopWaitingRunRejectsSubRun(t *testing.T) {
 		Name:     "child",
 		DAGRunID: "child-run",
 		Status:   ir.Waiting,
-	}}, cmd)
+	}}, cmd, noRing)
 	require.ErrorIs(t, err, dagrun.ErrWaitingAbortNotRoot)
 }
 
@@ -202,7 +202,7 @@ func stopRoot(t *testing.T, ctx context.Context, repository *persis.DAGRunReposi
 	require.NoError(t, err)
 	cmd, err := dagrun.NewStopCommand(at)
 	require.NoError(t, err)
-	_, err = repository.SubmitCommand(ctx, attempt, cmd)
+	_, err = repository.SubmitCommand(ctx, attempt, cmd, noRing)
 	return err
 }
 

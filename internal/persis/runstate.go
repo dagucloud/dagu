@@ -6,6 +6,7 @@ package persis
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -64,13 +65,16 @@ func (s *runStateStore) BeginAttempt(ctx context.Context, req runstate.BeginAtte
 		}
 	}
 
-	ref := workDirRef(req)
-	return runStateAttempt{
+	begun := runStateAttempt{
 		Attempt:    attempt,
 		repository: s.repository,
-		workDirRef: ref,
-		owner:      newRunOwner(attempt, ref),
-	}, nil
+		workDirRef: workDirRef(req),
+	}
+	// A child run is stopped through its root.
+	if begun.workDirRef.RootDAGRun == begun.workDirRef.DAGRun {
+		begun.log = controlLogOf(attempt)
+	}
+	return begun, nil
 }
 
 func (s *runStateStore) OpenAttempt(ctx context.Context, ref ir.DAGRunRef) (runstate.Attempt, error) {
@@ -125,8 +129,8 @@ type runStateAttempt struct {
 	dagrun.Attempt
 	repository *DAGRunRepository
 	workDirRef dagrun.WorkDirRef
-	// owner is nil for a run that takes no commands.
-	owner *runOwner
+	// log is nil for a run that takes no commands.
+	log dagrun.ControlLog
 }
 
 // AttemptDir returns the directory of the attempt, or "" when the attempt
@@ -139,27 +143,20 @@ func (a runStateAttempt) AttemptDir() string {
 }
 
 func (a runStateAttempt) RecordStatus(ctx context.Context, status ir.DAGRunStatus) error {
-	switch {
-	case a.owner == nil:
+	waits := status.Status == ir.Waiting
+	if a.log == nil || !waits && !status.Status.IsTerminal() {
 		return a.Write(ctx, status)
-	case status.Status != ir.Waiting && !status.Status.IsTerminal():
-		return a.owner.record(ctx, status)
 	}
-	waited := status.Status == ir.Waiting
-	if err := a.owner.park(ctx, &status); err != nil {
+	unlock := LockRun(ctx, a.Attempt)
+	err := ParkAttempt(ctx, a.Attempt, &status)
+	unlock()
+	if err != nil {
 		return err
 	}
-	if waited && status.Status != ir.Waiting {
+	if waits && status.Status != ir.Waiting {
 		a.repository.abortWaitingSubRuns(ctx, &status)
 	}
 	return nil
-}
-
-func (a runStateAttempt) AnswerCommands(ctx context.Context, status ir.DAGRunStatus) error {
-	if a.owner == nil {
-		return nil
-	}
-	return a.owner.answer(ctx, status)
 }
 
 func (a runStateAttempt) RecordOutputs(ctx context.Context, outputs *ir.DAGRunOutputs) error {
@@ -171,11 +168,16 @@ func (a runStateAttempt) RequestCancel(ctx context.Context) error {
 }
 
 func (a runStateAttempt) CancelRequested(ctx context.Context) (bool, error) {
-	if a.owner != nil && a.owner.stopRequested(ctx) {
-		return true, nil
-	}
 	// Older versions, and a parent that stops its child run, only leave a flag.
-	return a.IsAborting(ctx)
+	aborting, err := a.IsAborting(ctx)
+	if aborting || a.log == nil {
+		return aborting, err
+	}
+	commands, logErr := a.log.Commands()
+	if logErr != nil {
+		logger.Warn(ctx, "Failed to read the commands of the DAG run", tag.Error(logErr))
+	}
+	return slices.ContainsFunc(commands, dagrun.Command.Stops), err
 }
 
 func (a runStateAttempt) MaterializeWorkDir(ctx context.Context) (string, error) {

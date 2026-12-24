@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -19,45 +18,62 @@ import (
 // A command reaches a root run through one door:
 //
 //	submit                            park
-//	  lock the run                      lock the run
-//	  running: append to its log        answer the commands in the log
-//	  parked:  lock the DAG, answer     write the parked status
-//	  unlock                            unlock
+//	  running: append to its log        lock the run
+//	           ring its process         answer the commands in the log
+//	           wait until unlocked      write the parked status
+//	  parked:  lock the DAG, answer     unlock
 //
-// The locks are always taken in this order: the run, then its DAG. Whoever
-// changes a parked run otherwise takes only the lock of the DAG, as versions
-// without the lock of the run do. That change first answers a command that a
-// run parked without the lock can leave in the log.
+// So a run reads a command before it parks, or the sender finds the run parked.
+// A stop waits for nothing before it rings, and a sender never holds the lock
+// of the run, so the end of a run does not wait for it.
+//
+// The lock of the run and the lock of its DAG are never held together. Whoever
+// changes a parked run takes the lock of the DAG, as older versions do. That
+// change first answers a command that a run parked without its lock can leave
+// in the log.
 
-// runLockTimeout is how long the lock of a run is waited for. A stop must
-// reach its run and a run must end even if the lock is stuck, so both then go
-// on without it.
+// runLockTimeout is how long the lock of a run is waited for. A run must end,
+// and a stop must return, even if the lock is stuck, so both then go on
+// without it.
 const runLockTimeout = 2 * time.Second
 
 // SubmitCommand gives cmd to the owner of the root DAG-run of attempt, and
 // returns the status that the run had. When a stop ends that status, as
-// dagrun.StopEndsParked reports, the run is changed on return. A run of a local
-// process finds cmd in its control log within seconds, or once its process is
-// told to look. Any other run does not take commands.
+// dagrun.StopEndsParked reports, the run is changed on return. For any other
+// run it calls ring, which tells the run to stop, and returns its error. A run
+// of a local process also finds cmd in its control log, within seconds.
 func (r *DAGRunRepository) SubmitCommand(
-	ctx context.Context, attempt dagrun.Attempt, cmd dagrun.Command,
+	ctx context.Context, attempt dagrun.Attempt, cmd dagrun.Command, ring func() error,
 ) (*ir.DAGRunStatus, error) {
-	log := controlLogOf(attempt)
-	defer lockRun(ctx, log)()
-
-	status, err := attempt.ReadStatusUncached(ctx)
+	status, err := attempt.ReadStatus(ctx)
 	if err != nil {
-		return nil, err
+		logger.Warn(ctx, "Failed to read the DAG run to send it a command", tag.Error(err))
+		return nil, ring()
 	}
+	log := controlLogOf(attempt)
 	switch {
 	case status.Status == ir.Waiting && !status.Parent.Zero():
 		return status, dagrun.ErrWaitingAbortNotRoot
 	case dagrun.StopEndsParked(status):
 		return status, r.stopParked(ctx, status, cmd)
-	case status.Status == ir.Running && (status.WorkerID == "" || status.WorkerID == "local") && log != nil:
-		return status, appendCommand(log, cmd)
+	case log == nil || status.Status != ir.Running || status.WorkerID != "" && status.WorkerID != "local":
+		return status, ring()
 	}
-	return status, nil
+
+	if err := appendCommand(log, cmd); err != nil {
+		logger.Warn(ctx, "Failed to save a command for the DAG run", tag.Error(err))
+	}
+	ringErr := ring()
+	// The run may have read its log before cmd was in it, and parked since.
+	waitCtx, cancel := context.WithTimeout(ctx, runLockTimeout)
+	defer cancel()
+	if err := log.AwaitUnlock(waitCtx); err != nil {
+		logger.Warn(ctx, "Continuing without the lock of the DAG run", tag.Error(err))
+	}
+	if latest, err := attempt.ReadStatusUncached(ctx); err == nil && dagrun.StopEndsParked(latest) {
+		return latest, r.stopParked(ctx, latest, cmd)
+	}
+	return status, ringErr
 }
 
 // appendCommand saves cmd unless the log holds the same request already.
@@ -69,7 +85,7 @@ func appendCommand(log dagrun.ControlLog, cmd dagrun.Command) error {
 }
 
 // stopParked ends the parked root run that status describes. It fails,
-// changing nothing, when the run has left that state.
+// changing nothing, when the run has left that state for another than aborted.
 func (r *DAGRunRepository) stopParked(ctx context.Context, status *ir.DAGRunStatus, cmd dagrun.Command) error {
 	latest, swapped, err := r.CompareAndSwapLatestAttemptStatus(
 		ctx, status.DAGRun(), status.AttemptID, status.Status,
@@ -88,7 +104,7 @@ func (r *DAGRunRepository) stopParked(ctx context.Context, status *ir.DAGRunStat
 	case swapped && waiting:
 		r.abortWaitingSubRuns(ctx, latest)
 		return nil
-	case swapped, latest != nil && latest.Status == ir.Aborted && latest.Desired == ir.DesiredStop:
+	case swapped, latest != nil && latest.Status == ir.Aborted:
 		return nil
 	case !waiting:
 		return &dagrun.FailedAutoRetryCancelStateChangedError{CurrentStatus: latest}
@@ -100,41 +116,33 @@ func (r *DAGRunRepository) stopParked(ctx context.Context, status *ir.DAGRunStat
 }
 
 // ParkAttempt writes the last status of an attempt open for writing. The same
-// write answers the commands still in its control log, which can change status.
+// write answers the commands in its control log, which can change status. The
+// caller holds the lock of the run.
 func ParkAttempt(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) error {
 	log := controlLogOf(attempt)
 	if log == nil {
 		return attempt.Write(ctx, *status)
 	}
-	defer lockRun(ctx, log)()
 	commands, err := log.Commands()
 	if err != nil {
 		logger.Warn(ctx, "Failed to read the commands of the DAG run", tag.Error(err))
 	}
-	return writeAnswers(ctx, attempt, log, status, commands)
-}
-
-// writeAnswers saves status with the answers to commands, then drops them from
-// the log.
-func writeAnswers(
-	ctx context.Context, attempt dagrun.Attempt, log dagrun.ControlLog, status *ir.DAGRunStatus, commands []dagrun.Command,
-) error {
 	dagrun.AnswerCommands(status, commands, time.Now())
 	if err := attempt.Write(ctx, *status); err != nil {
 		return err
 	}
-	// A command that stays in the log is not applied again, as status holds
-	// its answer.
 	if err := log.Remove(commands); err != nil {
 		logger.Warn(ctx, "Failed to remove the answered commands of the DAG run", tag.Error(err))
 	}
 	return nil
 }
 
-// lockRun takes the lock of the run that log belongs to and returns the
-// function that releases it. It gives up after runLockTimeout. A run that is
-// out of time still needs the lock to end, so the end of ctx does not matter.
-func lockRun(ctx context.Context, log dagrun.ControlLog) func() {
+// LockRun takes the lock of the run of attempt, which only one can park at a
+// time, and returns the function that releases it. It gives up after a few
+// seconds. A run that is out of time still needs the lock to end, so the end of
+// ctx does not matter.
+func LockRun(ctx context.Context, attempt dagrun.Attempt) func() {
+	log := controlLogOf(attempt)
 	if log == nil {
 		return func() {}
 	}
@@ -158,69 +166,4 @@ func controlLogOf(attempt dagrun.Attempt) dagrun.ControlLog {
 		return p.ControlLog()
 	}
 	return nil
-}
-
-// runOwner is the process that runs a root DAG-run, as the owner of its
-// commands. Every status it writes holds what they asked for so far.
-type runOwner struct {
-	attempt dagrun.Attempt
-	log     dagrun.ControlLog
-
-	// mu orders the writes, so that none drops an answer that is saved.
-	mu      sync.Mutex
-	desired ir.DesiredState
-	answers []ir.CommandAnswer
-}
-
-// newRunOwner returns the owner of a run, or nil for a child run, which is
-// stopped through its root, and for an attempt without a control log.
-func newRunOwner(attempt dagrun.Attempt, ref dagrun.WorkDirRef) *runOwner {
-	log := controlLogOf(attempt)
-	if log == nil || ref.RootDAGRun != ref.DAGRun {
-		return nil
-	}
-	return &runOwner{attempt: attempt, log: log}
-}
-
-// stopRequested reports whether a command asked the run to stop.
-func (o *runOwner) stopRequested(ctx context.Context) bool {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.desired == ir.DesiredStop {
-		return true
-	}
-	commands, err := o.log.Commands()
-	if err != nil {
-		logger.Warn(ctx, "Failed to read the commands of the DAG run", tag.Error(err))
-	}
-	return slices.ContainsFunc(commands, dagrun.Command.Stops)
-}
-
-func (o *runOwner) record(ctx context.Context, status ir.DAGRunStatus) error {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	status.Desired, status.Answers = o.desired, o.answers
-	return o.attempt.Write(ctx, status)
-}
-
-func (o *runOwner) answer(ctx context.Context, status ir.DAGRunStatus) error {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	commands, err := o.log.Commands()
-	if len(commands) == 0 {
-		return err
-	}
-	status.Desired, status.Answers = o.desired, o.answers
-	if err := writeAnswers(ctx, o.attempt, o.log, &status, commands); err != nil {
-		return err
-	}
-	o.desired, o.answers = status.Desired, status.Answers
-	return nil
-}
-
-func (o *runOwner) park(ctx context.Context, status *ir.DAGRunStatus) error {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	status.Desired, status.Answers = o.desired, o.answers
-	return ParkAttempt(ctx, o.attempt, status)
 }

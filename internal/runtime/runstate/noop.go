@@ -27,10 +27,6 @@ func (a noopAttempt) RecordStatus(ctx context.Context, status ir.DAGRunStatus) e
 	return a.Write(ctx, status)
 }
 
-func (noopAttempt) AnswerCommands(context.Context, ir.DAGRunStatus) error {
-	return nil
-}
-
 func (a noopAttempt) RecordOutputs(ctx context.Context, outputs *ir.DAGRunOutputs) error {
 	return a.WriteOutputs(ctx, outputs)
 }

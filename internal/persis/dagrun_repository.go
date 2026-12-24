@@ -321,12 +321,8 @@ func (r *DAGRunRepository) CompareAndSwapLatestAttemptStatus(
 				return err
 			}
 			ir.NormalizeDAGRunConditions(status)
-			if !expectedStatus.IsTerminal() || !status.Status.IsActive() {
-				return nil
-			}
-			// A retry starts the run again, whatever stopped it before.
-			status.Desired = ""
-			if r.onRetry != nil && !isSubDAG && !ephemeral && !status.Ephemeral {
+			if r.onRetry != nil && !isSubDAG && !ephemeral && !status.Ephemeral &&
+				expectedStatus.IsTerminal() && status.Status.IsActive() {
 				return r.onRetry(ctx, status)
 			}
 			return nil

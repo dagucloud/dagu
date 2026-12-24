@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
@@ -44,14 +45,29 @@ func (l controlLog) Lock(ctx context.Context) (func() error, error) {
 	if _, err := fileutil.Stat(l.attemptDir); err != nil {
 		return nil, err
 	}
-	lock := dirlock.New(l.attemptDir, &dirlock.LockOptions{
-		StaleThreshold: LockStaleThreshold,
-		RetryInterval:  lockRetryInterval,
-	})
+	lock := l.lock()
 	if err := lock.Lock(ctx); err != nil {
 		return nil, err
 	}
 	return lock.Unlock, nil
+}
+
+func (l controlLog) AwaitUnlock(ctx context.Context) error {
+	for lock := l.lock(); lock.IsLocked(); {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(lockRetryInterval):
+		}
+	}
+	return nil
+}
+
+func (l controlLog) lock() dirlock.DirLock {
+	return dirlock.New(l.attemptDir, &dirlock.LockOptions{
+		StaleThreshold: LockStaleThreshold,
+		RetryInterval:  lockRetryInterval,
+	})
 }
 
 func (l controlLog) Append(cmd dagrun.Command) error {

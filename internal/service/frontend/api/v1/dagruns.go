@@ -4067,17 +4067,17 @@ func failedAutoRetryCancelStateChangedError(updatedStatus *ir.DAGRunStatus) *Err
 }
 
 // cancelPendingAutoRetry stops the failed run of attempt before its next
-// automatic retry.
+// automatic retry. A run that another stop has just ended counts as stopped.
 func (a *API) cancelPendingAutoRetry(ctx context.Context, attempt dagrun.Attempt) error {
 	cmd, err := dagrun.NewStopCommand(time.Now())
 	if err != nil {
 		return err
 	}
-	status, err := a.dagRunRepository.SubmitCommand(ctx, attempt, cmd)
+	status, err := a.dagRunRepository.SubmitCommand(ctx, attempt, cmd, func() error { return nil })
 	if stateChangedErr, ok := errors.AsType[*dagrun.FailedAutoRetryCancelStateChangedError](err); ok {
 		return failedAutoRetryCancelStateChangedError(stateChangedErr.CurrentStatus)
 	}
-	if err == nil && !dagrun.StopEndsParked(status) {
+	if err == nil && (status == nil || status.Status != ir.Aborted && !dagrun.StopEndsParked(status)) {
 		return failedAutoRetryCancelStateChangedError(status)
 	}
 	return err

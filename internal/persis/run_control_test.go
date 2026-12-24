@@ -20,10 +20,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestDoorOrders stops a run while its process looks for commands and parks
-// it, in every order of their storage operations and with a crash of either at
-// every point. After a crash of its process, the run is repaired. A stop that
-// was saved must end the run and have one answer, whatever happened.
+// TestDoorOrders stops a run while its process parks it, in every order of
+// their storage operations and with a crash of either at every point. After a
+// crash of its process, two others repair the run at once. A stop that was
+// saved must end the run and have one answer, whatever happened. If its sender
+// crashed or the lock is stuck, the next change of the run may have to do it.
 func TestDoorOrders(t *testing.T) {
 	t.Parallel()
 	ctx := logger.WithLogger(t.Context(), logger.NewLogger(logger.WithQuiet()))
@@ -47,7 +48,7 @@ func TestDoorOrders(t *testing.T) {
 
 					var submitErr error
 					submitter := s.start(func(p *party) {
-						_, submitErr = p.repository().SubmitCommand(ctx, p.attempt(), cmd)
+						_, submitErr = p.repository().SubmitCommand(ctx, p.attempt(), cmd, noRing)
 					})
 					owner := s.start(func(p *party) { runAndPark(ctx, p, parked) })
 					s.afterCrash = map[*party]func(*party){owner: func(p *party) {
@@ -57,7 +58,7 @@ func TestDoorOrders(t *testing.T) {
 
 					saved := len(s.log) > 0 || len(s.status.Answers) > 0
 					require.True(t, saved || submitter.crashed, "the stop was lost")
-					if lockFails {
+					if lockFails || submitter.crashed {
 						// The next change of the run finds a stop that the park missed.
 						s.next(func(p *party) { queueAgain(ctx, p) })
 					}
@@ -75,9 +76,8 @@ func TestDoorOrders(t *testing.T) {
 	}
 }
 
-// runAndPark does what the process of a run does with its storage: it looks
-// for a stop once, answers it, and records its last status. The run is as good
-// as parked by then, so the stop comes too late for its steps.
+// runAndPark does what the process of a run does with its storage once its last
+// step has ended, when a stop comes too late for its steps.
 func runAndPark(ctx context.Context, p *party, last ir.Status) {
 	store := persis.NewRunStateStore(p.repository(), p.attempt())
 	attempt, err := store.BeginAttempt(ctx, runstate.BeginAttemptRequest{RunID: "run"})
@@ -85,9 +85,6 @@ func runAndPark(ctx context.Context, p *party, last ir.Status) {
 		return
 	}
 	status := p.run.status
-	if stop, _ := attempt.CancelRequested(ctx); stop {
-		_ = attempt.AnswerCommands(ctx, status)
-	}
 	status.Status = last
 	_ = attempt.RecordStatus(ctx, status)
 }
@@ -196,6 +193,10 @@ func (s *sharedRun) finish(choose func(int) int) {
 		p.resume()
 		if follow := s.afterCrash[p]; follow != nil {
 			s.start(follow)
+			if !s.lockFails {
+				// Only the lock keeps two repairs apart.
+				s.start(follow)
+			}
 		}
 	}
 }
@@ -274,6 +275,18 @@ func (l partyLog) Lock(context.Context) (func() error, error) {
 		}
 		return nil
 	}, nil
+}
+
+func (l partyLog) AwaitUnlock(context.Context) error {
+	if l.party.run.lockFails {
+		return errors.New("the lock is stuck")
+	}
+	l.party.wantsLock = true
+	defer func() { l.party.wantsLock = false }()
+	if !l.party.operate() {
+		return errCrashed
+	}
+	return nil
 }
 
 func (l partyLog) Append(cmd dagrun.Command) error {

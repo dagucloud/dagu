@@ -38,9 +38,12 @@ type statusAttempt struct {
 	status ir.DAGRunStatus
 }
 
-func (a statusAttempt) ReadStatusUncached(context.Context) (*ir.DAGRunStatus, error) {
+func (a statusAttempt) ReadStatus(context.Context) (*ir.DAGRunStatus, error) {
 	return &a.status, nil
 }
+
+// noRing stands for a run whose process nobody tells about a command.
+func noRing() error { return nil }
 
 func TestStopFailedAutoRetryPendingRun(t *testing.T) {
 	t.Parallel()
@@ -60,7 +63,7 @@ func TestStopFailedAutoRetryPendingRun(t *testing.T) {
 		repository := persis.NewDAGRunRepository(store, nil, persis.DAGRunRepositoryOptions{})
 		cmd, err := dagrun.NewStopCommand(time.Now())
 		require.NoError(t, err)
-		_, err = repository.SubmitCommand(t.Context(), statusAttempt{status: status}, cmd)
+		_, err = repository.SubmitCommand(t.Context(), statusAttempt{status: status}, cmd, noRing)
 		return err
 	}
 

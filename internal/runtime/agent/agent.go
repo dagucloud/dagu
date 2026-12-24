@@ -93,8 +93,6 @@ var errSandboxOnWorker = errors.New("a worker does not run a DAG run with a sand
 type Agent struct {
 	lock          sync.RWMutex
 	statusWriteMu sync.Mutex
-	// attempt is the open attempt whose commands the control socket answers.
-	attempt runstate.Attempt
 
 	// dry indicates if the agent is running in dry-run mode.
 	dry     bool
@@ -1244,9 +1242,6 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	if err := attempt.Open(initializationCtx); err != nil {
 		return fmt.Errorf("failed to open execution history: %w", err)
 	}
-	a.lock.Lock()
-	a.attempt = attempt
-	a.lock.Unlock()
 
 	defer func() {
 		if startupCtx.Err() != nil && !executionStarted {
@@ -1811,7 +1806,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		logger.Error(ctx, "Mail notification failed", tag.Error(err))
 	}
 
-	if err := a.parkRun(ctx, attempt, finishedStatus); err != nil {
+	if err := a.writeStatus(ctx, attempt, finishedStatus); err != nil {
 		logger.Error(ctx, "Failed to persist terminal DAG-run status", tag.Error(err))
 		lastErr = errors.Join(lastErr, err)
 	}
@@ -1826,6 +1821,9 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	}
 
 	a.lastErr = lastErr
+
+	// Mark the agent finished.
+	a.finished.Store(true)
 
 	// Return the last error on the dag-run.
 	return lastErr
@@ -2555,40 +2553,6 @@ func (a *Agent) recordCurrentStatus(ctx context.Context, attempt runstate.Attemp
 	return status, a.writeStatus(ctx, attempt, status)
 }
 
-// parkRun writes the last status of the run and marks the agent finished. From
-// then on others can change the run, so no write may follow, such as one for a
-// stop that arrives late.
-func (a *Agent) parkRun(ctx context.Context, attempt runstate.Attempt, status ir.DAGRunStatus) error {
-	a.statusWriteMu.Lock()
-	defer a.statusWriteMu.Unlock()
-	defer a.finished.Store(true)
-	return a.writeStatus(ctx, attempt, status)
-}
-
-// answerCommands saves the answers to the commands sent to the run, before the
-// run acts on them. Once the runner has finished, the last status write
-// answers them. A failure must not keep a stop from the run, so it is only
-// logged: the commands stay saved, and are answered later.
-func (a *Agent) answerCommands(ctx context.Context) {
-	a.lock.RLock()
-	attempt := a.attempt
-	a.lock.RUnlock()
-	if attempt == nil {
-		return
-	}
-	a.statusWriteMu.Lock()
-	defer a.statusWriteMu.Unlock()
-	status := a.Status(ctx)
-	if a.finished.Load() || a.shouldDelayTerminalStatus(status.Status) {
-		return
-	}
-	// The run counts as running before its first step starts, too.
-	status.Status = ir.Running
-	if err := attempt.AnswerCommands(ctx, status); err != nil {
-		logger.Warn(ctx, "Failed to answer the commands of the DAG run", tag.Error(err))
-	}
-}
-
 // runConversations returns the conversations of the run of attempt, or nil
 // when it keeps none. A run whose status goes to the coordinator starts a
 // turn only once the coordinator holds a status of its attempt.
@@ -2704,7 +2668,6 @@ func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attem
 			return
 		case <-ticker.C:
 			if cancelled, _ := attempt.CancelRequested(ctx); cancelled {
-				a.answerCommands(ctx)
 				a.stopChildren(ctx, syscall.SIGTERM, true)
 			}
 		}
@@ -2844,7 +2807,6 @@ func (a *Agent) HandleHTTP(ctx context.Context) sock.HTTPHandlerFunc {
 			// before the reply, so a run still starting up when the caller
 			// reads OK starts no step.
 			logger.Info(ctx, "Stop request received")
-			a.answerCommands(ctx)
 			a.requestStop(ctx, syscall.SIGTERM, true)
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte("OK"))

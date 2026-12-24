@@ -299,12 +299,18 @@ func (m *Manager) stopSingleDAGRun(ctx context.Context, dag *ir.DAG, dagRunID, a
 		run, findErr = nil, fmt.Errorf("%w: attempt %s is not the latest", dagrun.ErrNoStatusData, attemptID)
 	}
 
-	if findErr == nil {
-		if stopped, err := m.submitStop(ctx, run); err != nil || stopped {
-			return err
-		}
+	signal := func() error { return m.signalStop(ctx, dag, runRef, attemptID, run, findErr) }
+	if findErr != nil {
+		return signal()
 	}
+	return m.submitStop(ctx, run, signal)
+}
 
+// signalStop tells the process or the coordinator of a run to stop it. findErr
+// tells why run, its latest attempt, is unknown.
+func (m *Manager) signalStop(
+	ctx context.Context, dag *ir.DAG, runRef ir.DAGRunRef, attemptID string, run dagrun.Attempt, findErr error,
+) error {
 	// Check if the process is running locally using proc store
 	var (
 		alive bool
@@ -328,7 +334,7 @@ func (m *Manager) stopSingleDAGRun(ctx context.Context, dag *ir.DAG, dagRunID, a
 			return nil
 		}
 		if err := run.Abort(ctx); err != nil {
-			return fmt.Errorf("failed to request cancel for dag-run %s: %w", dagRunID, err)
+			return fmt.Errorf("failed to request cancel for dag-run %s: %w", runRef.ID, err)
 		}
 		abortRequested = true
 		logger.Info(ctx, "Abort flag created for DAG run")
@@ -378,38 +384,34 @@ func (m *Manager) stopSingleDAGRun(ctx context.Context, dag *ir.DAG, dagRunID, a
 	return fmt.Errorf("failed to find dag-run attempt: %w", findErr)
 }
 
-// submitStop sends a stop command to the owner of the run and reports whether
-// it ended a parked run. A failure to send it to a running run is only logged,
-// as the cancel request and the socket stop that run too.
-func (m *Manager) submitStop(ctx context.Context, run dagrun.Attempt) (bool, error) {
+// submitStop sends a stop command to the owner of the run. When that does not
+// end the run, signal tells the run to stop.
+func (m *Manager) submitStop(ctx context.Context, run dagrun.Attempt, signal func() error) error {
 	cmd, err := dagrun.NewStopCommand(m.nowFunc())
 	if err != nil {
-		return false, err
+		return err
 	}
-	status, err := m.dagRunRepository.SubmitCommand(ctx, run, cmd)
+	status, err := m.dagRunRepository.SubmitCommand(ctx, run, cmd, signal)
 	if status == nil || !dagrun.StopEndsParked(status) {
-		if err != nil {
-			logger.Warn(ctx, "Failed to send the stop command", tag.Error(err))
-		}
-		return false, nil
+		return err
 	}
 	if status.Status == ir.Failed {
 		if err != nil {
-			return false, fmt.Errorf("failed to cancel pending auto-retry for dag-run %s: %w", status.DAGRunID, err)
+			return fmt.Errorf("failed to cancel pending auto-retry for dag-run %s: %w", status.DAGRunID, err)
 		}
 		logger.Info(ctx, "Canceled pending auto-retry for failed DAG run")
-		return true, nil
+		return nil
 	}
 	if err != nil {
-		return false, err
+		return err
 	}
 	// The cancel request marks an operator stop, which keeps a DAG with a
 	// restart policy from starting again.
 	if err := run.Abort(ctx); err != nil {
-		return false, fmt.Errorf("record the stop of dag-run %s: %w", status.DAGRunID, err)
+		return fmt.Errorf("record the stop of dag-run %s: %w", status.DAGRunID, err)
 	}
 	logger.Info(ctx, "Stopped waiting DAG run")
-	return true, nil
+	return nil
 }
 
 // IsRunning checks if a dag-run is currently running. It prefers the live socket
