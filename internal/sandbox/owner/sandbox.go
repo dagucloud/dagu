@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/opencontainers/go-digest"
+
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
@@ -68,7 +70,10 @@ type Sandbox struct {
 	lease net.Conn
 	id    string
 	env   []string
-	log   io.Writer
+	// image and digest name the image that the sandbox was made from.
+	image  string
+	digest digest.Digest
+	log    io.Writer
 	// mu guards ends, which end the commands of the step at Close.
 	mu   sync.Mutex
 	ends []context.CancelCauseFunc
@@ -167,7 +172,7 @@ func askLease(ctx context.Context, conn net.Conn, ask request, log io.Writer) (*
 				_ = conn.Close()
 				return nil, ctx.Err()
 			}
-			return &Sandbox{lease: conn, id: rep.Ready.Lease, env: rep.Ready.Env}, nil
+			return &Sandbox{lease: conn, id: rep.Ready.Lease, env: rep.Ready.Env, image: rep.Ready.Image, digest: rep.Ready.Digest}, nil
 		case rep.Retired:
 			_ = conn.Close()
 			return nil, errRetired
@@ -195,6 +200,12 @@ func (s *Sandbox) Env() []string {
 		env = append(env, "HOME=/root")
 	}
 	return env
+}
+
+// Image returns the reference and the digest of the image that the sandbox
+// was made from.
+func (s *Sandbox) Image() (string, digest.Digest) {
+	return s.image, s.digest
 }
 
 // Command returns a command of the sandbox that runs name with arg, and
