@@ -41,6 +41,11 @@ Not implemented yet:
 - The shells of `dagu sandbox shell` and of the terminal of the UI download no
   build of a CLI of [Agents](#agents). They have a build only once a step on the
   host made Dagu download it.
+- The options of [Agents](#agents) with which a CLI works without asking, for
+  the providers `amp`, `deepseek`, `goose`, and `omp`: Dagu adds none.
+- The error of [Agents](#agents) that names the next steps for a CLI without a
+  sign-in, for the CLIs but Claude Code, Codex, and Gemini: their own error
+  stands.
 - The rule of [Excluded Folders](#excluded-folders) that the host's folder is
   neither visible nor changed: a command still sees and changes it below
   `/.dagu/shares` (#5611).
