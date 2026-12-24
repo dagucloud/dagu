@@ -229,19 +229,18 @@ func (e *commandExecutor) Stop(intent cmdutil.TerminationIntent) error {
 
 func (e *commandExecutor) stop(req cmdutil.StopRequest) error {
 	e.mu.Lock()
-	process := e.process
-	// A signal for a process that does not exist yet cannot be delivered;
-	// only a termination is kept, as a reason not to start.
-	if process == nil && req.Intent.IsTermination() {
-		e.stoppedBeforeStart = true
-		e.opener.Stop()
-	}
-	e.mu.Unlock()
-	if process == nil {
+	defer e.mu.Unlock()
+
+	if e.process == nil {
+		// A signal for a process that does not exist yet cannot be
+		// delivered; only a termination is kept, as a reason not to start.
+		if req.Intent.IsTermination() {
+			e.stoppedBeforeStart = true
+			e.opener.Stop()
+		}
 		return nil
 	}
-	// A stop in a sandbox can wait for the sandbox, so it runs unlocked.
-	return process.Stop(req)
+	return e.process.Stop(req)
 }
 
 // resolveStdinPath expands a leading tilde and anchors a relative path to the
