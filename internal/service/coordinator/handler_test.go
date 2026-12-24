@@ -1516,6 +1516,53 @@ func TestHandler_Poll(t *testing.T) {
 		require.Empty(t, ir.PendingStepRetriesFromStatus(reported))
 	})
 
+	// The first status holds the steps as the agent of a step retry starts with
+	// them, in a run that succeeded or failed. The steps after a step that calls a
+	// DAG are not those after the step that is retried in the called run.
+	t.Run("WriteInitialStatusResetsStepsToRetry", func(t *testing.T) {
+		t.Parallel()
+
+		build, deploy := ir.Step{Name: "build"}, ir.Step{Name: "deploy", Depends: []string{"build"}}
+		notify, lint := ir.Step{Name: "notify", Depends: []string{"deploy"}}, ir.Step{Name: "lint"}
+		previous, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{Nodes: []*ir.Node{
+			{Step: build, Status: ir.NodeSucceeded, Stdout: "/logs/build.out"},
+			{Step: deploy, Status: ir.NodeSucceeded, Stdout: "/logs/deploy.out"},
+			{Step: notify, Status: ir.NodeSucceeded},
+			{Step: lint, Status: ir.NodeFailed, Error: "exit status 1"},
+		}})
+		require.NoError(t, err)
+		childStep := dagrun.RetryPath{Hops: []dagrun.RetryHop{{Step: "deploy", RunID: "child"}}, Step: "ship"}.Encode()
+
+		for name, tc := range map[string]struct {
+			downstream bool
+			retryPath  string
+			wantNotify ir.NodeStatus
+		}{
+			"Step":       {wantNotify: ir.NodeSucceeded},
+			"Downstream": {downstream: true, wantNotify: ir.NodeNotStarted},
+			"ChildStep":  {downstream: true, retryPath: childStep, wantNotify: ir.NodeSucceeded},
+		} {
+			t.Run(name, func(t *testing.T) {
+				attempt := &mockAttempt{}
+				require.NoError(t, NewHandler(HandlerConfig{}).writeInitialStatus(context.Background(), attempt, &coordinatorv1.Task{
+					DagRunId: "run-123", Operation: coordinatorv1.Operation_OPERATION_RETRY, PreviousStatus: previous,
+					Step: "deploy", IncludeDownstream: tc.downstream, RetryPath: tc.retryPath,
+				}, &ir.DAG{Name: "test-dag", Steps: []ir.Step{build, deploy, notify, lint}}, ir.DAGRunRef{}, nil))
+
+				status, err := attempt.ReadStatus(context.Background())
+				require.NoError(t, err)
+				require.Len(t, status.Nodes, 4)
+				require.Equal(t, ir.NodeSucceeded, status.Nodes[0].Status)
+				require.Equal(t, "/logs/build.out", status.Nodes[0].Stdout)
+				require.Equal(t, ir.NodeNotStarted, status.Nodes[1].Status)
+				require.Empty(t, status.Nodes[1].Stdout)
+				require.Equal(t, tc.wantNotify, status.Nodes[2].Status)
+				require.Equal(t, ir.NodeFailed, status.Nodes[3].Status)
+				require.Equal(t, "exit status 1", status.Nodes[3].Error)
+			})
+		}
+	})
+
 	t.Run("WriteInitialStatusRecordsModelUsage", func(t *testing.T) {
 		t.Parallel()
 
@@ -4786,6 +4833,8 @@ func TestHandler_ReportStatus(t *testing.T) {
 			ProcGroup:      "batch",
 			ParamsList:     []string{"DIR=/tmp/a b"},
 			Params:         "DIR=/tmp/a b",
+			// The execution that this queued attempt retries started then.
+			StartedAt: "2026-03-13T10:00:00Z",
 			Nodes: []*ir.Node{
 				{Step: ir.Step{Name: "build"}, Status: ir.NodeSucceeded, StartedAt: "2026-03-13T10:00:01Z"},
 				{Step: ir.Step{Name: "deploy"}, Status: ir.NodeNotStarted},
@@ -4809,7 +4858,7 @@ func TestHandler_ReportStatus(t *testing.T) {
 
 		want := *stored
 		want.Root, want.ClaimKey, want.WorkerID = ref, "attempt-key", "worker-1"
-		want.Status, want.FinishedAt, want.Error = report.Status, report.FinishedAt, report.Error
+		want.Status, want.StartedAt, want.FinishedAt, want.Error = report.Status, "", report.FinishedAt, report.Error
 		want.Nodes = []*ir.Node{stored.Nodes[0], {
 			Step: ir.Step{Name: "deploy"}, Status: ir.NodeFailed, FinishedAt: report.FinishedAt, Error: report.Error,
 		}}

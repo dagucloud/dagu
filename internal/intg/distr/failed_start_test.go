@@ -117,3 +117,75 @@ steps:
 		})
 	}
 }
+
+// A step retry of a run that succeeded, which a worker cannot start, still owes
+// its steps. The run does not succeed until they ran, here in the automatic
+// retry.
+func TestRetryStep_FailsToStartOnWorker(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	for name, downstream := range map[string]bool{"Step": false, "Downstream": true} {
+		t.Run(name, func(t *testing.T) {
+			parallelUnlessWindows(t)
+
+			ran := filepath.Join(t.TempDir(), "ran")
+			f := newTestFixture(t, fmt.Sprintf(`
+worker_selector:
+  test: "true"
+retry_policy:
+  limit: 1
+  interval_sec: 1
+env:
+  - RAN: %q
+steps:
+  - id: build
+    run: echo build >> "$RAN"
+  - id: deploy
+    run: echo deploy >> "$RAN"
+    depends: build
+  - id: notify
+    run: echo notify >> "$RAN"
+    depends: deploy
+`, ran), withWorkerCount(0), withCoordinatorEnabled())
+			defer f.cleanup()
+
+			var broken atomic.Bool
+			f.workers = append(f.workers, f.setupWorkerWithAfterAckHook("worker-1", map[string]string{"test": "true"}, "",
+				func(_ context.Context, task *coordinatorv1.Task) bool {
+					if broken.Load() {
+						task.Definition = "steps: ["
+					}
+					return false
+				}))
+
+			commands := launcher.NewSubCmdBuilder(f.coord.Config)
+			require.NoError(t, f.runCommand(asUser(commands.Start(f.dagWrapper.DAG, launcher.StartOptions{Quiet: true}))))
+			started := f.requireRanOn(ir.Succeeded, "worker-1")
+
+			broken.Store(true)
+			require.Error(t, f.runCommand(asUser(commands.Retry(f.dagWrapper.DAG, launcher.RetryOptions{
+				DAGRunID: started.DAGRunID, Step: "deploy", IncludeDownstream: downstream,
+			}))))
+			failed := f.requireRanOn(ir.Failed, "worker-1")
+			require.Len(t, failed.Nodes, 3)
+			require.Equal(t, ir.NodeSucceeded, failed.Nodes[0].Status)
+			require.Equal(t, ir.NodeFailed, failed.Nodes[1].Status)
+			wantNotify := ir.NodeSucceeded
+			if downstream {
+				wantNotify = ir.NodeFailed
+			}
+			require.Equal(t, wantNotify, failed.Nodes[2].Status)
+
+			broken.Store(false)
+			// The scanner reads the runs once as the scheduler starts.
+			f.startSchedulerWithClock(30*time.Second, func() time.Time { return time.Now().Add(time.Minute) })
+			f.requireEventuallyNoSchedulerError("the run should be retried", 25*time.Second, 100*time.Millisecond, func() bool {
+				status, err := f.latestStoredStatus()
+				return err == nil && status.Status == ir.Succeeded
+			})
+			output, err := os.ReadFile(ran)
+			require.NoError(t, err)
+			require.Equal(t, []string{"build", "deploy", "notify", "deploy", "notify"}, strings.Fields(string(output)))
+		})
+	}
+}

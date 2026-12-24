@@ -2076,6 +2076,13 @@ func (a *Agent) status(ctx context.Context, withFailures bool) ir.DAGRunStatus {
 		var statusOpts []ir.StatusOption
 		if source != nil {
 			statusOpts = append(statusOpts, ir.WithRetriedRun(source), ir.WithRetriedSteps(source))
+			if a.stepRetry != "" {
+				// The run still owes the steps that the retry was to run again.
+				// Without a plan, the retry fails for the reason of err.
+				if plan, err := a.setupRetryPlan(ctx); err == nil {
+					statusOpts = append(statusOpts, transform.WithNodes(plan.NodeData()))
+				}
+			}
 		}
 		if a.evaluatedWorkingDir != "" {
 			statusOpts = append(statusOpts, ir.WithWorkingDir(a.evaluatedWorkingDir))
