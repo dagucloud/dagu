@@ -105,6 +105,8 @@ func (o *owner) relay(s *session, m machine, streams <-chan net.Conn) {
 		return
 	}
 	defer func() { _ = stream.Close() }()
+	// The command starts after this, once init reads its Start.
+	since := time.Now()
 	clientGone := make(chan struct{})
 	go func() {
 		// A client that is gone ends the command: init ends it once the
@@ -137,8 +139,9 @@ func (o *owner) relay(s *session, m machine, streams <-chan net.Conn) {
 		}
 		if _, ok := msg.(wire.Exit); ok {
 			// A write that fails at the disk limit often ends the command
-			// at once, so the disk is measured as it ends.
-			if text, full := m.FullDisk(); full {
+			// at once, so the disk is measured as it ends. A command that
+			// freed the space before it ended hears what the watch found.
+			if text, full := m.FullDisk(since); full {
 				_ = s.client.Write(wire.Limit{Text: text})
 			}
 		}

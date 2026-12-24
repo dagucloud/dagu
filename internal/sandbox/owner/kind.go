@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os/exec"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 )
@@ -75,8 +76,8 @@ type machine interface {
 	// Discarded tells why the sandbox started without its kept files, or
 	// is nil.
 	Discarded() error
-	// FullDisk returns what the log of a step says when the sandbox has
-	// used nearly all of its disk, where a write fails as on a full disk,
-	// and whether it has.
-	FullDisk() (string, bool)
+	// FullDisk returns what the log of a step says when the sandbox uses
+	// nearly all of its disk, where a write fails as on a full disk, or did
+	// at a measure since since, and whether it does or did.
+	FullDisk(since time.Time) (string, bool)
 }

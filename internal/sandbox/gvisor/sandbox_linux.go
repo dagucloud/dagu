@@ -113,6 +113,10 @@ type Sandbox struct {
 	// the sandbox wrote to its files, while the watch runs.
 	stopWatch context.CancelFunc
 	disk      *os.File
+	// fullAt is when the watch last found the disk nearly full, at fullUsed
+	// bytes.
+	fullAt   time.Time
+	fullUsed int64
 }
 
 // fileID names a file of the host while it exists, and while a share holds

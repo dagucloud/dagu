@@ -21,8 +21,8 @@ import (
 )
 
 const (
-	// watchInterval is how often the owner measures the memory of a running
-	// sandbox. A measure is a stat of a file.
+	// watchInterval is how often the owner measures the memory and the disk
+	// of a running sandbox. A measure is a stat of two files.
 	watchInterval = 100 * time.Millisecond
 	// killGrace is how long memory has to come free after a kill, before
 	// another process is killed for the same excess.
@@ -38,12 +38,13 @@ const (
 	filestorePrefix = "runsc-filestore"
 )
 
-// watch measures the memory of the sandbox until it ends, and keeps the
-// file of its disk for FullDisk. gVisor gives the memory limit to the
-// programs as the total memory, and does not enforce it: above the limit,
-// the watch kills the process that uses the most memory, and ends the
-// sandbox if that does not help, or at twice the limit, which only many
-// processes that grow at once reach before a kill.
+// watch measures the memory and the disk of the sandbox until it ends.
+// gVisor gives the memory limit to the programs as the total memory, and
+// does not enforce it: above the limit, the watch kills the process that
+// uses the most memory, and ends the sandbox if that does not help, or at
+// twice the limit, which only many processes that grow at once reach
+// before a kill. Of the disk, the watch remembers when it was last nearly
+// full, for FullDisk.
 func (s *Sandbox) watch(ctx context.Context) error {
 	pid, err := s.pid(ctx)
 	if err != nil {
@@ -60,25 +61,43 @@ func (s *Sandbox) watch(ctx context.Context) error {
 	}
 	watchCtx, stop := context.WithCancel(context.Background())
 	s.disk, s.stopWatch = disk, stop
-	s.watching.Go(func() { s.watchMemory(watchCtx, memory) })
+	s.watching.Go(func() { s.watchUsage(watchCtx, memory, disk) })
 	return nil
 }
 
-// FullDisk returns what the log of a step says when the sandbox has used
-// nearly all of its disk, where a write fails as on a full disk, and
-// whether it has.
-func (s *Sandbox) FullDisk() (string, bool) {
+// FullDisk returns what the log of a step says when the sandbox uses
+// nearly all of its disk, where a write fails as on a full disk, or did at
+// a measure of the watch since since, and whether it does or did.
+func (s *Sandbox) FullDisk(since time.Time) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.disk == nil {
 		return "", false
 	}
 	used := allocated(s.disk)
-	if used < s.cfg.Disk/100*95 {
-		return "", false
+	if !s.nearlyFull(used) {
+		if s.fullAt.Before(since) {
+			return "", false
+		}
+		used = s.fullUsed
 	}
-	return fmt.Sprintf("the sandbox has used %s of its disk of %s; a write past it fails as on a full disk",
+	return fmt.Sprintf("the sandbox used %s of its disk of %s; a write past it fails as on a full disk",
 		formatSize(used), formatSize(s.cfg.Disk)), true
+}
+
+// nearlyFull tells whether used bytes of the disk come so close to its
+// size that a write fails.
+func (s *Sandbox) nearlyFull(used int64) bool {
+	return used >= s.cfg.Disk/100*95
+}
+
+// measureDisk remembers when the disk, whose file is disk, is nearly full.
+func (s *Sandbox) measureDisk(disk *os.File) {
+	if used := allocated(disk); s.nearlyFull(used) {
+		s.mu.Lock()
+		s.fullAt, s.fullUsed = time.Now(), used
+		s.mu.Unlock()
+	}
 }
 
 // openUsage opens the files of the sandbox process pid whose allocated
@@ -129,9 +148,10 @@ func allocated(f *os.File) int64 {
 	return st.Blocks * 512
 }
 
-// watchMemory measures memory until ctx is done. A kill runs on its own,
-// so that the measures, and the limit at twice the memory, go on meanwhile.
-func (s *Sandbox) watchMemory(ctx context.Context, memory *os.File) {
+// watchUsage measures memory and disk until ctx is done. A kill runs on
+// its own, so that the measures, and the limit at twice the memory, go on
+// meanwhile. The disk stays open for FullDisk.
+func (s *Sandbox) watchUsage(ctx context.Context, memory, disk *os.File) {
 	defer func() { _ = memory.Close() }()
 	ticker := time.NewTicker(watchInterval)
 	defer ticker.Stop()
@@ -153,6 +173,7 @@ func (s *Sandbox) watchMemory(ctx context.Context, memory *os.File) {
 			continue
 		case <-ticker.C:
 		}
+		s.measureDisk(disk)
 		switch used := allocated(memory); {
 		case used <= s.cfg.Memory:
 			kills = 0

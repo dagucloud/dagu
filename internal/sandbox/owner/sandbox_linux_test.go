@@ -408,7 +408,8 @@ func TestMemoryLimit(t *testing.T) {
 
 // TestDiskLimit checks that a write past the disk of the sandbox fails as
 // on a full disk, and that the log of the step names the limit, also for a
-// command that ends at once, and for a command after it.
+// command that frees the space before it ends, for one that ends at once,
+// and for a command after it.
 func TestDiskLimit(t *testing.T) {
 	requireHost(t)
 	req := named("disk")
@@ -416,6 +417,7 @@ func TestDiskLimit(t *testing.T) {
 	sb := open(t, req)
 	defer func() { _ = sb.Close() }()
 	for _, script := range []string{
+		"dd if=/dev/zero of=/root/part bs=1M count=100; c=$?; sleep 1; rm /root/part; sleep 5; exit $c",
 		"dd if=/dev/zero of=/root/fill bs=1M count=100",
 		"dd if=/dev/zero of=/root/more bs=1M count=1",
 	} {
