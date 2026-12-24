@@ -15,7 +15,6 @@ export interface StepGate {
 export interface StepRetryGate extends StepGate {
   /** The retry is offered, but it cannot start now. reason tells why. */
   disabled: boolean;
-  parallelChild?: { rootAttemptId: string; parentStep: string };
 }
 
 /** Shown where a retry-disabled run offers a retry. */
@@ -62,38 +61,14 @@ export function canChangeStepStatus(
 type Run = components['schemas']['DAGRunDetails'];
 
 /**
- * Finds the running parallel call of the root run that can retry a step of its
- * finished child run. The server tells with failureId which steps qualify.
- */
-function runningParallelCall(
-  child: Partial<Run>,
-  node: Node,
-  root?: Run | null
-): StepRetryGate['parallelChild'] {
-  if (
-    !node.failureId ||
-    !root?.attemptId ||
-    root.dagRunId !== child.rootDAGRunId
-  ) {
-    return undefined;
-  }
-  const call = root.nodes.find(
-    (n) =>
-      n.status === NodeStatus.Running &&
-      n.subRuns?.some((subRun) => subRun.dagRunId === child.dagRunId)
-  );
-  return call && { rootAttemptId: root.attemptId, parentStep: call.step.name };
-}
-
-/**
  * Tells whether a surface offers 'Retry step' for a step, and whether it can
- * start now. While the root run runs, only a failure that it can retry in its
- * running attempt can.
+ * start now. While the root run runs, only a failed step can, and the server
+ * tells when that one cannot either.
  */
 export function canRetryStep(
   run: (Partial<Run> & Pick<Run, 'status'>) | null,
   node: Node,
-  p: { runDags: boolean; rootRunning: boolean; root?: Run | null }
+  p: { runDags: boolean; rootRunning: boolean }
 ): StepRetryGate {
   if (!p.runDags) {
     return {
@@ -132,24 +107,12 @@ export function canRetryStep(
       reason: 'A waiting or rejected step cannot be retried.',
     };
   }
-  if (p.rootRunning) {
-    const parallelChild = runningParallelCall(run, node, p.root);
-    if (parallelChild) return { ok: true, disabled: false, parallelChild };
-    return {
-      ok: true,
-      disabled: true,
-      reason: 'Retry unavailable while the root DAG run is running.',
-    };
-  }
-  if (run.status === Status.Running) {
-    if (run.attemptId && node.failureId) {
-      return { ok: true, disabled: false };
-    }
-    return {
-      ok: true,
-      disabled: true,
-      reason: 'Retry unavailable while the DAG run is running.',
-    };
+  if (p.rootRunning || run.status === Status.Running) {
+    const reason =
+      node.status === NodeStatus.Failed
+        ? node.retryRefusal
+        : 'Only a failed step can be retried while its run is running.';
+    if (reason) return { ok: true, disabled: true, reason };
   }
   return { ok: true, disabled: false };
 }

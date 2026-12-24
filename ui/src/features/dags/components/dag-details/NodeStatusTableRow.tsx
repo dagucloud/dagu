@@ -386,7 +386,6 @@ function NodeStatusTableRow({
   const retryGate = canRetryStep(dagRun, node, {
     runDags: config.permissions.runDags,
     rootRunning,
-    root: dagRunContext.rootRun,
   });
   const canRetry = showStepActions && retryGate.ok;
   const retryDisabled = retryGate.disabled;
@@ -575,8 +574,7 @@ function NodeStatusTableRow({
       dagRun={dagRun}
       stepName={node.step.name}
       failureId={node.failureId}
-      parallelChild={retryGate.parallelChild}
-      disabled={retryDisabled || !canRetry}
+      refusal={retryGate.reason}
     />
   );
 

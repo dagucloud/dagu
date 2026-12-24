@@ -136,62 +136,31 @@ describe('canRetryStep', () => {
     }
   });
 
-  it('retries a failed child step only through its running parallel call', () => {
-    const run = {
-      dagRunId: 'child',
-      attemptId: 'old',
-      status: Status.Failed,
-      rootDAGRunId: 'run',
-    };
-    const root = (status: NodeStatus) =>
-      ({
-        dagRunId: 'run',
-        attemptId: 'a',
-        status: Status.Running,
-        nodes: [
-          {
-            status,
-            step: { name: 'fan', call: 'child', parallel: {} },
-            subRuns: [{ dagRunId: 'child' }],
-          },
-        ],
-      }) as components['schemas']['DAGRunDetails'];
-    const p = { runDags: true, rootRunning: true };
-    const failed = { ...node(NodeStatus.Failed), failureId: 'old' };
-    expect(
-      canRetryStep(run, failed, { ...p, root: root(NodeStatus.Running) })
-    ).toEqual({
-      ok: true,
-      disabled: false,
-      parallelChild: { rootAttemptId: 'a', parentStep: 'fan' },
-    });
-    expect(
-      canRetryStep(run, failed, { ...p, root: root(NodeStatus.Failed) })
-        .disabled
-    ).toBe(true);
-    expect(
-      canRetryStep(run, node(NodeStatus.Failed), {
-        ...p,
-        root: root(NodeStatus.Running),
-      }).disabled
-    ).toBe(true);
-  });
+  it.each([
+    ['root run', { status: Status.Running }, false],
+    ['running child run', { status: Status.Running }, true],
+    ['ended child run', { status: Status.Failed }, true],
+  ])(
+    'retries a failed step of a %s unless the server tells why not',
+    (_, run, rootRunning) => {
+      const p = { runDags: true, rootRunning };
+      const failed = node(NodeStatus.Failed);
+      const retryRefusal = 'Later step "report" already used this result.';
 
-  it('requires an attempt and a current offer for a running root', () => {
-    const run = { status: Status.Running, attemptId: 'first' };
-    const failed = { ...node(NodeStatus.Failed), failureId: 'one' };
-    const p = { runDags: true, rootRunning: false };
-    expect(canRetryStep(run, failed, p).disabled).toBe(false);
-    expect(
-      canRetryStep(run, { ...failed, failureId: undefined }, p).disabled
-    ).toBe(true);
-    expect(
-      canRetryStep(run, failed, { ...p, rootRunning: true }).disabled
-    ).toBe(true);
-    expect(
-      canRetryStep({ ...run, retryDisabled: true }, failed, p).disabled
-    ).toBe(true);
-  });
+      expect(canRetryStep(run, failed, p)).toEqual({
+        ok: true,
+        disabled: false,
+      });
+      expect(canRetryStep(run, { ...failed, retryRefusal }, p)).toEqual({
+        ok: true,
+        disabled: true,
+        reason: retryRefusal,
+      });
+      expect(
+        canRetryStep({ ...run, retryDisabled: true }, failed, p).disabled
+      ).toBe(true);
+    }
+  );
 
   it('disables the step retry of a run that cannot be retried', () => {
     const gate = canRetryStep(
@@ -201,14 +170,5 @@ describe('canRetryStep', () => {
     );
     expect(gate.disabled).toBe(true);
     expect(gate.reason).toContain('cannot be retried');
-  });
-
-  it('gives the root run reason the step table shows', () => {
-    expect(
-      canRetryStep({ status: Status.Success }, plain, {
-        runDags: true,
-        rootRunning: true,
-      }).reason
-    ).toBe('Retry unavailable while the root DAG run is running.');
   });
 });
