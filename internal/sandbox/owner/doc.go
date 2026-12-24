@@ -29,10 +29,10 @@
 // sandbox and ends. Such a sandbox is saved only when it stops while its
 // run goes on.
 //
-// What depends on the kind of sandbox, gVisor on Linux, lies behind the
-// interface kind: how the owner process starts, and how it starts a
-// sandbox, shares a folder with it, saves its files, stops it, and
-// measures it.
+// What depends on the kind of sandbox, gVisor on Linux and a VM of package
+// vm on macOS, lies behind the interface kind: how the owner process
+// starts, and how it starts a sandbox, shares a folder with it, saves its
+// files, stops it, and measures it.
 //
 // # Use by the runtime
 //
@@ -54,13 +54,15 @@
 //
 // The tests start real sandboxes when DAGU_SANDBOX_TEST is set, and skip
 // otherwise. "make sandbox-test" builds them as .local/bin/sandbox-owner.test,
-// beside the programs of sandboxes. On Linux:
+// beside the programs of sandboxes. Most cases run on both kinds; files
+// named for Linux or macOS hold the cases of one kind. On Linux, and on a
+// Mac with its VMs:
 //
 //	make sandbox-test
 //	DAGU_SANDBOX_TEST=1 .local/bin/sandbox-owner.test -test.v
 //
-// On a Mac, in Docker, where --group-add gives the user the second group
-// that a test needs:
+// On a Mac, gVisor in Docker, where --group-add gives the user the second
+// group that a test needs:
 //
 //	GOOS=linux make sandbox-test
 //	docker run --rm --init --security-opt seccomp=unconfined --user "$(id -u)" \
