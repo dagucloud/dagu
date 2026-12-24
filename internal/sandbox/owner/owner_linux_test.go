@@ -175,8 +175,9 @@ func TestTerm(t *testing.T) {
 	assert.Equal(t, "kept", mustSh(t, next, "cat /root/file"))
 }
 
-// TestUnremovedSave checks that a save is no failed save when Dagu cannot
-// remove the save before it: the next step hears of no lost files.
+// TestUnremovedSave checks that a save that Dagu cannot remove fails
+// neither the save after it nor the next start: the next step hears of no
+// lost files.
 func TestUnremovedSave(t *testing.T) {
 	requireHost(t)
 	group := otherGroup(t)
@@ -199,8 +200,6 @@ func TestUnremovedSave(t *testing.T) {
 	eventually(t, testIdle+time.Minute, func() bool { return len(owners(dir)) == 0 },
 		"the owner of an idle sandbox ended")
 
-	// Let the next start remove the old save.
-	require.NoError(t, os.Chmod(old, 0o700))
 	var log syncBuffer
 	req.Log = &log
 	sb = open(t, req)
