@@ -166,7 +166,9 @@ final class Streams {
     /// written, and passes the end on to its destination.
     private func finish(_ join: Join, _ direction: Direction) -> Bool {
         direction.ended = true
-        return shutdown(direction.destination, SHUT_WR) == 0 && unwatch(join, direction)
+        // ENOTCONN: the peer of the destination closed already, and needs no end.
+        guard shutdown(direction.destination, SHUT_WR) == 0 || errno == ENOTCONN else { return false }
+        return unwatch(join, direction)
     }
 
     /// stop ends a direction whose destination can no longer receive, and

@@ -42,6 +42,21 @@ final class StreamsTests: XCTestCase {
         try waitForNoJoins(streams)
     }
 
+    // An owner that answers a guest's half-close and closes at once, before
+    // the join passed the half-close on, still has its answer reach the
+    // guest.
+    func testDeliversTheAnswerOfAnOwnerThatClosed() throws {
+        let streams = try Streams()
+        let ends = try join(streams) { ends in
+            shutdown(ends.guest, SHUT_WR)
+            try put(ends.owner, "reply")
+            close(ends.owner)
+        }
+        XCTAssertEqual(try take(ends.guest, 5), "reply")
+        XCTAssertEqual(try take(ends.guest, 1), "")
+        try waitForNoJoins(streams)
+    }
+
     // More bytes than the sockets and the buffer of a join hold go both ways
     // at once, so that each side waits for the other to read.
     func testCarriesMoreBytesThanTheBuffersHold() throws {
@@ -79,12 +94,15 @@ final class StreamsTests: XCTestCase {
     }
 
     /// join adds a join of two socket pairs to streams, and returns the ends
-    /// that the join does not hold.
-    private func join(_ streams: Streams) throws -> Ends {
+    /// that the join does not hold. prepare runs on those ends before the
+    /// join is added.
+    private func join(_ streams: Streams, prepare: (Ends) throws -> Void = { _ in }) throws -> Ends {
         let (guest, guestSide) = try socketPair()
         let (ownerSide, owner) = try socketPair()
+        let ends = Ends(guest: guest, owner: owner)
+        try prepare(ends)
         try streams.add(guest: guestSide, owner: ownerSide) { close(guestSide) }
-        return Ends(guest: guest, owner: owner)
+        return ends
     }
 
     private func socketPair() throws -> (Int32, Int32) {
