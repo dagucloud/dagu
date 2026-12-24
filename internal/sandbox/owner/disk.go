@@ -27,8 +27,9 @@ import (
 
 // The space in use on a host is that of its images, as the store measures
 // them, and of its sandboxes, as their size files tell (Spec 117, "Disk
-// Space"). Owners measure a sandbox when it is saved or stops, so that no
-// step waits for a walk of its files. Deletions for age and for space run
+// Space"). Owners measure a sandbox when it is saved or stops, and every
+// measureInterval while it runs, so that what it writes counts and no step
+// waits for a walk of its files. Deletions for age and for space run
 // under disk.lock, which an owner also holds from the check that the image
 // of a new sandbox is stored until its record names that image: an image
 // that a record names is never deleted.
@@ -92,8 +93,9 @@ func (s space) locked(ctx context.Context, fn func() error) error {
 	return fn()
 }
 
-// cleanup deletes what keep_unused and max_disk allow no longer, and what
-// deletions that did not finish left behind. The caller holds disk.lock.
+// cleanup deletes what keep_unused allows no longer, and what deletions
+// that did not finish left behind. Deletions for space wait until Dagu
+// makes a sandbox or adds an image. The caller holds disk.lock.
 func (s space) cleanup(ctx context.Context) error {
 	trash := filepath.Join(s.host, trashDir)
 	if err := sandbox.RemoveAll(trash); err != nil {
@@ -103,10 +105,7 @@ func (s space) cleanup(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := s.expire(ctx, u, time.Now().Add(-s.limits.KeepUnused)); err != nil {
-		return err
-	}
-	return s.fit(ctx, u, "")
+	return s.expire(ctx, u, time.Now().Add(-s.limits.KeepUnused))
 }
 
 // usage returns what takes space on the host. The files of the sandbox in
@@ -325,15 +324,25 @@ func deleteIdle(host, dir string) (bool, error) {
 	return true, sandbox.RemoveAll(gone)
 }
 
-// measure records the bytes that the folder of the sandbox takes.
+// measure records the bytes that the sandbox takes on the disk of the
+// host, unless it took as many when it was last measured.
 func (o *owner) measure() {
 	n, err := sandbox.DiskUsage(o.cfg.Dir)
-	if err == nil {
-		err = fileutil.WriteFileAtomic(filepath.Join(o.cfg.Dir, sizeFile), []byte(strconv.FormatInt(n, 10)), fileMode)
-	}
 	if err != nil {
 		o.log.Printf("measure the sandbox: %v", err)
+		return
 	}
+	if o.machine != nil {
+		n += o.machine.Scratch()
+	}
+	if n == o.size {
+		return
+	}
+	if err := fileutil.WriteFileAtomic(filepath.Join(o.cfg.Dir, sizeFile), []byte(strconv.FormatInt(n, 10)), fileMode); err != nil {
+		o.log.Printf("measure the sandbox: %v", err)
+		return
+	}
+	o.size = n
 }
 
 // markUsed records that a step uses the sandbox and its image now.

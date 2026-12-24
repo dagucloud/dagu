@@ -35,6 +35,10 @@ import (
 // idleTimeout is how long a sandbox stays idle before its owner stops it.
 var idleTimeout = 5 * time.Minute
 
+// measureInterval is how often the owner measures the sandbox while it
+// runs, for the deletions for space of other owners.
+var measureInterval = 30 * time.Second
+
 // saveDelay is how long a named sandbox stays idle before its owner saves
 // it. It is longer than the time between steps that run in a row, also
 // with short steps on the host between them, so that they cause no save.
@@ -100,13 +104,11 @@ type owner struct {
 	limits limits
 	// slot is the place of the sandbox among those that run on the host,
 	// which the owner holds while the sandbox runs, or while a step uses or
-	// waits for it. taking is the wait for one, if any, and slotWait tells
-	// the steps why they wait, once the wait knows. slotSessions are the
-	// commands that wait for it.
-	slot         *held
-	taking       *taking
-	slotWait     string
-	slotSessions []slotSession
+	// waits for it. taking cancels the wait for one, until the wait ended,
+	// and slotWait tells the steps why they wait, once the wait knows.
+	slot     *held
+	taking   context.CancelFunc
+	slotWait string
 
 	// images is the image store, which the owner reads and deletes from;
 	// a pull opens it with the limits of its lease.
@@ -123,6 +125,8 @@ type owner struct {
 	// queue holds the leases that wait, in the order they came.
 	queue   []*lease
 	retired bool
+	// size is what the size file holds, as the owner last wrote it, or -1.
+	size int64
 	// unsaved is true while the kept files of the sandbox may lack changes
 	// that steps made, which unsavedFile tells also after the owner ended.
 	unsaved bool
@@ -249,6 +253,7 @@ func newOwner(cfg ownerConfig, k kind) (*owner, error) {
 		cleaned:  make(chan struct{}),
 		limits:   cfg.Limits,
 		images:   images,
+		size:     -1,
 		leases:   map[string]*lease{},
 		sessions: map[*session]struct{}{},
 	}
@@ -307,6 +312,8 @@ func (o *owner) serve() error {
 			go o.handle(conn)
 		}
 	}()
+	measure := time.NewTicker(measureInterval)
+	defer measure.Stop()
 	// An owner that nobody asks for ends after a while too.
 	o.settle()
 	for {
@@ -319,6 +326,10 @@ func (o *owner) serve() error {
 			event()
 		case <-saved:
 			o.saveEnded()
+		case <-measure.C:
+			if o.running() {
+				o.measure()
+			}
 		case <-term:
 			o.terminate()
 		case <-o.ended:
@@ -463,10 +474,17 @@ func (o *owner) change(l *lease) error {
 	disk := space{host: o.cfg.Host, images: images, limits: l.req.Limits}
 	// Before an image is added, the space in use goes below max_disk. The
 	// files of this sandbox count no more: they go once the image is there.
+	// A stored image of the step stays, which Get would pull again.
 	err = disk.locked(l.ctx, func() error {
+		var keep digest.Digest
+		if img, err := images.Find(want.Image); err == nil {
+			keep = img.Digest
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("get the image %s: %w", want.Image, err)
+		}
 		u, err := disk.usage(o.cfg.Dir)
 		if err == nil {
-			err = disk.fit(l.ctx, u, "")
+			err = disk.fit(l.ctx, u, keep)
 		}
 		return err
 	})
@@ -665,17 +683,16 @@ func (o *owner) machineEnded(m machine) {
 	// A save that runs tells first what it kept.
 	o.awaitSave()
 	o.forget()
-	o.measure()
-	err := m.Err()
-	if err == nil {
+	if err := m.Err(); err == nil {
 		// A save ended it, which kept every change.
 		o.saved(nil)
-		return
+	} else {
+		o.log.Print(err)
+		if o.unsaved {
+			o.recordUnsaved(err.Error())
+		}
 	}
-	o.log.Print(err)
-	if o.unsaved {
-		o.recordUnsaved(err.Error())
-	}
+	o.measure()
 }
 
 // forget drops the sandbox, which ended.
@@ -693,8 +710,8 @@ func (o *owner) stop() {
 	defer cancel()
 	err := o.machine.Stop(ctx)
 	o.forget()
-	o.measure()
 	o.saved(err)
+	o.measure()
 }
 
 // kill ends the sandbox without a save if it runs, for what deletes its
@@ -737,14 +754,14 @@ func (o *owner) startSave() {
 func (o *owner) saveEnded() {
 	s := o.saving
 	o.saving = nil
-	o.measure()
 	if s.err == nil && s.leased {
 		// The kept files are those of the save, which may lack what the
 		// steps that began during it changed.
 		o.recordUnsaved(endedUnsaved)
-		return
+	} else {
+		o.saved(s.err)
 	}
-	o.saved(s.err)
+	o.measure()
 }
 
 // awaitSave waits until the save that runs outside the loop ended, if any,
@@ -813,12 +830,6 @@ func (o *owner) release(l *lease) {
 	}
 	delete(o.leases, l.id)
 	o.markUsed()
-	o.slotSessions = slices.DeleteFunc(o.slotSessions, func(s slotSession) bool {
-		if s.req.Lease == l.id {
-			_ = s.conn.Close()
-		}
-		return s.req.Lease == l.id
-	})
 	o.mu.Lock()
 	for s := range o.sessions {
 		if s.lease == l.id {
@@ -905,17 +916,11 @@ func (o *owner) end(err error) {
 	close(o.ended)
 }
 
-// cleanup deletes what the limits of the host allow no longer, and sweeps
-// the list of the folders that sandboxes shared.
+// cleanup deletes what keep_unused allows no longer, and sweeps the list of
+// the folders that sandboxes shared.
 func (o *owner) cleanup(lim limits) {
 	disk := space{host: o.cfg.Host, images: o.images, limits: lim}
-	err := disk.locked(context.Background(), func() error { return disk.cleanup(context.Background()) })
-	var full *diskFullError
-	if errors.As(err, &full) {
-		o.log.Print(err)
-		err = nil
-	}
-	if err != nil {
+	if err := disk.locked(context.Background(), func() error { return disk.cleanup(context.Background()) }); err != nil {
 		o.log.Printf("clean up the space of the host: %v", err)
 	}
 	if _, err := sandbox.NewFolders(o.cfg.Host).Sweep(); err != nil {

@@ -87,6 +87,9 @@ type machine interface {
 	// Discarded tells how the kept files were not as they were saved, for
 	// which the sandbox deleted them and started from its image, or is nil.
 	Discarded() error
+	// Scratch returns the bytes that the files of the sandbox take on the
+	// disk of the host beyond those that a walk of its folder finds.
+	Scratch() int64
 	// FullDisk returns what the log of a step says when the sandbox uses
 	// nearly all of its disk, where a write fails as on a full disk, or did
 	// at a measure since since, and whether it does or did.

@@ -164,11 +164,10 @@ func blockSize() int64 {
 // ref named when Get last pulled it, so a tag that moves in the registry
 // changes nothing until that image is deleted.
 func (s *Store) Get(ctx context.Context, ref string, opts PullOptions) (Image, error) {
-	named, err := reference.ParseNormalizedNamed(ref)
+	named, err := parseRef(ref)
 	if err != nil {
-		return Image{}, fmt.Errorf("image reference %q: %w", ref, err)
+		return Image{}, err
 	}
-	named = reference.TagNameOnly(named)
 	img, err := s.find(named)
 	if !errors.Is(err, fs.ErrNotExist) {
 		return img, err
@@ -178,6 +177,26 @@ func (s *Store) Get(ctx context.Context, ref string, opts PullOptions) (Image, e
 		return Image{}, pullError{fmt.Errorf("pull %s: %w", named, err)}
 	}
 	return img, nil
+}
+
+// Find returns the stored image that Get returns for ref, without a pull.
+// Its error wraps fs.ErrNotExist when Get would pull.
+func (s *Store) Find(ref string) (Image, error) {
+	named, err := parseRef(ref)
+	if err != nil {
+		return Image{}, err
+	}
+	return s.find(named)
+}
+
+// parseRef returns the reference ref, with the tag latest if it names
+// none.
+func parseRef(ref string) (reference.Named, error) {
+	named, err := reference.ParseNormalizedNamed(ref)
+	if err != nil {
+		return nil, fmt.Errorf("image reference %q: %w", ref, err)
+	}
+	return reference.TagNameOnly(named), nil
 }
 
 // maxMessage bounds the message of an error of a pull. The message can quote

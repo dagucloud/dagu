@@ -91,6 +91,18 @@ func (s *Sandbox) FullDisk(since time.Time) (string, bool) {
 		sandbox.FormatSize(used), sandbox.FormatSize(s.cfg.Disk)), true
 }
 
+// Scratch returns the bytes of the filestore while the watch runs: what the
+// sandbox wrote to its files since it started, in a file that runsc
+// unlinked.
+func (s *Sandbox) Scratch() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.disk == nil {
+		return 0
+	}
+	return allocated(s.disk)
+}
+
 // nearlyFull tells whether used bytes of the disk come so close to its
 // size that a write fails.
 func (s *Sandbox) nearlyFull(used int64) bool {

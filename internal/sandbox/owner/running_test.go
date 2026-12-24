@@ -37,17 +37,17 @@ func TestMaxRunning(t *testing.T) {
 	digest := addImage(t, host, "a")
 	a, b := serveTestOwner(t, host, "a", digest), serveTestOwner(t, host, "b", digest)
 
-	leaseA, err := askTestLease(a.cfg.Dir, digest, io.Discard)
+	leaseA, err := askTestLease(a.cfg.Dir, testSettings(), testLimits, io.Discard)
 	require.NoError(t, err)
 	var logB syncBuffer
 	leased := make(chan net.Conn, 1)
 	go func() {
-		conn, err := askTestLease(b.cfg.Dir, digest, &logB)
+		conn, err := askTestLease(b.cfg.Dir, testSettings(), testLimits, &logB)
 		assert.NoError(t, err)
 		leased <- conn
 	}()
 	require.Eventually(t, func() bool {
-		return bytes.Contains(logB.Bytes(), []byte("1 sandboxes run on this host, as many as sandbox.max_running allows. The step waits until one of them is idle, and Dagu stops that one."))
+		return bytes.Contains(logB.Bytes(), []byte("sandbox.max_running is 1, and no place among the sandboxes that run on this host is free. The step waits in turn until one of them is idle, and Dagu stops that one."))
 	}, 5*time.Second, 10*time.Millisecond)
 	select {
 	case <-leased:
@@ -84,14 +84,14 @@ func TestTakeSlot(t *testing.T) {
 	require.NoError(t, err)
 
 	took := map[string]chan *held{"c": make(chan *held, 1), "d": make(chan *held, 1)}
-	waits := make(chan int, 2)
+	waits := make(chan struct{}, 2)
 	wait := func(dir string) {
 		go func() {
-			slot, err := takeSlot(ctx, host, dir, 1, func(running int) { waits <- running })
+			slot, err := takeSlot(ctx, host, dir, 1, func() { waits <- struct{}{} })
 			assert.NoError(t, err)
 			took[dir] <- slot
 		}()
-		require.Equal(t, 1, <-waits)
+		receive(t, waits)
 	}
 	wait("c")
 	wait("d")
@@ -151,14 +151,44 @@ func TestStopIdlest(t *testing.T) {
 	assert.Equal(t, []string{"old", "new"}, asked)
 }
 
+// An owner that a step asked to stop after the step gave up on the answer,
+// as while the owner was busy, keeps its sandbox: the step may have stopped
+// another one meanwhile.
+func TestStopAfterAskerLeft(t *testing.T) {
+	host := tempDir(t)
+	o := serveTestOwner(t, host, "web", addImage(t, host, "a"))
+	asker, conn := net.Pipe()
+	require.NoError(t, asker.Close())
+
+	handled := make(chan struct{})
+	o.do(func() {
+		o.stopIdle(conn)
+		close(handled)
+	})
+	receive(t, handled)
+	select {
+	case <-o.ended:
+		t.Fatal("the owner ended")
+	default:
+	}
+}
+
 // serveTestOwner starts the owner of a sandbox name of host, made from the
 // image of digest d, with a fake kind.
 func serveTestOwner(t *testing.T, host, name string, d digest.Digest) *owner {
 	t.Helper()
 	dir := filepath.Join(host, namedDir, "default", name)
 	writeBox(t, dir, d, 0, time.Now())
-	cfg := ownerConfig{Dir: dir, Host: host, Images: filepath.Join(host, imagesDir), Build: "test", Limits: testLimits}
-	o, err := newOwner(cfg, &fakeKind{})
+	return serveOwner(t, host, dir, testLimits, &fakeKind{})
+}
+
+// serveOwner starts the owner of the sandbox in dir of host, with the limits
+// lim until a lease brings others, and the kind k.
+func serveOwner(t *testing.T, host, dir string, lim limits, k kind) *owner {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(dir, dirMode))
+	cfg := ownerConfig{Dir: dir, Host: host, Images: filepath.Join(host, imagesDir), Build: "test", Limits: lim}
+	o, err := newOwner(cfg, k)
 	require.NoError(t, err)
 	o.log = log.New(io.Discard, "", 0)
 	require.NoError(t, o.open())
@@ -174,14 +204,14 @@ func serveTestOwner(t *testing.T, host, name string, d digest.Digest) *owner {
 	return o
 }
 
-// askTestLease asks the owner in dir for a lease, and returns its
-// connection once granted.
-func askTestLease(dir string, d digest.Digest, log io.Writer) (net.Conn, error) {
+// askTestLease asks the owner in dir for a lease with set and lim, and
+// returns its connection once granted.
+func askTestLease(dir string, set settings, lim limits, log io.Writer) (net.Conn, error) {
 	conn, err := dial(dir)
 	if err != nil {
 		return nil, err
 	}
-	ask := request{Lease: &leaseRequest{Build: "test", Settings: testSettings(), Limits: testLimits}}
+	ask := request{Lease: &leaseRequest{Build: "test", Settings: set, Limits: lim}}
 	box, err := askLease(context.Background(), conn, ask, log)
 	if err != nil {
 		return nil, err
@@ -231,10 +261,12 @@ func (b *syncBuffer) Bytes() []byte {
 	return bytes.Clone(b.buf.Bytes())
 }
 
-// fakeKind starts sandboxes that run no program.
+// fakeKind starts sandboxes that run no program, and whose files take
+// scratch bytes beyond their folders.
 type fakeKind struct {
-	mu   sync.Mutex
-	last *fakeMachine
+	mu      sync.Mutex
+	last    *fakeMachine
+	scratch int64
 }
 
 func (k *fakeKind) check() error           { return nil }
@@ -244,7 +276,7 @@ func (k *fakeKind) build() (string, error) { return "test", nil }
 func (k *fakeKind) start(context.Context, machineConfig) (machine, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	k.last = &fakeMachine{done: make(chan struct{})}
+	k.last = &fakeMachine{done: make(chan struct{}), scratch: k.scratch}
 	return k.last, nil
 }
 
@@ -259,6 +291,7 @@ type fakeMachine struct {
 	once    sync.Once
 	done    chan struct{}
 	stopped bool
+	scratch int64
 }
 
 func (m *fakeMachine) Accept() (net.Conn, error) {
@@ -286,3 +319,4 @@ func (m *fakeMachine) Err() error                        { return nil }
 func (m *fakeMachine) Restored() bool                    { return false }
 func (m *fakeMachine) Discarded() error                  { return nil }
 func (m *fakeMachine) FullDisk(time.Time) (string, bool) { return "", false }
+func (m *fakeMachine) Scratch() int64                    { return m.scratch }

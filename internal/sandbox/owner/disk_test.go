@@ -8,6 +8,7 @@ package owner
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -53,10 +54,10 @@ func TestCleanupExpires(t *testing.T) {
 	assert.ElementsMatch(t, []digest.Digest{imgKept, imgRun, imgNew}, digests(t, s.images))
 }
 
-// Before Dagu makes a sandbox, it deletes images that no sandbox needs, and
-// then idle named sandboxes, each in the order of their last use, until the
-// space in use is below max_disk. It never deletes the image of the new
-// sandbox.
+// Before Dagu makes a sandbox, it deletes images that no sandbox needs,
+// and then stopped named sandboxes, each in the order of their last use,
+// until the space in use is below max_disk. It never deletes the image of
+// the new sandbox.
 func TestFit(t *testing.T) {
 	host := tempDir(t)
 	now := time.Now()
@@ -98,6 +99,95 @@ func TestFitFull(t *testing.T) {
 	require.ErrorContains(t, err, "Only a person can delete the named sandboxes in which a person opened a shell: default/shell (100.0 MiB)")
 	assert.DirExists(t, kept)
 	assert.Equal(t, []digest.Digest{img}, digests(t, s.images))
+}
+
+// A step that makes a sandbox first brings the space in use below
+// max_disk. The stored image of the step stays, although no sandbox needs
+// it and a step used it the longest ago.
+func TestMakeFits(t *testing.T) {
+	host := tempDir(t)
+	imgOld, imgNew := addImage(t, host, "old"), addImage(t, host, "new")
+	ageImage(t, host, imgOld, time.Now().Add(-time.Minute))
+	ageImage(t, host, imgNew, time.Now().Add(-30*time.Minute))
+	idle := addBox(t, host, "idle", imgOld, 10*mib, time.Now())
+	lim := testLimits
+	lim.MaxDisk = imageSizes(t, testSpace(t, host, lim).images)[imgNew] + 1
+	o := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), lim, &fakeKind{})
+
+	conn, err := askTestLease(o.cfg.Dir, imageSettings(imgNew), lim, io.Discard)
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	assert.NoDirExists(t, idle)
+	assert.Equal(t, []digest.Digest{imgNew}, digests(t, testSpace(t, host, lim).images))
+}
+
+// When the space in use stays over max_disk, the step that makes a sandbox
+// fails, and its error names the limit and the sandboxes that only a person
+// can delete.
+func TestMakeFull(t *testing.T) {
+	host := tempDir(t)
+	img := addImage(t, host, "a")
+	kept := addBox(t, host, "shell", img, 100*mib, time.Now())
+	require.NoError(t, os.WriteFile(filepath.Join(kept, keptFile), nil, fileMode))
+	lim := limits{MaxRunning: 1, MaxDisk: 50 * mib, KeepUnused: time.Hour}
+	o := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), lim, &fakeKind{})
+
+	_, err := askTestLease(o.cfg.Dir, imageSettings(img), lim, io.Discard)
+	require.ErrorContains(t, err, "and sandbox.max_disk is 50.0 MiB")
+	require.ErrorContains(t, err, "default/shell (100.0 MiB)")
+	assert.NoFileExists(t, filepath.Join(o.cfg.Dir, settingsFile), "no sandbox was made")
+}
+
+// An owner that starts deletes the named sandboxes unused for keep_unused,
+// and none for space, since it makes no sandbox.
+func TestCleanupAtStart(t *testing.T) {
+	host := tempDir(t)
+	img := addImage(t, host, "a")
+	old := addBox(t, host, "old", img, mib, time.Now().Add(-2*time.Hour))
+	recent := addBox(t, host, "recent", img, 100*mib, time.Now())
+	lim := limits{MaxRunning: 1, MaxDisk: mib, KeepUnused: time.Hour}
+	o := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), lim, &fakeKind{})
+
+	receive(t, o.cleaned)
+	assert.NoDirExists(t, old)
+	assert.DirExists(t, recent)
+}
+
+// The size of a running sandbox counts what it wrote beyond its folder, as
+// gVisor writes to a file that it unlinked, and goes back once it stopped.
+func TestMeasureRunning(t *testing.T) {
+	interval := measureInterval
+	t.Cleanup(func() { measureInterval = interval })
+	measureInterval = 10 * time.Millisecond
+	host := tempDir(t)
+	img := addImage(t, host, "a")
+	o := serveTestOwner(t, host, "web", img)
+	o.kind.(*fakeKind).scratch = 100 * mib
+	size := func() int64 {
+		data, _ := os.ReadFile(filepath.Join(o.cfg.Dir, sizeFile))
+		n, _ := strconv.ParseInt(string(data), 10, 64)
+		return n
+	}
+
+	conn, err := askTestLease(o.cfg.Dir, testSettings(), testLimits, io.Discard)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return size() >= 100*mib }, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, conn.Close())
+	stopped := make(chan struct{})
+	o.do(func() {
+		o.stop()
+		close(stopped)
+	})
+	receive(t, stopped)
+	assert.Less(t, size(), int64(100*mib))
+}
+
+// imageSettings returns the settings of a sandbox of the stored image d,
+// which needs no pull.
+func imageSettings(d digest.Digest) settings {
+	set := testSettings()
+	set.Image = "test@" + d.String()
+	return set
 }
 
 // A step that starts the owner of a sandbox that Dagu deletes meanwhile

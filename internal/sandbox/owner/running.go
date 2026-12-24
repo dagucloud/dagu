@@ -55,11 +55,11 @@ func (h *held) release() error {
 
 // takeSlot takes a place for the sandbox in dir among the limit sandboxes
 // that run at once on the host. While none is free, it waits in turn with
-// the other owners of the host, and calls wait once with the count of the
-// sandboxes that run. While its turn is first, it asks the sandboxes that
-// run to stop, the one that a step used the longest ago first, until one
-// that is idle agrees, and asks again at each look until that one stopped.
-func takeSlot(ctx context.Context, host, dir string, limit int, wait func(running int)) (_ *held, err error) {
+// the other owners of the host, and calls wait once. While its turn is
+// first, it asks the sandboxes that run to stop, the one that a step used
+// the longest ago first, until one that is idle agrees, and asks again at
+// each look until that one stopped.
+func takeSlot(ctx context.Context, host, dir string, limit int, wait func()) (_ *held, err error) {
 	var turn *held
 	defer func() {
 		if turn != nil {
@@ -73,7 +73,7 @@ func takeSlot(ctx context.Context, host, dir string, limit int, wait func(runnin
 			return slot, err
 		}
 		if wait != nil {
-			wait(len(running))
+			wait()
 			wait = nil
 		}
 		if ahead == 0 && !slices.Contains(running, stopping) {
@@ -231,7 +231,9 @@ func askStop(dir string) error {
 }
 
 // stopIdle stops the sandbox and ends the owner for the stop of conn, unless
-// a step uses or waits for the sandbox.
+// a step uses or waits for the sandbox. An asker that gave up before the
+// answer, as while the owner was busy, stops nothing: it may have stopped
+// another sandbox meanwhile.
 func (o *owner) stopIdle(conn net.Conn) {
 	defer func() { _ = conn.Close() }()
 	_ = conn.SetWriteDeadline(time.Now().Add(requestTimeout))
@@ -239,27 +241,16 @@ func (o *owner) stopIdle(conn net.Conn) {
 		_ = writeFrame(conn, reply{Error: errInUse.Error()})
 		return
 	}
-	_ = writeFrame(conn, reply{Stopping: true})
+	if err := writeFrame(conn, reply{Stopping: true}); err != nil {
+		return
+	}
 	o.stop()
 	o.end(nil)
 }
 
 // inUse reports whether a step uses or waits for the sandbox.
 func (o *owner) inUse() bool {
-	return len(o.leases) > 0 || len(o.queue) > 0 || len(o.slotSessions) > 0
-}
-
-// taking is a wait for a place, which cancel ends.
-type taking struct {
-	cancel context.CancelFunc
-}
-
-// slotSession is a command whose sandbox waits for a place to start again:
-// it ended since the step began to use it.
-type slotSession struct {
-	conn net.Conn
-	req  *sessionRequest
-	told bool
+	return len(o.leases) > 0 || len(o.queue) > 0
 }
 
 // placed reports whether the sandbox runs, or holds a place to start. If
@@ -270,14 +261,13 @@ func (o *owner) placed() bool {
 	}
 	if o.taking == nil {
 		ctx, cancel := context.WithCancel(context.Background())
-		t := &taking{cancel: cancel}
-		o.taking = t
+		o.taking = cancel
 		host, dir, limit := o.cfg.Host, o.cfg.Dir, o.limits.MaxRunning
 		go func() {
-			slot, err := takeSlot(ctx, host, dir, limit, func(running int) {
-				o.do(func() { o.waitSlot(t, running) })
+			slot, err := takeSlot(ctx, host, dir, limit, func() {
+				o.do(func() { o.waitSlot(limit) })
 			})
-			if !o.do(func() { o.slotTaken(t, slot, err) }) && slot != nil {
+			if !o.do(func() { o.slotTaken(slot, err) }) && slot != nil {
 				_ = slot.release()
 			}
 		}()
@@ -285,13 +275,10 @@ func (o *owner) placed() bool {
 	return false
 }
 
-// waitSlot tells the steps that wait why, once the wait t knows how many
-// sandboxes run.
-func (o *owner) waitSlot(t *taking, running int) {
-	if o.taking != t {
-		return
-	}
-	o.slotWait = fmt.Sprintf("%d sandboxes run on this host, as many as sandbox.max_running allows. The step waits until one of them is idle, and Dagu stops that one.", running)
+// waitSlot tells the steps that wait why, once the wait for a place among
+// the limit sandboxes that run at once knows that none is free.
+func (o *owner) waitSlot(limit int) {
+	o.slotWait = fmt.Sprintf("sandbox.max_running is %d, and no place among the sandboxes that run on this host is free. The step waits in turn until one of them is idle, and Dagu stops that one.", limit)
 	o.tellSlotWait()
 }
 
@@ -306,85 +293,49 @@ func (o *owner) tellSlotWait() {
 			o.note(l, o.slotWait)
 		}
 	}
-	for i := range o.slotSessions {
-		s := &o.slotSessions[i]
-		if !s.told {
-			s.told = true
-			_ = s.conn.SetWriteDeadline(time.Now().Add(requestTimeout))
-			_ = writeFrame(s.conn, reply{Note: o.slotWait})
-		}
-	}
 }
 
-// slotTaken ends the wait t, which took slot or failed with err, and starts
-// the sandbox for the steps that wait.
-func (o *owner) slotTaken(t *taking, slot *held, err error) {
-	if o.taking != t {
-		// settleSlot ended the wait, which took a place meanwhile.
-		if slot != nil {
-			o.releaseSlot(slot)
-		}
-		return
-	}
+// slotTaken ends the wait for a place, which took slot or failed with err,
+// and starts the sandbox for the steps that wait. A wait that settleSlot
+// canceled starts anew if a step asked meanwhile.
+func (o *owner) slotTaken(slot *held, err error) {
 	o.taking, o.slotWait = nil, ""
-	for _, l := range o.queue {
-		l.slotTold = false
+	switch {
+	case slot != nil:
+		o.slot = slot
+	case errors.Is(err, context.Canceled):
+	case len(o.queue) > 0:
+		o.refuse(o.queue[0], fmt.Errorf("take a place among the sandboxes that run on this host: %w", err))
 	}
-	sessions := o.slotSessions
-	o.slotSessions = nil
-	if err != nil {
-		err = fmt.Errorf("take a place among the sandboxes that run on this host: %w", err)
-		if len(o.queue) > 0 {
-			o.refuse(o.queue[0], err)
-		}
-		for _, s := range sessions {
-			_ = s.conn.SetWriteDeadline(time.Now().Add(requestTimeout))
-			_ = writeFrame(s.conn, reply{Error: err.Error()})
-			_ = s.conn.Close()
-		}
-		o.advance()
-		return
-	}
-	o.slot = slot
 	o.advance()
-	for _, s := range sessions {
-		o.startSession(s.conn, s.req)
-	}
 }
 
-// settleSlot ends the wait for a place once no step waits for the sandbox
-// to start, and frees the place once the sandbox does not run and no step
+// settleSlot cancels the wait for a place once no step waits for the
+// sandbox, and frees the place once the sandbox does not run and no step
 // uses or waits for it.
 func (o *owner) settleSlot() {
-	if o.taking != nil && len(o.queue) == 0 && len(o.slotSessions) == 0 {
-		o.taking.cancel()
-		o.taking, o.slotWait = nil, ""
+	if o.taking != nil && len(o.queue) == 0 {
+		o.taking()
 	}
 	if o.slot != nil && o.machine == nil && !o.inUse() {
-		o.releaseSlot(o.slot)
-		o.slot = nil
+		o.releaseSlot()
 	}
 }
 
-// dropSlot ends the wait for a place and frees the place, as the owner
-// ends.
+// dropSlot cancels the wait for a place and frees the place, as the owner
+// ends. A place that the wait takes after the end is freed by the wait.
 func (o *owner) dropSlot() {
 	if o.taking != nil {
-		o.taking.cancel()
-		o.taking = nil
+		o.taking()
 	}
 	if o.slot != nil {
-		o.releaseSlot(o.slot)
-		o.slot = nil
+		o.releaseSlot()
 	}
-	for _, s := range o.slotSessions {
-		_ = s.conn.Close()
-	}
-	o.slotSessions = nil
 }
 
-func (o *owner) releaseSlot(slot *held) {
-	if err := slot.release(); err != nil {
+func (o *owner) releaseSlot() {
+	if err := o.slot.release(); err != nil {
 		o.log.Printf("free the place of the sandbox among those that run: %v", err)
 	}
+	o.slot = nil
 }

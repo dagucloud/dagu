@@ -97,6 +97,23 @@ func TestTouch(t *testing.T) {
 	assert.ErrorIs(t, s.Touch(img.Digest), fs.ErrNotExist)
 }
 
+// Find returns the image that Get returned for a reference, without a
+// pull, and fs.ErrNotExist for a reference that Get would pull.
+func TestFind(t *testing.T) {
+	reg := newTestRegistry(t)
+	reg.push("a", "1", testImage{layers: []testLayer{layerOf(file("a", "a"))}})
+	s, _ := openStore(t, 1<<30)
+	_, err := s.Find(reg.ref("a:1"))
+	require.ErrorIs(t, err, fs.ErrNotExist)
+
+	img := get(t, s, reg.ref("a:1"))
+	found, err := s.Find(reg.ref("a:1"))
+	require.NoError(t, err)
+	assert.Equal(t, img.Digest, found.Digest)
+	_, err = s.Find(reg.ref("a:2"))
+	assert.ErrorIs(t, err, fs.ErrNotExist)
+}
+
 // The file of an image has an absolute path, which runsc needs, also in a
 // store opened by a relative path.
 func TestRelativeDir(t *testing.T) {
