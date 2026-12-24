@@ -565,7 +565,9 @@ func TestCloseEndsCommands(t *testing.T) {
 	sb := open(t, req)
 	done := startSh(t, sb, "echo started; exec sleep 1003")
 	require.NoError(t, sb.Close())
-	assert.Error(t, <-done)
+	err := <-done
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, guest.ErrEnded, "the sandbox runs on")
 	eventually(t, 10*time.Second, func() bool {
 		out, _ := sh(t, other, "pgrep -f 'sleep 100[3]' || echo none")
 		return strings.TrimSpace(out) == "none"

@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
@@ -68,6 +69,9 @@ type Sandbox struct {
 	id    string
 	env   []string
 	log   io.Writer
+	// mu guards ends, which end the commands of the step at Close.
+	mu   sync.Mutex
+	ends []context.CancelCauseFunc
 }
 
 // Open returns the sandbox of a step once it runs with the settings of the
@@ -133,6 +137,9 @@ var (
 	// errLeaseEnded is the error of a command of a sandbox whose owner
 	// ended since Open.
 	errLeaseEnded = errors.New("the sandbox stopped since the step began to use it")
+	// errClosed is the error of a command that ran when the step closed
+	// its sandbox.
+	errClosed = errors.New("the step ended its use of the sandbox while the command ran")
 )
 
 // askLease sends ask over conn, and waits for the lease. It returns errGone
@@ -218,6 +225,10 @@ func (s *Sandbox) Command(ctx context.Context, shares []string, name string, arg
 				_ = conn.Close()
 				return nil, ctx.Err()
 			}
+			ctx, end := context.WithCancelCause(ctx)
+			s.mu.Lock()
+			s.ends = append(s.ends, end)
+			s.mu.Unlock()
 			cmd := guest.Command(ctx, conn, name, arg...)
 			cmd.Shares = *rep.Shares
 			return cmd, nil
@@ -229,9 +240,17 @@ func (s *Sandbox) Command(ctx context.Context, shares []string, name string, arg
 }
 
 // Close ends the use of the sandbox by the step. The commands of the step
-// that still run end, as the processes of a step do when it ends, and their
-// Wait returns an error.
+// that still run are killed, as the processes of a step are when it ends,
+// and their Wait returns an error.
 func (s *Sandbox) Close() error {
+	// The commands are done before the owner ends their streams, so that
+	// their error tells why.
+	s.mu.Lock()
+	for _, end := range s.ends {
+		end(errClosed)
+	}
+	s.ends = nil
+	s.mu.Unlock()
 	return s.lease.Close()
 }
 

@@ -278,6 +278,26 @@ func TestContextKills(t *testing.T) {
 	})
 }
 
+// TestContextCause checks that a command whose ctx ended with a cause
+// before its stream closed reports the cause, and not the end of the
+// sandbox.
+func TestContextCause(t *testing.T) {
+	t.Parallel()
+
+	cause := errors.New("the step ended")
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cmd, init := session(t, ctx, "sleep", "60")
+	go init.start()
+	require.NoError(t, cmd.Start())
+	assert.Equal(t, wire.CloseStdin{}, init.read())
+	cancel(cause)
+	assert.Equal(t, wire.Signal{Number: 9}, init.read())
+	require.NoError(t, init.conn.Close())
+	err := cmd.Wait()
+	assert.ErrorIs(t, err, cause)
+	assert.NotErrorIs(t, err, guest.ErrEnded)
+}
+
 // TestContextKillsWithoutInit lets go of a command whose init neither
 // reads the kill nor reports the end.
 func TestContextKillsWithoutInit(t *testing.T) {

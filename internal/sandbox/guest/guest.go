@@ -168,9 +168,9 @@ type Cmd struct {
 // Command returns a command that runs name with arg over conn, a session
 // stream whose hello was read. If ctx is done before the command ends, the
 // command and the processes of its group are killed, and Wait returns at
-// most ten seconds later, with ctx.Err() if init did not report the end,
-// unless a write to Stdout or Stderr or a call of Refused blocks. Wait
-// closes conn.
+// most ten seconds later, with context.Cause(ctx) if init did not report
+// the end, unless a write to Stdout or Stderr or a call of Refused blocks.
+// Wait closes conn.
 func Command(ctx context.Context, conn io.ReadWriteCloser, name string, arg ...string) *Cmd {
 	return &Cmd{
 		Args:     append([]string{name}, arg...),
@@ -213,8 +213,8 @@ func (c *Cmd) start() error {
 	if len(c.Args) == 0 || !path.IsAbs(c.Dir) {
 		return errors.New("a command in a sandbox needs arguments and an absolute working directory")
 	}
-	if err := c.ctx.Err(); err != nil {
-		return err
+	if c.ctx.Err() != nil {
+		return context.Cause(c.ctx)
 	}
 	stop := context.AfterFunc(c.ctx, func() { _ = c.conn.Close() })
 	err := c.messages.Write(wire.Start{
@@ -225,7 +225,7 @@ func (c *Cmd) start() error {
 		m, err = wire.NewClientReader(c.conn).Read()
 	}
 	if !stop() {
-		return c.ctx.Err()
+		return context.Cause(c.ctx)
 	}
 	switch m := m.(type) {
 	case wire.Started:
@@ -412,7 +412,7 @@ func (c *Cmd) streamError(err error) error {
 	case errors.Is(err, wire.ErrProtocol), errors.Is(err, wire.ErrInvalid):
 		return err
 	case c.ctx.Err() != nil:
-		return c.ctx.Err()
+		return context.Cause(c.ctx)
 	case c.limit != "":
 		return fmt.Errorf("%w: %s", ErrEnded, c.limit)
 	default:
