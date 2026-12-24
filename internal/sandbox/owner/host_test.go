@@ -16,19 +16,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The build of the tests for Linux runs as a program in a sandbox in these
-// modes.
-const (
-	// dialMode runs the test binary as a program in a sandbox that
-	// connects to a Unix socket.
-	dialMode = "sandbox-test-dial"
-	// serveMode runs the test binary as a program in a sandbox that
-	// listens on a Unix socket.
-	serveMode = "sandbox-test-serve"
-	// takeMode runs the test binary as a program in a sandbox that tries
-	// to take the descriptors of init.
-	takeMode = "sandbox-test-take"
-)
+// dialMode runs the build of the tests for Linux as a program in a sandbox
+// that connects to a Unix socket. The tests on macOS run that build in the
+// VM in this mode too.
+const dialMode = "sandbox-test-dial"
 
 // serveHost listens on the Unix socket addr of the host, a path or, on
 // Linux, an abstract name after @, and counts the connections that it takes
