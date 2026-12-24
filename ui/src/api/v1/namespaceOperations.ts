@@ -238,6 +238,8 @@ const operations = [
   'GET /queues',
   'GET /queues/{name}',
   'GET /queues/{name}/items',
+  'DELETE /sandboxes/{name}',
+  'POST /sandboxes/{name}/stop',
   'GET /search/dags',
   'GET /search/dags/{fileName}/matches',
   'GET /search/wiki',

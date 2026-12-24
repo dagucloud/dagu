@@ -1,7 +1,8 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TerminalPage from '../index';
 
@@ -34,6 +35,30 @@ vi.mock('@/contexts/UserPreference', () => ({
   useResolvedTheme: () => 'light',
 }));
 
+function renderPage(path = '/terminal') {
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <TerminalPage />
+    </MemoryRouter>
+  );
+}
+
+// Records the URL of each WebSocket that the page opens in a browser.
+function recordSockets(): string[] {
+  const urls: string[] = [];
+  vi.stubGlobal(
+    'WebSocket',
+    Object.assign(
+      vi.fn(function (url: string) {
+        urls.push(url);
+        return connectingSocket();
+      }),
+      { CONNECTING: 0, OPEN: 1 }
+    )
+  );
+  return urls;
+}
+
 // A socket that stays connecting; the page only opens it here.
 function connectingSocket() {
   return {
@@ -61,7 +86,7 @@ describe('TerminalPage', () => {
     const openWebSocket = vi.fn(connectingSocket);
     vi.stubGlobal('daguDesktop', { openEventSource: vi.fn(), openWebSocket });
 
-    render(<TerminalPage />);
+    renderPage();
 
     expect(openWebSocket).toHaveBeenCalledWith(
       `${window.location.origin}/api/v1/terminal/ws`,
@@ -71,22 +96,24 @@ describe('TerminalPage', () => {
 
   it('opens a WebSocket with the token in a browser session', () => {
     localStorage.setItem('dagu_auth_token', 'token-1');
-    const urls: string[] = [];
-    vi.stubGlobal(
-      'WebSocket',
-      Object.assign(
-        vi.fn(function (url: string) {
-          urls.push(url);
-          return connectingSocket();
-        }),
-        { CONNECTING: 0, OPEN: 1 }
-      )
-    );
+    const urls = recordSockets();
 
-    render(<TerminalPage />);
+    renderPage();
 
     expect(urls).toEqual([
       `ws://${window.location.host}/api/v1/terminal/ws?token=token-1`,
     ]);
+  });
+
+  it('opens the shell in the sandbox that the page names', () => {
+    localStorage.setItem('dagu_auth_token', 'token-1');
+    const urls = recordSockets();
+
+    renderPage('/terminal?sandbox=dev&namespace=payments&image=alpine');
+
+    expect(urls).toEqual([
+      `ws://${window.location.host}/api/v1/terminal/ws?sandbox=dev&namespace=payments&image=alpine&token=token-1`,
+    ]);
+    expect(screen.getByText('dev')).toBeVisible();
   });
 });

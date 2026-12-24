@@ -6,6 +6,7 @@ import {
   Bell,
   Blocks,
   BookOpen,
+  Box,
   ClipboardList,
   FileCode2,
   CalendarDays,
@@ -162,6 +163,13 @@ export function useNavigationSections(): {
           text: t('navigation.skills'),
           icon: <FileText size={16} />,
         },
+        // The server serves the sandboxes of its own host.
+        config.sandboxEnabled === true &&
+          remoteNode === 'local' && {
+            to: '/sandboxes',
+            text: t('navigation.sandboxes'),
+            icon: <Box size={16} />,
+          },
         canAccessGitSync && {
           to: '/git-sync',
           text: t('navigation.gitSync'),

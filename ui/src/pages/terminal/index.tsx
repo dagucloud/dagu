@@ -7,6 +7,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   base64ToBytes,
   binaryStringToBase64,
@@ -22,6 +23,10 @@ import {
   openWebSocket,
   type WebSocketLike,
 } from '@/lib/desktopSession';
+import {
+  sandboxTerminalOf,
+  sandboxTerminalQuery,
+} from '@/pages/sandboxes/terminal';
 
 type MessageType = 'input' | 'output' | 'resize' | 'close' | 'error';
 type ConnectionStatus = 'connecting' | 'connected' | 'disconnected' | 'error';
@@ -79,6 +84,10 @@ export default function TerminalPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const theme = useResolvedTheme();
+  // A shell in a named sandbox instead of on the host of the server.
+  const [searchParams] = useSearchParams();
+  const sandbox = sandboxTerminalOf(searchParams);
+  const sandboxQuery = sandbox ? sandboxTerminalQuery(sandbox).toString() : '';
 
   // Set page title on mount
   useEffect(() => {
@@ -146,6 +155,9 @@ export default function TerminalPage() {
       `${config.basePath}/api/v1/terminal/ws`,
       window.location.origin
     );
+    for (const [key, value] of new URLSearchParams(sandboxQuery)) {
+      wsUrl.searchParams.set(key, value);
+    }
     if (token) {
       wsUrl.searchParams.set('token', token);
     }
@@ -247,7 +259,7 @@ export default function TerminalPage() {
       }
       term.dispose();
     };
-  }, [config.basePath, config.terminalEnabled, isAdmin, theme]);
+  }, [config.basePath, config.terminalEnabled, isAdmin, theme, sandboxQuery]);
 
   // Handle window resize
   useEffect(() => {
@@ -292,10 +304,19 @@ export default function TerminalPage() {
             <I18nText text={'Terminal'} />
           </h1>
           <p className="text-sm text-muted-foreground">
-            <I18nText
-              text="Interactive shell connection to local server as {username}"
-              values={{ username: user?.username || 'admin' }}
-            />
+            {sandbox ? (
+              <I18nTemplate
+                text="Shell in the sandbox {name}. Dagu keeps this sandbox until a person deletes it."
+                values={{
+                  name: <code className="font-mono">{sandbox.name}</code>,
+                }}
+              />
+            ) : (
+              <I18nText
+                text="Interactive shell connection to local server as {username}"
+                values={{ username: user?.username || 'admin' }}
+              />
+            )}
           </p>
         </div>
         <div className="flex items-center gap-2">
