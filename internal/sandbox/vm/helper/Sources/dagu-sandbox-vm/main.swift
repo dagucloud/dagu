@@ -25,6 +25,12 @@ let consolePort: UInt32 = 1025
 /// refuses first, with a reason, and commands still find room.
 let maxStreams = 2048
 
+/// The seconds after the start of the VM within which init opens the
+/// console. A start takes well under a second. A kernel that panics before
+/// init, or an init that cannot run, restarts the VM again and again without
+/// a console.
+let consoleWait = 30
+
 struct Failure: Error, CustomStringConvertible {
     let description: String
     init(_ description: String) { self.description = description }
@@ -265,6 +271,16 @@ final class Machine: NSObject, VZVirtualMachineDelegate, VZVirtioSocketListenerD
         }
     }
 
+    /// awaitConsole ends the VM unless init opens the console within
+    /// consoleWait seconds.
+    func awaitConsole() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(consoleWait)) { [self] in
+            if !consoleOpened {
+                fail("the guest did not open the console within \(consoleWait) s: its kernel or init failed to start")
+            }
+        }
+    }
+
     /// handle answers a line of standard input on standard output.
     func handle(_ line: String) {
         var reply = Reply(error: nil)
@@ -329,6 +345,7 @@ vm.start { result in
     if case .failure(let error) = result {
         fail("start the VM: \(describe(error))")
     }
+    machine.awaitConsole()
     // Standard input ends when the process that started the helper closes
     // it or goes away, even when it was killed.
     Thread.detachNewThread {

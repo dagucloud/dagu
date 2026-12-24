@@ -48,8 +48,10 @@ standard error. A stream ends when both of its sides ended, or when the owner
 closed its connection.
 
 The console carries init's log, and its last line says why init ended when it
-fails. Init opens the console once. The helper ends a VM whose guest opens it
-again, since the guest restarted, as after a panic of its kernel.
+fails. Init opens the console once, as the VM starts. The helper ends a VM
+whose guest opens it again, since the guest restarted, as after a panic of
+its kernel. It also ends a VM whose guest has not opened it 30 seconds after
+the start, since its kernel or init failed before.
 
 ## Sharing folders
 
@@ -90,7 +92,8 @@ A VM that ended at once has its disk as after a power loss. ext4 recovers at
 the next start, and what was not written to the disk yet is lost.
 
 The helper exits with 1 and a message on standard error when it cannot start
-the VM, when the VM fails, or when the guest restarted.
+the VM, when the VM fails, when the guest restarted, or when the guest did
+not open the console in time.
 
 `swift test --package-path internal/sandbox/vm/helper` runs the tests of the
 helper, which need no VM.
