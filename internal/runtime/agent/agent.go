@@ -2379,7 +2379,7 @@ func contextTimeString(t time.Time) string {
 
 func (a *Agent) prepareWorkDir(ctx context.Context, attempt runstate.Attempt) (func(), error) {
 	if a.workDir != "" {
-		return nil, a.prepareWorkspace(ctx, false)
+		return nil, a.prepareWorkspace(ctx, a.workspaceSeed != nil)
 	}
 	if attempt == nil {
 		return nil, nil
@@ -2391,7 +2391,16 @@ func (a *Agent) prepareWorkDir(ctx context.Context, attempt runstate.Attempt) (f
 		return nil, fmt.Errorf("materialize DAG-run work directory: %w", err)
 	}
 	if a.workDir != "" {
-		return nil, a.prepareWorkspace(ctx, a.resumesWaitingRun())
+		keep := a.resumesWaitingRun()
+		if keep {
+			// A child that waited in a temporary directory left nothing here.
+			entries, err := os.ReadDir(a.workDir)
+			if err != nil {
+				return nil, fmt.Errorf("read DAG-run work directory: %w", err)
+			}
+			keep = len(entries) > 0
+		}
+		return nil, a.prepareWorkspace(ctx, keep)
 	}
 
 	// The work directory gets a random name, so that no other user can make
@@ -2415,17 +2424,15 @@ func (a *Agent) prepareWorkDir(ctx context.Context, attempt runstate.Attempt) (f
 
 // prepareWorkspace puts the file dependencies of the DAG into the run's work
 // directory, and runs the DAG there. With keep, the directory has the files
-// that the run waited with, which a person may have reviewed, and they stay as
-// they are.
+// already, such as those that the run waited with, which a person may have
+// reviewed, and they stay as they are.
 func (a *Agent) prepareWorkspace(ctx context.Context, keep bool) error {
-	alreadyMaterialized := a.workspaceSeed != nil
-	if keep && runtimeexec.HasDAGFileDependencies(a.dag) {
+	if keep && a.workspaceSeed == nil && runtimeexec.HasDAGFileDependencies(a.dag) {
+		// The inline child DAGs get the files from here too.
 		a.runInWorkDir()
 		if len(a.dag.LocalDAGs) == 0 {
 			return nil
 		}
-		// The inline child DAGs get the files from here.
-		alreadyMaterialized = true
 	}
 	if a.workspaceSeed == nil {
 		prepare := runtimeexec.PrepareLocalDAGWorkspace
@@ -2444,7 +2451,7 @@ func (a *Agent) prepareWorkspace(ctx context.Context, keep bool) error {
 	if a.workDir == "" {
 		return fmt.Errorf("DAG file dependencies require a run working directory")
 	}
-	if !alreadyMaterialized {
+	if !keep {
 		var err error
 		if a.retryTarget != nil {
 			err = overlayWorkspace(a.workspaceSeed, a.workDir)

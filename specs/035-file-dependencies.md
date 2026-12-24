@@ -60,11 +60,11 @@ A DAG can use declared files from its working directory with the same isolated w
 ### Waiting runs
 
 - A local run that goes on after an approval, a push-back, or a human task keeps its work directory as it is and takes no snapshot, so a file that changed at the source after a person reviewed the run does not reach it.
-- Inline child DAGs that such a run starts, or that wait themselves, get the declared files as they are in the parent's work directory.
+- An inline child DAG that waited keeps its own work directory in the same way. One that such a run starts gets the declared files as they are in the parent's work directory.
 
 ### Child DAGs
 
-- Inline multi-document child DAGs reuse the root DAG's snapshot.
+- Inline multi-document child DAGs reuse the root DAG's snapshot. Each child run has it in its own run work directory. When the child runs on the host of the root, that directory follows [Retries](#retries) and [Waiting runs](#waiting-runs), as the root's does.
 - A separately fetched named child DAG creates an independent snapshot from its authoritative source workspace and does not inherit its parent's snapshot.
 - When the dispatching host cannot access that source workspace, the coordinator verifies that the fetched definition still matches the authoritative stored DAG before creating the snapshot. If the definition changed, dispatch fails so the caller can reload and retry.
 

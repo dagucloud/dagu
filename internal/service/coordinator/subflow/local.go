@@ -333,7 +333,7 @@ func (r *Local) Run(ctx context.Context, req executor.SubWorkflowRequest) (*ir.R
 
 	opts := rtagent.Options{
 		TriggerType: ir.TriggerTypeSubDAG,
-		WorkDir:     workspace.dir,
+		WorkDir:     r.givenWorkDir(req, workspace),
 	}
 	if req.Workspace != nil {
 		opts.WorkspaceSeed = &executor.WorkspaceSeed{
@@ -513,7 +513,7 @@ func (r *Local) Retry(ctx context.Context, req executor.SubWorkflowRetryRequest)
 		IncludeDownstream:   req.IncludeDownstream,
 		BypassPreconditions: req.BypassPreconditions,
 		TriggerType:         queue.ExecutionTriggerType(retryTarget),
-		WorkDir:             workspace.dir,
+		WorkDir:             r.givenWorkDir(req.SubWorkflowRequest, workspace),
 	}
 	if req.Workspace != nil {
 		opts.WorkspaceSeed = &executor.WorkspaceSeed{
@@ -896,6 +896,17 @@ func loadInProcessDAG(
 		dag.BaseConfigWorkspace = baseWorkspace
 	}
 	return dag, workspace, nil
+}
+
+// givenWorkDir returns the directory that the child run must use, or "" for
+// the run's own. An inline child that this process records uses its own, which
+// keeps what its steps wrote for the next attempt. Its workspace then has only
+// what is read before the run has a directory, such as env and secret files.
+func (r *Local) givenWorkDir(req executor.SubWorkflowRequest, workspace localWorkspace) string {
+	if r.dagRunRepository != nil && isInlineChild(req) {
+		return ""
+	}
+	return workspace.dir
 }
 
 // isInlineChild reports whether the child is a DAG of its parent's file.
