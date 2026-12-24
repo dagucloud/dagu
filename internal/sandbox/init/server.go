@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"os"
 	"path"
@@ -204,7 +205,7 @@ func (s *server) start(conn net.Conn, w *wire.Writer, req wire.Start) (*session,
 		if err != nil {
 			return nil, err
 		}
-		p, err := s.procs.start(func() (int, error) { return syscall.ForkExec(program, req.Args, attr) }) //nolint:gosec // the command of a step.
+		p, err := s.procs.start(func() (int, error) { return forkExec(program, req.Args, attr) })
 		if err != nil {
 			return nil, fmt.Errorf("run %s in %s: %w", program, req.Dir, err)
 		}
@@ -360,6 +361,17 @@ func exitOf(status syscall.WaitStatus) wire.Exit {
 		return wire.Exit{Signal: int(status.Signal())}
 	}
 	return wire.Exit{Code: status.ExitStatus()}
+}
+
+// forkExec starts program with no descriptor of init open but those of
+// attr.Files. Init marks each of its descriptors close-on-exec first: a
+// library can make one without the flag, as the TCP/IP stack of gVisor makes
+// the eventfd that stops it, which a command could write to.
+func forkExec(program string, args []string, attr *syscall.ProcAttr) (int, error) {
+	if err := unix.CloseRange(3, math.MaxUint32, unix.CLOSE_RANGE_CLOEXEC); err != nil {
+		return 0, fmt.Errorf("keep the descriptors of init from the command: %w", err)
+	}
+	return syscall.ForkExec(program, args, attr) //nolint:gosec // the command of a step.
 }
 
 // pipe is a pipe of which the command gets one end.

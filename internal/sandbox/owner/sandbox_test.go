@@ -319,6 +319,17 @@ func listenLoopback(t *testing.T) string {
 	return port
 }
 
+// TestCommandDescriptors checks that a command holds no descriptor of init
+// but its input and its outputs: one of the TCP/IP stack of init would let
+// it end the network of the sandbox.
+func TestCommandDescriptors(t *testing.T) {
+	requireHost(t)
+	sb := open(t, named("descriptors"))
+	defer func() { _ = sb.Close() }()
+	// The shell does not exec ls, which would list its own directory too.
+	assert.Equal(t, "0\n1\n2", mustSh(t, sb, "ls /proc/$$/fd; true"))
+}
+
 // TestNameRule checks that a name that breaks the rule of Spec 117 fails
 // before a sandbox starts.
 func TestNameRule(t *testing.T) {
