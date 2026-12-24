@@ -189,3 +189,68 @@ steps:
 		})
 	}
 }
+
+// A retry of a child run's step that a worker cannot start keeps the child, so
+// the same request runs that step again.
+func TestRetryChildStep_FailsToStartOnWorker(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	ran := filepath.Join(t.TempDir(), "ran")
+	f := newTestFixture(t, fmt.Sprintf(`
+worker_selector:
+  test: "true"
+env:
+  - RAN: %[1]q
+steps:
+  - id: call
+    action: dag.run
+    with:
+      dag: child
+---
+name: child
+steps:
+  - id: build
+    run: echo build >> %[1]q
+  - id: ship
+    run: echo ship >> %[1]q
+    depends: build
+`, ran), withWorkerCount(0), withCoordinatorEnabled())
+	defer f.cleanup()
+
+	var broken atomic.Bool
+	f.workers = append(f.workers, f.setupWorkerWithAfterAckHook("worker-1", map[string]string{"test": "true"}, "",
+		func(_ context.Context, task *coordinatorv1.Task) bool {
+			if broken.Load() {
+				task.Definition = "steps: ["
+			}
+			return false
+		}))
+
+	commands := launcher.NewSubCmdBuilder(f.coord.Config)
+	require.NoError(t, f.runCommand(asUser(commands.Start(f.dagWrapper.DAG, launcher.StartOptions{Quiet: true}))))
+	started := f.requireRanOn(ir.Succeeded, "worker-1")
+	require.Len(t, started.Nodes, 1)
+	require.Len(t, started.Nodes[0].SubRuns, 1)
+	child := started.Nodes[0].SubRuns[0].DAGRunID
+	retryShip := func() error {
+		path, _, err := f.coord.DAGRunRepository.ResolveRetryPath(f.coord.Context, started.DAGRun(), child, "ship")
+		require.NoError(t, err)
+		return f.runCommand(asUser(commands.Retry(f.dagWrapper.DAG, launcher.RetryOptions{
+			DAGRunID: started.DAGRunID, Step: path.RootStep(), RetryPath: path,
+		})))
+	}
+
+	broken.Store(true)
+	require.Error(t, retryShip())
+	failed := f.requireRanOn(ir.Failed, "worker-1")
+	require.Equal(t, ir.NodeFailed, failed.Nodes[0].Status)
+
+	broken.Store(false)
+	require.NoError(t, retryShip())
+	retried := f.requireRanOn(ir.Succeeded, "worker-1")
+	require.Len(t, retried.Nodes[0].SubRuns, 1)
+	require.Equal(t, child, retried.Nodes[0].SubRuns[0].DAGRunID)
+	output, err := os.ReadFile(ran)
+	require.NoError(t, err)
+	require.Equal(t, []string{"build", "ship", "ship"}, strings.Fields(string(output)))
+}

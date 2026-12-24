@@ -601,7 +601,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			if retry == nil {
 				// Immediately mark as running to prevent duplicate execution
 				// when multiple parents complete simultaneously
-				node.SetStatus(ir.NodeRunning)
+				node.start()
 			} else if started, err := r.dispatchStepRetry(ctx, plan, node, retry); !started {
 				if err != nil {
 					logger.Warn(ctx, "Could not dispatch step retry", tag.Step(node.Name()), tag.Error(err))

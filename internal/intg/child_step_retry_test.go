@@ -378,6 +378,43 @@ steps:
 	}
 }
 
+// A step retry keeps the child runs of a step only until the step starts: a
+// step that then starts no child lists none.
+func TestStepRetryDropsChildRunsOnStart(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	th := test.Setup(t)
+	gate := filepath.Join(t.TempDir(), "closed")
+	dag := th.DAG(t, fmt.Sprintf(`shell: %s
+steps:
+  - name: call
+    preconditions:
+      - %q
+    action: dag.run
+    with:
+      dag: child
+---
+name: child
+steps:
+  - name: work
+    run: exit 1
+`, test.ForOS("sh", "powershell"), test.ForOS(
+		fmt.Sprintf("test ! -f %s", test.PosixQuote(test.ShellPath(gate))),
+		fmt.Sprintf("if (Test-Path %s) { exit 1 }", test.PowerShellQuote(gate)),
+	)))
+	first := dag.Agent()
+	first.RunError(t)
+	status := first.Status(th.Context)
+	require.Len(t, status.Nodes[0].SubRuns, 1)
+
+	require.NoError(t, os.WriteFile(gate, nil, 0o600))
+	retry := dag.Agent(test.WithAgentOptions(agent.Options{RetryTarget: &status, StepRetry: "call"}))
+	retry.RunSuccess(t)
+	retried := retry.Status(th.Context)
+	require.Equal(t, ir.NodeSkipped, retried.Nodes[0].Status)
+	require.Empty(t, retried.Nodes[0].SubRuns)
+}
+
 func TestMCPAttemptRetry(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX shell gates")

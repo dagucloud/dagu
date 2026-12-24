@@ -228,13 +228,19 @@ func CreateStepRetryPlanWithOptions(dag *ir.DAG, nodes []*Node, stepName string,
 // step, which build planning may have resolved, but takes the human-task
 // template so a reopened task resolves its prompt and artifacts again. A retry
 // that resumes a retrying node keeps its retry budget and its execution count,
-// which the repeat index and limit read.
+// which the repeat index and limit read. A step that calls a DAG keeps its child
+// runs until it starts, so that a retry that never gets there can be requested
+// again for a step of a child.
 func resetStepRetryNode(node *Node, template ir.Step, resumeRetry bool) {
 	retryCount := node.GetRetryCount()
 	doneCount := node.GetDoneCount()
+	previous := node.State()
 	step := node.Step()
 	step.HumanTask = template.HumanTask
 	clearNodeForRetry(node, step)
+	if step.SubDAG != nil {
+		node.keepChildRuns(previous)
+	}
 	node.SetRetryCount(retryCount)
 	node.resumesRetry = resumeRetry
 	if resumeRetry {
