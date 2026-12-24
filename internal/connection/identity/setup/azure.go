@@ -31,15 +31,6 @@ type azureData struct {
 	ir.AzureIdentity
 	TerraformName  string
 	CredentialName string
-	// Credential is what az ad app federated-credential update takes. Only
-	// create takes CredentialName too, since the name cannot change.
-	Credential azureCredential
-}
-
-type azureCredential struct {
-	Issuer    string   `json:"issuer"`
-	Subject   string   `json:"subject"`
-	Audiences []string `json:"audiences"`
 }
 
 // azure returns the setup of a federated identity credential for the trust on
@@ -66,11 +57,6 @@ func azure(t trust, target ir.AzureIdentity) (*Setup, error) {
 		AzureIdentity:  target,
 		TerraformName:  terraformName(t.scope(), target.ClientID, t.Issuer, t.Subject),
 		CredentialName: credentialName(t),
-		Credential: azureCredential{
-			Issuer:    t.Issuer,
-			Subject:   t.Subject,
-			Audiences: []string{t.Audience},
-		},
 	})
 }
 

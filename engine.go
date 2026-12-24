@@ -355,14 +355,17 @@ func WithName(name string) RunOption {
 	}
 }
 
-// WithParams sets DAG parameters from a key-value map.
+// WithParams sets DAG parameters from a key-value map. Each value is used as it
+// is.
 func WithParams(params map[string]string) RunOption {
 	return func(o *runOptions) {
 		o.params = cloneMap(params)
 	}
 }
 
-// WithParamsList sets DAG parameters from Dagu-style KEY=VALUE entries.
+// WithParamsList sets DAG parameters from Dagu-style KEY=VALUE entries. Each
+// entry is read as the --params flag is, so a value with a space needs double
+// quotes, as in DIR="/tmp/a b", and an entry can be a JSON object.
 func WithParamsList(params []string) RunOption {
 	return func(o *runOptions) {
 		o.paramsList = cloneSlice(params)

@@ -1,8 +1,11 @@
 # This setup makes the role trust one sub of one Dagu server. A new role gets
 # no permission. Attach its policies separately. A role that exists keeps its
-# permissions and the subs that it trusts already.
+# permissions and the subs that it trusts already. The script edits its trust
+# policy with jq.
 #
 # AWS fetches the keys from the issuer, which must answer on the internet.
+#
+# Run this script in a Unix shell. On Windows, that is WSL.
 #
 # While steps run on the host of the Dagu server, DAG authors can mint a token
 # with any sub. A condition on one DAG or one namespace binds them only when
@@ -20,6 +23,12 @@ exists() {
   echo "$found" >&2
   exit 1
 }
+need_jq() {
+  if ! command -v jq >/dev/null; then
+    echo "$1 exists, and this script needs jq to edit it. Install jq from https://jqlang.org and run the script again." >&2
+    exit 1
+  fi
+}
 account=111122223333
 signed_in=$(aws sts get-caller-identity --query=Account --output=text)
 if [ "$signed_in" != "$account" ]; then
@@ -27,50 +36,80 @@ if [ "$signed_in" != "$account" ]; then
   exit 1
 fi
 
-if exists aws iam get-open-id-connect-provider --open-id-connect-provider-arn='arn:aws:iam::111122223333:oidc-provider/console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34'; then
-  aws iam add-client-id-to-open-id-connect-provider --cli-input-json '{"ClientID":"sts.amazonaws.com","OpenIDConnectProviderArn":"arn:aws:iam::111122223333:oidc-provider/console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34"}'
+issuer=console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34
+provider='arn:aws:iam::111122223333:oidc-provider/console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34'
+audience=sts.amazonaws.com
+sub='server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:namespace:ops:dag:etl/nightly-backup'
+statement=$(cat <<EOF
+{
+  "Effect": "Allow",
+  "Principal": {"Federated": "$provider"},
+  "Action": "sts:AssumeRoleWithWebIdentity",
+  "Condition": {
+    "StringEquals": {
+      "${issuer}:aud": "$audience",
+      "${issuer}:sub": "$sub"
+    }
+  }
+}
+EOF
+)
+
+if exists aws iam get-open-id-connect-provider --open-id-connect-provider-arn="$provider"; then
+  echo "Adding the audience $audience to $provider, if it lacks it." >&2
+  aws iam add-client-id-to-open-id-connect-provider \
+    --cli-input-json "{\"OpenIDConnectProviderArn\": \"$provider\", \"ClientID\": \"$audience\"}"
 else
-  aws iam create-open-id-connect-provider --cli-input-json '{"ClientIDList":["sts.amazonaws.com"],"Url":"https://console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34"}'
+  aws iam create-open-id-connect-provider \
+    --cli-input-json "{\"Url\": \"https://$issuer\", \"ClientIDList\": [\"$audience\"]}"
 fi
 echo 'Once per server: IAM accepts the tokens of this Dagu server.' >&2
 
 arn='arn:aws:iam::111122223333:role/dagu-backup'
 role=dagu-backup
-if exists aws iam get-role --role-name="$role"; then
-  found=$(aws iam get-role --role-name="$role" --query=Role.Arn --output=text)
-  if [ "$found" != "$arn" ]; then
-    echo "The DAG names the role $arn, and the account has $found." >&2
-    exit 1
-  fi
-  trusting=$(aws iam get-role --role-name="$role" --output=text \
-    --query='length(Role.AssumeRolePolicyDocument | [Statement][] | [?Effect=='\''Allow'\'' && contains([Condition.StringEquals."console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:sub"][], '\''server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:namespace:ops:dag:etl/nightly-backup'\'') && contains([Condition.StringEquals."console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:aud"][], '\''sts.amazonaws.com'\'')])')
-  if [ "$trusting" = 0 ]; then
-    policy=$(aws iam get-role --role-name="$role" --output=json \
-      --query='Role.AssumeRolePolicyDocument | {Policy: @, Own: ([Statement][] | [?Effect=='\''Allow'\'' && Principal.Federated=='\''arn:aws:iam::111122223333:oidc-provider/console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34'\'' && Action=='\''sts:AssumeRoleWithWebIdentity'\'' && contains([Condition.StringEquals."console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:aud"][], '\''sts.amazonaws.com'\'') && Condition.StringEquals."console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:sub"]) || `[{"Effect":"Allow","Principal":{"Federated":"arn:aws:iam::111122223333:oidc-provider/console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34"},"Action":"sts:AssumeRoleWithWebIdentity","Condition":{"StringEquals":{"console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:aud":"sts.amazonaws.com","console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:sub":[]}}}]`, Others: [Statement][] | [?!(Effect=='\''Allow'\'' && Principal.Federated=='\''arn:aws:iam::111122223333:oidc-provider/console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34'\'' && Action=='\''sts:AssumeRoleWithWebIdentity'\'' && contains([Condition.StringEquals."console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:aud"][], '\''sts.amazonaws.com'\'') && Condition.StringEquals."console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:sub")]} | merge(Policy, {Statement: [Others, Own[1:], merge(Own[0], {Condition: merge(Own[0].Condition, {StringEquals: merge(Own[0].Condition.StringEquals, {"console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:sub": [[Own[0].Condition.StringEquals."console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:sub"][], '\''server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:namespace:ops:dag:etl/nightly-backup'\''][]})})})][]})')
-    aws iam update-assume-role-policy --role-name="$role" --policy-document="$policy"
-  fi
-else
+if ! exists aws iam get-role --role-name="$role"; then
   aws iam create-role \
     --role-name="$role" \
     --path=/ \
-    --assume-role-policy-document='{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Principal": {
-        "Federated": "arn:aws:iam::111122223333:oidc-provider/console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34"
-      },
-      "Action": "sts:AssumeRoleWithWebIdentity",
-      "Condition": {
-        "StringEquals": {
-          "console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:aud": "sts.amazonaws.com",
-          "console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:sub": "server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:namespace:ops:dag:etl/nightly-backup"
-        }
-      }
-    }
-  ]
-}'
+    --assume-role-policy-document="{\"Version\": \"2012-10-17\", \"Statement\": [$statement]}"
+  echo 'Per DAG: the new role trusts its sub.' >&2
+  exit
 fi
-echo 'Per DAG: the role trusts its sub.' >&2
+found=$(aws iam get-role --role-name="$role" --query=Role.Arn --output=text)
+if [ "$found" != "$arn" ]; then
+  echo "The DAG names the role $arn, and the account has $found." >&2
+  exit 1
+fi
+need_jq "The role $arn"
+policy=$(aws iam get-role --role-name="$role" --query=Role.AssumeRolePolicyDocument --output=json)
+edited=$(printf '%s\n' "$policy" | jq -r \
+  --arg issuer "$issuer" --arg provider "$provider" --arg audience "$audience" --arg sub "$sub" \
+  --argjson statement "$statement" '
+  # IAM takes one value in place of a list of one.
+  def list: if type == "array" then . else [. // empty] end;
+  def subs: .Condition.StringEquals["\($issuer):sub"] | list;
+
+  # The statement by which the role trusts this Dagu server. All DAGs share it,
+  # since IAM limits the length of a policy.
+  def trusts_server:
+    .Effect == "Allow"
+    and (.Principal | type == "object" and .Federated == $provider)
+    and (.Action | list | index("sts:AssumeRoleWithWebIdentity") != null)
+    and (.Condition.StringEquals["\($issuer):aud"] | list | index($audience) != null)
+    and subs != [];
+
+  .Statement |= list
+  | (.Statement | map(trusts_server) | index(true)) as $shared
+  | if any(.Statement[]; trusts_server and (subs | index($sub) != null)) then "unchanged"
+    elif $shared != null then
+      .Statement[$shared].Condition.StringEquals["\($issuer):sub"] |= list + [$sub]
+    else .Statement += [$statement]
+    end')
+if [ "$edited" = unchanged ]; then
+  echo 'Per DAG: the trust policy lists its sub already. dagu identity test shows if the role accepts it.' >&2
+  exit
+fi
+echo "Adding to the trust policy of $arn: $sub" >&2
+aws iam update-assume-role-policy --role-name="$role" --policy-document="$edited"
+echo 'Per DAG: the trust policy lists its sub now. dagu identity test shows if the role accepts it.' >&2
 )
