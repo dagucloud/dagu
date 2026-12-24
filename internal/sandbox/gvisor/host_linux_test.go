@@ -1,0 +1,33 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//go:build linux
+
+package gvisor
+
+import (
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// TestCheckRejectedRunsc checks that Check does not run a runsc of another
+// release, which it names, also on a host whose settings let it probe.
+func TestCheckRejectedRunsc(t *testing.T) {
+	dir := t.TempDir()
+	pinPrograms(t, dir, map[string]string{
+		runscFile:                            "runsc",
+		"gvisor-bin/gvisor_sentry":           "sentry",
+		"gvisor-bin/gvisor-sentry-prewarmer": "prewarmer",
+		initFile:                             "init",
+	})
+	ran := filepath.Join(t.TempDir(), "ran")
+	writeProgram(t, dir, runscFile, "#!/bin/sh\ntouch "+ran+"\n")
+
+	var hostErr *HostError
+	require.ErrorAs(t, Check(Programs{Dir: dir}, "/usr/local/bin/dagu"), &hostErr)
+	assert.Contains(t, hostErr.Missing[0].What, runscFile+" has the digest")
+	assert.NoFileExists(t, ran, "Check ran the rejected runsc")
+}

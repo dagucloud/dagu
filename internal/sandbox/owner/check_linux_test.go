@@ -61,7 +61,9 @@ func TestHostCheck(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	_, err := owner.Open(ctx, host, named("unfit"))
-	assert.EqualError(t, err, hostErr.Error())
+	var stepErr *gvisor.HostError
+	require.ErrorAs(t, err, &stepErr)
+	assert.Equal(t, hostErr.Missing, stepErr.Missing)
 
 	if path := os.Getenv("DAGU_SANDBOX_TEST_FIX"); path != "" {
 		require.NoError(t, os.WriteFile(path, []byte(strings.Join(fixes, "\n")+"\n"), 0o600))

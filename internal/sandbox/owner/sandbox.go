@@ -378,12 +378,19 @@ func spawn(ctx context.Context, k kind, dir string, cfg ownerConfig) error {
 	}
 }
 
-// ownerFailed returns what the host lacks to run the owner, or else err.
+// ownerFailed returns err, the error of an owner that did not start, with
+// what the host lacks to run it.
 func ownerFailed(k kind, err error) error {
+	return withCheck(k, fmt.Errorf("start the owner of the sandbox: %w", err))
+}
+
+// withCheck returns err, which a sandbox or its owner failed with, joined
+// with what the host lacks to run them, if anything.
+func withCheck(k kind, err error) error {
 	if check := k.check(); check != nil {
-		return check
+		return errors.Join(err, check)
 	}
-	return fmt.Errorf("start the owner of the sandbox: %w", err)
+	return err
 }
 
 // awaitOwnerEnd waits until the owner of the sandbox in dir ended.

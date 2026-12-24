@@ -54,49 +54,46 @@ func (e *HostError) Error() string {
 }
 
 // Check returns a *HostError that lists what this host lacks to start a
-// sandbox with the programs p, run by the executable exe, or nil.
+// sandbox with the programs p, run by the executable exe, or nil. It runs
+// runsc only once it verified the programs.
 func Check(p Programs, exe string) error {
 	if _, err := GVisorFiles(runtime.GOARCH); err != nil {
 		return &HostError{Missing: []Need{{What: err.Error(), Fix: "Run the sandboxed steps on a host with amd64 or arm64."}}}
 	}
 	var missing []Need
-	if err := p.Verify(); err != nil {
-		missing = append(missing, Need{What: err.Error(), Fix: "Install the programs beside dagu, or build them with: make sandbox"})
+	verifyErr := p.Verify()
+	if verifyErr != nil {
+		missing = append(missing, Need{What: verifyErr.Error(), Fix: "Install the programs beside dagu, or build them with: make sandbox"})
 	}
-	missing = append(missing, checkNamespaces(p, exe)...)
+	missing = append(missing, checkSettings(p, exe)...)
+	if verifyErr == nil {
+		missing = append(missing, probe(p, len(missing) > 0)...)
+	}
 	if len(missing) > 0 {
 		return &HostError{Missing: missing}
 	}
 	return nil
 }
 
-// checkNamespaces tells why this process cannot run an owner of sandboxes,
-// which needs a user namespace in which it can mount, and runsc, which makes
-// user namespaces in it.
-func checkNamespaces(p Programs, exe string) []Need {
+// checkSettings tells which settings of this host keep a process from
+// running an owner of sandboxes, which needs a user namespace in which it
+// can mount, and runsc, which makes user namespaces in it.
+func checkSettings(p Programs, exe string) []Need {
 	var missing []Need
 	if sysctl("kernel/unprivileged_userns_clone") == "0" {
 		missing = append(missing, Need{
 			What: "Unprivileged user namespaces are off.",
-			Fix: "sudo sysctl -w kernel.unprivileged_userns_clone=1\n" +
-				"echo kernel.unprivileged_userns_clone=1 | sudo tee /etc/sysctl.d/90-dagu-sandbox.conf",
+			Fix:  sysctlFix("kernel.unprivileged_userns_clone", "1"),
 		})
 	}
 	if sysctl("user/max_user_namespaces") == "0" {
 		missing = append(missing, Need{
 			What: "The kernel allows no user namespace.",
-			Fix: "sudo sysctl -w user.max_user_namespaces=15000\n" +
-				"echo user.max_user_namespaces=15000 | sudo tee /etc/sysctl.d/90-dagu-sandbox.conf",
+			Fix:  sysctlFix("user.max_user_namespaces", "15000"),
 		})
 	}
 	profile := currentProfile()
 	container := inContainer()
-	if container && seccompFiltered() {
-		missing = append(missing, Need{
-			What: "The seccomp profile of the container refuses user namespaces and mounts.",
-			Fix:  "Run the container with: --security-opt seccomp=unconfined",
-		})
-	}
 	if container && strings.HasPrefix(profile, "docker-default") {
 		missing = append(missing, Need{
 			What: "The AppArmor profile docker-default of the container refuses mounts.",
@@ -109,9 +106,7 @@ func checkNamespaces(p Programs, exe string) []Need {
 			// programs in the container that a profile names.
 			missing = append(missing, Need{
 				What: "AppArmor on the host of the container restricts unprivileged user namespaces, as on Ubuntu 23.10 and later.",
-				Fix: "# On the host:\n" +
-					"sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n" +
-					"echo kernel.apparmor_restrict_unprivileged_userns=0 | sudo tee /etc/sysctl.d/90-dagu-sandbox.conf",
+				Fix:  "# On the host:\n" + sysctlFix("kernel.apparmor_restrict_unprivileged_userns", "0"),
 			})
 		} else {
 			missing = append(missing, Need{
@@ -120,20 +115,39 @@ func checkNamespaces(p Programs, exe string) []Need {
 			})
 		}
 	}
-	if len(missing) > 0 {
-		return missing
-	}
-	// A user namespace that this process makes is the first thing that the
-	// owner needs; a policy that the checks above do not know can refuse it.
-	probe := exec.Command(p.Runsc(), "--version") //nolint:gosec // runsc of this release
-	probe.SysProcAttr = OwnerAttr()
-	if out, err := probe.CombinedOutput(); err != nil {
-		missing = append(missing, Need{
-			What: fmt.Sprintf("This process cannot make a user namespace and run runsc in it: %v %s", err, bytes.TrimSpace(out)),
-			Fix:  "Allow unprivileged user namespaces and mounts in them for dagu and the programs in " + p.Dir + ".",
-		})
-	}
 	return missing
+}
+
+// probe runs runsc in a user and a mount namespace that this process makes,
+// as an owner does, since a policy that the settings do not show can refuse
+// that. In a container, a seccomp filter is the likely cause of a refusal;
+// a filter that allows the namespaces is no need. Otherwise a refusal is
+// named unless a need that Check found explains it.
+func probe(p Programs, explained bool) []Need {
+	cmd := exec.Command(p.Runsc(), "--version") //nolint:gosec // runsc of this release, verified
+	cmd.SysProcAttr = OwnerAttr()
+	out, err := cmd.CombinedOutput()
+	switch {
+	case err == nil:
+		return nil
+	case inContainer() && seccompFiltered():
+		return []Need{{
+			What: "The seccomp profile of the container refuses user namespaces.",
+			Fix:  "Run the container with: --security-opt seccomp=unconfined",
+		}}
+	case explained:
+		return nil
+	}
+	return []Need{{
+		What: fmt.Sprintf("This process cannot make a user namespace and run runsc in it: %v %s", err, bytes.TrimSpace(out)),
+		Fix:  "Allow unprivileged user namespaces and mounts in them for dagu and the programs in " + p.Dir + ".",
+	}}
+}
+
+// sysctlFix returns the commands that set the kernel setting name to value
+// now and after a restart, each setting in a file of its own.
+func sysctlFix(name, value string) string {
+	return fmt.Sprintf("sudo sysctl -w %[1]s=%[2]s\necho %[1]s=%[2]s | sudo tee /etc/sysctl.d/90-dagu-%[1]s.conf", name, value)
 }
 
 // appArmorFix returns the commands that let exe and the programs p make

@@ -395,10 +395,7 @@ func (o *owner) run(note func(string)) error {
 		OnLimit: o.onLimit,
 	})
 	if err != nil {
-		if check := o.kind.check(); check != nil {
-			return check
-		}
-		return fmt.Errorf("start the sandbox: %w", err)
+		return withCheck(o.kind, fmt.Errorf("start the sandbox: %w", err))
 	}
 	if err := m.Discarded(); err != nil {
 		note(fmt.Sprintf("The kept files of the sandbox could not be read, so Dagu made it anew from its image: %v", err))
