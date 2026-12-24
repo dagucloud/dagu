@@ -97,9 +97,11 @@ type Stored struct {
 
 // Fetch returns b, a build of the CLI name at version, held until its
 // Release: its program is name in the folder of b in dir. It downloads b
-// the first time, checks its digest, and unpacks the program. room runs
-// before the download, to make space for b. log gets a line when the
-// download starts.
+// the first time, checks its digest, and unpacks the program. room makes
+// space for b: it runs before the download, and again once b is in place
+// and held, so that b counts. When room then fails, Fetch removes b unless
+// another step or shell holds it. log gets a line when the download
+// starts.
 func Fetch(ctx context.Context, dir, name, version string, b agentcli.Build, room func(context.Context) error, log io.Writer) (*Held, error) {
 	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return nil, err
@@ -139,6 +141,11 @@ func fetchLocked(ctx context.Context, dir, folder, name, version string, b agent
 	held, err := download(ctx, dir, folder, name, b)
 	if err != nil {
 		return nil, fmt.Errorf("download %s from %s: %w", name, b.URL, err)
+	}
+	if err := room(ctx); err != nil {
+		releaseErr := held.Release()
+		_, removeErr := Remove(dir, b.SHA256)
+		return nil, errors.Join(err, releaseErr, removeErr)
 	}
 	return held, nil
 }

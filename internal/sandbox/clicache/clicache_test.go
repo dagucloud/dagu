@@ -89,9 +89,10 @@ func oversized(t *testing.T, name string) []byte {
 // noRoom is the room of a fetch that needs no space made.
 func noRoom(context.Context) error { return nil }
 
-// A build is downloaded once, after room ran, and its program is
-// executable. A download that an ended process left is removed, and the
-// lock of the download goes with the download.
+// A build is downloaded once, and its program is executable. room runs
+// before the download, and again while the build is in place and held. A
+// download that an ended process left is removed, and the lock of the
+// download goes with the download.
 func TestFetch(t *testing.T) {
 	packed := archive(t, "dist/agent-linux", program)
 	url, requests := server(t, map[string][]byte{"/agent": []byte(program), "/agent.tar.gz": packed})
@@ -108,7 +109,14 @@ func TestFetch(t *testing.T) {
 		rooms := 0
 		room := func(context.Context) error {
 			rooms++
-			require.Zero(t, requests.Load(), "room runs before the download")
+			if rooms == 1 {
+				require.Zero(t, requests.Load(), "room runs before the download")
+				return nil
+			}
+			require.FileExists(t, filepath.Join(dir, b.SHA256, "agent"))
+			gone, err := Remove(dir, b.SHA256)
+			require.NoError(t, err)
+			require.False(t, gone, "the build is held while room runs again")
 			return nil
 		}
 		for range 2 {
@@ -124,7 +132,7 @@ func TestFetch(t *testing.T) {
 			require.NoError(t, held.Release())
 		}
 		require.Equal(t, int32(1), requests.Load())
-		require.Equal(t, 1, rooms)
+		require.Equal(t, 2, rooms)
 		require.Equal(t, "Dagu downloads agent 1.0 for the sandbox, once for this host: "+b.URL+"\n", log.String())
 		require.NoFileExists(t, filepath.Join(dir, b.SHA256+lockSuffix))
 	}
@@ -152,12 +160,22 @@ func TestFind(t *testing.T) {
 	require.NoError(t, held.Release())
 }
 
-// A build that fails its check, or for which room makes no space, leaves
-// nothing in the cache.
+// A build that fails its check, or for which room makes no space, before
+// the download or with the build in place, leaves nothing in the cache.
 func TestFetchRefuses(t *testing.T) {
 	big := oversized(t, "agent")
 	url, requests := server(t, map[string][]byte{"/agent": []byte(program), "/agent.tar.gz": archive(t, "other", program), "/big.tar.gz": big})
 	full := errors.New("the disk is full")
+	// noRoomForBuild makes space before the download, but none for the
+	// build in place.
+	rooms := 0
+	noRoomForBuild := func(context.Context) error {
+		rooms++
+		if rooms > 1 {
+			return full
+		}
+		return nil
+	}
 	for _, tc := range []struct {
 		name  string
 		build agentcli.Build
@@ -172,6 +190,7 @@ func TestFetchRefuses(t *testing.T) {
 		{"a program over the limit", agentcli.Build{URL: url + "/big.tar.gz", SHA256: digest(big), Program: "agent"}, noRoom, "agent in the archive is larger than", 1},
 		{"not HTTPS", agentcli.Build{URL: "http://example.com/agent", SHA256: digest(nil)}, noRoom, "is not an HTTPS address", 0},
 		{"no room", agentcli.Build{URL: url + "/agent", SHA256: digest([]byte(program))}, func(context.Context) error { return full }, full.Error(), 0},
+		{"no room for the build", agentcli.Build{URL: url + "/agent", SHA256: digest([]byte(program))}, noRoomForBuild, full.Error(), 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			requests.Store(0)

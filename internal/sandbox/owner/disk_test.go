@@ -182,16 +182,19 @@ func TestMakeFull(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(o.cfg.Dir, settingsFile), "no sandbox was made")
 }
 
-// Before Dagu adds a build of an agent CLI, it brings the space in use below
-// max_disk, builds counted.
-func TestMakeRoom(t *testing.T) {
+// Before Dagu downloads a build of an agent CLI, it brings the space in
+// use below max_disk, builds counted. The address of the build is not
+// HTTPS here, so its download fails once the space is made.
+func TestFetchCLI(t *testing.T) {
 	host := tempDir(t)
 	addBuild(t, host, "old", time.Now().Add(-time.Minute))
 	img := addImage(t, host, "a")
 	h := Host{Dir: host, MaxRunning: 1, MaxMemory: 1 << 30, KeepUnused: time.Hour}
 	h.MaxDisk = imageSizes(t, testSpace(t, host, testLimits).images)[img] + 1
 
-	require.NoError(t, makeRoom(context.Background(), h))
+	b := agentcli.Build{URL: "http://localhost/agent", SHA256: digest.FromString("new").Encoded()}
+	_, err := FetchCLI(context.Background(), h, "agent", "1.0", b, io.Discard)
+	require.ErrorContains(t, err, "is not an HTTPS address")
 	assert.Empty(t, builds(t, host))
 	assert.Equal(t, []digest.Digest{img}, digests(t, testSpace(t, host, testLimits).images))
 }
