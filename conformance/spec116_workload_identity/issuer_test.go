@@ -115,7 +115,7 @@ func TestRotate(t *testing.T) {
 
 	done := s.identity("rotate", "replace", "--yes")
 	done.ExpectExitCode(0)
-	expectStdout(t, done, "dagu identity setup <gcp|vault> <settings> --format cli --provider-exists | sh")
+	expectStdout(t, done, "dagu identity setup <gcp|vault> <settings> --format cli --provider-exists >keys.sh", "Dagu Cloud does not have the keys")
 	replaced := published()
 	require.Len(t, replaced, 1)
 	assert.NotContains(t, both, replaced[0])

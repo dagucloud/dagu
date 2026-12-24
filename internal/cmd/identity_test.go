@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"os"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -154,8 +155,12 @@ func TestPrintRotation(t *testing.T) {
 		ctx, stdout, _ := printContext(t)
 		require.NoError(t, printRotation(ctx, &api.IdentityStatus{Keys: []api.IdentityKey{
 			{Kid: "new", State: api.IdentityKeyStateCurrent},
-		}}, api.IdentityRotationStepReplace))
-		assert.Contains(t, stdout.String(), "Google Cloud and Vault trust the old keys, also a leaked one, until you send them the new key.")
-		assert.Contains(t, stdout.String(), "--provider-exists | sh\n")
+		}, CloudUpload: &api.IdentityCloudUpload{Error: new("refused")}}, api.IdentityRotationStepReplace))
+		out := stdout.String()
+		assert.Contains(t, out, "A provider trusts the old keys, also a leaked one")
+		// Every provider but Google Cloud and Vault depends on Dagu Cloud.
+		cloud, script := strings.Index(out, "Dagu Cloud does not have the keys: refused."), strings.Index(out, "--provider-exists >keys.sh\n")
+		assert.Positive(t, cloud, out)
+		assert.Greater(t, script, cloud, out)
 	})
 }

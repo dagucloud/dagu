@@ -281,8 +281,9 @@ is deleted after that.
 This alone does not make a provider refuse the tokens of the leaked key. Google
 Cloud and Vault trust it until the admin applies the new setup there, which
 replaces their keys, so `rotate replace` prints the command for that. Dagu Cloud
-drops the old keys on the upload that the rotation sends, but AWS and Azure trust
-them until their copy expires, for which neither documents a time.
+drops the old keys on the upload that the rotation sends, but AWS, Azure, and the
+services of `oidc` identities trust them until their copy expires, for which AWS
+and Azure document no time.
 
 ### Naming an identity
 

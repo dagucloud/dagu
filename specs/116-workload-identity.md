@@ -705,13 +705,14 @@ key only when the admin uploads it.
   lacks the key. The `current` key goes on signing.
 - **Replace at once,** for a key that leaked. A new key becomes `current`,
   and every other key becomes `withdrawn`, since whoever read one key could
-  read them all. None of them is published again. A provider trusts the old
+  read them all. None of them is published again. A verifier trusts the old
   keys, also the leaked one, as long as it has a copy of them:
-  - Google Cloud and Vault, until the admin sends them the new key. The script
-    for an [existing provider](#existing-providers) puts it in place of the old
-    keys.
-  - AWS and Azure, until their copy of Dagu Cloud's keys expires. Neither
-    documents a time for this.
+  - Dagu Cloud serves the old keys until it accepted the new one.
+  - Google Cloud and Vault trust them until the admin sends the new key. The
+    script for an [existing provider](#existing-providers) puts it in place of
+    the old keys.
+  - AWS, Azure, and the services of `oidc` identities trust them until their
+    copy of Dagu Cloud's keys expires. AWS and Azure document no time for this.
 - A `retired` key leaves the published keys 20 minutes after it retired: the
   15 minutes of the longest token, and five minutes for clocks that differ. It
   becomes `withdrawn` when the keys are next rotated.
@@ -742,10 +743,12 @@ key only when the admin uploads it.
 - with `add`, adds a `next` key, and with `activate`, activates it
 - with `replace`, replaces every key at once. It first says until when each
   provider trusts the old keys, and that a running step can fail until its token
-  is replaced, and asks to confirm. Afterwards it says again how long the old
-  keys stay trusted
-- with `add` and `replace`, prints the command that sends the keys to Google
-  Cloud and Vault
+  is replaced, and asks to confirm
+- with `add` and `replace`, then says how the keys reach the providers, in this
+  order: whether Dagu Cloud has them, and where to see why not; the command that
+  prints the script for Google Cloud and Vault, and what the script needs; and
+  that the others fetch them. It advises no pipe into a shell, since the script
+  is to be read, and run as an admin of the provider
 
 A command that asks to confirm changes nothing without a terminal, unless
 `--yes` is set.
