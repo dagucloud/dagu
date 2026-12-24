@@ -1841,10 +1841,14 @@ func retriedStatus(task *coordinatorv1.Task) (*ir.DAGRunStatus, error) {
 
 // applyTaskWorkerSelector records the selector the task was dispatched with in
 // the attempt's DAG snapshot, so a retry, a reschedule, or a queued re-dispatch
-// routes the way the run was routed, not the way its YAML would.
+// routes the way the run was routed, not the way its YAML would. No worker
+// matches a selector that the caller left unresolved, so the run is not recorded.
 func applyTaskWorkerSelector(dag *ir.DAG, task *coordinatorv1.Task) {
 	if len(task.WorkerSelector) == 0 {
 		return
+	}
+	for key, value := range task.WorkerSelector {
+		dag.Unplaced = dag.Unplaced || strings.Contains(key+value, "${")
 	}
 	dag.WorkerSelector = maps.Clone(task.WorkerSelector)
 	dag.ForceLocal = false

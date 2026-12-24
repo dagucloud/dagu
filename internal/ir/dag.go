@@ -142,6 +142,10 @@ type DAG struct {
 	// resolved them. Base-config entries come before it, and entries added for
 	// a run, such as dotenv values, come after it.
 	RootEnvSpan EnvSpan `json:"-"`
+	// Unplaced reports whether the load left the queue or worker selector as
+	// written. A DAG loaded so shows what the file says; a run needs the DAG
+	// loaded with its params.
+	Unplaced bool `json:"-"`
 	// RuntimeResolved reports whether dotenv resolution is complete for Env.
 	RuntimeResolved bool `json:"-"`
 	// PresolvedBuildEnv stores resolved DAG/base-config env entries needed to
@@ -1126,6 +1130,10 @@ func (d *DAG) DisabledError() error {
 	}
 	return fmt.Errorf("%w: %s sets disabled: true", ErrDAGDisabled, d.Name)
 }
+
+// ErrDAGUnplaced refuses to record a run of a DAG whose queue or worker selector
+// is not resolved.
+var ErrDAGUnplaced = errors.New("the queue or worker_selector of the DAG is not resolved")
 
 // SuspendFlagName returns the filename stem used by the file-based suspend
 // flag system. This intentionally follows DAG file naming, not dag.Name.

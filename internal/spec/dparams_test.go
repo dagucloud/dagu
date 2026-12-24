@@ -814,6 +814,36 @@ params:
 	assert.Equal(t, map[string]string{"region": "${params.region}"}, dag.WorkerSelector)
 }
 
+// A load says when it left the queue or the worker selector as written, also one
+// that the DAG inherits, so no run is recorded with a reference in them.
+func TestLoadMarksUnplacedDAG(t *testing.T) {
+	t.Parallel()
+
+	const steps = "steps:\n  - run: echo\n"
+	for name, tt := range map[string]struct {
+		yaml, base string
+		opts       []LoadOption
+		unplaced   bool
+	}{
+		"Resolved":         {yaml: "queue: q-${consts.x}\nworker_selector: {x: \"${consts.x}\"}\nconsts: [x: a]\n"},
+		"DeferredQueue":    {yaml: "queue: q-${consts.x}\nconsts: [x: a]\n", opts: []LoadOption{DeferQueue()}, unplaced: true},
+		"DeferredSelector": {yaml: "worker_selector: {x: \"${consts.x}\"}\nconsts: [x: a]\n", opts: []LoadOption{DeferAllParamEvals()}, unplaced: true},
+		"NoEvalQueue":      {yaml: "queue: q-$x\nparams: [x: a]\n", opts: []LoadOption{WithoutEval()}, unplaced: true},
+		"NoEvalSelector":   {yaml: "worker_selector: {\"${params.x}\": a}\nparams: [x: a]\n", opts: []LoadOption{WithoutEval()}, unplaced: true},
+		"Literal":          {yaml: "queue: q\nworker_selector: {x: a}\n", opts: []LoadOption{WithoutEval(), DeferAllParamEvals()}},
+		"QueueOverride":    {yaml: "queue: q-${consts.x}\nconsts: [x: a]\n", opts: []LoadOption{DeferQueue(), WithQueue("own")}},
+		"InheritedDefers":  {yaml: "", base: "queue: q-${consts.x}\nconsts: [x: a]\n", opts: []LoadOption{DeferQueue()}, unplaced: true},
+		"InheritedResolve": {yaml: "", base: "queue: q-${consts.x}\nconsts: [x: a]\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dag, err := LoadYAML(context.Background(), []byte(tt.yaml+steps), append(tt.opts, WithBaseConfigContent([]byte(tt.base)))...)
+			require.NoError(t, err)
+			assert.Equal(t, tt.unplaced, dag.Unplaced)
+		})
+	}
+}
+
 // A constant reads no param, so the load of a queue and a worker selector that
 // read only constants leaves every eval to the run.
 func TestInlineParamDefs_ConstPlacementLeavesEvals(t *testing.T) {

@@ -993,9 +993,13 @@ func (s *dagBuildState) newPlacementResolver() (cmnvalue.Resolver, context.Conte
 }
 
 func (s *dagBuildState) resolveWorkerSelector() {
-	if s.ctx.opts.Has(buildFlagNoEval) ||
-		s.ctx.opts.Has(buildFlagDeferWorkerSelector) ||
-		len(s.result.WorkerSelector) == 0 {
+	if len(s.result.WorkerSelector) == 0 {
+		return
+	}
+	if s.ctx.opts.Has(buildFlagNoEval) || s.ctx.opts.Has(buildFlagDeferWorkerSelector) {
+		for k, v := range s.result.WorkerSelector {
+			s.result.Unplaced = s.result.Unplaced || cmnvalue.HasAnyReference(k) || cmnvalue.HasAnyReference(v)
+		}
 		return
 	}
 
@@ -1013,7 +1017,8 @@ func (s *dagBuildState) resolveWorkerSelector() {
 			s.errs = append(s.errs, ir.NewValidationError("worker_selector", v, err))
 			return
 		}
-		if s.placementWaitsForCall(resolvedKey + resolvedVal) {
+		if s.placementWaitsForCall(k, v, resolvedKey, resolvedVal) {
+			s.result.Unplaced = true
 			return
 		}
 		key := strings.TrimSpace(resolvedKey)
@@ -1032,12 +1037,14 @@ func (s *dagBuildState) resolveWorkerSelector() {
 	s.result.WorkerSelector = resolved
 }
 
-// placementWaitsForCall reports whether resolved, the text of a queue or worker
-// selector, still reads a param that waits for its eval. In a DAG after the
-// first of a file, the field then stays as written: the call that runs the DAG
-// resolves it.
-func (s *dagBuildState) placementWaitsForCall(resolved string) bool {
-	return s.ctx.index > 0 && len(s.result.DeferredParams) > 0 && cmnvalue.HasAnyReference(resolved)
+// placementWaitsForCall reports whether a queue or worker selector, given as
+// written and as resolved, reads a param that waits for its eval. In a DAG after
+// the first of a file, the field then stays as written: the call that runs the
+// DAG resolves it.
+func (s *dagBuildState) placementWaitsForCall(texts ...string) bool {
+	return s.ctx.index > 0 && slices.ContainsFunc(texts, func(text string) bool {
+		return readsParams(text, s.result.DeferredParams)
+	})
 }
 
 // resolveQueue sets the queue the run is admitted to. An explicit override
@@ -1054,6 +1061,7 @@ func (s *dagBuildState) resolveQueue() {
 		return
 	}
 	if s.ctx.opts.Has(buildFlagDeferQueue) {
+		s.result.Unplaced = true
 		return
 	}
 	// A name no run can pass leaves every run's queue unresolved, so the
@@ -1063,6 +1071,7 @@ func (s *dagBuildState) resolveQueue() {
 		return
 	}
 	if s.ctx.opts.Has(buildFlagNoEval) {
+		s.result.Unplaced = true
 		return
 	}
 
@@ -1072,7 +1081,8 @@ func (s *dagBuildState) resolveQueue() {
 		s.errs = append(s.errs, ir.NewValidationError("queue", raw, err))
 		return
 	}
-	if s.placementWaitsForCall(resolved) {
+	if s.placementWaitsForCall(raw, resolved) {
+		s.result.Unplaced = true
 		return
 	}
 	resolved = strings.TrimSpace(resolved)
@@ -1623,6 +1633,7 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 		return nil, err
 	}
 	inheritSSHAuth(effective, base, current)
+	effective.Unplaced = false // The load of current resolves what it inherits.
 	effective.Params = mergeInheritedParams(base.Params, current.Params)
 	effective.AcceptedParams = current.AcceptedParams
 	applyHistoryRetentionOverride(effective, currentSpec.HistRetentionDays != nil, currentSpec.HistRetentionRuns != nil)

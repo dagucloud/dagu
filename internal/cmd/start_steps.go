@@ -171,9 +171,9 @@ func parseStepOutputs(entries []string) (map[string]map[string]string, error) {
 
 // resolveSelectedStepsDAG returns dag, whose evals were deferred, with its
 // parameters resolved from params and with what the flags of the command set on
-// it. A DAG without an eval is returned as it is.
+// it. A DAG that the load left complete is returned as it is.
 func resolveSelectedStepsDAG(ctx *Context, dag *ir.DAG, params string) (*ir.DAG, error) {
-	if len(dag.DeferredParams) == 0 {
+	if !dag.Unplaced && len(dag.DeferredParams) == 0 {
 		return dag, nil
 	}
 	resolved, err := spec.ResolveRuntimeParams(ctx, dag, params, spec.ResolveRuntimeParamsOptions{DAGsDir: ctx.namespaceDAGsDir()})
