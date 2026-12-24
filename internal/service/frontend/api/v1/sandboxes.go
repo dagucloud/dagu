@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
@@ -213,6 +214,9 @@ func (a *API) CheckSandboxHost(ctx context.Context, _ api.CheckSandboxHostReques
 
 // StopSandbox stops a sandbox of the namespace and keeps its files.
 func (a *API) StopSandbox(ctx context.Context, request api.StopSandboxRequestObject) (api.StopSandboxResponseObject, error) {
+	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
+		return nil, err
+	}
 	if err := a.requireOperatorInScope(ctx); err != nil {
 		return nil, err
 	}

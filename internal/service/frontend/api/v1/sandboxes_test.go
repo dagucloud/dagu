@@ -118,9 +118,10 @@ func TestSandboxes_Off(t *testing.T) {
 	assert.NotContains(t, doc.Paths, "/sandboxes/check")
 }
 
-// The list shows each sandbox, by name, the host check says what is missing and how
-// to add it, a viewer may only look, an operator may stop, and only an
-// admin may delete. A sandbox in use or missing refuses either.
+// The list shows each sandbox, by name, the host check says what is missing
+// and how to add it, a viewer may only look, an operator may stop, and only
+// an admin may delete. A sandbox in use or missing refuses either, and no
+// one stops a sandbox while the server does not let DAGs run.
 func TestSandboxes_Actions(t *testing.T) {
 	t.Parallel()
 	lastUsed := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
@@ -160,13 +161,15 @@ func TestSandboxes_Actions(t *testing.T) {
 	server.Client().Delete("/api/v1/sandboxes/dev").WithBearerToken(operator).ExpectStatus(http.StatusForbidden).Send(t)
 	server.Client().Delete("/api/v1/sandboxes/gone").WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
 	server.Client().Delete("/api/v1/sandboxes/dev").WithBearerToken(admin).ExpectStatus(http.StatusNoContent).Send(t)
+	server.Config.Server.Permissions[config.PermissionRunDAGs] = false
+	server.Client().Post("/api/v1/sandboxes/dev/stop", nil).WithBearerToken(admin).ExpectStatus(http.StatusForbidden).Send(t)
 
 	assert.Equal(t, []string{"stop default/dev", "delete default/dev"}, host.done())
 }
 
 // While namespaces are on, the list shows the sandboxes of the namespaces
-// whose DAGs the caller can see, by namespace and name, and a stop needs the right to run the DAGs
-// of the namespace that it names.
+// whose DAGs the caller can see, by namespace and name, and a stop needs the
+// right to run the DAGs of the namespace that it names.
 func TestSandboxes_Namespaces(t *testing.T) {
 	t.Parallel()
 	host := newFakeSandboxHost(
