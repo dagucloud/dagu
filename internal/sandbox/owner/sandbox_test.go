@@ -30,6 +30,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+	"github.com/dagucloud/dagu/v2/internal/upgrade"
 )
 
 // TestLinkedExecutable checks that a Dagu that runs through a symbolic link
@@ -87,6 +88,10 @@ func TestProgramsOfOtherRelease(t *testing.T) {
 			data, err := os.ReadFile(exe)
 			require.NoError(t, err)
 			require.NoError(t, os.WriteFile(dagu, data, 0o700))
+			// The marker of the .deb package names the install, so the fix
+			// in the error does not depend on the host that runs the test.
+			marker := []byte(upgrade.InstallMethodApt.String() + "\n")
+			require.NoError(t, os.WriteFile(filepath.Join(bin, "install-owner"), marker, 0o600))
 			tt.programs(t, filepath.Join(bin, sandbox.ProgramsDir))
 
 			h := host
@@ -100,7 +105,7 @@ func TestProgramsOfOtherRelease(t *testing.T) {
 			out, err := cmd.CombinedOutput()
 			require.Error(t, err)
 			assert.Contains(t, string(out), "this host cannot start a sandbox:\n- dagu runs sandboxes only with the programs of its own release")
-			assert.Contains(t, string(out), "Install the programs beside dagu, or build them with: make sandbox")
+			assert.Contains(t, string(out), "Install the package of Dagu again with them: sudo apt-get install --reinstall dagu")
 			made, err := os.ReadDir(h.Dir)
 			require.NoError(t, err)
 			assert.Empty(t, made, "nothing is in the folder of sandboxes")
