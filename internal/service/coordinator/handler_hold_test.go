@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
@@ -590,49 +592,89 @@ func TestDispatchChatTaskWaitsForChatWorker(t *testing.T) {
 	assert.Equal(t, "no worker runs chat steps: upgrade the matching workers", status.Convert(err).Message())
 }
 
-// A run whose matching workers lack only the key identity says so, and not
-// that its DAG declares connections, which an inline identity does not.
-func TestDispatchIdentityTaskNamesIdentity(t *testing.T) {
+// The waiting run, its error once the wait passes, and a refusal name the same
+// thing that the matching workers lack. They speak of connections only when the
+// workers lack a consumer that needs one, which an inline identity does not.
+func TestDispatchNamesWhatWorkersLack(t *testing.T) {
 	t.Parallel()
 
+	const (
+		identity = "identity:\n  aws: arn:aws:iam::111122223333:role/dagu-etl\n"
+		chat     = "steps:\n  - name: plan\n    action: chat.completion\n    with: {provider: local, model: m, base_url: 'http://localhost:1', prompt: hi, chat: true}\n"
+		mcp      = "steps:\n  - name: read\n    action: mcp.call\n    with: {connection: work, tool: search}\n"
+
+		noMatch = "no worker matched the selector {type: cpu} within 1m0s; "
+		refused = "no workers match the required selector: "
+	)
+	lacksIdentity := [3]string{
+		"No healthy matching worker supports identities. Upgrade the matching workers.",
+		refused + "the DAG uses an identity, which no matching worker supports; upgrade the matching workers",
+		noMatch + "the DAG uses an identity, so the matching workers must support it: upgrade older ones",
+	}
+	withoutChat := func(consumers []string) []string {
+		return slices.DeleteFunc(consumers, func(consumer string) bool { return consumer == spec.ConnectionConsumerChat })
+	}
 	// Only its context reads the key identity.
 	ctx := newIdentityFixture(t).ctx
-	cpu := map[string]string{"type": "cpu"}
-	heartbeatOlder := func(f *holdFixture) {
-		require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
-			WorkerID: "worker-old", Labels: cpu, LastHeartbeatAt: time.Now().UnixMilli(),
-			ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
-		}))
+	for name, tc := range map[string]struct {
+		definition string
+		runs       []string
+		// The condition of the waiting run, the refusal, and the error of the
+		// run once its wait passed.
+		want [3]string
+	}{
+		"Identity": {identity + "steps:\n  - name: load\n    run: ./load.sh\n", spec.SupportedConnectionConsumers(), lacksIdentity},
+		// As a worker of v2.31.1, which runs neither.
+		"IdentityAndChat":          {identity + chat, withoutChat(spec.SupportedConnectionConsumers()), lacksIdentity},
+		"IdentityBesideConnection": {identity + mcp, spec.SupportedConnectionConsumers(), lacksIdentity},
+		"IdentityAndConnection": {identity + mcp, nil, [3]string{
+			ir.NoConnectionWorkerReadyMessage,
+			refused + "the DAG declares connections, which no matching worker supports; upgrade the matching workers",
+			noMatch + "the DAG declares connections, so the matching workers must support them: upgrade older ones",
+		}},
+		"AgentRunAndChat": {chat + strings.TrimPrefix(agentRunDefinition, "steps:\n"), withoutChat(olderConsumers()), [3]string{
+			ir.NoAgentRunWorkerReadyMessage,
+			"no worker runs agent.run: upgrade the matching workers",
+			"no worker runs agent.run: upgrade the matching workers",
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fixture := func(wait time.Duration) *holdFixture {
+				f := newHoldFixture(t, wait)
+				require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+					WorkerID: "worker-old", Labels: map[string]string{"type": "cpu"}, LastHeartbeatAt: time.Now().UnixMilli(),
+					ConnectionTokens: true, ConnectionConsumers: tc.runs,
+				}))
+				return f
+			}
+			task := func(runID string) *coordinatorv1.Task {
+				task := cpuTask(runID)
+				task.Definition = tc.definition
+				return task
+			}
+
+			held := fixture(holdWait)
+			_, err := held.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: task("run-held")})
+			require.NoError(t, err)
+			workerReady, ok := conditionOf(held.status(t, "run-held").Conditions, ir.DAGRunConditionWorkerReady)
+			require.True(t, ok)
+			assert.Equal(t, tc.want[0], workerReady.Message)
+			ExpireHeldDispatchesForTest(held.h, time.Now().Add(2*holdWait))
+			assert.Equal(t, tc.want[2], held.status(t, "run-held").Error)
+
+			refusing := fixture(0)
+			_, err = refusing.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: task("run-refused")})
+			assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+			assert.Equal(t, tc.want[1], status.Convert(err).Message())
+
+			bound := task("run-bound")
+			bound.WorkerSelector = nil
+			bound.TargetWorkerId, bound.BoundNode = "worker-old", "worker-old"
+			_, err = refusing.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: bound})
+			assert.Equal(t, `worker node "worker-old": `+tc.want[1], status.Convert(err).Message())
+		})
 	}
-	identityTask := func(runID string) *coordinatorv1.Task {
-		task := cpuTask(runID)
-		task.Definition = "identity:\n  aws: arn:aws:iam::111122223333:role/dagu-etl\nsteps:\n  - name: load\n    run: ./load.sh\n"
-		return task
-	}
-
-	held := newHoldFixture(t, holdWait)
-	heartbeatOlder(held)
-	_, err := held.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: identityTask("run-held")})
-	require.NoError(t, err)
-	workerReady, ok := conditionOf(held.status(t, "run-held").Conditions, ir.DAGRunConditionWorkerReady)
-	require.True(t, ok)
-	assert.Equal(t, "No healthy matching worker supports identities. Upgrade the matching workers.", workerReady.Message)
-	ExpireHeldDispatchesForTest(held.h, time.Now().Add(2*holdWait))
-	assert.Equal(t, "no worker matched the selector {type: cpu} within 1m0s; the DAG uses an identity, so the matching workers must support it: upgrade older ones",
-		held.status(t, "run-held").Error)
-
-	const refusal = "no workers match the required selector: the DAG uses an identity, which no matching worker supports; upgrade the matching workers"
-	refused := newHoldFixture(t, 0)
-	heartbeatOlder(refused)
-	_, err = refused.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: identityTask("run-refused")})
-	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
-	assert.Equal(t, refusal, status.Convert(err).Message())
-
-	bound := identityTask("run-bound")
-	bound.WorkerSelector = nil
-	bound.TargetWorkerId, bound.BoundNode = "worker-old", "worker-old"
-	_, err = refused.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: bound})
-	assert.Equal(t, `worker node "worker-old": `+refusal, status.Convert(err).Message())
 }
 
 // A run whose claude CLI has mcp_servers goes only to a worker that reports
@@ -771,15 +813,23 @@ func TestTaskNeedsReadsNoSkill(t *testing.T) {
 	assert.Equal(t, []string{spec.ConnectionConsumerMCP}, loadTaskNeeds(t.Context(), task).connectionConsumers)
 }
 
-// A held run whose wait passes says that the matching workers must support
-// the DAG's connections.
+// A held run whose wait passes while no worker matches says what a matching
+// one must support, also for a task without consumers, which an older
+// coordinator wrote.
 func TestHeldDispatchFailureNamesConnections(t *testing.T) {
 	t.Parallel()
 
+	h := &Handler{workerWaitTimeout: time.Minute}
+	none := func() ([]dispatch.WorkerHeartbeatRecord, error) { return nil, nil }
 	task := &dispatch.DispatchTask{WorkerSelector: map[string]string{"type": "gpu"}, NeedsConnectionTokens: true}
 	assert.Equal(t,
 		"no worker matched the selector {type: gpu} within 1m0s; the DAG declares connections, so the matching workers must support them: upgrade older ones",
-		heldDispatchFailure(task, time.Minute))
+		h.heldDispatchError(task, none))
+
+	task.ConnectionConsumers = []string{connection.ConsumerIdentity, spec.ConnectionConsumerChat}
+	assert.Equal(t,
+		"no worker matched the selector {type: gpu} within 1m0s; the DAG uses an identity, so the matching workers must support it: upgrade older ones",
+		h.heldDispatchError(task, none))
 }
 
 // A held run of another namespace, or of a library DAG, whose only matching
@@ -1486,6 +1536,29 @@ func TestBoundDispatchGraceUsesExactLocalHeartbeat(t *testing.T) {
 
 	f.h.expireGoneWorkerDispatches(t.Context(), now)
 	assert.Equal(t, ir.NotStarted, f.status(t, "run-local").Status)
+}
+
+// Without a shared heartbeat store, a bound run still names what its worker
+// lacks.
+func TestBoundDispatchNamesLackOfLocalWorker(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, holdWait)
+	f.heartbeat(t, "tokyo-gw", nil)
+	task := boundTask("run-chat")
+	task.Definition = "steps:\n  - name: plan\n    action: chat.completion\n    with: {provider: local, model: m, base_url: 'http://localhost:1', prompt: hi, chat: true}\n"
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+	require.NoError(t, err)
+
+	f.h.workerHeartbeatStore = nil
+	f.h.startedAt = time.Now().Add(-2 * holdWait)
+	now := time.Now().Add(2 * holdWait)
+	f.h.mu.Lock()
+	f.h.heartbeats["tokyo-gw"] = &heartbeatInfo{workerID: "tokyo-gw", lastHeartbeatAt: now}
+	f.h.mu.Unlock()
+
+	f.h.expireGoneWorkerDispatches(t.Context(), now)
+	assert.Equal(t, `worker node "tokyo-gw": no worker runs chat steps: upgrade the matching workers`, f.status(t, "run-chat").Error)
 }
 
 // The stale heartbeat pass drops a heartbeat record well before the grace

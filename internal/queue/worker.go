@@ -52,7 +52,8 @@ func NewWorkerNeed(dag *ir.DAG, workerID string, otherNamespace bool) WorkerNeed
 	}
 }
 
-// WorkerShortfall tells why no worker can take a DAG-run now.
+// WorkerShortfall tells why no worker can take a DAG-run now. The reasons are
+// in the order from the worker that is furthest from taking it to the closest.
 type WorkerShortfall int
 
 const (
@@ -62,8 +63,8 @@ const (
 	NoAvailableWorker
 	// NoMatchingWorker means that no worker carries the labels.
 	NoMatchingWorker
-	// NoConnectionWorker means that no matching worker runs the connection
-	// consumers.
+	// NoConnectionWorker means that no matching worker runs the consumers that
+	// need a connection.
 	NoConnectionWorker
 	// NoIdentityWorker means that no matching worker supports the key identity.
 	NoIdentityWorker
@@ -98,66 +99,55 @@ func (n WorkerNeed) Ends(wait *ir.DAGRunCondition, records []dispatch.WorkerHear
 }
 
 // find returns the first worker of records that up reports to be up and that
-// can take the DAG-run, or why there is none.
+// can take the DAG-run, or why there is none: what the worker lacks that comes
+// closest, which is the last in the order of the constants.
 func (n WorkerNeed) find(records []dispatch.WorkerHeartbeatRecord, up func(dispatch.WorkerHeartbeatRecord) bool) (dispatch.WorkerHeartbeatRecord, WorkerShortfall) {
-	// The consumers other than chat steps, those other than agent.run, and those
-	// other than identity tell a worker that lacks only one of them from one
-	// that lacks more.
-	withoutChat := slices.DeleteFunc(slices.Clone(n.Consumers), func(consumer string) bool {
-		return consumer == spec.ConnectionConsumerChat
-	})
-	others := slices.DeleteFunc(slices.Clone(n.Consumers), spec.IsAgentRunConsumer)
-	withoutIdentity := slices.DeleteFunc(slices.Clone(n.Consumers), func(consumer string) bool {
-		return consumer == connection.ConsumerIdentity
-	})
-	healthyWorkers := 0
-	tooOld, withoutChatSteps, withoutAgentRun, withoutIdentities, withoutNamespaces := false, false, false, false, false
+	shortfall := NoMatchingWorker
+	if len(n.Selector) == 0 && n.WorkerID == "" {
+		shortfall = NoAvailableWorker
+	}
 	for _, record := range records {
 		if !up(record) {
 			continue
 		}
-		healthyWorkers++
-		if !dispatch.WorkerHeartbeatMatches(record, n.Selector, n.WorkerID) {
-			continue
+		lacked := n.lackedBy(record)
+		if lacked == NoShortfall {
+			return record, NoShortfall
 		}
-		// Only a worker that runs each connection consumer of the DAG runs
-		// it, and only one with namespaces runs another namespace's run, as only
-		// such a worker claims it.
-		if !dispatch.RunsConnectionConsumers(record.ConnectionConsumers, n.Consumers) {
-			switch {
-			case dispatch.RunsConnectionConsumers(record.ConnectionConsumers, withoutChat):
-				withoutChatSteps = true
-			case dispatch.RunsConnectionConsumers(record.ConnectionConsumers, others):
-				withoutAgentRun = true
-			case dispatch.RunsConnectionConsumers(record.ConnectionConsumers, withoutIdentity):
-				withoutIdentities = true
-			default:
-				tooOld = true
-			}
-			continue
-		}
-		if n.OtherNamespace && !record.Namespaces {
-			withoutNamespaces = true
-			continue
-		}
-		return record, NoShortfall
-	}
-	shortfall := NoMatchingWorker
-	switch {
-	case withoutNamespaces:
-		shortfall = NoNamespaceWorker
-	case withoutChatSteps:
-		shortfall = NoChatWorker
-	case withoutAgentRun:
-		shortfall = NoAgentRunWorker
-	case withoutIdentities:
-		shortfall = NoIdentityWorker
-	case tooOld:
-		shortfall = NoConnectionWorker
-	case healthyWorkers == 0 && len(n.Selector) == 0 && n.WorkerID == "":
-		shortfall = NoAvailableWorker
+		shortfall = max(shortfall, lacked)
 	}
 	return dispatch.WorkerHeartbeatRecord{}, shortfall
+}
+
+// lackedBy returns what the worker of record lacks to take the DAG-run. Of
+// several things, it is the first in the order of the constants: connections
+// only when the worker lacks a consumer that needs one.
+func (n WorkerNeed) lackedBy(record dispatch.WorkerHeartbeatRecord) WorkerShortfall {
+	if !dispatch.WorkerHeartbeatMatches(record, n.Selector, n.WorkerID) {
+		return NoMatchingWorker
+	}
+	var lacked []WorkerShortfall
+	for _, consumer := range n.Consumers {
+		switch {
+		case dispatch.RunsConnectionConsumers(record.ConnectionConsumers, []string{consumer}):
+		case consumer == connection.ConsumerIdentity:
+			lacked = append(lacked, NoIdentityWorker)
+		case spec.IsAgentRunConsumer(consumer):
+			lacked = append(lacked, NoAgentRunWorker)
+		case consumer == spec.ConnectionConsumerChat:
+			lacked = append(lacked, NoChatWorker)
+		default:
+			lacked = append(lacked, NoConnectionWorker)
+		}
+	}
+	// Only a worker with namespaces claims another namespace's run.
+	if n.OtherNamespace && !record.Namespaces {
+		lacked = append(lacked, NoNamespaceWorker)
+	}
+	if len(lacked) == 0 {
+		return NoShortfall
+	}
+	return slices.Min(lacked)
 }
 
 // RefusedShortfall tells for which missing worker the coordinator refused a
@@ -202,7 +192,12 @@ func (s WorkerShortfall) Conditions(selector map[string]string, checkedAt time.T
 	case NoConnectionWorker:
 		conditions = ir.NoConnectionWorkerConditions(checkedAt)
 	case NoIdentityWorker:
-		conditions = ir.NoIdentityWorkerConditions(checkedAt)
+		conditions = []ir.DAGRunCondition{
+			ir.NewDAGRunCondition(ir.DAGRunConditionRunnable, ir.DAGRunConditionStatusFalse, ir.DAGRunReasonNoMatchingWorker,
+				"The DAG-run cannot start because its DAG uses an identity, which no healthy matching worker supports. Upgrade the matching workers.", checkedAt),
+			ir.NewDAGRunCondition(ir.DAGRunConditionWorkerReady, ir.DAGRunConditionStatusFalse, ir.DAGRunReasonNoMatchingWorker,
+				"No healthy matching worker supports identities. Upgrade the matching workers.", checkedAt),
+		}
 	case NoAgentRunWorker:
 		conditions = ir.NoAgentRunWorkerConditions(checkedAt)
 	case NoChatWorker:

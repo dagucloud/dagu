@@ -480,9 +480,12 @@ run, and its answer holds nothing.
   and run such a child in its own process. The child then fails when the DAG or
   a step has the key, but a Vault secret that names an identity is read with the
   `VAULT_TOKEN` of the worker.
-- When the matching workers lack only that consumer, what the waiting run shows
-  and the error name the identity, and say to upgrade the workers. The run waits
-  as any run without a matching worker does.
+- While every matching worker lacks a consumer of the run, the waiting run, the
+  refusal, and the error once the wait passes say to upgrade the workers, and
+  name one reason. It is connections when a worker lacks a consumer that needs
+  one, else the identity, else `agent.run`, else chat steps. Of several workers
+  with different reasons, the one that comes last in this order counts. The run
+  waits as any run without a matching worker does.
 - A coordinator that does not know the request fails the run, and the error
   says to upgrade the coordinator.
 - When the coordinator cannot be reached, the step or the secret fails.

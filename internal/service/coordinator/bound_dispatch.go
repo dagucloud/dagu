@@ -176,7 +176,7 @@ func (h *Handler) lastHeartbeat(ctx context.Context, workerID string) (*dispatch
 		}
 		return &dispatch.WorkerHeartbeatRecord{
 			WorkerID: workerID, Namespaces: info.namespaces, Version: info.version,
-			ConnectionConsumers: info.connectionConsumers,
+			ConnectionConsumers: info.connectionConsumers, LastHeartbeatAt: info.lastHeartbeatAt.UnixMilli(),
 		}, info.lastHeartbeatAt, nil
 	}
 	record, err := h.workerHeartbeatStore.Get(ctx, workerID)

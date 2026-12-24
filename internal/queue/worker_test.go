@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -125,33 +126,47 @@ func TestRefusedShortfallOfNamespaceRefusal(t *testing.T) {
 	}
 }
 
-// A queued run says that the matching workers must support its identity when
-// they lack only that, and that they must support connections when they lack
-// those too. The scheduler finds it itself or reads the coordinator's refusal.
-func TestIdentityRunNeedsIdentityWorker(t *testing.T) {
+// A queued run names one thing that its matching workers lack, and connections
+// only when a consumer that needs one is missing.
+func TestShortfallNamesWhatWorkersLack(t *testing.T) {
 	t.Parallel()
 
+	const (
+		connections = spec.ConnectionConsumerMCP
+		identity    = connection.ConsumerIdentity
+		agentRun    = spec.ConnectionConsumerAgentRun
+		chat        = spec.ConnectionConsumerChat
+	)
+	type consumers = []string
 	now := time.Now()
-	inline := &ir.DAG{Name: "etl", Identities: []ir.Identity{{Target: &ir.IdentityTarget{Provider: ir.IdentityProviderAWS}}}}
-	mixed := &ir.DAG{Name: "etl", Identities: inline.Identities, Steps: []ir.Step{
-		{Name: "read", ExecutorConfig: ir.ExecutorConfig{Type: "mcp", Config: map[string]any{"connection": "work"}}},
-	}}
-	shortfall := func(dag *ir.DAG, consumers ...string) queue.WorkerShortfall {
-		return queue.NewWorkerNeed(dag, "", false).Shortfall([]dispatch.WorkerHeartbeatRecord{
-			{WorkerID: "worker-1", LastHeartbeatAt: now.UnixMilli(), ConnectionConsumers: consumers},
-		}, now, time.Minute)
+	for name, tc := range map[string]struct {
+		needs   consumers
+		workers []consumers
+		want    queue.WorkerShortfall
+	}{
+		"Connections": {consumers{connections}, []consumers{nil}, queue.NoConnectionWorker},
+		"Identity":    {consumers{identity}, []consumers{nil}, queue.NoIdentityWorker},
+		"AgentRun":    {consumers{agentRun, agentRun + ".codex"}, []consumers{nil}, queue.NoAgentRunWorker},
+		"Chat":        {consumers{chat}, []consumers{nil}, queue.NoChatWorker},
+
+		"ConnectionsAndIdentity": {consumers{identity, connections}, []consumers{nil}, queue.NoConnectionWorker},
+		"ConnectionsAndAgentRun": {consumers{agentRun, connections}, []consumers{nil}, queue.NoConnectionWorker},
+		"ConnectionsAndChat":     {consumers{chat, connections}, []consumers{nil}, queue.NoConnectionWorker},
+		"IdentityAndAgentRun":    {consumers{agentRun, identity}, []consumers{nil}, queue.NoIdentityWorker},
+		"IdentityAndChat":        {consumers{chat, identity}, []consumers{nil}, queue.NoIdentityWorker},
+		"AgentRunAndChat":        {consumers{chat, agentRun}, []consumers{nil}, queue.NoAgentRunWorker},
+
+		"OnlyIdentityOfPair": {consumers{connections, identity}, []consumers{{connections}}, queue.NoIdentityWorker},
+		"ClosestWorker":      {consumers{connections, identity, chat}, []consumers{nil, {connections, identity}, {connections, chat}}, queue.NoChatWorker},
+		"OneRunsAll":         {consumers{identity, chat}, []consumers{nil, {identity, chat}}, queue.NoShortfall},
+		"NoNeeds":            {nil, []consumers{nil}, queue.NoShortfall},
+	} {
+		var records []dispatch.WorkerHeartbeatRecord
+		for _, runs := range tc.workers {
+			records = append(records, dispatch.WorkerHeartbeatRecord{WorkerID: "worker", LastHeartbeatAt: now.UnixMilli(), ConnectionConsumers: runs})
+		}
+		assert.Equal(t, tc.want, queue.WorkerNeed{Consumers: tc.needs}.Shortfall(records, now, time.Minute), name)
 	}
-
-	assert.Equal(t, queue.NoIdentityWorker, shortfall(inline))
-	assert.Equal(t, queue.NoIdentityWorker, shortfall(inline, spec.SupportedConnectionConsumers()...))
-	assert.Equal(t, queue.NoIdentityWorker, shortfall(mixed, spec.SupportedConnectionConsumers()...))
-	assert.Equal(t, queue.NoConnectionWorker, shortfall(mixed))
-	assert.Equal(t, queue.NoShortfall, shortfall(inline, "identity"))
-
-	assert.Equal(t, queue.NoIdentityWorker, queue.RefusedShortfall(errors.New(
-		"no workers match the required selector: the DAG uses an identity, which no matching worker supports; upgrade the matching workers")))
-	conditions := queue.NoIdentityWorker.Conditions(nil, now)
-	assert.Equal(t, "The DAG-run cannot start because its DAG uses an identity, which no healthy matching worker supports. Upgrade the matching workers.", conditions[0].Message)
 }
 
 // heartbeatsFunc is a store with the heartbeat of one worker.
