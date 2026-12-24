@@ -42,7 +42,6 @@ fi
 found=$(az ad app federated-credential list --id="$client_id" --output=tsv \
   --query="[?name=='$name'].name")
 if [ -n "$found" ]; then
-  # Azure cannot change the name of a credential, so this document has none.
   credential=$(cat <<EOF
 {
   "issuer": "$issuer",
