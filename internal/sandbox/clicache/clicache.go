@@ -127,10 +127,12 @@ func download(ctx context.Context, dir, folder, name string, b agentcli.Build) e
 		if err := os.Rename(file, target); err != nil {
 			return err
 		}
-		if err := os.Chmod(target, programMode); err != nil {
-			return err
-		}
 	} else if err := unpack(file, b.Program, target); err != nil {
+		return err
+	}
+	// Fetch trusts a folder of a build that is in place, so its program
+	// reaches the disk before the folder does.
+	if err := fileutil.SyncDir(stage); err != nil {
 		return err
 	}
 	if err := os.Rename(stage, folder); err != nil {
@@ -139,8 +141,8 @@ func download(ctx context.Context, dir, folder, name string, b agentcli.Build) e
 	return fileutil.SyncDir(dir)
 }
 
-// fetch writes what url serves to the new file path, and fails unless its
-// SHA-256 is want, in hex.
+// fetch writes what url serves to the new file path, executable as it can
+// be the program, and fails unless its SHA-256 is want, in hex.
 func fetch(ctx context.Context, url, path, want string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -157,13 +159,13 @@ func fetch(ctx context.Context, url, path, want string) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("the server answered %s", resp.Status)
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // a file of a new folder of the cache
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, programMode) //nolint:gosec // a file of a new folder of the cache
 	if err != nil {
 		return err
 	}
 	hash := sha256.New()
 	n, err := io.Copy(io.MultiWriter(f, hash), io.LimitReader(resp.Body, maxBuild+1))
-	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+	if err = errors.Join(err, fileutil.Sync(f), f.Close()); err != nil {
 		return err
 	}
 	if n > maxBuild {
@@ -202,12 +204,16 @@ func unpack(archive, program, target string) error {
 		if h.Typeflag != tar.TypeReg {
 			return fmt.Errorf("%s in the archive is not a regular file", program)
 		}
+		if h.Size > maxBuild {
+			return fmt.Errorf("%s in the archive is larger than %d bytes", program, maxBuild)
+		}
 		out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, programMode) //nolint:gosec // a file of a new folder of the cache
 		if err != nil {
 			return err
 		}
-		_, err = io.Copy(out, io.LimitReader(r, maxBuild))
-		return errors.Join(err, out.Sync(), out.Close())
+		// The reader of the archive gives at most h.Size bytes.
+		_, err = io.Copy(out, r)
+		return errors.Join(err, fileutil.Sync(out), out.Close())
 	}
 }
 

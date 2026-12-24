@@ -69,6 +69,19 @@ func archive(t *testing.T, name, content string) []byte {
 	return buf.Bytes()
 }
 
+// oversized returns an archive with an entry name whose header says that
+// it is larger than a build can be. The content is left out: unpack fails
+// before it.
+func oversized(t *testing.T, name string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	z := gzip.NewWriter(&buf)
+	w := tar.NewWriter(z)
+	require.NoError(t, w.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: maxBuild + 1, Typeflag: tar.TypeReg}))
+	require.NoError(t, z.Close())
+	return buf.Bytes()
+}
+
 // A build is downloaded once, and its program is executable. A download
 // that an ended process left is removed.
 func TestFetch(t *testing.T) {
@@ -103,7 +116,8 @@ func TestFetch(t *testing.T) {
 
 // A build that fails its check leaves nothing in the cache.
 func TestFetchRefuses(t *testing.T) {
-	url, _ := server(t, map[string][]byte{"/agent": []byte(program), "/agent.tar.gz": archive(t, "other", program)})
+	big := oversized(t, "agent")
+	url, _ := server(t, map[string][]byte{"/agent": []byte(program), "/agent.tar.gz": archive(t, "other", program), "/big.tar.gz": big})
 	for _, tc := range []struct {
 		name  string
 		build agentcli.Build
@@ -112,6 +126,7 @@ func TestFetchRefuses(t *testing.T) {
 		{"another digest", agentcli.Build{URL: url + "/agent", SHA256: digest([]byte("other"))}, "its SHA-256 is " + digest([]byte(program))},
 		{"no such file", agentcli.Build{URL: url + "/missing", SHA256: digest(nil)}, "404 Not Found"},
 		{"no program in the archive", agentcli.Build{URL: url + "/agent.tar.gz", SHA256: digest(archive(t, "other", program)), Program: "agent"}, "the archive has no agent"},
+		{"a program over the limit", agentcli.Build{URL: url + "/big.tar.gz", SHA256: digest(big), Program: "agent"}, "agent in the archive is larger than"},
 		{"not HTTPS", agentcli.Build{URL: "http://example.com/agent", SHA256: digest(nil)}, "is not an HTTPS address"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
