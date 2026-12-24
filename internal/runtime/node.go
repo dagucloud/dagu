@@ -1764,7 +1764,7 @@ func (n *Node) buildChildRunParams(ctx context.Context, subDAG *ir.SubDAG) ([]ex
 
 	// Single sub DAG execution (non-parallel)
 	if parallel == nil {
-		params, err := resolveRuntimeString(ctx, subDAG.Params, cmnvalue.SubDAGParamsField("sub_dag.params"))
+		params, identity, err := resolveSubDAGParams(ctx, GetEnv(ctx).Scope, subDAG.Params, cmnvalue.SubDAGParamsField("sub_dag.params"))
 		if err != nil {
 			return nil, fmt.Errorf("failed to eval sub dag params: %w", err)
 		}
@@ -1781,7 +1781,7 @@ func (n *Node) buildChildRunParams(ctx context.Context, subDAG *ir.SubDAG) ([]ex
 		if err != nil {
 			return nil, err
 		}
-		dagRunID := GenerateSubDAGRunIDForTarget(ctx, dagName, params, repeated)
+		dagRunID := GenerateSubDAGRunIDForTarget(ctx, dagName, identity, repeated)
 		return []executor.RunParams{{
 			RunID:          dagRunID,
 			Params:         params,
@@ -1894,15 +1894,13 @@ func (n *Node) buildChildRunParams(ctx context.Context, subDAG *ir.SubDAG) ([]ex
 		}
 
 		// Merge the item param with the step's params if they exist
-		finalParams := param
+		finalParams, identity := param, param
 		parallelItem := ""
 		if subDAG.Params != "" {
-			params := subDAG.Params
-			evaluatedStepParams, err := resolveWithEnvScope(ctx, env, scope, params, cmnvalue.ParallelSubDAGField("parallel.sub_dag.params"))
+			finalParams, identity, err = resolveSubDAGParams(ctx, scope, subDAG.Params, cmnvalue.ParallelSubDAGField("parallel.sub_dag.params"))
 			if err != nil {
 				return nil, fmt.Errorf("failed to eval step params: %w", err)
 			}
-			finalParams = evaluatedStepParams
 			parallelItem = param
 		}
 
@@ -1914,9 +1912,9 @@ func (n *Node) buildChildRunParams(ctx context.Context, subDAG *ir.SubDAG) ([]ex
 		// Items that resolve to the same child run but carry different item
 		// values are separate runs, so give them separate ids before asking
 		// whether anything actually coalesces.
-		dagRunID := GenerateSubDAGRunIDForTarget(ctx, dagName, finalParams, repeated)
+		dagRunID := GenerateSubDAGRunIDForTarget(ctx, dagName, identity, repeated)
 		if idx, ok := indexByID[dagRunID]; ok && runParams[idx].ParallelItem != parallelItem {
-			dagRunID = GenerateSubDAGRunIDForTarget(ctx, dagName, finalParams+"\x00"+parallelItem, repeated)
+			dagRunID = GenerateSubDAGRunIDForTarget(ctx, dagName, identity+"\x00"+parallelItem, repeated)
 		}
 		if idx, ok := indexByID[dagRunID]; ok &&
 			!maps.Equal(runParams[idx].WorkerSelector, workerSelector) {
