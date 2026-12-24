@@ -6099,7 +6099,7 @@ func (a *API) dagRunsListData(ctx context.Context, queryString string, live bool
 				return api.DAGRunsPageResponse{}, 0, err
 			}
 			response := toDAGRunsPageResponse(page)
-			return response, len(response.DagRuns), nil
+			return response, runListBytes(response.DagRuns), nil
 		})
 		if err != nil {
 			if apiErr := dagRunListBadRequest(err); apiErr != nil {

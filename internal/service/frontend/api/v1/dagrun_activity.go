@@ -264,7 +264,7 @@ func (a *API) readDAGRunActivity(ctx context.Context, query activityQuery) (api.
 	}
 	listing, err := reuseRunListing(ctx, a, query.live, "activity", options, func() (activityListing, int, error) {
 		listing, err := a.readActivityListing(ctx, options)
-		return listing, len(listing.runs) + len(listing.attention) + len(listing.active), err
+		return listing, activityRunsBytes(listing.runs, listing.attention, listing.active), err
 	})
 	if err != nil {
 		return api.DAGRunActivity{}, err

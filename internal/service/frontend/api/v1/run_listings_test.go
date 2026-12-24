@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -110,13 +111,30 @@ func (f *liveListFixture) settle() {
 	f.follow(runListingSettle)
 }
 
-// keptRuns returns the listings kept and the runs they hold, and whether a
-// timer to release them is armed.
-func (f *liveListFixture) keptRuns() (listings, runs int, armed bool) {
+// kept returns the listings kept and the approximate bytes they hold, and
+// whether a timer to release them is armed.
+func (f *liveListFixture) kept() (listings, bytes int, armed bool) {
 	l := &f.api.runListings
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return len(l.entries), l.runs, l.stopRelease != nil
+	return len(l.entries), l.bytes, l.stopRelease != nil
+}
+
+// addRunWith saves a run of the DAG name that started at start, as edit sets
+// it.
+func (f *liveListFixture) addRunWith(name, id string, start time.Time, edit func(*ir.DAGRunStatus)) {
+	f.t.Helper()
+	ctx := f.t.Context()
+	dag := &ir.DAG{Name: name}
+	attempt, err := f.repository.CreateAttempt(ctx, dag, start, id, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(f.t, err)
+	require.NoError(f.t, attempt.Open(ctx))
+	status := ir.InitialStatus(dag)
+	status.DAGRunID, status.AttemptID = id, attempt.ID()
+	status.StartedAt = start.Format(time.RFC3339)
+	edit(&status)
+	require.NoError(f.t, attempt.Write(ctx, status))
+	require.NoError(f.t, attempt.Close(ctx))
 }
 
 // fakeTimer is a timer of the kept run listings that fires only when a test
@@ -469,17 +487,10 @@ func TestLiveListingsKeepNoStep(t *testing.T) {
 	f.addRun("a", "a-1", ir.Failed, liveListDay.Add(time.Hour), time.Second, nodes()...)
 	f.addRun("b", "b-1", ir.Failed, now.Add(-time.Hour), time.Second, nodes()...)
 	// A run in a queue, which the activity lists as active with its queue.
-	running := &ir.DAG{Name: "c"}
-	attempt, err := f.repository.CreateAttempt(t.Context(), running, now.Add(-time.Minute), "c-1", persis.DAGRunCreateAttemptOptions{})
-	require.NoError(t, err)
-	require.NoError(t, attempt.Open(t.Context()))
-	status := ir.InitialStatus(running)
-	status.DAGRunID, status.AttemptID = "c-1", attempt.ID()
-	status.Status, status.ProcGroup = ir.Running, "q"
-	status.StartedAt = now.Add(-time.Minute).Format(time.RFC3339)
-	status.Nodes = nodes()
-	require.NoError(t, attempt.Write(t.Context(), status))
-	require.NoError(t, attempt.Close(t.Context()))
+	f.addRunWith("c", "c-1", now.Add(-time.Minute), func(status *ir.DAGRunStatus) {
+		status.Status, status.ProcGroup = ir.Running, "q"
+		status.Nodes = nodes()
+	})
 
 	var read, collected atomic.Int64
 	f.runs.read = func(_ context.Context, _ bool, statuses []*ir.DAGRunStatus) []*ir.DAGRunStatus {
@@ -536,15 +547,15 @@ func TestLiveRunListReleasesInvalidatedListings(t *testing.T) {
 			f.settle()
 			f.addRun("a", "a-1", ir.Succeeded, liveListDay.Add(time.Hour), time.Second)
 			require.Equal(t, []string{"a-1"}, f.liveList("limit=100"))
-			listings, runs, armed := f.keptRuns()
+			listings, bytes, armed := f.kept()
 			require.Equal(t, 1, listings)
-			require.Equal(t, 1, runs)
+			require.Positive(t, bytes)
 			require.True(t, armed)
 
 			invalidate(f)
 			assert.Eventually(t, func() bool {
-				listings, runs, armed := f.keptRuns()
-				return listings == 0 && runs == 0 && !armed
+				listings, bytes, armed := f.kept()
+				return listings == 0 && bytes == 0 && !armed
 			}, 5*time.Second, time.Millisecond)
 		})
 	}
@@ -566,14 +577,14 @@ func TestLiveRunListReleasesExpiredListings(t *testing.T) {
 
 		f.follow(runListingIdle - time.Second)
 		f.fireTimers(timers)
-		listings, _, _ := f.keptRuns()
+		listings, _, _ := f.kept()
 		require.Equal(t, 1, listings)
 
 		f.follow(time.Second)
 		f.fireTimers(timers)
-		listings, runs, armed := f.keptRuns()
+		listings, bytes, armed := f.kept()
 		assert.Zero(t, listings)
-		assert.Zero(t, runs)
+		assert.Zero(t, bytes)
 		assert.False(t, armed)
 	})
 	t.Run("max age", func(t *testing.T) {
@@ -596,17 +607,40 @@ func TestLiveRunListReleasesExpiredListings(t *testing.T) {
 
 		f.follow(30 * time.Second)
 		f.fireTimers(timers)
-		listings, runs, armed := f.keptRuns()
+		listings, bytes, armed := f.kept()
 		assert.Zero(t, listings)
-		assert.Zero(t, runs)
+		assert.Zero(t, bytes)
 		assert.False(t, armed)
 	})
 }
 
-// The kept listings hold at most runListingRunLimit runs in all: a listing of
-// more is not kept, and keeping one releases the least recently used ones
-// until its runs fit.
-func TestRunListingsBoundTheRunsKept(t *testing.T) {
+// A run list whose runs carry large params, such as a webhook's payload, is
+// not kept, so it holds no memory between refetches.
+func TestLiveRunListKeepsNoListingOverTheByteCap(t *testing.T) {
+	t.Parallel()
+	f := newLiveListFixture(t)
+	f.settle()
+	params := strings.Repeat("x", runListingMaxBytes/2)
+	for i, id := range []string{"a-1", "a-2", "a-3"} {
+		f.addRunWith("a", id, liveListDay.Add(time.Duration(i+1)*time.Hour), func(status *ir.DAGRunStatus) {
+			status.Status, status.Params = ir.Succeeded, params
+		})
+	}
+	require.Equal(t, []string{"a-3", "a-2", "a-1"}, f.liveList("limit=100"))
+	listings, bytes, armed := f.kept()
+	assert.Zero(t, listings)
+	assert.Zero(t, bytes)
+	assert.False(t, armed)
+
+	listed := f.runs.lists.Load()
+	f.liveList("limit=100")
+	assert.Greater(t, f.runs.lists.Load(), listed, "the listing over the cap was reused")
+}
+
+// The kept listings hold at most runListingMaxBytes in all: a listing of more
+// is not kept, and keeping one releases the least recently used ones until it
+// fits.
+func TestRunListingsBoundTheBytesKept(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
 	l := &runListings{reuse: true, now: func() time.Time { return now }}
@@ -618,10 +652,10 @@ func TestRunListingsBoundTheRunsKept(t *testing.T) {
 		return ok
 	}
 
-	l.keep("a", version, now, runListingRunLimit/2, "a")
+	l.keep("a", version, now, runListingMaxBytes/2, "a")
 	now = now.Add(time.Second)
-	l.keep("b", version, now, runListingRunLimit/2, "b")
-	l.keep("over", version, now, runListingRunLimit+1, "over")
+	l.keep("b", version, now, runListingMaxBytes/2, "b")
+	l.keep("over", version, now, runListingMaxBytes+1, "over")
 	assert.False(t, kept("over"))
 
 	now = now.Add(time.Second)
@@ -630,7 +664,7 @@ func TestRunListingsBoundTheRunsKept(t *testing.T) {
 	assert.True(t, kept("a"))
 	assert.False(t, kept("b"), "the least recently used listing was kept")
 	assert.True(t, kept("c"))
-	assert.Equal(t, runListingRunLimit/2+1, l.runs)
+	assert.Equal(t, runListingMaxBytes/2+1, l.bytes)
 }
 
 // A live activity reads the runs again once its window moves on, though no

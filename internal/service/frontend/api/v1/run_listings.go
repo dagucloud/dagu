@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 )
 
@@ -23,10 +24,13 @@ const (
 	// runListingLimit bounds the listings kept, one for each query of a live
 	// run list or activity.
 	runListingLimit = 16
-	// runListingRunLimit bounds the runs that the kept listings hold in all,
-	// about 500 bytes each as a run list shows them, plus the text of their
-	// params and labels. A listing of more runs is not kept.
-	runListingRunLimit = 2000
+	// runListingRunBytes approximates the bytes of a run as a run list shows
+	// it, rounded up, besides its text that varies from run to run, such as
+	// its params. An activity's run holds less.
+	runListingRunBytes = 512
+	// runListingMaxBytes bounds the approximate bytes that the kept listings
+	// hold in all. A listing over it is not kept.
+	runListingMaxBytes = 1 << 20
 	// runListingSettle is how long after a change of the runs no listing is
 	// kept. A client of shared storage such as NFS caches file attributes and
 	// directory listings, by default for up to 60 seconds, so a read soon
@@ -67,8 +71,8 @@ type runListings struct {
 	closed bool
 	// entries holds the kept listings by key, all read at version.
 	entries map[string]*keptListing
-	// runs counts the runs that entries hold.
-	runs int
+	// bytes approximates the bytes that entries hold.
+	bytes int
 	// stopRelease stops the timer that releases the expired listings. It is
 	// nil while no timer is armed, as always while nothing is kept.
 	stopRelease func() bool
@@ -82,7 +86,7 @@ type runListings struct {
 type keptListing struct {
 	readAt  time.Time
 	usedAt  time.Time
-	runs    int
+	bytes   int
 	listing any
 }
 
@@ -151,7 +155,7 @@ func (l *runListings) bump(now time.Time) {
 // release drops every kept listing and stops the timer.
 func (l *runListings) release() {
 	l.entries = nil
-	l.runs = 0
+	l.bytes = 0
 	if l.stopRelease != nil {
 		l.stopRelease()
 		l.stopRelease = nil
@@ -186,31 +190,32 @@ func (l *runListings) reused(key string, version uint64, now time.Time) (any, bo
 	return kept.listing, true
 }
 
-// keep keeps listing, of runs runs, for key, unless the runs changed since its
-// read began at version and readAt, or it holds more than runListingRunLimit
-// runs. It releases the least recently used listings until the new one fits.
-func (l *runListings) keep(key string, version uint64, readAt time.Time, runs int, listing any) {
+// keep keeps listing, of about bytes bytes, for key, unless the runs changed
+// since its read began at version and readAt, or it holds more than
+// runListingMaxBytes. It releases the least recently used listings until the
+// new one fits.
+func (l *runListings) keep(key string, version uint64, readAt time.Time, bytes int, listing any) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.clock()
-	if l.closed || version != l.version || !l.followingAt(now) || runs > runListingRunLimit {
+	if l.closed || version != l.version || !l.followingAt(now) || bytes > runListingMaxBytes {
 		return
 	}
 	l.remove(key)
-	for len(l.entries) > 0 && (len(l.entries) >= runListingLimit || l.runs+runs > runListingRunLimit) {
+	for len(l.entries) > 0 && (len(l.entries) >= runListingLimit || l.bytes+bytes > runListingMaxBytes) {
 		l.remove(l.leastRecentlyUsed())
 	}
 	if l.entries == nil {
 		l.entries = make(map[string]*keptListing)
 	}
-	l.entries[key] = &keptListing{readAt: readAt, usedAt: now, runs: runs, listing: listing}
-	l.runs += runs
+	l.entries[key] = &keptListing{readAt: readAt, usedAt: now, bytes: bytes, listing: listing}
+	l.bytes += bytes
 	l.arm(now)
 }
 
 func (l *runListings) remove(key string) {
 	if kept, ok := l.entries[key]; ok {
-		l.runs -= kept.runs
+		l.bytes -= kept.bytes
 		delete(l.entries, key)
 	}
 }
@@ -272,8 +277,8 @@ func (l *runListings) expire(armed uint64) {
 }
 
 // reuseRunListing returns what read reads of the runs that options select
-// for a topic of kind, as the response shows them; read also returns the runs
-// it holds. For a live topic, it reuses what read returned for the same kind
+// for a topic of kind, as the response shows them; read also returns the
+// approximate bytes that it holds. For a live topic, it reuses what read returned for the same kind
 // and query while no run changed since that read began, once the change
 // before it settled. ctx is the context of the read. What it returns may be
 // shared, so callers do not modify it.
@@ -297,10 +302,41 @@ func reuseRunListing[T any](ctx context.Context, a *API, live bool, kind string,
 			return listing, nil
 		}
 	}
-	listing, runs, err := read()
+	listing, bytes, err := read()
 	// A read that its context ended may have skipped runs without an error.
 	if err == nil && ctx.Err() == nil {
-		l.keep(key, version, now, runs, listing)
+		l.keep(key, version, now, bytes, listing)
 	}
 	return listing, err
+}
+
+// runListBytes approximates the bytes that runs of a run list hold.
+func runListBytes(runs []api.DAGRunSummary) int {
+	bytes := 0
+	for _, run := range runs {
+		bytes += runListingRunBytes + len(valueOf(run.Params))
+		// Tags is the same slice as Labels.
+		for _, label := range valueOf(run.Labels) {
+			bytes += len(label)
+		}
+		for _, condition := range valueOf(run.Conditions) {
+			bytes += len(condition.Type) + len(condition.Reason) + len(condition.Message)
+			for key, value := range valueOf(condition.WorkerSelector) {
+				bytes += len(key) + len(value)
+			}
+		}
+	}
+	return bytes
+}
+
+// activityRunsBytes approximates the bytes that runs of an activity hold.
+func activityRunsBytes(lists ...[]api.DAGRunActivityRun) int {
+	bytes := 0
+	for _, runs := range lists {
+		for _, run := range runs {
+			bytes += runListingRunBytes + len(valueOf(run.Error)) + len(valueOf(run.FailedStep)) +
+				len(valueOf(run.WaitingStep)) + len(valueOf(run.Queue))
+		}
+	}
+	return bytes
 }
