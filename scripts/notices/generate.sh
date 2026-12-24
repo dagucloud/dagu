@@ -143,8 +143,9 @@ google.golang.org/protobuf v1.36.11
 # licenses/vm describes: Linux 6.18.71, e2fsprogs 1.47.4, and the GNU C
 # library 2.41 of Debian that mke2fs links statically. The files are
 # COPYING, LICENSES/preferred/GPL-2.0 and LICENSES/exceptions/Linux-syscall-note
-# of Linux, NOTICE and lib/uuid/COPYING of e2fsprogs, the license in the
-# header of its lib/et/com_err.c, and COPYING.LIB and LICENSES of the C
+# of Linux, NOTICE and lib/uuid/COPYING of e2fsprogs, the copyright in the
+# headers of the sources of its lib/uuid, the license in the header of its
+# lib/et/com_err.c, and COPYING.LIB and LICENSES of the C
 # library, from the sources in source-<this digest>.tar of the sandbox-vm
 # release. Another kernel or mke2fs fails until they are checked for it.
 VM_CHECKED=6337f0a6c67ee3eb451e8d446d9678934aee95312dab17e6691274ac61f970be
@@ -534,6 +535,7 @@ EOF
 
 		part "e2fsprogs, in vm-initrd"
 		entry "NOTICE" "$here/licenses/vm/e2fsprogs-NOTICE.txt"
+		entry "lib/uuid, the copyright in the headers of its sources" "$here/licenses/vm/e2fsprogs-libuuid-copyright.txt"
 		entry "lib/uuid/COPYING" "$here/licenses/vm/e2fsprogs-libuuid-COPYING.txt"
 		entry "lib/et/com_err.c, its license" "$here/licenses/vm/e2fsprogs-libcom_err.txt"
 
