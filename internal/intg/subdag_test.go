@@ -1337,23 +1337,29 @@ func TestSubDAG_FieldsReadChildValues(t *testing.T) {
 	const (
 		ref  = "${CHILD_ENV}_${CHILD_PARAM}_${SHARED_ENV}_${STEP_ENV}"
 		want = "env_param_child_step"
+		// The parent has a secret of the second name too.
+		password     = "${CHILD_SECRET}_${SHARED_SECRET}"
+		wantPassword = "child-only_child-shared"
 	)
-	login := harness.SSHServerOptions{User: want, Password: "password"}
+	t.Setenv("CHILD_KEY", "child-only")
+	t.Setenv("CHILD_SHARED_KEY", "child-shared")
+	t.Setenv("PARENT_SHARED_KEY", "parent-shared")
+	login := harness.SSHServerOptions{User: want, Password: wantPassword}
 	sshChild, sshCaller := harness.StartSSHServer(t, login), harness.StartSSHServer(t, login)
 	mailPort, sender := startMailRecorder(t)
 
 	// Docker and S3 refuse a request once its values are recorded.
-	var pulled, registryUser, s3Key atomic.Value
+	var pulled, registryLogin, s3Key atomic.Value
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/info"):
 			_, _ = io.WriteString(w, `{"OSType":"linux","Architecture":"amd64"}`)
 			return
 		case strings.HasSuffix(r.URL.Path, "/images/create"):
-			var auth struct{ Username string }
+			var auth struct{ Username, Password string }
 			data, _ := base64.URLEncoding.DecodeString(r.Header.Get("X-Registry-Auth"))
 			_ = json.Unmarshal(data, &auth)
-			registryUser.Store(auth.Username)
+			registryLogin.Store(auth.Username + ":" + auth.Password)
 			pulled.Store(path.Base(r.URL.Query().Get("fromImage")))
 		}
 		http.NotFound(w, r)
@@ -1381,6 +1387,7 @@ func TestSubDAG_FieldsReadChildValues(t *testing.T) {
 			child: `
 preconditions:
   - {condition: "` + ref + `", expected: ` + want + `}
+  - {condition: "` + password + `", expected: ` + wantPassword + `}
   - {condition: "${env.CHILD_ENV}", expected: env}
   - {condition: "${params.CHILD_PARAM}", expected: param}
   - {condition: "${params.PASSED}", expected: passed}
@@ -1413,7 +1420,7 @@ steps:
 		{
 			name: "SSH",
 			child: `
-ssh: {user: "` + ref + `", host: 127.0.0.1, port: "${SSH_PORT}", password: password, strict_host_key: false}
+ssh: {user: "` + ref + `", host: 127.0.0.1, port: "${SSH_PORT}", password: "` + password + `", strict_host_key: false}
 steps:
   - action: ssh.run
     with: {command: "true"}
@@ -1475,13 +1482,13 @@ steps:
 			name: "RegistryAuths",
 			child: `
 registry_auths:
-  registry.test: {username: "` + ref + `", password: password}
+  registry.test: {username: "` + ref + `", password: "` + password + `"}
 steps:
   - action: docker.run
     with: {image: "registry.test/app", pull: always}
 `,
-			want: want,
-			got:  func(*ir.DAGRunStatus) any { return registryUser.Load() },
+			want: want + ":" + wantPassword,
+			got:  func(*ir.DAGRunStatus) any { return registryLogin.Load() },
 		},
 		{
 			name: "Container",
@@ -1507,6 +1514,8 @@ consts:
 env:
   - PARENT_ENV: parent
   - RUN_ENV: parent
+secrets:
+  - {name: SHARED_SECRET, provider: env, key: PARENT_SHARED_KEY}
 steps:
   - id: greet
     run: echo parent
@@ -1537,23 +1546,122 @@ env:
   - SHARED_ENV: child
   - SSH_PORT: "`+sshChild.Port+`"
   - SMTP_PORT: "`+mailPort+`"
+secrets:
+  - {name: CHILD_SECRET, provider: env, key: CHILD_KEY}
+  - {name: SHARED_SECRET, provider: env, key: CHILD_SHARED_KEY}
 `+tt.child)
-			if err := dag.Agent().Run(th.Context); err != nil {
-				t.Log(err)
-			}
-
-			status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
-			require.NoError(t, err)
-			call, err := status.NodeByName("call")
-			require.NoError(t, err)
-			require.Len(t, call.SubRuns, 1)
-			attempt, err := th.DAGRunRepository.FindSubAttempt(th.Context, status.DAGRun(), call.SubRuns[0].DAGRunID)
-			require.NoError(t, err)
-			child, err := attempt.ReadStatus(th.Context)
-			require.NoError(t, err)
-			require.Equal(t, tt.want, tt.got(child))
+			require.Equal(t, tt.want, tt.got(runChild(t, th, dag)))
 		})
 	}
+}
+
+// TestSubDAG_UnresolvedSecretFails covers a child run in this process whose
+// own secret has no value: it fails as a top-level run does, before it signs
+// in anywhere, though its parent has a secret of the same name.
+func TestSubDAG_UnresolvedSecretFails(t *testing.T) {
+	t.Setenv("PARENT_KEY", "parent-password")
+	server := harness.StartSSHServer(t, harness.SSHServerOptions{User: "deploy", Password: "parent-password"})
+	child := `
+secrets: [{name: PASSWORD, provider: env, key: MISSING_KEY}]
+ssh: {user: deploy, host: 127.0.0.1, port: "` + server.Port + `", password: "${PASSWORD}", strict_host_key: false}
+steps:
+  - action: ssh.run
+    with: {command: "true"}
+`
+	th := test.Setup(t)
+	topLevel := th.DAG(t, child)
+	require.Error(t, topLevel.Agent().Run(th.Context))
+	want, err := th.DAGRunMgr.GetLatestStatus(th.Context, topLevel.DAG)
+	require.NoError(t, err)
+
+	got := runChild(t, th, th.DAG(t, `
+secrets: [{name: PASSWORD, provider: env, key: PARENT_KEY}]
+steps:
+  - id: call
+    action: dag.run
+    with: {dag: child}
+---
+name: child
+`+child))
+
+	require.Equal(t, ir.Failed, got.Status)
+	require.Contains(t, got.Error, "failed to resolve secrets")
+	require.Equal(t, want.Error, got.Error)
+	require.Zero(t, server.AuthAttempts())
+}
+
+// TestSubDAG_FieldSecretsStayMasked covers DAG-level fields of a child run in
+// this process that fail with a secret in the error: the logs, and what the
+// child and its parent store, hold the secret only masked.
+func TestSubDAG_FieldSecretsStayMasked(t *testing.T) {
+	const secret = "field-secret-5b1d7e"
+	t.Setenv("CHILD_KEY", secret)
+
+	tests := []struct {
+		name  string
+		field string
+		got   func(child *ir.DAGRunStatus) string
+	}{
+		{
+			name:  "Precondition",
+			field: `preconditions: [{condition: "${TOKEN}", expected: never}]`,
+			got:   func(child *ir.DAGRunStatus) string { return child.Preconditions[0].Error },
+		},
+		{
+			name:  "SSH",
+			field: `ssh: {user: deploy, host: 127.0.0.1, key: "missing/${TOKEN}"}`,
+			got:   func(child *ir.DAGRunStatus) string { return child.Error },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			th := test.Setup(t, test.WithCaptureLoggingOutput())
+			child := runChild(t, th, th.DAG(t, `
+steps:
+  - id: call
+    action: dag.run
+    with: {dag: child}
+---
+name: child
+secrets: [{name: TOKEN, provider: env, key: CHILD_KEY}]
+`+tt.field+`
+steps:
+  - run: echo ok
+`))
+
+			require.Contains(t, tt.got(child), "*******")
+			require.NotContains(t, th.LoggingOutput.String(), secret)
+			for _, dir := range []string{th.Config.Paths.DAGRunsDir, th.Config.Paths.LogDir} {
+				require.NoError(t, filepath.WalkDir(dir, func(file string, entry os.DirEntry, err error) error {
+					if err != nil || entry.IsDir() {
+						return err
+					}
+					data, err := os.ReadFile(file) //nolint:gosec // a file of the test's run
+					require.NotContains(t, string(data), secret, file)
+					return err
+				}))
+			}
+		})
+	}
+}
+
+// runChild runs dag, whose step call starts one child run, and returns the
+// status that the child stored.
+func runChild(t *testing.T, th test.Helper, dag test.DAG) *ir.DAGRunStatus {
+	t.Helper()
+	if err := dag.Agent().Run(th.Context); err != nil {
+		t.Log(err)
+	}
+	status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+	require.NoError(t, err)
+	call, err := status.NodeByName("call")
+	require.NoError(t, err)
+	require.Len(t, call.SubRuns, 1)
+	attempt, err := th.DAGRunRepository.FindSubAttempt(th.Context, status.DAGRun(), call.SubRuns[0].DAGRunID)
+	require.NoError(t, err)
+	child, err := attempt.ReadStatus(th.Context)
+	require.NoError(t, err)
+	return child
 }
 
 // startMailRecorder starts an SMTP server without TLS or login. It returns the

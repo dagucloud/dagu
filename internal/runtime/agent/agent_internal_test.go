@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/sshconn"
 	"github.com/stretchr/testify/assert"
@@ -332,4 +334,21 @@ func TestResolveDatesOwnDefaultSlotCalendar(t *testing.T) {
 	require.NoError(t, a.resolveDates(context.Background()))
 	assert.True(t, a.defaultSlot)
 	assert.Equal(t, []ir.DateValue{{Name: "last_open_day", Value: "2026-11-06"}}, a.dates)
+}
+
+// A secret that a child run declares but could not resolve never takes the
+// value of its caller's secret of the same name.
+func TestWithDeclaredValuesUnresolvedSecret(t *testing.T) {
+	t.Parallel()
+
+	caller := runtime.NewContext(context.Background(), &ir.DAG{Name: "parent"}, "parent-run", "",
+		runtime.WithSecrets([]string{"PASSWORD=parent-password"}))
+	inherited := runtime.GetDAGContext(caller).InheritedEnvs()
+	caller = runtime.WithEnv(caller, runtime.NewEnv(caller, ir.Step{Name: "call"}))
+	child := &ir.DAG{Name: "child", Secrets: []secretref.Ref{{Name: "PASSWORD"}}}
+	ctx := runtime.NewContext(caller, child, "child-run", "", runtime.WithInheritedEnvs(inherited))
+
+	got, err := runtime.ResolveString(withDeclaredValues(ctx, nil), "${PASSWORD}", cmnvalue.ExecutorConfigField("ssh"))
+	require.NoError(t, err)
+	require.Equal(t, "${PASSWORD}", got)
 }

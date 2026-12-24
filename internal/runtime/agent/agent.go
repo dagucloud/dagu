@@ -1156,7 +1156,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		contextOpts = append(contextOpts, runtime.WithLogWriterFactory(a.logWriterFactory))
 	}
 	ctx = runtime.NewContext(ctx, a.dag, a.dagRunID, a.logFile, contextOpts...)
-	ctx = withDeclaredValues(ctx)
+	ctx = withDeclaredValues(ctx, secretEnvs)
 	// Set even when empty, so an in-process child never reads its parent's.
 	ctx = sshconn.WithSecretValues(ctx, credentials)
 	ctx = runtimeexec.WithSubWorkflowRunner(ctx, subWorkflowRunner)
@@ -3200,10 +3200,11 @@ func (a *Agent) buildSecretBaseDirs(ctx context.Context, envScope *cmnvalue.EnvS
 
 // withDeclaredValues returns ctx with the environment that the DAG-level fields
 // of the run resolve against. A child run in this process starts with the
-// environment of the step that calls it. The env, params and consts that the
-// child declares go on top; every other name keeps the value it has for that
-// step.
-func withDeclaredValues(ctx context.Context) context.Context {
+// environment of the step that calls it. The env, params, consts and secrets
+// that the child declares go on top; every other name keeps the value it has
+// for that step. secretEnvs are the resolved secrets of the child. A secret
+// without a value there stays unresolved rather than take the caller's value.
+func withDeclaredValues(ctx context.Context, secretEnvs []string) context.Context {
 	rCtx := runtime.GetDAGContext(ctx)
 	env, ok := runtime.LookupEnv(ctx)
 	if !ok || env.DAGRunID == rCtx.DAGRunID {
@@ -3212,12 +3213,14 @@ func withDeclaredValues(ctx context.Context) context.Context {
 	caller, child := env.DAG, rCtx.DAG
 
 	var declared []cmnvalue.EnvEntry
-	for name := range stringutil.KeyValuesToMap(slices.Concat(child.Params, child.Env)) {
+	for name := range stringutil.KeyValuesToMap(slices.Concat(child.Params, child.Env, secretEnvs)) {
 		if entry, ok := rCtx.EnvScope.GetEntry(name); ok {
 			declared = append(declared, entry)
 		}
 	}
-	env.Scope = env.Scope.WithEnvEntries(declared)
+	env.Scope = env.Scope.Without(func(entry cmnvalue.EnvEntry) bool {
+		return slices.ContainsFunc(child.Secrets, func(ref secretref.Ref) bool { return ref.Name == entry.Key })
+	}).WithEnvEntries(declared)
 
 	merged := *caller
 	merged.Consts = make(map[string]any, len(caller.Consts)+len(child.Consts))
