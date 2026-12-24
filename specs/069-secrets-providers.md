@@ -73,10 +73,12 @@ An unregistered `provider` fails with `unknown secret provider: <name>`.
 Every resolved secret value is masked wherever Dagu writes run output: the
 step's stdout/stderr log files on disk, the rendered status tree, and stored
 run status (error messages, output variables, outputs a step publishes, step
-configuration). Published outputs include values written to
-`DAGU_OUTPUT_FILE`. In stored run status, a secret that appears in escaped
-form inside JSON text, such as a value containing `"`, `\`, `<`, `>`, `&`, or
-a newline, is masked too. The mask replaces the literal value with `*******`.
+configuration, and the params and `parallel` items that a step lists for its
+child runs). The child run itself stores its params as it gets them. Published
+outputs include values written to `DAGU_OUTPUT_FILE`. In stored run status, a
+secret that appears in escaped form inside JSON text, such as a value
+containing `"`, `\`, `<`, `>`, `&`, or a newline, is masked too. The mask
+replaces the literal value with `*******`.
 
 Masking does not change the values steps exchange within a run. A later step
 of the same run reads a published output with the secret intact.

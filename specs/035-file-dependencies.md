@@ -41,12 +41,17 @@ A DAG can use declared files from its working directory with the same isolated w
 - Overlapping selections include each filesystem entry once.
 - Every declaration must match at least one filesystem entry when the run workspace is prepared.
 - Absolute paths, parent traversal, `.git` paths, symlinks, special files, and invalid glob patterns are invalid.
+- The file of a relative `params.schema` is a file like any other. The snapshot of a run holds it only when a step declares it.
 
 ### Workspace execution
 
 - A local or distributed start or retry snapshots the current matching entries before execution. A local run that [goes on after a wait](#waiting-runs) does not.
 - The snapshot contains the exact DAG definition carried by the dispatched task.
 - Local execution materializes the snapshot directly. Distributed execution transports the immutable content-addressed bundle through the coordinator before the worker materializes it.
+- A distributed run that goes on after an approval, a push-back, or a human task, or that is retried while a step still waits for a person, materializes the bundle that it waited with, so a file that changed at the source after a person reviewed the run does not reach it. So does a step retry of a parallel child by its `retry_policy`. When the files did change, the logs of the run and of the server say so.
+- Every other retry on a worker, also an automatic one by the DAG's `retry_policy`, takes the current files.
+- When the server does not have the bundle of the wait, as for a run that started to wait under an earlier version, the run goes on with the current files, and the logs of the run and of the server warn that they may differ.
+- A named child DAG that runs in the process of its parent's worker, as with `worker_selector: local` or a binding to an SSH node, takes the current files after a wait.
 - The snapshot is materialized as `DAG_RUN_WORK_DIR` and `${context.paths.work_dir}` before execution.
 - The materialized directory is the process working directory for the DAG. An explicit step working directory retains its normal precedence.
 - The bundle must not exceed 64 MiB compressed, 256 MiB extracted, or 8192 entries.
@@ -83,6 +88,7 @@ A DAG can use declared files from its working directory with the same isolated w
 | Named child changed after remote resolution | dispatch fails and instructs the caller to reload and retry |
 | Authoritative named-child source unavailable | dispatch fails before worker execution |
 | Worker download, verification, or extraction failure | DAG-run fails before step execution |
+| Relative `params.schema`, without a variable, that a worker finds neither in the snapshot nor on its host | DAG-run fails before step execution, naming `params.schema`, the place of the file in the snapshot, and `dependencies` |
 
 ## Examples
 

@@ -299,6 +299,7 @@ func TestLoad_Env(t *testing.T) {
 		},
 		OpenCode:   OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
 		Browser:    BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
+		Sandbox:    defaultSandbox,
 		AgentTools: defaultAgentTools(t),
 		AI:         defaultAI(),
 		Server: Server{
@@ -1277,6 +1278,7 @@ scheduler:
 		},
 		OpenCode:   OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
 		Browser:    BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
+		Sandbox:    defaultSandbox,
 		AgentTools: defaultAgentTools(t),
 		AI:         defaultAI(),
 		Server: Server{
@@ -1594,6 +1596,40 @@ func TestLoad_NamespacesSwitch(t *testing.T) {
 		cfg := loadWithEnv(t, "# empty", map[string]string{"DAGU_EXPERIMENTAL_NAMESPACES": "true"})
 		assert.True(t, cfg.NamespacesEnabled)
 	})
+}
+
+// defaultSandbox is the block sandbox of a file without one.
+var defaultSandbox = SandboxConfig{MaxMemory: 8 << 30, MaxDisk: 60 << 30}
+
+func TestLoad_Sandbox(t *testing.T) {
+	t.Run("Defaults", func(t *testing.T) {
+		assert.Equal(t, defaultSandbox, loadFromYAML(t, "# empty").Sandbox)
+	})
+
+	t.Run("Config", func(t *testing.T) {
+		cfg := loadFromYAML(t, "sandbox:\n  max_memory: 512MiB\n  max_disk: 100GiB\n  deny_network: ['*.internal', '10.0.0.1:22']\n")
+		assert.Equal(t, SandboxConfig{MaxMemory: 512 << 20, MaxDisk: 100 << 30, DenyNetwork: []string{"*.internal", "10.0.0.1:22"}}, cfg.Sandbox)
+	})
+
+	t.Run("Environment", func(t *testing.T) {
+		cfg := loadWithEnv(t, "# empty", map[string]string{
+			"DAGU_SANDBOX_MAX_MEMORY":   "2GiB",
+			"DAGU_SANDBOX_MAX_DISK":     "10GiB",
+			"DAGU_SANDBOX_DENY_NETWORK": "*.internal,metadata.example",
+		})
+		assert.Equal(t, SandboxConfig{MaxMemory: 2 << 30, MaxDisk: 10 << 30, DenyNetwork: []string{"*.internal", "metadata.example"}}, cfg.Sandbox)
+	})
+
+	for name, tc := range map[string]struct{ yaml, want string }{
+		"Size":        {"sandbox:\n  max_disk: 60GB\n", "sandbox.max_disk must be a whole number with MiB or GiB"},
+		"Destination": {"sandbox:\n  deny_network: ['bad host']\n", `sandbox.deny_network entry "bad host"`},
+	} {
+		t.Run("Refuses"+name, func(t *testing.T) {
+			configFile := filepath.Join(t.TempDir(), "config.yaml")
+			require.NoError(t, os.WriteFile(configFile, []byte(tc.yaml), 0o600))
+			require.ErrorContains(t, testLoadWithError(t, WithConfigFile(configFile)), tc.want)
+		})
+	}
 }
 
 func TestLoad_WorkloadIdentitySwitch(t *testing.T) {

@@ -4,9 +4,7 @@
 package command
 
 import (
-	"context"
 	"fmt"
-	"os/exec"
 	"slices"
 	"strings"
 
@@ -24,7 +22,7 @@ func (s *unixShell) Match(_ string) bool {
 	return true
 }
 
-func (s *unixShell) Build(ctx context.Context, b *shellCommandBuilder) (*exec.Cmd, error) {
+func (s *unixShell) Build(b *shellCommandBuilder) ([]string, error) {
 	if len(b.Shell) == 0 {
 		return nil, fmt.Errorf("shell command is required")
 	}
@@ -36,7 +34,7 @@ func (s *unixShell) Build(ctx context.Context, b *shellCommandBuilder) (*exec.Cm
 	if b.Command != "" && b.Script != "" {
 		args := cloneArgs(b.Args)
 		args = append(args, b.Script)
-		return exec.CommandContext(ctx, b.Command, args...), nil // nolint: gosec
+		return argv(b.Command, args...), nil
 	}
 
 	// When running just a script file with shell (no explicit command)
@@ -54,7 +52,7 @@ func (s *unixShell) Build(ctx context.Context, b *shellCommandBuilder) (*exec.Cm
 			args = append(args, "-e")
 		}
 		args = append(args, b.Script)
-		return exec.CommandContext(ctx, cmd, args...), nil // nolint: gosec
+		return argv(cmd, args...), nil
 	}
 
 	// Running a command string via shell
@@ -74,7 +72,7 @@ func (s *unixShell) Build(ctx context.Context, b *shellCommandBuilder) (*exec.Cm
 	}
 	args = append(args, b.ShellCommandArgs)
 
-	return exec.CommandContext(ctx, cmd, args...), nil // nolint: gosec
+	return argv(cmd, args...), nil
 }
 
 func unixScriptCarrierConflict(args []string) (string, bool) {

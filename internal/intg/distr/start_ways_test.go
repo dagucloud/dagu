@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -145,16 +146,29 @@ steps:
 }
 
 // The coordinator and the worker find a params schema that lies next to the DAG
-// file, and place and run the DAG with its defaults.
+// file, and place and run the DAG with its defaults. A run that sends files to
+// the worker sends the schema only when a step declares it.
 func TestStartReadsTheParamsSchemaNextToTheDAG(t *testing.T) {
 	parallelUnlessWindows(t)
 
-	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "deploy-params.json"), []byte(`{
+	for name, tc := range map[string]struct {
+		dependencies string
+		wantErr      string
+	}{
+		"NoFiles":    {},
+		"Files":      {dependencies: "dependencies: [note.txt, deploy-params.json]"},
+		"Undeclared": {dependencies: "dependencies: note.txt", wantErr: `list "deploy-params.json" of the working directory in the dependencies of a step`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			parallelUnlessWindows(t)
+
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "note.txt"), []byte("note"), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "deploy-params.json"), []byte(`{
   "type": "object",
   "properties": {"env": {"type": "string"}, "count": {"type": "integer", "default": 3}}
 }`), 0o600))
-	f := newTestFixture(t, `
+			f := newTestFixture(t, fmt.Sprintf(`
 worker_selector:
   test: "true"
 queue: q-${params.count}
@@ -165,12 +179,23 @@ params:
 steps:
   - run: echo "${params.env} ${params.count}"
     output: SHOWN
-`, withDAGsDir(dir), withCoordinatorEnabled())
-	defer f.cleanup()
+    %s
+`, tc.dependencies), withDAGsDir(dir), withCoordinatorEnabled())
+			defer f.cleanup()
 
-	test.RunBuiltCLI(t, f.coord.Helper, nil, "start", f.dagWrapper.Location, "--", "env=prod")
-	status := f.requireRanOn(ir.Succeeded, "worker-1")
-	assert.ElementsMatch(t, []string{"count=3", "env=prod"}, status.ParamsList)
-	assert.Equal(t, "q-3", status.ProcGroup)
-	assert.Equal(t, "prod 3", test.StatusOutputValue(t, &status, "SHOWN"))
+			if tc.wantErr != "" {
+				start := launcher.NewSubCmdBuilder(f.coord.Config).Start(f.dagWrapper.DAG, launcher.StartOptions{Quiet: true})
+				require.Error(t, f.runCommand(asUser(start)))
+				status := f.requireRanOn(ir.Failed, "worker-1")
+				assert.Contains(t, status.Error, `params.schema "./deploy-params.json"`)
+				assert.Contains(t, status.Error, tc.wantErr)
+				return
+			}
+			test.RunBuiltCLI(t, f.coord.Helper, nil, "start", f.dagWrapper.Location, "--", "env=prod")
+			status := f.requireRanOn(ir.Succeeded, "worker-1")
+			assert.ElementsMatch(t, []string{"count=3", "env=prod"}, status.ParamsList)
+			assert.Equal(t, "q-3", status.ProcGroup)
+			assert.Equal(t, "prod 3", test.StatusOutputValue(t, &status, "SHOWN"))
+		})
+	}
 }

@@ -1,5 +1,7 @@
 type: graph
-sandbox: { image: node:22 }
+# A small image of a mirror without pull limits: on Linux, a dagu without the
+# programs of sandboxes pulls the image before it fails (issue 5596).
+sandbox: { image: mirror.gcr.io/library/busybox:1.37 }
 steps:
   - id: write
     run: touch "$TRACE/write"
@@ -9,6 +11,9 @@ steps:
       steps:
         - id: body
           run: touch "$TRACE/body"
+  - id: agent
+    action: harness.run
+    with: { provider: codex, prompt: Fix the failing tests. }
 handler_on:
   exit:
     run: touch "$TRACE/exit"

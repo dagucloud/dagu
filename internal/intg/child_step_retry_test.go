@@ -15,10 +15,12 @@ import (
 	"time"
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/cmd"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -376,6 +378,141 @@ steps:
 			require.Equal(t, tc.want == ir.Aborted, status.Incomplete)
 		})
 	}
+}
+
+// A step that its upstream keeps from starting calls no child, so a step retry
+// leaves it none of the earlier ones.
+func TestStepRetryDropsChildRunsOfBlockedStep(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	th := test.Setup(t)
+	closed := filepath.Join(t.TempDir(), "closed")
+	dag := th.DAG(t, fmt.Sprintf(`shell: %s
+type: graph
+steps:
+  - name: build
+    run: exit 0
+  - name: check
+    depends: build
+    preconditions:
+      - %q
+    run: exit 0
+  - name: call
+    depends: check
+    action: dag.run
+    with:
+      dag: child
+---
+name: child
+steps:
+  - name: work
+    run: exit 0
+`, test.ForOS("sh", "powershell"), absent(closed)))
+	first := dag.Agent()
+	first.RunSuccess(t)
+	status := first.Status(th.Context)
+	require.Len(t, status.Nodes[2].SubRuns, 1)
+
+	require.NoError(t, os.WriteFile(closed, nil, 0o600))
+	retry := dag.Agent(test.WithAgentOptions(agent.Options{
+		RetryTarget: &status, StepRetry: "build", IncludeDownstream: true,
+	}))
+	retry.RunSuccess(t)
+	retried := retry.Status(th.Context)
+	require.Equal(t, ir.NodeSkipped, retried.Nodes[2].Status)
+	require.Empty(t, retried.Nodes[2].SubRuns)
+}
+
+// A step retry that waits for a person resumes in another process, which reads
+// the child runs from the store. A call that then calls no child lists none, so
+// the diagnosis reports its own error and not that of an earlier child.
+func TestResumedStepRetryDropsChildRuns(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	server := test.SetupServer(t, test.WithCaptureLoggingOutput())
+	th := test.Command{Helper: server.Helper}
+	dir := t.TempDir()
+	items, closed := filepath.Join(dir, "items"), filepath.Join(dir, "closed")
+	require.NoError(t, os.WriteFile(items, []byte("one"), 0o600))
+	dag := th.DAG(t, fmt.Sprintf(`shell: %s
+type: graph
+steps:
+  - id: build
+    run: %q
+    output: ITEMS
+  - id: gate
+    depends: build
+    action: human.task
+    with:
+      prompt: go
+  - id: fanout
+    depends: gate
+    parallel: ${ITEMS}
+    action: dag.run
+    with:
+      dag: child
+      params: "ITEM=${ITEM}"
+  - id: skipped
+    depends: gate
+    preconditions:
+      - %q
+    action: dag.run
+    with:
+      dag: child
+---
+name: child
+params:
+  - ITEM: none
+steps:
+  - id: work
+    run: exit 1
+`, test.ForOS("sh", "powershell"), test.ForOS(
+		"cat "+test.PosixQuote(test.ShellPath(items)),
+		"Get-Content "+test.PowerShellQuote(items),
+	), absent(closed)))
+	resume := func() {
+		t.Helper()
+		th.RunCommand(t, cmd.HumanTask(), test.CmdTest{Args: []string{"human-task", "complete", "--run-id=run-1", "--step=gate", dag.Name}})
+		require.Error(t, th.RunCommandWithError(t, cmd.Retry(), test.CmdTest{Args: []string{"retry", "--run-id=run-1", dag.Location}}))
+	}
+	th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", "--run-id=run-1", dag.Location}})
+	resume()
+
+	require.NoError(t, os.WriteFile(items, nil, 0o600))
+	require.NoError(t, os.WriteFile(closed, nil, 0o600))
+	th.RunCommand(t, cmd.Retry(), test.CmdTest{Args: []string{"retry", "--run-id=run-1", "--step=build", "--downstream", dag.Location}})
+	resume()
+
+	status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+	require.NoError(t, err)
+	require.Equal(t, ir.NodeFailed, status.Nodes[2].Status)
+	assert.Empty(t, status.Nodes[2].SubRuns)
+	require.Equal(t, ir.NodeSkipped, status.Nodes[3].Status)
+	assert.Empty(t, status.Nodes[3].SubRuns)
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "retry-test", Version: "1"}, nil)
+	session, err := client.Connect(server.Context, &mcp.StreamableClientTransport{
+		Endpoint:             fmt.Sprintf("http://127.0.0.1:%d/mcp", server.Config.Server.Port),
+		DisableStandaloneSSE: true,
+	}, nil)
+	require.NoError(t, err)
+	defer func() { _ = session.Close() }()
+	res, err := session.CallTool(server.Context, &mcp.CallToolParams{Name: "dagu_read", Arguments: map[string]any{
+		"target": "diagnose", "name": dag.Name, "dagRunId": "run-1",
+	}})
+	require.NoError(t, err)
+	require.False(t, res.IsError, "%v", res.StructuredContent)
+	failures := res.StructuredContent.(map[string]any)["data"].(map[string]any)["failures"].([]any)
+	require.Len(t, failures, 1)
+	require.Contains(t, failures[0].(map[string]any)["error"], "at least one item")
+}
+
+// absent returns a precondition command that is met while path does not exist.
+func absent(path string) string {
+	return test.ForOS(
+		fmt.Sprintf("test ! -f %s", test.PosixQuote(test.ShellPath(path))),
+		fmt.Sprintf("if (Test-Path %s) { exit 1 }", test.PowerShellQuote(path)),
+	)
 }
 
 func TestMCPAttemptRetry(t *testing.T) {

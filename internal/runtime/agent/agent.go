@@ -60,6 +60,7 @@ import (
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
 	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
@@ -78,6 +79,10 @@ var (
 	currentPIDStartedAtOnce  sync.Once
 	currentPIDStartedAtValue int64
 )
+
+// errSandboxOnWorker fails a DAG run with a sandboxed step on a worker, where
+// sandboxes do not run yet (Spec 117, "Hosts").
+var errSandboxOnWorker = errors.New("a worker does not run a DAG run with a sandboxed step yet")
 
 // Agent is responsible for running the DAG and handling communication
 // via the unix socket. The agent performs the following tasks:
@@ -324,6 +329,8 @@ type Agent struct {
 	workspaceSeed *runtimeexec.WorkspaceSeed
 	// extraEnvs are additional execution-scoped env vars injected into the DAG run context.
 	extraEnvs []string
+	// toolEnvs are the variables through which steps use the tools of the DAG.
+	toolEnvs []string
 	// inheritedEnvs are env entries inherited from the parent run scope.
 	inheritedEnvs []cmnvalue.EnvEntry
 	// expandSubRuns makes PrintSummary render sub-run step trees inline.
@@ -444,6 +451,9 @@ type Options struct {
 	ExpandSubRuns bool
 	// ExtraEnvs are additional execution-scoped env vars injected into the DAG run context.
 	ExtraEnvs []string
+	// ToolEnvs are the variables through which steps use the tools of the DAG
+	// on this host.
+	ToolEnvs []string
 	// InheritedEnvs are env entries an in-process child run inherits from the
 	// parent run scope. They enter the run's environment below its own
 	// declared values, keeping each entry's source metadata.
@@ -671,6 +681,7 @@ func New(
 		profileResolver:          opts.ProfileResolver,
 		registry:                 opts.ServiceRegistry,
 		extraEnvs:                append([]string{}, opts.ExtraEnvs...),
+		toolEnvs:                 append([]string{}, opts.ToolEnvs...),
 		inheritedEnvs:            append([]cmnvalue.EnvEntry{}, opts.InheritedEnvs...),
 		expandSubRuns:            opts.ExpandSubRuns,
 		workDir:                  opts.WorkDir,
@@ -1067,6 +1078,9 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		)
 	}
 	contextOpts = append(contextOpts, runtime.WithDates(a.dates))
+	if len(a.toolEnvs) > 0 {
+		contextOpts = append(contextOpts, runtime.WithToolEnvs(a.toolEnvs...))
+	}
 	if len(a.extraEnvs) > 0 {
 		contextOpts = append(contextOpts, runtime.WithEnvVars(a.extraEnvs...))
 	}
@@ -1371,6 +1385,10 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		initErr = startup.connectionErr
 		return initErr
 	}
+	if dispatch.IsRemoteWorkerID(a.workerID) && a.dag.HasSandboxedStep() {
+		initErr = errSandboxOnWorker
+		return initErr
+	}
 
 	// The steps of a resumed run may read as waiting before any runs, which
 	// would tell the coordinator that this process has ended.
@@ -1606,6 +1624,13 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 			tag.AttemptID(a.dagRunAttemptID),
 			slog.String("retry-target-attempt-id", a.retryTarget.AttemptID),
 		)
+		for _, condition := range a.retryTarget.Conditions {
+			// The coordinator adds a Runnable condition that is true to warn of
+			// something in the run's log.
+			if condition.Type == ir.DAGRunConditionRunnable && condition.Status == ir.DAGRunConditionStatusTrue {
+				logger.Warn(attemptBoundaryCtx, condition.Message)
+			}
+		}
 	} else {
 		logger.Info(attemptBoundaryCtx, "DAG run started",
 			tag.AttemptID(a.dagRunAttemptID),
@@ -1628,6 +1653,11 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	// Add S3 configuration to context for S3 executors
 	if a.evaluatedS3 != nil {
 		stepsCtx = s3.WithS3Config(stepsCtx, a.evaluatedS3)
+	}
+
+	if a.dag.Sandbox != nil {
+		sb, err := sandboxstep.Resolve(sharedValueContext(ctx), *a.dag.Sandbox)
+		stepsCtx = sandboxstep.WithDAG(stepsCtx, sb, err)
 	}
 
 	if a.dag.Container == nil && a.dag.Resources.HasLimits() && a.preparesForRealSteps() {
@@ -1674,6 +1704,13 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 			logger.Warn(ctx, "Failed to close shared browsers", tag.Error(err))
 		}
 	}()
+	if config.GetConfig(ctx).SandboxEnabled && a.dag.HasSandboxedStep() {
+		defer func() {
+			if err := sandboxstep.EndRun(context.WithoutCancel(ctx)); err != nil {
+				logger.Warn(ctx, "Failed to delete the sandboxes of the DAG run", tag.Error(err))
+			}
+		}()
+	}
 	lastErr := a.runner.Run(stepsCtx, a.plan, progressCh)
 	finishRunner()
 
@@ -3062,6 +3099,9 @@ func (a *Agent) resolveSecrets(ctx context.Context, profileValues resolvedProfil
 	secretCtx = providers.WithIdentities(secretCtx, providers.Identities{
 		DAG: a.dag.Identities, Connections: conns, Source: a.identitySource,
 	})
+	if a.dag.HasSandboxedStep() {
+		secretCtx = providers.WithSandboxedDAG(secretCtx)
+	}
 
 	baseDirs := a.buildSecretBaseDirs(ctx, envScope)
 	secretRegistry := providers.NewRegistryWithReferenceResolver(a.secretReferenceResolver, baseDirs...)
