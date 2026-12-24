@@ -527,7 +527,7 @@ digest, and the refused destinations.
 | The sandbox dies | Every step in it fails and follows its own `retry_policy`. The next step starts it again |
 | What a sandbox saved is damaged | Dagu starts it fresh from its image, and the log says so |
 | A stop or a timeout of a step | The processes of that step end after the usual grace period. The sandbox and its other steps go on |
-| The host restarts | Sandboxes are stopped, and come back as they were last saved |
+| The host restarts | Sandboxes are stopped. One that is killed instead comes back as [Keeping the disk](#life-of-a-named-sandbox) says: a VM as after a power loss, gVisor as last saved |
 
 ## Performance
 
