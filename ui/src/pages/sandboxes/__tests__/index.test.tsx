@@ -7,6 +7,10 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SandboxState, UserRole, type components } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import {
+  NamespaceContext,
+  type NamespaceContextValue,
+} from '@/contexts/NamespaceContext';
 import { useClient, useQuery } from '@/hooks/api';
 import SandboxesPage, { FIRST_SANDBOX_YAML } from '..';
 
@@ -63,14 +67,26 @@ function answer(
   return mutateList;
 }
 
-function renderPage(remoteNode = 'local') {
+function renderPage(
+  remoteNode = 'local',
+  namespaces?: Partial<NamespaceContextValue>
+) {
+  const page = (
+    <AppBarContext.Provider
+      value={{ setTitle: vi.fn(), selectedRemoteNode: remoteNode } as never}
+    >
+      <SandboxesPage />
+    </AppBarContext.Provider>
+  );
   render(
     <MemoryRouter>
-      <AppBarContext.Provider
-        value={{ setTitle: vi.fn(), selectedRemoteNode: remoteNode } as never}
-      >
-        <SandboxesPage />
-      </AppBarContext.Provider>
+      {namespaces ? (
+        <NamespaceContext.Provider value={namespaces as NamespaceContextValue}>
+          {page}
+        </NamespaceContext.Provider>
+      ) : (
+        page
+      )}
     </MemoryRouter>
   );
 }
@@ -176,10 +192,52 @@ describe('SandboxesPage', () => {
       within(dialog).getByRole('button', { name: 'Delete' })
     );
 
-    expect(DELETE).toHaveBeenCalledWith('/sandboxes/{name}', {
-      params: { path: { name: 'dev' }, query: { remoteNode: 'local' } },
+    expect(DELETE).toHaveBeenCalledWith('/sandboxes/{namespace}/{name}', {
+      params: {
+        path: { namespace: 'default', name: 'dev' },
+        query: { remoteNode: 'local' },
+      },
     });
     await waitFor(() => expect(mutateList).toHaveBeenCalled());
+  });
+
+  // A namespace delete leaves the sandboxes of the namespace, which a user
+  // with a role in every namespace stops and deletes with that role.
+  it('stops a sandbox of a namespace that no longer exists, and opens no terminal in it', async () => {
+    answer([
+      sandbox('old', { namespace: 'gone', state: SandboxState.running }),
+    ]);
+    const POST = vi.fn().mockResolvedValue({});
+    useClientMock.mockReturnValue({ POST, DELETE: vi.fn() });
+    renderPage('local', {
+      enabled: true,
+      namespaces: [
+        {
+          name: 'default',
+          displayName: '',
+          state: 'active',
+          role: UserRole.admin,
+        } as never,
+      ],
+    });
+
+    await openActions('old');
+    expect(
+      screen.getAllByRole('menuitem').map((item) => item.textContent)
+    ).toEqual(['Stop', 'Delete']);
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Stop' }));
+    await userEvent.click(
+      within(
+        screen.getByRole('dialog', { name: 'Stop sandbox old' })
+      ).getByRole('button', { name: 'Stop' })
+    );
+
+    expect(POST).toHaveBeenCalledWith('/sandboxes/{namespace}/{name}/stop', {
+      params: {
+        path: { namespace: 'gone', name: 'old' },
+        query: { remoteNode: 'local' },
+      },
+    });
   });
 
   it('shows why the server refused a stop', async () => {

@@ -49,7 +49,7 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { formatBytes } from '@/lib/formatBytes';
 import { findNamespace, namespaceLink } from '@/lib/namespace';
 import { getQueryErrorMessage } from '@/lib/queryErrors';
-import { roleAtLeast } from '@/lib/workspaceAccess';
+import { normalizeAccess, roleAtLeast } from '@/lib/workspaceAccess';
 import { NewTerminalDialog } from './NewTerminalDialog';
 import {
   TerminalUnavailableHint,
@@ -206,27 +206,39 @@ export default function SandboxesPage(): React.ReactElement {
   );
 }
 
-/** What the user may do with the sandboxes of a namespace. */
-type SandboxRights = { stop: boolean; delete: boolean };
+/**
+ * What the user may do with the sandboxes of a namespace. A terminal opens
+ * only in a namespace that exists.
+ */
+type SandboxRights = { stop: boolean; delete: boolean; terminal: boolean };
 
 /**
  * Returns what the user may do with the sandboxes of each namespace, as the
  * server decides: stop with the right to run its DAGs, delete as its admin.
+ * The sandboxes of a namespace that no longer exists, which only a user who
+ * sees every namespace sees, take the role of the user in every namespace.
  */
 function useSandboxRights(): (namespace: string) => SandboxRights {
   const config = useConfig();
   const { user } = useAuth();
   const { enabled: namespacesOn, namespaces } = useNamespaces();
   return (namespace) => {
+    const existing = namespacesOn
+      ? findNamespace(namespaces, namespace)
+      : undefined;
+    const terminal = !namespacesOn || !!existing;
     if (config.authMode !== 'builtin') {
-      return { stop: config.permissions.runDags, delete: true };
+      return { stop: config.permissions.runDags, delete: true, terminal };
     }
+    const everyNamespace =
+      user && normalizeAccess(user.workspaceAccess).all ? user.role : null;
     const role = namespacesOn
-      ? (findNamespace(namespaces, namespace)?.role ?? null)
+      ? (existing?.role ?? everyNamespace)
       : (user?.role ?? null);
     return {
       stop: config.permissions.runDags && roleAtLeast(role, UserRole.operator),
       delete: roleAtLeast(role, UserRole.admin),
+      terminal,
     };
   };
 }
@@ -366,6 +378,7 @@ function SandboxMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="max-w-72">
         {isAdmin &&
+          rights.terminal &&
           (terminalBlock ? (
             <DropdownMenuItem disabled className="whitespace-normal">
               <SquareTerminal className="mr-2 h-4 w-4 shrink-0" />
@@ -507,7 +520,6 @@ function SandboxActionDialog({
 }): React.ReactElement {
   const { ts } = useI18n();
   const client = useClient();
-  const { enabled: namespacesOn } = useNamespaces();
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -521,17 +533,17 @@ function SandboxActionDialog({
     setSubmitting(true);
     setError(null);
     const params = {
-      path: { name: pending.sandbox.name },
-      query: {
-        remoteNode,
-        ...(namespacesOn ? { namespace: pending.sandbox.namespace } : {}),
+      path: {
+        namespace: pending.sandbox.namespace,
+        name: pending.sandbox.name,
       },
+      query: { remoteNode },
     };
     try {
       const { error: apiError } =
         pending.kind === 'stop'
-          ? await client.POST('/sandboxes/{name}/stop', { params })
-          : await client.DELETE('/sandboxes/{name}', { params });
+          ? await client.POST('/sandboxes/{namespace}/{name}/stop', { params })
+          : await client.DELETE('/sandboxes/{namespace}/{name}', { params });
       if (apiError) {
         setError(getQueryErrorMessage(apiError, ts('The request failed.')));
         return;

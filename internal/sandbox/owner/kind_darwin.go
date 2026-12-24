@@ -85,12 +85,15 @@ func (vmKind) build() (string, error) {
 	return self.build, nil
 }
 
-// start verifies the programs at each start, since an upgrade can replace
-// them while an owner of the release before runs. The VM reports the kills
-// at its memory limit and a full disk with the commands that reach them, so
-// cfg.OnLimit hears only of the end at the memory limit.
+func (k vmKind) verify(known string) (string, error) {
+	return verified.verify(k.programs, known)
+}
+
+// start reports to cfg.OnLimit only the end at the memory limit: the VM
+// reports the kills at the limit and a full disk with the commands that
+// reach them.
 func (k vmKind) start(ctx context.Context, cfg machineConfig) (machine, error) {
-	if err := k.programs.Verify(); err != nil {
+	if _, err := k.verify(cfg.Programs); err != nil {
 		return nil, err
 	}
 	end := limit{Ended: true, Text: fmt.Sprintf("the sandbox ran out of memory at its limit of %s, and files in memory hold it, which no kill frees, so Dagu ended the sandbox",

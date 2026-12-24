@@ -54,22 +54,29 @@ func (p Programs) Kernel() string { return filepath.Join(p.Dir, kernelFile) }
 // Initrd returns the path of the initial RAM disk.
 func (p Programs) Initrd() string { return filepath.Join(p.Dir, initrdFile) }
 
+// Paths returns the paths of the programs that Verify reads, or the error
+// of Verify when this build pins no digests of them.
+func (p Programs) Paths() ([]string, error) {
+	files, err := p.pinned()
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, 0, len(files))
+	for _, f := range files {
+		paths = append(paths, f.path)
+	}
+	return paths, nil
+}
+
 // Verify checks that each program is in the folder and is the one of this
 // release. It reads every program.
 func (p Programs) Verify() error {
-	if helperSHA256 == "" || initrdSHA256 == "" {
-		return errors.New("this build of dagu does not pin the digests of the helper and the RAM disk of sandbox VMs; build it with make sandbox")
-	}
-	kernel, err := kernelDigest()
+	files, err := p.pinned()
 	if err != nil {
 		return err
 	}
 	var errs []error
-	for _, f := range []struct{ path, digest string }{
-		{p.Helper(), helperSHA256},
-		{p.Kernel(), kernel},
-		{p.Initrd(), initrdSHA256},
-	} {
+	for _, f := range files {
 		if err := sandbox.VerifyFile(f.path, f.digest); err != nil {
 			errs = append(errs, err)
 		}
@@ -80,6 +87,27 @@ func (p Programs) Verify() error {
 			p.Dir, strings.ReplaceAll(errors.Join(errs...).Error(), "\n", "; "))
 	}
 	return nil
+}
+
+// pinnedFile is a program, with the digest that this build pins for it.
+type pinnedFile struct {
+	path, digest string
+}
+
+// pinned returns the programs, with the digests that this build pins.
+func (p Programs) pinned() ([]pinnedFile, error) {
+	if helperSHA256 == "" || initrdSHA256 == "" {
+		return nil, errors.New("this build of dagu does not pin the digests of the helper and the RAM disk of sandbox VMs; build it with make sandbox")
+	}
+	kernel, err := kernelDigest()
+	if err != nil {
+		return nil, err
+	}
+	return []pinnedFile{
+		{p.Helper(), helperSHA256},
+		{p.Kernel(), kernel},
+		{p.Initrd(), initrdSHA256},
+	}, nil
 }
 
 // kernelDigest returns the digest of the guest kernel in kernelSums.

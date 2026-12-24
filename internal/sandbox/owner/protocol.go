@@ -42,7 +42,10 @@ type request struct {
 type leaseRequest struct {
 	// Build is the Go build ID of the dagu that asks. An owner of another
 	// build retires.
-	Build    string      `json:"build"`
+	Build string `json:"build"`
+	// Programs is the stamp of the programs of sandboxes, which the dagu
+	// that asks verified.
+	Programs string      `json:"programs"`
 	Settings settings    `json:"settings"`
 	Login    image.Login `json:"login"`
 	// Limits are those of the configuration of the dagu that asks.

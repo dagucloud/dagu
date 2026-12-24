@@ -22,6 +22,7 @@ import (
 	"github.com/gofrs/flock"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
 
@@ -110,12 +111,12 @@ func namedPath(host Host, ns, name string) (string, error) {
 	return filepath.Join(host.Dir, namedDir, ns, name), nil
 }
 
-// checkNamespace refuses a namespace that cannot name the folder of its
-// sandboxes. Namespaces are checked when they are made; the folder needs
-// only one local name.
+// checkNamespace refuses a name that no namespace can have. Such a name
+// may lead to another folder than that of the sandboxes of one namespace,
+// as "." leads to the folder of every namespace.
 func checkNamespace(ns string) error {
-	if !filepath.IsLocal(ns) || filepath.Base(ns) != ns {
-		return fmt.Errorf("the namespace %q cannot name a folder", ns)
+	if ns != namespace.DefaultName && namespace.ValidateName(ns) != nil {
+		return fmt.Errorf("no namespace can have the name %q", ns)
 	}
 	return nil
 }

@@ -485,7 +485,8 @@ the host or in a container instead.
 Hardware virtualization is not needed on Linux.
 
 Dagu uses only the sandbox programs of its own release. If they are missing or are
-not the ones of the release, the step fails and says so.
+not the ones of the release, a step or a shell fails and says so before Dagu pulls
+an image or makes a sandbox.
 
 A DAG run that a worker would run fails before its first step when a step of it is
 sandboxed.
@@ -522,6 +523,11 @@ both values. So does `dagu sandbox shell` of a sandbox whose `memory` is over
   sandboxes that only a person can delete.
 - Dagu never deletes a sandbox that is in use, and never changes files of a working
   directory to free space.
+- Deleting a namespace deletes none of its named sandboxes. They stay on the host
+  under the name of the namespace, and this section applies to them as to others.
+  A person stops and deletes them with the [commands](#commands) or on the
+  [page](#ui-and-rest-api), by the exact name of the namespace, case included. No
+  step or shell makes a sandbox in a namespace that does not exist.
 
 A DAG run leaves nothing on the host that this section does not count, except its
 working directory, logs, and artifacts.
@@ -551,7 +557,9 @@ working directory, logs, and artifacts.
 | `dagu sandbox rm NAME` | Deletes a sandbox and its files, sign-ins included. It fails when the sandbox is in use or a step waits for it |
 
 The commands act on the host that they run on, and need the rights of the user that
-runs Dagu there. All but `check` take `--namespace`, like other commands.
+runs Dagu there. All but `check` take `--namespace`, like other commands. `ls`,
+`stop`, and `rm` also take a namespace that no longer exists while sandboxes of it
+stay on the host. `shell` takes only one that exists.
 
 `shell` makes a sandbox with the defaults of [the field](#the-field-sandbox), and
 from the image of `--image` if it is given. A step that uses the sandbox later
@@ -590,6 +598,10 @@ of the same name:
 | Delete | The role `admin` |
 | Open a terminal, also in a sandbox that does not exist yet | The role `admin`, and the web terminal turned on with `terminal.enabled` |
 
+- The page shows the sandboxes of a namespace that no longer exists to a person
+  who can see the DAGs of every namespace. A stop of one needs the right to run
+  the DAGs of every namespace, and a deletion the role `admin` in every
+  namespace. No terminal opens in it.
 - Before a deletion, the UI says that installed tools and sign-ins go too.
 - A terminal is a shell of `dagu sandbox shell`: the sandbox is in use while it is
   open, and Dagu never deletes that sandbox by itself from then on. The limits of

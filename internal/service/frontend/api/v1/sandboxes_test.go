@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -31,7 +32,8 @@ import (
 )
 
 // fakeSandboxHost is a host with the sandboxes of sandboxes, of which the
-// one called busy is in use.
+// one called busy is in use. Like a file system that ignores case, as on
+// macOS, a stop or a deletion finds a sandbox by any spelling of its names.
 type fakeSandboxHost struct {
 	sandboxes []owner.Info
 
@@ -63,7 +65,7 @@ func (h *fakeSandboxHost) Delete(_ context.Context, namespace, name string) erro
 
 func (h *fakeSandboxHost) act(action, namespace, name string) error {
 	if !slices.ContainsFunc(h.sandboxes, func(s owner.Info) bool {
-		return s.Namespace == namespace && s.Name == name
+		return strings.EqualFold(s.Namespace, namespace) && strings.EqualFold(s.Name, name)
 	}) {
 		return owner.ErrNotFound
 	}
@@ -111,7 +113,7 @@ func TestSandboxes_Off(t *testing.T) {
 	token := getAdminToken(t, server)
 
 	server.Client().Get("/api/v1/sandboxes").WithBearerToken(token).ExpectStatus(http.StatusNotFound).Send(t)
-	server.Client().Post("/api/v1/sandboxes/dev/stop", nil).WithBearerToken(token).ExpectStatus(http.StatusNotFound).Send(t)
+	server.Client().Post("/api/v1/sandboxes/default/dev/stop", nil).WithBearerToken(token).ExpectStatus(http.StatusNotFound).Send(t)
 
 	resp := server.Client().Get("/api/v1/openapi.json").WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	var doc struct {
@@ -163,15 +165,17 @@ func TestSandboxes_Actions(t *testing.T) {
 	fix := "sudo modprobe kvm"
 	assert.Equal(t, []api.SandboxHostNeed{{What: "KVM", Fix: &fix}, {What: "the programs that run sandboxes"}}, check.Missing)
 
-	server.Client().Post("/api/v1/sandboxes/dev/stop", nil).WithBearerToken(viewer).ExpectStatus(http.StatusForbidden).Send(t)
-	server.Client().Post("/api/v1/sandboxes/dev/stop", nil).WithBearerToken(operator).ExpectStatus(http.StatusNoContent).Send(t)
-	server.Client().Post("/api/v1/sandboxes/busy/stop", nil).WithBearerToken(operator).ExpectStatus(http.StatusConflict).Send(t)
-	server.Client().Delete("/api/v1/sandboxes/dev").WithBearerToken(operator).ExpectStatus(http.StatusForbidden).Send(t)
-	server.Client().Delete("/api/v1/sandboxes/gone").WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
-	server.Client().Delete("/api/v1/sandboxes/Bad_Name").WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
-	server.Client().Delete("/api/v1/sandboxes/dev").WithBearerToken(admin).ExpectStatus(http.StatusNoContent).Send(t)
+	server.Client().Post("/api/v1/sandboxes/default/dev/stop", nil).WithBearerToken(viewer).ExpectStatus(http.StatusForbidden).Send(t)
+	server.Client().Post("/api/v1/sandboxes/default/dev/stop", nil).WithBearerToken(operator).ExpectStatus(http.StatusNoContent).Send(t)
+	server.Client().Post("/api/v1/sandboxes/default/busy/stop", nil).WithBearerToken(operator).ExpectStatus(http.StatusConflict).Send(t)
+	server.Client().Delete("/api/v1/sandboxes/default/dev").WithBearerToken(operator).ExpectStatus(http.StatusForbidden).Send(t)
+	server.Client().Delete("/api/v1/sandboxes/default/gone").WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
+	server.Client().Delete("/api/v1/sandboxes/default/Bad_Name").WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
+	server.Client().Delete("/api/v1/sandboxes/default/dev").WithBearerToken(admin).ExpectStatus(http.StatusNoContent).Send(t)
+	// Every sandbox is in the default namespace while namespaces are off.
+	server.Client().Delete("/api/v1/sandboxes/payments/dev").WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
 	server.Config.Server.Permissions[config.PermissionRunDAGs] = false
-	server.Client().Post("/api/v1/sandboxes/dev/stop", nil).WithBearerToken(admin).ExpectStatus(http.StatusForbidden).Send(t)
+	server.Client().Post("/api/v1/sandboxes/default/dev/stop", nil).WithBearerToken(admin).ExpectStatus(http.StatusForbidden).Send(t)
 
 	assert.Equal(t, []string{"stop default/dev", "delete default/dev"}, host.done())
 
@@ -261,19 +265,27 @@ func TestSandboxes_Workspaces(t *testing.T) {
 // While namespaces are on, the list shows the sandboxes of the namespaces
 // whose DAGs the caller can see, by namespace and name, the host check
 // needs one such namespace, and a stop needs the right to run the DAGs of
-// the namespace that it names.
+// the namespace that it names. The sandboxes of a namespace that no longer
+// exists take the role of a caller in every namespace, are hidden from one
+// without such a role, and answer only the exact name of the namespace.
+// The audit log names the namespace of each stop and deletion.
 func TestSandboxes_Namespaces(t *testing.T) {
 	t.Parallel()
 	host := newFakeSandboxHost(
 		owner.Info{Namespace: "default", Name: "dev"},
 		owner.Info{Namespace: "payments", Name: "dev"},
 		owner.Info{Namespace: "infra", Name: "build"},
+		owner.Info{Namespace: "gone", Name: "old"},
 	)
-	server, admin := setupNamespaceDAGsServerWith(t, sandboxesOn, test.WithServerOptions(frontend.WithSandboxHost(host)))
+	server, admin := setupNamespaceDAGsServerWith(t, func(cfg *config.Config) {
+		sandboxesOn(cfg)
+		cfg.Server.Audit.Enabled = true
+	}, test.WithServerOptions(frontend.WithSandboxHost(host)))
 	viewer := createAPIKey(t, server, admin, newNamespaceAPIKeyRequest("payments-viewer",
 		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer})).Key
 	operator := createAPIKey(t, server, admin, newNamespaceAPIKeyRequest("payments-operator",
 		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleOperator})).Key
+	everyOperator := createAPIKeyForRole(t, server, admin, "operator", api.UserRoleOperator)
 
 	names := func(list []api.Sandbox) []string {
 		var out []string
@@ -282,7 +294,7 @@ func TestSandboxes_Namespaces(t *testing.T) {
 		}
 		return out
 	}
-	assert.Equal(t, []string{"default/dev", "infra/build", "payments/dev"}, names(listedSandboxes(t, server, admin)))
+	assert.Equal(t, []string{"default/dev", "gone/old", "infra/build", "payments/dev"}, names(listedSandboxes(t, server, admin)))
 	assert.Equal(t, []string{"payments/dev"}, names(listedSandboxes(t, server, viewer)))
 	// Access to a workspace alone reaches no namespace.
 	server.Client().Post("/api/v1/workspaces", api.CreateWorkspaceRequest{Name: "ops"}).
@@ -294,8 +306,28 @@ func TestSandboxes_Namespaces(t *testing.T) {
 	server.Client().Get("/api/v1/sandboxes/check").WithBearerToken(nobody).ExpectStatus(http.StatusForbidden).Send(t)
 	server.Client().Get("/api/v1/sandboxes/check").WithBearerToken(viewer).ExpectStatus(http.StatusOK).Send(t)
 
-	server.Client().Post("/api/v1/sandboxes/dev/stop?namespace=payments", nil).WithBearerToken(viewer).ExpectStatus(http.StatusForbidden).Send(t)
-	server.Client().Post("/api/v1/sandboxes/build/stop?namespace=infra", nil).WithBearerToken(operator).ExpectStatus(http.StatusNotFound).Send(t)
-	server.Client().Post("/api/v1/sandboxes/dev/stop?namespace=payments", nil).WithBearerToken(operator).ExpectStatus(http.StatusNoContent).Send(t)
-	require.Equal(t, []string{"stop payments/dev"}, host.done())
+	server.Client().Post("/api/v1/sandboxes/payments/dev/stop", nil).WithBearerToken(viewer).ExpectStatus(http.StatusForbidden).Send(t)
+	server.Client().Post("/api/v1/sandboxes/infra/build/stop", nil).WithBearerToken(operator).ExpectStatus(http.StatusNotFound).Send(t)
+	server.Client().Post("/api/v1/sandboxes/Payments/dev/stop", nil).WithBearerToken(operator).ExpectStatus(http.StatusNoContent).Send(t)
+
+	server.Client().Post("/api/v1/sandboxes/gone/old/stop", nil).WithBearerToken(operator).ExpectStatus(http.StatusNotFound).Send(t)
+	// Only the exact name reaches a namespace that no longer exists, as a
+	// policy of auth.external tells GONE from gone.
+	server.Client().Delete("/api/v1/sandboxes/GONE/old").WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
+	server.Client().Post("/api/v1/sandboxes/gone/old/stop", nil).WithBearerToken(everyOperator).ExpectStatus(http.StatusNoContent).Send(t)
+	server.Client().Delete("/api/v1/sandboxes/gone/old").WithBearerToken(everyOperator).ExpectStatus(http.StatusForbidden).Send(t)
+	server.Client().Delete("/api/v1/sandboxes/gone/old").WithBearerToken(admin).ExpectStatus(http.StatusNoContent).Send(t)
+	require.Equal(t, []string{"stop payments/dev", "stop gone/old", "delete gone/old"}, host.done())
+
+	var logs api.AuditLogsResponse
+	server.Client().Get("/api/v1/audit?category=sandbox").WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &logs)
+	var audited []string
+	for _, entry := range logs.Entries {
+		line := entry.Action + " " + valueOf(entry.Namespace)
+		if valueOf(entry.NamespaceId) != "" {
+			line += " with its ID"
+		}
+		audited = append(audited, line)
+	}
+	assert.ElementsMatch(t, []string{"sandbox_stop payments with its ID", "sandbox_stop gone", "sandbox_delete gone"}, audited)
 }
