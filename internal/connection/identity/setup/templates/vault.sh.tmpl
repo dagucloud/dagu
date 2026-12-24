@@ -1,10 +1,4 @@
-{{- $rotated := "use a new one."}}
-{{- if not .ProviderExists}}{{$rotated = "make a new one for an auth mount that exists, since this one stops where there is one."}}{{end -}}
-{{notes .LocalSteps "VAULT_ADDR must already name the Vault of the role. The CLI sends your token there, so set it only to a Vault that you know." "The role trusts one sub of one Dagu server. A new role gets no policy but the default one. Add token_policies separately." "The auth mount serves this server alone: its configuration is replaced." (print "This document holds the keys that the server publishes now. After a key rotation, " $rotated)}}
-{{- if .ProviderExists}}
-#
-# A role that already trusts this sub keeps its claims and its policies.
-{{- end}}
+{{notes "VAULT_ADDR must already name the Vault of the role. The CLI sends your token there, so set it only to a Vault that you know." "The role trusts one sub of one Dagu server. A new role gets no policy but the default one. Add token_policies separately. A role that exists keeps its policies and the subs that it trusts already." "The auth mount serves this server alone. This document holds the keys that the server publishes now. After a key rotation, run a new one."}}
 (
 set -e
 address={{sh .Address}}
@@ -19,46 +13,51 @@ export VAULT_NAMESPACE={{sh .Namespace}}
 {{- else}}
 unset VAULT_NAMESPACE
 {{- end}}
-{{- if not .ProviderExists}}
-vault auth enable -path={{sh .Mount}} jwt
-{{- else}}
-exists_with() {
-  if found=$(vault read -field="$2" "$1" 2>&1); then
-    [ "$found" != "$3" ] || return 0
-    found="$1 exists with another $2: $found"
-  else
-    case $found in
-    "No value found at "*) return 1 ;;
-    esac
+{{template "exists" "No value found at "}}
+
+echo 'Once per server: the auth mount accepts the tokens of this Dagu server.' >&2
+mount={{sh .Mount}}
+if exists vault read "auth/$mount/config"; then
+  found=$(vault read -field=bound_issuer "auth/$mount/config")
+  if [ "$found" != {{sh .Issuer}} ]; then
+    echo "The auth mount $mount serves another issuer: $found. Give the identity another mount." >&2
+    exit 1
   fi
-  echo "$found" >&2
-  exit 1
-}
-role={{sh (print "auth/" .Mount "/role/" .Role)}}
-role_exists=
-exists_with {{sh (print "auth/" .Mount "/config")}} bound_issuer {{sh .Issuer}} || :
-if exists_with "$role" bound_subject {{sh .Subject}}; then
-  exists_with "$role" bound_audiences {{sh (print "[" .Audience "]")}}
-  claims=$(vault read -field=bound_claims "$role")
-  case $claims in
-  *{{sh (print "iss:" .Issuer " ")}}* | *{{sh (print "iss:" .Issuer "]")}}*) role_exists=1 ;;
+elif ! found=$(vault auth enable -path="$mount" jwt 2>&1); then
+  case $found in
+  *'path is already in use'*) ;;
   *)
-    echo "$role exists with another issuer in its bound_claims: $claims" >&2
+    echo "$found" >&2
     exit 1
     ;;
   esac
 fi
-{{- end}}
-vault write {{sh (print "auth/" .Mount "/config")}} - <<'EOF'
+vault write "auth/$mount/config" - <<'EOF'
 {{jsonIndent .Config}}
 EOF
-{{- if .ProviderExists}}
-if [ -n "$role_exists" ]; then
-  echo "$role already trusts this sub, and is kept as it is." >&2
-  exit
-fi
-{{- end}}
-vault write {{sh (print "auth/" .Mount "/role/" .Role)}} - <<'EOF'
+
+echo 'Per {{.Per}}: the role trusts its sub.' >&2
+role="auth/$mount/role/"{{sh .Role}}
+if ! exists vault read "$role"; then
+  vault write "$role" - <<'EOF'
 {{jsonIndent .RoleConfig}}
 EOF
+  exit
+fi
+audiences=$(vault read -format=json -field=bound_audiences "$role")
+claims=$(vault read -format=json -field=bound_claims "$role")
+case $audiences$claims in
+*{{sh (json .Audience)}}*{{sh (print "\"iss\": " (json .Issuer))}}*{{sh (json .Subject)}}*)
+  echo "$role trusts the sub already." >&2
+  ;;
+*{{sh (json .Audience)}}*{{sh (print "\"iss\": " (json .Issuer))}}*'"sub": ['*)
+  claims=$(printf '%s\n' "$claims" | sed {{sh (printf "s|\"sub\": \\[|&%s,|" (json .Subject))}})
+  printf '{"role_type": "jwt", "bound_claims": %s}\n' "$claims" | vault write "$role" -
+  ;;
+*)
+  echo "$role exists, and this setup did not make it. Give the identity another role." >&2
+  echo "Its bound_audiences are $audiences, and its bound_claims are $claims." >&2
+  exit 1
+  ;;
+esac
 )

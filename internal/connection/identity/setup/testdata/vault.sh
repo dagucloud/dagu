@@ -2,13 +2,11 @@
 # there, so set it only to a Vault that you know.
 #
 # The role trusts one sub of one Dagu server. A new role gets no policy but
-# the default one. Add token_policies separately.
+# the default one. Add token_policies separately. A role that exists keeps its
+# policies and the subs that it trusts already.
 #
-# The auth mount serves this server alone: its configuration is replaced.
-#
-# This document holds the keys that the server publishes now. After a key
-# rotation, make a new one for an auth mount that exists, since this one stops
-# where there is one.
+# The auth mount serves this server alone. This document holds the keys that
+# the server publishes now. After a key rotation, run a new one.
 #
 # While steps run on the host of the Dagu server, DAG authors can mint a token
 # with any sub. A condition on one DAG or one namespace binds them only when
@@ -23,8 +21,35 @@ fi
 export VAULT_ADDR
 unset VAULT_AGENT_ADDR VAULT_FORMAT
 export VAULT_NAMESPACE=admin/plant
-vault auth enable -path=dagu/osaka jwt
-vault write auth/dagu/osaka/config - <<'EOF'
+exists() {
+  if found=$("$@" 2>&1); then
+    return
+  fi
+  case $found in
+  *'No value found at '*) return 1 ;;
+  esac
+  echo "$found" >&2
+  exit 1
+}
+
+echo 'Once per server: the auth mount accepts the tokens of this Dagu server.' >&2
+mount=dagu/osaka
+if exists vault read "auth/$mount/config"; then
+  found=$(vault read -field=bound_issuer "auth/$mount/config")
+  if [ "$found" != 'https://dagu.osaka.example.com:8443/oidc' ]; then
+    echo "The auth mount $mount serves another issuer: $found. Give the identity another mount." >&2
+    exit 1
+  fi
+elif ! found=$(vault auth enable -path="$mount" jwt 2>&1); then
+  case $found in
+  *'path is already in use'*) ;;
+  *)
+    echo "$found" >&2
+    exit 1
+    ;;
+  esac
+fi
+vault write "auth/$mount/config" - <<'EOF'
 {
   "bound_issuer": "https://dagu.osaka.example.com:8443/oidc",
   "jwt_supported_algs": [
@@ -36,17 +61,41 @@ vault write auth/dagu/osaka/config - <<'EOF'
   ]
 }
 EOF
-vault write auth/dagu/osaka/role/nightly-backup - <<'EOF'
+
+echo 'Per DAG: the role trusts its sub.' >&2
+role="auth/$mount/role/"nightly-backup
+if ! exists vault read "$role"; then
+  vault write "$role" - <<'EOF'
 {
   "role_type": "jwt",
+  "user_claim": "sub",
   "bound_audiences": [
     "vault"
   ],
-  "bound_subject": "server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:namespace:ops:dag:etl/nightly-backup",
   "bound_claims": {
-    "iss": "https://dagu.osaka.example.com:8443/oidc"
-  },
-  "user_claim": "sub"
+    "iss": "https://dagu.osaka.example.com:8443/oidc",
+    "sub": [
+      "server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:namespace:ops:dag:etl/nightly-backup"
+    ]
+  }
 }
 EOF
+  exit
+fi
+audiences=$(vault read -format=json -field=bound_audiences "$role")
+claims=$(vault read -format=json -field=bound_claims "$role")
+case $audiences$claims in
+*'"vault"'*'"iss": "https://dagu.osaka.example.com:8443/oidc"'*'"server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:namespace:ops:dag:etl/nightly-backup"'*)
+  echo "$role trusts the sub already." >&2
+  ;;
+*'"vault"'*'"iss": "https://dagu.osaka.example.com:8443/oidc"'*'"sub": ['*)
+  claims=$(printf '%s\n' "$claims" | sed 's|"sub": \[|&"server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:namespace:ops:dag:etl/nightly-backup",|')
+  printf '{"role_type": "jwt", "bound_claims": %s}\n' "$claims" | vault write "$role" -
+  ;;
+*)
+  echo "$role exists, and this setup did not make it. Give the identity another role." >&2
+  echo "Its bound_audiences are $audiences, and its bound_claims are $claims." >&2
+  exit 1
+  ;;
+esac
 )

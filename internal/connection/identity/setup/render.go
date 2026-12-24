@@ -21,8 +21,8 @@ const commentWidth = 78
 var templateFiles embed.FS
 
 // keepTerraformFile is a note of every Terraform document.
-const keepTerraformFile = "Add the setup of another sub as a file of its own. " +
-	"Removing a block from this file destroys what it made."
+const keepTerraformFile = "Terraform needs the part that is per server in one place only. " +
+	"Leave it out of the setup of another DAG. Removing a block from a file destroys what it made."
 
 // templates returns the documents' templates. A template writes each value
 // through hcl or sh, since text/template itself escapes nothing, and each
@@ -34,8 +34,8 @@ var templates = sync.OnceValue(func() *template.Template {
 		"jsonIndent": indentedJSON,
 		"notes":      notes,
 		"sh":         cmdutil.ShellQuote,
-		"tfNotes": func(localSteps bool, texts ...string) string {
-			return notes(localSteps, append(texts, keepTerraformFile)...)
+		"tfNotes": func(texts ...string) string {
+			return notes(append(texts, keepTerraformFile)...)
 		},
 	}).ParseFS(templateFiles, "templates/*.tmpl"))
 })
@@ -62,11 +62,9 @@ func render(name string, data any) (string, error) {
 }
 
 // notes returns the head comment of a document: each text as a paragraph, and
-// TrustBoundary when steps run on the server's host.
-func notes(localSteps bool, texts ...string) string {
-	if localSteps {
-		texts = append(texts, TrustBoundary)
-	}
+// TrustBoundary.
+func notes(texts ...string) string {
+	texts = append(texts, TrustBoundary)
 	paragraphs := make([]string, len(texts))
 	for i, text := range texts {
 		paragraphs[i] = comment(text)

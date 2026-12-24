@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
 // update rewrites the golden files: go test -run '^TestDocuments$' . -update
@@ -44,104 +45,52 @@ const (
 	tenantID     = "11111111-2222-4333-8444-555555555555"
 	clientID     = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 	vaultAddress = "https://vault.example.com:8200"
-
-	templateURL = "https://example-bucket.s3.us-east-1.amazonaws.com/v0.0.0/dagu-identity-aws.yaml"
 )
-
-// generator renders the setup of a trust for one target.
-type generator func(*testing.T, setup.Trust) (*setup.Setup, error)
 
 // documentCase is a setup whose documents are kept in testdata.
 type documentCase struct {
-	name     string
-	trust    setup.Trust
-	generate generator
+	name            string
+	issuer, subject string
+	target          ir.IdentityTarget
 }
 
-func (tc documentCase) setup(t *testing.T) *setup.Setup {
+// setUp returns the setup of target for the tokens of issuer with subject.
+func setUp(t *testing.T, issuer, subject string, target ir.IdentityTarget) (*setup.Setup, error) {
 	t.Helper()
-	got, err := tc.generate(t, tc.trust)
-	require.NoError(t, err)
-	return got
+	return setup.For(target, issuer, subject, fixture(t, "jwks.json"))
 }
 
-func aws(target setup.AWSTarget) generator {
-	return func(_ *testing.T, trust setup.Trust) (*setup.Setup, error) {
-		return setup.AWS(trust, target)
-	}
+func awsRole(arn string) ir.IdentityTarget {
+	return ir.IdentityTarget{Provider: ir.IdentityProviderAWS, AWS: &ir.AWSIdentity{RoleARN: arn}}
 }
 
-func gcp(target setup.GCPTarget) generator {
-	return func(t *testing.T, trust setup.Trust) (*setup.Setup, error) {
-		return setup.GCP(trust, target, fixture(t, "jwks.json"))
-	}
+func gcpProvider(target ir.GCPIdentity) ir.IdentityTarget {
+	return ir.IdentityTarget{Provider: ir.IdentityProviderGCP, GCP: &target}
 }
 
-func azure(target setup.AzureTarget) generator {
-	return func(_ *testing.T, trust setup.Trust) (*setup.Setup, error) {
-		return setup.Azure(trust, target)
-	}
+func azureClient(tenant, client string) ir.IdentityTarget {
+	return ir.IdentityTarget{Provider: ir.IdentityProviderAzure, Azure: &ir.AzureIdentity{TenantID: tenant, ClientID: client}}
 }
 
-func managedIdentity(group, name string) setup.AzureTarget {
-	identity := &setup.AzureManagedIdentity{ResourceGroup: group, Name: name}
-	return setup.AzureTarget{TenantID: tenantID, ClientID: clientID, ManagedIdentity: identity}
+func vaultRole(target ir.VaultIdentity) ir.IdentityTarget {
+	return ir.IdentityTarget{Provider: ir.IdentityProviderVault, Audience: vaultAudience, Vault: &target}
 }
 
-func vault(target setup.VaultTarget) generator {
-	return func(t *testing.T, trust setup.Trust) (*setup.Setup, error) {
-		return setup.Vault(trust, target, fixture(t, "jwks.json"))
-	}
+func withAudience(target ir.IdentityTarget, audience string) ir.IdentityTarget {
+	target.Audience = audience
+	return target
 }
 
 var documentCases = []documentCase{
-	{
-		name:     "aws",
-		trust:    setup.Trust{Issuer: cloudIssuer, Subject: dagSubject, Audience: awsAudience, LocalSteps: true},
-		generate: aws(setup.AWSTarget{RoleARN: roleARN, Region: "ap-northeast-1", TemplateURL: templateURL}),
-	},
-	{
-		name:     "aws-existing-provider",
-		trust:    setup.Trust{Issuer: cloudIssuer, Subject: serverSubject, Audience: awsAudience, ProviderExists: true},
-		generate: aws(setup.AWSTarget{RoleARN: "arn:aws:iam::111122223333:role/ci/dagu,backup+1@x"}),
-	},
-	{
-		name:     "gcp",
-		trust:    setup.Trust{Issuer: ownIssuer, Subject: namespaceSubject, Audience: gcpAudience, LocalSteps: true},
-		generate: gcp(setup.GCPTarget{PoolProvider: poolProvider, Project: "example-plant"}),
-	},
-	{
-		name:  "gcp-service-account",
-		trust: setup.Trust{Issuer: ownIssuer, Subject: namespaceSubject, Audience: gcpAudience},
-		generate: gcp(setup.GCPTarget{
-			PoolProvider: poolProvider, ServiceAccount: "loader@example-plant.iam.gserviceaccount.com", PoolExists: true,
-		}),
-	},
-	{
-		name:     "gcp-existing-provider",
-		trust:    setup.Trust{Issuer: ownIssuer, Subject: namespaceSubject, Audience: gcpAudience, ProviderExists: true},
-		generate: gcp(setup.GCPTarget{PoolProvider: poolProvider}),
-	},
-	{
-		name:     "azure",
-		trust:    setup.Trust{Issuer: cloudIssuer, Subject: namespaceSubject, Audience: azureAudience, LocalSteps: true},
-		generate: azure(setup.AzureTarget{TenantID: tenantID, ClientID: clientID}),
-	},
-	{
-		name:     "azure-managed-identity",
-		trust:    setup.Trust{Issuer: cloudIssuer, Subject: dagSubject, Audience: azureAudience},
-		generate: azure(managedIdentity("rg_(plant)", "dagu-loader")),
-	},
-	{
-		name:     "vault",
-		trust:    setup.Trust{Issuer: ownIssuer, Subject: dagSubject, Audience: vaultAudience, LocalSteps: true},
-		generate: vault(setup.VaultTarget{Address: vaultAddress + "/", Mount: "dagu/osaka/", Role: "nightly-backup", Namespace: "admin/plant/"}),
-	},
-	{
-		name:     "vault-existing-mount",
-		trust:    setup.Trust{Issuer: ownIssuer, Subject: serverSubject, Audience: vaultAudience, ProviderExists: true},
-		generate: vault(setup.VaultTarget{Address: vaultAddress, Mount: "jwt", Role: "dagu"}),
-	},
+	{"aws", cloudIssuer, dagSubject, awsRole(roleARN)},
+	{"gcp", ownIssuer, namespaceSubject, gcpProvider(ir.GCPIdentity{PoolProvider: poolProvider, Project: "example-plant"})},
+	{"gcp-service-account", ownIssuer, serverSubject, gcpProvider(ir.GCPIdentity{
+		PoolProvider: poolProvider, ServiceAccount: "loader@example-plant.iam.gserviceaccount.com",
+	})},
+	{"azure", cloudIssuer, namespaceSubject, azureClient(tenantID, clientID)},
+	{"vault", ownIssuer, dagSubject, vaultRole(ir.VaultIdentity{
+		Address: vaultAddress + "/", Mount: "dagu/osaka", Role: "nightly-backup", Namespace: "admin/plant/",
+	})},
 }
 
 // caseNamed returns the setup of the case with the name.
@@ -149,7 +98,9 @@ func caseNamed(t *testing.T, name string) *setup.Setup {
 	t.Helper()
 	for _, tc := range documentCases {
 		if tc.name == name {
-			return tc.setup(t)
+			got, err := setUp(t, tc.issuer, tc.subject, tc.target)
+			require.NoError(t, err)
+			return got
 		}
 	}
 	t.Fatalf("no case %q", name)
@@ -161,42 +112,41 @@ func TestDocuments(t *testing.T) {
 	for _, tc := range documentCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := tc.setup(t)
-			documents := map[string]string{tc.name + ".tf": got.Terraform, tc.name + ".sh": got.CLI}
-			if got.CloudFormation != nil {
-				documents[tc.name+".cloudformation.sh"] = got.CloudFormation.CLI
-			}
-			for name, document := range documents {
+			got := caseNamed(t, tc.name)
+			for name, document := range map[string]string{tc.name + ".tf": got.Terraform, tc.name + ".sh": got.CLI} {
 				assertGolden(t, name, document)
 				// Each form is applied alone, so each pins all three claims.
-				assert.Contains(t, document, strings.TrimPrefix(tc.trust.Issuer, "https://"), name)
-				assert.Contains(t, document, tc.trust.Subject, name)
-				assert.Contains(t, document, tc.trust.Audience, name)
+				assert.Contains(t, document, strings.TrimPrefix(tc.issuer, "https://"), name)
+				assert.Contains(t, document, tc.subject, name)
+				assert.Contains(t, document, tc.target.WithDefaults().Audience, name)
 				assertPasteableComments(t, name, document)
-				assert.Equal(t, tc.trust.LocalSteps, strings.Contains(commentText(document), setup.TrustBoundary), name)
+				assert.Contains(t, commentText(document), setup.TrustBoundary, name)
 			}
 		})
 	}
 }
 
 // Each script runs in a real shell with stand-ins for the clouds' CLIs, which
-// record what they are given.
+// record the calls that change the cloud.
 func TestCLICalls(t *testing.T) {
 	t.Parallel()
 
 	t.Run("AWS", func(t *testing.T) {
 		t.Parallel()
-		calls := runScript(t, caseNamed(t, "aws").CLI)
+		script := caseNamed(t, "aws").CLI
+		calls := runScript(t, script)
 		require.Len(t, calls, 2)
 		// The AWS CLI fetches the value of a flag that is a URL, which an
 		// audience can be. It takes the JSON as it is.
 		require.Equal(t, []string{"aws", "iam", "create-open-id-connect-provider", "--cli-input-json"}, calls[0].args[:4])
 		assert.JSONEq(t, `{"Url": "`+cloudIssuer+`", "ClientIDList": ["`+awsAudience+`"]}`, calls[0].args[4])
+		assert.Equal(t, "create-role", calls[1].args[2])
+		const providerARN = "arn:aws:iam::111122223333:oidc-provider/console.dagu.sh/oidc/servers/" + serverID
 		assert.JSONEq(t, `{
 			"Version": "2012-10-17",
 			"Statement": [{
 				"Effect": "Allow",
-				"Principal": {"Federated": "arn:aws:iam::111122223333:oidc-provider/console.dagu.sh/oidc/servers/`+serverID+`"},
+				"Principal": {"Federated": "`+providerARN+`"},
 				"Action": "sts:AssumeRoleWithWebIdentity",
 				"Condition": {"StringEquals": {
 					"console.dagu.sh/oidc/servers/`+serverID+`:aud": "sts.amazonaws.com",
@@ -204,12 +154,32 @@ func TestCLICalls(t *testing.T) {
 				}}
 			}]
 		}`, calls[1].flag(t, "--assume-role-policy-document"))
+
+		// The policy that the AWS CLI merged replaces the one of a role that
+		// exists, once.
+		again := []string{"STUB_EXISTS=get-open-id-connect-provider get-role", "STUB_ROLE_ARN=" + roleARN}
+		calls = runScript(t, script, append(again, "STUB_TRUSTING=0")...)
+		require.Len(t, calls, 2)
+		assert.Equal(t, "add-client-id-to-open-id-connect-provider", calls[0].args[2])
+		assert.JSONEq(t, `{"OpenIDConnectProviderArn": "`+providerARN+`", "ClientID": "`+awsAudience+`"}`, calls[0].args[4])
+		assert.Equal(t, "update-assume-role-policy", calls[1].args[2])
+		assert.Equal(t, "merged", calls[1].flag(t, "--policy-document"))
+		require.Len(t, runScript(t, script, append(again, "STUB_TRUSTING=1")...), 1, "a role that trusts the sub")
+
+		assert.Len(t, failingScript(t, script, append(again, "STUB_ROLE_ARN=arn:aws:iam::111122223333:role/ci/dagu-backup")...), 1,
+			"a role of the name on another path")
+		assert.Empty(t, failingScript(t, script, "STUB_ACCOUNT=444455556666"), "a trust in the wrong account is a hole")
+		assert.Empty(t, failingScript(t, script, "STUB_READ_ERROR=AccessDenied"), "a provider that cannot be read")
 	})
 
 	t.Run("GCP", func(t *testing.T) {
 		t.Parallel()
-		calls := runScript(t, caseNamed(t, "gcp").CLI, "DAGU_ROLE=roles/bigquery.dataEditor")
+		script := caseNamed(t, "gcp").CLI
+		const role = "DAGU_ROLE=roles/bigquery.dataEditor"
+		calls := runScript(t, script, role)
 		require.Len(t, calls, 3)
+		assert.Equal(t, []string{"gcloud", "iam", "workload-identity-pools", "create", pool}, calls[0].args)
+		assert.Contains(t, calls[1].args, "create-oidc")
 		// The pool's providers share one space of subjects. Without the
 		// server in the condition, another server could sign for this one.
 		assert.Equal(t, `assertion.sub == "`+serverSubject+`" || assertion.sub.startsWith("`+serverSubject+`:")`,
@@ -218,22 +188,53 @@ func TestCLICalls(t *testing.T) {
 		assert.NoFileExists(t, calls[1].flag(t, "--jwk-json-path"))
 		assert.Equal(t, "roles/bigquery.dataEditor", calls[2].flag(t, "--role"))
 		assert.Equal(t, "principal://iam.googleapis.com/"+pool+"/subject/"+namespaceSubject, calls[2].flag(t, "--member"))
+
+		calls = runScript(t, script, role, "STUB_EXISTS=pools?describe")
+		require.Len(t, calls, 2, "a pool that another server has a provider in")
+		assert.Contains(t, calls[0].args, "create-oidc")
+
+		// The CLI updates a whole provider, which may serve another login.
+		provider := []string{role, "STUB_EXISTS=providers?describe"}
+		assert.Empty(t, failingScript(t, script, append(provider, "STUB_ISSUER=https://token.actions.example.com")...))
+		for existing, want := range map[string]string{
+			gcpAudience:                     gcpAudience,
+			"https://other.example":         "https://other.example," + gcpAudience,
+			gcpAudience + "/other,and-more": gcpAudience + "/other,and-more," + gcpAudience,
+			// Google takes the provider's name while the list is empty.
+			"": "//iam.googleapis.com/" + poolProvider + "," + gcpAudience,
+		} {
+			calls := runScript(t, script, append(provider, "STUB_AUDIENCES="+existing)...)
+			require.Len(t, calls, 2)
+			assert.Contains(t, calls[0].args, "update-oidc")
+			assert.Equal(t, want, calls[0].flag(t, "--allowed-audiences"))
+		}
+
+		assert.Empty(t, failingScript(t, script), "the admin has not chosen the role")
+		assert.Empty(t, failingScript(t, script, role, "STUB_READ_ERROR=PERMISSION_DENIED"), "a provider that cannot be read")
 	})
 
 	t.Run("Azure", func(t *testing.T) {
 		t.Parallel()
-		calls := append(runScript(t, caseNamed(t, "azure").CLI), runScript(t, caseNamed(t, "azure-managed-identity").CLI)...)
-		require.Len(t, calls, 2)
-		assert.Equal(t, clientID, calls[0].flag(t, "--id"))
-		assert.JSONEq(t, `{"name": "dagu-namespace-plant-334a2ecd", "issuer": "`+cloudIssuer+`", "subject": "`+namespaceSubject+`",
-			"audiences": ["`+azureAudience+`"]}`, calls[0].flag(t, "--parameters"))
-		assert.Subset(t, calls[1].args, []string{"--identity-name=dagu-loader", "--resource-group=rg_(plant)",
-			"--issuer=" + cloudIssuer, "--subject=" + dagSubject, "--audiences=" + azureAudience})
+		script := caseNamed(t, "azure").CLI
+		for change, env := range map[string]string{"create": "", "update": "STUB_CREDENTIAL=dagu-namespace-plant-334a2ecd"} {
+			calls := runScript(t, script, env)
+			require.Len(t, calls, 1)
+			assert.Equal(t, []string{"az", "ad", "app", "federated-credential", change, "--id=" + clientID}, calls[0].args[:6])
+			assert.JSONEq(t, `{"name": "dagu-namespace-plant-334a2ecd", "issuer": "`+cloudIssuer+`", "subject": "`+namespaceSubject+`",
+				"audiences": ["`+azureAudience+`"]}`, calls[0].flag(t, "--parameters"))
+		}
+		calls := runScript(t, script, "STUB_MANAGED_IDENTITY=/subscriptions/"+tenantID+
+			"/resourcegroups/rg_(plant)/providers/Microsoft.ManagedIdentity/userAssignedIdentities/dagu-loader")
+		require.Len(t, calls, 1)
+		assert.Equal(t, []string{"az", "identity", "federated-credential", "create", "--name=dagu-namespace-plant-334a2ecd",
+			"--identity-name=dagu-loader", "--resource-group=rg_(plant)", "--subscription=" + tenantID,
+			"--issuer=" + cloudIssuer, "--subject=" + namespaceSubject, "--audiences=" + azureAudience}, calls[0].args)
 	})
 
 	t.Run("Vault", func(t *testing.T) {
 		t.Parallel()
-		calls := runScript(t, caseNamed(t, "vault").CLI, "VAULT_ADDR="+vaultAddress+"/")
+		script := caseNamed(t, "vault").CLI
+		calls := runScript(t, script, "VAULT_ADDR="+vaultAddress+"/")
 		require.Len(t, calls, 3)
 		assert.Equal(t, vaultAddress+"/ admin/plant  ", calls[0].vaultEnv)
 		var config struct {
@@ -245,139 +246,95 @@ func TestCLICalls(t *testing.T) {
 		assert.Equal(t, strings.TrimSpace(string(fixture(t, "keys.pem"))), strings.Join(config.PublicKeys, "\n"))
 		assert.JSONEq(t, `{
 			"role_type": "jwt",
+			"user_claim": "sub",
 			"bound_audiences": ["vault"],
-			"bound_subject": "`+dagSubject+`",
-			"bound_claims": {"iss": "`+ownIssuer+`"},
-			"user_claim": "sub"
+			"bound_claims": {"iss": "`+ownIssuer+`", "sub": ["`+dagSubject+`"]}
 		}`, calls[2].stdin)
-	})
 
-	t.Run("Refused", func(t *testing.T) {
-		t.Parallel()
-		assert.Empty(t, failingScript(t, caseNamed(t, "gcp").CLI), "the admin has not chosen the role")
-		// A trust in the wrong account or subscription is a hole.
-		assert.Empty(t, failingScript(t, caseNamed(t, "aws").CLI, "STUB_ACCOUNT=444455556666"))
-		assert.Empty(t, failingScript(t, caseNamed(t, "aws").CloudFormation.CLI, "STUB_ACCOUNT=444455556666"))
-		assert.Empty(t, failingScript(t, caseNamed(t, "azure-managed-identity").CLI, "STUB_CLIENT_ID="+tenantID))
 		// The CLI would send the admin's token to a Vault that the DAG names.
-		assert.Empty(t, failingScript(t, caseNamed(t, "vault").CLI, "VAULT_ADDR=https://vault.example.org"))
-		// A mount that cannot be enabled may already serve other logins.
-		assert.Len(t, failingScript(t, caseNamed(t, "vault").CLI, "STUB_FAILS=1"), 1)
+		assert.Empty(t, failingScript(t, script, "VAULT_ADDR=https://vault.example.org"))
+		assert.Len(t, runScript(t, script, "STUB_FAILS=path is already in use at jwt/"), 3, "a mount without a configuration")
+		assert.Len(t, failingScript(t, script, "STUB_FAILS=permission denied"), 1)
+		assert.Empty(t, failingScript(t, script, "STUB_READ_ERROR=permission denied"), "a mount that cannot be read")
+		assert.Empty(t, failingScript(t, script, "STUB_EXISTS=/config", "STUB_ISSUER=https://gitlab.example.com"), "a mount of another issuer")
 	})
 
-	// The CLI updates a whole provider, which may serve another login.
-	t.Run("GCPExistingProvider", func(t *testing.T) {
+	// A write to a role replaces each field that it names, so the script writes
+	// back what the role trusted, with the claims that an admin narrowed it by.
+	t.Run("VaultRole", func(t *testing.T) {
 		t.Parallel()
-		script := caseNamed(t, "gcp-existing-provider").CLI
-		role := []string{"DAGU_PROJECT=example-plant", "DAGU_ROLE=roles/viewer"}
-		assert.Empty(t, failingScript(t, script, append(role, "STUB_ISSUER=https://token.actions.example.com")...))
-		for existing, want := range map[string]string{
-			gcpAudience:                     gcpAudience,
-			"https://other.example":         "https://other.example," + gcpAudience,
-			gcpAudience + "/other,and-more": gcpAudience + "/other,and-more," + gcpAudience,
-			// Google takes the provider's name while the list is empty.
-			"": "//iam.googleapis.com/" + poolProvider + "," + gcpAudience,
+		script := caseNamed(t, "vault").CLI
+		role := func(audiences, claims string) []string {
+			return []string{"STUB_EXISTS=/config /role/", "STUB_AUDIENCES=" + audiences, "STUB_CLAIMS=" + claims}
+		}
+		claims := func(subjects string) string {
+			return "{\n  \"iss\": \"" + ownIssuer + "\",\n  \"root_dag\": \"dag:etl\",\n  \"sub\": " + subjects + "\n}"
+		}
+		const audiences = "[\n  \"other\",\n  \"vault\"\n]"
+
+		calls := runScript(t, script, role(audiences, claims("[\n    \""+dagSubject+"-2\"\n  ]"))...)
+		require.Len(t, calls, 2)
+		assert.JSONEq(t, `{"role_type": "jwt", "bound_claims": {
+			"iss": "`+ownIssuer+`", "root_dag": "dag:etl", "sub": ["`+dagSubject+`", "`+dagSubject+`-2"]
+		}}`, calls[1].stdin)
+		require.Len(t, runScript(t, script, role(audiences, claims("[\n    \""+dagSubject+"\"\n  ]"))...), 1, "a role that trusts the sub")
+
+		for name, env := range map[string][]string{
+			"another audience":  role("[\n  \"other\"\n]", claims("[\n    \"x\"\n  ]")),
+			"one bound subject": role(audiences, "{\n  \"iss\": \""+ownIssuer+"\"\n}"),
+			"another issuer":    role(audiences, "{\n  \"iss\": \""+ownIssuer+"/old\",\n  \"sub\": [\n    \"x\"\n  ]\n}"),
+			"no claims":         role(audiences, "null"),
 		} {
-			calls := runScript(t, script, append(role, "STUB_AUDIENCES="+existing)...)
-			require.Len(t, calls, 2)
-			assert.Equal(t, want, calls[0].flag(t, "--allowed-audiences"))
+			assert.Len(t, failingScript(t, script, env...), 1, name)
 		}
-	})
-
-	// Vault merges a write into a role, which would hand its policies to
-	// another DAG, and replaces the configuration of a mount.
-	t.Run("VaultExistingMount", func(t *testing.T) {
-		t.Parallel()
-		script := caseNamed(t, "vault-existing-mount").CLI
-		calls := runScript(t, script)
-		require.Len(t, calls, 2, "new role")
-		assert.Equal(t, vaultAddress+"   ", calls[0].vaultEnv, "the DAG logs in without a namespace")
-		// The admin may have narrowed the role with claims of their own.
-		role := func(audience, claims string) []string {
-			return []string{"STUB_READ_ERROR=", "STUB_SUBJECT=" + serverSubject, "STUB_AUDIENCES=[" + audience + "]", "STUB_CLAIMS=map[" + claims + "]"}
-		}
-		for _, claims := range []string{"iss:" + ownIssuer, "iss:" + ownIssuer + " root_dag:etl", "dag:etl iss:" + ownIssuer} {
-			calls = runScript(t, script, role(vaultAudience, claims)...)
-			require.Len(t, calls, 1, "role of this trust with %s", claims)
-			assert.Contains(t, calls[0].args, "auth/jwt/config")
-		}
-		assert.Empty(t, failingScript(t, script, role("other", "iss:"+ownIssuer)...), "role of another audience")
-		// Every login would fail with a role that pins the server's old issuer.
-		for _, claims := range []string{"iss:https://old.example.com", "iss:" + ownIssuer + "/old", "root_dag:etl"} {
-			assert.Empty(t, failingScript(t, script, role(vaultAudience, claims)...), "role with %s", claims)
-		}
-		assert.Empty(t, failingScript(t, script, "STUB_READ_ERROR=", "STUB_SUBJECT="+dagSubject), "role of another sub")
-		assert.Empty(t, failingScript(t, script, "STUB_READ_ERROR=", "STUB_SUBJECT="), "role of any sub")
-		assert.Empty(t, failingScript(t, script, "STUB_READ_ERROR=permission denied"), "role that cannot be read")
-		assert.Empty(t, failingScript(t, script, "STUB_ISSUER=https://gitlab.example.com"), "mount of another issuer")
 	})
 }
 
 // IAM allows any printable character in the path of a role, so a valid ARN
-// can hold what a shell, HCL, and a URL each read as syntax.
+// can hold what a shell and HCL each read as syntax.
 func TestRolePathStaysData(t *testing.T) {
 	t.Parallel()
-	const path = `/'$(touch${IFS}pwned)'"` + "`id`" + `;&|#%{if}${file("x")}\n&param_Subject=*/`
-	got, err := setup.AWS(
-		setup.Trust{Issuer: cloudIssuer, Subject: dagSubject, Audience: awsAudience},
-		setup.AWSTarget{RoleARN: "arn:aws:iam::111122223333:role" + path + "backup", TemplateURL: templateURL},
-	)
+	const path = `/'$(id>pwned)'"` + "`id`" + `;&|#%{if}\n*/`
+	got, err := setUp(t, cloudIssuer, dagSubject, awsRole("arn:aws:iam::111122223333:role"+path+"backup"))
 	require.NoError(t, err)
 
 	calls := runScript(t, got.CLI)
 	require.Len(t, calls, 2)
 	assert.Equal(t, path, calls[1].flag(t, "--path"))
 	assert.Equal(t, "backup", calls[1].flag(t, "--role-name"))
-
-	created := createdStack(t, got.CloudFormation, runScript(t, got.CloudFormation.CLI))
-	assert.Equal(t, path, created.parameters["RolePath"])
-
 	assert.Contains(t, got.Terraform,
-		`  path = "/'$(touch$${IFS}pwned)'\"`+"`id`"+`;&|#%%{if}$${file(\"x\")}\\n&param_Subject=*/"`+"\n")
-
-	parameters := linkParameters(t, got.CloudFormation.QuickCreateLink)
-	assert.Equal(t, []string{path}, parameters["param_RolePath"])
-	assert.Equal(t, []string{dagSubject}, parameters["param_Subject"])
+		`  path = "/'$(id>pwned)'\"`+"`id`"+`;&|#%%{if}\\n*/"`+"\n")
 }
 
 // A name that Dagu never puts in a sub, and a setting that the cloud never
 // takes, yield an error that names it, and no document.
 func TestHostileSettings(t *testing.T) {
 	t.Parallel()
-	valid := setup.Trust{Issuer: cloudIssuer, Subject: dagSubject, Audience: awsAudience}
-	withSubject := func(subject string) setup.Trust {
-		return setup.Trust{Issuer: cloudIssuer, Subject: subject, Audience: awsAudience}
-	}
-	awsRole := aws(setup.AWSTarget{RoleARN: roleARN})
 	for _, v := range []string{
 		`'; curl evil.example; '`, "$(id)", "`id`", `"`, `\`, `${file("x")}`, "%{if true}", "a\nb", "\n", " ", "*", "?a=b", "#", "é",
 	} {
 		for _, tc := range []struct {
-			setting  string
-			trust    setup.Trust
-			generate generator
+			setting string
+			subject string
+			target  ir.IdentityTarget
 		}{
-			{"sub", withSubject("server:" + v), awsRole},
-			{"sub", withSubject(serverSubject + ":namespace:" + v), awsRole},
-			{"sub", withSubject(serverSubject + ":namespace:ops:dag:" + v), awsRole},
-			{"sub", withSubject(dagSubject + v), awsRole},
-			{"audience", setup.Trust{Issuer: cloudIssuer, Subject: dagSubject, Audience: awsAudience + v}, awsRole},
-			{"role_arn", valid, aws(setup.AWSTarget{RoleARN: roleARN + v})},
-			{"region", valid, aws(setup.AWSTarget{RoleARN: roleARN, Region: "us-east-1" + v})},
-			{"template URL", valid, aws(setup.AWSTarget{RoleARN: roleARN, TemplateURL: templateURL + v})},
-			{"pool_provider", valid, gcp(setup.GCPTarget{PoolProvider: poolProvider + v})},
-			{"service_account", valid, gcp(setup.GCPTarget{PoolProvider: poolProvider, ServiceAccount: v + "@p.iam.gserviceaccount.com"})},
-			{"project", valid, gcp(setup.GCPTarget{PoolProvider: poolProvider, Project: "plant" + v})},
-			{"tenant_id", valid, azure(setup.AzureTarget{TenantID: tenantID + v, ClientID: clientID})},
-			{"client_id", valid, azure(setup.AzureTarget{TenantID: tenantID, ClientID: clientID + v})},
-			{"resource group", valid, azure(managedIdentity("rg"+v, "dagu"))},
-			{"managed identity", valid, azure(managedIdentity("rg", "dagu"+v))},
-			{"address", valid, vault(setup.VaultTarget{Address: vaultAddress + v, Mount: "jwt", Role: "dagu"})},
-			{"mount", valid, vault(setup.VaultTarget{Address: vaultAddress, Mount: "jwt" + v, Role: "dagu"})},
-			{"role", valid, vault(setup.VaultTarget{Address: vaultAddress, Mount: "jwt", Role: "dagu" + v})},
-			{"vault_namespace", valid, vault(setup.VaultTarget{Address: vaultAddress, Mount: "jwt", Role: "dagu", Namespace: "admin" + v})},
+			{"sub", "server:" + v, awsRole(roleARN)},
+			{"sub", serverSubject + ":namespace:" + v, awsRole(roleARN)},
+			{"sub", serverSubject + ":namespace:ops:dag:" + v, awsRole(roleARN)},
+			{"sub", dagSubject + v, awsRole(roleARN)},
+			{"audience", dagSubject, withAudience(awsRole(roleARN), awsAudience+v)},
+			{"role_arn", dagSubject, awsRole(roleARN + v)},
+			{"pool_provider", dagSubject, gcpProvider(ir.GCPIdentity{PoolProvider: poolProvider + v})},
+			{"service_account", dagSubject, gcpProvider(ir.GCPIdentity{PoolProvider: poolProvider, ServiceAccount: v + "@p.iam.gserviceaccount.com"})},
+			{"project", dagSubject, gcpProvider(ir.GCPIdentity{PoolProvider: poolProvider, Project: "plant" + v})},
+			{"tenant_id", dagSubject, azureClient(tenantID+v, clientID)},
+			{"client_id", dagSubject, azureClient(tenantID, clientID+v)},
+			{"address", dagSubject, vaultRole(ir.VaultIdentity{Address: vaultAddress + v, Role: "dagu"})},
+			{"mount", dagSubject, vaultRole(ir.VaultIdentity{Address: vaultAddress, Mount: "jwt" + v, Role: "dagu"})},
+			{"role", dagSubject, vaultRole(ir.VaultIdentity{Address: vaultAddress, Role: "dagu" + v})},
+			{"vault_namespace", dagSubject, vaultRole(ir.VaultIdentity{Address: vaultAddress, Role: "dagu", Namespace: "admin" + v})},
 		} {
-			got, err := tc.generate(t, tc.trust)
+			got, err := setUp(t, cloudIssuer, tc.subject, tc.target)
 			assert.ErrorContains(t, err, tc.setting+" ", "%s with %q", tc.setting, v)
 			assert.Nil(t, got, "%s with %q", tc.setting, v)
 		}
@@ -388,20 +345,20 @@ func TestHostileSettings(t *testing.T) {
 // reads some of them as syntax.
 func TestIssuerStaysData(t *testing.T) {
 	t.Parallel()
-	for name, generate := range map[string]generator{
-		"AWS":   aws(setup.AWSTarget{RoleARN: roleARN}),
-		"GCP":   gcp(setup.GCPTarget{PoolProvider: poolProvider, ServiceAccount: "a@p.iam.gserviceaccount.com"}),
-		"Azure": azure(setup.AzureTarget{TenantID: tenantID, ClientID: clientID}),
-		"Vault": vault(setup.VaultTarget{Address: vaultAddress, Mount: "jwt", Role: "dagu"}),
+	for _, target := range []ir.IdentityTarget{
+		awsRole(roleARN),
+		gcpProvider(ir.GCPIdentity{PoolProvider: poolProvider, ServiceAccount: "a@p.iam.gserviceaccount.com"}),
+		azureClient(tenantID, clientID),
+		vaultRole(ir.VaultIdentity{Address: vaultAddress, Role: "dagu"}),
 	} {
-		got, err := generate(t, setup.Trust{Issuer: oddIssuer, Subject: dagSubject, Audience: awsAudience})
-		require.NoError(t, err, name)
+		got, err := setUp(t, oddIssuer, dagSubject, target)
+		require.NoError(t, err, target.Provider)
 		var sent strings.Builder
 		for _, call := range runScript(t, got.CLI) {
 			sent.WriteString(strings.Join(call.args, "\n") + call.stdin)
 		}
-		assert.Contains(t, sent.String(), oddIssuer, name)
-		assert.Contains(t, got.Terraform, `"`+oddIssuer+`"`, name)
+		assert.Contains(t, sent.String(), oddIssuer, target.Provider)
+		assert.Contains(t, got.Terraform, `"`+oddIssuer+`"`, target.Provider)
 	}
 }
 
@@ -415,8 +372,7 @@ func TestUnusableIssuer(t *testing.T) {
 		"https://dagu.example.com/${x}", "https://dagu.example.com/<a>", "https://dagu.example.com/oidc%", "https://dagu.example.com/%zz",
 		"https://dagu.example.com/é",
 	} {
-		got, err := vault(setup.VaultTarget{Address: vaultAddress, Mount: "jwt", Role: "dagu"})(
-			t, setup.Trust{Issuer: issuer, Subject: dagSubject, Audience: vaultAudience})
+		got, err := setUp(t, issuer, dagSubject, vaultRole(ir.VaultIdentity{Address: vaultAddress, Role: "dagu"}))
 		assert.ErrorContains(t, err, "issuer ", "%q", issuer)
 		assert.Nil(t, got, "%q", issuer)
 	}
@@ -427,8 +383,8 @@ func TestUnusableIssuer(t *testing.T) {
 func TestVaultPathsStayInPlace(t *testing.T) {
 	t.Parallel()
 	generate := func(mount, namespace string) error {
-		_, err := setup.Vault(setup.Trust{Issuer: ownIssuer, Subject: dagSubject, Audience: vaultAudience},
-			setup.VaultTarget{Address: vaultAddress, Mount: mount, Role: "dagu", Namespace: namespace}, fixture(t, "jwks.json"))
+		_, err := setUp(t, ownIssuer, dagSubject,
+			vaultRole(ir.VaultIdentity{Address: vaultAddress, Mount: mount, Role: "dagu", Namespace: namespace}))
 		return err
 	}
 	for _, path := range []string{"..", ".", "jwt/../../sys/policies/acl", "../sys", "jwt/./x", "jwt/.."} {
@@ -439,66 +395,69 @@ func TestVaultPathsStayInPlace(t *testing.T) {
 }
 
 // An admin keeps the setups of several DAGs in one directory, where two blocks
-// of one name are an error.
+// of one name are an error. So the part per server has the same names in each,
+// and the part per DAG has names of its own.
 func TestTerraformNames(t *testing.T) {
 	t.Parallel()
-	// blocks returns the heads of the blocks of a DAG's setup.
-	blocks := func(subject string, generate generator) []string {
-		got, err := generate(t, setup.Trust{Issuer: cloudIssuer, Subject: subject, Audience: awsAudience})
+	// blocks returns the heads of the blocks per server and per DAG.
+	blocks := func(subject string, target ir.IdentityTarget) (server, dag []string) {
+		got, err := setUp(t, cloudIssuer, subject, target)
 		require.NoError(t, err)
-		return regexp.MustCompile(`(?m)^(?:resource|data|variable) .*\{$`).FindAllString(got.Terraform, -1)
+		head := regexp.MustCompile(`(?m)^(?:resource|data|variable) .*\{$`)
+		perServer, perDAG, ok := strings.Cut(got.Terraform, "\n# Per DAG:")
+		require.True(t, ok)
+		return head.FindAllString(perServer, -1), head.FindAllString(perDAG, -1)
 	}
-	awsRole := func(name string) generator { return aws(setup.AWSTarget{RoleARN: roleARN + name}) }
-	vaultRole := func(name string) generator {
-		return vault(setup.VaultTarget{Address: vaultAddress, Mount: "jwt", Role: name})
+	vaultNamed := func(role string) ir.IdentityTarget {
+		return vaultRole(ir.VaultIdentity{Address: vaultAddress, Role: role})
 	}
-	gcpProject := gcp(setup.GCPTarget{PoolProvider: poolProvider})
-	azureApplication := azure(setup.AzureTarget{TenantID: tenantID, ClientID: clientID})
 	const otherSubject = dagSubject + "-2"
-	for name, pair := range map[string][2][]string{
-		"AWS":   {blocks(dagSubject, awsRole("")), blocks(otherSubject, awsRole("-2"))},
-		"GCP":   {blocks(dagSubject, gcpProject), blocks(otherSubject, gcpProject)},
-		"Azure": {blocks(dagSubject, azureApplication), blocks(otherSubject, azureApplication)},
-		"Vault": {blocks(dagSubject, vaultRole("a.b")), blocks(otherSubject, vaultRole("a-b"))},
+	for name, pair := range map[string][2]ir.IdentityTarget{
+		"AWS":   {awsRole(roleARN), awsRole(roleARN + "-2")},
+		"GCP":   {gcpProvider(ir.GCPIdentity{PoolProvider: poolProvider}), gcpProvider(ir.GCPIdentity{PoolProvider: poolProvider})},
+		"Azure": {azureClient(tenantID, clientID), azureClient(tenantID, clientID)},
+		"Vault": {vaultNamed("a.b"), vaultNamed("a-b")},
 	} {
-		require.NotEmpty(t, pair[0], name)
-		for _, block := range pair[0] {
-			assert.NotContains(t, pair[1], block, name)
+		server, dag := blocks(dagSubject, pair[0])
+		otherServer, otherDAG := blocks(otherSubject, pair[1])
+		assert.Equal(t, server, otherServer, name)
+		require.NotEmpty(t, dag, name)
+		for _, block := range dag {
+			assert.NotContains(t, otherDAG, block, name)
 		}
 	}
 	// Terraform would take over the role of the first setup without a word, so
 	// two setups of one role do collide.
-	assert.Equal(t, blocks(dagSubject, vaultRole("a")), blocks(otherSubject, vaultRole("a")))
+	_, dag := blocks(dagSubject, vaultNamed("a"))
+	_, otherDAG := blocks(otherSubject, vaultNamed("a"))
+	assert.Equal(t, dag, otherDAG)
 }
 
 func TestUnusableTrust(t *testing.T) {
 	t.Parallel()
-	awsRole := aws(setup.AWSTarget{RoleARN: roleARN})
-	gcpProvider := gcp(setup.GCPTarget{PoolProvider: poolProvider})
-	azureApplication := azure(setup.AzureTarget{TenantID: tenantID, ClientID: clientID})
+	provider := gcpProvider(ir.GCPIdentity{PoolProvider: poolProvider})
 	long := strings.Repeat("x", 600)
 	for _, tc := range []struct {
-		name                      string
-		issuer, subject, audience string
-		generate                  generator
-		want                      string
+		name            string
+		issuer, subject string
+		target          ir.IdentityTarget
+		want            string
 	}{
-		{"NoSubject", cloudIssuer, "", awsAudience, awsRole, "sub"},
-		{"NoAudience", cloudIssuer, dagSubject, "", awsRole, "audience"},
-		{"AWSIssuerPort", ownIssuer, dagSubject, awsAudience, awsRole, "port"},
-		{"AWSIssuerEmptyPort", "https://dagu.example.com:", dagSubject, awsAudience, awsRole, "port"},
-		{"AWSIssuerIPv6", "https://[2001:db8::1]/oidc", dagSubject, awsAudience, awsRole, "IPv6"},
-		{"AWSIssuerWildcard", cloudIssuer + "/*", dagSubject, awsAudience, awsRole, "wildcard"},
-		{"GCPLongSubject", ownIssuer, dagSubject + long, gcpAudience, gcpProvider, "at most 127"},
-		{"GCPReservedID", ownIssuer, dagSubject, gcpAudience, gcp(setup.GCPTarget{PoolProvider: pool + "/providers/gcp-x"}), "gcp-"},
-		{"VaultHTTPAddress", ownIssuer, dagSubject, vaultAudience, vault(setup.VaultTarget{Address: "http://127.0.0.1:8200"}), "address"},
-		{"AzureLongIssuer", cloudIssuer + long, dagSubject, azureAudience, azureApplication, "issuer has"},
-		{"AzureLongSubject", cloudIssuer, dagSubject + long, azureAudience, azureApplication, "sub has"},
-		{"AzureLongAudience", cloudIssuer, dagSubject, azureAudience + long, azureApplication, "audience has"},
+		{"NoSubject", cloudIssuer, "", awsRole(roleARN), "sub"},
+		{"AWSIssuerPort", ownIssuer, dagSubject, awsRole(roleARN), "port"},
+		{"AWSIssuerEmptyPort", "https://dagu.example.com:", dagSubject, awsRole(roleARN), "port"},
+		{"AWSIssuerIPv6", "https://[2001:db8::1]/oidc", dagSubject, awsRole(roleARN), "IPv6"},
+		{"AWSIssuerWildcard", cloudIssuer + "/*", dagSubject, awsRole(roleARN), "wildcard"},
+		{"GCPLongSubject", ownIssuer, dagSubject + long, provider, "at most 127"},
+		{"GCPReservedID", ownIssuer, dagSubject, gcpProvider(ir.GCPIdentity{PoolProvider: pool + "/providers/gcp-x"}), "gcp-"},
+		{"VaultHTTPAddress", ownIssuer, dagSubject, vaultRole(ir.VaultIdentity{Address: "http://127.0.0.1:8200", Role: "dagu"}), "address"},
+		{"AzureLongIssuer", cloudIssuer + long, dagSubject, azureClient(tenantID, clientID), "issuer has"},
+		{"AzureLongSubject", cloudIssuer, dagSubject + long, azureClient(tenantID, clientID), "sub has"},
+		{"AzureLongAudience", cloudIssuer, dagSubject, withAudience(azureClient(tenantID, clientID), azureAudience+long), "audience has"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := tc.generate(t, setup.Trust{Issuer: tc.issuer, Subject: tc.subject, Audience: tc.audience})
+			got, err := setUp(t, tc.issuer, tc.subject, tc.target)
 			assert.ErrorContains(t, err, tc.want)
 			assert.Nil(t, got)
 		})
@@ -507,11 +466,16 @@ func TestUnusableTrust(t *testing.T) {
 
 func TestPublicKeys(t *testing.T) {
 	t.Parallel()
-	trust := setup.Trust{Issuer: ownIssuer, Subject: dagSubject, Audience: vaultAudience}
-	generate := func(jwks string) map[string]generated {
-		google, googleErr := setup.GCP(trust, setup.GCPTarget{PoolProvider: poolProvider}, []byte(jwks))
-		vault, vaultErr := setup.Vault(trust, setup.VaultTarget{Address: vaultAddress, Mount: "jwt", Role: "dagu"}, []byte(jwks))
-		return map[string]generated{"GCP": {google, googleErr}, "Vault": {vault, vaultErr}}
+	generate := func(jwks string) map[ir.IdentityProvider]generated {
+		all := map[ir.IdentityProvider]generated{}
+		for _, target := range []ir.IdentityTarget{
+			gcpProvider(ir.GCPIdentity{PoolProvider: poolProvider}),
+			vaultRole(ir.VaultIdentity{Address: vaultAddress, Role: "dagu"}),
+		} {
+			got, err := setup.For(target, ownIssuer, dagSubject, []byte(jwks))
+			all[target.Provider] = generated{got, err}
+		}
+		return all
 	}
 
 	for provider, got := range generate(
@@ -622,16 +586,22 @@ func TestMain(m *testing.M) {
 const cliStub = `#!/bin/sh
 case "$*" in
 "sts get-caller-identity "*) echo "$STUB_ACCOUNT"; exit ;;
-"identity show "*) echo "$STUB_CLIENT_ID"; exit ;;
+"iam get-role "*--query=Role.Arn*) echo "$STUB_ROLE_ARN"; exit ;;
+"iam get-role "*"--query=length("*) echo "$STUB_TRUSTING"; exit ;;
+"iam get-role "*"--query=merge("*) echo merged; exit ;;
+"ad sp show "*) echo "$STUB_MANAGED_IDENTITY"; exit ;;
+"ad app federated-credential list "*) echo "$STUB_CREDENTIAL"; exit ;;
 *" describe "*oidc.issuerUri*) echo "$STUB_ISSUER"; exit ;;
 *" describe "*oidc.allowedAudiences*) echo "$STUB_AUDIENCES"; exit ;;
-"read -field=bound_issuer "*) printf %s "$STUB_ISSUER"; exit ;;
-"read -field=bound_audiences "*) printf %s "$STUB_AUDIENCES"; exit ;;
-"read -field=bound_claims "*) printf %s "$STUB_CLAIMS"; exit ;;
-"read -field=bound_subject "*)
-  [ -z "$STUB_READ_ERROR" ] || { echo "$STUB_READ_ERROR" >&2; exit 2; }
-  printf %s "$STUB_SUBJECT"
-  exit
+"read "*-field=bound_issuer*) printf %s "$STUB_ISSUER"; exit ;;
+"read "*-field=bound_audiences*) printf %s "$STUB_AUDIENCES"; exit ;;
+"read "*-field=bound_claims*) printf %s "$STUB_CLAIMS"; exit ;;
+"iam get-"* | *" describe "* | "read "*)
+  for existing in $STUB_EXISTS; do
+    case "$*" in *$existing*) exit ;; esac
+  done
+  echo "$STUB_READ_ERROR" >&2
+  exit 2
   ;;
 esac
 call="$STUB_CALLS/$(($(ls "$STUB_CALLS" | wc -l) + 100))"
@@ -644,7 +614,9 @@ for arg in "$@"; do
   --jwk-json-path=*) cat "${arg#*=}" >"$call/key-file" ;;
   esac
 done
-[ -z "$STUB_FAILS" ]
+[ -z "$STUB_FAILS" ] || case "$*" in
+"auth enable "*) echo "$STUB_FAILS" >&2; exit 2 ;;
+esac
 `
 
 // runScript returns the calls of a script that succeeds.
@@ -664,9 +636,10 @@ func failingScript(t *testing.T, script string, env ...string) []cliCall {
 }
 
 // execScript runs script in an empty directory, checks that it left no file
-// there but a CloudFormation template, and returns the calls that change the
-// cloud, in order. env can change the STUB variables, which are what the
-// stand-ins say of the cloud's state.
+// there, and returns the calls that change the cloud, in order. env can change
+// the STUB variables, which are what the stand-ins say of the cloud's state:
+// STUB_EXISTS holds a pattern of each read that finds something, and
+// STUB_READ_ERROR is the answer to any other.
 func execScript(t *testing.T, script string, env ...string) ([]cliCall, error) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -676,8 +649,9 @@ func execScript(t *testing.T, script string, env ...string) ([]cliCall, error) {
 	cmd := exec.CommandContext(t.Context(), "sh", "-c", script)
 	cmd.Dir = workDir
 	cmd.Env = append(os.Environ(), "PATH="+stubBin+string(os.PathListSeparator)+os.Getenv("PATH"), "STUB_CALLS="+callsDir,
-		"STUB_ACCOUNT=111122223333", "STUB_CLIENT_ID="+clientID, "STUB_ISSUER="+ownIssuer,
-		"STUB_AUDIENCES="+gcpAudience, "STUB_READ_ERROR=No value found at auth/jwt/role/dagu",
+		"STUB_ACCOUNT=111122223333", "STUB_ISSUER="+ownIssuer, "STUB_AUDIENCES="+gcpAudience,
+		// The words by which the three CLIs say that there is no such thing.
+		"STUB_READ_ERROR=NoSuchEntity NOT_FOUND No value found at auth/jwt/config",
 		"VAULT_ADDR="+vaultAddress, "VAULT_NAMESPACE=of-the-admin", "VAULT_AGENT_ADDR=http://127.0.0.1:8100", "VAULT_FORMAT=json")
 	cmd.Env = append(cmd.Env, env...)
 	output, runErr := cmd.CombinedOutput()
@@ -685,9 +659,7 @@ func execScript(t *testing.T, script string, env ...string) ([]cliCall, error) {
 
 	left, err := os.ReadDir(workDir)
 	require.NoError(t, err)
-	for _, entry := range left {
-		assert.Equal(t, setup.TemplateFile, entry.Name())
-	}
+	assert.Empty(t, left)
 
 	entries, err := os.ReadDir(callsDir)
 	require.NoError(t, err)

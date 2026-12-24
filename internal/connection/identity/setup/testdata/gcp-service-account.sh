@@ -6,12 +6,28 @@
 # sts.googleapis.com.
 #
 # This document holds the keys that the server publishes now. After a key
-# rotation, make a new one for a provider that exists, since this one stops
-# where there is one.
+# rotation, run a new one.
+#
+# The provider serves this server alone: its keys, its attribute mapping, and
+# its attribute condition are replaced. Its audiences stay.
+#
+# While steps run on the host of the Dagu server, DAG authors can mint a token
+# with any sub. A condition on one DAG or one namespace binds them only when
+# every run goes to workers.
 #
 # The DAG gets every role that the service account has.
 (
 set -e
+exists() {
+  if found=$("$@" 2>&1); then
+    return
+  fi
+  case $found in
+  *NOT_FOUND*) return 1 ;;
+  esac
+  echo "$found" >&2
+  exit 1
+}
 keys=$(mktemp)
 trap 'rm -f "$keys"' EXIT
 cat >"$keys" <<'EOF'
@@ -36,16 +52,47 @@ cat >"$keys" <<'EOF'
   ]
 }
 EOF
-gcloud iam workload-identity-pools providers create-oidc \
-  projects/123456789/locations/global/workloadIdentityPools/dagu/providers/osaka \
-  --issuer-uri='https://dagu.osaka.example.com:8443/oidc' \
-  --allowed-audiences='https://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/dagu/providers/osaka' \
+
+echo 'Once per server: the pool provider accepts the tokens of this Dagu server.' >&2
+pool=projects/123456789/locations/global/workloadIdentityPools/dagu
+provider=projects/123456789/locations/global/workloadIdentityPools/dagu/providers/osaka
+issuer='https://dagu.osaka.example.com:8443/oidc'
+audience='https://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/dagu/providers/osaka'
+if exists gcloud iam workload-identity-pools providers describe "$provider"; then
+  change=update-oidc
+  found=$(gcloud iam workload-identity-pools providers describe "$provider" \
+    --format='value(oidc.issuerUri)')
+  if [ "$found" != "$issuer" ]; then
+    echo "The provider trusts another issuer: $found" >&2
+    exit 1
+  fi
+  audiences=$(gcloud iam workload-identity-pools providers describe "$provider" \
+    --format='value(oidc.allowedAudiences.list())')
+  if [ -z "$audiences" ]; then
+    audiences="//iam.googleapis.com/$provider,https://iam.googleapis.com/$provider"
+  fi
+  case ",$audiences," in
+  *",$audience,"*) ;;
+  *) audiences="$audiences,$audience" ;;
+  esac
+else
+  change=create-oidc
+  audiences=$audience
+  if ! exists gcloud iam workload-identity-pools describe "$pool"; then
+    gcloud iam workload-identity-pools create "$pool"
+  fi
+fi
+gcloud iam workload-identity-pools providers "$change" "$provider" \
+  --issuer-uri="$issuer" \
+  --allowed-audiences="$audiences" \
   --attribute-mapping=google.subject=assertion.sub \
   --attribute-condition='assertion.sub == "server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34" || assertion.sub.startsWith("server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:")' \
   --jwk-json-path="$keys"
+
+echo 'Per server: its sub gets the access.' >&2
 gcloud iam service-accounts add-iam-policy-binding \
   'projects/-/serviceAccounts/loader@example-plant.iam.gserviceaccount.com' \
   --role=roles/iam.workloadIdentityUser \
-  --member='principal://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/dagu/subject/server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:namespace:plant' \
+  --member='principal://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/dagu/subject/server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34' \
   --condition=None
 )

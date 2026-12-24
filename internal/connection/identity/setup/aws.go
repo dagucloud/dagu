@@ -8,49 +8,40 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
-// AWSTarget is the IAM role that a DAG assumes.
-type AWSTarget struct {
-	// RoleARN names the role to create.
-	RoleARN string
-	// Region is where the CloudFormation stack goes. IAM is global, so any
-	// region of the role's partition will do. An empty Region is us-east-1,
-	// or outside the partition aws, the region that the AWS CLI uses.
-	Region string
-	// TemplateURL is the S3 URL of the published CloudFormation template.
-	// Without it, the setup has no quick-create link.
-	TemplateURL string
-}
-
-var (
-	// roleARNPattern captures the partition, the account, the path, and the
-	// name. A path holds any printable ASCII character, as IAM allows.
-	roleARNPattern = regexp.MustCompile(
-		`^arn:(aws[a-z-]*):iam::([0-9]{12}):role(/(?:[!-~]+/)?)([A-Za-z0-9_+=,.@-]{1,64})$`)
-	regionPattern = regexp.MustCompile(`^(?:[a-z]+(?:-[a-z]+)+-[0-9]+)?$`)
-)
+// roleARNPattern captures the partition, the account, the path, and the name.
+// A path holds any printable ASCII character, as IAM allows.
+var roleARNPattern = regexp.MustCompile(
+	`^arn:(aws[a-z-]*):iam::([0-9]{12}):role(/(?:[!-~]+/)?)([A-Za-z0-9_+=,.@-]{1,64})$`)
 
 type awsData struct {
-	Trust
-	// ProviderID is the issuer as IAM names it in ARNs and condition keys.
-	ProviderID string
-	// ProviderInput is the JSON input of the AWS CLI for the provider.
-	ProviderInput any
-	Account       string
-	// TerraformName follows the role, so an edit of the trust keeps it.
-	TerraformName string
-	RolePath      string
-	RoleName      string
-	Policy        iamPolicy
-
-	Partition    string
-	Region       string
-	TemplateURL  string
-	Template     string
-	TemplateFile string
-	StackName    string
-	Parameters   []stackParameter
+	trust
+	ir.AWSIdentity
+	Account  string
+	RolePath string
+	RoleName string
+	// ProviderARN names the IAM OIDC provider of the issuer.
+	ProviderARN string
+	// SubjectKey and AudienceKey are the condition keys of a token's claims.
+	SubjectKey  string
+	AudienceKey string
+	// NewProvider and NewAudience are JSON inputs of the AWS CLI, which
+	// fetches the value of a flag that is a URL.
+	NewProvider any
+	NewAudience any
+	Policy      iamPolicy
+	// TrustingQuery counts the statements of the role's policy that accept
+	// the subject, and MergeQuery returns the policy with one that does. Both
+	// are JMESPath, which the AWS CLI evaluates.
+	TrustingQuery string
+	MergeQuery    string
+	// ServerName names the Terraform blocks that a server needs once in an
+	// account. RoleBlock follows the role, so an edit of the trust keeps it.
+	ServerName string
+	RoleBlock  string
 }
 
 type iamPolicy struct {
@@ -65,95 +56,69 @@ type iamStatement struct {
 	Condition map[string]map[string]string
 }
 
-// AWS returns the setup of an IAM OIDC provider for the trust's issuer, and
+// aws returns the setup of an IAM OIDC provider for the trust's issuer, and
 // of a role that a token with its subject and audience may assume.
-func AWS(trust Trust, target AWSTarget) (*Setup, error) {
-	data, err := newAWSData(trust, target)
-	if err != nil {
+func aws(t trust, target ir.AWSIdentity) (*Setup, error) {
+	if err := t.validate(); err != nil {
 		return nil, err
 	}
-	got, err := renderSetup("aws", data)
-	if err != nil {
-		return nil, err
-	}
-	if got.CloudFormation, err = newCloudFormation(data); err != nil {
-		return nil, err
-	}
-	return got, nil
-}
-
-func newAWSData(trust Trust, target AWSTarget) (*awsData, error) {
-	if err := trust.validate(); err != nil {
-		return nil, err
-	}
-	if err := checkAWSTrust(trust); err != nil {
+	if err := checkAWSTrust(t); err != nil {
 		return nil, err
 	}
 	role := roleARNPattern.FindStringSubmatch(target.RoleARN)
 	if role == nil {
 		return nil, fmt.Errorf("role_arn %q must be arn:aws:iam::<account>:role/<name>", target.RoleARN)
 	}
-	if err := checkSettings(
-		setting{"region", target.Region, regionPattern, "empty or an AWS region, such as us-east-1"},
-		setting{"template URL", target.TemplateURL, templateURLPattern, "empty or the https URL of an S3 object"},
-	); err != nil {
-		return nil, err
-	}
 
 	partition, account, path, name := role[1], role[2], role[3], role[4]
-	region := target.Region
-	if region == "" && partition == publicPartition {
-		region = defaultStackRegion
-	}
-	providerID := strings.TrimPrefix(trust.Issuer, "https://")
-	providerARN := fmt.Sprintf("arn:%s:iam::%s:oidc-provider/%s", partition, account, providerID)
-	providerInput := map[string]any{"Url": trust.Issuer, "ClientIDList": []string{trust.Audience}}
-	if trust.ProviderExists {
-		providerInput = map[string]any{"OpenIDConnectProviderArn": providerARN, "ClientID": trust.Audience}
-	}
+	// IAM names an issuer without its scheme in ARNs and condition keys.
+	providerID := strings.TrimPrefix(t.Issuer, "https://")
 	data := &awsData{
-		Trust:         trust,
-		ProviderID:    providerID,
-		ProviderInput: providerInput,
-		Account:       account,
-		TerraformName: terraformName(name, account, name),
-		RolePath:      path,
-		RoleName:      name,
-		Policy: iamPolicy{
-			Version: "2012-10-17",
-			Statement: []iamStatement{{
-				Effect:    "Allow",
-				Principal: map[string]string{"Federated": providerARN},
-				Action:    "sts:AssumeRoleWithWebIdentity",
-				Condition: map[string]map[string]string{"StringEquals": {
-					providerID + ":aud": trust.Audience,
-					providerID + ":sub": trust.Subject,
-				}},
-			}},
-		},
-		Partition:    partition,
-		Region:       region,
-		TemplateURL:  target.TemplateURL,
-		Template:     stackTemplate,
-		TemplateFile: TemplateFile,
-		StackName:    stackName(name),
+		trust:       t,
+		AWSIdentity: target,
+		Account:     account,
+		RolePath:    path,
+		RoleName:    name,
+		ProviderARN: fmt.Sprintf("arn:%s:iam::%s:oidc-provider/%s", partition, account, providerID),
+		SubjectKey:  providerID + ":sub",
+		AudienceKey: providerID + ":aud",
+		NewProvider: map[string]any{"Url": t.Issuer, "ClientIDList": []string{t.Audience}},
+		ServerName:  terraformName("server", account, t.Issuer),
+		RoleBlock:   terraformName(name, account, name),
 	}
-	data.Parameters = stackParameters(data)
-	return data, nil
+	data.NewAudience = map[string]string{"OpenIDConnectProviderArn": data.ProviderARN, "ClientID": t.Audience}
+	statement := iamStatement{
+		Effect:    "Allow",
+		Principal: map[string]string{"Federated": data.ProviderARN},
+		Action:    "sts:AssumeRoleWithWebIdentity",
+		Condition: map[string]map[string]string{"StringEquals": {data.AudienceKey: t.Audience, data.SubjectKey: t.Subject}},
+	}
+	data.Policy = iamPolicy{Version: "2012-10-17", Statement: []iamStatement{statement}}
+	added, err := compactJSON(statement)
+	if err != nil {
+		return nil, err
+	}
+	// IAM also takes a single statement, and a single value, without a list.
+	// Flattening a list of either gives the same list for both.
+	const policy = "Role.AssumeRolePolicyDocument"
+	data.TrustingQuery = fmt.Sprintf(`length([%s.Statement][] | [?Effect=='Allow' && contains([Condition.StringEquals."%s"][], '%s') && contains([Condition.StringEquals."%s"][], '%s')])`,
+		policy, data.SubjectKey, t.Subject, data.AudienceKey, t.Audience)
+	data.MergeQuery = fmt.Sprintf("merge(%[1]s, {Statement: [%[1]s.Statement, `%[2]s`][]})", policy, added)
+	return renderSetup("aws", data)
 }
 
 // checkAWSTrust refuses what IAM does not take as it is.
-func checkAWSTrust(trust Trust) error {
-	issuer, err := url.Parse(trust.Issuer)
+func checkAWSTrust(t trust) error {
+	issuer, err := url.Parse(t.Issuer)
 	if err != nil {
 		return fmt.Errorf("issuer: %w", err)
 	}
 	if strings.ContainsAny(issuer.Host, ":[") {
-		return fmt.Errorf("issuer %q: AWS accepts no issuer with a port or an IPv6 address", trust.Issuer)
+		return fmt.Errorf("issuer %q: AWS accepts no issuer with a port or an IPv6 address", t.Issuer)
 	}
 	// The issuer is part of the principal's ARN, in which IAM reads a wildcard.
-	if strings.Contains(trust.Issuer, "*") {
-		return fmt.Errorf("issuer %q: AWS accepts no issuer with a wildcard", trust.Issuer)
+	if strings.Contains(t.Issuer, "*") {
+		return fmt.Errorf("issuer %q: AWS accepts no issuer with a wildcard", t.Issuer)
 	}
 	return nil
 }

@@ -8,9 +8,29 @@
 # While steps run on the host of the Dagu server, DAG authors can mint a token
 # with any sub. A condition on one DAG or one namespace binds them only when
 # every run goes to workers.
-az ad app federated-credential create \
-  --id=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee \
-  --parameters='{
+(
+set -e
+echo 'Once per server: nothing. Azure trusts each sub by itself.' >&2
+
+echo 'Per namespace: the application or managed identity trusts its sub.' >&2
+client_id=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
+name=dagu-namespace-plant-334a2ecd
+managed_identity=$(az ad sp show --id="$client_id" --output=tsv \
+  --query="alternativeNames[?starts_with(@, '/subscriptions/')] | [0]")
+if [ -n "$managed_identity" ]; then
+  subscription=${managed_identity#/subscriptions/}
+  group=${subscription#*/*/}
+  az identity federated-credential create \
+    --name="$name" \
+    --identity-name="${managed_identity##*/}" \
+    --resource-group="${group%%/*}" \
+    --subscription="${subscription%%/*}" \
+    --issuer='https://console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34' \
+    --subject='server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:namespace:plant' \
+    --audiences='api://AzureADTokenExchange'
+  exit
+fi
+credential='{
   "name": "dagu-namespace-plant-334a2ecd",
   "issuer": "https://console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34",
   "subject": "server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:namespace:plant",
@@ -18,3 +38,12 @@ az ad app federated-credential create \
     "api://AzureADTokenExchange"
   ]
 }'
+found=$(az ad app federated-credential list --id="$client_id" --output=tsv \
+  --query="[?name=='$name'].name")
+if [ -n "$found" ]; then
+  az ad app federated-credential update --id="$client_id" \
+    --federated-credential-id="$name" --parameters="$credential"
+else
+  az ad app federated-credential create --id="$client_id" --parameters="$credential"
+fi
+)
