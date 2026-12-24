@@ -380,6 +380,9 @@ func spawn(ctx context.Context, k kind, dir string, cfg ownerConfig) error {
 		return err
 	}
 	cmd := k.ownerCmd()
+	// The owner outlives this process, and must not hold its working
+	// directory.
+	cmd.Dir = "/"
 	cmd.Stdin = bytes.NewReader(config)
 	cmd.Stdout, cmd.Stderr = out, log
 	err = cmd.Start()
