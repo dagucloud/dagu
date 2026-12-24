@@ -44,11 +44,11 @@ func (r *resolver) shieldExpandedValue(value string) string {
 	return r.shield.shield(value)
 }
 
-func (r *resolver) shieldQuotedExpandedValue(raw, rendered string) string {
+func (r *resolver) shieldQuotedExpandedValue(raw string, render func(string) string) string {
 	if r == nil || r.shield == nil {
-		return rendered
+		return render(raw)
 	}
-	return r.shield.shieldQuoted(raw, rendered)
+	return r.shield.shieldQuoted(raw, render)
 }
 
 // lookupVariable searches the explicit variable maps for the given name and
@@ -233,7 +233,11 @@ func (r *resolver) resolveReference(ctx context.Context, varName, path string) (
 	}
 	// Any path into a masked variable counts, whatever part it selects.
 	r.maskedReads.noteEntry(r.scopeEntry(varName, jsonStr))
-	return resolveJSONPath(ctx, varName, jsonStr, path)
+	value, ok := resolveJSONPath(ctx, varName, jsonStr, path)
+	if ok {
+		r.shield.noteSelected(jsonStr, value)
+	}
+	return value, ok
 }
 
 // resolveJSONSource looks up a variable's raw value for JSON path resolution.

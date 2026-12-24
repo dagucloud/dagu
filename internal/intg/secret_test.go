@@ -6,15 +6,19 @@ package intg_test
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/dagucloud/dagu/v2/internal/cmd"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -617,4 +621,50 @@ steps:
 	require.Contains(t, runLog, "Failed to execute dag-run")
 	require.Contains(t, runLog, "postgres://app:*******@db")
 	require.NotContains(t, runLog, secretValue)
+}
+
+// A secret can hold text that looks like a reference. DAG-level and step
+// fields get it unchanged, so a login succeeds and its text stays masked.
+func TestSecretHoldsDollarSign(t *testing.T) {
+	t.Parallel()
+
+	const password = "pa$SUFFIX"
+	server := harness.StartSSHServer(t, harness.SSHServerOptions{User: "deploy", Password: password})
+	th := test.SetupCommand(t)
+	th.CreateDAGFile(t, "dollar_secret.yaml", `
+env:
+  - SUFFIX: expanded
+secrets:
+  - name: PASSWORD
+    provider: file
+    key: '`+th.TempFile(t, "dollar-secret.txt", []byte(password))+`'
+ssh:
+  user: deploy
+  host: 127.0.0.1
+  port: "`+server.Port+`"
+  password: ${PASSWORD}
+  strict_host_key: false
+steps:
+  - action: log.write
+    with:
+      message: password ${PASSWORD}
+  - action: ssh.run
+    with:
+      command: "true"
+`)
+	err := th.RunCommandWithError(t, cmd.Start(), test.CmdTest{Args: []string{"start", "dollar_secret"}})
+	assert.NoError(t, err)
+	assert.Len(t, server.Commands(), 1)
+
+	var logs strings.Builder
+	require.NoError(t, filepath.WalkDir(th.Config.Paths.LogDir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		logs.Write(data)
+		return err
+	}))
+	assert.Contains(t, logs.String(), "password *******")
+	assert.NotContains(t, logs.String(), "paexpanded")
 }

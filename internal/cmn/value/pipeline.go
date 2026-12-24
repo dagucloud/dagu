@@ -29,10 +29,7 @@ func (p *pipeline) execute(ctx context.Context, input string, opts *options) (st
 	if opts.EscapeDollar {
 		ctx, value = withDollarEscapes(ctx, input)
 	}
-	var shield *expandedValueShield
-	if opts.Substitute {
-		ctx, shield = withExpandedValueShield(ctx, value)
-	}
+	ctx, shield := withExpandedValueShield(ctx, value, opts)
 	protectedMerged := false
 	for _, ph := range p.phases {
 		if ph.enabled != nil && !ph.enabled(opts) {
@@ -151,10 +148,7 @@ func evalStringValue(ctx context.Context, value string, opts *options) (string, 
 	if opts.EscapeDollar {
 		ctx, value = withDollarEscapes(ctx, value)
 	}
-	var shield *expandedValueShield
-	if opts.Substitute {
-		ctx, shield = withExpandedValueShield(ctx, value)
-	}
+	ctx, shield := withExpandedValueShield(ctx, value, opts)
 	var err error
 	value = expandVariables(ctx, value, opts)
 	if opts.Substitute {

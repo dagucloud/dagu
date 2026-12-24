@@ -4,10 +4,12 @@
 package value
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -141,11 +143,20 @@ func (p protectedReferences) withShield(shield *expandedValueShield) protectedRe
 type expandedValueShieldKey struct{}
 
 // expandedValueShield replaces values expanded from variables, JSON paths,
-// and step outputs with placeholders while command substitution runs.
+// and step outputs with placeholders, so that no later phase expands them
+// again. While command substitution runs, it replaces every value. Otherwise
+// it replaces only the secrets in a value: other text keeps its references,
+// such as those of an env entry that names a secret.
 type expandedValueShield struct {
 	taken   string
 	pairs   []string
 	entries []shieldedValue
+
+	secretsOnly bool
+	scope       *EnvScope
+	// secrets holds the secrets that contain a "$", as written and as a JSON
+	// string holds them, longest first. It is nil until a value needs them.
+	secrets []string
 }
 
 func newExpandedValueShield(input string) *expandedValueShield {
@@ -156,8 +167,10 @@ func newExpandedValueShield(input string) *expandedValueShield {
 	return &expandedValueShield{taken: taken}
 }
 
-func withExpandedValueShield(ctx context.Context, input string) (context.Context, *expandedValueShield) {
+func withExpandedValueShield(ctx context.Context, input string, opts *options) (context.Context, *expandedValueShield) {
 	shield := newExpandedValueShield(input)
+	shield.secretsOnly = !opts.Substitute
+	shield.scope = GetEnvScope(ctx)
 	return context.WithValue(ctx, expandedValueShieldKey{}, shield), shield
 }
 
@@ -170,11 +183,65 @@ func expandedValueShieldFrom(ctx context.Context) *expandedValueShield {
 }
 
 func (s *expandedValueShield) shield(value string) string {
+	if s.secretsOnly {
+		return s.shieldSecrets(value, func(secret string) string { return secret })
+	}
 	return s.record(value, value, false)
 }
 
-func (s *expandedValueShield) shieldQuoted(raw, rendered string) string {
-	return s.record(raw, rendered, true)
+// shieldQuoted shields raw as render writes it, in double quotes.
+func (s *expandedValueShield) shieldQuoted(raw string, render func(string) string) string {
+	if s.secretsOnly {
+		return s.shieldSecrets(render(raw), func(secret string) string {
+			quoted := render(secret)
+			return quoted[1 : len(quoted)-1]
+		})
+	}
+	return s.record(raw, render(raw), true)
+}
+
+// shieldSecrets replaces each secret in text, as render writes it there.
+func (s *expandedValueShield) shieldSecrets(text string, render func(string) string) string {
+	if !strings.Contains(text, "$") {
+		return text
+	}
+	for _, secret := range s.dollarSecrets() {
+		if rendered := render(secret); strings.Contains(text, rendered) {
+			text = strings.ReplaceAll(text, rendered, s.record(secret, rendered, false))
+		}
+	}
+	return text
+}
+
+// noteSelected makes value, selected by a path from source, a secret when
+// source holds one.
+func (s *expandedValueShield) noteSelected(source, value string) {
+	if s == nil || !s.secretsOnly || !strings.Contains(value, "$") {
+		return
+	}
+	secrets := s.dollarSecrets()
+	if slices.ContainsFunc(secrets, func(secret string) bool { return strings.Contains(source, secret) }) {
+		s.secrets = longestFirst(append(secrets, value))
+	}
+}
+
+func (s *expandedValueShield) dollarSecrets() []string {
+	if s.secrets == nil {
+		s.secrets = []string{}
+		for _, secret := range s.scope.AllSecrets() {
+			if strings.Contains(secret, "$") {
+				quoted := strconv.Quote(secret)
+				s.secrets = append(s.secrets, secret, quoted[1:len(quoted)-1])
+			}
+		}
+		s.secrets = longestFirst(s.secrets)
+	}
+	return s.secrets
+}
+
+func longestFirst(texts []string) []string {
+	slices.SortFunc(texts, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
+	return texts
 }
 
 func (s *expandedValueShield) record(raw, rendered string, quotedRef bool) string {
@@ -328,14 +395,16 @@ func (t template) resolveQuotedReferences(ctx context.Context, r *resolver, styl
 		// literal and the reference is a template slot, not shell syntax.
 		slot := shellCtx == shellSingleQuoted || shellCtx == shellHereDoc
 		if value, ok := resolveQuotedReference(ctx, r, ref, slot); ok {
-			rendered := quoteQuotedRefValue(value, style)
-			if shellCtx == shellSingleQuoted && r.deferShellVars {
-				// The value lands inside the shell's single-quoted span, so
-				// each apostrophe closes the span, adds a literal ', and
-				// reopens it.
-				rendered = strings.ReplaceAll(rendered, "'", `'\''`)
-			}
-			b.WriteString(r.shieldQuotedExpandedValue(value, rendered))
+			b.WriteString(r.shieldQuotedExpandedValue(value, func(value string) string {
+				rendered := quoteQuotedRefValue(value, style)
+				if shellCtx == shellSingleQuoted && r.deferShellVars {
+					// The value lands inside the shell's single-quoted span, so
+					// each apostrophe closes the span, adds a literal ', and
+					// reopens it.
+					rendered = strings.ReplaceAll(rendered, "'", `'\''`)
+				}
+				return rendered
+			}))
 			continue
 		}
 		b.WriteString(match)
