@@ -67,7 +67,7 @@ func TestMessagesRoundTrip(t *testing.T) {
 	}{
 		{fromHost, wire.NewInitReader},
 		{fromInit, wire.NewHostReader},
-		{slices.Concat(relayed, []wire.Message{wire.Limit{Text: "the sandbox used its memory", Killed: true}, wire.Limit{Text: "disk"}}), wire.NewClientReader},
+		{slices.Concat(relayed, []wire.Message{wire.Limit{Kind: wire.LimitMemory, Text: "the sandbox used its memory", Killed: true}, wire.Limit{Kind: wire.LimitDisk, Text: "disk"}}), wire.NewClientReader},
 		{[]wire.Message{wire.Sync{}}, wire.NewInitControlReader},
 		{[]wire.Message{wire.Synced{}, wire.Synced{Err: "write the disk: input/output error"}, wire.MemoryHeld{}, wire.Stopped{}, wire.Stopped{Err: "write the disk: input/output error"}}, wire.NewHostControlReader},
 	} {
@@ -109,7 +109,7 @@ func TestHostReaderRefuses(t *testing.T) {
 		"an unknown type":                     frame(200, nil),
 		"output over the limit":               frame(typeOf(t, wire.Stdout("x")), make([]byte, wire.MaxData+1)),
 		"a process ID of zero":                frame(typeOf(t, wire.Started{Pid: 1}), make([]byte, 4)),
-		"a limit, which only the owner sends": frame(typeOf(t, wire.Limit{Text: "memory"}), []byte{1, 'm'}),
+		"a limit, which only the owner sends": frame(typeOf(t, wire.Limit{Kind: wire.LimitMemory, Text: "memory"}), []byte{1, 1, 'm'}),
 		"an unknown reason":                   frame(refused, []byte{1, 187, 'a', 99}),
 		"no reason for a refusal":             frame(refused, []byte{1, 187, 'a', 1}),
 		"a host that is not printable":        frame(refused, []byte{1, 187, 'a', '\n', 3}),
@@ -129,8 +129,8 @@ func TestHostReaderRefuses(t *testing.T) {
 }
 
 // TestClientReaderRefuses checks that a client does not take what only the
-// owner reads: the limits that init reports, which the owner turns into
-// Limit.
+// owner reads, the limits that init reports, which the owner turns into
+// Limit, nor a Limit of no limit that it knows.
 func TestClientReaderRefuses(t *testing.T) {
 	t.Parallel()
 
@@ -140,6 +140,9 @@ func TestClientReaderRefuses(t *testing.T) {
 		_, err := wire.NewClientReader(&stream).Read()
 		assert.ErrorIs(t, err, wire.ErrProtocol, "%T", m)
 	}
+	unknown := frame(typeOf(t, wire.Limit{Kind: wire.LimitDisk}), []byte{0, 3, 'x'})
+	_, err := wire.NewClientReader(bytes.NewReader(unknown)).Read()
+	assert.ErrorIs(t, err, wire.ErrProtocol, "an unknown limit")
 }
 
 // TestControlReadersRefuse checks that each side of the control stream takes
@@ -230,6 +233,7 @@ func TestWriterRefuses(t *testing.T) {
 		wire.Start{Args: []string{"true"}, Env: []string{strings.Repeat("x", 4<<20)}},
 		wire.Resize{},
 		wire.OutOfMemory{},
+		wire.Limit{Text: "no kind"},
 	} {
 		assert.ErrorIs(t, w.Write(m), wire.ErrInvalid, "%T", m)
 	}

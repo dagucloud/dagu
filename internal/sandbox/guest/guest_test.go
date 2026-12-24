@@ -121,19 +121,19 @@ func TestLimit(t *testing.T) {
 		},
 	} {
 		cmd, init := session(t, context.Background(), "true")
-		var limits []string
-		cmd.Limited = func(text string) { limits = append(limits, text) }
+		var limits []guest.Limit
+		cmd.Limited = func(l guest.Limit) { limits = append(limits, l) }
 		go func() {
 			init.start()
 			init.read()
-			init.send(wire.Limit{Text: disk})
-			init.send(wire.Limit{Text: memory, Killed: true})
+			init.send(wire.Limit{Kind: wire.LimitDisk, Text: disk})
+			init.send(wire.Limit{Kind: wire.LimitMemory, Text: memory, Killed: true})
 			tc.end(init)
 		}()
 		err := cmd.Run()
 		require.Error(t, err, name)
 		assert.Equal(t, tc.want, err.Error(), name)
-		assert.Equal(t, []string{disk, memory}, limits, name)
+		assert.Equal(t, []guest.Limit{{Kind: wire.LimitDisk, Text: disk}, {Kind: wire.LimitMemory, Text: memory}}, limits, name)
 	}
 }
 

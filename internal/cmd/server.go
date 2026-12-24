@@ -34,6 +34,7 @@ import (
 	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
 	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
@@ -122,6 +123,7 @@ func newServer(
 		Stores:               stores,
 		NamespaceStores:      namespaces,
 	}, append(opts,
+		frontend.WithSandboxHost(sandboxHost{host: sandboxstep.HostOf(ctx.Config)}),
 		frontend.WithAPIOption(apiv1.WithCloudIdentity(uploader)),
 		frontend.WithAPIOption(apiv1.WithWorkerCertificateStore(ctx.workerCertificateStore())),
 	)...)

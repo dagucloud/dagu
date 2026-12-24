@@ -209,6 +209,7 @@ type Server struct {
 	restartRequested     <-chan struct{} // Closes once an upgrade needs a restart
 	routeRegistrars      []RouteRegistrar
 	workspaceDeprecation deprecation.Sources
+	sandboxHost          SandboxHost // nil when the server serves no sandboxes
 
 	// notificationMonitorsDisabled leaves DAG-run notification and incident
 	// delivery to another service in the same process.
@@ -1001,6 +1002,10 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	apiOpts = append(apiOpts, apiv1.WithPublicURLResolver(resolvePublicURL))
 
 	srv.funcsConfig.APIBasePath = srv.config.Server.APIBasePath
+	srv.funcsConfig.SandboxEnabled = srv.sandboxesOn()
+	if srv.sandboxesOn() {
+		apiOpts = append(apiOpts, apiv1.WithSandboxHost(srv.sandboxHost))
+	}
 
 	// Populate license checker and manager in funcsConfig after opts
 	if srv.licenseManager != nil {
@@ -1930,7 +1935,7 @@ func (srv *Server) setupTerminalRoute(ctx context.Context, r *chi.Mux, apiV1Base
 	if srv.licenseManager != nil {
 		auditChecker = srv.licenseManager.Checker()
 	}
-	termHandler := terminal.NewHandler(srv.authService, srv.auditService, auditChecker, srv.terminalManager, shell)
+	termHandler := terminal.NewHandler(srv.authService, srv.auditService, auditChecker, srv.terminalManager, shell, srv.sandboxShells())
 	wsPath := path.Join(apiV1BasePath, "terminal/ws")
 	r.With(auth.SocketUserMiddleware(srv.socketUser)).Get(wsPath, termHandler.ServeHTTP)
 	logger.Info(ctx, "Terminal WebSocket route configured", slog.String("path", wsPath))

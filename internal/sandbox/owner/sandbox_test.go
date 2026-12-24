@@ -28,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 )
 
 // TestLinkedExecutable checks that a Dagu that runs through a symbolic link
@@ -504,13 +505,14 @@ func TestDiskLimit(t *testing.T) {
 		cmd, err := sb.Command(context.Background(), nil, "/bin/sh", "-c", script)
 		require.NoError(t, err)
 		var out bytes.Buffer
-		var limits []string
+		var limits []guest.Limit
 		cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = sb.Env(), "/", &out, &out
-		cmd.Limited = func(text string) { limits = append(limits, text) }
+		cmd.Limited = func(l guest.Limit) { limits = append(limits, l) }
 		require.Error(t, cmd.Run(), script)
 		assert.Contains(t, out.String(), "No space left on device", script)
 		require.Len(t, limits, 1, script)
-		assert.Contains(t, limits[0], "of its disk of 64MiB", script)
+		assert.Equal(t, wire.LimitDisk, limits[0].Kind, script)
+		assert.Contains(t, limits[0].Text, "of its disk of 64MiB", script)
 	}
 }
 

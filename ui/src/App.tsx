@@ -149,6 +149,7 @@ const LibraryPage = React.lazy(() => import('./pages/library'));
 const LibraryDAGPage = React.lazy(() => import('./pages/library/dag'));
 const SkillsPage = React.lazy(() => import('./pages/skills'));
 const SkillPage = React.lazy(() => import('./pages/skills/skill'));
+const SandboxesPage = React.lazy(() => import('./pages/sandboxes'));
 const Queues = React.lazy(() => import('./pages/queues'));
 const QueueDetailsPage = React.lazy(() => import('./pages/queues/queue'));
 const BackfillPage = React.lazy(() => import('./pages/backfills/backfill'));
@@ -1302,6 +1303,12 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                             path="/skills"
                                             element={<SkillsPage />}
                                           />
+                                          {config.sandboxEnabled && (
+                                            <Route
+                                              path="/sandboxes"
+                                              element={<SandboxesPage />}
+                                            />
+                                          )}
                                           <Route
                                             path="/skills/:name"
                                             element={<SkillPage />}

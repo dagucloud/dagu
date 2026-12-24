@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
@@ -38,9 +39,6 @@ const (
 	// hostDir is the folder of the sandboxes of a host in its data
 	// directory.
 	hostDir = "sandboxes"
-	// maxRefusals bounds the refused destinations that the log of a step
-	// names (Spec 117, "Network").
-	maxRefusals = 100
 	// endRunTimeout bounds the wait of the end of a run for the owners of
 	// its sandboxes to delete them.
 	endRunTimeout = time.Minute
@@ -66,6 +64,11 @@ type Sandbox struct {
 	// exclude holds the excluded folders of dir.
 	exclude []string
 	log     io.Writer
+	// record keeps what the details of the step show of the sandbox.
+	record *runtime.SandboxRecord
+	// run is the context of the run of the step, whose secrets a refused
+	// destination can hold.
+	run runtime.Context
 
 	// mu guards refused, the destinations that log named.
 	mu      sync.Mutex
@@ -85,6 +88,8 @@ func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
 	if err != nil {
 		return nil, err
 	}
+	record := runtime.SandboxRecordFrom(ctx)
+	record.Asked(sb.Name, sb.Image)
 	login, err := loginFor(ctx, sb.Image)
 	if err != nil {
 		return nil, err
@@ -106,6 +111,8 @@ func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
 	if err != nil {
 		return nil, err
 	}
+	img, digest := box.Image()
+	record.Opened(img, digest.String())
 	return &Sandbox{
 		box:     box,
 		env:     commandEnv(box.Env(), stepVariables(env.Scope)),
@@ -113,6 +120,8 @@ func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
 		shares:  sharesOf(env),
 		exclude: sb.Exclude,
 		log:     log,
+		record:  record,
+		run:     rCtx,
 		refused: map[string]bool{},
 	}, nil
 }
@@ -132,7 +141,10 @@ func (s *Sandbox) Command(ctx context.Context, extra []string, args []string) (*
 	cmd.Dir = s.dir
 	cmd.Exclude = s.exclude
 	cmd.Refused = s.logRefusal
-	cmd.Limited = func(text string) { _, _ = fmt.Fprintln(s.log, text) }
+	cmd.Limited = func(l guest.Limit) {
+		_, _ = fmt.Fprintln(s.log, l.Text)
+		s.record.Limited(l.Kind.String())
+	}
 	return cmd, nil
 }
 
@@ -143,16 +155,37 @@ func (s *Sandbox) Close() error {
 }
 
 // logRefusal writes a line to the step's log for a refused destination,
-// once for each, for up to maxRefusals destinations.
+// once for each, for up to runtime.MaxSandboxRefusals destinations, and
+// records it. The host is in lower case, as the DNS of the sandbox gives a
+// name, so a secret in it is masked here whatever its case: the masking of
+// the log and of the run status matches a secret only in its own case.
 func (s *Sandbox) logRefusal(r guest.Refusal) {
-	dest := net.JoinHostPort(r.Host, strconv.Itoa(r.Port))
+	dest := net.JoinHostPort(strings.ToLower(r.Host), strconv.Itoa(r.Port))
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.refused[dest] || len(s.refused) == maxRefusals {
+	if s.refused[dest] || len(s.refused) == runtime.MaxSandboxRefusals {
 		return
 	}
 	s.refused[dest] = true
+	dest = maskLower(s.run, dest)
 	_, _ = fmt.Fprintf(s.log, "The sandbox refused a connection to %s: %s\n", dest, r.Reason)
+	s.record.Refused(dest)
+}
+
+// maskLower returns text, which is in lower case, with each secret of the
+// run of rCtx masked in it in lower case. The secrets are those resolved
+// when the run started, and the registry secrets that its steps fetched so
+// far.
+func maskLower(rCtx runtime.Context, text string) string {
+	var secrets []string
+	for _, value := range rCtx.EnvScope.AllSecrets() {
+		secrets = append(secrets, strings.ToLower(value))
+	}
+	for _, pair := range rCtx.RunSecrets.Pairs() {
+		_, value, _ := strings.Cut(pair, "=")
+		secrets = append(secrets, strings.ToLower(value))
+	}
+	return masking.NewValueMasker(secrets).MaskString(text)
 }
 
 // Resolve returns sb with the references of its image and name resolved
